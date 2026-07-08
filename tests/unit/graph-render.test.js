@@ -1,0 +1,59 @@
+// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { inferCellKind } from "../../src/infer/defaultCellRules.js";
+import { layoutGraph } from "../../src/layout/simpleLayered.js";
+import { buildSchematicGraph } from "../../src/netlist/graph.js";
+import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { renderSchematicSvg } from "../../src/render/svgRenderer.js";
+
+const fixtureUrl = new URL("../fixtures/two_equivalent_style_modules.v", import.meta.url);
+
+test("cell inference maps common foundry-like names", () => {
+  assert.equal(inferCellKind("ARCHIVED_CELL_63e4773188").kind, "nand");
+  assert.equal(inferCellKind("ARCHIVED_CELL_9ec394b325").kind, "nor");
+  assert.equal(inferCellKind("ARCHIVED_CELL_7060131d02").kind, "inv");
+  assert.equal(inferCellKind("ARCHIVED_CELL_5776fed190").kind, "xnor");
+  assert.equal(inferCellKind("UNKNOWN_CELL").kind, "blackbox");
+});
+
+test("graph and svg render fixture module", async () => {
+  const source = await readFile(fixtureUrl, "utf8");
+  const design = parseVerilog(source);
+  const graph = buildSchematicGraph(design.modules[0]);
+  const laidOut = layoutGraph(graph);
+  const svg = renderSchematicSvg(laidOut);
+
+  assert.ok(graph.nodes.some((node) => node.gateKind === "nand"));
+  assert.ok(graph.nodes.some((node) => node.gateKind === "xor"));
+  assert.ok(graph.edges.some((edge) => edge.label === "archived_net_8c18569181"));
+  assert.match(svg, /<svg class="schematic-svg"/);
+  assert.match(svg, /archived_cell_06df258c20/);
+});
+
+test("all fixture modules can be converted to renderable graphs", async () => {
+  const source = await readFile(fixtureUrl, "utf8");
+  const design = parseVerilog(source);
+
+  for (const module of design.modules) {
+    const graph = buildSchematicGraph(module);
+    const laidOut = layoutGraph(graph);
+    const svg = renderSchematicSvg(laidOut);
+
+    assert.ok(graph.nodes.length > 0, `${module.name} should have graph nodes`);
+    assert.ok(graph.edges.length > 0, `${module.name} should have graph edges`);
+    assert.match(svg, /<svg class="schematic-svg"/);
+  }
+});
+
+test("unknown cells render as blackboxes", () => {
+  const source = "module m(a,y); input a; output y; MYSTERY u0 (.A(a), .Z(y)); endmodule";
+  const design = parseVerilog(source);
+  const graph = buildSchematicGraph(design.modules[0]);
+  const laidOut = layoutGraph(graph);
+  const svg = renderSchematicSvg(laidOut);
+
+  assert.ok(graph.nodes.some((node) => node.gateKind === "blackbox"));
+  assert.match(svg, /class="node blackbox cell"/);
+});
