@@ -495,6 +495,35 @@ at 0.423782, rt 0.090101, slack -0.333681
   assert.equal(timing.instances.u0.worstPin, "A1");
 });
 
+test("LocResyn timing uses the longest hierarchical instance suffix", () => {
+  const timing = parseTimingLog(`[D][LocResyn] inst
+<archived_wrapper_b22824b6b5demo_gen_212/u_dp_add_0/archived_cell_1544206a6e>
+input timing message: pin Z, at 0.818539, rt 0.813487, slack -0.005052
+`);
+  const graph = {
+    nodes: [
+      {
+        id: "cell:leaf",
+        kind: "cell",
+        label: "archived_cell_1544206a6e",
+        ref: { instance: "archived_cell_1544206a6e" }
+      },
+      {
+        id: "cell:hierarchical",
+        kind: "cell",
+        label: "\\u_dp_add_0/archived_cell_1544206a6e",
+        ref: { instance: "u_dp_add_0/archived_cell_1544206a6e" }
+      }
+    ],
+    edges: []
+  };
+  const annotated = annotateGraphTiming(graph, timing);
+
+  assert.equal(timing.records[0].fullPath, "archived_wrapper_b22824b6b5demo_gen_212/u_dp_add_0/archived_cell_1544206a6e");
+  assert.equal(annotated.nodes[0].timing, undefined);
+  assert.equal(annotated.nodes[1].timing.pins.Z.slack, -0.005052);
+});
+
 test("timing badge choices select the cell corner metric", () => {
   const timing = parseTimingLog(`[D][LocResyn] inst
 <archived_wrapper_b22824b6b5demo/u0>
@@ -591,9 +620,48 @@ at 0.423782, rt 0.090101, slack -0.333681
     ]
   );
   assert.match(renderSchematicSvg(defaults), /ZN at 0\.424 slack -0\.334/);
+  assert.equal(defaults.nodes[0].timing.badgePosition, "bottom-right");
+  assert.match(renderSchematicSvg(defaults), /timing-badge-bottom-right[^>]*y="104"[^>]*text-anchor="end"/);
   assert.match(renderSchematicSvg(selected), /A1 at 0\.453/);
   assert.match(renderSchematicSvg(selected), /ZN slack -0\.334/);
   assert.doesNotMatch(renderSchematicSvg(hidden), /timing-badge/);
+});
+
+test("timing badge position supports every cell corner", () => {
+  const timing = parseTimingLog(`[D][LocResyn] inst
+<archived_wrapper_b22824b6b5demo/u0>
+input timing message: pin ZN, at 0.423782, rt 0.090101, slack -0.333681
+`);
+  const graph = {
+    moduleDisplayName: "timing",
+    width: 220,
+    height: 160,
+    nodes: [{
+      id: "cell:u0",
+      kind: "cell",
+      gateKind: "buf",
+      label: "u0",
+      title: "BUF",
+      x: 40,
+      y: 40,
+      width: 120,
+      height: 72,
+      ports: [],
+      ref: { instance: "u0" }
+    }],
+    edges: []
+  };
+  const topLeft = annotateGraphTiming(graph, timing, {
+    badgeChoices: { u0: [{ pin: "ZN", metric: "at" }] },
+    badgePositions: { u0: "top-left" }
+  });
+  const bottomLeft = annotateGraphTiming(graph, timing, {
+    badgeChoices: { u0: [{ pin: "ZN", metric: "at" }] },
+    badgePositions: { u0: "bottom-left" }
+  });
+
+  assert.match(renderSchematicSvg(topLeft), /timing-badge-top-left[^>]*x="46"[^>]*y="54"[^>]*text-anchor="start"/);
+  assert.match(renderSchematicSvg(bottomLeft), /timing-badge-bottom-left[^>]*x="46"[^>]*y="104"[^>]*text-anchor="start"/);
 });
 
 test("svg marks cells and pins with critical timing", () => {
