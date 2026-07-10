@@ -38,6 +38,21 @@ test("graph and svg render fixture module", async () => {
   assert.ok(graph.edges.some((edge) => edge.label === "archived_net_8c18569181"));
   assert.match(svg, /<svg class="schematic-svg"/);
   assert.match(svg, /archived_cell_06df258c20/);
+  assert.match(svg, /class="node-meta"/);
+});
+
+test("cell metadata reports type, instance, output nets, and fanout", () => {
+  const source = "module m(a,y1,y2); input a; output y1; output y2; wire n; BUF u0 (.A(a), .Z(n)); BUF u1 (.A(n), .Z(y1)); BUF u2 (.A(n), .Z(y2)); endmodule";
+  const graph = buildSchematicGraph(parseVerilog(source).modules[0]);
+  const node = graph.nodes.find((item) => item.id === "cell:u0");
+
+  assert.deepEqual(node.metadata, {
+    cellType: "BUF",
+    instance: "u0",
+    outputNets: ["n"],
+    fanout: 2
+  });
+  assert.equal(node.metadataText, "BUF | n | fo 2");
 });
 
 test("all fixture modules can be converted to renderable graphs", async () => {
