@@ -525,6 +525,42 @@ input timing message: pin Z, at 0.818539, rt 0.813487, slack -0.005052
   assert.equal(annotated.nodes[1].timing.pins.Z.slack, -0.005052);
 });
 
+test("LocResyn timing scopes duplicate Flex instance names to the current module", () => {
+  const firstModule = "archived_module_1db3b4a4aa";
+  const secondModule = "archived_module_2dcc7199f0";
+  const timing = parseTimingLog(`[D][LocResyn] inst
+<${firstModule}_ConeInst/archived_cell_65e3d83a86>
+input timing message: pin Z, at 0.179111, rt 0.170000, slack -0.009111
+[D][LocResyn] inst
+<${firstModule}_ConeInst/archived_cell_08d924cac2>
+input timing message: pin ZN, at 0.062084, rt 0.050000, slack -0.012084
+[D][LocResyn] inst
+<${secondModule}_ConeInst/archived_cell_65e3d83a86>
+input timing message: pin Z, at 0.185934, rt 0.180000, slack -0.005934
+[D][LocResyn] inst
+<${secondModule}_ConeInst/archived_cell_08d924cac2>
+input timing message: pin ZN, at 0.027266, rt 0.020000, slack -0.007266
+`);
+  const makeGraph = (moduleName) => ({
+    moduleName,
+    nodes: ["archived_cell_08d924cac2", "archived_cell_65e3d83a86"].map((instance) => ({
+      id: `cell:${instance}`,
+      kind: "cell",
+      label: instance,
+      ref: { instance }
+    })),
+    edges: []
+  });
+
+  const first = annotateGraphTiming(makeGraph(firstModule), timing);
+  const second = annotateGraphTiming(makeGraph(secondModule), timing);
+
+  assert.equal(first.nodes[0].timing.fullPath, `${firstModule}_ConeInst/archived_cell_08d924cac2`);
+  assert.equal(first.nodes[1].timing.fullPath, `${firstModule}_ConeInst/archived_cell_65e3d83a86`);
+  assert.equal(second.nodes[0].timing.fullPath, `${secondModule}_ConeInst/archived_cell_08d924cac2`);
+  assert.equal(second.nodes[1].timing.fullPath, `${secondModule}_ConeInst/archived_cell_65e3d83a86`);
+});
+
 test("timing badge choices select the cell corner metric", () => {
   const timing = parseTimingLog(`[D][LocResyn] inst
 <archived_wrapper_b22824b6b5demo/u0>
