@@ -5,7 +5,7 @@
 
 Netlist Graph Builder 是一个离线可用的 gate-level structural Verilog schematic browser。在没有 Liberty `.lib` 和大型 EDA 工具的环境中，它可以解析网表、推断常见 cell/pin 语义，并提供可搜索、可追踪、可对比的交互式 SVG 结构图。
 
-当前版本：`v0.3.0`。阶段 3 已完成，支持 single module 分析和双 module compare。
+当前版本：`v0.4.0`。阶段 4 已完成，支持离线 ELK、大图渐进渲染、结构简化和 session 恢复。
 
 ## 主要功能
 
@@ -18,6 +18,8 @@ Netlist Graph Builder 是一个离线可用的 gate-level structural Verilog sch
 - 双 module 上下或左右对比、同步交互、同名 output cone 和启发式差异高亮。
 - 导入 LocResyn timing 日志并显示 timing badge 和 critical 标记。
 - Adjust 模式下调整节点、属性和 pin direction，并导出 SVG 或 layout golden。
+- Simple/ELK 布局 provider 离线切换，大图渐进渲染、fanout hub、结构分组折叠和低缩放降细节。
+- 同一浏览器标签页刷新后恢复网表、module、cone、搜索、provider、布局选项和 pan/zoom。
 
 ## 运行
 
@@ -66,6 +68,15 @@ node tools/generate-large-example.mjs
 9. 在 `Output cone` 中选择两侧共有的 output，例如内置示例的 `historical_output_01`，即可同时显示两侧 fanin cone。Depth 控制 cone 深度，选择 `Whole module` 返回整图。
 10. Design 面板显示两侧 cell count、gate kind count、logic depth 粗估、max fanout、差值和 unmatched 数量。
 
+## Stage 4 大图功能
+
+1. 顶部 `Layout` 可在 `Simple Layered` 和 `ELK Layered` 间切换。ELK 已 vendored 到仓库，运行时不联网；失败时自动回退 Simple。
+2. `Fanout hubs` 默认开启：fanout 不少于 8 的同源 net 使用共享 hub，减少重复长干线。
+3. `Collapse large groups` 默认开启：300 个以上 cell 的图按 50 个 cell 自动折叠为紫色虚线组。点击组可展开，`Collapse all groups` 恢复全部折叠。
+4. 400 个以上可见节点/边使用分批 SVG 渲染，状态栏显示 rendering 进度。
+5. 缩放低于 0.65 时自动隐藏 pin、net、metadata 和 timing 文字，放大后恢复。
+6. 当前网表文本保存在浏览器 `sessionStorage`；刷新同一标签页会恢复网表和工作状态，关闭标签页后由浏览器清理。
+
 ## 结构差异高亮
 
 Compare View 使用启发式结构对比，不进行逻辑等价或形式等价证明。
@@ -83,7 +94,7 @@ Compare View 使用启发式结构对比，不进行逻辑等价或形式等价�
 npm test
 ```
 
-测试覆盖 parser、cell/pin inference、graph extraction、layout/routing、timing annotation、搜索、对象检查、cone、alias、module compare 和 SVG 渲染。
+测试覆盖 parser、cell/pin inference、graph extraction、layout/routing、timing annotation、搜索、对象检查、cone、alias、module compare、provider、结构简化、session 和 SVG 渲染。
 
 ## 项目结构
 
@@ -93,7 +104,7 @@ examples/             示例输入与输出
 src/analysis/         cone、alias、对象连接和 module compare 分析
 src/app/              应用状态和浏览器入口
 src/infer/            无 Liberty 的 cell/pin 推断规则
-src/layout/           分层布局、节点几何、routing 和 snap
+src/layout/           Simple/ELK provider、节点几何、routing 和 snap
 src/netlist/          Netlist IR 与 graph extraction
 src/parser/           Structural Verilog tokenizer/parser
 src/render/           SVG 渲染与独立 SVG 导出
@@ -109,7 +120,7 @@ tools/                本地开发工具与大图示例生成器
 
 - 只支持 structural Verilog 常用子集，不是完整 Verilog/SystemVerilog 前端。
 - 不解析 Liberty `.lib`，复杂或定制 cell 可能需要手动修正 pin direction。
-- 当前使用简单分层布局，大型 module 的布局和性能优化属于后续阶段。
+- Balanced/Folded 深层 DAG 布局仍是实验性遗留方向，当前大图主要通过 ELK、bounded cone 和 group collapse 浏览。
 - Compare 是名称、gate kind 和图统计驱动的启发式分析，不提供形式等价或逻辑等价证明。
 
-详细路线图见 [docs/PLAN.md](docs/PLAN.md)，阶段 3 完成记录见 [docs/STAGE_3_PLAN.md](docs/STAGE_3_PLAN.md)。
+详细路线图见 [docs/PLAN.md](docs/PLAN.md)，阶段 4 完成记录见 [docs/STAGE_4_PLAN.md](docs/STAGE_4_PLAN.md)。
