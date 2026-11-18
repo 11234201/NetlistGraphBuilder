@@ -61,5 +61,16 @@ test("UNIT rules distinguish bitwise inversion from logical and comparison opera
   assert.equal(inferCellKind("ARCHIVED_UNDOCUMENTED").source, "unknown");
 });
 
+test("UNIT captions preserve the entire enclosed type and explicit title in exported scenes", () => {
+  const module = parseVerilog("module m(input a, output q); ARCHIVED_ADFFR_PN_GATE u(.next_state(a), .Q(q)); endmodule").modules[0];
+  const render = (overrides) => {
+    const graph = buildSchematicGraph(module, { overrides });
+    assert.equal(graph.nodes.find((node) => node.id === "cell:u").subtitle, "ARCHIVED_ADFFR_PN_GATE");
+    return renderSchematicSvg(layoutGraph(graph));
+  };
+  assert.match(render({}), />ADFFR_PN<\/text>/);
+  assert.match(render({ nodeProperties: { "cell:u": { title: "Custom caption" } } }), />Custom caption<\/text>/);
+});
+
 // Historical test containing a retired design input removed during the 2026-12-01 source audit.
 
