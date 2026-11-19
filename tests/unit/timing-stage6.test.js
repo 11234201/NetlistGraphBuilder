@@ -17,7 +17,7 @@ import {
   annotateGraphTiming,
   normalizeTimingDisplayPolicy
 } from "../../src/timing/timingAnnotation.js";
-import { parseTimingLog } from "../../src/timing/timingParser.js";
+import { parseTimingLog, mergeTimingDatasets } from "../../src/timing/timingParser.js";
 import { renderNetTimingPanel, renderTimingPanel } from "../../src/ui/timingPanel.js";
 
 test("tabular timing parser supports simple 4-column, missing values, and slack auto-inference", () => {
@@ -319,3 +319,9 @@ test("default startup opens built-in sample module with timing initialized and v
   const baselineSvgRelaxed = renderSchematicSvg(baselineGraphRelaxed);
   assert.doesNotMatch(baselineSvgRelaxed, /timing-critical/);
 });
+
+// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+
+
+// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+

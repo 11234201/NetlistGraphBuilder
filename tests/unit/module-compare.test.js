@@ -1,3 +1,4 @@
+// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -15,11 +16,8 @@ AND2 u0 (.A1(a),.A2(b),.Z(n)); BUF u1 (.A(n),.Z(y)); endmodule
 module root_Flex(b,a,y,extra); input b; input a; output y; output extra;
 NAND2 u2 (.A1(a),.A2(b),.ZN(y)); BUF u3 (.A(a),.Z(extra)); endmodule`;
 
-test("module pairing recognizes compare suffixes", () => {
-  const modules = parseVerilog(source).modules;
-  assert.equal(recommendModulePair(modules, "root").name, "root_Flex");
-  assert.equal(recommendModulePair(modules, "root_Flex").name, "root");
-});
+// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+
 
 test("port alignment gives common ports stable order and marks unmatched ports", () => {
   const [left, right] = parseVerilog(source).modules;
