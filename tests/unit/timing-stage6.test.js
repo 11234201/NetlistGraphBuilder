@@ -1,6 +1,7 @@
 // Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import { createTestViewBridges } from "../helpers/view_session_bridges.js";
 import assert from "node:assert/strict";
+import { performance } from "node:perf_hooks";
 import test from "node:test";
 import { createAppState } from "../../src/app/appState.js";
 import { createInputController } from "../../src/app/input_controller.js";
@@ -8,6 +9,7 @@ import { detectQuickInputKind } from "../../src/app/quickInput.js";
 import { sampleTiming } from "../../src/app/sampleTiming.js";
 import { createDocumentStore } from "../../src/application/document_store.js";
 import { createImportRequests } from "../../src/application/import_requests.js";
+import { mergeNetlistSources } from "../../src/domains/netlist/design_merge.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { renderSchematicSvg } from "../../src/domains/netlist/netlist_scene.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
@@ -328,3 +330,110 @@ test("default startup opens built-in sample module with timing initialized and v
 
 // Historical test containing a retired design input removed during the 2026-12-01 source audit.
 
+
+// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+
+
+// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+
+
+// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+
+
+// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+
+
+// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+
+
+test("escaped ':' in occurrencePath and '\\/' in cell/net/pin names resolve and count accurately", () => {
+  const modules = parseVerilog(`
+module Leaf (input a, output y);
+  BUF \\u_dp_add_0/u_buf_0  (.A(a), .Z(y));
+endmodule
+module Top (input a, output y);
+  Leaf \\u_blk:0  (.a(a), .y(y));
+endmodule`).modules;
+  const leaf = modules.find((m) => m.name === "Leaf");
+
+  const timing = parseTimingLog(JSON.stringify({
+    module: "Top",
+    points: {
+      "\\u_blk:0 /u_dp_add_0\\/u_buf_0/A": { at: 0.25, rt: 0.15, slack: -0.1, kind: "pin" }
+    }
+  }));
+  const occGraph = buildWorkspaceGraph(leaf, {
+    timing,
+    moduleLibrary: modules,
+    occurrenceRootModuleName: "Top",
+    occurrencePath: ["\\u_blk:0 "]
+  });
+  const escapedCell = occGraph.nodes.find((n) => n.kind === "cell");
+  assert.equal(escapedCell?.timing?.pins?.A?.slack, -0.1);
+
+  // Direct module test for escaped '\/' in net and pin names
+  const [netMod] = parseVerilog(`
+module net_slash_mod (input a, output y);
+  wire \\u_dp_add_0/w_gen_1207 ;
+  BUF u_drv (.A(a), .Z(\\u_dp_add_0/w_gen_1207 ));
+  BUF \\u_dp_add_0/u_buf_1  (.\\a/b (\\u_dp_add_0/w_gen_1207 ), .Z(y));
+endmodule`).modules;
+  const slashTiming = parseTimingLog(JSON.stringify({
+    module: "net_slash_mod",
+    points: {
+      "u_dp_add_0\\/w_gen_1207": { at: 0.35, rt: 0.20, slack: -0.15, kind: "net" },
+      "u_dp_add_0\\/u_buf_1/a\\/b": { at: 0.40, rt: 0.10, slack: -0.30, kind: "pin" },
+      "u_dp_add_0\\/u_buf_1/Z": { at: 0.45, rt: 0.10, slack: -0.35, kind: "pin" }
+    }
+  }));
+  assert.equal(slashTiming.instanceCount, 2);
+  const netGraph = buildWorkspaceGraph(netMod, { timing: slashTiming });
+  assert.equal(netGraph.nodes.find((n) => n.label === "u_drv")?.timing?.pins?.Z?.slack, -0.15);
+  assert.equal(netGraph.nodes.find((n) => n.label === "\\u_dp_add_0/u_buf_1")?.timing?.pins?.["a/b"]?.slack, -0.30);
+});
+
+// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+
+
+test("timing annotation is invariant to record order and scales boundedly for 1000 cells", () => {
+  const cellCount = 1000;
+  const cells = [];
+  const entries = [];
+  for (let i = 0; i < cellCount; i += 1) {
+    const inst = `u_cell_${i}`;
+    cells.push(`  BUF ${inst} (.A(a), .Z(y_${i}));`);
+    entries.push([`${inst}/A`, { at: 0.1, rt: 0.0, slack: i === 500 ? -0.5 : 0.2, kind: "pin" }]);
+    entries.push([`${inst}/Z`, { at: 0.2, rt: 0.0, slack: i === 500 ? -0.5 : 0.1, kind: "pin" }]);
+    entries.push([`net_${i}`, { at: 0.3, rt: 0.4, slack: 0.1, kind: "net" }]);
+    entries.push([`other_wrap/sub_${i}/A`, { at: 0.4, rt: 0.5, slack: 0.1, kind: "pin" }]);
+    entries.push([`u_unmatched_${i}/Z`, { at: 0.5, rt: 0.6, slack: 0.1, kind: "pin" }]);
+  }
+  const modSource = `module scale_top (input a, output ${Array.from({ length: 10 }, (_, i) => `y_${i}`).join(", ")});\n${cells.join("\n")}\nendmodule`;
+  const [mod] = parseVerilog(modSource).modules;
+
+  const forwardTiming = parseTimingLog(JSON.stringify({
+    module: "scale_top",
+    points: Object.fromEntries(entries)
+  }));
+  const reverseTiming = parseTimingLog(JSON.stringify({
+    module: "scale_top",
+    points: Object.fromEntries([...entries].reverse())
+  }));
+
+  const startedAt = performance.now();
+  const forwardGraph = buildWorkspaceGraph(mod, { timing: forwardTiming });
+  const elapsedMs = performance.now() - startedAt;
+  const reverseGraph = buildWorkspaceGraph(mod, { timing: reverseTiming });
+
+  assert.ok(elapsedMs < 500, `Expected 1000-cell / 5000-point timing annotation < 500ms, took ${Math.round(elapsedMs)}ms`);
+  assert.equal(forwardGraph.nodes.find((n) => n.id === "cell:u_cell_500")?.timing?.worstSlack, -0.5);
+  assert.equal(
+    forwardGraph.nodes.find((n) => n.id === "cell:u_cell_500")?.timing?.worstPin,
+    reverseGraph.nodes.find((n) => n.id === "cell:u_cell_500")?.timing?.worstPin,
+    "equal worstSlack tie-breaking must be invariant to record order"
+  );
+  assert.equal(
+    forwardGraph.nodes.find((n) => n.id === "cell:u_cell_500")?.timing?.worstSlack,
+    reverseGraph.nodes.find((n) => n.id === "cell:u_cell_500")?.timing?.worstSlack
+  );
+});
