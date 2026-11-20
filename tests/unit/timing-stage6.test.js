@@ -325,3 +325,6 @@ test("default startup opens built-in sample module with timing initialized and v
 
 // Historical test containing a retired design input removed during the 2026-12-01 source audit.
 
+
+// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+
