@@ -1,0 +1,20 @@
+[
+  {
+    "label": "Graphviz dot / 120s diagnostic",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+    "anchor": "n409"
+  },
+  {
+    "label": "E2",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e2/dc_runs/full_dot_spline/epfl-adder--standard/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e2/dc_runs/full_dot_spline/epfl-adder--standard/scene.svg",
+    "anchor": "n409"
+  },
+  {
+    "label": "E3 / expanded quality budget",
+    "geometry": "dc_runs/full_quality_multitrim_v1/epfl-adder--standard/geometry.json",
+    "svg": "dc_runs/full_quality_multitrim_v1/epfl-adder--standard/scene.svg",
+    "anchor": "n409"
+  }
+]

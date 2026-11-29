@@ -1,0 +1,20 @@
+| EPFL | 视图 | 候选完整API / ms | dot完整API / ms | dot ÷ 候选 | 候选采集 / ms | 自研核心 / ms | 测量来源 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| epfl-adder | Logic | 1652.40 | 844.74 | 0.511 | 861.28 | 788.58 | Logic |
+| epfl-adder | Standard | 35509.11 | 64935.37 | 1.829 | 853.17 | 34662.64 | Logic |
+| epfl-bar | Logic | 11695.41 | 5348.95 | 0.457 | 5334.53 | 6371.42 | Logic |
+| epfl-bar | Standard | 24184.85 | 23150.49 | 0.957 | 5431.92 | 18752.92 | Logic |
+| epfl-cavlc | Logic | 2071.74 | 756.48 | 0.365 | 760.23 | 1319.73 | Logic |
+| epfl-cavlc | Standard | 2718.37 | 983.24 | 0.362 | 997.80 | 1720.56 | Standard |
+| epfl-ctrl | Logic | 275.37 | 92.45 | 0.336 | 89.61 | 182.28 | Logic |
+| epfl-ctrl | Standard | 453.39 | 149.36 | 0.329 | 146.66 | 307.54 | Standard |
+| epfl-dec | Logic | 1257.20 | 227.74 | 0.181 | 227.63 | 1021.36 | Logic |
+| epfl-dec | Standard | 1331.31 | 225.58 | 0.169 | 227.76 | 1101.31 | Standard |
+| epfl-i2c | Logic | 6136.11 | 2483.09 | 0.405 | 2490.44 | 3636.02 | Logic |
+| epfl-i2c | Standard | 14828.00 | 6836.86 | 0.461 | 6857.44 | 7970.54 | Standard |
+| epfl-int2float | Logic | 597.13 | 202.61 | 0.339 | 200.45 | 395.25 | Logic |
+| epfl-int2float | Standard | 640.43 | 196.94 | 0.308 | 199.21 | 440.55 | Standard |
+| epfl-priority | Logic | 3351.03 | 1580.68 | 0.472 | 1583.61 | 1767.41 | Logic |
+| epfl-priority | Standard | 21590.75 | 22873.57 | 1.059 | 1579.19 | 20019.79 | Logic |
+| epfl-router | Logic | 904.58 | 432.66 | 0.478 | 431.74 | 472.84 | Logic |
+| epfl-router | Standard | 1939.06 | 879.71 | 0.454 | 877.24 | 1061.82 | Standard |

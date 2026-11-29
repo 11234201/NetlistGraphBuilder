@@ -1,0 +1,1224 @@
+{
+  "status": "Visual review: first seven panels retain their probe v2 image sources, verified geometrically equal to the final matrix for the four listed cases. Additional i2c/bar panels are rendered directly from final full_quality_dot_box_v1. Visual acceptance and performance superiority are not asserted.",
+  "scope": "Original full-graph Scene SVG crops. Columns Graphviz / previous center-clip / revised dot-box. Every row uses the same canonical node, relative offset and drawing-unit scale. Source paths distinguish probe and final-matrix panels. Original paths, arrows, dash semantics and node positions remain; color overlays only copy selected actual visible edge elements. No focus relayout or path retouching.",
+  "geometryEquivalence": {
+    "report": "geometry_equivalence.json",
+    "imageSource": "endpoint_probe_v2",
+    "comparedFinalRun": "full_quality_dot_box_v1",
+    "method": "Parsed JSON deep equality; object key order and file formatting ignored. Complete geometry, including all nodes, bounds, edge order, paths and arrows, compared.",
+    "cases": [
+      "epfl-router--abc",
+      "epfl-dec--abc",
+      "epfl-dec--standard",
+      "epfl-adder--standard"
+    ],
+    "allEqual": true,
+    "statement": "The original seven PNG files and recorded probe source paths remain unchanged. Only the four cases listed in this geometryEquivalence record were compared with probe v2; all have complete geometry identical to final full_quality_dot_box_v1. The additional i2c/bar panels are sourced directly from the final matrix and are excluded from this equivalence statement. Geometry equality does not assert visual acceptance or performance superiority."
+  },
+  "relatedReports": [
+    "full_matrix_review.json",
+    "endpoints.json"
+  ],
+  "panels": [
+    {
+      "file": "01_router_n0.png",
+      "case": "router",
+      "view": "abc",
+      "title": "EPFL router / Logic / node 0 fan-out",
+      "anchor": "n0",
+      "nodePlacementUnchanged": true,
+      "rows": [
+        {
+          "svgUnits": [
+            800,
+            430
+          ],
+          "anchorOffset": [
+            0,
+            -90
+          ],
+          "highlightEdgeIds": []
+        },
+        {
+          "svgUnits": [
+            220,
+            145
+          ],
+          "anchorOffset": [
+            0,
+            -20
+          ],
+          "highlightEdgeIds": [
+            "po12:0",
+            "po15:0",
+            "po20:0"
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-router--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-router--abc/geometry.json",
+          "svgSha256": "c2e9392e730733e2f0733955899dd56064a006410a46f4f90ebc25844aa28374",
+          "geometrySha256": "ae59c423e5d66bfe699ed772abdca877cad64e12427c246b316f25d251039546",
+          "viewports": [
+            [
+              1328.8,
+              5112.320000000001,
+              800,
+              430
+            ],
+            [
+              1618.8,
+              5324.820000000001,
+              220,
+              145
+            ]
+          ],
+          "wholeGraphCrossings": null,
+          "selectedEdges": [
+            {
+              "id": "po12:0",
+              "source": "n0",
+              "target": "po12",
+              "pathsSha256": "170e58f4a47eb6b92bed8c56011f8898bd96f415c584552ecca4aa7329d07375"
+            },
+            {
+              "id": "po15:0",
+              "source": "n0",
+              "target": "po15",
+              "pathsSha256": "343da03e9847e7eab6efd83d9552d9ee1a5c67198851137faf3ad214071678af"
+            },
+            {
+              "id": "po20:0",
+              "source": "n0",
+              "target": "po20",
+              "pathsSha256": "2b5ac88549096a43f83e4c7452c79d0b113ee01a1b5bd78c7f4322edb07edd7c"
+            }
+          ]
+        },
+        {
+          "label": "Before / center-clip",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-router--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-router--abc/geometry.json",
+          "svgSha256": "e58dbb3960259a3e3b0b9b216b59085911f0cc6e3155663977a360e4d903a34a",
+          "geometrySha256": "26a163cf17987769e44e42be4ed7badf563de17cad99d0b6e6bbc4bc1e661b40",
+          "viewports": [
+            [
+              1328.82,
+              5114.039999999999,
+              800,
+              430
+            ],
+            [
+              1618.82,
+              5326.539999999999,
+              220,
+              145
+            ]
+          ],
+          "wholeGraphCrossings": 348,
+          "selectedEdges": [
+            {
+              "id": "po12:0",
+              "source": "n0",
+              "target": "po12",
+              "pathsSha256": "95b71e870a546dcae13b4d64f2cf5b30bd54aacc19e9d65d09cfda089537d842"
+            },
+            {
+              "id": "po15:0",
+              "source": "n0",
+              "target": "po15",
+              "pathsSha256": "ed765ff5045ff8aa05df3e6a5a6f581808928bacfdfcb433ca84602bc47a93de"
+            },
+            {
+              "id": "po20:0",
+              "source": "n0",
+              "target": "po20",
+              "pathsSha256": "9fe4d70d5514f47507624af343200aebc6037d999ba1a8becdf59d43f77a564f"
+            }
+          ]
+        },
+        {
+          "label": "Probe v2 / dot-box",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-router--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-router--abc/geometry.json",
+          "svgSha256": "6ce62a4cbb586b9f923a0b18f415e89d366e1042ce6b7fce683ea21949ed8fac",
+          "geometrySha256": "94191e7e27889f253af56b2d0e341da14f11b12f4b6a85f8fcd26bb2db4e22fd",
+          "viewports": [
+            [
+              1328.82,
+              5114.039999999999,
+              800,
+              430
+            ],
+            [
+              1618.82,
+              5326.539999999999,
+              220,
+              145
+            ]
+          ],
+          "wholeGraphCrossings": 623,
+          "selectedEdges": [
+            {
+              "id": "po12:0",
+              "source": "n0",
+              "target": "po12",
+              "pathsSha256": "46a3bdda6a28692f3bfafda414ea1885471c3c358f305364876cd89c03ac5a6e"
+            },
+            {
+              "id": "po15:0",
+              "source": "n0",
+              "target": "po15",
+              "pathsSha256": "8c11bd4e2c9883d71ba95638f3e320105139b6836b943d72e874568dbb20d70b"
+            },
+            {
+              "id": "po20:0",
+              "source": "n0",
+              "target": "po20",
+              "pathsSha256": "36eec1c1221dc05f2e4f1e682cf27aed746f2abdb1f7be8e2d12e48c9224ee92"
+            }
+          ]
+        }
+      ],
+      "imageSha256": "1c84a965a743d66d36ae5cdba0a53cab286083adf33ce1635a0eecf5658be822"
+    },
+    {
+      "file": "02_dec_logic_n74.png",
+      "case": "dec",
+      "view": "abc",
+      "title": "EPFL dec / Logic / node 74 input",
+      "anchor": "n74",
+      "nodePlacementUnchanged": true,
+      "rows": [
+        {
+          "svgUnits": [
+            700,
+            400
+          ],
+          "anchorOffset": [
+            100,
+            30
+          ],
+          "highlightEdgeIds": []
+        },
+        {
+          "svgUnits": [
+            180,
+            130
+          ],
+          "anchorOffset": [
+            25,
+            10
+          ],
+          "highlightEdgeIds": [
+            "n74:0",
+            "n74:1"
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--abc/geometry.json",
+          "svgSha256": "66a310b6ee7738dc55216fe82121d8549555c5ca6443462024f8a02fed35ce10",
+          "geometrySha256": "82ca4664ed519627bb62a6a40657625e4aa4627e00fd41531dfde674d7e63d7c",
+          "viewports": [
+            [
+              22650.0,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              22835.0,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": null,
+          "selectedEdges": [
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "97de03118eb452419b5188620ca406e151aea9f5e7884a0d588fcb27585c7e60"
+            },
+            {
+              "id": "n74:1",
+              "source": "n42",
+              "target": "n74",
+              "pathsSha256": "c6837a391da9858727f8e27369cc16863dd3cfd3ce64465427ff4e6b56543594"
+            }
+          ]
+        },
+        {
+          "label": "Before / center-clip",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--abc/geometry.json",
+          "svgSha256": "58d19ec470e32256476bcd554ba141385ddeaeac14c8ccf48afd6cc02bc5b337",
+          "geometrySha256": "437b70584ab056025265a61e75ca13944b18c7ba6e4790430b801faa01203c0c",
+          "viewports": [
+            [
+              22649.83,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              22834.83,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": 31170,
+          "selectedEdges": [
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "dbe08927ae028b7c4aaceef778287e8588eaf0d7167e43fc7fd7a5f2bd21520c"
+            },
+            {
+              "id": "n74:1",
+              "source": "n42",
+              "target": "n74",
+              "pathsSha256": "4a8aac608a82a7825703a7b2aea7579d4a909395a3e449198af41c2358a8b942"
+            }
+          ]
+        },
+        {
+          "label": "Probe v2 / dot-box",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-dec--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-dec--abc/geometry.json",
+          "svgSha256": "a6cd7a019e5f2d85e5cd1f2886c1e017daa7734c41ac204aa46c84bde6b7fcbb",
+          "geometrySha256": "205a4c0ca2fd226fc1d1b104bb48ea31e97bb72cae13b0ffdbcad73401d7be59",
+          "viewports": [
+            [
+              22649.83,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              22834.83,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": 32788,
+          "selectedEdges": [
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "9668afc2ea3c5e53faee66e2b215ac624f9e7ce3468eb7039cd797e4435f036e"
+            },
+            {
+              "id": "n74:1",
+              "source": "n42",
+              "target": "n74",
+              "pathsSha256": "de3fd7e0b37b960df2c4954a45e6c592109a0cecd7125f64e1fe70819e2b8e85"
+            }
+          ]
+        }
+      ],
+      "imageSha256": "f84702022d7f8186bc98381e7b0ef01c150ce13fb6140edde64e0230067c5ea4"
+    },
+    {
+      "file": "03_dec_standard_n155.png",
+      "case": "dec",
+      "view": "standard",
+      "title": "EPFL dec / Standard / node 155 input",
+      "anchor": "n155",
+      "nodePlacementUnchanged": true,
+      "rows": [
+        {
+          "svgUnits": [
+            700,
+            400
+          ],
+          "anchorOffset": [
+            100,
+            30
+          ],
+          "highlightEdgeIds": []
+        },
+        {
+          "svgUnits": [
+            180,
+            130
+          ],
+          "anchorOffset": [
+            25,
+            10
+          ],
+          "highlightEdgeIds": [
+            "n155:0",
+            "n155:1"
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--standard/geometry.json",
+          "svgSha256": "fe389745bc8356617c999094707f24291d972a209497ebe1677d8e0b2c3c25e8",
+          "geometrySha256": "7e10c026e43a601c08072bd34609f74367af3751987a60cd9d233a3169fe3652",
+          "viewports": [
+            [
+              26582.0,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              26767.0,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": null,
+          "selectedEdges": [
+            {
+              "id": "n155:0",
+              "source": "n37",
+              "target": "n155",
+              "pathsSha256": "9c6d906b00fd7f1917f2784ec67badc753194fa0e7c09231dc2081cf5a9de816"
+            },
+            {
+              "id": "n155:1",
+              "source": "n43",
+              "target": "n155",
+              "pathsSha256": "1e411cce059d5e7737db12af8ec8b932ce609b28459657a65357b505b5a03e58"
+            }
+          ]
+        },
+        {
+          "label": "Before / center-clip",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--standard/geometry.json",
+          "svgSha256": "828a577490d8dace5c0d46c1e6651d1d128da53c151fde398f636a73743037bf",
+          "geometrySha256": "5f366d035e6e7413e9d5d3d4585394a1c9481f3889bbfbd4f1b68c8b33689123",
+          "viewports": [
+            [
+              26581.83,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              26766.83,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": 31123,
+          "selectedEdges": [
+            {
+              "id": "n155:0",
+              "source": "n37",
+              "target": "n155",
+              "pathsSha256": "0af2580021df07f2e59324b5b5fbf2fadfb861bcd10dac7505dfd7344f3443cb"
+            },
+            {
+              "id": "n155:1",
+              "source": "n43",
+              "target": "n155",
+              "pathsSha256": "02e874b9afbd019f4df5e425167c04e989a0dfb6bc5ba90c3a468f9440ef66ee"
+            }
+          ]
+        },
+        {
+          "label": "Probe v2 / dot-box",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-dec--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-dec--standard/geometry.json",
+          "svgSha256": "ed58a263e524f64bc10096d93b5bfe847d9961da94ceb64335c7ad10dcb71eba",
+          "geometrySha256": "c7f5fa905ed8c7fd6bab32ca16b371d167ddc3443111bdb6894fd0f5ae35fab5",
+          "viewports": [
+            [
+              26581.83,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              26766.83,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": 32811,
+          "selectedEdges": [
+            {
+              "id": "n155:0",
+              "source": "n37",
+              "target": "n155",
+              "pathsSha256": "463967839b80d2858d8949ad595e2ec1274fe5bde1f7a7886a8f32d13afb5794"
+            },
+            {
+              "id": "n155:1",
+              "source": "n43",
+              "target": "n155",
+              "pathsSha256": "d508fb1c52b967647312ad27dc1c92a15a4b0f8672d6ef834233b6e5ad25ddad"
+            }
+          ]
+        }
+      ],
+      "imageSha256": "d4af419c01cce0fb6f9bb6973efea3f3478180fadba01ffd2027f897e2f2ac50"
+    },
+    {
+      "file": "04_dec_standard_n74.png",
+      "case": "dec",
+      "view": "standard",
+      "title": "EPFL dec / Standard / node 74 cross-check",
+      "anchor": "n74",
+      "nodePlacementUnchanged": true,
+      "rows": [
+        {
+          "svgUnits": [
+            700,
+            400
+          ],
+          "anchorOffset": [
+            100,
+            30
+          ],
+          "highlightEdgeIds": []
+        },
+        {
+          "svgUnits": [
+            180,
+            130
+          ],
+          "anchorOffset": [
+            25,
+            10
+          ],
+          "highlightEdgeIds": [
+            "n74:0",
+            "n74:1"
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--standard/geometry.json",
+          "svgSha256": "fe389745bc8356617c999094707f24291d972a209497ebe1677d8e0b2c3c25e8",
+          "geometrySha256": "7e10c026e43a601c08072bd34609f74367af3751987a60cd9d233a3169fe3652",
+          "viewports": [
+            [
+              22079.0,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              22264.0,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": null,
+          "selectedEdges": [
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "7f2423223e3fa7b01a3c56c8ad227cdf8f3b3ec8159358b4c4221a0fc1cfa5b0"
+            },
+            {
+              "id": "n74:1",
+              "source": "n42",
+              "target": "n74",
+              "pathsSha256": "0037fbc21caddb63133773799cf8c85f4836cfc036f9a49e53075be0415e2ec8"
+            }
+          ]
+        },
+        {
+          "label": "Before / center-clip",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--standard/geometry.json",
+          "svgSha256": "828a577490d8dace5c0d46c1e6651d1d128da53c151fde398f636a73743037bf",
+          "geometrySha256": "5f366d035e6e7413e9d5d3d4585394a1c9481f3889bbfbd4f1b68c8b33689123",
+          "viewports": [
+            [
+              22078.83,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              22263.83,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": 31123,
+          "selectedEdges": [
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "fa6a79f1f58a587076f8452996c4c584698781c27f4dc0c951f28ca79badb066"
+            },
+            {
+              "id": "n74:1",
+              "source": "n42",
+              "target": "n74",
+              "pathsSha256": "b7cb7bb2cc19e9cf7b96b850ceccca208715b626f7cfa328c8b48df43c4e3814"
+            }
+          ]
+        },
+        {
+          "label": "Probe v2 / dot-box",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-dec--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-dec--standard/geometry.json",
+          "svgSha256": "ed58a263e524f64bc10096d93b5bfe847d9961da94ceb64335c7ad10dcb71eba",
+          "geometrySha256": "c7f5fa905ed8c7fd6bab32ca16b371d167ddc3443111bdb6894fd0f5ae35fab5",
+          "viewports": [
+            [
+              22078.83,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              22263.83,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": 32811,
+          "selectedEdges": [
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "4dbd2eea9133c2d078e60a9e3f7aa55baddc712cc1912eda03501b667e4371c8"
+            },
+            {
+              "id": "n74:1",
+              "source": "n42",
+              "target": "n74",
+              "pathsSha256": "2d63a8209f6209d03b961a30fcc72916bcdccdbbe97c3757f65092e23a12d950"
+            }
+          ]
+        }
+      ],
+      "imageSha256": "2eafe796ffcd2919f2a39ae2e75398189db035313a550b8c9ad40767ab096474"
+    },
+    {
+      "file": "05_adder_standard_input.png",
+      "case": "adder",
+      "view": "standard",
+      "title": "128-bit adder / Standard / input region",
+      "anchor": "n409",
+      "nodePlacementUnchanged": true,
+      "rows": [
+        {
+          "svgUnits": [
+            1000,
+            650
+          ],
+          "anchorOffset": [
+            0,
+            -100
+          ],
+          "highlightEdgeIds": []
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+          "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+          "geometrySha256": "2a12ef68ac6a99daf6075d97f3420e5c98b2bd8b3f047850420f2467eabf807c",
+          "viewports": [
+            [
+              13515.0,
+              20795.04,
+              1000,
+              650
+            ]
+          ],
+          "wholeGraphCrossings": 45673,
+          "selectedEdges": []
+        },
+        {
+          "label": "Before / center-clip",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/geometry.json",
+          "svgSha256": "6f1801f7c050e765cec830378e3fb7fe5190c1ac3ad5fb6743d6b09847fb516e",
+          "geometrySha256": "f55dd821d39576f737c6b760b664023dfe0a58449755b2fdb3cec4b16a21acd1",
+          "viewports": [
+            [
+              12545.28,
+              20876.160000000025,
+              1000,
+              650
+            ]
+          ],
+          "wholeGraphCrossings": 1652,
+          "selectedEdges": []
+        },
+        {
+          "label": "Probe v2 / dot-box",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-adder--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-adder--standard/geometry.json",
+          "svgSha256": "f47e944248243cd2f6a42985ea93649db8ce635f37c10b40cdbfedc3592264b6",
+          "geometrySha256": "49948baac9f0eab0387e08c710499bbb9b6c72e70e87125a9e2e744f67b90988",
+          "viewports": [
+            [
+              12545.28,
+              20876.160000000025,
+              1000,
+              650
+            ]
+          ],
+          "wholeGraphCrossings": 2333,
+          "selectedEdges": []
+        }
+      ],
+      "imageSha256": "bfe7b99b43b8dc6061c8ebf273382f900352477cd98d2d93bf299066ed3cda2a"
+    },
+    {
+      "file": "06_adder_standard_output.png",
+      "case": "adder",
+      "view": "standard",
+      "title": "128-bit adder / Standard / output region",
+      "anchor": "n1275",
+      "nodePlacementUnchanged": true,
+      "rows": [
+        {
+          "svgUnits": [
+            1000,
+            650
+          ],
+          "anchorOffset": [
+            0,
+            100
+          ],
+          "highlightEdgeIds": []
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+          "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+          "geometrySha256": "2a12ef68ac6a99daf6075d97f3420e5c98b2bd8b3f047850420f2467eabf807c",
+          "viewports": [
+            [
+              16178.0,
+              -87.0,
+              1000,
+              650
+            ]
+          ],
+          "wholeGraphCrossings": 45673,
+          "selectedEdges": []
+        },
+        {
+          "label": "Before / center-clip",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/geometry.json",
+          "svgSha256": "6f1801f7c050e765cec830378e3fb7fe5190c1ac3ad5fb6743d6b09847fb516e",
+          "geometrySha256": "f55dd821d39576f737c6b760b664023dfe0a58449755b2fdb3cec4b16a21acd1",
+          "viewports": [
+            [
+              12127.28,
+              -86.0,
+              1000,
+              650
+            ]
+          ],
+          "wholeGraphCrossings": 1652,
+          "selectedEdges": []
+        },
+        {
+          "label": "Probe v2 / dot-box",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-adder--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-adder--standard/geometry.json",
+          "svgSha256": "f47e944248243cd2f6a42985ea93649db8ce635f37c10b40cdbfedc3592264b6",
+          "geometrySha256": "49948baac9f0eab0387e08c710499bbb9b6c72e70e87125a9e2e744f67b90988",
+          "viewports": [
+            [
+              12127.28,
+              -86.0,
+              1000,
+              650
+            ]
+          ],
+          "wholeGraphCrossings": 2333,
+          "selectedEdges": []
+        }
+      ],
+      "imageSha256": "4e3bd2cf9aab5babdd736f5c3d3f160ef9f81f07359a39b21eb25fbefbd8bb6d"
+    },
+    {
+      "file": "07_dec_logic_n74_edge0.png",
+      "case": "dec",
+      "view": "abc",
+      "title": "EPFL dec / Logic / node 74 / edge 0 only",
+      "anchor": "n74",
+      "nodePlacementUnchanged": true,
+      "rows": [
+        {
+          "svgUnits": [
+            700,
+            400
+          ],
+          "anchorOffset": [
+            100,
+            30
+          ],
+          "highlightEdgeIds": [
+            "n74:0"
+          ]
+        },
+        {
+          "svgUnits": [
+            180,
+            130
+          ],
+          "anchorOffset": [
+            25,
+            10
+          ],
+          "highlightEdgeIds": [
+            "n74:0"
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--abc/geometry.json",
+          "svgSha256": "66a310b6ee7738dc55216fe82121d8549555c5ca6443462024f8a02fed35ce10",
+          "geometrySha256": "82ca4664ed519627bb62a6a40657625e4aa4627e00fd41531dfde674d7e63d7c",
+          "viewports": [
+            [
+              22650.0,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              22835.0,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": null,
+          "selectedEdges": [
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "97de03118eb452419b5188620ca406e151aea9f5e7884a0d588fcb27585c7e60"
+            },
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "97de03118eb452419b5188620ca406e151aea9f5e7884a0d588fcb27585c7e60"
+            }
+          ]
+        },
+        {
+          "label": "Before / center-clip",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--abc/geometry.json",
+          "svgSha256": "58d19ec470e32256476bcd554ba141385ddeaeac14c8ccf48afd6cc02bc5b337",
+          "geometrySha256": "437b70584ab056025265a61e75ca13944b18c7ba6e4790430b801faa01203c0c",
+          "viewports": [
+            [
+              22649.83,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              22834.83,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": 31170,
+          "selectedEdges": [
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "dbe08927ae028b7c4aaceef778287e8588eaf0d7167e43fc7fd7a5f2bd21520c"
+            },
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "dbe08927ae028b7c4aaceef778287e8588eaf0d7167e43fc7fd7a5f2bd21520c"
+            }
+          ]
+        },
+        {
+          "label": "Probe v2 / dot-box",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-dec--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/endpoint_probe_v2/epfl-dec--abc/geometry.json",
+          "svgSha256": "a6cd7a019e5f2d85e5cd1f2886c1e017daa7734c41ac204aa46c84bde6b7fcbb",
+          "geometrySha256": "205a4c0ca2fd226fc1d1b104bb48ea31e97bb72cae13b0ffdbcad73401d7be59",
+          "viewports": [
+            [
+              22649.83,
+              -32.039999999999964,
+              700,
+              400
+            ],
+            [
+              22834.83,
+              82.96000000000004,
+              180,
+              130
+            ]
+          ],
+          "wholeGraphCrossings": 32788,
+          "selectedEdges": [
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "9668afc2ea3c5e53faee66e2b215ac624f9e7ce3468eb7039cd797e4435f036e"
+            },
+            {
+              "id": "n74:0",
+              "source": "n32",
+              "target": "n74",
+              "pathsSha256": "9668afc2ea3c5e53faee66e2b215ac624f9e7ce3468eb7039cd797e4435f036e"
+            }
+          ]
+        }
+      ],
+      "imageSha256": "63fa1af002c7661655132709278f44b3ee363d3bda3c741f1cbb29f031921e99"
+    },
+    {
+      "file": "08_i2c_logic_final.png",
+      "case": "i2c",
+      "view": "abc",
+      "title": "EPFL i2c / Logic / same prior review area",
+      "anchor": "n350",
+      "nodePlacementUnchanged": true,
+      "rows": [
+        {
+          "svgUnits": [
+            700,
+            400
+          ],
+          "anchorOffset": [
+            -0.20544999999947322,
+            -11.509593377457804
+          ],
+          "highlightEdgeIds": []
+        },
+        {
+          "svgUnits": [
+            220,
+            150
+          ],
+          "anchorOffset": [
+            -0.20544999999947322,
+            -11.509593377457804
+          ],
+          "highlightEdgeIds": [
+            "n1181:1",
+            "n1265:1"
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-i2c--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-i2c--abc/geometry.json",
+          "svgSha256": "b16929439b5f61388ec83e30ff801c72af397d183b1ce65d5f13089e1fb3ef60",
+          "geometrySha256": "e9e0a1f62f26c577e9cea4fc2cf14e6bada2afa1dc7331a4d3c4b40043104a88",
+          "viewports": [
+            [
+              26392.79455,
+              1429.450406622542,
+              700,
+              400
+            ],
+            [
+              26632.79455,
+              1554.450406622542,
+              220,
+              150
+            ]
+          ],
+          "wholeGraphCrossings": 126478,
+          "selectedEdges": [
+            {
+              "id": "n1181:1",
+              "source": "n350",
+              "target": "n1181",
+              "pathsSha256": "0e701eaccf38e5f7b61d8b3db2ad84adc2c2bdf016c3a4b02825081ce4573a6b"
+            },
+            {
+              "id": "n1265:1",
+              "source": "n350",
+              "target": "n1265",
+              "pathsSha256": "04b4112e89ba03452fbcab6d59b67026114027bf8aeb48bde52e1ed8470f03c2"
+            }
+          ]
+        },
+        {
+          "label": "Before / center-clip",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-i2c--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-i2c--abc/geometry.json",
+          "svgSha256": "6a1f32a8ae9be882dc408837879e67e7713fc90d4f712ab51bee549e2fa33d94",
+          "geometrySha256": "2d1bb9162c3a56dcbcdf7627b8403bc39f8213c563136cb3347ed3f285c03970",
+          "viewports": [
+            [
+              27037.87655,
+              1429.650406622542,
+              700,
+              400
+            ],
+            [
+              27277.87655,
+              1554.650406622542,
+              220,
+              150
+            ]
+          ],
+          "wholeGraphCrossings": 79700,
+          "selectedEdges": [
+            {
+              "id": "n1181:1",
+              "source": "n350",
+              "target": "n1181",
+              "pathsSha256": "128fa554cc6a15f5ef01f3ef24509987850666f2544e88ec893448e571f36191"
+            },
+            {
+              "id": "n1265:1",
+              "source": "n350",
+              "target": "n1265",
+              "pathsSha256": "c5ab19ec9046bac39d88c97934cc4fc27be9c27eddef50f229e452decbb4906d"
+            }
+          ]
+        },
+        {
+          "label": "Final matrix / dot-box",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/full_quality_dot_box_v1/epfl-i2c--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/full_quality_dot_box_v1/epfl-i2c--abc/geometry.json",
+          "svgSha256": "d0797f7c4354b171d96d9ba19220edfb2c369c1ad3d3ec16f667bc3d8fe6833d",
+          "geometrySha256": "49c9997d0ce0bd8bc2773dbd5ec4dc19bdf5a23ce6425177f66337cd87e0c605",
+          "viewports": [
+            [
+              27037.87655,
+              1429.650406622542,
+              700,
+              400
+            ],
+            [
+              27277.87655,
+              1554.650406622542,
+              220,
+              150
+            ]
+          ],
+          "wholeGraphCrossings": 85923,
+          "selectedEdges": [
+            {
+              "id": "n1181:1",
+              "source": "n350",
+              "target": "n1181",
+              "pathsSha256": "57c0306115c245da7d637d6d3a5edfe397eecbba922164fc60efd2e78fcc99bf"
+            },
+            {
+              "id": "n1265:1",
+              "source": "n350",
+              "target": "n1265",
+              "pathsSha256": "1317b43fd15742befccf5729147b2ab7911bb540a027ba36c0f9fb2aa98f584a"
+            }
+          ]
+        }
+      ],
+      "imageSha256": "86804c55922cdfa80831c1c0f27a11ed7eadfcced2591105316924c299e8d252"
+    },
+    {
+      "file": "09_bar_logic_final.png",
+      "case": "bar",
+      "view": "abc",
+      "title": "EPFL bar / Logic / same prior review area",
+      "anchor": "n1201",
+      "nodePlacementUnchanged": true,
+      "rows": [
+        {
+          "svgUnits": [
+            700,
+            400
+          ],
+          "anchorOffset": [
+            -2.3955974084803984,
+            -9.468313566851805
+          ],
+          "highlightEdgeIds": []
+        },
+        {
+          "svgUnits": [
+            220,
+            150
+          ],
+          "anchorOffset": [
+            -2.3955974084803984,
+            -9.468313566851805
+          ],
+          "highlightEdgeIds": [
+            "n1430:0",
+            "n1431:0"
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-bar--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-bar--abc/geometry.json",
+          "svgSha256": "ad11dd155bdd9a69eb36f3ddde2a3aa34efdf5642ba38d52d9dcb819981dff47",
+          "geometrySha256": "e6fc0f83bb078d4f2e887cd043cc00719be17d700804a19413770994a642b09c",
+          "viewports": [
+            [
+              2527.60440259152,
+              618.4516864331481,
+              700,
+              400
+            ],
+            [
+              2767.60440259152,
+              743.4516864331481,
+              220,
+              150
+            ]
+          ],
+          "wholeGraphCrossings": 897873,
+          "selectedEdges": [
+            {
+              "id": "n1430:0",
+              "source": "n1201",
+              "target": "n1430",
+              "pathsSha256": "e6f12eea24a0602cafc634b3c6d96fe8a9d56fe014569e4f44f7d892ad4efd35"
+            },
+            {
+              "id": "n1431:0",
+              "source": "n1201",
+              "target": "n1431",
+              "pathsSha256": "0586be48221996c08c8f09bb2a2d9b3df8396c83c8e3bd94fb603722ab7d9967"
+            }
+          ]
+        },
+        {
+          "label": "Before / center-clip",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-bar--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-bar--abc/geometry.json",
+          "svgSha256": "9202d3183785979e1c165ac3b7d5f2b2cf110bf48fbf33a1fc64a36968811608",
+          "geometrySha256": "3753b77e3ab8de03650a5942c90fc85a6ddcaf5785f830ca4a126323d9bd343f",
+          "viewports": [
+            [
+              2527.59640259152,
+              618.4516864331483,
+              700,
+              400
+            ],
+            [
+              2767.59640259152,
+              743.4516864331483,
+              220,
+              150
+            ]
+          ],
+          "wholeGraphCrossings": 380689,
+          "selectedEdges": [
+            {
+              "id": "n1430:0",
+              "source": "n1201",
+              "target": "n1430",
+              "pathsSha256": "50268c993d2507b6c4d03f9417142a26e16c32bcff70cd71e6d0cda9902e1380"
+            },
+            {
+              "id": "n1431:0",
+              "source": "n1201",
+              "target": "n1431",
+              "pathsSha256": "97e463042916b25d9dd358e3d8589f40fcce9277452c67412c58428d87e68d8a"
+            }
+          ]
+        },
+        {
+          "label": "Final matrix / dot-box",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/full_quality_dot_box_v1/epfl-bar--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/full_quality_dot_box_v1/epfl-bar--abc/geometry.json",
+          "svgSha256": "e977b538962e5314d2e7080f3d707ad7ecc2ce512b740d3e971f83b1b7350443",
+          "geometrySha256": "1c697c876ebf16e54e12fb8751ce7910e6f92a631e1fd3db9c26ca29d56dce22",
+          "viewports": [
+            [
+              2527.59640259152,
+              618.4516864331483,
+              700,
+              400
+            ],
+            [
+              2767.59640259152,
+              743.4516864331483,
+              220,
+              150
+            ]
+          ],
+          "wholeGraphCrossings": 514283,
+          "selectedEdges": [
+            {
+              "id": "n1430:0",
+              "source": "n1201",
+              "target": "n1430",
+              "pathsSha256": "74e4c5ca3a7a52ba6ca57057ec4ca1a3def8df947e5dc51725b5b512126277dd"
+            },
+            {
+              "id": "n1431:0",
+              "source": "n1201",
+              "target": "n1431",
+              "pathsSha256": "97e463042916b25d9dd358e3d8589f40fcce9277452c67412c58428d87e68d8a"
+            }
+          ]
+        }
+      ],
+      "imageSha256": "acaefb7a7101eb085d67d53dc5b17697a661b81b0831b1bcb6f75136769f39d2"
+    }
+  ],
+  "additionalFinalSources": {
+    "report": "extra_final_panels.json",
+    "sourceRun": "full_quality_dot_box_v1",
+    "cases": [
+      "epfl-i2c--abc",
+      "epfl-bar--abc"
+    ]
+  }
+}

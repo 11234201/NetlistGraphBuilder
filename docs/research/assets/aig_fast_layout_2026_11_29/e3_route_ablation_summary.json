@@ -1,0 +1,343 @@
+{
+  "scope": "Standard adder same candidate coordinates, full measured input, fixed curve tolerance .2. Explicit default-off routing/capacity ablations. No performance claim or all-case acceptance.",
+  "preparedPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_boxes/dc_runs/box_probe/epfl-adder--standard/prepared.json",
+  "preparedSha256": "0f49b535c39e3af5e33d7956c150818bdd6758e3d1ea51fa45cd26e78a2d7765",
+  "referenceStyle": {
+    "edgeCount": 2169,
+    "cubicEdgeCount": 2169,
+    "nonStraightFlattenedEdgeCount": 1221,
+    "edgesWithPolylineTurnSignChanges": 1120,
+    "edgesWithHorizontalDirectionChanges": 413,
+    "zeroChordSubpathCount": 0,
+    "cubicSegmentCount": 23935,
+    "polylineLength": 10360978.278752197,
+    "lengthErrorUpperBound": 445.9689191757237,
+    "endpointChordLength": 9656793.619271448,
+    "absolutePolylineTurnRadians": 8393.419020122868,
+    "polylineTurnSignChanges": 18736,
+    "horizontalDirectionChanges": 827,
+    "totalLengthToChordRatio": 1.0729211669259922
+  },
+  "rows": [
+    {
+      "name": "partition",
+      "resultPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_boxes/dc_runs/box_probe/epfl-adder--standard/partition.json",
+      "geometrySha256": "28716f7f4b34b12c98b0e0a5a45c2fc4ae2bb5fa49817b3d37020de3e420e68b",
+      "quality": {
+        "complete": true,
+        "crossings": 1647,
+        "length": 11670505.476181148,
+        "hard": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "style": {
+        "edgeCount": 2169,
+        "cubicEdgeCount": 2169,
+        "nonStraightFlattenedEdgeCount": 1293,
+        "edgesWithPolylineTurnSignChanges": 1224,
+        "edgesWithHorizontalDirectionChanges": 577,
+        "zeroChordSubpathCount": 0,
+        "cubicSegmentCount": 64829,
+        "polylineLength": 11670505.476180429,
+        "lengthErrorUpperBound": 1026.4464732173817,
+        "endpointChordLength": 10256600.78082318,
+        "absolutePolylineTurnRadians": 17879.591329067604,
+        "polylineTurnSignChanges": 28859,
+        "horizontalDirectionChanges": 1015,
+        "totalLengthToChordRatio": 1.1378531470193158
+      },
+      "route": {
+        "direct": 873,
+        "fit": 1021,
+        "legacy": 260,
+        "original": 15,
+        "alignedSections": 0,
+        "skippedNeighbors": 0
+      }
+    },
+    {
+      "name": "source-box",
+      "resultPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_boxes/dc_runs/box_probe/epfl-adder--standard/source-box.json",
+      "geometrySha256": "0328d89a38e5fb878edb5efaeb1a1d5fd1a2674c426bb22fd729af5742e0013b",
+      "quality": {
+        "complete": true,
+        "crossings": 1652,
+        "length": 11651140.408998,
+        "hard": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "style": {
+        "edgeCount": 2169,
+        "cubicEdgeCount": 2169,
+        "nonStraightFlattenedEdgeCount": 1287,
+        "edgesWithPolylineTurnSignChanges": 1199,
+        "edgesWithHorizontalDirectionChanges": 544,
+        "zeroChordSubpathCount": 0,
+        "cubicSegmentCount": 54722,
+        "polylineLength": 11651140.408997716,
+        "lengthErrorUpperBound": 992.2921653530515,
+        "endpointChordLength": 10257281.995851759,
+        "absolutePolylineTurnRadians": 17173.915318367184,
+        "polylineTurnSignChanges": 26954,
+        "horizontalDirectionChanges": 1072,
+        "totalLengthToChordRatio": 1.1358896453962815
+      },
+      "route": {
+        "direct": 879,
+        "fit": 1091,
+        "legacy": 184,
+        "original": 15,
+        "alignedSections": 0,
+        "skippedNeighbors": 2806
+      }
+    },
+    {
+      "name": "partition_256",
+      "resultPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_boxes/dc_runs/box_probe/epfl-adder--standard/partition_256.json",
+      "geometrySha256": "5f215d480253ea366157024ec2951a39f6156c6a07d9982c49a307259eff05cb",
+      "quality": {
+        "complete": true,
+        "crossings": 1505,
+        "length": 11721723.012856895,
+        "hard": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "style": {
+        "edgeCount": 2169,
+        "cubicEdgeCount": 2169,
+        "nonStraightFlattenedEdgeCount": 1293,
+        "edgesWithPolylineTurnSignChanges": 1224,
+        "edgesWithHorizontalDirectionChanges": 592,
+        "zeroChordSubpathCount": 0,
+        "cubicSegmentCount": 30739,
+        "polylineLength": 11721723.012856351,
+        "lengthErrorUpperBound": 1348.8939382361052,
+        "endpointChordLength": 10258857.691571629,
+        "absolutePolylineTurnRadians": 24231.532048123034,
+        "polylineTurnSignChanges": 26514,
+        "horizontalDirectionChanges": 5702,
+        "totalLengthToChordRatio": 1.142595342022004
+      },
+      "route": {
+        "direct": 873,
+        "fit": 1281,
+        "legacy": 3,
+        "original": 12,
+        "alignedSections": 0,
+        "skippedNeighbors": 0
+      }
+    },
+    {
+      "name": "source-box_256",
+      "resultPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_boxes/dc_runs/box_probe/epfl-adder--standard/source-box_256.json",
+      "geometrySha256": "35c418a4f1a54ffdff8c9b8a4d4e3fae31cce16d9a1c2aa2cfae229cab48935c",
+      "quality": {
+        "complete": true,
+        "crossings": 1533,
+        "length": 11637564.424805723,
+        "hard": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "style": {
+        "edgeCount": 2169,
+        "cubicEdgeCount": 2169,
+        "nonStraightFlattenedEdgeCount": 1287,
+        "edgesWithPolylineTurnSignChanges": 1199,
+        "edgesWithHorizontalDirectionChanges": 558,
+        "zeroChordSubpathCount": 0,
+        "cubicSegmentCount": 26755,
+        "polylineLength": 11637564.424806789,
+        "lengthErrorUpperBound": 1013.4951452554084,
+        "endpointChordLength": 10258583.66474064,
+        "absolutePolylineTurnRadians": 18316.234564841136,
+        "polylineTurnSignChanges": 22000,
+        "horizontalDirectionChanges": 3939,
+        "totalLengthToChordRatio": 1.1344221390722569
+      },
+      "route": {
+        "direct": 879,
+        "fit": 1271,
+        "legacy": 7,
+        "original": 12,
+        "alignedSections": 0,
+        "skippedNeighbors": 2806
+      }
+    },
+    {
+      "name": "partition_reserve0",
+      "resultPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_boxes/dc_runs/box_probe/epfl-adder--standard/partition_reserve0.json",
+      "geometrySha256": "6de8ebd78cb59e25c4ae5ab99381b62ac03f9ba200883a4e1035bb91295256af",
+      "quality": {
+        "complete": true,
+        "crossings": 1505,
+        "length": 11628384.071963644,
+        "hard": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "style": {
+        "edgeCount": 2169,
+        "cubicEdgeCount": 2169,
+        "nonStraightFlattenedEdgeCount": 1293,
+        "edgesWithPolylineTurnSignChanges": 1211,
+        "edgesWithHorizontalDirectionChanges": 540,
+        "zeroChordSubpathCount": 0,
+        "cubicSegmentCount": 29910,
+        "polylineLength": 11628384.071962649,
+        "lengthErrorUpperBound": 958.5144545501007,
+        "endpointChordLength": 10258499.733938392,
+        "absolutePolylineTurnRadians": 18057.55580926974,
+        "polylineTurnSignChanges": 25497,
+        "horizontalDirectionChanges": 2539,
+        "totalLengthToChordRatio": 1.1335365183558217
+      },
+      "route": {
+        "direct": 873,
+        "fit": 1281,
+        "legacy": 3,
+        "original": 12,
+        "alignedSections": 0,
+        "skippedNeighbors": 0
+      }
+    },
+    {
+      "name": "source-box_reserve0",
+      "resultPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_boxes/dc_runs/box_probe/epfl-adder--standard/source-box_reserve0.json",
+      "geometrySha256": "c3f3e0b499167c12490d11ddb4cd016c1d2793cf1a1d3215e511fd744e0ef893",
+      "quality": {
+        "complete": true,
+        "crossings": 1543,
+        "length": 11567401.704662224,
+        "hard": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "style": {
+        "edgeCount": 2169,
+        "cubicEdgeCount": 2169,
+        "nonStraightFlattenedEdgeCount": 1287,
+        "edgesWithPolylineTurnSignChanges": 1191,
+        "edgesWithHorizontalDirectionChanges": 537,
+        "zeroChordSubpathCount": 0,
+        "cubicSegmentCount": 23036,
+        "polylineLength": 11567401.704663713,
+        "lengthErrorUpperBound": 707.0329704152431,
+        "endpointChordLength": 10258276.428806406,
+        "absolutePolylineTurnRadians": 13442.256635275124,
+        "polylineTurnSignChanges": 18665,
+        "horizontalDirectionChanges": 3009,
+        "totalLengthToChordRatio": 1.1276164943441311
+      },
+      "route": {
+        "direct": 879,
+        "fit": 1272,
+        "legacy": 6,
+        "original": 12,
+        "alignedSections": 0,
+        "skippedNeighbors": 2806
+      }
+    },
+    {
+      "name": "partition_aligned",
+      "resultPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_boxes/dc_runs/box_probe/epfl-adder--standard/partition_aligned.json",
+      "geometrySha256": "32c8c38a2ea925cfc3e02efd3b2316c1b8fffcbcd689a177001d688d6ed2a820",
+      "quality": {
+        "complete": true,
+        "crossings": 1505,
+        "length": 11729789.856086502,
+        "hard": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "style": {
+        "edgeCount": 2169,
+        "cubicEdgeCount": 2169,
+        "nonStraightFlattenedEdgeCount": 1293,
+        "edgesWithPolylineTurnSignChanges": 1246,
+        "edgesWithHorizontalDirectionChanges": 546,
+        "zeroChordSubpathCount": 0,
+        "cubicSegmentCount": 31627,
+        "polylineLength": 11729789.85608566,
+        "lengthErrorUpperBound": 1357.3409270412603,
+        "endpointChordLength": 10258880.420644803,
+        "absolutePolylineTurnRadians": 24362.712799756537,
+        "polylineTurnSignChanges": 26783,
+        "horizontalDirectionChanges": 6005,
+        "totalLengthToChordRatio": 1.1433791383785723
+      },
+      "route": {
+        "direct": 873,
+        "fit": 1281,
+        "legacy": 3,
+        "original": 12,
+        "alignedSections": 1093,
+        "skippedNeighbors": 0
+      }
+    },
+    {
+      "name": "source-box_aligned",
+      "resultPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_boxes/dc_runs/box_probe/epfl-adder--standard/source-box_aligned.json",
+      "geometrySha256": "c3acd4c6f45a81e8a980c26ed2c31e70718d5b1245ee2a92015aa62c0d3df07b",
+      "quality": {
+        "complete": true,
+        "crossings": 1541,
+        "length": 11650122.855216214,
+        "hard": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "style": {
+        "edgeCount": 2169,
+        "cubicEdgeCount": 2169,
+        "nonStraightFlattenedEdgeCount": 1287,
+        "edgesWithPolylineTurnSignChanges": 1235,
+        "edgesWithHorizontalDirectionChanges": 509,
+        "zeroChordSubpathCount": 0,
+        "cubicSegmentCount": 27683,
+        "polylineLength": 11650122.855217317,
+        "lengthErrorUpperBound": 1025.95472540406,
+        "endpointChordLength": 10258647.16897689,
+        "absolutePolylineTurnRadians": 18562.667249088052,
+        "polylineTurnSignChanges": 22223,
+        "horizontalDirectionChanges": 3962,
+        "totalLengthToChordRatio": 1.1356392966168463
+      },
+      "route": {
+        "direct": 879,
+        "fit": 1272,
+        "legacy": 6,
+        "original": 12,
+        "alignedSections": 1084,
+        "skippedNeighbors": 2806
+      }
+    }
+  ]
+}

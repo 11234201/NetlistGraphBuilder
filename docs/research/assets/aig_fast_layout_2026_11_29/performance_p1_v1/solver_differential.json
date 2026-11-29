@@ -1,0 +1,8 @@
+{
+  "fixtureCount": 34,
+  "fullResultComparisons": 374,
+  "tickAmountComparisons": 1484252,
+  "softCutoffComparisons": 170,
+  "originalCallbackFailureComparisons": 34,
+  "typedStackOnlyAlsoExact": true
+}

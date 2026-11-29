@@ -57,7 +57,14 @@ AIG 主界面接入的 [实施计划](plans/aig_graphviz_integration.md) P0–P5
 
 AIG 的四项 [后续需求](plans/aig_followup_roadmap.md) 独立于基础主界面接入轮次：F-AIG-01（before/after Compare 与默认左右分屏）、F-AIG-02（Netlist → AIG，贯通 cone / Whole / Compare）尚未实施。F-AIG-03（结构重收敛）、F-AIG-04（XOR2/XNOR2/MUX2 识别）已由用户验收，随 `v1.5.2` 提交并推送。当前点相关查询具有见证路径索引限制，N 跳附近查询尚未交付；操作见 [AIG 教程](USER_GUIDE.md#aig-图浏览)，预算与历史验证证据见 [实施计划](plans/aig_structure_analysis.md)。
 
+2026-11-29 AIG专用曲线布局研究已建立 [Graphviz视觉与性能基线](experiments/baseline.md)：包含两种生产视图、9个固定开源EPFL BLIF（含128位adder）及现有语料，共42项尝试，39项完成、3项超时保留。按用户纠正以Graphviz dot源码为主要实现对照；[E1](experiments/aig_fast_layout_e1.md)保留失败，[E2](experiments/aig_fast_layout_e2.md)实现NS坐标、源码排序和样条。[E3自由端点](experiments/aig_fast_layout_e3.md)的dot-box配置42项全部完整hard0，用户已初步验收视觉并授权性能优化，历史交叉/曲率差异不覆盖。[P1性能报告](experiments/aig_fast_layout_p1.md)固定已验收几何，优化排序缓存和NS树存储，逐例验证与旧版一致并进行串行交替计时。生产provider与Simple保持原状；最新范围见[研究路线](plans/roadmap.md)。
+
+[P2全部EPFL统一API比较](experiments/aig_fast_layout_p2.md)已完成18项/108正式样本，几何与候选全部统计保持冻结值。完整model→geometry口径下仅2项中位较快、16项较慢；Standard adder35.509秒对dot64.935秒，priority Standard微弱领先且样本范围重叠。发现旧相对测量保留位置序列化偏移，无边重测17/18漂移；本轮将保真所需的完整Graphviz实时采集计入候选，核心另列，未宣称完全独立或全面提速。后续需解除测量依赖并优化中小图核心，生产与Simple仍未改变。
+
 **当前里程碑进展**：
+
+2026-11-29 用户要求将 AIG 自研布局研究提交冻结，后续有需求再恢复。源码、测试、视觉及性能证据保留，当前停止优化；[冻结记录与恢复入口](plans/aig_fast_layout_freeze.md)优先于上述研究后续安排。生产 AIG 继续使用 Graphviz。
+
 - **阶段 7（已完成）**：模块化单体多领域工作台架构已全面落地，涵盖领域契约与静态注册、`DocumentStore` / `ViewSessionStore` / 命令总线、共享视图流水线与 `Scene` 渲染器、职责解耦的 UI 控制器、版本化存档编解码器（codec）以及内存 AIG 扩展性验证门禁。
 - **阶段 8（进行中）**：跨层 Fanin/Fanout 追踪、Cell/Net 统一聚焦根、可切换的标准逻辑门符号、通用事务化视图历史（View History）、搜索与聚焦解耦以及 Compare 大图按需加载均已完成范围内交付；当前重点围绕交互性能基线、最小化缓存失效与代码审查问题闭环。生产级 AIGER 导入与分析另行独立规划。
 

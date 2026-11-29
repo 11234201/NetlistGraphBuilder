@@ -1,0 +1,182 @@
+{
+  "scope": "Frozen full-graph Scene SVG crops; no layout recomputation, focus graph, rerouting or path retouching. Columns: Graphviz / Before / After. Same canonical anchor, relative offset and drawing-unit scale. Crossings are whole-graph counts, not counts inside each crop.",
+  "case": "epfl-adder",
+  "viewStyle": "standard",
+  "panels": [
+    {
+      "name": "01_adder_standard_input",
+      "title": "128-bit adder / Standard / Input region",
+      "anchor": "n409",
+      "anchorOffset": [
+        0,
+        -100
+      ],
+      "svgUnits": [
+        1000,
+        650
+      ],
+      "highlightEdgeIds": [],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+          "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+          "geometrySha256": "2a12ef68ac6a99daf6075d97f3420e5c98b2bd8b3f047850420f2467eabf807c",
+          "viewport": [
+            13515.0,
+            20795.04,
+            1000,
+            650
+          ],
+          "wholeGraphCrossings": 45673
+        },
+        {
+          "label": "Before / E3 quality",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/geometry.json",
+          "svgSha256": "253d5127fdd3f6240509721e1de721002ac1cd0e790f47229bae30e174c2d661",
+          "geometrySha256": "d0f6d193cb75eaf8beebb8f35354f7dc96b75be8e52c85c3e8bf0ebb8acf07d8",
+          "viewport": [
+            12545.28,
+            20876.160000000025,
+            1000,
+            650
+          ],
+          "wholeGraphCrossings": 1647
+        },
+        {
+          "label": "After / center-fixed fan",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/geometry.json",
+          "svgSha256": "6f1801f7c050e765cec830378e3fb7fe5190c1ac3ad5fb6743d6b09847fb516e",
+          "geometrySha256": "f55dd821d39576f737c6b760b664023dfe0a58449755b2fdb3cec4b16a21acd1",
+          "viewport": [
+            12545.28,
+            20876.160000000025,
+            1000,
+            650
+          ],
+          "wholeGraphCrossings": 1652
+        }
+      ]
+    },
+    {
+      "name": "02_adder_standard_body",
+      "title": "128-bit adder / Standard / Middle region / long edges",
+      "anchor": "n656",
+      "anchorOffset": [
+        0,
+        0
+      ],
+      "svgUnits": [
+        1000,
+        650
+      ],
+      "highlightEdgeIds": [],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+          "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+          "geometrySha256": "2a12ef68ac6a99daf6075d97f3420e5c98b2bd8b3f047850420f2467eabf807c",
+          "viewport": [
+            17869.0,
+            20397.04,
+            1000,
+            650
+          ],
+          "wholeGraphCrossings": 45673
+        },
+        {
+          "label": "Before / E3 quality",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/geometry.json",
+          "svgSha256": "253d5127fdd3f6240509721e1de721002ac1cd0e790f47229bae30e174c2d661",
+          "geometrySha256": "d0f6d193cb75eaf8beebb8f35354f7dc96b75be8e52c85c3e8bf0ebb8acf07d8",
+          "viewport": [
+            16876.28,
+            20476.720000000023,
+            1000,
+            650
+          ],
+          "wholeGraphCrossings": 1647
+        },
+        {
+          "label": "After / center-fixed fan",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/geometry.json",
+          "svgSha256": "6f1801f7c050e765cec830378e3fb7fe5190c1ac3ad5fb6743d6b09847fb516e",
+          "geometrySha256": "f55dd821d39576f737c6b760b664023dfe0a58449755b2fdb3cec4b16a21acd1",
+          "viewport": [
+            16876.28,
+            20476.720000000023,
+            1000,
+            650
+          ],
+          "wholeGraphCrossings": 1652
+        }
+      ]
+    },
+    {
+      "name": "03_adder_standard_output",
+      "title": "128-bit adder / Standard / Output region",
+      "anchor": "n1275",
+      "anchorOffset": [
+        0,
+        100
+      ],
+      "svgUnits": [
+        1000,
+        650
+      ],
+      "highlightEdgeIds": [],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+          "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+          "geometrySha256": "2a12ef68ac6a99daf6075d97f3420e5c98b2bd8b3f047850420f2467eabf807c",
+          "viewport": [
+            16178.0,
+            -87.0,
+            1000,
+            650
+          ],
+          "wholeGraphCrossings": 45673
+        },
+        {
+          "label": "Before / E3 quality",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/geometry.json",
+          "svgSha256": "253d5127fdd3f6240509721e1de721002ac1cd0e790f47229bae30e174c2d661",
+          "geometrySha256": "d0f6d193cb75eaf8beebb8f35354f7dc96b75be8e52c85c3e8bf0ebb8acf07d8",
+          "viewport": [
+            12127.28,
+            -86.0,
+            1000,
+            650
+          ],
+          "wholeGraphCrossings": 1647
+        },
+        {
+          "label": "After / center-fixed fan",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/geometry.json",
+          "svgSha256": "6f1801f7c050e765cec830378e3fb7fe5190c1ac3ad5fb6743d6b09847fb516e",
+          "geometrySha256": "f55dd821d39576f737c6b760b664023dfe0a58449755b2fdb3cec4b16a21acd1",
+          "viewport": [
+            12127.28,
+            -86.0,
+            1000,
+            650
+          ],
+          "wholeGraphCrossings": 1652
+        }
+      ]
+    }
+  ],
+  "nodePlacementUnchanged": true
+}

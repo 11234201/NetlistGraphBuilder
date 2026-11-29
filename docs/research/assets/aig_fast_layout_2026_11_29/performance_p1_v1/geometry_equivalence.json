@@ -1,0 +1,1102 @@
+{
+  "baseline": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/full_quality_dot_box_v1",
+  "baselineSourceTreeSha256": "1e686d7e6f275d73d93e445bee877f2d5962a832c4c2290c0a0c5e475c2f8f6d",
+  "scope": "Candidate on reversed raw node/edge arrays compared with frozen complete accepted geometry and every layout statistic; no quality predicate or reference path is used by layout.",
+  "total": 42,
+  "identical": 42,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "shared-dot",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "54277b4a2e5dd05cde307f53c1611b5a5f98aa5d963e35ad9375c19c1ab7d54c",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 1.1050620000000038,
+        "ordering": 19.356613999999993,
+        "coordinates": 7.596634999999992,
+        "routingAndGeometry": 1.7049379999999985,
+        "visibilityRouting": 15.117436999999995,
+        "total": 45.224954
+      }
+    },
+    {
+      "id": "shared-dot",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "d0a1c56327f0276daa3e33d3b369061360d66659f31e075248f2f071e38f3db2",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 2.047787999999997,
+        "ordering": 0.964886000000007,
+        "coordinates": 0.8684140000000014,
+        "routingAndGeometry": 0.3956529999999958,
+        "visibilityRouting": 5.170224999999988,
+        "total": 9.50668300000001
+      }
+    },
+    {
+      "id": "shared-blif",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "54277b4a2e5dd05cde307f53c1611b5a5f98aa5d963e35ad9375c19c1ab7d54c",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.14186300000000074,
+        "ordering": 1.6446559999999977,
+        "coordinates": 1.0323740000000043,
+        "routingAndGeometry": 0.24569199999999114,
+        "visibilityRouting": 3.1595539999999858,
+        "total": 6.284161999999981
+      }
+    },
+    {
+      "id": "shared-blif",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "d0a1c56327f0276daa3e33d3b369061360d66659f31e075248f2f071e38f3db2",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.5304730000000006,
+        "ordering": 0.3890480000000025,
+        "coordinates": 0.7539489999999773,
+        "routingAndGeometry": 0.19448499999998603,
+        "visibilityRouting": 2.8390210000000025,
+        "total": 4.765811000000014
+      }
+    },
+    {
+      "id": "structure",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "385ce53ce5f606aa966521b591a41105b0f065c82d3903b437aa5336f228ee8f",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.10216400000001613,
+        "ordering": 0.6937029999999993,
+        "coordinates": 1.0136740000000088,
+        "routingAndGeometry": 0.23378500000001168,
+        "visibilityRouting": 1.6572089999999946,
+        "total": 3.7315619999999967
+      }
+    },
+    {
+      "id": "structure",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "bd7c378429382b1e92b7295b6a8ce99cd8ba5d283e0e641bae18b90dcaaa8df6",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.4668059999999912,
+        "ordering": 0.28472099999999045,
+        "coordinates": 0.46800299999998174,
+        "routingAndGeometry": 0.19386400000001913,
+        "visibilityRouting": 1.0299049999999852,
+        "total": 2.4726679999999988
+      }
+    },
+    {
+      "id": "names",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "91f6bc6f69904dac0d0608ca8495ed34cabd1c2fe8bd95b697a239fddfc76620",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.061844999999976835,
+        "ordering": 0.27613600000000815,
+        "coordinates": 0.3555300000000159,
+        "routingAndGeometry": 0.09862200000000598,
+        "visibilityRouting": 0.5072010000000091,
+        "total": 1.3291049999999984
+      }
+    },
+    {
+      "id": "names",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "8369add12ef68750188e5664e2255d5fac72d3f82e4d8e7f337dde077c7bb7ba",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.17600399999997762,
+        "ordering": 0.12978099999997994,
+        "coordinates": 0.29561499999999796,
+        "routingAndGeometry": 0.10934299999999553,
+        "visibilityRouting": 0.5085390000000132,
+        "total": 1.2477269999999976
+      }
+    },
+    {
+      "id": "escaped-labels",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "37cecb0778732205ca9cca83be87a35967eafe563532bc67d076ed879850993f",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.11495800000000145,
+        "ordering": 0.1464509999999848,
+        "coordinates": 0.6190740000000119,
+        "routingAndGeometry": 0.1406159999999943,
+        "visibilityRouting": 1.602357999999981,
+        "total": 2.6536470000000065
+      }
+    },
+    {
+      "id": "escaped-labels",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "dc4bf8e39b54d748e73627dd764520f8bd7f7ce002210def50b5e038f1034239",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.241281999999984,
+        "ordering": 0.09808899999998744,
+        "coordinates": 0.6803060000000016,
+        "routingAndGeometry": 0.1296700000000044,
+        "visibilityRouting": 0.7780229999999904,
+        "total": 1.9577179999999998
+      }
+    },
+    {
+      "id": "duplicate-and",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "8ca0f8f42fcba22cc32bbccba398ff1660442192cc2929bab50b1780a32e21a9",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.061559000000016795,
+        "ordering": 0.22737500000002342,
+        "coordinates": 0.2699619999999925,
+        "routingAndGeometry": 0.08999599999998509,
+        "visibilityRouting": 1.1448549999999784,
+        "total": 1.8243690000000186
+      }
+    },
+    {
+      "id": "duplicate-and",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "45023df629151863f173a3780812dfa9b6dad7a2de389898c6c5d05b579b9a75",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.12561999999999784,
+        "ordering": 0.11399200000002452,
+        "coordinates": 0.19361399999999662,
+        "routingAndGeometry": 0.09880599999999617,
+        "visibilityRouting": 0.4739620000000002,
+        "total": 1.0437530000000095
+      }
+    },
+    {
+      "id": "names-level",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "70432b0a950e9049a7637a3166c88249a9064e75187bbc34a2e9fce8130305e7",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.06823299999999222,
+        "ordering": 0.43320900000000506,
+        "coordinates": 0.4355839999999773,
+        "routingAndGeometry": 0.13004899999998543,
+        "visibilityRouting": 2.5765269999999987,
+        "total": 3.6683670000000177
+      }
+    },
+    {
+      "id": "names-level",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "8369add12ef68750188e5664e2255d5fac72d3f82e4d8e7f337dde077c7bb7ba",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.13143300000001545,
+        "ordering": 0.14383499999999572,
+        "coordinates": 0.2835189999999841,
+        "routingAndGeometry": 0.0896460000000161,
+        "visibilityRouting": 0.5344090000000108,
+        "total": 1.2054449999999974
+      }
+    },
+    {
+      "id": "structure-focused",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "3563a06ae208a95d49578d3a16671707471b9d2f8a0bba04f17ee54c5a3c5891",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.09158800000000156,
+        "ordering": 0.07789199999999141,
+        "coordinates": 0.2499390000000119,
+        "routingAndGeometry": 0.11019799999999691,
+        "visibilityRouting": 0.5378340000000037,
+        "total": 1.0899259999999913
+      }
+    },
+    {
+      "id": "structure-focused",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "3563a06ae208a95d49578d3a16671707471b9d2f8a0bba04f17ee54c5a3c5891",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.22714099999998894,
+        "ordering": 0.05824199999997859,
+        "coordinates": 0.250331999999986,
+        "routingAndGeometry": 0.08220200000002365,
+        "visibilityRouting": 0.4813489999999945,
+        "total": 1.1220449999999857
+      }
+    },
+    {
+      "id": "wide",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "ccbc82f359d6a18e4109aaa354fa9298196be36d6e48b7ef2155c20d33bce56c",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 1.0004399999999976,
+        "ordering": 5.221785000000011,
+        "coordinates": 19.304284999999993,
+        "routingAndGeometry": 2.3653050000000064,
+        "visibilityRouting": 56.796970000000016,
+        "total": 84.71840900000001
+      }
+    },
+    {
+      "id": "wide",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "c1abcf0dd3e01cb726bc4c8235dbefc481c19d1a5504fe40624fb39a4015c541",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 2.2782149999999888,
+        "ordering": 2.92053599999997,
+        "coordinates": 11.54965500000003,
+        "routingAndGeometry": 3.2092289999999934,
+        "visibilityRouting": 65.76203800000002,
+        "total": 85.75217600000002
+      }
+    },
+    {
+      "id": "chain",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "1997d911a66b87f1fa8bc82bae13eb8f55852c52e460fc40ec2c341002f24d04",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 3.0706930000000057,
+        "ordering": 10.246666000000005,
+        "coordinates": 185.24341099999998,
+        "routingAndGeometry": 17.785352999999986,
+        "visibilityRouting": 83.70994200000007,
+        "total": 300.09197400000005
+      }
+    },
+    {
+      "id": "chain",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "66c09c3c4c42d3011779f9ecb2e2d16fd5cd06c3fa2e33f2427814036a03b0c2",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 4.480299000000059,
+        "ordering": 47.192517000000066,
+        "coordinates": 148.3914400000001,
+        "routingAndGeometry": 9.508532999999943,
+        "visibilityRouting": 119.17555300000004,
+        "total": 328.785071
+      }
+    },
+    {
+      "id": "reconvergent",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "5142cd4a0a65e39dec2efadfa7c0d978ba15fec942ca42caa9dc2567edc4f704",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 16.247018000000025,
+        "ordering": 1008.9765280000001,
+        "coordinates": 834.039542,
+        "routingAndGeometry": 49.930647000000135,
+        "visibilityRouting": 618.4141009999998,
+        "total": 2527.660124
+      }
+    },
+    {
+      "id": "reconvergent",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "809cc75bcdd0e50fbdaa6259cf9bc7579b586a6eb256c6c9695e018200fd0b6e",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 9.702984999999899,
+        "ordering": 157.04388599999993,
+        "coordinates": 174.55614800000012,
+        "routingAndGeometry": 18.381015999999818,
+        "visibilityRouting": 415.11556900000005,
+        "total": 774.8597660000005
+      }
+    },
+    {
+      "id": "high-fanout",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "de9636f954e684d54e3dca82045a5bb76a7a77a01536b16909bb9a7dd20c0f07",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 0.5451730000004318,
+        "ordering": 2.7931220000000394,
+        "coordinates": 9.600337000000764,
+        "routingAndGeometry": 1.1937480000005962,
+        "visibilityRouting": 37.693991999999525,
+        "total": 51.85853399999996
+      }
+    },
+    {
+      "id": "high-fanout",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "80398cf6a6cd1ccde6e53461ac28e67409b6b2c7c457709465184ff346fcfc84",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 1.5974040000000969,
+        "ordering": 1.373066000000108,
+        "coordinates": 8.166449000000284,
+        "routingAndGeometry": 1.1578550000003816,
+        "visibilityRouting": 34.716065999999955,
+        "total": 47.04309900000044
+      }
+    },
+    {
+      "id": "epfl-ctrl",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "d7bb8c5b807f9c0a70ac2242c92ea932069403ec013c4120532dba733b59f2a9",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 1.1031880000000456,
+        "ordering": 71.11609700000008,
+        "coordinates": 46.6735920000001,
+        "routingAndGeometry": 3.451677000000018,
+        "visibilityRouting": 117.11455699999988,
+        "total": 239.4914260000005
+      }
+    },
+    {
+      "id": "epfl-ctrl",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "a458e3f2857e3704b33cbff8c1738cd594f628ff731b7757018993d1032a8dc4",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 5.53933699999925,
+        "ordering": 19.57668300000023,
+        "coordinates": 35.00756000000001,
+        "routingAndGeometry": 3.007571000000098,
+        "visibilityRouting": 102.19412199999988,
+        "total": 165.35944599999948
+      }
+    },
+    {
+      "id": "epfl-int2float",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "b44f2505ba45a98ca9a796b04f69aa302320573e6f13a3ff7fa71acfd775d176",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 1.4504170000000158,
+        "ordering": 124.58811500000047,
+        "coordinates": 58.70697399999972,
+        "routingAndGeometry": 4.3093870000002426,
+        "visibilityRouting": 185.49349100000018,
+        "total": 374.58276599999954
+      }
+    },
+    {
+      "id": "epfl-int2float",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "ea3de49fccbc9fc98269358447466244558fd23c23c3d97fccdd86f3f3cfadc2",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 6.517274999999245,
+        "ordering": 60.725875999999516,
+        "coordinates": 78.32840000000033,
+        "routingAndGeometry": 4.359508999999889,
+        "visibilityRouting": 157.06731599999966,
+        "total": 307.0331639999995
+      }
+    },
+    {
+      "id": "epfl-router",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "e05c3e8f510c3bf8649a9fce7e76812cc858a2f6de2eba296456bdc2fd0afd46",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 3.5573379999996178,
+        "ordering": 267.1184910000002,
+        "coordinates": 404.3152799999998,
+        "routingAndGeometry": 14.615311999999903,
+        "visibilityRouting": 248.40000500000042,
+        "total": 938.04709
+      }
+    },
+    {
+      "id": "epfl-router",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "94191e7e27889f253af56b2d0e341da14f11b12f4b6a85f8fcd26bb2db4e22fd",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 4.921839999999975,
+        "ordering": 56.318937000000005,
+        "coordinates": 134.041338,
+        "routingAndGeometry": 8.151573999999528,
+        "visibilityRouting": 154.34711499999958,
+        "total": 357.81811599999946
+      }
+    },
+    {
+      "id": "epfl-cavlc",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "0aceefc56a982e73773ba1d5b1a1c6dc7a7a9b6f80ff3245918ee8a9a9742695",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 5.371643999999833,
+        "ordering": 717.3840820000005,
+        "coordinates": 248.23783000000003,
+        "routingAndGeometry": 11.12875299999996,
+        "visibilityRouting": 669.5730939999994,
+        "total": 1651.738123
+      }
+    },
+    {
+      "id": "epfl-cavlc",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "3a538eb94af0ccd1d8a4962da7e097a4dcd6d1a428690177bb8643004f9c4a68",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 19.16556799999853,
+        "ordering": 289.94464100000005,
+        "coordinates": 252.66194499999983,
+        "routingAndGeometry": 17.14230900000075,
+        "visibilityRouting": 563.6500429999996,
+        "total": 1142.6095700000005
+      }
+    },
+    {
+      "id": "epfl-dec",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "c7f5fa905ed8c7fd6bab32ca16b371d167ddc3443111bdb6894fd0f5ae35fab5",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 1.4078879999997298,
+        "ordering": 38.738148000000365,
+        "coordinates": 42.83919599999899,
+        "routingAndGeometry": 4.23580899999979,
+        "visibilityRouting": 836.8608639999984,
+        "total": 924.1339100000005
+      }
+    },
+    {
+      "id": "epfl-dec",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "205a4c0ca2fd226fc1d1b104bb48ea31e97bb72cae13b0ffdbcad73401d7be59",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 3.2325479999999516,
+        "ordering": 17.531355999999505,
+        "coordinates": 46.0879019999993,
+        "routingAndGeometry": 3.9831689999991795,
+        "visibilityRouting": 815.5924720000003,
+        "total": 886.4696600000007
+      }
+    },
+    {
+      "id": "epfl-priority",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "da730c3b7b0647fd9fcf34df7e32706307a8ee246e3eb98c3e5455cca28dd61c",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 22.401734000000943,
+        "ordering": 13564.652803,
+        "coordinates": 3096.0334660000008,
+        "routingAndGeometry": 189.50268700000015,
+        "visibilityRouting": 2973.990859999998,
+        "total": 19846.642728
+      }
+    },
+    {
+      "id": "epfl-priority",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "afa66bedad7731961a5d4eadcd0bdc78b484121ff15d8fec95d41b9142a2d6c0",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 81.20912400000088,
+        "ordering": 143.99102700000003,
+        "coordinates": 1008.2122859999981,
+        "routingAndGeometry": 20.402502000000823,
+        "visibilityRouting": 296.95226000000184,
+        "total": 1550.8157820000015
+      }
+    },
+    {
+      "id": "epfl-i2c",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "1c05697e66141a8675fec95d035d80add7d619dba5d80fd9f7558c64b664be61",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 9.354595000004338,
+        "ordering": 3636.8461619999944,
+        "coordinates": 3079.490890000001,
+        "routingAndGeometry": 24.797685999998066,
+        "visibilityRouting": 1209.3313750000016,
+        "total": 7959.871374000002
+      }
+    },
+    {
+      "id": "epfl-i2c",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "81d32dbeecd7279af36eb9608ab94c103864dac5141e9dd081da404b54894558",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 104.85787900000287,
+        "ordering": 885.821358000001,
+        "coordinates": 1218.8337900000042,
+        "routingAndGeometry": 22.56891700000415,
+        "visibilityRouting": 881.6397900000011,
+        "total": 3113.777571999999
+      }
+    },
+    {
+      "id": "epfl-adder",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "49948baac9f0eab0387e08c710499bbb9b6c72e70e87125a9e2e744f67b90988",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 49.20567499999743,
+        "ordering": 13344.244629,
+        "coordinates": 26119.188806000006,
+        "routingAndGeometry": 313.8910820000019,
+        "visibilityRouting": 3684.922052000009,
+        "total": 43511.50799199999
+      }
+    },
+    {
+      "id": "epfl-adder",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "c5317be6fbdd8e2044ebc7838bf3015ad406c2a2f7682f5f1c9f487acb8c460e",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 27.70360699998855,
+        "ordering": 47.867018999997526,
+        "coordinates": 496.5054119999986,
+        "routingAndGeometry": 16.78287999999884,
+        "visibilityRouting": 97.57404200000747,
+        "total": 686.4796040000074
+      }
+    },
+    {
+      "id": "epfl-bar",
+      "viewStyle": "standard",
+      "status": "identical",
+      "geometrySha256": "2989156b8abc1ee87e40abf6581c29ba8d85ae110eccead6ee86ca7791eeae18",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 13.115509000010206,
+        "ordering": 11484.07475700001,
+        "coordinates": 5688.39422799999,
+        "routingAndGeometry": 52.87582699999621,
+        "visibilityRouting": 3523.450588000007,
+        "total": 20761.966621999993
+      }
+    },
+    {
+      "id": "epfl-bar",
+      "viewStyle": "abc",
+      "status": "identical",
+      "geometrySha256": "8bdad810c10e60ea513be3c69c8ef039396950f3e730ed543a40956cc67c4b80",
+      "allStatsIdentical": true,
+      "inputImmutable": true,
+      "permutationGeometry": true,
+      "baselineQualityReusedBecauseGeometryIdentical": true,
+      "hard": {
+        "node": 0,
+        "rawNode": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "self": 0,
+        "nodeBox": 0
+      },
+      "timingsMs": {
+        "ranksAndProperGraph": 225.3833799999993,
+        "ordering": 2075.3572589999967,
+        "coordinates": 1690.8460899999918,
+        "routingAndGeometry": 46.20290400000522,
+        "visibilityRouting": 2180.8562269999966,
+        "total": 6218.704347000006
+      }
+    }
+  ]
+}

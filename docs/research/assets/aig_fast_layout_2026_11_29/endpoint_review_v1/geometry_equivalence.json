@@ -1,0 +1,145 @@
+{
+  "comparison": "Parsed JSON deep equality; dict key order and JSON whitespace ignored.",
+  "cases": [
+    {
+      "case": "epfl-router--abc",
+      "geometryEqual": true,
+      "topLevelChangedKeys": [],
+      "nodesEqual": true,
+      "boundsEqual": true,
+      "edgeIdSetsEqual": true,
+      "edgeArrayOrderEqual": true,
+      "edgeCount": 544,
+      "changedEdgeCount": 0,
+      "changedEdgeExamples": [],
+      "changedNodeIds": [],
+      "selectedEdges": [
+        {
+          "id": "po12:0",
+          "equal": true,
+          "changedKeys": [],
+          "source": "n0",
+          "target": "po12",
+          "pathsEqual": true,
+          "arrowsEqual": true
+        },
+        {
+          "id": "po15:0",
+          "equal": true,
+          "changedKeys": [],
+          "source": "n0",
+          "target": "po15",
+          "pathsEqual": true,
+          "arrowsEqual": true
+        },
+        {
+          "id": "po20:0",
+          "equal": true,
+          "changedKeys": [],
+          "source": "n0",
+          "target": "po20",
+          "pathsEqual": true,
+          "arrowsEqual": true
+        }
+      ]
+    },
+    {
+      "case": "epfl-dec--abc",
+      "geometryEqual": true,
+      "topLevelChangedKeys": [],
+      "nodesEqual": true,
+      "boundsEqual": true,
+      "edgeIdSetsEqual": true,
+      "edgeArrayOrderEqual": true,
+      "edgeCount": 864,
+      "changedEdgeCount": 0,
+      "changedEdgeExamples": [],
+      "changedNodeIds": [],
+      "selectedEdges": [
+        {
+          "id": "n74:0",
+          "equal": true,
+          "changedKeys": [],
+          "source": "n32",
+          "target": "n74",
+          "pathsEqual": true,
+          "arrowsEqual": true
+        },
+        {
+          "id": "n74:1",
+          "equal": true,
+          "changedKeys": [],
+          "source": "n42",
+          "target": "n74",
+          "pathsEqual": true,
+          "arrowsEqual": true
+        }
+      ]
+    },
+    {
+      "case": "epfl-dec--standard",
+      "geometryEqual": true,
+      "topLevelChangedKeys": [],
+      "nodesEqual": true,
+      "boundsEqual": true,
+      "edgeIdSetsEqual": true,
+      "edgeArrayOrderEqual": true,
+      "edgeCount": 864,
+      "changedEdgeCount": 0,
+      "changedEdgeExamples": [],
+      "changedNodeIds": [],
+      "selectedEdges": [
+        {
+          "id": "n155:0",
+          "equal": true,
+          "changedKeys": [],
+          "source": "n37",
+          "target": "n155",
+          "pathsEqual": true,
+          "arrowsEqual": true
+        },
+        {
+          "id": "n155:1",
+          "equal": true,
+          "changedKeys": [],
+          "source": "n43",
+          "target": "n155",
+          "pathsEqual": true,
+          "arrowsEqual": true
+        },
+        {
+          "id": "n74:0",
+          "equal": true,
+          "changedKeys": [],
+          "source": "n32",
+          "target": "n74",
+          "pathsEqual": true,
+          "arrowsEqual": true
+        },
+        {
+          "id": "n74:1",
+          "equal": true,
+          "changedKeys": [],
+          "source": "n42",
+          "target": "n74",
+          "pathsEqual": true,
+          "arrowsEqual": true
+        }
+      ]
+    },
+    {
+      "case": "epfl-adder--standard",
+      "geometryEqual": true,
+      "topLevelChangedKeys": [],
+      "nodesEqual": true,
+      "boundsEqual": true,
+      "edgeIdSetsEqual": true,
+      "edgeArrayOrderEqual": true,
+      "edgeCount": 2169,
+      "changedEdgeCount": 0,
+      "changedEdgeExamples": [],
+      "changedNodeIds": [],
+      "selectedEdges": []
+    }
+  ]
+}

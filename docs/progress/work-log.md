@@ -1302,3 +1302,259 @@ human review question for sop001/eq006/dp002; no overall acceptance or default p
 
 - 最终补齐新 AIG 文档提交时两侧列表滚动位置重置；6/6 主界面测试及 Windows 实际包烟测再通过。独立验证包最终 SHA-256 更新为 `496951cb61887ba97079f6649dfd731a53832b76acb175cc353efe64cbd4babc`（上文 hash 为首轮包的历史记录）。
 - 重跑命令曾误用 Graphviz 独立脚本的 NGB_CHROMIUM_PATH 给工作台脚本，导致找不到 Playwright 默认浏览器；按既有 NGB_CHROME 指定已安装 Chrome 后6/6通过。已在验收文档分别记录两个环境变量，未下载浏览器或扩大本机计算范围。
+
+## 2026-11-29 AIG-B0–B3 开始
+
+- 用户目标：建立 Graphviz dot 视觉效果基线，研究 ELK Layered 代码；最终提高性能并保持视觉与布局质量。已确认允许坐标/曲线不同。
+- 已读 project-lifecycle、competition-flow、linux-ssh-workspace，以及项目约束和 AIG 曲线边界。先前对话中的只读调研属于背景，不冒充本轮实验。
+- 环境检查：HEAD `3e4995310474052c828a8e5345c31a0d600b0051`；工作树存在用户 Netlist/launcher 等修改，保留。SSH `mfs-remote` 非交互可用，项目父目录已有多项实验，采用新隔离目录。
+- 执行前计划：先固定语料与两种生产策略，建立有界采集器及基线测试；源码研究并行；远端真实运行，保存完整几何/SVG/指标与失败；视觉检查后形成报告和实验路线。
+- 验收：可复跑、源与输入可追溯、完整图与 Focused 分离、确定性与失败可见；不宣称未实现的加速。原始工具输出尚未产生。
+
+### AIG-B0 环境与语料核查
+
+- 远端独立目录已建立：`/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035`；转移1257份已跟踪/相关未跟踪源码文件，压缩快照约5.8MB，`snapshot_manifest.json` 保存逐文件字节哈希。不含 `.git`、密钥、依赖目录或历史 dc_runs。
+- 源码快照 `npm test` 在远端启动，日志 `dc_runs/npm_test.log`。正式布局计时将在单测结束后运行，避免本任务自身竞争CPU。
+- 语料核查已写入 `docs/research/dataset-survey.md`。源码研究和工具实现分别并行，未改生产布局。
+- 执行偏差：一次包含嵌套 Python 引号的 SSH 探测没有运行预期命令；简化为只读 shell 命令后确认 Node v24.16.0、已有图像渲染虚拟环境和 ELK 固定源码目录。无远端覆盖。
+
+### AIG-B0 范围追加：开源 BLIF 与 128 位加法器
+
+- 用户要求丰富视觉对比用例，并查找此前性能对比过的128位加法器。
+- 扩充计划：在原有12语料/两视图基础上追加官方 EPFL 组合BLIF的加法器、移位器、译码/编码、转换、路由及控制类。锁定来源commit、许可与逐文件哈希，原始开源数据放open_source，必要AND2转换与日志放任务dc_runs。
+- 定位历史：本地已跟踪样例未发现128位加法器；正在核查相关旧聊天与远端已有mockturtle/EPFL语料。不能将新获取的同名算例当成历史同字节文件。
+- 工具新增可选外部corpus manifest入口；失败case继续纳入汇总。完整大图超时也必须保留，不只展示成功子图。
+
+### AIG-B1/B3 第一批完成
+
+- 新增研究采集器已在远端通过7项专项测试，包括真实WASM、几何破坏负对照、超时/取消、跨Worker原始异常、外部manifest与禁止覆盖。
+- `builtin_baseline`：12语料×2view共24/24完成，shared DOT/BLIF在两view语义与几何相等；重复与排列检查全部通过。
+- 代表warm engine API中位数：长链Standard/Logic约222/299ms；重汇聚约1812/1937ms。该口径含Graphviz render与JSON解码，3次样本不作可靠P95估计。
+- 最终源码快照 `npm test`：1706通过、1跳过、0失败，共1707项；日志 `dc_runs/npm_test_final.log`。所有采集发生在单测之外。
+- CairoSVG2.9.1/Pillow12.3.0图册已生成并复核：shared/structure/names/Focused两模式8图，节点形状、箭头、反相虚线与边界标签正常；不是浏览器首帧指标或全图避障证明。
+- 开源EPFL追加语料仍在获取验证中，本阶段尚未收尾。独立代码审查推动补齐Scene唯一边身份、成对失败日志及vendor实际版本校验；曲线交叉/穿节点指标明确未实现，不伪报零。
+
+### AIG-B0-D / B1 / B2 / B3 收尾（2026-11-29）
+
+- 官方EPFL固定82d8cc…的9份原始BLIF全部验证Git blob/SHA-256与生产导入，均为两输入，无ABC转换；保留MIT许可。已收入tests/fixtures/aig/epfl（约274KB），可离线复跑。
+- 128位adder：256PI/129PO/1020AND；布局显示1405节点/2169边。官方AIG与既有mockturtle副本字节一致。相关旧聊检索发现4/16/64位历史测试，尚未证明旧128位聊天输入身份，报告明确不混用旧数据。
+- EPFL完整图两视图18项：15完成、priority/adder/bar的Standard均layout-cold超20秒；Logic View全部完成。adder Logic warm中位数828.60ms，bar5478.24ms。退出码1和原始scope/stack失败JSONL均保留，不将有失败的采集写成全绿。
+- 总矩阵42项尝试，39成功SVG，3超时；成功项排列/重复一致且bbox重叠筛查0。曲线交叉/穿节点指标仍null，未来补独立评价器。
+- 新增离线语料校验与109组128位独立BigInt算术oracle：2/2通过；基线工具7/7，Python准备器4/4；最终远端完整npm test1708通过、1跳过、0失败（1709总数）。日志dc_runs/npm_test_epfl_final.log。未修改生产布局，无需Netlist mapped或发布重建。
+- 图像检查：小图8图、EPFL ctrl/router/adder/bar两模式概览及局部窗口。确认曲线/箭头/反相/标签基线；adder长斜线和bar扁宽全图在Fit时不可读，ctrl/bar通道拥挤，均记录为参考局限，不将计算完成当可读性通过。CairoSVG2.9.1/Pillow12.3.0，Arial替代为Liberation Sans。
+- 固定ELK源码调研与方法文档完成，明确样条模式风险、成对依赖扫描、长边dummy候选与尚未完成的Graphviz源码审计。路线E1–E3仍planned，不声称已有高性能新后端。
+- 本地只回传小型指标/预览及4.3MB压缩图册（展开55MB，39原始生产SVG/42outcome），大原始几何和日志仍在远端任务dc_runs。图册SHA256 c87945948fcf18c54a7e46959fe7bbad957ef20d442628afd8c5e361dc1b52eb。
+- 文档链接检查932项、0缺失，git diff --check通过；最终源码快照身份由manifest确定，其他聊天新产生的无关工作树修改保留。未暂存、提交或推送。
+- 阶段完成：B0–B3与B0-D已完成基线交付，失败原样纳入基线。下一阶段入口为曲线质量评价/独立留出集和相位profiling，然后按证据选择专用分层/排序/曲线路由原型。
+
+### AIG-E1 开始（2026-11-29）
+
+- 用户授权继续自研 AIG 曲线后端并重点验证128位加法器；沿用已确认的视觉/质量一致、坐标和路径可不同口径。
+- 已检查工作区：其他聊天的 Netlist/launcher 修改现已暂存，全部保留；本轮只新增独立研究模块和测试，追加本路线文档，不修改生产布局。
+- 执行前计划已追加 E1-Q/P/C/V。先完成独立质量评价和中性 measured DAG 原型；节点样式/尺寸使用固定测量输入且丢弃参考坐标与路径，显式记录 measurement 排除项。远端新目录运行，不覆盖 B0–B3 冻结证据。
+- 下一步：并行开发评价器和分层/曲线路由核心，主代理负责测量边界、对照采集、远端验证与图像审核。
+
+### AIG-E1-Q/P 首次运行
+
+- 新隔离目录 `/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e1`；当前工作树相关1235文件快照4.85MB，未覆盖旧基线。首次远端18项测量/曲线负对照/研究Worker测试全部通过，日志 `dc_runs/boundary_tests_01.log`。
+- 原型已实现独立DAG分层、有界median/barycenter sweep、Fenwick交叉代理、isotonic坐标压紧和逐层通道三次曲线；借鉴ELK相位设计，但不是完整BK或ELK spline代码移植。没有生产src改动。
+- adder首轮两view在候选路由阶段拒绝非单调通道，失败完整保存 `dc_runs/adder_initial`。初步定位名义width/height与实际Graphviz绘制轮廓存在量化差，需要以实际shape包络保护通道；尚未把此轮当成功测量。
+- 同一评价器首次计算冻结Graphviz adder Logic报告46个疑似curve/node、643交叉；ctrl Logic为0个curve/node、2683交叉。正在独立核查疑似碰撞是否为源端点裁切误差，不放宽整条关联边的避障。
+- 审查发现冻结artifact身份与参考重计结果需要更严核验，正在补来源哈希/真实pipeline测试；所有原始失败保留。
+
+### AIG-E1-P 反向分层实验决策
+
+- 原型通用shape包络修复后7项核心测试通过；adder_v02两view完成且重复/排列通过。Standard中位1163.56ms、80139dummy；Logic中位870.90ms、63885dummy，尚未优于828.60ms冻结Graphviz API基线。
+- Logic最后一次warm分阶段：prepare27.21ms、ordering520.81ms、coordinates90.77ms、routing232.01ms；证据支持跨层展开为当前原型瓶颈，不能据此断言Graphviz内部瓶颈相同。
+- 原型评价初轮因路径字符/候选预算返回incomplete，未报告零违规。将使用固定较大离线预算对两后端统一复核，保持旧记录。
+- 受控下一步先写入计划：仅Logic允许所有有富余层数节点反向拓扑收紧至最早后继之前，不只移动PI；保留旧input-only政策作为消融。Standard保持原层约束。
+- Graphviz疑似46个穿节点全部为自己的source，44个PI和2个AND，实测微小裁切侵入。评价器新增严格限长度/深度的endpoint裁切单列，不豁免后续重入或非关联节点。
+
+### AIG-E1-P v03 阶段证据
+
+- adder_v03：反向拓扑收紧630个节点，将Logic dummy63885→381、跨度66054→2550；5次warm候选中位36.08ms（28.25–59.45ms），同轮生产Graphviz render+JSON中位822.57ms（810.68–828.27ms），每次重计几何与冻结参考一致。该差值仍排除候选字体测量，不标作端到端加速。
+- Standard保留层约束，仍80139dummy，中位994.81ms，可完成但缺已完成的同view Graphviz视觉参考；不能用20秒超时算倍数。
+- 独立评价完成：Logic硬curve/node0、arrow/node0、node bbox0、自交0；但交叉1741对参考643、共线1000对0、总线长比1.836，质量拒绝。Standard共线923，亦拒绝。对应全部约束/原始裁切侵入记录保留。
+- 首轮实际SVG复核显示旧input-only图有大量长通道，视野/局部密度差；不能将布局可计算视为可读性。下一项端点几何排序实验已先记入计划。
+- 测量/质量/研究工具真实流水线及篡改负控测试累计32项通过；新分层专项等待最终完整测试一起确认。
+
+### 用户纠正主要源码参考方向
+
+- v04端点排序将adder Logic共线1000→0、实际交叉1741→1421，等于当前proper-layer代理，证明该版本路由没有额外增加交叉；Graphviz仍643，线长比1.794，质量仍拒绝。5次warm候选38.39ms、同轮Graphviz826.18ms，不作为等质加速结论。
+- 用户指出中间对比图效果不好，询问源码参考深度；已明确当前是简化独立原型，不是Graphviz或ELK逐相位复现，完整BK未实现。
+- 随后用户明确主要指Graphviz，ELK属于Netlist路线且未必适配AIG。接受纠正：撤回优先ELK/BK安排。该轮仅只读ELK greedy源码，未写入greedy代码。后续以固定Graphviz源码逐阶段对照为主，保留现有结果为失败对照，不切换生产后端。
+- 下一步先补齐Graphviz固定版本源码和相位差分，定位rank、排序和坐标/曲线各自差距，再选择实现，不继续照搬Netlist路线。
+
+### AIG-E1-D1 源码与层分配差分
+
+- Graphviz16.1.0官方完整源码取得并校验，路径 `/home/wzh/open_source/graphviz-16.1.0-aig-research/graphviz-16.1.0`；官方包SHA256 `0f661718f3e5268dc3bad0fb53ab646605d26db70f4080799aff1dc2f61783c3`，tag commit `e41c710710be080ad37af1b51c6e2f8beffa9ee5`，EPL-2.0。关键源码逐文件hash留在父目录 `source_files.sha256`。
+- `audit_reference.mjs`只读对比冻结Graphviz与v04：adder Logic的1405节点层分配逐节点相同，均257 occupied ranks、跨度2550、381 implied dummy、最大跨度3。不会把参考坐标或层序输入候选算法。
+- 源码揭示实际不同：rank使用network simplex；position以节点顺序间距约束和边SLACKNODE构造辅助图后network simplex（不是BK）；mincross有双初序、跨度加权median及transpose；spline是box通道→polygon→shortest path→受障碍约束的拟合。原型isotonic和固定逐层点并非这些相位的等价实现。
+- 先在已一致的rank基础上隔离排序实验E1-D1，计划已登记；原型v04全42case矩阵作为失败对照保留。后续视觉不足仍须继续坐标/曲线相位，不能只凭交叉下降晋级。
+
+### AIG-E1-D1 完成专项，继续坐标差分
+
+- 真实Graphviz源码参考排序v05：adder Logic proper与最终曲线均639交叉（参考643），5次warm候选93.46ms、同轮Graphviz819.06ms。节点/箭头碰撞、自交、共线和端点侵入均0，重复/排列通过。
+- 图像同节点裁剪仍显示原型较规则的S弯，线长301370.82对188245.44，比例1.601；整体视觉尚未达标。下一步已登记E1-D3：只平移整层验证dot水平长度目标的可解子空间，不冒称完整坐标NS移植。
+- v04全矩阵42/42完成，其中priority/bar两view曲线评价触发固定20M候选预算返回incomplete。7项微小source舍入侵入已独立定位并通过明确endpointClearance=0.001保护原型序列化出口，不放宽评价器。
+- dot源码内置phase=1/2/3允许同生产WASM采集rank/order/placement；已实现独立Worker相位oracle，真实4阶段及失败路径测试通过、adder采集完成。native辅助构建也成功，原源码不修改、未系统安装；native耗时不用于WASM性能比较。
+
+### AIG-E1-D3 完成专项
+
+- v06一次整层中位数平移将proper段水平L1从218122.50降至122624.28；总曲线长度比从1.601降至1.147，交叉仍639且所有碰撞/重叠0，5次warm中位95.72ms。整体由窄直立变为连贯斜向；实际同节点局部图仍有强制竖向接入造成的S弯。
+- 下一步已登记E1-D4：依据AIG无固定物理端口与dot最短路径原则，先验证安全可见的相邻层直线，按真实形状和箭头独立避障，仅在通过时替换，跨层/平行边保留通道。它是受控子集实验，不冒称完整Graphviz样条移植。
+
+### AIG-E1-D4 与全矩阵初次收尾
+
+- v07 adder Logic：1914条相邻层边通过直线与箭头避障，255条长边保持曲线；交叉639对dot643，线长192701.81对188245.44（1.02367倍），各类碰撞/共线/端点侵入0。5次warm候选137.84ms，同轮Graphviz811.01ms；测量成本边界不变。实际同节点图明显减少了S弯，保留完整SVG与概览/局部对比。
+- 完整矩阵 `full_dot_v07` 为41完成/1失败；Standard adder在coordinates阶段达到50,000,001 work而失败，原stack/diagnostic已保存。其余完成项34通过必要数值筛查（仍需视觉复核），3项交叉高于参考，priority/bar的4项评价预算不足。未把这组实验宣布为产品等质通过。
+- 按E1-D5计划给有界排序搜索单独子预算，保持原总上限，恢复最佳完整排序而非耗尽后失去可行结果；所有失败和参数版本保留。
+- 同固定源码native与生产WASM：adder phase2的1405节点rank/order完全一致；phase3比较经源码%.5g逐值量化解释后全部相容，原0.48点差异/旧失败仍保存，不声称内部double完全一致。
+
+### AIG-E1-D5 与最终验证检查点
+
+- `full_dot_final` 42/42计算完成；Standard adder通过30M搜索子预算恢复best，总work34,515,883（低于不变50M），warm中位3172.94ms，几何/重复/排列通过，明确searchTruncated warning。该view没有成功的Graphviz视觉参考，仍不宣称等质或精确加速。
+- Logic adder最终配对5次中位143.51ms（133.14–184.46），Graphviz805.93ms（799.60–811.05）；交叉639/643、线长1.02367倍、全部碰撞/共线0；图形hash `9b088fe8b232ccf578daafc1784d15435224f38fc001eaeeb96cf5731a14141c`。
+- 最终42矩阵：34项必要数值筛查通过但尚需视觉判断，ctrl两view/router Logic共3项交叉高于参考，priority/bar两view共4项评价超过固定候选预算，另adder Standard参考不可用。全部状态保留，不宣布全后端达到目标。
+- focused final共46/46通过；常规benchmark选用默认native-layered全节点128/512/1024各1次，全部routed、违规0，仅作未修改产品链的冒烟，不作为AIG加速证据。
+- 首次完整npm test 1754通过/1跳过/2失败，定位为初始远端源码快照遗漏root index.html/styles.css，两个失败都读缺失index；补传这两个原样文件后在新日志 `npm_test_complete.log` 重跑，旧失败日志保留。没有修改产品代码来修复快照问题。
+- 工作期间另一聊天已提交其既有修改，当前HEAD变为c67a1d6d…；已逐字节核对442份src/Graphviz文件与远端计时快照一致。本任务未暂存、提交或推送。
+
+### AIG-E1-D6 用户曲线反馈与开始记录
+
+- 前一版完整npm test最终1756通过、1跳过、0失败（1757项）；远端`dc_runs/npm_test_complete.log`保留。42项图册/adder同节点局部PNG已生成，但尚不标记视觉验收完成。
+- 用户新反馈“弯折的曲线好丑”；实际复核`full_dot_final/adder_detail.png`，相邻层已经直线，但255条跨层边仍经过每层dummy并被强制竖直切线，局部呈不自然的重复S弯。这是路由策略限制，不能以交叉639优于643来否认视觉问题。
+- 在E1-D6固定节点布局，先试验跨层唯一边的安全可见直线；参考Graphviz最短路径原则而非ELK正交路由。旧结果保留为消融；新候选必须通过独立几何检查、排列和同节点图，测试/渲染继续在既有mfs-remote工作区执行。
+
+- D6 `adder_d6_visible_all`：尝试255条长边，54条直线通过、201条被shape遮挡；全2169边交叉仍639、碰撞/共线/端点侵入0，线长比1.01625。5次warm候选145.65ms；仅为小实验，不更新默认。空间查询沿线窄框覆盖代替长对角线AABB，独立审核无漏候选问题，远端专项通过。
+- D6不能完整解决反馈，已登记D7：安全单弧候选避免逐层反复S弯。Graphviz固定源码`routespl.c:451,482`实际先Pshortestpath后Proutespline；本轮只是受控单弧子集，完整通道/最短路径仍未实现。独立曲线样式诊断并行补充，不以新样式指标替代碰撞/交叉检查。
+
+- 独立`curve_style.mjs`在0.2展开精度下，D5 adder非直边255对Graphviz8；255条候选都有转向符号变化，Graphviz仅1条。累计绝对转角967.12对4.67弧度。软诊断不等于解析曲率证明，但明确解释了用户感知。工具8/8专项通过，原始报告`dc_runs/adder_curve_style_dot_vs_final_v1.json`。
+- D6全矩阵42/42完成，但无通道约束的长直线在其他图严重增加交叉：chain18→299、reconvergent Standard4→2273、adder Standard1890→2348。所有完整评价仍无碰撞/共线；因此否决其作为默认策略。失败产物`dc_runs/full_d6_visible_all`完整保留，不能只用adder Logic的成功推广。
+- D7计划据此增加原dummy层序通道约束：候选必须保留每个中间row的左右通道，避免绕开排序；直线和单弧均适用。再以全矩阵实测检查是否还有额外交叉，不能仅凭节点避障证明认为安全。
+
+- D7 `adder_d7_smooth`：仅1条长直线+3条单弧通过，805个单弧候选被恒x整行portal拒绝，视觉改善不足；cross639、node/arrow collision0，但共线1（n643:0/n644:0），因此拒绝晋级。测试和算法安全审查通过不能抵销真实质量失败。
+- 原因区分：恒x整行窄通道对于已经整层平移成斜向的布局过于保守；D8改为可选rank-plane保持每层中心顺序，shape避障仍完整证明，不放宽实际障碍检查。共线问题交由共享源射线诊断。原D7代码/结果作为消融保留，新实验/默认切换须经独立评价与视觉复核。
+
+- D8 `adder_d8_rank_plane`：2条长直线+6条单弧，641交叉、碰撞/共线0，仍不能解决大部分S弯。单弧假设在当前位置/层序通道下不够，不继续调参数掩盖。
+- D7共线根因：同源两边并非target中心同射线；替换后的中心直线与另一边原始中心附件首段重叠约6.48。修复须检查真实source stem，不能只比较目标方向。
+- D9开始：按固定Graphviz源码的完整路由结构，先解原通道内短折线，再仅在必要拐点圆滑；代替每层强制中心/竖直切线。新实现仅研究目录，有界搜索、完整候选校验、失败原路由保留，不修改独立评价器或生产provider。
+
+- 文档链接检查在本地执行轻量静态扫描：本地图像/图册是任务交付物，远端源码快照不含全部既有文档资产，为一次文件存在性检查传输所有历史图片代价不合理。计算/布局/渲染/单测仍在mfs-remote。
+
+### AIG-E1-D9 实际加法器检查点
+
+- `adder_d9_taut`：255/255长边采用新通道短路径，755个必要转角中701个圆滑通过，54个保持已验证的安全折线；639交叉、所有碰撞/共线/端点侵入0。实际shape/arrow与完整路径证明未放宽。独立120个固定seed通道的endpoint-DAG最短路oracle通过；研究专项总82/82通过。
+- 同轮5次warm候选181.59ms，Graphviz811.00ms（计时边界依旧不等，不称端到端加速）。总曲线长度190037.67，dot188245.44，相差约0.95%。不以速度数字覆盖视觉缺口。
+- 实际查看同一n409三列图：相比D5减少了弯曲幅度，仍不如dot简洁。样式诊断累计绝对转角967.12→538.32（下降44.3%），但有转向符号变化的边255→254、变化次数764→751，折返数量基本未解决。D9不是视觉达标。
+- D6显示当前坐标下201条长边的直线确被节点遮挡；D9仅改路由仍254条非直边，而dot只有8条。后续应优先修改Graphviz辅助坐标/虚拟边对齐机制，不能继续把固定位置下的控制点润色当主要路线。D5–D8全部失败/不足保留，D9全42矩阵正在收尾。
+
+### E1-D9 收尾：研究交付完成，视觉目标未完成
+
+- `full_d9_taut`最终42/42完成。40项完整评价硬碰撞/共线0，bar两view评价不完整；34待视觉复核、6数值拒绝、2参考不可用。相对D5也有交叉回退（chain18→62，reconvergent Standard4→101），因此明确拒绝设为默认。priority两view与adder Standard的taut搜索3M截断warning已保存，所有边仍有完整安全路径。
+- 远端最终`npm_test_d9.log`：1792通过、1跳过、0失败（总1793），33.64秒；`d9_focused.log`82/82。常规benchmark默认native-layered全节点128/512/1024，全部routed、违规0。没有修改src/Simple、没有新生产provider，因此未运行mapped/release重构门禁，也不将产品冒烟数字算为研究收益。
+- 三列图实际已复核；D5与D9的完整42项SVG图册均保存到本地研究assets，原JSON/样式逐边数据/所有失败在远端。D9图册15,843,277字节，SHA256 `69ca739a5a51fa7d4f602292658e19bcc54e225f38c14bedc8ca3c37798d70a0`。最终矩阵源码集合hash `e43227385501b3e71e897cb73f9cf61f98ef79563c9a9ff6162cc52a0bc95743`。
+- 结论与未完成项见[E1报告](../experiments/aig_fast_layout_e1.md)。E1研究步骤/失败评估完成；用户要求的Graphviz等质且更快的完整后端尚未完成，不伪称“曲线已修好”。下一入口E2-COORD优先Graphviz辅助坐标/长边对齐，保留全部反例。不提交、不暂存、不推送。
+
+### E2-COORD 开始（2026-11-29）
+
+- 用户明确要求继续源码级坐标求解/长边对齐：先128位adder达到dot视觉水平，再比性能并验其它BLIF。已建立E2-S/N/A/R/P计划；不再以路由控制点局部改良作为主方向。
+- 起始工作树含上一轮全部未提交研究代码、语料与文档；未暂存/提交，不覆盖E1结果。已读项目边界与研究流程，mfs-remote连接正常。
+- 分工：独立network-simplex求解器、Graphviz position辅助图构造、独立源码/oracle审查并行；主任务负责相位集成、真实adder/BLIF验收。先核查固定原始源码再写实现，不从参考坐标/路径反推候选输入。
+
+### E2 坐标实现与首轮诊断
+
+- 新增真正network-simplex及dot辅助图模块；专项求解器8项、辅助构造10项、Worker/日志8项远端通过。adaptor构造adder的381dummy/2550段/126条weight4与独立native oracle完全匹配。
+- 新v2 oracle在postprocess前截取proper图，修正旧诊断真实/virtual混合坐标框架的问题；原结果不覆盖，不伪造aux观察值。
+- 30M搜索在862 pivots截断。只为分离收敛问题的宽预算诊断完成1284 pivots、634 balance，直线边2167/2169、长边253/255；cross639对dot643，所有硬碰撞/共线0，线长+2.11%。同节点图已看，主体S弯消除；仅诊断不作性能证据。
+- 首版全树重建消耗52.17M工作；正在用Graphviz增量cut/range机制减少重复扫描，保留30M/50M原预算。旧solver全42项质量筛查运行中，新的实现和最终矩阵另存。详细见[E2报告](../experiments/aig_fast_layout_e2.md)。
+
+### E2 增量求解阶段完成，末端排序续查
+
+- 增量cut/DFS与DAG快路径完成，真实adder原预算1284pivot收敛；增加owner搜索分配与终验/快照/布线预留，Standard adder恢复完整输出但坐标截断、评价不完整，未通过质量。
+- `full_ns_taut_final`42/42完成几何；39完整评价hard0，34需视觉、7拒绝、1参考不可用。ctrl2/routerLogic/priorityLogic交叉回退，adderStd/bar2评价预算耗尽；相对E1的chain/reconvergent等退化也已入报告，未切默认。
+- `npm_test_e2.log`1830通过/1跳过/0失败；产品默认native-layered全节点1024/4096/8192 benchmark均routed、违规0。研究计时与产品冒烟分开。
+- 同轮5次adder为474.35ms，对照dot845.26ms，参考几何6次一致；候选字体测量排除，且首尾仍有外绕，未用这组数字宣布等质晋级。
+- 首尾实图发现MSB残余绕行与局部order相关；transpose32消融反而更差，拒绝。继续固定源码的decompose DFS/class2邻接创建次序、median局部平局交换与实际mclimit=.25（MaxIter6/MinQuit2），增加独立dot-source策略，保留所有旧配置与结果。
+
+### E2 最终源码排序、坐标与整体样条检查点（2026-11-29）
+
+- `dot-source`完成源码邻接/DFS、median局部交换、三阶段与transpose停止规则；独立oracle核对adder257层/1786proper的rank/order完全相同，不输入参考排序/坐标。`dot-ns`原预算1314次pivot收敛，整轮work19.94M/50M。
+- `dot-spline`按固定`route.c`改编整条折线的最小二乘/缩柄/递归分割，保留EPL版权通知；完整shape/portal/arrow证明与原子fallback。5条adder曲边全部接受，旧局部折角和反复转向消除；已实际查看主体、首尾和全部5曲边。最终交叉642/dot643、线长+2.35%、转向事件0/dot1，0.001复核hard0。
+- `full_dot_spline`42/42输出，37项完整评价hard0；i2c2/bar2检查预算与adderStandard段数预算耗尽，5项不完整不算通过。reconvergent/ctrl/router/priority Logic交叉退化。相对相同排序坐标的visible-taut，14项交叉增加、23项不变；所有原失败/消融保留。ctrl/router实图也已看，未等质。
+- 独立原因核验：chain Logic同源`n123:1/n124:1`旧0新2交叉，两者均在首个rank-plane之前，cubic多项式求交证实。说明当前完整shape检查不等于边间保序；下一步是Graphviz完整端点与层间连续通道，不是继续局部调弯。
+- 所有计算结束后单独5次配对：candidate398.90ms（356.11–508.81），dot820.72ms（815.57–823.46），本计时边界降低51.4%/2.06倍；候选排除独立字体测量，不称端到端。6次dot几何一致，候选与全矩阵几何一致。源码hash均`229761e6359668b5e669b06303ce916a060983e202e5e41e9581bd513713ea87`；随后只有文档/README收尾，算法未变。
+- 最终`npm_test_dot_spline.log`1859通过、1跳过、0失败，34.26秒。产品默认native-layered全节点1024/4096/8192 benchmark routed/违规0，非AIG收益。没有src/发布输入更改，未重复mapped/Windows release。
+- 本地图册`review_e2_spline.tar.gz`17,287,889字节、SHA256`fbb94b7f719eb1deccaf63971f2f93aa7c6fb5027db0c2d43497a543b162c7d9`；原JSON/几何/日志留远端。小摘要、最终/反例PNG、详细报告与路线已更新。adder Logic达到本轮视觉检查点，但通用等质高性能后端尚未完成；不切默认、不暂存/提交/推送。
+
+### Standard加法器效果展示
+
+- 用户追问Standard实施效果；从既有full_dot_spline SVG在远端直接渲染并实际查看总览/局部，不重跑布局、不改算法。大量空白、密集跨层线束和重复弯折明确未达视觉目标。
+- 核实80139 dummy、163406最终cubic；NS仅22pivot即配额截断，taut632次请求0接受，因无seed没有实际整体样条拟合。不能把已选dot-spline配置等同该图所有边使用新样条，更不能把质量检查未完成的observed0当无碰撞。
+- 仅复制小PNG回本地研究assets，报告追加Standard实际失败证据；原37MB SVG及临时渲染脚本留远端dc_runs，未改生产/研究算法，因此不重复测试与benchmark。
+
+### E3完整通道与Standard/EPFL修订开始
+
+- 用户授权继续补齐Graphviz完整通道和端点扇出，要求解决Standard加法器及其它EPFL退化后重做验收。已检查git状态，保留全部未提交E1/E2研究资产；生产src无变更，Simple继续冻结。
+- 计划分为源码通道实现、Standard/通用排序坐标规模处理、独立oracle/图形审查三条并行工作；根任务负责集成、控制实验与最终验收。工作继续隔离于tools/research，不调用dot参考结果作候选输入。
+- mfs-remote与固定Graphviz16.1.0源码存在；新增E3远端工作区并保存独立结果。E2全部历史耗时/失败/20秒超时不覆盖。性能比较仍安排在视觉质量完成之后。
+
+- E3-L首批证据：dirty-coordinate checkpoint使Standard同预算NS由22增至153pivot；源码等median局部交换的批量等价实现通过长度≤6全枚举，与literal/native一致，使Standard排序proxy交叉152956降至2307（尚未完整收敛）。不提高原50M总预算。
+- 独立120秒诊断获得原Standard同WASM/DOT完整参考（65.74秒，非性能样本），保留原20秒超时。原生Standard同80139dummy；priority/ctrl/router Logic却分别只有3097/187/1767dummy，对照原型36520/411/3141。已明确为rank差异而非虚拟合并；开始原DAG rank NS+TB balance独立策略。
+
+### E3中心拟合后裁切与完整矩阵检查点
+
+- 新Logic rank NS+TB已验证9个EPFL；priority目标span从38484降到5061、dummy36520降到3097。bar达到每边minlen的理论下界，增加可证明早停，不能伪报执行过NS或树统计。多最优解和全局预算更保守的差异显式记录。
+- coordinate dirty checkpoint、等价Fenwick reorder与source辅助图序列已集成；Standard排序proxy从152956降到2252，source NS仍截断。保留canonical/literal等消融及全部E2历史。
+- 完整连续通道的旧固定x槽会误拒同侧直线。改为全组统一中心扇出窗口；再核对源码，补上center-port拟合后de Casteljau形状裁切，最后重新验证所有节点和箭头。回退旧taut与新通道证明分别计数，原始路径保留量不隐藏。
+- 共用shape BVH避免长边空白区强制细分，只缓存同一条路由的不可变控制点证明；补可变控制点不能复用旧证明、空间查询独立穷举、原异常/Worker作用域和端点最终证明测试。
+- `full_center_clip_v1` 42/42计算完成，原离线容量内39项完整hard0；3项bar/i2c检查不完整另做离线扩展，不当作0。chain交叉0/16，priority Logic1573对dot1590，adder Logic642对643。Standard adder2644但785条原路由回退，实际视觉仍未通过；reconvergent和cavlc Standard退化保留。
+- 最新完整单测1890通过/1跳过/0失败（35.52s）；产品native-layered benchmark三档全图routed/违规0，非AIG性能样本。原20秒参考失败不改，priority/bar Standard的120秒诊断均拿到完整图。
+- 为区分截断与模型缺陷，单列充分求解诊断（400M/1B、180秒），不改变50M研究默认/生产、不宣称性能。400M档仍排序和NS截断，说明不能靠放大预算替代继续优化。阶段报告为`docs/experiments/aig_fast_layout_e3.md`，工作仍未达最终目标。
+
+### E3质量配置、跨段箭头及完整EPFL验收
+
+- 原50M配置独立扩大离线检查容量后，原几何42/42完整hard0；原3项容量不足记录不覆盖。显式quality配置用2B总工作/240M排序/1B坐标、180秒阶段上限，原2N pivot和质量判据不变，先图形后性能，不把更多工作量当加速。
+- `full_quality_multitrim_v1` 源码SHA `6026db994ce133729665fd204017ce288f19cd6435f610900fef3d5c0bf3da65`：42/42完整hard0，全部语义/输入不变性/排列/重复验证通过；相对可完整评价E2无交叉退化。原E2不完整分母仍保留。reconvergent变288/258，chain0/16；Standard cavlc55987、dec30919恢复交叉非退化。
+- 参考`arrows.c arrowEndClip`补齐短末段跨段裁切，保留实际Bezier前缀，并重新证明新箭头和完整路径。所有EPFL的trimRejected归零，但部分替换仍被最终箭头/通道验证拒绝。相对上一quality，priority Standard交叉13664→13667，小幅增加未隐瞒。
+- Standard adder排序proxy1507同native；最终1647交叉、线长+12.6%、cubic64829对dot23935、累计转角17880对8393。873直连/1021新样条/260旧taut/15原路径。实际查看n409端部及n656主体，重复台阶减少但未视觉等质。全部9个EPFL两视图的同节点700×460实图已生成并查看，逐例未通过点写入报告。
+- 源码后序范围与原前序在真实Standard坐标hash/目标/pivot/balance完全一致，工作仅降0.008%，不宣称性能收益。固定同一候选坐标进一步试source-box邻居跳过、256段、取消内部reserve、aligned直段；有局部指标改善，但总体曲率/横向摆动仍不及dot。保留默认关闭的源码消融，默认仍partition/whole/64，不将其单例结果包装为全42通过。
+- 当前代码最终npm test：1898通过、1跳过、0失败，35.39秒。初始隔离快照缺examples/reference的两次环境失败日志保留，补齐原资源后通过；无生产/Simple算法或测试预期变化。最终性能阶段仍未开始，没有新的等质加速结论。
+- 原始图/数据/日志均留mfs-remote；仅小摘要及图册复制本地，报告/路线/README已更新，没有暂存、提交或推送。最终目标仍未完成，后续重点为完整box调整、逐边slack与实际路径间约束。
+
+### E3自由端点：router 0与dec反向入点
+
+- 再读固定Graphviz16.1.0 `Center`、`beginpath/endpath`、`maximal_bbox/neighbor/pathscross`，确认旧共享固定高度扇出槽不是dot默认规则。新增显式`dot-box`真实端点half-box；旧策略保留，生产与Simple不变。
+- 精确定位dec74箭头误拒：裁切点落在容差内侧，反向翼边重算差2.22e−16触发回退。裁切改用真实边界，不改原碰撞容差；裁切后的corridor截取原区间，保留原墙面和已耗route quota。router po15则被po20已不存在的旧竖直stem阻挡，以一次冻结首轮几何的完整direct重检恢复；没有递归重试或跳过证明。
+- router n0左右出点及居中竖线已接近dot；dec Logic74和Standard155改为右下入点。原Standard74也独立复核。实际Scene三方图、同规范节点/尺度、SHA及probe到最终矩阵完整几何等价证据保存在`endpoint_review_v1`。
+- 隔离远程`e3_endpoints/dc_runs/full_quality_dot_box_v1`：42/42完整hard0，42/42节点不变、语义/排列/重复/输入不变性通过；源文件验后仍与manifest逐项匹配。但26/42交叉增加，Standard adder1652→2333、bar Logic380689→514283，chain Standard0→2775，全部保留，不认定整体视觉等质。
+- 全矩阵恢复33条直线，原路径剩4条，旧taut另报。Standard adder926direct/982spline/258taut/3original，单次warm63.98s仅作非受控记录。npm test1917通过/1跳过/0失败；产品默认三档benchmark routed/违规0，不作为AIG加速证据。
+- dec剩余小角经解析墙距证明由斜rank间墙约束造成，非箭头裁切/切线断裂。下一步为源`rank_box`矩形间隙与端点盒联合区域，继续保留hard/cross/实际视觉门槛。未暂存、提交或推送。
+
+### 2026-11-29 P1：用户初步验收视觉后优化性能
+
+- 用户明确“就这样吧，初步验收视觉效果。现在优化性能”。冻结dot-box的42项几何及规范化quality选项，暂停新的box/曲线模型修改。沿用linux-ssh-workspace，所有测试/重计算在独立`aig_fast_layout_20261129_p1`，验收快照只读保留。
+- CPU profile定位Standard adder的排序和NS坐标热点。source排序复用邻居数组、缓存rank/version；source NS复用DFS typed stack，将树的入/出邻接和peer存入固定容量连续数组。没有更改搜索次数、零slack换基、tick、工作预算、候选或避障规则。单独typed-stack消融未见稳定提速，不作为独立成功结论。
+- 42项在反转原始数组后，完整geometry hash及全部stats仍与验收版完全相同。374个solver全结果、1484252个tick、170软截断、34原始异常差分通过；深树、SCC、parallel及cache异常路径纳入单测。原初始深树fixture对canonical的错误zeroSlack预期已修正，早期失败日志留远端，没有修改Simple预期。
+- 新性能工具使用原始Worker错误链和Process Log；完整源码/资产首尾指纹、独占输出目录、逐样本geometry及输入校验、串行AB/BA和排除预热均有失败测试。真实冻结案例冒烟先行；所有验证重任务结束后才进行正式性能测量。
+- 42例×旧新×3次为252正式样本，另84预热，全部完成。Standard adder63.563→32.070秒（−49.55%，1.982倍）；priority Standard34.453→18.910秒；bar Standard26.561→18.033秒。42项中位之和164.661→101.593秒（−38.30%），首轮41项变快。dec Standard首轮+5.75%，另新Worker三预热五配对1055.68→1034.18ms，未复现持续退化；两轮保留，不改写全部确定提速。
+- 最终npm test1931通过/1跳过/0失败；架构428模块/1073边，未解析/越界/环全0；47 full-node mapped默认native-layered全部通过/违规0；1024/4096/8192产品benchmark全部routed/违规0。产品冒烟时钟不作AIG性能证据。src/vendor/package与Simple未改，未发布。
+- 报告为`docs/experiments/aig_fast_layout_p1.md`，小型来源、逐样本摘要、全42表及保真证据在`performance_p1_v1`；原始CPU profile、几何、JSONL和日志留远端。Worker共享RSS且未独立测峰值，本轮不作内存降低结论；字体测量、生产接入和浏览器端到端仍为后续边界。
+- 最后串行完成生产Graphviz16.1.0 WASM加法器对照：两视图各一预热/三配对，全12正式样本保持各自冻结几何。Standard候选33.629秒/dot65.021秒；Logic804.85/856.35ms。候选不含独立字体测量、dot包含render+JSON，因此单列不同边界诊断，不宣称端到端或原生C加速；原20秒超时记录不改。P1第一批优化完成，未暂存、提交、推送或切换生产provider。
+
+### 2026-11-29 P2：全部EPFL统一model→geometry性能比较
+
+- 用户要求其余EPFL也与dot完整比较，统一计时且保留已验收视觉。只新增`tools/research/aig_provider_performance`与两组专项测试；P1原48文件、生产src/vendor/package及Simple未改。沿用linux-ssh-workspace，在独立`aig_fast_layout_20261129_p2`验证与计时。
+- node-only真实诊断18项中17项不再匹配验收测量，最大差5.08绘图单位，宽高/椭圆半径不变。确认原因是`pos`五位有效数字与draw坐标精度不同，如dec n10的29805/29804.82产生−0.18相对偏移。没有回填旧offset、放宽hash或改变验收几何。
+- 新候选API每次从model重新生成原测量来源完整dot，render/parse/转换/createMeasuredDag后运行冻结P1核心，全部费用计时；dot侧从同model生成所选视图并完成同类geometry。三项原Standard超时的采集来源保持Logic，其余同视图；来源均由冻结metadata核对，非按本轮耗时选取。明确这是当前混合依赖流程，不是独立字体测量或独立后端速度声明。
+- 一例一Worker、两个独立WASM实例，各一预热、三组串行AB/BA；整次API一个180秒deadline，不在采集与核心之间重置。输入克隆、初始化、校验和IO双方对称排除。每样本fresh measured、完整stats和各自geometry hash必须相同；源码、vendor、所有消费冻结文件前后复核，原20秒失败保持。
+- 20项focused通过，涵盖实际WASM/Worker、时钟完整性/每次采集、排列、测量漂移拒绝、原error/cause/stack与单次JSONL、API超时、CLI/独占输出、来源和首尾篡改。npm test1951通过/1跳过/0失败；架构428模块/1073边无违规。没有冒用P1的47 mapped和产品benchmark为P2新运行。
+- 正式18/18完成，108样本+36预热全部保真，无新超时/失败。候选2项中位快、16项慢：adder Standard35.509/64.935秒，priority Standard21.591/22.874秒但范围重叠；bar Standard24.185/23.150秒。Logic全部慢；adder Logic1.652/0.845秒，dec Standard1.331/0.226秒。逐例中位之和131.136/132.201秒仅差0.81%，不足以支持全面提速。
+- 报告`docs/experiments/aig_fast_layout_p2.md`及`performance_p2_v1`保留完整18项、每样本范围、核心/采集拆分与来源manifest。明确后续成本既含测量依赖也含中小图核心，不能仅去除前置就宣称都胜dot。所有大几何/JSONL/日志留远端；没有暂存、提交、推送或切换生产provider。
+
+### 2026-11-29 用户要求提交冻结 AIG 自研布局研究
+
+- 用户决定停止当前优化，提交保存以便后续需要时恢复。新增冻结记录与恢复标记 `aig-layout-research-freeze-20261129`；路线、总计划和执行状态明确 frozen，不将初步视觉验收视为全面性能达标。
+- 提交范围包括本轮研究源码、测试、9 个 EPFL 原始 BLIF/许可、历轮报告、数值摘要和对比预览；生产 src/vendor/package 与 Simple 不变。四个历史 SVG 压缩图册约 53.13 MB 留远端并记录准确路径/大小/SHA-256，本地已有缓存不删除、精确忽略，不纳入 Git。
+- 原 48 文件源码指纹不变；两个原带 CRLF 的研究文件设置精确字节保留，避免 Git 换行归一化破坏冻结指纹。沿用 P2 的 1951 通过/1 跳过及 18 项保真性能证据；本次仅归档，核对文档链接、源码/语料/图册校验值及暂存范围，不重跑或改写历史计时。
+- Logic 逐例中位数合计为候选 27.941 秒 / dot 11.969 秒（2.33 倍），测量依赖及自研核心成本均作为未解决限制保存。所有旧“下一步”研究安排由当前冻结决定覆盖；只作本地提交及标记，不推送。

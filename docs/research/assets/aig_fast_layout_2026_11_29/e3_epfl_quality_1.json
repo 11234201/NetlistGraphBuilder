@@ -1,0 +1,98 @@
+[
+  {
+    "case": "ctrl",
+    "view": "standard",
+    "label": "Graphviz dot",
+    "anchor": "n116",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-ctrl--standard/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-ctrl--standard/scene.svg"
+  },
+  {
+    "case": "ctrl",
+    "view": "standard",
+    "label": "E3 quality / multitrim",
+    "anchor": "n116",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--standard/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--standard/scene.svg"
+  },
+  {
+    "case": "ctrl",
+    "view": "abc",
+    "label": "Graphviz dot",
+    "anchor": "n132",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-ctrl--abc/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-ctrl--abc/scene.svg"
+  },
+  {
+    "case": "ctrl",
+    "view": "abc",
+    "label": "E3 quality / multitrim",
+    "anchor": "n132",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--abc/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--abc/scene.svg"
+  },
+  {
+    "case": "int2float",
+    "view": "standard",
+    "label": "Graphviz dot",
+    "anchor": "n132",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-int2float--standard/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-int2float--standard/scene.svg"
+  },
+  {
+    "case": "int2float",
+    "view": "standard",
+    "label": "E3 quality / multitrim",
+    "anchor": "n132",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-int2float--standard/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-int2float--standard/scene.svg"
+  },
+  {
+    "case": "int2float",
+    "view": "abc",
+    "label": "Graphviz dot",
+    "anchor": "n205",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-int2float--abc/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-int2float--abc/scene.svg"
+  },
+  {
+    "case": "int2float",
+    "view": "abc",
+    "label": "E3 quality / multitrim",
+    "anchor": "n205",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-int2float--abc/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-int2float--abc/scene.svg"
+  },
+  {
+    "case": "router",
+    "view": "standard",
+    "label": "Graphviz dot",
+    "anchor": "n242",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-router--standard/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-router--standard/scene.svg"
+  },
+  {
+    "case": "router",
+    "view": "standard",
+    "label": "E3 quality / multitrim",
+    "anchor": "n242",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-router--standard/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-router--standard/scene.svg"
+  },
+  {
+    "case": "router",
+    "view": "abc",
+    "label": "Graphviz dot",
+    "anchor": "n264",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-router--abc/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-router--abc/scene.svg"
+  },
+  {
+    "case": "router",
+    "view": "abc",
+    "label": "E3 quality / multitrim",
+    "anchor": "n264",
+    "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-router--abc/geometry.json",
+    "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-router--abc/scene.svg"
+  }
+]

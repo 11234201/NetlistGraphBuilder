@@ -1,0 +1,33 @@
+{
+  "schema": "aig-research-freeze-archives.v1",
+  "date": "2026-11-29",
+  "timezone": "Asia/Shanghai",
+  "host": "mfs-remote",
+  "scope": "Historical review galleries. Preserved remotely and excluded from Git; reports, numerical summaries and PNG previews remain in the repository.",
+  "archives": [
+    {
+      "name": "Graphviz baseline",
+      "path": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/visual_reference_v1.tar.gz",
+      "bytes": 4274505,
+      "sha256": "c87945948fcf18c54a7e46959fe7bbad957ef20d442628afd8c5e361dc1b52eb"
+    },
+    {
+      "name": "E1 D5 review",
+      "path": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e1/dc_runs/review.tar.gz",
+      "bytes": 15727207,
+      "sha256": "21cb1bc636c9d362cc9159763df2c626ddd24cc6f48bbb13a119d0888f709624"
+    },
+    {
+      "name": "E1 D9 review",
+      "path": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e1/dc_runs/review_d9.tar.gz",
+      "bytes": 15843277,
+      "sha256": "69ca739a5a51fa7d4f602292658e19bcc54e225f38c14bedc8ca3c37798d70a0"
+    },
+    {
+      "name": "E2 spline review",
+      "path": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e2/dc_runs/review_e2_spline.tar.gz",
+      "bytes": 17287889,
+      "sha256": "fbb94b7f719eb1deccaf63971f2f93aa7c6fb5027db0c2d43497a543b162c7d9"
+    }
+  ]
+}

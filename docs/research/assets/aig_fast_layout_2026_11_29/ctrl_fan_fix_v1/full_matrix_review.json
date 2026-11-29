@@ -1,0 +1,1896 @@
+{
+  "sourceTreeSha256": "397b057ddc6ce0ef7f1637b8cf35f65a24c6ff9db354614ddbc1675e4566752b",
+  "directory": "dc_runs/full_quality_fan_v1",
+  "scope": "Center-fixed positive fan compression; same frozen inputs and quality work profile. No layout/coordinates change, no per-case exceptions. Visual acceptance remains a user decision; crossings and length are diagnostics, and regressions are retained.",
+  "counts": {
+    "total": 42,
+    "completed": 42,
+    "hardClean": 42,
+    "placementSame": 42,
+    "crossIncreased": [
+      {
+        "id": "epfl-router",
+        "view": "abc",
+        "before": 343,
+        "after": 348,
+        "delta": 5
+      },
+      {
+        "id": "epfl-dec",
+        "view": "standard",
+        "before": 30919,
+        "after": 31123,
+        "delta": 204
+      },
+      {
+        "id": "epfl-dec",
+        "view": "abc",
+        "before": 31068,
+        "after": 31170,
+        "delta": 102
+      },
+      {
+        "id": "epfl-i2c",
+        "view": "abc",
+        "before": 79692,
+        "after": 79700,
+        "delta": 8
+      },
+      {
+        "id": "epfl-adder",
+        "view": "standard",
+        "before": 1647,
+        "after": 1652,
+        "delta": 5
+      },
+      {
+        "id": "epfl-bar",
+        "view": "abc",
+        "before": 376383,
+        "after": 380689,
+        "delta": 4306
+      }
+    ],
+    "lengthIncreased": []
+  },
+  "cases": [
+    {
+      "id": "shared-dot",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 6,
+        "after": 6,
+        "delta": 0
+      },
+      "length": {
+        "before": 2100.512691496116,
+        "after": 2100.512691496116,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 17,
+        "spline": 2,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 25311
+    },
+    {
+      "id": "shared-dot",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 3,
+        "after": 3,
+        "delta": 0
+      },
+      "length": {
+        "before": 1545.6562108600413,
+        "after": 1545.6562108600413,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 17,
+        "spline": 2,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 17986
+    },
+    {
+      "id": "shared-blif",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 6,
+        "after": 6,
+        "delta": 0
+      },
+      "length": {
+        "before": 2100.512691496116,
+        "after": 2100.512691496116,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 17,
+        "spline": 2,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 25311
+    },
+    {
+      "id": "shared-blif",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 3,
+        "after": 3,
+        "delta": 0
+      },
+      "length": {
+        "before": 1545.6562108600413,
+        "after": 1545.6562108600413,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 17,
+        "spline": 2,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 17986
+    },
+    {
+      "id": "structure",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 4,
+        "after": 4,
+        "delta": 0
+      },
+      "length": {
+        "before": 1983.8779830179317,
+        "after": 1983.8779830179317,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 20,
+        "spline": 1,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 21960
+    },
+    {
+      "id": "structure",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 2,
+        "after": 2,
+        "delta": 0
+      },
+      "length": {
+        "before": 1284.5615408580627,
+        "after": 1284.5615408580627,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 21,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 13962
+    },
+    {
+      "id": "names",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 3,
+        "after": 3,
+        "delta": 0
+      },
+      "length": {
+        "before": 700.2692438778807,
+        "after": 700.2692438778807,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 10,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 7336
+    },
+    {
+      "id": "names",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 3,
+        "after": 3,
+        "delta": 0
+      },
+      "length": {
+        "before": 634.6138065552324,
+        "after": 634.6138065552324,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 10,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 5933
+    },
+    {
+      "id": "escaped-labels",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "length": {
+        "before": 485.98981557478373,
+        "after": 485.98981557478373,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 12,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 11139
+    },
+    {
+      "id": "escaped-labels",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "length": {
+        "before": 485.98981557478373,
+        "after": 485.98981557478373,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 12,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 11644
+    },
+    {
+      "id": "duplicate-and",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 1,
+        "after": 1,
+        "delta": 0
+      },
+      "length": {
+        "before": 518.1558284358102,
+        "after": 518.1558284358102,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 8,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 6196
+    },
+    {
+      "id": "duplicate-and",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 1,
+        "after": 1,
+        "delta": 0
+      },
+      "length": {
+        "before": 451.658107607666,
+        "after": 451.658107607666,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 8,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 5153
+    },
+    {
+      "id": "names-level",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 1,
+        "after": 1,
+        "delta": 0
+      },
+      "length": {
+        "before": 1251.7796827802133,
+        "after": 1251.7796827802133,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 7,
+        "spline": 3,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 18228
+    },
+    {
+      "id": "names-level",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 3,
+        "after": 3,
+        "delta": 0
+      },
+      "length": {
+        "before": 634.6138065552324,
+        "after": 634.6138065552324,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 10,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 5933
+    },
+    {
+      "id": "structure-focused",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "length": {
+        "before": 565.3111942157151,
+        "after": 565.3111942157151,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 8,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 5452
+    },
+    {
+      "id": "structure-focused",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "length": {
+        "before": 565.3111942157151,
+        "after": 565.3111942157151,
+        "ratio": 1
+      },
+      "routes": {
+        "direct": 8,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 6193
+    },
+    {
+      "id": "wide",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 1420,
+        "after": 1416,
+        "delta": -4
+      },
+      "length": {
+        "before": 205426.62297587213,
+        "after": 205372.09244107243,
+        "ratio": 0.9997345498163297
+      },
+      "routes": {
+        "direct": 160,
+        "spline": 80,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 845879
+    },
+    {
+      "id": "wide",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 1437,
+        "after": 1368,
+        "delta": -69
+      },
+      "length": {
+        "before": 206704.51819666036,
+        "after": 206524.16151070397,
+        "ratio": 0.999127466165085
+      },
+      "routes": {
+        "direct": 160,
+        "spline": 79,
+        "legacy": 0,
+        "original": 1
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 752876
+    },
+    {
+      "id": "chain",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      },
+      "length": {
+        "before": 420189.3846178112,
+        "after": 416550.7509808178,
+        "ratio": 0.9913404912875108
+      },
+      "routes": {
+        "direct": 82,
+        "spline": 79,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 7464301
+    },
+    {
+      "id": "chain",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 16,
+        "after": 16,
+        "delta": 0
+      },
+      "length": {
+        "before": 433042.2839505151,
+        "after": 431470.74877909914,
+        "ratio": 0.9963709429086709
+      },
+      "routes": {
+        "direct": 80,
+        "spline": 81,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 7925715
+    },
+    {
+      "id": "reconvergent",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 288,
+        "after": 81,
+        "delta": -207
+      },
+      "length": {
+        "before": 1491768.8147507303,
+        "after": 1469997.9839019869,
+        "ratio": 0.9854060289815206
+      },
+      "routes": {
+        "direct": 320,
+        "spline": 129,
+        "legacy": 32,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 59775162
+    },
+    {
+      "id": "reconvergent",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 258,
+        "after": 258,
+        "delta": 0
+      },
+      "length": {
+        "before": 786767.4883179136,
+        "after": 786760.71072517,
+        "ratio": 0.9999913855200625
+      },
+      "routes": {
+        "direct": 396,
+        "spline": 82,
+        "legacy": 3,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 15849399
+    },
+    {
+      "id": "high-fanout",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 1419,
+        "after": 1356,
+        "delta": -63
+      },
+      "length": {
+        "before": 206630.96948421525,
+        "after": 206448.1308403516,
+        "ratio": 0.9991151440448639
+      },
+      "routes": {
+        "direct": 160,
+        "spline": 80,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 900382
+    },
+    {
+      "id": "high-fanout",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 1373,
+        "after": 1349,
+        "delta": -24
+      },
+      "length": {
+        "before": 206606.417266442,
+        "after": 206425.23770076066,
+        "ratio": 0.9991230690310665
+      },
+      "routes": {
+        "direct": 160,
+        "spline": 80,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 791493
+    },
+    {
+      "id": "epfl-ctrl",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 2903,
+        "after": 2865,
+        "delta": -38
+      },
+      "length": {
+        "before": 354290.94994320854,
+        "after": 344163.5343207341,
+        "ratio": 0.97141497510987
+      },
+      "routes": {
+        "direct": 62,
+        "spline": 308,
+        "legacy": 2,
+        "original": 2
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 5445249
+    },
+    {
+      "id": "epfl-ctrl",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 1461,
+        "after": 1452,
+        "delta": -9
+      },
+      "length": {
+        "before": 207679.4042180206,
+        "after": 200814.07015509278,
+        "ratio": 0.9669426340624484
+      },
+      "routes": {
+        "direct": 88,
+        "spline": 285,
+        "legacy": 0,
+        "original": 1
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 2356393
+    },
+    {
+      "id": "epfl-int2float",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 7770,
+        "after": 7449,
+        "delta": -321
+      },
+      "length": {
+        "before": 1029187.5451466866,
+        "after": 1004336.9627037765,
+        "ratio": 0.9758541749168096
+      },
+      "routes": {
+        "direct": 71,
+        "spline": 454,
+        "legacy": 0,
+        "original": 2
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 7538669
+    },
+    {
+      "id": "epfl-int2float",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 6692,
+        "after": 6580,
+        "delta": -112
+      },
+      "length": {
+        "before": 782776.148960368,
+        "after": 768904.0389622848,
+        "ratio": 0.9822783179884732
+      },
+      "routes": {
+        "direct": 81,
+        "spline": 442,
+        "legacy": 3,
+        "original": 1
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 6995210
+    },
+    {
+      "id": "epfl-router",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 755,
+        "after": 627,
+        "delta": -128
+      },
+      "length": {
+        "before": 814183.6590588787,
+        "after": 807643.8714136245,
+        "ratio": 0.9919676751400126
+      },
+      "routes": {
+        "direct": 258,
+        "spline": 286,
+        "legacy": 0,
+        "original": 0
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 26180645
+    },
+    {
+      "id": "epfl-router",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 343,
+        "after": 348,
+        "delta": 5
+      },
+      "length": {
+        "before": 344534.1374737414,
+        "after": 320805.9148276403,
+        "ratio": 0.9311295454781762
+      },
+      "routes": {
+        "direct": 301,
+        "spline": 238,
+        "legacy": 0,
+        "original": 5
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 9566041
+    },
+    {
+      "id": "epfl-cavlc",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 55987,
+        "after": 51775,
+        "delta": -4212
+      },
+      "length": {
+        "before": 7068651.158194493,
+        "after": 7000600.421308668,
+        "ratio": 0.9903728822709075
+      },
+      "routes": {
+        "direct": 106,
+        "spline": 1279,
+        "legacy": 3,
+        "original": 9
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 34355881
+    },
+    {
+      "id": "epfl-cavlc",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 53510,
+        "after": 51904,
+        "delta": -1606
+      },
+      "length": {
+        "before": 5899374.676190232,
+        "after": 5785255.154422491,
+        "ratio": 0.9806556579245042
+      },
+      "routes": {
+        "direct": 121,
+        "spline": 1256,
+        "legacy": 3,
+        "original": 17
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 25100847
+    },
+    {
+      "id": "epfl-dec",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 30919,
+        "after": 31123,
+        "delta": 204
+      },
+      "length": {
+        "before": 4880974.381019514,
+        "after": 4844664.96791077,
+        "ratio": 0.9925610318198065
+      },
+      "routes": {
+        "direct": 10,
+        "spline": 842,
+        "legacy": 0,
+        "original": 12
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 15156668
+    },
+    {
+      "id": "epfl-dec",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 31068,
+        "after": 31170,
+        "delta": 102
+      },
+      "length": {
+        "before": 4878166.445331023,
+        "after": 4848695.99478909,
+        "ratio": 0.9939587033627891
+      },
+      "routes": {
+        "direct": 17,
+        "spline": 833,
+        "legacy": 0,
+        "original": 14
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 14809981
+    },
+    {
+      "id": "epfl-priority",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 13667,
+        "after": 13652,
+        "delta": -15
+      },
+      "length": {
+        "before": 6810912.646455715,
+        "after": 6800684.3417706,
+        "ratio": 0.9984982475600479
+      },
+      "routes": {
+        "direct": 481,
+        "spline": 1365,
+        "legacy": 105,
+        "original": 13
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 381563802
+    },
+    {
+      "id": "epfl-priority",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 1569,
+        "after": 1564,
+        "delta": -5
+      },
+      "length": {
+        "before": 499682.33557499293,
+        "after": 498879.7019841037,
+        "ratio": 0.9983937122973026
+      },
+      "routes": {
+        "direct": 1124,
+        "spline": 835,
+        "legacy": 2,
+        "original": 3
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 44007246
+    },
+    {
+      "id": "epfl-i2c",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 74059,
+        "after": 73059,
+        "delta": -1000
+      },
+      "length": {
+        "before": 8492499.327546626,
+        "after": 8452053.849982724,
+        "ratio": 0.9952375059444853
+      },
+      "routes": {
+        "direct": 303,
+        "spline": 2505,
+        "legacy": 9,
+        "original": 9
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 216268766
+    },
+    {
+      "id": "epfl-i2c",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 79692,
+        "after": 79700,
+        "delta": 8
+      },
+      "length": {
+        "before": 7365510.655105271,
+        "after": 7327049.344877822,
+        "ratio": 0.994778188230467
+      },
+      "routes": {
+        "direct": 335,
+        "spline": 2483,
+        "legacy": 1,
+        "original": 7
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 80321449
+    },
+    {
+      "id": "epfl-adder",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 1647,
+        "after": 1652,
+        "delta": 5
+      },
+      "length": {
+        "before": 11670505.476181148,
+        "after": 11667866.71031656,
+        "ratio": 0.9997738944666986
+      },
+      "routes": {
+        "direct": 894,
+        "spline": 1011,
+        "legacy": 258,
+        "original": 6
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 941051315
+    },
+    {
+      "id": "epfl-adder",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 642,
+        "after": 642,
+        "delta": 0
+      },
+      "length": {
+        "before": 192042.60607996784,
+        "after": 192029.12150915802,
+        "ratio": 0.9999297834418879
+      },
+      "routes": {
+        "direct": 2155,
+        "spline": 12,
+        "legacy": 0,
+        "original": 2
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 23850537
+    },
+    {
+      "id": "epfl-bar",
+      "viewStyle": "standard",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 579124,
+        "after": 552951,
+        "delta": -26173
+      },
+      "length": {
+        "before": 61414601.47690427,
+        "after": 60754611.19424169,
+        "ratio": 0.9892535282035367
+      },
+      "routes": {
+        "direct": 771,
+        "spline": 5835,
+        "legacy": 111,
+        "original": 83
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 477737856
+    },
+    {
+      "id": "epfl-bar",
+      "viewStyle": "abc",
+      "status": "completed",
+      "complete": true,
+      "placementSame": true,
+      "hard": {
+        "node": 0,
+        "arrow": 0,
+        "overlap": 0,
+        "nodeBox": 0
+      },
+      "cross": {
+        "before": 376383,
+        "after": 380689,
+        "delta": 4306
+      },
+      "length": {
+        "before": 30328856.741549157,
+        "after": 30258445.821676694,
+        "ratio": 0.9976784182644114
+      },
+      "routes": {
+        "direct": 1203,
+        "spline": 5167,
+        "legacy": 0,
+        "original": 430
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "work": 150470902
+    }
+  ]
+}

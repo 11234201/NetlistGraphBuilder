@@ -1,0 +1,609 @@
+{
+  "schema": "aig-provider-api-results.v1",
+  "scope": {
+    "apiBoundary": "Immutable AIG model plus selected presentation to complete curve-geometry.v1. Imports/WASM initialization, validation, cloning and I/O excluded and separately recorded; no quality evaluator in the timed API.",
+    "candidateClock": "Current hybrid API model-to-geometry: live full-dot acquisition using the accepted measurementDirectory presentation, curve-geometry conversion, createMeasuredDag, then frozen P1 layoutMeasuredDag. The entire acquisition cost is included every sample; candidate core is also reported separately.",
+    "candidateDependency": "Candidate still depends on a complete production Graphviz layout to reproduce accepted measurements. This is neither node-only measurement nor a fully independent backend. No cached or frozen measured input is passed to a Worker.",
+    "dotClock": "Same immutable model and selected presentation: projectAigDot, production Graphviz dot/JSON render and JSON.parse, then graphvizJsonToGeometry with canonical labels.",
+    "pairing": "A=candidate, B=Graphviz. Stable case/view order; one persistent real Worker per case; excluded serial A/B warmup round(s), then strictly serial AB/BA alternating measured rounds.",
+    "wasmIsolation": "Two separately initialized Graphviz instances per Worker, one for candidate acquisition and one for dot. Initialization is excluded and recorded; each engine receives its own warmup and cache.",
+    "verification": "Every invocation must reproduce its entire frozen geometry deepHash; candidate fresh measurement and complete deterministic stats must also match accepted hashes. Hashing/verification follows the API timer.",
+    "timeout": "One phase/deadline covers each whole model-to-geometry API call, including candidate acquisition and core. Verification is a separate phase. New independent diagnosis does not replace or erase original frozen timeout outcomes.",
+    "originalFrozenDeadlineMs": 20000,
+    "newPerApiDeadlineMs": 180000,
+    "memoryScope": "Both engines share one Worker JS heap and process; RSS/resourceUsage include the coordinator and preceding cases. Snapshots are context, not attributable per-engine peaks; no memory-reduction claim is supported.",
+    "hashes": "All semantic input/output and stats hashes use deepHash. Legacy artifact fields and file fingerprints retain explicitly named SHA-256 byte hashes/hashJson solely for frozen provenance verification."
+  },
+  "environment": {
+    "node": "v24.16.0",
+    "execArgv": [],
+    "cpu": "Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz",
+    "cpuCount": 96,
+    "platform": "linux",
+    "release": "6.2.0-32-generic",
+    "totalMemoryBytes": 270061895680,
+    "loadAverage": [
+      0.57,
+      0.55,
+      0.47
+    ]
+  },
+  "cases": [
+    {
+      "id": "epfl-adder",
+      "viewStyle": "abc",
+      "measurementView": "abc",
+      "candidateApiMs": 1652.399813,
+      "dotApiMs": 844.7397319999982,
+      "candidateCoreMs": 788.5845019999997,
+      "candidateAcquisitionMs": 861.2774930000014,
+      "dotOverCandidate": 0.5112199392387599,
+      "apiReductionPercent": -95.61052362102029,
+      "candidateRangeMs": [
+        1620.7794780000022,
+        1657.642527
+      ],
+      "dotRangeMs": [
+        838.6901530000014,
+        853.7933289999983
+      ],
+      "candidateSamplesMs": [
+        1657.642527,
+        1652.399813,
+        1620.7794780000022
+      ],
+      "dotSamplesMs": [
+        853.7933289999983,
+        838.6901530000014,
+        844.7397319999982
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-adder",
+      "viewStyle": "standard",
+      "measurementView": "abc",
+      "candidateApiMs": 35509.11484300002,
+      "dotApiMs": 64935.37086600001,
+      "candidateCoreMs": 34662.64278300002,
+      "candidateAcquisitionMs": 853.1697549999226,
+      "dotOverCandidate": 1.8286958476184278,
+      "apiReductionPercent": 45.316220775459534,
+      "candidateRangeMs": [
+        34588.96976000001,
+        35576.354003999964
+      ],
+      "dotRangeMs": [
+        64833.523176999995,
+        65081.75168399999
+      ],
+      "candidateSamplesMs": [
+        34588.96976000001,
+        35576.354003999964,
+        35509.11484300002
+      ],
+      "dotSamplesMs": [
+        65081.75168399999,
+        64833.523176999995,
+        64935.37086600001
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-bar",
+      "viewStyle": "abc",
+      "measurementView": "abc",
+      "candidateApiMs": 11695.406193999981,
+      "dotApiMs": 5348.954702000017,
+      "candidateCoreMs": 6371.416952,
+      "candidateAcquisitionMs": 5334.528657999996,
+      "dotOverCandidate": 0.4573551882912931,
+      "apiReductionPercent": -118.64844339823955,
+      "candidateRangeMs": [
+        11535.894513999985,
+        11862.523067000031
+      ],
+      "dotRangeMs": [
+        5312.740698000009,
+        5354.956351000001
+      ],
+      "candidateSamplesMs": [
+        11535.894513999985,
+        11695.406193999981,
+        11862.523067000031
+      ],
+      "dotSamplesMs": [
+        5354.956351000001,
+        5348.954702000017,
+        5312.740698000009
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-bar",
+      "viewStyle": "standard",
+      "measurementView": "abc",
+      "candidateApiMs": 24184.849912000005,
+      "dotApiMs": 23150.490620999946,
+      "candidateCoreMs": 18752.920588999987,
+      "candidateAcquisitionMs": 5431.922590000089,
+      "dotOverCandidate": 0.9572311056399473,
+      "apiReductionPercent": -4.467980000656158,
+      "candidateRangeMs": [
+        24141.07232799998,
+        24663.622496999917
+      ],
+      "dotRangeMs": [
+        23095.029692999902,
+        23210.34858800005
+      ],
+      "candidateSamplesMs": [
+        24141.07232799998,
+        24184.849912000005,
+        24663.622496999917
+      ],
+      "dotSamplesMs": [
+        23095.029692999902,
+        23150.490620999946,
+        23210.34858800005
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-cavlc",
+      "viewStyle": "abc",
+      "measurementView": "abc",
+      "candidateApiMs": 2071.740059999982,
+      "dotApiMs": 756.4799230000935,
+      "candidateCoreMs": 1319.732132999925,
+      "candidateAcquisitionMs": 760.2258180000354,
+      "dotOverCandidate": 0.36514229637481654,
+      "apiReductionPercent": -173.86583529986504,
+      "candidateRangeMs": [
+        2045.0260319999652,
+        2110.2569799999474
+      ],
+      "dotRangeMs": [
+        747.9798709999304,
+        763.3901570000453
+      ],
+      "candidateSamplesMs": [
+        2045.0260319999652,
+        2071.740059999982,
+        2110.2569799999474
+      ],
+      "dotSamplesMs": [
+        763.3901570000453,
+        747.9798709999304,
+        756.4799230000935
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-cavlc",
+      "viewStyle": "standard",
+      "measurementView": "standard",
+      "candidateApiMs": 2718.3653280000435,
+      "dotApiMs": 983.2359980000183,
+      "candidateCoreMs": 1720.5635600000387,
+      "candidateAcquisitionMs": 997.7959849999752,
+      "dotOverCandidate": 0.3617011988316541,
+      "apiReductionPercent": -176.47129819589793,
+      "candidateRangeMs": [
+        2711.525153000024,
+        2779.782551000011
+      ],
+      "dotRangeMs": [
+        978.8269660000224,
+        992.3368479999481
+      ],
+      "candidateSamplesMs": [
+        2711.525153000024,
+        2779.782551000011,
+        2718.3653280000435
+      ],
+      "dotSamplesMs": [
+        992.3368479999481,
+        978.8269660000224,
+        983.2359980000183
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-ctrl",
+      "viewStyle": "abc",
+      "measurementView": "abc",
+      "candidateApiMs": 275.37343299994245,
+      "dotApiMs": 92.45172200002708,
+      "candidateCoreMs": 182.28075499995612,
+      "candidateAcquisitionMs": 89.60768499993719,
+      "dotOverCandidate": 0.33573217645889025,
+      "apiReductionPercent": -197.85646718387983,
+      "candidateRangeMs": [
+        233.91114400001243,
+        283.2740430000704
+      ],
+      "dotRangeMs": [
+        89.408637000015,
+        95.73204199993052
+      ],
+      "candidateSamplesMs": [
+        275.37343299994245,
+        283.2740430000704,
+        233.91114400001243
+      ],
+      "dotSamplesMs": [
+        95.73204199993052,
+        89.408637000015,
+        92.45172200002708
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-ctrl",
+      "viewStyle": "standard",
+      "measurementView": "standard",
+      "candidateApiMs": 453.38549899996724,
+      "dotApiMs": 149.35726800002158,
+      "candidateCoreMs": 307.5418510000454,
+      "candidateAcquisitionMs": 146.65546199993696,
+      "dotOverCandidate": 0.3294266542036722,
+      "apiReductionPercent": -203.55770768376783,
+      "candidateRangeMs": [
+        398.9624489999842,
+        471.8232830000343
+      ],
+      "dotRangeMs": [
+        145.91230999992695,
+        153.17141900002025
+      ],
+      "candidateSamplesMs": [
+        471.8232830000343,
+        453.38549899996724,
+        398.9624489999842
+      ],
+      "dotSamplesMs": [
+        153.17141900002025,
+        145.91230999992695,
+        149.35726800002158
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-dec",
+      "viewStyle": "abc",
+      "measurementView": "abc",
+      "candidateApiMs": 1257.1960579999723,
+      "dotApiMs": 227.74049599992577,
+      "candidateCoreMs": 1021.3596990000224,
+      "candidateAcquisitionMs": 227.62874400010332,
+      "dotOverCandidate": 0.18114954668425376,
+      "apiReductionPercent": -452.0300869110174,
+      "candidateRangeMs": [
+        1232.9986450000433,
+        1268.5113819999387
+      ],
+      "dotRangeMs": [
+        224.4467570000561,
+        229.14583699998911
+      ],
+      "candidateSamplesMs": [
+        1257.1960579999723,
+        1268.5113819999387,
+        1232.9986450000433
+      ],
+      "dotSamplesMs": [
+        227.74049599992577,
+        224.4467570000561,
+        229.14583699998911
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-dec",
+      "viewStyle": "standard",
+      "measurementView": "standard",
+      "candidateApiMs": 1331.3112660000334,
+      "dotApiMs": 225.5767539999215,
+      "candidateCoreMs": 1101.3098730000202,
+      "candidateAcquisitionMs": 227.7624979999382,
+      "dotOverCandidate": 0.16943952910251706,
+      "apiReductionPercent": -490.18105473780184,
+      "candidateRangeMs": [
+        1302.3347980000544,
+        1332.8952300000237
+      ],
+      "dotRangeMs": [
+        219.5064710000297,
+        226.8627619999461
+      ],
+      "candidateSamplesMs": [
+        1332.8952300000237,
+        1302.3347980000544,
+        1331.3112660000334
+      ],
+      "dotSamplesMs": [
+        225.5767539999215,
+        219.5064710000297,
+        226.8627619999461
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-i2c",
+      "viewStyle": "abc",
+      "measurementView": "abc",
+      "candidateApiMs": 6136.106667999993,
+      "dotApiMs": 2483.091444999911,
+      "candidateCoreMs": 3636.018141999957,
+      "candidateAcquisitionMs": 2490.4397860001773,
+      "dotOverCandidate": 0.4046688852313011,
+      "apiReductionPercent": -147.1156138996006,
+      "candidateRangeMs": [
+        6117.636103000026,
+        6159.519999000011
+      ],
+      "dotRangeMs": [
+        2480.7246520000044,
+        2490.6571770000737
+      ],
+      "candidateSamplesMs": [
+        6136.106667999993,
+        6159.519999000011,
+        6117.636103000026
+      ],
+      "dotSamplesMs": [
+        2490.6571770000737,
+        2483.091444999911,
+        2480.7246520000044
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-i2c",
+      "viewStyle": "standard",
+      "measurementView": "standard",
+      "candidateApiMs": 14827.995023000054,
+      "dotApiMs": 6836.864239000017,
+      "candidateCoreMs": 7970.544833000051,
+      "candidateAcquisitionMs": 6857.443488999852,
+      "dotOverCandidate": 0.4610781314935158,
+      "apiReductionPercent": -116.88298179764422,
+      "candidateRangeMs": [
+        14724.865295000025,
+        14886.422205000068
+      ],
+      "dotRangeMs": [
+        6684.233777999994,
+        6908.300842000055
+      ],
+      "candidateSamplesMs": [
+        14886.422205000068,
+        14827.995023000054,
+        14724.865295000025
+      ],
+      "dotSamplesMs": [
+        6908.300842000055,
+        6836.864239000017,
+        6684.233777999994
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-int2float",
+      "viewStyle": "abc",
+      "measurementView": "abc",
+      "candidateApiMs": 597.1276350000408,
+      "dotApiMs": 202.61204100004397,
+      "candidateCoreMs": 395.2475410000188,
+      "candidateAcquisitionMs": 200.45240199996624,
+      "dotOverCandidate": 0.33931111059703367,
+      "apiReductionPercent": -194.71478203011202,
+      "candidateRangeMs": [
+        585.9347960000159,
+        597.2136340000434
+      ],
+      "dotRangeMs": [
+        200.11307700001635,
+        204.62658499996178
+      ],
+      "candidateSamplesMs": [
+        597.2136340000434,
+        585.9347960000159,
+        597.1276350000408
+      ],
+      "dotSamplesMs": [
+        202.61204100004397,
+        204.62658499996178,
+        200.11307700001635
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-int2float",
+      "viewStyle": "standard",
+      "measurementView": "standard",
+      "candidateApiMs": 640.4286490000086,
+      "dotApiMs": 196.93704600003548,
+      "candidateCoreMs": 440.54915400000755,
+      "candidateAcquisitionMs": 199.20544100005645,
+      "dotOverCandidate": 0.3075081764495405,
+      "apiReductionPercent": -225.19460508201857,
+      "candidateRangeMs": [
+        631.7602760000154,
+        669.3510680000763
+      ],
+      "dotRangeMs": [
+        192.60799199994653,
+        200.40499900002033
+      ],
+      "candidateSamplesMs": [
+        640.4286490000086,
+        631.7602760000154,
+        669.3510680000763
+      ],
+      "dotSamplesMs": [
+        200.40499900002033,
+        192.60799199994653,
+        196.93704600003548
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-priority",
+      "viewStyle": "abc",
+      "measurementView": "abc",
+      "candidateApiMs": 3351.028660000069,
+      "dotApiMs": 1580.6779749999987,
+      "candidateCoreMs": 1767.4117720000213,
+      "candidateAcquisitionMs": 1583.6101070001023,
+      "dotOverCandidate": 0.4716993303781431,
+      "apiReductionPercent": -111.99945295625895,
+      "candidateRangeMs": [
+        3342.2245480000274,
+        3382.323786999914
+      ],
+      "dotRangeMs": [
+        1577.5162110000383,
+        1596.1162760000443
+      ],
+      "candidateSamplesMs": [
+        3382.323786999914,
+        3342.2245480000274,
+        3351.028660000069
+      ],
+      "dotSamplesMs": [
+        1596.1162760000443,
+        1580.6779749999987,
+        1577.5162110000383
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-priority",
+      "viewStyle": "standard",
+      "measurementView": "abc",
+      "candidateApiMs": 21590.74591700011,
+      "dotApiMs": 22873.570121000055,
+      "candidateCoreMs": 20019.79270400002,
+      "candidateAcquisitionMs": 1579.1875840000575,
+      "dotOverCandidate": 1.0594154647982716,
+      "apiReductionPercent": 5.608325229572253,
+      "candidateRangeMs": [
+        20871.80163,
+        23547.943581999978
+      ],
+      "dotRangeMs": [
+        22853.98671299999,
+        22906.69746699999
+      ],
+      "candidateSamplesMs": [
+        23547.943581999978,
+        21590.74591700011,
+        20871.80163
+      ],
+      "dotSamplesMs": [
+        22906.69746699999,
+        22853.98671299999,
+        22873.570121000055
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-router",
+      "viewStyle": "abc",
+      "measurementView": "abc",
+      "candidateApiMs": 904.5836849999614,
+      "dotApiMs": 432.6616709998343,
+      "candidateCoreMs": 472.8376120000612,
+      "candidateAcquisitionMs": 431.74073900002986,
+      "dotOverCandidate": 0.478299220043807,
+      "apiReductionPercent": -109.0741439863546,
+      "candidateRangeMs": [
+        898.9036620000843,
+        920.4144980001729
+      ],
+      "dotRangeMs": [
+        429.55978400004096,
+        433.19896399998106
+      ],
+      "candidateSamplesMs": [
+        920.4144980001729,
+        904.5836849999614,
+        898.9036620000843
+      ],
+      "dotSamplesMs": [
+        433.19896399998106,
+        429.55978400004096,
+        432.6616709998343
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    },
+    {
+      "id": "epfl-router",
+      "viewStyle": "standard",
+      "measurementView": "standard",
+      "candidateApiMs": 1939.0645469999872,
+      "dotApiMs": 879.7133309999481,
+      "candidateCoreMs": 1061.8218600000255,
+      "candidateAcquisitionMs": 877.2358729999978,
+      "dotOverCandidate": 0.45367924051883246,
+      "apiReductionPercent": -120.42004806223652,
+      "candidateRangeMs": [
+        1898.609982999973,
+        1977.4291950000916
+      ],
+      "dotRangeMs": [
+        872.5888779999223,
+        880.8072490000632
+      ],
+      "candidateSamplesMs": [
+        1977.4291950000916,
+        1898.609982999973,
+        1939.0645469999872
+      ],
+      "dotSamplesMs": [
+        880.8072490000632,
+        872.5888779999223,
+        879.7133309999481
+      ],
+      "allGeometryIdentical": true,
+      "allStatsIdentical": true
+    }
+  ],
+  "totalCases": 18,
+  "completed": 18,
+  "failed": 0,
+  "measuredSampleCount": 108,
+  "excludedWarmupCount": 36,
+  "candidateFasterCount": 2,
+  "candidateSlowerCount": 16,
+  "candidateMedianSumMs": 131136.22319000016,
+  "dotMedianSumMs": 132200.5259509998,
+  "summedMedianDotOverCandidate": 1.008116008949393,
+  "summedMedianReductionPercent": 0.8050669642525765,
+  "sumMeaning": "Sum of per-case medians, not one measured batch wall clock; view-specific inputs and measurement dependencies remain visible.",
+  "p1Fingerprint": "3a47bfd145aa9e8d172a65090d8188bf632ad1b4bea5a4565456fd556e76bb1e",
+  "tools": {
+    "run.mjs": "11e31539e42e77de61282694513868f0faa97f03836da7fe9244aefb579edf1e",
+    "worker.mjs": "507310c601a4dd402dce4fa7c3da892c48c8f5a4a8c393a8d64a2757a3acf83b",
+    "pipeline.mjs": "68fd6d3dc6db7d20242693a544afe0ded2bab1d141d7c0439248945e1acbca3d"
+  }
+}

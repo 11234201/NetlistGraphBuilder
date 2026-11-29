@@ -1,0 +1,243 @@
+{
+  "scope": "Frozen full-graph SVGs. Graphviz / before / after use same canonical node and SVG-unit viewport size/offset. Before and after nodes are identical. Red/blue recolor actual selected edge paths/arrows, retaining dash patterns; no path or layout changes. Full local context remains visible. Pair crossings compare multiplicity, not moved-point coordinates.",
+  "panels": [
+    {
+      "name": "01_adder_target_crossings",
+      "rows": [
+        {
+          "anchor": "n1131",
+          "svgUnits": [
+            540,
+            320
+          ],
+          "offset": [
+            0,
+            20
+          ],
+          "highlightEdgeIds": [
+            "n1131:0",
+            "n1131:1"
+          ],
+          "title": "Target 1131: pair crossings 0 -> 1",
+          "sources": [
+            {
+              "label": "Graphviz dot",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+              "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+              "geometrySha256": "2a12ef68ac6a99daf6075d97f3420e5c98b2bd8b3f047850420f2467eabf807c",
+              "viewport": [
+                14828.0,
+                4812.0,
+                540,
+                320
+              ]
+            },
+            {
+              "label": "Before / E3 quality",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/geometry.json",
+              "svgSha256": "253d5127fdd3f6240509721e1de721002ac1cd0e790f47229bae30e174c2d661",
+              "geometrySha256": "d0f6d193cb75eaf8beebb8f35354f7dc96b75be8e52c85c3e8bf0ebb8acf07d8",
+              "viewport": [
+                9522.28,
+                4843.639999999974,
+                540,
+                320
+              ]
+            },
+            {
+              "label": "After / center-fixed fan",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/geometry.json",
+              "svgSha256": "6f1801f7c050e765cec830378e3fb7fe5190c1ac3ad5fb6743d6b09847fb516e",
+              "geometrySha256": "f55dd821d39576f737c6b760b664023dfe0a58449755b2fdb3cec4b16a21acd1",
+              "viewport": [
+                9522.28,
+                4843.639999999974,
+                540,
+                320
+              ]
+            }
+          ]
+        },
+        {
+          "anchor": "n1276",
+          "svgUnits": [
+            600,
+            360
+          ],
+          "offset": [
+            0,
+            20
+          ],
+          "highlightEdgeIds": [
+            "n1276:0",
+            "n1276:1"
+          ],
+          "title": "Target 1276: pair crossings 0 -> 1",
+          "sources": [
+            {
+              "label": "Graphviz dot",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+              "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+              "geometrySha256": "2a12ef68ac6a99daf6075d97f3420e5c98b2bd8b3f047850420f2467eabf807c",
+              "viewport": [
+                16463.0,
+                -22.0,
+                600,
+                360
+              ]
+            },
+            {
+              "label": "Before / E3 quality",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/geometry.json",
+              "svgSha256": "253d5127fdd3f6240509721e1de721002ac1cd0e790f47229bae30e174c2d661",
+              "geometrySha256": "d0f6d193cb75eaf8beebb8f35354f7dc96b75be8e52c85c3e8bf0ebb8acf07d8",
+              "viewport": [
+                12413.28,
+                -21.0,
+                600,
+                360
+              ]
+            },
+            {
+              "label": "After / center-fixed fan",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/geometry.json",
+              "svgSha256": "6f1801f7c050e765cec830378e3fb7fe5190c1ac3ad5fb6743d6b09847fb516e",
+              "geometrySha256": "f55dd821d39576f737c6b760b664023dfe0a58449755b2fdb3cec4b16a21acd1",
+              "viewport": [
+                12413.28,
+                -21.0,
+                600,
+                360
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02_adder_source_crossings",
+      "rows": [
+        {
+          "anchor": "n428",
+          "svgUnits": [
+            680,
+            300
+          ],
+          "offset": [
+            0,
+            -40
+          ],
+          "highlightEdgeIds": [
+            "n640:1",
+            "n998:0"
+          ],
+          "title": "Source 428: pair crossings 0 -> 1",
+          "sources": [
+            {
+              "label": "Graphviz dot",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+              "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+              "geometrySha256": "2a12ef68ac6a99daf6075d97f3420e5c98b2bd8b3f047850420f2467eabf807c",
+              "viewport": [
+                15379.0,
+                21030.04,
+                680,
+                300
+              ]
+            },
+            {
+              "label": "Before / E3 quality",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/geometry.json",
+              "svgSha256": "253d5127fdd3f6240509721e1de721002ac1cd0e790f47229bae30e174c2d661",
+              "geometrySha256": "d0f6d193cb75eaf8beebb8f35354f7dc96b75be8e52c85c3e8bf0ebb8acf07d8",
+              "viewport": [
+                14148.28,
+                21111.160000000025,
+                680,
+                300
+              ]
+            },
+            {
+              "label": "After / center-fixed fan",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/geometry.json",
+              "svgSha256": "6f1801f7c050e765cec830378e3fb7fe5190c1ac3ad5fb6743d6b09847fb516e",
+              "geometrySha256": "f55dd821d39576f737c6b760b664023dfe0a58449755b2fdb3cec4b16a21acd1",
+              "viewport": [
+                14148.28,
+                21111.160000000025,
+                680,
+                300
+              ]
+            }
+          ]
+        },
+        {
+          "anchor": "n141",
+          "svgUnits": [
+            500,
+            180
+          ],
+          "offset": [
+            -20,
+            -30
+          ],
+          "highlightEdgeIds": [
+            "n505:1",
+            "n506:0"
+          ],
+          "title": "Input bundle: pair crossings 1 -> 3",
+          "sources": [
+            {
+              "label": "Graphviz dot",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+              "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+              "geometrySha256": "2a12ef68ac6a99daf6075d97f3420e5c98b2bd8b3f047850420f2467eabf807c",
+              "viewport": [
+                31384.0,
+                21189.52,
+                500,
+                180
+              ]
+            },
+            {
+              "label": "Before / E3 quality",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/geometry.json",
+              "svgSha256": "253d5127fdd3f6240509721e1de721002ac1cd0e790f47229bae30e174c2d661",
+              "geometrySha256": "d0f6d193cb75eaf8beebb8f35354f7dc96b75be8e52c85c3e8bf0ebb8acf07d8",
+              "viewport": [
+                31486.28,
+                21271.600000000024,
+                500,
+                180
+              ]
+            },
+            {
+              "label": "After / center-fixed fan",
+              "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/scene.svg",
+              "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard/geometry.json",
+              "svgSha256": "6f1801f7c050e765cec830378e3fb7fe5190c1ac3ad5fb6743d6b09847fb516e",
+              "geometrySha256": "f55dd821d39576f737c6b760b664023dfe0a58449755b2fdb3cec4b16a21acd1",
+              "viewport": [
+                31486.28,
+                21271.600000000024,
+                500,
+                180
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

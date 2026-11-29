@@ -1,0 +1,540 @@
+{
+  "scope": "Full-graph original Scene SVG crops. Three columns Graphviz / before / after. First row keeps original presentation. Second row emphasizes copies of the two original visible edge paths and arrows above other edges, changing only color and stroke width; existing dash, polarity, arrow and all coordinates remain. All other edges remain visible. Same canonical node and viewport dimensions/relative offset in each column. No relayout or path retouching.",
+  "panels": [
+    {
+      "name": "epfl-router--abc",
+      "anchor": "n0",
+      "selectedEdgeIds": [
+        "po12:0",
+        "po15:0"
+      ],
+      "selectedPairCrossings": {
+        "before": 0,
+        "after": 1
+      },
+      "event": {
+        "x": 1723.3329,
+        "y": 5399.010281418967
+      },
+      "globalCrossingCounts": {
+        "before": 343,
+        "after": 348,
+        "reference": 723
+      },
+      "rows": [
+        {
+          "width": 700,
+          "height": 400,
+          "relativeCenterOffset": [
+            -2.743549999999914,
+            -10.014859290516142
+          ],
+          "highlighted": false
+        },
+        {
+          "width": 220,
+          "height": 150,
+          "relativeCenterOffset": [
+            -2.743549999999914,
+            -10.014859290516142
+          ],
+          "highlighted": true
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-router--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-router--abc/geometry.json",
+          "svgSha256": "c2e9392e730733e2f0733955899dd56064a006410a46f4f90ebc25844aa28374",
+          "geometrySha256": "ae59c423e5d66bfe699ed772abdca877cad64e12427c246b316f25d251039546",
+          "viewports": [
+            [
+              1376.05645,
+              5207.3051407094845,
+              700,
+              400
+            ],
+            [
+              1616.05645,
+              5332.3051407094845,
+              220,
+              150
+            ]
+          ]
+        },
+        {
+          "label": "Before / E3 quality",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-router--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-router--abc/geometry.json",
+          "svgSha256": "77289a76b5bc34d5aefbbca8b1cf1e7bef0904a88092fcc11bf8779b043f4e1c",
+          "geometrySha256": "e60886ee43dd67598e2241facf5652e7042116be39fbf0ba843d5271aa62e4c7",
+          "viewports": [
+            [
+              1376.07645,
+              5209.025140709483,
+              700,
+              400
+            ],
+            [
+              1616.07645,
+              5334.025140709483,
+              220,
+              150
+            ]
+          ]
+        },
+        {
+          "label": "After / center-fixed fan",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-router--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-router--abc/geometry.json",
+          "svgSha256": "e58dbb3960259a3e3b0b9b216b59085911f0cc6e3155663977a360e4d903a34a",
+          "geometrySha256": "26a163cf17987769e44e42be4ed7badf563de17cad99d0b6e6bbc4bc1e661b40",
+          "viewports": [
+            [
+              1376.07645,
+              5209.025140709483,
+              700,
+              400
+            ],
+            [
+              1616.07645,
+              5334.025140709483,
+              220,
+              150
+            ]
+          ]
+        }
+      ],
+      "file": "router_abc_comparison.png"
+    },
+    {
+      "name": "epfl-dec--standard",
+      "anchor": "n155",
+      "selectedEdgeIds": [
+        "n155:1",
+        "n82:0"
+      ],
+      "selectedPairCrossings": {
+        "before": 0,
+        "after": 1
+      },
+      "event": {
+        "x": 26820.672021138897,
+        "y": 162.16957064539005
+      },
+      "globalCrossingCounts": {
+        "before": 30919,
+        "after": 31123,
+        "reference": 60812
+      },
+      "rows": [
+        {
+          "width": 700,
+          "height": 400,
+          "relativeCenterOffset": [
+            -5.57898943055261,
+            12.104785322695008
+          ],
+          "highlighted": false
+        },
+        {
+          "width": 220,
+          "height": 150,
+          "relativeCenterOffset": [
+            -5.57898943055261,
+            12.104785322695008
+          ],
+          "highlighted": true
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--standard/geometry.json",
+          "svgSha256": "fe389745bc8356617c999094707f24291d972a209497ebe1677d8e0b2c3c25e8",
+          "geometrySha256": "7e10c026e43a601c08072bd34609f74367af3751987a60cd9d233a3169fe3652",
+          "viewports": [
+            [
+              26476.421010569447,
+              -49.93521467730494,
+              700,
+              400
+            ],
+            [
+              26716.421010569447,
+              75.06478532269506,
+              220,
+              150
+            ]
+          ]
+        },
+        {
+          "label": "Before / E3 quality",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-dec--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-dec--standard/geometry.json",
+          "svgSha256": "af9e7c7c45cdc707808ba0d00501101b70a1726ab87bf0b6ff19d00abc525526",
+          "geometrySha256": "9d718d28049b2261ee638d51ea4349998544489c488879d850eb26a805fe8395",
+          "viewports": [
+            [
+              26476.25101056945,
+              -49.93521467730494,
+              700,
+              400
+            ],
+            [
+              26716.25101056945,
+              75.06478532269506,
+              220,
+              150
+            ]
+          ]
+        },
+        {
+          "label": "After / center-fixed fan",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--standard/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--standard/geometry.json",
+          "svgSha256": "828a577490d8dace5c0d46c1e6651d1d128da53c151fde398f636a73743037bf",
+          "geometrySha256": "5f366d035e6e7413e9d5d3d4585394a1c9481f3889bbfbd4f1b68c8b33689123",
+          "viewports": [
+            [
+              26476.25101056945,
+              -49.93521467730494,
+              700,
+              400
+            ],
+            [
+              26716.25101056945,
+              75.06478532269506,
+              220,
+              150
+            ]
+          ]
+        }
+      ],
+      "file": "dec_standard_comparison.png"
+    },
+    {
+      "name": "epfl-dec--abc",
+      "anchor": "n74",
+      "selectedEdgeIds": [
+        "n298:0",
+        "n74:0"
+      ],
+      "selectedPairCrossings": {
+        "before": 0,
+        "after": 2
+      },
+      "event": {
+        "x": 22897.87400637684,
+        "y": 162.1634730154694
+      },
+      "globalCrossingCounts": {
+        "before": 31068,
+        "after": 31170,
+        "reference": 56032
+      },
+      "rows": [
+        {
+          "width": 700,
+          "height": 400,
+          "relativeCenterOffset": [
+            -0.977996811581761,
+            12.101736507734685
+          ],
+          "highlighted": false
+        },
+        {
+          "width": 220,
+          "height": 150,
+          "relativeCenterOffset": [
+            -0.977996811581761,
+            12.101736507734685
+          ],
+          "highlighted": true
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--abc/geometry.json",
+          "svgSha256": "66a310b6ee7738dc55216fe82121d8549555c5ca6443462024f8a02fed35ce10",
+          "geometrySha256": "82ca4664ed519627bb62a6a40657625e4aa4627e00fd41531dfde674d7e63d7c",
+          "viewports": [
+            [
+              22549.022003188416,
+              -49.938263492265264,
+              700,
+              400
+            ],
+            [
+              22789.022003188416,
+              75.06173650773474,
+              220,
+              150
+            ]
+          ]
+        },
+        {
+          "label": "Before / E3 quality",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-dec--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-dec--abc/geometry.json",
+          "svgSha256": "d4c611825227083de2d3bcebd11a1d8e5b91a9aff61666f2b9acc67cde6879a1",
+          "geometrySha256": "a0132dc079baa8e43fa9aa4ee06511185d0e89fe83a00a47af6abff3975e94a6",
+          "viewports": [
+            [
+              22548.852003188418,
+              -49.938263492265264,
+              700,
+              400
+            ],
+            [
+              22788.852003188418,
+              75.06173650773474,
+              220,
+              150
+            ]
+          ]
+        },
+        {
+          "label": "After / center-fixed fan",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-dec--abc/geometry.json",
+          "svgSha256": "58d19ec470e32256476bcd554ba141385ddeaeac14c8ccf48afd6cc02bc5b337",
+          "geometrySha256": "437b70584ab056025265a61e75ca13944b18c7ba6e4790430b801faa01203c0c",
+          "viewports": [
+            [
+              22548.852003188418,
+              -49.938263492265264,
+              700,
+              400
+            ],
+            [
+              22788.852003188418,
+              75.06173650773474,
+              220,
+              150
+            ]
+          ]
+        }
+      ],
+      "file": "dec_abc_comparison.png"
+    },
+    {
+      "name": "epfl-i2c--abc",
+      "anchor": "n350",
+      "selectedEdgeIds": [
+        "n1181:1",
+        "n1265:1"
+      ],
+      "selectedPairCrossings": {
+        "before": 0,
+        "after": 2
+      },
+      "event": {
+        "x": 27387.6711,
+        "y": 1618.1408132450842
+      },
+      "globalCrossingCounts": {
+        "before": 79692,
+        "after": 79700,
+        "reference": 126478
+      },
+      "rows": [
+        {
+          "width": 700,
+          "height": 400,
+          "relativeCenterOffset": [
+            -0.20544999999947322,
+            -11.509593377457804
+          ],
+          "highlighted": false
+        },
+        {
+          "width": 220,
+          "height": 150,
+          "relativeCenterOffset": [
+            -0.20544999999947322,
+            -11.509593377457804
+          ],
+          "highlighted": true
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-i2c--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-i2c--abc/geometry.json",
+          "svgSha256": "b16929439b5f61388ec83e30ff801c72af397d183b1ce65d5f13089e1fb3ef60",
+          "geometrySha256": "e9e0a1f62f26c577e9cea4fc2cf14e6bada2afa1dc7331a4d3c4b40043104a88",
+          "viewports": [
+            [
+              26392.79455,
+              1429.450406622542,
+              700,
+              400
+            ],
+            [
+              26632.79455,
+              1554.450406622542,
+              220,
+              150
+            ]
+          ]
+        },
+        {
+          "label": "Before / E3 quality",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-i2c--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-i2c--abc/geometry.json",
+          "svgSha256": "be8a85cc7f04c88d3bc86956b129ce1db4887d1bb7c89b1805907ab9fe234401",
+          "geometrySha256": "34a6b6ece068b224f4912c2912d64b87c06788c51f5726b1228b94d5798f4d4f",
+          "viewports": [
+            [
+              27037.87655,
+              1429.650406622542,
+              700,
+              400
+            ],
+            [
+              27277.87655,
+              1554.650406622542,
+              220,
+              150
+            ]
+          ]
+        },
+        {
+          "label": "After / center-fixed fan",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-i2c--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-i2c--abc/geometry.json",
+          "svgSha256": "6a1f32a8ae9be882dc408837879e67e7713fc90d4f712ab51bee549e2fa33d94",
+          "geometrySha256": "2d1bb9162c3a56dcbcdf7627b8403bc39f8213c563136cb3347ed3f285c03970",
+          "viewports": [
+            [
+              27037.87655,
+              1429.650406622542,
+              700,
+              400
+            ],
+            [
+              27277.87655,
+              1554.650406622542,
+              220,
+              150
+            ]
+          ]
+        }
+      ],
+      "file": "i2c_abc_comparison.png"
+    },
+    {
+      "name": "epfl-bar--abc",
+      "anchor": "n1201",
+      "selectedEdgeIds": [
+        "n1430:0",
+        "n1431:0"
+      ],
+      "selectedPairCrossings": {
+        "before": 0,
+        "after": 1
+      },
+      "event": {
+        "x": 2875.2008051830394,
+        "y": 808.9833728662965
+      },
+      "globalCrossingCounts": {
+        "before": 376383,
+        "after": 380689,
+        "reference": 897873
+      },
+      "rows": [
+        {
+          "width": 700,
+          "height": 400,
+          "relativeCenterOffset": [
+            -2.3955974084803984,
+            -9.468313566851805
+          ],
+          "highlighted": false
+        },
+        {
+          "width": 220,
+          "height": 150,
+          "relativeCenterOffset": [
+            -2.3955974084803984,
+            -9.468313566851805
+          ],
+          "highlighted": true
+        }
+      ],
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-bar--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-bar--abc/geometry.json",
+          "svgSha256": "ad11dd155bdd9a69eb36f3ddde2a3aa34efdf5642ba38d52d9dcb819981dff47",
+          "geometrySha256": "e6fc0f83bb078d4f2e887cd043cc00719be17d700804a19413770994a642b09c",
+          "viewports": [
+            [
+              2527.60440259152,
+              618.4516864331481,
+              700,
+              400
+            ],
+            [
+              2767.60440259152,
+              743.4516864331481,
+              220,
+              150
+            ]
+          ]
+        },
+        {
+          "label": "Before / E3 quality",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-bar--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-bar--abc/geometry.json",
+          "svgSha256": "bf59a01bfc4ae5a194409d8dff8e919dac9cf5f4b133eefbb750cb20d7ca36cf",
+          "geometrySha256": "5d58bfddf0f7fa133c63c010bbd6fc449f5d29772bdeaba5bf342e0a033150cc",
+          "viewports": [
+            [
+              2527.59640259152,
+              618.4516864331483,
+              700,
+              400
+            ],
+            [
+              2767.59640259152,
+              743.4516864331483,
+              220,
+              150
+            ]
+          ]
+        },
+        {
+          "label": "After / center-fixed fan",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-bar--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-bar--abc/geometry.json",
+          "svgSha256": "9202d3183785979e1c165ac3b7d5f2b2cf110bf48fbf33a1fc64a36968811608",
+          "geometrySha256": "3753b77e3ab8de03650a5942c90fc85a6ddcaf5785f830ca4a126323d9bd343f",
+          "viewports": [
+            [
+              2527.59640259152,
+              618.4516864331483,
+              700,
+              400
+            ],
+            [
+              2767.59640259152,
+              743.4516864331483,
+              220,
+              150
+            ]
+          ]
+        }
+      ],
+      "file": "bar_abc_comparison.png"
+    }
+  ]
+}

@@ -1,0 +1,1485 @@
+{
+  "schema": "aig-dot-baseline.v1",
+  "provider": "graphviz-dot",
+  "createdAt": "2026-11-28T16:46:34.170Z",
+  "sourceTreeSha256": "61ce0f2a55b3207c783edd4f2c8a69d2804c8d354b1bb93747585a97b87e842e",
+  "graphvizVersion": "16.1.0",
+  "policies": {
+    "standard": {
+      "networkSimplexIterationsPerNode": 2,
+      "rankIterationsPerNode": 2
+    },
+    "abc": {
+      "networkSimplexIterationsPerNode": 2,
+      "rankIterationsPerNode": 2,
+      "crossingMinimizationMultiplier": 0.25
+    }
+  },
+  "repeats": 3,
+  "completed": 15,
+  "failed": 3,
+  "cases": [
+    {
+      "id": "epfl-ctrl",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/ctrl.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "659c64bb6f9d5643b817c41f4f6d34f1aa25c4fc5924e81e2001618e5f7ffe62",
+      "levelSha256": null,
+      "semanticSha256": "c91dfd33826b04d291b72b9884ca3a287e774ee89451e48aab1423bb14fb2242",
+      "dotSha256": "a06f8cd43e9b82e8cfc2955074d106f6d15c1fe957ef60bc95b3e56c78a4b4a5",
+      "geometrySha256": "5c56489e68a9fdf08a98d4b2749f91ccef7d0cf5ef70934913ded7b91668661a",
+      "svgSha256": "11f9f7e4cbb7dec7f37a94b16adcbea1f7a2f9dea3c83c3fb87cc9d35d8a5ca0",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 208,
+      "inputEdges": 374,
+      "depth": 10,
+      "quality": {
+        "nodes": 208,
+        "edges": 374,
+        "invertedEdges": 251,
+        "bounds": {
+          "width": 7442.4,
+          "height": 1022.92
+        },
+        "area": 7612979.807999999,
+        "aspectRatio": 7.275642278966097,
+        "splineSegments": 1052,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 20.336434999999994,
+        "importAndAnalysis": 16.841397999999998,
+        "query": 0.18960500000000025,
+        "projection": 1.6238100000000202,
+        "engineCold": 202.80994800000002,
+        "engineWarm": {
+          "count": 3,
+          "median": 153.723188,
+          "min": 153.06801800000005,
+          "max": 165.51124499999992,
+          "p95": 165.51124499999992,
+          "samples": [
+            153.723188,
+            165.51124499999992,
+            153.06801800000005
+          ]
+        },
+        "geometryCold": 7.971525000000042,
+        "geometryWarm": {
+          "count": 3,
+          "median": 6.454532999999969,
+          "min": 5.980852000000027,
+          "max": 8.849011000000019,
+          "p95": 8.849011000000019,
+          "samples": [
+            8.849011000000019,
+            5.980852000000027,
+            6.454532999999969
+          ]
+        },
+        "permutationOracle": 155.12018699999987,
+        "sceneCreate": 0.9525639999999385,
+        "sceneSerializeAndExport": 36.250146000000086
+      },
+      "memory": {
+        "processRssAfterBytes": 132636672,
+        "workerHeapUsedAfterBytes": 29803912,
+        "processLifetimeMaxRssKiB": 129528,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 1081.372104,
+      "directory": "epfl-ctrl--standard"
+    },
+    {
+      "id": "epfl-ctrl",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/ctrl.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "659c64bb6f9d5643b817c41f4f6d34f1aa25c4fc5924e81e2001618e5f7ffe62",
+      "levelSha256": null,
+      "semanticSha256": "c91dfd33826b04d291b72b9884ca3a287e774ee89451e48aab1423bb14fb2242",
+      "dotSha256": "d5453d639c131ad31f7da5af0544358a5f59ed4715726f5f941318c5974e45fb",
+      "geometrySha256": "3f898d6f6e7f1375a9ff3c47540a39b9db6391a4c0fc6954e48dd68c26dc0e25",
+      "svgSha256": "70e73adc2245e152b4e762057a12866cc76d1b16b94ba144441980d5712d2227",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 208,
+      "inputEdges": 374,
+      "depth": 10,
+      "quality": {
+        "nodes": 208,
+        "edges": 374,
+        "invertedEdges": 251,
+        "bounds": {
+          "width": 4113,
+          "height": 1100.7
+        },
+        "area": 4527179.100000001,
+        "aspectRatio": 3.7367130008176614,
+        "splineSegments": 881,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 26.02877999999987,
+        "importAndAnalysis": 15.19320700000003,
+        "query": 0.18747899999993933,
+        "projection": 1.4648850000000948,
+        "engineCold": 133.88650699999994,
+        "engineWarm": {
+          "count": 3,
+          "median": 91.70604400000002,
+          "min": 90.94727199999988,
+          "max": 91.72296700000015,
+          "p95": 91.72296700000015,
+          "samples": [
+            91.70604400000002,
+            91.72296700000015,
+            90.94727199999988
+          ]
+        },
+        "geometryCold": 6.520983000000115,
+        "geometryWarm": {
+          "count": 3,
+          "median": 6.865137000000004,
+          "min": 6.311434999999847,
+          "max": 7.17503899999997,
+          "p95": 7.17503899999997,
+          "samples": [
+            7.17503899999997,
+            6.311434999999847,
+            6.865137000000004
+          ]
+        },
+        "permutationOracle": 94.58007599999996,
+        "sceneCreate": 0.9490920000000642,
+        "sceneSerializeAndExport": 29.226428999999825
+      },
+      "memory": {
+        "processRssAfterBytes": 148733952,
+        "workerHeapUsedAfterBytes": 28778056,
+        "processLifetimeMaxRssKiB": 145248,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 717.8149689999998,
+      "directory": "epfl-ctrl--abc"
+    },
+    {
+      "id": "epfl-int2float",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/int2float.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "efcdc03a007ff142c97dd083b1db5cba3378669862d02c8cc3cbb272225d5f85",
+      "levelSha256": null,
+      "semanticSha256": "370f84032ede2ed60e1102cf812e63d1a1a26510e10bf61fbedb7aa799358e5d",
+      "dotSha256": "f65619b11bbc0e95000935b77f96f52d8aba08a0b064e691a93d3b60af092e47",
+      "geometrySha256": "16ab4a0465808ea036f103625d833a6c041a2e43d3467d407e6c09cd5c158829",
+      "svgSha256": "9c91f2e3ae1a86486e9ee210133ad4ce569dac758018ea9348162cc777d0c68d",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 278,
+      "inputEdges": 527,
+      "depth": 16,
+      "quality": {
+        "nodes": 278,
+        "edges": 527,
+        "invertedEdges": 291,
+        "bounds": {
+          "width": 10638,
+          "height": 1520.9
+        },
+        "area": 16179334.200000001,
+        "aspectRatio": 6.994542704977316,
+        "splineSegments": 1489,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.04524199999969,
+        "importAndAnalysis": 19.165967000000137,
+        "query": 0.18823599999996077,
+        "projection": 2.0689229999998133,
+        "engineCold": 258.46340499999997,
+        "engineWarm": {
+          "count": 3,
+          "median": 201.20549600000004,
+          "min": 195.86791300000004,
+          "max": 205.12246700000014,
+          "p95": 205.12246700000014,
+          "samples": [
+            205.12246700000014,
+            201.20549600000004,
+            195.86791300000004
+          ]
+        },
+        "geometryCold": 9.798943999999665,
+        "geometryWarm": {
+          "count": 3,
+          "median": 8.910910000000058,
+          "min": 6.078666000000339,
+          "max": 10.243656000000101,
+          "p95": 10.243656000000101,
+          "samples": [
+            10.243656000000101,
+            6.078666000000339,
+            8.910910000000058
+          ]
+        },
+        "permutationOracle": 205.48214400000006,
+        "sceneCreate": 1.0591739999999845,
+        "sceneSerializeAndExport": 36.1456790000002
+      },
+      "memory": {
+        "processRssAfterBytes": 160444416,
+        "workerHeapUsedAfterBytes": 35788888,
+        "processLifetimeMaxRssKiB": 156684,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 1308.724127,
+      "directory": "epfl-int2float--standard"
+    },
+    {
+      "id": "epfl-int2float",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/int2float.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "efcdc03a007ff142c97dd083b1db5cba3378669862d02c8cc3cbb272225d5f85",
+      "levelSha256": null,
+      "semanticSha256": "370f84032ede2ed60e1102cf812e63d1a1a26510e10bf61fbedb7aa799358e5d",
+      "dotSha256": "d000597744112da4cd42a3efc20bae19320ca3fe4d9449c280d76b3037e3f4b5",
+      "geometrySha256": "80af6741d1c648773439b3b46509ca81504e690ba766e3af935dfdf6c71e41fd",
+      "svgSha256": "4faf5e4b57a500b3b2a6eb3cf3b2de3a1bb25033829dcf4f91b0363b4eb27351",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 278,
+      "inputEdges": 527,
+      "depth": 16,
+      "quality": {
+        "nodes": 278,
+        "edges": 527,
+        "invertedEdges": 291,
+        "bounds": {
+          "width": 9929.2,
+          "height": 1611.6
+        },
+        "area": 16001898.72,
+        "aspectRatio": 6.161082154380741,
+        "splineSegments": 1548,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 21.17020700000012,
+        "importAndAnalysis": 22.271592000000055,
+        "query": 0.1904749999998785,
+        "projection": 1.9055109999999331,
+        "engineCold": 250.0990670000001,
+        "engineWarm": {
+          "count": 3,
+          "median": 202.4086299999999,
+          "min": 196.02724099999978,
+          "max": 209.3799530000001,
+          "p95": 209.3799530000001,
+          "samples": [
+            196.02724099999978,
+            209.3799530000001,
+            202.4086299999999
+          ]
+        },
+        "geometryCold": 11.547016999999869,
+        "geometryWarm": {
+          "count": 3,
+          "median": 9.590648999999758,
+          "min": 7.003228999999919,
+          "max": 11.490302000000156,
+          "p95": 11.490302000000156,
+          "samples": [
+            11.490302000000156,
+            7.003228999999919,
+            9.590648999999758
+          ]
+        },
+        "permutationOracle": 216.87951499999963,
+        "sceneCreate": 1.1214600000002974,
+        "sceneSerializeAndExport": 37.22521200000028
+      },
+      "memory": {
+        "processRssAfterBytes": 164478976,
+        "workerHeapUsedAfterBytes": 37167904,
+        "processLifetimeMaxRssKiB": 160624,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 1360.7636190000003,
+      "directory": "epfl-int2float--abc"
+    },
+    {
+      "id": "epfl-router",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/router.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "eabb05688bbb01fc623ce1c1d231d3356b47e82948a6b9537b39eab2d8f7aa0c",
+      "levelSha256": null,
+      "semanticSha256": "019d1e90065acf233050e4da00d13c14692da90e27a3c6f6863834e27cc18cb6",
+      "dotSha256": "09c1634d1a4eaae1c53857f0a286d20624ebafb4310cd2f0f39c2523512b0c78",
+      "geometrySha256": "aa0bbbd17deed40c42c83a1541c19ac845e76ed8d40fdcf6b9ee28b246abfec5",
+      "svgSha256": "b3b6d2a7b81db97363841e72c0e9c547365bdd34d3c32af1f3fc5ea8a0126e66",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 348,
+      "inputEdges": 544,
+      "depth": 54,
+      "quality": {
+        "nodes": 348,
+        "edges": 544,
+        "invertedEdges": 235,
+        "bounds": {
+          "width": 13122,
+          "height": 4674.9
+        },
+        "area": 61344037.8,
+        "aspectRatio": 2.8069049605339154,
+        "splineSegments": 1879,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.441673999999693,
+        "importAndAnalysis": 20.936805999999706,
+        "query": 0.19033499999932246,
+        "projection": 2.297366000000693,
+        "engineCold": 1003.4385839999995,
+        "engineWarm": {
+          "count": 3,
+          "median": 917.0932619999994,
+          "min": 908.2064469999996,
+          "max": 920.3907799999997,
+          "p95": 920.3907799999997,
+          "samples": [
+            920.3907799999997,
+            908.2064469999996,
+            917.0932619999994
+          ]
+        },
+        "geometryCold": 14.2334350000001,
+        "geometryWarm": {
+          "count": 3,
+          "median": 8.734205000000657,
+          "min": 8.174447000000328,
+          "max": 13.378045999999813,
+          "p95": 13.378045999999813,
+          "samples": [
+            8.174447000000328,
+            13.378045999999813,
+            8.734205000000657
+          ]
+        },
+        "permutationOracle": 918.8189469999998,
+        "sceneCreate": 1.098217000000659,
+        "sceneSerializeAndExport": 39.10169000000133
+      },
+      "memory": {
+        "processRssAfterBytes": 178556928,
+        "workerHeapUsedAfterBytes": 41141936,
+        "processLifetimeMaxRssKiB": 175256,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 4970.0149169999995,
+      "directory": "epfl-router--standard"
+    },
+    {
+      "id": "epfl-router",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/router.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "eabb05688bbb01fc623ce1c1d231d3356b47e82948a6b9537b39eab2d8f7aa0c",
+      "levelSha256": null,
+      "semanticSha256": "019d1e90065acf233050e4da00d13c14692da90e27a3c6f6863834e27cc18cb6",
+      "dotSha256": "2935e258c15e3b74f0d6ebac28e0c97b7f94de080d7578181971b31f8901dfd4",
+      "geometrySha256": "00c99f68be7cd172ff9e1e4f874267f8659efb3bd2acad800428bcbfb5ce920a",
+      "svgSha256": "c2e9392e730733e2f0733955899dd56064a006410a46f4f90ebc25844aa28374",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 348,
+      "inputEdges": 544,
+      "depth": 54,
+      "quality": {
+        "nodes": 348,
+        "edges": 544,
+        "invertedEdges": 235,
+        "bounds": {
+          "width": 8232.6,
+          "height": 5465.8
+        },
+        "area": 44997745.080000006,
+        "aspectRatio": 1.506202202788247,
+        "splineSegments": 1288,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 20.545146000000386,
+        "importAndAnalysis": 20.959866999999576,
+        "query": 0.1873699999996461,
+        "projection": 1.956372000000556,
+        "engineCold": 504.6300629999987,
+        "engineWarm": {
+          "count": 3,
+          "median": 448.38484900000003,
+          "min": 446.9703209999989,
+          "max": 454.12229599999955,
+          "p95": 454.12229599999955,
+          "samples": [
+            454.12229599999955,
+            448.38484900000003,
+            446.9703209999989
+          ]
+        },
+        "geometryCold": 9.513210000000981,
+        "geometryWarm": {
+          "count": 3,
+          "median": 7.740653999999267,
+          "min": 5.669812000000093,
+          "max": 9.887813000001188,
+          "p95": 9.887813000001188,
+          "samples": [
+            9.887813000001188,
+            5.669812000000093,
+            7.740653999999267
+          ]
+        },
+        "permutationOracle": 456.31905499999993,
+        "sceneCreate": 1.1271059999999125,
+        "sceneSerializeAndExport": 42.6093579999997
+      },
+      "memory": {
+        "processRssAfterBytes": 172183552,
+        "workerHeapUsedAfterBytes": 24921680,
+        "processLifetimeMaxRssKiB": 175256,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 2572.204839,
+      "directory": "epfl-router--abc"
+    },
+    {
+      "id": "epfl-cavlc",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/cavlc.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "4fa57f4dd3064e2e5acb444577dcc99b8db1eb8d41dbbe11d3ecd7d22fa4107f",
+      "levelSha256": null,
+      "semanticSha256": "6038ada59365f8823f38b7fa5c64cc67671d5738b5069d8a6db4194d282d87e2",
+      "dotSha256": "29c7d603c58ab0510f656930a9cfb7dba7ba24e0d24afc88a944e8208b4e710b",
+      "geometrySha256": "8697a8dd5e93d024e2a2f3c0f90f8d9993866d58738affc6b5fbf53d8efd661f",
+      "svgSha256": "d69ad3e5774763ffc70c735ed2501d5fe21ab5ab7095a83a084e1eb377cba53e",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 714,
+      "inputEdges": 1397,
+      "depth": 16,
+      "quality": {
+        "nodes": 714,
+        "edges": 1397,
+        "invertedEdges": 916,
+        "bounds": {
+          "width": 25669,
+          "height": 1520.9
+        },
+        "area": 39039982.1,
+        "aspectRatio": 16.8775067394306,
+        "splineSegments": 4774,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.110039000001052,
+        "importAndAnalysis": 42.51641100000052,
+        "query": 0.18119900000056077,
+        "projection": 4.7212799999997515,
+        "engineCold": 1156.3085569999985,
+        "engineWarm": {
+          "count": 3,
+          "median": 1026.4275689999977,
+          "min": 1022.4282379999986,
+          "max": 1035.0463719999989,
+          "p95": 1035.0463719999989,
+          "samples": [
+            1035.0463719999989,
+            1022.4282379999986,
+            1026.4275689999977
+          ]
+        },
+        "geometryCold": 33.21875099999852,
+        "geometryWarm": {
+          "count": 3,
+          "median": 24.09998799999812,
+          "min": 23.563234999999622,
+          "max": 26.343933999998626,
+          "p95": 26.343933999998626,
+          "samples": [
+            23.563234999999622,
+            26.343933999998626,
+            24.09998799999812
+          ]
+        },
+        "permutationOracle": 1043.261341999998,
+        "sceneCreate": 1.4923869999984163,
+        "sceneSerializeAndExport": 103.01781000000119
+      },
+      "memory": {
+        "processRssAfterBytes": 239353856,
+        "workerHeapUsedAfterBytes": 65603584,
+        "processLifetimeMaxRssKiB": 235844,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 5829.921568,
+      "directory": "epfl-cavlc--standard"
+    },
+    {
+      "id": "epfl-cavlc",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/cavlc.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "4fa57f4dd3064e2e5acb444577dcc99b8db1eb8d41dbbe11d3ecd7d22fa4107f",
+      "levelSha256": null,
+      "semanticSha256": "6038ada59365f8823f38b7fa5c64cc67671d5738b5069d8a6db4194d282d87e2",
+      "dotSha256": "685ceaa52e5ad41d83a0e745ea92df9db6aa1e9df58410cb92318b5900567763",
+      "geometrySha256": "89b21b91b519e52af5cdc12e9a4c87562b89550b459d7169eb78b4af99fb34d0",
+      "svgSha256": "6353b05b5c945f27ac648d4216030a9bfb4bdca575439769329ddc0560ef7c01",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 714,
+      "inputEdges": 1397,
+      "depth": 16,
+      "quality": {
+        "nodes": 714,
+        "edges": 1397,
+        "invertedEdges": 916,
+        "bounds": {
+          "width": 25527,
+          "height": 1585.7
+        },
+        "area": 40478163.9,
+        "aspectRatio": 16.098253137415654,
+        "splineSegments": 4642,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 18.513929999997345,
+        "importAndAnalysis": 42.78190600000016,
+        "query": 0.16682999999829917,
+        "projection": 3.9387640000022657,
+        "engineCold": 838.928447000002,
+        "engineWarm": {
+          "count": 3,
+          "median": 737.5143820000012,
+          "min": 737.0755230000032,
+          "max": 746.3506149999994,
+          "p95": 746.3506149999994,
+          "samples": [
+            746.3506149999994,
+            737.5143820000012,
+            737.0755230000032
+          ]
+        },
+        "geometryCold": 28.823244999999588,
+        "geometryWarm": {
+          "count": 3,
+          "median": 22.790991000001668,
+          "min": 20.59456599999976,
+          "max": 24.86782299999686,
+          "p95": 24.86782299999686,
+          "samples": [
+            24.86782299999686,
+            22.790991000001668,
+            20.59456599999976
+          ]
+        },
+        "permutationOracle": 754.2064600000012,
+        "sceneCreate": 1.403955000001588,
+        "sceneSerializeAndExport": 85.87187899999844
+      },
+      "memory": {
+        "processRssAfterBytes": 253804544,
+        "workerHeapUsedAfterBytes": 52581184,
+        "processLifetimeMaxRssKiB": 247856,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 4309.160575999998,
+      "directory": "epfl-cavlc--abc"
+    },
+    {
+      "id": "epfl-dec",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/dec.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "47cd7abc0e02c47e56c148040027eb8d6c054d3c89265310e5001f79393468bf",
+      "levelSha256": null,
+      "semanticSha256": "26bb24c33abb5f22acef5c5a5470d5699628fc0126503c6ff99f7d624970f09b",
+      "dotSha256": "d6f688c87d63fd68fef2f5b618da2a483c1d1e247913e27c49bbbce193d3af8f",
+      "geometrySha256": "73e10e3b070c986ba071186fb11ea19d786e42714c3c4a111c0edd720d2611d2",
+      "svgSha256": "fe389745bc8356617c999094707f24291d972a209497ebe1677d8e0b2c3c25e8",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 568,
+      "inputEdges": 864,
+      "depth": 3,
+      "quality": {
+        "nodes": 568,
+        "edges": 864,
+        "invertedEdges": 16,
+        "bounds": {
+          "width": 64415,
+          "height": 441.92
+        },
+        "area": 28466276.8,
+        "aspectRatio": 145.76167632150614,
+        "splineSegments": 2391,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 18.660694999998668,
+        "importAndAnalysis": 28.783101000000897,
+        "query": 0.17978500000026543,
+        "projection": 3.2774979999994684,
+        "engineCold": 266.94819800000187,
+        "engineWarm": {
+          "count": 3,
+          "median": 204.9426429999985,
+          "min": 204.50542700000005,
+          "max": 218.46466299999884,
+          "p95": 218.46466299999884,
+          "samples": [
+            218.46466299999884,
+            204.50542700000005,
+            204.9426429999985
+          ]
+        },
+        "geometryCold": 15.900771000000532,
+        "geometryWarm": {
+          "count": 3,
+          "median": 12.68980300000112,
+          "min": 9.460990999999922,
+          "max": 13.694423000000825,
+          "p95": 13.694423000000825,
+          "samples": [
+            13.694423000000825,
+            12.68980300000112,
+            9.460990999999922
+          ]
+        },
+        "permutationOracle": 219.85849900000176,
+        "sceneCreate": 1.1958139999987907,
+        "sceneSerializeAndExport": 58.62005399999907
+      },
+      "memory": {
+        "processRssAfterBytes": 232534016,
+        "workerHeapUsedAfterBytes": 29587536,
+        "processLifetimeMaxRssKiB": 247856,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 1470.0599440000005,
+      "directory": "epfl-dec--standard"
+    },
+    {
+      "id": "epfl-dec",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/dec.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "47cd7abc0e02c47e56c148040027eb8d6c054d3c89265310e5001f79393468bf",
+      "levelSha256": null,
+      "semanticSha256": "26bb24c33abb5f22acef5c5a5470d5699628fc0126503c6ff99f7d624970f09b",
+      "dotSha256": "d7e841f083e40769112d1e3df8731114ee5bfd3030bc81d09f3bac31dbcf668e",
+      "geometrySha256": "ea3cf4f098846fc4310cd295f7dfbb70497a0463faf1ef714ba34eab56d661d9",
+      "svgSha256": "66a310b6ee7738dc55216fe82121d8549555c5ca6443462024f8a02fed35ce10",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 568,
+      "inputEdges": 864,
+      "depth": 3,
+      "quality": {
+        "nodes": 568,
+        "edges": 864,
+        "invertedEdges": 16,
+        "bounds": {
+          "width": 64415,
+          "height": 441.92
+        },
+        "area": 28466276.8,
+        "aspectRatio": 145.76167632150614,
+        "splineSegments": 2380,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.800585999997566,
+        "importAndAnalysis": 28.29220499999792,
+        "query": 0.19276299999910407,
+        "projection": 3.470930999999837,
+        "engineCold": 279.5239189999993,
+        "engineWarm": {
+          "count": 3,
+          "median": 220.29968700000245,
+          "min": 217.75874900000053,
+          "max": 221.89387500000157,
+          "p95": 221.89387500000157,
+          "samples": [
+            221.89387500000157,
+            220.29968700000245,
+            217.75874900000053
+          ]
+        },
+        "geometryCold": 14.750323000000208,
+        "geometryWarm": {
+          "count": 3,
+          "median": 12.506738000000041,
+          "min": 12.407863000000361,
+          "max": 13.543880000001081,
+          "p95": 13.543880000001081,
+          "samples": [
+            13.543880000001081,
+            12.407863000000361,
+            12.506738000000041
+          ]
+        },
+        "permutationOracle": 229.38566100000025,
+        "sceneCreate": 1.2650590000012016,
+        "sceneSerializeAndExport": 58.43302300000141
+      },
+      "memory": {
+        "processRssAfterBytes": 234475520,
+        "workerHeapUsedAfterBytes": 27918280,
+        "processLifetimeMaxRssKiB": 247856,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 1523.661254999999,
+      "directory": "epfl-dec--abc"
+    },
+    {
+      "id": "epfl-priority",
+      "viewStyle": "standard",
+      "status": "failed",
+      "wallMs": 20208.845267999997,
+      "error": {
+        "name": "TimeoutError",
+        "message": "Baseline phase 'layout-cold' exceeded 20000 ms",
+        "stack": "TimeoutError: Baseline phase 'layout-cold' exceeded 20000 ms\n    at Timeout.<anonymous> (file:///home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/tools/research/aig_dot_baseline/worker_runner.mjs:33:69)\n    at listOnTimeout (node:internal/timers:605:17)\n    at process.processTimers (node:internal/timers:541:7)",
+        "code": "AIG_BASELINE_TIMEOUT"
+      },
+      "failurePhase": "layout-cold",
+      "directory": "epfl-priority--standard"
+    },
+    {
+      "id": "epfl-priority",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/priority.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "23a1d6777c9c6d08f7d8ef055e511f51c857719f41bf1e5a4eeb8514fae606fd",
+      "levelSha256": null,
+      "semanticSha256": "bde9bad2d941b717f3171e9e7e9fa38c78fbf98d7239c4d390ff496d81b9b301",
+      "dotSha256": "3ba0c9fbb1f048631de7e6def7ce71605a3b4153fb83df202b9145104426219e",
+      "geometrySha256": "81093ee13e88b5367c50a260217a9cf6211574b0535ca02ff081c85a8df1efaf",
+      "svgSha256": "d0f13dfc79b5e6a3e5e4d9d72ab9ef1e70debd65ae2eb08bcc4a3507b05a38b3",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 1114,
+      "inputEdges": 1964,
+      "depth": 250,
+      "quality": {
+        "nodes": 1114,
+        "edges": 1964,
+        "invertedEdges": 1378,
+        "bounds": {
+          "width": 2231.9,
+          "height": 22628
+        },
+        "area": 50503433.2,
+        "aspectRatio": 0.09863443521301044,
+        "splineSegments": 3236,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.265166000004683,
+        "importAndAnalysis": 78.5669210000051,
+        "query": 0.19179000000440283,
+        "projection": 7.780200999994122,
+        "engineCold": 1728.7104800000016,
+        "engineWarm": {
+          "count": 3,
+          "median": 1680.9338199999984,
+          "min": 1669.963966999996,
+          "max": 1683.6759359999996,
+          "p95": 1683.6759359999996,
+          "samples": [
+            1669.963966999996,
+            1683.6759359999996,
+            1680.9338199999984
+          ]
+        },
+        "geometryCold": 54.13625200000388,
+        "geometryWarm": {
+          "count": 3,
+          "median": 20.75477099999989,
+          "min": 19.165295999999216,
+          "max": 32.13489500000287,
+          "p95": 32.13489500000287,
+          "samples": [
+            32.13489500000287,
+            19.165295999999216,
+            20.75477099999989
+          ]
+        },
+        "permutationOracle": 1701.3803549999939,
+        "sceneCreate": 1.4693160000024363,
+        "sceneSerializeAndExport": 143.1057789999977
+      },
+      "memory": {
+        "processRssAfterBytes": 277295104,
+        "workerHeapUsedAfterBytes": 106454944,
+        "processLifetimeMaxRssKiB": 273688,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 9214.378604000005,
+      "directory": "epfl-priority--abc"
+    },
+    {
+      "id": "epfl-i2c",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/i2c.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "9a600ae50bbfd998251310c0432374b8bfad5adc1c8c89ea75e1e640e70cd999",
+      "levelSha256": null,
+      "semanticSha256": "f40e75ae7bf1a21db03c407c3eb2a7734fe8e1924fc97d840064101bcd393662",
+      "dotSha256": "d4efa9a00588c6d4ff77a542bbf8b94b0a2bdf305cfa584fa6d4a22293cdf57e",
+      "geometrySha256": "b8b062f33a6d8c53f0add6e446556b8b47885ddf92b2c9f8b6e5d0eb40dcc43e",
+      "svgSha256": "3adb43fa6102fe0cbea4b9a7d770d3e9b4fd62ecc36fdc29549d66856a52a9f3",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 1632,
+      "inputEdges": 2826,
+      "depth": 20,
+      "quality": {
+        "nodes": 1632,
+        "edges": 2826,
+        "invertedEdges": 1476,
+        "bounds": {
+          "width": 49706,
+          "height": 1852.9
+        },
+        "area": 92100247.4,
+        "aspectRatio": 26.82605645204814,
+        "splineSegments": 11654,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.462311999996018,
+        "importAndAnalysis": 98.56842900000629,
+        "query": 0.2398830000020098,
+        "projection": 9.36748400000215,
+        "engineCold": 7387.956426000004,
+        "engineWarm": {
+          "count": 3,
+          "median": 6876.3114690000075,
+          "min": 6838.991246000005,
+          "max": 6943.203503000004,
+          "p95": 6943.203503000004,
+          "samples": [
+            6943.203503000004,
+            6876.3114690000075,
+            6838.991246000005
+          ]
+        },
+        "geometryCold": 81.81770800000231,
+        "geometryWarm": {
+          "count": 3,
+          "median": 71.35094899999967,
+          "min": 57.83027999999467,
+          "max": 71.84561499999836,
+          "p95": 71.84561499999836,
+          "samples": [
+            71.84561499999836,
+            71.35094899999967,
+            57.83027999999467
+          ]
+        },
+        "permutationOracle": 6964.703622999994,
+        "sceneCreate": 1.7162499999976717,
+        "sceneSerializeAndExport": 201.54417300000205
+      },
+      "memory": {
+        "processRssAfterBytes": 350044160,
+        "workerHeapUsedAfterBytes": 113826632,
+        "processLifetimeMaxRssKiB": 347416,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 36197.876697,
+      "directory": "epfl-i2c--standard"
+    },
+    {
+      "id": "epfl-i2c",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/i2c.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "9a600ae50bbfd998251310c0432374b8bfad5adc1c8c89ea75e1e640e70cd999",
+      "levelSha256": null,
+      "semanticSha256": "f40e75ae7bf1a21db03c407c3eb2a7734fe8e1924fc97d840064101bcd393662",
+      "dotSha256": "1cb2685d9934c10183084e1770d2afb859388b6de9aacd852dd9586cec1ea0aa",
+      "geometrySha256": "dc23fdb91da37607b116b223f59d2a2b949f2d026ac8bf3b062caeea3b33ab79",
+      "svgSha256": "b16929439b5f61388ec83e30ff801c72af397d183b1ce65d5f13089e1fb3ef60",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 1632,
+      "inputEdges": 2826,
+      "depth": 20,
+      "quality": {
+        "nodes": 1632,
+        "edges": 2826,
+        "invertedEdges": 1476,
+        "bounds": {
+          "width": 36899,
+          "height": 2265.2
+        },
+        "area": 83583614.8,
+        "aspectRatio": 16.289510859968217,
+        "splineSegments": 8955,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.493078999992576,
+        "importAndAnalysis": 81.56006299999717,
+        "query": 0.20786299998871982,
+        "projection": 7.668598999996902,
+        "engineCold": 2593.3756770000036,
+        "engineWarm": {
+          "count": 3,
+          "median": 2437.4454669999977,
+          "min": 2428.150376000005,
+          "max": 2470.342263000013,
+          "p95": 2470.342263000013,
+          "samples": [
+            2470.342263000013,
+            2437.4454669999977,
+            2428.150376000005
+          ]
+        },
+        "geometryCold": 71.82796999999846,
+        "geometryWarm": {
+          "count": 3,
+          "median": 56.76105599998846,
+          "min": 47.32481099999859,
+          "max": 61.271962999991956,
+          "p95": 61.271962999991956,
+          "samples": [
+            61.271962999991956,
+            56.76105599998846,
+            47.32481099999859
+          ]
+        },
+        "permutationOracle": 2481.7985719999997,
+        "sceneCreate": 1.8540819999907399,
+        "sceneSerializeAndExport": 186.84929699999338
+      },
+      "memory": {
+        "processRssAfterBytes": 385142784,
+        "workerHeapUsedAfterBytes": 97520680,
+        "processLifetimeMaxRssKiB": 376116,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 13385.732820000005,
+      "directory": "epfl-i2c--abc"
+    },
+    {
+      "id": "epfl-adder",
+      "viewStyle": "standard",
+      "status": "failed",
+      "wallMs": 20223.87547,
+      "error": {
+        "name": "TimeoutError",
+        "message": "Baseline phase 'layout-cold' exceeded 20000 ms",
+        "stack": "TimeoutError: Baseline phase 'layout-cold' exceeded 20000 ms\n    at Timeout.<anonymous> (file:///home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/tools/research/aig_dot_baseline/worker_runner.mjs:33:69)\n    at listOnTimeout (node:internal/timers:605:17)\n    at process.processTimers (node:internal/timers:541:7)",
+        "code": "AIG_BASELINE_TIMEOUT"
+      },
+      "failurePhase": "layout-cold",
+      "directory": "epfl-adder--standard"
+    },
+    {
+      "id": "epfl-adder",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/adder.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "3126ec3f60fa4a37ac94fa5e70aa8706aac79ccf316ddaa09ed70db33625d472",
+      "levelSha256": null,
+      "semanticSha256": "472f309361001f01988a72020ffe3ba7ee5ff3f08dd4a4b3ff4e962997cfbcde",
+      "dotSha256": "8aa9c5bd886b1c717c3f950c3aaf6c9ad91e44433af3963874dd9c4a67dbef98",
+      "geometrySha256": "46687703177afb91415c258b5839e4775191a7ea4f2564d7ab1b8a10412f4e6a",
+      "svgSha256": "d7c69ea45129b7a212e77a1e439e7808f18bdd252f089faf2d7d34bac5dc7879",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 1405,
+      "inputEdges": 2169,
+      "depth": 255,
+      "quality": {
+        "nodes": 1405,
+        "edges": 2169,
+        "invertedEdges": 1530,
+        "bounds": {
+          "width": 26101,
+          "height": 24611
+        },
+        "area": 642371711,
+        "aspectRatio": 1.060542034049815,
+        "splineSegments": 2179,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.360883000001195,
+        "importAndAnalysis": 67.25034300000698,
+        "query": 0.18801600000006147,
+        "projection": 6.986894999994547,
+        "engineCold": 915.2321969999903,
+        "engineWarm": {
+          "count": 3,
+          "median": 828.596589000008,
+          "min": 822.5100519999978,
+          "max": 831.3580670000083,
+          "p95": 831.3580670000083,
+          "samples": [
+            831.3580670000083,
+            822.5100519999978,
+            828.596589000008
+          ]
+        },
+        "geometryCold": 33.395934000000125,
+        "geometryWarm": {
+          "count": 3,
+          "median": 26.798076999999466,
+          "min": 22.78454400000919,
+          "max": 28.031789000000572,
+          "p95": 28.031789000000572,
+          "samples": [
+            28.031789000000572,
+            22.78454400000919,
+            26.798076999999466
+          ]
+        },
+        "permutationOracle": 860.4762400000036,
+        "sceneCreate": 1.4501909999962663,
+        "sceneSerializeAndExport": 167.19034299999475
+      },
+      "memory": {
+        "processRssAfterBytes": 302931968,
+        "workerHeapUsedAfterBytes": 56851768,
+        "processLifetimeMaxRssKiB": 376116,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 4966.368752000009,
+      "directory": "epfl-adder--abc"
+    },
+    {
+      "id": "epfl-bar",
+      "viewStyle": "standard",
+      "status": "failed",
+      "wallMs": 20349.51578499998,
+      "error": {
+        "name": "TimeoutError",
+        "message": "Baseline phase 'layout-cold' exceeded 20000 ms",
+        "stack": "TimeoutError: Baseline phase 'layout-cold' exceeded 20000 ms\n    at Timeout.<anonymous> (file:///home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/tools/research/aig_dot_baseline/worker_runner.mjs:33:69)\n    at listOnTimeout (node:internal/timers:605:17)\n    at process.processTimers (node:internal/timers:541:7)",
+        "code": "AIG_BASELINE_TIMEOUT"
+      },
+      "failurePhase": "layout-cold",
+      "directory": "epfl-bar--standard"
+    },
+    {
+      "id": "epfl-bar",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_corpus/bar.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "cbda4fc7dffda03ace50aa1d329ca81b0b597c6f52c480f12c5dfa3b93437a4b",
+      "levelSha256": null,
+      "semanticSha256": "a84a622d18e09f2e50eb5d57492c68e80b5712832fdf792d8cc2dea0d99b18bd",
+      "dotSha256": "4efc90939ba5b12539db2cddd1e2822b02106b3ae4cce130d1ad85b45cf8cc87",
+      "geometrySha256": "01035df73ec25918dc32f0913c51bbe6e6467ff9af332af2bbadac081b6b5776",
+      "svgSha256": "ad11dd155bdd9a69eb36f3ddde2a3aa34efdf5642ba38d52d9dcb819981dff47",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 3599,
+      "inputEdges": 6800,
+      "depth": 12,
+      "quality": {
+        "nodes": 3599,
+        "edges": 6800,
+        "invertedEdges": 3720,
+        "bounds": {
+          "width": 43713,
+          "height": 1240.8
+        },
+        "area": 54239090.4,
+        "aspectRatio": 35.229690522243715,
+        "splineSegments": 16731,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 20.696899000002304,
+        "importAndAnalysis": 177.14064200001303,
+        "query": 0.19971300000906922,
+        "projection": 19.32818199999747,
+        "engineCold": 5830.373817999993,
+        "engineWarm": {
+          "count": 3,
+          "median": 5478.242156000022,
+          "min": 5394.056939000002,
+          "max": 5602.0409780000045,
+          "p95": 5602.0409780000045,
+          "samples": [
+            5602.0409780000045,
+            5478.242156000022,
+            5394.056939000002
+          ]
+        },
+        "geometryCold": 122.87740500000655,
+        "geometryWarm": {
+          "count": 3,
+          "median": 129.32607300000382,
+          "min": 104.25359800001024,
+          "max": 131.29340799999773,
+          "p95": 131.29340799999773,
+          "samples": [
+            129.32607300000382,
+            104.25359800001024,
+            131.29340799999773
+          ]
+        },
+        "permutationOracle": 5639.7373469999875,
+        "sceneCreate": 3.930621000006795,
+        "sceneSerializeAndExport": 426.77663499998744
+      },
+      "memory": {
+        "processRssAfterBytes": 480972800,
+        "workerHeapUsedAfterBytes": 218620672,
+        "processLifetimeMaxRssKiB": 482396,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 29893.876361000002,
+      "directory": "epfl-bar--abc"
+    }
+  ],
+  "pairedFormats": [
+    {
+      "viewStyle": "standard",
+      "status": "not-run"
+    },
+    {
+      "viewStyle": "abc",
+      "status": "not-run"
+    }
+  ]
+}

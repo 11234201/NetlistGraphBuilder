@@ -1,0 +1,273 @@
+{
+  "configuration": "full_quality_multitrim_v1",
+  "sourceTreeSha256": "6026db994ce133729665fd204017ce288f19cd6435f610900fef3d5c0bf3da65",
+  "scope": "Original full-graph SVGs, matched canonical node and identical SVG-unit viewport dimensions/scale. Crops do not recompute focus graphs or reroute. No visual acceptance inferred.",
+  "panels": [
+    {
+      "name": "01_adder_standard_input",
+      "title": "128-bit adder / Standard / input region",
+      "case": "adder",
+      "view": "standard",
+      "anchor": "n409",
+      "svgUnits": [
+        1000,
+        650
+      ],
+      "anchorYOffset": -100,
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+          "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+          "viewport": [
+            13515.0,
+            20795.04,
+            1000,
+            650
+          ]
+        },
+        {
+          "label": "AIG candidate / E3 quality",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/scene.svg",
+          "svgSha256": "253d5127fdd3f6240509721e1de721002ac1cd0e790f47229bae30e174c2d661",
+          "viewport": [
+            12545.28,
+            20876.160000000025,
+            1000,
+            650
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02_adder_standard_body",
+      "title": "128-bit adder / Standard / middle region",
+      "case": "adder",
+      "view": "standard",
+      "anchor": "n656",
+      "svgUnits": [
+        1000,
+        650
+      ],
+      "anchorYOffset": 0,
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+          "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+          "viewport": [
+            17869.0,
+            20397.04,
+            1000,
+            650
+          ]
+        },
+        {
+          "label": "AIG candidate / E3 quality",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/scene.svg",
+          "svgSha256": "253d5127fdd3f6240509721e1de721002ac1cd0e790f47229bae30e174c2d661",
+          "viewport": [
+            16876.28,
+            20476.720000000023,
+            1000,
+            650
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03_adder_standard_output",
+      "title": "128-bit adder / Standard / output region",
+      "case": "adder",
+      "view": "standard",
+      "anchor": "n1275",
+      "svgUnits": [
+        1000,
+        650
+      ],
+      "anchorYOffset": 100,
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/adder_standard_extended_full/scene.svg",
+          "svgSha256": "6950333814896da1c88e47361cc59297718bba4fe1e5fd34368cac3fcb8d3c4a",
+          "viewport": [
+            16178.0,
+            -87.0,
+            1000,
+            650
+          ]
+        },
+        {
+          "label": "AIG candidate / E3 quality",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard/scene.svg",
+          "svgSha256": "253d5127fdd3f6240509721e1de721002ac1cd0e790f47229bae30e174c2d661",
+          "viewport": [
+            12127.28,
+            -86.0,
+            1000,
+            650
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04_adder_logic",
+      "title": "128-bit adder / Logic View",
+      "case": "adder",
+      "view": "abc",
+      "anchor": "n409",
+      "svgUnits": [
+        800,
+        560
+      ],
+      "anchorYOffset": 0,
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-adder--abc/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-adder--abc/scene.svg",
+          "svgSha256": "d7c69ea45129b7a212e77a1e439e7808f18bdd252f089faf2d7d34bac5dc7879",
+          "viewport": [
+            12408.0,
+            12026.0,
+            800,
+            560
+          ]
+        },
+        {
+          "label": "AIG candidate / E3 quality",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--abc/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--abc/scene.svg",
+          "svgSha256": "434b19c77d82c734bad08dc8c833350235e8fcbc0f01b47a37f8a1aaaa9ef05a",
+          "viewport": [
+            12406.311,
+            12055.92000000002,
+            800,
+            560
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05_priority_logic",
+      "title": "EPFL priority / Logic View",
+      "case": "priority",
+      "view": "abc",
+      "anchor": "n921",
+      "svgUnits": [
+        800,
+        560
+      ],
+      "anchorYOffset": 0,
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-priority--abc/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-priority--abc/scene.svg",
+          "svgSha256": "d0f13dfc79b5e6a3e5e4d9d72ab9ef1e70debd65ae2eb08bcc4a3507b05a38b3",
+          "viewport": [
+            549.9,
+            11012.0,
+            800,
+            560
+          ]
+        },
+        {
+          "label": "AIG candidate / E3 quality",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-priority--abc/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-priority--abc/scene.svg",
+          "svgSha256": "74e8c4984f4ffc15976f65fc493c1101acc231dca2f7acdff44f6b4277e0cf0f",
+          "viewport": [
+            733.0,
+            11058.51999999998,
+            800,
+            560
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06_ctrl_logic",
+      "title": "EPFL ctrl / Logic View / fanout",
+      "case": "ctrl",
+      "view": "abc",
+      "anchor": "n132",
+      "svgUnits": [
+        800,
+        560
+      ],
+      "anchorYOffset": 0,
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-ctrl--abc/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-ctrl--abc/scene.svg",
+          "svgSha256": "70e73adc2245e152b4e762057a12866cc76d1b16b94ba144441980d5712d2227",
+          "viewport": [
+            1641.0,
+            222.38,
+            800,
+            560
+          ]
+        },
+        {
+          "label": "AIG candidate / E3 quality",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--abc/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--abc/scene.svg",
+          "svgSha256": "bd2357060ad6a64a2a7990e787c1572538453a7d1a4da7327683dac263860ba1",
+          "viewport": [
+            1703.0,
+            222.36,
+            800,
+            560
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07_bar_standard",
+      "title": "EPFL bar / Standard / dense region",
+      "case": "bar",
+      "view": "standard",
+      "anchor": "n1971",
+      "svgUnits": [
+        1000,
+        650
+      ],
+      "anchorYOffset": 0,
+      "sources": [
+        {
+          "label": "Graphviz dot",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/bar_standard_extended_full/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3/dc_runs/phase_reference_v1/bar_standard_extended_full/scene.svg",
+          "svgSha256": "be1dfe85bb20c08f94f42efb321e1be40c91327a6cfc5d5cf8f3d47730a32df6",
+          "viewport": [
+            57514.0,
+            310.94000000000005,
+            1000,
+            650
+          ]
+        },
+        {
+          "label": "AIG candidate / E3 quality",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-bar--standard/geometry.json",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-bar--standard/scene.svg",
+          "svgSha256": "5afd456f4704fdf420b6ede98a63493106918d7da936f45299c6a8de51772b52",
+          "viewport": [
+            60993.9,
+            311.0,
+            1000,
+            650
+          ]
+        }
+      ]
+    }
+  ]
+}

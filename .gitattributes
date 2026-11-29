@@ -15,3 +15,7 @@ ngb text eol=lf working-tree-encoding=UTF-8
 # Preserve the exact upstream bytes pinned by vendor/graphviz/manifest.json.
 vendor/graphviz/viz.js -text !working-tree-encoding
 vendor/graphviz/*LICENSE.txt -text
+
+# Preserve the measured AIG research checkpoint's exact source fingerprints.
+tools/research/aig_fast_layout/core_curve_geometry.mjs -text !working-tree-encoding
+tools/research/aig_fast_layout/core_visibility.mjs -text !working-tree-encoding

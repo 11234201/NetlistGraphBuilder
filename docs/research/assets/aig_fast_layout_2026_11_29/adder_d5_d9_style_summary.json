@@ -1,0 +1,61 @@
+{
+  "schema": "aig-curve-style-summary.v1",
+  "inputs": {
+    "left": {
+      "path": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e1/dc_runs/full_dot_final/epfl-adder--abc/geometry.json",
+      "sha256": "c2fa47ff53bd2d3b8bb08b363b7bf13c3f0b1e57039410cb0444f2c819dd230e",
+      "bytes": 2594248
+    },
+    "right": {
+      "path": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e1/dc_runs/adder_d9_taut/epfl-adder--abc/geometry.json",
+      "sha256": "dc9a902374a5f325ed136739379f120783a7430f5e01d7988d0c7acaa034bfec",
+      "bytes": 2709365
+    }
+  },
+  "toolSha256": "12cea1784b681a6835a66d2104f356dd33f043a0838dcc90096db68bd0fbbcb7",
+  "left": {
+    "edgeCount": 2169,
+    "cubicEdgeCount": 2169,
+    "nonStraightFlattenedEdgeCount": 255,
+    "edgesWithPolylineTurnSignChanges": 255,
+    "edgesWithHorizontalDirectionChanges": 128,
+    "zeroChordSubpathCount": 0,
+    "cubicSegmentCount": 3438,
+    "polylineLength": 192701.8071251637,
+    "lengthErrorUpperBound": 48.26867428455842,
+    "endpointChordLength": 187570.4401537141,
+    "absolutePolylineTurnRadians": 967.1238310586189,
+    "polylineTurnSignChanges": 764,
+    "horizontalDirectionChanges": 251,
+    "totalLengthToChordRatio": 1.027357013009323
+  },
+  "right": {
+    "edgeCount": 2169,
+    "cubicEdgeCount": 2169,
+    "nonStraightFlattenedEdgeCount": 254,
+    "edgesWithPolylineTurnSignChanges": 254,
+    "edgesWithHorizontalDirectionChanges": 127,
+    "zeroChordSubpathCount": 0,
+    "cubicSegmentCount": 4132,
+    "polylineLength": 190037.66996206352,
+    "lengthErrorUpperBound": 13.120989026518306,
+    "endpointChordLength": 187570.4401537141,
+    "absolutePolylineTurnRadians": 538.3172168266756,
+    "polylineTurnSignChanges": 751,
+    "horizontalDirectionChanges": 250,
+    "totalLengthToChordRatio": 1.0131536174160893
+  },
+  "precision": {
+    "method": "adaptive-de-casteljau-polyline",
+    "coordinateUnits": "input geometry units",
+    "angleUnits": "radians",
+    "acceptedLeafRules": "Control-point distance to chord and control-polygon length excess each <= tolerance.",
+    "lengthBounds": "Polyline length is a lower bound and plus lengthErrorUpperBound an upper bound in exact arithmetic; floating-point rounding is not interval-certified.",
+    "turnDefinition": "Sum of absolute atan2 turns between consecutive nonzero flattened segments; includes joins between commands within each subpath.",
+    "signChangeDefinition": "Changes in sign of flattened turns with absolute angle > turnSignEpsilonRadians; zero/small turns are skipped. This is not an analytic cubic curvature-root count.",
+    "horizontalDefinition": "Changes in sign of segment dx when abs(dx) > epsilon; vertical/tiny horizontal steps are skipped.",
+    "chordDefinition": "Sum of endpoint distances of individual subpaths; no artificial links across M commands or path array entries. Arrows are excluded.",
+    "limitations": "Tessellation and thresholds affect angular diagnostics and may miss sub-tolerance bends. No collision, attachment, semantic or visual-equivalence acceptance is established."
+  },
+  "fullReport": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e1/dc_runs/adder_d5_d9_curve_style.json"
+}

@@ -1,0 +1,419 @@
+{
+  "scope": "Frozen full graph geometry, tolerance 0.2; grouped by edge pair and compared crossing multiplicities, so moving one crossing is not classified as new. No layout rerun.",
+  "counts": {
+    "before": 1647,
+    "after": 1652,
+    "net": 5,
+    "added": 5,
+    "removed": 0
+  },
+  "sources": {
+    "before": {
+      "directory": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-adder--standard",
+      "geometrySha256": "d0f6d193cb75eaf8beebb8f35354f7dc96b75be8e52c85c3e8bf0ebb8acf07d8"
+    },
+    "after": {
+      "directory": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-adder--standard",
+      "geometrySha256": "f55dd821d39576f737c6b760b664023dfe0a58449755b2fdb3cec4b16a21acd1"
+    }
+  },
+  "changes": [
+    {
+      "edgeIds": [
+        "n505:1",
+        "n506:0"
+      ],
+      "delta": 2,
+      "before": [
+        {
+          "x": 30549.61661503899,
+          "y": 21352.63115621176
+        }
+      ],
+      "after": [
+        {
+          "x": 31812.085885941462,
+          "y": 21359.0277406605
+        },
+        {
+          "x": 31541.814628442542,
+          "y": 21357.658350559286
+        },
+        {
+          "x": 25496.76996290616,
+          "y": 21327.029772430116
+        }
+      ],
+      "edges": [
+        {
+          "id": "n505:1",
+          "source": "n18",
+          "target": "n505"
+        },
+        {
+          "id": "n506:0",
+          "source": "n146",
+          "target": "n506"
+        }
+      ],
+      "near": [
+        {
+          "id": "n141",
+          "center": {
+            "x": 31756.28,
+            "y": 21391.600000000024
+          },
+          "labels": [
+            {
+              "x": 31756.59,
+              "y": 21395.320000000025,
+              "text": "b[110]",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "n14",
+          "center": {
+            "x": 31920.28,
+            "y": 21391.600000000024
+          },
+          "labels": [
+            {
+              "x": 31920.59,
+              "y": 21395.400000000023,
+              "text": "a[111]",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "n13",
+          "center": {
+            "x": 31592.28,
+            "y": 21391.600000000024
+          },
+          "labels": [
+            {
+              "x": 31592.59,
+              "y": 21395.320000000025,
+              "text": "a[110]",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "n142",
+          "center": {
+            "x": 32084.28,
+            "y": 21391.600000000024
+          },
+          "labels": [
+            {
+              "x": 32084.59,
+              "y": 21395.400000000023,
+              "text": "b[111]",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "edgeIds": [
+        "n1131:0",
+        "n1131:1"
+      ],
+      "delta": 1,
+      "before": [],
+      "after": [
+        {
+          "x": 9778.285123597641,
+          "y": 5006.580620926195
+        }
+      ],
+      "edges": [
+        {
+          "id": "n1131:0",
+          "source": "n1128",
+          "target": "n1131"
+        },
+        {
+          "id": "n1131:1",
+          "source": "n472",
+          "target": "n1131"
+        }
+      ],
+      "near": [
+        {
+          "id": "n1131",
+          "center": {
+            "x": 9792.28,
+            "y": 4983.639999999974
+          },
+          "labels": [
+            {
+              "x": 9792.59,
+              "y": 4987.559999999974,
+              "text": "1131",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "n1128",
+          "center": {
+            "x": 9741.28,
+            "y": 5067.239999999974
+          },
+          "labels": [
+            {
+              "x": 9741.59,
+              "y": 5071.119999999974,
+              "text": "1128",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "n1134",
+          "center": {
+            "x": 9808.28,
+            "y": 4899.959999999974
+          },
+          "labels": [
+            {
+              "x": 9808.59,
+              "y": 4903.919999999974,
+              "text": "1134",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "n1132",
+          "center": {
+            "x": 9722.28,
+            "y": 4899.959999999974
+          },
+          "labels": [
+            {
+              "x": 9722.59,
+              "y": 4903.919999999974,
+              "text": "1132",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "edgeIds": [
+        "n1276:0",
+        "n1276:1"
+      ],
+      "delta": 1,
+      "before": [],
+      "after": [
+        {
+          "x": 12768.315804157826,
+          "y": 171.9363002303465
+        }
+      ],
+      "edges": [
+        {
+          "id": "n1276:0",
+          "source": "n1273",
+          "target": "n1276"
+        },
+        {
+          "id": "n1276:1",
+          "source": "n278",
+          "target": "n1276"
+        }
+      ],
+      "near": [
+        {
+          "id": "n1276",
+          "center": {
+            "x": 12713.28,
+            "y": 139
+          },
+          "labels": [
+            {
+              "x": 12713.59,
+              "y": 142.68,
+              "text": "1276",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "n1273",
+          "center": {
+            "x": 12859.28,
+            "y": 222.52000000000044
+          },
+          "labels": [
+            {
+              "x": 12859.59,
+              "y": 225.68000000000043,
+              "text": "1273",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "po90",
+          "center": {
+            "x": 12732.28,
+            "y": 48.95999999999913
+          },
+          "labels": [
+            {
+              "x": 12732.59,
+              "y": 52.27999999999913,
+              "text": "f[90]",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "n1270",
+          "center": {
+            "x": 12808.28,
+            "y": 306
+          },
+          "labels": [
+            {
+              "x": 12808.59,
+              "y": 309.64,
+              "text": "1270",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "edgeIds": [
+        "n640:1",
+        "n998:0"
+      ],
+      "delta": 1,
+      "before": [],
+      "after": [
+        {
+          "x": 14525.104268553656,
+          "y": 21280.02997583547
+        }
+      ],
+      "edges": [
+        {
+          "id": "n640:1",
+          "source": "n428",
+          "target": "n640"
+        },
+        {
+          "id": "n998:0",
+          "source": "n428",
+          "target": "n998"
+        }
+      ],
+      "near": [
+        {
+          "id": "n428",
+          "center": {
+            "x": 14488.28,
+            "y": 21301.160000000025
+          },
+          "labels": [
+            {
+              "x": 14488.59,
+              "y": 21304.880000000026,
+              "text": "428",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "n372",
+          "center": {
+            "x": 14567.28,
+            "y": 21301.160000000025
+          },
+          "labels": [
+            {
+              "x": 14567.28,
+              "y": 21304.760000000024,
+              "text": "372",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "n639",
+          "center": {
+            "x": 14493.28,
+            "y": 21217.200000000023
+          },
+          "labels": [
+            {
+              "x": 14493.59,
+              "y": 21220.880000000023,
+              "text": "639",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        },
+        {
+          "id": "n427",
+          "center": {
+            "x": 14408.28,
+            "y": 21301.160000000025
+          },
+          "labels": [
+            {
+              "x": 14408.59,
+              "y": 21304.880000000026,
+              "text": "427",
+              "fontSize": 12,
+              "fontFamily": "Arial",
+              "textAnchor": "middle"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

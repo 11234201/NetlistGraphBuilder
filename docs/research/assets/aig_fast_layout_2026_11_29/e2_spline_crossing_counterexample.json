@@ -1,0 +1,252 @@
+{
+  "schema": "aig-spline-crossing-counterexample.v1",
+  "status": "observed-regression",
+  "caseId": "chain",
+  "viewStyle": "abc",
+  "edgeIds": [
+    "n123:1",
+    "n124:1"
+  ],
+  "sharedSource": "n2",
+  "provenance": {
+    "originalExecution": "Bounded read-only diagnosis; results were originally returned on stdout.",
+    "preservation": "This artifact transcribes the already-computed results. Preservation does not rerun layout, quality evaluation or polynomial root solving.",
+    "geometryHashSource": "Each matrix summary's recorded geometrySha256; geometry files are not rehashed in this preservation step.",
+    "sourceCommit": "e41c710710be080ad37af1b51c6e2f8beffa9ee5",
+    "graphvizVersion": "16.1.0"
+  },
+  "earlierPairQuality": {
+    "method": "evaluateCurveQuality on the saved geometry with only the two named edges and the original nodes/bounds",
+    "options": {
+      "tolerance": 0.001,
+      "maxExamples": 20,
+      "maxCandidateChecks": 20000000
+    },
+    "previous": {
+      "crossingCount": 0,
+      "incomplete": false,
+      "examples": []
+    },
+    "candidate": {
+      "crossingCount": 2,
+      "incomplete": false,
+      "examples": [
+        {
+          "edgeIds": [
+            "n123:1",
+            "n124:1"
+          ],
+          "point": {
+            "x": 198.19298540984067,
+            "y": 6765.452464896926
+          },
+          "self": false
+        },
+        {
+          "edgeIds": [
+            "n123:1",
+            "n124:1"
+          ],
+          "point": {
+            "x": 2070.3775522877104,
+            "y": 6725.776494655037
+          },
+          "self": false
+        }
+      ]
+    },
+    "limitation": "These coordinates come from adaptive curve flattening; the separate polynomial check below confirms both crossings without flattening."
+  },
+  "earlierPolynomialCheck": {
+    "method": "For the first cubic of each edge, invert monotone cubic y using 70 bisection iterations, then solve x1(y)-x2(y)=0 by scanning 256 shared-y brackets and applying 70 bisection iterations per sign-change bracket. No flattening.",
+    "sharedYInterval": [
+      6718.479999999996,
+      6765.6835
+    ],
+    "roots": [
+      {
+        "x": 2070.3771201059067,
+        "y": 6725.7767011853575,
+        "xResidual": 4.547473508864641e-13,
+        "xDifferenceAtYMinus001": -0.12341532646451014,
+        "xDifferenceAtYPlus001": 0.12352385087388029
+      },
+      {
+        "x": 198.20867855876577,
+        "y": 6765.452553344436,
+        "xResidual": 1.4267698134062812e-10,
+        "xDifferenceAtYMinus001": 1.128689755240174,
+        "xDifferenceAtYPlus001": -1.1362159676358203
+      }
+    ],
+    "firstCubics": [
+      {
+        "edgeId": "n123:1",
+        "start": {
+          "x": 153.182,
+          "y": 6765.6835
+        },
+        "first": {
+          "x": 153.182,
+          "y": 6765.6835
+        },
+        "second": {
+          "x": 2063.5980807716687,
+          "y": 6757.133064232937
+        },
+        "end": {
+          "x": 2101.5010000000307,
+          "y": 6718.479999999996
+        }
+      },
+      {
+        "edgeId": "n124:1",
+        "start": {
+          "x": 153.5459,
+          "y": 6766.0925
+        },
+        "first": {
+          "x": 153.5459,
+          "y": 6766.0925
+        },
+        "second": {
+          "x": 2133.099046928087,
+          "y": 6738.349585133113
+        },
+        "end": {
+          "x": 2152.5010000000316,
+          "y": 6718.479999999996
+        }
+      }
+    ],
+    "limitation": "Numerical bracketing, not a formal exact-arithmetic certificate; reported residuals and opposite signs distinguish transverse intersections from tangencies."
+  },
+  "positionedRows": {
+    "source": {
+      "nodeId": "n2",
+      "center": {
+        "x": 153,
+        "y": 6789.9599999999955
+      },
+      "triangleApex": {
+        "x": 153,
+        "y": 6765.479999999996
+      }
+    },
+    "originalSourceRowExitY": 6765.48,
+    "firstFollowingRank": {
+      "y": 6700.479999999996,
+      "evidenceNodeId": "n83",
+      "evidenceNodeCenter": {
+        "x": 881,
+        "y": 6700.479999999996
+      },
+      "basis": "Saved next-row real node center; positioned proper nodes in a rank share the row ordinate."
+    },
+    "observation": "Both new intersections lie above the first following rank plane, in the source exit / inter-rank fan-out region."
+  },
+  "causalFinding": {
+    "facts": [
+      "The previous taut paths first descend to the source-row exit y=6765.48 before entering the long-edge channel.",
+      "The new first cubics have free endpoint directions and fan out directly from different triangle attachment points.",
+      "The portalPolicy rank-plane checks each intermediate rank ordinate, not every point in the source/target exit region or gaps between ranks.",
+      "The shape certificate checks node shapes and arrows, not other edge curves.",
+      "blockedCollinear explicitly passes noncollinear cubics; it prevents a reserved source stem from sharing a nonzero interval, not arbitrary edge-edge crossings."
+    ],
+    "conclusion": "The two edges exchange lateral order and exchange back before the first constrained rank plane. Thus all current node/portal/source-ray certificates can pass while the edge pair acquires two crossings.",
+    "scope": "This proves one concrete regression mechanism. It does not attribute every regression in every matrix case to this same pair or mechanism."
+  },
+  "sourceReferences": [
+    {
+      "file": "tools/research/aig_fast_layout/core_portals.mjs",
+      "symbols": [
+        "createPortalGate",
+        "acceptCubic",
+        "acceptCubicPath"
+      ],
+      "role": "rank-plane has zero-height portal slabs and proves only their covered y intervals"
+    },
+    {
+      "file": "tools/research/aig_fast_layout/core_dot_spline_routing.mjs",
+      "symbols": [
+        "createDotSplineRouter",
+        "acceptCubic",
+        "blockedCollinear"
+      ],
+      "role": "shape/portal certificates and noncollinear source-ray handling"
+    },
+    {
+      "file": "tools/research/aig_fast_layout/core_taut_routing.mjs",
+      "symbols": [
+        "createTautRouter"
+      ],
+      "role": "includeSplineSeed guide omits the fixed source/target row-stub points"
+    },
+    {
+      "file": "lib/dotgen/dotsplines.c",
+      "symbols": [
+        "make_regular_edge",
+        "completeregularpath",
+        "adjustregularpath",
+        "rank_box",
+        "maximal_bbox",
+        "neighbor",
+        "pathscross"
+      ],
+      "role": "fixed upstream builds endpoint, rank and inter-rank boxes; next source study must cover this corridor construction, not only the final fitter",
+      "definitionLines": {
+        "make_regular_edge": 1707,
+        "completeregularpath": 1921,
+        "adjustregularpath": 1981,
+        "rank_box": 2016,
+        "maximal_bbox": 2175,
+        "neighbor": 2234,
+        "pathscross": 2258
+      }
+    },
+    {
+      "file": "lib/common/routespl.c",
+      "lines": [
+        294,
+        451,
+        472,
+        482
+      ],
+      "symbols": [
+        "routesplines_"
+      ],
+      "role": "converts complete route boxes to polygon, then calls Pshortestpath and Proutespline"
+    },
+    {
+      "file": "lib/pathplan/route.c",
+      "symbols": [
+        "Proutespline",
+        "reallyroutespline",
+        "splinefits"
+      ],
+      "role": "fitting alone does not provide a whole-graph no-added-crossings guarantee"
+    }
+  ],
+  "nextDirection": {
+    "sourceBased": "Adapt full endpoint/row/inter-rank polygon corridors and fan-out/fan-in order handling before Pshortestpath and Proutespline.",
+    "engineeringGuard": "An additional bounded shared segment-index check could reject candidates whose local edge-edge crossing count increases. This is an extra engineering guard, not claimed to be the Graphviz algorithm.",
+    "limitation": "Changing only to row-slab would not prove preservation between slabs."
+  },
+  "preservedAtUtc": "2026-11-29T08:05:58.274294+00:00",
+  "artifacts": {
+    "previous": {
+      "summaryPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e2/dc_runs/full_dot_source_ns/summary.json",
+      "geometryPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e2/dc_runs/full_dot_source_ns/chain--abc/geometry.json",
+      "geometrySha256": "2bfeb20fb48e97818f41bd89cbb4ccc48c0dcacc7c165b85984fe273e05aa952",
+      "routingPolicy": "visible-taut",
+      "fullCaseCrossingCount": 87
+    },
+    "candidate": {
+      "summaryPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e2/dc_runs/full_dot_spline/summary.json",
+      "geometryPath": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e2/dc_runs/full_dot_spline/chain--abc/geometry.json",
+      "geometrySha256": "4326652e33dd92e0548be2ad56a15b86adccf6bc5d04176a65b00f4c62694705",
+      "routingPolicy": "dot-spline",
+      "fullCaseCrossingCount": 583
+    }
+  }
+}

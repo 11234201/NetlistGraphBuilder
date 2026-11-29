@@ -1,0 +1,250 @@
+{
+  "schema": "ngb.aig-external-corpus.v1",
+  "repository": "https://github.com/lsils/benchmarks",
+  "commit": "82d8cc6910419298e713a46644ed59fd3df53038",
+  "license": "MIT",
+  "cases": [
+    {
+      "id": "epfl-ctrl",
+      "path": "ctrl.blif",
+      "format": "blif",
+      "source": {
+        "url": "https://raw.githubusercontent.com/lsils/benchmarks/82d8cc6910419298e713a46644ed59fd3df53038/random_control/ctrl.blif",
+        "commit": "82d8cc6910419298e713a46644ed59fd3df53038",
+        "gitBlob": "560ceda299c3221d84eb54b4bd0cdbc47cd0aab5",
+        "originalSha256": "659c64bb6f9d5643b817c41f4f6d34f1aa25c4fc5924e81e2001618e5f7ffe62",
+        "derivedSha256": "659c64bb6f9d5643b817c41f4f6d34f1aa25c4fc5924e81e2001618e5f7ffe62",
+        "conversion": "identity: original flat BLIF has at most two inputs per .names",
+        "license": "MIT",
+        "originalStats": {
+          "maxFanin": 2,
+          "definitions": 175,
+          "inputs": 7,
+          "outputs": 26
+        },
+        "derivedStats": {
+          "maxFanin": 2,
+          "definitions": 175,
+          "inputs": 7,
+          "outputs": 26
+        }
+      }
+    },
+    {
+      "id": "epfl-int2float",
+      "path": "int2float.blif",
+      "format": "blif",
+      "source": {
+        "url": "https://raw.githubusercontent.com/lsils/benchmarks/82d8cc6910419298e713a46644ed59fd3df53038/random_control/int2float.blif",
+        "commit": "82d8cc6910419298e713a46644ed59fd3df53038",
+        "gitBlob": "d0f7e0f437ad3d93f64758478d85b62a782d8bba",
+        "originalSha256": "efcdc03a007ff142c97dd083b1db5cba3378669862d02c8cc3cbb272225d5f85",
+        "derivedSha256": "efcdc03a007ff142c97dd083b1db5cba3378669862d02c8cc3cbb272225d5f85",
+        "conversion": "identity: original flat BLIF has at most two inputs per .names",
+        "license": "MIT",
+        "originalStats": {
+          "maxFanin": 2,
+          "definitions": 260,
+          "inputs": 11,
+          "outputs": 7
+        },
+        "derivedStats": {
+          "maxFanin": 2,
+          "definitions": 260,
+          "inputs": 11,
+          "outputs": 7
+        }
+      }
+    },
+    {
+      "id": "epfl-router",
+      "path": "router.blif",
+      "format": "blif",
+      "source": {
+        "url": "https://raw.githubusercontent.com/lsils/benchmarks/82d8cc6910419298e713a46644ed59fd3df53038/random_control/router.blif",
+        "commit": "82d8cc6910419298e713a46644ed59fd3df53038",
+        "gitBlob": "857c2c5522501b16fd6c9a9c8e144098e59953f4",
+        "originalSha256": "eabb05688bbb01fc623ce1c1d231d3356b47e82948a6b9537b39eab2d8f7aa0c",
+        "derivedSha256": "eabb05688bbb01fc623ce1c1d231d3356b47e82948a6b9537b39eab2d8f7aa0c",
+        "conversion": "identity: original flat BLIF has at most two inputs per .names",
+        "license": "MIT",
+        "originalStats": {
+          "maxFanin": 2,
+          "definitions": 284,
+          "inputs": 60,
+          "outputs": 30
+        },
+        "derivedStats": {
+          "maxFanin": 2,
+          "definitions": 284,
+          "inputs": 60,
+          "outputs": 30
+        }
+      }
+    },
+    {
+      "id": "epfl-cavlc",
+      "path": "cavlc.blif",
+      "format": "blif",
+      "source": {
+        "url": "https://raw.githubusercontent.com/lsils/benchmarks/82d8cc6910419298e713a46644ed59fd3df53038/random_control/cavlc.blif",
+        "commit": "82d8cc6910419298e713a46644ed59fd3df53038",
+        "gitBlob": "6ea1b85154cc2a5608ceb8c6c1bc6b3eb6bdee8d",
+        "originalSha256": "4fa57f4dd3064e2e5acb444577dcc99b8db1eb8d41dbbe11d3ecd7d22fa4107f",
+        "derivedSha256": "4fa57f4dd3064e2e5acb444577dcc99b8db1eb8d41dbbe11d3ecd7d22fa4107f",
+        "conversion": "identity: original flat BLIF has at most two inputs per .names",
+        "license": "MIT",
+        "originalStats": {
+          "maxFanin": 2,
+          "definitions": 693,
+          "inputs": 10,
+          "outputs": 11
+        },
+        "derivedStats": {
+          "maxFanin": 2,
+          "definitions": 693,
+          "inputs": 10,
+          "outputs": 11
+        }
+      }
+    },
+    {
+      "id": "epfl-dec",
+      "path": "dec.blif",
+      "format": "blif",
+      "source": {
+        "url": "https://raw.githubusercontent.com/lsils/benchmarks/82d8cc6910419298e713a46644ed59fd3df53038/random_control/dec.blif",
+        "commit": "82d8cc6910419298e713a46644ed59fd3df53038",
+        "gitBlob": "929bdb7b27a1775943871563a67ed4b750ca9509",
+        "originalSha256": "47cd7abc0e02c47e56c148040027eb8d6c054d3c89265310e5001f79393468bf",
+        "derivedSha256": "47cd7abc0e02c47e56c148040027eb8d6c054d3c89265310e5001f79393468bf",
+        "conversion": "identity: original flat BLIF has at most two inputs per .names",
+        "license": "MIT",
+        "originalStats": {
+          "maxFanin": 2,
+          "definitions": 304,
+          "inputs": 8,
+          "outputs": 256
+        },
+        "derivedStats": {
+          "maxFanin": 2,
+          "definitions": 304,
+          "inputs": 8,
+          "outputs": 256
+        }
+      }
+    },
+    {
+      "id": "epfl-priority",
+      "path": "priority.blif",
+      "format": "blif",
+      "source": {
+        "url": "https://raw.githubusercontent.com/lsils/benchmarks/82d8cc6910419298e713a46644ed59fd3df53038/random_control/priority.blif",
+        "commit": "82d8cc6910419298e713a46644ed59fd3df53038",
+        "gitBlob": "75b19405e8dfc0258242acef5859abf1f4198b8a",
+        "originalSha256": "23a1d6777c9c6d08f7d8ef055e511f51c857719f41bf1e5a4eeb8514fae606fd",
+        "derivedSha256": "23a1d6777c9c6d08f7d8ef055e511f51c857719f41bf1e5a4eeb8514fae606fd",
+        "conversion": "identity: original flat BLIF has at most two inputs per .names",
+        "license": "MIT",
+        "originalStats": {
+          "maxFanin": 2,
+          "definitions": 978,
+          "inputs": 128,
+          "outputs": 8
+        },
+        "derivedStats": {
+          "maxFanin": 2,
+          "definitions": 978,
+          "inputs": 128,
+          "outputs": 8
+        }
+      }
+    },
+    {
+      "id": "epfl-i2c",
+      "path": "i2c.blif",
+      "format": "blif",
+      "source": {
+        "url": "https://raw.githubusercontent.com/lsils/benchmarks/82d8cc6910419298e713a46644ed59fd3df53038/random_control/i2c.blif",
+        "commit": "82d8cc6910419298e713a46644ed59fd3df53038",
+        "gitBlob": "02a22ff3646c8e777316fe99ce021dd6699da113",
+        "originalSha256": "9a600ae50bbfd998251310c0432374b8bfad5adc1c8c89ea75e1e640e70cd999",
+        "derivedSha256": "9a600ae50bbfd998251310c0432374b8bfad5adc1c8c89ea75e1e640e70cd999",
+        "conversion": "identity: original flat BLIF has at most two inputs per .names",
+        "license": "MIT",
+        "originalStats": {
+          "maxFanin": 2,
+          "definitions": 1357,
+          "inputs": 147,
+          "outputs": 142
+        },
+        "derivedStats": {
+          "maxFanin": 2,
+          "definitions": 1357,
+          "inputs": 147,
+          "outputs": 142
+        }
+      }
+    },
+    {
+      "id": "epfl-adder",
+      "path": "adder.blif",
+      "format": "blif",
+      "source": {
+        "url": "https://raw.githubusercontent.com/lsils/benchmarks/82d8cc6910419298e713a46644ed59fd3df53038/arithmetic/adder.blif",
+        "commit": "82d8cc6910419298e713a46644ed59fd3df53038",
+        "gitBlob": "6a97edd68f156f90afbf04921a4907dd5a931ee4",
+        "originalSha256": "3126ec3f60fa4a37ac94fa5e70aa8706aac79ccf316ddaa09ed70db33625d472",
+        "derivedSha256": "3126ec3f60fa4a37ac94fa5e70aa8706aac79ccf316ddaa09ed70db33625d472",
+        "conversion": "identity: original flat BLIF has at most two inputs per .names",
+        "license": "MIT",
+        "originalStats": {
+          "maxFanin": 2,
+          "definitions": 1020,
+          "inputs": 256,
+          "outputs": 129
+        },
+        "derivedStats": {
+          "maxFanin": 2,
+          "definitions": 1020,
+          "inputs": 256,
+          "outputs": 129
+        }
+      }
+    },
+    {
+      "id": "epfl-bar",
+      "path": "bar.blif",
+      "format": "blif",
+      "source": {
+        "url": "https://raw.githubusercontent.com/lsils/benchmarks/82d8cc6910419298e713a46644ed59fd3df53038/arithmetic/bar.blif",
+        "commit": "82d8cc6910419298e713a46644ed59fd3df53038",
+        "gitBlob": "0fc6420219d914a3f3195bb3343fbbcbefb29058",
+        "originalSha256": "cbda4fc7dffda03ace50aa1d329ca81b0b597c6f52c480f12c5dfa3b93437a4b",
+        "derivedSha256": "cbda4fc7dffda03ace50aa1d329ca81b0b597c6f52c480f12c5dfa3b93437a4b",
+        "conversion": "identity: original flat BLIF has at most two inputs per .names",
+        "license": "MIT",
+        "originalStats": {
+          "maxFanin": 2,
+          "definitions": 3336,
+          "inputs": 135,
+          "outputs": 128
+        },
+        "derivedStats": {
+          "maxFanin": 2,
+          "definitions": 3336,
+          "inputs": 135,
+          "outputs": 128
+        }
+      }
+    }
+  ],
+  "adderAigComparison": {
+    "gitBlob": "08d4902faaaa4f55616d0e5288e4d583a8e219c4",
+    "sha256": "60a28c90dc413ab479e07aba13185ae71ab7ffd3fd256c5e631212ee46170bcd",
+    "header": "aig 1276 256 0 129 1020",
+    "comparedPath": "/home/wzh/open_source/mockturtle/experiments/benchmarks/adder.aig",
+    "comparedSha256": "60a28c90dc413ab479e07aba13185ae71ab7ffd3fd256c5e631212ee46170bcd",
+    "byteIdentical": true
+  }
+}

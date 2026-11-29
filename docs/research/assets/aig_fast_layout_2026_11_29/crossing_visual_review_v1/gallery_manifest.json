@@ -1,0 +1,72 @@
+{
+  "scope": "Index of unchanged frozen layout figures; no layout or routing changes in this task",
+  "sourceManifests": [
+    "adder_context/manifest.json",
+    "adder_events/manifest.json",
+    "adder_events/events.json",
+    "other_cases/manifest.json",
+    "other_cases/event_summary.json"
+  ],
+  "artifacts": [
+    {
+      "file": "adder_events/01_adder_target_crossings.png",
+      "width": 2340,
+      "height": 910,
+      "sha256": "6f796a059b0b67baabfabee515ca81a6fd7a3d6a69989fe2e06fdf5cb0356584"
+    },
+    {
+      "file": "adder_events/02_adder_source_crossings.png",
+      "width": 2340,
+      "height": 910,
+      "sha256": "fd2b8ff52f1a8dd2ff3603d619e51ba82d71318facb166260127c71a5e4ec873"
+    },
+    {
+      "file": "adder_context/02_adder_standard_body.png",
+      "width": 2460,
+      "height": 650,
+      "sha256": "1cf0f28a0fab14c1d59fee841d3f29ca74d60fff1f8199b548dcd041ceafca27"
+    },
+    {
+      "file": "adder_context/01_adder_standard_input.png",
+      "width": 2460,
+      "height": 650,
+      "sha256": "5684be6c446bfecd5918b315bd85d903c32acb5f6e55b713fb1ead43d97d5871"
+    },
+    {
+      "file": "adder_context/03_adder_standard_output.png",
+      "width": 2460,
+      "height": 650,
+      "sha256": "5ea6cf1aaab806e937a3d5349f8ef9b1dcdb9be9f5edac8b7cd21ec83c20b9c0"
+    },
+    {
+      "file": "other_cases/router_abc_comparison.png",
+      "width": 2340,
+      "height": 1150,
+      "sha256": "94b164fa4638b45a9be18ee25f30575047819bac863f4c7688c5a71fb3be7a31"
+    },
+    {
+      "file": "other_cases/dec_standard_comparison.png",
+      "width": 2340,
+      "height": 1150,
+      "sha256": "841b6f0d30d3005d1ec2f5246e1295ffd642c7592522d388bb49bf16e0451ae3"
+    },
+    {
+      "file": "other_cases/dec_abc_comparison.png",
+      "width": 2340,
+      "height": 1150,
+      "sha256": "b88fd03a4e34ca394499ae2811c3b0b1124153914cafc79f1d8b2bb18632dd58"
+    },
+    {
+      "file": "other_cases/i2c_abc_comparison.png",
+      "width": 2340,
+      "height": 1150,
+      "sha256": "b148efdd069a911dde4c67cac8eeac8448120b21a6a0b32ba10ee66d1e1ff047"
+    },
+    {
+      "file": "other_cases/bar_abc_comparison.png",
+      "width": 2340,
+      "height": 1150,
+      "sha256": "158e18f50825651bf43cf7b6390fd79036193f38a3557481929385a8c0d65ebb"
+    }
+  ]
+}

@@ -1,0 +1,2327 @@
+{
+  "schema": "aig-dot-baseline.v1",
+  "provider": "graphviz-dot",
+  "createdAt": "2026-11-28T16:41:48.786Z",
+  "sourceTreeSha256": "61ce0f2a55b3207c783edd4f2c8a69d2804c8d354b1bb93747585a97b87e842e",
+  "graphvizVersion": "16.1.0",
+  "policies": {
+    "standard": {
+      "networkSimplexIterationsPerNode": 2,
+      "rankIterationsPerNode": 2
+    },
+    "abc": {
+      "networkSimplexIterationsPerNode": 2,
+      "rankIterationsPerNode": 2,
+      "crossingMinimizationMultiplier": 0.25
+    }
+  },
+  "repeats": 3,
+  "completed": 24,
+  "failed": 0,
+  "cases": [
+    {
+      "id": "shared-dot",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "tests/fixtures/aig/shared_cone.dot",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "ab26e12bb62d4f6d0bb7bd7029f9da0056848971506095fc4521239d202cf72e",
+      "levelSha256": null,
+      "semanticSha256": "88db63c67e13c92e6a6c8f324b33cd64012335ee15d0b85caa906ba5add779d7",
+      "dotSha256": "c32d5155ee28dd7f2ffbf2095391c2749ca28eaaad87d5d3e04dbaf381e627db",
+      "geometrySha256": "c13efc1cb30aaf46f798f0069342784ac6e9111e2d5033244c352b64d62d820b",
+      "svgSha256": "47fecc98d78b92b19b57c59de40ca609108538870bd4b5e1c0717facb15c2529",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 15,
+      "inputEdges": 19,
+      "depth": 4,
+      "quality": {
+        "nodes": 15,
+        "edges": 19,
+        "invertedEdges": 10,
+        "bounds": {
+          "width": 519.61,
+          "height": 524.9200000000001
+        },
+        "area": 272753.68120000005,
+        "aspectRatio": 0.9898841728263353,
+        "splineSegments": 21,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.89927499999999,
+        "importAndAnalysis": 7.601339999999993,
+        "query": 0.1923180000000002,
+        "projection": 0.3442180000000121,
+        "engineCold": 23.207696,
+        "engineWarm": {
+          "count": 3,
+          "median": 4.98591399999998,
+          "min": 4.9239410000000134,
+          "max": 6.090712999999994,
+          "p95": 6.090712999999994,
+          "samples": [
+            6.090712999999994,
+            4.98591399999998,
+            4.9239410000000134
+          ]
+        },
+        "geometryCold": 3.6725079999999934,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.2745259999999803,
+          "min": 0.22885500000001002,
+          "max": 0.2949719999999729,
+          "p95": 0.2949719999999729,
+          "samples": [
+            0.2949719999999729,
+            0.2745259999999803,
+            0.22885500000001002
+          ]
+        },
+        "permutationOracle": 4.9587060000000065,
+        "sceneCreate": 0.7854520000000207,
+        "sceneSerializeAndExport": 3.5906040000000417
+      },
+      "memory": {
+        "processRssAfterBytes": 106610688,
+        "workerHeapUsedAfterBytes": 10125944,
+        "processLifetimeMaxRssKiB": 104424,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 173.31058399999998,
+      "directory": "shared-dot--standard"
+    },
+    {
+      "id": "shared-dot",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "tests/fixtures/aig/shared_cone.dot",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "ab26e12bb62d4f6d0bb7bd7029f9da0056848971506095fc4521239d202cf72e",
+      "levelSha256": null,
+      "semanticSha256": "88db63c67e13c92e6a6c8f324b33cd64012335ee15d0b85caa906ba5add779d7",
+      "dotSha256": "dafbaf1709cbb832f34cf855ec0e9a15fe8983da24ef25c9d45ec500299f9886",
+      "geometrySha256": "e126f5f9c650d91026f80e9ff5ad357ab6bb5e48b5f274f87283cb04afe1e176",
+      "svgSha256": "b69c637a488ba9d28bd43575a8bb6364c28861619d2b0b958e62eb3b6166469d",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 15,
+      "inputEdges": 19,
+      "depth": 4,
+      "quality": {
+        "nodes": 15,
+        "edges": 19,
+        "invertedEdges": 10,
+        "bounds": {
+          "width": 511.61,
+          "height": 563.8
+        },
+        "area": 288445.718,
+        "aspectRatio": 0.9074317133735368,
+        "splineSegments": 21,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 18.695808,
+        "importAndAnalysis": 6.87611099999998,
+        "query": 0.16838200000000825,
+        "projection": 0.3882719999999722,
+        "engineCold": 22.365693999999962,
+        "engineWarm": {
+          "count": 3,
+          "median": 4.774792999999988,
+          "min": 4.625844000000029,
+          "max": 5.527141999999969,
+          "p95": 5.527141999999969,
+          "samples": [
+            5.527141999999969,
+            4.774792999999988,
+            4.625844000000029
+          ]
+        },
+        "geometryCold": 3.8422029999999836,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.25488499999994474,
+          "min": 0.19443699999999353,
+          "max": 0.2860680000000002,
+          "p95": 0.2860680000000002,
+          "samples": [
+            0.2860680000000002,
+            0.25488499999994474,
+            0.19443699999999353
+          ]
+        },
+        "permutationOracle": 4.655890999999997,
+        "sceneCreate": 0.7610760000000028,
+        "sceneSerializeAndExport": 3.067005999999992
+      },
+      "memory": {
+        "processRssAfterBytes": 112308224,
+        "workerHeapUsedAfterBytes": 10093864,
+        "processLifetimeMaxRssKiB": 109676,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 161.97295099999997,
+      "directory": "shared-dot--abc"
+    },
+    {
+      "id": "shared-blif",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "tests/fixtures/aig/shared_cone.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "ccbce3dae6ab62eebd68e6cdd77f708f436e28e506de94a3739e813919355018",
+      "levelSha256": null,
+      "semanticSha256": "88db63c67e13c92e6a6c8f324b33cd64012335ee15d0b85caa906ba5add779d7",
+      "dotSha256": "c32d5155ee28dd7f2ffbf2095391c2749ca28eaaad87d5d3e04dbaf381e627db",
+      "geometrySha256": "c13efc1cb30aaf46f798f0069342784ac6e9111e2d5033244c352b64d62d820b",
+      "svgSha256": "47fecc98d78b92b19b57c59de40ca609108538870bd4b5e1c0717facb15c2529",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 15,
+      "inputEdges": 19,
+      "depth": 4,
+      "quality": {
+        "nodes": 15,
+        "edges": 19,
+        "invertedEdges": 10,
+        "bounds": {
+          "width": 519.61,
+          "height": 524.9200000000001
+        },
+        "area": 272753.68120000005,
+        "aspectRatio": 0.9898841728263353,
+        "splineSegments": 21,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 18.87727899999993,
+        "importAndAnalysis": 4.05829499999993,
+        "query": 0.16588999999999032,
+        "projection": 0.3385719999999992,
+        "engineCold": 23.122131999999965,
+        "engineWarm": {
+          "count": 3,
+          "median": 5.339036999999962,
+          "min": 4.927002000000016,
+          "max": 5.9948289999999815,
+          "p95": 5.9948289999999815,
+          "samples": [
+            5.9948289999999815,
+            5.339036999999962,
+            4.927002000000016
+          ]
+        },
+        "geometryCold": 3.38590099999999,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.25429900000006,
+          "min": 0.21412199999997483,
+          "max": 0.29325299999993604,
+          "p95": 0.29325299999993604,
+          "samples": [
+            0.29325299999993604,
+            0.25429900000006,
+            0.21412199999997483
+          ]
+        },
+        "permutationOracle": 4.961195999999973,
+        "sceneCreate": 0.7997649999999794,
+        "sceneSerializeAndExport": 2.91394200000002
+      },
+      "memory": {
+        "processRssAfterBytes": 115093504,
+        "workerHeapUsedAfterBytes": 10114440,
+        "processLifetimeMaxRssKiB": 112396,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 163.69183099999998,
+      "directory": "shared-blif--standard"
+    },
+    {
+      "id": "shared-blif",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "tests/fixtures/aig/shared_cone.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "ccbce3dae6ab62eebd68e6cdd77f708f436e28e506de94a3739e813919355018",
+      "levelSha256": null,
+      "semanticSha256": "88db63c67e13c92e6a6c8f324b33cd64012335ee15d0b85caa906ba5add779d7",
+      "dotSha256": "dafbaf1709cbb832f34cf855ec0e9a15fe8983da24ef25c9d45ec500299f9886",
+      "geometrySha256": "e126f5f9c650d91026f80e9ff5ad357ab6bb5e48b5f274f87283cb04afe1e176",
+      "svgSha256": "b69c637a488ba9d28bd43575a8bb6364c28861619d2b0b958e62eb3b6166469d",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 15,
+      "inputEdges": 19,
+      "depth": 4,
+      "quality": {
+        "nodes": 15,
+        "edges": 19,
+        "invertedEdges": 10,
+        "bounds": {
+          "width": 511.61,
+          "height": 563.8
+        },
+        "area": 288445.718,
+        "aspectRatio": 0.9074317133735368,
+        "splineSegments": 21,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.106892000000016,
+        "importAndAnalysis": 4.488068999999996,
+        "query": 0.18224100000009003,
+        "projection": 0.3859899999999925,
+        "engineCold": 21.454440999999974,
+        "engineWarm": {
+          "count": 3,
+          "median": 4.599648999999999,
+          "min": 4.5789459999999735,
+          "max": 5.743054000000029,
+          "p95": 5.743054000000029,
+          "samples": [
+            5.743054000000029,
+            4.599648999999999,
+            4.5789459999999735
+          ]
+        },
+        "geometryCold": 3.36387000000002,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.2666739999999663,
+          "min": 0.2150689999999713,
+          "max": 0.27374699999995755,
+          "p95": 0.27374699999995755,
+          "samples": [
+            0.27374699999995755,
+            0.2666739999999663,
+            0.2150689999999713
+          ]
+        },
+        "permutationOracle": 4.752089999999953,
+        "sceneCreate": 0.7882689999999002,
+        "sceneSerializeAndExport": 2.977567000000022
+      },
+      "memory": {
+        "processRssAfterBytes": 115941376,
+        "workerHeapUsedAfterBytes": 10006768,
+        "processLifetimeMaxRssKiB": 113224,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 158.307098,
+      "directory": "shared-blif--abc"
+    },
+    {
+      "id": "structure",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "examples/aig_structure_demo.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "5239e9bbb15fc363d046bb02c5bfb1475ef285e5f8555f9dfe958ef8584a38e2",
+      "levelSha256": null,
+      "semanticSha256": "5495eed2f4a78bdb71081929f3d0eb41c787f42cd4d09f11bf82ab90789be045",
+      "dotSha256": "55eafbeca7dc3a9c63d5d4a39c3c2b8d99b17245116402e6b939ec7e63ea9112",
+      "geometrySha256": "3d0c049b6642a38ff47dc608ef9942ff5436a978fc33823e8d931ca3f654ce03",
+      "svgSha256": "a6fe7be979e1b04e91367970a5e14b4ae1a686ede30a7e59c495832ced17add4",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 16,
+      "inputEdges": 21,
+      "depth": 4,
+      "quality": {
+        "nodes": 16,
+        "edges": 21,
+        "invertedEdges": 12,
+        "bounds": {
+          "width": 455,
+          "height": 524.9200000000001
+        },
+        "area": 238838.60000000003,
+        "aspectRatio": 0.8667987502857577,
+        "splineSegments": 21,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.808811000000105,
+        "importAndAnalysis": 4.154583000000002,
+        "query": 0.1691160000000309,
+        "projection": 0.33681000000001404,
+        "engineCold": 22.70360000000005,
+        "engineWarm": {
+          "count": 3,
+          "median": 5.149773999999979,
+          "min": 5.146991000000071,
+          "max": 5.57192299999997,
+          "p95": 5.57192299999997,
+          "samples": [
+            5.57192299999997,
+            5.149773999999979,
+            5.146991000000071
+          ]
+        },
+        "geometryCold": 3.4731870000000526,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.3067390000001069,
+          "min": 0.19892799999990984,
+          "max": 0.3083409999999276,
+          "p95": 0.3083409999999276,
+          "samples": [
+            0.3083409999999276,
+            0.3067390000001069,
+            0.19892799999990984
+          ]
+        },
+        "permutationOracle": 5.051883999999973,
+        "sceneCreate": 0.7920700000000807,
+        "sceneSerializeAndExport": 3.163767000000007
+      },
+      "memory": {
+        "processRssAfterBytes": 115257344,
+        "workerHeapUsedAfterBytes": 10048888,
+        "processLifetimeMaxRssKiB": 113224,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 162.9695220000001,
+      "directory": "structure--standard"
+    },
+    {
+      "id": "structure",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "examples/aig_structure_demo.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "5239e9bbb15fc363d046bb02c5bfb1475ef285e5f8555f9dfe958ef8584a38e2",
+      "levelSha256": null,
+      "semanticSha256": "5495eed2f4a78bdb71081929f3d0eb41c787f42cd4d09f11bf82ab90789be045",
+      "dotSha256": "9bbda42ab053961c085c79e49113799ae65ed25b02cc4a5a0221a0afd6902866",
+      "geometrySha256": "b5205c3778dec8c9615bc75c5bd3c6fcfba9149f6a363f6eba011a5f4c7fbdda",
+      "svgSha256": "22c7a7cd902788074309825d60f1a4c96738c6a8ad2b3457d3eae314d048b16a",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 16,
+      "inputEdges": 21,
+      "depth": 4,
+      "quality": {
+        "nodes": 16,
+        "edges": 21,
+        "invertedEdges": 12,
+        "bounds": {
+          "width": 360.42,
+          "height": 550.8399999999999
+        },
+        "area": 198533.7528,
+        "aspectRatio": 0.6543097814247333,
+        "splineSegments": 21,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 18.836246999999958,
+        "importAndAnalysis": 4.492389000000003,
+        "query": 0.17363099999988663,
+        "projection": 0.3828470000000834,
+        "engineCold": 21.631932000000006,
+        "engineWarm": {
+          "count": 3,
+          "median": 4.810240999999905,
+          "min": 4.687852999999905,
+          "max": 5.547235000000001,
+          "p95": 5.547235000000001,
+          "samples": [
+            5.547235000000001,
+            4.687852999999905,
+            4.810240999999905
+          ]
+        },
+        "geometryCold": 3.3143599999998514,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.29762800000003153,
+          "min": 0.21416299999987132,
+          "max": 0.34300900000016554,
+          "p95": 0.34300900000016554,
+          "samples": [
+            0.29762800000003153,
+            0.34300900000016554,
+            0.21416299999987132
+          ]
+        },
+        "permutationOracle": 4.84079799999995,
+        "sceneCreate": 0.7372029999999086,
+        "sceneSerializeAndExport": 3.136777999999822
+      },
+      "memory": {
+        "processRssAfterBytes": 115408896,
+        "workerHeapUsedAfterBytes": 10062304,
+        "processLifetimeMaxRssKiB": 113224,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 157.63898800000004,
+      "directory": "structure--abc"
+    },
+    {
+      "id": "names",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "examples/aig_mapped_names.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "c83e53acf022ff6c2490e811c91c5c3b469451588dd5bd1c1d56ad124afcd573",
+      "levelSha256": null,
+      "semanticSha256": "aafa901b9ea9155cb04bfb936d8f6e53c18a77574b33fffe19b7a90a8c68b5f8",
+      "dotSha256": "1842978b02cf075853513baac4866ceb8723fdb9b1fd050790520ea9724bc3cb",
+      "geometrySha256": "13b4982e201d7285379eaed33f08996d65884321886667b90430b2722bc94360",
+      "svgSha256": "3488384d369d8b210468e72385ef5df9d77b75ff985a94a9b44916aa30813cef",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 8,
+      "inputEdges": 10,
+      "depth": 2,
+      "quality": {
+        "nodes": 8,
+        "edges": 10,
+        "invertedEdges": 6,
+        "bounds": {
+          "width": 274.77,
+          "height": 358.92
+        },
+        "area": 98620.4484,
+        "aspectRatio": 0.7655466399197592,
+        "splineSegments": 10,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 18.78742199999988,
+        "importAndAnalysis": 3.8186880000000656,
+        "query": 0.1633790000000772,
+        "projection": 0.29322799999999916,
+        "engineCold": 19.11705599999982,
+        "engineWarm": {
+          "count": 3,
+          "median": 3.2802019999999175,
+          "min": 3.0341550000000552,
+          "max": 3.7257549999999355,
+          "p95": 3.7257549999999355,
+          "samples": [
+            3.7257549999999355,
+            3.2802019999999175,
+            3.0341550000000552
+          ]
+        },
+        "geometryCold": 2.801945999999816,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.15900200000010045,
+          "min": 0.11950999999999112,
+          "max": 0.2449899999999161,
+          "p95": 0.2449899999999161,
+          "samples": [
+            0.2449899999999161,
+            0.15900200000010045,
+            0.11950999999999112
+          ]
+        },
+        "permutationOracle": 3.1093580000001566,
+        "sceneCreate": 0.7919600000000173,
+        "sceneSerializeAndExport": 2.248785999999882
+      },
+      "memory": {
+        "processRssAfterBytes": 115752960,
+        "workerHeapUsedAfterBytes": 11575368,
+        "processLifetimeMaxRssKiB": 113224,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 131.18263100000013,
+      "directory": "names--standard"
+    },
+    {
+      "id": "names",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "examples/aig_mapped_names.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "c83e53acf022ff6c2490e811c91c5c3b469451588dd5bd1c1d56ad124afcd573",
+      "levelSha256": null,
+      "semanticSha256": "aafa901b9ea9155cb04bfb936d8f6e53c18a77574b33fffe19b7a90a8c68b5f8",
+      "dotSha256": "48112ecbbc5dc606401f02e65896aafcb8061b13f8f52f55ed9a149e32d656ff",
+      "geometrySha256": "47f0939067bd532c1415fd5b4685e9f1a088db7ef745ac6ebeb938f0995b71ce",
+      "svgSha256": "193fd5fd8f6aff6be3e4586e500dd08e32c6e013566e64f25ff7652d8a92ce72",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 8,
+      "inputEdges": 10,
+      "depth": 2,
+      "quality": {
+        "nodes": 8,
+        "edges": 10,
+        "invertedEdges": 6,
+        "bounds": {
+          "width": 274.77,
+          "height": 371.88
+        },
+        "area": 102181.46759999999,
+        "aspectRatio": 0.7388673765730881,
+        "splineSegments": 10,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.299891000000116,
+        "importAndAnalysis": 3.6466689999999744,
+        "query": 0.16490300000009483,
+        "projection": 0.32280999999989035,
+        "engineCold": 17.636387999999897,
+        "engineWarm": {
+          "count": 3,
+          "median": 3.223446999999851,
+          "min": 2.8835119999998824,
+          "max": 3.627565000000004,
+          "p95": 3.627565000000004,
+          "samples": [
+            3.627565000000004,
+            3.223446999999851,
+            2.8835119999998824
+          ]
+        },
+        "geometryCold": 2.906018000000131,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.14987199999995937,
+          "min": 0.12720599999988735,
+          "max": 0.25542399999994814,
+          "p95": 0.25542399999994814,
+          "samples": [
+            0.25542399999994814,
+            0.14987199999995937,
+            0.12720599999988735
+          ]
+        },
+        "permutationOracle": 2.8383329999999205,
+        "sceneCreate": 0.8059869999999592,
+        "sceneSerializeAndExport": 2.1463360000000193
+      },
+      "memory": {
+        "processRssAfterBytes": 114900992,
+        "workerHeapUsedAfterBytes": 11556920,
+        "processLifetimeMaxRssKiB": 113224,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 134.394949,
+      "directory": "names--abc"
+    },
+    {
+      "id": "escaped-labels",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "tests/fixtures/aig/escaped_labels.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "d4c46c5400b1a5794850cce3fd1eda75dfc576b77c02f9138dd779a39ba94404",
+      "levelSha256": null,
+      "semanticSha256": "93262d77d54c91cc84049f07659c74f39fdc2d917a33eec8afe45020ec0bc564",
+      "dotSha256": "5308f98b168f967932d830b198202027d93c4af85df13d71155cd120a17796bc",
+      "geometrySha256": "353ce98051ac91a7cef8cb7bf7e4aff3ec997fda3c16d2b906c22b028285435e",
+      "svgSha256": "ce5e96f1f88756e04185a3b0e4fab718c0835bbf01bcb1071eae333249282e99",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [
+        {
+          "invocation": "cold",
+          "warnings": [
+            "Warning: no value for width of non-ASCII character 230. Falling back to width of space character"
+          ]
+        }
+      ],
+      "inputNodes": 24,
+      "inputEdges": 12,
+      "depth": 0,
+      "quality": {
+        "nodes": 24,
+        "edges": 12,
+        "invertedEdges": 0,
+        "bounds": {
+          "width": 2222,
+          "height": 192.92
+        },
+        "area": 428668.24,
+        "aspectRatio": 11.517727555463406,
+        "splineSegments": 12,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 27.388283,
+        "importAndAnalysis": 4.168566999999939,
+        "query": 0.15932900000007066,
+        "projection": 0.3519140000000789,
+        "engineCold": 26.01979500000016,
+        "engineWarm": {
+          "count": 3,
+          "median": 4.630179999999882,
+          "min": 4.594865000000027,
+          "max": 5.246914000000061,
+          "p95": 5.246914000000061,
+          "samples": [
+            5.246914000000061,
+            4.630179999999882,
+            4.594865000000027
+          ]
+        },
+        "geometryCold": 1.0532439999999497,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.21837299999992865,
+          "min": 0.17327500000010332,
+          "max": 0.25517600000011953,
+          "p95": 0.25517600000011953,
+          "samples": [
+            0.25517600000011953,
+            0.21837299999992865,
+            0.17327500000010332
+          ]
+        },
+        "permutationOracle": 4.721228999999994,
+        "sceneCreate": 0.8189179999999396,
+        "sceneSerializeAndExport": 3.752993999999944
+      },
+      "memory": {
+        "processRssAfterBytes": 115085312,
+        "workerHeapUsedAfterBytes": 10230432,
+        "processLifetimeMaxRssKiB": 113224,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 171.36838899999998,
+      "directory": "escaped-labels--standard"
+    },
+    {
+      "id": "escaped-labels",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "tests/fixtures/aig/escaped_labels.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "d4c46c5400b1a5794850cce3fd1eda75dfc576b77c02f9138dd779a39ba94404",
+      "levelSha256": null,
+      "semanticSha256": "93262d77d54c91cc84049f07659c74f39fdc2d917a33eec8afe45020ec0bc564",
+      "dotSha256": "46291afa3b77c3f5170d8fe907ef736e23a536e2e10daac4465c5082a1be5a46",
+      "geometrySha256": "39dfb5523526794e9e382132917e981b3ba04760c2eaa21aa41975e81fdfdd33",
+      "svgSha256": "559d0c5194eb88eaef59c36ee79d69d0f9de80ea3eb1dba62857f51bd68a1c8b",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [
+        {
+          "invocation": "cold",
+          "warnings": [
+            "Warning: no value for width of non-ASCII character 230. Falling back to width of space character"
+          ]
+        }
+      ],
+      "inputNodes": 24,
+      "inputEdges": 12,
+      "depth": 0,
+      "quality": {
+        "nodes": 24,
+        "edges": 12,
+        "invertedEdges": 0,
+        "bounds": {
+          "width": 2239.5,
+          "height": 192.92
+        },
+        "area": 432044.33999999997,
+        "aspectRatio": 11.608438731080241,
+        "splineSegments": 12,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 18.615697000000182,
+        "importAndAnalysis": 4.425421999999799,
+        "query": 0.16968599999995604,
+        "projection": 0.4490290000001096,
+        "engineCold": 22.60446899999988,
+        "engineWarm": {
+          "count": 3,
+          "median": 4.879576999999927,
+          "min": 4.638551000000007,
+          "max": 5.191413000000011,
+          "p95": 5.191413000000011,
+          "samples": [
+            5.191413000000011,
+            4.638551000000007,
+            4.879576999999927
+          ]
+        },
+        "geometryCold": 3.3929470000000492,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.22872400000005655,
+          "min": 0.18591300000002775,
+          "max": 0.24776599999995597,
+          "p95": 0.24776599999995597,
+          "samples": [
+            0.24776599999995597,
+            0.22872400000005655,
+            0.18591300000002775
+          ]
+        },
+        "permutationOracle": 4.6818659999999,
+        "sceneCreate": 0.7607179999999971,
+        "sceneSerializeAndExport": 3.113264000000072
+      },
+      "memory": {
+        "processRssAfterBytes": 118808576,
+        "workerHeapUsedAfterBytes": 10237448,
+        "processLifetimeMaxRssKiB": 116024,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 162.02982700000007,
+      "directory": "escaped-labels--abc"
+    },
+    {
+      "id": "duplicate-and",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "tests/fixtures/aig/duplicate_and.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "71df6da1ce4316476123ac9697494d38161b74d4cdf5bbd7bc09af37e0393023",
+      "levelSha256": null,
+      "semanticSha256": "e7c2cd1b9e835f9e3b92f8d2e60f6e3dd7ab208b8a6c2b9b52831637f12fa635",
+      "dotSha256": "562de17e4306d8005795bee56b454d8e7179b25dbb8239ac514e7edc2ed04aef",
+      "geometrySha256": "6f1dd6ef3955342bc42be796d16d85841af6913bb9ac625d761c213a77cff1af",
+      "svgSha256": "a315a65ae9f929c29670b5647746c841ee8d3f2081640f6dd1fd8850aa265345",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 7,
+      "inputEdges": 8,
+      "depth": 2,
+      "quality": {
+        "nodes": 7,
+        "edges": 8,
+        "invertedEdges": 0,
+        "bounds": {
+          "width": 203.34,
+          "height": 358.92
+        },
+        "area": 72982.79280000001,
+        "aspectRatio": 0.5665329321297224,
+        "splineSegments": 8,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 18.54667100000006,
+        "importAndAnalysis": 3.1842779999999493,
+        "query": 0.1654200000000401,
+        "projection": 0.26341999999999643,
+        "engineCold": 19.267822000000024,
+        "engineWarm": {
+          "count": 3,
+          "median": 3.0594209999999293,
+          "min": 2.7492400000001,
+          "max": 3.437310000000025,
+          "p95": 3.437310000000025,
+          "samples": [
+            3.437310000000025,
+            3.0594209999999293,
+            2.7492400000001
+          ]
+        },
+        "geometryCold": 2.7853500000001077,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.12847499999998035,
+          "min": 0.1168920000000071,
+          "max": 0.23083699999983764,
+          "p95": 0.23083699999983764,
+          "samples": [
+            0.23083699999983764,
+            0.12847499999998035,
+            0.1168920000000071
+          ]
+        },
+        "permutationOracle": 2.783448000000135,
+        "sceneCreate": 0.7865820000001804,
+        "sceneSerializeAndExport": 1.9576700000000073
+      },
+      "memory": {
+        "processRssAfterBytes": 117927936,
+        "workerHeapUsedAfterBytes": 11311168,
+        "processLifetimeMaxRssKiB": 116024,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 144.94846900000016,
+      "directory": "duplicate-and--standard"
+    },
+    {
+      "id": "duplicate-and",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "tests/fixtures/aig/duplicate_and.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "71df6da1ce4316476123ac9697494d38161b74d4cdf5bbd7bc09af37e0393023",
+      "levelSha256": null,
+      "semanticSha256": "e7c2cd1b9e835f9e3b92f8d2e60f6e3dd7ab208b8a6c2b9b52831637f12fa635",
+      "dotSha256": "4716b23a76cefef99a3d068faf07630c12fcbd1dcf41ce7b2bcc04c1d004457f",
+      "geometrySha256": "c3697f36d908b39bc37a63f173cabfde596dbe45ef05b3850d5c7b4beedd3d33",
+      "svgSha256": "7d65335eed8b0b355aaa8cf029b3d6a573f87901a95d5aa9f8a699945acea6cf",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 7,
+      "inputEdges": 8,
+      "depth": 2,
+      "quality": {
+        "nodes": 7,
+        "edges": 8,
+        "invertedEdges": 0,
+        "bounds": {
+          "width": 203.34,
+          "height": 371.88
+        },
+        "area": 75618.07920000001,
+        "aspectRatio": 0.5467892868667312,
+        "splineSegments": 8,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 21.506655000000137,
+        "importAndAnalysis": 3.5443950000001223,
+        "query": 0.16410899999982576,
+        "projection": 0.3031069999999545,
+        "engineCold": 27.71047099999987,
+        "engineWarm": {
+          "count": 3,
+          "median": 2.911077999999634,
+          "min": 2.888926999999967,
+          "max": 3.1410319999999956,
+          "p95": 3.1410319999999956,
+          "samples": [
+            3.1410319999999956,
+            2.888926999999967,
+            2.911077999999634
+          ]
+        },
+        "geometryCold": 0.9011890000001586,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.17251699999997072,
+          "min": 0.12285999999994601,
+          "max": 0.2127440000003844,
+          "p95": 0.2127440000003844,
+          "samples": [
+            0.2127440000003844,
+            0.17251699999997072,
+            0.12285999999994601
+          ]
+        },
+        "permutationOracle": 2.622961999999916,
+        "sceneCreate": 0.7450840000001335,
+        "sceneSerializeAndExport": 2.018669999999929
+      },
+      "memory": {
+        "processRssAfterBytes": 115826688,
+        "workerHeapUsedAfterBytes": 11162424,
+        "processLifetimeMaxRssKiB": 116024,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 153.1836740000001,
+      "directory": "duplicate-and--abc"
+    },
+    {
+      "id": "names-level",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "examples/aig_mapped_names.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "c83e53acf022ff6c2490e811c91c5c3b469451588dd5bd1c1d56ad124afcd573",
+      "levelSha256": "a9b0f47c76d7354ec034d9bf69466b087a871657a35b3351225d872bb1f636b8",
+      "semanticSha256": "adc0bff18cca729eaf979b79958b00ff41a7e85476fdf4965a8dd50921405c12",
+      "dotSha256": "c05b42b75dc640ccfb0a1aba04143e17483fb1449efb9f0d237c70d40b93936e",
+      "geometrySha256": "75c72abc87f37e40e90ad6f9cb546e86bd78af50ddd3a70bd290fe642d0483d0",
+      "svgSha256": "b41068c5df8188533fb7979dff8c01f1b4539b8497f65323d1c29a6ec953b987",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 8,
+      "inputEdges": 10,
+      "depth": 5,
+      "quality": {
+        "nodes": 8,
+        "edges": 10,
+        "invertedEdges": 6,
+        "bounds": {
+          "width": 293.77,
+          "height": 454.88
+        },
+        "area": 133630.09759999998,
+        "aspectRatio": 0.6458186774533943,
+        "splineSegments": 13,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.500140999999985,
+        "importAndAnalysis": 4.6909599999999045,
+        "query": 0.16470200000003388,
+        "projection": 0.3159099999998034,
+        "engineCold": 21.228411999999935,
+        "engineWarm": {
+          "count": 3,
+          "median": 3.377488000000085,
+          "min": 3.1329960000002757,
+          "max": 4.19080299999996,
+          "p95": 4.19080299999996,
+          "samples": [
+            4.19080299999996,
+            3.377488000000085,
+            3.1329960000002757
+          ]
+        },
+        "geometryCold": 0.9388619999999719,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.17052000000012413,
+          "min": 0.12712499999997817,
+          "max": 0.24773899999991045,
+          "p95": 0.24773899999991045,
+          "samples": [
+            0.24773899999991045,
+            0.17052000000012413,
+            0.12712499999997817
+          ]
+        },
+        "permutationOracle": 3.2013740000002144,
+        "sceneCreate": 0.7932219999997869,
+        "sceneSerializeAndExport": 2.178762000000006
+      },
+      "memory": {
+        "processRssAfterBytes": 114708480,
+        "workerHeapUsedAfterBytes": 11811896,
+        "processLifetimeMaxRssKiB": 116024,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 147.78123099999993,
+      "directory": "names-level--standard"
+    },
+    {
+      "id": "names-level",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "examples/aig_mapped_names.blif",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "c83e53acf022ff6c2490e811c91c5c3b469451588dd5bd1c1d56ad124afcd573",
+      "levelSha256": "a9b0f47c76d7354ec034d9bf69466b087a871657a35b3351225d872bb1f636b8",
+      "semanticSha256": "adc0bff18cca729eaf979b79958b00ff41a7e85476fdf4965a8dd50921405c12",
+      "dotSha256": "48112ecbbc5dc606401f02e65896aafcb8061b13f8f52f55ed9a149e32d656ff",
+      "geometrySha256": "47f0939067bd532c1415fd5b4685e9f1a088db7ef745ac6ebeb938f0995b71ce",
+      "svgSha256": "193fd5fd8f6aff6be3e4586e500dd08e32c6e013566e64f25ff7652d8a92ce72",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 8,
+      "inputEdges": 10,
+      "depth": 5,
+      "quality": {
+        "nodes": 8,
+        "edges": 10,
+        "invertedEdges": 6,
+        "bounds": {
+          "width": 274.77,
+          "height": 371.88
+        },
+        "area": 102181.46759999999,
+        "aspectRatio": 0.7388673765730881,
+        "splineSegments": 10,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 18.988799999999628,
+        "importAndAnalysis": 4.778808000000026,
+        "query": 0.15859199999977136,
+        "projection": 0.3642419999996491,
+        "engineCold": 18.580026999999973,
+        "engineWarm": {
+          "count": 3,
+          "median": 3.1810629999999946,
+          "min": 2.888072000000193,
+          "max": 3.54491199999984,
+          "p95": 3.54491199999984,
+          "samples": [
+            3.54491199999984,
+            3.1810629999999946,
+            2.888072000000193
+          ]
+        },
+        "geometryCold": 2.8515699999998105,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.19893999999976586,
+          "min": 0.12037099999997736,
+          "max": 0.23743600000034348,
+          "p95": 0.23743600000034348,
+          "samples": [
+            0.23743600000034348,
+            0.19893999999976586,
+            0.12037099999997736
+          ]
+        },
+        "permutationOracle": 2.7789029999999,
+        "sceneCreate": 0.7820729999998548,
+        "sceneSerializeAndExport": 2.25874900000008
+      },
+      "memory": {
+        "processRssAfterBytes": 114827264,
+        "workerHeapUsedAfterBytes": 11710576,
+        "processLifetimeMaxRssKiB": 116024,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 130.48741399999972,
+      "directory": "names-level--abc"
+    },
+    {
+      "id": "structure-focused",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "examples/aig_structure_demo.blif",
+      "scope": "focused",
+      "session": {
+        "viewMode": "focused",
+        "rootNodeIds": [
+          "n5"
+        ],
+        "faninDepth": 1,
+        "fanoutDepth": 1
+      },
+      "sourceSha256": "5239e9bbb15fc363d046bb02c5bfb1475ef285e5f8555f9dfe958ef8584a38e2",
+      "levelSha256": null,
+      "semanticSha256": "2e2ce68560a5370b0c79b310b940c96a323821d6042ab4b3c8b86b412df2bb25",
+      "dotSha256": "c184a305214b2701c6ba05f898f7b27f160e4f98b913307befb8c201f73c3caa",
+      "geometrySha256": "33f321d7927f591fdd12696d1dc0b59e32cb711b75daad8b50f4929feb5b25e9",
+      "svgSha256": "9a02a87153e2a7f3d1aa8157b4dda05a856d4423cd3c4d89eae4aae349bd7717",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [
+        {
+          "invocation": "cold",
+          "warnings": [
+            "Warning: no value for width of non-ASCII character 194. Falling back to width of space character"
+          ]
+        }
+      ],
+      "inputNodes": 16,
+      "inputEdges": 21,
+      "depth": 0,
+      "quality": {
+        "nodes": 9,
+        "edges": 8,
+        "invertedEdges": 4,
+        "bounds": {
+          "width": 482.98,
+          "height": 345.96
+        },
+        "area": 167091.7608,
+        "aspectRatio": 1.3960573476702511,
+        "splineSegments": 8,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 18.444094999999834,
+        "importAndAnalysis": 4.179838000000018,
+        "query": 1.6637550000000374,
+        "projection": 0.28398799999968105,
+        "engineCold": 18.859840000000077,
+        "engineWarm": {
+          "count": 3,
+          "median": 3.2703010000000177,
+          "min": 2.8305029999996805,
+          "max": 3.537959000000228,
+          "p95": 3.537959000000228,
+          "samples": [
+            3.537959000000228,
+            3.2703010000000177,
+            2.8305029999996805
+          ]
+        },
+        "geometryCold": 3.282408999999916,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.14796100000012302,
+          "min": 0.12966300000016417,
+          "max": 0.24558999999999287,
+          "p95": 0.24558999999999287,
+          "samples": [
+            0.24558999999999287,
+            0.14796100000012302,
+            0.12966300000016417
+          ]
+        },
+        "permutationOracle": 2.8634040000001733,
+        "sceneCreate": 0.687619000000268,
+        "sceneSerializeAndExport": 2.3567109999999047
+      },
+      "memory": {
+        "processRssAfterBytes": 116113408,
+        "workerHeapUsedAfterBytes": 11650712,
+        "processLifetimeMaxRssKiB": 116024,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 128.52259200000026,
+      "directory": "structure-focused--standard"
+    },
+    {
+      "id": "structure-focused",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "examples/aig_structure_demo.blif",
+      "scope": "focused",
+      "session": {
+        "viewMode": "focused",
+        "rootNodeIds": [
+          "n5"
+        ],
+        "faninDepth": 1,
+        "fanoutDepth": 1
+      },
+      "sourceSha256": "5239e9bbb15fc363d046bb02c5bfb1475ef285e5f8555f9dfe958ef8584a38e2",
+      "levelSha256": null,
+      "semanticSha256": "2e2ce68560a5370b0c79b310b940c96a323821d6042ab4b3c8b86b412df2bb25",
+      "dotSha256": "1a831bd615e49475a3572bc5e1dff69db26cbaf79689592061403143d1cac056",
+      "geometrySha256": "33f321d7927f591fdd12696d1dc0b59e32cb711b75daad8b50f4929feb5b25e9",
+      "svgSha256": "9a02a87153e2a7f3d1aa8157b4dda05a856d4423cd3c4d89eae4aae349bd7717",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [
+        {
+          "invocation": "cold",
+          "warnings": [
+            "Warning: no value for width of non-ASCII character 194. Falling back to width of space character"
+          ]
+        }
+      ],
+      "inputNodes": 16,
+      "inputEdges": 21,
+      "depth": 0,
+      "quality": {
+        "nodes": 9,
+        "edges": 8,
+        "invertedEdges": 4,
+        "bounds": {
+          "width": 482.98,
+          "height": 345.96
+        },
+        "area": 167091.7608,
+        "aspectRatio": 1.3960573476702511,
+        "splineSegments": 8,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 18.490961999999854,
+        "importAndAnalysis": 4.185692000000017,
+        "query": 1.589183999999932,
+        "projection": 0.3418339999998352,
+        "engineCold": 18.186365000000023,
+        "engineWarm": {
+          "count": 3,
+          "median": 3.1710509999998067,
+          "min": 2.7188560000004145,
+          "max": 3.5117309999995996,
+          "p95": 3.5117309999995996,
+          "samples": [
+            3.5117309999995996,
+            3.1710509999998067,
+            2.7188560000004145
+          ]
+        },
+        "geometryCold": 2.9019390000003114,
+        "geometryWarm": {
+          "count": 3,
+          "median": 0.17140500000004977,
+          "min": 0.10955300000023271,
+          "max": 0.2466879999997218,
+          "p95": 0.2466879999997218,
+          "samples": [
+            0.2466879999997218,
+            0.17140500000004977,
+            0.10955300000023271
+          ]
+        },
+        "permutationOracle": 2.738799000000199,
+        "sceneCreate": 0.6755079999998088,
+        "sceneSerializeAndExport": 2.4227630000000318
+      },
+      "memory": {
+        "processRssAfterBytes": 115249152,
+        "workerHeapUsedAfterBytes": 11679112,
+        "processLifetimeMaxRssKiB": 116024,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 129.27697799999987,
+      "directory": "structure-focused--abc"
+    },
+    {
+      "id": "wide",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "synthetic",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "fd8b92abfebbc1c5f66f257f62fff5f1f94d3ac0844c6e74578a9c347f812970",
+      "levelSha256": null,
+      "semanticSha256": "b119f5bc503f787ce778679e2a8cb258afc7d89e5b0ce2d1d23d587f86ed31c7",
+      "dotSha256": "0bb116b38780eb127221ccf38333ee950a86c79c32fee3e7e6de311881bcccaf",
+      "geometrySha256": "06021d7b9c44c2e3b9a77c00694479d549e969fdd2a31a124b737e08d5b250b0",
+      "svgSha256": "224301fb12ec1e1edde75bcd8783649c1840696e53878b6963f49c355d71b2d0",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 242,
+      "inputEdges": 240,
+      "depth": 1,
+      "quality": {
+        "nodes": 242,
+        "edges": 240,
+        "invertedEdges": 0,
+        "bounds": {
+          "width": 10185,
+          "height": 275.91999999999996
+        },
+        "area": 2810245.1999999997,
+        "aspectRatio": 36.91287329660772,
+        "splineSegments": 392,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 27.680088999999953,
+        "importAndAnalysis": 13.169040000000223,
+        "query": 0.1774639999998726,
+        "projection": 1.534509000000071,
+        "engineCold": 87.14700399999992,
+        "engineWarm": {
+          "count": 3,
+          "median": 53.30075199999965,
+          "min": 51.79370400000016,
+          "max": 54.97119699999985,
+          "p95": 54.97119699999985,
+          "samples": [
+            54.97119699999985,
+            51.79370400000016,
+            53.30075199999965
+          ]
+        },
+        "geometryCold": 3.814722999999958,
+        "geometryWarm": {
+          "count": 3,
+          "median": 5.196528000000399,
+          "min": 2.5978509999999915,
+          "max": 6.234523999999965,
+          "p95": 6.234523999999965,
+          "samples": [
+            5.196528000000399,
+            6.234523999999965,
+            2.5978509999999915
+          ]
+        },
+        "permutationOracle": 51.519324000000324,
+        "sceneCreate": 0.9730779999999868,
+        "sceneSerializeAndExport": 25.42525899999964
+      },
+      "memory": {
+        "processRssAfterBytes": 134557696,
+        "workerHeapUsedAfterBytes": 17975432,
+        "processLifetimeMaxRssKiB": 131404,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 487.794347,
+      "directory": "wide--standard"
+    },
+    {
+      "id": "wide",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "synthetic",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "fd8b92abfebbc1c5f66f257f62fff5f1f94d3ac0844c6e74578a9c347f812970",
+      "levelSha256": null,
+      "semanticSha256": "b119f5bc503f787ce778679e2a8cb258afc7d89e5b0ce2d1d23d587f86ed31c7",
+      "dotSha256": "b5cf21b8712bfe4ed38631ac2acc04f181cccbf40a63e81ed8c98685040e5e4f",
+      "geometrySha256": "44658e1ea64b7492c695127578e628beb3fabc86075b95081cb16c13560278c6",
+      "svgSha256": "5ca2fb132e90dd271313b04ac315f69d30dc49ab9a2216997a57d71120c0afa6",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 242,
+      "inputEdges": 240,
+      "depth": 1,
+      "quality": {
+        "nodes": 242,
+        "edges": 240,
+        "invertedEdges": 0,
+        "bounds": {
+          "width": 10184,
+          "height": 275.91999999999996
+        },
+        "area": 2809969.28,
+        "aspectRatio": 36.90924905769789,
+        "splineSegments": 392,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 28.08339799999976,
+        "importAndAnalysis": 16.84004700000014,
+        "query": 0.3531239999997524,
+        "projection": 2.5303090000002157,
+        "engineCold": 86.27104400000007,
+        "engineWarm": {
+          "count": 3,
+          "median": 50.80135199999995,
+          "min": 49.03356000000031,
+          "max": 54.9213279999999,
+          "p95": 54.9213279999999,
+          "samples": [
+            54.9213279999999,
+            50.80135199999995,
+            49.03356000000031
+          ]
+        },
+        "geometryCold": 4.943897000000106,
+        "geometryWarm": {
+          "count": 3,
+          "median": 3.690773000000263,
+          "min": 2.616700999999921,
+          "max": 6.111284999999953,
+          "p95": 6.111284999999953,
+          "samples": [
+            6.111284999999953,
+            3.690773000000263,
+            2.616700999999921
+          ]
+        },
+        "permutationOracle": 50.21658900000011,
+        "sceneCreate": 0.9569430000001375,
+        "sceneSerializeAndExport": 24.91872599999988
+      },
+      "memory": {
+        "processRssAfterBytes": 135319552,
+        "workerHeapUsedAfterBytes": 17832848,
+        "processLifetimeMaxRssKiB": 133340,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 495.6984470000002,
+      "directory": "wide--abc"
+    },
+    {
+      "id": "chain",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "synthetic",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "208b58ee50002d25d4fd68dbe2e60608d18630ad0100858c9a8b1f69b837bf9c",
+      "levelSha256": null,
+      "semanticSha256": "fd0f2d25df2a5990aaeceaee5a5b38b0004e659088248f114f9fc5782cbf39aa",
+      "dotSha256": "c0aa605c822f7dcde7681e61c75d5ae09cd36c56e30c66fa3c524261f508d1d9",
+      "geometrySha256": "ca08b6e8a328a9b34b6b27ce13d090e3ae3123c273d14e4b4600b9ef18637b64",
+      "svgSha256": "13bc0a9aa837b44e5e39c1032f8d2bd931f4b3312c02fbbbf2a9628317f440b6",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 163,
+      "inputEdges": 161,
+      "depth": 80,
+      "quality": {
+        "nodes": 163,
+        "edges": 161,
+        "invertedEdges": 0,
+        "bounds": {
+          "width": 10259,
+          "height": 6832.9
+        },
+        "area": 70098721.1,
+        "aspectRatio": 1.5014122846814677,
+        "splineSegments": 468,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 27.91238099999964,
+        "importAndAnalysis": 11.366007000000081,
+        "query": 0.18068300000004456,
+        "projection": 1.1704579999995985,
+        "engineCold": 269.5455079999997,
+        "engineWarm": {
+          "count": 3,
+          "median": 222.2337010000001,
+          "min": 217.0541459999995,
+          "max": 230.06903699999975,
+          "p95": 230.06903699999975,
+          "samples": [
+            230.06903699999975,
+            222.2337010000001,
+            217.0541459999995
+          ]
+        },
+        "geometryCold": 3.492330999999922,
+        "geometryWarm": {
+          "count": 3,
+          "median": 1.8681329999999434,
+          "min": 1.77622700000029,
+          "max": 7.454863999999361,
+          "p95": 7.454863999999361,
+          "samples": [
+            7.454863999999361,
+            1.77622700000029,
+            1.8681329999999434
+          ]
+        },
+        "permutationOracle": 217.72684300000037,
+        "sceneCreate": 0.9136750000006941,
+        "sceneSerializeAndExport": 16.336866999999984
+      },
+      "memory": {
+        "processRssAfterBytes": 139644928,
+        "workerHeapUsedAfterBytes": 20741368,
+        "processLifetimeMaxRssKiB": 137264,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 1341.5122970000002,
+      "directory": "chain--standard"
+    },
+    {
+      "id": "chain",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "synthetic",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "208b58ee50002d25d4fd68dbe2e60608d18630ad0100858c9a8b1f69b837bf9c",
+      "levelSha256": null,
+      "semanticSha256": "fd0f2d25df2a5990aaeceaee5a5b38b0004e659088248f114f9fc5782cbf39aa",
+      "dotSha256": "8b77eb8f8acd57069c899f59de70f7e727f155576eb15da3ce57dd76cb313f73",
+      "geometrySha256": "9d2c449a9e7d35e92328f6b0e350164803362e16f18d189b1dba15912b157443",
+      "svgSha256": "fb2616edba675863ec0390085cd1837d64a3ef5a89bdcab8b3dde18f91c0cd1a",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 163,
+      "inputEdges": 161,
+      "depth": 80,
+      "quality": {
+        "nodes": 163,
+        "edges": 161,
+        "invertedEdges": 0,
+        "bounds": {
+          "width": 10214,
+          "height": 6832.9
+        },
+        "area": 69791240.6,
+        "aspectRatio": 1.4948265011927586,
+        "splineSegments": 468,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 27.406824000000597,
+        "importAndAnalysis": 16.653953,
+        "query": 0.231340000000273,
+        "projection": 1.3078800000002957,
+        "engineCold": 359.21137,
+        "engineWarm": {
+          "count": 3,
+          "median": 298.957617,
+          "min": 297.099596,
+          "max": 302.2205979999999,
+          "p95": 302.2205979999999,
+          "samples": [
+            302.2205979999999,
+            298.957617,
+            297.099596
+          ]
+        },
+        "geometryCold": 3.676013999999668,
+        "geometryWarm": {
+          "count": 3,
+          "median": 3.0769259999997303,
+          "min": 1.649015999999392,
+          "max": 4.165176999999858,
+          "p95": 4.165176999999858,
+          "samples": [
+            4.165176999999858,
+            1.649015999999392,
+            3.0769259999997303
+          ]
+        },
+        "permutationOracle": 297.3321529999994,
+        "sceneCreate": 0.9154559999997218,
+        "sceneSerializeAndExport": 17.515524999999798
+      },
+      "memory": {
+        "processRssAfterBytes": 137912320,
+        "workerHeapUsedAfterBytes": 19579168,
+        "processLifetimeMaxRssKiB": 137264,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 1720.6797889999998,
+      "directory": "chain--abc"
+    },
+    {
+      "id": "reconvergent",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "synthetic",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "f0296d39d3ebed0bc30ee30cbf170c446f0821b4e4d547795333154f1dfd8f01",
+      "levelSha256": null,
+      "semanticSha256": "d4fd62b78c64bc99c9fac148ad9dbca6b4b9fce71e45ae1f0c5e02afcf912a2f",
+      "dotSha256": "cefaf70a879606fae9d8e79d65d42c4f71f363d560130b011cd6f1924f6e0482",
+      "geometrySha256": "079fb46abeac123443b353120352026c4f98398f3eb928c41fe78fa364931938",
+      "svgSha256": "26a560a9a3eb4ac34b5a82fd936bfaecfe47d2a80795b5a3c7737e21d34ee5bb",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 323,
+      "inputEdges": 481,
+      "depth": 160,
+      "quality": {
+        "nodes": 323,
+        "edges": 481,
+        "invertedEdges": 80,
+        "bounds": {
+          "width": 11298,
+          "height": 13473
+        },
+        "area": 152217954,
+        "aspectRatio": 0.8385660209307504,
+        "splineSegments": 2854,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 19.310497000000396,
+        "importAndAnalysis": 19.840658000000076,
+        "query": 0.17439899999953923,
+        "projection": 2.0482810000003155,
+        "engineCold": 1955.1492230000013,
+        "engineWarm": {
+          "count": 3,
+          "median": 1811.957472,
+          "min": 1794.9506920000003,
+          "max": 1814.541061,
+          "p95": 1814.541061,
+          "samples": [
+            1814.541061,
+            1811.957472,
+            1794.9506920000003
+          ]
+        },
+        "geometryCold": 15.722749000000476,
+        "geometryWarm": {
+          "count": 3,
+          "median": 12.318892000001142,
+          "min": 12.167520999999397,
+          "max": 16.274835999998686,
+          "p95": 16.274835999998686,
+          "samples": [
+            16.274835999998686,
+            12.167520999999397,
+            12.318892000001142
+          ]
+        },
+        "permutationOracle": 1807.0233090000002,
+        "sceneCreate": 2.0017379999990226,
+        "sceneSerializeAndExport": 42.51524000000063
+      },
+      "memory": {
+        "processRssAfterBytes": 200540160,
+        "workerHeapUsedAfterBytes": 32471272,
+        "processLifetimeMaxRssKiB": 197072,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 9516.943528,
+      "directory": "reconvergent--standard"
+    },
+    {
+      "id": "reconvergent",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "synthetic",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "f0296d39d3ebed0bc30ee30cbf170c446f0821b4e4d547795333154f1dfd8f01",
+      "levelSha256": null,
+      "semanticSha256": "d4fd62b78c64bc99c9fac148ad9dbca6b4b9fce71e45ae1f0c5e02afcf912a2f",
+      "dotSha256": "ab57c90c19ec389fc699e98078e6a5cc4931acc84ada4b27e72f518efb7427d2",
+      "geometrySha256": "26b430f1dd06b57d2ffb6c8ad446ec91613bb04e724e7844b0f9ef40c9c92037",
+      "svgSha256": "4ee5433ec6453b47c31ef1ae497072f61f07a072c4df4fcebd4c5c59a5ce1134",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 323,
+      "inputEdges": 481,
+      "depth": 160,
+      "quality": {
+        "nodes": 323,
+        "edges": 481,
+        "invertedEdges": 80,
+        "bounds": {
+          "width": 4265.8,
+          "height": 14497
+        },
+        "area": 61841302.6,
+        "aspectRatio": 0.29425398358281024,
+        "splineSegments": 1000,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 25.43591800000104,
+        "importAndAnalysis": 21.26983999999902,
+        "query": 0.19216799999958312,
+        "projection": 1.8287920000002487,
+        "engineCold": 1972.5872880000006,
+        "engineWarm": {
+          "count": 3,
+          "median": 1937.2427559999996,
+          "min": 1929.3365330000015,
+          "max": 1973.7859360000002,
+          "p95": 1973.7859360000002,
+          "samples": [
+            1973.7859360000002,
+            1929.3365330000015,
+            1937.2427559999996
+          ]
+        },
+        "geometryCold": 16.400277999997343,
+        "geometryWarm": {
+          "count": 3,
+          "median": 6.057548000000679,
+          "min": 5.691883999999845,
+          "max": 8.473740000001271,
+          "p95": 8.473740000001271,
+          "samples": [
+            6.057548000000679,
+            5.691883999999845,
+            8.473740000001271
+          ]
+        },
+        "permutationOracle": 1952.4582789999986,
+        "sceneCreate": 1.162186000001384,
+        "sceneSerializeAndExport": 42.011413000000175
+      },
+      "memory": {
+        "processRssAfterBytes": 177872896,
+        "workerHeapUsedAfterBytes": 35000984,
+        "processLifetimeMaxRssKiB": 197072,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 10055.423783,
+      "directory": "reconvergent--abc"
+    },
+    {
+      "id": "high-fanout",
+      "viewStyle": "standard",
+      "status": "completed",
+      "source": "synthetic",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "8e6bea779274ec76e9d4ec64516e902b82270ea6aac78f09114d5dc65d9592d1",
+      "levelSha256": null,
+      "semanticSha256": "559cf2fadc681beeb8c4102220e2983e5351fbe57878616a219787891facf759",
+      "dotSha256": "6730efed83d926c375893583b6da5b7b5eba252f2e4b12b93dfd5428a1a3f093",
+      "geometrySha256": "ddfc6adb61fc3edb3ecf143af44bd7cf388f5f4447f15e6da6fe8a12fa4c4165",
+      "svgSha256": "a7a83fde736c1de63cae5ba18c56c42b79bec4485f395eb4bd0b5bfc591de0b2",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 242,
+      "inputEdges": 240,
+      "depth": 1,
+      "quality": {
+        "nodes": 242,
+        "edges": 240,
+        "invertedEdges": 40,
+        "bounds": {
+          "width": 10185,
+          "height": 275.91999999999996
+        },
+        "area": 2810245.1999999997,
+        "aspectRatio": 36.91287329660772,
+        "splineSegments": 391,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": true,
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 29.3016400000015,
+        "importAndAnalysis": 13.234839999997348,
+        "query": 0.1809560000001511,
+        "projection": 1.5338970000011614,
+        "engineCold": 89.00081899999714,
+        "engineWarm": {
+          "count": 3,
+          "median": 52.906591999999364,
+          "min": 51.079240999999456,
+          "max": 56.50085599999875,
+          "p95": 56.50085599999875,
+          "samples": [
+            56.50085599999875,
+            52.906591999999364,
+            51.079240999999456
+          ]
+        },
+        "geometryCold": 4.003551999998308,
+        "geometryWarm": {
+          "count": 3,
+          "median": 3.9455379999999423,
+          "min": 1.9467980000008538,
+          "max": 4.637624999999389,
+          "p95": 4.637624999999389,
+          "samples": [
+            4.637624999999389,
+            3.9455379999999423,
+            1.9467980000008538
+          ]
+        },
+        "permutationOracle": 52.183407999997144,
+        "sceneCreate": 0.9442329999983485,
+        "sceneSerializeAndExport": 24.442117999999027
+      },
+      "memory": {
+        "processRssAfterBytes": 161091584,
+        "workerHeapUsedAfterBytes": 18046376,
+        "processLifetimeMaxRssKiB": 197072,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 503.21725499999957,
+      "directory": "high-fanout--standard"
+    },
+    {
+      "id": "high-fanout",
+      "viewStyle": "abc",
+      "status": "completed",
+      "source": "synthetic",
+      "scope": "whole",
+      "session": {
+        "viewMode": "whole"
+      },
+      "sourceSha256": "8e6bea779274ec76e9d4ec64516e902b82270ea6aac78f09114d5dc65d9592d1",
+      "levelSha256": null,
+      "semanticSha256": "559cf2fadc681beeb8c4102220e2983e5351fbe57878616a219787891facf759",
+      "dotSha256": "d0cec4fdb4426911d345164eb28595e995f2fbb88d994f10b6a63bd3d3013477",
+      "geometrySha256": "fa7781995ec86085b9cc9ecb063bb25d85ff87a34e3c81d8882c96cf81f84b29",
+      "svgSha256": "dc72c9b3097ca33411e2f822e3e7f70d711ae01e45be2bf9e3d38f2cd867a2b9",
+      "graphvizVersion": "16.1.0",
+      "engineWarnings": [],
+      "inputNodes": 242,
+      "inputEdges": 240,
+      "depth": 1,
+      "quality": {
+        "nodes": 242,
+        "edges": 240,
+        "invertedEdges": 40,
+        "bounds": {
+          "width": 10184,
+          "height": 275.91999999999996
+        },
+        "area": 2809969.28,
+        "aspectRatio": 36.90924905769789,
+        "splineSegments": 391,
+        "boundingBoxOverlaps": 0,
+        "crossingCount": null,
+        "curveNodeCollisionCount": null,
+        "qualityScope": "Identity/direction/rank checks and node-box screening; curve crossings, obstacles and readability require visual review or a future evaluator."
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationDot": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true
+      },
+      "timingsMs": {
+        "initialize": 29.26613300000099,
+        "importAndAnalysis": 12.97963300000265,
+        "query": 0.18053499999950873,
+        "projection": 1.3740900000011607,
+        "engineCold": 88.76178399999844,
+        "engineWarm": {
+          "count": 3,
+          "median": 55.48736900000222,
+          "min": 53.77921299999798,
+          "max": 56.76145800000086,
+          "p95": 56.76145800000086,
+          "samples": [
+            56.76145800000086,
+            55.48736900000222,
+            53.77921299999798
+          ]
+        },
+        "geometryCold": 4.827445000002626,
+        "geometryWarm": {
+          "count": 3,
+          "median": 3.71517600000152,
+          "min": 2.0660590000006778,
+          "max": 5.521050999999716,
+          "p95": 5.521050999999716,
+          "samples": [
+            5.521050999999716,
+            3.71517600000152,
+            2.0660590000006778
+          ]
+        },
+        "permutationOracle": 56.22040299999935,
+        "sceneCreate": 0.9451920000028622,
+        "sceneSerializeAndExport": 26.70532099999764
+      },
+      "memory": {
+        "processRssAfterBytes": 163827712,
+        "workerHeapUsedAfterBytes": 17929880,
+        "processLifetimeMaxRssKiB": 197072,
+        "note": "RSS covers the entire Node process, including parent and preceding workers; this is not isolated per-case peak memory."
+      },
+      "wallMs": 512.8752609999974,
+      "directory": "high-fanout--abc"
+    }
+  ],
+  "pairedFormats": [
+    {
+      "viewStyle": "standard",
+      "status": "equal"
+    },
+    {
+      "viewStyle": "abc",
+      "status": "equal"
+    }
+  ]
+}

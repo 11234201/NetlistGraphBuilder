@@ -1,0 +1,91 @@
+{
+  "scope": "Before/after real full-graph Scene SVG crops. Node placement is identical. Identical viewport and rendering scale in both columns. Red overlays redraw selected original paths/arrows only, with unchanged geometry. Unrelated routes remain visible. No focus relayout or path retouching.",
+  "panels": [
+    {
+      "name": "01_edge_26_133",
+      "title": "EPFL ctrl / 26 to 133",
+      "viewport": [
+        1914,
+        281,
+        220,
+        180
+      ],
+      "highlightEdgeIds": [
+        "n133:0"
+      ],
+      "sources": [
+        {
+          "label": "Before / E3 quality",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--abc/geometry.json",
+          "svgSha256": "bd2357060ad6a64a2a7990e787c1572538453a7d1a4da7327683dac263860ba1",
+          "geometrySha256": "c07264b4591ff879761d94b2b624ba708821c3807d0659f878744b26d0c95d07"
+        },
+        {
+          "label": "After / center-fixed fan",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-ctrl--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-ctrl--abc/geometry.json",
+          "svgSha256": "0fdfce149d74cc31582491ff2e5d11e7b8c1c0d189187bd0acfc1f0918ab49e3",
+          "geometrySha256": "41198e8113a8a3dc8989ece3bb39a6eef284c7fa35ba5056a78893b4e83da412"
+        }
+      ]
+    },
+    {
+      "name": "02_opcode_fan",
+      "title": "EPFL ctrl / opcode[1] to 82 and 100",
+      "viewport": [
+        1890,
+        515,
+        560,
+        240
+      ],
+      "highlightEdgeIds": [
+        "n82:0",
+        "n100:0"
+      ],
+      "sources": [
+        {
+          "label": "Before / E3 quality",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--abc/geometry.json",
+          "svgSha256": "bd2357060ad6a64a2a7990e787c1572538453a7d1a4da7327683dac263860ba1",
+          "geometrySha256": "c07264b4591ff879761d94b2b624ba708821c3807d0659f878744b26d0c95d07"
+        },
+        {
+          "label": "After / center-fixed fan",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-ctrl--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-ctrl--abc/geometry.json",
+          "svgSha256": "0fdfce149d74cc31582491ff2e5d11e7b8c1c0d189187bd0acfc1f0918ab49e3",
+          "geometrySha256": "41198e8113a8a3dc8989ece3bb39a6eef284c7fa35ba5056a78893b4e83da412"
+        }
+      ]
+    },
+    {
+      "name": "03_ctrl_context",
+      "title": "EPFL ctrl / same-position full-graph context",
+      "viewport": [
+        1824,
+        250,
+        800,
+        500
+      ],
+      "highlightEdgeIds": [],
+      "sources": [
+        {
+          "label": "Before / E3 quality",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_ranges/dc_runs/full_quality_multitrim_v1/epfl-ctrl--abc/geometry.json",
+          "svgSha256": "bd2357060ad6a64a2a7990e787c1572538453a7d1a4da7327683dac263860ba1",
+          "geometrySha256": "c07264b4591ff879761d94b2b624ba708821c3807d0659f878744b26d0c95d07"
+        },
+        {
+          "label": "After / center-fixed fan",
+          "svg": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-ctrl--abc/scene.svg",
+          "geometry": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_fan/dc_runs/full_quality_fan_v1/epfl-ctrl--abc/geometry.json",
+          "svgSha256": "0fdfce149d74cc31582491ff2e5d11e7b8c1c0d189187bd0acfc1f0918ab49e3",
+          "geometrySha256": "41198e8113a8a3dc8989ece3bb39a6eef284c7fa35ba5056a78893b4e83da412"
+        }
+      ]
+    }
+  ]
+}

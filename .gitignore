@@ -3,6 +3,12 @@
 mytest/
 dc_runs/
 
+# Historical AIG SVG bundles are archived on mfs-remote; see the freeze record.
+docs/research/assets/aig_dot_baseline_2026_11_29/visual_reference_v1.tar.gz
+docs/research/assets/aig_fast_layout_2026_11_29/review.tar.gz
+docs/research/assets/aig_fast_layout_2026_11_29/review_d9.tar.gz
+docs/research/assets/aig_fast_layout_2026_11_29/review_e2_spline.tar.gz
+
 # Dependencies and build outputs.
 node_modules/
 dist/

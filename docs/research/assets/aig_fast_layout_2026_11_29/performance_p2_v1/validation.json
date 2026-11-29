@@ -1,0 +1,60 @@
+{
+  "date": "2026-11-29",
+  "timezone": "Asia/Shanghai",
+  "workspace": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_p2",
+  "unit": {
+    "command": "npm test",
+    "log": "dc_runs/p2_npm_test.log",
+    "total": 1952,
+    "passed": 1951,
+    "failed": 0,
+    "skipped": 1
+  },
+  "focused": {
+    "command": "node --test tests/unit/aig_provider_runner.test.js tests/unit/aig_provider_performance.test.js",
+    "log": "dc_runs/provider_runner_check.j1dp8R/focused.log",
+    "passed": 20,
+    "failed": 0
+  },
+  "architecture": {
+    "command": "npm run test:architecture",
+    "log": "dc_runs/p2_architecture.log",
+    "modules": 428,
+    "edges": 1073,
+    "unresolved": 0,
+    "boundaryViolations": 0,
+    "cycles": 0
+  },
+  "measurementProbe": {
+    "summary": "measurement_probe.json",
+    "cases": 18,
+    "nodeOnlyExactMatches": 1,
+    "nodeOnlyDrifts": 17,
+    "maximumObservedCoordinateDifference": 5.08,
+    "recordedFullSourcesReproduceMeasured": 18,
+    "decision": "Retain frozen geometry. Time fresh full acquisition from the recorded source on every candidate invocation, including its entire cost. No offset corrections or cached measured input."
+  },
+  "frozenP1ModuleCount": 48,
+  "frozenP1Fingerprint": "3a47bfd145aa9e8d172a65090d8188bf632ad1b4bea5a4565456fd556e76bb1e",
+  "formalComparison": {
+    "directory": "dc_runs/p2_epfl_api_v1",
+    "cases": 18,
+    "completed": 18,
+    "failed": 0,
+    "formalSamples": 108,
+    "excludedWarmups": 36,
+    "allCandidateGeometryIdentical": true,
+    "allDotGeometryIdentical": true,
+    "allFreshMeasurementsIdentical": true,
+    "allCandidateStatsIdentical": true,
+    "allSourceInputsImmutable": true,
+    "sourcesAndConsumedArtifactsUnchanged": true,
+    "summary": "api_summary.json",
+    "manifest": "api_manifest.json"
+  },
+  "layoutAlgorithmsChanged": false,
+  "productionSourceChanged": false,
+  "simpleChanged": false,
+  "releaseInputsChanged": false,
+  "compatibilityScope": "No runtime or frozen layout algorithm changed; the 47 mapped full-graph and product benchmark evidence belongs to P1 and is not relabelled as a new P2 run."
+}

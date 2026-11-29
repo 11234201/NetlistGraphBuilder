@@ -1,0 +1,1310 @@
+{
+  "schema": "aig-candidate-dot-paired-performance.v1",
+  "status": "completed",
+  "totalWallMs": 406851.39079599996,
+  "processMemory": {
+    "rss": 1069395968,
+    "heapTotal": 25997312,
+    "heapUsed": 24430248,
+    "external": 7723290,
+    "arrayBuffers": 5586517
+  },
+  "processResourceUsage": {
+    "userCPUTime": 426035071,
+    "systemCPUTime": 3588160,
+    "maxRSS": 1543820,
+    "sharedMemorySize": 0,
+    "unsharedDataSize": 0,
+    "unsharedStackSize": 0,
+    "minorPageFault": 2345749,
+    "majorPageFault": 0,
+    "swappedOut": 0,
+    "fsRead": 2104,
+    "fsWrite": 464,
+    "ipcSent": 0,
+    "ipcReceived": 0,
+    "signalsCount": 0,
+    "voluntaryContextSwitches": 29905,
+    "involuntaryContextSwitches": 1540
+  },
+  "cases": [
+    {
+      "id": "epfl-adder",
+      "viewStyle": "abc",
+      "status": "completed",
+      "schema": "aig-candidate-dot-paired-performance.v1",
+      "graphvizVersion": "16.1.0",
+      "threadId": 1,
+      "wasmInitializeMs": 27.611925999999812,
+      "sampleCount": 6,
+      "excludedWarmupCount": 2,
+      "timings": {
+        "candidate": {
+          "count": 3,
+          "median": 804.8471730000001,
+          "min": 800.6481480000002,
+          "max": 830.2379579999997,
+          "p95": 830.2379579999997,
+          "samples": [
+            804.8471730000001,
+            800.6481480000002,
+            830.2379579999997
+          ]
+        },
+        "dot": {
+          "count": 3,
+          "median": 856.3460869999999,
+          "min": 846.2662719999998,
+          "max": 857.5518630000006,
+          "p95": 857.5518630000006,
+          "samples": [
+            856.3460869999999,
+            846.2662719999998,
+            857.5518630000006
+          ]
+        }
+      },
+      "pairedBoundaryRatios": [
+        {
+          "iteration": 0,
+          "dotRenderParseOverCandidateLayout": 1.0639859537656595
+        },
+        {
+          "iteration": 1,
+          "dotRenderParseOverCandidateLayout": 1.0569764934996135
+        },
+        {
+          "iteration": 2,
+          "dotRenderParseOverCandidateLayout": 1.0328988872850364
+        }
+      ],
+      "invocationOrder": [
+        {
+          "invocation": "warmup-0-candidate",
+          "engine": "candidate",
+          "iteration": 0,
+          "warmup": true
+        },
+        {
+          "invocation": "warmup-0-dot",
+          "engine": "dot",
+          "iteration": 0,
+          "warmup": true
+        },
+        {
+          "invocation": "sample-0-candidate",
+          "engine": "candidate",
+          "iteration": 0,
+          "warmup": false
+        },
+        {
+          "invocation": "sample-0-dot",
+          "engine": "dot",
+          "iteration": 0,
+          "warmup": false
+        },
+        {
+          "invocation": "sample-1-dot",
+          "engine": "dot",
+          "iteration": 1,
+          "warmup": false
+        },
+        {
+          "invocation": "sample-1-candidate",
+          "engine": "candidate",
+          "iteration": 1,
+          "warmup": false
+        },
+        {
+          "invocation": "sample-2-candidate",
+          "engine": "candidate",
+          "iteration": 2,
+          "warmup": false
+        },
+        {
+          "invocation": "sample-2-dot",
+          "engine": "dot",
+          "iteration": 2,
+          "warmup": false
+        }
+      ],
+      "rawSamples": [
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "abc",
+          "engine": "candidate",
+          "invocation": "sample-0-candidate",
+          "iteration": 0,
+          "warmup": false,
+          "sequence": 3,
+          "engineMs": 804.8471730000001,
+          "conversionMs": 0,
+          "phaseTimingsMs": {
+            "ranksAndProperGraph": 45.676258999999845,
+            "ordering": 70.76057199999968,
+            "coordinates": 537.800679,
+            "routingAndGeometry": 24.54761600000029,
+            "visibilityRouting": 125.74798499999997,
+            "total": 804.6429069999999
+          },
+          "work": 23851085,
+          "workerWallMs": 904.9895769999998,
+          "geometryHash": "73fb056b1de20ddd119ea9e6f1f46314566132bc21b41a7b173356fdba5984e8",
+          "memoryBefore": {
+            "rss": 326537216,
+            "heapTotal": 99168256,
+            "heapUsed": 42303608,
+            "external": 27247678,
+            "arrayBuffers": 1034923
+          },
+          "memoryAfterEngine": {
+            "rss": 390569984,
+            "heapTotal": 170872832,
+            "heapUsed": 97968344,
+            "external": 27946603,
+            "arrayBuffers": 1719560
+          },
+          "memoryBeforeHash": {
+            "rss": 394502144,
+            "heapTotal": 174804992,
+            "heapUsed": 50043536,
+            "external": 27932315,
+            "arrayBuffers": 1719560
+          },
+          "memoryAfterVerification": {
+            "rss": 394502144,
+            "heapTotal": 174804992,
+            "heapUsed": 79541064,
+            "external": 27932315,
+            "arrayBuffers": 1719560
+          },
+          "processResourceUsage": {
+            "userCPUTime": 6079452,
+            "systemCPUTime": 378968,
+            "maxRSS": 385256,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 143043,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 64,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 3910,
+            "involuntaryContextSwitches": 27
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "abc",
+          "engine": "dot",
+          "invocation": "sample-0-dot",
+          "iteration": 0,
+          "warmup": false,
+          "sequence": 4,
+          "engineMs": 856.3460869999999,
+          "conversionMs": 21.578816999999617,
+          "phaseTimingsMs": null,
+          "work": null,
+          "workerWallMs": 942.2743209999999,
+          "geometryHash": "c08e39609d7f64610192b70b4eee4c2e18dec6a8414910e1920c0768e1a1e30f",
+          "memoryBefore": {
+            "rss": 394502144,
+            "heapTotal": 174804992,
+            "heapUsed": 79559304,
+            "external": 27932731,
+            "arrayBuffers": 1719976
+          },
+          "memoryAfterEngine": {
+            "rss": 397647872,
+            "heapTotal": 173879296,
+            "heapUsed": 19048584,
+            "external": 27932731,
+            "arrayBuffers": 1034507
+          },
+          "memoryBeforeHash": {
+            "rss": 397647872,
+            "heapTotal": 173879296,
+            "heapUsed": 37949232,
+            "external": 27932731,
+            "arrayBuffers": 1034507
+          },
+          "memoryAfterVerification": {
+            "rss": 397647872,
+            "heapTotal": 173879296,
+            "heapUsed": 68131480,
+            "external": 27932731,
+            "arrayBuffers": 1034507
+          },
+          "processResourceUsage": {
+            "userCPUTime": 7235185,
+            "systemCPUTime": 379848,
+            "maxRSS": 388328,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 144340,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 72,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 4036,
+            "involuntaryContextSwitches": 36
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "abc",
+          "engine": "dot",
+          "invocation": "sample-1-dot",
+          "iteration": 1,
+          "warmup": false,
+          "sequence": 5,
+          "engineMs": 846.2662719999998,
+          "conversionMs": 25.62649699999929,
+          "phaseTimingsMs": null,
+          "work": null,
+          "workerWallMs": 927.1151490000002,
+          "geometryHash": "c08e39609d7f64610192b70b4eee4c2e18dec6a8414910e1920c0768e1a1e30f",
+          "memoryBefore": {
+            "rss": 397647872,
+            "heapTotal": 173879296,
+            "heapUsed": 68149976,
+            "external": 27247678,
+            "arrayBuffers": 1034923
+          },
+          "memoryAfterEngine": {
+            "rss": 397647872,
+            "heapTotal": 173879296,
+            "heapUsed": 71987248,
+            "external": 30671272,
+            "arrayBuffers": 1034923
+          },
+          "memoryBeforeHash": {
+            "rss": 397647872,
+            "heapTotal": 173879296,
+            "heapUsed": 29916632,
+            "external": 30671272,
+            "arrayBuffers": 1034507
+          },
+          "memoryAfterVerification": {
+            "rss": 397647872,
+            "heapTotal": 173879296,
+            "heapUsed": 60110264,
+            "external": 30671272,
+            "arrayBuffers": 1034507
+          },
+          "processResourceUsage": {
+            "userCPUTime": 8289597,
+            "systemCPUTime": 388118,
+            "maxRSS": 388328,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 145243,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 72,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 4115,
+            "involuntaryContextSwitches": 44
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "abc",
+          "engine": "candidate",
+          "invocation": "sample-1-candidate",
+          "iteration": 1,
+          "warmup": false,
+          "sequence": 6,
+          "engineMs": 800.6481480000002,
+          "conversionMs": 0,
+          "phaseTimingsMs": {
+            "ranksAndProperGraph": 39.92518999999993,
+            "ordering": 74.62018699999953,
+            "coordinates": 533.2486059999992,
+            "routingAndGeometry": 28.98421199999939,
+            "visibilityRouting": 123.55160400000022,
+            "total": 800.4336700000003
+          },
+          "work": 23851085,
+          "workerWallMs": 891.8230330000006,
+          "geometryHash": "73fb056b1de20ddd119ea9e6f1f46314566132bc21b41a7b173356fdba5984e8",
+          "memoryBefore": {
+            "rss": 397647872,
+            "heapTotal": 173879296,
+            "heapUsed": 62655104,
+            "external": 30671272,
+            "arrayBuffers": 1034923
+          },
+          "memoryAfterEngine": {
+            "rss": 404336640,
+            "heapTotal": 179523584,
+            "heapUsed": 51805688,
+            "external": 31316885,
+            "arrayBuffers": 1680536
+          },
+          "memoryBeforeHash": {
+            "rss": 404336640,
+            "heapTotal": 179523584,
+            "heapUsed": 63549728,
+            "external": 31316885,
+            "arrayBuffers": 1680536
+          },
+          "memoryAfterVerification": {
+            "rss": 404336640,
+            "heapTotal": 179523584,
+            "heapUsed": 92496464,
+            "external": 31316885,
+            "arrayBuffers": 1680536
+          },
+          "processResourceUsage": {
+            "userCPUTime": 9728580,
+            "systemCPUTime": 399406,
+            "maxRSS": 397492,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 149943,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 80,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 4435,
+            "involuntaryContextSwitches": 49
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "abc",
+          "engine": "candidate",
+          "invocation": "sample-2-candidate",
+          "iteration": 2,
+          "warmup": false,
+          "sequence": 7,
+          "engineMs": 830.2379579999997,
+          "conversionMs": 0,
+          "phaseTimingsMs": {
+            "ranksAndProperGraph": 43.54405600000064,
+            "ordering": 55.600335000000086,
+            "coordinates": 579.894918,
+            "routingAndGeometry": 21.63745199999994,
+            "visibilityRouting": 129.23794199999975,
+            "total": 830.0267829999993
+          },
+          "work": 23851085,
+          "workerWallMs": 935.7833729999993,
+          "geometryHash": "73fb056b1de20ddd119ea9e6f1f46314566132bc21b41a7b173356fdba5984e8",
+          "memoryBefore": {
+            "rss": 404336640,
+            "heapTotal": 179523584,
+            "heapUsed": 95007936,
+            "external": 31317301,
+            "arrayBuffers": 1680952
+          },
+          "memoryAfterEngine": {
+            "rss": 406249472,
+            "heapTotal": 173756416,
+            "heapUsed": 61415448,
+            "external": 24508721,
+            "arrayBuffers": 1719560
+          },
+          "memoryBeforeHash": {
+            "rss": 406249472,
+            "heapTotal": 173756416,
+            "heapUsed": 74572272,
+            "external": 24508721,
+            "arrayBuffers": 1719560
+          },
+          "memoryAfterVerification": {
+            "rss": 406249472,
+            "heapTotal": 175329280,
+            "heapUsed": 40243912,
+            "external": 24508721,
+            "arrayBuffers": 1719560
+          },
+          "processResourceUsage": {
+            "userCPUTime": 11244913,
+            "systemCPUTime": 460528,
+            "maxRSS": 398700,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 198621,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 88,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 4820,
+            "involuntaryContextSwitches": 59
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "abc",
+          "engine": "dot",
+          "invocation": "sample-2-dot",
+          "iteration": 2,
+          "warmup": false,
+          "sequence": 8,
+          "engineMs": 857.5518630000006,
+          "conversionMs": 17.98565100000087,
+          "phaseTimingsMs": null,
+          "work": null,
+          "workerWallMs": 930.4707490000001,
+          "geometryHash": "c08e39609d7f64610192b70b4eee4c2e18dec6a8414910e1920c0768e1a1e30f",
+          "memoryBefore": {
+            "rss": 406249472,
+            "heapTotal": 175329280,
+            "heapUsed": 40281288,
+            "external": 24517329,
+            "arrayBuffers": 1728168
+          },
+          "memoryAfterEngine": {
+            "rss": 406249472,
+            "heapTotal": 175329280,
+            "heapUsed": 44239536,
+            "external": 27940923,
+            "arrayBuffers": 1728168
+          },
+          "memoryBeforeHash": {
+            "rss": 406249472,
+            "heapTotal": 176115712,
+            "heapUsed": 61303168,
+            "external": 27940923,
+            "arrayBuffers": 1728168
+          },
+          "memoryAfterVerification": {
+            "rss": 406249472,
+            "heapTotal": 176115712,
+            "heapUsed": 90257168,
+            "external": 27940923,
+            "arrayBuffers": 1728168
+          },
+          "processResourceUsage": {
+            "userCPUTime": 12255917,
+            "systemCPUTime": 468608,
+            "maxRSS": 398700,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 204811,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 88,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 4869,
+            "involuntaryContextSwitches": 64
+          }
+        }
+      ],
+      "excludedWarmups": [
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "abc",
+          "engine": "candidate",
+          "invocation": "warmup-0-candidate",
+          "iteration": 0,
+          "warmup": true,
+          "sequence": 1,
+          "engineMs": 818.814083,
+          "conversionMs": 0,
+          "phaseTimingsMs": {
+            "ranksAndProperGraph": 78.80940099999998,
+            "ordering": 66.17186000000015,
+            "coordinates": 492.0579909999999,
+            "routingAndGeometry": 27.517200000000003,
+            "visibilityRouting": 153.35691999999995,
+            "total": 818.421797
+          },
+          "work": 23851085,
+          "workerWallMs": 935.507204,
+          "geometryHash": "73fb056b1de20ddd119ea9e6f1f46314566132bc21b41a7b173356fdba5984e8",
+          "memoryBefore": {
+            "rss": 201822208,
+            "heapTotal": 31272960,
+            "heapUsed": 14816584,
+            "external": 23793956,
+            "arrayBuffers": 1034507
+          },
+          "memoryAfterEngine": {
+            "rss": 305303552,
+            "heapTotal": 109502464,
+            "heapUsed": 44665968,
+            "external": 24490081,
+            "arrayBuffers": 1730592
+          },
+          "memoryBeforeHash": {
+            "rss": 305303552,
+            "heapTotal": 109502464,
+            "heapUsed": 57871424,
+            "external": 24490081,
+            "arrayBuffers": 1730592
+          },
+          "memoryAfterVerification": {
+            "rss": 306876416,
+            "heapTotal": 111075328,
+            "heapUsed": 55387704,
+            "external": 24519753,
+            "arrayBuffers": 1730592
+          },
+          "processResourceUsage": {
+            "userCPUTime": 2988108,
+            "systemCPUTime": 255667,
+            "maxRSS": 299684,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 83311,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 56,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 3086,
+            "involuntaryContextSwitches": 18
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "abc",
+          "engine": "dot",
+          "invocation": "warmup-0-dot",
+          "iteration": 0,
+          "warmup": true,
+          "sequence": 2,
+          "engineMs": 929.777689,
+          "conversionMs": 22.32896299999993,
+          "phaseTimingsMs": null,
+          "work": null,
+          "workerWallMs": 1023.1541459999999,
+          "geometryHash": "c08e39609d7f64610192b70b4eee4c2e18dec6a8414910e1920c0768e1a1e30f",
+          "memoryBefore": {
+            "rss": 306876416,
+            "heapTotal": 111075328,
+            "heapUsed": 55431360,
+            "external": 24528361,
+            "arrayBuffers": 1739200
+          },
+          "memoryAfterEngine": {
+            "rss": 325750784,
+            "heapTotal": 99168256,
+            "heapUsed": 18794272,
+            "external": 27951955,
+            "arrayBuffers": 1034507
+          },
+          "memoryBeforeHash": {
+            "rss": 325750784,
+            "heapTotal": 99168256,
+            "heapUsed": 36501568,
+            "external": 27951955,
+            "arrayBuffers": 1034507
+          },
+          "memoryAfterVerification": {
+            "rss": 325750784,
+            "heapTotal": 99168256,
+            "heapUsed": 39753680,
+            "external": 27247262,
+            "arrayBuffers": 1034507
+          },
+          "processResourceUsage": {
+            "userCPUTime": 4569763,
+            "systemCPUTime": 322712,
+            "maxRSS": 318116,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 110290,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 64,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 3477,
+            "involuntaryContextSwitches": 23
+          }
+        }
+      ],
+      "warnings": [],
+      "checks": {
+        "candidateMatchesAcceptedGeometry": true,
+        "dotMatchesOwnFrozenGeometry": true,
+        "sameOriginalLabels": true,
+        "candidateInputImmutable": true,
+        "acceptedOptionsUnchanged": true
+      },
+      "timingScope": {
+        "candidate": "layoutMeasuredDag only; excludes font measurement",
+        "dot": "production WASM render plus JSON.parse; includes measurement/layout/routing/JSON output",
+        "ratio": "different-boundary diagnostic, not equal-boundary end-to-end speedup",
+        "qualityEvaluatorCalled": false
+      },
+      "memoryScope": "Worker heap holds both engines; RSS/resourceUsage are process-wide, not per-engine peak",
+      "workerTotalWallMs": 7561.275473,
+      "wallMs": 7653.089511,
+      "directory": "epfl-adder--abc"
+    },
+    {
+      "id": "epfl-adder",
+      "viewStyle": "standard",
+      "status": "completed",
+      "schema": "aig-candidate-dot-paired-performance.v1",
+      "graphvizVersion": "16.1.0",
+      "threadId": 2,
+      "wasmInitializeMs": 22.750331999999617,
+      "sampleCount": 6,
+      "excludedWarmupCount": 2,
+      "timings": {
+        "candidate": {
+          "count": 3,
+          "median": 33629.398379999984,
+          "min": 33238.45828199998,
+          "max": 33959.30818299996,
+          "p95": 33959.30818299996,
+          "samples": [
+            33629.398379999984,
+            33959.30818299996,
+            33238.45828199998
+          ]
+        },
+        "dot": {
+          "count": 3,
+          "median": 65020.782859,
+          "min": 64882.918070000014,
+          "max": 65076.484161,
+          "p95": 65076.484161,
+          "samples": [
+            65076.484161,
+            65020.782859,
+            64882.918070000014
+          ]
+        }
+      },
+      "pairedBoundaryRatios": [
+        {
+          "iteration": 0,
+          "dotRenderParseOverCandidateLayout": 1.9351069985153875
+        },
+        {
+          "iteration": 1,
+          "dotRenderParseOverCandidateLayout": 1.9146674752211068
+        },
+        {
+          "iteration": 2,
+          "dotRenderParseOverCandidateLayout": 1.9520435490576542
+        }
+      ],
+      "invocationOrder": [
+        {
+          "invocation": "warmup-0-candidate",
+          "engine": "candidate",
+          "iteration": 0,
+          "warmup": true
+        },
+        {
+          "invocation": "warmup-0-dot",
+          "engine": "dot",
+          "iteration": 0,
+          "warmup": true
+        },
+        {
+          "invocation": "sample-0-candidate",
+          "engine": "candidate",
+          "iteration": 0,
+          "warmup": false
+        },
+        {
+          "invocation": "sample-0-dot",
+          "engine": "dot",
+          "iteration": 0,
+          "warmup": false
+        },
+        {
+          "invocation": "sample-1-dot",
+          "engine": "dot",
+          "iteration": 1,
+          "warmup": false
+        },
+        {
+          "invocation": "sample-1-candidate",
+          "engine": "candidate",
+          "iteration": 1,
+          "warmup": false
+        },
+        {
+          "invocation": "sample-2-candidate",
+          "engine": "candidate",
+          "iteration": 2,
+          "warmup": false
+        },
+        {
+          "invocation": "sample-2-dot",
+          "engine": "dot",
+          "iteration": 2,
+          "warmup": false
+        }
+      ],
+      "rawSamples": [
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "standard",
+          "engine": "candidate",
+          "invocation": "sample-0-candidate",
+          "iteration": 0,
+          "warmup": false,
+          "sequence": 3,
+          "engineMs": 33629.398379999984,
+          "conversionMs": 0,
+          "phaseTimingsMs": {
+            "ranksAndProperGraph": 91.48823200000334,
+            "ordering": 10750.049585,
+            "coordinates": 19029.914319000003,
+            "routingAndGeometry": 298.22988800000167,
+            "visibilityRouting": 3458.999576000002,
+            "total": 33628.994965000005
+          },
+          "work": 941785713,
+          "workerWallMs": 33751.74989399999,
+          "geometryHash": "5059d19f58c9b2e9b465dd40458d23fae0988d54c6e3a57cc4500180d02e8012",
+          "memoryBefore": {
+            "rss": 1034981376,
+            "heapTotal": 65409024,
+            "heapUsed": 42938936,
+            "external": 232172940,
+            "arrayBuffers": 1034507
+          },
+          "memoryAfterEngine": {
+            "rss": 1537449984,
+            "heapTotal": 1161039872,
+            "heapUsed": 1055475776,
+            "external": 246347034,
+            "arrayBuffers": 20862163
+          },
+          "memoryBeforeHash": {
+            "rss": 1537449984,
+            "heapTotal": 1161302016,
+            "heapUsed": 1068691536,
+            "external": 246347034,
+            "arrayBuffers": 20862163
+          },
+          "memoryAfterVerification": {
+            "rss": 1539809280,
+            "heapTotal": 1165234176,
+            "heapUsed": 1043612608,
+            "external": 246347034,
+            "arrayBuffers": 20862163
+          },
+          "processResourceUsage": {
+            "userCPUTime": 155830249,
+            "systemCPUTime": 2129014,
+            "maxRSS": 1503720,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 1391012,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 232,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 19656,
+            "involuntaryContextSwitches": 642
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "standard",
+          "engine": "dot",
+          "invocation": "sample-0-dot",
+          "iteration": 0,
+          "warmup": false,
+          "sequence": 4,
+          "engineMs": 65076.484161,
+          "conversionMs": 81.05175099999178,
+          "phaseTimingsMs": null,
+          "work": null,
+          "workerWallMs": 65234.119102,
+          "geometryHash": "a525f15b3e3f3e541d3f1d6602c154b169eb44f9a3b9f466b1e52b4f600fb6d1",
+          "memoryBefore": {
+            "rss": 1539809280,
+            "heapTotal": 1165234176,
+            "heapUsed": 1043639536,
+            "external": 246347450,
+            "arrayBuffers": 20862579
+          },
+          "memoryAfterEngine": {
+            "rss": 1062830080,
+            "heapTotal": 141692928,
+            "heapUsed": 32747312,
+            "external": 252001012,
+            "arrayBuffers": 1034507
+          },
+          "memoryBeforeHash": {
+            "rss": 1062830080,
+            "heapTotal": 157421568,
+            "heapUsed": 43106472,
+            "external": 232172940,
+            "arrayBuffers": 1034507
+          },
+          "memoryAfterVerification": {
+            "rss": 1060921344,
+            "heapTotal": 56758272,
+            "heapUsed": 27191576,
+            "external": 232172524,
+            "arrayBuffers": 1034091
+          },
+          "processResourceUsage": {
+            "userCPUTime": 221271143,
+            "systemCPUTime": 2248723,
+            "maxRSS": 1509864,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 1492880,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 240,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 20250,
+            "involuntaryContextSwitches": 876
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "standard",
+          "engine": "dot",
+          "invocation": "sample-1-dot",
+          "iteration": 1,
+          "warmup": false,
+          "sequence": 5,
+          "engineMs": 65020.782859,
+          "conversionMs": 91.01957900001435,
+          "phaseTimingsMs": null,
+          "work": null,
+          "workerWallMs": 65181.27516000002,
+          "geometryHash": "a525f15b3e3f3e541d3f1d6602c154b169eb44f9a3b9f466b1e52b4f600fb6d1",
+          "memoryBefore": {
+            "rss": 1060921344,
+            "heapTotal": 56758272,
+            "heapUsed": 27216016,
+            "external": 232172940,
+            "arrayBuffers": 1034507
+          },
+          "memoryAfterEngine": {
+            "rss": 1058422784,
+            "heapTotal": 56758272,
+            "heapUsed": 34873032,
+            "external": 237826086,
+            "arrayBuffers": 1034091
+          },
+          "memoryBeforeHash": {
+            "rss": 1059209216,
+            "heapTotal": 68030464,
+            "heapUsed": 37201808,
+            "external": 232172524,
+            "arrayBuffers": 1034091
+          },
+          "memoryAfterVerification": {
+            "rss": 1059209216,
+            "heapTotal": 68030464,
+            "heapUsed": 39214008,
+            "external": 232172524,
+            "arrayBuffers": 1034091
+          },
+          "processResourceUsage": {
+            "userCPUTime": 286683123,
+            "systemCPUTime": 2336318,
+            "maxRSS": 1509864,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 1588148,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 248,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 20522,
+            "involuntaryContextSwitches": 1088
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "standard",
+          "engine": "candidate",
+          "invocation": "sample-1-candidate",
+          "iteration": 1,
+          "warmup": false,
+          "sequence": 6,
+          "engineMs": 33959.30818299996,
+          "conversionMs": 0,
+          "phaseTimingsMs": {
+            "ranksAndProperGraph": 102.55878700001631,
+            "ordering": 10454.852310999995,
+            "coordinates": 19598.678184999968,
+            "routingAndGeometry": 318.40191699995194,
+            "visibilityRouting": 3484.4584359999862,
+            "total": 33959.06376000005
+          },
+          "work": 941785713,
+          "workerWallMs": 34080.95439299999,
+          "geometryHash": "5059d19f58c9b2e9b465dd40458d23fae0988d54c6e3a57cc4500180d02e8012",
+          "memoryBefore": {
+            "rss": 1059209216,
+            "heapTotal": 68030464,
+            "heapUsed": 41778808,
+            "external": 232172940,
+            "arrayBuffers": 1034507
+          },
+          "memoryAfterEngine": {
+            "rss": 1345638400,
+            "heapTotal": 924069888,
+            "heapUsed": 811635896,
+            "external": 246347034,
+            "arrayBuffers": 20862163
+          },
+          "memoryBeforeHash": {
+            "rss": 1345638400,
+            "heapTotal": 924332032,
+            "heapUsed": 824848040,
+            "external": 246347034,
+            "arrayBuffers": 20862163
+          },
+          "memoryAfterVerification": {
+            "rss": 1345638400,
+            "heapTotal": 927739904,
+            "heapUsed": 799138888,
+            "external": 246347034,
+            "arrayBuffers": 20862163
+          },
+          "processResourceUsage": {
+            "userCPUTime": 324331049,
+            "systemCPUTime": 2868062,
+            "maxRSS": 1509864,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 1940265,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 256,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 23614,
+            "involuntaryContextSwitches": 1233
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "standard",
+          "engine": "candidate",
+          "invocation": "sample-2-candidate",
+          "iteration": 2,
+          "warmup": false,
+          "sequence": 7,
+          "engineMs": 33238.45828199998,
+          "conversionMs": 0,
+          "phaseTimingsMs": {
+            "ranksAndProperGraph": 82.90222799999174,
+            "ordering": 10006.867402000003,
+            "coordinates": 19480.16571000003,
+            "routingAndGeometry": 286.4696560000302,
+            "visibilityRouting": 3381.710366000014,
+            "total": 33238.231723000004
+          },
+          "work": 941785713,
+          "workerWallMs": 33360.17453299998,
+          "geometryHash": "5059d19f58c9b2e9b465dd40458d23fae0988d54c6e3a57cc4500180d02e8012",
+          "memoryBefore": {
+            "rss": 1345638400,
+            "heapTotal": 927739904,
+            "heapUsed": 801681856,
+            "external": 246347450,
+            "arrayBuffers": 20862579
+          },
+          "memoryAfterEngine": {
+            "rss": 1538252800,
+            "heapTotal": 934109184,
+            "heapUsed": 803286400,
+            "external": 246347034,
+            "arrayBuffers": 20862163
+          },
+          "memoryBeforeHash": {
+            "rss": 1538252800,
+            "heapTotal": 934371328,
+            "heapUsed": 816441976,
+            "external": 246347034,
+            "arrayBuffers": 20862163
+          },
+          "memoryAfterVerification": {
+            "rss": 1538252800,
+            "heapTotal": 934371328,
+            "heapUsed": 853742456,
+            "external": 246347034,
+            "arrayBuffers": 20862163
+          },
+          "processResourceUsage": {
+            "userCPUTime": 360814934,
+            "systemCPUTime": 3476021,
+            "maxRSS": 1543820,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 2251820,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 272,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 29285,
+            "involuntaryContextSwitches": 1381
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "standard",
+          "engine": "dot",
+          "invocation": "sample-2-dot",
+          "iteration": 2,
+          "warmup": false,
+          "sequence": 8,
+          "engineMs": 64882.918070000014,
+          "conversionMs": 72.71938599995337,
+          "phaseTimingsMs": null,
+          "work": null,
+          "workerWallMs": 65075.85322499997,
+          "geometryHash": "a525f15b3e3f3e541d3f1d6602c154b169eb44f9a3b9f466b1e52b4f600fb6d1",
+          "memoryBefore": {
+            "rss": 1538252800,
+            "heapTotal": 937517056,
+            "heapUsed": 800420592,
+            "external": 246355642,
+            "arrayBuffers": 20870771
+          },
+          "memoryAfterEngine": {
+            "rss": 1543757824,
+            "heapTotal": 937517056,
+            "heapUsed": 809617136,
+            "external": 252009204,
+            "arrayBuffers": 20870771
+          },
+          "memoryBeforeHash": {
+            "rss": 1543757824,
+            "heapTotal": 939352064,
+            "heapUsed": 860793264,
+            "external": 252009204,
+            "arrayBuffers": 20870771
+          },
+          "memoryAfterVerification": {
+            "rss": 1266716672,
+            "heapTotal": 194383872,
+            "heapUsed": 50129752,
+            "external": 252008788,
+            "arrayBuffers": 1034091
+          },
+          "processResourceUsage": {
+            "userCPUTime": 426003491,
+            "systemCPUTime": 3572062,
+            "maxRSS": 1543820,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 2344032,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 280,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 29414,
+            "involuntaryContextSwitches": 1540
+          }
+        }
+      ],
+      "excludedWarmups": [
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "standard",
+          "engine": "candidate",
+          "invocation": "warmup-0-candidate",
+          "iteration": 0,
+          "warmup": true,
+          "sequence": 1,
+          "engineMs": 33551.954584,
+          "conversionMs": 0,
+          "phaseTimingsMs": {
+            "ranksAndProperGraph": 85.12029000000075,
+            "ordering": 11036.713185,
+            "coordinates": 18587.347799,
+            "routingAndGeometry": 387.06148000000394,
+            "visibilityRouting": 3454.945212999999,
+            "total": 33551.566443
+          },
+          "work": 941785713,
+          "workerWallMs": 33679.467971000005,
+          "geometryHash": "5059d19f58c9b2e9b465dd40458d23fae0988d54c6e3a57cc4500180d02e8012",
+          "memoryBefore": {
+            "rss": 387588096,
+            "heapTotal": 31289344,
+            "heapUsed": 14969632,
+            "external": 23793956,
+            "arrayBuffers": 1034507
+          },
+          "memoryAfterEngine": {
+            "rss": 1368764416,
+            "heapTotal": 1123184640,
+            "heapUsed": 988412232,
+            "external": 43621652,
+            "arrayBuffers": 20862163
+          },
+          "memoryBeforeHash": {
+            "rss": 1368764416,
+            "heapTotal": 1123184640,
+            "heapUsed": 1001227936,
+            "external": 43621652,
+            "arrayBuffers": 20862163
+          },
+          "memoryAfterVerification": {
+            "rss": 1369550848,
+            "heapTotal": 1123446784,
+            "heapUsed": 1038396872,
+            "external": 43651324,
+            "arrayBuffers": 20862163
+          },
+          "processResourceUsage": {
+            "userCPUTime": 50217235,
+            "systemCPUTime": 1392810,
+            "maxRSS": 1337452,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 750245,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 216,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 16952,
+            "involuntaryContextSwitches": 228
+          }
+        },
+        {
+          "caseId": "epfl-adder",
+          "viewStyle": "standard",
+          "engine": "dot",
+          "invocation": "warmup-0-dot",
+          "iteration": 0,
+          "warmup": true,
+          "sequence": 2,
+          "engineMs": 67511.52101,
+          "conversionMs": 75.34435699999449,
+          "phaseTimingsMs": null,
+          "work": null,
+          "workerWallMs": 67655.24311099999,
+          "geometryHash": "a525f15b3e3f3e541d3f1d6602c154b169eb44f9a3b9f466b1e52b4f600fb6d1",
+          "memoryBefore": {
+            "rss": 1369550848,
+            "heapTotal": 1123446784,
+            "heapUsed": 1038448512,
+            "external": 43659932,
+            "arrayBuffers": 20870771
+          },
+          "memoryAfterEngine": {
+            "rss": 1034981376,
+            "heapTotal": 39718912,
+            "heapUsed": 20605960,
+            "external": 232172524,
+            "arrayBuffers": 1034091
+          },
+          "memoryBeforeHash": {
+            "rss": 1034981376,
+            "heapTotal": 62787584,
+            "heapUsed": 39018928,
+            "external": 232172524,
+            "arrayBuffers": 1034091
+          },
+          "memoryAfterVerification": {
+            "rss": 1034981376,
+            "heapTotal": 65409024,
+            "heapUsed": 40377904,
+            "external": 232172524,
+            "arrayBuffers": 1034091
+          },
+          "processResourceUsage": {
+            "userCPUTime": 118635245,
+            "systemCPUTime": 1672496,
+            "maxRSS": 1397356,
+            "sharedMemorySize": 0,
+            "unsharedDataSize": 0,
+            "unsharedStackSize": 0,
+            "minorPageFault": 1030712,
+            "majorPageFault": 0,
+            "swappedOut": 0,
+            "fsRead": 2104,
+            "fsWrite": 224,
+            "ipcSent": 0,
+            "ipcReceived": 0,
+            "signalsCount": 0,
+            "voluntaryContextSwitches": 17644,
+            "involuntaryContextSwitches": 490
+          }
+        }
+      ],
+      "warnings": [],
+      "checks": {
+        "candidateMatchesAcceptedGeometry": true,
+        "dotMatchesOwnFrozenGeometry": true,
+        "sameOriginalLabels": true,
+        "candidateInputImmutable": true,
+        "acceptedOptionsUnchanged": true
+      },
+      "timingScope": {
+        "candidate": "layoutMeasuredDag only; excludes font measurement",
+        "dot": "production WASM render plus JSON.parse; includes measurement/layout/routing/JSON output",
+        "ratio": "different-boundary diagnostic, not equal-boundary end-to-end speedup",
+        "qualityEvaluatorCalled": false
+      },
+      "memoryScope": "Worker heap holds both engines; RSS/resourceUsage are process-wide, not per-engine peak",
+      "workerTotalWallMs": 398086.15831800003,
+      "wallMs": 398188.643374,
+      "directory": "epfl-adder--standard"
+    }
+  ]
+}

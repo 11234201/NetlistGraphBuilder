@@ -1,0 +1,58 @@
+{
+  "date": "2026-11-29",
+  "timezone": "Asia/Shanghai",
+  "remoteWorkspace": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_p1",
+  "frozenVisualBaseline": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/full_quality_dot_box_v1",
+  "visualBaselineSourceTreeSha256": "1e686d7e6f275d73d93e445bee877f2d5962a832c4c2290c0a0c5e475c2f8f6d",
+  "unit": {
+    "command": "npm test",
+    "log": "dc_runs/p1_npm_test.log",
+    "total": 1932,
+    "passed": 1931,
+    "skipped": 1,
+    "failed": 0
+  },
+  "architecture": {
+    "command": "npm run test:architecture",
+    "log": "dc_runs/p1_architecture.log",
+    "modules": 428,
+    "edges": 1073,
+    "unresolved": 0,
+    "boundaryViolations": 0,
+    "cycles": 0
+  },
+  "mapped": {
+    "command": "MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases",
+    "log": "dc_runs/p1_mapped_cases.log",
+    "provider": "native-layered",
+    "noCollapse": true,
+    "cases": 47,
+    "failed": 0,
+    "violations": 0,
+    "hardInvariants": false
+  },
+  "productBenchmark": {
+    "command": "npm run benchmark",
+    "log": "dc_runs/p1_product_benchmark.log",
+    "provider": "native-layered",
+    "fullNode": true,
+    "sizes": [1024, 4096, 8192],
+    "allRouted": true,
+    "violations": 0,
+    "scope": "Product compatibility smoke only; timings were not used as AIG performance evidence."
+  },
+  "geometry": {
+    "command": "node dc_runs/verify_performance_matrix.mjs",
+    "summary": "geometry_equivalence.json",
+    "cases": 42,
+    "identical": 42,
+    "failed": 0,
+    "allStatsIdentical": true,
+    "reversedRawNodeAndEdgeArrays": true,
+    "inputImmutable": true,
+    "qualityEvidence": "Reuses the accepted completed quality checks because every geometry field is identical; no changed tolerance or new quality evaluation claim."
+  },
+  "productionSourceChanged": false,
+  "simpleChanged": false,
+  "releaseInputsChanged": false
+}

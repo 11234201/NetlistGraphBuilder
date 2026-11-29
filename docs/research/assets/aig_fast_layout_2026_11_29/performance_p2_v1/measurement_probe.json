@@ -1,0 +1,1261 @@
+{
+  "schema": "aig-provider-measurement-probe.v1",
+  "formalPerformanceEvidence": false,
+  "scope": "Reproject original model; retain graph/node defaults and node declarations; remove every edge and rank constraint; render node-only Graphviz JSON; use production geometry conversion and createMeasuredDag.",
+  "decision": "Node-only measurement is not a drop-in replacement for frozen accepted measurements. Final provider comparison must acquire the original full measurement-source view and include that entire acquisition cost.",
+  "referenceSource": "Graphviz 16.1.0 pinned WASM; original source projection and converter",
+  "cases": 18,
+  "exactMatchCount": 1,
+  "quantizationExample": {
+    "key": "epfl-dec--standard",
+    "nodeId": "n10",
+    "pos": "29805,113.96",
+    "drawEllipse": [
+      29804.82,
+      113.96,
+      27,
+      18
+    ],
+    "labelPoint": [
+      29804.82,
+      110.36
+    ]
+  },
+  "nodeOnly": [
+    {
+      "key": "epfl-ctrl--standard",
+      "nodes": 208,
+      "differingNodeCount": 196,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "9b598f1c12223ebfb378dc50338d0cb5d43d2a9c30798d7851da54785ecbbee6",
+      "acceptedHash": "9f3558ffb7d9cbea4a885a5551159413f381325128d707e43299bd2aa0bb481d",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 77,
+          "maximumAbsoluteDifference": 0.010000000000019327
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 195,
+          "maximumAbsoluteDifference": 0.01
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 167,
+          "maximumAbsoluteDifference": 0.01
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.1.shapes.0.points.0.x",
+          "nodeId": "n1",
+          "fresh": 0,
+          "accepted": -0.01
+        },
+        {
+          "path": ".nodes.1.shapes.0.points.1.x",
+          "nodeId": "n1",
+          "fresh": -90.9,
+          "accepted": -90.91
+        }
+      ]
+    },
+    {
+      "key": "epfl-ctrl--abc",
+      "nodes": 208,
+      "differingNodeCount": 0,
+      "identical": true,
+      "measurementEdges": 0,
+      "freshHash": "9b598f1c12223ebfb378dc50338d0cb5d43d2a9c30798d7851da54785ecbbee6",
+      "acceptedHash": "9b598f1c12223ebfb378dc50338d0cb5d43d2a9c30798d7851da54785ecbbee6",
+      "groups": {},
+      "examples": []
+    },
+    {
+      "key": "epfl-int2float--standard",
+      "nodes": 278,
+      "differingNodeCount": 270,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "0eafc3916af477798f8e37d4857d66443b35e7c7c3fa742d110926dc04c59593",
+      "acceptedHash": "25db8f750002efb45e9f2267e8fbdef564076f3c3ff1c9c43edcc8aa2af2b2db",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 30,
+          "maximumAbsoluteDifference": 0.3200000000000003
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 270,
+          "maximumAbsoluteDifference": 0.32
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 260,
+          "maximumAbsoluteDifference": 0.32
+        },
+        ".nodes.*.shapes.*.cy": {
+          "count": 9,
+          "maximumAbsoluteDifference": 0.04
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 16,
+          "maximumAbsoluteDifference": 0.040000000000000036
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 21,
+          "maximumAbsoluteDifference": 0.03999999999999915
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.1.shapes.0.points.0.x",
+          "nodeId": "n10",
+          "fresh": -0.02,
+          "accepted": 0
+        },
+        {
+          "path": ".nodes.1.shapes.0.points.1.x",
+          "nodeId": "n10",
+          "fresh": -52.7,
+          "accepted": -52.68
+        }
+      ]
+    },
+    {
+      "key": "epfl-int2float--abc",
+      "nodes": 278,
+      "differingNodeCount": 266,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "9dd8fbfa5e902054ffc2b9b6f34b0e3b3a3c1da3a45988e61c438dbbdb1e95dc",
+      "acceptedHash": "63058ca83183fd2fb51b3aae62c8995467d00bfeec319c03db501e3c8a1b8f7a",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 48,
+          "maximumAbsoluteDifference": 0.3200000000000003
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 266,
+          "maximumAbsoluteDifference": 0.32
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 250,
+          "maximumAbsoluteDifference": 0.32
+        },
+        ".nodes.*.shapes.*.cy": {
+          "count": 15,
+          "maximumAbsoluteDifference": 0.04
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 17,
+          "maximumAbsoluteDifference": 0.040000000000000036
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 6,
+          "maximumAbsoluteDifference": 0.040000000000000924
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.12.shapes.0.points.0.x",
+          "nodeId": "n11",
+          "fresh": -0.02,
+          "accepted": 0
+        },
+        {
+          "path": ".nodes.12.shapes.0.points.1.x",
+          "nodeId": "n11",
+          "fresh": -52.7,
+          "accepted": -52.68
+        }
+      ]
+    },
+    {
+      "key": "epfl-router--standard",
+      "nodes": 348,
+      "differingNodeCount": 194,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "cbce50130ab1955fb44c7f0b0ee2186d03d4b5dc4f66138de776c8a9a5511f13",
+      "acceptedHash": "a659100ff5a4c3958efaf10460e980edd783f7ef46887f901d2938bc381820fe",
+      "groups": {
+        ".nodes.*.shapes.*.cy": {
+          "count": 164,
+          "maximumAbsoluteDifference": 0.04
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 194,
+          "maximumAbsoluteDifference": 0.040000000000000036
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 90,
+          "maximumAbsoluteDifference": 0.03999999999999915
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.62.shapes.0.cy",
+          "nodeId": "n154",
+          "fresh": 0,
+          "accepted": 0.04
+        },
+        {
+          "path": ".nodes.62.labels.0.y",
+          "nodeId": "n154",
+          "fresh": 3.6,
+          "accepted": 3.64
+        }
+      ]
+    },
+    {
+      "key": "epfl-router--abc",
+      "nodes": 348,
+      "differingNodeCount": 344,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "cbce50130ab1955fb44c7f0b0ee2186d03d4b5dc4f66138de776c8a9a5511f13",
+      "acceptedHash": "32d54b6fff3e3520a9af14c95293308b83bdc2c5f43a65ea0221d1e761b5d9e3",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 262,
+          "maximumAbsoluteDifference": 0.020000000000010232
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 344,
+          "maximumAbsoluteDifference": 0.02
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 84,
+          "maximumAbsoluteDifference": 0.040000000000000924
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 216,
+          "maximumAbsoluteDifference": 0.040000000000000036
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 257,
+          "maximumAbsoluteDifference": 0.02
+        },
+        ".nodes.*.shapes.*.cy": {
+          "count": 188,
+          "maximumAbsoluteDifference": 0.04
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.x",
+          "nodeId": "n0",
+          "fresh": 27,
+          "accepted": 27.02
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.x",
+          "nodeId": "n0",
+          "fresh": -27,
+          "accepted": -26.98
+        }
+      ]
+    },
+    {
+      "key": "epfl-cavlc--standard",
+      "nodes": 714,
+      "differingNodeCount": 714,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "5265c3f7dd58dbccd6139fca6367c15edb7e40d14d39cb3556cd73218850dc9b",
+      "acceptedHash": "e90139fbb4e26a5f6ce01e0e0848e562e93afa4e9a7b9a9fa882a4a16f5b6e96",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 63,
+          "maximumAbsoluteDifference": 0.5200000000000102
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 714,
+          "maximumAbsoluteDifference": 0.52
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 693,
+          "maximumAbsoluteDifference": 0.52
+        },
+        ".nodes.*.shapes.*.cy": {
+          "count": 34,
+          "maximumAbsoluteDifference": 0.04
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 45,
+          "maximumAbsoluteDifference": 0.040000000000000036
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 33,
+          "maximumAbsoluteDifference": 0.03999999999999915
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.x",
+          "nodeId": "n1",
+          "fresh": 0.003,
+          "accepted": -0.08
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.x",
+          "nodeId": "n1",
+          "fresh": -85.437,
+          "accepted": -85.52
+        }
+      ]
+    },
+    {
+      "key": "epfl-cavlc--abc",
+      "nodes": 714,
+      "differingNodeCount": 714,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "9489bd19e0a2e332b5799c301e31ee567b9fca2b509c2323f213236ed2582044",
+      "acceptedHash": "29f5acd51439c58a20e7a2ee677331a0b6b86a30332e0800f04b92993982db00",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 63,
+          "maximumAbsoluteDifference": 0.86
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 714,
+          "maximumAbsoluteDifference": 0.86
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 693,
+          "maximumAbsoluteDifference": 0.86
+        },
+        ".nodes.*.shapes.*.cy": {
+          "count": 34,
+          "maximumAbsoluteDifference": 0.04
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 42,
+          "maximumAbsoluteDifference": 0.040000000000000036
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 24,
+          "maximumAbsoluteDifference": 0.040000000000000924
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.x",
+          "nodeId": "n1",
+          "fresh": 0.003,
+          "accepted": -0.42
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.x",
+          "nodeId": "n1",
+          "fresh": -85.437,
+          "accepted": -85.86
+        }
+      ]
+    },
+    {
+      "key": "epfl-dec--standard",
+      "nodes": 568,
+      "differingNodeCount": 568,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "92ce73c0369a1aa48ab1b99e79a3d954e083bafa4cddf7cc63ac07f45bd1bb96",
+      "acceptedHash": "267e892424612e7ea801c1aafe1534d7eb9a0caf0ba8baf99c074b03cec543ff",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 792,
+          "maximumAbsoluteDifference": 0.23000000000000398
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 568,
+          "maximumAbsoluteDifference": 0.22
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 304,
+          "maximumAbsoluteDifference": 0.18
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.x",
+          "nodeId": "n1",
+          "fresh": -0.001,
+          "accepted": -0.18
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.x",
+          "nodeId": "n1",
+          "fresh": -81.801,
+          "accepted": -81.98
+        }
+      ]
+    },
+    {
+      "key": "epfl-dec--abc",
+      "nodes": 568,
+      "differingNodeCount": 568,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "7d21f4a5e159c5aebb1a46319b25507ccfbfdfb48af3f974a8d74155d06d7e7a",
+      "acceptedHash": "c89d7e8d23105a2170fae300560ff869ef7b5931ef39aa39da381b08d6ac087f",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 792,
+          "maximumAbsoluteDifference": 0.23000000000000398
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 568,
+          "maximumAbsoluteDifference": 0.22
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 304,
+          "maximumAbsoluteDifference": 0.18
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.x",
+          "nodeId": "n1",
+          "fresh": -0.001,
+          "accepted": -0.18
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.x",
+          "nodeId": "n1",
+          "fresh": -81.801,
+          "accepted": -81.98
+        }
+      ]
+    },
+    {
+      "key": "epfl-priority--standard",
+      "nodes": 1114,
+      "differingNodeCount": 1114,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "e3780e4d2ef5a56460f5aaccf7bd3f7941293bde3f23e31e58061ecfcc8e7f6d",
+      "acceptedHash": "7893a12474f89d11fc2a43422c5217f62c5997813c207517f5bf95c9f2a167c9",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 348,
+          "maximumAbsoluteDifference": 0.4800000000000004
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 968,
+          "maximumAbsoluteDifference": 0.48
+        },
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 395,
+          "maximumAbsoluteDifference": 0.324
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 1108,
+          "maximumAbsoluteDifference": 0.324
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 978,
+          "maximumAbsoluteDifference": 0.324
+        },
+        ".nodes.*.shapes.*.cy": {
+          "count": 852,
+          "maximumAbsoluteDifference": 0.48
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.y",
+          "nodeId": "n1",
+          "fresh": -24.48,
+          "accepted": -24.12
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.y",
+          "nodeId": "n1",
+          "fresh": 12.24,
+          "accepted": 12.6
+        }
+      ]
+    },
+    {
+      "key": "epfl-priority--abc",
+      "nodes": 1114,
+      "differingNodeCount": 1114,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "5134e8f93e108605cc68941d26fe665a04e40f095d40281d82ca40f7fe567a5d",
+      "acceptedHash": "7893a12474f89d11fc2a43422c5217f62c5997813c207517f5bf95c9f2a167c9",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 348,
+          "maximumAbsoluteDifference": 0.4800000000000004
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 968,
+          "maximumAbsoluteDifference": 0.48
+        },
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 401,
+          "maximumAbsoluteDifference": 0.324
+        },
+        ".nodes.*.shapes.*.cy": {
+          "count": 852,
+          "maximumAbsoluteDifference": 0.48
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 971,
+          "maximumAbsoluteDifference": 0.324
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 1104,
+          "maximumAbsoluteDifference": 0.324
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.y",
+          "nodeId": "n1",
+          "fresh": -24.48,
+          "accepted": -24.12
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.y",
+          "nodeId": "n1",
+          "fresh": 12.24,
+          "accepted": 12.6
+        }
+      ]
+    },
+    {
+      "key": "epfl-i2c--standard",
+      "nodes": 1632,
+      "differingNodeCount": 511,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "7f4b3758971015db6747dfc99e12a72ad40e5a9ad114ce1245971743efdd2a56",
+      "acceptedHash": "27a4e4eeb7455705e73bbc6f429e35b342d9c57d5575fa60a92acc77960a07b0",
+      "groups": {
+        ".nodes.*.shapes.*.cx": {
+          "count": 369,
+          "maximumAbsoluteDifference": 3
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 497,
+          "maximumAbsoluteDifference": 5
+        },
+        ".nodes.*.shapes.*.cy": {
+          "count": 39,
+          "maximumAbsoluteDifference": 0.04
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 181,
+          "maximumAbsoluteDifference": 0.040000000000000036
+        },
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 384,
+          "maximumAbsoluteDifference": 5
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 426,
+          "maximumAbsoluteDifference": 0.03999999999999915
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.138.shapes.0.cx",
+          "nodeId": "n1121",
+          "fresh": -3,
+          "accepted": 0
+        },
+        {
+          "path": ".nodes.138.labels.0.x",
+          "nodeId": "n1121",
+          "fresh": -3,
+          "accepted": 0
+        }
+      ]
+    },
+    {
+      "key": "epfl-i2c--abc",
+      "nodes": 1632,
+      "differingNodeCount": 1627,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "6cadcacd03b5485a8762989b921f78ef17899788427cead5abbcbb4cb1861d11",
+      "acceptedHash": "7aa96dfb10a990f8d9346c0fc564e6ce5f00d1c05bedb3291678b5e5d59f4f24",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 865,
+          "maximumAbsoluteDifference": 5.08
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 1627,
+          "maximumAbsoluteDifference": 5.08
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 1339,
+          "maximumAbsoluteDifference": 5.08
+        },
+        ".nodes.*.shapes.*.cy": {
+          "count": 87,
+          "maximumAbsoluteDifference": 0.04
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 137,
+          "maximumAbsoluteDifference": 0.040000000000000036
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 150,
+          "maximumAbsoluteDifference": 0.040000000000000924
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.x",
+          "nodeId": "n0",
+          "fresh": 27,
+          "accepted": 27.002
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.x",
+          "nodeId": "n0",
+          "fresh": -27,
+          "accepted": -26.998
+        }
+      ]
+    },
+    {
+      "key": "epfl-adder--standard",
+      "nodes": 1405,
+      "differingNodeCount": 1405,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "931a7c94b60b44fbb606499039d77aca26c46469cd2ad64f0d0dd91fa242ed9e",
+      "acceptedHash": "b7259417fbee668087802bfc43ddfb549fb178daeb0c32b5e2f2b5e8e10d19b3",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 1155,
+          "maximumAbsoluteDifference": 4.86
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 1405,
+          "maximumAbsoluteDifference": 4.86
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 987,
+          "maximumAbsoluteDifference": 0.4800000000000004
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 1204,
+          "maximumAbsoluteDifference": 0.48
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 1020,
+          "maximumAbsoluteDifference": 4.5600000000000005
+        },
+        ".nodes.*.shapes.*.cy": {
+          "count": 875,
+          "maximumAbsoluteDifference": 0.48
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.x",
+          "nodeId": "n1",
+          "fresh": 0.004,
+          "accepted": 0
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.x",
+          "nodeId": "n1",
+          "fresh": -50.866,
+          "accepted": -50.87
+        }
+      ]
+    },
+    {
+      "key": "epfl-adder--abc",
+      "nodes": 1405,
+      "differingNodeCount": 1405,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "7103b8b41c47bfa5bfe25881a533ac4123c89842dacf1c337eb2ea01ca5b6c85",
+      "acceptedHash": "b7259417fbee668087802bfc43ddfb549fb178daeb0c32b5e2f2b5e8e10d19b3",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 1155,
+          "maximumAbsoluteDifference": 4.86
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 1405,
+          "maximumAbsoluteDifference": 4.86
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 987,
+          "maximumAbsoluteDifference": 0.4800000000000004
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 1204,
+          "maximumAbsoluteDifference": 0.48
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 1020,
+          "maximumAbsoluteDifference": 4.86
+        },
+        ".nodes.*.shapes.*.cy": {
+          "count": 875,
+          "maximumAbsoluteDifference": 0.48
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.x",
+          "nodeId": "n1",
+          "fresh": 0.004,
+          "accepted": 0
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.x",
+          "nodeId": "n1",
+          "fresh": -50.866,
+          "accepted": -50.87
+        }
+      ]
+    },
+    {
+      "key": "epfl-bar--standard",
+      "nodes": 3599,
+      "differingNodeCount": 3599,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "6e46b690bd63cec939ca63480a934b2922cad336a4ea528df003047b90d39387",
+      "acceptedHash": "3284e5dc0f268276808483597de59698d9243b3b1b0f54a6a4f16e469e304a73",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 789,
+          "maximumAbsoluteDifference": 4.88000000000001
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 3599,
+          "maximumAbsoluteDifference": 4.88
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 3336,
+          "maximumAbsoluteDifference": 2.88
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 384,
+          "maximumAbsoluteDifference": 0.019999999999999574
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 128,
+          "maximumAbsoluteDifference": 0.020000000000000018
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.x",
+          "nodeId": "n1",
+          "fresh": 0.004,
+          "accepted": -0.01
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.x",
+          "nodeId": "n1",
+          "fresh": -50.866,
+          "accepted": -50.88
+        }
+      ]
+    },
+    {
+      "key": "epfl-bar--abc",
+      "nodes": 3599,
+      "differingNodeCount": 3599,
+      "identical": false,
+      "measurementEdges": 0,
+      "freshHash": "bdab8e325bdc2e0a1e95da66f9b174cf6dbb535b12b2bb080d3f97310a7c1f4f",
+      "acceptedHash": "3284e5dc0f268276808483597de59698d9243b3b1b0f54a6a4f16e469e304a73",
+      "groups": {
+        ".nodes.*.shapes.*.points.*.x": {
+          "count": 788,
+          "maximumAbsoluteDifference": 4.88000000000001
+        },
+        ".nodes.*.labels.*.x": {
+          "count": 3599,
+          "maximumAbsoluteDifference": 4.88
+        },
+        ".nodes.*.shapes.*.cx": {
+          "count": 3336,
+          "maximumAbsoluteDifference": 4.88
+        },
+        ".nodes.*.shapes.*.points.*.y": {
+          "count": 384,
+          "maximumAbsoluteDifference": 0.019999999999999574
+        },
+        ".nodes.*.labels.*.y": {
+          "count": 128,
+          "maximumAbsoluteDifference": 0.020000000000000018
+        }
+      },
+      "examples": [
+        {
+          "path": ".nodes.0.shapes.0.points.0.x",
+          "nodeId": "n1",
+          "fresh": 0.004,
+          "accepted": -0.01
+        },
+        {
+          "path": ".nodes.0.shapes.0.points.1.x",
+          "nodeId": "n1",
+          "fresh": -50.866,
+          "accepted": -50.88
+        }
+      ]
+    }
+  ],
+  "sourceAudit": {
+    "schema": "aig-provider-measurement-source-audit.v1",
+    "accepted": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e3_endpoints/dc_runs/full_quality_dot_box_v1",
+    "reference": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline",
+    "operation": "Read frozen source geometry and regenerate production DOT; no Graphviz layout or candidate layout executed",
+    "count": 18,
+    "allChecksPassed": true,
+    "sources": [
+      {
+        "key": "epfl-ctrl--standard",
+        "caseId": "epfl-ctrl",
+        "requestedView": "standard",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-ctrl--standard",
+        "measurementSourceKey": "epfl-ctrl--standard",
+        "measurementView": "standard",
+        "sourceType": "original-same-view",
+        "nodes": 208,
+        "edges": 374,
+        "measurementHash": "9f3558ffb7d9cbea4a885a5551159413f381325128d707e43299bd2aa0bb481d",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "a06f8cd43e9b82e8cfc2955074d106f6d15c1fe957ef60bc95b3e56c78a4b4a5",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-ctrl--abc",
+        "caseId": "epfl-ctrl",
+        "requestedView": "abc",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-ctrl--abc",
+        "measurementSourceKey": "epfl-ctrl--abc",
+        "measurementView": "abc",
+        "sourceType": "original-same-view",
+        "nodes": 208,
+        "edges": 374,
+        "measurementHash": "9b598f1c12223ebfb378dc50338d0cb5d43d2a9c30798d7851da54785ecbbee6",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "d5453d639c131ad31f7da5af0544358a5f59ed4715726f5f941318c5974e45fb",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-int2float--standard",
+        "caseId": "epfl-int2float",
+        "requestedView": "standard",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-int2float--standard",
+        "measurementSourceKey": "epfl-int2float--standard",
+        "measurementView": "standard",
+        "sourceType": "original-same-view",
+        "nodes": 278,
+        "edges": 527,
+        "measurementHash": "25db8f750002efb45e9f2267e8fbdef564076f3c3ff1c9c43edcc8aa2af2b2db",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "f65619b11bbc0e95000935b77f96f52d8aba08a0b064e691a93d3b60af092e47",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-int2float--abc",
+        "caseId": "epfl-int2float",
+        "requestedView": "abc",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-int2float--abc",
+        "measurementSourceKey": "epfl-int2float--abc",
+        "measurementView": "abc",
+        "sourceType": "original-same-view",
+        "nodes": 278,
+        "edges": 527,
+        "measurementHash": "63058ca83183fd2fb51b3aae62c8995467d00bfeec319c03db501e3c8a1b8f7a",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "d000597744112da4cd42a3efc20bae19320ca3fe4d9449c280d76b3037e3f4b5",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-router--standard",
+        "caseId": "epfl-router",
+        "requestedView": "standard",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-router--standard",
+        "measurementSourceKey": "epfl-router--standard",
+        "measurementView": "standard",
+        "sourceType": "original-same-view",
+        "nodes": 348,
+        "edges": 544,
+        "measurementHash": "a659100ff5a4c3958efaf10460e980edd783f7ef46887f901d2938bc381820fe",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "09c1634d1a4eaae1c53857f0a286d20624ebafb4310cd2f0f39c2523512b0c78",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-router--abc",
+        "caseId": "epfl-router",
+        "requestedView": "abc",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-router--abc",
+        "measurementSourceKey": "epfl-router--abc",
+        "measurementView": "abc",
+        "sourceType": "original-same-view",
+        "nodes": 348,
+        "edges": 544,
+        "measurementHash": "32d54b6fff3e3520a9af14c95293308b83bdc2c5f43a65ea0221d1e761b5d9e3",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "2935e258c15e3b74f0d6ebac28e0c97b7f94de080d7578181971b31f8901dfd4",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-cavlc--standard",
+        "caseId": "epfl-cavlc",
+        "requestedView": "standard",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-cavlc--standard",
+        "measurementSourceKey": "epfl-cavlc--standard",
+        "measurementView": "standard",
+        "sourceType": "original-same-view",
+        "nodes": 714,
+        "edges": 1397,
+        "measurementHash": "e90139fbb4e26a5f6ce01e0e0848e562e93afa4e9a7b9a9fa882a4a16f5b6e96",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "29c7d603c58ab0510f656930a9cfb7dba7ba24e0d24afc88a944e8208b4e710b",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-cavlc--abc",
+        "caseId": "epfl-cavlc",
+        "requestedView": "abc",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-cavlc--abc",
+        "measurementSourceKey": "epfl-cavlc--abc",
+        "measurementView": "abc",
+        "sourceType": "original-same-view",
+        "nodes": 714,
+        "edges": 1397,
+        "measurementHash": "29f5acd51439c58a20e7a2ee677331a0b6b86a30332e0800f04b92993982db00",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "685ceaa52e5ad41d83a0e745ea92df9db6aa1e9df58410cb92318b5900567763",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-dec--standard",
+        "caseId": "epfl-dec",
+        "requestedView": "standard",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--standard",
+        "measurementSourceKey": "epfl-dec--standard",
+        "measurementView": "standard",
+        "sourceType": "original-same-view",
+        "nodes": 568,
+        "edges": 864,
+        "measurementHash": "267e892424612e7ea801c1aafe1534d7eb9a0caf0ba8baf99c074b03cec543ff",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "d6f688c87d63fd68fef2f5b618da2a483c1d1e247913e27c49bbbce193d3af8f",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-dec--abc",
+        "caseId": "epfl-dec",
+        "requestedView": "abc",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-dec--abc",
+        "measurementSourceKey": "epfl-dec--abc",
+        "measurementView": "abc",
+        "sourceType": "original-same-view",
+        "nodes": 568,
+        "edges": 864,
+        "measurementHash": "c89d7e8d23105a2170fae300560ff869ef7b5931ef39aa39da381b08d6ac087f",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "d7e841f083e40769112d1e3df8731114ee5bfd3030bc81d09f3bac31dbcf668e",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-priority--standard",
+        "caseId": "epfl-priority",
+        "requestedView": "standard",
+        "originalReferenceStatus": "failed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-priority--abc",
+        "measurementSourceKey": "epfl-priority--abc",
+        "measurementView": "abc",
+        "sourceType": "borrowed-Logic",
+        "nodes": 1114,
+        "edges": 1964,
+        "measurementHash": "7893a12474f89d11fc2a43422c5217f62c5997813c207517f5bf95c9f2a167c9",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "3ba0c9fbb1f048631de7e6def7ce71605a3b4153fb83df202b9145104426219e",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-priority--abc",
+        "caseId": "epfl-priority",
+        "requestedView": "abc",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-priority--abc",
+        "measurementSourceKey": "epfl-priority--abc",
+        "measurementView": "abc",
+        "sourceType": "original-same-view",
+        "nodes": 1114,
+        "edges": 1964,
+        "measurementHash": "7893a12474f89d11fc2a43422c5217f62c5997813c207517f5bf95c9f2a167c9",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "3ba0c9fbb1f048631de7e6def7ce71605a3b4153fb83df202b9145104426219e",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-i2c--standard",
+        "caseId": "epfl-i2c",
+        "requestedView": "standard",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-i2c--standard",
+        "measurementSourceKey": "epfl-i2c--standard",
+        "measurementView": "standard",
+        "sourceType": "original-same-view",
+        "nodes": 1632,
+        "edges": 2826,
+        "measurementHash": "27a4e4eeb7455705e73bbc6f429e35b342d9c57d5575fa60a92acc77960a07b0",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "d4efa9a00588c6d4ff77a542bbf8b94b0a2bdf305cfa584fa6d4a22293cdf57e",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-i2c--abc",
+        "caseId": "epfl-i2c",
+        "requestedView": "abc",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-i2c--abc",
+        "measurementSourceKey": "epfl-i2c--abc",
+        "measurementView": "abc",
+        "sourceType": "original-same-view",
+        "nodes": 1632,
+        "edges": 2826,
+        "measurementHash": "7aa96dfb10a990f8d9346c0fc564e6ce5f00d1c05bedb3291678b5e5d59f4f24",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "1cb2685d9934c10183084e1770d2afb859388b6de9aacd852dd9586cec1ea0aa",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-adder--standard",
+        "caseId": "epfl-adder",
+        "requestedView": "standard",
+        "originalReferenceStatus": "failed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-adder--abc",
+        "measurementSourceKey": "epfl-adder--abc",
+        "measurementView": "abc",
+        "sourceType": "borrowed-Logic",
+        "nodes": 1405,
+        "edges": 2169,
+        "measurementHash": "b7259417fbee668087802bfc43ddfb549fb178daeb0c32b5e2f2b5e8e10d19b3",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "8aa9c5bd886b1c717c3f950c3aaf6c9ad91e44433af3963874dd9c4a67dbef98",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-adder--abc",
+        "caseId": "epfl-adder",
+        "requestedView": "abc",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-adder--abc",
+        "measurementSourceKey": "epfl-adder--abc",
+        "measurementView": "abc",
+        "sourceType": "original-same-view",
+        "nodes": 1405,
+        "edges": 2169,
+        "measurementHash": "b7259417fbee668087802bfc43ddfb549fb178daeb0c32b5e2f2b5e8e10d19b3",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "8aa9c5bd886b1c717c3f950c3aaf6c9ad91e44433af3963874dd9c4a67dbef98",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-bar--standard",
+        "caseId": "epfl-bar",
+        "requestedView": "standard",
+        "originalReferenceStatus": "failed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-bar--abc",
+        "measurementSourceKey": "epfl-bar--abc",
+        "measurementView": "abc",
+        "sourceType": "borrowed-Logic",
+        "nodes": 3599,
+        "edges": 6800,
+        "measurementHash": "3284e5dc0f268276808483597de59698d9243b3b1b0f54a6a4f16e469e304a73",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "4efc90939ba5b12539db2cddd1e2822b02106b3ae4cce130d1ad85b45cf8cc87",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      },
+      {
+        "key": "epfl-bar--abc",
+        "caseId": "epfl-bar",
+        "requestedView": "abc",
+        "originalReferenceStatus": "completed",
+        "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-bar--abc",
+        "measurementSourceKey": "epfl-bar--abc",
+        "measurementView": "abc",
+        "sourceType": "original-same-view",
+        "nodes": 3599,
+        "edges": 6800,
+        "measurementHash": "3284e5dc0f268276808483597de59698d9243b3b1b0f54a6a4f16e469e304a73",
+        "graphvizVersion": "16.1.0",
+        "sourceDotHash": "4efc90939ba5b12539db2cddd1e2822b02106b3ae4cce130d1ad85b45cf8cc87",
+        "checks": {
+          "sameSourceInput": true,
+          "completedMeasurementReference": true,
+          "sourceGeometryHash": true,
+          "sourceDotHash": true,
+          "regeneratedDotIdentical": true,
+          "frozenMeasuredIdentical": true,
+          "acceptedMeasurementHashIdentical": true
+        }
+      }
+    ]
+  },
+  "remoteArtifacts": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_p2/dc_runs/provider_measurement_probe/",
+  "scripts": [
+    "dc_runs/aig_fast_transfer/provider_measurement_probe.mjs",
+    "dc_runs/aig_fast_transfer/provider_measurement_sources.mjs"
+  ]
+}

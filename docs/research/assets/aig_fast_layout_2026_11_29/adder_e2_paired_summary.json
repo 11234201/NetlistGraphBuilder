@@ -1,0 +1,939 @@
+{
+  "schema": "aig-fast-layout-experiment.v1",
+  "sourceTreeSha256": "fa03fb396848869516ada692b71c64db7b05cfd723175032527f6bf1c2ba06f7",
+  "options": {
+    "repeats": 5,
+    "sweeps": 8,
+    "logicRankPolicy": "latest-feasible",
+    "attachmentPolicy": "ordered",
+    "orderingPolicy": "dot",
+    "transposePasses": 4,
+    "coordinatePolicy": "dot-ns",
+    "routingPolicy": "visible-taut",
+    "portalPolicy": "rank-plane",
+    "endpointClearance": 0.001,
+    "baselines": [
+      "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline"
+    ],
+    "views": [
+      "abc"
+    ],
+    "remeasureReference": true,
+    "output": "/home/wzh/my_code/netlistGraphBuilder/aig_fast_layout_20261129_e2/dc_runs/adder_ns_paired_final",
+    "case": "epfl-adder"
+  },
+  "completed": 1,
+  "failed": 0,
+  "candidateCompleted": 1,
+  "cases": [
+    {
+      "id": "epfl-adder",
+      "viewStyle": "abc",
+      "status": "completed",
+      "provider": "aig-layered-experiment-v1",
+      "measurement": {
+        "schema": "aig-baseline-measurement.v1",
+        "source": "Graphviz curve-geometry.v1 node dimensions and drawing primitives",
+        "independentFontMeasurement": false,
+        "referencePositionsRetained": false,
+        "referenceRoutesRetained": false,
+        "relativeCoordinateDecimals": 6,
+        "performanceScope": "Layout-only comparison; Graphviz measurement and reference layout acquisition are excluded.",
+        "nodeCount": 1405,
+        "edgeCount": 2169
+      },
+      "measurementDirectory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-adder--abc",
+      "measurementSha256": "b7259417fbee668087802bfc43ddfb549fb178daeb0c32b5e2f2b5e8e10d19b3",
+      "graphvizVersion": "16.1.0",
+      "sourceSha256": "3126ec3f60fa4a37ac94fa5e70aa8706aac79ccf316ddaa09ed70db33625d472",
+      "dotSha256": "8aa9c5bd886b1c717c3f950c3aaf6c9ad91e44433af3963874dd9c4a67dbef98",
+      "stats": {
+        "nodes": 1405,
+        "edges": 2169,
+        "ranks": 257,
+        "totalSpan": 2550,
+        "earliestTotalSpan": 66054,
+        "tightenedNodes": 630,
+        "totalRankShift": 79380,
+        "logicRankPolicy": "latest-feasible",
+        "dummyNodes": 381,
+        "properNodes": 1786,
+        "properSegments": 2550,
+        "orderingPolicy": "dot",
+        "orderingSweeps": 16,
+        "orderingStarts": 2,
+        "transposeCalls": 19,
+        "transposePassesRun": 63,
+        "transposeComparisons": 80807,
+        "transposeStrictSwaps": 4236,
+        "transposeTieSwaps": 10563,
+        "transposePassLimitHits": 2,
+        "transposeCrossingReduction": 8575,
+        "orderingPasses": [
+          {
+            "pass": 0,
+            "before": 1198,
+            "after": 641,
+            "best": 641,
+            "sweeps": 4
+          },
+          {
+            "pass": 1,
+            "before": 924,
+            "after": 645,
+            "best": 641,
+            "sweeps": 4
+          },
+          {
+            "pass": 2,
+            "before": 641,
+            "after": 639,
+            "best": 639,
+            "sweeps": 8
+          }
+        ],
+        "searchTruncated": false,
+        "searchTruncatedReason": null,
+        "orderingReference": "Graphviz 16.1.0 mincross; bounded independent port-free DAG subset",
+        "crossingWeightPolicy": "Unit per unmerged proper segment; parallel multiplicity retained",
+        "crossingMetric": "Adjacent-layer inversion proxy; not final spline intersections",
+        "initialProperCrossings": 3344,
+        "beforeFinalTransposeCrossings": 639,
+        "properCrossings": 639,
+        "orderingDistance": 451.5160714285744,
+        "orderingWork": 1210889,
+        "orderingSearchWork": 1194450,
+        "orderingSearchWorkLimit": 15000000,
+        "coordinateBasePolicy": "Graphviz-source auxiliary constraints and network simplex, LR balance",
+        "coordinateProperNodes": 1786,
+        "coordinateRealNodes": 1405,
+        "coordinateDummyNodes": 381,
+        "coordinateAuxNodes": 4336,
+        "coordinateAuxEdges": 6629,
+        "coordinateSeparationConstraints": 1529,
+        "coordinateSlackNodes": 2550,
+        "coordinateWeight1Segments": 2424,
+        "coordinateWeight2Segments": 0,
+        "coordinateWeight4Segments": 126,
+        "coordinateTotalSegmentWeight": 2928,
+        "coordinateDummyWidth": 26,
+        "coordinateDummyHeight": 1,
+        "coordinateNodeSepPoints": 25,
+        "coordinateRequestedNodeSep": 25.2,
+        "coordinateRankSepPoints": 47,
+        "coordinateRequestedRankSep": 46.8,
+        "coordinateMinimumActualSeparationGap": 24.569999999999993,
+        "coordinateMaximumRoundShortfall": 0.4300000000000068,
+        "coordinateMaximumRoundExcess": 0.4399999999999977,
+        "coordinateParallelLogicalEdges": 0,
+        "coordinateSource": {
+          "version": "16.1.0",
+          "commit": "e41c710710be080ad37af1b51c6e2f8beffa9ee5",
+          "license": "EPL-2.0",
+          "separation": "lib/dotgen/position.c:219 make_LR_constraints; :183 make_aux_edge ROUND",
+          "pairs": "lib/dotgen/position.c:327 make_edge_pairs; :571 set_xcoords",
+          "dummySize": "lib/dotgen/fastgr.c:200 virtual_node; lib/dotgen/class2.c:45 incr_width / plain_vnode",
+          "weights": "lib/dotgen/mincross.c:1695-1732 endpoint_class / virtual_weight; lib/dotgen/class2.c:168 degree classes",
+          "balance": "lib/dotgen/position.c:143 rank(balance=2); lib/common/ns.c:778 LR_balance",
+          "vertical": "lib/dotgen/position.c:732 set_ycoords; lib/common/input.c:659,673 POINTS spacing",
+          "absentPhase": "No straighten_vnodes symbol exists in this pinned release; virtual-virtual weight=4 supplies the alignment objective."
+        },
+        "coordinateModelLimitations": "Rank/order and unmerged proper chains supplied by this prototype; conservative measured envelopes approximate native ND_lw/rw/ht. No clusters, flat edges, loops, labels, explicit ports, leaf expansion, concentration, or class2 parallel-chain merging. Disconnected components handled by the solver rather than connectGraph zero-weight bridges.",
+        "coordinatePolicy": "dot-ns",
+        "coordinateAuxObjective": 132442,
+        "coordinateProperWeightedL1": 126586,
+        "coordinateAuxExtraSlack": 0,
+        "coordinateNsPivots": 1284,
+        "coordinateNsOptimal": true,
+        "coordinateNsTruncated": false,
+        "coordinateNsTruncationReason": null,
+        "coordinateNsStats": {
+          "nodes": 4336,
+          "constraints": 6629,
+          "contractedNodes": 4336,
+          "zeroLengthSccs": 0,
+          "weakComponents": 1,
+          "treeEdges": 4335,
+          "tightTreeMerges": 126,
+          "usedInitialRanks": true,
+          "initialObjective": 348349,
+          "tightTreeObjective": 240027,
+          "bestPivot": 1284,
+          "zeroSlackPivots": 127,
+          "balanceMoves": 634,
+          "work": 18488010,
+          "workByPhase": {
+            "normalize": 153510,
+            "feasibility": 52532,
+            "tight-tree": 397209,
+            "search": 13114760,
+            "balance": 4733022,
+            "finalize": 36977
+          },
+          "searchWork": 17847782,
+          "searchWorkLimit": 30000000,
+          "requestedSearchWorkLimit": 30000000,
+          "ownerSearchWorkLimit": 38014016,
+          "maxPivots": 2810,
+          "balance": "lr",
+          "acyclicFastPath": true,
+          "metadataPolicy": "incremental",
+          "metadataRebuilds": 1,
+          "incrementalCutUpdates": 14406,
+          "incrementalDfsNodes": 1088428,
+          "reusedDfsSubtrees": 3867
+        },
+        "coordinateVerticalPolicy": "Measured-envelope row maxima, virtual height 1, rounded ranksep with Graphviz set_ycoords no-cluster lower bound; translation deferred to geometry",
+        "coordinateNsPivotLimit": 2810,
+        "coordinateNsSearchWorkLimit": 30000000,
+        "coordinateNsRequestedSearchWorkLimit": 30000000,
+        "coordinateFinalizeWorkReserve": 45653,
+        "coordinateApplyWorkReserve": 17601,
+        "coordinateRoutingWorkReserve": 10000000,
+        "coordinateQuotaBlockReserve": 4336,
+        "rankTranslationPasses": 0,
+        "cubicSegments": 2199,
+        "attachmentPolicy": "ordered",
+        "endpointClearance": 0.001,
+        "routingPolicy": "visible-taut",
+        "curveQualityVerified": false,
+        "visibilityAttempts": 2169,
+        "visibilityAccepted": 2163,
+        "visibilityAttemptsLong": 255,
+        "visibilityAcceptedLong": 249,
+        "visibilityRejectedClipping": 0,
+        "visibilityRejectedPath": 0,
+        "visibilityRejectedArrow": 0,
+        "visibilityRejectedPortal": 6,
+        "visibilityRejectedSourceRay": 0,
+        "visibilityReservedSourceRays": 635,
+        "visibilitySkippedLong": 0,
+        "visibilitySkippedParallel": 0,
+        "visibilityIndexBuilds": 1,
+        "visibilityIndexCells": 2931,
+        "visibilityQueryCells": 7043,
+        "visibilityCandidateVisits": 11430,
+        "visibilityCandidates": 9877,
+        "visibilityCubicSegmentsSaved": 4901,
+        "visibleTautFallbackAttempts": 6,
+        "visibleTautFallbackAccepted": 6,
+        "visibleTautRouterBuilds": 1,
+        "visibilityPolicy": "Portal-constrained direct rays first; certified row-corridor taut fallback for rejected unique long edges",
+        "tautAttempts": 6,
+        "tautAccepted": 6,
+        "tautSkippedShort": 0,
+        "tautSkippedParallel": 0,
+        "tautRejectedTemplate": 0,
+        "tautRejectedPortal": 0,
+        "tautRejectedCollision": 0,
+        "tautRejectedArrow": 0,
+        "tautRejectedSourceRay": 0,
+        "tautRejectedBounds": 0,
+        "tautPortals": 28,
+        "tautPortalVisits": 39,
+        "tautNecessaryCorners": 10,
+        "tautAcceptedNecessaryCorners": 10,
+        "tautRoundedCorners": 10,
+        "tautCornerPortalFallback": 0,
+        "tautCornerCollisionFallback": 0,
+        "tautStraightChecks": 81,
+        "tautHullChecks": 36,
+        "tautCubicSegmentsSaved": -4,
+        "tautRouteBudgetFallback": 0,
+        "tautSkippedSearchBudget": 0,
+        "tautSearchTruncated": false,
+        "tautSearchTruncatedReason": null,
+        "tautSearchWork": 2120,
+        "tautSearchWorkLimit": 3000000,
+        "tautRouteWorkLimit": 30000,
+        "tautFallbackExamples": [],
+        "tautPolicy": "Shortest in the inner row-slab corridor after symmetric min(radius, laneWidth/4) corner reserve and numeric inset; fixed anchors/stubs/arrows; corners certified in the outer corridor",
+        "tautCornerCountScope": "tautNecessaryCorners includes attempted routes; tautAcceptedNecessaryCorners and tautRoundedCorners include only completed replacements",
+        "tautCornerReserveRadius": 8,
+        "tautNumericPortalInset": 0.001,
+        "work": 20150103,
+        "options": {
+          "viewStyle": "abc",
+          "sweeps": 8,
+          "orderingPolicy": "dot",
+          "transposePasses": 4,
+          "logicRankPolicy": "latest-feasible",
+          "attachmentPolicy": "ordered",
+          "coordinatePolicy": "dot-ns",
+          "coordinateSweeps": 6,
+          "nodeSpacing": 25.2,
+          "layerSpacing": 46.8,
+          "dummySpacing": 8,
+          "dotCoordinateIterationsPerNode": 2,
+          "maxDotCoordinateSearchWork": 30000000,
+          "dotCoordinateSearchSize": 30,
+          "dotOrderingWorkFraction": 0.3,
+          "dotRoutingWorkFraction": 0.2,
+          "routingPolicy": "visible-taut",
+          "visibilityCellSize": 128,
+          "portalPolicy": "rank-plane",
+          "smoothMaxCandidates": 4,
+          "smoothMaxDepth": 12,
+          "smoothWidening": 1.35,
+          "maxSmoothRouteWork": 20000,
+          "maxSmoothWork": 2000000,
+          "maxTautRouteWork": 30000,
+          "maxTautWork": 3000000,
+          "tautCornerRadius": 8,
+          "tautPortalInset": 0.001,
+          "dummyWidth": 2,
+          "padding": 24,
+          "arrowLength": 6.5,
+          "arrowHalfWidth": 3.25,
+          "endpointClearance": 0.001,
+          "maxDummyNodes": 250000,
+          "maxRanks": 100000,
+          "maxOrderingWork": 30000000,
+          "maxWork": 50000000
+        },
+        "researchOnly": true,
+        "qualityClaim": "No claim of Graphviz visual equivalence; compare the captured results"
+      },
+      "quality": {
+        "curveNodeCollisionCount": 0,
+        "rawCurveNodeCollisionCount": 0,
+        "endpointClipIntrusionCount": 0,
+        "arrowNodeCollisionCount": 0,
+        "crossingCount": 639,
+        "selfCrossingCount": 0,
+        "overlapAmbiguityCount": 0,
+        "nonCrossingTouchCount": 0,
+        "nodeBoundingBoxOverlapCount": 0,
+        "totalCurveLength": 192152.9378749905,
+        "curveLengthErrorUpperBound": 0.2558472462620798,
+        "incomplete": false,
+        "incompleteReasons": [],
+        "observed": {
+          "curveNodeCollisionCount": 0,
+          "rawCurveNodeCollisionCount": 0,
+          "endpointClipIntrusionCount": 0,
+          "arrowNodeCollisionCount": 0,
+          "crossingCount": 639,
+          "selfCrossingCount": 0,
+          "overlapAmbiguityCount": 0,
+          "nonCrossingTouchCount": 0,
+          "nodeBoundingBoxOverlapCount": 0,
+          "totalCurveLength": 192152.9378749905,
+          "curveLengthErrorUpperBound": 0.2558472462620798
+        },
+        "examples": {
+          "curveNodeCollisions": [],
+          "arrowNodeCollisions": [],
+          "crossings": [
+            {
+              "edgeIds": [
+                "n1002:1",
+                "n1003:0"
+              ],
+              "point": {
+                "x": 15023.042549019608,
+                "y": 10670.154823529427
+              },
+              "self": false
+            },
+            {
+              "edgeIds": [
+                "n1002:1",
+                "n1004:0"
+              ],
+              "point": {
+                "x": 15005.319704142012,
+                "y": 10654.214201183448
+              },
+              "self": false
+            },
+            {
+              "edgeIds": [
+                "n1003:0",
+                "n1004:1"
+              ],
+              "point": {
+                "x": 15047.556390532545,
+                "y": 10654.214201183446
+              },
+              "self": false
+            },
+            {
+              "edgeIds": [
+                "n1007:1",
+                "n1008:0"
+              ],
+              "point": {
+                "x": 15236.042549019608,
+                "y": 10477.64878431374
+              },
+              "self": false
+            },
+            {
+              "edgeIds": [
+                "n1007:1",
+                "n1009:0"
+              ],
+              "point": {
+                "x": 15218.319704142014,
+                "y": 10461.69491124262
+              },
+              "self": false
+            },
+            {
+              "edgeIds": [
+                "n1008:0",
+                "n1009:1"
+              ],
+              "point": {
+                "x": 15260.556390532545,
+                "y": 10461.69491124262
+              },
+              "self": false
+            },
+            {
+              "edgeIds": [
+                "n1012:1",
+                "n1013:0"
+              ],
+              "point": {
+                "x": 15449.042549019608,
+                "y": 10284.982745098054
+              },
+              "self": false
+            },
+            {
+              "edgeIds": [
+                "n1012:1",
+                "n1014:0"
+              ],
+              "point": {
+                "x": 15431.319704142014,
+                "y": 10269.01562130179
+              },
+              "self": false
+            },
+            {
+              "edgeIds": [
+                "n1013:0",
+                "n1014:1"
+              ],
+              "point": {
+                "x": 15473.556390532545,
+                "y": 10269.015621301789
+              },
+              "self": false
+            },
+            {
+              "edgeIds": [
+                "n1017:1",
+                "n1018:0"
+              ],
+              "point": {
+                "x": 15686.556390532545,
+                "y": 10076.431715976347
+              },
+              "self": false
+            },
+            {
+              "edgeIds": [
+                "n1017:0",
+                "n1019:1"
+              ],
+              "point": {
+                "x": 15644.319704142014,
+                "y": 10076.431715976349
+              },
+              "self": false
+            },
+            {
+              "edgeIds": [
+                "n1018:0",
+                "n1019:1"
+              ],
+              "point": {
+                "x": 15662.042549019608,
+                "y": 10092.32596078433
+              },
+              "self": false
+            }
+          ],
+          "overlaps": [],
+          "nodeBoundingBoxOverlaps": [],
+          "endpointClipIntrusions": []
+        },
+        "segments": 2222,
+        "work": {
+          "segments": 2222,
+          "cubicSplits": 23,
+          "indexCells": 15626,
+          "candidateChecks": 34361,
+          "pathCharacters": 317615
+        },
+        "precision": {
+          "method": "adaptive-cubic-flattening-and-shape-interior-predicates",
+          "tolerance": 0.2,
+          "epsilon": 1e-7,
+          "approximateCurves": true,
+          "cubicCount": 2199,
+          "countUnits": "Unique edge-node pairs; unique transverse points per edge pair; unique overlapping edge pairs. Self-crossings are separate.",
+          "endpointClipRule": "Only one short interior interval at the actual source start or target end; both length and conservative depth bound must satisfy the explicit policy. Any other segment entering the same node overrides the clip classification.",
+          "limitation": "Counts refer to the tolerance-flattened curves, not a proof of exact cubic clearance. Endpoint-only touches are not crossings. This evaluator does not prove that curve starts and arrow tips attach to their declared source/target boundaries."
+        },
+        "policy": {
+          "tolerance": 0.2,
+          "epsilon": 1e-7,
+          "gridSize": 64,
+          "endpointClipMaxLength": 0.25,
+          "endpointClipMaxDepth": 0.1,
+          "maxFlattenDepth": 18,
+          "maxSegments": 1000000,
+          "maxIndexCells": 8000000,
+          "maxCandidateChecks": 20000000,
+          "maxPathCharacters": 32000000,
+          "maxPolygonVertices": 128,
+          "maxShapesPerNode": 16,
+          "maxExamples": 12
+        }
+      },
+      "timingsMs": {
+        "layoutCold": 510.58403699999997,
+        "layoutWarm": {
+          "count": 5,
+          "median": 474.34728199999995,
+          "min": 386.9213560000003,
+          "max": 505.57571300000006,
+          "p95": 505.57571300000006,
+          "samples": [
+            505.57571300000006,
+            474.34728199999995,
+            480.458625,
+            439.8423050000001,
+            386.9213560000003
+          ]
+        },
+        "phaseSamples": [
+          {
+            "ranksAndProperGraph": 14.394127000000026,
+            "ordering": 112.010808,
+            "coordinates": 270.8282,
+            "routingAndGeometry": 24.32773700000007,
+            "visibilityRouting": 88.45648500000004,
+            "total": 510.26493999999997
+          },
+          {
+            "ranksAndProperGraph": 7.072001999999998,
+            "ordering": 88.60333300000002,
+            "coordinates": 299.9516030000001,
+            "routingAndGeometry": 28.293928999999935,
+            "visibilityRouting": 81.49688700000002,
+            "total": 505.508475
+          },
+          {
+            "ranksAndProperGraph": 8.75953299999992,
+            "ordering": 96.53861599999982,
+            "coordinates": 284.5221290000002,
+            "routingAndGeometry": 23.816843000000063,
+            "visibilityRouting": 60.515443000000005,
+            "total": 474.26583700000015
+          },
+          {
+            "ranksAndProperGraph": 6.3063220000001365,
+            "ordering": 112.50625600000012,
+            "coordinates": 285.223618,
+            "routingAndGeometry": 22.904496999999992,
+            "visibilityRouting": 53.34104399999978,
+            "total": 480.38983399999984
+          },
+          {
+            "ranksAndProperGraph": 4.119201999999859,
+            "ordering": 78.48755399999982,
+            "coordinates": 283.55980199999976,
+            "routingAndGeometry": 23.2858369999999,
+            "visibilityRouting": 50.276880999999776,
+            "total": 439.78330099999994
+          },
+          {
+            "ranksAndProperGraph": 4.674839000000247,
+            "ordering": 76.39053400000012,
+            "coordinates": 238.86938099999998,
+            "routingAndGeometry": 19.031948000000284,
+            "visibilityRouting": 47.84671800000024,
+            "total": 386.8673829999998
+          }
+        ]
+      },
+      "checks": {
+        "identities": true,
+        "connections": true,
+        "labels": true,
+        "arrows": true,
+        "bottomToTop": true,
+        "standardRanks": "not-applicable",
+        "scenePolarity": true,
+        "sceneSlots": true,
+        "sceneHitAreas": true,
+        "permutationGeometry": true,
+        "repeatGeometry": true,
+        "inputImmutable": true
+      },
+      "bounds": {
+        "width": 26725.87,
+        "height": 24650.000000000025
+      },
+      "geometrySha256": "86f7aa4d913dfcaf5df0c04c77e29adda663b332be0303c6c24ea7ea7bd510f8",
+      "baselineArtifacts": [
+        {
+          "directory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline",
+          "manifestSha256": "4fc68fee877fe4939382fe8f5995f14d08a04340352b6582b7f005e91ba49551",
+          "consumed": {
+            "epfl-adder--abc/model.json": "c5eb83fde83c3830a48aa6bea01be7c5fced4083864a8b3bba8c1099bfa3fa05",
+            "epfl-adder--abc/request.json": "0620f1469a244cb33ea8b6b37797473ebf4cf87beb9531946fc93a54d2b3cf83",
+            "epfl-adder--abc/input.dot": "8aa9c5bd886b1c717c3f950c3aaf6c9ad91e44433af3963874dd9c4a67dbef98",
+            "epfl-adder--abc/outcome.json": "d64be1b4c35a6ec0f8fb726b71e3119cae2f61302baf919e0b44477375cbe218",
+            "epfl-adder--abc/geometry.json": "9a512c02847820a1465afced1ee7a2b1bd3f1cebc479cd22e10c02b874c748e8",
+            "epfl-adder--abc/scene.svg": "d7c69ea45129b7a212e77a1e439e7808f18bdd252f089faf2d7d34bac5dc7879"
+          }
+        }
+      ],
+      "limitations": [
+        "Candidate timing starts from measured nodes; font measurement is excluded. Graphviz render includes measurement and JSON output.",
+        "Quality metrics approximate curves at declared tolerance; visual review and browser acceptance remain separate.",
+        "A faster candidate that fails visual quality is not an accepted replacement."
+      ],
+      "baseline": {
+        "directory": "/home/wzh/my_code/netlistGraphBuilder/aig_dot_baseline_20261129_0035/dc_runs/epfl_baseline/epfl-adder--abc",
+        "status": "completed",
+        "error": null,
+        "quality": {
+          "curveNodeCollisionCount": 0,
+          "rawCurveNodeCollisionCount": 46,
+          "endpointClipIntrusionCount": 46,
+          "arrowNodeCollisionCount": 0,
+          "crossingCount": 643,
+          "selfCrossingCount": 0,
+          "overlapAmbiguityCount": 0,
+          "nonCrossingTouchCount": 0,
+          "nodeBoundingBoxOverlapCount": 0,
+          "totalCurveLength": 188245.44244683115,
+          "curveLengthErrorUpperBound": 0.26327514835956567,
+          "incomplete": false,
+          "incompleteReasons": [],
+          "observed": {
+            "curveNodeCollisionCount": 0,
+            "rawCurveNodeCollisionCount": 46,
+            "endpointClipIntrusionCount": 46,
+            "arrowNodeCollisionCount": 0,
+            "crossingCount": 643,
+            "selfCrossingCount": 0,
+            "overlapAmbiguityCount": 0,
+            "nonCrossingTouchCount": 0,
+            "nodeBoundingBoxOverlapCount": 0,
+            "totalCurveLength": 188245.44244683115,
+            "curveLengthErrorUpperBound": 0.26327514835956567
+          },
+          "examples": {
+            "curveNodeCollisions": [],
+            "arrowNodeCollisions": [],
+            "crossings": [
+              {
+                "edgeIds": [
+                  "n1002:1",
+                  "n1003:0"
+                ],
+                "point": {
+                  "x": 14304.142836475083,
+                  "y": 10642.66490996871
+                },
+                "self": false
+              },
+              {
+                "edgeIds": [
+                  "n1002:1",
+                  "n1004:0"
+                ],
+                "point": {
+                  "x": 14286.754514953089,
+                  "y": 10627.103266502592
+                },
+                "self": false
+              },
+              {
+                "edgeIds": [
+                  "n1003:0",
+                  "n1004:1"
+                ],
+                "point": {
+                  "x": 14328.491772165202,
+                  "y": 10627.103323019033
+                },
+                "self": false
+              },
+              {
+                "edgeIds": [
+                  "n1007:1",
+                  "n1008:0"
+                ],
+                "point": {
+                  "x": 14516.142836475083,
+                  "y": 10450.74490996871
+                },
+                "self": false
+              },
+              {
+                "edgeIds": [
+                  "n1007:1",
+                  "n1009:0"
+                ],
+                "point": {
+                  "x": 14498.754514953089,
+                  "y": 10435.183266502592
+                },
+                "self": false
+              },
+              {
+                "edgeIds": [
+                  "n1008:0",
+                  "n1009:1"
+                ],
+                "point": {
+                  "x": 14540.491772165202,
+                  "y": 10435.183323019033
+                },
+                "self": false
+              },
+              {
+                "edgeIds": [
+                  "n1012:1",
+                  "n1013:0"
+                ],
+                "point": {
+                  "x": 14728.142836475081,
+                  "y": 10258.824909968711
+                },
+                "self": false
+              },
+              {
+                "edgeIds": [
+                  "n1012:1",
+                  "n1014:0"
+                ],
+                "point": {
+                  "x": 14710.754514953089,
+                  "y": 10243.263266502592
+                },
+                "self": false
+              },
+              {
+                "edgeIds": [
+                  "n1013:0",
+                  "n1014:1"
+                ],
+                "point": {
+                  "x": 14752.491772165202,
+                  "y": 10243.263323019033
+                },
+                "self": false
+              },
+              {
+                "edgeIds": [
+                  "n1017:1",
+                  "n1018:0"
+                ],
+                "point": {
+                  "x": 14940.142836475081,
+                  "y": 10066.90490996871
+                },
+                "self": false
+              },
+              {
+                "edgeIds": [
+                  "n1017:1",
+                  "n1019:0"
+                ],
+                "point": {
+                  "x": 14922.754514953089,
+                  "y": 10051.343266502592
+                },
+                "self": false
+              },
+              {
+                "edgeIds": [
+                  "n1018:0",
+                  "n1019:1"
+                ],
+                "point": {
+                  "x": 14964.491772165202,
+                  "y": 10051.343323019033
+                },
+                "self": false
+              }
+            ],
+            "overlaps": [],
+            "nodeBoundingBoxOverlaps": [],
+            "endpointClipIntrusions": [
+              {
+                "edgeId": "n280:1",
+                "nodeId": "n32",
+                "endpoint": "source",
+                "intrusionLength": 0.013796159345674823,
+                "depthUpperBound": 0.014420476617627158
+              },
+              {
+                "edgeId": "n283:1",
+                "nodeId": "n33",
+                "endpoint": "source",
+                "intrusionLength": 0.013796159343237266,
+                "depthUpperBound": 0.014420476616762413
+              },
+              {
+                "edgeId": "n285:1",
+                "nodeId": "n34",
+                "endpoint": "source",
+                "intrusionLength": 0.013796159345674823,
+                "depthUpperBound": 0.014420476617627158
+              },
+              {
+                "edgeId": "n287:1",
+                "nodeId": "n35",
+                "endpoint": "source",
+                "intrusionLength": 0.013796159342516224,
+                "depthUpperBound": 0.014420476616717347
+              },
+              {
+                "edgeId": "n289:1",
+                "nodeId": "n36",
+                "endpoint": "source",
+                "intrusionLength": 0.013796159345674823,
+                "depthUpperBound": 0.014420476617627158
+              },
+              {
+                "edgeId": "n294:1",
+                "nodeId": "n38",
+                "endpoint": "source",
+                "intrusionLength": 0.013796159345674823,
+                "depthUpperBound": 0.014420476617627158
+              },
+              {
+                "edgeId": "n298:0",
+                "nodeId": "n168",
+                "endpoint": "source",
+                "intrusionLength": 0.08168895719782145,
+                "depthUpperBound": 0.08448110406384345
+              },
+              {
+                "edgeId": "n302:1",
+                "nodeId": "n42",
+                "endpoint": "source",
+                "intrusionLength": 0.013796159346392492,
+                "depthUpperBound": 0.014420476621012049
+              },
+              {
+                "edgeId": "n305:1",
+                "nodeId": "n43",
+                "endpoint": "source",
+                "intrusionLength": 0.013796159345563065,
+                "depthUpperBound": 0.014420476617382707
+              },
+              {
+                "edgeId": "n307:1",
+                "nodeId": "n44",
+                "endpoint": "source",
+                "intrusionLength": 0.013796159345562988,
+                "depthUpperBound": 0.014420476617382704
+              },
+              {
+                "edgeId": "n309:1",
+                "nodeId": "n45",
+                "endpoint": "source",
+                "intrusionLength": 0.01379615934312551,
+                "depthUpperBound": 0.014420476616755428
+              },
+              {
+                "edgeId": "n311:1",
+                "nodeId": "n46",
+                "endpoint": "source",
+                "intrusionLength": 0.013796159345563065,
+                "depthUpperBound": 0.014420476617382707
+              }
+            ]
+          },
+          "segments": 2268,
+          "work": {
+            "segments": 2268,
+            "cubicSplits": 89,
+            "indexCells": 15683,
+            "candidateChecks": 33065,
+            "pathCharacters": 148870
+          },
+          "precision": {
+            "method": "adaptive-cubic-flattening-and-shape-interior-predicates",
+            "tolerance": 0.2,
+            "epsilon": 1e-7,
+            "approximateCurves": true,
+            "cubicCount": 2179,
+            "countUnits": "Unique edge-node pairs; unique transverse points per edge pair; unique overlapping edge pairs. Self-crossings are separate.",
+            "endpointClipRule": "Only one short interior interval at the actual source start or target end; both length and conservative depth bound must satisfy the explicit policy. Any other segment entering the same node overrides the clip classification.",
+            "limitation": "Counts refer to the tolerance-flattened curves, not a proof of exact cubic clearance. Endpoint-only touches are not crossings. This evaluator does not prove that curve starts and arrow tips attach to their declared source/target boundaries."
+          },
+          "policy": {
+            "tolerance": 0.2,
+            "epsilon": 1e-7,
+            "gridSize": 64,
+            "endpointClipMaxLength": 0.25,
+            "endpointClipMaxDepth": 0.1,
+            "maxFlattenDepth": 18,
+            "maxSegments": 1000000,
+            "maxIndexCells": 8000000,
+            "maxCandidateChecks": 20000000,
+            "maxPathCharacters": 32000000,
+            "maxPolygonVertices": 128,
+            "maxShapesPerNode": 16,
+            "maxExamples": 12
+          }
+        },
+        "timingsMs": {
+          "engineCold": 962.0626750000006,
+          "engineWarm": {
+            "count": 5,
+            "median": 845.2627069999999,
+            "min": 836.6568499999994,
+            "max": 876.0485640000006,
+            "p95": 876.0485640000006,
+            "samples": [
+              847.052796,
+              845.2627069999999,
+              876.0485640000006,
+              836.6568499999994,
+              841.9124000000011
+            ]
+          }
+        },
+        "timingSource": "remeasured",
+        "engineWarnings": [],
+        "remeasurementChecks": {
+          "geometryIdentity": true,
+          "geometryHashes": [
+            "46687703177afb91415c258b5839e4775191a7ea4f2564d7ab1b8a10412f4e6a",
+            "46687703177afb91415c258b5839e4775191a7ea4f2564d7ab1b8a10412f4e6a",
+            "46687703177afb91415c258b5839e4775191a7ea4f2564d7ab1b8a10412f4e6a",
+            "46687703177afb91415c258b5839e4775191a7ea4f2564d7ab1b8a10412f4e6a",
+            "46687703177afb91415c258b5839e4775191a7ea4f2564d7ab1b8a10412f4e6a",
+            "46687703177afb91415c258b5839e4775191a7ea4f2564d7ab1b8a10412f4e6a"
+          ]
+        }
+      },
+      "wallMs": 9470.816857000002,
+      "candidateStatus": "completed",
+      "screening": {
+        "status": "requires-visual-review",
+        "reasons": [],
+        "acceptedReplacement": false,
+        "crossingDelta": -4,
+        "lengthRatio": 1.0207574503657,
+        "note": "Approximate screening only; no automatic claim of equivalent layout quality."
+      },
+      "directory": "epfl-adder--abc"
+    }
+  ]
+}
