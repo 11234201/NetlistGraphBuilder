@@ -123,7 +123,7 @@ LayoutProvider
 
 **布局引擎体系**：
 - **`AnchorLayered`（默认主力）**：基于 `src/layout/anchor_layered/` 的纯静态 ES 模块分层布局与边界超边正交布线引擎。基于物理锚点分层布局（AnchorLayered，原称 H08），实现逻辑端点独立与物理锚点共享。
-- **`ElkLayoutProvider`（内置离线备选）**：封装 `vendor/elkjs-0.11.1/lib/elk.bundled.js`，将内部图转换为 ELK Layered 格式并规范化回 `PositionedGraph`。
+- **`ElkLayoutProvider`（内置离线备选）**：封装 `vendor/elkjs-0.11.1/lib/elk.bundled.js`，将内部图转换为 ELK Layered 格式并规范化回 `PositionedGraph`。浏览器由 `platform/elk_runtime.js` 在首次实际选择或降级到 ELK 时加载本地资源，同一页面并发请求共享加载；取消只终止当前等待者，加载失败/超时交给既有布局边界记录。CLI 同步 factory 继续兼容。
 - **`SimpleLayeredLayoutProvider`（轻量兜底）**：封装 `simpleLayered.layoutGraph`，作为同步轻量布局与最终兜底回退引擎。
 
 **当前冻结决策（2026-11-10）**：按用户要求，Simple 实现、策略与输出永久冻结；只有用户明确解除相应范围的冻结后才可修改。只读对照与既有失败记录保留，失败不自动授权修复。共享基础设施的变更不得改变 Simple 行为。当前规则以 [`AGENTS.md`](../AGENTS.md#simple-freeze-2026-11-10) 为准，优先于历史冻结文档中的修复例外。产品 mapped 门禁与正式 benchmark 默认读取 `providerDefaults.js` 的 `DEFAULT_LAYOUT_PROVIDER_ID`，显式 Simple 对照单独记录。
@@ -132,14 +132,16 @@ LayoutProvider
 
 测量边界只复制一次自有几何记录，并冻结尺寸、端口、连接偏移和策略；可选端口元数据及顺序组继续通过严格快照隔离。布局物化创建独立节点框架并复用只读局部端口，resize 必须先复制端口再调整，raw API 仍返回兼容投影。只读 Map/Set 的代理封装由 `foundation/readonly_collection.js` 共享，调用方必须私有持有 backing collection 并保护条目，禁止发布可写 backing 引用。 代理只为显式读取方法绑定 backing，未知函数调用一律拒绝，未知 getter 的 receiver 保持为代理；因此浏览器新增的集合写方法不能绕过命令和修订号。
 
+Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 `nodeSpacing.vertical`。仅相邻节点都声明紧凑间距时取两者最大值；混排普通 cell、缺省中立图和 raw 兼容路径保持原间距。Anchor 的对齐、压紧与校验共用该规则；ELK 使用 individual spacing 表达。此元数据不参与 Anchor P3 排序随机种子，仍计入完整输入摘要。Simple 不接收该新策略。
+
 **当前实现与协作边界**：
 - `src/layout/layoutProvider.js` 维护布局引擎注册表（registry）与降级策略。
 - `layout(graph, options)` 支持同步返回 `PositionedGraph` 或异步返回 `Promise`；应用编排层统一通过修订号（revision）校验并仅提交最新请求，过期的异步结果绝不会覆盖当前最新视图状态。
 - `src/app/compareWorkspace.js` 负责组合双模块对比（Compare）的图提取、别名规范化、逻辑锥裁剪、布局调用与统计计算，不直接持有 DOM 或全局应用状态。
 - `src/layout/positionedRouting.js` 在自动布局生成的 `PositionedGraph` 之上叠加手动节点位置与尺寸覆盖（overrides），并重新计算引脚坐标、图边界与带障碍物避让的正交（Manhattan）导线路径；在 Adjust 模式拖拽期间直接复用缓存的自动布局结果，不会重复运行自动布局引擎。
 - `src/render/progressiveSvgRenderer.js` 仅负责将渲染计划（render plan）按帧分批提交至 DOM，不参与任何几何布局或图拓扑分析。
-- SVG 跨线桥（wire-bridge）检测统一使用共享线段空间索引（spatial index），严禁在任意边数阈值处从空间索引退化为全图两两扫描（all-pairs scan）。
-- 交互拖拽预览帧允许临时省略装饰性跨线桥以提升帧率，但手势结束后的完成态渲染必须完整恢复全部几何路径、跨线桥、文本标签与点击热区。
+- Netlist 展示边界按实际 provider 解析交叉策略：AnchorLayered/ELK 的完整且唯一的物理树使用连接点，无点交叉表示不连接；Simple、旧/缺失/不完整物理树保留原跨线桥。其它线网距连接点 6px 内仅裁剪可见 stroke，原连续点击路径保持不变；不同物理网的点按实际 SVG 量化坐标相切或重叠时保留原显示。`render/junction_point_index.js` 提供二维静态范围查询，避免长空区域扫描退化；`render/wire_junction_display.js` 惰性产生显示路径。通用 renderer 不判定领域或 provider，活跃 provider 的 Scene、同步与渐进计划共用节点显示策略。
+- 保留的 SVG 跨线桥检测使用共享线段空间索引，严禁退化为全图两两扫描。交互预览可省略装饰，完成态按领域策略恢复全部几何路径、连接点/跨线桥、文本标签与点击热区。
 - `src/analysis/fanoutHub.js` 提供布局前的纯函数派生显示图变换。已退役的分组折叠仅在旧会话和 Layout Golden 解码边界保留字段兼容。
 - `src/app/sessionState.js` 负责会话快照的序列化边界；用户导入的网表文本仅保存在当前浏览器标签页的 `sessionStorage` 中。
 

@@ -4,6 +4,7 @@ import { getConnectionPoint,computeBoundsWithRoutes,computeSafeLayoutExtent } fr
 import { materializeMeasuredGraph } from './measured_geometry.js';
 import { createMeasuredNativePorts } from './native_measured_ports.js';
 import { normalizePolicy } from './anchor_layered/policy.js';
+import { normalizeLayoutPolicy } from './layoutPolicy.js';
 import { MEASURED_GRAPH_CONTRACT } from '../contracts/measured_graph.js';
 import { getNetGroupKey } from './layoutTopology.js';
 import { buildWireRoutes } from './wireRoutes.js';
@@ -29,13 +30,15 @@ export class MeasuredAnchorLayoutProvider{
   }
   async layoutMeasured(measuredGraph,options={}){
     const graph=materializeMeasuredGraph(measuredGraph);
-    const spacing=options.layoutPolicy?.spacing??{},cellSpacing=spacing.cellSpacing??8;
+    const spacing=options.layoutPolicy?.spacing??{};
+    const cellSpacing=normalizeLayoutPolicy(options.layoutPolicy??{}).spacing.cellSpacing;
     const measured=graph.nodes;
     const nodeById=new Map(measured.map((node)=>[node.id,node]));
     const policy = normalizePolicy({ nodeNodeSpacing:40+cellSpacing,nodeNodeBetweenLayers:72+cellSpacing,
       ...options.nativeLayered?.policy });
     const { portsByNode, endpoint } = createMeasuredNativePorts(measured, policy);
     const input={nodes:measured.map((node)=>({id:node.id,displayName:node.label??node.id,width:node.width,height:node.height,
+      ...(node.nodeSpacing === undefined ? {} : { nodeSpacing: node.nodeSpacing }),
       ports: portsByNode.get(node.id)})),edges:graph.edges.map((edge)=>{
       const sourceNode=nodeById.get(edge.source),targetNode=nodeById.get(edge.target);
       if(!sourceNode||!targetNode)throw new PhaseError('adapter','missing-endpoint-node',[edge.id]);

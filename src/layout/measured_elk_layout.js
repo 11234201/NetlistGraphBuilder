@@ -13,6 +13,7 @@ import { ELK_WIRE_LABEL_OFFSET } from "./wireLabelPolicy.js";
 import { placeWireLabels } from "./wireLabelPlacement.js";
 import { buildWireRoutes } from "./wireRoutes.js";
 import { finalizeLayoutGraph } from "./layoutValidator.js";
+import { normalizeLayoutPolicy } from "./layoutPolicy.js";
 
 export const ELK_LAYOUT_PROVIDER_ID = "elk-layered";
 
@@ -33,7 +34,7 @@ export class MeasuredElkLayoutProvider {
 
   async layoutMeasured(measuredGraph, options = {}) {
     const graph = materializeMeasuredGraph(measuredGraph);
-    const cellSpacing = Number(options.layoutPolicy?.spacing?.cellSpacing) || 8;
+    const cellSpacing = normalizeLayoutPolicy(options.layoutPolicy ?? {}).spacing.cellSpacing;
     const measuredNodes = graph.nodes;
     const measuredNodeById = new Map(measuredNodes.map((node) => [node.id, node]));
     const portIds = buildElkPortIds(graph);
@@ -49,7 +50,8 @@ export class MeasuredElkLayoutProvider {
       children: measuredNodes.map((node) => toElkNode(node, portIds)),
       edges: graph.edges.map((edge) => toElkEdge(edge, measuredNodeById, portIds))
     };
-    const result = await this.elkFactory().layout(elkGraph);
+    const elk = await this.elkFactory({ signal: options.signal });
+    const result = await elk.layout(elkGraph);
     const childById = new Map((result.children || []).map((child) => [child.id, child]));
     const positionedNodes = measuredNodes.map((node) => {
       const child = childById.get(node.id) || {};
@@ -132,7 +134,10 @@ function toElkNode(node, portIds) {
     id: node.id,
     width: node.width,
     height: node.height,
-    layoutOptions: { "elk.portConstraints": "FIXED_POS" },
+    layoutOptions: { "elk.portConstraints": "FIXED_POS",
+      ...(node.nodeSpacing === undefined ? {} : {
+        "elk.spacing.individual": `org.eclipse.elk.spacing.nodeNode:${node.nodeSpacing.vertical}`
+      }) },
     ports: ports.flatMap((port) => {
       // Inout terminals may have different measured source/target offsets.
       return elkPortRoles(port).map((role) => {

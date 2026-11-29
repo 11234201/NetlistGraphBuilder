@@ -6,6 +6,9 @@ export function validateP0(graph) {
   for (const node of graph.nodes) {
     if (!node.id || ids.has(node.id)) throw new PhaseError('p0', 'duplicate-node-id', [node.id]);
     ids.add(node.id);
+    if (node.nodeSpacing !== undefined && (!node.nodeSpacing || !Number.isFinite(node.nodeSpacing.vertical) || node.nodeSpacing.vertical < 0)) {
+      throw new PhaseError('p0', 'invalid-node-spacing', [node.id]);
+    }
     if (![node.width, node.height, ...Object.values(node.margins)].every((v) =>
       typeof v === 'number' && Number.isFinite(v) && v >= 0)) {
       throw new PhaseError('p0', 'invalid-node-size', [node.id]);

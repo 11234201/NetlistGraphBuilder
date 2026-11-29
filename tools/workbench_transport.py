@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit
 
 from workbench_protocol import CommandError, error_info, token
+from http_responses import RESPONSES
 
 MAX_BODY = 32 * 1024 * 1024
 
@@ -84,13 +85,24 @@ def handle_post(handler, admin=False):
             handler.server.log.write("error","workbench.request_failed","Invalid workbench request",error=exc,
                                      operation="request",code=detail["code"])
         status = 403 if detail["code"] == "ACCESS_DENIED" else 400
-    body = encode(data)
-    handler.send_response(status)
-    handler.send_header("Content-Type","application/json")
-    handler.send_header("Cache-Control","no-store")
-    handler.send_header("Content-Length",str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    handler._response_started = False
+    try:
+        RESPONSES.send_json(handler, lambda: encode(data), status)
+    except (BrokenPipeError, ConnectionResetError, TimeoutError):
+        raise
+    except Exception as error:
+        def field(key):
+            value = message.get(key) if isinstance(message, dict) else None
+            return value[:160] if isinstance(value, str) else None
+        handler.server.log.write("error", "http.response_failed", "Could not prepare workbench response", error=error,
+                                 operation=field("op") or "workbench.response", code="HTTP_RESPONSE_FAILED",
+                                 requestId=field("id"), page=field("page"))
+        if not handler._response_started:
+            fallback = b'{"error":{"code":"HTTP_RESPONSE_FAILED","message":"Could not prepare response"}}'
+            RESPONSES.headers(handler, 500, "application/json; charset=utf-8", None, "no-store", length=len(fallback))
+            handler.wfile.write(fallback)
+        else:
+            handler.close_connection = True
 
 
 class ControlHandler(BaseHTTPRequestHandler):

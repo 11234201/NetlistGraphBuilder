@@ -10,6 +10,7 @@ import {privatePathGuard} from "./workbench_paths.mjs";
 import {readLauncherState} from "./launcher-state.mjs";
 import {createBroker, parseCommand, errorInfo, optionValueCount} from "./workbench_broker.mjs";
 import {createWorkbenchFiles, failure} from "./workbench_files.mjs";
+import {httpResponses} from "./http_responses.mjs";
 
 const wait = ms => new Promise(resolveWait => setTimeout(resolveWait, ms));
 export async function remoteHost(options, log, onStop) {
@@ -37,6 +38,19 @@ export async function remoteHost(options, log, onStop) {
   }
   async function route(req, res, admin) {
     let status = 200, data, message;
+    let responseReported = false;
+    const reportResponse = error => {
+      if (responseReported) return;
+      responseReported = true;
+      if (["ERR_STREAM_PREMATURE_CLOSE", "ECONNRESET", "EPIPE"].includes(error.code)) {
+        log.write("warning", "http.disconnected", "Client disconnected", {error, operation:message?.op || "workbench.response",
+          code:"HTTP_DISCONNECTED", requestId:message?.id, page:message?.page});
+        return;
+      }
+      log.error("http.response_failed", error, {operation:message?.op || "workbench.response",
+        code:error.code || "HTTP_RESPONSE_FAILED", requestId:message?.id, page:message?.page});
+    };
+    res.on("error", reportResponse);
     try {
       if (req.method !== "POST" ||
           (!admin &&
@@ -81,13 +95,15 @@ export async function remoteHost(options, log, onStop) {
       else if (!message)
         log.error("workbench.request_failed", error, {operation:"request", code:error.code});
     }
-    const body = JSON.stringify(data);
-    res.writeHead(status, {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "content-length": Buffer.byteLength(body)
-    });
-    res.end(body);
+    try {
+      await httpResponses.sendJson(req, res, data, status);
+    } catch (error) {
+      reportResponse(error);
+      if (!res.headersSent && !res.destroyed) {
+        res.writeHead(error.status || 500, {"content-type":"application/json", "cache-control":"no-store"});
+        res.end(JSON.stringify({error:{code:"HTTP_RESPONSE_FAILED", message:"Could not prepare response"}}));
+      } else res.destroy();
+    }
   }
   return {
     socket,

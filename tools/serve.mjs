@@ -1,4 +1,4 @@
-import { createReadStream, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { stat, realpath } from "node:fs/promises";
 import { createServer } from "node:http";
 import { spawn, execFile } from "node:child_process";
@@ -7,6 +7,7 @@ import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTerminalLog } from "./terminal_log.mjs";
 import { formatPromptStartup } from "./workbench_display.mjs";
+import { httpResponses } from "./http_responses.mjs";
 import {
   STARTUP_ENDPOINT,
   buildStartupUrl,
@@ -104,16 +105,33 @@ const workbench = await remoteHost(options, log, () => shutdown("control"));
 const server = createServer(async (request, response) => {
   if (request.url === "/__ngb/workbench") return workbench.route(request,response);
   const requestPath = (request.url || "/").split(/[?#]/, 1)[0];
-  let stream;
+  let reported = false, operationSettled = false, responseError = null;
   response.once("finish", () => log.request(request.method, requestPath, response.statusCode));
-  response.once("close", () => {
-    stream?.destroy();
-    if (!response.writableFinished) log.write("warning", "http.disconnected", "Client disconnected", { method: request.method, path: requestPath });
+  function reportDisconnect() {
+    if (!response.writableFinished && !reported) {
+      reported = true;
+      log.write("warning", "http.disconnected", "Client disconnected", {operation:"http.response", code:"HTTP_DISCONNECTED", method:request.method, path:requestPath});
+    }
+  }
+  // pipeline destroys the response before rejecting with a source I/O error.
+  // Let that owning operation settle before classifying its close as a client abort.
+  response.once("close", () => { if (operationSettled) reportDisconnect(); });
+  function report(error) {
+    if (reported) return;
+    reported = true;
+    if (["ERR_STREAM_PREMATURE_CLOSE", "ECONNRESET", "EPIPE"].includes(error.code)) {
+      log.write("warning", "http.disconnected", "Client disconnected", {error, operation:"http.response", code:"HTTP_DISCONNECTED", method:request.method, path:requestPath});
+      return;
+    }
+    log.error("http.failed", error, {operation:"http.response", code:error.code || "HTTP_RESPONSE_FAILED", method:request.method, path:requestPath});
+  }
+  response.on("error", error => {
+    if (operationSettled) report(error); else responseError ||= error;
   });
-  response.on("error", (error) => log.error("http.write_failed", error, { path: requestPath }));
   function fail(error) {
-    const status = error.code === "ENOENT" || error.code === "ENOTDIR" ? 404 : error instanceof URIError ? 400 : 500;
-    if (status === 500) log.error("http.failed", error, { method: request.method, path: requestPath });
+    if (response.destroyed && ["ERR_STREAM_PREMATURE_CLOSE", "ECONNRESET", "EPIPE"].includes(error.code)) return;
+    const status = error.code === "ENOENT" || error.code === "ENOTDIR" ? 404 : error instanceof URIError ? 400 : error.status || 500;
+    if (status >= 500) report(error);
     if (!response.headersSent && !response.destroyed) {
       response.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
       response.end(status === 404 ? "Not found" : status === 400 ? "Bad request" : "Internal server error");
@@ -126,9 +144,7 @@ const server = createServer(async (request, response) => {
     }
     const url = new URL(request.url || "/", `http://${request.headers.host || `${host}:${options.port}`}`);
     if (url.pathname === STARTUP_ENDPOINT) {
-      const body = JSON.stringify(startupManifest);
-      response.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-      response.end(request.method === "HEAD" ? undefined : body);
+      await httpResponses.sendJson(request, response, startupManifest);
       return;
     }
     const pathname = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname).replace(/^[/\\]+/, "");
@@ -143,12 +159,13 @@ const server = createServer(async (request, response) => {
     if (!runtimeAsset.test(relative(root,canonical).split(sep).join("/")) || workbench.guard(canonical)) { response.writeHead(403); response.end("Forbidden"); return; }
     const fileStat = await stat(canonical);
     if (!fileStat.isFile()) { response.writeHead(404); response.end("Not found"); return; }
-    response.setHeader("content-type", mimeTypes.get(extname(filePath)) || "application/octet-stream");
-    if (request.method === "HEAD") { response.end(); return; }
-    stream = createReadStream(canonical);
-    stream.on("error", fail);
-    stream.pipe(response);
+    await httpResponses.sendFile(request, response, canonical, fileStat, mimeTypes.get(extname(filePath)) || "application/octet-stream");
   } catch (error) { fail(error); }
+  finally {
+    operationSettled = true;
+    if (responseError) report(responseError);
+    if (response.destroyed) reportDisconnect();
+  }
 });
 
 let launcherState = null;

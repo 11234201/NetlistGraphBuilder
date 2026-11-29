@@ -1,4 +1,5 @@
 import { compareIds,PhaseError } from './protocol.js';
+import { getNodeSeparation } from './node_separation.js';
 
 export function buildNeighborhood(graph) {
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -103,5 +104,6 @@ export function alignBlocks(context, horizontal, vertical) {
 
 export function verticalSpacing(a, b, options) {
   const dummyCount = Number(a.kind === 'long_edge') + Number(b.kind === 'long_edge');
-  return dummyCount === 2 ? options.edgeEdgeSpacing : dummyCount === 1 ? options.edgeNodeSpacing : options.nodeNodeSpacing;
+  return dummyCount === 2 ? options.edgeEdgeSpacing : dummyCount === 1 ? options.edgeNodeSpacing
+    : getNodeSeparation(a, b, options.nodeNodeSpacing);
 }

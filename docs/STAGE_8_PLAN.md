@@ -1,9 +1,14 @@
 # 阶段 8：层次追踪、对象聚焦与大图交互收敛
 
-更新日期：2026-11-25。状态：进行中。AnchorLayered 已成为默认布局器，Simple 永久冻结。全节点 mapped 验收覆盖 47 个样例，要求全部布通且无违规；4K 手势恢复按五轮 Windows 浏览器实测签收。
+更新日期：2026-11-29。状态：进行中。AnchorLayered 已成为默认布局器，Simple 永久冻结。全节点 mapped 验收覆盖 47 个样例，要求全部布通且无违规；4K 手势恢复按五轮 Windows 浏览器实测签收。
 
 当前专项维护见 [Linux launcher/CMake/EDA 计划](plans/linux_launcher_maintenance.md)；
 以下性能实验保持历史口径，不因启动器维护而重启性能优化或宣称完成。
+
+2026-11-28 新反馈见 [SSH 转发访问恢复与原理图显示优化计划](plans/ssh_access_and_schematic_readability_2026_11.md)。
+优先定位内网转发网址近期不可访问的回归，再分批处理缓存/压缩、交叉显示、端口间距和有条件的输入就近放置；
+已修复 Task 就绪协议与源码归档换行问题，实现 HTTP 压缩/缓存、ELK 按需加载、连接点显示和紧凑边界端口间距；
+完整单测、47 个全节点硬门禁及 Windows 离线包已通过；实际内网 VS Code 访问仍待现场复验，Simple 冻结范围不变。
 
 2026-11 的 Netlist 与 AIG 大图交互专项见 [前端大图交互性能改进计划](plans/frontend_interaction_performance_2026_11.md)，
 包含共享尺寸测量、属性面板更新、AIG 手势细节策略及分阶段验收；P1–P3 已实现并验证，

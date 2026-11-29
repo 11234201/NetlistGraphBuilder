@@ -82,7 +82,7 @@ Copy-Item -LiteralPath (Join-Path $repoRoot "styles.css") -Destination $appRoot
 Copy-Item -LiteralPath (Join-Path $repoRoot "src") -Destination $appRoot -Recurse
 $hostTools = Join-Path $appRoot "tools"
 New-Item -ItemType Directory -Path $hostTools | Out-Null
-foreach ($file in @("serve.py", "terminal_log.py", "log_retention.py", "workbench_protocol.py",
+foreach ($file in @("serve.py", "http_responses.py", "terminal_log.py", "log_retention.py", "workbench_protocol.py",
                     "workbench_service.py", "workbench_server_files.py", "workbench_transport.py", "workbench_display.py", "workbench_client.py")) {
   Copy-Item -LiteralPath (Join-Path (Join-Path $repoRoot "tools") $file) -Destination $hostTools
 }

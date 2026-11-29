@@ -6,6 +6,7 @@ import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
 import { validateLayoutGraph } from "../src/layout/layoutValidator.js";
 import { buildSchematicGraph } from "../src/netlist/graph.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
+import { layoutProductGraph } from "./layout_product_graph.mjs";
 
 const input = process.argv[2];
 const hardInvariants = process.argv.includes("--hard") || process.env.MAPPED_HARD_INVARIANTS === "1";
@@ -31,7 +32,7 @@ console.error("stage=layout");
 const provider = providerId === "elk-native-candidate"
   ? new (await import("../src/layout/anchor_layout_provider.js")).NativeLayeredLayoutProvider()
   : getLayoutProvider(providerId);
-const laidOut = await provider.layout(graph, {
+const laidOut = await layoutProductGraph(provider, graph, {
   strictRouting: hardInvariants
 });
 const layoutMs = performance.now() - layoutStarted;
@@ -48,6 +49,7 @@ const edgeById = new Map(laidOut.edges.map((edge) => [String(edge.id), edge]));
 console.log(JSON.stringify({
   input,
   providerId,
+  measurementContract: provider.measurementContract || "legacy",
   bytes: Buffer.byteLength(source),
   cells: module.cells.length,
   rawNodes: rawGraph.nodes.length,

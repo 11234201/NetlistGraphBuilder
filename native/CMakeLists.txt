@@ -3,6 +3,10 @@ cmake_minimum_required(VERSION 3.16)
 project(netlist_graph_builder_native LANGUAGES CXX)
 
 find_package(Threads REQUIRED)
+find_program(NGB_GZIP_EXECUTABLE NAMES gzip)
+if (NOT NGB_GZIP_EXECUTABLE)
+    message(FATAL_ERROR "gzip is required at build time to precompress offline HTTP assets")
+endif()
 
 get_filename_component(NGB_SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(NGB_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -36,6 +40,7 @@ add_custom_command(
         "-DNGB_OUTPUT=${NGB_ASSET_CPP}"
         "-DNGB_SOURCE_ROOT=${NGB_SOURCE_ROOT}"
         "-DNGB_ASSET_MANIFEST=${NGB_ASSET_MANIFEST}"
+        "-DNGB_GZIP_EXECUTABLE=${NGB_GZIP_EXECUTABLE}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_assets.cmake"
     DEPENDS ${NGB_ASSETS} "${NGB_ASSET_MANIFEST}"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_assets.cmake"
@@ -48,6 +53,7 @@ add_executable(ngb
     launcher/ProcessGuard.h
     launcher/TerminalLog.h
     launcher/LogRetention.h
+    launcher/HttpRepresentation.h
     "${NGB_ASSET_CPP}"
 )
 

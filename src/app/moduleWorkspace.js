@@ -159,6 +159,7 @@ export function buildModuleWorkspace(options) {
     project: (result) => result.visibleGraph,
     measure: (graph) => layoutProvider?.measurementContract === MEASURED_GRAPH_CONTRACT
       ? measureNetlistGraph(graph, { cellPinPitch: layoutPolicy?.spacing?.cellPinPitch,
+        cellSpacing: layoutPolicy?.spacing?.cellSpacing,
         focusedOrderGroups: layoutProvider.id === "native-layered" })
       : measureDiagramGraph(graph, { cellPinPitch: layoutPolicy?.spacing?.cellPinPitch }),
     layout: (graph) => layoutWorkspaceGraphAutomatically(graph, {

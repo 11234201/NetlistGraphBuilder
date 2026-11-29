@@ -7,7 +7,11 @@ export function materializeMeasuredGraph(measured) {
     const geometry = measurements.nodes.get(node.id);
     // Coordinates live on the new node. Ports are immutable local geometry;
     // resizeMeasuredPorts creates writable copies only when reflow is needed.
-    return { ...node, ...geometry };
+    const result = { ...node, ...geometry };
+    // Optional layout metadata is authoritative only in the measured record;
+    // an unrelated diagram property must not bypass its validation/default.
+    if (geometry.nodeSpacing === undefined && Object.hasOwn(node, "nodeSpacing")) delete result.nodeSpacing;
+    return result;
   }) };
 }
 

@@ -21,6 +21,7 @@ export function measureLegacyLayoutGraph(graph, options = {}) {
     for (const port of ports) port.id = `${port.direction}:${encodeURIComponent(port.pin ?? port.rawPin)}`;
     nodes.set(node.id, { width: sized.width, height: sized.height, ports,
       connectionOffsets: { source: node.kind === "cell" && node.outputBubble === true ? { x: 10, y: 0 } : zeroOffset, target: zeroOffset },
+      ...(options.nodeSpacing?.has(node.id) ? { nodeSpacing: options.nodeSpacing.get(node.id) } : {}),
       portLayout
     });
   }

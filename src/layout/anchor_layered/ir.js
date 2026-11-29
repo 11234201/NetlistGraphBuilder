@@ -36,6 +36,7 @@ export function createCanonicalGraph(input, policy = {}, { signal } = {}) {
     ports.forEach((port, order) => { port.order = order; });
     return { id: node.id, kind: node.kind ?? 'normal', displayName: node.displayName ?? node.id,
       width: node.width, height: node.height, portConstraints: constraint,
+      ...(node.nodeSpacing === undefined ? {} : { nodeSpacing: { vertical: node.nodeSpacing?.vertical } }),
       margins: { top: node.margins?.top ?? 0, right: node.margins?.right ?? 0,
         bottom: node.margins?.bottom ?? 0, left: node.margins?.left ?? 0 }, ports };
   }).sort((a, b) => compareIds(a.id, b.id));

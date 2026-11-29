@@ -39,8 +39,15 @@ export function createMeasuredLayoutGraph(diagram, measurements) {
     const portLayout = geometry.portLayout || { mode: "fixed" };
     if (!["fixed", "side-distributed"].includes(portLayout.mode) ||
         (portLayout.mode === "side-distributed" && portLayout.pitch !== null && !positive(portLayout.pitch))) throw new Error(`Invalid measured port layout: ${node.id}`);
+    const nodeSpacing = geometry.nodeSpacing;
+    if (nodeSpacing !== undefined && (!nodeSpacing || !Number.isFinite(nodeSpacing.vertical) || nodeSpacing.vertical < 0)) {
+      throw Object.assign(new Error(`Invalid measured node spacing: ${node.id}`), {
+        code: "invalid-node-spacing", diagnostic: { phase: "measure", entityIds: [node.id] }
+      });
+    }
     nodes.set(node.id, Object.freeze({ width: geometry.width, height: geometry.height,
       ports: Object.freeze(ports), connectionOffsets: Object.freeze(connectionOffsets),
+      ...(nodeSpacing === undefined ? {} : { nodeSpacing: Object.freeze({ vertical: nodeSpacing.vertical }) }),
       portLayout: immutableSnapshot(portLayout, {}, seen) }));
   }
   if (nodes.size !== measurements.nodes.size) throw new Error("Measured graph contains unknown node measurements");

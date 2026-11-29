@@ -1,4 +1,5 @@
 import { verticalSpacing } from './bk_alignment.js';
+import { getNodeSeparation } from './node_separation.js';
 
 export function compactBlocks(context, layout) {
   const { root, align, innerShift, blocks, horizontal, vertical } = layout;
@@ -74,7 +75,7 @@ export function compactBlocks(context, layout) {
           y.set(frame.block, frame.initial ? proposed : extrema(y.get(frame.block), proposed));
           frame.initial = false;
         } else {
-          const gap = context.graph.options.nodeNodeSpacing;
+          const gap = getNodeSeparation(node, other, context.graph.options.nodeNodeSpacing);
           const separation = down
             ? y.get(frame.block) + innerShift.get(current) - node.margins.top - y.get(adjacentRoot)
               - innerShift.get(adjacent) - other.height - other.margins.bottom - gap

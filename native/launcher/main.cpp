@@ -1,4 +1,5 @@
 #include "embedded_assets.hpp"
+#include "HttpRepresentation.h"
 #include "ProcessGuard.h"
 #include "WorkbenchTransport.h"
 #include "TerminalLog.h"
@@ -590,7 +591,9 @@ bool sendAll(int descriptor, const char* data, std::size_t size) {
             if (errno == EINTR) continue;
             const int errorCode = errno;
             ngb::TerminalLog::Instance().Write(errorCode == EPIPE || errorCode == ECONNRESET ? "warning" : "error",
-                "http.write_failed", std::strerror(errorCode), "{\"code\":" + std::to_string(errorCode) + "}");
+                "http.write_failed", std::strerror(errorCode), "{\"operation\":\"http.write\",\"code\":\"HTTP_WRITE_FAILED\",\"method\":\"" +
+                jsonEscape(requestMethod) + "\",\"path\":\"" + jsonEscape(requestPath) + "\",\"error\":{\"name\":\"SystemError\",\"code\":" +
+                std::to_string(errorCode) + ",\"message\":\"" + jsonEscape(std::strerror(errorCode)) + "\"}}");
             return false;
         }
         if (written == 0) return false;
@@ -600,19 +603,25 @@ bool sendAll(int descriptor, const char* data, std::size_t size) {
 }
 
 void sendResponse(int descriptor, int status, const std::string& type,
-                  const std::string& body, bool headOnly, bool noStore) {
+                  const std::string& body, bool headOnly, bool noStore,
+                  const std::string& etag = "", const std::string& encoding = "") {
     ngb::TerminalLog::Instance().Request(requestMethod, requestPath, status);
     const char* phrase = status == 200 ? "OK" : status == 403 ? "Forbidden" :
-        status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" : "Bad Request";
+        status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" :
+        status == 304 ? "Not Modified" : status == 406 ? "Not Acceptable" : "Bad Request";
     std::ostringstream headers;
     headers << "HTTP/1.1 " << status << ' ' << phrase << "\r\n"
             << "Content-Type: " << type << "\r\n"
-            << "Content-Length: " << body.size() << "\r\n"
             << "Cache-Control: " << (noStore ? "no-store" : "no-cache") << "\r\n"
-            << "Connection: close\r\n\r\n";
+            << "Connection: close\r\n";
+    if (status != 304) headers << "Content-Length: " << body.size() << "\r\n";
+    if (!etag.empty()) headers << "ETag: " << etag << "\r\n";
+    if (!encoding.empty()) headers << "Vary: Accept-Encoding\r\n";
+    if (encoding == "gzip") headers << "Content-Encoding: gzip\r\n";
+    headers << "\r\n";
     const std::string headerText = headers.str();
-    sendAll(descriptor, headerText.c_str(), headerText.size());
-    if (!headOnly && !body.empty()) sendAll(descriptor, body.data(), body.size());
+    if (!sendAll(descriptor, headerText.c_str(), headerText.size())) return;
+    if (status != 304 && !headOnly && !body.empty()) sendAll(descriptor, body.data(), body.size());
 }
 
 void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context, bool admin) {
@@ -707,8 +716,23 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
         close(descriptor);
         return;
     }
-    std::string body(reinterpret_cast<const char*>(asset->data), asset->size);
-    sendResponse(descriptor, 200, contentType(path), body, headOnly, false);
+    const auto fields = ngb::ReadRepresentationHeaders(header);
+    const auto accept = fields.find("accept-encoding");
+    const auto encoding = ngb::ResponseEncoding(accept == fields.end() ? "" : accept->second, asset->size);
+    if (encoding.empty()) {
+        sendResponse(descriptor, 406, contentType(path), "", true, false, "", "identity");
+        close(descriptor); return;
+    }
+    const bool zipped = encoding == "gzip";
+    const std::string etag = zipped ? asset->m_gzipEtag : asset->m_etag;
+    const auto condition = fields.find("if-none-match");
+    if (condition != fields.end() && ngb::MatchesEtag(condition->second, etag)) {
+        sendResponse(descriptor, 304, contentType(path), "", true, false, etag, encoding);
+    } else {
+        const std::string body(reinterpret_cast<const char*>(zipped ? asset->m_gzipData : asset->data),
+                               zipped ? asset->m_gzipSize : asset->size);
+        sendResponse(descriptor, 200, contentType(path), body, headOnly, false, etag, encoding);
+    }
     close(descriptor);
 }
 

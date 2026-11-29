@@ -1,5 +1,8 @@
 ﻿* text=auto eol=lf
 
+# Preserve the executable Bash entry in archives produced on Windows too.
+ngb text eol=lf working-tree-encoding=UTF-8
+
 *.md text eol=lf working-tree-encoding=UTF-8
 *.mjs text eol=lf working-tree-encoding=UTF-8
 *.py text eol=lf working-tree-encoding=UTF-8

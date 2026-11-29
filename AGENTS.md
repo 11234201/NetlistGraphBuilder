@@ -56,8 +56,10 @@ also read `docs/skills/netlist-schematic/SKILL.md` and the documents it routes t
 - Pointer and wheel hot paths may update lightweight preview DOM and transforms only. Coalesce high-rate
   events per animation frame; do not run a layout provider, rebuild the graph, render the full SVG, or
   persist session state on every move. Commit expensive rerouting/rendering once after the gesture.
-- Large renders must remain progressive and cancellable. Decorative bridges may be omitted only during
-  transient previews; the completed render restores full geometry, labels, and hit areas.
+- Large renders must remain progressive and cancellable. Completed renders restore full geometry,
+  labels and hit areas according to the owning domain's crossing presentation policy. Netlist
+  AnchorLayered/ELK graphs with complete physical trees use junction dots; ambiguous or legacy
+  geometry and Simple preserve the legacy bridge presentation. Transient previews may omit decoration.
 
 ## Verification and fixture policy
 

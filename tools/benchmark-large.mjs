@@ -3,6 +3,7 @@ import { getLayoutProvider } from "../src/layout/layoutProvider.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
 import { buildSchematicGraph } from "../src/netlist/graph.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
+import { layoutProductGraph } from "./layout_product_graph.mjs";
 import {
   createProgressiveSchematicRenderPlan,
   renderSchematicSvg
@@ -28,6 +29,7 @@ console.log(`Large graph benchmark (${providerId}; ${runs} run${runs === 1 ? "" 
 console.table(results);
 console.log(JSON.stringify({
   providerId,
+  measurementContract: provider.measurementContract || "legacy",
   fullNode: true,
   phases: results.map(({ cells, phaseMetrics }) => ({ cells, phaseMetrics }))
 }));
@@ -35,7 +37,7 @@ console.log(JSON.stringify({
 async function runOnce(source) {
   const parse = measure(() => parseVerilog(source));
   const graph = measure(() => buildSchematicGraph(parse.value.modules[0]));
-  const layout = await measureAsync(() => provider.layout(graph.value));
+  const layout = await measureAsync(() => layoutProductGraph(provider, graph.value));
   const svg = measure(() => renderSchematicSvg(layout.value));
   const progressivePlan = measure(() => createProgressiveSchematicRenderPlan(layout.value));
   const progressiveFirstBatch = measure(() => renderFirstBatch(progressivePlan.value, 120));

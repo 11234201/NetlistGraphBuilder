@@ -15,6 +15,8 @@ export async function compileBoundaryProbe({events=[],orderIncident}={}){
   };
   replace("import { verticalSpacing } from './bk_alignment.js';",
     `import { verticalSpacing } from ${JSON.stringify(new URL('../../../src/layout/anchor_layered/bk_alignment.js',import.meta.url).href)};`);
+  replace("import { getNodeSeparation } from './node_separation.js';",
+    `import { getNodeSeparation } from ${JSON.stringify(new URL('../../../src/layout/anchor_layered/node_separation.js',import.meta.url).href)};`);
   replace('export function compactBlocks(context, layout) {','export function compactBlocks(context, layout, observeDecision, orderIncident) {');
   replace('for (const edge of context.incident.get(free)) {',
     'for (const edge of orderIncident ? orderIncident(free, isRoot, context.incident.get(free), context, layout) : context.incident.get(free)) {');

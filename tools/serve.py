@@ -3,8 +3,6 @@
 from __future__ import print_function
 
 import argparse
-import datetime
-import email.utils
 import errno
 import json
 import os
@@ -25,6 +23,7 @@ from workbench_protocol import CommandError, Grammar
 from workbench_server_files import WorkbenchFiles, canonical, inside, opened_path
 from workbench_service import WorkbenchService
 from workbench_transport import BrowserServer, ControlEndpoint, control_call, handle_post
+from http_responses import RESPONSES
 
 WINDOWS_PACKAGE = os.name == "nt" and os.environ.get("NGB_WINDOWS_PACKAGE_RUNTIME") == "1"
 LOG = TerminalLog("windows" if WINDOWS_PACKAGE else "python")
@@ -51,16 +50,33 @@ class PreviewHandler(SimpleHTTPRequestHandler):
     })
 
     def do_GET(self):
-        if self.path.split("?", 1)[0] == STARTUP_ENDPOINT:
-            payload = self.startup_json.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-            return
-        SimpleHTTPRequestHandler.do_GET(self)
+        self._response_started = False
+        try:
+            if self.path.split("?", 1)[0] == STARTUP_ENDPOINT:
+                RESPONSES.send_json(self, lambda: self.startup_json.encode("utf-8"))
+                return
+            opened = self.open_asset()
+            if opened:
+                stream, path = opened
+                with stream:
+                    RESPONSES.send_file(self, stream, path, self.guess_type(path))
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            raise
+        except Exception as error:
+            LOG.write("error", "http.failed", "Could not prepare HTTP response", error=error,
+                      operation="http.response", code=getattr(error, "code", "HTTP_RESPONSE_FAILED"),
+                      path=self.path.split("?", 1)[0].split("#", 1)[0])
+            if not self._response_started:
+                self.send_error(getattr(error, "status", 500), "Could not prepare response")
+            else:
+                self.close_connection = True
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def send_response(self, code, message=None):
+        self._response_started = True
+        super().send_response(code, message)
 
     def do_POST(self):
         handle_post(self)
@@ -69,7 +85,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         name = unquote(urlsplit(path).path).lstrip("/") or "index.html"
         return os.path.join(ROOT, name)
 
-    def send_head(self):
+    def open_asset(self):
         path = self.translate_path(self.path)
         root = canonical(ROOT)
         if not inside(canonical(path),root):
@@ -93,31 +109,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
                 LOG.write("error", "http.failed" if WINDOWS_PACKAGE else "http.read_failed", "Could not read requested file", error=error)
                 self.send_error(500, "Internal server error")
             return None
-        try:
-            info = os.fstat(output.fileno())
-            # Preserve SimpleHTTPRequestHandler's conditional GET/HEAD semantics.
-            if "If-Modified-Since" in self.headers and "If-None-Match" not in self.headers:
-                try:
-                    modified_since = email.utils.parsedate_to_datetime(self.headers["If-Modified-Since"])
-                    if modified_since.tzinfo is None:
-                        modified_since = modified_since.replace(tzinfo=datetime.timezone.utc)
-                    modified = datetime.datetime.fromtimestamp(info.st_mtime, datetime.timezone.utc).replace(microsecond=0)
-                    if modified_since.tzinfo == datetime.timezone.utc and modified <= modified_since:
-                        self.send_response(304)
-                        self.end_headers()
-                        output.close()
-                        return None
-                except (TypeError, ValueError, OverflowError):
-                    pass
-            self.send_response(200)
-            self.send_header("Content-type", self.guess_type(path))
-            self.send_header("Content-Length", str(info.st_size))
-            self.send_header("Last-Modified", self.date_time_string(info.st_mtime))
-            self.end_headers()
-            return output
-        except Exception:
-            output.close()
-            raise
+        return output, actual
 
     def log_request(self, code="-", size="-"):
         LOG.request(getattr(self, "command", ""), getattr(self, "path", "/"), int(code) if str(code).isdigit() else 0)

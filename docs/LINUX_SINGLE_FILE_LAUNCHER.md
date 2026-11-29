@@ -22,7 +22,7 @@
 
 ## 2. 从源码构建与测试
 
-Linux 构建机需具备 **CMake 3.16+**、支持 **C++17** 的编译器以及 **POSIX threads**（无需联网下载任何第三方依赖）：
+Linux 构建机需具备 **CMake 3.16+**、支持 **C++17** 的编译器、**POSIX threads** 和 **gzip** 命令（无需联网下载任何第三方依赖）。gzip 仅用于构建期生成静态资源的压缩表示；生成的 ELF 运行时不依赖 gzip：
 
 ```bash
 cmake -S . -B build/linux -DCMAKE_BUILD_TYPE=Release -DNGB_BUILD_TESTS=ON

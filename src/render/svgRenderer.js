@@ -1,6 +1,7 @@
 import { segmentsConflict } from "../layout/orthogonalRouting.js";
 import { getEdgeRouteSegments } from "../layout/routeSegmentIndex.js";
 import { RouteSegmentIndex } from "../layout/spatialIndex.js";
+import { createJunctionPathReader, WIRE_JUNCTION_RADIUS } from "./wire_junction_display.js";
 import {
   createProgressiveSvgSceneRenderPlan,
   createSvgScene,
@@ -36,7 +37,8 @@ export function createSchematicScene(graph, options = {}) {
     throw new Error("Schematic scene requires a node presentation");
   }
   const wireItems = createWireRenderItems(graph);
-  const crossingByEdge = options.wireBridges === false ? new Map() : findWireCrossings(wireItems);
+  const readJunctionPath = options.wireCrossingStyle === "junctions" ? createJunctionPathReader(wireItems) : null;
+  const crossingByEdge = options.wireBridges === false || readJunctionPath ? new Map() : findWireCrossings(wireItems);
   return createSvgScene({
     kind: SVG_SCENE_CONTRACT,
     bounds: { width: graph.width || 640, height: graph.height || 420 },
@@ -45,7 +47,7 @@ export function createSchematicScene(graph, options = {}) {
     edgeCount: wireItems.length,
     nodeCount: graph.nodes.length,
     readEdges: (start, end) => renderRange(wireItems, start, end, (edge) =>
-      createEdgePrimitive(edge, crossingByEdge.get(edge.id) || [])),
+      createEdgePrimitive(edge, crossingByEdge.get(edge.id) || [], readJunctionPath?.(edge))),
     readNodes: (start, end) => renderRange(graph.nodes, start, end, options.createNodePrimitive)
   });
 }
@@ -64,6 +66,7 @@ function createWireRenderItems(graph) {
     routeEdgeIds: route.segmentHitMembership && index === 0 ? route.logicalEdgeIds : undefined,
     primaryEdgeId: route.logicalEdgeIds?.[0],
     routeId: route.id,
+    physicalOwner: route.netGroupKey,
     junctions: index === 0 ? route.junctions || [] : []
   })));
 }
@@ -76,17 +79,17 @@ function renderRange(items, start, end, renderItem) {
   return rendered;
 }
 
-function createEdgePrimitive(edge, crossings) {
+function createEdgePrimitive(edge, crossings, junctionPath) {
   const path = edge.points
     .map((point, index) => `${index === 0 ? "M" : "L"} ${round(point.x)} ${round(point.y)}`)
     .join(" ");
   const logicalEdgeIds = edge.logicalEdgeIds || [edge.id];
   const children = [
     svgElement("path", { class: "wire-hit-area", d: path, "pointer-events": "stroke" }),
-    svgElement("path", { class: "wire", d: path }),
+    svgElement("path", { class: "wire", d: junctionPath ?? path }),
     ...crossings.flatMap(createWireBridgePrimitives),
     ...(edge.junctions || []).map((point) => svgElement("circle", {
-      class: "wire-junction", cx: round(point.x), cy: round(point.y), r: 2.8
+      class: "wire-junction", cx: round(point.x), cy: round(point.y), r: WIRE_JUNCTION_RADIUS
     }))
   ];
   if (edge.showLabel !== false && edge.labelPoint) {
