@@ -1,18 +1,19 @@
 import { createPathIndex, checkPathBudget } from "../../analysis/path_query.js";
-import { cellRole, fixedOutput, sourceIndex } from "./reconvergence_scope.js";
+import { sourceIndex } from "./reconvergence_scope.js";
 import { createGraphAliasIndex, expandGraphAliases } from "../../analysis/aliasNormalizer.js";
-import { parseLibertyFunction } from "../../infer/liberty_function.js";
+import { resolveCellConnectivity } from "../../infer/cell_connectivity.js";
 import { getPinConnectionEndpoints } from "../../netlist/pin_connections.js";
 
 const indexes = new WeakMap();
 const pinId = (id, pin) => JSON.stringify(["pin", id, pin]);
 export const netPathKey = (net) => JSON.stringify(["net", net]);
 
-function combinationalFunctions(node) {
-  const info = node.libraryInfo;
-  return !node.referencedModuleName && ["complex", "recognized", "constant", "interface-only", "unsupported"].includes(info?.logicStatus)
-    && Object.keys(info.functions || {}).length ? info.functions : null;
-}
+const boundaryReasons = {
+  "unknown-cell-function": "No verified combinational dependency is available for this cell.",
+  "unverified-cell-pins": "The connected pins do not match a verified combinational cell interface.",
+  "unsupported-library-cell": "The library cell does not provide supported combinational dependencies.",
+  "unknown-output-function": "The output function is missing or unsupported; its input dependencies are unknown."
+};
 
 export function netlistPathIndex(graph) {
   if (indexes.has(graph)) return indexes.get(graph);
@@ -34,12 +35,7 @@ export function netlistPathIndex(graph) {
       if (node.kind === "input") addDriver(node.ref.name, id);
       continue;
     }
-    const inputs = [], outputs = [];
-    const functions = combinationalFunctions(node);
-    const gate = !functions && cellRole(node) === "gate";
-    const inputPins = new Map(), outputPorts = new Map();
-    const body = JSON.stringify(["gate", id]);
-    if (gate) vertices.set(body, { id: body, label });
+    const inputPins = new Map(), outputPins = new Map();
     for (const port of node.portDescriptors || []) {
       if (["power", "internal"].includes(port.role)) continue;
       const pin = pinId(id, port.pin);
@@ -47,52 +43,63 @@ export function netlistPathIndex(graph) {
       const input = source.canUse(node, port.pin, "input");
       const output = source.canUse(node, port.pin, "output");
       const name = label + "." + port.pin;
-      const fixed = fixedOutput(node, port.pin);
-      vertices.set(pin, { id: pin, displayId: id, label: name, cost: Number(output && gate && !fixed),
-        boundary: gate || functions ? null : node.referencedModuleName ? "module" : node.gateKind,
-        issue: input || output ? null : "ambiguous-pin-direction" });
+      const connectionIssue = input && port.connectionIssue;
+      vertices.set(pin, { id: pin, displayId: id, label: name,
+        issue: input || output ? null : "ambiguous-pin-direction",
+        ...(connectionIssue ? { upstreamIssue: "unverified-cell-pins", boundaryDiagnostic: { code: "unverified-cell-pins", nodeId: id, label: name,
+          cellType: node.ref?.type || node.subtitle, pin: port.pin, source: node.inferenceSource,
+          reason: connectionIssue === "unsupported-pin-expression" ? "The input connection uses an unsupported expression."
+            : "The required input pin is unconnected." } } : {}) });
       addEndpoint(pin, name, "pin", [pin]);
-      if (input) { inputs.push(pin); inputPins.set(port.pin, pin); }
-      if (output) { outputs.push(pin); outputPorts.set(pin, port); }
-      if (gate && input) arcs.push({ source: pin, target: body });
-      if (gate && output && !fixed) arcs.push({ source: body, target: pin });
+      if (input) inputPins.set(port.pin, pin);
+      if (output) outputPins.set(port.pin, pin);
     }
-    if (gate) for (const pin of outputs) {
-      if (!fixedOutput(node, outputPorts.get(pin).pin)) dependencies.set(pin, inputs);
+    const connectivity = resolveCellConnectivity(node, {
+      inputPins: [...inputPins.keys()], outputPins: [...outputPins.keys()]
+    });
+    for (const pin of [...inputPins.values(), ...outputPins.values()]) {
+      vertices.get(pin).boundary = connectivity.boundary;
     }
-    if (functions) {
-      const names = new Set(inputPins.keys());
-      const unknownOutputs = [];
-      for (const [id, port] of outputPorts) {
-        const expression = functions[port.pin] ?? functions[port.rawPin];
-        if (typeof expression !== "string") { unknownOutputs.push(id); continue; }
-        const vertex = vertices.get(id);
-        try {
-          const parsed = parseLibertyFunction(expression, names);
-          vertex.cost = Number(parsed.names.length > 0);
-          vertex.boundary = parsed.names.length ? null : "constant";
-          const pins = parsed.names.map((name) => inputPins.get(name));
-          dependencies.set(id, pins);
-          for (const pin of pins) arcs.push({ source: pin, target: id });
-        } catch { unknownOutputs.push(id); }
-      }
-      if (unknownOutputs.length) {
-        // One uncertainty junction bounds the work for cells with many pins.
-        // Cuts qualify coverage without admitting an unproven path or level.
-        const issue = "unknown-output-function";
-        vertices.set(body, { id: body, label });
-        for (const pin of inputs) cuts.push({ source: pin, target: body, issue });
-        for (const pin of unknownOutputs) {
-          vertices.get(pin).issue = issue;
-          cuts.push({ source: body, target: pin, issue });
+    // Shared dependency arrays use one junction, keeping wide multi-output
+    // gates linear in their pin count instead of building all input/output pairs.
+    const groups = new Map();
+    for (const [output, names] of connectivity.dependencies) {
+      const pin = outputPins.get(output), vertex = vertices.get(pin);
+      vertex.cost = Number(names.length > 0);
+      vertex.boundary = names.length ? null : "constant";
+      let group = groups.get(names);
+      if (!group) {
+        const pins = names.map((name) => inputPins.get(name));
+        const body = JSON.stringify(["gate", id, groups.size]);
+        group = { pins, body }; groups.set(names, group);
+        if (pins.length) {
+          vertices.set(body, { id: body, label });
+          for (const input of pins) arcs.push({ source: input, target: body });
         }
+      }
+      dependencies.set(pin, group.pins);
+      if (names.length) arcs.push({ source: group.body, target: pin });
+      checkPathBudget(vertices.size + arcs.length + cuts.length + endpoints.size);
+    }
+    if (connectivity.unknownOutputs.size) {
+      // Cuts qualify coverage only; they never add an unproven path or level.
+      const body = JSON.stringify(["uncertain", id]);
+      vertices.set(body, { id: body, label });
+      for (const input of inputPins.values()) cuts.push({ source: input, target: body });
+      for (const [output, code] of connectivity.unknownOutputs) {
+        const pin = outputPins.get(output), vertex = vertices.get(pin);
+        vertex.upstreamIssue = code;
+        vertex.boundaryDiagnostic = { code, nodeId: id, label: vertex.label, cellType: node.ref?.type || node.subtitle,
+          pin: output, source: connectivity.source, reason: boundaryReasons[code] || code };
+        cuts.push({ source: body, target: pin, issue: code });
       }
     }
     for (const pin of node.ref?.pins || []) for (const conn of getPinConnectionEndpoints(pin)) {
       if (source.canUse(node, conn.pin, "output")) addDriver(conn.name, pinId(id, conn.pin));
     }
-    addEndpoint(id, label, gate || functions ? "cell" : node.gateKind || "boundary",
-      outputs.sort(), gate || functions ? outputs : inputs.sort());
+    const outputs = [...outputPins.values()].sort(), inputs = [...inputPins.values()].sort();
+    addEndpoint(id, label, connectivity.combinational ? "cell" : node.gateKind || "boundary",
+      outputs, connectivity.combinational ? outputs : inputs);
     checkPathBudget(vertices.size + arcs.length + cuts.length + endpoints.size);
   }
   for (const edge of graph.edges) {

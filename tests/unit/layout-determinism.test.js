@@ -13,7 +13,7 @@ test("simple layout is invariant to node and edge array order", () => {
       BUFX2 u_buf (.A(n1), .Y(y));
     endmodule
   `;
-  const graph = buildSchematicGraph(parseVerilog(source).modules[0]);
+  const graph = buildSchematicGraph(parseVerilog(source).modules[0], { builtinCellRecognition: false });
   const permuted = {
     ...graph,
     nodes: graph.nodes.toReversed(),
@@ -56,7 +56,7 @@ test("Whole layout reports bounded proper-layering metrics and stage timings", (
       XOR2X1 u2 (.A(n0), .B(n1), .Y(y));
     endmodule
   `;
-  const graph = buildSchematicGraph(parseVerilog(source).modules[0]);
+  const graph = buildSchematicGraph(parseVerilog(source).modules[0], { builtinCellRecognition: false });
   const callbacks = [];
   const positioned = layoutGraph(graph, {
     layoutPolicy: {

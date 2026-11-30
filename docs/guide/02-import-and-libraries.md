@@ -90,7 +90,7 @@
 
 - 选中单元后，`Inspector → Attributes` 显示库名、源文件名及原始布尔 `function`；取自库声明的引脚方向来源标记为 `library`。
 - 存在真实 `module` 定义的层次化子模块始终遵循其模块端口声明；对于原语（leaf）单元引脚，方向优先级从高到低依次为：
-  **单实例 `Adjust` 覆盖 > `Cell Config`（含显式 `unknown`）> Liberty 库声明 > 内置命名规则**。
+  **单实例 `Adjust` 覆盖 > `Cell Config`（含显式 `unknown`）> Liberty 库声明 > 内置识别**。未加载 Liberty 时，先匹配已验证的精确类型和引脚目录，再使用旧命名规则。
 - 缺失 `cell` / `pin` 或人工配置与库声明冲突时，底部 `Diagnostics` 会明确提示；电源/地引脚（`pg_pin`）与内部引脚不作为信号连线绘制。
 
 ### 支持子集与容量边界
@@ -103,6 +103,10 @@
 
 ## 2.6 Cell Config（自定义单元类型配置）
 
+默认布局下，不加载 `.lib` 也能识别内置目录覆盖的 Nangate45、IHP SG13G2、SKY130、ASAP7、GF180 和 GSC 类型。门外形由 `Settings → Display → Gate symbols` 控制，默认是 `Rectangles`；选择 `Conventional` 后，AND、NAND、OR、NOR、XOR、XNOR、BUF 和 INV 使用标准符号，MUX 仍为矩形。复杂组合和多输出单元保留矩形外形，但 Show Path 按每个输出的已知输入依赖追踪。寄存器、锁存器、时钟门、三态与物理单元显示明确类别。选中单元后，在 `Attributes → Definition & inference` 查看 `builtin` 来源、类别和输出依赖。
+
+相似名称、额外或不符的引脚不会自动套用目录定义；无法证明的依赖会在 Show Path 标为 partial 并给出原因。可用实际 Liberty 或 Cell Config 指定语义。Simple 按冻结规则保留原有推断，不启用这批新增默认识别。
+
 `Cell Config` 用于按 **单元类型（cell type）** 定义并持久化逻辑门类别与引脚方向，适合补充无 `.lib` 环境下内置规则尚未覆盖的工艺库原语单元。
 
 ### 创建或修改单元类型定义
@@ -112,10 +116,10 @@
 3. 在弹出的编辑器中设置 `Gate kind` 以及各个引脚的 `direction`。
 4. 点击 `Save` 保存。
 
-- **智能预填**：打开编辑器时自动填入内置规则已识别出的 `gate kind` 与 `pin direction`，只需修正个别引脚即可。
-- **支持的 `Gate kind`**：`AND`、`OR`、`MUX`、`INV`、`NAND`、`NOR`、`XOR`、`XNOR`、`BUF`、`REGISTER`、`BLACKBOX`。
+- **智能预填**：内置目录已识别的单元默认选择 `Auto (keep automatic recognition)`，并展示推断的引脚方向。原样保存或只改显示名称会保留自动识别及逐输出依赖；只修改某个引脚时，仅保存该引脚的方向覆盖。Simple 保留原有预填行为。
+- **支持的 `Gate kind`**：`AUTO`、`AND`、`OR`、`MUX`、`INV`、`NAND`、`NOR`、`XOR`、`XNOR`、`BUF`、`REGISTER`、`BLACKBOX`。`AUTO` 保留自动识别；明确选择 `BLACKBOX` 才将单元作为黑盒边界。
 - **支持的 `Pin direction`**：`input`、`output`、`inout`、`unknown`。
-- 保存后，当前网表中所有属于该 `cell type` 的原语实例立即更新，推断来源显示为 `user-config`（真实子模块实例不受影响）。在大模块中保存时会自动保持当前 `Focused` 视图，避免触发全图重排。
+- 保存后，当前网表中所有属于该 `cell type` 的原语实例立即更新（真实子模块实例不受影响）。明确覆盖的门类别或引脚方向来源显示为 `user-config`；`AUTO` 门类别保留其自动推断来源。在大模块中保存时会自动保持当前 `Focused` 视图，避免触发全图重排。
 
 ### 删除、重置与本地持久化
 

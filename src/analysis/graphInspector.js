@@ -18,6 +18,13 @@ export function inspectGraphNode(graph, node, options = {}) {
     : [];
   const definitionRows = [
     ...(node.inferenceSource ? [["Inference", node.inferenceSource]] : []),
+    ...(node.builtinInfo ? [
+      ["Cell category", node.builtinInfo.category],
+      ["Logic status", node.builtinInfo.status],
+      ["Built-in families", node.builtinInfo.sourceFamilies.join(", ")],
+      ...Object.entries(node.builtinInfo.outputs).map(([pin, inputs]) =>
+        [`Inputs for ${pin}`, inputs.length ? inputs.join(", ") : "constant"])
+    ] : []),
     ...(node.libraryInfo ? [
       ["Library", node.libraryInfo.name],
       ["Library file", node.libraryInfo.sourceName],
@@ -31,7 +38,8 @@ export function inspectGraphNode(graph, node, options = {}) {
     summary: [
       ["Kind", node.kind],
       ["Label", node.label],
-      ["Gate", node.gateKind || node.title || "-"],
+      ["Gate", node.builtinInfo && node.gateKind === "blackbox" && !node.hasExplicitGateKind
+        ? node.builtinInfo.category : node.gateKind || node.title || "-"],
       ["Cell type", node.subtitle || "-"],
       ["Inference", node.inferenceSource || "-"],
       ...compactLibraryRows

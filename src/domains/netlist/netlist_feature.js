@@ -102,6 +102,8 @@ export const netlistFeature = defineDomainFeature({
       graphOverrides: options.graphOverrides,
       cellConfig: options.cellConfig,
       cellLibrary: options.cellLibrary,
+      builtinCellRecognition: options.builtinCellRecognition,
+      preserveLegacyProjection: options.preserveLegacyProjection,
       timing: options.timing,
       timingDisplayPolicy: options.timingDisplayPolicy,
       timingBadgeChoices: options.timingBadgeChoices,
@@ -174,12 +176,13 @@ function assertNetlistDocument(document) {
 }
 
 function getConnectivityTemplates(document, options = {}) {
+  const builtinCellRecognition = options.builtinCellRecognition !== false && options.preserveLegacyProjection !== true;
   const cached = connectivityTemplateCache.get(document);
   if (cached && cached.cellLibrary === options.cellLibrary && cached.cellConfig === options.cellConfig &&
-      cached.graphOverrides === options.graphOverrides) return cached.templates;
-  const templates = buildModuleConnectivityTemplates(document.model, options);
+      cached.graphOverrides === options.graphOverrides && cached.builtinCellRecognition === builtinCellRecognition) return cached.templates;
+  const templates = buildModuleConnectivityTemplates(document.model, { ...options, builtinCellRecognition });
   connectivityTemplateCache.set(document, { templates, cellLibrary: options.cellLibrary,
-    cellConfig: options.cellConfig, graphOverrides: options.graphOverrides });
+    cellConfig: options.cellConfig, graphOverrides: options.graphOverrides, builtinCellRecognition });
   return templates;
 }
 

@@ -14,7 +14,8 @@ export function buildWorkspaceGraph(module, options = {}) {
     overrides: options.graphOverrides,
     moduleLibrary: options.moduleLibrary || [],
     cellLibrary: options.cellLibrary,
-    cellConfig: options.cellConfig
+    cellConfig: options.cellConfig,
+    builtinCellRecognition: options.builtinCellRecognition !== false && options.preserveLegacyProjection !== true
   });
   const annotatedGraph = annotateGraphTiming(graph, options.timing, {
     displayPolicy: options.timingDisplayPolicy,

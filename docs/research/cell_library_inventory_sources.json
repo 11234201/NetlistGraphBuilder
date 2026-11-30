@@ -1,0 +1,1416 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-30",
+  "scope": {
+    "candidateScan": "Existing external source trees; declaration candidates only, not parser validation",
+    "sourceCollections": {
+      "libraries": "Existing open-source source-tree root",
+      "cases": "Existing benchmark source-tree root"
+    },
+    "sourceTrees": {
+      "Open3DBench": {
+        "files": 152,
+        "libertyCandidates": 152,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 82
+      },
+      "OpenROAD": {
+        "files": 119,
+        "libertyCandidates": 119,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 105
+      },
+      "OpenROAD-2b4a-src": {
+        "files": 112,
+        "libertyCandidates": 112,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 98
+      },
+      "OpenROAD-50d692bea-src": {
+        "files": 112,
+        "libertyCandidates": 112,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 98
+      },
+      "OpenROAD-ec354": {
+        "files": 101,
+        "libertyCandidates": 101,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 86
+      },
+      "OpenSTA": {
+        "files": 64,
+        "libertyCandidates": 64,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 58
+      },
+      "OpenSTA-2d7fc5c8-src": {
+        "files": 17,
+        "libertyCandidates": 17,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 17
+      },
+      "OpenSTA-35aef-src": {
+        "files": 61,
+        "libertyCandidates": 61,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 55
+      },
+      "OpenSTA-638c03a1-src": {
+        "files": 15,
+        "libertyCandidates": 15,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 15
+      },
+      "OpenSTA-v2.2.0-src": {
+        "files": 3,
+        "libertyCandidates": 3,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 3
+      },
+      "abc": {
+        "files": 2,
+        "libertyCandidates": 0,
+        "otherFiles": 2,
+        "uniqueContentBlobs": 0
+      },
+      "cktso": {
+        "files": 2,
+        "libertyCandidates": 0,
+        "otherFiles": 2,
+        "uniqueContentBlobs": 0
+      },
+      "fault": {
+        "files": 5,
+        "libertyCandidates": 5,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 5
+      },
+      "ngb_liberty_corpus_20261110": {
+        "files": 3,
+        "libertyCandidates": 3,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 3
+      },
+      "ngb_liberty_synthesis_20261110": {
+        "files": 2,
+        "libertyCandidates": 2,
+        "otherFiles": 0,
+        "uniqueContentBlobs": 2
+      },
+      "ngspice-42": {
+        "files": 30,
+        "libertyCandidates": 0,
+        "otherFiles": 30,
+        "uniqueContentBlobs": 0
+      },
+      "ngspice-42-adapter-patch": {
+        "files": 30,
+        "libertyCandidates": 0,
+        "otherFiles": 30,
+        "uniqueContentBlobs": 0
+      },
+      "ngspice-42-adapter-verify": {
+        "files": 30,
+        "libertyCandidates": 0,
+        "otherFiles": 30,
+        "uniqueContentBlobs": 0
+      },
+      "ngspice-42-klu": {
+        "files": 30,
+        "libertyCandidates": 0,
+        "otherFiles": 30,
+        "uniqueContentBlobs": 0
+      },
+      "ngspice-examples": {
+        "files": 8,
+        "libertyCandidates": 0,
+        "otherFiles": 8,
+        "uniqueContentBlobs": 0
+      }
+    }
+  },
+  "summary": {
+    "candidateScan": {
+      "files": 898,
+      "libertyCandidates": 766,
+      "otherFiles": 132,
+      "uniqueContentBlobs": 210
+    },
+    "initialSelected": {
+      "files": 64,
+      "standardCellFiles": 55,
+      "testOrMacroFiles": 9,
+      "parsedFiles": 36,
+      "failedFiles": 28
+    },
+    "validated": {
+      "files": 57,
+      "parsedFiles": 57,
+      "failedFiles": 0,
+      "standardCellFiles": 55,
+      "testOrMacroFiles": 2,
+      "includeBuiltinFiles": 55,
+      "excludedBuiltinFiles": 2,
+      "uniqueFileBlobs": 53,
+      "uniqueContentBlobs": 53,
+      "parsedContentBlobs": 53,
+      "definitions": 7142,
+      "uniqueContentDefinitions": 6118,
+      "uniqueExactTypes": 2952,
+      "semanticConflicts": 0,
+      "statusCounts": {
+        "combinational": 5898,
+        "physical-only": 159,
+        "sequential": 877,
+        "three-state-or-inout": 173,
+        "unsupported": 35
+      },
+      "categoryCounts": {
+        "clock-gate": 148,
+        "complex": 1863,
+        "constant": 46,
+        "dff": 525,
+        "gate": 3901,
+        "latch": 204,
+        "macro": 26,
+        "multi-output": 88,
+        "physical": 159,
+        "tri-state": 173,
+        "unknown": 9
+      },
+      "gateKindCounts": {
+        "and": 210,
+        "blackbox": 2716,
+        "buf": 2264,
+        "dff": 525,
+        "inv": 593,
+        "mux": 51,
+        "nand": 209,
+        "nor": 214,
+        "or": 211,
+        "xnor": 74,
+        "xor": 75
+      },
+      "catalogTypes": 2917,
+      "catalogStatusCounts": {
+        "combinational": 2425,
+        "physical-only": 56,
+        "sequential": 372,
+        "three-state-or-inout": 64
+      },
+      "catalogCategoryCounts": {
+        "clock-gate": 66,
+        "complex": 778,
+        "constant": 19,
+        "dff": 224,
+        "gate": 1590,
+        "latch": 82,
+        "multi-output": 38,
+        "physical": 56,
+        "tri-state": 64
+      },
+      "catalogGateKindCounts": {
+        "and": 89,
+        "blackbox": 1103,
+        "buf": 947,
+        "dff": 224,
+        "inv": 189,
+        "mux": 18,
+        "nand": 96,
+        "nor": 94,
+        "or": 90,
+        "xnor": 33,
+        "xor": 34
+      }
+    },
+    "excludedValidatedTestTypes": 35,
+    "excludedUnparsedTestFiles": 7
+  },
+  "families": {
+    "ASAP7": {
+      "files": 23,
+      "definitions": 919,
+      "uniqueExactTypes": 606,
+      "categoryCounts": {
+        "clock-gate": 30,
+        "complex": 237,
+        "constant": 6,
+        "dff": 51,
+        "gate": 258,
+        "latch": 18,
+        "multi-output": 6
+      },
+      "statusCounts": {
+        "combinational": 507,
+        "sequential": 99
+      }
+    },
+    "ASAP7-augmented": {
+      "files": 11,
+      "definitions": 2035,
+      "uniqueExactTypes": 925,
+      "categoryCounts": {
+        "gate": 925
+      },
+      "statusCounts": {
+        "combinational": 925
+      }
+    },
+    "GF180": {
+      "files": 1,
+      "definitions": 229,
+      "uniqueExactTypes": 229,
+      "categoryCounts": {
+        "clock-gate": 6,
+        "complex": 42,
+        "constant": 2,
+        "dff": 36,
+        "gate": 95,
+        "latch": 12,
+        "multi-output": 6,
+        "physical": 15,
+        "tri-state": 15
+      },
+      "statusCounts": {
+        "combinational": 145,
+        "physical-only": 15,
+        "sequential": 54,
+        "three-state-or-inout": 15
+      }
+    },
+    "GSCLib-3.0": {
+      "files": 1,
+      "definitions": 38,
+      "uniqueExactTypes": 38,
+      "categoryCounts": {
+        "complex": 5,
+        "dff": 3,
+        "gate": 21,
+        "latch": 2,
+        "multi-output": 2,
+        "tri-state": 5
+      },
+      "statusCounts": {
+        "combinational": 28,
+        "sequential": 5,
+        "three-state-or-inout": 5
+      }
+    },
+    "GT2": {
+      "files": 1,
+      "definitions": 72,
+      "uniqueExactTypes": 72,
+      "categoryCounts": {
+        "complex": 24,
+        "constant": 2,
+        "dff": 3,
+        "gate": 39,
+        "physical": 4
+      },
+      "statusCounts": {
+        "combinational": 65,
+        "physical-only": 4,
+        "sequential": 3
+      }
+    },
+    "IHP-SG13G2": {
+      "files": 5,
+      "definitions": 408,
+      "uniqueExactTypes": 84,
+      "categoryCounts": {
+        "clock-gate": 2,
+        "complex": 13,
+        "constant": 2,
+        "dff": 9,
+        "gate": 39,
+        "latch": 5,
+        "physical": 7,
+        "tri-state": 7
+      },
+      "statusCounts": {
+        "combinational": 54,
+        "physical-only": 7,
+        "sequential": 16,
+        "three-state-or-inout": 7
+      }
+    },
+    "Nangate45": {
+      "files": 7,
+      "definitions": 940,
+      "uniqueExactTypes": 269,
+      "categoryCounts": {
+        "clock-gate": 16,
+        "complex": 62,
+        "constant": 4,
+        "dff": 32,
+        "gate": 114,
+        "latch": 10,
+        "multi-output": 4,
+        "physical": 15,
+        "tri-state": 12
+      },
+      "statusCounts": {
+        "combinational": 184,
+        "physical-only": 15,
+        "sequential": 58,
+        "three-state-or-inout": 12
+      }
+    },
+    "SKY130-HD": {
+      "files": 4,
+      "definitions": 1712,
+      "uniqueExactTypes": 428,
+      "categoryCounts": {
+        "clock-gate": 6,
+        "complex": 202,
+        "constant": 2,
+        "dff": 45,
+        "gate": 121,
+        "latch": 18,
+        "multi-output": 9,
+        "physical": 12,
+        "tri-state": 13
+      },
+      "statusCounts": {
+        "combinational": 334,
+        "physical-only": 12,
+        "sequential": 69,
+        "three-state-or-inout": 13
+      }
+    },
+    "SKY130-HS": {
+      "files": 2,
+      "definitions": 754,
+      "uniqueExactTypes": 377,
+      "categoryCounts": {
+        "clock-gate": 6,
+        "complex": 193,
+        "constant": 1,
+        "dff": 45,
+        "gate": 89,
+        "latch": 17,
+        "multi-output": 11,
+        "physical": 3,
+        "tri-state": 12
+      },
+      "statusCounts": {
+        "combinational": 294,
+        "physical-only": 3,
+        "sequential": 68,
+        "three-state-or-inout": 12
+      }
+    }
+  },
+  "provenance": {
+    "OpenROAD": "Existing source trees without git metadata; exact files locked by hashes, no revision inferred",
+    "NangateCorpus": {
+      "repository": "The-OpenROAD-Project/OpenROAD-flow-scripts",
+      "revision": "f34d4d9cde545e629985b36813b8cc9a75b0cdcc",
+      "path": "flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib"
+    },
+    "IhpCorpus": {
+      "repository": "IHP-GmbH/IHP-Open-PDK",
+      "revision": "5e6d592e4002946a4616f798c357f0f3c06cf3b6",
+      "path": "ihp-sg13g2/libs.ref/sg13g2_stdcell/lib/sg13g2_stdcell_typ_1p20V_25C.lib"
+    },
+    "Gsclib": "hdl-benchmarks/iwls05/library/README: 180 nm Generic Library, downloaded from Cadence CRETE"
+  },
+  "licenseEvidence": {
+    "IHP-SG13G2": {
+      "label": "Apache-2.0",
+      "evidence": "Actual library header: Copyright 2024 IHP PDK Authors; Apache License Version 2.0."
+    },
+    "GF180": {
+      "label": "Apache-2.0",
+      "evidence": "Actual compressed library header: Copyright 2022 GlobalFoundries PDK Authors; Apache License Version 2.0."
+    },
+    "ASAP7": {
+      "label": "BSD-3-Clause",
+      "evidence": "Actual library header: Copyright 2020 Lawrence T. Clark, Vinay Vashishtha, or Arizona State University. The augmented files are kept as a separate inventory family."
+    },
+    "GT2": {
+      "label": "BSD-3-Clause",
+      "evidence": "Actual compressed library header: Copyright 2025 Dongwon Jang, Piyush Kumar, Azad Naeemi, or Georgia Institute of Technology. This header was checked after the initial run had recorded its license as unverified."
+    },
+    "SKY130-HD": {
+      "label": "Apache-2.0 upstream evidence",
+      "evidence": "OpenROAD library has no license preamble; official upstream cell source identifies Apache-2.0. No OpenROAD revision is inferred.",
+      "url": "https://github.com/google/skywater-pdk-libs-sky130_fd_sc_hd/blob/main/cells/buf/sky130_fd_sc_hd__buf_1.v"
+    },
+    "SKY130-HS": {
+      "label": "Apache-2.0 upstream evidence",
+      "evidence": "Official upstream repository identifies Apache-2.0; existing OpenROAD files are independently locked by content hash.",
+      "url": "https://github.com/google/skywater-pdk-libs-sky130_fd_sc_hs"
+    },
+    "Nangate45": {
+      "label": "File-specific Nangate notice",
+      "evidence": "Actual file header: Copyright 2004-2011 Nangate, all rights reserved; refers to a license agreement and use restrictions. An enclosing repository/platform Apache license is not treated as replacing this notice."
+    },
+    "GSCLib-3.0": {
+      "label": "Cadence personal/classroom notice",
+      "evidence": "Actual file header: Copyright 2003 Cadence; copying for personal/classroom use, without profit/commercial advantage, with notice retained. The hdl-benchmarks root Apache-2.0 license is not substituted for this file-specific notice."
+    },
+    "test-or-macro": {
+      "label": "Inventory-only, excluded from builtin catalog",
+      "evidence": "No redistribution permission is inferred from the family name or enclosing project license."
+    }
+  },
+  "artifacts": {
+    "complete_manifest.json": {
+      "bytes": 44184,
+      "sha256": "73a3ae395750b6248910a94fc318dd406b8cb3dd5def25e727df768ad47a12bb"
+    },
+    "complete_report.json": {
+      "bytes": 128717,
+      "sha256": "98bc602630c024c18f166bce3c84537c7c3e657d426eb64aef3ddbc7efeb22ce"
+    },
+    "builtin_cell_catalog.js": {
+      "bytes": 1267267,
+      "sha256": "e56e0d85f972bfdd053b7c81e75dd1b517682f6cb894c410b427862b71f98e0c"
+    },
+    "candidate_index.json": {
+      "bytes": 440293,
+      "sha256": "d9a0c5c19f64fdf85e9eecd697e3bab89af0e366305d3457dd1eb44ca49e2097"
+    }
+  },
+  "sources": [
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_AO_LVT_FF_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "c655c7f485a5770126d48a3fe4b15a1804283e360209bb83ab77336374a83add",
+      "contentSha256": "d74e207fb13c24859ab64c82db81a0e943083169ee7dd83ab9dfe6c4dedfcab2",
+      "fileBytes": 4317540,
+      "contentBytes": 22020732,
+      "cells": 42
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_AO_RVT_FF_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "9e3848d247f9bbc8d405ee55617af98797b6d5be9a1af02988ec5d59ca9dad99",
+      "contentSha256": "e6a397c74d65b9e4f30128663e588bcf1192f680c3e86d01da34a328041d85b3",
+      "fileBytes": 4256548,
+      "contentBytes": 22101389,
+      "cells": 42
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_AO_RVT_SS_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "9ac9c70139da3c4c72b2ed6113f011d8d96de2b30f9b261a237d2ed58ffa1ff5",
+      "contentSha256": "55584f8ac4910eefdbaf0183b021681cd87b3b9d62a62d6f802a601e79002df9",
+      "fileBytes": 4181198,
+      "contentBytes": 22195817,
+      "cells": 42
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_AO_SLVT_FF_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "b727d53f05f7e72054c3acf2b59a01677f54748e5455986183ddf8091c1efb0a",
+      "contentSha256": "aa20c3290833f8660b16783c57336e226b4ce56e0e5bbe8b27112c013048e424",
+      "fileBytes": 4358007,
+      "contentBytes": 21893421,
+      "cells": 42
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_INVBUF_LVT_FF_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "54e0f96f89eacf8e269e181379e65a1e703d22d41e7a92f59eaa8262c4b888bd",
+      "contentSha256": "7eb45e2ee4e507e65ee8b26bf71bc7c1e0ca434f95e123544182ce3631a52d35",
+      "fileBytes": 69812,
+      "contentBytes": 305228,
+      "cells": 37,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "d259cc81fdcfeffba51c2981103d79e77a47d0491ecc387d8bba20d1c336c4f2",
+        "interfaceBytes": 7391
+      }
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_INVBUF_LVT_TT_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "91af942beed0a3ee641700f8d83c3dddea72df1d8b5b405ab4926d7e39f2f871",
+      "contentSha256": "4b0329b76632abf4ef77b92b2e3e08ee91987597920533ba3e3594922650e1c8",
+      "fileBytes": 69603,
+      "contentBytes": 308471,
+      "cells": 37,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "e95865f498810acf3647d2ccfc311d17da81d9e409044438b298b5a4cd592ff8",
+        "interfaceBytes": 8797
+      }
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_INVBUF_RVT_FF_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "e0c65688e6067ee485b0693651298636ae9ef5a0512154bcd4b7c4914d1a0ac6",
+      "contentSha256": "806848fed619856aa96f4965a2e6cc3d5a3b9bb39494bbdad5abd0cc6219ea26",
+      "fileBytes": 69351,
+      "contentBytes": 306563,
+      "cells": 37,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "70155da4a90247d638311c94c4202702459c9fc15222adf7c061f8f0c675425b",
+        "interfaceBytes": 7391
+      }
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_INVBUF_RVT_SS_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "339371d339fc0e3f4f50fa493ce82b984743af46d26823263dcca7a391e64408",
+      "contentSha256": "971247fdbb98c969300444c440ce5a5f3bc64a17c402e2025cf09c87908e97c0",
+      "fileBytes": 69301,
+      "contentBytes": 309062,
+      "cells": 37,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "dbaa833b78728874ddad712a0866c58b19323f200576530adbae786972e8f620",
+        "interfaceBytes": 7393
+      }
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_INVBUF_RVT_TT_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "8d6db2c2f83c3c162be54a5e102b2d379fcaaaef2db5f0b1d4152c395d01fea1",
+      "contentSha256": "a4ceb32e418e1aac8667e28fbd8e9e46baf520180be4db075598a4d7c681a56e",
+      "fileBytes": 69356,
+      "contentBytes": 309886,
+      "cells": 37,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "e6c70875d006341207511777907848719066524fc5fa4c7cdcdc94e5668d3e30",
+        "interfaceBytes": 8797
+      }
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_INVBUF_SLVT_FF_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "db75b8a2d4ddd077b6d086dcaf21913af081de8bceece3ec293529bea9e8bcfe",
+      "contentSha256": "85bfc51c5e5bfb786416f9d7e5a21421a069da139846f5a91ea20dde033bc90b",
+      "fileBytes": 69753,
+      "contentBytes": 303908,
+      "cells": 37,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "df6d2f4f51d52af0dbad1f2a6fcad615941d153f74a2c4c18f14bdaf13a00bb8",
+        "interfaceBytes": 7429
+      }
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_INVBUF_SLVT_TT_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "9bff78e90b7cdc66e97e0a58bac19d8ee97a63da4ed6d3d2887941e4edceb776",
+      "contentSha256": "356e8d1d4fa878557d40f482b8fddf5870614dc306bdc3fad6c362e1ac110899",
+      "fileBytes": 69972,
+      "contentBytes": 307077,
+      "cells": 37,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "f0082011d785703acd3582573a183ff4c54195b993123d2ba4b7e5333047c8ea",
+        "interfaceBytes": 8835
+      }
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_OA_LVT_FF_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "1466a32fa908661db91b8931cc14ab6655acfad825102bd821c6d810db1ca876",
+      "contentSha256": "8b3299e5b585ad10223f8d8950705bb0c95115f1e511bb8b7b13cb1af41992fb",
+      "fileBytes": 3894559,
+      "contentBytes": 19802898,
+      "cells": 34
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_OA_RVT_FF_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "cc9651e9235bcd29bba0737b7ba7a8afddde7462df3ff48d3870c22d05c86fb3",
+      "contentSha256": "13b59dfb321f154bc36f1b95b3942907176b01a0a951cac34a9dcd9c30a91a60",
+      "fileBytes": 3829689,
+      "contentBytes": 19878242,
+      "cells": 34
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_OA_RVT_SS_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "6912520ffc1ae5bf69103d0286bcb7867fc90de80365dfc8ec0d6b55a9113f27",
+      "contentSha256": "bf962aaa931b8bfeb8133719db6f6da0dde86fb373dd03629bf492f33f75c649",
+      "fileBytes": 3760577,
+      "contentBytes": 19972256,
+      "cells": 34
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_OA_SLVT_FF_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "b7ae4d03f68ff709c92744b6a2f51f446b18f962b38b7d77266c5040f770159f",
+      "contentSha256": "5a8b588e535abfcc80d50047b8bc9e4f1eaec5e428f747f9a433351edeea2bf6",
+      "fileBytes": 3936499,
+      "contentBytes": 19689571,
+      "cells": 34
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_SEQ_LVT_FF_nldm_220123.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "be29672800f8c52ee190f337f813895c8cf60cc111ec18b1578257483da2518e",
+      "contentSha256": "be29672800f8c52ee190f337f813895c8cf60cc111ec18b1578257483da2518e",
+      "fileBytes": 1506997,
+      "contentBytes": 1506997,
+      "cells": 33
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_SEQ_RVT_FF_nldm_220123.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "d9b6e75c8720cdd450cff15178528502cc8df34c5ab6b0ffb53fc99d664b5302",
+      "contentSha256": "d9b6e75c8720cdd450cff15178528502cc8df34c5ab6b0ffb53fc99d664b5302",
+      "fileBytes": 1510915,
+      "contentBytes": 1510915,
+      "cells": 33
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_SEQ_RVT_SS_nldm_220123.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "c6a6d9ad22bfb1bc9cf1c4ac66d09ce575ca18648ce4e50597d92174bc290d78",
+      "contentSha256": "c6a6d9ad22bfb1bc9cf1c4ac66d09ce575ca18648ce4e50597d92174bc290d78",
+      "fileBytes": 1513373,
+      "contentBytes": 1513373,
+      "cells": 33
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_SEQ_SLVT_FF_nldm_220123.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "b8fb1bbca410046a9303723c9292ea9496e3294eccf46352fc725e4d5ec0a864",
+      "contentSha256": "b8fb1bbca410046a9303723c9292ea9496e3294eccf46352fc725e4d5ec0a864",
+      "fileBytes": 1502161,
+      "contentBytes": 1502161,
+      "cells": 33
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_SIMPLE_LVT_FF_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "9c5ca64f6bf6a1cd95669c9f8d0d1685b0729c74d4bc46b755c6ddb606721c0a",
+      "contentSha256": "ff741efc9e43b3b0b2335169950d4a0d9622f2b6790890d38e6ce1b1bd5f4db2",
+      "fileBytes": 454251,
+      "contentBytes": 2290851,
+      "cells": 56
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_SIMPLE_RVT_FF_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "19d1435f053a47d1acae5d43e1c562669f3657fd4c894e5cc4ffb68acbfe6c94",
+      "contentSha256": "d08b04a698b5823b90b7c50904d5fe65d60a97a9d9f7729afd22188eab6f9b06",
+      "fileBytes": 449126,
+      "contentBytes": 2305455,
+      "cells": 56
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_SIMPLE_RVT_SS_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "71e55ce94cde9d10ad726cf7131e7356501aa1c380ae4e138f47c2f8ca7ca7db",
+      "contentSha256": "29f2d9c5153299a3907df523633bb84fda8f291d90b3b0058d22ed5d67e719ee",
+      "fileBytes": 444914,
+      "contentBytes": 2306707,
+      "cells": 56
+    },
+    {
+      "family": "ASAP7",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/asap7sc7p5t_SIMPLE_SLVT_FF_nldm_211120.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "d34b330c236d700b6849a47755b20c473c72c362bb13c891df8db0e87ddad698",
+      "contentSha256": "d2fc594c9c84819a669d6fc18ff04bd38ea1d16abce31270403d60bc87545cc6",
+      "fileBytes": 457521,
+      "contentBytes": 2280714,
+      "cells": 56
+    },
+    {
+      "family": "ASAP7-augmented",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7_augmented/asap7sc7p5t_INVBUF_ELVT_FF_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "ecba6cb3bddcf7809d9fdff13a788a7cffdfc3afaf4a9809a3c895dc3ae6e387",
+      "contentSha256": "9a40d9456564dc686db8aef56b9e968f3dfd85da1cf7ff8bdfbd70328a7d5093",
+      "fileBytes": 196294,
+      "contentBytes": 1502988,
+      "cells": 185,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "e1c19fb8be32ac0ed7aa7733a28abcf34ff31ba3e0eb4371dde90936919a692f",
+        "interfaceBytes": 40723
+      }
+    },
+    {
+      "family": "ASAP7-augmented",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7_augmented/asap7sc7p5t_INVBUF_ELVT_TT_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "635b80495d24dd4b9ab96ce9b920ea97d907742beaa83e41674751de07a1160f",
+      "contentSha256": "ebfda5af24c20e367ad52e01a113e7cfd8915d2896a005256e08911630115916",
+      "fileBytes": 197412,
+      "contentBytes": 1518015,
+      "cells": 185,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "caca29dda3c363f29b739a33e8c6f2a54f86283673afedead16837cd466d810e",
+        "interfaceBytes": 47753
+      }
+    },
+    {
+      "family": "ASAP7-augmented",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7_augmented/asap7sc7p5t_INVBUF_LVT_FF_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "b95c75be8bfc7c2fa4f66e7cfc97877641c1bc17845e02b76631819aae7444ee",
+      "contentSha256": "e2a3cefadf24eebdc9461f55ef5789c3d9f8d1e8d0dfb5f37be21843fee4c39d",
+      "fileBytes": 196464,
+      "contentBytes": 1508955,
+      "cells": 185,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "8c1e0e6414b229f2d2987ca9cee58373b86886c542bf16e3ee9c67c366634a3f",
+        "interfaceBytes": 40537
+      }
+    },
+    {
+      "family": "ASAP7-augmented",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7_augmented/asap7sc7p5t_INVBUF_LVT_TT_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "d49ddd2877567baa5c943463983bba16cbe9a445c484513fcb1cd81db3bc3e34",
+      "contentSha256": "d982295b00a228b35f279f0292905d52ef74567c3bfee95237d91c963c08c559",
+      "fileBytes": 196054,
+      "contentBytes": 1520534,
+      "cells": 185,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "ce07014019cfb26da975677855d8561700d60fd14e3fb7af43444e1b65f2bf06",
+        "interfaceBytes": 47567
+      }
+    },
+    {
+      "family": "ASAP7-augmented",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7_augmented/asap7sc7p5t_INVBUF_RVT_FF_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "70bd1cf11d767e50388265ac6a325e948f884ba58f162f3384dc08e5500fd4f1",
+      "contentSha256": "d838e8928e54d8c6f62087608457b8fdce2d0e052ff3659bbc0f8e431438a502",
+      "fileBytes": 195176,
+      "contentBytes": 1512119,
+      "cells": 185,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "07531c453da2e4b34057083d142384b4e49127e1918a4c1b3991233ecdbd8a3e",
+        "interfaceBytes": 40537
+      }
+    },
+    {
+      "family": "ASAP7-augmented",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7_augmented/asap7sc7p5t_INVBUF_RVT_SS_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "870da01939e93c0c77df81a8c9d5e41619b58b3b0fd0e226b7ba092a195096a2",
+      "contentSha256": "4d69334acdd8b4ef2fdab348a85e222616637c086292f5414949e7f22d833e1f",
+      "fileBytes": 194633,
+      "contentBytes": 1517381,
+      "cells": 185,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "de0946d3868186fb048663a68ae11f27c1ba4d89dfa7ca3c0f398dbc3ccf19ad",
+        "interfaceBytes": 40539
+      }
+    },
+    {
+      "family": "ASAP7-augmented",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7_augmented/asap7sc7p5t_INVBUF_RVT_TT_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "acb8e61e6e25c83712dc4acf3a8acdc31c0ca9149f3bca90d653c8cffcc26547",
+      "contentSha256": "67a0214fe50decbcece3ebe177fad495c1fede86e5b99d5847af2aa3b3869a83",
+      "fileBytes": 194995,
+      "contentBytes": 1525181,
+      "cells": 185,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "633eef982912023c6f5e670318938d38c9a0195f4069078d251e4d4a7778faa8",
+        "interfaceBytes": 47567
+      }
+    },
+    {
+      "family": "ASAP7-augmented",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7_augmented/asap7sc7p5t_INVBUF_SLVT_FF_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "4d0afcfba9726b8131098902ef25478cfb23e81d6ae8ccd5232d09fa347b993f",
+      "contentSha256": "c3fab46499b0b3abebe3ad6863354210e1f49c5268a754979cf4a7ef4228ac48",
+      "fileBytes": 196522,
+      "contentBytes": 1501248,
+      "cells": 185,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "1becc55d47bf4bd21cfa537cde6a037cf17e4b4750390f6216d23d693bee82d5",
+        "interfaceBytes": 40723
+      }
+    },
+    {
+      "family": "ASAP7-augmented",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7_augmented/asap7sc7p5t_INVBUF_SLVT_TT_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "bd21b53c75adcc506534345a4e1cb6fe0a4a14a6aa5b6d4f1b648ddaf60b6055",
+      "contentSha256": "3e3bba8eb118e82e5b6173fdecdd5a66a697c57d6ee754af01c968643546f5f9",
+      "fileBytes": 197579,
+      "contentBytes": 1515926,
+      "cells": 185,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "6beab42cae9ea5959bcbb6211a4cdd14750d928bc0367610f94e5514f7ff28d9",
+        "interfaceBytes": 47753
+      }
+    },
+    {
+      "family": "ASAP7-augmented",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7_augmented/asap7sc7p5t_INVBUF_ULVT_FF_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "e12d1f6e648870dea377c541946a29532496bc75d7530bd38d1df13c6607100e",
+      "contentSha256": "f0c264284c0596bd7e8ca4008792933bcbd4ae489bf5e1e64b8461aa087eb72c",
+      "fileBytes": 196382,
+      "contentBytes": 1501252,
+      "cells": 185,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "99934083ecfe08d8f51cd8be8c8a401ab47648235403d78ff905793e7c76b7ad",
+        "interfaceBytes": 40723
+      }
+    },
+    {
+      "family": "ASAP7-augmented",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7_augmented/asap7sc7p5t_INVBUF_ULVT_TT_nldm_220122.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "67db589780c9df95ca7ef09962637a19b1575622df8513d6e0be0e2d94a00387",
+      "contentSha256": "26ad52288f2eecf6be700465917f5cdeea731d0e88120d970bdb90b3c6f93b3c",
+      "fileBytes": 197378,
+      "contentBytes": 1516073,
+      "cells": 185,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "86745827cc7688ce0308803ce5d9d5ecccdd0b1590c5b25f1b5760014b12cc19",
+        "interfaceBytes": 47753
+      }
+    },
+    {
+      "family": "ASAP7-test-macros",
+      "collection": "libraries",
+      "path": "OpenROAD/test/asap7/fakeram7_256x32.lib",
+      "includeBuiltin": false,
+      "inventoryClass": "test-or-macro",
+      "validation": "excluded-test-reader-failure",
+      "fileSha256": "d7c36e84a574b596fffd293ed47f143ade51bb6af3d47f2d0a68d064b9223d2b",
+      "contentSha256": "d7c36e84a574b596fffd293ed47f143ade51bb6af3d47f2d0a68d064b9223d2b",
+      "fileBytes": 12293,
+      "contentBytes": 12293,
+      "readerFailure": ":107:13: Missing semicolon before group end"
+    },
+    {
+      "family": "GF180",
+      "collection": "libraries",
+      "path": "OpenROAD/src/rsz/test/gf180/gf180mcu_fd_sc_mcu9t5v0__tt_025C_5v00.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "75de8f18d2ecc8564a8ff73e48f1507cb184fd0915ba15f4ff72785cbeb243d2",
+      "contentSha256": "33e5b0007973f221c1719d13fab76b82883811b32ec99c03f3a5679aa1fe5611",
+      "fileBytes": 2908662,
+      "contentBytes": 19954464,
+      "cells": 229
+    },
+    {
+      "family": "GSCLib-3.0",
+      "collection": "cases",
+      "path": "hdl-benchmarks/iwls05/library/GSCLib_3.0.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "4ff11ff70ce6c4411bf79b029a4eee8db33f65442ec3581e05393c97cea4c8eb",
+      "contentSha256": "4ff11ff70ce6c4411bf79b029a4eee8db33f65442ec3581e05393c97cea4c8eb",
+      "fileBytes": 600117,
+      "contentBytes": 600117,
+      "cells": 38
+    },
+    {
+      "family": "GT2",
+      "collection": "libraries",
+      "path": "OpenROAD/test/gt2n_data/gt2_6t_w31_svt_tt_0p7v25c.lib.gz",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "6306e8cdcdf5232c660d2a6cd0f2063df09031796c187a20a7f2bf6d59f97cdf",
+      "contentSha256": "bd33106a96262ef134830a3441f417e1c64bc97b0126db33ec89160294cf5df6",
+      "fileBytes": 182117,
+      "contentBytes": 1111487,
+      "cells": 72
+    },
+    {
+      "family": "IHP-SG13G2",
+      "collection": "libraries",
+      "path": "ngb_liberty_corpus_20261110/ihp_fast.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "f191a3132d0f2f59ca2721884cdb1d8360c8fbf3e0012056af62583dd69ae701",
+      "contentSha256": "f191a3132d0f2f59ca2721884cdb1d8360c8fbf3e0012056af62583dd69ae701",
+      "fileBytes": 1721355,
+      "contentBytes": 1721355,
+      "cells": 84
+    },
+    {
+      "family": "IHP-SG13G2",
+      "collection": "libraries",
+      "path": "ngb_liberty_corpus_20261110/ihp_typ.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "7677a8918689f452e80405ad16a83e744709342574f2aedcc507c2758986b396",
+      "contentSha256": "7677a8918689f452e80405ad16a83e744709342574f2aedcc507c2758986b396",
+      "fileBytes": 1720231,
+      "contentBytes": 1720231,
+      "cells": 84
+    },
+    {
+      "family": "IHP-SG13G2",
+      "collection": "libraries",
+      "path": "ngb_liberty_synthesis_20261110/ihp_typ.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "7677a8918689f452e80405ad16a83e744709342574f2aedcc507c2758986b396",
+      "contentSha256": "7677a8918689f452e80405ad16a83e744709342574f2aedcc507c2758986b396",
+      "fileBytes": 1720231,
+      "contentBytes": 1720231,
+      "cells": 84
+    },
+    {
+      "family": "IHP-SG13G2",
+      "collection": "libraries",
+      "path": "OpenROAD/test/ihp-sg13g2/sg13g2_stdcell_typ_1p20V_25C.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "6f50333c719d8f324c9f8a18197e034ae531de3655002eb9d10c04f281ee0660",
+      "contentSha256": "6f50333c719d8f324c9f8a18197e034ae531de3655002eb9d10c04f281ee0660",
+      "fileBytes": 1445216,
+      "contentBytes": 1445216,
+      "cells": 78
+    },
+    {
+      "family": "IHP-SG13G2",
+      "collection": "libraries",
+      "path": "OpenROAD/test/ihp-sg13g2/sg13g2_stdcell_typ_1p50V_25C.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "262088208a2d7ca034e392bc41729c224f5be528a6e1274153336142efaa110f",
+      "contentSha256": "262088208a2d7ca034e392bc41729c224f5be528a6e1274153336142efaa110f",
+      "fileBytes": 1439835,
+      "contentBytes": 1439835,
+      "cells": 78
+    },
+    {
+      "family": "IHP-SG13G2-test-macros",
+      "collection": "libraries",
+      "path": "OpenROAD/test/ihp-sg13g2/IOLib_dummy.lib",
+      "includeBuiltin": false,
+      "inventoryClass": "test-or-macro",
+      "validation": "direct-reader",
+      "fileSha256": "4f023962de106f35c45e3b34aaf7e314aeac3e7266b43a738c6b3bc61acde837",
+      "contentSha256": "4f023962de106f35c45e3b34aaf7e314aeac3e7266b43a738c6b3bc61acde837",
+      "fileBytes": 96135,
+      "contentBytes": 96135,
+      "cells": 26
+    },
+    {
+      "family": "Nangate45",
+      "collection": "libraries",
+      "path": "ngb_liberty_corpus_20261110/nangate45.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "8d540a4d4cf6d09d27c87ad067857a9c0c2eeb023ab7a56e058cd3113db4e9b1",
+      "contentSha256": "8d540a4d4cf6d09d27c87ad067857a9c0c2eeb023ab7a56e058cd3113db4e9b1",
+      "fileBytes": 6692032,
+      "contentBytes": 6692032,
+      "cells": 135
+    },
+    {
+      "family": "Nangate45",
+      "collection": "libraries",
+      "path": "ngb_liberty_synthesis_20261110/nangate45.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "8d540a4d4cf6d09d27c87ad067857a9c0c2eeb023ab7a56e058cd3113db4e9b1",
+      "contentSha256": "8d540a4d4cf6d09d27c87ad067857a9c0c2eeb023ab7a56e058cd3113db4e9b1",
+      "fileBytes": 6692032,
+      "contentBytes": 6692032,
+      "cells": 135
+    },
+    {
+      "family": "Nangate45",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/Nangate45_fast.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "7c08823aa809fb8c1d633b7f985c3f8a56c1f06e4d3a05b00c487e9e4b4805b7",
+      "contentSha256": "7c08823aa809fb8c1d633b7f985c3f8a56c1f06e4d3a05b00c487e9e4b4805b7",
+      "fileBytes": 6749164,
+      "contentBytes": 6749164,
+      "cells": 134
+    },
+    {
+      "family": "Nangate45",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/Nangate45_lvt.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "0bdcaf769424b3dc6614228a26c3fd5c79826f102dc25ddef3d1d8402807607a",
+      "contentSha256": "0bdcaf769424b3dc6614228a26c3fd5c79826f102dc25ddef3d1d8402807607a",
+      "fileBytes": 6749641,
+      "contentBytes": 6749641,
+      "cells": 134
+    },
+    {
+      "family": "Nangate45",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/Nangate45_slow.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "899e4a91977dde6aaca8e99073ae7a02fa546510bb4a393e6bab4a8ee2f98b16",
+      "contentSha256": "899e4a91977dde6aaca8e99073ae7a02fa546510bb4a393e6bab4a8ee2f98b16",
+      "fileBytes": 6631139,
+      "contentBytes": 6631139,
+      "cells": 134
+    },
+    {
+      "family": "Nangate45",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/Nangate45_typ_no_max_cap.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "aa47a66f15a85ce789865acce9d335ac2b616c28e2ac39bbd1171065de9c8a93",
+      "contentSha256": "aa47a66f15a85ce789865acce9d335ac2b616c28e2ac39bbd1171065de9c8a93",
+      "fileBytes": 6686837,
+      "contentBytes": 6686837,
+      "cells": 134
+    },
+    {
+      "family": "Nangate45",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/Nangate45_typ.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "2efd0b32eb580e4e60e72fc0575bb3bc69aac907c91d908442e4ae6d7fe55895",
+      "contentSha256": "2efd0b32eb580e4e60e72fc0575bb3bc69aac907c91d908442e4ae6d7fe55895",
+      "fileBytes": 6691483,
+      "contentBytes": 6691483,
+      "cells": 134
+    },
+    {
+      "family": "Nangate45-test-macros",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/fake_macros.lib",
+      "includeBuiltin": false,
+      "inventoryClass": "test-or-macro",
+      "validation": "direct-reader",
+      "fileSha256": "bd4429ee41e314876346a3879cf001109ff7ff38206a04329c73b7cf6dacedb9",
+      "contentSha256": "bd4429ee41e314876346a3879cf001109ff7ff38206a04329c73b7cf6dacedb9",
+      "fileBytes": 5499,
+      "contentBytes": 5499,
+      "cells": 9
+    },
+    {
+      "family": "Nangate45-test-macros",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/fakeram45_1024x32.lib",
+      "includeBuiltin": false,
+      "inventoryClass": "test-or-macro",
+      "validation": "excluded-test-reader-failure",
+      "fileSha256": "3ad3a173563919ec2a303073b8fbbe9e1803cdab10b3760f29e62a831bb425fd",
+      "contentSha256": "3ad3a173563919ec2a303073b8fbbe9e1803cdab10b3760f29e62a831bb425fd",
+      "fileBytes": 8334,
+      "contentBytes": 8334,
+      "readerFailure": ":86:13: Missing semicolon before group end"
+    },
+    {
+      "family": "Nangate45-test-macros",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/fakeram45_256x16.lib",
+      "includeBuiltin": false,
+      "inventoryClass": "test-or-macro",
+      "validation": "excluded-test-reader-failure",
+      "fileSha256": "85edace7db85375380a31ca6ae45bd5a963c28d04ac6c92ec4d84ce53b156ef2",
+      "contentSha256": "85edace7db85375380a31ca6ae45bd5a963c28d04ac6c92ec4d84ce53b156ef2",
+      "fileBytes": 14698,
+      "contentBytes": 14698,
+      "readerFailure": ":107:13: Missing semicolon before group end"
+    },
+    {
+      "family": "Nangate45-test-macros",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/fakeram45_512x64.lib",
+      "includeBuiltin": false,
+      "inventoryClass": "test-or-macro",
+      "validation": "excluded-test-reader-failure",
+      "fileSha256": "46abe977078327342faa98ce7624a3bd9f3ad0d830e6420fe71b47b34d59a983",
+      "contentSha256": "46abe977078327342faa98ce7624a3bd9f3ad0d830e6420fe71b47b34d59a983",
+      "fileBytes": 8320,
+      "contentBytes": 8320,
+      "readerFailure": ":86:13: Missing semicolon before group end"
+    },
+    {
+      "family": "Nangate45-test-macros",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/fakeram45_64x32.lib",
+      "includeBuiltin": false,
+      "inventoryClass": "test-or-macro",
+      "validation": "excluded-test-reader-failure",
+      "fileSha256": "b3773d50d5dd5529d7ee896d2fd362a9bd1054e3eb50a709c2f406ff9e91ab40",
+      "contentSha256": "b3773d50d5dd5529d7ee896d2fd362a9bd1054e3eb50a709c2f406ff9e91ab40",
+      "fileBytes": 8308,
+      "contentBytes": 8308,
+      "readerFailure": ":86:13: Missing semicolon before group end"
+    },
+    {
+      "family": "Nangate45-test-macros",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/fakeram45_64x7.lib",
+      "includeBuiltin": false,
+      "inventoryClass": "test-or-macro",
+      "validation": "excluded-test-reader-failure",
+      "fileSha256": "8d42f9d3c438e779316de88d019003519105faa0a21b9cdb53e413934b3a1b48",
+      "contentSha256": "8d42f9d3c438e779316de88d019003519105faa0a21b9cdb53e413934b3a1b48",
+      "fileBytes": 8294,
+      "contentBytes": 8294,
+      "readerFailure": ":86:13: Missing semicolon before group end"
+    },
+    {
+      "family": "Nangate45-test-macros",
+      "collection": "libraries",
+      "path": "OpenROAD/test/Nangate45/fakeram45_64x96.lib",
+      "includeBuiltin": false,
+      "inventoryClass": "test-or-macro",
+      "validation": "excluded-test-reader-failure",
+      "fileSha256": "aae69103968d7487ac41f9a2bef785ca1854f867c3649f8f03ef325151380e42",
+      "contentSha256": "aae69103968d7487ac41f9a2bef785ca1854f867c3649f8f03ef325151380e42",
+      "fileBytes": 8308,
+      "contentBytes": 8308,
+      "readerFailure": ":86:13: Missing semicolon before group end"
+    },
+    {
+      "family": "SKY130-HD",
+      "collection": "libraries",
+      "path": "OpenROAD/test/sky130hd/sky130_fd_sc_hd__ff_n40C_1v95.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "3924c861014075fd5bcd9807317a895bf39419a86213154e02818d0d629f9336",
+      "contentSha256": "3924c861014075fd5bcd9807317a895bf39419a86213154e02818d0d629f9336",
+      "fileBytes": 71255241,
+      "contentBytes": 71255241,
+      "cells": 428,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "bf9d1a9c4e9cd1038fb1bd5bd755facadc5a80cee70cb0778f3a9677889ff233",
+        "interfaceBytes": 217322
+      }
+    },
+    {
+      "family": "SKY130-HD",
+      "collection": "libraries",
+      "path": "OpenROAD/test/sky130hd/sky130_fd_sc_hd__ss_n40C_1v40.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "bbc8d07174ef50a2734607df0ea0d1c64236f32d2e0bd4cb55a3a4640204ff46",
+      "contentSha256": "bbc8d07174ef50a2734607df0ea0d1c64236f32d2e0bd4cb55a3a4640204ff46",
+      "fileBytes": 12844321,
+      "contentBytes": 12844321,
+      "cells": 428
+    },
+    {
+      "family": "SKY130-HD",
+      "collection": "libraries",
+      "path": "OpenROAD/test/sky130hd/sky130_fd_sc_hd__tt_025C_1v80.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "92eb4e93a3d4c2563018ac81cdec2f02fdeaced9b39337ed5c141fa63e0ad8f8",
+      "contentSha256": "92eb4e93a3d4c2563018ac81cdec2f02fdeaced9b39337ed5c141fa63e0ad8f8",
+      "fileBytes": 12800126,
+      "contentBytes": 12800126,
+      "cells": 428
+    },
+    {
+      "family": "SKY130-HD",
+      "collection": "libraries",
+      "path": "OpenROAD/test/sky130hd/sky130hd_tt.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "direct-reader",
+      "fileSha256": "92eb4e93a3d4c2563018ac81cdec2f02fdeaced9b39337ed5c141fa63e0ad8f8",
+      "contentSha256": "92eb4e93a3d4c2563018ac81cdec2f02fdeaced9b39337ed5c141fa63e0ad8f8",
+      "fileBytes": 12800126,
+      "contentBytes": 12800126,
+      "cells": 428
+    },
+    {
+      "family": "SKY130-HS",
+      "collection": "libraries",
+      "path": "OpenROAD/test/sky130hs/sky130_fd_sc_hs__tt_025C_1v80.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "825c3b8f2899bae54204405c8775ce1f54e24410406bc41792946403f21dab04",
+      "contentSha256": "825c3b8f2899bae54204405c8775ce1f54e24410406bc41792946403f21dab04",
+      "fileBytes": 72103668,
+      "contentBytes": 72103668,
+      "cells": 377,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "8e05c8e2857153e0d7795ca071665c6400834a1421df7c461c8d0beb83a59533",
+        "interfaceBytes": 198092
+      }
+    },
+    {
+      "family": "SKY130-HS",
+      "collection": "libraries",
+      "path": "OpenROAD/test/sky130hs/sky130hs_tt.lib",
+      "includeBuiltin": true,
+      "inventoryClass": "standard-cell",
+      "validation": "interface-extraction",
+      "fileSha256": "825c3b8f2899bae54204405c8775ce1f54e24410406bc41792946403f21dab04",
+      "contentSha256": "825c3b8f2899bae54204405c8775ce1f54e24410406bc41792946403f21dab04",
+      "fileBytes": 72103668,
+      "contentBytes": 72103668,
+      "cells": 377,
+      "extraction": {
+        "method": "streamed-liberty-interface-v1",
+        "interfaceSha256": "8e05c8e2857153e0d7795ca071665c6400834a1421df7c461c8d0beb83a59533",
+        "interfaceBytes": 198092
+      }
+    }
+  ]
+}

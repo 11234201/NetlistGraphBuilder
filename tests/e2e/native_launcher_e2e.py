@@ -68,7 +68,8 @@ class NativeLauncherTest(unittest.TestCase):
         netlist.write_text("module top(input a, output z); assign z=a; endmodule", encoding="utf8")
         child, ready = self.start("--netlist", str(netlist), "--module", "top", "--fanin-depth", "0")
         base = "http://127.0.0.1:%s" % ready["port"]
-        assets = ["index.html", "styles.css", "vendor/elkjs-0.11.1/lib/elk.bundled.js"]
+        assets = ["index.html", "styles.css", "vendor/elkjs-0.11.1/lib/elk.bundled.js",
+                  "src/infer/builtin_cell_catalog_notice.txt"]
         assets += [path.relative_to(SOURCE).as_posix() for path in sorted((SOURCE / "vendor/graphviz").iterdir()) if path.is_file()]
         assets += [path.relative_to(SOURCE).as_posix() for path in sorted((SOURCE / "src").rglob("*.js"))]
         for source in assets:
@@ -167,6 +168,8 @@ class NativeLauncherTest(unittest.TestCase):
         self.assertIn(b"Viz.js 3.31.0 (MIT)", license_output.stdout)
         self.assertIn(b"Graphviz 16.1.0 (EPL-2.0)", license_output.stdout)
         self.assertIn(b"Expat 2.8.5 (MIT)", license_output.stdout)
+        self.assertIn(b"Built-in cell interface catalogue (source attribution and notices)", license_output.stdout)
+        self.assertIn((SOURCE / "src/infer/builtin_cell_catalog_notice.txt").read_bytes(), license_output.stdout)
 
     def test_invalid_state_and_symlink_lock_fail_closed(self):
         self.state.write_text('{"version":1,"pid":0}')

@@ -2,15 +2,20 @@ import {
   renderCellDefinitionEditor,
   readCellDefinitionEditor
 } from "../ui/cellDefinitionPanel.js";
-import { collectCellTypeSummary, createInferredCellDefinition } from "../domains/netlist/cell_definition_query.js";
-import { serializeCellConfig } from "../infer/cellConfig.js";
+import { collectCellTypeSummary, createCellDefinitionDraft, prepareCellDefinitionSave } from "../domains/netlist/cell_definition_query.js";
+import { canonicalCellType, serializeCellConfig } from "../infer/cellConfig.js";
 import { resolveCellConfigRefreshView } from "./graphWorkspace.js";
 import { errorMessage } from "../foundation/log_details.js";
+import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createCellConfigController({ state, elements, services, present = (action) => action() }) {
   let activeCellDefinition = null;
+  let activeDraft = null;
+  const createDraft = (summary, saved = null) => createCellDefinitionDraft(summary, saved, {
+    builtinCellRecognition: services.getCurrentLayoutProvider().id !== "simple-layered"
+  });
   function openSelectedCellDefinition() {
     const node = state.fullGraph?.nodes.find((item) => item.id === state.selectedNodeId)
       || state.graph?.nodes.find((item) => item.id === state.selectedNodeId);
@@ -28,7 +33,7 @@ export function createCellConfigController({ state, elements, services, present 
   function openEditor(cellType) {
     activeCellDefinition = collectCellTypeSummary(state.design, cellType);
     const saved = state.cellConfig.cells[activeCellDefinition.cellType];
-    const definition = saved || createInferredCellDefinition(activeCellDefinition);
+    activeDraft = createDraft(activeCellDefinition, saved);
     if (saved) {
       activeCellDefinition.displayName = saved.displayName || activeCellDefinition.displayName;
       const connected = new Set(activeCellDefinition.pins.map(pin => pin.canonicalName));
@@ -36,7 +41,7 @@ export function createCellConfigController({ state, elements, services, present 
         if (!connected.has(name)) activeCellDefinition.pins.push({name,canonicalName:name,count:0});
       }
     }
-    elements.cellDefinitionBody.innerHTML = renderCellDefinitionEditor(activeCellDefinition, definition);
+    elements.cellDefinitionBody.innerHTML = renderCellDefinitionEditor(activeCellDefinition, activeDraft.definition, activeDraft);
     elements.deleteCellDefinitionButton.disabled = !state.cellConfig.cells[activeCellDefinition.cellType];
     if (!elements.cellDefinitionDialog.open) elements.cellDefinitionDialog.showModal();
   }
@@ -44,6 +49,7 @@ export function createCellConfigController({ state, elements, services, present 
   function closeCellDefinitionDialog() {
     if (elements.cellDefinitionDialog.open) elements.cellDefinitionDialog.close();
     activeCellDefinition = null;
+    activeDraft = null;
   }
 
   function saveActiveCellDefinition(event) {
@@ -51,7 +57,7 @@ export function createCellConfigController({ state, elements, services, present 
     if (!activeCellDefinition) return;
     const cellType = activeCellDefinition.cellType;
     commitConfigChange("save-cell-config", () => services.cellConfigUseCases.set(state.cellConfig, cellType,
-      readCellDefinitionEditor(elements.cellDefinitionForm, activeCellDefinition)),
+      prepareCellDefinitionSave(readCellDefinitionEditor(elements.cellDefinitionForm, activeCellDefinition), activeDraft)),
       `${cellType}: Cell Config saved`, { cellType }, true);
   }
 
@@ -104,7 +110,9 @@ export function createCellConfigController({ state, elements, services, present 
 
   function reportFailure(error, phase, label, details) {
     const message = `${label}: ${errorMessage(error)}`;
-    services.logProcess("error", phase, message, { error, ...details });
+    writeProcessLogSafely(services.logProcess, "error", phase, message, { error,
+      code: error?.code || `${details.operation}.failed`,
+      view: state.compare?.active ? "compare" : "single", moduleName: state.currentModule?.name, ...details });
     present(() => services.setStatus(message));
   }
 
@@ -116,7 +124,7 @@ export function createCellConfigController({ state, elements, services, present 
       reportFailure(error, "persistence", "Cell Config change could not be saved", { operation, ...details });
       return;
     }
-    services.logProcess("info", "persistence", message, { operation, ...details });
+    writeProcessLogSafely(services.logProcess, "info", "persistence", message, { operation, ...details });
     try {
       present(() => {
         if (closeEditor) closeCellDefinitionDialog();
@@ -172,7 +180,10 @@ export function createCellConfigController({ state, elements, services, present 
   function runCellConfigCommand({name, args, opts}) {
     const fail = (code, message) => { throw Object.assign(new Error(message), {code}); };
     const scope = "browser-origin";
-    const type = args[0];
+    const requestedType = args[0];
+    const exactType = state.design?.modules.some((module) => (module.cells || []).some((cell) => cell.type === requestedType)) ||
+      Object.hasOwn(state.cellConfig.cells, requestedType);
+    const type = exactType ? requestedType : canonicalCellType(requestedType);
     if (name === "cell-config export")
       return {text:serializeCellConfig(state.cellConfig) + "\n", name:"netlist-cell-config.json", mime:"application/json"};
     if (name === "cell-config show" || name === "cell-config edit") {
@@ -181,7 +192,7 @@ export function createCellConfigController({ state, elements, services, present 
       const saved = Object.hasOwn(state.cellConfig.cells, summary.cellType) ? state.cellConfig.cells[summary.cellType] : null;
       if (!summary.instanceCount && !saved) fail("CELL_TYPE_NOT_FOUND", "Unknown cell type");
       if (name === "cell-config edit") openEditor(type);
-      return {scope, type:summary.cellType, saved, definition:saved || createInferredCellDefinition(summary), instances:summary.instanceCount};
+      return {scope, type:summary.cellType, saved, definition:saved || createDraft(summary).definition, instances:summary.instanceCount};
     }
     if (name === "cell-config delete" || name === "cell-config reset") {
       if (name.endsWith("reset") && !opts.confirm) fail("CONFIRM_REQUIRED", "Use --confirm to reset all cell definitions");
@@ -202,7 +213,7 @@ export function createCellConfigController({ state, elements, services, present 
       select.value = value;
     }
     const cellType = activeCellDefinition.cellType;
-    const definition = readCellDefinitionEditor(form,activeCellDefinition);
+    const definition = prepareCellDefinitionSave(readCellDefinitionEditor(form,activeCellDefinition), activeDraft);
     if (name === "cell-config save")
       commitConfigChange(name, () => services.cellConfigUseCases.set(state.cellConfig,cellType,definition),
         "Saved cell definition", {cellType}, true, true);
@@ -221,7 +232,7 @@ export const cellConfigPorts = Object.freeze({
     "editCellDefinitionButton", "exportCellConfigButton", "resetCellConfigButton"
   ],
   services: [
-    "SEARCH_FIRST_NODE_THRESHOLD", "applyTransform", "browserDownload", "cellConfigUseCases",
+    "SEARCH_FIRST_NODE_THRESHOLD", "applyTransform", "browserDownload", "cellConfigUseCases", "getCurrentLayoutProvider",
     "renderCompareGraphs", "renderCurrentModuleGraph", "replaceSingleFocusedRoots", "setSelectedNode",
     "setSingleTransform", "setSingleViewMode", "setStatus", "logProcess", "singleViewSession"
   ]

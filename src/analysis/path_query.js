@@ -27,7 +27,7 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = []) {
   } };
 
   function extract(query) {
-    const reasons = new Set();
+    const reasons = new Set(), diagnosticIds = new Set();
     let expandedCount = 0;
     const work = { reachableNodes: 0, reachableArcs: 0, memberNodes: 0, memberArcs: 0 };
     function expand(keys, role) {
@@ -44,22 +44,39 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = []) {
       });
     }
     const starts = expand(query.starts, "starts"), ends = expand(query.ends, "ends");
+    const startIds = new Set(starts.map((ref) => ref.id));
     const endPins = new Map(query.ends.map((key) => [key, new Set(endpoints.get(key).ends)]));
     for (const ref of starts) if (endPins.has(ref.key) && !endPins.get(ref.key).has(ref.id)) ends.push(ref);
-    const downstream = starts.length ? reachable(nodes, starts.map((s) => s.id), true, work) : all;
+    const downstream = starts.length ? reachable(nodes, [...startIds], true, work) : all;
     const targets = [...new Set(ends.map((ref) => ref.id))];
     const upstream = ends.length ? reachable(nodes, targets, false, work) : all;
     const members = new Set([...downstream].filter((id) => upstream.has(id)));
     work.memberNodes = members.size;
     // Unproven connections can qualify coverage, but never become path members.
     const possibleUpstream = cuts.length && ends.length ? reachable(nodes, targets, false, work, true) : upstream;
+    const uncertain = [], visitedUncertain = new Set();
+    function inspectCuts(id) {
+      for (const cut of nodes.get(id).uncertainOutputs || []) {
+        if (!possibleUpstream.has(cut.target)) continue;
+        if (cut.issue) reasons.add(cut.issue);
+        if (nodes.get(cut.target).boundaryDiagnostic) diagnosticIds.add(cut.target);
+        if (!visitedUncertain.has(cut.target)) { visitedUncertain.add(cut.target); uncertain.push(cut.target); }
+      }
+    }
     for (const id of (starts.length ? downstream : upstream)) {
       const node = nodes.get(id);
       if (node.issue && possibleUpstream.has(id)) reasons.add(node.issue);
-      if (starts.length) for (const cut of node.uncertainOutputs || []) {
-        if (possibleUpstream.has(cut.target)) reasons.add(cut.issue);
+      // An explicitly selected output is a legitimate source. Only attempted
+      // traversal into its unknown inputs makes coverage partial.
+      if (node.upstreamIssue && !startIds.has(id) && possibleUpstream.has(id)) {
+        reasons.add(node.upstreamIssue);
+        if (node.boundaryDiagnostic) diagnosticIds.add(id);
       }
+      if (starts.length) inspectCuts(id);
     }
+    // Follow uncertainty junctions once, without traversing real wires beyond
+    // the first unproven boundary or materializing input/output cross products.
+    for (let i = 0; i < uncertain.length; i++) inspectCuts(uncertain[i]);
     const order = topologicalOrder(nodes, members);
     if (order.length !== members.size) reasons.add("combinational-cycle");
     const automatic = (direction) => orderedIds.filter((id) => members.has(id) && !nodes.get(id)[direction].length)
@@ -93,7 +110,11 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = []) {
     }
     const limit = SHOW_PATH_POLICY.maximumReportedEndpoints;
     const rows = (refs) => refs.slice(0, limit).map((ref) => row(ref, relative));
+    const boundaryDiagnostics = orderedIds.filter((id) => diagnosticIds.has(id))
+      .slice(0, SHOW_PATH_POLICY.maximumBoundaryDiagnostics).map((id) => nodes.get(id).boundaryDiagnostic);
     return { work, unknownDistanceCount, nodeIds: displayNodes, edgeIds: displayEdges, reasons: [...reasons].sort(),
+      boundaryDiagnostics, boundaryDiagnosticCount: diagnosticIds.size,
+      boundaryDiagnosticsTruncated: diagnosticIds.size > boundaryDiagnostics.length,
       status: reasons.size ? "partial" : members.size ? "complete" : "no-path",
       starts: rows(actualStarts), ends: rows(actualEnds), startCount: actualStarts.length, endCount: actualEnds.length,
       endpointsTruncated: actualStarts.length > limit || actualEnds.length > limit,

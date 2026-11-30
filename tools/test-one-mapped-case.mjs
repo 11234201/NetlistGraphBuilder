@@ -23,7 +23,7 @@ if (!module) throw new Error(`No Verilog module found in ${input}`);
 
 const graphStarted = performance.now();
 console.error("stage=graph");
-const rawGraph = buildSchematicGraph(module);
+const rawGraph = buildSchematicGraph(module, { builtinCellRecognition: providerId !== "simple-layered" });
 const graph = applyWorkspaceGraphTransforms(rawGraph);
 const graphMs = performance.now() - graphStarted;
 const layoutStarted = performance.now();

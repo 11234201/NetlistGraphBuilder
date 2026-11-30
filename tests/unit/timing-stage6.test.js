@@ -264,7 +264,7 @@ test("default startup opens built-in sample module with timing initialized and v
     },
     renderCurrentModuleGraph(options = {}) {
       readyMessageReported = options.readyMessage;
-      renderedGraph = layoutGraph(buildWorkspaceGraph(state.currentModule, { timing: state.timing }));
+      renderedGraph = layoutGraph(buildWorkspaceGraph(state.currentModule, { timing: state.timing, builtinCellRecognition: false }));
       options.onRendered?.(renderedGraph);
     }
   }, { get: (target, key) => key in target ? target[key] : noOp });
@@ -297,7 +297,7 @@ test("default startup opens built-in sample module with timing initialized and v
 
   // 5. Flex module (resynthesized) meets timing (slack > 0)
   const flexModule = state.design.modules.find((mod) => mod.name === "archived_module_29abd3a8c1");
-  const flexGraph = layoutGraph(buildWorkspaceGraph(flexModule, { timing: state.timing }));
+  const flexGraph = layoutGraph(buildWorkspaceGraph(flexModule, { timing: state.timing, builtinCellRecognition: false }));
   const flexCritical = flexGraph.nodes.filter((node) => node.timing?.worstSlack < 0 || node.timing?.slack < 0);
   assert.equal(flexCritical.length, 0, "flex module should have 0 timing violations");
   const flexSvg = renderSchematicSvg(flexGraph);
@@ -307,6 +307,7 @@ test("default startup opens built-in sample module with timing initialized and v
   // 6. Worst slack threshold test:
   // When threshold = 0.02, flex module (slack ~ +0.015 < 0.02) gets marked as timing-critical
   const flexGraphThreshold = layoutGraph(buildWorkspaceGraph(flexModule, {
+    builtinCellRecognition: false,
     timing: state.timing,
     timingDisplayPolicy: { metrics: ["slack"], threshold: 0.02 }
   }));
@@ -316,6 +317,7 @@ test("default startup opens built-in sample module with timing initialized and v
   // When threshold = -0.05, baseline module (slack ~ -0.040 >= -0.05) is NOT marked as timing-critical
   const baselineModule = state.design.modules.find((mod) => mod.name === "archived_module_5e16e0302e");
   const baselineGraphRelaxed = layoutGraph(buildWorkspaceGraph(baselineModule, {
+    builtinCellRecognition: false,
     timing: state.timing,
     timingDisplayPolicy: { metrics: ["slack"], threshold: -0.05 }
   }));

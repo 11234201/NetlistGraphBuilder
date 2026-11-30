@@ -1,6 +1,7 @@
 import { LIBERTY_LIMITS } from "../contracts/liberty.js";
 import { inferPinDirection } from "../infer/defaultCellRules.js";
 import { resolveCellSemantics } from "../infer/cell_semantics.js";
+import { builtinCellTitle } from "../infer/builtin_cells.js";
 import { getNetDisplayName, getPortDisplayName, getPinNetReferences, isExpandableRange, vectorRangeDiagnostic } from "./model.js";
 import { isInvertingOutputGate } from "../infer/defaultCellRules.js";
 import { getPinConnectionEndpoints } from "./pin_connections.js";
@@ -113,8 +114,9 @@ export function buildSchematicGraph(module, options = {}) {
 
   for (const cell of module.cells) {
     const referencedModule = sameFileModules.get(cell.type) || moduleByName.get(cell.type);
-    const { kind: cellKind, pinDirections, libraryCell, diagnostics } = resolveCellSemantics(cell, {
+    const { kind: cellKind, pinDirections, libraryCell, builtinCell, builtinRejection, diagnostics } = resolveCellSemantics(cell, {
       moduleDefinition: referencedModule, cellConfig, cellLibrary: options.cellLibrary,
+      builtinCellRecognition: options.builtinCellRecognition !== false,
       overrides: overrides.cellPinDirections[cell.instance] || {}
     });
     graph.diagnostics.push(...diagnostics.slice(0, Math.max(0, LIBERTY_LIMITS.maxDiagnostics - graph.diagnostics.length)));
@@ -123,11 +125,13 @@ export function buildSchematicGraph(module, options = {}) {
       kind: "cell",
       gateKind: cellKind.kind,
       inferenceSource: cellKind.source,
+      ...(builtinCell && cellKind.source === "builtin" ? { builtinInfo: { name: cell.type, ...builtinCell } } : {}),
+      ...(builtinRejection ? { builtinRejection } : {}),
       ...(libraryCell ? { libraryInfo: { name: libraryCell.libraryName, sourceName: libraryCell.sourceName,
         logicStatus: libraryCell.logic.status, functions: Object.fromEntries(Object.values(libraryCell.pins)
           .filter((pin) => pin.function !== null).map((pin) => [pin.name, pin.function])) } } : {}),
       label: cell.instanceDisplayName || cell.instance,
-      title: getCellTitle(cell, cellKind),
+      title: (builtinCell && cellKind.source === "builtin" && builtinCellTitle(builtinCell)) || getCellTitle(cell, cellKind),
       subtitle: cell.typeDisplayName || cell.type,
       pinDirections,
       portDescriptors: cell.pins.flatMap((pin) => {
@@ -137,6 +141,9 @@ export function buildSchematicGraph(module, options = {}) {
         return (endpoints.length ? endpoints : [{ pin: pinName }]).map((endpoint) => ({
           pin: endpoint.pin,
           rawPin: pin.pin,
+          ...(options.builtinCellRecognition !== false && !endpoints.length ? {
+            connectionIssue: pin.connection?.kind === "unsupported" ? "unsupported-pin-expression" : "unconnected-pin"
+          } : {}),
           direction: rule.direction,
           role: rule.role,
           side: rule.side || (rule.direction === "output" ? "right" : "left")
@@ -350,6 +357,7 @@ function applyNodePropertyOverrides(node, overrides) {
     if (propertyOverride[key] !== undefined && propertyOverride[key] !== "") {
       node[key] = String(propertyOverride[key]);
       if (key === "title") node.hasExplicitTitle = true;
+      if (key === "gateKind") node.hasExplicitGateKind = true;
     }
   }
 }

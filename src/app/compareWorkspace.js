@@ -38,6 +38,9 @@ export function prepareCompareWorkspace(options = {}) {
       graphOverrides: graphOverrides.left,
       cellConfig,
       cellLibrary,
+      builtinCellRecognition: options.builtinCellRecognition,
+      preserveLegacyProjection: options.preserveLegacyProjection,
+      layoutProvider: options.layoutProvider,
       moduleLibrary,
       artifactCache,
       artifactIdentity: artifactIdentity && { ...artifactIdentity, sessionId: "compare:left", unitId: leftModule?.name }
@@ -50,6 +53,9 @@ export function prepareCompareWorkspace(options = {}) {
       graphOverrides: graphOverrides.right,
       cellConfig,
       cellLibrary,
+      builtinCellRecognition: options.builtinCellRecognition,
+      preserveLegacyProjection: options.preserveLegacyProjection,
+      layoutProvider: options.layoutProvider,
       moduleLibrary,
       artifactCache,
       artifactIdentity: artifactIdentity && { ...artifactIdentity, sessionId: "compare:right", unitId: rightModule?.name }
@@ -114,6 +120,8 @@ export function buildCompareSideWorkspace(options = {}) {
     const result = buildModuleWorkspace({
       module,
       preparedFullGraph: fullGraph,
+      builtinCellRecognition: options.builtinCellRecognition,
+      preserveLegacyProjection: options.preserveLegacyProjection,
       graphOverrides: options.graphOverrides?.[side],
       layoutProvider,
       layoutPolicy,

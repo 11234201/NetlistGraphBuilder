@@ -1,5 +1,6 @@
 export const SHOW_PATH_POLICY = Object.freeze({
-  maximumEndpoints: 32, maximumObjects: 400000, maximumReportedEndpoints: 4096, pageSize: 20
+  maximumEndpoints: 32, maximumObjects: 400000, maximumReportedEndpoints: 4096, pageSize: 20,
+  maximumBoundaryDiagnostics: 32
 });
 
 export function pathError(code, message) {
@@ -30,4 +31,22 @@ export function levelText(row) {
   const remaining = row.distanceUnknown ? "unknown" : row.toTarget ? range(row.toTarget.min, row.toTarget.max) : "unreachable";
   const fromStart = row.min == null ? "—" : range(row.min, row.max);
   return row.distanceLabel + " " + remaining + " · From start " + fromStart + (row.partial ? " · partial" : "");
+}
+
+// Plain text shared by the visible report and SVG export. Escaping belongs to
+// each output boundary; logical stops are distinct from Focused display cuts.
+export function pathBoundaryReportLines(path) {
+  const diagnostics = (path.boundaryDiagnostics || []).slice(0, SHOW_PATH_POLICY.maximumBoundaryDiagnostics);
+  const count = path.boundaryDiagnosticCount ?? diagnostics.length;
+  if (!count) return [];
+  const lines = [`Unresolved logic boundaries (${count})`];
+  for (const diagnostic of diagnostics) {
+    lines.push([diagnostic.label || diagnostic.nodeId, diagnostic.cellType,
+      diagnostic.pin && `pin ${diagnostic.pin}`, diagnostic.reason || diagnostic.code,
+      diagnostic.source && `inference: ${diagnostic.source}`].filter(Boolean).join(" · "));
+  }
+  if (path.boundaryDiagnosticsTruncated || count > diagnostics.length) {
+    lines.push(`Showing ${diagnostics.length} of ${count} unresolved logic boundaries`);
+  }
+  return lines;
 }

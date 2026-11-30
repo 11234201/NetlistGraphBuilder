@@ -1,5 +1,6 @@
 import { PriorityQueue } from "../../foundation/priority_queue.js";
 import { inferCellKind } from "../../infer/defaultCellRules.js";
+import { builtinCellTitle } from "../../infer/builtin_cells.js";
 import { getPinNetReferences } from "../../netlist/model.js";
 
 import { resolveCellSemantics } from "../../infer/cell_semantics.js";
@@ -76,7 +77,8 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
       displayName: cell.instanceDisplayName || cell.instance,
       type: cell.type,
       childModuleName: childModule?.name || null,
-      semantics: Object.freeze({ ...semantics.kind }),
+      semantics: Object.freeze({ ...semantics.kind, ...(semantics.builtinCell && semantics.kind.source === "builtin"
+        ? { category: semantics.builtinCell.category, title: builtinCellTitle(semantics.builtinCell) } : {}) }),
       pins
     };
   });
@@ -310,7 +312,7 @@ export function projectHierarchicalRenderGraph(result, options = {}) {
         id,
         gateKind: inferred.kind,
         inferenceSource: inferred.source,
-        title: inferred.kind.toUpperCase(),
+        title: inferred.title || inferred.kind.toUpperCase(),
         subtitle: node.type || node.moduleName,
         pinDirections: { IN: { direction: "input", role: "data" }, OUT: { direction: "output", role: "data" } },
         portDescriptors: [

@@ -66,6 +66,9 @@ export function buildModuleWorkspace(options) {
     graphOverrides,
     cellConfig,
     cellLibrary,
+    builtinCellRecognition: options.builtinCellRecognition,
+    preserveLegacyProjection,
+    layoutProvider,
     timing,
     timingDisplayPolicy,
     timingBadgeChoices,
@@ -207,6 +210,9 @@ export function buildModuleFullGraph(options = {}) {
     artifactCache = null,
     artifactIdentity = null
   } = options;
+  // Simple's source graph is frozen too: choose inference before extracting pins and edges.
+  const builtinCellRecognition = options.builtinCellRecognition !== false &&
+    options.preserveLegacyProjection !== true && options.layoutProvider?.id !== "simple-layered";
   const identity = artifactIdentity && {
     ...artifactIdentity,
     stage: "full-graph",
@@ -214,6 +220,7 @@ export function buildModuleFullGraph(options = {}) {
     graphOverrides,
     cellConfig,
     cellLibrary: workspaceArtifactReference(cellLibrary),
+    builtinCellRecognition,
     timing,
     timingDisplayPolicy,
     timingBadgeChoices,
@@ -230,6 +237,7 @@ export function buildModuleFullGraph(options = {}) {
     graphOverrides,
     cellConfig,
     cellLibrary,
+    builtinCellRecognition,
     timing,
     timingDisplayPolicy,
     timingBadgeChoices,

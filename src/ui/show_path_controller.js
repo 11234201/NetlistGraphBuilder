@@ -1,4 +1,4 @@
-import { normalizeShowPath, SHOW_PATH_POLICY, levelText } from "../contracts/show_path.js";
+import { normalizeShowPath, SHOW_PATH_POLICY, levelText, pathBoundaryReportLines } from "../contracts/show_path.js";
 import { escapeHtml } from "./html.js";
 
 export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg, navigateResult }) {
@@ -141,7 +141,11 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     const tabs = [button((path.automaticStarts ? "Auto starts" : "Starts") + " (" + path.startCount + ")", "tab-starts", 0),
       button((path.automaticEnds ? "Auto ends" : "Ends") + " (" + path.endCount + ")", "tab-ends", 0), button("Object levels", "tab-levels", 0),
       button("Boundaries (" + current.boundaries.length + ")", "tab-boundaries", 0)];
-    get("pathReportBody").innerHTML = `<p class="path-report-summary">${escapeHtml(summary)}</p><div class="path-tabs">${tabs.join("")}</div>` +
+    const boundaryReport = pathBoundaryReportLines(path);
+    get("pathReportBody").innerHTML = `<p class="path-report-summary">${escapeHtml(summary)}</p>` +
+      (boundaryReport.length ? `<details class="path-logic-boundaries"><summary>${escapeHtml(boundaryReport[0])}</summary>` +
+        boundaryReport.slice(1).map((line) => `<p>${escapeHtml(line)}</p>`).join("") + "</details>" : "") +
+      `<div class="path-tabs">${tabs.join("")}</div>` +
       (sourceLevels ? `<p>From ${escapeHtml(sourceLevels.label)} ${button("All starts", "all", 0)}</p>` : "") +
       rows.map((r, i) => {
         const name = r.name && r.name !== r.label ? r.name + " → " + r.label : r.label;
@@ -183,13 +187,19 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       if (result) {
         saved = undefined; sync(true);
         const path = current?.path;
-        message.textContent = path?.status === "no-path" ? "No path between these endpoints." : "Query applied.";
+        message.textContent = path?.status === "no-path" ? "No path between these endpoints." : path?.boundaryDiagnosticCount
+          ? "Partial path: unresolved logic boundaries. See Path information." : "Query applied.";
         const partial = path?.reasons.length || path?.endpointsTruncated;
         if (partial || path?.unknownDistanceCount) {
           try { log("warning", "graph", partial ? "Show Path returned partial results" : "Some Show Path distances are unknown", { ...owner.diagnostic,
             operation: "show-path.apply", code: partial ? "show-path.partial" : "show-path.distance-unknown",
             reasons: path.reasons, endpointsTruncated: path.endpointsTruncated, unknownDistanceCount: path.unknownDistanceCount,
-            startCount: path.startCount, endCount: path.endCount, nodeCount: path.nodeIds.size, wireCount: path.edgeIds.size }); } catch {}
+            startCount: path.startCount, endCount: path.endCount, nodeCount: path.nodeIds.size, wireCount: path.edgeIds.size,
+            boundaryDiagnosticCount: path.boundaryDiagnosticCount || 0,
+            boundaryDiagnosticsTruncated: Boolean(path.boundaryDiagnosticsTruncated ||
+              path.boundaryDiagnosticCount > SHOW_PATH_POLICY.maximumBoundaryDiagnostics),
+            boundaryDiagnostics: (path.boundaryDiagnostics || []).slice(0, SHOW_PATH_POLICY.maximumBoundaryDiagnostics)
+              .map(({ source, ...diagnostic }) => ({ ...diagnostic, inference: source })) }); } catch {}
         }
       }
     } catch (error) {
@@ -285,6 +295,8 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     });
     return {section, page:page + 1, status:path.status, partial:path.status === "partial" || Boolean(path.endpointsTruncated),
       reasons:path.reasons, starts:path.startCount,
+      boundaryDiagnostics:path.boundaryDiagnostics || [], boundaryDiagnosticCount:path.boundaryDiagnosticCount || 0,
+      boundaryDiagnosticsTruncated:Boolean(path.boundaryDiagnosticsTruncated),
       ends:path.endCount, from:sourceLevels?.label || null, entries};
   }
   function searchAt(term, targetPage) {

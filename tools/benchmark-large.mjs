@@ -36,7 +36,7 @@ console.log(JSON.stringify({
 
 async function runOnce(source) {
   const parse = measure(() => parseVerilog(source));
-  const graph = measure(() => buildSchematicGraph(parse.value.modules[0]));
+  const graph = measure(() => buildSchematicGraph(parse.value.modules[0], { builtinCellRecognition: providerId !== "simple-layered" }));
   const layout = await measureAsync(() => layoutProductGraph(provider, graph.value));
   const svg = measure(() => renderSchematicSvg(layout.value));
   const progressivePlan = measure(() => createProgressiveSchematicRenderPlan(layout.value));

@@ -1,19 +1,21 @@
-import { CELL_CONFIG_GATE_KINDS, canonicalCellType } from "../../infer/cellConfig.js";
+import { CELL_CONFIG_GATE_KINDS } from "../../infer/cellConfig.js";
 import { inferCellKind, inferPinDirection } from "../../infer/defaultCellRules.js";
+import { matchBuiltinCell } from "../../infer/builtin_cells.js";
 
 export function collectCellTypeSummary(design, cellType) {
-  const type = canonicalCellType(cellType);
+  const type = String(cellType || "");
   const pins = new Map();
   let instanceCount = 0;
   for (const module of design?.modules || []) {
     for (const cell of module.cells || []) {
-      if (canonicalCellType(cell.type) !== type) continue;
+      if (cell.type !== type) continue;
       instanceCount += 1;
       for (const pin of cell.pins || []) {
         const name = pin.pinDisplayName || pin.pin;
-        const current = pins.get(name) || { name, canonicalName: pin.pin, count: 0 };
+        const current = pins.get(pin.pin) || { name, canonicalName: pin.pin, count: 0 };
+        if (name === pin.pin || (current.name !== pin.pin && name < current.name)) current.name = name;
         current.count += 1;
-        pins.set(name, current);
+        pins.set(pin.pin, current);
       }
     }
   }
@@ -25,15 +27,36 @@ export function collectCellTypeSummary(design, cellType) {
   };
 }
 
-export function createInferredCellDefinition(summary) {
-  const inferredKind = inferCellKind(summary.cellType).kind;
+export function createInferredCellDefinition(summary, { builtinCellRecognition = true, preferAutomatic = false } = {}) {
+  const match = builtinCellRecognition ? matchBuiltinCell({ type: summary.cellType,
+    pins: [...new Set(summary.pins.map((pin) => pin.canonicalName))].map((pin) => ({ pin })) }) : { definition: null, reason: null };
+  const builtin = match.definition;
+  const inferredKind = builtin?.kind || (match.reason ? "blackbox" : inferCellKind(summary.cellType).kind);
   const gateKind = inferredKind === "dff" ? "REGISTER" : inferredKind.toUpperCase();
   return {
     displayName: summary.displayName,
-    gateKind: CELL_CONFIG_GATE_KINDS.includes(gateKind) ? gateKind : "BLACKBOX",
+    gateKind: builtin && preferAutomatic ? "AUTO" : CELL_CONFIG_GATE_KINDS.includes(gateKind) ? gateKind : "BLACKBOX",
     pins: Object.fromEntries(summary.pins.map((pin) => [
       pin.canonicalName,
-      inferPinDirection(pin.canonicalName, summary.cellType).direction
+      builtin?.pins[pin.canonicalName]?.direction || inferPinDirection(pin.canonicalName, summary.cellType).direction
     ]))
   };
+}
+
+export function createCellDefinitionDraft(summary, saved, options = {}) {
+  const inferred = createInferredCellDefinition(summary, { ...options, preferAutomatic: true });
+  return {
+    inferredPins: inferred.pins,
+    savedPins: saved?.pins || {},
+    allowAutomatic: inferred.gateKind === "AUTO" || saved?.gateKind === "AUTO",
+    definition: saved?.gateKind === "AUTO" ? { ...saved, pins: { ...inferred.pins, ...saved.pins } } : saved || inferred
+  };
+}
+
+export function prepareCellDefinitionSave(definition, draft) {
+  if (definition.gateKind !== "AUTO") return definition;
+  // Displayed defaults remain automatic; existing user overrides remain explicit.
+  const pins = Object.fromEntries(Object.entries(definition.pins).filter(([pin, direction]) =>
+    Object.hasOwn(draft.savedPins, pin) || direction !== draft.inferredPins[pin]));
+  return { ...definition, pins };
 }

@@ -206,8 +206,11 @@ await runBrowserTest(async ({ browser, url }) => {
     await add("a", "starts", /^a · pi/); await add("w", "ends", /^w · po/); await apply();
     assert.match(await page.locator("#pathReportBody").textContent(), /No path.*unreachable/);
     await page.addInitScript(() => {
+      const injected = "ngb.test.obsolete-path-injected";
+      if (sessionStorage.getItem(injected)) return;
       const key = "ngb.domain-workspace.v1", value = JSON.parse(sessionStorage.getItem(key));
       value.focus.showPath.starts = ["obsolete-pi"]; sessionStorage.setItem(key, JSON.stringify(value));
+      sessionStorage.setItem(injected, "true");
     });
     await page.reload();
     await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Loaded path.blif"));
@@ -234,7 +237,170 @@ await runBrowserTest(async ({ browser, url }) => {
     const inputs = await page.locator("#pathReportBody .path-row span").allInnerTexts();
     assert.deepEqual(inputs.map((row) => row.split("\n").slice(0, 2)), ["a", "b", "c", "s"].map((name) =>
       [name, "To selected end " + (name === "s" ? 2 : 4) + " · From start 0 · visible"]));
+    // The mapped no-library regression must exercise the live product query,
+    // not a hand-built graph that already labels AOI/OAI as combinational.
+    await page.locator("#fileInput").setInputFiles(fileURLToPath(new URL("../fixtures/mapped/sop/sop_002_mapped.v", import.meta.url)));
+    await page.locator('#schematicMount [data-node-id="cell:_203_"]').waitFor();
+    async function pathSnapshot() {
+      await open();
+      await action("tab-starts").click();
+      return {
+        nodes: await page.locator('#schematicMount [data-node-id]').evaluateAll((els) => [...new Set(els.map((el) => el.dataset.nodeId))].sort()),
+        wires: await page.locator('#schematicMount [data-edge-id]').evaluateAll((els) => [...new Set(els.map((el) => el.dataset.edgeId))].sort()),
+        starts: await page.locator('#pathReportBody .path-row span').allInnerTexts(),
+        summary: await page.locator('#pathReportBody .path-report-summary').innerText()
+      };
+    }
+    await add("cell:_203_", "ends", /^_203_ · /); await apply();
+    const sopCell = await pathSnapshot();
+    for (const id of ["cell:_200_", "cell:_201_", "cell:_202_", "cell:_162_"]) assert.ok(sopCell.nodes.includes(id), id);
+    assert.match(sopCell.summary, /^complete/);
+    assert.ok(sopCell.starts.every((row) => !row.includes("blackbox")));
+    for (const [term, match] of [["_203_.ZN", /^_203_\.ZN · pin/], ["fanout_comb[0]", /^fanout_comb\[0\] · net/]]) {
+      await action("remove-ends").click();
+      await add(term, "ends", match); await apply();
+      assert.deepEqual(await pathSnapshot(), sopCell, "cell, pin and unique-driver net must select the same single-output cone");
+    }
+    await page.locator("#fileInput").setInputFiles(file("builtin_logic.v",
+      "module builtin_logic(input a,input b,input c,output z); wire n; sg13g2_and2_1 G(.A(a),.B(b),.X(n)); AOI21_X1 C(.A(n),.B1(b),.B2(c),.ZN(z)); endmodule"));
+    await page.locator('#schematicMount [data-node-id="cell:C"] .node-shape').first().click();
+    await page.locator('[data-inspector-tab="attributes"]').click();
+    assert.match(await page.locator("#selectionDetails").innerText(), /builtin/);
+    assert.match(await page.locator("#selectionDetails").innerText(), /complex/);
+    assert.match(await page.locator("#selectionDetails").innerText(), /Inputs for ZN/);
+    await page.locator('#schematicMount [data-node-id="cell:G"] .node-shape').first().click();
+    await page.locator("#editCellDefinitionButton").click();
+    assert.equal(await page.locator("#cellDefinitionGateKind").inputValue(), "AUTO");
+    assert.equal(await page.locator('#cellDefinitionBody [data-cell-config-pin="X"]').inputValue(), "output");
+    await page.locator("#cancelCellDefinitionButton").click();
+    await add("output:z", "ends", /^z · output/); await apply();
+    const builtinPath = await pathSnapshot();
+    assert.match(builtinPath.summary, /^complete/);
+    for (const id of ["cell:G", "cell:C", "input:a", "input:b", "input:c"]) assert.ok(builtinPath.nodes.includes(id), id);
+    async function editComplexCell() {
+      await page.locator('#schematicMount [data-node-id="cell:C"] .node-shape').first().click();
+      await page.locator("#editCellDefinitionButton").click();
+    }
+    async function commitCellDefinition(selector = '#cellDefinitionForm button[type="submit"]') {
+      await page.evaluate(() => { window.beforeCellConfigSvg = document.querySelector("#schematicMount svg"); });
+      await page.locator(selector).click();
+      await page.waitForFunction(() => document.querySelector("#schematicMount svg") &&
+        document.querySelector("#schematicMount svg") !== window.beforeCellConfigSvg);
+    }
+    await editComplexCell();
+    assert.equal(await page.locator("#cellDefinitionGateKind").inputValue(), "AUTO");
+    await page.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "netlistGraphBuilder.cellConfig.v1") {
+          Storage.prototype.setItem = original;
+          throw Object.assign(new Error("injected Cell Config save failure", { cause: new Error("storage test cause") }),
+            { code: "cell-config.test-storage" });
+        }
+        return original.call(this, key, value);
+      };
+    });
+    await page.locator('#cellDefinitionForm button[type="submit"]').click();
+    assert.equal(await page.locator("#cellDefinitionDialog").isVisible(), true);
+    await page.locator("#cancelCellDefinitionButton").click();
+    const configFailures = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse)
+      .filter((row) => row.details?.code === "cell-config.test-storage");
+    assert.equal(configFailures.length, 1);
+    assert.equal(configFailures[0].details.operation, "save-cell-config");
+    assert.equal(configFailures[0].details.cellType, "AOI21_X1");
+    assert.equal(configFailures[0].details.moduleName, "builtin_logic");
+    assert.equal(configFailures[0].details.error.cause.message, "storage test cause");
+    if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await page.locator("#toggleProcessLogButton").click();
+    const configLogRow = page.locator("#processLogList li").filter({ hasText: "injected Cell Config save failure" }).last();
+    await configLogRow.locator("summary").click();
+    assert.deepEqual(JSON.parse(await configLogRow.locator("details[open] pre").innerText()), configFailures[0].details);
+    await page.locator("#closeProcessLogButton").click();
+    assert.deepEqual(await pathSnapshot(), builtinPath);
+    await editComplexCell(); await commitCellDefinition();
+    assert.deepEqual(await pathSnapshot(), builtinPath, "saving an inferred complex cell must preserve its full cone");
+    await editComplexCell();
+    await page.locator("#cellDefinitionDisplayName").fill("Renamed complex cell");
+    await commitCellDefinition();
+    assert.deepEqual(await pathSnapshot(), builtinPath, "display-only edits must preserve automatic dependencies");
+    const savedAutomatic = await page.evaluate(() => JSON.parse(localStorage.getItem("netlistGraphBuilder.cellConfig.v1")).cells.AOI21_X1);
+    assert.deepEqual(savedAutomatic, { displayName: "Renamed complex cell", gateKind: "AUTO", pins: {} });
+    await reloadPath();
+    assert.deepEqual(await pathSnapshot(), builtinPath, "persisted Auto survives reload");
+    await editComplexCell();
+    await page.locator("#cellDefinitionGateKind").selectOption("BLACKBOX");
+    await commitCellDefinition();
+    assert.deepEqual((await pathSnapshot()).nodes, ["cell:C", "output:z"]);
+    await editComplexCell(); await commitCellDefinition("#deleteCellDefinitionButton");
+    assert.deepEqual(await pathSnapshot(), builtinPath, "deleting an explicit blackbox restores verified recognition");
+    await page.locator("#fileInput").setInputFiles(file("unsupported_expression.v",
+      "module unsupported_expression(input a,input b,input c,output z); AND2_X1 EXPR(.A1(a & b),.A2(c),.ZN(z)); endmodule"));
+    await page.locator('#schematicMount [data-node-id="cell:EXPR"]').waitFor();
+    await add("output:z", "ends", /^z · output/); await apply();
+    assert.match(await page.locator('#pathReportBody .path-report-summary').innerText(), /^partial/);
+    const expressionWarnings = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse)
+      .filter((row) => row.details?.code === "show-path.partial" && row.details.moduleName === "unsupported_expression");
+    assert.equal(expressionWarnings.length, 1);
+    assert.equal(expressionWarnings[0].details.operation, "show-path.apply");
+    assert.ok(expressionWarnings[0].details.documentId);
+    assert.equal(expressionWarnings[0].details.boundaryDiagnostics[0].code, "unverified-cell-pins");
+    assert.match(expressionWarnings[0].details.boundaryDiagnostics[0].reason, /verified combinational cell interface/);
+    if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await page.locator("#toggleProcessLogButton").click();
+    const expressionLogRow = page.locator("#processLogList li").filter({ hasText: "Show Path returned partial results" }).last();
+    await expressionLogRow.locator("summary").click();
+    assert.deepEqual(JSON.parse(await expressionLogRow.locator("details[open] pre").innerText()), expressionWarnings[0].details);
+    await page.locator("#closeProcessLogButton").click();
+    await page.locator("#fileInput").setInputFiles(file("mismatched_builtin.v",
+      "module mismatched_builtin(input a,input b,output z); AND2_X1 BAD(.A1(a),.OTHER(b),.ZN(z)); endmodule"));
+    await page.locator('#schematicMount [data-node-id="cell:BAD"]').waitFor();
+    const cellWarnings = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse)
+      .filter((row) => row.details?.code === "cell.interface-mismatch" && row.details.moduleName === "mismatched_builtin");
+    assert.equal(cellWarnings.length, 1);
+    assert.equal(cellWarnings[0].details.operation, "cell.recognize");
+    assert.equal(cellWarnings[0].details.diagnostics[0].instance, "BAD");
+    assert.ok(cellWarnings[0].details.documentId && cellWarnings[0].details.requestId);
+    if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await page.locator("#toggleProcessLogButton").click();
+    const cellLogRow = page.locator("#processLogList li").filter({ hasText: "cell interface(s) could not be verified" }).last();
+    await cellLogRow.locator("summary").click();
+    assert.deepEqual(JSON.parse(await cellLogRow.locator("details[open] pre").innerText()), cellWarnings[0].details);
+    await page.locator("#closeProcessLogButton").click();
+    await add("output:z", "ends", /^z · output/); await apply();
+    assert.match(await page.locator('#pathReportBody .path-report-summary').innerText(), /^partial/);
+    assert.match(await download("#exportSvgButton"), /unverified-cell-pins/);
+    await page.locator("#fileInput").setInputFiles(file("unknown_logic.v",
+      "module unknown_logic(input a,output z); MYSTERY U(.A(a),.Y(z)); endmodule"));
+    await page.locator('#schematicMount [data-node-id="cell:U"]').waitFor();
+    await add("output:z", "ends", /^z · output/); await apply();
+    assert.match(await page.locator("#pathMessage").innerText(), /Partial path.*unresolved logic boundaries/);
+    const logicDetails = page.locator("#pathReportBody .path-logic-boundaries");
+    await logicDetails.locator("summary").click();
+    assert.match(await logicDetails.innerText(), /Unresolved logic boundaries \(1\).*U\.Y.*MYSTERY.*pin Y/s);
+    const unknownSvg = await download("#exportSvgButton");
+    assert.match(unknownSvg, /Unresolved logic boundaries \(1\)/);
+    assert.match(unknownSvg, /U\.Y.*MYSTERY.*pin Y/);
+    const boundaryWarnings = () => download("#exportProcessLogButton").then((text) => text.trim().split(/\r?\n/).map(JSON.parse)
+      .filter((row) => row.details?.code === "show-path.partial" && row.details.moduleName === "unknown_logic"));
+    const boundaryLogs = await boundaryWarnings();
+    assert.equal(boundaryLogs.length, 1);
+    assert.equal(boundaryLogs[0].level, "warning");
+    assert.equal(boundaryLogs[0].details.operation, "show-path.apply");
+    assert.equal(boundaryLogs[0].details.boundaryDiagnosticCount, 1);
+    assert.equal(boundaryLogs[0].details.boundaryDiagnosticsTruncated, false);
+    const boundaryDiagnostic = boundaryLogs[0].details.boundaryDiagnostics[0];
+    assert.equal(boundaryDiagnostic.nodeId, "cell:U");
+    assert.equal(boundaryDiagnostic.cellType, "MYSTERY");
+    assert.equal(boundaryDiagnostic.pin, "Y");
+    assert.ok(boundaryDiagnostic.reason && boundaryDiagnostic.inference);
+    if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await page.locator("#toggleProcessLogButton").click();
+    const boundaryLogRow = page.locator("#processLogList li").filter({ hasText: "Show Path returned partial results" }).last();
+    await boundaryLogRow.locator("summary").click();
+    assert.deepEqual(JSON.parse(await boundaryLogRow.locator("details[open] pre").innerText()), boundaryLogs[0].details);
+    await page.locator("#closeProcessLogButton").click();
+    // An explicitly selected blackbox output is a valid query source.
+    await add("U.Y", "starts", /^U\.Y · pin/); await apply();
+    assert.match(await page.locator('#pathReportBody .path-report-summary').innerText(), /^complete/);
+    assert.equal(await logicDetails.count(), 0);
+    assert.equal((await boundaryWarnings()).length, 1, "an intentional boundary must not add a warning");
     assert.deepEqual(errors, []);
-    console.log("Show Path Netlist/AIG/Compare, levels, refresh, undo, clear, JSONL and SVG passed.");
+    console.log("Show Path Netlist/AIG/Compare, mapped SOP endpoints, unresolved boundaries, levels, refresh, undo, clear, JSONL and SVG passed.");
   } finally { await page.close(); }
 }, { root, chromium, executablePath: process.env.NGB_CHROME });

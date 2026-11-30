@@ -18,7 +18,9 @@ export function preserveAliasDriverAmbiguity(normalized, raw) {
 }
 
 export const fixedOutput = (node, pin) => node?.kind === "constant" || node?.libraryInfo?.logicStatus === "constant" ||
-  /^[01]$/.test(node?.libraryInfo?.functions?.[pin]?.trim?.() || "");
+  /^[01]$/.test(node?.libraryInfo?.functions?.[pin]?.trim?.() || "") ||
+  (node?.inferenceSource === "builtin" && !node.hasExplicitGateKind && node.builtinInfo?.status === "combinational" &&
+    node.builtinInfo.outputs?.[String(pin).replace(/^\\/, "")]?.length === 0);
 
 export function sourceIndex(graph) {
   let index = sourceIndexes.get(graph);

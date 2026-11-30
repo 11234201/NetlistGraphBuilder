@@ -193,7 +193,7 @@ test("Single and Compare route the same external fanout continuation", async () 
 });
 
 test("Simple retains its frozen Focused source projection", async () => {
-  const fullGraph = buildWorkspaceGraph(sharedFanoutModule);
+  const fullGraph = buildWorkspaceGraph(sharedFanoutModule, { builtinCellRecognition: false });
   const legacy = selectWorkspaceGraphView(fullGraph, { ...sharedFanoutOptions, preserveLegacyProjection: true });
   const simple = await buildModuleWorkspace({ module: sharedFanoutModule, preparedFullGraph: fullGraph,
     layoutProvider: getLayoutProvider("simple-layered"), viewMode: "focused", focusedRootNodeIds: sharedFanoutOptions.rootNodeIds,

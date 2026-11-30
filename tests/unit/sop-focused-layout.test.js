@@ -75,7 +75,7 @@ async function loadFocusedGraph() {
   focusedGraphPromise ??= readFile(sop015Url, "utf8").then((source) => {
     const design = parseVerilog(source);
     const module = design.modules.find((candidate) => candidate.name === "tc");
-    const fullGraph = buildWorkspaceGraph(module);
+    const fullGraph = buildWorkspaceGraph(module, { builtinCellRecognition: false });
     return selectWorkspaceGraphView(fullGraph, {
       preserveLegacyProjection: true, // Frozen Simple input; keep the original geometry assertions.
       viewMode: "focused",

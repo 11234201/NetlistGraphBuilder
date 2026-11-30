@@ -60,4 +60,11 @@ add_subdirectory("%s/native" ngb)
     run("cmake", "--build", root / "parent-build", "--target", "ngb", "-j2")
     run("cmake", "--install", root / "parent-build", "--prefix", root / "disabled-install")
     assert not (root / "disabled-install").exists()
-print("CMake standalone, no-op, add/remove/change assets, install and EDA add_subdirectory passed")
+
+    # A release must fail closed if the required catalogue attribution is absent.
+    (checkout / "src/infer/builtin_cell_catalog_notice.txt").unlink()
+    missing_notice = subprocess.run(["cmake", "--build", str(build), "-j2"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=30)
+    assert missing_notice.returncode != 0, "missing catalogue notice was silently omitted"
+    assert "builtin_cell_catalog_notice.txt" in missing_notice.stdout, missing_notice.stdout
+print("CMake standalone, no-op, add/remove/change assets, install, EDA add_subdirectory and required notice checks passed")

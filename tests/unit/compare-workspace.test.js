@@ -131,6 +131,7 @@ test("compare workspace reports side lifecycle and cancels stale async layouts",
   const statuses = [];
   const controller = new AbortController();
   const provider = {
+    id: "simple-layered",
     layout(graph) {
       return new Promise((resolve) => pending.push(() => resolve(getLayoutProvider("simple-layered").layout(graph))));
     }

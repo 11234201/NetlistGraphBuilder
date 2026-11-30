@@ -11,11 +11,13 @@ import { cancelSchematicRender } from "../render/progressiveSvgRenderer.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { createCompareSideTiming } from "./compare_side_timing.js";
 import { createTimingMatchReporter } from "./timing_match_log.js";
+import { createCellRecognitionReporter } from "./cell_recognition_log.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createCompareWorkspaceController({ state, elements, services }) {
   const reportTiming = createTimingMatchReporter();
+  const reportCells = createCellRecognitionReporter();
   const log = (...entry) => writeProcessLogSafely(services.logProcess, ...entry);
   function renderCompareModuleOptions() {
     renderModuleChoices(elements.leftModuleSelect, state.design.modules);
@@ -334,6 +336,8 @@ export function createCompareWorkspaceController({ state, elements, services }) 
       for (const side of ["left", "right"]) {
         reportTiming(services.logProcess, workspace.fullGraphs[side], state.compare.sideTiming?.[side] || state.timing,
           { document: state.document, side, requestId: renderRequest.id });
+        reportCells(services.logProcess, workspace.fullGraphs[side], { document: state.document, side,
+          requestId: renderRequest.id, provider: services.getCurrentLayoutProvider().id });
       }
       state.compare.workspaceIdentity = options.pathCandidate || options.focusCandidate ? createCompareWorkspaceIdentity(state, services.readCellLibrary?.()) : options.workspaceIdentity || null;
       services.applyCompareHighlights();

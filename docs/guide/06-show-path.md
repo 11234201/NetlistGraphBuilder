@@ -35,6 +35,12 @@
 - **仅指定 Ends（留空 Starts）**：向扇入方向回溯至自动起点（`Auto starts`）。
 - 报告同步列出自动边界、不可达端点与预算截断情况。
 
+无 Liberty 时，Show Path 可按已验证的类型与引脚规则贯穿 AND/OR、AOI/OAI 等组合单元。分析依赖与图形符号分别处理，因此矩形显示的单元仍可能具有已知组合连接。对于已识别的单输出组合单元，选择 cell、它的输出 pin 或对应唯一驱动 net，得到相同的逻辑锥和级数。
+
+自动追踪遇到无法确定的输入→输出依赖时，结果标为 `partial`，并在 **`Unresolved logic boundaries`** 中列出具体单元、类型、引脚、停止原因和推断来源。此处是逻辑语义边界，与 `Boundaries` 页签中的 Focused 显示裁剪分开；界面及 SVG 最多展示 32 条停止详情，并保留总数。Process Log 的 `show-path.apply` 警告提供同一查询的有界诊断，导出 JSONL 后可继续核对。
+
+寄存器 Q 是组合区段的起点，追踪不会穿越至 D/CK；未展开的子模块仍保留层次边界。显式选择黑盒输出作为 Start，或黑盒输入/单元作为 End，是合法的边界查询，不会仅因这个主动选择而报告不完整。
+
 ### 逻辑级数（Logic Levels）阅读方式
 
 - **比较各输入到选定终点的距离**：把目标输出加入 `Ends`，留空 `Starts`，点击 `Apply`，在 `Path information → Auto starts` 查看每个输入的 **`To selected end`**。存在多终点或不等长路径时，显示 `最短…最长` 级数区间。
@@ -75,6 +81,13 @@
 2. 打开 `Show Path`，搜索 `y`，点击 `po` 行的 `End +`，留空 `Starts` 并点击 `Apply`。
 3. 在 `Path information → Auto starts` 中可以看到各主输入到 `y` 的逻辑级数：`a = 4`、`b = 4`、`c = 4`、`s = 2`。
 4. 使用 `Focused` 仅保留其中一个输入，其余输入在报告中仍完整保留并标记为 `outside Focused`。
+
+### 示例 3：无 Liberty 的 SOP 组合逻辑追踪
+
+1. 打开 [`sop_002_mapped.v`](../../tests/fixtures/mapped/sop/sop_002_mapped.v)，使用模块 `tc` 的 Whole 视图，不加载 Liberty。
+2. 打开 `Show Path`，将 cell `_203_` 加入 `Ends`，留空 `Starts` 并点击 `Apply`。
+3. 回溯应贯穿 `_201_`、`_202_`、`_162_`，到达输入或寄存器输出边界，而非停在这些组合单元的输出。
+4. 分别将 End 替换为 pin `_203_.ZN` 和 net `fanout_comb[0]`，路径成员和自动起点的级数应与选择 cell 时一致。
 
 ---
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { workbenchCall } from "../../tools/workbench_ipc.mjs";
@@ -13,14 +13,25 @@ const inputs = join(scratch, "inputs with spaces");
 await mkdir(inputs);
 const netlistPath = join(inputs, "design one.v");
 const configPath = join(inputs, "cells one.json");
+const autoConfigPath = join(inputs, "automatic cells.json");
 const badConfigPath = join(inputs, "bad cells.json");
+const badGateKindPath = join(inputs, "bad gate kind.json");
 await writeFile(netlistPath, "module top(input a, output y); BUF u0 (.A(a), .Y(y)); endmodule\n", "utf8");
 await writeFile(configPath, JSON.stringify({
   kind: "netlist-cell-config",
   version: 1,
   cells: { BUF: { displayName: "BUF", gateKind: "BUF", pins: { A: "input", Y: "output" } } }
 }), "utf8");
+await writeFile(autoConfigPath, JSON.stringify({
+  kind: "netlist-cell-config", version: 1,
+  cells: { BUF: { displayName: "Automatic buffer", gateKind: "AUTO", pins: {} },
+    AND2_X1: { displayName: "Adjusted AND", gateKind: "AUTO", pins: { A1: "unknown" } } }
+}), "utf8");
 await writeFile(badConfigPath, "{}", "utf8");
+await writeFile(badGateKindPath, JSON.stringify({
+  kind: "netlist-cell-config", version: 1,
+  cells: { BUF: { gateKind: "AUTOMATIC", pins: {} } }
+}), "utf8");
 
 try {
   // Preserve the symlink in import.meta.url so this also tests a linked checkout.
@@ -28,33 +39,52 @@ try {
   await symlink(root, linkedRoot, process.platform === "win32" ? "junction" : "dir");
   await verifyLauncher(process.execPath, ["--preserve-symlinks-main", join(linkedRoot, "tools/serve.mjs")], "node");
   await verifyLauncher(pythonCommand, ["tools/serve.py"], "python");
+  await verifyLauncher(process.execPath, ["tools/serve.mjs"], "node", autoConfigPath);
+  await verifyLauncher(pythonCommand, ["tools/serve.py"], "python", autoConfigPath);
   await verifySessionLifecycle(process.execPath, ["tools/serve.mjs"], "node");
   await verifySessionLifecycle(pythonCommand, ["tools/serve.py"], "python");
   await verifyForceStop();
   await verifyInvalidConfig(process.execPath, ["tools/serve.mjs"], "node");
   await verifyInvalidConfig(pythonCommand, ["tools/serve.py"], "python");
+  await verifyInvalidConfig(process.execPath, ["tools/serve.mjs"], "node", badGateKindPath);
+  await verifyInvalidConfig(pythonCommand, ["tools/serve.py"], "python", badGateKindPath);
   console.log("Launcher end-to-end checks passed for Node and Python.");
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }
 
-async function verifyInvalidConfig(command, prefix, label) {
-  const child = spawn(command, [...prefix, "--cell-config", badConfigPath, "--no-open"], {
-    cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
+async function verifyInvalidConfig(command, prefix, label, cellConfigPath = badConfigPath) {
+  const logs = join(scratch, `${label} invalid ${basename(cellConfigPath)} logs`);
+  const child = spawn(command, [...prefix, "--cell-config", cellConfigPath, "--no-open"], {
+    cwd: root, env: { ...process.env, NGB_LOG_DIR: logs }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"]
   });
-  let stderr = "";
+  let stdout = "", stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += chunk; });
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const code = await new Promise((resolveExit, rejectExit) => {
     child.once("error", rejectExit);
-    child.once("exit", resolveExit);
+    child.once("close", resolveExit);
   });
   assert.equal(code, 2, `${label} invalid config exit code`);
+  assert.equal(stdout, "", `${label} must reject invalid config before ready`);
   assert.match(stderr, /cell.config|schema|kind/i);
+  const records = stderr.split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
+  const failures = records.filter((row) => row.event === "startup.failed");
+  assert.equal(failures.length, 1, `${label} retains the owning startup error boundary`);
+  assert.equal(failures[0].level, "error");
+  assert.equal(failures[0].details.error.name, label === "python" ? "ValueError" : "LauncherArgumentError");
+  assert.match(failures[0].details.error.stack, label === "python" ? /validate_cell_config/ : /createStartupManifest/);
+  assert.equal(records.some((row) => ["server.ready", "process.uncaught"].includes(row.event)), false);
+  if (cellConfigPath === badGateKindPath) assert.match(failures[0].details.error.message, /gate kind/i);
+  const files = (await readdir(logs)).filter((name) => name.endsWith(".error.jsonl"));
+  assert.equal(files.length, 1);
+  const exported = (await readFile(join(logs, files[0]), "utf8")).split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(exported.filter((row) => row.event === "startup.failed"), failures);
 }
 
-async function verifyLauncher(command, prefix, label) {
+async function verifyLauncher(command, prefix, label, cellConfigPath = configPath) {
   const args = [...prefix,
-    "--netlist", netlistPath, "--cell-config", configPath,
+    "--netlist", netlistPath, "--cell-config", cellConfigPath,
     "--module", "top", "--focus", "u0",
     "--fanin-depth", "2", "--fanout-depth", "1",
     "--port", "0", "--no-open"
@@ -66,6 +96,7 @@ async function verifyLauncher(command, prefix, label) {
     assert.equal(ready.host, "127.0.0.1");
     assert.ok(Number.isInteger(ready.port) && ready.port > 0, `${label} must report the selected port`);
     assert.equal(ready.startup.netlist, "design one.v");
+    assert.equal(ready.startup.cellConfig, basename(cellConfigPath));
     assert.equal(ready.startup.focus, "u0");
     assert.equal(JSON.stringify(ready).includes("module top"), false);
     if (label === "node") {
@@ -77,6 +108,8 @@ async function verifyLauncher(command, prefix, label) {
     assert.equal(response.status, 200);
     const manifest = await response.json();
     assert.equal(manifest.inputs.netlist.text.includes("BUF u0"), true);
+    assert.equal(manifest.inputs.cellConfig.name, basename(cellConfigPath));
+    assert.deepEqual(JSON.parse(manifest.inputs.cellConfig.text), JSON.parse(await readFile(cellConfigPath, "utf8")));
     assert.deepEqual(manifest.target, { module: "top", focus: "u0", faninDepth: 2, fanoutDepth: 1 });
   } finally {
     if (child.pid && child.exitCode === null && child.signalCode === null) {

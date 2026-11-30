@@ -2,29 +2,42 @@ import { inferCellKind, inferPinDirection, ensureFallbackCellPinDirections } fro
 import { resolveCellConfigDefinition, toInternalGateKind } from "./cellConfig.js";
 import { findLibertyCell } from "./liberty_model.js";
 import { LIBERTY_LIMITS } from "../contracts/liberty.js";
+import { matchBuiltinCell } from "./builtin_cells.js";
 
 const own = (object, key) => Object.hasOwn(object || {}, key) ? object[key] : undefined;
 const known = (direction) => ["input", "output", "inout"].includes(direction);
 
-export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig = null, cellLibrary = null, overrides = {} } = {}) {
+export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig = null, cellLibrary = null, overrides = {},
+  builtinCellRecognition = true } = {}) {
   const configured = moduleDefinition ? null : resolveCellConfigDefinition(cellConfig, cell.type);
+  const configuredKind = configured && configured.gateKind !== "AUTO";
   const libraryCell = moduleDefinition ? null : findLibertyCell(cellLibrary, cell.type);
+  const match = builtinCellRecognition && !moduleDefinition && !cellLibrary
+    ? matchBuiltinCell(cell) : { definition: null, reason: null };
+  const builtinCell = match.definition;
+  const builtinRejection = configuredKind ? null : match.reason;
   const kind = moduleDefinition ? { kind: "module", source: "module-definition" }
-    : configured ? { kind: toInternalGateKind(configured.gateKind), source: "user-config" }
-      : libraryCell ? { kind: libraryCell.logic.kind, source: "library" } : inferCellKind(cell.type);
+    : configuredKind ? { kind: toInternalGateKind(configured.gateKind), source: "user-config" }
+      : libraryCell ? { kind: libraryCell.logic.kind, source: "library" }
+        : builtinCell ? { kind: builtinCell.kind, source: "builtin" }
+          : builtinRejection ? { kind: "blackbox", source: "unknown" } : inferCellKind(cell.type);
   const modulePorts = new Map((moduleDefinition?.ports || []).map((port) => [port.name, port]));
   const diagnostics = [];
   const warn = (code, message, pin = null) => {
     if (diagnostics.length < LIBERTY_LIMITS.maxDiagnostics) diagnostics.push({ code, severity: "warning", message,
-      instance: cell.instance, cellType: cell.type, pin, sourceName: cellLibrary.sourceName });
+      instance: cell.instance, cellType: cell.type, pin, sourceName: cellLibrary?.sourceName,
+      ...(code.startsWith("builtin-") && cell.span ? { span: cell.span } : {}) });
   };
+  if (builtinRejection) warn(builtinRejection, builtinRejection === "builtin-definition-conflict"
+    ? `${cell.type}: available libraries disagree on this cell; attach an explicit library to select its definition`
+    : `${cell.type}: connected pins do not match the built-in interface; automatic logic recognition is unavailable`);
   if (cellLibrary && !moduleDefinition && !libraryCell) {
     warn("library-missing-cell", `${cell.type} is absent from ${cellLibrary.sourceName}; configured or naming rules apply`);
   }
   if (moduleDefinition && findLibertyCell(cellLibrary, cell.type)) {
     warn("library-module-conflict", `${cell.type} has a real Verilog module definition; module identity and declared ports take precedence`);
   }
-  if (configured && libraryCell && kind.kind !== libraryCell.logic.kind) {
+  if (configuredKind && libraryCell && kind.kind !== libraryCell.logic.kind) {
     warn("library-kind-conflict", `${cell.type}: user-config ${kind.kind} takes precedence over library ${libraryCell.logic.kind}`);
   }
   let pinDirections = {};
@@ -34,6 +47,7 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
     const override = own(overrides, pin.pin) ?? own(overrides, displayName);
     const configuredDirection = own(configured?.pins, pin.pin) ?? own(configured?.pins, displayName);
     const libraryPin = own(libraryCell?.pins, pin.pin);
+    const builtinPin = own(builtinCell?.pins, pin.pin);
     if (libraryCell && !libraryPin && !own(libraryCell.powerPins, pin.pin)) {
       warn("library-missing-pin", `${cell.instance}.${displayName} is absent from library cell ${cell.type}`, pin.pin);
     }
@@ -51,7 +65,8 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
       warn("library-internal-pin", `${cell.instance}.${displayName} is an internal library pin; excluded from data connectivity`, pin.pin);
     } else if (own(libraryCell?.powerPins, pin.pin)) {
       direction = { direction: "unknown", source: "library", role: "power", libraryName: libraryCell.libraryName };
-    } else direction = inferPinDirection(pin.pin, cell.type);
+    } else if (builtinPin) direction = { ...builtinPin, source: "builtin" };
+    else direction = inferPinDirection(pin.pin, cell.type);
     if (libraryPin && known(libraryPin.direction) && ["override", "user-config"].includes(direction.source) && direction.direction !== libraryPin.direction) {
       warn("library-direction-conflict", `${cell.instance}.${displayName}: ${direction.source} ${direction.direction} takes precedence over library ${libraryPin.direction}`, pin.pin);
     }
@@ -64,5 +79,5 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
     }
     pinDirections = inferred;
   }
-  return { kind, pinDirections, libraryCell, diagnostics };
+  return { kind, pinDirections, libraryCell, builtinCell, builtinRejection, diagnostics };
 }

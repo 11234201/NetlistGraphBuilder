@@ -5,6 +5,7 @@ import { createGoldenController } from "../../src/app/golden_controller.js";
 import { createCellConfigUseCases } from "../../src/domains/netlist/cell_config_use_cases.js";
 import { createAppState } from "../../src/app/appState.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
+import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 import { createEmptyCellConfig, setCellConfigDefinition, serializeCellConfig } from "../../src/infer/cellConfig.js";
 
@@ -36,7 +37,8 @@ function configHarness(t, { save = (bundle) => bundle, refresh = () => {}, confi
   };
   const logged = logging();
   const controller = createCellConfigController({ state, elements, services: {
-    ...logged.services, cellConfigUseCases: createCellConfigUseCases({ save }), renderCompareGraphs: refresh
+    ...logged.services, cellConfigUseCases: createCellConfigUseCases({ save }), renderCompareGraphs: refresh,
+    getCurrentLayoutProvider: () => getLayoutProvider(state.layoutProviderId)
   } });
   controller.openSelectedCellDefinition();
   return { ...logged, controller, state, elements };

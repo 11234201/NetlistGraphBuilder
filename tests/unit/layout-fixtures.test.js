@@ -58,7 +58,7 @@ function loadFixtureLayouts() {
     const design = parseVerilog(await readFile(file, "utf8"));
     return design.modules.map((module) => {
       const graph = normalizeGraphAliases(
-        buildSchematicGraph(module, { moduleLibrary: design.modules }),
+        buildSchematicGraph(module, { moduleLibrary: design.modules, builtinCellRecognition: false }),
         { showAliases: false }
       );
       return {

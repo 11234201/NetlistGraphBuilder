@@ -795,11 +795,13 @@ void printUsage(const char* command) {
 int printLicenses() {
     const char* licensePaths[] = {
         "vendor/elkjs-0.11.1/LICENSE.md", "vendor/graphviz/VIZ-LICENSE.txt",
-        "vendor/graphviz/GRAPHVIZ-LICENSE.txt", "vendor/graphviz/EXPAT-LICENSE.txt", "native/vendor/nlohmann/LICENSE.txt"
+        "vendor/graphviz/GRAPHVIZ-LICENSE.txt", "vendor/graphviz/EXPAT-LICENSE.txt", "native/vendor/nlohmann/LICENSE.txt",
+        "src/infer/builtin_cell_catalog_notice.txt"
     };
     const char* labels[] = {
         "ELK.js 0.11.1 (EPL-2.0)", "Viz.js 3.31.0 (MIT)",
-        "Graphviz 16.1.0 (EPL-2.0)", "Expat 2.8.5 (MIT)", "JSON for Modern C++ 3.9.1 (MIT)"
+        "Graphviz 16.1.0 (EPL-2.0)", "Expat 2.8.5 (MIT)", "JSON for Modern C++ 3.9.1 (MIT)",
+        "Built-in cell interface catalogue (source attribution and notices)"
     };
     std::cout << "Netlist Graph Builder native launcher\n";
     for (std::size_t index = 0; index < sizeof(licensePaths) / sizeof(licensePaths[0]); ++index) {

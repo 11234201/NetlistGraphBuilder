@@ -108,9 +108,9 @@ PinConnection
 - 根据 `cell type` 推断逻辑门类别（`gate kind`）。
 - 根据 `pin name` 推断引脚方向（`input` / `output` / `inout`）。
 - 提供 `assign` 别名折叠建议。
-- 标记每个推断结果的来源与置信度（`library` / `rule` / `fallback` / `unknown` / `user-config`）。
+- 标记每个推断结果的来源（`library` / `builtin` / `rule` / `fallback` / `unknown` / `user-config`）。
 
-内置推断规则集中维护在 `src/infer/defaultCellRules.js`，用户自定义单元配置由 `src/infer/cellConfig.js` 管理并支持 JSON 导入导出。
+已验证库的精确类型、接口和逐输出依赖由 `src/infer/builtin_cells.js` 与生成的 `builtin_cell_catalog_data.js` 提供；未命中目录时保留 `defaultCellRules.js` 的旧命名规则。目录只含最小事实，不携带原始函数、时序或功耗表；来源、去重和冲突记录见 [库盘点](research/cell_library_inventory.md)。用户自定义单元配置由 `src/infer/cellConfig.js` 管理并支持 JSON 导入导出。
 
 ---
 
@@ -325,7 +325,13 @@ ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的
 
 `parser/liberty_lexer.js` 与 `liberty_parser.js` 是结构 reader：保留接口组、必要属性与 source span，扫描但不保存 timing/power 数组。`infer/liberty_model.js` 生成冻结 Library IR；`liberty_function.js` 做固定预算的布尔分类。库不嵌入 Verilog IR，不转写用户 Cell Config。
 
-`infer/cell_semantics.js` 是普通图与层次模板的共享字段解析入口。真实 module 定义保持身份和已声明方向；leaf 方向顺序为 override → user-config → library → rule/fallback，显式 unknown 保留。缺失接口和冲突产出诊断；`internal` 与 `pg_pin` 不参与外部数据连线。顺序/三态与未知 function 保守显示，原始 function 保留。
+`infer/cell_semantics.js` 是普通图与层次模板的共享字段解析入口。真实 module 定义保持身份和已声明方向；leaf 方向顺序为 override → user-config → library → builtin（无附件时）→ rule/fallback，显式 unknown 保留。缺失接口和冲突产出诊断；`internal` 与 `pg_pin` 不参与外部数据连线。顺序/三态与未知 function 保守显示，显式附件的原始 function 保留。
+
+Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，仅应用保存的显示名称与显式引脚方向覆盖。编辑器按 canonical pin 汇总，显示拼写差异不生成重复接口；新建内置类型定义默认选择 Auto，保存时只保留相对自动方向修改的引脚。显式 `BLACKBOX` 仍拥有优先级，旧定义不会被自动改写，Simple 的默认编辑行为保持不变。
+
+内置目录按 IR 的 canonical cell 名精确匹配，不再次去除转义前缀，并校验实际连接的标量引脚；可省略未连接的输出/电源，但缺失或被覆盖为未知的依赖输入不能证明组合贯穿。同名语义冲突从目录排除并禁止重新落入命名猜测；不匹配接口产生 `builtin-interface-mismatch`。门外形遵循独立的 `Gate symbols` 选项，默认 `rectangle`；`conventional` 为 AND/NAND/OR/NOR/XOR/XNOR/BUF/INV 提供标准符号。复杂/多输出/常量/锁存器/时钟门/三态/物理单元以 `builtinInfo` 保留明确类别；矩形外形不等于未知逻辑。详情面板显示类别、来源族和逐输出输入集合。显式 module、Cell Config、实例覆盖与 Liberty 附件保留优先级。
+
+`builtinCellRecognition` 在 full graph 构造前选择，纳入 full graph 和层次模板缓存身份。Single、Compare 和领域 query 对 Simple 或 `preserveLegacyProjection` 固定为 false，保持冻结的图、几何与诊断；不在布局之后改回旧推断。`cell_recognition_log.js` 在有效工作区成功挂载后按 Single/Compare 侧聚合一次识别警告，使用 `cell.recognize`/`cell.interface-mismatch`，保留文档、模块、请求、数量与有界样本；取消或过期工作不记录新图的警告。实际异常仍由原工作区/Show Path 操作边界以 `details.error` 记录。
 
 `domains/netlist/liberty_import.js` 独立拥有页面生命周期内的不可变附件。prepare 完整成功后原子提交，generation 和 AbortSignal 拒绝过期结果；解析失败保留快照。通用 `application/cooperative_task.js` 只驱动 iterator，UI 通过窄命令/查询导入、取消、卸载。main 只组合依赖，元素绑定归 `ui/workbench_elements.js`；Liberty 实施阶段曾将入口行数门限从 611 降为 530，工作台界面改造后当前门限进一步收紧为 470。
 
@@ -356,6 +362,10 @@ ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的
 ### Show Path 查询边界
 
 `analysis/path_query.js` 在领域适配器提供的有向连通图上做多源正向、反向可达和拓扑动态规划。Netlist 的输出 pin 独立计价，AIG 的反相属性及名称绑定保留在领域投影中。源图身份限定索引的生命周期，显式端点限定一次结果复用。每次查询从所选 Ends 或解析出的 Auto ends 反向计算各点到本次终点的最短和最长级数。查询提取路径成员并正向计算从起点到各点的级数，两种距离都先于 Focused 生成。布局使用真实可见成员与显示边界，结构分析仅使用可见的真实连接。
+
+Netlist Show Path 的逐输出组合依赖由 `infer/cell_connectivity.js` 只读解析，与绘图 `gateKind` 和重收敛角色分离。Liberty 函数与内置目录保留各输出的独立输入集合，常量输出使用空依赖；旧无库 AND/OR、AOI/OAI 规则仍校验受支持类型和引脚形态。模块身份、显式类型/方向覆盖及配置的既有优先级保留，附件中缺失或不支持的函数不能被内置目录静默替代。相同源图的分析不修改 IR、布局输入或 Simple 策略；替换库、配置或覆盖后，既有全图身份更新使路径索引失效。
+
+无法证明的组合贯穿只用于判断查询覆盖是否完整，不作为路径成员。自动追踪或双端连接被未知依赖阻断时产生 `partial` 及语义停止诊断；寄存器/模块边界和用户明确选择的合法黑盒起终点保留原边界语义。结果的 `boundaryDiagnostics` 最多保留 `SHOW_PATH_POLICY.maximumBoundaryDiagnostics` 条，并以 `boundaryDiagnosticCount`、`boundaryDiagnosticsTruncated` 表示总量与截断。UI 和 SVG 使用共享纯文本格式器展示单元、类型、pin、原因与推断来源，不将这些逻辑边界混入 Focused 的显示边界计数。`show-path.apply` 拥有者按查询聚合一次 warning，日志样本用 `inference` 保留来源类别以兼容既有脱敏器；错误仍通过 `details.error` 保留原异常，取消和过期查询不记录新画布的失败。
 
 AIG Search-first 会话保留完整源索引，空显示图跳过 DOT 投影与 Graphviz 调用。会话的布局策略记录是否延迟全图布局，清空筛选和刷新时按该策略恢复。
 

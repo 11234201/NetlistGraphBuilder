@@ -1,5 +1,5 @@
 import { svgElement, svgText, serializeSvgPrimitive } from "./svg_scene_renderer.js";
-import { levelText } from "../contracts/show_path.js";
+import { levelText, pathBoundaryReportLines } from "../contracts/show_path.js";
 
 const EXPORT_CSS = `
 :root { --wire: #64748b; --selected: #c2410c; }
@@ -72,6 +72,7 @@ function appendPathReport(markup, path, scope, display) {
     path.nodeIds.size + " nodes", path.edgeIds.size + " wires"].join(" · ")];
   if (display.boundaries) lines.push("Display boundaries: " + display.boundaries.length);
   if (display.truncated) lines.push("Focused budget reached");
+  lines.push(...pathBoundaryReportLines(path));
   for (const [title, rows, count, automatic] of [["Starts", path.starts, path.startCount, path.automaticStarts],
     ["Ends", path.ends, path.endCount, path.automaticEnds]]) {
     lines.push(title + " (" + count + (automatic ? ", automatic)" : ")"));

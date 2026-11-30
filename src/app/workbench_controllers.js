@@ -103,6 +103,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
     if (!query) return;
     const full = buildModuleFullGraph({ module, moduleLibrary: state.design.modules, graphOverrides, cellConfig: state.cellConfig,
       cellLibrary: services.readCellLibrary?.(), showAliases: state.showAliases,
+      layoutProvider: services.getCurrentLayoutProvider(),
       occurrenceRootModuleName: occurrence?.rootModuleName || null,
       occurrencePath: occurrence?.occurrencePath });
     services.netlistFeature.pathIndex(full).query({ ...query, enabled: true });

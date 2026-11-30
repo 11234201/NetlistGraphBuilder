@@ -93,6 +93,7 @@ test("live full-graph reuse follows document, session, revision and graph option
 test("module workspace preserves asynchronous provider boundaries", async () => {
   const provider = getLayoutProvider("simple-layered");
   const asyncProvider = {
+    id: provider.id,
     layout: (...args) => Promise.resolve(provider.layout(...args))
   };
   const workspacePromise = build({ layoutProvider: asyncProvider });
@@ -107,6 +108,7 @@ test("module workspace forwards cancellation and job identity across its layout 
   const controller = new AbortController();
   let received;
   const pending = build({signal: controller.signal, jobId: "h08-cancel", layoutProvider: {
+    id: "simple-layered",
     async layout(graph, options) {
       received = options;
       await Promise.resolve();

@@ -19,6 +19,7 @@ set(NGB_ASSETS
     "${NGB_SOURCE_ROOT}/index.html"
     "${NGB_SOURCE_ROOT}/styles.css"
     "${NGB_SOURCE_ROOT}/src/contracts/workbench_commands.json"
+    "${NGB_SOURCE_ROOT}/src/infer/builtin_cell_catalog_notice.txt"
     "${NGB_SOURCE_ROOT}/native/vendor/nlohmann/LICENSE.txt"
     ${NGB_SOURCE_ASSETS}
     "${NGB_SOURCE_ROOT}/vendor/elkjs-0.11.1/lib/elk.bundled.js"

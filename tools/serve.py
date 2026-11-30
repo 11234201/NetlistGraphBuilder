@@ -35,7 +35,7 @@ if os.name == "nt":
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
 HOST = "127.0.0.1"
 STARTUP_ENDPOINT = "/__ngb_startup__.json"
-GATE_KINDS = set(["AND", "OR", "MUX", "INV", "NAND", "NOR", "XOR", "XNOR", "BUF", "REGISTER", "BLACKBOX"])
+GATE_KINDS = set(["AUTO", "AND", "OR", "MUX", "INV", "NAND", "NOR", "XOR", "XNOR", "BUF", "REGISTER", "BLACKBOX"])
 PIN_DIRECTIONS = set(["input", "output", "inout", "unknown"])
 RUNNING = True
 

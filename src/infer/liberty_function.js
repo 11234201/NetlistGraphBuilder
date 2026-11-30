@@ -1,7 +1,9 @@
 export const LIBERTY_FUNCTION_LIMITS = Object.freeze({ maxLength: 4096, maxNodes: 256, maxDepth: 64, maxVariables: 8 });
 
-// Shared bounded parser for function classification and output-pin dependencies.
-export function parseLibertyFunction(source, inputNames) {
+// Runtime callers retain the eight-variable budget. Offline catalog validation
+// can explicitly request up to twelve variables (at most 4096 truth-table rows).
+export function parseLibertyFunction(source, inputNames, { maxVariables = LIBERTY_FUNCTION_LIMITS.maxVariables } = {}) {
+  if (!Number.isSafeInteger(maxVariables) || maxVariables < 0 || maxVariables > 12) throw new Error("invalid function variable budget");
   if (source.length > LIBERTY_FUNCTION_LIMITS.maxLength) throw new Error("function length limit");
   const pattern = /\s*(\\?[$A-Za-z_][$\w.\[\]:/\\-]*|[01]|[!'+|*&^()])/y;
   const tokens = [];
@@ -48,7 +50,7 @@ export function parseLibertyFunction(source, inputNames) {
   const tree = expression();
   if (cursor !== tokens.length) throw new Error("trailing function tokens");
   const names = [...variables].sort();
-  if (names.length > LIBERTY_FUNCTION_LIMITS.maxVariables) throw new Error("function variable limit");
+  if (names.length > maxVariables) throw new Error("function variable limit");
   return { tree, names };
 }
 

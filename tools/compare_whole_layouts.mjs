@@ -14,7 +14,6 @@ const source = await readFile(fixture, "utf8");
 const design = parseVerilog(source);
 const module = design.modules.find((item) => item.name === "tc") || design.modules[0];
 if (!module) throw new Error("No Verilog module found");
-const sourceGraph = buildSchematicGraph(module, { moduleLibrary: design.modules });
 const requestedProvider = process.env.LAYOUT_PROVIDER;
 const providers = [
   new SimpleLayeredLayoutProvider(),
@@ -35,6 +34,9 @@ const simpleLayoutPolicy = process.env.SIMPLE_WHOLE_PROPER_LAYERING === "1"
 const reports = [];
 
 for (const provider of providers) {
+  const sourceGraph = buildSchematicGraph(module, {
+    moduleLibrary: design.modules, builtinCellRecognition: provider.id !== "simple-layered"
+  });
   console.error(`[${provider.id}] layout start`);
   const startedAt = performance.now();
   const graph = await provider.layout(sourceGraph, provider.id === "simple-layered" && simpleLayoutPolicy

@@ -28,6 +28,7 @@ const design = parseVerilog(source);
 const module = design.modules.find((item) => item.name === "tc") ?? design.modules[0];
 report("parse", { cells: module?.cells.length || 0 });
 const fullGraph = buildWorkspaceGraph(module, {
+  builtinCellRecognition: false,
   moduleLibrary: design.modules,
   showAliases: false
 });
