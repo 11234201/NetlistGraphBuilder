@@ -212,7 +212,7 @@ class WorkbenchService:
     def command(self, message, browser=None):
         name, args, opts, row = self.grammar.parse(message.get("argv"))
         selector = browser.id if browser else opts.get("page") or message.get("page") or ""
-        cwd = self.files.roots[0] if browser else os.path.abspath(message.get("cwd") or os.getcwd())
+        cwd = self.files.default_path if browser else os.path.abspath(message.get("cwd") or os.getcwd())
         if name == "commands" and opts.get("available"):
             try:
                 return self.available(selector, opts)
@@ -455,7 +455,7 @@ class WorkbenchService:
                     raise CommandError("ACCESS_DENIED","Invalid picker action")
                 self.changed.release()
                 try:
-                    files = self.inputs(job,row,name,args,opts,self.files.roots[0],p)
+                    files = self.inputs(job,row,name,args,opts,self.files.default_path,p)
                 finally:
                     self.changed.acquire()
                     if job.finished or p.connection != b.get("connection"):

@@ -11,7 +11,7 @@
 点击全局栏 `File` 菜单，顶部为统一入口，下方按 **`Netlist + Timing`**、**`AIG + Level`** 与 **`Export & snapshots`** 分组：
 
 - **`Open design…`**：支持同时单选或多选 `.v`、`.sv`、`.dot`、`.blif`、`.level`、`.txt`、`.csv`、`.tsv`、`.timing`、`.sta`、`.log`、`.rpt`、`.json`，自动识别并配对导入 Verilog + Timing 或 AIG + Level。
-- **`Open from server…`**：当页面通过 SSH 配对连接到后端服务时显示，可直接浏览服务器 `--browse-root` 目录内的文件并执行打开或追加（详见 [8. SSH 远程工作台与 EDA 集成](08-remote-workbench-and-eda.md)）。
+- **`Open from server…`**：当页面通过 SSH 配对连接到后端服务时显示，默认可浏览服务用户有权限访问的目录并执行打开或追加；显式指定 `--browse-root` 时限制在指定目录内（详见 [8. SSH 远程工作台与 EDA 集成](08-remote-workbench-and-eda.md)）。
 - **`Netlist + Timing` 分组**：
   - `Add design file(s)…`：向当前已打开的 Verilog 设计追加合并一个或多个网表文件。不同文件中的同名模块自动以 `<模块名> [<文件名>]` 区分显示，同时保留原始模块名用于层次化实例引用、Compare 自动配对与 `@module` 时序匹配。
   - `Paste netlist…`：在弹窗中粘贴结构化 Verilog 代码，点击 `Draw`（或按 `Ctrl+Enter` / `Cmd+Enter`）解析绘图。

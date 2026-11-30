@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFile, mkdtemp, writeFile, readdir, rm, stat, mkdir, symlink, open, utimes} from "node:fs/promises";
-import {join} from "node:path";
+import {readFile, mkdtemp, writeFile, readdir, rm, stat, mkdir, symlink, open, utimes, realpath} from "node:fs/promises";
+import {join, parse} from "node:path";
 import {tmpdir} from "node:os";
 import {createBroker, catalogue, parseCommand} from "../../tools/workbench_broker.mjs";
 import {createWorkbenchFiles} from "../../tools/workbench_files.mjs";
@@ -11,6 +11,24 @@ import {makeLauncherState, prepareLauncherState, writeLauncherState} from "../..
 import {remoteHost} from "../../tools/workbench_terminal.mjs";
 import {createAigCollection} from "../../src/app/aig_collection.js";
 import {createAigCollectionStorage} from "../../src/persistence/aig_collection_storage.js";
+
+test("default browser scope follows user permissions while its initial directory stays at startup cwd", async t => {
+  const outside = await realpath(await mkdtemp(join(tmpdir(), "ngb-default-browse-")));
+  t.after(() => rm(outside, {recursive:true, force:true}));
+  const hidden = join(outside, "private.state"), source = join(outside, "design.v");
+  await writeFile(hidden, "private");
+  await writeFile(source, "module top; endmodule");
+  const files = await createWorkbenchFiles([], path => path === hidden);
+  assert.equal(files.defaultPath, await realpath(process.cwd()));
+  assert.ok(files.roots.includes(parse(files.defaultPath).root));
+  assert.equal((await files.list("", "", 1)).path, files.defaultPath);
+  assert.deepEqual((await files.list(outside, "", 1)).entries, [{name:"design.v",directory:false}]);
+  assert.equal((await files.read(source, true)).text, "module top; endmodule");
+  await assert.rejects(files.read(hidden, true), {code:"ACCESS_DENIED"});
+  const restricted = await createWorkbenchFiles([process.cwd()], () => false);
+  assert.equal(restricted.defaultPath, files.defaultPath);
+  await assert.rejects(restricted.list(outside, "", 1), {code:"ACCESS_DENIED"});
+});
 
 test("private state, lock, temporary files and session directories share canonical protection", async t => {
   const root = await mkdtemp(join(tmpdir(), "ngb-guard-"));
@@ -66,7 +84,7 @@ test("pending picker reads discard late success or failure when their page disco
     const logs = [];
     let enter, finish;
     const started = new Promise(resolve => { enter = resolve; });
-    const files = {roots:["/tmp"], read() {
+    const files = {roots:["/tmp"], defaultPath:"/tmp", read() {
       enter();
       return new Promise((resolve, reject) => {
         finish = () => readFails ? reject(new Error("late read")) : resolve({name:"one.v", text:"fixture"});
@@ -110,7 +128,7 @@ test("R02 starting a second service preserves a live session record during a con
 test("an outstanding directory listing cannot issue file handles after its page reconnects", async t => {
   let complete;
   const listing = new Promise(resolve => { complete = resolve; });
-  const broker = createBroker({files:{roots:["/tmp"], list:() => listing},log:{error(){}}});
+  const broker = createBroker({files:{roots:["/tmp"], defaultPath:"/tmp", list:() => listing},log:{error(){}}});
   t.after(broker.close);
   const join = fields => broker.handle({version:1,op:"join",token:broker.pair,...fields},false);
   const first = await join();
@@ -129,7 +147,7 @@ test("R13 duplicate acknowledgements share the export failure and preserve a new
   let rejectWrite;
   const output = new Promise((_,reject) => { rejectWrite = reject; });
   const logs = [];
-  const broker = createBroker({files:{roots:["/tmp"], output:() => output},log:{error:(...args) => logs.push(args)}});
+  const broker = createBroker({files:{roots:["/tmp"], defaultPath:"/tmp", output:() => output},log:{error:(...args) => logs.push(args)}});
   t.after(broker.close);
   const page = await broker.handle({version:1,op:"join",token:broker.pair}, false);
   const send = (op,fields = {}) => broker.handle({version:1,op,...page,...fields}, false);
@@ -155,7 +173,7 @@ test("R13 duplicate acknowledgements share the export failure and preserve a new
 });
 test("R04 idle poll wakes on enqueue and large inputs stay bound to the receiving connection", async t => {
   const text = "private-source-text";
-  const broker = createBroker({files:{roots:["/tmp"],read:async () => ({name:"top.v",text})},log:{error(){}}});
+  const broker = createBroker({files:{roots:["/tmp"], defaultPath:"/tmp",read:async () => ({name:"top.v",text})},log:{error(){}}});
   t.after(broker.close);
   const run = (op, args, admin = false) => broker.handle({version:1,op,...args},admin);
   const page = await run("join",{token:broker.pair});
@@ -216,7 +234,7 @@ test("R03/R04 cancellation at file read, delivery and grant; scoped receipts and
   });
   const broker = createBroker({
     files: {
-      roots: ["/tmp"],
+      roots: ["/tmp"], defaultPath:"/tmp",
       async read() {
         reads++;
         await gate;

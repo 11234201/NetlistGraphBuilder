@@ -83,7 +83,7 @@ inline WorkbenchError ExportFailure(const char *operation, int errorNumber) {
 }
 class WorkbenchFiles {
     std::vector<fs::path> roots_;
-    fs::path state_, privateDir_, logDir_;
+    fs::path state_, privateDir_, logDir_, defaultPath_;
     bool Protected(const fs::path &path) const {
         return path == state_ || path == state_.string() + ".lock" ||
                path == state_.string() + ".tmp." + std::to_string(getpid()) || Within(path, privateDir_) ||
@@ -113,14 +113,22 @@ class WorkbenchFiles {
     WorkbenchFiles(std::vector<std::string> roots, fs::path state, fs::path dir, fs::path logs)
         : state_(fs::weakly_canonical(std::move(state))), privateDir_(fs::canonical(std::move(dir))),
           logDir_(std::move(logs)) {
-        if (roots.empty())
-            roots.push_back(fs::current_path());
+        const bool defaultRoots = roots.empty();
+        if (defaultRoots) {
+            defaultPath_ = fs::canonical(fs::current_path());
+            roots.push_back(defaultPath_.root_path());
+        }
         for (const auto &root : roots) {
             auto path = fs::canonical(root);
             if (!fs::is_directory(path))
                 throw WorkbenchError("NOT_DIRECTORY", "Invalid browse root");
             roots_.push_back(path);
         }
+        if (!defaultRoots)
+            defaultPath_ = roots_[0];
+    }
+    const fs::path &DefaultPath() const {
+        return defaultPath_;
     }
     Json Roots() const {
         Json result = Json::array();
@@ -167,7 +175,7 @@ class WorkbenchFiles {
         }
     }
     Json List(fs::path path, std::string filter, int number, bool browser = true, bool prefix = false) const {
-        path = Check(path.empty() ? roots_[0] : path, browser);
+        path = Check(path.empty() ? defaultPath_ : path, browser);
         if (number < 1)
             throw WorkbenchError("INVALID_ARGUMENT", "Invalid page number");
         std::vector<std::pair<bool, std::string>> entries;

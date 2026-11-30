@@ -26,7 +26,7 @@ def verify(read_fails):
             raise OSError("late test read failure")
         return {"name":"one.v", "text":"fixture"}
     log = Mock()
-    service = WorkbenchService(Grammar(str(ROOT)), SimpleNamespace(roots=[str(ROOT)], read=read), log)
+    service = WorkbenchService(Grammar(str(ROOT)), SimpleNamespace(roots=[str(ROOT)], default_path=str(ROOT), read=read), log)
     try:
         page = service.handle({"version":1,"op":"join","token":service.pair}, False)
         def browser(op, **fields):

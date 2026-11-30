@@ -532,7 +532,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         auto &args = c.m_args;
         auto &opts = c.m_options;
         fs::path cwd =
-            browser ? files_.Roots().at(0).get<std::string>() : Field(b, "cwd", fs::current_path());
+            browser ? files_.DefaultPath().string() : Field(b, "cwd", fs::current_path());
         std::string first = args.empty() ? "" : args.at(0).get<std::string>();
         if (name == "commands" && opts.value("available", false)) {
             Json failure;
@@ -826,7 +826,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                 throw WorkbenchError("ACCESS_DENIED", "Invalid picker action");
             j.m_preparing = true;
             try {
-                auto files = PrepareFiles(command, files_.Roots().at(0).get<std::string>(), &p, j, lock);
+                auto files = PrepareFiles(command, files_.DefaultPath(), &p, j, lock);
                 j.m_preparing = false;
                 if (j.m_finished || !p.m_online || p.m_connection != Field(b, "connection"))
                     throw WorkbenchError("CANCELLED", "Picker job is no longer active");

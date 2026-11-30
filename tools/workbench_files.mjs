@@ -1,6 +1,6 @@
 import {constants} from "node:fs";
 import {opendir, realpath, open, link, rename, unlink, stat} from "node:fs/promises";
-import {resolve, relative, isAbsolute, sep, basename, dirname, join} from "node:path";
+import {resolve, relative, isAbsolute, sep, basename, dirname, join, parse} from "node:path";
 import {randomUUID} from "node:crypto";
 
 export function failure(code, message, details = {}) {
@@ -13,15 +13,26 @@ const inside = (base, path) => {
 const limit = 16 * 1024 * 1024;
 
 export async function createWorkbenchFiles(paths, protectedFile) {
-  const roots = await Promise.all((paths.length ? paths : [process.cwd()]).map(async path => {
+  const restricted = paths.length > 0;
+  const defaultPath = await realpath(restricted ? paths[0] : process.cwd());
+  let navigationRoots = [parse(defaultPath).root];
+  if (!restricted && process.platform === "win32") {
+    const drives = await Promise.all(Array.from({length:26}, async (_, index) => {
+      const drive = String.fromCharCode(65 + index) + ":\\";
+      try { return (await stat(drive)).isDirectory() ? drive : null; }
+      catch { return null; } // An unavailable drive is not a navigation shortcut.
+    }));
+    navigationRoots = [...new Set([...navigationRoots, ...drives.filter(Boolean)])];
+  }
+  const roots = restricted ? await Promise.all(paths.map(async path => {
     const root = await realpath(path);
     if (!(await stat(root)).isDirectory())
       throw failure("NOT_DIRECTORY", "Invalid browse root");
     return root;
-  }));
+  })) : navigationRoots;
   async function allowed(path, browser) {
     const canonical = await realpath(path);
-    if (protectedFile(canonical) || (browser && !roots.some(root => inside(root, canonical))))
+    if (protectedFile(canonical) || (browser && restricted && !roots.some(root => inside(root, canonical))))
       throw failure("ACCESS_DENIED", "Path is outside the available files");
     return canonical;
   }
@@ -54,7 +65,7 @@ export async function createWorkbenchFiles(paths, protectedFile) {
     }
   }
   async function list(path, filter, number, browser = true, prefix = false) {
-    path = await allowed(path || roots[0], browser);
+    path = await allowed(path || defaultPath, browser);
     if (!Number.isInteger(number) || number < 1)
       throw failure("INVALID_ARGUMENT", "Invalid page number");
     const entries = [];
@@ -87,7 +98,8 @@ export async function createWorkbenchFiles(paths, protectedFile) {
                                    0));
     return {
       path,
-      roots,
+      // A directly entered UNC share may not have a drive letter at startup.
+      roots: restricted || roots.some(root => inside(root, path)) ? roots : [...roots, parse(path).root],
       entries: entries.slice((number - 1) * 100, number * 100),
       total: entries.length,
       number
@@ -119,5 +131,5 @@ export async function createWorkbenchFiles(paths, protectedFile) {
       });
     }
   }
-  return {roots, read, list, output, allowed};
+  return {roots, defaultPath, read, list, output, allowed};
 }

@@ -58,6 +58,55 @@ class Fixture {
         fs::remove_all(m_root, ignored);
     }
 };
+void VerifyBrowsePaths(const fs::path &root) {
+    const auto workspace = root / "workspace", sibling = root / "data";
+    fs::create_directory(workspace);
+    fs::create_directory(sibling);
+    std::ofstream(sibling / "outside.v") << "module outside; endmodule\n";
+    std::ofstream(root / "state") << "protected state\n";
+    fs::create_directory_symlink(sibling, workspace / "linked");
+    struct RestoreDirectory {
+        fs::path m_path = fs::current_path();
+        ~RestoreDirectory() { fs::current_path(m_path); }
+    } restore;
+    fs::current_path(workspace);
+    ngb::WorkbenchFiles files({}, root / "state", root / "private", root / "logs");
+    Require(files.Roots() == Json::array({"/"}), "Default roots must permit the user-accessible filesystem");
+    Require(files.DefaultPath() == workspace, "Default browser directory must stay at the launch directory");
+    Require(files.List({}, "", 1).at("path") == workspace.string(), "Empty picker path must start at launch cwd");
+    Require(files.List(sibling, "", 1).at("entries").at(0).at("name") == "outside.v",
+            "Default browsing must allow sibling directories");
+    Require(files.Read(sibling / "outside.v", true).at("text") == "module outside; endmodule\n",
+            "Default browsing must read accessible files outside launch cwd");
+    Require(files.List(workspace / "linked", "", 1).at("path") == sibling.string(),
+            "Default browsing must resolve accessible symlink targets");
+    const auto denied = [](const auto &action) {
+        try { action(); }
+        catch (const ngb::WorkbenchError &error) {
+            Require(ngb::WorkbenchFailure(error).at("error").at("code") == "ACCESS_DENIED",
+                    "Protected paths must keep their structured diagnostic");
+            return;
+        }
+        throw std::runtime_error("Protected or restricted path was accepted");
+    };
+    denied([&] { files.Read(root / "state", true); });
+    denied([&] { files.List(root / "private", "", 1); });
+    ngb::WorkbenchFiles restricted({workspace.string()}, root / "state", root / "private", root / "logs");
+    Require(restricted.Roots() == Json::array({workspace.string()}), "Explicit browse roots must remain restricted");
+    Require(restricted.DefaultPath() == workspace, "Explicit roots must retain their initial directory");
+    denied([&] { restricted.List(sibling, "", 1); });
+    denied([&] { restricted.List(workspace / "linked", "", 1); });
+    if (geteuid() != 0) {
+        const auto unreadable = root / "unreadable";
+        fs::create_directory(unreadable);
+        fs::permissions(unreadable, fs::perms::none);
+        Json failure;
+        try { files.List(unreadable, "", 1); }
+        catch (const fs::filesystem_error &error) { failure = ngb::WorkbenchFailure(error); }
+        fs::permissions(unreadable, fs::perms::owner_all);
+        Require(failure.at("error").at("code") == "EACCES", "Default browsing must preserve OS permission failures");
+    }
+}
 }
 
 namespace ngb {
@@ -104,6 +153,7 @@ int main(int argc, char **argv) {
         catalogue.assign(std::istreambuf_iterator<char>(input), {});
         Fixture fixture;
         auto &root = fixture.m_root;
+        VerifyBrowsePaths(root);
         const auto parseHeader = [](const std::string &fields, const std::string &body) {
             return ngb::ReadWorkbenchRequest(-1, "POST / HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\n" +
                 fields + "\r\n" + body, false);

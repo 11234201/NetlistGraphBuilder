@@ -53,3 +53,26 @@ $env:NGB_RUNTIME = 'python'
 ## 验证入口
 
 `npm run test:launcher:universal` 验证运行时探测、参数/标准输入/工作目录、失败不回退、JSONL、真实 Node/Python 会话和父进程退出。Windows 还验证 PowerShell、`cmd /c`、Tcl 三类调用者；Tcl 场景使用测试 Python 安装附带的 `tkinter`，不是产品运行时依赖。`npm run test:launcher` 保留原后端契约测试。
+
+`npm test` 检查 `ngb` 及其 Bash 辅助文件的实际字节，要求无 BOM、使用 LF 换行。分发源码前运行 `python3 tests/e2e/launcher_source_archive.py`（Windows 可用 `python`），验证当前 `.gitattributes` 在 `core.autocrlf=true/false` 下生成的 TAR/ZIP 均保留原始 Bash 字节；测试只使用临时 Git 仓库，不修改工作区索引或用户 Git 配置。
+
+## Linux 报 CRLF 或 `bash\r` 错误
+
+`/usr/bin/env: 'bash\r': No such file or directory`、`$'\r': command not found` 或 `set: ... invalid option` 可能来自旧源码包或复制时被改成 CRLF 的脚本。当前源码已通过 `.gitattributes` 和 `.editorconfig` 固定 LF；更新源码不会自动修复另一个目录里已解压的旧副本。
+
+在出错副本的仓库根目录执行以下命令，只转换启动链路中的三个 Bash 文件，再重试原启动命令：
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+for name in ('ngb', 'tools/start-preview.sh', 'tools/terminal_log.sh'):
+    path = Path(name)
+    data = path.read_bytes()
+    fixed = data.replace(b'\r\n', b'\n')
+    if fixed != data:
+        path.write_bytes(fixed)
+        print('Converted to LF:', name)
+PY
+```
+
+不要对整个源码树批量转换换行；第三方文件和带指纹的研究源码需要保留原始字节。

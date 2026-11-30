@@ -161,7 +161,8 @@ def parse_args(argv):
     parser.add_argument("--fanin-depth", type=bounded_integer(0, 99), dest="fanin_depth")
     parser.add_argument("--fanout-depth", type=bounded_integer(0, 99), dest="fanout_depth")
     parser.add_argument("--port", type=bounded_integer(0, 65535), default=os.environ.get("PORT", "4173"))
-    parser.add_argument("--browse-root",dest="roots",action="append",default=[])
+    parser.add_argument("--browse-root",dest="roots",action="append",default=[],
+                        help="restrict server file browsing to this directory (repeatable; default: current user filesystem access)")
     interactive = parser.add_mutually_exclusive_group()
     interactive.add_argument("--interactive",action="store_true",dest="interactive")
     interactive.add_argument("--no-interactive",action="store_false",dest="interactive")

@@ -19,6 +19,27 @@ def inside(path, root):
         return False
 
 
+def filesystem_root(path):
+    return os.path.splitdrive(path)[0] + os.sep
+
+
+def default_browse_roots(path):
+    root = filesystem_root(path)
+    if os.name != "nt":
+        return [root]
+    import ctypes
+    get_drives = ctypes.WinDLL("kernel32", use_last_error=True).GetLogicalDrives
+    get_drives.argtypes = ()
+    get_drives.restype = ctypes.c_uint32
+    mask = get_drives()
+    if not mask:
+        raise ctypes.WinError(ctypes.get_last_error())
+    roots = [chr(ord("A") + index) + ":\\" for index in range(26) if mask & (1 << index)]
+    if os.path.normcase(root) not in [os.path.normcase(item) for item in roots]:
+        roots.append(root)  # A UNC working directory need not have a mapped drive.
+    return roots
+
+
 def opened_path(fd):
     if os.name != "nt":
         if os.path.isdir("/proc/self/fd"):
@@ -79,8 +100,10 @@ def directory_paths(path):
 
 class WorkbenchFiles:
     def __init__(self, roots, state_path, private_dir, log):
-        self.roots = [os.path.realpath(os.path.abspath(path)) for path in roots or [os.getcwd()]]
-        if any(not os.path.isdir(path) for path in self.roots):
+        self.restricted = bool(roots)
+        self.default_path = os.path.realpath(os.path.abspath(roots[0] if roots else os.getcwd()))
+        self.roots = [os.path.realpath(os.path.abspath(path)) for path in roots] if roots else default_browse_roots(self.default_path)
+        if self.restricted and any(not os.path.isdir(path) for path in self.roots):
             raise CommandError("NOT_DIRECTORY", "Expected a browse root directory")
         self._roots = [canonical(path) for path in self.roots]
         self.private = canonical(private_dir)
@@ -106,7 +129,7 @@ class WorkbenchFiles:
 
     def check(self, path, browser):
         path = os.path.realpath(os.path.abspath(path))
-        if self.protected(path) or (browser and not any(inside(canonical(path), root) for root in self._roots)):
+        if self.protected(path) or (browser and self.restricted and not any(inside(canonical(path), root) for root in self._roots)):
             raise CommandError("ACCESS_DENIED", "Path is outside the available files")
         return path
 
@@ -143,7 +166,7 @@ class WorkbenchFiles:
         return {"name": os.path.basename(path), "text": content.decode("utf-8", "replace")}
 
     def list(self, path, query="", number=1, browser=True, prefix=False):
-        path = self.check(path or self.roots[0], browser)
+        path = self.check(path or self.default_path, browser)
         if not isinstance(number, int) or number < 1 or not isinstance(query, str):
             raise CommandError("INVALID_ARGUMENT", "Invalid directory query")
         entries = []
@@ -158,7 +181,10 @@ class WorkbenchFiles:
                         if len(entries) > 50000:
                             raise CommandError("DIRECTORY_LIMIT", "Narrow the directory filter")
         entries.sort(key=lambda entry: (not entry["directory"], entry["name"]))
-        return {"path": path, "roots": self.roots, "entries": entries[(number - 1)*100:number*100],
+        roots = self.roots
+        if not self.restricted and not any(inside(canonical(path), root) for root in self._roots):
+            roots = roots + [filesystem_root(path)]
+        return {"path": path, "roots": roots, "entries": entries[(number - 1)*100:number*100],
                 "number": number, "total": len(entries)}
 
     def output(self, path, text, overwrite):

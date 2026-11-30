@@ -8,9 +8,11 @@
 
 ## 8.1 SSH 端口转发与服务器文件选择器
 
-1. 在远程 SSH 服务器上启动服务并指定可浏览的根目录（可重复传入多个 `--browse-root`，默认当前工作目录）：
+1. 在远程 SSH 服务器上启动服务。默认可以浏览启动服务的用户有权限访问的目录，首次打开位于启动目录；只有需要限定范围时才传 `--browse-root`（可重复指定，初始位置为第一个指定目录）：
    ```bash
    # 源码目录统一入口（自动探测 Node 18+ / Python 3.6+，无需 npm）：
+   ./ngb --no-open --port 4173
+   # 可选：将浏览范围限定为指定目录：
    ./ngb --no-open --port 4173 --browse-root /work/run
    # 或使用 Linux 单文件二进制：
    /opt/eda/bin/ngb start --no-open --port 4173 --browse-root /work/run
@@ -21,6 +23,8 @@
    - 默认自动识别所选文件（单选主文件，或同时勾选 Verilog + Timing、AIG + Level）。
    - 支持明确选择打开设计、追加设计、追加 AIG、追加时序或为当前 AIG 补载 Level（`level open`）。
    - Compare 模式的 `A files` / `B files` 同样支持从服务器选取文件。
+
+默认模式可以用父目录按钮或 `Edit path` 转到其他目录，文件权限由运行服务的账户决定。显式配置了 `--browse-root` 后，范围外的路径（包括指向范围外的软链接）仍会被拒绝。NGB 的私有会话文件和日志始终不通过文件选择器开放；扩大目录范围需重启服务并重新配对。
 
 ---
 
@@ -112,7 +116,7 @@ python3 -u tools/serve.py --netlist "./results/design one.v" --module top --focu
 | `--focus <instance>` | 启动后初始聚焦的单元实例名 |
 | `--fanin-depth <0-99>` | 初始 `Focused` 视图的扇入扩展层数 |
 | `--fanout-depth <0-99>` | 初始 `Focused` 视图的扇出扩展层数 |
-| `--browse-root <dir>` | 服务器文件选择器允许浏览的根目录（可重复指定，默认当前工作目录） |
+| `--browse-root <dir>` | 服务器文件选择器允许浏览的根目录（可重复指定，默认按启动服务的用户权限访问，初始位置为启动目录） |
 | `--[no-]interactive` | 是否在启动终端开启交互式 `ngb>` 提示符（默认在 TTY 下开启） |
 | `--state-file <path>` | 会话状态文件路径（供 `status`、`stop`、`cmd` 与 `--replace` 使用） |
 | `--replace` | 先安全停止 `--state-file` 中经身份校验的既有会话，再启动新会话 |

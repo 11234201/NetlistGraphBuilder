@@ -780,7 +780,7 @@ void printUsage(const char* command) {
         << "  --fanout-depth <0-99>  focused fanout depth\n"
         << "  --port <0-65535>       localhost port; 0 selects an idle port\n"
         << "  --state-file <path>    managed session state file\n"
-        << "  --browse-root <dir>    server file picker root (repeatable)\n"
+        << "  --browse-root <dir>    restrict server file picker roots (repeatable; default: user-accessible filesystem)\n"
         << "  --[no-]interactive     enable or disable the command prompt (default: TTY)\n"
         << "  --replace              stop the verified session in state-file first\n"
         << "  --parent-death         stop when the launching EDA process exits\n"

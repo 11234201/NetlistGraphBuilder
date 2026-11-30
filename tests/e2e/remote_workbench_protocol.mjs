@@ -49,11 +49,11 @@ function post(address, payload, includeStatus = false) {
   });
 }
 
-async function start(adapter, dir, roots, defaultState=false) {
-  let stateFile=defaultState ? undefined : join(roots[0],adapter+".state");
+async function start(adapter, dir, roots, defaultState=false, cwd=dir) {
+  let stateFile=defaultState ? undefined : join(roots[0] || dir,adapter+".state");
   const app=adapter==="elf" ? [join(dir,"deploy/ngb")] : adapter==="python" ?
     [python,join(project,"tools/serve.py")] : [process.execPath,join(project,"tools/serve.mjs")];
-  const options={cwd:dir,env:{...process.env,NGB_LOG_DIR:join(dir,"logs-"+adapter)}};
+  const options={cwd,env:{...process.env,NGB_LOG_DIR:join(dir,"logs-"+adapter)}};
   if (adapter==="elf" || adapter==="python") options.env.PATH="/nonexistent";
   const stateArgs=defaultState ? ["--interactive"] : ["--no-interactive","--state-file",stateFile];
   const child=spawn(python,["-c",limitedExec,String(cap),...app,"start","--no-open",
@@ -449,6 +449,45 @@ test("Linux workbench launcher protocol",{timeout:120000},async t=>{
     for(const adapter of adapters) running.push(await start(adapter,dir,roots));
     for(const [index,adapter] of adapters.entries()) await check(adapter,running[index],dir,roots,t);
     for(const adapter of adapters){
+      await t.test(adapter+" default browsing leaves startup cwd and preserves permission failures",async()=>{
+        const cwd=join(dir,"default-"+adapter), denied=join(dir,"denied-"+adapter);
+        await mkdir(cwd);
+        await mkdir(denied,{mode:0});
+        await writeFile(join(cwd,"relative.v"),"module relative; endmodule");
+        const session=await start(adapter,dir,[],false,cwd);
+        try {
+          const page=await session.register();
+          const initial=await session.page(page,"list");
+          assert.equal(initial.path,cwd);
+          assert.deepEqual(initial.roots,["/"]);
+          assert.equal((await session.page(page,"list",{path:join(cwd,"..")})).path,dir);
+          const sibling=await session.page(page,"list",{path:roots[0]});
+          assert.ok(sibling.entries.some(entry=>entry.name==="probe.v" && entry.handle));
+          for (const [name,path,expected] of [["permissions",denied,"EACCES"],["private",session.stateFile,"ACCESS_DENIED"]]) {
+            const id="default-browse-"+adapter+"-"+name;
+            const failure=await session.page(page,"list",{id,path});
+            assert.equal(failure.error.code,expected);
+            const logDir=join(dir,"logs-"+adapter);
+            const logs=(await readdir(logDir)).filter(name=>name.endsWith(".error.jsonl"));
+            const entries=(await Promise.all(logs.map(file=>readFile(join(logDir,file),"utf8"))))
+              .flatMap(text=>text.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)));
+            const records=entries.filter(entry=>entry.details?.requestId===id);
+            assert.equal(records.length,1);
+            assert.equal(records[0].details.operation,"list");
+            assert.equal(records[0].details.code,expected);
+            assert.equal(records[0].details.page,page.page);
+            assert.ok(records[0].details.error.message);
+          }
+          assert.equal((await session.page(page,"list",{path:roots[0]})).path,roots[0]);
+          const id="default-relative-"+adapter;
+          await session.page(page,"import",{id,argv:["design","open","relative.v"]});
+          const delivery=await session.page(page,"poll",{waitMs:3000});
+          assert.equal(delivery.job?.id,id);
+          assert.equal((await session.page(page,"inputs",{id})).files[0].text,"module relative; endmodule");
+          await session.admin("command",{argv:["job","cancel",id]});
+          await session.stop();
+        } finally { await session.cleanup(); await chmod(denied,0o700); }
+      });
       await t.test(adapter+" R02/R06 auto state identifies its own interactive service for status and stop",async()=>{
         const session=await start(adapter,dir,roots,true);
         try{

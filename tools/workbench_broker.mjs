@@ -298,7 +298,7 @@ export function createBroker({files, log}) {
   }
   async function command(b, browserPage) {
     const {name, args, opts} = parseCommand(b.argv);
-    const cwd = browserPage ? files.roots[0] : resolve(b.cwd || ".");
+    const cwd = browserPage ? files.defaultPath : resolve(b.cwd || ".");
     if (name === "commands" && opts.available) {
       const key = opts.page || b.page;
       let page;
@@ -517,7 +517,7 @@ export function createBroker({files, log}) {
       const c = parseCommand(b.argv);
       if (!inputCommands.has(c.name) || c.opts.text !== undefined || c.opts.page && c.opts.page !== p.id)
         throw failure("ACCESS_DENIED", "Invalid file picker action");
-      const inputs = await prepareInputs(c, p, files.roots[0], j);
+      const inputs = await prepareInputs(c, p, files.defaultPath, j);
       if (j.finished || !p.online || p.connection !== b.connection)
         throw failure("CANCELLED", "Picker job is no longer active");
       return payload(j.id, c.name, c.args, c.opts, inputs);

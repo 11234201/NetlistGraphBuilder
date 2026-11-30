@@ -143,7 +143,7 @@ export function createReadyRecord(port, manifest) {
 
 export function getLauncherHelp(command = "node tools/serve.mjs") {
   return `Usage: ${command} [start|stop|status] [options]\n       ${command} cmd --state-file <path> [--page ID] <command> [args...]\n\n` +
-    "  --browse-root <dir>    server file picker root (repeatable, default: working directory)\n" +
+    "  --browse-root <dir>    restrict server file browsing (repeatable; default: user permissions)\n" +
     "  --[no-]interactive     show or suppress the command prompt (default: TTY)\n" +
     "  --netlist <path>       structural Verilog to load\n" +
     "  --timing <path>        standard timing report (Tabular/CSV/JSON)\n" +
