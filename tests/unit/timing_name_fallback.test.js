@@ -78,6 +78,64 @@ test("same-name modules from different files require a qualified name or a prove
   assert.equal(cell(project(modules, "Core [left.v]", report("Core [left.v]", ["Core/u/Z"]))).timing.pins.Z.slack, -1);
 });
 
+test("qualified hierarchy scopes retain their root identity when points use the original root name", () => {
+  const text = source("Core") + "module Root(input a, output z); Core i (.a(a), .z(z)); endmodule";
+  const modules = mergeNetlistSources([{ name: "left.v", text }, { name: "right.v", text }]).model.modules;
+  const options = { occurrenceRootModuleName: "Root [left.v]", occurrencePath: ["i"] };
+  for (const point of ["i/u/Z", "Root/i/u/Z", "Root[left.v]/i/u/Z"]) {
+    const timing = report("Root [left.v]", [point]);
+    for (const navigation of [{}, options]) {
+      const graph = project(modules, "Core [left.v]", timing, navigation);
+      assert.equal(cell(graph).timing?.pins.Z.slack, -1, point);
+      assert.equal(graph.timingSummary.matchedRecordCount, 1);
+      assert.deepEqual(graph.timingSummary.diagnostics.excludedReasons, {});
+    }
+    const otherSide = project(modules, "Core [right.v]", timing,
+      { occurrenceRootModuleName: "Root [right.v]", occurrencePath: ["i"] });
+    assert.equal(cell(otherSide).timing, undefined, "a qualified scope cannot annotate the other file");
+  }
+  const global = importTimingSource("point at rt slack\nRoot/i/u/Z 2 1 -1", { name: "global.txt" }).timing;
+  assert.equal(cell(project(modules, "Core [left.v]", global, options)).timing?.pins.Z.slack, -1,
+    "an explicitly selected root also supplies the missing ownership");
+  assert.equal(cell(project(modules, "Core [left.v]", global)).timing, undefined,
+    "a target module alone cannot disambiguate a global report's root name");
+});
+
+test("scoped hierarchy matching still rejects conflicting identities and logs real ambiguity", () => {
+  const text = source("Core") + "module Root(input a, output z); Core i (.a(a), .z(z)); endmodule";
+  const modules = mergeNetlistSources([{ name: "left.v", text }, { name: "right.v", text }]).model.modules;
+  const options = { occurrenceRootModuleName: "Root [left.v]", occurrencePath: ["i"] };
+  for (const point of ["Root[right.v]/i/u/Z", "root/i/u/Z", "Other/i/u/Z", String.raw`Root\/i/u/Z`]) {
+    const graph = project(modules, "Core [left.v]", report("Root [left.v]", [point]), options);
+    assert.equal(cell(graph).timing, undefined, point);
+    assert.equal(graph.timingSummary.matchedRecordCount, 0);
+  }
+  const log = createProcessLog(), reporter = createTimingMatchReporter();
+  const sink = (level, phase, message, details) => log.append({ level, phase, message, details });
+  const context = { side: "A", document: { documentId: "left", sourceRevision: 3 }, requestId: 7 };
+  for (const [scope, point] of [["Root", "Root/i/u/Z"], ["Root [left.v]", "build_Root_variant/i/u/Z"]]) {
+    const timing = report(scope, [point]);
+    const graph = project(modules, "Core [left.v]", timing, options);
+    assert.equal(cell(graph).timing, undefined);
+    assert.equal(graph.timingSummary.diagnostics.excludedReasons["ambiguous-module-name"], 1);
+    reporter(sink, graph, timing, context);
+    reporter(sink, graph, timing, { ...context, requestId: 8 });
+  }
+  const entries = log.toJsonLines().split("\n").filter(Boolean).map(JSON.parse);
+  assert.equal(entries.length, 2, "redraws do not duplicate either ambiguity warning");
+  for (const entry of entries) {
+    assert.equal(entry.level, "warning");
+    assert.equal(entry.details.operation, "timing.match");
+    assert.equal(entry.details.code, "timing.ambiguous-module-name");
+    assert.equal(entry.details.documentId, "left");
+    assert.equal(entry.details.side, "A");
+    assert.equal(entry.details.moduleName, "Core [left.v]");
+    assert.equal(entry.details.matchedRecordCount, 0);
+    assert.equal(entry.details.excludedExamples[0].fileName, "names.txt");
+    assert.equal(entry.details.excludedExamples[0].line, 3);
+  }
+});
+
 test("an exact port name wins over a stripped wrapper and multiple wrapper splits do not pick the first port", () => {
   const modules = parseVerilog(`module Core(input a, input Core__a, input tail__a, output z);
     BUF u (.A(a), .Z(z)); endmodule`).modules;

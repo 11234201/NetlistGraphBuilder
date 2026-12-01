@@ -375,7 +375,7 @@ function filterRecordsUnderScopeModules(records, normScopeKey, scopeModules, con
   } };
   const pathEntries = paths.map((entry) =>
     createOccurrencePrefixMatcher(entry, hierarchyIndex,
-      normalizeHierarchicalName(entry.rootMod.originalName || entry.rootMod.name), true, context.moduleNames)
+      normalizeHierarchicalName(entry.rootMod.originalName || entry.rootMod.name), true, context.moduleNames, true)
   ).sort((a, b) => b.fullPath.length - a.fullPath.length || a.fullPath.localeCompare(b.fullPath));
   const hasDirectChild = paths.some(({ pathSegments }) => pathSegments.length === 1);
   return matchOccurrencePrefixes(records, indexOccurrencePatterns(pathEntries), diagnostics, "occurrence-path-mismatch",
@@ -402,8 +402,14 @@ function formatOccurrencePath(segments) {
   return segments.map((name) => name.replaceAll("/", "\\/")).join("/");
 }
 
-function createOccurrencePrefixMatcher(entry, hierarchyIndex, rootName, allowBare, moduleNames) {
+function createOccurrencePrefixMatcher(entry, hierarchyIndex, rootName, allowBare, moduleNames, rootIsScoped = false) {
   const fullPath = formatOccurrencePath(entry.pathSegments);
+  const rootIdentity = normalizeHierarchicalName(entry.rootMod?.name || rootName);
+  // A qualified report scope (or explicitly selected root) already owns this
+  // occurrence. Its exact original name is safe here; report wrappers still
+  // require global disambiguation, and another file's identity cannot match.
+  const scopedRootName = rootIsScoped && entry.rootMod
+    ? unescapeSlashes(normalizeHierarchicalName(entry.rootMod.originalName || entry.rootMod.name)) : null;
   let mod = entry.rootMod;
   const pathPattern = entry.pathSegments.map((name) => {
     const children = hierarchyIndex?.instancesByModule.get(mod)?.children;
@@ -435,7 +441,8 @@ function createOccurrencePrefixMatcher(entry, hierarchyIndex, rootName, allowBar
         let offset = start;
         if (rootName) {
           const segment = pathSegments(point.slice(start))?.[0];
-          if (!segment || !matchesRootIdentifier(segment.text, rootName, moduleNames)) continue;
+          if (!segment || !(scopedRootName && unescapeSlashes(segment.text) === scopedRootName) &&
+              !matchesRootIdentifier(segment.text, rootIdentity, moduleNames)) continue;
           offset += segment.end + 1;
         }
         const matched = path.exec(point.slice(offset));
@@ -455,7 +462,8 @@ function filterRecordsByKnownRootPaths(records, scopeKey, normScopeKey, paths, h
   context.rootIndexes ??= new Map();
   if (!context.rootIndexes.has(key)) {
     const patterns = paths.map((entry) => createOccurrencePrefixMatcher(entry, hierarchyIndex,
-      entry.rootModuleName, allowAll || bareRoots.has(entry.rootModuleName), context.moduleNames));
+      entry.rootModuleName, allowAll || bareRoots.has(entry.rootModuleName), context.moduleNames,
+      Boolean(context.selectedRoot && context.selectedRoot === entry.rootMod)));
     context.rootIndexes.set(key, indexOccurrencePatterns(patterns));
   }
   const first = paths[0];
