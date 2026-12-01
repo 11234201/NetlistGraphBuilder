@@ -1,6 +1,6 @@
 import { parseLibertyFunction } from "./liberty_function.js";
 
-const gateKinds = new Set(["and", "nand", "or", "nor", "inv", "buf", "xor", "xnor", "mux"]);
+const gateKinds = new Set(["and", "nand", "or", "nor", "inv", "buf", "xor", "xnor", "mux", "ao", "oa", "aoi", "oai", "fa", "ha"]);
 const functionStatuses = new Set(["complex", "recognized", "constant", "interface-only", "unsupported"]);
 const syntaxErrors = new Set(["function length limit", "unsupported function token", "function token limit",
   "function node limit", "function depth limit", "missing ')' in function", "expected function operand",
@@ -18,6 +18,10 @@ export function resolveCellConnectivity(node, { inputPins, outputPins }) {
   if (explicit) {
     result.source = node.hasExplicitGateKind ? "override" : node.inferenceSource;
     if (gateKinds.has(node.gateKind)) return connectGate(result, node, inputs, outputs);
+    if (node.gateKind === "constant") return connectAll(result, [], outputs);
+    if (["complex", "multi-output", "adder", "eq", "logic_not"].includes(node.gateKind)) {
+      return unknown(result, outputs, "unknown-cell-function");
+    }
     return result;
   }
   const info = node.libraryInfo;

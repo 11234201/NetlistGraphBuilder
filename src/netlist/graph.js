@@ -131,7 +131,8 @@ export function buildSchematicGraph(module, options = {}) {
       ...(builtinCell && cellKind.source === "builtin" ? { builtinInfo: { name: cell.type, ...builtinCell } } : {}),
       ...(builtinRejection ? { builtinRejection } : {}),
       ...(libraryCell ? { libraryInfo: { name: libraryCell.libraryName, sourceName: libraryCell.sourceName,
-        logicStatus: libraryCell.logic.status, functions: Object.fromEntries(Object.values(libraryCell.pins)
+        logicStatus: options.builtinCellRecognition === false && libraryCell.logic.legacyStatus || libraryCell.logic.status,
+        functions: Object.fromEntries(Object.values(libraryCell.pins)
           .filter((pin) => pin.function !== null).map((pin) => [pin.name, pin.function])) } } : {}),
       label: cell.instanceDisplayName || cell.instance,
       title: (builtinCell && cellKind.source === "builtin" && builtinCellTitle(builtinCell)) || getCellTitle(cell, cellKind),

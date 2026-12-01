@@ -1,13 +1,16 @@
 const OUTPUT_PINS = new Set(["Z", "ZN", "Y", "Q", "QN", "CO"]);
-const INVERTING_OUTPUT_GATES = new Set(["nand", "nor", "inv", "xnor"]);
+const INVERTING_OUTPUT_GATES = new Set(["nand", "nor", "inv", "xnor", "aoi", "oai"]);
 const MUX_SELECT_PINS = /^(S|S\d+|SEL|SELECT)$/;
-export const CELL_NAMING_VERSION = 2;
+export const CELL_NAMING_VERSION = 3;
 // Longer functional cores own their whole interval (e.g. XNOR, not NOR/OR).
 // One bounded scan is shared by symbols, pin hints and dependency verification.
-const CORE_PATTERN = /LOGIC_NOT|(?:SDFF|ADFF|DFF)[RS]*(?:_[PN]{1,2})?|AOI\d*|OAI\d*|XNOR\d*|XNR\d*|XOR\d*|NAND\d*|NOR\d*|AND\d*|OR\d*|CKND\d*|ND\d+|NR\d+|CKINV\d*|INV\d*|NOT\d*|BUFF?\d*|MUX\d*|MXI?\d+|EQ|(?:^|(?<=_))(?:ADDF|HADD|ADD|FA|HA)\d*(?=_?X|_|$)/g;
+const CORE_PATTERN = /LOGIC_NOT|(?:SDFF|ADFF|DFF)[RS]*(?:_[PN]{1,2})?|AOI\d*|OAI\d*|AO\d+|OA\d+|XNOR\d*|XNR\d*|XOR\d*|NAND\d*|NOR\d*|AND\d*|OR\d*|CKND\d*|ND\d+|NR\d+|CKINV\d*|INV\d*|NOT\d*|BUFF?\d*|MUX\d*|MXI?\d+|EQ|(?:^|(?<=_))(?:ADDF|HADD|ADD|FA|HA)\d*(?=_?X|_|$)/g;
 const FAMILY_KINDS = Object.freeze({ SDFF: "dff", ADFF: "dff", DFF: "dff", XNOR: "xnor", XNR: "xnor",
   XOR: "xor", NAND: "nand", NOR: "nor", AND: "and", OR: "or", CKND: "nand", ND: "nand", NR: "nor",
-  CKINV: "inv", INV: "inv", NOT: "inv", BUF: "buf", BUFF: "buf", MUX: "mux", MX: "mux", MXI: "mux" });
+  CKINV: "inv", INV: "inv", NOT: "inv", BUF: "buf", BUFF: "buf", MUX: "mux", MX: "mux", MXI: "mux",
+  AOI: "aoi", OAI: "oai", AO: "ao", OA: "oa", FA: "fa", ADDF: "fa", HA: "ha", HADD: "ha",
+  ADD: "adder", EQ: "eq", LOGIC_NOT: "logic_not" });
+const EXTENDED_FAMILIES = new Set(["AOI", "OAI", "AO", "OA", "FA", "ADDF", "HA", "HADD", "ADD", "EQ", "LOGIC_NOT"]);
 const COMPOUND_INPUTS = Object.freeze({
   AOI21: ["A", "B1", "B2"], AOI211: ["A", "B", "C1", "C2"], AOI22: ["A1", "A2", "B1", "B2"],
   AOI221: ["A", "B1", "B2", "C1", "C2"], AOI222: ["A1", "A2", "B1", "B2", "C1", "C2"],
@@ -15,19 +18,20 @@ const COMPOUND_INPUTS = Object.freeze({
   OAI221: ["A", "B1", "B2", "C1", "C2"], OAI33: ["A1", "A2", "A3", "B1", "B2", "B3"]
 });
 
-export function inferCellKind(cellType, context = null) {
+export function inferCellKind(cellType, context = null, { preserveLegacyKinds = false } = {}) {
   const originalType = String(cellType || "");
-  const base = { version: CELL_NAMING_VERSION, originalType, interface: "unverified", semanticConfidence: "unknown" };
+  const base = { version: preserveLegacyKinds ? 2 : CELL_NAMING_VERSION, originalType, interface: "unverified", semanticConfidence: "unknown" };
   if (originalType.length > 4096) return namingResult({ ...base, status: "budget-exceeded" });
   // Only fold ASCII gate letters: Unicode escape contents must not change
   // length, otherwise the reported core offsets stop referring to the source.
   const type = originalType.replace(/[a-z]/g, (letter) => letter.toUpperCase());
   const matches = [];
   for (const match of type.matchAll(CORE_PATTERN)) {
-    if (matches.length === 32) return namingResult({ ...base, status: "budget-exceeded" });
     const core = match[0], family = /^(SDFF|ADFF|DFF)/.exec(core)?.[1] || core.replace(/\d+$/, "");
+    if (preserveLegacyKinds && ["AO", "OA"].includes(family)) continue;
+    if (matches.length === 32) return namingResult({ ...base, status: "budget-exceeded" });
     matches.push({ core, family, start: match.index, end: match.index + core.length,
-      candidateKind: FAMILY_KINDS[family] || "blackbox" });
+      candidateKind: preserveLegacyKinds && EXTENDED_FAMILIES.has(family) ? "blackbox" : FAMILY_KINDS[family] || "blackbox" });
   }
   if (!matches.length) return namingResult({ ...base, status: "unknown" });
   const first = matches[0];
@@ -35,14 +39,14 @@ export function inferCellKind(cellType, context = null) {
     return namingResult({ ...base, status: "ambiguous", candidates: matches });
   }
   const suffix = type.slice(first.end);
-  const indexedFamily = ["AND", "OR", "AOI", "OAI"].includes(first.family);
+  const indexedFamily = ["AND", "OR", "AOI", "OAI", "AO", "OA"].includes(first.family);
   const convention = originalType === type && matches.length === 1 && first.start === 0 && (indexedFamily
     ? /^_X[1-9]\d*$/.test(suffix) : /^(?:_?X[1-9]\d*)?$/.test(suffix));
   const naming = { ...base, ...first, status: "candidate", convention, semanticConfidence: "heuristic" };
   if (context) {
     naming.interface = verifyInterface(naming, context) ? "compatible" : "incompatible";
     if (naming.interface === "incompatible") naming.status = "interface-mismatch";
-    else if (convention && verifyConventionInterface(naming, context)) {
+    else if ((convention || (!preserveLegacyKinds && compoundInputTemplates(naming).length)) && verifyConventionInterface(naming, context)) {
       naming.semanticConfidence = "supported-convention";
     }
   }
@@ -151,9 +155,10 @@ function comparePinNames(left, right) {
 }
 
 function verifyInterface(naming, { pins = [], pinDirections = {}, netRanges = null }) {
-  // Logical/comparison/adder cores keep their blackbox shape; no scalar
-  // Boolean operation or dependency is asserted for these interfaces.
+  // Legacy and general operator descriptions assert no scalar Boolean
+  // operation or dependency for these interfaces.
   if (naming.candidateKind === "blackbox" && !COMPOUND_INPUTS[naming.core]) return true;
+  if (["adder", "eq", "logic_not"].includes(naming.candidateKind)) return true;
   const names = new Set(), inputs = [], outputs = [];
   for (const pin of pins) {
     const name = pin.pin;
@@ -167,7 +172,15 @@ function verifyInterface(naming, { pins = [], pinDirections = {}, netRanges = nu
     return outputs.length > 0 && outputs.every((pin) => ["Q", "QN"].includes(pin)) &&
       inputs.some((pin) => ["D", "DATA", "NEXT_STATE"].includes(pin));
   }
+  if (["fa", "ha"].includes(naming.candidateKind)) {
+    const expected = naming.candidateKind === "fa" ? ["A", "B", "CI"] : ["A", "B"];
+    return inputs.length === expected.length && expected.every((pin) => inputs.includes(pin)) &&
+      outputs.length > 0 && outputs.every((pin) => ["S", "CO"].includes(pin));
+  }
   if (outputs.length !== 1 || !["Z", "ZN", "Y"].includes(outputs[0])) return false;
+  if (["ao", "oa", "aoi", "oai"].includes(naming.candidateKind)) {
+    return compoundInputTemplates(naming).some((expected) => inputs.length === expected.length && expected.every((pin) => inputs.includes(pin)));
+  }
   const inputNames = new Set(inputs), expected = COMPOUND_INPUTS[naming.core];
   if (expected) return inputs.length === expected.length && expected.every((pin) => inputNames.has(pin));
   const arity = Number(/\d+$/.exec(naming.core)?.[0]);
@@ -188,8 +201,9 @@ function verifyInterface(naming, { pins = [], pinDirections = {}, netRanges = nu
 function verifyConventionInterface(naming, { pins = [], pinDirections = {} }) {
   // Case-folded pin hints do not turn distinct Verilog interfaces into proof.
   if (pins.some((pin) => pin.pin !== pin.pin.toUpperCase())) return false;
+  if (["ao", "oa", "aoi", "oai", "fa", "ha"].includes(naming.candidateKind)) return true;
   if (COMPOUND_INPUTS[naming.core]) return true; // Its exact template was checked above.
-  if (["dff", "blackbox"].includes(naming.candidateKind)) return false;
+  if (["dff", "blackbox", "adder", "eq", "logic_not"].includes(naming.candidateKind)) return false;
   const inputs = pins.filter((pin) => pinDirections[pin.pinDisplayName || pin.pin]?.direction === "input").map((pin) => pin.pin);
   const names = new Set(inputs);
   if (["buf", "inv"].includes(naming.candidateKind)) return inputs.length === 1 && ["A", "I", "IN"].includes(inputs[0]);
@@ -206,6 +220,17 @@ function verifyConventionInterface(naming, { pins = [], pinDirections = {} }) {
   return matches(Array.from({ length: inputs.length }, (_, index) => "A" + (index + 1))) ||
     matches(Array.from({ length: inputs.length }, (_, index) => "A" + index)) ||
     (inputs.length <= 26 && matches(Array.from({ length: inputs.length }, (_, index) => String.fromCharCode(65 + index))));
+}
+
+function compoundInputTemplates(naming) {
+  if (!["ao", "oa", "aoi", "oai"].includes(naming.candidateKind)) return [];
+  const digits = naming.core.slice(naming.family.length);
+  // Two-level standard cells have bounded, explicitly grouped scalar inputs.
+  if (!/^[1-4]{2,4}$/.test(digits) || !/[2-4]/.test(digits)) return [];
+  const sizes = [...digits].map(Number);
+  return [sizes, [...sizes].reverse()].flatMap((groups) => [false, true].map((numberSingles) =>
+    groups.flatMap((size, index) => Array.from({ length: size }, (_, pin) =>
+      String.fromCharCode(65 + index) + (size === 1 && !numberSingles ? "" : pin + 1)))));
 }
 
 function hasScalarConnection(pin, netRanges) {

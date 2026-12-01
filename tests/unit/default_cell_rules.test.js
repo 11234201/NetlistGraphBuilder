@@ -43,8 +43,8 @@ test("one fallback recognizes leading and embedded gate cores with arbitrary adj
 
 test("longest compound cores own their interval and conflicting cores stay unknown", () => {
   for (const [type, core, kind] of [["prefixXNOR2suffix", "XNOR2", "xnor"], ["prefixNAND2suffix", "NAND2", "nand"],
-    ["ALPHA_ADFFR_PN_CELL", "ADFFR_PN", "dff"], ["BETA_LOGIC_NOT_CELL", "LOGIC_NOT", "blackbox"],
-    ["BETA_EQ_CELL", "EQ", "blackbox"]]) {
+    ["ALPHA_ADFFR_PN_CELL", "ADFFR_PN", "dff"], ["BETA_LOGIC_NOT_CELL", "LOGIC_NOT", "logic_not"],
+    ["BETA_EQ_CELL", "EQ", "eq"]]) {
     const result = inferCellKind(type);
     assert.equal(result.kind, kind);
     assert.equal(result.naming.core, core);
@@ -59,6 +59,21 @@ test("longest compound cores own their interval and conflicting cores stay unkno
   assert.equal(inferCellKind("MYSTERY").naming.status, "unknown");
   assert.equal(inferCellKind("x".repeat(4097)).naming.status, "budget-exceeded");
   assert.equal(inferCellKind("OR_".repeat(33)).naming.status, "budget-exceeded");
+});
+
+test("legacy naming budgets count only cores supported by the frozen projection", () => {
+  const type = "AND2_".repeat(32) + "AO21";
+  const legacy = inferCellKind(type, null, { preserveLegacyKinds: true });
+  assert.equal(legacy.kind, "and");
+  assert.equal(legacy.source, "rule");
+  assert.equal(legacy.naming.status, "candidate");
+  assert.equal(legacy.naming.version, 2);
+  const { graph } = graphFor(type);
+  assert.equal(cellOf(graph).gateKind, "and");
+  assert.equal(cellOf(graph).namingInference.interface, "compatible");
+  assert.deepEqual(graph.diagnostics, []);
+  assert.equal(inferCellKind(type).naming.status, "budget-exceeded");
+  assert.equal(inferCellKind(type + "_AND2", null, { preserveLegacyKinds: true }).naming.status, "budget-exceeded");
 });
 
 test("register and mux pin conventions follow their core without requiring a named wrapper", () => {

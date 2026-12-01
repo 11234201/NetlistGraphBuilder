@@ -107,6 +107,7 @@ export function* buildLibertyModelSteps(parsed) {
         logic = analyzeLibertyFunction(outputs[0].function, inputs);
         if (logic.status === "unsupported") warn("unsupported-function", `${name}: ${logic.reason}`, group, name);
       }
+      logic = describeKnownLogic(logic, sequential, outputs);
       cells[name] = immutableSnapshot({ name, displayName: name, libraryName, sourceName: parsed.sourceName,
         pins, powerPins, buses, sequential, logic, span: group.span });
       yield { cellName: name };
@@ -126,3 +127,17 @@ export function buildLibertyModel(parsed) {
 
 export function findLibertyCell(dataset, name) { return own(dataset?.cells, name); }
 function compare(left, right) { return left < right ? -1 : left > right ? 1 : 0; }
+
+function describeKnownLogic(logic, sequential, outputs) {
+  if (logic.kind !== "blackbox") return logic;
+  let kind = { complex: "complex", constant: "constant", "three-state-or-inout": "tri-state" }[logic.status];
+  if (logic.status === "sequential") {
+    kind = sequential.every((item) => ["latch", "latch_bank"].includes(item.type)) ? "latch" : "sequential";
+  } else if (logic.status === "interface-only" && outputs.length > 1 &&
+      outputs.every((pin) => typeof pin.function === "string" && pin.function.trim())) {
+    kind = "multi-output";
+  }
+  // These labels describe retained Liberty evidence. Dependency interpretation
+  // still owns each output; sequential and tri-state statuses remain boundaries.
+  return kind ? { ...logic, kind, legacyKind: "blackbox", legacyStatus: logic.status } : logic;
+}

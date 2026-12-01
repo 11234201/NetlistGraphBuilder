@@ -16,10 +16,12 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
     ? matchBuiltinCell(cell) : { definition: null, reason: null };
   const builtinCell = match.definition;
   const builtinRejection = configuredKind ? null : match.reason;
-  const namingCandidate = inferCellKind(cell.type);
+  const namingOptions = { preserveLegacyKinds: !builtinCellRecognition };
+  const namingCandidate = inferCellKind(cell.type, null, namingOptions);
+  const libraryKind = !builtinCellRecognition && libraryCell?.logic.legacyKind || libraryCell?.logic.kind;
   let kind = moduleDefinition ? { kind: "module", source: "module-definition" }
     : configuredKind ? { kind: toInternalGateKind(configured.gateKind), source: "user-config" }
-      : libraryCell ? { kind: libraryCell.logic.kind, source: "library" }
+      : libraryCell ? { kind: libraryKind, source: "library" }
         : builtinCell ? { kind: builtinCell.kind, source: "builtin" }
           : builtinRejection ? { kind: "blackbox", source: "unknown" } : namingCandidate;
   const modulePorts = new Map((moduleDefinition?.ports || []).map((port) => [port.name, port]));
@@ -38,8 +40,8 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
   if (moduleDefinition && findLibertyCell(cellLibrary, cell.type)) {
     warn("library-module-conflict", `${cell.type} has a real Verilog module definition; module identity and declared ports take precedence`);
   }
-  if (configuredKind && libraryCell && kind.kind !== libraryCell.logic.kind) {
-    warn("library-kind-conflict", `${cell.type}: user-config ${kind.kind} takes precedence over library ${libraryCell.logic.kind}`);
+  if (configuredKind && libraryCell && kind.kind !== libraryKind) {
+    warn("library-kind-conflict", `${cell.type}: user-config ${kind.kind} takes precedence over library ${libraryKind}`);
   }
   let pinDirections = {};
   for (const pin of cell.pins || []) {
@@ -74,7 +76,7 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
     Object.defineProperty(pinDirections, displayName, { value: direction, enumerable: true, configurable: true, writable: true });
   }
   if (kind.naming) {
-    kind = inferCellKind(cell.type, { pins: cell.pins, pinDirections, netRanges });
+    kind = inferCellKind(cell.type, { pins: cell.pins, pinDirections, netRanges }, namingOptions);
     if (["ambiguous", "interface-mismatch", "budget-exceeded"].includes(kind.naming.status)) {
       warn(`naming-${kind.naming.status}`, `${cell.type}: naming fallback is ${kind.naming.status}; retained as an unverified blackbox`);
     }

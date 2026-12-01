@@ -1,4 +1,5 @@
 import { builtinCellCatalog, builtinCellConflicts } from "./builtin_cell_catalog_data.js";
+import { inferCellKind } from "./defaultCellRules.js";
 
 // These are interface and dependency facts, not a timing library. Freeze the
 // shared records once; graph nodes may safely retain them without copying.
@@ -10,11 +11,30 @@ for (const entry of Object.values(builtinCellCatalog)) {
 }
 Object.freeze(builtinCellCatalog);
 const conflicts = new Set(builtinCellConflicts);
+const classifiedCells = new Map();
+const descriptiveKinds = new Set(["complex", "multi-output", "constant", "latch", "clock-gate", "tri-state", "physical", "macro"]);
+const compoundKinds = new Set(["aoi", "oai", "ao", "oa"]);
+const adderKinds = new Set(["fa", "ha"]);
 
 export function findBuiltinCell(cellType) {
   // The parser already removed the lexical escape. A remaining backslash is
   // part of the canonical identifier and must not alias a different cell.
-  return Object.hasOwn(builtinCellCatalog, cellType) ? builtinCellCatalog[cellType] : null;
+  if (!Object.hasOwn(builtinCellCatalog, cellType)) return null;
+  const definition = builtinCellCatalog[cellType];
+  if (definition.kind !== "blackbox" || !descriptiveKinds.has(definition.category)) return definition;
+  if (classifiedCells.has(cellType)) return classifiedCells.get(cellType);
+  // Keep the audited catalog facts intact. Known categories and the shared
+  // naming classifier describe this cell; dependencies still come exclusively
+  // from its verified per-output facts, never from the chosen display kind.
+  let kind = definition.category;
+  if (definition.category === "complex" || definition.category === "multi-output") {
+    const naming = inferCellKind(cellType);
+    const candidates = definition.category === "complex" ? compoundKinds : adderKinds;
+    if (naming.source === "rule" && candidates.has(naming.kind)) kind = naming.kind;
+  }
+  const classified = Object.freeze({ ...definition, kind, legacyKind: definition.kind });
+  classifiedCells.set(cellType, classified);
+  return classified;
 }
 
 export function matchBuiltinCell(cell) {
@@ -49,6 +69,7 @@ function hasScalarConnection(pin) {
 }
 
 export function builtinCellTitle(definition) {
+  if (compoundKinds.has(definition.kind) || adderKinds.has(definition.kind)) return definition.kind.toUpperCase();
   const titles = { complex: "COMBINATIONAL", "multi-output": "MULTI-OUTPUT", constant: "CONSTANT",
     latch: "LATCH", "clock-gate": "CLOCK GATE", "tri-state": "TRI-STATE", physical: "PHYSICAL", macro: "MACRO" };
   return titles[definition.category] || null;

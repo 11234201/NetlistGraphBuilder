@@ -1,7 +1,9 @@
 export const CELL_CONFIG_KIND = "netlist-cell-config";
 export const CELL_CONFIG_VERSION = 1;
 export const CELL_CONFIG_STORAGE_KEY = "netlistGraphBuilder.cellConfig.v1";
-export const CELL_CONFIG_GATE_KINDS = Object.freeze(["AUTO", "AND", "OR", "MUX", "INV", "NAND", "NOR", "XOR", "XNOR", "BUF", "REGISTER", "BLACKBOX"]);
+export const CELL_CONFIG_GATE_KINDS = Object.freeze(["AUTO", "AND", "OR", "MUX", "INV", "NAND", "NOR", "XOR", "XNOR", "BUF",
+  "AO", "OA", "AOI", "OAI", "FA", "HA", "ADDER", "EQ", "LOGIC_NOT", "REGISTER", "LATCH", "SEQUENTIAL", "CLOCK-GATE",
+  "TRI-STATE", "CONSTANT", "MULTI-OUTPUT", "COMPLEX", "PHYSICAL", "MACRO", "BLACKBOX"]);
 export const CELL_CONFIG_PIN_DIRECTIONS = Object.freeze(["input", "output", "inout", "unknown"]);
 
 const GATE_KIND_SET = new Set(CELL_CONFIG_GATE_KINDS);

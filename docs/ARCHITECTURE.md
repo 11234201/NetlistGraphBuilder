@@ -110,7 +110,7 @@ PinConnection
 - 提供 `assign` 别名折叠建议。
 - 标记每个推断结果的来源（`library` / `builtin` / `rule` / `fallback` / `unknown` / `user-config`）。
 
-已验证库的精确类型、接口和逐输出依赖由 `src/infer/builtin_cells.js` 与生成的 `builtin_cell_catalog_data.js` 提供；未命中目录时由既有 `defaultCellRules.js` 统一执行门核心兜底，支持任意前后缀，包括无分隔符的中间核心。较长复合核心优先，不同门核心冲突或接口不相容时保守返回 blackbox。结果携带原始类型、命中位置、接口证据及语义可信度；显示核心是派生字段，不改变 canonical 身份。目录只含最小事实，不携带原始函数、时序或功耗表；来源、去重和冲突记录见 [库盘点](research/cell_library_inventory.md)。用户自定义单元配置由 `src/infer/cellConfig.js` 管理并支持 JSON 导入导出。
+已验证库的精确类型、接口和逐输出依赖由 `src/infer/builtin_cells.js` 与生成的 `builtin_cell_catalog_data.js` 提供；未命中目录时由既有 `defaultCellRules.js` 统一执行门核心兜底，支持任意前后缀，包括无分隔符的中间核心。较长复合核心优先，不同门核心冲突或接口不相容时保守返回 blackbox。AO/OA/AOI/OAI、FA/HA 使用独立 gate kind，ADD、EQ、LOGIC_NOT 保留描述类别而不冒充基础门。结果携带原始类型、命中位置、接口证据及语义可信度；显示核心是派生字段，不改变 canonical 身份。内置查询在不改写生成目录的前提下派生明确类型，保留原始接口、来源和逐输出依赖；已知复杂、多输出、常量、锁存器、时钟门、三态、物理及宏单元不再复用 blackbox 类型。目录只含最小事实，不携带原始函数、时序或功耗表；来源、去重和冲突记录见 [库盘点](research/cell_library_inventory.md)。用户自定义单元配置由 `src/infer/cellConfig.js` 管理并支持 JSON 导入导出。
 
 ---
 
@@ -331,9 +331,9 @@ ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的
 
 `infer/cell_semantics.js` 是普通图与层次模板的共享字段解析入口。真实 module 定义保持身份和已声明方向；leaf 方向顺序为 override → user-config → library → builtin（无附件时）→ rule/fallback，显式 unknown 保留。缺失接口和冲突产出诊断；`internal` 与 `pg_pin` 不参与外部数据连线。顺序/三态与未知 function 保守显示，显式附件的原始 function 保留。
 
-Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，仅应用保存的显示名称与显式引脚方向覆盖。编辑器按 canonical pin 汇总，显示拼写差异不生成重复接口；新建内置类型定义默认选择 Auto，保存时只保留相对自动方向修改的引脚。显式 `BLACKBOX` 仍拥有优先级，旧定义不会被自动改写，Simple 的默认编辑行为保持不变。
+Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，仅应用保存的显示名称与显式引脚方向覆盖。编辑器按 canonical pin 汇总，显示拼写差异不生成重复接口；新建内置类型或受支持的命名接口定义默认选择 Auto，保存时只保留相对自动方向修改的引脚。显式 `BLACKBOX` 仍拥有优先级，旧定义不会被自动改写，Simple 的默认编辑行为保持不变。浏览器和 Python 服务共同接受扩展的门类别；手选复杂/多输出等类别而没有功能依赖时，Show Path 返回 partial 及语义停止诊断，不能伪装成完整路径。
 
-内置目录按 IR 的 canonical cell 名精确匹配，不再次去除转义前缀，并校验实际连接的标量引脚；可省略未连接的输出/电源，但缺失或被覆盖为未知的依赖输入不能证明组合贯穿。同名语义冲突从目录排除并禁止重新落入命名猜测；不匹配接口产生 `builtin-interface-mismatch`。门外形遵循独立的 `Gate symbols` 选项，默认 `rectangle`；`conventional` 为 AND/NAND/OR/NOR/XOR/XNOR/BUF/INV 提供标准符号。复杂/多输出/常量/锁存器/时钟门/三态/物理单元以 `builtinInfo` 保留明确类别；矩形外形不等于未知逻辑。详情面板显示类别、来源族和逐输出输入集合。显式 module、Cell Config、实例覆盖与 Liberty 附件保留优先级。
+内置目录按 IR 的 canonical cell 名精确匹配，不再次去除转义前缀，并校验实际连接的标量引脚；可省略未连接的输出/电源，但缺失或被覆盖为未知的依赖输入不能证明组合贯穿。同名语义冲突从目录排除并禁止重新落入命名猜测；不匹配接口产生 `builtin-interface-mismatch`。门外形遵循独立的 `Gate symbols` 选项，默认 `rectangle`；`conventional` 为 AND/NAND/OR/NOR/XOR/XNOR/BUF/INV 提供标准符号。复合门使用明确类型和矩形，AOI/OAI 带输出反相泡；`builtinInfo` 继续保留类别、来源族和逐输出输入集合。Liberty 对正输入、无重复依赖的两级 AND-OR/OR-AND 及整体反相按 AST 识别 AO/OA/AOI/OAI，其余函数保留复杂或不支持状态；已知常量、锁存器、其它顺序、三态及有函数的多输出接口也保留明确类型。Simple 使用兼容 kind/status，源 Library IR 不被重写。显式 module、Cell Config、实例覆盖与 Liberty 附件保留优先级。
 
 `builtinCellRecognition` 在 full graph 构造前选择，纳入 full graph 和层次模板缓存身份。Single、Compare 和领域 query 对 Simple 或 `preserveLegacyProjection` 仍固定为 false；通用命名兜底按本次获准例外共享，命名策略版本同样进入全图、层次模板及领域查询缓存。`cell_recognition_log.js` 在有效工作区成功挂载后按 Single/Compare 侧聚合一次识别警告，保留文档、模块、请求、数量与有界样本；接口拒绝、命名歧义及预算停止区分 code，正常未知类型不报错，取消或过期工作不记录新图的警告。实际异常仍由原工作区/Show Path 操作边界以 `details.error` 记录。
 
@@ -367,7 +367,7 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 `analysis/path_query.js` 在领域适配器提供的有向连通图上做多源正向、反向可达和拓扑动态规划。Netlist 的输出 pin 独立计价，AIG 的反相属性及名称绑定保留在领域投影中。源图身份限定索引的生命周期，显式端点限定一次结果复用。每次查询从所选 Ends 或解析出的 Auto ends 反向计算各点到本次终点的最短和最长级数。查询提取路径成员并正向计算从起点到各点的级数，两种距离都先于 Focused 生成。布局使用真实可见成员与显示边界，结构分析仅使用可见的真实连接。
 
-Netlist Show Path 的逐输出组合依赖由 `infer/cell_connectivity.js` 只读解析，与绘图 `gateKind` 和重收敛角色分离。Liberty 函数与内置目录保留各输出的独立输入集合，常量输出使用空依赖。无库命名只消费同一个兜底入口给出的证据：任意前后缀的名称候选，即使接口相容也不证明布尔功能；只有受支持的完整命名约定与已验证标量接口才允许组合贯穿。AND/OR、AOI/OAI 等接口模板归属 `defaultCellRules.js`，分析层不另建门名匹配。模块身份、显式类型/方向覆盖及配置的既有优先级保留，附件中缺失或不支持的函数不能被内置目录静默替代。相同源图的分析不修改 IR、布局输入或 Simple 策略；替换库、配置或覆盖后，既有全图身份更新使路径索引失效。
+Netlist Show Path 的逐输出组合依赖由 `infer/cell_connectivity.js` 只读解析，与绘图 `gateKind` 和重收敛角色分离。Liberty 函数与内置目录保留各输出的独立输入集合，常量输出使用空依赖。无库命名只消费同一个兜底入口给出的证据：基础门的任意前后缀候选仍只是启发式；AO/OA/AOI/OAI 的明确核心加已验证的分组标量接口允许组合贯穿，兼容两种字母组顺序和单输入组的有/无编号形式。FA/HA 的标准命名与接口也允许组合贯穿；一般 ADD/EQ/LOGIC_NOT 名称不提供未经验证的依赖。所有接口模板归属 `defaultCellRules.js`，分析层不另建门名匹配。Simple 保持原命名证据及投影。模块身份、显式类型/方向覆盖及配置的既有优先级保留，附件中缺失或不支持的函数不能被内置目录静默替代。相同源图的分析不修改 IR、布局输入或 Simple 策略；替换库、配置或覆盖后，既有全图身份更新使路径索引失效。
 
 无法证明的组合贯穿只用于判断查询覆盖是否完整，不作为路径成员。自动追踪或双端连接被未知依赖阻断时产生 `partial` 及语义停止诊断；寄存器/模块边界和用户明确选择的合法黑盒起终点保留原边界语义。结果的 `boundaryDiagnostics` 最多保留 `SHOW_PATH_POLICY.maximumBoundaryDiagnostics` 条，并以 `boundaryDiagnosticCount`、`boundaryDiagnosticsTruncated` 表示总量与截断。UI 和 SVG 使用共享纯文本格式器展示单元、类型、pin、原因与推断来源，不将这些逻辑边界混入 Focused 的显示边界计数。`show-path.apply` 拥有者按查询聚合一次 warning，日志样本用 `inference` 保留来源类别以兼容既有脱敏器；错误仍通过 `details.error` 保留原异常，取消和过期查询不记录新画布的失败。
 

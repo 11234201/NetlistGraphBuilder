@@ -16,7 +16,7 @@ test("editor suggestions retain a rejected builtin interface as a boundary", () 
   assert.equal(createInferredCellDefinition(summary, { builtinCellRecognition: false }).gateKind, "INV");
   const complex = { cellType: "AOI21_X1", displayName: "AOI21_X1",
     pins: ["A", "B1", "B2", "ZN"].map((canonicalName) => ({ canonicalName })) };
-  assert.equal(createInferredCellDefinition(complex).gateKind, "BLACKBOX");
+  assert.equal(createInferredCellDefinition(complex).gateKind, "AOI");
   assert.equal(createInferredCellDefinition(complex).pins.ZN, "output");
 });
 

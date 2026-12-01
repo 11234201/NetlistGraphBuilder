@@ -63,9 +63,9 @@ test("default recognition uses verified Nangate and IHP interfaces without an at
   }
 });
 
-test("complex built-in logic is classified and traversable even when drawn as a rectangle", () => {
+test("compound built-in logic has a concrete kind and remains traversable", () => {
   const f = sample("AOI21_X1", ["A", "B1", "B2"], ["ZN"]);
-  assert.equal(f.node.gateKind, "blackbox");
+  assert.equal(f.node.gateKind, "aoi");
   assert.equal(f.node.inferenceSource, "builtin");
   assert.equal(f.node.builtinInfo.category, "complex");
   assert.equal(f.connectivity().source, "builtin");
@@ -288,7 +288,7 @@ test("cell details expose built-in category, provenance and dependencies instead
   const f = sample("AOI21_X1", ["A", "B1", "B2"], ["ZN"]);
   const inspection = inspectGraphNode(f.graph, f.node);
   const summary = Object.fromEntries(inspection.summary), definition = Object.fromEntries(inspection.definitionRows);
-  assert.equal(summary.Gate, "complex");
+  assert.equal(summary.Gate, "aoi");
   assert.equal(summary.Inference, "builtin");
   assert.equal(definition["Cell category"], "complex");
   assert.equal(definition["Logic status"], "combinational");
@@ -305,12 +305,12 @@ test("hierarchical templates and projected cells preserve recognized directions 
   const cell = template.cells.find((item) => item.instance === "G");
   assert.equal(cell.semantics.source, "builtin");
   assert.equal(cell.semantics.category, "complex");
-  assert.equal(cell.semantics.title, "COMBINATIONAL");
+  assert.equal(cell.semantics.title, "AOI");
   for (const pin of cell.pins) assert.equal(pin.direction, f.node.pinDirections[pin.name].direction);
   const cone = analyzeHierarchicalCone(f.design, { rootModuleName: "top", kind: "net", localId: "n_ZN" }, { direction: "fanin" });
   const rendered = projectHierarchicalRenderGraph(cone).nodes.find((item) => item.localId === "G");
   assert.equal(rendered.inferenceSource, "builtin");
-  assert.equal(rendered.title, "COMBINATIONAL");
+  assert.equal(rendered.title, "AOI");
   assert.equal(rendered.semantics.category, "complex");
   const legacy = createModuleConnectivityTemplate(f.design.modules[0], new Map(), { builtinCellRecognition: false });
   assert.equal(legacy.cells[0].semantics.category, undefined);

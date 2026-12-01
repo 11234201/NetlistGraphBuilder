@@ -170,7 +170,7 @@ test("Liberty expression semantics cover precedence, implicit AND, postfix inver
   assert.equal(analyzeLibertyFunction("A +", ["A"]).status, "unsupported");
   assert.equal(analyzeLibertyFunction("(".repeat(70) + "A" + ")".repeat(70), ["A"]).status, "unsupported");
   assert.equal(read('library(x){cell(S){ff(IQ,IQN){next_state:D;clocked_on:CK;}pin(Q){direction:output;function:IQ;}}}').cells.S.logic.kind, "dff");
-  assert.equal(read('library(x){cell(T){pin(A){direction:input;}pin(Z){direction:output;function:A;three_state:EN;}}}').cells.T.logic.kind, "blackbox");
+  assert.equal(read('library(x){cell(T){pin(A){direction:input;}pin(Z){direction:output;function:A;three_state:EN;}}}').cells.T.logic.kind, "tri-state");
 });
 
 test("Library directions are shared by graph and hierarchy, explicit overrides keep priority", () => {
@@ -256,12 +256,12 @@ test("Liberty model remains semantic-order invariant and conservative for comple
   const first = read('library(x){cell(C){pin(A,B){direction:input;}pin(Z){function:"A B";direction:output;}}cell(T){pin(Q){direction:output;function:1;}}}');
   const second = read('library(x){cell(T){pin(Q){function:1;direction:output;}}cell(C){pin(Z){direction:output;function:"A B";}pin(B,A){direction:input;}}}');
   assert.deepEqual(shape(first), shape(second));
-  assert.equal(first.cells.T.logic.kind, "blackbox");
-  for (const body of [
-    'latch(IQ,IQN){enable:E;data_in:D;}pin(Q){direction:output;function:IQ;}',
-    'pin(A){direction:input;}pin(Z,Y){direction:output;function:A;}',
-    'ff(IQ,IQN){clocked_on:CK;next_state:D;}pin(Q){direction:output;function:IQ;three_state:E;}'
-  ]) assert.equal(read(`library(x){cell(C){${body}}}`).cells.C.logic.kind, "blackbox");
+  assert.equal(first.cells.T.logic.kind, "constant");
+  for (const [body, kind] of [
+    ['latch(IQ,IQN){enable:E;data_in:D;}pin(Q){direction:output;function:IQ;}', "latch"],
+    ['pin(A){direction:input;}pin(Z,Y){direction:output;function:A;}', "multi-output"],
+    ['ff(IQ,IQN){clocked_on:CK;next_state:D;}pin(Q){direction:output;function:IQ;three_state:E;}', "tri-state"]
+  ]) assert.equal(read(`library(x){cell(C){${body}}}`).cells.C.logic.kind, kind);
   assert.throws(() => read('library(x){cell(B){bus(A){bus_type:t;direction:input;}}type(t){bit_from:0;bit_to:1000000;}}'), /bus range/);
   assert.throws(() => read('library(x){cell(B){bus(A){bus_type:t;direction:input;pin(A[0]){direction:output;}}}type(t){bit_from:1;bit_to:0;}}'), /Mixed-direction/);
 });

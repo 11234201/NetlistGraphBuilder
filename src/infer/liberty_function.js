@@ -91,6 +91,42 @@ export function analyzeLibertyFunction(source, inputNames) {
         }
       }
     }
+    const compoundKind = classifyCompoundFunction(tree);
+    if (compoundKind) return { kind: compoundKind, status: "recognized", legacyKind: "blackbox", legacyStatus: "complex" };
     return { kind: "blackbox", status: "complex" };
   } catch (error) { return { kind: "blackbox", status: "unsupported", reason: error.message }; }
+}
+
+function classifyCompoundFunction(tree) {
+  const inverted = tree.operator === "not";
+  const root = inverted ? tree.left : tree;
+  if (!["and", "or"].includes(root.operator)) return null;
+  const innerOperator = root.operator === "or" ? "and" : "or";
+  const groups = flattenOperator(root, root.operator);
+  const pins = new Set();
+  let compoundGroup = false;
+  for (const group of groups) {
+    const members = flattenOperator(group, innerOperator);
+    compoundGroup ||= members.length > 1;
+    for (const member of members) {
+      // Positive, disjoint inputs prove a two-level compound family. Other
+      // inversions, constants and deeper alternating logic retain complex status.
+      if (member.operator !== "pin" || pins.has(member.left)) return null;
+      pins.add(member.left);
+    }
+  }
+  if (groups.length < 2 || !compoundGroup) return null;
+  return (root.operator === "or" ? "ao" : "oa") + (inverted ? "i" : "");
+}
+
+function flattenOperator(root, operator) {
+  // Every AST node is visited at most once per level; parser budgets already
+  // bound depth and node count. No Boolean rewriting or partition search.
+  const pending = [root], members = [];
+  while (pending.length) {
+    const item = pending.pop();
+    if (item.operator === operator) pending.push(item.right, item.left);
+    else members.push(item);
+  }
+  return members;
 }
