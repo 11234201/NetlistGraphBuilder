@@ -51,13 +51,21 @@ await runBrowserTest(async ({ browser, url }) => {
     return readFile(await (await waiting).path(), "utf8");
   }
   async function reportRows() {
-    return page.locator("#pathReportBody .path-report-row").evaluateAll((rows) => rows.map((row) => ({
-      name: row.querySelector(".path-object-name").textContent.trim(),
-      metrics: Object.fromEntries([...row.querySelectorAll(".path-metrics > div")].map((metric) =>
-        [metric.querySelector("dt").textContent.trim(), metric.querySelector("dd").textContent.trim()])),
+    const mounted = await page.locator("#pathReportBody .path-report-row").evaluateAll((rows) => rows.map((row) => ({
+      name: row.querySelector(".path-object-name").textContent.trim(), index: row.dataset.index,
       visibility: row.querySelector(".path-visibility")?.textContent.trim().toLowerCase(),
       reachability: row.querySelector(".path-reachability")?.textContent.trim().toLowerCase()
     })));
+    const result = [];
+    for (const row of mounted) {
+      await page.locator(`#pathReportBody [data-path-action="select-row"][data-index="${row.index}"]`).evaluate((el) => el.click());
+      const detail = await page.locator("#pathReportBody .path-report-detail").evaluate((detail) => ({
+        metrics: Object.fromEntries([...detail.querySelectorAll(".path-metrics > div")].map((metric) =>
+          [metric.querySelector("dt").textContent.trim(), metric.querySelector("dd").textContent.trim()]))
+      }));
+      result.push({ name: row.name, visibility: row.visibility, reachability: row.reachability, ...detail });
+    }
+    return result;
   }
   async function assertLevels(name, remaining, fromStart) {
     const row = (await reportRows()).find((entry) => entry.name === name);
@@ -105,7 +113,7 @@ await runBrowserTest(async ({ browser, url }) => {
       await open();
       const bounds = await page.evaluate(() => {
         const nav = document.querySelector("#navigatorPanel"), report = document.querySelector("#pathReportBody");
-        const row = report.querySelector(".path-report-row"), content = row.querySelector(".path-row-content");
+        const row = report.querySelector(".path-report-row"), content = row.querySelector(".path-object-name");
         const rect = (element) => { const r = element.getBoundingClientRect(); return { width: r.width, height: r.height, bottom: r.bottom }; };
         return { nav: rect(nav), report: rect(report), row: rect(row), content: rect(content),
           reportScrollWidth: report.scrollWidth, reportClientWidth: report.clientWidth,
@@ -116,7 +124,7 @@ await runBrowserTest(async ({ browser, url }) => {
       assert.equal(bounds.documentWidth, viewport.width, describe("No document overflow"));
       assert.ok(Math.abs(bounds.nav.width - 240) < 2, describe("Exercise the default narrow Navigator"));
       assert.ok(bounds.content.width >= 170, describe("Row text keeps its readable width"));
-      assert.ok(bounds.row.height < 260, describe("Short report rows must not wrap one character per line"));
+      assert.equal(bounds.row.height, 72, describe("Report rows use the fixed compact height"));
       assert.ok(bounds.report.height >= 120, describe("The report remains usable below the endpoint editor"));
       assert.ok(Math.abs(bounds.nav.bottom - bounds.report.bottom) <= 4, describe("Report uses the remaining Navigator height"));
       assert.ok(bounds.reportScrollWidth <= bounds.reportClientWidth + 1, describe("No horizontal report overflow"));
@@ -314,7 +322,8 @@ await runBrowserTest(async ({ browser, url }) => {
     await add("b", "starts", /^b · pi/); await add("w", "ends", /^w · po/); await apply();
     assert.match(await page.locator("#pathReportBody").textContent(), /Starts \(2\).*Ends \(2\)/);
     await action("tab-starts").click();
-    await page.locator("#pathReportBody .path-row").filter({ hasText: /^a/ }).locator('[data-path-action="from"]').click();
+    await page.locator("#pathReportBody .path-report-row").filter({ has: page.locator(".path-object-name", { hasText: /^a$/ }) }).click();
+    await action("from").click();
     const fromA = (await reportRows()).find((row) => row.name === "w");
     assert.equal(fromA.metrics["From start"], "—");
     assert.match(fromA.reachability, /unreachable/);
@@ -382,7 +391,7 @@ await runBrowserTest(async ({ browser, url }) => {
       return {
         nodes: await page.locator('#schematicMount [data-node-id]').evaluateAll((els) => [...new Set(els.map((el) => el.dataset.nodeId))].sort()),
         wires: await page.locator('#schematicMount [data-edge-id]').evaluateAll((els) => [...new Set(els.map((el) => el.dataset.edgeId))].sort()),
-        starts: await page.locator('#pathReportBody .path-row-content').allInnerTexts(),
+        starts: await page.locator('#pathReportBody .path-report-row').allInnerTexts(),
         summary: await page.locator('#pathReportBody .path-report-summary').innerText()
       };
     }
@@ -575,6 +584,7 @@ await runBrowserTest(async ({ browser, url }) => {
       "module structural_cycle(input a,output z); wire n,q; DFF_X1 state(.D(n),.CK(a),.Q(q)); INV feedback(.A(q),.Y(n)); BUF out(.A(q),.Y(z)); endmodule"));
     await page.locator('#schematicMount [data-node-id="cell:feedback"]').waitFor();
     await add("input:a", "starts", /^a · input/); await add("output:z", "ends", /^z · output/); await apply();
+    await page.locator("#pathReportBody .path-report-overview > summary").click();
     assert.match(await page.locator("#pathReportBody").innerText(), /partial.*structural-cycle/is);
     assert.doesNotMatch(await page.locator("#pathReportBody").innerText(), /combinational-cycle/);
     const cycleLogs = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse)

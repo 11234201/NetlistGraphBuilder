@@ -131,7 +131,9 @@ Analysis 分为 Reconvergence 与 Blocks。前者列出拥有两条内部节点�
 
 Netlist Single、Compare 两侧及 AIG Single 均支持独立的 Show Path。双端查询保留所有合法连接，单端查询自动列出另一端的实际连接端点。Netlist 在当前层级按每个实例的输入→输出追踪，每穿过一个实例计一级，包含 BUF/INV、寄存器、黑盒和 module 实例；已知多输出单元也采用全部有效输入→输出的结构连接，不按内部功能依赖筛选，不递归展开子模块。结果不表示内部布尔可激活路径、内部逻辑深度、时钟周期或时延。AIG 保持 AND 节点加一级、反相边不加级的口径。报告按端点展示到本次所选终点（或 Auto ends）的剩余级数，以及从查询起点到该点的级数（From start）。两者都给出最短和最长值。Focused 和画法只改变可见范围，导出 SVG 附带当前查询和端点摘要。方向歧义、多驱动、实际未连接及预算超限仍报告 partial；环涉及的距离显示 unknown，无连接时报告不可达。
 
-Show Path 的查询编辑区有界滚动，Path information 使用 Navigator 剩余高度，窄侧栏中对象信息与行操作分行排列。报告标明已应用查询，级数以对齐字段和单位展示，提供最短/最长及计数口径说明。空白端点侧明确表示自动追踪；修改草稿后显示尚未应用提示，旧报告继续对应上次已应用查询。`From this start` 切换指定起点的距离观察；`Display boundaries` 仅表示 Focused 显示裁剪，与 `Unresolved logic boundaries` 中未解析的实际连接问题分开。未知单元功能本身不构成 Show Path 停止原因。
+Show Path 的查询编辑区有界滚动，Path information 使用 Navigator 剩余高度，以连续虚拟列表代替报告翻页。Starts 默认按到终点的最长级数降序，Ends 按从起点的最长级数降序，Object levels 按从起点的最长级数升序；支持最短/最长及自然名称排序，同值以规范身份稳定排序。未知和不可达分别排列在数值结果后，可见性独立标注。筛选、排序和复制列表覆盖全部已报告对象，计数与截断说明明确区分已报告和分析总数，不能将截断集合的排序解释为全图排名。
+
+报告标明已应用查询，窄侧栏使用紧凑对齐的级数列，选中项详情展示完整名称、两种距离和操作；Expand 扩大为完整表格，Restore 或 Escape 恢复侧栏。列表支持方向键、Home/End、PageUp/PageDown 选择，Enter 定位可见对象；纯列表浏览不改变路径、布局或会话。空白端点侧明确表示自动追踪；修改草稿后显示尚未应用提示，旧报告继续对应上次已应用查询。`From this start` 切换指定起点的距离观察；`Display boundaries` 仅表示 Focused 显示裁剪，与 `Unresolved logic boundaries` 中未解析的实际连接问题分开。未知单元功能本身不构成 Show Path 停止原因。对象排序描述路径并集中的级数分布，不表示一条连续路径或时延排名。
 
 Inspector 在正相根公式与引脚映射中统一展示等效输入极性。Root output uses 按接收端口或门输入槽列出该边传递的函数。MUX 的出边取反时翻转 D0、D1，保留选择信号。内部节点的外接支路单列。
 

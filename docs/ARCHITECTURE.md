@@ -377,6 +377,8 @@ AIG Search-first 会话保留完整源索引，空显示图跳过 DOT 投影与 
 
 `ViewSession.showPath` 独立于 Whole/Focused。候选工作区通过当前文档、会话和请求代次校验，渲染成功后提交查询和历史。Netlist Compare 左右侧分别持有端点。含路径的 Netlist Golden 使用 v4，AIG 刷新存档使用 v2。恢复路径时核对来源指纹。旧格式默认关闭路径。
 
+报告展示由 `ui/show_path_report_model.js` 派生排序/筛选视图，`show_path_report_view.js` 持有局部选中项、滚动窗口及扩大状态，`show_path_report.js` 负责安全文本格式化。这些状态不写入分析产物或 Session；虚拟滚动仅按动画帧更新有界行 DOM，排序/过滤只在相关输入变化时重算。行身份使用 endpoint key、实际对象 ID 和 display ID，保留多输出端点的区分。显示层不扩大分析端点预算；界面连续滚动，远程 `path report --page-number` 和 `ui page path-report` 保留每页 20 项的兼容接口，页内数据取当前排序/筛选结果。报告筛选、排序、滚动及复制失败由 Show Path UI 操作边界记录原异常和工作区归属；渲染失败时数据索引与可操作 DOM 必须保持同一版本。
+
 ### 当前展示逻辑的结构分析
 
 - `analysis/reconvergence`、`structure_index` 与 `structure_paths` 负责稳定邻接索引、有界候选筛选和两条内部节点不相交的见证路径。AIG 单独处理 XOR/XNOR/MUX 识别。Netlist 将活动模块或 Compare 一侧的可见真实节点投影为按输出 pin 区分的信号图，保留组合边界。隐藏分支不能构成见证，布线隐藏和 fanout hub 属于几何展示。预算、组合环和歧义会在受影响的结果中标为 `partial`。

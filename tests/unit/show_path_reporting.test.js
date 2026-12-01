@@ -30,6 +30,7 @@ function controller(path, apply, services = {}) {
   panel.ownerDocument = { getElementById: get, addEventListener() {}, dispatchEvent() {},
     defaultView: { MutationObserver: class { observe() {} } } };
   let state = { scope: "document:1:right", side: "right", query: null, graph: null, path: null, boundaries: [],
+    locate: services.locate || (() => {}),
     diagnostic: { documentId: "document:1", sessionId: "view:right", moduleName: "top", side: "right" },
     index: () => ({ endpoints: new Map([
       ["output:z", { key: "output:z", label: "z", kind: "output" }],
@@ -52,6 +53,7 @@ function controller(path, apply, services = {}) {
     click(action, index = 0) {
       return panel.dispatch("click", { target: { closest: () => ({ dataset: { pathAction: action, index: String(index) } }) } });
     },
+    replacePath(nextPath) { state = { ...state, path: nextPath, graph: {}, query: { ...state.query, ends: ["output:z", "output:w"] } }; },
     replaceScope() { state = { ...state, scope: "document:2:right", query: null, path: null, graph: {},
       diagnostic: { ...state.diagnostic, documentId: "document:2" } }; } };
 }
@@ -181,11 +183,14 @@ test("unknown logic distances remain distinct from unreachable endpoints and fro
   assert.match(html, /<dt>From start<\/dt><dd>unknown<\/dd>/);
   await f.click("from");
   html = f.get("pathReportBody").innerHTML;
-  assert.match(html, /class="path-object-name">z<.*?<dt>To selected end<\/dt><dd>0 levels<\/dd>.*?<dt>From start<\/dt><dd>unknown<\/dd>.*?class="path-visibility">visible</);
-  assert.match(html, /class="path-object-name">w<.*?<dt>To selected end<\/dt><dd>unreachable<\/dd>.*?<dt>From start<\/dt><dd>—<\/dd>/);
-  const unreachableRow = html.slice(html.indexOf('class="path-object-name">w<'));
+  assert.match(html, /class="path-detail-name">z<.*?<dt>To selected end<\/dt><dd>0 levels<\/dd>.*?<dt>From start<\/dt><dd>unknown<\/dd>/);
+  assert.match(html, /data-distance-status="unknown".*?class="path-object-name"[^>]*>z<.*?class="path-visibility">visible</);
+  const unreachableRow = html.slice(html.indexOf('data-distance-status="unreachable"'));
   assert.match(unreachableRow, /class="path-reachability">unreachable</);
   assert.match(unreachableRow, /class="path-visibility">visible</, "Reachability and visibility describe different facts");
+  await f.click("select-row", 1);
+  const detail = f.get(".path-report-detail").innerHTML;
+  assert.match(detail, /class="path-detail-name">w<.*?<dt>To selected end<\/dt><dd>unreachable<\/dd>.*?<dt>From start<\/dt><dd>—<\/dd>/);
 });
 
 test("pending query status compares endpoint values when edits return to the in-flight query", async () => {
@@ -275,4 +280,67 @@ test("a delayed report action failure stays with its original document after nav
   assert.equal(entry.details.error.message, error.message);
   assert.equal(f.get("pathMessage").textContent, "", "Old failures must not overwrite the new document status");
   assert.equal(f.get("pathReport").hidden, true);
+});
+
+test("a delayed full-list copy failure keeps its original query counts and cannot overwrite a new query", async () => {
+  let rejectCopy;
+  const error = new Error("old report copy failed");
+  const f = controller(completeResult(), undefined, {
+    copyText: () => new Promise((resolve, reject) => { rejectCopy = reject; })
+  });
+  await f.run("path add", ["end", "output:z"]);
+  await f.run("path apply");
+  const copying = f.click("copy-report");
+  f.replacePath(completeResult());
+  await f.run("path open");
+  f.get("pathMessage").textContent = "New query applied";
+  rejectCopy(error);
+  await copying;
+  const [entry] = f.model.entries();
+  assert.equal(f.model.entries().length, 1);
+  assert.equal(entry.details.operation, "show-path.copy-report");
+  assert.equal(entry.details.startCount, 0);
+  assert.equal(entry.details.endCount, 1, "Counts belong to the copied query, not the new two-end query");
+  assert.equal(entry.details.documentId, "document:1");
+  assert.equal(entry.details.error.message, error.message);
+  assert.equal(f.get("pathMessage").textContent, "New query applied");
+  assert.deepEqual(JSON.parse(f.model.toJsonLines()).details, entry.details);
+});
+
+test("remote report pagination stays bounded while full-list copy and filtering cover every reported object", async () => {
+  const path = completeResult(), copied = [];
+  path.starts = Array.from({ length: 65 }, (_, i) => ({ ...path.starts[0], id: `s${i}`, key: `s${i}`,
+    label: `s${i}`, toTarget: { min: i, max: i } }));
+  path.startCount = 65;
+  const f = controller(path, undefined, { copyText: async (text) => copied.push(text) });
+  await f.run("path add", ["end", "output:z"]);
+  const first = await f.run("path apply");
+  assert.equal(first.entries.length, 20);
+  assert.equal(first.entries[0].id, "s64");
+  const fourth = await f.run("path report", ["starts"], { "page-number": 4 });
+  assert.deepEqual(fourth.entries.map((row) => row.id), ["s4", "s3", "s2", "s1", "s0"]);
+  await assert.rejects(f.run("path report", ["starts"], { "page-number": 5 }), { code: "PAGE_OUT_OF_RANGE" });
+  await f.click("copy-report");
+  assert.match(copied[0], /Matching objects: 65 of 65/);
+  assert.ok(copied[0].indexOf("s64\t") < copied[0].indexOf("s0\t"));
+  const input = f.get("[data-path-filter]");
+  input.value = "s0";
+  input.dispatch("input", { target: input });
+  const filtered = await f.run("path report", ["starts"]);
+  assert.deepEqual(filtered.entries.map((row) => row.id), ["s0"]);
+  assert.deepEqual(await f.run("path copy", ["s0"]), { text: "s0" });
+  assert.deepEqual(f.model.entries(), []);
+});
+
+test("keyboard locate ignores a retired report before the scheduled panel refresh", async () => {
+  const locations = [], f = controller(completeResult(), undefined, { locate: (id) => locations.push(id) });
+  await f.run("path add", ["end", "output:z"]);
+  await f.run("path apply");
+  f.replacePath(completeResult());
+  await f.get(".path-report-list").dispatch("keydown", { key: "Enter", preventDefault() {} });
+  assert.deepEqual(locations, [], "The prior query cannot locate in a replacement graph before sync");
+  await f.run("path open");
+  await f.get(".path-report-list").dispatch("keydown", { key: "Enter", preventDefault() {} });
+  assert.deepEqual(locations, ["input:a"]);
+  assert.deepEqual(f.model.entries(), []);
 });

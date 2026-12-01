@@ -1,12 +1,13 @@
 import { normalizeShowPath, SHOW_PATH_POLICY } from "../contracts/show_path.js";
 import { escapeHtml } from "./html.js";
-import { hasPathDraftChanges, renderPathReport } from "./show_path_report.js";
+import { hasPathDraftChanges } from "./show_path_report.js";
+import { createPathReportView } from "./show_path_report_view.js";
 
 export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg, navigateResult }) {
   const doc = panel.ownerDocument, get = (id) => doc.getElementById(id);
   const sidePicker = get("pathSide"), search = get("pathFind"), message = get("pathMessage");
   const showPathButton = get("showPathButton"), pathToolbar = get("pathToolbar"), pathToolbarSummary = get("pathToolbarSummary");
-  let current, scope, saved, draft, explicitSide, pending, matches = [], rows = [], sourceLevels;
+  let current, scope, saved, draft, explicitSide, pending, matches = [], sourceLevels;
   let page = 0, searchPage = 0, section = "starts", frame = null, lastGraph, selection;
   const sideDrafts = new Map();
   let activeSide, lastPath, navigation = 0;
@@ -19,12 +20,19 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     sync(true);
     if (focusSearch) doc.defaultView?.requestAnimationFrame?.(() => search?.focus?.());
   }
+  const reportActions = new Set(["select-row", "expand-report", "copy-report", "export", "copy", "locate", "from", "all"]);
+  function isCurrentReport(owner, active = context()) {
+    return Boolean(owner && owner.scope === active?.scope && owner.path === active?.path && owner.graph === active?.graph);
+  }
   function reportFailure(error, operation, owner = current, ownerDraft = draft) {
+    const reportAction = reportActions.has(operation.slice("show-path.".length)) || operation.startsWith("show-path.report-");
+    const query = reportAction ? owner?.query : ownerDraft;
     const details = { ...owner?.diagnostic, ...error?.pathContext, operation, code: error?.code || operation + ".failed", error,
-      retainedPreviousView: true, startCount: ownerDraft?.starts.length, endCount: ownerDraft?.ends.length };
+      retainedPreviousView: true, startCount: query?.starts?.length, endCount: query?.ends?.length };
     const text = error?.message || String(error);
     try { log(error?.code === "show-path.budget" ? "warning" : "error", "graph", text, details); } catch {}
-    if (owner?.scope === context()?.scope) message.textContent = text;
+    const active = context();
+    if (owner?.scope === active?.scope && (!reportAction || isCurrentReport(owner, active))) message.textContent = text;
   }
   function formatToolbarSummary(state) {
     const side = state?.side ? (state.side === "left" ? "A · " : "B · ") : "";
@@ -82,6 +90,8 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     frame = doc.defaultView.requestAnimationFrame(() => { frame = null; sync(); });
   }
   const button = (label, action, index) => `<button type="button" data-path-action="${action}" data-index="${index}"${action.startsWith("tab-") ? ` aria-pressed="${action === "tab-" + section}"` : ""}>${escapeHtml(label)}</button>`;
+  const reportView = createPathReportView({ host: get("pathReportBody"), report: get("pathReport"), button,
+    onFailure: reportFailure, onLocate: (row, owner) => isCurrentReport(owner) ? owner.locate(row.displayId) : undefined });
   function findCandidates(term, pageIndex) {
     const found = [];
     if (!current || !term.trim()) return found;
@@ -134,19 +144,9 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   function drawReport() {
     const path = current?.path;
     get("pathReport").hidden = !path;
-    if (!path) return;
-    const entries = section === "boundaries" ? current.boundaries : path[section];
-    const count = section === "levels" ? path.levels.size : entries.length;
+    if (!path) { reportView.clear(); return; }
+    const count = reportView.update({ current, section, sourceLevels }).length;
     page = Math.min(page, Math.max(0, Math.ceil(count / pageSize) - 1));
-    if (section === "levels") {
-      rows = [];
-      let i = 0;
-      for (const row of path.levels.values()) {
-        if (i++ >= page * pageSize) rows.push(row);
-        if (rows.length === pageSize) break;
-      }
-    } else rows = entries.slice(page * pageSize, (page + 1) * pageSize);
-    get("pathReportBody").innerHTML = renderPathReport({ current, section, rows, sourceLevels, page, count, pageSize, button });
   }
   function editDraft(next) { draft = next; message.textContent = ""; drawDraft(); }
   function add(key, side) {
@@ -201,9 +201,11 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   async function action(event) {
     const el = event.target.closest("[data-path-action]");
     if (!el) return;
+    const type = el.dataset.pathAction, i = Number(el.dataset.index);
+    const reportOwner = reportView.owner;
     sync();
     const owner = current, ownerDraft = draft;
-    const type = el.dataset.pathAction, i = Number(el.dataset.index);
+    if (reportActions.has(type) && !isCurrentReport(reportOwner, owner)) return;
     try {
       if (type === "open") { openPanel(true); return; }
       if (["apply", "clear", "toggle"].includes(type)) return await commit(type);
@@ -215,13 +217,15 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       }
       if (type.startsWith("search-")) { searchPage += type === "search-prev" ? -1 : 1; candidates(); return; }
       if (type.startsWith("tab-")) { section = type.slice(4); page = 0; }
-      if (type === "prev") page--;
-      if (type === "next") page++;
-      if (type === "export") return exportSvg(current.side);
-      if (type === "copy") return await copyText(rows[i].copyName || rows[i].label);
-      if (type === "locate") return current.locate(rows[i].displayId);
+      if (type === "select-row") { reportView.select(i); return; }
+      if (type === "expand-report") { reportView.toggleExpanded(); return; }
+      if (type === "copy-report") return await copyText(reportView.copy());
+      if (type === "export") return await exportSvg(current.side);
+      const row = reportView.rows[i];
+      if (type === "copy") return await copyText(row.copyName || row.label);
+      if (type === "locate") return await current.locate(row.displayId);
       if (type === "from") {
-        sourceLevels = { label: rows[i].name || rows[i].label, values: current.path.fromStart(rows[i].id) }; section = "ends"; page = 0;
+        sourceLevels = { label: row.name || row.label, values: current.path.fromStart(row.id) }; section = "ends"; page = 0;
       }
       if (type === "all") sourceLevels = null;
       drawReport();
@@ -278,7 +282,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   function reportPage() {
     const path = requireValue(current.path, "NO_PATH_REPORT", "Apply a path query first");
     drawReport();
-    const entries = rows.map(row => {
+    const entries = reportView.rows.slice(page * pageSize, (page + 1) * pageSize).map(row => {
       const range = sourceLevels?.values.get(row.id);
       return {...row, visible:current.visible(row.displayId),
         ...(sourceLevels && section !== "boundaries" ? {reachable:sourceLevels.values.has(row.id), min:range?.min, max:range?.max} : {})};
@@ -300,10 +304,13 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   function reportAt(targetSection, targetPage) {
     const path = requireValue(current.path, "NO_PATH_REPORT", "Apply a path query first");
     requireValue(Number.isSafeInteger(targetPage) && targetPage > 0,"INVALID_ARGUMENT","Expected a positive page number");
-    const count = targetSection === "levels" ? path.levels.size : targetSection === "boundaries" ? current.boundaries.length : path[targetSection].length;
+    const count = targetSection === section ? reportView.rows.length : targetSection === "levels" ? path.levels.size
+      : targetSection === "boundaries" ? current.boundaries.length : path[targetSection].length;
     requireValue(targetPage <= Math.max(1,Math.ceil(count / pageSize)), "PAGE_OUT_OF_RANGE","Report page is out of range");
     section = targetSection; page = targetPage - 1;
-    return reportPage();
+    const result = reportPage();
+    reportView.showIndex(page * pageSize);
+    return result;
   }
   return async function runPathCommand({name, args, opts}) {
     if (name === "path cancel") {
