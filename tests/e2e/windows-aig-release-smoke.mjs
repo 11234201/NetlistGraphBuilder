@@ -51,6 +51,16 @@ async function openFile(selector, file) {
   const { nodeId } = await send("DOM.querySelector", { nodeId: dom.nodeId, selector });
   await send("DOM.setFileInputFiles", { nodeId, files: [resolve(root, file)] });
 }
+async function pathReportDetail() {
+  return evaluate(`(() => {
+    const detail = document.querySelector("#pathReportDialog .path-report-detail");
+    return { name: detail.querySelector(".path-detail-name").textContent,
+      metrics: Object.fromEntries([...detail.querySelectorAll(".path-metrics > div")].map((item) =>
+        [item.querySelector("dt").textContent, item.querySelector("dd").textContent])),
+      visibility: detail.querySelector(".path-detail-meta").textContent,
+      canLocate: Boolean(detail.querySelector('[data-path-action="locate"]')) };
+  })()`);
+}
 async function exerciseViewport(aig) {
   await evaluate('document.getElementById("fitButton").click()');
   const point = await evaluate(`(() => {
@@ -177,9 +187,58 @@ try {
     await evaluate(`[...document.querySelectorAll("#pathCandidates .path-row")].find(el=>el.textContent.includes("· ${kind}")).querySelector('[data-path-action="${role}"]').click()`);
   }
   await evaluate('document.querySelector("#pathPanel [data-path-action=apply]").click()');
-  await waitFor('document.querySelector("#pathPanel[data-enabled]") && document.getElementById("pathReportBody").textContent.includes("To selected end 2 · From start 0")');
-  await evaluate('document.querySelector("[data-path-action=tab-ends]").click()');
-  await waitFor('document.querySelector("#pathReportBody .path-row").innerText.includes("To selected end 0 · From start 2") && document.querySelector("#pathReportBody .path-row").innerText.includes("outside Focused")');
+  await waitFor('document.querySelector("#pathPanel[data-enabled]") && document.getElementById("pathReportDialog").open && document.querySelector("#pathReportDialog .path-report-detail .path-metrics")');
+  await evaluate('document.querySelector("#pathReportDialog .path-report-row[data-path-section=starts]").click()');
+  const startDetail = await pathReportDetail();
+  assert.match(startDetail.name, /input_a/);
+  assert.deepEqual(startDetail.metrics, { "To selected end": "2 levels", "From start": "0 levels" });
+  assert.ok(startDetail.canLocate, "The visible start remains locatable from its selected detail");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+  await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+  const pathReportLayout = await evaluate(`(() => {
+    const dialog = document.getElementById("pathReportDialog"), box = dialog.getBoundingClientRect();
+    const controls = [...dialog.querySelectorAll(".path-tabs button, [data-path-filter], [data-path-sort], .path-report-detail button, .path-report-footer button, [data-path-action=close-report]")];
+    const clippedControls = controls.filter((control) => {
+      const bounds = control.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return true;
+      for (let parent = control.parentElement; parent; parent = parent.parentElement) {
+        const style = getComputedStyle(parent), parentBox = parent.getBoundingClientRect();
+        if (["auto", "scroll", "hidden", "clip"].includes(style.overflowY) &&
+          (bounds.top < parentBox.top - 1 || bounds.bottom > parentBox.bottom + 1)) return true;
+      }
+      return bounds.left < box.left || bounds.right > box.right;
+    }).map((control) => control.dataset.pathAction || control.tagName);
+    const scrollers = [dialog, ...dialog.querySelectorAll("*")].filter((node) =>
+      ["auto", "scroll"].includes(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 1)
+      .map((node) => node.className || node.id);
+    return { bodyChild: dialog.parentElement === document.body, width: box.width,
+      withinViewport: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight,
+      horizontalOverflow: dialog.scrollWidth > dialog.clientWidth + 1,
+      listOverflow: getComputedStyle(dialog.querySelector(".path-report-list")).overflowY,
+      rowHeight: dialog.querySelector(".path-report-row").getBoundingClientRect().height,
+      extraSteps: dialog.querySelectorAll('[data-path-action="expand-report"], [data-path-action="prev"], [data-path-action="next"]').length,
+      clippedControls, scrollers };
+  })()`);
+  assert.ok(pathReportLayout.bodyChild && pathReportLayout.width >= 1000 && pathReportLayout.withinViewport,
+    `Path information opens as an independent wide dialog: ${JSON.stringify(pathReportLayout)}`);
+  assert.equal(pathReportLayout.horizontalOverflow, false);
+  assert.equal(pathReportLayout.listOverflow, "auto");
+  assert.equal(pathReportLayout.rowHeight, 36);
+  assert.equal(pathReportLayout.extraSteps, 0);
+  assert.deepEqual(pathReportLayout.clippedControls, []);
+  assert.ok(pathReportLayout.scrollers.every((name) => name === "path-report-list"));
+  const pathScreenshot = await send("Page.captureScreenshot", { format: "png" });
+  await writeFile(join(output, "windows-package-path-report.png"), Buffer.from(pathScreenshot.data, "base64"));
+  await evaluate('document.querySelector("#pathReportDialog [data-path-action=tab-ends]").click(); document.querySelector("#pathReportDialog .path-report-row[data-path-section=ends]").click()');
+  const endDetail = await pathReportDetail();
+  assert.match(endDetail.name, /n4|parity/);
+  assert.deepEqual(endDetail.metrics, { "To selected end": "0 levels", "From start": "2 levels" });
+  assert.match(endDetail.visibility, /outside Focused/);
+  assert.equal(endDetail.canLocate, false, "An endpoint outside Focused is reported without a Locate action");
+  await evaluate('document.querySelector("#pathReportDialog [data-path-action=close-report]").click()');
+  await waitFor('!document.getElementById("pathReportDialog").open');
+  assert.ok(await evaluate('Boolean(document.querySelector("#pathPanel[data-enabled]"))'), "Closing the report retains the applied query");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await openFile("#fileInput", "examples/two_equivalent_style_modules.v");
   await waitFor('document.querySelector("#domainToolbar").hidden && document.querySelector("#schematicMount [data-node-id]")');
   await exerciseViewport(false);
@@ -189,7 +248,7 @@ try {
   await waitFor('document.querySelector("#netlistAnalysis [data-recon-status=complete], #netlistAnalysis [data-recon-status=partial]")');
   assert.deepEqual(errors, []);
   assert.deepEqual(externalRequests, []);
-  const report = { packageRoot, checks: ["Package version and offline guide links", "Windows executable startup", "Netlist startup", "BLIF real WASM", "DOT same geometry", "Standard/Logic View switch and default neighbor highlighting", "Style switch retains search and keyboard focus", "AIG and Netlist real pointer pan and wheel", "AIG gesture labels restore", "BLIF file filters and generic picker", "AIG paste real WASM", "Indexed AIG import, explicit Whole and short BLIF port labels", "Packaged mapped OR/XOR and design-name search", "Focused cut removes Whole reconvergence", "Selected-end distances outside the Focused canvas", "Netlist restoration", "Generic register caption and Netlist reconvergence Worker", "No external requests or page errors"], errors, externalRequests };
+  const report = { packageRoot, checks: ["Package version and offline guide links", "Windows executable startup", "Netlist startup", "BLIF real WASM", "DOT same geometry", "Standard/Logic View switch and default neighbor highlighting", "Style switch retains search and keyboard focus", "AIG and Netlist real pointer pan and wheel", "AIG gesture labels restore", "BLIF file filters and generic picker", "AIG paste real WASM", "Indexed AIG import, explicit Whole and short BLIF port labels", "Packaged mapped OR/XOR and design-name search", "Focused cut removes Whole reconvergence", "Selected-end detail distances outside the Focused canvas", "Independent wide Path information dialog and accessible actions", "Closing the report preserves the applied query", "Netlist restoration", "Generic register caption and Netlist reconvergence Worker", "No external requests or page errors"], pathReportLayout, errors, externalRequests };
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
 } finally {
