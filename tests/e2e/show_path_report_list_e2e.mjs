@@ -166,6 +166,32 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(fullCopy[1][3], "8");
     assert.equal(fullCopy.at(-1)[0], "input63");
 
+    const modalState = () => page.evaluate(() => ({
+      open: document.querySelector("#pathReportDialog").open,
+      enabled: document.querySelector("#pathPanel").hasAttribute("data-enabled"),
+      query: document.querySelector(".path-query-summary").textContent,
+      selection: [...document.querySelectorAll("#schematicMount .node.is-selected")].map((node) => node.dataset.nodeId),
+      transform: document.querySelector("#schematicMount .schematic-content").getAttribute("transform"),
+      filter: document.querySelector("[data-path-filter]").value
+    }));
+    await items.focus();
+    const beforeModalShortcuts = await modalState();
+    for (const key of ["Control+z", "Control+Shift+z", "Control+y", "Alt+ArrowLeft", "Alt+ArrowRight"]) {
+      await page.keyboard.press(key);
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.deepEqual(await modalState(), beforeModalShortcuts, `${key} inside the report cannot navigate or undo the background workspace`);
+    }
+    for (const consumed of [false, true]) {
+      await filter.evaluate((input, consumed) => {
+        input.focus();
+        const event = new KeyboardEvent("keydown", { key: "Escape", isComposing: !consumed, bubbles: true, cancelable: true });
+        if (consumed) event.preventDefault();
+        input.dispatchEvent(event);
+      }, consumed);
+      assert.deepEqual(await modalState(), beforeModalShortcuts,
+        consumed ? "An already consumed Escape cannot close the report" : "IME composition Escape cannot close the report");
+    }
+
     await page.evaluate(() => { window.pathScrollSvg = document.querySelector("#schematicMount svg"); });
     await list.evaluate((element) => { element.scrollTop = element.scrollHeight; });
     await page.waitForFunction(() => [...document.querySelectorAll("#pathReportBody .path-report-row")].some((row) => row.dataset.index === "63"));
@@ -213,6 +239,37 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal((await copiedRows()).at(-1)[0], "input31");
 
     await sort.selectOption("name-asc");
+    await select("input1");
+    const detailBeforeFailure = await detail().innerHTML();
+    const activeBeforeFailure = await items.getAttribute("aria-activedescendant");
+    await detail().evaluate((element) => {
+      const original = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+      Object.defineProperty(element, "innerHTML", {
+        configurable: true,
+        get() { return original.get.call(this); },
+        set() {
+          delete this.innerHTML;
+          throw Object.assign(new Error("injected path detail rendering", { cause: new Error("detail DOM unavailable") }), { code: "render.report-test" });
+        }
+      });
+    });
+    await items.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.waitForFunction(() => document.querySelector("#pathReportMessage").textContent.includes("injected path detail rendering"));
+    assert.equal(await dialog.isVisible(), true);
+    assert.equal(await detail().innerHTML(), detailBeforeFailure, "A detail rendering failure restores the original detail and action indices");
+    assert.equal(await items.getAttribute("aria-activedescendant"), activeBeforeFailure);
+    assert.deepEqual(await report.locator('.path-report-row[aria-selected="true"] .path-object-name').allTextContents(), ["input1"]);
+    await page.keyboard.press("Enter");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#schematicMount .node.is-selected").getAttribute("data-node-id"), "input:input1",
+      "Enter after a failed selection locates the restored detail's object");
+    const detailFailures = (await logs()).filter((entry) => entry.details?.code === "render.report-test");
+    assert.equal(detailFailures.length, 1);
+    assert.equal(detailFailures[0].details.operation, "show-path.report-keyboard");
+    assert.match(detailFailures[0].details.error.stack, /injected path detail rendering/);
+    assert.equal(detailFailures[0].details.error.cause.message, "detail DOM unavailable");
+    await assertFailureDetails(detailFailures[0]);
     await items.focus();
     await page.keyboard.press("End");
     assert.match(await detail().innerText(), /input63/);

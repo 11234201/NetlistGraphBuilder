@@ -51,8 +51,12 @@ export function createHistoryController({ state, elements, services, refreshComp
     if (isCurrent()) logRestoreFailure(error, view, "history.render-failed");
     endRestore();
   }
+  function isHistoryShortcutBlocked(event) {
+    return event.defaultPrevented || event.isComposing || isEditableInputTarget(event.target)
+      || event.target?.closest?.("dialog[open]");
+  }
   function handleModuleHistoryShortcut(event) {
-    if (!event.altKey || event.ctrlKey || event.metaKey || isEditableInputTarget(event.target)) return;
+    if (!event.altKey || event.ctrlKey || event.metaKey || isHistoryShortcutBlocked(event)) return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     // Alt+Arrow, toolbar navigation, and Ctrl+Z all share one operation timeline.
@@ -60,7 +64,7 @@ export function createHistoryController({ state, elements, services, refreshComp
   }
 
   function handleViewHistoryShortcut(event) {
-    if (isEditableInputTarget(event.target)) return;
+    if (isHistoryShortcutBlocked(event)) return;
     const undo = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "z" && !event.shiftKey;
     const redo = (event.ctrlKey || event.metaKey) && (
       (event.key.toLowerCase() === "z" && event.shiftKey) || event.key.toLowerCase() === "y"

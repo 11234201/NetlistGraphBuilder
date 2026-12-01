@@ -26,17 +26,22 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   function isCurrentReport(owner, active = context()) {
     return Boolean(owner && owner.scope === active?.scope && owner.path === active?.path && owner.graph === active?.graph);
   }
-  function reportFailure(error, operation, owner = current, ownerDraft = draft) {
+  function reportFailure(error, operation, owner = current, ownerDraft = draft, reportRevision = dialogRevision) {
     const reportAction = reportActions.has(operation.slice("show-path.".length)) || operation.startsWith("show-path.report-");
     const query = reportAction ? owner?.query : ownerDraft;
     const details = { ...owner?.diagnostic, ...error?.pathContext, operation, code: error?.code || operation + ".failed", error,
+      ...(reportAction ? { reportRevision } : {}),
       retainedPreviousView: true, startCount: query?.starts?.length, endCount: query?.ends?.length };
     const text = error?.message || String(error);
     try { log(error?.code === "show-path.budget" ? "warning" : "error", "graph", text, details); } catch {}
     const active = context();
-    if (owner?.scope === active?.scope && (!reportAction || isCurrentReport(owner, active))) {
+    if (owner?.scope === active?.scope && (!reportAction || reportRevision === dialogRevision && isCurrentReport(owner, active))) {
       message.textContent = text;
-      if (reportDialog?.open) { reportMessage.hidden = false; reportMessage.textContent = text; }
+      if (reportDialog?.open) {
+        if (get("pathReport").hidden) {
+          try { closeReport(); } catch { /* Retain the original report failure. */ }
+        } else { reportMessage.hidden = false; reportMessage.textContent = text; }
+      }
     }
   }
   function closeReport(restoreFocus = true) {
@@ -121,7 +126,11 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   }
   const button = (label, action, index) => `<button type="button" data-path-action="${action}" data-index="${index}"${action.startsWith("tab-") ? ` aria-pressed="${action === "tab-" + section}"` : ""}>${escapeHtml(label)}</button>`;
   const reportView = createPathReportView({ host: get("pathReportBody"), report: get("pathReport"), button,
-    onFailure: reportFailure, onLocate: locateReportRow });
+    onFailure: reportFailure, onLocate: locateReportRow,
+    captureFailure() {
+      const revision = dialogRevision;
+      return (error, operation, owner) => reportFailure(error, operation, owner, undefined, revision);
+    } });
   function findCandidates(term, pageIndex) {
     const found = [];
     if (!current || !term.trim()) return found;
@@ -239,7 +248,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     const type = el.dataset.pathAction, i = Number(el.dataset.index);
     const reportOwner = reportView.owner;
     sync();
-    const owner = current, ownerDraft = draft;
+    const owner = current, ownerDraft = draft, reportRevision = dialogRevision;
     if (reportActions.has(type) && !isCurrentReport(reportOwner, owner)) return;
     try {
       if (type === "open" || type === "open-report") { openPath(); return; }
@@ -265,7 +274,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       }
       if (type === "all") sourceLevels = null;
       drawReport();
-    } catch (error) { reportFailure(error, "show-path." + type, owner, ownerDraft); }
+    } catch (error) { reportFailure(error, "show-path." + type, owner, ownerDraft, reportRevision); }
   }
   panel.addEventListener("click", action);
   reportDialog?.addEventListener?.("click", action);
@@ -274,7 +283,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     try { closeReport(); } catch (error) { reportFailure(error, "show-path.report-close"); }
   });
   reportDialog?.addEventListener?.("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
     event.preventDefault();
     event.stopPropagation();
     try { closeReport(); } catch (error) { reportFailure(error, "show-path.report-close"); }

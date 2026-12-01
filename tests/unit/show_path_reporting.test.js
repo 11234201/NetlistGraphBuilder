@@ -46,6 +46,7 @@ function controller(path, apply, services = {}) {
     } };
   const run = bindShowPath(panel, { read: () => state, subscribe() {},
     copyText: services.copyText || (async () => {}),
+    exportSvg: services.exportSvg || (async () => {}),
     log(level, phase, message, details) {
       emitted.push({ level, phase, message, details });
       model.append({ level, phase, message, details });
@@ -410,6 +411,60 @@ test("a delayed locate cannot close a reopened report", async () => {
   assert.deepEqual(f.model.entries(), []);
 });
 
+test("failures from closed report actions remain logged without replacing reopened report feedback", async () => {
+  for (const action of ["locate", "keyboard", "copy-report", "export"]) {
+    let reject;
+    const operation = () => new Promise((resolve, rejectPromise) => { reject = rejectPromise; });
+    const f = controller(completeResult(), undefined, { locate: operation, copyText: operation, exportSvg: operation });
+    await f.run("path add", ["end", "output:z"]); await f.run("path apply");
+    const pending = action === "keyboard"
+      ? f.get(".path-report-items").dispatch("keydown", { key: "Enter", preventDefault() {} }) : f.click(action);
+    await f.click("close-report"); await f.click("open-report");
+    f.get("pathReportMessage").textContent = "Current report notice";
+    f.get("pathReportMessage").hidden = false;
+    f.get("pathMessage").textContent = "Current query ready";
+    const original = new Error("late closed-report failure", { cause: new Error("underlying action failed") });
+    reject(original); await pending;
+    assert.equal(f.get("pathReportDialog").open, true);
+    assert.equal(f.get("pathReportMessage").textContent, "Current report notice");
+    assert.equal(f.get("pathMessage").textContent, "Current query ready");
+    assert.equal(f.emitted.length, 1);
+    assert.equal(f.emitted[0].details.error, original);
+    const [entry] = f.model.entries();
+    assert.equal(entry.details.operation, "show-path." + (action === "keyboard" ? "report-keyboard" : action));
+    assert.equal(entry.details.documentId, "document:1");
+    assert.equal(entry.details.side, "right");
+    assert.ok(Number.isInteger(entry.details.reportRevision));
+    assert.equal(entry.details.error.cause.message, "underlying action failed");
+    assert.deepEqual(JSON.parse(f.model.toJsonLines()).details, entry.details);
+  }
+});
+
+test("an unrecoverable selection redraw closes the retired dialog and logs only the original failure", async () => {
+  const f = controller(completeResult());
+  await f.run("path add", ["end", "output:z"]); await f.run("path apply");
+  const detail = f.get(".path-report-detail"), before = detail.innerHTML;
+  const original = new Error("detail redraw failed", { cause: new Error("detail sink unavailable") });
+  let writes = 0;
+  Object.defineProperty(detail, "innerHTML", { configurable: true, get: () => before,
+    set() { throw writes++ ? new Error("rollback also failed") : original; } });
+  await f.click("select-row");
+  assert.equal(f.get("pathReportDialog").open, false);
+  assert.equal(f.get("pathReport").hidden, true);
+  assert.equal(f.get("pathMessage").textContent, original.message);
+  assert.equal(f.emitted.length, 1);
+  assert.equal(f.emitted[0].details.error, original);
+  const [entry] = f.model.entries();
+  assert.equal(entry.details.operation, "show-path.select-row");
+  assert.equal(entry.details.documentId, "document:1");
+  assert.equal(entry.details.error.cause.message, "detail sink unavailable");
+  assert.deepEqual(JSON.parse(f.model.toJsonLines()).details, entry.details);
+  Object.defineProperty(detail, "innerHTML", { configurable: true, writable: true, value: before });
+  await f.click("open-report");
+  assert.equal(f.get("pathReportDialog").open, true);
+  assert.equal(f.get("pathReport").hidden, false);
+});
+
 test("Escape closes the report without clearing its search filter", async () => {
   const f = controller(completeResult());
   await f.run("path add", ["end", "output:z"]); await f.run("path apply");
@@ -423,6 +478,21 @@ test("Escape closes the report without clearing its search filter", async () => 
   await f.click("open-report");
   assert.equal(input.value, "a");
   assert.match(f.get("[data-path-count]").textContent, /1 matching/);
+});
+
+test("Escape consumed by text composition or a report control does not close the dialog", async () => {
+  const f = controller(completeResult());
+  await f.run("path add", ["end", "output:z"]); await f.run("path apply");
+  const input = f.get("[data-path-filter]"); input.value = "a"; input.dispatch("input", { target: input });
+  for (const flags of [{ isComposing: true }, { defaultPrevented: true }]) {
+    let consumed = false;
+    f.get("pathReportDialog").dispatch("keydown", { key: "Escape", ...flags,
+      preventDefault() { consumed = true; }, stopPropagation() { consumed = true; } });
+    assert.equal(f.get("pathReportDialog").open, true);
+    assert.equal(consumed, false);
+    assert.equal(input.value, "a");
+  }
+  assert.deepEqual(f.model.entries(), []);
 });
 
 test("native dialog failures retain original error and query scope", async () => {

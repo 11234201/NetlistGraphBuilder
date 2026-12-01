@@ -144,6 +144,39 @@ test("a row-formatting failure preserves the previous projection before any acti
   assert.equal(f.errors[0].operation, "show-path.report-sort");
 });
 
+test("failed keyboard selection restores the row, details, scroll and ARIA before Enter can locate", async () => {
+  for (const selector of [".path-report-items", ".path-report-detail"]) {
+    const f = fixture();
+    f.view.showIndex(40);
+    const before = snapshot(f);
+    const error = new Error("injected selection render", { cause: new Error(selector + " unavailable") });
+    f.node(selector).failNextWrite = error;
+    await f.node(".path-report-items").dispatch("keydown", { key: "ArrowDown" });
+    assert.deepEqual(snapshot(f), before, "A failed selection must not leave new active indices with old details");
+    assert.equal(f.errors.length, 1);
+    assert.equal(f.errors[0].error, error);
+    assert.equal(f.errors[0].error.cause.message, selector + " unavailable");
+    assert.equal(f.errors[0].operation, "show-path.report-keyboard");
+    assert.equal(f.errors[0].owner, f.owner);
+    await f.node(".path-report-items").dispatch("keydown", { key: "Enter" });
+    assert.equal(f.locations[0].row.id, "u40");
+    assert.equal(f.locations[0].owner, f.owner);
+    assert.match(f.node(".path-report-detail").innerHTML, /class="path-detail-name"[^>]*>u40</);
+  }
+});
+
+test("failed pointer selection throws the original error with its previous action state intact", async () => {
+  const f = fixture();
+  f.view.select(2);
+  const before = snapshot(f), error = new Error("injected pointer selection detail");
+  f.node(".path-report-detail").failNextWrite = error;
+  assert.throws(() => f.view.select(3), (actual) => actual === error);
+  assert.deepEqual(snapshot(f), before);
+  assert.deepEqual(f.errors, [], "The owning controller records the thrown pointer error once");
+  await f.node(".path-report-items").dispatch("keydown", { key: "Enter" });
+  assert.equal(f.locations[0].row.id, "u2");
+});
+
 test("scroll work coalesces per frame and old callbacks cannot render a replacement scope", () => {
   const f = fixture();
   const list = f.node(".path-report-list");
@@ -181,6 +214,39 @@ test("clear cancels pending scroll and a failed scroll reports once to its origi
   oldCallback();
   assert.deepEqual(f.view.rows, []);
   assert.equal(f.errors.length, 1);
+});
+
+test("a successful explicit selection recovers scrolling after one transient render failure", () => {
+  const f = fixture(), list = f.node(".path-report-list");
+  const error = new Error("transient scroll formatting", { cause: new Error("temporary visibility failure") });
+  list.scrollTop = 20 * PATH_REPORT_ROW_HEIGHT;
+  list.dispatch("scroll");
+  f.failVisibility(error); f.flush();
+  assert.equal(f.errors.length, 1);
+  assert.equal(f.errors[0].error, error);
+  assert.equal(f.errors[0].owner, f.owner);
+  assert.equal(f.errors[0].operation, "show-path.report-scroll");
+  list.dispatch("scroll"); list.dispatch("scroll");
+  assert.equal(f.frames.size, 0, "A continuously failing window does not retry or flood the log");
+
+  f.view.select(20);
+  assert.match(f.node(".path-report-detail").innerHTML, /class="path-detail-name"[^>]*>u20</);
+  list.scrollTop = 70 * PATH_REPORT_ROW_HEIGHT;
+  list.dispatch("scroll"); list.dispatch("scroll");
+  assert.equal(f.frames.size, 1, "The successful redraw restores coalesced scrolling");
+  f.flush();
+  assert.match(f.node(".path-report-items").innerHTML, /data-index="70"/);
+  assert.equal(f.node(".path-report-items").style.paddingTop, `${66 * PATH_REPORT_ROW_HEIGHT}px`);
+  assert.equal(f.errors.length, 1);
+
+  const nextError = new Error("new scroll failure after recovery");
+  list.scrollTop = 80 * PATH_REPORT_ROW_HEIGHT;
+  list.dispatch("scroll"); f.failVisibility(nextError); f.flush();
+  list.dispatch("scroll"); list.dispatch("scroll");
+  assert.equal(f.frames.size, 0);
+  assert.equal(f.errors.length, 2, "A new failed episode is recorded once after recovery");
+  assert.equal(f.errors[1].error, nextError);
+  assert.equal(f.errors[1].owner, f.owner);
 });
 
 test("selection remains on the same expanded output when shared endpoint keys are reordered", async () => {

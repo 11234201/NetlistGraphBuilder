@@ -5,7 +5,7 @@ const OVERSCAN = 4;
 const rowKey = (row) => row ? pathReportRowKey(row) : null;
 
 // Presentation state belongs to this report, never to the graph or a saved session.
-export function createPathReportView({ host, report, button, onFailure, onLocate }) {
+export function createPathReportView({ host, report, button, onFailure, onLocate, captureFailure = () => onFailure }) {
   const win = host.ownerDocument?.defaultView;
   let state, entries, entrySource, projection, filter = "", sort, selectedId, selectedIndex = -1;
   let list, items, detail, count, filterInput, sortInput, frame = null, observer;
@@ -64,17 +64,49 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
       (projection.unknownCount ? ` · ${projection.unknownCount} unknown` : "") +
       (projection.unreachableCount ? ` · ${projection.unreachableCount} unreachable` : "");
   }
+  function snapshotPaint() {
+    // Explicit actions snapshot only the bounded mounted window, never a scroll frame.
+    return { selectedId, selectedIndex, start, end, scrollFailed,
+      scrollTop: list?.scrollTop || 0, items: items?.innerHTML, detail: detail?.innerHTML, count: count?.textContent,
+      paddingTop: items?.style?.paddingTop, paddingBottom: items?.style?.paddingBottom,
+      active: items?.getAttribute?.("aria-activedescendant") };
+  }
+  function restorePaint(previous) {
+    ({ selectedId, selectedIndex, start, end, scrollFailed } = previous);
+    try {
+      if (items) items.innerHTML = previous.items;
+      if (detail) detail.innerHTML = previous.detail;
+      if (count) count.textContent = previous.count;
+      if (items?.style) { items.style.paddingTop = previous.paddingTop; items.style.paddingBottom = previous.paddingBottom; }
+      if (list) list.scrollTop = previous.scrollTop;
+      if (previous.active) items?.setAttribute?.("aria-activedescendant", previous.active);
+      else items?.removeAttribute?.("aria-activedescendant");
+    } catch {
+      // If the original DOM cannot be restored, retire its actions instead of
+      // leaving rows and details from different revisions. Preserve the error.
+      clear(); report.hidden = true;
+    }
+  }
   function select(index, reveal = false) {
     if (!projection?.rows.length) return;
-    selectedIndex = Math.max(0, Math.min(projection.rows.length - 1, index));
-    selectedId = rowKey(projection.rows[selectedIndex]);
-    if (reveal && list) {
-      const top = (items?.offsetTop || 0) + selectedIndex * PATH_REPORT_ROW_HEIGHT, bottom = top + PATH_REPORT_ROW_HEIGHT;
-      const headerHeight = host.querySelector?.(".path-report-column-head")?.offsetHeight || 0;
-      if (top < list.scrollTop + headerHeight) list.scrollTop = Math.max(0, top - headerHeight);
-      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+    const previous = snapshotPaint();
+    try {
+      selectedIndex = Math.max(0, Math.min(projection.rows.length - 1, index));
+      selectedId = rowKey(projection.rows[selectedIndex]);
+      if (reveal && list) {
+        const top = (items?.offsetTop || 0) + selectedIndex * PATH_REPORT_ROW_HEIGHT, bottom = top + PATH_REPORT_ROW_HEIGHT;
+        const headerHeight = host.querySelector?.(".path-report-column-head")?.offsetHeight || 0;
+        if (top < list.scrollTop + headerHeight) list.scrollTop = Math.max(0, top - headerHeight);
+        else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+      }
+      paint(true); drawDetail();
+      // A successful explicit redraw is a recovery point. Failed scroll frames
+      // remain suppressed until this or a projection rebuild succeeds.
+      scrollFailed = false;
+    } catch (error) {
+      restorePaint(previous);
+      throw error;
     }
-    paint(true); drawDetail();
   }
   function rebuild() {
     // Construct the next projection before replacing a usable report on failure.
@@ -87,10 +119,8 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
     scrollFailed = false; start = end = -1;
   }
   function changeProjection(event, kind) {
-    const previous = { filter, sort, projection, selectedId, selectedIndex, start, end,
-      scrollTop: list?.scrollTop || 0, items: items?.innerHTML, detail: detail?.innerHTML, count: count?.textContent,
-      paddingTop: items?.style?.paddingTop, paddingBottom: items?.style?.paddingBottom,
-      active: items?.getAttribute?.("aria-activedescendant"), scrollFailed };
+    const owner = state.current;
+    const previous = { filter, sort, projection, ...snapshotPaint() };
     try {
       if (kind === "filter") filter = event.target.value;
       else sort = event.target.value;
@@ -98,20 +128,10 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
     } catch (error) {
       // DOM indices and the action array must remain the same revision, even if
       // formatting or a DOM sink fails after the new projection was computed.
-      ({ filter, sort, projection, selectedId, selectedIndex, start, end, scrollFailed } = previous);
+      ({ filter, sort, projection } = previous);
       event.target.value = kind === "filter" ? filter : sort;
-      try {
-        if (items) items.innerHTML = previous.items;
-        if (detail) detail.innerHTML = previous.detail;
-        if (count) count.textContent = previous.count;
-        if (items?.style) { items.style.paddingTop = previous.paddingTop; items.style.paddingBottom = previous.paddingBottom; }
-        if (list) {
-          list.scrollTop = previous.scrollTop;
-          if (previous.active) items?.setAttribute?.("aria-activedescendant", previous.active);
-          else items?.removeAttribute?.("aria-activedescendant");
-        }
-      } catch { /* Restoration must never replace the original failure. */ }
-      fail(error, "show-path.report-" + kind);
+      restorePaint(previous);
+      fail(error, "show-path.report-" + kind, owner);
     }
   }
   const filterChanged = (event) => changeProjection(event, "filter");
@@ -120,6 +140,7 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
     const steps = { ArrowDown: 1, ArrowUp: -1, PageDown: Math.max(1, Math.floor((list.clientHeight || 360) / PATH_REPORT_ROW_HEIGHT)),
       PageUp: -Math.max(1, Math.floor((list.clientHeight || 360) / PATH_REPORT_ROW_HEIGHT)) };
     const owner = state.current;
+    const reportFailure = captureFailure();
     try {
       if (Object.hasOwn(steps, event.key)) { event.preventDefault(); select(selectedIndex + steps[event.key], true); }
       else if (event.key === "Home" || event.key === "End") {
@@ -129,7 +150,7 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
         const row = projection.rows[selectedIndex];
         if (row && owner.visible(row.displayId)) await onLocate(row, owner);
       }
-    } catch (error) { fail(error, "show-path.report-keyboard", owner); }
+    } catch (error) { reportFailure(error, "show-path.report-keyboard", owner); }
   }
   function bind() {
     list = host.querySelector?.(".path-report-list"); items = host.querySelector?.(".path-report-items");
@@ -181,7 +202,7 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
           count: projection.rows.length, total: projection.total, filter, sort, button });
         bind();
         if (list) list.scrollTop = shouldRebuild ? 0 : previousScroll;
-        paint(true); drawDetail();
+        paint(true); drawDetail(); scrollFailed = false;
         return projection.rows;
       } catch (error) {
         // A failed new report must never leave the old action indices paired

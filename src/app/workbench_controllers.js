@@ -8,8 +8,8 @@ import { paintSchematicSelection } from "../ui/schematic_selection_controller.js
 import { withSchematicExportHighlights } from "../ui/schematic_export_highlights.js";
 import { bindShowPath } from "../ui/show_path_controller.js";
 import { netlistPathContext } from "./show_path_context.js";
+import { locateNetlistPathNode } from "./show_path_navigation.js";
 import { netPathKey } from "../domains/netlist/show_path.js";
-import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { createSessionPersistenceController, sessionPersistencePorts } from "./session_persistence_controller.js";
 import { createInputController, inputPorts } from "./input_controller.js";
 import { createSidebarController, sidebarPorts } from "./sidebar_controller.js";
@@ -231,12 +231,15 @@ export function createWorkbenchControllers({ state, getElements, services, route
           remember: () => services.commitViewHistory({ label: "Show Path", affectedSessionIds: [sessionId] }),
           locate(id) {
             const node = graph.nodes.find((n) => n.id === id);
-            if (!node) return;
-            if (side) return actions.selectCompareObject(node.kind === "cell" ? "cell" : "port", getCompareNodeName(node), true, side);
-            services.setSelectedNode(id, false);
-            services.focusPositionedCell(node, elementTarget.mount, state.transform, (t) => {
-              services.setSingleTransform(t); services.applyTransform();
-            });
+            return locateNetlistPathNode(node, { side, selectSingle: services.setSelectedNode,
+              selectCompare: (...args) => actions.selectCompareObject(...args),
+              focus(target, targetSide) {
+                const mount = targetSide === "left" ? elementTarget.leftMount : targetSide === "right" ? elementTarget.rightMount : elementTarget.mount;
+                return services.focusPositionedCell(target, mount, targetSide ? state.compare.transforms[targetSide] : state.transform, (t) => {
+                  if (targetSide) { services.setCompareTransform(targetSide, t, false); services.applyCompareTransforms(); }
+                  else { services.setSingleTransform(t); services.applyTransform(); }
+                });
+              } });
           } });
       }, [])
     });

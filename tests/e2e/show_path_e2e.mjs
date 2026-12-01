@@ -326,6 +326,41 @@ await runBrowserTest(async ({ browser, url }) => {
     await add("input:a", "starts", /a · input/); await add("output:z", "ends", /z · output/); await apply();
     assert.equal(await page.locator('#leftSchematicMount [data-node-id="cell:isolated"]').count(), 0);
     assert.equal(await page.locator('#rightSchematicMount [data-node-id="input:a"]').count(), 0);
+    await action("tab-levels").click();
+    await dialog.locator(".path-report-row").filter({ has: page.locator(".path-object-name", { hasText: /^g2\.Y$/ }) }).click();
+    await action("locate").click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator('#leftSchematicMount [data-node-id="cell:g2"].is-selected').count(), 1);
+    const panPoint = await page.evaluate(() => {
+      const side = document.querySelector('#leftSchematicMount').closest('[data-compare-side]');
+      const box = side.getBoundingClientRect();
+      for (const x of [0.7, 0.5, 0.3]) for (const y of [0.75, 0.5, 0.3]) {
+        const point = { x: box.x + box.width * x, y: box.y + box.height * y };
+        const hit = document.elementFromPoint(point.x, point.y);
+        if (hit?.closest('[data-compare-side]') === side && !hit.closest('[data-node-id],[data-edge-id]')) return point;
+      }
+      return null;
+    });
+    assert.ok(panPoint, "Compare A has a blank area for a real viewport gesture");
+    const leftContent = page.locator("#leftSchematicMount .schematic-content");
+    const beforePan = await leftContent.getAttribute("transform");
+    await page.mouse.move(panPoint.x, panPoint.y); await page.mouse.down();
+    await page.mouse.move(panPoint.x + 65, panPoint.y + 25); await page.mouse.up();
+    await page.waitForFunction((transform) => document.querySelector("#leftSchematicMount .schematic-content").getAttribute("transform") !== transform, beforePan);
+    const leftBeforeBoundaryLocate = await leftContent.getAttribute("transform");
+    const rightBeforeBoundaryLocate = await page.locator("#rightSchematicMount .schematic-content").getAttribute("transform");
+    const rightSelectionBeforeBoundaryLocate = await page.locator("#rightSchematicMount .node.is-selected").evaluateAll((nodes) => nodes.map((node) => node.dataset.nodeId));
+    assert.ok(await page.locator('#leftSchematicMount [data-node-id^="path-input:"]').count(), "The path contains a synthetic side-input boundary");
+    await action("tab-boundaries").click();
+    await dialog.locator(".path-report-row").filter({ has: page.locator(".path-object-name", { hasText: /^b$/ }) }).click();
+    await action("locate").click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.notEqual(await leftContent.getAttribute("transform"), leftBeforeBoundaryLocate,
+      "Locating a synthetic Compare boundary must actually move the owning viewport");
+    assert.deepEqual(await page.locator("#leftSchematicMount .node.is-selected").evaluateAll((nodes) => nodes.map((node) => node.dataset.nodeId)), ["cell:g2"],
+      "A synthetic boundary must not replace the real selection with a nonexistent port");
+    assert.equal(await page.locator("#rightSchematicMount .schematic-content").getAttribute("transform"), rightBeforeBoundaryLocate);
+    assert.deepEqual(await page.locator("#rightSchematicMount .node.is-selected").evaluateAll((nodes) => nodes.map((node) => node.dataset.nodeId)), rightSelectionBeforeBoundaryLocate);
     await page.reload(); await page.locator('#rightSchematicMount [data-node-id="cell:g3"]').waitFor();
     assert.equal(await page.locator('#leftSchematicMount [data-node-id="cell:isolated"]').count(), 0);
     assert.equal(await page.locator('#rightSchematicMount [data-node-id="input:a"]').count(), 0);

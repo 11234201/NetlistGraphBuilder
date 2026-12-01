@@ -321,6 +321,39 @@ test("late completion cannot append history or overwrite a newer user operation"
   assert.equal(h.state.viewHistory.entries[2].label, "Second operation");
 });
 
+test("history shortcuts leave modal, composing, editable and consumed input with its owner", (t) => {
+  const h = setup(t);
+  h.commands.setSingleTransform({ x: 30, y: 20, scale: 2 });
+  h.history.commitViewHistory({ label: "Move viewport" });
+  const before = JSON.stringify(h.state.viewHistory), transform = { ...h.state.transform };
+  const shortcuts = [
+    [h.history.handleViewHistoryShortcut, { ctrlKey: true, key: "z" }],
+    [h.history.handleViewHistoryShortcut, { ctrlKey: true, key: "y" }],
+    [h.history.handleViewHistoryShortcut, { metaKey: true, shiftKey: true, key: "z" }],
+    [h.history.handleModuleHistoryShortcut, { altKey: true, key: "ArrowLeft" }],
+    [h.history.handleModuleHistoryShortcut, { altKey: true, key: "ArrowRight" }]
+  ];
+  for (const flags of [
+    { target: { closest: (selector) => selector === "dialog[open]" ? {} : null } },
+    { isComposing: true }, { defaultPrevented: true },
+    { target: { closest: (selector) => selector.startsWith("input,") ? {} : null } }
+  ]) {
+    for (const [handle, keys] of shortcuts) {
+      let prevented = false;
+      handle({ ...keys, ...flags, preventDefault() { prevented = true; } });
+      assert.equal(prevented, false, "Do not consume input handled by the active control");
+      assert.equal(JSON.stringify(h.state.viewHistory), before);
+      assert.deepEqual(h.state.transform, transform);
+      assert.equal(h.renderRequests.length, 0);
+    }
+  }
+  h.history.handleViewHistoryShortcut({ ctrlKey: true, key: "z", preventDefault() {} });
+  assert.equal(h.state.viewHistory.index, 0, "Canvas undo still works outside dialogs");
+  h.history.handleViewHistoryShortcut({ ctrlKey: true, key: "y", preventDefault() {} });
+  assert.equal(h.state.viewHistory.index, 1, "Canvas redo still works outside dialogs");
+  assert.deepEqual(h.logs, []);
+});
+
 test("Back and Forward cannot reactivate an old callback when its history identity becomes current again", (t) => {
   const h = setup(t);
   let callbacks;
