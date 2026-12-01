@@ -328,6 +328,28 @@ export function serializeBuiltinCellCatalog(catalog, conflicts = [], provenance 
     `export const builtinCellCatalogProvenance = ${JSON.stringify(provenance)};\n`;
 }
 
+/** Restrict an already verified, semantically merged catalog by its source evidence.
+ * This cannot add facts or revive conflicts: retained facts are copied unchanged,
+ * and a shared entry keeps only the admitted attribution. Raw-library rebuilds
+ * should apply the same family selection through manifest includeBuiltin flags.
+ */
+export function selectBuiltinCellCatalogFamilies(catalog, allowedFamilies) {
+  if (!catalog || typeof catalog !== "object" || Array.isArray(catalog) ||
+      !Array.isArray(allowedFamilies) || allowedFamilies.some((family) => typeof family !== "string" || !family)) {
+    throw new TypeError("A verified catalog and explicit allowed family array are required");
+  }
+  const allowed = new Set(allowedFamilies), selected = Object.create(null);
+  for (const [name, facts] of sortedEntries(catalog)) {
+    if (!Array.isArray(facts?.sourceFamilies) || !facts.sourceFamilies.length ||
+        facts.sourceFamilies.some((family) => typeof family !== "string" || !family)) {
+      throw new TypeError(`Missing source evidence for catalog entry ${name}`);
+    }
+    const sourceFamilies = [...new Set(facts.sourceFamilies.filter((family) => allowed.has(family)))].sort();
+    if (sourceFamilies.length) selected[name] = { ...facts, sourceFamilies };
+  }
+  return selected;
+}
+
 function parseArgs(argv) {
   const options = Object.create(null);
   for (let index = 0; index < argv.length; index += 2) {

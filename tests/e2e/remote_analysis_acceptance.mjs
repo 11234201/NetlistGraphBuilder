@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 
@@ -58,7 +57,7 @@ export async function verifyAnalysisAcceptance({run,page,root,outputDir}) {
   await ok("path","locate",end.displayId);
   assert.ok((await ok("path","export","--out",outputDir + "/path.svg","--overwrite")).bytes > 100);
   await ok("path","enable","off");
-  assert.match(await page.locator("#pathDraft").textContent(),/n0|archived_signal_c89c019760/);
+  assert.match(await page.locator("#pathDraft").textContent(),/n0|input_a/);
   await ok("path","cancel");
   await ok("path","clear");
   assert.deepEqual((await ok("path","draft")).starts,[]);
@@ -72,8 +71,8 @@ export async function verifyAnalysisAcceptance({run,page,root,outputDir}) {
   await fails("path","add","start","absent-endpoint");
   const objects = await ok("aig","objects","--type","all","--query","n0","--sort","name");
   assert.ok(objects.entries.some(item => item.id === start.displayId));
-  await ok("aig","names","--query","archived_signal_c89c019760");
-  assert.match(await page.locator("#domainNavigator").textContent(), /archived_signal_c89c019760/);
+  await ok("aig","names","--query","input_a");
+  assert.match(await page.locator("#domainNavigator").textContent(), /input_a/);
   await ok("selection","set",start.displayId);
   await ok("aig","reveal-selection");
   await ok("aig","connections","2");

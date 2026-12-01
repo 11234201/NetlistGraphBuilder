@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import { getLeafDisplayName } from "../../layout/nodeGeometry.js";
 import { svgElement, svgText } from "../../render/svg_scene_renderer.js";
 
@@ -136,9 +135,9 @@ function createCellPrimitive(node, presentationPolicy) {
   children.push(...createPortPrimitives(node, x, y, width, useConventionalSymbol));
   const timingBadge = useConventionalSymbol ? null : createTimingBadge(node, x, y, width, height);
   if (timingBadge) children.push(timingBadge);
-  const unitName = node.kind === "cell" && gateKind !== "module"
-    ? /^ARCHIVED_(.+)_GATE$/u.exec(node.ref?.type || node.subtitle)?.[1] : null;
-  const caption = unitName && (node.hasExplicitTitle ? node.title : unitName);
+  const displayCore = node.kind === "cell" && gateKind !== "module" && node.namingInference?.status === "candidate"
+    ? node.namingInference.core : null;
+  const caption = node.hasExplicitTitle ? node.title : displayCore;
   const textFit = caption && caption.length * 8 > width - 18
     ? { textLength: Math.max(1, width - 18), lengthAdjust: "spacingAndGlyphs" } : {};
   if (useConventionalSymbol) {

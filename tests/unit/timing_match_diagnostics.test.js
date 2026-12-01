@@ -12,14 +12,14 @@ import { missingCellTimingDetails } from "../../src/timing/timing_diagnostics.js
 import { mergeTimingDatasets } from "../../src/timing/timingParser.js";
 import { renderTimingPanel } from "../../src/ui/timingPanel.js";
 
-const top = "LocalDesign_1of1";
+const top = "LocalTop";
 const modules = parseVerilog(`
 module Kernel(input a, output z);
   wire n;
   BUF u1 (.A(a), .Z(n));
   BUF u2 (.A(n), .Z(z));
 endmodule
-module LocalDesign_1of1(input a, output z);
+module LocalTop(input a, output z);
   Kernel k (.a(a), .z(z));
 endmodule`).modules;
 const kernel = modules[0];
@@ -33,16 +33,16 @@ test("one-round root identity and prefixes distinguish scoped-out records from m
   const valid = project(table(top, rows));
   assert.equal(valid.timingSummary.diagnostics.annotatedCellCount, 2);
   assert.equal(valid.nodes.find((n) => n.id === "cell:u1").timing.pins.Z.slack, -1);
-  const filtered = project(table("LocalDesign", rows));
+  const filtered = project(table("OtherTop", rows));
   const diag = filtered.timingSummary.diagnostics;
-  assert.deepEqual(diag.reportScopes, ["LocalDesign"]);
+  assert.deepEqual(diag.reportScopes, ["OtherTop"]);
   assert.equal(filtered.timingSummary.scopedRecordCount, 0);
   assert.equal(diag.excludedReasons["root-path-mismatch"], 2);
   assert.equal(diag.excludedExamples[0].expectedPrefix, top + "/k");
   assert.equal(diag.excludedExamples[0].line, 3);
   assert.deepEqual(diag.cellsWithoutTiming, ["u1", "u2"]);
 
-  const mixed = project(table(top, ["k/u1/Z", "k/unknown/Z", "LocalDesign/k/u2/Z"]));
+  const mixed = project(table(top, ["k/u1/Z", "k/unknown/Z", "OtherTop/k/u2/Z"]));
   assert.equal(mixed.timingSummary.scopedRecordCount, 2);
   assert.equal(mixed.timingSummary.matchedRecordCount, 1);
   assert.deepEqual(mixed.timingSummary.diagnostics.unmatchedExamples, [{
@@ -155,7 +155,7 @@ test("matched sparse reports have a distinct coverage outcome and a failed log w
 test("matched occurrences are named in the log evidence until navigation disambiguates", () => {
   const library = parseVerilog(`
     module Leaf(input a, output z); BUF u (.A(a), .Z(z)); endmodule
-    module LocalDesign_1of1(input a, output y, output z);
+    module LocalTop(input a, output y, output z);
       Leaf k0 (.a(a), .z(y)); Leaf k1 (.a(a), .z(z)); endmodule`).modules;
   const timing = table(top, ["k0/u/Z", "k1/u/Z"]);
   const build = (path) => buildWorkspaceGraph(library[0], { moduleLibrary: library, timing,
@@ -180,7 +180,7 @@ test("name evidence identifies a rejected child boundary and an exact boundary p
 });
 
 test("ancestor-relative reports resolve pins and ports of the same physical occurrence at either round count", () => {
-  for (const root of ["LocalDesign_1of1", "LocalDesign_15of15"]) {
+  for (const root of ["LocalTop", "OtherTop_15of15"]) {
     for (const repeated of [false, true]) {
       const library = parseVerilog(`module Leaf(input a, output z); wire n;
         BUF u1 (.A(a), .Z(n)); BUF u2 (.A(n), .Z(z)); endmodule

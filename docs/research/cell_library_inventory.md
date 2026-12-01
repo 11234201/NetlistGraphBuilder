@@ -1,9 +1,16 @@
 # 既有 Liberty 库盘点与内置 Cell 目录
 
-> 来源准入说明：以下为当时的来源与统计事实；后续公开目录已排除受限的 GSCLib 来源，不据此追改历史测量或更换原始署名。
-
-
 日期：2026-11-30。此次使用已有库文件，生成精确 cell 名称对应的最小接口与输出依赖事实，供未加载 Liberty 的网表识别和 Show Path 使用。原始工艺库、函数表达式、timing/power 表和第三方解析器实现均未加入运行时或发布包。
+
+## 2026-12-01 发布来源更新
+
+当前发布目录为 **2,879 个精确类型**。GSCLib 3.0 的 38 个类型因实际文件的个人/课堂及非商业条件被排除；下文 2026-11-30 的 2,917 类型统计、oracle 和综合验证是历史证据，不代表更新后的发布集合。原始 GPT case、布局快照及其测量数据保持不变。
+
+Nangate45 保留其独立许可，不以外层 OpenROAD/ORFS 的 Apache 标签代替。其[独立许可文本](https://github.com/OpenTimer/OpenTimer/blob/master/licenses/nangate-45nm.license)及其他保留来源的声明已随 [catalog notice](../../src/infer/builtin_cell_catalog_notice.txt)分发；Nangate 是带自身条件的公开库，并非 Apache/BSD 库。没有改名或删除上游署名。
+
+本轮 SSH 握手超时，原始库位于不可达服务器，因此使用同一生成器的 `selectBuiltinCellCatalogFamilies` 从已验证、已按语义合并的目录中按来源收窄，再由 `serializeBuiltinCellCatalog` 重新生成。保留项的接口、类别和依赖事实逐字段不变，合并项只保留准入来源；不新增事实，不恢复旧冲突条目，也不宣称重跑了原始库解析或独立 oracle。旧目录 SHA、原 manifest/report SHA、当前来源集合、重新统计及产物 SHA 在[来源清单](cell_library_inventory_sources.json)的 `releaseAdmission` 中记录；本地旧目录仅存于 ignored 的本轮验证目录。
+
+从原始库复现时，对清单中 `includeBuiltin: false` 的来源保持排除。历史 `summary.validated` 与 `families` 不回写为新的实验结果；当前覆盖统计以 `releaseAdmission` 为准。
 
 工具为[库存生成器](../../tools/inventory_cell_libraries.mjs)和[开发期接口抽取器](../../tools/extract_liberty_interfaces.mjs)，生成物为[内置目录数据](../../src/infer/builtin_cell_catalog_data.js)。小型[来源与校验和清单](cell_library_inventory_sources.json)记录实际输入、原始与解压内容 SHA-256、抽取产物 SHA-256、分类汇总及来源证据，不重复保存全部 cell。
 

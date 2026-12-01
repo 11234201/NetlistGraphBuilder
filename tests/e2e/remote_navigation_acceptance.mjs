@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import {join} from "node:path";
 
@@ -184,7 +183,7 @@ export async function verifyRemoteNavigation({command,page,project,scratch}) {
   const secondAig = (await ok("selection","set",JSON.stringify({sourceId:"n1"}))).selection;
   assert.notEqual(oldAig.id,secondAig.id);
   assert.ok(oldAig.graphId);
-  assert.equal(await ok("inspect","copy",JSON.stringify({...oldAig,field:"mapping"})),"archived_block_47704852ac/archived_signal_c89c019760");
+  assert.equal(await ok("inspect","copy",JSON.stringify({...oldAig,field:"mapping"})),"demo/input_a");
   assert.ok((await ok("inspect","show","n0")).source);
   assert.ok((await ok("inspect","connections","n0","--group","outgoing")).total >= 1);
   await ok("focus","replace",oldAig.id,secondAig.id);

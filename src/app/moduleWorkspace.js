@@ -10,6 +10,7 @@ import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_p
 import { createWorkspaceArtifactKey, workspaceArtifactReference } from "./workspaceArtifactCache.js";
 import { DEFAULT_FOCUSED_VIEW_POLICY } from "../foundation/view_policy.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../layout/providerDefaults.js";
+import { CELL_NAMING_VERSION } from "../infer/defaultCellRules.js";
 
 // A cached positioned graph can outlive its canvas. Retain only a weak reference to the scene.
 const positionedScenes = new WeakMap();
@@ -210,7 +211,8 @@ export function buildModuleFullGraph(options = {}) {
     artifactCache = null,
     artifactIdentity = null
   } = options;
-  // Simple's source graph is frozen too: choose inference before extracting pins and edges.
+  // Preserve Simple's catalog policy. The shared naming update is separately
+  // authorized; no provider keeps a private copy of the retired name rules.
   const builtinCellRecognition = options.builtinCellRecognition !== false &&
     options.preserveLegacyProjection !== true && options.layoutProvider?.id !== "simple-layered";
   const identity = artifactIdentity && {
@@ -221,6 +223,7 @@ export function buildModuleFullGraph(options = {}) {
     cellConfig,
     cellLibrary: workspaceArtifactReference(cellLibrary),
     builtinCellRecognition,
+    cellNamingVersion: CELL_NAMING_VERSION,
     timing,
     timingDisplayPolicy,
     timingBadgeChoices,

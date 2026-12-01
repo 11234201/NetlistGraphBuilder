@@ -49,13 +49,14 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
   }));
   const portByName = new Map(ports.map((port) => [port.name, port]));
   const childPorts = new Map();
+  const netRanges = new Map((module?.nets || []).filter((net) => net.range).map((net) => [net.name, net.range]));
   const cells = [...(module?.cells || [])].toSorted(compareNamed).map((cell) => {
     const childModule = (module?.sourceFile && sameSourceMap?.get(`${module.sourceFile}::${cell.type}`))
       || moduleByName.get(cell.type) || null;
     if (childModule && !childPorts.has(childModule)) {
       childPorts.set(childModule, new Map(childModule.ports.map((port) => [port.name, port])));
     }
-    const semantics = resolveCellSemantics(cell, { ...options, moduleDefinition: childModule,
+    const semantics = resolveCellSemantics(cell, { ...options, moduleDefinition: childModule, netRanges,
       overrides: options.graphOverrides?.cellPinDirections?.[cell.instance] || {} });
     const pins = [...(cell.pins || [])].flatMap((pin) => {
       const pinName = pin.pin;
@@ -312,6 +313,7 @@ export function projectHierarchicalRenderGraph(result, options = {}) {
         id,
         gateKind: inferred.kind,
         inferenceSource: inferred.source,
+        ...(inferred.naming ? { namingInference: inferred.naming } : {}),
         title: inferred.title || inferred.kind.toUpperCase(),
         subtitle: node.type || node.moduleName,
         pinDirections: { IN: { direction: "input", role: "data" }, OUT: { direction: "output", role: "data" } },

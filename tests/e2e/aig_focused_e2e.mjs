@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -60,7 +59,7 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator('[data-aig-nav-tab="analysis"]').click();
     await page.locator('[data-aig-analysis-status="complete"]').waitFor();
     assert.ok(await page.locator("[data-aig-analysis-select]").count() > 0, "Whole contains a proven reconvergence");
-    await (await resultFor("archived_signal_c89c019760")).locator(".search-result-main").click();
+    await (await resultFor("input_a")).locator(".search-result-main").click();
     const firstRoot = (await archive()).selectedId;
     const originalCalls = await page.evaluate(() => { window.layoutTest.hold = true; return window.layoutTest.count; });
     await page.locator("#focusedViewButton").click();
@@ -146,7 +145,7 @@ await runBrowserTest(async ({ browser, url }) => {
     async function fresh(name) {
       await page.locator("#aigFileInput").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
       await page.waitForFunction((name) => document.querySelector("#statusBar").textContent.includes("Loaded " + name), name);
-      await (await resultFor("archived_signal_c89c019760")).locator(".search-result-main").click();
+      await (await resultFor("input_a")).locator(".search-result-main").click();
     }
     async function holdNextLayout(action) {
       const count = await page.evaluate(() => { window.layoutTest.hold = true; return window.layoutTest.count; });
@@ -185,7 +184,7 @@ await runBrowserTest(async ({ browser, url }) => {
     }, { focusThenStyle: [1, "standard"], styleThenFocus: [1, "standard"], fastBackRoots: 0, fastForwardRoots: 2 });
     await fresh("pending_selection.blif");
     await holdNextLayout(() => page.locator("#focusedViewButton").click());
-    await (await resultFor("archived_signal_af8909428f")).locator(".search-result-main").click();
+    await (await resultFor("demo/either")).locator(".search-result-main").click();
     const laterSelection = (await archive()).selectedId;
     await page.evaluate(() => window.layoutTest.release());
     await waitRoots(1);

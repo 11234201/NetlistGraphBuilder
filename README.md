@@ -1,8 +1,5 @@
 # Netlist Graph Builder
 
-> 历史脱敏说明：本记录保留当时的功能、测量与结论；专用输入及命名细节已移除，旧结果不重新归属于当前演示样例。
-
-
 Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE_FILE_LAUNCHER.md](docs/LINUX_SINGLE_FILE_LAUNCHER.md)。
 
 **Netlist Graph Builder** 是一个离线可用的门级结构化 Verilog 原理图浏览器（Gate-level Structural Verilog Schematic Browser）。在缺乏 Liberty（`.lib`）时序库与大型商业 EDA 工具的环境中，它能够直接解析网表、自动推断常见标准单元（cell）与引脚（pin）语义，并生成支持搜索、路径追踪与双模块对比的交互式 SVG 结构图。此外，内置独立的 AIG 工作区，支持离线浏览与分析 ABC AIG DOT 和平坦两输入组合 BLIF。
@@ -228,13 +225,14 @@ Compare 模式同样支持收起左右面板，腾出的空间由 A/B 画布共�
 
 ### 示例文件说明
 
-仓库和 Windows 离线包的 `examples/` 目录提供了可直接打开的示例：
+仓库和 Windows 离线包的 `examples/` 目录提供了可直接打开的示例；本轮替换输入的构造来源见 [示例说明](examples/README.md)：
 
 - [examples/aig_structure_demo.blif](examples/aig_structure_demo.blif)：组合 XOR / XNOR / MUX 结构，默认分析得到 6 对重汇聚、3 个块候选；操作步骤见 [AIG 结构分析练习](docs/guide/07-aig-workspace.md#78-动手练习与最小示例)。
 - [examples/aig_mapped_names.blif](examples/aig_mapped_names.blif) 与 [examples/aig_mapped_names.level](examples/aig_mapped_names.level)：带 `# <BLIF信号ID> <设计名称>` 注释映射的两输入组合 BLIF 及配套 AIG Level 层级与裕量报告示例。
-- `examples/two_equivalent_style_modules.v`：基础重综合（resyn / Flex）双模块对比示例。
-- `examples/hierarchical_escaped_compare.v`：包含转义层次化标识符（escaped hierarchical identifiers）与 Flex 配对模块的真实结构示例。
-- `examples/hierarchical_escaped_timing.txt`：与 `hierarchical_escaped_compare.v` 配套的标准多模块时序报告示例。
+- `examples/two_equivalent_style_modules.v`：独立编写的 NAND 与 AND + INV 等价双模块对比示例。
+- `examples/compare_demo_timing.txt`：默认双模块示例的人工时序数值（非实测 STA）。
+- `examples/hierarchical_escaped_compare.v`：包含转义层次化标识符（escaped hierarchical identifiers）与 Flex 配对模块的独立教学示例。
+- `examples/hierarchical_escaped_timing.txt`：与 `hierarchical_escaped_compare.v` 配套的人工多模块时序数据（非实测 STA）。
 - `examples/module_hierarchy_demo.v`：多级子模块例化（occurrence）与跨层次边界追踪示例。
 - `examples/large_buffer_chain_1024.v`：1024 级缓冲器长链大图与有界锥体（bounded cone）测试示例，可通过以下命令确定性生成：
 
@@ -264,7 +262,7 @@ node tools/generate-large-example.mjs
 6. 在 `Sync & cone` 中，`Sync pan / zoom` 联动拖动和滚轮，`Center match on click` 在单击端口、cell 或 net 时居中另一侧的同名对象。两项默认开启，可分别切换。上下文栏 `Fit view` 始终适配两侧。
 7. 单击任一侧的同名端口、线网或匹配单元，两侧画布会同步高亮对应对象，且端口与单元会自动居中聚焦。
 8. `Sync & cone > Sync Focus roots` 默认开启：根操作会同步另一侧匹配单元；关闭后根操作独立，但 Fanin/Fanout 深度仍共享。Inspector 明确显示活动对象来自 A 或 B；`Whole` 清除两侧 roots 与 Output cone。
-9. 在 `Sync & cone > Output cone` 中选择共有输出端口（如 `historical_output_01`），同步对比扇入逻辑锥；调整 `Output depth` 控制层数，选择 `Whole module` 返回整图对比。
+9. 在 `Sync & cone > Output cone` 中选择共有输出端口（如 `y`），同步对比扇入逻辑锥；调整 `Output depth` 控制层数，选择 `Whole module` 返回整图对比。
 10. `Navigator > Design` 并列展示两侧的单元总数、门类型分布、估算逻辑深度、最大扇出、数量差值、未匹配对象统计及两侧模块注释属性。
 
 ### 大图渲染与布局策略

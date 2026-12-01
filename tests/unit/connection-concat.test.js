@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -7,9 +6,9 @@ import { getPinNetReferences } from "../../src/netlist/model.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { createModuleConnectivityTemplate } from "../../src/domains/netlist/hierarchy_connectivity.js";
 import { inspectGraphNode } from "../../src/analysis/graphInspector.js";
-import { inferCellKind, inferPinDirection } from "../../src/infer/defaultCellRules.js";
 import { applyWorkspaceGraphTransforms } from "../../src/app/graphWorkspace.js";
-import { layoutGraph } from "../../src/layout/simpleLayered.js";
+import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
+import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 import { validateLayoutGraph } from "../../src/layout/layoutValidator.js";
 import { renderSchematicSvg } from "../../src/domains/netlist/netlist_scene.js";
 
@@ -46,31 +45,41 @@ test("output concatenations drive each constituent net without mutating source I
   assert.equal(JSON.stringify(module), original);
 });
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
-
-
-test("UNIT rules distinguish bitwise inversion from logical and comparison operators", () => {
-  for (const [type, kind] of [["ARCHIVED_ADFFR_PN_GATE", "dff"], ["ARCHIVED_AND", "and"],
-    ["ARCHIVED_OR", "or"], ["ARCHIVED_NOT", "inv"], ["ARCHIVED_LOGIC_NOT", "blackbox"], ["ARCHIVED_EQ", "blackbox"]]) {
-    assert.deepEqual(inferCellKind(type), { kind, source: "rule" });
-    assert.equal(inferPinDirection(type === "ARCHIVED_ADFFR_PN_GATE" ? "Q" : "Y", type).direction, "output");
-  }
-  for (const pin of ["clocked_on", "next_state", "clear"]) {
-    assert.deepEqual(inferPinDirection(pin, "ARCHIVED_ADFFR_PN_GATE"), { direction: "input", source: "cell-rule" });
-  }
-  assert.equal(inferCellKind("ARCHIVED_UNDOCUMENTED").source, "unknown");
+test("synthetic concatenation terminals complete the full layout and SVG rendering pipeline", async () => {
+  const source = await readFile(new URL("../fixtures/concatenated_registers.v", import.meta.url), "utf8");
+  const graph = applyWorkspaceGraphTransforms(buildSchematicGraph(parseVerilog(source).modules[0]));
+  const positioned = await getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID).layout(graph);
+  assert.equal(positioned.layoutStatus, "routed");
+  assert.ok(positioned.edges.every((edge) => edge.points?.length >= 2));
+  assert.deepEqual(validateLayoutGraph(positioned, { checkObstacles: true, checkBounds: true }), []);
+  const svg = renderSchematicSvg(positioned);
+  assert.ok(svg.includes("<svg"));
+  assert.ok(svg.includes("ALPHA_EQ_CELL"));
+  assert.ok(svg.includes("state[0]"));
 });
 
-test("UNIT captions preserve the entire enclosed type and explicit title in exported scenes", () => {
-  const module = parseVerilog("module m(input a, output q); ARCHIVED_ADFFR_PN_GATE u(.next_state(a), .Q(q)); endmodule").modules[0];
-  const render = (overrides) => {
-    const graph = buildSchematicGraph(module, { overrides, builtinCellRecognition: false });
-    assert.equal(graph.nodes.find((node) => node.id === "cell:u").subtitle, "ARCHIVED_ADFFR_PN_GATE");
-    return renderSchematicSvg(layoutGraph(graph));
-  };
-  assert.match(render({}), />ADFFR_PN<\/text>/);
-  assert.match(render({ nodeProperties: { "cell:u": { title: "Custom caption" } } }), />Custom caption<\/text>/);
+test("ordered register concatenations agree in graphs, templates and inspection", async () => {
+  const source = await readFile(new URL("../fixtures/concatenated_registers.v", import.meta.url), "utf8");
+  const module = parseVerilog(source).modules[0];
+  const original = JSON.stringify(module);
+  const graph = buildSchematicGraph(module);
+  assert.equal(module.cells.length, 6);
+  assert.equal(graph.nodes.filter((node) => node.gateKind === "dff").length, 4);
+  assert.equal(graph.nodes.filter((node) => node.kind === "implicit").length, 0);
+  const compare = module.cells.find((cell) => cell.instance === "compare");
+  assert.deepEqual(getPinNetReferences(compare.pins[1]).map((ref) => ref.name),
+    [0, 3, 2, 1].map((index) => `state[${index}]`));
+  for (const [instance, pin] of [["compare", "A"], ["compare", "B"], ["reduce", "A"]]) {
+    const edges = graph.edges.filter((edge) => edge.target === `cell:${instance}` && edge.targetPin.startsWith(`${pin}{`));
+    assert.equal(edges.length, 4);
+    assert.equal(new Set(edges.map((edge) => edge.targetPin)).size, 4);
+    assert.deepEqual(new Set(edges.map((edge) => edge.net)),
+      new Set(Array.from({ length: 4 }, (_, index) => `state[${index}]`)));
+    assert.ok(edges.every((edge) => graph.nodes.find((node) => node.id === edge.source)?.gateKind === "dff"));
+  }
+  const template = createModuleConnectivityTemplate(module);
+  assert.ok(template.connections.get("state[0]").loads.some((load) => load.localId === "compare" && load.pin === "B"));
+  const inspection = inspectGraphNode(graph, graph.nodes.find((node) => node.id === "cell:compare"));
+  assert.equal(inspection.connections.filter((connection) => connection.pin.startsWith("A{")).length, 4);
+  assert.equal(JSON.stringify(module), original);
 });
-
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
-

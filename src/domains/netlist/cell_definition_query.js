@@ -31,14 +31,21 @@ export function createInferredCellDefinition(summary, { builtinCellRecognition =
   const match = builtinCellRecognition ? matchBuiltinCell({ type: summary.cellType,
     pins: [...new Set(summary.pins.map((pin) => pin.canonicalName))].map((pin) => ({ pin })) }) : { definition: null, reason: null };
   const builtin = match.definition;
-  const inferredKind = builtin?.kind || (match.reason ? "blackbox" : inferCellKind(summary.cellType).kind);
+  const candidate = inferCellKind(summary.cellType);
+  const pinDirections = Object.fromEntries(summary.pins.map((pin) => [pin.canonicalName,
+    inferPinDirection(pin.canonicalName, summary.cellType, candidate)]));
+  // The editor only has interface names, not an instance's connections. This
+  // screens suggestions; it does not persist or assert dependency evidence.
+  const inferredKind = builtin?.kind || (match.reason ? "blackbox" : inferCellKind(summary.cellType, {
+    pins: summary.pins.map((pin) => ({ pin: pin.canonicalName, net: "interface" })), pinDirections
+  }).kind);
   const gateKind = inferredKind === "dff" ? "REGISTER" : inferredKind.toUpperCase();
   return {
     displayName: summary.displayName,
     gateKind: builtin && preferAutomatic ? "AUTO" : CELL_CONFIG_GATE_KINDS.includes(gateKind) ? gateKind : "BLACKBOX",
     pins: Object.fromEntries(summary.pins.map((pin) => [
       pin.canonicalName,
-      builtin?.pins[pin.canonicalName]?.direction || inferPinDirection(pin.canonicalName, summary.cellType).direction
+      builtin?.pins[pin.canonicalName]?.direction || pinDirections[pin.canonicalName].direction
     ]))
   };
 }

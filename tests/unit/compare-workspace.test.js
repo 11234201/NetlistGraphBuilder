@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -39,7 +38,7 @@ test("compare workspace annotates timing on both modules", async () => {
   const design = parseVerilog(await readFile(netlistUrl, "utf8"));
   const timing = parseTimingLog(await readFile(timingUrl, "utf8"));
   const pair = design.modules.filter((module) =>
-    module.name.includes("archived_cell_7fb3b0f0cf")
+    module.name.includes("logic/branch")
   );
   const workspace = buildCompareWorkspace({
     leftModule: pair.find((module) => !module.name.endsWith("_Flex")),

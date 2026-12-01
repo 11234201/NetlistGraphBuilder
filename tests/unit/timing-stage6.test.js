@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import { createTestViewBridges } from "../helpers/view_session_bridges.js";
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
@@ -6,7 +5,6 @@ import test from "node:test";
 import { createAppState } from "../../src/app/appState.js";
 import { createInputController } from "../../src/app/input_controller.js";
 import { detectQuickInputKind } from "../../src/app/quickInput.js";
-import { sampleTiming } from "../../src/app/sampleTiming.js";
 import { createDocumentStore } from "../../src/application/document_store.js";
 import { createImportRequests } from "../../src/application/import_requests.js";
 import { mergeNetlistSources } from "../../src/domains/netlist/design_merge.js";
@@ -104,18 +102,18 @@ test("JSON timing parser supports compact arrays, detailed objects, and multi-mo
 
 test("disambiguates escaped port names containing '/' from cell instance pins", () => {
   const verilog = `
-module \\top_mod (\\u_dp_add_0/w_gen_1207 , out_y);
-  input \\u_dp_add_0/w_gen_1207 ;
+module \\top_mod (\\stage/n_input , out_y);
+  input \\stage/n_input ;
   output out_y;
-  BUF \\u_dp_add_0/u_buf_0 (.A(\\u_dp_add_0/w_gen_1207 ), .Z(out_y));
+  BUF \\stage/u_buf_0 (.A(\\stage/n_input ), .Z(out_y));
 endmodule`;
   const [mod] = parseVerilog(verilog).modules;
   const timing = parseTimingLog(`
 @module \\top_mod
 point                        at     rt     slack
-\\u_dp_add_0/w_gen_1207      0.100  0.080  -0.020
-\\u_dp_add_0/u_buf_0/A       0.110  0.090  -0.020
-\\u_dp_add_0/u_buf_0/Z       0.180  0.160  -0.020
+\\stage/n_input      0.100  0.080  -0.020
+\\stage/u_buf_0/A       0.110  0.090  -0.020
+\\stage/u_buf_0/Z       0.180  0.160  -0.020
 `);
   const graph = buildWorkspaceGraph(mod, { timing });
   const inputPort = graph.nodes.find((node) => node.kind === "input");
@@ -184,15 +182,15 @@ test("port timing renders visible badges and tooltip in SVG and normalizes displ
   const timing = parseTimingLog(`
 @module top
 point        at        rt         slack      slew
-w_gen_14670  0.311245  -0.017425  -0.328670  0.044
+signal_out  0.311245  -0.017425  -0.328670  0.044
 `);
   const annotated = annotateGraphTiming({
     moduleName: "top",
     nodes: [{
       id: "input:w",
       kind: "input",
-      label: "w_gen_14670",
-      ref: { name: "w_gen_14670" },
+      label: "signal_out",
+      ref: { name: "signal_out" },
       x: 0,
       y: 0,
       width: 80,
@@ -204,7 +202,7 @@ w_gen_14670  0.311245  -0.017425  -0.328670  0.044
   const svg = renderSchematicSvg(annotated);
   assert.match(svg, /slew 0\.044/);
   assert.match(svg, /timing-badge timing-badge-port/);
-  assert.doesNotMatch(svg, />w_gen_14670 [^<]*slew/);
+  assert.doesNotMatch(svg, />signal_out [^<]*slew/);
 
   // When policy is none (empty), all timing badges are suppressed
   const hiddenAnnotated = annotateGraphTiming({
@@ -212,8 +210,8 @@ w_gen_14670  0.311245  -0.017425  -0.328670  0.044
     nodes: [{
       id: "input:w",
       kind: "input",
-      label: "w_gen_14670",
-      ref: { name: "w_gen_14670" },
+      label: "signal_out",
+      ref: { name: "signal_out" },
       x: 0,
       y: 0,
       width: 80,
@@ -273,16 +271,16 @@ test("default startup opens built-in sample module with timing initialized and v
   await controller.initializeApplication(null);
 
   // 1. Verifies default startup selects the baseline module
-  assert.equal(state.currentModule?.name, "archived_module_5e16e0302e");
+  assert.equal(state.currentModule?.name, "compare_demo");
   assert.ok(state.timing, "timing should be loaded by default for built-in sample");
   assert.equal(state.timing.format, "tabular");
   assert.equal(state.timing.stage, "post_map");
   assert.equal(state.timing.unit, "ns");
-  assert.ok(state.timing.recordCount >= 60, "timing report should contain full point records");
+  assert.ok(state.timing.recordCount === 20, "timing report should contain full point records");
 
   // 2. Both modules have timing scopes
-  assert.ok(state.timing.scopes["archived_module_5e16e0302e"]);
-  assert.ok(state.timing.scopes["archived_module_29abd3a8c1"]);
+  assert.ok(state.timing.scopes["compare_demo"]);
+  assert.ok(state.timing.scopes["compare_demo_Flex"]);
 
   // 3. Status message reports timing instance count
   assert.match(readyMessageReported, /timing: \d+ instance\(s\)/);
@@ -296,7 +294,7 @@ test("default startup opens built-in sample module with timing initialized and v
   assert.match(svg, /timing-critical/);
 
   // 5. Flex module (resynthesized) meets timing (slack > 0)
-  const flexModule = state.design.modules.find((mod) => mod.name === "archived_module_29abd3a8c1");
+  const flexModule = state.design.modules.find((mod) => mod.name === "compare_demo_Flex");
   const flexGraph = layoutGraph(buildWorkspaceGraph(flexModule, { timing: state.timing, builtinCellRecognition: false }));
   const flexCritical = flexGraph.nodes.filter((node) => node.timing?.worstSlack < 0 || node.timing?.slack < 0);
   assert.equal(flexCritical.length, 0, "flex module should have 0 timing violations");
@@ -315,7 +313,7 @@ test("default startup opens built-in sample module with timing initialized and v
   assert.match(flexSvgThreshold, /timing-critical/);
 
   // When threshold = -0.05, baseline module (slack ~ -0.040 >= -0.05) is NOT marked as timing-critical
-  const baselineModule = state.design.modules.find((mod) => mod.name === "archived_module_5e16e0302e");
+  const baselineModule = state.design.modules.find((mod) => mod.name === "compare_demo");
   const baselineGraphRelaxed = layoutGraph(buildWorkspaceGraph(baselineModule, {
     builtinCellRecognition: false,
     timing: state.timing,
@@ -325,34 +323,605 @@ test("default startup opens built-in sample module with timing initialized and v
   assert.doesNotMatch(baselineSvgRelaxed, /timing-critical/);
 });
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+test("single or unscoped timing records never bleed into mismatched local or copy modules via leaf suffix fallback", () => {
+  const singleScopeTiming = parseTimingLog(`
+@module BlockGlobal
+point at rt slack
+instance_BlockGlobal_site_a/Leaf_0/u_shared/A1 0.500 0.400 -0.100
+`);
+  const unscopedTiming = parseTimingLog(`
+point at rt slack
+instance_BlockGlobal_site_a/Leaf_0/u_shared/A1 0.500 0.400 -0.100
+`);
+  const verilog = `
+module BlockLocal (input a, output y);
+  BUF u_shared (.A1(a), .Z(y));
+endmodule
+module BlockLocal_revision (input a, output y);
+  BUF u_shared (.A1(a), .Z(y));
+endmodule`;
+  const modules = parseVerilog(verilog).modules;
+  for (const mod of modules) {
+    for (const timing of [singleScopeTiming, unscopedTiming]) {
+      const graph = buildWorkspaceGraph(mod, { timing });
+      const cell = graph.nodes.find((node) => node.kind === "cell");
+      assert.equal(cell.timing, undefined, `${mod.name} must not receive mismatched global timing`);
+    }
+  }
+});
 
+test("mixed unscoped global records and named @module scope never leak global timing into the named module", () => {
+  const globalDs = parseTimingLog("point at rt slack\nother_block/u_shared/A 0.8 0.2 -0.600");
+  const localDs = parseTimingLog("@module local_mod\npoint at rt slack\nu_local/A 0.3 0.5 0.200");
+  const merged = mergeTimingDatasets([globalDs, localDs]);
+  const [mod] = parseVerilog(`
+module local_mod (input a, input b, output y, output z);
+  BUF u_shared (.A(a), .Y(y));
+  BUF u_local (.A(b), .Y(z));
+endmodule`).modules;
+  const graph = buildWorkspaceGraph(mod, { timing: merged });
+  const leakedCell = graph.nodes.find((n) => n.id === "cell:u_shared");
+  const localCell = graph.nodes.find((n) => n.id === "cell:u_local");
+  assert.equal(leakedCell.timing, undefined, "unscoped global record must not match local module via suffix");
+  assert.equal(localCell.timing.pins.A.slack, 0.2);
+});
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+test("LocalTop top-wrapper JSON resolves kind='pin' boundary ports, nested submodule pins, and isolates parent/child cell names", () => {
+  const timingJson = JSON.stringify({
+    module: "LocalTop",
+    points: {
+      "BlockLocal__a_in_12__0": {
+        at: 0.2,
+        kind: "pin",
+        rt: 0.14874130487442017,
+        slack: -0.051258698105812073
+      },
+      "BlockLocal__a_in_14__0": {
+        at: 0.2,
+        kind: "pin",
+        rt: 0.14874130487442017,
+        slack: -0.051258698105812073
+      },
+      "BlockLocal__y_out__0": {
+        at: 0.65,
+        kind: "pin",
+        rt: 0.55,
+        slack: -0.1
+      },
+      "BlockLocal_revision/u_logic/A1": {
+        at: 0.25,
+        kind: "pin",
+        rt: 0.3,
+        slack: 0.05
+      },
+      "BlockLocal_revision/LeafAlpha_site_b/u_logic/A3": {
+        at: 0.40757602453231812,
+        kind: "pin",
+        rt: -0.033556073904037476,
+        slack: -0.44113209843635559
+      }
+    }
+  });
+  const timing = parseTimingLog(timingJson);
 
+  // 1. Top flattened LocalTop with boundary ports exported as kind: "pin" and deep escaped instance
+  const [topFlat] = parseVerilog(`
+module LocalTop (
+  input BlockLocal__a_in_12__0,
+  input [0:0] BlockLocal__a_in_14,
+  output BlockLocal__y_out__0
+);
+  wire n0;
+  AND2 \\BlockLocal_revision/LeafAlpha_site_b/u_logic  (
+    .A1(BlockLocal__a_in_12__0),
+    .A3(BlockLocal__a_in_14[0]),
+    .Z(BlockLocal__y_out__0)
+  );
+endmodule`).modules;
+  const topGraph = buildWorkspaceGraph(topFlat, { timing });
+  const topIn12 = topGraph.nodes.find((n) => n.kind === "input" && n.ref?.name === "BlockLocal__a_in_12__0");
+  const topIn14 = topGraph.nodes.find((n) => n.kind === "input" && n.ref?.name === "BlockLocal__a_in_14[0]");
+  const topOut = topGraph.nodes.find((n) => n.kind === "output" && n.ref?.name === "BlockLocal__y_out__0");
+  const topDeepCell = topGraph.nodes.find((n) => n.kind === "cell");
+  assert.ok(topIn12?.timing, "boundary input port with kind='pin' must receive port timing");
+  assert.equal(topIn12.timing.at, 0.2);
+  assert.ok(topIn14?.timing, "mangled bus-bit port __0 with kind='pin' must resolve to [0]");
+  assert.equal(topIn14.timing.slack, -0.051258698105812073);
+  assert.ok(topOut?.timing, "boundary output port with kind='pin' must receive port timing");
+  assert.equal(topOut.timing.slack, -0.1);
+  assert.equal(topDeepCell.timing?.pins?.A3?.slack, -0.44113209843635559);
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+  // 2. Multi-level hierarchical design: LocalTop -> BlockLocal -> Leaf...
+  const hierDesign = parseVerilog(`
+module LeafAlpha (input a, output y);
+  AND2 u_logic (.A3(a), .Z(y));
+endmodule
+module BlockLocal (
+  input [0:0] a_in_12,
+  input a_in_14__0,
+  output y_out__0
+);
+  wire n_mid;
+  BUF u_logic (.A1(a_in_14__0), .Z(n_mid));
+  LeafAlpha LeafAlpha_site_b (
+    .a(a_in_12[0]),
+    .y(y_out__0)
+  );
+endmodule
+module BlockGlobal (input [0:0] a_in_12, output y_out__0);
+  BUF u_logic (.A1(a_in_12[0]), .Z(y_out__0));
+endmodule
+module LocalTop (
+  input BlockLocal__a_in_12__0,
+  input BlockLocal__a_in_14__0,
+  output BlockLocal__y_out__0
+);
+  BlockLocal BlockLocal_revision (
+    .a_in_12(BlockLocal__a_in_12__0),
+    .a_in_14__0(BlockLocal__a_in_14__0),
+    .y_out__0(BlockLocal__y_out__0)
+  );
+endmodule`);
 
+  const coneMod = hierDesign.modules.find((m) => m.name === "LeafAlpha");
+  const cpyMod = hierDesign.modules.find((m) => m.name === "BlockLocal");
+  const origMod = hierDesign.modules.find((m) => m.name === "BlockGlobal");
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+  // 2a. Leaf module Leaf resolves timing both via moduleLibrary and standalone
+  for (const lib of [hierDesign.modules, []]) {
+    const coneGraph = buildWorkspaceGraph(coneMod, { timing, moduleLibrary: lib });
+    const coneCell = coneGraph.nodes.find((n) => n.id === "cell:u_logic");
+    assert.equal(coneCell.timing?.pins?.A3?.slack, -0.44113209843635559);
+    assert.equal(
+      coneCell.timing?.fullPath,
+      "BlockLocal_revision/LeafAlpha_site_b/u_logic"
+    );
+  }
 
+  // 2b. Parent wrapper BlockLocal resolves its own ports & direct cell without child u_logic collision
+  const cpyGraph = buildWorkspaceGraph(cpyMod, { timing, moduleLibrary: hierDesign.modules });
+  const cpyIn12 = cpyGraph.nodes.find((n) => n.kind === "input" && n.ref?.name === "a_in_12[0]");
+  const cpyIn14 = cpyGraph.nodes.find((n) => n.kind === "input" && n.ref?.name === "a_in_14__0");
+  const cpyOut = cpyGraph.nodes.find((n) => n.kind === "output" && n.ref?.name === "y_out__0");
+  const cpyDirectCell = cpyGraph.nodes.find((n) => n.id === "cell:u_logic");
+  assert.equal(cpyIn12?.timing?.slack, -0.051258698105812073);
+  assert.equal(cpyIn14?.timing?.slack, -0.051258698105812073);
+  assert.equal(cpyOut?.timing?.slack, -0.1);
+  assert.equal(cpyDirectCell?.timing?.pins?.A1?.slack, 0.05);
+  assert.equal(cpyDirectCell?.timing?.pins?.A3, undefined, "child hinst cell timing must not collide onto sibling parent cell");
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+  // 2c. Flattened cell inside BlockLocal_revision variant also resolves
+  const [cpyLocFlat] = parseVerilog(`
+module BlockLocal_revision (input a, output y);
+  AND2 \\LeafAlpha_site_b/u_logic  (.A3(a), .Z(y));
+endmodule`).modules;
+  const cpyLocGraph = buildWorkspaceGraph(cpyLocFlat, { timing });
+  const cpyLocCell = cpyLocGraph.nodes.find((n) => n.kind === "cell");
+  assert.equal(cpyLocCell.timing?.pins?.A3?.slack, -0.44113209843635559);
 
+  // 2d. Non-copy module BlockGlobal must remain completely isolated
+  const origGraph = buildWorkspaceGraph(origMod, { timing, moduleLibrary: hierDesign.modules });
+  assert.equal(origGraph.nodes.some((n) => Boolean(n.timing)), false, "BlockGlobal must stay isolated from _copy timing");
+});
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+test("Local timing never bleeds into Global Leaf across merged designs or occurrence navigation", () => {
+  const localTiming = parseTimingLog(JSON.stringify({
+    module: "LocalTop",
+    points: {
+      "BlockLocal_revision/LeafBeta_site_c/result_out": {
+        at: 0.39349532127380371,
+        kind: "port",
+        rt: -0.055862903594970703,
+        slack: -0.44935822486877441
+      }
+    }
+  }));
 
+  // Case A: Merged global.v + local.v with GlobalTop and LocalTop roots
+  const globalVerilog = `
+module LeafBeta (input a, output result_out);
+  BUF u_g (.A(a), .Z(result_out));
+endmodule
+module BlockGlobal (input a, output result_out);
+  LeafBeta LeafBeta_site_c (.a(a), .result_out(result_out));
+endmodule
+module GlobalTop (input a, output result_out);
+  BlockGlobal instance_BlockGlobal_site_a (.a(a), .result_out(result_out));
+endmodule`;
+  const localVerilog = `
+module LeafBeta (input a, output result_out);
+  BUF u_l (.A(a), .Z(result_out));
+endmodule
+module BlockLocal (input a, output result_out);
+  LeafBeta LeafBeta_site_c (.a(a), .result_out(result_out));
+endmodule
+module LocalTop (input a, output result_out);
+  BlockLocal BlockLocal_revision (.a(a), .result_out(result_out));
+endmodule`;
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+  const mergedWithTop = mergeNetlistSources([
+    { name: "global.v", text: globalVerilog },
+    { name: "local.v", text: localVerilog }
+  ]).model.modules;
+  const globalCone = mergedWithTop.find((m) => m.name === "LeafBeta [global.v]");
+  const localCone = mergedWithTop.find((m) => m.name === "LeafBeta [local.v]");
 
+  const globalConeGraph = buildWorkspaceGraph(globalCone, { timing: localTiming, moduleLibrary: mergedWithTop });
+  const localConeGraph = buildWorkspaceGraph(localCone, { timing: localTiming, moduleLibrary: mergedWithTop });
+  assert.equal(
+    globalConeGraph.nodes.find((n) => n.kind === "output")?.timing,
+    undefined,
+    "global Leaf result_out must not receive local timing"
+  );
+  assert.equal(
+    localConeGraph.nodes.find((n) => n.kind === "output")?.timing?.slack,
+    -0.44935822486877441
+  );
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+  // Case B: Merged global.v + local.v WITHOUT top wrapper modules (roots are BlockGlobal vs _copy)
+  const mergedNoTop = mergeNetlistSources([
+    {
+      name: "global.v",
+      text: globalVerilog.replace(/module GlobalTop[\s\S]*?endmodule/, "")
+    },
+    {
+      name: "local.v",
+      text: localVerilog.replace(/module LocalTop[\s\S]*?endmodule/, "")
+    }
+  ]).model.modules;
+  const globalConeNoTop = mergedNoTop.find((m) => m.name === "LeafBeta [global.v]");
+  const localConeNoTop = mergedNoTop.find((m) => m.name === "LeafBeta [local.v]");
+  assert.equal(
+    buildWorkspaceGraph(globalConeNoTop, { timing: localTiming, moduleLibrary: mergedNoTop })
+      .nodes.find((n) => n.kind === "output")?.timing,
+    undefined,
+    "global Leaf under BlockGlobal must stay isolated when LocalTop is absent"
+  );
+  assert.equal(
+    buildWorkspaceGraph(localConeNoTop, { timing: localTiming, moduleLibrary: mergedNoTop })
+      .nodes.find((n) => n.kind === "output")?.timing?.slack,
+    -0.44935822486877441
+  );
 
+  // Case C: Single-file shared Leaf navigated via explicit occurrencePath & occurrenceRootModuleName
+  const singleDesign = parseVerilog(`
+module LeafBeta (input a, output result_out);
+  BUF u0 (.A(a), .Z(result_out));
+endmodule
+module BlockGlobal (input a, output result_out);
+  LeafBeta LeafBeta_site_c (.a(a), .result_out(result_out));
+endmodule
+module BlockLocal (input a, output result_out);
+  LeafBeta LeafBeta_site_c (.a(a), .result_out(result_out));
+endmodule
+module GlobalTop (input a, output result_out);
+  BlockGlobal instance_BlockGlobal_site_a (.a(a), .result_out(result_out));
+endmodule
+module LocalTop (input a, output result_out);
+  BlockLocal BlockLocal_revision (.a(a), .result_out(result_out));
+endmodule`).modules;
+  const sharedCone = singleDesign.find((m) => m.name === "LeafBeta");
+  const sharedGlobalOcc = buildWorkspaceGraph(sharedCone, {
+    timing: localTiming,
+    moduleLibrary: singleDesign,
+    occurrenceRootModuleName: "GlobalTop",
+    occurrencePath: [
+      "instance_BlockGlobal_site_a",
+      "LeafBeta_site_c"
+    ]
+  });
+  const sharedLocalOcc = buildWorkspaceGraph(sharedCone, {
+    timing: localTiming,
+    moduleLibrary: singleDesign,
+    occurrenceRootModuleName: "LocalTop",
+    occurrencePath: [
+      "BlockLocal_revision",
+      "LeafBeta_site_c"
+    ]
+  });
+  assert.equal(sharedGlobalOcc.nodes.find((n) => n.kind === "output")?.timing, undefined);
+  assert.equal(sharedLocalOcc.nodes.find((n) => n.kind === "output")?.timing?.slack, -0.44935822486877441);
+});
+
+test("parent module view displays port timing on submodule hinst box and renders escaped pin timing in SVG", () => {
+  const timing = parseTimingLog(JSON.stringify({
+    module: "LocalTop",
+    points: {
+      "BlockLocal_revision/LeafGamma_site_d/a_q\\[33\\]": {
+        at: 0.22428335249423981,
+        kind: "port",
+        rt: -0.29774534702301025,
+        slack: -0.52202868461608887
+      },
+      "BlockLocal_revision/LeafGamma_site_d/result_out": {
+        at: 0.39349532127380371,
+        kind: "port",
+        rt: -0.055862903594970703,
+        slack: -0.44935822486877441
+      }
+    }
+  }));
+
+  const design = parseVerilog(`
+module LeafGamma (input \\a_q[33] , output result_out);
+  BUF u0 (.A(\\a_q[33] ), .Z(result_out));
+endmodule
+module BlockLocal (input \\a_q[33] , output result_out);
+  LeafGamma LeafGamma_site_d (
+    .\\a_q[33] (\\a_q[33] ),
+    .result_out(result_out)
+  );
+endmodule
+module LocalTop (input \\a_q[33] , output result_out);
+  BlockLocal BlockLocal_revision (.\\a_q[33] (\\a_q[33] ), .result_out(result_out));
+endmodule`).modules;
+
+  const cpyMod = design.find((m) => m.name === "BlockLocal");
+  const cpyGraph = layoutGraph(buildWorkspaceGraph(cpyMod, { timing, moduleLibrary: design, builtinCellRecognition: false }));
+  const hinstNode = cpyGraph.nodes.find((n) => n.id === "cell:LeafGamma_site_d");
+
+  assert.ok(hinstNode?.timing, "child hinst node must receive timing from kind='port' submodule port records");
+  assert.equal(hinstNode.timing.pins["a_q[33]"]?.slack, -0.52202868461608887);
+  assert.equal(hinstNode.timing.pins.result_out?.slack, -0.44935822486877441);
+  assert.equal(hinstNode.timing.worstPin, "a_q[33]");
+  assert.equal(hinstNode.timing.worstSlack, -0.52202868461608887);
+  assert.ok(hinstNode.timing.badges.length > 0);
+  assert.match(hinstNode.timing.badges.map((b) => b.label).join(" "), /a_q\[33\] slack -0\.522/);
+
+  const svg = renderSchematicSvg(cpyGraph);
+  assert.match(svg, /timing-critical/);
+  assert.match(svg, /pin-critical/);
+  assert.match(svg, /a_q\[33\]: at 0\.224, rt -0\.298, slack -0\.522/);
+});
+
+test("backslash-escaped bracket port a_q\\[33\\] resolves onto escaped, bus-expanded, and single-bit packed input ports", () => {
+  const timing = parseTimingLog(JSON.stringify({
+    module: "LocalTop",
+    points: {
+      "BlockLocal_revision/LeafGamma_site_d/a_q\\[33\\]": {
+        at: 0.22428335249423981,
+        kind: "port",
+        rt: -0.29774534702301025,
+        slack: -0.52202868461608887
+      }
+    }
+  }));
+
+  const variants = [
+    {
+      label: "escaped scalar input \\a_q[33]",
+      verilog: `
+module LeafGamma (input \\a_q[33] , output y);
+  BUF u0 (.A(\\a_q[33] ), .Z(y));
+endmodule`
+    },
+    {
+      label: "expanded bus input [34:32] a_q",
+      verilog: `
+module LeafGamma (input [34:32] a_q, output y);
+  BUF u0 (.A(a_q[33]), .Z(y));
+endmodule`
+    },
+    {
+      label: "single-bit packed range input [33:33] a_q referenced as whole a_q",
+      verilog: `
+module LeafGamma (input [33:33] a_q, output y);
+  BUF u0 (.A(a_q), .Z(y));
+endmodule`
+    }
+  ];
+
+  for (const variant of variants) {
+    const [mod] = parseVerilog(variant.verilog).modules;
+    const graph = layoutGraph(buildWorkspaceGraph(mod, { timing, builtinCellRecognition: false }));
+    const inputPort = graph.nodes.find(
+      (n) => n.kind === "input" && (n.ref?.name === "a_q[33]" || n.ref?.name === "a_q")
+    );
+    assert.ok(inputPort?.timing, `${variant.label}: input port should receive timing`);
+    assert.equal(inputPort.timing.at, 0.22428335249423981);
+    assert.equal(inputPort.timing.rt, -0.29774534702301025);
+    assert.equal(inputPort.timing.slack, -0.52202868461608887);
+    const svg = renderSchematicSvg(graph);
+    assert.match(svg, /timing-badge timing-badge-port/, `${variant.label}: SVG should show port timing badge`);
+    assert.match(svg, /slack -0\.522/);
+  }
+});
+
+test("multi-occurrence module prevents pin merging without occurrencePath and resolves cleanly with merged global/local timings", () => {
+  const verilog = `
+module LeafKernel (input a, input b, output y);
+  AND2 u_core (.A(a), .B(b), .Z(y));
+endmodule
+module DualTop (input a0, input b0, input a1, input b1, output y0, output y1);
+  LeafKernel u_left (.a(a0), .b(b0), .y(y0));
+  LeafKernel u_right (.a(a1), .b(b1), .y(y1));
+endmodule`;
+  const modules = parseVerilog(verilog).modules;
+  const leaf = modules.find((m) => m.name === "LeafKernel");
+  const timing = parseTimingLog(JSON.stringify({
+    module: "DualTop",
+    points: {
+      "u_left/u_core/A": { at: 0.1, rt: 0.2, slack: 0.1 },
+      "u_left/a": { at: 0.05, rt: 0.2, slack: 0.15 },
+      "u_right/u_core/B": { at: 0.8, rt: 0.3, slack: -0.5 },
+      "u_right/a": { at: 0.4, rt: 0.1, slack: -0.3 }
+    }
+  }));
+
+  // Without occurrencePath, ambiguous timing must not Frankenstein-merge A (u_left) and B (u_right)
+  const ambiguousGraph = buildWorkspaceGraph(leaf, { timing, moduleLibrary: modules });
+  assert.equal(ambiguousGraph.nodes.find((n) => n.id === "cell:u_core")?.timing, undefined);
+  assert.equal(ambiguousGraph.nodes.find((n) => n.id === "input:a")?.timing, undefined);
+  assert.equal(ambiguousGraph.timingSummary.ambiguousOccurrenceCount, 2);
+  assert.equal(ambiguousGraph.timingSummary.matchedRecordCount, 0);
+
+  // When only one occurrence has timing in the report, un-disambiguated open still shows it
+  const singleActiveTiming = parseTimingLog(JSON.stringify({
+    module: "DualTop",
+    points: {
+      "u_left/u_core/A": { at: 0.1, rt: 0.2, slack: 0.1 },
+      "u_left/a": { at: 0.05, rt: 0.2, slack: 0.15 }
+    }
+  }));
+  const singleActiveGraph = buildWorkspaceGraph(leaf, { timing: singleActiveTiming, moduleLibrary: modules });
+  assert.equal(singleActiveGraph.nodes.find((n) => n.id === "cell:u_core")?.timing?.pins?.A?.slack, 0.1);
+  assert.equal(singleActiveGraph.nodes.find((n) => n.id === "input:a")?.timing?.slack, 0.15);
+
+  // Explicit occurrence selects strictly the requested instance without merging the sibling's pins
+  const rightOcc = buildWorkspaceGraph(leaf, {
+    timing,
+    moduleLibrary: modules,
+    occurrenceRootModuleName: "DualTop",
+    occurrencePath: ["u_right"]
+  });
+  const rightCell = rightOcc.nodes.find((n) => n.id === "cell:u_core");
+  assert.equal(rightCell.timing?.pins?.B?.slack, -0.5);
+  assert.equal(rightCell.timing?.pins?.A, undefined);
+  assert.equal(rightOcc.nodes.find((n) => n.id === "input:a")?.timing?.slack, -0.3);
+
+  // Simultaneous merged Global + Local designs and Global + Local timing datasets stay isolated
+  const globalSrc = `
+module SharedLeaf (input a, output result_out);
+  BUF u0 (.A(a), .Z(result_out));
+endmodule
+module GlobalTop (input a, output result_out);
+  SharedLeaf instance_SharedLeaf_site_e (.a(a), .result_out(result_out));
+endmodule`;
+  const localSrc = `
+module SharedLeaf (input a, output result_out);
+  BUF u0 (.A(a), .Z(result_out));
+endmodule
+module LocalTop (input a, output result_out);
+  SharedLeaf SharedLeaf_revision (.a(a), .result_out(result_out));
+endmodule`;
+  const mergedDesign = mergeNetlistSources([
+    { name: "global.v", text: globalSrc },
+    { name: "local.v", text: localSrc }
+  ]).model.modules;
+  const globalTiming = parseTimingLog(JSON.stringify({
+    module: "GlobalTop",
+    points: { "instance_SharedLeaf_site_e/result_out": { at: 0.2, kind: "port", rt: 0.3, slack: 0.1 } }
+  }));
+  const localTiming = parseTimingLog(JSON.stringify({
+    module: "LocalTop",
+    points: { "SharedLeaf_revision/result_out": { at: 0.7, kind: "port", rt: 0.2, slack: -0.5 } }
+  }));
+  const mergedTiming = mergeTimingDatasets([globalTiming, localTiming]);
+  const gLeaf = mergedDesign.find((m) => m.name === "SharedLeaf [global.v]");
+  const lLeaf = mergedDesign.find((m) => m.name === "SharedLeaf [local.v]");
+  assert.equal(
+    buildWorkspaceGraph(gLeaf, { timing: mergedTiming, moduleLibrary: mergedDesign }).nodes.find((n) => n.kind === "output")?.timing?.slack,
+    0.1
+  );
+  assert.equal(
+    buildWorkspaceGraph(lLeaf, { timing: mergedTiming, moduleLibrary: mergedDesign }).nodes.find((n) => n.kind === "output")?.timing?.slack,
+    -0.5
+  );
+});
+
+test("3-level hierarchy without top wrappers isolates global and local modules and outer root navigation works", () => {
+  const globalVer = `
+module Leaf (input a, output result_out);
+  BUF u_g (.A(a), .Z(result_out));
+endmodule
+module SubMid (input a, output result_out);
+  Leaf Leaf_site_c (.a(a), .result_out(result_out));
+endmodule
+module BlockGlobal (input a, output result_out);
+  SubMid SubMid_inst (.a(a), .result_out(result_out));
+endmodule`;
+  const localVer = `
+module Leaf (input a, output result_out);
+  BUF u_l (.A(a), .Z(result_out));
+endmodule
+module SubMid (input a, output result_out);
+  Leaf Leaf_site_c (.a(a), .result_out(result_out));
+endmodule
+module BlockLocal (input a, output result_out);
+  SubMid SubMid_inst (.a(a), .result_out(result_out));
+endmodule`;
+
+  const merged = mergeNetlistSources([
+    { name: "global.v", text: globalVer },
+    { name: "local.v", text: localVer }
+  ]).model.modules;
+  const localTiming = parseTimingLog(JSON.stringify({
+    module: "LocalTop",
+    points: {
+      "BlockLocal_revision/SubMid_inst/Leaf_site_c/result_out": {
+        at: 0.39,
+        kind: "port",
+        rt: -0.05,
+        slack: -0.44
+      }
+    }
+  }));
+
+  const globalCone = merged.find((m) => m.name === "Leaf [global.v]");
+  const localCone = merged.find((m) => m.name === "Leaf [local.v]");
+  assert.equal(
+    buildWorkspaceGraph(globalCone, { timing: localTiming, moduleLibrary: merged }).nodes.find((n) => n.kind === "output")?.timing,
+    undefined,
+    "3-level global module must not match local timing via unrooted multi-segment fallback"
+  );
+  assert.equal(
+    buildWorkspaceGraph(localCone, { timing: localTiming, moduleLibrary: merged }).nodes.find((n) => n.kind === "output")?.timing?.slack,
+    -0.44
+  );
+
+  // Outer wrapper TopChip wrapping LocalTop and GlobalTop
+  const wrappedDesign = parseVerilog(`
+module Leaf (input a, output result_out);
+  BUF u0 (.A(a), .Z(result_out));
+endmodule
+module BlockGlobal (input a, output result_out);
+  Leaf Leaf_site_c (.a(a), .result_out(result_out));
+endmodule
+module BlockLocal (input a, output result_out);
+  Leaf Leaf_site_c (.a(a), .result_out(result_out));
+endmodule
+module GlobalTop (input a, output result_out);
+  BlockGlobal instance_BlockGlobal_site_a (.a(a), .result_out(result_out));
+endmodule
+module LocalTop (input a, output result_out);
+  BlockLocal BlockLocal_revision (.a(a), .result_out(result_out));
+endmodule
+module TopChip (input a, output result_global, output result_local);
+  GlobalTop u_global (.a(a), .result_out(result_global));
+  LocalTop u_local (.a(a), .result_out(result_local));
+endmodule`).modules;
+  const wrappedTiming = parseTimingLog(JSON.stringify({
+    module: "LocalTop",
+    points: {
+      "BlockLocal_revision/Leaf_site_c/result_out": {
+        at: 0.4,
+        kind: "port",
+        rt: -0.04,
+        slack: -0.44
+      }
+    }
+  }));
+  const sharedCone = wrappedDesign.find((m) => m.name === "Leaf");
+  const outerLocalGraph = buildWorkspaceGraph(sharedCone, {
+    timing: wrappedTiming,
+    moduleLibrary: wrappedDesign,
+    occurrenceRootModuleName: "TopChip",
+    occurrencePath: ["u_local", "BlockLocal_revision", "Leaf_site_c"]
+  });
+  const outerGlobalGraph = buildWorkspaceGraph(sharedCone, {
+    timing: wrappedTiming,
+    moduleLibrary: wrappedDesign,
+    occurrenceRootModuleName: "TopChip",
+    occurrencePath: ["u_global", "instance_BlockGlobal_site_a", "Leaf_site_c"]
+  });
+  assert.equal(outerLocalGraph.nodes.find((n) => n.kind === "output")?.timing?.slack, -0.44);
+  assert.equal(outerGlobalGraph.nodes.find((n) => n.kind === "output")?.timing, undefined);
+});
 
 test("escaped ':' in occurrencePath and '\\/' in cell/net/pin names resolve and count accurately", () => {
   const modules = parseVerilog(`
 module Leaf (input a, output y);
-  BUF \\u_dp_add_0/u_buf_0  (.A(a), .Z(y));
+  BUF \\stage/u_buf_0  (.A(a), .Z(y));
 endmodule
 module Top (input a, output y);
   Leaf \\u_blk:0  (.a(a), .y(y));
@@ -362,7 +931,7 @@ endmodule`).modules;
   const timing = parseTimingLog(JSON.stringify({
     module: "Top",
     points: {
-      "\\u_blk:0 /u_dp_add_0\\/u_buf_0/A": { at: 0.25, rt: 0.15, slack: -0.1, kind: "pin" }
+      "\\u_blk:0 /stage\\/u_buf_0/A": { at: 0.25, rt: 0.15, slack: -0.1, kind: "pin" }
     }
   }));
   const occGraph = buildWorkspaceGraph(leaf, {
@@ -377,26 +946,67 @@ endmodule`).modules;
   // Direct module test for escaped '\/' in net and pin names
   const [netMod] = parseVerilog(`
 module net_slash_mod (input a, output y);
-  wire \\u_dp_add_0/w_gen_1207 ;
-  BUF u_drv (.A(a), .Z(\\u_dp_add_0/w_gen_1207 ));
-  BUF \\u_dp_add_0/u_buf_1  (.\\a/b (\\u_dp_add_0/w_gen_1207 ), .Z(y));
+  wire \\stage/n_input ;
+  BUF u_drv (.A(a), .Z(\\stage/n_input ));
+  BUF \\stage/u_buf_1  (.\\a/b (\\stage/n_input ), .Z(y));
 endmodule`).modules;
   const slashTiming = parseTimingLog(JSON.stringify({
     module: "net_slash_mod",
     points: {
-      "u_dp_add_0\\/w_gen_1207": { at: 0.35, rt: 0.20, slack: -0.15, kind: "net" },
-      "u_dp_add_0\\/u_buf_1/a\\/b": { at: 0.40, rt: 0.10, slack: -0.30, kind: "pin" },
-      "u_dp_add_0\\/u_buf_1/Z": { at: 0.45, rt: 0.10, slack: -0.35, kind: "pin" }
+      "stage\\/n_input": { at: 0.35, rt: 0.20, slack: -0.15, kind: "net" },
+      "stage\\/u_buf_1/a\\/b": { at: 0.40, rt: 0.10, slack: -0.30, kind: "pin" },
+      "stage\\/u_buf_1/Z": { at: 0.45, rt: 0.10, slack: -0.35, kind: "pin" }
     }
   }));
   assert.equal(slashTiming.instanceCount, 2);
   const netGraph = buildWorkspaceGraph(netMod, { timing: slashTiming });
   assert.equal(netGraph.nodes.find((n) => n.label === "u_drv")?.timing?.pins?.Z?.slack, -0.15);
-  assert.equal(netGraph.nodes.find((n) => n.label === "\\u_dp_add_0/u_buf_1")?.timing?.pins?.["a/b"]?.slack, -0.30);
+  assert.equal(netGraph.nodes.find((n) => n.label === "\\stage/u_buf_1")?.timing?.pins?.["a/b"]?.slack, -0.30);
 });
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+test("unexpanded multi-bit bus input port and parent hinst whole-bus pin highlight worst bit deterministically", () => {
+  const design = parseVerilog(`
+module Leaf (input [63:0] a_q, output result_out);
+  BUF u0 (.A(a_q), .Z(result_out));
+endmodule
+module BlockLocal (input [63:0] a_q, output result_out);
+  Leaf Leaf_site_d (.a_q(a_q), .result_out(result_out));
+endmodule
+module LocalTop (input [63:0] a_q, output result_out);
+  BlockLocal BlockLocal_revision (.a_q(a_q), .result_out(result_out));
+endmodule`).modules;
 
+  const timing = parseTimingLog(JSON.stringify({
+    module: "LocalTop",
+    points: {
+      "BlockLocal_revision/Leaf_site_d/a_q\\[12\\]": {
+        at: 0.10,
+        kind: "port",
+        rt: 0.20,
+        slack: 0.10
+      },
+      "BlockLocal_revision/Leaf_site_d/a_q\\[33\\]": {
+        at: 0.22428335249423981,
+        kind: "port",
+        rt: -0.29774534702301025,
+        slack: -0.52202868461608887
+      }
+    }
+  }));
+
+  const cone = design.find((m) => m.name === "Leaf");
+  const coneGraph = layoutGraph(buildWorkspaceGraph(cone, { timing, moduleLibrary: design, builtinCellRecognition: false }));
+  const inputPort = coneGraph.nodes.find((n) => n.kind === "input" && n.ref?.name === "a_q");
+  assert.equal(inputPort?.timing?.slack, -0.52202868461608887);
+
+  const wrapper = design.find((m) => m.name === "BlockLocal");
+  const wrapperGraph = layoutGraph(buildWorkspaceGraph(wrapper, { timing, moduleLibrary: design, builtinCellRecognition: false }));
+  const hinst = wrapperGraph.nodes.find((n) => n.id === "cell:Leaf_site_d");
+  assert.equal(hinst?.timing?.worstPin, "a_q[33]");
+  const svg = renderSchematicSvg(wrapperGraph);
+  assert.match(svg, /pin-critical/);
+  assert.match(svg, /a_q\[33\]: at 0\.224, rt -0\.298, slack -0\.522/);
+});
 
 test("timing annotation is invariant to record order and scales boundedly for 1000 cells", () => {
   const cellCount = 1000;
@@ -473,7 +1083,7 @@ test("timing lexical rules preserve escaped identifiers and quoted CSV fields", 
 test("compact CSV after an escaped point retains column alignment and invalid-field attribution", () => {
   const timing = parseTimingLog([
     "@module nested", "point,at,rt,slack",
-    "\\u_dp_add_0/w_gen_1207,0.000,0.250,0.250",
+    "\\stage/n_input,0.000,0.250,0.250",
     "u_stage1/\\u_leaf$0/A, 0.120, 0.280, 0.160",
     "\\n,1 /A,1,2,3 # literal comma in the escaped name",
     "\\foo#pin,4,5,1 // trailing comment",
@@ -482,7 +1092,7 @@ test("compact CSV after an escaped point retains column alignment and invalid-fi
     "\\mixed/A,0.125 , 0.250 , 0.125"
   ].join("\n"));
   assert.deepEqual(timing.records.map(({ point, at, rt, slack }) => [point, at, rt, slack]), [
-    ["\\u_dp_add_0/w_gen_1207", 0, 0.25, 0.25],
+    ["\\stage/n_input", 0, 0.25, 0.25],
     ["u_stage1/\\u_leaf$0/A", 0.12, 0.28, 0.16],
     ["\\n,1/A", 1, 2, 3], ["\\foo#pin", 4, 5, 1],
     ["\\n,1", 1, 2, 3], ["\\mixed/A", 0.125, 0.25, 0.125]

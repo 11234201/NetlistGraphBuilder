@@ -16,9 +16,9 @@ import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js
 import { parseLiberty } from "../../src/parser/liberty_parser.js";
 import { buildLibertyModel } from "../../src/infer/liberty_model.js";
 
-function parse(source) {
+function parse(source, options = {}) {
   const { modules } = parseVerilog(source);
-  return buildWorkspaceGraph(modules[0], { moduleLibrary: modules });
+  return buildWorkspaceGraph(modules[0], { moduleLibrary: modules, ...options });
 }
 function run(full, visible = full, options) {
   const scope = createNetlistReconvergenceScope(full, visible);
@@ -79,12 +79,14 @@ test("Netlist actual Whole/Focused projections prove paths only on real visible 
   assert.equal(JSON.stringify(full), before);
 });
 
-test("cell outputs are separate fork signals, intermediate cells have one vertex capacity", () => {
-  const full = parse(`module top(input s, output z);
+test("explicitly configured cell outputs are separate forks and intermediate cells have one vertex capacity", () => {
+  const source = `module top(input s, output z);
     wire a,b,x,y,c,d;
     BUF p(.A(s),.Y(a)); INV q(.A(s),.Y(b));
     NAND2 shared(.A(a),.B(b),.Y(x),.ZN(y));
-    BUF r(.A(x),.Y(c)); BUF t(.A(y),.Y(d)); NAND2 m(.A(c),.B(d),.Y(z)); endmodule`);
+    BUF r(.A(x),.Y(c)); BUF t(.A(y),.Y(d)); NAND2 m(.A(c),.B(d),.Y(z)); endmodule`;
+  assert.deepEqual(run(parse(source)).results, [], "a multi-output name alone is not a verified gate interface");
+  const full = parse(source, { graphOverrides: { nodeProperties: { "cell:shared": { gateKind: "nand" } } } });
   const { results } = run(full);
   assert.deepEqual(results.map((item) => [item.stemId, item.mergeId]), [["input:s", "cell:shared"]]);
 });

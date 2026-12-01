@@ -51,10 +51,10 @@ test("SOP001 without Liberty traces its OAI output through OR to all five primar
   });
   assert.ok(result.path.starts.every((row) => row.boundary === "input"));
   assert.deepEqual(result.path.boundaryDiagnostics, []);
-  // Analysis must not change existing shapes or pin placement semantics.
-  for (const id of ["cell:_09_", "cell:_11_"]) {
+  // The shared fallback supplies the shape; path analysis does not rewrite it.
+  for (const [id, kind] of [["cell:_09_", "or"], ["cell:_11_", "blackbox"]]) {
     const node = result.fullGraph.nodes.find((item) => item.id === id);
-    assert.equal(node.gateKind, "blackbox");
+    assert.equal(node.gateKind, kind);
     assert.equal(node.pinDirections.ZN.direction, "output");
   }
 });

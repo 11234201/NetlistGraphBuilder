@@ -10,6 +10,7 @@ import { createStructureWorkerRuntime } from "../../analysis/structure_worker_ru
 import { parseVerilog } from "../../parser/verilogParser.js";
 import { buildDesignSearchIndex, searchDesignIndex } from "../../search/designSearch.js";
 import { analyzeHierarchicalCone, buildModuleConnectivityTemplates, projectHierarchicalCone } from "./hierarchy_connectivity.js";
+import { CELL_NAMING_VERSION } from "../../infer/defaultCellRules.js";
 
 export const NETLIST_DOMAIN_ID = "netlist";
 export const NETLIST_LEGACY_DIAGRAM_CONTRACT = "netlist-schematic-graph.v1";
@@ -179,10 +180,11 @@ function getConnectivityTemplates(document, options = {}) {
   const builtinCellRecognition = options.builtinCellRecognition !== false && options.preserveLegacyProjection !== true;
   const cached = connectivityTemplateCache.get(document);
   if (cached && cached.cellLibrary === options.cellLibrary && cached.cellConfig === options.cellConfig &&
-      cached.graphOverrides === options.graphOverrides && cached.builtinCellRecognition === builtinCellRecognition) return cached.templates;
+      cached.graphOverrides === options.graphOverrides && cached.builtinCellRecognition === builtinCellRecognition &&
+      cached.cellNamingVersion === CELL_NAMING_VERSION) return cached.templates;
   const templates = buildModuleConnectivityTemplates(document.model, { ...options, builtinCellRecognition });
   connectivityTemplateCache.set(document, { templates, cellLibrary: options.cellLibrary,
-    cellConfig: options.cellConfig, graphOverrides: options.graphOverrides, builtinCellRecognition });
+    cellConfig: options.cellConfig, graphOverrides: options.graphOverrides, builtinCellRecognition, cellNamingVersion: CELL_NAMING_VERSION });
   return templates;
 }
 

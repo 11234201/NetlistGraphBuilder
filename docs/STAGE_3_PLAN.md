@@ -1,7 +1,6 @@
 ﻿# 阶段 3 细化计划
 
-> 历史脱敏说明：本记录保留当时的功能、测量与结论；专用输入及命名细节已移除，旧结果不重新归属于当前演示样例。
-
+> 2026-12-01：本阶段历史样例中的原工程端口/线网标签已删节，历史验收结论保留；当前示例已独立重建，见 [示例来源](../examples/README.md)。
 
 > 状态：已完成。随 `v0.3.0` 于 2026-07-11 发布；当前完成度 7/7。
 
@@ -24,7 +23,7 @@
 | R3-1.4 | 并排 Schematic 与同步交互 | 两侧独立布局并排渲染，支持同步 zoom/pan、fit both，以及选中 port/net 后两侧聚焦 | 已完成 |
 | R3-2.1 | 对比高亮与差异提示 | 可高亮同名 port/net、同类 cell，并标记 unmatched port/net 和启发式结构差异 | 已完成 |
 | R3-2.2 | 结构统计对比 | 展示两侧 cell count、gate kind count、logic depth 粗估、max fanout 及差值 | 已完成 |
-| R3-2.3 | Output Cone 对比 | 选择同名 output（验收样例为 `historical_output_01`）后同时显示两侧 fanin cone、对齐端口并展示 cone 统计 | 已完成 |
+| R3-2.3 | Output Cone 对比 | 选择同名 output（验收样例为 `[历史输出端口名已删节]`）后同时显示两侧 fanin cone、对齐端口并展示 cone 统计 | 已完成 |
 
 状态口径：只有实现、自动化测试和阶段验收均通过后才标记“已完成”；已编码但尚未完整验收的条目标记“进行中”。
 
@@ -58,13 +57,13 @@ UI 支持选择 left/right module、进入 compare view、返回 single module v
 
 - 能把示例中的 `root...` 和 `root..._Flex` 并排显示。
 - 同名输入输出端口顺序一致。
-- 选择 `historical_output_01` 后两侧都显示 fanin cone。
+- 选择 `[历史输出端口名已删节]` 后两侧都显示 fanin cone。
 - 统计面板显示两侧 cell/gate/depth 差异。
 
 ## 完成验证
 
 - 内置 `root...` / `root..._Flex` 示例通过上下、左右布局和 Single/Compare 往返页面验收。
-- `historical_output_01` 两侧 fanin cone、同步交互、对象高亮和结构统计通过页面验收。
+- `[历史输出端口名已删节]` 两侧 fanin cone、同步交互、对象高亮和结构统计通过页面验收。
 - Escaped hierarchical output（例如 `\u_dp_add_0/out0_33`）两侧 cone 回归用例通过。
 - `v0.3.0` 发布前自动化测试共 60 项通过。
 

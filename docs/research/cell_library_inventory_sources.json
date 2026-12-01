@@ -1037,14 +1037,16 @@
       "family": "GSCLib-3.0",
       "collection": "cases",
       "path": "hdl-benchmarks/iwls05/library/GSCLib_3.0.lib",
-      "includeBuiltin": true,
+      "includeBuiltin": false,
       "inventoryClass": "standard-cell",
       "validation": "direct-reader",
       "fileSha256": "4ff11ff70ce6c4411bf79b029a4eee8db33f65442ec3581e05393c97cea4c8eb",
       "contentSha256": "4ff11ff70ce6c4411bf79b029a4eee8db33f65442ec3581e05393c97cea4c8eb",
       "fileBytes": 600117,
       "contentBytes": 600117,
-      "cells": 38
+      "cells": 38,
+      "previousIncludeBuiltin": true,
+      "releaseExclusion": "file-specific personal/classroom terms"
     },
     {
       "family": "GT2",
@@ -1412,5 +1414,62 @@
         "interfaceBytes": 198092
       }
     }
-  ]
+  ],
+  "releaseAdmission": {
+    "date": "2026-12-01",
+    "method": "Restrict previously verified merged facts by source family; retained facts unchanged; no raw-library reparse",
+    "allowedFamilies": [
+      "ASAP7",
+      "ASAP7-augmented",
+      "GF180",
+      "GT2",
+      "IHP-SG13G2",
+      "Nangate45",
+      "SKY130-HD",
+      "SKY130-HS"
+    ],
+    "excludedFamilies": {
+      "GSCLib-3.0": "Cadence personal/classroom and noncommercial conditions; excluded from general release"
+    },
+    "previousCatalogSha256": "e56e0d85f972bfdd053b7c81e75dd1b517682f6cb894c410b427862b71f98e0c",
+    "previousProvenance": {
+      "schemaVersion": 1,
+      "manifestSha256": "73a3ae395750b6248910a94fc318dd406b8cb3dd5def25e727df768ad47a12bb",
+      "reportSha256": "98bc602630c024c18f166bce3c84537c7c3e657d426eb64aef3ddbc7efeb22ce"
+    },
+    "catalogTypes": 2879,
+    "removedTypes": 38,
+    "statusCounts": {
+      "combinational": 2397,
+      "physical-only": 56,
+      "sequential": 367,
+      "three-state-or-inout": 59
+    },
+    "categoryCounts": {
+      "clock-gate": 66,
+      "complex": 773,
+      "constant": 19,
+      "dff": 221,
+      "gate": 1569,
+      "latch": 80,
+      "multi-output": 36,
+      "physical": 56,
+      "tri-state": 59
+    },
+    "gateKindCounts": {
+      "and": 88,
+      "blackbox": 1089,
+      "buf": 942,
+      "dff": 221,
+      "inv": 185,
+      "mux": 17,
+      "nand": 92,
+      "nor": 91,
+      "or": 88,
+      "xnor": 33,
+      "xor": 33
+    },
+    "catalogSha256": "3d717e117194caa20d43c2c8dc4513ab39c01c49b8b5b7319bb2e50eb8013279",
+    "nangateLicenseUrl": "https://github.com/OpenTimer/OpenTimer/blob/master/licenses/nangate-45nm.license"
+  }
 }

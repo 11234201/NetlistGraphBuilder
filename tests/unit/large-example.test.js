@@ -49,14 +49,14 @@ test("concrete 1024-cell example supports a bounded output cone smoke flow", asy
   assert.match(svg, /u_buf_1023/);
 });
 
-test("renamed hierarchical compare and timing examples remain consumable", async () => {
+test("independently composed hierarchical compare and timing examples remain consumable", async () => {
   const design = parseVerilog(await readFile(escapedExampleUrl, "utf8"));
   const timing = parseTimingLog(await readFile(escapedTimingUrl, "utf8"));
 
   assert.equal(design.modules.length, 4);
   assert.ok(design.modules.some((module) => module.name.endsWith("_Flex")));
   assert.ok(design.modules.some((module) =>
-    module.ports.some((port) => port.displayName === "\\u_dp_add_0/out0_33")
+    module.ports.some((port) => port.displayName === "\\bus/result[0]")
   ));
   assert.ok(timing.instanceCount > 0);
 });

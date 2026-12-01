@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,7 +14,7 @@ const get = (imported, kind, name) => imported.model.nodes.find(node =>
 
 test("sparse PI AT propagates by AND cost and recomputes critical paths without renumbering", () => {
   const base = importAigSource(blif, design);
-  const seeded = apply(base, "\uFEFF# port mapped in the source\r\n\r\n archived_block_47704852ac/archived_signal_c89c019760  3\r\n");
+  const seeded = apply(base, "\uFEFF# port mapped in the source\r\n\r\n demo/input_a  3\r\n");
   const fromImport = importAigSource(blif, { ...design, levelFile: file("n0 3") });
   assert.deepEqual(fromImport.model, seeded.model);
   assert.deepEqual(seeded.levelFile, { name: "fixture.level", pointCount: 1 });
@@ -36,7 +35,7 @@ test("sparse PI AT propagates by AND cost and recomputes critical paths without 
 test("reported metrics merge by resolved object and explicit slack takes precedence", () => {
   const report = apply(importAigSource(blif, design), [
     "rt_level,point,at_level,slack_level,kind",
-    "-,n2,12,-,and", "6,archived_signal_af8909428f,-,-,and", "6,n2,-,-,and",
+    "-,n2,12,-,and", "6,demo/either,-,-,and", "6,n2,-,-,and",
     "3,n3,4,-9,-", "-,n0,-,-1,pi"
   ].join("\n"));
   assert.equal(report.levelFile.pointCount, 3);
@@ -121,7 +120,7 @@ test("invalid files retain previous model and diagnose file, line and conflict o
     ["n0 3\nn1 2.0", "value", 2], ["n0 1e2", "value", 1], ["n0 9007199254740992", "value", 1],
     ["point at\nn0 -", "row", 2], ["point rt\nn2 1 2", "row", 2], ['"n0 2', "row", 1],
     ["point rt kind\nn0 1 wire", "row", 2], ["n0 2\nN0 3", "unknown-point", 2],
-    ["n2 4", "unknown-point", 1], ["n0 2\narchived_block_47704852ac/archived_signal_c89c019760 3", "conflict", 2],
+    ["n2 4", "unknown-point", 1], ["n0 2\ndemo/input_a 3", "conflict", 2],
     ["n0 9007199254740991", "overflow", 1], ["point rt at\nn2 -9007199254740991 1", "overflow", 2]
   ]) {
     assert.throws(() => apply(previous, text), error => {

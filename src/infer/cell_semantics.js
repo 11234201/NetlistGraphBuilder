@@ -8,7 +8,7 @@ const own = (object, key) => Object.hasOwn(object || {}, key) ? object[key] : un
 const known = (direction) => ["input", "output", "inout"].includes(direction);
 
 export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig = null, cellLibrary = null, overrides = {},
-  builtinCellRecognition = true } = {}) {
+  builtinCellRecognition = true, netRanges = null } = {}) {
   const configured = moduleDefinition ? null : resolveCellConfigDefinition(cellConfig, cell.type);
   const configuredKind = configured && configured.gateKind !== "AUTO";
   const libraryCell = moduleDefinition ? null : findLibertyCell(cellLibrary, cell.type);
@@ -16,17 +16,18 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
     ? matchBuiltinCell(cell) : { definition: null, reason: null };
   const builtinCell = match.definition;
   const builtinRejection = configuredKind ? null : match.reason;
-  const kind = moduleDefinition ? { kind: "module", source: "module-definition" }
+  const namingCandidate = inferCellKind(cell.type);
+  let kind = moduleDefinition ? { kind: "module", source: "module-definition" }
     : configuredKind ? { kind: toInternalGateKind(configured.gateKind), source: "user-config" }
       : libraryCell ? { kind: libraryCell.logic.kind, source: "library" }
         : builtinCell ? { kind: builtinCell.kind, source: "builtin" }
-          : builtinRejection ? { kind: "blackbox", source: "unknown" } : inferCellKind(cell.type);
+          : builtinRejection ? { kind: "blackbox", source: "unknown" } : namingCandidate;
   const modulePorts = new Map((moduleDefinition?.ports || []).map((port) => [port.name, port]));
   const diagnostics = [];
   const warn = (code, message, pin = null) => {
     if (diagnostics.length < LIBERTY_LIMITS.maxDiagnostics) diagnostics.push({ code, severity: "warning", message,
       instance: cell.instance, cellType: cell.type, pin, sourceName: cellLibrary?.sourceName,
-      ...(code.startsWith("builtin-") && cell.span ? { span: cell.span } : {}) });
+      ...((code.startsWith("builtin-") || code.startsWith("naming-")) && cell.span ? { span: cell.span } : {}) });
   };
   if (builtinRejection) warn(builtinRejection, builtinRejection === "builtin-definition-conflict"
     ? `${cell.type}: available libraries disagree on this cell; attach an explicit library to select its definition`
@@ -66,11 +67,17 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
     } else if (own(libraryCell?.powerPins, pin.pin)) {
       direction = { direction: "unknown", source: "library", role: "power", libraryName: libraryCell.libraryName };
     } else if (builtinPin) direction = { ...builtinPin, source: "builtin" };
-    else direction = inferPinDirection(pin.pin, cell.type);
+    else direction = inferPinDirection(pin.pin, cell.type, namingCandidate);
     if (libraryPin && known(libraryPin.direction) && ["override", "user-config"].includes(direction.source) && direction.direction !== libraryPin.direction) {
       warn("library-direction-conflict", `${cell.instance}.${displayName}: ${direction.source} ${direction.direction} takes precedence over library ${libraryPin.direction}`, pin.pin);
     }
     Object.defineProperty(pinDirections, displayName, { value: direction, enumerable: true, configurable: true, writable: true });
+  }
+  if (kind.naming) {
+    kind = inferCellKind(cell.type, { pins: cell.pins, pinDirections, netRanges });
+    if (["ambiguous", "interface-mismatch", "budget-exceeded"].includes(kind.naming.status)) {
+      warn(`naming-${kind.naming.status}`, `${cell.type}: naming fallback is ${kind.naming.status}; retained as an unverified blackbox`);
+    }
   }
   if (kind.source === "unknown") {
     const inferred = ensureFallbackCellPinDirections(pinDirections);

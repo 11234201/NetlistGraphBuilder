@@ -180,25 +180,41 @@ export function getPointCandidates(rawPoint, moduleMatcher, stripPrefixes = [], 
 
   const normModule = moduleMatcher?.normModule || "";
   if (normModule) {
+    const matched = moduleMatcher.match(normPoint);
+    const exactModulePrefix = allowModulePattern && normPoint.startsWith(`${normModule}/`);
+    if (!stripPrefixes.length && !exactModulePrefix && (allowModulePattern || allowPortPrefix)) {
+      candidates.moduleNameIssue = matched.limited ? "module-name-budget" : matched.ambiguous ? "ambiguous-module-name" : null;
+    }
     if (allowModulePattern) {
-      if (normPoint.startsWith(`${normModule}/`)) {
+      if (exactModulePrefix) {
         addCandidate(normPoint.slice(normModule.length + 1), "");
       }
-      const wrapperMatch = moduleMatcher.wrapperPattern ? normPoint.match(moduleMatcher.wrapperPattern) : null;
-      if (wrapperMatch?.[1]) {
-        addCandidate(wrapperMatch[1], "");
-      }
+      if (!matched.ambiguous && !matched.limited) for (const candidate of matched.module) addCandidate(candidate, "");
     }
     if (allowPortPrefix) {
-      const portMatch = moduleMatcher.portPrefixPattern ? normPoint.match(moduleMatcher.portPrefixPattern) : null;
-      if (portMatch?.[1]) {
-        addCandidate(portMatch[1], "");
-      }
+      if (!matched.ambiguous && !matched.limited) for (const candidate of matched.port) addCandidate(candidate, "");
     }
   }
 
   addCandidate(normPoint, "");
   return candidates;
+}
+
+export function getExactTimingPoint(record, cellIndex, portIndex, netTopology) {
+  const point = normalizeHierarchicalName(record.point);
+  const names = [point, unescapeSlashes(point)];
+  const split = findLastUnescapedSlash(point);
+  for (const kind of record.kind ? [record.kind] : ["pin", "port", "net"]) {
+    let matched = false;
+    if (kind === "pin" && split > 0) {
+      const instance = point.slice(0, split);
+      const cells = cellIndex.byInstance.get(instance) || cellIndex.byInstance.get(unescapeSlashes(instance));
+      matched = cells?.length === 1 && cells[0].pinSet.has(normalizePinName(point.slice(split + 1)));
+    } else if (kind === "port") matched = names.some((name) => portIndex.byName.has(name));
+    else if (kind === "net") matched = names.some((name) => netTopology.knownNets.has(name));
+    if (matched) return { kind, candidate: { text: point, occurrenceKey: "", exactOnly: true } };
+  }
+  return null;
 }
 
 // Rejected rows have no verified owner. Look up the longest instance-name
@@ -238,6 +254,7 @@ export function tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, 
 
     const matchedCells = findLongestSuffixCells(instPath, cellIndex, attempt);
     if (matchedCells.length === 0) continue;
+    if (attempt.exactOnly && (matchedCells.length !== 1 || !matchedCells[0].pinSet.has(pinName))) continue;
 
     // If the unsplit candidate is an exact port name in the module, and the matched cell
     // explicitly defines pins that do NOT include pinName, let Port resolution win.
@@ -280,6 +297,7 @@ function findLongestSuffixCells(instPath, cellIndex, attempt = null) {
     const exactUnescaped = cellIndex.byInstance.get(unescapedInstPath);
     if (exactUnescaped && exactUnescaped.length > 0) return exactUnescaped;
   }
+  if (attempt?.exactOnly) return [];
 
   let slashIndex = unescapedInstPath.indexOf("/");
   while (slashIndex >= 0) {
@@ -417,7 +435,10 @@ function resolveMatchingPortNodes(candidate, portIndex) {
 }
 
 export function tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId) {
-  for (const { text: candidate, occurrenceKey } of candidates) {
+  const rawPoint = normalizeHierarchicalName(record.point);
+  const exact = portIndex.byName.has(rawPoint) || portIndex.byName.has(unescapeSlashes(rawPoint));
+  const attempts = exact ? [{ text: rawPoint, occurrenceKey: "" }] : candidates;
+  for (const { text: candidate, occurrenceKey } of attempts) {
     const portNodes = resolveMatchingPortNodes(candidate, portIndex);
     if (!portNodes || portNodes.length === 0) continue;
     for (const portNode of portNodes) {

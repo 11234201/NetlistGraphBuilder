@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -22,7 +21,7 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.goto(url);
     await page.evaluate((sample) => {
       const transfer = new DataTransfer();
-      const header = "# n0 archived_block_47704852ac/archived_signal_c89c019760\n".repeat(2000);
+      const header = "# n0 demo/input_a\n".repeat(2000);
       transfer.items.add(new File([header, "# n93 missing_signal\n", sample], "names.txt", { type: "text/plain" }));
       window.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
     }, example);
@@ -36,21 +35,21 @@ await runBrowserTest(async ({ browser, url }) => {
       assert.deepEqual((await page.locator('#schematicMount [aria-label^="pi:"] .aig-node-label').allTextContents()).sort(), ["n0", "n1"]);
       assert.deepEqual((await page.locator('#schematicMount [aria-label^="po:"] .aig-node-label').allTextContents()).sort(), ["n3", "n4"]);
     }
-    await page.locator("#searchInput").fill("archived_signal_c89c019760");
-    const result = page.locator("#searchResults .search-result-main").filter({ hasText: "archived_signal_c89c019760" });
+    await page.locator("#searchInput").fill("input_a");
+    const result = page.locator("#searchResults .search-result-main").filter({ hasText: "input_a" });
     assert.match(await result.textContent(), /n0 → n\d+/);
     await result.click();
     await page.locator('[data-aig-inspector-tab="source"]').click();
-    assert.match(await page.locator("#domainInspector").textContent(), /Mapped names.*archived_signal_c89c019760/s);
+    assert.match(await page.locator("#domainInspector").textContent(), /Mapped names.*input_a/s);
 
     await page.locator('[data-aig-nav-tab="names"]').click();
-    await page.locator('[data-aig-filter="nameQuery"]').fill("u_gen_4388");
+    await page.locator('[data-aig-filter="nameQuery"]').fill("demo/neither");
     const rows = page.locator('#domainNavigator tbody tr');
     assert.equal(await rows.count(), 2);
     assert.match(await rows.first().textContent(), /Driver/);
     assert.match(await rows.last().textContent(), /Output port/);
     await rows.last().locator("[data-aig-select]").click();
-    assert.match(await page.locator("#domainInspector").textContent(), /archived_signal_24f8c5a82c/);
+    assert.match(await page.locator("#domainInspector").textContent(), /demo\/neither/);
     const helper = page.locator("#schematicMount [data-aig-node]").filter({
       has: page.locator("title", { hasText: "Generated for .names n4" })
     }).first();
@@ -62,8 +61,8 @@ await runBrowserTest(async ({ browser, url }) => {
     const texts = await page.evaluate((xml) => [...new DOMParser().parseFromString(xml, "image/svg+xml")
       .querySelectorAll(".aig-node-label")].map((el) => el.textContent), svg);
     assert.ok(texts.includes("n0") && texts.includes("n4"));
-    assert.ok(texts.every((label) => !label.includes("combined/")));
-    assert.match(svg, /archived_signal_c89c019760/);
+    assert.ok(texts.every((label) => !label.includes("demo/")));
+    assert.match(svg, /input_a/);
     assert.match(svg, /Generated for .names n4/);
 
     await page.locator("#aigFileInput").setInputFiles(file("bad_cover.blif", ".model bad\n.inputs a b\n.outputs y\n.names a b y\nxx 1\n.end"));
@@ -95,7 +94,7 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(warning.length, 1);
     assert.equal(warning[0].details.unknownCount, 1);
     assert.equal(warning[0].level, "warning");
-    assert.match(await page.locator("#schematicMount").textContent(), /archived_signal_c89c019760/);
+    assert.match(await page.locator("#schematicMount").textContent(), /input_a/);
     assert.deepEqual(errors, []);
     console.log("BLIF XOR, mapped-name search, provenance, Names navigation, SVG and diagnostic JSONL passed");
   } finally { await page.close(); }

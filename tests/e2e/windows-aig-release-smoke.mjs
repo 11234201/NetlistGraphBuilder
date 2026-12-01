@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 // Windows-only package smoke. Uses installed Chrome's CDP and Node built-ins;
 // no package installation, browser download or network dependency is required.
 import assert from "node:assert/strict";
@@ -163,8 +162,8 @@ try {
   assert.deepEqual(await evaluate('[...document.querySelectorAll(\'#schematicMount [aria-label^="po:"] .aig-node-label\')].map(n => n.textContent).sort()'), ["n3", "n4"]);
   await evaluate('document.querySelector("[data-aig-nav-tab=analysis]").click()');
   await waitFor('document.querySelector("[data-aig-analysis-status=complete]") && document.querySelector("[data-aig-analysis-select]")');
-  await evaluate('{ const search = document.getElementById("searchInput"); search.value = "archived_signal_c89c019760"; search.dispatchEvent(new Event("input",{bubbles:true})); }');
-  await waitFor('document.querySelector("#searchResults .search-result-main")?.textContent.includes("archived_signal_c89c019760")');
+  await evaluate('{ const search = document.getElementById("searchInput"); search.value = "input_a"; search.dispatchEvent(new Event("input",{bubbles:true})); }');
+  await waitFor('document.querySelector("#searchResults .search-result-main")?.textContent.includes("input_a")');
   await evaluate('document.querySelector("#searchResults .search-result-main").click(); document.getElementById("focusedViewButton").click()');
   await waitFor('!document.getElementById("focusedToolbar").hidden && document.getElementById("cancelDomainImportButton").hidden');
   await evaluate('document.getElementById("faninDepthInput").value = "0"; const field = document.getElementById("fanoutDepthInput"); field.value = "0"; field.dispatchEvent(new Event("change",{bubbles:true}))');
@@ -173,7 +172,7 @@ try {
   await waitFor('document.querySelector("[data-aig-analysis-status=complete]") && document.querySelector("[data-aig-analysis-category=reconvergence]")?.textContent === "Reconvergence (0)"');
   assert.ok(await evaluate('[...document.querySelectorAll("[data-aig-node]")].some(n => n.dataset.aigNode.startsWith("cut:"))'));
   await evaluate('document.getElementById("showPathButton").click()');
-  for (const [term, kind, role] of [["archived_signal_c89c019760", "pi", "starts"], ["n4", "po", "ends"]]) {
+  for (const [term, kind, role] of [["input_a", "pi", "starts"], ["n4", "po", "ends"]]) {
     await evaluate(`{const field=document.getElementById("pathFind");field.value=${JSON.stringify(term)};field.dispatchEvent(new Event("input",{bubbles:true}));}`);
     await evaluate(`[...document.querySelectorAll("#pathCandidates .path-row")].find(el=>el.textContent.includes("· ${kind}")).querySelector('[data-path-action="${role}"]').click()`);
   }
@@ -184,13 +183,13 @@ try {
   await openFile("#fileInput", "examples/two_equivalent_style_modules.v");
   await waitFor('document.querySelector("#domainToolbar").hidden && document.querySelector("#schematicMount [data-node-id]")');
   await exerciseViewport(false);
-  await openFile("#fileInput", "tests/fixtures/historical_input_removed.v");
+  await openFile("#fileInput", "tests/fixtures/concatenated_registers.v");
   await waitFor('[...document.querySelectorAll("#schematicMount .gate-kind")].some(e => e.textContent === "ADFFR_PN")');
   await evaluate('document.querySelector("[data-nav-tab=analysis]").click()');
   await waitFor('document.querySelector("#netlistAnalysis [data-recon-status=complete], #netlistAnalysis [data-recon-status=partial]")');
   assert.deepEqual(errors, []);
   assert.deepEqual(externalRequests, []);
-  const report = { packageRoot, checks: ["Package version and offline guide links", "Windows executable startup", "Netlist startup", "BLIF real WASM", "DOT same geometry", "Standard/Logic View switch and default neighbor highlighting", "Style switch retains search and keyboard focus", "AIG and Netlist real pointer pan and wheel", "AIG gesture labels restore", "BLIF file filters and generic picker", "AIG paste real WASM", "Indexed AIG import, explicit Whole and short BLIF port labels", "Packaged mapped OR/XOR and design-name search", "Focused cut removes Whole reconvergence", "Selected-end distances outside the Focused canvas", "Netlist restoration", "UNIT caption and Netlist reconvergence Worker", "No external requests or page errors"], errors, externalRequests };
+  const report = { packageRoot, checks: ["Package version and offline guide links", "Windows executable startup", "Netlist startup", "BLIF real WASM", "DOT same geometry", "Standard/Logic View switch and default neighbor highlighting", "Style switch retains search and keyboard focus", "AIG and Netlist real pointer pan and wheel", "AIG gesture labels restore", "BLIF file filters and generic picker", "AIG paste real WASM", "Indexed AIG import, explicit Whole and short BLIF port labels", "Packaged mapped OR/XOR and design-name search", "Focused cut removes Whole reconvergence", "Selected-end distances outside the Focused canvas", "Netlist restoration", "Generic register caption and Netlist reconvergence Worker", "No external requests or page errors"], errors, externalRequests };
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
 } finally {

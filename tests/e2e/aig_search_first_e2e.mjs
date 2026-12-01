@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -55,7 +54,7 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(failures[0].details.previousScope, "search-first");
     assert.ok(failures[0].details.jobId && failures[0].details.error.stack);
     await page.evaluate(() => { window.failLayout = false; });
-    await page.locator("#searchInput").fill("archived_signal_c89c019760");
+    await page.locator("#searchInput").fill("input_a");
     await page.locator("#searchResults .search-result-main").first().click();
     await page.locator("#focusedViewButton.is-active").waitFor(); await idle();
     assert.equal(await calls(), 2);
@@ -65,7 +64,7 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await calls(), 2, "clearing roots does not request Whole");
 
     await page.locator("#showPathButton").click();
-    for (const [term, match, role] of [["archived_signal_c89c019760", /· pi/, "starts"], ["archived_signal_218f9e43f4", /· po/, "ends"]]) {
+    for (const [term, match, role] of [["input_a", /· pi/, "starts"], ["neither", /· po/, "ends"]]) {
       await page.locator("#pathFind").fill(term);
       await page.locator("#pathCandidates .path-row").filter({ hasText: match }).first().locator(`[data-path-action="${role}"]`).click();
     }
@@ -73,7 +72,7 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.match(await page.locator("#pathReportBody").innerText(), /To selected end 1 · From start 0/);
     const labels = await page.locator("#schematicMount .aig-node-label").allTextContents();
     assert.ok(labels.includes("n0") && labels.includes("n3") && !labels.includes("n4"));
-    assert.ok(labels.every((label) => !label.includes("combined/") && !label.includes("archived_signal_218f9e43f4")));
+    assert.ok(labels.every((label) => !label.includes("demo/") && !label.includes("neither")));
     assert.equal(await calls(), 3);
     await action("clear").click(); await indexed.waitFor(); await idle();
     assert.equal(await calls(), 3, "clearing a path returns directly to the index");

@@ -1,8 +1,5 @@
 # 6. Show Path 路径追踪与逻辑级数
 
-> 历史脱敏说明：本记录保留当时的功能、测量与结论；专用输入及命名细节已移除，旧结果不重新归属于当前演示样例。
-
-
 > 返回 [完整使用教程目录](../USER_GUIDE.md) · 上一章：[5. Timing 时序标注与 Compare 双模块对比](05-timing-and-compare.md)
 
 **Show Path** 同时支持 **Netlist（Single 与 Compare A/B 两侧）** 与 **AIG** 工作区，用于抽取指定起点与终点之间的逻辑路径并集，并计算各输入、输出和中间对象之间的最短/最长逻辑级数。
@@ -70,8 +67,8 @@
 ### 示例 1：复现 BLIF 映射名中的 XOR 逻辑深度
 
 1. 打开 [`examples/aig_mapped_names.blif`](../../examples/aig_mapped_names.blif)。
-2. 打开 `Show Path`，搜索 `historical_input_01` 并将该 PI 加入 `Starts`；再搜索 `n4` 并将该 PO 加入 `Ends`，点击 `Apply`。
-3. 在 `Starts` 列表中，`historical_input_01` 显示 `To selected end 2 · From start 0`；在 `Ends` 中 `n4` 显示距起点 2 级。
+2. 打开 `Show Path`，搜索 `input_a` 并将该 PI 加入 `Starts`；再搜索 `n4` 并将该 PO 加入 `Ends`，点击 `Apply`。
+3. 在 `Starts` 列表中，`input_a` 显示 `To selected end 2 · From start 0`；在 `Ends` 中 `n4` 显示距起点 2 级。
 4. 再将 `n3` 加入 `Ends` 并重新点击 `Apply`，起点的级数范围更新为 `1…2`。
 5. 若此时将 PO 设为 `Focused` 根且把 `Fanin` / `Fanout` 均设为 `0`，报告中仍可读到完全一致的级数数据。
 

@@ -22,7 +22,7 @@ const library = (body) => buildLibertyModel(parseLiberty(`library(test){${body}}
 const config = (gateKind) => ({ kind: "netlist-cell-config", version: 1,
   cells: { AND2_X1: { gateKind, displayName: "AND2_X1", pins: { A1: "input", A2: "input", ZN: "output" } } } });
 
-test("analysis recognizes standard single-output families without changing drawing kinds or directions", () => {
+test("analysis consumes the shared standard naming facts without mutating drawing kinds or directions", () => {
   const families = {
     AND2: ["A1", "A2"], AND3: ["A1", "A2", "A3"], AND4: ["A1", "A2", "A3", "A4"],
     OR2: ["A1", "A2"], OR3: ["A1", "A2", "A3"], OR4: ["A1", "A2", "A3", "A4"],
@@ -35,8 +35,8 @@ test("analysis recognizes standard single-output families without changing drawi
     const sample = fixture(family + "_X1", [...inputs, output]);
     const before = structuredClone(sample.graph);
     const result = sample.resolve();
-    assert.equal(sample.node.gateKind, "blackbox", family);
-    assert.equal(sample.node.inferenceSource, "unknown", family);
+    assert.equal(sample.node.gateKind, family.startsWith("AND") ? "and" : family.startsWith("OR") ? "or" : "blackbox", family);
+    assert.equal(sample.node.inferenceSource, "rule", family);
     assert.equal(sample.node.pinDirections[output].direction, "output");
     for (const pin of inputs) assert.equal(sample.node.pinDirections[pin].direction, "input");
     assert.equal(result.combinational, true, family);
@@ -52,7 +52,7 @@ test("similar names and nonstandard or direction-conflicting interfaces remain u
   for (const type of ["CUSTOM_AND2_X1", "AND2_X1_SUFFIX", "AND2_X0", "AND2X1", "AOI23_X1", "OAI222_X1", "AOI21"]) {
     const result = fixture(type, ["A1", "A2", "ZN"]).resolve();
     assert.equal(result.combinational, false, type);
-    assert.equal(result.unknownOutputs.get("ZN"), "unknown-cell-function");
+    assert.equal(result.unknownOutputs.get("ZN"), type === "AOI21" ? "unverified-cell-pins" : "unknown-cell-function");
   }
   for (const pins of [["A1", "ZN"], ["A1", "A2", "B", "ZN"], ["A1", "A2", "Z", "ZN"], ["A", "B", "ZN"]]) {
     const result = fixture("AND2_X1", pins).resolve();
@@ -81,7 +81,7 @@ test("explicit cell configuration and node kind overrides retain their analysis 
     overrides: { nodeProperties: { "cell:G": { gateKind: "blackbox" } } }
   });
   assert.equal(sample.node.hasExplicitGateKind, true);
-  assert.equal(sample.node.inferenceSource, "unknown");
+  assert.equal(sample.node.inferenceSource, "rule");
   assert.equal(sample.resolve().source, "override");
   assert.equal(sample.resolve().unknownOutputs.size, 0);
   assert.equal(sample.resolve().combinational, false);
@@ -140,11 +140,11 @@ test("standard naming rules preserve escaped pin display identities", () => {
   const result = resolveCellConnectivity(node, { inputPins, outputPins });
   assert.equal(result.combinational, true);
   assert.deepEqual(result.dependencies.get("\\ZN"), ["\\A1", "\\A2"]);
-  assert.equal(node.gateKind, "blackbox");
+  assert.equal(node.gateKind, "and");
 });
 
 test("dependency inputs are immutable, deterministic and shared for structural gate outputs", () => {
-  const sample = fixture("BUF", ["A", "Z", "Y"]);
+  const sample = fixture("BUF", ["A", "Z", "Y"], { overrides: { nodeProperties: { "cell:G": { gateKind: "buf" } } } });
   const node = Object.freeze(sample.node), inputs = Object.freeze(["A"]), outputs = Object.freeze(["Z", "Y"]);
   const result = resolveCellConnectivity(node, { inputPins: inputs, outputPins: outputs });
   assert.deepEqual([...result.dependencies], [["Y", ["A"]], ["Z", ["A"]]]);

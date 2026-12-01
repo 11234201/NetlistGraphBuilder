@@ -156,13 +156,13 @@ test("physical filler cells are identified without inventing logical terminals",
   assert.equal(f.connectivity().unknownOutputs.size, 0);
 });
 
-test("legacy inference is available explicitly without altering default recognition or source IR", () => {
+test("disabling the catalog uses shared naming inference without altering default recognition or source IR", () => {
   const design = freeze(parseVerilog("module top(input a,input b,output z); AND2_X1 G(.A1(a),.A2(b),.ZN(z)); endmodule"));
   const saved = JSON.stringify(design);
   const legacy = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
   const active = buildSchematicGraph(design.modules[0]);
-  assert.equal(legacy.nodes.find((node) => node.id === "cell:G").gateKind, "blackbox");
-  assert.equal(legacy.nodes.find((node) => node.id === "cell:G").inferenceSource, "unknown");
+  assert.equal(legacy.nodes.find((node) => node.id === "cell:G").gateKind, "and");
+  assert.equal(legacy.nodes.find((node) => node.id === "cell:G").inferenceSource, "rule");
   assert.equal(legacy.nodes.find((node) => node.id === "cell:G").builtinInfo, undefined);
   assert.equal(active.nodes.find((node) => node.id === "cell:G").gateKind, "and");
   assert.equal(JSON.stringify(design), saved);
@@ -314,7 +314,7 @@ test("hierarchical templates and projected cells preserve recognized directions 
   assert.equal(rendered.semantics.category, "complex");
   const legacy = createModuleConnectivityTemplate(f.design.modules[0], new Map(), { builtinCellRecognition: false });
   assert.equal(legacy.cells[0].semantics.category, undefined);
-  assert.equal(legacy.cells[0].semantics.source, "unknown");
+  assert.equal(legacy.cells[0].semantics.source, "rule");
 });
 
 test("per-output built-in dependencies do not invent cross-output paths", () => {

@@ -42,6 +42,14 @@ export function createTimingMatchReporter() {
       code = "timing.ambiguous-root-path";
       outcome = "A relative timing path has multiple possible roots";
       level = "warning";
+    } else if (diagnostics.excludedReasons?.["module-name-budget"] || diagnostics.nameCandidateIssues?.["module-name-budget"]) {
+      code = "timing.module-name-budget";
+      outcome = "Module-name candidates exceeded the bounded search";
+      level = "warning";
+    } else if (diagnostics.excludedReasons?.["ambiguous-module-name"] || diagnostics.nameCandidateIssues?.["ambiguous-module-name"]) {
+      code = "timing.ambiguous-module-name";
+      outcome = "A report wrapper names multiple loaded modules";
+      level = "warning";
     } else if (!scopedRecordCount) {
       code = "timing.no-applicable-records";
       outcome = "No points selected for this module and instance path";

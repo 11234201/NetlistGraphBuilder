@@ -110,7 +110,7 @@ PinConnection
 - 提供 `assign` 别名折叠建议。
 - 标记每个推断结果的来源（`library` / `builtin` / `rule` / `fallback` / `unknown` / `user-config`）。
 
-已验证库的精确类型、接口和逐输出依赖由 `src/infer/builtin_cells.js` 与生成的 `builtin_cell_catalog_data.js` 提供；未命中目录时保留 `defaultCellRules.js` 的旧命名规则。目录只含最小事实，不携带原始函数、时序或功耗表；来源、去重和冲突记录见 [库盘点](research/cell_library_inventory.md)。用户自定义单元配置由 `src/infer/cellConfig.js` 管理并支持 JSON 导入导出。
+已验证库的精确类型、接口和逐输出依赖由 `src/infer/builtin_cells.js` 与生成的 `builtin_cell_catalog_data.js` 提供；未命中目录时由既有 `defaultCellRules.js` 统一执行门核心兜底，支持任意前后缀，包括无分隔符的中间核心。较长复合核心优先，不同门核心冲突或接口不相容时保守返回 blackbox。结果携带原始类型、命中位置、接口证据及语义可信度；显示核心是派生字段，不改变 canonical 身份。目录只含最小事实，不携带原始函数、时序或功耗表；来源、去重和冲突记录见 [库盘点](research/cell_library_inventory.md)。用户自定义单元配置由 `src/infer/cellConfig.js` 管理并支持 JSON 导入导出。
 
 ---
 
@@ -129,6 +129,8 @@ LayoutProvider
 - **`SimpleLayeredLayoutProvider`（轻量兜底）**：封装 `simpleLayered.layoutGraph`，作为同步轻量布局与最终兜底回退引擎。
 
 **当前冻结决策（2026-11-10）**：按用户要求，Simple 实现、策略与输出永久冻结；只有用户明确解除相应范围的冻结后才可修改。只读对照与既有失败记录保留，失败不自动授权修复。共享基础设施的变更不得改变 Simple 行为。当前规则以 [`AGENTS.md`](../AGENTS.md#simple-freeze-2026-11-10) 为准，优先于历史冻结文档中的修复例外。产品 mapped 门禁与正式 benchmark 默认读取 `providerDefaults.js` 的 `DEFAULT_LAYOUT_PROVIDER_ID`，显式 Simple 对照单独记录。
+
+2026-12-01 用户明确允许[本次通用命名整理](plans/shareable_examples_and_naming_rules.md)导致的名称识别、显示及关联解析必要变化；所有 provider 仍共用一个兜底入口。此例外不允许更改 Simple 布局算法、参数、路由代码或重录保留快照。
 
 **生产测量边界**：`contracts/measured_graph.js` 校验并保护完整尺寸、端口 ID/侧/局部坐标、源/目标连接偏移、resize 端口排布策略和顺序组。`domains/netlist/measure_graph.js` 在布局前解析既有 schematic 展示几何，AnchorLayered/ELK 的 `layoutMeasured` 核心只消费测量结果，不再猜节点类型或重建端口。端口调整由 `measured_geometry.js` 消费显式几何策略。公开 `layout(rawGraph)` 继续通过 `legacy_measurement.js` 适配既有离线调用；兼容投影保持原输出字段。Simple 继续使用原 `measureDiagramGraph` 和原 provider 路径，冻结约束不变。中性测量入口与第二领域测试共享同一 provider 核心。 Anchor 适配器通过 `native_port_ids.js` 对真实/虚拟端口的组合 ID 做线性冲突检查；无冲突时保留既有 ID，有冲突时整组改为 `[nodeId, port/virtual, localId/role]` 的 JSON 元组编码。该内部编码不修改公开节点/端口身份，且不依赖节点或端口输入顺序。
 
@@ -223,6 +225,8 @@ graph
 
 - `src/timing/timingParser.js`：仅负责将标准列式时序文本（空格/Tab/CSV）或 JSON 时序对象规范化解析为无环纯对象时序中间记录（`TimingDataset` IR，支持多 `@module` 作用域及 `slack = rt - at` 自动推导），绝不读取图结构或 DOM。
 - `src/timing/timingAnnotation.js`：负责结合当前模块图实体对 `point` 执行 Cell Pin（最长层次后缀匹配）、Port（支持含 `/` 转义名）及 Net（沿 `assign` 链回溯至 Source 驱动端）的三步校验消歧，计算最差裕量并生成节点徽标（badge）。
+
+作用域兜底在 `timing_scopes.js` 中以已加载模块建立大小写敏感索引，只放宽报告侧有分隔符的前后缀包装；精确身份和真实实例链优先。候选与路径深度有固定预算，多个实际目标不按数组顺序任选。源文件/occurrence 与 Compare 左右侧归属保持独立；规范模块名和带转义 `/` 的身份不被去包装改写。歧义及候选预算停止由既有 Timing reporter 聚合为可导出的 warning，正常无匹配不是 error。Compare 模块推荐同样先找唯一原始精确身份，再找唯一带分隔符包装的实际模块，不再维护工程后缀词表。
 
 ---
 
@@ -331,7 +335,7 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 内置目录按 IR 的 canonical cell 名精确匹配，不再次去除转义前缀，并校验实际连接的标量引脚；可省略未连接的输出/电源，但缺失或被覆盖为未知的依赖输入不能证明组合贯穿。同名语义冲突从目录排除并禁止重新落入命名猜测；不匹配接口产生 `builtin-interface-mismatch`。门外形遵循独立的 `Gate symbols` 选项，默认 `rectangle`；`conventional` 为 AND/NAND/OR/NOR/XOR/XNOR/BUF/INV 提供标准符号。复杂/多输出/常量/锁存器/时钟门/三态/物理单元以 `builtinInfo` 保留明确类别；矩形外形不等于未知逻辑。详情面板显示类别、来源族和逐输出输入集合。显式 module、Cell Config、实例覆盖与 Liberty 附件保留优先级。
 
-`builtinCellRecognition` 在 full graph 构造前选择，纳入 full graph 和层次模板缓存身份。Single、Compare 和领域 query 对 Simple 或 `preserveLegacyProjection` 固定为 false，保持冻结的图、几何与诊断；不在布局之后改回旧推断。`cell_recognition_log.js` 在有效工作区成功挂载后按 Single/Compare 侧聚合一次识别警告，使用 `cell.recognize`/`cell.interface-mismatch`，保留文档、模块、请求、数量与有界样本；取消或过期工作不记录新图的警告。实际异常仍由原工作区/Show Path 操作边界以 `details.error` 记录。
+`builtinCellRecognition` 在 full graph 构造前选择，纳入 full graph 和层次模板缓存身份。Single、Compare 和领域 query 对 Simple 或 `preserveLegacyProjection` 仍固定为 false；通用命名兜底按本次获准例外共享，命名策略版本同样进入全图、层次模板及领域查询缓存。`cell_recognition_log.js` 在有效工作区成功挂载后按 Single/Compare 侧聚合一次识别警告，保留文档、模块、请求、数量与有界样本；接口拒绝、命名歧义及预算停止区分 code，正常未知类型不报错，取消或过期工作不记录新图的警告。实际异常仍由原工作区/Show Path 操作边界以 `details.error` 记录。
 
 `domains/netlist/liberty_import.js` 独立拥有页面生命周期内的不可变附件。prepare 完整成功后原子提交，generation 和 AbortSignal 拒绝过期结果；解析失败保留快照。通用 `application/cooperative_task.js` 只驱动 iterator，UI 通过窄命令/查询导入、取消、卸载。main 只组合依赖，元素绑定归 `ui/workbench_elements.js`；Liberty 实施阶段曾将入口行数门限从 611 降为 530，工作台界面改造后当前门限进一步收紧为 470。
 
@@ -363,7 +367,7 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 `analysis/path_query.js` 在领域适配器提供的有向连通图上做多源正向、反向可达和拓扑动态规划。Netlist 的输出 pin 独立计价，AIG 的反相属性及名称绑定保留在领域投影中。源图身份限定索引的生命周期，显式端点限定一次结果复用。每次查询从所选 Ends 或解析出的 Auto ends 反向计算各点到本次终点的最短和最长级数。查询提取路径成员并正向计算从起点到各点的级数，两种距离都先于 Focused 生成。布局使用真实可见成员与显示边界，结构分析仅使用可见的真实连接。
 
-Netlist Show Path 的逐输出组合依赖由 `infer/cell_connectivity.js` 只读解析，与绘图 `gateKind` 和重收敛角色分离。Liberty 函数与内置目录保留各输出的独立输入集合，常量输出使用空依赖；旧无库 AND/OR、AOI/OAI 规则仍校验受支持类型和引脚形态。模块身份、显式类型/方向覆盖及配置的既有优先级保留，附件中缺失或不支持的函数不能被内置目录静默替代。相同源图的分析不修改 IR、布局输入或 Simple 策略；替换库、配置或覆盖后，既有全图身份更新使路径索引失效。
+Netlist Show Path 的逐输出组合依赖由 `infer/cell_connectivity.js` 只读解析，与绘图 `gateKind` 和重收敛角色分离。Liberty 函数与内置目录保留各输出的独立输入集合，常量输出使用空依赖。无库命名只消费同一个兜底入口给出的证据：任意前后缀的名称候选，即使接口相容也不证明布尔功能；只有受支持的完整命名约定与已验证标量接口才允许组合贯穿。AND/OR、AOI/OAI 等接口模板归属 `defaultCellRules.js`，分析层不另建门名匹配。模块身份、显式类型/方向覆盖及配置的既有优先级保留，附件中缺失或不支持的函数不能被内置目录静默替代。相同源图的分析不修改 IR、布局输入或 Simple 策略；替换库、配置或覆盖后，既有全图身份更新使路径索引失效。
 
 无法证明的组合贯穿只用于判断查询覆盖是否完整，不作为路径成员。自动追踪或双端连接被未知依赖阻断时产生 `partial` 及语义停止诊断；寄存器/模块边界和用户明确选择的合法黑盒起终点保留原边界语义。结果的 `boundaryDiagnostics` 最多保留 `SHOW_PATH_POLICY.maximumBoundaryDiagnostics` 条，并以 `boundaryDiagnosticCount`、`boundaryDiagnosticsTruncated` 表示总量与截断。UI 和 SVG 使用共享纯文本格式器展示单元、类型、pin、原因与推断来源，不将这些逻辑边界混入 Focused 的显示边界计数。`show-path.apply` 拥有者按查询聚合一次 warning，日志样本用 `inference` 保留来源类别以兼容既有脱敏器；错误仍通过 `details.error` 保留原异常，取消和过期查询不记录新画布的失败。
 

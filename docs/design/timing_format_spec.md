@@ -2,7 +2,7 @@
 
 ## 1. 背景与设计目标
 
-为支持 **Netlist Graph Builder** 与主流及自研 EDA 工具（逻辑综合、局部重综合、物理布局布线、静态时序分析 STA）的深度集成，项目决定**全面废弃早期临时定义的 `LocResyn timing`（`inst <...> pin <...>`）与 `Global/Local 边界表格` 解析逻辑**，重新建立一套符合 STA 业界惯例、跨阶段通用且极简清晰的时序数据输入规范。
+为支持 **Netlist Graph Builder** 与主流及自研 EDA 工具（逻辑综合、局部重综合、物理布局布线、静态时序分析 STA）的深度集成，项目决定**全面废弃早期临时定义的 `legacy timing`（`inst <...> pin <...>`）与 `Global/Local 边界表格` 解析逻辑**，重新建立一套符合 STA 业界惯例、跨阶段通用且极简清晰的时序数据输入规范。
 
 ### 核心设计原则
 1. **默认极简（Simple by Default）**：默认仅需提供 `point`（时序点）与 `at`、`rt`、`slack` 三个核心指标，零多余语法负担。
@@ -192,14 +192,14 @@ u_add_0/A1      pin     f       0.098    0.065    0.728    0.717   -0.011
   "modules": {
     "hier_escape_before": {
       "points": {
-        "\\u_dp_add_0/w_gen_1207": [0.000, 0.250, 0.250],
+        "\\stage/n_input": [0.000, 0.250, 0.250],
         "u_stage1/\\u_leaf$0/A":  [0.120, 0.280, 0.160],
         "u_stage1/\\u_leaf$0/Y":  [0.410, 0.350, -0.060]
       }
     },
     "hier_escape_after": {
       "points": {
-        "\\u_dp_add_0/w_gen_1207": [0.000, 0.220, 0.220],
+        "\\stage/n_input": [0.000, 0.220, 0.220],
         "u_stage1/\\u_leaf$0/A":  [0.100, 0.260, 0.160],
         "u_stage1/\\u_leaf$0/Y":  [0.320, 0.350, 0.030]
       }
@@ -219,15 +219,18 @@ u_add_0/A1      pin     f       0.098    0.065    0.728    0.717   -0.011
      **约定**：为尊重 EDA 工具的精确计算（如考虑微小的舍入或特殊检查），若输入显式给出了数值则原样采用；若 `slack` 缺省且 `at`、`rt` 均为有效有限浮点数，则按 $\text{slack} = \text{rt} - \text{at}$ 自动计算并标记 `slackDerived: true`。
 
 ### 4.2 对象名称匹配与消歧规则（Graph-Validated Name Resolution）
-在扁平化网表（如包含 `\u_dp_add_0/w_gen_1207` 的综合后网表）中，**端口（Port）或线网（Net）的合法名称本身可能包含路径分隔符 `/`**。因此，解析器在词法阶段**绝不能盲目按 `/` 强拆 `<instance>/<pin>`**，而必须在 `annotateGraphTiming` 阶段结合当前模块的真实图实体集合进行消歧：
+在扁平化网表（如包含 `\stage/n_input` 的综合后网表）中，**端口（Port）或线网（Net）的合法名称本身可能包含路径分隔符 `/`**。因此，解析器在词法阶段**绝不能盲目按 `/` 强拆 `<instance>/<pin>`**，而必须在 `annotateGraphTiming` 阶段结合当前模块的真实图实体集合进行消歧：
 
-1. **顶层模块前缀剥离**：
-   - 若当前模块名为 `alu_core`，且输入的 `point` 带有 `/alu_core/...` 或 `alu_core/...` 前缀，优先生成剥离模块名后的候选相对路径。
+1. **作用域与模块包装名称**：
+   - 精确模块名优先，模块和实例名保持大小写敏感；层次类型引用按实际模块定义和源文件归属解析，不剥离模块定义的前后缀来猜类型。
+   - 先用已加载的实例链证明完整或相对路径。没有实例链证据时，报告侧名称可在 `_`、`-`、`.`、`:` 分隔边界上包装一个完整的已知模块名，例如 `build_alu_core_rev7/u/Z`；生成的相对候选仍须命中当前图中的实际对象。
+   - 同时命中 `Top` 和 `Top_copy`，或两个源文件中的同名模块时，包装名称不能决定归属。请写出精确模块名、合并后带文件限定的模块名，或从层级树选定实际实例；不会按模块数组顺序任选一个对象。
+   - 名称候选与路径深度有固定预算。超限或歧义时保留未匹配诊断；不做无分隔符子串匹配。`Module__port` 包装仍受实际端口校验，完整的精确端口名优先于剥离包装后的候选。
 2. **显式 `kind` 优先**：
    - 若记录显式提供了 `kind`（`port` | `pin` | `net`），则仅在对应类型的图实体集合中匹配。
 3. **缺省 `kind` 时的图实体校验优先级**：
    - **步骤 1（尝试匹配存在实例的单元引脚 `pin`）**：当候选路径包含 `/` 时，以最后一个 `/` 切分为 `<instanceCandidate>` 与 `<pinCandidate>`，在当前图的 `cell` 节点集合中查找是否存在匹配的实例（支持归一化标识符匹配与层次路径最长后缀匹配）。**唯有当 `<instanceCandidate>` 确实命中图中的 Cell 节点时**，才将该记录归类为该 Cell 的 `pin`。
-   - **步骤 2（匹配边界端口 `port`）**：若步骤 1 未命中任何现有 Cell 实例（或名称不含 `/`），将完整归一化名称与当前图的 `input` / `output` Port 节点直接比对（从而正确支持 `\u_dp_add_0/w_gen_1207` 这类含 `/` 的转义端口名）。
+   - **步骤 2（匹配边界端口 `port`）**：若步骤 1 未命中任何现有 Cell 实例（或名称不含 `/`），将完整归一化名称与当前图的 `input` / `output` Port 节点直接比对（从而正确支持 `\stage/n_input` 这类含 `/` 的转义端口名）。
    - **步骤 3（匹配内部线网 `net` 并回溯 Source 驱动端）**：若仍未命中，将完整归一化名称与当前模块的 Net 集合比对。命中后：
      - 记录到 `graph.netTiming[netName]`（同时登记原始名与 `assign` 别名链根名）；
      - 沿 `assign` 连续赋值别名链向上游回溯，找到真正的非 `assign` 物理驱动源（`input` Port 或 `cell` 输出 Pin），将该 Net 的 Source 时序挂载至该驱动端（若驱动端已有显式 Pin/Port 时序记录，则显式记录优先，不覆盖）。
@@ -243,12 +246,13 @@ u_add_0/A1      pin     f       0.098    0.065    0.728    0.717   -0.011
 
 - `timing.import` 记录文件名、有效记录数、作用域数和解析告警。告警示例给出字段、可用的行号或 JSON point。保留下来的有效记录会继续参与匹配。
 - `timing.match` 给出当前模块、实例路径和 Single 或 Compare 侧别。`reportRecordCount` 是输入记录总数，`scopedRecordCount` 是进入当前模块匹配的条数。`excludedReasons` 和 `excludedExamples` 说明其余记录经过哪条作用域或路径规则被排除。另一模块的时序也可能正常出现在这些计数里。
+- `timing.ambiguous-module-name` 表示包装名或包装切分存在多个候选；`timing.module-name-budget` 表示名称候选达到上限。作用域过滤计入 `excludedReasons`，已进入作用域但名称无法消歧的记录计入 `nameCandidateIssues` 与 `unmatchedExamples`。两者均为可恢复的 Warning，其他可确定记录继续匹配。
 - `candidateMatchedRecordCount` 统计找到候选对象的记录。`matchedRecordCount` 只计入能确定最终对象的记录，同一引脚的多次采样均计入。`unmatchedRecordCount` 是作用域内其余记录。`unmatchedExamples` 展示找不到对象时尝试的名称。`unresolvedPins` 给出候选引脚因路径歧义或优先采用精确路径而落选的条数与示例。多个模块实例同时命中时可查看 `occurrenceExamples`。
 - `annotatedCellCount / cellCount` 是模块内实际覆盖的 cell 比例。若作用域内每条记录都已确定对象，但仍有 cell 缺时序，日志显示 `timing.partial-coverage`，级别为 Info。只给端口或少量关键引脚的报告也可能产生这个结果。
 - 选中任意缺时序的 cell，打开 Inspector 的 **Timing** 页，可查看模块实例选择结果，以及与该实例名相符的解析告警、被过滤的 point 或候选路径冲突。另一作用域中的同名记录只提供回查线索。每种原因显示计数和一个文件位置。选 **Log cell timing details** 可把当前 cell 的详情写入 Process Log 并随 JSONL 导出。
 - 每类示例最多四项，长标识符保留首尾。表格记录可按文件名和行号回查，JSON 记录可按文件名和 point 回查。`cellsWithoutTiming` 是当前完整模块图中缺少时序的 cell 示例；覆盖率也按完整模块统计。
 
-例如，网表顶层为 `LocalDesign_1of1` 时，若日志里出现 `root-path-mismatch`，可对照示例中的 `scope`、`point` 和 `expectedPrefix`。若原因是 `other-named-scope`，说明当前模块已选中一个具名作用域，示例中的记录来自另一个具名作用域。
+例如，网表顶层为 `ReportTop` 时，若日志里出现 `root-path-mismatch`，可对照示例中的 `scope`、`point` 和 `expectedPrefix`。若原因是 `other-named-scope`，说明当前模块已选中一个具名作用域，示例中的记录来自另一个具名作用域。
 
 同一实例可以有不同的报告路径。例如顶层的 `m/k/u1/Z` 和中间模块 `Mid` 下的 `k/u1/A` 可以分别描述同一颗 `u1` 的两个引脚。匹配器沿网表中的实例链核实这两个作用域，在能确定唯一实例或已打开具体实例时合并它们。如果多个实际实例都有命中且尚未选定实例，日志会列出实例路径供选择。
 

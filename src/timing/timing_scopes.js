@@ -1,27 +1,110 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
-import { unescapeSlashes, normalizeHierarchicalName, escapeRegExp } from "./timing_names.js";
+import { unescapeSlashes, normalizeHierarchicalName, escapeRegExp, findLastUnescapedSlash } from "./timing_names.js";
 import { timingNameSample } from "./timing_diagnostics.js";
 
-const MODULE_WRAPPER_PREFIX = "(?:archived_wrapper_b22824b6b5|of_module_|Hinst)?";
-const MODULE_WRAPPER_SUFFIX = "(?:_loc|_ConeInst|_gen_\\d+)*";
-const PORT_PREFIX_TAIL = "((?:[^/\\\\]|\\\\+(?:[^\\\\]|$))+)";
+const MAX_NAME_CANDIDATES = 256;
+const MAX_PATH_SEGMENTS = 64;
 
-export function createModulePointMatcher(moduleName) {
-  const normModule = normalizeHierarchicalName(moduleName);
-  if (!normModule) {
-    return { normModule: "", wrapperPattern: null, portPrefixPattern: null };
+// Only report-side wrappers are relaxed. Module definitions and instance
+// identities stay exact and case-sensitive, including source-file ownership.
+function createModuleNameIndex(moduleLibrary, targetName = "", targetIdentity = targetName) {
+  const names = new Map();
+  const modulesByName = new Map();
+  const cache = new Map();
+  for (const mod of moduleLibrary) {
+    if (!mod?.name) continue;
+    const identity = normalizeHierarchicalName(mod.name);
+    modulesByName.set(identity, mod);
+    for (const value of [mod.name, mod.originalName]) {
+      const name = normalizeHierarchicalName(value);
+      if (name) {
+        if (!names.has(name)) names.set(name, new Set());
+        names.get(name).add(identity);
+      }
+    }
   }
-  const alt = createModuleSegmentAlternation(normModule);
+  if (targetName && !names.has(targetName)) names.set(targetName, new Set([targetIdentity]));
+  return {
+    targetName: targetIdentity,
+    modulesByName,
+    resolve(value) {
+      if (cache.has(value)) return cache.get(value);
+      const exact = names.get(value) || names.get(unescapeSlashes(value));
+      if (exact) return { names: [...exact], limited: false, exact: true };
+      if (value.includes("/") || value.includes("\\")) return { names: [], limited: false };
+      const starts = [0], ends = [];
+      for (let i = 0; i < value.length; i++) {
+        if (!"_-.:".includes(value[i])) continue;
+        ends.push(i);
+        starts.push(i + 1);
+        if (starts.length > MAX_NAME_CANDIDATES) return { names: [], limited: true };
+      }
+      ends.push(value.length);
+      const found = new Set();
+      let attempts = 0;
+      for (const start of starts) for (const end of ends) {
+        if (end <= start) continue;
+        if (++attempts > MAX_NAME_CANDIDATES) return { names: [], limited: true };
+        for (const identity of names.get(value.slice(start, end)) || []) found.add(identity);
+      }
+      const result = { names: [...found], limited: false };
+      // Cache is bounded independently of report size.
+      if (cache.size < MAX_NAME_CANDIDATES) cache.set(value, result);
+      return result;
+    }
+  };
+}
+
+function pathSegments(point) {
+  const segments = [];
+  let start = 0, backslashes = 0;
+  for (let i = 0; i <= point.length; i++) {
+    if (i === point.length || (point[i] === "/" && backslashes % 2 === 0)) {
+      if (segments.length === MAX_PATH_SEGMENTS) return null;
+      segments.push({ text: point.slice(start, i), start, end: i });
+      start = i + 1;
+    }
+    backslashes = point[i] === "\\" ? backslashes + 1 : 0;
+  }
+  return segments;
+}
+
+export function createModulePointMatcher(moduleName, moduleNames = createModuleNameIndex([], normalizeHierarchicalName(moduleName))) {
+  const normModule = normalizeHierarchicalName(moduleName);
+  const targetIdentity = moduleNames.targetName || normModule;
   return {
     normModule,
-    wrapperPattern: new RegExp(
-      `^(?:.*?/)??${MODULE_WRAPPER_PREFIX}${alt}${MODULE_WRAPPER_SUFFIX}/(.+)$`,
-      "i"
-    ),
-    portPrefixPattern: new RegExp(
-      `^(?:.*?/)??${MODULE_WRAPPER_PREFIX}${alt}${MODULE_WRAPPER_SUFFIX}__${PORT_PREFIX_TAIL}$`,
-      "i"
-    )
+    match(point) {
+      const result = { module: [], port: [], ambiguous: false, limited: false };
+      const evidence = { module: [], port: [] };
+      const segments = pathSegments(point);
+      if (!segments) return { ...result, limited: true };
+      const add = (name, value, kind) => {
+        const resolved = moduleNames.resolve(name);
+        if (resolved.limited) result.limited = true;
+        if (resolved.names.includes(targetIdentity)) {
+          evidence[kind].push({ value, exact: Boolean(resolved.exact), ambiguous: resolved.names.length > 1 });
+        }
+      };
+      for (const segment of segments) {
+        if (segment.end < point.length) add(segment.text, point.slice(segment.end + 1), "module");
+      }
+      const last = segments.at(-1);
+      let attempts = 0;
+      for (let at = last.text.indexOf("__"); at >= 0; at = last.text.indexOf("__", at + 2)) {
+        if (++attempts > MAX_NAME_CANDIDATES) { result.limited = true; break; }
+        add(last.text.slice(0, at), last.text.slice(at + 2), "port");
+      }
+      for (const kind of ["module", "port"]) {
+        const exact = evidence[kind].filter((item) => item.exact);
+        const chosen = exact.length ? exact : evidence[kind];
+        for (const item of chosen) {
+          if (item.ambiguous) result.ambiguous = true;
+          else result[kind].push(item.value);
+        }
+        if (new Set(result[kind]).size > 1) result.ambiguous = true;
+      }
+      return result;
+    }
   };
 }
 
@@ -57,7 +140,7 @@ export function createHierarchyTimingContext(graph, targetModuleName, options = 
 
   return {
     occurrencePaths: new Map(),
-    wrapperPatterns: new Map(),
+    moduleNames: createModuleNameIndex(moduleLibrary, normModule, normalizeHierarchicalName(currentMod?.name || normModule)),
     normModule,
     currentMod,
     moduleLibrary,
@@ -86,10 +169,10 @@ export function selectModuleRecords(timing, context, diagnostics) {
     }));
   }
 
-  const hierarchyIndex = moduleLibrary.length > 0 ? indexModuleHierarchy(moduleLibrary) : null;
+  const hierarchyIndex = moduleLibrary.length > 0 ? indexModuleHierarchy(moduleLibrary, context.moduleNames) : null;
   if (context.hasExplicitOccurrence && hierarchyIndex && context.currentMod) {
     const roots = context.selectedRoot ? [context.selectedRoot] : context.explicitRootModuleName
-      ? findMatchingScopeModules(context.explicitRootModuleName, hierarchyIndex.modules, context.wrapperPatterns) : hierarchyIndex.startModules;
+      ? findMatchingScopeModules(context.explicitRootModuleName, context.moduleNames) : hierarchyIndex.startModules;
     const occurrences = traceExplicitOccurrences(roots, context, hierarchyIndex);
     if (occurrences.length || (roots.length && context.explicitRootModuleName)) context = { ...context, occurrences };
     if (occurrences.length === 1) {
@@ -102,12 +185,12 @@ export function selectModuleRecords(timing, context, diagnostics) {
   if (scopes) {
     const namedScopeKeys = Object.keys(scopes).filter((key) => key !== "__default__");
     const exactScopeKeys = namedScopeKeys.filter((key) => {
-      const normKey = normalizeHierarchicalName(key);
-      return normKey === normModule || normKey.endsWith(`/${normModule}`);
+      const resolved = resolveScopeName(normalizeHierarchicalName(key), context.moduleNames);
+      return resolved.exact && resolved.names.length === 1 && resolved.names[0] === context.moduleNames.targetName;
     });
     const matchedScopeKeys = exactScopeKeys.length > 0
       ? exactScopeKeys
-      : namedScopeKeys.filter((key) => matchesModuleWrapper(normalizeHierarchicalName(key), normModule, context.wrapperPatterns));
+      : namedScopeKeys.filter((key) => matchesModuleWrapper(normalizeHierarchicalName(key), context.moduleNames.targetName, context.moduleNames));
 
     if (matchedScopeKeys.length > 0) {
       const selected = [];
@@ -161,7 +244,7 @@ function traceExplicitOccurrences(roots, context, hierarchyIndex) {
     const traced = traceOccurrence(root, segments, hierarchyIndex, context.currentMod);
     if (traced || context.explicitRootModuleName || segments.length < 2) return traced;
     const rootName = normalizeHierarchicalName(root.originalName || root.name);
-    return matchesRootIdentifier(rootName, segments[0])
+    return matchesRootIdentifier(segments[0], rootName, context.moduleNames)
       ? traceOccurrence(root, segments.slice(1), hierarchyIndex, context.currentMod) : null;
   }).filter(Boolean);
 }
@@ -220,8 +303,13 @@ function filterRecordsForScope(records, scopeKey, context, hierarchyIndex, diagn
   const { normModule } = context;
   const isDefaultScope = scopeKey === "__default__";
   const normScopeKey = isDefaultScope ? "" : normalizeHierarchicalName(scopeKey);
+  const resolution = !isDefaultScope && resolveScopeName(normScopeKey, context.moduleNames);
+  if (resolution && (resolution.limited || resolution.names.length > 1)) {
+    diagnostics.exclude(resolution.limited ? "module-name-budget" : "ambiguous-module-name", records, normModule);
+    return [];
+  }
   const scopeModules = !isDefaultScope && hierarchyIndex
-    ? findMatchingScopeModules(normScopeKey, hierarchyIndex.modules, context.wrapperPatterns)
+    ? findMatchingScopeModules(normScopeKey, context.moduleNames)
     : [];
 
   if (context.occurrences?.length === 0) {
@@ -237,14 +325,15 @@ function filterRecordsForScope(records, scopeKey, context, hierarchyIndex, diagn
     return filterRecordsByKnownRootPaths(records, scopeKey, normScopeKey, knownRootPaths, hierarchyIndex, diagnostics, context);
   }
 
-  const alt = createModuleSegmentAlternation(normModule);
-  const modulePathPattern = new RegExp(`(?:^|/)${MODULE_WRAPPER_PREFIX}${alt}${MODULE_WRAPPER_SUFFIX}/`, "i");
-  const modulePortPrefixPattern = new RegExp(`^(?:.*?/)??${MODULE_WRAPPER_PREFIX}${alt}${MODULE_WRAPPER_SUFFIX}__${PORT_PREFIX_TAIL}$`, "i");
+  const matcher = createModulePointMatcher(normModule, context.moduleNames);
 
   const matched = [];
   for (const record of records) {
     const normPoint = normalizeHierarchicalName(record.point);
-    if (modulePathPattern.test(normPoint) || modulePortPrefixPattern.test(normPoint)) {
+    const candidate = matcher.match(normPoint);
+    if (candidate.limited || candidate.ambiguous) {
+      diagnostics.exclude(candidate.limited ? "module-name-budget" : "ambiguous-module-name", record, normModule);
+    } else if (candidate.module.length || candidate.port.length) {
       matched.push({
         record,
         stripPrefixes: [],
@@ -258,16 +347,11 @@ function filterRecordsForScope(records, scopeKey, context, hierarchyIndex, diagn
   return matched;
 }
 
-function findMatchingScopeModules(normScopeKey, modules, cache) {
-  const exact = modules.filter((mod) => {
-    const normMod = normalizeHierarchicalName(mod.originalName || mod.name);
-    return normMod === normScopeKey || normScopeKey.endsWith(`/${normMod}`);
-  });
-  if (exact.length > 0) return exact;
-  return modules.filter((mod) => {
-    const normMod = normalizeHierarchicalName(mod.originalName || mod.name);
-    return matchesModuleWrapper(normScopeKey, normMod, cache);
-  });
+function findMatchingScopeModules(normScopeKey, moduleNames) {
+  const resolved = resolveScopeName(normScopeKey, moduleNames);
+  if (resolved.names.length !== 1 || resolved.limited) return [];
+  const mod = moduleNames.modulesByName.get(resolved.names[0]);
+  return mod ? [mod] : [];
 }
 
 function filterRecordsUnderScopeModules(records, normScopeKey, scopeModules, context, hierarchyIndex, diagnostics, occurrence) {
@@ -284,14 +368,18 @@ function filterRecordsUnderScopeModules(records, normScopeKey, scopeModules, con
     return [];
   }
 
-  const alt = createModuleSegmentAlternation(context.normModule);
-  const modulePortPrefixPattern = new RegExp(`^(?:.*?/)??${MODULE_WRAPPER_PREFIX}${alt}${MODULE_WRAPPER_SUFFIX}__${PORT_PREFIX_TAIL}$`, "i");
+  const matcher = createModulePointMatcher(context.normModule, context.moduleNames);
+  const modulePortPrefixPattern = { test(point) {
+    const result = matcher.match(point);
+    return !result.ambiguous && !result.limited && result.port.length > 0;
+  } };
   const pathEntries = paths.map((entry) =>
-    createOccurrencePrefixMatcher(entry, hierarchyIndex, normScopeKey, true)
+    createOccurrencePrefixMatcher(entry, hierarchyIndex,
+      normalizeHierarchicalName(entry.rootMod.originalName || entry.rootMod.name), true, context.moduleNames)
   ).sort((a, b) => b.fullPath.length - a.fullPath.length || a.fullPath.localeCompare(b.fullPath));
   const hasDirectChild = paths.some(({ pathSegments }) => pathSegments.length === 1);
   return matchOccurrencePrefixes(records, indexOccurrencePatterns(pathEntries), diagnostics, "occurrence-path-mismatch",
-    pathEntries[0].fullPath, hasDirectChild ? modulePortPrefixPattern : null);
+    pathEntries[0].fullPath, hasDirectChild ? modulePortPrefixPattern : null, context.moduleNames);
 }
 
 function resolveKnownRootPaths(context, hierarchyIndex, diagnostics) {
@@ -314,7 +402,7 @@ function formatOccurrencePath(segments) {
   return segments.map((name) => name.replaceAll("/", "\\/")).join("/");
 }
 
-function createOccurrencePrefixMatcher(entry, hierarchyIndex, rootName, allowBare) {
+function createOccurrencePrefixMatcher(entry, hierarchyIndex, rootName, allowBare, moduleNames) {
   const fullPath = formatOccurrencePath(entry.pathSegments);
   let mod = entry.rootMod;
   const pathPattern = entry.pathSegments.map((name) => {
@@ -335,8 +423,7 @@ function createOccurrencePrefixMatcher(entry, hierarchyIndex, rootName, allowBar
     return pattern;
   }).join("/");
   const path = new RegExp("^(" + pathPattern + ")/");
-  const root = rootName && new RegExp("^" + MODULE_WRAPPER_PREFIX +
-    createModuleSegmentAlternation(rootName) + MODULE_WRAPPER_SUFFIX + "/", "i");
+
   return {
     fullPath,
     firstPart: entry.pathSegments[0]?.split("/")[0] || "",
@@ -346,10 +433,10 @@ function createOccurrencePrefixMatcher(entry, hierarchyIndex, rootName, allowBar
       if (bare) return bare[1];
       for (const start of segmentStarts) {
         let offset = start;
-        if (root) {
-          const prefix = root.exec(point.slice(start));
-          if (!prefix) continue;
-          offset += prefix[0].length;
+        if (rootName) {
+          const segment = pathSegments(point.slice(start))?.[0];
+          if (!segment || !matchesRootIdentifier(segment.text, rootName, moduleNames)) continue;
+          offset += segment.end + 1;
         }
         const matched = path.exec(point.slice(offset));
         if (matched) return point.slice(0, offset + matched[1].length);
@@ -363,17 +450,17 @@ function filterRecordsByKnownRootPaths(records, scopeKey, normScopeKey, paths, h
   context.rootNames ??= [...new Set(paths.map((path) => path.rootModuleName))];
   const allowAll = scopeKey === "__default__";
   const bareRoots = new Set(allowAll ? context.rootNames :
-    context.rootNames.filter((name) => matchesRootIdentifier(normScopeKey, name)));
+    context.rootNames.filter((name) => matchesRootIdentifier(normScopeKey, name, context.moduleNames)));
   const key = JSON.stringify([...bareRoots]);
   context.rootIndexes ??= new Map();
   if (!context.rootIndexes.has(key)) {
     const patterns = paths.map((entry) => createOccurrencePrefixMatcher(entry, hierarchyIndex,
-      entry.rootModuleName, allowAll || bareRoots.has(entry.rootModuleName)));
+      entry.rootModuleName, allowAll || bareRoots.has(entry.rootModuleName), context.moduleNames));
     context.rootIndexes.set(key, indexOccurrencePatterns(patterns));
   }
   const first = paths[0];
   const expected = [first.rootModuleName, formatOccurrencePath(first.pathSegments)].filter(Boolean).join("/");
-  return matchOccurrencePrefixes(records, context.rootIndexes.get(key), diagnostics, "root-path-mismatch", expected);
+  return matchOccurrencePrefixes(records, context.rootIndexes.get(key), diagnostics, "root-path-mismatch", expected, null, context.moduleNames);
 }
 
 function indexOccurrencePatterns(patterns) {
@@ -385,7 +472,7 @@ function indexOccurrencePatterns(patterns) {
   return byFirstPart;
 }
 
-function matchOccurrencePrefixes(records, byFirstPart, diagnostics, mismatchReason, expectedPrefix, portPattern = null) {
+function matchOccurrencePrefixes(records, byFirstPart, diagnostics, mismatchReason, expectedPrefix, portPattern = null, moduleNames) {
   const matched = [];
   for (const record of records) {
     const normPoint = normalizeHierarchicalName(record.point);
@@ -427,7 +514,10 @@ function matchOccurrencePrefixes(records, byFirstPart, diagnostics, mismatchReas
         allowPortPrefix
       });
     } else {
-      diagnostics.exclude(mismatchReason, record, expectedPrefix);
+      const segments = pathSegments(normPoint);
+      const issue = !segments ? "module-name-budget" : segments.map(({ text }) => moduleNames.resolve(text))
+        .reduce((reason, item) => reason || (item.limited ? "module-name-budget" : item.names.length > 1 ? "ambiguous-module-name" : null), null);
+      diagnostics.exclude(issue || mismatchReason, record, expectedPrefix);
     }
   }
   return matched;
@@ -443,7 +533,6 @@ function findOccurrencePathsToModule(startModules, hierarchyIndex, context, scop
 
 function collectOccurrencePaths(startModules, hierarchyIndex, context, scopeModules, diagnostics) {
   const { currentMod, normModule, hasExplicitOccurrence, explicitPathSegments, explicitRootModuleName } = context;
-  const targetStem = getModuleStem(normModule);
   const hasCurrentMod = Boolean(currentMod && hierarchyIndex.moduleSet.has(currentMod));
   const paths = [];
   const MAX_DEPTH = 16;
@@ -457,11 +546,10 @@ function collectOccurrencePaths(startModules, hierarchyIndex, context, scopeModu
     if (childMod) {
       const normChild = normalizeHierarchicalName(childMod.originalName || childMod.name);
       if (normChild === normModule) return true;
-      if (targetStem && getModuleStem(normChild) === targetStem) return true;
     }
     const normType = normalizeHierarchicalName(typeName);
     if (normType === normModule) return true;
-    return Boolean(targetStem && getModuleStem(normType) === targetStem);
+    return false;
   };
 
   const visit = (rootMod, mod, pathSegments, ancestry) => {
@@ -512,7 +600,7 @@ function collectOccurrencePaths(startModules, hierarchyIndex, context, scopeModu
     ) {
       return true;
     }
-    if (explicitRootModuleName && !matchesRootIdentifier(entry.rootModuleName, explicitRootModuleName)) {
+    if (explicitRootModuleName && !matchesRootIdentifier(explicitRootModuleName, entry.rootModuleName, context.moduleNames)) {
       return false;
     }
     if (segmentsEqual(entry.pathSegments, explicitPathSegments)) {
@@ -523,8 +611,8 @@ function collectOccurrencePaths(startModules, hierarchyIndex, context, scopeModu
       scopeModules &&
       explicitPathSegments.length > 1 &&
       scopeModules.some((mod) => matchesRootIdentifier(
-        normalizeHierarchicalName(mod.originalName || mod.name),
-        explicitPathSegments[0]
+        explicitPathSegments[0],
+        normalizeHierarchicalName(mod.originalName || mod.name), context.moduleNames
       )) &&
       segmentsEqual(entry.pathSegments, explicitPathSegments.slice(1))
     ) {
@@ -537,7 +625,7 @@ function collectOccurrencePaths(startModules, hierarchyIndex, context, scopeModu
 function resolveRelativeExplicitPathUnderScopes(hierarchyIndex, explicitRootModuleName, explicitPathSegments, scopeModules) {
   const scopeSet = new Set(scopeModules);
   const startRoots = hierarchyIndex.modules.filter((mod) =>
-    matchesRootIdentifier(normalizeHierarchicalName(mod.originalName || mod.name), explicitRootModuleName)
+    matchesRootIdentifier(explicitRootModuleName, normalizeHierarchicalName(mod.originalName || mod.name), hierarchyIndex.moduleNames)
   );
   const allowed = [];
   const walk = (mod, stepIndex, ancestry) => {
@@ -567,11 +655,9 @@ function resolveRelativeExplicitPathUnderScopes(hierarchyIndex, explicitRootModu
   return allowed;
 }
 
-function matchesRootIdentifier(candidateRoot, expectedRoot) {
+function matchesRootIdentifier(candidateRoot, expectedRoot, moduleNames) {
   if (!candidateRoot || !expectedRoot) return false;
-  return candidateRoot === expectedRoot ||
-    matchesModuleWrapper(candidateRoot, expectedRoot) ||
-    matchesModuleWrapper(expectedRoot, candidateRoot);
+  return matchesModuleWrapper(candidateRoot, expectedRoot, moduleNames);
 }
 
 function segmentsEqual(left, right) {
@@ -582,36 +668,25 @@ function segmentsEqual(left, right) {
   return true;
 }
 
-function getModuleStem(normModule) {
-  return String(normModule || "")
-    .replace(/^(?:archived_wrapper_b22824b6b5|of_module_|Hinst)/i, "")
-    .replace(/(?:_loc|_ConeInst|_gen_\d+)+$/i, "");
+function resolveScopeName(scopeName, moduleNames) {
+  const direct = moduleNames.resolve(scopeName);
+  if (direct.names.length || direct.limited) return direct;
+  const split = findLastUnescapedSlash(scopeName);
+  return split < 0 ? direct : moduleNames.resolve(scopeName.slice(split + 1));
 }
 
-function createModuleSegmentAlternation(normModule) {
-  const stem = getModuleStem(normModule);
-  const parts = [normModule];
-  if (stem && stem !== normModule) {
-    parts.push(stem);
-  }
-  return `(?:${parts.map(escapeRegExp).join("|")})`;
-}
-
-function matchesModuleWrapper(scopeName, normModule, cache) {
-  if (cache?.has(normModule)) return cache.get(normModule).test(scopeName);
+function matchesModuleWrapper(scopeName, normModule, moduleNames) {
   if (!normModule) return false;
-  const alt = createModuleSegmentAlternation(normModule);
-  const pattern = new RegExp(`(?:^|/)${MODULE_WRAPPER_PREFIX}${alt}${MODULE_WRAPPER_SUFFIX}$`, "i");
-  cache?.set(normModule, pattern);
-  return pattern.test(scopeName);
+  const resolved = resolveScopeName(scopeName, moduleNames);
+  return !resolved.limited && resolved.names.length === 1 && resolved.names[0] === normModule;
 }
 
-function indexModuleHierarchy(moduleLibrary) {
+function indexModuleHierarchy(moduleLibrary, moduleNames) {
   const modules = moduleLibrary.filter((mod) => Boolean(mod?.name));
   const moduleSet = new Set(modules);
   const moduleByName = new Map();
   const sameSourceMap = new Map();
-  const stemModules = new Map();
+  const originalModules = new Map();
   for (const mod of modules) {
     moduleByName.set(mod.name, mod);
     if (mod.sourceFile) {
@@ -619,11 +694,9 @@ function indexModuleHierarchy(moduleLibrary) {
       sameSourceMap.set(`${mod.sourceFile}::${rawName}`, mod);
       sameSourceMap.set(`${mod.sourceFile}::${mod.name}`, mod);
     }
-    const modStem = getModuleStem(normalizeHierarchicalName(mod.originalName || mod.name));
-    if (modStem) {
-      if (!stemModules.has(modStem)) stemModules.set(modStem, []);
-      stemModules.get(modStem).push(mod);
-    }
+    const originalName = normalizeHierarchicalName(mod.originalName || mod.name);
+    if (!originalModules.has(originalName)) originalModules.set(originalName, []);
+    originalModules.get(originalName).push(mod);
   }
 
   const resolveChild = (typeName, ownerMod) => {
@@ -634,9 +707,7 @@ function indexModuleHierarchy(moduleLibrary) {
     }
     const direct = moduleByName.get(typeName);
     if (direct) return direct;
-    const typeStem = getModuleStem(normalizeHierarchicalName(typeName));
-    if (!typeStem) return null;
-    const candidates = (stemModules.get(typeStem) || []).filter((mod) =>
+    const candidates = (originalModules.get(normalizeHierarchicalName(typeName)) || []).filter((mod) =>
       ownerMod?.sourceFile ? mod.sourceFile === ownerMod.sourceFile : !mod.sourceFile
     );
     return candidates.length === 1 ? candidates[0] : null;
@@ -662,5 +733,5 @@ function indexModuleHierarchy(moduleLibrary) {
   }
   const roots = modules.filter((mod) => !instantiated.has(mod.name));
   const startModules = roots.length > 0 ? roots : modules;
-  return { modules, moduleSet, startModules, resolveChild, instancesByModule };
+  return { modules, moduleSet, startModules, resolveChild, instancesByModule, moduleNames };
 }

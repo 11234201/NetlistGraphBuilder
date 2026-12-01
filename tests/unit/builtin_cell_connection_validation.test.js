@@ -112,7 +112,9 @@ test("built-in matching consumes canonical types and pins without stripping a se
   const distinct = sample(String.raw`module top(input a,input b,output z); \\AND2_X1  G(.A1(a),.A2(b),.ZN(z)); endmodule`);
   assert.equal(distinct.node.ref.type, "\\AND2_X1");
   assert.equal(findBuiltinCell(distinct.node.ref.type), null);
-  assert.equal(distinct.node.inferenceSource, "unknown");
+  assert.equal(distinct.node.inferenceSource, "rule");
+  assert.equal(distinct.node.namingInference.originalType, "\\AND2_X1");
+  assert.equal(distinct.node.namingInference.semanticConfidence, "heuristic");
   assert.equal(distinct.path().status, "partial");
   assert.ok(distinct.path().reasons.includes("unknown-cell-function"));
   const pin = sample(String.raw`module top(input a,input b,output z); AND2_X1 G(.\\A1 (a),.A2(b),.ZN(z)); endmodule`);

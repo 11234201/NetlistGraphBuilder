@@ -48,7 +48,7 @@
 
 仓库及 Windows 离线包的 `examples/` 目录内置以下可直接打开的示例：
 
-- [`examples/two_equivalent_style_modules.v`](../examples/two_equivalent_style_modules.v)：基础重综合（Resyn / Flex）双模块对比示例。
+- [`examples/two_equivalent_style_modules.v`](../examples/two_equivalent_style_modules.v)：独立编写的 NAND 与 AND + INV 等价双模块对比示例。
 - [`examples/hierarchical_escaped_compare.v`](../examples/hierarchical_escaped_compare.v) 与 [`examples/hierarchical_escaped_timing.txt`](../examples/hierarchical_escaped_timing.txt)：含转义层次化标识符的对比网表及配套标准多模块时序报告。
 - [`examples/module_hierarchy_demo.v`](../examples/module_hierarchy_demo.v)：多级子模块例化与跨层次父/子边界追踪示例。
 - [`examples/large_buffer_chain_1024.v`](../examples/large_buffer_chain_1024.v)：1024 级缓冲器长链大图与有界锥体示例（可通过 `node tools/generate-large-example.mjs` 确定性生成）。

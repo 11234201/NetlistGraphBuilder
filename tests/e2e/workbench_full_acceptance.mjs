@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {once} from "node:events";
@@ -140,7 +139,7 @@ try {
     const applied = await ok("level","open",level);
     assert.equal(applied.result.files[0].status, "committed");
     assert.equal((await graph()).levelFileName, filename);
-    const inspect = async () => (await ok("inspect","show","archived_signal_af8909428f","--tab","analysis")).result.analysis;
+    const inspect = async () => (await ok("inspect","show","demo/either","--tab","analysis")).result.analysis;
     const internal = await inspect();
     assert.equal(internal.topologyLevel, 4);
     assert.deepEqual(internal.levelReport, {at:4, rt:6, slack:2, slackDerived:true});
@@ -177,7 +176,7 @@ try {
     assert.equal(after.id, before.id);
     await ok("aig","import-mode","search-first");
     await ok("aig","open",join(examples,"aig_mapped_names.blif"));
-    const selection = (await ok("selection","set","archived_signal_af8909428f")).result.selection;
+    const selection = (await ok("selection","set","demo/either")).result.selection;
     await ok("level","open",level);
     const selectedId = async () => (await ok("selection","get")).result.selection?.id;
     assert.equal(await selectedId(), selection.id, "Level import retains inspection of a Search-first object");

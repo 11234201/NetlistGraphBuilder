@@ -1,8 +1,5 @@
 # 7. AIG 工作区完整指南
 
-> 历史脱敏说明：本记录保留当时的功能、测量与结论；专用输入及命名细节已移除，旧结果不重新归属于当前演示样例。
-
-
 > 返回 [完整使用教程目录](../USER_GUIDE.md) · 上一章：[6. Show Path 路径追踪与逻辑级数](06-show-path.md)
 
 本章全面覆盖独立 **AIG（And-Inverter Graph）工作区** 的导入与同页多图管理、`.level` 层级与裕量报告、BLIF 名称映射、视图与高亮、Focused 局部逻辑抽取、结构重收敛与逻辑块（XOR / XNOR / MUX）识别、点相关查询、容量边界及可复现练习。
@@ -155,7 +152,7 @@ BLIF 与 ABC DOT 均支持从 PI、PO、AND 或常量抽取局部逻辑：
 
 在 `File → Open design…` 中同时选中 [`examples/aig_mapped_names.blif`](../../examples/aig_mapped_names.blif) 与 [`examples/aig_mapped_names.level`](../../examples/aig_mapped_names.level)：
 
-1. 顶部 `Search` 输入 `historical_input_01` 定位 PI（画布显示原始端口名 `n0`）。
+1. 顶部 `Search` 输入 `input_a` 定位 PI（画布显示原始端口名 `n0`）。
 2. 在 `Navigator → Names` 输入 `n3`，点击 Canvas ID 并在 `Inspector → Source` 查看原始 ID、设计名、极性与注释行号。
 3. 选中输出 `n3`，在 `Inspector → Analysis` 核对 `Topology level = 4`、`Reported AT level = 4`、`Reported RT level = 3`、`Reported Slack level = -1`；选中驱动 `n2` 的内部节点查看自动推导的 `Slack level (RT − AT) = 2`。
 

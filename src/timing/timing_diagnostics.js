@@ -37,7 +37,7 @@ export function createMatchDiagnostics(timing, context, cellsNamedInPoint) {
     targetModule: timingNameSample(context.normModule),
     occurrenceRoot: timingNameSample(context.explicitRootModuleName) || null,
     occurrencePath: timingNameSample(context.explicitPathSegments.join("/")) || null,
-    excludedReasons: {}, excludedExamples: [], unmatchedExamples: [],
+    excludedReasons: {}, excludedExamples: [], unmatchedExamples: [], nameCandidateIssues: {},
     ambiguousGroupCount: 0, ambiguousExamples: [], unresolvedPins: { reasons: {}, examples: [] },
     cellCount: 0, annotatedCellCount: 0, cellsWithoutTiming: []
   };
@@ -65,7 +65,12 @@ export function createMatchDiagnostics(timing, context, cellsNamedInPoint) {
       const childBoundary = candidates.find((candidate) => candidate.childBoundary)?.childBoundary;
       const extra = { candidates: candidates.slice(0, TIMING_SAMPLE_LIMIT).map(({ text }) => timingNameSample(text)) };
       if (childBoundary) extra.childBoundary = timingNameSample(childBoundary);
-      notePoint(childBoundary ? "child-instance-boundary" : "no-matching-object", record, extra);
+      const nameIssue = candidates.moduleNameIssue;
+      if (nameIssue) {
+        details.nameCandidateIssues[nameIssue] = (details.nameCandidateIssues[nameIssue] || 0) + 1;
+        extra.reason = nameIssue;
+      }
+      notePoint(nameIssue || (childBoundary ? "child-instance-boundary" : "no-matching-object"), record, extra);
       if (details.unmatchedExamples.length < TIMING_SAMPLE_LIMIT) {
         details.unmatchedExamples.push({ ...timingPointSample(record, timing.fileName), ...extra });
       }

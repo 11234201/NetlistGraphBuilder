@@ -6,6 +6,7 @@ import {
   buildPortIndex,
   buildNetSourceIndex,
   getPointCandidates,
+  getExactTimingPoint,
   cellsNamedInPoint,
   tryCollectCellPin,
   tryAnnotatePort,
@@ -28,8 +29,8 @@ export function annotateGraphTiming(graph, timing, options = {}) {
   const stage = timing.stage || "post_map";
 
   const targetModuleName = graph.timingModuleName || graph.moduleName;
-  const moduleMatcher = createModulePointMatcher(targetModuleName);
   const hierarchyContext = createHierarchyTimingContext(graph, targetModuleName, options);
+  const moduleMatcher = createModulePointMatcher(targetModuleName, hierarchyContext.moduleNames);
   if (!timing.records?.length) return graph;
   const cellIndex = buildCellIndex(graph.nodes);
   const diagnostics = createMatchDiagnostics(timing, hierarchyContext, (point) => cellsNamedInPoint(point, cellIndex));
@@ -68,12 +69,21 @@ export function annotateGraphTiming(graph, timing, options = {}) {
       allowModulePattern,
       allowPortPrefix
     );
-    const explicitKind = record.kind || null;
+    let exactTarget = null;
+    if (candidates.moduleNameIssue) {
+      exactTarget = getExactTimingPoint(record, cellIndex, portIndex, netTopology);
+      if (!exactTarget) {
+        diagnostics.unmatched(record, candidates);
+        continue;
+      }
+      candidates.splice(0, candidates.length, exactTarget.candidate);
+    }
+    const explicitKind = exactTarget?.kind || record.kind || null;
 
     if (explicitKind === "pin") {
       const match =
         tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex) ||
-        tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId);
+        (!exactTarget && tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId));
       if (match) recordMatch(match, record);
       else diagnostics.unmatched(record, candidates);
       continue;
@@ -82,7 +92,7 @@ export function annotateGraphTiming(graph, timing, options = {}) {
     if (explicitKind === "port") {
       const match =
         tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId) ||
-        tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex);
+        (!exactTarget && tryCollectCellPin(record, candidates, cellIndex, cellPinGroups, portIndex));
       if (match) recordMatch(match, record);
       else diagnostics.unmatched(record, candidates);
       continue;

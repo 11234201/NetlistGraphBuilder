@@ -75,7 +75,7 @@
 
 | 示例文件 | 适用演示场景 |
 | --- | --- |
-| [`examples/two_equivalent_style_modules.v`](../examples/two_equivalent_style_modules.v) | 基础双模块对比（Resyn / Flex） |
+| [`examples/two_equivalent_style_modules.v`](../examples/two_equivalent_style_modules.v) | 独立编写的等价结构双模块对比 |
 | [`examples/hierarchical_escaped_compare.v`](../examples/hierarchical_escaped_compare.v) + [`.txt`](../examples/hierarchical_escaped_timing.txt) | 含转义层次名的双模块对比 + 多模块标准 STA 时序报告 |
 | [`examples/module_hierarchy_demo.v`](../examples/module_hierarchy_demo.v) | 多级子模块例化（`hinst`）双击钻取与跨父层边界追踪 |
 | [`examples/large_buffer_chain_1024.v`](../examples/large_buffer_chain_1024.v) | 1024 级缓冲器长链大图与 `Search-first` / `Focused` 体验 |

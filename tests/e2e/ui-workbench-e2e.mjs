@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -282,10 +281,10 @@ async function layoutCases(browser, url) {
           assert.equal(await popup.isVisible(), false, `Escape closes ${id} popup`);
         }
 
-        await search(page, "archived_cell_06df258c20");
+        await search(page, "u_join");
         await expectInsideViewport(page, page.locator("[data-inspector-summary]"), "selected object summary");
         await expectInsideViewport(page, page.locator('[data-inspector-tab="connections"]'), "Connections tab");
-        assert.match(await page.locator("[data-selection-label]").textContent(), /archived_cell_06df258c20/);
+        assert.match(await page.locator("[data-selection-label]").textContent(), /u_join/);
         await click(page, '[data-inspector-tab="timing"]');
         await page.locator(".timing-table-wrap").waitFor();
         const timingOverflow = await page.locator(".timing-table-wrap").evaluate((element) => ({
@@ -299,11 +298,11 @@ async function layoutCases(browser, url) {
         const layoutsBefore = await layoutCount(page);
         await click(page, "#toggleInspectorButton");
         await page.locator("#inspectorPanel").waitFor({ state: "hidden" });
-        await search(page, "archived_cell_62cb9a8076");
+        await search(page, "u_parity");
         assert.equal(await page.locator("#inspectorPanel").isVisible(), false, "Selection does not reopen a user-closed Inspector");
         await click(page, "#selectionSummaryButton");
         await expectInsideViewport(page, page.locator("[data-inspector-summary]"), "reopened selection summary");
-        assert.match(await page.locator("[data-selection-label]").textContent(), /archived_cell_62cb9a8076/);
+        assert.match(await page.locator("[data-selection-label]").textContent(), /u_parity/);
         const reading = await readingPosition(page);
         const lowDetailBefore = await page.locator("#canvas").evaluate((element) => element.classList.contains("is-low-detail"));
         await click(page, "#toggleNavigatorButton");
@@ -690,7 +689,7 @@ async function compactCases(browser, url) {
           await page.keyboard.press("Escape");
           assert.equal(await page.evaluate(() => document.activeElement.tagName), "SUMMARY", "Escape restores menu trigger focus");
         }
-        await search(page, "archived_cell_06df258c20");
+        await search(page, "u_join");
         assert.equal(await page.locator("#inspectorPanel").isVisible(), false, "Selection keeps compact canvas unobstructed");
         await click(page, "#toggleInspectorButton");
         await expectInsideViewport(page, page.locator("[data-inspector-summary]"), "compact selected object");
@@ -706,7 +705,7 @@ async function compactCases(browser, url) {
 
         await click(page, "#toggleInspectorButton");
         await page.keyboard.press("/");
-        await page.locator("#searchInput").fill("archived_cell_62cb9a8076");
+        await page.locator("#searchInput").fill("u_parity");
         await page.locator("#searchResults").waitFor();
         await page.keyboard.press("Escape");
         assert.equal(await page.locator("#searchResults").isVisible(), false);
@@ -734,7 +733,7 @@ async function responseObservations(browser, url) {
   await checkCase("response-observations", async () => {
     const { context, page } = await openPage(browser, url);
     try {
-      await search(page, "archived_cell_06df258c20");
+      await search(page, "u_join");
       await click(page, '[data-inspector-tab="timing"]');
       await click(page, '[data-inspector-tab="connections"]');
       await click(page, "#toggleInspectorButton");
@@ -743,7 +742,7 @@ async function responseObservations(browser, url) {
       const startedAt = await page.evaluate(() => performance.now());
       for (let index = 0; index < 20; index++) await click(page, "#toggleInspectorButton");
       for (let index = 0; index < 20; index++) await click(page, `[data-inspector-tab="${index % 2 ? "connections" : "timing"}"]`);
-      for (let index = 0; index < 20; index++) await search(page, index % 2 ? "archived_cell_06df258c20" : "archived_cell_62cb9a8076");
+      for (let index = 0; index < 20; index++) await search(page, index % 2 ? "u_join" : "u_parity");
       await page.waitForFunction((startedAt) => window.__ngbUiObservations.interactions.filter((entry) => entry.startTime >= startedAt).length >= 60, startedAt);
       const observation = await page.evaluate((startedAt) => ({
         interactions: window.__ngbUiObservations.interactions.filter((entry) => entry.startTime >= startedAt),

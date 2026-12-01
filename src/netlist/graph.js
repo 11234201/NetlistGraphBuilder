@@ -46,6 +46,7 @@ export function buildSchematicGraph(module, options = {}) {
   const drivers = new Map();
   const loads = new Map();
   const netKindByName = new Map(module.nets.map((net) => [net.name, net.declaredKind]));
+  const netRanges = new Map(module.nets.filter((net) => net.range).map((net) => [net.name, net.range]));
   const referencedNets = collectReferencedNets(module);
   const knownLimitNets = new Set(graph.diagnostics.filter((d) => d.code === "vector-width-limit").map((d) => d.net));
   const expandedPortsByName = new Map(module.ports.map((port) => [
@@ -117,6 +118,7 @@ export function buildSchematicGraph(module, options = {}) {
     const { kind: cellKind, pinDirections, libraryCell, builtinCell, builtinRejection, diagnostics } = resolveCellSemantics(cell, {
       moduleDefinition: referencedModule, cellConfig, cellLibrary: options.cellLibrary,
       builtinCellRecognition: options.builtinCellRecognition !== false,
+      netRanges,
       overrides: overrides.cellPinDirections[cell.instance] || {}
     });
     graph.diagnostics.push(...diagnostics.slice(0, Math.max(0, LIBERTY_LIMITS.maxDiagnostics - graph.diagnostics.length)));
@@ -125,6 +127,7 @@ export function buildSchematicGraph(module, options = {}) {
       kind: "cell",
       gateKind: cellKind.kind,
       inferenceSource: cellKind.source,
+      ...(cellKind.naming ? { namingInference: cellKind.naming } : {}),
       ...(builtinCell && cellKind.source === "builtin" ? { builtinInfo: { name: cell.type, ...builtinCell } } : {}),
       ...(builtinRejection ? { builtinRejection } : {}),
       ...(libraryCell ? { libraryInfo: { name: libraryCell.libraryName, sourceName: libraryCell.sourceName,
@@ -338,6 +341,7 @@ function getCellTitle(cell, cellKind) {
   if (cellKind.kind !== "blackbox") {
     return cellKind.kind.toUpperCase();
   }
+  if (cellKind.naming?.core) return cellKind.naming.core;
 
   const type = String(cell.typeDisplayName || cell.type || "BLACKBOX").replace(/^\\/, "");
   const driveStrengthIndex = type.search(/X\d/i);

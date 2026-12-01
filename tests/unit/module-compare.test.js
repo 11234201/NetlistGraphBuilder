@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -16,8 +15,28 @@ AND2 u0 (.A1(a),.A2(b),.Z(n)); BUF u1 (.A(n),.Z(y)); endmodule
 module root_Flex(b,a,y,extra); input b; input a; output y; output extra;
 NAND2 u2 (.A1(a),.A2(b),.ZN(y)); BUF u3 (.A(a),.Z(extra)); endmodule`;
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+test("module pairing recognizes unique delimited wrappers and rejects ambiguous peers", () => {
+  const modules = parseVerilog(source).modules;
+  assert.equal(recommendModulePair(modules, "root").name, "root_Flex");
+  assert.equal(recommendModulePair(modules, "root_Flex").name, "root");
 
+  const copyModules = parseVerilog(`
+    module compare_block(input a, output y); BUF u0(.A(a),.Z(y)); endmodule
+    module compare_block_cpy(input a, output y); BUF u0(.A(a),.Z(y)); endmodule
+    module compare_block_cpy_loc(input a, output y); BUF u0(.A(a),.Z(y)); endmodule
+    module ModA_copy(input a, output y); BUF u0(.A(a),.Z(y)); endmodule
+    module ModA(input a, output y); BUF u0(.A(a),.Z(y)); endmodule
+  `).modules;
+  assert.equal(recommendModulePair(copyModules, "compare_block"), null);
+  assert.equal(recommendModulePair(copyModules, "compare_block_cpy_loc"), null);
+  assert.equal(recommendModulePair(copyModules, "ModA").name, "ModA_copy");
+
+  const multiFileModules = [
+    { name: "tc", originalName: "tc" },
+    { name: "tc [post.v]", originalName: "tc" }
+  ];
+  assert.equal(recommendModulePair(multiFileModules, "tc").name, "tc [post.v]");
+});
 
 test("port alignment gives common ports stable order and marks unmatched ports", () => {
   const [left, right] = parseVerilog(source).modules;
@@ -44,11 +63,11 @@ test("compare analysis reports gate counts, depth, fanout and unmatched objects"
 });
 
 test("escaped hierarchical output cone resolves through the graph node reference", () => {
-  const design = parseVerilog(`module \\root (\\u_dp_add_0/in0 , \\u_dp_add_0/out0_33 );
-    input \\u_dp_add_0/in0 ; output \\u_dp_add_0/out0_33 ;
-    BUF u0 (.A(\\u_dp_add_0/in0 ), .Z(\\u_dp_add_0/out0_33 )); endmodule`);
+  const design = parseVerilog(`module \\root (\\bus_view/input , \\bus_view/output );
+    input \\bus_view/input ; output \\bus_view/output ;
+    BUF u0 (.A(\\bus_view/input ), .Z(\\bus_view/output )); endmodule`);
   const graph = buildSchematicGraph(design.modules[0]);
-  const outputName = "u_dp_add_0/out0_33";
+  const outputName = "bus_view/output";
   const outputNode = graph.nodes.find((node) => node.kind === "output" && node.ref?.name === outputName);
   const cone = createConeGraph(graph, outputNode?.id, { direction: "fanin", maxDepth: 3 });
 
@@ -56,4 +75,19 @@ test("escaped hierarchical output cone resolves through the graph node reference
   assert.notEqual(outputNode.id, `output:${outputName}`);
   assert.equal(cone.nodes.some((node) => node.id === outputNode.id), true);
   assert.equal(cone.nodes.some((node) => node.id === "cell:u0"), true);
+});
+
+// Independent naming examples: no engine-specific prefix or suffix vocabulary.
+test("module recommendations preserve case and do not depend on module order", () => {
+  const pair = [{ name: "Core" }, { name: "release_Core_candidate" }, { name: "core" }, { name: "OtherCore" }];
+  assert.equal(recommendModulePair(pair, "Core")?.name, "release_Core_candidate");
+  assert.equal(recommendModulePair(pair.toReversed(), "Core")?.name, "release_Core_candidate");
+  assert.equal(recommendModulePair(pair, "core"), null);
+  assert.equal(recommendModulePair(pair, "OtherCore"), null);
+  const duplicate = [...pair, { name: "Core_edition" }];
+  assert.equal(recommendModulePair(duplicate, "Core"), null);
+  const exact = [{ name: "Core [a.v]", originalName: "Core" },
+    { name: "Core [b.v]", originalName: "Core" }, { name: "release_Core" }];
+  assert.equal(recommendModulePair(exact, exact[0].name), exact[1]);
+  assert.equal(recommendModulePair([...exact, { name: "Core [c.v]", originalName: "Core" }], exact[0].name), null);
 });

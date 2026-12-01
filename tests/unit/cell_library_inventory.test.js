@@ -5,13 +5,43 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { parseLibertyFunction } from "../../src/infer/liberty_function.js";
-import { inventoryCellLibraries, runCellLibraryInventory, serializeBuiltinCellCatalog }
+import { builtinCellCatalog } from "../../src/infer/builtin_cell_catalog_data.js";
+import { inventoryCellLibraries, runCellLibraryInventory, serializeBuiltinCellCatalog, selectBuiltinCellCatalogFamilies }
   from "../../tools/inventory_cell_libraries.mjs";
 
 const input = (name, extra = "") => `pin(${name}) { direction : input; ${extra} }`;
 const output = (name, expression, extra = "") => `pin(${name}) { direction : output; function : "${expression}"; ${extra} }`;
 const cell = (name, body) => `cell(${name}) { ${body} }`;
 const library = (body) => `library(test) { ${body} }`;
+
+test("catalog source admission preserves merged facts and removes only unadmitted evidence", () => {
+  const facts = { kind: "and", status: "combinational", category: "gate",
+    pins: { A: { direction: "input" }, Y: { direction: "output" } }, outputs: { Y: ["A"] } };
+  const original = JSON.parse(JSON.stringify({ SHARED: { ...facts, sourceFamilies: ["approved", "restricted"] },
+    REMOVED: { ...facts, sourceFamilies: ["restricted"] }, __safe: { ...facts, sourceFamilies: ["approved"] } }));
+  const before = JSON.stringify(original);
+  const selected = selectBuiltinCellCatalogFamilies(original, ["approved"]);
+  assert.deepEqual(Object.keys(selected), ["SHARED", "__safe"]);
+  assert.deepEqual(selected.SHARED, { ...facts, sourceFamilies: ["approved"] });
+  assert.equal(JSON.stringify(original), before);
+  assert.equal(Object.keys(selectBuiltinCellCatalogFamilies(original, [])).length, 0);
+  assert.throws(() => selectBuiltinCellCatalogFamilies({ BAD: facts }, ["approved"]), /Missing source evidence/);
+});
+
+test("shipped catalog keeps only admitted source families and carries independent notices", async () => {
+  const sources = JSON.parse(await readFile(new URL("../../docs/research/cell_library_inventory_sources.json", import.meta.url), "utf8"));
+  const allowed = new Set(sources.releaseAdmission.allowedFamilies);
+  assert.equal(allowed.has("GSCLib-3.0"), false);
+  for (const [name, facts] of Object.entries(builtinCellCatalog)) {
+    assert.ok(facts.sourceFamilies.length > 0, name);
+    assert.ok(facts.sourceFamilies.every((family) => allowed.has(family)), name);
+  }
+  assert.equal(Object.keys(builtinCellCatalog).length, sources.releaseAdmission.catalogTypes);
+  const notice = await readFile(new URL("../../src/infer/builtin_cell_catalog_notice.txt", import.meta.url), "utf8");
+  assert.match(notice, /Nangate Open Cell Library License, Version 1\.0/);
+  assert.match(notice, /Redistribution and use in source and binary forms/);
+  assert.match(notice, /Apache License/);
+});
 
 async function workspace(t) {
   const directory = await mkdtemp(join(tmpdir(), "ngb-cell-inventory-"));

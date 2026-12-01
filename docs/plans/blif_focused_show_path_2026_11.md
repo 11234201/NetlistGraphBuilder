@@ -1,7 +1,6 @@
 # BLIF 适配与网表局部路径分析实施计划
 
-> 历史脱敏说明：本记录保留当时的功能、测量与结论；专用输入及命名细节已移除，旧结果不重新归属于当前演示样例。
-
+> 2026-12-01 整理说明：本文保留当时的实现、测试数量和测量哈希；原工程标签及固定包装名称已删节，旧拼接输入已撤下。历史结果不属于本轮新构造的样例。旧标题特判现由[通用命名整理计划](shareable_examples_and_naming_rules.md)中的既有兜底入口统一替代，以下旧阶段条目不再定义现行识别规则。
 
 2026-11-18 已实现 R1–R6。第 16 节分别记录 P6 先行验收和 P7 Show Path 验收。
 
@@ -15,7 +14,7 @@
 | R2 | 读取头部名称映射 | 输入、输出、内部信号均支持原始 ID 和映射名搜索、映射表、节点详情与定位 | 先行 P2 |
 | R3 | BLIF 支持与 Netlist 一致的抽逻辑功能，名为 Focused | AIG 的 BLIF 与 ABC DOT 共用多根、Fanin/Fanout 深度、追加/替换 roots、Whole 恢复 | 先行 P4 |
 | R4 | 重收敛两边都做，只分析当前展示子图 | Netlist 新增入口，AIG 调整分析作用域；列表、路径详情和高亮使用同一范围 | 先行 P5 |
-| R5 | `historical_gate` 显示中间完整门名 | 展示 `XXX`，包含中间的下划线；完整原始 cell type 继续可查 | 先行 P3 |
+| R5 | `[旧固定包装类型，已删节]` 显示中间完整门名 | 展示 `XXX`，包含中间的下划线；完整原始 cell type 继续可查 | 先行 P3 |
 | R6 | 独立的 Show Path，支持多起点、多终点、单端 cone 与 Focused 配合 | 从当前模块/AIG 完整源图提取所有指定端点之间的路径并集，再按 Focused 收窄显示；列举端点及两种 level | 最后 P7 |
 
 P0 先核对日志与失败基线，P6 独立验收前五项。P7 只能在 P6 的先行功能验收完成后开始；前五项不得依赖 Show Path 核心算法、端点控件、双 level 或其存档格式。每项功能自开发开始就执行 [错误日志开发与验收要求](../SKILLS_AND_RULES.md#7-错误日志开发与验收要求)，不能统一拖到收尾补日志。
@@ -37,7 +36,7 @@ P0 先核对日志与失败基线，P6 独立验收前五项。P7 只能在 P6 �
 | AIG 的 `focused` capability 为 false，投影消费完整 model | [aig_feature.js](../../src/domains/aig/aig_feature.js) | 需要真正的子图查询、布局和工作台状态接入，不能仅开放按钮 |
 | 重收敛实现依赖 AIG 的 PI/AND 类型与 level 排序 | [structure_reconvergence.js](../../src/domains/aig/structure_reconvergence.js)、[structure_index.js](../../src/domains/aig/structure_index.js) | 提取中性拓扑内核，Netlist 提供自己的信号与单元适配 |
 | 分析服务按 document 创建，同文档的已完成结果会复用 | [workspace_analysis.js](../../src/application/workspace_analysis.js) | 查询范围变化必须失效；仅比较 document 会产生旧结果 |
-| Netlist 黑盒标题按开头字母截取，`historical_gate` 得到 `historical_gate`；已识别单元优先使用 gate kind | [graph.js](../../src/netlist/graph.js) | 完整中段标题属于展示规则，不能直接用改动共享测量输入解决 |
+| Netlist 黑盒标题按开头字母截取，`[旧固定包装类型，已删节]` 得到 `旧固定包装`；已识别单元优先使用 gate kind | [graph.js](../../src/netlist/graph.js) | 完整中段标题属于展示规则，不能直接用改动共享测量输入解决 |
 | Focused 默认限制为 32 roots、512 节点、1024 frontier | [view_policy.js](../../src/foundation/view_policy.js) | AIG 沿用统一范围策略，不另设隐含上限 |
 
 工作区、渲染和测试边界遵循 [AGENTS.md](../../AGENTS.md)、[项目技能](../skills/netlist-schematic/SKILL.md)、[架构](../ARCHITECTURE.md)及[阶段 8 计划](../STAGE_8_PLAN.md)。历史阶段文档中的旧状态不覆盖本计划的代码观察。
@@ -212,9 +211,9 @@ Netlist 在 Navigator 增加 Analysis/Reconvergence，在 Inspector 提供结果
 
 结果数或计算预算耗尽时保留已证明的结果，并显示 Partial results、原因及当前作用域；“当前子图没有发现”不能表述为整个设计不存在重收敛。
 
-## 9 历史门族 显示名和 Simple 冻结
+## 9 历史固定包装显示名和 Simple 冻结
 
-完整匹配固定包装 `historical_gate`，显示中段原有内容，包含 `_` 和数字。`historical_gate` 显示 `AND`，`historical_gate` 显示 `ADFFR_PN`；匹配不完整、无 `_GATE`historical_gate`ADFFR`。
+本节记录旧实现的固定包装剥离行为；原包装字符串和类型示例已删节。旧实现只识别指定的完整前后包装，并保留中段下划线和数字；未匹配名称保持原显示。此行为已由本轮通用门核心识别替代，不作为新增匹配规则的依据。
 
 显示标题与 cell type、instance、gate kind、引脚推断分别保留。显式用户设置的标题优先于自动标题；已有 Cell Config/Liberty 优先级不变。本任务不因为中段看起来像某种门，就无依据改变其引脚方向或逻辑功能。矩形图显示中段标题，标准门符号保持正确图形并提供完整类型提示。
 
@@ -228,7 +227,7 @@ Netlist 在 Navigator 增加 Analysis/Reconvergence，在 Inspector 提供结果
 
 以下新增文件名是实施时的候选拆分，接口定稿应服从现有目录职责，避免为了名称机械拆文件。
 
-本表描述全计划最终边界。先行批次只落地 BLIF/映射、历史门族 展示、AIG Focused、visible scope 和重收敛所需改动；`path_query.js`、完整 `logical_levels.js`、`showPath` 字段、端点 UI 以及承载 Path 的 Golden 版本全部留给 P7。基础日志先复用现有框架，不建设另一套日志平台。
+本表描述全计划最终边界。先行批次只落地 BLIF/映射、旧固定包装 展示、AIG Focused、visible scope 和重收敛所需改动；`path_query.js`、完整 `logical_levels.js`、`showPath` 字段、端点 UI 以及承载 Path 的 Golden 版本全部留给 P7。基础日志先复用现有框架，不建设另一套日志平台。
 
 | 边界 | 现有接入点 | 计划改动 |
 | --- | --- | --- |
@@ -296,7 +295,7 @@ Show Path 的并集提取及单次 DAG level 计算目标为 `O(V+E)`；不能�
 
 ## 12 具体行动规划
 
-本节记录 P0–P7 的依赖和交付情况。顺序为：**日志与基线 → BLIF 两输入 → 名称映射 → 历史门族 标题 → AIG Focused → 两侧当前子图重收敛 → 先行验收 → 最后实现 Show Path**。每个任务完成后填写实际变更、验证命令、日志位置、结果和偏差，不提前标记交付。
+本节记录 P0–P7 的依赖和交付情况。顺序为：**日志与基线 → BLIF 两输入 → 名称映射 → 旧固定包装 标题 → AIG Focused → 两侧当前子图重收敛 → 先行验收 → 最后实现 Show Path**。每个任务完成后填写实际变更、验证命令、日志位置、结果和偏差，不提前标记交付。
 
 ### 12.1 日志现状与统一要求
 
@@ -308,7 +307,7 @@ Show Path 的并集提取及单次 DAG level 计算目标为 `O(V+E)`；不能�
 
 每次有效失败记录原异常、稳定 code、操作/请求关联 ID、可用的文件/行列/对象 ID、documentRevision、module/occurrence、session/Compare 侧、viewScopeId、规模/预算及保留旧画布等恢复动作。Worker 的原始 stack/cause/diagnostic 按有界纯数据传回，记录器接收后保持可读。UI 状态可保留简短 message，但异常不能在到达日志拥有者之前被降成一个字符串。
 
-日志脱敏之后逐项核对必要上下文，不能记录整个 source/model/session。采集与写日志只在操作/阶段边界发生；读取当前图统计复用既有结果，不为日志重复遍历大图。业务错误只记录一次，主动取消、被替换任务、无结果不报 error，预算受限/映射冲突记录 warning 和完整性说明。普通未匹配 历史门族 类型属于正常回退，不制造警告。
+日志脱敏之后逐项核对必要上下文，不能记录整个 source/model/session。采集与写日志只在操作/阶段边界发生；读取当前图统计复用既有结果，不为日志重复遍历大图。业务错误只记录一次，主动取消、被替换任务、无结果不报 error，预算受限/映射冲突记录 warning 和完整性说明。普通未匹配 旧固定包装 类型属于正常回退，不制造警告。
 
 ### 12.2 阶段和独立交付门禁
 
@@ -317,7 +316,7 @@ Show Path 的并集提取及单次 DAG level 计算目标为 `O(V+E)`；不能�
 | P0 日志与基线 | L01–L03；真实最小样例、已有失败、当前错误上下文链路与远程基线 | 本次规划 | 可注入并查看/导出 AIG import/analysis/storage 的原始错误，取消/去重不退化；不添加 Path 基建 |
 | P1 BLIF 两输入 | B11–B13；16 种函数、XOR/XNOR 分解、稳定来源与诊断 | P0 | 独立真值 oracle 和导入失败日志通过，已有 AND/NOT/OR 行为保持 |
 | P2 名称映射 | N21–N23；注释映射、搜索、Names 表、详情/定位/导出 | P1 | 原始 ID/设计名称/画布节点及极性往返正确，冲突/无匹配诊断可查 |
-| P3 历史门族 标题 | U31–U32；完整中段展示、显式覆盖、Simple 隔离 | P2 完成后执行；技术上仅依赖 P0 | 历史门族 显示正确，普通类型不变，Simple 几何/路由/诊断无变化 |
+| P3 旧固定包装 标题 | U31–U32；完整中段展示、显式覆盖、Simple 隔离 | P2 完成后执行；技术上仅依赖 P0 | 旧固定包装 显示正确，普通类型不变，Simple 几何/路由/诊断无变化 |
 | P4 AIG Focused | F41–F44；独立局部查询、边界、控件、历史/恢复及可见范围身份 | P2、P3 | BLIF/DOT 和两种 View 的多根/深度/导出一致，失败保留旧图，完全不依赖 Show Path |
 | P5 当前子图重收敛 | C51–C54；共享拓扑内核、Netlist 适配、两侧 scope 与异步详情隔离 | P4 | Whole/Focused 正负例、独立 oracle、Compare 隔离及分析错误日志通过 |
 | P6 先行功能验收 | A61–A63；R1–R5 全量回归、日志验收、离线包和使用说明 | P1–P5 | 前五项具有独立可交付结果；无隐藏 Path 功能或依赖，无需等待 R6 |
@@ -329,7 +328,7 @@ P6 是前五项的独立验收门禁，不代表必须先发布版本或推送�
 
 **P0 日志与基线**
 
-- [x] **L01 固定基线与失败清单**：在 `mfs-remote` 核对现有项目状态，建立隔离任务目录及 `logs/`；记录 commit、环境、默认 provider。选定 OR/XOR、带映射、历史门族、可裁掉一支的重收敛等小样例，保存既有导入/分析错误和 Simple 只读对照。
+- [x] **L01 固定基线与失败清单**：在 `mfs-remote` 核对现有项目状态，建立隔离任务目录及 `logs/`；记录 commit、环境、默认 provider。选定 OR/XOR、带映射、旧固定包装、可裁掉一支的重收敛等小样例，保存既有导入/分析错误和 Simple 只读对照。
 - [x] **L02 打通异常上下文**：修改 `domains/aig/structure_worker.js`、`structure_runtime.js`，保留跨线程错误信息；在 `application/workspace_analysis.js` 通过窄回调向操作拥有者报告原异常与 scope；补 `app/domain_workbench.js` 本次涉及的持久化失败上下文。不改变算法、超时、重试或 Simple 输出。
 - [x] **L03 日志失败验证**：扩展现有 `aig_structure_runtime`、`failure_logging`、存储/Process Log 测试，注入 Worker 错误、初始化/消息错误、超时、非 Error 抛出值和存储失败；验证 Log 展开和 JSONL 中的原始诊断、归属、去重、取消及记录器故障处理。
 
@@ -345,7 +344,7 @@ P6 是前五项的独立验收门禁，不代表必须先发布版本或推送�
 - [x] **N22 接入用户入口**：`aig_query.js`、`ui/aig_panels.js` 和相关面板控制器提供设计名称搜索、分页 Names 表、复制、定位、Inspector 和端口显示；SVG 使用同一安全显示文本。
 - [x] **N23 名称和诊断验收**：补重名、冲突、无匹配、特殊字符、声明/注释置换、搜索到同一规范化点但极性不同的用例；冲突日志按导入汇总计数和有界样本，不能每行刷 warning。
 
-**P3 历史门族 标题**
+**P3 旧固定包装 标题**
 
 - [x] **U31 局部显示规则**：在 `domains/netlist/` 的 presentation 边界解析固定包装，尊重实例显式标题；不改 parser、gate kind 或共享 provider 输入。
 - [x] **U32 展示与冻结验收**：补 AND/ADFFR_PN/数字/多下划线及非匹配样例，检查 Single/Compare、矩形/符号、详情和导出；执行冻结输出对照。未知类型正常回退不报错，真实渲染失败复用既有 render 日志。
@@ -368,7 +367,7 @@ P6 是前五项的独立验收门禁，不代表必须先发布版本或推送�
 
 - [x] **A61 正确性与回归**：运行单元/架构、AIG、相关 determinism/fixture、全节点 mapped 和真实工作区/Compare 浏览器链路，逐项标记 R1–R5，保留现有失败证据。
 - [x] **A62 性能和错误可诊断性**：远端做同机 benchmark；逐项实际打开 Log 并导出 JSONL，核对第 12.4 节场景。前五项没有 Show Path 也能独立通过，不以 R6 未完成阻止验收。
-- [x] **A63 文档与离线包**：更新已实现的 BLIF/映射/Focused/重收敛/历史门族 用户说明和实际契约；构建并验证受影响的 Windows 离线包。报告明确“R1–R5 已验收，R6 尚未开始”，不提前更新 Show Path 的用户能力描述。
+- [x] **A63 文档与离线包**：更新已实现的 BLIF/映射/Focused/重收敛/旧固定包装 用户说明和实际契约；构建并验证受影响的 Windows 离线包。报告明确“R1–R5 已验收，R6 尚未开始”，不提前更新 Show Path 的用户能力描述。
 
 **P7 Show Path 最后实施**
 
@@ -384,7 +383,7 @@ P6 是前五项的独立验收门禁，不代表必须先发布版本或推送�
 | --- | --- | --- |
 | BLIF 解析/适配失败 | import 拥有者记录原异常；parse/adapt 的 code、fileName、行列、声明输出 ID、输入数量/预算 | 坏 cover、三输入和分解超限各有精确 diagnostic，原工作区保持 |
 | 映射冲突/无匹配 | 导入结果汇总 warning；计数、有限原始 ID/行号样本、采用的回退策略 | 其他映射仍可用，不改变身份，不逐行重复日志 |
-| 历史门族 标题 | 不匹配是正常回退；渲染异常沿既有 render 边界记录 cell ID、类型与错误 | 普通未知类型不产生 error，已有渲染错误测试覆盖新标题链路 |
+| 旧固定包装 标题 | 不匹配是正常回退；渲染异常沿既有 render 边界记录 cell ID、类型与错误 | 普通未知类型不产生 error，已有渲染错误测试覆盖新标题链路 |
 | Focused 查询/布局/恢复失败 | query/layout/persistence 各归属边界；roots/深度摘要、节点/边计数、scope、provider、是否保留旧图 | 失败注入后 Log 和 JSONL 可定位；取消/过期操作不污染当前视图 |
 | 重收敛 run/detail/超时 | 分析拥有者；operationId/job、scope、结果 ID、预算/耗时、Worker 原异常 | 原始 worker 堆栈/原因可读，两侧不串，详情失败不覆盖列表成功状态 |
 | 分析 partial/组合环 | warning + reason、覆盖范围/计数、使用限额；不伪造 exception | 不误报 complete/无结果；相同任务只保留一次有界摘要 |
@@ -411,12 +410,12 @@ P6 是前五项的独立验收门禁，不代表必须先发布版本或推送�
 | 范围负例 | 全图有重收敛但一条支路/分叉点被裁掉；只在隐藏区能连通；切换范围 | 不报告全图结果；缩放/平移不改变结果，改变查询才正确失效 |
 | 异步与缓存 | 快速修改 Path/Focused、换文件、取消、详情请求乱序、同文档不同子图 | 旧任务不能提交新范围；纯样式和布局更新复用拓扑结果 |
 | 会话与 Compare | A/B 不同 Path/roots，roots 同步、历史、旧存档迁移、刷新、Golden、源不匹配 | 端点/level/结果不串侧，旧会话默认关闭新查询，错误恢复不绑定错对象 |
-| 历史门族 与冻结 | AND、ADFFR_PN、含数字和多 `_`、非匹配类型、显式标题覆盖、两种符号 | 中段完整正确，类型与语义未被改写，Simple 既有输出对照不变 |
+| 旧固定包装 与冻结 | AND、ADFFR_PN、含数字和多 `_`、非匹配类型、显式标题覆盖、两种符号 | 中段完整正确，类型与语义未被改写，Simple 既有输出对照不变 |
 | 真实工作区集成 | 导入→query→layout→Scene→JobCoordinator→ArtifactStore→提交 | 至少保留每领域一条真实链路，不用全层 mock 遮蔽快照/闭包问题 |
 | 详细错误日志 | 本次触及的 import/query/analysis/worker/persistence/export 失败、partial、取消、去重、非 Error 和记录器故障 | 原异常/stack/cause/diagnostic 与操作/scope 可定位，Log 和 JSONL 均可读，不丢上下文、不重复报错、不泄露完整输入 |
 | 大图性能 | 多分支 DAG、高扇出、深链、大量映射、多端点、频繁切换 Focused | 有界访问/内存/结果量，可取消；无全路径枚举、两两扫描和高频事件全量布局 |
 
-P6 浏览器验收场景：导入带映射的 OR/XOR BLIF → 搜索 `historical_input_01` → 检查映射与辅助点来源 → 多 root Focused → 调整深度并检查当前子图重收敛 → 撤销/重做 → 刷新 → SVG 导出。Netlist 使用组合/时序边界与 历史门族 cell 样例验证相同作用域规则，再验证 Compare 两侧独立；按第 12.4 节另行注入失败，打开 Log 并导出 JSONL。
+P6 浏览器验收场景：导入带映射的 OR/XOR BLIF → 搜索历史映射输入名（原标签已删节） → 检查映射与辅助点来源 → 多 root Focused → 调整深度并检查当前子图重收敛 → 撤销/重做 → 刷新 → SVG 导出。Netlist 使用组合/时序边界与 旧固定包装 cell 样例验证相同作用域规则，再验证 Compare 两侧独立；按第 12.4 节另行注入失败，打开 Log 并导出 JSONL。
 
 P7 在上述已通过流程中加入多起终点 Show Path、单端 cone、双 level、Path/Focused 组合、端点不可达/隐藏及新存档迁移；最终再验证两领域及 Compare 的相关回归。
 
@@ -485,8 +484,8 @@ R1–R5 的先行完成状态由 P6 独立记录，允许在 R6 尚未开始时�
 | 阶段 | 实测内容 | 结果 |
 | --- | --- | --- |
 | P0 诊断 | 注入解析、Worker、布局、路径详情、存储与 SVG 下载失败，展开 Process Log 并导出 JSONL | 保留可用的原始 stack、cause、诊断位置及候选任务或已提交视图身份。取消、旧响应、重复存储故障均有覆盖 |
-| P1–P2 BLIF | 独立求值器逐一验证 16 个两输入函数的四个输入组合。真实浏览器导入 OR/XOR，搜索 `historical_input_01`，定位映射行并导出 SVG | XOR/XNOR 在两层内使用三个 AND。重名、反相别名、driver/PO 用途及辅助点可区分，错误导入保留原图 |
-| P3 历史门族 | 矩形、约定符号、显式标题、完整下划线门名，以及真实 历史门族 fixture 渲染 | 两种符号与 SVG 均使用完整中段。`[历史输入已移除]` 的 Simple 几何、路由状态及诊断对照哈希同为 `abf2e332a67eb68676202b7a8707009d1a5ecec62789fb4e84e90629f28774ce` |
+| P1–P2 BLIF | 独立求值器逐一验证 16 个两输入函数的四个输入组合。真实浏览器导入 OR/XOR，搜索历史映射输入名（原标签已删节），定位映射行并导出 SVG | XOR/XNOR 在两层内使用三个 AND。重名、反相别名、driver/PO 用途及辅助点可区分，错误导入保留原图 |
+| P3 旧固定包装 | 矩形、约定符号、显式标题、完整下划线门名，以及真实 旧固定包装 fixture 渲染 | 两种符号与 SVG 均使用完整中段。`[已撤下的原始寄存器拼接样例]` 的 Simple 几何、路由状态及诊断对照哈希同为 `abf2e332a67eb68676202b7a8707009d1a5ecec62789fb4e84e90629f28774ce` |
 | P4 Focused | 在途切回 Whole、快速追加、多根、深度 0、范围外搜索、两种画法、撤销重做、刷新恢复、导出和布局失败 | 画布与 SVG 成员一致，截断连接保留极性。预算限制分别为 32 个根、512 个真实节点和 1024 个前沿节点 |
 | P5 重收敛 | AIG 与 Netlist 均从 Whole 裁掉分支。Netlist 再检查寄存器、层次、黑盒、常量、assign、多驱动、组合环、Compare 两侧及懒加载详情 | 隐藏路线无法形成见证，结果与独立小图 oracle 一致。换范围可取消，纯几何调整复用结果，部分覆盖记录原因 |
 
@@ -508,11 +507,11 @@ R1–R5 的先行完成状态由 P6 独立记录，允许在 R6 尚未开始时�
 
 首轮共享内核在相同 8M 工作预算下，99k 重收敛样例从 642 对降至 385 对。修复对有界双输入的重复计费后，20 个 AIG 样例各 3 次的状态、块数、重收敛数均与基线一致。99k 重收敛与 parity 分别保留 642 和 643 对，预算耗尽的结果继续标注 partial。原始轮次见 `perf_{base,work}_*`，修正后的结构分析见 `revised_work_structure_{1,2,3}.*`。新用例可用 `node --expose-gc tools/benchmark_blif_focused.mjs` 配合 `blif-import`、`blif-focused`、`netlist-chain` 或 `netlist-fanout` 复现，结果在 `extra_*.json`。
 
-Windows 使用本机 .NET Framework 编译启动器，执行 `npm run release:windows -- -SkipTests -PackageSuffix p6-3132ddc`。完整单测已在 Linux 独立运行。使用 `tests/e2e/windows-aig-release-smoke.mjs`historical_gate`dist/`，浏览器报告在 `dc_runs/windows_p6_3132ddc/report.json`。 已验证 15 项，页面异常及外部请求均为 0。逐字节比对 ZIP 内的 354 个运行时 JavaScript 文件与实现提交，差异为 0。包 SHA-256 为 `79eb94827c685b30e8b9c28fcfa0a2dcb1b8d68833999cc2dc1d67877c929ffb`。
+Windows 使用本机 .NET Framework 编译启动器，执行 `npm run release:windows -- -SkipTests -PackageSuffix p6-3132ddc`。完整单测已在 Linux 独立运行。使用 `tests/e2e/windows-aig-release-smoke.mjs` 验证包内 EXE、离线 WASM、映射 OR/XOR、Focused 裁剪后重收敛清零、旧固定包装 标题及 Netlist 分析 Worker。打包程序核对 vendored Graphviz 清单并携带 ELK/Graphviz 许可证。ZIP 与 SHA-256 位于本机 `dist/`，浏览器报告在 `dc_runs/windows_p6_3132ddc/report.json`。 已验证 15 项，页面异常及外部请求均为 0。逐字节比对 ZIP 内的 354 个运行时 JavaScript 文件与实现提交，差异为 0。包 SHA-256 为 `79eb94827c685b30e8b9c28fcfa0a2dcb1b8d68833999cc2dc1d67877c929ffb`。
 
 ### 2026-11-18 P7 Show Path 验收
 
-从 `3018045` 开始实施。Netlist Single、Compare A/B 和 AIG Single 均支持 Show Path。打开[映射 BLIF 样例](../../examples/aig_mapped_names.blif)，选择 PI `historical_input_01` 到 PO `n4`，即可复现两级 XOR。详细操作见[使用指南](../USER_GUIDE.md)。
+从 `3018045` 开始实施。Netlist Single、Compare A/B 和 AIG Single 均支持 Show Path。历史验收使用当时映射 BLIF 中的 PI 到 PO 两级 XOR 路径（原映射标签已删节）。当前独立重建的[映射 BLIF 样例](../../examples/aig_mapped_names.blif)使用 `input_a`，当前操作见[使用指南](../USER_GUIDE.md)；它不是历史测量输入。
 
 | 任务 | 实现与验证 |
 | --- | --- |
@@ -525,7 +524,7 @@ Windows 使用本机 .NET Framework 编译启动器，执行 `npm run release:wi
 Linux 日志位于 `mfs-remote:/home/wzh/my_code/netlistGraphBuilder/show_path_UuNgv4/logs/`。使用 Node 24.16.0 和 Chrome 146.0.7680.164。
 
 - `npm test` 通过 1,361 项，包含布局 determinism 和 fixture invariants。`test:architecture` 检查 362 个模块、881 条依赖，未解析依赖、越层依赖和循环均为 0。`test:aig` 通过 103 项。原始输出见 `complete-unit.log`、`delivered-unit.log`。
-- `MAPPED_CASE_NO_COLLAPSE=1 MAPPED_HARD_INVARIANTS=1 npm run test:mapped-cases` 通过 47/47，使用默认 `native-layered`，硬违规为 0。末轮最长布局 35.006 秒，最高堆 596 MiB。见 `final-mapped.log`。用显式 Simple 重算 `[历史输入已移除]` 的 209 个节点、560 条边，开发前后的几何、布线、状态和诊断摘要同为 `0bd211bd4df62c1bd143c42b0f79fc774ad244d91524fdfc858850234282a1b0`。
+- `MAPPED_CASE_NO_COLLAPSE=1 MAPPED_HARD_INVARIANTS=1 npm run test:mapped-cases` 通过 47/47，使用默认 `native-layered`，硬违规为 0。末轮最长布局 35.006 秒，最高堆 596 MiB。见 `final-mapped.log`。用显式 Simple 重算 `[已撤下的原始寄存器拼接样例]` 的 209 个节点、560 条边，开发前后的几何、布线、状态和诊断摘要同为 `0bd211bd4df62c1bd143c42b0f79fc774ad244d91524fdfc858850234282a1b0`。
 - `test:show-path-browser`、`test:scoped-logic-browser`、`test:workbench`、`test:ui-workbench`、`test:process-log`、`test:aig-browser`、`test:aig-views`、`test:aig-structure` 和 AIG storage E2E 通过。见 `complete-browser.log`。早期架构接线及存档恢复测试的失败输出保留在同目录。
 - 策略上限为每侧 32 个显式端点、源图索引 400,000 个对象，每端最多报告 4,096 个展开项，每页 20 行。每个来源的距离按需计算。自动边界使用独立的报告上限。源图索引与单次查询同步执行。取消覆盖布局和渐进渲染阶段。
 

@@ -1,4 +1,3 @@
-// Historical source identifiers/input were redacted on 2026-12-01; this archival revision is not a validated release.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -27,11 +26,11 @@ const fixtureUrl = new URL("../fixtures/two_equivalent_style_modules.v", import.
 const hierarchicalFixtureUrl = new URL("../../examples/hierarchical_escaped_compare.v", import.meta.url);
 const vectorHierarchyUrl = new URL("../../examples/multibit.v", import.meta.url);
 
-test("cell inference maps common foundry-like names", () => {
-  assert.equal(inferCellKind("ARCHIVED_CELL_63e4773188").kind, "nand");
-  assert.equal(inferCellKind("ARCHIVED_CELL_9ec394b325").kind, "nor");
-  assert.equal(inferCellKind("ARCHIVED_CELL_7060131d02").kind, "inv");
-  assert.equal(inferCellKind("ARCHIVED_CELL_5776fed190").kind, "xnor");
+test("cell inference maps generic gate cores and aliases", () => {
+  assert.equal(inferCellKind("ND3X2_DEMO").kind, "nand");
+  assert.equal(inferCellKind("NR2X1_DEMO").kind, "nor");
+  assert.equal(inferCellKind("CKINVX8_DEMO").kind, "inv");
+  assert.equal(inferCellKind("XNR2X2_DEMO").kind, "xnor");
   assert.equal(inferCellKind("MUX2X1").kind, "mux");
   assert.equal(inferCellKind("DFFR_X1").kind, "dff");
   assert.equal(inferCellKind("SDFFRS_X2").kind, "dff");
@@ -68,14 +67,17 @@ test("unknown cell fallback preserves a determined output rule", () => {
   assert.equal(guaranteed.Q.source, "rule");
 });
 
-test("known cell inference does not use the unknown-cell guarantee", () => {
+test("a gate candidate with no compatible output remains an unknown boundary", () => {
   const source = "module m(a,b); input a; output b; BUF u0 (.A(a), .B(b)); endmodule";
   const graph = buildSchematicGraph(parseVerilog(source).modules[0]);
   const cell = graph.nodes.find((node) => node.id === "cell:u0");
 
-  assert.equal(cell.inferenceSource, "rule");
+  assert.equal(cell.inferenceSource, "unknown");
+  assert.equal(cell.gateKind, "blackbox");
+  assert.equal(cell.namingInference.interface, "incompatible");
   assert.equal(cell.pinDirections.A.direction, "input");
-  assert.equal(cell.pinDirections.B.direction, "input");
+  assert.equal(cell.pinDirections.B.direction, "output");
+  assert.equal(cell.pinDirections.B.source, "fallback-guarantee");
 });
 
 test("mapped resettable flip-flops render as dff cells", () => {
@@ -159,14 +161,14 @@ test("graph and svg render fixture module", async () => {
 
   assert.ok(graph.nodes.some((node) => node.gateKind === "nand"));
   assert.ok(graph.nodes.some((node) => node.gateKind === "xor"));
-  assert.ok(graph.edges.some((edge) => edge.label === "archived_net_8c18569181"));
+  assert.ok(graph.edges.some((edge) => edge.label === "y"));
   assert.match(svg, /<svg class="schematic-svg"/);
-  assert.match(svg, /archived_cell_06df258c20/);
+  assert.match(svg, /u_join/);
   assert.match(svg, /class="node-meta"/);
 });
 
 test("hierarchical node names use only the leaf on canvas while preserving the full label", () => {
-  const fullName = "\\u_dp_add_0/w_gen_726";
+  const fullName = "\\stage/data";
   const nodes = [
     { id: "input:h", kind: "input", label: fullName, x: 10, y: 10, width: 120, height: 28 },
     { id: "cell:h", kind: "cell", label: fullName, gateKind: "buffer", x: 180, y: 10, width: 128, height: 72, ports: [] },
@@ -175,9 +177,9 @@ test("hierarchical node names use only the leaf on canvas while preserving the f
   const svg = renderSchematicSvg({ moduleDisplayName: "m", width: 520, height: 140, nodes, edges: [] });
 
   assert.equal(nodes[0].label, fullName);
-  assert.equal(svg.match(/>w_gen_726<\/text>/g)?.length, 3);
-  assert.equal(svg.match(/data-label="\\u_dp_add_0\/w_gen_726"/g)?.length, 3);
-  assert.doesNotMatch(svg, /class="node-label"[^>]*>\\u_dp_add_0\/w_gen_726/);
+  assert.equal(svg.match(/>data<\/text>/g)?.length, 3);
+  assert.equal(svg.match(/data-label="\\stage\/data"/g)?.length, 3);
+  assert.doesNotMatch(svg, /class="node-label"[^>]*>\\stage\/data/);
 });
 
 test("standalone SVG export embeds namespace and schematic styles", () => {
@@ -250,10 +252,10 @@ test("cell input edges connect to distinct pin positions", async () => {
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
   const laidOut = layoutGraph(graph);
-  const nandInputs = laidOut.edges.filter((edge) => edge.target === "cell:archived_cell_06df258c20");
+  const nandInputs = laidOut.edges.filter((edge) => edge.target === "cell:u_join");
   const targetYs = new Set(nandInputs.map((edge) => edge.points.at(-1).y));
-  const nandOutput = laidOut.edges.find((edge) => edge.source === "cell:archived_cell_06df258c20");
-  const nandNode = laidOut.nodes.find((node) => node.id === "cell:archived_cell_06df258c20");
+  const nandOutput = laidOut.edges.find((edge) => edge.source === "cell:u_join");
+  const nandNode = laidOut.nodes.find((node) => node.id === "cell:u_join");
 
   assert.equal(nandInputs.length, 3);
   assert.equal(targetYs.size, 3);
@@ -309,13 +311,13 @@ test("focused boundary output routes around visible cells and ports", async () =
   const source = await readFile(hierarchicalFixtureUrl, "utf8");
   const design = parseVerilog(source);
   const module = design.modules.find((item) =>
-    item.name === "archived_module_58144db701"
+    item.name === "logic/branch"
   );
   const graph = selectWorkspaceGraphView(
     buildSchematicGraph(module, { builtinCellRecognition: false, moduleLibrary: design.modules }),
     {
       viewMode: "focused",
-      rootNodeIds: ["cell:u_dp_add_0_archived_cell_f6abb93de0"],
+      rootNodeIds: ["cell:stage_result"],
       faninDepth: 2,
       fanoutDepth: 2
     }
@@ -337,7 +339,7 @@ test("localized input remains separate from an unconnected input", () => {
 test("wire and cell spacing changes preserve node and route separation", async () => {
   const source = await readFile(vectorHierarchyUrl, "utf8");
   const design = parseVerilog(source);
-  const module = design.modules.find((item) => item.name === "tc");
+  const module = design.modules.find((item) => item.name === "packed_pipeline");
   const graph = buildSchematicGraph(module, { builtinCellRecognition: false, moduleLibrary: design.modules });
 
   for (const cellSpacing of [4, 32, 320]) {
@@ -414,13 +416,13 @@ test("aligned skip-level duplicate-pin nets reject the intermediate-cell fallbac
   assert.deepEqual(skipEdge.points, []);
 });
 
-test("fixture input archived_net_ee4963b59a does not route through intermediate cells", async () => {
+test("fixture input a does not route through intermediate cells", async () => {
   const source = await readFile(fixtureUrl, "utf8");
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
   const laidOut = layoutGraph(graph);
   const edge = laidOut.edges.find(
-    (candidate) => candidate.label === "archived_net_ee4963b59a" && candidate.target === "cell:archived_cell_06df258c20"
+    (candidate) => candidate.label === "a" && candidate.target === "cell:u_join"
   );
 
   assert.ok(["direct", "local-dogleg", "obstacle-local", "obstacle-lane"].includes(edge.routeKind));
@@ -528,7 +530,7 @@ test("layout node position overrides reroute connected edges", async () => {
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
   const base = layoutGraph(graph);
-  const node = base.nodes.find((item) => item.id === "cell:archived_cell_06df258c20");
+  const node = base.nodes.find((item) => item.id === "cell:u_join");
   const adjusted = layoutGraph(graph, {
     nodePositions: new Map([[node.id, { x: node.x + 48, y: node.y + 36 }]])
   });
@@ -569,7 +571,7 @@ test("cell pins use one port-unit spacing by default", async () => {
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
   const laidOut = layoutGraph(graph);
-  const cell = laidOut.nodes.find((item) => item.id === "cell:archived_cell_06df258c20");
+  const cell = laidOut.nodes.find((item) => item.id === "cell:u_join");
   const inputYs = cell.ports
     .filter((port) => port.direction === "input")
     .map((port) => port.y)
@@ -716,24 +718,23 @@ test("multi-output nets keep the cell continuation straight and branch to output
   const source = await readFile(hierarchicalFixtureUrl, "utf8");
   const design = parseVerilog(source);
   const module = design.modules.find((item) =>
-    item.name === "archived_module_2dcc7199f0");
+    item.name === "logic/branch_Flex");
   const graph = normalizeGraphAliases(buildSchematicGraph(module, { builtinCellRecognition: false,
     moduleLibrary: design.modules
   }), { showAliases: false });
   const laidOut = layoutGraph(graph);
   const mainChainTargets = new Set([
-    "cell:archived_cell_85eafae380",
-    "cell:archived_cell_4ddbb7309d",
-    "cell:archived_cell_75ed5aee28"
+    "cell:stage_second",
+    "cell:stage_result"
   ]);
   const nodeById = new Map(laidOut.nodes.map((node) => [node.id, node]));
   const mainChainEdges = laidOut.edges.filter((edge) =>
     mainChainTargets.has(edge.target) && nodeById.get(edge.source)?.kind === "cell");
   const branchOutputEdges = laidOut.edges.filter((edge) =>
-    edge.target === "output:archived_net_3a23a16c84" || edge.target === "output:archived_net_46094c2206");
+    edge.target === "output:tap_first" || edge.target === "output:tap_second");
 
   assert.equal(module?.name.endsWith("_Flex"), true);
-  assert.equal(mainChainEdges.length, 3);
+  assert.equal(mainChainEdges.length, 2);
   assert.ok(mainChainEdges.every((edge) => edge.routeKind === "direct"));
   assert.ok(branchOutputEdges.every((edge) =>
     ["fanout-trunk", "local-dogleg", "obstacle-local"].includes(edge.routeKind)));
@@ -761,28 +762,20 @@ test("golden-style default layout avoids input-cell overlap and straightens cell
   assert.ok(drivenEdges.every((edge) => edge.routeKind === "direct"));
 });
 
-test("branch-aware lanes approach the flex golden layout", async () => {
-  const source = await readFile(fixtureUrl, "utf8");
-  const design = parseVerilog(source);
+test("independently composed alternate fixture preserves ordered signal flow", async () => {
+  // The retired design's coordinate assertions cannot describe this new input.
+  const design = parseVerilog(await readFile(fixtureUrl, "utf8"));
   const module = design.modules.find((item) => item.name.endsWith("_Flex"));
-  const graph = buildSchematicGraph(module, { builtinCellRecognition: false });
-  const laidOut = layoutGraph(graph, {
+  const graph = layoutGraph(buildSchematicGraph(module, { builtinCellRecognition: false }), {
     layoutPolicy: DEFAULT_LAYOUT_POLICY
   });
-  const nodeById = new Map(laidOut.nodes.map((node) => [node.id, node]));
-  const nonDirectDrivenEdges = laidOut.edges.filter((edge) =>
-    edge.routeKind !== "direct" && nodeById.get(edge.source)?.kind !== "input"
-  );
-
-  assert.equal(nodeById.get("cell:archived_cell_65e3d83a86").y, 80);
-  assert.equal(nodeById.get("cell:archived_cell_4c0a3f6e85").y, 80);
-  assert.equal(nodeById.get("cell:archived_cell_2e3858bbda").y, 62);
-  assert.equal(nodeById.get("cell:archived_cell_08d924cac2").y, 308);
-  assert.equal(nodeById.get("cell:archived_cell_4ddbb7309d").y, 308);
-  assert.equal(nodeById.get("cell:archived_cell_e688438061").y, 272);
-  assert.equal(nodeById.get("assign:archived_net_8c18569181:archived_net_0a877f29d9").y, 333);
-  assert.equal(nodeById.get("output:archived_net_8c18569181").y, 344);
-  assert.deepEqual(nonDirectDrivenEdges.map((edge) => edge.label), ["archived_net_1f332ca404"]);
+  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  for (const [source, target] of [["u_product", "u_invert"], ["u_invert", "u_mix"]]) {
+    assert.ok(nodes.get(`cell:${source}`).level < nodes.get(`cell:${target}`).level);
+    assert.ok(graph.edges.some((edge) => edge.source === `cell:${source}` && edge.target === `cell:${target}`));
+  }
+  assert.equal(overlappingNodes(graph).length, 0);
+  assert.deepEqual(validateLayoutGraph(graph), []);
 });
 
 test("legacy layout options remain compatible with layout policy", async () => {
@@ -829,8 +822,21 @@ test("layout golden records moved nodes and diff summary", async () => {
   assert.equal(diff.changedEdgeCount, diff.changedEdges.length);
 });
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+test("unknown cells render as blackboxes", () => {
+  const source = "module m(a,y); input a; output y; AOI21_X1 u0 (.A1(a), .ZN(y)); endmodule";
+  const design = parseVerilog(source);
+  const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
+  const laidOut = layoutGraph(graph);
+  const svg = renderSchematicSvg(laidOut);
+  const node = graph.nodes.find((item) => item.kind === "cell");
 
+  assert.equal(node.gateKind, "blackbox");
+  assert.equal(node.title, "AOI21");
+  assert.match(svg, /class="node blackbox cell"/);
+  assert.match(svg, />AOI21<\/text>/);
+  assert.match(svg, /<title>AOI21_X1: u0;/);
+  assert.match(svg, /AOI21_X1 \| y \| fo 1/);
+});
 
 test("submodule instances use referenced module port directions", () => {
   const source = `module leaf(request,response);
@@ -894,66 +900,29 @@ endmodule`;
 
 test("single-bit packed ports remain connected across hierarchical modules", async () => {
   const design = parseVerilog(await readFile(vectorHierarchyUrl, "utf8"));
-  const top = design.modules.find((module) => module.name === "tc");
-  const child = design.modules.find((module) =>
-    module.name === "archived_module_31010d9b7f");
-  const topGraph = buildSchematicGraph(top, { builtinCellRecognition: false, moduleLibrary: design.modules });
-  const rawChildGraph = buildSchematicGraph(child, { builtinCellRecognition: false,
-    moduleLibrary: design.modules
-  });
+  const top = design.modules.find((module) => module.name === "packed_pipeline");
+  const child = design.modules.find((module) => module.name === "packed_selector");
+  const options = { builtinCellRecognition: false, moduleLibrary: design.modules };
+  const topGraph = buildSchematicGraph(top, options);
+  const rawChildGraph = buildSchematicGraph(child, options);
   const childGraph = normalizeGraphAliases(rawChildGraph, { showAliases: false });
   const laidOutTop = layoutGraph(topGraph);
   const laidOutChild = layoutGraph(childGraph);
-  const topNodeById = new Map(laidOutTop.nodes.map((node) => [node.id, node]));
-  const directNets = new Set(laidOutTop.edges
-    .filter((edge) => edge.routeKind === "direct")
-    .map((edge) => edge.net));
-
   assert.ok(topGraph.nodes.some((node) => node.id === "input:a_in_0_" && node.label === "a_in[0]"));
   assert.ok(topGraph.nodes.some((node) => node.id === "output:y_out_0_" && node.label === "y_out[0]"));
-  assert.ok(topGraph.edges.some((edge) =>
-    edge.source === "input:a_in_0_" && edge.net === "a_in[0]"));
-  assert.ok(topGraph.edges.some((edge) =>
-    edge.source === "cell:y_out_reg_0_" &&
-    edge.sourcePin === "Q" &&
-    edge.target === "output:y_out_0_" &&
-    edge.net === "y_out[0]"));
+  assert.ok(topGraph.edges.some((edge) => edge.source === "input:a_in_0_" && edge.target === "cell:u_select" && edge.net === "a_in[0]"));
+  assert.ok(topGraph.edges.some((edge) => edge.source === "cell:result_reg_0_" && edge.sourcePin === "Q" &&
+    edge.target === "output:y_out_0_" && edge.net === "y_out[0]"));
   assert.equal(topGraph.nodes.some((node) => node.kind === "implicit"), false);
-  assert.equal(childGraph.nodes.some((node) => node.kind === "assign"), false);
-  assert.equal(childGraph.nodes.some((node) => node.kind === "implicit"), false);
-  const mux = rawChildGraph.nodes.find((node) => node.id === "cell:archived_cell_cd88ef169a");
-  const laidOutMux = laidOutChild.nodes.find((node) => node.id === mux.id);
-  assert.deepEqual(mux.pinDirections.S, {
-    direction: "input",
-    source: "cell-rule",
-    role: "select",
-    side: "left"
-  });
-  assert.equal(laidOutMux.gateKind, "mux");
-  assert.equal(laidOutMux.ports.find((port) => port.pin === "S").side, "left");
-  const muxSelectEdge = laidOutChild.edges.find((edge) =>
-    edge.target === mux.id && edge.targetPin === "S");
-  assert.equal(muxSelectEdge.routeKind, "direct");
-  assert.equal(muxSelectEdge.points[0].y, muxSelectEdge.points[1].y);
+  assert.equal(childGraph.nodes.some((node) => node.kind === "assign" || node.kind === "implicit"), false);
+  const mux = rawChildGraph.nodes.find((node) => node.id === "cell:u_mux");
+  assert.deepEqual(mux.pinDirections.S, { direction: "input", source: "cell-rule", role: "select", side: "left" });
+  const positionedMux = laidOutChild.nodes.find((node) => node.id === mux.id);
+  assert.equal(positionedMux.gateKind, "mux");
+  assert.equal(positionedMux.ports.find((port) => port.pin === "S").side, "left");
+  assert.ok(childGraph.edges.some((edge) => edge.source === "input:choose" && edge.target === mux.id && edge.targetPin === "S"));
   assert.deepEqual(validateLayoutGraph(laidOutChild), []);
-  const childQuality = analyzeLayoutQuality(laidOutChild);
-  assert.ok(childQuality.directRouteRatio >= 0.66);
-  assert.ok(childQuality.crossingCount <= 4);
-  assert.equal(childQuality.overlapCount, 0);
-  assert.ok(childQuality.maxBends <= 4);
-  assert.deepEqual(
-    childGraph.edges.filter((edge) => edge.net === "c_in[0]").map((edge) => edge.target).sort(),
-    ["cell:archived_cell_cd88ef169a", "cell:archived_cell_789d9350f4"]
-  );
-  assert.ok(topGraph.edges.some((edge) =>
-    edge.net === "1'b1" && edge.target === "cell:y_out_reg_0_" && edge.targetPin === "S"));
-  assert.equal(topNodeById.get("cell:archived_cell_d811e01740").y, 210);
-  assert.equal(topNodeById.get("cell:y_out_reg_0_").y, 102);
-  assert.equal(topNodeById.get("output:y_out_0_").y, 174);
-  assert.ok(topNodeById.get("input:a_in_0_").x > 48);
-  assert.ok(topNodeById.get("input:b_in_0_").x > 48);
-  assert.ok(["w_gen_108", "archived_net_0315214315", "y_out[0]"].every((net) => directNets.has(net)));
-  assert.ok(laidOutTop.edges.every((edge) => edge.routeKind !== "obstacle-lane"));
+  assert.deepEqual(validateLayoutGraph(laidOutTop), []);
   assert.equal(overlappingNodes(laidOutTop).length, 0);
 });
 
@@ -1080,11 +1049,71 @@ top/u0/A  0.300 0.200 -0.030`);
   assert.equal(annotated.nodes[0].timing.worstPin, "B");
 });
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+test("timing annotation uses the longest hierarchical instance suffix", () => {
+  const timing = parseTimingLog(`
+point at rt slack
+wrapper_demo/stage/combine/Z 0.818539 0.813487 -0.005052
+`);
+  const graph = {
+    nodes: [
+      {
+        id: "cell:leaf",
+        kind: "cell",
+        label: "combine",
+        ref: { instance: "combine" }
+      },
+      {
+        id: "cell:hierarchical",
+        kind: "cell",
+        label: "\\stage/combine",
+        ref: { instance: "stage/combine" }
+      }
+    ],
+    edges: []
+  };
+  const annotated = annotateGraphTiming(graph, timing);
 
+  assert.equal(
+    annotated.nodes[1].timing.fullPath,
+    "wrapper_demo/stage/combine"
+  );
+  assert.equal(annotated.nodes[0].timing, undefined);
+  assert.equal(annotated.nodes[1].timing.pins.Z.slack, -0.005052);
+});
 
-// Historical test containing a retired design input removed during the 2026-12-01 source audit.
+test("timing annotation scopes duplicate Flex instance names to the current module", () => {
+  const firstModule = "logic/small_Flex";
+  const secondModule = "logic/branch_Flex";
+  const timing = parseTimingLog(`
+@module ${firstModule}
+point at rt slack
+${firstModule}/u1/Z  0.179111 0.170000 -0.009111
+${firstModule}/u0/ZN 0.062084 0.050000 -0.012084
 
+@module ${secondModule}
+point at rt slack
+${secondModule}/u1/Z  0.185934 0.180000 -0.005934
+${secondModule}/u0/ZN 0.027266 0.020000 -0.007266
+`);
+  const makeGraph = (moduleName) => ({
+    moduleName,
+    nodes: ["u0", "u1"].map((instance) => ({
+      id: `cell:${instance}`,
+      kind: "cell",
+      label: instance,
+      ref: { instance }
+    })),
+    edges: []
+  });
+
+  const first = annotateGraphTiming(makeGraph(firstModule), timing);
+  const second = annotateGraphTiming(makeGraph(secondModule), timing);
+
+  assert.equal(first.nodes[0].timing.pins.ZN.slack, -0.012084);
+  assert.equal(first.nodes[1].timing.pins.Z.slack, -0.009111);
+  assert.equal(second.nodes[0].timing.pins.ZN.slack, -0.007266);
+  assert.equal(second.nodes[1].timing.pins.Z.slack, -0.005934);
+});
 
 test("timing badge choices select the cell corner metric", () => {
   const timing = parseTimingLog(`

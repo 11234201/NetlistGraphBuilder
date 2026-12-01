@@ -1,0 +1,29 @@
+# Independently composed demonstration values, not measured STA results.
+# Companion input: hierarchical_escaped_compare.v
+@stage post_map
+@unit ns
+
+@module \logic/small
+point at rt slack
+stage/invert/A 0.10 0.15 0.05
+stage/invert/ZN 0.20 0.25 0.05
+stage/restore/A 0.20 0.25 0.05
+stage/restore/ZN 0.30 0.25 -0.05
+
+@module \logic/branch
+point at rt slack
+stage/prepare/Z 0.10 0.15 0.05
+stage/first/Z 0.20 0.25 0.05
+stage/second/Z 0.30 0.35 0.05
+stage/result/Z 0.40 0.35 -0.05
+
+@module \logic/small_Flex
+point at rt slack
+stage/pass/A 0.10 0.15 0.05
+stage/pass/Z 0.20 0.25 0.05
+
+@module \logic/branch_Flex
+point at rt slack
+stage/first/Z 0.10 0.15 0.05
+stage/second/Z 0.20 0.25 0.05
+stage/result/Z 0.30 0.35 0.05

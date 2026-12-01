@@ -1,16 +1,31 @@
-const PAIR_SUFFIX = /(?:_Flex|_orig|_new|_cpy(?:_loc)?|_copy(?:_loc)?|_loc)$/i;
-
-export function normalizePairName(name) {
-  return String(name || "").replace(PAIR_SUFFIX, "");
-}
-
 export function recommendModulePair(modules, moduleName) {
   const source = modules.find((item) => item.name === moduleName);
-  if (!source) {
-    return null;
+  if (!source) return null;
+  const name = source.originalName || source.name;
+  const peers = modules.filter((item) => item !== source);
+  // Exact original identity across imported files wins over any spelling hint.
+  const exact = peers.filter((item) => (item.originalName || item.name) === name);
+  if (exact.length) return exact.length === 1 ? exact[0] : null;
+  // A recommendation is optional. Only suggest a unique actual module whose
+  // complete name is wrapped by delimited text; never strip a private suffix
+  // table, fold Verilog case, or choose an ambiguous peer by array order.
+  const candidates = peers.filter((item) => {
+    const peerName = item.originalName || item.name;
+    return containsDelimitedName(name, peerName) || containsDelimitedName(peerName, name);
+  });
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
+function containsDelimitedName(wrapper, name) {
+  if (!name || wrapper.length <= name.length) return false;
+  let start = wrapper.indexOf(name), attempts = 0;
+  while (start >= 0 && attempts++ < 32) {
+    const end = start + name.length;
+    if ((start === 0 || /[_.-]/u.test(wrapper[start - 1])) &&
+        (end === wrapper.length || /[_.-]/u.test(wrapper[end]))) return true;
+    start = wrapper.indexOf(name, start + 1);
   }
-  const base = normalizePairName(source.originalName || source.name);
-  return modules.find((item) => item !== source && normalizePairName(item.originalName || item.name) === base) || null;
+  return false;
 }
 
 export function alignModulePorts(leftModule, rightModule) {

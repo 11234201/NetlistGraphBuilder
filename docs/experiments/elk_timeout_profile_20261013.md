@@ -1,8 +1,5 @@
 # T02：四个超时的原 worker 采样与修复
 
-> 历史脱敏说明：本记录保留当时的功能、测量与结论；专用输入及命名细节已移除，旧结果不重新归属于当前演示样例。
-
-
 日期：2026-10-13。范围：dp020、eq011、sop014、sop015 的布局布线门禁热点及必要验证。用户在明确询问恢复范围后回复“持续开发直到结束”；开始时已说明按该范围继续，不扩展其他性能项目。
 
 基线：H08研究方案43/47，531文件冻结，production runtime404874；原47full-node、45s、strict validator。没有提高预算、缩图、collapse或跳过校验。
@@ -78,7 +75,7 @@ T04实现：私有WeakMap按bucket记录append增量分组，query结果按原�
 
 快照核对发现本地已存在的拼接连接更新未同步到旧研究目录（parser/model/graph/infer/inspection/hierarchy及pin_connections、connection-concat.test），解释775/781差异。保留本地实现不改，仅同步进自有远端测试目录后重做冻结/全部验证；历史775及45/47快照仍单列。一次含shell变量的诊断被PowerShell提前展开，ENOENT输出不计为任何案例结果；已改为显式路径，dp020有效计时进入finalize后窗口结束，P5 6755ms、两次validateRoutes3892/3375ms。不得用未完成最终校验宣称成功，也不移除重复校验。
 
-对齐后unit先报两例ENOENT：遗漏[历史输入已移除]；补同步既有17KB fixture，不改实现/断言。发现默认冻结范围只含elk_parity和mapped，遗漏其他单测输入；将两子根改为完整tests/fixtures根，新增包含tc/dp020且无重复path的门禁。只扩展研究provenance覆盖，runtime规则/45秒/47例/硬校验不变；随后重新unit、六产品与全图冻结运行，旧结果不覆盖。
+对齐后unit先报两例ENOENT：遗漏旧寄存器拼接 fixture（文件名已删节，2026-12-01 已用独立机制输入替代；以下仍是旧输入的历史记录）；补同步既有17KB fixture，不改实现/断言。发现默认冻结范围只含elk_parity和mapped，遗漏其他单测输入；将两子根改为完整tests/fixtures根，新增包含tc/dp020且无重复path的门禁。只扩展研究provenance覆盖，runtime规则/45秒/47例/硬校验不变；随后重新unit、六产品与全图冻结运行，旧结果不覆盖。
 
 完整同步快照Linux unit782/782；六产品完整nodes/ports/edges/wireRoutes/bounds/validation/排名证据和完成SVG与原H08再次全等，继承指定视觉签收。运行runtime e0d473b6a38a3f52ec9f326d7ba361f1e88aaf6889b27e7a15386aab0148d393，原47/no-collapse/hard/45000ms冻结复跑中；完成前不再同步/修改算法。Windows781、旧Linux775及历史45/47均不作为本快照全图成绩。
 
