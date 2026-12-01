@@ -16,7 +16,7 @@ const source = `module cell_kinds(input a,input b,input c,input d,output z,
   HA_X128 half_adder(.A(a),.B(b),.S(hs),.CO(hc));
 endmodule`;
 const badSource = `module bad_kind(input a,input b,output z);
-  PREFIX_AOI21_SUFFIX BAD(.A(a),.B1(b),.ZN(z));
+  PREFIX_AOI21_SUFFIX BAD(.A(a),.B1(b),.B2(),.ZN(z));
 endmodule`;
 const file = (name, text) => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
 
@@ -142,9 +142,11 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(partial[0].details.boundaryDiagnosticCount, 1);
     assert.equal(partial[0].details.boundaryDiagnostics[0].code, "unverified-cell-pins");
     assert.equal(partial[0].details.boundaryDiagnostics[0].nodeId, "cell:BAD");
+    assert.equal(partial[0].details.boundaryDiagnostics[0].pin, "B2");
+    assert.match(partial[0].details.boundaryDiagnostics[0].reason, /unconnected/i);
     for (const entry of [recognition[0], partial[0]]) await assertVisibleLogDetails(entry);
     assert.deepEqual(entries.filter((entry) => entry.level === "error"), []);
     assert.deepEqual(errors, []);
-    console.log("Cell kinds: invalid interface stays partial; visible Log details and exported JSONL preserve operation, code and source location.");
+    console.log("Cell kinds: an explicitly unconnected input stays partial; visible Log details and exported JSONL preserve operation, code, pin and source location.");
   } finally { await page.close(); }
 }, { root, chromium, executablePath: process.env.NGB_CHROME });

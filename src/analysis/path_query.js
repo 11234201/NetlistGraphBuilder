@@ -2,7 +2,7 @@ import { normalizeShowPath, pathError, SHOW_PATH_POLICY } from "../contracts/sho
 
 // Both adapters expose pin-accurate vertices and real wires. Internal gate
 // arcs have no wire ID. Exactly one vertex on a gate traversal carries cost.
-export function createPathIndex(vertices, arcs, endpoints, cuts = []) {
+export function createPathIndex(vertices, arcs, endpoints, cuts = [], { cycleReason = "combinational-cycle" } = {}) {
   checkPathBudget(vertices.length + arcs.length + cuts.length + endpoints.size);
   const nodes = new Map(vertices.map((v) => [v.id, { ...v, incoming: [], outgoing: [] }]));
   for (const arc of arcs) {
@@ -49,6 +49,7 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = []) {
     for (const ref of starts) if (endPins.has(ref.key) && !endPins.get(ref.key).has(ref.id)) ends.push(ref);
     const downstream = starts.length ? reachable(nodes, [...startIds], true, work) : all;
     const targets = [...new Set(ends.map((ref) => ref.id))];
+    const targetIds = new Set(targets);
     const upstream = ends.length ? reachable(nodes, targets, false, work) : all;
     const members = new Set([...downstream].filter((id) => upstream.has(id)));
     work.memberNodes = members.size;
@@ -63,7 +64,7 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = []) {
         if (!visitedUncertain.has(cut.target)) { visitedUncertain.add(cut.target); uncertain.push(cut.target); }
       }
     }
-    for (const id of (starts.length ? downstream : upstream)) {
+    for (const id of (starts.length ? downstream : possibleUpstream)) {
       const node = nodes.get(id);
       if (node.issue && possibleUpstream.has(id)) reasons.add(node.issue);
       // An explicitly selected output is a legitimate source. Only attempted
@@ -72,13 +73,50 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = []) {
         reasons.add(node.upstreamIssue);
         if (node.boundaryDiagnostic) diagnosticIds.add(id);
       }
+      if (node.downstreamIssue && !targetIds.has(id) && possibleUpstream.has(id)) {
+        reasons.add(node.downstreamIssue);
+        if (node.boundaryDiagnostic) diagnosticIds.add(id);
+      }
       if (starts.length) inspectCuts(id);
     }
     // Follow uncertainty junctions once, without traversing real wires beyond
     // the first unproven boundary or materializing input/output cross products.
     for (let i = 0; i < uncertain.length; i++) inspectCuts(uncertain[i]);
+    // Unsupported connection expressions contain no structural references.
+    // Do not infer edges from their text. They can, however, prevent a negative
+    // answer for an endpoint outside the proven cone. Proven paths stay exact.
+    const unprovenStarts = new Set(), unprovenEnds = new Set();
+    if (starts.length && ends.length) {
+      const unreachableStarts = starts.filter((ref) => !upstream.has(ref.id));
+      const unreachableEnds = ends.filter((ref) => !downstream.has(ref.id));
+      if (unreachableStarts.length || unreachableEnds.length) {
+        const openInputs = [...upstream].filter((id) => nodes.get(id).unknownIncoming && !startIds.has(id));
+        const affected = unreachableEnds.length && openInputs.length ? reachable(nodes, openInputs, true, work, false, upstream) : new Set();
+        const affectedEnds = unreachableEnds.filter((ref) => affected.has(ref.id));
+        if (openInputs.length && (unreachableStarts.length || affectedEnds.length)) {
+          for (const ref of affectedEnds.length ? starts : unreachableStarts) unprovenStarts.add(ref.id);
+          for (const ref of affectedEnds) unprovenEnds.add(ref.id);
+          for (const id of openInputs) {
+            reasons.add(nodes.get(id).upstreamIssue);
+            if (nodes.get(id).boundaryDiagnostic) diagnosticIds.add(id);
+          }
+        }
+      }
+      if (unreachableEnds.length) {
+        const openOutputs = [...downstream].filter((id) => nodes.get(id).unknownOutgoing && !targetIds.has(id));
+        if (openOutputs.length) {
+          const predecessors = reachable(nodes, openOutputs, false, work, false, downstream);
+          for (const ref of starts) if (predecessors.has(ref.id)) unprovenStarts.add(ref.id);
+          for (const ref of unreachableEnds) unprovenEnds.add(ref.id);
+          for (const id of openOutputs) {
+            reasons.add(nodes.get(id).downstreamIssue);
+            if (nodes.get(id).boundaryDiagnostic) diagnosticIds.add(id);
+          }
+        }
+      }
+    }
     const order = topologicalOrder(nodes, members);
-    if (order.length !== members.size) reasons.add("combinational-cycle");
+    if (order.length !== members.size) reasons.add(cycleReason);
     const automatic = (direction) => orderedIds.filter((id) => members.has(id) && !nodes.get(id)[direction].length)
       .map((id) => ({ id, name: nodes.get(id).label }));
     const actualStarts = starts.length ? starts : automatic("incoming");
@@ -86,8 +124,9 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = []) {
     const endIds = ends.length ? targets : actualEnds.map((ref) => ref.id);
     const endCone = ends.length ? upstream : reachable(nodes, endIds, false, work, false, members);
     const remaining = distancesToTargets(nodes, endIds, cuts, endCone, ends.length ? possibleUpstream : undefined);
+    for (const id of unprovenStarts) remaining.set(id, null);
     const distanceLabel = (ends.length ? "To selected end" : "To auto end") + ((query.ends.length || actualEnds.length) === 1 ? "" : "s");
-    const relative = distances(nodes, order, members, actualStarts.map((s) => s.id));
+    const relative = distancesFromStarts(nodes, order, members, actualStarts.map((s) => s.id), work);
     const displayNodes = new Set(), displayEdges = new Set();
     let unknownDistanceCount = 0;
     for (const id of members) {
@@ -105,6 +144,7 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = []) {
       const node = nodes.get(ref.id);
       const level = levels.get(ref.id);
       return { ...ref, label: node.label, displayId: node.displayId, reachable: members.has(ref.id),
+        reachabilityUnknown: !members.has(ref.id) && (unprovenStarts.has(ref.id) || unprovenEnds.has(ref.id)),
         boundary: node.boundary, distanceLabel, toTarget: remaining.get(ref.id) ?? null, distanceUnknown: remaining.get(ref.id) === null,
         partial: members.has(ref.id) && !level, min: level?.min ?? null, max: level?.max ?? null };
     }
@@ -124,11 +164,7 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = []) {
       // Never materialize a sources-by-nodes distance matrix.
       fromStart(id) {
         if (!members.has(id)) return new Map();
-        if (order.length === members.size) return distances(nodes, order, members, [id]);
-        const cone = reachable(nodes, [id], true, undefined, false, members);
-        const result = distances(nodes, topologicalOrder(nodes, cone), cone, [id]);
-        for (const member of cone) if (!result.has(member)) result.set(member, null);
-        return result;
+        return distancesFromStarts(nodes, order, members, [id]);
       }
     };
   }
@@ -199,6 +235,16 @@ function topologicalOrder(nodes, members, reverse = false) {
     if (!count) queue.push(next);
   }
   return queue;
+}
+
+function distancesFromStarts(nodes, order, members, seeds, work) {
+  if (order.length === members.size) return distances(nodes, order, members, seeds);
+  // An upstream cycle may belong to the result without being reachable from
+  // any actual start. It must not block distances along the starts' own cone.
+  const cone = reachable(nodes, seeds.filter((id) => members.has(id)), true, work, false, members);
+  const result = distances(nodes, topologicalOrder(nodes, cone), cone, seeds);
+  for (const id of cone) if (!result.has(id)) result.set(id, null);
+  return result;
 }
 
 function distances(nodes, order, members, seeds) {

@@ -67,7 +67,7 @@ export function sourceIndex(graph) {
     }
     const source = nodes.get(edge.source);
     if (source.kind !== "assign") {
-      propagate(edge, { key: JSON.stringify([edge.source, edge.sourcePin]), fixed: fixedOutput(source, edge.sourcePin),
+      propagate(edge, { key: JSON.stringify([edge.source, edge.sourcePin]), sourceId: source.id, fixed: fixedOutput(source, edge.sourcePin),
         issue: driverIssue(source, edge.sourcePin) });
     }
   }

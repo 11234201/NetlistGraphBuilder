@@ -141,14 +141,15 @@ test("Netlist projection preserves pin boundaries, BUF/INV costs, and path-exter
   const local = run(["cell:U"], ["cell:G"], { mode: "focused", rootNodeIds: ["cell:G"], faninDepth: 0, fanoutDepth: 0 });
   assert.equal(local.path.ends[0].max, 1); assert.equal(local.path.ends[0].label, "G.Y");
   assert.ok(!local.visibleGraph.nodes.some((n) => n.id === "cell:U"));
-  assert.equal(run(["input:a"], ["output:q"]).path.status, "no-path");
+  assert.equal(run(["input:a"], ["output:q"]).path.status, "complete");
+  assert.equal(run(["input:a"], ["output:q"]).path.ends[0].max, 3);
   assert.equal(run(["cell:F"], ["output:q"]).path.ends[0].max, 0);
-  assert.match(levelText(run(["input:ck"], []).path.starts[0]), /To auto end 0/);
+  assert.match(levelText(run(["input:ck"], []).path.starts[0]), /To auto end 1/);
   assert.equal(run(["input:a"], [JSON.stringify(["pin", "cell:F", "D"])]).path.ends[0].max, 2);
   assert.equal(run(["input:ck"], [JSON.stringify(["pin", "cell:F", "D"])]).path.status, "no-path");
   assert.equal(run(["input:a"], ["output:z"], { mode: "focused", rootNodeIds: ["cell:F"] }).visibleGraph.nodes.length, 0);
-  const empty = run(["input:a"], ["output:q"]).visibleGraph;
-  const golden = createLayoutGolden(empty, { layoutOptions: { display: { showPath: query(["input:a"], ["output:q"]) } } });
+  const empty = run(["input:ck"], ["output:z"]).visibleGraph;
+  const golden = createLayoutGolden(empty, { layoutOptions: { display: { showPath: query(["input:ck"], ["output:z"]) } } });
   assert.equal(golden.version, 4); assert.deepEqual(getLayoutGoldenState(golden).display.showPath, golden.layoutOptions.display.showPath);
 });
 
@@ -159,10 +160,11 @@ test("Liberty output functions, sequential pins, ambiguous nets and hierarchical
     child H(.a(a),.y(h)); DFF F(.D(z),.CK(ck),.Q(q)); endmodule
     module child(input a,output y); BUF G(.A(a),.Y(y)); endmodule` });
   const run = (starts, ends) => netlistFeature.queryView(doc, { unitId: "top", showPath: query(starts, ends) }, { cellLibrary: library }).path;
-  assert.equal(run(["input:a"], ["output:w"]).status, "no-path");
-  assert.deepEqual(run(["input:a", "input:b"], ["cell:U"]).ends.map((r) => [r.label, r.max]), [["U.W", 1], ["U.Z", 2]]);
+  assert.equal(run(["input:a"], ["output:w"]).status, "complete");
+  assert.deepEqual(run(["input:a", "input:b"], ["cell:U"]).ends.map((r) => [r.label, r.min, r.max]), [["U.W", 1, 2], ["U.Z", 1, 2]]);
   assert.equal(run(["cell:U"], ["output:w"]).starts.filter((r) => r.reachable).length, 1);
-  assert.equal(run(["input:a"], ["output:h"]).status, "no-path");
+  assert.equal(run(["input:a"], ["output:h"]).status, "complete");
+  assert.equal(run(["input:a"], ["output:h"]).ends[0].max, 1);
   assert.equal(run(["cell:F"], ["cell:F"]).ends.find((r) => r.label === "F.Q").max, 0);
   const ambiguous = netlistFeature.importSource({ text: "module m(input a,input b,output z,output ok); BUF X(.A(a),.Y(z)); BUF Y(.A(b),.Y(z)); BUF V(.A(a),.Y(ok)); endmodule" });
   const good = netlistFeature.queryView(ambiguous, { unitId: "m", showPath: query(["input:a"], ["output:ok"]) }).path;
@@ -174,19 +176,20 @@ test("Liberty output functions, sequential pins, ambiguous nets and hierarchical
   assert.equal(partial.status, "partial"); assert.ok(partial.reasons.includes("multiple-drivers"));
 });
 
-test("Show Path qualifies missing or unsupported output functions and isolates sibling output cones", () => {
+test("Show Path traverses current-level multi-output instances regardless of output functions", () => {
   const library = buildLibertyModel(parseLiberty('library(x){cell(SPLIT){pin(A){direction:input;}pin(B){direction:input;}pin(Z){direction:output;function:"A";}pin(W){direction:output;function:"B";}pin(U){direction:output;}pin(V){direction:output;function:"MISSING";}}}'));
   const doc = netlistFeature.importSource({ text: "module top(input a,input b,input other,output z,output w,output u,output v); SPLIT G(.A(a),.B(b),.Z(z),.W(w),.U(u),.V(v)); endmodule" });
   const view = (start, end) => netlistFeature.queryView(doc, { unitId: "top", showPath: query(["input:" + start], ["output:" + end]) }, { cellLibrary: library });
   const known = view("a", "z");
   assert.equal(known.path.status, "complete");
-  assert.deepEqual(known.visibleGraph.nodes.filter((n) => n.kind === "focus-input").map((n) => n.label), []);
-  assert.equal(view("b", "z").path.status, "no-path");
+  assert.deepEqual(known.visibleGraph.nodes.filter((n) => n.kind === "focus-input").map((n) => n.label), ["b"]);
+  assert.equal(view("b", "z").path.status, "complete");
   for (const end of ["u", "v"]) {
     const uncertain = view("a", end).path;
-    assert.equal(uncertain.status, "partial");
-    assert.ok(uncertain.reasons.includes("unknown-output-function"));
-    assert.equal(uncertain.edgeIds.size, 0);
+    assert.equal(uncertain.status, "complete");
+    assert.deepEqual(uncertain.reasons, []);
+    assert.equal(uncertain.edgeIds.size, 2);
+    assert.equal(uncertain.ends[0].max, 1);
     assert.equal(view("other", end).path.status, "no-path");
   }
 });

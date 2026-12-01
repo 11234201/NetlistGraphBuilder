@@ -93,7 +93,7 @@ test("real half and full adders keep both output dependencies, including an omit
   }
 });
 
-test("verified tie cells produce constant boundaries with no fabricated data input", () => {
+test("verified tie cells retain their classification and output-only structural sources", () => {
   for (const [type, output] of [["LOGIC0_X1", "Z"], ["LOGIC1_X1", "Z"], ["sg13g2_tiehi", "L_HI"], ["sg13g2_tielo", "L_LO"]]) {
     const f = sample(type, [], [output]);
     assert.equal(f.node.inferenceSource, "builtin", type);
@@ -106,13 +106,13 @@ test("verified tie cells produce constant boundaries with no fabricated data inp
     const path = f.path(output);
     assert.equal(path.status, "complete");
     assert.equal(path.startCount, 1);
-    assert.equal(path.starts[0].boundary, "constant");
+    assert.equal(path.starts[0].boundary, "source");
     assert.deepEqual(path.starts[0].toTarget, { min: 0, max: 0 });
     assert.deepEqual(path.boundaryDiagnostics, []);
   }
 });
 
-test("registers, latches and stateful clock gates have explicit sequential categories", () => {
+test("registers, latches and stateful clock gates keep their types and traverse one structural level", () => {
   for (const [type, inputs, output, category] of [
     ["DFF_X1", ["D", "CK"], "Q", "dff"], ["DLH_X1", ["D", "G"], "Q", "latch"],
     ["CLKGATE_X1", ["CK", "E"], "GCK", "clock-gate"]
@@ -123,25 +123,29 @@ test("registers, latches and stateful clock gates have explicit sequential categ
     assert.equal(f.node.builtinInfo.category, category, type);
     assert.equal(f.node.pinDirections[output].direction, "output");
     const resolved = f.connectivity();
-    assert.equal(resolved.combinational, false);
-    assert.equal(resolved.dependencies.size, 0);
+    assert.equal(resolved.traversable, true);
+    assert.deepEqual(resolved.dependencies.get(output), sort(inputs));
     assert.equal(resolved.unknownOutputs.size, 0);
     assert.equal(f.path(output).status, "complete");
-    assert.deepEqual(sort(f.path(output).nodeIds), ["cell:G", "output:n_" + output]);
-    for (const input of inputs) assert.equal(f.path(output, ["input:n_" + input]).status, "no-path");
+    assert.deepEqual(sort(f.path(output).nodeIds), sort(["cell:G", ...inputs.map((input) => "input:n_" + input), "output:n_" + output]));
+    for (const input of inputs) {
+      const path = f.path(output, ["input:n_" + input]);
+      assert.equal(path.status, "complete");
+      assert.deepEqual(path.starts[0].toTarget, { min: 1, max: 1 });
+    }
   }
 });
 
-test("tri-state output functions cannot be mistaken for unconditionally active buffers", () => {
+test("tri-state classification remains distinct while structural data and enable inputs traverse", () => {
   const f = sample("TBUF_X1", ["A", "EN"], ["Z"]);
   assert.equal(f.node.inferenceSource, "builtin");
   assert.equal(f.node.builtinInfo.status, "three-state-or-inout");
   assert.equal(f.node.builtinInfo.category, "tri-state");
-  assert.equal(f.connectivity().combinational, false);
-  assert.equal(f.connectivity().dependencies.size, 0);
-  assert.equal(f.path("Z").nodeIds.has("input:n_A"), false);
-  assert.equal(f.path("Z").nodeIds.has("input:n_EN"), false);
-  assert.equal(f.path("Z", ["input:n_A"]).nodeIds.has("output:n_Z"), false);
+  assert.equal(f.connectivity().traversable, true);
+  assert.deepEqual(f.connectivity().dependencies.get("Z"), ["A", "EN"]);
+  assert.equal(f.path("Z").nodeIds.has("input:n_A"), true);
+  assert.equal(f.path("Z").nodeIds.has("input:n_EN"), true);
+  assert.equal(f.path("Z", ["input:n_A"]).status, "complete");
 });
 
 test("physical filler cells are identified without inventing logical terminals", () => {
@@ -151,7 +155,7 @@ test("physical filler cells are identified without inventing logical terminals",
   assert.equal(f.node.builtinInfo.category, "physical");
   assert.deepEqual(f.node.portDescriptors, []);
   assert.deepEqual(f.graph.edges, []);
-  assert.equal(f.connectivity().combinational, false);
+  assert.equal(f.connectivity().traversable, false);
   assert.equal(f.connectivity().dependencies.size, 0);
   assert.equal(f.connectivity().unknownOutputs.size, 0);
 });
@@ -174,30 +178,30 @@ test("similar names and mismatched scalar interfaces do not inherit a catalog ce
     const f = sample(type, ["A1", "A2"], ["ZN"]);
     assert.notEqual(f.node.inferenceSource, "builtin", type);
     assert.equal(f.node.builtinInfo, undefined, type);
-    assert.equal(f.connectivity().dependencies.size, 0, type);
+    assert.deepEqual(f.connectivity().dependencies.get("ZN"), ["A1", "A2"], type);
   }
   for (const inputs of [["A", "B"], ["A1", "A2", "EXTRA"]]) {
     const f = sample("AND2_X1", inputs, ["ZN"]);
     assert.equal(f.node.gateKind, "blackbox");
     assert.notEqual(f.node.inferenceSource, "builtin");
-    assert.equal(f.connectivity().dependencies.size, 0);
-    assert.equal(f.path("ZN").status, "partial");
+    assert.deepEqual(f.connectivity().dependencies.get("ZN"), sort(inputs));
+    assert.equal(f.path("ZN").status, "complete");
     assert.ok(f.graph.diagnostics.some((entry) => /builtin/.test(entry.code)));
   }
   const design = parseVerilog("module top(input a,input b,input c,output z); AND2_X1 G(.A1({a,b}),.A2(c),.ZN(z)); endmodule");
   const graph = buildSchematicGraph(design.modules[0]), node = graph.nodes.find((item) => item.id === "cell:G");
-  assert.equal(connectivity(graph, node).dependencies.size, 0);
-  assert.equal(netlistPathIndex(graph).query(query([], ["output:z"])).status, "partial");
+  assert.equal(connectivity(graph, node).traversable, true);
+  assert.equal(netlistPathIndex(graph).query(query([], ["output:z"])).status, "complete");
   assert.ok(graph.diagnostics.some((entry) => /builtin/.test(entry.code)));
 });
 
-test("missing or direction-overridden dependencies stay partial instead of becoming constants", () => {
+test("omitted pins are not fabricated and real direction ambiguity preserves valid structural inputs", () => {
   for (const inputs of [["A1"], []]) {
     const f = sample("AND2_X1", inputs, ["ZN"]);
-    assert.equal(f.connectivity().dependencies.size, 0);
+    assert.deepEqual(f.connectivity().dependencies.get("ZN"), inputs);
     const path = f.path("ZN");
-    assert.equal(path.status, "partial");
-    assert.ok(path.starts.every((row) => row.boundary !== "constant"));
+    assert.equal(path.status, "complete");
+    assert.ok(path.starts.every((row) => row.boundary === (inputs.length ? "input" : "source")));
   }
   for (const direction of ["unknown", "inout", "output"]) {
     const f = sample("AND2_X1", ["A1", "A2"], ["ZN"], {
@@ -206,8 +210,9 @@ test("missing or direction-overridden dependencies stay partial instead of becom
     assert.equal(f.node.inferenceSource, "builtin");
     assert.equal(f.node.pinDirections.A1.direction, direction);
     assert.equal(f.node.pinDirections.A1.source, "override");
-    assert.equal(f.connectivity().dependencies.has("ZN"), false);
-    assert.equal(f.path("ZN").status, "partial");
+    assert.deepEqual(f.connectivity().dependencies.get("ZN"), ["A2"]);
+    assert.equal(f.path("ZN").status, direction === "output" ? "complete" : "partial");
+    assert.equal(f.path("ZN").nodeIds.has("input:n_A2"), true);
     assert.equal(f.path("ZN").nodeIds.has("input:n_A1"), false);
   }
 });
@@ -238,20 +243,16 @@ test("escaped cell and pin spelling retains canonical matches and endpoint ident
   assert.deepEqual(sort(path.nodeIds), ["cell:G", "input:a", "input:b", "output:z"]);
 });
 
-test("explicit Liberty functions and missing functions outrank the built-in semantic table", () => {
+test("explicit Liberty metadata outranks builtin facts without limiting structural connectivity", () => {
   for (const functionText of ['function:"A1";', ""]) {
     const cellLibrary = library(`cell(AND2_X1){pin(A1){direction:input;}pin(A2){direction:input;}pin(ZN){direction:output;${functionText}}}`);
     const f = sample("AND2_X1", ["A1", "A2"], ["ZN"], { cellLibrary });
     assert.equal(f.node.inferenceSource, "library");
     assert.equal(f.connectivity().source, "library");
-    if (functionText) {
-      assert.deepEqual(f.connectivity().dependencies.get("ZN"), ["A1"]);
-      assert.deepEqual(sort(f.path("ZN").nodeIds), ["cell:G", "input:n_A1", "output:n_ZN"]);
-    } else {
-      assert.equal(f.connectivity().dependencies.size, 0);
-      assert.equal(f.path("ZN").status, "partial");
-      assert.ok(f.path("ZN").reasons.includes("unknown-output-function"));
-    }
+    assert.deepEqual(f.connectivity().dependencies.get("ZN"), ["A1", "A2"]);
+    assert.deepEqual(sort(f.path("ZN").nodeIds), ["cell:G", "input:n_A1", "input:n_A2", "output:n_ZN"]);
+    assert.equal(f.path("ZN").status, "complete");
+    assert.equal(f.node.libraryInfo.functions.ZN, functionText ? "A1" : undefined);
   }
 });
 
@@ -261,10 +262,10 @@ test("user configuration, node overrides and real modules keep their authority",
   } });
   for (const options of [{ cellConfig }, { overrides: { nodeProperties: { "cell:G": { gateKind: "blackbox" } } } }]) {
     const f = sample("AND2_X1", ["A1", "A2"], ["ZN"], options);
-    assert.equal(f.connectivity().combinational, false);
-    assert.equal(f.connectivity().dependencies.size, 0);
+    assert.equal(f.connectivity().traversable, true);
+    assert.deepEqual(f.connectivity().dependencies.get("ZN"), ["A1", "A2"]);
     assert.equal(f.path("ZN").status, "complete");
-    assert.deepEqual(sort(f.path("ZN").nodeIds), ["cell:G", "output:n_ZN"]);
+    assert.deepEqual(sort(f.path("ZN").nodeIds), ["cell:G", "input:n_A1", "input:n_A2", "output:n_ZN"]);
   }
   const design = parseVerilog(`module top(input a,input b,output z); AND2_X1 G(.A1(a),.A2(b),.ZN(z)); endmodule
     module AND2_X1(input A1,input A2,output ZN); assign ZN=A1; endmodule`);
@@ -273,8 +274,14 @@ test("user configuration, node overrides and real modules keep their authority",
   assert.equal(node.gateKind, "module");
   assert.equal(node.inferenceSource, "module-definition");
   assert.equal(node.builtinInfo, undefined);
-  assert.equal(connectivity(graph, node).boundary, "module");
-  assert.equal(netlistPathIndex(graph).query(query(["input:a"], ["output:z"])).status, "no-path");
+  assert.equal(connectivity(graph, node).traversable, true);
+  assert.equal(connectivity(graph, node).boundary, null);
+  for (const start of ["input:a", "input:b"]) {
+    const path = netlistPathIndex(graph).query(query([start], ["output:z"]));
+    assert.equal(path.status, "complete");
+    assert.deepEqual(sort(path.nodeIds), ["cell:G", start, "output:z"].sort());
+    assert.deepEqual(path.starts[0].toTarget, { min: 1, max: 1 }, "a submodule counts once without expanding its internals");
+  }
 });
 
 test("Cell Config defaults use the same verified kind and directions as the default graph", () => {
@@ -317,7 +324,7 @@ test("hierarchical templates and projected cells preserve recognized directions 
   assert.equal(legacy.cells[0].semantics.source, "rule");
 });
 
-test("per-output built-in dependencies do not invent cross-output paths", () => {
+test("builtin function metadata does not restrict current-level multi-output connectivity", () => {
   // A controlled descriptor isolates the adapter's contract from the catalog generator.
   const f = sample("SPLIT", ["A", "B"], ["Y", "Z"]);
   f.node.inferenceSource = "builtin";
@@ -326,21 +333,25 @@ test("per-output built-in dependencies do not invent cross-output paths", () => 
     outputs: { Y: ["A"], Z: ["B"] }, sourceFamilies: ["test-fixture"] };
   const saved = JSON.stringify(f.graph);
   freeze(f.graph);
-  assert.deepEqual([...f.connectivity().dependencies], [["Y", ["A"]], ["Z", ["B"]]]);
-  assert.deepEqual(sort(f.path("Y").nodeIds), ["cell:G", "input:n_A", "output:n_Y"]);
-  assert.deepEqual(sort(f.path("Z").nodeIds), ["cell:G", "input:n_B", "output:n_Z"]);
-  assert.equal(f.path("Z", ["input:n_A"]).status, "no-path");
-  assert.equal(f.path("Y", ["input:n_B"]).status, "no-path");
+  const resolved = f.connectivity();
+  assert.deepEqual([...resolved.dependencies], [["Y", ["A", "B"]], ["Z", ["A", "B"]]]);
+  assert.equal(resolved.dependencies.get("Y"), resolved.dependencies.get("Z"), "all outputs share a bounded structural fanin list");
+  assert.deepEqual(sort(f.path("Y").nodeIds), ["cell:G", "input:n_A", "input:n_B", "output:n_Y"]);
+  assert.deepEqual(sort(f.path("Z").nodeIds), ["cell:G", "input:n_A", "input:n_B", "output:n_Z"]);
+  assert.equal(f.path("Z", ["input:n_A"]).status, "complete");
+  assert.equal(f.path("Y", ["input:n_B"]).status, "complete");
   assert.equal(JSON.stringify(f.graph), saved);
   const partial = sample("SPLIT", ["A", "B"], ["Y", "Z"], {
     overrides: { cellPinDirections: { G: { A: "unknown" } } }
   });
   partial.node.inferenceSource = "builtin";
   partial.node.builtinInfo = f.node.builtinInfo;
-  assert.equal(partial.connectivity().dependencies.has("Y"), false);
+  assert.deepEqual(partial.connectivity().dependencies.get("Y"), ["B"]);
   assert.deepEqual(partial.connectivity().dependencies.get("Z"), ["B"]);
   assert.equal(partial.path("Y").status, "partial");
-  assert.equal(partial.path("Z").status, "complete", "an unresolved output must not poison independent proven outputs");
+  assert.equal(partial.path("Z").status, "partial", "unknown direction affects instance coverage, not the valid B paths");
+  assert.ok(partial.path("Y").nodeIds.has("input:n_B"));
+  assert.ok(partial.path("Z").nodeIds.has("input:n_B"));
 });
 
 function showPathController(graph) {
@@ -370,12 +381,10 @@ function showPathController(graph) {
     applyButton: () => panel.listeners.get("click")({ target: { closest: () => ({ dataset: { pathAction: "apply" } }) } }) };
 }
 
-test("unexpected built-in metadata failures retain the original error at the scoped Show Path operation", async () => {
+test("unexpected structural pin failures retain the original error at the scoped Show Path operation", async () => {
   const f = sample("AND2_X1", ["A1", "A2"], ["ZN"]);
-  const error = new Error("builtin dependency access failed", { cause: new Error("catalog read cause") });
-  f.node.builtinInfo = { ...f.node.builtinInfo, outputs: Object.defineProperty({}, "ZN", {
-    enumerable: true, get() { throw error; }
-  }) };
+  const error = new Error("structural pin access failed", { cause: new Error("port read cause") });
+  Object.defineProperty(f.node, "portDescriptors", { get() { throw error; } });
   assert.throws(() => f.connectivity(), (actual) => actual === error);
   const controller = showPathController(f.graph);
   await controller.run("path add", ["end", "output:n_ZN"]);

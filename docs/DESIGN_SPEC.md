@@ -129,9 +129,9 @@ Navigator 提供 Design、Objects 和 Analysis，有 BLIF 映射时可从 Names 
 
 Analysis 分为 Reconvergence 与 Blocks。前者列出拥有两条内部节点不相交路径的分叉/汇合对，点选后两条证明路径分别为蓝、橙，分叉与汇合外框为青色；详情按需计算相关路径并集。后者识别 XOR2/XNOR2/MUX2 的全部有限函数变体，列出根节点、边界输入、引脚映射、极性与外部用途；块成员及输入边界为紫色外框。保留原始 AIG，不折叠或替换节点。XOR/XNOR 按正相根函数命名；MUX 采用确定性的引脚/极性规范表示，出边取反不会重复计数。
 
-Netlist Single、Compare 两侧及 AIG Single 均支持独立的 Show Path。双端查询保留所有合法连接，单端查询自动列出另一端的组合边界。报告按端点展示到本次所选终点（或 Auto ends）的剩余级数，以及从查询起点到该点的级数（From start）。两者都给出最短和最长值。Focused 和画法只改变可见范围，导出 SVG 附带当前查询和端点摘要。无路径、歧义、组合环及预算超限按各自状态报告。
+Netlist Single、Compare 两侧及 AIG Single 均支持独立的 Show Path。双端查询保留所有合法连接，单端查询自动列出另一端的实际连接端点。Netlist 在当前层级按每个实例的输入→输出追踪，每穿过一个实例计一级，包含 BUF/INV、寄存器、黑盒和 module 实例；已知多输出单元也采用全部有效输入→输出的结构连接，不按内部功能依赖筛选，不递归展开子模块。结果不表示内部布尔可激活路径、内部逻辑深度、时钟周期或时延。AIG 保持 AND 节点加一级、反相边不加级的口径。报告按端点展示到本次所选终点（或 Auto ends）的剩余级数，以及从查询起点到该点的级数（From start）。两者都给出最短和最长值。Focused 和画法只改变可见范围，导出 SVG 附带当前查询和端点摘要。方向歧义、多驱动、实际未连接及预算超限仍报告 partial；环涉及的距离显示 unknown，无连接时报告不可达。
 
-Show Path 的查询编辑区有界滚动，Path information 使用 Navigator 剩余高度，窄侧栏中对象信息与行操作分行排列。报告标明已应用查询，级数以对齐字段和单位展示，提供最短/最长及计数口径说明。空白端点侧明确表示自动追踪；修改草稿后显示尚未应用提示，旧报告继续对应上次已应用查询。`From this start` 切换指定起点的距离观察；`Display boundaries` 仅表示 Focused 显示裁剪，与 `Unresolved logic boundaries` 的分析停止原因分开。
+Show Path 的查询编辑区有界滚动，Path information 使用 Navigator 剩余高度，窄侧栏中对象信息与行操作分行排列。报告标明已应用查询，级数以对齐字段和单位展示，提供最短/最长及计数口径说明。空白端点侧明确表示自动追踪；修改草稿后显示尚未应用提示，旧报告继续对应上次已应用查询。`From this start` 切换指定起点的距离观察；`Display boundaries` 仅表示 Focused 显示裁剪，与 `Unresolved logic boundaries` 中未解析的实际连接问题分开。未知单元功能本身不构成 Show Path 停止原因。
 
 Inspector 在正相根公式与引脚映射中统一展示等效输入极性。Root output uses 按接收端口或门输入槽列出该边传递的函数。MUX 的出边取反时翻转 D0、D1，保留选择信号。内部节点的外接支路单列。
 

@@ -111,33 +111,18 @@ test("folded aliases preserve the output dependency and canonical endpoint ident
 const unknownSource = `module top(input a,input other,output z); wire t;
   MYSTERY U(.A(a),.Y(t)); BUF V(.A(t),.Y(z)); endmodule`;
 
-test("unknown automatic boundaries explain incomplete coverage without inventing internal wires", () => {
+test("unknown cells traverse the current-level graph in both directions", () => {
   const doc = document(unknownSource);
-  const backward = view(doc, [], ["output:z"]).path;
-  assert.equal(backward.status, "partial");
-  assert.ok(backward.reasons.includes("unknown-cell-function"));
-  assert.deepEqual(sorted(backward.nodeIds), ["cell:U", "cell:V", "output:z"]);
-  assert.equal(backward.edgeIds.size, 2);
-  assert.equal(backward.boundaryDiagnosticCount, 1);
-  assert.equal(backward.boundaryDiagnosticsTruncated, false);
-  assert.equal(backward.boundaryDiagnostics.length, 1);
-  const diagnostic = backward.boundaryDiagnostics[0];
-  assert.equal(diagnostic.code, "unknown-cell-function");
-  assert.equal(diagnostic.nodeId, "cell:U");
-  assert.equal(diagnostic.cellType, "MYSTERY");
-  assert.equal(diagnostic.pin, "Y");
-  assert.match(diagnostic.label, /U/);
-  assert.ok(diagnostic.reason);
-  assert.ok(diagnostic.source);
-  const forward = view(doc, ["input:a"], []).path;
-  assert.equal(forward.status, "partial");
-  assert.deepEqual(sorted(forward.nodeIds), ["cell:U", "input:a"]);
-  assert.ok(forward.reasons.includes("unknown-cell-function"));
-  const crossing = view(doc, ["input:a"], ["output:z"]).path;
-  assert.equal(crossing.status, "partial");
-  assert.equal(crossing.nodeIds.size, 0);
-  assert.equal(crossing.edgeIds.size, 0);
-  assert.ok(crossing.reasons.includes("unknown-cell-function"));
+  for (const [starts, ends] of [[[], ["output:z"]], [["input:a"], []], [["input:a"], ["output:z"]]]) {
+    const path = view(doc, starts, ends).path;
+    assert.equal(path.status, "complete");
+    assert.deepEqual(path.reasons, []);
+    assert.deepEqual(sorted(path.nodeIds), ["cell:U", "cell:V", "input:a", "output:z"]);
+    assert.equal(path.edgeIds.size, 3);
+    assert.equal(path.boundaryDiagnosticCount, 0);
+    assert.deepEqual(path.starts[0].toTarget, { min: 2, max: 2 });
+    assert.equal(path.ends[0].max, 2);
+  }
   assert.equal(view(doc, ["input:other"], ["output:z"]).path.status, "no-path");
 });
 
@@ -158,22 +143,22 @@ test("explicit unknown input and output endpoints are valid boundaries, not auto
   }
 });
 
-test("registers and real module definitions remain intentional combinational boundaries", () => {
+test("registers and real modules traverse as single current-level instances", () => {
   const doc = document(`module top(input a,input ck,output q,output z);
     DFFR_X1 F(.D(a),.CK(ck),.Q(q)); AND2_X1 H(.A1(a),.A2(a),.ZN(z)); endmodule
-    module AND2_X1(input A1,input A2,output ZN); BUF G(.A(A1),.Y(ZN)); endmodule`);
-  for (const [output, cell, boundary] of [["q", "F", "dff"], ["z", "H", "module"]]) {
+    module AND2_X1(input A1,input A2,output ZN); wire t; BUF G(.A(A1),.Y(t)); INV J(.A(t),.Y(ZN)); endmodule`);
+  for (const [output, cell, sources] of [["q", "F", ["a", "ck"]], ["z", "H", ["a"]]]) {
     const result = view(doc, [], ["output:" + output]).path;
     assert.equal(result.status, "complete");
-    assert.deepEqual(sorted(result.nodeIds), ["cell:" + cell, "output:" + output]);
-    assert.equal(result.starts[0].boundary, boundary);
+    assert.deepEqual(sorted(result.nodeIds), ["cell:" + cell, ...sources.map((name) => "input:" + name), "output:" + output]);
+    assert.ok(result.starts.every((row) => row.boundary === "input"));
     assert.deepEqual(result.boundaryDiagnostics, []);
-    assert.equal(view(doc, ["input:a"], ["output:" + output]).path.status, "no-path");
+    assert.equal(view(doc, ["input:a"], ["output:" + output]).path.ends[0].max, 1);
   }
-  assert.equal(view(doc, ["input:ck"], ["output:q"]).path.status, "no-path");
+  assert.equal(view(doc, ["input:ck"], ["output:q"]).path.ends[0].max, 1);
 });
 
-test("explicit user boundaries and pin direction overrides outrank naming dependencies", () => {
+test("explicit types preserve traversal while pin direction overrides control connectivity", () => {
   const doc = document("module top(input a,input b,output z); AND2_X1 G(.A1(a),.A2(b),.ZN(z)); endmodule");
   const cellConfig = parseCellConfig({ kind: "netlist-cell-config", version: 1,
     cells: { AND2_X1: { gateKind: "BLACKBOX", pins: { A1: "input", A2: "input", ZN: "output" } } } });
@@ -183,27 +168,27 @@ test("explicit user boundaries and pin direction overrides outrank naming depend
   }]) {
     const result = view(doc, [], ["output:z"], options).path;
     assert.equal(result.status, "complete");
-    assert.deepEqual(sorted(result.nodeIds), ["cell:G", "output:z"]);
+    assert.deepEqual(sorted(result.nodeIds), ["cell:G", "input:a", "input:b", "output:z"]);
     assert.deepEqual(result.boundaryDiagnostics, []);
-    assert.equal(view(doc, ["input:a"], ["output:z"], options).path.status, "no-path");
+    assert.equal(view(doc, ["input:a"], ["output:z"], options).path.status, "complete");
   }
   const invalid = view(doc, [], ["output:z"], {
     graphOverrides: { cellPinDirections: { G: { A1: "unknown" } } }
   }).path;
   assert.equal(invalid.status, "partial");
   assert.ok(!invalid.nodeIds.has("input:a"));
-  assert.ok(invalid.reasons.includes("unverified-cell-pins"));
+  assert.ok(invalid.reasons.includes("ambiguous-pin-direction"));
   assert.equal(view(doc, [], ["output:z"]).path.nodeIds.size, 4, "a changed override must not poison a later full-graph index");
 });
 
-test("attached Liberty missing functions never fall back to a naming-based proof", () => {
+test("attached Liberty missing functions do not block structural traversal", () => {
   const doc = document("module top(input a,input b,output z); AND2_X1 G(.A1(a),.A2(b),.ZN(z)); endmodule");
   const cellLibrary = library('cell(AND2_X1){pin(A1){direction:input;}pin(A2){direction:input;}pin(ZN){direction:output;}}');
   const result = view(doc, [], ["output:z"], { cellLibrary }).path;
-  assert.equal(result.status, "partial");
-  assert.ok(result.reasons.includes("unknown-output-function"));
-  assert.deepEqual(sorted(result.nodeIds), ["cell:G", "output:z"]);
-  assert.equal(result.boundaryDiagnostics[0].pin, "ZN");
+  assert.equal(result.status, "complete");
+  assert.deepEqual(result.reasons, []);
+  assert.deepEqual(sorted(result.nodeIds), ["cell:G", "input:a", "input:b", "output:z"]);
+  assert.deepEqual(result.boundaryDiagnostics, []);
 });
 
 test("query construction preserves frozen source data, ordering and Focused-independent levels", () => {
@@ -226,10 +211,10 @@ test("query construction preserves frozen source data, ordering and Focused-inde
   assert.equal(JSON.stringify(doc), original);
 });
 
-test("unknown boundary diagnostics are deterministic, deduplicated and bounded", () => {
+test("unconnected input diagnostics are deterministic, deduplicated and bounded", () => {
   const count = SHOW_PATH_POLICY.maximumBoundaryDiagnostics + 5;
   const names = Array.from({ length: count }, (_, i) => "n" + i);
-  const cells = names.map((name, i) => `MYSTERY U${String(i).padStart(3, "0")}(.A(a),.Y(${name}));`);
+  const cells = names.map((name, i) => `MYSTERY U${String(i).padStart(3, "0")}(.A(),.Y(${name}));`);
   const inputs = names.map((name, i) => `.A${i}(${name})`).join(",");
   const doc = document(`module top(input a,output z); wire ${names.join(",")};
     ${cells.join("\n")} NAND${count} G(${inputs},.Y(z)); endmodule`);
@@ -242,4 +227,137 @@ test("unknown boundary diagnostics are deterministic, deduplicated and bounded",
   assert.equal(new Set(result.boundaryDiagnostics.map((row) => row.nodeId + "." + row.pin)).size, result.boundaryDiagnostics.length);
   const reversed = { ...full, nodes: [...full.nodes].reverse(), edges: [...full.edges].reverse() };
   assert.deepEqual(netlistPathIndex(reversed).query(query([], ["output:z"])).boundaryDiagnostics, result.boundaryDiagnostics);
+});
+
+test("register feedback retains members, bounds work and reports unknown cyclic distances", () => {
+  const doc = document(`module top(input a,input clk,output z,output clean); wire q,n;
+    OR2 merge(.A(a),.B(q),.Y(n)); DFF state(.D(n),.CK(clk),.Q(q));
+    BUF tail(.A(q),.Y(z)); INV separate(.A(a),.Y(clean)); endmodule`);
+  const path = view(doc, ["input:a"], ["output:z"]).path;
+  assert.equal(path.status, "partial");
+  assert.deepEqual(path.reasons, ["structural-cycle"]);
+  assert.deepEqual(sorted(path.nodeIds), ["cell:merge", "cell:state", "cell:tail", "input:a", "output:z"]);
+  assert.equal(path.starts[0].toTarget, null);
+  assert.equal(path.starts[0].distanceUnknown, true);
+  assert.equal(path.ends[0].max, null);
+  assert.equal(path.fromStart("input:a").get("output:z"), null);
+  assert.ok(path.work.reachableArcs < 100);
+  const clean = view(doc, ["input:a"], ["output:clean"]).path;
+  assert.equal(clean.status, "complete");
+  assert.deepEqual(clean.starts[0].toTarget, { min: 1, max: 1 });
+});
+
+test("wide modules use a linear junction and count the instance once without expanding it", () => {
+  const count = 256;
+  const inputs = Array.from({ length: count }, (_, i) => "I" + i);
+  const outputs = Array.from({ length: count }, (_, i) => "O" + i);
+  const doc = document(`module top(input a,output ${outputs.join(",")});
+    wide box(${inputs.map((pin) => `.${pin}(a)`).concat(outputs.map((pin) => `.${pin}(${pin})`)).join(",")}); endmodule
+    module wide(input ${inputs.join(",")},output ${outputs.join(",")}); endmodule`);
+  const path = view(doc, ["input:a"], []).path;
+  assert.equal(path.status, "complete");
+  assert.equal(path.endCount, count);
+  assert.equal(path.nodeIds.size, count + 2);
+  assert.equal(path.edgeIds.size, count * 2);
+  assert.equal(path.work.memberArcs, count * 4);
+  assert.ok(path.ends.every((row) => row.min === 1 && row.max === 1));
+});
+
+test("unknown input directions qualify affected queries without contaminating explicit pin stops or other branches", () => {
+  const doc = document(`module top(input a,input b,output z,output clean);
+    AND2 G(.A(a),.B(b),.Y(z)); BUF V(.A(a),.Y(clean)); endmodule`);
+  const full = freeze(netlistFeature.queryView(doc, { unitId: "top" }, {
+    graphOverrides: { cellPinDirections: { G: { A: "unknown" } } }
+  }).fullGraph);
+  const before = structuredClone(full), index = netlistPathIndex(full);
+  const affected = index.query(query(["input:a"], ["output:z"]));
+  assert.equal(affected.status, "partial");
+  assert.deepEqual(affected.reasons, ["ambiguous-pin-direction"]);
+  assert.equal(affected.nodeIds.size, 0, "coverage cuts must not fabricate a path through an unknown pin");
+  assert.equal(affected.edgeIds.size, 0);
+  assert.ok(affected.boundaryDiagnostics.some((row) => row.nodeId === "cell:G" && row.pin === "A"
+    && row.code === "ambiguous-pin-direction"));
+  assert.equal(affected.ends[0].max, null);
+  const knownInput = index.query(query(["input:b"], [pin("G", "B")]));
+  assert.equal(knownInput.status, "complete");
+  assert.deepEqual(knownInput.boundaryDiagnostics, []);
+  assert.equal(knownInput.ends[0].max, 0, "stopping at the input pin does not traverse the instance");
+  const clean = index.query(query(["input:a"], ["output:clean"]));
+  assert.equal(clean.status, "complete");
+  assert.deepEqual(clean.boundaryDiagnostics, []);
+  assert.deepEqual(clean.starts[0].toTarget, { min: 1, max: 1 });
+  assert.deepEqual(full, before);
+});
+
+test("an instance with no usable output reports direction ambiguity while known input endpoints remain valid", () => {
+  const doc = document(`module top(input a,output z,output clean);
+    BUF G(.A(a),.Y(z)); BUF V(.A(a),.Y(clean)); endmodule`);
+  const full = freeze(netlistFeature.queryView(doc, { unitId: "top" }, {
+    graphOverrides: { cellPinDirections: { G: { Y: "unknown" } } }
+  }).fullGraph);
+  const before = structuredClone(full), index = netlistPathIndex(full);
+  for (const ends of [[], ["output:z"], [pin("G", "Y")]]) {
+    const affected = index.query(query(["input:a"], ends));
+    assert.equal(affected.status, "partial");
+    assert.ok(affected.reasons.includes("ambiguous-pin-direction"));
+    assert.ok(affected.boundaryDiagnostics.some((row) => row.nodeId === "cell:G" && row.pin === "Y"
+      && row.code === "ambiguous-pin-direction"));
+    assert.ok(!affected.levels.has(pin("G", "Y")), "coverage must not assign a real level to the unresolved output");
+    if (ends.length) assert.equal(affected.nodeIds.size, 0);
+  }
+  const stop = index.query(query(["input:a"], [pin("G", "A")]));
+  assert.equal(stop.status, "complete");
+  assert.deepEqual(stop.boundaryDiagnostics, []);
+  assert.equal(stop.ends[0].max, 0);
+  const clean = index.query(query(["input:a"], ["output:clean"]));
+  assert.equal(clean.status, "complete");
+  assert.deepEqual(clean.boundaryDiagnostics, []);
+  assert.deepEqual(clean.starts[0].toTarget, { min: 1, max: 1 });
+  assert.deepEqual(full, before);
+});
+
+test("missing and unsupported input connections have scoped diagnostics in default and legacy projections", () => {
+  for (const [connection, reason] of [["", "The input pin is unconnected."],
+    ["a & b", "The input connection uses an unsupported expression."]]) {
+    const doc = document(`module top(input a,input b,output z,output clean);
+      BUF G(.A(${connection}),.Y(z)); BUF V(.A(a),.Y(clean)); endmodule`);
+    for (const options of [{}, { builtinCellRecognition: false }, { preserveLegacyProjection: true }]) {
+      const full = freeze(netlistFeature.queryView(doc, { unitId: "top" }, options).fullGraph);
+      const before = structuredClone(full), index = netlistPathIndex(full);
+      const affected = index.query(query([], ["output:z"]));
+      assert.equal(affected.status, "partial");
+      assert.deepEqual(affected.reasons, ["unverified-cell-pins"]);
+      assert.equal(affected.boundaryDiagnosticCount, 1);
+      assert.deepEqual(affected.boundaryDiagnostics.map((row) => [row.code, row.nodeId, row.pin, row.reason]),
+        [["unverified-cell-pins", "cell:G", "A", reason]]);
+      assert.ok(!affected.nodeIds.has("input:a") && !affected.nodeIds.has("input:b"),
+        "unsupported expressions must not fabricate net connections");
+      const fromOutput = index.query(query([pin("G", "Y")], ["output:z"]));
+      assert.equal(fromOutput.status, "complete", "an explicit output start excludes its upstream connection issue");
+      assert.deepEqual(fromOutput.boundaryDiagnostics, []);
+      const clean = index.query(query(["input:a"], ["output:clean"]));
+      assert.equal(clean.status, "complete");
+      assert.deepEqual(clean.boundaryDiagnostics, []);
+      assert.deepEqual(full, before, "query-only checks must preserve the source graph, including legacy descriptors");
+      if (options.builtinCellRecognition === false || options.preserveLegacyProjection) {
+        assert.ok(full.nodes.find((node) => node.id === "cell:G").portDescriptors.every((port) => !Object.hasOwn(port, "connectionIssue")));
+      }
+    }
+  }
+});
+
+test("an unresolved terminal on an already driven internal net remains a scoped coverage ambiguity", () => {
+  const doc = document(`module top(input a,input b,output z,output clean);
+    BUF G(.A(a),.Y(z)); BUF K(.A(b),.Y(z)); BUF V(.A(a),.Y(clean)); endmodule`);
+  const options = { graphOverrides: { cellPinDirections: { G: { Y: "unknown" } } } };
+  for (const starts of [[], ["input:a"]]) {
+    const path = view(doc, starts, ["output:z"], options).path;
+    assert.equal(path.status, "partial");
+    assert.ok(path.reasons.includes("ambiguous-pin-direction"));
+    assert.ok(path.boundaryDiagnostics.some((row) => row.nodeId === "cell:G" && row.pin === "Y"));
+    if (starts.length) assert.equal(path.nodeIds.size, 0, "coverage does not invent a real output connection");
+  }
+  const clean = view(doc, ["input:a"], ["output:clean"], options).path;
+  assert.equal(clean.status, "complete");
+  assert.deepEqual(clean.boundaryDiagnostics, []);
 });

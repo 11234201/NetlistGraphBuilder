@@ -5,8 +5,8 @@ import { createStandaloneSvg } from "../../src/render/svgExport.js";
 import { bindShowPath } from "../../src/ui/show_path_controller.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 
-const diagnostic = { code: "unknown-cell-function", nodeId: "cell:U<1>", label: "U<1>.Z", cellType: "CUSTOM<2>",
-  pin: "Z", source: "unknown", reason: "No verified combinational dependency is available for this cell." };
+const diagnostic = { code: "unverified-cell-pins", nodeId: "cell:U<1>", label: "U<1>.Z", cellType: "CUSTOM<2>",
+  pin: "Z", source: "unknown", reason: "The input pin is unconnected." };
 function result(diagnostics = [diagnostic], count = diagnostics.length) {
   return { status: "partial", reasons: [diagnostic.code], nodeIds: new Set(["cell:U<1>"]), edgeIds: new Set(),
     starts: [], ends: [], startCount: 0, endCount: 1, automaticStarts: true, automaticEnds: false,
@@ -56,13 +56,13 @@ function controller(path, apply, services = {}) {
       diagnostic: { ...state.diagnostic, documentId: "document:2" } }; } };
 }
 
-test("unresolved logical boundaries have the same bounded text in the panel and SVG", async () => {
+test("unresolved connections have the same bounded text in the panel and SVG", async () => {
   const path = result(), lines = pathBoundaryReportLines(path), f = controller(path);
   await f.run("path add", ["end", "output:z"]);
   const report = await f.run("path apply");
   const html = f.get("pathReportBody").innerHTML;
   assert.match(html, /Unresolved logic boundaries \(1\)/);
-  assert.match(html, /U&lt;1&gt;\.Z.*CUSTOM&lt;2&gt;.*pin Z.*No verified combinational dependency/);
+  assert.match(html, /U&lt;1&gt;\.Z.*CUSTOM&lt;2&gt;.*pin Z.*The input pin is unconnected/);
   assert.match(html, /Display boundaries \(0\)/, "Focused display boundaries remain a distinct report");
   assert.doesNotMatch(html, /U<1>|CUSTOM<2>/);
   assert.match(f.get("pathMessage").textContent, /Partial path.*unresolved logic boundaries/);
@@ -137,7 +137,7 @@ function completeResult() {
     fromStart: () => new Map([[end.id, { min: 2, max: 3 }]]) };
 }
 
-test("report separates names, logic-level fields and row actions while escaping object text", async () => {
+test("report explains structural levels and separates names, fields and actions while escaping object text", async () => {
   const f = controller(completeResult());
   await f.run("path add", ["end", "output:z"]);
   await f.run("path apply");
@@ -148,7 +148,15 @@ test("report separates names, logic-level fields and row actions while escaping 
   assert.match(html, /<dt[^>]*>From start<\/dt>\s*<dd[^>]*>0 levels<\/dd>/);
   assert.match(html, /class="path-row-actions"/);
   assert.match(html, /From this start/);
-  assert.match(html, /logic levels/i);
+  assert.match(html, /Levels count traversed nodes, not time/);
+  assert.match(html, /Netlist follows current-level input-to-output connections/);
+  assert.match(html, /Each instance adds one level, including BUF\/INV, registers, black boxes and module instances/);
+  assert.match(html, /Module contents are not expanded/);
+  assert.match(html, /structural connectivity, not a proof of Boolean activation or internal logic depth/);
+  assert.match(html, /AIG counts AND nodes; inverted edges add no level/);
+  assert.match(html, /Ambiguous directions, multiple drivers or missing connections can make a result partial/);
+  assert.match(html, /Cycles can make distances unknown/);
+  assert.doesNotMatch(html, /each combinational cell/);
   await f.click("from");
   html = f.get("pathReportBody").innerHTML;
   assert.match(html, /From a&lt;0&gt;/);

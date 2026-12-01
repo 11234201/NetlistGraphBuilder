@@ -4,7 +4,7 @@ import { resolveCellSemantics } from "../infer/cell_semantics.js";
 import { builtinCellTitle } from "../infer/builtin_cells.js";
 import { getNetDisplayName, getPortDisplayName, getPinNetReferences, isExpandableRange, vectorRangeDiagnostic } from "./model.js";
 import { isInvertingOutputGate } from "../infer/defaultCellRules.js";
-import { getPinConnectionEndpoints } from "./pin_connections.js";
+import { getPinConnectionEndpoints, getPinConnectionIssue } from "./pin_connections.js";
 
 export function buildSchematicGraph(module, options = {}) {
   const overrides = normalizeGraphOverrides(options.overrides);
@@ -146,7 +146,7 @@ export function buildSchematicGraph(module, options = {}) {
           pin: endpoint.pin,
           rawPin: pin.pin,
           ...(options.builtinCellRecognition !== false && !endpoints.length ? {
-            connectionIssue: pin.connection?.kind === "unsupported" ? "unsupported-pin-expression" : "unconnected-pin"
+            connectionIssue: getPinConnectionIssue(pin, endpoints)
           } : {}),
           direction: rule.direction,
           role: rule.role,

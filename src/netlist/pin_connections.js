@@ -14,3 +14,7 @@ export function getPinConnectionEndpoints(pin) {
     connectionIndex: index
   }));
 }
+
+export function getPinConnectionIssue(pin, endpoints = getPinConnectionEndpoints(pin)) {
+  return endpoints.length ? null : pin.connection?.kind === "unsupported" ? "unsupported-pin-expression" : "unconnected-pin";
+}

@@ -121,52 +121,29 @@ test("Auto Cell Config round trips preserve compound and adder dependencies afte
   }
 });
 
-test("explicit BLACKBOX configurations remain deliberate path boundaries", () => {
+test("explicit BLACKBOX configurations retain their drawing kind and structural paths", () => {
   for (const [type, , inputs, outputs] of cases) {
     const cellConfig = parseCellConfig({ kind: "netlist-cell-config", version: 1,
       cells: { [type]: { gateKind: "BLACKBOX", displayName: type, pins: {} } } });
     const sample = fixture(type, inputs, outputs, { cellConfig });
     assert.equal(sample.node.gateKind, "blackbox");
     assert.equal(sample.node.inferenceSource, "user-config");
-    for (const output of outputs) {
-      const path = query(sample.graph, [], output);
-      assert.equal(path.status, "complete");
-      assert.deepEqual(path.starts.map((row) => [row.id, row.boundary, row.toTarget]),
-        [[pinId(output), "blackbox", { min: 1, max: 1 }]]);
-      assert.equal(path.nodeIds.has("cell:before"), false);
-      assert.deepEqual(path.boundaryDiagnostics, []);
-      assert.equal(query(sample.graph, ["input:n_" + inputs[0]], output).status, "no-path");
-    }
-    assert.deepEqual(sample.design, sample.original);
+    assertTraversable(sample);
   }
 });
 
-test("explicit combinational categories without dependencies report partial paths instead of silent boundaries", () => {
+test("explicit descriptive categories traverse without requiring Boolean dependencies", () => {
   const type = "MANUAL_CELL";
   for (const gateKind of ["COMPLEX", "MULTI-OUTPUT", "ADDER", "EQ", "LOGIC_NOT"]) {
     const cellConfig = parseCellConfig({ kind: "netlist-cell-config", version: 1,
       cells: { [type]: { gateKind, displayName: type, pins: { A: "input", B: "input", Y: "output" } } } });
     const sample = fixture(type, ["A", "B"], ["Y"], { cellConfig });
-    const before = structuredClone(sample.graph);
-    freeze(sample.graph);
-    for (const starts of [[], ["input:n_A"]]) {
-      const path = query(sample.graph, starts, "Y");
-      assert.equal(path.status, "partial", gateKind);
-      assert.ok(path.reasons.includes("unknown-cell-function"), gateKind);
-      const diagnostic = path.boundaryDiagnostics.find((item) => item.code === "unknown-cell-function");
-      assert.ok(diagnostic, gateKind);
-      assert.equal(diagnostic.nodeId, "cell:G");
-      assert.equal(diagnostic.cellType, type);
-      assert.equal(diagnostic.pin, "Y");
-      assert.equal(diagnostic.source, "user-config");
-      assert.equal(path.nodeIds.has("cell:before"), false, "unknown dependencies never invent a path through the cell");
-    }
-    assert.deepEqual(sample.graph, before);
-    assert.deepEqual(sample.design, sample.original);
+    assert.equal(sample.node.gateKind, gateKind.toLowerCase());
+    assertTraversable(sample);
   }
 });
 
-test("explicit constants are zero-cost path sources with no input dependency", () => {
+test("output-only instances are structural sources without a fabricated input", () => {
   const design = parseVerilog("module top(output z); wire fixed; MANUAL_CONST G(.Y(fixed)); BUF tail(.A(fixed),.Y(z)); endmodule");
   const original = structuredClone(design);
   freeze(design);
@@ -179,7 +156,7 @@ test("explicit constants are zero-cost path sources with no input dependency", (
   assert.equal(graph.nodes.find((node) => node.id === "cell:G").gateKind, "constant");
   assert.equal(path.status, "complete");
   assert.deepEqual(path.starts.map((row) => [row.id, row.boundary, row.toTarget]),
-    [[pinId("Y"), "constant", { min: 1, max: 1 }]]);
+    [[pinId("Y"), "source", { min: 1, max: 1 }]]);
   assert.deepEqual([path.ends[0].min, path.ends[0].max], [1, 1]);
   assert.deepEqual(sorted(path.nodeIds), ["cell:G", "cell:tail", "output:z"]);
   assert.deepEqual(path.boundaryDiagnostics, []);
@@ -187,32 +164,23 @@ test("explicit constants are zero-cost path sources with no input dependency", (
   assert.deepEqual(design, original);
 });
 
-test("explicit latch and sequential categories retain intentional path boundaries", () => {
+test("explicit register, latch and sequential instances each count as one structural level", () => {
   const type = "MANUAL_CELL";
-  for (const gateKind of ["LATCH", "SEQUENTIAL", "CLOCK-GATE"]) {
+  for (const gateKind of ["REGISTER", "LATCH", "SEQUENTIAL", "CLOCK-GATE"]) {
     const cellConfig = parseCellConfig({ kind: "netlist-cell-config", version: 1,
       cells: { [type]: { gateKind, displayName: type, pins: { A: "input", Y: "output" } } } });
     const sample = fixture(type, ["A"], ["Y"], { cellConfig });
-    const before = structuredClone(sample.graph);
-    freeze(sample.graph);
-    const path = query(sample.graph, [], "Y");
-    assert.equal(path.status, "complete", gateKind);
-    assert.deepEqual(path.starts.map((row) => [row.id, row.boundary, row.toTarget]),
-      [[pinId("Y"), gateKind.toLowerCase(), { min: 1, max: 1 }]]);
-    assert.deepEqual(path.boundaryDiagnostics, []);
-    assert.equal(path.nodeIds.has("cell:before"), false);
-    assert.equal(query(sample.graph, ["input:n_A"], "Y").status, "no-path");
-    assert.deepEqual(sample.graph, before);
-    assert.deepEqual(sample.design, sample.original);
+    assert.equal(sample.node.gateKind, gateKind === "REGISTER" ? "dff" : gateKind.toLowerCase());
+    assertTraversable(sample);
   }
 });
 
-test("ambiguous names and mismatched compound interfaces stop with scoped diagnostics", () => {
-  for (const [type, inputs, diagnosticCode, pathCode] of [
-    ["PREFIX_AOI21_OAI21_SUFFIX", ["A", "B1", "B2"], "naming-ambiguous", "unknown-cell-function"],
-    ["PREFIX_AOI21_SUFFIX", ["A", "B1"], "naming-interface-mismatch", "unverified-cell-pins"],
-    ["PREFIX_OAI21_SUFFIX", ["A", "B1"], "naming-interface-mismatch", "unverified-cell-pins"],
-    ["AOI21_X1", ["A1", "A2", "B"], "builtin-interface-mismatch", "unverified-cell-pins"]
+test("naming and interface diagnostics do not remove structurally connected paths", () => {
+  for (const [type, inputs, diagnosticCode] of [
+    ["PREFIX_AOI21_OAI21_SUFFIX", ["A", "B1", "B2"], "naming-ambiguous"],
+    ["PREFIX_AOI21_SUFFIX", ["A", "B1"], "naming-interface-mismatch"],
+    ["PREFIX_OAI21_SUFFIX", ["A", "B1"], "naming-interface-mismatch"],
+    ["AOI21_X1", ["A1", "A2", "B"], "builtin-interface-mismatch"]
   ]) {
     const sample = fixture(type, inputs, ["ZN"]);
     assert.equal(sample.node.gateKind, "blackbox", type);
@@ -223,26 +191,15 @@ test("ambiguous names and mismatched compound interfaces stop with scoped diagno
     assert.equal(diagnostic.cellType, type);
     assert.ok(diagnostic.span.line > 0);
     assert.ok(diagnostic.span.column > 0);
-    const path = query(sample.graph, [], "ZN");
-    assert.equal(path.status, "partial", type);
-    const boundary = path.boundaryDiagnostics.find((item) => item.code === pathCode);
-    assert.ok(boundary, type + ": missing " + pathCode);
-    assert.equal(boundary.nodeId, "cell:G");
-    assert.equal(boundary.cellType, type);
-    assert.equal(boundary.pin, "ZN");
-    assert.equal(path.nodeIds.has("cell:before"), false);
-    assert.deepEqual(sample.design, sample.original);
+    assertTraversable(sample);
   }
 });
 
-test("basic gate affixes retain their previous heuristic dependency boundary", () => {
+test("heuristic gate names still traverse effective structural pins", () => {
   const sample = fixture("PREFIX_AND2_SUFFIX", ["A1", "A2"], ["ZN"]);
   assert.equal(sample.node.gateKind, "and");
   assert.equal(sample.node.namingInference.semanticConfidence, "heuristic");
-  const path = query(sample.graph, [], "ZN");
-  assert.equal(path.status, "partial");
-  assert.equal(path.boundaryDiagnostics[0].code, "unknown-cell-function");
-  assert.equal(path.nodeIds.has("cell:before"), false);
+  assertTraversable(sample);
 });
 
 test("frozen Simple projections retain legacy kinds, bubbles and editor defaults", () => {

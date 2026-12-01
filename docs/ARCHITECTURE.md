@@ -331,7 +331,7 @@ ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的
 
 `infer/cell_semantics.js` 是普通图与层次模板的共享字段解析入口。真实 module 定义保持身份和已声明方向；leaf 方向顺序为 override → user-config → library → builtin（无附件时）→ rule/fallback，显式 unknown 保留。缺失接口和冲突产出诊断；`internal` 与 `pg_pin` 不参与外部数据连线。顺序/三态与未知 function 保守显示，显式附件的原始 function 保留。
 
-Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，仅应用保存的显示名称与显式引脚方向覆盖。编辑器按 canonical pin 汇总，显示拼写差异不生成重复接口；新建内置类型或受支持的命名接口定义默认选择 Auto，保存时只保留相对自动方向修改的引脚。显式 `BLACKBOX` 仍拥有优先级，旧定义不会被自动改写，Simple 的默认编辑行为保持不变。浏览器和 Python 服务共同接受扩展的门类别；手选复杂/多输出等类别而没有功能依赖时，Show Path 返回 partial 及语义停止诊断，不能伪装成完整路径。
+Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，仅应用保存的显示名称与显式引脚方向覆盖。编辑器按 canonical pin 汇总，显示拼写差异不生成重复接口；新建内置类型或受支持的命名接口定义默认选择 Auto，保存时只保留相对自动方向修改的引脚。显式 `BLACKBOX` 仍拥有优先级，旧定义不会被自动改写，Simple 的默认编辑行为保持不变。浏览器和 Python 服务共同接受扩展的门类别。Show Path 使用已经解析的引脚方向和实际连接追踪当前层级，不要求类型具有已知功能依赖。
 
 内置目录按 IR 的 canonical cell 名精确匹配，不再次去除转义前缀，并校验实际连接的标量引脚；可省略未连接的输出/电源，但缺失或被覆盖为未知的依赖输入不能证明组合贯穿。同名语义冲突从目录排除并禁止重新落入命名猜测；不匹配接口产生 `builtin-interface-mismatch`。门外形遵循独立的 `Gate symbols` 选项，默认 `rectangle`；`conventional` 为 AND/NAND/OR/NOR/XOR/XNOR/BUF/INV 提供标准符号。复合门使用明确类型和矩形，AOI/OAI 带输出反相泡；`builtinInfo` 继续保留类别、来源族和逐输出输入集合。Liberty 对正输入、无重复依赖的两级 AND-OR/OR-AND 及整体反相按 AST 识别 AO/OA/AOI/OAI，其余函数保留复杂或不支持状态；已知常量、锁存器、其它顺序、三态及有函数的多输出接口也保留明确类型。Simple 使用兼容 kind/status，源 Library IR 不被重写。显式 module、Cell Config、实例覆盖与 Liberty 附件保留优先级。
 
@@ -365,13 +365,15 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 ### Show Path 查询边界
 
-`analysis/path_query.js` 在领域适配器提供的有向连通图上做多源正向、反向可达和拓扑动态规划。Netlist 的输出 pin 独立计价，AIG 的反相属性及名称绑定保留在领域投影中。源图身份限定索引的生命周期，显式端点限定一次结果复用。每次查询从所选 Ends 或解析出的 Auto ends 反向计算各点到本次终点的最短和最长级数。查询提取路径成员并正向计算从起点到各点的级数，两种距离都先于 Focused 生成。布局使用真实可见成员与显示边界，结构分析仅使用可见的真实连接。
+`analysis/path_query.js` 在领域适配器提供的有向连通图上做多源正向、反向可达和拓扑动态规划。Netlist 保留 pin 身份，每穿过一个当前层级实例计一级；AIG 的反相属性及名称绑定保留在领域投影中。源图身份限定索引的生命周期，显式端点限定一次结果复用。每次查询从所选 Ends 或解析出的 Auto ends 反向计算各点到本次终点的最短和最长级数。查询提取路径成员并正向计算从起点到各点的级数，两种距离都先于 Focused 生成。布局使用真实可见成员与显示边界，结构分析仅使用可见的真实连接。
 
-Netlist Show Path 的逐输出组合依赖由 `infer/cell_connectivity.js` 只读解析，与绘图 `gateKind` 和重收敛角色分离。Liberty 函数与内置目录保留各输出的独立输入集合，常量输出使用空依赖。无库命名只消费同一个兜底入口给出的证据：基础门的任意前后缀候选仍只是启发式；AO/OA/AOI/OAI 的明确核心加已验证的分组标量接口允许组合贯穿，兼容两种字母组顺序和单输入组的有/无编号形式。FA/HA 的标准命名与接口也允许组合贯穿；一般 ADD/EQ/LOGIC_NOT 名称不提供未经验证的依赖。所有接口模板归属 `defaultCellRules.js`，分析层不另建门名匹配。Simple 保持原命名证据及投影。模块身份、显式类型/方向覆盖及配置的既有优先级保留，附件中缺失或不支持的函数不能被内置目录静默替代。相同源图的分析不修改 IR、布局输入或 Simple 策略；替换库、配置或覆盖后，既有全图身份更新使路径索引失效。
+Netlist Show Path 通过 `infer/cell_connectivity.js` 的共享结构连接解析读取已解析的引脚方向和实际连接，不重新识别门名，也不使用命名置信度、`gateKind` 或逐输出功能依赖筛选路径。每个实例的有效输入均可连接到其有效输出，包括已知多输出单元、寄存器、黑盒和真实 module 实例；子模块内容不递归展开。输入和输出通过实例内部的线性规模 junction 连接，避免构造输入数乘输出数的边集。该结果表示当前层级的节点连通性，不承诺内部布尔可激活路径、内部逻辑深度、时钟周期或时延。功能推断与重收敛分析保留各自的语义边界。模块身份、显式类型/方向覆盖及配置的既有优先级仍由共享解析入口处理；相同源图的分析不修改 IR、默认无查询布局输入或 Simple 算法与策略。替换库、配置或覆盖后，既有全图身份更新使路径索引失效。
 
-无法证明的组合贯穿只用于判断查询覆盖是否完整，不作为路径成员。自动追踪或双端连接被未知依赖阻断时产生 `partial` 及语义停止诊断；寄存器/模块边界和用户明确选择的合法黑盒起终点保留原边界语义。结果的 `boundaryDiagnostics` 最多保留 `SHOW_PATH_POLICY.maximumBoundaryDiagnostics` 条，并以 `boundaryDiagnosticCount`、`boundaryDiagnosticsTruncated` 表示总量与截断。UI 和 SVG 使用共享纯文本格式器展示单元、类型、pin、原因与推断来源，不将这些逻辑边界混入 Focused 的显示边界计数。`show-path.apply` 拥有者按查询聚合一次 warning，日志样本用 `inference` 保留来源类别以兼容既有脱敏器；错误仍通过 `details.error` 保留原异常，取消和过期查询不记录新画布的失败。
+未知功能、寄存器、黑盒及模块身份本身不截断 Show Path，也不使结果降为 `partial`。方向未知或歧义、inout、多驱动及实际未连接等无法解析的连接仍产生 `partial` 与具体诊断，不补造缺失连接；反馈环涉及的距离标为 unknown，不能伪装成精确的最长级数。结果的 `boundaryDiagnostics` 最多保留 `SHOW_PATH_POLICY.maximumBoundaryDiagnostics` 条，并以 `boundaryDiagnosticCount`、`boundaryDiagnosticsTruncated` 表示总量与截断。UI 和 SVG 使用共享纯文本格式器展示单元、类型、pin、原因与推断来源；`Unresolved logic boundaries` 保留这些连接诊断，与 Focused 的显示边界计数分开。`show-path.apply` 拥有者按查询聚合一次 warning，日志样本用 `inference` 保留来源类别以兼容既有脱敏器；错误仍通过 `details.error` 保留原异常，取消和过期查询不记录新画布的失败。
 
 AIG Search-first 会话保留完整源索引，空显示图跳过 DOT 投影与 Graphviz 调用。会话的布局策略记录是否延迟全图布局，清空筛选和刷新时按该策略恢复。
+
+不支持的连接表达式没有可用的结构引用，查询不会重新解析原文或猜边。已知目标逆锥中的这类输入缺口、已知起点下游的这类输出缺口，可以使尚未证明的端点连接标为 `reachabilityUnknown`；已证明的路径成员和级数仍保留。UI 与 SVG 显示连接未知，日志定位真实连接 pin。实际起点不可达的反馈分量仍可属于终点逆锥，但从起点计算级数只使用实际起点可达的子图，与逐起点报告保持一致。
 
 `ViewSession.showPath` 独立于 Whole/Focused。候选工作区通过当前文档、会话和请求代次校验，渲染成功后提交查询和历史。Netlist Compare 左右侧分别持有端点。含路径的 Netlist Golden 使用 v4，AIG 刷新存档使用 v2。恢复路径时核对来源指纹。旧格式默认关闭路径。
 

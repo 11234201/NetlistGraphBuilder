@@ -37,7 +37,7 @@ test("known built-in families have explicit kinds without rewriting audited cata
   assert.equal(findBuiltinCell("DFF_X1"), builtinCellCatalog.DFF_X1);
 });
 
-test("explicit built-in kinds preserve per-output Show Path dependencies", () => {
+test("explicit built-in kinds preserve metadata while Show Path uses every structural input", () => {
   for (const [type, kind] of examples.filter(([, kind]) => ["aoi", "oai", "ao", "oa", "fa", "ha", "complex", "multi-output"].includes(kind))) {
     const cell = findBuiltinCell(type);
     const dataPins = Object.entries(cell.pins).filter(([, pin]) => !pin.role && ["input", "output"].includes(pin.direction));
@@ -46,7 +46,8 @@ test("explicit built-in kinds preserve per-output Show Path dependencies", () =>
     const graph = buildSchematicGraph(module), node = graph.nodes.find((item) => item.id === "cell:G");
     assert.equal(node.gateKind, kind, type);
     assert.equal(node.inferenceSource, "builtin", type);
-    for (const [output, inputs] of Object.entries(cell.outputs)) {
+    const inputs = dataPins.filter(([, pin]) => pin.direction === "input").map(([name]) => name);
+    for (const output of Object.keys(cell.outputs)) {
       const path = netlistPathIndex(graph).query({ enabled: true, starts: [], ends: ["output:n_" + output] });
       assert.equal(path.status, "complete", `${type}.${output}`);
       assert.equal(path.startCount, inputs.length, `${type}.${output}`);

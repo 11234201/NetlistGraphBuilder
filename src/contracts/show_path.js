@@ -30,7 +30,8 @@ export function levelText(row) {
   const range = (min, max) => min === max ? String(min) : min + "…" + max;
   const remaining = row.distanceUnknown ? "unknown" : row.toTarget ? range(row.toTarget.min, row.toTarget.max) : "unreachable";
   const fromStart = row.min == null ? "—" : range(row.min, row.max);
-  return row.distanceLabel + " " + remaining + " · From start " + fromStart + (row.partial ? " · partial" : "");
+  return row.distanceLabel + " " + remaining + " · From start " + fromStart + (row.partial ? " · partial" : "") +
+    (row.reachabilityUnknown ? " · connection unknown" : "");
 }
 
 // Plain text shared by the visible report and SVG export. Escaping belongs to

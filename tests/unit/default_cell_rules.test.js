@@ -34,7 +34,7 @@ test("one fallback recognizes leading and embedded gate cores with arbitrary adj
     assert.equal(cellOf(graph).namingInference.interface, "compatible");
     assert.equal(cellOf(graph).namingInference.semanticConfidence, "heuristic");
     assert.equal(cellOf(graph).pinDirections.Y.direction, "output");
-    assert.equal(connectivity(cellOf(graph)).dependencies.size, 0);
+    assert.deepEqual(connectivity(cellOf(graph)).dependencies.get("Y"), ["A", "B"]);
   }
   const escaped = inferCellKind("ßAND2suffix");
   assert.equal(escaped.naming.start, 1);
@@ -83,7 +83,8 @@ test("register and mux pin conventions follow their core without requiring a nam
     }
     const { graph } = graphFor(type, ".clocked_on(s),.next_state(a),.clear(b),.Q(y)");
     assert.equal(cellOf(graph).gateKind, "dff");
-    assert.equal(connectivity(cellOf(graph)).combinational, false);
+    assert.equal(connectivity(cellOf(graph)).traversable, true);
+    assert.deepEqual(connectivity(cellOf(graph)).dependencies.get("Q"), ["clear", "clocked_on", "next_state"]);
   }
   const { graph } = graphFor("prefixMUX2suffix", ".A(a),.B(b),.S(s),.Y(y)");
   assert.equal(cellOf(graph).gateKind, "mux");
@@ -99,7 +100,7 @@ test("incompatible, duplicated, vector or direction-conflicting interfaces rejec
     assert.equal(node.gateKind, "blackbox", connections);
     assert.equal(node.namingInference.interface, "incompatible");
     assert.ok(graph.diagnostics.some((entry) => entry.code === "naming-interface-mismatch"));
-    assert.equal(connectivity(node).dependencies.size, 0);
+    assert.equal(connectivity(node).traversable, true, "shape rejection does not remove structurally directed pins");
   }
   const { graph } = graphFor("prefixAND2suffix", undefined, { overrides: { cellPinDirections: { g: { A: "unknown" } } } });
   assert.equal(cellOf(graph).pinDirections.A.source, "override");
@@ -107,30 +108,30 @@ test("incompatible, duplicated, vector or direction-conflicting interfaces rejec
   assert.equal(cellOf(graph).gateKind, "blackbox");
 });
 
-test("weak incidental substrings cannot prove Show Path while exact supported conventions remain usable", () => {
+test("naming confidence remains distinct from structural Show Path connectivity", () => {
   for (const [type, pins] of [["FLOOR2", ".A(a),.B(b),.Y(y)"], ["prefixINVtail", ".A(a),.Y(y)"]]) {
     const { graph } = graphFor(type, pins);
     assert.notEqual(cellOf(graph).gateKind, "blackbox");
     const result = netlistPathIndex(graph).query({ enabled: true, starts: ["input:a"], ends: ["output:y"] });
-    assert.equal(result.status, "partial");
-    assert.equal(result.nodeIds.size, 0);
-    assert.ok(result.reasons.includes("unknown-cell-function"));
+    assert.equal(result.status, "complete");
+    assert.deepEqual([...result.nodeIds].sort(), ["cell:g", "input:a", "output:y"]);
+    assert.deepEqual(result.reasons, []);
   }
   const { graph } = graphFor("AND2_X1", ".A1(a),.A2(b),.ZN(y)");
   assert.equal(cellOf(graph).namingInference.semanticConfidence, "supported-convention");
   assert.deepEqual(connectivity(cellOf(graph)).dependencies.get("ZN"), ["A1", "A2"]);
   const lower = graphFor("and2_x1", ".A1(a),.A2(b),.ZN(y)").graph;
-  assert.equal(connectivity(cellOf(lower)).dependencies.size, 0, "case-folding provides a hint, never a canonical proof");
+  assert.deepEqual(connectivity(cellOf(lower)).dependencies.get("ZN"), ["A1", "A2"]);
   for (const pins of [".CLK(a),.RESET(b),.Y(y)", ".a(a),.A(b),.Y(y)"]) {
     const unexpected = cellOf(graphFor("NAND2", pins).graph);
     assert.equal(unexpected.namingInference.interface, "compatible");
     assert.equal(unexpected.namingInference.semanticConfidence, "heuristic");
-    assert.equal(connectivity(unexpected).dependencies.size, 0, "arity alone is not a standard pin convention");
+    assert.equal(connectivity(unexpected).traversable, true, "structural connectivity does not require a Boolean pin convention");
   }
   const lowerCompound = cellOf(graphFor("AOI21_X1", ".a(a),.b1(b),.b2(s),.zn(y)").graph);
   assert.equal(lowerCompound.namingInference.interface, "compatible");
   assert.equal(lowerCompound.namingInference.semanticConfidence, "heuristic");
-  assert.equal(connectivity(lowerCompound).dependencies.size, 0, "compound pin templates also preserve case-sensitive identity");
+  assert.deepEqual(connectivity(lowerCompound).dependencies.get("zn"), ["a", "b1", "b2"]);
 });
 
 test("declared vector references and wide literals cannot masquerade as scalar gate inputs", () => {
@@ -140,7 +141,7 @@ test("declared vector references and wide literals cannot masquerade as scalar g
     const graph = buildSchematicGraph(module, { builtinCellRecognition: false });
     const node = cellOf(graph);
     assert.equal(node.namingInference.interface, "incompatible");
-    assert.equal(connectivity(node).dependencies.size, 0);
+    assert.equal(connectivity(node).traversable, true);
     const template = createModuleConnectivityTemplate(module, new Map(), { builtinCellRecognition: false });
     assert.equal(template.cells[0].semantics.naming.interface, "incompatible");
   }

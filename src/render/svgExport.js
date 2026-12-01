@@ -77,7 +77,7 @@ function appendPathReport(markup, path, scope, display) {
     ["Ends", path.ends, path.endCount, path.automaticEnds]]) {
     lines.push(title + " (" + count + (automatic ? ", automatic)" : ")"));
     for (const row of rows) lines.push((row.name && row.name !== row.label ? row.name + " → " : "") +
-      row.label + " · " + levelText(row) + (!row.reachable ? " · unreachable" : display.visible && !display.visible.has(row.displayId) ? " · outside Focused" : ""));
+      row.label + " · " + levelText(row) + (!row.reachable && !row.reachabilityUnknown ? " · unreachable" : display.visible && !display.visible.has(row.displayId) ? " · outside Focused" : ""));
     if (rows.length < count) lines.push("Endpoint list truncated at " + rows.length);
   }
   const width = lines.reduce((w, line) => Math.max(w, 32 + 14 * line.length), Number(bounds[1]));

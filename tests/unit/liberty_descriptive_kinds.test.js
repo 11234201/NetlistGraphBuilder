@@ -58,7 +58,7 @@ test("known complex Liberty logic keeps its dependencies with an explicit comple
   }
 });
 
-test("constant Liberty cells remain zero-level sources in active and Simple graphs", () => {
+test("output-only Liberty cells remain structural sources in active and Simple graphs", () => {
   for (const value of ["0", "1"]) {
     const sample = fixture(`pin(Z){direction:output;function:${value};}`, { Z: "output" });
     assertDescriptive(sample, "constant", "constant");
@@ -66,13 +66,13 @@ test("constant Liberty cells remain zero-level sources in active and Simple grap
       const path = sample.path("Z", [], graph);
       assert.equal(path.status, "complete");
       assert.deepEqual(path.starts.map((row) => [row.id, row.boundary, row.toTarget]),
-        [[pinId("Z"), "constant", { min: 0, max: 0 }]]);
+        [[pinId("Z"), "source", { min: 0, max: 0 }]]);
       assert.deepEqual(path.boundaryDiagnostics, []);
     }
   }
 });
 
-test("multi-output labels retain independent output functions instead of a common primitive dependency", () => {
+test("multi-output functions remain metadata while every structural input reaches every output", () => {
   const sample = fixture('pin(A,B){direction:input;}pin(Y){direction:output;function:A;}pin(Z){direction:output;function:B;}',
     { A: "input", B: "input", Y: "output", Z: "output" });
   assertDescriptive(sample, "multi-output", "interface-only");
@@ -80,20 +80,21 @@ test("multi-output labels retain independent output functions instead of a commo
     for (const [input, output, unrelated] of [["A", "Y", "B"], ["B", "Z", "A"]]) {
       const path = sample.path(output, [], graph);
       assert.equal(path.status, "complete");
-      assert.deepEqual(sorted(path.nodeIds), sorted(["input:n_" + input, "cell:G", "output:n_" + output]));
+      assert.deepEqual(sorted(path.nodeIds), sorted(["input:n_A", "input:n_B", "cell:G", "output:n_" + output]));
       assert.deepEqual(path.starts[0].toTarget, { min: 1, max: 1 });
-      assert.equal(sample.path(output, ["input:n_" + unrelated], graph).status, "no-path");
+      assert.equal(sample.path(output, ["input:n_" + unrelated], graph).status, "complete");
     }
   }
   const invalidOutput = fixture('pin(A){direction:input;}pin(Y){direction:output;function:A;}pin(Z){direction:output;function:"MISSING";}',
     { A: "input", Y: "output", Z: "output" });
   assertDescriptive(invalidOutput, "multi-output", "interface-only");
   assert.equal(invalidOutput.path("Y").status, "complete");
-  assert.equal(invalidOutput.path("Z").status, "partial");
-  assert.equal(invalidOutput.path("Z").boundaryDiagnostics[0].code, "unknown-output-function");
+  assert.equal(invalidOutput.path("Z").status, "complete");
+  assert.deepEqual(invalidOutput.path("Z").boundaryDiagnostics, []);
+  assert.equal(invalidOutput.node.libraryInfo.functions.Z, "MISSING");
 });
 
-test("latch and other sequential descriptions remain state boundaries", () => {
+test("latch and other sequential descriptions retain their types and traverse one structural level", () => {
   for (const [state, kind] of [
     ['latch(IQ,IQN){enable:E;data_in:D;}', "latch"],
     ['latch_bank(IQ,IQN,2){enable:E;data_in:D;}', "latch"],
@@ -103,12 +104,12 @@ test("latch and other sequential descriptions remain state boundaries", () => {
     const sample = fixture(`${state}pin(D,E){direction:input;}pin(Q){direction:output;function:IQ;}`,
       { D: "input", E: "input", Q: "output" });
     assertDescriptive(sample, kind, "sequential");
-    for (const [graph, boundary] of [[sample.graph, kind], [sample.legacy, "blackbox"]]) {
+    for (const graph of [sample.graph, sample.legacy]) {
       const path = sample.path("Q", [], graph);
       assert.equal(path.status, "complete");
       assert.deepEqual(path.starts.map((row) => [row.id, row.boundary, row.toTarget]),
-        [[pinId("Q"), boundary, { min: 0, max: 0 }]]);
-      assert.equal(sample.path("Q", ["input:n_D"], graph).status, "no-path");
+        [["input:n_D", "input", { min: 1, max: 1 }], ["input:n_E", "input", { min: 1, max: 1 }]]);
+      assert.equal(sample.path("Q", ["input:n_D"], graph).status, "complete");
       assert.deepEqual(path.boundaryDiagnostics, []);
     }
   }
@@ -119,7 +120,7 @@ test("latch and other sequential descriptions remain state boundaries", () => {
   assert.equal(flipFlop.legacyNode.gateKind, "dff");
 });
 
-test("tri-state and inout descriptions do not assert ordinary combinational paths", () => {
+test("tri-state controls are structural inputs while inout ambiguity is reported separately", () => {
   for (const [body, directions] of [
     ['pin(A,E){direction:input;}pin(Z){direction:output;function:A;three_state:!E;}', { A: "input", E: "input", Z: "output" }],
     ['pin(A){direction:input;}pin(B){direction:inout;}pin(Z){direction:output;function:A;}', { A: "input", B: "inout", Z: "output" }]
@@ -128,16 +129,21 @@ test("tri-state and inout descriptions do not assert ordinary combinational path
     assertDescriptive(sample, "tri-state", "three-state-or-inout");
     for (const graph of [sample.graph, sample.legacy]) {
       const path = sample.path("Z", [], graph);
-      assert.equal(path.status, "partial");
-      assert.equal(path.nodeIds.has("input:n_A"), false);
-      assert.equal(path.boundaryDiagnostics[0].code, "unsupported-library-cell");
-      assert.equal(path.boundaryDiagnostics[0].nodeId, "cell:G");
-      assert.equal(path.boundaryDiagnostics[0].source, "library");
+      assert.equal(path.status, directions.B === "inout" ? "partial" : "complete");
+      assert.equal(path.nodeIds.has("input:n_A"), true);
+      if (directions.B === "inout") {
+        assert.equal(path.boundaryDiagnostics[0].code, "ambiguous-pin-direction");
+        assert.equal(path.boundaryDiagnostics[0].nodeId, "cell:G");
+        assert.equal(path.boundaryDiagnostics[0].source, "library");
+      } else {
+        assert.equal(path.nodeIds.has("input:n_E"), true);
+        assert.deepEqual(path.boundaryDiagnostics, []);
+      }
     }
   }
 });
 
-test("unknown, malformed and bundled functions retain blackboxes and original failure diagnostics", () => {
+test("unknown, malformed and bundled functions retain inference diagnostics without blocking structural paths", () => {
   for (const [body, directions, status, code] of [
     ['pin(A){direction:input;}pin(Z){direction:output;}', { A: "input", Z: "output" }, "interface-only", null],
     ['pin(A){direction:input;}pin(Y){direction:output;function:A;}pin(Z){direction:output;}',
@@ -153,8 +159,9 @@ test("unknown, malformed and bundled functions retain blackboxes and original fa
     assert.equal(sample.library.cells.C.logic.legacyKind, undefined);
     assert.equal(sample.node.gateKind, "blackbox");
     assert.equal(sample.legacyNode.gateKind, "blackbox");
-    assert.equal(sample.path("Z").status, "partial");
-    assert.equal(sample.path("Z", [], sample.legacy).status, "partial");
+    assert.equal(sample.path("Z").status, "complete");
+    assert.equal(sample.path("Z", [], sample.legacy).status, "complete");
+    assert.deepEqual(sample.path("Z").boundaryDiagnostics, []);
     if (code) {
       assert.equal(sample.library.diagnostics.length, 1);
       const diagnostic = sample.library.diagnostics[0];

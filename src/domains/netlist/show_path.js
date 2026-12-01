@@ -2,17 +2,14 @@ import { createPathIndex, checkPathBudget } from "../../analysis/path_query.js";
 import { sourceIndex } from "./reconvergence_scope.js";
 import { createGraphAliasIndex, expandGraphAliases } from "../../analysis/aliasNormalizer.js";
 import { resolveCellConnectivity } from "../../infer/cell_connectivity.js";
-import { getPinConnectionEndpoints } from "../../netlist/pin_connections.js";
+import { getPinConnectionEndpoints, getPinConnectionIssue } from "../../netlist/pin_connections.js";
 
 const indexes = new WeakMap();
 const pinId = (id, pin) => JSON.stringify(["pin", id, pin]);
 export const netPathKey = (net) => JSON.stringify(["net", net]);
 
 const boundaryReasons = {
-  "unknown-cell-function": "No verified combinational dependency is available for this cell.",
-  "unverified-cell-pins": "The connected pins do not match a verified combinational cell interface.",
-  "unsupported-library-cell": "The library cell does not provide supported combinational dependencies.",
-  "unknown-output-function": "The output function is missing or unsupported; its input dependencies are unknown."
+  "ambiguous-pin-direction": "A connected pin has no usable direction in the current-level graph."
 };
 
 export function netlistPathIndex(graph) {
@@ -36,6 +33,9 @@ export function netlistPathIndex(graph) {
       continue;
     }
     const inputPins = new Map(), outputPins = new Map();
+    // Legacy projections omit connectionIssue metadata. Read the same source
+    // connection facts without changing those graphs or their layout inputs.
+    const connectionIssues = new Map((node.ref?.pins || []).map((pin) => [pin.pin, getPinConnectionIssue(pin)]));
     for (const port of node.portDescriptors || []) {
       if (["power", "internal"].includes(port.role)) continue;
       const pin = pinId(id, port.pin);
@@ -43,13 +43,18 @@ export function netlistPathIndex(graph) {
       const input = source.canUse(node, port.pin, "input");
       const output = source.canUse(node, port.pin, "output");
       const name = label + "." + port.pin;
-      const connectionIssue = input && port.connectionIssue;
+      const connectionIssue = port.connectionIssue || connectionIssues.get(port.rawPin || port.pin);
+      const unsupported = connectionIssue === "unsupported-pin-expression";
+      const invalidConnection = input && connectionIssue || output && unsupported;
       vertices.set(pin, { id: pin, displayId: id, label: name,
         issue: input || output ? null : "ambiguous-pin-direction",
-        ...(connectionIssue ? { upstreamIssue: "unverified-cell-pins", boundaryDiagnostic: { code: "unverified-cell-pins", nodeId: id, label: name,
+        ...(invalidConnection ? {
+          ...(input ? { upstreamIssue: "unverified-cell-pins", unknownIncoming: unsupported }
+            : { downstreamIssue: "unverified-cell-pins", unknownOutgoing: true }),
+          boundaryDiagnostic: { code: "unverified-cell-pins", nodeId: id, label: name,
           cellType: node.ref?.type || node.subtitle, pin: port.pin, source: node.inferenceSource,
-          reason: connectionIssue === "unsupported-pin-expression" ? "The input connection uses an unsupported expression."
-            : "The required input pin is unconnected." } } : {}) });
+          reason: unsupported ? `The ${input ? "input" : "output"} connection uses an unsupported expression.`
+            : "The input pin is unconnected." } } : {}) });
       addEndpoint(pin, name, "pin", [pin]);
       if (input) inputPins.set(port.pin, pin);
       if (output) outputPins.set(port.pin, pin);
@@ -66,7 +71,7 @@ export function netlistPathIndex(graph) {
     for (const [output, names] of connectivity.dependencies) {
       const pin = outputPins.get(output), vertex = vertices.get(pin);
       vertex.cost = Number(names.length > 0);
-      vertex.boundary = names.length ? null : "constant";
+      vertex.boundary = names.length ? null : "source";
       let group = groups.get(names);
       if (!group) {
         const pins = names.map((name) => inputPins.get(name));
@@ -81,16 +86,26 @@ export function netlistPathIndex(graph) {
       if (names.length) arcs.push({ source: group.body, target: pin });
       checkPathBudget(vertices.size + arcs.length + cuts.length + endpoints.size);
     }
-    if (connectivity.unknownOutputs.size) {
+    if (connectivity.unresolvedPins.length) {
       // Cuts qualify coverage only; they never add an unproven path or level.
       const body = JSON.stringify(["uncertain", id]);
       vertices.set(body, { id: body, label });
       for (const input of inputPins.values()) cuts.push({ source: input, target: body });
-      for (const [output, code] of connectivity.unknownOutputs) {
-        const pin = outputPins.get(output), vertex = vertices.get(pin);
+      // Unknown-direction terminals can be either side of an unresolved
+      // connection. These coverage-only arcs must also work when no output
+      // direction is usable; they never become real path members or levels.
+      for (const name of connectivity.unresolvedPins) cuts.push({ source: pinId(id, name), target: body });
+      const uncertainPins = [...connectivity.unknownOutputs,
+        ...connectivity.unresolvedPins.map((name) => [name, "ambiguous-pin-direction"])];
+      for (const [name, code] of uncertainPins) {
+        const pin = pinId(id, name), vertex = vertices.get(pin);
         vertex.upstreamIssue = code;
-        vertex.boundaryDiagnostic = { code, nodeId: id, label: vertex.label, cellType: node.ref?.type || node.subtitle,
-          pin: output, source: connectivity.source, reason: boundaryReasons[code] || code };
+        // A known output may have incomplete upstream coverage, but its own
+        // direction is valid. Attribute the diagnostic only to unresolved pins.
+        if (!connectivity.unknownOutputs.has(name)) {
+          vertex.boundaryDiagnostic = { code, nodeId: id, label: vertex.label, cellType: node.ref?.type || node.subtitle,
+            pin: name, source: connectivity.source, reason: boundaryReasons[code] || code };
+        }
         cuts.push({ source: body, target: pin, issue: code });
       }
     }
@@ -98,10 +113,10 @@ export function netlistPathIndex(graph) {
       if (source.canUse(node, conn.pin, "output")) addDriver(conn.name, pinId(id, conn.pin));
     }
     const outputs = [...outputPins.values()].sort(), inputs = [...inputPins.values()].sort();
-    addEndpoint(id, label, connectivity.combinational ? "cell" : node.gateKind || "boundary",
-      outputs, connectivity.combinational ? outputs : inputs);
+    addEndpoint(id, label, "cell", outputs, outputs.length ? outputs : inputs);
     checkPathBudget(vertices.size + arcs.length + cuts.length + endpoints.size);
   }
+  const constantNetCuts = new Map();
   for (const edge of graph.edges) {
     const driver = source.nodes.get(edge.source), load = source.nodes.get(edge.target);
     const from = driver.kind === "cell" ? pinId(driver.id, edge.sourcePin) : driver.id;
@@ -113,9 +128,36 @@ export function netlistPathIndex(graph) {
     if (issue) {
       vertices.get(to).issue = issue;
       cuts.push({ source: from, target: to, issue });
+      // An unknown terminal may drive an internal net, even if another cell
+      // already drives it. Reuse that net connection for coverage only; known
+      // primary inputs remain directional sources and cannot be driven back.
+      const physicalDriver = driver.kind === "assign" ? source.nodes.get(source.aliasDrivers.get(driver.id)?.sourceId) : driver;
+      const ambiguousAlias = driver.kind === "assign" && source.uncertain(edge);
+      if ((ambiguousAlias || ["implicit", "cell"].includes(physicalDriver?.kind)) && load.kind === "cell" && !source.canUse(load, edge.targetPin, "input")) {
+        cuts.push({ source: to, target: from, issue: "ambiguous-pin-direction" });
+      } else if (physicalDriver?.kind === "constant" && edge.net !== physicalDriver.ref?.name &&
+        load.kind === "cell" && !source.canUse(load, edge.targetPin, "input")) {
+        // Literal values are shared across unrelated nets. Keep possible
+        // reverse drive on this named net, never on the shared value vertex.
+        if (!constantNetCuts.has(edge.net)) {
+          const body = JSON.stringify(["uncertain-constant-net", edge.net]);
+          constantNetCuts.set(edge.net, body);
+          vertices.set(body, { id: body, label: edge.net });
+        }
+        cuts.push({ source: to, target: constantNetCuts.get(edge.net), issue: "ambiguous-pin-direction" });
+      }
       continue;
     }
     arcs.push({ source: from, target: to, wire: edge.id });
+  }
+  // One extra pass connects each affected constant net to its actual loads.
+  // Junctions keep multiple uncertain terminals and loads linear in wire count.
+  if (constantNetCuts.size) for (const edge of graph.edges) {
+    const body = constantNetCuts.get(edge.net);
+    if (!body) continue;
+    const load = source.nodes.get(edge.target);
+    const to = load.kind === "cell" ? pinId(load.id, edge.targetPin) : load.id;
+    if (vertices.has(to)) cuts.push({ source: body, target: to, issue: "ambiguous-pin-direction" });
   }
   // Folded assign names designate the same driver. Visible assign nodes
   // already have their own zero-cost connection.
@@ -138,8 +180,9 @@ export function netlistPathIndex(graph) {
     addEndpoint(key, net, "net", endpointPins.get(pins));
     endpoints.get(key).copyName = net;
     if (pins.size > 1) endpoints.get(key).issue = "multiple-drivers";
+    else if (constantNetCuts.has(net)) endpoints.get(key).issue = "ambiguous-pin-direction";
   }
-  const topology = createPathIndex([...vertices.values()], arcs, endpoints, cuts);
+  const topology = createPathIndex([...vertices.values()], arcs, endpoints, cuts, { cycleReason: "structural-cycle" });
   let previous, cached;
   const index = { endpoints, query(value) {
     const path = topology.query(value);

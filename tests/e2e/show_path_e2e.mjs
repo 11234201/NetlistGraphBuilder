@@ -8,6 +8,17 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const source = `module top(input a,input b,output z,output w);
   wire p; BUF g1(.A(a),.Y(p)); NAND2 g2(.A(p),.B(b),.Y(z)); BUF isolated(.A(b),.Y(w)); endmodule
 module peer(input a,input b,output z); NOR2 g3(.A(a),.B(b),.Y(z)); endmodule`;
+const structuralSource = `module structural_path(input a,input b,input c,input clk,output z);
+  wire n0,n1,n2,q;
+  MYSTERY raw(.A(a),.Y(n0));
+  PREFIX_ND3_SUFFIX gate(.A(n0),.B(b),.C(c),.ZN(n1));
+  PREFIX_INV_SUFFIX inv(.A(n1),.Y(n2));
+  DFF_X1 state(.D(n2),.CK(clk),.Q(q));
+  child box(.i(q),.j(b),.o(z));
+endmodule
+module child(input i,input j,output o);
+  wire middle; BUF inside1(.A(i),.Y(middle)); AND2 inside2(.A(middle),.B(j),.Y(o));
+endmodule`;
 const blif = ".model top\n.inputs a b\n.outputs z w\n.names a b z\n11 1\n.names b w\n1 1\n.end";
 await runBrowserTest(async ({ browser, url }) => {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true });
@@ -53,6 +64,33 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.ok(row, `Report row ${name} is present`);
     assert.match(row.metrics["To selected end"], new RegExp(`^${remaining} levels?$`));
     assert.match(row.metrics["From start"], new RegExp(`^${fromStart} levels?$`));
+  }
+  async function assertUnknownConnection(name, section) {
+    await action("tab-" + section).click();
+    const row = (await reportRows()).find((entry) => entry.name === name);
+    assert.ok(row, `Unknown endpoint ${name} is present`);
+    assert.equal(row.reachability, "unknown connection");
+    assert.equal(row.visibility, "not in path");
+    assert.equal(row.metrics["From start"], "—");
+  }
+  async function assertConnectionWarning(moduleName, pinName, direction, expectedCount) {
+    const records = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse)
+      .filter((entry) => entry.details?.code === "show-path.partial" && entry.details.moduleName === moduleName);
+    assert.equal(records.length, expectedCount);
+    const entry = records.at(-1);
+    assert.equal(entry.level, "warning");
+    assert.equal(entry.details.operation, "show-path.apply");
+    assert.ok(entry.details.documentId && entry.details.sessionId);
+    assert.equal(entry.details.nodeCount, 0, "unknown coverage must not manufacture path members");
+    assert.equal(entry.details.wireCount, 0);
+    assert.equal(entry.details.boundaryDiagnosticCount, 1);
+    assert.equal(entry.details.boundaryDiagnostics[0].pin, pinName);
+    assert.match(entry.details.boundaryDiagnostics[0].reason, new RegExp(`${direction} connection uses an unsupported expression`));
+    if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await page.locator("#toggleProcessLogButton").click();
+    const row = page.locator(`#processLogList li[data-log-sequence="${entry.sequence}"]`);
+    await row.locator("summary").click();
+    assert.deepEqual(JSON.parse(await row.locator("details[open] pre").innerText()), entry.details);
+    await page.locator("#closeProcessLogButton").click();
   }
   async function verifyReportLayout() {
     // The intentional empty-query failure above opens Log. Measure normal
@@ -298,6 +336,8 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.waitForFunction(() => !document.querySelector("#pathPanel").hasAttribute("data-enabled"));
     await add("a", "starts", /^a · pi/); await add("w", "ends", /^w · po/); await apply();
     assert.match(await page.locator("#pathReportBody").textContent(), /No path.*unreachable/i);
+    assert.ok((await reportRows()).every((row) => row.visibility === "not in path"),
+      "No-path endpoints are not mislabeled as Focused clipping");
     await page.addInitScript(() => {
       const injected = "ngb.test.obsolete-path-injected";
       if (sessionStorage.getItem(injected)) return;
@@ -424,9 +464,9 @@ await runBrowserTest(async ({ browser, url }) => {
     await editComplexCell();
     await page.locator("#cellDefinitionGateKind").selectOption("BLACKBOX");
     await commitCellDefinition();
-    assert.deepEqual((await pathSnapshot()).nodes, ["cell:C", "output:z"]);
+    assert.deepEqual(await pathSnapshot(), builtinPath, "explicit blackbox display kind preserves structural input-to-output paths");
     await editComplexCell(); await commitCellDefinition("#deleteCellDefinitionButton");
-    assert.deepEqual(await pathSnapshot(), builtinPath, "deleting an explicit blackbox restores verified recognition");
+    assert.deepEqual(await pathSnapshot(), builtinPath, "deleting a kind override does not change structural paths");
     await page.locator("#fileInput").setInputFiles(file("unsupported_expression.v",
       "module unsupported_expression(input a,input b,input c,output z); AND2_X1 EXPR(.A1(a & b),.A2(c),.ZN(z)); endmodule"));
     await page.locator('#schematicMount [data-node-id="cell:EXPR"]').waitFor();
@@ -438,12 +478,41 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(expressionWarnings[0].details.operation, "show-path.apply");
     assert.ok(expressionWarnings[0].details.documentId);
     assert.equal(expressionWarnings[0].details.boundaryDiagnostics[0].code, "unverified-cell-pins");
-    assert.match(expressionWarnings[0].details.boundaryDiagnostics[0].reason, /verified combinational cell interface/);
+    assert.equal(expressionWarnings[0].details.boundaryDiagnostics[0].pin, "A1");
+    assert.match(expressionWarnings[0].details.boundaryDiagnostics[0].reason, /unsupported expression/);
     if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await page.locator("#toggleProcessLogButton").click();
     const expressionLogRow = page.locator("#processLogList li").filter({ hasText: "Show Path returned partial results" }).last();
     await expressionLogRow.locator("summary").click();
     assert.deepEqual(JSON.parse(await expressionLogRow.locator("details[open] pre").innerText()), expressionWarnings[0].details);
     await page.locator("#closeProcessLogButton").click();
+    await add("input:a", "starts", /^a · input/); await apply();
+    assert.match(await page.locator('#pathReportBody .path-report-summary').innerText(), /^partial/i);
+    await assertUnknownConnection("a", "starts");
+    assert.equal((await reportRows())[0].metrics["To selected end"], "unknown");
+    await assertUnknownConnection("z", "ends");
+    await assertConnectionWarning("unsupported_expression", "A1", "input", 2);
+    const unknownInputSvg = await download("#exportSvgButton");
+    assert.match(unknownInputSvg, /connection unknown/);
+    assert.doesNotMatch(unknownInputSvg, / · unreachable/);
+    await page.locator("#fileInput").setInputFiles(file("unsupported_output.v",
+      "module unsupported_output(input a,input b,output z); BUF OUT(.A(a),.Y(z & b)); endmodule"));
+    await page.locator('#schematicMount [data-node-id="cell:OUT"]').waitFor();
+    await add("input:a", "starts", /^a · input/); await add("output:z", "ends", /^z · output/); await apply();
+    assert.match(await page.locator('#pathReportBody .path-report-summary').innerText(), /^partial/i);
+    await assertUnknownConnection("a", "starts");
+    await assertUnknownConnection("z", "ends");
+    await assertConnectionWarning("unsupported_output", "Y", "output", 1);
+    const unknownOutputSvg = await download("#exportSvgButton");
+    assert.match(unknownOutputSvg, /connection unknown/);
+    assert.doesNotMatch(unknownOutputSvg, / · unreachable/);
+    await open(); await action("remove-ends").click();
+    await add("OUT.Y", "ends", /^OUT\.Y · pin/); await apply();
+    assert.match(await page.locator('#pathReportBody .path-report-summary').innerText(), /^complete/i);
+    await action("tab-ends").click(); await assertLevels("OUT.Y", 0, 1);
+    assert.equal(await page.locator("#pathReportBody .path-logic-boundaries").count(), 0);
+    const outputWarnings = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse)
+      .filter((entry) => entry.details?.code === "show-path.partial" && entry.details.moduleName === "unsupported_output");
+    assert.equal(outputWarnings.length, 1, "stopping at a real output pin does not report its outgoing expression");
     await page.locator("#fileInput").setInputFiles(file("mismatched_builtin.v",
       "module mismatched_builtin(input a,input b,output z); AND2_X1 BAD(.A1(a),.OTHER(b),.ZN(z)); endmodule"));
     await page.locator('#schematicMount [data-node-id="cell:BAD"]').waitFor();
@@ -459,43 +528,62 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.deepEqual(JSON.parse(await cellLogRow.locator("details[open] pre").innerText()), cellWarnings[0].details);
     await page.locator("#closeProcessLogButton").click();
     await add("output:z", "ends", /^z · output/); await apply();
-    assert.match(await page.locator('#pathReportBody .path-report-summary').innerText(), /^partial/i);
-    assert.match(await download("#exportSvgButton"), /unverified-cell-pins/);
+    assert.match(await page.locator('#pathReportBody .path-report-summary').innerText(), /^complete/i);
+    assert.deepEqual((await pathSnapshot()).nodes, ["cell:BAD", "input:a", "input:b", "output:z"]);
+    assert.equal(await page.locator("#pathReportBody .path-logic-boundaries").count(), 0);
+    assert.doesNotMatch(await download("#exportSvgButton"), /unverified-cell-pins/);
     await page.locator("#fileInput").setInputFiles(file("unknown_logic.v",
       "module unknown_logic(input a,output z); MYSTERY U(.A(a),.Y(z)); endmodule"));
     await page.locator('#schematicMount [data-node-id="cell:U"]').waitFor();
     await add("output:z", "ends", /^z · output/); await apply();
-    assert.match(await page.locator("#pathMessage").innerText(), /Partial path.*unresolved logic boundaries/);
+    assert.match(await page.locator('#pathReportBody .path-report-summary').innerText(), /^complete/i);
+    assert.deepEqual((await pathSnapshot()).nodes, ["cell:U", "input:a", "output:z"]);
+    await assertLevels("a", 1, 0);
     const logicDetails = page.locator("#pathReportBody .path-logic-boundaries");
-    await logicDetails.locator("summary").click();
-    assert.match(await logicDetails.innerText(), /Unresolved logic boundaries \(1\).*U\.Y.*MYSTERY.*pin Y/s);
+    assert.equal(await logicDetails.count(), 0);
     const unknownSvg = await download("#exportSvgButton");
-    assert.match(unknownSvg, /Unresolved logic boundaries \(1\)/);
-    assert.match(unknownSvg, /U\.Y.*MYSTERY.*pin Y/);
+    assert.doesNotMatch(unknownSvg, /unknown-cell-function|Unresolved (?:logic|connection) boundaries/);
     const boundaryWarnings = () => download("#exportProcessLogButton").then((text) => text.trim().split(/\r?\n/).map(JSON.parse)
       .filter((row) => row.details?.code === "show-path.partial" && row.details.moduleName === "unknown_logic"));
     const boundaryLogs = await boundaryWarnings();
-    assert.equal(boundaryLogs.length, 1);
-    assert.equal(boundaryLogs[0].level, "warning");
-    assert.equal(boundaryLogs[0].details.operation, "show-path.apply");
-    assert.equal(boundaryLogs[0].details.boundaryDiagnosticCount, 1);
-    assert.equal(boundaryLogs[0].details.boundaryDiagnosticsTruncated, false);
-    const boundaryDiagnostic = boundaryLogs[0].details.boundaryDiagnostics[0];
-    assert.equal(boundaryDiagnostic.nodeId, "cell:U");
-    assert.equal(boundaryDiagnostic.cellType, "MYSTERY");
-    assert.equal(boundaryDiagnostic.pin, "Y");
-    assert.ok(boundaryDiagnostic.reason && boundaryDiagnostic.inference);
-    if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await page.locator("#toggleProcessLogButton").click();
-    const boundaryLogRow = page.locator("#processLogList li").filter({ hasText: "Show Path returned partial results" }).last();
-    await boundaryLogRow.locator("summary").click();
-    assert.deepEqual(JSON.parse(await boundaryLogRow.locator("details[open] pre").innerText()), boundaryLogs[0].details);
-    await page.locator("#closeProcessLogButton").click();
+    assert.equal(boundaryLogs.length, 0, "an unknown Boolean function does not make structural connectivity partial");
     // An explicitly selected blackbox output is a valid query source.
     await add("U.Y", "starts", /^U\.Y · pin/); await apply();
     assert.match(await page.locator('#pathReportBody .path-report-summary').innerText(), /^complete/i);
     assert.equal(await logicDetails.count(), 0);
-    assert.equal((await boundaryWarnings()).length, 1, "an intentional boundary must not add a warning");
+    assert.equal((await boundaryWarnings()).length, 0);
+    await page.locator("#fileInput").setInputFiles(file("structural_path.v", structuralSource));
+    await page.locator('#schematicMount [data-node-id="cell:box"]').waitFor();
+    await add("output:z", "ends", /^z · output/); await apply();
+    const structural = await pathSnapshot();
+    assert.match(structural.summary, /^complete/i);
+    assert.deepEqual(structural.nodes, ["cell:box", "cell:gate", "cell:inv", "cell:raw", "cell:state",
+      "input:a", "input:b", "input:c", "input:clk", "output:z"]);
+    for (const [name, levels] of [["a", 5], ["b", "1…4"], ["c", 4], ["clk", 2]]) await assertLevels(name, levels, 0);
+    assert.equal(await page.locator('#schematicMount [data-node-id="cell:raw"].blackbox').count(), 1);
+    assert.equal(await page.locator('#schematicMount [data-node-id="cell:gate"].nand').count(), 1);
+    assert.equal(await page.locator('#schematicMount [data-node-id="cell:inv"].inv').count(), 1);
+    assert.equal(await page.locator('#schematicMount [data-node-id="cell:state"].dff').count(), 1);
+    assert.equal(await page.locator('#schematicMount [data-node-id="cell:box"].module').count(), 1);
+    await add("input:a", "starts", /^a · input/); await apply();
+    await action("tab-ends").click(); await assertLevels("z", 0, 5);
+    const structuralLogs = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse)
+      .filter((entry) => entry.details?.operation === "show-path.apply" && entry.details.moduleName === "structural_path");
+    assert.deepEqual(structuralLogs.filter((entry) => ["warning", "error"].includes(entry.level)), []);
+    assert.doesNotMatch(await download("#exportSvgButton"), /unknown-cell-function|unverified-cell-pins|unsupported-library-cell/);
+    await page.locator("#fileInput").setInputFiles(file("structural_cycle.v",
+      "module structural_cycle(input a,output z); wire n,q; DFF_X1 state(.D(n),.CK(a),.Q(q)); INV feedback(.A(q),.Y(n)); BUF out(.A(q),.Y(z)); endmodule"));
+    await page.locator('#schematicMount [data-node-id="cell:feedback"]').waitFor();
+    await add("input:a", "starts", /^a · input/); await add("output:z", "ends", /^z · output/); await apply();
+    assert.match(await page.locator("#pathReportBody").innerText(), /partial.*structural-cycle/is);
+    assert.doesNotMatch(await page.locator("#pathReportBody").innerText(), /combinational-cycle/);
+    const cycleLogs = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse)
+      .filter((entry) => entry.details?.code === "show-path.partial" && entry.details.moduleName === "structural_cycle");
+    assert.equal(cycleLogs.length, 1);
+    assert.equal(cycleLogs[0].details.operation, "show-path.apply");
+    assert.ok(cycleLogs[0].details.documentId && cycleLogs[0].details.sessionId);
+    assert.ok(cycleLogs[0].details.reasons.includes("structural-cycle"));
     assert.deepEqual(errors, []);
-    console.log("Show Path Netlist/AIG/Compare, mapped SOP endpoints, unresolved boundaries, levels, refresh, undo, clear, JSONL and SVG passed.");
+    console.log("Show Path Netlist/AIG/Compare, mapped SOP endpoints, structural blackbox/register/module traversal, connection diagnostics, levels, refresh, undo, clear, JSONL and SVG passed.");
   } finally { await page.close(); }
 }, { root, chromium, executablePath: process.env.NGB_CHROME });

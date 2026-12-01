@@ -154,7 +154,7 @@ test("Auto editor save, display-only edits and persisted reopen retain complex a
   }
 });
 
-test("Auto retains edited directions and existing overrides; explicit BLACKBOX remains authoritative", () => {
+test("Auto and explicit BLACKBOX retain edited pin directions while valid structural inputs still traverse", () => {
   const f = editor("AOI21_X1", ["A", "B1", "B2"], ["ZN"]);
   f.open(); f.pinFields.find((pin) => pin.dataset.cellConfigPin === "A").value = "unknown"; f.save();
   assert.deepEqual(f.state.cellConfig.cells.AOI21_X1.pins, { A: "unknown" });
@@ -163,7 +163,9 @@ test("Auto retains edited directions and existing overrides; explicit BLACKBOX r
   assert.deepEqual(f.state.cellConfig.cells.AOI21_X1.pins, { A: "unknown" });
   f.open(); f.formFields.get("#cellDefinitionGateKind").value = "BLACKBOX"; f.save();
   assert.equal(f.graph().nodes.find((node) => node.id === "cell:G").inferenceSource, "user-config");
-  assert.equal(f.path().starts[0].boundary, "blackbox");
+  assert.equal(f.path().status, "partial");
+  assert.ok(f.path().nodes.includes("input:n_B1"));
+  assert.ok(f.path().nodes.includes("input:n_B2"));
   const explicitPins = { ...f.state.cellConfig.cells.AOI21_X1.pins };
   f.open(); f.formFields.get("#cellDefinitionGateKind").value = "AUTO"; f.save();
   assert.deepEqual(f.state.cellConfig.cells.AOI21_X1.pins, explicitPins);

@@ -39,13 +39,20 @@ test("unsupported and explicitly empty required inputs cannot become complete au
     const f = sample(source), path = f.path();
     assert.equal(f.node.inferenceSource, "builtin");
     assert.equal(f.node.portDescriptors.find((port) => port.pin === "A1").connectionIssue, issue);
-    assert.equal(connectivity(f.graph, f.node).dependencies.size, 0);
+    assert.deepEqual(connectivity(f.graph, f.node).dependencies.get("ZN"), ["A1", "A2"]);
+    assert.equal(connectivity(f.graph, f.node).unknownOutputs.size, 0);
     assert.equal(path.status, "partial");
     assert.deepEqual(path.reasons, ["unverified-cell-pins"]);
-    assert.ok(path.starts.every((row) => row.label !== "G.A1" && row.boundary !== "constant"));
+    assert.ok(path.nodeIds.has("input:b"), "valid structural inputs remain visible beside incomplete inputs");
+    assert.ok(path.starts.every((row) => row.boundary !== "constant"));
     assert.deepEqual(path.boundaryDiagnostics.map(({ code, nodeId, cellType, pin, source }) =>
       ({ code, nodeId, cellType, pin, source })), [{ code: "unverified-cell-pins", nodeId: "cell:G",
-      cellType: "AND2_X1", pin: "ZN", source: "builtin" }]);
+      cellType: "AND2_X1", pin: "A1", source: "builtin" }]);
+    const validPath = netlistPathIndex(f.graph).query({ enabled: true, starts: ["input:b"], ends: ["output:z"] });
+    assert.equal(validPath.status, "complete");
+    assert.deepEqual([...validPath.nodeIds].sort(), ["cell:G", "input:b", "output:z"]);
+    assert.deepEqual(validPath.starts[0].toTarget, { min: 1, max: 1 });
+    assert.deepEqual(validPath.boundaryDiagnostics, []);
     const pinPath = f.path(JSON.stringify(["pin", "cell:G", "A1"]));
     assert.equal(pinPath.status, "partial");
     assert.deepEqual(pinPath.reasons, ["unverified-cell-pins"]);
@@ -56,16 +63,21 @@ test("unsupported and explicitly empty required inputs cannot become complete au
   }
 });
 
-test("unresolved built-in inputs only block outputs that depend on them", () => {
+test("an unresolved structural input marks every output partial while valid inputs still traverse", () => {
   // Keep the adapter contract independent of which multi-output cells a catalog contains.
   const f = sample("module top(input b,output y,output z); HA_X1 G(.A(),.B(b),.S(y),.CO(z)); endmodule");
   f.node.builtinInfo = { ...f.node.builtinInfo, outputs: { S: ["A"], CO: ["B"] } };
   const result = connectivity(f.graph, f.node);
-  assert.deepEqual([...result.dependencies], [["CO", ["B"]]]);
-  assert.deepEqual([...result.unknownOutputs], [["S", "unverified-cell-pins"]]);
-  assert.equal(f.path("output:y").status, "partial");
-  assert.equal(f.path().status, "complete");
-  assert.deepEqual([...f.path().nodeIds].sort(), ["cell:G", "input:b", "output:z"]);
+  assert.deepEqual([...result.dependencies], [["CO", ["A", "B"]], ["S", ["A", "B"]]]);
+  assert.equal(result.dependencies.get("CO"), result.dependencies.get("S"));
+  assert.equal(result.unknownOutputs.size, 0);
+  for (const end of ["output:y", "output:z"]) {
+    const path = f.path(end);
+    assert.equal(path.status, "partial");
+    assert.deepEqual(path.reasons, ["unverified-cell-pins"]);
+    assert.deepEqual([...path.nodeIds].sort(), ["cell:G", "input:b", end]);
+    assert.equal(path.boundaryDiagnostics[0].pin, "A");
+  }
 });
 
 test("unconnected optional outputs and constant input connections stay valid", () => {
@@ -84,8 +96,10 @@ test("scalar interfaces reject both input and output ranges with multiple endpoi
       assert.equal(f.node.builtinRejection, "builtin-interface-mismatch");
       const output = f.node.portDescriptors.find((port) => port.rawPin === "ZN");
       const path = f.path(JSON.stringify(["pin", "cell:G", output.pin]));
-      assert.equal(path.status, "partial");
-      assert.ok(path.reasons.includes("unverified-cell-pins"));
+      assert.ok(path.nodeIds.has("input:b"), "valid inputs traverse regardless of scalar classification");
+      const missingDriver = input && ["[-1:0]", "[999999999999999999999:0]"].includes(range);
+      assert.equal(path.status, missingDriver ? "partial" : "complete");
+      assert.deepEqual(path.reasons, missingDriver ? ["missing-driver"] : []);
       assert.equal(f.graph.diagnostics.filter((entry) => entry.code === "builtin-interface-mismatch").length, 1);
     }
   }
@@ -115,12 +129,12 @@ test("built-in matching consumes canonical types and pins without stripping a se
   assert.equal(distinct.node.inferenceSource, "rule");
   assert.equal(distinct.node.namingInference.originalType, "\\AND2_X1");
   assert.equal(distinct.node.namingInference.semanticConfidence, "heuristic");
-  assert.equal(distinct.path().status, "partial");
-  assert.ok(distinct.path().reasons.includes("unknown-cell-function"));
+  assert.equal(distinct.path().status, "complete");
+  assert.deepEqual(distinct.path().reasons, []);
   const pin = sample(String.raw`module top(input a,input b,output z); AND2_X1 G(.\\A1 (a),.A2(b),.ZN(z)); endmodule`);
   assert.equal(pin.node.ref.pins[0].pin, "\\A1");
   assert.equal(pin.node.builtinRejection, "builtin-interface-mismatch");
-  assert.equal(pin.path().status, "partial");
+  assert.equal(pin.path().status, "complete");
 });
 
 test("range interface rejection is logged once with scope, source location and JSONL provenance", () => {
@@ -178,9 +192,9 @@ test("an actual incomplete input produces a scoped partial warning in Show Path 
   assert.equal(details.side, "right");
   assert.equal(details.boundaryDiagnosticCount, 1);
   assert.equal(details.boundaryDiagnostics[0].code, "unverified-cell-pins");
-  assert.equal(details.boundaryDiagnostics[0].pin, "ZN");
+  assert.equal(details.boundaryDiagnostics[0].pin, "A1");
   assert.equal(details.boundaryDiagnostics[0].inference, "builtin");
-  assert.match(get("pathReportBody").innerHTML, /G.ZN.*AND2_X1/);
+  assert.match(get("pathReportBody").innerHTML, /G.A1.*AND2_X1/);
   assert.deepEqual(JSON.parse(log.toJsonLines()).details, details);
 });
 
@@ -194,11 +208,11 @@ test("AUTO Cell Config keeps automatic dependencies and applies only explicit pi
   assert.equal(overridden.node.inferenceSource, "builtin");
   assert.equal(overridden.node.pinDirections.A1.source, "user-config");
   assert.equal(overridden.path().status, "partial");
-  assert.ok(overridden.path().reasons.includes("unverified-cell-pins"));
+  assert.ok(overridden.path().reasons.includes("ambiguous-pin-direction"));
   const explicit = sample(source, { cellConfig: config("BLACKBOX") });
   assert.equal(explicit.node.inferenceSource, "user-config");
   assert.equal(explicit.path().status, "complete");
-  assert.deepEqual([...explicit.path().nodeIds].sort(), ["cell:G", "output:z"]);
+  assert.deepEqual([...explicit.path().nodeIds].sort(), ["cell:G", "input:a", "input:b", "output:z"]);
 });
 
 test("AUTO does not suppress interface diagnostics or enable recognition for legacy projections", () => {
@@ -211,14 +225,15 @@ test("AUTO does not suppress interface diagnostics or enable recognition for leg
   assert.deepEqual(automatic.graph, withoutConfig.graph);
 });
 
-test("AUTO retains explicit Liberty output dependencies and avoids a false kind conflict", () => {
+test("AUTO retains explicit Liberty functions and uses all structural inputs without a false kind conflict", () => {
   const cellLibrary = buildLibertyModel(parseLiberty(`library(explicit){cell(AND2_X1){
     pin(A1){direction:input;}pin(A2){direction:input;}pin(ZN){direction:output;function:"A1";}}}`, { name: "explicit.lib" }));
   const f = sample("module top(input a,input b,output z); AND2_X1 G(.A1(a),.A2(b),.ZN(z)); endmodule",
     { cellConfig: config("AUTO"), cellLibrary });
   assert.equal(f.node.inferenceSource, "library");
-  assert.deepEqual(connectivity(f.graph, f.node).dependencies.get("ZN"), ["A1"]);
-  assert.deepEqual([...f.path().nodeIds].sort(), ["cell:G", "input:a", "output:z"]);
+  assert.equal(f.node.libraryInfo.functions.ZN, "A1");
+  assert.deepEqual(connectivity(f.graph, f.node).dependencies.get("ZN"), ["A1", "A2"]);
+  assert.deepEqual([...f.path().nodeIds].sort(), ["cell:G", "input:a", "input:b", "output:z"]);
   assert.ok(f.graph.diagnostics.every((entry) => entry.code !== "library-kind-conflict"));
 });
 
@@ -232,9 +247,10 @@ test("explicit gates and Liberty functions cannot prove paths through empty or u
       const cellLibrary = buildLibertyModel(parseLiberty(`library(explicit){cell(AND2_X1){
         pin(A1){direction:input;}pin(A2){direction:input;}pin(ZN){direction:output;function:"${fn}";}}}`));
       const f = sample(source, { cellLibrary });
-      assert.equal(f.path().status, fn === "A2" ? "complete" : "partial");
-      if (fn !== "A2") assert.ok(f.path().reasons.includes("unknown-output-function"));
-      else assert.deepEqual([...f.path().nodeIds].sort(), ["cell:G", "input:b", "output:z"]);
+      assert.equal(f.node.libraryInfo.functions.ZN, fn);
+      assert.equal(f.path().status, "partial");
+      assert.deepEqual(f.path().reasons, ["unverified-cell-pins"]);
+      assert.deepEqual([...f.path().nodeIds].sort(), ["cell:G", "input:b", "output:z"]);
       const legacy = sample(source, { cellLibrary, builtinCellRecognition: false });
       assert.ok(legacy.node.portDescriptors.every((port) => !Object.hasOwn(port, "connectionIssue")));
     }
