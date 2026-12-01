@@ -1,7 +1,11 @@
 # Project development constraints
 
-Read this file before changing the repository. For netlist, layout, rendering, or canvas work,
-also read `docs/skills/netlist-schematic/SKILL.md` and the documents it routes to.
+Read this file before changing the repository. Use `docs/DEBUGGING.md` to find the owning boundary,
+required document sections, and focused tests; combine routes for cross-layer changes and expand
+the context when ownership is unclear. For netlist, layout, rendering, or canvas work, also read the
+shared rules and applicable sections of `docs/skills/netlist-schematic/SKILL.md`.
+Read plans when changing scope, implementing planned work, or tracing a historical decision;
+ordinary local fixes do not require every stage plan. All constraints below remain mandatory.
 
 ## Repository contract
 

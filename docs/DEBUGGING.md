@@ -1,0 +1,114 @@
+# 排障与阅读路由
+
+用于从症状定位责任边界、契约和测试。本文是导航，不替代源码、架构或现行验收规则；修复后同步更新受影响的映射，不在这里追加修复流水账。
+
+## 共同入口
+
+1. 先读 [AGENTS.md](../AGENTS.md) 全文。网表、布局、渲染和画布任务另读 [原理图 Skill](skills/netlist-schematic/SKILL.md) 的公共规则（含输入输出、自检与验证矩阵）及适用分层约束。
+2. 根据下表阅读拥有行为的架构章节和必要上下游契约；跨层任务合并路由。责任不明先读 [分层原则](ARCHITECTURE.md#分层原则) 与 [静态依赖门禁](ARCHITECTURE.md#模块边界与静态依赖门禁)，再缩小范围。
+3. 新功能、缺陷修复、异步用例变更必读 [日志开发与验收](SKILLS_AND_RULES.md#7-错误日志开发与验收要求)。静态依赖不等于完整调用图；动态 actions 还需核对声明和装配。
+4. 范围变更、计划实施、历史决策追溯再读 [总计划](PLAN.md) 与对应专题/阶段计划；局部修复不默认通读阶段执行历史。不得以阅读路由省略验收。
+
+## 按责任边界阅读
+
+| 涉及范围 | 架构/设计中必须阅读的相关章节 | 按需扩展 |
+| --- | --- | --- |
+| Parser、IR、推断、图提取 | [架构](ARCHITECTURE.md) 的 `src/parser/`、`src/netlist/`、`src/infer/` 中受影响部分及 [数据模型核心不变量](ARCHITECTURE.md#数据模型核心不变量) | Skill 的 Parser 与图模型；层次、别名和 Focused 变化同时读对应展示契约 |
+| Timing | [架构](ARCHITECTURE.md) 的 `src/timing/`；[时序格式规范](design/timing_format_spec.md) 的涉及格式 | Skill 的 Timing；显示变化另读 [设计规范](DESIGN_SPEC.md) 的相关交互 |
+| Layout、routing、测量 | [架构](ARCHITECTURE.md) 的 `src/layout/`、策略与子模块职责；[AnchorLayered 入口](../src/layout/anchor_layered/README.md) | Skill 的 Layout；[设计规范](DESIGN_SPEC.md) 的画布操作与原理图绘制；[Simple 冻结](plans/simple_layout_freeze_baseline.md) |
+| Render、canvas、UI | [架构](ARCHITECTURE.md) 的 `src/render/`、`src/ui/`；[设计规范](DESIGN_SPEC.md) 的对应交互及可访问性要求 | Skill 的 Render；若改变提交/取消，还读下面工作区边界 |
+| 工作区、导航、导入、历史 | [架构](ARCHITECTURE.md) 的 `src/application/` 与 `src/app/`；Skill 的状态/产物隔离 | [设计规范](DESIGN_SPEC.md) 的搜索定位、Compare 或导入相关章节；领域输入/输出契约 |
+| AIG | [架构](ARCHITECTURE.md) 的 AIG Single、Show Path 或结构分析相关章节；[设计规范](DESIGN_SPEC.md) 的 AIG 图形与工作台 | 研究内容先读 [AIG 冻结](plans/aig_fast_layout_freeze.md)；读取研究不授权恢复研究 |
+| 日志、诊断、存储 | [过程日志架构](ARCHITECTURE.md#过程日志与错误诊断)、[日志开发与验收](SKILLS_AND_RULES.md#7-错误日志开发与验收要求) | [日志使用/导出](guide/09-logging-workflows-and-faq.md)；若改恢复时序，还读工作区边界 |
+| 开发工具、Agent 规则 | [静态依赖门禁](ARCHITECTURE.md#模块边界与静态依赖门禁)、[文档和技能维护](SKILLS_AND_RULES.md) 第 1–4、6 节 | 修改工具的失败边界仍适用日志要求；修改技能按 `skill-creator`；不扩展运行时依赖 |
+
+## 五类常见问题
+
+以下是已经核对的定位起点，不表示当前存在这些缺陷，也不保证枚举了全部影响面。表中的源码与测试路径相对仓库根；聚焦命令在仓库根执行。
+
+### compare-search
+
+症状：Compare 搜索命中错误侧、改变配对后仍激活旧结果。`createWorkbenchSearchScope` 拥有已 Apply 的配对作用域/版本；`createCompareSearchNavigation.handle` 核对对象身份和请求，新候选成功后经 `createCompareSearchCandidate.commit` 与 Compare session bridge 提交 roots。选区/视口最终走注入的 `select`，不要改隐藏的 Single 状态。
+
+契约：工作区边界，以及 [设计规范](DESIGN_SPEC.md) 的“搜索定位”“Compare 作用域”。失败由导航边界记录 `operation=search.compare.navigate`、`code=search.compare.failed`，带 side/request/document；已挂载后的展示异常归渲染边界。正常无匹配、取消和过期结果不记 error。
+
+```sh
+node --test tests/unit/compare_search_boundaries.test.js tests/unit/compare_search_navigation.test.js
+```
+
+### import-lifecycle
+
+症状：快速导入时旧文件覆盖新工作区、取消后迟到提交。`createImportRequests.begin` 拥有当前请求并中止旧 signal；`createQuickInputController` 在读取/分类/加载后检查当前性，`bindWorkbenchInput` 把同一请求交给领域导入。解析后的 Netlist 数据由 `createInputController.loadDesign` 与既有 session/import 边界应用；不能把“保留已解析数据”和“保留旧画布”混为一项策略。
+
+契约：工作区边界、[架构 AIG 接入](ARCHITECTURE.md) 的导入请求说明，以及 [设计规范](DESIGN_SPEC.md) 的导入/取消约定。请求管理器自身不记日志；quick-input 边界用 `import-file`/`import-batch` 等 operation，code 优先保留异常 code，否则为 `operation + ".failed"`；Netlist 加载可见 `import.netlist`/`netlist.load-failed`。失败和取消行为按所属领域核对。
+
+```sh
+node --test tests/unit/import-requests.test.js tests/unit/quick-input-controller.test.js
+```
+
+### render-generation
+
+症状：切换模块后旧计算或 DOM 批次仍提交。`createJobCoordinator` 负责 document/session revision，`createWorkspaceExecution` 协调任务和提交；`createRenderGeneration` 仅守卫 DOM 代际。`createWorkspaceRenderController` 在当前请求下更新 graph/scene 和挂载；Compare 还需检查对应侧的工作区控制器。不能用 DOM token 代替计算身份校验。
+
+契约：工作区与 Render 边界、Skill 的状态/产物隔离及渐进渲染。挂载失败由 `reportWorkspaceRenderFailure` 记录 `render.mount`/`render.mount-failed`；provider 失败为 `layout.provider`/`layout.provider-failed`。取消和旧任务回调不挂到新画布，不能为诊断改变降级策略。
+
+```sh
+node --test tests/unit/render-generation.test.js tests/unit/workbench-lifecycle.test.js
+```
+
+### history-restore
+
+症状：恢复触发重复历史、重复保存或使用旧产物。`createHistoryController` 拥有恢复代际、事务和 `viewHistory`；`createStateCommandsController` 经 Single/Compare session bridge 写 canonical 状态。`bindViewHistoryCallbacks` 将异步成功绑定到原事务；`createSessionPersistenceController.persistSession` 只保存，不能隐式记录历史。
+
+契约：工作区边界的命令 effects、兼容入口、不可变快照和事务化历史。恢复失败为 `history.restore`，code 有 `history.module-unavailable`、`history.restore-failed`、`history.render-failed`；保存失败由持久化边界记录 `save-session`/`session.save-failed`。恢复中的状态写入与普通命令路径分别核对。
+
+```sh
+node --test tests/unit/history_commit_migration.test.js
+```
+
+### process-log
+
+症状：详情/JSONL 丢异常上下文、重复记录或日志故障遮蔽原异常。拥有操作的边界传 `details.error`；`createProcessLog` 与 `sanitizeLogDetails` 拥有有界快照，`createProcessLogController` 拥有过滤、复制、导出和同一异常对象去重。`toJsonLines` 导出模型的同一脱敏内容；日志控制器不拥有业务状态。
+
+契约：[过程日志架构](ARCHITECTURE.md#过程日志与错误诊断)、日志开发与验收及 [导出说明](guide/09-logging-workflows-and-faq.md)。复制/导出失败分别为 `copy-log`/`export-log`，这两个入口当前没有固定 code；业务异常的 operation/code 必须回查原拥有者，不能在地图中虚构。
+
+```sh
+node --test tests/unit/process-log.test.js tests/unit/process-log-controller.test.js
+```
+
+## 人工核对的源码与测试映射
+
+本表是 CLI 消费的唯一人工映射。证据为人工核对，非完整调用关系；修改路径/符号时同步维护。每条 tests 是起始验证集合，不替代条件门禁。
+
+<!-- context-routes:start -->
+| route | file | symbol | tests |
+| --- | --- | --- | --- |
+| compare-search | `src/app/workbench_search_scope.js` | `createWorkbenchSearchScope` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js` |
+| compare-search | `src/app/compare_search_navigation.js` | `createCompareSearchNavigation` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js` |
+| import-lifecycle | `src/application/import_requests.js` | `createImportRequests` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
+| import-lifecycle | `src/app/workbench_input_bindings.js` | `bindWorkbenchInput` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
+| import-lifecycle | `src/ui/quick_input_controller.js` | `createQuickInputController` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
+| render-generation | `src/render/renderGeneration.js` | `createRenderGeneration` | `tests/unit/render-generation.test.js`, `tests/unit/workbench-lifecycle.test.js` |
+| render-generation | `src/app/workspace_render_controller.js` | `createWorkspaceRenderController` | `tests/unit/render-generation.test.js`, `tests/unit/workbench-lifecycle.test.js` |
+| history-restore | `src/app/history_controller.js` | `createHistoryController` | `tests/unit/history_commit_migration.test.js` |
+| history-restore | `src/app/state_commands_controller.js` | `createStateCommandsController` | `tests/unit/history_commit_migration.test.js` |
+| process-log | `src/app/processLog.js` | `createProcessLog` | `tests/unit/process-log.test.js`, `tests/unit/process-log-controller.test.js` |
+| process-log | `src/ui/process_log_controller.js` | `createProcessLogController` | `tests/unit/process-log.test.js`, `tests/unit/process-log-controller.test.js` |
+<!-- context-routes:end -->
+
+## 查询与验证
+
+开发期只读查询（离线、无需安装；不会按查询路径加载或执行目标模块，仅静态复用既有日志基础设施）：
+
+```sh
+node tools/context_query.mjs --file src/app/compare_search_navigation.js
+node tools/context_query.mjs --symbol createCompareSearchNavigation --limit 20
+```
+
+输出区分 AST 模块依赖、端口声明、人工映射和候选/未知关系；截断与歧义需继续核对，不能解释为“没有其它依赖”。动态 actions 在 `src/app/workbench_controllers.js` 装配，沿对应 controller 的 `ports.services` 追踪；静态 import 无环不证明用例调用无环。
+
+CLI 返回 JSON，默认每组最多 20 条（`--limit` 为 1–100），长字段明确截断。`partial` 表示歧义、截断或未知端口；失败返回非零退出码及结构化诊断，正常无引用方保持成功。符号查询仅覆盖模块级命名声明，测试候选仅覆盖顶层单测的直接 AST 引用及上表人工映射。
+
+调试先跑上述聚焦测试，完成仍遵守 [AGENTS.md 验证要求](../AGENTS.md#verification-and-fixture-policy)：普通代码改动跑 `npm test`，条件触发时跑 determinism/fixtures、full-node mapped、benchmark 或 Windows release。查询结果不自动决定可省略哪些测试。现有 runner 只发现顶层 `.test.js`，不要直接把测试搬入子目录。
+
+新增文档/规则跑 `npm run test:docs`；开发工具改动跑聚焦测试、`npm test`、架构与文档检查。大规模构建、测试和日志留在 `mfs-remote`，失败摘要、命令、退出码和完整日志路径带回即可；涉及用户工作流的错误验证还需实际检查 Log 详情与 JSONL。

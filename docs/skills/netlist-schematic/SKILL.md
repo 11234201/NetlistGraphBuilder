@@ -11,14 +11,14 @@ description: Maintain and extend this repository's structural-Verilog parser, ne
 
 ## 必读上下文
 
-开始修改代码前，请先阅读：
+开始修改代码前，先读 `AGENTS.md`，再按 [排障与阅读路由](../../DEBUGGING.md) 选择拥有该行为的边界：
 
-- `AGENTS.md`
-- `docs/PLAN.md`
-- 当前阶段对应的 `docs/STAGE_<N>_PLAN.md`
-- `docs/ARCHITECTURE.md`
-- `docs/DESIGN_SPEC.md`
-- `docs/SKILLS_AND_RULES.md`
+- 本 Skill 的核心工作原则、输入与输出约定、严格禁止事项、提交前自检、验证矩阵，以及本次涉及的分层实现约束均须阅读并遵守。
+- 阅读 `docs/ARCHITECTURE.md` 中对应模块及必要上下游的契约；界面、布局、SVG 或交互改动另读 `docs/DESIGN_SPEC.md` 的适用章节。
+- 新功能、缺陷修复或异步用例变更必读 `docs/SKILLS_AND_RULES.md` 第 7 节；规则/技能维护另读该文档的维护要求。
+- 实施计划任务、改变产品范围或追溯历史决策时，再读 `docs/PLAN.md` 与对应阶段/专题计划的相关章节；普通局部修复不默认通读阶段历史。
+
+跨层改动合并各条阅读路由；责任不明先读架构分层原则再展开。此处只调整阅读入口，不改变下列约束或最低验证要求。
 
 ## 核心工作原则
 

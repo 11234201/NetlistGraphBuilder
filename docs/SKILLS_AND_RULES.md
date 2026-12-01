@@ -64,14 +64,15 @@ docs/STAGE_<N>_PLAN.md
 
 ## 6. 编码前必读清单
 
-在动手编写或修改任何功能代码之前，必须依次阅读：
+在动手编写或修改功能代码之前，按任务阅读：
 
-1. `AGENTS.md`
-2. `docs/PLAN.md`
-3. 当前阶段对应的 `docs/STAGE_<N>_PLAN.md`
-4. `docs/ARCHITECTURE.md`
-5. 若改动涉及界面、SVG 渲染、布局或交互，必须额外阅读 `docs/DESIGN_SPEC.md`。
-6. 若改动涉及自动化工作流、Agent 规则或领域核心逻辑，必须额外阅读 `docs/SKILLS_AND_RULES.md` 与 `docs/skills/netlist-schematic/SKILL.md`。
+1. 阅读 `AGENTS.md` 的全部公共约束，再从 [排障与阅读路由](DEBUGGING.md) 选择责任边界、相关契约与聚焦测试。
+2. 阅读 `docs/ARCHITECTURE.md` 中被修改模块及必要上下游的章节。跨层任务合并路由；责任不明先读分层原则，不能用缩短上下文跳过依赖方契约。
+3. 网表、布局、渲染或画布工作须读 `docs/skills/netlist-schematic/SKILL.md` 的公共规则与适用分层约束；界面、SVG、布局或交互改动另读 `docs/DESIGN_SPEC.md` 的相关章节。
+4. 新功能、缺陷修复或异步用例变更必读本文件第 7 节。维护 Agent 规则、自动化流程或技能时另读第 1–4 节；远端推送故障适用第 5 节。
+5. 实施计划任务、改变范围或追溯历史决策时，阅读 `docs/PLAN.md` 和对应阶段/专题计划的相关章节。普通局部修复不默认通读所有阶段历史。
+
+只调整阅读范围与导航，既有工程约束、权限边界和验证要求不变。任务范围扩大后，应补读新增责任边界的契约。
 
 ## 7 错误日志开发与验收要求
 
