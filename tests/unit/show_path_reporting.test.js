@@ -14,11 +14,16 @@ function result(diagnostics = [diagnostic], count = diagnostics.length) {
     boundaryDiagnosticsTruncated: count > diagnostics.length, endpointsTruncated: false, unknownDistanceCount: 0 };
 }
 
-function controller(path, apply) {
-  const elements = new Map(), model = createProcessLog();
+function controller(path, apply, services = {}) {
+  const elements = new Map(), model = createProcessLog(), emitted = [];
   const get = (id) => {
-    if (!elements.has(id)) elements.set(id, { value: "", innerHTML: "", querySelector: get,
-      addEventListener() {}, replaceChildren() {}, toggleAttribute() {}, setAttribute() {} });
+    if (!elements.has(id)) {
+      const listeners = new Map();
+      elements.set(id, { value: "", innerHTML: "", textContent: "", hidden: false, querySelector: get,
+        addEventListener(type, handler) { listeners.set(type, handler); },
+        dispatch(type, event) { return listeners.get(type)?.(event); },
+        replaceChildren() {}, toggleAttribute() {}, setAttribute() {} });
+    }
     return elements.get(id);
   };
   const panel = get("panel");
@@ -26,16 +31,29 @@ function controller(path, apply) {
     defaultView: { MutationObserver: class { observe() {} } } };
   let state = { scope: "document:1:right", side: "right", query: null, graph: null, path: null, boundaries: [],
     diagnostic: { documentId: "document:1", sessionId: "view:right", moduleName: "top", side: "right" },
-    index: () => ({ endpoints: new Map([["output:z", { key: "output:z", label: "z", kind: "output" }]]) }),
+    index: () => ({ endpoints: new Map([
+      ["output:z", { key: "output:z", label: "z", kind: "output" }],
+      ["output:w", { key: "output:w", label: "w", kind: "output" }],
+      ["input:a", { key: "input:a", label: "a<0>", kind: "input" }]
+    ]) }),
     visible: () => true, async apply(query, signal) {
       if (apply && !await apply(signal)) return false;
       state = { ...state, query, graph: {}, path };
       return true;
     } };
   const run = bindShowPath(panel, { read: () => state, subscribe() {},
-    log: (level, phase, message, details) => model.append({ level, phase, message, details }) });
-  return { get, model, run: (name, args = [], opts = {}) => run({ name, args, opts }),
-    replaceScope() { state = { ...state, scope: "document:2:right", query: null, path: null, graph: {} }; } };
+    copyText: services.copyText || (async () => {}),
+    log(level, phase, message, details) {
+      emitted.push({ level, phase, message, details });
+      model.append({ level, phase, message, details });
+      services.afterLog?.();
+    } });
+  return { get, model, emitted, run: (name, args = [], opts = {}) => run({ name, args, opts }),
+    click(action, index = 0) {
+      return panel.dispatch("click", { target: { closest: () => ({ dataset: { pathAction: action, index: String(index) } }) } });
+    },
+    replaceScope() { state = { ...state, scope: "document:2:right", query: null, path: null, graph: {},
+      diagnostic: { ...state.diagnostic, documentId: "document:2" } }; } };
 }
 
 test("unresolved logical boundaries have the same bounded text in the panel and SVG", async () => {
@@ -45,7 +63,7 @@ test("unresolved logical boundaries have the same bounded text in the panel and 
   const html = f.get("pathReportBody").innerHTML;
   assert.match(html, /Unresolved logic boundaries \(1\)/);
   assert.match(html, /U&lt;1&gt;\.Z.*CUSTOM&lt;2&gt;.*pin Z.*No verified combinational dependency/);
-  assert.match(html, /Boundaries \(0\)/, "Focused display boundaries remain a distinct report");
+  assert.match(html, /Display boundaries \(0\)/, "Focused display boundaries remain a distinct report");
   assert.doesNotMatch(html, /U<1>|CUSTOM<2>/);
   assert.match(f.get("pathMessage").textContent, /Partial path.*unresolved logic boundaries/);
   assert.deepEqual(report.boundaryDiagnostics, [diagnostic]);
@@ -107,4 +125,146 @@ test("cancelled and superseded applies do not attach partial warnings to another
     await assert.rejects(applying, { name: "AbortError" });
     assert.deepEqual(f.model.entries(), []);
   }
+});
+
+function completeResult() {
+  const start = { key: "input:a", id: "a", label: "a<0>", displayId: "input:a", reachable: true,
+    min: 0, max: 0, toTarget: { min: 2, max: 4 }, distanceLabel: "To selected end", boundary: "input" };
+  const end = { key: "output:z", id: "z", label: "z", displayId: "output:z", reachable: true,
+    min: 2, max: 4, toTarget: { min: 0, max: 0 }, distanceLabel: "To selected end", boundary: "output" };
+  return { ...result([], 0), status: "complete", reasons: [], starts: [start], ends: [end], startCount: 1,
+    nodeIds: new Set(["input:a", "output:z"]), levels: new Map([[start.id, start], [end.id, end]]),
+    fromStart: () => new Map([[end.id, { min: 2, max: 3 }]]) };
+}
+
+test("report separates names, logic-level fields and row actions while escaping object text", async () => {
+  const f = controller(completeResult());
+  await f.run("path add", ["end", "output:z"]);
+  await f.run("path apply");
+  let html = f.get("pathReportBody").innerHTML;
+  assert.match(html, /class="path-object-name"[^>]*>a&lt;0&gt;</);
+  assert.doesNotMatch(html, /a<0>/);
+  assert.match(html, /<dt[^>]*>To selected end<\/dt>\s*<dd[^>]*>2…4 levels<\/dd>/);
+  assert.match(html, /<dt[^>]*>From start<\/dt>\s*<dd[^>]*>0 levels<\/dd>/);
+  assert.match(html, /class="path-row-actions"/);
+  assert.match(html, /From this start/);
+  assert.match(html, /logic levels/i);
+  await f.click("from");
+  html = f.get("pathReportBody").innerHTML;
+  assert.match(html, /From a&lt;0&gt;/);
+  assert.match(html, /<dt[^>]*>From start<\/dt>\s*<dd[^>]*>2…3 levels<\/dd>/);
+  assert.deepEqual(f.model.entries(), []);
+});
+
+test("unknown logic distances remain distinct from unreachable endpoints and from known zero", async () => {
+  const path = completeResult();
+  path.status = "partial";
+  path.reasons = ["combinational-cycle"];
+  path.starts[0] = { ...path.starts[0], partial: true, min: null, max: null, distanceUnknown: true, toTarget: null };
+  path.ends.push({ ...path.ends[0], key: "output:w", id: "w", label: "w", displayId: "output:w",
+    reachable: false, min: null, max: null, toTarget: null });
+  path.endCount = 2;
+  path.fromStart = () => new Map([["z", null]]);
+  const f = controller(path);
+  await f.run("path add", ["end", "output:z", "output:w"]);
+  await f.run("path apply");
+  let html = f.get("pathReportBody").innerHTML;
+  assert.match(html, /<dt>To selected end<\/dt><dd>unknown<\/dd>/);
+  assert.match(html, /<dt>From start<\/dt><dd>unknown<\/dd>/);
+  await f.click("from");
+  html = f.get("pathReportBody").innerHTML;
+  assert.match(html, /class="path-object-name">z<.*?<dt>To selected end<\/dt><dd>0 levels<\/dd>.*?<dt>From start<\/dt><dd>unknown<\/dd>.*?class="path-visibility">visible</);
+  assert.match(html, /class="path-object-name">w<.*?<dt>To selected end<\/dt><dd>unreachable<\/dd>.*?<dt>From start<\/dt><dd>—<\/dd>/);
+  const unreachableRow = html.slice(html.indexOf('class="path-object-name">w<'));
+  assert.match(unreachableRow, /class="path-reachability">unreachable</);
+  assert.match(unreachableRow, /class="path-visibility">visible</, "Reachability and visibility describe different facts");
+});
+
+test("pending query status compares endpoint values when edits return to the in-flight query", async () => {
+  let release;
+  const f = controller(completeResult(), () => new Promise((resolve) => { release = resolve; }));
+  await f.run("path add", ["end", "output:z"]);
+  const applying = f.run("path apply");
+  assert.match(f.get("pathDraftStatus").textContent, /Applying query/);
+  await f.run("path remove", ["end", "output:z"]);
+  assert.match(f.get("pathDraftStatus").textContent, /Unapplied changes/);
+  await f.run("path add", ["end", "output:z"]);
+  assert.match(f.get("pathDraftStatus").textContent, /Applying query/);
+  assert.doesNotMatch(f.get("pathDraftStatus").textContent, /Unapplied/);
+  release(true);
+  await applying;
+  assert.equal(f.get("pathDraftStatus").hidden, true);
+  assert.deepEqual(f.model.entries(), []);
+});
+
+test("draft edits and removals mark the old report until reapplied or restored", async () => {
+  const f = controller(completeResult());
+  await f.run("path add", ["end", "output:z"]);
+  assert.match(f.get("pathDraft").innerHTML, /Automatic starts/i);
+  await f.run("path apply");
+  const report = f.get("pathReportBody").innerHTML;
+  assert.equal(f.get("pathDraftStatus").hidden, true);
+  assert.match(f.get("pathToolbarSummary").textContent, /auto starts/i);
+  assert.doesNotMatch(f.get("pathToolbarSummary").textContent, /0 start/);
+  await f.run("path add", ["end", "output:w"]);
+  assert.equal(f.get("pathDraftStatus").hidden, false);
+  assert.match(f.get("pathDraftStatus").textContent, /Unapplied changes.*last applied query/s);
+  assert.equal(f.get("pathReportBody").innerHTML, report);
+  await f.click("remove-ends", 1);
+  assert.equal(f.get("pathDraftStatus").hidden, true);
+  await f.click("remove-ends", 0);
+  assert.equal(f.get("pathDraftStatus").hidden, false);
+  assert.equal(f.get("pathReportBody").innerHTML, report);
+  assert.notEqual(f.get("pathMessage").textContent, "Query applied.");
+  await f.run("path add", ["end", "output:w"]);
+  await f.run("path apply");
+  assert.equal(f.get("pathDraftStatus").hidden, true);
+  assert.deepEqual(f.model.entries(), []);
+});
+
+test("report copy failure preserves original error and scope in details and JSONL even when logging throws", async () => {
+  const error = Object.assign(new Error("injected path copy", { cause: new Error("clipboard unavailable") }), { code: "clipboard.test" });
+  const f = controller(completeResult(), undefined, {
+    copyText: async () => { throw error; }, afterLog: () => { throw new Error("log sink failed"); }
+  });
+  await f.run("path add", ["end", "output:z"]);
+  await f.run("path apply");
+  const report = f.get("pathReportBody").innerHTML;
+  await f.click("copy");
+  assert.equal(f.emitted.length, 1);
+  assert.equal(f.emitted[0].details.error, error);
+  const [entry] = f.model.entries();
+  assert.equal(entry.details.operation, "show-path.copy");
+  assert.equal(entry.details.code, "clipboard.test");
+  assert.equal(entry.details.documentId, "document:1");
+  assert.equal(entry.details.sessionId, "view:right");
+  assert.equal(entry.details.side, "right");
+  assert.equal(entry.details.retainedPreviousView, true);
+  assert.match(entry.details.error.stack, /injected path copy/);
+  assert.equal(entry.details.error.cause.message, "clipboard unavailable");
+  assert.equal(f.get("pathMessage").textContent, "injected path copy");
+  assert.equal(f.get("pathReportBody").innerHTML, report);
+  assert.deepEqual(JSON.parse(f.model.toJsonLines()).details, entry.details);
+});
+
+test("a delayed report action failure stays with its original document after navigation", async () => {
+  let rejectCopy;
+  const error = new Error("old report clipboard failure");
+  const f = controller(completeResult(), undefined, {
+    copyText: () => new Promise((resolve, reject) => { rejectCopy = reject; })
+  });
+  await f.run("path add", ["end", "output:z"]);
+  await f.run("path apply");
+  const copying = f.click("copy");
+  f.replaceScope();
+  await f.run("path open");
+  rejectCopy(error);
+  await copying;
+  const [entry] = f.model.entries();
+  assert.equal(f.model.entries().length, 1);
+  assert.equal(entry.details.documentId, "document:1");
+  assert.equal(entry.details.operation, "show-path.copy");
+  assert.equal(entry.details.error.message, error.message);
+  assert.equal(f.get("pathMessage").textContent, "", "Old failures must not overwrite the new document status");
+  assert.equal(f.get("pathReport").hidden, true);
 });

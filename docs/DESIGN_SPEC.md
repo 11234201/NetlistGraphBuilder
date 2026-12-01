@@ -131,6 +131,8 @@ Analysis 分为 Reconvergence 与 Blocks。前者列出拥有两条内部节点�
 
 Netlist Single、Compare 两侧及 AIG Single 均支持独立的 Show Path。双端查询保留所有合法连接，单端查询自动列出另一端的组合边界。报告按端点展示到本次所选终点（或 Auto ends）的剩余级数，以及从查询起点到该点的级数（From start）。两者都给出最短和最长值。Focused 和画法只改变可见范围，导出 SVG 附带当前查询和端点摘要。无路径、歧义、组合环及预算超限按各自状态报告。
 
+Show Path 的查询编辑区有界滚动，Path information 使用 Navigator 剩余高度，窄侧栏中对象信息与行操作分行排列。报告标明已应用查询，级数以对齐字段和单位展示，提供最短/最长及计数口径说明。空白端点侧明确表示自动追踪；修改草稿后显示尚未应用提示，旧报告继续对应上次已应用查询。`From this start` 切换指定起点的距离观察；`Display boundaries` 仅表示 Focused 显示裁剪，与 `Unresolved logic boundaries` 的分析停止原因分开。
+
 Inspector 在正相根公式与引脚映射中统一展示等效输入极性。Root output uses 按接收端口或门输入槽列出该边传递的函数。MUX 的出边取反时翻转 D0、D1，保留选择信号。内部节点的外接支路单列。
 
 点选分析结果不移动视口，Locate 单独定位，Clear highlight 清除分析选区。Block labels、Dim outside selected result 均默认开启。后者在选中块或重收敛结果时淡化外围节点与连线。邻接高亮在分析选区活动时暂时隐藏，反相虚线始终保留。无可用空位的块标签可省略，结果列表仍完整列出已发现块。分析首帧后异步运行，可取消和重试；达到预算时显示 Partial results 及原因，不能解释为全图不存在其它结果。详情与结果列表分页，任意大等价子图不作穷尽识别承诺。

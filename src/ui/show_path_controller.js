@@ -1,5 +1,6 @@
-import { normalizeShowPath, SHOW_PATH_POLICY, levelText, pathBoundaryReportLines } from "../contracts/show_path.js";
+import { normalizeShowPath, SHOW_PATH_POLICY } from "../contracts/show_path.js";
 import { escapeHtml } from "./html.js";
+import { hasPathDraftChanges, renderPathReport } from "./show_path_report.js";
 
 export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg, navigateResult }) {
   const doc = panel.ownerDocument, get = (id) => doc.getElementById(id);
@@ -18,9 +19,9 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     sync(true);
     if (focusSearch) doc.defaultView?.requestAnimationFrame?.(() => search?.focus?.());
   }
-  function reportFailure(error, operation, owner = current) {
+  function reportFailure(error, operation, owner = current, ownerDraft = draft) {
     const details = { ...owner?.diagnostic, ...error?.pathContext, operation, code: error?.code || operation + ".failed", error,
-      retainedPreviousView: true, startCount: draft?.starts.length, endCount: draft?.ends.length };
+      retainedPreviousView: true, startCount: ownerDraft?.starts.length, endCount: ownerDraft?.ends.length };
     const text = error?.message || String(error);
     try { log(error?.code === "show-path.budget" ? "warning" : "error", "graph", text, details); } catch {}
     if (owner?.scope === context()?.scope) message.textContent = text;
@@ -28,7 +29,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   function formatToolbarSummary(state) {
     const side = state?.side ? (state.side === "left" ? "A · " : "B · ") : "";
     const q = state?.query;
-    const counts = q ? `${q.starts.length} start(s) → ${q.ends.length} end(s)` : "";
+    const counts = q ? `${q.starts.length ? q.starts.length + " start(s)" : "auto starts"} → ${q.ends.length ? q.ends.length + " end(s)" : "auto ends"}` : "";
     return counts ? `Show Path · ${side}${counts}` : "Show Path";
   }
   function sync(force = false) {
@@ -99,7 +100,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     matches = found;
     const host = get("pathCandidates");
     if (!current || !search.value.trim()) { host.replaceChildren(); return; }
-    host.innerHTML = matches.slice(0, pageSize).map((e, i) => `<div class="path-row"><span>${escapeHtml(e.label)} <small>· ${escapeHtml(e.kind)}</small></span>${button("Start +", "starts", i)}${button("End +", "ends", i)}</div>`).join("") ||
+    host.innerHTML = matches.slice(0, pageSize).map((e, i) => `<div class="path-row"><span>${escapeHtml(e.label)} <small>· ${escapeHtml(e.kind)}</small></span><div class="path-row-actions">${button("Start +", "starts", i)}${button("End +", "ends", i)}</div></div>`).join("") ||
       "No matching endpoints";
     if (searchPage) host.insertAdjacentHTML("beforeend", button("Previous", "search-prev", 0));
     if (matches.length > pageSize) host.insertAdjacentHTML("beforeend", button("Next", "search-next", 0));
@@ -112,8 +113,18 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         const label = endpoints?.get(key)?.label || key;
         return `<div class="path-row"><span>${escapeHtml(label)}</span><button type="button" data-path-action="remove-${side}" data-index="${i}" aria-label="Remove ${escapeHtml(label)}">×</button></div>`;
       });
-      return `<section><h4>${side === "starts" ? "Starts" : "Ends"} (${keys.length})</h4>${rows.join("")}</section>`;
+      const automatic = side === "starts"
+        ? draft?.ends.length ? "Automatic starts: trace back from the ends." : "Automatic starts: choose an end to trace back."
+        : draft?.starts.length ? "Automatic ends: trace forward from the starts." : "Automatic ends: choose a start to trace forward.";
+      return `<section><h4>${side === "starts" ? "Starts" : "Ends"} (${keys.length})</h4>${rows.join("") || `<p class="path-query-hint">${automatic}</p>`}</section>`;
     }).join("");
+    const dirty = hasPathDraftChanges(draft, current?.query);
+    const status = get("pathDraftStatus");
+    panel.toggleAttribute("data-draft-dirty", dirty);
+    status.hidden = !dirty && !pending;
+    status.textContent = dirty ? "Unapplied changes. " + (current?.path ? "Report shows the last applied query." : "Apply to update the view.") : "";
+    if (pending) status.textContent = pending.action === "clear" ? "Clearing query…" : pending.action === "toggle" ? "Updating path filter…" :
+      hasPathDraftChanges(draft, pending.candidate) ? "Unapplied changes. A previous query is still running." : "Applying query…";
     const toggle = panel.querySelector('[data-path-action="toggle"]');
     panel.querySelector('[data-path-action="clear"]').hidden = !current?.query && !draft?.starts.length && !draft?.ends.length;
     toggle.hidden = !current?.query;
@@ -135,36 +146,14 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         if (rows.length === pageSize) break;
       }
     } else rows = entries.slice(page * pageSize, (page + 1) * pageSize);
-    const summary = [path.status === "no-path" ? "No path" : path.status, ...path.reasons,
-      path.nodeIds.size + " nodes", path.edgeIds.size + " wires",
-      path.endpointsTruncated ? "Endpoint list truncated" : "", ...(current.notes || [])].filter(Boolean).join(" · ");
-    const tabs = [button((path.automaticStarts ? "Auto starts" : "Starts") + " (" + path.startCount + ")", "tab-starts", 0),
-      button((path.automaticEnds ? "Auto ends" : "Ends") + " (" + path.endCount + ")", "tab-ends", 0), button("Object levels", "tab-levels", 0),
-      button("Boundaries (" + current.boundaries.length + ")", "tab-boundaries", 0)];
-    const boundaryReport = pathBoundaryReportLines(path);
-    get("pathReportBody").innerHTML = `<p class="path-report-summary">${escapeHtml(summary)}</p>` +
-      (boundaryReport.length ? `<details class="path-logic-boundaries"><summary>${escapeHtml(boundaryReport[0])}</summary>` +
-        boundaryReport.slice(1).map((line) => `<p>${escapeHtml(line)}</p>`).join("") + "</details>" : "") +
-      `<div class="path-tabs">${tabs.join("")}</div>` +
-      (sourceLevels ? `<p>From ${escapeHtml(sourceLevels.label)} ${button("All starts", "all", 0)}</p>` : "") +
-      rows.map((r, i) => {
-        const name = r.name && r.name !== r.label ? r.name + " → " + r.label : r.label;
-        const visible = current.visible(r.displayId);
-        const level = sourceLevels?.values.get(r.id);
-        const fromOneStart = sourceLevels && section !== "boundaries";
-        const reachable = fromOneStart ? sourceLevels.values.has(r.id) : r.reachable;
-        const range = fromOneStart ? { ...r, min: level?.min, max: level?.max, partial: reachable && !level } : r;
-        const detail = section === "boundaries" ? r.description : [levelText(range), r.boundary].filter(Boolean).join(" · ");
-        return `<div class="path-row"><span>${escapeHtml(name)}<br>${escapeHtml(detail)} · ${!reachable ? "unreachable" : visible ? "visible" : "outside Focused"}</span>${button("Copy", "copy", i)}${visible ? button("Locate", "locate", i) : ""}${section === "starts" && r.reachable ? button("Distances", "from", i) : ""}</div>`;
-      }).join("") + (page ? button("Previous", "prev", 0) : "") + (count > pageSize ? ` ${page + 1}/${Math.ceil(count / pageSize)} ` : "") +
-      ((page + 1) * pageSize < count ? button("Next", "next", 0) : "") + button("Export SVG", "export", 0);
+    get("pathReportBody").innerHTML = renderPathReport({ current, section, rows, sourceLevels, page, count, pageSize, button });
   }
+  function editDraft(next) { draft = next; message.textContent = ""; drawDraft(); }
   function add(key, side) {
     if (!current || !key || !current.index().endpoints.has(key)) return;
     const keys = [...new Set([...draft[side], key])];
     normalizeShowPath({ ...draft, [side]: keys });
-    draft = { ...draft, [side]: keys };
-    message.textContent = ""; openPanel(false); drawDraft();
+    openPanel(false); editDraft({ ...draft, [side]: keys });
   }
   async function commit(action, fromCommand = false) {
     const owner = current;
@@ -175,7 +164,8 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     const candidate = action === "clear" ? null : normalizeShowPath(action === "toggle" ?
       { ...owner.query, enabled: !owner.query.enabled } : { ...draft, enabled: true });
     pending?.controller.abort();
-    const request = { controller: new AbortController(), scope: owner.scope, draft, queryKey: JSON.stringify(candidate), keepDraft: action === "toggle" };
+    const request = { controller: new AbortController(), scope: owner.scope, draft, candidate, action,
+      queryKey: JSON.stringify(candidate), keepDraft: action === "toggle" };
     const { signal } = request.controller;
     pending = request; drawDraft();
     try {
@@ -204,7 +194,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       }
     } catch (error) {
       if (fromCommand) throw error;
-      if (!signal.aborted) reportFailure(error, "show-path.apply", owner);
+      if (!signal.aborted) reportFailure(error, "show-path.apply", owner, request.draft);
     }
     finally { if (pending === request) { pending = null; sync(true); } }
   }
@@ -212,6 +202,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     const el = event.target.closest("[data-path-action]");
     if (!el) return;
     sync();
+    const owner = current, ownerDraft = draft;
     const type = el.dataset.pathAction, i = Number(el.dataset.index);
     try {
       if (type === "open") { openPanel(true); return; }
@@ -220,8 +211,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       if (type === "starts" || type === "ends") return add(matches[i]?.key, type);
       if (type.startsWith("remove-")) {
         const side = type.slice(7);
-        draft = { ...draft, [side]: draft[side].filter((_, index) => index !== i) };
-        drawDraft(); return;
+        editDraft({ ...draft, [side]: draft[side].filter((_, index) => index !== i) }); return;
       }
       if (type.startsWith("search-")) { searchPage += type === "search-prev" ? -1 : 1; candidates(); return; }
       if (type.startsWith("tab-")) { section = type.slice(4); page = 0; }
@@ -235,7 +225,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       }
       if (type === "all") sourceLevels = null;
       drawReport();
-    } catch (error) { reportFailure(error, "show-path." + type); }
+    } catch (error) { reportFailure(error, "show-path." + type, owner, ownerDraft); }
   }
   panel.addEventListener("click", action);
   showPathButton?.addEventListener("click", () => openPanel(true));
@@ -344,8 +334,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         const keys = name === "path add" ? [...new Set([...draft[key],...changes])] : draft[key].filter(id => !changes.includes(id));
         const next = {...draft,[key]:keys};
         if (next.starts.length || next.ends.length) normalizeShowPath(next);
-        draft = next;
-        drawDraft();
+        editDraft(next);
         return snapshot();
       }
       case "path apply":

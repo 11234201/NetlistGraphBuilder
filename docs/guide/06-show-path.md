@@ -27,6 +27,8 @@
 
 点击 **`Apply`** 后，系统按端点组合执行路径提取并生成 `Path information` 报告：
 
+报告使用左侧面板的剩余高度，内容超出时在报告内部滚动。顶部标明 **Applied query** 和结果状态；修改或删除端点后会显示 **Unapplied changes**，报告仍对应上次应用的查询，直到再次点击 Apply。空白的一侧会说明自动追踪方向。
+
 - **同时指定 Starts 与 Ends**：画布仅展示从任一起点可达任一终点的路径并集。
 - **仅指定 Starts（留空 Ends）**：向扇出方向追踪至自动边界（`Auto ends`，包括组合逻辑停止的寄存器/黑盒/输出边界）。
 - **仅指定 Ends（留空 Starts）**：向扇入方向回溯至自动起点（`Auto starts`）。
@@ -34,7 +36,7 @@
 
 无 Liberty 时，Show Path 可按已验证的类型与引脚规则贯穿 AND/OR、AOI/OAI 等组合单元。分析依赖与图形符号分别处理，因此矩形显示的单元仍可能具有已知组合连接。对于已识别的单输出组合单元，选择 cell、它的输出 pin 或对应唯一驱动 net，得到相同的逻辑锥和级数。
 
-自动追踪遇到无法确定的输入→输出依赖时，结果标为 `partial`，并在 **`Unresolved logic boundaries`** 中列出具体单元、类型、引脚、停止原因和推断来源。此处是逻辑语义边界，与 `Boundaries` 页签中的 Focused 显示裁剪分开；界面及 SVG 最多展示 32 条停止详情，并保留总数。Process Log 的 `show-path.apply` 警告提供同一查询的有界诊断，导出 JSONL 后可继续核对。
+自动追踪遇到无法确定的输入→输出依赖时，结果标为 `Partial`，并在 **`Unresolved logic boundaries`** 中列出具体单元、类型、引脚、停止原因和推断来源。此处是逻辑语义边界，与 `Display boundaries` 页签中的 Focused 显示裁剪分开；界面及 SVG 最多展示 32 条停止详情，并保留总数。Process Log 的 `show-path.apply` 警告提供同一查询的有界诊断，导出 JSONL 后可继续核对。
 
 寄存器 Q 是组合区段的起点，追踪不会穿越至 D/CK；未展开的子模块仍保留层次边界。显式选择黑盒输出作为 Start，或黑盒输入/单元作为 End，是合法的边界查询，不会仅因这个主动选择而报告不完整。
 
@@ -42,7 +44,8 @@
 
 - **比较各输入到选定终点的距离**：把目标输出加入 `Ends`，留空 `Starts`，点击 `Apply`，在 `Path information → Auto starts` 查看每个输入的 **`To selected end`**。存在多终点或不等长路径时，显示 `最短…最长` 级数区间。
 - **查看仅起点查询的自动终点距离**：`To auto end` / `To auto ends` 对应报告列出的 `Auto ends`。
-- **查看特定起点到特定终点的距离**：在 `Starts` 或 `Auto starts` 的某一行点击 **`Distances`**，对应终点行的 **`From start`** 即显示从该起点到该终点的最短与最长级数；展开 **`Object levels`** 可查看沿途中间对象的级数。
+- **查看特定起点到特定终点的距离**：在 `Starts` 或 `Auto starts` 的某一行点击 **`From this start`**，对应终点行的 **`From start`** 即显示从该起点到该终点的最短与最长级数；切换 **`Object levels`** 可查看沿途中间对象的级数。点击 **`All starts`** 恢复从全部查询起点观察。
+- **读数与单位**：对象名、级数字段、可见状态和操作分别排列；例如 `2…4 levels` 表示最短 2 级、最长 4 级，不是时间延迟。展开 **`How to read levels`** 可查看计数方式及未知/不可达的解释。
 - **不可达与不确定标记**：无连接时显示 `unreachable`；存在组合环或方向歧义导致无法确定距离时显示 `unknown`。
 - **计数口径**：两种距离均从当前起算点之后计数——**AIG** 每经过一个 AND 节点加 `1`（反相边加 `0`）；**Netlist** 每经过一个组合单元加 `1`（包含显式例化的物理 `BUF` / `INV`）。
 
@@ -68,7 +71,7 @@
 
 1. 打开 [`examples/aig_mapped_names.blif`](../../examples/aig_mapped_names.blif)。
 2. 打开 `Show Path`，搜索 `input_a` 并将该 PI 加入 `Starts`；再搜索 `n4` 并将该 PO 加入 `Ends`，点击 `Apply`。
-3. 在 `Starts` 列表中，`input_a` 显示 `To selected end 2 · From start 0`；在 `Ends` 中 `n4` 显示距起点 2 级。
+3. 在 `Starts` 列表中，`input_a` 的 `To selected end` 为 `2 levels`、`From start` 为 `0 levels`；在 `Ends` 中 `n4` 显示距起点 2 级。
 4. 再将 `n3` 加入 `Ends` 并重新点击 `Apply`，起点的级数范围更新为 `1…2`。
 5. 若此时将 PO 设为 `Focused` 根且把 `Fanin` / `Fanout` 均设为 `0`，报告中仍可读到完全一致的级数数据。
 

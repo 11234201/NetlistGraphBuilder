@@ -169,8 +169,9 @@
             <div class="path-editor"><label>Find an endpoint <input id="pathFind" type="search" placeholder="Name or ID" autocomplete="off"></label>
             <div id="pathCandidates"></div><div id="pathDraft"></div></div>
             <div class="path-actions"><button class="primary-action" type="button" data-path-action="apply">Apply</button><button type="button" data-path-action="toggle">Turn off</button><button type="button" data-path-action="clear">Clear</button><button type="button" data-path-action="cancel" hidden>Cancel</button></div>
+            <p id="pathDraftStatus" class="path-draft-status" role="status" hidden></p>
             <p id="pathMessage" role="status"></p>
-            <details id="pathReport" open hidden><summary>Path information</summary><div id="pathReportBody"></div></details>
+            <section id="pathReport" aria-labelledby="pathReportTitle" hidden><header class="path-report-heading"><h3 id="pathReportTitle">Path information</h3></header><div id="pathReportBody"></div></section>
           </section>
         </aside>
         <div id="navigatorResizeHandle" class="panel-resize-handle" role="separator" aria-label="Resize navigator" aria-orientation="vertical" tabindex="0"></div>
