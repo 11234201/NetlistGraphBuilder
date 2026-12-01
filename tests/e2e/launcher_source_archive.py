@@ -1,4 +1,4 @@
-"""Verify source archives preserve Bash and pinned EPFL bytes on Windows Git."""
+"""Verify source archives preserve Bash, owned text and pinned EPFL bytes on Windows Git."""
 import hashlib
 import io
 import json
@@ -12,6 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = ("ngb", "tools/start-preview.sh", "tools/terminal_log.sh")
+LF_SAMPLES = ("examples/compare_demo_timing.txt",)
 EPFL_DIRECTORY = "tests/fixtures/aig/epfl"
 EPFL_NAMES = ("ctrl", "int2float", "router", "cavlc", "dec", "priority", "i2c", "adder", "bar")
 
@@ -41,7 +42,7 @@ def verify(directory):
     manifest = json.loads((ROOT / EPFL_DIRECTORY / "manifest.json").read_text(encoding="utf-8"))
     assert sorted(item["path"] for item in manifest["cases"]) == sorted(name + ".blif" for name in EPFL_NAMES)
     pinned = {EPFL_DIRECTORY + "/" + item["path"]: item["source"] for item in manifest["cases"]}
-    files = (*SOURCES, *pinned)
+    files = (*SOURCES, *LF_SAMPLES, *pinned)
     expected = {}
     for name in (".gitattributes", *files):
         target = directory / name
@@ -49,8 +50,11 @@ def verify(directory):
         target.write_bytes((ROOT / name).read_bytes())
         if name in files:
             expected[name] = target.read_bytes()
-        if name in SOURCES:
+        if name in SOURCES or name in LF_SAMPLES:
             assert b"\r" not in expected[name], name + ": working-tree source contains CR"
+        if name in LF_SAMPLES:
+            assert expected[name].endswith(b"\n"), name + ": working-tree sample must end with LF"
+        if name in SOURCES:
             assert expected[name].startswith(b"#!/usr/bin/env bash\n"), name + ": invalid shebang"
         if name in pinned:
             verify_pinned_bytes(name, expected[name], pinned[name], "in working tree")
@@ -75,8 +79,8 @@ def verify(directory):
                         verify_pinned_bytes(name, actual[name], pinned[name], context)
                     assert actual[name] == expected[name], name + ": archive changed source bytes " + context
                 checks += 1
-    print("PASS: %d Git archive variants preserve all %d Bash sources and %d pinned EPFL fixtures"
-          % (checks, len(SOURCES), len(pinned)))
+    print("PASS: %d Git archive variants preserve all %d Bash sources, %d LF samples and %d pinned EPFL fixtures"
+          % (checks, len(SOURCES), len(LF_SAMPLES), len(pinned)))
 
 
 if __name__ == "__main__":
