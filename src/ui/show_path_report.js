@@ -3,7 +3,7 @@ import { escapeHtml } from "./html.js";
 import { defaultPathReportSort, pathRowDistances } from "./show_path_report_model.js";
 
 // Keep the virtual window and the CSS row box on the same fixed height.
-export const PATH_REPORT_ROW_HEIGHT = 72;
+export const PATH_REPORT_ROW_HEIGHT = 36;
 
 export function hasPathDraftChanges(draft, query) {
   return ["starts", "ends"].some((side) => {
@@ -61,27 +61,29 @@ export function renderPathReportRows({ current, section, rows, sourceLevels, off
 export function renderPathReportDetail({ current, section, row, sourceLevels, button, index = 0 }) {
   if (!row) return "";
   const distances = pathRowDistances(row, sourceLevels, section);
-  const detail = section === "boundaries" ? `<p>${escapeHtml(row.description || "")}</p>` :
+  const detail = section === "boundaries" ? `<p title="${escapeHtml(row.description || "")}">${escapeHtml(row.description || "")}</p>` :
     `<dl class="path-metrics"><div><dt>${escapeHtml(row.distanceLabel || "To end")}</dt><dd>${escapeHtml(levelRange(distances.to))}</dd></div>` +
     `<div><dt>From start</dt><dd>${escapeHtml(levelRange(distances.from, true))}</dd></div></dl>`;
-  return `<strong class="path-detail-name">${escapeHtml(objectName(row))}</strong>${detail}` +
+  return `<div class="path-detail-main"><strong class="path-detail-name" title="${escapeHtml(objectName(row))}">${escapeHtml(objectName(row))}</strong>` +
+    `<div class="path-row-actions">${button("Copy", "copy", index)}` +
+    `${current.visible(row.displayId) ? button("Locate", "locate", index) : ""}` +
+    `${section === "starts" && row.reachable ? button("From this start", "from", index) : ""}</div></div>` +
+    `<div class="path-detail-facts">${detail}` +
     `<div class="path-detail-meta">${row.boundary ? `<span>${escapeHtml(row.boundary)}</span> · ` : ""}` +
     `${!distances.reachable ? `${distances.reachabilityUnknown ? "unknown connection" : "unreachable"} · ` : ""}` +
-    `${visibility(current, row)}</div><div class="path-row-actions">${button("Copy", "copy", index)}` +
-    `${current.visible(row.displayId) ? button("Locate", "locate", index) : ""}` +
-    `${section === "starts" && row.reachable ? button("From this start", "from", index) : ""}</div>`;
+    `${visibility(current, row)}</div></div>`;
 }
 
 export function renderPathReportHeader({ section, distanceLabel = "To end" }) {
-  if (section === "boundaries") return '<div class="path-report-column-head"><span>Display boundaries</span></div>';
+  if (section === "boundaries") return '<div class="path-report-column-head" data-path-section="boundaries"><span>Object</span><span>Description</span><span>State</span></div>';
   const direction = section === "starts" ? distanceLabel : "From start";
-  return `<div class="path-report-column-head" title="${escapeHtml(direction)} · levels"><span class="path-column-name">Object</span>` +
-    `<span class="path-level-direction">${escapeHtml(direction)}</span><span class="path-column-min" title="Shortest levels">Min</span>` +
-    '<span class="path-column-max" title="Longest levels">Max</span><span class="path-column-state">State</span></div>';
+  return `<div class="path-report-column-head" title="${escapeHtml(direction)} · levels"><span class="path-column-name">Object <small>${escapeHtml(direction)}</small></span>` +
+    `<span class="path-column-min" title="${escapeHtml(direction)} · shortest levels">Min levels</span>` +
+    `<span class="path-column-max" title="${escapeHtml(direction)} · longest levels">Max levels</span><span class="path-column-state">State</span></div>`;
 }
 
 export function renderPathReport({ current, section, rows, sourceLevels, button, count = rows.length, total = count,
-  sort = defaultPathReportSort(section), filter = "", expanded = false, offset = 0, selectedId = rows[0] ? pathReportRowKey(rows[0]) : null,
+  sort = defaultPathReportSort(section), filter = "", offset = 0, selectedId = rows[0] ? pathReportRowKey(rows[0]) : null,
   selectedRow = rows.find((row) => pathReportRowKey(row) === selectedId), selectedIndex,
   unknownCount = 0, unreachableCount = 0 }) {
   const { path } = current;
@@ -93,12 +95,12 @@ export function renderPathReport({ current, section, rows, sourceLevels, button,
   const notes = [...path.reasons, path.endpointsTruncated ? "Endpoint list truncated; sorting covers reported objects only." : "", ...(current.notes || [])].filter(Boolean);
   const boundaryReport = pathBoundaryReportLines(path);
   const tabs = [
-    ["starts", "Starts", (path.automaticStarts ? "Auto starts" : "Starts") + ` (${path.startCount})`],
-    ["ends", "Ends", (path.automaticEnds ? "Auto ends" : "Ends") + ` (${path.endCount})`],
-    ["levels", "Levels", "Object levels"], ["boundaries", "Cuts", `Display boundaries (${current.boundaries.length})`]
-  ].map(([value, shortLabel, label]) => `<button type="button" data-path-action="tab-${value}" data-index="0"` +
+    ["starts", (path.automaticStarts ? "Auto starts" : "Starts") + ` (${path.startCount})`],
+    ["ends", (path.automaticEnds ? "Auto ends" : "Ends") + ` (${path.endCount})`],
+    ["levels", "Object levels"], ["boundaries", `Display boundaries (${current.boundaries.length})`]
+  ].map(([value, label]) => `<button type="button" data-path-action="tab-${value}" data-index="0"` +
     ` aria-pressed="${section === value}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">` +
-    `<span class="path-tab-short">${shortLabel}</span><span class="path-tab-full">${escapeHtml(label)}</span></button>`);
+    `${escapeHtml(label)}</button>`);
   const options = section === "boundaries" ? [["name-asc", "Name A–Z"], ["name-desc", "Name Z–A"]] : [
     ["longest-desc", "Longest ↓"], ["longest-asc", "Longest ↑"],
     ["shortest-asc", "Shortest ↑"], ["shortest-desc", "Shortest ↓"],
@@ -107,30 +109,30 @@ export function renderPathReport({ current, section, rows, sourceLevels, button,
   const reportRows = renderPathReportRows({ current, section, rows, sourceLevels, offset, selectedId, total: count });
   const detailIndex = selectedIndex ?? offset + rows.indexOf(selectedRow);
   const detail = renderPathReportDetail({ current, section, row: selectedRow, sourceLevels, button, index: detailIndex });
-  return `<div class="path-report-controls"><details class="path-report-overview"><summary class="path-report-summary" title="${status} · ${path.nodeIds.size} nodes · ${path.edgeIds.size} wires"><strong class="path-status" data-status="${escapeHtml(path.status)}">${status}</strong>` +
-    ` · ${path.nodeIds.size} nodes · ${path.edgeIds.size} wires</summary>` +
-    (notes.length ? `<p class="path-report-notes">${escapeHtml(notes.join(" · "))}</p>` : "") +
-    `<details class="path-report-help"><summary>How to read levels</summary><p>Levels count traversed nodes, not time. A range is shortest…longest across the selected endpoints.</p>` +
+  const explanation = `<div class="path-report-explanation"><details class="path-report-help"><summary>How to read levels</summary><p>Levels count traversed nodes, not time. A range is shortest…longest across the selected endpoints.</p>` +
     `<p>To selected/auto end: remaining levels to the query ends. From start: levels from the query starts, or the start chosen below.</p>` +
     `<p>Netlist follows current-level input-to-output connections. Each instance adds one level, including BUF/INV, registers, black boxes and module instances. Module contents are not expanded. This is structural connectivity, not a proof of Boolean activation or internal logic depth.</p>` +
     `<p>AIG counts AND nodes; inverted edges add no level. Counting begins after the start. Ambiguous directions, multiple drivers or missing connections can make a result partial. Cycles can make distances unknown.</p>` +
     `<p>Unknown means the distance cannot be determined. Unreachable means no connection. Not in path means the query excludes the object. Outside Focused means a path object is outside the visible view.</p>` +
-    `<p>This is a sorted list of objects in a path union, not one ordered path. Use the arrow keys, Home and End to select a row; Enter locates a visible object.</p></details></details>` +
-    `<p class="path-query-summary" title="${escapeHtml(queryText)}">Applied query: ${escapeHtml(queryText)}</p>` +
-    (path.endpointsTruncated ? '<p class="path-report-notes">Endpoint list truncated; reported objects only.</p>' : "") +
+    `<p>This is a sorted list of objects in a path union, not one ordered path. Use the arrow keys, Home and End to select a row; Enter locates a visible object.</p></details>` +
+    (notes.length ? `<p class="path-report-notes">${escapeHtml(notes.join(" · "))}</p>` : "") +
     (boundaryReport.length ? `<details class="path-logic-boundaries"><summary>${escapeHtml(boundaryReport[0])}</summary>` +
       boundaryReport.slice(1).map((line) => `<p>${escapeHtml(line)}</p>`).join("") + "</details>" : "") +
-    (section === "boundaries" ? `<p class="path-query-hint">Display boundaries mark Focused view cuts, not unresolved logic.</p>` : "") +
-    (sourceLevels ? `<p class="path-distance-source">From ${escapeHtml(sourceLevels.label)} ${button("All starts", "all", 0)}</p>` : "") + '</div>' +
-    `<div class="path-tabs" role="group" aria-label="Path report sections">${tabs.join("")}</div>` +
-    `<div class="path-report-tools"><input type="search" data-path-filter aria-label="Filter reported objects" placeholder="Filter objects" value="${escapeHtml(filter)}">` +
+    (section === "boundaries" ? `<p class="path-query-hint">Display boundaries mark Focused view cuts, not unresolved logic.</p>` : "") + '</div>';
+  return `<div class="path-report-controls"><p class="path-report-summary"><strong class="path-status" data-status="${escapeHtml(path.status)}">${status}</strong>` +
+    ` · ${path.nodeIds.size} nodes · ${path.edgeIds.size} wires</p>` +
+    `<p class="path-query-summary" title="${escapeHtml(queryText)}">Applied query: ${escapeHtml(queryText)}</p>` +
+    (sourceLevels ? `<p class="path-distance-source"><span title="${escapeHtml(sourceLevels.label)}">From ${escapeHtml(sourceLevels.label)}</span> ${button("All starts", "all", 0)}</p>` : "") + '</div>' +
+    `<div class="path-report-toolbar"><div class="path-tabs" role="group" aria-label="Path report sections">${tabs.join("")}</div>` +
+    `<div class="path-report-tools"><input type="search" data-path-filter aria-label="Filter reported objects" placeholder="Filter reported objects" value="${escapeHtml(filter)}">` +
     `<select data-path-sort aria-label="Sort reported objects" title="Sort by ${escapeHtml(section === "starts" ? "levels to end" : section === "boundaries" ? "name" : "levels from start")}">${options.map(([value, label]) =>
-      `<option value="${value}"${value === sort ? " selected" : ""}>${label}</option>`).join("")}</select></div>` +
+      `<option value="${value}"${value === sort ? " selected" : ""}>${label}</option>`).join("")}</select></div></div>` +
     `<p class="path-report-count" data-path-count role="status">${count} of ${total} reported` +
     `${unknownCount ? ` · ${unknownCount} unknown` : ""}${unreachableCount ? ` · ${unreachableCount} unreachable` : ""}</p>` +
+    `<div class="path-report-list" role="region" aria-label="Path report results">${explanation}` +
     renderPathReportHeader({ section, distanceLabel: rows[0]?.distanceLabel || (path.automaticEnds ? "To auto ends" : "To selected ends") }) +
-    `<div class="path-report-list" role="listbox" tabindex="0" aria-label="Reported path objects"><div class="path-report-items">` +
+    `<div class="path-report-items" role="listbox" tabindex="0" aria-label="Reported path objects">` +
     `${reportRows || `<p class="path-report-empty">${empty}</p>`}</div></div>` +
     `<div class="path-report-detail">${detail}</div><div class="path-report-footer">${button("Copy list", "copy-report", 0)}` +
-    `${button(expanded ? "Restore" : "Expand", "expand-report", 0)}${button("Export SVG", "export", 0)}</div>`;
+    `${button("Export SVG", "export", 0)}${button("Edit query", "edit-query", 0)}</div>`;
 }

@@ -25,8 +25,22 @@ await runBrowserTest(async ({ browser, url }) => {
   const errors = [];
   page.on("pageerror", (error) => { errors.push(error.message); console.error(error); });
   const panel = page.locator("#pathPanel");
+  const dialog = page.locator("#pathReportDialog");
   const pathButton = page.locator("#showPathButton");
-  async function open() { if (!await panel.isVisible()) await pathButton.click(); }
+  async function closeReport() {
+    if (await dialog.isVisible()) await dialog.locator('[data-path-action="close-report"]').click();
+  }
+  async function openReport() {
+    if (!await dialog.isVisible()) await pathButton.click();
+    await dialog.waitFor();
+  }
+  async function open() {
+    if (await dialog.isVisible()) await dialog.locator('[data-path-action="edit-query"]').click();
+    if (!await panel.isVisible()) {
+      await pathButton.click();
+      if (await dialog.isVisible()) await dialog.locator('[data-path-action="edit-query"]').click();
+    }
+  }
   async function reloadPath() {
     await page.reload();
     // The saved query can be active while the navigator shows another tab.
@@ -34,7 +48,18 @@ await runBrowserTest(async ({ browser, url }) => {
     await open();
     await page.locator("#pathPanel[data-enabled]").waitFor();
   }
-  const action = (name) => panel.locator(`[data-path-action="${name}"]`);
+  const action = (name) => {
+    const reportAction = name.startsWith("tab-") || ["copy", "copy-report", "locate", "from", "all", "export"].includes(name);
+    return {
+      async click() {
+        if (reportAction) await openReport(); else await open();
+        await (reportAction ? dialog : panel).locator(`[data-path-action="${name}"]`).first().click();
+      },
+      first() { return this; }
+    };
+  };
+  async function removeDraft(name) { await open(); await page.locator(`#pathDraft button[aria-label="Remove ${name}"]`).click(); }
+  async function setSide(side) { await open(); await page.locator("#pathSide").selectOption(side); }
   const file = (name, text) => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
   async function add(term, side, match) {
     await open(); await page.locator("#pathFind").fill(term);
@@ -44,13 +69,17 @@ await runBrowserTest(async ({ browser, url }) => {
     await action("apply").click();
     await page.waitForFunction(() => document.querySelector("#pathPanel").hasAttribute("data-enabled") &&
       document.querySelector('#pathPanel [data-path-action="cancel"]').hidden);
+    await dialog.waitFor();
   }
   async function download(id) {
+    if (!id.startsWith("#pathReport")) await closeReport();
+    else await openReport();
     const waiting = page.waitForEvent("download");
     await page.locator(id).evaluate((el) => el.click());
     return readFile(await (await waiting).path(), "utf8");
   }
   async function reportRows() {
+    await openReport();
     const mounted = await page.locator("#pathReportBody .path-report-row").evaluateAll((rows) => rows.map((row) => ({
       name: row.querySelector(".path-object-name").textContent.trim(), index: row.dataset.index,
       visibility: row.querySelector(".path-visibility")?.textContent.trim().toLowerCase(),
@@ -103,6 +132,7 @@ await runBrowserTest(async ({ browser, url }) => {
   async function verifyReportLayout() {
     // The intentional empty-query failure above opens Log. Measure normal
     // workspace sizes after dismissing that independent bottom drawer.
+    await closeReport();
     if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") === "true") await page.locator("#closeProcessLogButton").click();
     await open();
     await page.locator("#pathFind").fill("");
@@ -110,30 +140,28 @@ await runBrowserTest(async ({ browser, url }) => {
       await page.setViewportSize(viewport);
       await page.waitForFunction((mode) => document.querySelector(".workspace").dataset.navigatorMode === mode,
         viewport.width >= 1600 ? "docked" : "drawer");
-      await open();
+      await openReport();
       const bounds = await page.evaluate(() => {
-        const nav = document.querySelector("#navigatorPanel"), report = document.querySelector("#pathReportBody");
+        const dialog = document.querySelector("#pathReportDialog"), report = document.querySelector("#pathReportBody");
         const row = report.querySelector(".path-report-row"), content = row.querySelector(".path-object-name");
         const rect = (element) => { const r = element.getBoundingClientRect(); return { width: r.width, height: r.height, bottom: r.bottom }; };
-        return { nav: rect(nav), report: rect(report), row: rect(row), content: rect(content),
+        return { dialog: rect(dialog), report: rect(report), row: rect(row), content: rect(content),
           reportScrollWidth: report.scrollWidth, reportClientWidth: report.clientWidth,
-          navScrollHeight: nav.scrollHeight, navClientHeight: nav.clientHeight,
+          independent: dialog.parentElement === document.body,
           documentWidth: document.documentElement.scrollWidth };
       });
       const describe = (message) => `${message}: ${JSON.stringify({ viewport, ...bounds })}`;
       assert.equal(bounds.documentWidth, viewport.width, describe("No document overflow"));
-      assert.ok(Math.abs(bounds.nav.width - 240) < 2, describe("Exercise the default narrow Navigator"));
+      assert.equal(bounds.independent, true, describe("Report is independent of the narrow Navigator"));
+      assert.ok(bounds.dialog.width >= 1000, describe("Report opens at a useful width by default"));
       assert.ok(bounds.content.width >= 170, describe("Row text keeps its readable width"));
-      assert.equal(bounds.row.height, 72, describe("Report rows use the fixed compact height"));
-      assert.ok(bounds.report.height >= 120, describe("The report remains usable below the endpoint editor"));
-      assert.ok(Math.abs(bounds.nav.bottom - bounds.report.bottom) <= 4, describe("Report uses the remaining Navigator height"));
+      assert.equal(bounds.row.height, 36, describe("Report rows use the dense fixed height"));
+      assert.ok(bounds.report.height >= 500, describe("The independent report provides useful vertical space"));
       assert.ok(bounds.reportScrollWidth <= bounds.reportClientWidth + 1, describe("No horizontal report overflow"));
-      assert.ok(bounds.navScrollHeight <= bounds.navClientHeight + 1, describe("The report owns scrolling, not an outer Navigator scroller"));
-      if (viewport.height === 1080) assert.ok(bounds.report.height > 300, describe("Tall windows are not capped at 300px"));
     }
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.waitForFunction(() => document.querySelector(".workspace").dataset.navigatorMode === "drawer");
-    await open();
+    await openReport();
   }
   try {
     await page.goto(url);
@@ -193,9 +221,9 @@ await runBrowserTest(async ({ browser, url }) => {
     await add("input:b", "starts", /b · input/);
     assert.match(await page.locator("#pathDraftStatus").innerText(), /Unapplied changes.*last applied query/s);
     assert.deepEqual(await reportRows(), appliedRows, "Editing endpoints retains the applied report");
-    await page.locator('#pathDraft button[aria-label="Remove b"]').click();
+    await removeDraft("b");
     assert.equal(await page.locator("#pathDraftStatus").isVisible(), false, "Returning to applied endpoints clears the dirty state");
-    await page.locator('#pathDraft button[aria-label="Remove z"]').click();
+    await removeDraft("z");
     assert.match(await page.locator("#pathDraftStatus").innerText(), /Unapplied changes/);
     assert.match(await page.locator("#pathDraft").innerText(), /Automatic ends/i);
     assert.deepEqual(await reportRows(), appliedRows, "Removing an endpoint does not relabel old results as current");
@@ -210,7 +238,7 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.waitForFunction(() => document.querySelector("#pathPanel").hasAttribute("data-enabled") &&
       document.querySelector('#pathPanel [data-path-action="cancel"]').hidden);
     assert.match(await page.locator("#pathReportBody").textContent(), /Starts \(1\)/);
-    await page.locator('#pathDraft button[aria-label="Remove b"]').click();
+    await removeDraft("b");
     const goldenText = await download("#saveGoldenButton");
     assert.equal(JSON.parse(goldenText).version, 4);
     // Interrupt or fail the detached candidate after the provider has returned.
@@ -261,11 +289,11 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await page.locator('#schematicMount [data-node-id="cell:isolated"]').count(), 0);
     await page.locator("#compareButton").evaluate((el) => el.click());
     await page.locator('#rightSchematicMount [data-node-id="cell:g3"]').waitFor();
-    await open(); await page.locator("#pathSide").selectOption("right");
+    await open(); await setSide("right");
     await add("input:b", "starts", /b · input/);
-    await page.locator("#pathSide").selectOption("left");
+    await setSide("left");
     assert.match(await page.locator("#pathDraft").textContent(), /Starts \(0\)/);
-    await page.locator("#pathSide").selectOption("right");
+    await setSide("right");
     assert.match(await page.locator("#pathDraft").textContent(), /Starts \(1\)b/);
     await page.evaluate(() => {
       const left = document.querySelector("#leftSchematicMount"), right = document.querySelector("#rightSchematicMount");
@@ -284,8 +312,17 @@ await runBrowserTest(async ({ browser, url }) => {
     await apply();
     assert.equal(await page.locator('#rightSchematicMount [data-node-id="input:a"]').count(), 0);
     assert.ok(await page.locator('#leftSchematicMount [data-node-id="cell:isolated"]').count());
+    await action("tab-starts").click();
+    await dialog.locator(".path-report-row").filter({ has: page.locator(".path-object-name", { hasText: /^b$/ }) }).click();
+    const leftSelection = await page.locator("#leftSchematicMount .node.is-selected").evaluateAll((nodes) => nodes.map((node) => node.dataset.nodeId));
+    await action("locate").click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator('#rightSchematicMount [data-node-id="input:b"].is-selected').count(), 1,
+      "Compare Locate selects the requested object on the report's B side");
+    assert.deepEqual(await page.locator("#leftSchematicMount .node.is-selected").evaluateAll((nodes) => nodes.map((node) => node.dataset.nodeId)), leftSelection,
+      "Compare Locate does not change the opposite side's selection");
     assert.match(await download('#pathReportBody [data-path-action="export"]'), /peer · right/);
-    await page.locator("#pathSide").selectOption("left");
+    await setSide("left");
     await add("input:a", "starts", /a · input/); await add("output:z", "ends", /z · output/); await apply();
     assert.equal(await page.locator('#leftSchematicMount [data-node-id="cell:isolated"]').count(), 0);
     assert.equal(await page.locator('#rightSchematicMount [data-node-id="input:a"]').count(), 0);
@@ -318,6 +355,15 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(diagnostic.length, 1); assert.ok(diagnostic[0].details.error.stack && diagnostic[0].details.sessionId);
     await add("a", "starts", /^a · pi/); await add("z", "ends", /^z · po/); await apply();
     await assertLevels("a", 1, 0);
+    const aigInput = page.locator("#schematicMount .aig-node").filter({ has: page.locator(".aig-node-label", { hasText: /^a$/ }) });
+    const aigInputId = await aigInput.getAttribute("data-aig-object");
+    assert.ok(aigInputId, "The AIG input has its canonical canvas object identifier");
+    await dialog.locator(".path-report-row").filter({ has: page.locator(".path-object-name", { hasText: /^a$/ }) }).click();
+    await action("locate").click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#schematicMount .aig-node.is-selected").getAttribute("data-aig-object"), aigInputId,
+      "AIG Locate closes the report and selects the requested AIG canvas object");
+    assert.equal(await page.locator("#selectionSummaryButton").innerText(), "a");
     assert.match(await download("#exportSvgButton"), /To selected end 0 · From start 1/);
     await add("b", "starts", /^b · pi/); await add("w", "ends", /^w · po/); await apply();
     assert.match(await page.locator("#pathReportBody").textContent(), /Starts \(2\).*Ends \(2\)/);
@@ -367,7 +413,7 @@ await runBrowserTest(async ({ browser, url }) => {
     const uncertain = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse)
       .filter((r) => r.details?.code === "show-path.distance-unknown");
     assert.equal(uncertain.length, 0, "the unrelated ambiguous output must not affect the selected end");
-    await page.locator('#pathDraft button[aria-label="Remove ok"]').click();
+    await removeDraft("ok");
     await add("output:z", "ends", /z · output/); await apply();
     assert.match(await page.locator("#pathReportBody").textContent(), /partial.*multiple-drivers/i);
     const warnings = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse)
@@ -422,6 +468,7 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.match(builtinPath.summary, /^complete/i);
     for (const id of ["cell:G", "cell:C", "input:a", "input:b", "input:c"]) assert.ok(builtinPath.nodes.includes(id), id);
     async function editComplexCell() {
+      await closeReport();
       await page.locator('#schematicMount [data-node-id="cell:C"] .node-shape').first().click();
       await page.locator("#editCellDefinitionButton").click();
     }
@@ -584,7 +631,7 @@ await runBrowserTest(async ({ browser, url }) => {
       "module structural_cycle(input a,output z); wire n,q; DFF_X1 state(.D(n),.CK(a),.Q(q)); INV feedback(.A(q),.Y(n)); BUF out(.A(q),.Y(z)); endmodule"));
     await page.locator('#schematicMount [data-node-id="cell:feedback"]').waitFor();
     await add("input:a", "starts", /^a · input/); await add("output:z", "ends", /^z · output/); await apply();
-    await page.locator("#pathReportBody .path-report-overview > summary").click();
+    await page.locator("#pathReportBody .path-report-explanation .path-report-help > summary").click();
     assert.match(await page.locator("#pathReportBody").innerText(), /partial.*structural-cycle/is);
     assert.doesNotMatch(await page.locator("#pathReportBody").innerText(), /combinational-cycle/);
     const cycleLogs = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse)

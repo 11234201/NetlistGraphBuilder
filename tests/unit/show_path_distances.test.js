@@ -143,7 +143,7 @@ test("the actual cyclic query reports the same default and single-source levels 
   await command("path report", ["starts"]);
   await panel.dispatch("click", { target: { closest: () => ({ dataset: { pathAction: "from", index: "0" } }) } });
   assert.match(get("pathReportBody").innerHTML, expected);
-  assert.match(get("pathReportBody").innerHTML, /From a /);
+  assert.match(get("pathReportBody").innerHTML, /From a<\/span>/);
   const entries = log.entries();
   assert.equal(entries.length, 1);
   assert.equal(entries[0].level, "warning");

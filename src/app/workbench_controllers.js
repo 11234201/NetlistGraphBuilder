@@ -9,6 +9,7 @@ import { withSchematicExportHighlights } from "../ui/schematic_export_highlights
 import { bindShowPath } from "../ui/show_path_controller.js";
 import { netlistPathContext } from "./show_path_context.js";
 import { netPathKey } from "../domains/netlist/show_path.js";
+import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { createSessionPersistenceController, sessionPersistencePorts } from "./session_persistence_controller.js";
 import { createInputController, inputPorts } from "./input_controller.js";
 import { createSidebarController, sidebarPorts } from "./sidebar_controller.js";
@@ -231,11 +232,10 @@ export function createWorkbenchControllers({ state, getElements, services, route
           locate(id) {
             const node = graph.nodes.find((n) => n.id === id);
             if (!node) return;
-            const mount = side === "left" ? elementTarget.leftMount : side === "right" ? elementTarget.rightMount : elementTarget.mount;
-            if (!side) services.setSelectedNode(id, false);
-            services.focusPositionedCell(node, mount, side ? state.compare.transforms[side] : state.transform, (t) => {
-              if (side) { services.setCompareTransform(side, t, false); services.applyCompareTransforms(); }
-              else { services.setSingleTransform(t); services.applyTransform(); }
+            if (side) return actions.selectCompareObject(node.kind === "cell" ? "cell" : "port", getCompareNodeName(node), true, side);
+            services.setSelectedNode(id, false);
+            services.focusPositionedCell(node, elementTarget.mount, state.transform, (t) => {
+              services.setSingleTransform(t); services.applyTransform();
             });
           } });
       }, [])

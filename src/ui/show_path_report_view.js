@@ -9,7 +9,7 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
   const win = host.ownerDocument?.defaultView;
   let state, entries, entrySource, projection, filter = "", sort, selectedId, selectedIndex = -1;
   let list, items, detail, count, filterInput, sortInput, frame = null, observer;
-  let start = -1, end = -1, expanded = false, generation = 0, scrollFailed = false;
+  let start = -1, end = -1, generation = 0, scrollFailed = false;
 
   function fail(error, operation, owner = state?.current) { onFailure(error, operation, owner); }
   function cancelFrame() {
@@ -19,7 +19,8 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
   }
   function getWindow() {
     const height = list?.clientHeight || 360;
-    const first = Math.max(0, Math.floor((list?.scrollTop || 0) / PATH_REPORT_ROW_HEIGHT) - OVERSCAN);
+    const scroll = (list?.scrollTop || 0) - (items?.offsetTop || 0);
+    const first = Math.max(0, Math.floor(scroll / PATH_REPORT_ROW_HEIGHT) - OVERSCAN);
     const size = Math.ceil(height / PATH_REPORT_ROW_HEIGHT) + OVERSCAN * 2;
     const from = Math.min(first, Math.max(0, projection.rows.length - 1));
     return { start: from, end: Math.min(projection.rows.length, from + size) };
@@ -37,8 +38,8 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
     }
     start = window.start; end = window.end;
     // The active descendant must refer to a mounted option, even after manual scrolling.
-    if (selectedIndex >= start && selectedIndex < end) list?.setAttribute?.("aria-activedescendant", `path-report-row-${selectedIndex}`);
-    else list?.removeAttribute?.("aria-activedescendant");
+    if (selectedIndex >= start && selectedIndex < end) items?.setAttribute?.("aria-activedescendant", `path-report-row-${selectedIndex}`);
+    else items?.removeAttribute?.("aria-activedescendant");
   }
   function schedulePaint() {
     if (frame != null || scrollFailed || !state) return;
@@ -68,8 +69,9 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
     selectedIndex = Math.max(0, Math.min(projection.rows.length - 1, index));
     selectedId = rowKey(projection.rows[selectedIndex]);
     if (reveal && list) {
-      const top = selectedIndex * PATH_REPORT_ROW_HEIGHT, bottom = top + PATH_REPORT_ROW_HEIGHT;
-      if (top < list.scrollTop) list.scrollTop = top;
+      const top = (items?.offsetTop || 0) + selectedIndex * PATH_REPORT_ROW_HEIGHT, bottom = top + PATH_REPORT_ROW_HEIGHT;
+      const headerHeight = host.querySelector?.(".path-report-column-head")?.offsetHeight || 0;
+      if (top < list.scrollTop + headerHeight) list.scrollTop = Math.max(0, top - headerHeight);
       else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
     }
     paint(true); drawDetail();
@@ -88,7 +90,7 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
     const previous = { filter, sort, projection, selectedId, selectedIndex, start, end,
       scrollTop: list?.scrollTop || 0, items: items?.innerHTML, detail: detail?.innerHTML, count: count?.textContent,
       paddingTop: items?.style?.paddingTop, paddingBottom: items?.style?.paddingBottom,
-      active: list?.getAttribute?.("aria-activedescendant"), scrollFailed };
+      active: items?.getAttribute?.("aria-activedescendant"), scrollFailed };
     try {
       if (kind === "filter") filter = event.target.value;
       else sort = event.target.value;
@@ -105,8 +107,8 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
         if (items?.style) { items.style.paddingTop = previous.paddingTop; items.style.paddingBottom = previous.paddingBottom; }
         if (list) {
           list.scrollTop = previous.scrollTop;
-          if (previous.active) list.setAttribute?.("aria-activedescendant", previous.active);
-          else list.removeAttribute?.("aria-activedescendant");
+          if (previous.active) items?.setAttribute?.("aria-activedescendant", previous.active);
+          else items?.removeAttribute?.("aria-activedescendant");
         }
       } catch { /* Restoration must never replace the original failure. */ }
       fail(error, "show-path.report-" + kind);
@@ -136,29 +138,16 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
     filterInput?.addEventListener?.("input", filterChanged);
     sortInput?.addEventListener?.("change", sortChanged);
     list?.addEventListener?.("scroll", schedulePaint, { passive: true });
-    list?.addEventListener?.("keydown", keydown);
+    list?.addEventListener?.("toggle", schedulePaint, true);
+    items?.addEventListener?.("keydown", keydown);
     observer?.disconnect();
     if (win?.ResizeObserver && list) { observer = new win.ResizeObserver(schedulePaint); observer.observe(list); }
     describeCount(); paint(true);
   }
-  function setExpanded(value) {
-    expanded = value;
-    report.classList?.toggle("path-report-expanded", expanded);
-    const toggle = host.querySelector?.('[data-path-action="expand-report"]');
-    if (toggle) { toggle.textContent = expanded ? "Restore" : "Expand"; toggle.setAttribute?.("aria-expanded", String(expanded)); }
-    schedulePaint();
-  }
-  report.addEventListener?.("keydown", (event) => {
-    if (event.key === "Escape" && expanded) {
-      event.preventDefault(); event.stopPropagation(); setExpanded(false);
-      host.querySelector?.('[data-path-action="expand-report"]')?.focus?.();
-    }
-  });
   function clear() {
     cancelFrame(); observer?.disconnect();
     state = entries = entrySource = projection = null; list = items = detail = count = null;
     filter = ""; selectedId = null; selectedIndex = -1;
-    setExpanded(false);
   }
   return {
     update(next) {
@@ -179,7 +168,6 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
         if (changedScope || changedPath || changedSection) {
           filter = ""; sort = defaultPathReportSort(next.section); selectedId = null;
         }
-        if (changedScope) setExpanded(false);
         cancelFrame(); state = next;
         // Cache the collection independently of DOM repaint and workspace selection.
         if (changedEntries) {
@@ -190,7 +178,7 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
         if (shouldRebuild) rebuild();
         const initialRows = projection.rows.slice(0, 14);
         host.innerHTML = renderPathReport({ ...state, rows: initialRows, selectedId, selectedIndex,
-          count: projection.rows.length, total: projection.total, filter, sort, expanded, button });
+          count: projection.rows.length, total: projection.total, filter, sort, button });
         bind();
         if (list) list.scrollTop = shouldRebuild ? 0 : previousScroll;
         paint(true); drawDetail();
@@ -203,8 +191,7 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
       }
     },
     clear,
-    select(index) { select(index); list?.focus?.({ preventScroll: true }); },
-    toggleExpanded() { setExpanded(!expanded); },
+    select(index) { select(index); items?.focus?.({ preventScroll: true }); },
     get rows() { return projection?.rows || []; },
     get owner() { return state?.current; },
     copy() {

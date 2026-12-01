@@ -6,7 +6,7 @@ import { runBrowserTest } from "./browser_test_session.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const artifactDirectory = resolve(root, "dc_runs/show_path_sorted_report_2026_12");
+const artifactDirectory = resolve(root, "dc_runs/show_path_wide_report_2026_12");
 const inputNames = Array.from({ length: 64 }, (_, index) => `input${index}`);
 const wires = ["delayed31", "buffered31"], cells = [
   "BUF delay31a(.A(input31),.Y(delayed31));",
@@ -33,29 +33,39 @@ await runBrowserTest(async ({ browser, url }) => {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, acceptDownloads: true });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const panel = page.locator("#pathPanel"), report = page.locator("#pathReportBody");
+  const panel = page.locator("#pathPanel"), dialog = page.locator("#pathReportDialog"), report = page.locator("#pathReportBody");
   const list = report.locator(".path-report-list");
+  const items = report.locator(".path-report-items");
   const filter = report.locator("input[data-path-filter]"), sort = report.locator("select[data-path-sort]");
-  const action = (name) => panel.locator(`[data-path-action="${name}"]`);
+  const action = (name) => dialog.locator(`[data-path-action="${name}"]`);
   const rows = () => report.locator(".path-report-row");
   const names = () => rows().locator(".path-object-name").allTextContents();
   const detail = () => report.locator(".path-report-detail");
   const select = (name) => rows().filter({ has: page.locator(".path-object-name", { hasText: new RegExp(`^${name}$`) }) }).click();
+  async function closeReport() { if (await dialog.isVisible()) await action("close-report").click(); }
+  async function openReport() {
+    if (!await dialog.isVisible()) await page.locator("#showPathButton").click();
+    await dialog.waitFor();
+  }
   async function add(term, side) {
+    if (await dialog.isVisible()) await action("edit-query").click();
     await page.locator("#pathFind").fill(term);
     await page.locator("#pathCandidates .path-row").first().locator(`[data-path-action="${side}"]`).click();
   }
   async function download(id) {
+    if (!id.startsWith("#pathReport")) await closeReport();
     const waiting = page.waitForEvent("download");
     await page.locator(id).evaluate((element) => element.click());
     return readFile(await (await waiting).path(), "utf8");
   }
   async function logs() {
-    return (await download("#exportProcessLogButton")).split(/\r?\n/).filter(Boolean).map(JSON.parse);
+    const records = (await download("#exportProcessLogButton")).split(/\r?\n/).filter(Boolean).map(JSON.parse);
+    await openReport();
+    return records;
   }
   async function hideLog() {
     if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") === "true") await page.locator("#closeProcessLogButton").click();
-    if (!await panel.isVisible()) await page.locator("#showPathButton").click();
+    await openReport();
   }
   async function copiedRows() {
     await action("copy-report").click();
@@ -68,6 +78,7 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(entry.level, "error");
     assert.equal(entry.details.moduleName, "sorted_report");
     assert.ok(entry.details.documentId && entry.details.sessionId);
+    await closeReport();
     if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await page.locator("#toggleProcessLogButton").click();
     const logRow = page.locator(`#processLogList li[data-log-sequence="${entry.sequence}"]`);
     await logRow.locator("summary").click();
@@ -80,10 +91,13 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator('#schematicMount [data-node-id="cell:short63"]').waitFor();
     await page.locator("#showPathButton").click();
     await add("output:z", "ends"); await add("output:w", "ends");
-    await action("apply").click();
+    await page.locator("#pathFind").fill("");
+    await panel.locator('[data-path-action="apply"]').click();
     await page.waitForFunction(() => document.querySelector("#pathPanel").hasAttribute("data-enabled") &&
       document.querySelector('#pathPanel [data-path-action="cancel"]').hidden);
-    await page.locator("#pathFind").fill("");
+    await dialog.waitFor();
+    assert.equal(await dialog.evaluate((element) => element.parentElement === document.body), true);
+    assert.equal(await action("expand-report").count(), 0, "The full report opens directly without an Expand step");
     await page.evaluate(() => {
       window.originalPathClipboard = navigator.clipboard.writeText;
       navigator.clipboard.writeText = async (text) => { window.copiedPathReport = text; };
@@ -96,7 +110,56 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await action("next").count(), 0);
     assert.ok(await rows().count() < 64, "Only a bounded viewport is mounted");
     const rowHeights = await rows().evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height));
-    assert.ok(rowHeights.every((height) => height === 72), "Virtual rows match the measured compact height");
+    assert.ok(rowHeights.every((height) => height === 36), "Virtual rows match the measured dense table height");
+    await mkdir(artifactDirectory, { recursive: true });
+    for (const viewport of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
+      await page.setViewportSize(viewport);
+      await page.waitForFunction((mode) => document.querySelector(".workspace").dataset.navigatorMode === mode,
+        viewport.width >= 1600 ? "docked" : "drawer");
+      await openReport();
+      const bounds = await report.evaluate((element) => {
+        const clipped = [];
+        const unclipped = (control) => {
+          const box = control.getBoundingClientRect();
+          for (let ancestor = control.parentElement; ancestor; ancestor = ancestor.parentElement) {
+            if (["auto", "scroll", "hidden", "clip"].includes(getComputedStyle(ancestor).overflowY)) {
+              const parentBox = ancestor.getBoundingClientRect();
+              if (box.top < parentBox.top - 1 || box.bottom > parentBox.bottom + 1) {
+                clipped.push({ control: control.dataset.pathAction || control.tagName, parent: ancestor.id || ancestor.className,
+                  top: box.top, bottom: box.bottom, parentTop: parentBox.top, parentBottom: parentBox.bottom });
+                return false;
+              }
+            }
+          }
+          return box.height > 0;
+        };
+        const list = element.querySelector(".path-report-list"), listBox = list.getBoundingClientRect();
+        const fullyVisibleRows = [...element.querySelectorAll(".path-report-row")].filter((row) => {
+          const box = row.getBoundingClientRect(); return box.top >= listBox.top - 1 && box.bottom <= listBox.bottom + 1;
+        }).length;
+        const dialog = document.querySelector("#pathReportDialog");
+        const scrollers = [dialog, ...dialog.querySelectorAll("*")].filter((node) =>
+          ["auto", "scroll"].includes(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 1)
+          .map((node) => node.id || node.className);
+        return { width: element.clientWidth, scroll: element.scrollWidth, documentWidth: document.documentElement.scrollWidth,
+          dialogWidth: document.querySelector("#pathReportDialog").getBoundingClientRect().width,
+          listHeight: list.clientHeight, fullyVisibleRows, scrollers,
+          filterVisible: unclipped(element.querySelector("[data-path-filter]")), sortVisible: unclipped(element.querySelector("[data-path-sort]")),
+          tabsVisible: [...element.querySelectorAll(".path-tabs button")].every(unclipped),
+          footerVisible: [...element.querySelectorAll(".path-report-footer button")].every(unclipped),
+          detailActionsVisible: [...element.querySelectorAll(".path-report-detail button")].every(unclipped),
+          closeVisible: unclipped(document.querySelector('[data-path-action="close-report"]')), clipped };
+      });
+      await page.screenshot({ path: resolve(artifactDirectory, `path-report-${viewport.width}.png`) });
+      assert.equal(bounds.documentWidth, viewport.width);
+      assert.ok(bounds.scroll <= bounds.width + 1, JSON.stringify(bounds));
+      assert.ok(bounds.dialogWidth >= 1000, `The report opens wide by default: ${JSON.stringify(bounds)}`);
+      assert.ok(bounds.fullyVisibleRows >= 10, `At least ten complete rows are visible without expanding: ${JSON.stringify(bounds)}`);
+      assert.deepEqual(bounds.scrollers, ["path-report-list"], "The report has exactly one vertical scrolling region");
+      assert.ok(bounds.filterVisible && bounds.sortVisible, `Search and sort remain visible without scrolling a separate control area: ${JSON.stringify(bounds)}`);
+      assert.ok(bounds.tabsVisible && bounds.footerVisible && bounds.detailActionsVisible && bounds.closeVisible,
+        `All report sections and actions stay visible: ${JSON.stringify(bounds)}`);
+    }
     const fullCopy = await copiedRows();
     assert.equal(fullCopy.length, 65, "Copy covers all reported rows, beyond the mounted window and former 20-row page");
     assert.equal(fullCopy[1][0], "input31");
@@ -109,6 +172,15 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal((await names()).at(-1), "input63");
     assert.ok(await rows().count() < 64, "The end of the list keeps a bounded DOM");
     assert.ok(await page.evaluate(() => document.querySelector("#schematicMount svg") === window.pathScrollSvg), "Report scrolling does not rebuild the canvas");
+    await report.locator(".path-report-explanation .path-report-help > summary").click();
+    await items.focus();
+    await page.keyboard.press("End");
+    assert.match(await detail().innerText(), /input63/);
+    assert.ok(await rows().last().evaluate((row) => {
+      const box = row.getBoundingClientRect(), viewport = row.closest(".path-report-list").getBoundingClientRect();
+      return box.top >= viewport.top && box.bottom <= viewport.bottom + 1;
+    }), "Virtual scrolling accounts for expanded explanation content before the table");
+    await report.locator(".path-report-explanation .path-report-help > summary").click();
 
     await filter.fill("input63");
     assert.deepEqual(await names(), ["input63"], "Search finds a row beyond the former first page");
@@ -117,6 +189,12 @@ await runBrowserTest(async ({ browser, url }) => {
     const filteredCopy = await copiedRows();
     assert.equal(filteredCopy.length, 2);
     assert.equal(filteredCopy[1][0], "input63");
+    await action("locate").click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#schematicMount .node.is-selected").getAttribute("data-node-id"), "input:input63",
+      "Mouse Locate closes the report and selects the requested canvas object");
+    await openReport();
+    assert.equal(await filter.inputValue(), "input63", "Reopening preserves the report filter");
     const errorCount = (await logs()).filter((entry) => entry.level === "error").length;
     await filter.fill("no matching object in this report");
     assert.equal(await rows().count(), 0);
@@ -135,12 +213,18 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal((await copiedRows()).at(-1)[0], "input31");
 
     await sort.selectOption("name-asc");
-    await list.focus();
+    await items.focus();
     await page.keyboard.press("End");
     assert.match(await detail().innerText(), /input63/);
     assert.equal((await names()).at(-1), "input63", "Keyboard selection reaches a row outside the original viewport");
     await page.keyboard.press("Home");
     assert.match(await detail().innerText(), /input0/);
+    await page.keyboard.press("Enter");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#schematicMount .node.is-selected").getAttribute("data-node-id"), "input:input0",
+      "Keyboard Locate closes the report and selects the requested canvas object");
+    await openReport();
+    assert.equal(await sort.inputValue(), "name-asc");
     await filter.fill("input0"); await select("input0"); await action("from").click();
     assert.equal(await filter.inputValue(), "", "From this start switches to an unfiltered Ends report");
     assert.equal(await sort.inputValue(), "longest-desc");
@@ -154,52 +238,15 @@ await runBrowserTest(async ({ browser, url }) => {
 
     await action("tab-starts").click();
     await filter.fill("input63");
-    const expandedFilter = await filter.inputValue();
-    await action("expand-report").click();
-    assert.equal(await page.locator("#pathReport.path-report-expanded").count(), 1);
-    await mkdir(artifactDirectory, { recursive: true });
-    await filter.fill("");
-    await page.screenshot({ path: resolve(artifactDirectory, "path-report-expanded.png") });
-    await filter.fill(expandedFilter);
+    const retainedFilter = await filter.inputValue();
+    await closeReport();
+    await openReport();
+    assert.equal(await filter.inputValue(), retainedFilter, "Close and reopen preserve the filter");
     await page.keyboard.press("Escape");
-    assert.equal(await page.locator("#pathReport.path-report-expanded").count(), 0);
-    assert.equal(await filter.inputValue(), expandedFilter);
-    await filter.fill("");
-    for (const viewport of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
-      await page.setViewportSize(viewport);
-      await page.waitForFunction((mode) => document.querySelector(".workspace").dataset.navigatorMode === mode,
-        viewport.width >= 1600 ? "docked" : "drawer");
-      if (!await panel.isVisible()) await page.locator("#showPathButton").click();
-      const bounds = await report.evaluate((element) => {
-        const clipped = [];
-        const unclipped = (control) => {
-          const box = control.getBoundingClientRect();
-          for (let ancestor = control.parentElement; ancestor; ancestor = ancestor.parentElement) {
-            if (["auto", "scroll", "hidden", "clip"].includes(getComputedStyle(ancestor).overflowY)) {
-              const parentBox = ancestor.getBoundingClientRect();
-              if (box.top < parentBox.top - 1 || box.bottom > parentBox.bottom + 1) {
-                clipped.push({ control: control.dataset.pathAction || control.tagName, parent: ancestor.id || ancestor.className,
-                  top: box.top, bottom: box.bottom, parentTop: parentBox.top, parentBottom: parentBox.bottom });
-                return false;
-              }
-            }
-          }
-          return box.height > 0;
-        };
-        return { width: element.clientWidth, scroll: element.scrollWidth, documentWidth: document.documentElement.scrollWidth,
-          listHeight: element.querySelector(".path-report-list").clientHeight,
-          filterVisible: unclipped(element.querySelector("[data-path-filter]")), sortVisible: unclipped(element.querySelector("[data-path-sort]")),
-          tabsVisible: [...element.querySelectorAll(".path-tabs button")].every(unclipped),
-          footerVisible: [...element.querySelectorAll(".path-report-footer button")].every(unclipped), clipped };
-      });
-      await page.screenshot({ path: resolve(artifactDirectory, `path-report-${viewport.width}.png`) });
-      assert.equal(bounds.documentWidth, viewport.width);
-      assert.ok(bounds.scroll <= bounds.width + 1, JSON.stringify(bounds));
-      assert.ok(bounds.listHeight >= 72, "The narrow sidebar keeps at least one full compact row visible");
-      assert.ok(bounds.filterVisible && bounds.sortVisible, `Search and sort remain visible without scrolling a separate control area: ${JSON.stringify(bounds)}`);
-      assert.ok(bounds.tabsVisible && bounds.footerVisible, `Report sections and footer actions stay visible: ${JSON.stringify(bounds)}`);
-    }
-    await filter.fill(expandedFilter);
+    await dialog.waitFor({ state: "hidden" });
+    await openReport();
+    assert.equal(await filter.inputValue(), retainedFilter);
+    await filter.fill(retainedFilter);
 
     await page.evaluate(() => {
       const previous = navigator.clipboard.writeText;
@@ -209,7 +256,8 @@ await runBrowserTest(async ({ browser, url }) => {
       };
     });
     await action("copy-report").click();
-    await page.waitForFunction(() => document.querySelector("#pathMessage").textContent.includes("injected full path report copy"));
+    await page.waitForFunction(() => document.querySelector("#pathReportMessage").textContent.includes("injected full path report copy"));
+    assert.equal(await dialog.isVisible(), true, "A copy failure retains the report dialog");
     const failures = (await logs()).filter((entry) => entry.details?.operation === "show-path.copy-report");
     assert.equal(failures.length, 1);
     assert.equal(failures[0].details.code, "clipboard.report-test");
@@ -217,7 +265,24 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(failures[0].details.error.cause.message, "clipboard denied");
     await assertFailureDetails(failures[0]);
     assert.deepEqual(await names(), ["input63"], "Copy failure retains the filtered report");
+    await select("input63");
+    await page.evaluate(() => {
+      const svg = document.querySelector("#schematicMount svg");
+      svg.getBoundingClientRect = function () {
+        delete this.getBoundingClientRect;
+        throw Object.assign(new Error("injected path Locate failure", { cause: new Error("viewport unavailable") }), { code: "locate.report-test" });
+      };
+    });
+    await action("locate").click();
+    await page.waitForFunction(() => document.querySelector("#pathReportMessage").textContent.includes("injected path Locate failure"));
+    assert.equal(await dialog.isVisible(), true, "A failed Locate keeps the report open");
+    const locateFailures = (await logs()).filter((entry) => entry.details?.code === "locate.report-test");
+    assert.equal(locateFailures.length, 1);
+    assert.equal(locateFailures[0].details.operation, "show-path.locate");
+    assert.match(locateFailures[0].details.error.stack, /injected path Locate failure/);
+    assert.equal(locateFailures[0].details.error.cause.message, "viewport unavailable");
+    await assertFailureDetails(locateFailures[0]);
     assert.deepEqual(errors, []);
-    console.log("Show Path continuous report: 64 starts, virtual scroll, full filtering/copy, numeric/natural sorting, keyboard, source distances, expansion, narrow layouts and JSONL passed.");
+    console.log("Show Path wide report: 64 starts, ten visible dense rows, one scroll region, filtering/copy/sorting, close/reopen, mouse/keyboard Locate auto-close, failure retention and JSONL passed.");
   } finally { await page.close(); }
 }, { root, chromium, executablePath: process.env.NGB_CHROME });

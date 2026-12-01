@@ -10,7 +10,7 @@
 
 可通过以下任一方式打开或添加端点：
 
-- 点击上下文工具栏的 **`Show Path`**（或直接切换至 `Navigator → Path` 页签），在 `Find an endpoint` 中搜索对象，逐项加入 **`Starts`** 或 **`Ends`**，再点击 **`Apply`**。
+- 首次点击上下文工具栏的 **`Show Path`**（或直接切换至 `Navigator → Path` 页签），在 `Find an endpoint` 中搜索对象，逐项加入 **`Starts`** 或 **`Ends`**，再点击 **`Apply`**。已有报告时，`Show Path` 会直接打开报告；使用报告底部的 **`Edit query`** 返回端点编辑。
 - 在顶部全局 `Search` 下拉结果右侧点击 **`Add…` → `Add as start` / `Add as end`**。
 - 选中画布对象后，在右侧 `Inspector` 顶部快捷操作区点击 **`Add as start`** 或 **`Add as end`**。
 
@@ -25,13 +25,14 @@
 
 ## 6.2 查询模式与级数报告（Path information）
 
-点击 **`Apply`** 后，系统按端点组合执行路径提取并生成 `Path information` 报告：
+点击 **`Apply`** 后，系统按端点组合执行路径提取，成功后自动打开 `Path information` 宽报告窗口：
 
-报告使用左侧面板的剩余高度，通过连续滚动浏览，无需点击 Previous / Next。顶部标明 **Applied query** 和结果状态；修改或删除端点后会显示 **Unapplied changes**，报告仍对应上次应用的查询，直到再次点击 Apply。空白的一侧会说明自动追踪方向。
+报告独立于左侧查询编辑区，以 36px 行高对齐展示 **Object、Min levels、Max levels、State**；正文只有一处纵向滚动，连续浏览无需点击 Previous / Next。顶部标明所属模块或 Compare 侧、**Applied query** 和结果状态；修改或删除端点后会显示 **Unapplied changes**，报告仍对应上次应用的查询，直到再次点击 Apply。空白的一侧会说明自动追踪方向。
 
 - **默认排序**：Starts / Auto starts 按到终点的最长级数从大到小，Ends / Auto ends 按从起点的最长级数从大到小，Object levels 按从起点的最长级数从小到大。排序菜单可切换最短、最长或名称升降序；名称中的数字按自然顺序排列。
-- **搜索报告**：`Filter objects` 只过滤报告，不改变查询或画布；匹配数量相对于全部已报告对象。未知距离和不可达对象分别放在有效数值后。若端点列表被预算截断，会保留总数与截断提示，排序不代表未报告部分的全图排名。
-- **查看详情**：点击一行查看完整名称、距起点/终点的最短和最长级数，以及 Copy、Locate、From this start。方向键、Home/End 和 PageUp/PageDown 可选择列表项，Enter 定位可见对象。`Expand` 扩大报告为完整表格，`Restore` 或 Escape 返回侧栏。
+- **搜索报告**：`Filter reported objects` 只过滤报告，不改变查询或画布；匹配数量相对于全部已报告对象。未知距离和不可达对象分别放在有效数值后。若端点列表被预算截断，会保留总数与截断提示，排序不代表未报告部分的全图排名。
+- **查看详情与定位**：点击一行查看距起点/终点的最短和最长级数，以及 Copy、Locate、From this start。长名称可悬停查看或点击 Copy 复制。方向键、Home/End 和 PageUp/PageDown 可选择列表项；Locate 或 Enter 成功后会选中并定位可见画布对象，同时关闭报告，定位失败则保留报告并显示错误。
+- **关闭、重开与编辑**：点击 **Close** 或按 **Escape** 返回画布，不会清除查询。通过 **Show Path**、**Open Path** 或 Path 面板中的 **Open path information** 重开同一报告时，筛选、排序、选中项和滚动位置保持不变。点击 **Edit query** 返回 Navigator 修改端点，再次 Apply 后打开更新的报告。
 - **复制列表**：`Copy list` 复制当前筛选和排序后的全部报告行，包含列标题、两种距离、连接状态和截断说明，可粘贴到问题记录或表格中。它不受屏幕可见行数限制。
 
 - **同时指定 Starts 与 Ends**：画布仅展示从任一起点可达任一终点的路径并集。
@@ -50,7 +51,7 @@ Netlist 使用与绘图共享解析的引脚方向和实际连接。每个实例
 - **比较各输入到选定终点的距离**：把目标输出加入 `Ends`，留空 `Starts`，点击 `Apply`，在 `Path information → Auto starts` 查看每个输入的 **`To selected end`**。存在多终点或不等长路径时，显示 `最短…最长` 级数区间。
 - **查看仅起点查询的自动终点距离**：`To auto end` / `To auto ends` 对应报告列出的 `Auto ends`。
 - **查看特定起点到特定终点的距离**：在 `Starts` 或 `Auto starts` 的某一行点击 **`From this start`**，对应终点行的 **`From start`** 即显示从该起点到该终点的最短与最长级数；切换 **`Object levels`** 可查看沿途中间对象的级数。点击 **`All starts`** 恢复从全部查询起点观察。
-- **读数与单位**：紧凑列表的 Min / Max 分别表示当前距离的最短/最长级数；选中项详情中的 `2…4 levels` 表示最短 2 级、最长 4 级，不是时间延迟。展开报告摘要中的 **`How to read levels`** 可查看计数方式及未知/不可达的解释。列表描述路径并集中的对象，排序后不代表一条连续路径。
+- **读数与单位**：表格的 Min levels / Max levels 分别表示当前距离的最短/最长级数；选中项详情中的 `2…4 levels` 表示最短 2 级、最长 4 级，不是时间延迟。展开报告正文中的 **`How to read levels`** 可查看计数方式及未知/不可达的解释，说明与列表共用同一滚动区。列表描述路径并集中的对象，排序后不代表一条连续路径。
 - **不可达与不确定标记**：无连接时显示 `unreachable`；连接环（包括寄存器反馈环）或方向歧义使距离无法确定时显示 `unknown`。若不支持的输入/输出连接表达式使查询无法确认端点是否连通，端点标为 `unknown connection`，结果为 `Partial`；已确认的连接仍可显示准确级数。合法的空输出连接不属于这类错误。
 - **计数口径**：两种距离均从当前起算点之后计数——**AIG** 每经过一个 AND 节点加 `1`（反相边加 `0`）；**Netlist** 每经过一个实例加 `1`，包含物理 `BUF` / `INV`、寄存器、黑盒和 module 实例。端口、线网、assign 别名及显示边界不加级数。该数值不是时钟周期、内部逻辑深度或时间延迟。
 
@@ -58,7 +59,7 @@ Netlist 使用与绘图共享解析的引脚方向和实际连接。每个实例
 
 ## 6.3 与 Focused 联动、状态栏控制、保存与导出
 
-- **画布上方状态条（`#pathToolbar`）**：启用 Show Path 后自动显示紧凑状态条，提供 `Open Path`、`Turn off`、`Clear` 快捷操作，无需在长侧栏中来回滚动。
+- **画布上方状态条（`#pathToolbar`）**：启用 Show Path 后自动显示紧凑状态条，提供 `Open Path`、`Turn off`、`Clear` 快捷操作。`Open Path` 重开宽报告窗口，需要修改端点时使用报告中的 `Edit query`。
 - **与 `Focused` 组合裁剪**：可在 Show Path 提取的路径基础上再启用 `Focused` 进一步缩小画面范围。即使部分端点被裁剪到画面之外，它们仍完整保留在 `Path information` 报告中（标为 `outside Focused`），并在 `Display boundaries` 中列出当前画布的截断点与旁路输入。
 - **`Turn off`、`Clear` 与 `Cancel`**：
   - `Turn off`：暂时关闭路径筛选并恢复原视图，**保留已编辑的端点草稿**。

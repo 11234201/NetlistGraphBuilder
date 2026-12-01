@@ -7,10 +7,12 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   const doc = panel.ownerDocument, get = (id) => doc.getElementById(id);
   const sidePicker = get("pathSide"), search = get("pathFind"), message = get("pathMessage");
   const showPathButton = get("showPathButton"), pathToolbar = get("pathToolbar"), pathToolbarSummary = get("pathToolbarSummary");
+  const reportDialog = get("pathReportDialog"), reportMessage = get("pathReportMessage");
   let current, scope, saved, draft, explicitSide, pending, matches = [], sourceLevels;
   let page = 0, searchPage = 0, section = "starts", frame = null, lastGraph, selection;
   const sideDrafts = new Map();
   let activeSide, lastPath, navigation = 0;
+  let dialogRevision = 0;
   const pageSize = SHOW_PATH_POLICY.pageSize;
   function context() { return read(explicitSide); }
   function openPanel(focusSearch = false) {
@@ -20,7 +22,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     sync(true);
     if (focusSearch) doc.defaultView?.requestAnimationFrame?.(() => search?.focus?.());
   }
-  const reportActions = new Set(["select-row", "expand-report", "copy-report", "export", "copy", "locate", "from", "all"]);
+  const reportActions = new Set(["select-row", "copy-report", "export", "copy", "locate", "from", "all"]);
   function isCurrentReport(owner, active = context()) {
     return Boolean(owner && owner.scope === active?.scope && owner.path === active?.path && owner.graph === active?.graph);
   }
@@ -32,7 +34,34 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     const text = error?.message || String(error);
     try { log(error?.code === "show-path.budget" ? "warning" : "error", "graph", text, details); } catch {}
     const active = context();
-    if (owner?.scope === active?.scope && (!reportAction || isCurrentReport(owner, active))) message.textContent = text;
+    if (owner?.scope === active?.scope && (!reportAction || isCurrentReport(owner, active))) {
+      message.textContent = text;
+      if (reportDialog?.open) { reportMessage.hidden = false; reportMessage.textContent = text; }
+    }
+  }
+  function closeReport(restoreFocus = true) {
+    dialogRevision++;
+    if (reportDialog?.open) reportDialog.close();
+    if (restoreFocus) showPathButton?.focus?.({ preventScroll: true });
+  }
+  function openReport() {
+    if (!current?.path || get("pathReport").hidden) return;
+    try {
+      if (!reportDialog?.open) { reportDialog?.showModal?.(); dialogRevision++; }
+      reportMessage.hidden = true; reportMessage.textContent = "";
+      reportDialog?.querySelector?.("[data-path-filter]")?.focus?.({ preventScroll: true });
+    } catch (error) { reportFailure(error, "show-path.report-open"); }
+  }
+  function openPath() {
+    openPanel(false);
+    if (current?.path) openReport();
+    else search?.focus?.();
+  }
+  async function locateReportRow(row, owner) {
+    if (!isCurrentReport(owner)) return;
+    const revision = dialogRevision;
+    await owner.locate(row.displayId);
+    if (isCurrentReport(owner) && revision === dialogRevision) closeReport();
   }
   function formatToolbarSummary(state) {
     const side = state?.side ? (state.side === "left" ? "A · " : "B · ") : "";
@@ -72,6 +101,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       if (!editedDuringApply) draft = cached?.scope === scope && cached?.saved === saved ? cached.draft
         : { starts: [...(current?.query?.starts || [])], ends: [...(current?.query?.ends || [])] };
       if (changed) {
+        closeReport(false);
         section = "starts";
         pending?.controller.abort(); pending = null; search.value = ""; searchPage = 0; message.textContent = "";
       }
@@ -80,7 +110,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       sourceLevels = null; page = 0; lastPath = current?.path;
     }
     lastGraph = current?.graph;
-    if (panel.hidden || !(changed || changedQuery || graphChanged || force)) return;
+    if ((panel.hidden && !reportDialog?.open) || !(changed || changedQuery || graphChanged || force)) return;
     get("pathScope").textContent = current?.label || "Open a design";
     try { candidates(); drawDraft(); drawReport(); }
     catch (error) { reportFailure(error, "show-path.inspect"); }
@@ -91,7 +121,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   }
   const button = (label, action, index) => `<button type="button" data-path-action="${action}" data-index="${index}"${action.startsWith("tab-") ? ` aria-pressed="${action === "tab-" + section}"` : ""}>${escapeHtml(label)}</button>`;
   const reportView = createPathReportView({ host: get("pathReportBody"), report: get("pathReport"), button,
-    onFailure: reportFailure, onLocate: (row, owner) => isCurrentReport(owner) ? owner.locate(row.displayId) : undefined });
+    onFailure: reportFailure, onLocate: locateReportRow });
   function findCandidates(term, pageIndex) {
     const found = [];
     if (!current || !term.trim()) return found;
@@ -144,8 +174,12 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   function drawReport() {
     const path = current?.path;
     get("pathReport").hidden = !path;
-    if (!path) { reportView.clear(); return; }
-    const count = reportView.update({ current, section, sourceLevels }).length;
+    get("pathReportLauncher").hidden = !path;
+    if (!path) { reportView.clear(); closeReport(false); return; }
+    get("pathReportScope").textContent = current.label + (current.side ? ` · Compare ${current.side === "left" ? "A" : "B"}` : "");
+    let count;
+    try { count = reportView.update({ current, section, sourceLevels }).length; }
+    catch (error) { closeReport(false); throw error; }
     page = Math.min(page, Math.max(0, Math.ceil(count / pageSize) - 1));
   }
   function editDraft(next) { draft = next; message.textContent = ""; drawDraft(); }
@@ -191,6 +225,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
             boundaryDiagnostics: (path.boundaryDiagnostics || []).slice(0, SHOW_PATH_POLICY.maximumBoundaryDiagnostics)
               .map(({ source, ...diagnostic }) => ({ ...diagnostic, inference: source })) }); } catch {}
         }
+        if (action === "apply") openReport();
       }
     } catch (error) {
       if (fromCommand) throw error;
@@ -207,7 +242,9 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     const owner = current, ownerDraft = draft;
     if (reportActions.has(type) && !isCurrentReport(reportOwner, owner)) return;
     try {
-      if (type === "open") { openPanel(true); return; }
+      if (type === "open" || type === "open-report") { openPath(); return; }
+      if (type === "close-report") { closeReport(); return; }
+      if (type === "edit-query") { closeReport(false); openPanel(true); return; }
       if (["apply", "clear", "toggle"].includes(type)) return await commit(type);
       if (type === "cancel") { pending?.controller.abort(); message.textContent = "Cancelled"; return; }
       if (type === "starts" || type === "ends") return add(matches[i]?.key, type);
@@ -218,12 +255,11 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       if (type.startsWith("search-")) { searchPage += type === "search-prev" ? -1 : 1; candidates(); return; }
       if (type.startsWith("tab-")) { section = type.slice(4); page = 0; }
       if (type === "select-row") { reportView.select(i); return; }
-      if (type === "expand-report") { reportView.toggleExpanded(); return; }
       if (type === "copy-report") return await copyText(reportView.copy());
       if (type === "export") return await exportSvg(current.side);
       const row = reportView.rows[i];
       if (type === "copy") return await copyText(row.copyName || row.label);
-      if (type === "locate") return await current.locate(row.displayId);
+      if (type === "locate") return await locateReportRow(row, current);
       if (type === "from") {
         sourceLevels = { label: row.name || row.label, values: current.path.fromStart(row.id) }; section = "ends"; page = 0;
       }
@@ -232,7 +268,18 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     } catch (error) { reportFailure(error, "show-path." + type, owner, ownerDraft); }
   }
   panel.addEventListener("click", action);
-  showPathButton?.addEventListener("click", () => openPanel(true));
+  reportDialog?.addEventListener?.("click", action);
+  reportDialog?.addEventListener?.("cancel", (event) => {
+    event.preventDefault();
+    try { closeReport(); } catch (error) { reportFailure(error, "show-path.report-close"); }
+  });
+  reportDialog?.addEventListener?.("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    try { closeReport(); } catch (error) { reportFailure(error, "show-path.report-close"); }
+  });
+  showPathButton?.addEventListener("click", openPath);
   pathToolbar?.addEventListener("click", action);
   new doc.defaultView.MutationObserver(() => {
     if (!panel.hidden) sync(true);
@@ -379,7 +426,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
           "OBJECT_NOT_FOUND", "Unknown item on this report page");
         if (name === "path copy") return {text:row.copyName || row.label};
         requireValue(row.visible, "OUTSIDE_VIEW", "Report item is outside the active view");
-        current.locate(row.displayId);
+        await locateReportRow(row, current);
         return {id:row.id, displayId:row.displayId};
       }
       case "path export":

@@ -20,6 +20,8 @@ function controller(path, apply, services = {}) {
     if (!elements.has(id)) {
       const listeners = new Map();
       elements.set(id, { value: "", innerHTML: "", textContent: "", hidden: false, querySelector: get,
+        showModal() { if (services.dialogOpenError) throw services.dialogOpenError; this.open = true; },
+        close() { this.open = false; }, focus() { this.focused = true; },
         addEventListener(type, handler) { listeners.set(type, handler); },
         dispatch(type, event) { return listeners.get(type)?.(event); },
         replaceChildren() {}, toggleAttribute() {}, setAttribute() {} });
@@ -183,14 +185,14 @@ test("unknown logic distances remain distinct from unreachable endpoints and fro
   assert.match(html, /<dt>From start<\/dt><dd>unknown<\/dd>/);
   await f.click("from");
   html = f.get("pathReportBody").innerHTML;
-  assert.match(html, /class="path-detail-name">z<.*?<dt>To selected end<\/dt><dd>0 levels<\/dd>.*?<dt>From start<\/dt><dd>unknown<\/dd>/);
+  assert.match(html, /class="path-detail-name"[^>]*>z<.*?<dt>To selected end<\/dt><dd>0 levels<\/dd>.*?<dt>From start<\/dt><dd>unknown<\/dd>/);
   assert.match(html, /data-distance-status="unknown".*?class="path-object-name"[^>]*>z<.*?class="path-visibility">visible</);
   const unreachableRow = html.slice(html.indexOf('data-distance-status="unreachable"'));
   assert.match(unreachableRow, /class="path-reachability">unreachable</);
   assert.match(unreachableRow, /class="path-visibility">visible</, "Reachability and visibility describe different facts");
   await f.click("select-row", 1);
   const detail = f.get(".path-report-detail").innerHTML;
-  assert.match(detail, /class="path-detail-name">w<.*?<dt>To selected end<\/dt><dd>unreachable<\/dd>.*?<dt>From start<\/dt><dd>—<\/dd>/);
+  assert.match(detail, /class="path-detail-name"[^>]*>w<.*?<dt>To selected end<\/dt><dd>unreachable<\/dd>.*?<dt>From start<\/dt><dd>—<\/dd>/);
 });
 
 test("pending query status compares endpoint values when edits return to the in-flight query", async () => {
@@ -337,10 +339,99 @@ test("keyboard locate ignores a retired report before the scheduled panel refres
   await f.run("path add", ["end", "output:z"]);
   await f.run("path apply");
   f.replacePath(completeResult());
-  await f.get(".path-report-list").dispatch("keydown", { key: "Enter", preventDefault() {} });
+  await f.get(".path-report-items").dispatch("keydown", { key: "Enter", preventDefault() {} });
   assert.deepEqual(locations, [], "The prior query cannot locate in a replacement graph before sync");
   await f.run("path open");
-  await f.get(".path-report-list").dispatch("keydown", { key: "Enter", preventDefault() {} });
+  await f.get(".path-report-items").dispatch("keydown", { key: "Enter", preventDefault() {} });
   assert.deepEqual(locations, ["input:a"]);
   assert.deepEqual(f.model.entries(), []);
+});
+
+test("wide report opens after apply and preserves its filtered query on close and reopen", async () => {
+  const f = controller(completeResult());
+  await f.run("path add", ["end", "output:z"]);
+  await f.run("path apply");
+  assert.equal(f.get("pathReportDialog").open, true);
+  const input = f.get("[data-path-filter]"); input.value = "a"; input.dispatch("input", { target: input });
+  await f.click("close-report");
+  assert.equal(f.get("pathReportDialog").open, false);
+  await f.click("open-report");
+  assert.equal(f.get("pathReportDialog").open, true);
+  assert.equal(input.value, "a");
+  assert.match(f.get("[data-path-count]").textContent, /1 matching/);
+  await f.click("edit-query");
+  assert.equal(f.get("pathReportDialog").open, false);
+  assert.deepEqual(f.model.entries(), []);
+});
+
+test("mouse, keyboard and remote locate close the report only after successful current navigation", async () => {
+  for (const action of ["mouse", "keyboard", "remote"]) {
+    let finish;
+    const located = [], f = controller(completeResult(), undefined, {
+      locate: (id) => { located.push(id); return new Promise((resolve) => { finish = resolve; }); }
+    });
+    await f.run("path add", ["end", "output:z"]); await f.run("path apply");
+    const pending = action === "mouse" ? f.click("locate")
+      : action === "remote" ? f.run("path locate", ["input:a"])
+      : f.get(".path-report-items").dispatch("keydown", { key: "Enter", preventDefault() {} });
+    assert.equal(f.get("pathReportDialog").open, true, "Keep the report while navigation is pending");
+    finish(); await pending;
+    assert.deepEqual(located, ["input:a"]);
+    assert.equal(f.get("pathReportDialog").open, false);
+    assert.deepEqual(f.model.entries(), []);
+  }
+});
+
+test("locate failure keeps the wide report and original exception visible and exportable", async () => {
+  const error = new Error("injected locate failure", { cause: new Error("canvas unavailable") });
+  const f = controller(completeResult(), undefined, { locate: async () => { throw error; } });
+  await f.run("path add", ["end", "output:z"]); await f.run("path apply");
+  await f.click("locate");
+  assert.equal(f.get("pathReportDialog").open, true);
+  assert.equal(f.get("pathReportMessage").hidden, false);
+  assert.equal(f.get("pathReportMessage").textContent, error.message);
+  assert.equal(f.emitted[0].details.error, error);
+  const [entry] = f.model.entries();
+  assert.equal(entry.details.operation, "show-path.locate");
+  assert.equal(entry.details.documentId, "document:1");
+  assert.equal(entry.details.side, "right");
+  assert.equal(entry.details.error.cause.message, "canvas unavailable");
+  assert.deepEqual(JSON.parse(f.model.toJsonLines()).details, entry.details);
+});
+
+test("a delayed locate cannot close a reopened report", async () => {
+  let finish;
+  const f = controller(completeResult(), undefined, { locate: () => new Promise(resolve => { finish = resolve; }) });
+  await f.run("path add", ["end", "output:z"]); await f.run("path apply");
+  const pending = f.click("locate");
+  await f.click("close-report"); await f.click("open-report");
+  finish(); await pending;
+  assert.equal(f.get("pathReportDialog").open, true);
+  assert.deepEqual(f.model.entries(), []);
+});
+
+test("Escape closes the report without clearing its search filter", async () => {
+  const f = controller(completeResult());
+  await f.run("path add", ["end", "output:z"]); await f.run("path apply");
+  const input = f.get("[data-path-filter]"); input.value = "a"; input.dispatch("input", { target: input });
+  let prevented = false, stopped = false;
+  f.get("pathReportDialog").dispatch("keydown", { key: "Escape",
+    preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } });
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(f.get("pathReportDialog").open, false);
+  await f.click("open-report");
+  assert.equal(input.value, "a");
+  assert.match(f.get("[data-path-count]").textContent, /1 matching/);
+});
+
+test("native dialog failures retain original error and query scope", async () => {
+  const error = new Error("cannot open report dialog");
+  const f = controller(completeResult(), undefined, { dialogOpenError: error });
+  await f.run("path add", ["end", "output:z"]); await f.run("path apply");
+  assert.equal(f.emitted.length, 1);
+  assert.equal(f.emitted[0].details.error, error);
+  assert.equal(f.emitted[0].details.operation, "show-path.report-open");
+  assert.equal(f.emitted[0].details.documentId, "document:1");
+  assert.equal(f.emitted[0].details.endCount, 1);
 });

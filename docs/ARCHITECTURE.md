@@ -377,7 +377,9 @@ AIG Search-first 会话保留完整源索引，空显示图跳过 DOT 投影与 
 
 `ViewSession.showPath` 独立于 Whole/Focused。候选工作区通过当前文档、会话和请求代次校验，渲染成功后提交查询和历史。Netlist Compare 左右侧分别持有端点。含路径的 Netlist Golden 使用 v4，AIG 刷新存档使用 v2。恢复路径时核对来源指纹。旧格式默认关闭路径。
 
-报告展示由 `ui/show_path_report_model.js` 派生排序/筛选视图，`show_path_report_view.js` 持有局部选中项、滚动窗口及扩大状态，`show_path_report.js` 负责安全文本格式化。这些状态不写入分析产物或 Session；虚拟滚动仅按动画帧更新有界行 DOM，排序/过滤只在相关输入变化时重算。行身份使用 endpoint key、实际对象 ID 和 display ID，保留多输出端点的区分。显示层不扩大分析端点预算；界面连续滚动，远程 `path report --page-number` 和 `ui page path-report` 保留每页 20 项的兼容接口，页内数据取当前排序/筛选结果。报告筛选、排序、滚动及复制失败由 Show Path UI 操作边界记录原异常和工作区归属；渲染失败时数据索引与可操作 DOM 必须保持同一版本。
+报告展示由 `ui/show_path_report_model.js` 派生排序/筛选视图，`show_path_report_view.js` 持有局部选中项、筛选、排序及滚动窗口，`show_path_report.js` 负责安全文本格式化。这些状态不写入分析产物或 Session；虚拟滚动仅按动画帧更新有界行 DOM，排序/过滤只在相关输入变化时重算。行身份使用 endpoint key、实际对象 ID 和 display ID，保留多输出端点的区分。显示层不扩大分析端点预算；界面连续滚动，远程 `path report --page-number` 和 `ui page path-report` 保留每页 20 项的兼容接口，页内数据取当前排序/筛选结果。报告筛选、排序、滚动及复制失败由 Show Path UI 操作边界记录原异常和工作区归属；渲染失败时数据索引与可操作 DOM 必须保持同一版本。
+
+查询编辑保留在 Navigator 的 Path 面板，Path information 则挂载到 `body` 下独立的原生 `<dialog>`，由 Show Path controller 管理打开、关闭及焦点恢复。报告默认使用宽表格和 36px 行高，说明、诊断和虚拟列表共用一个纵向滚动区；筛选、排序、选中项详情与页脚不另设滚动区。成功应用查询后打开报告，Close、Escape 或成功定位当前报告对象后关闭；`Edit query` 关闭报告并回到端点编辑。关闭不会清除查询，同一工作区和报告重开时保留本地浏览状态；工作区变化关闭旧报告，异步定位只允许关闭其发起时仍有效的报告，不能关闭后来重新打开的对话框。Single、Compare A/B 与 AIG 共用这套报告生命周期。
 
 ### 当前展示逻辑的结构分析
 

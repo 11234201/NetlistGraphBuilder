@@ -29,7 +29,7 @@ function makeRows(length = 100) {
 }
 
 function fixture(rows = makeRows(), options = {}) {
-  const frames = new Map(), cancelled = [], errors = [], locations = [], classes = new Set();
+  const frames = new Map(), cancelled = [], errors = [], locations = [];
   let frameId = 0, markup = "", nodes = new Map(), visibleFailure;
   const win = {
     requestAnimationFrame(callback) { const id = ++frameId; frames.set(id, callback); return id; },
@@ -41,13 +41,13 @@ function fixture(rows = makeRows(), options = {}) {
     set innerHTML(value) {
       markup = value; this.writes++;
       nodes = new Map([".path-report-list", ".path-report-items", ".path-report-detail", "[data-path-count]",
-        "[data-path-filter]", "[data-path-sort]", '[data-path-action="expand-report"]'].map((selector) => [selector, element()]));
+        "[data-path-filter]", "[data-path-sort]", ".path-report-column-head"].map((selector) => [selector, element()]));
       nodes.get("[data-path-filter]").value = value.match(/data-path-filter[^>]*value="([^"]*)"/)?.[1] || "";
       nodes.get("[data-path-sort]").value = value.match(/<option value="([^"]*)" selected>/)?.[1] || "";
     },
     get innerHTML() { return markup; }
   };
-  const report = { ...element(), classList: { toggle(name, enabled) { enabled ? classes.add(name) : classes.delete(name); } } };
+  const report = element();
   const path = { status: "complete", reasons: [], nodeIds: new Set(rows.map((row) => row.displayId)), edgeIds: new Set(),
     starts: rows, ends: rows, levels: new Map(rows.map((row) => [row.id, row])), startCount: rows.length, endCount: rows.length,
     automaticStarts: true, automaticEnds: false, endpointsTruncated: false };
@@ -60,7 +60,7 @@ function fixture(rows = makeRows(), options = {}) {
     onLocate: options.onLocate || ((row, current) => { locations.push({ row, owner: current }); }) });
   const state = { current: owner, section: "levels", sourceLevels: null };
   view.update(state);
-  return { view, host, report, state, owner, rows, errors, locations, frames, cancelled, classes,
+  return { view, host, report, state, owner, rows, errors, locations, frames, cancelled,
     node: (selector) => host.querySelector(selector),
     flush() { const queued = [...frames.values()]; frames.clear(); for (const callback of queued) callback(); },
     failVisibility(error) { visibleFailure = error; },
@@ -74,12 +74,12 @@ function snapshot(f) {
     padding: { ...f.node(".path-report-items").style }, detail: f.node(".path-report-detail").innerHTML,
     count: f.node("[data-path-count]").textContent, filter: f.node("[data-path-filter]").value,
     sort: f.node("[data-path-sort]").value, scrollTop: f.node(".path-report-list").scrollTop,
-    active: f.node(".path-report-list").getAttribute("aria-activedescendant") };
+    active: f.node(".path-report-items").getAttribute("aria-activedescendant") };
 }
 
 test("the view filters the complete report and scrolls a bounded window without rebuilding the shell", () => {
   const f = fixture();
-  assert.ok((f.node(".path-report-items").innerHTML.match(/role="option"/g) || []).length <= 10);
+  assert.ok((f.node(".path-report-items").innerHTML.match(/role="option"/g) || []).length <= 16);
   f.filter("u65");
   assert.deepEqual(f.view.rows.map((row) => row.id), ["u65"]);
   assert.match(f.node("[data-path-count]").textContent, /1 matching \/ 100 reported/);
@@ -91,8 +91,26 @@ test("the view filters the complete report and scrolls a bounded window without 
   const html = f.node(".path-report-items").innerHTML;
   assert.match(html, /data-index="90"/);
   assert.doesNotMatch(html, /data-index="0"/);
-  assert.ok((html.match(/role="option"/g) || []).length <= 10);
+  assert.ok((html.match(/role="option"/g) || []).length <= 16);
   assert.equal(f.host.writes, writes);
+  assert.deepEqual(f.errors, []);
+});
+
+test("expanded explanations share scrolling without displacing virtual rows or keyboard targets", async () => {
+  const f = fixture(), list = f.node(".path-report-list"), items = f.node(".path-report-items");
+  items.offsetTop = 500;
+  f.node(".path-report-column-head").offsetHeight = 30;
+  list.scrollTop = items.offsetTop + 40 * PATH_REPORT_ROW_HEIGHT;
+  list.dispatch("scroll"); f.flush();
+  assert.match(items.innerHTML, /data-index="40"/);
+  assert.doesNotMatch(items.innerHTML, /data-index="60"/);
+  await items.dispatch("keydown", { key: "End" });
+  assert.match(items.innerHTML, /data-index="99"[^>]*data-path-section/);
+  assert.equal(items.getAttribute("aria-activedescendant"), "path-report-row-99");
+  assert.equal(list.scrollTop + list.clientHeight, items.offsetTop + 100 * PATH_REPORT_ROW_HEIGHT);
+  await items.dispatch("keydown", { key: "Home" });
+  assert.equal(list.scrollTop, items.offsetTop - 30, "The sticky header must not cover the first selected row");
+  assert.equal(items.getAttribute("aria-activedescendant"), "path-report-row-0");
   assert.deepEqual(f.errors, []);
 });
 
@@ -111,7 +129,7 @@ test("filter and sort detail failures restore action rows, controls, geometry an
     assert.equal(f.errors[0].error.cause.message, "detail sink unavailable");
     assert.equal(f.errors[0].operation, `show-path.report-${change}`);
     assert.equal(f.errors[0].owner, f.owner);
-    await f.node(".path-report-list").dispatch("keydown", { key: "Enter" });
+    await f.node(".path-report-items").dispatch("keydown", { key: "Enter" });
     assert.equal(f.locations[0].row.id, "u40", "The surviving detail still acts on the same row");
   }
 });
@@ -176,7 +194,7 @@ test("selection remains on the same expanded output when shared endpoint keys ar
   const html = f.node(".path-report-items").innerHTML;
   assert.equal((html.match(/aria-selected="true"/g) || []).length, 1);
   assert.match(html, /id="path-report-row-0"[^>]*aria-selected="true"/);
-  await f.node(".path-report-list").dispatch("keydown", { key: "Enter" });
+  await f.node(".path-report-items").dispatch("keydown", { key: "Enter" });
   assert.equal(f.locations[0].row.id, "pin:b");
 });
 
@@ -190,7 +208,7 @@ test("refreshing the same result preserves input focus, projection, selection an
   assert.equal(f.host.writes, writes);
   assert.equal(f.node("[data-path-filter]"), input);
   assert.equal(input.focused, true);
-  await f.node(".path-report-list").dispatch("keydown", { key: "Enter" });
+  await f.node(".path-report-items").dispatch("keydown", { key: "Enter" });
   assert.equal(f.locations[0].row.id, "u49");
 });
 
@@ -199,20 +217,18 @@ test("scope changes reset report controls and distance selection supplied by the
   const sourceLevels = { label: "special source", values: new Map([["u20", { min: 0, max: 1 }]]) };
   f.view.update({ ...f.state, section: "ends", sourceLevels });
   assert.equal(f.view.rows[0].id, "u20");
-  f.filter("u20"); f.sort("name-desc"); f.view.toggleExpanded();
-  assert.equal(f.classes.has("path-report-expanded"), true);
+  f.filter("u20"); f.sort("name-desc");
   f.view.update({ ...f.state, current: { ...f.owner, scope: "doc:2:right" }, section: "starts", sourceLevels: null });
   assert.equal(f.node("[data-path-filter]").value, "");
   assert.equal(f.node("[data-path-sort]").value, "longest-desc");
   assert.equal(f.view.rows.length, f.rows.length);
   assert.doesNotMatch(f.host.innerHTML, /special source/);
-  assert.equal(f.classes.has("path-report-expanded"), false);
 });
 
 test("a delayed keyboard locate error retains the owner after a scope switch", async () => {
   let reject;
   const f = fixture(makeRows(4), { onLocate: () => new Promise((resolve, rejectPromise) => { reject = rejectPromise; }) });
-  const pending = f.node(".path-report-list").dispatch("keydown", { key: "Enter" });
+  const pending = f.node(".path-report-items").dispatch("keydown", { key: "Enter" });
   f.view.update({ ...f.state, current: { ...f.owner, scope: "doc:2:right" } });
   const error = new Error("late locate failed"); reject(error); await pending;
   assert.equal(f.errors.length, 1);
@@ -246,7 +262,7 @@ test("a failed replacement report retires stale action rows and can be retried",
   assert.equal(f.view.owner, current);
   assert.equal(f.report.hidden, false);
   assert.match(f.node(".path-report-items").innerHTML, /next:u0/);
-  await f.node(".path-report-list").dispatch("keydown", { key: "Enter" });
+  await f.node(".path-report-items").dispatch("keydown", { key: "Enter" });
   assert.equal(f.locations[0].row.id, "next:u0");
   assert.equal(f.locations[0].owner, current);
 });
