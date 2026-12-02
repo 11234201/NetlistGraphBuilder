@@ -9,7 +9,7 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     if (readErrorField(error, "name") === "AbortError") return;
     try {
       logProcess?.("error", "import", message, { error, code: readErrorField(error, "code") || context.operation + ".failed", ...context },
-        { onlyIfUnreported: context.kind === "timing" || context.kind === "level" || Boolean(context.levelFileName) });
+        { onlyIfUnreported: context.kind === "timing" || context.kind === "level" || context.kind === "liberty" || Boolean(context.levelFileName) });
     } catch { /* The failed input and its status remain available if logging fails. */ }
     setStatus(message);
   };
@@ -35,7 +35,11 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     return { request: importRequest };
   }
   const checkFileSize = (file, kind) => {
-    if (kind === "liberty" && file.size > LIBERTY_LIMITS.maxBytes) throw new Error("Liberty maxBytes exceeded (64 MiB)");
+    if (kind !== "liberty") return;
+    const streamed = typeof file.stream === "function";
+    if (file.size > (streamed ? LIBERTY_LIMITS.maxSourceBytes : LIBERTY_LIMITS.maxBytes))
+      throw Object.assign(new Error(streamed ? "Liberty source exceeds the 16 GiB limit" : "Liberty maxBytes exceeded (64 MiB)"),
+        { code: "liberty.source-limit" });
   };
   const readEntry = (entry) => entry.classificationText ?? (entry.kind === "level"
     ? readLevelFile(entry.file, importRequest.signal) : entry.file.text());
@@ -164,7 +168,10 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
         ...(companion ? { levelFileName: companion.name, designFileName: entry.name } : {}) };
       try {
         checkFileSize(entry.file, entry.kind);
-        const text = await readEntry(entry);
+        const source = entry.kind === "liberty" && typeof entry.file.stream === "function" ? {
+          size: entry.file.size, compressed: /\.gz$/i.test(entry.name), open: () => entry.file.stream()
+        } : null;
+        const text = source ? undefined : await readEntry(entry);
         if (!isCurrent(requestId)) return;
         let levelFile;
         if (companion) {
@@ -178,7 +185,7 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
         const appendable = ["netlist", "timing", "aig"].includes(entry.kind);
         const shouldAppend = appendable && (Boolean(batchOptions.append) || seenKind[entry.kind]);
         const extra = {
-          ...(shouldAppend ? { append: true } : {}), ...(levelFile ? { levelFile } : {}),
+          ...(shouldAppend ? { append: true } : {}), ...(levelFile ? { levelFile } : {}), ...(source ? { source } : {}),
           ...(entry.kind === "level" && batchOptions.levelTarget !== undefined ? { levelTarget: batchOptions.levelTarget } : {}),
           ...(batchOptions.compareSide ? { compareSide: batchOptions.compareSide } : {})
         };

@@ -53,9 +53,9 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
       }, { onlyIfUnreported:true });
     } catch { /* Diagnostics cannot change a command's result. */ }
   }
-  async function call(op, fields = {}, keepalive = false) {
+  async function call(op, fields = {}, keepalive = false, signal) {
     const response = await w.fetch("/__ngb/workbench", {
-      method:"POST", headers:{"content-type":"application/json"}, keepalive,
+      method:"POST", headers:{"content-type":"application/json"}, keepalive, signal,
       body:JSON.stringify({version:1, op, page:identity?.page, connection:identity?.connection, ...fields})
     });
     const result = await response.json();
@@ -77,7 +77,8 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   label.hidden = button.hidden = false;
   label.textContent = identity.page;
   const runFileImport = createRemoteFileImport({
-    context, graphs:domainWorkbench.graphs, loadText, importRequests, loadCellConfig, priority, logFile:log
+    context, graphs:domainWorkbench.graphs, loadText, importRequests, loadCellConfig, priority, logFile:log,
+    readChunk:(fields, signal) => call("input-chunk", fields, false, signal)
   });
   // Retry policy stays on this page; host protocols continue to carry ordinary file commands.
   const pickerContinuations = new Map();

@@ -122,7 +122,15 @@ export function createBroker({files, log}) {
           {code: "PAGE_UNAVAILABLE", message: "Page disconnected"});
     }
   }
+  function closeSources(j) {
+    for (const source of j.sources?.values() || []) {
+      try { void Promise.resolve(source.close()).catch(() => {}); }
+      catch { /* Cleanup cannot replace an operation failure. */ }
+    }
+    j.sources?.clear();
+  }
   function finish(j, status, result, error, context = j.page.context) {
+    closeSources(j);
     j.phase = status;
     notifyPage(j.page);
     j.finished = true;
@@ -219,9 +227,19 @@ export function createBroker({files, log}) {
       try {
         const path = opts.text === undefined ? sourcePath(arg, page, cwd) : arg;
         fileName = basename(path);
-        const file =
-            opts.text === undefined ? await files.read(path, Boolean(page)) : {name: arg, text: opts.text};
-        bytes += Buffer.byteLength(file.text);
+        let file;
+        if (opts.text === undefined && (name === "liberty load" || name === "files import" && /\.lib(?:\.gz)?$/i.test(fileName))) {
+          const source = await files.openSource(path,Boolean(page),catalogue.inputTransfer);
+          if (job.finished || !job.page.online || job.connection !== job.page.connection) {
+            await source.close().catch(() => {});
+            throw failure("CANCELLED", "Input job is no longer active");
+          }
+          const inputId = randomUUID();
+          job.sources ??= new Map();
+          job.sources.set(inputId,source);
+          file = {name:source.name,source:{id:inputId,size:source.size,chunkBytes:catalogue.inputTransfer.chunkBytes}};
+        } else file = opts.text === undefined ? await files.read(path, Boolean(page)) : {name: arg, text: opts.text};
+        bytes += file.text === undefined ? 0 : Buffer.byteLength(file.text);
         if (bytes > 24 * 1024 * 1024)
           throw failure("FILE_LIMIT", "Input batch too large");
         inputs.push(file);
@@ -391,6 +409,7 @@ export function createBroker({files, log}) {
       id,
       key: fingerprint,
       page: p,
+      connection: p.connection,
       selector,
       scope:p.context,
       side: commandSide(definitions.get(name),args,opts),
@@ -511,13 +530,45 @@ export function createBroker({files, log}) {
       if (!["delivered","executing"].includes(j.phase)) throw failure("INVALID_STATE","Input delivery no longer active");
       return {files:j.payload.files};
     }
+    if (b.op === "input-chunk") {
+      if (j.phase !== "executing" || j.connection !== p.connection)
+        throw failure("INVALID_STATE", "Input delivery no longer active");
+      const source = typeof b.inputId === "string" && j.sources?.get(b.inputId);
+      if (!source) throw failure("ACCESS_DENIED", "Input belongs to another request or expired");
+      if (!Number.isSafeInteger(b.offset) || b.offset < 0 || b.offset > source.size)
+        throw failure("INVALID_ARGUMENT", "Invalid input byte offset");
+      try {
+        const result = await source.readChunk(b.offset);
+        if (j.finished || !p.online || p.connection !== b.connection || j.sources?.get(b.inputId) !== source)
+          throw failure("CANCELLED", "Input job is no longer active");
+        return result;
+      } catch (error) {
+        if (j.finished || !p.online || p.connection !== b.connection || j.sources?.get(b.inputId) !== source)
+          throw failure("CANCELLED", "Input job is no longer active");
+        if (error.code === "INVALID_STATE") throw error;
+        try { log.error("workbench.input_failed",error,{...failureScope(j,"input-chunk",error),fileName:source.name}); }
+        catch { /* Logging must not replace the input failure. */ }
+        // The browser owns the batch result: other inputs may still commit.
+        // Revoke only this source so retries cannot reread or relog its failure.
+        j.sources.delete(b.inputId);
+        try { void Promise.resolve(source.close()).catch(() => {}); }
+        catch { /* Cleanup cannot replace the original input error. */ }
+        throw error;
+      }
+    }
     if (b.op === "picker-files") {
       if (j.phase !== "executing" || j.payload.name !== "files submit")
         throw failure("INVALID_STATE", "No active picker submission");
+      if (j.preparingInputs) throw failure("ACCESS_DENIED", "Picker input preparation is already active");
       const c = parseCommand(b.argv);
       if (!inputCommands.has(c.name) || c.opts.text !== undefined || c.opts.page && c.opts.page !== p.id)
         throw failure("ACCESS_DENIED", "Invalid file picker action");
-      const inputs = await prepareInputs(c, p, files.defaultPath, j);
+      closeSources(j);
+      j.preparingInputs = true;
+      let inputs;
+      try { inputs = await prepareInputs(c, p, files.defaultPath, j); }
+      catch (error) { closeSources(j); throw error; }
+      finally { j.preparingInputs = false; }
       if (j.finished || !p.online || p.connection !== b.connection)
         throw failure("CANCELLED", "Picker job is no longer active");
       return payload(j.id, c.name, c.args, c.opts, inputs);

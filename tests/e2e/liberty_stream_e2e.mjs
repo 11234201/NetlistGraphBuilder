@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { createGzip } from "node:zlib";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { closeBrowserTestResources, withBrowserTestTimeout } from "./browser_test_session.mjs";
+import { writeLargeLiberty } from "./liberty_stream_fixture.mjs";
+
+const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
+const project = fileURLToPath(new URL("../..", import.meta.url));
+const output = process.env.NGB_LIBERTY_STREAM_OUTPUT || join(project, "dc_runs/focused_liberty");
+await mkdir(output, { recursive: true });
+const dir = await mkdtemp(join(output, "stream_browser_"));
+const large = join(dir, "numeric_128.lib"), compressed = large + ".gz", broken = join(dir, "broken_65.lib");
+await writeLargeLiberty(large, 128 * 1024 ** 2);
+await pipeline(createReadStream(large), createGzip(), createWriteStream(compressed));
+await writeLargeLiberty(broken, 65 * 1024 ** 2, { broken: true });
+const design = join(dir, "stream_design.v");
+await writeFile(design, `module top(input a,b,output z); ODD u(.X(a),.Y(b),.RESULT(z)); endmodule
+module feedback(input clk,output q); DFF r(.D(q),.CLK(clk),.Q(q)); endmodule
+module feedback_peer(input clk,output q); DFF r(.D(q),.CLK(clk),.Q(q)); endmodule`);
+const state = join(dir, "host.json");
+const launcher = join(project, "tools/serve.mjs");
+const server = spawn(process.execPath, [launcher, "start", "--no-open", "--port", "0", "--interactive",
+  "--state-file", state, "--browse-root", dir], { cwd: project, env: { ...process.env, NGB_LOG_DIR: join(dir, "host_logs") } });
+server.stderr.on("data", chunk => process.stderr.write(chunk));
+const lines = createInterface({ input: server.stdout });
+let browser, page, target, failure;
+const report = { artifacts: dir, checks: [], pageErrors: [], transport: {} };
+async function command(...argv) {
+  const child = spawn(process.execPath, [launcher, "cmd", "--state-file", state, "--page", target,
+    "--timeout", "120000", ...argv], { cwd: project });
+  const chunks = [], errors = [];
+  child.stdout.on("data", value => chunks.push(value)); child.stderr.on("data", value => errors.push(value)); child.stdin.end();
+  try { await withBrowserTestTimeout(() => once(child, "close"), 125000, argv.slice(-3).join(" ")); }
+  catch (error) { child.kill(); throw error; }
+  const text = Buffer.concat(chunks).toString();
+  assert.ok(text.trim(), Buffer.concat(errors).toString());
+  return JSON.parse(text);
+}
+async function ok(...argv) {
+  const response = await command(...argv);
+  assert.equal(response.status, "committed", JSON.stringify(response)); return response.result;
+}
+async function waitFor(check, label) {
+  const end = Date.now() + 15000;
+  while (Date.now() < end) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 30)); }
+  throw new Error(`Timed out: ${label}`);
+}
+async function exportLog(name) {
+  const pending = page.waitForEvent("download");
+  await page.locator("#exportProcessLogButton").evaluate(button => button.click());
+  const download = await pending, path = join(dir, name);
+  await download.saveAs(path);
+  return (await readFile(path, "utf8")).trim().split(/\r?\n/).filter(Boolean).map(JSON.parse);
+}
+try {
+  const ready = JSON.parse((await withBrowserTestTimeout(() => once(lines, "line"), 20000, "Node host startup"))[0]);
+  browser = await chromium.launch({ headless: true, executablePath: process.env.NGB_CHROME_BINARY, args: ["--no-sandbox"] });
+  page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true });
+  page.setDefaultTimeout(20000);
+  page.on("pageerror", error => report.pageErrors.push(error.message));
+  page.on("request", request => {
+    if (request.method() !== "POST" || !request.url().endsWith("/__ngb/workbench")) return;
+    const packet = request.postDataJSON();
+    if (packet.op === "input-chunk") {
+      const entry = report.transport[packet.id] ||= { chunks: 0, lastOffset: 0 };
+      entry.chunks++; entry.lastOffset = packet.offset;
+    }
+  });
+  await page.goto(ready.pairUrl);
+  await page.locator("#remotePageLabel").waitFor({ state: "visible" });
+  target = await page.evaluate(() => JSON.parse(sessionStorage.getItem("ngb.remote.page")).page);
+  await ok("design", "open", design); await ok("module", "open", "top");
+  const started = performance.now();
+  await ok("--request-id", "large-liberty", "liberty", "load", large);
+  report.importMs = performance.now() - started;
+  assert.ok(report.transport["large-liberty"].lastOffset >= 64 * 1024 ** 2);
+  const loaded = await ok("liberty", "status");
+  assert.equal(loaded.cellCount, 2); assert.match(loaded.source, /numeric_128\.lib/);
+  await ok("selection", "set", "u");
+  await page.locator('[data-inspector-tab="attributes"]').click();
+  const details = await page.locator("#selectionDetails").innerText();
+  assert.match(details, /numeric_128\.lib/); assert.match(details, /!\(X Y\)/);
+  report.checks.push("128MiB real CLI/Node/browser import, tail cell, formula and library source");
+  await ok("--request-id", "gzip-liberty", "files", "import", compressed);
+  assert.match((await ok("liberty", "status")).source, /numeric_128\.lib\.gz/);
+  report.checks.push("files import gzip source descriptor and decompression");
+
+  // Delay real chunk transport so cancellation necessarily intersects a source read.
+  await page.route("**/__ngb/workbench", async route => {
+    const packet = route.request().postDataJSON();
+    if (packet?.op === "input-chunk" && packet.id === "cancel-liberty") await new Promise(resolve => setTimeout(resolve, 200));
+    await route.continue().catch(() => {});
+  });
+  const cancelling = command("--request-id", "cancel-liberty", "liberty", "load", large);
+  await waitFor(() => report.transport["cancel-liberty"]?.chunks > 0, "first cancellation source chunk");
+  await ok("liberty", "cancel");
+  const cancelled = await cancelling;
+  assert.equal(cancelled.status, "cancelled", JSON.stringify(cancelled));
+  assert.equal(cancelled.error?.code, "CANCELLED");
+  assert.match((await ok("liberty", "status")).source, /numeric_128\.lib\.gz/);
+  await page.unroute("**/__ngb/workbench");
+  report.cancelReceipt = cancelled;
+  report.checks.push("real cancellation lane retains previous library");
+
+  const failed = await command("--request-id", "broken-liberty", "liberty", "load", broken);
+  assert.equal(failed.status, "failed");
+  assert.match((await ok("liberty", "status")).source, /numeric_128\.lib\.gz/);
+  const logs = await exportLog("process_log.jsonl");
+  const failures = logs.filter(row => row.level === "error" && row.details?.requestId === "broken-liberty");
+  assert.equal(failures.length, 1, JSON.stringify(failures));
+  const entry = failures[0];
+  assert.equal(entry.details.operation, "liberty"); assert.ok(entry.details.code);
+  assert.equal(entry.details.result, "previous-library-retained");
+  assert.equal(entry.details.fileName, "broken_65.lib"); assert.ok(entry.details.error.stack);
+  assert.equal(entry.details.page, target); assert.equal(entry.details.moduleName, "top");
+  assert.equal(entry.details.view, "Single"); assert.ok(entry.details.documentId);
+  assert.ok(entry.details.documentVersion >= 1);
+  assert.match(entry.details.error.message, /broken_65\.lib:\d+:\d+:/);
+  assert.equal(logs.filter(row => row.level === "error" && row.details?.requestId === "cancel-liberty").length, 0);
+  const row = page.locator("#processLogList li").filter({ hasText: entry.message }).first();
+  await row.locator("summary").click();
+  const displayed = JSON.parse(await row.locator("pre").innerText());
+  assert.equal(displayed.requestId, "broken-liberty"); assert.equal(displayed.error.stack, entry.details.error.stack);
+  await page.screenshot({ path: join(dir, "failure_log_details.png") });
+  report.checks.push("malformed streamed source retains old library; actual Log details and JSONL preserve one original error");
+
+  await ok("module", "open", "feedback");
+  await ok("focus", "replace", "r"); await ok("focus", "depth", "--fanin", "4", "--fanout", "4");
+  await ok("view", "focused");
+  await page.locator('#schematicMount [data-node-id="cell:r"]').first().waitFor();
+  assert.ok(await page.locator('#schematicMount [data-edge-ids*="cell:r:cell:r:q"]').count());
+  assert.equal(await page.locator("#layoutProviderSelect").inputValue(), "native-layered");
+  await ok("compare", "enter"); await ok("compare", "module", "A", "feedback"); await ok("compare", "module", "B", "feedback_peer");
+  await ok("compare", "apply"); await ok("compare", "sync-roots", "on");
+  await ok("focus", "replace", "r", "--side", "A"); await ok("view", "focused");
+  for (const mount of ["leftSchematicMount", "rightSchematicMount"]) {
+    await page.locator(`#${mount} [data-node-id="cell:r"]`).first().waitFor();
+    assert.ok(await page.locator(`#${mount} [data-edge-ids*="cell:r:cell:r:q"]`).count());
+  }
+  assert.equal(await page.locator("#layoutProviderSelect").inputValue(), "native-layered");
+  const finalLogs = await exportLog("final_process_log.jsonl");
+  assert.equal(finalLogs.filter(row => row.details?.code === "layout.provider-failed").length, 0);
+  report.checks.push("Single/Compare Focused DFF self-loop remains visible without provider fallback");
+  assert.deepEqual(report.pageErrors, []);
+  await page.screenshot({ path: join(dir, "focused_feedback_compare.png") });
+} catch (error) { failure = error; }
+try { await closeBrowserTestResources({ browser, server }); }
+catch (error) { failure = failure ? new AggregateError([failure, error], "Acceptance and cleanup failed") : error; }
+await writeFile(join(dir, "report.json"), JSON.stringify({ ...report, failure: failure?.stack || null }, null, 2));
+if (failure) throw failure;
+console.log(JSON.stringify(report));

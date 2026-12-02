@@ -40,7 +40,7 @@
 - AIG 文件或文本（ABC AIG `.dot`、两输入组合 `.blif`）
 - AIG `.level` 文件，或含 `point` 及 `at_level` / `rt_level` / `slack_level` 至少一项的表格文本
 - 布局快照文件（Layout Golden `.json`）
-- Liberty 标准单元库（`.lib` 或 `library(...) { ... }` 文本）
+- Liberty 标准单元库（`.lib`、`.lib.gz` 或 `library(...) { ... }` 文本）
 
 > 自定义 `Cell Config` JSON 请通过 `Settings → Cell Config → Import definitions…` 或命令行 `--cell-config` 导入。
 
@@ -52,8 +52,8 @@
 
 1. **网表批次依赖顺序**：严格按 **Liberty（如有）→ 网表 → Timing → Golden** 串行执行；同一批次含多个 Verilog 或多个 Timing 文件时，首个文件建立数据集，其余同类型文件自动追加合并。
 2. **AIG + Level 智能配对**：一张 AIG 与一份 Level 一起导入时自动绑定，顺序与文件名均可自由选择；多张 AIG 与多份 Level 同批导入时，优先按同名文件主干配对（如 `before.blif` 配 `before.level`），若仍存在歧义则在修改工作区前拒绝并提示。混合批次同时包含网表与 AIG 时，先完成网表及其附件，再切换至 AIG 工作区。
-3. **前置失败即中止**：若前置步骤（如 Liberty 或网表解析）或未识别文件失败，系统立即报错并跳过依赖它的 Timing / Level 附件，绝不将新附件误套用到旧设计或旧 AIG 上。
-4. **单份 Liberty 约束**：单次批量操作至多接受一份 `.lib` 文件；包含多份 `.lib` 时整体拒绝并提示，避免按文件顺序隐式挑选工艺角（Corner）。
+3. **依赖保护与部分成功**：网表未成功加载时，跳过依赖它的 Timing / Golden；AIG + Level 配对读取失败时不把 Level 套到旧 AIG。Liberty 导入失败会保留原库，混合批次中的其它独立输入仍可能继续导入；命令回执为 `partial` 时应逐项查看文件结果，不能当作全部成功。
+4. **单份 Liberty 约束**：单次批量操作至多接受一份 `.lib` 或 `.lib.gz` 文件；包含多份库时整体拒绝并提示，避免按文件顺序隐式挑选工艺角（Corner）。
 5. **活动视图保护**：所有新输入均在后台完成解析与校验后再提交视图，失败或取消不会破坏当前正在浏览的画面。
 
 ---
@@ -76,11 +76,11 @@
 
 ## 2.5 Liberty 标准单元库（`.lib`）
 
-`Settings → Liberty` 展开独立库管理面板（不占用左侧导航栏），用于离线加载、替换、取消和卸载文本 `.lib` 标准单元库（Single 与 Compare 共用）：
+`Settings → Liberty` 展开独立库管理面板（不占用左侧导航栏），用于离线加载、替换、取消和卸载 `.lib` 或 `.lib.gz` 标准单元库（Single 与 Compare 共用）：
 
 ### 导入与生命周期
 
-- 点击 `Load .lib` 选择文件，或直接拖放 `.lib`、全局粘贴 `library(...) { ... }` 文本；支持先加载库再加载网表。
+- 点击 `Load .lib` 选择 `.lib` 或 `.lib.gz`，或直接拖放文件、全局粘贴 `library(...) { ... }` 文本；支持先加载库再加载网表。在 `ngb>` 终端执行 `liberty load /path/to/cells.lib`（也接受 `.lib.gz`），不需要先手工提取接口；独立 shell 用 `ngb cmd --state-file ./ngb.state --page p1 liberty load /path/to/cells.lib`。
 - 收起菜单（再点按钮、点外部或按 `Esc`）不会卸载库或中断扫描；如需中止正在扫描的大库，点击 `Cancel import`。
 - 每次成功导入会替换当前库并立即刷新连接方向与门类型；点击 `Unload` 恢复无库命名推断语义。
 - 若遇到语法错误、超限或同名 `cell` 冲突，系统拒绝新库并保留旧库（单文件允许多个不同名 `library` 块，但 `cell` 名称必须全局唯一）。
@@ -96,8 +96,40 @@
 ### 支持子集与容量边界
 
 - 支持标量接口、`pg_pin`、`ff` / `latch` 标记、三态标记，以及带显式 `type` 位范围的同方向 `bus`。常见 `AND` / `NAND` / `OR` / `NOR` / `XOR` / `XNOR` / `BUF` / `INV` / `MUX` 采用有界布尔识别；复杂逻辑、常量、多输出、锁存器与三态单元保持保守展示。面板展示前 20 条告警（完整告警保留在库模型中）。
-- **容量上限**：文本上限 **64 MiB**（UTF-8），单个 token 上限 **1 MiB** 字符；超限报错指明限制项与行列位置。
-- **暂不支持**：`include_file`、`.lib.gz`、二进制 `.db`、`bundle` 位映射、`bus` 成员区间简写；Liberty 仅辅助方向与门类型识别，不执行 STA 延时计算，命令行启动器暂不设 `--liberty` 参数。
+- 大于 64 MiB 的文件和 `.lib.gz` 会分块提取接口，保留 cell/pin、原始 `function`、顺序及三态属性，跳过 timing/power 数值表。提取输入的来源以 `[interface]` 标明，诊断中的解析行列针对提取文本，扫描错误则定位原文件；小型未压缩文件沿用原解析输入。
+- 工作台命令 `liberty load`、服务器选择器及 `files import` 中扩展名为 `.lib`/`.lib.gz` 的文件共用有界传输；其它整文本输入仍受命令行单文件 16 MiB、批次 24 MiB 限制。读取期间文件变化会拒绝本次导入并保留旧库，取消可用 `liberty cancel` 或面板 `Cancel import`。
+- **暂不支持**：`include_file`、二进制 `.db`、`bundle` 位映射、`bus` 成员区间简写；Liberty 仅辅助方向与门类型识别，不执行 STA 延时计算，命令行启动器暂不设 `--liberty` 参数。
+
+| 输入或保留内容 | 上限 |
+| --- | --- |
+| `.lib` / `.lib.gz` 源文件 | 16 GiB |
+| `.lib.gz` 解压后的源数据 | 16 GiB，压缩文件未超限也仍需满足这一项 |
+| 提取后的接口、页面直接粘贴的 Liberty 文本 | 64 MiB |
+| 单个 token、保留语句 | 各 1 MiB 字符 |
+
+16 GiB 是源文件容量，不是可驻留接口模型容量。大量 timing/power 表会被跳过；若 cell/pin/function 等接口本身超过 64 MiB，仍会拒绝导入并保留旧库。
+
+### GB 级库的加载与耗时
+
+本地文件可直接用 `Load .lib` 或拖放；服务器上的库在已经配对的 `ngb>` 交互终端执行：
+
+```text
+ngb> liberty load /path/to/cells.lib.gz --async
+ngb> job status <request-id>
+ngb> job wait <request-id> --timeout 1200000
+```
+
+将 `<request-id>` 换成第一条回执返回的请求号；`--timeout` 单位为毫秒。默认等待 90 秒，返回 `WAIT_TIMEOUT` 且 `jobStatus=executing` 时继续查询同一任务，不必重复提交。需要停止时执行 `liberty cancel`，或点击面板 `Cancel import`；完成后再用 `liberty status` 查看当前库，并在 `Inspector → Attributes` 核对单元的函数和来源。独立 shell 的完整调用见 [8.3 命令行与异步任务](08-remote-workbench-and-eda.md#83-独立进程-cmd-子命令与异步任务)。
+
+2026-12-02 的性能参考如下。测试在 Xeon Gold 6248R、Chrome 146 上运行，宿主与浏览器位于同一机器，未清系统文件缓存；使用两 cell 和大量 timing/power 数值表构成的完整合成库。
+
+| 测量 | 实测结果 |
+| --- | --- |
+| 128 MiB，Node 宿主到浏览器的完整导入 | 6.07 秒 |
+| 16 GiB，Linux 单文件 `ngb` 到浏览器的完整导入 | 10 分 20 秒，约 26.4 MiB/s |
+| 16 GiB，仅顺序读取源文件 | 13.55 秒，不含传输与解析 |
+
+16 GiB 完整导入期间，`ngb` 宿主采样峰值 RSS 约 57 MiB，Chrome 多进程合计约 1.02 GiB（含共享页重复计数）；浏览器 JS 堆峰值约 48 MiB。库接口规模、机器性能、跨机器网络与导入后的工作区刷新都会影响耗时，不能把纯文件读取时间当作完整导入时间。
 
 ---
 

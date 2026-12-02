@@ -8,6 +8,8 @@
 #include <sys/random.h>
 #include <array>
 #include <set>
+#include <memory>
+#include <cstdint>
 
 namespace ngb {
 using Json = nlohmann::json;
@@ -81,6 +83,67 @@ inline WorkbenchError ExportFailure(const char *operation, int errorNumber) {
     return WorkbenchError(code, std::string(operation) + ": " +
                                     std::error_code(errorNumber, std::generic_category()).message());
 }
+// The descriptor pins the checked file; each response owns only one bounded chunk.
+class WorkbenchInput {
+    int descriptor_;
+    struct stat identity_;
+    size_t chunkBytes_;
+    std::string name_;
+    void Verify() const {
+        struct stat info;
+        if (fstat(descriptor_, &info))
+            throw WorkbenchError("READ_FAILED", "Cannot inspect input: " +
+                                    std::error_code(errno, std::generic_category()).message());
+        if (info.st_dev != identity_.st_dev || info.st_ino != identity_.st_ino ||
+            info.st_size != identity_.st_size || info.st_mtim.tv_sec != identity_.st_mtim.tv_sec ||
+            info.st_mtim.tv_nsec != identity_.st_mtim.tv_nsec || info.st_ctim.tv_sec != identity_.st_ctim.tv_sec ||
+            info.st_ctim.tv_nsec != identity_.st_ctim.tv_nsec)
+            throw WorkbenchError("FILE_CHANGED", "Input changed while reading");
+    }
+    static std::string Encode(const std::string &bytes) {
+        static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string encoded;
+        encoded.reserve((bytes.size() + 2) / 3 * 4);
+        for (size_t i = 0; i < bytes.size(); i += 3) {
+            const auto first = static_cast<unsigned char>(bytes[i]);
+            const auto second = i + 1 < bytes.size() ? static_cast<unsigned char>(bytes[i + 1]) : 0;
+            const auto third = i + 2 < bytes.size() ? static_cast<unsigned char>(bytes[i + 2]) : 0;
+            encoded.push_back(alphabet[first >> 2]);
+            encoded.push_back(alphabet[((first & 3) << 4) | (second >> 4)]);
+            encoded.push_back(i + 1 < bytes.size() ? alphabet[((second & 15) << 2) | (third >> 6)] : '=');
+            encoded.push_back(i + 2 < bytes.size() ? alphabet[third & 63] : '=');
+        }
+        return encoded;
+    }
+
+  public:
+    WorkbenchInput(int descriptor, const struct stat &identity, size_t chunkBytes, std::string name)
+        : descriptor_(descriptor), identity_(identity), chunkBytes_(chunkBytes), name_(std::move(name)) {}
+    ~WorkbenchInput() { close(descriptor_); }
+    WorkbenchInput(const WorkbenchInput &) = delete;
+    WorkbenchInput &operator=(const WorkbenchInput &) = delete;
+    uint64_t Size() const { return static_cast<uint64_t>(identity_.st_size); }
+    size_t ChunkBytes() const { return chunkBytes_; }
+    const std::string &Name() const { return name_; }
+    Json ReadChunk(uint64_t offset) const {
+        if (offset > Size()) throw WorkbenchError("INVALID_ARGUMENT", "Expected a valid input offset");
+        Verify();
+        std::string bytes(static_cast<size_t>(std::min<uint64_t>(chunkBytes_, Size() - offset)), '\0');
+        size_t used = 0;
+        while (used < bytes.size()) {
+            const auto count = pread(descriptor_, bytes.data() + used, bytes.size() - used,
+                                     static_cast<off_t>(offset + used));
+            if (count < 0 && errno == EINTR) continue;
+            if (count < 0)
+                throw WorkbenchError("READ_FAILED", "Cannot read input: " +
+                                        std::error_code(errno, std::generic_category()).message());
+            if (!count) throw WorkbenchError("FILE_CHANGED", "Input changed while reading");
+            used += static_cast<size_t>(count);
+        }
+        Verify();
+        return {{"offset", offset}, {"data", Encode(bytes)}, {"eof", offset + used == Size()}};
+    }
+};
 class WorkbenchFiles {
     std::vector<fs::path> roots_;
     fs::path state_, privateDir_, logDir_, defaultPath_;
@@ -135,6 +198,25 @@ class WorkbenchFiles {
         for (const auto &root : roots_)
             result.push_back(root.string());
         return result;
+    }
+    std::shared_ptr<WorkbenchInput> OpenInput(const fs::path &path, bool browser, uint64_t maximum,
+                                             size_t chunkBytes) const {
+        const auto canonical = Check(path, browser);
+        const int descriptor = open(canonical.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+        if (descriptor < 0)
+            throw WorkbenchError(errno == EACCES ? "EACCES" : "READ_FAILED",
+                                 "Cannot open " + path.filename().string());
+        try {
+            Check("/proc/self/fd/" + std::to_string(descriptor), browser);
+            const auto identity = InspectInput(descriptor);
+            if (!S_ISREG(identity.st_mode) || identity.st_size < 0 ||
+                static_cast<uint64_t>(identity.st_size) > maximum)
+                throw WorkbenchError("FILE_LIMIT", "Expected a regular file within the input transfer limit");
+            return std::make_shared<WorkbenchInput>(descriptor, identity, chunkBytes, path.filename().string());
+        } catch (...) {
+            close(descriptor);
+            throw;
+        }
     }
     Json Read(const fs::path &path, bool browser) const {
         auto canonical = Check(path, browser);

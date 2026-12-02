@@ -10,6 +10,8 @@ Node、Linux ELF 和 Python 读取同一份版本化命令目录，Windows EXE �
 
 配对时协商独立的取消通道，以便长时间运行的页面命令可以被打断。普通命令依次领取，获准执行前核对文档版本。模块、层次 occurrence、Compare 配对或活动侧、当前 AIG 等上下文的变化会推进版本。成功完成页面操作后发送回执，服务器导出则等宿主写入成功。重试同一请求可读取既有回执。原异常由拥有该操作的边界记录，页面把请求号、页及相应文档作用域关联到同一条日志。[页面执行与回执](../src/app/remote_workbench.js) · [宿主协议测试](../tests/e2e/remote_workbench_protocol.mjs)
 
+Liberty 文件使用同一已认证通道的 `input-chunk` 分块协议。`inputs` 只交付绑定 job/page/connection 的随机源 ID、字节数和块上限；获准执行后每次最多读取 1 MiB，源文件上限由命令目录的 `inputTransfer` 统一定义为 16 GiB。宿主仅提供字节读取，固定已验证的文件描述符并在块读取前后核对文件身份/尺寸/时间；任务结束、失败、取消或断页释放源。读取期间不持有宿主全局调度锁。普通整文本输入的 16 MiB/批次 24 MiB 限制不变，宿主不实现 Liberty 解析或函数推断。
+
 ## 产品范围决策（2026-09-14）
 
 结构分组折叠（Group collapse/expand）已从产品路线中正式移除。后续功能开发、性能优化、映射网表（mapped cases）基线回归与产品验收均不再以折叠图为目标，也不再新增折叠交互或专用折叠路由逻辑；大规模网表统一沿完整图（Whole）、搜索优先（Search-first）或局部聚焦（Focused）路径处理。现有的 `collapseLargeGroups`、`expandedGroupIds` 字段及历史解析逻辑仅作为旧版 Session / Golden 存档的向后兼容边界保留，除非另有明确的移除任务获批。
@@ -339,7 +341,9 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 `domains/netlist/liberty_import.js` 独立拥有页面生命周期内的不可变附件。prepare 完整成功后原子提交，generation 和 AbortSignal 拒绝过期结果；解析失败保留快照。通用 `application/cooperative_task.js` 只驱动 iterator，UI 通过窄命令/查询导入、取消、卸载。main 只组合依赖，元素绑定归 `ui/workbench_elements.js`；Liberty 实施阶段曾将入口行数门限从 611 降为 530，工作台界面改造后当前门限进一步收紧为 470。
 
-`cellLibrary` 显式传入 workspace/feature 查询。full graph、布局衍生缓存与工作区 identity 使用不可变库引用身份；层次模板缓存同时核对库、配置、覆盖引用。替换/卸载取消旧工作区任务并通过现有 Single/Compare 生命周期重建。库没有 Session/Golden/localStorage 序列化或启动器协议扩展。
+`domains/netlist/liberty_source.js` 在同一附件导入生命周期内消费原生 File 或远程源的有界字节流，支持 gzip 解压、协作让出和取消。大文件/压缩文件复用 `parser/liberty_interface_extractor.js`，与开发期提取工具共用词法状态机；只有不超过 64 MiB 的接口文本进入既有 parser/model。源和解压后各限 16 GiB，保留的 function 不改写。小型未压缩文件保持原解析语义及源位置；提取模型带不可变 `sourceProjection` 与 `[interface]` 来源标记，明确解析 span 属于提取文本。失败由导入/命令拥有者保留原异常、请求及文档上下文，取消不记 error，旧附件仅在完整成功后替换。
+
+`cellLibrary` 显式传入 workspace/feature 查询。full graph、布局衍生缓存与工作区 identity 使用不可变库引用身份；层次模板缓存同时核对库、配置、覆盖引用。替换/卸载取消旧工作区任务并通过现有 Single/Compare 生命周期重建。库没有 Session/Golden/localStorage 序列化；启动器仅通过上述分块协议传递输入，不拥有库模型。
 
 具体支持子集、资源限制与验证入口见 [实施计划](plans/liberty_reader_implementation.md) 和 [验证报告](research/liberty_reader_validation.md)。
 

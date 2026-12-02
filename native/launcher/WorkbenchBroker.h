@@ -45,6 +45,15 @@ inline bool FileCommand(const std::string &name) {
     const auto *def = WorkbenchDefinition(name);
     return def && def->contains("inputStart");
 }
+inline bool StreamedFileCommand(const std::string &command, std::string name) {
+    if (command == "liberty load") return true;
+    if (command != "files import") return false;
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return std::tolower(ch); });
+    const auto ends = [&](const std::string &suffix) {
+        return name.size() >= suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    return ends(".lib") || ends(".lib.gz");
+}
 inline size_t WorkbenchValueCount(const std::string &option) {
     const auto &arity = CommandCatalogue().at("optionArity");
     return option.rfind("--", 0) == 0 ? arity.value(option.substr(2), size_t{0}) : 0;
@@ -138,6 +147,8 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         long long m_documentVersion = 0;
         long long m_at = 0;
         Json m_payload, m_inputs, m_side, m_result, m_error, m_scope = Json::object();
+        std::map<std::string, std::shared_ptr<WorkbenchInput>> m_inputSources;
+        size_t m_inputReads = 0;
     };
     std::vector<std::string> order_;
     std::map<std::string, Job> jobs_;
@@ -185,6 +196,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         j.m_finished = true;
         j.m_payload = nullptr;
         j.m_inputs = nullptr;
+        j.m_inputSources.clear();
         j.m_at = now_();
         changed_.notify_all();
     }
@@ -288,7 +300,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         order_.erase(std::remove_if(order_.begin(), order_.end(),
                                     [&](const std::string &id) {
                                         const auto &job = jobs_.at(id);
-                                        if (!job.m_finished || job.m_preparing || now - job.m_at <= 600000)
+                                        if (!job.m_finished || job.m_preparing || job.m_inputReads || now - job.m_at <= 600000)
                                             return false;
                                         retainedKeyBytes_ -= job.m_key.size();
                                         jobs_.erase(id);
@@ -326,7 +338,8 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             r["error"] = j.m_error;
         return r;
     }
-    static void LogFailure(const Job &job, const std::string &operation, const std::exception &error) {
+    static void LogFailure(const Job &job, const std::string &operation, const std::exception &error,
+                           const Json &context = Json::object()) {
         const auto detail = WorkbenchFailure(error).at("error");
         Json fields = {{"error", detail},
                        {"code", detail.at("code")},
@@ -334,6 +347,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                        {"page", job.m_page},
                        {"operation", operation}};
         fields.update(job.m_scope);
+        fields.update(context);
         if (!job.m_side.is_null()) fields["side"] = job.m_side;
         TerminalLog::Instance().Write("error", "workbench.failed", operation + " failed",
                                       fields.dump(-1, ' ', false, Json::error_handler_t::replace));
@@ -401,16 +415,28 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                 if (c.m_options.contains("text"))
                     file = {{"name", name}, {"text", c.m_options.at("text")}};
                 else {
+                    std::shared_ptr<WorkbenchInput> source;
                     lock.unlock();
                     try {
-                        file = files_.Read(cwd / name, browser);
+                        if (StreamedFileCommand(c.m_name, name)) {
+                            const auto &policy = CommandCatalogue().at("inputTransfer");
+                            source = files_.OpenInput(cwd / name, browser, policy.at("maxBytes").get<uint64_t>(),
+                                                      policy.at("chunkBytes").get<size_t>());
+                        } else file = files_.Read(cwd / name, browser);
                     } catch (...) {
                         lock.lock();
                         throw;
                     }
                     lock.lock();
+                    if (job.m_finished) return Json::array();
+                    if (source) {
+                        const auto inputId = WorkbenchToken();
+                        file = {{"name", source->Name()}, {"source", {{"id", inputId}, {"size", source->Size()},
+                                                                     {"chunkBytes", source->ChunkBytes()}}}};
+                        job.m_inputSources.emplace(inputId, std::move(source));
+                    }
                 }
-                size += file.at("text").get_ref<const std::string &>().size();
+                if (file.contains("text")) size += file.at("text").get_ref<const std::string &>().size();
                 if (size > 24 * 1024 * 1024)
                     throw WorkbenchError("FILE_LIMIT", "Input batch too large");
             } catch (const std::exception &e) {
@@ -443,6 +469,44 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             inputs.push_back(std::move(file));
         }
         return inputs;
+    }
+    Json ReadInputChunk(Job &job, Page &page, const Json &message, std::unique_lock<std::mutex> &lock) {
+        if (job.m_phase != "executing" || job.m_finished)
+            throw WorkbenchError("INVALID_STATE", "Input unavailable for this request");
+        const auto found = job.m_inputSources.find(Field(message, "inputId"));
+        if (found == job.m_inputSources.end())
+            throw WorkbenchError("ACCESS_DENIED", "Input belongs to another request");
+        const auto source = found->second;
+        const auto offsetValue = message.find("offset");
+        if (offsetValue == message.end() || !offsetValue->is_number_integer() ||
+            (!offsetValue->is_number_unsigned() && offsetValue->get<int64_t>() < 0))
+            throw WorkbenchError("INVALID_ARGUMENT", "Expected a valid input offset");
+        const auto offset = offsetValue->get<uint64_t>();
+        if (offset > source->Size())
+            throw WorkbenchError("INVALID_ARGUMENT", "Expected a valid input offset");
+        const auto connection = page.m_connection;
+        ++job.m_inputReads;
+        lock.unlock();
+        Json result;
+        std::exception_ptr failure;
+        try { result = source->ReadChunk(offset); }
+        catch (...) { failure = std::current_exception(); }
+        lock.lock();
+        --job.m_inputReads;
+        const auto current = job.m_inputSources.find(Field(message, "inputId"));
+        if (job.m_finished || job.m_phase != "executing" || !page.m_online || page.m_connection != connection ||
+            current == job.m_inputSources.end() || current->second != source)
+            throw WorkbenchError("CANCELLED", "Input request is no longer active");
+        if (failure) {
+            try { std::rethrow_exception(failure); }
+            catch (const std::exception &error) {
+                job.m_inputSources.erase(current);
+                try { LogFailure(job, "input-chunk", error, {{"fileName", source->Name()}}); }
+                catch (...) { /* Diagnostics cannot replace the original read error. */ }
+                throw;
+            }
+        }
+        return result;
     }
     void PrepareJob(const WorkbenchCommand &command, const fs::path &cwd, Page *browser, Job &job,
                     std::unique_lock<std::mutex> &lock) {
@@ -735,7 +799,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
     bool HasPendingFileWork() {
         std::lock_guard<std::mutex> lock(mutex_);
         return std::any_of(jobs_.begin(), jobs_.end(), [](const auto &entry) {
-            return entry.second.m_preparing || entry.second.m_phase == "writing";
+            return entry.second.m_preparing || entry.second.m_inputReads || entry.second.m_phase == "writing";
         });
     }
     Json Handle(const Json &b, bool admin) {
@@ -812,6 +876,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             throw WorkbenchError("ACCESS_DENIED", "Job belongs to another page");
         if (op == "status" || (op == "ack" && j.m_finished))
             return Receipt(j);
+        if (op == "input-chunk") return ReadInputChunk(j, p, b, lock);
         if (op == "inputs") {
             if (j.m_phase != "delivered" && j.m_phase != "executing")
                 throw WorkbenchError("INVALID_STATE", "Inputs unavailable for this request");
@@ -825,6 +890,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                 Field(command.m_options, "page", key) != key)
                 throw WorkbenchError("ACCESS_DENIED", "Invalid picker action");
             j.m_preparing = true;
+            j.m_inputSources.clear();
             try {
                 auto files = PrepareFiles(command, files_.DefaultPath(), &p, j, lock);
                 j.m_preparing = false;
@@ -836,6 +902,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                         {"files", std::move(files)}};
             } catch (const std::exception &e) {
                 j.m_preparing = false;
+                j.m_inputSources.clear();
                 throw;
             }
         }

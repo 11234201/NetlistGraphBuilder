@@ -1,5 +1,6 @@
 import { parseLibertySteps } from "../../parser/liberty_parser.js";
 import { buildLibertyModelSteps } from "../../infer/liberty_model.js";
+import { readLibertySource } from "./liberty_source.js";
 
 export function* prepareLibertyImport(text, options) {
   const parsed = yield* parseLibertySteps(text, options);
@@ -22,7 +23,15 @@ export function createLibertyLibraryService({ execute }) {
       options.signal?.addEventListener("abort", abort, { once: true });
       if (options.signal?.aborted) abort();
       try {
-        const prepared = await execute(prepareLibertyImport(text, options), { signal: controller.signal, onProgress: options.onProgress });
+        const source = options.source && await readLibertySource(options.source, {
+          name: options.name, signal: controller.signal, onProgress: options.onProgress
+        });
+        const parseOptions = source?.extracted ? { ...options, name: `${options.name || "library.lib"} [interface]` } : options;
+        const model = await execute(prepareLibertyImport(source ? source.text : text, parseOptions), { signal: controller.signal, onProgress: options.onProgress });
+        const prepared = source?.extracted ? Object.freeze({ ...model, sourceProjection: Object.freeze({
+          kind: "interface", fileName: options.name || "library.lib", rawBytes: source.rawBytes,
+          expandedBytes: source.expandedBytes, retainedBytes: source.retainedBytes
+        }) }) : model;
         if (request !== generation || controller.signal.aborted) { const error = new Error("Import cancelled"); error.name = "AbortError"; throw error; }
         snapshot = prepared;
         return snapshot;

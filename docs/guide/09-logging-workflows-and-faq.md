@@ -102,6 +102,15 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 - **为什么点击搜索结果、`Add to Focused` 与 `Replace roots` 效果不同？**
   点击**已绘制**的搜索结果仅居中定位、不改 roots；点击**未绘制**的搜索结果自动**追加**为 root；`Add to Focused` 显式追加；`Replace roots` 显式清空旧集合仅保留当前选中项。上限 32 个 roots，跨模块搜索自动切换独立工作区。
 
+### Liberty 大库与长任务
+
+- **加载库时提示超过 16 MiB，GB 级 `.lib` 应该怎么打开？**
+  当前版本的 `liberty load` 以及服务器选择器 / `files import` 中的 `.lib`、`.lib.gz` 支持分块读取；通用整文本输入的 16 MiB 单文件、24 MiB 批次限制仍然保留。Liberty 源文件及 gzip 解压后的数据各限 16 GiB，提取的接口限 64 MiB，因此源文件未达 16 GiB 也可能因接口超限而被拒绝。若仍见旧的 16 MiB 报错，确认已完整更新 Windows 包或 Linux 二进制、重启更新后的 `ngb` 服务，并刷新或重新配对浏览器页；库应走 `liberty load` 或 `files import` 中的 `.lib` / `.lib.gz`，不要通过 `design open` 或 `--text` 传入大库。详细支持范围与页面入口见 [Liberty 库教程](02-import-and-libraries.md#25-liberty-标准单元库lib)。
+- **终端约 90 秒返回 `WAIT_TIMEOUT`，库导入失败了吗？**
+  这是等待回执超时，后台任务没有因此取消。用回执中的 `requestId` 执行 `job status REQUEST_ID` 查看当前状态，或 `job wait REQUEST_ID --timeout 1200000` 继续等待；后续大库加载可用 `--async` 立即返回请求号。保持目标浏览器标签页和连接打开，不要因等待超时重复加载。同一流程在 `ngb>` 内直接输入命令，在独立 shell 中需加 `ngb cmd --state-file …`，完整示例见 [命令行与异步任务](08-remote-workbench-and-eda.md#83-独立进程-cmd-子命令与异步任务)。
+- **如何取消大库扫描？失败会清掉原来的库吗？**
+  在 `Settings → Liberty` 点击 `Cancel import`，或向该页执行 `liberty cancel`；关闭菜单不会取消。取消、源文件读取期间发生变化、gzip 解压或解析失败均保留旧库，待新库成功才替换。先查 `liberty status` 或库面板确认当前库；真实错误可展开 `Log` 详情并导出 JSONL，服务器读取错误还需查看 [启动器磁盘日志](#92-终端与启动器磁盘日志)。
+
 ### Timing、Compare 与 Golden
 
 - **导入 Timing 后画布没有时序徽标？**

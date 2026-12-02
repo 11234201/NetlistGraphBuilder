@@ -40,7 +40,7 @@ async function setup({ execute = runCooperativeTask, refresh = async () => {} } 
     importRequests: createImportRequests(),
     loadText: (text, options) => options.kind === "liberty" ? library.load(text, options) : loadedDesigns.push(text),
     setStatus: (status) => statuses.push(status), logProcess });
-  return { service, elements, quick, statuses, summary, loadedDesigns, log };
+  return { service, elements, quick, library, statuses, summary, loadedDesigns, log };
 }
 
 function deferred() {
@@ -178,9 +178,53 @@ test("Liberty import, refresh and unload failures retain error details without r
   await quick.loadFiles([{ name: "new.lib", text: async () => "library(new){}" }]);
   assert.equal(service.read().sourceName, "new.lib");
   const refreshError = log.entries({ phase: "render", level: "error" }).at(-1);
+  assert.equal(refreshError.details.code, "liberty.refresh-failed");
+  assert.equal(refreshError.details.result, "library-committed");
   assert.equal(refreshError.details.error.stack, failure.stack);
   assert.equal(refreshError.details.error.diagnostic.invariant, "prepared-scene");
   await elements.clearLibertyButton.emit("click");
   assert.equal(service.read(), null);
   assert.match(log.entries({ phase: "render", level: "error" }).at(-1).message, /unload refresh failed/);
+  assert.equal(log.entries({ phase: "render", level: "error" }).at(-1).details.result, "library-unloaded");
+});
+
+test("a committed remote Liberty refresh failure keeps its request and workspace in the log and JSONL", async () => {
+  const cause = new Error("routing failed");
+  const failure = Object.assign(new Error("view refresh failed", { cause }), { code: "layout.failed" });
+  const { library, service, log } = await setup({ refresh: async () => { throw failure; } });
+  const diagnosticContext = { page: "p3", documentId: "design-8", documentVersion: 4, view: "Compare", moduleName: "top" };
+  assert.equal(await library.load("library(updated){}", {
+    label: "updated.lib", requestId: "library-job-42", diagnosticContext
+  }), "liberty");
+  assert.equal(service.read().sourceName, "updated.lib", "a refresh failure must not undo the committed library");
+  const errors = log.entries({ level: "error" });
+  assert.equal(errors.length, 1);
+  for (const entry of [errors[0], ...log.toJsonLines().split("\n").filter(Boolean).map(JSON.parse).filter(item => item.level === "error")]) {
+    assert.equal(entry.phase, "render");
+    assert.equal(entry.details.operation, "liberty");
+    assert.equal(entry.details.code, "layout.failed");
+    assert.equal(entry.details.requestId, "library-job-42");
+    assert.equal(entry.details.result, "library-committed");
+    assert.equal(entry.details.error.stack, failure.stack);
+    assert.equal(entry.details.error.cause.stack, cause.stack);
+    for (const [key, value] of Object.entries(diagnosticContext)) assert.equal(entry.details[key], value);
+  }
+});
+
+test("a superseded remote Liberty refresh failure cannot log against a newer request", async () => {
+  const entered = deferred(), release = deferred();
+  let first = true;
+  const { library, service, log, statuses } = await setup({ refresh: async () => {
+    if (!first) return;
+    first = false; entered.resolve(); await release.promise;
+    throw new Error("late old refresh failure");
+  } });
+  const pending = library.load("library(first){}", { label: "first.lib", requestId: "old-request" });
+  await entered.promise;
+  await library.load("library(second){}", { label: "second.lib", requestId: "new-request" });
+  const status = statuses.at(-1);
+  release.resolve(); await pending;
+  assert.equal(service.read().sourceName, "second.lib");
+  assert.equal(statuses.at(-1), status);
+  assert.equal(log.entries({ level: "error" }).length, 0);
 });

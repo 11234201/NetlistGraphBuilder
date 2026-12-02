@@ -57,6 +57,8 @@ class Job:
         self.output = None
         self.preparing = False
         self.interrupt = False
+        self.connection = page.connection if page else None
+        self.sources = {}
 
     def receipt(self):
         page = self.page.id if self.page else None
@@ -84,7 +86,16 @@ class WorkbenchService:
         self.readers = ThreadPoolExecutor(max_workers=4)
         self.stopping = False
 
+    def close_sources(self, job):
+        for source in job.sources.values():
+            try:
+                source.close()
+            except Exception:
+                pass  # Cleanup cannot replace an operation failure.
+        job.sources.clear()
+
     def finish(self, job, phase, result=None, error=None):
+        self.close_sources(job)
         job.phase = phase
         job.result, job.error = result, error
         job.payload = None
@@ -346,8 +357,21 @@ class WorkbenchService:
             try:
                 if not path:
                     raise CommandError("ACCESS_DENIED","File selection expired")
-                source = {"name":arg,"text":opts["text"]} if "text" in opts else self.files.read(path,bool(browser))
-                size += len(source["text"].encode())
+                streamed = "text" not in opts and (name == "liberty load" or
+                           name == "files import" and re.search(r"\.lib(?:\.gz)?$",path,re.I))
+                if streamed:
+                    source_file = self.files.open_source(path,bool(browser),self.grammar.catalogue["inputTransfer"])
+                    with self.changed:
+                        if job.finished or job.connection != job.page.connection:
+                            source_file.close()
+                            raise CommandError("CANCELLED","Input job is no longer active")
+                        input_id = token()
+                        job.sources[input_id] = source_file
+                    source = {"name":source_file.name,"source":{"id":input_id,"size":source_file.size,
+                              "chunkBytes":self.grammar.catalogue["inputTransfer"]["chunkBytes"]}}
+                else:
+                    source = {"name":arg,"text":opts["text"]} if "text" in opts else self.files.read(path,bool(browser))
+                size += len(source.get("text","").encode())
                 if size > 24 * 1024 * 1024:
                     raise CommandError("FILE_LIMIT","Input batch too large")
                 inputs.append(source)
@@ -442,6 +466,41 @@ class WorkbenchService:
                 return job.receipt()
             if op == "inputs" and job.phase in ("delivered","executing"):
                 return {"files":job.payload["files"]}
+            if op == "input-chunk":
+                if job.phase != "executing" or job.connection != p.connection:
+                    raise CommandError("INVALID_STATE","Input delivery no longer active")
+                input_id = b.get("inputId")
+                source = job.sources.get(input_id) if isinstance(input_id,str) else None
+                if source is None:
+                    raise CommandError("ACCESS_DENIED","Input belongs to another request or expired")
+                offset = b.get("offset")
+                if type(offset) is not int or offset < 0 or offset > source.size:
+                    raise CommandError("INVALID_ARGUMENT","Invalid input byte offset")
+                self.changed.release()
+                try:
+                    try:
+                        result, error = source.read_chunk(offset), None
+                    except Exception as caught:
+                        result, error = None, caught
+                finally:
+                    self.changed.acquire()
+                if job.finished or p.connection != b.get("connection") or job.sources.get(input_id) is not source:
+                    raise CommandError("CANCELLED","Input job is no longer active")
+                if error is not None:
+                    if error_info(error)["code"] != "INVALID_STATE":
+                        try:
+                            self.record(job,"input-chunk",error,"workbench.input_failed",fileName=source.name)
+                        except Exception:
+                            pass  # Keep the original read error if logging fails.
+                        # The browser acknowledges the complete mixed batch.
+                        # A single failed source must not finalize that receipt.
+                        job.sources.pop(input_id,None)
+                        try:
+                            source.close()
+                        except Exception:
+                            pass
+                    raise error
+                return result
             if op == "grant":
                 if job.phase != "executing":
                     self.update_context(b,p)
@@ -450,14 +509,23 @@ class WorkbenchService:
                     job.phase = "executing"
                 return {"granted":granted}
             if op == "picker-files" and job.phase == "executing" and job.payload["name"] == "files submit":
+                if job.preparing:
+                    raise CommandError("ACCESS_DENIED","Picker input preparation is already active")
                 name,args,opts,row = self.grammar.parse(b.get("argv"))
                 if "inputStart" not in row or "text" in opts or opts.get("page",p.id) != p.id:
                     raise CommandError("ACCESS_DENIED","Invalid picker action")
+                self.close_sources(job)
+                job.preparing = True
                 self.changed.release()
                 try:
                     files = self.inputs(job,row,name,args,opts,self.files.default_path,p)
+                except Exception:
+                    with self.changed:
+                        self.close_sources(job)
+                    raise
                 finally:
                     self.changed.acquire()
+                    job.preparing = False
                     if job.finished or p.connection != b.get("connection"):
                         raise CommandError("CANCELLED","Picker job is no longer active")
                 return self.payload(job,name,args,opts,files)

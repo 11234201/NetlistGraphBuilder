@@ -3,6 +3,8 @@ import os
 import stat
 import sys
 import tempfile
+import base64
+import threading
 from contextlib import contextmanager
 
 from workbench_protocol import CommandError
@@ -98,6 +100,67 @@ def directory_paths(path):
         yield path, path
 
 
+def input_fingerprint(info):
+    return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+
+class WorkbenchInputSource:
+    def __init__(self, owner, stream, path, limits):
+        self.owner, self.stream = owner, stream
+        self.name = os.path.basename(path)
+        before = os.fstat(stream.fileno())
+        self.size, self.stamp = before.st_size, input_fingerprint(before)
+        if self.size > limits["maxBytes"]:
+            raise CommandError("FILE_LIMIT","Input exceeds the streamed file limit")
+        self.chunk_bytes = limits["chunkBytes"]
+        self.closed = False
+        self.lock = threading.Lock()
+
+    def close(self):
+        # A pending bounded read owns its descriptor until its finally block.
+        # Cancellation must not wait for filesystem I/O under the service lock.
+        self.closed = True
+        if self.lock.acquire(False):
+            try:
+                self.release()
+            finally:
+                self.lock.release()
+
+    def release(self):
+        if self.owner is not None:
+            owner, self.owner = self.owner, None
+            owner.__exit__(None,None,None)
+
+    def read_chunk(self, offset):
+        if type(offset) is not int or offset < 0 or offset > self.size:
+            raise CommandError("INVALID_ARGUMENT","Invalid input byte offset")
+        if not self.lock.acquire(False):
+            raise CommandError("INVALID_STATE","Input source is busy")
+        try:
+            if self.closed:
+                raise CommandError("INVALID_STATE","Input source is closed")
+            if input_fingerprint(os.fstat(self.stream.fileno())) != self.stamp:
+                raise CommandError("FILE_CHANGED","File changed while reading")
+            self.stream.seek(offset)
+            expected = min(self.chunk_bytes,self.size-offset)
+            content = bytearray()
+            while len(content) < expected:
+                chunk = self.stream.read(expected-len(content))
+                if not chunk:
+                    break
+                content.extend(chunk)
+            if len(content) != expected or input_fingerprint(os.fstat(self.stream.fileno())) != self.stamp:
+                raise CommandError("FILE_CHANGED","File changed while reading")
+            return {"offset":offset,"data":base64.b64encode(content).decode("ascii"),"eof":offset+expected == self.size}
+        finally:
+            self.lock.release()
+            # A close may lose the nonblocking lock immediately before this
+            # unlock. Recheck afterwards so neither side misses descriptor
+            # cleanup; a later close can acquire the now available lock itself.
+            if self.closed:
+                self.close()
+
+
 class WorkbenchFiles:
     def __init__(self, roots, state_path, private_dir, log):
         self.restricted = bool(roots)
@@ -164,6 +227,15 @@ class WorkbenchFiles:
                     before.st_size, before.st_size, before.st_mtime_ns, before.st_ctime_ns):
                 raise CommandError("FILE_CHANGED", "File changed while reading")
         return {"name": os.path.basename(path), "text": content.decode("utf-8", "replace")}
+
+    def open_source(self, path, browser, limits):
+        owner = self.regular(path,browser)
+        stream = owner.__enter__()
+        try:
+            return WorkbenchInputSource(owner,stream,path,limits)
+        except Exception:
+            owner.__exit__(None,None,None)
+            raise
 
     def list(self, path, query="", number=1, browser=True, prefix=False):
         path = self.check(path or self.default_path, browser)

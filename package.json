@@ -41,6 +41,9 @@
     "release:windows": "powershell -ExecutionPolicy Bypass -File tools/build-windows-release.ps1",
     "test:liberty": "node --test tests/unit/liberty.test.js",
     "test:liberty-browser": "node tests/e2e/liberty-e2e.mjs",
-    "benchmark:liberty": "node --expose-gc tools/benchmark_liberty.mjs"
+    "benchmark:liberty": "node --expose-gc tools/benchmark_liberty.mjs",
+    "test:liberty-stream-browser": "node tests/e2e/liberty_stream_e2e.mjs",
+    "benchmark:liberty-stream": "node --expose-gc tools/benchmark_liberty_stream.mjs",
+    "benchmark:liberty-stream-browser": "node tests/e2e/liberty_stream_performance.mjs"
   }
 }

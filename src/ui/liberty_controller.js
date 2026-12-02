@@ -2,8 +2,13 @@ import { errorMessage } from "../foundation/log_details.js";
 
 export function createLibertyController({ elements, read, importText, clear, cancel, refresh, setStatus, logProcess }) {
   let generation = 0;
-  function reportFailure(error, phase, message, fileName) {
-    if (error?.name !== "AbortError") logProcess?.("error", phase, message, { error, fileName, operation: "liberty" });
+  function reportFailure(error, phase, message, fileName, options = {}) {
+    if (error?.name !== "AbortError") {
+      try { logProcess?.("error", phase, message, { ...options.diagnosticContext, error, fileName, operation: "liberty",
+        code: error?.code || (phase === "import" ? "liberty.import-failed" : "liberty.refresh-failed"), requestId: options.requestId,
+        result: phase === "import" ? "previous-library-retained" : read() ? "library-committed" : "library-unloaded" }, { onlyIfUnreported: true }); }
+      catch { /* A log sink must not mask the original import failure. */ }
+    }
     setStatus(message);
   }
   function render(busy = false) {
@@ -24,16 +29,17 @@ export function createLibertyController({ elements, read, importText, clear, can
       const library = await importText(text, { ...options, name: options.label || options.name || "library.lib" });
       if (!isCurrent()) return;
       render();
-      logProcess?.("info", "import", `Loaded Liberty ${library.sourceName}`, { cells: library.cellCount, diagnostics: library.diagnostics.length });
+      try { logProcess?.("info", "import", `Loaded Liberty ${library.sourceName}`, { cells: library.cellCount, diagnostics: library.diagnostics.length }); }
+      catch { /* Logging cannot turn a committed library into an import failure. */ }
       try { await refresh(); }
       catch (error) {
-        if (isCurrent()) reportFailure(error, "render", `Liberty ${library.sourceName} loaded; view refresh ${error?.name === "AbortError" ? "cancelled" : "failed: " + errorMessage(error)}`, library.sourceName);
+        if (isCurrent()) reportFailure(error, "render", `Liberty ${library.sourceName} loaded; view refresh ${error?.name === "AbortError" ? "cancelled" : "failed: " + errorMessage(error)}`, library.sourceName, options);
         return "liberty";
       }
       if (isCurrent()) setStatus(`Loaded Liberty ${library.sourceName}: ${library.cellCount} cells`);
       return "liberty";
     } catch (error) {
-      if (isCurrent()) reportFailure(error, "import", error?.name === "AbortError" ? "Liberty import cancelled" : `Liberty import failed: ${errorMessage(error)}`, options.label || options.name || "library.lib");
+      if (isCurrent()) reportFailure(error, "import", error?.name === "AbortError" ? "Liberty import cancelled" : `Liberty import failed: ${errorMessage(error)}`, options.label || options.name || "library.lib", options);
       throw error;
     } finally { if (request === generation) render(); }
   }

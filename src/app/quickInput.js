@@ -14,7 +14,7 @@ export function detectQuickInputKind(text, options = {}) {
 
   const source = String(text || "").trim();
   const extension = getExtension(options.name);
-  if (extension === ".lib") return "liberty";
+  if (extension === ".lib" || /\.lib\.gz$/i.test(options.name || "")) return "liberty";
   if (NETLIST_EXTENSIONS.has(extension)) return "netlist";
   if (extension === ".blif" || extension === ".dot") return "aig";
   if (extension === ".level") return "level";

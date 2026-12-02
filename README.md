@@ -47,7 +47,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 | **网表重收敛** | Navigator → `Analysis` | 列出当前可见逻辑内的分叉、汇合及两条独立路径，支持高亮、定位和详情。Compare 两侧各自计算。 |
 | **可隐藏的左右面板** | 面板标题 `Hide`、上下文栏 `Navigator` / `Inspector` | 两侧可分别隐藏或恢复，中央画布使用腾出的空间；Single、Focused 与 Compare 共用，保留当前阅读位置与缩放倍率。 |
 | **指定 Net 不布线** | `Inspector → Connections → Net routing` | 支持为 `clk`、`reset` 或任意选定线网单独关闭/恢复几何布线，同时完整保留引脚连接详情与 Focused 锥体追踪；Single 与 Compare 两侧独立生效。 |
-| **Liberty 标准单元库** | `Settings → Liberty`、拖放与全局粘贴 | 加载、替换、取消和卸载文本 `.lib`，使用库方向和布尔 `function` 辅助单元推断；Single/Compare 共用，不占用左侧栏，无库时仍可直接浏览网表。 |
+| **Liberty 标准单元库** | `Settings → Liberty`、拖放、粘贴与 `liberty load` | 加载、替换、取消和卸载 `.lib` / `.lib.gz`，文件及解压后各限 16 GiB、保留接口限 64 MiB；使用库方向和布尔 `function` 辅助推断，Single/Compare 共用。 |
 | **标准 STA 时序、层级隔离与漏配诊断** | `Settings → Timing`、`Inspector → Timing` 与全局输入 | 支持工业级标准 STA 表格与 JSON 格式、驱动源沿 `assign` 链回溯、多级 occurrence 与 `LocalDesign` 严格作用域隔离、父视图 `hinst` 引脚时序及转义名兼容；`Timing` 菜单提供 `Worst Slack`、`AT`、`RT`、`Delay`、`Slew`、`All` 与 `None` 及 `Threshold`；选中缺时序的 cell 可查看未匹配原因并一键写入 `Log`。 |
 | **Cell / Net 多根节点聚焦** | 顶部 `Search`、Inspector 操作区与 `Roots` 菜单 | 支持以 Cell 或 Net 作为聚焦根节点（最多保留 32 个）。点击未在当前画布绘制的搜索结果会追加为新 root 而不替换既有 roots；`Add to Focused` 为显式追加，`Replace roots` 为显式替换。 |
 | **跨层次连接与模块树** | `Navigator → Hierarchy` 与 `Inspector → Connections` | 可筛选模块/实例并点击切换，遇到递归或超大层次时有界截断。Inspector 将连接明确划分为 `Current module`（本层连接）与 `Parent occurrence`（跨边界父层连接），长表分页显示，完整名称可查看与复制。 |
@@ -61,7 +61,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 ### 浏览与逻辑追踪
 
 - **结构化 Verilog 解析**：支持 `module`、`port`、`wire`、`assign`、单元实例（cell instance）、转义标识符（escaped identifier）、向量切片、拼接表达式（concatenation）以及结构化注释属性（`module`、`port`/`bus port`、`net`/`bus net`、`instance`）。
-- **可选 Liberty 库读取**：`Settings → Liberty`支持加载、替换、取消和卸载文本 `.lib`，使用库声明改善引脚方向及常见门识别；Single/Compare 共用，保留用户配置优先级。使用说明见 [Liberty 导入](docs/guide/02-import-and-libraries.md#25-liberty-标准单元库lib)。
+- **可选 Liberty 库读取**：`Settings → Liberty` 支持 `.lib` / `.lib.gz` 分块导入，保留接口与原始 function，跳过 timing/power 数值表；失败或取消保留旧库，Single/Compare 共用并保留用户配置优先级。GB 级库可用 `liberty load ... --async`；容量边界、查询/取消和实测耗时见 [Liberty 导入](docs/guide/02-import-and-libraries.md#25-liberty-标准单元库lib)。
 - **无 `.lib` 智能推断**：在缺乏 Liberty 库文件时，根据单元与引脚命名自动推断逻辑门类型（gate kind）与引脚方向（pin direction）；未识别单元安全显示为黑盒（blackbox）。
 - **全局搜索与定位**：支持按 module、port、net、instance 及 cell type（AIG 模式下按对象名称或来源 ID）搜索并高亮定位目标对象；非编辑状态下按 `/` 聚焦搜索。
 - **层次化浏览**：在 `Navigator > Hierarchy` 查看和筛选实例层次路径，点击节点或双击画布中的子模块实例进入对应模块上下文。
@@ -198,7 +198,7 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 
 当输入文件不可读、Cell Config JSON 结构非法、指定的 `module`/`focus` 在网表中不存在（Node 启动预校验）或数值参数越界时，启动器会在绑定端口前输出清晰报错并以非零状态码退出。可执行 `npm run test:launcher` 运行端到端启动协议测试。
 
-若启动时未指定任何输入文件，页面将默认加载内置示例网表。用户可随时通过顶部 `File` 菜单打开网表、时序或 AIG（`.dot` / `.blif`）及配套 `.level` 层级文件，也可向页面任意位置拖放 `.lib` Liberty 库、`.v` / `.sv` / `.txt` 网表、`.dot` / `.blif` AIG、`.level` 层级报告、`.json` Layout Golden 及 `.log` 时序文件；当输入焦点不在文本框内时，直接按 `Ctrl+V` 即可粘贴剪贴板中的文件或文本。若只需临时查看一小段代码或报告，可分别点击 `File` 中的 `Paste netlist…`、`Paste timing…`、`Paste AIG…` 或 `Paste levels…`。
+若启动时未指定任何输入文件，页面将默认加载内置示例网表。用户可随时通过顶部 `File` 菜单打开网表、时序或 AIG（`.dot` / `.blif`）及配套 `.level` 层级文件，也可向页面任意位置拖放 `.lib` / `.lib.gz` Liberty 库、`.v` / `.sv` / `.txt` 网表、`.dot` / `.blif` AIG、`.level` 层级报告、`.json` Layout Golden 及 `.log` 时序文件；当输入焦点不在文本框内时，直接按 `Ctrl+V` 即可粘贴剪贴板中的文件或文本。若只需临时查看一小段代码或报告，可分别点击 `File` 中的 `Paste netlist…`、`Paste timing…`、`Paste AIG…` 或 `Paste levels…`。
 
 ## SSH 工作台
 
@@ -304,6 +304,7 @@ npm run test:mapped-cases
 
 - `npm test`：运行完整单元测试，覆盖语法解析（含注释属性）、Liberty 与无库推断、图模型提取、多文件合并、布局与正交布线、AIG 解析/Level 层级传播/分析/Graphviz 几何、时序标注与漏配诊断、远程工作台协议与命令目录、搜索、锥体分析、别名折叠、模块对比、会话持久化及 SVG 渲染。
 - `npm run test:aig` / `npm run test:liberty`：专项运行 AIG（DOT/BLIF 解析、Level 层级与裕量、多图集合、分析面板与 Graphviz 适配器）或 Liberty 库语义单元测试。
+- `npm run test:liberty-stream-browser`：验证大库及 gzip 的真实命令行到浏览器导入、取消、旧库保护、Log/JSONL 和 Focused 自环。`npm run benchmark:liberty-stream` 测量实体大文件读取与解析；`benchmark:liberty-stream-browser` 通过 `NGB_LIBERTY_STREAM_SOURCE` 复用已有文件测完整导入，实测条件见 [大库教程](docs/guide/02-import-and-libraries.md#gb-级库的加载与耗时)。
 - `npm run test:aig-browser` / `npm run test:aig-structure` / `npm run test:aig-views`：在已配置浏览器驱动的测试环境中运行 AIG 工作台与 Level 导入、结构分析、Standard / Logic View 切换的真实浏览器回归；测试依赖不属于离线运行时。
 - `npm run test:remote-protocol` / `npm run test:remote-workbench` / `npm run test:remote-full`：验证 SSH 远程工作台控制协议、多页/多 AIG 会话与 182 条远程命令的端到端行为。
 - `npm run benchmark:aig-structure`：测量深链、高扇出、重汇聚、奇偶链和 MUX 链的分析耗时及截断状态，不包含 Graphviz 布局时间。
@@ -351,7 +352,7 @@ vendor/               本地化的第三方离线运行时资源（elkjs 与 Gra
 ## 当前已知限制
 
 - **Verilog 语法子集**：仅支持综合后常见的结构化门级 Verilog 子集，并非完整的 Verilog / SystemVerilog 编译前端（不支持行为级 `always`、宏展开或复杂参数化展开）。
-- **Liberty 支持边界**：可读取文本 `.lib` 的接口与有限布尔语义，不执行 STA 或解析 `.db` / `.lib.gz`。未知扩展、复杂 bus/bundle 与复杂 function 不承诺完整解释；缺库时仍可通过命名规则、`Cell Config` 或 `Adjust` 指定方向。
+- **Liberty 支持边界**：可读取 `.lib` / `.lib.gz` 的接口与有限布尔语义，不执行 STA 或解析二进制 `.db`、`include_file`；源文件及解压后各限 16 GiB，保留接口和页面粘贴文本限 64 MiB。未知扩展、复杂 bus/bundle 与复杂 function 不承诺完整解释；缺库时仍可通过命名规则、`Cell Config` 或 `Adjust` 指定方向。
 - **超大图浏览策略**：深层 DAG 的 Balanced/Folded 折叠排布仍属暂缓的实验方向；当前针对大型模块优先通过 `AnchorLayered` / `ELK`、`Search-first` 与有限深度的 `Focused` 局部视图进行浏览，不再扩展结构分组折叠（group collapse）。
 - **启发式模块对比**：`Compare` 模式基于端口/线网名称、逻辑门类型及图统计特征提供启发式结构对比，不提供形式化等价性证明。
 - **AIG 支持范围**：ABC AIG DOT 与平坦零至两输入组合 BLIF 支持 Single 工作区的 Whole / Focused。AIGER、AIG Compare 和 Netlist 转 AIG 属于后续范围。

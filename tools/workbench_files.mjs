@@ -11,6 +11,7 @@ const inside = (base, path) => {
   return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 };
 const limit = 16 * 1024 * 1024;
+const fingerprint = info => [info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].join(":");
 
 export async function createWorkbenchFiles(paths, protectedFile) {
   const restricted = paths.length > 0;
@@ -63,6 +64,37 @@ export async function createWorkbenchFiles(paths, protectedFile) {
     } finally {
       await file.close();
     }
+  }
+  async function openSource(path, browser, {maxBytes, chunkBytes}) {
+    const canonical = await allowed(path, browser);
+    const file = await open(canonical, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | constants.O_NONBLOCK);
+    try {
+      if (process.platform === "linux") await allowed("/proc/self/fd/" + file.fd, browser);
+      const before = await file.stat({bigint:true}), size = Number(before.size), stamp = fingerprint(before);
+      if (!before.isFile() || !Number.isSafeInteger(size) || size > maxBytes)
+        throw failure("FILE_LIMIT", "Input exceeds the streamed file limit");
+      let closing, busy = false;
+      const close = () => closing ||= file.close();
+      return {name:basename(path), size, close, async readChunk(offset) {
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset > size)
+          throw failure("INVALID_ARGUMENT", "Invalid input byte offset");
+        if (closing || busy) throw failure("INVALID_STATE", "Input source is not available for reading");
+        busy = true;
+        try {
+          if (fingerprint(await file.stat({bigint:true})) !== stamp) throw failure("FILE_CHANGED", "File changed while reading");
+          const bytes = Buffer.alloc(Math.min(chunkBytes,size - offset));
+          let used = 0;
+          while (used < bytes.length) {
+            const {bytesRead} = await file.read(bytes,used,bytes.length-used,offset+used);
+            if (!bytesRead) break;
+            used += bytesRead;
+          }
+          if (used !== bytes.length || fingerprint(await file.stat({bigint:true})) !== stamp)
+            throw failure("FILE_CHANGED", "File changed while reading");
+          return {offset,data:bytes.toString("base64"),eof:offset+used === size};
+        } finally { busy = false; }
+      }};
+    } catch (error) { await file.close().catch(() => {}); throw error; }
   }
   async function list(path, filter, number, browser = true, prefix = false) {
     path = await allowed(path || defaultPath, browser);
@@ -131,5 +163,5 @@ export async function createWorkbenchFiles(paths, protectedFile) {
       });
     }
   }
-  return {roots, defaultPath, read, list, output, allowed};
+  return {roots, defaultPath, read, openSource, list, output, allowed};
 }

@@ -9,7 +9,8 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { access, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { access, chmod, copyFile, mkdir, mkdtemp, open, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
 
 const run = promisify(execFile);
 const project = fileURLToPath(new URL("../..",import.meta.url));
@@ -384,6 +385,117 @@ async function check(adapter,s,dir,roots,t){
     assert.equal(foreign.error.code,"ACCESS_DENIED");
     assert.ok(!JSON.stringify(foreign).includes("probe-private-marker"));
     await s.page(other,"leave");
+  });
+  await t.test(adapter+" Liberty input chunks stay bounded, pinned and owned by the executing job",async scope=>{
+    const policy=JSON.parse(await readFile(join(project,"src/contracts/workbench_commands.json"),"utf8")).inputTransfer;
+    const page=await s.register(), foreign=await s.register();
+    scope.after(async()=>{ await s.page(page,"leave"); await s.page(foreign,"leave"); });
+    await s.page(page,"poll",{context:{mode:"Single",documentId:"streamed-library",documentVersion:1}});
+    const path=join(roots[0],adapter+"-stream.lib"), size=2**32+17;
+    const input=await open(path,"w");
+    try { await input.truncate(size); await input.write(Buffer.from("library(test) {"),0,15,0); }
+    finally { await input.close(); }
+    async function prepare(id,argv=["liberty","load",path]) {
+      assert.equal((await s.admin("command",{id,page:page.page,argv,cwd:roots[0]})).status,"queued");
+      assert.equal((await s.page(page,"poll")).job.id,id);
+      const {files}=await s.page(page,"inputs",{id});
+      assert.equal(files.length,1);
+      assert.equal(files[0].text,undefined);
+      assert.equal(files[0].source.chunkBytes,policy.chunkBytes);
+      assert.equal(typeof files[0].source.id,"string");
+      return files[0].source;
+    }
+    const id="stream-pinned", source=await prepare(id);
+    assert.equal(source.size,size);
+    const chunk=(offset,identity=page,inputId=source.id,jobId=id)=>s.page(identity,"input-chunk",{id:jobId,inputId,offset});
+    assert.equal((await chunk(0)).error.code,"INVALID_STATE");
+    await s.page(page,"grant",{id});
+    assert.equal((await chunk(0,foreign)).error.code,"ACCESS_DENIED");
+    assert.equal((await chunk(0,page,"unknown-token")).error.code,"ACCESS_DENIED");
+    for (const offset of [-1,0.5,"0",size+1,null])
+      assert.equal((await chunk(offset)).error.code,"INVALID_ARGUMENT");
+    const first=await chunk(0);
+    assert.equal(first.offset,0); assert.equal(first.eof,false);
+    assert.equal(Buffer.from(first.data,"base64").length,policy.chunkBytes);
+    assert.equal(Buffer.from(first.data,"base64").subarray(0,15).toString(),"library(test) {");
+    assert.deepEqual(await chunk(0),first,"offset retries must return the same bytes");
+    const tail=await chunk(2**32);
+    assert.equal(tail.offset,2**32); assert.equal(tail.eof,true);
+    assert.equal(Buffer.from(tail.data,"base64").length,17);
+    assert.deepEqual(await chunk(size),{offset:size,data:"",eof:true});
+    await s.page(page,"ack",{id,result:{loaded:true}});
+    assert.equal((await chunk(0)).error.code,"INVALID_STATE");
+    const second=await prepare("stream-other");
+    await s.page(page,"grant",{id:"stream-other"});
+    assert.equal((await chunk(0,page,source.id,"stream-other")).error.code,"ACCESS_DENIED");
+    assert.notEqual(second.id,source.id);
+    await s.page(page,"ack",{id:"stream-other",error:{code:"CANCELLED",message:"Cancelled"}});
+    assert.equal((await chunk(0,page,second.id,"stream-other")).error.code,"INVALID_STATE");
+
+    const compressed=gzipSync("library(small) { cell(A) {} }");
+    const gzipPath=join(roots[0],adapter+"-small.LIB.GZ");
+    await writeFile(gzipPath,compressed);
+    const zipped=await prepare("stream-gzip",["files","import",gzipPath]);
+    await s.page(page,"grant",{id:"stream-gzip"});
+    const bytes=await chunk(0,page,zipped.id,"stream-gzip");
+    assert.deepEqual(Buffer.from(bytes.data,"base64"),compressed);
+    assert.equal(bytes.eof,true);
+    await s.page(page,"ack",{id:"stream-gzip",result:{loaded:true}});
+
+    const pickerId="stream-picker";
+    await s.admin("command",{id:pickerId,page:page.page,argv:["files","submit"]});
+    assert.equal((await s.page(page,"poll")).job.id,pickerId);
+    await s.page(page,"grant",{id:pickerId});
+    const choose=()=>s.page(page,"picker-files",{id:pickerId,argv:["files","import",gzipPath]});
+    const previous=(await choose()).files[0].source;
+    const replacement=(await choose()).files[0].source;
+    assert.equal((await chunk(0,page,previous.id,pickerId)).error.code,"ACCESS_DENIED");
+    assert.deepEqual(Buffer.from((await chunk(0,page,replacement.id,pickerId)).data,"base64"),compressed);
+    await s.page(page,"ack",{id:pickerId,result:{loaded:true}});
+
+    const changedId="stream-changed", changed=await prepare(changedId);
+    await s.page(page,"grant",{id:changedId});
+    const modifying=await open(path,"r+");
+    try { await modifying.write(Buffer.from("!"),0,1,1); } finally { await modifying.close(); }
+    assert.equal((await chunk(0,page,changed.id,changedId)).error.code,"FILE_CHANGED");
+    assert.equal((await chunk(0,page,changed.id,changedId)).error.code,"ACCESS_DENIED");
+    assert.equal((await s.admin("status",{id:changedId})).status,"executing");
+    assert.equal((await s.page(page,"ack",{id:changedId,error:{code:"FILE_CHANGED",message:"Input changed"}})).status,"failed");
+    const logs=join(dir,"logs-"+adapter);
+    const records=(await Promise.all((await readdir(logs)).filter(name=>name.endsWith(".error.jsonl"))
+      .map(name=>readFile(join(logs,name),"utf8")))).flatMap(text=>text.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)))
+      .filter(row=>row.details?.requestId===changedId && row.details?.code==="FILE_CHANGED");
+    assert.equal(records.length,1,"one owning diagnostic for a changed streamed source");
+    assert.equal(records[0].details.operation,"input-chunk");
+    assert.equal(records[0].details.page,page.page);
+    assert.equal(records[0].details.documentId,"streamed-library");
+    assert.equal(records[0].details.code,"FILE_CHANGED");
+    assert.ok(records[0].details.error.message);
+
+    const mixedId="stream-mixed-failure";
+    await s.admin("command",{id:mixedId,page:page.page,argv:["files","import",gzipPath,join(roots[0],"probe.v")]});
+    assert.equal((await s.page(page,"poll")).job.id,mixedId);
+    const mixed=(await s.page(page,"inputs",{id:mixedId})).files;
+    assert.equal(mixed[1].text,"// probe-private-marker");
+    await s.page(page,"grant",{id:mixedId});
+    await writeFile(gzipPath,gzipSync("library(changed) {}"));
+    assert.equal((await chunk(0,page,mixed[0].source.id,mixedId)).error.code,"FILE_CHANGED");
+    assert.equal((await s.admin("status",{id:mixedId})).status,"executing");
+    const partial={partial:true,files:[{name:mixed[0].name,status:"failed"},{name:mixed[1].name,status:"committed"}]};
+    const mixedReceipt=await s.page(page,"ack",{id:mixedId,result:partial});
+    assert.equal(mixedReceipt.status,"partial");
+    assert.deepEqual(mixedReceipt.result,partial);
+
+    const departed=await prepare("stream-departed");
+    await s.page(page,"grant",{id:"stream-departed"});
+    await s.page(page,"leave");
+    assert.equal((await chunk(0,page,departed.id,"stream-departed")).error.code,"PAGE_UNAVAILABLE");
+    const tooLarge=await open(path,"r+");
+    try { await tooLarge.truncate(policy.maxBytes+1); } finally { await tooLarge.close(); }
+    const excess=await s.admin("command",{id:"stream-too-large",page:foreign.page,argv:["liberty","load",path]});
+    assert.equal(excess.error.code,"FILE_LIMIT");
+    const plain=await s.admin("command",{id:"stream-ordinary-limit",page:foreign.page,argv:["design","open",path]});
+    assert.equal(plain.error.code,"FILE_LIMIT","ordinary files must keep their small-text limit");
   });
   await t.test(adapter+" R13 kernel-injected partial SVG write preserves the previous output and removes temporary file",async()=>{
     const path=join(dir,adapter+".svg");

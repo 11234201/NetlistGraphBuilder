@@ -1,4 +1,5 @@
 import { detectQuickInputKind, planAigLevelBatch, sortQuickInputBatch } from "./quickInput.js";
+import { createRemoteInputSource } from "./remote_input_source.js";
 
 export function commandFailure(code, message, details = {}) {
   return Object.assign(new Error(message), { code, ...details });
@@ -21,7 +22,7 @@ function errorRecord(error) {
   return { code: error.code || "IMPORT_FAILED", message: error.message };
 }
 
-export function createRemoteFileImport({ context, graphs, importRequests, loadText, loadCellConfig, priority, logFile }) {
+export function createRemoteFileImport({ context, graphs, importRequests, loadText, loadCellConfig, priority, logFile, readChunk }) {
   return async function importFiles({ id, name, files, opts, continuation }) {
     if (continuation && (continuation.name !== name || continuation.side !== (opts.side || "") ||
         continuation.documentVersion !== context().documentVersion)) {
@@ -73,6 +74,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
           throw commandFailure(file.error.code, file.error.message);
         }
         const kind = fixedKinds.get(name) || detectQuickInputKind(file.text, { name: file.name });
+        if (file.source && kind !== "liberty") throw commandFailure("WRONG_INPUT_KIND", "Streamed inputs require a Liberty library");
         if (!mixed && name.startsWith("design ") && !["netlist", "aig"].includes(kind)) {
           throw commandFailure("WRONG_INPUT_KIND", "Expected a Verilog, DOT or BLIF design");
         }
@@ -146,7 +148,14 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
           const options = { kind, label:file.name, request, append, compareSide };
           if (level) options.levelFile = level.file;
           if (level || kind === "level") options.onFailureContext = context => Object.assign(details, context);
-          if (kind === "liberty") options.signal = request.signal;
+          if (kind === "liberty") {
+            options.signal = request.signal;
+            options.requestId = id;
+            const target = context();
+            options.diagnosticContext = { page:target.page, documentId:target.documentId,
+              documentVersion:target.documentVersion, view:target.mode, moduleName:target.moduleName };
+            if (file.source) options.source = createRemoteInputSource(file, id, readChunk);
+          }
           if (view) {
             options.deferLayout = view === "search-first";
             options.presentationPolicy = { viewStyle:view === "standard" ? "standard" : "abc" };

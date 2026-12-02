@@ -21,6 +21,7 @@
 3. 复制启动终端打印的配对链接（`pairUrl`），在本地浏览器打开（若映射到本地其他端口，替换端口并保留路径与片段）。
 4. 每个配对成功的标签页都会在顶部显示自己的页号（如 `p1`、`p2`）。点击 **`File → Open from server…`** 即可浏览服务器目录、切换子目录、按名称过滤、多选文件并选择导入动作：
    - 默认自动识别所选文件（单选主文件，或同时勾选 Verilog + Timing、AIG + Level）。
+   - Liberty 库可选 `.lib` 或 `.lib.gz`，也可与网表一起导入；GB 级库会分块读取，无需先手工提取接口。
    - 支持明确选择打开设计、追加设计、追加 AIG、追加时序或为当前 AIG 补载 Level（`level open`）。
    - Compare 模式的 `A files` / `B files` 同样支持从服务器选取文件。
 
@@ -65,9 +66,37 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 --side B timing show a
 ```
 
 - **结果格式**：在终端直接运行时默认分行输出人类可读结果（错误首行给出错误码与原因）；传入 `--json` 或将标准输出重定向/接入管道时自动输出完整 JSON 回执。
-- **异步长任务**：耗时分析或布局可加 `--async` 立即返回 `requestId`，随后在其他终端用 `job status <ID>`、`job wait <ID>` 或 `job cancel <ID>` 查询、等待或取消。
+- **异步长任务**：大库导入、耗时分析或布局可加 `--async` 立即返回 `requestId`，随后用 `job status <ID>` 查询或 `job wait <ID>` 等待。`job cancel <ID>` 只取消尚未开始执行的作业；已开始的库扫描使用下文的 `liberty cancel`。
+- **等待时限**：默认等待回执 **90 秒**；`--timeout <毫秒>` 可延长本次等待。返回 `WAIT_TIMEOUT` 只表示终端等待结束，**不会取消后台任务**。保留回执中的 `requestId`，查询或继续等待同一任务，避免重复提交；浏览器目标页与连接应保持打开。
 - **多页与侧别**：单页连接时可省略 `--page`，多页时建议显式传 `--page <ID>`；Compare 模式下用 `--side A` 或 `--side B` 指定目标侧。
 - **182 条公开命令与 5 个简写**覆盖全部工作台操作：服务与页面管理（`page` / `job`）、服务器目录与导入导出（`fs` / `files` / `design` / `timing` / `aig` / `level` / `export` / `golden`）、模块与导航（`module` / `search` / `history` / `viewport` / `panel`）、视图与布局（`view` / `focused` / `layout` / `display` / `adjust` / `net`）、时序/库/配置（`liberty` / `cell-config`）、对比与分析（`compare` / `path` / `analysis` / `log` / `diagnostics`）。完整命令清单见 [`docs/plans/remote_workbench_commands.md`](../plans/remote_workbench_commands.md)。
+
+### Liberty 大库加载与取消
+
+在已启动服务的 **`ngb>` 提示符内**直接输入工作台命令。以下 `REQUEST_ID` 需替换为第一条加载回执中的 `requestId`，`1200000` 表示最多等待 20 分钟：
+
+```text
+use p1
+liberty load /work/run/cells.lib.gz --async
+job status REQUEST_ID
+job wait REQUEST_ID --timeout 1200000
+liberty status
+```
+
+在**另一个独立 shell** 中，用 `ngb cmd` 连接同一服务；状态文件路径应取自服务启动输出。下面与上述流程等价，二者任选其一：
+
+```bash
+ngb cmd --state-file "$HOME/ngb.state" --page p1 liberty load /work/run/cells.lib.gz --async
+ngb cmd --state-file "$HOME/ngb.state" job status REQUEST_ID
+ngb cmd --state-file "$HOME/ngb.state" job wait REQUEST_ID --timeout 1200000
+ngb cmd --state-file "$HOME/ngb.state" --page p1 liberty status
+```
+
+`.lib` 使用相同命令。需要直接等待加载完成时，可将加载命令的 `--async` 换为 `--timeout 1200000`；若再次超时，仍可继续查询或等待原请求。`job status` 的 `executing` 表示仍在执行，`committed` 表示该次加载已提交。
+
+中止当前库导入时，在 `ngb>` 内输入 `liberty cancel`；独立 shell 执行 `ngb cmd --state-file "$HOME/ngb.state" --page p1 liberty cancel`。也可在页面点击 `Settings → Liberty → Cancel import`。收起菜单不会取消导入；取消、读取中源文件变化或解析失败均保留此前成功加载的库，只有新库成功后才替换。
+
+`liberty load` 与 `files import` / 服务器选择器中的 `.lib`、`.lib.gz` 使用大库通道：源文件及 gzip 解压后的数据各限 **16 GiB**，提取的接口限 **64 MiB**。其它整文本输入仍受单文件 **16 MiB**、批次 **24 MiB** 限制。支持内容、容量细节和页面入口见 [Liberty 库教程](02-import-and-libraries.md#25-liberty-标准单元库lib)。
 
 ---
 

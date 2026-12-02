@@ -37,7 +37,7 @@ class Gate {
         changed_.notify_all();
     }
 };
-Gate reading, writing, listing;
+Gate reading, writing, listing, chunks;
 std::atomic<bool> failSync{false};
 void Require(bool check, const char *message) {
     if (!check) throw std::runtime_error(message);
@@ -139,6 +139,12 @@ extern "C" ssize_t __wrap_read(int fd, void *buffer, size_t count) {
     reading.Enter();
     return bytes;
 }
+extern "C" ssize_t __real_pread(int, void *, size_t, off_t);
+extern "C" ssize_t __wrap_pread(int fd, void *buffer, size_t count, off_t offset) {
+    const auto bytes = __real_pread(fd, buffer, count, offset);
+    chunks.Enter();
+    return bytes;
+}
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd) {
     writing.Enter();
@@ -180,6 +186,34 @@ int main(int argc, char **argv) {
             return broker->Handle({{"op","command"},{"version",1},{"id",id},{"argv",args},
                                    {"page",target.at("page")},{"cwd",root.string()}}, true);
         };
+        // A cancelled or disconnected stream must not block other page activity
+        // or publish bytes/errors after its owning connection has gone away.
+        const auto libraryPath = root / "stream.lib";
+        std::ofstream(libraryPath) << "library(test) {}";
+        const auto streamPage = join();
+        cmd({"liberty","load",libraryPath.string()}, "stream-read", streamPage);
+        page(streamPage,"poll");
+        const auto source = page(streamPage,"inputs",{{"id","stream-read"}}).at("files").at(0).at("source");
+        page(streamPage,"grant",{{"id","stream-read"}});
+        chunks.Arm();
+        auto streaming = std::async(std::launch::async, [&] {
+            try {
+                page(streamPage,"input-chunk",{{"id","stream-read"},{"inputId",source.at("id")},{"offset",0}});
+                return std::string("completed");
+            } catch (const ngb::WorkbenchError &error) { return error.m_code; }
+        });
+        chunks.WaitForEntry();
+        auto disconnecting = std::async(std::launch::async, [&] {
+            page(streamPage,"leave");
+            return page(b,"pulse");
+        });
+        const auto streamReady = disconnecting.wait_for(std::chrono::seconds(1));
+        Require(broker->HasPendingFileWork(), "In-flight chunks must remain owned until I/O completes");
+        chunks.Release();
+        disconnecting.get();
+        Require(streamReady == std::future_status::ready, "Chunk I/O blocked a disconnect or another page");
+        Require(streaming.get() == "CANCELLED", "A disconnected chunk must not publish bytes or stale errors");
+        Require(!broker->HasPendingFileWork(), "Completed chunk I/O must release its outstanding work");
         const auto changing = root / "changing.v";
         // A picker may disconnect while the I/O lock is released between two handles.
         const auto picker = join();

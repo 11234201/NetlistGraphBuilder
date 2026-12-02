@@ -87,6 +87,8 @@ node --test tests/unit/process-log.test.js tests/unit/process-log-controller.tes
 | compare-search | `src/app/compare_search_navigation.js` | `createCompareSearchNavigation` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js` |
 | import-lifecycle | `src/application/import_requests.js` | `createImportRequests` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
 | import-lifecycle | `src/app/workbench_input_bindings.js` | `bindWorkbenchInput` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
+| liberty-stream | `src/domains/netlist/liberty_source.js` | `readLibertySource` | `tests/unit/liberty_stream_import.test.js`, `tests/unit/liberty_input_lifecycle.test.js` |
+| liberty-stream | `src/app/remote_input_source.js` | `createRemoteInputSource` | `tests/unit/liberty_stream_import.test.js`, `tests/unit/remote_workbench_browser.test.js` |
 | import-lifecycle | `src/ui/quick_input_controller.js` | `createQuickInputController` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
 | render-generation | `src/render/renderGeneration.js` | `createRenderGeneration` | `tests/unit/render-generation.test.js`, `tests/unit/workbench-lifecycle.test.js` |
 | render-generation | `src/app/workspace_render_controller.js` | `createWorkspaceRenderController` | `tests/unit/render-generation.test.js`, `tests/unit/workbench-lifecycle.test.js` |
