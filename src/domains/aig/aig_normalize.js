@@ -1,13 +1,16 @@
 import { AIG_IMPORT_LIMITS, requireAig } from "./aig_diagnostics.js";
-
-export const AIG_NORMALIZATION_VERSION = 1;
+import { AIG_NORMALIZATION_VERSION } from "../../contracts/aig_identity.js";
+export { AIG_NORMALIZATION_VERSION } from "../../contracts/aig_identity.js";
 
 // Forward structure, output-use context and bounded partition refinement label
-// the graph. Independent AND objects are never structurally merged. A remaining
-// true symmetry has interchangeable display identities, with explicit per-source
-// provenance retained for the selected representative.
+// the graph. Independent AND objects are never structurally merged. Equivalent
+// structural representatives are ordered by complete source identity only after
+// the canonical graph code ties, preserving deterministic per-source provenance.
 export function normalizeAig(raw, options = {}) {
   const context = { format: raw.format, name: options.name };
+  // Version 1 is retained only to resolve IDs saved before deterministic BLIF
+  // symmetry selection. ABC DOT keeps its original identity policy.
+  const normalizationVersion = raw.format === "blif" && options.normalizationVersion !== 1 ? AIG_NORMALIZATION_VERSION : 1;
   requireAig(raw.nodes.length + raw.outputs.length <= AIG_IMPORT_LIMITS.objects, "AIG object count exceeds the 100000-object import limit", context);
   const bySource = new Map(raw.nodes.map((node) => [node.id, node]));
   requireAig(bySource.size === raw.nodes.length, "Duplicate source object identity", context);
@@ -83,7 +86,7 @@ export function normalizeAig(raw, options = {}) {
   }
   const active = vertices.filter((node) => node !== constant || node.outgoing.length > 0);
   for (const node of active) node.sourceRefs = sortRefs(node.sourceRefs);
-  const order = canonicalOrder(active, context);
+  const order = canonicalOrder(active, context, normalizationVersion >= 2);
   const identities = new Map();
   let nodeNumber = 1;
   let outputNumber = 0;
@@ -97,10 +100,10 @@ export function normalizeAig(raw, options = {}) {
     incoming.forEach((edge, slot) => edges.push({ id: `${id}:${slot}`, source: identities.get(edge.source), target: id, slot, inverted: edge.inverted, sourceRefs: [{ ...edge.sourceRef, inverted: edge.inverted }] }));
   }
   const provenance = [...signals].map(([id, signal]) => ({ id, nodeId: identities.get(signal.vertex.index) || null, inverted: signal.inverted, label: bySource.get(id).label, line: bySource.get(id).line, column: bySource.get(id).column })).sort((first, second) => compare(first.id, second.id));
-  return { normalizationVersion: AIG_NORMALIZATION_VERSION, nodes, edges, provenance };
+  return { normalizationVersion, nodes, edges, provenance };
 }
 
-function canonicalOrder(active, context) {
+function canonicalOrder(active, context, stableSourceTies) {
   const topological = [...active].sort((first, second) => first.level - second.level || kindOrder(first) - kindOrder(second));
   const forward = new Map();
   const reverse = new Map();
@@ -129,6 +132,11 @@ function canonicalOrder(active, context) {
     return new Map([...keys].map(([id, key]) => [id, ids.get(key)]));
   };
   const initial = compress(new Map(active.map((node) => [node.index, JSON.stringify([node.kind, node.level, forward.get(node.index), reverse.get(node.index)])])));
+  // Equal structural codes can describe different representatives of an
+  // automorphism. Source identity breaks only that final tie, so reordering
+  // declarations cannot exchange their labels or stored selection targets.
+  // References are already sorted; do not include source positions or labels.
+  const sourceKeys = stableSourceTies ? new Map(active.map((node) => [node.index, JSON.stringify(node.sourceRefs.map((ref) => ref.id))])) : null;
   function refine(seed) {
     let colors = seed;
     let count = new Set(colors.values()).size;
@@ -166,9 +174,18 @@ function canonicalOrder(active, context) {
     const order = [...active].sort((first, second) => kindOrder(first) - kindOrder(second) || first.level - second.level || (first.kind === "pi" || first.kind === "po" ? compare(first.label, second.label) : colors.get(first.index) - colors.get(second.index)) || compare(first.sourceRefs[0]?.id || "", second.sourceRefs[0]?.id || ""));
     const positions = new Map(order.map((node, index) => [node.index, index]));
     const code = JSON.stringify(order.map((node) => [node.kind, node.label || "", node.incoming.map((edge) => [positions.get(edge.source), edge.inverted]).sort(tupleCompare)]));
-    if (!best || code < best.code) best = { code, order };
+    if (!best || code < best.code || sourceKeys && code === best.code && compareSourceOrders(order, best.order, sourceKeys) < 0)
+      best = { code, order };
   }
   return best.order;
+}
+
+function compareSourceOrders(first, second, sourceKeys) {
+  for (let index = 0; index < first.length; index++) {
+    const difference = compare(sourceKeys.get(first[index].index), sourceKeys.get(second[index].index));
+    if (difference) return difference;
+  }
+  return 0;
 }
 
 function areTwins(group) {

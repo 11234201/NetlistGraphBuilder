@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { findReferencedModule } from "../../src/app/moduleNavigation.js";
+import { parseTimingLog } from "../../src/timing/timingParser.js";
 import {
   detectQuickInputKind,
   getQuickInputPriority,
@@ -83,6 +84,50 @@ test("Level headers in generic tables and paste distinguish AIG levels from timi
   assert.equal(detectQuickInputKind('point at rt slack\ny 3 4 1', { name: 'g.LEVEL' }), "level");
   assert.equal(detectQuickInputKind('a 3', { preferredKind: 'level' }), "level");
   assert.throws(() => detectQuickInputKind('a 3'), /not recognized/);
+});
+
+test("CI tables classify as Level for every generic ingress and preserve exact header spelling", () => {
+  const headers = [
+    'ci,oldCiLv,newCiLv,remark',
+    '"ci","note, with comma","newCiLv","quoted ""heading"""',
+    'ci\toldCiLv\tnewCiLv\tscore',
+    'ci oldCiLv score newCiLv',
+    'ci newCiLv\tremark', 'ci\tnewCiLv remark', 'ci "newCiLv"\tremark',
+    'ci "note, with comma"\tnewCiLv remark',
+    'CI,newCiLv', 'point,newCiLv', 'input,newCiLv,score',
+    'ci,1,2,3,4,5,newCiLv',
+    'ci,newCiLv,newCiLv', 'ci,score', 'ci,newcilv', 'ci,"comment newCiLv"', 'ci,"note,newCiLv"'
+  ];
+  for (const header of headers) {
+    for (const name of [undefined, "inputs.csv", "inputs.tsv", "inputs.txt", "inputs.level"]) {
+      assert.equal(detectQuickInputKind(`\uFEFF# input offsets\r\n\r\n${header}\r\nn10,2,5,ok`, {name}), "level");
+    }
+  }
+  for (const header of ['ci,3', 'newCiLv,3']) {
+    assert.equal(detectQuickInputKind(`${header}\nn10,5`, {name:"inputs.csv"}), "timing", header);
+  }
+});
+
+test("headerless Timing rows named ci keep numeric and missing values in the Timing domain", () => {
+  const examples = ["ci 3 4 1", "ci,0.3,0.4,0.1", "ci\t0.3\t-\t-", "ci,3,4,1,0.2,0.1,rise,pin",
+    "newCiLv,0.3,0.4,0.1"];
+  for (const text of examples) {
+    for (const name of [undefined, "report.csv", "report.tsv", "report.txt"]) {
+      assert.equal(detectQuickInputKind(text, { name }), "timing", `${name}: ${text}`);
+    }
+    assert.equal(parseTimingLog(text).recordCount, 1);
+    assert.deepEqual(parseTimingLog(text).diagnostics, []);
+  }
+  for (const text of ["ci,N/A,4,-", "ci,0.3", "ci,+3e-2,null,none"]) {
+    assert.equal(detectQuickInputKind(text, { name: "report.csv" }), "timing", text);
+    assert.equal(parseTimingLog(text).recordCount, 1);
+  }
+});
+
+test("quoted metadata text mentioning newCiLv does not become an explicit calculation column", () => {
+  for (const header of ['point,at,rt,"annotation newCiLv"', 'point\tat\trt\t"annotation,newCiLv"']) {
+    assert.equal(detectQuickInputKind(`${header}\nx20,3,4,note`, { name: "report.csv" }), "timing");
+  }
 });
 
 test("AIG Level pairs resolve independently of order and reject multiple possible targets", () => {

@@ -6,7 +6,8 @@ import { createImportRequests } from "../../src/application/import_requests.js";
 import { getQuickInputPriority } from "../../src/app/quickInput.js";
 import { importAigSource } from "../../src/domains/aig/aig_import.js";
 import { createAigCollection } from "../../src/app/aig_collection.js";
-import { readAigLevelFile, requireAigLevelTarget } from "../../src/app/aig_level_input.js";
+import { aigLevelFailureDetails, readAigLevelFile, requireAigLevelTarget } from "../../src/app/aig_level_input.js";
+import { createAigSourceActions } from "../../src/app/aig_source_actions.js";
 import { AIG_IMPORT_LIMITS } from "../../src/domains/aig/aig_diagnostics.js";
 
 function createQuickInputController(options) {
@@ -190,6 +191,176 @@ test("table detection reads beyond partial Level headers in a generic CSV or tex
     }
   }
   assert.deepEqual(loaded, reports.flatMap(text => [["level",text],["level",text]]));
+});
+
+test("CI tables preserve all metadata through file, drop, clipboard and explicit Level paste", async () => {
+  const elements = inputElements(), windowTarget = eventTarget(), loaded = [];
+  const controller = createQuickInputController({elements,windowTarget,setStatus() {},schedule:run=>run(),
+    loadText:(text,options) => loaded.push({text,...options})});
+  const text = 'ci,oldCiLv,score,newCiLv,remark\nnode_30,2,1.20,5,"<tag>, quoted"';
+  const file = {name:"ci.csv",text:async()=>text};
+  await elements.netlistInput.listeners.change({target:{files:[file]}});
+  windowTarget.listeners.drop({dataTransfer:{files:[file]},preventDefault(){}});
+  await new Promise(resolve=>setImmediate(resolve));
+  await windowTarget.listeners.paste({clipboardData:{getData:()=>text},preventDefault(){}});
+  controller.openDialog("level");
+  elements.textInput.value=text;
+  await elements.textForm.listeners.submit({preventDefault(){}});
+  assert.equal(loaded.length,4);
+  assert.ok(loaded.every(row=>row.kind==="level" && row.text===text && row.request && row.onFailureContext));
+});
+
+test("CI classification completes large quoted or split headers without retaining a truncated table", async () => {
+  const loaded = [];
+  const controller = createQuickInputController({elements:inputElements(),windowTarget:eventTarget(),setStatus(){},
+    loadText:(text,options)=>loaded.push([options.kind,text])});
+  const reports = [
+    '#'+ 'x'.repeat(65531)+'\n"ci",score,newCiLv\nx20,1.20,5',
+    'ci,"'+ 'metadata,'.repeat(10000)+'end",newCiLv\nx20,value,5',
+    'ci\t'+Array.from({length:10000},(_,i)=>'field'+i).join('\t')+'\tnewCiLv\nx20\tvalues',
+    'ci'+ ' '.repeat(65536)+'newCiLv\nx20 5'
+  ];
+  for(const text of reports) for(const name of ["long.csv","long.tsv","long.txt"]) {
+    const file = new Blob([text]); file.name=name;
+    await controller.loadFiles([file]);
+  }
+  assert.deepEqual(loaded,reports.flatMap(text=>Array.from({length:3},()=>["level",text])));
+});
+
+test("generic CSV and TSV complete wrong CI headings before classification and preserve the prior attachment", async () => {
+  const design = { name: "design.blif", text: ".model m\n.inputs x20\n.outputs x20\n.end" };
+  const previous = importAigSource(design.text, { name: design.name, levelFile: { name: "good.level", text: "x20 2" } });
+  let committed = previous, original;
+  const log = createProcessLog(), routed = [];
+  const controller = createQuickInputController({ elements: inputElements(), windowTarget: eventTarget(), setStatus() {},
+    loadText(text, options) {
+      routed.push(options.kind);
+      assert.equal(options.kind, "level", "late newCiLv must not become a Timing report");
+      const input = { ...design, levelFile: { name: options.label, text } };
+      try { committed = importAigSource(input.text, { name: input.name, levelFile: input.levelFile }); }
+      catch (error) {
+        original = error;
+        options.onFailureContext({ ...aigLevelFailureDetails(input, error), graphId: "g1" });
+        throw error;
+      }
+    },
+    logProcess(level, phase, message, details) { log.append({ level, phase, message, details }); }
+  });
+  for (const first of ["CI", "input"]) for (const [extension, separator] of [["csv", ","], ["tsv", "\t"]]) {
+    const text = `${first}${separator}metadata_${"x".repeat(65536)}${separator}newCiLv\nx20${separator}text${separator}5`;
+    const file = new Blob([text]); file.name = `bad_${first}.${extension}`;
+    const slice = file.slice.bind(file), ranges = [];
+    file.slice = (start, end) => { ranges.push([start, end]); return slice(start, end); };
+    await controller.loadFiles([file]);
+    assert.strictEqual(committed, previous);
+    assert.equal(ranges.length, 2, "classification stops after the completed header");
+    const details = log.entries().at(-1).details;
+    assert.equal(details.code, "aig.level-header");
+    assert.equal(details.operation, "aig.level.import");
+    assert.equal(details.fileName, file.name);
+    assert.equal(details.line, 1);
+    assert.equal(details.column, 1);
+    assert.equal(details.graphId, "g1");
+    assert.equal(details.error.stack, original.stack);
+    const exported = JSON.parse(log.toJsonLines().split("\n").at(-1)).details;
+    assert.equal(exported.code, details.code);
+    assert.equal(exported.error.stack, original.stack);
+  }
+  assert.deepEqual(routed, ["level", "level", "level", "level"]);
+  assert.equal(log.size, 4);
+});
+
+test("large ordinary Timing files do not scan beyond their complete sampled first line", async () => {
+  const loaded = [];
+  const controller = createQuickInputController({ elements: inputElements(), windowTarget: eventTarget(), setStatus() {},
+    loadText: (text, options) => loaded.push([options.kind, text]) });
+  const text = "point,at,rt,slack\n" + "ci,0.3,0.4,0.1\n".repeat(10000);
+  const file = new Blob([text]); file.name = "large_timing.csv";
+  const slice = file.slice.bind(file), read = file.text.bind(file);
+  let samples = 0, wholeReads = 0;
+  file.slice = (start, end) => { samples++; assert.equal(start, 0); return slice(start, end); };
+  file.text = () => { wholeReads++; return read(); };
+  await controller.loadFiles([file]);
+  assert.equal(samples, 1);
+  assert.equal(wholeReads, 1, "the complete source is read once for the actual import");
+  assert.deepEqual(loaded, [["timing", text]]);
+});
+
+test("CI classification stops at the source limit and superseded header reads cannot import", async () => {
+  const log = createProcessLog(), loaded=[];
+  const controller = createQuickInputController({elements:inputElements(),windowTarget:eventTarget(),setStatus(){},
+    loadText:(text,options)=>loaded.push([options.kind,text]),
+    logProcess:(level,phase,message,details)=>log.append({level,phase,message,details})});
+  const limit=AIG_IMPORT_LIMITS.sourceCharacters;
+  const oversized={name:"huge.csv",size:limit+65536,slice(start,end) {
+    return new Blob([(start===0 ? 'ci,' : '').padEnd(end-start,'x')]);
+  },text:()=>assert.fail("oversized header must fail before reading the whole source")};
+  await controller.loadFiles([oversized]);
+  assert.deepEqual(loaded,[]);
+  assert.equal(log.entries()[0].details.error.code,"aig.level-limit");
+  assert.equal(log.entries()[0].details.fileName,"huge.csv");
+  let release,started;
+  const ready=new Promise(resolve=>{started=resolve;});
+  const delayed={name:"old.csv",size:131072,slice(start,end) {
+    return start===0 ? new Blob(['input,'.padEnd(end-start,'x')]) : {text:()=>{
+      started(); return new Promise(resolve=>{release=resolve;});
+    }};
+  }};
+  const stale=controller.loadFiles([delayed]);
+  await ready;
+  await controller.loadFiles([{name:"new.level",text:async()=>"x20 2"}]);
+  release(',newCiLv\nx20,old,5');
+  await stale;
+  assert.deepEqual(loaded,[["level","x20 2"]]);
+  assert.equal(log.size,1,"superseded header reads do not emit failure logs");
+});
+
+test("CI parsing failures keep the source attachment and export original diagnostics even when logging fails", async () => {
+  const elements=inputElements(), log=createProcessLog(), requests=createImportRequests();
+  const source={name:"design.blif",text:".model m\n.inputs node_30\n.outputs node_30\n.end",levelFile:{name:"good.csv",text:"ci,newCiLv\nnode_30,2"}};
+  let committed=source, original, sinkFails=false;
+  const actions=createAigSourceActions({collection:{active:()=>"g1"},isActive:()=>true,readSource:()=>committed,
+    currentView:()=>({}),beginImport:request=>request||requests.begin(),
+    async open(_domain,input,_view,request,onFailureContext) {
+      try { importAigSource(input.text,{name:input.name,levelFile:input.levelFile}); }
+      catch(error) { original=error; onFailureContext({...aigLevelFailureDetails(input,error),graphId:"g1",requestId:"ci-request"}); throw error; }
+      request.signal.throwIfAborted(); committed=input;
+    }});
+  const controller=createQuickInputController({elements,windowTarget:eventTarget(),importRequests:requests,getLevelTarget:()=>"g1",
+    setStatus(){},schedule:run=>run(),loadText:(text,options)=>actions.imports.loadLevelText(text,options),
+    logProcess(level,phase,message,details,options) {
+      assert.equal(details.error,original);
+      assert.equal(options.onlyIfUnreported,true);
+      if(sinkFails) throw new Error("sink unavailable");
+      log.append({level,phase,message,details});
+    }});
+  const command=(name,...args)=>controller.draftCommand({name,args,opts:{}});
+  for(const text of ["ci,newCiLv\nmissing,5","ci,newCiLv\nnode_30,5\nnode_30,6","ci,newCiLv\nnode_30,1.5"]) {
+    command("text open","level"); command("text set",text);
+    await assert.rejects(command("text submit"),error=>error===original);
+    assert.equal(committed,source);
+    const details=log.entries().at(-1).details;
+    assert.equal(details.operation,"aig.level.import");
+    assert.equal(details.graphId,"g1");
+    assert.equal(details.requestId,"ci-request");
+    assert.equal(details.levelFileName,"pasted Level");
+    assert.ok(details.line>=2 && details.column>=1);
+    assert.equal(details.error.stack,original.stack);
+    assert.match(details.code,/^aig\.level/);
+  }
+  await controller.loadFiles([{name:"missing.csv",text:async()=>"ci,score\nnode_30,1.20"}]);
+  assert.equal(committed,source);
+  assert.equal(log.entries().at(-1).details.operation,"aig.level.import");
+  assert.equal(log.entries().at(-1).details.fileName,"missing.csv");
+  assert.equal(log.entries().at(-1).details.code,"aig.level-header");
+  assert.equal(log.entries().at(-1).details.line,1);
+  assert.equal(log.toJsonLines().split("\n").length,4,"one entry per owning operation");
+  sinkFails=true;
+  command("text open","level");command("text set","ci,newCiLv\nmissing,8");
+  await assert.rejects(command("text submit"),error=>error===original);
+  assert.equal(committed,source);
+  assert.equal(elements.textDialog.open,true);
+  assert.equal(log.size,4);
 });
 
 test("a single design selected with a generic extension can place its module beyond the sample", async () => {

@@ -106,7 +106,7 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
           const sampleBytes = 65536;
           classificationText = file.slice ? await file.slice(0, sampleBytes).text() : await file.text();
           if (!isCurrent(requestId)) return;
-          if (file.slice && file.size > sampleBytes && isIncompleteInputHeader(classificationText)) {
+          if (file.slice && file.size > sampleBytes && isIncompleteInputHeader(classificationText, file)) {
             classificationText = await completeQuickInputHeader(file, classificationText, sampleBytes, importRequest.signal);
             if (!isCurrent(requestId)) return;
           }
@@ -237,7 +237,7 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     elements.textTitle.textContent = { timing: "Paste timing", aig: "Paste AIG", level: "Paste levels", netlist: "Paste Verilog" }[textKind] + sideSuffix;
     elements.textDescription.textContent = {
       timing: "Paste tabular, CSV, or JSON timing data for the current design. Default columns are point, at, rt, and slack.",
-      level: "Enter an input and its initial level on each line, for example a 3. For full reports, use point, at_level, rt_level, and slack_level.",
+      level: "Enter an input and its initial level on each line, for example a 3. CI tables start with ci and include newCiLv; other columns appear in Inspector. Use complete original input names, with any prefix. Reports use point, at_level, rt_level, and slack_level.",
       aig: "Paste ABC AIG DOT or two-input combinational BLIF (.model / .names). For large graphs, choose Search-first to find signals before layout.",
       netlist: "Paste structural Verilog to draw its schematic."
     }[textKind];

@@ -1,3 +1,6 @@
+import { AIG_IMPORT_LIMITS } from "../contracts/aig_import_limits.js";
+import { areNumericOrMissingFields, splitDelimitedHeader } from "../foundation/delimited_fields.js";
+
 const INPUT_KINDS = new Set(["netlist", "aig", "level", "golden", "timing", "liberty"]);
 const NETLIST_EXTENSIONS = new Set([".v", ".sv"]);
 const TIMING_EXTENSIONS = new Set([".log", ".rpt", ".timing", ".sta"]);
@@ -42,7 +45,27 @@ export function detectQuickInputKind(text, options = {}) {
 function hasLevelHeader(source) {
   const offset = skipCommentTrivia(source, 0);
   const end = source.indexOf("\n", offset);
-  const header = source.slice(offset, end < 0 ? source.length : end);
+  const header = source.slice(offset, end < 0 ? source.length : end).replace(/\r$/, "");
+  // Classification only: quoted metadata headings are single fields. Schema
+  // validation (including duplicate headings) belongs to the Level parser.
+  if (/^(?:ci|"ci")(?=[\s,]|$)/.test(header) || /\bnewCiLv\b/.test(header)) {
+    try {
+      const { fields } = splitDelimitedHeader(header,
+        { firstColumn: "ci", requiredColumns: ["newCiLv"], maxFields: AIG_IMPORT_LIMITS.tokens });
+      const dataRow = fields.length >= 2 && fields.length <= 8 && areNumericOrMissingFields(fields, { start: 1, end: 6 });
+      // An explicit calculation column belongs to CI validation even when the
+      // first heading is wrong. Never reinterpret its values as Timing AT/RT.
+      if (fields.slice(1).some(column => column.value === "newCiLv") ||
+          (!dataRow && fields[0]?.value === "newCiLv")) return true;
+      // Route incomplete CI headers to the owning parser for useful missing or
+      // misspelled-column diagnostics, while preserving numeric Timing rows
+      // whose source point happens to be named ci (including optional tails).
+      if (fields[0]?.value === "ci" && !dataRow) return true;
+    } catch (error) {
+      if (error instanceof RangeError) throw Object.assign(error, { code: "aig.level-limit" });
+      return true; // The CI parser owns malformed quoted-header diagnostics.
+    }
+  }
   if (!/\b(?:at|rt|slack)_level\b/i.test(header)) return false;
   const columns = header.trim().toLowerCase()
     .split(/[\s,]+/).map(column => column.replace(/^"([^"]+)"$/, "$1"));
@@ -84,8 +107,14 @@ export async function completeQuickInputHeader(file, sample, sampleBytes, signal
   let offset = sampleBytes;
   for (;;) {
     const first = skipCommentTrivia(sample, 0, pending);
+    const significant = sample.slice(first);
+    // Generic CSV/TSV also need the whole first line: an incorrect CI heading
+    // must not hide a late newCiLv column and fall through to Timing.
+    if (significant && (/\.(?:csv|tsv)$/i.test(file.name || "") || /^(?:ci|"ci")(?=[\s,]|$)/.test(significant))) {
+      return completeTableHeader(file, significant, offset, sampleBytes, signal);
+    }
     // Whitespace between two column names can itself cross a slice boundary.
-    const header = sample.slice(first).replace(/[ \t]+/g, " ");
+    const header = significant.replace(/[ \t]+/g, " ");
     if (offset >= file.size || header.length >= sampleBytes || !isIncompleteInputHeader(header)) return header;
     const end = Math.min(offset + sampleBytes, file.size);
     const next = await file.slice(offset, end).text();
@@ -96,14 +125,38 @@ export async function completeQuickInputHeader(file, sample, sampleBytes, signal
   }
 }
 
+async function completeTableHeader(file, sample, offset, sampleBytes, signal) {
+  const parts = [];
+  let length = 0;
+  for (;;) {
+    const newline = sample.indexOf("\n");
+    const part = newline < 0 ? sample : sample.slice(0, newline);
+    length += part.length;
+    if (length > AIG_IMPORT_LIMITS.sourceCharacters) {
+      const message = "Level input exceeds the AIG source size limit", code = "aig.level-limit";
+      throw Object.assign(new Error(message), { code,
+        diagnostic: { severity: "error", code, message, file: file.name, line: 0, column: 0 }
+      });
+    }
+    parts.push(part);
+    if (newline >= 0 || offset >= file.size) return parts.join("");
+    signal.throwIfAborted();
+    const end = Math.min(offset + sampleBytes, file.size);
+    sample = await file.slice(offset, end).text();
+    signal.throwIfAborted();
+    offset = end;
+  }
+}
+
 // A BLIF name table or Level comment block may exceed the file sample.
 // Recognize a directive or column heading split across the sample boundary.
-export function isIncompleteInputHeader(sample) {
+export function isIncompleteInputHeader(sample, { name } = {}) {
   const line = sample.slice(skipCommentTrivia(sample, 0));
   if (line === "/" || ".model".startsWith(line)) return true;
   if (line.includes("\n")) return false;
+  if (/\.(?:csv|tsv)$/i.test(name || "")) return true;
   const first = line.split(/[\s,]+/, 1)[0].replace(/^"|"$/g, "").toLowerCase();
-  return ["point", "kind", "at", "rt", "slack", "at_level", "rt_level", "slack_level"].some(column => column.startsWith(first));
+  return ["ci", "point", "kind", "at", "rt", "slack", "at_level", "rt_level", "slack_level"].some(column => column.startsWith(first));
 }
 
 function hasLibertyHeader(source) {

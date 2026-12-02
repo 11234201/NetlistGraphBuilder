@@ -12,11 +12,14 @@ const fixture = (name) => readFileSync(new URL(`../fixtures/aig/${name}`, import
 const blif = (body, inputs = "a b", outputs = "y") => `.model sample\n.inputs ${inputs}\n.outputs ${outputs}\n${body}\n.end\n`;
 const importBlif = (text) => importAigSource(text, { format: "blif", name: "sample.blif" });
 const geometryModel = (model) => ({ nodes: model.nodes.map(({ sourceRefs, ...node }) => node), edges: model.edges.map(({ sourceRefs, ...edge }) => edge) });
+const identityModel = (model) => ({ nodes: model.nodes.map(({ sourceRefs, label, ...node }) => node), edges: model.edges.map(({ sourceRefs, ...edge }) => edge) });
 
-test("real ABC DOT and BLIF produce the same named AIG and exact analysis", () => {
+test("real ABC DOT and BLIF preserve canonical identity and exact analysis with their own display labels", () => {
   const dot = importAigSource(fixture("shared_cone.dot"), { format: "abc-dot" });
   const binary = importBlif(fixture("shared_cone.blif"));
-  assert.deepEqual(geometryModel(dot.model), geometryModel(binary.model));
+  assert.deepEqual(identityModel(dot.model), identityModel(binary.model));
+  assert.ok(dot.model.nodes.filter((node) => node.kind === "and").every((node) => node.label === node.id.slice(1)));
+  assert.equal(binary.model.nodes.find((node) => node.sourceRefs.some((ref) => ref.id === "new_n8")).label, "8");
   assert.deepEqual(dot.analysis, binary.analysis);
   assert.deepEqual(dot.analysis.counts, { pi: 4, and: 8, po: 3, constant: 0, edges: 19, invertedEdges: 10 });
   assert.equal(dot.analysis.depth, 4);
@@ -48,7 +51,7 @@ test("both production imports match all 16 original AIGER truth assignments", ()
   }
 });
 
-test("twelve source renamings and permutations per format preserve canonical geometry and analysis", () => {
+test("twelve source renamings and permutations per format preserve canonical identity and analysis", () => {
   const sourceDot = parseDotSource(fixture("shared_cone.dot"));
   const sourceBlif = parseBlifSource(fixture("shared_cone.blif"));
   const expected = importAigSource(fixture("shared_cone.dot"));
@@ -68,7 +71,8 @@ test("twelve source renamings and permutations per format preserve canonical geo
     const blifText = `.model permuted\n.inputs ${shuffled(["a", "b", "c", "d"], seed).join(" ")}\n.outputs ${shuffled(["y", "shared", "masked"], seed).join(" ")}\n${tables.join("\n")}\n.end`;
     for (const [text, format] of [[dot, "abc-dot"], [blifText, "blif"]]) {
       const data = importAigSource(text, { format });
-      assert.deepEqual(geometryModel(data.model), geometryModel(expected.model), `${format} seed ${seed}`);
+      assert.deepEqual(identityModel(data.model), identityModel(expected.model), `${format} seed ${seed}`);
+      if (format === "abc-dot") assert.deepEqual(geometryModel(data.model), geometryModel(expected.model), `DOT labels seed ${seed}`);
       assert.deepEqual(data.analysis, expected.analysis, `${format} seed ${seed}`);
     }
   }
@@ -77,10 +81,10 @@ test("twelve source renamings and permutations per format preserve canonical geo
 test("AND duplicates preserve independent objects, context, multiplicity and paired-format identity", () => {
   const first = importBlif(fixture("duplicate_and.blif"));
   const second = importAigSource(fixture("duplicate_and.dot"), { format: "abc-dot" });
-  assert.deepEqual(geometryModel(first.model), geometryModel(second.model));
+  assert.deepEqual(identityModel(first.model), identityModel(second.model));
   assert.equal(first.analysis.counts.and, 3);
   const renamed = fixture("duplicate_and.blif").replaceAll("first", "zzz").replaceAll("second", "aaa");
-  assert.deepEqual(geometryModel(first.model), geometryModel(importBlif(renamed).model));
+  assert.deepEqual(identityModel(first.model), identityModel(importBlif(renamed).model));
 });
 
 test("symmetric duplicate AND identities and permuted statements normalize without merging", () => {
@@ -88,7 +92,7 @@ test("symmetric duplicate AND identities and permuted statements normalize witho
   const permuted = blif(".names zz aa y\n11 1\n.names b a aa\n11 1\n.names b a zz\n11 1", "b a");
   const first = importBlif(original);
   const second = importBlif(permuted);
-  assert.deepEqual(geometryModel(first.model), geometryModel(second.model));
+  assert.deepEqual(identityModel(first.model), identityModel(second.model));
   assert.equal(first.analysis.counts.and, 3);
   assert.equal(new Set(first.model.nodes.filter((node) => node.kind === "and").map((node) => node.id)).size, 3);
 });
@@ -97,7 +101,7 @@ test("non-twin symmetric branches use canonical identities independent of source
   const body = ".names a b g1\n11 1\n.names a b g2\n11 1\n.names a b g3\n11 1\n.names g1 g2 p\n11 1\n.names g2 g3 q\n11 1\n.names g3 g1 r\n11 1\n.names p q s\n11 1\n.names r s y\n11 1";
   const renamed = body.replace(/\b(g1|g2|g3|p|q|r|s)\b/g, (value) => ({ g1: "zz", g2: "aa", g3: "mm", p: "kk", q: "hh", r: "ee", s: "tt" })[value]);
   const blocks = renamed.split(/(?=\.names)/).filter(Boolean).reverse().map((block) => block.trim()).join("\n");
-  assert.deepEqual(geometryModel(importBlif(blif(body)).model), geometryModel(importBlif(blif(blocks)).model));
+  assert.deepEqual(identityModel(importBlif(blif(body)).model), identityModel(importBlif(blif(blocks)).model));
 });
 
 test("BUF/NOT chains, output inversion and OFF covers preserve truth table and source aliases", () => {
@@ -174,7 +178,8 @@ test("BLIF search uses the matched signal polarity and the port's own mapping am
   const { model } = importBlif(text);
   const index = buildAigSearchIndex(model);
   const pi = (term) => searchAigIndex(index, term).find((row) => row.kind === "pi");
-  assert.equal(pi("").label, "top/input");
+  assert.equal(pi("").label, "z");
+  assert.match(pi("").detail, /top\/input/);
   assert.equal(pi("a").label, "top/not_z");
   assert.match(pi("a").detail, /a \(inverted\)/);
   assert.equal(pi("raw").label, "raw");
@@ -299,7 +304,8 @@ test("quoted DOT punctuation and keywords remain object identities in every endp
       ${gate} [shape=ellipse]; ${output} [shape=invtriangle,label="y"];
       ${gate} -> ${first}; ${gate} -> ${second}; ${output} -> ${gate}; }`;
     const actual = importAigSource(text, { format: "abc-dot" });
-    assert.deepEqual(geometryModel(actual.model), geometryModel(expected.model), `${name}, role ${role}`);
+    assert.deepEqual(identityModel(actual.model), identityModel(expected.model), `${name}, role ${role}`);
+    assert.equal(actual.model.nodes.find((node) => node.kind === "and").label, "3");
     assert.deepEqual(actual.analysis, expected.analysis, `${name}, role ${role}`);
     assert.equal(actual.source.name, name);
   }
@@ -316,7 +322,8 @@ test("DOT keywords are case insensitive while quoted identities preserve their s
     "EdGe" [shape=ellipse]; y [shape=invtriangle]; "EdGe" -> {a;b}; y -> "EdGe"; }`;
   const actual = importAigSource(text, { format: "abc-dot" });
   const expected = importBlif(blif(".names a b y\n11 1"));
-  assert.deepEqual(geometryModel(actual.model), geometryModel(expected.model));
+  assert.deepEqual(identityModel(actual.model), identityModel(expected.model));
+  assert.equal(actual.model.nodes.find((node) => node.kind === "and").label, "3");
   assert.deepEqual(actual.analysis, expected.analysis);
   assert.ok(actual.model.provenance.some((entry) => entry.id === "EdGe"));
   assert.throws(() => importAigSource("StRiCt DiGrApH { }"), /Strict DOT is not supported/);

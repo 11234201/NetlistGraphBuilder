@@ -4,6 +4,7 @@ import { createDocumentEnvelope } from "../../contracts/document.js";
 import { importAigSource } from "./aig_import.js";
 import { applyAigLevelFile } from "./aig_level.js";
 import { queryAigView, restoreAigFocus } from "./aig_view_query.js";
+import { restoreAigView } from "./aig_restore_view.js";
 import { buildAigSearchIndex, searchAigIndex, createAigQuery } from "./aig_query.js";
 import { projectAigDot, AIG_DISPLAY_VERSION, AIG_FONT } from "./aig_projection.js";
 import { createAigScene } from "./aig_scene.js";
@@ -40,6 +41,7 @@ export const aigFeature = defineDomainFeature({
   queryView: queryAigView,
   pathIndex: aigPathIndex,
   restoreFocus: restoreAigFocus,
+  restoreView: restoreAigView,
   projectDiagram: projectAigDiagram,
   normalizePresentation: normalizeAigPresentation,
   createWorkspaceStages({ layout, reportScope }) {

@@ -113,7 +113,7 @@ Single 支持跨模块搜索以下五类对象；Compare 的搜索范围为已 `
 
 ## AIG 图形与工作台（2026-11-15）
 
-AIG 首版通过 File → Open AIG 使用现有 Single 画布与响应式两侧栏。输入格式为 ABC AIG DOT / 平坦组合 AND-NOT BLIF，采用 BT Graphviz 曲线：PI 正三角、PO 倒三角、AND 椭圆；PI/PO 使用源端口名，BLIF 注释映射保存在信息栏、Names 页与搜索索引中。工具栏 View 默认 Logic View（原 ABC），让输入、输出靠近各自关联逻辑自然分层。Standard 按逻辑深度分层。两种模式统一使用 Arial 12 字体、浅蓝输入、浅绿输出、深灰轮廓与灰色连线，反相边均为虚线，分析与选中高亮使用同一策略。仅布局方式不同；两种视图保留同一拓扑与对象身份，切换失败或取消保留旧图。
+AIG 首版通过 File → Open AIG 使用现有 Single 画布与响应式两侧栏。输入格式为 ABC AIG DOT / 平坦组合 AND-NOT BLIF，采用 BT Graphviz 曲线：PI 正三角、PO 倒三角、AND 椭圆；BLIF 的 PI/AND/PO 按源名称展示：单字母前缀加尾部数字保留全名，其他前缀只显示尾部数字，无尾部数字保留全名；完整源名与内部 ID 在 Source 中可查，画布悬停和 Connections 按钮标题用完整源名区分相同数字标签；BLIF 注释映射保存在信息栏、Names 页与搜索索引中。工具栏 View 默认 Logic View（原 ABC），让输入、输出靠近各自关联逻辑自然分层。Standard 按逻辑深度分层。两种模式统一使用 Arial 12 字体、浅蓝输入、浅绿输出、深灰轮廓与灰色连线，反相边均为虚线，分析与选中高亮使用同一策略。仅布局方式不同；两种视图保留同一拓扑与对象身份，切换失败或取消保留旧图。
 
 关键节点红色填充、关键边红色加粗、扇出橙色边框与选中对象紫色外框可叠加。Logical critical path 与 High fanout 默认关闭，用户显式开启后随工作区恢复。Highlight connections 在 AIG 中提供 Off、All 和指定级数，默认为 All。点击输出端口以蓝色向输入或常量追踪，点击输入端口以绿色向输出追踪。在同一控件中指定正整数 N 时最多追踪 N 条连续的有向连接，范围外的节点与连线灰显。清除选择或关闭连接高亮后恢复。选中内部 AND 时，沿扇入（蓝色）与扇出（绿色）分别追踪相同级数，选中边时标记其两个端点。深度、选区和分析开关只更新图元属性。视图样式切换才重新布局。样式、连接高亮设置和选区随工作区恢复，SVG 导出使用相同展示策略。Netlist 不启用该邻接高亮。
 
@@ -121,7 +121,7 @@ AIG 首版通过 File → Open AIG 使用现有 Single 画布与响应式两侧�
 
 File → Open design 同时接受 Verilog 与 AIG 文件；Open AIG 及 Open design 的文件过滤器均包含 `.blif`、`.dot`、`.txt`。Paste AIG 对话框、非输入框 Ctrl+V 和拖放共享格式识别及导入生命周期。BLIF 文本可不带扩展名；导入失败保留原画布与对话框文本，更新请求取消旧计算。
 
-File 下方按 Netlist + Timing 和 AIG + Level 分组。AIG 可与一份可选 Level 同时打开，也可在当前图补载或替换。输入 AT 改变下游逻辑层级和逻辑关键路径，节点与边的身份保持稳定。各点的报告指标在 Inspector 中查询，Level 附件随所属图恢复。[Level 文件规范](design/aig_level_format_spec.md)
+File 下方按 Netlist + Timing 和 AIG + Level 分组。AIG 可与一份可选 Level 同时打开，也可在当前图补载或替换。输入 AT 改变下游逻辑层级和逻辑关键路径，节点与边的身份保持稳定。各点的报告指标在 Inspector 中查询。BLIF 可导入首列为 `ci`、包含唯一 `newCiLv` 的多列表格；`ci` 不限前缀并按完整原始输入名匹配，只有 `newCiLv` 设初始层级，其他列在 Inspector → Analysis 按原值分页展示。Level 附件随所属图恢复，新旧格式成功后互相替换。[Level 文件规范](design/aig_level_format_spec.md)
 
 Paste AIG 绘图前可选择 Standard / Logic View，初始默认 Logic View。粘贴窗口内显示处理进度与失败信息；处理期间禁用重复提交和源文本编辑，Cancel、关闭及 Escape 取消待完成的导入。Standard 布局超时后保留文本并提示选择 Logic View 重试；不自动更换视图样式或延长布局超时。
 

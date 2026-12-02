@@ -1,6 +1,8 @@
 import { analyzeAig } from "./aig_analysis.js";
-import { aigError, freezeAig } from "./aig_diagnostics.js";
+import { AIG_IMPORT_LIMITS, aigError, freezeAig } from "./aig_diagnostics.js";
 import { readAigLevelRows } from "./aig_level_text.js";
+import { isAigCiLevelText } from "./aig_ci_level_text.js";
+import { bindAigCiLevels } from "./aig_ci_level.js";
 
 // Keep one candidate or an ambiguity marker per kind. Repeated lookups of a
 // common DOT label remain bounded even in graphs with many equally named gates.
@@ -85,10 +87,13 @@ function bindReports(model, file) {
   return reports;
 }
 
-function deriveLevels(model, reports, file) {
+function deriveLevels(model, reports, file, ciInputs) {
   const states = new Map(model.nodes.map(node => {
     const report = reports.get(node.id);
-    return [node.id, { node, level: report?.seedLine ? report.values.at : 0, seedLine: report?.seedLine, pending: 0, users: [] }];
+    const ci = ciInputs?.get(node.id);
+    return [node.id, { node, level: ci ? ci.data.newCiLv : report?.seedLine ? report.values.at : 0,
+      seedLine: ci ? ci.data.line : report?.seedLine, seedColumn: ci?.seedColumn,
+      seedMetric: ci ? "newCiLv" : "at_level", pending: 0, users: [] }];
   }));
   for (const edge of model.edges) {
     const target = states.get(edge.target);
@@ -101,11 +106,13 @@ function deriveLevels(model, reports, file) {
     for (const target of source.users) {
       const level = source.level + Number(target.node.kind === "and");
       if (!Number.isSafeInteger(level))
-        throw aigError("PI at_level overflows the exact integer range downstream", file,
-          { line: source.seedLine, id: target.node.id }, "aig.level-overflow");
+        throw aigError(`PI ${source.seedMetric} overflows the exact integer range downstream`, file,
+          { line: source.seedLine, column: source.seedColumn, id: target.node.id }, "aig.level-overflow");
       if (level > target.level) {
         target.level = level;
         target.seedLine = source.seedLine;
+        target.seedColumn = source.seedColumn;
+        target.seedMetric = source.seedMetric;
       }
       if (--target.pending === 0) ready.push(target);
     }
@@ -113,20 +120,26 @@ function deriveLevels(model, reports, file) {
   return model.nodes.map(node => {
     const level = states.get(node.id).level;
     const report = reports.get(node.id)?.values;
-    if (node.level === level && !report && !node.levelReport) return node;
+    const ciInputData = ciInputs?.get(node.id)?.data;
+    if (node.level === level && !report && !node.levelReport && !ciInputData && !node.ciInputData) return node;
     const updated = { ...node, level };
     if (report) updated.levelReport = report;
     else delete updated.levelReport;
+    if (ciInputData) updated.ciInputData = ciInputData;
+    else delete updated.ciInputData;
     return updated;
   });
 }
 
 // Model identity, source mappings and edge IDs come from the original design.
-// Replacement always starts the propagation at PI defaults plus this file's AT.
+// Replacement starts propagation at PI defaults plus this file's initial seeds.
 export function applyAigLevelFile(imported, file) {
-  const reports = bindReports(imported.model, file);
-  const nodes = deriveLevels(imported.model, reports, file);
+  if (typeof file.text !== "string" || file.text.length > AIG_IMPORT_LIMITS.sourceCharacters)
+    throw aigError("Level input must be text within the AIG source size limit", file, {}, "aig.level-limit");
+  const ciInputs = isAigCiLevelText(file.text) ? bindAigCiLevels(imported, file) : null;
+  const reports = ciInputs ? new Map() : bindReports(imported.model, file);
+  const nodes = deriveLevels(imported.model, reports, file, ciInputs);
   const model = { ...imported.model, nodes, hasInputLevelOffsets: nodes.some(node => node.kind === "pi" && node.level > 0) };
   return freezeAig({ ...imported, model, analysis: analyzeAig(model),
-    levelFile: { name: file.name, pointCount: reports.size } });
+    levelFile: { name: file.name, pointCount: ciInputs ? ciInputs.size : reports.size } });
 }

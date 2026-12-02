@@ -1,0 +1,5 @@
+ci,oldCiLv,newCiLv,score,remark
+n10,2,5,1.20,"critical input"
+x20,1,3,2e-3,"normal input"
+node_30,0,2,0.50,"multi-character prefix"
+clk,0,0,,"name without a number"

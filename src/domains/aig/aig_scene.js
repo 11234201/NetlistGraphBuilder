@@ -18,9 +18,7 @@ export function createAigScene(model, analysis, geometry, presentation = {}, sel
   function nodePrimitive(positioned) {
     const node = query.nodeById.get(positioned.id);
     const style = aigNodeStyle(node, analysis, query, policy);
-    const names = node.nameMappings?.slice(0, 8).map((row) => `${row.signalId}: ${row.name}${row.inverted ? " (inverted)" : ""}`) || [];
-    const generated = node.sourceRefs?.find((ref) => ref.generatedFor);
-    const tooltip = [node.description || node.label, ...names, ...(generated ? [`Generated for .names ${generated.generatedFor}`] : [])].join("\n");
+    const tooltip = query.objectTitle(node.id);
     return el("g", { "data-aig-node": node.id, "data-aig-kind": node.kind, "data-aig-object": node.id, "data-domain-object": node.id, class: `aig-node${selectedId === node.id ? " is-selected" : ""}`, tabindex: 0,
       role: "button", "aria-label": `${node.kind}: ${node.label}`, "data-neighbor-role": neighbors.get(node.id),
       "data-aig-analysis-role": structure.nodeRoles.get(node.id), style: traceStyle(node.id),

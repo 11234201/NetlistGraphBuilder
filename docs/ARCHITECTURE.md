@@ -351,6 +351,12 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 `domains/aig/aig_level.js` 在归一化编号与源名称绑定之后解析层级记录的目标，在派生模型上从 PI 的 AT 传播拓扑层级。内部节点的显式 AT、RT 和 Slack 作为报告值保存。附件通过 AIG 候选工作区校验并随图提交，原文按图进入集合存档。[Level 文件规范](design/aig_level_format_spec.md)
 
+BLIF 的 `ci/newCiLv` 多列表格由独立 `aig_ci_level_text` 分支解析，按直接 `.inputs` 源名精确绑定 PI，只有 `newCiLv` 设初始层级。`ciInputData.fields` 保存有序原文本字段，Inspector 每页最多 100 条；元数据不进入拓扑和布局算法。新旧 Level 附件共用候选提交和集合恢复，互相替换时清理旧字段。`foundation/delimited_fields` 提供领域和通用导入共同使用的纯文本拆列工具。
+
+`blif_display_names` 在 canonical 身份确定后派生标签，排除别名和生成引用对真实定义名的覆盖：单字母前缀加尾部数字保留全名，其他前缀仅显示尾部数字，无尾部数字保留全名。PI/AND/PO 共用规则，XOR 辅助点保留生成标签，常量标签不变；ABC DOT 保持原策略。内部 ID、源 CI 匹配与展示标签分别拥有独立语义，两种投影及搜索共用派生模型。
+
+BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完整源身份决胜，修复对称分支随声明顺序交换身份的问题；ABC DOT 继续 v1。公共工作区在创建候选会话前调用领域可选的 `restoreView(document, restore)`，不读取领域字段。AIG 恢复器只为有旧引用的 v1 存档从原 AST 重建旧编号，再按源引用迁移节点/边选区、Focused 和 Show Path；保存实际归一化版本后不重复迁移。失败仍由原候选工作区边界记录并保留旧视图。
+
 - `domains/aig/` 解析 ABC DOT 和平坦组合 BLIF。parser 保留 cover、注释和源位置，语义层将最多两输入的函数归约为常量、别名、AND 和反相边。XOR/XNOR 的辅助点保留生成声明来源。规范化保留输入槽与极性，以独立索引绑定设计名、driver 与输出端口，搜索和映射表共享该身份。
 - `aig_view_query` 从源模型提取多根 Focused 子图。真实节点与内部边交给结构分析；截断处的显示节点和带极性的边交给 Graphviz、Scene 和 SVG。整个文档的搜索索引仍可定位范围外对象。存档保存规范化版本、roots 与两向深度，恢复时在已重新导入的文档上校验 roots。
 - `bootstrap/default_domains.js` 静态注册 Netlist 与 AIG。AIG 的 `createWorkspaceStages` 贡献通过公共 `runViewPipeline` 执行；应用公共层没有领域 ID 分支。AIG 曲线使用 `curve-geometry.v1` 的中心/边界、三次样条路径、箭头及文字坐标，不进入 `edge.points`、wireRoutes、正交 validator 或 Adjust。
@@ -362,7 +368,7 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 - AIG Navigator / Inspector 的纯呈现器消费索引与查询回调，列表每页最多 100 项。`ui/aig_panel_interactions.js` 拥有组合输入与重绘后的键盘焦点，使用窄操作/筛选回调接入。选择复用缓存筛选与对象索引；高亮仅改受控图元属性，不解析、分析或布局。样条有独立透明命中路径，反相槽位从不合并。
 - 领域存档 `ngb.domain-workspace.v1` 包含格式/源文本、规范化版本、选区、视口、面板与分析策略；Worker、WASM、Scene 闭包和几何仅存在运行时。旧网表存档独立解码。存储访问失败不阻止网表或 AIG 浏览。
 - Graphviz 结果缓存最多四项/20000 节点，键含文档修订、规范化/显示版本、字体、引擎版本和完整布局请求；选区、高亮、视口不进入布局键。Simple 冻结文件与输出保持原样。
-- Graphviz 曲线转换可接收投影提供的完整纯文本 `nodeLabels`，以原始标签补足 JSON 绘图命令对连续反斜杠的截断，位置、对齐与空行间距仍来自引擎。AIG 投影提供该映射，显示版本为 6；Standard 与 Logic View 样式在领域投影边界选择，公共几何层不读取 AIG 模型。
+- Graphviz 曲线转换可接收投影提供的完整纯文本 `nodeLabels`，以原始标签补足 JSON 绘图命令对连续反斜杠的截断，位置、对齐与空行间距仍来自引擎。AIG 投影提供该映射，显示版本为 9；Standard 与 Logic View 样式在领域投影边界选择，公共几何层不读取 AIG 模型。
 - AIG 邻接高亮通过 `selection_highlights.js` 查询缓存入边/出边索引。端口选择按广度优先遍历扇入或扇出，每条连接为一级，共享节点按最短有向距离到达且最多展开一次。展示策略 `connectionHighlight` 默认为 `all`，`off` 关闭高亮，正整数则限制遍历层数。旧存档的 `neighbors` 开关映射为 `all` 或 `off`。选中 AND 时分别沿入边和出边从该节点开始遍历，各自应用同一级数上限。画布与 SVG 导出共用追踪结果，灰显选区外的节点和边。调整深度只更新高亮图元属性。
 - `domain_workbench` 按 Document 身份区分导入与重新布局：同文档提交仅替换画布，保留工具栏和侧栏 DOM、搜索状态与侧栏滚动，并恢复画布对象焦点；不变的详情数据不重绘，以保留异步布局期间的 IME 组合输入。跨文档导入继续清理原搜索状态。连接高亮模式与级数的变更只更新受影响的图元。
 - Logic View（旧存档标识 `abc`）让输入输出自由就近分层，不固定输出行；通过独立 `AIG_ABC_GRAPHVIZ_POLICY` 将 Graphviz crossing-minimization multiplier 设为 0.25，约束深度重汇聚图的交叉优化成本；沿用 network-simplex 上限与 20 秒 Worker 超时。Standard 投影按规范化节点与输入槽编号生成 DOT，使几何与模型数组的排列顺序无关。

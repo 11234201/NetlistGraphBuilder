@@ -1,11 +1,13 @@
 import { createSourceIdentity } from "./source_identity.js";
 import { errorMessage } from "../foundation/log_details.js";
+import { AIG_NORMALIZATION_VERSION } from "../contracts/aig_identity.js";
 
 const STORAGE_KEY = "ngb.domain-workspace.v1";
 
-export function encodeDomainWorkspace({ domainId, source, viewport, selectedId, presentationPolicy, panels, focus, graphId }) {
+export function encodeDomainWorkspace({ domainId, source, viewport, selectedId, presentationPolicy, panels, focus, graphId,
+  normalizationVersion = AIG_NORMALIZATION_VERSION }) {
   if (!domainId || typeof source?.text !== "string") throw new Error("Workspace source is required");
-  return JSON.stringify({ kind: "domain-workspace", version: focus?.showPath ? 2 : 1, normalizationVersion: 1,
+  return JSON.stringify({ kind: "domain-workspace", version: focus?.showPath ? 2 : 1, normalizationVersion,
     ...(focus?.showPath ? { sourceIdentity: createSourceIdentity(source.name, source.text) } : {}),
     domainId, ...(graphId ? { graphId } : {}), source: { name: String(source.name || "input"), format: source.format, text: source.text,
       ...(source.levelFile ? { levelFile: { name: source.levelFile.name, text: source.levelFile.text } } : {}) },
@@ -15,7 +17,7 @@ export function encodeDomainWorkspace({ domainId, source, viewport, selectedId, 
 export function decodeDomainWorkspace(text) {
   if (!text) return null;
   const value = JSON.parse(text);
-  if (value?.kind !== "domain-workspace" || ![1, 2].includes(value.version) || value.normalizationVersion !== 1 ||
+  if (value?.kind !== "domain-workspace" || ![1, 2].includes(value.version) || ![1, AIG_NORMALIZATION_VERSION].includes(value.normalizationVersion) ||
       typeof value.domainId !== "string" || typeof value.source?.text !== "string") {
     throw new Error("Unsupported domain workspace archive");
   }

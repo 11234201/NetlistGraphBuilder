@@ -39,6 +39,7 @@
 - 时序报告文本（Tabular / CSV / JSON）
 - AIG 文件或文本（ABC AIG `.dot`、两输入组合 `.blif`）
 - AIG `.level` 文件，或含 `point` 及 `at_level` / `rt_level` / `slack_level` 至少一项的表格文本
+- CI 初始层级表格：第一列为 `ci`，后续包含 `newCiLv`；支持 `.csv` / `.tsv` / `.txt`，其他列只在 Inspector → Analysis 查看。[格式与示例](../design/aig_level_format_spec.md)
 - 布局快照文件（Layout Golden `.json`）
 - Liberty 标准单元库（`.lib`、`.lib.gz` 或 `library(...) { ... }` 文本）
 
@@ -89,6 +90,7 @@
 ### 语义推断优先级与诊断
 
 - 选中单元后，`Inspector → Attributes` 显示库名、源文件名及原始布尔 `function`；取自库声明的引脚方向来源标记为 `library`。
+- 库精确命中时，`Definition & inference` 还显示 `Library logic` 和各输出的 `Function <pin>`。Connections 展示解析后的引脚方向；不展示面积、电容、功耗或延时表。
 - 存在真实 `module` 定义的层次化子模块始终遵循其模块端口声明；对于原语（leaf）单元引脚，方向优先级从高到低依次为：
   **单实例 `Adjust` 覆盖 > `Cell Config`（含显式 `unknown`）> Liberty 库声明 > 内置识别**。未加载 Liberty 时，先匹配已验证的精确类型和引脚目录，再使用旧命名规则。
 - 缺失 `cell` / `pin` 或人工配置与库声明冲突时，底部 `Diagnostics` 会明确提示；电源/地引脚（`pg_pin`）与内部引脚不作为信号连线绘制。

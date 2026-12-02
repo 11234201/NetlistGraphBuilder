@@ -100,17 +100,26 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.ok(buttonCancelMs < 500);
   assert.match(await page.locator("#libertySummary").innerText(), /drop.lib/);
   assert.match(await page.locator("#statusBar").innerText(), /cancelled/);
-  // Hold the actual File read before it reaches the library controller, then unload.
+  // Hold the current streaming File read, then unload before its chunk arrives.
   await page.evaluate(() => {
-    const originalText = File.prototype.text;
+    const originalStream = File.prototype.stream;
     const file = new File(["library(stale){}"], "stale.lib");
-    let release;
+    let release, cancelled = false;
     const pending = new Promise((resolve) => { release = resolve; });
-    File.prototype.text = function () {
-      if (this.name !== "stale.lib") return originalText.call(this);
-      File.prototype.text = originalText;
+    File.prototype.stream = function () {
+      if (this.name !== "stale.lib") return originalStream.call(this);
+      File.prototype.stream = originalStream;
       window.finishLibertyRead = release;
-      return pending;
+      return new ReadableStream({
+        async pull(controller) {
+          const text = await pending;
+          if (!cancelled) {
+            controller.enqueue(new TextEncoder().encode(text));
+            controller.close();
+          }
+        },
+        cancel() { cancelled = true; }
+      });
     };
     const transfer = new DataTransfer();
     transfer.items.add(file);

@@ -1,0 +1,11 @@
+# node_30 mapped_ci
+.model ci_metadata
+.inputs n10 x20 node_30 clk 30 n0042 n42 n1
+.outputs output50
+.names n10 x20 gate40
+11 1
+.names gate40 node_30 output50
+11 1
+.names node_30 alias30
+0 1
+.end

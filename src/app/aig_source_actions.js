@@ -5,6 +5,35 @@ export function forwardInputFailure(report, details) {
   try { report?.(details); } catch { /* Preserve the original failure when the diagnostic sink fails. */ }
 }
 
+export function createAigCollectionFileInput({ beginImport, addGraphs, diagnostics, hasWorkspace }) {
+  let serial = 0;
+  return async (event) => {
+    const request = beginImport();
+    const files = [...event.target.files];
+    event.target.value = "";
+    const owner = diagnostics.context();
+    const context = { requestId: `aig-collection-input:${++serial}`, fileCount: files.length,
+      fileNames: files.slice(0, 8).map((file) => String(file.name).slice(0, 300)),
+      retainedPreviousView: hasWorkspace() };
+    let readFailureFile;
+    try {
+      if (!files.length) return;
+      const inputs = await Promise.all(files.map(async (file) => {
+        try { return { name: file.name, text: await file.text() }; }
+        catch (error) { readFailureFile ??= file.name; throw error; }
+      }));
+      if (!request.isCurrent()) return;
+      return await addGraphs(inputs, request);
+    } catch (error) {
+      if (!request.isCurrent() || error?.name === "AbortError") return;
+      const fileName = readFailureFile ?? (files.length === 1 ? files[0].name : undefined);
+      diagnostics.failure(error, "import", "aig.collection.add", {
+        ...context, ...(fileName === undefined ? {} : { fileName: String(fileName).slice(0, 300) })
+      }, "error", owner);
+    }
+  };
+}
+
 export function createAigSourceActions({ windowTarget, storage, collection, open, beginImport, diagnostics,
   isActive, readSource, currentView, addGraphs, setStatus }) {
   return {

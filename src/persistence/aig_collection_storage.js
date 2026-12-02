@@ -1,5 +1,6 @@
 import { createDomainWorkspaceStorage } from "./domain_workspace_storage.js";
 import { createSourceIdentity } from "./source_identity.js";
+import { AIG_NORMALIZATION_VERSION } from "../contracts/aig_identity.js";
 
 const manifestKey = "ngb.aig-collection.v1";
 const sourcePrefix = "ngb.aig-source.";
@@ -48,7 +49,7 @@ export function createAigCollectionStorage(readStorage) {
           storage.setItem(sourcePrefix + id, JSON.stringify(source));
           written.set(id, source);
         }
-        return { id, identity, view };
+        return { id, identity, view: { normalizationVersion: AIG_NORMALIZATION_VERSION, ...view } };
       });
       storage.setItem(manifestKey, JSON.stringify({ version: 3, activeId, records }));
     } catch (error) {
@@ -78,7 +79,9 @@ export function createAigCollectionStorage(readStorage) {
         throw new Error("AIG collection source mismatch: " + id);
       characters += aigSourceCharacters(source);
       if (characters > collectionLimits.characters) throw new Error("Archived AIG sources exceed the collection limit");
-      return { id, source, view, identity };
+      const normalizationVersion = view?.normalizationVersion ?? 1;
+      if (![1, AIG_NORMALIZATION_VERSION].includes(normalizationVersion)) throw new Error("Unsupported AIG identity version: " + id);
+      return { id, source, view: { ...view, normalizationVersion }, identity };
     });
     if (new Set(entries.map((item) => item.id)).size !== entries.length || !entries.some((item) => item.id === manifest.activeId))
       throw new Error("Invalid active graph in collection");

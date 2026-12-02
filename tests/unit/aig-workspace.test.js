@@ -23,13 +23,23 @@ function setup(onCommit = () => {}) {
   return { ...services, useCase, calls: () => calls };
 }
 
-test("paired real parsers, WASM, Scene and ArtifactStore preserve identical AIG geometry", async () => {
+test("paired real parsers, WASM, Scene and ArtifactStore preserve topology with source-specific labels", async () => {
   const env = setup();
   const dot = await env.useCase.open("aig", { text: fixture("shared_cone.dot"), name: "input.dot", format: "abc-dot" });
   const blif = await env.useCase.open("aig", { text: fixture("shared_cone.blif"), name: "input.blif", format: "blif" });
-  assert.equal(projectAigDot(dot.document.model.model), projectAigDot(blif.document.model.model));
-  assert.deepEqual(dot.geometry, blif.geometry);
-  assert.equal(renderSvgScene(dot.scene), renderSvgScene(blif.scene));
+  const topology = model => ({ nodes: model.nodes.map(({ id, kind, level }) => ({ id, kind, level })),
+    edges: model.edges.map(({ id, source, target, slot, inverted }) => ({ id, source, target, slot, inverted })) });
+  assert.deepEqual(topology(dot.document.model.model), topology(blif.document.model.model));
+  const repeated = await env.useCase.open("aig", { text: fixture("shared_cone.blif"), name: "input.blif", format: "blif" });
+  assert.equal(projectAigDot(blif.document.model.model), projectAigDot(repeated.document.model.model));
+  assert.deepEqual(blif.geometry, repeated.geometry);
+  assert.equal(renderSvgScene(blif.scene), renderSvgScene(repeated.scene));
+  for (const workspace of [dot, blif]) {
+    const labels = new Map(workspace.document.model.model.nodes.map(node => [node.id, node.label]));
+    for (const node of workspace.scene.readNodes(0, workspace.scene.nodeCount)) {
+      assert.equal(node.children.find(child => child.tag === "text").children[0].value, labels.get(node.attributes["data-aig-node"]));
+    }
+  }
   assert.ok(blif.geometry.edges.some((edge) => edge.paths.some((path) => path.includes("C"))));
   assert.ok(env.workspaceArtifacts.list().every((artifact) => typeof artifact.value.scene.readNodes === "function"));
   assert.equal(env.documents.list().length, 1);

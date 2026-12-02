@@ -53,6 +53,7 @@ export function createDomainWorkspace({ documents, sessions, jobs, registry, lay
     const diagnostics = { domainId: document.domainId, documentId: document.documentId,
       documentRevision: document.sourceRevision, sessionId: pending.sessionId, provider: layout?.version };
     try {
+      if (feature.restoreView) restore = feature.restoreView(document, restore);
       const unitId = feature.listUnits(document)[0].id;
       const session = sessions.create({ sessionId: pending.sessionId, documentId: document.documentId,
         domainId: document.domainId, unitId, mode: "whole", viewport: restore?.viewport,

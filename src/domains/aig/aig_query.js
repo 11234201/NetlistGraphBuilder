@@ -5,6 +5,7 @@ export function createAigQuery(model, analysis) {
   if (existing?.analysis === analysis) return existing.query;
   const nodeById = new Map(model.nodes.map((node) => [node.id, node]));
   const edgeById = new Map(model.edges.map((edge) => [edge.id, edge]));
+  const titleDetails = new Map();
   const incomingEdges = (id) => (analysis.incoming[id] || []).map((edgeId) => edgeById.get(edgeId));
   const outgoingEdges = (id) => (analysis.outgoing[id] || []).map((edgeId) => edgeById.get(edgeId));
   const query = Object.freeze({
@@ -12,11 +13,28 @@ export function createAigQuery(model, analysis) {
     criticalNodes: new Set(analysis.criticalNodes),
     criticalEdges: new Set(analysis.criticalEdges),
     getObject(id) { return nodeById.get(id) || edgeById.get(id) || null; },
+    objectTitle(id, label) {
+      const node = nodeById.get(id);
+      if (!node) return label || id;
+      // Connections can repeat a high-fanout driver many times. Read its source
+      // aliases once per immutable model, not once for every displayed edge.
+      if (!titleDetails.has(id)) titleDetails.set(id, aigSourceTitleDetails(node));
+      return [label ?? node.description ?? node.label, ...titleDetails.get(id)].join("\n");
+    },
     incomingEdges, outgoingEdges,
     connections(id) { return { incoming: incomingEdges(id), outgoing: outgoingEdges(id) }; }
   });
   queryCache.set(model, { analysis, query });
   return query;
+}
+
+function aigSourceTitleDetails(node) {
+  const definition = node.kind === "constant" ? null : node.sourceRefs?.find((ref) => !ref.alias && !ref.generatedFor);
+  const source = definition && (definition.id !== node.label || definition.inverted)
+    ? [`Source: ${definition.id}${definition.inverted ? " (inverted)" : ""}`] : [];
+  const names = node.nameMappings?.slice(0, 8).map((row) => `${row.signalId}: ${row.name}${row.inverted ? " (inverted)" : ""}`) || [];
+  const generated = node.sourceRefs?.find((ref) => ref.generatedFor);
+  return [...source, ...names, ...(generated ? [`Generated for .names ${generated.generatedFor}`] : [])];
 }
 
 export function getAigObject(model, id) {
@@ -29,20 +47,28 @@ export function getAigObject(model, id) {
 }
 
 export function buildAigSearchIndex(model) {
-  return Object.freeze(model.nodes.map((node) => Object.freeze({
-    id: node.id, kind: node.kind, label: node.label, canFocus: true,
-    sourceIds: Object.freeze(node.sourceRefs.map((ref) => ref.id)),
-    sourceRefs: node.sourceRefs, nameMappings: node.nameMappings, primaryNameMapping: node.primaryNameMapping,
-    text: ["", node.id, node.label, ...node.sourceRefs.flatMap((ref) => [ref.id, ref.label]),
-      ...(node.nameMappings || []).map((row) => row.name), ""].join("\n").toLowerCase()
-  })));
+  return Object.freeze(model.nodes.map((node) => {
+    const definition = node.sourceRefs.find((ref) => !ref.alias && !ref.generatedFor);
+    return Object.freeze({
+      id: node.id, kind: node.kind, label: node.label, canFocus: true,
+      ...(definition && definition.id !== node.label ? { detail: `${definition.id} → ${node.id}` } : {}),
+      sourceIds: Object.freeze(node.sourceRefs.map((ref) => ref.id)),
+      sourceRefs: node.sourceRefs, nameMappings: node.nameMappings, primaryNameMapping: node.primaryNameMapping,
+      text: ["", node.id, node.label, ...node.sourceRefs.flatMap((ref) => [ref.id, ref.label]),
+        ...(node.nameMappings || []).map((row) => row.name), ""].join("\n").toLowerCase()
+    });
+  }));
 }
 
 export function searchAigIndex(index, query = "", limit = 100) {
   const term = String(query).trim().toLowerCase();
   const count = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : index.length;
   if (!count) return [];
-  if (!term) return index.slice(0, count).map((entry) => describeBindings(entry, entry.primaryNameMapping ? [entry.primaryNameMapping] : []));
+  if (!term) return index.slice(0, count).map((entry) => {
+    if (!entry.primaryNameMapping) return entry;
+    const named = describeBindings(entry, [entry.primaryNameMapping]);
+    return { ...named, label: entry.label, detail: `${entry.primaryNameMapping.name} · ${named.detail}` };
+  });
   const words = term.split(/\s+/);
   const ports = [], exact = [], partial = [];
   const field = "\n" + term + "\n";

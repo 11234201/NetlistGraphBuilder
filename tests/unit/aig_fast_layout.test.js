@@ -705,7 +705,9 @@ test("full real 128-bit adder retains all topology through a bounded Logic View 
   assert.equal(result.stats.properSegments, result.stats.totalSpan);
   assert.ok(result.stats.work <= result.stats.options.maxWork);
   assert.ok(result.geometry.edges.every(item => item.paths.length && item.arrows.length));
-  assert.equal(result.geometry.nodes.filter(node => node.labels.some(label => label.text === "cOut")).length, 1);
+  const output = model.nodes.find(node => node.kind === "po" && node.sourceRefs.some(ref => ref.id === "cOut"));
+  assert.ok(output, "the source output port exists independently of a same-named AND");
+  assert.equal(result.geometry.nodes.find(node => node.id === output.id).labels.filter(label => label.text === "cOut").length, 1);
 });
 
 function samplePath(path) {

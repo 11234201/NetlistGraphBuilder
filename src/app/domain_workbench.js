@@ -1,6 +1,6 @@
 import { defaultPanels, normalizePanels } from "./aig_panel_state.js";
 import { createDomainViewCommands } from "./domain_view_commands.js";
-import { createAigSourceActions, forwardInputFailure } from "./aig_source_actions.js";
+import { createAigSourceActions, createAigCollectionFileInput, forwardInputFailure } from "./aig_source_actions.js";
 import { createAigWorkbenchShell } from "../ui/aig_workbench_shell.js";
 import { createDomainWorkspace } from "../application/domain_workspace.js";
 import { createAigCollectionStorage } from "../persistence/aig_collection_storage.js";
@@ -66,7 +66,8 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     cancelPending() { importRequest?.cancel(); setStatus(`AIG view: ${aigScopeLabel(session())}`); },
     activateRoot: (id) => sessions.update(workspace.sessionId, (s) => ({ activeFocusedRootRef: s.focusedRootRefs.find((ref) => ref.localId === id) }), { invalidateComputation: false }) });
   function currentView() {
-    return { viewport: canvas.viewport(), selectedId: selectedId(), presentationPolicy: policy(),
+    return { normalizationVersion: workspace.document.model.model.normalizationVersion,
+      viewport: canvas.viewport(), selectedId: selectedId(), presentationPolicy: policy(),
       focus: focused.snapshot(), panels: structuredClone(panels) };
   }
   function persist() {
@@ -390,13 +391,9 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       if (error.name !== "AbortError") diagnostics.failure(error, "navigation", "aig.collection.select");
     }
   });
-  get("addAigInput").addEventListener("change", async (event) => {
-    const request = importRequests.begin();
-    const files = [...event.target.files];
-    event.target.value = "";
-    try { if (files.length) await addGraphs(await Promise.all(files.map(async (file) => ({ name: file.name, text: await file.text() }))), request); }
-    catch (error) { if (error.name !== "AbortError") diagnostics.failure(error, "import", "aig.collection.add"); }
-  });
+  get("addAigInput").addEventListener("change", createAigCollectionFileInput({
+    beginImport: importRequests.begin, addGraphs, diagnostics, hasWorkspace: () => Boolean(workspace)
+  }));
   function cancelImport() {
     const active = !get("cancelDomainImportButton").hidden;
     const operation = switchingStyle ? "Layout" : "Import";

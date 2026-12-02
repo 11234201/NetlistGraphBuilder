@@ -32,12 +32,13 @@ export function renderAigInspector(workspace, options = {}) {
   const name = isEdge ? edgeLabel(selected, context) : selected.label;
   const type = isEdge ? "Logical edge" : kindLabel(selected.kind);
   const mapping = selected.primaryNameMapping || selected.nameMappings?.[0];
+  const generatedFor = selected.sourceRefs?.find(ref => ref.generatedFor)?.generatedFor;
   const header = `<header class="inspector-object-header" data-aig-inspected-id="${escapeAttr(selected.id)}">
     <div class="inspector-object-name"><strong title="${escapeAttr(name)}">${escapeHtml(name)}</strong>${copyButton(name)}</div>
     <dl class="stats-list">${renderDefinitionRows([["Type", type], ["File", workspace.document.name], ["Object ID", selected.id],
       ...(mapping ? [[mapping.conflict ? "Conflicting mapped name" : selected.primaryNameMapping ? "Mapped name" : "Mapped alias", mapping.name],
         ["BLIF signal", mapping.signalId], ["Mapping polarity", mapping.inverted ? "Inverted" : "Positive"]] : []),
-      ...(selected.sourceRefs?.[0]?.generatedFor ? [["Generated for .names", selected.sourceRefs[0].generatedFor]] : [])])}</dl>
+      ...(generatedFor ? [["Generated for .names", generatedFor]] : [])])}</dl>
     <button type="button" class="mini-button" data-aig-zoom="${escapeAttr(selected.id)}">Zoom to selection</button>
   </header>`;
   const content = tab === "analysis" ? renderAnalysis(workspace, selected, isEdge, options)
@@ -196,7 +197,7 @@ function renderConnections(workspace, object, isEdge, options) {
   for (let index = start; index < end; index += 1) {
     const isIncoming = index < incoming.length;
     const edge = query.edgeById.get(isIncoming ? incoming[index] : outgoing[index - incoming.length]);
-    rows += `<tr><td>${isIncoming ? "Fanin" : "Fanout"}</td><td>${nodeButton(query.nodeById.get(edge.source))} → ${nodeButton(query.nodeById.get(edge.target))}${outsideScope(workspace.visibleEdgeIds, edge.id, workspace.path?.edgeIds)}</td>
+    rows += `<tr><td>${isIncoming ? "Fanin" : "Fanout"}</td><td>${nodeButton(query.nodeById.get(edge.source), query)} → ${nodeButton(query.nodeById.get(edge.target), query)}${outsideScope(workspace.visibleEdgeIds, edge.id, workspace.path?.edgeIds)}</td>
       <td><button type="button" class="selection-link" data-aig-select="${escapeAttr(edge.id)}">Slot ${escapeHtml(edge.slot)}</button></td>
       <td>${edge.inverted ? "Inverted" : "Positive"}</td><td>${query.criticalEdges.has(edge.id) ? "Critical" : "—"}</td></tr>`;
   }
@@ -207,7 +208,7 @@ function renderConnections(workspace, object, isEdge, options) {
 
 function renderEdgeDetails(edge, query) {
   return `<dl class="stats-list">${renderDefinitionRows([["Input slot", edge.slot], ["Polarity", edge.inverted ? "Inverted (dashed)" : "Positive"], ["Logical critical path", query.criticalEdges.has(edge.id) ? "Yes" : "No"]])}</dl>
-    <p>Source ${nodeButton(query.nodeById.get(edge.source))}</p><p>Target ${nodeButton(query.nodeById.get(edge.target))}</p>`;
+    <p>Source ${nodeButton(query.nodeById.get(edge.source), query)}</p><p>Target ${nodeButton(query.nodeById.get(edge.target), query)}</p>`;
 }
 
 function renderAnalysis(workspace, object, isEdge, options) {
@@ -224,7 +225,21 @@ function renderAnalysis(workspace, object, isEdge, options) {
     rows.push(["Reported AT level", report.at ?? "—"], ["Reported RT level", report.rt ?? "—"],
       [report.slackDerived ? "Slack level (RT − AT)" : "Reported Slack level", report.slack ?? "—"]);
   }
-  return `<dl class="stats-list">${renderDefinitionRows(rows)}</dl>${renderAigStructureMembership(workspace, object, options.structure)}`;
+  return `<dl class="stats-list">${renderDefinitionRows(rows)}</dl>${renderCiInputData(object, options)}${renderAigStructureMembership(workspace, object, options.structure)}`;
+}
+
+function renderCiInputData(object, options) {
+  const data = object.ciInputData;
+  if (!data) return "";
+  const { page, start, end } = pageRange(data.fields.length, options.page);
+  const rows = data.fields.slice(start, end).map(({ name, value }) =>
+    `<tr><th scope="row">${escapeHtml(name)}</th><td><code class="aig-ci-value">${escapeHtml(value)}</code>${copyButton(value)}</td></tr>`).join("");
+  return `<section data-aig-ci-input><h4>CI input data</h4>
+    <dl class="stats-list">${renderDefinitionRows([["Source CI", data.ci], ["Input newCiLv", data.newCiLv], ["Level file", data.sourceName], ["Line", data.line]])}</dl>
+    <p>Only newCiLv sets the initial level. Other columns are display-only.</p>
+    <div class="connection-table-wrap" tabindex="0" role="region" aria-label="CI input fields"><table class="connection-table">
+      <thead><tr><th>Column</th><th>Original value</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${renderPager(data.fields.length, page, "inspector")}</section>`;
 }
 
 function renderSource(object, isEdge, options) {
@@ -271,9 +286,10 @@ function renderPager(count, page, target) {
     <span>Page ${page + 1} / ${pages}</span><button type="button" data-aig-page="${page + 1}" data-aig-page-target="${target}"${page === pages - 1 ? " disabled" : ""}>Next</button></nav>`;
 }
 
-function nodeButton(node) {
+function nodeButton(node, query) {
   const label = aigObjectLabel(node);
-  return `<button type="button" class="selection-link" data-aig-select="${escapeAttr(node.id)}" title="${escapeAttr(label)}">${escapeHtml(label)}</button>`;
+  const title = query.objectTitle?.(node.id, label) ?? label;
+  return `<button type="button" class="selection-link" data-aig-select="${escapeAttr(node.id)}" title="${escapeAttr(title)}">${escapeHtml(label)}</button>`;
 }
 
 function copyButton(text) {

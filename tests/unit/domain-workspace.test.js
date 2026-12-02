@@ -7,6 +7,7 @@ import { createArtifactStore } from "../../src/application/artifact_store.js";
 import { createJobCoordinator } from "../../src/application/job_coordinator.js";
 import { createDocumentEnvelope } from "../../src/contracts/document.js";
 import { createDomainWorkspaceStorage } from "../../src/persistence/domain_workspace_storage.js";
+import { AIG_NORMALIZATION_VERSION } from "../../src/contracts/aig_identity.js";
 
 function deferred() {
   let resolve, reject;
@@ -183,7 +184,7 @@ test("domain archive preserves source identity and view state without runtime ar
   const restored = storage.load();
   assert.equal(restored.kind, "domain-workspace");
   assert.equal(restored.version, 1);
-  assert.equal(restored.normalizationVersion, 1);
+  assert.equal(restored.normalizationVersion, AIG_NORMALIZATION_VERSION);
   for (const field of ["domainId", "source", "selectedId", "viewport", "presentationPolicy", "panels"]) {
     assert.deepEqual(restored[field], value[field]);
   }

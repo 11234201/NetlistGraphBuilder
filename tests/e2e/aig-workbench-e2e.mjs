@@ -58,6 +58,18 @@ async function geometry(page) {
   })));
 }
 
+async function topology(page) {
+  return page.locator("#schematicMount").evaluate((mount) => ({
+    nodes: [...mount.querySelectorAll("[data-aig-node]")].map((node) => ({
+      id: node.dataset.aigNode, kind: node.dataset.aigKind
+    })).sort((a, b) => a.id.localeCompare(b.id)),
+    edges: [...mount.querySelectorAll("[data-aig-edge]")].map((edge) => ({
+      id: edge.dataset.aigEdge, endpoints: edge.getAttribute("aria-label"),
+      polarity: [...edge.querySelectorAll(".aig-edge-path")].map((path) => path.hasAttribute("stroke-dasharray"))
+    })).sort((a, b) => a.id.localeCompare(b.id))
+  }));
+}
+
 async function jobCount(page) {
   return page.evaluate(() => window.__aigObservations.requests.length);
 }
@@ -182,12 +194,22 @@ try {
         const labels = await page.locator("#schematicMount [data-aig-node] text").allTextContents();
         for (const label of ["a", "b", "c", "d", "y", "shared", "masked"]) assert.ok(labels.includes(label), label);
         assert.ok(await page.locator("#schematicMount .aig-edge-path").evaluateAll((paths) => paths.some((path) => /C/.test(path.getAttribute("d")))), "real Graphviz cubic curves rendered");
-        initialGeometry = await geometry(page);
+        const blifLabels = await page.locator('#schematicMount [data-aig-kind="and"] .aig-node-label').allTextContents();
+        assert.deepEqual(blifLabels.sort(), ["8", "9", "10", "11", "12", "y", "shared", "masked"].sort(),
+          "BLIF gates show source numbers or complete nonnumbered source names");
+        const blifGeometry = await geometry(page), blifTopology = await topology(page);
+        const repeatedBlifImportMs = await loadAig(page, "repeated.blif", blif);
+        assert.deepEqual(await geometry(page), blifGeometry, "reimporting the same BLIF preserves measured geometry and labels");
+        assert.deepEqual(await topology(page), blifTopology);
         const warmImportMs = await loadAig(page, "named.dot", dot);
-        assert.deepEqual(await geometry(page), initialGeometry, "two real importers produce identical controlled geometry");
+        assert.deepEqual(await topology(page), blifTopology, "both formats retain node/edge identity, connectivity, slots and polarity");
+        const dotLabels = await page.locator('#schematicMount [data-aig-kind="and"]').evaluateAll((nodes) =>
+          nodes.map((node) => ({ id: node.dataset.aigNode, label: node.querySelector(".aig-node-label").textContent })));
+        assert.ok(dotLabels.every(({id,label}) => label === id.slice(1)), "ABC DOT keeps canonical numeric gate labels");
+        initialGeometry = await geometry(page);
         assert.match(await page.locator("#domainNavigator").innerText(), /ABC AIG DOT/);
         await screenshot(page, "named-dot");
-        return { coldImportMs, warmImportMs, nodes: 15, edges: 19, invertedEdges: 10, graphvizCalls: await jobCount(page) };
+        return { coldImportMs, repeatedBlifImportMs, warmImportMs, nodes: 15, edges: 19, invertedEdges: 10, graphvizCalls: await jobCount(page) };
       });
 
       await check("panels-search-selection-highlight-export", async () => {

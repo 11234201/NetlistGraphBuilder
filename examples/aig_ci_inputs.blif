@@ -1,0 +1,8 @@
+.model ci_inputs
+.inputs n10 x20 node_30 clk
+.outputs out_70
+.names n10 x20 n40
+11 1
+.names n40 node_30 out_70
+11 1
+.end

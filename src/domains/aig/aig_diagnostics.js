@@ -1,4 +1,4 @@
-export const AIG_IMPORT_LIMITS = Object.freeze({ sourceCharacters: 16 * 1024 * 1024, objects: 100000, tokens: 2000000, nesting: 64, normalizationWork: 8000000 });
+export { AIG_IMPORT_LIMITS } from "../../contracts/aig_import_limits.js";
 
 export function aigError(message, source = {}, location = {}, code = "aig.invalid-input") {
   const prefix = source.name || source.format || "AIG";

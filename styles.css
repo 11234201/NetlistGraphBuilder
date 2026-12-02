@@ -1242,6 +1242,12 @@ body.is-dragging-files .drop-overlay {
   white-space: nowrap;
 }
 
+.connection-table .aig-ci-value {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .selection-link {
   display: inline;
   padding: 0;
