@@ -18,7 +18,7 @@ test('legacy H08 entry, profile and provider preserve AnchorLayered geometry', a
   const legacy = await fixedH08(input, {profile: 'baseline', orderGroups: groups});
   const profile = normalizeH08Profile(input, groups);
   assert.equal(profile.id, 'h08');
-  assert.equal(profile.version, '1.0.0');
+  assert.equal(profile.version, '1.1.0');
   assert.deepEqual(profile, normalizeAnchorProfile(input, groups, 'h08'));
   assert.deepEqual(legacy.phaseData.profile, profile);
   assert.deepEqual(legacy, {...expected, phaseData: {...expected.phaseData, profile}});

@@ -2,6 +2,8 @@
 
 > 审计基线：HEAD `7dc7c6c`（`feat(compare): separate click-to-center from pan and zoom sync`）。下文保留审计时的现象与数据。勾选项可按交叉索引在验收记录中复核。修复过程遵守 `AGENTS.md` 中的 Simple 永久冻结规则与单向分层约束。
 
+2026-12-02 新确认的问题单列于文末“后续补充”，不计入原审计的 55 项汇总或既有修复 Wave。
+
 **配套规划文档**：
 - 修复方案路线：[issue_remediation_roadmap_2026_11_25.md](./plans/issue_remediation_roadmap_2026_11_25.md)
 - 需求拆分规格：[issue_remediation_requirements_2026_11_25.md](./plans/issue_remediation_requirements_2026_11_25.md)
@@ -315,3 +317,42 @@
 - [x] **A09 · [Low] 本地被忽略目录杂物累积**
   - 位置：[`.gitignore`](../.gitignore)
   - 现象：虽未纳入 Git 跟踪，但本地工作目录累积了 `dist/`（76 个解压包目录 + 177 个归档文件）、误生成的 `%SystemDrive%/`、2026-07 遗留的 `node-preview-smoke.*.log`、临时目录 `mytest/` 与 Python `__pycache__/`。
+
+---
+
+## 六、后续补充（2026-12-02）
+
+- [x] **B26 · [Medium] Focused 中的直接自反馈使默认 AnchorLayered 排序组阶段失败**
+  - 状态：2026-12-02 已修复并验证。以下保留 `d1747aa` 的原始复现证据；修复使用 `DEFAULT_LAYOUT_PROVIDER_ID`（`native-layered`），未修改 Simple。
+  - 最小输入：`module top(clk,q); input clk; output q; DFF r(.D(q),.CLK(clk),.Q(q)); endmodule`。以 `cell:r` 为 Focused root，使用默认 fanin/fanout 深度和显示配置。
+  - 实际结果：Whole 的 `Q→D` 自环为 `routed`，几何违规为 0；同一输入的 Focused 抛出 `code=invalid-order-group`，原始消息为 `p3: invalid-order-group (self-loop margins need an explicit measured forecast)`。
+  - 定位：[measured_anchor_layout.js](../src/layout/measured_anchor_layout.js) 将 Focused 测量得到的排序组传入 AnchorLayered；[order_group_bands.js](../src/layout/anchor_layered/order_group_bands.js) 的 `forecastOrderGroupBands` 要求 `graph.selfLoops.length === 0`，尚未提供自环边距的预测契约。问题属于 Focused 排序组与自环几何的组合，不是 [graphCone.js](../src/analysis/graphCone.js) 的环路遍历不终止。
+  - 影响边界：实测普通“组合逻辑→寄存器→组合逻辑”反馈和父层三个 module 实例形成的环在 Whole/Focused 均成功，不能将本问题泛化为所有环路均失败。普通 Single/Compare 渲染失败会经 [workspace_render_controller.js](../src/app/workspace_render_controller.js) 尝试 ELK 后备；带 `commitPath` 的事务候选则交由 `onFailed` 处理，不走该降级。未实测该例的后备布局或浏览器最终画面，不能以存在降级掩盖默认 provider 失败。
+  - 复现环境：`mfs-remote`，Node `v24.16.0`；源码快照位于 `/home/wzh/my_code/netlistGraphBuilder/capability_check_20261202`。已有相关 95 项聚焦测试通过，但未覆盖这个 Focused 排序组与直接自环的组合。以下命令在仓库根目录运行，可复现两种模式的差异：
+
+    ```sh
+    node --input-type=module <<'JS'
+    import { parseVerilog } from './src/parser/verilogParser.js';
+    import { buildModuleWorkspace } from './src/app/moduleWorkspace.js';
+    import { getLayoutProvider } from './src/layout/layoutProvider.js';
+    import { DEFAULT_LAYOUT_PROVIDER_ID } from './src/layout/providerDefaults.js';
+    const design = parseVerilog('module top(clk,q); input clk; output q; DFF r(.D(q),.CLK(clk),.Q(q)); endmodule');
+    for (const viewMode of ['whole', 'focused']) {
+      try {
+        const { graph } = await buildModuleWorkspace({
+          module: design.modules[0], moduleLibrary: design.modules,
+          layoutProvider: getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID),
+          viewMode, focusedRootNodeIds: ['cell:r']
+        });
+        console.log({ viewMode, provider: DEFAULT_LAYOUT_PROVIDER_ID,
+          status: graph.layoutStatus, validation: graph.validationMetrics });
+      } catch (error) {
+        console.log({ viewMode, code: error.code, message: error.message });
+      }
+    }
+    JS
+    ```
+
+  - 修复：排序组预测复用正式几何阶段的 `prepareSelfLoops` 边距，再测量对齐偏移；取消“有自环即拒绝”的限制。保留真实反馈边、路由预算和 validator，AnchorLayered profile 更新为 `1.1.0`；无自环路径保持不变。
+  - 验收：[聚焦回归](../tests/unit/anchor_layered_focused_self_loops.test.js) 覆盖 Single/Compare、多个/同侧自环、排列稳定性、输入不可变性、原始几何异常与取消。相关布局/兼容测试 23/23、确定性及产品不变量 19/19 通过；真实浏览器 Single/Compare 的 Focused 默认 provider 成功并保留 SVG 自环，没有使用后备布局。原有降级、事务失败和日志边界随全量单测通过。
+  - 全图门禁：`MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 为 47/47、硬违规 0；默认 provider 的 1,024/4,096/8,192 节点基准均完成布线、硬违规 0。完整执行环境和大库验证见 [文件流扩展验收](plans/liberty_reader_implementation.md#本轮验收证据)。

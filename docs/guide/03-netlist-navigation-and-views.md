@@ -13,6 +13,7 @@
 - 点击顶部 `Navigator` 打开左侧面板，在 `Hierarchy` 页签可按模块名或实例名筛选并点击切换模块（也可通过全局 `Search` 检索模块）。
 - 层次树展示从顶层模块向下的实例路径：普通项格式为 `instance : module`，顶层根节点仅显示模块名。当前激活节点高亮，上下文栏与树标题显示 `module @ instance/path`，标明当前所在的实例上下文（Occurrence context）。
 - **有界展开保护**：为防止递归例化或超大规模层次耗尽内存，层次树最多展开 **2000 个节点、最大嵌套深度 64 层**；达到上限时显示 `More instances omitted`，遇到递归引用时标记 `cycle`（仅为显示保护，不代表解析出错）。
+- 层次树中的 `cycle` 表示 module 的递归例化；实例间线网形成的信号反馈环按 [Whole/Focused 视图](#35-wholefocused-与大图-search-first-视图) 浏览，不属于这一层次标记。
 - 当某子模块被多处例化且仅按模块定义名打开时，系统不会盲目猜测父实例，而是在 `Hierarchy` 中提供显式实例选择器（Occurrence chooser）供用户指定实例路径。
 
 ### 双击进入子模块（`hinst` 钻取）
@@ -106,6 +107,16 @@
 - **`Fanin` / `Fanout` 深度**：取值 `0–99`；设为 `0` 即关闭该方向扩展（如 `Fanout = 0` 即纯扇入逻辑锥）。
 - **`Focused output` 延续标记**：在 `AnchorLayered` 与 `ELK` 布局中，即使 `Fanout = 0`，若可见线网仍连接视图外负载，会在边界显示延续标记提示信号继续扇出（不展开外部单元；`Simple` 保留冻结行为）。
 - **多根合并与预算**：多个 roots 的邻域自动合并去重；达到 32 个上限时拒绝继续追加并提示，不静默丢弃已有根。高扇出线网作为根时内置有界节点预算，确保直接连通路径完整保留且不撑爆局部图。
+
+**反馈环与自反馈**：寄存器反馈、父层 module 实例之间的连接回路可以按同样方法浏览；Focused 遍历会去重，并受深度和节点预算约束。默认 AnchorLayered 在 Single/Compare 中保留可见的直接 `Q→D` 自环。例如加载下面的网表，选中 `r` 后点击 `Replace roots`，可查看其反馈连线：
+
+```verilog
+module feedback(input clk, output q);
+  DFF r(.D(q), .CLK(clk), .Q(q));
+endmodule
+```
+
+Focused 是局部视图；若回路中部分节点位于当前范围之外，可调大 Fanin/Fanout 深度或追加 roots。父层的实例间连接与子模块内部连接分别在对应层级查看，跨边界追踪使用 [Parent occurrence](#本层连接与跨父层连接current-module-vs-parent-occurrence)。
 
 **管理 Focused roots**：
 

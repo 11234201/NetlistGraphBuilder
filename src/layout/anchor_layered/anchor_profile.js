@@ -6,7 +6,7 @@ import {createGroupSweepContext} from './group_sweep.js';
 import {selectOrderGroupCandidate} from './order_group_candidates.js';
 import {ORDER_GROUP_POLICY} from './order_group_contract.js';
 
-export const ANCHOR_PROFILE_VERSION = '1.0.0';
+export const ANCHOR_PROFILE_VERSION = '1.1.0';
 export const H08_PROFILE_VERSION = ANCHOR_PROFILE_VERSION;
 
 export function normalizeAnchorProfile(input, entries = [], profileName = 'anchor') {

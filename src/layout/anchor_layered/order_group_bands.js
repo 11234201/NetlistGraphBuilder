@@ -1,12 +1,13 @@
-import {requireOrderGroup,requireEqualOrderGroup,ORDER_GROUP_POLICY} from './order_group_contract.js';
+import {requireOrderGroup,ORDER_GROUP_POLICY} from './order_group_contract.js';
 import {preparePortGeometry} from './port_geometry.js';
+import {prepareSelfLoops} from './self_loops.js';
 import {measureLayerAlignment} from './layer_alignment.js';
-// Forecast of measured local alignment; no y, route, slot or future graph is read.
-// Keep the existing explicit exclusions until a wider forecast contract is verified.
+// Forecast local alignment using the same fixed-port self-loop reservations as
+// the pre-placement phase. No global coordinates or future graph are consumed.
 export function forecastOrderGroupBands(graph,entries,{tolerance=ORDER_GROUP_POLICY.groupBandTolerance}={}){
-  requireEqualOrderGroup(graph.selfLoops.length,0,'self-loop margins need an explicit measured forecast');
   requireOrderGroup(graph.options.nodeNodeBetweenLayers>tolerance,'visual columns can merge across ranks');
-  const measured=preparePortGeometry(graph),{offsets}=measureLayerAlignment(measured);
+  const ports=preparePortGeometry(graph);
+  const measured=graph.selfLoops.length?prepareSelfLoops(ports):ports,{offsets}=measureLayerAlignment(measured);
   const members=new Set(entries.map(entry=>entry.nodeId)),bands=[];
   for(const layer of graph.layers){
     const ordered=layer.nodeIds.filter(id=>members.has(id)).toSorted((a,b)=>offsets.get(a)-offsets.get(b)||(a<b?-1:a>b?1:0));

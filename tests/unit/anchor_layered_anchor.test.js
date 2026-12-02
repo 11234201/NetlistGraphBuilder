@@ -18,7 +18,7 @@ test('clone-importable AnchorLayered entry cannot silently disable its fixed sem
   assert.deepEqual(ORDER_GROUP_POLICY,{groupBandTolerance:2,extraCandidateLimit:1});
   assert.ok(Object.isFrozen(ORDER_GROUP_POLICY));
   const result=await fixedAnchor(input(),{profile:'baseline'});
-  assert.equal(result.phaseData.profile.id,'anchor');assert.equal(result.phaseData.profile.version,'1.0.0');
+  assert.equal(result.phaseData.profile.id,'anchor');assert.equal(result.phaseData.profile.version,'1.1.0');
 });
 
 test('fixed static AnchorLayered entry matches every research phase and complete geometry',async()=>{

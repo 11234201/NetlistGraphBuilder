@@ -23,7 +23,7 @@ test('visual-band forecast reads only measured geometry/topology and is permutat
   assert.equal(result.bands.length,2);assert.deepEqual(graph,before);
   assert.deepEqual(forecastOrderGroupBands({...graph,nodes:graph.nodes.toReversed().map(node=>({...node,x:-5,y:-5,ports:node.ports.toReversed()})),
     edges:graph.edges.toReversed()},groups.toReversed()),result);
-  assert.throws(()=>forecastOrderGroupBands({...graph,selfLoops:[{}]},groups),/self-loop margins/);
+  assert.throws(()=>forecastOrderGroupBands({...graph,options:{nodeNodeBetweenLayers:0}},groups),/visual columns can merge/);
 });
 test('order-group proxy rejects ambiguous or missing memberships instead of dropping them',()=>{
   assert.throws(()=>scoreOrderGroups([{index:0,nodeIds:['a']}],entries),/missing group member/);

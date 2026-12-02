@@ -10,17 +10,19 @@ Status: G3 contract freeze complete for ER-04 entry; semantic changes require a 
 ### Versioned H08 profile extension (package 0.3.0)
 
 The base IR and baseline phase oracle retain contract 1.1.0. The explicit `h08` semantic profile is
-versioned separately as 1.0.0 and is exposed through `src/layout/anchor_layered/h08.js`. This entry requires
+versioned separately as 1.1.0 and is exposed through `src/layout/anchor_layered/h08.js`. This entry requires
 only browser-native relative ES modules. It fixes structural ordering identity, per-edge implicit
 endpoint identity, bounded P3 group candidates/unit sweeps and exact physical-anchor P5 adjacency.
-It does not change baseline default behavior or the Simple application default.
+It does not change baseline phase behavior or frozen Simple geometry.
 
 P0 validates and snapshots public `{nodeId,membershipKey}` hints before async observation. Complete
 results record immutable `phaseData.profile` with profile version, normalized hints and their digest;
 the adapter retains this in `layoutMetrics.profile`. Full canonical input provenance remains separate
 from the structural ordering digest. `ORDER_GROUP_POLICY` is the single source for group-band tolerance
-and candidate limit; both algorithms and profile metadata consume it. Widening the grouped forecast's
-self-loop/merged-column scope requires a new reviewed profile version, not a fallback or magic range.
+and candidate limit; both algorithms and profile metadata consume it. Profile 1.1.0 widens the grouped
+forecast to self-loops by reusing the formal pre-placement port and self-loop margin measurement.
+Inputs without self-loops retain their original forecast. Merged columns remain outside this contract;
+widening that scope requires a new reviewed profile version, not a fallback or magic range.
 
 The snapshot schema's extensible phaseData/resolvedOptions fields carry profile evidence; the normalized
 base node/port/edge schema is unchanged. Research source compilation is a test control, never a shipping
