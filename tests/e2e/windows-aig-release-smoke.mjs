@@ -51,6 +51,30 @@ async function openFile(selector, file) {
   const { nodeId } = await send("DOM.querySelector", { nodeId: dom.nodeId, selector });
   await send("DOM.setFileInputFiles", { nodeId, files: [resolve(root, file)] });
 }
+async function aigGeometry() {
+  return evaluate(`([...document.querySelectorAll('#schematicMount [data-aig-object]')].map(element => ({
+    id: element.dataset.aigObject,
+    shapes: [...element.querySelectorAll('.aig-node-shape,.aig-edge-path,.aig-edge-arrow')].map(shape => ({
+      tag: shape.tagName, attributes: ['d','cx','cy','rx','ry','x','y','width','height','points'].map(key => [key,shape.getAttribute(key)])
+    })),
+    labels: [...element.querySelectorAll('.aig-node-label')].map(label => ({text:label.textContent,x:label.getAttribute('x'),y:label.getAttribute('y')}))
+  })))`);
+}
+async function aigTopology() {
+  return evaluate(`({
+    nodes: [...document.querySelectorAll('#schematicMount [data-aig-node]')].map(node => ({id:node.dataset.aigNode,kind:node.dataset.aigKind})).sort((a,b)=>a.id.localeCompare(b.id)),
+    edges: [...document.querySelectorAll('#schematicMount [data-aig-edge]')].map(edge => ({
+      id:edge.dataset.aigEdge,endpoints:edge.getAttribute('aria-label'),
+      polarity:[...edge.querySelectorAll('.aig-edge-path')].map(path=>path.hasAttribute('stroke-dasharray'))
+    })).sort((a,b)=>a.id.localeCompare(b.id))
+  })`);
+}
+async function selectAigAnalysis(kind, label) {
+  const selector = `#schematicMount [data-aig-kind="${kind}"][aria-label=${JSON.stringify(`${kind}: ${label}`)}]`;
+  await evaluate(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+    document.querySelector('[data-aig-inspector-tab="analysis"]').click()`);
+  return evaluate(`Object.fromEntries([...document.querySelectorAll('[data-aig-inspector-content="analysis"] dt')].map(item=>[item.textContent,item.nextElementSibling.textContent]))`);
+}
 async function pathReportDetail() {
   return evaluate(`(() => {
     const detail = document.querySelector("#pathReportDialog .path-report-detail");
@@ -133,11 +157,22 @@ try {
   for (const [extension, format] of [["blif", "BLIF"], ["dot", "DOT"]]) {
     await openFile("#aigFileInput", `tests/fixtures/aig/shared_cone.${extension}`);
     await waitFor(`document.querySelector("#statusBar").textContent.includes("Loaded shared_cone.${extension}")`);
-    snapshots.push(await evaluate('JSON.stringify([...document.querySelectorAll(".aig-node-shape,.aig-edge-path")].map(e=>[e.tagName,...["d","cx","cy","rx","ry","points"].map(a=>e.getAttribute(a))]))'));
+    const geometry = await aigGeometry(), topology = await aigTopology();
+    snapshots.push(topology);
     assert.equal(await evaluate('document.querySelectorAll("[data-aig-node]").length'), 15, format);
     assert.equal(await evaluate('document.querySelectorAll("[data-aig-edge]").length'), 19, format);
+    const gates = await evaluate(`[...document.querySelectorAll('#schematicMount [data-aig-kind="and"]')].map(node=>({id:node.dataset.aigNode,label:node.querySelector('.aig-node-label').textContent}))`);
+    if (extension === "blif") assert.deepEqual(gates.map(node => node.label).sort(), ["8", "9", "10", "11", "12", "y", "shared", "masked"].sort(),
+      "BLIF uses original source numbers and complete nonnumbered names");
+    else assert.ok(gates.every(node => node.label === node.id.slice(1)), "ABC DOT retains its canonical numeric gate labels");
+    await evaluate('window.__windowsAigSmokePreviousSvg = document.querySelector("#schematicMount svg")');
+    await openFile("#aigFileInput", `tests/fixtures/aig/shared_cone.${extension}`);
+    await waitFor(`document.querySelector("#statusBar").textContent.includes("Loaded shared_cone.${extension}") && document.querySelector("#schematicMount svg") !== window.__windowsAigSmokePreviousSvg`);
+    assert.deepEqual(await aigGeometry(), geometry, `Repeated ${format} imports preserve measured geometry and labels`);
+    assert.deepEqual(await aigTopology(), topology);
+    await evaluate('delete window.__windowsAigSmokePreviousSvg');
   }
-  assert.equal(snapshots[0], snapshots[1]);
+  assert.deepEqual(snapshots[0], snapshots[1], "BLIF and DOT retain node/edge identity, connectivity, slots and polarity");
   assert.equal(await evaluate('document.querySelector("[data-domain-policy=viewStyle]").value'), "abc");
   assert.equal(await evaluate('document.querySelector("#aigConnectionHighlight").value'), "all");
   await evaluate(`document.querySelector('[data-aig-node][aria-label^="and:"]').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
@@ -163,6 +198,27 @@ try {
   assert.ok(await evaluate('document.querySelectorAll("[data-aig-node]").length') > 0);
   const { data } = await send("Page.captureScreenshot", { format: "png" });
   await writeFile(join(output, "windows-package-aig.png"), Buffer.from(data, "base64"));
+  await evaluate('document.getElementById("aigSearchFirstInput").checked = false');
+  await openFile("#aigFileInput", join(packageRoot, "examples/aig_ci_inputs.blif"));
+  await waitFor('document.getElementById("statusBar").textContent.includes("Loaded aig_ci_inputs.blif") && document.querySelector("#schematicMount [data-aig-node]")');
+  await openFile("#levelInput", join(packageRoot, "examples/aig_ci_inputs.csv"));
+  await waitFor('document.getElementById("statusBar").textContent.includes("Loaded aig_ci_inputs.blif") && document.getElementById("statusBar").textContent.includes("aig_ci_inputs.csv")');
+  const ciInputReport = { input: await selectAigAnalysis("pi", "n10") };
+  assert.equal(ciInputReport.input["Source CI"], "n10");
+  assert.equal(ciInputReport.input["Input newCiLv"], "5");
+  assert.equal(ciInputReport.input["Topology level"], "5");
+  assert.equal(ciInputReport.input["Level file"], "aig_ci_inputs.csv");
+  assert.equal(ciInputReport.input["Reported AT level"], undefined);
+  assert.ok(await evaluate(`[...document.querySelectorAll('[data-aig-ci-input] .aig-ci-value')].some(cell=>cell.textContent==='1.20')`));
+  ciInputReport.output = await selectAigAnalysis("po", "70");
+  assert.equal(ciInputReport.output["Topology level"], "7");
+  assert.equal(await evaluate('document.querySelectorAll("[data-aig-ci-input]").length'), 0);
+  ciInputReport.renamedInput = await selectAigAnalysis("pi", "30");
+  assert.equal(ciInputReport.renamedInput["Source CI"], "node_30");
+  assert.equal(ciInputReport.renamedInput["Input newCiLv"], "2");
+  await evaluate('document.querySelector("[data-aig-inspector-tab=source]").click()');
+  assert.ok(await evaluate(`[...document.querySelectorAll('.aig-source-list code')].some(item=>item.textContent==='node_30')`),
+    "The packaged CI whose display label is 30 retains its complete original name");
   await evaluate('document.getElementById("aigSearchFirstInput").checked = true');
   await openFile("#aigFileInput", join(packageRoot, "examples/aig_mapped_names.blif"));
   await waitFor('document.getElementById("statusBar").textContent.includes("Loaded aig_mapped_names.blif")');
@@ -248,7 +304,7 @@ try {
   await waitFor('document.querySelector("#netlistAnalysis [data-recon-status=complete], #netlistAnalysis [data-recon-status=partial]")');
   assert.deepEqual(errors, []);
   assert.deepEqual(externalRequests, []);
-  const report = { packageRoot, checks: ["Package version and offline guide links", "Windows executable startup", "Netlist startup", "BLIF real WASM", "DOT same geometry", "Standard/Logic View switch and default neighbor highlighting", "Style switch retains search and keyboard focus", "AIG and Netlist real pointer pan and wheel", "AIG gesture labels restore", "BLIF file filters and generic picker", "AIG paste real WASM", "Indexed AIG import, explicit Whole and short BLIF port labels", "Packaged mapped OR/XOR and design-name search", "Focused cut removes Whole reconvergence", "Selected-end detail distances outside the Focused canvas", "Independent wide Path information dialog and accessible actions", "Closing the report preserves the applied query", "Netlist restoration", "Generic register caption and Netlist reconvergence Worker", "No external requests or page errors"], pathReportLayout, errors, externalRequests };
+  const report = { packageRoot, checks: ["Package version and offline guide links", "Windows executable startup", "Netlist startup", "BLIF real WASM", "BLIF/DOT topology identity and format-specific labels", "Repeated per-format imports preserve geometry", "Standard/Logic View switch and default neighbor highlighting", "Style switch retains search and keyboard focus", "AIG and Netlist real pointer pan and wheel", "AIG gesture labels restore", "BLIF file filters and generic picker", "AIG paste real WASM", "Packaged CI CSV newCiLv propagation, metadata and original source names", "Indexed AIG import, explicit Whole and short BLIF port labels", "Packaged mapped OR/XOR and design-name search", "Focused cut removes Whole reconvergence", "Selected-end detail distances outside the Focused canvas", "Independent wide Path information dialog and accessible actions", "Closing the report preserves the applied query", "Netlist restoration", "Generic register caption and Netlist reconvergence Worker", "No external requests or page errors"], ciInputReport, pathReportLayout, errors, externalRequests };
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
 } finally {
