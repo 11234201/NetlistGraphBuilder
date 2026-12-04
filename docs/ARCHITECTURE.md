@@ -175,7 +175,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - `src/layout/wireLabelPlacement.js`：唯一的导线文本标签避障与可见性裁决模块；基于显式稳定的边优先级（而非数组原始顺序）执行碰撞检测。
 - `src/layout/spatialIndex.js` 与 `src/layout/routeSegmentIndex.js`：提供动态线段空间索引与静态节点空间索引。空间索引仅用于高效缩小候选集，最终合法性仍由精确几何谓词裁决；`routeSegmentIndex.js` 在入库前附加边归属、线段序号与方向元数据，供渲染器跨线桥、标签避障与增量重布线失效分析共用。
 - `src/layout/layoutQuality.js`：将软性可读性目标量化为可对比指标（直线率、折点数、总长、绕行率、交叉数、重叠数、外围通道使用率及隐藏标签数）。
-- `src/domains/netlist/layout_golden.js`：管理 Golden v3 格式（记录稳定节点顺序、逐边路径几何、路由策略、视图状态与源码内容指纹，同时兼容导入 v1/v2）。
+- `src/domains/netlist/layout_golden.js` 管理 Golden v5，记录连接模式和投影版本、节点几何、路由策略、视图状态与源码指纹，同时兼容导入 v1～v4。
 - `src/layout/routeScoring.js` 与 `src/layout/routeSearchPolicy.js`：统一管理具名路由打分权重与有界候选搜索上限，禁止在算法内部散落魔法数字或按图规模倍增的重试循环。
 - `src/layout/positionedRouting.js` 与 `src/layout/rerouteInvalidation.js`：编排手工节点覆盖、空间索引失效查询、局部重布线与标签更新。Adjust 重布线优先处理单负载线网并采用稳定拓扑键排序；未受节点移动影响的物理线网组及其已完成标签直接复用缓存。
 
@@ -361,7 +361,9 @@ AIG Search-first 会话保留完整源索引，空显示图跳过 DOT 投影与 
 
 不支持的连接表达式没有可用的结构引用，查询不会重新解析原文或猜边。已知目标逆锥中的这类输入缺口、已知起点下游的这类输出缺口，可以使尚未证明的端点连接标为 `reachabilityUnknown`；已证明的路径成员和级数仍保留。UI 与 SVG 显示连接未知，日志定位真实连接 pin。实际起点不可达的反馈分量仍可属于终点逆锥，但从起点计算级数只使用实际起点可达的子图，与逐起点报告保持一致。
 
-`ViewSession.showPath` 独立于 Whole/Focused。候选工作区通过当前文档、会话和请求代次校验，渲染成功后提交查询和历史。Netlist Compare 左右侧分别持有端点。含路径的 Netlist Golden 使用 v4，AIG 刷新存档使用 v2。恢复路径时核对来源指纹。旧格式默认关闭路径。
+`ViewSession.showPath` 独立于 Whole/Focused。候选工作区通过当前文档、会话和请求代次校验，渲染成功后提交查询和历史。Netlist Compare 左右侧分别持有端点。Netlist Golden v5 保存路径状态和连接投影，AIG 刷新存档使用 v2。恢复路径时核对来源指纹。
+
+Netlist 默认以总线显示连接。`netlist_bus_projection.js` 在查询后、测量前合并连续通道，按实际接线增加 Split 或 Join，并保留显示对象到源节点、边和信号区间的映射。Bits 模式使用同一份逻辑图的逐位端点，受连接细节预算约束。搜索、Inspect、Show Path 和时序查询使用源身份，通过投影映射定位画布。Golden 旧版几何须结合当前投影重新路由。
 
 报告展示由 `ui/show_path_report_model.js` 派生排序/筛选视图，`show_path_report_view.js` 持有局部选中项、筛选、排序及滚动窗口，`show_path_report.js` 负责安全文本格式化。这些状态不写入分析产物或 Session；虚拟滚动仅按动画帧更新有界行 DOM，排序/过滤只在相关输入变化时重算。行身份使用 endpoint key、实际对象 ID 和 display ID，保留多输出端点的区分。显示层不扩大分析端点预算；界面连续滚动，远程 `path report --page-number` 和 `ui page path-report` 保留每页 20 项的兼容接口，页内数据取当前排序/筛选结果。报告筛选、排序、滚动及复制失败由 Show Path UI 操作边界记录原异常和工作区归属；渲染失败时数据索引与可操作 DOM 必须保持同一版本。
 

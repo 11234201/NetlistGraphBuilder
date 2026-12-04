@@ -1,17 +1,19 @@
 import { getCompareNodeName } from "./compareWorkspace.js";
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { executeViewEffects } from "../application/view_effects.js";
+import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createSelectionNavigationController({ state, elements, services }) {
-  function handleSingleNodeSelection(nodeId) {
+  function handleSingleNodeSelection(nodeId, selection = {}) {
     const node = state.graph?.nodes.find((item) => item.id === nodeId)
       || state.fullGraph?.nodes.find((item) => item.id === nodeId)
       || null;
-    const result = services.singleViewSession.dispatch(node ? {
+    const objectRef = selection.objectRef || (node ? services.singleViewSession.objectRefForNode(node) : null);
+    const result = services.singleViewSession.dispatch(objectRef ? {
       type: "selection.set",
-      objectRef: services.singleViewSession.objectRefForNode(node)
+      objectRef
     } : { type: "selection.clear" });
     const render = () => { services.renderSelection(node); services.updateViewControls(); };
     executeViewEffects(result, { render, onUnchanged: render });
@@ -26,15 +28,18 @@ export function createSelectionNavigationController({ state, elements, services 
     executeViewEffects(result, { render, onUnchanged: render });
   }
 
-  function setSelectedNode(nodeId, shouldRecord = true) {
+  function setSelectedNode(nodeId, shouldRecord = true, selection = {}) {
     state.selectionFocusRequestId += 1;
-    services.schematicSelectionController.selectNode(nodeId);
+    const displayNodeId = findGraphNodeById(state.graph, nodeId)?.id || nodeId;
+    const objectRef = selection.objectRef;
+    const displayNodeIds = objectRef ? findGraphNodesByName(state.graph, objectRef.kind, objectRef.localId, objectRef.occurrencePath).map(node => node.id) : [displayNodeId];
+    services.schematicSelectionController.selectNode(nodeId, { displayNodeId, displayNodeIds, selection });
     if (shouldRecord) services.commitViewHistory();
   }
 
   function setSelectedNet(netName, shouldRecord = true) {
     state.selectionFocusRequestId += 1;
-    services.schematicSelectionController.selectNet(netName);
+    services.schematicSelectionController.selectNet(netName, { edgeIds: findGraphNetEdges(state.graph, netName).map(edge => edge.id) });
     if (shouldRecord) services.commitViewHistory();
   }
 
@@ -164,12 +169,12 @@ export function createSelectionNavigationController({ state, elements, services 
       rebuild: (options) => services.renderCurrentModuleGraph(options),
       onRendered: (graph) => {
         if (target.kind === "net") {
-          const edge = graph.edges.find((item) => item.net === target.name);
+          const edge = findGraphNetEdges(graph, target.name)[0];
           setSelectedNet(edge || graph.unroutedNets?.includes(target.name) ? target.name : null, false);
           if (edge) services.centerGraphPoint(services.getEdgeCenter(edge));
         } else {
-          const positioned = graph.nodes.find((item) => item.id === target.id);
-          setSelectedNode(positioned?.id || null, false);
+          const positioned = findGraphNodeById(graph, target.id);
+          setSelectedNode(positioned ? target.id : null, false);
           if (positioned) services.centerGraphPoint({ x: positioned.x + positioned.width / 2, y: positioned.y + positioned.height / 2 }, positioned.width);
         }
         services.setStatus(`Focused connected object in ${state.currentModule.displayName}`);
@@ -179,7 +184,7 @@ export function createSelectionNavigationController({ state, elements, services 
 
   function focusSingleSelectionTarget(target) {
     if (target.kind === "net") {
-      const edge = state.graph?.edges.find((item) => item.net === target.name);
+      const edge = findGraphNetEdges(state.graph, target.name)[0];
       if (!edge && !state.graph?.unroutedNets?.includes(target.name)) return false;
       setSelectedNet(target.name);
       services.centerGraphPoint(services.getEdgeCenter(edge));
@@ -187,9 +192,9 @@ export function createSelectionNavigationController({ state, elements, services 
       return true;
     }
 
-    const node = state.graph?.nodes.find((item) => item.id === target.id);
+    const node = findGraphNodeById(state.graph, target.id);
     if (!node) return false;
-    setSelectedNode(node.id);
+    setSelectedNode(target.id);
     services.centerGraphPoint({
       x: node.x + node.width / 2,
       y: node.y + node.height / 2
@@ -199,8 +204,8 @@ export function createSelectionNavigationController({ state, elements, services 
   }
 
   function selectionTargetExists(graph, target) {
-    if (target.kind === "net") return graph?.edges.some((edge) => edge.net === target.name) || false;
-    return graph?.nodes.some((node) => node.id === target.id) || false;
+    if (target.kind === "net") return findGraphNetEdges(graph, target.name).length > 0;
+    return Boolean(findGraphNodeById(graph, target.id));
   }
 
   function navigateCompareSelectionTarget(target) {
@@ -208,7 +213,7 @@ export function createSelectionNavigationController({ state, elements, services 
     const graph = state.compare.graphs[side];
     if (outsidePath(graph, target)) { services.setStatus("Connection outside Show Path"); return; }
     if (target.kind === "net") {
-      if (!graph?.edges.some((edge) => edge.net === target.name) && !graph?.unroutedNets?.includes(target.name)) {
+      if (!findGraphNetEdges(graph, target.name).length && !graph?.unroutedNets?.includes(target.name)) {
         services.setStatus("Connected net is outside the current compare cone");
         return;
       }
@@ -217,13 +222,14 @@ export function createSelectionNavigationController({ state, elements, services 
       return;
     }
 
-    const node = graph?.nodes.find((item) => item.id === target.id);
+    const node = findGraphNodeById(graph, target.id);
     if (!node) {
       services.setStatus("Connected node is outside the current compare cone");
       return;
     }
     const kind = node.kind === "cell" ? "cell" : "port";
-    services.selectCompareObject(kind, getCompareNodeName(node), true, side);
+    const member = node.logicalPorts?.find(port => port.id === target.id);
+    services.selectCompareObject(kind, member?.name || getCompareNodeName(node), true, side);
     services.setStatus(`Connected ${node.kind}: ${node.label}`);
   }
 
@@ -231,7 +237,8 @@ export function createSelectionNavigationController({ state, elements, services 
 }
 
 function outsidePath(graph, target) {
-  return graph?.path && !(target.kind === "net" ? graph.path.nets.has(target.name) : graph.path.nodeIds.has(target.id));
+  return graph?.path && !(target.kind === "net" ? graph.path.nets.has(target.name) :
+    graph.path.nodeIds.has(target.id) || graph.path.logicalNodeIds?.has(target.id));
 }
 
 export const selectionNavigationPorts = Object.freeze({

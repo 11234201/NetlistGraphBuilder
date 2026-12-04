@@ -135,6 +135,10 @@ Windows 离线验证包通过本地启动，压缩包和 Linux 资源清单均�
 
 **验证**：R2-A1～A8；真实 query→layout→Scene→ArtifactStore 集成与浏览器操作。新图路由硬约束、完整几何/标签/热区和物理交叉呈现均保留。
 
+**P4 结果**：默认总线视图保留范围方向，聚合同一端口的相邻位，按实际连接插入 Split/Join。Bits 模式也会按预算展开未显式选位的总线。Single 和 Compare 分别保存模式，浏览器覆盖切换、退出 Compare、刷新后重新进入、历史与 Golden v5 恢复。Search 与 Inspector 保留所选位的身份，选择整个声明时显示与高亮实际位集合。
+
+远端全量单测 2269 通过、1 跳过，架构检查及文档链接检查通过。AnchorLayered 全节点严格 mapped 两个模式各 47/47，硬违规 0。新增显示路径由 AL 与 vendored ELK 分别验证，65,537 位直连可继续使用紧凑图。Golden v1～v4 继续按旧投影读取，工作区重算当前拓扑。
+
 ### P5：R3 表达式与全族算子语义
 
 **主要边界**：Parser 表达式 AST，`infer/` 中独立的表达式类型/宽度分析、算子族/profile/接口校验，以及派生表达式节点和 source map。
@@ -333,7 +337,7 @@ mapped/benchmark 默认 provider 必须从 `DEFAULT_LAYOUT_PROVIDER_ID` 获取�
 - [x] P0 运行基线与契约冻结。
 - [x] P1 / D1 移除及独立验收。
 - [x] P2 / R1 独立验收。
-- [ ] P3–P4 / R2 独立验收。
+- [x] P3–P4 / R2 分阶段连接、分析和显示回归。
 - [ ] P5–P6 / R3 独立验收。
 - [ ] P7 全范围、迁移与离线发布验证。
 

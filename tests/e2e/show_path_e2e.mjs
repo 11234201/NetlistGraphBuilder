@@ -240,7 +240,9 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.match(await page.locator("#pathReportBody").textContent(), /Starts \(1\)/);
     await removeDraft("b");
     const goldenText = await download("#saveGoldenButton");
-    assert.equal(JSON.parse(goldenText).version, 4);
+    const savedGolden = JSON.parse(goldenText);
+    assert.equal(savedGolden.version, 5);
+    assert.equal(savedGolden.projection.connectionMode, "bus");
     // Interrupt or fail the detached candidate after the provider has returned.
     // The same live SVG must survive both operations.
     await add("output:w", "ends", /w · output/);

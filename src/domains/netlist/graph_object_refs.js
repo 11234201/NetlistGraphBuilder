@@ -16,11 +16,88 @@ export function objectRefToNodeId(ref, graph) {
   // first graph is still being prepared.
   if (ref?.kind === "net") return `net:${ref.localId}`;
   if (!ref || !graph) return null;
-  return graph.nodes.find((node) =>
-    (node.ref?.instance || node.ref?.name || node.ref?.localId || node.id) === ref.localId &&
-    node.kind === ref.kind &&
-    occurrenceMatches(node.ref?.occurrencePath, ref.occurrencePath)
-  )?.id || null;
+  return findGraphNodeByName(graph, ref.kind, ref.localId, ref.occurrencePath)?.id || null;
+}
+
+export function findGraphNodeById(graph, id) {
+  if (!graph || !id) return null;
+  const mapped = Object.hasOwn(graph.busProjection?.displayNodeIds || {}, id)
+    ? graph.busProjection.displayNodeIds[id] : id;
+  return graph.nodes.find(node => node.id === id || node.id === mapped) || null;
+}
+
+export function findGraphNodeByName(graph, kind, name, occurrencePath) {
+  return findGraphNodesByName(graph, kind, name, occurrencePath)[0] || null;
+}
+
+export function findGraphNodesByName(graph, kind, name, occurrencePath) {
+  if (!graph || !name) return [];
+  const accepts = nodeKind => kind === "port" ? ["input", "output"].includes(nodeKind) : nodeKind === kind;
+  const exact = graph.nodes.filter(node => accepts(node.kind) && (
+    ((node.ref?.instance || node.ref?.name || node.ref?.localId || node.label || node.id) === name || node.id === name) &&
+      occurrenceMatches(node.ref?.occurrencePath, occurrencePath) ||
+    (node.logicalPorts || []).some(member => accepts(member.kind) && member.name === name &&
+      occurrenceMatches(member.occurrencePath, occurrencePath))
+  ));
+  if (exact.length || !["port", "input", "output"].includes(kind)) return exact;
+  // A declaration is represented by several real bit ports in bits mode.
+  // The parentName field is source evidence, never a parsed display label.
+  return graph.nodes.filter(node => accepts(node.kind) && node.ref?.parentName === name &&
+    occurrenceMatches(node.ref?.occurrencePath, occurrencePath)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+// Match only explicitly named signal intervals. Display labels and sanitized
+// node IDs cannot establish a relationship to a bit or an escaped scalar.
+export function findGraphNetEdges(graph, reference) {
+  if (!graph || !reference) return [];
+  const range = signalReference(graph, reference), selected = new Set(), logical = new Set();
+  const edges = graph.edges || [], byId = new Map(edges.map(edge => [edge.id, edge]));
+  for (const edge of edges) {
+    const span = edge.signalSpan;
+    if (!(typeof reference === "string" && edge.net === reference) &&
+        !(range && span?.signalId === range.signalId && (range.left === undefined ||
+          Math.max(Math.min(span.left, span.right), Math.min(range.left, range.right)) <=
+          Math.min(Math.max(span.left, span.right), Math.max(range.left, range.right))))) continue;
+    selected.add(edge);
+    for (const id of edge.logicalEdgeIds || [edge.id]) logical.add(id);
+  }
+  const mapping = graph.busProjection?.displayEdgeIds || {};
+  for (const id of logical) if (Object.hasOwn(mapping, id)) {
+    for (const displayId of mapping[id]) if (byId.has(displayId)) selected.add(byId.get(displayId));
+  }
+  return edges.filter(edge => selected.has(edge));
+}
+
+export function resolveGraphSignalRange(graph, reference) {
+  const resolved = signalReference(graph, reference);
+  if (!resolved || resolved.left !== undefined) return resolved;
+  let low = Infinity, high = -Infinity;
+  const include = span => {
+    if (span?.signalId !== resolved.signalId || !safeInterval(span.left, span.right)) return;
+    low = Math.min(low, span.left, span.right); high = Math.max(high, span.left, span.right);
+  };
+  for (const edge of graph?.edges || []) include(edge.signalSpan);
+  for (const list of [graph?.signalConnections?.drivers, graph?.signalConnections?.loads]) for (const record of list || []) include(record);
+  return safeInterval(low, high) && high > low ? { signalId: resolved.signalId, left: high, right: low } : null;
+}
+
+function signalReference(graph, reference) {
+  if (typeof reference === "object") {
+    const { signalId, left, right } = reference;
+    return typeof signalId === "string" && safeInterval(left, right) ? { signalId, left, right } : null;
+  }
+  if (typeof reference !== "string") return null;
+  const identities = new Set(Object.values(graph.signalConnections?.signalIds || {}));
+  for (const edge of graph.edges || []) if (edge.signalSpan?.signalId) identities.add(edge.signalSpan.signalId);
+  if (identities.has(reference)) return { signalId: reference };
+  const selected = /^(.*)\[(-?\d+)(?::(-?\d+))?\]$/.exec(reference);
+  if (!selected || !identities.has(selected[1])) return null;
+  const left = Number(selected[2]), right = Number(selected[3] ?? selected[2]);
+  return safeInterval(left, right) ? { signalId: selected[1], left, right } : null;
+}
+
+function safeInterval(left, right) {
+  return Number.isSafeInteger(left) && Number.isSafeInteger(right) && Number.isSafeInteger(Math.abs(left - right) + 1);
 }
 
 // An absent occurrence retains the legacy module-definition lookup semantics.

@@ -4,7 +4,7 @@ import { cloneGraphOverrides } from "../domains/netlist/graph_overrides.js";
 export const SINGLE_VIEW_STATE_FIELDS = Object.freeze([
   "transform", "layoutPolicy", "presentationPolicy", "nodePositions", "nodeSizes", "graphOverrides"
 ]);
-export const COMPARE_VIEW_STATE_FIELDS = Object.freeze(["transforms", "nodePositions", "nodeSizes", "graphOverrides"]);
+export const COMPARE_VIEW_STATE_FIELDS = Object.freeze(["transforms", "presentationPolicies", "nodePositions", "nodeSizes", "graphOverrides"]);
 
 // Decode legacy snapshot fields only at an explicit import boundary. Normal
 // commands consume ViewSession values and never reconstruct them from projections.
@@ -42,6 +42,7 @@ export function projectViewState(state, session) {
 
 export function compareSideViewState(value, side) {
   return {
+    ...(value.presentationPolicies?.[side] ? { presentationPolicy: value.presentationPolicies[side] } : {}),
     ...(value.transforms?.[side] ? { viewport: value.transforms[side] } : {}),
     ...(value.overrides?.[side] ? { overrides: value.overrides[side] } : {}),
     ...Object.fromEntries(["nodePositions", "nodeSizes", "graphOverrides"].filter((key) => value[key]?.[side] !== undefined)
@@ -52,6 +53,7 @@ export function compareSideViewState(value, side) {
 export function projectCompareViewState(compare, side, session) {
   const overrides = session.overrides || EMPTY_STATE.overrides;
   compare.transforms = Object.freeze({ ...compare.transforms, [side]: session.viewport });
+  compare.presentationPolicies = Object.freeze({ ...compare.presentationPolicies, [side]: session.presentationPolicy });
   for (const key of ["nodePositions", "nodeSizes", "graphOverrides"]) {
     compare[key] = Object.freeze({ ...compare[key], [side]: overrides[key] });
   }

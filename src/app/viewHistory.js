@@ -3,6 +3,7 @@ import { normalizeFocusedRootNodeIds } from "./focusedViewPolicy.js";
 import { cloneGraphOverrides } from "../domains/netlist/graph_overrides.js";
 import { normalizeSingleViewMode } from "./singleViewMode.js";
 import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
+import { comparePresentationPolicies } from "./netlist_presentation_scope.js";
 
 import { createHistoryOperations } from "../foundation/view_history.js";
 export { createViewHistory, DEFAULT_VIEW_HISTORY_LIMIT } from "../foundation/view_history.js";
@@ -38,6 +39,7 @@ export function createViewHistoryEntry(state, metadata = {}) {
     overrides: snapshotOverrides(state),
     compare: state.compare?.active ? {
       showPath: { ...state.compare.showPath },
+      presentationPolicies: comparePresentationPolicies(state),
       leftModuleName: state.compare.leftModuleName || null,
       rightModuleName: state.compare.rightModuleName || null,
       layout: state.compare.layout || "horizontal",
@@ -146,6 +148,9 @@ function cloneEntry(entry = {}) {
     overrides: cloneOverrides(entry.overrides),
     compare: entry.compare ? {
       showPath: { ...entry.compare.showPath },
+      ...(entry.compare.presentationPolicies ? { presentationPolicies: {
+        left: { ...entry.compare.presentationPolicies.left }, right: { ...entry.compare.presentationPolicies.right }
+      } } : {}),
       leftModuleName: entry.compare.leftModuleName || null,
       rightModuleName: entry.compare.rightModuleName || null,
       layout: entry.compare.layout === "vertical" ? "vertical" : "horizontal",

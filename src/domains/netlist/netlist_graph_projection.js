@@ -16,6 +16,7 @@ export function buildWorkspaceGraph(module, options = {}) {
     moduleLibrary: options.moduleLibrary || [],
     cellLibrary: options.cellLibrary,
     cellConfig: options.cellConfig,
+    connectionMode: options.preserveLegacyProjection ? undefined : options.connectionMode,
     occurrenceRootModuleName: options.occurrenceRootModuleName || null,
     occurrencePath: options.occurrencePath || null,
     builtinCellRecognition: options.builtinCellRecognition !== false && options.preserveLegacyProjection !== true

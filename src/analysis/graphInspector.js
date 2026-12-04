@@ -57,6 +57,37 @@ export function inspectGraphNode(graph, node, options = {}) {
   };
 }
 
+export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
+  if (!graph || !["input", "output"].includes(kind)) return null;
+  const requestedPath = options.occurrencePath;
+  const members = graph.nodes.filter(node => node.kind === kind && (!requestedPath?.length ||
+    Array.isArray(node.ref?.occurrencePath) && requestedPath.length === node.ref.occurrencePath.length &&
+    requestedPath.every((segment, index) => segment === node.ref.occurrencePath[index])) && (node.ref?.parentName === portName ||
+    !node.ref?.parentName && node.ref?.name === portName && (node.ref?.range?.width > 1 || node.busWidth > 1)));
+  if (!members.length) return null;
+  const byId = new Map(graph.nodes.map(node => [node.id, node])), memberById = new Map(members.map(node => [node.id, node]));
+  const peers = new Map(members.map(node => [node.id, []])), output = kind === "input";
+  for (const edge of graph.edges) {
+    const id = output ? edge.source : edge.target;
+    if (!memberById.has(id)) continue;
+    peers.get(id).push(createNodeTarget(byId.get(output ? edge.target : edge.source), output ? edge.targetPin : edge.sourcePin));
+  }
+  const connections = members.map(node => {
+    const peerTargets = uniqueTargets(peers.get(node.id)), name = node.ref?.name || node.label;
+    return { pin: node.label, direction: output ? "output" : "input", net: node.ref?.displayName || name,
+      netTarget: createNetTarget(name, node.ref?.displayName || name), peers: peerTargets.map(target => target.label).join(", ") || "-", peerTargets };
+  });
+  const first = members[0], label = first.ref?.rootDisplayName || portName;
+  const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext);
+  const roots = members.map(node => node.id);
+  const traversal = ["fanin", "fanout"].map(direction => describeTraversal(direction === "fanin" ? "Fanin" : "Fanout",
+    analyzeGraphCone(graph, null, { direction, startNodeIds: roots }), byId, roots.length));
+  return { kind: "port", portName, portKind: kind, portMemberIds: roots,
+    summary: [["Kind", "port"], ["Name", label], ["Direction", kind], ["Width", first.ref?.range?.width || members.length], ["Visible terminals", members.length]],
+    attributes: Array.isArray(first.ref?.attributes) ? first.ref.attributes : [],
+    connections, hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext), traversal };
+}
+
 function createHierarchyInspectionContext(context) {
   if (!context?.design?.modules || !context.currentModule) return null;
   const occurrencePath = [...(context.occurrencePath || [])];
@@ -173,7 +204,7 @@ function inspectTraversal(graph, node) {
   ];
 }
 
-function describeTraversal(label, cone, nodeById) {
+function describeTraversal(label, cone, nodeById, rootCount = 1) {
   const immediateTargets = cone.immediateNodeIds
     .map((id) => createNodeTarget(nodeById.get(id)))
     .filter(Boolean);
@@ -181,7 +212,7 @@ function describeTraversal(label, cone, nodeById) {
     label,
     immediate: cone.immediateNodeIds.map((id) => nodeById.get(id)?.label || id),
     immediateTargets,
-    transitiveCount: Math.max(0, cone.nodeIds.length - 1),
+    transitiveCount: Math.max(0, cone.nodeIds.length - rootCount),
     maxDepth: cone.maxDepthReached
   };
 }

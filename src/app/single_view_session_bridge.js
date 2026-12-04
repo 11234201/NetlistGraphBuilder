@@ -71,7 +71,8 @@ export function createSingleViewSessionBridge({
     const session = synchronizeSession();
     const next = hasProjectedValueChange(session, patch)
       ? sessions.update(session.sessionId, () => patch, {
-        invalidateComputation: Boolean(patch.layoutPolicy || patch.overrides)
+        invalidateComputation: Boolean(patch.layoutPolicy || patch.overrides ||
+          (patch.presentationPolicy && patch.presentationPolicy.connectionMode !== session.presentationPolicy?.connectionMode))
       }) : session;
     project(next);
     return next;

@@ -9,15 +9,15 @@ export function createSchematicSelectionController({ container, onNodeSelection,
     }
   }
 
-  function selectNode(nodeId) {
+  function selectNode(nodeId, { displayNodeId = nodeId, displayNodeIds = [displayNodeId], selection } = {}) {
     clearDomSelection();
-    paintSchematicSelection(container, nodeId, null);
-    onNodeSelection(nodeId || null);
+    paintSchematicSelection(container, displayNodeId, null, { nodeIds: displayNodeIds });
+    onNodeSelection(nodeId || null, selection);
   }
 
-  function selectNet(netName) {
+  function selectNet(netName, options = {}) {
     clearDomSelection();
-    paintSchematicSelection(container, null, netName);
+    paintSchematicSelection(container, null, netName, options);
     onNetSelection(netName || null);
   }
 
@@ -26,11 +26,12 @@ export function createSchematicSelectionController({ container, onNodeSelection,
 
 // A committed re-render replaces the SVG subtree. Reapply the visual state
 // without dispatching another selection command or recording history.
-export function paintSchematicSelection(container, nodeId, netName) {
-  if (nodeId) container.querySelector(`[data-node-id="${cssEscape(nodeId)}"]`)?.classList.add("is-selected");
+export function paintSchematicSelection(container, nodeId, netName, { edgeIds = [], nodeIds = nodeId ? [nodeId] : [] } = {}) {
+  for (const id of nodeIds) container.querySelector(`[data-node-id="${cssEscape(id)}"]`)?.classList.add("is-selected");
   if (netName) {
+    const ids = new Set(edgeIds);
     for (const edge of container.querySelectorAll(".edge")) {
-      if (edge.dataset.net === netName) edge.classList.add("is-selected");
+      if (edge.dataset.net === netName || edge.dataset.edgeId && ids.has(edge.dataset.edgeId)) edge.classList.add("is-selected");
     }
   }
 }

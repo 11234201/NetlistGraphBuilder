@@ -36,7 +36,7 @@ export function createSchematicScene(graph, options = {}) {
   if (typeof options.createNodePrimitive !== "function") {
     throw new Error("Schematic scene requires a node presentation");
   }
-  const wireItems = createWireRenderItems(graph);
+  const wireItems = createWireRenderItems(graph, options.createWireAppearance);
   const readJunctionPath = options.wireCrossingStyle === "junctions" ? createJunctionPathReader(wireItems) : null;
   const crossingByEdge = options.wireBridges === false || readJunctionPath ? new Map() : findWireCrossings(wireItems);
   return createSvgScene({
@@ -52,23 +52,29 @@ export function createSchematicScene(graph, options = {}) {
   });
 }
 
-function createWireRenderItems(graph) {
-  if (!Array.isArray(graph.wireRoutes) || graph.wireRoutes.length === 0) return graph.edges || [];
-  return graph.wireRoutes.flatMap((route) => (route.segments || []).map((segment, index) => ({
-    id: segment.id || `${route.id}:${index}`,
-    points: [segment.start, segment.end],
-    net: route.net,
-    label: index === 0 ? route.label : "",
-    labelPoint: route.labelPoint || midpoint(segment.start, segment.end),
-    labelAnchor: route.labelAnchor || "middle",
-    showLabel: index === 0 && route.showLabel !== false,
-    logicalEdgeIds: (route.segmentHitMembership && segment.logicalEdgeIds) || route.logicalEdgeIds || segment.logicalEdgeIds || [],
-    routeEdgeIds: route.segmentHitMembership && index === 0 ? route.logicalEdgeIds : undefined,
-    primaryEdgeId: route.logicalEdgeIds?.[0],
-    routeId: route.id,
-    physicalOwner: route.netGroupKey,
-    junctions: index === 0 ? route.junctions || [] : []
-  })));
+function createWireRenderItems(graph, createAppearance) {
+  const appearance = wire => typeof createAppearance === "function" ? createAppearance(wire) : wire.appearance;
+  if (!Array.isArray(graph.wireRoutes) || graph.wireRoutes.length === 0) return typeof createAppearance !== "function"
+    ? graph.edges || [] : (graph.edges || []).map(edge => ({ ...edge, appearance: appearance(edge) }));
+  return graph.wireRoutes.flatMap((route) => {
+    const wireAppearance = appearance(route);
+    return (route.segments || []).map((segment, index) => ({
+      id: segment.id || `${route.id}:${index}`,
+      points: [segment.start, segment.end],
+      net: route.net,
+      label: index === 0 ? route.label : "",
+      labelPoint: route.labelPoint || midpoint(segment.start, segment.end),
+      labelAnchor: route.labelAnchor || "middle",
+      showLabel: index === 0 && route.showLabel !== false,
+      logicalEdgeIds: (route.segmentHitMembership && segment.logicalEdgeIds) || route.logicalEdgeIds || segment.logicalEdgeIds || [],
+      routeEdgeIds: route.segmentHitMembership && index === 0 ? route.logicalEdgeIds : undefined,
+      primaryEdgeId: route.logicalEdgeIds?.[0],
+      routeId: route.id,
+      physicalOwner: route.netGroupKey,
+      appearance: wireAppearance,
+      junctions: index === 0 ? route.junctions || [] : []
+    }));
+  });
 }
 
 function renderRange(items, start, end, renderItem) {
@@ -84,7 +90,9 @@ function createEdgePrimitive(edge, crossings, junctionPath) {
     .map((point, index) => `${index === 0 ? "M" : "L"} ${round(point.x)} ${round(point.y)}`)
     .join(" ");
   const logicalEdgeIds = edge.logicalEdgeIds || [edge.id];
+  const appearance = edge.appearance || {};
   const children = [
+    ...(appearance.ariaLabel ? [svgElement("title", {}, [svgText(appearance.ariaLabel)])] : []),
     svgElement("path", { class: "wire-hit-area", d: path, "pointer-events": "stroke" }),
     svgElement("path", { class: "wire", d: junctionPath ?? path }),
     ...crossings.flatMap(createWireBridgePrimitives),
@@ -101,12 +109,16 @@ function createEdgePrimitive(edge, crossings, junctionPath) {
     }, [svgText(edge.label)]));
   }
   return svgElement("g", {
-    class: "edge",
+    class: appearance.className ? `edge ${appearance.className}` : "edge",
     "data-edge-id": edge.primaryEdgeId || logicalEdgeIds[0] || edge.id,
     "data-route-edge-ids": edge.routeEdgeIds?.join(","),
     "data-edge-ids": logicalEdgeIds.join(","),
     "data-wire-route-id": edge.routeId || "",
-    "data-net": edge.net
+    "data-net": edge.net,
+    ...(appearance.attributes || {}),
+    ...(appearance.ariaLabel ? { "aria-label": appearance.ariaLabel, role: "img" } : {}),
+    ...(Number.isFinite(appearance.strokeWidth) && appearance.strokeWidth > 0
+      ? { style: `--wire-width:${appearance.strokeWidth}px` } : {})
   }, children);
 }
 

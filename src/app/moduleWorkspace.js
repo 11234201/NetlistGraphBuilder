@@ -7,6 +7,9 @@ import { MEASURED_GRAPH_CONTRACT } from "../contracts/measured_graph.js";
 import { applyWorkspaceOverrides, layoutWorkspaceGraphAutomatically } from "./layoutWorkspace.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
+import {
+  NETLIST_BUS_PROJECTION_VERSION, projectNetlistBuses, projectNetlistPath
+} from "../domains/netlist/netlist_bus_projection.js";
 import { createWorkspaceArtifactKey, workspaceArtifactReference } from "./workspaceArtifactCache.js";
 import { DEFAULT_FOCUSED_VIEW_POLICY } from "../foundation/view_policy.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../layout/providerDefaults.js";
@@ -61,12 +64,14 @@ export function buildModuleWorkspace(options) {
     artifactCache = null,
     artifactIdentity = null
   } = options;
+  const useBusProjection = presentationPolicy?.connectionMode === "bus" && !preserveLegacyProjection;
   const fullGraph = preparedFullGraph || buildModuleFullGraph({
     module,
     moduleLibrary,
     graphOverrides,
     cellConfig,
     cellLibrary,
+    connectionMode: presentationPolicy?.connectionMode,
     builtinCellRecognition: options.builtinCellRecognition,
     preserveLegacyProjection,
     layoutProvider,
@@ -99,6 +104,7 @@ export function buildModuleWorkspace(options) {
     providerInstance: workspaceArtifactReference(layoutProvider),
     moduleName: module?.name || null,
     preserveLegacyProjection,
+    connectionProjection: useBusProjection ? NETLIST_BUS_PROJECTION_VERSION : null,
     viewMode,
     coneRootNodeId,
     focusedRootNodeIds,
@@ -159,7 +165,7 @@ export function buildModuleWorkspace(options) {
       unroutedNets: graphOverrides?.unroutedNets,
       useFanoutHubs,
     }),
-    project: (result) => result.visibleGraph,
+    project: (result) => useBusProjection ? projectNetlistBuses(result.visibleGraph) : result.visibleGraph,
     measure: (graph) => layoutProvider?.measurementContract === MEASURED_GRAPH_CONTRACT
       ? measureNetlistGraph(graph, { cellPinPitch: layoutPolicy?.spacing?.cellPinPitch,
         cellSpacing: layoutPolicy?.spacing?.cellSpacing,
@@ -221,6 +227,7 @@ export function buildModuleFullGraph(options = {}) {
     cellLibrary: workspaceArtifactReference(cellLibrary),
     builtinCellRecognition,
     cellNamingVersion: CELL_NAMING_VERSION,
+    connectionMode: !options.preserveLegacyProjection && options.connectionMode === "bits" ? "bits" : null,
     timing,
     timingDisplayPolicy,
     timingBadgeChoices,
@@ -238,6 +245,7 @@ export function buildModuleFullGraph(options = {}) {
     cellConfig,
     cellLibrary,
     builtinCellRecognition,
+    connectionMode: options.preserveLegacyProjection ? undefined : options.connectionMode,
     timing,
     timingDisplayPolicy,
     timingBadgeChoices,
@@ -254,7 +262,8 @@ export function buildModuleFullGraph(options = {}) {
 }
 
 function withPath(graph, path) {
-  return path ? { ...graph, path, pathEdgeIds: path.edgeIds } : graph;
+  const projected = projectNetlistPath(graph, path);
+  return projected ? { ...graph, path: projected, pathEdgeIds: projected.edgeIds } : graph;
 }
 
 function isPromise(value) {

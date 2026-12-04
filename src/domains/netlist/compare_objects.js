@@ -1,15 +1,7 @@
+import { findGraphNodeByName } from "./graph_object_refs.js";
+
 export function findCompareNode(graph, kind, name, portKind = null) {
-  return graph?.nodes.find((node) => {
-    if (kind === "cell") {
-      return node.kind === "cell" && getCompareNodeName(node) === name;
-    }
-    if (kind === "port") {
-      return (node.kind === "input" || node.kind === "output")
-        && (!portKind || node.kind === portKind)
-        && getCompareNodeName(node) === name;
-    }
-    return false;
-  }) || null;
+  return ["cell", "port"].includes(kind) ? findGraphNodeByName(graph, kind === "port" && portKind ? portKind : kind, name) : null;
 }
 
 export function getCompareNodeName(node) {

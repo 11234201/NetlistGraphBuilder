@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { runBrowserTest } from "./browser_test_session.mjs";
+
+const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const source = await readFile(new URL("../fixtures/multibit/04_concat_replicate.v", import.meta.url), "utf8");
+
+await runBrowserTest(async ({ browser, url }) => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, acceptDownloads: true });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const canvas = page.locator("#schematicMount");
+  const mode = page.locator("#netlistConnectionModeSelect");
+  const bus = canvas.locator('[data-node-id^="bus-port:"]');
+  await page.goto(url);
+  await canvas.locator("svg").waitFor();
+  await page.locator("#fileInput").setInputFiles({
+    name: "04_concat_replicate.v", mimeType: "text/plain", buffer: Buffer.from(`${source}\n${source.replace("module top", "module peer")}`)
+  });
+  await bus.first().waitFor();
+  assert.equal(await mode.inputValue(), "bus");
+  assert.equal(await canvas.locator('[data-kind="output"]').count(), 3);
+
+  async function setMode(value) {
+    for (const menu of await mode.locator("xpath=ancestor::details").all()) {
+      if (!await menu.evaluate((element) => element.open)) await menu.locator(":scope > summary").click();
+    }
+    await mode.selectOption(value);
+  }
+  await setMode("bits");
+  await bus.first().waitFor({ state: "detached" });
+  await canvas.locator('[data-label="y_rep[0]"]').waitFor();
+  assert.equal(await canvas.locator('[data-kind="output"]').count(), 41);
+  await page.reload();
+  await canvas.locator('[data-label="y_rep[0]"]').waitFor();
+  assert.equal(await mode.inputValue(), "bits");
+  await setMode("bus");
+  await bus.first().waitFor();
+  assert.equal(await canvas.locator('[data-kind="output"]').count(), 3);
+
+  const save = page.locator("#saveGoldenButton");
+  for (const menu of await save.locator("xpath=ancestor::details").all()) {
+    if (!await menu.evaluate((element) => element.open)) await menu.locator(":scope > summary").click();
+  }
+  const downloaded = page.waitForEvent("download");
+  await save.click();
+  const golden = JSON.parse(await readFile(await (await downloaded).path(), "utf8"));
+  assert.equal(golden.version, 5);
+  assert.deepEqual(golden.projection, { connectionMode: "bus", version: 1 });
+  assert.equal(golden.layoutOptions.display.presentationPolicy.connectionMode, "bus");
+
+  await page.locator("#moduleBackButton").evaluate((element) => element.click());
+  await canvas.locator('[data-label="y_rep[0]"]').waitFor();
+  assert.equal(await mode.inputValue(), "bits");
+  await page.locator("#moduleForwardButton").evaluate((element) => element.click());
+  await bus.first().waitFor();
+  assert.equal(await mode.inputValue(), "bus");
+
+  await page.locator("#compareButton").evaluate((element) => element.click());
+  const left = page.locator("#leftSchematicMount"), right = page.locator("#rightSchematicMount");
+  await left.locator('[data-node-id^="bus-port:"]').first().waitFor();
+  await right.locator('[data-node-id^="bus-port:"]').first().waitFor();
+  await setMode("bits");
+  await left.locator('[data-label="y_rep[0]"]').waitFor();
+  await right.locator('[data-label="y_rep[0]"]').waitFor();
+  await page.locator("#compareButton").evaluate((element) => element.click());
+  await page.locator("#compareMount").waitFor({ state: "hidden" });
+  await bus.first().waitFor();
+  assert.equal(await mode.inputValue(), "bus", "Compare mode must not replace the hidden Single preference");
+  await page.locator("#compareButton").evaluate((element) => element.click());
+  await left.locator('[data-label="y_rep[0]"]').waitFor();
+  await right.locator('[data-label="y_rep[0]"]').waitFor();
+  assert.equal(await mode.inputValue(), "bits");
+  await setMode("bus");
+  await left.locator('[data-node-id^="bus-port:"]').first().waitFor();
+  await page.locator("#moduleBackButton").evaluate((element) => element.click());
+  await left.locator('[data-label="y_rep[0]"]').waitFor();
+  assert.equal(await mode.inputValue(), "bits");
+  await page.locator("#moduleForwardButton").evaluate((element) => element.click());
+  await left.locator('[data-node-id^="bus-port:"]').first().waitFor();
+  assert.equal(await mode.inputValue(), "bus");
+  await setMode("bits");
+  await left.locator('[data-label="y_rep[0]"]').waitFor();
+  await right.locator('[data-label="y_rep[0]"]').waitFor();
+  await page.reload();
+  await bus.first().waitFor();
+  assert.equal(await mode.inputValue(), "bus", "refresh restores the Single scope");
+  await page.locator("#compareButton").evaluate((element) => element.click());
+  await left.locator('[data-label="y_rep[0]"]').waitFor();
+  await right.locator('[data-label="y_rep[0]"]').waitFor();
+  assert.equal(await mode.inputValue(), "bits", "Compare mode survives refresh and re-entry without Show Path");
+  await page.locator("#goldenInput").setInputFiles({
+    name: "bus-golden.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(golden))
+  });
+  await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Loaded Golden"));
+  await bus.first().waitFor();
+  assert.equal(await mode.inputValue(), "bus");
+  assert.deepEqual(errors, []);
+  await page.close();
+}, { root, chromium, executablePath: process.env.NGB_CHROME });
+
+console.log("Bus and bit layouts passed in Single and Compare, including scope isolation, refresh/re-entry, history, and Golden restore.");

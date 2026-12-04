@@ -4,12 +4,17 @@ import { cloneNetRoutingOverrides } from "./net_routing.js";
 import { normalizeLayoutPolicy } from "../../layout/layoutPolicy.js";
 import { normalizeFocusedRootIds as normalizePolicyRoots } from "../../foundation/view_policy.js";
 import { isObjectRef } from "../../contracts/object_ref.js";
+import { NETLIST_BUS_PROJECTION_VERSION } from "./netlist_bus_projection.js";
 
 export function createLayoutGolden(graph, options = {}) {
   const identity = options.identity || {};
+  const display = options.layoutOptions?.display;
+  const projection = display?.presentationPolicy?.connectionMode
+    ? { connectionMode: display.presentationPolicy.connectionMode, version: NETLIST_BUS_PROJECTION_VERSION } : null;
   return {
     kind: "netlist-layout-golden",
-    version: options.layoutOptions?.display?.showPath || options.layoutOptions?.display?.occurrenceContext ? 4 : 3,
+    version: projection ? 5 : display?.showPath || display?.occurrenceContext ? 4 : 3,
+    ...(projection ? { projection } : {}),
     domainId: identity.domainId || "netlist",
     documentId: identity.documentId || null,
     unitId: identity.unitId || graph.moduleName,
@@ -59,13 +64,13 @@ export function parseLayoutGolden(value) {
     throw new Error("Not a Netlist Graph Builder layout Golden");
   }
   const version = Number(golden.version);
-  if (!Number.isInteger(version) || version < 1 || version > 4) {
+  if (!Number.isInteger(version) || version < 1 || version > 5) {
     throw new Error(`Unsupported Golden version: ${golden.version ?? "missing"}`);
   }
   if (typeof golden.moduleName !== "string" || golden.moduleName.length === 0) {
     throw new Error("Golden moduleName is missing");
   }
-  if (!Array.isArray(golden.nodes) || (golden.nodes.length === 0 && !(version === 4 && golden.layoutOptions?.display?.showPath?.enabled))) {
+  if (!Array.isArray(golden.nodes) || (golden.nodes.length === 0 && !(version >= 4 && golden.layoutOptions?.display?.showPath?.enabled))) {
     throw new Error("Golden does not contain layout nodes");
   }
   return golden;
@@ -99,6 +104,9 @@ export function getLayoutGoldenState(value) {
 
   return {
     golden,
+    projection: golden.version >= 5 && isRecord(golden.projection) ? {
+      connectionMode: golden.projection.connectionMode, version: golden.projection.version
+    } : { connectionMode: "legacy", version: 0 },
     identity: {
       domainId: golden.domainId || "netlist",
       documentId: typeof golden.documentId === "string" ? golden.documentId : null,
@@ -125,7 +133,8 @@ export function getLayoutGoldenState(value) {
     timingBadgeChoices: cloneJsonRecord(layoutOptions.timingBadgeChoices),
     timingBadgePositions: cloneStringRecord(layoutOptions.timingBadgePositions),
     display: {
-      ...(golden.version === 4 ? { showPath: normalizeShowPath(display.showPath), occurrenceContext: typeof display.occurrenceContext?.rootModuleName === "string" &&
+      ...(golden.version >= 5 && isRecord(display.presentationPolicy) ? { presentationPolicy: display.presentationPolicy } : {}),
+      ...(golden.version >= 4 ? { showPath: normalizeShowPath(display.showPath), occurrenceContext: typeof display.occurrenceContext?.rootModuleName === "string" &&
         Array.isArray(display.occurrenceContext.occurrencePath) && display.occurrenceContext.occurrencePath.every((part) => typeof part === "string")
         ? { rootModuleName: display.occurrenceContext.rootModuleName, occurrencePath: [...display.occurrenceContext.occurrencePath] } : null } : {}),
       viewMode: normalizeViewMode(display.viewMode),

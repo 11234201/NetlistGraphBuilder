@@ -5,6 +5,7 @@ import { normalizeShowPath } from "../contracts/show_path.js";
 import { comparePathSnapshot } from "./sessionState.js";
 import { copyBrowserText } from "../platform/browser_clipboard.js";
 import { paintSchematicSelection } from "../ui/schematic_selection_controller.js";
+import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
 import { withSchematicExportHighlights } from "../ui/schematic_export_highlights.js";
 import { bindShowPath } from "../ui/show_path_controller.js";
 import { netlistPathContext } from "./show_path_context.js";
@@ -98,12 +99,12 @@ export function createWorkbenchControllers({ state, getElements, services, route
       actions.refreshCompareSelection();
     }
   };
-  function validateSavedPath(value, module, occurrence, graphOverrides = state.graphOverrides) {
+  function validateSavedPath(value, module, occurrence, graphOverrides = state.graphOverrides, connectionMode) {
     if (!value) return;
     const query = normalizeShowPath(value);
     if (!query) return;
     const full = buildModuleFullGraph({ module, moduleLibrary: state.design.modules, graphOverrides, cellConfig: state.cellConfig,
-      cellLibrary: services.readCellLibrary?.(), showAliases: state.showAliases,
+      cellLibrary: services.readCellLibrary?.(), showAliases: state.showAliases, connectionMode,
       layoutProvider: services.getCurrentLayoutProvider(),
       occurrenceRootModuleName: occurrence?.rootModuleName || null,
       occurrencePath: occurrence?.occurrencePath });
@@ -153,12 +154,16 @@ export function createWorkbenchControllers({ state, getElements, services, route
       canPersist: () => !getElements().canvas?.matches?.(".is-panning,.is-node-dragging,.is-view-interacting")
     } : {}),
     ...(owner === "inspector" ? { netRouting, refreshAnalysis: () => structure?.refresh(),
+      readSelection: side => (side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState()).selectedObjectRef,
       logCellTiming: (side, details) => writeTimingLog(services.logProcess, "info", `Missing timing for ${details.instance}`,
         { operation: "timing.inspect-cell", code: "timing.cell-without-timing", view: side ? "compare" : "single", side, ...details }),
       inspectAnalysis: (side, id) => structure?.inspect(side, id) } : {}),
     ...(owner === "workspace-render" ? { mounted(mount) {
       if (mount === getElements().mount && !state.compare.active) {
-        paintSchematicSelection(mount, state.selectedNodeId, state.selectedNet);
+        const selected = services.singleViewSession?.readState().selectedObjectRef;
+        paintSchematicSelection(mount, findGraphNodeById(state.graph, state.selectedNodeId)?.id || state.selectedNodeId, state.selectedNet,
+          { edgeIds: state.selectedNet ? findGraphNetEdges(state.graph, state.selectedNet).map(edge => edge.id) : [],
+            ...(selected && selected.kind !== "net" ? { nodeIds: findGraphNodesByName(state.graph, selected.kind, selected.localId, selected.occurrencePath).map(node => node.id) } : {}) });
       }
       structure?.refresh(mount);
     } } : {}),
@@ -338,7 +343,7 @@ const ALL_COMPARE_FIELDS = Object.freeze([
   "focusedRootsSynchronized", "fullGraphs", "graphOverrides", "graphs", "layout", "layoutAbortController",
   "leftModuleName", "nodePositions", "nodeSizes", "outputName", "rightModuleName", "scenes", "selectedKind",
   "activeSide", "selectedName", "selectedSide", "selectedObjectRefs", "selectionSynchronized", "sideTiming", "sideTimingLabels", "singleWorkspaceInvalidated", "synchronized", "timingBadgeChoices",
-  "timingBadgePositions", "transforms", "wholeRequested", "workspaceIdentity"
+  "timingBadgePositions", "transforms", "wholeRequested", "workspaceIdentity", "presentationPolicies"
 ]);
 
 const COMPARE_FIELDS_BY_CONTROLLER = Object.freeze({
@@ -356,7 +361,7 @@ const COMPARE_FIELDS_BY_CONTROLLER = Object.freeze({
   "module-navigation": ["active"],
   "presentation": ["active", "graphs", "scenes"],
   "selection-navigation": ["active", "graphs", "selectedSide"],
-  "session-persistence": ["focusedRootsSynchronized", "selectionSynchronized", "synchronized"],
+  "session-persistence": ["focusedRootsSynchronized", "selectionSynchronized", "synchronized", "presentationPolicies"],
   "state-commands": ["graphOverrides", "nodePositions", "nodeSizes"],
   "view-controls": ["active", "activeSide", "focusedRootNodeIds", "focusedRootsSynchronized", "outputName", "selectedKind", "selectedName", "synchronized", "wholeRequested"],
   "workspace-render": ["active", "leftModuleName", "rightModuleName", "singleWorkspaceInvalidated"]

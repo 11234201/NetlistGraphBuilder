@@ -88,6 +88,9 @@ export function createModuleConnectionResolver(module, options = {}) {
   const diagnostics = [], diagnosticKeys = new Set(), requests = [], pinRequests = new WeakMap(), portRequests = new WeakMap();
   const assignRequests = new WeakMap(), assignRequestList = [], referenceRequests = new WeakMap();
   const selectedRoots = new Set(options.forceDetailedSignals || []), literalNames = new Set();
+  if (options.connectionMode === "bits") {
+    for (const [name, declaration] of declarations) if (declaration.range?.width > 1 || declaration.rangeExpression) selectedRoots.add(name);
+  }
   let reservedBits = 0, materializedBits = 0;
   const report = (code, sequence, reason, extra = {}) => {
     const net = sequence?.rootName || (sequence?.kind === "literal" ? "literal" : "");

@@ -656,8 +656,8 @@ body.is-dragging-files .drop-overlay {
 .compare-side .schematic-svg { touch-action: none; }
 .node.is-compare-match .node-shape { stroke: #0f766e; stroke-width: 2.2; }
 .node.is-compare-unmatched .node-shape { stroke: #dc2626; stroke-width: 2.2; stroke-dasharray: 5 3; }
-.edge.is-compare-match .wire { stroke: #0f766e; stroke-width: 2.2; }
-.edge.is-compare-unmatched .wire { stroke: #dc2626; stroke-width: 2.2; stroke-dasharray: 5 3; }
+.edge.is-compare-match .wire { stroke: #0f766e; stroke-width: max(2.2px, var(--wire-width, 1.6px)); }
+.edge.is-compare-unmatched .wire { stroke: #dc2626; stroke-width: max(2.2px, var(--wire-width, 1.6px)); stroke-dasharray: 5 3; }
 
 .is-low-detail .wire-label,
 .is-low-detail .pin-label,
@@ -1507,7 +1507,7 @@ body.is-dragging-files .drop-overlay {
 .wire {
   fill: none;
   stroke: var(--wire);
-  stroke-width: 1.6;
+  stroke-width: var(--wire-width, 1.6px);
 }
 
 .wire-hit-area {
@@ -1522,13 +1522,13 @@ body.is-dragging-files .drop-overlay {
 .wire-bridge {
   fill: none;
   stroke: var(--wire);
-  stroke-width: 1.6;
+  stroke-width: var(--wire-width, 1.6px);
 }
 
 .wire-bridge-cutout {
   fill: none;
   stroke: #f4f6f8;
-  stroke-width: 5;
+  stroke-width: max(5px, calc(var(--wire-width, 1.6px) + 3px));
   stroke-linecap: round;
 }
 
@@ -1696,7 +1696,7 @@ body.is-dragging-files .drop-overlay {
 .edge.is-compare-counterpart .wire,
 .edge.is-selected .wire {
   stroke: var(--selected);
-  stroke-width: 2.6;
+  stroke-width: max(2.6px, var(--wire-width, 1.6px));
 }
 
 .status-bar {
@@ -2195,7 +2195,8 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 [data-recon-role="b"] { --recon-color: #b45a16; }
 [data-recon-role="shared"] { --recon-color: #833fa4; }
 [data-recon-role="region"] { --recon-color: #368577; }
-.node[data-recon-role] .node-shape, .edge[data-recon-role] .wire { stroke: var(--recon-color); stroke-width: 3.2; }
+.node[data-recon-role] .node-shape { stroke: var(--recon-color); stroke-width: 3.2; }
+.edge[data-recon-role] .wire { stroke: var(--recon-color); stroke-width: max(3.2px, var(--wire-width, 1.6px)); }
 .aig-analysis-legend { font-size: 12px; }
 .compare-side-menu summary { padding: 3px 7px; font-size: 11px; }
 .compare-side-timing-status { margin: 2px 8px 4px; overflow-wrap: anywhere; }

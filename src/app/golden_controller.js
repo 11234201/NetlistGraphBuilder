@@ -8,6 +8,8 @@ import { createEmptyGraphOverrides } from "./appState.js";
 import { resolveLayoutGoldenModule, applyLayoutGoldenState } from "./layoutGoldenImport.js";
 import { compareLayoutGraphs, createLayoutGolden } from "../domains/netlist/layout_golden.js";
 import { prepareGoldenWorkspace } from "../domains/netlist/golden_geometry.js";
+import { NETLIST_BUS_PROJECTION_VERSION } from "../domains/netlist/netlist_bus_projection.js";
+import { NETLIST_CONNECTION_MODES, normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
 import { createSourceIdentity } from "../persistence/source_identity.js";
 import { findCompareNode } from "./compareWorkspace.js";
 import { errorMessage } from "../foundation/log_details.js";
@@ -97,7 +99,8 @@ export function createGoldenController({ state, elements, services, exportScene 
     const module = resolveLayoutGoldenModule(state.design, imported, currentPersistenceIdentity());
     let geometryReset = false;
 
-    if (imported.display.showPath) validateSavedPath?.(imported.display.showPath, module, imported.display.occurrenceContext, imported.graphOverrides);
+    if (imported.display.showPath) validateSavedPath?.(imported.display.showPath, module, imported.display.occurrenceContext,
+      imported.graphOverrides, imported.projection?.connectionMode);
     if (state.compare.active) services.exitCompareView({ deferSingleRender: true });
     const occurrence = imported.display.occurrenceContext;
     if (state.currentModule?.name !== module.name || imported.display.showPath || occurrence) {
@@ -106,6 +109,15 @@ export function createGoldenController({ state, elements, services, exportScene 
     }
     warnLegacyCollapse(imported.display, services.logProcess, "golden.restore");
     applyLayoutGoldenState(state, imported, (value) => services.singleViewSession.importNavigation(value));
+    const savedProjection = imported.projection;
+    const hasCurrentProjection = savedProjection?.version === NETLIST_BUS_PROJECTION_VERSION &&
+      NETLIST_CONNECTION_MODES.includes(savedProjection.connectionMode);
+    if (hasCurrentProjection) {
+      services.singleViewSession.importState({ presentationPolicy: normalizeNetlistPresentationPolicy({
+        ...state.presentationPolicy, ...imported.display.presentationPolicy, connectionMode: savedProjection.connectionMode
+      }) });
+      if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = savedProjection.connectionMode;
+    }
     elements.coneDepthInput.value = String(state.coneDepth);
     elements.faninDepthInput.value = String(state.faninDepth);
     elements.fanoutDepthInput.value = String(state.fanoutDepth);
@@ -117,7 +129,23 @@ export function createGoldenController({ state, elements, services, exportScene 
       readyMessage: `Loaded Golden ${label}: ${state.nodePositions.size} node position(s)`,
       prepareWorkspace: prepareGoldenWorkspace,
       onWorkspaceCommit: (workspace, context) => {
-        if (!workspace.goldenGeometryRecovery) return;
+        if (!workspace.goldenGeometryRecovery) {
+          if (!hasCurrentProjection) {
+            const ids = new Set(workspace.autoGraph.nodes.map((node) => node.id));
+            const nodePositions = new Map([...state.nodePositions].filter(([id]) => ids.has(id)));
+            const nodeSizes = new Map([...state.nodeSizes].filter(([id]) => ids.has(id)));
+            const skipped = state.nodePositions.size - nodePositions.size;
+            if (skipped || nodeSizes.size !== state.nodeSizes.size) {
+              services.singleViewSession.importState({ overrides: { nodePositions, nodeSizes, graphOverrides: state.graphOverrides } });
+              writeProcessLogSafely(services.logProcess, "info", "import", "Migrated compatible Golden coordinates", {
+                operation: "golden.restore", code: "golden.projection-migrated", fileName: label,
+                documentId: state.document?.documentId, moduleName: module.name, skipped,
+                outcome: "compatible-coordinates", ...context
+              });
+            }
+          }
+          return;
+        }
         geometryReset = true;
         services.singleViewSession.importState({ overrides: {
           nodePositions: new Map(), nodeSizes: new Map(), graphOverrides: state.graphOverrides
@@ -176,6 +204,7 @@ export function createGoldenController({ state, elements, services, exportScene 
           faninDepth: state.faninDepth,
           fanoutDepth: state.fanoutDepth,
           useFanoutHubs: state.useFanoutHubs,
+          presentationPolicy: normalizeNetlistPresentationPolicy(state.presentationPolicy),
         }
       },
       svgSnapshot: renderSvgScene(state.scene)
@@ -247,14 +276,14 @@ export const goldenPorts = Object.freeze({
     "compare", "compareWorkspaces", "coneDepth", "coneRootNodeId",
     "currentModule", "currentSource", "currentSourceLabel", "design", "document",
     "faninDepth", "fanoutDepth", "focusedRootNodeIds", "focusedRootRefs", "fullGraph", "graph", "showPath",
-    "graphOverrides", "layoutPolicy", "moduleWorkspaces", "nodePositions", "nodeSizes",
+    "graphOverrides", "layoutPolicy", "moduleWorkspaces", "nodePositions", "nodeSizes", "presentationPolicy",
     "occurrenceContext", "restoringViewHistory", "scene", "searchResults", "selectedNet",
     "selectedNodeId", "singleWorkspaceIdentity", "sourceIdentity", "timing", "timingBadgeChoices", "timingBadgePositions",
     "useFanoutHubs", "viewHistory", "viewMode", "workspaceArtifactCache"
   ],
   elements: [
     "adjustLayoutButton", "canvas", "coneDepthInput", "exportSvgButton", "faninDepthInput", "fanoutDepthInput",
-    "resetLayoutButton", "saveGoldenButton"
+    "netlistConnectionModeSelect", "resetLayoutButton", "saveGoldenButton"
   ],
   services: [
     "singleViewSession",

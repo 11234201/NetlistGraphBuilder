@@ -64,7 +64,7 @@ export function buildSchematicGraph(module, options = {}) {
       resolveRange: () => ({ status: "unknown", range: null })
     };
   }
-  const resolver = createModuleConnectionResolver(module, { parameterEnvironment });
+  const resolver = createModuleConnectionResolver(module, { parameterEnvironment, connectionMode: options.connectionMode });
   const signalFacts = createGraphSignalConnections(module, resolver);
   const endpointByName = new Map();
   const rememberEndpoint = (endpoint) => {

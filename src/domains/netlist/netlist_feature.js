@@ -1,6 +1,7 @@
 import { netlistPathIndex } from "./show_path.js";
 import { buildWorkspaceGraph } from "./netlist_graph_projection.js";
 import { queryNetlistView } from "./netlist_view_query.js";
+import { projectNetlistBuses, projectNetlistPath } from "./netlist_bus_projection.js";
 import { graphNodeToObjectRef } from "./graph_object_refs.js";
 import { createDocumentEnvelope, normalizeSourceInput } from "../../contracts/document.js";
 import { defineDomainFeature } from "../../contracts/domain_feature.js";
@@ -102,6 +103,7 @@ export const netlistFeature = defineDomainFeature({
       moduleLibrary: document.model.modules,
       graphOverrides: options.graphOverrides,
       cellConfig: options.cellConfig,
+      connectionMode: options.presentationPolicy?.connectionMode,
       cellLibrary: options.cellLibrary,
       builtinCellRecognition: options.builtinCellRecognition,
       preserveLegacyProjection: options.preserveLegacyProjection,
@@ -113,13 +115,16 @@ export const netlistFeature = defineDomainFeature({
       occurrenceRootModuleName: options.occurrenceRootModuleName || null,
       occurrencePath: options.occurrencePath
     });
-    const { visibleGraph, path } = queryNetlistView(fullGraph, {
+    const result = queryNetlistView(fullGraph, {
       ...normalizedQuery,
       preserveLegacyProjection: options.preserveLegacyProjection === true
     }, {
       ...options.transforms,
       unroutedNets: options.graphOverrides?.unroutedNets
     });
+    const visibleGraph = options.presentationPolicy?.connectionMode === "bus" && !options.preserveLegacyProjection
+      ? projectNetlistBuses(result.visibleGraph) : result.visibleGraph;
+    const path = projectNetlistPath(visibleGraph, result.path);
     return {
       fullGraph,
       visibleGraph: path ? { ...visibleGraph, path, pathEdgeIds: path.edgeIds } : visibleGraph, path,
@@ -155,6 +160,10 @@ function createProjectionMap(documentId, unitId, sourceGraph, visibleGraph) {
     const sourceRef = sourceRefById.get(node.id);
     if (sourceRef) {
       projectionMap.set(node.id, sourceRef);
+      continue;
+    }
+    if (node.logicalNodeIds?.length && node.ref?.name && ["input", "output"].includes(node.kind)) {
+      projectionMap.set(node.id, createObjectRef({ documentId, unitId, kind: "port", localId: node.ref.name }));
       continue;
     }
     if (["focus-input", "focus-output", "hub"].includes(node.kind) && node.ref?.name) {

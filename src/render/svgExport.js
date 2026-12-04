@@ -4,9 +4,9 @@ import { levelText, pathBoundaryReportLines } from "../contracts/show_path.js";
 const EXPORT_CSS = `
 :root { --wire: #64748b; --selected: #c2410c; }
 .schematic-svg { background: #f4f6f8; font-family: "Segoe UI", Arial, sans-serif; }
-.wire, .wire-bridge { fill: none; stroke: var(--wire); stroke-width: 1.6; }
+.wire, .wire-bridge { fill: none; stroke: var(--wire); stroke-width: var(--wire-width, 1.6px); }
 .wire-hit-area { fill: none; stroke: transparent; stroke-width: 14; }
-.wire-bridge-cutout { fill: none; stroke: #f4f6f8; stroke-width: 5; stroke-linecap: round; }
+.wire-bridge-cutout { fill: none; stroke: #f4f6f8; stroke-width: max(5px, calc(var(--wire-width, 1.6px) + 3px)); stroke-linecap: round; }
 .wire-label { font-size: 11px; fill: #475569; paint-order: stroke; stroke: #f8fafc; stroke-width: 4px; stroke-linejoin: round; }
 .wire-junction { fill: var(--wire); }
 .node-shape { fill: #fdfefe; stroke: #334155; stroke-width: 1.4; }
@@ -15,8 +15,8 @@ const EXPORT_CSS = `
 .gate-port-lead { stroke: #334155; stroke-width: 1.4; }
 .node.is-compare-match .node-shape { stroke: #0f766e; stroke-width: 2.2; }
 .node.is-compare-unmatched .node-shape { stroke: #dc2626; stroke-width: 2.2; stroke-dasharray: 5 3; }
-.edge.is-compare-match .wire { stroke: #0f766e; stroke-width: 2.2; }
-.edge.is-compare-unmatched .wire { stroke: #dc2626; stroke-width: 2.2; stroke-dasharray: 5 3; }
+.edge.is-compare-match .wire { stroke: #0f766e; stroke-width: max(2.2px, var(--wire-width, 1.6px)); }
+.edge.is-compare-unmatched .wire { stroke: #dc2626; stroke-width: max(2.2px, var(--wire-width, 1.6px)); stroke-dasharray: 5 3; }
 .node.input .node-shape { fill: #e7f3f4; stroke: #1f7a8c; }
 .node.output .node-shape { fill: #fff7e6; stroke: #b7791f; }
 .node.focus-input .node-shape, .node.focus-output .node-shape { fill: #f5f3ff; stroke: #7c3aed; stroke-dasharray: 5 3; }
@@ -45,12 +45,13 @@ const EXPORT_CSS = `
 .node.blackbox .node-selection-outline { stroke-dasharray: 6 3; }
 .node.constant .node-selection-outline, .node.implicit .node-selection-outline { stroke-dasharray: 4 3; }
 .node.focus-input .node-selection-outline, .node.focus-output .node-selection-outline { stroke-dasharray: 5 3; }
-.edge:is(.is-selected,.is-compare-counterpart) .wire, .wire.is-selected { stroke: var(--selected); stroke-width: 2.6; }
+.edge:is(.is-selected,.is-compare-counterpart) .wire, .wire.is-selected { stroke: var(--selected); stroke-width: max(2.6px, var(--wire-width, 1.6px)); }
 [data-recon-role="a"] { --recon-color: #1776c8; }
 [data-recon-role="b"] { --recon-color: #b45a16; }
 [data-recon-role="shared"] { --recon-color: #833fa4; }
 [data-recon-role="region"] { --recon-color: #368577; }
-.node[data-recon-role] .node-shape, .edge[data-recon-role] .wire { stroke: var(--recon-color); stroke-width: 3.2; }
+.node[data-recon-role] .node-shape { stroke: var(--recon-color); stroke-width: 3.2; }
+.edge[data-recon-role] .wire { stroke: var(--recon-color); stroke-width: max(3.2px, var(--wire-width, 1.6px)); }
 `;
 
 export function createStandaloneSvg(svgMarkup, path, scope = "", display = {}) {

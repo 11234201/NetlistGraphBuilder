@@ -6,6 +6,7 @@ import { importViewState, initialViewState, compareSideViewState, projectCompare
 import { createViewCommandHandlers } from "../application/view_commands.js";
 import { createObjectRef } from "../contracts/object_ref.js";
 import { hasProjectedValueChange } from "../foundation/structured_value.js";
+import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 
 export function createCompareViewSessionBridge({
   state,
@@ -19,19 +20,21 @@ export function createCompareViewSessionBridge({
   const pendingNavigation = new Map();
   const initialStates = Object.fromEntries(["left", "right"].map((side) => [side,
     initialViewState({ ...compareSideViewState(state.compare, side), layoutPolicy: state.layoutPolicy,
-      presentationPolicy: state.presentationPolicy })]));
+      presentationPolicy: scopedPresentationPolicy(state.presentationPolicy, state.compare.presentationPolicies?.[side]) })]));
   for (const side of ["left", "right"]) projectCompareViewState(state.compare, side, initialStates[side]);
-  const policies = () => {
-    const source = sessions.get("single:primary") || initialStates.left;
-    return { layoutPolicy: source.layoutPolicy, presentationPolicy: source.presentationPolicy };
+  const policies = (side, current) => {
+    const source = sessions.get("single:primary") || state;
+    return { layoutPolicy: source.layoutPolicy,
+      presentationPolicy: scopedPresentationPolicy(source.presentationPolicy, (current || initialStates[side]).presentationPolicy) };
   };
   // Shared product policies are copied from the canonical Single session when
   // they change, never inferred from a legacy field during pointer commands.
   sessions.subscribe((next) => {
     if (next?.sessionId !== "single:primary") return;
-    const patch = { layoutPolicy: next.layoutPolicy, presentationPolicy: next.presentationPolicy };
     for (const side of ["left", "right"]) {
       const current = sessions.get(sessionIdFor(side));
+      const patch = { layoutPolicy: next.layoutPolicy,
+        presentationPolicy: scopedPresentationPolicy(next.presentationPolicy, current?.presentationPolicy) };
       if (!current || current.documentId !== next.documentId || !hasProjectedValueChange(current, patch)) continue;
       project(side, sessions.update(current.sessionId, () => patch, {
         invalidateComputation: hasProjectedValueChange(current, { layoutPolicy: next.layoutPolicy })
@@ -52,6 +55,9 @@ export function createCompareViewSessionBridge({
   });
 
   function project(side, session, select = false) {
+    if (initialStates[side].presentationPolicy !== session.presentationPolicy) initialStates[side] = Object.freeze({
+      ...initialStates[side], presentationPolicy: session.presentationPolicy
+    });
     ensureProjectionContainers(state.compare);
     state.compare.showPath = { ...state.compare.showPath, [side]: session.showPath || null };
     projectCompareViewState(state.compare, side, session);
@@ -91,18 +97,24 @@ export function createCompareViewSessionBridge({
       viewMode: snapshot.focusedRootNodeIds.length > 0 ? "focused" : "whole",
       ...navigation,
       ...(current ? initialViewState() : initialStates[side]),
-      ...policies()
+      ...policies(side, current)
     });
     project(side, session);
     return session;
   }
 
   function importState(side, value = {}) {
+    if (!getDocumentId() || !state.compare[`${side}ModuleName`]) {
+      initialStates[side] = initialViewState({ ...initialStates[side], ...importViewState(value, initialStates[side]) });
+      projectCompareViewState(state.compare, side, initialStates[side]);
+      return initialStates[side];
+    }
     const current = ensure(side);
     const patch = importViewState(value, current);
     const next = hasProjectedValueChange(current, patch)
       ? sessions.update(current.sessionId, () => patch, {
-        invalidateComputation: Boolean(patch.layoutPolicy || patch.overrides)
+        invalidateComputation: Boolean(patch.layoutPolicy || patch.overrides ||
+          (patch.presentationPolicy && patch.presentationPolicy.connectionMode !== current.presentationPolicy?.connectionMode))
       }) : current;
     project(side, next);
     return next;
@@ -178,8 +190,9 @@ export function createCompareViewSessionBridge({
     resetState() {
       pendingNavigation.clear();
       for (const side of ["left", "right"]) {
+        const previous = sessions.get(sessionIdFor(side)) || initialStates[side];
         sessions.close(sessionIdFor(side));
-        initialStates[side] = initialViewState();
+        initialStates[side] = initialViewState({ presentationPolicy: previous.presentationPolicy });
         project(side, { ...initialStates[side], focusedRootRefs: [], activeFocusedRootRef: null, selectedObjectRef: null });
       }
     },

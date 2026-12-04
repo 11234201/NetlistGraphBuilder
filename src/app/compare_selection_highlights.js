@@ -1,4 +1,4 @@
-import { findCompareNode } from "../domains/netlist/compare_objects.js";
+import { findGraphNetEdges, findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
 
 // A counterpart highlight is a visual match. Only the explicitly selected
 // object belongs to that side's ViewSession.
@@ -13,12 +13,14 @@ export function renderCompareSelectionHighlights({ compare, elements, readSelect
     function highlight(ref, className) {
       if (!ref) return;
       if (ref.kind === "net") {
+        const ids = new Set(findGraphNetEdges(graph, ref.localId).map(edge => edge.id));
         for (const edge of mount.querySelectorAll(".edge")) {
-          if (edge.dataset.net === ref.localId) edge.classList.add(className);
+          if (edge.dataset.net === ref.localId || edge.dataset.edgeId && ids.has(edge.dataset.edgeId)) edge.classList.add(className);
         }
       } else {
-        const node = findCompareNode(graph, ref.kind, ref.localId);
-        if (node) mount.querySelector(`[data-node-id="${escape(node.id)}"]`)?.classList.add(className);
+        for (const node of findGraphNodesByName(graph, ref.kind, ref.localId, ref.occurrencePath)) {
+          mount.querySelector(`[data-node-id="${escape(node.id)}"]`)?.classList.add(className);
+        }
       }
     }
     highlight(readSelection(side), "is-selected");

@@ -6,11 +6,14 @@ import { validateLayoutGraph } from "../src/layout/layoutValidator.js";
 import { buildSchematicGraph } from "../src/netlist/graph.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
 import { getProductLayoutProvider, layoutProductGraph } from "./layout_product_graph.mjs";
+import { projectNetlistBuses } from "../src/domains/netlist/netlist_bus_projection.js";
 
 const input = process.argv[2];
 const hardInvariants = process.argv.includes("--hard") || process.env.MAPPED_HARD_INVARIANTS === "1";
 const providerId = process.env.MAPPED_CASE_PROVIDER || DEFAULT_LAYOUT_PROVIDER_ID;
+const connectionMode = process.env.MAPPED_CASE_CONNECTION_MODE || "bus";
 if (!input) throw new Error("usage: node tools/test-one-mapped-case.mjs <netlist.v> [--no-collapse] [--hard]");
+if (!["bus", "bits"].includes(connectionMode)) throw new Error(`Unsupported connection mode: ${connectionMode}`);
 
 const source = await readFile(input, "utf8");
 const parseStarted = performance.now();
@@ -22,8 +25,9 @@ if (!module) throw new Error(`No Verilog module found in ${input}`);
 
 const graphStarted = performance.now();
 console.error("stage=graph");
-const rawGraph = buildSchematicGraph(module);
-const graph = applyWorkspaceGraphTransforms(rawGraph);
+const rawGraph = buildSchematicGraph(module, { connectionMode });
+const transformed = applyWorkspaceGraphTransforms(rawGraph);
+const graph = connectionMode === "bus" ? projectNetlistBuses(transformed) : transformed;
 const graphMs = performance.now() - graphStarted;
 const layoutStarted = performance.now();
 console.error("stage=layout");
@@ -48,6 +52,7 @@ const edgeById = new Map(laidOut.edges.map((edge) => [String(edge.id), edge]));
 console.log(JSON.stringify({
   input,
   providerId,
+  connectionMode,
   measurementContract: provider.measurementContract || "legacy",
   bytes: Buffer.byteLength(source),
   cells: module.cells.length,

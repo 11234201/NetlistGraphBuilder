@@ -16,7 +16,26 @@ function sceneOptions(graph, options) {
   return {
     ...options,
     wireCrossingStyle: resolveNetlistWireCrossingStyle(graph),
+    createWireAppearance: createWireAppearanceReader(graph),
     createNodePrimitive: (node) => createNetlistNodePrimitive(node, presentationPolicy)
+  };
+}
+
+function createWireAppearanceReader(graph) {
+  if (!(graph.edges || []).some(edge => (edge.busWidth ?? edge.signalSpan?.width) > 1)) return undefined;
+  const byId = new Map((graph.edges || []).map(edge => [String(edge.id), edge]));
+  return wire => {
+    const members = wire.logicalEdgeIds ? wire.logicalEdgeIds.map(id => byId.get(String(id))) : [wire];
+    const widths = new Set(members.map(edge => {
+      const width = edge?.busWidth ?? edge?.signalSpan?.width;
+      return Number.isSafeInteger(width) && width > 0 ? width : null;
+    }));
+    const width = Number.isSafeInteger(wire.busWidth) && wire.busWidth > 0 ? wire.busWidth
+      : widths.size === 1 ? widths.values().next().value : null;
+    if (!(width > 1)) return null;
+    const label = String(wire.label || members.find(edge => edge?.label)?.label || wire.net || "Bus");
+    return { className: "bus-wire", strokeWidth: 3,
+      ariaLabel: `${label}; ${width}-bit bus`, attributes: { "data-bus-width": width } };
   };
 }
 

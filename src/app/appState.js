@@ -1,6 +1,7 @@
 import { cloneObjectRefs } from "../contracts/object_ref.js";
 import { normalizeSingleViewMode } from "./singleViewMode.js";
 import { cloneGraphOverrides } from "../domains/netlist/graph_overrides.js";
+import { DEFAULT_NETLIST_PRESENTATION_POLICY } from "../domains/netlist/netlist_presentation_policy.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../layout/providerDefaults.js";
 import { normalizeFocusedRootNodeIds as normalizePolicyRoots } from "./focusedViewPolicy.js";
 import { resolveFocusedRootState } from "./focusedSelection.js";
@@ -61,7 +62,7 @@ export function createAppState(layoutPolicy) {
     layoutRequestId: 0,
     selectionFocusRequestId: 0,
     layoutPolicy: cloneLayoutPolicy(layoutPolicy),
-    presentationPolicy: { gateSymbolMode: "rectangle" },
+    presentationPolicy: { ...DEFAULT_NETLIST_PRESENTATION_POLICY },
     moduleWorkspaces: new Map(),
     viewHistory: createViewHistory(),
     restoringViewHistory: false,
@@ -81,6 +82,10 @@ export function createCompareState(syncSettings) {
     scenes: { left: null, right: null },
     autoGraphs: { left: null, right: null },
     fullGraphs: { left: null, right: null },
+    presentationPolicies: {
+      left: { ...DEFAULT_NETLIST_PRESENTATION_POLICY, ...syncSettings?.presentationPolicies?.left },
+      right: { ...DEFAULT_NETLIST_PRESENTATION_POLICY, ...syncSettings?.presentationPolicies?.right }
+    },
     transforms: {
       left: { x: 0, y: 0, scale: 1 },
       right: { x: 0, y: 0, scale: 1 }
@@ -200,6 +205,7 @@ export function restoreCompareWorkspace(state, leftModuleName, rightModuleName, 
   };
   restoreNavigation({
     showPath: fresh.showPath,
+    presentationPolicies: fresh.presentationPolicies,
     transforms: {
       left: { ...fresh.transforms.left },
       right: { ...fresh.transforms.right }
@@ -246,6 +252,9 @@ function compareWorkspaceKey(left, right) {
 function cloneCompareAdjustments(compare) {
   return {
     showPath: { ...compare.showPath },
+    presentationPolicies: {
+      left: { ...compare.presentationPolicies?.left }, right: { ...compare.presentationPolicies?.right }
+    },
     outputName: compare.outputName || null,
     wholeRequested: compare.wholeRequested === true,
     transforms: {

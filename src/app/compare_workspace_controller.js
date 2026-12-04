@@ -12,6 +12,7 @@ import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { createCompareSideTiming } from "./compare_side_timing.js";
 import { createTimingMatchReporter } from "./timing_match_log.js";
 import { createCellRecognitionReporter } from "./cell_recognition_log.js";
+import { comparePresentationPolicy } from "./netlist_presentation_scope.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -73,6 +74,7 @@ export function createCompareWorkspaceController({ state, elements, services }) 
     state.compare.active = true;
     state.compare.leftModuleName = left.name;
     state.compare.rightModuleName = right.name;
+    for (const side of ["left", "right"]) services.compareViewSessions.ensure(side);
     const restoredWorkspace = pairChanged
       ? restoreCompareWorkspace(state, left.name, right.name, (value) => services.compareViewSessions.importNavigation(value))
       : true;
@@ -96,6 +98,7 @@ export function createCompareWorkspaceController({ state, elements, services }) 
     elements.compareButton.textContent = "Single";
     elements.compareButton.title = "Return to Single";
     elements.compareButton.setAttribute("aria-pressed", "true");
+    if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = comparePresentationPolicy(state, state.compare.activeSide || "left").connectionMode;
     elements.compareLayoutSelect.value = state.compare.layout;
     elements.syncCompareInput.checked = state.compare.synchronized;
     elements.syncCompareSelectionInput.checked = state.compare.selectionSynchronized;
@@ -121,6 +124,7 @@ export function createCompareWorkspaceController({ state, elements, services }) 
     services.renderGeneration.begin();
     saveCompareWorkspace(state);
     state.compare.active = false;
+    if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = state.presentationPolicy?.connectionMode || "bus";
     const rebuildSingleWorkspace = state.compare.singleWorkspaceInvalidated === true && !options.deferSingleRender;
     services.updateFocusSelectedControl();
     elements.comparePanel.hidden = true;
@@ -208,7 +212,7 @@ export function createCompareWorkspaceController({ state, elements, services }) 
       focusedRootNodeIds: options.focusCandidate?.focusedRootNodeIds || state.compare.focusedRootNodeIds,
       activeFocusedRootNodeId: options.focusCandidate?.activeFocusedRootNodeId || state.compare.activeFocusedRootNodeId,
       showAliases: state.showAliases,
-      presentationPolicy: state.presentationPolicy,
+      presentationPolicies: Object.fromEntries(["left", "right"].map(side => [side, services.compareViewSessions.readState(side).presentationPolicy])),
       timing: state.timing,
       sideTiming: state.compare.sideTiming,
       timingDisplayPolicy: state.timingDisplayPolicy,
@@ -425,7 +429,7 @@ export const compareWorkspacePorts = Object.freeze({
     "compareButton", "compareLayoutSelect", "compareLeftClearTimingButton", "compareLeftTimingStatus",
     "compareMount", "compareOutputSelect", "comparePanel", "compareRightClearTimingButton",
     "compareRightTimingStatus", "coneDepthInput", "leftModuleSelect", "leftMount", "mount",
-    "rightModuleSelect", "rightMount", "syncCompareInput", "syncCompareSelectionInput", "syncCompareFocusInput"
+    "rightModuleSelect", "rightMount", "syncCompareInput", "syncCompareSelectionInput", "syncCompareFocusInput", "netlistConnectionModeSelect"
   ],
   services: [
     "singleViewSession",

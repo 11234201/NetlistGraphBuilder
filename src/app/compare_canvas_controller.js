@@ -173,7 +173,7 @@ export function createCompareCanvasController({ state, elements, services }) {
       nodePositions: state.compare.nodePositions[side],
       nodeSizes: state.compare.nodeSizes[side],
       layoutPolicy: state.layoutPolicy,
-      createScene: (graph) => createNetlistScene(graph, { presentationPolicy: state.presentationPolicy })
+      createScene: (graph) => createNetlistScene(graph, { presentationPolicy: services.compareViewSessions.readState(side).presentationPolicy })
     });
     state.compare.graphs[side] = graph;
     state.compare.scenes[side] = scene;

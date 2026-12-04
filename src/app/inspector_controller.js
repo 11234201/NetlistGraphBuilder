@@ -3,6 +3,7 @@ import { renderInspectorStats, renderInspectorDiagnostics, signed, formatGateKin
 import { missingCellTimingDetails } from "../timing/timing_diagnostics.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { getCompareNodeName, findCompareNode } from "./compareWorkspace.js";
+import { findGraphNetEdges, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
 import { renderCompareSelectionHighlights } from "./compare_selection_highlights.js";
 import {
   getTimingBadgeChoices,
@@ -17,10 +18,16 @@ import { inspectGraphNode, inspectGraphNet } from "../analysis/graphInspector.js
 import { renderAdjustPanel, bindAdjustPanel } from "../ui/adjustPanel.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
 import { renderNetRoutingPanel, bindNetRoutingPanel } from "../ui/net_routing_panel.js";
+import { createNetlistPortInspection } from "./netlist_port_inspection.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis, logCellTiming }) {
+export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis, logCellTiming, readSelection }) {
+  const readFullGraph = (side) => side ? state.compare.fullGraphs[side] || state.compare.graphs[side] : state.fullGraph || state.graph;
+  const portInspection = createNetlistPortInspection({ readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails: () => elements.details,
+    readHierarchyContext: currentHierarchyInspectionContext, readOptions: inspectionOptions,
+    updateCellDefinitionControls: (node) => services.updateCellDefinitionControls(node) });
+
   function renderStats() {
     refreshAnalysis?.();
     renderInspectorStats(state, elements);
@@ -102,7 +109,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function compareObjectExists(side, kind, name) {
-    if (kind === "net") return Boolean((state.compare.fullGraphs?.[side] || state.compare.graphs?.[side])?.edges?.some((edge) => edge.net === name));
+    if (kind === "net") return findGraphNetEdges(state.compare.fullGraphs?.[side] || state.compare.graphs?.[side], name).length > 0;
     return Boolean(findCompareNode(state.compare.graphs?.[side], kind, name));
   }
 
@@ -111,6 +118,8 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function renderCompareSelection(side, node) {
+    node = portInspection.resolveSource(side, node);
+    if (portInspection.renderGroup(side, node)) return;
     inspectAnalysis?.(side, node?.id);
     elements.details.className = "details-block";
     const timingKey = getTimingKey(node);
@@ -196,7 +205,7 @@ export function createInspectorController({ state, elements, services, netRoutin
       const svg = (side === "left" ? elements.leftMount : elements.rightMount).querySelector("svg");
       const node = kind === "net" ? null : findCompareNode(graph, kind, name);
       const edgePoint = kind === "net"
-        ? services.getEdgeCenter(graph?.edges.find((edge) => edge.net === name))
+        ? services.getEdgeCenter(findGraphNetEdges(graph, name)[0])
         : null;
       if ((!node && !edgePoint) || !svg) continue;
       cancelCanvasGestures(svg);
@@ -223,6 +232,8 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function renderSelection(node) {
+    if (node) node = portInspection.resolveSource(null, node);
+    if (node && portInspection.renderGroup(null, node)) return;
     inspectAnalysis?.(null, node?.id);
     if (!node) {
       services.updateCellDefinitionControls(null);
@@ -249,11 +260,10 @@ export function createInspectorController({ state, elements, services, netRoutin
     inspectAnalysis?.(side, null);
     services.updateCellDefinitionControls(null);
     elements.details.className = "details-block";
-    const activeGraph = side
-      ? state.compare.fullGraphs[side] || state.compare.graphs[side]
-      : state.fullGraph || state.graph;
+    const activeGraph = readFullGraph(side);
     const netTiming = activeGraph?.netTiming?.[netName] || null;
     const inspection = inspectGraphNet(activeGraph, netName, {
+      signalRange: activeGraph?.edges.some(edge => edge.net === netName) ? null : resolveGraphSignalRange(activeGraph, netName),
       hierarchyContext: side ? null : currentHierarchyInspectionContext()
     });
     const label = inspection.summary.find(([key]) => key === "Name")?.[1] || netName;

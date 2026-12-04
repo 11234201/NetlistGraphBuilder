@@ -1,3 +1,5 @@
+import { findGraphNetEdges, findGraphNodeByName } from "../domains/netlist/graph_object_refs.js";
+
 /**
  * Search activation is allowed to change the visible query only when the
  * target is not already present in the positioned canvas graph.  Keep this
@@ -8,7 +10,7 @@ export function isSearchTargetPositioned(target, graph) {
   if (!target || !graph) return false;
   if (target.kind === "net") {
     return Boolean(target.name) && (
-      (graph.edges || []).some((edge) => edge.net === target.name) ||
+      findGraphNetEdges(graph, target.signalRange || target.name).length > 0 ||
       (graph.nodes || []).some((node) => isNetNode(node) && nodeLocalName(node) === target.name)
     );
   }
@@ -19,9 +21,7 @@ export function isSearchTargetPositioned(target, graph) {
   }
   if (target.kind === "port") {
     const preferredKind = target.direction === "output" ? "output" : "input";
-    return Boolean(target.name) && (graph.nodes || []).some((node) =>
-      node.kind === preferredKind && nodeLocalName(node) === target.name
-    );
+    return Boolean(target.name) && Boolean(findGraphNodeByName(graph, preferredKind, target.name));
   }
   return false;
 }
@@ -35,11 +35,7 @@ export function findSearchTargetNode(target, graph) {
   }
   if (target.kind === "port") {
     const preferredKind = target.direction === "output" ? "output" : "input";
-    return (graph.nodes || []).find((node) =>
-      node.kind === preferredKind && nodeLocalName(node) === target.name
-    ) || (graph.nodes || []).find((node) =>
-      (node.kind === "input" || node.kind === "output") && nodeLocalName(node) === target.name
-    ) || null;
+    return findGraphNodeByName(graph, preferredKind, target.name) || findGraphNodeByName(graph, "port", target.name);
   }
   return null;
 }

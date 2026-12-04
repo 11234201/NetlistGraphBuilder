@@ -1,6 +1,8 @@
 export const GATE_SYMBOL_MODES = Object.freeze(["rectangle", "conventional"]);
+export const NETLIST_CONNECTION_MODES = Object.freeze(["bus", "bits"]);
 export const DEFAULT_NETLIST_PRESENTATION_POLICY = Object.freeze({
-  gateSymbolMode: "rectangle"
+  gateSymbolMode: "rectangle",
+  connectionMode: "bus"
 });
 
 export function normalizeNetlistPresentationPolicy(value) {
@@ -8,7 +10,10 @@ export function normalizeNetlistPresentationPolicy(value) {
   return Object.freeze({
     gateSymbolMode: GATE_SYMBOL_MODES.includes(source.gateSymbolMode)
       ? source.gateSymbolMode
-      : DEFAULT_NETLIST_PRESENTATION_POLICY.gateSymbolMode
+      : DEFAULT_NETLIST_PRESENTATION_POLICY.gateSymbolMode,
+    connectionMode: NETLIST_CONNECTION_MODES.includes(source.connectionMode)
+      ? source.connectionMode
+      : DEFAULT_NETLIST_PRESENTATION_POLICY.connectionMode
   });
 }
 

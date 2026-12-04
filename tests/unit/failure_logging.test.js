@@ -81,10 +81,11 @@ for (const compare of [false, true]) {
       state.compare.active = compare;
       state.graph = graph;
       state.compare.graphs = { left: graph, right: graph };
+      state.compare.leftModuleName = "top"; state.compare.rightModuleName = "peer";
       const { log, services } = logging();
       if (failure instanceof Error) failure.diagnostic = { phase: "render", code: "invalid-scene" };
       const controller = createPresentationController({ state, elements: { gateSymbolModeSelect: {}, mount: {}, leftMount: {}, rightMount: {} }, services: {
-        ...createTestViewBridges(state), ...services, persistSession() {}, compareViewSessions: { dispatch() {} },
+        ...createTestViewBridges(state), ...services, persistSession() {},
         renderGraphMount: async () => { throw failure; }
       } });
       controller.commitGateSymbolMode("conventional");
@@ -109,10 +110,11 @@ for (const compare of [false, true]) {
       state.graph = graph;
       state.compare.active = compare;
       state.compare.graphs = { left: graph, right: graph };
+      state.compare.leftModuleName = "top"; state.compare.rightModuleName = "peer";
       const { log, services } = logging();
       const rejectors = [];
       const controller = createPresentationController({ state, elements: { gateSymbolModeSelect: {}, mount: {}, leftMount: {}, rightMount: {} }, services: {
-        ...createTestViewBridges(state), ...services, persistSession() {}, compareViewSessions: { dispatch() {} },
+        ...createTestViewBridges(state), ...services, persistSession() {},
         renderGraphMount: () => new Promise((_, reject) => rejectors.push(reject))
       } });
       controller.commitGateSymbolMode("conventional");

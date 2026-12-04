@@ -73,29 +73,42 @@ export function createPresentationController({ state, elements, services }) {
     services.setStatus(`Timing: ${metric}${thresholdText}`);
   }
 
-  function commitGateSymbolMode(mode) {
+  function commitGateSymbolMode(mode, setting = "gateSymbolMode") {
+    const changesLayout = setting === "connectionMode";
+    const currentPolicy = normalizeNetlistPresentationPolicy(state.compare.active
+      ? services.compareViewSessions.readState("left").presentationPolicy : state.presentationPolicy);
+    const input = changesLayout ? elements.netlistConnectionModeSelect : elements.gateSymbolModeSelect;
     const presentationPolicy = normalizeNetlistPresentationPolicy({
-      ...state.presentationPolicy,
-      gateSymbolMode: mode
+      ...currentPolicy,
+      [setting]: mode
     });
-    if (presentationPolicy.gateSymbolMode === state.presentationPolicy?.gateSymbolMode) {
-      elements.gateSymbolModeSelect.value = presentationPolicy.gateSymbolMode;
-      return;
-    }
-    elements.gateSymbolModeSelect.value = presentationPolicy.gateSymbolMode;
-    if (state.document?.documentId && state.currentModule?.name) {
+    if (input) input.value = presentationPolicy[setting];
+    if (presentationPolicy[setting] === currentPolicy[setting] && (!changesLayout || !state.compare.active ||
+        ["left", "right"].every(side => services.compareViewSessions.readState(side).presentationPolicy?.connectionMode === presentationPolicy.connectionMode))) return;
+    if (changesLayout && state.compare.active) {
+      for (const side of ["left", "right"]) services.compareViewSessions.dispatch(side, {
+        type: "presentation.policy.set", presentationPolicy: normalizeNetlistPresentationPolicy({
+          ...services.compareViewSessions.readState(side).presentationPolicy, connectionMode: presentationPolicy.connectionMode
+        }), changesLayout: true
+      });
+    } else if (state.document?.documentId && state.currentModule?.name) {
       services.singleViewSession.dispatch({
         type: "presentation.policy.set",
-        presentationPolicy
+        presentationPolicy: { ...presentationPolicy, connectionMode: changesLayout ? presentationPolicy.connectionMode : state.presentationPolicy.connectionMode }, changesLayout
       });
     } else services.singleViewSession.importState({ presentationPolicy });
-    if (state.compare.active) {
+    if (state.compare.active && !changesLayout) {
       for (const side of ["left", "right"]) {
         services.compareViewSessions.dispatch(side, {
           type: "presentation.policy.set",
-          presentationPolicy
+          presentationPolicy: normalizeNetlistPresentationPolicy({ ...presentationPolicy,
+            connectionMode: services.compareViewSessions.readState(side).presentationPolicy?.connectionMode }), changesLayout
         });
       }
+    }
+    if (changesLayout) {
+      rerenderActiveGraph();
+    } else if (state.compare.active) {
       refreshComparePresentationScenes();
     } else if (state.graph) {
       state.scene = createNetlistScene(state.graph, { presentationPolicy });
@@ -109,7 +122,7 @@ export function createPresentationController({ state, elements, services }) {
       });
     }
     services.persistSession();
-    services.setStatus(`Gate symbols: ${presentationPolicy.gateSymbolMode}`);
+    if (!changesLayout) services.setStatus(`Gate symbols: ${presentationPolicy.gateSymbolMode}`);
   }
 
   function refreshComparePresentationScenes() {
@@ -118,7 +131,7 @@ export function createPresentationController({ state, elements, services }) {
     for (const side of ["left", "right"]) {
       const graph = state.compare.graphs[side];
       if (!graph) continue;
-      const scene = createNetlistScene(graph, { presentationPolicy: state.presentationPolicy });
+      const scene = createNetlistScene(graph, { presentationPolicy: services.compareViewSessions.readState(side).presentationPolicy });
       state.compare.scenes[side] = scene;
       scenes.set(side, scene);
       const mount = side === "left" ? elements.leftMount : elements.rightMount;
@@ -141,7 +154,7 @@ export function createPresentationController({ state, elements, services }) {
 
 export const presentationPorts = Object.freeze({
   historyActions: {
-    "commitGateSymbolMode": "Change gate symbols",
+    "commitGateSymbolMode": "Change schematic presentation",
     "commitLayoutSpacing": "Change layout spacing"
   },
   state: [
@@ -149,7 +162,7 @@ export const presentationPorts = Object.freeze({
     "selectedNodeId", "timing", "timingDisplayPolicy", "transform", "useFanoutHubs"
   ],
   elements: [
-    "fanoutHubsInput", "gateSymbolModeSelect", "leftMount", "mount", "rightMount"
+    "fanoutHubsInput", "gateSymbolModeSelect", "netlistConnectionModeSelect", "leftMount", "mount", "rightMount"
   ],
   services: [
     "applyCompareHighlights", "applyCompareTransforms", "applyTransform", "compareViewSessions",

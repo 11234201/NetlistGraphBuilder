@@ -1,0 +1,271 @@
+// Display projection only. The full graph keeps the structural driver and
+// object identities used by hierarchy, path, timing, and detail queries.
+export const NETLIST_BUS_PROJECTION_VERSION = 1;
+
+export function projectNetlistPath(graph, path) {
+  if (!path || !graph.busProjection) return path;
+  const { displayNodeIds, displayEdgeIds } = graph.busProjection;
+  const edgeIds = new Set([...path.edgeIds].flatMap((id) => Object.hasOwn(displayEdgeIds, id) ? displayEdgeIds[id] : [id]));
+  const nodeIds = new Set([...path.nodeIds].map((id) => Object.hasOwn(displayNodeIds, id) ? displayNodeIds[id] : id));
+  for (const edge of graph.edges) {
+    if (edgeIds.has(edge.id)) { nodeIds.add(edge.source); nodeIds.add(edge.target); }
+  }
+  return { ...path, logicalEdgeIds: path.edgeIds, logicalNodeIds: path.nodeIds, edgeIds, nodeIds };
+}
+
+export function projectNetlistBuses(graph) {
+  if (!graph.edges.some((edge) => edge.signalSpan?.width > 0)) return graph;
+  const displayNodeIds = new Map(), nodes = [], nodesByDisplayId = new Map();
+  const terminalAliases = new Map(), lanePositions = new Map(), groups = new Map();
+  for (const node of graph.nodes) {
+    for (const endpoint of node.pinEndpoints || []) {
+      lanePositions.set(terminalKey(node.id, endpoint.pin), endpoint.sequenceIndex);
+    }
+    if (Number.isSafeInteger(node.ref?.sequenceIndex)) {
+      lanePositions.set(terminalKey(node.id, node.label), node.ref.sequenceIndex);
+    }
+    const root = portRoot(node);
+    if (!root) continue;
+    const key = JSON.stringify([node.kind, root]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(node);
+  }
+  const bundled = new Map();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => compare(a.id, b.id));
+    const first = group[0], root = portRoot(first);
+    const id = `bus-port:${JSON.stringify([first.kind, root])}`;
+    const baseLabel = first.ref?.rootDisplayName || root;
+    const memberIds = group.map((node) => node.id);
+    const range = first.ref.range;
+    const members = group.map((node) => node.ref.bitIndex).sort((a, b) => range.msb < range.lsb ? a - b : b - a);
+    const label = `${baseLabel} ${formatPortSelection(members)}`;
+    const node = {
+      ...first, id, label, order: Math.min(...group.map(({ order }) => order ?? 0)),
+      logicalNodeIds: memberIds,
+      logicalPorts: group.map((member) => ({
+        id: member.id, name: member.ref.name, kind: member.kind,
+        ...(member.ref.occurrencePath ? { occurrencePath: member.ref.occurrencePath } : {})
+      })),
+      ref: { ...first.ref, name: root, displayName: baseLabel, range, bitIndex: undefined, parentName: undefined },
+      busWidth: members.length, isFocusedRoot: group.some((member) => member.isFocusedRoot),
+      isActiveFocusedRoot: group.some((member) => member.isActiveFocusedRoot)
+    };
+    for (const member of memberIds) {
+      bundled.set(member, node);
+      displayNodeIds.set(member, id);
+    }
+  }
+  for (const source of graph.nodes) {
+    const node = bundled.get(source.id) || mergeCellTerminals(source, terminalAliases);
+    if (!nodesByDisplayId.has(node.id)) {
+      nodesByDisplayId.set(node.id, node);
+      nodes.push(node);
+    }
+  }
+
+  const buckets = new Map(), scalars = [];
+  for (const edge of graph.edges) {
+    const source = bundled.get(edge.source), target = bundled.get(edge.target);
+    const projected = { ...edge,
+      source: source?.id || edge.source, target: target?.id || edge.target,
+      sourcePin: source?.label || terminalAliases.get(terminalKey(edge.source, edge.sourcePin)) || edge.sourcePin,
+      targetPin: target?.label || terminalAliases.get(terminalKey(edge.target, edge.targetPin)) || edge.targetPin,
+      sourceSequencePosition: lanePositions.get(terminalKey(edge.source, edge.sourcePin)),
+      targetSequencePosition: lanePositions.get(terminalKey(edge.target, edge.targetPin))
+    };
+    if (!edge.signalSpan?.width) {
+      scalars.push(projected);
+      continue;
+    }
+    const key = JSON.stringify([projected.source, projected.sourcePin, projected.target, projected.targetPin, edge.signalSpan.signalId]);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(projected);
+  }
+  const edges = [...scalars];
+  for (const bucket of buckets.values()) {
+    bucket.sort((a, b) => a.signalSpan.left - b.signalSpan.left || compare(a.id, b.id));
+    let run = [];
+    for (const edge of bucket) {
+      const previous = run.at(-1);
+      if (previous && !canMergeAdjacent(run, edge)) {
+        edges.push(createBusEdge(run));
+        run = [];
+      }
+      run.push(edge);
+    }
+    if (run.length) edges.push(createBusEdge(run));
+  }
+  addTerminalAdapters(nodes, edges, nodesByDisplayId);
+  const displayEdgeIds = new Map();
+  for (const edge of edges) {
+    for (const id of edge.logicalEdgeIds || [edge.id]) {
+      if (!displayEdgeIds.has(id)) displayEdgeIds.set(id, []);
+      displayEdgeIds.get(id).push(edge.id);
+    }
+  }
+  return {
+    ...graph, nodes, edges,
+    busProjection: {
+      version: NETLIST_BUS_PROJECTION_VERSION,
+      displayNodeIds: Object.fromEntries(displayNodeIds),
+      displayEdgeIds: Object.fromEntries(displayEdgeIds)
+    },
+    layoutContract: "netlist-bus-projection"
+  };
+}
+
+function formatPortSelection(indices) {
+  const ranges = [];
+  let first = indices[0], previous = first;
+  for (const index of indices.slice(1)) {
+    if (Math.abs(index - previous) !== 1) {
+      ranges.push(first === previous ? `[${first}]` : `[${first}:${previous}]`);
+      first = index;
+    }
+    previous = index;
+  }
+  ranges.push(first === previous ? `[${first}]` : `[${first}:${previous}]`);
+  return ranges.join(",");
+}
+
+function portRoot(node) {
+  return ["input", "output"].includes(node.kind) && node.ref?.parentName && node.ref.range?.width > 1
+    ? node.ref.parentName : null;
+}
+
+function terminalKey(nodeId, pin) {
+  return JSON.stringify([nodeId, pin]);
+}
+
+function mergeCellTerminals(node, aliases) {
+  if (node.kind !== "cell" || !node.pinEndpoints?.length) return node;
+  const groups = new Map(), formalNames = new Map((node.ref?.pins || []).map((pin) =>
+    [pin.pin, pin.pinDisplayName || pin.pin]));
+  for (const descriptor of node.portDescriptors || []) {
+    const raw = descriptor.rawPin || descriptor.pin;
+    if (!groups.has(raw)) groups.set(raw, []);
+    groups.get(raw).push(descriptor);
+  }
+  if ([...groups.values()].every((descriptors) => descriptors.length === 1)) return node;
+  const portDescriptors = [];
+  for (const [raw, descriptors] of groups) {
+    if (descriptors.length === 1) {
+      portDescriptors.push(descriptors[0]);
+      continue;
+    }
+    const pin = formalNames.get(raw) || raw;
+    for (const descriptor of descriptors) aliases.set(terminalKey(node.id, descriptor.pin), pin);
+    portDescriptors.push({ ...descriptors[0], pin, busWidth: descriptors.length,
+      logicalPins: descriptors.map((descriptor) => descriptor.pin) });
+  }
+  return { ...node, portDescriptors };
+}
+
+function canMergeAdjacent(run, next) {
+  const previous = run.at(-1), left = previous.signalSpan, right = next.signalSpan;
+  if (left.width !== 1 || right.width !== 1 || right.left - left.right !== 1) return false;
+  for (const field of ["sourceSequencePosition", "targetSequencePosition"]) {
+    if (next[field] === undefined || previous[field] === undefined) continue;
+    const step = next[field] - previous[field];
+    if (Math.abs(step) !== 1 || run.length > 1 && step !== previous[field] - run.at(-2)[field]) return false;
+  }
+  return true;
+}
+
+function createBusEdge(run) {
+  const first = run[0], original = first.signalSpan;
+  const width = run.reduce((sum, edge) => sum + edge.signalSpan.width, 0);
+  const forward = run.length > 1 && (sequenceStep(run, "sourceSequencePosition") || sequenceStep(run, "targetSequencePosition")) === 1;
+  const left = run.length === 1 || forward ? original.left : run.at(-1).signalSpan.right;
+  const right = run.length === 1 ? original.right : forward ? run.at(-1).signalSpan.right : original.left;
+  const signalSpan = { ...original, left, right, width };
+  const id = run.length === 1 ? first.id
+    : `bus-wire:${JSON.stringify([first.source, first.sourcePin, first.target, first.targetPin, original.signalId, left, right])}`;
+  const base = original.rootName;
+  const label = width > 1 ? `${base}[${left}:${right}]` : first.label;
+  return {
+    ...first, id, net: width > 1 ? original.signalId : first.net, label, signalSpan, busWidth: width,
+    sourceSequencePosition: firstDefinedPosition(run, "sourceSequencePosition"),
+    targetSequencePosition: firstDefinedPosition(run, "targetSequencePosition"),
+    sourceSequenceStep: sequenceStep(run, "sourceSequencePosition") || undefined,
+    targetSequenceStep: sequenceStep(run, "targetSequencePosition") || undefined,
+    logicalEdgeIds: run.flatMap((edge) => edge.logicalEdgeIds || [edge.id]),
+    routingNet: width > 1 ? `bus:${JSON.stringify([original.signalId, left, right])}` : first.routingNet
+  };
+}
+
+function sequenceStep(run, field) {
+  const step = run[1]?.[field] - run[0][field];
+  return Math.abs(step) === 1 ? step : 0;
+}
+
+function firstDefinedPosition(run, field) {
+  let minimum;
+  for (const edge of run) if (Number.isSafeInteger(edge[field]) && (minimum === undefined || edge[field] < minimum)) minimum = edge[field];
+  return minimum;
+}
+
+function addTerminalAdapters(nodes, edges, nodesByDisplayId) {
+  const byInput = new Map(), byOutput = new Map();
+  const widths = new Map();
+  for (const [id, node] of nodesByDisplayId) {
+    widths.set(id, new Map((node.portDescriptors || []).map((port) => [port.pin, port.busWidth || 1])));
+  }
+  const terminalWidth = (nodeId, pin) => widths.get(nodeId)?.get(pin) || nodesByDisplayId.get(nodeId)?.busWidth || 1;
+  for (const edge of edges) {
+    collect(byOutput, edge, "source", "sourcePin");
+    collect(byInput, edge, "target", "targetPin");
+  }
+  // Split before Join. The input map contains the same edge records and still
+  // points to the original target terminal after a source is rewritten.
+  for (const [key, list] of [...byOutput].sort(([a], [b]) => compare(a, b))) {
+    const [nodeId, pin] = JSON.parse(key);
+    const width = terminalWidth(nodeId, pin);
+    const ranges = new Set(list.map((edge) => JSON.stringify([edge.signalSpan?.left, edge.signalSpan?.right, edge.busWidth || 1])));
+    if (width > 1 && ranges.size > 1) insertAdapter("split", nodeId, pin, width, list);
+  }
+  for (const [key, list] of [...byInput].sort(([a], [b]) => compare(a, b))) {
+    const [nodeId, pin] = JSON.parse(key);
+    const width = terminalWidth(nodeId, pin);
+    if (width > 1 && list.length > 1) insertAdapter("join", nodeId, pin, width, list);
+  }
+
+  function collect(groups, edge, nodeField, pinField) {
+    const key = terminalKey(edge[nodeField], edge[pinField]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(edge);
+  }
+  function insertAdapter(kind, nodeId, pin, width, list) {
+    const split = kind === "split";
+    const id = `bus-${kind}:${terminalKey(nodeId, pin)}`;
+    const commonPin = split ? "in" : "out";
+    const descriptors = [{ pin: commonPin, direction: split ? "input" : "output", side: split ? "left" : "right", busWidth: width }];
+    const position = split ? "sourceSequencePosition" : "targetSequencePosition";
+    const sorted = [...list].sort((a, b) => (a[position] ?? 0) - (b[position] ?? 0) ||
+      (b.signalSpan?.left ?? 0) - (a.signalSpan?.left ?? 0) || compare(a.id, b.id));
+    for (const [index, edge] of sorted.entries()) {
+      const branchPin = String(index + 1);
+      descriptors.push({ pin: branchPin, direction: split ? "output" : "input", side: split ? "right" : "left", busWidth: edge.busWidth || 1 });
+      if (split) { edge.source = id; edge.sourcePin = branchPin; }
+      else { edge.target = id; edge.targetPin = branchPin; }
+    }
+    nodes.push({
+      id, kind: "wiring", gateKind: kind, title: split ? "Split" : "Join",
+      label: split ? "Split" : "Join", portDescriptors: descriptors, busWidth: width,
+      ref: { name: id, displayName: split ? "Split" : "Join" }
+    });
+    const logicalEdgeIds = sorted.flatMap((edge) => edge.logicalEdgeIds || [edge.id]);
+    const net = `${id}:trunk`;
+    edges.push({
+      id: net, source: split ? nodeId : id, sourcePin: split ? pin : commonPin,
+      target: split ? id : nodeId, targetPin: split ? commonPin : pin,
+      net, label: "", busWidth: width, logicalEdgeIds
+    });
+  }
+}
+
+function compare(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}

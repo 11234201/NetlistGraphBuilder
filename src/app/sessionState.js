@@ -6,6 +6,8 @@ import { createSourceIdentity } from "../persistence/source_identity.js";
 import { isObjectRef } from "../contracts/object_ref.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID, isLayoutProviderId } from "../layout/providerDefaults.js";
 import { cloneNetRoutingOverrides } from "../domains/netlist/net_routing.js";
+import { NETLIST_BUS_PROJECTION_VERSION } from "../domains/netlist/netlist_bus_projection.js";
+import { comparePresentationPolicies } from "./netlist_presentation_scope.js";
 
 export function getSessionLayoutProviderId(session) {
   const providerId = session?.layoutProviderId;
@@ -69,6 +71,8 @@ export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(
       features: { ...(state.layoutPolicy?.features || {}) }
     },
     presentationPolicy: { ...(state.presentationPolicy || {}) },
+    comparePresentationPolicies: comparePresentationPolicies(state),
+    connectionProjectionVersion: NETLIST_BUS_PROJECTION_VERSION,
     timingDisplayPolicy: {
       metrics: [...(state.timingDisplayPolicy?.metrics || ["slack"])],
       threshold: Number.isFinite(Number(state.timingDisplayPolicy?.threshold))

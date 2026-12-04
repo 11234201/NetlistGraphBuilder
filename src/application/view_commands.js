@@ -186,10 +186,11 @@ export function createViewCommandHandlers({
     }),
     "presentation.policy.set": (command) => withSession(command, (session) => {
       const presentationPolicy = requireRecord(command.presentationPolicy, "presentationPolicy");
+      const changesLayout = command.changesLayout === true;
       return areStructuredValuesEqual(session.presentationPolicy, presentationPolicy) ? { effects: NO_EFFECTS } : {
         patch: { presentationPolicy },
-        invalidateComputation: false,
-        effects: computeEffects({ render: true, persist: true })
+        invalidateComputation: changesLayout,
+        effects: computeEffects({ layout: changesLayout, render: true, persist: true })
       };
     }),
     "overrides.set": (command) => withSession(command, (session) => {

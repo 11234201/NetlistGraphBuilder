@@ -3,6 +3,7 @@ import { resolveSearchTargetAction, findSearchTargetNode } from "./searchLocateP
 import { getReadableObjectScale } from "../ui/viewport.js";
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
+import { findGraphNetEdges, findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -12,6 +13,16 @@ export function createSearchNavigationController({ state, elements, services, co
     const path = state.graph?.moduleName === result?.moduleName && state.graph?.path;
     if (path && result?.target && result.target.kind !== "module") return !path.searchKeys.has(JSON.stringify([result.target.kind, result.target.name]));
     return Boolean(result?.outsidePath && state.currentModule?.name !== result?.moduleName);
+  }
+
+  function selectLocatedNode(node, fullNode, target, shouldRecord) {
+    const source = fullNode || node;
+    if (target.kind === "port" && source.ref?.parentName === target.name) {
+      const objectRef = services.singleViewSession.objectRefForNode({ ...source,
+        ref: { ...source.ref, name: target.name, parentName: undefined } });
+      services.setSelectedNode(source.id, shouldRecord, { objectRef });
+    } else if (shouldRecord === undefined) services.setSelectedNode(source.id);
+    else services.setSelectedNode(source.id, shouldRecord);
   }
 
   function activateSearchResult(result) {
@@ -40,17 +51,17 @@ export function createSearchNavigationController({ state, elements, services, co
         return;
       }
       const action = resolveSearchTargetAction(target, state.graph, state.fullGraph);
-      const edge = state.graph?.edges.find((item) => item.net === target.name);
+      const edge = findGraphNetEdges(state.graph, target.signalRange || target.name)[0];
       if (action === "locate" && edge) {
         services.setSelectedNet(target.name, false);
         centerGraphPoint(getEdgeCenter(edge));
         services.setStatus(`Search: net ${result.label}`);
         return;
       }
-      const fullEdge = state.fullGraph?.edges.find((item) => item.net === target.name);
+      const fullEdge = findGraphNetEdges(state.fullGraph, target.signalRange || target.name)[0];
       if (action === "focus" && fullEdge) {
         revealSearchTarget(result.objectRef || services.singleViewSession.objectRefForNet(target.name), () => {
-          const positioned = state.graph?.edges.find((item) => item.net === target.name);
+          const positioned = findGraphNetEdges(state.graph, target.signalRange || target.name)[0];
           services.setSelectedNet(target.name, false);
           if (positioned) centerGraphPoint(getEdgeCenter(positioned));
           services.setStatus(`Focused search net ${result.label}`);
@@ -73,14 +84,15 @@ export function createSearchNavigationController({ state, elements, services, co
         : resolveSearchTargetAction(target, state.graph, state.fullGraph);
       const positioned = action === "locate" ? findSearchTargetNode(target, state.graph) : null;
       if (action === "locate" && positioned) {
-        services.setSelectedNode(positioned.id, false);
+        selectLocatedNode(positioned, fullNode, target, false);
         centerGraphPoint({ x: positioned.x + positioned.width / 2, y: positioned.y + positioned.height / 2 }, positioned.width);
         services.setStatus(`Search: ${result.kind} ${result.label}`);
         return;
       }
       if (action === "focus") revealSearchTarget(result.objectRef || services.singleViewSession.objectRefForNode(fullNode), () => {
-        const positioned = state.graph?.nodes.find((node) => node.id === fullNode.id);
-        services.setSelectedNode(positioned?.id || null, false);
+        const positioned = findGraphNodeById(state.graph, fullNode.id);
+        if (positioned) selectLocatedNode(positioned, fullNode, target, false);
+        else services.setSelectedNode(null, false);
         if (positioned) centerGraphPoint({ x: positioned.x + positioned.width / 2, y: positioned.y + positioned.height / 2 }, positioned.width);
         services.setStatus(`Focused ${result.label}: fanin ${state.faninDepth}, fanout ${state.fanoutDepth}`);
       });
@@ -92,7 +104,7 @@ export function createSearchNavigationController({ state, elements, services, co
       services.setStatus(`Search: ${result.kind} ${result.label} is unavailable in the current graph`);
       return;
     }
-    services.setSelectedNode(node.id);
+    selectLocatedNode(node, fullNode, target);
     if (node) {
       centerGraphPoint({
         x: node.x + node.width / 2,
@@ -128,7 +140,7 @@ export function createSearchNavigationController({ state, elements, services, co
       ? findSearchTargetNode(result.target, state.fullGraph)
       : null;
     const fullEdge = result.target.kind === "net"
-      ? state.fullGraph?.edges.find((edge) => edge.net === result.target.name)
+      ? findGraphNetEdges(state.fullGraph, result.target.signalRange || result.target.name)[0]
       : null;
     if (!fullNode && !fullEdge) return;
     elements.searchResults.hidden = true;
@@ -148,8 +160,8 @@ export function createSearchNavigationController({ state, elements, services, co
         services.setStatus(`${result.label} is already a Focused root`);
       },
       onRendered: (graph) => {
-        const node = fullNode ? graph.nodes.find((item) => item.id === fullNode.id) : null;
-        const edge = fullEdge ? graph.edges.find((item) => item.net === result.target.name) : null;
+        const node = fullNode ? findGraphNodeById(graph, fullNode.id) : null;
+        const edge = fullEdge ? findGraphNetEdges(graph, result.target.signalRange || result.target.name)[0] : null;
         if (node) {
           services.setSelectedNode(node.id, false);
           centerGraphPoint({ x: node.x + node.width / 2, y: node.y + node.height / 2 }, node.width);

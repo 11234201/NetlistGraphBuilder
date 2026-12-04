@@ -9,16 +9,18 @@ export function measureNode(node, cellPinPitch = DEFAULT_CELL_PIN_PITCH) {
     String(node.title || "").length
   );
   const naturalWidth = labelLength * 7 + 42;
+  const descriptorWidths = (node.portDescriptors || []).some(port => validBusWidth(port.busWidth) > 1)
+    ? measurePortLabels(node.portDescriptors) : 0;
   const width = node.kind === "hub"
     ? 20
     : node.kind === "cell"
-      ? clamp(naturalWidth, 128, 220)
-      : Math.max(92, naturalWidth);
+      ? clamp(Math.max(naturalWidth, descriptorWidths), 128, 220)
+      : Math.max(92, naturalWidth, Math.min(220, descriptorWidths));
   const pinCount = getMaxPinCount(node);
   const height =
     node.kind === "hub"
       ? 20
-      : node.kind === "cell"
+      : node.kind === "cell" || node.kind === "wiring"
       ? Math.max(58, cellPinPitch * (pinCount + 1))
       : node.kind === "group"
         ? Math.max(DEFAULT_PIN_NODE_HEIGHT, cellPinPitch * (pinCount + 1))
@@ -44,6 +46,7 @@ export function buildNodePorts(node, size, cellPinPitch = DEFAULT_CELL_PIN_PITCH
       pin: node.label,
       direction: "output",
       side: "right",
+      ...(validBusWidth(node.busWidth) ? { busWidth: node.busWidth } : {}),
       x: size.width,
       y: size.height / 2
     }];
@@ -53,6 +56,7 @@ export function buildNodePorts(node, size, cellPinPitch = DEFAULT_CELL_PIN_PITCH
       pin: node.label,
       direction: "input",
       side: "left",
+      ...(validBusWidth(node.busWidth) ? { busWidth: node.busWidth } : {}),
       x: 0,
       y: size.height / 2
     }];
@@ -76,6 +80,7 @@ export function buildNodePorts(node, size, cellPinPitch = DEFAULT_CELL_PIN_PITCH
       rawPin: descriptor.rawPin,
       direction,
       role: descriptor.role,
+      ...(validBusWidth(descriptor.busWidth) ? { busWidth: descriptor.busWidth } : {}),
       side,
       x: side === "right" ? size.width : 0,
       y: 0
@@ -279,7 +284,7 @@ function getMaxPinCount(node) {
     }
     return Math.max(leftPins, rightPins, 1);
   }
-  if (node.kind === "assign" || node.kind !== "cell") {
+  if (node.kind !== "cell" && node.kind !== "wiring") {
     return 1;
   }
 
@@ -292,6 +297,25 @@ function getMaxPinCount(node) {
   }
   return Math.max(leftPins, rightPins, 1);
 }
+
+export function getPortDisplayLabel(port) {
+  const name = String(port.pin ?? "");
+  return validBusWidth(port.busWidth) > 1 ? `${name} [${port.busWidth}]` : name;
+}
+
+function measurePortLabels(descriptors) {
+  let left = 0, right = 0, horizontal = 0;
+  for (const descriptor of descriptors) {
+    const side = descriptor.side || (descriptor.direction === "output" ? "right" : "left");
+    const length = getPortDisplayLabel(descriptor).length * 5.5;
+    if (side === "left") left = Math.max(left, length);
+    else if (side === "right") right = Math.max(right, length);
+    else horizontal = Math.max(horizontal, length);
+  }
+  return Math.max(left + right + 36, horizontal + 24);
+}
+
+function validBusWidth(value) { return Number.isSafeInteger(value) && value > 0 ? value : 0; }
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));

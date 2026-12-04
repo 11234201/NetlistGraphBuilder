@@ -1,0 +1,231 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { buildSchematicGraph } from "../../src/netlist/graph.js";
+import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
+import { graphNodeToObjectRef, objectRefToNodeId, findGraphNodeById, findGraphNodeByName,
+  findGraphNetEdges, resolveGraphSignalRange } from "../../src/domains/netlist/graph_object_refs.js";
+import { findCompareNode, compareSelectionId } from "../../src/domains/netlist/compare_objects.js";
+import { findSearchTargetNode, resolveSearchTargetAction } from "../../src/app/searchLocatePolicy.js";
+import { createSearchNavigationController } from "../../src/app/search_navigation_controller.js";
+import { createSelectionNavigationController } from "../../src/app/selection_navigation_controller.js";
+import { createCompareSearchNavigation } from "../../src/app/compare_search_navigation.js";
+import { renderCompareSelectionHighlights } from "../../src/app/compare_selection_highlights.js";
+import { createSchematicSelectionController, paintSchematicSelection } from "../../src/ui/schematic_selection_controller.js";
+import { createSingleViewSessionBridge } from "../../src/app/single_view_session_bridge.js";
+import { createAppState } from "../../src/app/appState.js";
+import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
+import { inspectGraphPortGroup } from "../../src/analysis/graphInspector.js";
+import { renderObjectDetails } from "../../src/ui/objectDetailsPanel.js";
+import { createInspectorController } from "../../src/app/inspector_controller.js";
+
+const source = "module t(input [3:0] a,output [3:0] y,output z); OP_BUF u(.A(a[3:0]),.Y(y[3:0])); BUF tap(.A(a[1]),.Y(z)); endmodule";
+function graphs() {
+  const module = parseVerilog(source).modules[0], bits = buildSchematicGraph(module), bus = projectNetlistBuses(bits);
+  for (const graph of [bits, bus]) {
+    graph.nodes.forEach(node => Object.assign(node, { x: 10, y: 20, width: 80, height: 40 }));
+    graph.edges.forEach(edge => { edge.points = [{ x: 20, y: 30 }, { x: 50, y: 30 }]; });
+  }
+  return { module, bits, bus };
+}
+function selectable(dataset) {
+  const classes = new Set();
+  return { dataset, classes, classList: { add: (...names) => names.forEach(name => classes.add(name)),
+    remove: (...names) => names.forEach(name => classes.delete(name)) } };
+}
+function mountFor(graph) {
+  const nodes = graph.nodes.map(node => selectable({ nodeId: node.id }));
+  const edges = graph.edges.map(edge => selectable({ edgeId: edge.id, net: edge.net }));
+  const mount = {
+    querySelectorAll: selector => selector === ".edge" ? edges : [...nodes, ...edges],
+    querySelector: selector => nodes.find(node => selector.includes(node.dataset.nodeId)) || null
+  };
+  return { mount, nodes, edges };
+}
+
+test("canonical bit ObjectRefs resolve the corresponding port in bits and bus views", () => {
+  const { bits, bus } = graphs(), before = JSON.stringify(bus);
+  const bit = bits.nodes.find(node => node.ref?.name === "a[2]");
+  const ref = graphNodeToObjectRef(bit, { documentId: "d", unitId: "t" });
+  assert.equal(objectRefToNodeId(ref, bits), bit.id);
+  const projected = findGraphNodeById(bus, bit.id);
+  assert.equal(objectRefToNodeId(ref, bus), projected.id);
+  assert.equal(findCompareNode(bus, "port", "a[2]"), projected);
+  assert.equal(compareSelectionId(bus, { kind: "port", localId: "a[2]" }), projected.id);
+  assert.equal(JSON.stringify(bus), before);
+});
+
+test("port member evidence scopes lookup to actual visible members and occurrences", () => {
+  const { bus } = graphs(), input = bus.nodes.find(node => node.kind === "input");
+  const graph = { ...bus, nodes: [{ ...input, logicalPorts: input.logicalPorts.filter(member => member.name === "a[1]")
+    .map(member => ({ ...member, occurrencePath: ["u"] })) }] };
+  assert.equal(findGraphNodeByName(graph, "input", "a[2]"), null);
+  assert.equal(findGraphNodeByName(graph, "input", "a[1]", ["v"]), null);
+  assert.equal(findGraphNodeByName(graph, "input", "a[1]", ["u"])?.id, input.id);
+  assert.equal(findGraphNodeByName(graph, "output", "a[1]"), null);
+});
+
+test("net bits and ranges select overlapping bus wires and their trunk without unrelated branches", () => {
+  const { bits, bus } = graphs();
+  const bit = findGraphNetEdges(bits, "a[3]");
+  assert.equal(bit.length, 1);
+  assert.equal(bit[0].net, "a[3]");
+  const displayed = findGraphNetEdges(bus, "a[3]");
+  assert.equal(displayed.length, 2);
+  assert.ok(displayed.some(edge => edge.id.startsWith("bus-wire:")));
+  assert.ok(displayed.some(edge => edge.id.endsWith(":trunk")));
+  assert.equal(displayed.some(edge => edge.net === "a[1]"), false);
+  assert.equal(findGraphNetEdges(bus, "a[2:1]").some(edge => edge.net === "a[1]"), true);
+  assert.deepEqual(findGraphNetEdges(bus, { signalId: "a", left: 3, right: 3 }).map(edge => edge.id), displayed.map(edge => edge.id));
+  assert.deepEqual(resolveGraphSignalRange(bits, "a[2:1]"), { signalId: "a", left: 2, right: 1 });
+  assert.deepEqual(resolveGraphSignalRange(bits, "a"), { signalId: "a", left: 3, right: 0 });
+  assert.deepEqual(findGraphNetEdges(bus, "unproven-alias[3]"), []);
+  assert.deepEqual(findGraphNetEdges(bus, "a[99]"), []);
+  assert.deepEqual(findGraphNetEdges(bus, "a[9007199254740991:-1]"), []);
+});
+
+test("an escaped scalar that looks like a bit keeps a separate selected wire", () => {
+  const module = parseVerilog(String.raw`module t(input [1:0] a,input b,output [1:0] y,output z);
+    wire \a[1] ; OP_BUF u(.A(a[1:0]),.Y(y[1:0])); BUF d(.A(b),.Y(\a[1] )); BUF l(.A(\a[1] ),.Y(z)); endmodule`).modules[0];
+  const bits = buildSchematicGraph(module), bus = projectNetlistBuses(bits);
+  const scalar = bits.nodes.find(node => node.ref?.instance === "d").pinEndpoints.find(pin => pin.rawPin === "Y").name;
+  assert.notEqual(scalar, "a[1]");
+  const selected = findGraphNetEdges(bus, scalar);
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].source, "cell:d");
+  assert.equal(findGraphNetEdges(bus, "a[1]").some(edge => edge.source === "cell:d"), false);
+});
+
+test("Single Search locates existing projected ports and bit/range wires without a rebuild", () => {
+  const { module, bits, bus } = graphs(), calls = [];
+  const controller = createSearchNavigationController({ state: { graph: bus, fullGraph: bits, currentModule: module, transform: { scale: 1 } },
+    elements: { searchResults: {} }, services: {
+      setSelectedNet: (...args) => calls.push(["net", ...args]), setSelectedNode: (...args) => calls.push(["node", ...args]),
+      setStatus: text => calls.push(["status", text]), getSvg: () => null,
+      singleViewSession: { objectRefForNode: node => graphNodeToObjectRef(node, { documentId: "d", unitId: "t" }) },
+      renderCurrentModuleGraph: () => assert.fail("already positioned target rebuilt the graph")
+    } });
+  controller.activateSearchResult({ moduleName: "t", kind: "port", label: "a[2]", target: { kind: "port", direction: "input", name: "a[2]" } });
+  assert.deepEqual(calls.find(([kind]) => kind === "node"), ["node", "input:a_2_"]);
+  for (const name of ["a[3]", "a[2:1]"]) controller.activateSearchResult({ moduleName: "t", kind: "net", label: name, target: { kind: "net", name } });
+  assert.deepEqual(calls.filter(([kind]) => kind === "net").map(([, name]) => name), ["a[3]", "a[2:1]"]);
+  assert.equal(resolveSearchTargetAction({ kind: "net", name: "a[3]" }, bus, bits), "locate");
+  assert.equal(findSearchTargetNode({ kind: "port", direction: "input", name: "a[2]" }, bus).id, objectRefToNodeId({ kind: "input", localId: "a[2]" }, bus));
+  controller.activateSearchResult({ moduleName: "t", kind: "port", label: "a", target: { kind: "port", direction: "input", name: "a" } });
+  assert.equal(calls.filter(([kind]) => kind === "node").at(-1)[3].objectRef.localId, "a");
+  assert.equal(resolveSearchTargetAction({ kind: "port", direction: "input", name: "a" }, bits), "locate");
+});
+
+test("Single selection paints a projected port while preserving its original bit ObjectRef", () => {
+  const { module, bits, bus } = graphs(), { mount, nodes, edges } = mountFor(bus), state = createAppState(DEFAULT_LAYOUT_POLICY);
+  state.currentModule = module; state.document = { documentId: "d" }; state.fullGraph = bits; state.graph = bus;
+  state.singleWorkspaceIdentity = "ready";
+  const bridge = createSingleViewSessionBridge({ state, getDocumentId: () => "d" });
+  let navigation;
+  const controller = createSchematicSelectionController({ container: mount,
+    onNodeSelection: (...args) => navigation.handleSingleNodeSelection(...args), onNetSelection: name => navigation.handleSingleNetSelection(name) });
+  navigation = createSelectionNavigationController({ state, elements: {}, services: { singleViewSession: bridge,
+    schematicSelectionController: controller, renderSelection() {}, renderNetSelection() {}, updateViewControls() {}, commitViewHistory() {} } });
+  const originalEscape = globalThis.CSS;
+  globalThis.CSS = { escape: value => value };
+  try {
+    navigation.setSelectedNode("input:a_2_");
+    assert.equal(bridge.readState().selectedObjectRef.localId, "a[2]");
+    assert.equal(state.selectedNodeId, "input:a_2_");
+    assert.equal(nodes.find(node => node.classes.has("is-selected")).dataset.nodeId, findGraphNodeById(bus, "input:a_2_").id);
+    controller.clearDomSelection();
+    paintSchematicSelection(mount, findGraphNodeById(bus, state.selectedNodeId).id, null);
+    assert.equal(nodes.find(node => node.classes.has("is-selected")).dataset.nodeId, findGraphNodeById(bus, "input:a_2_").id);
+    navigation.setSelectedNet("a[3]");
+    assert.equal(bridge.readState().selectedObjectRef.localId, "a[3]");
+    assert.deepEqual(edges.filter(edge => edge.classes.has("is-selected")).map(edge => edge.dataset.edgeId), findGraphNetEdges(bus, "a[3]").map(edge => edge.id));
+    controller.clearDomSelection();
+    paintSchematicSelection(mount, null, "a[3]", { edgeIds: findGraphNetEdges(bus, "a[3]").map(edge => edge.id) });
+    assert.equal(edges.filter(edge => edge.classes.has("is-selected")).length, 2);
+    state.graph = bits;
+    const bitMount = mountFor(bits);
+    const bitPainter = createSchematicSelectionController({ container: bitMount.mount,
+      onNodeSelection: (...args) => navigation.handleSingleNodeSelection(...args), onNetSelection() {} });
+    const wholePortRef = graphNodeToObjectRef({ kind: "input", ref: { name: "a" } }, { documentId: "d", unitId: "t" });
+    bitPainter.selectNode("input:a_0_", { displayNodeIds: bits.nodes.filter(node => node.ref?.parentName === "a").map(node => node.id), selection: { objectRef: wholePortRef } });
+    assert.equal(bridge.readState().selectedObjectRef.localId, "a");
+    assert.equal(bitMount.nodes.filter(node => node.classes.has("is-selected")).length, 4);
+  } finally { globalThis.CSS = originalEscape; }
+});
+
+test("Compare counterpart highlights preserve semantic bit selection across different display modes", () => {
+  const { bits, bus } = graphs(), left = mountFor(bits), right = mountFor(bus);
+  const compare = { selectedSide: "left", graphs: { left: bits, right: bus } };
+  let ref = { kind: "net", localId: "a[3]" };
+  const render = () => renderCompareSelectionHighlights({ compare, elements: { leftMount: left.mount, rightMount: right.mount },
+    readSelection: side => side === compare.selectedSide ? ref : null, escape: value => value });
+  render();
+  assert.equal(left.edges.filter(edge => edge.classes.has("is-selected")).length, 1);
+  assert.equal(right.edges.filter(edge => edge.classes.has("is-compare-counterpart")).length, 2);
+  assert.equal(right.edges.find(edge => edge.dataset.net === "a[1]").classes.has("is-compare-counterpart"), false);
+  ref = { kind: "port", localId: "a[2]" }; render();
+  assert.equal(right.nodes.filter(node => node.classes.has("is-compare-counterpart")).length, 1);
+  assert.equal(right.nodes.find(node => node.classes.has("is-compare-counterpart")).dataset.nodeId, findCompareNode(bus, "port", "a[2]").id);
+  ref = { kind: "port", localId: "a" }; compare.selectedSide = "right"; render();
+  assert.equal(right.nodes.filter(node => node.classes.has("is-selected")).length, 1);
+  assert.equal(left.nodes.filter(node => node.classes.has("is-compare-counterpart")).length, 4);
+});
+
+test("Compare Search locates bit and range objects in a bus projection through shared policy", () => {
+  const { bits, bus } = graphs(), selected = [], statuses = [];
+  const context = { active: true, document: { documentId: "d", sourceRevision: 1 }, graphs: { right: bus }, fullGraphs: { right: bits } };
+  const navigation = createCompareSearchNavigation({ scope: { snapshot: () => context, accepts: () => true },
+    readBridge: () => ({}), select: (...args) => selected.push(args), hideResults() {},
+    setStatus: text => statuses.push(text), rebuild: () => assert.fail("projected Compare target rebuilt the graph") });
+  for (const [kind, name] of [["net", "a[3]"], ["net", "a[2:1]"], ["port", "a[2]"]]) {
+    assert.equal(navigation.handle({ side: "right", moduleName: "t", kind, label: name, target: { kind, name, direction: "input" } }), true);
+    assert.deepEqual(selected.at(-1), [kind, name, true, "right", false]);
+  }
+  const count = selected.length;
+  navigation.handle({ side: "right", moduleName: "t", kind: "net", label: "missing[3]", target: { kind: "net", name: "missing[3]" } });
+  assert.equal(selected.length, count);
+  assert.match(statuses.at(-1), /unavailable/);
+});
+
+test("whole-port Inspector aggregates all real bit terminals and keeps declaration identity", () => {
+  const { bits } = graphs(), before = JSON.stringify(bits);
+  const inspection = inspectGraphPortGroup(bits, "a", "input");
+  assert.equal(inspection.portName, "a");
+  assert.equal(inspection.summary.find(([key]) => key === "Name")[1], "a");
+  assert.equal(inspection.summary.find(([key]) => key === "Width")[1], 4);
+  assert.deepEqual(new Set(inspection.connections.map(row => row.netTarget.name)), new Set(["a[0]", "a[1]", "a[2]", "a[3]"]));
+  assert.ok(inspection.connections.find(row => row.netTarget.name === "a[1]").peerTargets.some(peer => peer.id === "cell:tap"));
+  assert.equal(inspection.connections.find(row => row.netTarget.name === "a[3]").peerTargets.some(peer => peer.id === "cell:tap"), false);
+  assert.equal(inspection.traversal.find(row => row.label === "Fanout").transitiveCount, 7);
+  assert.equal(inspectGraphPortGroup(bits, "a[1]", "input"), null);
+  assert.equal(inspectGraphPortGroup(bits, "a", "output"), null);
+  assert.equal(inspectGraphPortGroup(bits, "a", "input", { occurrencePath: ["other"] }), null);
+  const html = renderObjectDetails(inspection);
+  assert.match(html, /data-selection-label[^>]*>a<\/strong>/);
+  assert.match(html, /a\[3\]/);
+  assert.equal(JSON.stringify(bits), before);
+});
+
+test("Single and Compare Inspector show the selected declaration group or original bit", () => {
+  const { module, bits, bus } = graphs(), state = createAppState(DEFAULT_LAYOUT_POLICY);
+  state.currentModule = module; state.fullGraph = bits; state.graph = bus;
+  state.compare.fullGraphs.left = bits; state.compare.graphs.left = bus;
+  const details = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  let selected = { kind: "input", localId: "a" };
+  const inspector = createInspectorController({ state, elements: { details }, readSelection: () => selected,
+    services: { updateCellDefinitionControls() {}, getNodeInstance: () => null } });
+  const display = bus.nodes.find(node => node.kind === "input");
+  inspector.renderSelection(display);
+  assert.match(details.innerHTML, /data-selection-label[^>]*>a<\/strong>/);
+  for (const bit of [0, 1, 2, 3]) assert.ok(details.innerHTML.includes(`a[${bit}]`));
+  selected = { kind: "input", localId: "a[2]" };
+  inspector.renderSelection(display);
+  assert.match(details.innerHTML, /data-selection-label[^>]*>a\[2\]<\/strong>/);
+  selected = { kind: "port", localId: "a[2]" };
+  inspector.renderCompareSelection("left", display);
+  assert.match(details.innerHTML, /data-selection-label[^>]*>a\[2\]<\/strong>/);
+  selected = { kind: "port", localId: "a" };
+  inspector.renderCompareSelection("left", display);
+  assert.match(details.innerHTML, /data-selection-label[^>]*>a<\/strong>/);
+  assert.ok(details.innerHTML.includes("a[3]"));
+});

@@ -209,13 +209,13 @@ test("canonical policy changes reach existing Compare sessions and later side cr
   const afterLayout = sessions.require("compare:left").computationRevision;
   single.dispatch({ type: "presentation.policy.set", presentationPolicy: { gateSymbolMode: "conventional" } });
   assert.equal(sessions.require("compare:left").computationRevision, afterLayout);
-  assert.deepEqual(sessions.require("compare:right").presentationPolicy, { gateSymbolMode: "conventional" });
+  assert.deepEqual(sessions.require("compare:right").presentationPolicy, { gateSymbolMode: "conventional", connectionMode: "bus" });
   sessions.close("compare:right");
   state.layoutPolicy = policy(80);
   state.presentationPolicy = { gateSymbolMode: "rectangle" };
   const recreated = compare.ensure("right");
   assert.deepEqual(recreated.layoutPolicy, single.readState().layoutPolicy);
-  assert.deepEqual(recreated.presentationPolicy, single.readState().presentationPolicy);
+  assert.deepEqual(recreated.presentationPolicy, { ...single.readState().presentationPolicy, connectionMode: "bus" });
 });
 
 test("policy propagation and peer viewport updates keep the active Compare selection", () => {
@@ -280,7 +280,7 @@ test("Compare reset retires startup geometry before a side session is recreated"
   assert.equal(recreated.overrides.nodePositions.size, 0);
   assert.equal(recreated.overrides.nodeSizes.size, 0);
   assert.deepEqual(recreated.layoutPolicy, single.readState().layoutPolicy);
-  assert.deepEqual(recreated.presentationPolicy, single.readState().presentationPolicy);
+  assert.deepEqual(recreated.presentationPolicy, { ...single.readState().presentationPolicy, connectionMode: "bus" });
   assert.equal(state.compare.nodePositions.left.size, 0);
 });
 

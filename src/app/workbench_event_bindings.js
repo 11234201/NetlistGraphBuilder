@@ -71,6 +71,7 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
   elements.showAliasesInput.addEventListener("change", handleAliasVisibilityChange);
   elements.fanoutHubsInput.addEventListener("change", handleGraphSimplificationChange);
   elements.gateSymbolModeSelect.addEventListener("change", (event) => commitGateSymbolMode(event.target.value));
+  elements.netlistConnectionModeSelect?.addEventListener("change", (event) => commitGateSymbolMode(event.target.value, "connectionMode"));
   elements.setFocusedRootButton.addEventListener("click", setSelectedAsFocusedRoot);
   elements.addFocusedRootButton.addEventListener("click", addSelectedAsFocusedRoot);
   elements.removeFocusedRootButton.addEventListener("click", removeSelectedFromFocusedRoots);

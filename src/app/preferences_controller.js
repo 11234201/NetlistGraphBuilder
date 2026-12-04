@@ -2,6 +2,7 @@ import { warnLegacyCollapse } from "./legacy_display_options.js";
 import { getSessionLayoutProviderId, getSessionLayoutProviderMigration } from "./sessionState.js";
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
 import { writeProcessLogSafely } from "./processLog.js";
+import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -29,6 +30,9 @@ export function createPreferencesController({ state, elements, services }) {
       state.useFanoutHubs = session.useFanoutHubs !== false;
       warnLegacyCollapse(session, services.logProcess, "session.restore");
       services.singleViewSession.importState({ presentationPolicy: normalizeNetlistPresentationPolicy(session.presentationPolicy) });
+      for (const side of ["left", "right"]) services.compareViewSessions?.importState(side, {
+        presentationPolicy: scopedPresentationPolicy(state.presentationPolicy, session.comparePresentationPolicies?.[side] || session.presentationPolicy)
+      });
       if (session.layoutPolicy) services.setSingleLayoutPolicy(session.layoutPolicy);
       const metrics = session.timingDisplayPolicy?.metrics;
       const rawThreshold = session.timingDisplayPolicy?.threshold;
@@ -41,6 +45,7 @@ export function createPreferencesController({ state, elements, services }) {
     elements.faninDepthInput.value = String(state.faninDepth);
     elements.fanoutDepthInput.value = String(state.fanoutDepth);
     elements.gateSymbolModeSelect.value = state.presentationPolicy.gateSymbolMode;
+    if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = state.presentationPolicy.connectionMode;
     syncLayoutSpacingControls();
     services.timingDisplayController.sync();
   }
@@ -65,10 +70,10 @@ export const preferencesPorts = Object.freeze({
     "transform", "useFanoutHubs", "viewHistory", "viewMode", "workspaceArtifactCache"
   ],
   elements: [
-    "coneDepthInput", "faninDepthInput", "fanoutDepthInput", "gateSymbolModeSelect"
+    "coneDepthInput", "faninDepthInput", "fanoutDepthInput", "gateSymbolModeSelect", "netlistConnectionModeSelect"
   ],
   services: [
-    "singleViewSession", "logProcess",
+    "singleViewSession", "compareViewSessions", "logProcess",
     "clamp", "layoutSpacingController", "setSingleLayoutPolicy",
     "timingDisplayController"
   ]

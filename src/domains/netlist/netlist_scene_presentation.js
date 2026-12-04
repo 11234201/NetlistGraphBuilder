@@ -1,4 +1,4 @@
-import { getLeafDisplayName } from "../../layout/nodeGeometry.js";
+import { getLeafDisplayName, getPortDisplayLabel } from "../../layout/nodeGeometry.js";
 import { svgElement, svgText } from "../../render/svg_scene_renderer.js";
 
 export function createNetlistNodePrimitive(node, presentationPolicy = {}) {
@@ -11,7 +11,20 @@ function createNodePrimitive(node, presentationPolicy) {
   }
   if (node.kind === "implicit" || node.kind === "constant") return createSimplePrimitive(node, node.kind);
   if (node.kind === "hub") return createHubPrimitive(node);
+  if (node.kind === "wiring" && ["split", "join"].includes(node.gateKind)) return createWiringPrimitive(node);
   return createCellPrimitive(node, presentationPolicy);
+}
+
+function createWiringPrimitive(node) {
+  const { x, y, width, height } = node;
+  const widthText = node.busWidth > 1 ? `; ${node.busWidth}-bit bus` : "";
+  return svgElement("g", { ...nodeAttributes(node, `node wiring ${node.gateKind}`),
+    "aria-label": `${node.title || node.label}${widthText}`, "data-bus-width": node.busWidth }, [
+    title(`${node.title || node.label}${widthText}`),
+    svgElement("rect", { class: "node-shape", x: round(x), y: round(y), width: round(width), height: round(height), rx: 5 }),
+    svgElement("text", { class: "gate-kind", x: round(x + width / 2), y: round(y + 18), "text-anchor": "middle" }, [svgText(node.title || node.label)]),
+    ...createPortPrimitives(node, x, y, width)
+  ]);
 }
 
 function withSelectionOutline(node) {
@@ -55,6 +68,7 @@ function createPortPrimitive(node, portKind) {
     slew: node.timing.slew
   } : null);
   const children = [];
+  if (node.busWidth > 1) children.push(title(`${node.label}; ${node.busWidth}-bit bus`));
   if (node.boundaryDirection) {
     children.push(title(`${node.title || "Focused boundary"}: ${node.label}; hidden endpoint(s): ${node.hiddenEndpointCount || 0}`));
   }
@@ -257,13 +271,18 @@ function createPortPrimitives(node, x, y, width, conventional = false) {
     const labelX = vertical ? px : isOutput ? px - 6 : px + 6;
     const labelY = port.side === "top" ? py + 13 : port.side === "bottom" ? py - 7 : py + 3;
     const anchor = vertical ? "middle" : isOutput ? "end" : "start";
+    const displayLabel = getPortDisplayLabel(port);
+    const labelSpace = Math.max(1, width / 2 - 12);
+    const labelFit = port.busWidth > 1 && displayLabel.length * 5.5 > labelSpace
+      ? { textLength: labelSpace, lengthAdjust: "spacingAndGlyphs" } : {};
     const { pinLabel, timing } = lookupPortTiming(node.timing?.pins, port);
     const threshold = Number.isFinite(node.timing?.slackThreshold) ? node.timing.slackThreshold : 0.0;
     const isCritical = typeof timing?.isCritical === "boolean"
       ? timing.isCritical
       : (timing && Number.isFinite(timing.slack) && timing.slack < threshold);
     const timingClass = timing ? (isCritical ? " pin-critical" : " pin-timing") : "";
-    const markerChildren = timing ? [title(formatPinTimingTooltip(pinLabel, timing))] : [];
+    const widthText = port.busWidth > 1 ? `${getPortDisplayLabel(port)}; ${port.busWidth}-bit port` : "";
+    const markerChildren = [...(widthText ? [title(widthText)] : []), ...(timing ? [title(formatPinTimingTooltip(pinLabel, timing))] : [])];
     const marker = isOutput && node.outputBubble === true
       ? svgElement("circle", { class: `pin-bubble${timingClass}`, cx: round(x + width + 5), cy: py, r: 5 }, markerChildren)
       : svgElement("circle", { class: `pin-dot${timingClass}`, cx: px, cy: py, r: 2.4 }, markerChildren);
@@ -274,8 +293,8 @@ function createPortPrimitives(node, x, y, width, conventional = false) {
       return [lead, marker].filter(Boolean);
     }
     return [marker, svgElement("text", {
-      class: "pin-label", x: labelX, y: labelY, "text-anchor": anchor
-    }, [svgText(port.pin)])];
+      class: "pin-label", x: labelX, y: labelY, "text-anchor": anchor, ...labelFit
+    }, [svgText(displayLabel)])];
   });
 }
 

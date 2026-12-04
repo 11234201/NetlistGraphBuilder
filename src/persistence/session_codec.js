@@ -56,6 +56,11 @@ function normalizeVersion2(value) {
     unitId: optionalString(value.unitId || value.moduleName),
     sourceIdentity: normalizeSourceIdentity(value.sourceIdentity, value.sourceLabel, value.source),
     presentationPolicy: normalizePresentationPolicy(value.presentationPolicy),
+    ...(value.comparePresentationPolicies && typeof value.comparePresentationPolicies === "object" && !Array.isArray(value.comparePresentationPolicies)
+      ? { comparePresentationPolicies: Object.fromEntries(["left", "right"].map(side =>
+        [side, normalizePresentationPolicy(value.comparePresentationPolicies[side])])) } : {}),
+    connectionProjectionVersion: Number.isSafeInteger(value.connectionProjectionVersion) && value.connectionProjectionVersion > 0
+      ? value.connectionProjectionVersion : 0,
     focusedRootRefs: normalizeFocusedRootRefs(value.focusedRootRefs)
   };
 }
@@ -63,7 +68,8 @@ function normalizeVersion2(value) {
 function normalizePresentationPolicy(value) {
   const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   return {
-    gateSymbolMode: source.gateSymbolMode === "conventional" ? "conventional" : "rectangle"
+    gateSymbolMode: source.gateSymbolMode === "conventional" ? "conventional" : "rectangle",
+    ...(["bus", "bits"].includes(source.connectionMode) ? { connectionMode: source.connectionMode } : {})
   };
 }
 

@@ -1,4 +1,5 @@
 import { createWorkspaceArtifactKey, workspaceArtifactReference } from "./workspaceArtifactCache.js";
+import { comparePresentationPolicy } from "./netlist_presentation_scope.js";
 
 export function createSingleWorkspaceIdentity(state, cellLibrary = null) {
   return createWorkspaceArtifactKey({
@@ -15,6 +16,7 @@ export function createSingleWorkspaceIdentity(state, cellLibrary = null) {
     showAliases: state.showAliases,
     useFanoutHubs: state.useFanoutHubs,
     layout: [state.layoutProviderId, state.layoutPolicy],
+    connectionMode: state.presentationPolicy?.connectionMode || "bus",
     timing: [state.timing, state.timingDisplayPolicy, state.timingBadgeChoices, state.timingBadgePositions],
     cellLibrary: workspaceArtifactReference(cellLibrary),
     cellConfig: state.cellConfig
@@ -35,6 +37,7 @@ export function createCompareWorkspaceIdentity(state, cellLibrary = null) {
     showAliases: state.showAliases,
     useFanoutHubs: state.useFanoutHubs,
     layout: [state.layoutProviderId, state.layoutPolicy],
+    connectionModes: ["left", "right"].map(side => comparePresentationPolicy(state, side).connectionMode),
     timing: [
       state.timing,
       state.compare.sideTiming?.left || null,

@@ -67,6 +67,7 @@ export function createWorkbenchElements(document) {
     showAliasesInput: document.querySelector("#showAliasesInput"),
     fanoutHubsInput: document.querySelector("#fanoutHubsInput"),
     gateSymbolModeSelect: document.querySelector("#gateSymbolModeSelect"),
+    netlistConnectionModeSelect: document.querySelector("#netlistConnectionModeSelect"),
     setFocusedRootButton: document.querySelector("#setFocusedRootButton"),
     focusedRootCount: document.querySelector("#focusedRootCount"),
     focusedRootsList: document.querySelector("#focusedRootsList"),

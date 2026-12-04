@@ -13,7 +13,9 @@ import { resolveCompareWorkspaceInputs } from "./compareWorkspace.js";
 import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { createSingleWorkspaceIdentity, createCompareWorkspaceIdentity } from "./workspace_identity.js";
+import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
+import { activePresentationPolicy, comparePresentationPolicies, comparePresentationPolicy, scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -143,9 +145,10 @@ export function createHistoryController({ state, elements, services, refreshComp
       elements.faninDepthInput.value = String(state.faninDepth);
       elements.fanoutDepthInput.value = String(state.fanoutDepth);
       services.singleViewSession.importState({
-        ...(entry.presentationPolicy ? { presentationPolicy: entry.presentationPolicy } : {}),
+        ...(entry.presentationPolicy ? { presentationPolicy: normalizeNetlistPresentationPolicy(entry.presentationPolicy) } : {}),
         overrides: entry.overrides || null, viewport: entry.transform
       });
+      restoreConnectionModeControl();
       const canReuseWorkspace = Boolean(
         !state.compare.singleWorkspaceInvalidated && state.graph &&
         state.singleWorkspaceIdentity === previousWorkspaceIdentity &&
@@ -195,7 +198,7 @@ export function createHistoryController({ state, elements, services, refreshComp
   function restoreCompareViewHistoryEntry(entry, endRestore, isCurrentRestore = () => true) {
     const compare = entry.compare;
     const previousWorkspaceIdentity = createCompareWorkspaceHistoryIdentity();
-    const previousPresentationPolicy = JSON.stringify(state.presentationPolicy || {});
+    const previousPresentationPolicy = JSON.stringify(comparePresentationPolicies(state));
     const pairChanged = state.compare.leftModuleName !== compare.leftModuleName
       || state.compare.rightModuleName !== compare.rightModuleName;
     if (!state.compare.active || pairChanged) {
@@ -205,7 +208,9 @@ export function createHistoryController({ state, elements, services, refreshComp
     }
 
     state.compare.active = true;
-    if (entry.presentationPolicy) services.singleViewSession.importState({ presentationPolicy: entry.presentationPolicy });
+    if (entry.presentationPolicy) services.singleViewSession.importState({
+      presentationPolicy: scopedPresentationPolicy(entry.presentationPolicy, state.presentationPolicy)
+    });
     state.compare.leftModuleName = compare.leftModuleName;
     state.compare.rightModuleName = compare.rightModuleName;
     state.compare.layout = compare.layout || "horizontal";
@@ -216,7 +221,10 @@ export function createHistoryController({ state, elements, services, refreshComp
     elements.faninDepthInput.value = String(state.faninDepth);
     elements.fanoutDepthInput.value = String(state.fanoutDepth);
     Object.assign(state.compare, normalizeCompareSyncSettings(compare));
-    services.compareViewSessions.importNavigation(compare);
+    services.compareViewSessions.importNavigation({ ...compare,
+      presentationPolicies: compare.presentationPolicies || { left: entry.presentationPolicy, right: entry.presentationPolicy }
+    });
+    restoreConnectionModeControl();
     const query = services.singleViewSession.readQuery();
     services.compareViewSessions.importQuery(query, resolveCompareWorkspaceInputs({
       ...query, leftModule: services.getCompareModule("left"), rightModule: services.getCompareModule("right"),
@@ -244,7 +252,7 @@ export function createHistoryController({ state, elements, services, refreshComp
       services.applyCompareTransforms();
       endRestore();
     };
-    if (canReuseWorkspace && previousPresentationPolicy === JSON.stringify(state.presentationPolicy || {})) {
+    if (canReuseWorkspace && previousPresentationPolicy === JSON.stringify(comparePresentationPolicies(state))) {
       services.renderCompareOutputOptions(services.getCompareModule("left"), services.getCompareModule("right"));
       services.renderStats();
       services.renderDiagnostics();
@@ -254,7 +262,7 @@ export function createHistoryController({ state, elements, services, refreshComp
     if (canReuseWorkspace) {
       for (const side of ["left", "right"]) {
         state.compare.scenes[side] = createNetlistScene(state.compare.graphs[side], {
-          presentationPolicy: state.presentationPolicy
+          presentationPolicy: comparePresentationPolicy(state, side)
         });
       }
       Promise.all([
@@ -374,6 +382,10 @@ export function createHistoryController({ state, elements, services, refreshComp
     return transactions.run(metadata, operation);
   }
 
+  function restoreConnectionModeControl() {
+    if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = activePresentationPolicy(state).connectionMode;
+  }
+
   return Object.freeze({ handleModuleHistoryShortcut, handleViewHistoryShortcut, navigateViewHistory, restoreViewHistoryEntry, createSingleWorkspaceHistoryIdentity, restoreCompareViewHistoryEntry, createCompareWorkspaceHistoryIdentity, updateViewHistoryControls, commitViewHistory, bindViewHistoryCallbacks, recordViewHistory, noteViewCommandDispatch, viewCommandLabel, runViewHistoryTransaction });
 }
 
@@ -393,7 +405,7 @@ export const historyPorts = Object.freeze({
   elements: [
     "compareLayoutSelect", "compareMount", "comparePanel", "coneDepthInput", "faninDepthInput",
     "fanoutDepthInput", "leftModuleSelect", "leftMount",
-    "moduleBackButton", "moduleForwardButton", "mount", "rightModuleSelect", "rightMount",
+    "moduleBackButton", "moduleForwardButton", "mount", "netlistConnectionModeSelect", "rightModuleSelect", "rightMount",
     "syncCompareInput", "syncCompareSelectionInput", "syncCompareFocusInput"
   ],
   services: [
