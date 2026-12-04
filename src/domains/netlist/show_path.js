@@ -27,9 +27,28 @@ export function netlistPathIndex(graph) {
   };
   for (const node of graph.nodes) {
     const id = node.id, label = node.operatorInfo?.origin === "expression" ? node.label : node.ref?.instance || node.ref?.name || node.label || id;
+    if (node.signalJoin) {
+      const inputs = [], outputs = [];
+      for (const port of node.portDescriptors) {
+        const terminal = pinId(id, port.pin), output = port.direction === "output";
+        vertices.set(terminal, { id: terminal, displayId: id, label: `${label}.${port.pin}`, boundary: "compact-join",
+          ...(output ? { upstreamIssue: "compact-display-boundary", unknownIncoming: true,
+            boundaryDiagnostic: { code: "compact-display-boundary", nodeId: id, reason: "The wide Join retains exact interval mappings but has no single resolved lane projection." } } : {}) });
+        (output ? outputs : inputs).push(terminal);
+        addEndpoint(terminal, `${label}.${port.pin}`, "pin", [terminal]);
+      }
+      // One shared wide terminal cannot prove input-lane membership. Keep the
+      // exact positional data on signalJoin, and use coverage-only cuts here.
+      for (const input of inputs) cuts.push({ source: input, target: outputs[0], issue: "compact-display-boundary" });
+      addEndpoint(id, label, "wiring", outputs, inputs);
+      checkPathBudget(vertices.size + arcs.length + cuts.length + endpoints.size);
+      continue;
+    }
     if (node.kind !== "cell") {
       vertices.set(id, { id, displayId: id, label, boundary: ["input", "output", "constant"].includes(node.kind) ? node.kind : null, issue: node.kind === "implicit" ? "missing-driver" :
-        node.ref?.direction === "inout" ? "ambiguous-pin-direction" : null });
+        node.ref?.direction === "inout" ? "ambiguous-pin-direction" : null,
+        ...(node.compactDisplayIssue ? { upstreamIssue: "compact-display-boundary", unknownIncoming: true,
+          boundaryDiagnostic: { code: node.compactDisplayIssue, nodeId: id, reason: "The compact signal interval has incomplete driver coverage." } } : {}) });
       addEndpoint(id, label, node.kind, [id]);
       if (node.kind === "input") addDriver(node.ref.name, id);
       continue;
@@ -129,8 +148,8 @@ export function netlistPathIndex(graph) {
   const constantNetCuts = new Map();
   for (const edge of graph.edges) {
     const driver = source.nodes.get(edge.source), load = source.nodes.get(edge.target);
-    const from = driver.kind === "cell" ? pinId(driver.id, edge.sourcePin) : driver.id;
-    const to = load.kind === "cell" ? pinId(load.id, edge.targetPin) : load.id;
+    const from = driver.kind === "cell" || driver.signalJoin ? pinId(driver.id, edge.sourcePin) : driver.id;
+    const to = load.kind === "cell" || load.signalJoin ? pinId(load.id, edge.targetPin) : load.id;
     if (!vertices.has(from) || !vertices.has(to)) continue;
     addDriver(edge.net, from);
     const issue = source.uncertain(edge) ? "multiple-drivers" : source.driverIssue(driver, edge.sourcePin)
@@ -166,7 +185,7 @@ export function netlistPathIndex(graph) {
     const body = constantNetCuts.get(edge.net);
     if (!body) continue;
     const load = source.nodes.get(edge.target);
-    const to = load.kind === "cell" ? pinId(load.id, edge.targetPin) : load.id;
+    const to = load.kind === "cell" || load.signalJoin ? pinId(load.id, edge.targetPin) : load.id;
     if (vertices.has(to)) cuts.push({ source: body, target: to, issue: "ambiguous-pin-direction" });
   }
   // Folded assign names designate the same driver. Visible assign nodes

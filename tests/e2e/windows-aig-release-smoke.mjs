@@ -302,9 +302,13 @@ try {
   await waitFor('[...document.querySelectorAll("#schematicMount .gate-kind")].some(e => e.textContent === "ADFFR_PN")');
   await evaluate('document.querySelector("[data-nav-tab=analysis]").click()');
   await waitFor('document.querySelector("#netlistAnalysis [data-recon-status=complete], #netlistAnalysis [data-recon-status=partial]")');
+  await openFile("#fileInput", "tests/fixtures/multibit/01_vector_mux.v");
+  await waitFor(`document.querySelector('#schematicMount [data-node-id="cell:u5"][data-operator-family="MUX"][data-operator-status="verified"]') &&
+    document.querySelector('#schematicMount .edge[data-bus-width="2"]')`);
   assert.deepEqual(errors, []);
   assert.deepEqual(externalRequests, []);
   const report = { packageRoot, checks: ["Package version and offline guide links", "Windows executable startup", "Netlist startup", "BLIF real WASM", "BLIF/DOT topology identity and format-specific labels", "Repeated per-format imports preserve geometry", "Standard/Logic View switch and default neighbor highlighting", "Style switch retains search and keyboard focus", "AIG and Netlist real pointer pan and wheel", "AIG gesture labels restore", "BLIF file filters and generic picker", "AIG paste real WASM", "Packaged CI CSV newCiLv propagation, metadata and original source names", "Indexed AIG import, explicit Whole and short BLIF port labels", "Packaged mapped OR/XOR and design-name search", "Focused cut removes Whole reconvergence", "Selected-end detail distances outside the Focused canvas", "Independent wide Path information dialog and accessible actions", "Closing the report preserves the applied query", "Netlist restoration", "Generic register caption and Netlist reconvergence Worker", "No external requests or page errors"], ciInputReport, pathReportLayout, errors, externalRequests };
+  report.checks.push("Packaged vector MUX and bus edges");
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
 } finally {

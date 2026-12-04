@@ -143,13 +143,15 @@ test("hierarchy retains a known compact whole endpoint and its bounded detail di
   assert.ok(result.nodes.length < 20);
 });
 
-test("hierarchy keeps an unprojected partial wide slice as a boundary", () => {
+test("hierarchy retains exact compact slice evidence without guessing an unprojected whole-port path", () => {
   const module = parseVerilog("module wide(input [8191:0] a, output y); MYSTERY u (.A(a[8190:0]), .Y(y)); endmodule").modules[0];
   const template = createModuleConnectivityTemplate(module), pin = template.cellByInstance.get("u").pins.find(pin => pin.rawName === "A");
-  assert.equal(pin.net, "");
-  assert.equal(pin.unresolved, true);
+  assert.equal(pin.net, "a[8190:0]");
+  assert.equal(pin.unresolved, false);
+  assert.equal(pin.actualWidth, 8191);
   const result = analyzeHierarchicalCone({ modules: [module] }, { rootModuleName: "wide", kind: "cell", localId: "u" }, { direction: "fanin" });
   assert.ok(result.diagnostics.some(item => item.code === "vector-width-limit"));
+  assert.ok(result.nodes.some(node => node.kind === "net" && node.localId === "a[8190:0]"));
   assert.equal(result.nodes.some(node => node.kind === "net" && node.localId === "a"), false);
   assert.ok(result.nodes.length < 20);
 });

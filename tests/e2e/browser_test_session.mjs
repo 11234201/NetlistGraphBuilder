@@ -1,5 +1,12 @@
 import { spawn } from "node:child_process";
 
+export function createOfflineReleaseTestServer(executable = process.env.NGB_RELEASE_EXE) {
+  if (!executable) return undefined;
+  return () => spawn(executable, ["--no-browser", "--port", "0"], {
+    stdio: ["ignore", "pipe", "pipe"], windowsHide: true
+  });
+}
+
 export async function withBrowserTestTimeout(action, timeoutMs, label) {
   let timer;
   try {

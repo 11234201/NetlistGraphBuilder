@@ -166,6 +166,7 @@ export async function verifyRemoteNavigation({command,page,project,scratch}) {
   assert.deepEqual(await ok("viewport","get","--side","A"),leftViewport);
   const sideModule = (await ok("compare","status")).applied.B;
   const moduleHit = (await ok("search","find",sideModule)).find(hit => hit.target.kind === "module");
+  assert.equal(moduleHit.side,"B");
   assert.equal((await ok("search","open",moduleHit.id)).selection,null);
   await ok("focus","replace","cell:u1","--side","A");
   assert.deepEqual((await ok("focus","list","--side","A")).roots,["cell:u1"]);

@@ -118,7 +118,7 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 - **Compare 中的红色虚线代表电路不等价吗？**
   **不是**。Compare 仅基于名称、方向、门类型与统计量做启发式结构提示，并非形式化等价验证（LEC）。
 - **为什么 Layout Golden 无法加载？**
-  请先载入对应网表。Golden v3/v4 校验领域、模块名与网表内容指纹（fingerprint），网表内容一旦改动即安全拒绝，具体原因见状态栏与 `Process Log`。
+  请先载入对应网表。Golden v3～v5 校验领域、模块名与网表内容指纹。内容不匹配时，状态栏和 `Process Log` 会给出拒绝导入的原因。
 
 ### 界面、恢复与安全
 

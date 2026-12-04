@@ -40,13 +40,16 @@ export function createNavigationCommands(services) {
       throw invalid("SIDE_REQUIRED","Choose side A or B",{candidates:["A","B"]});
     if (name === "search find") {
       searches = services.search(args[0]).map(hit => ({...hit,documentId:view.documentId,sourceRevision:view.sourceRevision,
+        ...(hit.side ? {side:({left:"A",right:"B"})[hit.side] || hit.side} : {}),
         ...(activeAig && {graphId:view.graphId})}));
       return searches;
     }
     if (name === "search clear") { searches = []; services.clearSearch(); return {count:0}; }
     if (name === "search open") {
       const key = reference(args[0]);
-      const hit = typeof key === "string" ? searches.find(item => item.id === key) : key;
+      const selectedSide = ({left:"A",right:"B"})[view.side];
+      const hit = typeof key === "string" ? searches.find(item => item.id === key && (!item.side || item.side === selectedSide)) ||
+        searches.find(item => item.id === key) : key;
       if (!hit?.id) throw invalid("OBJECT_NOT_FOUND","Pass a result from search find");
       checkScope(hit,view);
       if (hit.outsidePath) throw invalid("OUTSIDE_PATH","Search result is outside Show Path");

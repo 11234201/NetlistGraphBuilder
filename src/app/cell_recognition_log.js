@@ -25,7 +25,7 @@ export function createCellRecognitionReporter() {
     const diagnostics = graph?.diagnostics || [];
     const cellDiagnostics = diagnostics.filter((item) => recognitionCodes.has(item.code));
     const connectionDiagnostics = diagnostics.filter((item) => item.operation !== "netlist.expressions.resolve" &&
-      (connectionCodes.has(item.code) || item.operation === "netlist.parameters.resolve"));
+      (connectionCodes.has(item.code) || item.operation === "netlist.parameters.resolve" || item.operation === "netlist.compact-display"));
     const expressionDiagnostics = diagnostics.filter((item) => item.operation === "netlist.expressions.resolve");
     report("cell.recognize", cellDiagnostics, {
       code: cellDiagnostics.some((item) => item.code.startsWith("naming-"))

@@ -313,11 +313,11 @@ ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的
 
 `infer/cell_semantics.js` 是普通图与层次模板的共享字段解析入口。真实 module 定义保持身份和已声明方向；leaf 方向顺序为 override → user-config → library → builtin（无附件时）→ rule/fallback，显式 unknown 保留。缺失接口和冲突产出诊断；`internal` 与 `pg_pin` 不参与外部数据连线。顺序/三态与未知 function 保守显示，显式附件的原始 function 保留。
 
-Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，仅应用保存的显示名称与显式引脚方向覆盖。编辑器按 canonical pin 汇总，显示拼写差异不生成重复接口；新建内置类型或受支持的命名接口定义默认选择 Auto，保存时只保留相对自动方向修改的引脚。显式 `BLACKBOX` 仍拥有优先级，旧定义不会被自动改写，Simple 的默认编辑行为保持不变。浏览器和 Python 服务共同接受扩展的门类别。Show Path 使用已经解析的引脚方向和实际连接追踪当前层级，不要求类型具有已知功能依赖。
+Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，仅应用保存的显示名称与显式引脚方向覆盖。编辑器按 canonical pin 汇总，显示拼写差异不生成重复接口；新建内置类型或受支持的命名接口定义默认选择 Auto，保存时只保留相对自动方向修改的引脚。显式 `BLACKBOX` 仍拥有优先级，旧定义不会被自动改写。浏览器和 Python 服务共同接受扩展的门类别。Show Path 使用已经解析的引脚方向和实际连接追踪当前层级，不要求类型具有已知功能依赖。
 
-内置目录按 IR 的 canonical cell 名精确匹配，不再次去除转义前缀，并校验实际连接的标量引脚；可省略未连接的输出/电源，但缺失或被覆盖为未知的依赖输入不能证明组合贯穿。同名语义冲突从目录排除并禁止重新落入命名猜测；不匹配接口产生 `builtin-interface-mismatch`。门外形遵循独立的 `Gate symbols` 选项，默认 `rectangle`；`conventional` 为 AND/NAND/OR/NOR/XOR/XNOR/BUF/INV 提供标准符号。复合门使用明确类型和矩形，AOI/OAI 带输出反相泡；`builtinInfo` 继续保留类别、来源族和逐输出输入集合。Liberty 对正输入、无重复依赖的两级 AND-OR/OR-AND 及整体反相按 AST 识别 AO/OA/AOI/OAI，其余函数保留复杂或不支持状态；已知常量、锁存器、其它顺序、三态及有函数的多输出接口也保留明确类型。Simple 使用兼容 kind/status，源 Library IR 不被重写。显式 module、Cell Config、实例覆盖与 Liberty 附件保留优先级。
+内置目录按 IR 的 canonical cell 名精确匹配，不再次去除转义前缀，并校验实际连接的标量引脚；可省略未连接的输出/电源，但缺失或被覆盖为未知的依赖输入不能证明组合贯穿。同名语义冲突从目录排除并禁止重新落入命名猜测；不匹配接口产生 `builtin-interface-mismatch`。门外形遵循独立的 `Gate symbols` 选项，默认 `rectangle`；`conventional` 为 AND/NAND/OR/NOR/XOR/XNOR/BUF/INV 提供标准符号。复合门使用明确类型和矩形，AOI/OAI 带输出反相泡；`builtinInfo` 继续保留类别、来源族和逐输出输入集合。Liberty 对正输入、无重复依赖的两级 AND-OR/OR-AND 及整体反相按 AST 识别 AO/OA/AOI/OAI，其余函数保留复杂或不支持状态；已知常量、锁存器、其它顺序、三态及有函数的多输出接口也保留明确类型。显式 module、Cell Config、实例覆盖与 Liberty 附件保留优先级。
 
-`builtinCellRecognition` 在 full graph 构造前选择，纳入 full graph 和层次模板缓存身份。Single、Compare 和领域 query 对 Simple 或 `preserveLegacyProjection` 仍固定为 false；通用命名兜底按本次获准例外共享，命名策略版本同样进入全图、层次模板及领域查询缓存。`cell_recognition_log.js` 在有效工作区成功挂载后按 Single/Compare 侧聚合一次识别警告，保留文档、模块、请求、数量与有界样本；接口拒绝、命名歧义及预算停止区分 code，正常未知类型不报错，取消或过期工作不记录新图的警告。实际异常仍由原工作区/Show Path 操作边界以 `details.error` 记录。
+`builtinCellRecognition` 在 full graph 构造前选择，纳入 full graph 和层次模板缓存身份。Single、Compare 和领域查询默认启用内置识别，`preserveLegacyProjection` 兼容投影禁用内置识别。命名策略版本进入全图、层次模板及领域查询缓存。`cell_recognition_log.js` 在有效工作区成功挂载后按 Single/Compare 侧聚合一次识别警告，保留文档、模块、请求、数量与有界样本；接口拒绝、命名歧义及预算停止区分 code，正常未知类型不报错，取消或过期工作不记录新图的警告。实际异常仍由原工作区/Show Path 操作边界以 `details.error` 记录。
 
 `domains/netlist/liberty_import.js` 独立拥有页面生命周期内的不可变附件。prepare 完整成功后原子提交，generation 和 AbortSignal 拒绝过期结果；解析失败保留快照。通用 `application/cooperative_task.js` 只驱动 iterator，UI 通过窄命令/查询导入、取消、卸载。main 只组合依赖，元素绑定归 `ui/workbench_elements.js`；Liberty 实施阶段曾将入口行数门限从 611 降为 530，工作台界面改造后当前门限进一步收紧为 470。
 
@@ -347,7 +347,7 @@ BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完�
 - 通用文件、拖放、全局粘贴及 Paste AIG 对话框通过 `quickInput` 分类，`workbench_input_bindings` 将 AIG 文本和当前 import request 交给 `domain_workbench.imports.openAigText`。该入口沿用同一个请求，不自行取消发起者；失败回传给对话框保留输入，旧 Scene 只在新工作区提交成功后替换。专用 Open AIG 按源内容/文件名推断 DOT 或 BLIF，不把 `.txt` 强制当作 DOT。
 - AIG Navigator / Inspector 的纯呈现器消费索引与查询回调，列表每页最多 100 项。`ui/aig_panel_interactions.js` 拥有组合输入与重绘后的键盘焦点，使用窄操作/筛选回调接入。选择复用缓存筛选与对象索引；高亮仅改受控图元属性，不解析、分析或布局。样条有独立透明命中路径，反相槽位从不合并。
 - 领域存档 `ngb.domain-workspace.v1` 包含格式/源文本、规范化版本、选区、视口、面板与分析策略；Worker、WASM、Scene 闭包和几何仅存在运行时。旧网表存档独立解码。存储访问失败不阻止网表或 AIG 浏览。
-- Graphviz 结果缓存最多四项/20000 节点，键含文档修订、规范化/显示版本、字体、引擎版本和完整布局请求；选区、高亮、视口不进入布局键。Simple 冻结文件与输出保持原样。
+- Graphviz 结果缓存最多四项/20000 节点，键含文档修订、规范化/显示版本、字体、引擎版本和完整布局请求；选区、高亮、视口不进入布局键。
 - Graphviz 曲线转换可接收投影提供的完整纯文本 `nodeLabels`，以原始标签补足 JSON 绘图命令对连续反斜杠的截断，位置、对齐与空行间距仍来自引擎。AIG 投影提供该映射，显示版本为 9；Standard 与 Logic View 样式在领域投影边界选择，公共几何层不读取 AIG 模型。
 - AIG 邻接高亮通过 `selection_highlights.js` 查询缓存入边/出边索引。端口选择按广度优先遍历扇入或扇出，每条连接为一级，共享节点按最短有向距离到达且最多展开一次。展示策略 `connectionHighlight` 默认为 `all`，`off` 关闭高亮，正整数则限制遍历层数。旧存档的 `neighbors` 开关映射为 `all` 或 `off`。选中 AND 时分别沿入边和出边从该节点开始遍历，各自应用同一级数上限。画布与 SVG 导出共用追踪结果，灰显选区外的节点和边。调整深度只更新高亮图元属性。
 - `domain_workbench` 按 Document 身份区分导入与重新布局：同文档提交仅替换画布，保留工具栏和侧栏 DOM、搜索状态与侧栏滚动，并恢复画布对象焦点；不变的详情数据不重绘，以保留异步布局期间的 IME 组合输入。跨文档导入继续清理原搜索状态。连接高亮模式与级数的变更只更新受影响的图元。
@@ -355,9 +355,9 @@ BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完�
 
 ### Show Path 查询边界
 
-`analysis/path_query.js` 在领域适配器提供的有向连通图上做多源正向、反向可达和拓扑动态规划。Netlist 保留 pin 身份，每穿过一个当前层级实例计一级；AIG 的反相属性及名称绑定保留在领域投影中。源图身份限定索引的生命周期，显式端点限定一次结果复用。每次查询从所选 Ends 或解析出的 Auto ends 反向计算各点到本次终点的最短和最长级数。查询提取路径成员并正向计算从起点到各点的级数，两种距离都先于 Focused 生成。布局使用真实可见成员与显示边界，结构分析仅使用可见的真实连接。
+`analysis/path_query.js` 在领域适配器提供的有向连通图上做多源正向、反向可达和拓扑动态规划。Netlist 保留 pin 身份，每穿过一个当前层级实例或表达式运算计一级，接线转换计零级。AIG 的反相属性及名称绑定保留在领域投影中。源图身份限定索引的生命周期，显式端点限定一次结果复用。每次查询从所选 Ends 或解析出的 Auto ends 反向计算各点到本次终点的最短和最长级数。查询提取路径成员并正向计算从起点到各点的级数，两种距离都先于 Focused 生成。布局使用真实可见成员与显示边界，结构分析仅使用可见的真实连接。
 
-Netlist Show Path 通过 `infer/cell_connectivity.js` 的共享结构连接解析读取已解析的引脚方向和实际连接，不重新识别门名，也不使用命名置信度、`gateKind` 或逐输出功能依赖筛选路径。每个实例的有效输入均可连接到其有效输出，包括已知多输出单元、寄存器、黑盒和真实 module 实例；子模块内容不递归展开。输入和输出通过实例内部的线性规模 junction 连接，避免构造输入数乘输出数的边集。该结果表示当前层级的节点连通性，不承诺内部布尔可激活路径、内部逻辑深度、时钟周期或时延。功能推断与重收敛分析保留各自的语义边界。模块身份、显式类型/方向覆盖及配置的既有优先级仍由共享解析入口处理；相同源图的分析不修改 IR、默认无查询布局输入或 Simple 算法与策略。替换库、配置或覆盖后，既有全图身份更新使路径索引失效。
+Netlist Show Path 通过 `infer/cell_connectivity.js` 的共享结构连接解析读取已解析的引脚方向和实际连接，不重新识别门名，也不使用命名置信度、`gateKind` 或逐输出功能依赖筛选路径。每个实例的有效输入均可连接到其有效输出，包括已知多输出单元、寄存器、黑盒和真实 module 实例；子模块内容不递归展开。输入和输出通过实例内部的线性规模 junction 连接，避免构造输入数乘输出数的边集。该结果表示当前层级的节点连通性，不承诺内部布尔可激活路径、内部逻辑深度、时钟周期或时延。功能推断与重收敛分析保留各自的语义边界。模块身份、显式类型/方向覆盖及配置的既有优先级仍由共享解析入口处理。路径查询派生索引与可见图，源 IR 由文档持有。替换库、配置或覆盖后，全图身份更新使路径索引失效。
 
 未知功能、寄存器、黑盒及模块身份本身不截断 Show Path，也不使结果降为 `partial`。方向未知或歧义、inout、多驱动及实际未连接等无法解析的连接仍产生 `partial` 与具体诊断，不补造缺失连接；反馈环涉及的距离标为 unknown，不能伪装成精确的最长级数。结果的 `boundaryDiagnostics` 最多保留 `SHOW_PATH_POLICY.maximumBoundaryDiagnostics` 条，并以 `boundaryDiagnosticCount`、`boundaryDiagnosticsTruncated` 表示总量与截断。UI 和 SVG 使用共享纯文本格式器展示单元、类型、pin、原因与推断来源；`Unresolved logic boundaries` 保留这些连接诊断，与 Focused 的显示边界计数分开。`show-path.apply` 拥有者按查询聚合一次 warning，日志样本用 `inference` 保留来源类别以兼容既有脱敏器；错误仍通过 `details.error` 保留原异常，取消和过期查询不记录新画布的失败。
 

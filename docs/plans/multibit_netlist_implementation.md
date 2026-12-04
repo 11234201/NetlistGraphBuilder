@@ -279,15 +279,15 @@ P6 暂存快照在远端全量单测 2339 通过、1 跳过，架构和文档检
 
 ### 7.1 文件组织
 
-- 新增 RTL 样例使用 `tests/fixtures/rtl/`，保留脱敏来源和 case ID；原 mapped fixture 目录不混入未映射 RTL。
+- 十个原稿 RTL 样例位于 `tests/fixtures/multibit/`，保留脱敏来源和 case ID。映射样例继续使用 `tests/fixtures/mapped/`。
 - 原稿 A6 单独验收。以附录 A 的十段脱敏源文为输入，在干净离线检出中按 01～10 单独运行，用例包包含源文件、profile（含 06 的两种设置）、入口和逐例预期。不得依赖开发者下载目录、私有库或未公开网表。输入字节与归一换行后的附录逐一核对，语义预期以第 5.3 节为准。
-- 新增单测在 `tests/unit/` 顶层，拟用 `multibit_connections.test.js`、`vector_mux_interfaces.test.js`、`signal_sequences.test.js`、`operator_profiles.test.js`、`expression_types.test.js`、`bus_projection.test.js`、`simple_removal.test.js` 等责任明确的文件；这些文件本轮均不创建。
+- `tests/unit/multibit_*.test.js` 按连接解析、区间、参数、层次、应用状态、算子语义、图元及导航分开验证。浏览器回归从 `test:multibit-browser` 启动，整套原稿的语义和几何验收从 `test:multibit-fixtures` 启动。
 - 复用已有 parser/model/default_cell_rules、hierarchy、alias、show_path、module-workspace、svg-scene-renderer、session/golden、layout-provider/fallback、determinism/fixtures 测试；迁移已有通用断言，不用全部 mock 替代真实链路。
 - 基准、JSON、中间图、截图/日志和合成产物留在远端或忽略的 `dc_runs/`，只带回必要小摘要；不提交生成 release 包。
 
 ### 7.2 执行位置与命令
 
-实施后的完整测试、基准和 Linux 构建优先在 `mfs-remote:/home/wzh/my_code/netlist_graph_builder_multibit/`；写入前检查已有目录和 Git 状态，按快照隔离基线和候选，不覆盖未知工作。第三方源码若需检出放 `/home/wzh/open_source/netlistsvg/`，本计划不要求下载。
+完整测试、基准和 Linux 构建在 `mfs-remote:/home/wzh/my_code/netlistGraphBuilder/multibit-20261204/`，基线、各阶段候选和验收日志使用各自目录。
 
 以下命令在远端项目根执行；focused 命令在对应测试实际创建后补入执行记录。
 
@@ -295,6 +295,8 @@ P6 暂存快照在远端全量单测 2339 通过、1 跳过，架构和文档检
 npm test
 npm run test:architecture
 npm run test:docs
+npm run test:multibit-fixtures
+npm run test:multibit-browser
 MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases
 MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-hard
 MAPPED_CASE_PROVIDER=elk-layered MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-hard
@@ -310,8 +312,6 @@ mapped/benchmark 默认 provider 必须从 `DEFAULT_LAYOUT_PROVIDER_ID` 获取�
 浏览器按触及范围运行已有 workbench、show-path、process-log、remote-protocol 场景并补对应 RTL 场景。Windows `npm run release:windows` 和离线 EXE 冒烟必须在本机执行，因为 Linux 不能替代 Windows 工具链；运行前记录该平台理由。Linux 内嵌资源重建与烟测在远端执行。
 
 执行浏览器回归前记录 Playwright 与各脚本实际使用的 Chrome 路径。远程协议场景使用已构建的 Linux 可执行文件，以 `node tests/e2e/remote_workbench_protocol.mjs <ELF路径>` 运行并记录产物版本。
-
-本轮只改文档，使用轻量本地 `npm run test:docs` 与 `git diff --check`；不启动完整测试、基准、构建或远端环境。这符合轻量检查避免不必要传输的项目规则。
 
 ### 7.3 性能和确定性验收目标
 
@@ -338,6 +338,27 @@ mapped/benchmark 默认 provider 必须从 `DEFAULT_LAYOUT_PROVIDER_ID` 获取�
 | 旧缓存/Golden 套到新拓扑 | 模式、语义/投影版本与指纹隔离；有界迁移信息 |
 | 只通过单测，浏览器主链崩溃 | 真实 query→layout→Scene→ArtifactStore 链与两侧工作区浏览器验收 |
 
+### P7 验收记录
+
+| 验收范围 | 证据 |
+| --- | --- |
+| R1-A1～A7 | 样例 01 中 `u5` 驱动 `w12[0]` 到 `q2_reg`、`w12[1]` 到 `u3`。`u3` 驱动两位 `w10`。显式黑盒保留相同连线，两位 `q` alias 各自指向本位寄存器。Windows 离线包也实测 `u5` 的已验证 MUX 符号和 2 位导线。 |
+| R2-A1～A8 | 总线和 Bits 使用相同的源区间事实。双 provider 严格验证超宽同源切片和多段驱动组成的 Join，逐段保留来源位置。整根驱动与局部驱动重叠时也校验区间冲突。缺口和歧义形成有界诊断。紧凑 Join 无法证明可见通道的路径返回 `partial`，区间查询继续保留精确驱动。浏览器实测 Single、Compare、刷新、历史、追加和旧 Golden。旧 65,536 位档恢复为 2 节点、1 边，来源不符时保留当前画布。 |
+| R3-A1～A7 | 原十样例与附录 A 字节归一后逐一相同。`npm run test:multibit-fixtures` 在原十样例、两种连接模式和两个 provider 上通过 40 个组合、48 次模块/profile 验证。算子语义、表达式结构身份、两种符号、Inspector、Compare/Search/Focused、SVG 和 JSONL 均有独立断言。 |
+| D1-A1～A5 | 活动 provider 为 AnchorLayered 和 ELK。浏览器覆盖一次回退、终态失败、取消、过期隔离和日志详情。旧 Simple 会话迁移和显式退役 ID 错误已有回归。Windows 包保留 ELK 许可和 AL Worker，真实 Chrome 冒烟 23 项通过，外网请求 0。 |
+
+最终源码单测 2354 通过、1 跳过。架构依赖 448 个模块、1121 条边，未解析模块、跨层违规和循环均为 0。确定性与布局 fixture 聚焦检查 5 项通过。远端使用 Node 24.16.0、Chrome 146.0.7680.164、CMake 4.2.0。
+
+全节点 mapped 使用严格几何检查。AnchorLayered 在总线与 Bits 模式各通过 47/47。ELK 的两种模式各通过 46/47，同一 `dp_020` 在布局阶段达到 45 秒上限，基线 `6be0219` 接入相同 ELK 后可复现。两种引擎全部完成用例的硬违规均为 0。原始日志为远端 `evidence/p7-reviewed-{al,elk}-{bus,bits}.log` 和 `evidence/p1-mapped-hard-elk.log`。
+
+Linux ELF 的完整工作台通过 Host、Design、Navigation、Analysis 和 Limits 五组，远程协议 21 项通过。实际 ELF 页面通过多比特浏览器套件和 Process Log 导出。单独的 ELK 浏览器验证通过 16 条惰性加载、失败和回退场景，以及 3 条并发与超时场景。Show Path 浏览器验证正向表达式与不支持的函数调用、报告级数、SVG 和 JSONL。Netlist 重收敛浏览器回归验证 Whole/Focused、Compare 隔离、Worker 失败和 JSONL。
+
+最终 Linux CTest 首轮通过 6/7，`ngb-cmake` 在 120 秒上限处超时，隔离重跑仍达到上限。直接执行同一个 CMake 测试脚本在 119.67 秒内通过独立构建、no-op、增删改内嵌资源、安装、EDA `add_subdirectory` 和缺少许可声明时的失败检查。保留 CTest 原超时设置。原始日志为远端 `evidence/p7-reviewed-ctest.log`、`evidence/p7-reviewed-ctest-retry.log` 和 `evidence/p7-reviewed-cmake-standalone.log`。
+
+同一远端主机对基线和最终版各运行 5 次 8,192 单元标量 BUF 链基准，每次先预热并交替运行，均用 AnchorLayered 完成布线且违规为 0。端到端中位数由 6,874.0 ms 增至 6,996.1 ms（+1.78%），最大峰值 RSS 由 462,768 KiB 增至 496,968 KiB（+7.39%），两项均低于第 7.3 节的复核线。解析、建图、布局、SVG 和首批渐进挂载的中位数分别由 102.9、224.2、6,010.2、560.8、1.7 ms 变为 139.2、288.3、6,022.5、567.7、1.6 ms。逐样本见远端 `evidence/p7-reviewed-benchmark-comparison.json`。
+
+离线产物放在本地 `dist/`。Windows 为 `NetlistGraphBuilder-v1.7.5-win-x64-multibit-p7-reviewed.zip`，SHA-256 为 `119476ba46075b55a2bb6a0f58b75541d257c9cb0d35a388e8c1a71dbf47f809`。Linux x86_64 单文件为 `NetlistGraphBuilder-v1.7.5-linux-x86_64-multibit-p7-reviewed`，SHA-256 为 `6c6bacb6452feb8c09f73422edf1c3eb32cadff7f43c0c707d6ef4658144f61c`。
+
 实施进度
 
 - [x] 三个需求和 Simple 移除分别定义、设计与计划落盘。
@@ -347,7 +368,7 @@ mapped/benchmark 默认 provider 必须从 `DEFAULT_LAYOUT_PROVIDER_ID` 获取�
 - [x] P2 / R1 独立验收。
 - [x] P3–P4 / R2 分阶段连接、分析和显示回归。
 - [x] P5–P6 / R3 分阶段语义、图元与交互回归。
-- [ ] P7 全范围、迁移与离线发布验证。
+- [x] P7 全范围、迁移与离线发布验证，保留上述 ELK 和 CTest 超时记录。
 
 ## 附录 A：十个独立验收输入
 

@@ -560,8 +560,16 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.deepEqual(await pathSnapshot(), builtinPath, "explicit blackbox display kind preserves structural input-to-output paths");
     await editComplexCell(); await commitCellDefinition("#deleteCellDefinitionButton");
     assert.deepEqual(await pathSnapshot(), builtinPath, "deleting a kind override does not change structural paths");
+    await page.locator("#fileInput").setInputFiles(file("operator_input.v",
+      "module operator_input(input a,input b,input c,output z); AND2_X1 OP_INPUT(.A1(a & b),.A2(c),.ZN(z)); endmodule"));
+    await page.locator('#schematicMount [data-operator-family="AND"]').waitFor();
+    await add("output:z", "ends", /^z · output/); await apply();
+    const operatorInputPath = await pathSnapshot();
+    assert.match(operatorInputPath.summary, /^complete/i);
+    for (const id of ["cell:OP_INPUT", "input:a", "input:b", "input:c"]) assert.ok(operatorInputPath.nodes.includes(id), id);
+    for (const [name, levels] of [["a", 2], ["b", 2], ["c", 1]]) await assertLevels(name, levels, 0);
     await page.locator("#fileInput").setInputFiles(file("unsupported_expression.v",
-      "module unsupported_expression(input a,input b,input c,output z); AND2_X1 EXPR(.A1(a & b),.A2(c),.ZN(z)); endmodule"));
+      "module unsupported_expression(input a,input b,input c,output z); AND2_X1 EXPR(.A1(user_func(a,b)),.A2(c),.ZN(z)); endmodule"));
     await page.locator('#schematicMount [data-node-id="cell:EXPR"]').waitFor();
     await add("output:z", "ends", /^z · output/); await apply();
     assert.match(await page.locator('#pathReportBody .path-report-summary').innerText(), /^partial/i);

@@ -247,7 +247,7 @@ Parser 保留完整的结构表达式 AST：reference/selector、literal、unary
 | 缓存/Worker | key 包含 source revision、参数环境、连接/算子规则版本、profile/config/library 版本、显示模式及必要 policy；AST/段结构可传输，Worker 异常保留 stack/cause |
 | Golden/SVG | 新存档记录显示模式和投影/语义版本；拓扑不兼容时不套用旧几何。SVG 导出与画布符号、宽度标签和连接标记一致且完全离线 |
 
-Session 保存 provider 偏好、源输入和 Single 视口等状态。Golden 当前读取 v1～v4，无 provider ID；codec 从 nodes 解出位置和尺寸，恢复入口应用导航及 overrides 后用当前图重算，导出里的 edges 和 SVG 快照都不充当恢复时的布线。普通 Golden 恢复会重置 Single 视口与选中项。见 [Session 快照](../../src/app/sessionState.js)、[Golden 编解码](../../src/domains/netlist/layout_golden.js)和[导入入口](../../src/app/golden_controller.js)。
+Session 保存 provider 偏好、源输入和 Single 视口等状态。工作台保存 Golden v5，读取 v1～v5。v5 记录连接模式和投影版本。编解码器读出可复用的位置和尺寸，恢复入口按当前拓扑重算连线，并应用可迁移的导航与覆盖。普通 Golden 恢复会重置 Single 视口与选中项。见 [Session 快照](../../src/app/sessionState.js)、[Golden 编解码](../../src/domains/netlist/layout_golden.js)和[导入入口](../../src/app/golden_controller.js)。
 
 | 边界 | 当前可恢复的相关数据 | 本次验收 |
 | --- | --- | --- |
@@ -278,7 +278,7 @@ Parser/算法返回结构诊断；导入/图构建/工作区等拥有操作生�
 
 ## 10. Simple 移除设计
 
-用户决定将 Simple 列为移除项，停止为其适配新特性。当前代码仍有 Simple；本轮不改注册或算法。实施时先交付 D1，再修改可能改变冻结输出的共享连接边界，避免新增功能承担 Simple 对照工作。
+用户决定移除 Simple。P1 已先交付 D1，随后各阶段在 AnchorLayered 和 ELK 上实现并验证新的连接与显示能力。Simple 的退役基线留作历史证据。
 
 1. 删除注册、选择项、`SimpleLayeredLayoutProvider` 和专属 `simple*.js`，同步清除工具/产品静态导入。
 2. 失败链成为 AnchorLayered → ELK → 当前操作失败。取消不降级，两个 provider 各最多一次，不回环；临时降级不覆盖用户首选项。
@@ -287,7 +287,7 @@ Parser/算法返回结构诊断；导入/图构建/工作区等拥有操作生�
 5. Golden/旧几何的读取兼容、legacy crossing fallback 保留；它们不等于保留 Simple 引擎。
 6. 专属算法测试可退役，但其中覆盖通用不变量的断言需迁移到活动 provider；历史报告保留历史身份，不继续作为产品 release gate。
 7. Windows/Linux 打包按源码树收集资源，必须实际清除专属运行时文件并重建验证；保留 ELK 许可和 AL Worker。
-8. 实施时更新现行规则/架构/教程里的冻结和回退描述；历史基线不改写为移除验收。本轮只新增迁移路线说明。
+8. 更新现行规则、架构和教程中的布局回退说明。冻结基线与移除验收各有独立记录。
 
 ## 11. 分需求验收标准
 
@@ -356,10 +356,9 @@ Parser/算法返回结构诊断；导入/图构建/工作区等拥有操作生�
 | 只允许六个诊断码 | 逐用例约束相关诊断，保留项目已有必要诊断并补齐新边界 |
 | 所有未知都按正常输入/输出继续追踪 | 有证据的结构连接保留；未知方向/表达式以 boundary/cut 表示不完整性 |
 
-## 13. 设计风险和待补证据
+## 13. 设计风险和验收证据
 
 - PMUX、ADDC/TADD、向量 FA/HA 和特殊 DFF 的上游接口可能有多种编码。实施必须给每种支持的 profile 提供脱敏声明/实例证据；缺证据时保留未验证表示，不捏造行为，也不因此阻塞通用模型。
 - bus 模式会改变可见端点和旧几何 ID；迁移必须以模式/投影版本和 source fingerprint 为边界，不能宣称旧 Golden 坐标原样等价。
 - Show Path 的 wiring lane 映射、向量 alias 和区间多驱动是正确性重点，需先于外观验收；连接节点零级数本身不足以证明路径正确。
-- 性能阈值是计划中的验收目标，尚无本轮实现数据；具体同机基线、原始日志和失败证据在实施阶段建立。
-- 本设计不授权现在修改算法、删除 Simple、运行大型测试、打包或发布；下一步实施以用户后续指令为准。
+- 同机性能对照、失败边界、分阶段验证和离线包记录集中在 [实施计划](../plans/multibit_netlist_implementation.md#8-证据风险与完成记录)。

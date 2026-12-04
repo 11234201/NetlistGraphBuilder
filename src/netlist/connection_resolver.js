@@ -3,6 +3,7 @@ import { mapSignalAssignment, resolveConnectionSequence } from "./connection_seq
 import { createParameterEnvironment } from "./parameter_environment.js";
 import { makeSignalLiteral, readSignalLiteralBit } from "./signal_literal.js";
 import { concatSignalSequences, querySignalSequence, resizeSignalSequence } from "./signal_sequence.js";
+import { compactSignalDisplayKey } from "./compact_signal_display.js";
 
 export const MAX_CONNECTION_VECTOR_WIDTH = 65536;
 export const DEFAULT_MAXIMUM_MATERIALIZED_BITS = 4096;
@@ -336,13 +337,17 @@ export function createModuleConnectionResolver(module, options = {}) {
     if (failure) {
       const declaredRange = declarations.get(sequence.rootName)?.range;
       if (failure !== "bit-detail-budget" || sequence.kind !== "reference" ||
-          sequence.left !== declaredRange?.msb || sequence.right !== declaredRange?.lsb) {
+          !sequence.scalar && !declaredRange) {
         return request.endpoints = boundary(sequence, failure);
       }
       report("vector-width-limit", sequence, failure, { width: sequence.width, maximumMaterializedBits });
+      const compactRange = !sequence.scalar && (sequence.left !== declaredRange.msb || sequence.right !== declaredRange.lsb);
+      const signalId = netKey(sequence.rootName);
       return request.endpoints = [{
-        ...sequence, name: netKey(sequence.rootName), displayName: sequence.rootDisplayName || sequence.rootName,
-        materializationLimited: true, sequenceIndex: 0
+        ...sequence, name: compactRange ? compactSignalDisplayKey(signalId, sequence.left, sequence.right) : signalId,
+        displayName: compactRange ? `${sequence.rootDisplayName || sequence.rootName}${sequence.escapedRoot ? " " : ""}[${sequence.left === sequence.right ? sequence.left : `${sequence.left}:${sequence.right}`}]` : sequence.rootDisplayName || sequence.rootName,
+        materializationLimited: true, compactRange, sequenceIndex: 0,
+        ...(compactRange && sequence.width === 1 ? { bitIndex: sequence.left } : {})
       }];
     }
     const result = [];

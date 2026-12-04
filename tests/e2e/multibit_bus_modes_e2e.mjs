@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { runBrowserTest } from "./browser_test_session.mjs";
+import { createOfflineReleaseTestServer, runBrowserTest } from "./browser_test_session.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -97,8 +97,16 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Loaded Golden"));
   await bus.first().waitFor();
   assert.equal(await mode.inputValue(), "bus");
+  await page.locator("#addDesignInput").setInputFiles({ name: "appended.v", mimeType: "text/plain",
+    buffer: Buffer.from("module appended(input x, output y); assign y=x; endmodule") });
+  await page.locator("#statusBar").filter({ hasText: /Loaded .*3 module\(s\)/ }).waitFor();
+  assert.equal(await mode.inputValue(), "bus");
+  await page.locator("#compareButton").evaluate((element) => element.click());
+  await page.locator("#compareMount").waitFor();
+  await page.locator('#leftModuleSelect option[value="appended"]').waitFor({ state: "attached" });
+  assert.equal(await mode.inputValue(), "bits");
   assert.deepEqual(errors, []);
   await page.close();
-}, { root, chromium, executablePath: process.env.NGB_CHROME });
+}, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 
-console.log("Bus and bit layouts passed in Single and Compare, including scope isolation, refresh/re-entry, history, and Golden restore.");
+console.log("Bus and bit layouts passed in Single and Compare, including scope isolation, refresh/re-entry, history, append, and Golden restore.");

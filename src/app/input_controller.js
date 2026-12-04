@@ -1,6 +1,7 @@
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { assignCompareSideTiming } from "./compare_side_timing.js";
+import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
 import { prepareDesignSources, sourcePayloadForIdentity, snapshotModuleIdentity, findModuleByName, remapModule, pickAddedCompareModule } from "./design_source_identity.js";
 import { fetchStartupManifest, executeStartupManifest } from "./startupController.js";
 import { sampleNetlist } from "./sampleNetlist.js";
@@ -255,7 +256,8 @@ export function createInputController({ state, elements, services, restoreCompar
           operation: "show-path.restore", code: "show-path.source-mismatch", moduleName: restore.moduleName, documentId: state.document.documentId });
         restore = { ...restore, showPath: null, comparePathView: null, occurrenceContext: null };
       }
-      const compareSync = restore?.compareSync ?? restore?.comparePathView?.compare ?? (canAppend ? state.compare : null);
+      const compareSync = restore?.compareSync ?? restore?.comparePathView?.compare ??
+        (canAppend ? normalizeCompareSyncSettings(state.compare) : null);
       resetDesignWorkspace(state, () => services.singleViewSession.resetNavigation(), compareSync);
       state.sourceFiles = nextSourceFiles;
       services.compareViewSessions.resetState();

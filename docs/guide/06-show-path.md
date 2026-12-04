@@ -53,7 +53,7 @@ Netlist 使用与绘图共享解析的引脚方向和实际连接。每个实例
 - **查看特定起点到特定终点的距离**：在 `Starts` 或 `Auto starts` 的某一行点击 **`From this start`**，对应终点行的 **`From start`** 即显示从该起点到该终点的最短与最长级数；切换 **`Object levels`** 可查看沿途中间对象的级数。点击 **`All starts`** 恢复从全部查询起点观察。
 - **读数与单位**：表格的 Min levels / Max levels 分别表示当前距离的最短/最长级数；选中项详情中的 `2…4 levels` 表示最短 2 级、最长 4 级，不是时间延迟。展开报告正文中的 **`How to read levels`** 可查看计数方式及未知/不可达的解释，说明与列表共用同一滚动区。列表描述路径并集中的对象，排序后不代表一条连续路径。
 - **不可达与不确定标记**：无连接时显示 `unreachable`；连接环（包括寄存器反馈环）或方向歧义使距离无法确定时显示 `unknown`。若不支持的输入/输出连接表达式使查询无法确认端点是否连通，端点标为 `unknown connection`，结果为 `Partial`；已确认的连接仍可显示准确级数。合法的空输出连接不属于这类错误。
-- **计数口径**：两种距离均从当前起算点之后计数——**AIG** 每经过一个 AND 节点加 `1`（反相边加 `0`）；**Netlist** 每经过一个实例加 `1`，包含物理 `BUF` / `INV`、寄存器、黑盒和 module 实例。端口、线网、assign 别名及显示边界不加级数。该数值不是时钟周期、内部逻辑深度或时间延迟。
+- 两种距离均从当前起算点之后计数。**AIG** 每经过一个 AND 节点加 `1`，反相边加 `0`。**Netlist** 每经过一个实例或表达式运算加 `1`，包括物理 `BUF` / `INV`、寄存器、黑盒和 module 实例。端口、线网、assign 别名和 Split/Join、cast、resize 等接线转换加 `0`。
 
 ---
 
@@ -66,7 +66,7 @@ Netlist 使用与绘图共享解析的引脚方向和实际连接。每个实例
   - `Clear`：清除全部端点与查询。
   - 两者均支持视图历史撤销（`Ctrl+Z`）；耗时查询运行中可点击 `Cancel` 中止。
 - **保存与导出**：
-  - 含 Show Path 端点的 Single 工作区可通过 `File → Save Golden` 保存为 **Golden v4**，重新加载后完整恢复查询与端点。
+  - 使用 `File → Save Golden` 可将 Single 工作区和 Show Path 查询保存为 **Golden v5**。重新加载同一源码时，可恢复连接模式和仍可识别的查询端点。
   - 点击 `Path information` 中的 **`Export SVG`**（或 Single 下 `File → Export SVG`），导出的独立 SVG 会在图下方附上当前路径查询摘要；**Compare 模式下可通过此入口分别导出 A 侧或 B 侧的 SVG**。
   - 远程命令 `path report --page-number` 与 `ui page path-report` 仍按每页 20 项返回当前排序/筛选后的报告，兼容有界响应；界面本身不需要翻页。
 

@@ -8,6 +8,7 @@ import { getPinConnectionEndpoints, getPinConnectionIssue } from "./pin_connecti
 import { createModuleConnectionResolver } from "./connection_resolver.js";
 import { createGraphSignalConnections } from "./graph_signal_connections.js";
 import { isWritableSignalSequence } from "./connection_sequences.js";
+import { createCompactSignalDisplayPlan } from "./compact_signal_display.js";
 import { expressionCellSemantics, lowerGraphExpressions } from "./expression_graph.js";
 import { evidencedDirection, resolveGraphOperator } from "./graph_operator_profiles.js";
 import {
@@ -104,7 +105,9 @@ export function buildSchematicGraph(module, options = {}) {
   const signalFacts = createGraphSignalConnections(module, resolver);
   const endpointByName = new Map();
   const rememberEndpoint = (endpoint) => {
-    if (endpoint?.name && !endpointByName.has(endpoint.name)) endpointByName.set(endpoint.name, endpoint);
+    if (!endpoint?.name) return;
+    const previous = endpointByName.get(endpoint.name);
+    if (!previous || previous.unresolved && !endpoint.unresolved) endpointByName.set(endpoint.name, endpoint);
   };
   const expandedPortsByName = new Map(module.ports.map((port) => [
     port.name,
@@ -341,7 +344,35 @@ export function buildSchematicGraph(module, options = {}) {
     });
   }
 
+  const compactRequests = [];
+  const compactNodeUpdates = new Map();
+  const updateCompactTerminal = (nodeId, pin, value) => {
+    if (!compactNodeUpdates.has(nodeId)) compactNodeUpdates.set(nodeId, { widths: new Map(), issues: new Map() });
+    const update = compactNodeUpdates.get(nodeId);
+    if (value.width !== undefined) update.widths.set(pin, value.width);
+    if (value.issue) update.issues.set(pin, value.issue);
+  };
   for (const [net, netLoads] of loads.entries()) {
+    const endpoint = endpointByName.get(net);
+    if (endpoint?.compactRange || endpoint?.materializationLimited) {
+      compactRequests.push({ net, loads: netLoads, endpoint, exactDriver: drivers.has(net) });
+    } else emitNamedNet(net, netLoads);
+  }
+  if (compactRequests.length) {
+    const compactDisplay = createCompactSignalDisplayPlan(drivers, endpointByName, graph.signalConnections?.signalIds, { nodesById: nodeById });
+    for (const { request: { net, loads: netLoads }, planned } of compactDisplay.connectAll(compactRequests)) {
+      if (planned.handled) {
+        for (const node of planned.nodes) addNode(node);
+        graph.edges.push(...planned.edges);
+        graph.diagnostics.push(...planned.diagnostics);
+        for (const terminal of planned.terminalWidths) updateCompactTerminal(terminal.nodeId, terminal.pin, { width: terminal.width });
+        if (planned.partial) for (const load of netLoads) {
+          updateCompactTerminal(load.nodeId, load.pin, { issue: planned.diagnostics[0]?.code || "compact-display-source-partial" });
+        }
+      } else emitNamedNet(net, netLoads);
+    }
+  }
+  function emitNamedNet(net, netLoads) {
     const endpoint = endpointByName.get(net);
     const signalSpan = endpoint?.rootName && (endpoint.bitIndex !== undefined || endpoint.width > 1)
       ? { signalId: resolver.getSignalId(endpoint.rootName), rootName: endpoint.rootName,
@@ -380,6 +411,25 @@ export function buildSchematicGraph(module, options = {}) {
     }
   }
 
+  for (const [nodeId, update] of compactNodeUpdates) {
+    const node = nodeById.get(nodeId);
+    if (!node) continue;
+    if (node.kind === "assign" && !node.portDescriptors) node.portDescriptors = [
+      { pin: "I", direction: "input", side: "left", busWidth: node.assignConnections[0]?.rhs?.width || 1 },
+      { pin: "Z", direction: "output", side: "right", busWidth: node.assignConnections[0]?.lhs?.width || 1 }
+    ];
+    if ((node.kind === "input" || node.kind === "output") && update.widths.size) node.busWidth = Math.max(...update.widths.values());
+    if (node.portDescriptors) node.portDescriptors = node.portDescriptors.map(port => update.widths.has(port.pin) || update.issues.has(port.pin)
+      ? { ...port, ...(update.widths.has(port.pin) ? { busWidth: update.widths.get(port.pin) } : {}),
+        ...(update.issues.has(port.pin) ? { connectionIssue: "vector-width-limit" } : {}) } : port);
+    if (!update.issues.size) continue;
+    node.compactDisplayIssue = update.issues.values().next().value;
+    if (node.kind === "assign") node.assignConnections = node.assignConnections.map(connection => ({ ...connection, unresolved: true }));
+    if (node.kind === "cell") {
+      const references = node.pinEndpoints || node.ref.pins.flatMap(pin => pinEndpoints.get(pin) || []);
+      node.pinEndpoints = references.map(pin => update.issues.has(pin.pin) ? { ...pin, unresolved: true, connectionIssue: "vector-width-limit" } : pin);
+    }
+  }
   annotateGraphMetadata(graph, pinEndpoints);
   const netAttributes = collectNetAttributes(module);
   if (Object.keys(netAttributes).length > 0) {

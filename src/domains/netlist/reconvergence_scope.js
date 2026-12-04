@@ -83,6 +83,7 @@ export function sourceIndex(graph) {
 }
 
 export function cellRole(node) {
+  if (node.signalJoin) return "boundary";
   if (node.kind !== "cell") return node.kind;
   return !node.referencedModuleName && ["and", "nand", "or", "nor", "inv", "buf", "xor", "xnor", "mux"].includes(node.gateKind)
     ? "gate" : "boundary";
@@ -96,6 +97,7 @@ export function createNetlistReconvergenceScope(fullGraph, graph) {
   for (const id of [...included].sort()) {
     const node = source.nodes.get(id);
     let role = cellRole(node);
+    if (node.signalJoin) reasons.add("compact-display-boundary");
     const alias = source.aliasDrivers.get(id);
     if (role === "assign" && (!alias || alias.issue)) role = "boundary";
     if (alias?.fixed) role = "constant";
@@ -115,7 +117,7 @@ export function createNetlistReconvergenceScope(fullGraph, graph) {
       if (issue) { reasons.add(issue); continue; }
       if (!source.canUse(target, edge.targetPin, "input")) { reasons.add("ambiguous-pin-direction"); continue; }
       let driver = id;
-      if (node.kind === "cell") {
+      if (node.kind === "cell" || node.signalJoin) {
         driver = "driver:" + JSON.stringify([id, edge.sourcePin]);
         if (!outputs.has(driver)) {
           outputs.add(driver);

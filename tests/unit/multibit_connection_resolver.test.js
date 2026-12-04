@@ -87,7 +87,12 @@ test("cumulative detail budgets keep all uses of a signal consistent and are ord
   assert.equal(first.getPortEndpoints(module.ports[0]).length, 1024);
   assert.equal(first.getPinEndpoints(module.cells[1].pins[0])[0].materializationLimited, true);
   assert.equal(first.getPortEndpoints(module.ports[1])[0].materializationLimited, true);
-  assert.equal(first.getPinEndpoints(module.cells[1].pins[1])[0].unresolved, true);
+  const compactBit = first.getPinEndpoints(module.cells[1].pins[1])[0];
+  assert.equal(compactBit.unresolved, undefined);
+  assert.equal(compactBit.compactRange, true);
+  assert.equal(compactBit.materializationLimited, true);
+  assert.equal(compactBit.name, "b[0]");
+  assert.equal(compactBit.width, 1);
   assert.equal(first.getReferenceEndpoints({ kind: "reference", name: "b[0]" })[0].name, "b[0]");
   assert.equal(first.materializedBits, 2048);
 });

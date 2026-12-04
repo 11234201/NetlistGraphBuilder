@@ -66,12 +66,13 @@
 - `module` / `endmodule` 模块定义，ANSI 与非 ANSI 端口声明
 - `input`、`output`、`inout`、`wire` 声明与向量位宽（如 `[31:0]`、`[0:0]`）
 - 位选择/切片（`bus[7]`、`bus[3:0]`）、拼接表达式（`{a, b[1:0]}`）与常量字面量（`1'b0`、`4'hF`）
-- `assign` 连续赋值别名（Alias）
+- `assign` 和实例输入支持整数算术、比较、位运算、逻辑运算、移位和三元表达式。位选、范围切片、拼接、复制和常量保留连接顺序。
+- 声明范围支持整型 `parameter`、`localparam`、具名与按序实例参数覆盖，以及范围常量表达式中的 `$clog2`。
 - 命名端口连接的单元实例化（如 `NAND2 u0 (.A(n1), .B(n2), .ZN(y));`）
 - 转义标识符（Escaped identifiers，如 `\u_top/reg[0] `）与层次化名称
 - **结构化注释属性（Structured comment attributes）**：自动解析形如 `// module: <目标> : <类别>, key=value, ...` 的注释元数据（支持 `module`、`port`、`bus port`、`net`、`bus net`、`instance` / `inst` / `cell`），并在 `Navigator → Design`（模块级属性）与 `Inspector → Attributes`（对象属性及子模块引用属性；折叠 `assign` 别名链时自动合并线网属性）中分组展示。
 
-> **提示**：行为级 `always` 块、复杂算术/逻辑运算符表达式、宏定义展开（`` `define ``）及参数化 `generate` 展开不属于结构化网表阅读器的目标范围，建议输入经综合器映射后的门级网表。
+> 请使用结构化网表。输入中的行为级 `always` 块、宏预处理及 `generate` 须先由上游 EDA 工具展开或转换。
 
 ---
 
@@ -165,6 +166,8 @@ ngb> job wait <request-id> --timeout 1200000
 
 - `Settings → Cell Config → Export definitions`：按确定性字母序导出为 `netlist-cell-config.json`。
 - `Settings → Cell Config → Import definitions…`：载入 version 1 JSON 配置；若与本地已有同名 `cell type` 冲突，会弹窗确认是否覆盖。格式非法或枚举值无效时安全拒绝，不破坏现有配置。
+
+JSON 可附带 `operatorProfiles`。可用 `namespaces` 指定算子类型前缀，用 `aliases` 声明精确类型别名，并用 `definitions` 提供已知端口角色及位宽约束。上游把 `LOGICAL_0` 和 `LOGICAL_1` 用作未声明常量时，可启用 `"operatorProfiles": { "logicalConstants": true }`。当前作用域中的同名声明或参数仍按 Verilog 解析。见 [算子 profile 契约](../design/multibit_netlist_design.md#6-算子语义契约)。
 
 ```json
 {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { runBrowserTest } from "./browser_test_session.mjs";
+import { createOfflineReleaseTestServer, runBrowserTest } from "./browser_test_session.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -83,6 +83,6 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.ok(report.details.diagnostics.some(({ instance, span }) => instance === "u_unknown" && span?.line));
   assert.deepEqual(errors, []);
   await page.close();
-}, { root, chromium, executablePath: process.env.NGB_CHROME });
+}, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 
 console.log("Expression Inspector, Search, Compare, operator SVG and structured diagnostics passed.");

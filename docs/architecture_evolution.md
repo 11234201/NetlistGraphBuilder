@@ -14,7 +14,7 @@ Netlist schematic 与未来 AIG 是两个领域功能。它们分别拥有输入
 
 阶段 7 已建立并验证这些边界。生产级 AIG 导入和浏览属于后续功能交付；本阶段使用最小内存 AIG 样例验证扩展性，避免为未明确的输入格式实现完整产品。
 
-当前产品通过 `application/workspace_execution.js` 接入 `JobCoordinator` 与 `ArtifactStore`，`workspaceRequest.js` 已退役；DOM 挂载仍由独立 render generation 守卫保护。ViewSession 的导航、模式/深度、viewport、策略与 overrides 全部采用命令/显式导入写入及只读投影；普通命令和计算不回读旧字段。历史提交与 Session 保存已分离，导航命令 effects 由统一执行器消费，用户操作采用显式事务与受代际保护的异步延续。AnchorLayered/ELK 生产入口消费完整 MeasuredGraph；Simple 与 raw schematic API 保留明确的冻结/兼容边界。`main.js` 负责组装，现有 DOM 控制器仍通过窄注入动作协作。最新实施与证据见 [2026-11 架构重构计划](plans/architecture_refactoring_2026_11.md)。
+当前产品通过 `application/workspace_execution.js` 接入 `JobCoordinator` 与 `ArtifactStore`，`workspaceRequest.js` 已退役。DOM 挂载由独立 render generation 守卫保护。ViewSession 的导航、模式/深度、viewport、策略与 overrides 都经命令或显式导入写入，并以只读数据投影。历史提交与 Session 保存各有归属，导航命令 effects 由统一执行器消费，用户操作采用显式事务与受代际保护的异步延续。AnchorLayered 和 ELK 生产入口使用 MeasuredGraph，旧 Simple 会话由编解码层迁移。`main.js` 负责组装，现有 DOM 控制器通过窄注入动作协作。见 [2026-11 架构重构计划](plans/architecture_refactoring_2026_11.md)和[多比特实施计划](plans/multibit_netlist_implementation.md)。
 
 ## 2. 当前兼容边界
 

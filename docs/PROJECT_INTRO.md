@@ -37,7 +37,7 @@
 | --- | --- |
 | **核心能力域** | **Netlist 工作区**（门级结构化 Verilog）+ **AIG 工作区**（ABC AIG `.dot` / 平坦两输入组合 `.blif` + `.level`） |
 | **前端技术形态** | 浏览器原生 ES Modules + HTML/CSS + 交互式 SVG，无打包构建步骤（No bundler），零 npm 运行时依赖 |
-| **离线内置引擎** | 网表自研 `AnchorLayered`（默认）→ `ELK (vendored elkjs 0.11.1)` → `Simple`；AIG 本地化 `Graphviz (Viz.js / WASM)` |
+| **离线内置引擎** | 网表默认 `AnchorLayered`，失败时尝试 `ELK (vendored elkjs 0.11.1)`。AIG 使用 `Graphviz (Viz.js / WASM)` |
 | **运行与分发方式** | 通用源码单入口（`./ngb` / `.\ngb.cmd`）+ 四端共享 CLI 参数与 **182 条工作台命令（+5 简写）**：Node.js、Python 3、Windows 离线 EXE、Linux 单文件 ELF (`ngb`) |
 | **远程与 EDA 集成** | SSH 端口转发配对、`File → Open from server…`、终端交互 REPL（`ngb>`）、跨进程 `cmd`、EDA Tcl 封装 `tools/eda/ngb.tcl` |
 | **质量与验证规模** | 1,570+ 单元测试、Acorn AST 架构边界门禁、47/47 映射网表硬约束零违规、三端远程协议及浏览器 E2E 回归 |
@@ -110,7 +110,7 @@
 - **可读性控制、不布线 Net 与手工校准**：
   - `Settings → Display` 支持切换 `Show aliases`、`Fanout hubs`（扇出 `≥ 8`）以及 `Gate symbols`（`Rectangles` 矩形框 ↔ `Conventional` 标准门符号，不改变几何尺寸与布线）。
   - 选中 `clk` / `reset` 等高扇出线网后在 `Inspector → Connections → Net routing` 取消勾选 `Route net`，可隐藏其几何走线而保留完整连接与追踪能力。
-  - 开启上下文栏 `Adjust` 可直接拖拽节点（释放后仅局部重布线）或在 `Inspector → Adjust` 覆盖单实例尺寸/属性/引脚方向；通过 `File → Save Golden` / `Load Golden…`（v3/v4 带内容指纹校验）保存和复原。
+  - 开启上下文栏 `Adjust` 可直接拖拽节点（释放后仅局部重布线）或在 `Inspector → Adjust` 覆盖单实例尺寸/属性/引脚方向；通过 `File → Save Golden` / `Load Golden…`（v5 带内容指纹校验）保存和复原。
 
 ### 4.3 Timing 时序标注与 Compare 双模块对比
 
@@ -122,7 +122,7 @@
 
 - 同时适用于 **Netlist（Single 与 Compare A/B）** 与 **AIG**，入口为上下文栏 `Show Path` 或 `Navigator → Path`。
 - 可分别指定最多 `32` 个 `Starts` 与 `32` 个 `Ends`（留空一端可查自动边界 `Auto starts` / `Auto ends`）；点击 `Apply` 在画布显示路径并集，并在 `Path information` 列出 `To selected end`、`From start` 与 `Object levels` 的最短/最长逻辑级数。
-- 可与 `Focused` 联动裁剪（画面外端点在报告中保留为 `outside Focused`）；支持 Golden v4 持久化以及在 Compare 模式下分别导出 A 侧或 B 侧带查询摘要的独立 SVG。
+- 可与 `Focused` 联动裁剪（画面外端点在报告中保留为 `outside Focused`）；支持 Golden v5 持久化以及在 Compare 模式下分别导出 A 侧或 B 侧带查询摘要的独立 SVG。
 
 ### 4.5 独立 AIG 逻辑分析工作区
 
@@ -167,14 +167,14 @@ flowchart LR
   end
 
   subgraph Workers["离线计算与 Web Workers"]
-    NetLayout["网表正交布局引擎<br/>AnchorLayered -> ELK -> Simple"]
+    NetLayout["网表正交布局引擎<br/>AnchorLayered -> ELK"]
     AigLayout["AIG 曲线布局 Worker<br/>vendored Graphviz Viz.js WASM"]
     StructWorker["后台结构分析 Workers<br/>网表/AIG 重收敛 & XOR/XNOR/MUX"]
   end
 
   subgraph Persist["本地存储与导出"]
     SessionMem["浏览器存储<br/>sessionStorage 会话 / localStorage 配置与偏好"]
-    Artifacts["离线文件导出<br/>独立 SVG / Golden v3/v4 / JSONL 日志"]
+    Artifacts["离线文件导出<br/>独立 SVG / Golden v5 / JSONL 日志"]
   end
 
   Launchers -- "HTTP 静态资源 + SSH 转发配对 + 182 命令通道" --> Shell
@@ -218,13 +218,13 @@ flowchart TD
 | `src/application/` & `src/contracts/` & `src/bootstrap/` | 多领域文档/会话状态机、命令总线、异步任务协调与领域注册 |
 | `src/domains/netlist/` & `src/domains/aig/` | Netlist 与 AIG 各自独立的投影、查询、分析与用例实现 |
 | `src/parser/` `netlist/` `infer/` `timing/` `analysis/` `search/` | 结构化解析、IR 模型、无库/Liberty 推断、STA 时序、重收敛与搜索索引 |
-| `src/layout/` & `src/diagram/` & `src/render/` | `AnchorLayered` / `ELK` / `Simple` / Graphviz 适配、领域中性显示图与 SVG 渐进渲染 |
+| `src/layout/` & `src/diagram/` & `src/render/` | `AnchorLayered`、`ELK`、Graphviz 适配、领域中性显示图与 SVG 渐进渲染 |
 | `src/platform/` `persistence/` `foundation/` | Web Worker 包装、session/localStorage/Golden 持久化与基础工具/脱敏日志 |
 | `tools/` & `native/` & `vendor/` | 通用单入口 `./ngb`/`ngb.cmd`、Node/Python 服务、Windows/Linux 启动器、`ngb.tcl` 与离线 ELK/Graphviz 引擎 |
 
 ### 5.4 关键实现机制（点到为止）
 
-1. **布局引擎与自动降级**：Netlist 默认使用自研 `AnchorLayered`（47 个映射网表 **47/47 零硬违规**），不支持拓扑自动按 `AnchorLayered -> ELK -> Simple` 降级（不覆写用户偏好，`Simple` 保持冻结）；AIG 运行在独立 Graphviz/WASM Worker（20s 布局超时、15s 分析超时隔离保护）。
+1. **布局引擎与自动降级**。Netlist 默认使用自研 `AnchorLayered`，当前全节点映射回归 47/47 零硬违规。若布局失败，工作台在当次操作尝试一次 `ELK`。AIG 使用独立 Graphviz/WASM Worker，布局和分析分别采用 20 秒及 15 秒超时。
 2. **交互流畅度保障**：缩放/平移/拖拽热路径只更新轻量 DOM 预览与变换矩阵；`Adjust` 释放后仅对受影响边局部重布线；可见节点+边 `≥ 400` 启用可取消渐进渲染，缩放 `< 0.65` 启用 LOD 隐藏细节，扇出 `≥ 8` 自动生成 Hub。
 3. **可观测性与测试矩阵**：页面内存 `Process Log`（11 个 Phase、500 条上限、自动脱敏导出 JSONL）+ 终端磁盘 JSONL（~2 MiB 轮转、14 天清理）；测试涵盖 `npm test`（1,570+ 单测 + AST 架构门禁）、`test:docs`、`test:mapped-cases` 与 `test:remote-protocol`。
 

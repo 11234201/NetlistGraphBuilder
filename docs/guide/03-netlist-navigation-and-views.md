@@ -26,6 +26,7 @@
 
 - 当前模块与层次实例路径（Occurrence breadcrumb）
 - 视图模式（`Whole` / `Focused` / `Search-first`）
+- 连接显示模式（`Buses` / `Bits`）
 - `Focused` 根节点集合（roots）与 Fanin / Fanout 深度
 - 当前选中对象（Selection）与视口缩放平移（Pan / Zoom）
 - 已提交的手工校准（Overrides），以及 Compare 两侧各自的选中项、Focused roots、视口与 Output cone 状态
@@ -36,7 +37,7 @@
 
 ## 3.2 顶部全局搜索
 
-顶部搜索框支持跨模块检索五类网表对象：`Module`、`Port`、`Net`、`Cell instance`、`Cell type`。每条结果标注类别、名称与所属模块。
+顶部搜索框支持跨模块检索 `Module`、`Port`、`Net`、`Cell instance` 和 `Cell type`。已载入工作区也可按目标名称、运算符或表达式文本检索算子。每条结果标注类别、名称与所属模块。
 
 **键盘操作**：非编辑状态下按 `/` 聚焦搜索，`ArrowUp` / `ArrowDown` 移动候选，`Enter` 激活，`Esc` 收起，点击右侧 `×` 清空。
 
@@ -53,6 +54,10 @@
 ---
 
 ## 3.3 画布交互与居中放大
+
+在 `Settings → Display → Connections` 选择 `Buses` 或 `Bits`。默认 `Buses` 用粗线与范围标签显示多比特连接，必要时显示 Split 或 Join。`Bits` 展开预算允许的位，超宽连接继续用紧凑段显示。可用 Inspector 核对单个位的连接，也可选择整个端口查看各位。
+
+`Gate symbols` 可切换矩形和 `Conventional`。多比特运算显示运算标记，Inspect 的 `Attributes` 提供接口状态、端口角色、位宽、转换和源位置。
 
 - **滚轮缩放**：以鼠标指针为中心缩放画布。系统根据画布实际宽高动态提升超宽/超高图的最大放大倍率上限（保证典型 `220px` 宽度的单元可放大至约 `440px`）。
 - **拖拽平移**：在空白区域按住鼠标左键拖动；平移距离严格按 SVG 实际等比例换算。**拖拽平移不会取消当前已选中导线或单元的高亮**，方便沿长线网拖动追踪；单击空白处才清除选中。

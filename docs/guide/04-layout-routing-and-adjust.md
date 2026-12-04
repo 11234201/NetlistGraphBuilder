@@ -89,7 +89,7 @@ Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focus
 
 - **`File → Save Golden`**：将当前 Single 模块名称、视图模式、Focused roots、扇入/扇出深度、所有节点位置/尺寸/实例覆盖、不布线 net 与导线路径保存为 Golden JSON（Compare 中不可用）。
 - **`File → Load Golden…`**：先载入对应网表后再加载 Golden JSON（在 Compare 中加载会退出对比并恢复对应的 Single 工作区）。
-- **版本与内容指纹**：包含 Show Path 端点的查询保存为 **v4**，其余保存为 **v3**；均记录网表源码内容指纹（fingerprint）。若网表内容实质变更，即使文件名与大小相同也会安全拒绝，防止错配旧坐标；仅重命名文件但内容未变时可正常加载。同时向后兼容导入旧版 v1 / v2 Golden。
+- **Golden v5** 保存连接模式、投影版本和网表源码内容指纹。加载支持 v1～v5，并按当前网表重新计算连接。内容变更会在指纹校验时拒绝导入。只重命名文件时，内容相同的存档可继续使用。
 
 > **注意**：Layout Golden（保存单模块几何布局与实例覆盖）与 `Cell Config`（保存可跨网表复用的单元类型语义）是两种独立 JSON 格式。
 
