@@ -5,7 +5,7 @@ import { performance } from "node:perf_hooks";
 import { parseVerilog } from "../src/parser/verilogParser.js";
 import { buildModuleWorkspace } from "../src/app/moduleWorkspace.js";
 import { createWorkspaceArtifactCache } from "../src/app/workspaceArtifactCache.js";
-import { getLayoutProvider } from "../src/layout/layoutProvider.js";
+import { getProductLayoutProvider } from "./layout_product_graph.mjs";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
 import { collectRerouteEdgeIds } from "../src/layout/rerouteInvalidation.js";
 import { getNetGroupKey } from "../src/layout/layoutTopology.js";
@@ -13,7 +13,7 @@ import { getNetGroupKey } from "../src/layout/layoutTopology.js";
 const caseRoot = path.resolve(process.env.MAPPED_CASE_ROOT || "tests/fixtures/mapped");
 const expectedCases = numberFromEnvironment("EXPECTED_MAPPED_CASES", 47);
 const timeoutMs = numberFromEnvironment("MAPPED_BENCHMARK_TIMEOUT_MS", 60_000);
-const provider = getLayoutProvider(process.env.MAPPED_BENCHMARK_PROVIDER ||
+const provider = await getProductLayoutProvider(process.env.MAPPED_BENCHMARK_PROVIDER ||
   process.env.BENCHMARK_PROVIDER || DEFAULT_LAYOUT_PROVIDER_ID);
 const providerId = provider.id;
 

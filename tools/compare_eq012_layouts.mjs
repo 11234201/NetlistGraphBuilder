@@ -4,7 +4,8 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { buildModuleWorkspace } from "../src/app/moduleWorkspace.js";
 import { ElkLayoutProvider } from "../src/layout/elkLayoutProvider.js";
-import { SimpleLayeredLayoutProvider, getLayoutProvider } from "../src/layout/layoutProvider.js";
+import { getLayoutProvider } from "../src/layout/layoutProvider.js";
+import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
 import { analyzeLayoutQuality } from "../src/layout/layoutQuality.js";
 import { validateLayoutGraph } from "../src/layout/layoutValidator.js";
 import { getNetGroupKey } from "../src/layout/layoutTopology.js";
@@ -26,9 +27,8 @@ const module = design.modules.find((item) => item.name === "tc") || design.modul
 const layoutPolicy = parseLayoutPolicy(argumentsList);
 const scenario = parseScenario(argumentsList, layoutPolicy);
 const providers = [
-  new SimpleLayeredLayoutProvider(),
-  new ElkLayoutProvider({ elkFactory: () => new Elk() }),
-  getLayoutProvider("native-layered")
+  getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID),
+  new ElkLayoutProvider({ elkFactory: () => new Elk() })
 ];
 const reports = [];
 const positionedGraphs = [];

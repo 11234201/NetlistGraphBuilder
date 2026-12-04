@@ -4,7 +4,7 @@ const location=new URL('../../test-one-mapped-case.mjs',import.meta.url);
 let source=await readFile(location,'utf8');
 const anchor=`const provider = providerId === "elk-native-candidate"
   ? new (await import("../src/layout/anchor_layout_provider.js")).NativeLayeredLayoutProvider()
-  : getLayoutProvider(providerId);`;
+  : await getProductLayoutProvider(providerId);`;
 assert.equal(source.split(anchor).length,2,'mapped worker selection boundary changed');
 source=source.replace(anchor,`const provider=process.env.C01_STATIC_H08==='1'
   ? new StaticProvider({profile:'h08'})

@@ -295,7 +295,7 @@
   - 现象：Inspector 复制名称失败走空 `catch {}` 未向 Process Log 记录 `details.error`；Python `workbench_transport.py` 仅记录 `op == "list"` 失败，遗漏 `picker-files` 的 `workbench.files_failed`；C++ `main.cpp` 在 HTTP 边界捕获 `list`/`picker-files` 失败仅回 HTTP 400，未写入 `TerminalLog`。
 
 - [x] **A04 · [Low] 冻结代码体量占比过半与五语言远程协议维护负担**
-  - 位置：[channelCapacity.js](../src/layout/channelCapacity.js)、[simpleOrthogonalRouter.js](../src/layout/simpleOrthogonalRouter.js)、[workbench_commands.json](../src/contracts/workbench_commands.json)
+  - 位置：旧版 Simple 源码 `src/layout/channelCapacity.js` 和 `src/layout/simpleOrthogonalRouter.js` 见提交 `6be0219`。现行协议见 [workbench_commands.json](../src/contracts/workbench_commands.json)。
   - 现象（仅作只读评估，遵守 Simple 永久冻结规则）：Simple 专属的 25 个模块（含 `src/layout/layered/` 11 文件与 `channelCapacity.js` 等）合计 8,715 行，占整个 `src/layout/` 的 **52%**；此外远程工作台 182 条命令的边界与协议需在 Node、Python、C++17、C#、Tcl 五套实现间手工保持一致，极易再次产生协议漂移。
 
 - [x] **A05 · [Medium] 工作树换行符大面积漂移（138 个 CRLF + 4 个混合换行文件）**

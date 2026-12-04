@@ -34,8 +34,8 @@ export function createProgressiveSchematicRenderPlan(graph, options = {}) {
 
 function planOptions(graph, options) {
   const resolved = sceneOptions(graph, options);
-  // Existing Simple/legacy render-plan entry points are part of the frozen
-  // compatibility surface. Active providers share the scene's symbol policy.
+  // Old geometry without an active provider retains its compatibility symbols.
+  // Active providers share the scene's symbol policy.
   if (!["native-layered", "elk-layered"].includes(graph?.layoutProvider)) {
     resolved.createNodePrimitive = createNetlistNodePrimitive;
   }

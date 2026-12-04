@@ -1,12 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { buildModuleWorkspace } from "../src/app/moduleWorkspace.js";
-import { SimpleLayeredLayoutProvider } from "../src/layout/layoutProvider.js";
+import { getLayoutProvider } from "../src/layout/layoutProvider.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
 
 // Measures how far the current layering is from a *proper* layering, i.e. one
 // where every edge connects nodes in adjacent columns. Columns are the levels
-// that actually contain nodes, because `computeLevelXs` only allocates an x
-// coordinate for those levels.
+// that actually contain nodes.
 
 const source = await readFile(
   new URL("../tests/fixtures/mapped/equal/eq_012_mapped.v", import.meta.url),
@@ -21,6 +20,7 @@ const fallbackDepth = focusCell ? 3 : 1;
 const faninDepth = readNumber(argumentsList, "--fanin-depth=", fallbackDepth);
 const fanoutDepth = readNumber(argumentsList, "--fanout-depth=", fallbackDepth);
 
+const provider = getLayoutProvider();
 const workspace = await buildModuleWorkspace({
   module,
   viewMode: "focused",
@@ -31,7 +31,7 @@ const workspace = await buildModuleWorkspace({
   fanoutDepth,
   useFanoutHubs: true,
   collapseLargeGroups: false,
-  layoutProvider: new SimpleLayeredLayoutProvider()
+  layoutProvider: provider
 });
 
 const graph = workspace.graph;
@@ -67,6 +67,7 @@ const nodesPerColumn = levelsWithNodes.map((level) => {
 });
 
 console.log(JSON.stringify({
+  providerId: provider.id,
   focus: focusCell ? `cell:${focusCell}` : `net:${focusNet || "clk"}`,
   faninDepth,
   fanoutDepth,

@@ -84,7 +84,8 @@ export const memoryAigFeature = defineDomainFeature({
         ...item,
         sourcePin: "out",
         targetPin: `in${item.slot}`,
-        net: item.id,
+        // Fanout edges share their source signal; edge IDs identify uses.
+        net: item.source,
         label: item.inverted ? "!" : ""
       }))
     });

@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | Parser、IR、推断、图提取 | [架构](ARCHITECTURE.md) 的 `src/parser/`、`src/netlist/`、`src/infer/` 中受影响部分及 [数据模型核心不变量](ARCHITECTURE.md#数据模型核心不变量) | Skill 的 Parser 与图模型；层次、别名和 Focused 变化同时读对应展示契约 |
 | Timing | [架构](ARCHITECTURE.md) 的 `src/timing/`；[时序格式规范](design/timing_format_spec.md) 的涉及格式 | Skill 的 Timing；显示变化另读 [设计规范](DESIGN_SPEC.md) 的相关交互 |
-| Layout、routing、测量 | [架构](ARCHITECTURE.md) 的 `src/layout/`、策略与子模块职责；[AnchorLayered 入口](../src/layout/anchor_layered/README.md) | Skill 的 Layout；[设计规范](DESIGN_SPEC.md) 的画布操作与原理图绘制；[Simple 冻结](plans/simple_layout_freeze_baseline.md) |
+| Layout、routing、测量 | [架构](ARCHITECTURE.md) 的 `src/layout/`、策略与子模块职责；[AnchorLayered 入口](../src/layout/anchor_layered/README.md) | Skill 的 Layout；[设计规范](DESIGN_SPEC.md) 的画布操作与原理图绘制；[Simple 移除验收](plans/multibit_netlist_implementation.md#p1d1-移除-simple) |
 | Render、canvas、UI | [架构](ARCHITECTURE.md) 的 `src/render/`、`src/ui/`；[设计规范](DESIGN_SPEC.md) 的对应交互及可访问性要求 | Skill 的 Render；若改变提交/取消，还读下面工作区边界 |
 | 工作区、导航、导入、历史 | [架构](ARCHITECTURE.md) 的 `src/application/` 与 `src/app/`；Skill 的状态/产物隔离 | [设计规范](DESIGN_SPEC.md) 的搜索定位、Compare 或导入相关章节；领域输入/输出契约 |
 | AIG | [架构](ARCHITECTURE.md) 的 AIG Single、Show Path 或结构分析相关章节；[设计规范](DESIGN_SPEC.md) 的 AIG 图形与工作台 | 研究内容先读 [AIG 冻结](plans/aig_fast_layout_freeze.md)；读取研究不授权恢复研究 |

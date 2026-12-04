@@ -12,7 +12,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 - **v1.6.3** 修复同一实例的 STA 记录因层级路径写法不同而漏配的问题。选中缺时序的 cell，可在 Inspector 的 Timing 页查看具体原因和报告位置。
 - **v1.6.2** 修复多文件 Global/Local 与多层 occurrence 上下文的时序隔离及多实例歧义保护，支持父模块视图子模块 `hinst` 展示 `kind: "port"` 引脚时序与整线总线最差位高亮，并兼容 `LocalDesign`、`a_q\[33\]`、`\/` 与含 `:` 的转义实例名，同时索引化 cell 查找以保证顺序无关与大模块性能。
 - **v1.6.1** 新增 Verilog 注释属性解析与 Inspector 分页，支持多文件网表/时序合并及 Compare A/B 独立导入，默认左右对比与副本自动配对，并将 Show Path 整合至左侧 Navigator。
-- **默认布局引擎**：网表默认使用 `AnchorLayered`（物理锚点分层布局）；若布局失败，会依次自动降级至 `ELK`、`Simple`，若 `Simple` 仍失败则停止重试。自动降级不会覆盖用户保存的首选项；缺少首选项版本号的旧 `Simple` 会话会一次性迁移回 `AnchorLayered`，此后用户主动选择的 `Simple` 或 `ELK` 仍会正常保留。
+- **默认布局引擎**：网表默认使用 `AnchorLayered`（物理锚点分层布局），失败时自动尝试一次 `ELK`。自动降级仅作用于本次操作。保存了旧 `Simple` 首选项的会话会迁移到 `AnchorLayered`。
 - **AIG 浏览**：从 `File → AIG + Level → Open AIG…`（或 `Open design…`）打开 ABC AIG DOT 或平坦两输入组合 BLIF，支持 `Add AIG file(s)…` 同页保留多份 AIG 并从顶栏切换；可同时或后续加载 `.level` 文件（`Open levels…` / `Paste levels…`）设定主输入初始层级并查看各点 AT / RT / Slack 层级报告。支持按映射名查找输入、输出和内部点，查看 XOR/XNOR 分解来源，并用多根 Focused 抽取局部逻辑。Standard、Logic View 和 SVG 导出共用当前展示范围。[AIG 使用说明](docs/guide/07-aig-workspace.md)
 - **零构建离线调用**：`AnchorLayered` 布局引擎可在克隆仓库后直接离线 `import` 调用，无需构建或安装步骤，详见 [AnchorLayered 静态包契约](docs/design/elk_anchor_package.md)。关于开发历程、失败试验、验收结论与已知限制，请参阅 [AnchorLayered 开发总结](docs/reports/anchor_development_summary.md)。
 - **验证记录说明**：验证结论需严格区分代码版本与运行环境：`v1.1.1` 在 Linux 环境下全图回归曾为 46/47（`DP020` 超过 45 秒门限）；2026-10-16 修复后的源码在 Linux（Node 24.16.0）下达到 47/47 通过、硬违规数为 0；`v1.5.0` 发布验收通过 1294 项单元测试、28 项 AIG 浏览器回归、9 项通用工作台回归及 47/47 映射网表严格门禁，历史记录见 [AIG 集成验收报告](docs/reports/aig_integration_acceptance.md)。`v1.5.2` 结构分析验收通过 1301 项单元测试，浏览器验证、映射回归首轮超时与复测、基准波动见 [结构分析验收记录](docs/plans/aig_structure_analysis.md)。后续通过记录不撤销历史超时记录，亦不承诺跨机器环境的性能绝对恒定。视觉验收仅限于已评审语料，不代表任意拓扑均与 ELK 视觉等价。已退役的早期 Native 算法已从工作树移除（历史追溯见 [retired_native_layered 说明](tests/reference/retired_native_layered/README.md)），不进入离线运行时。
@@ -73,7 +73,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 ### 布局、微调与导出
 
 - **正交原理图渲染**：网表采用从左到右的分层布局与正交（Manhattan）布线渲染交互式 SVG（AIG 采用自下向上的 Graphviz 曲线布局），支持滚轮缩放、拖拽平移与一键适配窗口（`Fit view`）。
-- **多布局引擎离线切换**：网表内置 `AnchorLayered`、`ELK` 与 `Simple` 三种布局引擎，完全离线运行；支持灵活调整导线间距（Wire spacing）与单元间距（Cell spacing）。
+- **多布局引擎离线切换**：网表内置 `AnchorLayered` 和 `ELK`，支持离线布局以及导线间距（Wire spacing）和单元间距（Cell spacing）调整。
 - **指定 Net 不布线（Net routing）**：在 `Inspector > Connections > Net routing` 取消勾选 `Route net`，可单独隐藏 `clk`、`reset` 等高扇出全局网络或指定线网的几何连线，同时完整保留引脚连接关系与 Focused 追踪能力。
 - **Adjust 手工校准模式**：支持拖拽微调节点位置，在 `Inspector > Adjust` 修改尺寸、实例显示属性与单实例引脚方向；释放鼠标后仅对受影响导线做局部正交重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向及不布线 net 覆盖，Compare 中同时作用于两侧。
 - **大图渲染优化**：支持渐进式分批渲染、高扇出中继节点（Fanout Hub）及低倍率缩放自动隐藏细节文字；后续性能演进均面向完整图与局部聚焦视图，不再使用结构分组折叠。
@@ -269,13 +269,13 @@ node tools/generate-large-example.mjs
 
 ### 大图渲染与布局策略
 
-1. **布局引擎与降级**：`Layout` 默认选用 `AnchorLayered`；若遇到不支持的复杂拓扑导致失败，会依次尝试 `ELK Layered (Experimental)` 与 `Simple Layered`。ELK 引擎已完整本地化（vendored），运行时无需联网；主动取消任务不会触发降级。
+1. **布局引擎与降级**：`Layout` 默认选用 `AnchorLayered`，失败时尝试一次本地内置的 `ELK Layered (Experimental)`。主动取消会结束本次任务。
 2. **高扇出中继（Fanout hubs）**：默认开启，扇出数不少于 8 的同源线网会自动插入共享 hub 节点，显著减少长距离平行干线。
 3. **全图与聚焦策略**：结构分组折叠（Group-collapse）已退出产品路线；映射网表回归、性能优化与大图交互均围绕完整图、`Search-first` 与 `Focused` 局部图构建（旧存档中的折叠字段仅作向后兼容忽略）。
 4. **渐进式渲染**：当可见节点与连线总数达到 400 时，自动启用可取消的分批 SVG 渲染，底部状态栏实时显示渲染进度；渲染完成后会完整恢复所有跨线桥接弧（wire bridge）、线网标签与点击热区。
 5. **LOD 细节自适应**：当画布缩放倍率低于 `0.65` 时，自动隐藏引脚名、线网标签、单元元信息与时序徽标文字以保证流畅度，放大后自动恢复。
 6. **标签页会话保持**：当前网表与工作台状态自动保存在浏览器 `sessionStorage` 中；刷新同一标签页可无缝恢复网表、模块、聚焦状态与视口位置，关闭标签页后自动释放。
-7. **混合手工微调**：在 `AnchorLayered`、`ELK` 或 `Simple` 模式下均可开启 `Adjust` 手工拖拽节点；未改动节点保持自动布局坐标，改动节点的关联导线自动执行正交避障重布线。`Layout > Reset view overrides` 清除当前视图覆盖（含不布线 net），Compare 中作用于两侧。
+7. **混合手工微调**：在 `AnchorLayered` 和 `ELK` 下均可开启 `Adjust` 拖拽节点，改动节点的关联导线会执行正交避障重布线。`Layout > Reset view overrides` 清除当前视图覆盖（含不布线 net），Compare 中作用于两侧。
 8. **间距吸附与引脚可读性**：`Wire spacing` 与 `Cell spacing` 支持滑块和数字输入（自动吸附至 4 的倍数）；连接单元上下边缘引脚的导线会自动保留末段可见转角。
 
 ### 结构差异高亮说明
@@ -313,7 +313,7 @@ npm run test:mapped-cases
 - `npm run test:docs`：校验核心文档与教程中的所有相对路径链接有效性。
 - `npm run test:launcher`：验证 Node.js 与 Python 启动器的 CLI 参数、状态文件及 HTTP 协议。
 - `npm run test:mapped-cases`：在 47 个真实综合映射网表（`tests/fixtures/mapped/`）上回归，默认跟随产品引擎（当前为 AnchorLayered / `native-layered`），可通过 `MAPPED_CASE_PROVIDER` 显式选择对照引擎。发布验收设置 `MAPPED_CASE_NO_COLLAPSE=1` 并执行 `npm run test:mapped-hard`，保留 45 秒与零硬违规门禁。
-- 正式 `benchmark` 入口也默认跟随产品引擎，并等待异步布局完成后计时；`BENCHMARK_PROVIDER` 可显式覆盖，mapped benchmark 优先采用其专用 `MAPPED_BENCHMARK_PROVIDER`。Simple 已永久冻结，只读比较结果不授权修改其实现，详见 [当前冻结约束](AGENTS.md#simple-freeze-2026-11-10)。
+- 正式 `benchmark` 默认使用产品引擎并等待异步布局完成。可用 `BENCHMARK_PROVIDER` 显式选择活动引擎，mapped benchmark 优先读取 `MAPPED_BENCHMARK_PROVIDER`。
 - Linux 单文件启动器的 CMake、HTTP 生命周期、远程工作台任务与 Tcl 集成测试通过 `ctest --test-dir build/linux --output-on-failure` 独立运行。
 
 ## 项目目录结构
@@ -334,7 +334,7 @@ src/domains/aig/      AIG 领域特性：DOT / BLIF 导入、Level 层级传播�
 src/domains/netlist/  Netlist 领域特性、多文件合并、图投影、时序/单元配置/Golden 业务用例
 src/foundation/       无业务含义的标识符编码、不可变结构值与基础图/几何工具
 src/infer/            Liberty 语义模型、共享字段优先级与无库推断规则
-src/layout/           AnchorLayered / ELK / Simple 布局、Graphviz 几何适配、正交布线与网格吸附
+src/layout/           AnchorLayered / ELK 布局、Graphviz 几何适配、正交布线与网格吸附
 src/netlist/          Netlist IR 数据模型与结构图提取
 src/parser/           结构化 Verilog 词法、语法与注释属性解析器
 src/persistence/      会话、领域工作区与多 AIG 集合存档、启动清单与源码指纹编解码器（codec）

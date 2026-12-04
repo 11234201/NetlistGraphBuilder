@@ -70,16 +70,13 @@ test("zero-depth continuations also retain a hidden load using a folded alias", 
   }
 });
 
-test("zero-depth continuation respects net exclusions, unseen nets and frozen Simple", async () => {
+test("zero-depth continuation respects net exclusions, unseen nets", async () => {
   const options = { module, viewMode: "focused", focusedRootNodeIds: query.rootNodeIds, faninDepth: 2, fanoutDepth: 0 };
   const hidden = await buildModuleWorkspace({ ...options, layoutProvider: getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID),
     graphOverrides: { unroutedNets: ["n"] } });
   assert.equal(boundaryFor(hidden.graph), undefined);
   assert.equal(hidden.graph.edges.some((edge) => edge.net === "n"), false);
   assert.ok(hidden.graph.nodes.some((node) => node.id === "cell:driver"));
-  const simple = await buildModuleWorkspace({ ...options, layoutProvider: getLayoutProvider("simple-layered") });
-  assert.equal(boundaryFor(simple.graph), undefined);
-  assert.equal(simple.graph.edges.filter((edge) => edge.net === "n").length, 2);
   const isolated = selectWorkspaceGraphView(buildWorkspaceGraph(module), {
     ...query, rootNodeIds: ["cell:driver"], faninDepth: 0
   });

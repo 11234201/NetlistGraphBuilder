@@ -7,6 +7,7 @@ import { renderSvgScene } from "../render/svg_scene_renderer.js";
 import { createEmptyGraphOverrides } from "./appState.js";
 import { resolveLayoutGoldenModule, applyLayoutGoldenState } from "./layoutGoldenImport.js";
 import { compareLayoutGraphs, createLayoutGolden } from "../domains/netlist/layout_golden.js";
+import { prepareGoldenWorkspace } from "../domains/netlist/golden_geometry.js";
 import { createSourceIdentity } from "../persistence/source_identity.js";
 import { findCompareNode } from "./compareWorkspace.js";
 import { errorMessage } from "../foundation/log_details.js";
@@ -94,6 +95,7 @@ export function createGoldenController({ state, elements, services, exportScene 
 
   function loadLayoutGoldenImpl(imported, label) {
     const module = resolveLayoutGoldenModule(state.design, imported, currentPersistenceIdentity());
+    let geometryReset = false;
 
     if (imported.display.showPath) validateSavedPath?.(imported.display.showPath, module, imported.display.occurrenceContext, imported.graphOverrides);
     if (state.compare.active) services.exitCompareView({ deferSingleRender: true });
@@ -113,7 +115,23 @@ export function createGoldenController({ state, elements, services, exportScene 
     services.updateViewControls();
     const completion = new Promise((resolve, reject) => services.renderCurrentModuleGraph({
       readyMessage: `Loaded Golden ${label}: ${state.nodePositions.size} node position(s)`,
-      onRendered: resolve,
+      prepareWorkspace: prepareGoldenWorkspace,
+      onWorkspaceCommit: (workspace, context) => {
+        if (!workspace.goldenGeometryRecovery) return;
+        geometryReset = true;
+        services.singleViewSession.importState({ overrides: {
+          nodePositions: new Map(), nodeSizes: new Map(), graphOverrides: state.graphOverrides
+        } });
+        writeProcessLogSafely(services.logProcess, "warning", "import", "Saved Golden coordinates could not be routed; restored automatic layout", {
+          operation: "golden.restore", code: "golden.geometry-reset", fileName: label,
+          documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
+          moduleName: module.name, outcome: "automatic-layout", ...context, ...workspace.goldenGeometryRecovery
+        });
+      },
+      onRendered: (graph) => {
+        if (geometryReset) services.setStatus(`Loaded Golden ${label}: saved coordinates skipped; restored automatic layout`);
+        resolve(graph);
+      },
       onFailed: reject,
       onCancelled: () => reject(createImportCancellationError("Golden render was cancelled"))
     }));

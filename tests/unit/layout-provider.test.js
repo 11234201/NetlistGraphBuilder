@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   getLayoutProvider,
-  listLayoutProviders,
-  SIMPLE_LAYOUT_PROVIDER_ID,
-  SimpleLayeredLayoutProvider
+  listLayoutProviders
 } from "../../src/layout/layoutProvider.js";
 import { ELK_LAYOUT_PROVIDER_ID, ElkLayoutProvider } from "../../src/layout/elkLayoutProvider.js";
 import { NATIVE_LAYERED_LAYOUT_PROVIDER_ID, NativeLayeredLayoutProvider } from "../../src/layout/anchor_layout_provider.js";
@@ -21,22 +19,18 @@ const graph = {
   stats: { ports: 2, nets: 1, cells: 0, assigns: 0 }
 };
 
-test("simple layered provider exposes a stable layout contract", () => {
-  const provider = new SimpleLayeredLayoutProvider();
-  const positioned = provider.layout(graph);
-
-  assert.equal(provider.id, SIMPLE_LAYOUT_PROVIDER_ID);
+test("active default provider exposes an asynchronous layout contract", async () => {
+  const provider = getLayoutProvider();
+  const positioned = await provider.layout(graph);
+  assert.equal(provider.id, NATIVE_LAYERED_LAYOUT_PROVIDER_ID);
+  assert.equal(positioned.layoutStatus, "routed");
+  assert.equal(positioned.validationMetrics.total, 0);
   assert.ok(positioned.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y)));
   assert.ok(positioned.edges[0].points.length >= 2);
 });
 
-test("layout provider registry falls back to simple layered", () => {
-  assert.deepEqual(listLayoutProviders().map((provider) => provider.id), [
-    SIMPLE_LAYOUT_PROVIDER_ID,
-    ELK_LAYOUT_PROVIDER_ID,
-    NATIVE_LAYERED_LAYOUT_PROVIDER_ID
-  ]);
-  assert.equal(getLayoutProvider("missing").id, SIMPLE_LAYOUT_PROVIDER_ID);
+test("layout provider registry exposes only active providers and rejects retired or unknown requests", () => {
+  assert.deepEqual(listLayoutProviders().map((provider) => provider.id), [NATIVE_LAYERED_LAYOUT_PROVIDER_ID, ELK_LAYOUT_PROVIDER_ID]);
   assert.equal(getLayoutProvider().id, NATIVE_LAYERED_LAYOUT_PROVIDER_ID);
   const native = getLayoutProvider(NATIVE_LAYERED_LAYOUT_PROVIDER_ID);
   assert.ok(native instanceof NativeLayeredLayoutProvider);
@@ -44,8 +38,17 @@ test("layout provider registry falls back to simple layered", () => {
   assert.equal(native.experimental, false);
   assert.equal(native.executionMode, "async");
   assert.equal(getLayoutProvider(ELK_LAYOUT_PROVIDER_ID).executionMode, "async");
-  assert.notEqual(getLayoutProvider(SIMPLE_LAYOUT_PROVIDER_ID).executionMode, "async");
+  for (const id of ["simple-layered", "missing", ""]) {
+    assert.throws(() => getLayoutProvider(id), (error) => {
+      assert.equal(error.code, "LAYOUT_PROVIDER_UNSUPPORTED");
+      assert.equal(error.providerId, id);
+      assert.deepEqual(error.availableProviderIds, [NATIVE_LAYERED_LAYOUT_PROVIDER_ID, ELK_LAYOUT_PROVIDER_ID]);
+      return true;
+    });
+  }
 });
+
+
 
 test("ELK provider normalizes async layout output", async () => {
   let elkInput;

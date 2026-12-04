@@ -60,9 +60,12 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       tasks: [{
         beginComputation: () => services.singleViewSession.beginComputation(),
         kind: "single-workspace",
-        run: (context) => buildModuleWorkspace({
-          ...workspaceOptions, signal: context.signal, jobId: context.jobId
-        })
+        run: (context) => {
+          const workspace = buildModuleWorkspace({ ...workspaceOptions, signal: context.signal, jobId: context.jobId });
+          if (!options.prepareWorkspace) return workspace;
+          const prepare = value => options.prepareWorkspace(value, workspaceOptions.presentationPolicy);
+          return isPromise(workspace) ? workspace.then(prepare) : prepare(workspace);
+        }
       }],
       onStarted([job]) {
         log("info", "layout", `Layout started (${layoutProvider.label})`, { requestId, jobId: job.context.jobId });
@@ -72,6 +75,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
         if (!isCurrentSingleRequest()) return;
         const value = result.artifact.value;
         options.commitPath?.();
+        options.onWorkspaceCommit?.(value, { requestId, jobId: result.context?.jobId, sessionId: result.context?.sessionId });
         commitCurrentWorkspace(value, { ...options, alreadyMounted: Boolean(presentation), workspaceIdentity });
       },
       onSettled: (results) => {
@@ -190,19 +194,29 @@ export function createWorkspaceRenderController({ state, elements, services, mou
   }
 
   function handleLayoutProviderChange(event) {
-    state.layoutFallbackFromProviderId = null;
-    state.layoutProviderId = event.target.value;
-    services.setSingleTransform({ x: 0, y: 0, scale: 1 });
-    if (getLayoutProvider(state.layoutProviderId).experimental) {
-      services.setStatus(`${getLayoutProvider(state.layoutProviderId).label}; Simple Layered is recommended for schematic editing`);
+    let provider;
+    try { provider = getLayoutProvider(event.target.value); }
+    catch (error) {
+      log("error", "layout", errorMessage(error), {
+        error, operation: "layout.provider.select", code: readErrorField(error, "code"),
+        provider: event.target.value, documentId: state.document?.documentId,
+        documentRevision: state.document?.sourceRevision,
+        view: state.compare.active ? "compare" : "single"
+      });
+      services.setStatus(`Layout provider unavailable: ${errorMessage(error)}`);
+      elements.layoutProviderSelect.value = state.layoutProviderId;
+      throw error;
     }
+    state.layoutFallbackFromProviderId = null;
+    state.layoutProviderId = provider.id;
+    services.setSingleTransform({ x: 0, y: 0, scale: 1 });
     if (state.compare.active) services.renderCompareGraphs();
     else renderCurrentModuleGraph();
     services.persistSession();
   }
 
   function handleLayoutFailure(error, options = {}) {
-    if (readErrorField(error, "name") === "AbortError") { options.onCancelled?.(); return; }
+    if (options.signal?.aborted || readErrorField(error, "name") === "AbortError") { options.onCancelled?.(); return; }
     const reason = errorMessage(error);
     const code = readErrorField(error, "code");
     const context = state.compare.active
@@ -216,11 +230,14 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       options.onFailed?.(error);
       return;
     }
-    const failedProvider = getLayoutProvider(state.layoutProviderId);
+    const failedProvider = listLayoutProviders().find(provider => provider.id === state.layoutProviderId) ||
+      { id: state.layoutProviderId, label: "Layout provider" };
     const nextProviderId = getNextLayoutProviderId(state.layoutProviderId);
     const details = { error, operation: "layout.provider", code: "layout.provider-failed",
       provider: failedProvider.id, fallbackProvider: nextProviderId,
-      ...context, requestId: options.requestId };
+      ...context, requestId: options.requestId,
+      documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
+      outcome: nextProviderId ? "fallback" : "failed" };
     if (!nextProviderId) {
       log("error", "layout", `${failedProvider.label} failed; no fallback remains: ${reason}`, details);
       services.setStatus(`Layout failed: ${reason}`);

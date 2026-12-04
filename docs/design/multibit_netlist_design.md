@@ -1,6 +1,6 @@
 # 多 bit 网表连接、总线与抽象算子设计
 
-日期：2026-12-04。状态：设计稿，待实施；本轮只写文档，没有修改运行时代码。
+设计日期 2026-12-04。各项实施状态和验收结果见 [实施计划](../plans/multibit_netlist_implementation.md#8-证据风险与完成记录)。
 
 关联文档：[Netlistsvg 调研](../research/netlistsvg_bus_operator_reference.md)、[实施计划与验收矩阵](../plans/multibit_netlist_implementation.md)、[阅读路由](../DEBUGGING.md)、[日志验收规则](../SKILLS_AND_RULES.md#7-错误日志开发与验收要求)。
 

@@ -83,7 +83,11 @@ AL 的 `native_layout_worker.js`/execution 也必须保留；不存在可以因 
 
 **验证**：D1-A1～A5；provider/fallback、Session、Golden、远程列表与错误、AL Worker 成功/失败/取消、Adjust 和 AL Focused。执行架构静态引用门禁和正常产品测试；重建离线包检查专属文件确实不在资源树中。
 
-同步更新 `tests/e2e/browser_elk_runtime_e2e.mjs`。现有 ELK 失败分支等待 Simple 返回 Ready。移除后，直接选择 ELK 而失败、或 AL 降级至 ELK 后仍失败，均应等待本次操作的最终失败结果；分别验证回调/命令结果、画布状态和原异常日志。另测 AL → ELK 成功、取消后显式重试、迟到的失败不影响新请求。
+浏览器回归验证直接选择 ELK 失败、AL 降级至 ELK 成功或最终失败、取消后显式重试和迟到结果隔离。对应测试打开 Process Log 详情，并核对 JSONL 中的原异常。
+
+**P1 结果**：移除 20 个专属运行时模块。AnchorLayered/ELK 注册和旧会话迁移已覆盖。远端单测 2164 通过、1 跳过，16 条 Chrome 场景和 60 条 Linux 远程协议测试通过。AnchorLayered 全节点严格 mapped 47/47、硬违规 0。CLI 显式 ELK 现加载内置运行时，严格 mapped 46/47 完成，已完成用例硬违规 0。 `dp_020` 的 ELK 45 秒超时在基线提交接入同一离线 ELK 后复现，保留为 P7 的已知比较结果。
+
+Windows 离线验证包通过本地启动，压缩包和 Linux 资源清单均保留 AnchorLayered Worker、Adjust 和 ELK 许可，且无 Simple 专属文件。日志位于 P0 的 evidence 目录，文件名以 `p1-` 开头。
 
 ### P2：R1 样例贯通
 
@@ -319,7 +323,7 @@ mapped/benchmark 默认 provider 必须从 `DEFAULT_LAYOUT_PROVIDER_ID` 获取�
 - [x] 三个需求和 Simple 移除分别定义、设计与计划落盘。
 - [x] Netlistsvg 来源、现状缺口和原需求修订记录。
 - [x] P0 运行基线与契约冻结。
-- [ ] P1 / D1 移除及独立验收。
+- [x] P1 / D1 移除及独立验收。
 - [ ] P2 / R1 独立验收。
 - [ ] P3–P4 / R2 独立验收。
 - [ ] P5–P6 / R3 独立验收。

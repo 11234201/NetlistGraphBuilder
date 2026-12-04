@@ -128,32 +128,27 @@ LayoutProvider
 **布局引擎体系**：
 - **`AnchorLayered`（默认主力）**：基于 `src/layout/anchor_layered/` 的纯静态 ES 模块分层布局与边界超边正交布线引擎。基于物理锚点分层布局（AnchorLayered，原称 H08），实现逻辑端点独立与物理锚点共享。
 - **`ElkLayoutProvider`（内置离线备选）**：封装 `vendor/elkjs-0.11.1/lib/elk.bundled.js`，将内部图转换为 ELK Layered 格式并规范化回 `PositionedGraph`。浏览器由 `platform/elk_runtime.js` 在首次实际选择或降级到 ELK 时加载本地资源，同一页面并发请求共享加载；取消只终止当前等待者，加载失败/超时交给既有布局边界记录。CLI 同步 factory 继续兼容。
-- **`SimpleLayeredLayoutProvider`（轻量兜底）**：封装 `simpleLayered.layoutGraph`，作为同步轻量布局与最终兜底回退引擎。
 
-**当前冻结决策（2026-11-10）**：按用户要求，Simple 实现、策略与输出永久冻结；只有用户明确解除相应范围的冻结后才可修改。只读对照与既有失败记录保留，失败不自动授权修复。共享基础设施的变更不得改变 Simple 行为。当前规则以 [`AGENTS.md`](../AGENTS.md#simple-freeze-2026-11-10) 为准，优先于历史冻结文档中的修复例外。产品 mapped 门禁与正式 benchmark 默认读取 `providerDefaults.js` 的 `DEFAULT_LAYOUT_PROVIDER_ID`，显式 Simple 对照单独记录。
-
-2026-12-01 用户明确允许[本次通用命名整理](plans/shareable_examples_and_naming_rules.md)导致的名称识别、显示及关联解析必要变化；所有 provider 仍共用一个兜底入口。此例外不允许更改 Simple 布局算法、参数、路由代码或重录保留快照。
-
-**生产测量边界**：`contracts/measured_graph.js` 校验并保护完整尺寸、端口 ID/侧/局部坐标、源/目标连接偏移、resize 端口排布策略和顺序组。`domains/netlist/measure_graph.js` 在布局前解析既有 schematic 展示几何，AnchorLayered/ELK 的 `layoutMeasured` 核心只消费测量结果，不再猜节点类型或重建端口。端口调整由 `measured_geometry.js` 消费显式几何策略。公开 `layout(rawGraph)` 继续通过 `legacy_measurement.js` 适配既有离线调用；兼容投影保持原输出字段。Simple 继续使用原 `measureDiagramGraph` 和原 provider 路径，冻结约束不变。中性测量入口与第二领域测试共享同一 provider 核心。 Anchor 适配器通过 `native_port_ids.js` 对真实/虚拟端口的组合 ID 做线性冲突检查；无冲突时保留既有 ID，有冲突时整组改为 `[nodeId, port/virtual, localId/role]` 的 JSON 元组编码。该内部编码不修改公开节点/端口身份，且不依赖节点或端口输入顺序。
+**生产测量边界**：`contracts/measured_graph.js` 校验并保护完整尺寸、端口 ID、侧、局部坐标、源/目标连接偏移、端口 resize 策略和顺序组。`domains/netlist/measure_graph.js` 在布局前解析展示几何。AnchorLayered 和 ELK 的 `layoutMeasured` 消费该测量结果。公开 `layout(rawGraph)` 通过 `legacy_measurement.js` 适配离线调用。Anchor 通过 `native_port_ids.js` 检查真实/虚拟端口的组合 ID，仅在发生冲突的组对内部 ID 使用 `[nodeId, port/virtual, localId/role]` 元组。该编码对输入顺序稳定，公开节点和端口身份仍由调用方提供。
 
 测量边界只复制一次自有几何记录，并冻结尺寸、端口、连接偏移和策略；可选端口元数据及顺序组继续通过严格快照隔离。布局物化创建独立节点框架并复用只读局部端口，resize 必须先复制端口再调整，raw API 仍返回兼容投影。只读 Map/Set 的代理封装由 `foundation/readonly_collection.js` 共享，调用方必须私有持有 backing collection 并保护条目，禁止发布可写 backing 引用。 代理只为显式读取方法绑定 backing，未知函数调用一律拒绝，未知 getter 的 receiver 保持为代理；因此浏览器新增的集合写方法不能绕过命令和修订号。
 
-Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 `nodeSpacing.vertical`。仅相邻节点都声明紧凑间距时取两者最大值；混排普通 cell、缺省中立图和 raw 兼容路径保持原间距。Anchor 的对齐、压紧与校验共用该规则；ELK 使用 individual spacing 表达。此元数据不参与 Anchor P3 排序随机种子，仍计入完整输入摘要。Simple 不接收该新策略。
+Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 `nodeSpacing.vertical`。仅相邻节点都声明紧凑间距时取两者最大值；混排普通 cell、缺省中立图和 raw 兼容路径保持原间距。Anchor 的对齐、压紧与校验共用该规则；ELK 使用 individual spacing 表达。此元数据不参与 Anchor P3 排序随机种子，仍计入完整输入摘要。
 
 **当前实现与协作边界**：
-- `src/layout/layoutProvider.js` 维护布局引擎注册表（registry）与降级策略。
+- `src/layout/layoutProvider.js` 维护布局引擎注册表并拒绝显式未知 ID。`providerDefaults.js` 提供默认 ID 与本次请求的单次降级目标。`sessionState.js` 单独迁移持久化的旧首选项。
 - `layout(graph, options)` 支持同步返回 `PositionedGraph` 或异步返回 `Promise`；应用编排层统一通过修订号（revision）校验并仅提交最新请求，过期的异步结果绝不会覆盖当前最新视图状态。
 - `src/app/compareWorkspace.js` 负责组合双模块对比（Compare）的图提取、别名规范化、逻辑锥裁剪、布局调用与统计计算，不直接持有 DOM 或全局应用状态。
 - `src/layout/positionedRouting.js` 在自动布局生成的 `PositionedGraph` 之上叠加手动节点位置与尺寸覆盖（overrides），并重新计算引脚坐标、图边界与带障碍物避让的正交（Manhattan）导线路径；在 Adjust 模式拖拽期间直接复用缓存的自动布局结果，不会重复运行自动布局引擎。
 - `src/render/progressiveSvgRenderer.js` 仅负责将渲染计划（render plan）按帧分批提交至 DOM，不参与任何几何布局或图拓扑分析。
-- Netlist 展示边界按实际 provider 解析交叉策略：AnchorLayered/ELK 的完整且唯一的物理树使用连接点，无点交叉表示不连接；Simple、旧/缺失/不完整物理树保留原跨线桥。其它线网距连接点 6px 内仅裁剪可见 stroke，原连续点击路径保持不变；不同物理网的点按实际 SVG 量化坐标相切或重叠时保留原显示。`render/junction_point_index.js` 提供二维静态范围查询，避免长空区域扫描退化；`render/wire_junction_display.js` 惰性产生显示路径。通用 renderer 不判定领域或 provider，活跃 provider 的 Scene、同步与渐进计划共用节点显示策略。
+- Netlist 展示边界按实际 provider 解析交叉策略。AnchorLayered/ELK 的完整且唯一的物理树使用连接点，旧、缺失或不完整的物理树使用跨线桥。其它线网距连接点 6px 内仅裁剪可见 stroke，连续点击路径保持可用。`render/junction_point_index.js` 提供二维静态范围查询，`render/wire_junction_display.js` 惰性产生显示路径。Scene 将同一策略传递给同步与渐进 renderer。
 - 保留的 SVG 跨线桥检测使用共享线段空间索引，严禁退化为全图两两扫描。交互预览可省略装饰，完成态按领域策略恢复全部几何路径、连接点/跨线桥、文本标签与点击热区。
 - `src/analysis/fanoutHub.js` 提供布局前的纯函数派生显示图变换。已退役的分组折叠仅在旧会话和 Layout Golden 解码边界保留字段兼容。
 - `src/app/sessionState.js` 负责会话快照的序列化边界；用户导入的网表文本仅保存在当前浏览器标签页的 `sessionStorage` 中。
 
 #### AnchorLayered 产品路径（2026-10-15）
 
-- **默认注册与自动降级**：`native-layered` 注册项采用 `anchor_layout_provider.js` 的 `AnchorLayered` 配置（内部完整相位实现位于 `src/layout/anchor_layered/`，提供 `anchor.js` 及 `h08.js` 兼容入口）。自 `v1.1.1` 起由 `providerDefaults.js` 将新会话、无参数注册表查询及 EDA 启动的默认引擎统一设为 `AnchorLayered`。当 UI 布局失败时，按 `AnchorLayered -> ELK -> Simple` 顺序依次降级，`Simple` 仍失败则停止重试；用户主动取消任务不会触发降级。自动降级仅改变当前这一次运行的引擎，会话持久化仍保留用户原始首选项，避免将临时回退固化为下次启动的默认设置。对于缺少首选项版本号且保存为 `Simple` 的旧版会话，首次加载时会一次性迁移回 `AnchorLayered`；新版会话均记录首选项版本号，此后用户主动选择的 `Simple` 或 `ELK` 会被持久尊重。
+- **默认注册与自动降级**：`native-layered` 使用 `anchor_layout_provider.js` 的 `AnchorLayered` 配置。新会话、无参数注册表查询和 EDA 启动均默认采用 AnchorLayered。失败时本次操作最多尝试一次 ELK，随后提交结果或最终错误。取消使操作立即结束，降级引擎仅用于当次操作。持久化首选项 v2 将旧 Simple 和非法值迁移到 AnchorLayered，显式请求通过注册表校验。历史 Simple 证据保存在[冻结记录](plans/simple_layout_freeze_baseline.md)。
 - **静态离线入口与异步 Worker 隔离**：离线直接调用入口为 `src/layout/anchor_layered/anchor.js`（兼容入口 `h08.js`；`index.js` 基础 profile 仅用于受控相位对比测试）。Provider 通过 `executionMode: "async"` 显式声明异步执行特性，供 Single 与 Compare 工作区统一消费。在浏览器环境中，AnchorLayered 相位计算运行在独立的离线 ES Module Worker（`native_layout_worker.js`）中：每次请求独占一个 Worker，一旦取消即刻执行 `worker.terminate()` 强制中断并释放资源，任务成功或失败后亦立即销毁 Worker；在 CLI 或带相位观察回调的测试调用中则使用进程内执行，并在相位检查点按时间预算让出事件循环。
 - **旧版代码归档隔离**：原 `src/layout/native_layered/` 下的 22 个早期文件及专属测试已从工作树清理，历史版本见 [追溯说明](../tests/reference/retired_native_layered/README.md)。旧实现不进入生产依赖或 Windows 发布包，统一架构测试继续禁止其重新进入运行时。AnchorLayered 的版本化 profile、支持范围与适配契约详见 [静态包说明](design/elk_anchor_package.md)。
 
@@ -170,17 +165,11 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - `src/layout/layoutPolicy.js`：拥有命名布局策略（如 `schematic-readable-v1`）并负责在入口边界一次性完成间距与功能开关的数值归一化；下游算法直接消费归一化后的策略，严禁各自编码冲突的默认范围或类型转换。策略将间距参数（`wire lane pitch`、`cell pin pitch`、`branch lane origin/pitch`）与拓扑特征开关（驱动对齐、分支通道、单扇出局部输入）解耦，且仅依赖引脚顺序与节点类别等拓扑特征，绝不按特定测试用例的实例名硬编码。
 - `src/layout/nodeGeometry.js`：负责节点尺寸测量、引脚排布、连接点计算与全图外框边界（bounds）计算。
 - `src/layout/nodeOverrides.js`：作为手工节点位置与尺寸覆盖（overrides）的唯一归一化入口，负责集合形态转换、数值合法性校验与尺寸上下限约束。
-- `src/layout/nodeAlignment.js`：负责拓扑驱动的垂直对齐与分支通道分配。
-- `src/layout/nodeLocality.js`：负责外部输入端口与高扇出中继节点（fanout hub）的局部就近放置策略。
-- `src/layout/nodeSpacing.js`：负责层间水平间距（layer X spacing）计算与同层节点重叠消解。
-- `src/layout/nodePlacementShared.js`：提供上述放置策略共用的确定性排序与空闲区间查找辅助函数（`nodePlacement.js` 仅作为向后兼容导出桶保留）。
+- `src/layout/nodePlacementShared.js`：为 Focused 端口顺序组提供确定性排序与空闲区间查找。
 - `src/layout/layoutTopology.js`：定义稳定的边排序键与线网分组键；确保分层、布局意图分析与通道规划对输入节点/边数组的排列顺序完全不敏感（Permutation invariant）。
-- `src/layout/orthogonalRouting.js`：Simple 与 Adjust 共用的正交布线核心契约，统一掌管引脚侧向接入规则、端点本体保护、线段冲突判定语义以及路径点规范化（自动剔除重复点与共线伪折点，禁止各引擎私自维护折线简化器）。
-- `src/layout/routeCandidateValidation.js`：将上述正交契约应用于候选路径校验，Simple 与 Adjust 共享其正交性、节点避障与端点接入检查。
+- `src/layout/orthogonalRouting.js`：定义引脚侧向接入、端点本体保护、线段冲突判定及路径点规范化。
+- `src/layout/routeCandidateValidation.js`：对候选路径实施正交性、节点避障和端点接入检查。
 - `src/layout/routeLaneCandidates.js`：负责从节点外框与已占用导线边界提取稳定的局部水平通道（Y-lane）候选。
-- `src/layout/simpleRoutingPlan.js`：将布局意图与层间跨度转换为稳定的通道预留计划，不直接操作像素坐标。
-- `src/layout/simpleLayering.js`：负责抗环路的层级分配与拓扑排序，破环顺序严格保持确定性且不依赖解析器语句顺序。
-- `src/layout/simpleOrthogonalRouter.js` 与 `src/layout/simpleRouteCandidates.js`：前者负责 Simple 布线的候选评估、打分与线段占用登记；后者负责候选几何坐标生成与有界全局兜底通道（严禁候选数量随图节点规模无界增长）。
 - `src/layout/localOrthogonalRouter.js` 与 `src/layout/localRouteCandidates.js`：负责 Adjust 模式下的增量局部重布线。按策略顺序惰性生成局部直连、障碍物边缘及外围通道候选，并复用共享打分成本选出最优无冲突正交路径。
 - `src/layout/layoutValidator.js`：负责对最终生成的 `PositionedGraph` 执行权威几何审计，输出稳定的违规代码（violation codes）供测试与 Golden 门禁断言。
 - `src/layout/wireLabelPlacement.js`：唯一的导线文本标签避障与可见性裁决模块；基于显式稳定的边优先级（而非数组原始顺序）执行碰撞检测。
@@ -188,20 +177,6 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - `src/layout/layoutQuality.js`：将软性可读性目标量化为可对比指标（直线率、折点数、总长、绕行率、交叉数、重叠数、外围通道使用率及隐藏标签数）。
 - `src/domains/netlist/layout_golden.js`：管理 Golden v3 格式（记录稳定节点顺序、逐边路径几何、路由策略、视图状态与源码内容指纹，同时兼容导入 v1/v2）。
 - `src/layout/routeScoring.js` 与 `src/layout/routeSearchPolicy.js`：统一管理具名路由打分权重与有界候选搜索上限，禁止在算法内部散落魔法数字或按图规模倍增的重试循环。
-- `src/layout/simpleLayered.js` 与 `src/layout/simplePlacementPipeline.js`：作为 Simple 流水线的顶层编排器，按固定阶段顺序组合分层、放置与布线模块：
-
-```text
-graph
-  -> layout intent（单/多负载、主分支、深度）
-  -> layer assignment + topology order
-  -> node measurement + port geometry
-  -> placement passes
-  -> route candidate generation + scoring
-  -> shared route contract validation
-  -> label placement
-  -> positioned graph
-```
-
 - `src/layout/positionedRouting.js` 与 `src/layout/rerouteInvalidation.js`：编排手工节点覆盖、空间索引失效查询、局部重布线与标签更新。Adjust 重布线优先处理单负载线网并采用稳定拓扑键排序；未受节点移动影响的物理线网组及其已完成标签直接复用缓存。
 
 **硬约束与软目标的严格分离**：
@@ -287,13 +262,13 @@ graph
 查询内被隐藏连线所属的别名组，视图外目标仍走搜索的 Focused reveal。完整图仍用于分析、搜索和详情，
 自动布局与 Adjust 只消费派生图。Single/Compare 共用该投影，Compare 每侧独立；覆盖经现有命令、
 ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的排除列表同时写入 session 快照。
-空列表沿用原行为，不修改任何 provider 算法、路由规则或 Simple 基线。
+空列表沿用默认布线。
 
 ### Focused 别名与外部 fanout
 
 隐藏 assign 的活动视图在 fanout hub 之前为别名边附加 `routingNet`，以稳定的别名组名称标识布线身份；
 逻辑 `net`、显示标签与源图保持不变。Hub 分组与共享布局线网键消费该身份，仍按驱动节点隔离；
-常量赋值不合并独立信号。Simple 的 `preserveLegacyProjection` 路径不生成此字段，保留冻结行为。
+常量赋值不合并独立信号。显式历史投影适配由 `preserveLegacyProjection` 控制。
 
 活动 provider 的 Focused 查询沿共享 assign 别名索引解析 net 根，保留会话中的原始 canonical 名称。
 边界投影对完整图做一次索引查找扫描：若外部驱动已有输入边界，且同一物理 net 仍有范围外负载，
@@ -301,9 +276,8 @@ ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的
 可见分支（含输入边界）的 net 保留输出延续标记，仅停止真实 cell 扩展；关闭 net 布线则一并移除标记。
 折叠 assign 后的别名按相同驱动归组；外部负载优先归属同名输入边界，
 否则归属稳定排序的可见别名边界，每条隐藏支路只记录一次，延续连线沿用该输入的 net 身份。
-常量值不连接独立别名组。Single/Compare 共用此路径；Simple 通过 `preserveLegacyProjection`
-保留冻结前的别名根与边界投影，不改变其输入几何、诊断或路由策略。归档 provider 的诊断调用也可
-显式使用该选项保留历史输入；该选项纳入自动布局缓存标识。
+常量值不连接独立别名组。Single/Compare 共用此路径。历史输入的显式诊断调用可使用
+`preserveLegacyProjection` 读取旧别名根与边界投影，该选项纳入自动布局缓存标识。
 
 ### 数据模型核心不变量
 - **双名称保留**：线网、端口与实例统一使用规范化名称（canonical name）作为内部标识，同时独立保留显示名称（display name）。

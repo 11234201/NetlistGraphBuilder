@@ -154,8 +154,7 @@ export function buildModuleWorkspace(options) {
       fanoutDepth,
       maximumVisibleNodes,
       maximumFrontier,
-      // Simple's source projection is frozen along with its geometry.
-      preserveLegacyProjection: preserveLegacyProjection || layoutProvider?.id === "simple-layered"
+      preserveLegacyProjection
     }, {
       unroutedNets: graphOverrides?.unroutedNets,
       useFanoutHubs,
@@ -211,10 +210,8 @@ export function buildModuleFullGraph(options = {}) {
     artifactCache = null,
     artifactIdentity = null
   } = options;
-  // Preserve Simple's catalog policy. The shared naming update is separately
-  // authorized; no provider keeps a private copy of the retired name rules.
   const builtinCellRecognition = options.builtinCellRecognition !== false &&
-    options.preserveLegacyProjection !== true && options.layoutProvider?.id !== "simple-layered";
+    options.preserveLegacyProjection !== true;
   const identity = artifactIdentity && {
     ...artifactIdentity,
     stage: "full-graph",

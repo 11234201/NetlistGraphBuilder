@@ -10,7 +10,7 @@ import { parseTimingLog } from "../../src/timing/timingParser.js";
 const source = "module top(input a, output y); wire n; assign n=a; BUF u (.A(n),.Y(y)); endmodule";
 function setup() {
   const module = parseVerilog(source).modules[0];
-  const base = getLayoutProvider("simple-layered");
+  const base = getLayoutProvider();
   let calls = 0;
   return {
     calls: () => calls,
@@ -21,62 +21,62 @@ function setup() {
   };
 }
 
-test("automatic artifacts follow alias and occurrence graph dependencies while reusing unchanged graphs", () => {
+test("automatic artifacts follow alias and occurrence graph dependencies while reusing unchanged graphs", async () => {
   const { options, calls } = setup();
-  const first = buildModuleWorkspace(options);
-  assert.equal(buildModuleWorkspace(options).autoGraph, first.autoGraph);
+  const first = (await buildModuleWorkspace(options));
+  assert.equal((await buildModuleWorkspace(options)).autoGraph, first.autoGraph);
   assert.equal(calls(), 1);
-  const aliases = buildModuleWorkspace({ ...options, showAliases: true });
+  const aliases = (await buildModuleWorkspace({ ...options, showAliases: true }));
   assert.ok(aliases.graph.nodes.some((node) => node.kind === "assign"));
   assert.notEqual(aliases.autoGraph, first.autoGraph);
-  const occurrence = buildModuleWorkspace({ ...options, occurrencePath: ["u_child"] });
+  const occurrence = (await buildModuleWorkspace({ ...options, occurrencePath: ["u_child"] }));
   assert.deepEqual(occurrence.graph.nodes.find((node) => node.id === "cell:u").ref.occurrencePath, ["u_child"]);
   assert.equal(calls(), 3);
 });
 
-test("replacement prepared graphs and same-id providers invalidate automatic artifacts", () => {
+test("replacement prepared graphs and same-id providers invalidate automatic artifacts", async () => {
   const { options, calls } = setup();
-  const first = buildModuleWorkspace(options);
+  const first = (await buildModuleWorkspace(options));
   const preparedFullGraph = { ...first.fullGraph, nodes: first.fullGraph.nodes.map((node) => ({ ...node, label: "changed" })) };
-  const changed = buildModuleWorkspace({ ...options, preparedFullGraph });
+  const changed = (await buildModuleWorkspace({ ...options, preparedFullGraph }));
   assert.ok(changed.graph.nodes.every((node) => node.label === "changed"));
   assert.equal(calls(), 2);
-  buildModuleWorkspace({ ...options, layoutProvider: { ...options.layoutProvider } });
+  (await buildModuleWorkspace({ ...options, layoutProvider: { ...options.layoutProvider } }));
   assert.equal(calls(), 3);
 });
 
-test("graph overrides, cell definitions and timing invalidate warmed geometry and annotations", () => {
+test("graph overrides, cell definitions and timing invalidate warmed geometry and annotations", async () => {
   for (const changes of [
     { graphOverrides: { nodeProperties: { "cell:u": { label: "renamed buffer" } } } },
     { cellConfig: { kind: "netlist-cell-config", version: 1, cells: { BUF: { gateKind: "INV", pins: { A: "input", Y: "output" } } } } },
     { timing: parseTimingLog("@module top\npoint at rt slack\ny 1 2 1") }
   ]) {
     const { options, calls } = setup();
-    const first = buildModuleWorkspace(options);
-    const changed = buildModuleWorkspace({ ...options, ...changes });
+    const first = (await buildModuleWorkspace(options));
+    const changed = (await buildModuleWorkspace({ ...options, ...changes }));
     assert.equal(calls(), 2);
     assert.notEqual(changed.autoGraph, first.autoGraph);
-    const fresh = buildModuleWorkspace({ ...options, ...changes, artifactCache: null });
+    const fresh = (await buildModuleWorkspace({ ...options, ...changes, artifactCache: null }));
     assert.deepEqual(changed.graph.nodes, fresh.graph.nodes);
     assert.deepEqual(changed.graph.edges, fresh.graph.edges);
   }
 });
 
-test("Compare cache follows prepared graph changes without mutating cached source graphs", () => {
+test("Compare cache follows prepared graph changes without mutating cached source graphs", async () => {
   const { options, calls } = setup();
   const compare = { ...options, leftModule: options.module, rightModule: options.module, forceWhole: true };
   const published = buildModuleFullGraph({ ...options, artifactIdentity: {
     ...options.artifactIdentity, sessionId: "compare:left", unitId: options.module.name
   } });
   published.nodes.forEach(Object.freeze);
-  const first = buildCompareWorkspace(compare);
+  const first = (await buildCompareWorkspace(compare));
   const sourceGraphs = options.artifactCache.keys().filter((key) => key.includes('"stage":"full-graph"'))
     .map((key) => options.artifactCache.get(key));
   const before = sourceGraphs.map((graph) => structuredClone(graph));
-  const repeated = buildCompareWorkspace(compare);
+  const repeated = (await buildCompareWorkspace(compare));
   assert.equal(repeated.autoGraphs.left, first.autoGraphs.left);
   assert.equal(calls(), 2);
-  const changed = buildCompareWorkspace({ ...compare, showAliases: true });
+  const changed = (await buildCompareWorkspace({ ...compare, showAliases: true }));
   assert.ok(changed.graphs.left.nodes.some((node) => node.kind === "assign"));
   assert.ok(changed.graphs.right.nodes.some((node) => node.kind === "assign"));
   prepareCompareWorkspace(compare);

@@ -2,8 +2,9 @@
 
 Date: 2026-09-20. Status: frozen. Branch: `dev`.
 
-Current decision (2026-11-10): the user has frozen Simple indefinitely. The active
-[repository rule](../../AGENTS.md#simple-freeze-2026-11-10) supersedes the historical exceptions below:
+Retirement work (2026-12-04) is tracked as D1 in the [multi-bit implementation plan](multibit_netlist_implementation.md). The sections below document the 2026-11-10 baseline. To reproduce them, use the historical checkout and scripts listed here.
+
+Decision at the time (2026-11-10): the user froze Simple indefinitely. The rule at that revision superseded the exceptions recorded below:
 no Simple bug fix, optimization, refactor or behavior change is authorized without an explicit user
 unfreeze. Shared changes must preserve Simple behavior; a failing comparison is not authorization to
 resume Simple work. Historical measurements and commands below remain evidence, not the product's

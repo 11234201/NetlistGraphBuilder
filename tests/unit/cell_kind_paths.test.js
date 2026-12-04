@@ -202,7 +202,7 @@ test("heuristic gate names still traverse effective structural pins", () => {
   assertTraversable(sample);
 });
 
-test("frozen Simple projections retain legacy kinds, bubbles and editor defaults", () => {
+test("explicit legacy projections retain their source kinds, bubbles and editor defaults", () => {
   for (const [type, , inputs, outputs] of [...cases, ["AOI21_X1", "aoi", ["A", "B1", "B2"], ["ZN"]]]) {
     const sample = fixture(type, inputs, outputs, { builtinCellRecognition: false });
     assert.equal(sample.node.gateKind, "blackbox", type);
@@ -215,7 +215,7 @@ test("frozen Simple projections retain legacy kinds, bubbles and editor defaults
   }
 });
 
-test("Liberty compound functions supply explicit kinds while Simple retains legacy library status", () => {
+test("Liberty compound functions supply explicit kinds with legacy status retained only by explicit policy", () => {
   for (const [kind, expression] of [["ao", "A * B + C"], ["oa", "(A + B) * C"],
     ["aoi", "!(A * B + C)"], ["oai", "!((A + B) * C)"]]) {
     const cellLibrary = buildLibertyModel(parseLiberty(`library(test) {

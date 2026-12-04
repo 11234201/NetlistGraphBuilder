@@ -14,7 +14,7 @@ export function normalizeNetlistPresentationPolicy(value) {
 
 // Use the provider that produced this graph, including automatic fallback.
 // Older stored geometry without a complete physical tree retains its display.
-// Simple's scene and SVG output are frozen along with its layout.
+// Old geometry remains readable without restoring a retired layout engine.
 export function resolveNetlistWireCrossingStyle(graph) {
   if (!["native-layered", "elk-layered"].includes(graph?.layoutProvider) ||
       !Array.isArray(graph.wireRoutes) || graph.wireRoutes.length === 0) return "legacy";

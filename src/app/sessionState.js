@@ -4,17 +4,21 @@ import { normalizeFocusedRootNodeIds as normalizePolicyRoots } from "./focusedVi
 export { SESSION_STATE_KEY, LEGACY_SESSION_STATE_KEY, loadSessionState, saveSessionState } from "../persistence/session_storage.js";
 import { createSourceIdentity } from "../persistence/source_identity.js";
 import { isObjectRef } from "../contracts/object_ref.js";
-import { DEFAULT_LAYOUT_PROVIDER_ID } from "../layout/providerDefaults.js";
+import { DEFAULT_LAYOUT_PROVIDER_ID, isLayoutProviderId } from "../layout/providerDefaults.js";
 import { cloneNetRoutingOverrides } from "../domains/netlist/net_routing.js";
 
 export function getSessionLayoutProviderId(session) {
   const providerId = session?.layoutProviderId;
-  // Older snapshots cannot distinguish a persisted failure fallback from a choice.
-  if (!session?.layoutProviderPreferenceVersion && providerId === "simple-layered") {
-    return DEFAULT_LAYOUT_PROVIDER_ID;
-  }
-  return ["native-layered", "elk-layered", "simple-layered"].includes(providerId)
-    ? providerId : DEFAULT_LAYOUT_PROVIDER_ID;
+  return isLayoutProviderId(providerId) ? providerId : DEFAULT_LAYOUT_PROVIDER_ID;
+}
+
+export function getSessionLayoutProviderMigration(session) {
+  if (!session || !Object.hasOwn(session, "layoutProviderId") || isLayoutProviderId(session.layoutProviderId)) return null;
+  return {
+    fromProvider: session.layoutProviderId,
+    toProvider: DEFAULT_LAYOUT_PROVIDER_ID,
+    reason: session.layoutProviderId === "simple-layered" ? "retired" : "unsupported"
+  };
 }
 
 export function comparePathSnapshot(state) {
@@ -55,8 +59,8 @@ export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(
     searchQuery: state.searchQuery,
     showAliases: state.showAliases,
     ...cloneNetRoutingOverrides(state.graphOverrides),
-    layoutProviderId: state.layoutFallbackFromProviderId || state.layoutProviderId,
-    layoutProviderPreferenceVersion: 1,
+    layoutProviderId: getSessionLayoutProviderId({ layoutProviderId: state.layoutFallbackFromProviderId || state.layoutProviderId }),
+    layoutProviderPreferenceVersion: 2,
     transform: { ...state.transform },
     useFanoutHubs: state.useFanoutHubs,
     layoutPolicy: {

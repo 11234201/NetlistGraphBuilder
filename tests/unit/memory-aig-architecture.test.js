@@ -8,12 +8,13 @@ import { createCommandBus } from "../../src/application/command_bus.js";
 import { createViewCommandHandlers } from "../../src/application/view_commands.js";
 import { runViewPipeline } from "../../src/application/view_pipeline.js";
 import { measureDiagramGraph } from "../../src/diagram/measure_graph.js";
-import { layoutGraph } from "../../src/layout/simpleLayered.js";
+import { createMeasuredGraph } from "../../src/contracts/diagram.js";
+import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { renderSvgScene } from "../../src/render/svg_scene_renderer.js";
 import { createMemoryAigModel, createMemoryAigScene, memoryAigFeature } from "../support/memory_aig_feature.js";
 import { netlistFeature } from "../../src/domains/netlist/netlist_feature.js";
 
-test("independent memory AIG runs through shared document, command, pipeline, layout, scene and SVG boundaries", () => {
+test("independent memory AIG runs through shared document, command, pipeline, layout, scene and SVG boundaries", async () => {
   const registry = createDomainRegistry([memoryAigFeature]);
   const feature = registry.require("memory-aig");
   const documents = createDocumentStore();
@@ -25,11 +26,17 @@ test("independent memory AIG runs through shared document, command, pipeline, la
   const commandResult = commandBus.dispatch({ type: "focus.add", sessionId: "aig-view", objectRef: andRef });
   const query = commandResult.session;
 
-  const result = runViewPipeline({
+  const result = await runViewPipeline({
     query: () => feature.queryView(document, { unitId: query.unitId, mode: query.viewMode, rootNodeIds: query.focusedRootRefs.map((item) => item.localId) }),
     project: (value) => feature.projectDiagram(value),
-    measure: (diagram) => measureDiagramGraph(diagram),
-    layout: (measured) => layoutGraph(measured),
+    measure: (diagram) => {
+      const measured = measureDiagramGraph(diagram);
+      return createMeasuredGraph(diagram, { nodes: new Map(measured.nodes.map((node) => [node.id, {
+        width: node.width, height: node.height,
+        ports: node.ports.map((port) => ({ ...port, id: port.pin }))
+      }])) });
+    },
+    layout: (measured) => getLayoutProvider().layoutMeasured(measured),
     applyOverrides: (graph) => graph,
     createScene: createMemoryAigScene
   }, {});
@@ -74,7 +81,7 @@ test("shared runtime contains no memory AIG special case", async () => {
   const sharedFiles = [
     "../../src/application/view_pipeline.js",
     "../../src/application/view_commands.js",
-    "../../src/layout/simpleLayered.js",
+    "../../src/layout/measured_anchor_layout.js",
     "../../src/render/svg_scene_renderer.js"
   ];
   for (const relativePath of sharedFiles) {

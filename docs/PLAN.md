@@ -2,7 +2,7 @@
 
 ## 1. 产品定位
 
-- **当前维护基线**：默认启用 `AnchorLayered` 布局引擎，失败时按 `AnchorLayered → ELK → Simple` 顺序自动降级；关于 Linux 单文件启动器、CMake 构建及 EDA/Tcl 辅助脚本的专项维护，请参阅 [维护计划](plans/linux_launcher_maintenance.md)（历史阶段文档保留当时的验收背景，不代表旧发布版本包含当前主干的全部后续修复）。
+- **当前维护基线**：默认启用 `AnchorLayered` 布局引擎，失败时自动尝试一次 `ELK`。Linux 单文件启动器、CMake 构建及 EDA/Tcl 辅助脚本的维护见[维护计划](plans/linux_launcher_maintenance.md)。
 - **核心价值**：**Netlist Graph Builder** 是一个离线可用的门级结构化 Verilog 原理图浏览器（Gate-level Netlist Schematic Browser）。它的核心价值并非仅仅将网表转为一张静态图片，而是帮助芯片设计与验证工程师在**缺乏 Liberty（`.lib`）时序库、未安装大型商业 EDA 工具且无法访问公网**的环境中，快速读懂门级拓扑结构。
 - **目标用户与第一优先级**：面向需要排查逻辑综合（Synthesis）、重综合（Resyn）、工艺重映射（Remap）、ECO 修改或局部逻辑锥（Logic Cone）的工程师。产品第一优先级是**“结构看得清、交互顺手、离线可靠”**，而非全面替代重量级商业原理图工具。
 
@@ -14,7 +14,7 @@ Structural Verilog
   -> Netlist IR
   -> cell/pin inference
   -> graph extraction
-  -> ELK-style layered layout (AnchorLayered / ELK / Simple)
+  -> layered layout (AnchorLayered / ELK)
   -> SVG interactive schematic
 ```
 
@@ -22,7 +22,7 @@ Structural Verilog
 
 - **开发语言**：原生 JavaScript（ES Modules）与 JSDoc 契约约束；桌面/服务端启动器采用 C#（Windows）与 C++11（Linux）。
 - **运行形态**：纯静态前端资源优先，无打包工具（bundler）或包安装依赖；支持本地 Node.js / Python 预览及 Windows / Linux 单文件离线启动器。
-- **布局引擎**：默认采用项目自研的 `AnchorLayered` 物理锚点分层布局与正交布线引擎（原称 H08），内置本地化（vendored）`ELK` 与 `Simple` 作为自动降级与备选方案。
+- **布局引擎**：默认采用项目自研的 `AnchorLayered` 物理锚点分层布局与正交布线引擎（原称 H08），内置本地化（vendored）的 `ELK` 作为备选。
 - **图形渲染**：以交互式 SVG 与渐进式分批挂载为核心。
 - **离线依赖策略**：所有必需运行时依赖均内嵌或 vendored 至 `vendor/` 目录，确保在隔离内网环境下 100% 离线可用。
 
@@ -47,9 +47,10 @@ Structural Verilog
 - **阶段 6（时序、聚焦浏览与 EDA 集成）**：`docs/STAGE_6_PLAN.md`
 - **阶段 7（多领域图形工作台架构演进）**：已完成架构基线落地与全量审计，详见 [阶段 7 计划](STAGE_7_PLAN.md) 与 [目标架构](architecture_evolution.md)。
 - **阶段 8（层次追踪、对象聚焦与大图交互收敛）**：核心功能已落地并持续收敛中，详见 [阶段 8 计划](STAGE_8_PLAN.md)。
+- **多 bit 网表与抽象算子（2026-12-04，实施中）**：分别交付现有向量连接修复、通用多 bit/总线支持、运算抽象符号。Simple 列为先行移除项。参考 [Netlistsvg 调研](research/netlistsvg_bus_operator_reference.md)、[完整设计](design/multibit_netlist_design.md)与[实施计划及验收矩阵](plans/multibit_netlist_implementation.md)。
 - **当前架构收敛**：职责混杂、重复实现与依赖治理的优先级、实施批次和验证证据见 [2026-11 架构重构计划](plans/architecture_refactoring_2026_11.md)。该批次已完成 A1–A7 验收：ViewSession 单一写入、显式历史/保存、统一导航 effects 与活跃 provider 测量契约；旧存档解码、raw API 及 Simple 冻结路径作为明确兼容边界保留。随后测量开销优化及小规模延迟、峰值 RSS 对照见该计划第 12 节，性能数据与布局等价证据分别记录；只读集合新 API 与端口 ID 碰撞的审查修复及验证见第 13 节。本批次经用户验收归入 v1.4.1 修补版，发布验收、双平台产物与校验值见第 14 节。
 
-- **缺陷修复上下文成本**：[P0–P3 工程交付与验证](plans/context_efficiency_plan.md)已完成，包括阅读路由、排障地图和只读查询工具；试点返回文本减少，但检索次数增加，整体 token 收益待验证。P4 未实施。普通修复从 [排障入口](DEBUGGING.md) 按责任边界读取；Simple 与 AIG 研究冻结继续有效。
+- **缺陷修复上下文成本**：[P0–P3 工程交付与验证](plans/context_efficiency_plan.md)已完成，包括阅读路由、排障地图和只读查询工具；试点返回文本减少，但检索次数增加，整体 token 收益待验证。P4 未实施。普通修复从[排障入口](DEBUGGING.md)按责任边界读取。
 
 ## 5. 需求拆解与完成状态
 

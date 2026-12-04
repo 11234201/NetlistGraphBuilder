@@ -266,7 +266,7 @@ test("Liberty model remains semantic-order invariant and conservative for comple
   assert.throws(() => read('library(x){cell(B){bus(A){bus_type:t;direction:input;pin(A[0]){direction:output;}}}type(t){bit_from:1;bit_to:0;}}'), /Mixed-direction/);
 });
 
-test("Library identity invalidates Single, Compare and hierarchy caches through Scene", () => {
+test("Library identity invalidates Single, Compare and hierarchy caches through Scene", async () => {
   const source = 'module top(input a,b,output z); ODD u(.X(a),.Y(b),.RESULT(z)); endmodule';
   const document = netlistFeature.importSource({ name: "design.v", text: source });
   const module = document.model.modules[0];
@@ -274,11 +274,11 @@ test("Library identity invalidates Single, Compare and hierarchy caches through 
   const replacement = read('library(other){cell(ODD){pin(X){direction:output;function:"Y RESULT";}pin(Y,RESULT){direction:input;}}}');
   const options = { module, moduleLibrary: [module], artifactCache: createWorkspaceArtifactCache(),
     artifactIdentity: { documentId: document.documentId, sessionId: "single:primary", sourceRevision: 1 },
-    layoutProvider: getLayoutProvider("simple-layered"), useFanoutHubs: false };
-  const old = buildModuleWorkspace(options);
-  const next = buildModuleWorkspace({ ...options, cellLibrary: library });
+    layoutProvider: getLayoutProvider(), useFanoutHubs: false };
+  const old = (await buildModuleWorkspace(options));
+  const next = (await buildModuleWorkspace({ ...options, cellLibrary: library }));
   assert.notEqual(next.fullGraph, old.fullGraph);
-  assert.equal(buildModuleWorkspace({ ...options, cellLibrary: library }).fullGraph, next.fullGraph);
+  assert.equal((await buildModuleWorkspace({ ...options, cellLibrary: library })).fullGraph, next.fullGraph);
   assert.equal(next.fullGraph.nodes.find((node) => node.id === "cell:u").gateKind, "nand");
   assert.ok(next.scene);
   const compareOptions = { ...options, leftModule: module, rightModule: module, forceWhole: true };
@@ -294,7 +294,7 @@ test("Library identity invalidates Single, Compare and hierarchy caches through 
   assert.ok(!query(replacement).nodes.some((node) => node.localId === "u"));
   const projected = projectHierarchicalRenderGraph(query(library));
   assert.equal(projected.nodes.find((node) => node.localId === "u").gateKind, "nand");
-  assert.equal(buildModuleWorkspace(options).fullGraph, old.fullGraph);
+  assert.equal((await buildModuleWorkspace(options)).fullGraph, old.fullGraph);
 });
 
 test("An obsolete import cannot replace a newer snapshot even if execution ignores abort", async () => {

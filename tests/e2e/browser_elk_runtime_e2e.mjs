@@ -72,6 +72,70 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     await f.page.close();
   }
 
+  for (const terminalElkFailure of [false, true]) for (const comparison of [false, true]) {
+    const f = await open();
+    if (comparison) await compare(f.page);
+    await f.page.evaluate(() => {
+      const OriginalWorker = window.Worker;
+      window.__ngbAlWorkerAttempts = 0;
+      window.Worker = new Proxy(OriginalWorker, {
+        construct(target, args) {
+          if (String(args[0]).includes("native_layout_worker.js")) {
+            window.__ngbAlWorkerAttempts++;
+            throw Object.assign(new Error("Injected AL worker startup failure", {
+              cause: new Error("Original AL transport cause")
+            }), { code: "TEST_AL_TRANSPORT" });
+          }
+          return Reflect.construct(target, args);
+        }
+      });
+    });
+    if (terminalElkFailure) await f.page.route("**/elk.bundled.js", route => route.abort("failed"));
+    const spacingInput = f.page.locator("#cellSpacingNumberInput");
+    for (const menu of await spacingInput.locator("xpath=ancestor::details").all()) {
+      if (!await menu.evaluate(element => element.open)) await menu.locator(":scope > summary").click();
+    }
+    await spacingInput.fill("36");
+    await spacingInput.press("Tab");
+    if (terminalElkFailure) {
+      await f.page.waitForFunction(() => document.querySelector("#statusBar").textContent.startsWith("Layout failed:"));
+    } else await f.page.waitForFunction(() => document.querySelector("#layoutProviderSelect").value === "elk-layered" &&
+      /^(Ready|Compare ready) \(ELK/.test(document.querySelector("#statusBar").textContent));
+    const row = f.page.locator("#processLogList li").filter({ hasText: "Injected AL worker startup failure" }).first();
+    const failure = await row.locator("summary").evaluate(summary => {
+      const details = summary.parentElement;
+      if (!details.open) summary.click();
+      if (!details.open) throw new Error("Process Log details did not open");
+      return JSON.parse(details.querySelector("pre").textContent);
+    });
+    const errors = await exportedErrors(f.page);
+    assert.equal(failure.operation, "layout.provider");
+    assert.equal(failure.code, "layout.provider-failed");
+    assert.equal(failure.provider, "native-layered");
+    assert.equal(failure.fallbackProvider, "elk-layered");
+    assert.equal(failure.error.code, "TEST_AL_TRANSPORT");
+    assert.equal(failure.error.cause.message, "Original AL transport cause");
+    assert.equal(failure.view, comparison ? "compare" : "single");
+    assert.ok(Number.isInteger(failure.requestId));
+    assert.equal(await f.page.evaluate(() => window.__ngbAlWorkerAttempts), comparison ? 2 : 1,
+      "each initial Compare side can own one AL worker; fallback must not start AL again");
+    assert.equal(f.requests.length, 1, "one shared ELK attempt must follow AL failure; compare=" + comparison + ", terminal=" + terminalElkFailure);
+    assert.equal(await f.page.locator("#layoutProviderSelect").inputValue(), "elk-layered");
+    assert.equal(errors.length, terminalElkFailure ? 2 : 1);
+    assert.deepEqual(errors[0].details, failure, "the owning AL error survives JSONL unchanged");
+    if (terminalElkFailure) {
+      assert.equal(errors[1].details.provider, "elk-layered");
+      assert.equal(errors[1].details.fallbackProvider, null);
+      assert.equal(errors[1].details.outcome, "failed");
+      assert.equal(errors[1].details.error.code, "ELK_RUNTIME_LOAD_FAILED");
+    }
+    assert.deepEqual(f.errors, []);
+    results.push({ case: (comparison ? "compare-" : "single-") + (terminalElkFailure ? "al-and-elk-failed" : "al-fallback-elk-success"),
+      alAttempts: await f.page.evaluate(() => window.__ngbAlWorkerAttempts), requests: f.requests.length,
+      owningErrors: errors.length, jsonl: "matched" });
+    await f.page.close();
+  }
+
   for (const failureKind of ["network", "execution", "syntax"]) for (const comparison of [false, true]) {
     const f = await open();
     if (comparison) await compare(f.page);
@@ -86,20 +150,22 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     }).first();
     await row.locator("summary").click();
     const failure = JSON.parse(await row.locator("details[open] pre").innerText());
-    await ready(f.page, comparison);
+    await f.page.waitForFunction(() => document.querySelector("#statusBar").textContent.startsWith("Layout failed:"));
     const errors = await exportedErrors(f.page);
     assert.equal(errors.length, 1, `${failureKind}: one owning error must be recorded`);
     assert.equal(failure.operation, "layout.provider");
     assert.equal(failure.code, "layout.provider-failed");
     assert.equal(failure.error.code, failureKind === "network" ? "ELK_RUNTIME_LOAD_FAILED" : "ELK_RUNTIME_EXECUTION_FAILED");
     assert.equal(failure.provider, "elk-layered");
-    assert.equal(failure.fallbackProvider, "simple-layered");
+    assert.equal(failure.fallbackProvider, null);
+    assert.equal(failure.outcome, "failed");
     assert.equal(failure.view, comparison ? "compare" : "single");
     assert.ok(Number.isInteger(failure.requestId));
     assert.match(failure.error.stack, /elk_runtime\.js/);
     assert.equal(failure.error.diagnostic.assetPath, "/vendor/elkjs-0.11.1/lib/elk.bundled.js");
     assert.equal(failure.error.diagnostic.eventType, "error");
-    assert.equal(await f.page.locator("#layoutProviderSelect").inputValue(), "simple-layered");
+    assert.equal(await f.page.locator("#layoutProviderSelect").inputValue(), "elk-layered");
+    assert.equal(f.requests.length, 1, "terminal ELK failure must not start another provider attempt");
     assert.deepEqual(errors.map(entry => entry.details), [failure], "one owning error must survive JSONL unchanged");
     if (failureKind === "network") assert.deepEqual(f.errors, []);
     else {
@@ -167,7 +233,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     await firstRequest;
     await f.page.locator("#processLogList li").filter({hasText:"Offline ELK runtime loading timed out"})
       .locator("summary").click();
-    await ready(f.page);
+    await f.page.waitForFunction(() => document.querySelector("#statusBar").textContent.startsWith("Layout failed:"));
     const original = await exportedErrors(f.page);
     assert.equal(original.length, 1);
     assert.equal(original[0].details.error.code, "ELK_RUNTIME_LOAD_TIMEOUT");

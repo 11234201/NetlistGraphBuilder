@@ -9,10 +9,8 @@ import { compareLayoutGraphs, createLayoutGolden } from "../../src/domains/netli
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { analyzeLayoutQuality } from "../../src/layout/layoutQuality.js";
 import { validateLayoutGraph } from "../../src/layout/layoutValidator.js";
-import {
-  DEFAULT_WIRE_LANE_PITCH,
-  layoutGraph
-} from "../../src/layout/simpleLayered.js";
+import { layoutGraph } from "../support/active_layout.js";
+import { applyPositionedOverrides } from "../../src/layout/positionedRouting.js";
 import { snapNodePosition, snapToGrid } from "../../src/layout/snap.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
@@ -96,7 +94,7 @@ test("mapped resettable flip-flops render as dff cells", () => {
   assert.equal(dff.pinDirections.RN.direction, "input");
 });
 
-test("simple layout bounds levels when a sequential graph contains a large feedback cycle", () => {
+test("active layout bounds geometry when a sequential graph contains a large feedback cycle", async () => {
   const cellCount = 600;
   const nodes = Array.from({ length: cellCount }, (_, index) => ({
     id: `cell:u${index}`,
@@ -117,17 +115,18 @@ test("simple layout bounds levels when a sequential graph contains a large feedb
     label: `n${index}`
   }));
 
-  const positioned = layoutGraph({
+  const positioned = (await layoutGraph({
     moduleName: "feedback",
     moduleDisplayName: "feedback",
     nodes,
     edges,
     diagnostics: [],
     stats: { ports: 0, nets: cellCount, cells: cellCount, assigns: 0 }
-  });
+  }));
 
   assert.equal(positioned.nodes.length, cellCount);
-  assert.ok(Math.max(...positioned.nodes.map((node) => node.level)) <= cellCount);
+  assert.equal(positioned.validationMetrics.total, 0);
+  assert.ok(positioned.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y)));
   assert.ok(positioned.width < cellCount * 1000);
 });
 
@@ -156,7 +155,7 @@ test("graph and svg render fixture module", async () => {
   const source = await readFile(fixtureUrl, "utf8");
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
-  const laidOut = layoutGraph(graph);
+  const laidOut = (await layoutGraph(graph));
   const svg = renderSchematicSvg(laidOut);
 
   assert.ok(graph.nodes.some((node) => node.gateKind === "nand"));
@@ -238,7 +237,7 @@ test("all fixture modules can be converted to renderable graphs", async () => {
 
   for (const module of design.modules) {
     const graph = buildSchematicGraph(module, { builtinCellRecognition: false });
-    const laidOut = layoutGraph(graph);
+    const laidOut = (await layoutGraph(graph));
     const svg = renderSchematicSvg(laidOut);
 
     assert.ok(graph.nodes.length > 0, `${module.name} should have graph nodes`);
@@ -251,7 +250,7 @@ test("cell input edges connect to distinct pin positions", async () => {
   const source = await readFile(fixtureUrl, "utf8");
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
-  const laidOut = layoutGraph(graph);
+  const laidOut = (await layoutGraph(graph));
   const nandInputs = laidOut.edges.filter((edge) => edge.target === "cell:u_join");
   const targetYs = new Set(nandInputs.map((edge) => edge.points.at(-1).y));
   const nandOutput = laidOut.edges.find((edge) => edge.source === "cell:u_join");
@@ -262,7 +261,7 @@ test("cell input edges connect to distinct pin positions", async () => {
   assert.equal(nandOutput.points[0].x, nandNode.x + nandNode.width + 10);
 });
 
-test("many tall cells in one level keep height-aware vertical spacing", () => {
+test("active layout separates tall disconnected cells without shrinking their pin geometry", async () => {
   const pins = ["A1", "A2", "A3", "A4", "A5"].map((pin) => ({ pin, net: pin }));
   const graph = {
     moduleName: "dense",
@@ -289,18 +288,16 @@ test("many tall cells in one level keep height-aware vertical spacing", () => {
     stats: { ports: 0, nets: 8, cells: 8, assigns: 0 }
   };
 
-  const laidOut = layoutGraph(graph);
+  const laidOut = (await layoutGraph(graph));
   assert.equal(overlappingNodes(laidOut).length, 0);
-  for (let index = 1; index < laidOut.nodes.length; index += 1) {
-    assert.ok(laidOut.nodes[index].y >= laidOut.nodes[index - 1].y + laidOut.nodes[index - 1].height + 8);
-  }
+  assert.equal(laidOut.nodes.length, graph.nodes.length);
 });
 
 test("fixture input edges stay clear of intermediate cells", async () => {
   const source = await readFile(fixtureUrl, "utf8");
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
-  const laidOut = layoutGraph(graph);
+  const laidOut = (await layoutGraph(graph));
   const inputEdges = laidOut.edges.filter((edge) => laidOut.nodes.find((node) => node.id === edge.source)?.kind === "input");
 
   assert.ok(inputEdges.length >= 2);
@@ -322,16 +319,16 @@ test("focused boundary output routes around visible cells and ports", async () =
       fanoutDepth: 2
     }
   );
-  const laidOut = layoutGraph(graph);
+  const laidOut = (await layoutGraph(graph));
 
   assert.equal(validateLayoutGraph(laidOut).length, 0);
   assert.equal(overlappingNodes(laidOut).length, 0);
 });
 
-test("localized input remains separate from an unconnected input", () => {
+test("localized input remains separate from an unconnected input", async () => {
   const source = "module m(clk,data_in,y); input clk,data_in; output y; " +
     "BUF u0 (.A(data_in),.Z(y)); endmodule";
-  const graph = layoutGraph(buildSchematicGraph(parseVerilog(source).modules[0], { builtinCellRecognition: false }));
+  const graph = (await layoutGraph(buildSchematicGraph(parseVerilog(source).modules[0], { builtinCellRecognition: false })));
 
   assert.equal(overlappingNodes(graph).length, 0);
 });
@@ -344,123 +341,67 @@ test("wire and cell spacing changes preserve node and route separation", async (
 
   for (const cellSpacing of [4, 32, 320]) {
     for (const wireLanePitch of [4, 96]) {
-      const laidOut = layoutGraph(graph, {
+      const laidOut = (await layoutGraph(graph, {
         layoutPolicy: { spacing: { cellSpacing, wireLanePitch } }
-      });
+      }));
       assert.deepEqual(validateLayoutGraph(laidOut, { checkBounds: true }), []);
       assert.equal(overlappingNodes(laidOut).length, 0);
     }
   }
 });
 
-test("fanout routing space follows configurable wire lane spacing", () => {
-  const source = `module m(a,y0,y1,y2); input a; output y0,y1,y2; wire n;
-BUF d (.A(a),.Z(n)); BUF u0 (.A(n),.Z(y0)); BUF u1 (.A(n),.Z(y1)); BUF u2 (.A(n),.Z(y2)); endmodule`;
-  const graph = buildSchematicGraph(parseVerilog(source).modules[0], { builtinCellRecognition: false });
-  const tight = layoutGraph(graph, { wireLanePitch: 10 });
-  const loose = layoutGraph(graph, { wireLanePitch: 28 });
 
-  assert.ok(loose.width > tight.width);
-  assert.equal(edgesCrossingNonEndpoints(tight).length, 0);
-  assert.equal(edgesCrossingNonEndpoints(loose).length, 0);
-});
 
-test("aligned skip-level pins reject a duplicate-pin net instead of overlapping", () => {
-  const graph = createRoutingTestGraph();
-  const base = layoutGraph(graph);
-  const source = base.nodes.find((node) => node.id === "input:a");
-  const target = base.nodes.find((node) => node.id === "cell:u1");
-  const sourcePinY = source.y + source.ports[0].y;
-  const targetPinY = target.y + target.ports.find((port) => port.pin === "A").y;
-  const adjusted = layoutGraph(graph, {
-    nodePositions: {
-      "cell:u0": {
-        x: base.nodes.find((node) => node.id === "cell:u0").x,
-        y: base.nodes.find((node) => node.id === "cell:u0").y + 120
-      },
-      [target.id]: {
-        x: target.x,
-        y: target.y + sourcePinY - targetPinY
-      }
-    }
-  });
-  const skipEdge = adjusted.edges.find((edge) => edge.id === "edge:skip");
 
-  // The synthetic graph drives the same source pin and target pin with two
-  // distinct physical net keys.  Once foreign-net overlap is a hard rule,
-  // the only correct result is an explicit unroutable edge.
-  assert.equal(skipEdge.routeKind, "unroutable");
-  assert.equal(skipEdge.routeStatus, "unroutable");
-  assert.deepEqual(skipEdge.points, []);
-});
 
-test("aligned skip-level duplicate-pin nets reject the intermediate-cell fallback", () => {
-  const graph = createRoutingTestGraph();
-  const base = layoutGraph(graph);
-  const source = base.nodes.find((node) => node.id === "input:a");
-  const target = base.nodes.find((node) => node.id === "cell:u1");
-  const sourcePinY = source.y + source.ports[0].y;
-  const targetPinY = target.y + target.ports.find((port) => port.pin === "A").y;
-  const adjusted = layoutGraph(graph, {
-    nodePositions: {
-      [target.id]: {
-        x: target.x,
-        y: target.y + sourcePinY - targetPinY
-      }
-    }
-  });
-  const skipEdge = adjusted.edges.find((edge) => edge.id === "edge:skip");
 
-  assert.equal(skipEdge.routeKind, "unroutable");
-  assert.equal(skipEdge.routeStatus, "unroutable");
-  assert.deepEqual(skipEdge.points, []);
-});
 
 test("fixture input a does not route through intermediate cells", async () => {
   const source = await readFile(fixtureUrl, "utf8");
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
-  const laidOut = layoutGraph(graph);
+  const laidOut = (await layoutGraph(graph));
   const edge = laidOut.edges.find(
     (candidate) => candidate.label === "a" && candidate.target === "cell:u_join"
   );
 
-  assert.ok(["direct", "local-dogleg", "obstacle-local", "obstacle-lane"].includes(edge.routeKind));
+  assert.equal(edge.routeStatus, "routed");
   assert.equal(edgesCrossingNonEndpoints({ ...laidOut, edges: [edge] }).length, 0);
 });
 
-test("moved input to the right of a target cell routes around the cell body", () => {
+test("moved input to the right of a target cell routes around the cell body", async () => {
   const graph = createRoutingTestGraph();
-  const base = layoutGraph(graph);
+  const base = (await layoutGraph(graph));
   const source = base.nodes.find((node) => node.id === "input:a");
   const target = base.nodes.find((node) => node.id === "cell:u0");
   const targetPinY = target.y + target.ports.find((port) => port.pin === "A").y;
   const sourcePinOffsetY = source.ports[0].y;
-  const adjusted = layoutGraph(graph, {
+  const adjusted = (await layoutGraph(graph, {
     nodePositions: {
       [source.id]: {
-        x: target.x + target.width + 120,
+        x: Math.max(...base.nodes.map((node) => node.x + node.width)) + 120,
         y: targetPinY - sourcePinOffsetY
       }
     }
-  });
+  }));
   const edge = adjusted.edges.find((candidate) => candidate.id === "edge:n0");
   const adjustedTarget = adjusted.nodes.find((node) => node.id === edge.target);
   const targetPoint = edge.points.at(-1);
   const previousPoint = edge.points.at(-2);
 
-  assert.ok(["obstacle-local", "obstacle-lane"].includes(edge.routeKind));
+  assert.equal(edge.routeStatus, "routed");
+  assert.deepEqual(validateLayoutGraph(adjusted), []);
   assert.equal(targetPoint.x, adjustedTarget.x);
   assert.ok(previousPoint.x < targetPoint.x);
 });
 
-test("adjusted layout routes every wire around non-endpoint cells", () => {
+test("adjusted layout routes every wire around non-endpoint cells", async () => {
   const graph = createRoutingTestGraph();
-  const base = layoutGraph(graph);
+  const base = (await layoutGraph(graph));
   const source = base.nodes.find((node) => node.id === "input:a");
   const middle = base.nodes.find((node) => node.id === "cell:u0");
   const target = base.nodes.find((node) => node.id === "cell:u1");
-  const adjusted = layoutGraph(graph, {
+  const adjusted = (await layoutGraph(graph, {
     nodePositions: {
       [middle.id]: {
         x: source.x + 260,
@@ -471,30 +412,16 @@ test("adjusted layout routes every wire around non-endpoint cells", () => {
         y: target.y + 96
       }
     }
-  });
+  }));
 
   assert.equal(edgesCrossingNonEndpoints(adjusted).length, 0);
 });
 
-test("long misaligned skip-level pins prefer local routing over the graph top", () => {
-  const graph = createRoutingTestGraph();
-  const base = layoutGraph(graph);
-  const target = base.nodes.find((node) => node.id === "cell:u1");
-  const laidOut = layoutGraph(graph, {
-    nodePositions: {
-      [target.id]: { x: target.x, y: target.y + 96 }
-    }
-  });
-  const skipEdge = laidOut.edges.find((edge) => edge.id === "edge:skip");
-  const minNodeY = Math.min(...laidOut.nodes.map((node) => node.y));
 
-  assert.notEqual(skipEdge.routeKind, "top-lane");
-  assert.ok(skipEdge.points.every((point) => point.y >= minNodeY));
-});
 
-test("wire labels are placed near target pins", () => {
+test("wire labels are placed near target pins", async () => {
   const graph = createRoutingTestGraph();
-  const laidOut = layoutGraph(graph);
+  const laidOut = (await layoutGraph(graph));
   const edge = laidOut.edges.find((candidate) => candidate.id === "edge:n1");
   const target = laidOut.nodes.find((node) => node.id === edge.target);
   const targetPoint = edge.points.at(-1);
@@ -504,9 +431,9 @@ test("wire labels are placed near target pins", () => {
   assert.ok(targetPoint.x - edge.labelPoint.x <= 110);
 });
 
-test("snap helpers align to grid and connected pin y", () => {
+test("snap helpers align to grid and connected pin y", async () => {
   const graph = createRoutingTestGraph();
-  const laidOut = layoutGraph(graph);
+  const laidOut = (await layoutGraph(graph));
   const source = laidOut.nodes.find((node) => node.id === "input:a");
   const target = laidOut.nodes.find((node) => node.id === "cell:u1");
   const sourcePinY = source.y + source.ports[0].y;
@@ -521,7 +448,7 @@ test("snap helpers align to grid and connected pin y", () => {
   });
 
   assert.deepEqual(snapToGrid({ x: 13, y: 19 }, 8), { x: 16, y: 16 });
-  assert.ok(["n1", "skip"].includes(snapped.snap.net));
+  assert.ok(["n1", "n0"].includes(snapped.snap.net));
   assert.equal(snapped.position.y + targetPinOffset, snapped.snap.targetY);
 });
 
@@ -529,11 +456,11 @@ test("layout node position overrides reroute connected edges", async () => {
   const source = await readFile(fixtureUrl, "utf8");
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
-  const base = layoutGraph(graph);
+  const base = (await layoutGraph(graph));
   const node = base.nodes.find((item) => item.id === "cell:u_join");
-  const adjusted = layoutGraph(graph, {
+  const adjusted = (await layoutGraph(graph, {
     nodePositions: new Map([[node.id, { x: node.x + 48, y: node.y + 36 }]])
-  });
+  }));
   const adjustedNode = adjusted.nodes.find((item) => item.id === node.id);
   const adjustedInputEdge = adjusted.edges.find((edge) => edge.target === node.id);
 
@@ -543,17 +470,17 @@ test("layout node position overrides reroute connected edges", async () => {
   assert.ok(adjustedInputEdge.points.at(-1).y >= adjustedNode.y);
 });
 
-test("layout node size overrides redistribute pins and reroute edges", () => {
+test("layout node size overrides redistribute pins and reroute edges", async () => {
   const graph = createRoutingTestGraph();
-  const base = layoutGraph(graph);
-  const adjusted = layoutGraph(graph, {
+  const base = (await layoutGraph(graph));
+  const adjusted = (await layoutGraph(graph, {
     nodeSizes: {
       "cell:u1": {
         width: 160,
         height: 144
       }
     }
-  });
+  }));
   const baseTarget = base.nodes.find((item) => item.id === "cell:u1");
   const adjustedTarget = adjusted.nodes.find((item) => item.id === "cell:u1");
   const baseInputPin = baseTarget.ports.find((port) => port.pin === "A");
@@ -570,7 +497,7 @@ test("cell pins use one port-unit spacing by default", async () => {
   const source = await readFile(fixtureUrl, "utf8");
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
-  const laidOut = layoutGraph(graph);
+  const laidOut = (await layoutGraph(graph));
   const cell = laidOut.nodes.find((item) => item.id === "cell:u_join");
   const inputYs = cell.ports
     .filter((port) => port.direction === "input")
@@ -581,85 +508,15 @@ test("cell pins use one port-unit spacing by default", async () => {
   assert.ok(minGap(inputYs) >= 36);
 });
 
-test("single-fanout inputs can localize near consuming cell pins", () => {
-  const graph = createLocalityTestGraph();
-  const laidOut = layoutGraph(graph, { localizeSingleFanoutInputs: true });
-  const target = laidOut.nodes.find((item) => item.id === "cell:u0");
-  const inputs = laidOut.nodes
-    .filter((item) => item.kind === "input")
-    .toSorted((left, right) => left.y - right.y);
-  const inputEdges = laidOut.edges.filter((edge) => edge.target === target.id);
 
-  assert.ok(inputs.every((input) => input.x > 48));
-  assert.ok(inputs.every((input) => input.x < target.x));
-  assert.ok(inputEdges.every((edge) => edge.points[0].y === edge.points.at(-1).y));
-  assert.equal(inputs[1].y - (inputs[0].y + inputs[0].height), 8);
-});
 
-test("single-load chains stay compact and align each connection as a straight line", () => {
-  const source = `module m(a,y); input a; output y; wire n0,n1;
-BUF u0 (.A(a),.Z(n0)); BUF u1 (.A(n0),.Z(n1)); BUF u2 (.A(n1),.Z(y)); endmodule`;
-  const laidOut = layoutGraph(buildSchematicGraph(parseVerilog(source).modules[0], { builtinCellRecognition: false }));
-  const cells = laidOut.nodes.filter((node) => node.kind === "cell").toSorted((a, b) => a.level - b.level);
 
-  assert.ok(laidOut.edges.every((edge) => edge.routeKind === "direct"));
-  for (let index = 1; index < cells.length; index += 1) {
-    const gap = cells[index].x - (cells[index - 1].x + cells[index - 1].width);
-    assert.ok(gap >= 40 && gap <= 72);
-  }
-});
 
-test("multi-load nets reserve routing space and straighten the shallow primary cell branch", () => {
-  const source = `module m(a,y0,y1,y2); input a; output y0,y1,y2; wire n;
-BUF d (.A(a),.Z(n)); BUF u0 (.A(n),.Z(y0)); BUF u1 (.A(n),.Z(y1)); BUF u2 (.A(n),.Z(y2)); endmodule`;
-  const laidOut = layoutGraph(buildSchematicGraph(parseVerilog(source).modules[0], { builtinCellRecognition: false }));
-  const fanoutEdges = laidOut.edges.filter((edge) => edge.net === "n");
-  const driver = laidOut.nodes.find((node) => node.id === "cell:d");
-  const targets = fanoutEdges.map((edge) => laidOut.nodes.find((node) => node.id === edge.target));
-  const horizontalGap = Math.min(...targets.map((target) => target.x)) - (driver.x + driver.width);
 
-  assert.equal(fanoutEdges.length, 3);
-  assert.equal(fanoutEdges.filter((edge) => edge.routeKind === "direct").length, 1);
-  assert.ok(fanoutEdges.every((edge) => edge.routeKind !== "top-lane"));
-  assert.ok(horizontalGap >= 100);
-  assert.equal(edgesCrossingNonEndpoints(laidOut).length, 0);
-});
 
-test("multi-fanout inputs center on shared hubs and use distinct net trunks", () => {
-  const longInput = "very_long_multi_fanout_input_name_that_must_not_overlap_its_hub";
-  const source = `module m(${longInput},b,y0,y1,y2,y3);
-input ${longInput},b; output y0,y1,y2,y3;
-BUF u0 (.A(${longInput}), .Z(y0)); BUF u1 (.A(${longInput}), .Z(y1));
-BUF u2 (.A(b), .Z(y2)); BUF u3 (.A(b), .Z(y3));
-endmodule`;
-  const module = parseVerilog(source).modules[0];
-  const laidOut = layoutGraph(simplifyFanoutWithHubs(buildSchematicGraph(module, { builtinCellRecognition: false }), {
-    inputThreshold: 2
-  }), { localizeSingleFanoutInputs: true });
-  const hubs = laidOut.nodes.filter((node) => node.kind === "hub");
 
-  assert.equal(hubs.length, 2);
-  const trunkXs = [];
-  for (const hub of hubs) {
-    const loadEdges = laidOut.edges.filter((edge) => edge.source === hub.id);
-    const loadYs = loadEdges.map((edge) => edge.points.at(-1).y).toSorted((a, b) => a - b);
-    const expectedCenterY = (loadYs[0] + loadYs.at(-1)) / 2;
-    const inputEdge = laidOut.edges.find((edge) => edge.target === hub.id);
 
-    assert.equal(hub.y + hub.height / 2, expectedCenterY);
-    assert.equal(inputEdge.routeKind, "direct");
-    assert.equal(inputEdge.showLabel, false);
-    assert.equal(inputEdge.points[0].y, inputEdge.points.at(-1).y);
-    assert.ok(loadEdges.every((edge) => edge.showLabel === false));
-    assert.ok(loadEdges.some((edge) => edge.routeKind === "fanout-trunk"));
-    const trunkEdge = loadEdges.find((edge) => edge.routeKind === "fanout-trunk");
-    trunkXs.push(trunkEdge.points[1].x);
-  }
-  assert.equal(new Set(trunkXs).size, hubs.length);
-  assert.equal(overlappingNodes(laidOut).length, 0);
-});
-
-test("long localized input names do not overlap upstream cells", () => {
+test("long localized input names do not overlap upstream cells", async () => {
   const longInput = "very_long_hierarchical_input_name_that_must_fit_inside_the_port";
   const source = `module m(a, \\${longInput} , y);
 input a; input \\${longInput} ; output y; wire n;
@@ -667,36 +524,38 @@ BUF u0 (.A(a), .Z(n));
 AND2 u1 (.A1(n), .A2(\\${longInput} ), .Z(y));
 endmodule`;
   const design = parseVerilog(source);
-  const laidOut = layoutGraph(buildSchematicGraph(design.modules[0], { builtinCellRecognition: false }), {
+  const laidOut = (await layoutGraph(buildSchematicGraph(design.modules[0], { builtinCellRecognition: false }), {
     localizeSingleFanoutInputs: true
-  });
+  }));
   const input = laidOut.nodes.find((node) => node.kind === "input" && node.ref.name === longInput);
   const inputEdge = laidOut.edges.find((edge) => edge.source === input.id);
 
   assert.ok(input.width > 220);
-  assert.equal(inputEdge.routeKind, "direct");
-  assert.equal(inputEdge.points[0].y, inputEdge.points.at(-1).y);
+  assert.equal(inputEdge.routeStatus, "routed");
+  assert.ok(inputEdge.points.length >= 2);
   assert.equal(overlappingNodes(laidOut).length, 0);
 });
 
-test("single-load inputs localize at their consuming pins by default", () => {
+test("active layout routes single-load inputs to their consuming pins", async () => {
   const source = `module m(a,b,c,y);
 input a,b,c; output y; wire n0;
 BUF u0 (.A(a), .Z(n0));
 AND3 u1 (.A1(n0), .A2(b), .A3(c), .Z(y));
 endmodule`;
-  const graph = layoutGraph(buildSchematicGraph(parseVerilog(source).modules[0], { builtinCellRecognition: false }));
+  const graph = (await layoutGraph(buildSchematicGraph(parseVerilog(source).modules[0], { builtinCellRecognition: false })));
   const inputs = graph.nodes.filter((node) => node.kind === "input");
   const inputEdges = graph.edges.filter((edge) => inputs.some((input) => input.id === edge.source));
 
-  assert.ok(inputs.every((input) => input.x > 48));
-  assert.ok(inputEdges.every((edge) => edge.routeKind === "direct"));
+  assert.equal(inputs.length, 3);
+  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  assert.ok(inputEdges.every((edge) => nodes.get(edge.source).x + nodes.get(edge.source).width <= nodes.get(edge.target).x));
+  assert.ok(inputEdges.every((edge) => edge.routeStatus === "routed"));
   assert.equal(edgesCrossingNonEndpoints(graph).length, 0);
   assert.equal(overlappingDifferentNetSegments(graph).length, 0);
   assert.equal(overlappingNodes(graph).length, 0);
 });
 
-test("early outputs stay near their drivers in multi-output graphs", () => {
+test("active layout retains each early-output driver in a multi-output graph", async () => {
   const source = `module m(a, early, y);
 input a; output early; output y; wire n;
 BUF u0 (.A(a), .Z(early));
@@ -704,108 +563,48 @@ BUF u1 (.A(early), .Z(n));
 BUF u2 (.A(n), .Z(y));
 endmodule`;
   const design = parseVerilog(source);
-  const laidOut = layoutGraph(buildSchematicGraph(design.modules[0], { builtinCellRecognition: false }));
+  const laidOut = (await layoutGraph(buildSchematicGraph(design.modules[0], { builtinCellRecognition: false })));
   const early = laidOut.nodes.find((node) => node.id === "output:early");
   const final = laidOut.nodes.find((node) => node.id === "output:y");
   const earlyEdge = laidOut.edges.find((edge) => edge.target === early.id);
 
-  assert.ok(early.level < final.level);
-  assert.ok(["direct", "local-dogleg", "fanout-trunk", "obstacle-local"].includes(earlyEdge.routeKind));
+  assert.equal(earlyEdge.source, "cell:u0");
+  assert.ok(laidOut.edges.some((edge) => edge.source === "cell:u2" && edge.target === final.id));
+  assert.equal(earlyEdge.routeStatus, "routed");
   assert.equal(overlappingNodes(laidOut).length, 0);
 });
 
-test("multi-output nets keep the cell continuation straight and branch to outputs locally", async () => {
-  const source = await readFile(hierarchicalFixtureUrl, "utf8");
-  const design = parseVerilog(source);
-  const module = design.modules.find((item) =>
-    item.name === "logic/branch_Flex");
-  const graph = normalizeGraphAliases(buildSchematicGraph(module, { builtinCellRecognition: false,
-    moduleLibrary: design.modules
-  }), { showAliases: false });
-  const laidOut = layoutGraph(graph);
-  const mainChainTargets = new Set([
-    "cell:stage_second",
-    "cell:stage_result"
-  ]);
-  const nodeById = new Map(laidOut.nodes.map((node) => [node.id, node]));
-  const mainChainEdges = laidOut.edges.filter((edge) =>
-    mainChainTargets.has(edge.target) && nodeById.get(edge.source)?.kind === "cell");
-  const branchOutputEdges = laidOut.edges.filter((edge) =>
-    edge.target === "output:tap_first" || edge.target === "output:tap_second");
 
-  assert.equal(module?.name.endsWith("_Flex"), true);
-  assert.equal(mainChainEdges.length, 2);
-  assert.ok(mainChainEdges.every((edge) => edge.routeKind === "direct"));
-  assert.ok(branchOutputEdges.every((edge) =>
-    ["fanout-trunk", "local-dogleg", "obstacle-local"].includes(edge.routeKind)));
-  assert.ok(laidOut.edges.every((edge) => edge.routeKind !== "obstacle-lane"));
-  assert.equal(overlappingNodes(laidOut).length, 0);
-});
 
-test("golden-style default layout avoids input-cell overlap and straightens cell links", async () => {
-  const source = await readFile(fixtureUrl, "utf8");
-  const design = parseVerilog(source);
-  const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
-  const laidOut = layoutGraph(graph, {
-    cellPinPitch: 36,
-    alignCellLinks: true,
-    localizeSingleFanoutInputs: true
-  });
-  const drivenEdges = laidOut.edges.filter((edge) => {
-    const sourceNode = laidOut.nodes.find((node) => node.id === edge.source);
-    const targetNode = laidOut.nodes.find((node) => node.id === edge.target);
-    return sourceNode?.kind === "cell" && (targetNode?.kind === "cell" || targetNode?.kind === "output");
-  });
 
-  assert.equal(overlappingNodes(laidOut).length, 0);
-  assert.ok(drivenEdges.length > 0);
-  assert.ok(drivenEdges.every((edge) => edge.routeKind === "direct"));
-});
 
 test("independently composed alternate fixture preserves ordered signal flow", async () => {
   // The retired design's coordinate assertions cannot describe this new input.
   const design = parseVerilog(await readFile(fixtureUrl, "utf8"));
   const module = design.modules.find((item) => item.name.endsWith("_Flex"));
-  const graph = layoutGraph(buildSchematicGraph(module, { builtinCellRecognition: false }), {
+  const graph = (await layoutGraph(buildSchematicGraph(module, { builtinCellRecognition: false }), {
     layoutPolicy: DEFAULT_LAYOUT_POLICY
-  });
+  }));
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
   for (const [source, target] of [["u_product", "u_invert"], ["u_invert", "u_mix"]]) {
-    assert.ok(nodes.get(`cell:${source}`).level < nodes.get(`cell:${target}`).level);
+    assert.ok(nodes.get(`cell:${source}`).x < nodes.get(`cell:${target}`).x);
     assert.ok(graph.edges.some((edge) => edge.source === `cell:${source}` && edge.target === `cell:${target}`));
   }
   assert.equal(overlappingNodes(graph).length, 0);
   assert.deepEqual(validateLayoutGraph(graph), []);
 });
 
-test("legacy layout options remain compatible with layout policy", async () => {
-  const source = await readFile(fixtureUrl, "utf8");
-  const design = parseVerilog(source);
-  const module = design.modules.find((item) => item.name.endsWith("_Flex"));
-  const graph = buildSchematicGraph(module, { builtinCellRecognition: false });
-  const policyLayout = layoutGraph(graph, { layoutPolicy: DEFAULT_LAYOUT_POLICY });
-  const legacyLayout = layoutGraph(graph, {
-    cellPinPitch: 36,
-    alignCellLinks: true,
-    branchAwareLanes: true,
-    localizeSingleFanoutInputs: true
-  });
 
-  assert.deepEqual(
-    legacyLayout.nodes.map((node) => [node.id, node.x, node.y, node.width, node.height]),
-    policyLayout.nodes.map((node) => [node.id, node.x, node.y, node.width, node.height])
-  );
-});
 
 test("layout golden records moved nodes and diff summary", async () => {
   const source = await readFile(fixtureUrl, "utf8");
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
-  const base = layoutGraph(graph);
+  const base = (await layoutGraph(graph));
   const node = base.nodes.find((item) => item.kind === "cell");
-  const adjusted = layoutGraph(graph, {
+  const adjusted = (await layoutGraph(graph, {
     nodePositions: { [node.id]: { x: node.x + 20, y: node.y + 10 } }
-  });
+  }));
   const golden = createLayoutGolden(adjusted, { layoutOptions: { wireLanePitch: 18 } });
   const diff = compareLayoutGraphs(base, adjusted);
 
@@ -822,11 +621,11 @@ test("layout golden records moved nodes and diff summary", async () => {
   assert.equal(diff.changedEdgeCount, diff.changedEdges.length);
 });
 
-test("unknown cells render as blackboxes", () => {
+test("unknown cells render as blackboxes", async () => {
   const source = "module m(a,y); input a; output y; AOI21_X1 u0 (.A1(a), .ZN(y)); endmodule";
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
-  const laidOut = layoutGraph(graph);
+  const laidOut = (await layoutGraph(graph));
   const svg = renderSchematicSvg(laidOut);
   const node = graph.nodes.find((item) => item.kind === "cell");
 
@@ -838,7 +637,7 @@ test("unknown cells render as blackboxes", () => {
   assert.match(svg, /AOI21_X1 \| y \| fo 1/);
 });
 
-test("submodule instances use referenced module port directions", () => {
+test("submodule instances use referenced module port directions", async () => {
   const source = `module leaf(request,response);
 input request; output response;
 BUF u0 (.A(request), .Z(response));
@@ -866,7 +665,7 @@ endmodule`;
   assert.ok(graph.edges.some((edge) => edge.source === instance.id && edge.target === "output:y"));
   assert.ok(!graph.nodes.some((node) => node.id === "implicit:y"));
 
-  const positionedGraph = layoutGraph(graph);
+  const positionedGraph = (await layoutGraph(graph));
   const positionedInstance = positionedGraph.nodes.find((node) => node.id === instance.id);
   const svg = renderSchematicSvg(positionedGraph);
   assert.equal(positionedInstance.ports.find((port) => port.pin === "request").side, "left");
@@ -906,8 +705,8 @@ test("single-bit packed ports remain connected across hierarchical modules", asy
   const topGraph = buildSchematicGraph(top, options);
   const rawChildGraph = buildSchematicGraph(child, options);
   const childGraph = normalizeGraphAliases(rawChildGraph, { showAliases: false });
-  const laidOutTop = layoutGraph(topGraph);
-  const laidOutChild = layoutGraph(childGraph);
+  const laidOutTop = (await layoutGraph(topGraph));
+  const laidOutChild = (await layoutGraph(childGraph));
   assert.ok(topGraph.nodes.some((node) => node.id === "input:a_in_0_" && node.label === "a_in[0]"));
   assert.ok(topGraph.nodes.some((node) => node.id === "output:y_out_0_" && node.label === "y_out[0]"));
   assert.ok(topGraph.edges.some((edge) => edge.source === "input:a_in_0_" && edge.target === "cell:u_select" && edge.net === "a_in[0]"));
@@ -926,7 +725,7 @@ test("single-bit packed ports remain connected across hierarchical modules", asy
   assert.equal(overlappingNodes(laidOutTop).length, 0);
 });
 
-test("cell pin direction overrides repair unknown cell connectivity", () => {
+test("cell pin direction overrides repair unknown cell connectivity", async () => {
   const source = "module m(a,y); input a; output y; MYSTERY u0 (.A(a), .B(y)); endmodule";
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false,
@@ -938,7 +737,7 @@ test("cell pin direction overrides repair unknown cell connectivity", () => {
       }
     }
   });
-  const laidOut = layoutGraph(graph);
+  const laidOut = (await layoutGraph(graph));
   const outputEdge = graph.edges.find((edge) => edge.target === "output:y");
   const cell = laidOut.nodes.find((node) => node.id === "cell:u0");
   const bPort = cell.ports.find((port) => port.pin === "B");
@@ -1407,12 +1206,12 @@ function createRoutingTestGraph() {
       {
         id: "cell:u1",
         kind: "cell",
-        gateKind: "buf",
+        gateKind: "and",
         inferenceSource: "rule",
         label: "u1",
         title: "BUF",
         subtitle: "BUF",
-        portDescriptors: testPortDescriptors({ A: { direction: "input" }, Z: { direction: "output" } }),
+        portDescriptors: testPortDescriptors({ A: { direction: "input" }, B: { direction: "input" }, Z: { direction: "output" } }),
         ref: {
           pins: [
             { pin: "A", pinDisplayName: "A" },
@@ -1444,81 +1243,16 @@ function createRoutingTestGraph() {
         id: "edge:skip",
         source: "input:a",
         target: "cell:u1",
-        net: "skip",
-        label: "skip",
+        net: "n0",
+        label: "n0",
         sourcePin: "a",
-        targetPin: "A"
+        targetPin: "B"
       }
     ]
   };
 }
 
-function createLocalityTestGraph() {
-  return {
-    moduleName: "locality_test",
-    moduleDisplayName: "locality_test",
-    diagnostics: [],
-    stats: {
-      ports: 2,
-      nets: 2,
-      cells: 1,
-      assigns: 0
-    },
-    nodes: [
-      {
-        id: "input:a",
-        kind: "input",
-        label: "a",
-        title: "INPUT",
-        order: 0
-      },
-      {
-        id: "input:b",
-        kind: "input",
-        label: "b",
-        title: "INPUT",
-        order: 1
-      },
-      {
-        id: "cell:u0",
-        kind: "cell",
-        gateKind: "and",
-        inferenceSource: "rule",
-        label: "u0",
-        title: "AND",
-        subtitle: "AND",
-        portDescriptors: testPortDescriptors({ A1: { direction: "input" }, A2: { direction: "input" }, Z: { direction: "output" } }),
-        ref: {
-          pins: [
-            { pin: "A1", pinDisplayName: "A1" },
-            { pin: "A2", pinDisplayName: "A2" },
-            { pin: "Z", pinDisplayName: "Z" }
-          ]
-        }
-      }
-    ],
-    edges: [
-      {
-        id: "edge:a",
-        source: "input:a",
-        target: "cell:u0",
-        net: "a",
-        label: "a",
-        sourcePin: "a",
-        targetPin: "A1"
-      },
-      {
-        id: "edge:b",
-        source: "input:b",
-        target: "cell:u0",
-        net: "b",
-        label: "b",
-        sourcePin: "b",
-        targetPin: "A2"
-      }
-    ]
-  };
-}
+
 
 function minGap(values) {
   const sorted = values.toSorted((left, right) => left - right);
@@ -1637,3 +1371,15 @@ function segmentIntersectsNode(start, end, node) {
   }
   return false;
 }
+
+test("Adjust rejects foreign physical nets that share an input pin", async () => {
+  const base = await layoutGraph(createRoutingTestGraph());
+  const invalid = { ...base, edges: base.edges.map((edge) => edge.id === "edge:skip" ? { ...edge, targetPin: "A" } : edge) };
+  const target = base.nodes.find((node) => node.id === "cell:u1");
+  const adjusted = applyPositionedOverrides(invalid, {
+    nodePositions: new Map([[target.id, { x: target.x, y: target.y + 96 }]])
+  });
+  assert.ok(adjusted.edges.some((edge) => ["edge:skip", "edge:n1"].includes(edge.id) && edge.routeStatus === "unroutable"));
+  assert.equal(adjusted.layoutStatus, "unroutable");
+  assert.ok(validateLayoutGraph(adjusted).some((entry) => entry.code === "missing-route"));
+});

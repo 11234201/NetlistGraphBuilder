@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { layoutGraph } from "../../src/layout/simpleLayered.js";
+import { layoutGraph } from "../support/active_layout.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 
-test("simple layout is invariant to node and edge array order", () => {
+test("active layout is invariant to node and edge array order", async () => {
   const source = `
     module ordered (output y, input a, b, c, s);
       wire n0, n1;
@@ -20,10 +20,10 @@ test("simple layout is invariant to node and edge array order", () => {
     edges: [...graph.edges.slice(2), ...graph.edges.slice(0, 2)].toReversed()
   };
 
-  assert.deepEqual(normalizeLayout(layoutGraph(permuted)), normalizeLayout(layoutGraph(graph)));
+  assert.deepEqual(normalizeLayout((await layoutGraph(permuted))), normalizeLayout((await layoutGraph(graph))));
 });
 
-test("feedback cycle breaking is invariant to node array order", () => {
+test("feedback cycle breaking is invariant to node array order", async () => {
   const nodes = ["a", "b", "c"].map((id) => ({
     id,
     kind: "cell",
@@ -44,39 +44,18 @@ test("feedback cycle breaking is invariant to node array order", () => {
   const graph = { moduleName: "cycle", nodes, edges };
   const reversed = { ...graph, nodes: nodes.toReversed(), edges: edges.toReversed() };
 
-  assert.deepEqual(normalizeLayout(layoutGraph(reversed)), normalizeLayout(layoutGraph(graph)));
+  assert.deepEqual(normalizeLayout((await layoutGraph(reversed))), normalizeLayout((await layoutGraph(graph))));
 });
 
-test("Whole layout reports bounded proper-layering metrics and stage timings", () => {
-  const source = `
-    module whole_metrics (output y, input a, b);
-      wire n0, n1;
-      AND2X1 u0 (.A(a), .B(b), .Y(n0));
-      BUFX1 u1 (.A(n0), .Y(n1));
-      XOR2X1 u2 (.A(n0), .B(n1), .Y(y));
-    endmodule
-  `;
-  const graph = buildSchematicGraph(parseVerilog(source).modules[0], { builtinCellRecognition: false });
-  const callbacks = [];
-  const positioned = layoutGraph(graph, {
-    layoutPolicy: {
-      features: { wholeProperLayering: true },
-      layering: { wholeProperLayeringMinimumNodes: 0 }
-    },
-    onLayoutStage: (stage, detail, timing) => callbacks.push({ stage, detail, timing })
-  });
-
-  assert.equal(positioned.layoutMetrics.layered.enabled, true);
-  assert.ok(positioned.layoutMetrics.layered.dummyCount >= 1);
-  assert.ok(positioned.layoutMetrics.layered.splitEdgeCount >= 1);
-  assert.deepEqual(
-    positioned.layoutMetrics.stages.map((entry) => entry.stage),
-    callbacks.map((entry) => entry.stage)
-  );
-  assert.equal(positioned.layoutMetrics.stages.at(-1).stage, "validation-complete");
-  assert.ok(positioned.layoutMetrics.stages.every((entry) =>
-    Number.isFinite(entry.elapsedMs) && entry.elapsedMs >= 0 &&
-    Number.isFinite(entry.deltaMs) && entry.deltaMs >= 0));
+test("active layout emits phase observations without changing completed geometry", async () => {
+  const graph = buildSchematicGraph(parseVerilog("module m(input a,output y); BUF u(.A(a),.Y(y)); endmodule").modules[0]);
+  const phases = [];
+  const observed = await layoutGraph(graph, { nativeLayered: { onPhase: (phase) => phases.push(phase.phase) } });
+  const ordinary = await layoutGraph(graph);
+  assert.ok(phases.length >= 5);
+  assert.deepEqual(normalizeLayout(observed), normalizeLayout(ordinary));
+  assert.equal(observed.validationMetrics.total, 0);
+  assert.equal(observed.layoutStatus, "routed");
 });
 
 function normalizeLayout(graph) {

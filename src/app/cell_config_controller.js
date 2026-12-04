@@ -13,9 +13,7 @@ import { writeProcessLogSafely } from "./processLog.js";
 export function createCellConfigController({ state, elements, services, present = (action) => action() }) {
   let activeCellDefinition = null;
   let activeDraft = null;
-  const createDraft = (summary, saved = null) => createCellDefinitionDraft(summary, saved, {
-    builtinCellRecognition: services.getCurrentLayoutProvider().id !== "simple-layered"
-  });
+  const createDraft = (summary, saved = null) => createCellDefinitionDraft(summary, saved);
   function openSelectedCellDefinition() {
     const node = state.fullGraph?.nodes.find((item) => item.id === state.selectedNodeId)
       || state.graph?.nodes.find((item) => item.id === state.selectedNodeId);
@@ -232,7 +230,7 @@ export const cellConfigPorts = Object.freeze({
     "editCellDefinitionButton", "exportCellConfigButton", "resetCellConfigButton"
   ],
   services: [
-    "SEARCH_FIRST_NODE_THRESHOLD", "applyTransform", "browserDownload", "cellConfigUseCases", "getCurrentLayoutProvider",
+    "SEARCH_FIRST_NODE_THRESHOLD", "applyTransform", "browserDownload", "cellConfigUseCases",
     "renderCompareGraphs", "renderCurrentModuleGraph", "replaceSingleFocusedRoots", "setSelectedNode",
     "setSingleTransform", "setSingleViewMode", "setStatus", "logProcess", "singleViewSession"
   ]

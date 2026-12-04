@@ -192,15 +192,7 @@ test("Single and Compare route the same external fanout continuation", async () 
   }
 });
 
-test("Simple retains its frozen Focused source projection", async () => {
-  const fullGraph = buildWorkspaceGraph(sharedFanoutModule, { builtinCellRecognition: false });
-  const legacy = selectWorkspaceGraphView(fullGraph, { ...sharedFanoutOptions, preserveLegacyProjection: true });
-  const simple = await buildModuleWorkspace({ module: sharedFanoutModule, preparedFullGraph: fullGraph,
-    layoutProvider: getLayoutProvider("simple-layered"), viewMode: "focused", focusedRootNodeIds: sharedFanoutOptions.rootNodeIds,
-    faninDepth: 1, fanoutDepth: 1, useFanoutHubs: false });
-  assert.deepEqual(simple.sourceGraph.nodes.map((node) => node.id).sort(), legacy.nodes.map((node) => node.id).sort());
-  assert.deepEqual(simple.sourceGraph.edges, legacy.edges);
-});
+
 
 test("many Focused roots retain external fanout through the high-fanout hub transform", async () => {
   const source = `module fanout(input d); wire n; BUFX1 driver(.A(d),.Y(n));

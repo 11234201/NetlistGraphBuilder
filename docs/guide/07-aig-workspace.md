@@ -4,7 +4,7 @@
 
 本章全面覆盖独立 **AIG（And-Inverter Graph）工作区** 的导入与同页多图管理、`.level` 层级与裕量报告、BLIF 名称映射、视图与高亮、Focused 局部逻辑抽取、结构重收敛与逻辑块（XOR / XNOR / MUX）识别、点相关查询、容量边界及可复现练习。
 
-> AIG 工作区采用本地离线 **Graphviz（Viz.js / WASM）** 曲线布局，与门级网表的 `AnchorLayered → ELK → Simple` 正交布局流水线相互独立；“重收敛”和“重汇聚”在本教程中指同一结构，界面名称为 `Reconvergence`。
+> AIG 工作区采用本地离线 **Graphviz（Viz.js / WASM）** 曲线布局，与门级网表的 `AnchorLayered → ELK` 正交布局流水线相互独立。“重收敛”和“重汇聚”在本教程中指同一结构，界面名称为 `Reconvergence`。
 
 ---
 

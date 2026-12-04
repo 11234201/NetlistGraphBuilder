@@ -20,7 +20,7 @@ test("editor suggestions retain a rejected builtin interface as a boundary", () 
   assert.equal(createInferredCellDefinition(complex).pins.ZN, "output");
 });
 
-test("editor UI and commands use the current provider without persisting inferred definitions", () => {
+test("editor UI and commands stay provider independent without persisting inferred definitions", () => {
   const type = "sg13g2_buf_1";
   const design = parseVerilog(`module top(input a,output y); ${type} u(.A(a),.X(y)); endmodule`);
   const state = { design, cellConfig: createEmptyCellConfig(), selectedNodeId: "cell:u",
@@ -33,11 +33,11 @@ test("editor UI and commands use the current provider without persisting inferre
     getCurrentLayoutProvider: () => ({ id: providerId }),
     cellConfigUseCases: { set() { assert.fail("opening or querying the editor must not save a definition"); } }
   } });
-  assert.ok(cellConfigPorts.services.includes("getCurrentLayoutProvider"));
-  for (const id of ["native-layered", "simple-layered", "elk-layered"]) {
+  assert.equal(cellConfigPorts.services.includes("getCurrentLayoutProvider"), false);
+  for (const id of ["native-layered", "elk-layered"]) {
     providerId = id;
-    const kind = id === "simple-layered" ? "BLACKBOX" : "AUTO";
-    const direction = id === "simple-layered" ? "input" : "output";
+    const kind = "AUTO";
+    const direction = "output";
     controller.openSelectedCellDefinition();
     assert.match(elements.cellDefinitionBody.innerHTML, new RegExp(`<option value="${kind}" selected>`));
     controller.closeCellDefinitionDialog();
@@ -53,7 +53,7 @@ test("editor UI and commands use the current provider without persisting inferre
   assert.deepEqual(state.cellConfig, original);
   const saved = { displayName: "user buffer", gateKind: "BLACKBOX", pins: { A: "input", X: "output" } };
   state.cellConfig.cells[type] = saved;
-  for (const id of ["native-layered", "simple-layered"]) {
+  for (const id of ["native-layered", "elk-layered"]) {
     providerId = id;
     const result = controller.runCellConfigCommand({ name: "cell-config edit", args: [type], opts: {} });
     assert.equal(result.definition, saved);
@@ -111,7 +111,7 @@ function editor(type, inputs, outputs, { provider = "native-layered", save, logS
     command("cell-config edit", [type]);
     const definition = state.cellConfig.cells[type];
     const inferred = createInferredCellDefinition(collectCellTypeSummary(design, type), {
-      builtinCellRecognition: provider !== "simple-layered", preferAutomatic: true
+      builtinCellRecognition: true, preferAutomatic: true
     });
     const draft = definition || inferred;
     formFields.set("#cellDefinitionGateKind", { value: draft.gateKind });
@@ -120,7 +120,7 @@ function editor(type, inputs, outputs, { provider = "native-layered", save, logS
       .map(([pin, value]) => ({ dataset: { cellConfigPin: pin }, value })));
   };
   const graph = () => buildSchematicGraph(design.modules[0], { cellConfig: state.cellConfig,
-    builtinCellRecognition: provider !== "simple-layered" });
+    builtinCellRecognition: true });
   const path = () => {
     const result = netlistPathIndex(graph()).query({ enabled: true, starts: [], ends: ["output:n_" + outputs[0]] });
     return { status: result.status, nodes: [...result.nodeIds].sort(), starts: result.starts };
@@ -172,14 +172,7 @@ test("Auto and explicit BLACKBOX retain edited pin directions while valid struct
   assert.equal(f.path().status, "partial", "switching an existing definition to Auto does not discard explicit pin overrides");
 });
 
-test("Simple retains its legacy inferred editor and does not offer new Auto defaults", () => {
-  const f = editor("AOI21_X1", ["A", "B1", "B2"], ["ZN"], { provider: "simple-layered" });
-  f.open();
-  assert.match(f.elements.cellDefinitionBody.innerHTML, /value="BLACKBOX" selected/);
-  assert.doesNotMatch(f.elements.cellDefinitionBody.innerHTML, /value="AUTO"/);
-  f.save();
-  assert.equal(f.state.cellConfig.cells.AOI21_X1.gateKind, "BLACKBOX");
-});
+
 
 test("Auto save failures retain config and editor, reporting original error once in details and JSONL", () => {
   const original = Object.assign(new Error("storage denied", { cause: new Error("quota exhausted") }), { code: "QUOTA" });

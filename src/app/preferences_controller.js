@@ -1,10 +1,12 @@
 import { warnLegacyCollapse } from "./legacy_display_options.js";
-import { getSessionLayoutProviderId } from "./sessionState.js";
+import { getSessionLayoutProviderId, getSessionLayoutProviderMigration } from "./sessionState.js";
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
+import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createPreferencesController({ state, elements, services }) {
+  const migratedSessions = new WeakSet();
   function applySessionPreferences(session) {
     if (session) {
       services.singleViewSession.importQuery({
@@ -16,6 +18,14 @@ export function createPreferencesController({ state, elements, services }) {
       state.showAliases = Boolean(session.showAliases);
       state.layoutProviderId = getSessionLayoutProviderId(session);
       state.layoutFallbackFromProviderId = null;
+      const migration = getSessionLayoutProviderMigration(session);
+      if (migration && !migratedSessions.has(session)) {
+        migratedSessions.add(session);
+        writeProcessLogSafely(services.logProcess, "info", "persistence", "Stored layout provider migrated to AnchorLayered", {
+          operation: "layout.provider-preference.migrate", code: "layout.provider-preference-migrated",
+          ...migration, moduleName: session.moduleName, documentId: session.documentId
+        });
+      }
       state.useFanoutHubs = session.useFanoutHubs !== false;
       warnLegacyCollapse(session, services.logProcess, "session.restore");
       services.singleViewSession.importState({ presentationPolicy: normalizeNetlistPresentationPolicy(session.presentationPolicy) });

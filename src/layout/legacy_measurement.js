@@ -2,9 +2,7 @@ import { createMeasuredLayoutGraph } from "../contracts/measured_graph.js";
 import { buildNodePorts, measureNode, DEFAULT_CELL_PIN_PITCH } from "./nodeGeometry.js";
 import { buildFocusedFaninTreeBlocks } from "./layered/focusedTreeBlocks.js";
 
-/** Explicit compatibility adapter for the original schematic provider API.
- * Simple continues using its original measurement path and never calls this adapter.
- */
+/** Compatibility adapter for raw schematic graphs and the domain measurement boundary. */
 export function measureLegacyLayoutGraph(graph, options = {}) {
   const cellPinPitch = options.cellPinPitch ?? DEFAULT_CELL_PIN_PITCH;
   const nodes = new Map();

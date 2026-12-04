@@ -1,13 +1,13 @@
 import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { parseVerilog } from "../src/parser/verilogParser.js";
 import { buildWorkspaceGraph, applyWorkspaceGraphTransforms } from "../src/app/graphWorkspace.js";
-import { measureDiagramGraph } from "../src/diagram/measure_graph.js";
-import { layoutGraph } from "../src/layout/simpleLayered.js";
+import { measureNetlistGraph } from "../src/domains/netlist/measure_graph.js";
+import { getProductLayoutProvider } from "./layout_product_graph.mjs";
 
 const netlist = process.argv[2];
 if (!netlist) throw new Error("Usage: node tools/profile-mapped-pipeline.mjs <mapped.v>");
+const provider = await getProductLayoutProvider(process.env.MAPPED_CASE_PROVIDER);
 
 let checkpoint = performance.now();
 function report(stage, detail = null) {
@@ -28,7 +28,6 @@ const design = parseVerilog(source);
 const module = design.modules.find((item) => item.name === "tc") ?? design.modules[0];
 report("parse", { cells: module?.cells.length || 0 });
 const fullGraph = buildWorkspaceGraph(module, {
-  builtinCellRecognition: false,
   moduleLibrary: design.modules,
   showAliases: false
 });
@@ -38,25 +37,15 @@ const projected = applyWorkspaceGraphTransforms(fullGraph, {
   collapseLargeGroups: false
 });
 report("project");
-const measured = measureDiagramGraph(projected);
+const measured = measureNetlistGraph(projected, { focusedOrderGroups: provider.id === "native-layered" });
 report("measure");
-const positioned = layoutGraph(measured, {
-  onLayoutStage: (stage, detail) => report(stage, detail),
-  onPlacementStage: (stage) => report(`placement:${stage}`),
-  onRoutingProgress: (progress) => report("routing-progress", {
-    completedEdges: progress.completedEdges,
-    totalEdges: progress.totalEdges,
-    reservedSegments: progress.reservedSegments
-  }),
-  onRoutingStage: (stage) => report(`routing:${stage}`),
-  onRoutingGroup: (detail) => report("routing-group", detail),
-  onRoutingEdge: (detail) => {
-    if (detail.edgeIndex >= 3500) report("routing-edge", detail);
-  }
-});
+const positioned = await provider.layoutMeasured(measured);
 report("complete", {
+  providerId: provider.id,
   layoutStatus: positioned.layoutStatus,
-  violations: positioned.validationMetrics?.total || 0
+  violations: positioned.validationMetrics?.total || 0,
+  layoutMetrics: positioned.layoutMetrics || null,
+  peakRssKiB: process.resourceUsage().maxRSS
 });
 
 function round(value) {

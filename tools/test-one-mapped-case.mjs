@@ -1,12 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { applyWorkspaceGraphTransforms } from "../src/app/graphWorkspace.js";
-import { getLayoutProvider } from "../src/layout/layoutProvider.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
 import { validateLayoutGraph } from "../src/layout/layoutValidator.js";
 import { buildSchematicGraph } from "../src/netlist/graph.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
-import { layoutProductGraph } from "./layout_product_graph.mjs";
+import { getProductLayoutProvider, layoutProductGraph } from "./layout_product_graph.mjs";
 
 const input = process.argv[2];
 const hardInvariants = process.argv.includes("--hard") || process.env.MAPPED_HARD_INVARIANTS === "1";
@@ -23,7 +22,7 @@ if (!module) throw new Error(`No Verilog module found in ${input}`);
 
 const graphStarted = performance.now();
 console.error("stage=graph");
-const rawGraph = buildSchematicGraph(module, { builtinCellRecognition: providerId !== "simple-layered" });
+const rawGraph = buildSchematicGraph(module);
 const graph = applyWorkspaceGraphTransforms(rawGraph);
 const graphMs = performance.now() - graphStarted;
 const layoutStarted = performance.now();
@@ -31,7 +30,7 @@ console.error("stage=layout");
 // Research-only candidate selection does not register a second UI provider.
 const provider = providerId === "elk-native-candidate"
   ? new (await import("../src/layout/anchor_layout_provider.js")).NativeLayeredLayoutProvider()
-  : getLayoutProvider(providerId);
+  : await getProductLayoutProvider(providerId);
 const laidOut = await layoutProductGraph(provider, graph, {
   strictRouting: hardInvariants
 });

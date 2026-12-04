@@ -148,10 +148,10 @@ test("scene, synchronous plan, lazy batches and SVG export share the completed c
   assert.equal(mounted.join(""), batches.join(""));
 });
 
-test("active render plans preserve the scene's conventional gate symbols while Simple plans remain frozen", () => {
+test("active render plans preserve the scene's conventional gate symbols", () => {
   const options = {presentationPolicy:{gateSymbolMode:"conventional"}};
   const combine = (plan) => plan.openSvg + plan.edges.join("") + plan.betweenGroups + plan.nodes.join("") + plan.closeSvg;
-  for (const provider of ["native-layered", "elk-layered", "simple-layered"]) {
+  for (const provider of ["native-layered", "elk-layered"]) {
     const value = dottedCrossing(); value.layoutProvider = provider;
     value.nodes = [{id:"g", kind:"cell", gateKind:"and", label:"g", x:110, y:0, width:80, height:80, ports:[]}];
     freeze(value);
@@ -159,11 +159,10 @@ test("active render plans preserve the scene's conventional gate symbols while S
     const lazy = createProgressiveSchematicRenderPlan(value, options);
     const lazySvg = lazy.openSvg + lazy.renderEdges(0, lazy.edgeCount).join("") + lazy.betweenGroups +
       lazy.renderNodes(0, lazy.nodeCount).join("") + lazy.closeSvg;
-    const expected = provider === "simple-layered" ? legacySvg(value) : renderSchematicSvg(value, options);
+    const expected = renderSchematicSvg(value, options);
     assert.equal(combine(eager), expected, provider);
     assert.equal(lazySvg, expected, provider);
-    if (provider !== "simple-layered") assert.match(expected, /conventional/);
-    else assert.doesNotMatch(expected, /conventional/);
+    assert.match(expected, /conventional/);
   }
 });
 

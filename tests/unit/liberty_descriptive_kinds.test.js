@@ -58,7 +58,7 @@ test("known complex Liberty logic keeps its dependencies with an explicit comple
   }
 });
 
-test("output-only Liberty cells remain structural sources in active and Simple graphs", () => {
+test("output-only Liberty cells remain structural sources in active and explicit legacy graphs", () => {
   for (const value of ["0", "1"]) {
     const sample = fixture(`pin(Z){direction:output;function:${value};}`, { Z: "output" });
     assertDescriptive(sample, "constant", "constant");

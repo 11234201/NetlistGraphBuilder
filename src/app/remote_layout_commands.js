@@ -36,7 +36,9 @@ export function createLayoutCommands({read,actions,elements,renderCompletion,net
       case "layout providers": return listLayoutProviders();
       case "layout provider": {
         if (!listLayoutProviders().some(provider => provider.id === args[0]))
-          throw invalid("INVALID_ARGUMENT","Unknown layout provider");
+          throw invalid("INVALID_ARGUMENT", args[0] === "simple-layered"
+            ? "Simple layout has been retired; choose AnchorLayered or ELK" : "Unknown layout provider",
+          { providerId: args[0], availableProviderIds: listLayoutProviders().map(provider => provider.id) });
         if (args[0] !== view.provider) {
           elements.layoutProviderSelect.value = args[0];
           await run(() => actions.handleLayoutProviderChange({target:elements.layoutProviderSelect}));

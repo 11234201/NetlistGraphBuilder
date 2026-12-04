@@ -39,10 +39,10 @@ async function run(script, overrides = {}) {
   return records[0];
 }
 
-for (const providerId of [DEFAULT_LAYOUT_PROVIDER_ID, "simple-layered"]) {
+for (const providerId of [DEFAULT_LAYOUT_PROVIDER_ID, "elk-layered"]) {
   const override = providerId === DEFAULT_LAYOUT_PROVIDER_ID ? {} : { BENCHMARK_PROVIDER: providerId };
   for (const script of ["benchmark-large.mjs", "benchmark-mapped-cases.mjs", "benchmark-workspace-cache.mjs", "benchmark-interaction.mjs"]) {
-    test(`${script} completes with ${providerId === DEFAULT_LAYOUT_PROVIDER_ID ? "the async product default" : "an explicit Simple provider"}`, async () => {
+    test(`${script} completes with ${providerId === DEFAULT_LAYOUT_PROVIDER_ID ? "the async product default" : "an explicit ELK provider"}`, async () => {
       const result = await run(script, override);
       assert.equal(result.providerId, providerId);
       if (script === "benchmark-large.mjs") {
@@ -67,8 +67,8 @@ for (const providerId of [DEFAULT_LAYOUT_PROVIDER_ID, "simple-layered"]) {
 test("mapped benchmark retains its specific provider override ahead of the general override", async () => {
   const result = await run("benchmark-mapped-cases.mjs", {
     BENCHMARK_PROVIDER: DEFAULT_LAYOUT_PROVIDER_ID,
-    MAPPED_BENCHMARK_PROVIDER: "simple-layered"
+    MAPPED_BENCHMARK_PROVIDER: "elk-layered"
   });
-  assert.equal(result.providerId, "simple-layered");
+  assert.equal(result.providerId, "elk-layered");
   assert.equal(result.successful, 1);
 });

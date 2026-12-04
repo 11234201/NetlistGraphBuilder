@@ -1,9 +1,8 @@
 import { performance } from "node:perf_hooks";
-import { getLayoutProvider } from "../src/layout/layoutProvider.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
 import { buildSchematicGraph } from "../src/netlist/graph.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
-import { layoutProductGraph } from "./layout_product_graph.mjs";
+import { getProductLayoutProvider, layoutProductGraph } from "./layout_product_graph.mjs";
 import {
   createProgressiveSchematicRenderPlan,
   renderSchematicSvg
@@ -11,7 +10,7 @@ import {
 
 const sizes = parseSizes(process.env.BENCHMARK_SIZES);
 const runs = clampInteger(process.env.BENCHMARK_RUNS, 3, 1, 20);
-const provider = getLayoutProvider(process.env.BENCHMARK_PROVIDER || DEFAULT_LAYOUT_PROVIDER_ID);
+const provider = await getProductLayoutProvider(process.env.BENCHMARK_PROVIDER || DEFAULT_LAYOUT_PROVIDER_ID);
 const providerId = provider.id;
 
 // Warm up module loading and the main JIT paths before collecting measurements.
@@ -36,7 +35,7 @@ console.log(JSON.stringify({
 
 async function runOnce(source) {
   const parse = measure(() => parseVerilog(source));
-  const graph = measure(() => buildSchematicGraph(parse.value.modules[0], { builtinCellRecognition: providerId !== "simple-layered" }));
+  const graph = measure(() => buildSchematicGraph(parse.value.modules[0]));
   const layout = await measureAsync(() => layoutProductGraph(provider, graph.value));
   const svg = measure(() => renderSchematicSvg(layout.value));
   const progressivePlan = measure(() => createProgressiveSchematicRenderPlan(layout.value));

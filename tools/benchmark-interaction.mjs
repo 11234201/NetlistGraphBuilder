@@ -2,10 +2,10 @@ import { performance } from "node:perf_hooks";
 import { parseVerilog } from "../src/parser/verilogParser.js";
 import { buildModuleWorkspace } from "../src/app/moduleWorkspace.js";
 import { createWorkspaceArtifactCache } from "../src/app/workspaceArtifactCache.js";
-import { getLayoutProvider } from "../src/layout/layoutProvider.js";
+import { getProductLayoutProvider } from "./layout_product_graph.mjs";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
 
-const provider = getLayoutProvider(process.env.BENCHMARK_PROVIDER || DEFAULT_LAYOUT_PROVIDER_ID);
+const provider = await getProductLayoutProvider(process.env.BENCHMARK_PROVIDER || DEFAULT_LAYOUT_PROVIDER_ID);
 
 const sizes = String(process.env.BENCHMARK_INTERACTION_SIZES || "1024,4096")
   .split(",")

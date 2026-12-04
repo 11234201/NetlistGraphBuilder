@@ -9,7 +9,7 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     if (readErrorField(error, "name") === "AbortError") return;
     try {
       logProcess?.("error", "import", message, { error, code: readErrorField(error, "code") || context.operation + ".failed", ...context },
-        { onlyIfUnreported: context.kind === "timing" || context.kind === "level" || context.kind === "liberty" || Boolean(context.levelFileName) });
+        { onlyIfUnreported: context.kind === "timing" || context.kind === "level" || context.kind === "liberty" || context.kind === "golden" || Boolean(context.levelFileName) });
     } catch { /* The failed input and its status remain available if logging fails. */ }
     setStatus(message);
   };

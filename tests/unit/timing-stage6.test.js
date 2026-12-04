@@ -11,7 +11,7 @@ import { mergeNetlistSources } from "../../src/domains/netlist/design_merge.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { renderSchematicSvg } from "../../src/domains/netlist/netlist_scene.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
-import { layoutGraph } from "../../src/layout/simpleLayered.js";
+import { layoutGraph } from "../support/active_layout.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import {
   annotateGraphTiming,
@@ -260,9 +260,9 @@ test("default startup opens built-in sample module with timing initialized and v
     selectModule(name) {
       state.currentModule = state.design.modules.find((mod) => mod.name === name);
     },
-    renderCurrentModuleGraph(options = {}) {
+    async renderCurrentModuleGraph(options = {}) {
       readyMessageReported = options.readyMessage;
-      renderedGraph = layoutGraph(buildWorkspaceGraph(state.currentModule, { timing: state.timing, builtinCellRecognition: false }));
+      renderedGraph = (await layoutGraph(buildWorkspaceGraph(state.currentModule, { timing: state.timing, builtinCellRecognition: false })));
       options.onRendered?.(renderedGraph);
     }
   }, { get: (target, key) => key in target ? target[key] : noOp });
@@ -295,7 +295,7 @@ test("default startup opens built-in sample module with timing initialized and v
 
   // 5. Flex module (resynthesized) meets timing (slack > 0)
   const flexModule = state.design.modules.find((mod) => mod.name === "compare_demo_Flex");
-  const flexGraph = layoutGraph(buildWorkspaceGraph(flexModule, { timing: state.timing, builtinCellRecognition: false }));
+  const flexGraph = (await layoutGraph(buildWorkspaceGraph(flexModule, { timing: state.timing, builtinCellRecognition: false })));
   const flexCritical = flexGraph.nodes.filter((node) => node.timing?.worstSlack < 0 || node.timing?.slack < 0);
   assert.equal(flexCritical.length, 0, "flex module should have 0 timing violations");
   const flexSvg = renderSchematicSvg(flexGraph);
@@ -304,21 +304,21 @@ test("default startup opens built-in sample module with timing initialized and v
 
   // 6. Worst slack threshold test:
   // When threshold = 0.02, flex module (slack ~ +0.015 < 0.02) gets marked as timing-critical
-  const flexGraphThreshold = layoutGraph(buildWorkspaceGraph(flexModule, {
+  const flexGraphThreshold = (await layoutGraph(buildWorkspaceGraph(flexModule, {
     builtinCellRecognition: false,
     timing: state.timing,
     timingDisplayPolicy: { metrics: ["slack"], threshold: 0.02 }
-  }));
+  })));
   const flexSvgThreshold = renderSchematicSvg(flexGraphThreshold);
   assert.match(flexSvgThreshold, /timing-critical/);
 
   // When threshold = -0.05, baseline module (slack ~ -0.040 >= -0.05) is NOT marked as timing-critical
   const baselineModule = state.design.modules.find((mod) => mod.name === "compare_demo");
-  const baselineGraphRelaxed = layoutGraph(buildWorkspaceGraph(baselineModule, {
+  const baselineGraphRelaxed = (await layoutGraph(buildWorkspaceGraph(baselineModule, {
     builtinCellRecognition: false,
     timing: state.timing,
     timingDisplayPolicy: { metrics: ["slack"], threshold: -0.05 }
-  }));
+  })));
   const baselineSvgRelaxed = renderSchematicSvg(baselineGraphRelaxed);
   assert.doesNotMatch(baselineSvgRelaxed, /timing-critical/);
 });
@@ -623,7 +623,7 @@ endmodule`).modules;
   assert.equal(sharedLocalOcc.nodes.find((n) => n.kind === "output")?.timing?.slack, -0.44935822486877441);
 });
 
-test("parent module view displays port timing on submodule hinst box and renders escaped pin timing in SVG", () => {
+test("parent module view displays port timing on submodule hinst box and renders escaped pin timing in SVG", async () => {
   const timing = parseTimingLog(JSON.stringify({
     module: "LocalTop",
     points: {
@@ -657,7 +657,7 @@ module LocalTop (input \\a_q[33] , output result_out);
 endmodule`).modules;
 
   const cpyMod = design.find((m) => m.name === "BlockLocal");
-  const cpyGraph = layoutGraph(buildWorkspaceGraph(cpyMod, { timing, moduleLibrary: design, builtinCellRecognition: false }));
+  const cpyGraph = (await layoutGraph(buildWorkspaceGraph(cpyMod, { timing, moduleLibrary: design, builtinCellRecognition: false })));
   const hinstNode = cpyGraph.nodes.find((n) => n.id === "cell:LeafGamma_site_d");
 
   assert.ok(hinstNode?.timing, "child hinst node must receive timing from kind='port' submodule port records");
@@ -674,7 +674,7 @@ endmodule`).modules;
   assert.match(svg, /a_q\[33\]: at 0\.224, rt -0\.298, slack -0\.522/);
 });
 
-test("backslash-escaped bracket port a_q\\[33\\] resolves onto escaped, bus-expanded, and single-bit packed input ports", () => {
+test("backslash-escaped bracket port a_q\\[33\\] resolves onto escaped, bus-expanded, and single-bit packed input ports", async () => {
   const timing = parseTimingLog(JSON.stringify({
     module: "LocalTop",
     points: {
@@ -713,7 +713,7 @@ endmodule`
 
   for (const variant of variants) {
     const [mod] = parseVerilog(variant.verilog).modules;
-    const graph = layoutGraph(buildWorkspaceGraph(mod, { timing, builtinCellRecognition: false }));
+    const graph = (await layoutGraph(buildWorkspaceGraph(mod, { timing, builtinCellRecognition: false })));
     const inputPort = graph.nodes.find(
       (n) => n.kind === "input" && (n.ref?.name === "a_q[33]" || n.ref?.name === "a_q")
     );
@@ -964,7 +964,7 @@ endmodule`).modules;
   assert.equal(netGraph.nodes.find((n) => n.label === "\\stage/u_buf_1")?.timing?.pins?.["a/b"]?.slack, -0.30);
 });
 
-test("unexpanded multi-bit bus input port and parent hinst whole-bus pin highlight worst bit deterministically", () => {
+test("unexpanded multi-bit bus input port and parent hinst whole-bus pin highlight worst bit deterministically", async () => {
   const design = parseVerilog(`
 module Leaf (input [63:0] a_q, output result_out);
   BUF u0 (.A(a_q), .Z(result_out));
@@ -995,12 +995,12 @@ endmodule`).modules;
   }));
 
   const cone = design.find((m) => m.name === "Leaf");
-  const coneGraph = layoutGraph(buildWorkspaceGraph(cone, { timing, moduleLibrary: design, builtinCellRecognition: false }));
+  const coneGraph = (await layoutGraph(buildWorkspaceGraph(cone, { timing, moduleLibrary: design, builtinCellRecognition: false })));
   const inputPort = coneGraph.nodes.find((n) => n.kind === "input" && n.ref?.name === "a_q");
   assert.equal(inputPort?.timing?.slack, -0.52202868461608887);
 
   const wrapper = design.find((m) => m.name === "BlockLocal");
-  const wrapperGraph = layoutGraph(buildWorkspaceGraph(wrapper, { timing, moduleLibrary: design, builtinCellRecognition: false }));
+  const wrapperGraph = (await layoutGraph(buildWorkspaceGraph(wrapper, { timing, moduleLibrary: design, builtinCellRecognition: false })));
   const hinst = wrapperGraph.nodes.find((n) => n.id === "cell:Leaf_site_d");
   assert.equal(hinst?.timing?.worstPin, "a_q[33]");
   const svg = renderSchematicSvg(wrapperGraph);

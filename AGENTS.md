@@ -31,21 +31,16 @@ ordinary local fixes do not require every stage plan. All constraints below rema
   removal task is approved. New runtime, performance, and mapped-case work must use the full graph,
   Search-first, or Focused views instead.
 
-## Simple freeze (2026-11-10)
+## Layout providers
 
-- Simple is frozen indefinitely. Do not change its algorithms, candidates, routing limits, defaults,
-  policies or output, including bug fixes, optimizations and refactors, unless the user explicitly
-  unfreezes the relevant scope. Renaming, extracting or moving code does not bypass this rule.
-- This covers the six `simple*.js` pipeline modules identified in
-  `docs/plans/simple_layout_freeze_baseline.md` and all Simple-only placement, carrier and helper code.
-- Shared infrastructure may evolve for other providers only when Simple geometry, route status,
-  diagnostics and policy remain unchanged for the same input and options. Isolate behavior-changing
-  work to the active provider; do not refresh Simple expectations to hide a change.
-- Read-only Simple diagnosis is allowed. A Simple failure does not authorize repair or optimization.
-  Preserve existing failure evidence separately from product acceptance.
+- AnchorLayered is the default. One failed AnchorLayered operation may try ELK once. Explicit ELK
+  requests stop when ELK fails, and cancelled operations stop without fallback.
+- Keep retired Simple preferences at the persisted-configuration migration boundary and reject
+  explicit requests for the retired engine. Historical evidence is recorded in
+  `docs/plans/simple_layout_freeze_baseline.md`.
 - Product mapped tests and benchmarks must default to `DEFAULT_LAYOUT_PROVIDER_ID` from
-  `src/layout/providerDefaults.js`, report the selected provider, and preserve explicit provider
-  overrides. A Simple comparison is not the product's default release gate.
+  `src/layout/providerDefaults.js`, report the selected provider, and preserve explicit active
+  provider overrides.
 
 ## Layout and performance invariants
 
@@ -62,8 +57,8 @@ ordinary local fixes do not require every stage plan. All constraints below rema
   persist session state on every move. Commit expensive rerouting/rendering once after the gesture.
 - Large renders must remain progressive and cancellable. Completed renders restore full geometry,
   labels and hit areas according to the owning domain's crossing presentation policy. Netlist
-  AnchorLayered/ELK graphs with complete physical trees use junction dots; ambiguous or legacy
-  geometry and Simple preserve the legacy bridge presentation. Transient previews may omit decoration.
+  AnchorLayered/ELK graphs with complete physical trees use junction dots. Ambiguous or legacy
+  geometry uses the bridge presentation. Transient previews may omit decoration.
 
 ## Verification and fixture policy
 
@@ -95,7 +90,7 @@ ordinary local fixes do not require every stage plan. All constraints below rema
   attach an old job's error to the current workspace.
 - Keep logging bounded, sanitized and outside pointer/wheel hot paths. Do not log complete source files,
   graph/session snapshots or sensitive data. Logging must not change source models, computation results,
-  Simple output, or error propagation; log-sink failures must not mask the original failure.
+  or error propagation. Log-sink failures must not mask the original failure.
 - Relevant tests must verify diagnostic fields, original error/Worker context, scope isolation and
   cancellation/deduplication behavior; verify Log details and JSONL export for changed user workflows.
 

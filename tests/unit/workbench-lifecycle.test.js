@@ -205,7 +205,7 @@ test("obsolete Single success and failure callbacks cannot affect an active Comp
     ...createTestViewBridges(state),
     renderGeneration: generation,
     readCellLibrary: () => null,
-    getCurrentLayoutProvider: () => ({ id: "simple", label: "Simple", executionMode: "async" }),
+    getCurrentLayoutProvider: () => ({ id: "test-async-provider", label: "Test async provider", executionMode: "async" }),
     workspaceExecution: { execute: (request) => { executionRequest = request; } },
     logProcess() {}
   }, { get: (target, key) => key in target ? target[key] : (...args) => failures.push([key, args]) });

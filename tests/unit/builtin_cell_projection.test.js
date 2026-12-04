@@ -5,6 +5,8 @@ import { buildCompareWorkspace, prepareCompareWorkspace } from "../../src/app/co
 import { createWorkspaceArtifactCache } from "../../src/app/workspaceArtifactCache.js";
 import { netlistFeature } from "../../src/domains/netlist/netlist_feature.js";
 import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
+import { ElkLayoutProvider } from "../../src/layout/elkLayoutProvider.js";
+import Elk from "../../vendor/elkjs-0.11.1/lib/elk.bundled.js";
 
 const source = "module top(input a, output y); sg13g2_buf_1 u(.A(a), .X(y)); endmodule";
 const cell = (graph) => graph.nodes.find((node) => node.id === "cell:u");
@@ -15,7 +17,7 @@ function setup() {
     artifactIdentity: { documentId: "builtin", sourceRevision: 1, sessionId: "single" } } };
 }
 
-test("full graph cache separates builtin recognition and frozen Simple inference", () => {
+test("full graph cache separates explicit inference policies across active providers", () => {
   const { document, options } = setup();
   const original = structuredClone(document.model);
   const active = buildModuleFullGraph(options);
@@ -26,33 +28,27 @@ test("full graph cache separates builtin recognition and frozen Simple inference
   assert.notEqual(active, legacy);
   assert.equal(buildModuleFullGraph(options), active);
   assert.equal(buildModuleFullGraph({ ...options, preserveLegacyProjection: true }), legacy);
-  assert.equal(buildModuleFullGraph({ ...options, layoutProvider: getLayoutProvider("simple-layered"),
-    builtinCellRecognition: true }), legacy);
+  assert.equal(buildModuleFullGraph({ ...options, layoutProvider: new ElkLayoutProvider({ elkFactory: () => new Elk() }),
+    builtinCellRecognition: true }), active);
   assert.deepEqual(document.model, original);
 });
 
-test("Single and Compare select inference before source extraction and retain Simple output", async () => {
+test("Single and Compare apply the same explicit inference policy with both active providers", async () => {
   const { options } = setup();
-  const simpleProvider = getLayoutProvider("simple-layered");
-  const legacy = buildModuleFullGraph({ ...options, builtinCellRecognition: false });
-  const simple = await buildModuleWorkspace({ ...options, layoutProvider: simpleProvider });
-  const baseline = await buildModuleWorkspace({ ...options, preparedFullGraph: legacy, layoutProvider: simpleProvider });
-  assert.equal(simple.fullGraph, legacy);
-  assert.deepEqual(simple.graph, baseline.graph);
-  const active = await buildModuleWorkspace({ ...options, layoutProvider: getLayoutProvider() });
-  assert.equal(cell(active.fullGraph).gateKind, "buf");
-  assert.equal(cell(simple.fullGraph).gateKind, "blackbox");
-  for (const layoutProvider of [simpleProvider, getLayoutProvider()]) {
-    const compareOptions = { ...options, leftModule: options.module, rightModule: options.module,
-      forceWhole: true, layoutProvider };
-    const prepared = prepareCompareWorkspace(compareOptions);
-    const compare = await buildCompareWorkspace(compareOptions);
-    for (const side of ["left", "right"]) {
-      assert.equal(cell(prepared.fullGraphs[side]).gateKind, layoutProvider === simpleProvider ? "blackbox" : "buf");
-      assert.equal(compare.fullGraphs[side], prepared.fullGraphs[side]);
+  for (const layoutProvider of [getLayoutProvider(), new ElkLayoutProvider({ elkFactory: () => new Elk() })]) {
+    for (const builtinCellRecognition of [true, false]) {
+      const common = { ...options, layoutProvider, builtinCellRecognition };
+      const single = await buildModuleWorkspace(common);
+      assert.equal(cell(single.fullGraph).gateKind, builtinCellRecognition ? "buf" : "blackbox");
+      const compareOptions = { ...common, leftModule: options.module, rightModule: options.module, forceWhole: true };
+      const prepared = prepareCompareWorkspace(compareOptions);
+      const compare = await buildCompareWorkspace(compareOptions);
+      for (const side of ["left", "right"]) {
+        assert.equal(cell(prepared.fullGraphs[side]).gateKind, builtinCellRecognition ? "buf" : "blackbox");
+        assert.equal(compare.fullGraphs[side], prepared.fullGraphs[side]);
+      }
     }
   }
-  assert.equal((await buildModuleWorkspace({ ...options, layoutProvider: simpleProvider })).fullGraph, legacy);
 });
 
 test("domain view and hierarchy queries honor the inference policy without stale templates", () => {

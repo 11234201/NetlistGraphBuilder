@@ -59,7 +59,7 @@ test("alias fanout continuations route in Single and Compare without foreign-net
   }
 });
 
-test("alias continuations honor visible assigns, direction, routing exclusions and Simple freeze", async () => {
+test("alias continuations honor visible assigns, direction, routing exclusions", async () => {
   const full = buildWorkspaceGraph(module);
   assert.deepEqual(hiddenTargets(selectWorkspaceGraphView(full, { ...query, fanoutDepth: 0 })),
     ["cell:outside_b", "cell:outside_n"]);
@@ -70,9 +70,6 @@ test("alias continuations honor visible assigns, direction, routing exclusions a
   const explicit = selectWorkspaceGraphView(buildWorkspaceGraph(module, { showAliases: true }), query);
   assert.ok(hiddenTargets(explicit).includes("assign:a:n"));
   assert.equal(hiddenTargets(explicit).includes("cell:outside_b"), false);
-  const simple = await buildModuleWorkspace({ module, layoutProvider: getLayoutProvider("simple-layered"),
-    viewMode: "focused", focusedRootNodeIds: roots, faninDepth: 1, fanoutDepth: 1 });
-  assert.equal(outputs(simple.sourceGraph).length, 0);
 });
 
 test("equal constant assignments never become alias fanout continuations", () => {

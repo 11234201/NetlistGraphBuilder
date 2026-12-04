@@ -1,8 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { buildModuleWorkspace } from "../src/app/moduleWorkspace.js";
 import { ElkLayoutProvider } from "../src/layout/elkLayoutProvider.js";
-import { SimpleLayeredLayoutProvider } from "../src/layout/layoutProvider.js";
-import { assignSimpleLevels } from "../src/layout/simpleLayering.js";
+import { getLayoutProvider } from "../src/layout/layoutProvider.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
 import Elk from "../vendor/elkjs-0.11.1/lib/elk.bundled.js";
 
@@ -27,19 +26,18 @@ const build = (provider) => buildModuleWorkspace({
   layoutProvider: provider
 });
 
-const simpleWorkspace = await build(new SimpleLayeredLayoutProvider());
+const anchorProvider = getLayoutProvider();
+const anchorWorkspace = await build(anchorProvider);
 const elkWorkspace = await build(new ElkLayoutProvider({ elkFactory: () => new Elk() }));
 
-const simpleGraph = simpleWorkspace.sourceGraph || simpleWorkspace.graph;
-// Measure the levels the Simple provider actually used, not a re-run of the
-// layering helper, so the numbers stay comparable with the laid-out graph.
-const simpleLevels = new Map(
-  simpleWorkspace.graph.nodes.map((node) => [node.id, Number(node.level) || 0])
+const anchorGraph = anchorWorkspace.graph;
+const anchorLevels = new Map(
+  anchorGraph.nodes.filter((node) => Number.isFinite(node.level)).map((node) => [node.id, node.level])
 );
-const simpleReport = summarize(
-  "simple-layered",
-  graphEdgeSpans(simpleGraph, (id) => simpleLevels.get(id)),
-  simpleLevels
+const anchorReport = summarize(
+  anchorProvider.id,
+  graphEdgeSpans(anchorGraph, (id) => anchorLevels.get(id)),
+  anchorLevels
 );
 
 const elkGraph = elkWorkspace.graph;
@@ -62,9 +60,9 @@ console.log(JSON.stringify({
   focus: `cell:${focusCell}`,
   depth,
   clusterGap,
-  nodes: simpleGraph.nodes.length,
-  edges: simpleGraph.edges.length,
-  providers: [simpleReport, elkReport]
+  nodes: anchorGraph.nodes.length,
+  edges: anchorGraph.edges.length,
+  providers: [anchorReport, elkReport]
 }, null, 2));
 
 function graphEdgeSpans(graph, levelOf) {

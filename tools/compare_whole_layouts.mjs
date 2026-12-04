@@ -3,7 +3,9 @@ import { performance } from "node:perf_hooks";
 import { buildSchematicGraph } from "../src/netlist/graph.js";
 import { ElkLayoutProvider } from "../src/layout/elkLayoutProvider.js";
 import { analyzeLayoutQuality } from "../src/layout/layoutQuality.js";
-import { SimpleLayeredLayoutProvider } from "../src/layout/layoutProvider.js";
+import { getLayoutProvider } from "../src/layout/layoutProvider.js";
+import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
+import { layoutProductGraph } from "./layout_product_graph.mjs";
 import { validateLayoutGraph } from "../src/layout/layoutValidator.js";
 import { getNetGroupKey } from "../src/layout/layoutTopology.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
@@ -16,32 +18,21 @@ const module = design.modules.find((item) => item.name === "tc") || design.modul
 if (!module) throw new Error("No Verilog module found");
 const requestedProvider = process.env.LAYOUT_PROVIDER;
 const providers = [
-  new SimpleLayeredLayoutProvider(),
+  getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID),
   new ElkLayoutProvider({ elkFactory: () => new Elk() })
 ].filter((provider) => !requestedProvider || provider.id === requestedProvider);
 if (providers.length === 0) {
   throw new Error(`Unknown LAYOUT_PROVIDER: ${requestedProvider}`);
 }
-const requestedCarrierMinimumFanout = Number(process.env.SIMPLE_CARRIER_MINIMUM_FANOUT);
-const simpleLayoutPolicy = process.env.SIMPLE_WHOLE_PROPER_LAYERING === "1"
-  ? {
-    features: { wholeProperLayering: true },
-    ...(Number.isFinite(requestedCarrierMinimumFanout)
-      ? { layering: { wholeCarrierMinimumFanout: requestedCarrierMinimumFanout } }
-      : {})
-  }
-  : undefined;
 const reports = [];
 
 for (const provider of providers) {
   const sourceGraph = buildSchematicGraph(module, {
-    moduleLibrary: design.modules, builtinCellRecognition: provider.id !== "simple-layered"
+    moduleLibrary: design.modules
   });
   console.error(`[${provider.id}] layout start`);
   const startedAt = performance.now();
-  const graph = await provider.layout(sourceGraph, provider.id === "simple-layered" && simpleLayoutPolicy
-    ? { layoutPolicy: simpleLayoutPolicy }
-    : {});
+  const graph = await layoutProductGraph(provider, sourceGraph);
   const elapsedMs = performance.now() - startedAt;
   console.error(`[${provider.id}] layout ${round(elapsedMs)} ms`);
   const validationStartedAt = performance.now();

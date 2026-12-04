@@ -14,7 +14,7 @@ test("mapped runner and standalone worker follow the product default and preserv
   const fixture = path.join(directory, "tiny_mapped.v");
   try {
     await writeFile(fixture, "module tiny(input a, output y); BUF_X1 u(.A(a), .Z(y)); endmodule\n");
-    for (const override of [undefined, "simple-layered"]) {
+    for (const override of [undefined, "elk-layered"]) {
       const env = { ...process.env, MAPPED_CASE_ROOT: directory, EXPECTED_MAPPED_CASES: "1",
         MAPPED_CASE_NO_COLLAPSE: "1", MAPPED_HARD_INVARIANTS: "1", MAPPED_CASE_TIMEOUT_MS: "45000" };
       delete env.MAPPED_CASE_PROVIDER;

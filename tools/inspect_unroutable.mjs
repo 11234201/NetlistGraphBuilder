@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { buildModuleWorkspace } from "../src/app/moduleWorkspace.js";
-import { SimpleLayeredLayoutProvider } from "../src/layout/layoutProvider.js";
-import { assignSimpleLevels } from "../src/layout/simpleLayering.js";
+import { getLayoutProvider } from "../src/layout/layoutProvider.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
 
 const source = await readFile(
@@ -13,6 +12,7 @@ const module = design.modules.find((item) => item.name === "tc") || design.modul
 const focusCell = process.argv[2] || "_1471_";
 const depth = Number(process.argv[3] || 3);
 
+const provider = getLayoutProvider();
 const workspace = await buildModuleWorkspace({
   module,
   viewMode: "focused",
@@ -21,14 +21,15 @@ const workspace = await buildModuleWorkspace({
   fanoutDepth: depth,
   useFanoutHubs: true,
   collapseLargeGroups: false,
-  layoutProvider: new SimpleLayeredLayoutProvider()
+  layoutProvider: provider
 });
 
 const sourceGraph = workspace.sourceGraph || workspace.graph;
-const levels = assignSimpleLevels(sourceGraph);
 const kindById = new Map(sourceGraph.nodes.map((node) => [node.id, node.kind || "unknown"]));
 const laidGraph = workspace.graph;
 const nodeById = new Map(laidGraph.nodes.map((node) => [node.id, node]));
+const levels = new Map(laidGraph.nodes.filter((node) => Number.isFinite(node.level))
+  .map((node) => [node.id, node.level]));
 
 const bad = laidGraph.edges.filter((edge) =>
   edge.routeKind === "unroutable" ||
@@ -67,6 +68,7 @@ for (const edge of sourceGraph.edges) {
 const longEdges = [...spanOf.values()].filter((span) => span > 1).length;
 
 console.log(JSON.stringify({
+  providerId: provider.id,
   focus: `cell:${focusCell}`,
   depth,
   unroutableCount: bad.length,

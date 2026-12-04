@@ -83,7 +83,7 @@ test("Netlist measurement resolves bubbles and reflow geometry before neutral la
   }
 });
 
-test("production workspace selects measured entry while Simple retains its original path", async () => {
+test("production workspace selects the active measured entry without raw compatibility geometry", async () => {
   const module = parseVerilog("module m(input a, output y); INV u(.A(a), .ZN(y)); endmodule").modules[0];
   const active = getLayoutProvider();
   let measuredCalls = 0;
@@ -94,8 +94,6 @@ test("production workspace selects measured entry while Simple retains its origi
   assert.equal(measuredCalls, 1);
   assert.equal(result.graph.layoutStatus, "routed");
   assert.equal(result.sourceGraph.nodes[0].portLayout, undefined);
-  const simple = buildModuleWorkspace({ module, layoutProvider: getLayoutProvider("simple-layered"), useFanoutHubs: false });
-  assert.equal(simple.autoGraph.nodes.some((node) => node.connectionOffsets || node.portLayout), false);
 });
 
 test("measured provider implementations cannot recreate semantic node geometry", () => {
