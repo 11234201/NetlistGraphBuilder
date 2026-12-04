@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { applyPositionedOverrides, canReusePositionedValidation } from "../../src/layout/positionedRouting.js";
+import { buildWireRoutes } from "../../src/layout/wireRoutes.js";
 
 test("only identified measured layouts opt into measured wire reconstruction after moving a node", () => {
   const graph = {
@@ -86,6 +87,33 @@ test("positioned overrides preserve untouched ELK nodes and reroute moved edges"
 test("positioned routing returns the original graph when no overrides exist", () => {
   const graph = { nodes: [], edges: [] };
   assert.equal(applyPositionedOverrides(graph), graph);
+});
+
+test("positioned rebasing preserves the provider edges and trees that were shared before translation", () => {
+  const nodes = [
+    { id: "a", kind: "input", label: "a", x: 0, y: 20, width: 40, height: 20 },
+    { id: "y", kind: "output", label: "y", x: 180, y: 20, width: 40, height: 20 },
+    { id: "b", kind: "input", label: "b", x: 0, y: 220, width: 40, height: 20 },
+    { id: "z", kind: "output", label: "z", x: 180, y: 220, width: 40, height: 20 }
+  ];
+  const edge = (source, target, y) => ({
+    id: source + target, source, target, sourcePin: source, targetPin: target, net: source, label: source,
+    points: [{ x: 40, y }, { x: 180, y }], labelPoint: { x: 110, y: y - 6 }
+  });
+  const edges = [edge("a", "y", 30), edge("b", "z", 230)];
+  const wireRoutes = buildWireRoutes(edges, { measuredRoutes: true });
+  const graph = { nodes, edges, wireRoutes, layoutProvider: "native-layered", width: 220, height: 240 };
+  const before = structuredClone(graph);
+  const nodePositions = new Map([["a", { x: -24, y: 20 }]]);
+  assert.equal(applyPositionedOverrides(graph, { nodePositions, maximumRerouteEdges: 0 }), null);
+  assert.deepEqual(graph, before);
+  // Only the affected route counts. The untouched component is still present.
+  const candidate = applyPositionedOverrides(graph, { nodePositions, maximumRerouteEdges: 1 });
+  assert.equal(candidate.layoutStatus, "routed");
+  assert.deepEqual(graph, before);
+  assert.deepEqual(candidate.edges.find(item => item.id === "bz").points, [{ x: 64, y: 230 }, { x: 204, y: 230 }]);
+  const tree = candidate.wireRoutes.find(item => item.logicalEdgeIds.includes("bz"));
+  assert.deepEqual(tree.segments[0].start, { x: 64, y: 230 });
 });
 
 test("positioned overrides refresh the shared final routing status", () => {

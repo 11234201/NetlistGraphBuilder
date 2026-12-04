@@ -1,6 +1,6 @@
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 1;
+export const NETLIST_BUS_PROJECTION_VERSION = 2;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection) return path;
@@ -257,31 +257,42 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId) {
     const id = `bus-${kind}:${terminalKey(nodeId, pin)}`;
     const commonPin = split ? "in" : "out";
     const descriptors = [{ pin: commonPin, direction: split ? "input" : "output", side: split ? "left" : "right", busWidth: width }];
+    const taps = [];
     const position = split ? "sourceSequencePosition" : "targetSequencePosition";
     const sorted = [...list].sort((a, b) => (a[position] ?? 0) - (b[position] ?? 0) ||
       (b.signalSpan?.left ?? 0) - (a.signalSpan?.left ?? 0) || compare(a.id, b.id));
     for (const [index, edge] of sorted.entries()) {
       const branchPin = String(index + 1);
       descriptors.push({ pin: branchPin, direction: split ? "output" : "input", side: split ? "right" : "left", busWidth: edge.busWidth || 1 });
+      taps.push({ pin: branchPin, signalLabel: edge.label || edge.net, rangeLabel: formatTapRange(edge.signalSpan) });
       if (split) { edge.source = id; edge.sourcePin = branchPin; }
       else { edge.target = id; edge.targetPin = branchPin; }
     }
     nodes.push({
       id, kind: "wiring", gateKind: kind, title: split ? "Split" : "Join",
       label: split ? "Split" : "Join", portDescriptors: descriptors, busWidth: width,
+      busAdapter: { nodeId, pin, commonPin, taps },
       ref: { name: id, displayName: split ? "Split" : "Join" }
     });
     const logicalEdgeIds = sorted.flatMap((edge) => edge.logicalEdgeIds || [edge.id]);
     const net = `${id}:trunk`;
+    const span = adapterTrunkSpan(sorted, width);
     edges.push({
       id: net, source: split ? nodeId : id, sourcePin: split ? pin : commonPin,
       target: split ? id : nodeId, targetPin: split ? commonPin : pin,
-      net, label: adapterTrunkLabel(sorted, width), busWidth: width, logicalEdgeIds
+      net: split && span ? `${span.signalId}[${span.left}:${span.right}]` : net,
+      ...(split && span ? { routingNet: net } : {}),
+      label: span ? formatBusRange(span) : `${width} bit`, busWidth: width, logicalEdgeIds
     });
   }
 }
 
-function adapterTrunkLabel(branches, width) {
+function formatTapRange(span) {
+  if (!Number.isSafeInteger(span?.left) || !Number.isSafeInteger(span?.right)) return null;
+  return span.left === span.right ? `[${span.left}]` : `[${span.left}:${span.right}]`;
+}
+
+function adapterTrunkSpan(branches, width) {
   const first = branches[0]?.signalSpan;
   const last = branches.at(-1)?.signalSpan;
   if (first?.rootName && last && Math.abs(last.right - first.left) + 1 === width) {
@@ -289,12 +300,12 @@ function adapterTrunkLabel(branches, width) {
     let next = first.left;
     for (const { signalSpan: span } of branches) {
       if (!span || span.signalId !== first.signalId || span.left !== next || (span.right - span.left) * step < 0 ||
-          span.width !== Math.abs(span.right - span.left) + 1) return `${width} bit`;
+          span.width !== Math.abs(span.right - span.left) + 1) return null;
       next = span.right + step;
     }
-    return formatBusRange({ ...first, right: last.right });
+    return { ...first, right: last.right };
   }
-  return `${width} bit`;
+  return null;
 }
 
 function compare(left, right) {

@@ -1,7 +1,7 @@
 import { normalizeLayoutPolicy } from "../layout/layoutPolicy.js";
-import { applyPositionedOverrides } from "../layout/positionedRouting.js";
 import { shiftWireRoutes } from "../layout/wireRoutes.js";
 import { MEASURED_GRAPH_CONTRACT } from "../contracts/measured_graph.js";
+import { placeNetlistBusJoins } from "../domains/netlist/netlist_bus_adapter_placement.js";
 
 export function layoutWorkspaceGraph(graph, options) {
   const layoutResult = layoutWorkspaceGraphAutomatically(graph, options);
@@ -25,7 +25,10 @@ export function layoutWorkspaceGraphAutomatically(graph, options) {
     signal: options.signal,
     jobId: options.jobId
   });
-  const finalize = (providerGraph) => addWorkspaceHeadroom(providerGraph, options.layoutPolicy);
+  const finalize = (providerGraph) => {
+    const positioned = addWorkspaceHeadroom(providerGraph, options.layoutPolicy);
+    return placeNetlistBusJoins(positioned, { initial: true, layoutPolicy: options.layoutPolicy, signal: options.signal });
+  };
   return isPromise(layoutResult) ? layoutResult.then(finalize) : finalize(layoutResult);
 }
 
@@ -48,13 +51,7 @@ export function addWorkspaceHeadroom(graph, layoutPolicy) {
 }
 
 export function applyWorkspaceOverrides(autoGraph, options = {}) {
-  return applyPositionedOverrides(autoGraph, {
-    layoutPolicy: options.layoutPolicy,
-    nodePositions: options.nodePositions,
-    nodeSizes: options.nodeSizes,
-    validate: options.validate,
-    expandNetGroups: options.expandNetGroups
-  });
+  return placeNetlistBusJoins(autoGraph, options);
 }
 
 function isPromise(value) {

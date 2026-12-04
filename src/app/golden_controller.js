@@ -110,9 +110,10 @@ export function createGoldenController({ state, elements, services, exportScene 
     warnLegacyCollapse(imported.display, services.logProcess, "golden.restore");
     applyLayoutGoldenState(state, imported, (value) => services.singleViewSession.importNavigation(value));
     const savedProjection = imported.projection;
-    const hasCurrentProjection = savedProjection?.version === NETLIST_BUS_PROJECTION_VERSION &&
+    const hasKnownProjection = Number.isInteger(savedProjection?.version) && savedProjection.version >= 1 &&
+      savedProjection.version <= NETLIST_BUS_PROJECTION_VERSION &&
       NETLIST_CONNECTION_MODES.includes(savedProjection.connectionMode);
-    if (hasCurrentProjection) {
+    if (hasKnownProjection) {
       services.singleViewSession.importState({ presentationPolicy: normalizeNetlistPresentationPolicy({
         ...state.presentationPolicy, ...imported.display.presentationPolicy, connectionMode: savedProjection.connectionMode
       }) });
@@ -135,16 +136,22 @@ export function createGoldenController({ state, elements, services, exportScene 
           documentId: state.document?.documentId, moduleName: module.name, skipped: imported.skippedAmbiguousGeometry, ...context
         });
         if (!workspace.goldenGeometryRecovery) {
-          if (!hasCurrentProjection) {
+          if (!hasKnownProjection || savedProjection.version !== NETLIST_BUS_PROJECTION_VERSION) {
             const ids = new Set(workspace.autoGraph.nodes.map((node) => node.id));
             const nodePositions = new Map([...state.nodePositions].filter(([id]) => ids.has(id)));
             const nodeSizes = new Map([...state.nodeSizes].filter(([id]) => ids.has(id)));
-            const skipped = state.nodePositions.size - nodePositions.size;
-            if (skipped || nodeSizes.size !== state.nodeSizes.size) {
+            const unmatched = state.nodePositions.size - nodePositions.size;
+            const hasUnmatchedGeometry = unmatched > 0 || nodeSizes.size !== state.nodeSizes.size;
+            if (hasUnmatchedGeometry) {
               services.singleViewSession.importState({ overrides: { nodePositions, nodeSizes, graphOverrides: state.graphOverrides } });
+            }
+            const skippedBusAdapters = imported.skippedBusAdapterGeometry || 0;
+            if (hasUnmatchedGeometry || skippedBusAdapters) {
               writeProcessLogSafely(services.logProcess, "info", "import", "Migrated compatible Golden coordinates", {
                 operation: "golden.restore", code: "golden.projection-migrated", fileName: label,
-                documentId: state.document?.documentId, moduleName: module.name, skipped,
+                documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
+                moduleName: module.name, projectionVersion: savedProjection?.version, skipped: unmatched + skippedBusAdapters,
+                ...(skippedBusAdapters ? { skippedBusAdapters } : {}),
                 outcome: "compatible-coordinates", ...context
               });
             }

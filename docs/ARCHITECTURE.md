@@ -368,7 +368,7 @@ AIG Search-first 会话保留完整源索引，空显示图跳过 DOT 投影与 
 
 `ViewSession.showPath` 独立于 Whole/Focused。候选工作区通过当前文档、会话和请求代次校验，渲染成功后提交查询和历史。Netlist Compare 左右侧分别持有端点。Netlist Golden v5 保存路径状态和连接投影，AIG 刷新存档使用 v2。恢复路径时核对来源指纹。
 
-Netlist 默认以总线显示连接。`netlist_bus_projection.js` 在查询后、测量前合并连续通道，按实际接线增加 Split 或 Join，并保留显示对象到源节点、边和信号区间的映射。Bits 模式使用同一份逻辑图的逐位端点，受连接细节预算约束。搜索、Inspect、Show Path 和时序查询使用源身份，通过投影映射定位画布。Golden 旧版几何须结合当前投影重新路由。
+Netlist 默认以总线显示连接。`netlist_bus_projection.js` 在查询后、测量前合并连续通道，派生保留位序的抽头和汇合点，并将显示对象映射回源节点、边和信号区间。`netlist_bus_adapter_placement.js` 用同一套正交路由和几何校验尝试将汇合点贴近目标引脚，工作区在合法几何上绘制 Scene。Bits 使用同一份逻辑图的逐位端点，受连接细节预算约束。搜索、Inspector、Show Path 和时序查询使用源身份，通过投影映射定位画布。旧 Golden 的派生连接图元按当前测量重新参与布线。
 
 报告展示由 `ui/show_path_report_model.js` 派生排序/筛选视图，`show_path_report_view.js` 持有局部选中项、筛选、排序及滚动窗口，`show_path_report.js` 负责安全文本格式化。这些状态不写入分析产物或 Session；虚拟滚动仅按动画帧更新有界行 DOM，排序/过滤只在相关输入变化时重算。行身份使用 endpoint key、实际对象 ID 和 display ID，保留多输出端点的区分。显示层不扩大分析端点预算；界面连续滚动，远程 `path report --page-number` 和 `ui page path-report` 保留每页 20 项的兼容接口，页内数据取当前排序/筛选结果。报告筛选、排序、滚动及复制失败由 Show Path UI 操作边界记录原异常和工作区归属；渲染失败时数据索引与可操作 DOM 必须保持同一版本。
 

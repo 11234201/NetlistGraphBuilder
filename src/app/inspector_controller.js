@@ -8,17 +8,15 @@ import { renderCompareSelectionHighlights } from "./compare_selection_highlights
 import {
   getTimingBadgeChoices,
   renderTimingPanel,
-  renderNetTimingPanel,
   bindTimingPanel,
   isTimingBadgePosition,
   updateTimingBadgeChoices
 } from "../ui/timingPanel.js";
 import { renderEmptySelection, renderObjectDetails, bindObjectDetailsPanel } from "../ui/objectDetailsPanel.js";
-import { inspectGraphNode, inspectGraphNet } from "../analysis/graphInspector.js";
+import { inspectGraphNet, inspectGraphNode } from "../analysis/graphInspector.js";
 import { renderAdjustPanel, bindAdjustPanel } from "../ui/adjustPanel.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
-import { renderNetRoutingPanel, bindNetRoutingPanel } from "../ui/net_routing_panel.js";
-import { createNetlistPortInspection } from "./netlist_port_inspection.js";
+import { createNetlistPortInspection, renderNetInspection } from "./netlist_object_inspection.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -259,22 +257,15 @@ export function createInspectorController({ state, elements, services, netRoutin
   function renderNetSelection(netName, side = null) {
     inspectAnalysis?.(side, null);
     services.updateCellDefinitionControls(null);
-    elements.details.className = "details-block";
-    const activeGraph = readFullGraph(side);
-    const netTiming = activeGraph?.netTiming?.[netName] || null;
-    const inspection = inspectGraphNet(activeGraph, netName, {
-      signalRange: activeGraph?.edges.some(edge => edge.net === netName) ? null : resolveGraphSignalRange(activeGraph, netName),
+    const graph = readFullGraph(side);
+    const signalRange = graph && !graph.edges.some(edge => edge.net === netName)
+      ? resolveGraphSignalRange(graph, netName) : null;
+    const inspection = inspectGraphNet(graph, netName, { signalRange,
       hierarchyContext: side ? null : currentHierarchyInspectionContext()
     });
-    const label = inspection.summary.find(([key]) => key === "Name")?.[1] || netName;
-    elements.details.innerHTML = `${renderObjectDetails(inspection, {
-      ...inspectionOptions({ kind: "net", id: netName, label, ref: { name: netName } }, side),
-      connectionTools: netRouting && netName ? renderNetRoutingPanel(netRouting.isEnabled(netName, side)) : ""
-    })}${renderNetTimingPanel(netTiming)}`;
-    bindObjectDetailsPanel(elements.details, inspection);
-    if (netRouting && netName) bindNetRoutingPanel(elements.details, (enabled) => {
-      netRouting.setEnabled(netName, enabled, side);
-      renderNetSelection(netName, side);
+    renderNetInspection({ details: elements.details, inspection, netName, side,
+      netTiming: graph?.netTiming?.[netName], netRouting: signalRange ? null : netRouting,
+      readOptions: inspectionOptions, onRoutingChange: () => renderNetSelection(netName, side)
     });
   }
 

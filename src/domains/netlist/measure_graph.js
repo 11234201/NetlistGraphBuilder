@@ -2,6 +2,7 @@ import { measureLegacyLayoutGraph } from "../../layout/legacy_measurement.js";
 import { normalizeLayoutPolicy } from "../../layout/layoutPolicy.js";
 import { normalizeNetlistPresentationPolicy } from "./netlist_presentation_policy.js";
 import { prepareNetlistSymbolGeometry } from "./netlist_symbol_strategy.js";
+import { prepareBusAdapterGeometry } from "./netlist_bus_adapter_geometry.js";
 
 const COMPACT_BOUNDARIES = new Set(["input", "output", "focus-input", "focus-output"]);
 
@@ -14,5 +15,6 @@ export function measureNetlistGraph(graph, options = {}) {
     .map(node => [node.id, { vertical }]));
   const { gateSymbolMode } = normalizeNetlistPresentationPolicy(options.presentationPolicy);
   return measureLegacyLayoutGraph(graph, { ...options, nodeSpacing, respectExistingSize: false,
-    prepareNodeGeometry: (node, pitch) => prepareNetlistSymbolGeometry(node, gateSymbolMode, pitch) });
+    prepareNodeGeometry: (node, pitch) =>
+      prepareBusAdapterGeometry(node) ?? prepareNetlistSymbolGeometry(node, gateSymbolMode, pitch) });
 }

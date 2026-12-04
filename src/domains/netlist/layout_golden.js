@@ -6,6 +6,8 @@ import { normalizeFocusedRootIds as normalizePolicyRoots } from "../../foundatio
 import { isObjectRef } from "../../contracts/object_ref.js";
 import { NETLIST_BUS_PROJECTION_VERSION } from "./netlist_bus_projection.js";
 
+const COMPACT_BUS_ADAPTER_PROJECTION_VERSION = 2;
+
 export function createLayoutGolden(graph, options = {}) {
   const identity = options.identity || {};
   const display = options.layoutOptions?.display;
@@ -79,13 +81,23 @@ export function parseLayoutGolden(value) {
 
 export function getLayoutGoldenState(value) {
   const golden = parseLayoutGolden(value);
+  const projection = golden.version >= 5 && isRecord(golden.projection) ? {
+    connectionMode: golden.projection.connectionMode, version: golden.projection.version
+  } : { connectionMode: "legacy", version: 0 };
   const nodePositions = new Map();
   const nodeSizes = new Map();
   const ambiguousGeometry = new Set();
+  const legacyBusAdapters = new Set();
+  const hasLegacyBusGeometry = Number.isInteger(projection.version) && projection.version < COMPACT_BUS_ADAPTER_PROJECTION_VERSION &&
+    projection.connectionMode !== "bits";
 
   for (const node of golden.nodes) {
     if (!isRecord(node) || typeof node.id !== "string" || node.id.length === 0) continue;
     if (golden.version >= 5 && node.stableGeometry === false) { ambiguousGeometry.add(node.id); continue; }
+    if (hasLegacyBusGeometry && (node.id.startsWith("bus-split:") || node.id.startsWith("bus-join:"))) {
+      legacyBusAdapters.add(node.id);
+      continue;
+    }
     const x = finiteNumber(node.x);
     const y = finiteNumber(node.y);
     if (x !== null && y !== null) nodePositions.set(node.id, { x, y });
@@ -93,7 +105,7 @@ export function getLayoutGoldenState(value) {
     const height = finiteNumber(node.height);
     if (width !== null && height !== null) nodeSizes.set(node.id, { width, height });
   }
-  if (nodePositions.size === 0 && golden.nodes.length && !ambiguousGeometry.size) {
+  if (nodePositions.size === 0 && golden.nodes.length && !ambiguousGeometry.size && !legacyBusAdapters.size) {
     throw new Error("Golden does not contain valid node positions");
   }
 
@@ -109,9 +121,7 @@ export function getLayoutGoldenState(value) {
 
   return {
     golden,
-    projection: golden.version >= 5 && isRecord(golden.projection) ? {
-      connectionMode: golden.projection.connectionMode, version: golden.projection.version
-    } : { connectionMode: "legacy", version: 0 },
+    projection,
     identity: {
       domainId: golden.domainId || "netlist",
       documentId: typeof golden.documentId === "string" ? golden.documentId : null,
@@ -128,6 +138,7 @@ export function getLayoutGoldenState(value) {
     nodePositions,
     nodeSizes,
     ...(ambiguousGeometry.size ? { skippedAmbiguousGeometry: ambiguousGeometry.size } : {}),
+    ...(legacyBusAdapters.size ? { skippedBusAdapterGeometry: legacyBusAdapters.size } : {}),
     layoutPolicy: isRecord(layoutOptions.layoutPolicy)
       ? normalizeLayoutPolicy(layoutOptions.layoutPolicy)
       : null,

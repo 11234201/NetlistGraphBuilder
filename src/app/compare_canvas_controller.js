@@ -11,6 +11,7 @@ import { paintSchematicViewport, schematicViewportRect } from "../ui/schematic_v
 import { buildAdjustedView } from "../application/adjusted_view.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { getLayoutProvider } from "../layout/layoutProvider.js";
+import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -173,6 +174,7 @@ export function createCompareCanvasController({ state, elements, services }) {
       nodePositions: state.compare.nodePositions[side],
       nodeSizes: state.compare.nodeSizes[side],
       layoutPolicy: state.layoutPolicy,
+      applyOverrides: applyWorkspaceOverrides,
       createScene: (graph) => createNetlistScene(graph, { presentationPolicy: services.compareViewSessions.readState(side).presentationPolicy })
     });
     state.compare.graphs[side] = graph;

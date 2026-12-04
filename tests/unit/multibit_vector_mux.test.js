@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { normalizeGraphAliases } from "../../src/analysis/aliasNormalizer.js";
+import { inspectGraphNet } from "../../src/analysis/graphInspector.js";
 import { buildCompareWorkspace } from "../../src/app/compareWorkspace.js";
 import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
-import { createEmptyCellConfig, setCellConfigDefinition } from "../../src/infer/cellConfig.js";
+import { findGraphNetEdges, resolveGraphSignalRange } from "../../src/domains/netlist/graph_object_refs.js";
+import { projectNetlistPath } from "../../src/domains/netlist/netlist_bus_projection.js";
+import { netlistPathIndex, netPathKey, signalPathKey } from "../../src/domains/netlist/show_path.js";
+import { createEmptyCellConfig, parseCellConfig, setCellConfigDefinition } from "../../src/infer/cellConfig.js";
 import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
@@ -29,6 +33,70 @@ test("the original vector MUX netlist preserves both ordered output lanes and th
   assert.deepEqual(connections(graph, "w10[1]"), [["cell:u3", "Y{1}", "cell:q_reg_1_", "next_state"]]);
   assert.deepEqual(connections(graph, "sig"), [["input:sig", "sig", "cell:u3", "B{0}"]]);
   assert.ok(graph.nodes.every((node) => node.kind !== "implicit"));
+});
+
+test("the Buses canvas traces each u5 output bit through only its own Split and Join branches", async () => {
+  const configInput = await readFile(new URL("../fixtures/multibit/01_vector_mux_cell_config.json", import.meta.url), "utf8");
+  const cellConfig = parseCellConfig(configInput);
+  const { graph, fullGraph } = await buildModuleWorkspace({
+    module: parse(), cellConfig, layoutProvider: getLayoutProvider(), presentationPolicy: { connectionMode: "bus" }
+  });
+  const source = graph.nodes.find(({ id }) => id === "cell:u5");
+  assert.equal(source.operatorInfo.provenance, "premapped");
+  const trunk = graph.edges.find(({ source, sourcePin, label }) => source === "cell:u5" && sourcePin === "Y" && label === "w12[1:0]");
+  const split = graph.nodes.find(({ id }) => id === trunk?.target);
+  assert.equal(split?.gateKind, "split");
+  const joinTrunk = graph.edges.find(({ target, targetPin }) => target === "cell:u3" && targetPin === "B");
+  const join = graph.nodes.find(({ id }) => id === joinTrunk?.source);
+  assert.equal(join?.gateKind, "join");
+  const carrier = "w12[1:0]";
+  assert.equal(trunk.net, carrier);
+  assert.equal(trunk.routingNet, trunk.id);
+  const carrierRange = resolveGraphSignalRange(fullGraph, carrier);
+  assert.deepEqual(carrierRange, { signalId: "w12", left: 1, right: 0 });
+  const carrierInspection = inspectGraphNet(fullGraph, carrier, { signalRange: carrierRange });
+  assert.equal(new Map(carrierInspection.summary).get("Name"), carrier);
+  assert.ok(carrierInspection.connections.every(({ netTarget }) => netTarget.name === carrier));
+  assert.deepEqual(new Set(carrierInspection.connections.filter(({ pin }) => pin === "load")
+    .flatMap(({ peerTargets }) => peerTargets.map(peer => peer.id))), new Set(["cell:u3", "cell:q2_reg"]));
+  const index = netlistPathIndex(fullGraph);
+  const cases = [
+    { lane: 1, sourcePin: "Y{1}", target: "cell:u3", targetPin: "B{1}", displayTarget: join.id, extraTrunk: joinTrunk },
+    { lane: 0, sourcePin: "Y{0}", target: "cell:q2_reg", targetPin: "next_state", displayTarget: "cell:q2_reg" }
+  ];
+  for (const [position, item] of cases.entries()) {
+    const net = `w12[${item.lane}]`, other = cases[1 - position];
+    const range = resolveGraphSignalRange(fullGraph, net);
+    assert.deepEqual(range, { signalId: "w12", left: item.lane, right: item.lane });
+    const inspection = inspectGraphNet(fullGraph, net, { signalRange: range });
+    assert.equal(inspection.partial, false);
+    assert.equal(new Map(inspection.summary).get("Name"), net);
+    assert.ok(inspection.connections.every(({ netTarget }) => netTarget.name === net));
+    assert.deepEqual(inspection.connections.map(({ pin, proof, peerTargets }) => [pin, proof.kind, peerTargets.map(peer => peer.id)]),
+      [["driver", "exact-slot", ["cell:u5"]], ["load", "exact-slot", [item.target]]]);
+    assert.deepEqual(inspection.signalConnections.drivers.matches[0].projections.map(({ pin }) => pin), [item.sourcePin]);
+    assert.deepEqual(inspection.signalConnections.loads.matches[0].projections.map(({ pin }) => pin), [item.targetPin]);
+
+    const branch = graph.edges.find(({ source, target, signalSpan }) => source === split.id && target === item.displayTarget &&
+      signalSpan?.signalId === "w12" && signalSpan.left === item.lane && signalSpan.right === item.lane);
+    assert.ok(branch?.points.length > 1, net);
+    const expected = new Set([trunk.id, branch.id, ...(item.extraTrunk ? [item.extraTrunk.id] : [])]);
+    assert.deepEqual(new Set(findGraphNetEdges(graph, net).map(({ id }) => id)), expected);
+
+    const terminal = ({ target, targetPin }) => JSON.stringify(["pin", target, targetPin]);
+    const showPath = { enabled: true, starts: [signalPathKey(range)], ends: [terminal(item)] };
+    const path = index.query(showPath);
+    assert.equal(path.status, "complete");
+    assert.equal(path.edgeIds.size, 1);
+    assert.deepEqual(index.query({ ...showPath, starts: [netPathKey(net)] }).edgeIds, path.edgeIds);
+    assert.deepEqual(projectNetlistPath(graph, path).edgeIds, expected);
+    assert.equal(index.query({ ...showPath, ends: [terminal(other)] }).status, "no-path");
+  }
+  const sig = findGraphNetEdges(graph, "sig");
+  assert.deepEqual(sig.map(({ source, target }) => [source, target]), [["input:sig", join.id], [join.id, "cell:u3"]]);
+  const carrierEdges = findGraphNetEdges(graph, carrier);
+  assert.equal(carrierEdges.length, 4);
+  assert.ok(carrierEdges.every(({ source }) => source !== "input:sig"));
 });
 
 test("configured black boxes preserve the same signal topology and exact Y lane mapping", () => {

@@ -29,9 +29,45 @@ await runBrowserTest(async ({ browser, url }) => {
     await status.filter({ hasText: `Loaded Golden ${name}` }).waitFor();
   }
 
+  const premapping = await readFile(new URL("../fixtures/multibit/01_vector_mux_cell_config.json", import.meta.url), "utf8");
+  await page.locator("#cellConfigInput").setInputFiles(file("vector-mux-config.json", premapping));
+  await status.filter({ hasText: "Imported Cell Config vector-mux-config.json" }).waitFor();
   await sourceInput.setInputFiles(file("vector_mux.v", await fixture("01_vector_mux")));
   await canvas.locator('[data-node-id="cell:u5"]').waitFor();
   const mux = await saveCurrent();
+  const adapters = mux.nodes.filter(({ id }) => id.startsWith("bus-split:") || id.startsWith("bus-join:"));
+  assert.ok(adapters.length > 0);
+  const adapterIds = new Set(adapters.map(({ id }) => id));
+  const legacyBoxes = { ...mux, projection: { version: 1, connectionMode: "bus" },
+    layoutOptions: { ...mux.layoutOptions, display: { ...mux.layoutOptions.display,
+      presentationPolicy: { gateSymbolMode: "conventional", connectionMode: "bus" } } },
+    nodes: mux.nodes.map(node => adapterIds.has(node.id) ? { ...node, x: 10, y: 10, width: 200, height: 100 } : node)
+  };
+  await load("legacy-bus-boxes.json", legacyBoxes);
+  const restoreStatus = await status.textContent();
+  assert.equal(await page.locator("#gateSymbolModeSelect").inputValue(), "conventional");
+  assert.equal(await page.locator("#netlistConnectionModeSelect").inputValue(), "bus");
+  const restored = await saveCurrent();
+  const geometryById = new Map(restored.nodes.map(({ id, ...geometry }) => [id, geometry]));
+  for (const { id, width, height } of adapters) {
+    assert.deepEqual([geometryById.get(id).width, geometryById.get(id).height], [width, height]);
+  }
+  const u5 = mux.nodes.find(({ id }) => id === "cell:u5");
+  assert.deepEqual([geometryById.get(u5.id).x, geometryById.get(u5.id).y], [u5.x, u5.y]);
+  if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
+  const migratedBoxes = page.locator("#processLogList li").filter({ hasText: "Migrated compatible Golden coordinates" }).last();
+  assert.ok(await migratedBoxes.count(), restoreStatus);
+  await migratedBoxes.locator("summary").click();
+  const migrationDetails = JSON.parse(await migratedBoxes.locator("pre").textContent());
+  assert.equal(migrationDetails.skippedBusAdapters, adapters.length);
+  assert.equal(migrationDetails.projectionVersion, 1);
+  const logDownload = page.waitForEvent("download");
+  await page.locator("#exportProcessLogButton").click();
+  const log = await readFile(await (await logDownload).path(), "utf8");
+  const exportedMigration = log.trim().split("\n").map(line => JSON.parse(line)).find(entry =>
+    entry.details?.code === "golden.projection-migrated" && entry.details.fileName === "legacy-bus-boxes.json");
+  assert.deepEqual(exportedMigration?.details, migrationDetails);
+
   const legacyMux = { ...mux, version: 3, projection: undefined,
     layoutOptions: { ...mux.layoutOptions, display: { viewMode: "whole" } },
     nodes: [...mux.nodes, { id: "implicit:w12_0_", x: 15, y: 15, width: 90, height: 46 }],

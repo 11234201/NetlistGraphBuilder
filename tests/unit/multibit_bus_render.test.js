@@ -89,6 +89,41 @@ test("Split/Join measurements reserve real pin pitch and retain compact widths t
   }
 });
 
+test("projected bus taps use their measured contacts, safe labels and compact SVG rails", async () => {
+  const graph = wiringGraph();
+  graph.nodes[1].busAdapter = { nodeId: "source", pin: "a", commonPin: "in", taps: [
+    { pin: "1", signalLabel: 'a<unsafe>"&[12:5]', rangeLabel: "[12:5]" },
+    { pin: "2", signalLabel: "a[4:1]", rangeLabel: "[4:1]" },
+    { pin: "3", signalLabel: "a[0]", rangeLabel: "[0]" }
+  ] };
+  graph.nodes[2].busAdapter = { nodeId: "target", pin: "y", commonPin: "out", taps: [
+    { pin: "1" }, { pin: "2" }, { pin: "3" }
+  ] };
+  for (const provider of providers()) {
+    const positioned = await provider.layoutMeasured(measureNetlistGraph(graph));
+    assert.equal(positioned.validationMetrics.total, 0, provider.id);
+    const split = positioned.nodes.find(node => node.id === "split");
+    const join = positioned.nodes.find(node => node.id === "join");
+    assert.ok(split.width < 60 && split.height < 90);
+    assert.ok(join.width < 30 && join.height < 45);
+    const glyph = createNetlistNodePrimitive(split);
+    assert.ok(glyph.children.some(item => item.tag === "path" && item.attributes.class === "node-shape"));
+    const taps = glyph.children.filter(item => Object.hasOwn(item.attributes || {}, "data-tap-pin"));
+    assert.deepEqual(taps.map(item => item.attributes["data-tap-range"]), ["[12:5]", "[4:1]", "[0]"]);
+    for (const tap of taps) {
+      const contact = getConnectionPoint(split, tap.attributes["data-tap-pin"], "source");
+      const lead = tap.children.find(item => item.tag === "line");
+      const round = value => Math.round(value * 10) / 10;
+      assert.deepEqual([lead.attributes.x2, lead.attributes.y2], [round(contact.x), round(contact.y)]);
+    }
+    const svg = renderSchematicSvg(positioned);
+    assert.match(svg, /<title>a&lt;unsafe&gt;"&amp;\[12:5\]<\/title>/);
+    assert.match(createStandaloneSvg(svg), /class="bus-tap-label"/);
+    const plan = createProgressiveSchematicRenderPlan(positioned);
+    assert.equal(plan.renderNodes(1, 2).join(""), serializeSvgPrimitive(glyph));
+  }
+});
+
 test("large whole buses remain one edge and two nodes at AL and ELK measurement/layout/Scene boundaries", async () => {
   for (const provider of providers()) {
     const graph = wiringGraph();

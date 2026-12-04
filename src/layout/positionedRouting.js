@@ -24,6 +24,8 @@ import { getNetGroupKey } from "./layoutTopology.js";
 import { finalizeLayoutGraph } from "./layoutValidator.js";
 import { resizeMeasuredPorts } from "./measured_geometry.js";
 
+// An optional candidate may bound its precise invalidated route set. A null
+// result means the budget declined the candidate before local routing began.
 export function applyPositionedOverrides(positionedGraph, options = {}) {
   const nodePositions = normalizeNodeOverrides(options.nodePositions);
   const nodeSizes = normalizeNodeOverrides(options.nodeSizes);
@@ -31,11 +33,10 @@ export function applyPositionedOverrides(positionedGraph, options = {}) {
 
   const cellPinPitch = options.layoutPolicy?.spacing?.cellPinPitch;
   const margin = options.layoutPolicy?.spacing?.margin || 48;
-  const nodes = applyNodeOverrides(positionedGraph.nodes, nodePositions, nodeSizes, cellPinPitch);
+  const { nodes, changedNodeIds } = applyNodeOverrides(positionedGraph.nodes, nodePositions, nodeSizes, cellPinPitch,
+    positionedGraph.layoutStatus === "routed");
+  if (!changedNodeIds.size) return positionedGraph;
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
-  const nodeIndex = createNodeSpatialIndex(nodes);
-  const verticalBounds = getNodeVerticalBounds(nodes);
-  const changedNodeIds = new Set([...nodePositions.keys(), ...nodeSizes.keys()]);
   const changedNodes = nodes.filter((node) => changedNodeIds.has(node.id));
   const initialRerouteEdgeIds = collectRerouteEdgeIds(
     positionedGraph.edges,
@@ -48,6 +49,9 @@ export function applyPositionedOverrides(positionedGraph, options = {}) {
       positionedGraph.edges,
       initialRerouteEdgeIds
     );
+  if (rerouteEdgeIds.size > (options.maximumRerouteEdges ?? Infinity)) return null;
+  const nodeIndex = createNodeSpatialIndex(nodes);
+  const verticalBounds = getNodeVerticalBounds(nodes);
   const affectedNetGroupKeys = new Set(
     positionedGraph.edges
       .filter((edge) => rerouteEdgeIds.has(edge.id))
@@ -101,12 +105,12 @@ export function applyPositionedOverrides(positionedGraph, options = {}) {
     routedById.set(edge.id, routedEdge);
   }
   const routedEdges = positionedGraph.edges.map((edge) => routedById.get(edge.id) || edge);
-  const edges = placeWireLabelsIncremental(routedEdges, nodes, {
+  let edges = placeWireLabelsIncremental(routedEdges, nodes, {
     compareEdges,
     previousEdges: positionedGraph.edges,
     affectedEdgeIds: rerouteEdgeIds
   });
-  const wireRoutes = updateWireRoutes(
+  let wireRoutes = updateWireRoutes(
     edges,
     positionedGraph.wireRoutes,
     affectedNetGroupKeys,
@@ -114,10 +118,14 @@ export function applyPositionedOverrides(positionedGraph, options = {}) {
         positionedGraph.layoutProvider === "elk-layered" }
   );
   const bounds = computeBoundsWithRoutes(nodes, edges, wireRoutes);
-  translateLayoutGeometry(nodes, edges, wireRoutes, {
-    x: Math.max(0, -bounds.left),
-    y: Math.max(0, -bounds.top)
-  });
+  const translation = { x: Math.max(0, -bounds.left), y: Math.max(0, -bounds.top) };
+  if (translation.x || translation.y) {
+    // Incremental routing can share untouched edges/trees with the provider.
+    // Rebase writable frames before translating or discarding a candidate.
+    edges = edges.map(edge => ({ ...edge }));
+    wireRoutes = wireRoutes.map(route => ({ ...route }));
+    translateLayoutGeometry(nodes, edges, wireRoutes, translation);
+  }
   const normalizedBounds = computeBoundsWithRoutes(nodes, edges, wireRoutes);
   const safeExtent = computeSafeLayoutExtent(normalizedBounds, margin);
   const adjustedGraph = {
@@ -147,18 +155,29 @@ function getOwnedRouteSegments(edge) {
     .map((segment) => ({ ...segment, physicalOwner, netGroupKey: physicalOwner }));
 }
 
-function applyNodeOverrides(nodes, nodePositions, nodeSizes, cellPinPitch) {
-  return nodes.map((node) => {
+function applyNodeOverrides(nodes, nodePositions, nodeSizes, cellPinPitch, hasValidatedGeometry) {
+  const changedNodeIds = hasValidatedGeometry ? new Set() : new Set([...nodePositions.keys(), ...nodeSizes.keys()]);
+  const nextNodes = nodes.map(node => {
     const position = nodePositions.get(node.id);
     const size = nodeSizes.get(node.id);
-    const next = {
-      ...node,
-      x: position?.x ?? node.x,
-      y: position?.y ?? node.y,
-      width: size?.width ?? node.width,
-      height: size?.height ?? node.height
-    };
-    next.ports = next.portLayout ? resizeMeasuredPorts(next) : buildNodePorts(next, next, cellPinPitch);
-    return next;
+    if (hasValidatedGeometry) {
+      if ((position?.x ?? node.x) === node.x && (position?.y ?? node.y) === node.y &&
+          (size?.width ?? node.width) === node.width && (size?.height ?? node.height) === node.height) return { ...node };
+      changedNodeIds.add(node.id);
+    }
+    return getNodeOverrideGeometry(node, position, size, cellPinPitch);
   });
+  return { nodes: nextNodes, changedNodeIds };
+}
+
+export function getNodeOverrideGeometry(node, position, size, cellPinPitch) {
+  const next = {
+    ...node,
+    x: position?.x ?? node.x,
+    y: position?.y ?? node.y,
+    width: size?.width ?? node.width,
+    height: size?.height ?? node.height
+  };
+  next.ports = next.portLayout ? resizeMeasuredPorts(next) : buildNodePorts(next, next, cellPinPitch);
+  return next;
 }

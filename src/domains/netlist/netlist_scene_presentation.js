@@ -2,6 +2,7 @@ import { getLeafDisplayName, getPortDisplayLabel } from "../../layout/nodeGeomet
 import { svgElement, svgText } from "../../render/svg_scene_renderer.js";
 import { createOperatorSymbolPrimitives } from "./operator_symbol_primitives.js";
 import { resolvePositionedNetlistNodeSymbol } from "./netlist_symbol_strategy.js";
+import { createBusAdapterPrimitive } from "./netlist_bus_adapter_scene.js";
 
 export function createNetlistNodePrimitive(node, presentationPolicy = {}) {
   return withSelectionOutline(createNodePrimitive(node, presentationPolicy));
@@ -18,6 +19,7 @@ function createNodePrimitive(node, presentationPolicy) {
 }
 
 function createWiringPrimitive(node) {
+  if (node.busAdapter) return createBusAdapterPrimitive(node, nodeAttributes(node, `node wiring ${node.gateKind} bus-adapter`));
   const { x, y, width, height } = node;
   const widthText = node.busWidth > 1 ? `; ${node.busWidth}-bit bus` : "";
   return svgElement("g", { ...nodeAttributes(node, `node wiring ${node.gateKind}`),

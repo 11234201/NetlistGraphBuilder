@@ -5,6 +5,7 @@ import { findModuleOccurrences, buildModuleHierarchy } from "../domains/netlist/
 import { startCanvasNodeDrag } from "../ui/canvas_node_drag_controller.js";
 import { buildAdjustedView } from "../application/adjusted_view.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
+import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -176,6 +177,7 @@ export function createCanvasController({ state, elements, services }) {
       nodePositions: state.nodePositions,
       nodeSizes: state.nodeSizes,
       layoutPolicy: state.layoutPolicy,
+      applyOverrides: applyWorkspaceOverrides,
       createScene: (graph) => createNetlistScene(graph, { presentationPolicy: state.presentationPolicy })
     });
     state.graph = adjusted.graph;

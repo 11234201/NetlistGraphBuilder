@@ -22,6 +22,10 @@ const EXPORT_CSS = `
 .node.focus-input .node-shape, .node.focus-output .node-shape { fill: #f5f3ff; stroke: #7c3aed; stroke-dasharray: 5 3; }
 .gate-kind { font-size: 12px; font-weight: 700; fill: #111827; }
 .gate-kind.operator-notation { font-size: 19px; }
+.node.bus-adapter .node-shape { fill: none; stroke-width: 3; }
+.bus-adapter-lead { stroke: #334155; }
+.bus-adapter-junction { fill: #334155; }
+.bus-tap-label { font-size: 9px; fill: #334155; }
 .node-label { font-size: 11px; fill: #475569; }
 .node-meta { font-size: 8px; fill: #687789; }
 .pin-label { font-size: 9px; fill: #64748b; }

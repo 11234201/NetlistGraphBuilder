@@ -229,3 +229,20 @@ test("Single and Compare Inspector show the selected declaration group or origin
   assert.match(details.innerHTML, /data-selection-label[^>]*>a<\/strong>/);
   assert.ok(details.innerHTML.includes("a[3]"));
 });
+
+test("Inspector retains the exact range selection and offers routing control for an individually routed net", () => {
+  const { module, bits, bus } = graphs(), state = createAppState(DEFAULT_LAYOUT_POLICY);
+  state.currentModule = module; state.fullGraph = bits; state.graph = bus;
+  const details = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  const routed = [];
+  const inspector = createInspectorController({ state, elements: { details },
+    services: { updateCellDefinitionControls() {} },
+    netRouting: { isEnabled(name) { routed.push(name); return true; } } });
+  inspector.renderNetSelection("a[2:1]");
+  assert.match(details.innerHTML, /data-selection-label[^>]*>a\[2:1\]<\/strong>/);
+  assert.match(details.innerHTML, /data-selection-target-name="a\[2:1\]"/);
+  assert.doesNotMatch(details.innerHTML, /data-route-net/);
+  inspector.renderNetSelection("a[1]");
+  assert.match(details.innerHTML, /data-route-net/);
+  assert.deepEqual(routed, ["a[1]"]);
+});

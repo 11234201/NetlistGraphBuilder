@@ -226,7 +226,7 @@ function describeTraversal(label, cone, nodeById, rootCount = 1) {
 export function inspectGraphNet(graph, netName, options = {}) {
   if (options.signalRange) {
     const query = getSignalConnectionQuery(graph);
-    if (query) return inspectSignalRange(graph, netName, options.signalRange, query.query(options.signalRange));
+    if (query) return inspectSignalRange(graph, options.signalRange, query.query(options.signalRange));
   }
   const edges = graph?.edges.filter((edge) => edge.net === netName) || [];
   const nodeById = new Map(graph?.nodes.map((node) => [node.id, node]) || []);
@@ -280,10 +280,14 @@ export function inspectGraphNet(graph, netName, options = {}) {
   };
 }
 
-function inspectSignalRange(graph, netName, signalRange, result) {
+function inspectSignalRange(graph, signalRange, result) {
   const nodes = new Map((graph.nodes || []).map(node => [node.id, node]));
-  const label = `${netName || signalRange.signalId}[${signalRange.left}:${signalRange.right}]`;
-  const target = { ...createNetTarget(signalRange.signalId, label), signalRange: { ...signalRange } };
+  const { signalId, left, right } = signalRange;
+  const suffix = left === right ? `[${left}]` : `[${left}:${right}]`;
+  const span = (graph.edges || []).find(edge => edge.signalSpan?.signalId === signalId)?.signalSpan;
+  const displayName = String(span?.rootDisplayName || span?.rootName || signalId || "");
+  const label = `${displayName}${displayName.startsWith("\\") ? " " : ""}${suffix}`;
+  const target = { ...createNetTarget(`${signalId}${suffix}`, label), signalRange: { ...signalRange } };
   const rows = (matches, direction) => matches.map(match => {
     const endpoints = match.projections.length ? match.projections : [match.endpoint];
     const peers = uniqueTargets(endpoints.map(endpoint => createNodeTarget(nodes.get(endpoint?.nodeId), endpoint?.pin)));

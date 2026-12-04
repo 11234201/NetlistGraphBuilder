@@ -162,3 +162,38 @@ test("Golden automatic recovery still completes when its warning sink fails", as
   await completion;
   assert.equal(fixture.state.nodePositions.size, 0);
 });
+
+test("projection v1 skips box geometry only for bus adapters and restores known display preferences", async () => {
+  const entries = [];
+  const fixture = await goldenControllerFixture((...entry) => entries.push(entry));
+  const { golden } = fixture.imported;
+  const adapterIds = ['bus-split:["cell:u","Y"]', 'bus-join:["output:y","y"]'];
+  const oldGolden = { ...golden, version: 5, projection: { version: 1, connectionMode: "bus" },
+    nodes: [...golden.nodes, ...adapterIds.map(id => ({ id, kind: "wiring", x: 1, y: 1, width: 200, height: 100 }))],
+    layoutOptions: { ...golden.layoutOptions, display: { ...golden.layoutOptions.display,
+      presentationPolicy: { gateSymbolMode: "conventional", connectionMode: "bus" } } }
+  };
+  const imported = getLayoutGoldenState(oldGolden);
+  assert.equal(imported.skippedBusAdapterGeometry, 2);
+  assert.deepEqual([...imported.nodePositions], [...fixture.imported.nodePositions]);
+  assert.deepEqual([...imported.nodeSizes], [...fixture.imported.nodeSizes]);
+  const current = getLayoutGoldenState({ ...oldGolden, projection: { version: 2, connectionMode: "bus" } });
+  assert.equal(current.skippedBusAdapterGeometry, undefined);
+  assert.ok(adapterIds.every(id => current.nodePositions.has(id) && current.nodeSizes.has(id)));
+
+  const completion = fixture.controller.loadLayoutGoldenImpl(imported, "boxes.json");
+  assert.equal(fixture.state.presentationPolicy.gateSymbolMode, "conventional");
+  assert.equal(fixture.state.presentationPolicy.connectionMode, "bus");
+  assert.deepEqual([...fixture.state.nodePositions], [...fixture.imported.nodePositions]);
+  assert.deepEqual(fixture.state.graphOverrides.unroutedNets, ["a"]);
+  assert.equal(fixture.state.graphOverrides.nodeProperties["cell:u"].title, "saved");
+  assert.equal(entries.length, 0);
+  fixture.pending().onWorkspaceCommit({ autoGraph: fixture.broken.autoGraph }, { requestId: 13 });
+  fixture.pending().onRendered(fixture.broken.autoGraph);
+  await completion;
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0][3].code, "golden.projection-migrated");
+  assert.equal(entries[0][3].projectionVersion, 1);
+  assert.equal(entries[0][3].skippedBusAdapters, adapterIds.length);
+  assert.equal(entries[0][3].requestId, 13);
+});

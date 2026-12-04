@@ -1,5 +1,6 @@
 import { MEASURED_GRAPH_CONTRACT } from "../src/contracts/measured_graph.js";
 import { measureNetlistGraph } from "../src/domains/netlist/measure_graph.js";
+import { placeNetlistBusJoins } from "../src/domains/netlist/netlist_bus_adapter_placement.js";
 import { getLayoutProvider } from "../src/layout/layoutProvider.js";
 import { ELK_LAYOUT_PROVIDER_ID, ElkLayoutProvider } from "../src/layout/elkLayoutProvider.js";
 
@@ -19,5 +20,9 @@ export function layoutProductGraph(provider, graph, options = {}) {
     cellSpacing: options.layoutPolicy?.spacing?.cellSpacing,
     focusedOrderGroups: provider.id === "native-layered"
   });
-  return provider.layoutMeasured(measured, options);
+  const result = provider.layoutMeasured(measured, options);
+  const placeJoins = (positioned) => placeNetlistBusJoins(positioned, {
+    initial: true, layoutPolicy: options.layoutPolicy, signal: options.signal
+  });
+  return typeof result?.then === "function" ? result.then(placeJoins) : placeJoins(result);
 }

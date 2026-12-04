@@ -1,6 +1,25 @@
 import { inspectGraphPortGroup } from "../analysis/graphInspector.js";
 import { findGraphNodeByName } from "../domains/netlist/graph_object_refs.js";
 import { bindObjectDetailsPanel, renderObjectDetails } from "../ui/objectDetailsPanel.js";
+import { bindNetRoutingPanel, renderNetRoutingPanel } from "../ui/net_routing_panel.js";
+import { renderNetTimingPanel } from "../ui/timingPanel.js";
+
+export function renderNetInspection({ details, inspection, netName, netTiming, side, netRouting,
+  readOptions, onRoutingChange }) {
+  const canRoute = netRouting && netName;
+  const label = inspection.summary.find(([key]) => key === "Name")?.[1] || netName;
+  const identity = { kind: "net", id: netName, label, ref: { name: netName } };
+  details.className = "details-block";
+  details.innerHTML = `${renderObjectDetails(inspection, {
+    ...readOptions(identity, side),
+    connectionTools: canRoute ? renderNetRoutingPanel(netRouting.isEnabled(netName, side)) : ""
+  })}${renderNetTimingPanel(netTiming)}`;
+  bindObjectDetailsPanel(details, inspection);
+  if (canRoute) bindNetRoutingPanel(details, (enabled) => {
+    netRouting.setEnabled(netName, enabled, side);
+    onRoutingChange();
+  });
+}
 
 export function createNetlistPortInspection({ readSelection, readGraph, readHierarchyContext, readOptions,
   readDetails, inspectAnalysis, updateCellDefinitionControls }) {

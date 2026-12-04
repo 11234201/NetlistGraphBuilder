@@ -48,7 +48,7 @@ await runBrowserTest(async ({ browser, url }) => {
   await save.click();
   const golden = JSON.parse(await readFile(await (await downloaded).path(), "utf8"));
   assert.equal(golden.version, 5);
-  assert.deepEqual(golden.projection, { connectionMode: "bus", version: 1 });
+  assert.deepEqual(golden.projection, { connectionMode: "bus", version: 2 });
   assert.equal(golden.layoutOptions.display.presentationPolicy.connectionMode, "bus");
 
   await page.locator("#moduleBackButton").evaluate((element) => element.click());
