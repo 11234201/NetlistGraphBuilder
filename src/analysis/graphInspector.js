@@ -2,6 +2,7 @@ import { analyzeGraphCone } from "./graphCone.js";
 import { createGraphAliasIndex, expandGraphAliases } from "./aliasNormalizer.js";
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
+import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
 
 export function inspectGraphNode(graph, node, options = {}) {
   if (!node) {
@@ -186,6 +187,10 @@ function describeTraversal(label, cone, nodeById) {
 }
 
 export function inspectGraphNet(graph, netName, options = {}) {
+  if (options.signalRange) {
+    const query = getSignalConnectionQuery(graph);
+    if (query) return inspectSignalRange(graph, netName, options.signalRange, query.query(options.signalRange));
+  }
   const edges = graph?.edges.filter((edge) => edge.net === netName) || [];
   const nodeById = new Map(graph?.nodes.map((node) => [node.id, node]) || []);
   const driverEndpoints = uniqueNetEndpoints(edges.map((edge) => ({
@@ -236,6 +241,25 @@ export function inspectGraphNet(graph, netName, options = {}) {
       { net: edges[0]?.label || netName, netTarget }
     ], hierarchyContext)
   };
+}
+
+function inspectSignalRange(graph, netName, signalRange, result) {
+  const nodes = new Map((graph.nodes || []).map(node => [node.id, node]));
+  const label = `${netName || signalRange.signalId}[${signalRange.left}:${signalRange.right}]`;
+  const target = { ...createNetTarget(signalRange.signalId, label), signalRange: { ...signalRange } };
+  const rows = (matches, direction) => matches.map(match => {
+    const endpoints = match.projections.length ? match.projections : [match.endpoint];
+    const peers = uniqueTargets(endpoints.map(endpoint => createNodeTarget(nodes.get(endpoint?.nodeId), endpoint?.pin)));
+    return { pin: direction === "output" ? "driver" : "load", direction, net: label, netTarget: target,
+      peers: peers.map(peer => peer.label).join(", ") || match.proof.reason || "-", peerTargets: peers,
+      requestedRange: match.requested, sourceRange: match.source, proof: match.proof };
+  });
+  const drivers = rows(result.drivers.matches, "output"), loads = rows(result.loads.matches, "input");
+  return { kind: "net", signalRange: { ...signalRange }, signalConnections: result,
+    partial: result.partial, diagnostics: [...result.drivers.diagnostics, ...result.loads.diagnostics],
+    summary: [["Kind", "net"], ["Name", label], ["Driver", drivers.map(row => row.peers).join(", ") || "-"],
+      ["Loads", loads.map(row => row.peers).join(", ") || "-"], ["Coverage", result.partial ? "partial" : "complete"]],
+    attributes: collectNetInspectionAttributes(graph, signalRange.signalId), connections: [...drivers, ...loads], hierarchyConnections: [] };
 }
 
 function collectNetInspectionAttributes(graph, netName) {

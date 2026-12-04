@@ -6,7 +6,9 @@ const recognitionCodes = new Set([
 ]);
 const connectionCodes = new Set([
   "vector-width-limit", "vector-range-invalid", "connection-width-mismatch",
-  "net-multiple-drivers", "net-unresolved-driver"
+  "net-multiple-drivers", "net-unresolved-driver", "net-interval-multiple-drivers",
+  "connection-assignment-unresolved", "connection-interval-incomplete", "interval.record-limit",
+  "parameter-occurrence-unresolved", "invalid-output-connection"
 ]);
 
 // Called only after a current workspace commits. Keep one bounded outcome per
@@ -20,7 +22,8 @@ export function createCellRecognitionReporter() {
       moduleName: graph?.moduleName, provider };
     const diagnostics = graph?.diagnostics || [];
     const cellDiagnostics = diagnostics.filter((item) => recognitionCodes.has(item.code));
-    const connectionDiagnostics = diagnostics.filter((item) => connectionCodes.has(item.code));
+    const connectionDiagnostics = diagnostics.filter((item) =>
+      connectionCodes.has(item.code) || item.operation === "netlist.parameters.resolve");
     report("cell.recognize", cellDiagnostics, {
       code: cellDiagnostics.some((item) => item.code.startsWith("naming-"))
         ? "cell.naming-unverified" : "cell.interface-mismatch",
@@ -32,8 +35,8 @@ export function createCellRecognitionReporter() {
       code: "netlist.connections-partial",
       message: `${connectionDiagnostics.length} connection warning(s)`,
       outcome: "graph retained with partial connections",
-      sample: ({ code, net, signal, bitIndex, span, driverCount, reason, width }) =>
-        ({ code, net, signal, bitIndex, span, driverCount, reason, width })
+      sample: ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin }) =>
+        ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin })
     });
 
     function report(operation, entries, { code, message, outcome, sample }) {

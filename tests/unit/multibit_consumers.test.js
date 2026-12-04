@@ -92,21 +92,17 @@ test("hierarchy and parent Inspector map lanes by sequence position across oppos
   assert.equal(JSON.stringify(design), before);
 });
 
-test("incompatible compact and detailed hierarchy boundaries never guess the first lane", () => {
+test("compatible whole connections project the child's detailed boundary by position", () => {
   const design = parseVerilog(hierarchicalSource.replace("a[1:0]), .q(y[1:0]", "a), .q(y"));
   const templates = buildModuleConnectivityTemplates(design);
   const parent = templates.get("top"), pins = parent.cellByInstance.get("u").pins;
-  const unresolved = pins.filter(pin => pin.childPortName && !pin.childNet);
-  const path = analyzeHierarchicalCone(design, { rootModuleName: "top", kind: "cell", localId: "u" }, {
+  assert.deepEqual(pins.map(pin => [pin.net, pin.childNet]), [["a[0]", "d[1]"], ["a[1]", "d[0]"], ["y[0]", "q[0]"], ["y[1]", "q[1]"]]);
+  const path = analyzeHierarchicalCone(design, { rootModuleName: "top", kind: "net", localId: "y[1]" }, {
     templates, direction: "fanin", faninDepth: 0
   });
-  if (unresolved.length) {
-    assert.ok(path.diagnostics.some(item => item.code === "unresolved-child-port"));
-    assert.equal(path.nodes.some(node => node.occurrencePath.length > 0 && node.kind === "net"), false);
-  } else {
-    assert.ok(pins.every(pin => pin.childNet));
-    assert.equal(path.diagnostics.some(item => item.code === "unresolved-child-port"), false);
-  }
+  assert.ok(path.nodes.some(node => !node.occurrencePath.length && node.kind === "net" && node.localId === "a[1]"));
+  assert.equal(path.nodes.some(node => !node.occurrencePath.length && node.kind === "net" && node.localId === "a[0]"), false);
+  assert.equal(path.diagnostics.some(item => item.code === "unresolved-child-port"), false);
 });
 
 test("timing lookup normalization cannot merge an escaped scalar with an independent vector bit", () => {
@@ -132,12 +128,28 @@ test("timing lookup normalization cannot merge an escaped scalar with an indepen
   assert.deepEqual(ports.byName.get(escapedNet).map(node => node.id), ["s"]);
 });
 
-test("hierarchy preserves bounded connection diagnostics instead of inventing a wide driver", () => {
+test("hierarchy retains a known compact whole endpoint and its bounded detail diagnostic", () => {
   const module = parseVerilog("module wide(input [8191:0] a, output y); MYSTERY u (.A(a[8191:0]), .Y(y)); endmodule").modules[0];
   const template = createModuleConnectivityTemplate(module);
   assert.ok(template.diagnostics.some(item => item.code === "vector-width-limit"));
-  assert.equal(template.cellByInstance.get("u").pins.find(pin => pin.rawName === "A").net, "");
+  const pin = template.cellByInstance.get("u").pins.find(pin => pin.rawName === "A");
+  assert.equal(pin.net, "a");
+  assert.equal(pin.unresolved, false);
+  assert.equal(pin.actualWidth, 8192);
   const result = analyzeHierarchicalCone({ modules: [module] }, { rootModuleName: "wide", kind: "cell", localId: "u" }, { direction: "fanin" });
   assert.ok(result.diagnostics.some(item => item.code === "vector-width-limit"));
+  assert.ok(result.nodes.some(node => node.kind === "net" && node.localId === "a"));
+  assert.ok(result.nodes.some(node => node.kind === "port" && node.localId === "a"));
+  assert.ok(result.nodes.length < 20);
+});
+
+test("hierarchy keeps an unprojected partial wide slice as a boundary", () => {
+  const module = parseVerilog("module wide(input [8191:0] a, output y); MYSTERY u (.A(a[8190:0]), .Y(y)); endmodule").modules[0];
+  const template = createModuleConnectivityTemplate(module), pin = template.cellByInstance.get("u").pins.find(pin => pin.rawName === "A");
+  assert.equal(pin.net, "");
+  assert.equal(pin.unresolved, true);
+  const result = analyzeHierarchicalCone({ modules: [module] }, { rootModuleName: "wide", kind: "cell", localId: "u" }, { direction: "fanin" });
+  assert.ok(result.diagnostics.some(item => item.code === "vector-width-limit"));
+  assert.equal(result.nodes.some(node => node.kind === "net" && node.localId === "a"), false);
   assert.ok(result.nodes.length < 20);
 });

@@ -67,8 +67,8 @@ test("cell references keep huge source IR compact and width queries consume no d
   const endpoints = resolver.getPinEndpoints(pin);
   assert.equal(endpoints.length, 1);
   assert.equal(endpoints[0].width, 65536);
-  assert.equal(endpoints[0].unresolved, true);
-  assert.equal(getPinConnectionIssue(pin, endpoints), "vector-width-limit");
+  assert.equal(endpoints[0].materializationLimited, true);
+  assert.equal(getPinConnectionIssue(pin, endpoints), null);
   assert.ok(resolver.diagnostics.some((entry) => entry.code === "vector-width-limit" && entry.reason === "bit-detail-budget" &&
     entry.operation === "netlist.connections.resolve" && entry.moduleName === "t" && entry.net === "a" && entry.span.line === 1));
   const count = resolver.diagnostics.length;
@@ -85,8 +85,10 @@ test("cumulative detail budgets keep all uses of a signal consistent and are ord
   assert.deepEqual(summarize(first), summarize(second));
   assert.equal(first.getPinEndpoints(module.cells[0].pins[0]).length, 1024);
   assert.equal(first.getPortEndpoints(module.ports[0]).length, 1024);
-  assert.equal(first.getPinEndpoints(module.cells[1].pins[0])[0].unresolved, true);
-  assert.equal(first.getPortEndpoints(module.ports[1])[0].unresolved, true);
+  assert.equal(first.getPinEndpoints(module.cells[1].pins[0])[0].materializationLimited, true);
+  assert.equal(first.getPortEndpoints(module.ports[1])[0].materializationLimited, true);
+  assert.equal(first.getPinEndpoints(module.cells[1].pins[1])[0].unresolved, true);
+  assert.equal(first.getReferenceEndpoints({ kind: "reference", name: "b[0]" })[0].name, "b[0]");
   assert.equal(first.materializedBits, 2048);
 });
 

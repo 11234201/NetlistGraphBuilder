@@ -1,0 +1,251 @@
+import { createSignalIntervalIndex, normalizeSignalIntervalPolicy, summarizeSignalIntervalMatches } from "./signal_interval_index.js";
+import { querySignalSequence } from "./signal_sequence.js";
+
+const cached = new WeakMap();
+const slotKey = endpoint => JSON.stringify([endpoint.nodeId, endpoint.rawPin || endpoint.pin]);
+
+export function getSignalConnectionQuery(graph) {
+  if (!graph?.signalConnections) return null;
+  const facts = graph.signalConnections;
+  const identity = [facts, facts.drivers, facts.drivers?.length, facts.loads, facts.loads?.length,
+    facts.aliases, facts.aliases?.length, facts.wiring, facts.wiring?.length, facts.signalIds,
+    graph.nodes, graph.nodes?.length];
+  const previous = cached.get(graph);
+  if (previous && identity.every((value, index) => previous.identity[index] === value)) return previous.query;
+  const query = createSignalConnectionQuery(graph);
+  cached.set(graph, { identity, query });
+  return query;
+}
+
+// Functions stay in this transient query service. The graph artifact remains
+// data-only and may be snapshotted, sent to a Worker or persisted independently.
+export function createSignalConnectionQuery(graph, options = {}) {
+  const facts = graph.signalConnections || {}, policy = normalizeSignalIntervalPolicy(options);
+  const wiringById = new Map(), pseudoDrivers = [], pseudoLoads = [];
+  const setupDiagnostics = [...(facts.diagnostics || [])].slice(0, policy.maximumDiagnostics);
+  const signalId = sequence => sequence.signalId || (Object.hasOwn(facts.signalIds || {}, sequence.rootName)
+    ? facts.signalIds[sequence.rootName] : null);
+  const ref = sequence => {
+    const id = signalId(sequence);
+    return id ? { signalId: id, left: sequence.left ?? 0, right: sequence.right ?? 0 } : null;
+  };
+  let entries = (facts.drivers?.length || 0) + (facts.loads?.length || 0) + (facts.aliases?.length || 0);
+  let limited = false;
+  const append = (target, value) => {
+    if (entries >= policy.maximumRecords) { limited = true; return; }
+    target.push(value); entries++;
+  };
+  for (const wiring of [...(facts.wiring || [])].sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
+    if (limited) break;
+    const width = intervalWidth(wiring.lhs);
+    if (!width || width !== wiring.rhs?.width) {
+      addDiagnostic(setupDiagnostics, policy, "signal.wiring-invalid", "Wiring positions have incompatible widths", wiring.lhs);
+      continue;
+    }
+    wiringById.set(wiring.id, wiring);
+    const endpoint = { kind: "wiring", wiringId: wiring.id };
+    append(pseudoDrivers, { id: JSON.stringify(["wiring", wiring.id]), ...wiring.lhs,
+      source: { signalId: JSON.stringify(["wiring-position", wiring.id]), left: 0, right: width - 1 }, endpoint });
+    const queried = querySignalSequence(wiring.rhs, { maximumSegments: Math.min(policy.maximumMatches, policy.maximumQuerySteps) });
+    if (queried.issue) addDiagnostic(setupDiagnostics, policy, "signal.wiring-budget", queried.issue, wiring.lhs);
+    const pendingRuns = queried.runs.map(run => ({ ...run, repeats: [] }));
+    for (let cursor = 0; cursor < pendingRuns.length && !limited; cursor++) {
+      if (cursor >= policy.maximumQuerySteps) { limited = true; break; }
+      const run = pendingRuns[cursor];
+      if (run.segment.kind === "repeat") {
+        if (run.repeats.length >= policy.maximumAliasDepth) {
+          addDiagnostic(setupDiagnostics, policy, "signal.wiring-budget", "Nested repetition depth exceeded", wiring.lhs); continue;
+        }
+        const selected = querySignalSequence(run.segment.item, { maximumSegments: Math.min(policy.maximumMatches, policy.maximumQuerySteps - cursor) });
+        if (selected.issue) addDiagnostic(setupDiagnostics, policy, "signal.wiring-budget", selected.issue, wiring.lhs);
+        const repeats = [...run.repeats, { count: run.segment.count, width: run.segment.item.width }];
+        for (const item of selected.runs) {
+          if (pendingRuns.length >= policy.maximumQuerySteps) { limited = true; break; }
+          pendingRuns.push({ ...item, sequencePosition: run.sequencePosition + item.sequencePosition, repeats });
+        }
+        continue;
+      }
+      if (run.segment.kind !== "reference") continue;
+      const range = ref(run.segment);
+      if (!range) { addDiagnostic(setupDiagnostics, policy, "signal.wiring-unavailable", "Wiring reference identity is unavailable", wiring.lhs); continue; }
+      const position = run.sequencePosition;
+      append(pseudoLoads, { id: JSON.stringify(["wiring-load", wiring.id, position]), ...range,
+        source: { signalId: JSON.stringify(["wiring-position", wiring.id]), left: position, right: position + run.segment.width - 1 },
+        endpoint: { ...endpoint, ...(run.repeats.length ? { repeat: { ...run.repeats[0], nested: run.repeats.slice(1) } } : {}) } });
+    }
+  }
+  if (limited) addDiagnostic(setupDiagnostics, policy, "interval.record-limit", "Wiring query record budget exceeded");
+  const index = createSignalIntervalIndex({ drivers: [...(facts.drivers || []), ...pseudoDrivers],
+    loads: [...(facts.loads || []), ...pseudoLoads], aliases: facts.aliases || [] }, policy);
+  const nodes = new Map((graph.nodes || []).map(node => [node.id, node]));
+  const slots = new Map();
+  for (const record of [...(facts.drivers || []), ...(facts.loads || [])]) {
+    const endpoint = record.endpoint;
+    if (!endpoint?.nodeId) continue;
+    const key = slotKey(endpoint), source = record.source || record;
+    if (!intervalWidth(source)) continue;
+    if (!slots.has(key)) slots.set(key, { endpoint, left: Math.min(source.left, source.right), right: Math.max(source.left, source.right) });
+    const slot = slots.get(key);
+    slot.left = Math.min(slot.left, source.left, source.right); slot.right = Math.max(slot.right, source.left, source.right);
+  }
+  const lanes = new Map();
+  const unresolvedSlots = new Set();
+  for (const node of graph.nodes || []) for (const endpoint of node.pinEndpoints || []) {
+    const key = slotKey({ nodeId: node.id, rawPin: endpoint.rawPin });
+    if (endpoint.unresolved) { unresolvedSlots.add(key); continue; }
+    if (!Number.isSafeInteger(endpoint.sequenceIndex)) continue;
+    if (!lanes.has(key)) lanes.set(key, []);
+    lanes.get(key).push(endpoint);
+  }
+  for (const values of lanes.values()) values.sort((a, b) => a.sequenceIndex - b.sequenceIndex);
+
+  function query(range, kind) {
+    if (!intervalWidth(range) || typeof range?.signalId !== "string" || !range.signalId) {
+      return kind === "drivers" ? index.queryDrivers(range) : index.queryLoads(range);
+    }
+    const diagnostics = [...setupDiagnostics], matches = [], visited = new Set();
+    const pending = [{ current: range, requested: { left: range.left, right: range.right }, history: [], aliasIds: [] }];
+    let partial = setupDiagnostics.length > 0, steps = 0, treeVisits = 0, aliasTransitions = 0, stopped = false;
+    const report = (code, reason, reference = range) => {
+      partial = true; addDiagnostic(diagnostics, policy, code, reason, reference);
+    };
+    for (let cursor = 0; cursor < pending.length && !stopped; cursor++) {
+      const state = pending[cursor], key = JSON.stringify([state.current, state.requested]);
+      if (visited.has(key)) continue;
+      visited.add(key);
+      if (steps >= policy.maximumQuerySteps) { report("interval.query-budget", "Composed wiring query budget exceeded"); break; }
+      const result = kind === "drivers" ? index.queryDrivers(state.current, { maximumQuerySteps: policy.maximumQuerySteps - steps })
+        : index.queryLoads(state.current, { maximumQuerySteps: policy.maximumQuerySteps - steps });
+      steps += result.stats.steps; treeVisits += result.stats.treeVisits; aliasTransitions += result.stats.aliasTransitions;
+      partial ||= result.partial;
+      for (const item of result.diagnostics) addDiagnostic(diagnostics, policy, item.code, item.reason, item);
+      for (const match of result.matches) {
+        if (steps >= policy.maximumQuerySteps || matches.length >= policy.maximumMatches) {
+          report("interval.query-budget", "Composed wiring output budget exceeded"); stopped = true; break;
+        }
+        steps++;
+        const requested = mapPositions(state.current, state.requested, match.requested);
+        const proofIds = [...new Set([...state.aliasIds, ...match.aliasIds])].slice(0, policy.maximumAliasProofs);
+        if (match.endpoint?.kind !== "wiring") {
+          matches.push({ ...match, requested, aliasIds: proofIds }); continue;
+        }
+        const wiring = wiringById.get(match.endpoint.wiringId);
+        if (!wiring) { report("signal.wiring-unavailable", "Wiring source is unavailable"); continue; }
+        if (kind === "loads") {
+          if (match.endpoint.repeat) {
+            matches.push(boundaryMatch(match, requested, proofIds, { repeat: match.endpoint.repeat, reason: "repeated-load" }));
+            report("signal.wiring-boundary", "Repeated load positions remain a compact boundary");
+          } else {
+            const step = wiring.lhs.left <= wiring.lhs.right ? 1 : -1;
+            enqueue({ signalId: wiring.lhs.signalId, left: wiring.lhs.left + step * match.source.left,
+              right: wiring.lhs.left + step * match.source.right }, requested, state, [...proofIds, wiring.id]);
+          }
+          continue;
+        }
+        const start = Math.min(match.source.left, match.source.right), width = intervalWidth(match.source);
+        const selected = querySignalSequence(wiring.rhs, { start, width,
+          maximumSegments: Math.min(policy.maximumMatches - matches.length, Math.max(0, policy.maximumQuerySteps - steps)) });
+        if (selected.issue) report("signal.wiring-budget", selected.issue);
+        for (const run of selected.runs) {
+          if (steps >= policy.maximumQuerySteps) { report("interval.query-budget", "Wiring fragment budget exceeded"); stopped = true; break; }
+          steps++;
+          const positions = { left: run.sequencePosition, right: run.sequencePosition + run.segment.width - 1 };
+          const piece = mapPositions(match.source, requested, positions);
+          if (run.segment.kind === "reference" && ref(run.segment)) {
+            enqueue(ref(run.segment), piece, state, [...proofIds, wiring.id]);
+          } else {
+            matches.push(boundaryMatch(match, piece, [...proofIds, wiring.id], { reason: run.segment.kind, sequencePosition: run.sequencePosition,
+              ...(run.segment.kind === "repeat" ? { repeat: { count: run.segment.count, width: run.segment.item.width } } : {}),
+              ...(run.segment.kind === "fill" || run.segment.kind === "literal" ? { fill: { digits: run.segment.digits, width: run.segment.width } } : {}) }));
+            report("signal.wiring-boundary", "The source remains a compact wiring boundary");
+          }
+        }
+      }
+    }
+    const summarized = summarizeSignalIntervalMatches(range, matches, { ...policy, kind });
+    partial ||= summarized.partial;
+    for (const item of summarized.diagnostics) addDiagnostic(diagnostics, policy, item.code, item.reason, item);
+    let physicalCount = 0;
+    for (const match of summarized.matches) {
+      const endpoint = match.endpoint, slot = endpoint?.nodeId ? slots.get(slotKey(endpoint)) : null;
+      const sourceLow = Math.min(match.source.left, match.source.right), sourceHigh = Math.max(match.source.left, match.source.right);
+      match.projections = [];
+      if (endpoint?.kind === "wiring" || !nodes.has(endpoint?.nodeId) || endpoint?.boundary || endpoint?.repeat || endpoint?.fill) {
+        match.proof = { kind: "boundary", ...(endpoint?.intervalProof || {}), ...(endpoint?.repeat ? { repeat: endpoint.repeat } : {}) };
+      } else if (endpoint.detailed) {
+        const values = lanes.get(slotKey(endpoint)) || [];
+        for (let i = lowerBound(values, sourceLow); i < values.length && values[i].sequenceIndex <= sourceHigh; i++) {
+          if (++physicalCount > policy.maximumMatches) { report("signal.projection-budget", "Physical slot proof budget exceeded"); break; }
+          const lane = values[i], position = lane.sequenceIndex;
+          const selected = mapPositions(match.source, match.requested, { left: position, right: position });
+          match.projections.push({ nodeId: endpoint.nodeId, pin: lane.pin, rawPin: endpoint.rawPin, requested: selected,
+            source: { signalId: match.source.signalId, left: position, right: position } });
+        }
+        match.proof = { kind: match.projections.length === intervalWidth(match.source) ? "exact-slot" : "boundary" };
+      } else if (slot && sourceLow === slot.left && sourceHigh === slot.right &&
+          !unresolvedSlots.has(slotKey(endpoint))) {
+        if (++physicalCount <= policy.maximumMatches) {
+          match.projections.push({ nodeId: endpoint.nodeId, pin: endpoint.pin, rawPin: endpoint.rawPin,
+            requested: match.requested, source: match.source });
+          match.proof = { kind: "exact-slot" };
+        } else { report("signal.projection-budget", "Physical slot proof budget exceeded"); match.proof = { kind: "boundary" }; }
+      } else match.proof = { kind: "boundary", reason: "partial-display-slot" };
+      if (match.proof.kind === "boundary") report("signal.range-boundary", "The selected interval has no complete physical display slot");
+    }
+    return { ...summarized, partial, diagnostics, stats: { ...summarized.stats, steps, treeVisits, aliasTransitions, physicalEndpoints: physicalCount } };
+
+    function enqueue(current, requested, state, aliasIds) {
+      if ((requested.left <= requested.right) !== (range.left <= range.right)) {
+        current = { ...current, left: current.right, right: current.left };
+        requested = { left: requested.right, right: requested.left };
+      }
+      const nextKey = JSON.stringify([current, requested]);
+      const currentKey = JSON.stringify([state.current, state.requested]);
+      if (nextKey === currentKey || state.history.includes(nextKey)) { report("interval.alias-cycle", "Wiring branch revisits the same position mapping", current); return; }
+      if (state.history.length >= policy.maximumAliasDepth) { report("interval.alias-depth-limit", "Wiring traversal depth exceeded", current); return; }
+      pending.push({ current, requested, history: [...state.history, currentKey], aliasIds });
+    }
+  }
+  return Object.freeze({ policy,
+    physicalSlots: Object.freeze([...slots.values()].map(slot => Object.freeze({ ...slot, endpoint: Object.freeze({ ...slot.endpoint }) }))),
+    queryDrivers: range => query(range, "drivers"), queryLoads: range => query(range, "loads"),
+    query(range) {
+      const drivers = query(range, "drivers"), loads = query(range, "loads");
+      return { range: { ...range }, drivers, loads, partial: drivers.partial || loads.partial };
+    }
+  });
+}
+
+function boundaryMatch(match, requested, aliasIds, proof) {
+  const width = intervalWidth(requested);
+  const position = proof.sequencePosition ?? Math.min(match.source.left, match.source.right);
+  const forward = match.source.left <= match.source.right;
+  return { ...match, requested, source: { signalId: match.source.signalId,
+    left: forward ? position : position + width - 1, right: forward ? position + width - 1 : position }, aliasIds,
+    endpoint: { ...match.endpoint, intervalProof: proof } };
+}
+
+function intervalWidth(range) {
+  if (!Number.isSafeInteger(range?.left) || !Number.isSafeInteger(range?.right)) return null;
+  const width = Math.abs(range.left - range.right) + 1;
+  return Number.isSafeInteger(width) ? width : null;
+}
+
+function mapPositions(from, to, selected) {
+  const step = (from.left <= from.right ? 1 : -1) * (to.left <= to.right ? 1 : -1);
+  const map = position => Number(BigInt(to.left) + BigInt(step) * (BigInt(position) - BigInt(from.left)));
+  return { left: map(selected.left), right: map(selected.right) };
+}
+
+function lowerBound(values, position) {
+  let left = 0, right = values.length;
+  while (left < right) { const middle = Math.floor((left + right) / 2);
+    if (values[middle].sequenceIndex < position) left = middle + 1; else right = middle; }
+  return left;
+}
+
+function addDiagnostic(target, policy, code, reason, range = {}) {
+  if (target.length >= policy.maximumDiagnostics || target.some(item => item.code === code && item.signalId === range?.signalId)) return;
+  target.push({ code, reason, severity: "warning", partial: true, operation: "netlist.signal-query",
+    ...(range?.signalId ? { signalId: range.signalId } : {}) });
+}

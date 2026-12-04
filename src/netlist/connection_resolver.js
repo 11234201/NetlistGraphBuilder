@@ -1,4 +1,8 @@
 import { LIBERTY_LIMITS } from "../contracts/liberty.js";
+import { mapSignalAssignment, resolveConnectionSequence } from "./connection_sequences.js";
+import { createParameterEnvironment } from "./parameter_environment.js";
+import { makeSignalLiteral, readSignalLiteralBit } from "./signal_literal.js";
+import { concatSignalSequences, querySignalSequence, resizeSignalSequence } from "./signal_sequence.js";
 
 export const MAX_CONNECTION_VECTOR_WIDTH = 65536;
 export const DEFAULT_MAXIMUM_MATERIALIZED_BITS = 4096;
@@ -9,7 +13,7 @@ export function getStructuralReference(reference) {
   if (!reference) return null;
   if (typeof reference === "string") reference = { name: reference };
   if (reference.kind && reference.kind !== "reference") return reference;
-  const name = String(reference.name || "");
+  const name = String(reference.name || reference.rootName || "");
   const displayName = reference.displayName || name;
   if (reference.literal) return { ...reference, kind: "reference", name, displayName };
   if (typeof reference.rootName === "string") return { ...reference, kind: "reference", name, displayName };
@@ -36,8 +40,14 @@ export function getConnectionSourceReferences(connection, result = [], depth = 0
   if (!connection || depth > 128) return result;
   if (connection.kind === "reference" || !connection.kind && connection.name) {
     result.push(getStructuralReference(connection));
+  } else if (connection.kind === "literal") {
+    result.push(getStructuralReference({ name: connection.text, literal: true, span: connection.span }));
   } else if (connection.kind === "concat") {
     for (const item of connection.items || []) getConnectionSourceReferences(item, result, depth + 1);
+  } else if (connection.kind === "repeat") {
+    getConnectionSourceReferences(connection.item, result, depth + 1);
+  } else if (["select", "group", "cast"].includes(connection.kind)) {
+    getConnectionSourceReferences(connection.value, result, depth + 1);
   }
   return result;
 }
@@ -51,13 +61,33 @@ export function createModuleConnectionResolver(module, options = {}) {
     ? Math.max(0, Math.min(DEFAULT_MAXIMUM_MATERIALIZED_BITS, Math.trunc(requestedLimit)))
     : DEFAULT_MAXIMUM_MATERIALIZED_BITS;
   const declarations = new Map();
+  const parameterEnvironment = options.parameterEnvironment || createParameterEnvironment(module.parameters,
+    options.parameterOverrides, { moduleName: module.name, overrideEnvironment: options.parentParameterEnvironment });
+  const parameterNames = new Set((module.parameters || []).map(({ name }) => name));
   for (const declaration of [...(module.nets || []), ...(module.ports || [])]) {
     if (declaration.declaredKind === "literal") continue;
     const previous = declarations.get(declaration.name);
-    if (!previous || declaration.range || previous.declaredKind === "implicit") declarations.set(declaration.name, declaration);
+    if (!previous || declaration.range || declaration.rangeExpression || previous.declaredKind === "implicit") {
+      declarations.set(declaration.name, declaration);
+    }
   }
+  for (const [name, declaration] of declarations) {
+    if (!declaration.range && declaration.rangeExpression) {
+      const { range } = parameterEnvironment.resolveRange(declaration.rangeExpression);
+      if (range) declarations.set(name, { ...declaration, range });
+    }
+  }
+  const expressionScope = {
+    findDeclaration(name) {
+      const declaration = declarations.get(name);
+      return declaration?.declaredKind === "implicit" && parameterNames.has(name) ? undefined : declaration;
+    },
+    isParameter: (name) => parameterNames.has(name),
+    evaluateConstant: (syntax) => parameterEnvironment.evaluate(syntax).value
+  };
   const diagnostics = [], diagnosticKeys = new Set(), requests = [], pinRequests = new WeakMap(), portRequests = new WeakMap();
-  const assignRequests = new WeakMap(), assignRequestList = [], referenceRequests = new WeakMap(), selectedRoots = new Set(), literalNames = new Set();
+  const assignRequests = new WeakMap(), assignRequestList = [], referenceRequests = new WeakMap();
+  const selectedRoots = new Set(options.forceDetailedSignals || []), literalNames = new Set();
   let reservedBits = 0, materializedBits = 0;
   const report = (code, sequence, reason, extra = {}) => {
     const net = sequence?.rootName || (sequence?.kind === "literal" ? "literal" : "");
@@ -75,30 +105,35 @@ export function createModuleConnectionResolver(module, options = {}) {
     if (connection.kind === "concat") {
       const items = (connection.items || []).map((item) => resolve(item, depth + 1));
       for (const item of items) for (const root of signalRoots(item)) selectedRoots.add(root);
-      const width = items.every((item) => Number.isSafeInteger(item.width))
-        ? items.reduce((sum, item) => sum + item.width, 0) : null;
-      return { kind: "concat", items, width: Number.isSafeInteger(width) ? width : null,
-        span: connection.span, name: "concatenation",
+      return { ...concatSignalSequences(items, connection.span), name: "concatenation",
         ...(items.some((item) => item.reason) ? { reason: items.find((item) => item.reason).reason } : {}) };
     }
     if (connection.kind && connection.kind !== "reference") {
+      if (["group", "select", "repeat", "cast", "literal"].includes(connection.kind)) {
+        const sequence = resolveConnectionSequence(connection, expressionScope);
+        for (const root of signalRoots(sequence)) selectedRoots.add(root);
+        return sequence;
+      }
       return { kind: "opaque", width: null, name: "unsupported expression", span: connection.span,
         reason: "unsupported-pin-expression" };
     }
     const reference = getStructuralReference(connection);
     if (reference.literal) {
       literalNames.add(reference.name);
-      const width = literalWidth(reference.name);
-      return { ...reference, kind: "literal", width };
+      return makeSignalLiteral(reference.name, reference.span);
     }
-    const declaration = declarations.get(reference.rootName);
+    const declaration = expressionScope.findDeclaration(reference.rootName);
+    if ((!declaration && parameterNames.has(reference.rootName)) || (!declaration?.range && declaration?.rangeExpression)) {
+      return resolveConnectionSequence(reference, expressionScope);
+    }
     const selector = reference.selector;
     const left = selector?.kind === "bit" ? selector.index : selector?.left ?? declaration?.range?.msb;
     const right = selector?.kind === "bit" ? selector.index : selector?.right ?? declaration?.range?.lsb;
     if (selector) selectedRoots.add(reference.rootName);
-    const width = left === undefined && right === undefined ? 1 : Math.abs(left - right) + 1;
-    const sequence = { ...reference, kind: "reference", left, right, width,
-      scalar: left === undefined && right === undefined, span: reference.span || declaration?.span };
+    const scalar = left === undefined && right === undefined;
+    const width = scalar ? 1 : Math.abs(left - right) + 1;
+    const sequence = { ...reference, kind: "reference", left: scalar ? 0 : left, right: scalar ? 0 : right,
+      width, signed: !selector && declaration?.signed === true, scalar, span: reference.span || declaration?.span };
     if (!sequence.scalar && (!Number.isSafeInteger(left) || !Number.isSafeInteger(right) ||
       !Number.isSafeInteger(width))) {
       sequence.reason = "unsafe-vector-range";
@@ -126,7 +161,8 @@ export function createModuleConnectionResolver(module, options = {}) {
     if (connection.kind === "reference" && !connection.literal) {
       const reference = getStructuralReference(connection);
       if (reference.selector) selectedRoots.add(reference.rootName);
-      if (reference.selector?.kind === "bit" || (!reference.selector && !declarations.get(reference.rootName)?.range)) continue;
+      if (reference.selector?.kind === "bit" || (!reference.selector && !declarations.get(reference.rootName)?.range &&
+          !declarations.get(reference.rootName)?.rangeExpression)) continue;
     }
     pinRequests.set(pin, register("pin:" + JSON.stringify([cell.instance, pin.pin, connectionSignature(connection)]), connection));
   }
@@ -158,16 +194,25 @@ export function createModuleConnectionResolver(module, options = {}) {
   }
   const detailedGroups = new Set([...selectedRoots].map(rootFind));
   for (const name of rootParents.keys()) if (detailedGroups.has(rootFind(name))) selectedRoots.add(name);
-  const needsDetail = (sequence) => sequence.kind === "concat" || sequence.kind === "reference" && selectedRoots.has(sequence.rootName);
+  const needsDetail = (sequence) => ["concat", "repeat"].includes(sequence.kind) ||
+    sequence.kind === "reference" && selectedRoots.has(sequence.rootName);
   const setDetail = (request, detail = needsDetail(request.sequence)) => {
     request.detail = detail;
     // A bit explicitly named in the source already costs one reference. Only
     // expansion of a single source reference consumes the detail budget.
-    request.cost = detail && request.sequence.width > 1 && Number.isSafeInteger(request.sequence.width)
-      && !request.sequence.reason ? request.sequence.width : 0;
+    const sequence = request.presentationSequence || request.sequence;
+    request.cost = detail && sequence.width > 1 && Number.isSafeInteger(sequence.width)
+      && !sequence.reason ? sequence.width : 0;
   };
   for (const request of requests) setDetail(request);
-  for (const pair of assignRequestList) if (pair.lhs.detail || pair.rhs.detail) { setDetail(pair.lhs, true); setDetail(pair.rhs, true); }
+  for (const pair of assignRequestList) {
+    if (!pair.lhs.detail && !pair.rhs.detail) continue;
+    if (!pair.lhs.sequence.reason && !pair.rhs.sequence.reason) {
+      pair.rhs.presentationSequence = resizeSignalSequence(pair.rhs.sequence, pair.lhs.sequence.width);
+    }
+    setDetail(pair.lhs, true);
+    setDetail(pair.rhs, true);
+  }
   // A root named "q[0]" and bit 0 of root "q" are different identities. Only
   // ambiguous roots are qualified, preserving old scalar/mapped graph keys.
   const ambiguousRoots = new Set();
@@ -191,10 +236,11 @@ export function createModuleConnectionResolver(module, options = {}) {
   };
   orderedRequests.forEach((request, index) => {
     for (const root of request.sequence.reason ? [] : detailedRoots(request.sequence)) {
-      if (ownerByRoot.has(root)) {
-        const left = find(index), right = find(ownerByRoot.get(root));
+      const group = rootFind(root);
+      if (ownerByRoot.has(group)) {
+        const left = find(index), right = find(ownerByRoot.get(group));
         parents[Math.max(left, right)] = Math.min(left, right);
-      } else ownerByRoot.set(root, index);
+      } else ownerByRoot.set(group, index);
     }
   });
   const groups = new Map();
@@ -217,7 +263,7 @@ export function createModuleConnectionResolver(module, options = {}) {
     setDetail(request, request.forceDetail || needsDetail(request.sequence));
     request.allowed = Number.isSafeInteger(request.sequence.width) && !request.sequence.reason &&
       reservedBits + request.cost <= maximumMaterializedBits &&
-      !(request.sequence.kind === "reference" && unavailableRoots.has(request.sequence.rootName));
+      !(request.sequence.kind === "reference" && !request.ignoreDisplayGroup && unavailableRoots.has(request.sequence.rootName));
     if (request.allowed) reservedBits += request.cost;
   }
   const boundary = (sequence, reason) => {
@@ -232,11 +278,21 @@ export function createModuleConnectionResolver(module, options = {}) {
     if (sequence.kind === "empty") return;
     if (sequence.kind === "concat") {
       for (const item of sequence.items) enumerate(item, result, true);
+    } else if (sequence.kind === "repeat") {
+      if (!detail) result.push({ ...sequence, name: "replication", displayName: "replication" });
+      else for (let index = 0; index < sequence.count; index++) enumerate(sequence.item, result, true);
+    } else if (sequence.kind === "slice" || sequence.kind === "fill") {
+      for (let offset = 0; offset < sequence.width; offset++) {
+        const bit = querySignalSequence(sequence, { start: offset, width: 1 }).runs[0]?.segment;
+        if (bit?.kind === "slice" && bit.item.kind === "literal") {
+          appendLiteralBit(result, readSignalLiteralBit(bit.item, bit.start), bit.item.name, bit.start);
+        } else if (bit?.kind === "fill") appendLiteralBit(result, bit.digits, null, offset);
+        else if (bit?.kind === "reference" || bit?.kind === "literal") enumerate(bit, result, true);
+      }
     } else if (sequence.kind === "literal") {
       if (!detail || sequence.width === 1) result.push({ ...sequence, name: sequence.name, literal: true });
-      else for (let index = sequence.width - 1; index >= 0; index--) {
-        const name = `1'b${literalBit(sequence.name, index)}`;
-        result.push({ name, displayName: name, width: 1, literal: true, literalOrigin: sequence.name, bitIndex: index });
+      else for (let index = 0; index < sequence.width; index++) {
+        appendLiteralBit(result, readSignalLiteralBit(sequence, index), sequence.name, sequence.width - 1 - index);
       }
     } else if (sequence.scalar || !detail) {
       result.push({ ...sequence, name: netKey(sequence.rootName), escaped: sequence.escapedRoot });
@@ -253,10 +309,21 @@ export function createModuleConnectionResolver(module, options = {}) {
   };
   const project = (request) => {
     if (request.endpoints) return request.endpoints;
-    const sequence = request.sequence;
+    const sequence = request.presentationSequence || request.sequence;
     if (sequence.kind === "empty") return request.endpoints = [];
     const failure = sequence.reason || (sequence.width === null ? "unsupported-pin-expression" : !request.allowed ? "bit-detail-budget" : null);
-    if (failure) return request.endpoints = boundary(sequence, failure);
+    if (failure) {
+      const declaredRange = declarations.get(sequence.rootName)?.range;
+      if (failure !== "bit-detail-budget" || sequence.kind !== "reference" ||
+          sequence.left !== declaredRange?.msb || sequence.right !== declaredRange?.lsb) {
+        return request.endpoints = boundary(sequence, failure);
+      }
+      report("vector-width-limit", sequence, failure, { width: sequence.width, maximumMaterializedBits });
+      return request.endpoints = [{
+        ...sequence, name: netKey(sequence.rootName), displayName: sequence.rootDisplayName || sequence.rootName,
+        materializationLimited: true, sequenceIndex: 0
+      }];
+    }
     const result = [];
     enumerate(sequence, result, request.detail);
     materializedBits += request.cost;
@@ -270,13 +337,23 @@ export function createModuleConnectionResolver(module, options = {}) {
     return pinRequests.get(pin);
   };
   return {
-    get diagnostics() { return diagnostics.toSorted((left, right) => {
+    get diagnostics() { return [...diagnostics, ...parameterEnvironment.diagnostics].toSorted((left, right) => {
       const a = JSON.stringify([left.code, left.net, left.reason, left.left, left.right]);
       const b = JSON.stringify([right.code, right.net, right.reason, right.left, right.right]);
       return a < b ? -1 : a > b ? 1 : 0;
     }); },
     maximumMaterializedBits,
+    getSignalId: netKey,
+    parameterEnvironment,
     get materializedBits() { return materializedBits; },
+    getPinSequence(pin) { return getPinRequest(pin).sequence; },
+    getPortSequence(port) { return portRequests.get(port)?.sequence || resolve(declarationReference(port)); },
+    getAssignSequence(assign) {
+      const request = assignRequests.get(assign);
+      if (!request) return null;
+      return { lhs: request.lhs.sequence, rhs: request.rhs.sequence,
+        ...mapSignalAssignment(request.lhs.sequence, request.rhs.sequence) };
+    },
     getPinWidth(pin) {
       const sequence = getPinRequest(pin).sequence;
       return sequence.reason || sequence.width === 0 ? null : sequence.width;
@@ -299,7 +376,9 @@ export function createModuleConnectionResolver(module, options = {}) {
         const attributes = bit && port.attributes?.length
           ? port.attributes.filter((attribute) => !attribute.bitTarget || attribute.bitTarget === `${port.name}[${reference.bitIndex}]`)
           : port.attributes;
-        return { ...port, ...reference, ...(attributes ? { attributes } : {}), ...(bit ? { parentName: port.name } : {}) };
+        const range = declarations.get(port.name)?.range;
+        return { ...port, ...(range ? { range } : {}), ...reference,
+          ...(attributes ? { attributes } : {}), ...(bit ? { parentName: port.name } : {}) };
       });
       return request.portEndpoints;
     },
@@ -319,7 +398,9 @@ export function createModuleConnectionResolver(module, options = {}) {
     getReferenceEndpoints(reference) {
       if (!referenceRequests.has(reference)) {
         const request = register("external-reference:" + connectionSignature(reference), reference);
-        request.forceDetail = true; reserve(request); referenceRequests.set(reference, request);
+        request.forceDetail = true;
+        request.ignoreDisplayGroup = true;
+        reserve(request); referenceRequests.set(reference, request);
       }
       return project(referenceRequests.get(reference));
     }
@@ -336,43 +417,25 @@ function connectionSignature(connection) {
   if (!connection) return "empty";
   if (connection.kind === "concat") return JSON.stringify(["concat", (connection.items || []).map(connectionSignature)]);
   const reference = getStructuralReference(connection);
+  if (!["reference", "unsupported"].includes(reference.kind)) return JSON.stringify(reference, (key, value) => key === "span" ? undefined : value);
   return JSON.stringify([reference.kind, reference.rootName || reference.name || reference.text, reference.selector || null, Boolean(reference.literal)]);
 }
 
 function detailedRoots(sequence, roots = new Set()) {
   if (sequence.kind === "reference" && !sequence.scalar) roots.add(sequence.rootName);
   if (sequence.kind === "concat") for (const item of sequence.items) detailedRoots(item, roots);
+  if (["repeat", "slice"].includes(sequence.kind)) detailedRoots(sequence.item, roots);
   return roots;
 }
 
 function signalRoots(sequence, roots = new Set()) {
   if (sequence.kind === "reference") roots.add(sequence.rootName);
   if (sequence.kind === "concat") for (const item of sequence.items) signalRoots(item, roots);
+  if (["repeat", "slice"].includes(sequence.kind)) signalRoots(sequence.item, roots);
   return roots;
 }
 
-function literalWidth(name) {
-  const sized = name.match(/^(\d+)'/);
-  if (sized) return Number.isSafeInteger(Number(sized[1])) && Number(sized[1]) > 0 ? Number(sized[1]) : null;
-  if (/^'[01xXzZ]$/.test(name)) return 1;
-  const based = name.match(/^'[sS]?([bBoOdDhH])([0-9a-fA-FxXzZ?_]+)$/);
-  if (based) return Math.max(32, based[2].replace(/_/g, "").length * ({ b: 1, o: 3, h: 4 }[based[1].toLowerCase()] || 4));
-  if (!/^-?\d+$/.test(name) || name.length > 4096) return null;
-  const value = BigInt(name), magnitude = value < 0n ? ~value : value;
-  return Math.max(32, magnitude.toString(2).length + 1);
-}
-
-function literalBit(name, index) {
-  if (/^-?\d+$/.test(name)) return ((BigInt(name) >> BigInt(index)) & 1n).toString();
-  const match = name.match(/^(?:\d+)?'[sS]?([bBoOdDhH])([0-9a-fA-FxXzZ?_]+)$/);
-  if (!match) return "0";
-  const radix = match[1].toLowerCase(), digits = match[2].replace(/_/g, "").toLowerCase();
-  if (radix === "d") {
-    if (/[xz?]/.test(digits)) return digits.includes("z") || digits.includes("?") ? "z" : "x";
-    return ((BigInt(digits) >> BigInt(index)) & 1n).toString();
-  }
-  const bits = { b: 1, o: 3, h: 4 }[radix], digit = digits.at(-1 - Math.floor(index / bits));
-  if (!digit) return /^[xz?]/.test(digits) ? (digits[0] === "?" ? "z" : digits[0]) : "0";
-  if (/[xz?]/.test(digit)) return digit === "?" ? "z" : digit;
-  return String((parseInt(digit, radix === "b" ? 2 : radix === "o" ? 8 : 16) >> (index % bits)) & 1);
+function appendLiteralBit(result, digit, literalOrigin, bitIndex) {
+  const name = `1'b${digit}`;
+  result.push({ name, displayName: name, width: 1, literal: true, literalOrigin, bitIndex });
 }

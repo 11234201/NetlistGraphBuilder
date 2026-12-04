@@ -6,6 +6,11 @@ import { getNetDisplayName, getPortDisplayName } from "./model.js";
 import { isInvertingOutputGate } from "../infer/defaultCellRules.js";
 import { getPinConnectionEndpoints, getPinConnectionIssue } from "./pin_connections.js";
 import { createModuleConnectionResolver } from "./connection_resolver.js";
+import { createGraphSignalConnections } from "./graph_signal_connections.js";
+import { isWritableSignalSequence } from "./connection_sequences.js";
+import {
+  createModuleParameterEnvironment, resolveDeclarationRange, resolveOccurrenceParameterEnvironment
+} from "./parameter_occurrence.js";
 
 export function buildSchematicGraph(module, options = {}) {
   const overrides = normalizeGraphOverrides(options.overrides);
@@ -48,7 +53,19 @@ export function buildSchematicGraph(module, options = {}) {
   const loads = new Map();
   const netKindByName = new Map(module.nets.map((net) => [net.name, net.declaredKind]));
   const netRanges = new Map(module.nets.filter((net) => net.range).map((net) => [net.name, net.range]));
-  const resolver = createModuleConnectionResolver(module);
+  let parameterEnvironment = options.parameterEnvironment || resolveOccurrenceParameterEnvironment(
+    module, options.moduleLibrary || options.design?.modules, options.occurrenceRootModuleName, options.occurrencePath);
+  if (!parameterEnvironment && module.parameters?.length) {
+    graph.diagnostics.push({ code: "parameter-occurrence-unresolved", severity: "warning", moduleName: module.name,
+      partial: true, message: "Parameter overrides could not be resolved for this occurrence" });
+    parameterEnvironment = {
+      ...createModuleParameterEnvironment({ name: module.name }),
+      diagnostics: [],
+      resolveRange: () => ({ status: "unknown", range: null })
+    };
+  }
+  const resolver = createModuleConnectionResolver(module, { parameterEnvironment });
+  const signalFacts = createGraphSignalConnections(module, resolver);
   const endpointByName = new Map();
   const rememberEndpoint = (endpoint) => {
     if (endpoint?.name && !endpointByName.has(endpoint.name)) endpointByName.set(endpoint.name, endpoint);
@@ -114,6 +131,7 @@ export function buildSchematicGraph(module, options = {}) {
           ref: port
         });
         applyNodePropertyOverrides(node, overrides);
+        signalFacts?.addPort(declaredPort, port, node);
         if (!port.unresolved) addDriver(port.name, {
           nodeId: node.id,
           pin: port.displayName,
@@ -131,6 +149,7 @@ export function buildSchematicGraph(module, options = {}) {
           ref: port
         });
         applyNodePropertyOverrides(node, overrides);
+        signalFacts?.addPort(declaredPort, port, node);
         if (!port.unresolved) addLoad(port.name, {
           nodeId: node.id,
           pin: port.displayName,
@@ -142,6 +161,10 @@ export function buildSchematicGraph(module, options = {}) {
 
   for (const cell of module.cells) {
     const referencedModule = sameFileModules.get(cell.type) || moduleByName.get(cell.type);
+    const parameterizedChild = referencedModule?.parameters?.length || cell.parameterOverrides;
+    const childEnvironment = referencedModule && parameterizedChild
+      ? createModuleParameterEnvironment(referencedModule, cell, resolver.parameterEnvironment) : null;
+    const formalPorts = childEnvironment ? new Map(referencedModule.ports.map((port) => [port.name, port])) : null;
     const { kind: cellKind, pinDirections, libraryCell, builtinCell, builtinRejection, diagnostics } = resolveCellSemantics(cell, {
       moduleDefinition: referencedModule, cellConfig, cellLibrary: options.cellLibrary,
       builtinCellRecognition: options.builtinCellRecognition !== false,
@@ -150,6 +173,19 @@ export function buildSchematicGraph(module, options = {}) {
       overrides: overrides.cellPinDirections[cell.instance] || {}
     });
     graph.diagnostics.push(...diagnostics.slice(0, Math.max(0, LIBERTY_LIMITS.maxDiagnostics - graph.diagnostics.length)));
+    const invalidOutputs = new Set();
+    for (const pin of cell.pins) {
+      const direction = pinDirections[pin.pinDisplayName || pin.pin]?.direction;
+      if (direction !== "output" && direction !== "inout") continue;
+      const sequence = resolver.getPinSequence(pin);
+      if (sequence.width > 0 && !sequence.reason && !isWritableSignalSequence(sequence)) {
+        invalidOutputs.add(pin);
+        if (graph.diagnostics.length < LIBERTY_LIMITS.maxDiagnostics) graph.diagnostics.push({
+          code: "invalid-output-connection", severity: "warning", instance: cell.instance, pin: pin.pin,
+          span: sequence.span || cell.span, partial: true, message: "Output connection requires a writable signal"
+        });
+      }
+    }
     const node = addNode({
       id: makeNodeId("cell", cell.instance),
       kind: "cell",
@@ -175,13 +211,19 @@ export function buildSchematicGraph(module, options = {}) {
         const pinName = pin.pinDisplayName || pin.pin;
         const rule = pinDirections[pinName] || pinDirections[pin.pin] || inferPinDirection(pin.pin, cell.type);
         const endpoints = pinEndpoints.get(pin);
+        const formalPort = formalPorts?.get(pin.pin);
+        const formalWidth = formalPort ? resolveDeclarationRange(formalPort, childEnvironment)?.width ??
+          (formalPort.rangeExpression ? null : 1) : undefined;
+        const actualWidth = childEnvironment ? resolver.getPinWidth(pin) : undefined;
         return (endpoints.length ? endpoints : [{ pin: pinName }]).map((endpoint) => ({
           pin: endpoint.pin,
           rawPin: pin.pin,
-          ...(options.builtinCellRecognition !== false && (endpoint.connectionIssue || !endpoints.length)
-            ? { connectionIssue: getPinConnectionIssue(pin, endpoints) } : {}),
+          ...(invalidOutputs.has(pin) ? { connectionIssue: "invalid-output-connection" }
+            : options.builtinCellRecognition !== false && (endpoint.connectionIssue || !endpoints.length)
+              ? { connectionIssue: getPinConnectionIssue(pin, endpoints) } : {}),
           direction: rule.direction,
           role: rule.role,
+          ...(actualWidth !== undefined ? { actualWidth, formalWidth } : {}),
           side: rule.side || (rule.direction === "output" ? "right" : "left")
         }));
       }),
@@ -192,9 +234,18 @@ export function buildSchematicGraph(module, options = {}) {
       navigationTarget: referencedModule ? { kind: "unit", id: referencedModule.name } : null,
       ref: cell
     });
+    if (childEnvironment) {
+      const available = Math.max(0, LIBERTY_LIMITS.maxDiagnostics - graph.diagnostics.length);
+      graph.diagnostics.push(...childEnvironment.diagnostics.slice(0, available).map((entry) => ({ ...entry, instance: cell.instance })));
+    }
     applyNodePropertyOverrides(node, overrides);
 
     for (const pin of cell.pins) {
+      if (invalidOutputs.has(pin)) continue;
+      const direction = pinDirections[pin.pinDisplayName || pin.pin] || inferPinDirection(pin.pin, cell.type);
+      if (!["power", "internal"].includes(direction.role) && direction.source !== "fallback-guarantee") {
+        signalFacts?.addPin(node, pin, pinEndpoints.get(pin), direction.direction);
+      }
       for (const reference of pinEndpoints.get(pin)) {
         if (reference.unresolved) continue;
         const net = reference.name;
@@ -239,9 +290,23 @@ export function buildSchematicGraph(module, options = {}) {
     addLoad(rhs.name, { nodeId: node.id, pin: "I", source: "assign" });
     addDriver(lhs.name, { nodeId: node.id, pin: "Z", source: "assign" });
   }
+  if (signalFacts) {
+    for (const assign of module.assigns) signalFacts.addAssign(assign, `${assign.lhs}:${assign.rhs}`);
+    graph.signalConnections = signalFacts.finish();
+    graph.diagnostics.push(...graph.signalConnections.diagnostics);
+    for (const conflict of graph.signalConnections.conflicts) graph.diagnostics.push({
+      code: "net-interval-multiple-drivers", severity: "warning", net: conflict.signalId,
+      rangeLeft: conflict.left, rangeRight: conflict.right, driverCount: conflict.driverCount,
+      message: `Net ${conflict.signalId}[${conflict.right}:${conflict.left}] has multiple drivers`
+    });
+  }
 
   for (const [net, netLoads] of loads.entries()) {
     const endpoint = endpointByName.get(net);
+    const signalSpan = endpoint?.rootName && (endpoint.bitIndex !== undefined || endpoint.width > 1)
+      ? { signalId: resolver.getSignalId(endpoint.rootName), rootName: endpoint.rootName,
+        left: endpoint.bitIndex ?? endpoint.left, right: endpoint.bitIndex ?? endpoint.right, width: endpoint.width }
+      : null;
     const displayName = endpoint?.displayName || getNetDisplayName(module, net);
     const netDrivers = drivers.get(net) || [createImplicitDriver(
       module, graph, addNode, net, overrides, makeNodeId, netKindByName, endpoint
@@ -267,6 +332,7 @@ export function buildSchematicGraph(module, options = {}) {
           target: load.nodeId,
           net,
           label: displayName,
+          ...(signalSpan ? { signalSpan } : {}),
           sourcePin: driver.pin,
           targetPin: load.pin
         });

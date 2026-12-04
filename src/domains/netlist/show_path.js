@@ -3,10 +3,12 @@ import { sourceIndex } from "./reconvergence_scope.js";
 import { createGraphAliasIndex, expandGraphAliases } from "../../analysis/aliasNormalizer.js";
 import { resolveCellConnectivity } from "../../infer/cell_connectivity.js";
 import { getPinConnectionEndpoints, getPinConnectionIssue } from "../../netlist/pin_connections.js";
+import { getSignalConnectionQuery } from "../../netlist/signal_connection_query.js";
 
 const indexes = new WeakMap();
 const pinId = (id, pin) => JSON.stringify(["pin", id, pin]);
 export const netPathKey = (net) => JSON.stringify(["net", net]);
+export const signalPathKey = ({ signalId, left, right }) => JSON.stringify(["signal", signalId, left, right]);
 
 const boundaryReasons = {
   "ambiguous-pin-direction": "A connected pin has no usable direction in the current-level graph."
@@ -188,9 +190,81 @@ export function netlistPathIndex(graph) {
     else if (constantNetCuts.has(net)) endpoints.get(key).issue = "ambiguous-pin-direction";
   }
   const topology = createPathIndex([...vertices.values()], arcs, endpoints, cuts, { cycleReason: "structural-cycle" });
+  const signalQuery = getSignalConnectionQuery(graph), signalProofs = new Map(), signalBoundaries = new Map();
+  const slot = endpoint => JSON.stringify([endpoint.nodeId, endpoint.rawPin || endpoint.pin]);
+  if (signalQuery) {
+    const physicalPins = new Map();
+    for (const node of graph.nodes) for (const endpoint of node.pinEndpoints || []) {
+      if (endpoint.unresolved) continue;
+      const key = slot({ nodeId: node.id, rawPin: endpoint.rawPin });
+      if (!physicalPins.has(key)) physicalPins.set(key, new Set());
+      const id = node.kind === "cell" ? pinId(node.id, endpoint.pin) : node.id;
+      if (vertices.has(id)) physicalPins.get(key).add(id);
+    }
+    for (const physical of signalQuery.physicalSlots) {
+      const endpoint = physical.endpoint, key = slot(endpoint);
+      const node = source.nodes.get(endpoint.nodeId), id = node?.kind === "cell" ? pinId(node.id, endpoint.pin) : node?.id;
+      const targets = physicalPins.get(key) || new Set(vertices.has(id) ? [id] : []);
+      signalBoundaries.set(key, { id: JSON.stringify(["signal-boundary", key]), targets: [...targets], nodeId: node?.id });
+    }
+  }
+  const unknownBoundary = { id: JSON.stringify(["signal-boundary", null]), targets: [] };
+  let boundaryTopology, boundaryTopologyKey;
+  function prepareSignalEndpoint(key) {
+    if (endpoints.has(key) || !signalQuery) return;
+    let value;
+    try { value = JSON.parse(key); } catch { return; }
+    if (!Array.isArray(value) || value.length !== 4 || value[0] !== "signal") return;
+    const range = { signalId: value[1], left: value[2], right: value[3] };
+    const result = signalQuery.queryDrivers(range), ids = new Set(), boundaries = new Map();
+    for (const match of result.matches) {
+      for (const endpoint of match.projections || []) {
+        const node = source.nodes.get(endpoint.nodeId), id = node?.kind === "cell" ? pinId(node.id, endpoint.pin) : node?.id;
+        if (vertices.has(id)) ids.add(id);
+      }
+      if (match.proof?.kind === "boundary") {
+        const boundary = signalBoundaries.get(slot(match.endpoint || {})) || unknownBoundary;
+        boundaries.set(boundary.id, boundary); ids.add(boundary.id);
+      }
+    }
+    if (!ids.size) { boundaries.set(unknownBoundary.id, unknownBoundary); ids.add(unknownBoundary.id); }
+    const partial = result.partial || boundaries.size > 0;
+    checkPathBudget(vertices.size + arcs.length + cuts.length + endpoints.size + ids.size + 1);
+    const label = `${range.signalId}[${range.left}:${range.right}]`;
+    addEndpoint(key, label, "signal", [...ids].sort());
+    endpoints.get(key).copyName = label;
+    if (partial) endpoints.get(key).issue = "signal-range-boundary";
+    else if (result.segments.some(segment => segment.count > 1)) endpoints.get(key).issue = "multiple-drivers";
+    signalProofs.set(key, { range, result, boundaries });
+  }
+  function queryTopology(value) {
+    const active = new Map();
+    for (const key of [...(value?.starts || []), ...(value?.ends || [])]) {
+      prepareSignalEndpoint(key);
+      for (const [id, boundary] of signalProofs.get(key)?.boundaries || []) active.set(id, boundary);
+    }
+    if (!active.size) return topology.query(value);
+    const key = JSON.stringify([...active.keys()].sort());
+    if (key !== boundaryTopologyKey) {
+      const addedVertices = [], addedCuts = [];
+      for (const boundary of active.values()) {
+        addedVertices.push({ id: boundary.id, label: "Unprojected signal interval", boundary: "signal-range",
+          unknownIncoming: true, unknownOutgoing: true, upstreamIssue: "signal-range-boundary", downstreamIssue: "signal-range-boundary",
+          boundaryDiagnostic: { code: "signal-range-boundary", nodeId: boundary.nodeId || null,
+            reason: "The selected interval has no complete physical display slot." } });
+        for (const target of boundary.targets) {
+          addedCuts.push({ source: boundary.id, target, issue: "signal-range-boundary" },
+            { source: target, target: boundary.id, issue: "signal-range-boundary" });
+        }
+      }
+      boundaryTopology = createPathIndex([...vertices.values(), ...addedVertices], arcs, endpoints, [...cuts, ...addedCuts], { cycleReason: "structural-cycle" });
+      boundaryTopologyKey = key;
+    }
+    return boundaryTopology.query(value);
+  }
   let previous, cached;
-  const index = { endpoints, query(value) {
-    const path = topology.query(value);
+  const index = { endpoints, querySignal: range => signalQuery?.query(range) || null, query(value) {
+    const path = queryTopology(value);
     if (!path || path === previous) return path ? cached : null;
     const searchKeys = new Set(), nets = new Set();
     for (const id of path.nodeIds) {
@@ -213,7 +287,9 @@ export function netlistPathIndex(graph) {
       for (const pin of pins) sideInputPins.add(pin);
     }
     previous = path;
-    cached = { ...path, searchKeys, nets, sideInputPins };
+    const rangeProofs = [...new Set([...(value?.starts || []), ...(value?.ends || [])])]
+      .filter(key => signalProofs.has(key)).map(key => ({ key, ...signalProofs.get(key).result }));
+    cached = { ...path, searchKeys, nets, sideInputPins, ...(rangeProofs.length ? { signalRangeProofs: rangeProofs } : {}) };
     return cached;
   } };
   indexes.set(graph, index);

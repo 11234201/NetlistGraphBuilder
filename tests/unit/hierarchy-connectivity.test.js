@@ -176,7 +176,7 @@ test("hierarchical boundary continuation keeps parent cell connected to child po
   assert.ok(result.links.some((link) => link.source === childNet.id && link.target === parent.id));
 });
 
-test("a child named top traces every parent concat net and projects distinct named edges", () => {
+test("a child named top keeps a mismatched parent concat as an explicit partial boundary", () => {
   const child = module("leaf", [port("data", "input")]);
   const root = module("root", [port("data", "input"), port("b", "input")],
     [cell("leaf", "top", [{ pin: "data", connection: { kind: "concat", items: [
@@ -188,9 +188,10 @@ test("a child named top traces every parent concat net and projects distinct nam
     { direction: "fanin" }));
   const first = query();
   const hubs = first.nodes.filter((n) => n.kind === "hub");
-  assert.deepEqual(hubs.map((n) => n.label).sort(), ["b", "data", "data"]);
-  assert.equal(new Set(hubs.map((n) => n.id)).size, 3);
-  assert.ok(first.edges.every((edge) => ["data", "b"].includes(edge.net)));
+  assert.deepEqual(hubs.map((n) => n.label), ["data"]);
+  assert.equal(first.partial, true);
+  assert.ok(first.diagnostics.some(item => item.code === "hierarchy-port-width-mismatch" && item.formalWidth === 1 && item.actualWidth === 2));
+  assert.ok(first.diagnostics.some(item => item.code === "unresolved-child-port"));
   assert.equal(new Set(first.edges.map((e) => e.id)).size, first.edges.length);
   design.modules.reverse();
   root.ports.reverse();

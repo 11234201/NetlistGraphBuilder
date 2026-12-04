@@ -4,6 +4,7 @@ import { createFocusedNeighborhoodGraph } from "../../analysis/graphCone.js";
 import { projectFocusedBoundaries } from "../../analysis/focusBoundary.js";
 import { normalizeFocusedRootIds, normalizeViewMode } from "../../foundation/view_policy.js";
 import { buildSchematicGraph } from "../../netlist/graph.js";
+import { getSignalConnectionQuery } from "../../netlist/signal_connection_query.js";
 import { annotateGraphTiming } from "../../timing/timingAnnotation.js";
 import { omitUnroutedNets } from "./net_routing.js";
 import { projectAliasRoutingIdentity } from "./alias_routing_identity.js";
@@ -15,9 +16,13 @@ export function buildWorkspaceGraph(module, options = {}) {
     moduleLibrary: options.moduleLibrary || [],
     cellLibrary: options.cellLibrary,
     cellConfig: options.cellConfig,
+    occurrenceRootModuleName: options.occurrenceRootModuleName || null,
+    occurrencePath: options.occurrencePath || null,
     builtinCellRecognition: options.builtinCellRecognition !== false && options.preserveLegacyProjection !== true
   });
+  const signalQuery = options.timing ? getSignalConnectionQuery(graph) : null;
   const annotatedGraph = annotateGraphTiming(graph, options.timing, {
+    querySignalDrivers: signalQuery?.queryDrivers,
     displayPolicy: options.timingDisplayPolicy,
     badgeChoices: options.timingBadgeChoices || {},
     badgePositions: options.timingBadgePositions || {},

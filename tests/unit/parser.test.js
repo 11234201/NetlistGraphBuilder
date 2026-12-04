@@ -114,8 +114,10 @@ test("structural attributes and escaped keywords preserve neighboring declaratio
   assert.equal(module.assigns[0].lhs, "input");
   assert.ok(module.nets.some((net) => net.name === "c"));
   assert.ok(!module.nets.some((net) => net.name === "b"));
-  assert.deepEqual(module.diagnostics.map((d) => d.code), ["unsupported-parameter-list",
+  assert.deepEqual(module.diagnostics.map((d) => d.code), [
     "unsupported-inline-assignment", ...Array(4).fill("unsupported-declaration"), "unsupported-positional-ports"]);
+  assert.equal(module.parameters[0].name, "W");
+  assert.equal(module.parameters[0].expression.text, "8");
   assert.ok(module.diagnostics.every((d) => d.moduleName === "wire" && d.span.line && d.span.column));
 });
 

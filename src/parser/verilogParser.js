@@ -10,9 +10,10 @@
   vectorRangeDiagnostic
 } from "../netlist/model.js";
 import { parseAttributeComment } from "./netlistAttributes.js";
+import { parseExpression, parseRangeExpression } from "./constant_expression.js";
 
 const PUNCTUATION = new Set(["(", ")", ";", ",", ".", "=", "{", "}", "#", "@"]);
-const DECLARATION_QUALIFIERS = new Set(["wire", "reg", "logic", "signed", "supply0", "supply1"]);
+const DECLARATION_QUALIFIERS = new Set(["wire", "reg", "logic", "signed", "unsigned", "supply0", "supply1"]);
 const PORT_DIRECTIONS = new Set(["input", "output", "inout"]);
 
 export function parseVerilog(source) {
@@ -237,27 +238,34 @@ class StructuralParser {
     });
 
     if (this.matchValue("#")) {
-      const token = this.tokens[this.position - 1];
-      warn(module, token, "unsupported-parameter-list", "Module parameter values are not evaluated");
-      if (this.matchValue("(")) this.skipParenthesized();
+      if (this.matchValue("(")) appendParameterDefinitions(module, this.readParenthesizedTokens());
+      else warn(module, this.peek(), "parameter-list-invalid", "Expected parenthesized module parameter declarations");
     }
     if (this.matchValue("(")) {
       let headerDirection = "unknown";
       let headerRange = null;
+      let headerRangeExpression = null;
+      let headerSigned = false;
       while (!this.isEof() && !this.matchValue(")")) {
         const token = this.consume();
         if (token.kind !== "identifier") continue;
         if (!token.escaped && PORT_DIRECTIONS.has(token.value)) {
           headerDirection = token.value;
           headerRange = null;
+          headerRangeExpression = null;
+          headerSigned = false;
           continue;
         }
         if (!token.escaped && token.value.startsWith("[")) {
           headerRange = parseRangeToken(module, token);
+          headerRangeExpression = parseRangeStructure(module, token);
           continue;
         }
-        if (!token.escaped && DECLARATION_QUALIFIERS.has(token.value)) continue;
-        declareSignal(module, token, headerDirection, headerRange);
+        if (!token.escaped && DECLARATION_QUALIFIERS.has(token.value)) {
+          if (token.value === "signed" || token.value === "unsigned") headerSigned = token.value === "signed";
+          continue;
+        }
+        declareSignal(module, token, headerDirection, headerRange, headerRangeExpression, headerSigned);
       }
     }
     this.matchValue(";");
@@ -270,6 +278,8 @@ class StructuralParser {
         this.parseDeclaration(module, "wire");
       } else if (value === "assign") {
         this.parseAssign(module);
+      } else if (value === "parameter" || value === "localparam") {
+        const declaration = this.consumeUntilValue(";"); this.matchValue(";"); appendParameterDefinitions(module, declaration);
       } else if (["reg", "logic", "supply0", "supply1"].includes(value)) {
         warn(module, this.peek(), "unsupported-declaration", "Skipped unsupported " + value + " declaration");
         this.skipStatement();
@@ -294,6 +304,8 @@ class StructuralParser {
     this.consume();
     const direction = declarationKind === "wire" ? null : declarationKind;
     let range = null;
+    let rangeExpression = null;
+    let signed = false;
 
     while (!this.isEof() && !this.matchValue(";")) {
       const token = this.consume();
@@ -302,13 +314,15 @@ class StructuralParser {
       }
       if (!token.escaped && token.value.startsWith("[")) {
         range = parseRangeToken(module, token);
+        rangeExpression = parseRangeStructure(module, token);
         continue;
       }
       if (!token.escaped && DECLARATION_QUALIFIERS.has(token.value)) {
+        if (token.value === "signed" || token.value === "unsigned") signed = token.value === "signed";
         continue;
       }
 
-      declareSignal(module, token, direction, range);
+      declareSignal(module, token, direction, range, rangeExpression, signed);
       if (this.matchValue("=")) {
         warn(module, token, "unsupported-inline-assignment", "Skipped inline net initializer");
         let depth = 0;
@@ -331,20 +345,27 @@ class StructuralParser {
     const lhs = parseConnectionTokens(lhsTokens);
     const rhs = parseConnectionTokens(rhsTokens);
 
-    if (lhs?.kind === "reference" && !lhs.literal && rhs?.kind === "reference") {
+    if (isWritableConnection(lhs) && isWiringConnection(rhs)) {
       addAssign(module, {
-        lhs: lhs.name,
-        lhsDisplayName: lhs.displayName,
-        rhs: rhs.name,
-        rhsDisplayName: rhs.displayName,
+        lhs: lhs.name || tokensText(lhsTokens),
+        lhsDisplayName: lhs.displayName || tokensText(lhsTokens),
+        rhs: rhs.name || tokensText(rhsTokens),
+        rhsDisplayName: rhs.displayName || tokensText(rhsTokens),
         lhsConnection: lhs,
         rhsConnection: rhs,
         ...(rhs.literal ? { rhsKind: "literal" } : {}),
         span: { line: assignToken.line, column: assignToken.column }
       });
     } else {
+      if (!module.unsupportedAssigns) module.unsupportedAssigns = [];
+      module.unsupportedAssigns.push({ lhsConnection: lhs, rhsConnection: rhs,
+        syntax: { lhs: tokensText(lhsTokens), rhs: tokensText(rhsTokens) },
+        span: { line: assignToken.line, column: assignToken.column } });
       module.diagnostics.push({
         severity: "warning",
+        code: "unsupported-assign-expression",
+        moduleName: module.name,
+        span: { line: assignToken.line, column: assignToken.column },
         message: "Skipped unsupported assign statement",
         line: assignToken.line,
         column: assignToken.column
@@ -358,13 +379,18 @@ class StructuralParser {
       this.skipStatement();
       return;
     }
+    let parameterOverrides = null;
+    if (this.matchValue("#")) {
+      if (this.matchValue("(")) parameterOverrides = parseParameterOverrides(module, this.readParenthesizedTokens());
+      else warn(module, this.peek(), "parameter-override-invalid", "Expected parenthesized instance parameter overrides");
+    }
     do {
-      this.parseCellInstanceOfType(module, typeToken);
+      this.parseCellInstanceOfType(module, typeToken, parameterOverrides);
     } while (this.matchValue(","));
     this.matchValue(";");
   }
 
-  parseCellInstanceOfType(module, typeToken) {
+  parseCellInstanceOfType(module, typeToken, parameterOverrides = null) {
     const instanceToken = this.expectIdentifier("instance name");
     const pins = [];
 
@@ -393,7 +419,7 @@ class StructuralParser {
       const connection = this.readConnectionNet();
       this.matchValue(")");
 
-      if (connection?.kind === "unsupported") {
+      if (hasUnsupportedConnection(connection)) {
         warn(module, pinToken, "unsupported-pin-expression", "Unsupported pin connection expression");
       }
 
@@ -415,6 +441,7 @@ class StructuralParser {
       instance: instanceToken.value,
       instanceDisplayName: instanceToken.displayName,
       pins,
+      ...(parameterOverrides ? { parameterOverrides } : {}),
       span: { line: typeToken.line, column: typeToken.column }
     });
   }
@@ -453,6 +480,16 @@ class StructuralParser {
   }
 
   isCellInstanceStart() {
+    if (this.peek(0).kind === "identifier" && this.peekValue(1) === "#" && this.peekValue(2) === "(") {
+      let depth = 1, index = 3;
+      for (; this.peek(index).kind !== "eof" && depth; index++) {
+        const value = this.peekValue(index);
+        if (value === ";" || value === "endmodule") return false;
+        if (value === "(") depth++;
+        else if (value === ")") depth--;
+      }
+      return depth === 0 && this.peek(index).kind === "identifier" && this.peekValue(index + 1) === "(";
+    }
     return (
       this.peek(0).kind === "identifier" &&
       this.peek(1).kind === "identifier" &&
@@ -468,6 +505,17 @@ class StructuralParser {
       if (value === "(") depth++;
       if (value === ")") depth--;
     }
+  }
+
+  readParenthesizedTokens() {
+    let depth = 1; const tokens = [];
+    while (depth && !this.isEof() && this.peekValue() !== ";" && this.peekValue() !== "endmodule") {
+      const value = this.peekValue(), token = this.consume();
+      if (value === "(") depth++;
+      else if (value === ")") depth--;
+      if (depth) tokens.push(token);
+    }
+    return tokens;
   }
 
   skipStatement() {
@@ -576,8 +624,72 @@ function parseConnectionTokens(tokens, depth = 0) {
       span: { line: first.line, column: first.column },
       ...(literal ? { literal: true } : {}) };
   }
-  return { kind: "unsupported", text: tokens.map((token) => token.raw).join(" "),
-    span: { line: first.line, column: first.column } };
+  const parsed = parseExpression(tokens);
+  const lowered = lowerConnectionExpression(parsed.expression, tokensText(tokens));
+  return hasUnsupportedConnection(lowered)
+    ? { kind: "unsupported", expression: parsed.expression, text: tokensText(tokens), span: parsed.expression.span }
+    : lowered;
+}
+
+function lowerConnectionExpression(expression, syntax = "") {
+  if (expression.kind === "reference") return { kind: "reference", name: expression.rootName,
+    displayName: expression.displayName || expression.rootName, rootName: expression.rootName,
+    rootDisplayName: expression.displayName || expression.rootName, escaped: expression.escapedRoot,
+    escapedRoot: expression.escapedRoot, span: expression.span };
+  if (expression.kind === "literal") return { kind: "reference", name: expression.text.replace(/\s/g, ""),
+    displayName: expression.text, literal: true, span: expression.span };
+  if (expression.kind === "unary" && expression.operator === "-" && expression.value.kind === "literal" && /^\d+$/.test(expression.value.text)) {
+    return { kind: "reference", name: "-" + expression.value.text, displayName: "-" + expression.value.text, literal: true, span: expression.span };
+  }
+  if (expression.kind === "group") return { ...expression, value: lowerConnectionExpression(expression.value) };
+  if (expression.kind === "concat") return { ...expression, items: expression.items.map((item) => lowerConnectionExpression(item)) };
+  if (expression.kind === "repeat") return { ...expression, item: lowerConnectionExpression(expression.item) };
+  if (expression.kind === "select") {
+    const value = lowerConnectionExpression(expression.value), selector = expression.selector;
+    const left = syntaxInteger(selector.kind === "bit" ? selector.index : selector.left), right = syntaxInteger(selector.right);
+    if (value.kind === "reference" && !value.literal && (selector.kind === "bit" && left !== null || selector.kind === "range" && left !== null && right !== null)) {
+      const suffix = selector.kind === "bit" ? `[${left}]` : `[${left}:${right}]`;
+      return { ...value, name: value.name + suffix, displayName: value.displayName + (value.escapedRoot ? " " : "") + suffix,
+        escaped: false, selector: selector.kind === "bit" ? { kind: "bit", index: left } : { kind: "range", left, right },
+        selectorExpression: selector, span: expression.span };
+    }
+    return { ...expression, value };
+  }
+  return { kind: "unsupported", expression, text: syntax || expression.text || "", span: expression.span };
+}
+
+function syntaxInteger(expression) {
+  if (!expression) return null;
+  if (expression.kind === "literal" && /^\d[\d_]*$/.test(expression.text)) {
+    const value = Number(expression.text.replace(/_/g, "")); return Number.isSafeInteger(value) ? value : null;
+  }
+  if (expression.kind === "unary" && expression.operator === "-" && expression.value.kind === "literal" && /^\d[\d_]*$/.test(expression.value.text)) {
+    const value = -Number(expression.value.text.replace(/_/g, "")); return Number.isSafeInteger(value) ? value : null;
+  }
+  return null;
+}
+
+function isWiringConnection(connection) {
+  if (!connection) return false;
+  if (connection.kind === "reference") return true;
+  if (connection.kind === "group" || connection.kind === "select") return isWiringConnection(connection.value);
+  if (connection.kind === "repeat") return isWiringConnection(connection.item);
+  return connection.kind === "concat" && connection.items.every(isWiringConnection);
+}
+
+function isWritableConnection(connection) {
+  if (!connection) return false;
+  if (connection.kind === "reference") return !connection.literal;
+  if (connection.kind === "group" || connection.kind === "select") return isWritableConnection(connection.value);
+  return connection.kind === "concat" && connection.items.every(isWritableConnection);
+}
+
+function hasUnsupportedConnection(connection) {
+  if (!connection) return false;
+  if (connection.kind === "unsupported") return true;
+  if (connection.kind === "group" || connection.kind === "select") return hasUnsupportedConnection(connection.value);
+  if (connection.kind === "repeat") return hasUnsupportedConnection(connection.item);
+  return connection.kind === "concat" && connection.items.some(hasUnsupportedConnection);
 }
 
 function isLiteralToken(value) {
@@ -587,10 +699,11 @@ function isLiteralToken(value) {
 
 function parseRangeToken(module, token) {
   if (!token.value.endsWith("]")) warn(module, token, "unterminated-range", "Unterminated packed range");
-  const match = token.value.match(/^\[(-?\d+):(-?\d+)\]$/);
+  const match = token.value.match(/^\[(-?\d[\d_]*):(-?\d[\d_]*)\]$/);
   if (!match) return null;
-  const msb = Number(match[1]);
-  const lsb = Number(match[2]);
+  const msb = Number(match[1].replace(/_/g, ""));
+  const lsb = Number(match[2].replace(/_/g, ""));
+  if (!Number.isSafeInteger(msb) || !Number.isSafeInteger(lsb) || !Number.isSafeInteger(Math.abs(msb - lsb) + 1)) return null;
   return {
     msb,
     lsb,
@@ -598,16 +711,100 @@ function parseRangeToken(module, token) {
   };
 }
 
+function parseRangeStructure(module, token) {
+  const parsed = parseRangeExpression([token]);
+  if (token.value.endsWith("]")) for (const diagnostic of parsed.diagnostics) module.diagnostics.push({ ...diagnostic, moduleName: module.name });
+  return parsed.expression;
+}
+
+function appendParameterDefinitions(module, tokens) {
+  if (!module.parameters) module.parameters = [];
+  let inherited = { kind: "parameter", local: false };
+  for (const item of splitTopLevel(tokens)) {
+    if (!item.length) continue;
+    let start = 0;
+    if (!item[0].escaped && ["parameter", "localparam"].includes(item[0].value)) {
+      inherited = { kind: item[0].value, local: item[0].value === "localparam" }; start++;
+    }
+    const equal = item.findIndex((token) => !token.escaped && token.value === "=");
+    const declaration = item.slice(start, equal < 0 ? item.length : equal);
+    const nameToken = declaration.at(-1);
+    if (!nameToken || nameToken.kind !== "identifier" || nameToken.value.startsWith("[")) {
+      warn(module, item[0], "parameter-declaration-invalid", "Parameter declaration has no usable name"); continue;
+    }
+    const qualifiers = declaration.slice(0, -1), metadata = { ...inherited };
+    for (const token of qualifiers) {
+      if (token.escaped) continue;
+      if (token.value === "signed" || token.value === "unsigned") metadata.signed = token.value === "signed";
+      else if (token.value.startsWith("[")) metadata.rangeExpression = parseRangeStructure(module, token);
+      else metadata.type = token.value;
+    }
+    if (metadata.type === "integer" && metadata.signed === undefined) metadata.signed = true;
+    inherited = metadata;
+    const expressionTokens = equal < 0 ? [] : item.slice(equal + 1);
+    const parsed = expressionTokens.length ? parseExpression(expressionTokens) : { expression: null, diagnostics: [] };
+    for (const diagnostic of parsed.diagnostics) module.diagnostics.push({ ...diagnostic, moduleName: module.name, parameter: nameToken.value });
+    module.parameters.push({ name: nameToken.value, displayName: nameToken.displayName || nameToken.value, ...metadata,
+      expression: parsed.expression, ...(equal < 0 ? { required: true } : {}),
+      span: { line: nameToken.line, column: nameToken.column } });
+  }
+}
+
+function parseParameterOverrides(module, tokens) {
+  const entries = []; let named = false, positional = false;
+  for (const item of splitTopLevel(tokens)) {
+    if (!item.length) { if (tokens.length) { positional = true; entries.push({ expression: null, useDefault: true }); } continue; }
+    const isNamed = !item[0].escaped && item[0].value === ".";
+    named ||= isNamed; positional ||= !isNamed;
+    const nameToken = isNamed ? item[1] : null;
+    const validNamed = isNamed && nameToken?.kind === "identifier" && item[2]?.value === "(" && item.at(-1)?.value === ")";
+    if (isNamed && !validNamed) {
+      warn(module, item[0], "parameter-override-invalid", "Malformed named parameter override");
+      entries.push({ name: nameToken?.value || "", expression: { kind: "unsupported", text: tokensText(item) }, span: tokenSpan(item[0]) });
+      continue;
+    }
+    const expressionTokens = validNamed ? item.slice(3, -1) : item;
+    const parsed = expressionTokens.length ? parseExpression(expressionTokens) : { expression: null, diagnostics: [] };
+    for (const diagnostic of parsed.diagnostics) module.diagnostics.push({ ...diagnostic, moduleName: module.name,
+      ...(nameToken ? { parameter: nameToken.value } : {}) });
+    entries.push({ ...(nameToken ? { name: nameToken.value, displayName: nameToken.displayName || nameToken.value } : {}),
+      expression: parsed.expression, ...(!expressionTokens.length ? { useDefault: true } : {}), span: tokenSpan(item[0]) });
+  }
+  if (named && positional) warn(module, tokens[0], "parameter-override-mixed", "Named and positional overrides cannot be mixed");
+  return { kind: named && positional ? "mixed" : named ? "named" : "positional", entries };
+}
+
+function splitTopLevel(tokens) {
+  const items = []; let start = 0, depth = 0;
+  for (let index = 0; index < tokens.length; index++) {
+    const value = tokens[index].escaped ? null : tokens[index].value;
+    if (value === "(" || value === "{") depth++;
+    else if (value === ")" || value === "}") depth--;
+    else if (value === "," && depth === 0) { items.push(tokens.slice(start, index)); start = index + 1; }
+  }
+  items.push(tokens.slice(start)); return items;
+}
+
+function tokenSpan(token) { return { line: token.line, column: token.column }; }
+function tokensText(tokens) { return tokens.map((token) => token.raw).join(" "); }
+
 function warn(module, token, code, message) {
   const span = { line: token.line, column: token.column };
   module.diagnostics.push({ severity: "warning", code, moduleName: module.name, message, ...span, span });
 }
 
-function declareSignal(module, token, direction, range) {
+function declareSignal(module, token, direction, range, rangeExpression = null, signed = false) {
   const entity = direction
     ? ensurePort(module, token.value, token.displayName, direction, range)
     : ensureNet(module, token.value, token.displayName, "wire", range);
   entity.span = entity.span || { line: token.line, column: token.column };
+  entity.signed = signed;
+  if (rangeExpression) entity.rangeExpression = rangeExpression;
+  if (direction) {
+    const net = ensureNet(module, token.value);
+    net.signed = signed;
+    if (rangeExpression) net.rangeExpression = rangeExpression;
+  }
   if (token.escaped) {
     entity.escaped = true;
     if (direction) ensureNet(module, token.value).escaped = true;
@@ -615,7 +812,16 @@ function declareSignal(module, token, direction, range) {
   if (range && !isExpandableRange(range.msb, range.lsb)) {
     module.diagnostics.push(vectorRangeDiagnostic(module.name, token.value, range.msb, range.lsb,
       { line: token.line, column: token.column }));
+  } else if (!range && rangeExpression?.kind === "range" &&
+    isIntegerSyntax(rangeExpression.left) && isIntegerSyntax(rangeExpression.right)) {
+    module.diagnostics.push({ code: "vector-width-limit", severity: "warning", moduleName: module.name, net: token.value,
+      reason: "unsafe-vector-range", message: "Packed range bounds exceed safe integer arithmetic", span: tokenSpan(token), ...tokenSpan(token) });
   }
+}
+
+function isIntegerSyntax(expression) {
+  return expression?.kind === "literal" && /^\d[\d_]*$/.test(expression.text) || expression?.kind === "unary" &&
+    expression.operator === "-" && expression.value.kind === "literal" && /^\d[\d_]*$/.test(expression.value.text);
 }
 
 function bindModuleAttributeComments(module, scoped) {

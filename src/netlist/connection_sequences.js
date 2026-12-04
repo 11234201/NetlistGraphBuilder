@@ -1,0 +1,139 @@
+import { makeSignalLiteral } from "./signal_literal.js";
+import {
+  concatSignalSequences,
+  querySignalSequence,
+  repeatSignalSequence,
+  resizeSignalSequence,
+  sliceSignalSequence
+} from "./signal_sequence.js";
+
+// Scope provides declaration and constant facts for the current occurrence.
+// The syntax AST and declarations remain source records.
+export function resolveConnectionSequence(expression, scope = {}) {
+  const maximumDepth = 128;
+  const maximumNodes = 100000;
+  let nodeCount = 0;
+  const opaque = (node, reason) => ({
+    kind: "opaque", width: null, reason, span: node?.span, syntaxKind: node?.kind
+  });
+  return read(expression, 0);
+
+  function read(node, depth) {
+    if (!node) return { kind: "empty", width: 0 };
+    if (++nodeCount > maximumNodes || depth > maximumDepth) return opaque(node, "sequence-structure-budget");
+    if (node.kind === "reference") return reference(node, node.selector, node.span);
+    if (node.kind === "literal") return makeSignalLiteral(node.text, node.span);
+    if (node.kind === "select" && node.value?.kind === "reference") return reference(node.value, node.selector, node.span);
+    if (node.kind === "group") return read(node.value, depth + 1);
+    if (node.kind === "concat") {
+      const items = [];
+      for (const item of node.items) {
+        const sequence = read(item, depth + 1);
+        if (sequence.width === null) return opaque(item, sequence.reason || "unknown-concat-width");
+        items.push(sequence);
+      }
+      return concatSignalSequences(items, node.span);
+    }
+    if (node.kind === "repeat") {
+      const count = integer(node.count);
+      if (!Number.isSafeInteger(count) || count < 1) return opaque(node.count, "invalid-repeat-count");
+      const sequence = repeatSignalSequence(read(node.item, depth + 1), count, node.span);
+      return sequence.width === null ? opaque(node, "unknown-repeat-width") : sequence;
+    }
+    if (node.kind === "cast") {
+      const value = read(node.value, depth + 1);
+      return { ...value, signed: node.signed, span: node.span };
+    }
+    return opaque(node, "unsupported-connection-expression");
+  }
+
+  function integer(value) {
+    return Number.isSafeInteger(value) ? value : scope.evaluateConstant?.(value) ?? null;
+  }
+
+  function reference(node, selector, span) {
+    if (node.literal) return makeSignalLiteral(node.name, span);
+    const rootName = node.rootName || node.name;
+    const declaration = scope.findDeclaration?.(rootName);
+    if (!selector && !declaration && !node.escapedRoot && scope.isParameter?.(rootName)) {
+      const value = integer(node);
+      return value === null ? opaque(node, "unknown-parameter-value") : makeSignalLiteral(value, span);
+    }
+    const range = declaration?.range;
+    if (!selector && !range && declaration?.rangeExpression) return opaque(node, "unknown-packing-range");
+    const scalar = !selector && !range;
+    const bounds = selector ? readSelector(selector, range) : [range?.msb ?? 0, range?.lsb ?? 0];
+    if (!bounds) return opaque(node, "unknown-vector-selection");
+    const [left, right] = bounds;
+    const width = Math.abs(left - right) + 1;
+    if (!Number.isSafeInteger(left) || !Number.isSafeInteger(right) || !Number.isSafeInteger(width)) return opaque(node, "unsafe-vector-range");
+    if (selector && range && !containsRange(range, left, right, width)) return opaque(node, "invalid-vector-selection");
+    return {
+      kind: "reference", rootName, signalId: scope.signalKey?.(rootName) ?? rootName, name: node.name || rootName,
+      rootDisplayName: node.rootDisplayName || declaration?.displayName || rootName,
+      displayName: node.displayName || declaration?.displayName || rootName,
+      span, selector, left, right, width, scalar, step: left <= right ? 1 : -1,
+      signed: !selector && declaration?.signed === true,
+      escapedRoot: Boolean(node.escapedRoot || declaration?.escaped)
+    };
+  }
+
+  function readSelector(selector, range) {
+    if (selector.kind === "bit") {
+      const index = integer(selector.index);
+      return Number.isSafeInteger(index) ? [index, index] : null;
+    }
+    if (selector.kind === "range") {
+      const left = integer(selector.left), right = integer(selector.right);
+      return Number.isSafeInteger(left) && Number.isSafeInteger(right) ? [left, right] : null;
+    }
+    if (selector.kind !== "indexed-range") return null;
+    const start = integer(selector.start), width = integer(selector.width);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(width) || width < 1) return null;
+    const end = start + (width - 1) * (selector.direction === "+:" ? 1 : -1);
+    if (!Number.isSafeInteger(end)) return null;
+    return range?.msb < range?.lsb ? [Math.min(start, end), Math.max(start, end)]
+      : [Math.max(start, end), Math.min(start, end)];
+  }
+}
+
+function containsRange(range, left, right, width) {
+  const lo = Math.min(range.msb, range.lsb), hi = Math.max(range.msb, range.lsb);
+  return Math.min(left, right) >= lo && Math.max(left, right) <= hi && (width === 1 ||
+    (range.msb < range.lsb) === (left < right));
+}
+
+export function isWritableSignalSequence(sequence) {
+  if (sequence.kind === "reference") return true;
+  return sequence.kind === "concat" && sequence.items.length > 0 && sequence.items.every(isWritableSignalSequence);
+}
+
+// Pair intervals by their positions. The number of pairs is at most the sum
+// of both sequences' run counts, regardless of vector width.
+export function mapSignalAssignment(lhs, rhs, maximumSegments = 4096) {
+  const resized = resizeSignalSequence(rhs, lhs.width);
+  if (!resized || lhs.width === 0) return { connections: [], issue: "unresolved-assign-width" };
+  const left = querySignalSequence(lhs, { maximumSegments });
+  const right = querySignalSequence(resized, { maximumSegments });
+  const issue = left.issue || right.issue;
+  if (issue) return { connections: [], issue };
+  const connections = [];
+  let targetIndex = 0, sourceIndex = 0, position = 0;
+  while (targetIndex < left.runs.length && sourceIndex < right.runs.length) {
+    if (connections.length >= maximumSegments) return { connections: [], issue: "sequence-segment-budget" };
+    const target = left.runs[targetIndex], source = right.runs[sourceIndex];
+    const targetEnd = target.sequencePosition + target.segment.width;
+    const sourceEnd = source.sequencePosition + source.segment.width;
+    const end = Math.min(targetEnd, sourceEnd), width = end - position;
+    const output = sliceSignalSequence(target.segment, position - target.sequencePosition, width);
+    if (output?.kind !== "reference") return { connections: [], issue: "invalid-assign-target" };
+    connections.push({
+      position, width, lhs: output,
+      rhs: sliceSignalSequence(source.segment, position - source.sequencePosition, width)
+    });
+    if (targetEnd === end) targetIndex++;
+    if (sourceEnd === end) sourceIndex++;
+    position = end;
+  }
+  return { connections, issue: position === lhs.width ? null : "partial-assign-width" };
+}

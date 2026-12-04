@@ -148,11 +148,14 @@ export function addAssign(module, assign) {
     [assign.lhsConnection, assign.lhs, assign.lhsDisplayName, false],
     [assign.rhsConnection, assign.rhs, assign.rhsDisplayName, assign.rhsKind === "literal"]
   ]) {
-    const reference = getStructuralReference(connection || { name, displayName, ...(literal ? { literal: true } : {}) });
-    const net = ensureNet(module, reference.literal ? reference.name : reference.rootName,
-      reference.literal ? reference.displayName : reference.rootDisplayName || reference.rootName,
-      reference.literal ? "literal" : "implicit");
-    if (reference.escapedRoot || reference.escaped) net.escaped = true;
+    const references = getConnectionSourceReferences(connection ||
+      getStructuralReference({ name, displayName, ...(literal ? { literal: true } : {}) }));
+    for (const reference of references) {
+      const net = ensureNet(module, reference.literal ? reference.name : reference.rootName,
+        reference.literal ? reference.displayName : reference.rootDisplayName || reference.rootName,
+        reference.literal ? "literal" : "implicit");
+      if (reference.escapedRoot || reference.escaped) net.escaped = true;
+    }
   }
 }
 

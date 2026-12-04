@@ -1,7 +1,8 @@
 import { PriorityQueue } from "../../foundation/priority_queue.js";
 import { inferCellKind } from "../../infer/defaultCellRules.js";
 import { builtinCellTitle } from "../../infer/builtin_cells.js";
-import { createModuleConnectionResolver } from "../../netlist/connection_resolver.js";
+import { createModuleConnectionResolver, getPinConnectionStructure } from "../../netlist/connection_resolver.js";
+import { createModuleParameterEnvironment } from "../../netlist/parameter_occurrence.js";
 
 import { resolveCellSemantics } from "../../infer/cell_semantics.js";
 
@@ -11,6 +12,9 @@ export const DEFAULT_HIERARCHY_CONE_LIMITS = Object.freeze({
   maximumVisibleNodes: 512,
   maximumFrontier: 1024
 });
+const templateRegistries = new WeakMap();
+const templateVariantDetails = new WeakMap();
+const maximumCachedOccurrenceVariants = 1024;
 
 /**
  * Builds immutable, local connectivity templates. Templates intentionally keep
@@ -18,15 +22,16 @@ export const DEFAULT_HIERARCHY_CONE_LIMITS = Object.freeze({
  * and occurrence paths.
  */
 export function buildModuleConnectivityTemplates(design, options = {}) {
-  const modules = [...(design?.modules || [])];
-  const moduleByName = new Map(modules.map((module) => [module.name, module]));
-  const sameSourceMap = buildSameSourceModuleMap(modules);
   const templates = new Map();
-
-  for (const module of modules.toSorted(compareNamed)) {
-    templates.set(module.name, createModuleConnectivityTemplate(module, moduleByName, options, sameSourceMap));
-  }
+  const registry = { design, options: { ...options }, templates, variants: new Map() };
+  templateRegistries.set(templates, registry);
+  rebuildTemplateRegistry(registry);
   return templates;
+}
+
+export function getOccurrenceConnectivityTemplate(templates, rootModuleName, occurrencePath = []) {
+  refreshTemplateRegistry(templates);
+  return resolveOccurrenceContext(templates, rootModuleName, normalizeOccurrencePath(occurrencePath))?.template || null;
 }
 
 function buildSameSourceModuleMap(modules) {
@@ -40,16 +45,180 @@ function buildSameSourceModuleMap(modules) {
   return map;
 }
 
+function prepareHierarchyResolvers(module, moduleByName, options, sameSourceMap, parameterEnvironment) {
+  const plan = options.hierarchyDetailPlan || buildHierarchyDetailPlan([...new Set([module, ...moduleByName.values()])], moduleByName, sameSourceMap);
+  const plannedDetail = new Set([...(plan.get(module) || []), ...(options.forceDetailedSignals || [])]);
+  const resolverOptions = { parameterEnvironment, maximumMaterializedBits: options.maximumMaterializedBits };
+  let resolver = createModuleConnectionResolver(module, { ...resolverOptions, forceDetailedSignals: plannedDetail });
+  const childBindings = new Map(), parents = new Map(), detailSeeds = new Set(plannedDetail);
+  const find = name => {
+    if (!parents.has(name)) parents.set(name, name);
+    let root = name;
+    while (parents.get(root) !== root) root = parents.get(root);
+    while (parents.get(name) !== name) { const next = parents.get(name); parents.set(name, root); name = next; }
+    return root;
+  };
+  for (const cell of [...(module.cells || [])].toSorted(compareNamed)) {
+    const childModule = (module.sourceFile && sameSourceMap?.get(`${module.sourceFile}::${cell.type}`)) || moduleByName.get(cell.type);
+    if (!childModule) continue;
+    const environment = createModuleParameterEnvironment(childModule, cell, parameterEnvironment);
+    const binding = { module: childModule, environment, ports: new Map((childModule.ports || []).map(port => [port.name, port])),
+      resolver: createModuleConnectionResolver(childModule, { parameterEnvironment: environment, maximumMaterializedBits: options.maximumMaterializedBits,
+        forceDetailedSignals: plan.get(childModule) }),
+      roots: new Set(), forceDetailedSignals: new Set(plan.get(childModule) || []) };
+    let detail = false;
+    for (const pin of cell.pins || []) {
+      const formal = binding.ports.get(pin.pin);
+      if (!formal) continue;
+      const actualWidth = resolver.getPinWidth(pin), formalWidth = binding.resolver.getPortSequence(formal).width;
+      if (!(actualWidth > 1 || formalWidth > 1)) continue;
+      for (const root of sequenceRoots(resolver.getPinSequence(pin))) binding.roots.add(root);
+      const actual = resolver.getPinEndpoints(pin), child = binding.resolver.getPortEndpoints(formal);
+      detail ||= actual.length > 1 || child.length > 1 || actual.some(endpoint => endpoint.bitIndex !== undefined) || child.some(endpoint => endpoint.bitIndex !== undefined);
+    }
+    const roots = [...binding.roots].toSorted(compareValues);
+    for (const root of roots) {
+      const left = find(roots[0]), right = find(root);
+      parents.set(left < right ? right : left, left < right ? left : right);
+    }
+    if (detail) for (const root of roots) detailSeeds.add(root);
+    childBindings.set(cell, binding);
+  }
+  const detailedGroups = new Set([...detailSeeds].map(find)), forceDetailedSignals = new Set(detailSeeds);
+  for (const root of parents.keys()) if (detailedGroups.has(find(root))) forceDetailedSignals.add(root);
+  if (forceDetailedSignals.size) resolver = createModuleConnectionResolver(module, { ...resolverOptions, forceDetailedSignals });
+  for (const [cell, binding] of childBindings) {
+    if (![...binding.roots].some(root => forceDetailedSignals.has(root))) continue;
+    for (const port of binding.module.ports || []) if (binding.resolver.getPortSequence(port).width > 1) binding.forceDetailedSignals.add(port.name);
+    if (binding.forceDetailedSignals.size) binding.resolver = createModuleConnectionResolver(binding.module, {
+      parameterEnvironment: binding.environment, maximumMaterializedBits: options.maximumMaterializedBits,
+      forceDetailedSignals: binding.forceDetailedSignals
+    });
+  }
+  return { resolver, childBindings };
+}
+
+function sequenceRoots(sequence, roots = new Set(), depth = 0) {
+  if (!sequence || depth > 128) return roots;
+  if (sequence.kind === "reference") roots.add(sequence.rootName || sequence.name);
+  if (sequence.items) for (const item of sequence.items) sequenceRoots(item, roots, depth + 1);
+  if (sequence.item) sequenceRoots(sequence.item, roots, depth + 1);
+  return roots;
+}
+
+// Projection demand flows through source module boundaries without expanding
+// occurrences. Union/find over source signal roots handles deep/recursive
+// hierarchies once; it is not a retry loop over instantiated graphs.
+function buildHierarchyDetailPlan(modules, moduleByName, sameSourceMap) {
+  const parents = new Map(), seeds = new Set(), rootsByModule = new Map();
+  const key = (module, root) => {
+    if (!rootsByModule.has(module)) rootsByModule.set(module, new Set());
+    rootsByModule.get(module).add(root);
+    return JSON.stringify([module.name, root]);
+  };
+  const find = value => {
+    if (!parents.has(value)) parents.set(value, value);
+    let root = value;
+    while (parents.get(root) !== root) root = parents.get(root);
+    while (parents.get(value) !== value) { const next = parents.get(value); parents.set(value, root); value = next; }
+    return root;
+  };
+  const join = values => {
+    if (!values.length) return;
+    for (const value of values) { const a = find(values[0]), b = find(value); parents.set(a < b ? b : a, a < b ? a : b); }
+  };
+  const read = (module, syntax, forced = false, depth = 0) => {
+    const roots = new Set();
+    if (!syntax || depth > 128) return roots;
+    if (syntax.kind === "reference" && !syntax.literal) {
+      const root = syntax.rootName || syntax.name;
+      if (root) { const id = key(module, root); roots.add(id); if (forced || syntax.selector) seeds.add(id); }
+    } else if (syntax.kind === "concat") {
+      for (const item of syntax.items || []) for (const root of read(module, item, true, depth + 1)) roots.add(root);
+    } else if (["group", "select", "repeat", "cast"].includes(syntax.kind)) {
+      for (const root of read(module, syntax.item || syntax.value, forced || syntax.kind === "select" || syntax.kind === "repeat", depth + 1)) roots.add(root);
+    }
+    return roots;
+  };
+  for (const module of modules) {
+    for (const port of module.ports || []) key(module, port.name);
+    for (const assign of module.assigns || []) join([...read(module, assign.lhsConnection || { kind: "reference", name: assign.lhs }),
+      ...read(module, assign.rhsConnection || { kind: "reference", name: assign.rhs, literal: assign.rhsKind === "literal" })]);
+    for (const cell of module.cells || []) {
+      const child = (module.sourceFile && sameSourceMap?.get(`${module.sourceFile}::${cell.type}`)) || moduleByName.get(cell.type);
+      const ports = new Set((child?.ports || []).map(port => port.name));
+      for (const pin of cell.pins || []) {
+        const actual = [...read(module, getPinConnectionStructure(pin))];
+        if (child && ports.has(pin.pin)) join([...actual, key(child, pin.pin)]);
+      }
+    }
+  }
+  const detailed = new Set([...seeds].map(find)), plan = new Map();
+  for (const [module, roots] of rootsByModule) plan.set(module, new Set([...roots].filter(root => detailed.has(find(key(module, root))))));
+  return plan;
+}
+
+function effectivePortRange(port, resolver, endpointsByRoot) {
+  const projected = endpointsByRoot.get(port.name);
+  if (projected?.range) return { ...projected.range };
+  const sequence = resolver.getPortSequence(port);
+  if (sequence.kind === "reference" && !sequence.scalar && Number.isSafeInteger(sequence.width)) return { msb: sequence.left, lsb: sequence.right, width: sequence.width };
+  return port.range ? { ...port.range } : null;
+}
+
+function rebuildTemplateRegistry(registry) {
+  const modules = [...(registry.design?.modules || [])];
+  registry.moduleArray = registry.design?.modules;
+  registry.moduleByName = new Map(modules.map(module => [module.name, module]));
+  registry.sameSourceMap = buildSameSourceModuleMap(modules);
+  registry.detailPlan = buildHierarchyDetailPlan(modules, registry.moduleByName, registry.sameSourceMap);
+  registry.defaults = new Map(); registry.variants.clear(); registry.templates.clear();
+  registry.snapshots = new Map(modules.map(module => [module, moduleSnapshot(module)]));
+  for (const module of modules.toSorted(compareNamed)) {
+    const environment = createModuleParameterEnvironment(module);
+    const template = createModuleConnectivityTemplate(module, registry.moduleByName,
+      { ...registry.options, hierarchyDetailPlan: registry.detailPlan, parameterEnvironment: environment }, registry.sameSourceMap);
+    registry.templates.set(module.name, template);
+    registry.defaults.set(module.name, { module, environment, template });
+  }
+}
+
+function moduleSnapshot(module) {
+  return ["ports", "nets", "cells", "assigns", "parameters"].flatMap(key => [module[key], module[key]?.length || 0]);
+}
+
+function refreshTemplateRegistry(templates, options = {}) {
+  const registry = templateRegistries.get(templates);
+  if (!registry) return;
+  let changed = registry.moduleArray !== registry.design?.modules || registry.snapshots.size !== (registry.design?.modules?.length || 0);
+  for (const key of ["cellConfig", "cellLibrary", "graphOverrides", "builtinCellRecognition", "maximumMaterializedBits"]) {
+    if (Object.hasOwn(options, key) && options[key] !== registry.options[key]) { registry.options[key] = options[key]; changed = true; }
+  }
+  for (const module of registry.design?.modules || []) {
+    const previous = registry.snapshots.get(module), current = moduleSnapshot(module);
+    if (!previous || current.some((value, index) => value !== previous[index])) { changed = true; break; }
+  }
+  if (changed) rebuildTemplateRegistry(registry);
+}
+
 export function createModuleConnectivityTemplate(module, moduleByName = new Map(), options = {}, sameSourceMap = null) {
-  const resolver = createModuleConnectionResolver(module);
+  const parameterEnvironment = options.parameterEnvironment || createModuleParameterEnvironment(module);
+  const { resolver, childBindings } = prepareHierarchyResolvers(module, moduleByName, options, sameSourceMap, parameterEnvironment);
+  const templateDiagnostics = [];
+  const portEndpoints = (module.ports || []).flatMap(port => resolver.getPortEndpoints(port));
+  const endpointsByRoot = new Map();
+  for (const endpoint of portEndpoints) {
+    const root = endpoint.parentName || endpoint.rootName || endpoint.name;
+    if (!endpointsByRoot.has(root)) endpointsByRoot.set(root, endpoint);
+  }
   const ports = [...(module?.ports || [])].toSorted(compareNamed).map((port) => ({
     name: port.name,
     displayName: port.displayName || port.name,
     direction: normalizeDirection(port.direction),
-    range: port.range ? { ...port.range } : null
+    range: effectivePortRange(port, resolver, endpointsByRoot),
+    width: resolver.getPortSequence(port).width
   }));
   const portByName = new Map(ports.map((port) => [port.name, port]));
-  const portEndpoints = (module.ports || []).flatMap(port => resolver.getPortEndpoints(port));
   const portNetNames = new Map();
   const signalNetNames = new Map();
   const rememberReference = reference => {
@@ -65,27 +234,29 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     if (!endpoint.unresolved) portNetNames.get(root).push(endpoint.name);
     if (!portByName.has(endpoint.name)) portByName.set(endpoint.name, endpoint);
   }
-  const childPorts = new Map();
-  const childResolvers = new Map();
   const netRanges = new Map((module?.nets || []).filter((net) => net.range).map((net) => [net.name, net.range]));
   const cells = [...(module?.cells || [])].toSorted(compareNamed).map((cell) => {
-    const childModule = (module?.sourceFile && sameSourceMap?.get(`${module.sourceFile}::${cell.type}`))
-      || moduleByName.get(cell.type) || null;
-    if (childModule && !childPorts.has(childModule)) {
-      childPorts.set(childModule, new Map(childModule.ports.map((port) => [port.name, port])));
-      childResolvers.set(childModule, createModuleConnectionResolver(childModule));
-    }
+    const binding = childBindings.get(cell);
+    const childModule = binding?.module || null;
     const semantics = resolveCellSemantics(cell, { ...options, moduleDefinition: childModule, netRanges,
       getPinWidth: pin => resolver.getPinWidth(pin),
       overrides: options.graphOverrides?.cellPinDirections?.[cell.instance] || {} });
     const pins = [...(cell.pins || [])].flatMap((pin) => {
       const pinName = pin.pin;
       if (["power", "internal"].includes(semantics.pinDirections[pin.pinDisplayName || pinName]?.role)) return [];
-      const childPort = childPorts.get(childModule)?.get(pinName);
+      const childPort = binding?.ports.get(pinName);
       const direction = normalizeDirection(semantics.pinDirections[pin.pinDisplayName || pinName]?.direction);
       const references = resolver.getPinEndpoints(pin);
       references.forEach(rememberReference);
-      const childReferences = childPort ? childResolvers.get(childModule).getPortEndpoints(childPort) : [];
+      const childReferences = childPort ? binding.resolver.getPortEndpoints(childPort) : [];
+      const actualWidth = resolver.getPinWidth(pin);
+      const formalWidth = childPort ? binding.resolver.getPortSequence(childPort).width : null;
+      const widthMatches = !childPort || Number.isSafeInteger(actualWidth) && actualWidth === formalWidth;
+      if (childPort && !widthMatches && templateDiagnostics.length < 200) templateDiagnostics.push({
+        code: "hierarchy-port-width-mismatch", severity: "warning", partial: true, operation: "netlist.hierarchy.connectivity",
+        moduleName: module.name, instance: cell.instance, pin: pinName, actualWidth, formalWidth,
+        message: `Unverified port width at ${cell.instance}.${pinName}`, ...(cell.span ? { span: cell.span } : {})
+      });
       return (references.length ? references : [{ name: "", displayName: "" }]).map((reference) => ({
         name: pinName,
         rawName: pinName,
@@ -95,7 +266,9 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
         netDisplayName: reference.displayName,
         direction,
         childPortName: childPort?.name || null,
-        childNet: childReferences.length === references.length &&
+        actualWidth,
+        formalWidth,
+        childNet: widthMatches && childReferences.length === references.length &&
           childReferences[reference.sequenceIndex ?? 0]?.width === reference.width &&
           !childReferences[reference.sequenceIndex ?? 0]?.unresolved
           ? childReferences[reference.sequenceIndex ?? 0]?.name || null : null,
@@ -156,7 +329,9 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
         direction: pin.direction,
         childModuleName: cell.childModuleName,
         childPortName: pin.childPortName,
-        childNet: pin.childNet
+        childNet: pin.childNet,
+        actualWidth: pin.actualWidth,
+        formalWidth: pin.formalWidth
       });
     }
   }
@@ -188,7 +363,7 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     }));
   }
 
-  return Object.freeze({
+  const template = Object.freeze({
     moduleName: module.name,
     moduleDisplayName: module.displayName || module.name,
     ports: Object.freeze(ports.map((port) => Object.freeze(port))),
@@ -203,8 +378,11 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     cellByInstance,
     nets: Object.freeze([...normalizedConnections.keys()]),
     connections: normalizedConnections,
-    diagnostics: Object.freeze([...resolver.diagnostics])
+    diagnostics: Object.freeze([...resolver.diagnostics, ...templateDiagnostics])
   });
+  templateVariantDetails.set(template, { childForceDetailedSignals: new Map([...childBindings].map(([cell, binding]) =>
+    [cell.instance, binding.forceDetailedSignals])) });
+  return template;
 }
 
 /**
@@ -215,17 +393,20 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
  */
 export function analyzeHierarchicalCone(design, root, options = {}) {
   const templates = options.templates || buildModuleConnectivityTemplates(design, options);
+  refreshTemplateRegistry(templates, options);
   const limits = normalizeLimits(options);
   const rootModuleName = root?.rootModuleName || root?.moduleName;
   const rootPath = normalizeOccurrencePath(root?.occurrencePath);
   const context = resolveOccurrenceContext(templates, rootModuleName, rootPath);
   const result = createResult(root, rootModuleName, rootPath, limits);
   if (!context) {
+    result.partial = true;
     result.diagnostics.push(diagnostic("missing-occurrence", `Unknown occurrence ${rootModuleName || "-"}`));
     return finalizeResult(result);
   }
-  result.diagnostics.push(...(context.template.diagnostics || []));
+  appendTemplateDiagnostics(result, context);
   if (root?.moduleName && root.moduleName !== context.moduleName) {
+    result.partial = true;
     result.diagnostics.push(diagnostic("occurrence-module-mismatch", `${root.moduleName} at ${rootPath.join("/") || "$"}`));
     return finalizeResult(result);
   }
@@ -307,6 +488,7 @@ export function projectHierarchicalCone(result, options = {}) {
     edges,
     diagnostics: [...(result?.diagnostics || [])],
     truncated: Boolean(result?.truncated),
+    partial: Boolean(result?.partial),
     hiddenNodeCount: Number(result?.hiddenNodeCount) || 0
   };
 }
@@ -398,9 +580,11 @@ function seedRoot(result, queues, context, root, directions, limits, templates) 
   if (rootKind === "cell") {
     const cell = template.cellByInstance.get(rootId);
     if (!cell) {
+      result.partial = true;
       result.diagnostics.push(diagnostic("missing-root", `Cell ${rootId || "-"} is not present`));
       return;
     }
+    appendTemplateDiagnostics(result, context, cell.instance);
     addNode(result, context, "cell", cell.instance, null, { label: cell.displayName, type: cell.type });
     for (const direction of directions) {
       const wanted = direction === "fanin" ? ["input", "inout"] : ["output", "inout"];
@@ -416,11 +600,11 @@ function seedRoot(result, queues, context, root, directions, limits, templates) 
     // inward for fanout and an output port inward for fanin so the local cone
     // can include real logic inside the child definition.
     if (cell.childModuleName) {
-      const childTemplate = templates.get(cell.childModuleName);
       const childContext = resolveOccurrenceContext(templates, result.rootModuleName, [
         ...context.occurrencePath,
         cell.instance
       ]);
+      const childTemplate = childContext?.template;
       if (childTemplate && childContext) {
         for (const pin of cell.pins) {
           const childPort = childTemplate.portByName.get(pin.childPortName || pin.name);
@@ -451,6 +635,7 @@ function seedRoot(result, queues, context, root, directions, limits, templates) 
   const rootNets = template.connections.has(netName) ? [netName]
     : template.portNetNames?.get(netName) || [...(template.signalNetNames?.get(netName) || [])];
   if (!netName || !rootNets.length) {
+    result.partial = true;
     result.diagnostics.push(diagnostic("missing-root", `Net ${netName || "-"} is not present`));
     return;
   }
@@ -466,6 +651,7 @@ function visitNet(result, queues, state, templates, limits) {
     addBoundary(result, state, "missing-occurrence");
     return;
   }
+  appendTemplateDiagnostics(result, context);
   const connection = context.template.connections.get(state.net);
   const netNode = addNode(result, context, "net", state.net, null);
   connectContinuation(result, state, netNode);
@@ -526,19 +712,9 @@ function connectContinuation(result, state, netNode) {
 function followCellEndpoint(result, queues, state, context, endpoint, templates, limits) {
   const cell = context.template.cellByInstance.get(endpoint.localId);
   if (!cell) return;
+  appendTemplateDiagnostics(result, context, cell.instance);
   if (cell.childModuleName) {
-    const childTemplate = templates.get(cell.childModuleName);
     const childPortName = endpoint.childPortName || endpoint.terminalId;
-    const childPort = childTemplate?.portByName.get(childPortName);
-    if (!childTemplate || !childPort) {
-      addBoundary(result, state, "missing-child-port", `${cell.instance}.${childPortName}`);
-      return;
-    }
-    const expectedDirection = state.direction === "fanin" ? ["output", "inout"] : ["input", "inout"];
-    if (!expectedDirection.includes(childPort.direction)) {
-      if (childPort.direction === "unknown") addBoundary(result, state, "unknown-boundary-direction", `${cell.instance}.${childPortName}`);
-      return;
-    }
     const nextPath = [...state.occurrencePath, cell.instance];
     if (nextPath.length > limits.maximumDepth || state.moduleAncestry.includes(cell.childModuleName)) {
       addBoundary(result, state, "recursive-cycle", cell.childModuleName);
@@ -547,6 +723,14 @@ function followCellEndpoint(result, queues, state, context, endpoint, templates,
     const childContext = resolveOccurrenceContext(templates, state.rootModuleName, nextPath);
     if (!childContext) {
       addBoundary(result, state, "missing-occurrence", nextPath.join("/"));
+      return;
+    }
+    appendTemplateDiagnostics(result, childContext);
+    const childPort = childContext.template.portByName.get(childPortName);
+    if (!childPort) { addBoundary(result, state, "missing-child-port", `${cell.instance}.${childPortName}`); return; }
+    const expectedDirection = state.direction === "fanin" ? ["output", "inout"] : ["input", "inout"];
+    if (!expectedDirection.includes(childPort.direction)) {
+      if (childPort.direction === "unknown") addBoundary(result, state, "unknown-boundary-direction", `${cell.instance}.${childPortName}`);
       return;
     }
     if (Object.hasOwn(endpoint, "childNet") && !endpoint.childNet) {
@@ -582,9 +766,13 @@ function followPortEndpoint(result, queues, state, context, endpoint, templates,
   const parentPath = context.occurrencePath.slice(0, -1);
   const parentContext = resolveOccurrenceContext(templates, state.rootModuleName, parentPath);
   const parentInstance = parentContext?.template.cellByInstance.get(context.occurrencePath.at(-1));
-  const pins = parentInstance?.pins.filter((item) => (item.childNet || item.childPortName || item.rawName || item.name) === endpoint.localId && item.net);
+  if (parentContext) appendTemplateDiagnostics(result, parentContext, parentInstance?.instance);
+  const pins = parentInstance?.pins.filter((item) => item.net && (Object.hasOwn(item, "childNet")
+    ? item.childNet === endpoint.localId : (item.childPortName || item.rawName || item.name) === endpoint.localId));
   if (!pins?.length) {
-    addBoundary(result, state, "missing-parent-port", endpoint.localId);
+    const unverified = parentInstance?.pins.some(item => item.childPortName && !item.childNet);
+    if (unverified) result.partial = true;
+    addBoundary(result, state, unverified ? "unresolved-child-port" : "missing-parent-port", endpoint.localId);
     return;
   }
   const expectedDirection = state.direction === "fanin" ? ["input", "inout"] : ["output", "inout"];
@@ -681,10 +869,40 @@ function addBoundary(result, state, reason, detail = null) {
   const key = `${state.occurrenceKey}|${state.net}|${state.direction}|${reason}|${detail || ""}`;
   if (result.boundaryKeys.has(key)) return;
   result.boundaryKeys.add(key);
+  if (/^(?:missing|unknown|unresolved)-/.test(reason) || reason === "recursive-cycle") result.partial = true;
   result.diagnostics.push(diagnostic(reason, detail || `${state.moduleName}.${state.net}`));
 }
 
 function resolveOccurrenceContext(templates, rootModuleName, occurrencePath) {
+  const registry = templateRegistries.get(templates);
+  if (registry) {
+    let entry = registry.defaults.get(rootModuleName);
+    if (!entry) return null;
+    const moduleAncestry = [rootModuleName], prefix = [];
+    for (const segment of occurrencePath) {
+      prefix.push(segment);
+      const key = JSON.stringify([rootModuleName, ...prefix]);
+      const cached = registry.variants.get(key);
+      if (cached) { entry = cached; registry.variants.delete(key); registry.variants.set(key, cached); }
+      else {
+        const cells = (entry.module.cells || []).filter(cell => cell.instance === segment);
+        if (cells.length !== 1) return null;
+        const cell = cells[0], childName = entry.template.cellByInstance.get(segment)?.childModuleName;
+        const module = registry.moduleByName.get(childName);
+        if (!module) return null;
+        const environment = createModuleParameterEnvironment(module, cell, entry.environment);
+        const forceDetailedSignals = templateVariantDetails.get(entry.template)?.childForceDetailedSignals.get(segment);
+        const template = createModuleConnectivityTemplate(module, registry.moduleByName,
+          { ...registry.options, hierarchyDetailPlan: registry.detailPlan, parameterEnvironment: environment, forceDetailedSignals }, registry.sameSourceMap);
+        entry = { module, environment, template };
+        if (registry.variants.size >= maximumCachedOccurrenceVariants) registry.variants.delete(registry.variants.keys().next().value);
+        registry.variants.set(key, entry);
+      }
+      moduleAncestry.push(entry.module.name);
+    }
+    return { template: entry.template, moduleName: entry.module.name, occurrencePath: [...occurrencePath],
+      occurrenceKey: JSON.stringify([rootModuleName, ...occurrencePath]), moduleAncestry };
+  }
   const rootTemplate = templates.get(rootModuleName);
   if (!rootTemplate) return null;
   let template = rootTemplate;
@@ -705,6 +923,17 @@ function resolveOccurrenceContext(templates, rootModuleName, occurrencePath) {
   };
 }
 
+function appendTemplateDiagnostics(result, context, activeInstance = null) {
+  for (const item of context.template.diagnostics || []) {
+    if (item.instance && item.instance !== activeInstance) continue;
+    const key = JSON.stringify([context.occurrenceKey, item.code, item.parameter, item.net, item.reason, item.instance, item.pin]);
+    if (result.templateDiagnosticKeys.has(key) || result.templateDiagnosticKeys.size >= 200) continue;
+    result.templateDiagnosticKeys.add(key);
+    result.partial ||= item.partial === true;
+    result.diagnostics.push({ ...item, moduleName: context.moduleName, occurrencePath: [...context.occurrencePath] });
+  }
+}
+
 function createResult(root, rootModuleName, rootPath, limits) {
   return {
     root: root ? { ...root, occurrencePath: [...rootPath] } : null,
@@ -717,8 +946,10 @@ function createResult(root, rootModuleName, rootPath, limits) {
     linkKeys: new Set(),
     diagnostics: [],
     boundaryKeys: new Set(),
+    templateDiagnosticKeys: new Set(),
     hiddenNodeCount: 0,
-    truncated: false
+    truncated: false,
+    partial: false
   };
 }
 
@@ -731,7 +962,8 @@ function finalizeResult(result) {
     links: Object.freeze(result.links.toSorted(compareLink)),
     diagnostics: Object.freeze(result.diagnostics.toSorted(compareDiagnostic)),
     hiddenNodeCount: result.hiddenNodeCount,
-    truncated: result.truncated
+    truncated: result.truncated,
+    partial: result.partial
   });
 }
 
@@ -773,7 +1005,8 @@ function finalizeMergedResult(results, roots, maximumVisibleNodes) {
     links: Object.freeze([...links.values()].toSorted(compareLink)),
     diagnostics: Object.freeze([...diagnostics.values()].toSorted(compareDiagnostic)),
     hiddenNodeCount,
-    truncated
+    truncated,
+    partial: results.some(result => result.partial)
   });
 }
 

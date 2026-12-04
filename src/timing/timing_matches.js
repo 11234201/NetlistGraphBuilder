@@ -87,7 +87,7 @@ export function buildPortIndex(nodes) {
   return { byName, rangedBusPorts };
 }
 
-export function buildNetSourceIndex(graph) {
+export function buildNetSourceIndex(graph, { querySignalDrivers = null } = {}) {
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const assignLhsToRhs = new Map();
   const knownNets = new Map();
@@ -179,9 +179,13 @@ export function buildNetSourceIndex(graph) {
 
   return {
     knownNets,
-    directDriversByNet, ambiguousDrivers, nodeById,
+    directDriversByNet, ambiguousDrivers, nodeById, querySignalDrivers,
     resolveRootNet
   };
+}
+
+export function resolveSignalTimingDrivers(netTopology, range) {
+  return typeof netTopology.querySignalDrivers === "function" ? netTopology.querySignalDrivers(range) : null;
 }
 
 export function getPointCandidates(rawPoint, moduleMatcher, stripPrefixes = [], allowModulePattern = true, allowPortPrefix = true) {
@@ -490,6 +494,44 @@ export function tryAnnotatePort(record, candidates, portIndex, portTimingByNodeI
 }
 
 export function tryAnnotateNet(record, candidates, netTopology, netTiming, cellPinGroups, portTimingByNodeId, diagnostics) {
+  if (record.signalRange) {
+    const resolved = resolveSignalTimingDrivers(netTopology, record.signalRange);
+    if (resolved) {
+      const affected = resolved.matches.filter(match => match.endpoint?.nodeId)
+        .slice(0, TIMING_SAMPLE_LIMIT).map(match => ({ node: netTopology.nodeById.get(match.endpoint.nodeId) }));
+      if (resolved.segments.some(segment => segment.count > 1)) {
+        diagnostics.unresolvedGroup("multiple-net-drivers", { firstRecord: record, recordCount: 1, fullPath: record.point }, affected);
+        return { occurrenceKey: "", targetKind: "net" };
+      }
+      if (resolved.partial) diagnostics.unresolvedGroup("partial-signal-range",
+        { firstRecord: record, recordCount: 1, fullPath: record.point }, affected);
+      const physicalDrivers = new Map();
+      for (const match of resolved.matches) {
+        if (match.endpoint?.kind === "wiring" || match.endpoint?.boundary || match.endpoint?.repeat) continue;
+        for (const endpoint of match.projections || []) {
+          const node = netTopology.nodeById.get(endpoint.nodeId);
+          physicalDrivers.set(JSON.stringify([endpoint.nodeId, endpoint.pin]), endpoint);
+          if (node?.kind === "input") {
+            const existing = portTimingByNodeId.get(node.id);
+            if (!existing || (existing.sourceKind !== "port" && isPreferredTimingRecord(record, existing))) {
+              portTimingByNodeId.set(node.id, { ...record, sourceKind: "net", sourceNet: record.point });
+            }
+          }
+          else if (node?.kind === "cell" && endpoint.pin) addDriverCellPinTiming(cellPinGroups, node.id, endpoint.pin, record, record.point);
+        }
+      }
+      const driver = physicalDrivers.size === 1 ? physicalDrivers.values().next().value : null;
+      const netEntry = { net: record.point, point: record.point, rootNet: record.signalRange.signalId,
+        signalRange: { ...record.signalRange }, slack: record.slack, at: record.at, rt: record.rt,
+        slackDerived: Boolean(record.slackDerived), delay: record.delay ?? null, slew: record.slew ?? null, edge: record.edge ?? null,
+        driverNodeId: driver?.nodeId || null, driverPin: driver?.pin || null,
+        driverRanges: resolved.matches.map(match => ({
+          nodeId: match.endpoint?.nodeId || null, pin: match.endpoint?.pin || null, range: match.requested, sourceRange: match.source
+        })), partial: resolved.partial };
+      if (!netTiming[record.point] || isPreferredTimingRecord(record, netTiming[record.point])) netTiming[record.point] = netEntry;
+      return { occurrenceKey: "", targetKind: "net" };
+    }
+  }
   for (const { text: candidate, occurrenceKey } of candidates) {
     const lookupKey = netTopology.knownNets.has(candidate)
       ? candidate

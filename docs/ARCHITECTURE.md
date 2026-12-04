@@ -96,9 +96,9 @@ PinConnection
   connection?    # concat {kind, items}; unsupported expressions retain text
 ```
 
-- **引脚连接与拼接表达式**：单线网连接保留 `net` / `netDisplayName` 兼容字段；拼接（concatenation）连接则通过 `connection` 保存有序、可嵌套的 `concat` / `reference` 树结构，每个引用同时保留规范化名称（canonical name）与显示名称（display name）。拼接结构本身不是一个单独的 net。
-- **统一引用枚举**：`getPinNetReferences` 在 IR 边界统一枚举引脚关联的线网引用，图构建、层次连接模板与详情面板均消费同一套结果；遇到不支持的复杂表达式时保留原文并生成诊断信息，绝不截取首个标识符伪造成合法连接。
-- **独立拼接显示端点**：显示图通过 `getPinConnectionEndpoints` 为拼接成员分配独立的 `A{ordinal}` 虚拟引脚端点，避免不同线网共用同一个引脚几何坐标（其中 `ordinal` 表示拼接成员顺序，不冒充源引脚的物理 bit 下标），且绝不修改源 Netlist IR。
+- **结构化连接**：`connection` 保留有序的引用、选择、拼接、复制和常量结构。单线网连接继续提供 `net` / `netDisplayName` 兼容字段。引用保留 canonical 与显示名称，转义标量和真正的向量位拥有独立身份。复杂表达式保留原文、语法树和源位置。
+- **统一序列解析**：`createModuleConnectionResolver` 按声明方向、signed 属性和实例参数将连接解析为紧凑段。视图预算限制隐式展开，整总线、常量、重复和 alias 仍保留范围或位置映射。层次实例与图构建共享序列解析，源 Netlist IR 保持只读。
+- **连接区间查询**：派生图的 `signalConnections` 描述驱动、负载、alias、接线、区间冲突与诊断。Inspector、Show Path 和时序查询使用同一份连接事实。详细拼接端点的 `A{ordinal}` 对应连接位置，实际信号下标来自区间映射。
 
 ---
 

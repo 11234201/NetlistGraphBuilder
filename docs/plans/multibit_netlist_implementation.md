@@ -119,6 +119,10 @@ Windows 离线验证包通过本地启动，压缩包和 Linux 资源清单均�
 
 **验证**：R2-A2～A6、R2-A8 的语义部分；参数变体隔离、源 IR 不可变、alias 开关等价、不同区间多驱动、路径不串位、超限/未知/空连接与取消。
 
+**P3 结果**：原稿 04、07、09 已加入回归。范围方向、拼接、复制、截断和符号扩展统一由位置序列处理。参数化子模块按实例参数形成独立连接模板，保留形式宽度和实参宽度。Inspector、时序与 Show Path 使用同一连接区间索引，超出详细展开预算时仍保留紧凑连接证据。
+
+远端全量单测 2242 通过、1 跳过，架构检查通过。AnchorLayered 全节点严格 mapped 47/47，硬违规 0，最大布局耗时 18470 ms，结束时最大 heap 1113 MiB。65,536 位与 65,537 位直连均保留 3 节点、2 边的紧凑图。基线同机的 8192 节点标量链运行中位数为 4921 ms、峰值 RSS 592580 KiB，P3 为 5080.4 ms、621556 KiB。
+
 ### P4：R2 总线显示与完整工作区
 
 **主要边界**：`domains/netlist/netlist_graph_projection.js`、`netlist_view_query.js`、`measure_graph.js`、`netlist_scene*`、工作区缓存/状态命令、ObjectRef 查询、Session/Golden 编解码、共享 Scene 绘制属性。
