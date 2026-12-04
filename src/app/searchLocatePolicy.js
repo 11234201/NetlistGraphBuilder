@@ -1,4 +1,5 @@
 import { findGraphNetEdges, findGraphNodeByName } from "../domains/netlist/graph_object_refs.js";
+import { findExpressionNode } from "../domains/netlist/expression_objects.js";
 
 /**
  * Search activation is allowed to change the visible query only when the
@@ -8,6 +9,7 @@ import { findGraphNetEdges, findGraphNodeByName } from "../domains/netlist/graph
  */
 export function isSearchTargetPositioned(target, graph) {
   if (!target || !graph) return false;
+  if (target.kind === "expression") return Boolean(findExpressionNode(graph, target.name));
   if (target.kind === "net") {
     return Boolean(target.name) && (
       findGraphNetEdges(graph, target.signalRange || target.name).length > 0 ||
@@ -28,6 +30,7 @@ export function isSearchTargetPositioned(target, graph) {
 
 export function findSearchTargetNode(target, graph) {
   if (!target || !graph) return null;
+  if (target.kind === "expression") return findExpressionNode(graph, target.name);
   if (target.kind === "cell") {
     return (graph.nodes || []).find((node) =>
       node.kind === "cell" && nodeLocalName(node) === target.name
@@ -38,6 +41,11 @@ export function findSearchTargetNode(target, graph) {
     return findGraphNodeByName(graph, preferredKind, target.name) || findGraphNodeByName(graph, "port", target.name);
   }
   return null;
+}
+
+export function isSearchTargetInPath(target, graph) {
+  return !graph?.path || target?.kind === "module" || graph.path.searchKeys.has(JSON.stringify([target?.kind, target?.name])) ||
+    target?.kind === "expression" && graph.path.searchKeys.has(JSON.stringify(["cell", target.name]));
 }
 
 function isNetNode(node) {
@@ -52,7 +60,7 @@ function nodeLocalName(node) {
 
 export function shouldRevealSearchTarget(target, positionedGraph, fullGraph) {
   if (!target || !fullGraph || isSearchTargetPositioned(target, positionedGraph)) return false;
-  if (target.kind !== "cell" && target.kind !== "net") return false;
+  if (!["cell", "expression", "net"].includes(target.kind)) return false;
   return isSearchTargetPositioned(target, fullGraph);
 }
 

@@ -4,6 +4,7 @@ import { getFocusedObjectTransform, getAdaptiveMaxScale } from "../ui/viewport.j
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { findModuleByName } from "./design_source_identity.js";
+import { findExpressionNode } from "../domains/netlist/expression_objects.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -83,6 +84,7 @@ export function createFocusNavigationController({ state, elements, services }) {
       });
     }
     const nodes = focusTargets.map((target) => {
+      if (target.kind === "expression") return findExpressionNode(state.fullGraph, { kind: "expression", localId: target.localId, occurrencePath: target.occurrencePath });
       if (target.kind !== "cell") return null;
       const focus = target.localId.replace(/^cell:/, "");
       return state.fullGraph?.nodes.find((item) => {
@@ -152,7 +154,7 @@ export function createFocusNavigationController({ state, elements, services }) {
   function normalizeStartupFocusTarget(value) {
     if (value && typeof value === "object") {
       return {
-        kind: value.kind === "net" ? "net" : "cell",
+        kind: ["net", "expression"].includes(value.kind) ? value.kind : "cell",
         localId: String(value.localId || value.name || "").trim(),
         rootModuleName: value.rootModuleName || null,
         occurrencePath: Array.isArray(value.occurrencePath) ? [...value.occurrencePath] : []
@@ -169,7 +171,7 @@ export function createFocusNavigationController({ state, elements, services }) {
 
   function zoomToCompareSelection() {
     const { selectedKind, selectedName } = state.compare;
-    if (!["cell", "net", "port"].includes(selectedKind) || !selectedName) return;
+    if (!["cell", "expression", "net", "port"].includes(selectedKind) || !selectedName) return;
     const activeSide = state.compare.selectedSide || "left";
     const sides = state.compare.selectionSynchronized ? ["left", "right"] : [activeSide];
     let located = false;

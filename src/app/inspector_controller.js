@@ -242,7 +242,7 @@ export function createInspectorController({ state, elements, services, netRoutin
       return;
     }
 
-    services.updateCellDefinitionControls(node);
+    services.updateCellDefinitionControls(node.operatorInfo?.origin === "expression" ? null : node);
 
     elements.details.className = "details-block";
     const timingKey = getTimingKey(node);

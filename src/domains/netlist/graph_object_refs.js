@@ -1,7 +1,9 @@
 import { createObjectRef } from "../../contracts/object_ref.js";
+import { expressionNodeToObjectRef, findExpressionNode, isExpressionNode } from "./expression_objects.js";
 
 export function graphNodeToObjectRef(node, { documentId, unitId }) {
   if (!node || !documentId || !unitId) return null;
+  if (isExpressionNode(node)) return expressionNodeToObjectRef(node, { documentId, unitId });
   return createObjectRef({
     documentId,
     unitId,
@@ -32,6 +34,10 @@ export function findGraphNodeByName(graph, kind, name, occurrencePath) {
 
 export function findGraphNodesByName(graph, kind, name, occurrencePath) {
   if (!graph || !name) return [];
+  if (kind === "expression") {
+    const node = findExpressionNode(graph, { kind, localId: name, occurrencePath });
+    return node ? [node] : [];
+  }
   const accepts = nodeKind => kind === "port" ? ["input", "output"].includes(nodeKind) : nodeKind === kind;
   const exact = graph.nodes.filter(node => accepts(node.kind) && (
     ((node.ref?.instance || node.ref?.name || node.ref?.localId || node.label || node.id) === name || node.id === name) &&

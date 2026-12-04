@@ -3,6 +3,7 @@ import { createGraphAliasIndex, expandGraphAliases } from "./aliasNormalizer.js"
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
 import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
+import { inspectOperatorDetails } from "./operator_inspection.js";
 
 export function inspectGraphNode(graph, node, options = {}) {
   if (!node) {
@@ -18,6 +19,8 @@ export function inspectGraphNode(graph, node, options = {}) {
   const compactLibraryRows = node.libraryInfo
     ? [["Library", `${node.libraryInfo.name} (${node.libraryInfo.sourceName})`]]
     : [];
+  const formalConnections = new Map((node.portDescriptors || []).filter(({ connectionConversion }) => connectionConversion)
+    .map(({ rawPin, connectionConversion }) => [rawPin, connectionConversion]));
   const definitionRows = [
     ...(node.inferenceSource ? [["Inference", node.inferenceSource]] : []),
     ...(node.builtinInfo ? [
@@ -32,13 +35,16 @@ export function inspectGraphNode(graph, node, options = {}) {
       ["Library file", node.libraryInfo.sourceName],
       ["Library logic", node.libraryInfo.logicStatus],
       ...Object.entries(node.libraryInfo.functions || {}).map(([pin, expression]) => [`Function ${pin}`, expression])
-    ] : [])
+    ] : []),
+    ...inspectOperatorDetails(node.operatorInfo),
+    ...[...formalConnections].map(([pin, conversion]) => [`${pin} connection`, conversion.kind === "unresolved"
+      ? `${conversion.direction} width conversion unresolved` : `${conversion.direction} · ${conversion.kind} · ${conversion.fromWidth} → ${conversion.toWidth} bits`])
   ];
 
   return {
     kind: node.kind,
     summary: [
-      ["Kind", node.kind],
+      ["Kind", node.operatorInfo?.origin === "expression" ? "expression" : node.kind],
       ["Label", node.label],
       ["Gate", node.builtinInfo && node.gateKind === "blackbox" && !node.hasExplicitGateKind
         ? node.builtinInfo.category : node.gateKind || node.title || "-"],

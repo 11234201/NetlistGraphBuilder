@@ -15,6 +15,7 @@ import { shouldUseSearchFirst } from "./graphWorkspace.js";
 import { handleFocusShortcut } from "../ui/focus_shortcut.js";
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { executeViewEffects, mergeViewEffects } from "../application/view_effects.js";
+import { isExpressionNode } from "../domains/netlist/expression_objects.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -80,7 +81,7 @@ export function createFocusedRootsController({ state, elements, services }) {
     }
     const sourceNode = state.compare.fullGraphs?.[side]?.nodes.find((node) => node.id === nodeId);
     const oppositeGraph = state.compare.fullGraphs?.[oppositeSide] || state.compare.graphs?.[oppositeSide];
-    const oppositeNode = findCompareNode(oppositeGraph, "cell", getCompareNodeName(sourceNode));
+    const oppositeNode = findCompareNode(oppositeGraph, isExpressionNode(sourceNode) ? "expression" : "cell", getCompareNodeName(sourceNode));
     if (!oppositeNode) return null;
     const currentRoots = normalizeFocusedSelectionRoots(state.compare.focusedRootNodeIds?.[oppositeSide]);
     if (operation === "replace") {
@@ -387,7 +388,7 @@ export function createFocusedRootsController({ state, elements, services }) {
       (node) => node.id === state.selectedNodeId && node.kind === "cell"
     );
     const singleNet = !state.compare.active && Boolean(state.selectedNet);
-    const compareObject = state.compare.active && ["cell", "net", "port"].includes(state.compare.selectedKind)
+    const compareObject = state.compare.active && ["cell", "expression", "net", "port"].includes(state.compare.selectedKind)
       && Boolean(state.compare.selectedName);
     elements.focusSelectedButton.disabled = !(singleCell || singleNet || compareObject);
   }

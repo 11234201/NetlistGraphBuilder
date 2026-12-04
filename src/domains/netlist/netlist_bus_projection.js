@@ -185,6 +185,9 @@ function createBusEdge(run) {
     : `bus-wire:${JSON.stringify([first.source, first.sourcePin, first.target, first.targetPin, original.signalId, left, right])}`;
   const base = original.rootName;
   const label = width > 1 ? `${base}[${left}:${right}]` : first.label;
+  const routingNet = width > 1
+    ? `bus:${JSON.stringify([width, run.map((edge) => edge.routingNet ?? edge.net).sort(compare)])}`
+    : first.routingNet;
   return {
     ...first, id, net: width > 1 ? original.signalId : first.net, label, signalSpan, busWidth: width,
     sourceSequencePosition: firstDefinedPosition(run, "sourceSequencePosition"),
@@ -192,7 +195,7 @@ function createBusEdge(run) {
     sourceSequenceStep: sequenceStep(run, "sourceSequencePosition") || undefined,
     targetSequenceStep: sequenceStep(run, "targetSequencePosition") || undefined,
     logicalEdgeIds: run.flatMap((edge) => edge.logicalEdgeIds || [edge.id]),
-    routingNet: width > 1 ? `bus:${JSON.stringify([original.signalId, left, right])}` : first.routingNet
+    routingNet
   };
 }
 

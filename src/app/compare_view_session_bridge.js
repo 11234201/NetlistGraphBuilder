@@ -7,6 +7,7 @@ import { createViewCommandHandlers } from "../application/view_commands.js";
 import { createObjectRef } from "../contracts/object_ref.js";
 import { hasProjectedValueChange } from "../foundation/structured_value.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
+import { findExpressionNode } from "../domains/netlist/expression_objects.js";
 
 export function createCompareViewSessionBridge({
   state,
@@ -269,6 +270,7 @@ function objectRefForSelection(graph, session, kind, localId) {
 }
 
 function findGraphNode(graph, kind, localId) {
+  if (kind === "expression") return findExpressionNode(graph, localId);
   return graph?.nodes?.find((node) => {
     if (kind === "net") return false;
     if (node.kind !== kind && !(kind === "cell" && node.kind === "cell")) return false;

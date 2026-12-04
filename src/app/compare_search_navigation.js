@@ -1,5 +1,5 @@
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
-import { resolveSearchTargetAction, findSearchTargetNode } from "./searchLocatePolicy.js";
+import { resolveSearchTargetAction, findSearchTargetNode, isSearchTargetInPath } from "./searchLocatePolicy.js";
 import { createCompareSearchCandidate } from "./compare_search_candidate.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
@@ -32,8 +32,7 @@ export function createCompareSearchNavigation({ scope, readBridge, select, clear
     if (!graph || graph.moduleName !== result.moduleName || !full) {
       setStatus("Compare is loading. Search again when the workspace is ready."); return true;
     }
-    if (target.kind !== "module" && graph.path &&
-        !graph.path.searchKeys.has(JSON.stringify([target.kind, target.name]))) {
+    if (!isSearchTargetInPath(target, graph)) {
       setStatus("Outside Show Path · Add as start or end to edit the query."); return true;
     }
     hideResults();
@@ -73,7 +72,7 @@ export function createCompareSearchNavigation({ scope, readBridge, select, clear
         locate(); return true;
       }
       const portInPath = target.kind === "port" && graph.path && findSearchTargetNode(target, full);
-      if (action === "unavailable" && !portInPath || add && !["cell", "net"].includes(target.kind)) {
+      if (action === "unavailable" && !portInPath || add && !["cell", "expression", "net"].includes(target.kind)) {
         setStatus(`Search ${label}: ${result.label} is unavailable in the current graph`); return true;
       }
       const candidate = createCompareSearchCandidate({ context, bridge, side, target });

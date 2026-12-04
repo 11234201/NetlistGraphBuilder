@@ -55,9 +55,10 @@ export function searchDesignIndex(index, query, limit = SEARCH_RESULT_LIMIT) {
   if (!normalizedQuery) {
     return [];
   }
+  const expressionQuery = normalizedQuery.replace(/\s+/g, "");
 
   return (index || [])
-    .map((entry) => ({ entry, rank: rankEntry(entry, normalizedQuery) }))
+    .map((entry) => ({ entry, rank: rankEntry(entry, normalizedQuery, expressionQuery) }))
     .filter(({ rank }) => Number.isFinite(rank))
     .toSorted((left, right) =>
       left.rank - right.rank ||
@@ -72,7 +73,8 @@ const KIND_ORDER = Object.freeze({
   module: 0,
   port: 1,
   net: 2,
-  instance: 3
+  instance: 3,
+  expression: 4
 });
 
 function createEntry(entry) {
@@ -84,7 +86,7 @@ function createEntry(entry) {
   };
 }
 
-function rankEntry(entry, query) {
+function rankEntry(entry, query, expressionQuery) {
   if (entry.normalizedLabel === query) {
     return 0;
   }
@@ -100,7 +102,7 @@ function rankEntry(entry, query) {
   if (entry.normalizedLabel.includes(query)) {
     return 4;
   }
-  if (entry.normalizedDetail.includes(query)) {
+  if (entry.normalizedDetail.includes(query) || entry.normalizedExpression?.includes(expressionQuery)) {
     return 5;
   }
   if (entry.normalizedModule.includes(query)) {

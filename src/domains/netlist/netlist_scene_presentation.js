@@ -1,5 +1,6 @@
 import { getLeafDisplayName, getPortDisplayLabel } from "../../layout/nodeGeometry.js";
 import { svgElement, svgText } from "../../render/svg_scene_renderer.js";
+import { createOperatorSymbolPrimitives } from "./operator_symbol_primitives.js";
 
 export function createNetlistNodePrimitive(node, presentationPolicy = {}) {
   return withSelectionOutline(createNodePrimitive(node, presentationPolicy));
@@ -131,10 +132,15 @@ function createCellPrimitive(node, presentationPolicy) {
   const focusedClass = node.isActiveFocusedRoot
     ? " focused-root focused-root-active"
     : node.isFocusedRoot ? " focused-root" : "";
-  const useConventionalSymbol = presentationPolicy.gateSymbolMode === "conventional" &&
+  const operator = createOperatorSymbolPrimitives({ node, operatorInfo: node.operatorInfo,
+    gateSymbolMode: presentationPolicy.gateSymbolMode });
+  const useConventionalSymbol = !operator && presentationPolicy.gateSymbolMode === "conventional" &&
     isConventionalGateKind(gateKind);
   const symbolClass = useConventionalSymbol ? " gate-conventional" : "";
-  const attributes = nodeAttributes(node, `node ${gateKind} ${node.kind}${timingClass}${focusedClass}${symbolClass}`);
+  const attributes = nodeAttributes(node, `node ${operator ? "operator" : gateKind} ${node.kind}${timingClass}${focusedClass}${symbolClass}`);
+  if (operator) Object.assign(attributes, {
+    "data-operator-family": operator.family, "data-operator-status": operator.status, "aria-label": operator.accessibleLabel
+  });
   if (node.navigationTarget) {
     attributes["data-navigation-kind"] = node.navigationTarget.kind;
     attributes["data-navigation-id"] = node.navigationTarget.id;
@@ -144,6 +150,13 @@ function createCellPrimitive(node, presentationPolicy) {
     const navigationHint = node.navigationTarget?.kind === "unit"
       ? `; double-click to open ${node.navigationTarget.id}` : "";
     children.push(title(`${node.subtitle}: ${node.label}${node.metadataText ? `; ${node.metadataText}` : ""}${navigationHint}`));
+  }
+  if (operator) {
+    children.push(title(operator.accessibleLabel), operator.body, ...createPortPrimitives(node, x, y, width),
+      ...operator.captions, ...operatorPresentationLabels(operator, node));
+    const timingBadge = createTimingBadge(node, x, y, width, height);
+    if (timingBadge) children.push(timingBadge);
+    return svgElement("g", attributes, children);
   }
   children.push(createGateShape(node, gateKind, useConventionalSymbol, x, y, width, height));
   children.push(...createPortPrimitives(node, x, y, width, useConventionalSymbol));
@@ -172,6 +185,15 @@ function createCellPrimitive(node, presentationPolicy) {
     }, [svgText(truncateText(node.metadataText, 34))]));
   }
   return svgElement("g", attributes, children);
+}
+
+function operatorPresentationLabels(operator, node) {
+  const badgeLines = getTimingBadgeLines(node);
+  const badgePosition = node.timing?.badgePosition || "bottom-right";
+  if (!badgeLines.length || !badgePosition.startsWith("bottom")) return operator.labels;
+  return operator.labels.map(label => label.children?.[0]?.value === operator.widthLabel
+    ? svgElement(label.tag, { ...label.attributes, y: round(node.y + node.height - 12 * (badgeLines.length + 1)) }, label.children)
+    : label);
 }
 
 function isConventionalGateKind(gateKind) {

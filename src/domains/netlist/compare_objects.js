@@ -1,13 +1,16 @@
 import { findGraphNodeByName } from "./graph_object_refs.js";
+import { expressionObjectId } from "./expression_objects.js";
 
 export function findCompareNode(graph, kind, name, portKind = null) {
-  return ["cell", "port"].includes(kind) ? findGraphNodeByName(graph, kind === "port" && portKind ? portKind : kind, name) : null;
+  return ["cell", "expression", "port"].includes(kind) ? findGraphNodeByName(graph, kind === "port" && portKind ? portKind : kind, name) : null;
 }
 
 export function getCompareNodeName(node) {
   if (!node) {
     return null;
   }
+  const expression = expressionObjectId(node);
+  if (expression) return expression;
   return node.kind === "cell"
     ? node.ref?.instance || node.ref?.localId || node.label
     : node.ref?.name || node.ref?.localId || node.label;

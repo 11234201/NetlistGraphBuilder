@@ -29,7 +29,8 @@ export function createLayoutGolden(graph, options = {}) {
       x: round(node.x),
       y: round(node.y),
       width: round(node.width),
-      height: round(node.height)
+      height: round(node.height),
+      ...(projection && node.operatorInfo?.source?.ambiguousOccurrence ? { stableGeometry: false } : {})
     })).toSorted(compareIds),
     edges: graph.edges.map((edge) => ({
       id: edge.id,
@@ -80,9 +81,11 @@ export function getLayoutGoldenState(value) {
   const golden = parseLayoutGolden(value);
   const nodePositions = new Map();
   const nodeSizes = new Map();
+  const ambiguousGeometry = new Set();
 
   for (const node of golden.nodes) {
     if (!isRecord(node) || typeof node.id !== "string" || node.id.length === 0) continue;
+    if (golden.version >= 5 && node.stableGeometry === false) { ambiguousGeometry.add(node.id); continue; }
     const x = finiteNumber(node.x);
     const y = finiteNumber(node.y);
     if (x !== null && y !== null) nodePositions.set(node.id, { x, y });
@@ -90,7 +93,7 @@ export function getLayoutGoldenState(value) {
     const height = finiteNumber(node.height);
     if (width !== null && height !== null) nodeSizes.set(node.id, { width, height });
   }
-  if (nodePositions.size === 0 && golden.nodes.length) {
+  if (nodePositions.size === 0 && golden.nodes.length && !ambiguousGeometry.size) {
     throw new Error("Golden does not contain valid node positions");
   }
 
@@ -101,6 +104,8 @@ export function getLayoutGoldenState(value) {
   const graphOverrides = isRecord(layoutOptions.graphOverrides)
     ? layoutOptions.graphOverrides
     : {};
+  const nodeProperties = cloneJsonRecord(graphOverrides.nodeProperties);
+  for (const nodeId of ambiguousGeometry) delete nodeProperties[nodeId];
 
   return {
     golden,
@@ -122,12 +127,13 @@ export function getLayoutGoldenState(value) {
     moduleName: golden.moduleName,
     nodePositions,
     nodeSizes,
+    ...(ambiguousGeometry.size ? { skippedAmbiguousGeometry: ambiguousGeometry.size } : {}),
     layoutPolicy: isRecord(layoutOptions.layoutPolicy)
       ? normalizeLayoutPolicy(layoutOptions.layoutPolicy)
       : null,
     graphOverrides: {
       ...cloneNetRoutingOverrides(graphOverrides),
-      nodeProperties: cloneJsonRecord(graphOverrides.nodeProperties),
+      nodeProperties,
       cellPinDirections: cloneJsonRecord(graphOverrides.cellPinDirections)
     },
     timingBadgeChoices: cloneJsonRecord(layoutOptions.timingBadgeChoices),

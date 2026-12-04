@@ -101,7 +101,7 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
         const context = result.kind === "module"
           ? result.detail
           : `${result.detail || ""}${result.moduleName ? ` / ${result.moduleName}` : ""}`;
-        const addAction = result.canFocus || result.kind === "net" || result.target?.kind === "cell"
+        const addAction = result.canFocus || result.kind === "net" || ["cell", "expression"].includes(result.target?.kind)
           ? `<button class="search-result-add" type="button" data-search-add-index="${escapeAttr(index)}" title="Add ${escapeAttr(result.label)} to Focused roots">Add to Focused</button>`
           : "";
         return `<div class="search-result${active ? " is-active" : ""}"${sideAttribute} role="listitem" aria-current="${active}" title="${escapeAttr(result.label)}">

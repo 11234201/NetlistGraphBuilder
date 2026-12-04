@@ -4,6 +4,7 @@ import { renderSvgScene } from "../render/svg_scene_renderer.js";
 import { handleFocusShortcut } from "../ui/focus_shortcut.js";
 import { searchDesignIndex } from "../search/designSearch.js";
 import { sanitizeDownloadFileName } from "../platform/browser_download.js";
+import { isSearchTargetInPath } from "./searchLocatePolicy.js";
 
 const passthrough = new Set(["setStatus", "logProcess", "cssEscape", "clamp", "round", "signed", "isPromise"]);
 
@@ -15,7 +16,7 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
       const workspace = readWorkspace();
       if (!workspace) return searchDesignIndex(index, query).map((hit) => {
         const path = netlistSearchGraph?.(hit.moduleName)?.path;
-        if (!path || hit.kind === "module" || path.searchKeys.has(JSON.stringify([hit.target.kind, hit.target.name]))) return hit;
+        if (!path || isSearchTargetInPath(hit.target, { path })) return hit;
         return { ...hit, detail: [hit.detail, "Outside Show Path"].filter(Boolean).join(" · "), outsidePath: true };
       });
       const matches = workspace.search(query, 100);

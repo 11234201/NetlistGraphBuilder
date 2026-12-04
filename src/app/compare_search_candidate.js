@@ -2,7 +2,7 @@ import { createViewSessionStore } from "../application/view_session_store.js";
 import { createViewCommandHandlers } from "../application/view_commands.js";
 import { mergeViewEffects } from "../application/view_effects.js";
 import { objectRefToNodeId } from "../domains/netlist/graph_object_refs.js";
-import { findSearchTargetNode } from "./searchLocatePolicy.js";
+import { findSearchTargetNode, isSearchTargetInPath } from "./searchLocatePolicy.js";
 
 // Run the same Focused command against temporary sessions. Live roots and
 // history change only after the candidate workspace has rendered successfully.
@@ -14,7 +14,7 @@ export function createCompareSearchCandidate({ context, bridge, side, target }) 
   const results = [];
   const add = (value) => {
     const node = findSearchTargetNode(target, context.fullGraphs[value]);
-    const objectRef = bridge.objectRef(value, node?.kind || target.kind, target.name);
+    const objectRef = bridge.objectRef(value, target.kind === "expression" ? "expression" : node?.kind || target.kind, target.name);
     const command = { type: "focus.add", objectRef, sessionId: `compare:${value}` };
     const result = handlers[command.type](command);
     commands.push({ side: value, command }); results.push(result);
@@ -24,9 +24,9 @@ export function createCompareSearchCandidate({ context, bridge, side, target }) 
   if (primary.rejected) return primary;
   const opposite = side === "left" ? "right" : "left";
   const oppositePath = context.graphs[opposite]?.path;
-  if (context.syncRoots !== false && target.kind === "cell" &&
+  if (context.syncRoots !== false && ["cell", "expression"].includes(target.kind) &&
       findSearchTargetNode(target, context.fullGraphs[opposite]) &&
-      (!oppositePath || oppositePath.searchKeys.has(JSON.stringify([target.kind, target.name])))) {
+      (!oppositePath || isSearchTargetInPath(target, context.graphs[opposite]))) {
     const matched = add(opposite);
     if (matched.rejected) return matched;
   }

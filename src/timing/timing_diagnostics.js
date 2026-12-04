@@ -92,7 +92,7 @@ export function createMatchDiagnostics(timing, context, cellsNamedInPoint) {
     },
     summarizeCells(nodes, cellTiming) {
       for (const node of nodes) {
-        if (node.kind !== "cell") continue;
+        if (node.kind !== "cell" || node.operatorInfo?.origin === "expression") continue;
         details.cellCount++;
         if (cellTiming?.has(node.id)) details.annotatedCellCount++;
         else if (details.cellsWithoutTiming.length < TIMING_SAMPLE_LIMIT) {
@@ -104,7 +104,7 @@ export function createMatchDiagnostics(timing, context, cellsNamedInPoint) {
 }
 
 export function missingCellTimingDetails(node, summary) {
-  if (node?.kind !== "cell" || node.timing || !summary?.diagnostics) return null;
+  if (node?.kind !== "cell" || node.operatorInfo?.origin === "expression" || node.timing || !summary?.diagnostics) return null;
   const { targetModule, fileName, occurrenceRoot, occurrencePath, hierarchyDepthLimitReached, hierarchyVisitLimitReached } = summary.diagnostics;
   let outcome = "no-resolved-point";
   if (summary.ambiguousOccurrenceCount) outcome = "ambiguous-module-occurrence";

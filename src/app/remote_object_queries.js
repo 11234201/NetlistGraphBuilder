@@ -1,5 +1,6 @@
 import { inspectGraphNode, inspectGraphNet } from "../analysis/graphInspector.js";
 import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
+import { findExpressionNode, isExpressionNode } from "../domains/netlist/expression_objects.js";
 
 export function invalid(code, message, details) {
   return Object.assign(new Error(message), {code, ...details});
@@ -32,6 +33,12 @@ export function resolveNetlistObject(view, value) {
   const graph = view.full;
   if (typeof key !== "string" || !key || !graph) throw invalid("OBJECT_NOT_FOUND", "Select an object in the current design");
   const kind = object?.kind;
+  if (kind === "expression") {
+    const direct = graph.nodes.find(node => node.id === key && isExpressionNode(node));
+    const node = direct || findExpressionNode(graph, { kind, localId: key, occurrencePath: object.occurrencePath });
+    if (node) return { kind: "node", id: node.id, node };
+    throw invalid("OBJECT_NOT_FOUND", "Expression is unavailable in this module");
+  }
   const targetNet = kind === "net" || key.startsWith("net:");
   const net = targetNet && key.startsWith("net:") ? key.slice(4) : key;
   if (!targetNet) {
@@ -51,7 +58,7 @@ export function resolveNetlistObject(view, value) {
 export function objectRecord(view, item) {
   if (!item) return null;
   const node = item.node;
-  return {id:item.id, kind:node?.kind || "net", name:node ? getCompareNodeName(node) : item.name,
+  return {id:item.id, kind:isExpressionNode(node) ? "expression" : node?.kind || "net", name:node ? getCompareNodeName(node) : item.name,
     label:node?.label || item.name, moduleName:view.moduleName, rootModuleName:view.occurrence?.rootModuleName,
     occurrencePath:view.occurrence?.occurrencePath || [], documentId:view.documentId, sourceRevision:view.sourceRevision,
     side:view.side ? ({left:"A",right:"B"})[view.side] : null};

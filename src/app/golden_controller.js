@@ -129,6 +129,10 @@ export function createGoldenController({ state, elements, services, exportScene 
       readyMessage: `Loaded Golden ${label}: ${state.nodePositions.size} node position(s)`,
       prepareWorkspace: prepareGoldenWorkspace,
       onWorkspaceCommit: (workspace, context) => {
+        if (imported.skippedAmbiguousGeometry) writeProcessLogSafely(services.logProcess, "warning", "import", "Skipped ambiguous expression positions in Golden", {
+          operation: "golden.restore", code: "golden.expression-geometry-ambiguous", fileName: label,
+          documentId: state.document?.documentId, moduleName: module.name, skipped: imported.skippedAmbiguousGeometry, ...context
+        });
         if (!workspace.goldenGeometryRecovery) {
           if (!hasCurrentProjection) {
             const ids = new Set(workspace.autoGraph.nodes.map((node) => node.id));

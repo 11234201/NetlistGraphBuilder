@@ -66,7 +66,7 @@ export function createViewControlsController({ state, elements, services }) {
       if (context.roots.length === 0) {
         const ref = services.compareViewSessions.readState(context.side).selectedObjectRef;
         const selected = ref?.kind === "net" ? {id:focusedNetRootId(ref.localId)}
-          : ref?.kind === "cell" ? findCompareNode(context.fullGraph,"cell",ref.localId) : null;
+          : ["cell", "expression"].includes(ref?.kind) ? findCompareNode(context.fullGraph,ref.kind,ref.localId) : null;
         if (!selected) {
           services.setStatus("Select a compare cell before opening Focused view");
           return;
@@ -169,7 +169,7 @@ export function createViewControlsController({ state, elements, services }) {
 
   function updateViewControls() {
     const focusedContext = services.getFocusedRootContext();
-    const selectedCompareCell = state.compare.active && state.compare.selectedKind === "cell";
+    const selectedCompareCell = state.compare.active && ["cell", "expression"].includes(state.compare.selectedKind);
     const selectedCompareNet = state.compare.active && state.compare.selectedKind === "net";
     const hasRoot = state.compare.active
       ? focusedContext.roots.length > 0 || selectedCompareCell || selectedCompareNet
@@ -195,8 +195,8 @@ export function createViewControlsController({ state, elements, services }) {
     const focusedContext = services.getFocusedRootContext();
     const selectedCompareNet = state.compare.active && state.compare.selectedKind === "net";
     const target = state.compare.active
-      ? (state.compare.selectedKind === "cell"
-        ? findCompareNode(focusedContext.fullGraph, "cell", state.compare.selectedName)?.id || null
+      ? (["cell", "expression"].includes(state.compare.selectedKind)
+        ? findCompareNode(focusedContext.fullGraph, state.compare.selectedKind, state.compare.selectedName)?.id || null
         : null)
       : resolveFocusedRootTarget(
         state.fullGraph,

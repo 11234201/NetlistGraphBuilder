@@ -16,7 +16,7 @@ export function buildCellIndex(nodes) {
   let maxInstanceLength = 0;
 
   for (const node of nodes) {
-    if (node.kind !== "cell") continue;
+    if (node.kind !== "cell" || node.operatorInfo?.origin === "expression") continue;
     const rawInstance = getNodeInstance(node);
     const instance = unescapeSlashes(normalizeHierarchicalName(rawInstance));
     if (!instance) continue;

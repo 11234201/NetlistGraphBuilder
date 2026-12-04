@@ -1,5 +1,5 @@
 import { schematicViewportRect } from "../ui/schematic_viewport.js";
-import { resolveSearchTargetAction, findSearchTargetNode } from "./searchLocatePolicy.js";
+import { resolveSearchTargetAction, findSearchTargetNode, isSearchTargetInPath } from "./searchLocatePolicy.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
@@ -7,11 +7,11 @@ import { findGraphNetEdges, findGraphNodeById } from "../domains/netlist/graph_o
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createSearchNavigationController({ state, elements, services, compareSearch }) {
+export function createSearchNavigationController({ state, elements, services, compareSearch, acceptExpressionResult = () => true }) {
 
   function outsidePath(result) {
     const path = state.graph?.moduleName === result?.moduleName && state.graph?.path;
-    if (path && result?.target && result.target.kind !== "module") return !path.searchKeys.has(JSON.stringify([result.target.kind, result.target.name]));
+    if (path && result?.target && result.target.kind !== "module") return !isSearchTargetInPath(result.target, state.graph);
     return Boolean(result?.outsidePath && state.currentModule?.name !== result?.moduleName);
   }
 
@@ -27,6 +27,7 @@ export function createSearchNavigationController({ state, elements, services, co
 
   function activateSearchResult(result) {
     if (compareSearch?.handle(result, false)) return;
+    if (result?.target?.kind === "expression" && !acceptExpressionResult(result)) { services.setStatus("Expression search scope changed. Search again in the active module."); return; }
     if (outsidePath(result)) { services.setStatus("Outside Show Path · Add as start or end to edit the query."); return; }
     if (!result) {
       return;
@@ -79,7 +80,7 @@ export function createSearchNavigationController({ state, elements, services, co
     }
 
     const fullNode = findSearchTargetNode(target, state.fullGraph);
-    if ((target.kind === "cell" || (state.graph?.path && target.kind === "port")) && fullNode) {
+    if ((["cell", "expression"].includes(target.kind) || (state.graph?.path && target.kind === "port")) && fullNode) {
       const action = state.graph?.path && target.kind === "port" && !findSearchTargetNode(target, state.graph) ? "focus"
         : resolveSearchTargetAction(target, state.graph, state.fullGraph);
       const positioned = action === "locate" ? findSearchTargetNode(target, state.graph) : null;
@@ -130,13 +131,14 @@ export function createSearchNavigationController({ state, elements, services, co
 
   function addSearchResultToFocus(result) {
     if (compareSearch?.handle(result, true)) return;
+    if (result?.target?.kind === "expression" && !acceptExpressionResult(result)) { services.setStatus("Expression search scope changed. Search again in the active module."); return; }
     if (outsidePath(result)) { services.setStatus("Outside Show Path · Add as start or end to edit the query."); return; }
-    if (!result || !["cell", "net"].includes(result.target?.kind)) return;
+    if (!result || !["cell", "expression", "net"].includes(result.target?.kind)) return;
     if (state.currentModule?.name !== result.moduleName) {
       services.selectModule(result.moduleName, { onRendered: () => addSearchResultToFocus(result) });
       return;
     }
-    const fullNode = result.target.kind === "cell"
+    const fullNode = ["cell", "expression"].includes(result.target.kind)
       ? findSearchTargetNode(result.target, state.fullGraph)
       : null;
     const fullEdge = result.target.kind === "net"

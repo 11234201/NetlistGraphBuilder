@@ -196,6 +196,8 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - 管理选中、扇入/扇出、搜索命中与结构差异等可叠加高亮样式类（highlight classes）。
 - 渲染层严格保持无领域耦合：不解析 Verilog 网表，不读取私有推断规则，也不重新计算逻辑锥或布局坐标。
 
+Netlist 的 `operator_symbol_primitives.js` 将算子族、接口可信度和端口角色转换为中性的 Scene 图元，矩形与 Conventional 共用几何。表达式节点使用独立的 `expression` ObjectRef，结构路径计算仍走 cell 节点。搜索使用活动工作区已有的完整图，Inspector 显示源位置、位宽、转换和诊断。
+
 ---
 
 ### 6. `src/timing/`
