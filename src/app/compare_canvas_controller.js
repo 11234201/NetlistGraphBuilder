@@ -6,6 +6,7 @@ import {
   toggleFocusedRootNodeId
 } from "./focusedSelection.js";
 import { startCanvasNodeDrag } from "../ui/canvas_node_drag_controller.js";
+import { readSchematicConnectionHit } from "../ui/schematic_selection_controller.js";
 import { getSteppedZoomedTransform, clientPointToViewBox } from "../ui/viewport.js";
 import { paintSchematicViewport, schematicViewportRect } from "../ui/schematic_viewport.js";
 import { buildAdjustedView } from "../application/adjusted_view.js";
@@ -38,13 +39,17 @@ export function createCompareCanvasController({ state, elements, services }) {
     if (!side || !svg || event.button !== 0) return;
     services.wheelGestureController.flush();
     const nodeElement = event.target.closest("[data-node-id]");
+    const graphNode = nodeElement && state.compare.graphs[side]?.nodes.find((node) => node.id === nodeElement.dataset.nodeId);
+    if (state.calibrationMode && graphNode) {
+      startCompareNodeDrag(event, side, graphNode);
+      return;
+    }
+    const netName = readSchematicConnectionHit(event.target);
+    if (netName !== null) {
+      services.selectCompareObject("net", netName, true, side);
+      return;
+    }
     if (nodeElement) {
-      const id = nodeElement.dataset.nodeId;
-      const graphNode = state.compare.graphs[side]?.nodes.find((node) => node.id === id);
-      if (state.calibrationMode && graphNode) {
-        startCompareNodeDrag(event, side, graphNode);
-        return;
-      }
       if (event.shiftKey && graphNode?.kind === "cell") {
         return services.runViewHistoryTransaction({ label: "Toggle Compare Focused root" }, () => {
           services.selectCompareObject("cell", getCompareNodeName(graphNode), false, side);
@@ -52,11 +57,6 @@ export function createCompareCanvasController({ state, elements, services }) {
         });
       }
       services.selectCompareObject(graphNode?.kind === "cell" ? "cell" : "port", getCompareNodeName(graphNode), true, side);
-      return;
-    }
-    const edgeElement = event.target.closest("[data-edge-id]");
-    if (edgeElement) {
-      services.selectCompareObject("net", edgeElement.dataset.net, true, side);
       return;
     }
     startCanvasPan({

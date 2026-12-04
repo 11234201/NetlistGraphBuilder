@@ -73,7 +73,9 @@ function candidateJoinPosition(join, target, trunk) {
   if (port.side !== "left" && !vertical) return null;
   const dx = vertical ? JOIN_TERMINAL_GAP / 2 : JOIN_TERMINAL_GAP;
   const dy = vertical ? (JOIN_TERMINAL_GAP + join.height / 2) * (port.side === "top" ? -1 : 1) : 0;
-  if (Math.abs(source.x - end.x) + Math.abs(source.y - end.y) <= dx + Math.abs(dy)) return null;
+  const approachGap = port.side === "top" ? end.y - source.y
+    : port.side === "bottom" ? source.y - end.y : end.x - source.x;
+  if (approachGap > 0 && Math.abs(source.x - end.x) + Math.abs(source.y - end.y) <= dx + Math.abs(dy)) return null;
   return { x: join.x + end.x - dx - source.x, y: join.y + end.y + dy - source.y };
 }
 

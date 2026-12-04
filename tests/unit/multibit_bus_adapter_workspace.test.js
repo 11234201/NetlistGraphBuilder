@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import Elk from "../../vendor/elkjs-0.11.1/lib/elk.bundled.js";
 import { buildCompareWorkspace } from "../../src/app/compareWorkspace.js";
+import { applyWorkspaceOverrides } from "../../src/app/layoutWorkspace.js";
 import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
 import { createLayoutGolden, getLayoutGoldenState } from "../../src/domains/netlist/layout_golden.js";
 import { parseCellConfig } from "../../src/infer/cellConfig.js";
@@ -48,6 +49,25 @@ for (const provider of [getLayoutProvider(), new MeasuredElkLayoutProvider({ elk
       cellConfig, layoutProvider: provider, presentationPolicy: bus });
     assertRoutedU5(graph);
     assert.equal(JSON.stringify(design), previous);
+  });
+
+  test(`${provider.id} keeps u3 Joins routed when Adjust moves the consumer left or right`, async () => {
+    const design = parseVerilog(source);
+    const { autoGraph } = await buildModuleWorkspace({ module: design.modules[0], moduleLibrary: design.modules,
+      cellConfig, layoutProvider: provider, presentationPolicy: bus });
+    const original = node(autoGraph, "cell:u3");
+    const originalJoins = autoGraph.nodes.filter(candidate => candidate.gateKind === "join" && candidate.busAdapter?.nodeId === original.id);
+    assert.equal(originalJoins.length, 2);
+    for (const delta of [-24, 24]) {
+      const position = { x: original.x + delta, y: original.y };
+      const moved = applyWorkspaceOverrides(autoGraph, { nodePositions: new Map([[original.id, position]]) });
+      assertSameContact(node(moved, original.id), position);
+      assertRoutedU5(moved);
+      for (const join of originalJoins) {
+        assertSameContact(node(moved, join.id), { x: join.x + delta, y: join.y });
+      }
+    }
+    assertRoutedU5(autoGraph);
   });
 }
 

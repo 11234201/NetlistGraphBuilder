@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createSchematicSelectionController } from "../../src/ui/schematic_selection_controller.js";
+import { createSchematicSelectionController, readSchematicConnectionHit } from "../../src/ui/schematic_selection_controller.js";
 
 function selectable(kind, data = {}) {
   const classes = new Set([kind, "is-selected"]);
@@ -40,4 +40,13 @@ test("schematic selection controller owns node and net DOM state through restric
 
 test("schematic selection controller validates its bounded dependencies", () => {
   assert.throws(() => createSchematicSelectionController({}), /requires a container/);
+});
+
+test("schematic pointer hits read the canonical tap net or the ordinary wire net", () => {
+  const tap = selectable("tap", { busTapNet: "bus[3:2]" });
+  const edge = selectable("edge", { net: "n1" });
+  const target = ancestors => ({ closest: selector => ancestors[selector] || null });
+  assert.equal(readSchematicConnectionHit(target({ "[data-bus-tap-net]": tap })), "bus[3:2]");
+  assert.equal(readSchematicConnectionHit(target({ "[data-edge-id]": edge })), "n1");
+  assert.equal(readSchematicConnectionHit(target({ "[data-node-id]": selectable("node") })), null);
 });

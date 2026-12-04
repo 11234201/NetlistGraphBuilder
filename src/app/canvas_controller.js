@@ -3,6 +3,7 @@ import { startCanvasPan, finishCanvasPan } from "../ui/canvas_pan_controller.js"
 import { findReferencedModule } from "./moduleNavigation.js";
 import { findModuleOccurrences, buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { startCanvasNodeDrag } from "../ui/canvas_node_drag_controller.js";
+import { readSchematicConnectionHit } from "../ui/schematic_selection_controller.js";
 import { buildAdjustedView } from "../application/adjusted_view.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
@@ -44,6 +45,11 @@ export function createCanvasController({ state, elements, services }) {
       startNodeDrag(event, nodeElement.dataset.nodeId);
       return;
     }
+    const netName = readSchematicConnectionHit(event.target);
+    if (netName !== null) {
+      services.setSelectedNet(netName);
+      return;
+    }
     if (nodeElement) {
       const clickedNode = state.graph?.nodes.find((node) => node.id === nodeElement.dataset.nodeId);
       if (event.shiftKey && clickedNode?.kind === "cell") {
@@ -60,12 +66,6 @@ export function createCanvasController({ state, elements, services }) {
         });
       }
       services.setSelectedNode(nodeElement.dataset.nodeId);
-      return;
-    }
-
-    const edgeElement = event.target.closest("[data-edge-id]");
-    if (edgeElement) {
-      services.setSelectedNet(edgeElement.dataset.net);
       return;
     }
 

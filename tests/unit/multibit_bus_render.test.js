@@ -2,14 +2,18 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import Elk from "../../vendor/elkjs-0.11.1/lib/elk.bundled.js";
+import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
 import { measureNetlistGraph } from "../../src/domains/netlist/measure_graph.js";
+import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
 import { createNetlistScene, createProgressiveSchematicRenderPlan, renderSchematicSvg } from "../../src/domains/netlist/netlist_scene.js";
 import { createNetlistNodePrimitive } from "../../src/domains/netlist/netlist_scene_presentation.js";
+import { parseCellConfig } from "../../src/infer/cellConfig.js";
 import { MeasuredAnchorLayoutProvider } from "../../src/layout/measured_anchor_layout.js";
 import { MeasuredElkLayoutProvider } from "../../src/layout/measured_elk_layout.js";
 import { buildNodePorts, getConnectionPoint, measureNode } from "../../src/layout/nodeGeometry.js";
 import { applyPositionedOverrides } from "../../src/layout/positionedRouting.js";
 import { buildWireRoutes } from "../../src/layout/wireRoutes.js";
+import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { createSchematicScene } from "../../src/render/svgRenderer.js";
 import { createStandaloneSvg } from "../../src/render/svgExport.js";
 import { renderSvgScene, serializeSvgPrimitive } from "../../src/render/svg_scene_renderer.js";
@@ -122,6 +126,37 @@ test("projected bus taps use their measured contacts, safe labels and compact SV
     const plan = createProgressiveSchematicRenderPlan(positioned);
     assert.equal(plan.renderNodes(1, 2).join(""), serializeSvgPrimitive(glyph));
   }
+});
+
+test("Buses joins a four-bit pin assembled entirely from scalar nets", async () => {
+  const config = await readFile(new URL("../fixtures/multibit/p8_selector_cell_config.json", import.meta.url), "utf8");
+  const cellConfig = parseCellConfig(config);
+  const [module] = parseVerilog(`
+    module top(input a,b,c,d,s0,s1,s2,s3,output y);
+      DEMO_VECTOR_SELECTOR u(.D0(a),.D1(b),.D2(c),.D3(d),.SEL({s3,s2,s1,s0}),.Y(y));
+    endmodule
+  `).modules;
+  for (const layoutProvider of providers()) {
+    const { fullGraph, graph } = await buildModuleWorkspace({
+      module, cellConfig, layoutProvider, presentationPolicy: { connectionMode: "bus", gateSymbolMode: "conventional" }
+    });
+    assert.ok(fullGraph.edges.every(edge => !edge.signalSpan));
+    assert.equal(graph.validationMetrics.total, 0, layoutProvider.id);
+    const selector = graph.nodes.find(node => node.id === "cell:u");
+    const selectPorts = selector.ports.filter(port => port.role === "select");
+    assert.deepEqual(selectPorts.map(port => [port.pin, port.busWidth, port.side]), [["SEL", 4, "top"]]);
+    const join = graph.nodes.find(node => node.gateKind === "join" && node.busAdapter?.nodeId === selector.id);
+    assert.ok(join);
+    assert.deepEqual(join.busAdapter.taps.map(tap => tap.signalLabel), ["s3", "s2", "s1", "s0"]);
+    for (const tap of join.busAdapter.taps) {
+      assert.ok(graph.edges.some(edge => edge.target === join.id && edge.targetPin === tap.pin && edge.net === tap.signalLabel));
+    }
+    const trunk = graph.edges.find(edge => edge.source === join.id && edge.target === selector.id && edge.targetPin === "SEL");
+    assert.equal(trunk.busWidth, 4);
+    assert.deepEqual(trunk.points.at(-1), getConnectionPoint(selector, "SEL", "target"));
+  }
+  const scalar = simpleGraph(1, "a");
+  assert.equal(projectNetlistBuses(scalar), scalar);
 });
 
 test("large whole buses remain one edge and two nodes at AL and ELK measurement/layout/Scene boundaries", async () => {

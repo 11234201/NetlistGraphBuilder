@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { normalizeGraphAliases } from "../../src/analysis/aliasNormalizer.js";
+import { inspectGraphNet } from "../../src/analysis/graphInspector.js";
+import { findGraphNetEdges, resolveGraphSignalRange } from "../../src/domains/netlist/graph_object_refs.js";
 import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
@@ -26,6 +28,54 @@ test("bus projection bundles adjacent lanes and inserts only needed terminal ada
   assert.equal(trunks.find(({ target, targetPin }) => target === "cell:u3" && targetPin === "B").label, "2 bit");
   for (const edge of logical.edges) assert.ok(projected.busProjection.displayEdgeIds[edge.id].length > 0);
   assert.deepEqual(logical, original);
+});
+
+test("Split carriers retain one canonical range through repeat and overlapping fanout in both declaration directions", () => {
+  for (const [range, high, middle, low, first] of [
+    ["3:0", "3:2", "2:1", "1:0", 3], ["0:3", "0:1", "1:2", "2:3", 0]
+  ]) {
+    const text = `module t(input [${range}] a,b,input s,output [1:0] x,y,z,q);
+      wire [${range}] w;
+      OP_MUX u(.A(a),.B(b),.S(s),.Y(w));
+      OP_BUF h(.A(w[${high}]),.Y(x)); OP_BUF m(.A(w[${middle}]),.Y(y));
+      OP_BUF l0(.A(w[${low}]),.Y(z)); OP_BUF l1(.A(w[${low}]),.Y(q)); endmodule`;
+    const logical = makeGraph(text), displayed = projectNetlistBuses(logical);
+    const split = displayed.nodes.find(({ busAdapter }) => busAdapter?.nodeId === "cell:u");
+    assert.equal(split?.gateKind, "split");
+    const root = displayed.edges.find(({ id }) => id === `${split.id}:trunk`);
+    assert.deepEqual([root.label, root.net, root.routingNet], [`w[${range}]`, `w[${range}]`, root.id]);
+    assert.deepEqual(split.busAdapter.taps.map(({ net }) => net), [`w[${high}]`, `w[${middle}]`, `w[${low}]`, `w[${low}]`]);
+    const select = name => findGraphNetEdges(displayed, name).filter(({ source }) => source === split.id).map(({ target }) => target).sort();
+    assert.deepEqual(select(`w[${first}]`), ["cell:h"]);
+    assert.deepEqual(select(`w[${low}]`), ["cell:l0", "cell:l1", "cell:m"]);
+    assert.deepEqual(select(root.net), ["cell:h", "cell:l0", "cell:l1", "cell:m"]);
+    const lowBranches = displayed.edges.filter(({ source, net }) => source === split.id && net === `w[${low}]`);
+    assert.equal(lowBranches[0].routingNet, lowBranches[1].routingNet);
+    assert.notEqual(lowBranches[0].sourcePin, lowBranches[1].sourcePin);
+    const whole = inspectGraphNet(logical, root.net, { signalRange: resolveGraphSignalRange(logical, root.net) });
+    assert.equal(whole.partial, false);
+    assert.deepEqual(whole.connections.filter(({ pin }) => pin === "load").flatMap(({ peerTargets }) =>
+      [...new Set(peerTargets.map(({ id }) => id))]).sort(), ["cell:h", "cell:l0", "cell:l1", "cell:m"]);
+
+    const reordered = makeGraph(text.replace(`.Y(w)`, `.Y({w[${low}],w[${high}]})`));
+    const projected = projectNetlistBuses(reordered);
+    const reorderedSplit = projected.nodes.find(({ busAdapter }) => busAdapter?.nodeId === "cell:u");
+    const reorderedTrunk = projected.edges.find(({ id }) => id === `${reorderedSplit.id}:trunk`);
+    assert.deepEqual([reorderedTrunk.label, reorderedTrunk.net], ["4 bit", reorderedTrunk.id]);
+  }
+});
+
+test("Split distinguishes same-index slices on different named signals", () => {
+  const graph = makeGraph(`module t(input [3:0] a,b,input s,output [1:0] x,y);
+    wire [1:0] hi, lo;
+    OP_MUX u(.A(a),.B(b),.S(s),.Y({hi,lo}));
+    OP_BUF h(.A(hi),.Y(x)); OP_BUF l(.A(lo),.Y(y)); endmodule`);
+  const displayed = projectNetlistBuses(graph);
+  const split = displayed.nodes.find(({ busAdapter }) => busAdapter?.nodeId === "cell:u");
+  const trunk = displayed.edges.find(({ id }) => id === `${split.id}:trunk`);
+  assert.deepEqual(split.busAdapter.taps.map(({ net, rangeLabel }) => [net, rangeLabel]), [["hi[1:0]", "[1:0]"], ["lo[1:0]", "[1:0]"]]);
+  assert.deepEqual([trunk.label, trunk.net], ["4 bit", trunk.id]);
+  assert.deepEqual(findGraphNetEdges(displayed, "hi[1:0]").map(({ target }) => target), ["cell:h", split.id]);
 });
 
 test("whole buses preserve compact edges and scalar inputs reuse their graph", () => {

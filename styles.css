@@ -1637,7 +1637,8 @@ body.is-dragging-files .drop-overlay {
 .node.bus-adapter .node-shape { fill: none; stroke-width: 3; }
 .bus-adapter-lead { stroke: #334155; }
 .bus-adapter-junction { fill: #334155; }
-.bus-tap-label { font-size: 9px; fill: #334155; }
+.node .bus-tap-label { font-size: 9px; fill: #334155; pointer-events: all; }
+.canvas:not(.is-calibrating) [data-bus-tap-net] { cursor: pointer; }
 
 .node-label {
   font-size: 11px;

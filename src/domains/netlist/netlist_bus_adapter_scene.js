@@ -16,16 +16,18 @@ export function createBusAdapterPrimitive(node, attributes) {
     const tapY = round(y + port.y);
     railTop = Math.min(railTop, tapY);
     railBottom = Math.max(railBottom, tapY);
-    const branch = svgElement("g", { "data-tap-pin": port.pin, "data-tap-range": tap.rangeLabel }, [
+    const branch = [
       title(tap.signalLabel || port.pin),
       horizontalLead(railX, round(x + port.x), tapY, port.busWidth),
       svgElement("circle", { class: "bus-adapter-junction", cx: railX, cy: tapY, r: 2.4 })
-    ]);
-    if (!split || !tap.rangeLabel) return [branch];
-    const available = Math.max(1, width - inset - 5);
-    return [branch, svgElement("text", { class: "bus-tap-label", x: round(railX + 3), y: round(tapY - 5),
-      ...(tap.rangeLabel.length * 5.5 > available ? { textLength: round(available), lengthAdjust: "spacingAndGlyphs" } : {})
-    }, [svgText(tap.rangeLabel)])];
+    ];
+    if (split && tap.rangeLabel) {
+      const available = Math.max(1, width - inset - 5);
+      branch.push(svgElement("text", { class: "bus-tap-label", x: round(railX + 3), y: round(tapY - 5),
+        ...(tap.rangeLabel.length * 5.5 > available ? { textLength: round(available), lengthAdjust: "spacingAndGlyphs" } : {})
+      }, [svgText(tap.rangeLabel)]));
+    }
+    return [svgElement("g", { "data-tap-pin": port.pin, "data-tap-range": tap.rangeLabel, "data-bus-tap-net": tap.net }, branch)];
   });
   const rail = svgElement("path", { class: "node-shape", d: `M ${railX} ${railTop} V ${railBottom}`, "stroke-linecap": "round" });
   const label = `${split ? "Bus taps" : "Bus join"}; ${busWidth}-bit bus`;

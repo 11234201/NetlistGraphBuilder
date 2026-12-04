@@ -55,7 +55,7 @@
 
 ## 3.3 画布交互与居中放大
 
-在 `Settings → Display → Connections` 选择 `Buses` 或 `Bits`。默认 `Buses` 用粗线显示多比特连接。连续干线标注实际范围，例如 `w12[1:0]`，抽头标出 `[1]`、`[0]` 等成员。来自多个信号的拼接在目标引脚前按位序汇合，干线标出总位宽。点击独立分支可在 Inspector 查看该位的驱动和负载。`Bits` 展开预算允许的位，超宽连接继续用紧凑段显示。
+在 `Settings → Display → Connections` 选择 `Buses` 或 `Bits`。默认 `Buses` 用粗线显示多比特连接。连续干线标注实际范围，例如 `w12[1:0]`，抽头标出 `[1]`、`[0]` 等成员。来自多个信号的拼接在目标引脚前按位序汇合，干线标出总位宽。点击抽头位号或分支可在 Inspector 查看该位或位段的驱动和负载。`Bits` 展开预算允许的位，超宽连接继续用紧凑段显示。
 
 `Gate symbols` 可切换 `Rectangles` 和 `Conventional`。已验证的预映射 MUX 在两档均显示梯形，选择线从顶部接入。`Connections → Buses` 显示总线范围。算子的来源及接口状态可在 Inspector 的 `Attributes` 查看。
 

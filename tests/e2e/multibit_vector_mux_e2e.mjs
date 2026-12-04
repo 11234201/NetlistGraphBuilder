@@ -74,18 +74,32 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.screenshot({ path: process.env.NGB_BUS_TAP_SCREENSHOT, animations: "disabled" });
   }
 
-  for (const [bit, load, otherLoad] of [[1, /\bu3\b/, /\bq2_reg\b/], [0, /\bq2_reg\b/, /\bu3\b/]]) {
+  async function checkBitSelection(bit, load, otherLoad, mount = canvas) {
     const net = `w12[${bit}]`;
-    await clickWire(page, canvas, net);
     const netInspector = page.locator("#inspectorPanel");
-    await netInspector.locator("[data-selection-label]").filter({ hasText: net }).waitFor();
+    await netInspector.locator("[data-selection-label]").filter({ hasText: net }).waitFor({ timeout: 5000 });
     const text = await netInspector.innerText();
     assert.match(text, /\bu5\b/);
     assert.match(text, load);
     assert.doesNotMatch(text, otherLoad);
-    assert.ok(await canvas.locator(`.edge.is-selected[data-net="${net}"]`).count());
-    assert.equal(await canvas.locator(`.edge.is-selected[data-net="w12[${1 - bit}]"]`).count(), 0);
+    assert.ok(await mount.locator(`.edge.is-selected[data-net="${net}"]`).count());
+    assert.equal(await mount.locator(`.edge.is-selected[data-net="w12[${1 - bit}]"]`).count(), 0);
   }
+
+  for (const [bit, load, otherLoad] of [[1, /\bu3\b/, /\bq2_reg\b/], [0, /\bq2_reg\b/, /\bu3\b/]]) {
+    await split.getByText(`[${bit}]`, { exact: true }).click({ timeout: 5000 });
+    await checkBitSelection(bit, load, otherLoad);
+    await canvas.locator('[data-node-id="cell:u5"] .node-shape').first().click();
+    await clickWire(page, canvas, `w12[${bit}]`);
+    await checkBitSelection(bit, load, otherLoad);
+  }
+
+  const joinLead = await join.locator('[data-tap-pin="1"] .bus-adapter-lead').evaluate(line => {
+    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return { x: point.x, y: point.y };
+  });
+  await page.mouse.click(joinLead.x, joinLead.y);
+  await checkBitSelection(1, /\bu3\b/, /\bq2_reg\b/);
 
   await clickWire(page, canvas, "w12[1:0]");
   const busInspector = page.locator("#inspectorPanel");
@@ -100,6 +114,42 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.locator("#pathFind").fill("w12[1]");
   await page.locator("#pathCandidates .path-row").filter({ hasText: "w12[1]" }).first().waitFor();
   await page.locator("#showPathButton").click();
+
+  await page.locator("#addDesignInput").setInputFiles({
+    name: "mux-peer.v", mimeType: "text/plain", buffer: Buffer.from(source.replace("module top", "module peer"))
+  });
+  await page.locator("#statusBar").filter({ hasText: /Loaded .*2 module\(s\)/ }).waitFor();
+  await page.locator("#compareButton").click();
+  const left = page.locator("#leftSchematicMount");
+  const leftSplit = left.locator(`[data-node-id='bus-split:${JSON.stringify(["cell:u5", "Y"])}']`);
+  await leftSplit.getByText("[0]", { exact: true }).waitFor();
+  await page.locator("#fitButton").click();
+  await leftSplit.getByText("[0]", { exact: true }).click({ timeout: 5000 });
+  await checkBitSelection(0, /\bq2_reg\b/, /\bu3\b/, left);
+  await page.locator("#compareButton").click();
+  await page.locator("#compareMount").waitFor({ state: "hidden" });
+
+  await upload("overlapping-taps.v", `
+    module sliced(input [3:0] a,b,input s,output [1:0] x,y,z,q);
+      wire [3:0] w;
+      OP_MUX u(.A(a),.B(b),.S(s),.Y(w));
+      OP_BUF h(.A(w[3:2]),.Y(x)); OP_BUF m(.A(w[2:1]),.Y(y));
+      OP_BUF l0(.A(w[1:0]),.Y(z)); OP_BUF l1(.A(w[1:0]),.Y(q));
+    endmodule
+  `);
+  const rangeSplit = canvas.locator("[data-node-id^='bus-split:']");
+  const rangeTap = rangeSplit.getByText("[3:2]", { exact: true });
+  await rangeTap.waitFor({ timeout: 5000 });
+  await page.locator("#fitButton").click();
+  await rangeTap.click({ timeout: 5000 });
+  await busInspector.locator("[data-selection-label]").filter({ hasText: "w[3:2]" }).waitFor({ timeout: 5000 });
+  assert.match(await busInspector.innerText(), /\bh\b/);
+  assert.match(await busInspector.innerText(), /\bm\b/);
+  assert.doesNotMatch(await busInspector.innerText(), /\bl[01]\b/);
+  await clickWire(page, canvas, "w[3:0]");
+  await busInspector.locator("[data-selection-label]").filter({ hasText: "w[3:0]" }).waitFor({ timeout: 5000 });
+  assert.match(await busInspector.innerText(), /\bl0\b/);
+  assert.match(await busInspector.innerText(), /\bl1\b/);
 
   await page.locator("#toggleProcessLogButton").click();
   await page.locator("#clearProcessLogButton").click();

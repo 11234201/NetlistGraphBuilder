@@ -14,7 +14,10 @@ export function projectNetlistPath(graph, path) {
 }
 
 export function projectNetlistBuses(graph) {
-  if (!graph.edges.some((edge) => edge.signalSpan?.width > 0) && !graph.nodes.some(wholePortRange)) return graph;
+  // A concatenation can supply a multi-bit pin exclusively from scalar nets.
+  if (!graph.edges.some((edge) => edge.signalSpan?.width > 0) &&
+      !graph.nodes.some(node => wholePortRange(node) || node.kind === "cell" &&
+        node.pinEndpoints?.some(endpoint => !endpoint.unresolved && endpoint.connectionIndex > 0))) return graph;
   const displayNodeIds = new Map(), nodes = [], nodesByDisplayId = new Map();
   const terminalAliases = new Map(), lanePositions = new Map(), groups = new Map();
   for (const node of graph.nodes) {
@@ -238,7 +241,9 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId) {
   for (const [key, list] of [...byOutput].sort(([a], [b]) => compare(a, b))) {
     const [nodeId, pin] = JSON.parse(key);
     const width = terminalWidth(nodeId, pin);
-    const ranges = new Set(list.map((edge) => JSON.stringify([edge.signalSpan?.left, edge.signalSpan?.right, edge.busWidth || 1])));
+    // Visible aliases of the same interval share a physical branch identity.
+    const ranges = new Set(list.map(({ signalSpan, busWidth, routingNet }) =>
+      JSON.stringify([routingNet ?? signalSpan?.signalId, signalSpan?.left, signalSpan?.right, busWidth || 1])));
     if (width > 1 && ranges.size > 1) insertAdapter("split", nodeId, pin, width, list);
   }
   for (const [key, list] of [...byInput].sort(([a], [b]) => compare(a, b))) {
@@ -264,7 +269,13 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId) {
     for (const [index, edge] of sorted.entries()) {
       const branchPin = String(index + 1);
       descriptors.push({ pin: branchPin, direction: split ? "output" : "input", side: split ? "right" : "left", busWidth: edge.busWidth || 1 });
-      taps.push({ pin: branchPin, signalLabel: edge.label || edge.net, rangeLabel: formatTapRange(edge.signalSpan) });
+      const { signalSpan: span } = edge;
+      const rangeLabel = formatTapRange(span);
+      if (span?.width > 1 && rangeLabel) {
+        edge.routingNet ??= edge.net;
+        edge.net = `${span.signalId}${rangeLabel}`;
+      }
+      taps.push({ pin: branchPin, net: edge.net, signalLabel: edge.label || edge.net, rangeLabel });
       if (split) { edge.source = id; edge.sourcePin = branchPin; }
       else { edge.target = id; edge.targetPin = branchPin; }
     }
@@ -276,7 +287,7 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId) {
     });
     const logicalEdgeIds = sorted.flatMap((edge) => edge.logicalEdgeIds || [edge.id]);
     const net = `${id}:trunk`;
-    const span = adapterTrunkSpan(sorted, width);
+    const span = split ? splitTrunkSpan(sorted, width) : joinTrunkSpan(sorted, width);
     edges.push({
       id: net, source: split ? nodeId : id, sourcePin: split ? pin : commonPin,
       target: split ? id : nodeId, targetPin: split ? commonPin : pin,
@@ -292,7 +303,26 @@ function formatTapRange(span) {
   return span.left === span.right ? `[${span.left}]` : `[${span.left}:${span.right}]`;
 }
 
-function adapterTrunkSpan(branches, width) {
+function splitTrunkSpan(branches, width) {
+  const first = branches[0]?.signalSpan;
+  if (!first?.rootName) return null;
+  // Fanout can repeat or overlap intervals. Every branch still has to map
+  // consistently to one contiguous, fully covered source sequence.
+  let increasing = true, decreasing = true, covered = 0;
+  for (const { signalSpan: span, sourceSequencePosition: start } of branches) {
+    if (!span || span.signalId !== first.signalId || !Number.isSafeInteger(start) || start < 0 || start > covered ||
+        !Number.isSafeInteger(span.width) || span.width < 1) return null;
+    const end = start + span.width - 1;
+    if (end >= width) return null;
+    increasing &&= span.left === first.left + start && span.right === first.left + end;
+    decreasing &&= span.left === first.left - start && span.right === first.left - end;
+    if (!increasing && !decreasing) return null;
+    covered = Math.max(covered, end + 1);
+  }
+  return covered === width ? { ...first, width, right: first.left + (increasing ? width - 1 : 1 - width) } : null;
+}
+
+function joinTrunkSpan(branches, width) {
   const first = branches[0]?.signalSpan;
   const last = branches.at(-1)?.signalSpan;
   if (first?.rootName && last && Math.abs(last.right - first.left) + 1 === width) {

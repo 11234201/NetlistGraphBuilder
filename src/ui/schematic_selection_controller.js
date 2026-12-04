@@ -36,6 +36,10 @@ export function paintSchematicSelection(container, nodeId, netName, { edgeIds = 
   }
 }
 
+export function readSchematicConnectionHit(target) {
+  return target.closest("[data-bus-tap-net]")?.dataset.busTapNet ?? target.closest("[data-edge-id]")?.dataset.net ?? null;
+}
+
 function cssEscape(value) {
   if (globalThis.CSS?.escape) return globalThis.CSS.escape(value);
   return String(value).replace(/[^a-zA-Z0-9_-]/g, (character) => `\\${character}`);
