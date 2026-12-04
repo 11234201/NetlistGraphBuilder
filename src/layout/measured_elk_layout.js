@@ -9,7 +9,7 @@ import {
 import { materializeMeasuredGraph } from "./measured_geometry.js";
 import { MEASURED_GRAPH_CONTRACT } from "../contracts/measured_graph.js";
 import { applyPositionedOverrides } from "./positionedRouting.js";
-import { ELK_WIRE_LABEL_OFFSET } from "./wireLabelPolicy.js";
+import { ELK_BUS_WIRE_LABEL_MINIMUM_PADDING, ELK_WIRE_LABEL_MINIMUM_PADDING, ELK_WIRE_LABEL_OFFSET } from "./wireLabelPolicy.js";
 import { placeWireLabels } from "./wireLabelPlacement.js";
 import { buildWireRoutes } from "./wireRoutes.js";
 import { finalizeLayoutGraph } from "./layoutValidator.js";
@@ -95,7 +95,7 @@ export class MeasuredElkLayoutProvider {
     });
     const positionedEdges = placeWireLabels(routedEdges, positionedNodes, {
       order: "longest",
-      minimumPadding: 32,
+      minimumPadding: (edge) => edge.busWidth > 1 ? ELK_BUS_WIRE_LABEL_MINIMUM_PADDING : ELK_WIRE_LABEL_MINIMUM_PADDING,
       baselineOffsets: [ELK_WIRE_LABEL_OFFSET],
       checkCollisions: false,
       includeEmpty: true

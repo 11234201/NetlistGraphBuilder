@@ -1,6 +1,7 @@
 import { getLeafDisplayName, getPortDisplayLabel } from "../../layout/nodeGeometry.js";
 import { svgElement, svgText } from "../../render/svg_scene_renderer.js";
 import { createOperatorSymbolPrimitives } from "./operator_symbol_primitives.js";
+import { resolvePositionedNetlistNodeSymbol } from "./netlist_symbol_strategy.js";
 
 export function createNetlistNodePrimitive(node, presentationPolicy = {}) {
   return withSelectionOutline(createNodePrimitive(node, presentationPolicy));
@@ -24,7 +25,7 @@ function createWiringPrimitive(node) {
     title(`${node.title || node.label}${widthText}`),
     svgElement("rect", { class: "node-shape", x: round(x), y: round(y), width: round(width), height: round(height), rx: 5 }),
     svgElement("text", { class: "gate-kind", x: round(x + width / 2), y: round(y + 18), "text-anchor": "middle" }, [svgText(node.title || node.label)]),
-    ...createPortPrimitives(node, x, y, width)
+    ...createPortPrimitives(node)
   ]);
 }
 
@@ -132,14 +133,15 @@ function createCellPrimitive(node, presentationPolicy) {
   const focusedClass = node.isActiveFocusedRoot
     ? " focused-root focused-root-active"
     : node.isFocusedRoot ? " focused-root" : "";
-  const operator = createOperatorSymbolPrimitives({ node, operatorInfo: node.operatorInfo,
-    gateSymbolMode: presentationPolicy.gateSymbolMode });
-  const useConventionalSymbol = !operator && presentationPolicy.gateSymbolMode === "conventional" &&
-    isConventionalGateKind(gateKind);
+  const gateSymbolMode = presentationPolicy.gateSymbolMode;
+  const symbolPolicy = resolvePositionedNetlistNodeSymbol(node, gateSymbolMode);
+  const operator = createOperatorSymbolPrimitives({ node, gateSymbolMode, symbolPolicy });
+  const useConventionalSymbol = symbolPolicy.shape === "gate";
   const symbolClass = useConventionalSymbol ? " gate-conventional" : "";
   const attributes = nodeAttributes(node, `node ${operator ? "operator" : gateKind} ${node.kind}${timingClass}${focusedClass}${symbolClass}`);
   if (operator) Object.assign(attributes, {
-    "data-operator-family": operator.family, "data-operator-status": operator.status, "aria-label": operator.accessibleLabel
+    "data-operator-family": operator.family, "data-operator-status": operator.status,
+    "data-symbol-shape": operator.shape, "aria-label": operator.accessibleLabel
   });
   if (node.navigationTarget) {
     attributes["data-navigation-kind"] = node.navigationTarget.kind;
@@ -152,14 +154,14 @@ function createCellPrimitive(node, presentationPolicy) {
     children.push(title(`${node.subtitle}: ${node.label}${node.metadataText ? `; ${node.metadataText}` : ""}${navigationHint}`));
   }
   if (operator) {
-    children.push(title(operator.accessibleLabel), operator.body, ...createPortPrimitives(node, x, y, width),
+    children.push(title(operator.accessibleLabel), operator.body, ...createPortPrimitives(node, { operatorShape: operator.shape }),
       ...operator.captions, ...operatorPresentationLabels(operator, node));
     const timingBadge = createTimingBadge(node, x, y, width, height);
     if (timingBadge) children.push(timingBadge);
     return svgElement("g", attributes, children);
   }
   children.push(createGateShape(node, gateKind, useConventionalSymbol, x, y, width, height));
-  children.push(...createPortPrimitives(node, x, y, width, useConventionalSymbol));
+  children.push(...createPortPrimitives(node, { conventional: useConventionalSymbol }));
   const timingBadge = useConventionalSymbol ? null : createTimingBadge(node, x, y, width, height);
   if (timingBadge) children.push(timingBadge);
   const displayCore = node.kind === "cell" && gateKind !== "module" && node.namingInference?.status === "candidate"
@@ -195,10 +197,6 @@ function operatorPresentationLabels(operator, node) {
   return operator.labels.map(label => label.children?.[0]?.value === operator.widthLabel
     ? svgElement(label.tag, { ...label.attributes, y: round(Math.min(label.attributes.y, baselineAboveBadge)) }, label.children)
     : label);
-}
-
-function isConventionalGateKind(gateKind) {
-  return new Set(["and", "nand", "or", "nor", "xor", "xnor", "buf", "inv"]).has(gateKind);
 }
 
 function createGateShape(node, gateKind, conventional, x, y, width, height) {
@@ -285,30 +283,36 @@ function lookupPortTiming(pins, port) {
   return { pinLabel: port.pin, timing: null };
 }
 
-function createPortPrimitives(node, x, y, width, conventional = false) {
-  return (node.ports || []).flatMap((port) => {
-    const px = round(x + port.x);
-    const py = round(y + port.y);
+function createPortPrimitives(node, { conventional = false, operatorShape } = {}) {
+  const ports = node.ports || [];
+  const topPortCount = operatorShape === "trapezoid" ? ports.filter(port => port.side === "top").length : 0;
+  return ports.flatMap((port) => {
+    const px = round(node.x + port.x);
+    const py = round(node.y + port.y);
     const isOutput = port.direction === "output";
     const vertical = port.side === "top" || port.side === "bottom";
     const labelX = vertical ? px : isOutput ? px - 6 : px + 6;
-    const labelY = port.side === "top" ? py + 13 : port.side === "bottom" ? py - 7 : py + 3;
+    const labelY = port.side === "top" ? py + (operatorShape === "trapezoid" ? 27 : 13)
+      : port.side === "bottom" ? py - 7 : py + 3;
     const anchor = vertical ? "middle" : isOutput ? "end" : "start";
     const displayLabel = getPortDisplayLabel(port);
-    const labelSpace = Math.max(1, width / 2 - 12);
-    const labelFit = port.busWidth > 1 && displayLabel.length * 5.5 > labelSpace
-      ? { textLength: labelSpace, lengthAdjust: "spacingAndGlyphs" } : {};
+    const fitTopLabel = topPortCount > 0 && port.side === "top";
+    const labelSpace = Math.max(1, fitTopLabel ? node.width / (topPortCount + 1) - 7 : node.width / 2 - 12);
+    const labelFit = (port.busWidth > 1 || fitTopLabel) && displayLabel.length * 5.5 > labelSpace
+      ? { textLength: round(labelSpace), lengthAdjust: "spacingAndGlyphs" } : {};
     const { pinLabel, timing } = lookupPortTiming(node.timing?.pins, port);
     const threshold = Number.isFinite(node.timing?.slackThreshold) ? node.timing.slackThreshold : 0.0;
     const isCritical = typeof timing?.isCritical === "boolean"
       ? timing.isCritical
       : (timing && Number.isFinite(timing.slack) && timing.slack < threshold);
     const timingClass = timing ? (isCritical ? " pin-critical" : " pin-timing") : "";
-    const widthText = port.busWidth > 1 ? `${getPortDisplayLabel(port)}; ${port.busWidth}-bit port` : "";
+    const widthText = port.busWidth > 1 ? `${displayLabel}; ${port.busWidth}-bit port` : operatorShape ? displayLabel : "";
     const markerChildren = [...(widthText ? [title(widthText)] : []), ...(timing ? [title(formatPinTimingTooltip(pinLabel, timing))] : [])];
+    const markerAttributes = operatorShape ? { "data-pin": port.pin, "data-pin-side": port.side } : {};
     const marker = isOutput && node.outputBubble === true
-      ? svgElement("circle", { class: `pin-bubble${timingClass}`, cx: round(x + width + 5), cy: py, r: 5 }, markerChildren)
-      : svgElement("circle", { class: `pin-dot${timingClass}`, cx: px, cy: py, r: 2.4 }, markerChildren);
+      ? svgElement("circle", { class: `pin-bubble${timingClass}`, cx: round(px + 5), cy: py, r: 5, ...markerAttributes }, markerChildren)
+      : svgElement("circle", { class: `pin-dot${timingClass}`, cx: px, cy: py, r: 2.4, ...markerAttributes }, markerChildren);
+    if (operatorShape === "circle") return [marker];
     if (conventional) {
       const lead = !vertical && !isOutput
         ? svgElement("line", { class: "gate-port-lead", x1: px, y1: py, x2: round(px + 14), y2: py })

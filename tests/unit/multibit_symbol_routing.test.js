@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import Elk from "../../vendor/elkjs-0.11.1/lib/elk.bundled.js";
+import { measureNetlistGraph } from "../../src/domains/netlist/measure_graph.js";
+import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
+import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
+import { createNetlistScene } from "../../src/domains/netlist/netlist_scene.js";
+import { getNetlistSymbolGeometryKey } from "../../src/domains/netlist/netlist_symbol_strategy.js";
+import { parseCellConfig } from "../../src/infer/cellConfig.js";
+import { MeasuredAnchorLayoutProvider } from "../../src/layout/measured_anchor_layout.js";
+import { MeasuredElkLayoutProvider } from "../../src/layout/measured_elk_layout.js";
+import { validateLayoutGraph } from "../../src/layout/layoutValidator.js";
+import { getConnectionPoint } from "../../src/layout/nodeGeometry.js";
+import { applyPositionedOverrides } from "../../src/layout/positionedRouting.js";
+import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { renderSvgScene } from "../../src/render/svg_scene_renderer.js";
+import { createStandaloneSvg } from "../../src/render/svgExport.js";
+
+const modes = ["rectangle", "conventional"];
+const fixture = file => readFile(new URL(`../fixtures/multibit/${file}`, import.meta.url), "utf8");
+const configuredMux = parseCellConfig({ kind: "netlist-cell-config", version: 1, cells: {
+  OP_MUX: { gateKind: "MUX", pins: { A: "input", B: "input", SEL: "input", Y: "output" } }
+} });
+const node = (graph, id) => graph.nodes.find(entry => entry.id === id);
+const policy = gateSymbolMode => ({ gateSymbolMode });
+const round = value => Math.round(value * 10) / 10;
+
+function graphFor(source, options = {}) {
+  const { modules } = parseVerilog(source);
+  return buildWorkspaceGraph(modules[0], { moduleLibrary: modules, ...options });
+}
+
+function display(graph, gateSymbolMode) {
+  const scene = createNetlistScene(graph, { presentationPolicy: policy(gateSymbolMode) });
+  return { scene, svg: renderSvgScene(scene), byNode: id =>
+    scene.readNodes(0, scene.nodeCount).find(item => item.attributes["data-node-id"] === id) };
+}
+
+function assertPinContact(graph, presentation, nodeId, pin, side) {
+  const target = node(graph, nodeId);
+  const measured = target.ports.find(port => port.pin === pin);
+  assert.equal(measured.side, side);
+  const contact = getConnectionPoint(target, pin, "target");
+  const edges = graph.edges.filter(edge => edge.target === nodeId && edge.targetPin === pin);
+  assert.equal(edges.length, 1, `${nodeId}.${pin}`);
+  const { points } = edges[0];
+  const end = points.at(-1);
+  // ELK can add the frame offset in a different order from getConnectionPoint.
+  const sameCoordinate = (a, b) => Math.abs(a - b) < 1e-9;
+  assert.ok(sameCoordinate(end.x, contact.x) && sameCoordinate(end.y, contact.y));
+  const approach = points.findLast(point => !sameCoordinate(point.x, contact.x) || !sameCoordinate(point.y, contact.y));
+  if (side === "top") {
+    assert.ok(sameCoordinate(approach.x, contact.x));
+    assert.ok(approach.y < contact.y);
+  } else {
+    assert.ok(sameCoordinate(approach.y, contact.y));
+    assert.ok(approach.x < contact.x);
+  }
+  const marker = presentation.byNode(nodeId).children.find(item => item.attributes?.["data-pin"] === pin);
+  assert.equal(marker.attributes["data-pin-side"], side);
+  assert.deepEqual([marker.attributes.cx, marker.attributes.cy], [round(contact.x), round(contact.y)]);
+  assert.ok(presentation.scene.readEdges(0, presentation.scene.edgeCount).some(group =>
+    (group.attributes["data-edge-id"] === edges[0].id || group.attributes["data-edge-ids"]?.split(",").includes(edges[0].id)) &&
+    group.children.some(item => item.attributes?.class === "wire-hit-area" &&
+      item.attributes.d.split(/[ML] /).slice(1).map(point => point.trim()).includes(`${round(contact.x)} ${round(contact.y)}`))));
+}
+
+function geometry(graph) {
+  const byId = (a, b) => a.id.localeCompare(b.id);
+  return {
+    nodes: graph.nodes.map(({ id, x, y, width, height, ports }) => ({ id, x, y, width, height, ports })).sort(byId),
+    edges: graph.edges.map(({ id, points }) => ({ id, points })).sort(byId)
+  };
+}
+
+async function position(provider, graph, gateSymbolMode) {
+  const measured = measureNetlistGraph(graph, { presentationPolicy: policy(gateSymbolMode) });
+  const positioned = await provider.layoutMeasured(measured);
+  assert.equal(positioned.layoutProvider, provider.id);
+  assert.deepEqual(validateLayoutGraph(positioned, { checkBounds: true }), [], provider.id);
+  assert.equal(positioned.layoutStatus, "routed");
+  return positioned;
+}
+
+const providers = [new MeasuredAnchorLayoutProvider(), new MeasuredElkLayoutProvider({ elkFactory: () => new Elk() })];
+for (const provider of providers) {
+  test(`${provider.id} draws and routes known u3/u5 selectors to the top in both modes`, async () => {
+    const config = parseCellConfig(await fixture("01_vector_mux_cell_config.json"));
+    const source = graphFor(await fixture("01_vector_mux.v"), { cellConfig: config });
+    const buses = projectNetlistBuses(source);
+    const before = JSON.stringify(buses);
+    const positions = [];
+    for (const mode of modes) {
+      const graph = await position(provider, buses, mode);
+      positions.push(graph);
+      const presentation = display(graph, mode);
+      for (const id of ["cell:u3", "cell:u5"]) {
+        assert.equal(presentation.byNode(id).attributes["data-symbol-shape"], "trapezoid");
+        assertPinContact(graph, presentation, id, "S", "top");
+      }
+      assert.match(presentation.svg, />w12\[1:0\]<\/text>/);
+      assert.match(createStandaloneSvg(presentation.svg), /data-pin="S" data-pin-side="top"/);
+    }
+    assert.deepEqual(geometry(positions[0]), geometry(positions[1]));
+    assert.equal(getNetlistSymbolGeometryKey(buses, policy("rectangle")), getNetlistSymbolGeometryKey(buses, policy("conventional")));
+    assert.equal(JSON.stringify(buses), before);
+    assert.ok(source.edges.some(edge => edge.net === "w12[1]" && edge.target === "cell:u3" && edge.targetPin === "B{1}"));
+    assert.ok(source.edges.some(edge => edge.net === "w12[0]" && edge.target === "cell:q2_reg" && edge.targetPin === "next_state"));
+    assert.ok(source.edges.some(edge => edge.net === "sig" && edge.target === "cell:u3" && edge.targetPin === "B{0}"));
+  });
+
+  test(`${provider.id} remeasures ordinary and RTL MUX anchors and keeps them through Adjust`, async () => {
+    const candidates = [
+      [graphFor("module t(input a,b,s,output y); OP_MUX u(.A(a),.B(b),.SEL(s),.Y(y)); endmodule",
+        { cellConfig: configuredMux }), "SEL"],
+      [graphFor("module t(input a,b,s,output y); assign y=s?b:a; endmodule"), "S"]
+    ];
+    for (const [source, pin] of candidates) {
+      const buses = projectNetlistBuses(source);
+      const id = buses.nodes.find(node => node.operatorInfo?.family === "MUX").id;
+      assert.notEqual(getNetlistSymbolGeometryKey(buses, policy("rectangle")), getNetlistSymbolGeometryKey(buses, policy("conventional")));
+      for (const mode of modes) {
+        const side = mode === "rectangle" ? "left" : "top";
+        const shape = mode === "rectangle" ? "rectangle" : "trapezoid";
+        const graph = await position(provider, buses, mode);
+        const presentation = display(graph, mode);
+        assert.equal(presentation.byNode(id).attributes["data-symbol-shape"], shape);
+        assertPinContact(graph, presentation, id, pin, side);
+        const permuted = { ...buses, nodes: buses.nodes.toReversed(), edges: buses.edges.toReversed() };
+        assert.deepEqual(geometry(await position(provider, permuted, mode)), geometry(graph));
+        const target = node(graph, id);
+        const moved = applyPositionedOverrides(graph, {
+          nodePositions: new Map([[id, { x: target.x + 45, y: target.y + 104 }]]),
+          nodeSizes: new Map([[id, { width: target.width + 12, height: target.height + 8 }]])
+        });
+        assert.equal(moved.layoutStatus, "routed");
+        assert.deepEqual(validateLayoutGraph(moved), []);
+        assertPinContact(moved, display(moved, mode), id, pin, side);
+        assertPinContact(graph, display(graph, mode === "rectangle" ? "conventional" : "rectangle"), id, pin, side);
+      }
+    }
+  });
+
+  test(`${provider.id} draws actual vector and independent select terminals`, async () => {
+    const cellConfig = parseCellConfig(await fixture("p8_selector_cell_config.json"));
+    const source = await fixture("p8_selectors.v");
+    const buses = projectNetlistBuses(graphFor(source, { cellConfig }));
+    const permuted = projectNetlistBuses(graphFor(source.replace(".S0(s0), .S1(s1)", ".S1(s1), .S0(s0)")
+      .replace(".D0(a), .D1(b), .D2(c), .D3(d)", ".D2(c), .D0(a), .D3(d), .D1(b)"), { cellConfig }));
+    for (const mode of modes) {
+      const graph = await position(provider, buses, mode);
+      const presentation = display(graph, mode);
+      const reordered = measureNetlistGraph(permuted, { presentationPolicy: policy(mode) });
+      for (const [id, encoding, selects] of [
+        ["cell:vector_select", "one-hot", [["SEL", 4]]],
+        ["cell:pin_select", "priority", [["S0", 1], ["S1", 1]]]
+      ]) {
+        assert.equal(presentation.byNode(id).attributes["data-symbol-shape"], "trapezoid");
+        const symbol = node(graph, id);
+        assert.equal(symbol.operatorInfo.properties.selectEncoding.value, encoding);
+        assert.deepEqual(reordered.measurements.nodes.get(id).ports, symbol.ports);
+        const terminals = symbol.ports.filter(port => port.side === "top");
+        assert.deepEqual(terminals.map(port => [port.pin, port.busWidth ?? 1]), selects);
+        for (const [pin] of selects) assertPinContact(graph, presentation, id, pin, "top");
+      }
+      assert.match(presentation.svg, />sel\[3:0\]<\/text>/);
+    }
+  });
+}
+
+test("arithmetic circles keep only their notation and route declared bus labels and widths", async () => {
+  const cases = [
+    ["assign y=a+b;", "+", "31:0", 32], ["assign y=a+b;", "+", "32:0", 33],
+    ["assign y=a-b;", "−", "31:0", 32], ["assign y=a*b;", "×", "31:0", 32],
+    ["assign y=a/b;", "/", "31:0", 32], ["assign y=a<=b;", "≤", null, 1],
+    ["ADD_UNS_OP u(.A(a),.B(b),.Z(y));", "+", "31:0", 32]
+  ];
+  for (const [body, notation, resultRange, width] of cases) {
+    const buses = projectNetlistBuses(graphFor(`module t(input [31:0] a,b,output ${resultRange ? `[${resultRange}]` : ""} y); ${body} endmodule`));
+    const id = buses.nodes.find(node => node.operatorInfo?.family).id;
+    for (const mode of modes) {
+      const graph = await position(providers[0], buses, mode);
+      const presentation = display(graph, mode);
+      const glyph = presentation.byNode(id);
+      assert.equal(glyph.attributes["data-symbol-shape"], "circle");
+      assert.deepEqual(glyph.children.filter(item => item.tag === "text").map(item => item.children[0].value), [notation]);
+      assert.ok(node(graph, id).width <= 48);
+      const labels = new Map(graph.edges.map(edge => [edge.label, edge.busWidth ?? 1]));
+      assert.equal(labels.get("a[31:0]"), 32);
+      assert.equal(labels.get("b[31:0]"), 32);
+      assert.equal(labels.get(resultRange ? `y[${resultRange}]` : "y"), width);
+      for (const [label, bits] of labels) if (bits > 1) {
+        assert.ok(presentation.scene.readEdges(0, presentation.scene.edgeCount).some(group =>
+          group.attributes["data-bus-width"] === bits && group.children.some(item =>
+            item.attributes?.class === "wire-label" && item.children[0].value === label)));
+      }
+    }
+  }
+});

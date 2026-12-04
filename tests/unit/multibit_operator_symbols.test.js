@@ -44,17 +44,21 @@ test("every declared operator family has neutral rectangle and conventional prim
   }
 });
 
-test("MUX uses a trapezoid and an internal lead to the unchanged select terminal", () => {
+test("MUX trapezoid extends its measured top select terminal to the sloped body", () => {
   const info = makeInfo("MUX", { A: 2, B: 2, S: 1, Y: 2 });
-  const { node, result } = create(info), before = structuredClone(node);
+  const { node, result } = create(info, "conventional", {
+    portDescriptors: info.ports.map(port => ({ pin: port.name, rawPin: port.name, role: port.role, direction: port.direction,
+      busWidth: port.actualWidth, side: port.role === "select" ? "top" : port.direction === "output" ? "right" : "left" }))
+  });
+  const before = structuredClone(node);
   assert.equal(result.status, "verified");
-  assert.equal(result.symbol, "?:");
+  assert.equal(result.symbol, "MUX");
   assert.equal(result.body.children[0].tag, "polygon");
   const select = node.ports.find(port => port.pin === "S");
   const lead = result.body.children.find(child => child.tag === "line");
   assert.equal(lead.attributes.x1, node.x + select.x);
   assert.equal(lead.attributes.y1, node.y + select.y);
-  assert.ok(lead.attributes.y2 < lead.attributes.y1);
+  assert.ok(lead.attributes.y2 > lead.attributes.y1);
   assert.match(result.accessibleLabel, /S select \[1\]/);
   assert.match(result.widthLabel, /A actual 2/);
   assert.doesNotMatch(result.widthLabel, /S/);
@@ -69,25 +73,28 @@ test("MUX uses a trapezoid and an internal lead to the unchanged select terminal
 
 test("Conventional MUX width summary clears the sloped edge and select annotation", () => {
   const info = makeInfo("MUX", { A: 2, B: 2, S: 1, Y: 2 });
-  for (const selectSide of ["left", "bottom"]) {
+  for (const selectSide of ["left", "top"]) {
     const { node, result } = create(info, "conventional", {
       portDescriptors: info.ports.map(port => ({ pin: port.name, rawPin: port.name, role: port.role, direction: port.direction,
         busWidth: port.actualWidth, side: port.role === "select" ? selectSide : port.direction === "output" ? "right" : "left" }))
     });
     const widthSummary = result.labels.find(label => label.children[0].value === result.widthLabel);
-    const selectLabel = result.labels.find(label => label.children[0].value === "select [1]");
-    const rightEdgeBottom = Number(result.body.children[0].attributes.points.split(" ")[2].split(",")[1]);
-    assert.ok(widthSummary.attributes.y + 6 <= rightEdgeBottom);
-    assert.ok(widthSummary.attributes.y + 11 <= selectLabel.attributes.y);
-    const rectangle = createOperatorSymbolPrimitives({ node, operatorInfo: info, gateSymbolMode: "rectangle" });
-    assert.equal(rectangle.labels[0].attributes.y, node.y + node.height - 6);
-
     const timed = createNetlistNodePrimitive({ ...node, operatorInfo: info,
       timing: { badges: [{ pin: "Y", metric: "slack", value: -0.5 }] }
     }, { gateSymbolMode: "conventional" });
     const timedSummary = timed.children.find(label => label.children?.[0]?.value === result.widthLabel);
     const badge = timed.children.find(item => item.attributes?.class === "timing-badge timing-badge-bottom-right");
-    assert.equal(timedSummary.attributes.y, widthSummary.attributes.y);
+    if (selectSide === "top") {
+      const rightEdgeBottom = Number(result.body.children[0].attributes.points.split(" ")[2].split(",")[1]);
+      const selectLabel = timed.children.find(item => item.attributes?.class === "pin-label" && item.children[0].value === "S");
+      assert.ok(widthSummary.attributes.y + 6 <= rightEdgeBottom);
+      assert.ok(selectLabel.attributes.y + 11 <= widthSummary.attributes.y);
+      assert.equal(timedSummary.attributes.y, widthSummary.attributes.y);
+    } else {
+      assert.equal(result.body.tag, "rect");
+      assert.equal(widthSummary.attributes.y, node.y + node.height - 6);
+      assert.ok(timedSummary.attributes.y < badge.attributes.y);
+    }
     assert.equal(badge.attributes.y, node.y + node.height - 8);
   }
 });
@@ -173,7 +180,7 @@ test("ordinary scalar gate glyphs and authoritative module/config/library/builti
   const node = makeNode(info, { gateKind: "and", cellClass: undefined });
   assert.equal(createOperatorSymbolPrimitives({ node, operatorInfo: info }), null);
   assert.ok(createOperatorSymbolPrimitives({ node: { ...node, cellClass: "operator" }, operatorInfo: info }));
-  assert.ok(createOperatorSymbolPrimitives({ node, operatorInfo: { ...info, origin: "expression" } }));
+  assert.ok(createOperatorSymbolPrimitives({ node, operatorInfo: { ...info, origin: "expression", provenance: "rtl" } }));
   for (const inferenceSource of ["module-definition", "user-config", "library", "builtin"]) {
     assert.equal(createOperatorSymbolPrimitives({ node: { ...node, cellClass: "operator", inferenceSource }, operatorInfo: info }), null);
     assert.equal(createOperatorSymbolPrimitives({ node: { ...node, cellClass: "operator", inferenceSource }, operatorInfo: { ...info, semanticSource: "rule" } }), null);

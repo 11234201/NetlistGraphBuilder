@@ -1,31 +1,20 @@
-import { SUPPORTED_OPERATOR_FAMILIES } from "../../infer/operator_profiles.js";
 import { getLeafDisplayName } from "../../layout/nodeGeometry.js";
 import { svgElement, svgText } from "../../render/svg_scene_renderer.js";
+import { resolvePositionedNetlistNodeSymbol } from "./netlist_symbol_strategy.js";
 
-const families = new Set(SUPPORTED_OPERATOR_FAMILIES);
-const legacyGates = new Set(["and", "nand", "or", "nor", "xor", "xnor", "buf", "inv"]);
-const authoritativeSources = new Set(["module-definition", "user-config", "library", "builtin"]);
 const controls = new Set(["clock", "enable", "reset", "set", "select", "shift"]);
 const multiOutput = new Set(["FA", "HA", "ADDC", "TADD"]);
-const symbols = Object.freeze({ ADD: "+", SUB: "−", MUL: "×", DIV: "÷", MOD: "%", POW: "**", NEG: "−", POS: "+",
-  AND: "&", OR: "|", XOR: "^", XNOR: "~^", NOT: "~", LOGIC_AND: "&&", LOGIC_OR: "||", LOGIC_NOT: "!",
-  LT: "<", LE: "≤", GT: ">", GE: "≥", EQ: "==", NE: "!=", EQX: "===", NEX: "!==",
-  SHL: "<<", SHR: ">>", SSHL: "<<<", SSHR: ">>>", MUX: "?:" });
-const reductions = Object.freeze({ REDUCE_AND: "&", REDUCE_OR: "|", REDUCE_XOR: "^", REDUCE_XNOR: "~^", REDUCE_NAND: "~&", REDUCE_NOR: "~|", REDUCE_BOOL: "bool" });
 export const OPERATOR_SYMBOL_LIMITS = Object.freeze({ ports: 256, summaryPorts: 4, text: 160 });
 
 /**
- * Optional domain presentation, after authoritative cell semantics have won.
- * The caller draws its existing physical port markers and Timing decorations.
- * Returned body/captions/labels contain only neutral SVG Scene primitives;
- * geometry, port coordinates, source models and operatorInfo are never changed.
- * Missing family evidence returns null so the caller retains its black box.
+ * The body and captions use the positioned graph's committed terminal geometry.
+ * The caller draws the corresponding physical pin markers and timing badges.
  */
-export function createOperatorSymbolPrimitives({ node, operatorInfo, gateSymbolMode = "rectangle" } = {}) {
-  const family = typeof operatorInfo?.family === "string" ? operatorInfo.family.toUpperCase() : null;
-  if (!node || !families.has(family) || operatorInfo.applicable === false || operatorInfo.recognized === false) return null;
-  if (authoritativeSources.has(operatorInfo.semanticSource) || authoritativeSources.has(node.inferenceSource) || node.gateKind === "module") return null;
-  if (node.kind === "cell" && node.cellClass !== "operator" && operatorInfo.origin !== "expression" && legacyGates.has(node.gateKind)) return null;
+export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.operatorInfo, gateSymbolMode = "rectangle", symbolPolicy } = {}) {
+  if (!node || !operatorInfo) return null;
+  const { family, shape, notation, selectSide, geometryUnverified } = symbolPolicy
+    ?? resolvePositionedNetlistNodeSymbol(node, gateSymbolMode, operatorInfo);
+  if (!family) return null;
   if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !(node.width > 0) || !(node.height > 0)) {
     throw Object.assign(new TypeError("Operator symbol requires finite positioned bounds"), {
       code: "operator-symbol-invalid-geometry", diagnostic: { nodeId: node.id, ...(node.ref?.span ? { span: { ...node.ref.span } } : {}) }
@@ -34,66 +23,74 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo, gateSymbolM
   const conventional = gateSymbolMode === "conventional";
   const ports = Array.isArray(operatorInfo.ports) ? operatorInfo.ports.slice(0, OPERATOR_SYMBOL_LIMITS.ports) : [];
   const status = operatorInfo.interfaceStatus === "mismatch" || operatorInfo.widthStatus === "conflict" ? "mismatch"
-    : operatorInfo.interfaceStatus === "verified" && (operatorInfo.ports?.length || 0) <= OPERATOR_SYMBOL_LIMITS.ports ? "verified" : "unknown";
+    : operatorInfo.interfaceStatus === "verified" && !geometryUnverified &&
+      (operatorInfo.ports?.length || 0) <= OPERATOR_SYMBOL_LIMITS.ports ? "verified" : "unknown";
   const statusLabel = status === "verified" ? "" : status === "mismatch" ? "interface mismatch" : "unverified";
-  const symbol = reductions[family] ? `reduce ${reductions[family]}`
-    : boundedText(operatorInfo.symbol || symbols[family] || family);
+  const symbol = boundedText(notation);
   const widthLabel = describeWidths(operatorInfo, ports);
   const controlLabels = describePortRoles(node, operatorInfo, ports);
-  const caption = symbol + (statusLabel ? ` · ${statusLabel}` : "");
-  const reductionShape = conventional && family.startsWith("REDUCE_");
-  const captionX = node.x + node.width * (reductionShape ? 0.35 : 0.5);
-  const captionY = node.y + (reductionShape ? node.height / 2 - 4 : 20);
-  const captionWidth = reductionShape ? node.width * 0.55 : node.width - 18;
-  const captions = [text("gate-kind", caption, captionX, captionY, captionWidth)];
-  if (node.label) captions.push(text("node-label", getLeafDisplayName(node.label), captionX,
-    reductionShape ? captionY + 15 : node.y + Math.min(37, node.height * 0.63), captionWidth));
-  const widthLabelY = widthSummaryBaseline(node, conventional && family === "MUX", controlLabels);
-  const labels = [...(widthLabel ? [text("node-meta", widthLabel, node.x + node.width / 2, widthLabelY, node.width - 18)] : []),
-    ...controlLabels.map(label => label.primitive)];
+  const baseCaption = node.hasExplicitTitle ? node.title
+    : statusLabel ? operatorInfo.originalType || node.subtitle || symbol : symbol;
+  const caption = baseCaption + (statusLabel ? ` · ${statusLabel}` : "");
+  const compact = shape === "circle";
+  const trapezoid = shape === "trapezoid";
+  const reduction = shape === "reduction";
+  const captionX = node.x + node.width * (reduction ? 0.35 : 0.5);
+  const captionY = node.y + (compact ? node.height / 2 : trapezoid || reduction ? node.height / 2 - 4 : 20);
+  const captionWidth = reduction || trapezoid ? node.width * 0.55 : node.width - 18;
+  const captions = compact ? [text("gate-kind operator-notation", caption, captionX, captionY,
+    Math.min(node.width, node.height) - 8, "middle", { "dominant-baseline": "central" })]
+    : [text("gate-kind", caption, captionX, captionY, captionWidth)];
+  if (!compact && node.label) captions.push(text("node-label", getLeafDisplayName(node.label), captionX,
+    reduction || trapezoid ? captionY + 15 : node.y + Math.min(37, node.height * 0.63), captionWidth));
+  const widthLabelY = node.y + node.height - 6 - (trapezoid ? muxSlopeInset(node.height) : 0);
+  const labels = compact ? [] : [
+    ...(widthLabel ? [text("node-meta", widthLabel, node.x + node.width / 2, widthLabelY, node.width - 18)] : []),
+    ...controlLabels.filter(label => !selectSide || label.role !== "select").map(label => label.primitive)
+  ];
   const accessibleLabel = [family, statusLabel || "verified interface", boundedText(node.label), widthLabel,
     ...controlLabels.map(label => label.text)].filter(Boolean).join("; ");
-  return Object.freeze({ family, status, statusLabel, conventional, symbol, widthLabel, accessibleLabel,
-    body: createBody(node, family, conventional, ports), captions: Object.freeze(captions), labels: Object.freeze(labels) });
+  return Object.freeze({ family, status, statusLabel, shape, conventional, symbol, widthLabel, accessibleLabel,
+    body: createBody(node, family, shape, conventional, ports), captions: Object.freeze(captions), labels: Object.freeze(labels) });
 }
 
 function muxSlopeInset(height) { return Math.min(height / 5, 18); }
 
-function widthSummaryBaseline(node, trapezoid, controlLabels) {
-  const bottomBaseline = node.y + node.height - 6;
-  if (!trapezoid) return bottomBaseline;
-  const insideBaseline = bottomBaseline - muxSlopeInset(node.height);
-  // Keep the text above the shallow end of the sloped edge. If the
-  // select annotation occupies that row, leave room for its pin label too.
-  return controlLabels.reduce((baseline, { primitive }) => {
-    const controlBaseline = primitive.attributes.y;
-    return Math.abs(controlBaseline - insideBaseline) < 11
-      ? Math.min(baseline, controlBaseline - 18) : baseline;
-  }, insideBaseline);
-}
-
-function createBody(node, family, conventional, ports) {
+function createBody(node, family, shape, conventional, ports) {
   const { x, y, width, height } = node;
   const rect = svgElement("rect", { class: "node-shape", x: round(x), y: round(y), width: round(width), height: round(height),
-    ...(conventional ? { rx: 7 } : {}) });
-  if (!conventional) return rect;
-  if (family === "MUX" || family.startsWith("REDUCE_")) {
-    const reduction = family.startsWith("REDUCE_");
+    ...(conventional && family !== "MUX" && family !== "SELECTOR" ? { rx: 7 } : {}) });
+  if (shape === "circle") {
+    const center = { x: width / 2, y: height / 2 };
+    const radius = Math.min(width, height) / 2;
+    const circle = svgElement("circle", { class: "node-shape", cx: round(x + center.x), cy: round(y + center.y),
+      r: round(radius) });
+    const leads = (node.ports || []).map(port => {
+      const dx = port.x - center.x, dy = port.y - center.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance <= radius) return null;
+      const scale = radius / distance;
+      return portLead(node, port, { x: center.x + dx * scale, y: center.y + dy * scale });
+    }).filter(Boolean);
+    return svgElement("g", {}, [circle, ...leads]);
+  }
+  if (shape === "trapezoid" || shape === "reduction") {
+    const reduction = shape === "reduction";
     const inset = reduction ? height / 2 : muxSlopeInset(height);
     const points = reduction
       ? `${round(x)},${round(y)} ${round(x + width)},${round(y + height / 2)} ${round(x)},${round(y + height)}`
       : `${round(x)},${round(y)} ${round(x + width)},${round(y + inset)} ${round(x + width)},${round(y + height - inset)} ${round(x)},${round(y + height)}`;
-    const leads = (node.ports || []).slice(0, OPERATOR_SYMBOL_LIMITS.ports).flatMap(port => {
+    const leads = (node.ports || []).flatMap(port => {
       if (![port.x, port.y].every(Number.isFinite)) return [];
       const ratio = Math.max(0, Math.min(1, port.x / width));
       const targetY = port.side === "top" ? inset * ratio
         : port.side === "bottom" ? height - inset * ratio
           : port.side === "right" ? Math.max(inset, Math.min(height - inset, port.y)) : port.y;
-      return targetY === port.y ? [] : [svgElement("line", { class: "gate-port-lead", x1: round(x + port.x), y1: round(y + port.y),
-        x2: round(x + port.x), y2: round(y + targetY) })];
+      return targetY === port.y ? [] : [portLead(node, port, { x: port.x, y: targetY })];
     });
     return svgElement("g", {}, [svgElement("polygon", { class: "node-shape", points }), ...leads]);
   }
+  if (!conventional) return rect;
   if (family === "DFF" || family === "LATCH") {
     // The header distinguishes storage without inventing edge polarity,
     // reset priority or waveforms. Those remain explicit evidence labels.
@@ -105,6 +102,11 @@ function createBody(node, family, conventional, ports) {
       x2: round(x + width * 0.66), y2: round(y + height - 8) })]);
   }
   return rect;
+}
+
+function portLead(node, port, target) {
+  return svgElement("line", { class: "gate-port-lead", x1: round(node.x + port.x), y1: round(node.y + port.y),
+    x2: round(node.x + target.x), y2: round(node.y + target.y) });
 }
 
 function describeWidths(info, ports) {
@@ -139,7 +141,7 @@ function describePortRoles(node, info, ports) {
     const output = position.side === "right";
     const x = node.x + position.x + (vertical ? 0 : output ? -6 : 6);
     const y = node.y + position.y + (position.side === "bottom" ? -17 : position.side === "top" ? 23 : 14);
-    labels.push({ text: `${boundedText(port.displayName || port.name)} ${label}`,
+    labels.push({ role: port.role, text: `${boundedText(port.displayName || port.name)} ${label}`,
       primitive: text("node-meta", label, x, y, node.width / 2 - 12, vertical ? "middle" : output ? "end" : "start") });
   }
   return labels;
@@ -164,10 +166,11 @@ function describeControl(role, properties) {
   return role.replaceAll("-", " ");
 }
 
-function text(className, value, x, y, available, anchor = "middle") {
+function text(className, value, x, y, available, anchor = "middle", attributes = {}) {
   const content = boundedText(value), space = Math.max(1, available);
   return svgElement("text", { class: className, x: round(x), y: round(y), "text-anchor": anchor,
-    ...(content.length * (className === "gate-kind" ? 8 : 5.5) > space ? { textLength: round(space), lengthAdjust: "spacingAndGlyphs" } : {}) }, [svgText(content)]);
+    ...(content.length * (className.startsWith("gate-kind") ? 8 : 5.5) > space
+      ? { textLength: round(space), lengthAdjust: "spacingAndGlyphs" } : {}), ...attributes }, [svgText(content)]);
 }
 function width(value) { return Number.isSafeInteger(value) && value > 0 ? String(value) : "?"; }
 function polarity(value) { return value === "active-high" ? "high" : value === "active-low" ? "low" : ""; }

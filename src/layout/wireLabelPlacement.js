@@ -120,7 +120,8 @@ function findClearLabelPlacement(edge, collisionIndexes, options) {
   const label = String(edge.label || "");
   if (!label && !options.includeEmpty) return null;
   const labelWidth = estimateWireLabelWidth(label);
-  const minimumPadding = options.minimumPadding ?? 16;
+  const minimumPadding = typeof options.minimumPadding === "function"
+    ? options.minimumPadding(edge) : options.minimumPadding ?? 16;
   const candidates = getHorizontalCandidates(edge, labelWidth + minimumPadding, options.order);
   const baselineOffsets = options.baselineOffsets || DEFAULT_WIRE_LABEL_OFFSETS;
 

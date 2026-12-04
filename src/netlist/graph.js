@@ -265,6 +265,7 @@ export function buildSchematicGraph(module, options = {}) {
               ? { connectionIssue: getPinConnectionIssue(pin, endpoints) } : {}),
           direction: rule.direction,
           role: operatorPort?.role || rule.role,
+          ...(operatorPort?.role === "select" && !endpoint.unresolved && endpoint.width > 1 ? { busWidth: endpoint.width } : {}),
           ...(actualWidth !== undefined ? { actualWidth, formalWidth: formalWidth ?? operatorPort?.formalWidth ?? null } : {}),
           ...(connectionConversion ? { connectionConversion } : {}),
           side: rule.side || (rule.direction === "output" ? "right" : "left")

@@ -1633,6 +1633,7 @@ body.is-dragging-files .drop-overlay {
   font-weight: 700;
   fill: #111827;
 }
+.gate-kind.operator-notation { font-size: 19px; }
 
 .node-label {
   font-size: 11px;
