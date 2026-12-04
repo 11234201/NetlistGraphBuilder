@@ -45,8 +45,8 @@ test("Compare connection commands only invalidate its two sessions; shared symbo
   state.compare.active = true;
   let compareRenders = 0, singleRenders = 0, persisted = 0;
   const controller = createPresentationController({ state, elements: elements(), services: {
-    ...env, renderCompareGraphs() { compareRenders++; }, renderCurrentModuleGraph() { singleRenders++; }, persistSession() { persisted++; },
-    renderGraphMount: async () => ({}), applyCompareHighlights() {}, applyCompareTransforms() {}, updateCalibrationControls() {}, setStatus() {}
+    ...env, renderCompareGraphs(options) { compareRenders++; options?.presentationCandidate?.commit(); options?.onCommitted(); },
+    renderCurrentModuleGraph() { singleRenders++; }, persistSession() { persisted++; }, setStatus() {}
   } });
   const before = env.singleViewSession.readState();
   controller.commitGateSymbolMode("bits", "connectionMode");

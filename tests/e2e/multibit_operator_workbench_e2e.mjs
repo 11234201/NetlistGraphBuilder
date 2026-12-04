@@ -22,7 +22,7 @@ await runBrowserTest(async ({ browser, url }) => {
   await add.waitFor();
   assert.equal(await canvas.locator("[data-operator-family]").count(), 4);
   assert.equal(await add.getAttribute("data-operator-status"), "verified");
-  assert.match(await add.textContent(), /self 34.*eval 35.*out 35/);
+  assert.match(await add.getAttribute("aria-label"), /self 34.*eval 35.*out 35/);
   const muxBefore = await mux.getAttribute("data-node-id");
   const markers = mux.locator(".pin-dot,.pin-bubble");
   const coordinates = (ports) => ports.map((port) => [port.getAttribute("cx"), port.getAttribute("cy")]);
@@ -39,7 +39,7 @@ await runBrowserTest(async ({ browser, url }) => {
   await symbols.selectOption("conventional");
   await mux.locator("polygon.node-shape").waitFor();
   assert.equal(await mux.getAttribute("data-node-id"), muxBefore);
-  assert.deepEqual(await markers.evaluateAll(coordinates), before);
+  assert.notDeepEqual(await markers.evaluateAll(coordinates), before);
 
   const search = page.locator("#searchInput");
   await search.fill("ADD");

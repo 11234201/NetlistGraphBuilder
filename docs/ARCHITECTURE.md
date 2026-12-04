@@ -114,7 +114,7 @@ PinConnection
 
 已验证库的精确类型、接口和逐输出依赖由 `src/infer/builtin_cells.js` 与生成的 `builtin_cell_catalog_data.js` 提供；未命中目录时由既有 `defaultCellRules.js` 统一执行门核心兜底，支持任意前后缀，包括无分隔符的中间核心。较长复合核心优先，不同门核心冲突或接口不相容时保守返回 blackbox。AO/OA/AOI/OAI、FA/HA 使用独立 gate kind，ADD、EQ、LOGIC_NOT 保留描述类别而不冒充基础门。结果携带原始类型、命中位置、接口证据及语义可信度；显示核心是派生字段，不改变 canonical 身份。内置查询在不改写生成目录的前提下派生明确类型，保留原始接口、来源和逐输出依赖；已知复杂、多输出、常量、锁存器、时钟门、三态、物理及宏单元不再复用 blackbox 类型。目录只含最小事实，不携带原始函数、时序或功耗表；来源、去重和冲突记录见 [库盘点](research/cell_library_inventory.md)。用户自定义单元配置由 `src/infer/cellConfig.js` 管理并支持 JSON 导入导出。
 
-`operator_profiles.js` 根据显式命名范围、接口证据和可配置 profile 提供算子族、引脚角色及验证状态，模块定义、用户单元定义、Liberty 和内置库优先。`expression_semantics.js` 对同一语法树分析 self、evaluation、connection 三种位宽及转换。图构建和层次模板共享 `expression_graph.js` 的降解，仅真正运算产生逻辑节点，cast、resize 和接线保留结构映射。工作区缓存纳入算子规则和表达式语义版本。
+`operator_profiles.js` 根据显式命名范围、接口证据和可配置 profile 提供算子族、引脚角色及验证状态。精确 GTECH 类型或上游 profile 认证来源，模块定义、用户单元定义、Liberty 和内置库优先。普通 MUX 即使具备与预映射 MUX 相同的端口，也保留门级来源。`expression_semantics.js` 对同一语法树分析 self、evaluation、connection 三种位宽及转换。图构建和层次模板共享 `expression_graph.js` 的降解，仅真正运算产生逻辑节点，cast、resize 和接线保留结构映射。工作区缓存纳入算子规则和表达式语义版本。
 
 ---
 
@@ -196,7 +196,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - 管理选中、扇入/扇出、搜索命中与结构差异等可叠加高亮样式类（highlight classes）。
 - 渲染层严格保持无领域耦合：不解析 Verilog 网表，不读取私有推断规则，也不重新计算逻辑锥或布局坐标。
 
-Netlist 的 `operator_symbol_primitives.js` 将算子族、接口可信度和端口角色转换为中性的 Scene 图元，矩形与 Conventional 共用几何。表达式节点使用独立的 `expression` ObjectRef，结构路径计算仍走 cell 节点。搜索使用活动工作区已有的完整图，Inspector 显示源位置、位宽、转换和诊断。
+Netlist 的 `netlist_symbol_strategy.js` 按原始类型、算子来源、已验证的接口与 `Gate symbols` 选择显示外形、端口侧向和记号。测量、定位布线、Adjust 和 Scene 使用同一套物理端点，普通 MUX 或 RTL 三元表达式换边时更新实际入线。表达式节点使用独立的 `expression` ObjectRef，结构路径计算仍走 cell 节点。搜索使用活动工作区已有的完整图，Inspector 显示来源、源位置、位宽、转换和诊断。
 
 ---
 
@@ -238,6 +238,7 @@ Netlist 的 `operator_symbol_primitives.js` 将算子族、接口可信度和端
 - **作业协调与渲染代际隔离（`JobCoordinator` & `renderGeneration.js`）**：`JobCoordinator` 基于文档与会话修订号管理同步/异步工作区计算身份，在结果提交前自动丢弃已过期的成功、失败或进度回调；`src/render/renderGeneration.js` 则作为渐进式 DOM 批次提交的独立单调守卫，当新一次画布渲染启动时立即终止上一轮未完成的 DOM 批次挂载。
 - **单模块与双模块工作区（`moduleWorkspace.js` & `compareWorkspace.js`）**：Single 画布始终仅投影当前打开的模块定义（Focused 扇入/扇出追踪到达模块端口或子模块实例边界即停止，不将相邻层级的实例混入当前层布局图）；跨层次导航通过 Inspector > Connections 中的 `Hierarchy / Parent occurrence` 或双击子模块实例（`hinst`）触发。Compare 工作区先执行一次共享的全图提取与对比统计准备，再为两侧分别以独立任务作用域（`compare-left-workspace` / `compare-right-workspace`）提交布局、覆盖与场景构建，单侧取消或过期绝不会干扰另一侧。界面使用稳定的 A/B 身份，内部 left/right 字段与已有序列化保持兼容。
 - **阶段缓存与提交产物**：`workspaceArtifactCache.js` 采用带容量权重上限的 LRU 缓存复用不可变的全图与自动布局产物；缓存键包含文档、源码指纹、会话、模块、查询、布局引擎及布局策略依赖（排除视口与选中状态）。`ArtifactStore` 则按 session/kind 保存经修订校验后提交的不可变产物，随会话/文档清理；它不是第二个 LRU 阶段缓存。
+- **符号切换**：Single 和 Compare 共用 `Gate symbols` 偏好，`Connections` 按工作区保留。工作区将生效符号几何纳入布局和历史恢复的身份。几何保持一致时复用布局，换边时按现有 provider 调度测量和路由。新的图、Scene 与设置在候选画布准备好后共同发布，Compare 的两侧一同挂载。
 - **共享领域查询与纯数据快照**：`domains/netlist/netlist_view_query.js` 同时服务 `netlistFeature.queryView` 与生产 `moduleWorkspace`，统一 whole/Focused/Search-first 的选择与显示变换；工作区保留缓存、测量、布局与 Scene 编排。`graph_overrides.js` 拥有领域覆盖快照，`contracts/object_ref.js` 拥有引用列表复制；Cell Config 统计和推断在 `cell_definition_query.js`，UI 仅渲染和读取表单。
 - **应用用例与兼容入口**：`application/adjusted_view.js` 供 Single/Compare 共用自动产物到 Adjust 图与 Scene 的过程，不调用 provider；`view_effects.js` 统一合并命令 effects、拒绝/无变化短路及计算、轻量 UI/viewport、成功后保存的顺序；`focused_view_command.js` 和导航控制器通过该边界贯通 Single/Compare roots、模式/深度、搜索与连接 reveal。无变化请求仍检查产物就绪；在途 Focused 等操作重新绑定当前工作，避免过早使用旧图。手势预览的保存仍延迟到提交边界，Adjust/timing 等领域用例保持各自计算职责。`session_persistence_controller.js` 组合快照 codec 与 `debounced_persistence.js`，只负责保存及失败/恢复通知；`persistSession()` 不修改历史。控制器以 `historyActions` 声明用户操作，事务按同步段捕获嵌套命令，显式绑定的异步回调更新本操作历史项；若同步阶段无变化，首次异步有效变化才追加，保留撤销基线；新操作或历史导航使旧回调失效并走取消收尾。pan/wheel/drag 在手势完成时显式提交，布局完成和选区投影不追加条目。历史恢复同时校验恢复前的请求身份，避免复用过期的 Adjust 图。实施证据见 [架构收敛计划](plans/architecture_refactoring_2026_11.md)。
 - **不可变会话快照與事务化视图历史（`viewHistoryTransaction.js`）**：`ViewSession` 中的策略与手工覆盖均为深冻结的不可变快照（含嵌套 `Map` / `Set`），任何状态修改必须经过 store 命令更新。复合视图操作通过 `viewHistoryTransaction` 在最外层操作完成时一次性提交单条历史快照。

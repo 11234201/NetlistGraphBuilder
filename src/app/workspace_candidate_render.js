@@ -6,22 +6,29 @@ export function renderSearchFirstPlaceholder(mount, graph) {
 
 // Keep the original DOM nodes (and their listeners) until every side has
 // transferred successfully. An interrupted Compare never exposes a mixed pair.
-export async function preparePathCandidate(sides, isCurrent) {
-  const mounts = await Promise.all(sides.map(async ({ target, workspace }) => {
-    const prepared = target.ownerDocument.createElement("div");
-    if (workspace.graph?.view?.mode === "search-first") renderSearchFirstPlaceholder(prepared, workspace.graph);
-    else {
-      const result = await renderSvgSceneIntoMount(prepared, workspace.scene, { isCurrent });
-      if (result.cancelled) return null;
+export async function prepareWorkspaceCandidate(sides, isCurrent, onMountError = () => {}) {
+  const mounts = await Promise.all(sides.map(async ({ target, workspace }, index) => {
+    try {
+      const prepared = target.ownerDocument.createElement("div");
+      if (workspace.graph?.view?.mode === "search-first") renderSearchFirstPlaceholder(prepared, workspace.graph);
+      else {
+        const result = await renderSvgSceneIntoMount(prepared, workspace.scene, { isCurrent });
+        if (result.cancelled) return null;
+      }
+      return { target, prepared, index };
+    } catch (error) {
+      onMountError(error, index);
+      throw error;
     }
-    return { target, prepared };
   }));
   if (!isCurrent() || mounts.some((entry) => !entry)) return null;
   return { install() {
     if (!isCurrent()) return false;
     const installed = [];
+    let activeIndex;
     try {
-      for (const { target, prepared } of mounts) {
+      for (const { target, prepared, index } of mounts) {
+        activeIndex = index;
         const previous = [...target.childNodes];
         cancelSchematicRender(target);
         target.replaceChildren(...prepared.childNodes);
@@ -30,6 +37,7 @@ export async function preparePathCandidate(sides, isCurrent) {
       return true;
     } catch (error) {
       for (const { target, previous } of installed.reverse()) target.replaceChildren(...previous);
+      onMountError(error, activeIndex);
       throw error;
     }
   } };

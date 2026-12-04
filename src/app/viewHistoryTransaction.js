@@ -88,9 +88,14 @@ export function createViewHistoryTransaction({ commit, before = null }) {
     };
   }
 
+  function bindCurrent() {
+    const scope = isCurrent(active) ? active : null;
+    return () => !scope || isCurrent(scope);
+  }
+
   function invalidate() {
     generation += 1;
   }
 
-  return Object.freeze({ run, capture, bind, invalidate, isActive: () => isCurrent(active) });
+  return Object.freeze({ run, capture, bind, bindCurrent, invalidate, isActive: () => isCurrent(active) });
 }

@@ -117,6 +117,7 @@ export function createGoldenController({ state, elements, services, exportScene 
         ...state.presentationPolicy, ...imported.display.presentationPolicy, connectionMode: savedProjection.connectionMode
       }) });
       if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = savedProjection.connectionMode;
+      if (elements.gateSymbolModeSelect) elements.gateSymbolModeSelect.value = state.presentationPolicy.gateSymbolMode;
     }
     elements.coneDepthInput.value = String(state.coneDepth);
     elements.faninDepthInput.value = String(state.faninDepth);
@@ -287,7 +288,7 @@ export const goldenPorts = Object.freeze({
   ],
   elements: [
     "adjustLayoutButton", "canvas", "coneDepthInput", "exportSvgButton", "faninDepthInput", "fanoutDepthInput",
-    "netlistConnectionModeSelect", "resetLayoutButton", "saveGoldenButton"
+    "gateSymbolModeSelect", "netlistConnectionModeSelect", "resetLayoutButton", "saveGoldenButton"
   ],
   services: [
     "singleViewSession",

@@ -1,6 +1,6 @@
 # 多 bit 网表连接、总线与抽象算子设计
 
-设计日期 2026-12-04。P0–P7 的交付情况见[验收记录](../plans/multibit_netlist_implementation.md#8-证据风险与完成记录)。本轮确定的 [GTECH 算子与门级符号](#81-gtech-算子与门级符号)属于 P8 待实施设计。
+设计日期 2026-12-04。P0–P7 的交付情况见[验收记录](../plans/multibit_netlist_implementation.md#8-证据风险与完成记录)。P8 的 [GTECH 算子与门级符号](#81-gtech-算子与门级符号)沿用工作台的 `Gate symbols` 设置。
 
 关联文档：[Netlistsvg 调研](../research/netlistsvg_bus_operator_reference.md)、[实施计划与验收矩阵](../plans/multibit_netlist_implementation.md)、[阅读路由](../DEBUGGING.md)、[日志验收规则](../SKILLS_AND_RULES.md#7-错误日志开发与验收要求)。
 
@@ -286,6 +286,8 @@ MUX 的选择端由已验证的 `select` 角色决定，原名可以是 `S`、`S
 `Connections` 单独控制 Buses/Bits。总线视图用粗线并把信号名和声明范围标在线旁。32 位加法样例声明 `a[31:0]`、`b[31:0]`、`y[31:0]` 时，画一个小圆 `+` 和三条粗线。若实际结果声明为 `y[32:0]`，输出线标自己的 33 位范围。符号内部只表达运算。
 
 在样例 01 中，按上游预映射约定将 `OP_MUX` 映射为 2:1 选择算子时，`u3`、`u5` 在两档都是梯形。对 `u5`，`A/B/Y` 各 2 位，`w13` 接顶部一位选择端。`Y` 向右送出 `w12[1:0]`，其中 `w12[1] → u3.B[1]`、`w12[0] → q2_reg.next_state`，另有 `sig → u3.B[0]`。只有普通 MUX 功能证据时，同一连接按门级 MUX 行展示。接口不足以确认 MUX 时按候选方框展示，并保留可证明的位连接。
+
+复现预映射画法时，先从 `Settings → Cell Config → Import definitions…` 加载[样例 01 的上游类型定义](../../tests/fixtures/multibit/01_vector_mux_cell_config.json)，再打开[样例网表](../../tests/fixtures/multibit/01_vector_mux.v)。配置记录精确的类型、引脚角色和二进制选择编码。
 
 ## 9. 诊断、失败和降级
 

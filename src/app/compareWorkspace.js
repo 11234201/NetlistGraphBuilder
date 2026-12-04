@@ -1,8 +1,26 @@
 import { alignModulePorts, compareModules } from "../analysis/moduleCompare.js";
 import { normalizeFocusedRootNodeIds } from "./focusedViewPolicy.js";
-import { buildModuleFullGraph, buildModuleWorkspace } from "./moduleWorkspace.js";
+import { buildModuleFullGraph, buildModuleWorkspace, canRefreshWorkspaceScene, refreshWorkspaceScene } from "./moduleWorkspace.js";
 import { shouldUseSearchFirst } from "./graphWorkspace.js";
 import { workspaceArtifactReference } from "./workspaceArtifactCache.js";
+import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
+
+export function prepareComparePresentation({ candidate, currentPolicies, reusableWorkspace }) {
+  const policies = candidate ? Object.fromEntries(Object.entries(currentPolicies).map(([side, current]) => [side,
+    scopedPresentationPolicy(candidate.presentationPolicy, current)])) : currentPolicies;
+  const reusableSides = reusableWorkspace ? Object.keys(policies).filter(side => canRefreshWorkspaceScene(
+    reusableWorkspace.graphs[side], currentPolicies[side], policies[side])) : [];
+  return {
+    policies,
+    fullGraphs: reusableSides.length === 2 ? reusableWorkspace.fullGraphs : null,
+    refreshSide(side, previousArtifact, onSceneFailure) {
+      if (!reusableSides.includes(side)) return null;
+      return refreshWorkspaceScene({ ...previousArtifact, fullGraph: reusableWorkspace.fullGraphs[side],
+        autoGraph: reusableWorkspace.autoGraphs[side], graph: reusableWorkspace.graphs[side]
+      }, currentPolicies[side], policies[side], onSceneFailure);
+    }
+  };
+}
 
 export function prepareCompareWorkspace(options = {}) {
   const {
@@ -135,7 +153,9 @@ export function buildCompareSideWorkspace(options = {}) {
       artifactIdentity: artifactIdentity && { ...artifactIdentity, sessionId: `compare:${side}`, unitId: module?.name },
       ...workspaceInput,
       showPath: options.showPath?.[side],
-      signal: activeSignal
+      signal: activeSignal,
+      jobId: options.jobId,
+      onSceneFailure: options.onSceneFailure
     });
     const finish = (value) => {
       throwIfAborted(signal);

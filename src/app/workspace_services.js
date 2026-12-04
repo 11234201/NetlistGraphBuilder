@@ -11,5 +11,5 @@ export function createWorkspaceServices() {
   const workspaceArtifacts = createArtifactStore();
   const workspaceJobs = createJobCoordinator({ documents, sessions: viewSessions, artifacts: workspaceArtifacts });
   return { documents, viewSessions, workspaceArtifacts, workspaceJobs, importRequests: createImportRequests(),
-    workspaceExecution: createWorkspaceExecution({ jobs: workspaceJobs }) };
+    workspaceExecution: createWorkspaceExecution({ jobs: workspaceJobs, artifacts: workspaceArtifacts }) };
 }

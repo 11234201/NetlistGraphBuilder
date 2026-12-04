@@ -2,6 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createViewHistoryTransaction } from "../../src/app/viewHistoryTransaction.js";
 
+test("reading a bound history guard does not publish an operation continuation", () => {
+  const commits = [];
+  const transactions = createViewHistoryTransaction({ commit: metadata => commits.push(metadata) });
+  const current = transactions.run({ label: "Switch symbols" }, () => transactions.bindCurrent());
+  assert.equal(current(), true);
+  assert.equal(current(), true);
+  assert.equal(commits.length, 1);
+  transactions.invalidate();
+  assert.equal(current(), false);
+  assert.equal(commits.length, 1);
+});
+
 function deferred() {
   let resolve;
   let reject;

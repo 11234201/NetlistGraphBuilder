@@ -101,6 +101,7 @@ export function createHistoryController({ state, elements, services, refreshComp
       }
     }
     const previousHistory = state.viewHistory;
+    const restoreDocument = state.document;
     if (nextHistory) state.viewHistory = nextHistory;
     unchangedContinuation = null;
     transactions.invalidate();
@@ -115,9 +116,14 @@ export function createHistoryController({ state, elements, services, refreshComp
       services.persistSession();
     };
     const isCurrent = () => activeRestoreId === restoreId;
+    const cancelRestore = () => {
+      if (!isCurrent()) return;
+      if (nextHistory && state.document === restoreDocument) state.viewHistory = previousHistory;
+      endRestore();
+    };
     try {
-      if (view === "compare") restoreCompareViewHistoryEntry(entry, endRestore, isCurrent);
-      else restoreSingleViewHistoryEntry(entry, endRestore, isCurrent);
+      if (view === "compare") restoreCompareViewHistoryEntry(entry, endRestore, isCurrent, cancelRestore);
+      else restoreSingleViewHistoryEntry(entry, endRestore, isCurrent, cancelRestore);
     } catch (error) {
       if (isCurrent()) {
         logRestoreFailure(error, view, "history.restore-failed", entry.moduleName);
@@ -130,9 +136,10 @@ export function createHistoryController({ state, elements, services, refreshComp
     }
   }
 
-  function restoreSingleViewHistoryEntry(entry, endRestore, isCurrent) {
+  function restoreSingleViewHistoryEntry({ presentationPolicy, ...entry }, endRestore, isCurrent, cancelRestore) {
     if (state.compare.active) services.exitCompareView({ deferSingleRender: true });
-    const previousPresentationPolicy = JSON.stringify(state.presentationPolicy || {});
+    const previousPolicy = state.presentationPolicy;
+    const restoredPolicy = presentationPolicy ? normalizeNetlistPresentationPolicy(presentationPolicy) : previousPolicy;
     const previousWorkspaceIdentity = createSingleWorkspaceHistoryIdentity();
     const finish = (graph) => {
       state.occurrenceContext = entry.occurrenceContext ? {
@@ -144,12 +151,8 @@ export function createHistoryController({ state, elements, services, refreshComp
       elements.coneDepthInput.value = String(state.coneDepth);
       elements.faninDepthInput.value = String(state.faninDepth);
       elements.fanoutDepthInput.value = String(state.fanoutDepth);
-      services.singleViewSession.importState({
-        ...(entry.presentationPolicy ? { presentationPolicy: normalizeNetlistPresentationPolicy(entry.presentationPolicy) } : {}),
-        overrides: entry.overrides || null, viewport: entry.transform
-      });
-      restoreConnectionModeControl();
-      const canReuseWorkspace = Boolean(
+      services.singleViewSession.importState({ overrides: entry.overrides || null, viewport: entry.transform });
+      const workspaceMatches = () => Boolean(
         !state.compare.singleWorkspaceInvalidated && state.graph &&
         state.singleWorkspaceIdentity === previousWorkspaceIdentity &&
         state.singleWorkspaceIdentity === createSingleWorkspaceHistoryIdentity()
@@ -163,7 +166,19 @@ export function createHistoryController({ state, elements, services, refreshComp
         services.applyTransform();
         endRestore();
       };
-      if (canReuseWorkspace && previousPresentationPolicy === JSON.stringify(state.presentationPolicy || {})) {
+      const applyPresentation = () => {
+        if (presentationPolicy) services.singleViewSession.importState({ presentationPolicy: restoredPolicy });
+        restoreConnectionModeControl();
+      };
+      if (state.document?.documentId && workspaceMatches() && isGateSymbolChange(previousPolicy, restoredPolicy)) {
+        services.renderCurrentModuleGraph({ presentationCandidate: { presentationPolicy: restoredPolicy, isCurrent, commit: applyPresentation },
+          onRendered: finishRestore, onCancelled: cancelRestore,
+          onFailed: () => state.presentationPolicy.gateSymbolMode === restoredPolicy.gateSymbolMode ? endRestore() : cancelRestore() });
+        return;
+      }
+      applyPresentation();
+      const canReuseWorkspace = workspaceMatches();
+      if (canReuseWorkspace && JSON.stringify(previousPolicy || {}) === JSON.stringify(state.presentationPolicy || {})) {
         finishRestore();
         return;
       }
@@ -195,12 +210,18 @@ export function createHistoryController({ state, elements, services, refreshComp
     return createSingleWorkspaceIdentity(state, services.readCellLibrary?.());
   }
 
-  function restoreCompareViewHistoryEntry(entry, endRestore, isCurrentRestore = () => true) {
+  function restoreCompareViewHistoryEntry(entry, endRestore, isCurrentRestore = () => true, cancelRestore = endRestore) {
     const compare = entry.compare;
     const previousWorkspaceIdentity = createCompareWorkspaceHistoryIdentity();
-    const previousPresentationPolicy = JSON.stringify(comparePresentationPolicies(state));
+    const previousPolicies = comparePresentationPolicies(state);
+    const previousPolicy = state.presentationPolicy;
+    const restoredPolicy = entry.presentationPolicy ? scopedPresentationPolicy(entry.presentationPolicy, previousPolicy) : previousPolicy;
+    const restoredPolicies = compare.presentationPolicies || { left: entry.presentationPolicy, right: entry.presentationPolicy };
     const pairChanged = state.compare.leftModuleName !== compare.leftModuleName
       || state.compare.rightModuleName !== compare.rightModuleName;
+    const stageSymbols = state.document?.documentId && state.compare.active && !pairChanged &&
+      isGateSymbolChange(previousPolicy, restoredPolicy) && ["left", "right"].every(side =>
+        scopedPresentationPolicy(restoredPolicy, restoredPolicies[side]).connectionMode === previousPolicies[side].connectionMode);
     if (!state.compare.active || pairChanged) {
       elements.leftModuleSelect.value = compare.leftModuleName || "";
       elements.rightModuleSelect.value = compare.rightModuleName || "";
@@ -208,9 +229,11 @@ export function createHistoryController({ state, elements, services, refreshComp
     }
 
     state.compare.active = true;
-    if (entry.presentationPolicy) services.singleViewSession.importState({
-      presentationPolicy: scopedPresentationPolicy(entry.presentationPolicy, state.presentationPolicy)
-    });
+    const applyPresentation = () => {
+      if (entry.presentationPolicy) services.singleViewSession.importState({ presentationPolicy: restoredPolicy });
+      restoreConnectionModeControl();
+    };
+    if (!stageSymbols) applyPresentation();
     state.compare.leftModuleName = compare.leftModuleName;
     state.compare.rightModuleName = compare.rightModuleName;
     state.compare.layout = compare.layout || "horizontal";
@@ -222,7 +245,7 @@ export function createHistoryController({ state, elements, services, refreshComp
     elements.fanoutDepthInput.value = String(state.fanoutDepth);
     Object.assign(state.compare, normalizeCompareSyncSettings(compare));
     services.compareViewSessions.importNavigation({ ...compare,
-      presentationPolicies: compare.presentationPolicies || { left: entry.presentationPolicy, right: entry.presentationPolicy }
+      presentationPolicies: stageSymbols ? previousPolicies : restoredPolicies
     });
     restoreConnectionModeControl();
     const query = services.singleViewSession.readQuery();
@@ -252,7 +275,15 @@ export function createHistoryController({ state, elements, services, refreshComp
       services.applyCompareTransforms();
       endRestore();
     };
-    if (canReuseWorkspace && previousPresentationPolicy === JSON.stringify(comparePresentationPolicies(state))) {
+    if (stageSymbols && canReuseWorkspace) {
+      services.renderCompareGraphs({ presentationCandidate: { presentationPolicy: restoredPolicy,
+        isCurrent: isCurrentRestore, commit: applyPresentation },
+        onCommitted: finishRestore, onCancelled: cancelRestore,
+        onFailed: () => state.presentationPolicy.gateSymbolMode === restoredPolicy.gateSymbolMode ? endRestore() : cancelRestore() });
+      return;
+    }
+    if (stageSymbols) applyPresentation();
+    if (canReuseWorkspace && JSON.stringify(previousPolicies) === JSON.stringify(comparePresentationPolicies(state))) {
       services.renderCompareOutputOptions(services.getCompareModule("left"), services.getCompareModule("right"));
       services.renderStats();
       services.renderDiagnostics();
@@ -301,7 +332,15 @@ export function createHistoryController({ state, elements, services, refreshComp
   }
 
   function bindViewHistoryCallbacks(options = {}, successKey = "onRendered") {
-    return { ...options, [successKey]: transactions.bind(options[successKey] || (() => {}), () => options.onCancelled?.()) };
+    const callbacks = { ...options, [successKey]: transactions.bind(options[successKey] || (() => {}), () => options.onCancelled?.()) };
+    if (options.presentationCandidate) {
+      const candidate = options.presentationCandidate;
+      const historyCurrent = transactions.bindCurrent();
+      callbacks.presentationCandidate = { ...candidate,
+        isCurrent: () => historyCurrent() && candidate.isCurrent(),
+        commit: transactions.bind(candidate.commit) };
+    }
+    return callbacks;
   }
 
   function recordViewHistory(metadata = {}) {
@@ -383,7 +422,9 @@ export function createHistoryController({ state, elements, services, refreshComp
   }
 
   function restoreConnectionModeControl() {
-    if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = activePresentationPolicy(state).connectionMode;
+    const presentation = activePresentationPolicy(state);
+    if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = presentation.connectionMode;
+    if (elements.gateSymbolModeSelect) elements.gateSymbolModeSelect.value = presentation.gateSymbolMode;
   }
 
   return Object.freeze({ handleModuleHistoryShortcut, handleViewHistoryShortcut, navigateViewHistory, restoreViewHistoryEntry, createSingleWorkspaceHistoryIdentity, restoreCompareViewHistoryEntry, createCompareWorkspaceHistoryIdentity, updateViewHistoryControls, commitViewHistory, bindViewHistoryCallbacks, recordViewHistory, noteViewCommandDispatch, viewCommandLabel, runViewHistoryTransaction });
@@ -404,7 +445,7 @@ export const historyPorts = Object.freeze({
   ],
   elements: [
     "compareLayoutSelect", "compareMount", "comparePanel", "coneDepthInput", "faninDepthInput",
-    "fanoutDepthInput", "leftModuleSelect", "leftMount",
+    "fanoutDepthInput", "gateSymbolModeSelect", "leftModuleSelect", "leftMount",
     "moduleBackButton", "moduleForwardButton", "mount", "netlistConnectionModeSelect", "rightModuleSelect", "rightMount",
     "syncCompareInput", "syncCompareSelectionInput", "syncCompareFocusInput"
   ],
@@ -418,3 +459,7 @@ export const historyPorts = Object.freeze({
     "persistSession", "singleViewSession", "compareViewSessions"
   ]
 });
+
+function isGateSymbolChange(previous, next) {
+  return previous?.connectionMode === next?.connectionMode && previous?.gateSymbolMode !== next?.gateSymbolMode;
+}

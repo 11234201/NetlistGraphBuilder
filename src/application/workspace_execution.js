@@ -1,6 +1,6 @@
 // Shared scheduling policy for Single and Compare. Callers supply scoped jobs
 // and presentation callbacks; this boundary owns sync/async and stale commits.
-export function createWorkspaceExecution({ jobs }) {
+export function createWorkspaceExecution({ jobs, artifacts }) {
   return Object.freeze({
     execute({ provider, tasks, signal, preparePresentation, onStarted = () => {}, onCommit, onError, onSettled = () => {} }) {
       const executions = [];
@@ -16,10 +16,10 @@ export function createWorkspaceExecution({ jobs }) {
         cancel();
         onSettled([{ status: "cancelled" }]);
       };
-      const fail = (error) => {
+      const fail = (error, stage = "layout") => {
         if (!active) return;
         cancel();
-        onError(error);
+        onError(error, stage);
       };
       const commit = (results, presentation) => {
         if (!active) return;
@@ -30,11 +30,14 @@ export function createWorkspaceExecution({ jobs }) {
       const finish = preparePresentation ? async (results) => {
         if (!active) return;
         if (!results.every((result) => result.status === "prepared")) { abort(); return; }
-        const presentation = await preparePresentation(results);
-        if (!active) return;
-        if (!presentation || !results.every((result) => jobs.isCurrent(result.context))) { abort(); return; }
-        // Install all prepared views before publishing any artifact or query.
-        if (presentation.install && !presentation.install()) { abort(); return; }
+        let presentation;
+        try {
+          presentation = await preparePresentation(results);
+          if (!active) return;
+          if (!presentation || !results.every((result) => jobs.isCurrent(result.context))) { abort(); return; }
+          // Install all prepared views before publishing any artifact or query.
+          if (presentation.install && !presentation.install()) { abort(); return; }
+        } catch (error) { fail(error, "render"); return; }
         commit(results.map((result) => result.publish()), presentation);
       } : commit;
       if (signal?.aborted) { abort(); return; }
@@ -44,7 +47,9 @@ export function createWorkspaceExecution({ jobs }) {
         for (const task of tasks) {
           if (!active) break;
           const session = task.beginComputation();
-          const request = { sessionId: session.sessionId, kind: task.kind, run: task.run, prepareOnly: Boolean(preparePresentation) };
+          const previousArtifact = preparePresentation ? artifacts?.get(session.sessionId, task.kind)?.value : null;
+          const request = { sessionId: session.sessionId, kind: task.kind,
+            run: (context) => task.run(context, previousArtifact), prepareOnly: Boolean(preparePresentation) };
           const execution = asynchronous ? jobs.start(request) : jobs.runSync(request);
           executions.push(execution);
           // A later task may fail during startup before Promise.all is attached.

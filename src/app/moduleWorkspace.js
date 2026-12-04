@@ -7,6 +7,7 @@ import { MEASURED_GRAPH_CONTRACT } from "../contracts/measured_graph.js";
 import { applyWorkspaceOverrides, layoutWorkspaceGraphAutomatically } from "./layoutWorkspace.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
+import { getNetlistSymbolGeometryKey } from "../domains/netlist/netlist_symbol_strategy.js";
 import {
   NETLIST_BUS_PROJECTION_VERSION, projectNetlistBuses, projectNetlistPath
 } from "../domains/netlist/netlist_bus_projection.js";
@@ -20,15 +21,30 @@ import { OPERATOR_PROFILE_VERSION } from "../infer/operator_profiles.js";
 // A cached positioned graph can outlive its canvas. Retain only a weak reference to the scene.
 const positionedScenes = new WeakMap();
 
-function workspaceScene(graph, presentationPolicy, reusable) {
-  if (!reusable || typeof WeakRef !== "function") return createNetlistScene(graph, { presentationPolicy });
-  const policyKey = createWorkspaceArtifactKey(normalizeNetlistPresentationPolicy(presentationPolicy));
-  const previous = positionedScenes.get(graph);
-  const scene = previous?.policyKey === policyKey ? previous.ref.deref() : null;
-  if (scene) return scene;
-  const next = createNetlistScene(graph, { presentationPolicy });
-  positionedScenes.set(graph, { policyKey, ref: new WeakRef(next) });
-  return next;
+function workspaceScene(graph, presentationPolicy, reusable, onSceneFailure) {
+  try {
+    if (!reusable || typeof WeakRef !== "function") return createNetlistScene(graph, { presentationPolicy });
+    const policyKey = createWorkspaceArtifactKey(normalizeNetlistPresentationPolicy(presentationPolicy));
+    const previous = positionedScenes.get(graph);
+    const scene = previous?.policyKey === policyKey ? previous.ref.deref() : null;
+    if (scene) return scene;
+    const next = createNetlistScene(graph, { presentationPolicy });
+    positionedScenes.set(graph, { policyKey, ref: new WeakRef(next) });
+    return next;
+  } catch (error) {
+    onSceneFailure?.(error);
+    throw error;
+  }
+}
+
+export function refreshWorkspaceScene(workspace, previousPolicy, presentationPolicy, onSceneFailure) {
+  const { graph } = workspace;
+  if (!canRefreshWorkspaceScene(graph, previousPolicy, presentationPolicy)) return null;
+  return { ...workspace, scene: workspaceScene(graph, presentationPolicy, true, onSceneFailure) };
+}
+
+export function canRefreshWorkspaceScene(graph, previousPolicy, presentationPolicy) {
+  return Boolean(graph && getNetlistSymbolGeometryKey(graph, previousPolicy) === getNetlistSymbolGeometryKey(graph, presentationPolicy));
 }
 
 export function buildModuleWorkspace(options) {
@@ -95,7 +111,7 @@ export function buildModuleWorkspace(options) {
       sourceGraph: emptyGraph,
       autoGraph: emptyGraph,
       graph: emptyGraph,
-      scene: createNetlistScene(emptyGraph, { presentationPolicy })
+      scene: workspaceScene(emptyGraph, presentationPolicy, false, options.onSceneFailure)
     };
   }
   const autoIdentity = artifactIdentity && {
@@ -107,6 +123,7 @@ export function buildModuleWorkspace(options) {
     moduleName: module?.name || null,
     preserveLegacyProjection,
     connectionProjection: useBusProjection ? NETLIST_BUS_PROJECTION_VERSION : null,
+    symbolGeometry: getNetlistSymbolGeometryKey(fullGraph, presentationPolicy),
     viewMode,
     coneRootNodeId,
     focusedRootNodeIds,
@@ -146,7 +163,7 @@ export function buildModuleWorkspace(options) {
       sourceGraph: cachedPipeline.sourceGraph,
       autoGraph: cachedPipeline.autoGraph,
       graph,
-      scene: workspaceScene(graph, presentationPolicy, reuseScene)
+      scene: workspaceScene(graph, presentationPolicy, reuseScene, options.onSceneFailure)
     };
   }
   const pipeline = runViewPipeline({
@@ -171,13 +188,13 @@ export function buildModuleWorkspace(options) {
     measure: (graph) => layoutProvider?.measurementContract === MEASURED_GRAPH_CONTRACT
       ? measureNetlistGraph(graph, { cellPinPitch: layoutPolicy?.spacing?.cellPinPitch,
         cellSpacing: layoutPolicy?.spacing?.cellSpacing,
-        focusedOrderGroups: layoutProvider.id === "native-layered" })
+        focusedOrderGroups: layoutProvider.id === "native-layered", presentationPolicy })
       : measureDiagramGraph(graph, { cellPinPitch: layoutPolicy?.spacing?.cellPinPitch }),
     layout: (graph) => layoutWorkspaceGraphAutomatically(graph, {
       layoutProvider, layoutPolicy, signal: options.signal, jobId: options.jobId
     }),
     applyOverrides: (autoGraph) => applyWorkspaceOverrides(autoGraph, { layoutPolicy, nodePositions, nodeSizes }),
-    createScene: (graph, request) => workspaceScene(graph, request.presentationPolicy, reuseScene)
+    createScene: (graph, request) => workspaceScene(graph, request.presentationPolicy, reuseScene, request.onSceneFailure)
   }, options);
   const finalize = (result) => {
     const cached = {

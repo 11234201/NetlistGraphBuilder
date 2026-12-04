@@ -109,7 +109,6 @@ const {
   commitLayoutSpacing,
   commitTimingDisplayPolicy,
   commitGateSymbolMode,
-  refreshComparePresentationScenes,
   openSelectedCellDefinition,
   closeCellDefinitionDialog,
   saveActiveCellDefinition,

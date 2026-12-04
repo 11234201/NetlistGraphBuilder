@@ -1,6 +1,24 @@
 import { errorMessage } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
+export function presentationFailureContext(options, state, provider) {
+  const { jobContext, jobContexts, requestId, side, presentationCandidate } = options;
+  return {
+    provider, requestId, side,
+    view: state.compare.active ? "compare" : "single",
+    ...(state.compare.active ? { leftModule: state.compare.leftModuleName, rightModule: state.compare.rightModuleName }
+      : { moduleName: state.currentModule?.name }),
+    documentId: jobContext?.documentId ?? state.document?.documentId,
+    documentRevision: jobContext?.sourceRevision ?? state.document?.sourceRevision,
+    jobId: jobContext?.jobId,
+    sessionId: jobContext?.sessionId,
+    ...(!jobContext && jobContexts && { jobs: Object.entries(jobContexts).map(([side, job]) => ({ side, jobId: job.jobId, sessionId: job.sessionId })) }),
+    setting: "gateSymbolMode",
+    gateSymbolMode: presentationCandidate?.presentationPolicy.gateSymbolMode,
+    outcome: "retained-workspace"
+  };
+}
+
 export function reportWorkspaceRenderFailure(error, context, { logProcess, setStatus }, onFailed) {
   const label = context.view === "compare" ? "Compare render failed" : "Render failed";
   const message = `${label}: ${errorMessage(error)}`;

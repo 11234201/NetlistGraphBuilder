@@ -57,7 +57,7 @@
 
 在 `Settings → Display → Connections` 选择 `Buses` 或 `Bits`。默认 `Buses` 用粗线显示多比特连接。Split 或 Join 的干线来自单个连续线网区间时，标注实际范围，例如 `w12[1:0]`。拼接来自多个信号或重排时，标注总位宽，例如 `8 bit`。`Bits` 展开预算允许的位，超宽连接继续用紧凑段显示。可用 Inspector 核对单个位的连接，也可选择整个端口查看各位。
 
-`Gate symbols` 可切换矩形和 `Conventional`。看预映射数据通路时，选用 `Conventional` 和 `Buses` 可同时显示运算标记、梯形 MUX 与总线范围。算子的来源及接口状态可在 Inspector 的 `Attributes` 查看。
+`Gate symbols` 可切换 `Rectangles` 和 `Conventional`。已验证的预映射 MUX 在两档均显示梯形，选择线从顶部接入。`Connections → Buses` 显示总线范围。算子的来源及接口状态可在 Inspector 的 `Attributes` 查看。
 
 - **滚轮缩放**：以鼠标指针为中心缩放画布。系统根据画布实际宽高动态提升超宽/超高图的最大放大倍率上限（保证典型 `220px` 宽度的单元可放大至约 `440px`）。
 - **拖拽平移**：在空白区域按住鼠标左键拖动；平移距离严格按 SVG 实际等比例换算。**拖拽平移不会取消当前已选中导线或单元的高亮**，方便沿长线网拖动追踪；单击空白处才清除选中。

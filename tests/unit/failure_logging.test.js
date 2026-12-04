@@ -2,7 +2,6 @@ import { createTestViewBridges } from "../helpers/view_session_bridges.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createProcessLog } from "../../src/app/processLog.js";
-import { createPresentationController } from "../../src/app/presentation_controller.js";
 import { createCellConfigController } from "../../src/app/cell_config_controller.js";
 import { createInputController } from "../../src/app/input_controller.js";
 import { createAppState } from "../../src/app/appState.js";
@@ -72,61 +71,6 @@ for (const compare of [false, true]) {
     assert.equal(saved.details.fileCount, 2);
     assert.equal(saved.details.error.stack, error.stack);
     assert.equal(saved.details.error.cause.message, error.cause.message);
-  });
-
-  for (const failure of [new Error("cannot mount scene"), null, "plain rejection"]) {
-    test(`presentation failures include render context and diagnostics; compare=${compare}; reason=${String(failure)}`, async () => {
-      const state = createAppState(DEFAULT_LAYOUT_POLICY);
-      const graph = { nodes: [], edges: [], width: 0, height: 0 };
-      state.compare.active = compare;
-      state.graph = graph;
-      state.compare.graphs = { left: graph, right: graph };
-      state.compare.leftModuleName = "top"; state.compare.rightModuleName = "peer";
-      const { log, services } = logging();
-      if (failure instanceof Error) failure.diagnostic = { phase: "render", code: "invalid-scene" };
-      const controller = createPresentationController({ state, elements: { gateSymbolModeSelect: {}, mount: {}, leftMount: {}, rightMount: {} }, services: {
-        ...createTestViewBridges(state), ...services, persistSession() {},
-        renderGraphMount: async () => { throw failure; }
-      } });
-      controller.commitGateSymbolMode("conventional");
-      await new Promise((resolve) => setImmediate(resolve));
-      const [entry] = log.entries({ phase: "render", level: "error" });
-      assert.ok(entry, "a rejected render must enter Process Log");
-      assert.equal(entry.details.view, compare ? "compare" : "single");
-      if (failure instanceof Error) {
-        assert.equal(entry.details.error.stack, failure.stack);
-        assert.equal(entry.details.error.diagnostic.code, "invalid-scene");
-      } else {
-        assert.equal(entry.details.error, failure);
-        assert.ok(entry.message.endsWith(String(failure)));
-      }
-    });
-  }
-
-  test(`cancelled or superseded presentation failures do not enter logs; compare=${compare}`, async () => {
-    for (const superseded of [false, true]) {
-      const state = createAppState(DEFAULT_LAYOUT_POLICY);
-      const graph = { nodes: [], edges: [] };
-      state.graph = graph;
-      state.compare.active = compare;
-      state.compare.graphs = { left: graph, right: graph };
-      state.compare.leftModuleName = "top"; state.compare.rightModuleName = "peer";
-      const { log, services } = logging();
-      const rejectors = [];
-      const controller = createPresentationController({ state, elements: { gateSymbolModeSelect: {}, mount: {}, leftMount: {}, rightMount: {} }, services: {
-        ...createTestViewBridges(state), ...services, persistSession() {},
-        renderGraphMount: () => new Promise((_, reject) => rejectors.push(reject))
-      } });
-      controller.commitGateSymbolMode("conventional");
-      if (superseded) {
-        state.scene = {};
-        state.compare.scenes = { left: {}, right: {} };
-      }
-      const error = Object.assign(new Error("old render"), { name: superseded ? "Error" : "AbortError" });
-      rejectors.forEach((reject) => reject(error));
-      await new Promise((resolve) => setImmediate(resolve));
-      assert.equal(log.size, 0);
-    }
   });
 
   for (const failure of [new Error("history mount failed"), null, "plain rejection"]) {

@@ -1,7 +1,8 @@
 import { createWorkspaceArtifactKey, workspaceArtifactReference } from "./workspaceArtifactCache.js";
 import { comparePresentationPolicy } from "./netlist_presentation_scope.js";
+import { getNetlistSymbolGeometryKey } from "../domains/netlist/netlist_symbol_strategy.js";
 
-export function createSingleWorkspaceIdentity(state, cellLibrary = null) {
+export function createSingleWorkspaceIdentity(state, cellLibrary = null, graph = state.graph) {
   return createWorkspaceArtifactKey({
     document: [state.document?.documentId || null, state.document?.sourceRevision || 0],
     showPath: state.showPath || null,
@@ -17,13 +18,14 @@ export function createSingleWorkspaceIdentity(state, cellLibrary = null) {
     useFanoutHubs: state.useFanoutHubs,
     layout: [state.layoutProviderId, state.layoutPolicy],
     connectionMode: state.presentationPolicy?.connectionMode || "bus",
+    symbolGeometry: getNetlistSymbolGeometryKey(graph, state.presentationPolicy),
     timing: [state.timing, state.timingDisplayPolicy, state.timingBadgeChoices, state.timingBadgePositions],
     cellLibrary: workspaceArtifactReference(cellLibrary),
     cellConfig: state.cellConfig
   });
 }
 
-export function createCompareWorkspaceIdentity(state, cellLibrary = null) {
+export function createCompareWorkspaceIdentity(state, cellLibrary = null, providerId = state.layoutProviderId) {
   return createWorkspaceArtifactKey({
     document: [state.document?.documentId || null, state.document?.sourceRevision || 0],
     showPath: state.compare.showPath,
@@ -36,8 +38,9 @@ export function createCompareWorkspaceIdentity(state, cellLibrary = null) {
     graphOverrides: state.compare.graphOverrides,
     showAliases: state.showAliases,
     useFanoutHubs: state.useFanoutHubs,
-    layout: [state.layoutProviderId, state.layoutPolicy],
+    layout: [providerId, state.layoutPolicy],
     connectionModes: ["left", "right"].map(side => comparePresentationPolicy(state, side).connectionMode),
+    symbolGeometry: ["left", "right"].map(side => getNetlistSymbolGeometryKey(state.compare.graphs?.[side], comparePresentationPolicy(state, side))),
     timing: [
       state.timing,
       state.compare.sideTiming?.left || null,
