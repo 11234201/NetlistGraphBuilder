@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { inspectGraphNode } from "../../src/analysis/graphInspector.js";
 import { createCellRecognitionReporter } from "../../src/app/cell_recognition_log.js";
+import { createProcessLog } from "../../src/app/processLog.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { parseCellConfig, serializeCellConfig } from "../../src/infer/cellConfig.js";
+import { buildLibertyModel } from "../../src/infer/liberty_model.js";
+import { parseLiberty } from "../../src/parser/liberty_parser.js";
 import { netlistPathIndex } from "../../src/domains/netlist/show_path.js";
 
 const source = name => readFileSync(new URL(`../fixtures/multibit/${name}.v`, import.meta.url), "utf8");
@@ -18,6 +22,138 @@ const graphFor = (text, options) => {
 };
 const expressions = graph => graph.nodes.filter(({ operatorInfo }) => operatorInfo?.origin === "expression");
 const cell = (graph, name) => graph.nodes.find(({ ref }) => ref?.instance === name);
+const muxProfileConfig = parseCellConfig(readFileSync(new URL("../fixtures/multibit/01_vector_mux_cell_config.json", import.meta.url), "utf8"));
+
+test("an exact pre-mapping convention is distinct from ordinary MUX evidence and preserves sample 01 topology", () => {
+  const netlist = source("01_vector_mux");
+  const ordinary = graphFor(netlist);
+  const premapped = graphFor(netlist, { cellConfig: muxProfileConfig });
+  assert.deepEqual(premapped.edges, ordinary.edges);
+  assert.deepEqual(parseCellConfig(serializeCellConfig(muxProfileConfig)), muxProfileConfig);
+  for (const name of ["u3", "u5"]) {
+    assert.equal(cell(ordinary, name).operatorInfo.provenance, "gate");
+    const node = cell(premapped, name), info = node.operatorInfo;
+    assert.deepEqual([info.provenance, info.family, info.interfaceStatus, info.originalType], ["premapped", "MUX", "verified", "OP_MUX"]);
+    assert.equal(info.properties.selectEncoding.value, "binary");
+    assert.deepEqual(info.ports.map(({ name, role, actualWidth }) => [name, role, actualWidth]),
+      [["A", "data", 2], ["B", "data", 2], ["S", "select", 1], ["Y", "result", 2]]);
+    const rows = new Map(inspectGraphNode(premapped, node).definitionRows);
+    assert.match(rows.get("Operator origin"), /Known pre-mapping operator/);
+    assert.equal(rows.get("Original type"), "OP_MUX");
+    assert.match(rows.get("Source"), /Line \d+, column \d+/);
+  }
+});
+
+test("declared modules, Cell Config and Liberty override matching pre-mapping type conventions", () => {
+  const text = "module top(input a,b,s,output y); OP_MUX u(.A(a),.B(b),.S(s),.Y(y)); endmodule";
+  const config = parseCellConfig({ ...muxProfileConfig, cells: { OP_MUX: { gateKind: "MUX", pins: { A: "input", B: "input", S: "input", Y: "output" } } } });
+  const library = buildLibertyModel(parseLiberty(`library(mapped) { cell(OP_MUX) {
+    pin(A) { direction : input; } pin(B) { direction : input; } pin(S) { direction : input; }
+    pin(Y) { direction : output; function : "(!S * A) + (S * B)"; } } }`));
+  for (const [options, expectedSource] of [[{ cellConfig: config }, "user-config"], [{ cellConfig: muxProfileConfig, cellLibrary: library }, "library"]]) {
+    const graph = graphFor(text, options), node = cell(graph, "u"), info = node.operatorInfo;
+    assert.deepEqual([info.provenance, info.semanticSource, info.interfaceStatus], ["gate", expectedSource, "verified"]);
+    assert.equal(info.ports.find(({ name }) => name === "S").role, "select");
+    assert.match(new Map(inspectGraphNode(graph, node).definitionRows).get("Operator origin"), /Ordinary gate-level MUX/);
+  }
+  const hierarchical = cell(graphFor(`${text}\nmodule OP_MUX(input A, B, S, output Y); endmodule`, { cellConfig: config, cellLibrary: library }), "u");
+  assert.equal(hierarchical.operatorInfo, undefined);
+  assert.equal(hierarchical.referencedModuleName, "OP_MUX");
+  assert.deepEqual(hierarchical.navigationTarget, { kind: "unit", id: "OP_MUX" });
+});
+
+test("an ordinary MUX uses its configured or Liberty select name and keeps exact physical slots", () => {
+  for (const selectPin of ["SEL", "CHOICE"]) {
+    const text = `module top(input a,b,s,output y); CUSTOM_MUX u(.A(a),.B(b),.${selectPin}(s),.Y(y)); endmodule`;
+    const cellConfig = parseCellConfig({ ...muxProfileConfig, cells: { CUSTOM_MUX: { gateKind: "MUX",
+      pins: { A: "input", B: "input", [selectPin]: "input", Y: "output" } } } });
+    const cellLibrary = buildLibertyModel(parseLiberty(`library(mapped) { cell(CUSTOM_MUX) {
+      pin(A) { direction : input; } pin(B) { direction : input; } pin(${selectPin}) { direction : input; }
+      pin(Y) { direction : output; function : "(!${selectPin} * A) + (${selectPin} * B)"; } } }`));
+    const graph = graphFor(text, selectPin === "SEL" ? { cellConfig } : { cellLibrary }), node = cell(graph, "u");
+    assert.equal(node.operatorInfo.provenance, "gate");
+    assert.deepEqual(node.portDescriptors.filter(({ role }) => role === "select").map(({ rawPin }) => rawPin), [selectPin]);
+    assert.ok(graph.edges.some(({ source, target, targetPin }) => source === "input:s" && target === node.id && targetPin === selectPin));
+  }
+  const inferred = cell(graphFor("module top(input a,b,s,output y); OP_MUX u(.A(a),.B(b),.SEL(s),.Y(y)); endmodule"), "u");
+  assert.equal(inferred.operatorInfo.provenance, "gate");
+  assert.equal(inferred.operatorInfo.ports.find(({ name }) => name === "SEL").role, "select");
+});
+
+test("a mismatched exact profile remains a candidate and reports one scoped recognition warning", () => {
+  const text = "module top(input [1:0] a,s,input b,output [1:0] y); OP_MUX u(.A(a),.B(b),.S(s),.Y(y)); endmodule";
+  const graph = graphFor(text, { cellConfig: muxProfileConfig }), node = cell(graph, "u"), info = node.operatorInfo;
+  assert.deepEqual([info.provenance, info.interfaceStatus, info.widthStatus], ["candidate", "mismatch", "conflict"]);
+  assert.deepEqual(graph.edges.filter(({ target }) => target === node.id).map(({ targetPin, signalSpan }) => [targetPin, signalSpan?.width ?? 1]).sort(),
+    [["A", 2], ["B", 1], ["S", 2]]);
+  assert.match(new Map(inspectGraphNode(graph, node).definitionRows).get("Operator origin"), /Unverified candidate/);
+
+  const report = createCellRecognitionReporter(), log = createProcessLog();
+  const logger = (level, phase, message, details) => log.append({ level, phase, message, details });
+  const context = { side: "left", document: { documentId: "test-document", sourceRevision: 7 }, requestId: 16, provider: "anchor-layered" };
+  report(logger, graph, context);
+  report(logger, graph, { ...context, requestId: 17 });
+  const entries = log.toJsonLines().trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.details.operation === "cell.recognize");
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].details.code, "cell.naming-unverified");
+  assert.deepEqual([entries[0].level, entries[0].details.view, entries[0].details.documentId, entries[0].details.documentRevision,
+    entries[0].details.side, entries[0].details.requestId], ["warning", "compare", "test-document", 7, "left", 16]);
+  assert.ok(entries[0].details.diagnostics.some(({ code, reason, instance, pin, span }) =>
+    code === "vector-interface-mismatch" && reason === "width-constraint-conflict" && instance === "u" && pin === "S" && span.line === 1));
+});
+
+test("verified GTECH arithmetic and RTL retain distinct source and width evidence", () => {
+  const graph = graphFor(`module top(input [31:0] a,b,input s,output [31:0] y,z,output [32:0] wider,output compare);
+    ADD_UNS_OP u(.A(a),.B(b),.Z(y)); LEQ_TC_OP u_cmp(.A(a),.B(b),.Z(compare));
+    assign z=s ? a : b;
+    assign wider=a+b;
+    endmodule`);
+  const add = cell(graph, "u").operatorInfo;
+  assert.deepEqual([add.family, add.provenance, add.signed, add.interfaceStatus], ["ADD", "gtech", false, "verified"]);
+  assert.deepEqual(add.ports.map(({ name, actualWidth }) => [name, actualWidth]), [["A", 32], ["B", 32], ["Z", 32]]);
+  const comparison = cell(graph, "u_cmp").operatorInfo;
+  assert.deepEqual([comparison.family, comparison.provenance, comparison.symbol, comparison.signed], ["LE", "gtech", "≤", true]);
+  const [mux, wider] = expressions(graph).map(({ operatorInfo }) => operatorInfo);
+  assert.deepEqual([mux.provenance, mux.symbol, mux.ports.find(({ role }) => role === "select").name], ["rtl", "?:", "S"]);
+  assert.deepEqual([wider.provenance, wider.symbol, wider.connectionWidth], ["rtl", "+", 33]);
+});
+
+test("only valid exact profiles establish GTECH MUX pin direction and provenance", () => {
+  const text = "module top(input a,b,s,output z); GTECH_MUX2 u(.A(a),.B(b),.S(s),.Z(z)); endmodule";
+  const graph = graphFor(text), info = cell(graph, "u").operatorInfo;
+  assert.deepEqual([info.provenance, info.family, info.match.source, info.interfaceStatus],
+    ["gtech", "MUX", "known-gtech-type", "verified"]);
+  assert.equal(info.properties.selectEncoding.value, "binary");
+  const ambiguous = cell(graphFor(text.replace("GTECH_MUX2", "OTHER_GTECH_MUX2")), "u");
+  assert.equal(ambiguous.operatorInfo.provenance, "gate");
+
+  const profile = { id: "broken", source: "test", family: "MUX", provenance: "gtech", ports: [
+    { name: "B", role: "result", direction: "output" }, { name: "A", role: "data", direction: "input" }
+  ], checks: [{ kind: "constant", pin: "not-a-profile-pin", width: 1 }] };
+  const malformed = cell(graphFor(text, { operatorProfiles: { definitions: { GTECH_MUX2: profile } } }), "u");
+  assert.equal(malformed.pinDirections.B.direction, "input");
+  assert.equal(malformed.operatorInfo.provenance, "candidate");
+  assert.ok(malformed.operatorInfo.diagnostics.some(({ reason }) => reason === "invalid-profile-definition"));
+});
+
+test("declared selectors retain ordered data and vector or independent select pins", () => {
+  const cellConfig = parseCellConfig(readFileSync(new URL("../fixtures/multibit/p8_selector_cell_config.json", import.meta.url), "utf8"));
+  const netlist = source("p8_selectors"), graph = graphFor(netlist, { cellConfig });
+  const vector = cell(graph, "vector_select"), separate = cell(graph, "pin_select");
+  assert.deepEqual([vector, separate].map(({ operatorInfo: info }) => [info.family, info.provenance, info.interfaceStatus, info.properties.selectEncoding.value]),
+    [["SELECTOR", "gtech", "verified", "one-hot"], ["SELECTOR", "gtech", "verified", "priority"]]);
+  assert.deepEqual(vector.operatorInfo.ports.filter(({ role }) => role === "data").map(({ name, order }) => [name, order]),
+    [["D0", 0], ["D1", 1], ["D2", 2], ["D3", 3]]);
+  assert.deepEqual(vector.portDescriptors.filter(({ role }) => role === "select").map(({ rawPin, actualWidth }) => [rawPin, actualWidth]),
+    [["SEL", 4]]);
+  assert.ok(graph.edges.some(({ target, targetPin, signalSpan }) => target === vector.id && targetPin === "SEL" &&
+    signalSpan.signalId === "sel" && signalSpan.width === 4 && signalSpan.left === 3 && signalSpan.right === 0));
+  assert.deepEqual(separate.portDescriptors.filter(({ role }) => role === "select").map(({ rawPin }) => rawPin), ["S0", "S1"]);
+  assert.equal(separate.operatorInfo.properties.priorityOrder.value, "lsb-first");
+  const mismatch = cell(graphFor(netlist.replace("[3:0] sel", "[2:0] sel"), { cellConfig }), "vector_select").operatorInfo;
+  assert.equal(mismatch.provenance, "candidate");
+  assert.ok(mismatch.diagnostics.some(({ reason }) => reason === "selector-width-conflict"));
+});
 
 test("sample 02 lowers signed arithmetic, multiplication and MUX with independent widths", () => {
   const graph = graphFor(source("02_arith_expr"));

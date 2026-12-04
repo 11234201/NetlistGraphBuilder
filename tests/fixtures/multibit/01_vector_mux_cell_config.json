@@ -1,0 +1,26 @@
+{
+  "kind": "netlist-cell-config",
+  "version": 1,
+  "cells": {},
+  "operatorProfiles": {
+    "definitions": {
+      "OP_MUX": {
+        "id": "example-premapping.mux2.v1",
+        "source": "sample-01-upstream-convention",
+        "family": "MUX",
+        "provenance": "premapped",
+        "ports": [
+          { "name": "A", "role": "data", "direction": "input", "order": 0 },
+          { "name": "B", "role": "data", "direction": "input", "order": 1 },
+          { "name": "S", "role": "select", "direction": "input" },
+          { "name": "Y", "role": "result", "direction": "output" }
+        ]
+      }
+    },
+    "properties": {
+      "OP_MUX": {
+        "selectEncoding": { "value": "binary", "source": "sample-01-upstream-convention" }
+      }
+    }
+  }
+}

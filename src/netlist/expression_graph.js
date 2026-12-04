@@ -124,7 +124,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput }) {
       const source = { kind: owner.kind, target: owner.label, instance: owner.instance, pin: owner.pin,
         structuralId: key, syntaxPath: node.path, span: node.span, ownerSpan: owner.span, text: owner.text?.slice(0, 1000) };
       const operatorInfo = { ...expressionWidths(node), family: node.family, op: node.family.toLowerCase(), symbol: node.operator,
-        origin: "expression", interfaceStatus: "verified", semanticConfidence: "language-defined", cellClass: "operator",
+        origin: "expression", provenance: "rtl", semanticSource: "expression", interfaceStatus: "verified", semanticConfidence: "language-defined", cellClass: "operator",
         semanticProfileId: "verilog.integral-expression.v1", ports, source, diagnostics: [] };
       cells.push({ type: node.family, typeDisplayName: node.family, instance, instanceDisplayName: owner.label,
         pins, span: node.span, expressionOperator: operatorInfo, declarationOccurrence: source });

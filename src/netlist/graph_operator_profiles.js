@@ -1,26 +1,57 @@
-import { resolveOperatorProfile } from "../infer/operator_profiles.js";
+import { getExactOperatorType, OPERATOR_PROFILE_LIMITS, resolveOperatorProfile } from "../infer/operator_profiles.js";
+
+const authoritativeSources = new Set(["module-definition", "user-config", "library", "builtin"]);
 
 export function resolveGraphOperator(cell, cellKind, directions, resolver, profiles) {
-  if (["module-definition", "user-config", "library", "builtin"].includes(cellKind.source)) return null;
-  if (!cell.type.startsWith("OP_") && !profiles?.namespaces && !profiles?.aliases) return null;
-  const definition = profiles?.definitions instanceof Map
-    ? profiles.definitions.get(cell.type) : Object.hasOwn(profiles?.definitions || {}, cell.type) ? profiles.definitions[cell.type] : undefined;
+  if (authoritativeSources.has(cellKind.source)) {
+    return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
+  }
+  if (!cell.type.startsWith("OP_") && !profiles?.namespaces && !getExactOperatorType(cell.type, profiles)) {
+    return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
+  }
   const properties = Object.hasOwn(profiles?.properties || {}, cell.type) ? profiles.properties[cell.type] : undefined;
-  const pins = cell.pins.map((pin) => {
-    const direction = directions[pin.pinDisplayName || pin.pin];
-    const actual = resolver.getPinSequence(pin);
-    const evidenced = evidencedDirection(direction, cellKind, pin.pin, true);
-    return { name: pin.pin, displayName: pin.pinDisplayName, direction: evidenced,
-      directionSource: evidenced !== "unknown" && direction?.source === "fallback" ? "operator-pin-name" : direction?.source,
-      actualWidth: !actual.reason && actual.width > 0 ? actual.width : null, actualSigned: actual.signed, span: actual.span };
-  });
-  const result = resolveOperatorProfile({ cellType: cell.type, instance: cell.instance, span: cell.span, pins, properties },
-    { ...profiles, profile: definition });
-  if (!result.applicable) return null;
+  const pins = describeOperatorPins(cell, cellKind, directions, resolver);
+  const result = resolveOperatorProfile({ cellType: cell.type, instance: cell.instance, span: cell.span, pins, properties }, profiles);
+  if (!result.applicable && !result.diagnostics?.length) {
+    return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
+  }
+  if (!result.applicable) return { ...result, origin: "instance", provenance: "candidate", semanticSource: cellKind.source };
   if (!result.recognized && cellKind.kind !== "blackbox") return null;
   if (result.ports?.length && result.ports.every(({ actualWidth }) => actualWidth === 1) &&
-    ["and", "or", "xor", "xnor", "buf", "not"].includes(cellKind.kind) && !definition) return null;
-  return result;
+    ["and", "or", "xor", "xnor", "buf", "not"].includes(cellKind.kind) && !getExactOperatorType(cell.type, profiles)?.profile) return null;
+  return { ...result, origin: "instance", semanticSource: cellKind.source };
+}
+
+function resolveGateMux(cell, cellKind, directions, resolver) {
+  const pins = describeOperatorPins(cell, cellKind, directions, resolver);
+  if (pins.length > OPERATOR_PROFILE_LIMITS.pins) {
+    const result = resolveOperatorProfile({ cellType: cell.type, instance: cell.instance, span: cell.span, pins },
+      { aliases: [{ type: cell.type, family: "MUX" }], namespaces: [] });
+    return { ...result, origin: "instance", semanticSource: cellKind.source };
+  }
+  const definitions = { [cell.type]: { id: "gate.mux.v1", family: "MUX", source: cellKind.source,
+    ports: pins.map(({ name, direction, role }) => {
+      const expectedDirection = role === "select" ? "input" : direction;
+      const expectedRole = role === "select" ? role : direction === "output" ? "result" : "data";
+      return { name, direction: expectedDirection, role: expectedRole };
+    }) } };
+  const result = resolveOperatorProfile({ cellType: cell.type, instance: cell.instance, span: cell.span, pins },
+    { definitions, namespaces: [] });
+  return { ...result, origin: "instance", semanticSource: cellKind.source };
+}
+
+function describeOperatorPins(cell, cellKind, directions, resolver) {
+  if (cell.pins.length > OPERATOR_PROFILE_LIMITS.pins) return cell.pins;
+  return cell.pins.flatMap((pin) => {
+    const rule = directions[pin.pinDisplayName || pin.pin];
+    if (["power", "internal"].includes(rule?.role)) return [];
+    const direction = evidencedDirection(rule, cellKind, pin.pin, true);
+    const directionSource = direction !== "unknown" && rule?.source === "fallback" ? "operator-pin-name" : rule?.source;
+    const actual = resolver.getPinSequence(pin);
+    return [{ name: pin.pin, displayName: pin.pinDisplayName, direction, directionSource,
+      ...(rule?.role === "select" ? { role: rule.role, roleSource: rule.source } : {}),
+      actualWidth: !actual.reason && actual.width > 0 ? actual.width : null, actualSigned: actual.signed, span: actual.span }];
+  });
 }
 
 export function evidencedDirection(rule, kind, pin, operatorConvention = false) {

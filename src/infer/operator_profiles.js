@@ -1,6 +1,8 @@
+import { isMuxSelectPinName } from "./defaultCellRules.js";
+
 // A pure interface classifier. Callers resolve declarations, expressions and
 // existing library/config semantics before using this optional naming profile.
-export const OPERATOR_PROFILE_VERSION = 1;
+export const OPERATOR_PROFILE_VERSION = 2;
 export const OPERATOR_PROFILE_LIMITS = Object.freeze({ typeLength: 4096, pins: 256, aliases: 256, diagnostics: 32 });
 
 const binary = ["ADD", "SUB", "MUL", "DIV", "MOD", "POW", "AND", "OR", "XOR", "XNOR"];
@@ -10,7 +12,7 @@ const unary = ["NEG", "POS", "NOT", "BUF", "LOGIC_NOT", "REDUCE_AND", "REDUCE_OR
 const shifts = ["SHL", "SHR", "SSHL", "SSHR"];
 export const SUPPORTED_OPERATOR_FAMILIES = Object.freeze([
   ...binary, ...comparisons, ...logical, ...unary, ...shifts,
-  "MUX", "PMUX", "TRIBUF", "SLICE", "FA", "HA", "ADDC", "TADD", "DFF", "LATCH"
+  "MUX", "SELECTOR", "PMUX", "TRIBUF", "SLICE", "FA", "HA", "ADDC", "TADD", "DFF", "LATCH"
 ]);
 const families = new Set(SUPPORTED_OPERATOR_FAMILIES);
 const tokens = new Map(SUPPORTED_OPERATOR_FAMILIES.map(family => [family, family]));
@@ -18,10 +20,51 @@ for (const token of ["DFFE", "DFFR", "DFFS", "DFFRS", "DFFSR", "DFFSRE", "ADFF",
 for (const token of ["DLATCH", "ADLATCH"]) tokens.set(token, "LATCH");
 const tokenPattern = new RegExp("(?:^|_)(" + [...tokens.keys()].sort((a, b) => b.length - a.length || compareText(a, b)).join("|") + ")(\\d*)(?=_|$)", "g");
 const protectedSources = new Set(["module-definition", "user-config", "library", "builtin"]);
-const symbols = Object.freeze({ ADD: "+", SUB: "−", MUL: "×", DIV: "÷", MOD: "%", POW: "**", NEG: "−", POS: "+",
+const symbols = Object.freeze({ ADD: "+", SUB: "−", MUL: "×", DIV: "/", MOD: "%", POW: "**", NEG: "−", POS: "+",
   AND: "&", OR: "|", XOR: "^", XNOR: "~^", NOT: "~", LOGIC_AND: "&&", LOGIC_OR: "||", LOGIC_NOT: "!",
-  LT: "<", LE: "<=", GT: ">", GE: ">=", EQ: "==", NE: "!=", EQX: "===", NEX: "!==",
+  LT: "<", LE: "≤", GT: ">", GE: "≥", EQ: "==", NE: "!=", EQX: "===", NEX: "!==",
+  REDUCE_AND: "reduce &", REDUCE_OR: "reduce |", REDUCE_XOR: "reduce ^", REDUCE_XNOR: "reduce ~^",
+  REDUCE_NAND: "reduce ~&", REDUCE_NOR: "reduce ~|", REDUCE_BOOL: "reduce bool",
   SHL: "<<", SHR: ">>", SSHL: "<<<", SSHR: ">>>", MUX: "?:" });
+
+export function getOperatorDisplaySymbol(family) { return Object.hasOwn(symbols, family) ? symbols[family] : family; }
+
+const operatorPort = (name, role, direction = "input") => ({ name, role, direction });
+// HDL Compiler for Verilog User Guide P-2019.03-SP2, Table 6, lists
+// these exact synthetic types. Their A/B/Z interface must still match.
+const knownGtechTypes = new Map(Object.entries({ ADD: "ADD", SUB: "SUB", MULT: "MUL", DIV: "DIV",
+  LT: "LT", LEQ: "LE", GT: "GT", GEQ: "GE", EQ: "EQ", NE: "NE" }).flatMap(([name, family]) =>
+  ["UNS", "TC"].map(encoding => {
+    const type = `${name}_${encoding}_OP`;
+    return [type, { id: `synopsys.${type}.v1`, family, provenance: "gtech", source: "synopsys-standard-synthetic-operator",
+      ports: [operatorPort("A", "data"), operatorPort("B", "data"), operatorPort("Z", "result", "output")],
+      checks: comparisons.includes(family) ? [{ kind: "constant", pin: "Z", width: 1 }] : [],
+      properties: { signed: { value: encoding === "TC", source: "synopsys-standard-synthetic-operator" } } }];
+  })));
+// ASP-DAC 2018, Detecting Non-Functional Circuit Activity in SoC Designs,
+// slide 8 shows the A/B/S/Z interface from an elaborated Verilog netlist.
+knownGtechTypes.set("GTECH_MUX2", { id: "synopsys.GTECH_MUX2.v1", family: "MUX", provenance: "gtech", source: "synopsys-gtech-interface",
+  ports: [operatorPort("A", "data"), operatorPort("B", "data"), operatorPort("S", "select"), operatorPort("Z", "result", "output")],
+  checks: [{ kind: "constant", pin: "Z", width: 1 }],
+  properties: { selectEncoding: { value: "binary", source: "synopsys-gtech-interface" } } });
+
+export function getExactOperatorType(cellType, options) {
+  const definitions = options?.definitions;
+  const definition = definitions instanceof Map ? definitions.get(cellType) :
+    Object.hasOwn(definitions || {}, cellType) ? definitions[cellType] : null;
+  const aliases = Array.isArray(options?.aliases) && options.aliases.length <= OPERATOR_PROFILE_LIMITS.aliases
+    ? options.aliases.filter(alias => alias?.type === cellType) : [];
+  if (aliases.length > 1) return { ambiguous: true };
+  if (aliases.length) return { family: aliases[0].family, profile: definition ?? aliases[0].profile, source: "type-alias" };
+  if (definition) return { family: definition.family, profile: definition, source: "type-definition" };
+  const known = knownGtechTypes.get(cellType);
+  return known ? { family: known.family, profile: known, source: "known-gtech-type", properties: known.properties } : null;
+}
+
+export function getExactOperatorPortDefinitions(cellType, options) {
+  const exact = getExactOperatorType(cellType, options);
+  return families.has(exact?.family) && validProfile(exact.profile, exact.family) ? exact.profile.ports : [];
+}
 
 export function normalizeOperatorProfileConfig(value) {
   if (!isRecord(value) || Object.keys(value).some((key) => !["namespaces", "aliases", "definitions", "properties", "logicalConstants"].includes(key))) {
@@ -63,7 +106,7 @@ function validTypeName(value) { return typeof value === "string" && value.length
  *
  * options.namespaces: exact literal prefixes (default ["OP_"]). aliases are
  * exact {type, family, profile?} entries, not regular expressions. An explicit
- * profile has {id, source, family?, ports:[{name,role,direction,optional?}],
+ * profile has {id, source, family?, provenance?:"gtech"|"premapped", ports:[{name,role,direction,optional?}],
  * checks?:[{kind:"equal",pins}|{kind:"constant",pin,width}|
  *   {kind:"product"|"sum",pin,pins}], requiredProperties?:string[]}.
  * Properties are {value,source} evidence records, never inferred from suffixes
@@ -91,22 +134,22 @@ export function resolveOperatorProfile(input, options = {}) {
     report("operator-profile-invalid", "invalid-matching-configuration");
     return { applicable: false, reason: "configuration", originalType, diagnostics };
   }
-  const exactAliases = aliases.filter(alias => alias && typeof alias.type === "string" && alias.type === originalType);
+  const exactType = getExactOperatorType(originalType, options);
   const prefix = namespaces.filter(value => originalType.startsWith(value)).sort((a, b) => b.length - a.length || compareText(a, b))[0];
-  if (!exactAliases.length && !prefix) return { applicable: false, reason: "outside-operator-namespace", originalType, diagnostics: [] };
+  if (!exactType && !prefix) return { applicable: false, reason: "outside-operator-namespace", originalType, diagnostics: [] };
   if (originalType.length > OPERATOR_PROFILE_LIMITS.typeLength) {
     report("operator-profile-budget", "cell-type-length");
     return unresolved(originalType, null, [], diagnostics, "budget");
   }
-  let family = null, match = null, explicitProfile = options.profile;
-  if (exactAliases.length) {
-    if (exactAliases.length !== 1 || !families.has(exactAliases[0].family)) report("operator-profile-invalid", "invalid-or-ambiguous-type-alias");
+  let family = null, match = null;
+  const explicitProfile = options.profile ?? exactType?.profile;
+  if (exactType?.ambiguous || exactType?.family) {
+    if (exactType.ambiguous || !families.has(exactType.family)) report("operator-profile-invalid", "invalid-or-ambiguous-type-alias");
     else {
-      family = exactAliases[0].family;
-      explicitProfile ??= exactAliases[0].profile;
-      match = { source: "type-alias", token: originalType, start: 0, end: originalType.length };
+      family = exactType.family;
+      match = { source: exactType.source, token: originalType, start: 0, end: originalType.length };
     }
-  } else {
+  } else if (prefix) {
     const body = originalType.slice(prefix.length).replace(/[a-z]/g, letter => letter.toUpperCase());
     const candidates = [...body.matchAll(tokenPattern)];
     if (candidates.length === 1) {
@@ -115,7 +158,7 @@ export function resolveOperatorProfile(input, options = {}) {
       match = { source: "namespace", namespace: prefix, token: originalType.slice(start, start + candidates[0][1].length + candidates[0][2].length), start,
         end: start + candidates[0][1].length + candidates[0][2].length };
     } else report(candidates.length ? "operator-family-ambiguous" : "operator-family-unknown", candidates.length ? "multiple-family-tokens" : "unknown-operator-family");
-  }
+  } else report("operator-family-unknown", "profile-family-required");
   if (!Array.isArray(input?.pins) || input.pins.length > OPERATOR_PROFILE_LIMITS.pins) {
     report("operator-profile-budget", Array.isArray(input?.pins) ? "pin-count" : "invalid-pins");
     return unresolved(originalType, family, [], diagnostics, "budget");
@@ -141,7 +184,7 @@ export function resolveOperatorProfile(input, options = {}) {
     if (interfaceWidth(port) === null) widthUnknown("pin-width-unknown", port.name);
   }
   if (!ports.length) widthUnknown("interface-widths-unavailable");
-  const properties = readProperties(input.properties);
+  const properties = readProperties({ ...exactType?.properties, ...input.properties });
   let profile = explicitProfile ?? defaultProfile(family, ports);
   if (!validProfile(profile, family)) {
     unknown(explicitProfile ? "invalid-profile-definition" : "profile-evidence-required");
@@ -163,10 +206,10 @@ export function resolveOperatorProfile(input, options = {}) {
     }
     for (const check of profile.checks || []) checkWidths(check);
     const required = new Set(profile.requiredProperties || []);
-    if (family === "PMUX") {
+    if (family === "PMUX" || family === "SELECTOR") {
       required.add("selectEncoding");
       if (properties.selectEncoding?.value === "priority") required.add("priorityOrder");
-      if (ports.some(port => port.role === "packed-data")) required.add("branchOrder");
+      if (family === "PMUX" && ports.some(port => port.role === "packed-data")) required.add("branchOrder");
     }
     if (["FA", "HA"].includes(family) && ports.some(port => interfaceWidth(port) > 1)) required.add("adderTopology");
     if (family === "SLICE") required.add("slice");
@@ -176,11 +219,15 @@ export function resolveOperatorProfile(input, options = {}) {
     if (ports.some(port => port.role === "set")) required.add("setPolarity");
     for (const property of required) if (!Object.hasOwn(properties, property)) unknown("property-evidence-required:" + property);
     if (family === "MUX") checkMux();
+    if (family === "SELECTOR") checkSelector();
     if (family === "SLICE" && Object.hasOwn(properties, "slice")) checkSlice(properties.slice.value);
   }
   const interfaceStatus = state.mismatch ? "mismatch" : state.unknown ? "unknown" : "verified";
-  return { applicable: true, recognized: true, version: OPERATOR_PROFILE_VERSION, originalType, family,
-    op: family.toLowerCase(), symbol: symbols[family] || family, cellClass: "operator", match,
+  const provenance = interfaceStatus !== "verified" ? "candidate" :
+    (profile === exactType?.profile ? profile.provenance : null) || (family === "MUX" ? "gate" : "operator-profile");
+  return { applicable: true, recognized: true, version: OPERATOR_PROFILE_VERSION, originalType, family, provenance,
+    ...(input.span ? { span: { ...input.span } } : {}),
+    op: family.toLowerCase(), symbol: getOperatorDisplaySymbol(family), cellClass: provenance === "gate" ? "gate" : "operator", match,
     semanticProfileId: profile?.id || null, profileSource: profile?.source || null, interfaceStatus,
     widthStatus: state.widthConflict ? "conflict" : state.widthUnknown ? "unknown" : "known",
     semanticConfidence: interfaceStatus === "verified" ? "interface-verified" : "unverified",
@@ -229,6 +276,23 @@ export function resolveOperatorProfile(input, options = {}) {
     checkWidths({ kind: "equal", pins: [...data.map(port => port.name), output[0].name] });
     checkWidths({ kind: "constant", pin: select[0].name, width: Math.ceil(Math.log2(data.length)) });
   }
+  function checkSelector() {
+    const data = ports.filter(port => port.role === "data"), select = ports.filter(port => port.role === "select");
+    const output = ports.filter(port => port.role === "result");
+    const defaults = ports.filter(port => port.role === "default-data");
+    if (data.length < 2 || !select.length || output.length !== 1 || defaults.length > 1 ||
+        data.length + select.length + defaults.length + output.length !== ports.length) {
+      unknown("selector-arity-unverified"); return;
+    }
+    if ([...data, ...select, ...defaults].some(port => port.direction !== "input") || output[0].direction !== "output") return;
+    checkWidths({ kind: "equal", pins: [...data, ...defaults, ...output].map(port => port.name) });
+    const selectWidths = select.map(interfaceWidth);
+    const encoding = properties.selectEncoding?.value;
+    if (!encoding || selectWidths.includes(null)) return;
+    const expected = encoding === "binary" ? Math.ceil(Math.log2(data.length)) : data.length;
+    const actual = selectWidths.reduce((sum, width) => sum + width, 0);
+    if (actual !== expected) widthMismatch("selector-width-conflict", select.map(port => port.name).join(","), { expected, actual });
+  }
   function checkSlice(value) {
     const data = ports.find(port => port.role === "data"), result = ports.find(port => port.role === "result");
     const from = interfaceWidth(data), width = interfaceWidth(result);
@@ -238,8 +302,8 @@ export function resolveOperatorProfile(input, options = {}) {
 }
 
 function unresolved(originalType, family, ports, diagnostics, reason, widthConflict = false) {
-  return { applicable: true, recognized: Boolean(family), version: OPERATOR_PROFILE_VERSION, originalType, family,
-    op: family?.toLowerCase() || null, symbol: family ? symbols[family] || family : null,
+  return { applicable: true, recognized: Boolean(family), version: OPERATOR_PROFILE_VERSION, originalType, family, provenance: "candidate",
+    op: family?.toLowerCase() || null, symbol: family ? getOperatorDisplaySymbol(family) : null,
     cellClass: family ? "operator" : "blackbox", semanticProfileId: null,
     interfaceStatus: "unknown", widthStatus: widthConflict ? "conflict" : ports.length && ports.every(port => interfaceWidth(port) !== null) ? "known" : "unknown",
     semanticConfidence: "unverified", reason, ports, diagnostics };
@@ -257,12 +321,15 @@ function defaultProfile(family, ports) {
   if (unary.includes(family)) return { ...base, ports: [pin("A", "data"), pin("Y", "result", "output")],
     checks: family === "LOGIC_NOT" || family.startsWith("REDUCE_") ? [{ kind: "constant", pin: "Y", width: 1 }] : [] };
   if (family === "MUX") {
-    const names = ports.map(port => port.name).filter(name => !["S", "Y"].includes(name)).sort(compareText);
+    const selects = ports.filter(port => port.role === "select" || isMuxSelectPinName(port.name));
+    const output = ports.filter(port => ["Y", "Z", "ZN"].includes(port.name));
+    if (selects.length !== 1 || output.length !== 1) return null;
+    const names = ports.filter(port => port !== selects[0] && port !== output[0]).map(port => port.name).sort(compareText);
     const letters = names.length >= 2 && names.length <= 8 && names.every((name, index) => name === String.fromCharCode(65 + index));
     const indexed = ["A", "D", "I"].some(prefix => names.length >= 2 && names.every((name, index) => names.includes(prefix + index)));
     if (!letters && !indexed) return null;
     const ordered = letters ? names : [...names].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
-    return { ...base, ports: [...data(ordered), pin("S", "select"), pin("Y", "result", "output")] };
+    return { ...base, ports: [...data(ordered), pin(selects[0].name, "select"), pin(output[0].name, "result", "output")] };
   }
   if (family === "FA" || family === "HA") {
     if (ports.some(port => interfaceWidth(port) !== null && interfaceWidth(port) !== 1)) return null;
@@ -294,7 +361,9 @@ function defaultProfile(family, ports) {
 
 function validProfile(profile, family) {
   if (!profile || typeof profile.id !== "string" || !profile.id || typeof profile.source !== "string" || !profile.source ||
-      (profile.family !== undefined && profile.family !== family) || !Array.isArray(profile.ports) || !profile.ports.length || profile.ports.length > OPERATOR_PROFILE_LIMITS.pins) return false;
+      (profile.provenance !== undefined && !["gtech", "premapped"].includes(profile.provenance)) ||
+      (profile.family !== undefined && (!families.has(profile.family) || profile.family !== family)) ||
+      !Array.isArray(profile.ports) || !profile.ports.length || profile.ports.length > OPERATOR_PROFILE_LIMITS.pins) return false;
   const names = new Set();
   for (const port of profile.ports) {
     if (!port || typeof port.name !== "string" || !port.name || names.has(port.name) || typeof port.role !== "string" || !port.role || !["input", "output", "inout"].includes(port.direction) ||

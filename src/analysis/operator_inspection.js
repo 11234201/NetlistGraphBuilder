@@ -1,3 +1,8 @@
+const provenanceLabels = new Map([
+  ["gtech", "GTECH operator"], ["premapped", "Known pre-mapping operator"], ["gate", "Ordinary gate-level MUX"],
+  ["rtl", "RTL expression"], ["candidate", "Unverified candidate"], ["operator-profile", "Interface-verified operator"]
+]);
+
 export function inspectOperatorDetails(operator) {
   if (!operator) return [];
   const rows = [
@@ -7,12 +12,17 @@ export function inspectOperatorDetails(operator) {
     ["Profile", [operator.semanticProfileId, operator.profileSource].filter(Boolean).join(" · ") || "-"],
     ["Width status", operator.widthStatus || "unknown"]
   ];
+  if (provenanceLabels.has(operator.provenance)) {
+    rows.push(["Operator origin", [provenanceLabels.get(operator.provenance), operator.semanticSource].filter(Boolean).join(" · ")]);
+  }
   if (operator.origin === "expression") {
     const source = operator.source || {};
     rows.push(["Expression", source.text || "-"], ["Target", source.target || "-"], ["Expression path", source.syntaxPath || "-"],
       ["Source", describeSpan(source.span)], ["Widths", describeWidths(operator)], ["Signedness", describeSignedness(operator)]);
     addConversions(rows, "Result", operator.conversions);
   } else {
+    if (operator.originalType) rows.push(["Original type", operator.originalType]);
+    if (operator.span) rows.push(["Source", describeSpan(operator.span)]);
     if (operator.match?.token) rows.push(["Type match", [operator.match.token, operator.match.source].filter(Boolean).join(" · ")]);
     if (operator.reason) rows.push(["Reason", operator.reason]);
     for (const [name, evidence] of Object.entries(operator.properties || {})) {

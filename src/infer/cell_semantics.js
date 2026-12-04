@@ -1,14 +1,15 @@
-import { inferCellKind, inferPinDirection, ensureFallbackCellPinDirections } from "./defaultCellRules.js";
+import { inferCellKind, inferPinDirection, ensureFallbackCellPinDirections, isMuxSelectPinName } from "./defaultCellRules.js";
 import { resolveCellConfigDefinition, toInternalGateKind } from "./cellConfig.js";
 import { findLibertyCell } from "./liberty_model.js";
 import { LIBERTY_LIMITS } from "../contracts/liberty.js";
 import { matchBuiltinCell } from "./builtin_cells.js";
+import { getExactOperatorPortDefinitions } from "./operator_profiles.js";
 
 const own = (object, key) => Object.hasOwn(object || {}, key) ? object[key] : undefined;
 const known = (direction) => ["input", "output", "inout"].includes(direction);
 
 export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig = null, cellLibrary = null, overrides = {},
-  builtinCellRecognition = true, netRanges = null, getPinWidth = null } = {}) {
+  builtinCellRecognition = true, netRanges = null, getPinWidth = null, operatorProfiles = cellConfig?.operatorProfiles } = {}) {
   const configured = moduleDefinition ? null : resolveCellConfigDefinition(cellConfig, cell.type);
   const configuredKind = configured && configured.gateKind !== "AUTO";
   const libraryCell = moduleDefinition ? null : findLibertyCell(cellLibrary, cell.type);
@@ -24,6 +25,9 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
       : libraryCell ? { kind: libraryKind, source: "library" }
         : builtinCell ? { kind: builtinCell.kind, source: "builtin" }
           : builtinRejection ? { kind: "blackbox", source: "unknown" } : namingCandidate;
+  const operatorPortDefinitions = !moduleDefinition && !configuredKind && !libraryCell && !builtinCell && !builtinRejection
+    ? getExactOperatorPortDefinitions(cell.type, operatorProfiles) : null;
+  const operatorPins = operatorPortDefinitions?.length ? new Map(operatorPortDefinitions.map(port => [port.name, port.direction])) : null;
   const modulePorts = new Map((moduleDefinition?.ports || []).map((port) => [port.name, port]));
   const diagnostics = [];
   const warn = (code, message, pin = null) => {
@@ -69,7 +73,10 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
     } else if (own(libraryCell?.powerPins, pin.pin)) {
       direction = { direction: "unknown", source: "library", role: "power", libraryName: libraryCell.libraryName };
     } else if (builtinPin) direction = { ...builtinPin, source: "builtin" };
+    else if (operatorPins?.has(pin.pin)) direction = { direction: operatorPins.get(pin.pin), source: "operator-profile" };
     else direction = inferPinDirection(pin.pin, cell.type, namingCandidate);
+    if (kind.kind === "mux" && !direction.role && (libraryCell?.logic?.selectPin === pin.pin || builtinPin?.role === "select" ||
+        (configuredKind && isMuxSelectPinName(pin.pin)))) direction = { ...direction, role: "select" };
     if (libraryPin && known(libraryPin.direction) && ["override", "user-config"].includes(direction.source) && direction.direction !== libraryPin.direction) {
       warn("library-direction-conflict", `${cell.instance}.${displayName}: ${direction.source} ${direction.direction} takes precedence over library ${libraryPin.direction}`, pin.pin);
     }

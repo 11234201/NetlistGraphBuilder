@@ -1,0 +1,45 @@
+{
+  "kind": "netlist-cell-config",
+  "version": 1,
+  "cells": {},
+  "operatorProfiles": {
+    "definitions": {
+      "DEMO_VECTOR_SELECTOR": {
+        "id": "example-gtech.vector-selector.v1",
+        "source": "example-selector-interface",
+        "family": "SELECTOR",
+        "provenance": "gtech",
+        "ports": [
+          { "name": "D0", "role": "data", "direction": "input", "order": 0 },
+          { "name": "D1", "role": "data", "direction": "input", "order": 1 },
+          { "name": "D2", "role": "data", "direction": "input", "order": 2 },
+          { "name": "D3", "role": "data", "direction": "input", "order": 3 },
+          { "name": "SEL", "role": "select", "direction": "input" },
+          { "name": "Y", "role": "result", "direction": "output" }
+        ]
+      },
+      "DEMO_PIN_SELECTOR": {
+        "id": "example-gtech.pin-selector.v1",
+        "source": "example-selector-interface",
+        "family": "SELECTOR",
+        "provenance": "gtech",
+        "ports": [
+          { "name": "D0", "role": "data", "direction": "input", "order": 0 },
+          { "name": "D1", "role": "data", "direction": "input", "order": 1 },
+          { "name": "S0", "role": "select", "direction": "input", "order": 0 },
+          { "name": "S1", "role": "select", "direction": "input", "order": 1 },
+          { "name": "Y", "role": "result", "direction": "output" }
+        ]
+      }
+    },
+    "properties": {
+      "DEMO_VECTOR_SELECTOR": {
+        "selectEncoding": { "value": "one-hot", "source": "example-selector-interface" }
+      },
+      "DEMO_PIN_SELECTOR": {
+        "selectEncoding": { "value": "priority", "source": "example-selector-interface" },
+        "priorityOrder": { "value": "lsb-first", "source": "example-selector-interface" }
+      }
+    }
+  }
+}

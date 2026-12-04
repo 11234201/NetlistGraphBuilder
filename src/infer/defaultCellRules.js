@@ -1,6 +1,7 @@
 const OUTPUT_PINS = new Set(["Z", "ZN", "Y", "Q", "QN", "CO"]);
 const INVERTING_OUTPUT_GATES = new Set(["nand", "nor", "inv", "xnor", "aoi", "oai"]);
 const MUX_SELECT_PINS = /^(S|S\d+|SEL|SELECT)$/;
+export const isMuxSelectPinName = (name) => typeof name === "string" && MUX_SELECT_PINS.test(name.toUpperCase());
 export const CELL_NAMING_VERSION = 4;
 // Longer functional cores own their whole interval (e.g. XNOR, not NOR/OR).
 // One bounded scan is shared by symbols, pin hints and dependency verification.
@@ -71,7 +72,7 @@ export function inferPinDirection(pinName, cellType = "", inferred = null) {
   if (kind.kind === "dff" && ["CLOCKED_ON", "NEXT_STATE", "CLEAR"].includes(pin)) {
     return { direction: "input", source: "cell-rule" };
   }
-  if (kind.kind === "mux" && MUX_SELECT_PINS.test(pin)) {
+  if (kind.kind === "mux" && isMuxSelectPinName(pin)) {
     return {
       direction: "input",
       source: "cell-rule",

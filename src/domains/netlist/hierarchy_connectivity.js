@@ -505,7 +505,7 @@ export function projectHierarchicalCone(result, options = {}) {
     direction: node.direction || null,
     type: node.type || null,
     semantics: node.semantics || null,
-    ...(node.operatorInfo ? { operatorInfo: node.operatorInfo, cellClass: "operator" } : {}),
+    ...(node.operatorInfo ? { operatorInfo: node.operatorInfo, cellClass: node.operatorInfo.cellClass } : {}),
     occurrencePath: [...(node.occurrencePath || [])],
     ref: {
       documentId,

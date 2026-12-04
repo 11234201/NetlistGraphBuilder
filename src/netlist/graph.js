@@ -81,7 +81,7 @@ export function buildSchematicGraph(module, options = {}) {
     return resolveCellSemantics(cell, {
       moduleDefinition: referencedModuleFor(cell), cellConfig, cellLibrary: options.cellLibrary,
       builtinCellRecognition: options.builtinCellRecognition !== false, netRanges,
-      getPinWidth: resolver.getPinWidth, overrides: overrides.cellPinDirections[cell.instance] || {}
+      getPinWidth: resolver.getPinWidth, operatorProfiles, overrides: overrides.cellPinDirections[cell.instance] || {}
     });
   };
   const lowered = lowerGraphExpressions(module, { resolver,
