@@ -10,11 +10,12 @@
   vectorRangeDiagnostic
 } from "../netlist/model.js";
 import { parseAttributeComment } from "./netlistAttributes.js";
-import { parseExpression, parseRangeExpression } from "./constant_expression.js";
+import { parseExpression, parseRangeExpression, readExpressionOperator } from "./constant_expression.js";
 
 const PUNCTUATION = new Set(["(", ")", ";", ",", ".", "=", "{", "}", "#", "@"]);
 const DECLARATION_QUALIFIERS = new Set(["wire", "reg", "logic", "signed", "unsigned", "supply0", "supply1"]);
 const PORT_DIRECTIONS = new Set(["input", "output", "inout"]);
+const MAXIMUM_PARSER_DIAGNOSTICS = 1000;
 
 export function parseVerilog(source) {
   const attributeComments = [];
@@ -139,9 +140,11 @@ export function tokenize(source, attributeComments = null, diagnostics = null) {
       continue;
     }
 
-    if (PUNCTUATION.has(char)) {
-      pushToken("punctuation", char, char, startLine, startColumn);
-      advance();
+    const operator = readExpressionOperator(source, index);
+    if (operator || PUNCTUATION.has(char)) {
+      const value = operator || char;
+      pushToken("punctuation", value, value, startLine, startColumn);
+      for (let offset = 0; offset < value.length; offset++) advance();
       continue;
     }
 
@@ -177,7 +180,7 @@ export function tokenize(source, attributeComments = null, diagnostics = null) {
       index < source.length &&
       !/\s/.test(source[index]) &&
       !PUNCTUATION.has(source[index]) &&
-      !(source[index] === "/" && (source[index + 1] === "/" || source[index + 1] === "*"))
+      !readExpressionOperator(source, index)
     ) {
       if (source[index] === "[") {
         if (PORT_DIRECTIONS.has(value) || DECLARATION_QUALIFIERS.has(value)) break;
@@ -361,7 +364,7 @@ class StructuralParser {
       module.unsupportedAssigns.push({ lhsConnection: lhs, rhsConnection: rhs,
         syntax: { lhs: tokensText(lhsTokens), rhs: tokensText(rhsTokens) },
         span: { line: assignToken.line, column: assignToken.column } });
-      module.diagnostics.push({
+      appendModuleDiagnostic(module, {
         severity: "warning",
         code: "unsupported-assign-expression",
         moduleName: module.name,
@@ -426,6 +429,7 @@ class StructuralParser {
       pins.push({
         pin: pinToken.value,
         pinDisplayName: pinToken.displayName,
+        ...(hasUnsupportedConnection(connection) ? { span: tokenSpan(pinToken) } : {}),
         net: connection?.kind === "reference" ? connection.name : "",
         netDisplayName: connection?.kind === "reference" ? connection.displayName : "",
         ...(connection?.kind === "reference" ? { reference: connection } : {}),
@@ -589,12 +593,14 @@ function parseConnectionTokens(tokens, depth = 0) {
   if (first.kind === "punctuation" && first.value === "{" && tokens.at(-1).kind === "punctuation" && tokens.at(-1).value === "}") {
     const items = [];
     let start = 1;
-    let depth = 0;
+    let braceDepth = 0;
     for (let index = 1; index < tokens.length - 1; index += 1) {
       const value = tokens[index].escaped ? null : tokens[index].value;
-      if (value === "{") depth += 1;
-      if (value === "}") depth -= 1;
-      if (value === "," && depth === 0) {
+      if (value === "{") braceDepth += 1;
+      if (value === "}") braceDepth -= 1;
+      if (depth + braceDepth > 128) return { kind: "unsupported", text: "Connection nesting exceeds the supported depth",
+        span: tokenSpan(tokens[index]) };
+      if (value === "," && braceDepth === 0) {
         items.push(parseConnectionTokens(tokens.slice(start, index), depth + 1));
         start = index + 1;
       }
@@ -713,7 +719,7 @@ function parseRangeToken(module, token) {
 
 function parseRangeStructure(module, token) {
   const parsed = parseRangeExpression([token]);
-  if (token.value.endsWith("]")) for (const diagnostic of parsed.diagnostics) module.diagnostics.push({ ...diagnostic, moduleName: module.name });
+  if (token.value.endsWith("]")) for (const diagnostic of parsed.diagnostics) appendModuleDiagnostic(module, { ...diagnostic, moduleName: module.name });
   return parsed.expression;
 }
 
@@ -743,7 +749,7 @@ function appendParameterDefinitions(module, tokens) {
     inherited = metadata;
     const expressionTokens = equal < 0 ? [] : item.slice(equal + 1);
     const parsed = expressionTokens.length ? parseExpression(expressionTokens) : { expression: null, diagnostics: [] };
-    for (const diagnostic of parsed.diagnostics) module.diagnostics.push({ ...diagnostic, moduleName: module.name, parameter: nameToken.value });
+    for (const diagnostic of parsed.diagnostics) appendModuleDiagnostic(module, { ...diagnostic, moduleName: module.name, parameter: nameToken.value });
     module.parameters.push({ name: nameToken.value, displayName: nameToken.displayName || nameToken.value, ...metadata,
       expression: parsed.expression, ...(equal < 0 ? { required: true } : {}),
       span: { line: nameToken.line, column: nameToken.column } });
@@ -765,7 +771,7 @@ function parseParameterOverrides(module, tokens) {
     }
     const expressionTokens = validNamed ? item.slice(3, -1) : item;
     const parsed = expressionTokens.length ? parseExpression(expressionTokens) : { expression: null, diagnostics: [] };
-    for (const diagnostic of parsed.diagnostics) module.diagnostics.push({ ...diagnostic, moduleName: module.name,
+    for (const diagnostic of parsed.diagnostics) appendModuleDiagnostic(module, { ...diagnostic, moduleName: module.name,
       ...(nameToken ? { parameter: nameToken.value } : {}) });
     entries.push({ ...(nameToken ? { name: nameToken.value, displayName: nameToken.displayName || nameToken.value } : {}),
       expression: parsed.expression, ...(!expressionTokens.length ? { useDefault: true } : {}), span: tokenSpan(item[0]) });
@@ -786,11 +792,25 @@ function splitTopLevel(tokens) {
 }
 
 function tokenSpan(token) { return { line: token.line, column: token.column }; }
-function tokensText(tokens) { return tokens.map((token) => token.raw).join(" "); }
+function tokensText(tokens) {
+  return tokens.map((token, index) => {
+    const previous = tokens[index - 1];
+    const adjacent = previous?.line === token.line && previous.column + previous.raw.length === token.column;
+    return (index > 0 && !adjacent ? " " : "") + token.raw;
+  }).join("");
+}
 
 function warn(module, token, code, message) {
   const span = { line: token.line, column: token.column };
-  module.diagnostics.push({ severity: "warning", code, moduleName: module.name, message, ...span, span });
+  appendModuleDiagnostic(module, { severity: "warning", code, moduleName: module.name, message, ...span, span });
+}
+
+function appendModuleDiagnostic(module, diagnostic) {
+  if (module.diagnostics.length < MAXIMUM_PARSER_DIAGNOSTICS - 1) module.diagnostics.push(diagnostic);
+  else if (module.diagnostics.length === MAXIMUM_PARSER_DIAGNOSTICS - 1) module.diagnostics.push({
+    code: "parser-diagnostic-limit", severity: "warning", moduleName: module.name, partial: true, truncated: true,
+    message: "Additional parser diagnostics were truncated", ...(diagnostic.span ? { span: diagnostic.span } : {})
+  });
 }
 
 function declareSignal(module, token, direction, range, rangeExpression = null, signed = false) {
@@ -810,11 +830,11 @@ function declareSignal(module, token, direction, range, rangeExpression = null, 
     if (direction) ensureNet(module, token.value).escaped = true;
   }
   if (range && !isExpandableRange(range.msb, range.lsb)) {
-    module.diagnostics.push(vectorRangeDiagnostic(module.name, token.value, range.msb, range.lsb,
+    appendModuleDiagnostic(module, vectorRangeDiagnostic(module.name, token.value, range.msb, range.lsb,
       { line: token.line, column: token.column }));
   } else if (!range && rangeExpression?.kind === "range" &&
     isIntegerSyntax(rangeExpression.left) && isIntegerSyntax(rangeExpression.right)) {
-    module.diagnostics.push({ code: "vector-width-limit", severity: "warning", moduleName: module.name, net: token.value,
+    appendModuleDiagnostic(module, { code: "vector-width-limit", severity: "warning", moduleName: module.name, net: token.value,
       reason: "unsafe-vector-range", message: "Packed range bounds exceed safe integer arithmetic", span: tokenSpan(token), ...tokenSpan(token) });
   }
 }

@@ -1,3 +1,5 @@
+import { normalizeOperatorProfileConfig } from "./operator_profiles.js";
+
 export const CELL_CONFIG_KIND = "netlist-cell-config";
 export const CELL_CONFIG_VERSION = 1;
 export const CELL_CONFIG_STORAGE_KEY = "netlistGraphBuilder.cellConfig.v1";
@@ -8,7 +10,7 @@ export const CELL_CONFIG_PIN_DIRECTIONS = Object.freeze(["input", "output", "ino
 
 const GATE_KIND_SET = new Set(CELL_CONFIG_GATE_KINDS);
 const DIRECTION_SET = new Set(CELL_CONFIG_PIN_DIRECTIONS);
-const TOP_LEVEL_KEYS = new Set(["kind", "version", "cells"]);
+const TOP_LEVEL_KEYS = new Set(["kind", "version", "cells", "operatorProfiles"]);
 const CELL_KEYS = new Set(["displayName", "gateKind", "pins"]);
 
 export function createEmptyCellConfig() {
@@ -46,7 +48,8 @@ export function parseCellConfig(value) {
       enumerable: true, configurable: true, writable: true
     });
   }
-  return { kind: CELL_CONFIG_KIND, version: CELL_CONFIG_VERSION, cells };
+  return { kind: CELL_CONFIG_KIND, version: CELL_CONFIG_VERSION, cells,
+    ...(input.operatorProfiles !== undefined ? { operatorProfiles: normalizeOperatorProfileConfig(input.operatorProfiles) } : {}) };
 }
 
 export function serializeCellConfig(bundle, spacing = 2) {
@@ -78,7 +81,8 @@ export function mergeCellConfigs(current, incoming) {
   const right = parseCellConfig(incoming);
   const conflicts = Object.keys(right.cells).filter((type) => Object.hasOwn(left.cells, type)).sort();
   return {
-    bundle: parseCellConfig({ ...left, cells: { ...left.cells, ...right.cells } }),
+    bundle: parseCellConfig({ ...left, cells: { ...left.cells, ...right.cells },
+      ...(right.operatorProfiles ? { operatorProfiles: { ...left.operatorProfiles, ...right.operatorProfiles } } : {}) }),
     conflicts
   };
 }

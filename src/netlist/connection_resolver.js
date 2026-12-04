@@ -6,6 +6,7 @@ import { concatSignalSequences, querySignalSequence, resizeSignalSequence } from
 
 export const MAX_CONNECTION_VECTOR_WIDTH = 65536;
 export const DEFAULT_MAXIMUM_MATERIALIZED_BITS = 4096;
+const namedLogicConstants = new Map([["LOGICAL_0", "1'b0"], ["LOGICAL_1", "1'b1"]]);
 
 // This decoder is the compatibility boundary for old, hand-built IR. New
 // parser references carry rootName/selector and never need name reparsing.
@@ -77,11 +78,23 @@ export function createModuleConnectionResolver(module, options = {}) {
       if (range) declarations.set(name, { ...declaration, range });
     }
   }
+  const assignTargets = new Set();
+  if (options.useLogicalConstants) for (const assign of [...(module.assigns || []), ...(module.unsupportedAssigns || [])]) {
+    for (const reference of getConnectionSourceReferences(assign.lhsConnection || getStructuralReference(assign.lhs))) assignTargets.add(reference.rootName);
+  }
+  const getNamedLogicLiteral = (reference) => {
+    if (!options.useLogicalConstants || reference.kind !== "reference" || reference.selector || reference.escapedRoot || reference.escaped) return null;
+    const root = reference.rootName || reference.name;
+    const spelling = namedLogicConstants.get(root), declaration = declarations.get(root);
+    if (!spelling || assignTargets.has(root) || parameterNames.has(root) || (declaration && declaration.declaredKind !== "implicit")) return null;
+    return { ...makeSignalLiteral(spelling, reference.span), profileSource: "logical-constants" };
+  };
   const expressionScope = {
     findDeclaration(name) {
       const declaration = declarations.get(name);
       return declaration?.declaredKind === "implicit" && parameterNames.has(name) ? undefined : declaration;
     },
+    getNamedLogicLiteral,
     isParameter: (name) => parameterNames.has(name),
     evaluateConstant: (syntax) => parameterEnvironment.evaluate(syntax).value
   };
@@ -121,6 +134,11 @@ export function createModuleConnectionResolver(module, options = {}) {
         reason: "unsupported-pin-expression" };
     }
     const reference = getStructuralReference(connection);
+    const namedConstant = getNamedLogicLiteral(reference);
+    if (namedConstant) {
+      literalNames.add(namedConstant.name);
+      return namedConstant;
+    }
     if (reference.literal) {
       literalNames.add(reference.name);
       return makeSignalLiteral(reference.name, reference.span);
@@ -164,16 +182,16 @@ export function createModuleConnectionResolver(module, options = {}) {
     if (connection.kind === "reference" && !connection.literal) {
       const reference = getStructuralReference(connection);
       if (reference.selector) selectedRoots.add(reference.rootName);
-      if (reference.selector?.kind === "bit" || (!reference.selector && !declarations.get(reference.rootName)?.range &&
+      if (reference.selector?.kind === "bit" || (!getNamedLogicLiteral(reference) && !reference.selector && !declarations.get(reference.rootName)?.range &&
           !declarations.get(reference.rootName)?.rangeExpression)) continue;
     }
-    pinRequests.set(pin, register("pin:" + JSON.stringify([cell.instance, pin.pin, connectionSignature(connection)]), connection));
+    pinRequests.set(pin, register("pin:" + JSON.stringify([cell.instance, pin.pin, connectionSignature(connection)], ignoreSourceSpan), connection));
   }
   for (const assign of module.assigns || []) {
     const lhs = assign.lhsConnection || getStructuralReference({ name: assign.lhs, displayName: assign.lhsDisplayName });
     const rhs = assign.rhsConnection || getStructuralReference({ name: assign.rhs, displayName: assign.rhsDisplayName,
       ...(assign.rhsKind === "literal" ? { literal: true } : {}) });
-    const key = "assign:" + JSON.stringify([connectionSignature(lhs), connectionSignature(rhs)]);
+    const key = "assign:" + JSON.stringify([connectionSignature(lhs), connectionSignature(rhs)], ignoreSourceSpan);
     const pair = { lhs: register(key + ":lhs", lhs), rhs: register(key + ":rhs", rhs), endpoints: null };
     assignRequests.set(assign, pair); assignRequestList.push(pair);
   }
@@ -347,7 +365,13 @@ export function createModuleConnectionResolver(module, options = {}) {
     }); },
     maximumMaterializedBits,
     getSignalId: netKey,
+    getNamedLogicLiteral,
     parameterEnvironment,
+    getExpressionSequence(expression) {
+      const sequence = resolveConnectionSequence(expression, expressionScope);
+      const declaration = sequence.kind === "reference" && expressionScope.findDeclaration(sequence.rootName);
+      return declaration?.range && !sequence.selector ? { ...sequence, range: declaration.range } : sequence;
+    },
     get materializedBits() { return materializedBits; },
     getPinSequence(pin) { return getPinRequest(pin).sequence; },
     getPortSequence(port) { return portRequests.get(port)?.sequence || resolve(declarationReference(port)); },
@@ -400,7 +424,7 @@ export function createModuleConnectionResolver(module, options = {}) {
     },
     getReferenceEndpoints(reference) {
       if (!referenceRequests.has(reference)) {
-        const request = register("external-reference:" + connectionSignature(reference), reference);
+      const request = register("external-reference:" + JSON.stringify(connectionSignature(reference), ignoreSourceSpan), reference);
         request.forceDetail = true;
         request.ignoreDisplayGroup = true;
         reserve(request); referenceRequests.set(reference, request);
@@ -418,11 +442,13 @@ function declarationReference(declaration) {
 
 function connectionSignature(connection) {
   if (!connection) return "empty";
-  if (connection.kind === "concat") return JSON.stringify(["concat", (connection.items || []).map(connectionSignature)]);
+  if (connection.kind === "concat") return ["concat", (connection.items || []).map(connectionSignature)];
   const reference = getStructuralReference(connection);
-  if (!["reference", "unsupported"].includes(reference.kind)) return JSON.stringify(reference, (key, value) => key === "span" ? undefined : value);
-  return JSON.stringify([reference.kind, reference.rootName || reference.name || reference.text, reference.selector || null, Boolean(reference.literal)]);
+  if (!["reference", "unsupported"].includes(reference.kind)) return reference;
+  return [reference.kind, reference.rootName || reference.name || reference.text, reference.selector || null, Boolean(reference.literal)];
 }
+
+const ignoreSourceSpan = (key, value) => key === "span" ? undefined : value;
 
 function detailedRoots(sequence, roots = new Set()) {
   if (sequence.kind === "reference" && !sequence.scalar) roots.add(sequence.rootName);

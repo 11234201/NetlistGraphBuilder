@@ -8,6 +8,8 @@ import { getPinConnectionEndpoints, getPinConnectionIssue } from "./pin_connecti
 import { createModuleConnectionResolver } from "./connection_resolver.js";
 import { createGraphSignalConnections } from "./graph_signal_connections.js";
 import { isWritableSignalSequence } from "./connection_sequences.js";
+import { expressionCellSemantics, lowerGraphExpressions } from "./expression_graph.js";
+import { evidencedDirection, resolveGraphOperator } from "./graph_operator_profiles.js";
 import {
   createModuleParameterEnvironment, resolveDeclarationRange, resolveOccurrenceParameterEnvironment
 } from "./parameter_occurrence.js";
@@ -32,6 +34,7 @@ export function buildSchematicGraph(module, options = {}) {
     }
   }
   const cellConfig = options.cellConfig || null;
+  const operatorProfiles = options.operatorProfiles || cellConfig?.operatorProfiles;
   const graph = {
     moduleName: module.name,
     moduleDisplayName: module.displayName,
@@ -44,14 +47,13 @@ export function buildSchematicGraph(module, options = {}) {
       ports: module.ports.length,
       nets: module.nets.length,
       cells: module.cells.length,
-      assigns: module.assigns.length
+      assigns: module.assigns.length + (module.unsupportedAssigns?.length || 0)
     }
   };
 
   const nodeById = new Map();
   const drivers = new Map();
   const loads = new Map();
-  const netKindByName = new Map(module.nets.map((net) => [net.name, net.declaredKind]));
   const netRanges = new Map(module.nets.filter((net) => net.range).map((net) => [net.name, net.range]));
   let parameterEnvironment = options.parameterEnvironment || resolveOccurrenceParameterEnvironment(
     module, options.moduleLibrary || options.design?.modules, options.occurrenceRootModuleName, options.occurrencePath);
@@ -64,7 +66,41 @@ export function buildSchematicGraph(module, options = {}) {
       resolveRange: () => ({ status: "unknown", range: null })
     };
   }
-  const resolver = createModuleConnectionResolver(module, { parameterEnvironment, connectionMode: options.connectionMode });
+  const resolverOptions = { parameterEnvironment, connectionMode: options.connectionMode, useLogicalConstants: operatorProfiles?.logicalConstants === true };
+  let resolver = createModuleConnectionResolver(module, resolverOptions);
+  const referencedModuleFor = (cell) => sameFileModules.get(cell.type) || moduleByName.get(cell.type);
+  const childEnvironments = new WeakMap();
+  const getChildEnvironment = (cell, referencedModule) => {
+    if (!childEnvironments.has(cell) && referencedModule) childEnvironments.set(cell,
+      createModuleParameterEnvironment(referencedModule, cell, resolver.parameterEnvironment));
+    return childEnvironments.get(cell);
+  };
+  const getSemantics = (cell) => {
+    if (cell.expressionOperator) return expressionCellSemantics(cell);
+    return resolveCellSemantics(cell, {
+      moduleDefinition: referencedModuleFor(cell), cellConfig, cellLibrary: options.cellLibrary,
+      builtinCellRecognition: options.builtinCellRecognition !== false, netRanges,
+      getPinWidth: resolver.getPinWidth, overrides: overrides.cellPinDirections[cell.instance] || {}
+    });
+  };
+  const lowered = lowerGraphExpressions(module, { resolver,
+    resolveInput(cell, pin) {
+      const { pinDirections, kind } = getSemantics(cell);
+      const direction = pinDirections[pin.pinDisplayName || pin.pin];
+      const referenced = referencedModuleFor(cell);
+      const formal = referenced?.ports.find(({ name }) => name === pin.pin);
+      const connectionWidth = formal ? resolveFormalWidth(formal, getChildEnvironment(cell, referenced)) : null;
+      const directionEvidence = evidencedDirection(direction, kind, pin.pin);
+      const operatorPort = directionEvidence === "unknown" && resolveGraphOperator(cell, kind, pinDirections, resolver, operatorProfiles)
+        ?.ports?.find((port) => port.name === pin.pin && port.direction === port.expectedDirection);
+      return { direction: operatorPort?.direction || directionEvidence, connectionWidth };
+    } });
+  if (lowered) {
+    graph.diagnostics = [...lowered.diagnostics, ...graph.diagnostics.slice(module.diagnostics.length)];
+    module = lowered.module;
+    resolver = createModuleConnectionResolver(module, resolverOptions);
+  }
+  const netKindByName = new Map(module.nets.map((net) => [net.name, net.declaredKind]));
   const signalFacts = createGraphSignalConnections(module, resolver);
   const endpointByName = new Map();
   const rememberEndpoint = (endpoint) => {
@@ -160,27 +196,26 @@ export function buildSchematicGraph(module, options = {}) {
   }
 
   for (const cell of module.cells) {
-    const referencedModule = sameFileModules.get(cell.type) || moduleByName.get(cell.type);
+    const referencedModule = cell.expressionOperator ? null : referencedModuleFor(cell);
     const parameterizedChild = referencedModule?.parameters?.length || cell.parameterOverrides;
     const childEnvironment = referencedModule && parameterizedChild
-      ? createModuleParameterEnvironment(referencedModule, cell, resolver.parameterEnvironment) : null;
-    const formalPorts = childEnvironment ? new Map(referencedModule.ports.map((port) => [port.name, port])) : null;
-    const { kind: cellKind, pinDirections, libraryCell, builtinCell, builtinRejection, diagnostics } = resolveCellSemantics(cell, {
-      moduleDefinition: referencedModule, cellConfig, cellLibrary: options.cellLibrary,
-      builtinCellRecognition: options.builtinCellRecognition !== false,
-      netRanges,
-      getPinWidth: resolver.getPinWidth,
-      overrides: overrides.cellPinDirections[cell.instance] || {}
-    });
-    graph.diagnostics.push(...diagnostics.slice(0, Math.max(0, LIBERTY_LIMITS.maxDiagnostics - graph.diagnostics.length)));
+      ? getChildEnvironment(cell, referencedModule) : null;
+    const formalPorts = referencedModule ? new Map(referencedModule.ports.map((port) => [port.name, port])) : null;
+    const { kind: cellKind, pinDirections, libraryCell, builtinCell, builtinRejection, diagnostics } = getSemantics(cell);
+    const operatorInfo = cell.expressionOperator || resolveGraphOperator(cell, cellKind, pinDirections, resolver, operatorProfiles);
+    const recognitionDiagnostics = operatorInfo?.interfaceStatus === "verified"
+      ? diagnostics.filter(({ code }) => code !== "naming-interface-mismatch") : diagnostics;
+    const availableDiagnostics = Math.max(0, LIBERTY_LIMITS.maxDiagnostics - graph.diagnostics.length);
+    graph.diagnostics.push(...[...recognitionDiagnostics, ...(operatorInfo?.diagnostics || [])].slice(0, availableDiagnostics));
+    const operatorPorts = new Map((operatorInfo?.ports || []).map((port) => [port.name, port]));
     const invalidOutputs = new Set();
     for (const pin of cell.pins) {
       const direction = pinDirections[pin.pinDisplayName || pin.pin]?.direction;
       if (direction !== "output" && direction !== "inout") continue;
       const sequence = resolver.getPinSequence(pin);
-      if (sequence.width > 0 && !sequence.reason && !isWritableSignalSequence(sequence)) {
+      if (pin.connection?.kind === "unsupported" || (sequence.width > 0 && !sequence.reason && !isWritableSignalSequence(sequence))) {
         invalidOutputs.add(pin);
-        if (graph.diagnostics.length < LIBERTY_LIMITS.maxDiagnostics) graph.diagnostics.push({
+        if (pin.connection?.kind !== "unsupported" && graph.diagnostics.length < LIBERTY_LIMITS.maxDiagnostics) graph.diagnostics.push({
           code: "invalid-output-connection", severity: "warning", instance: cell.instance, pin: pin.pin,
           span: sequence.span || cell.span, partial: true, message: "Output connection requires a writable signal"
         });
@@ -191,6 +226,7 @@ export function buildSchematicGraph(module, options = {}) {
       kind: "cell",
       gateKind: cellKind.kind,
       inferenceSource: cellKind.source,
+      ...(operatorInfo ? { operatorInfo, cellClass: operatorInfo.cellClass } : {}),
       ...(cellKind.naming ? { namingInference: cellKind.naming } : {}),
       ...(builtinCell && cellKind.source === "builtin" ? { builtinInfo: { name: cell.type, ...builtinCell } } : {}),
       ...(builtinRejection ? { builtinRejection } : {}),
@@ -212,9 +248,12 @@ export function buildSchematicGraph(module, options = {}) {
         const rule = pinDirections[pinName] || pinDirections[pin.pin] || inferPinDirection(pin.pin, cell.type);
         const endpoints = pinEndpoints.get(pin);
         const formalPort = formalPorts?.get(pin.pin);
-        const formalWidth = formalPort ? resolveDeclarationRange(formalPort, childEnvironment)?.width ??
-          (formalPort.rangeExpression ? null : 1) : undefined;
-        const actualWidth = childEnvironment ? resolver.getPinWidth(pin) : undefined;
+        const formalWidth = formalPort ? resolveFormalWidth(formalPort, childEnvironment) : undefined;
+        const operatorPort = operatorPorts.get(pin.pin);
+        const actual = formalPort ? resolver.getPinSequence(pin) : null;
+        const actualWidth = pin.expressionConnection?.evaluationWidth ?? (actual ? (actual.reason ? null : actual.width || null) : operatorPort?.actualWidth);
+        const connectionConversion = formalPort && actualWidth !== null && formalWidth !== null && actualWidth !== formalWidth
+          ? describePortConversion(rule.direction, actualWidth, formalWidth, pin.expressionConnection?.evaluationSigned ?? actual.signed, formalPort.signed === true) : null;
         return (endpoints.length ? endpoints : [{ pin: pinName }]).map((endpoint) => ({
           pin: endpoint.pin,
           rawPin: pin.pin,
@@ -222,8 +261,9 @@ export function buildSchematicGraph(module, options = {}) {
             : options.builtinCellRecognition !== false && (endpoint.connectionIssue || !endpoints.length)
               ? { connectionIssue: getPinConnectionIssue(pin, endpoints) } : {}),
           direction: rule.direction,
-          role: rule.role,
-          ...(actualWidth !== undefined ? { actualWidth, formalWidth } : {}),
+          role: operatorPort?.role || rule.role,
+          ...(actualWidth !== undefined ? { actualWidth, formalWidth: formalWidth ?? operatorPort?.formalWidth ?? null } : {}),
+          ...(connectionConversion ? { connectionConversion } : {}),
           side: rule.side || (rule.direction === "output" ? "right" : "left")
         }));
       }),
@@ -347,6 +387,19 @@ export function buildSchematicGraph(module, options = {}) {
   }
 
   return graph;
+}
+
+function describePortConversion(direction, actualWidth, formalWidth, actualSigned, formalSigned) {
+  if (direction !== "input" && direction !== "output") return { kind: "unresolved", direction, actualWidth, formalWidth };
+  const [fromWidth, toWidth, signed] = direction === "input"
+    ? [actualWidth, formalWidth, actualSigned] : [formalWidth, actualWidth, formalSigned];
+  const kind = fromWidth > toWidth ? "truncate" : signed === true ? "sign-extend" : "zero-extend";
+  return { kind, direction, fromWidth, toWidth };
+}
+
+function resolveFormalWidth(declaration, environment) {
+  if (!declaration.range && !environment) return declaration.rangeExpression ? null : 1;
+  return resolveDeclarationRange(declaration, environment)?.width ?? (declaration.rangeExpression ? null : 1);
 }
 
 function annotateGraphMetadata(graph, pinEndpoints) {

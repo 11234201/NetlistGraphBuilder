@@ -26,7 +26,7 @@ export function netlistPathIndex(graph) {
     drivers.get(net).add(id);
   };
   for (const node of graph.nodes) {
-    const id = node.id, label = node.ref?.instance || node.ref?.name || node.label || id;
+    const id = node.id, label = node.operatorInfo?.origin === "expression" ? node.label : node.ref?.instance || node.ref?.name || node.label || id;
     if (node.kind !== "cell") {
       vertices.set(id, { id, displayId: id, label, boundary: ["input", "output", "constant"].includes(node.kind) ? node.kind : null, issue: node.kind === "implicit" ? "missing-driver" :
         node.ref?.direction === "inout" ? "ambiguous-pin-direction" : null });
@@ -37,7 +37,9 @@ export function netlistPathIndex(graph) {
     const inputPins = new Map(), outputPins = new Map();
     // Legacy projections omit connectionIssue metadata. Read the same source
     // connection facts without changing those graphs or their layout inputs.
-    const connectionIssues = new Map((node.ref?.pins || []).map((pin) => [pin.pin, getPinConnectionIssue(pin)]));
+    const resolvedRawPins = new Set((node.pinEndpoints || []).filter((pin) => !pin.unresolved).map((pin) => pin.rawPin));
+    const connectionIssues = new Map((node.ref?.pins || []).filter((pin) => !resolvedRawPins.has(pin.pin))
+      .map((pin) => [pin.pin, getPinConnectionIssue(pin)]));
     for (const port of node.portDescriptors || []) {
       if (["power", "internal"].includes(port.role)) continue;
       const pin = pinId(id, port.pin);
@@ -46,8 +48,8 @@ export function netlistPathIndex(graph) {
       const output = source.canUse(node, port.pin, "output");
       const name = label + "." + port.pin;
       const connectionIssue = port.connectionIssue || connectionIssues.get(port.rawPin || port.pin);
-      const unsupported = connectionIssue === "unsupported-pin-expression";
-      const unresolved = unsupported || connectionIssue === "vector-width-limit";
+      const unsupported = connectionIssue === "unsupported-pin-expression" || connectionIssue === "invalid-output-connection";
+      const unresolved = unsupported || connectionIssue === "vector-width-limit" || connectionIssue === "vector-range-invalid";
       const invalidConnection = input && connectionIssue || output && unresolved;
       vertices.set(pin, { id: pin, displayId: id, label: name,
         issue: input || output ? null : "ambiguous-pin-direction",
@@ -57,6 +59,7 @@ export function netlistPathIndex(graph) {
           boundaryDiagnostic: { code: "unverified-cell-pins", nodeId: id, label: name,
           cellType: node.ref?.type || node.subtitle, pin: port.pin, source: node.inferenceSource,
           reason: connectionIssue === "vector-width-limit" ? "The connection exceeds the bounded bit-detail budget."
+            : connectionIssue === "vector-range-invalid" ? "The connection is outside its declared range."
             : unsupported ? `The ${input ? "input" : "output"} connection uses an unsupported expression.`
             : "The input pin is unconnected." } } : {}) });
       addEndpoint(pin, name, "pin", [pin]);

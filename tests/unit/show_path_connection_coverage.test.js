@@ -7,7 +7,7 @@ import { netlistPathIndex } from "../../src/domains/netlist/show_path.js";
 const pin = (cell, name) => JSON.stringify(["pin", "cell:" + cell, name]);
 const sorted = (values) => [...values].sort();
 const source = `module top(input a,input b,input c,output z,output clean);
-  AND2_X1 G(.A1(a & c),.A2(b),.ZN(z)); BUF V(.A(c),.Y(clean)); endmodule`;
+  AND2_X1 G(.A1(user_func(a,c)),.A2(b),.ZN(z)); BUF V(.A(c),.Y(clean)); endmodule`;
 
 function freeze(value, seen = new Set()) {
   if (!value || typeof value !== "object" || seen.has(value)) return value;

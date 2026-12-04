@@ -114,6 +114,8 @@ PinConnection
 
 已验证库的精确类型、接口和逐输出依赖由 `src/infer/builtin_cells.js` 与生成的 `builtin_cell_catalog_data.js` 提供；未命中目录时由既有 `defaultCellRules.js` 统一执行门核心兜底，支持任意前后缀，包括无分隔符的中间核心。较长复合核心优先，不同门核心冲突或接口不相容时保守返回 blackbox。AO/OA/AOI/OAI、FA/HA 使用独立 gate kind，ADD、EQ、LOGIC_NOT 保留描述类别而不冒充基础门。结果携带原始类型、命中位置、接口证据及语义可信度；显示核心是派生字段，不改变 canonical 身份。内置查询在不改写生成目录的前提下派生明确类型，保留原始接口、来源和逐输出依赖；已知复杂、多输出、常量、锁存器、时钟门、三态、物理及宏单元不再复用 blackbox 类型。目录只含最小事实，不携带原始函数、时序或功耗表；来源、去重和冲突记录见 [库盘点](research/cell_library_inventory.md)。用户自定义单元配置由 `src/infer/cellConfig.js` 管理并支持 JSON 导入导出。
 
+`operator_profiles.js` 根据显式命名范围、接口证据和可配置 profile 提供算子族、引脚角色及验证状态，模块定义、用户单元定义、Liberty 和内置库优先。`expression_semantics.js` 对同一语法树分析 self、evaluation、connection 三种位宽及转换。图构建和层次模板共享 `expression_graph.js` 的降解，仅真正运算产生逻辑节点，cast、resize 和接线保留结构映射。工作区缓存纳入算子规则和表达式语义版本。
+
 ---
 
 ### 4. `src/layout/`

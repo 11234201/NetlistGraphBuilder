@@ -199,7 +199,7 @@ test("P5 arithmetic assigns preserve complete expression/source while legacy ali
   assert.equal(module.unsupportedAssigns.length, 1);
   assert.equal(module.unsupportedAssigns[0].rhsConnection.expression.operator, "*");
   assert.equal(module.unsupportedAssigns[0].rhsConnection.expression.left.kind, "group");
-  assert.equal(module.unsupportedAssigns[0].syntax.rhs, "( a+b ) *2");
+  assert.equal(module.unsupportedAssigns[0].syntax.rhs, "(a+b)*2");
   assert.equal(module.diagnostics[0].code, "unsupported-assign-expression");
 });
 

@@ -34,7 +34,7 @@ function connectivity(graph, node) {
 }
 
 test("unsupported and explicitly empty required inputs cannot become complete automatic starts", () => {
-  for (const [expression, issue] of [["a & b", "unsupported-pin-expression"], ["", "unconnected-pin"]]) {
+  for (const [expression, issue] of [["user_func(a,b)", "unsupported-pin-expression"], ["", "unconnected-pin"]]) {
     const source = `module top(input a,input b,output z); AND2_X1 G(.A1(${expression}),.A2(b),.ZN(z)); endmodule`;
     const f = sample(source), path = f.path();
     assert.equal(f.node.inferenceSource, "builtin");
@@ -165,7 +165,7 @@ test("range interface rejection is logged once with scope, source location and J
 });
 
 test("an actual incomplete input produces a scoped partial warning in Show Path details and JSONL", async () => {
-  const f = sample("module top(input a,input b,output z); AND2_X1 G(.A1(a & b),.A2(b),.ZN(z)); endmodule");
+  const f = sample("module top(input a,input b,output z); AND2_X1 G(.A1(user_func(a,b)),.A2(b),.ZN(z)); endmodule");
   const elements = new Map(), log = createProcessLog();
   const get = (id) => {
     if (!elements.has(id)) elements.set(id, { value: "", innerHTML: "", querySelector: get,
@@ -242,7 +242,7 @@ test("AUTO retains explicit Liberty functions and uses all structural inputs wit
 });
 
 test("explicit gates and Liberty functions cannot prove paths through empty or unsupported inputs", () => {
-  for (const expression of ["", "a & b"]) {
+  for (const expression of ["", "user_func(a,b)"]) {
     const source = `module top(input a,input b,output z); AND2_X1 G(.A1(${expression}),.A2(b),.ZN(z)); endmodule`;
     const explicit = sample(source, { cellConfig: config("AND") });
     assert.equal(explicit.path().status, "partial");

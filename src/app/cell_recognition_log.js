@@ -2,7 +2,9 @@ import { writeProcessLogSafely } from "./processLog.js";
 
 const recognitionCodes = new Set([
   "builtin-interface-mismatch", "builtin-definition-conflict", "naming-ambiguous",
-  "naming-interface-mismatch", "naming-budget-exceeded"
+  "naming-interface-mismatch", "naming-budget-exceeded", "vector-interface-mismatch", "width-unknown",
+  "operator-interface-unverified", "operator-profile-invalid", "operator-profile-budget",
+  "operator-family-ambiguous", "operator-family-unknown"
 ]);
 const connectionCodes = new Set([
   "vector-width-limit", "vector-range-invalid", "connection-width-mismatch",
@@ -22,14 +24,15 @@ export function createCellRecognitionReporter() {
       moduleName: graph?.moduleName, provider };
     const diagnostics = graph?.diagnostics || [];
     const cellDiagnostics = diagnostics.filter((item) => recognitionCodes.has(item.code));
-    const connectionDiagnostics = diagnostics.filter((item) =>
-      connectionCodes.has(item.code) || item.operation === "netlist.parameters.resolve");
+    const connectionDiagnostics = diagnostics.filter((item) => item.operation !== "netlist.expressions.resolve" &&
+      (connectionCodes.has(item.code) || item.operation === "netlist.parameters.resolve"));
+    const expressionDiagnostics = diagnostics.filter((item) => item.operation === "netlist.expressions.resolve");
     report("cell.recognize", cellDiagnostics, {
       code: cellDiagnostics.some((item) => item.code.startsWith("naming-"))
         ? "cell.naming-unverified" : "cell.interface-mismatch",
       message: `${cellDiagnostics.length} cell definition(s) could not be verified`,
       outcome: "unverified logic retained as boundary",
-      sample: ({ code, instance, cellType, pin, span }) => ({ code, instance, cellType, pin, span })
+      sample: ({ code, reason, instance, cellType, pin, span, expected, actual }) => ({ code, reason, instance, cellType, pin, span, expected, actual })
     });
     report("netlist.connections.resolve", connectionDiagnostics, {
       code: "netlist.connections-partial",
@@ -37,6 +40,12 @@ export function createCellRecognitionReporter() {
       outcome: "graph retained with partial connections",
       sample: ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin }) =>
         ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin })
+    });
+    report("netlist.expressions.resolve", expressionDiagnostics, {
+      code: "netlist.expressions-partial",
+      message: `${expressionDiagnostics.length} expression warning(s)`,
+      outcome: "graph retained with unresolved expression boundary",
+      sample: ({ code, reason, instance, pin, span }) => ({ code, reason, instance, pin, span })
     });
 
     function report(operation, entries, { code, message, outcome, sample }) {

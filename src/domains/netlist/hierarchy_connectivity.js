@@ -3,6 +3,8 @@ import { inferCellKind } from "../../infer/defaultCellRules.js";
 import { builtinCellTitle } from "../../infer/builtin_cells.js";
 import { createModuleConnectionResolver, getPinConnectionStructure } from "../../netlist/connection_resolver.js";
 import { createModuleParameterEnvironment } from "../../netlist/parameter_occurrence.js";
+import { expressionCellSemantics, lowerGraphExpressions } from "../../netlist/expression_graph.js";
+import { evidencedDirection, resolveGraphOperator } from "../../netlist/graph_operator_profiles.js";
 
 import { resolveCellSemantics } from "../../infer/cell_semantics.js";
 
@@ -47,8 +49,9 @@ function buildSameSourceModuleMap(modules) {
 
 function prepareHierarchyResolvers(module, moduleByName, options, sameSourceMap, parameterEnvironment) {
   const plan = options.hierarchyDetailPlan || buildHierarchyDetailPlan([...new Set([module, ...moduleByName.values()])], moduleByName, sameSourceMap);
-  const plannedDetail = new Set([...(plan.get(module) || []), ...(options.forceDetailedSignals || [])]);
-  const resolverOptions = { parameterEnvironment, maximumMaterializedBits: options.maximumMaterializedBits };
+  const plannedDetail = new Set([...(plan.get(module) || plan.get(options.sourceModule) || []), ...(options.forceDetailedSignals || [])]);
+  const useLogicalConstants = (options.operatorProfiles || options.cellConfig?.operatorProfiles)?.logicalConstants === true;
+  const resolverOptions = { parameterEnvironment, maximumMaterializedBits: options.maximumMaterializedBits, useLogicalConstants };
   let resolver = createModuleConnectionResolver(module, { ...resolverOptions, forceDetailedSignals: plannedDetail });
   const childBindings = new Map(), parents = new Map(), detailSeeds = new Set(plannedDetail);
   const find = name => {
@@ -59,12 +62,13 @@ function prepareHierarchyResolvers(module, moduleByName, options, sameSourceMap,
     return root;
   };
   for (const cell of [...(module.cells || [])].toSorted(compareNamed)) {
+    if (cell.expressionOperator) continue;
     const childModule = (module.sourceFile && sameSourceMap?.get(`${module.sourceFile}::${cell.type}`)) || moduleByName.get(cell.type);
     if (!childModule) continue;
     const environment = createModuleParameterEnvironment(childModule, cell, parameterEnvironment);
     const binding = { module: childModule, environment, ports: new Map((childModule.ports || []).map(port => [port.name, port])),
       resolver: createModuleConnectionResolver(childModule, { parameterEnvironment: environment, maximumMaterializedBits: options.maximumMaterializedBits,
-        forceDetailedSignals: plan.get(childModule) }),
+        useLogicalConstants, forceDetailedSignals: plan.get(childModule) }),
       roots: new Set(), forceDetailedSignals: new Set(plan.get(childModule) || []) };
     let detail = false;
     for (const pin of cell.pins || []) {
@@ -92,7 +96,7 @@ function prepareHierarchyResolvers(module, moduleByName, options, sameSourceMap,
     for (const port of binding.module.ports || []) if (binding.resolver.getPortSequence(port).width > 1) binding.forceDetailedSignals.add(port.name);
     if (binding.forceDetailedSignals.size) binding.resolver = createModuleConnectionResolver(binding.module, {
       parameterEnvironment: binding.environment, maximumMaterializedBits: options.maximumMaterializedBits,
-      forceDetailedSignals: binding.forceDetailedSignals
+      useLogicalConstants, forceDetailedSignals: binding.forceDetailedSignals
     });
   }
   return { resolver, childBindings };
@@ -137,6 +141,12 @@ function buildHierarchyDetailPlan(modules, moduleByName, sameSourceMap) {
       for (const item of syntax.items || []) for (const root of read(module, item, true, depth + 1)) roots.add(root);
     } else if (["group", "select", "repeat", "cast"].includes(syntax.kind)) {
       for (const root of read(module, syntax.item || syntax.value, forced || syntax.kind === "select" || syntax.kind === "repeat", depth + 1)) roots.add(root);
+    } else if (syntax.kind === "unsupported" && syntax.expression) {
+      for (const root of read(module, syntax.expression, forced, depth + 1)) roots.add(root);
+    } else if (syntax.kind === "unary" || syntax.kind === "binary" || syntax.kind === "ternary") {
+      const operands = syntax.kind === "unary" ? [syntax.value] : syntax.kind === "binary" ? [syntax.left, syntax.right]
+        : [syntax.condition, syntax.thenValue, syntax.elseValue];
+      for (const operand of operands) for (const root of read(module, operand, forced, depth + 1)) roots.add(root);
     }
     return roots;
   };
@@ -144,6 +154,9 @@ function buildHierarchyDetailPlan(modules, moduleByName, sameSourceMap) {
     for (const port of module.ports || []) key(module, port.name);
     for (const assign of module.assigns || []) join([...read(module, assign.lhsConnection || { kind: "reference", name: assign.lhs }),
       ...read(module, assign.rhsConnection || { kind: "reference", name: assign.rhs, literal: assign.rhsKind === "literal" })]);
+    for (const assign of module.unsupportedAssigns || []) {
+      read(module, assign.lhsConnection); read(module, assign.rhsConnection);
+    }
     for (const cell of module.cells || []) {
       const child = (module.sourceFile && sameSourceMap?.get(`${module.sourceFile}::${cell.type}`)) || moduleByName.get(cell.type);
       const ports = new Set((child?.ports || []).map(port => port.name));
@@ -184,14 +197,14 @@ function rebuildTemplateRegistry(registry) {
 }
 
 function moduleSnapshot(module) {
-  return ["ports", "nets", "cells", "assigns", "parameters"].flatMap(key => [module[key], module[key]?.length || 0]);
+  return ["ports", "nets", "cells", "assigns", "unsupportedAssigns", "parameters"].flatMap(key => [module[key], module[key]?.length || 0]);
 }
 
 function refreshTemplateRegistry(templates, options = {}) {
   const registry = templateRegistries.get(templates);
   if (!registry) return;
   let changed = registry.moduleArray !== registry.design?.modules || registry.snapshots.size !== (registry.design?.modules?.length || 0);
-  for (const key of ["cellConfig", "cellLibrary", "graphOverrides", "builtinCellRecognition", "maximumMaterializedBits"]) {
+  for (const key of ["cellConfig", "cellLibrary", "graphOverrides", "builtinCellRecognition", "maximumMaterializedBits", "operatorProfiles"]) {
     if (Object.hasOwn(options, key) && options[key] !== registry.options[key]) { registry.options[key] = options[key]; changed = true; }
   }
   for (const module of registry.design?.modules || []) {
@@ -202,9 +215,34 @@ function refreshTemplateRegistry(templates, options = {}) {
 }
 
 export function createModuleConnectivityTemplate(module, moduleByName = new Map(), options = {}, sameSourceMap = null) {
+  const sourceModule = module;
   const parameterEnvironment = options.parameterEnvironment || createModuleParameterEnvironment(module);
-  const { resolver, childBindings } = prepareHierarchyResolvers(module, moduleByName, options, sameSourceMap, parameterEnvironment);
-  const templateDiagnostics = [];
+  let prepared = prepareHierarchyResolvers(module, moduleByName, options, sameSourceMap, parameterEnvironment);
+  let resolver = prepared.resolver, childBindings = prepared.childBindings;
+  let netRanges = new Map((module.nets || []).filter(net => net.range).map(net => [net.name, net.range]));
+  const operatorProfiles = options.operatorProfiles || options.cellConfig?.operatorProfiles;
+  const getSemantics = cell => cell.expressionOperator ? expressionCellSemantics(cell) : resolveCellSemantics(cell, {
+    ...options, moduleDefinition: childBindings.get(cell)?.module || null, netRanges,
+    getPinWidth: pin => resolver.getPinWidth(pin), overrides: options.graphOverrides?.cellPinDirections?.[cell.instance] || {}
+  });
+  const lowered = lowerGraphExpressions(module, { resolver,
+    resolveInput(cell, pin) {
+      const { pinDirections, kind } = getSemantics(cell);
+      const direction = pinDirections[pin.pinDisplayName || pin.pin];
+      const evidence = evidencedDirection(direction, kind, pin.pin);
+      const operatorPort = evidence === "unknown" && resolveGraphOperator(cell, kind, pinDirections, resolver, operatorProfiles)
+        ?.ports?.find(port => port.name === pin.pin && port.direction === port.expectedDirection);
+      const binding = childBindings.get(cell), formal = binding?.ports.get(pin.pin);
+      return { direction: operatorPort?.direction || evidence,
+        connectionWidth: formal ? binding.resolver.getPortSequence(formal).width : null };
+    } });
+  if (lowered) {
+    module = lowered.module;
+    prepared = prepareHierarchyResolvers(module, moduleByName, { ...options, sourceModule }, sameSourceMap, parameterEnvironment);
+    resolver = prepared.resolver; childBindings = prepared.childBindings;
+    netRanges = new Map((module.nets || []).filter(net => net.range).map(net => [net.name, net.range]));
+  }
+  const templateDiagnostics = lowered ? [...lowered.diagnostics] : [];
   const portEndpoints = (module.ports || []).flatMap(port => resolver.getPortEndpoints(port));
   const endpointsByRoot = new Map();
   for (const endpoint of portEndpoints) {
@@ -234,18 +272,17 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     if (!endpoint.unresolved) portNetNames.get(root).push(endpoint.name);
     if (!portByName.has(endpoint.name)) portByName.set(endpoint.name, endpoint);
   }
-  const netRanges = new Map((module?.nets || []).filter((net) => net.range).map((net) => [net.name, net.range]));
   const cells = [...(module?.cells || [])].toSorted(compareNamed).map((cell) => {
     const binding = childBindings.get(cell);
     const childModule = binding?.module || null;
-    const semantics = resolveCellSemantics(cell, { ...options, moduleDefinition: childModule, netRanges,
-      getPinWidth: pin => resolver.getPinWidth(pin),
-      overrides: options.graphOverrides?.cellPinDirections?.[cell.instance] || {} });
+    const semantics = getSemantics(cell);
+    const operatorInfo = cell.expressionOperator || resolveGraphOperator(cell, semantics.kind, semantics.pinDirections, resolver, operatorProfiles);
     const pins = [...(cell.pins || [])].flatMap((pin) => {
       const pinName = pin.pin;
       if (["power", "internal"].includes(semantics.pinDirections[pin.pinDisplayName || pinName]?.role)) return [];
       const childPort = binding?.ports.get(pinName);
       const direction = normalizeDirection(semantics.pinDirections[pin.pinDisplayName || pinName]?.direction);
+      const directionEvidence = evidencedDirection(semantics.pinDirections[pin.pinDisplayName || pinName], semantics.kind, pinName);
       const references = resolver.getPinEndpoints(pin);
       references.forEach(rememberReference);
       const childReferences = childPort ? binding.resolver.getPortEndpoints(childPort) : [];
@@ -265,6 +302,8 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
         net: reference.unresolved ? "" : reference.name,
         netDisplayName: reference.displayName,
         direction,
+        directionVerified: directionEvidence !== "unknown",
+        ...(reference.connectionIssue ? { connectionIssue: reference.connectionIssue } : {}),
         childPortName: childPort?.name || null,
         actualWidth,
         formalWidth,
@@ -282,6 +321,7 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
       childModuleName: childModule?.name || null,
       semantics: Object.freeze({ ...semantics.kind, ...(semantics.builtinCell && semantics.kind.source === "builtin"
         ? { category: semantics.builtinCell.category, title: builtinCellTitle(semantics.builtinCell) } : {}) }),
+      ...(operatorInfo ? { operatorInfo } : {}),
       pins
     };
   });
@@ -465,6 +505,7 @@ export function projectHierarchicalCone(result, options = {}) {
     direction: node.direction || null,
     type: node.type || null,
     semantics: node.semantics || null,
+    ...(node.operatorInfo ? { operatorInfo: node.operatorInfo, cellClass: "operator" } : {}),
     occurrencePath: [...(node.occurrencePath || [])],
     ref: {
       documentId,
@@ -745,7 +786,7 @@ function followCellEndpoint(result, queues, state, context, endpoint, templates,
     return;
   }
 
-  if (cell.type && !templates.has(cell.type)) {
+  if (cell.type && !templates.has(cell.type) && cell.operatorInfo?.origin !== "expression") {
     addBoundary(result, state, "blackbox", cell.type);
   }
   const childDirection = state.direction === "fanin" ? ["input", "inout"] : ["output", "inout"];
@@ -843,6 +884,11 @@ function addNode(result, context, kind, localId, terminalId = null, extra = {}) 
     occurrencePath: Object.freeze([...context.occurrencePath]),
     localId,
     ...(kind === "cell" ? { semantics: context.template.cellByInstance.get(localId)?.semantics } : {}),
+    ...(kind === "cell" && context.template.cellByInstance.get(localId)?.operatorInfo ? {
+      operatorInfo: context.template.cellByInstance.get(localId).operatorInfo,
+      label: context.template.cellByInstance.get(localId).displayName,
+      type: context.template.cellByInstance.get(localId).type
+    } : {}),
     ...(terminalId && kind !== "cell" ? { terminalId } : {}),
     ...(extra.direction ? { direction: extra.direction } : {}),
     ...(extra.pin ? { pin: extra.pin } : {}),

@@ -12,6 +12,13 @@ const binaryPrecedence = new Map([
 ]);
 const unaryOperators = new Set(["+", "-", "!", "~", "&", "~&", "|", "~|", "^", "~^", "^~"]);
 const operators = ["<<<", ">>>", "===", "!==", "**", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "~&", "~|", "~^", "^~", "+:", "-:"];
+const operatorStarts = new Set("+-*/%<>&|^~!?:=");
+
+export function readExpressionOperator(source, index) {
+  const first = source[index];
+  if (!operatorStarts.has(first)) return null;
+  return operators.find((operator) => source.startsWith(operator, index)) || first;
+}
 
 export function tokenizeExpression(source, options = {}) {
   const text = String(source), tokens = [], diagnostics = [];
@@ -57,7 +64,7 @@ export function tokenizeExpression(source, options = {}) {
     if (literal) { push("literal", consume(literal[0].length), startLine, startColumn); continue; }
     const identifier = remaining.match(/^[A-Za-z_$][A-Za-z0-9_$]*/);
     if (identifier) { push("identifier", consume(identifier[0].length), startLine, startColumn); continue; }
-    const operator = operators.find((item) => text.startsWith(item, index));
+    const operator = readExpressionOperator(text, index);
     if (operator) { push("punctuation", consume(operator.length), startLine, startColumn); continue; }
     const char = advance();
     if ("+-*/%<>&|^~!?:()[]{},.".includes(char)) push("punctuation", char, startLine, startColumn);

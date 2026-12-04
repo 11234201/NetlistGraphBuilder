@@ -53,6 +53,8 @@ export function resolveConnectionSequence(expression, scope = {}) {
 
   function reference(node, selector, span) {
     if (node.literal) return makeSignalLiteral(node.name, span);
+    const namedConstant = !selector && scope.getNamedLogicLiteral?.(node);
+    if (namedConstant) return namedConstant;
     const rootName = node.rootName || node.name;
     const declaration = scope.findDeclaration?.(rootName);
     if (!selector && !declaration && !node.escapedRoot && scope.isParameter?.(rootName)) {
