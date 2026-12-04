@@ -320,9 +320,11 @@ export function createModuleConnectionResolver(module, options = {}) {
       result.push({ ...sequence, name: netKey(sequence.rootName), escaped: sequence.escapedRoot });
     } else {
       const step = sequence.left <= sequence.right ? 1 : -1;
+      const rootDisplayName = sequence.rootDisplayName || sequence.rootName;
       for (let index = sequence.left; ; index += step) {
         result.push({ name: netKey(sequence.rootName, index), rootName: sequence.rootName,
-          displayName: `${sequence.rootDisplayName || sequence.rootName}${sequence.escapedRoot ? " " : ""}[${index}]`,
+          ...(rootDisplayName !== sequence.rootName ? { rootDisplayName } : {}),
+          displayName: `${rootDisplayName}${sequence.escapedRoot ? " " : ""}[${index}]`,
           selector: { kind: "bit", index }, bitIndex: index, width: 1, escaped: false,
           ...(sequence.span ? { span: sequence.span } : {}) });
         if (index === sequence.right) break;

@@ -48,12 +48,28 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo, gateSymbolM
   const captions = [text("gate-kind", caption, captionX, captionY, captionWidth)];
   if (node.label) captions.push(text("node-label", getLeafDisplayName(node.label), captionX,
     reductionShape ? captionY + 15 : node.y + Math.min(37, node.height * 0.63), captionWidth));
-  const labels = [...(widthLabel ? [text("node-meta", widthLabel, node.x + node.width / 2, node.y + node.height - 6, node.width - 18)] : []),
+  const widthLabelY = widthSummaryBaseline(node, conventional && family === "MUX", controlLabels);
+  const labels = [...(widthLabel ? [text("node-meta", widthLabel, node.x + node.width / 2, widthLabelY, node.width - 18)] : []),
     ...controlLabels.map(label => label.primitive)];
   const accessibleLabel = [family, statusLabel || "verified interface", boundedText(node.label), widthLabel,
     ...controlLabels.map(label => label.text)].filter(Boolean).join("; ");
   return Object.freeze({ family, status, statusLabel, conventional, symbol, widthLabel, accessibleLabel,
     body: createBody(node, family, conventional, ports), captions: Object.freeze(captions), labels: Object.freeze(labels) });
+}
+
+function muxSlopeInset(height) { return Math.min(height / 5, 18); }
+
+function widthSummaryBaseline(node, trapezoid, controlLabels) {
+  const bottomBaseline = node.y + node.height - 6;
+  if (!trapezoid) return bottomBaseline;
+  const insideBaseline = bottomBaseline - muxSlopeInset(node.height);
+  // Keep the text above the shallow end of the sloped edge. If the
+  // select annotation occupies that row, leave room for its pin label too.
+  return controlLabels.reduce((baseline, { primitive }) => {
+    const controlBaseline = primitive.attributes.y;
+    return Math.abs(controlBaseline - insideBaseline) < 11
+      ? Math.min(baseline, controlBaseline - 18) : baseline;
+  }, insideBaseline);
 }
 
 function createBody(node, family, conventional, ports) {
@@ -63,7 +79,7 @@ function createBody(node, family, conventional, ports) {
   if (!conventional) return rect;
   if (family === "MUX" || family.startsWith("REDUCE_")) {
     const reduction = family.startsWith("REDUCE_");
-    const inset = reduction ? height / 2 : Math.min(height / 5, 18);
+    const inset = reduction ? height / 2 : muxSlopeInset(height);
     const points = reduction
       ? `${round(x)},${round(y)} ${round(x + width)},${round(y + height / 2)} ${round(x)},${round(y + height)}`
       : `${round(x)},${round(y)} ${round(x + width)},${round(y + inset)} ${round(x + width)},${round(y + height - inset)} ${round(x)},${round(y + height)}`;

@@ -376,6 +376,7 @@ export function buildSchematicGraph(module, options = {}) {
     const endpoint = endpointByName.get(net);
     const signalSpan = endpoint?.rootName && (endpoint.bitIndex !== undefined || endpoint.width > 1)
       ? { signalId: resolver.getSignalId(endpoint.rootName), rootName: endpoint.rootName,
+        ...(endpoint.rootDisplayName && endpoint.rootDisplayName !== endpoint.rootName ? { rootDisplayName: endpoint.rootDisplayName } : {}),
         left: endpoint.bitIndex ?? endpoint.left, right: endpoint.bitIndex ?? endpoint.right, width: endpoint.width }
       : null;
     const displayName = endpoint?.displayName || getNetDisplayName(module, net);

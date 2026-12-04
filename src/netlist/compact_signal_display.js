@@ -106,7 +106,7 @@ export function createCompactSignalDisplayPlan(drivers, endpoints, signalIds, op
             { pin: "Z", direction: "output", side: "right", busWidth: selectedWidth }] });
         addEdge({ id: `compact-trunk:${key}`, source: source.nodeId, sourcePin: source.pin, target: id, targetPin: "I",
           net: source.driverNet, label: source.driverDisplayName, busWidth: sourceWidth,
-          signalSpan: { ...source.driverRange, rootName: source.rootName, width: sourceWidth }, compactDisplayProof: proof });
+          signalSpan: { ...source.driverRange, rootName: source.rootName, rootDisplayName: source.rootDisplayName, width: sourceWidth }, compactDisplayProof: proof });
       }
       terminalWidths.push({ nodeId: source.nodeId, pin: source.pin, width: sourceWidth });
       const from = needsSlice ? id : source.nodeId, fromPin = needsSlice ? "Z" : source.pin;
@@ -115,7 +115,7 @@ export function createCompactSignalDisplayPlan(drivers, endpoints, signalIds, op
         const edgeKey = JSON.stringify([from, fromPin, load.nodeId, load.pin]);
         addEdge({ id: `compact-branch:${edgeKey}`, source: from, sourcePin: fromPin, target: load.nodeId, targetPin: load.pin,
           net: needsSlice ? net : source.driverNet, label: displayRange(source, selected), busWidth: selectedWidth,
-          signalSpan: { ...selected, rootName: source.rootName, width: selectedWidth }, compactDisplayProof: proof });
+          signalSpan: { ...selected, rootName: source.rootName, rootDisplayName: source.rootDisplayName, width: selectedWidth }, compactDisplayProof: proof });
         terminalWidths.push({ nodeId: load.nodeId, pin: load.pin, width: needsJoin ? selectedWidth : endpoint.width });
       }
     }
@@ -123,7 +123,7 @@ export function createCompactSignalDisplayPlan(drivers, endpoints, signalIds, op
       const edgeKey = JSON.stringify([joinId, load.nodeId, load.pin]);
       addEdge({ id: `compact-join-output:${edgeKey}`, source: joinId, sourcePin: "Z", target: load.nodeId, targetPin: load.pin,
         net: endpoint.name, label: endpoint.displayName, busWidth: endpoint.width,
-        signalSpan: { ...interval, rootName: endpoint.rootName, width: endpoint.width }, compactDisplayProof: joinProof });
+        signalSpan: { ...interval, rootName: endpoint.rootName, rootDisplayName: endpoint.rootDisplayName, width: endpoint.width }, compactDisplayProof: joinProof });
       terminalWidths.push({ nodeId: load.nodeId, pin: load.pin, width: endpoint.width });
     }
     return { handled: true, partial: false, nodes, edges, terminalWidths, diagnostics };

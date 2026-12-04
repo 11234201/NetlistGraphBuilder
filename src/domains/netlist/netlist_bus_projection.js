@@ -14,7 +14,7 @@ export function projectNetlistPath(graph, path) {
 }
 
 export function projectNetlistBuses(graph) {
-  if (!graph.edges.some((edge) => edge.signalSpan?.width > 0)) return graph;
+  if (!graph.edges.some((edge) => edge.signalSpan?.width > 0) && !graph.nodes.some(wholePortRange)) return graph;
   const displayNodeIds = new Map(), nodes = [], nodesByDisplayId = new Map();
   const terminalAliases = new Map(), lanePositions = new Map(), groups = new Map();
   for (const node of graph.nodes) {
@@ -58,6 +58,8 @@ export function projectNetlistBuses(graph) {
     }
   }
   for (const source of graph.nodes) {
+    const range = wholePortRange(source);
+    if (range) bundled.set(source.id, { ...source, label: `${source.label} [${range.msb}:${range.lsb}]`, busWidth: range.width });
     const node = bundled.get(source.id) || mergeCellTerminals(source, terminalAliases);
     if (!nodesByDisplayId.has(node.id)) {
       nodesByDisplayId.set(node.id, node);
@@ -114,6 +116,12 @@ export function projectNetlistBuses(graph) {
     },
     layoutContract: "netlist-bus-projection"
   };
+}
+
+function wholePortRange(node) {
+  if (node.kind !== "input" && node.kind !== "output" || node.ref?.bitIndex !== undefined) return null;
+  const range = node.ref?.range;
+  return range?.width > 1 && Number.isSafeInteger(range.msb) && Number.isSafeInteger(range.lsb) ? range : null;
 }
 
 function formatPortSelection(indices) {
@@ -183,8 +191,7 @@ function createBusEdge(run) {
   const signalSpan = { ...original, left, right, width };
   const id = run.length === 1 ? first.id
     : `bus-wire:${JSON.stringify([first.source, first.sourcePin, first.target, first.targetPin, original.signalId, left, right])}`;
-  const base = original.rootName;
-  const label = width > 1 ? `${base}[${left}:${right}]` : first.label;
+  const label = width > 1 ? formatBusRange(signalSpan) : first.label;
   const routingNet = width > 1
     ? `bus:${JSON.stringify([width, run.map((edge) => edge.routingNet ?? edge.net).sort(compare)])}`
     : first.routingNet;
@@ -197,6 +204,11 @@ function createBusEdge(run) {
     logicalEdgeIds: run.flatMap((edge) => edge.logicalEdgeIds || [edge.id]),
     routingNet
   };
+}
+
+function formatBusRange({ rootDisplayName, rootName, left, right }) {
+  const name = rootDisplayName || rootName || "";
+  return `${name}${name.startsWith("\\") ? " " : ""}[${left}:${right}]`;
 }
 
 function sequenceStep(run, field) {
@@ -264,9 +276,25 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId) {
     edges.push({
       id: net, source: split ? nodeId : id, sourcePin: split ? pin : commonPin,
       target: split ? id : nodeId, targetPin: split ? commonPin : pin,
-      net, label: "", busWidth: width, logicalEdgeIds
+      net, label: adapterTrunkLabel(sorted, width), busWidth: width, logicalEdgeIds
     });
   }
+}
+
+function adapterTrunkLabel(branches, width) {
+  const first = branches[0]?.signalSpan;
+  const last = branches.at(-1)?.signalSpan;
+  if (first?.rootName && last && Math.abs(last.right - first.left) + 1 === width) {
+    const step = Math.sign(last.right - first.left);
+    let next = first.left;
+    for (const { signalSpan: span } of branches) {
+      if (!span || span.signalId !== first.signalId || span.left !== next || (span.right - span.left) * step < 0 ||
+          span.width !== Math.abs(span.right - span.left) + 1) return `${width} bit`;
+      next = span.right + step;
+    }
+    return formatBusRange({ ...first, right: last.right });
+  }
+  return `${width} bit`;
 }
 
 function compare(left, right) {

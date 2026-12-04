@@ -21,8 +21,11 @@ await runBrowserTest(async ({ browser, url }) => {
   await canvas.locator('[data-node-id="cell:u5"]').waitFor();
 
   for (const id of ["u3", "u5"]) {
-    assert.match(await canvas.locator(`[data-node-id="cell:${id}"]`).getAttribute("class"), /\bmux\b/);
+    const mux = canvas.locator(`[data-node-id="cell:${id}"]`);
+    assert.equal(await mux.getAttribute("data-operator-family"), "MUX");
+    assert.equal(await mux.getAttribute("data-operator-status"), "verified");
   }
+  for (const name of ["w12[1:0]", "w10[1:0]"]) assert.ok((await canvas.locator(".wire-label").allTextContents()).includes(name));
   for (const name of ["w12[0]", "w12[1]", "w10[0]", "w10[1]"]) {
     await canvas.locator(`[data-net="${name}"]`).first().waitFor({ state: "attached" });
   }

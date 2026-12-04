@@ -20,6 +20,10 @@ test("bus projection bundles adjacent lanes and inserts only needed terminal ada
   assert.equal(output.logicalNodeIds.length, 2);
   assert.ok(projected.nodes.some(({ kind, gateKind }) => kind === "wiring" && gateKind === "split"));
   assert.ok(projected.nodes.some(({ kind, gateKind }) => kind === "wiring" && gateKind === "join"));
+  const trunks = projected.edges.filter(edge => edge.id.endsWith(":trunk"));
+  assert.equal(trunks.find(({ source }) => source === "cell:u5").label, "w12[1:0]");
+  assert.equal(trunks.find(({ source }) => source === "cell:u3").label, "w10[1:0]");
+  assert.equal(trunks.find(({ target, targetPin }) => target === "cell:u3" && targetPin === "B").label, "2 bit");
   for (const edge of logical.edges) assert.ok(projected.busProjection.displayEdgeIds[edge.id].length > 0);
   assert.deepEqual(logical, original);
 });
@@ -31,6 +35,8 @@ test("whole buses preserve compact edges and scalar inputs reuse their graph", (
   assert.equal(projected.edges.length, 1);
   assert.equal(projected.edges[0].busWidth, 65537);
   assert.equal(projected.edges[0].label, "y[65536:0]");
+  assert.deepEqual(projected.nodes.map(({ label, busWidth }) => [label, busWidth]), [["a [65536:0]", 65537], ["y [65536:0]", 65537]]);
+  assert.deepEqual([projected.edges[0].sourcePin, projected.edges[0].targetPin], ["a [65536:0]", "y [65536:0]"]);
   assert.ok(!projected.nodes.some(({ kind }) => kind === "wiring"));
   const scalar = makeGraph("module t(input a,output y); BUF g(.A(a),.Y(y)); endmodule");
   assert.equal(projectNetlistBuses(scalar), scalar);
@@ -44,6 +50,15 @@ test("adjacent lanes preserve the declared ascending source ordering", () => {
   assert.equal(edge.sourceSequenceStep, 1);
   assert.equal(edge.targetSequenceStep, 1);
   assert.deepEqual([edge.signalSpan.left, edge.signalSpan.right], [0, 3]);
+});
+
+test("bus labels keep escaped spelling and name a trunk only for one contiguous signal", () => {
+  const escaped = String.raw`module t(input [0:3] \a[0] , output [3:0] y); assign y = \a[0] [0:3]; endmodule`;
+  const graph = projectNetlistBuses(makeGraph(escaped));
+  assert.ok(graph.edges.some(({ label }) => label === String.raw`\a[0] [0:3]`));
+  const mixed = "module t(input [7:0] a,output [7:0] y); OP_BUF x(.A({a[3:0],a[7:4]}),.Y(y)); endmodule";
+  const projected = projectNetlistBuses(makeGraph(mixed));
+  assert.equal(projected.edges.find(edge => edge.target === "cell:x" && edge.targetPin === "A").label, "8 bit");
 });
 
 test("Bits expands a whole-only vector within the same connection budget", () => {

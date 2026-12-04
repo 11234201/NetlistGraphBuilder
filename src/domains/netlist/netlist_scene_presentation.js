@@ -191,8 +191,9 @@ function operatorPresentationLabels(operator, node) {
   const badgeLines = getTimingBadgeLines(node);
   const badgePosition = node.timing?.badgePosition || "bottom-right";
   if (!badgeLines.length || !badgePosition.startsWith("bottom")) return operator.labels;
+  const baselineAboveBadge = node.y + node.height - 12 * (badgeLines.length + 1);
   return operator.labels.map(label => label.children?.[0]?.value === operator.widthLabel
-    ? svgElement(label.tag, { ...label.attributes, y: round(node.y + node.height - 12 * (badgeLines.length + 1)) }, label.children)
+    ? svgElement(label.tag, { ...label.attributes, y: round(Math.min(label.attributes.y, baselineAboveBadge)) }, label.children)
     : label);
 }
 

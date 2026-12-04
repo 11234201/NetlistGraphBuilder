@@ -67,6 +67,31 @@ test("MUX uses a trapezoid and an internal lead to the unchanged select terminal
   assert.doesNotMatch(markup(pmux), /\?:/);
 });
 
+test("Conventional MUX width summary clears the sloped edge and select annotation", () => {
+  const info = makeInfo("MUX", { A: 2, B: 2, S: 1, Y: 2 });
+  for (const selectSide of ["left", "bottom"]) {
+    const { node, result } = create(info, "conventional", {
+      portDescriptors: info.ports.map(port => ({ pin: port.name, rawPin: port.name, role: port.role, direction: port.direction,
+        busWidth: port.actualWidth, side: port.role === "select" ? selectSide : port.direction === "output" ? "right" : "left" }))
+    });
+    const widthSummary = result.labels.find(label => label.children[0].value === result.widthLabel);
+    const selectLabel = result.labels.find(label => label.children[0].value === "select [1]");
+    const rightEdgeBottom = Number(result.body.children[0].attributes.points.split(" ")[2].split(",")[1]);
+    assert.ok(widthSummary.attributes.y + 6 <= rightEdgeBottom);
+    assert.ok(widthSummary.attributes.y + 11 <= selectLabel.attributes.y);
+    const rectangle = createOperatorSymbolPrimitives({ node, operatorInfo: info, gateSymbolMode: "rectangle" });
+    assert.equal(rectangle.labels[0].attributes.y, node.y + node.height - 6);
+
+    const timed = createNetlistNodePrimitive({ ...node, operatorInfo: info,
+      timing: { badges: [{ pin: "Y", metric: "slack", value: -0.5 }] }
+    }, { gateSymbolMode: "conventional" });
+    const timedSummary = timed.children.find(label => label.children?.[0]?.value === result.widthLabel);
+    const badge = timed.children.find(item => item.attributes?.class === "timing-badge timing-badge-bottom-right");
+    assert.equal(timedSummary.attributes.y, widthSummary.attributes.y);
+    assert.equal(badge.attributes.y, node.y + node.height - 8);
+  }
+});
+
 test("logical, bitwise and reduction captions remain distinct and reduction has its own conventional body", () => {
   const bitwise = create(makeInfo("AND")).result;
   const logical = create(makeInfo("LOGIC_AND", { A: 8, B: 8, Y: 1 })).result;
