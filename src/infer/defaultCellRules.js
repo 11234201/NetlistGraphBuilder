@@ -1,7 +1,7 @@
 const OUTPUT_PINS = new Set(["Z", "ZN", "Y", "Q", "QN", "CO"]);
 const INVERTING_OUTPUT_GATES = new Set(["nand", "nor", "inv", "xnor", "aoi", "oai"]);
 const MUX_SELECT_PINS = /^(S|S\d+|SEL|SELECT)$/;
-export const CELL_NAMING_VERSION = 3;
+export const CELL_NAMING_VERSION = 4;
 // Longer functional cores own their whole interval (e.g. XNOR, not NOR/OR).
 // One bounded scan is shared by symbols, pin hints and dependency verification.
 const CORE_PATTERN = /LOGIC_NOT|(?:SDFF|ADFF|DFF)[RS]*(?:_[PN]{1,2})?|AOI\d*|OAI\d*|AO\d+|OA\d+|XNOR\d*|XNR\d*|XOR\d*|NAND\d*|NOR\d*|AND\d*|OR\d*|CKND\d*|ND\d+|NR\d+|CKINV\d*|INV\d*|NOT\d*|BUFF?\d*|MUX\d*|MXI?\d+|EQ|(?:^|(?<=_))(?:ADDF|HADD|ADD|FA|HA)\d*(?=_?X|_|$)/g;
@@ -44,8 +44,15 @@ export function inferCellKind(cellType, context = null, { preserveLegacyKinds = 
     ? /^_X[1-9]\d*$/.test(suffix) : /^(?:_?X[1-9]\d*)?$/.test(suffix));
   const naming = { ...base, ...first, status: "candidate", convention, semanticConfidence: "heuristic" };
   if (context) {
-    naming.interface = verifyInterface(naming, context) ? "compatible" : "incompatible";
+    const muxInterface = originalType === "OP_MUX" && !preserveLegacyKinds && context.getPinWidth
+      ? verifyVectorMux(context) : undefined;
+    naming.interface = (muxInterface === undefined ? verifyInterface(naming, context) : Boolean(muxInterface))
+      ? "compatible" : "incompatible";
     if (naming.interface === "incompatible") naming.status = "interface-mismatch";
+    else if (muxInterface) {
+      naming.semanticConfidence = "supported-convention";
+      naming.operatorInterface = muxInterface;
+    }
     else if ((convention || (!preserveLegacyKinds && compoundInputTemplates(naming).length)) && verifyConventionInterface(naming, context)) {
       naming.semanticConfidence = "supported-convention";
     }
@@ -152,6 +159,22 @@ function comparePinNames(left, right) {
   const a = String(left).replace(/^\\/, "");
   const b = String(right).replace(/^\\/, "");
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function verifyVectorMux({ pins = [], pinDirections = {}, getPinWidth }) {
+  const expectedDirections = { A: "input", B: "input", S: "input", Y: "output" };
+  const widths = new Map();
+  if (pins.length !== Object.keys(expectedDirections).length) return null;
+  for (const pin of pins) {
+    if (!Object.hasOwn(expectedDirections, pin.pin) || widths.has(pin.pin)) return null;
+    if (pinDirections[pin.pinDisplayName || pin.pin]?.direction !== expectedDirections[pin.pin]) return null;
+    const width = getPinWidth(pin);
+    if (!Number.isSafeInteger(width) || width < 1) return null;
+    widths.set(pin.pin, width);
+  }
+  const dataWidth = widths.get("Y");
+  if (widths.get("A") !== dataWidth || widths.get("B") !== dataWidth || widths.get("S") !== 1) return null;
+  return { profileId: "op-mux-2to1", dataInputs: 2, dataWidth, selectWidth: 1 };
 }
 
 function verifyInterface(naming, { pins = [], pinDirections = {}, netRanges = null }) {

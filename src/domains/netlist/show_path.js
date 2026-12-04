@@ -45,15 +45,17 @@ export function netlistPathIndex(graph) {
       const name = label + "." + port.pin;
       const connectionIssue = port.connectionIssue || connectionIssues.get(port.rawPin || port.pin);
       const unsupported = connectionIssue === "unsupported-pin-expression";
-      const invalidConnection = input && connectionIssue || output && unsupported;
+      const unresolved = unsupported || connectionIssue === "vector-width-limit";
+      const invalidConnection = input && connectionIssue || output && unresolved;
       vertices.set(pin, { id: pin, displayId: id, label: name,
         issue: input || output ? null : "ambiguous-pin-direction",
         ...(invalidConnection ? {
-          ...(input ? { upstreamIssue: "unverified-cell-pins", unknownIncoming: unsupported }
+          ...(input ? { upstreamIssue: "unverified-cell-pins", unknownIncoming: unresolved }
             : { downstreamIssue: "unverified-cell-pins", unknownOutgoing: true }),
           boundaryDiagnostic: { code: "unverified-cell-pins", nodeId: id, label: name,
           cellType: node.ref?.type || node.subtitle, pin: port.pin, source: node.inferenceSource,
-          reason: unsupported ? `The ${input ? "input" : "output"} connection uses an unsupported expression.`
+          reason: connectionIssue === "vector-width-limit" ? "The connection exceeds the bounded bit-detail budget."
+            : unsupported ? `The ${input ? "input" : "output"} connection uses an unsupported expression.`
             : "The input pin is unconnected." } } : {}) });
       addEndpoint(pin, name, "pin", [pin]);
       if (input) inputPins.set(port.pin, pin);
@@ -109,7 +111,10 @@ export function netlistPathIndex(graph) {
         cuts.push({ source: body, target: pin, issue: code });
       }
     }
-    for (const pin of node.ref?.pins || []) for (const conn of getPinConnectionEndpoints(pin)) {
+    const resolvedEndpoints = node.pinEndpoints === undefined
+      ? (node.ref?.pins || []).flatMap(pin => getPinConnectionEndpoints(pin)) : node.pinEndpoints;
+    for (const conn of resolvedEndpoints) {
+      if (conn.unresolved) continue;
       if (source.canUse(node, conn.pin, "output")) addDriver(conn.name, pinId(id, conn.pin));
     }
     const outputs = [...outputPins.values()].sort(), inputs = [...inputPins.values()].sort();

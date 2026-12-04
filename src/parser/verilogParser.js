@@ -337,6 +337,8 @@ class StructuralParser {
         lhsDisplayName: lhs.displayName,
         rhs: rhs.name,
         rhsDisplayName: rhs.displayName,
+        lhsConnection: lhs,
+        rhsConnection: rhs,
         ...(rhs.literal ? { rhsKind: "literal" } : {}),
         span: { line: assignToken.line, column: assignToken.column }
       });
@@ -400,6 +402,7 @@ class StructuralParser {
         pinDisplayName: pinToken.displayName,
         net: connection?.kind === "reference" ? connection.name : "",
         netDisplayName: connection?.kind === "reference" ? connection.displayName : "",
+        ...(connection?.kind === "reference" ? { reference: connection } : {}),
         ...(connection?.kind === "reference" && connection.displayName.startsWith("\\") ? { escaped: connection.escaped } : {}),
         ...(connection?.literal ? { netKind: "literal" } : {}),
         ...(connection && connection.kind !== "reference" ? { connection } : {})
@@ -531,8 +534,9 @@ class StructuralParser {
   }
 }
 
-function parseConnectionTokens(tokens) {
+function parseConnectionTokens(tokens, depth = 0) {
   if (tokens.length === 0) return null;
+  if (depth > 128) return { kind: "unsupported", text: "Connection nesting exceeds the supported depth" };
   const first = tokens[0];
   if (first.kind === "punctuation" && first.value === "{" && tokens.at(-1).kind === "punctuation" && tokens.at(-1).value === "}") {
     const items = [];
@@ -543,13 +547,13 @@ function parseConnectionTokens(tokens) {
       if (value === "{") depth += 1;
       if (value === "}") depth -= 1;
       if (value === "," && depth === 0) {
-        items.push(parseConnectionTokens(tokens.slice(start, index)));
+        items.push(parseConnectionTokens(tokens.slice(start, index), depth + 1));
         start = index + 1;
       }
     }
-    items.push(parseConnectionTokens(tokens.slice(start, -1)));
+    items.push(parseConnectionTokens(tokens.slice(start, -1), depth + 1));
     if (items.every((item) => item && item.kind !== "unsupported")) {
-      return { kind: "concat", items };
+      return { kind: "concat", items, span: { line: first.line, column: first.column } };
     }
   }
   const literal = !first.escaped && isLiteralToken(first.value);
@@ -558,11 +562,22 @@ function parseConnectionTokens(tokens) {
   if (first.kind === "identifier" && isReference && (tokens.length === 1 ||
       (tokens.length === 2 && !tokens[1].escaped && /^\[(-?\d+)(:-?\d+)?\]$/.test(tokens[1].value)))) {
     const suffix = tokens[1]?.value || "";
+    const attached = !first.escaped && first.value.match(/^(.*?)\[(-?\d+)(?::(-?\d+))?\]$/);
+    const selected = suffix.match(/^\[(-?\d+)(?::(-?\d+))?\]$/);
+    const bounds = selected ? [selected[1], selected[2]] : attached ? [attached[2], attached[3]] : null;
+    const rootName = attached ? attached[1] : first.value;
     return { kind: "reference", name: first.value + suffix,
       displayName: first.displayName + suffix, escaped: first.escaped && !suffix,
+      ...(!literal ? { rootName, rootDisplayName: first.escaped ? first.displayName : rootName,
+        escapedRoot: first.escaped,
+        ...(bounds ? { selector: bounds[1] === undefined
+          ? { kind: "bit", index: Number(bounds[0]) }
+          : { kind: "range", left: Number(bounds[0]), right: Number(bounds[1]) } } : {}) } : {}),
+      span: { line: first.line, column: first.column },
       ...(literal ? { literal: true } : {}) };
   }
-  return { kind: "unsupported", text: tokens.map((token) => token.raw).join(" ") };
+  return { kind: "unsupported", text: tokens.map((token) => token.raw).join(" "),
+    span: { line: first.line, column: first.column } };
 }
 
 function isLiteralToken(value) {
@@ -592,6 +607,7 @@ function declareSignal(module, token, direction, range) {
   const entity = direction
     ? ensurePort(module, token.value, token.displayName, direction, range)
     : ensureNet(module, token.value, token.displayName, "wire", range);
+  entity.span = entity.span || { line: token.line, column: token.column };
   if (token.escaped) {
     entity.escaped = true;
     if (direction) ensureNet(module, token.value).escaped = true;

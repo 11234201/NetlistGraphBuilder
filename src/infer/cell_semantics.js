@@ -8,7 +8,7 @@ const own = (object, key) => Object.hasOwn(object || {}, key) ? object[key] : un
 const known = (direction) => ["input", "output", "inout"].includes(direction);
 
 export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig = null, cellLibrary = null, overrides = {},
-  builtinCellRecognition = true, netRanges = null } = {}) {
+  builtinCellRecognition = true, netRanges = null, getPinWidth = null } = {}) {
   const configured = moduleDefinition ? null : resolveCellConfigDefinition(cellConfig, cell.type);
   const configuredKind = configured && configured.gateKind !== "AUTO";
   const libraryCell = moduleDefinition ? null : findLibertyCell(cellLibrary, cell.type);
@@ -76,7 +76,7 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
     Object.defineProperty(pinDirections, displayName, { value: direction, enumerable: true, configurable: true, writable: true });
   }
   if (kind.naming) {
-    kind = inferCellKind(cell.type, { pins: cell.pins, pinDirections, netRanges }, namingOptions);
+    kind = inferCellKind(cell.type, { pins: cell.pins, pinDirections, netRanges, getPinWidth }, namingOptions);
     if (["ambiguous", "interface-mismatch", "budget-exceeded"].includes(kind.naming.status)) {
       warn(`naming-${kind.naming.status}`, `${cell.type}: naming fallback is ${kind.naming.status}; retained as an unverified blackbox`);
     }

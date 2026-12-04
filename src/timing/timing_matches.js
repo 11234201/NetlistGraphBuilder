@@ -29,6 +29,9 @@ export function buildCellIndex(nodes) {
     for (const port of node.ports || []) {
       if (port.pin) pinSet.add(normalizePinName(port.pin));
     }
+    for (const endpoint of node.pinEndpoints || []) {
+      if (endpoint.pin) pinSet.add(normalizePinName(endpoint.pin));
+    }
     for (const key of Object.keys(node.pinDirections || {})) {
       pinSet.add(normalizePinName(key));
     }
@@ -50,12 +53,15 @@ export function buildCellIndex(nodes) {
 export function buildPortIndex(nodes) {
   const byName = new Map();
   const rangedBusPorts = new Map();
+  const canonicalNames = new Set(nodes.filter(node => ["input", "output"].includes(node.kind))
+    .map(node => node.ref?.name).filter(Boolean));
   const addPortName = (rawName, node, targetMap = byName) => {
-    const name = normalizeHierarchicalName(rawName);
-    if (!name) return;
-    if (!targetMap.has(name)) targetMap.set(name, []);
-    const list = targetMap.get(name);
-    if (!list.includes(node)) list.push(node);
+    for (const name of new Set([String(rawName || "").trim(), normalizeHierarchicalName(rawName)])) {
+      if (!name || canonicalNames.has(name) && name !== node.ref?.name) continue;
+      if (!targetMap.has(name)) targetMap.set(name, []);
+      const list = targetMap.get(name);
+      if (!list.includes(node)) list.push(node);
+    }
   };
   for (const node of nodes) {
     if (node.kind !== "input" && node.kind !== "output") continue;
@@ -85,10 +91,17 @@ export function buildNetSourceIndex(graph) {
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const assignLhsToRhs = new Map();
   const knownNets = new Map();
+  const names = new Map();
+  const nameAliases = [];
   const directDriversByNet = new Map();
   const ambiguousDrivers = new Map();
+  const aliasNodesByNet = new Map();
   function addDriver(net, driver) {
     if (!net) return;
+    if (aliasNodesByNet.has(net)) {
+      if (!ambiguousDrivers.has(net)) ambiguousDrivers.set(net, new Set(aliasNodesByNet.get(net)));
+      ambiguousDrivers.get(net).add(driver.nodeId);
+    }
     const previous = directDriversByNet.get(net);
     if (!previous) { directDriversByNet.set(net, driver); return; }
     if (previous.nodeId === driver.nodeId && previous.pin === driver.pin) return;
@@ -98,21 +111,24 @@ export function buildNetSourceIndex(graph) {
 
 
   for (const node of graph.nodes) {
-    if (node.kind === "assign" && node.ref?.lhs && node.ref?.rhs) {
-      const lhsNorm = normalizeHierarchicalName(node.ref.lhs);
-      const rhsNorm = normalizeHierarchicalName(node.ref.rhs);
-      if (lhsNorm && rhsNorm) {
-        assignLhsToRhs.set(lhsNorm, rhsNorm);
-        knownNets.set(lhsNorm, node.ref.lhs);
-        knownNets.set(rhsNorm, node.ref.rhs);
-      }
+    const pairs = node.kind !== "assign" ? [] : node.assignConnections === undefined
+      ? [{ lhs: { name: node.ref?.lhs }, rhs: { name: node.ref?.rhs } }] : node.assignConnections;
+    for (const { lhs, rhs } of pairs) {
+      if (!lhs?.name || !rhs?.name || lhs.unresolved || rhs.unresolved) continue;
+      if (!aliasNodesByNet.has(lhs.name)) aliasNodesByNet.set(lhs.name, new Set());
+      const aliases = aliasNodesByNet.get(lhs.name);
+      aliases.add(node.id);
+      if (aliases.size > 1) ambiguousDrivers.set(lhs.name, new Set(aliases));
+      assignLhsToRhs.set(lhs.name, rhs.name);
+      names.set(lhs.name, lhs.name); names.set(rhs.name, rhs.name);
+      nameAliases.push([lhs.displayName, lhs.name], [rhs.displayName, rhs.name]);
     }
     if (node.kind === "input") {
       const netName = node.ref?.name || node.label;
-      const normNet = normalizeHierarchicalName(netName);
-      if (normNet) {
-        knownNets.set(normNet, netName);
-        addDriver(normNet, {
+      if (netName) {
+        names.set(netName, netName);
+        nameAliases.push([node.ref?.displayName || node.label, netName]);
+        addDriver(netName, {
           nodeId: node.id,
           nodeKind: "input",
           pin: node.ref?.displayName || node.label
@@ -123,10 +139,8 @@ export function buildNetSourceIndex(graph) {
 
   for (const edge of graph.edges || []) {
     if (!edge.net) continue;
-    const normNet = normalizeHierarchicalName(edge.net);
-    const normLabel = edge.label ? normalizeHierarchicalName(edge.label) : null;
-    if (normNet) knownNets.set(normNet, edge.net);
-    if (normLabel) knownNets.set(normLabel, edge.net);
+    names.set(edge.net, edge.net);
+    nameAliases.push([edge.label, edge.net]);
 
     const sourceNode = nodeById.get(edge.source);
     if (!sourceNode || sourceNode.kind === "assign") continue;
@@ -136,13 +150,25 @@ export function buildNetSourceIndex(graph) {
         nodeKind: sourceNode.kind,
         pin: edge.sourcePin || sourceNode.label
       };
-      addDriver(normNet, driverInfo);
-      if (normLabel !== normNet) addDriver(normLabel, driverInfo);
+      addDriver(edge.net, driverInfo);
+    }
+  }
+
+  // Display normalization is a lookup convenience, never a physical-net union.
+  // A qualified escaped scalar must not overwrite an actual vector-bit key.
+  for (const name of names.keys()) knownNets.set(name, name);
+  const ambiguousAliases = new Set();
+  for (const [label, canonical] of [...names].concat(nameAliases)) {
+    for (const alias of new Set([String(label || "").trim(), normalizeHierarchicalName(label)])) {
+      if (!alias || names.has(alias) || ambiguousAliases.has(alias)) continue;
+      if (knownNets.has(alias) && knownNets.get(alias) !== canonical) {
+        knownNets.delete(alias); ambiguousAliases.add(alias);
+      } else knownNets.set(alias, canonical);
     }
   }
 
   function resolveRootNet(normNet) {
-    let current = normNet;
+    let current = knownNets.get(normNet) || normNet;
     const visited = new Set();
     while (assignLhsToRhs.has(current) && !visited.has(current)) {
       visited.add(current);
@@ -174,7 +200,12 @@ export function getPointCandidates(rawPoint, moduleMatcher, stripPrefixes = [], 
     }
   };
 
+  const writtenPoint = String(rawPoint || "").trim();
+
   for (const { prefix, occurrenceKey } of stripPrefixes) {
+    if (writtenPoint !== normPoint && writtenPoint.startsWith(`${prefix}/`)) {
+      addCandidate(writtenPoint.slice(prefix.length + 1), occurrenceKey);
+    }
     addCandidate(normPoint.slice(prefix.length + 1), occurrenceKey);
   }
 
@@ -187,6 +218,7 @@ export function getPointCandidates(rawPoint, moduleMatcher, stripPrefixes = [], 
     }
     if (allowModulePattern) {
       if (exactModulePrefix) {
+        if (writtenPoint.startsWith(`${normModule}/`)) addCandidate(writtenPoint.slice(normModule.length + 1), "");
         addCandidate(normPoint.slice(normModule.length + 1), "");
       }
       if (!matched.ambiguous && !matched.limited) for (const candidate of matched.module) addCandidate(candidate, "");
@@ -196,23 +228,25 @@ export function getPointCandidates(rawPoint, moduleMatcher, stripPrefixes = [], 
     }
   }
 
+  if (writtenPoint !== normPoint) addCandidate(writtenPoint, "");
   addCandidate(normPoint, "");
   return candidates;
 }
 
 export function getExactTimingPoint(record, cellIndex, portIndex, netTopology) {
   const point = normalizeHierarchicalName(record.point);
-  const names = [point, unescapeSlashes(point)];
+  const names = [String(record.point || "").trim(), point, unescapeSlashes(point)];
   const split = findLastUnescapedSlash(point);
   for (const kind of record.kind ? [record.kind] : ["pin", "port", "net"]) {
     let matched = false;
+    let matchedPoint = point;
     if (kind === "pin" && split > 0) {
       const instance = point.slice(0, split);
       const cells = cellIndex.byInstance.get(instance) || cellIndex.byInstance.get(unescapeSlashes(instance));
       matched = cells?.length === 1 && cells[0].pinSet.has(normalizePinName(point.slice(split + 1)));
-    } else if (kind === "port") matched = names.some((name) => portIndex.byName.has(name));
-    else if (kind === "net") matched = names.some((name) => netTopology.knownNets.has(name));
-    if (matched) return { kind, candidate: { text: point, occurrenceKey: "", exactOnly: true } };
+    } else if (kind === "port") matched = (matchedPoint = names.find(name => portIndex.byName.has(name)));
+    else if (kind === "net") matched = (matchedPoint = names.find(name => netTopology.knownNets.has(name)));
+    if (matched) return { kind, candidate: { text: matchedPoint, occurrenceKey: "", exactOnly: true } };
   }
   return null;
 }

@@ -1,11 +1,14 @@
-﻿export function createDesign() {
+﻿import { getConnectionSourceReferences, getPinConnectionStructure, getStructuralReference,
+  MAX_CONNECTION_VECTOR_WIDTH } from "./connection_resolver.js";
+
+export function createDesign() {
   return {
     modules: [],
     diagnostics: []
   };
 }
 
-export const MAX_VECTOR_WIDTH = 65536;
+export const MAX_VECTOR_WIDTH = MAX_CONNECTION_VECTOR_WIDTH;
 
 export function isExpandableRange(msb, lsb) {
   return Number.isSafeInteger(msb) && Number.isSafeInteger(lsb) && Math.abs(msb - lsb) < MAX_VECTOR_WIDTH;
@@ -79,12 +82,16 @@ export function ensureNet(module, name, displayName = name, declaredKind = "impl
 export function addCell(module, cell) {
   module.cells.push(cell);
   for (const pin of cell.pins) {
-    const references = getPinNetReferences(pin, (reference, msb, lsb) => {
-      module.diagnostics.push(vectorRangeDiagnostic(module.name, reference.name, msb, lsb, cell.span));
-    });
+    const references = getConnectionSourceReferences(getPinConnectionStructure(pin));
     for (const reference of references) {
-      const net = ensureNet(module, reference.name, reference.displayName, reference.literal ? "literal" : "implicit");
-      if (reference.escaped) net.escaped = true;
+      const selector = reference.selector;
+      if (selector?.kind === "range" && !isExpandableRange(selector.left, selector.right)) {
+        module.diagnostics.push(vectorRangeDiagnostic(module.name, reference.name, selector.left, selector.right, cell.span));
+      }
+      const name = reference.literal ? reference.name : reference.rootName;
+      const displayName = reference.literal ? reference.displayName : reference.rootDisplayName || reference.rootName;
+      const net = ensureNet(module, name, displayName, reference.literal ? "literal" : "implicit");
+      if (reference.escapedRoot || reference.escaped) net.escaped = true;
     }
   }
 }
@@ -95,7 +102,7 @@ export function vectorRangeDiagnostic(moduleName, name, msb, lsb, span) {
 }
 
 export function getPinNetReferences(pin, onInvalidRange) {
-  if (!pin.connection) {
+  if (!pin.connection && !pin.reference) {
     const escaped = pin.escaped ?? pin.netDisplayName?.startsWith("\\");
     return pin.net ? expandReference({
       name: pin.net,
@@ -110,7 +117,7 @@ export function getPinNetReferences(pin, onInvalidRange) {
       for (const ref of expandReference(connection, onInvalidRange)) references.push(ref);
     } else if (connection.kind === "concat") connection.items.forEach(visit);
   };
-  visit(pin.connection);
+  visit(pin.connection || pin.reference);
   return references;
 }
 
@@ -137,9 +144,16 @@ function expandReference(reference, onInvalidRange) {
 
 export function addAssign(module, assign) {
   module.assigns.push(assign);
-  ensureNet(module, assign.lhs, assign.lhsDisplayName || assign.lhs, "implicit");
-  ensureNet(module, assign.rhs, assign.rhsDisplayName || assign.rhs,
-    assign.rhsKind === "literal" ? "literal" : "implicit");
+  for (const [connection, name, displayName, literal] of [
+    [assign.lhsConnection, assign.lhs, assign.lhsDisplayName, false],
+    [assign.rhsConnection, assign.rhs, assign.rhsDisplayName, assign.rhsKind === "literal"]
+  ]) {
+    const reference = getStructuralReference(connection || { name, displayName, ...(literal ? { literal: true } : {}) });
+    const net = ensureNet(module, reference.literal ? reference.name : reference.rootName,
+      reference.literal ? reference.displayName : reference.rootDisplayName || reference.rootName,
+      reference.literal ? "literal" : "implicit");
+    if (reference.escapedRoot || reference.escaped) net.escaped = true;
+  }
 }
 
 export function addEntityAttributes(entity, entries = []) {

@@ -12,7 +12,9 @@ export function normalizeGraphAliases(graph, options = {}) {
 
   const incomingByTarget = new Map();
   for (const edge of graph.edges || []) {
-    if (assignNodes.has(edge.target) && !incomingByTarget.has(edge.target)) {
+    if (!assignNodes.has(edge.target)) continue;
+    const first = incomingByTarget.get(edge.target);
+    if (!first || edge.source < first.source || (edge.source === first.source && edge.sourcePin < first.sourcePin)) {
       incomingByTarget.set(edge.target, edge);
     }
   }
@@ -34,11 +36,7 @@ export function normalizeGraphAliases(graph, options = {}) {
     ...graph,
     nodes: graph.nodes.filter((node) => !assignNodes.has(node.id)),
     edges,
-    aliases: [...assignNodes.values()].map((node) => ({
-      nodeId: node.id,
-      lhs: node.ref?.lhs,
-      rhs: node.ref?.rhs
-    }))
+    aliases: [...assignNodes.values()].flatMap(readAliasPairs)
   };
 }
 
@@ -58,9 +56,18 @@ export function createGraphAliasIndex(graph) {
   };
   for (const alias of graph?.aliases || []) link(alias.lhs, alias.rhs);
   for (const node of graph?.nodes || []) {
-    if (node.kind === "assign") link(node.ref?.lhs, node.ref?.rhs);
+    if (node.kind !== "assign") continue;
+    for (const { lhs, rhs } of readAliasPairs(node)) link(lhs, rhs);
   }
   return neighbors;
+}
+
+export function readAliasPairs(node) {
+  if (node.assignConnections === undefined) {
+    return [{ nodeId: node.id, lhs: node.ref?.lhs, rhs: node.ref?.rhs }];
+  }
+  return node.assignConnections.filter(({ lhs, rhs, unresolved }) => !unresolved && lhs && rhs && !lhs.unresolved && !rhs.unresolved)
+    .map(({ lhs, rhs }) => ({ nodeId: node.id, lhs: lhs.name, rhs: rhs.name }));
 }
 
 export function expandGraphAliases(names, neighbors) {

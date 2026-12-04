@@ -97,9 +97,13 @@ test("scalar interfaces reject both input and output ranges with multiple endpoi
       const output = f.node.portDescriptors.find((port) => port.rawPin === "ZN");
       const path = f.path(JSON.stringify(["pin", "cell:G", output.pin]));
       assert.ok(path.nodeIds.has("input:b"), "valid inputs traverse regardless of scalar classification");
-      const missingDriver = input && ["[-1:0]", "[999999999999999999999:0]"].includes(range);
-      assert.equal(path.status, missingDriver ? "partial" : "complete");
-      assert.deepEqual(path.reasons, missingDriver ? ["missing-driver"] : []);
+      // The declarations descend [1:0]: reverse and out-of-bounds selects
+      // are invalid Verilog connections, not undeclared scalar drivers.
+      const unresolvedInput = input && range !== "[1:0]";
+      assert.equal(path.status, unresolvedInput ? "partial" : "complete");
+      assert.deepEqual(path.reasons, unresolvedInput ? ["unverified-cell-pins"] : []);
+      if (range !== "[1:0]") assert.ok(f.graph.diagnostics.some(entry => entry.code ===
+        (range === "[999999999999999999999:0]" ? "vector-width-limit" : "vector-range-invalid")));
       assert.equal(f.graph.diagnostics.filter((entry) => entry.code === "builtin-interface-mismatch").length, 1);
     }
   }

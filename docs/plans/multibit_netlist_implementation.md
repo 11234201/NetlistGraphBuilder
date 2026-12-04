@@ -101,6 +101,10 @@ Windows 离线验证包通过本地启动，压缩包和 Linux 资源清单均�
 
 **验证**：R1-A1～A7；第一条端到端用例直接使用附录 A 样例 01 原文，保留裸总线输出和转义标量 assign。覆盖图、Inspector、Focused、Show Path、Compare 和层次模板。
 
+**P2 结果**：原样例的 `w12[0]/[1]` 分别由 `u5` 驱动 `q2_reg.next_state` 和 `u3.B{1}`，`u3` 分别驱动两位 `w10`。两实例验证为 2-bit 2:1 MUX，显式黑盒保持同一连接。两位 `q` 在 alias 显隐时均追到各自的寄存器 Q。组合详细位预算只计隐式展开，重复引用同一显式位保持源规模。保留纯整根总线的单端点，详细选择进入统一解析。
+
+远端全量单测 2187 通过、1 跳过，新增的重复显式位预算用例包含在随后 24 条聚焦测试中。AnchorLayered 全节点严格 mapped 47/47、硬违规 0，最大布局耗时 17790 ms，结束时最大 heap 593 MiB。样例浏览器检查通过画布、Inspector、Show Path 候选和失败日志详情及 JSONL，既有 Show Path 浏览器回归通过。原始用例位于 `tests/fixtures/multibit/01_vector_mux.v`。
+
 ### P3：R2 通用序列、参数、alias 和分析
 
 **主要边界**：Parser 声明/连接 AST，Netlist 连接与区间索引，alias、层次连接、路径/Focused 查询和时序真实驱动挂载。
@@ -324,7 +328,7 @@ mapped/benchmark 默认 provider 必须从 `DEFAULT_LAYOUT_PROVIDER_ID` 获取�
 - [x] Netlistsvg 来源、现状缺口和原需求修订记录。
 - [x] P0 运行基线与契约冻结。
 - [x] P1 / D1 移除及独立验收。
-- [ ] P2 / R1 独立验收。
+- [x] P2 / R1 独立验收。
 - [ ] P3–P4 / R2 独立验收。
 - [ ] P5–P6 / R3 独立验收。
 - [ ] P7 全范围、迁移与离线发布验证。

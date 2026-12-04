@@ -1,7 +1,7 @@
 import { PriorityQueue } from "../../foundation/priority_queue.js";
 import { inferCellKind } from "../../infer/defaultCellRules.js";
 import { builtinCellTitle } from "../../infer/builtin_cells.js";
-import { getPinNetReferences } from "../../netlist/model.js";
+import { createModuleConnectionResolver } from "../../netlist/connection_resolver.js";
 
 import { resolveCellSemantics } from "../../infer/cell_semantics.js";
 
@@ -41,6 +41,7 @@ function buildSameSourceModuleMap(modules) {
 }
 
 export function createModuleConnectivityTemplate(module, moduleByName = new Map(), options = {}, sameSourceMap = null) {
+  const resolver = createModuleConnectionResolver(module);
   const ports = [...(module?.ports || [])].toSorted(compareNamed).map((port) => ({
     name: port.name,
     displayName: port.displayName || port.name,
@@ -48,29 +49,57 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     range: port.range ? { ...port.range } : null
   }));
   const portByName = new Map(ports.map((port) => [port.name, port]));
+  const portEndpoints = (module.ports || []).flatMap(port => resolver.getPortEndpoints(port));
+  const portNetNames = new Map();
+  const signalNetNames = new Map();
+  const rememberReference = reference => {
+    if (!reference?.name || reference.unresolved) return;
+    const root = reference.rootName || reference.name;
+    if (!signalNetNames.has(root)) signalNetNames.set(root, new Set());
+    signalNetNames.get(root).add(reference.name);
+  };
+  for (const endpoint of portEndpoints) {
+    rememberReference(endpoint);
+    const root = endpoint.parentName || endpoint.rootName || endpoint.name;
+    if (!portNetNames.has(root)) portNetNames.set(root, []);
+    if (!endpoint.unresolved) portNetNames.get(root).push(endpoint.name);
+    if (!portByName.has(endpoint.name)) portByName.set(endpoint.name, endpoint);
+  }
   const childPorts = new Map();
+  const childResolvers = new Map();
   const netRanges = new Map((module?.nets || []).filter((net) => net.range).map((net) => [net.name, net.range]));
   const cells = [...(module?.cells || [])].toSorted(compareNamed).map((cell) => {
     const childModule = (module?.sourceFile && sameSourceMap?.get(`${module.sourceFile}::${cell.type}`))
       || moduleByName.get(cell.type) || null;
     if (childModule && !childPorts.has(childModule)) {
       childPorts.set(childModule, new Map(childModule.ports.map((port) => [port.name, port])));
+      childResolvers.set(childModule, createModuleConnectionResolver(childModule));
     }
     const semantics = resolveCellSemantics(cell, { ...options, moduleDefinition: childModule, netRanges,
+      getPinWidth: pin => resolver.getPinWidth(pin),
       overrides: options.graphOverrides?.cellPinDirections?.[cell.instance] || {} });
     const pins = [...(cell.pins || [])].flatMap((pin) => {
       const pinName = pin.pin;
       if (["power", "internal"].includes(semantics.pinDirections[pin.pinDisplayName || pinName]?.role)) return [];
       const childPort = childPorts.get(childModule)?.get(pinName);
       const direction = normalizeDirection(semantics.pinDirections[pin.pinDisplayName || pinName]?.direction);
-      const references = getPinNetReferences(pin);
+      const references = resolver.getPinEndpoints(pin);
+      references.forEach(rememberReference);
+      const childReferences = childPort ? childResolvers.get(childModule).getPortEndpoints(childPort) : [];
       return (references.length ? references : [{ name: "", displayName: "" }]).map((reference) => ({
         name: pinName,
+        rawName: pinName,
         displayName: pin.pinDisplayName || pinName,
-        net: reference.name,
+        slot: reference.pin || pin.pinDisplayName || pinName,
+        net: reference.unresolved ? "" : reference.name,
         netDisplayName: reference.displayName,
         direction,
-        childPortName: childPort?.name || null
+        childPortName: childPort?.name || null,
+        childNet: childReferences.length === references.length &&
+          childReferences[reference.sequenceIndex ?? 0]?.width === reference.width &&
+          !childReferences[reference.sequenceIndex ?? 0]?.unresolved
+          ? childReferences[reference.sequenceIndex ?? 0]?.name || null : null,
+        unresolved: Boolean(reference.unresolved)
       }));
     }).toSorted((left, right) => compareNamed(left, right) || compareValues(left.net, right.net));
     return {
@@ -101,7 +130,8 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     }
   };
 
-  for (const port of ports) {
+  for (const port of portEndpoints) {
+    if (port.unresolved) continue;
     const endpoint = {
       kind: "port",
       localId: port.name,
@@ -120,11 +150,13 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
       addConnection(pin.net, pin.direction, {
         kind: "cell",
         localId: cell.instance,
-        terminalId: pin.name,
+        terminalId: pin.slot || pin.name,
         pin: pin.name,
+        slot: pin.slot || pin.name,
         direction: pin.direction,
         childModuleName: cell.childModuleName,
-        childPortName: pin.childPortName
+        childPortName: pin.childPortName,
+        childNet: pin.childNet
       });
     }
   }
@@ -132,21 +164,19 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
   for (const assign of [...(module?.assigns || [])].toSorted((left, right) =>
     compareValues(`${left.lhs}:${left.rhs}`, `${right.lhs}:${right.rhs}`)
   )) {
-    const localId = `${assign.lhs}:${assign.rhs}`;
-    addConnection(assign.rhs, "input", {
-      kind: "assign",
-      localId,
-      terminalId: "I",
-      direction: "input",
-      aliasNet: assign.lhs
-    });
-    addConnection(assign.lhs, "output", {
-      kind: "assign",
-      localId,
-      terminalId: "Z",
-      direction: "output",
-      aliasNet: assign.rhs
-    });
+    const pairs = resolver.getAssignEndpoints(assign);
+    for (const [index, pair] of pairs.entries()) {
+      if (!pair.lhs || !pair.rhs || pair.unresolved || pair.lhs.unresolved || pair.rhs.unresolved) continue;
+      rememberReference(pair.lhs); rememberReference(pair.rhs);
+      const sourceId = `${assign.lhs}:${assign.rhs}`;
+      const localId = pairs.length === 1 ? sourceId : `${sourceId}:${pair.lhs.name}:${pair.rhs.name}:${index}`;
+      addConnection(pair.rhs.name, "input", {
+        kind: "assign", localId, terminalId: "I", direction: "input", aliasNet: pair.lhs.name
+      });
+      addConnection(pair.lhs.name, "output", {
+        kind: "assign", localId, terminalId: "Z", direction: "output", aliasNet: pair.rhs.name
+      });
+    }
   }
 
   const normalizedConnections = new Map();
@@ -162,6 +192,9 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     moduleName: module.name,
     moduleDisplayName: module.displayName || module.name,
     ports: Object.freeze(ports.map((port) => Object.freeze(port))),
+    portEndpoints: Object.freeze(portEndpoints.map(port => Object.freeze({ ...port }))),
+    portNetNames,
+    signalNetNames,
     portByName,
     cells: Object.freeze(cells.map((cell) => Object.freeze({
       ...cell,
@@ -169,7 +202,8 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     }))),
     cellByInstance,
     nets: Object.freeze([...normalizedConnections.keys()]),
-    connections: normalizedConnections
+    connections: normalizedConnections,
+    diagnostics: Object.freeze([...resolver.diagnostics])
   });
 }
 
@@ -190,6 +224,7 @@ export function analyzeHierarchicalCone(design, root, options = {}) {
     result.diagnostics.push(diagnostic("missing-occurrence", `Unknown occurrence ${rootModuleName || "-"}`));
     return finalizeResult(result);
   }
+  result.diagnostics.push(...(context.template.diagnostics || []));
   if (root?.moduleName && root.moduleName !== context.moduleName) {
     result.diagnostics.push(diagnostic("occurrence-module-mismatch", `${root.moduleName} at ${rootPath.join("/") || "$"}`));
     return finalizeResult(result);
@@ -373,7 +408,7 @@ function seedRoot(result, queues, context, root, directions, limits, templates) 
         enqueue(queues, result, context, pin.net, direction, 0, direction === "fanin" ? limits.faninDepth : limits.fanoutDepth, {
           from: nodeKey(context, "cell", cell.instance),
           relation: direction,
-          terminalId: pin.name
+          terminalId: pin.slot || pin.name
         });
       }
     }
@@ -394,7 +429,11 @@ function seedRoot(result, queues, context, root, directions, limits, templates) 
             ? "fanout"
             : childPort.direction === "output" ? "fanin" : null;
           if (!inwardDirection || !directions.includes(inwardDirection)) continue;
-          enqueue(queues, result, childContext, childPort.name, inwardDirection, 0,
+          if (!pin.childNet) {
+            addBoundary(result, { ...context, net: pin.net, direction: inwardDirection, depth: 0 }, "unresolved-child-port", `${cell.instance}.${pin.childPortName}`);
+            continue;
+          }
+          enqueue(queues, result, childContext, pin.childNet || childPort.name, inwardDirection, 0,
             inwardDirection === "fanin" ? limits.faninDepth : limits.fanoutDepth, {
               from: nodeKey(context, "cell", cell.instance),
               relation: "module-boundary",
@@ -409,13 +448,15 @@ function seedRoot(result, queues, context, root, directions, limits, templates) 
   const netName = rootKind === "port"
     ? template.portByName.get(rootId)?.name || rootId
     : rootId;
-  if (!netName || !template.connections.has(netName)) {
+  const rootNets = template.connections.has(netName) ? [netName]
+    : template.portNetNames?.get(netName) || [...(template.signalNetNames?.get(netName) || [])];
+  if (!netName || !rootNets.length) {
     result.diagnostics.push(diagnostic("missing-root", `Net ${netName || "-"} is not present`));
     return;
   }
   addNode(result, context, rootKind === "port" ? "port" : "net", netName, rootKind === "port" ? netName : null);
   for (const direction of directions) {
-    enqueue(queues, result, context, netName, direction, 0, direction === "fanin" ? limits.faninDepth : limits.fanoutDepth);
+    for (const net of rootNets) enqueue(queues, result, context, net, direction, 0, direction === "fanin" ? limits.faninDepth : limits.fanoutDepth);
   }
 }
 
@@ -432,7 +473,7 @@ function visitNet(result, queues, state, templates, limits) {
     addBoundary(result, state, "missing-net");
     return;
   }
-  const boundaryPorts = context.template.ports
+  const boundaryPorts = (context.template.portEndpoints || context.template.ports)
     .filter((port) => port.name === state.net)
     .filter((port) => state.direction === "fanin"
       ? ["output", "inout"].includes(port.direction)
@@ -508,7 +549,11 @@ function followCellEndpoint(result, queues, state, context, endpoint, templates,
       addBoundary(result, state, "missing-occurrence", nextPath.join("/"));
       return;
     }
-    enqueue(queues, result, childContext, childPort.name, state.direction, state.depth, state.depthLimit, {
+    if (Object.hasOwn(endpoint, "childNet") && !endpoint.childNet) {
+      addBoundary(result, state, "unresolved-child-port", `${cell.instance}.${childPortName}`);
+      return;
+    }
+    enqueue(queues, result, childContext, endpoint.childNet || childPort.name, state.direction, state.depth, state.depthLimit, {
       from: nodeKey(context, endpoint.kind, endpoint.localId, endpoint.terminalId),
       relation: "module-boundary",
       moduleAncestry: [...state.moduleAncestry, cell.childModuleName]
@@ -524,7 +569,7 @@ function followCellEndpoint(result, queues, state, context, endpoint, templates,
     enqueue(queues, result, context, pin.net, state.direction, state.depth + 1, state.depthLimit, {
       from: nodeKey(context, endpoint.kind, endpoint.localId, endpoint.terminalId),
       relation: "logic-cell",
-      terminalId: pin.name
+      terminalId: pin.slot || pin.name
     });
   }
 }
@@ -537,7 +582,7 @@ function followPortEndpoint(result, queues, state, context, endpoint, templates,
   const parentPath = context.occurrencePath.slice(0, -1);
   const parentContext = resolveOccurrenceContext(templates, state.rootModuleName, parentPath);
   const parentInstance = parentContext?.template.cellByInstance.get(context.occurrencePath.at(-1));
-  const pins = parentInstance?.pins.filter((item) => item.name === endpoint.localId && item.net);
+  const pins = parentInstance?.pins.filter((item) => (item.childNet || item.childPortName || item.rawName || item.name) === endpoint.localId && item.net);
   if (!pins?.length) {
     addBoundary(result, state, "missing-parent-port", endpoint.localId);
     return;
@@ -551,11 +596,13 @@ function followPortEndpoint(result, queues, state, context, endpoint, templates,
     const parentEndpoint = {
       kind: "cell",
       localId: parentInstance.instance,
-      terminalId: pin.name,
+      terminalId: pin.slot || pin.name,
       pin: pin.name,
+      slot: pin.slot || pin.name,
       direction: pin.direction,
       childModuleName: parentInstance.childModuleName,
-      childPortName: pin.childPortName
+      childPortName: pin.childPortName,
+      childNet: pin.childNet
     };
     addNode(result, parentContext, "cell", parentEndpoint.localId, parentEndpoint.terminalId, parentEndpoint);
     enqueue(queues, result, parentContext, pin.net, state.direction, state.depth, state.depthLimit, {

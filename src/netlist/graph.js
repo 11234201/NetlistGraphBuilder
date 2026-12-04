@@ -2,9 +2,10 @@ import { LIBERTY_LIMITS } from "../contracts/liberty.js";
 import { inferPinDirection } from "../infer/defaultCellRules.js";
 import { resolveCellSemantics } from "../infer/cell_semantics.js";
 import { builtinCellTitle } from "../infer/builtin_cells.js";
-import { getNetDisplayName, getPortDisplayName, getPinNetReferences, isExpandableRange, vectorRangeDiagnostic } from "./model.js";
+import { getNetDisplayName, getPortDisplayName } from "./model.js";
 import { isInvertingOutputGate } from "../infer/defaultCellRules.js";
 import { getPinConnectionEndpoints, getPinConnectionIssue } from "./pin_connections.js";
+import { createModuleConnectionResolver } from "./connection_resolver.js";
 
 export function buildSchematicGraph(module, options = {}) {
   const overrides = normalizeGraphOverrides(options.overrides);
@@ -47,13 +48,39 @@ export function buildSchematicGraph(module, options = {}) {
   const loads = new Map();
   const netKindByName = new Map(module.nets.map((net) => [net.name, net.declaredKind]));
   const netRanges = new Map(module.nets.filter((net) => net.range).map((net) => [net.name, net.range]));
-  const referencedNets = collectReferencedNets(module);
-  const knownLimitNets = new Set(graph.diagnostics.filter((d) => d.code === "vector-width-limit").map((d) => d.net));
+  const resolver = createModuleConnectionResolver(module);
+  const endpointByName = new Map();
+  const rememberEndpoint = (endpoint) => {
+    if (endpoint?.name && !endpointByName.has(endpoint.name)) endpointByName.set(endpoint.name, endpoint);
+  };
   const expandedPortsByName = new Map(module.ports.map((port) => [
     port.name,
-    expandPortEndpoints(port, referencedNets, graph, knownLimitNets)
+    resolver.getPortEndpoints(port)
   ]));
-  const nodeIdentityGroups = buildNodeIdentityGroups(module, expandedPortsByName, referencedNets);
+  const pinEndpoints = new Map();
+  for (const cell of module.cells) {
+    for (const pin of cell.pins) {
+      const endpoints = getPinConnectionEndpoints(pin, resolver);
+      pinEndpoints.set(pin, endpoints);
+      endpoints.forEach(rememberEndpoint);
+    }
+  }
+  const assignLanes = module.assigns.flatMap((assign) => {
+    const connections = resolver.getAssignEndpoints(assign);
+    const sourceId = `${assign.lhs}:${assign.rhs}`;
+    return connections.length
+      ? connections.map((connection, index) => ({
+        assign, connection, sourceId, identity: connections.length === 1 ? sourceId : `${sourceId}:lane:${index}`
+      }))
+      : [{ assign, connection: null, sourceId, identity: sourceId }];
+  });
+  for (const { connection } of assignLanes) {
+    rememberEndpoint(connection?.lhs);
+    rememberEndpoint(connection?.rhs);
+  }
+  for (const ports of expandedPortsByName.values()) ports.forEach(rememberEndpoint);
+  graph.diagnostics.push(...resolver.diagnostics);
+  const nodeIdentityGroups = buildNodeIdentityGroups(module, expandedPortsByName, [...endpointByName.keys()], assignLanes);
   const makeNodeId = (prefix, value) => makeCollisionAwareId(prefix, value, nodeIdentityGroups);
 
   const addNode = (node) => {
@@ -87,7 +114,7 @@ export function buildSchematicGraph(module, options = {}) {
           ref: port
         });
         applyNodePropertyOverrides(node, overrides);
-        addDriver(port.name, {
+        if (!port.unresolved) addDriver(port.name, {
           nodeId: node.id,
           pin: port.displayName,
           source: "port"
@@ -104,7 +131,7 @@ export function buildSchematicGraph(module, options = {}) {
           ref: port
         });
         applyNodePropertyOverrides(node, overrides);
-        addLoad(port.name, {
+        if (!port.unresolved) addLoad(port.name, {
           nodeId: node.id,
           pin: port.displayName,
           source: "port"
@@ -119,6 +146,7 @@ export function buildSchematicGraph(module, options = {}) {
       moduleDefinition: referencedModule, cellConfig, cellLibrary: options.cellLibrary,
       builtinCellRecognition: options.builtinCellRecognition !== false,
       netRanges,
+      getPinWidth: resolver.getPinWidth,
       overrides: overrides.cellPinDirections[cell.instance] || {}
     });
     graph.diagnostics.push(...diagnostics.slice(0, Math.max(0, LIBERTY_LIMITS.maxDiagnostics - graph.diagnostics.length)));
@@ -138,16 +166,20 @@ export function buildSchematicGraph(module, options = {}) {
       title: (builtinCell && cellKind.source === "builtin" && builtinCellTitle(builtinCell)) || getCellTitle(cell, cellKind),
       subtitle: cell.typeDisplayName || cell.type,
       pinDirections,
+      ...(cell.pins.some((pin) => {
+        const endpoints = pinEndpoints.get(pin);
+        return endpoints.length > 1 || endpoints.some((endpoint) =>
+          endpoint.unresolved || endpoint.name !== pin.net || endpoint.pin !== (pin.pinDisplayName || pin.pin));
+      }) ? { pinEndpoints: cell.pins.flatMap((pin) => pinEndpoints.get(pin)) } : {}),
       portDescriptors: cell.pins.flatMap((pin) => {
         const pinName = pin.pinDisplayName || pin.pin;
         const rule = pinDirections[pinName] || pinDirections[pin.pin] || inferPinDirection(pin.pin, cell.type);
-        const endpoints = getPinConnectionEndpoints(pin);
+        const endpoints = pinEndpoints.get(pin);
         return (endpoints.length ? endpoints : [{ pin: pinName }]).map((endpoint) => ({
           pin: endpoint.pin,
           rawPin: pin.pin,
-          ...(options.builtinCellRecognition !== false && !endpoints.length ? {
-            connectionIssue: getPinConnectionIssue(pin, endpoints)
-          } : {}),
+          ...(options.builtinCellRecognition !== false && (endpoint.connectionIssue || !endpoints.length)
+            ? { connectionIssue: getPinConnectionIssue(pin, endpoints) } : {}),
           direction: rule.direction,
           role: rule.role,
           side: rule.side || (rule.direction === "output" ? "right" : "left")
@@ -163,7 +195,8 @@ export function buildSchematicGraph(module, options = {}) {
     applyNodePropertyOverrides(node, overrides);
 
     for (const pin of cell.pins) {
-      for (const reference of getPinConnectionEndpoints(pin)) {
+      for (const reference of pinEndpoints.get(pin)) {
+        if (reference.unresolved) continue;
         const net = reference.name;
         const pinDirection = pinDirections[pin.pinDisplayName || pin.pin] ||
           inferPinDirection(pin.pin, cell.type);
@@ -186,39 +219,42 @@ export function buildSchematicGraph(module, options = {}) {
     }
   }
 
-  for (const assign of module.assigns) {
+  for (const { assign, connection, sourceId, identity } of assignLanes) {
+    const { lhs, rhs } = connection || {};
     const node = addNode({
-      id: makeNodeId("assign", `${assign.lhs}:${assign.rhs}`),
+      id: makeNodeId("assign", identity),
       kind: "assign",
       gateKind: "alias",
       inferenceSource: "assign",
-      label: assign.lhsDisplayName || assign.lhs,
+      label: lhs?.displayName || assign.lhsDisplayName || assign.lhs,
       title: "ALIAS",
       subtitle: "assign alias",
+      sourceAssignId: sourceId,
+      assignConnections: connection ? [{ ...connection, inputPin: "I", outputPin: "Z" }] : [],
       ref: assign
     });
     applyNodePropertyOverrides(node, overrides);
 
-    addLoad(assign.rhs, {
-      nodeId: node.id,
-      pin: "I",
-      source: "assign"
-    });
-    addDriver(assign.lhs, {
-      nodeId: node.id,
-      pin: "Z",
-      source: "assign"
-    });
+    if (!lhs || !rhs || connection.unresolved || lhs.unresolved || rhs.unresolved) continue;
+    addLoad(rhs.name, { nodeId: node.id, pin: "I", source: "assign" });
+    addDriver(lhs.name, { nodeId: node.id, pin: "Z", source: "assign" });
   }
 
   for (const [net, netLoads] of loads.entries()) {
+    const endpoint = endpointByName.get(net);
+    const displayName = endpoint?.displayName || getNetDisplayName(module, net);
     const netDrivers = drivers.get(net) || [createImplicitDriver(
-      module, graph, addNode, net, overrides, makeNodeId, netKindByName
+      module, graph, addNode, net, overrides, makeNodeId, netKindByName, endpoint
     )];
     if (netDrivers.length > 1) {
       graph.diagnostics.push({
         severity: "warning",
-        message: `Net ${getNetDisplayName(module, net)} has multiple drivers`,
+        code: "net-multiple-drivers",
+        message: `Net ${displayName} has multiple drivers`,
+        net,
+        signal: endpoint?.rootName,
+        bitIndex: endpoint?.bitIndex,
+        span: endpoint?.span,
         driverCount: netDrivers.length
       });
     }
@@ -230,7 +266,7 @@ export function buildSchematicGraph(module, options = {}) {
           source: driver.nodeId,
           target: load.nodeId,
           net,
-          label: getNetDisplayName(module, net),
+          label: displayName,
           sourcePin: driver.pin,
           targetPin: load.pin
         });
@@ -238,7 +274,7 @@ export function buildSchematicGraph(module, options = {}) {
     }
   }
 
-  annotateGraphMetadata(graph, module);
+  annotateGraphMetadata(graph, pinEndpoints);
   const netAttributes = collectNetAttributes(module);
   if (Object.keys(netAttributes).length > 0) {
     graph.netAttributes = netAttributes;
@@ -247,52 +283,7 @@ export function buildSchematicGraph(module, options = {}) {
   return graph;
 }
 
-function collectReferencedNets(module) {
-  return new Set([
-    ...module.cells.flatMap((cell) => cell.pins.flatMap((pin) => getPinNetReferences(pin).map((ref) => ref.name))),
-    ...module.assigns.flatMap((assign) => [assign.lhs, assign.rhs])
-  ].filter(Boolean));
-}
-
-function expandPortEndpoints(port, referencedNets, graph, knownLimitNets) {
-  const range = port.range;
-  if (!range) return [port];
-  if (!isExpandableRange(range.msb, range.lsb)) {
-    if (!knownLimitNets.has(port.name)) {
-      graph.diagnostics.push(vectorRangeDiagnostic(graph.moduleName, port.name, range.msb, range.lsb, port.span));
-    }
-    return [port];
-  }
-
-  const step = range.msb <= range.lsb ? 1 : -1;
-  const bits = [];
-  for (let index = range.msb; ; index += step) {
-    const bitName = `${port.name}[${index}]`;
-    const bitAttributes = Array.isArray(port.attributes) && port.attributes.length
-      ? port.attributes.filter((attr) => !attr.bitTarget || attr.bitTarget === bitName)
-      : null;
-    bits.push({
-      ...port,
-      ...(bitAttributes ? { attributes: bitAttributes } : {}),
-      name: bitName,
-      displayName: `${port.displayName}[${index}]`,
-      parentName: port.name,
-      bitIndex: index
-    });
-    if (index === range.lsb) break;
-  }
-
-  const referencedBits = bits.filter((bit) => referencedNets.has(bit.name));
-  if (referencedNets.has(port.name) && referencedBits.length === 0) {
-    return [port];
-  }
-  if (referencedNets.has(port.name)) {
-    bits.push(port);
-  }
-  return bits;
-}
-
-function annotateGraphMetadata(graph, module) {
+function annotateGraphMetadata(graph, pinEndpoints) {
   const fanoutByNodeId = new Map();
   for (const edge of graph.edges) {
     fanoutByNodeId.set(edge.source, (fanoutByNodeId.get(edge.source) || 0) + 1);
@@ -301,13 +292,11 @@ function annotateGraphMetadata(graph, module) {
     if (node.kind !== "cell") {
       continue;
     }
-    const outputNets = uniqueValues((node.ref?.pins || [])
-      .filter((pin) => {
-        const pinName = pin.pinDisplayName || pin.pin;
-        const direction = node.pinDirections?.[pinName]?.direction;
-        return direction === "output" || direction === "inout";
-      })
-      .flatMap((pin) => getPinNetReferences(pin).map((ref) => ref.displayName || getNetDisplayName(module, ref.name))));
+    const outputNets = uniqueValues(node.ref.pins.flatMap((pin) => {
+      const direction = node.pinDirections?.[pin.pinDisplayName || pin.pin]?.direction;
+      return direction === "output" || direction === "inout"
+        ? pinEndpoints.get(pin).map((endpoint) => endpoint.displayName || endpoint.name) : [];
+    }));
     const fanout = fanoutByNodeId.get(node.id) || 0;
     node.metadata = {
       cellType: node.subtitle || "-",
@@ -374,23 +363,29 @@ function normalizeGraphOverrides(overrides) {
   };
 }
 
-function createImplicitDriver(module, graph, addNode, net, overrides, makeNodeId = makeId, netKindByName = null) {
-  const constant = isConstantNet(net, netKindByName);
+function createImplicitDriver(module, graph, addNode, net, overrides, makeNodeId, netKindByName, endpoint) {
+  const constant = endpoint?.literal ?? isConstantNet(net, netKindByName);
+  const displayName = endpoint?.displayName || getNetDisplayName(module, net);
   const kind = constant ? "constant" : "implicit";
   const node = addNode({
     id: makeNodeId(kind, net),
     kind,
-    label: getNetDisplayName(module, net),
+    label: displayName,
     title: constant ? "CONST" : "IMPLICIT",
     order: -1,
-    ref: { name: net, displayName: getNetDisplayName(module, net) }
+    ref: { name: net, displayName, ...(endpoint?.rootName ? { rootName: endpoint.rootName } : {}) }
   });
   applyNodePropertyOverrides(node, overrides);
 
   if (!constant) {
     graph.diagnostics.push({
       severity: "warning",
-      message: `Net ${getNetDisplayName(module, net)} has no explicit driver`
+      code: "net-unresolved-driver",
+      message: `Net ${displayName} has no explicit driver`,
+      net,
+      signal: endpoint?.rootName,
+      bitIndex: endpoint?.bitIndex,
+      span: endpoint?.span
     });
   }
 
@@ -418,14 +413,14 @@ export function makeId(prefix, value) {
   return `${prefix}:${safe}`;
 }
 
-function buildNodeIdentityGroups(module, expandedPortsByName, referencedNets) {
+function buildNodeIdentityGroups(module, expandedPortsByName, referencedNets, assignLanes) {
   const valuesByPrefix = new Map([
     ["input", module.ports.flatMap((port) => (expandedPortsByName.get(port.name) || [])
       .filter((item) => item.direction === "input" || item.direction === "inout").map((item) => item.name))],
     ["output", module.ports.flatMap((port) => (expandedPortsByName.get(port.name) || [])
       .filter((item) => item.direction === "output" || item.direction === "inout").map((item) => item.name))],
     ["cell", module.cells.map((cell) => cell.instance)],
-    ["assign", module.assigns.map((assign) => `${assign.lhs}:${assign.rhs}`)],
+    ["assign", assignLanes.map(({ identity }) => identity)],
     ["implicit", [...module.nets.map((net) => net.name), ...referencedNets]],
     ["constant", [...referencedNets]]
   ]);
