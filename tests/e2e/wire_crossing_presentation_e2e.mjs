@@ -14,7 +14,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   // Inject at the new lazy display reader, after successful scene preparation.
   await page.route("**/wire_junction_display.js", async route => {
     const response = await route.fetch();
-    const body = (await response.text()).replace("return (wire) => {", `return (wire) => {
+    const body = (await response.text()).replace("const readPath = (wire) => {", `const readPath = (wire) => {
       if (globalThis.__failJunctionRead) throw new Error("fixture junction read failed", { cause: new Error("fixture geometry cause") });`);
     await route.fulfill({ response, body });
   });

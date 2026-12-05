@@ -45,7 +45,7 @@ test("the MUL fixture exposes four useful definition rows and retains all infere
   assert.equal(inspection.definitionRows.length, 16);
   assert.deepEqual(inspection.definitionPresentation.details, inspection.definitionRows);
   const markup = renderObjectDetails(inspection);
-  assert.match(markup, /<details><summary>Inference details<\/summary>/);
+  assert.match(markup, /<details data-inspector-inference-details><summary>Inference details<\/summary>/);
   assert.match(markup, /<dt>Profile<\/dt><dd><code>verilog\.integral-expression\.v1/);
   assert.match(markup, /<dt>Pin A<\/dt>/);
 });

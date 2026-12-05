@@ -79,7 +79,7 @@ export function renderObjectAttributesSection(inspection) {
     blocks.push(`<section class="connection-section attributes-section">
       <h3>Definition &amp; inference</h3>
       ${overview.length ? `<dl class="stats-list">${renderDefinitionRows(overview)}</dl>` : ""}
-      ${details.length ? `<details><summary>Inference details</summary>
+      ${details.length ? `<details data-inspector-inference-details><summary>Inference details</summary>
         <dl class="stats-list">${renderDefinitionRows(details)}</dl>
       </details>` : ""}
     </section>`);

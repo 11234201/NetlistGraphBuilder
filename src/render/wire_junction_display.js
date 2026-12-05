@@ -16,11 +16,11 @@ export function getWireJunctionRadius(wire) {
  * A display-only gap keeps a foreign wire from appearing connected to a dot.
  * The original continuous path remains the hit area. Routes and membership
  * are never changed. Index only dots and produce paths lazily with the scene.
- * Overlapping dots from different physical routes cannot be disambiguated
- * this way; those unsupported geometries retain the legacy presentation.
+ * Reduce enlarged dots where the default size still separates them.
+ * Dots that touch at the default size retain the legacy presentation.
  */
 export function createJunctionPathReader(wires) {
-  const points = [], seen = new Map();
+  const points = [], byOwner = new Map();
   let maximumRadius = WIRE_JUNCTION_RADIUS;
   for (const wire of wires) {
     for (const point of wire.junctions || []) {
@@ -28,22 +28,32 @@ export function createJunctionPathReader(wires) {
       // quantization. Touching dots are as ambiguous as overlapping dots.
       const radius = getWireJunctionRadius(wire);
       const rendered = {x:round(point.x), y:round(point.y), owner:wire.physicalOwner, radius};
-      const key = `${rendered.x}:${rendered.y}`;
-      if (!seen.has(rendered.owner)) seen.set(rendered.owner, new Set());
-      if (seen.get(rendered.owner).has(key)) continue;
-      seen.get(rendered.owner).add(key);
+      const key = pointKey(rendered);
+      if (!byOwner.has(rendered.owner)) byOwner.set(rendered.owner, new Map());
+      const pointByPosition = byOwner.get(rendered.owner);
+      if (pointByPosition.has(key)) continue;
+      pointByPosition.set(key, rendered);
       points.push(rendered);
       maximumRadius = Math.max(maximumRadius, radius);
     }
   }
   if (points.length === 0) return () => null;
   const index = new JunctionPointIndex(points);
+  const reduced = new Set();
   for (const point of points) {
-    const separate = index.visit(pointBox(point, point.radius + maximumRadius), point.owner, (other) =>
-      !junctionsTouch(point, other));
+    const separate = index.visit(pointBox(point, point.radius + maximumRadius), point.owner, (other) => {
+      if (junctionsTouch(point, other, WIRE_JUNCTION_RADIUS * 2)) return false;
+      if (junctionsTouch(point, other, point.radius + other.radius)) {
+        if (point.radius > WIRE_JUNCTION_RADIUS) reduced.add(point);
+        if (other.radius > WIRE_JUNCTION_RADIUS) reduced.add(other);
+      }
+    });
     if (!separate) return null;
   }
-  return (wire) => {
+  // Evaluate every pair against the same nominal sizes before adjusting paint.
+  // The range index holds these records by coordinate and owner, which stay fixed.
+  for (const point of reduced) point.radius = WIRE_JUNCTION_RADIUS;
+  const readPath = (wire) => {
     const paintPoints = wire.paintPoints || wire.points;
     const width = wire.appearance?.strokeWidth;
     const margin = Number.isFinite(width) ? Math.max(FOREIGN_STROKE_MARGIN, width / 2 + FOREIGN_STROKE_MARGIN / 2)
@@ -107,6 +117,13 @@ export function createJunctionPathReader(wires) {
     }
     return parts.join(" ");
   };
+  readPath.radiusFor = (wire, point) => byOwner.get(wire.physicalOwner)?.get(pointKey(point))?.radius
+    ?? getWireJunctionRadius(wire);
+  return readPath;
+}
+
+function pointKey(point) {
+  return `${round(point.x)}:${round(point.y)}`;
 }
 
 function pointBox(point, padding) {
@@ -116,12 +133,12 @@ function pointBox(point, padding) {
     top:(y - radius) / DISPLAY_SCALE, bottom:(y + radius) / DISPLAY_SCALE};
 }
 
-function junctionsTouch(a, b) {
+function junctionsTouch(a, b, sumOfRadii) {
   // Integer display units also keep shifted tangent pairs (e.g. 2.8/8.4)
   // from escaping the test through floating-point subtraction or box edges.
   const dx = Math.round(a.x * DISPLAY_SCALE) - Math.round(b.x * DISPLAY_SCALE);
   const dy = Math.round(a.y * DISPLAY_SCALE) - Math.round(b.y * DISPLAY_SCALE);
-  const sum = Math.round((a.radius + b.radius) * DISPLAY_SCALE);
+  const sum = Math.round(sumOfRadii * DISPLAY_SCALE);
   return dx * dx + dy * dy <= sum * sum;
 }
 

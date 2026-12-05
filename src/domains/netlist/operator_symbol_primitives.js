@@ -4,6 +4,7 @@ import { resolvePositionedNetlistNodeSymbol } from "./netlist_symbol_strategy.js
 
 const controls = new Set(["clock", "enable", "reset", "set", "select", "shift"]);
 const multiOutput = new Set(["FA", "HA", "ADDC", "TADD"]);
+const compactNotationFontSize = 19;
 const dffRoleLabels = new Map([
   ["data", "D"], ["clock", "CLK"], ["reset", "RST"], ["set", "SET"], ["enable", "EN"],
   ["result", "Q"], ["inverted-result", "QN"]
@@ -43,8 +44,7 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.oper
   const captionX = node.x + node.width * (reduction ? 0.35 : 0.5);
   const captionY = node.y + (compact ? node.height / 2 : trapezoid || reduction ? node.height / 2 - 4 : 20);
   const captionWidth = reduction || trapezoid ? node.width * 0.55 : node.width - 18;
-  const captions = compact ? [text("gate-kind operator-notation", caption, captionX, captionY,
-    Math.min(node.width, node.height) - 8, "middle", { "dominant-baseline": "central" })]
+  const captions = compact ? [compactCaption(node, caption, captionX, captionY)]
     : [text("gate-kind", caption, captionX, captionY, captionWidth)];
   if (!compact && node.label) {
     const labelY = reduction || trapezoid ? captionY + 15
@@ -62,6 +62,15 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.oper
     ...controlLabels.map(label => label.text)].filter(Boolean).join("; ");
   return Object.freeze({ family, status, statusLabel, shape, conventional, symbol, widthLabel, accessibleLabel, pinLabels,
     body: createBody(node, family, shape, conventional, ports), captions: Object.freeze(captions), labels: Object.freeze(labels) });
+}
+
+function compactCaption(node, value, x, y) {
+  const diameter = Math.min(node.width, node.height);
+  const fontSize = Math.min(compactNotationFontSize, diameter / 2);
+  const glyphWidth = fontSize * (node.hasExplicitTitle ? 1 : 0.63);
+  const attributes = { "dominant-baseline": "central",
+    ...(fontSize < compactNotationFontSize ? { style: `font-size: ${fontSize}px` } : {}) };
+  return text("gate-kind operator-notation", value, x, y, diameter - 8, "middle", attributes, glyphWidth);
 }
 
 function getDffPinLabels(ports) {
@@ -192,10 +201,11 @@ function describeControl(role, properties) {
   return role.replaceAll("-", " ");
 }
 
-function text(className, value, x, y, available, anchor = "middle", attributes = {}) {
+function text(className, value, x, y, available, anchor = "middle", attributes = {},
+  glyphWidth = className.startsWith("gate-kind") ? 8 : 5.5) {
   const content = boundedText(value), space = Math.max(1, available);
   return svgElement("text", { class: className, x: round(x), y: round(y), "text-anchor": anchor,
-    ...(content.length * (className.startsWith("gate-kind") ? 8 : 5.5) > space
+    ...(content.length * glyphWidth > space
       ? { textLength: round(space), lengthAdjust: "spacingAndGlyphs" } : {}), ...attributes }, [svgText(content)]);
 }
 function width(value) { return Number.isSafeInteger(value) && value > 0 ? String(value) : "?"; }

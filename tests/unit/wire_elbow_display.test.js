@@ -68,6 +68,37 @@ test("bus junction size and clearance share the drawn radius while scalar values
   assert.match(svg, /class="wire" d="M 50 0 L 50 42\.8 M 50 57\.2 L 50 100"/);
   const bus = { physicalOwner: "bus", points: [], junctions: [p(0, 0)], appearance: { strokeWidth: 3 } };
   const scalar = (distance) => ({ physicalOwner: "scalar", points: [], junctions: [p(distance, 0)] });
-  assert.equal(createJunctionPathReader([bus, scalar(6.84)]), null);
-  assert.equal(typeof createJunctionPathReader([bus, scalar(6.9)]), "function");
+  assert.equal(createJunctionPathReader([bus, scalar(5.64)]), null);
+  const touchingAtNominalSize = createJunctionPathReader([bus, scalar(6.84)]);
+  assert.equal(touchingAtNominalSize.radiusFor(bus, p(0, 0)), 2.8);
+  const separateAtNominalSize = createJunctionPathReader([bus, scalar(6.9)]);
+  assert.equal(separateAtNominalSize.radiusFor(bus, p(0, 0)), 4);
+});
+
+test("enlarged dots on legally separated buses shrink locally without adding legacy bridges", () => {
+  const bus = (net, y, x = 50) => [
+    { ...line(`${net}:first`, [p(0, y), p(x, y)], 8), source: net, net },
+    { ...line(`${net}:end`, [p(0, y), p(120, y)], 8), source: net, net }
+  ];
+  const fixture = distance => graphFor([
+    ...bus("a", 50), ...bus("b", 50 + distance), ...bus("distant", 130, 80),
+    line("unrelated", [p(80, 20), p(80, 120)]),
+    line("clipped", [p(50, 20), p(50, 100)])
+  ]);
+  const graph = fixture(6), before = structuredClone(graph);
+  const assertAdaptive = svg => {
+    assert.match(svg, /class="wire-junction" cx="50" cy="50" r="2.8"/);
+    assert.match(svg, /class="wire-junction" cx="50" cy="56" r="2.8"/);
+    assert.match(svg, /class="wire-junction" cx="80" cy="130" r="4"/);
+    assert.match(svg, /class="wire-hit-area" d="M 50 20 L 50 100"/);
+    assert.match(svg, /class="wire" d="M 50 20 L 50 44 M 50 62 L 50 100"/);
+    assert.doesNotMatch(svg, /class="wire-bridge"/);
+  };
+  assertAdaptive(renderSchematicSvg(graph));
+  assertAdaptive(renderSchematicSvg({ ...graph, wireRoutes: graph.wireRoutes.toReversed() }));
+  assertAdaptive(createStandaloneSvg(renderSchematicSvg(graph)));
+  assert.deepEqual(graph, before);
+  const ambiguous = renderSchematicSvg(fixture(5.64));
+  assert.match(ambiguous, /class="wire-junction" cx="50" cy="55.6" r="2.8"/);
+  assert.match(ambiguous, /class="wire-bridge"/);
 });

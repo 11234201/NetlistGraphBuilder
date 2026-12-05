@@ -156,14 +156,14 @@ function createCellPrimitive(node, presentationPolicy) {
     children.push(title(`${node.subtitle}: ${node.label}${node.metadataText ? `; ${node.metadataText}` : ""}${navigationHint}`));
   }
   if (operator) {
+    const timingBadge = createTimingBadge(node, x, y, width, height);
     children.push(title(operator.accessibleLabel), operator.body,
       ...createPortPrimitives(node, { operatorShape: operator.shape, portLabels: operator.pinLabels }),
-      ...operator.captions, ...operatorPresentationLabels(operator, node));
-    const timingBadge = createTimingBadge(node, x, y, width, height);
+      ...operatorPresentationLabels(operator, node, timingBadge));
     if (timingBadge) children.push(timingBadge);
     return svgElement("g", attributes, children);
   }
-  const outline = useConventionalSymbol ? conventionalGateOutline(gateKind, x, y, width, height) : null;
+  const outline = useConventionalSymbol ? conventionalGateOutline(node, x, y, width, height) : null;
   children.push(outline ? createConventionalGateShape(outline) : svgElement("rect", { class: "node-shape", x, y, width, height }));
   children.push(...createPortPrimitives(node, { outline }));
   const timingBadge = useConventionalSymbol ? null : createTimingBadge(node, x, y, width, height);
@@ -193,18 +193,31 @@ function createCellPrimitive(node, presentationPolicy) {
   return svgElement("g", attributes, children);
 }
 
-function operatorPresentationLabels(operator, node) {
-  const badgeLines = getTimingBadgeLines(node);
+function operatorPresentationLabels(operator, node, timingBadge) {
+  const labels = [...operator.captions, ...operator.labels];
   const badgePosition = node.timing?.badgePosition || "bottom-right";
-  if (!badgeLines.length || !badgePosition.startsWith("bottom")) return operator.labels;
-  const baselineAboveBadge = node.y + node.height - 12 * (badgeLines.length + 1);
-  return operator.labels.map(label => label.children?.[0]?.value === operator.widthLabel
-    ? svgElement(label.tag, { ...label.attributes, y: round(Math.min(label.attributes.y, baselineAboveBadge)) }, label.children)
-    : label);
+  if (!timingBadge || !badgePosition.startsWith("bottom")) return labels;
+  const baselineAboveBadge = node.y + node.height - 12 * (timingBadge.children.length + 1);
+  return labels.map(label => {
+    const dffInstance = operator.pinLabels && label.attributes.class === "node-label";
+    const widthSummary = label.attributes.class === "node-meta" && label.children?.[0]?.value === operator.widthLabel;
+    if (!dffInstance && !widthSummary) return label;
+    const baseline = dffInstance ? Math.max(operator.captions[0].attributes.y + 14, baselineAboveBadge) : baselineAboveBadge;
+    return svgElement(label.tag, { ...label.attributes, y: round(Math.min(label.attributes.y, baseline)) }, label.children);
+  });
 }
 
-function conventionalGateOutline(gateKind, left, y, width, height) {
-  const inset = Math.min(12, Math.max(5, width * 0.08), height / 4);
+function conventionalGateOutline(node, left, y, width, height) {
+  const { gateKind } = node;
+  let inset = Math.min(12, Math.max(5, width * 0.08), height / 4);
+  // An Adjust resize can put the outer inputs closer to the top or bottom
+  // than the nominal outline inset. Keep their horizontal entry rows on it.
+  for (const port of node.ports || []) {
+    if (port.direction === "output" || port.side === "top" || port.side === "bottom") continue;
+    const pinY = round(node.y + port.y);
+    const clearance = Math.min(pinY - y, y + height - pinY);
+    if (clearance >= 0) inset = Math.min(inset, clearance);
+  }
   const face = gateKind === "buf" || gateKind === "inv" ? "triangle"
     : gateKind === "and" || gateKind === "nand" ? "ellipse" : "curve";
   return { gateKind, face, width, left, right: left + width, top: y + inset, bottom: y + height - inset,

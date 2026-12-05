@@ -93,7 +93,7 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.deepEqual(await definition.locator(":scope > dl > dd").allTextContents(), [
     "a[0:7] * b[7:0]", String.raw`\w[0] [7:0]`, "8-bit unsigned", "Line 12, column 26"
   ]);
-  const evidence = definition.locator("details");
+  const evidence = definition.locator("[data-inspector-inference-details]");
   assert.equal(await evidence.evaluate(element => element.open), false);
   assert.equal(await evidence.locator("dl").isVisible(), false);
   await evidence.getByText("Inference details", { exact: true }).press("Enter");
@@ -101,6 +101,18 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.equal(await evidence.locator("dt").count(), 16);
   assert.match(await evidence.locator("dl").textContent(), /verilog\.integral-expression\.v1/);
   assert.match(await evidence.locator("dl").textContent(), /Pin Y.*Verilog operator rule/);
+
+  await page.locator("#adjustLayoutButton").click();
+  assert.equal(await evidence.evaluate(element => element.open), true, "Adjust refresh keeps the same object's details open");
+  await reveal(symbols);
+  const nextSymbolMode = await symbols.inputValue() === "rectangle" ? "conventional" : "rectangle";
+  await symbols.selectOption(nextSymbolMode);
+  await page.locator("#statusBar").filter({ hasText: `Gate symbols: ${nextSymbolMode}` }).waitFor();
+  assert.equal(await evidence.evaluate(element => element.open), true, "symbol refresh keeps the same object's details open");
+  await canvas.locator('.node[data-kind="input"]').first().locator(".node-shape").click();
+  await evidence.waitFor({ state: "detached" });
+  await family(canvas, "MUL").locator(".node-shape").click();
+  assert.equal(await evidence.evaluate(element => element.open), false, "a new selection starts with collapsed inference details");
   assert.deepEqual(errors, []);
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });

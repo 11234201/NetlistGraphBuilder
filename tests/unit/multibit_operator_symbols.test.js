@@ -116,6 +116,24 @@ test("logical, bitwise and reduction captions remain distinct and reduction has 
   assert.equal(create(makeInfo("NEX", { A: 8, B: 4, Y: 1 })).result.symbol, "!==");
 });
 
+test("arithmetic shift notation fits narrow and shallow Adjust bounds in both symbol modes", () => {
+  const operatorInfo = { ...makeInfo("SSHR", { A: 32, B: 5, Y: 32 }), provenance: "premapped" };
+  const node = makeNode(operatorInfo);
+  for (const gateSymbolMode of ["rectangle", "conventional"]) {
+    const caption = (width, height) => createOperatorSymbolPrimitives({
+      node: { ...node, width, height, ports: buildNodePorts(node, { width, height }) }, operatorInfo, gateSymbolMode
+    }).captions[0];
+    const normal = caption(48, 48);
+    assert.equal(normal.children[0].value, ">>>");
+    assert.equal(normal.attributes.style, undefined);
+    assert.equal(normal.attributes.textLength, undefined);
+    assert.equal(caption(32, 48).attributes.textLength, 24);
+    const shallow = caption(48, 12);
+    assert.equal(shallow.attributes.style, "font-size: 6px");
+    assert.equal(shallow.attributes.textLength, 4);
+  }
+});
+
 test("sequential symbols show only evidenced clock/reset properties and retain vector data width", () => {
   const widths = { clocked_on: 1, next_state: 16, clear: 1, Q: 16 };
   const uncertain = create(makeInfo("ADFFR_PN", widths, { outputs: ["Q"] })).result;
@@ -168,6 +186,26 @@ test("DFF with known pin roles shows one caption per pin and keeps raw marker id
   const dataLabel = literalBrace.children.find(child => child.attributes?.class === "pin-label" &&
     /^D/.test(child.children[0].value));
   assert.equal(dataLabel.children[0].value, "D [16]");
+});
+
+test("DFF instance caption clears stacked bottom timing badges", () => {
+  const widths = { clocked_on: 1, next_state: 1, Q: 1, QN: 1 };
+  const operatorInfo = makeInfo("DFF", widths, { outputs: ["Q", "QN"] });
+  const node = { ...makeNode(operatorInfo), operatorInfo };
+  const badges = Object.keys(widths).map((pin, index) => ({ pin, metric: "slack", value: index * 0.25 }));
+  for (const gateSymbolMode of ["rectangle", "conventional"]) {
+    const presentation = { gateSymbolMode };
+    const bottom = createNetlistNodePrimitive({ ...node, timing: { badges } }, presentation);
+    const top = createNetlistNodePrimitive({ ...node, timing: { badges, badgePosition: "top-right" } }, presentation);
+    const untimed = createNetlistNodePrimitive(node, presentation);
+    const get = (primitive, className) => primitive.children.find(item => item.attributes?.class === className);
+    const bottomCaption = get(bottom, "node-label");
+    const badge = get(bottom, "timing-badge timing-badge-bottom-right");
+    assert.equal(badge.children.length, 4);
+    assert.ok(bottomCaption.attributes.y + 12 <= badge.attributes.y);
+    assert.ok(bottomCaption.attributes.y >= get(bottom, "gate-kind").attributes.y + 14);
+    assert.deepEqual(get(top, "node-label"), get(untimed, "node-label"));
+  }
 });
 
 test("escaped DFF pins keep raw identities, whole-vector width and individual slot labels", async () => {

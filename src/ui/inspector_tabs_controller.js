@@ -29,6 +29,7 @@ export function createInspectorTabsController({
   let scrollTop = 0;
   let disposed = false;
   let observedSummary = null;
+  let inferenceDetails = null;
   let summaryHeight = null;
   let pendingScroll = false;
   const fallbackMeasure = createLatestFrameScheduler(() => {
@@ -85,6 +86,13 @@ export function createInspectorTabsController({
     observer?.disconnect();
     const summary = container.querySelector("[data-inspector-summary]");
     const nextIdentity = summary?.dataset.selectionIdentity || null;
+    const nextInferenceDetails = container.querySelector("[data-inspector-inference-details]");
+    // The old native disclosure still owns its open state after the markup
+    // is detached. Carry it over only when refreshing the same selected object.
+    if (nextIdentity && nextIdentity === identity && inferenceDetails && nextInferenceDetails && nextInferenceDetails !== inferenceDetails) {
+      nextInferenceDetails.open = inferenceDetails.open;
+    }
+    inferenceDetails = nextInferenceDetails;
     if (nextIdentity !== identity) {
       identity = nextIdentity;
       scrollTop = 0;
@@ -207,6 +215,7 @@ export function createInspectorTabsController({
       summaryObserver?.disconnect();
       fallbackMeasure.cancel();
       observedSummary = null;
+      inferenceDetails = null;
       container.style?.removeProperty("--inspector-summary-height");
       container.removeEventListener("click", handleClick);
       container.removeEventListener("keydown", handleKeydown);

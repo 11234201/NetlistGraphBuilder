@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { getNodeOverrideGeometry } from "../../src/layout/positionedRouting.js";
 import { createSchematicScene } from "../../src/render/svgRenderer.js";
 import { createNetlistScene, renderSchematicSvg } from "../../src/domains/netlist/netlist_scene.js";
 import {
@@ -170,6 +171,25 @@ test("wide OR-family leads reach the concave silhouette and retain the positione
     assert.deepEqual(leads[0].attributes, { class: "gate-port-lead", x1: 40, y1: 80, x2: 76, y2: 80 }, gateKind);
     const markers = entry => entry.children.filter(child => child.tag === "circle").map(child => child.attributes);
     assert.deepEqual(markers(conventional), markers(rectangle), gateKind);
+  }
+});
+
+test("compressing a conventional gate keeps the outer input pins on its silhouette", () => {
+  const gate = { id: "cell:u", label: "u", kind: "cell", x: 40, y: 30,
+    portDescriptors: Array.from({ length: 5 }, (_, index) => ({ pin: `A${index}`, direction: "input" })) };
+  for (const gateKind of ["and", "xor"]) {
+    const node = getNodeOverrideGeometry({ ...gate, gateKind }, null, { width: 128, height: 24 }, 36);
+    const before = structuredClone(node);
+    const primitive = createNetlistNodePrimitive(node, { gateSymbolMode: "conventional" });
+    const svg = serializeSvgPrimitive(primitive);
+    // At the outer anchor rows, the left contour must touch the actual pins.
+    assert.match(svg, /class="node-shape" d="M 40 34 /);
+    assert.match(svg, / 40 50(?: | Z)/);
+    assert.match(svg, /class="pin-dot" cx="40" cy="34"/);
+    assert.match(svg, /class="pin-dot" cx="40" cy="50"/);
+    const leads = primitive.children.filter(item => item.attributes.class === "gate-port-lead");
+    assert.deepEqual(leads.map(({ attributes }) => attributes.y1), gateKind === "xor" ? [38, 42, 46] : []);
+    assert.deepEqual(node, before);
   }
 });
 

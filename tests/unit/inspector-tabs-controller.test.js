@@ -24,6 +24,7 @@ function fixture() {
   const summaryButton = element();
   let panels = [element({ inspectorSection: "connections" }), element({ inspectorSection: "timing" })];
   let summary = element({ selectionIdentity: "module-a:u0" });
+  let inferenceDetails = null;
   let summaryHeight = null;
   let measurements = 0;
   const label = { textContent: "u0" };
@@ -42,7 +43,8 @@ function fixture() {
   } };
   container.insertBefore = (value) => { nav = value; };
   container.querySelector = (selector) => selector === "[data-inspector-summary]" ? summary
-    : selector === "[data-inspector-tabs]" ? nav : selector === "[data-inspector-copy-status]" ? status : null;
+    : selector === "[data-inspector-tabs]" ? nav : selector === "[data-inspector-copy-status]" ? status
+      : selector === "[data-inspector-inference-details]" ? inferenceDetails : null;
   container.querySelectorAll = (selector) => selector === "[data-inspector-section]" ? panels : nav?.buttons || [];
   container.contains = () => true;
   let observer;
@@ -58,20 +60,22 @@ function fixture() {
     flush() { for (const [id, callback] of [...frames]) { frames.delete(id); callback(); } },
     panels: () => panels, buttons: () => nav?.buttons || [], observer: () => observer,
     summary: () => summary,
+    inferenceDetails: () => inferenceDetails,
     measurements: () => measurements,
     setSummaryHeight(height) {
       summaryHeight = height;
       summary.getBoundingClientRect = () => { measurements++; return { height: summaryHeight }; };
     },
-    replace(id, available = ["connections", "timing"]) {
+    replace(id, available = ["connections", "timing"], hasInferenceDetails = false) {
       panels = available.map((tab) => element({ inspectorSection: tab }));
       summary = element({ selectionIdentity: id });
       label.textContent = id;
       summary.querySelector = () => label;
+      inferenceDetails = hasInferenceDetails ? { open: false } : null;
       nav = null;
       observer.callback();
     },
-    clear() { summary = null; panels = []; nav = null; observer.callback(); },
+    clear() { summary = null; panels = []; nav = null; inferenceDetails = null; observer.callback(); },
     async click(target, selector) { await container.listeners.get("click")({ target: { closest: (requested) => requested === selector ? target : null } }); }
   };
 }
@@ -101,6 +105,28 @@ test("inspector keeps an applicable tab and same-object scroll across content re
   assert.equal(view.observer().observing, false);
   assert.equal(view.container.listeners.size, 0);
   assert.equal(view.scroll.listeners.size, 0);
+});
+
+test("the native inference disclosure keeps its state only for the same selected identity", () => {
+  const view = fixture();
+  const controller = createInspectorTabsController({ container: view.container, initialTab: "attributes",
+    MutationObserverClass: view.Observer, ...view.scheduler });
+  const panels = ["connections", "attributes"];
+  view.replace("A:module:u0", panels, true);
+  view.inferenceDetails().open = true;
+  view.replace("A:module:u0", panels, true);
+  assert.equal(view.inferenceDetails().open, true);
+  view.inferenceDetails().open = false;
+  view.replace("A:module:u0", panels, true);
+  assert.equal(view.inferenceDetails().open, false);
+  view.inferenceDetails().open = true;
+  view.replace("B:module:u0", panels, true);
+  assert.equal(view.inferenceDetails().open, false);
+  view.inferenceDetails().open = true;
+  view.clear();
+  view.replace("B:module:u0", panels, true);
+  assert.equal(view.inferenceDetails().open, false);
+  controller.dispose();
 });
 
 test("inspector tab keyboard navigation updates roving focus and one UI preference", () => {
