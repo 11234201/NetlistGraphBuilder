@@ -60,12 +60,12 @@ export function findGraphNetEdges(graph, reference) {
   const edges = graph.edges || [], byId = new Map(edges.map(edge => [edge.id, edge]));
   for (const edge of edges) {
     if (matchesSyntheticBusTrunk(edge, reference)) return [edge];
-    const span = edge.signalSpan;
     if (!(typeof reference === "string" && edge.net === reference) &&
-        !(range && span?.signalId === range.signalId && (range.left === undefined ||
-          Math.max(Math.min(span.left, span.right), Math.min(range.left, range.right)) <=
-          Math.min(Math.max(span.left, span.right), Math.max(range.left, range.right))))) continue;
+        !(range && (spanMatchesRange(edge.signalSpan, range) || spanMatchesRange(edge.sourceSignalSpan, range)))) continue;
     selected.add(edge);
+    // The entire carrier reaches the Split input. Its outgoing taps match
+    // their own source ranges so unused bits do not select narrower branches.
+    if (edge.busAdapterNodeId && edge.sourceBusNet) continue;
     for (const id of edge.logicalEdgeIds || [edge.id]) logical.add(id);
   }
   const mapping = graph.busProjection?.displayEdgeIds || {};
@@ -114,6 +114,12 @@ function signalReference(graph, reference) {
 
 function safeInterval(left, right) {
   return Number.isSafeInteger(left) && Number.isSafeInteger(right) && Number.isSafeInteger(Math.abs(left - right) + 1);
+}
+
+function spanMatchesRange(span, range) {
+  return span?.signalId === range.signalId && (range.left === undefined ||
+    Math.max(Math.min(span.left, span.right), Math.min(range.left, range.right)) <=
+    Math.min(Math.max(span.left, span.right), Math.max(range.left, range.right)));
 }
 
 // An absent occurrence retains the legacy module-definition lookup semantics.

@@ -31,14 +31,20 @@ export function paintSchematicSelection(container, nodeId, netName, { edgeIds = 
   if (netName) {
     const ids = new Set(edgeIds);
     for (const edge of container.querySelectorAll(".edge")) {
-      if (edge.dataset.net === netName || edge.dataset.edgeId && ids.has(edge.dataset.edgeId)) edge.classList.add("is-selected");
+      if (matchesSchematicNet(edge, netName, ids)) edge.classList.add("is-selected");
     }
   }
 }
 
+export function matchesSchematicNet(edge, netName, edgeIds) {
+  const { net, edgeId, sharedEdgeIds } = edge.dataset;
+  return net === netName || edgeIds.has(edgeId) || Boolean(sharedEdgeIds && JSON.parse(sharedEdgeIds).some(id => edgeIds.has(id)));
+}
+
 export function readSchematicConnectionHit(target) {
   return target.closest("[data-bus-tap-net]")?.dataset.busTapNet ??
-    target.closest("[data-bus-common-net]")?.dataset.busCommonNet ?? target.closest("[data-edge-id]")?.dataset.net ?? null;
+    target.closest("[data-bus-common-net]")?.dataset.busCommonNet ??
+    target.closest("[data-wire-hit-net]")?.dataset.wireHitNet ?? target.closest("[data-edge-id]")?.dataset.net ?? null;
 }
 
 function cssEscape(value) {

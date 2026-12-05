@@ -4,11 +4,14 @@ import test from "node:test";
 import { normalizeGraphAliases } from "../../src/analysis/aliasNormalizer.js";
 import { inspectGraphNet } from "../../src/analysis/graphInspector.js";
 import { findGraphNetEdges, resolveGraphSignalRange } from "../../src/domains/netlist/graph_object_refs.js";
+import { inspectNetlistBusAdapter } from "../../src/domains/netlist/netlist_bus_adapter_inspection.js";
 import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
+import { applyWorkspaceGraphTransforms, buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 
 const source = await readFile(new URL("../fixtures/multibit/01_vector_mux.v", import.meta.url), "utf8");
+const concatSource = await readFile(new URL("../fixtures/multibit/04_concat_replicate.v", import.meta.url), "utf8");
 const makeGraph = input => buildSchematicGraph(parseVerilog(input).modules[0]);
 
 test("bus projection bundles adjacent lanes and inserts only needed terminal adapters", () => {
@@ -51,6 +54,52 @@ test("escaped logical nets and projected Join outputs keep separate selectable i
   const visible = { ...logical, nodes: logical.nodes.toReversed(), edges: logical.edges
     .filter(edge => ![trunkId, candidate].includes(edge.net)).toReversed() };
   assert.equal(projectNetlistBuses(visible, logical).edges.find(edge => edge.id === trunkId).net, trunk.net);
+});
+
+test("a whole input bus fans out directly and only its actual slice goes through Split", () => {
+  for (const [text, wholeBits, tapBits, otherBits] of [
+    [concatSource, "[7:0]", "[7:4]", "[3:0]"],
+    [concatSource.replaceAll("a[7:0]", "a[4:11]").replace("[7:0] a", "[4:11] a").replace("a[7:4]", "a[4:7]"),
+      "[4:11]", "[4:7]", "[8:11]"]
+  ]) {
+    const graph = buildWorkspaceGraph(parseVerilog(text).modules[0]);
+    const visible = applyWorkspaceGraphTransforms(graph);
+    const original = structuredClone(visible);
+    const projected = projectNetlistBuses(visible, graph);
+    const port = projected.nodes.find(node => node.kind === "input" && node.ref?.name === "a");
+    const split = projected.nodes.find(node => node.gateKind === "split" && node.busAdapter.nodeId === port.id);
+    const repeatJoin = projected.nodes.find(node => node.gateKind === "join" && node.busWidth === 24);
+    const concatJoin = projected.nodes.find(node => node.gateKind === "join" && node.busWidth === 13);
+    const fanout = projected.edges.filter(edge => edge.source === port.id);
+    const trunk = fanout.find(edge => edge.target === split.id);
+    const outgoingTap = projected.edges.find(edge => edge.source === split.id);
+    const direct = fanout.filter(edge => edge !== trunk);
+    assert.equal(direct.length, 4);
+    assert.ok(fanout.every(edge => edge.sourcePin === port.label && edge.busWidth === 8 && edge.routingNet === trunk.routingNet));
+    assert.equal(trunk.net, `a${wholeBits}`);
+    assert.equal(direct.filter(edge => edge.target === concatJoin.id).length, 1);
+    assert.deepEqual(direct.filter(edge => edge.target === repeatJoin.id).map(edge => edge.targetPin).sort(), ["1", "2", "3"]);
+    assert.deepEqual(split.busAdapter.taps.map(tap => tap.rangeLabel), [tapBits]);
+    assert.equal(outgoingTap.busWidth, 4);
+    assert.equal(outgoingTap.signalSpan.signalId, "y_slice");
+    assert.deepEqual(trunk.logicalEdgeIds, outgoingTap.logicalEdgeIds);
+    assert.ok(direct.every(edge => edge.logicalEdgeIds.every(id => projected.busProjection.displayEdgeIds[id].includes(edge.id) &&
+      !projected.busProjection.displayEdgeIds[id].includes(trunk.id))));
+    assert.ok(findGraphNetEdges(projected, `a${tapBits}`).includes(outgoingTap));
+    assert.ok(!findGraphNetEdges(projected, `a${otherBits}`).includes(outgoingTap));
+    assert.ok(direct.every(edge => findGraphNetEdges(projected, `a${wholeBits}`).includes(edge)));
+    assert.deepEqual(inspectNetlistBusAdapter(projected, split).busMapping.rows.map(row => row.bits), [wholeBits, tapBits]);
+    const joinRows = inspectNetlistBusAdapter(projected, repeatJoin).busMapping.rows;
+    assert.deepEqual(joinRows.slice(1).map(row => [row.bits, row.peerTarget.id]),
+      [["[23:16]", port.id], ["[15:8]", port.id], ["[7:0]", port.id]]);
+    assert.deepEqual(visible, original);
+
+    const permuted = projectNetlistBuses({ ...visible, edges: visible.edges.toReversed(), nodes: visible.nodes.toReversed() }, graph);
+    assert.deepEqual(permuted.nodes.find(node => node.id === split.id).busAdapter, split.busAdapter);
+    assert.deepEqual(permuted.edges.filter(edge => edge.source === port.id || edge.source === split.id)
+      .toSorted((a, b) => a.id.localeCompare(b.id)),
+    [...fanout, outgoingTap].toSorted((a, b) => a.id.localeCompare(b.id)));
+  }
 });
 
 test("a named Split range keeps a separate routing identity from a colliding escaped net", () => {

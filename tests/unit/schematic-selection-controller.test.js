@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createSchematicSelectionController, readSchematicConnectionHit } from "../../src/ui/schematic_selection_controller.js";
+import { createSchematicSelectionController, matchesSchematicNet, readSchematicConnectionHit } from "../../src/ui/schematic_selection_controller.js";
 
 function selectable(kind, data = {}) {
   const classes = new Set([kind, "is-selected"]);
@@ -40,6 +40,14 @@ test("schematic selection controller owns node and net DOM state through restric
 
 test("schematic selection controller validates its bounded dependencies", () => {
   assert.throws(() => createSchematicSelectionController({}), /requires a container/);
+});
+
+test("shared segments match complete logical edge IDs when highlighting a destination branch", () => {
+  const shared = selectable("edge", { net: "a[7:0]", edgeId: "edge:two", sharedEdgeIds: '["edge:two","edge,one"]' });
+  const unrelated = selectable("edge", { net: "y[7:0]", edgeId: "edge:two" });
+  assert.equal(matchesSchematicNet(shared, "y[15:8]", new Set(["edge,one"])), true);
+  assert.equal(matchesSchematicNet(shared, "y[15:8]", new Set(["one"])), false);
+  assert.equal(matchesSchematicNet(unrelated, "y[15:8]", new Set(["edge,one"])), false);
 });
 
 test("schematic pointer hits read tap, bus trunk, and ordinary wire nets", () => {

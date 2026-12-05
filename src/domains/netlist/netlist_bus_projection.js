@@ -1,6 +1,6 @@
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 2;
+export const NETLIST_BUS_PROJECTION_VERSION = 3;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection) return path;
@@ -216,7 +216,8 @@ function formatBusRange({ rootDisplayName, rootName, left, right }) {
 
 function sequenceStep(run, field) {
   const step = run[1]?.[field] - run[0][field];
-  return Math.abs(step) === 1 ? step : 0;
+  return Math.abs(step) === 1 &&
+    run.every((edge, index) => edge[field] === run[0][field] + index * step) ? step : 0;
 }
 
 function firstDefinedPosition(run, field) {
@@ -242,10 +243,16 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph) {
   for (const [key, list] of [...byOutput].sort(([a], [b]) => compare(a, b))) {
     const [nodeId, pin] = JSON.parse(key);
     const width = terminalWidth(nodeId, pin);
+    if (width <= 1 || list.length <= 1) continue;
+    const portFanout = planWholePortFanout(nodesByDisplayId.get(nodeId), width, list, fullGraph);
+    if (portFanout) {
+      if (portFanout.taps.length) insertAdapter("split", nodeId, pin, width, portFanout.taps, portFanout.carrier);
+      continue;
+    }
     // Visible aliases of the same interval share a physical branch identity.
     const ranges = new Set(list.map(({ signalSpan, busWidth, routingNet }) =>
       JSON.stringify([routingNet ?? signalSpan?.signalId, signalSpan?.left, signalSpan?.right, busWidth || 1])));
-    if (width > 1 && ranges.size > 1) insertAdapter("split", nodeId, pin, width, list);
+    if (ranges.size > 1) insertAdapter("split", nodeId, pin, width, list);
   }
   for (const [key, list] of [...byInput].sort(([a], [b]) => compare(a, b))) {
     const [nodeId, pin] = JSON.parse(key);
@@ -258,9 +265,11 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(edge);
   }
-  function insertAdapter(kind, nodeId, pin, width, list) {
+  function insertAdapter(kind, nodeId, pin, width, list, carrier) {
     const split = kind === "split";
-    const id = `bus-${kind}:${terminalKey(nodeId, pin)}`;
+    // The slice-only adapter has different measured geometry from the legacy
+    // full fanout rail. Its identity keeps old Golden overrides off the new box.
+    const id = `bus-${kind}:${terminalKey(nodeId, pin)}${carrier ? ":taps" : ""}`;
     const commonPin = split ? "in" : "out";
     const descriptors = [{ pin: commonPin, direction: split ? "input" : "output", side: split ? "left" : "right", busWidth: width }];
     const taps = [];
@@ -271,17 +280,18 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph) {
       const branchPin = String(index + 1);
       descriptors.push({ pin: branchPin, direction: split ? "output" : "input", side: split ? "right" : "left", busWidth: edge.busWidth || 1 });
       const { signalSpan: span } = edge;
-      const rangeLabel = formatTapRange(span);
-      if (span?.width > 1 && rangeLabel) {
+      const signalRangeLabel = formatTapRange(span);
+      if (span?.width > 1 && signalRangeLabel) {
         edge.routingNet ??= edge.net;
-        edge.net = `${span.signalId}${rangeLabel}`;
+        edge.net = `${span.signalId}${signalRangeLabel}`;
       }
-      taps.push({ pin: branchPin, net: edge.net, signalLabel: edge.label || edge.net, rangeLabel });
+      const rangeLabel = split && edge.sourceSignalSpan ? formatTapRange(edge.sourceSignalSpan) : signalRangeLabel;
+      taps.push({ pin: branchPin, net: edge.net, signalLabel: edge.connectionLabel || edge.label || edge.net, rangeLabel });
       if (split) { edge.source = id; edge.sourcePin = branchPin; }
       else { edge.target = id; edge.targetPin = branchPin; }
     }
     const trunkId = `${id}:trunk`;
-    const span = split ? splitTrunkSpan(sorted, width) : joinTrunkSpan(sorted, width);
+    const span = carrier?.sourceSignalSpan ?? (split ? splitTrunkSpan(sorted, width) : joinTrunkSpan(sorted, width));
     const syntheticNet = !split || !span;
     const projectedNet = (resolveTrunkNet ||= createBusTrunkNameResolver(fullGraph))(trunkId);
     const commonNet = syntheticNet ? projectedNet : `${span.signalId}[${span.left}:${span.right}]`;
@@ -297,10 +307,45 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph) {
       id: trunkId, source: split ? nodeId : id, sourcePin: split ? pin : commonPin,
       target: split ? id : nodeId, targetPin: split ? commonPin : pin,
       net: commonNet,
-      ...(syntheticNet ? { syntheticNet: true } : { routingNet: projectedNet }),
+      ...(carrier || (syntheticNet ? { syntheticNet: true } : { routingNet: projectedNet })),
       label: span ? formatBusRange(span) : `${width} bit`, busWidth: width, logicalEdgeIds, busAdapterNodeId: id
     });
   }
+}
+
+function planWholePortFanout(node, width, edges, fullGraph) {
+  const range = wholePortRange(node);
+  const signalIds = fullGraph.signalConnections?.signalIds;
+  const rootName = node.ref?.name;
+  if (node.kind !== "input" || range?.width !== width || !Object.hasOwn(signalIds || {}, rootName)) return null;
+
+  const { msb: left, lsb: right } = range;
+  const span = { signalId: signalIds[rootName], rootName, rootDisplayName: node.ref.displayName, left, right, width };
+  const whole = [], taps = [];
+  for (const edge of edges) {
+    const start = edge.sourceSequencePosition, count = edge.busWidth || 1;
+    if (!Number.isSafeInteger(start) || start < 0 || start + count > width ||
+        count > 1 && Math.abs(edge.sourceSequenceStep) !== 1) return null;
+    (count === width ? whole : taps).push(edge);
+  }
+  const routingNet = whole[0]?.routingNet;
+  if (!routingNet || whole.some(edge => edge.routingNet !== routingNet)) return null;
+
+  const carrier = {
+    routingNet, sourceSignalSpan: span,
+    sourceBusNet: `${span.signalId}${formatTapRange(span)}`,
+    label: formatBusRange(span)
+  };
+  // Only a proper slice leaves the shared carrier through the Split. Keep
+  // destination signal spans and names for inspection and logical path mapping.
+  for (const edge of whole) Object.assign(edge, { connectionLabel: edge.label }, carrier);
+  const step = Math.sign(right - left);
+  for (const edge of taps) {
+    const first = left + step * edge.sourceSequencePosition;
+    const count = edge.busWidth || 1;
+    edge.sourceSignalSpan = { ...span, left: first, right: first + step * (count - 1), width: count };
+  }
+  return { carrier, taps };
 }
 
 function createBusTrunkNameResolver(fullGraph) {

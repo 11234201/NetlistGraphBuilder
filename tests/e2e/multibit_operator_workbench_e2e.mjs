@@ -8,6 +8,24 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const fixture = (name) => readFile(new URL(`../fixtures/multibit/${name}.v`, import.meta.url), "utf8");
 const file = (name, text) => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
 
+async function clickWire(page, canvas, net) {
+  const paths = canvas.locator(`.edge[data-net=${JSON.stringify(net)}] .wire-hit-area`);
+  await paths.first().waitFor({ state: "attached" });
+  const point = await paths.evaluateAll((elements, name) => {
+    const candidates = elements.map(path => ({ path, length: path.getTotalLength() })).sort((a, b) => b.length - a.length);
+    for (const { path, length } of candidates) {
+      const transform = path.getScreenCTM();
+      for (const fraction of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+        const { x, y } = path.getPointAtLength(length * fraction).matrixTransform(transform);
+        if (document.elementFromPoint(x, y)?.closest("[data-edge-id]")?.dataset.net === name) return { x, y };
+      }
+    }
+    return null;
+  }, net);
+  assert.ok(point, `${net} has a visible wire hit area`);
+  await page.mouse.click(point.x, point.y);
+}
+
 await runBrowserTest(async ({ browser, url }) => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, acceptDownloads: true });
   const errors = [];
@@ -74,15 +92,86 @@ await runBrowserTest(async ({ browser, url }) => {
   if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
   const warning = page.locator("#processLogList li").filter({ hasText: /cell definition\(s\) could not be verified/ }).last();
   await warning.locator("summary").click();
-  assert.match(await warning.locator("pre").textContent(), /operator-family-unknown/);
+  const warningDetails = JSON.parse(await warning.locator("pre").textContent());
+  assert.equal(warningDetails.operation, "cell.recognize");
+  assert.ok(warningDetails.diagnostics.some(({ code, instance, span }) =>
+    code === "operator-family-unknown" && instance === "u_unknown" && span?.line));
   downloaded = page.waitForEvent("download");
   await page.locator("#exportProcessLogButton").click();
   const log = (await readFile(await (await downloaded).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
   const report = log.find(({ details }) => details?.diagnostics?.some(({ code }) => code === "operator-family-unknown"));
-  assert.equal(report?.details.operation, "cell.recognize");
-  assert.ok(report.details.diagnostics.some(({ instance, span }) => instance === "u_unknown" && span?.line));
+  assert.deepEqual(report?.details, warningDetails);
 
   await page.locator("#closeProcessLogButton").click();
+  await page.locator("#fileInput").setInputFiles(file("04_concat_replicate.v", await fixture("04_concat_replicate")));
+  const sliceSplit = canvas.locator(".node.bus-adapter.split");
+  const concatJoin = canvas.locator('.node.bus-adapter.join[data-bus-width="13"]');
+  const repeatJoin = canvas.locator('.node.bus-adapter.join[data-bus-width="24"]');
+  await repeatJoin.waitFor();
+  await sliceSplit.waitFor();
+  const navigator = page.locator("#toggleNavigatorButton");
+  if (await navigator.getAttribute("aria-expanded") === "true") await navigator.click();
+  await page.locator("#fitButton").click();
+
+  const tap = sliceSplit.locator("[data-tap-pin]");
+  assert.equal(await tap.count(), 1, "only the source slice is a Split tap");
+  assert.equal(await tap.getAttribute("data-tap-range"), "[7:4]");
+  assert.equal(await tap.getAttribute("data-bus-tap-net"), "y_slice[3:0]");
+  assert.equal(await sliceSplit.locator("[data-bus-common-net]").getAttribute("data-bus-common-net"), "a[7:0]");
+  const copyRanges = ["[23:16]", "[15:8]", "[7:0]"];
+  const copyNets = copyRanges.map(range => `y_rep${range}`);
+  const repeatTaps = repeatJoin.locator("[data-tap-pin]");
+  assert.equal(await repeatTaps.count(), copyRanges.length);
+  assert.deepEqual(await repeatTaps.evaluateAll(taps => taps.map(tap => tap.dataset.busTapNet)), copyNets);
+  const carrier = canvas.locator('.edge[data-net="a[7:0]"][data-bus-width="8"]');
+  const carrierRoute = await carrier.first().getAttribute("data-wire-route-id");
+  assert.ok(carrierRoute);
+  assert.ok(await canvas.locator(`.edge[data-wire-route-id=${JSON.stringify(carrierRoute)}] .wire-junction`).count());
+  for (const net of ["y_concat[12:5]", ...copyNets]) {
+    const branch = canvas.locator(`.edge[data-net=${JSON.stringify(net)}][data-bus-width="8"]`);
+    assert.equal(await branch.first().getAttribute("data-wire-route-id"), carrierRoute);
+  }
+  assert.notEqual(await canvas.locator('.edge[data-net="y_slice[3:0]"][data-bus-width="4"]').first()
+    .getAttribute("data-wire-route-id"), carrierRoute);
+
+  const mapping = kind => selection.locator(`[data-bus-mapping="${kind}"]`);
+  const row = (kind, pin) => mapping(kind).locator(`[data-bus-mapping-pin=${JSON.stringify(pin)}]`);
+  const clickAdapter = adapter => adapter.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 } });
+  const connections = selection.locator('[data-inspection-list="connections"]');
+  await canvas.locator('.wire-label[data-wire-hit-net="a[7:0]"]').click();
+  await label.filter({ hasText: /^a\[7:0\]$/ }).waitFor();
+  await connections.getByRole("row", { name: /driver.*a\[0\]/ }).waitFor();
+  await clickAdapter(concatJoin);
+  assert.match(await row("join", "out").innerText(), /y_concat/);
+  assert.deepEqual(await row("join", "1").locator("td").allTextContents(), ["[12:5]", "y_concat[12:5]", "a [7:0]"]);
+  await clickAdapter(sliceSplit);
+  assert.deepEqual(await row("split", "in").locator("td").allTextContents(), ["[7:0]", "a[7:0]", "a [7:0]"]);
+  assert.deepEqual(await row("split", "1").locator("td").allTextContents(), ["[7:4]", "y_slice[3:0]", "y_slice [3:0]"]);
+  await tap.locator(".bus-adapter-junction").click();
+  await label.filter({ hasText: /^y_slice\[3:0\]$/ }).waitFor();
+  await connections.getByRole("row", { name: /driver.*a\[7\]/ }).waitFor();
+  assert.match(await connections.innerText(), /a\[4\]/);
+  assert.doesNotMatch(await connections.innerText(), /a\[3\]/);
+
+  await clickWire(page, canvas, copyNets[1]);
+  await label.filter({ hasText: /^y_rep\[15:8\]$/ }).waitFor();
+  await connections.getByRole("row", { name: /driver.*a\[7\]/ }).waitFor();
+  assert.match(await connections.innerText(), /a\[0\]/);
+  assert.doesNotMatch(await connections.innerText(), /y_rep\[(?:16|7)\]/);
+  assert.ok(await canvas.locator('.edge.is-selected[data-net="y_rep[15:8]"]').count());
+  assert.equal(await canvas.locator('.edge.is-selected[data-net="y_rep[23:16]"]').count(), 0);
+
+  const repeatTrunk = await repeatJoin.locator("[data-bus-common-net]").getAttribute("data-bus-common-net");
+  assert.ok(repeatTrunk);
+  await clickWire(page, canvas, repeatTrunk);
+  await label.filter({ hasText: /^y_rep\[23:0\]$/ }).waitFor();
+  await connections.getByRole("row", { name: /driver.*Join\.out/ }).waitFor();
+  await connections.getByRole("row", { name: /load.*y_rep/ }).waitFor();
+  assert.equal(await mapping("join").locator("tbody tr").count(), copyRanges.length + 1);
+  for (const [index, bits] of copyRanges.entries()) {
+    assert.deepEqual(await row("join", String(index + 1)).locator("td").allTextContents(), [bits, copyNets[index], "a [7:0]"]);
+  }
+
   await page.locator("#fileInput").setInputFiles(file("escaped-arithmetic.v", await fixture("10_attr_escape")));
   await family(canvas, "MUL").locator(".node-shape").click();
   await page.getByRole("tab", { name: "Attributes", exact: true }).click();
@@ -117,4 +206,4 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 
-console.log("Expression Inspector, Search, Compare, operator SVG and structured diagnostics passed.");
+console.log("Expression Inspector, Search, Compare, operator SVG, concat/replicate/slice routing and structured diagnostics passed.");

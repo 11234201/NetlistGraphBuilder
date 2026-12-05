@@ -199,6 +199,42 @@ test("wire appearance follows logical membership into physical routes without ch
   }
 });
 
+test("shared source bus segments and exclusive destination branches expose exact hit identities", () => {
+  const graph = simpleGraph();
+  const sourceBusNet = "a,wide<&>[7:0]", sourceBusLabel = String.raw`\a,wide<&> [7:0]`;
+  const branch = (id, net, y) => ({
+    id, source: "source", target: id, sourceBusNet, net, connectionLabel: net, label: sourceBusLabel, busWidth: 8,
+    routingNet: sourceBusNet, showLabel: true,
+    points: [{ x: 102, y: 44 }, { x: 182, y: 44 }, { x: 182, y }, { x: 310, y }]
+  });
+  graph.edges = [branch("edge,one", "y[15:8]", 24), branch("edge:two", "y[7:0]", 64)];
+  graph.wireRoutes = buildWireRoutes(graph.edges, { measuredRoutes: true });
+  assert.equal(graph.wireRoutes.length, 1);
+  const before = structuredClone(graph);
+  const scene = createNetlistScene(graph), groups = scene.readEdges(0, scene.edgeCount);
+  const shared = groups.filter(group => group.attributes["data-net"] === sourceBusNet);
+  assert.equal(shared.length, 1);
+  assert.deepEqual(JSON.parse(shared[0].attributes["data-shared-edge-ids"]), ["edge,one", "edge:two"]);
+  assert.equal(shared[0].attributes["aria-label"], `${sourceBusLabel}; 8-bit bus`);
+  for (const edge of graph.edges) {
+    const exclusive = groups.filter(group => group.attributes["data-net"] === edge.net);
+    assert.ok(exclusive.length);
+    assert.ok(exclusive.every(group => group.attributes["data-edge-id"] === edge.id));
+    assert.ok(exclusive.every(group => !group.attributes["data-shared-edge-ids"]));
+  }
+  const svg = renderSvgScene(scene);
+  assert.match(svg, /class="wire-label"[^>]*>\\a,wide&lt;&amp;&gt; \[7:0\]<\/text>/);
+  assert.ok(groups.some(group => group.children.some(child => child.attributes["data-wire-hit-net"] === sourceBusNet &&
+    child.attributes.class === "wire-label")));
+  assert.match(svg, /data-shared-edge-ids="\[&quot;edge,one&quot;,&quot;edge:two&quot;\]"/);
+  assert.deepEqual(graph, before);
+
+  const legacy = createNetlistScene({ ...graph,
+    wireRoutes: graph.wireRoutes.map(route => ({ ...route, segmentHitMembership: false })) });
+  assert.ok(legacy.readEdges(0, legacy.edgeCount).every(group =>
+    group.attributes["data-net"] === graph.wireRoutes[0].net && !group.attributes["data-shared-edge-ids"]));
+});
+
 test("generic renderer consumes neutral appearance without consulting Netlist fields", () => {
   const graph = simpleGraph();
   const plain = createSchematicScene(graph, { createNodePrimitive: createNetlistNodePrimitive });

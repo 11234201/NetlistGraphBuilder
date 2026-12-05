@@ -1,5 +1,6 @@
 import { findGraphNetEdges, findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
 import { getCompareNetCounterpartName } from "../domains/netlist/compare_objects.js";
+import { matchesSchematicNet } from "../ui/schematic_selection_controller.js";
 
 // A counterpart highlight is a visual match. Only the explicitly selected
 // object belongs to that side's ViewSession.
@@ -17,7 +18,7 @@ export function renderCompareSelectionHighlights({ compare, elements, readSelect
       if (ref.kind === "net") {
         const ids = new Set(findGraphNetEdges(graph, ref.localId).map(edge => edge.id));
         for (const edge of mount.querySelectorAll(".edge")) {
-          if (edge.dataset.net === ref.localId || edge.dataset.edgeId && ids.has(edge.dataset.edgeId)) edge.classList.add(className);
+          if (matchesSchematicNet(edge, ref.localId, ids)) edge.classList.add(className);
         }
       } else {
         for (const node of findGraphNodesByName(graph, ref.kind, ref.localId, ref.occurrencePath)) {
