@@ -48,6 +48,7 @@ import { createRemoteDesignCommands } from "./remote_design_commands.js";
 import { createNavigationPort } from "./remote_navigation_port.js";
 import { createWorkbenchSearchScope } from "./workbench_search_scope.js";
 import { createCompareSearchNavigation } from "./compare_search_navigation.js";
+import { retainedSingleNodeSelection } from "./selection_restore.js";
 
 export function createViewSessionBridges(state, sessions, onDispatch) {
   const options = { state, sessions, onDispatch, getDocumentId: () => state.document?.documentId || null };
@@ -93,7 +94,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
     rebuild: (side) => side ? actions.renderCompareGraphs() : actions.renderCurrentModuleGraph({
       onRendered: () => state.selectedNet
         ? actions.setSelectedNet(state.selectedNet, false)
-        : actions.setSelectedNode(state.selectedNodeId, false)
+        : actions.setSelectedNode(state.selectedNodeId, false, retainedSingleNodeSelection(
+          services.singleViewSession, state.fullGraph, state.graph, state.selectedNodeId))
     })
   });
   const refreshCompareSelection = () => {
@@ -369,7 +371,7 @@ const COMPARE_FIELDS_BY_CONTROLLER = Object.freeze({
   "input": ["active", "focusedRootsSynchronized", "layoutAbortController", "leftModuleName", "rightModuleName", "selectionSynchronized", "sideTiming", "sideTimingLabels", "synchronized"],
   "inspector": ["active", "analysis", "fullGraphs", "graphs", "leftModuleName", "rightModuleName", "selectedKind", "selectedName", "selectedSide", "selectionSynchronized", "timingBadgeChoices", "timingBadgePositions", "transforms"],
   "module-navigation": ["active"],
-  "presentation": ["active", "graphs", "scenes"],
+  "presentation": ["active", "activeSide", "selectedSide", "presentationPolicies", "graphs", "scenes"],
   "selection-navigation": ["active", "graphs", "selectedSide"],
   "session-persistence": ["focusedRootsSynchronized", "selectionSynchronized", "synchronized", "presentationPolicies"],
   "state-commands": ["graphOverrides", "nodePositions", "nodeSizes"],

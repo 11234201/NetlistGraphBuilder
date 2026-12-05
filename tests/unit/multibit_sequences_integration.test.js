@@ -5,6 +5,8 @@ import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { createModuleConnectionResolver } from "../../src/netlist/connection_resolver.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { createSignalIntervalIndex } from "../../src/netlist/signal_interval_index.js";
+import { readSignalLiteralBit } from "../../src/netlist/signal_literal.js";
+import { createModuleConnectivityTemplate } from "../../src/domains/netlist/hierarchy_connectivity.js";
 
 const fixture = (name) => readFile(new URL(`../fixtures/multibit/${name}`, import.meta.url), "utf8");
 const parse = (source) => parseVerilog(source).modules[0];
@@ -53,6 +55,38 @@ test("large identity aliases stay compact and expose both ends without expanding
       assert.equal(matches[0].source.left, width - 1 - bit);
     }
   }
+});
+
+test("an over-budget concatenation keeps independent scalar and whole-bus assignments connected", () => {
+  const module = parse("module t(input a,input [4095:0] b,output x,output [4095:0] y); assign {x,y}={a,b}; endmodule");
+  const before = structuredClone(module), resolver = createModuleConnectionResolver(module);
+  assert.deepEqual(resolver.getAssignEndpoints(module.assigns[0]).map(({ lhs, rhs, unresolved }) =>
+    [lhs.name, rhs.name, Boolean(unresolved)]), [["x", "a", false], ["y", "b", false]]);
+  assert.equal(resolver.materializedBits, 0);
+  const graph = buildSchematicGraph(module);
+  assert.ok(graph.edges.some(edge => edge.source === "input:a" && edge.net === "a"));
+  assert.ok(graph.edges.some(edge => edge.target === "output:x" && edge.net === "x"));
+  assert.ok(graph.edges.some(edge => edge.source === "input:b" && edge.net === "b"));
+  assert.ok(graph.edges.some(edge => edge.target === "output:y" && edge.net === "y"));
+  assert.ok(!graph.nodes.some(node => node.kind === "implicit"));
+  assert.ok(!graph.diagnostics.some(item => item.reason === "assign-width-unresolved"));
+  const template = createModuleConnectivityTemplate(module);
+  assert.ok(template.connections.get("x")?.drivers.some(endpoint => endpoint.kind === "assign" && endpoint.aliasNet === "a"));
+  assert.ok(template.connections.get("y")?.drivers.some(endpoint => endpoint.kind === "assign" && endpoint.aliasNet === "b"));
+  assert.deepEqual(module, before);
+});
+
+test("an unrepresentable wide slice stays partial without erasing a neighboring scalar alias", () => {
+  const module = parse("module t(input a,input [4095:0] b,output x,output [4095:0] y); assign {x,y[4095:1]}={a,b[4095:1]}; endmodule");
+  const resolver = createModuleConnectionResolver(module), lanes = resolver.getAssignEndpoints(module.assigns[0]);
+  assert.deepEqual(lanes.map(({ lhs, rhs, unresolved }) => [lhs.name, rhs.name, Boolean(unresolved)]),
+    [["x", "a", false], ["concatenation", "concatenation", true]]);
+  const graph = buildSchematicGraph(module);
+  assert.ok(graph.edges.some(edge => edge.source === "input:a" && edge.net === "a"));
+  assert.ok(graph.edges.some(edge => edge.target === "output:x" && edge.net === "x"));
+  assert.ok(!graph.edges.some(edge => edge.source === "input:b" && edge.net === "b"));
+  assert.ok(graph.diagnostics.some(item => item.code === "vector-width-limit" && item.reason === "bit-detail-budget" &&
+    item.operation === "netlist.connections.resolve" && item.moduleName === "t" && item.span.line));
 });
 
 test("only the overlapping portion of vector drivers becomes ambiguous", () => {
@@ -104,4 +138,43 @@ test("replicated outputs and constants do not register false writable drivers", 
   assert.deepEqual(graph.diagnostics.filter(({ code }) => code === "invalid-output-connection")
     .map(({ instance, pin }) => [instance, pin]), [["b", "Y"], ["c", "Y"]]);
   assert.ok(graph.edges.every(({ source }) => source !== "cell:b" && source !== "cell:c"));
+});
+
+test("parameter connections retain resolved width, signedness and bounded literal storage", () => {
+  const module = parse(`module t #(parameter [7:0] MASK=8'hff,
+    parameter signed [63:0] NEG=-1, parameter [63:0] WIDE=64'd4294967296,
+    parameter signed [999999:0] HUGE=-1)(output [7:0] y);
+    OP_ADD u(.A(MASK),.B(MASK),.Y(y));
+    CUSTOM v(.A(NEG),.B(WIDE),.C(HUGE)); endmodule`);
+  const before = structuredClone(module), resolver = createModuleConnectionResolver(module);
+  const pins = module.cells.flatMap(cell => cell.pins);
+  const [mask, negative, wide, huge] = [pins[0], pins[3], pins[4], pins[5]].map(pin => resolver.getPinSequence(pin));
+  assert.deepEqual([mask.width, mask.signed], [8, false]);
+  assert.deepEqual([negative.width, negative.signed], [64, true]);
+  assert.equal(readSignalLiteralBit(negative, 0), "1");
+  assert.equal(readSignalLiteralBit(negative, 63), "1");
+  assert.deepEqual([wide.width, wide.signed, wide.reason], [64, false, undefined]);
+  assert.equal(readSignalLiteralBit(wide, 31), "1");
+  assert.equal(readSignalLiteralBit(wide, 63), "0");
+  assert.equal(huge.width, 1000000);
+  assert.ok(huge.digits.length < 64);
+  assert.equal(readSignalLiteralBit(huge, 0), "1");
+  const graph = buildSchematicGraph(module);
+  const operator = graph.nodes.find(node => node.ref?.instance === "u").operatorInfo;
+  assert.equal(operator.interfaceStatus, "verified");
+  assert.deepEqual(operator.ports.map(port => port.actualWidth), [8, 8, 8]);
+  assert.deepEqual(module, before);
+});
+
+test("an unresolved typed parameter remains a scoped partial connection", () => {
+  const module = parse("module t #(parameter [7:0] MASK=1/0)(output [7:0] y); OP_BUF u(.A(MASK),.Y(y)); endmodule");
+  const resolver = createModuleConnectionResolver(module);
+  assert.equal(resolver.getPinSequence(module.cells[0].pins[0]).reason, "unknown-parameter-value");
+  assert.equal(resolver.getPinWidth(module.cells[0].pins[0]), null);
+  assert.ok(resolver.getPinEndpoints(module.cells[0].pins[0]).every(endpoint => endpoint.unresolved));
+  const diagnostic = resolver.diagnostics.find(entry => entry.code === "parameter-division-by-zero");
+  assert.equal(diagnostic.operation, "netlist.parameters.evaluate");
+  assert.equal(diagnostic.moduleName, "t");
+  assert.equal(diagnostic.parameter, "MASK");
+  assert.ok(diagnostic.span.line);
 });

@@ -52,6 +52,66 @@ await runBrowserTest(async ({ browser, url }) => {
   await bus.first().waitFor({ state: "detached" });
   await canvas.locator('[data-label="y_rep[0]"]').waitFor();
   assert.equal(await canvas.locator('[data-kind="output"]').count(), 41);
+
+  async function selectWholePort() {
+    await page.locator("#searchInput").fill("");
+    await page.locator("#searchInput").fill("a");
+    const wholePort = page.locator("#searchResults .search-result")
+      .filter({ has: page.locator(".search-result-label", { hasText: /^a$/ }) })
+      .filter({ has: page.locator(".search-result-kind", { hasText: /^port$/i }) })
+      .filter({ has: page.locator(".search-result-context", { hasText: / \/ top$/ }) });
+    await wholePort.locator("[data-search-index]").click();
+    await page.locator("#searchResults").waitFor({ state: "hidden" });
+  }
+  await selectWholePort();
+  const selectedBits = canvas.locator('.node.is-selected[data-kind="input"]');
+  async function expectWholePortSelection(context) {
+    await page.waitForFunction(() => document.querySelectorAll('#schematicMount .node.is-selected[data-kind="input"]').length === 8);
+    assert.equal(await selectedBits.count(), 8, `${context} keeps all eight bits highlighted`);
+    assert.equal(await page.locator("#selectionDetails [data-selection-label]").innerText(), "a",
+      `${context} keeps the whole-port Inspector`);
+  }
+  await expectWholePortSelection("Search");
+
+  const cellSpacing = page.locator("#cellSpacingNumberInput");
+  await reveal(cellSpacing);
+  await cellSpacing.fill("12");
+  await cellSpacing.press("Tab");
+  await page.locator("#statusBar").filter({ hasText: "Cell spacing: 12px" }).waitFor();
+  await expectWholePortSelection("Cell spacing");
+  const wireSpacing = page.locator("#wireSpacingNumberInput");
+  await reveal(wireSpacing);
+  await wireSpacing.fill("28");
+  await wireSpacing.press("Tab");
+  await page.locator("#statusBar").filter({ hasText: "Wire spacing: 28px" }).waitFor();
+  await expectWholePortSelection("Wire spacing");
+  await page.locator("#statusBar").filter({ hasText: /^Ready/ }).waitFor();
+  await expectWholePortSelection("Completed spacing render");
+  if (await page.locator("#settingsMenu").evaluate((element) => element.open)) {
+    await page.locator("#settingsMenu > summary").click();
+  }
+
+  await page.locator("#adjustLayoutButton").click();
+  const bitShape = canvas.locator('[data-label="a[0]"] .node-shape').first();
+  const box = await bitShape.boundingBox();
+  assert.ok(box, "selected bit is on the canvas");
+  assert.equal(await page.locator("#adjustLayoutButton").getAttribute("aria-pressed"), "true");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 38, box.y + box.height / 2 + 22, { steps: 4 });
+  await page.mouse.up();
+  await page.locator("#statusBar").filter({ hasText: "Layout overrides:" }).waitFor();
+  await selectWholePort();
+  await expectWholePortSelection("Search after Adjust drag");
+  const reset = page.locator("#resetLayoutButton");
+  await reveal(reset);
+  await reset.waitFor({ state: "visible" });
+  assert.equal(await reset.isDisabled(), false, "drag creates a position override");
+  await reset.click();
+  await page.waitForFunction(() => document.querySelector("#resetLayoutButton").disabled);
+  await expectWholePortSelection("Reset overrides");
+  await page.locator("#adjustLayoutButton").click();
+
   await page.reload();
   await canvas.locator('[data-label="y_rep[0]"]').waitFor();
   assert.equal(await mode.inputValue(), "bits");

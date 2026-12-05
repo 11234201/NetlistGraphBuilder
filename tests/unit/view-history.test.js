@@ -5,6 +5,7 @@ import {
   createViewHistory,
   createViewHistoryEntry,
   pushViewHistory,
+  remapHistoryAfterAppend,
   stepViewHistory
 } from "../../src/app/viewHistory.js";
 
@@ -178,4 +179,21 @@ test("view history preserves canonical occurrence-aware Focused root refs", () =
   assert.deepEqual(state.focusedRootRefs[0].occurrencePath, ["u_left"]);
   const next = createViewHistoryEntry(state);
   assert.deepEqual(next.focusedRootRefs[0].occurrencePath, ["u_left"]);
+});
+
+test("Single history snapshots and remaps canonical selected refs independently of projected node IDs", () => {
+  const selected = { documentId: "d", unitId: "leaf", kind: "input", localId: "a", occurrencePath: ["u_left"] };
+  const entry = createViewHistoryEntry(state("leaf", { selectedNodeId: "input:a_0_" }), {}, selected);
+  selected.occurrencePath.push("changed");
+  selected.localId = "changed";
+  assert.equal(entry.selectedObjectRef.localId, "a");
+  assert.deepEqual(entry.selectedObjectRef.occurrencePath, ["u_left"]);
+  let history = pushViewHistory(createViewHistory(), entry);
+  entry.selectedObjectRef.localId = "changed";
+  assert.deepEqual(history.entries[0].selectedObjectRef, {
+    documentId: "d", unitId: "leaf", kind: "input", localId: "a", occurrencePath: ["u_left"]
+  });
+  history = remapHistoryAfterAppend(history, [{ name: "leaf" }], [{ name: "leaf_renamed" }]);
+  assert.equal(history.entries[0].selectedObjectRef.unitId, "leaf_renamed");
+  assert.equal(history.entries[0].selectedObjectRef.localId, "a");
 });

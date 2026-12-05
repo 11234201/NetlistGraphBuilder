@@ -33,12 +33,13 @@ function svgMount(ownerDocument) {
   };
 }
 
-function setup({ compare = false, left = mux, right = and } = {}) {
+function setup({ compare = false, left = mux, right = and, vector = false } = {}) {
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
   const workspaces = createWorkspaceServices();
   const log = createProcessLog();
   const documentId = "p8-document";
   state.currentSource = `${moduleSource("top", left)}\n${moduleSource("peer", right)}`;
+  if (vector) state.currentSource = state.currentSource.replaceAll("input a, b, sel, output y", "input [3:0] a, b, input sel, output [3:0] y");
   state.document = workspaces.documents.open(createDocumentEnvelope({ documentId, domainId: "netlist",
     sourceRevision: 7, model: parseVerilog(state.currentSource) }));
   state.design = state.document.model;
@@ -86,7 +87,7 @@ function setup({ compare = false, left = mux, right = and } = {}) {
   const history = createHistoryController(context);
   Object.assign(services, history);
   const presentation = createPresentationController(context);
-  const select = mode => history.runViewHistoryTransaction({ label: "Change schematic presentation" }, () => presentation.commitGateSymbolMode(mode));
+  const select = (mode, setting) => history.runViewHistoryTransaction({ label: "Change schematic presentation" }, () => presentation.commitGateSymbolMode(mode, setting));
   return {
     state, elements, layouts, provider, replacements, select, history, log, workspaces,
     async open() {
@@ -103,6 +104,83 @@ function setup({ compare = false, left = mux, right = and } = {}) {
 function selectSide(graph) {
   return graph.nodes.find(node => node.id === "cell:u")?.ports.find(port => port.pin === "SEL")?.side;
 }
+
+for (const compare of [false, true]) test(`failed connection projection retains the ${compare ? "Compare" : "Single"} workspace and policy`, async () => {
+  const env = setup({ compare });
+  await env.open();
+  const before = compare ? env.state.compare.graphs : env.state.graph;
+  const identity = compare ? env.state.compare.workspaceIdentity : env.state.singleWorkspaceIdentity;
+  const error = new Error("connection projection failed", { cause: new Error("original routing error") });
+  env.provider.failure = () => Promise.reject(error);
+  env.select("bits", "connectionMode");
+  await eventually(() => env.log.entries({ level: "error" }).length > 0);
+  assert.equal(compare ? env.state.compare.graphs : env.state.graph, before);
+  assert.equal(compare ? env.state.compare.workspaceIdentity : env.state.singleWorkspaceIdentity, identity);
+  assert.equal(env.state.presentationPolicy.connectionMode, "bus");
+  if (compare) for (const side of ["left", "right"]) assert.equal(env.state.compare.presentationPolicies[side].connectionMode, "bus");
+  assert.equal(env.elements.netlistConnectionModeSelect.value, "bus");
+  assert.equal(env.state.viewHistory.entries.length, 1);
+  const [entry] = env.log.entries({ level: "error" });
+  assert.equal(entry.details.setting, "connectionMode");
+  assert.equal(entry.details.connectionMode, "bits");
+  assert.equal(entry.details.outcome, "retained-workspace");
+  assert.equal(entry.details.error.stack, error.stack);
+  assert.equal(entry.details.error.cause.message, "original routing error");
+  assert.equal(entry.details.operation, "layout.provider");
+  assert.equal(entry.details.code, "layout.provider-failed");
+  assert.equal(entry.details.view, compare ? "compare" : "single");
+  assert.deepEqual(JSON.parse(env.log.toJsonLines({ level: "error" })), entry);
+});
+
+for (const compare of [false, true]) test(`connection projection and history commit only after routing; compare=${compare}`, async () => {
+  const env = setup({ compare, vector: true, left: "assign y=a;", right: "assign y=a;" });
+  await env.open();
+  const graph = () => compare ? env.state.compare.graphs.left : env.state.graph;
+  const mode = () => compare ? env.state.compare.presentationPolicies.left.connectionMode : env.state.presentationPolicy.connectionMode;
+  const inputs = () => graph().nodes.filter(node => node.kind === "input").length;
+  const originalCount = inputs();
+  env.select("bits", "connectionMode");
+  assert.equal(mode(), "bus");
+  await eventually(() => mode() === "bits" && inputs() > originalCount);
+  await eventually(() => compare ? env.state.compare.workspaceIdentity : env.state.singleWorkspaceIdentity);
+  assert.equal(env.state.viewHistory.entries.length, 2);
+  const bits = graph(), historyIndex = env.state.viewHistory.index;
+  env.state.workspaceArtifactCache.clear();
+  env.provider.failure = () => Promise.reject(new Error("connection undo failed"));
+  env.history.navigateViewHistory(-1);
+  assert.equal(mode(), "bits");
+  await eventually(() => !env.state.restoringViewHistory);
+  assert.equal(mode(), "bits");
+  assert.equal(graph(), bits);
+  assert.equal(env.state.viewHistory.index, historyIndex);
+  assert.equal(env.log.entries({ level: "error" })[0].details.setting, "connectionMode");
+  env.provider.failure = null;
+  env.history.navigateViewHistory(-1);
+  await eventually(() => !env.state.restoringViewHistory);
+  assert.equal(mode(), "bus");
+  assert.equal(inputs(), originalCount);
+  env.history.navigateViewHistory(1);
+  await eventually(() => !env.state.restoringViewHistory);
+  assert.equal(mode(), "bits");
+  assert.ok(inputs() > originalCount);
+});
+
+test("switching another presentation setting cancels pending projection and restores both controls", async () => {
+  const env = setup();
+  await env.open();
+  let reject;
+  env.provider.failure = () => new Promise((_, no) => { reject = no; });
+  env.select("bits", "connectionMode");
+  await eventually(() => reject);
+  env.select("rectangle");
+  assert.equal(env.elements.netlistConnectionModeSelect.value, "bus");
+  assert.equal(env.elements.gateSymbolModeSelect.value, "rectangle");
+  assert.equal(env.layouts.at(-1).signal.aborted, true);
+  reject(new Error("late connection failure"));
+  await tick();
+  assert.equal(env.log.entries({ level: "error" }).length, 0);
+  assert.equal(env.state.viewHistory.entries.length, 1);
+});
 
 async function eventually(predicate) {
   for (let attempt = 0; attempt < 50 && !predicate(); attempt++) await new Promise(resolve => setTimeout(resolve, 10));

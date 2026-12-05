@@ -1,3 +1,5 @@
+import { isPreferredTimingRecord } from "../../timing/timing_records.js";
+
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
 export const NETLIST_BUS_PROJECTION_VERSION = 3;
@@ -44,8 +46,13 @@ export function projectNetlistBuses(graph, fullGraph = graph) {
     const range = first.ref.range;
     const members = group.map((node) => node.ref.bitIndex).sort((a, b) => range.msb < range.lsb ? a - b : b - a);
     const label = `${baseLabel} ${formatPortSelection(members)}`;
+    let timing;
+    for (const member of group) {
+      if (member.timing && (!timing || isPreferredTimingRecord(member.timing, timing))) timing = member.timing;
+    }
     const node = {
       ...first, id, label, order: Math.min(...group.map(({ order }) => order ?? 0)),
+      ...(timing ? { timing } : {}),
       logicalNodeIds: memberIds,
       logicalPorts: group.map((member) => ({
         id: member.id, name: member.ref.name, kind: member.kind,

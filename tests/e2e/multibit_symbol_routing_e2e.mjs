@@ -309,6 +309,41 @@ await runBrowserTest(async ({ browser, url }) => {
     }
     await screenshot(arithmetic.page, `add32-${name}`);
   }
+  const manualTitle = "CUSTOM_ARITHMETIC_STAGE";
+  await add.locator(".node-shape").click();
+  await arithmetic.page.locator("#adjustLayoutButton").click();
+  await arithmetic.page.locator('[data-inspector-tab="adjust"]').click();
+  await arithmetic.page.locator('[data-node-property="title"]').fill(manualTitle);
+  await arithmetic.page.locator('[data-node-property="title"]').press("Tab");
+  await add.locator("rect.node-shape").waitFor();
+  assert.equal(await add.locator(".gate-kind").textContent(), manualTitle);
+  assert.ok(Number(await add.locator(".node-shape").getAttribute("width")) > 180);
+  assert.equal(await add.locator(":scope > title").count(), 1);
+  assert.match(await add.locator(":scope > title").first().textContent(), /CUSTOM_ARITHMETIC_STAGE/);
+  const titledSvg = await download(arithmetic.page, "#exportSvgButton");
+  assert.match(titledSvg, /<title>[^<]*CUSTOM_ARITHMETIC_STAGE/);
+  assert.match(titledSvg, />CUSTOM_ARITHMETIC_STAGE<\/text>/);
+  if (await arithmetic.page.locator("#fileMenu").evaluate((element) => element.open)) {
+    await arithmetic.page.locator("#fileMenu > summary").click();
+  }
+  await arithmetic.page.locator('[data-node-property="title"]').fill("");
+  await arithmetic.page.locator('[data-node-property="title"]').press("Tab");
+  await add.locator("circle.node-shape").waitFor();
+  const manualLabel = "CUSTOM_VECTOR_STAGE";
+  await arithmetic.page.locator('[data-node-property="label"]').fill(manualLabel);
+  await arithmetic.page.locator('[data-node-property="label"]').press("Tab");
+  await add.locator("rect.node-shape").waitFor();
+  assert.equal(await add.locator(".node-label").textContent(), manualLabel);
+  const manualSubtitle = "CUSTOM_SOURCE_TYPE";
+  await arithmetic.page.locator('[data-node-property="subtitle"]').fill(manualSubtitle);
+  await arithmetic.page.locator('[data-node-property="subtitle"]').press("Tab");
+  await arithmetic.page.waitForFunction(() => document.querySelector('#schematicMount [data-operator-family="ADD"]')
+    ?.getAttribute("aria-label")?.includes("CUSTOM_SOURCE_TYPE"));
+  assert.match(await add.getAttribute("aria-label"), /CUSTOM_SOURCE_TYPE/);
+  assert.match(await add.locator(":scope > title").first().textContent(), /CUSTOM_SOURCE_TYPE/);
+  await select(arithmetic.page, "#gateSymbolModeSelect", "rectangle");
+  await add.locator("rect.node-shape").waitFor();
+  assert.equal(await add.locator(".node-label").textContent(), manualLabel);
   assert.deepEqual(arithmetic.errors, []);
   await arithmetic.page.close();
 

@@ -97,6 +97,7 @@ export function createModuleConnectionResolver(module, options = {}) {
     },
     getNamedLogicLiteral,
     isParameter: (name) => parameterNames.has(name),
+    resolveParameter: (name) => parameterEnvironment.resolve(name),
     evaluateConstant: (syntax) => parameterEnvironment.evaluate(syntax).value
   };
   const diagnostics = [], diagnosticKeys = new Set(), requests = [], pinRequests = new WeakMap(), portRequests = new WeakMap();
@@ -421,6 +422,30 @@ export function createModuleConnectionResolver(module, options = {}) {
       const request = assignRequests.get(assign);
       if (!request) return [];
       if (request.endpoints) return request.endpoints;
+      // A wide concatenation can exceed the physical bit-detail budget while
+      // still containing independently provable whole-signal assignments.
+      // Preserve those compact lanes so a large neighbor does not disconnect
+      // an ordinary scalar or whole-bus alias from the display graph.
+      if (!request.lhs.allowed || !request.rhs.allowed) {
+        const mapped = mapSignalAssignment(request.lhs.sequence, request.rhs.sequence);
+        if (!mapped.issue && mapped.connections.length) {
+          const compact = mapped.connections.map(({ lhs, rhs }) => {
+            const left = compactAssignReference(lhs), right = compactAssignReference(rhs);
+            return left && right ? { lhs: left, rhs: right } : null;
+          });
+          const proven = compact.filter(Boolean);
+          if (proven.length) {
+            if (proven.length !== compact.length) proven.push({
+              lhs: boundary(request.lhs.sequence, "bit-detail-budget")[0],
+              rhs: boundary(request.rhs.sequence, "bit-detail-budget")[0], unresolved: true
+            });
+            return request.endpoints = proven.map((pair, index) => ({
+              ...pair, inputPin: proven.length > 1 ? `I{${proven.length - 1 - index}}` : "I",
+              outputPin: proven.length > 1 ? `Z{${proven.length - 1 - index}}` : "Z"
+            }));
+          }
+        }
+      }
       const lhs = project(request.lhs), rhs = project(request.rhs);
       if (lhs.length !== rhs.length || lhs.some((item) => item.unresolved) || rhs.some((item) => item.unresolved)) {
         report("connection-width-mismatch", request.lhs.sequence, "assign-width-unresolved", { lhsWidth: request.lhs.sequence.width, rhsWidth: request.rhs.sequence.width });
@@ -440,6 +465,14 @@ export function createModuleConnectionResolver(module, options = {}) {
       return project(referenceRequests.get(reference));
     }
   };
+
+  function compactAssignReference(sequence) {
+    if (sequence?.kind !== "reference" || sequence.reason || !Number.isSafeInteger(sequence.width) || sequence.width < 1) return null;
+    const range = declarations.get(sequence.rootName)?.range;
+    if (!sequence.scalar && (!range || sequence.left !== range.msb || sequence.right !== range.lsb)) return null;
+    return { ...sequence, name: netKey(sequence.rootName), displayName: sequence.rootDisplayName || sequence.rootName,
+      sequenceIndex: 0, ...(sequence.width > 1 ? { materializationLimited: true } : {}) };
+  }
 }
 
 function declarationReference(declaration) {

@@ -14,7 +14,7 @@ import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { createSingleWorkspaceIdentity, createCompareWorkspaceIdentity } from "./workspace_identity.js";
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
-import { findGraphNetEdges } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges, findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { activePresentationPolicy, comparePresentationPolicies, comparePresentationPolicy, scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 
@@ -37,7 +37,8 @@ export function createHistoryController({ state, elements, services, refreshComp
   function checkpointViewHistory() {
     if (state.restoringViewHistory || !state.currentModule) return;
     const current = state.viewHistory.entries[state.viewHistory.index];
-    if (current) state.viewHistory = replaceCurrentViewHistory(state.viewHistory, createViewHistoryEntry(state, current));
+    if (current) state.viewHistory = replaceCurrentViewHistory(state.viewHistory,
+      createViewHistoryEntry(state, current, services.singleViewSession?.readState?.()?.selectedObjectRef));
   }
 
   function logRestoreFailure(error, view, code, moduleName = state.currentModule?.name) {
@@ -162,7 +163,11 @@ export function createHistoryController({ state, elements, services, refreshComp
         if (!isCurrent()) return;
         const nextGraph = state.graph || graph;
         if (entry.selectedNet && (findGraphNetEdges(nextGraph, entry.selectedNet).length || nextGraph?.unroutedNets?.includes(entry.selectedNet))) services.setSelectedNet(entry.selectedNet);
-        else if (entry.selectedNodeId && nextGraph?.nodes.some((node) => node.id === entry.selectedNodeId)) services.setSelectedNode(entry.selectedNodeId);
+        else if (entry.selectedNodeId && findGraphNodeById(nextGraph, entry.selectedNodeId)) {
+          services.setSelectedNode(entry.selectedNodeId, true, {
+            objectRef: services.singleViewSession?.readState?.()?.selectedObjectRef
+          });
+        }
         else services.setSelectedNode(null);
         services.applyTransform();
         endRestore();
@@ -171,10 +176,11 @@ export function createHistoryController({ state, elements, services, refreshComp
         if (presentationPolicy) services.singleViewSession.importState({ presentationPolicy: restoredPolicy });
         restoreConnectionModeControl();
       };
-      if (state.document?.documentId && workspaceMatches() && isGateSymbolChange(previousPolicy, restoredPolicy)) {
-        services.renderCurrentModuleGraph({ presentationCandidate: { presentationPolicy: restoredPolicy, isCurrent, commit: applyPresentation },
+      const setting = changedPresentationSetting(previousPolicy, restoredPolicy);
+      if (state.document?.documentId && workspaceMatches() && setting) {
+        services.renderCurrentModuleGraph({ presentationCandidate: { setting, presentationPolicy: restoredPolicy, isCurrent, commit: applyPresentation },
           onRendered: finishRestore, onCancelled: cancelRestore,
-          onFailed: () => state.presentationPolicy.gateSymbolMode === restoredPolicy.gateSymbolMode ? endRestore() : cancelRestore() });
+          onFailed: () => changedPresentationSetting(state.presentationPolicy, restoredPolicy) ? cancelRestore() : endRestore() });
         return;
       }
       applyPresentation();
@@ -217,12 +223,13 @@ export function createHistoryController({ state, elements, services, refreshComp
     const previousPolicies = comparePresentationPolicies(state);
     const previousPolicy = state.presentationPolicy;
     const restoredPolicy = entry.presentationPolicy ? scopedPresentationPolicy(entry.presentationPolicy, previousPolicy) : previousPolicy;
-    const restoredPolicies = compare.presentationPolicies || { left: entry.presentationPolicy, right: entry.presentationPolicy };
+    const restoredPolicies = Object.fromEntries(["left", "right"].map(side => [side,
+      scopedPresentationPolicy(restoredPolicy, compare.presentationPolicies?.[side] || entry.presentationPolicy)]));
     const pairChanged = state.compare.leftModuleName !== compare.leftModuleName
       || state.compare.rightModuleName !== compare.rightModuleName;
-    const stageSymbols = state.document?.documentId && state.compare.active && !pairChanged &&
-      isGateSymbolChange(previousPolicy, restoredPolicy) && ["left", "right"].every(side =>
-        scopedPresentationPolicy(restoredPolicy, restoredPolicies[side]).connectionMode === previousPolicies[side].connectionMode);
+    const setting = ["left", "right"].some(side => previousPolicies[side].connectionMode !== restoredPolicies[side].connectionMode)
+      ? "connectionMode" : changedPresentationSetting(previousPolicy, restoredPolicy);
+    const stagePresentation = state.document?.documentId && state.compare.active && !pairChanged && setting;
     if (!state.compare.active || pairChanged) {
       elements.leftModuleSelect.value = compare.leftModuleName || "";
       elements.rightModuleSelect.value = compare.rightModuleName || "";
@@ -232,9 +239,11 @@ export function createHistoryController({ state, elements, services, refreshComp
     state.compare.active = true;
     const applyPresentation = () => {
       if (entry.presentationPolicy) services.singleViewSession.importState({ presentationPolicy: restoredPolicy });
+      if (stagePresentation) for (const side of ["left", "right"]) services.compareViewSessions.importState(side,
+        { presentationPolicy: restoredPolicies[side] });
       restoreConnectionModeControl();
     };
-    if (!stageSymbols) applyPresentation();
+    if (!stagePresentation) applyPresentation();
     state.compare.leftModuleName = compare.leftModuleName;
     state.compare.rightModuleName = compare.rightModuleName;
     state.compare.layout = compare.layout || "horizontal";
@@ -246,7 +255,7 @@ export function createHistoryController({ state, elements, services, refreshComp
     elements.fanoutDepthInput.value = String(state.fanoutDepth);
     Object.assign(state.compare, normalizeCompareSyncSettings(compare));
     services.compareViewSessions.importNavigation({ ...compare,
-      presentationPolicies: stageSymbols ? previousPolicies : restoredPolicies
+      presentationPolicies: stagePresentation ? previousPolicies : restoredPolicies
     });
     restoreConnectionModeControl();
     const query = services.singleViewSession.readQuery();
@@ -276,14 +285,16 @@ export function createHistoryController({ state, elements, services, refreshComp
       services.applyCompareTransforms();
       endRestore();
     };
-    if (stageSymbols && canReuseWorkspace) {
-      services.renderCompareGraphs({ presentationCandidate: { presentationPolicy: restoredPolicy,
+    if (stagePresentation && canReuseWorkspace) {
+      services.renderCompareGraphs({ presentationCandidate: { setting, presentationPolicy: restoredPolicies.left,
+        presentationPolicies: restoredPolicies,
         isCurrent: isCurrentRestore, commit: applyPresentation },
         onCommitted: finishRestore, onCancelled: cancelRestore,
-        onFailed: () => state.presentationPolicy.gateSymbolMode === restoredPolicy.gateSymbolMode ? endRestore() : cancelRestore() });
+        onFailed: () => ["left", "right"].some(side => changedPresentationSetting(comparePresentationPolicy(state, side), restoredPolicies[side]))
+          ? cancelRestore() : endRestore() });
       return;
     }
-    if (stageSymbols) applyPresentation();
+    if (stagePresentation) applyPresentation();
     if (canReuseWorkspace && JSON.stringify(previousPolicies) === JSON.stringify(comparePresentationPolicies(state))) {
       services.renderCompareOutputOptions(services.getCompareModule("left"), services.getCompareModule("right"));
       services.renderStats();
@@ -368,7 +379,7 @@ export function createHistoryController({ state, elements, services, refreshComp
       transactionId: mergedMetadata.transactionId || `view:${nextViewTransactionId++}`,
       label: mergedMetadata.label || "View change",
       affectedSessionIds
-    });
+    }, services.singleViewSession?.readState?.()?.selectedObjectRef);
     // A synchronous no-op owns no entry yet. Its first asynchronous change must
     // append (so Undo retains the baseline); subsequent completions replace it.
     state.viewHistory = mergedMetadata.continuation && !firstAsyncChange
@@ -461,6 +472,7 @@ export const historyPorts = Object.freeze({
   ]
 });
 
-function isGateSymbolChange(previous, next) {
-  return previous?.connectionMode === next?.connectionMode && previous?.gateSymbolMode !== next?.gateSymbolMode;
+function changedPresentationSetting(previous, next) {
+  return previous?.connectionMode !== next?.connectionMode ? "connectionMode"
+    : previous?.gateSymbolMode !== next?.gateSymbolMode ? "gateSymbolMode" : null;
 }

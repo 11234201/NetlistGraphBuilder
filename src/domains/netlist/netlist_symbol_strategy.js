@@ -41,7 +41,10 @@ export function resolveNetlistNodeSymbol(node, mode = "rectangle", info = node.o
   const compact = (premapped || provenance === "rtl") && (compactOperators.has(family) ||
     (compactVectorBitwise.has(family) && operatorResultWidth(info) > 1));
   if (resolvedGeometry && compact) {
-    return { shape: "circle", family, notation: getOperatorDisplaySymbol(family) };
+    // Explicit Adjust captions keep the measured rectangle instead of being
+    // hidden or squeezed into the compact circle.
+    return { shape: node.hasExplicitTitle || node.hasExplicitLabel ? "rectangle" : "circle",
+      family, notation: getOperatorDisplaySymbol(family) };
   }
   const reduction = family.startsWith("REDUCE_");
   const shape = verified && conventional && reduction ? "reduction" : "rectangle";

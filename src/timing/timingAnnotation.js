@@ -45,7 +45,8 @@ export function annotateGraphTiming(graph, timing, options = {}) {
   }
 
   const portIndex = buildPortIndex(graph.nodes);
-  const netTopology = buildNetSourceIndex(graph, { querySignalDrivers: options.querySignalDrivers });
+  const netTopology = buildNetSourceIndex(graph, { querySignalDrivers: options.querySignalDrivers,
+    resolveSignalRange: options.resolveSignalRange });
 
   const cellPinGroups = new Map();
   const portTimingByNodeId = new Map();

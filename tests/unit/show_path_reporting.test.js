@@ -32,6 +32,7 @@ function controller(path, apply, services = {}) {
   panel.ownerDocument = { getElementById: get, addEventListener() {}, dispatchEvent() {},
     defaultView: { MutationObserver: class { observe() {} } } };
   let state = { scope: "document:1:right", side: "right", query: null, graph: null, path: null, boundaries: [],
+    resolveSelectedKey: services.readSelection,
     locate: services.locate || (() => {}),
     diagnostic: { documentId: "document:1", sessionId: "view:right", moduleName: "top", side: "right" },
     index: () => ({ endpoints: new Map([
@@ -53,6 +54,7 @@ function controller(path, apply, services = {}) {
       services.afterLog?.();
     } });
   return { get, model, emitted, run: (name, args = [], opts = {}) => run({ name, args, opts }),
+    addSelection(side) { return get("pathSelection").dispatch("click", { target: { closest: () => ({ dataset: { pathSelection: side } }) } }); },
     click(action, index = 0) {
       return panel.dispatch("click", { target: { closest: () => ({ dataset: { pathAction: action, index: String(index) } }) } });
     },
@@ -60,6 +62,30 @@ function controller(path, apply, services = {}) {
     replaceScope() { state = { ...state, scope: "document:2:right", query: null, path: null, graph: {},
       diagnostic: { ...state.diagnostic, documentId: "document:2" } }; } };
 }
+
+test("selected range resolution failures retain original error and scope without escaping the UI boundary", async () => {
+  const error = Object.assign(new Error("range endpoint budget", { cause: new Error("query limit") }), { code: "show-path.budget" });
+  let pending = true;
+  const f = controller(result(), undefined, { readSelection() {
+    if (pending) { pending = false; throw error; }
+    return null;
+  } });
+  await f.run("path open");
+  assert.equal(f.emitted.length, 0, "opening the path panel does not resolve a selection");
+  await f.addSelection("starts");
+  assert.equal(f.emitted.length, 1);
+  assert.equal(f.emitted[0].details.error, error);
+  const [entry] = f.model.entries();
+  assert.equal(entry.level, "warning");
+  assert.equal(entry.details.operation, "show-path.add");
+  assert.equal(entry.details.code, "show-path.budget");
+  assert.equal(entry.details.documentId, "document:1");
+  assert.equal(entry.details.side, "right");
+  assert.match(entry.details.error.stack, /range endpoint budget/);
+  assert.equal(entry.details.error.cause.message, "query limit");
+  assert.deepEqual(JSON.parse(f.model.toJsonLines()).details, entry.details);
+  assert.equal(f.get("pathSelection").hidden, true);
+});
 
 test("unresolved connections have the same bounded text in the panel and SVG", async () => {
   const path = result(), lines = pathBoundaryReportLines(path), f = controller(path);

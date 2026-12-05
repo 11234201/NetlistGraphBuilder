@@ -44,7 +44,8 @@ export function refreshWorkspaceScene(workspace, previousPolicy, presentationPol
 }
 
 export function canRefreshWorkspaceScene(graph, previousPolicy, presentationPolicy) {
-  return Boolean(graph && getNetlistSymbolGeometryKey(graph, previousPolicy) === getNetlistSymbolGeometryKey(graph, presentationPolicy));
+  return Boolean(graph && previousPolicy?.connectionMode === presentationPolicy?.connectionMode &&
+    getNetlistSymbolGeometryKey(graph, previousPolicy) === getNetlistSymbolGeometryKey(graph, presentationPolicy));
 }
 
 export function buildModuleWorkspace(options) {

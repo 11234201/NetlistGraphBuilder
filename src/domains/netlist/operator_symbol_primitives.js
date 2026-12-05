@@ -57,7 +57,9 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.oper
     ...(widthLabel ? [text("node-meta", widthLabel, node.x + node.width / 2, widthLabelY, node.width - 18)] : []),
     ...controlLabels.filter(label => !selectSide || label.role !== "select").map(label => label.primitive)
   ];
-  const accessibleLabel = [family, statusLabel || "verified interface", boundedText(node.label),
+  const accessibleLabel = [family, statusLabel || "verified interface", node.subtitle,
+    node.hasExplicitTitle && node.title,
+    boundedText(node.label),
     pinLabels && boundedText(operatorInfo.originalType), widthLabel,
     ...controlLabels.map(label => label.text)].filter(Boolean).join("; ");
   return Object.freeze({ family, status, statusLabel, shape, conventional, symbol, widthLabel, accessibleLabel, pinLabels,

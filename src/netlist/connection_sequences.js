@@ -58,6 +58,9 @@ export function resolveConnectionSequence(expression, scope = {}) {
     const rootName = node.rootName || node.name;
     const declaration = scope.findDeclaration?.(rootName);
     if (!selector && !declaration && !node.escapedRoot && scope.isParameter?.(rootName)) {
+      const parameter = scope.resolveParameter?.(rootName);
+      if (parameter) return parameter.status === "known"
+        ? parameterLiteral(parameter, span) : opaque(node, "unknown-parameter-value");
       const value = integer(node);
       return value === null ? opaque(node, "unknown-parameter-value") : makeSignalLiteral(value, span);
     }
@@ -97,6 +100,17 @@ export function resolveConnectionSequence(expression, scope = {}) {
     return range?.msb < range?.lsb ? [Math.min(start, end), Math.max(start, end)]
       : [Math.max(start, end), Math.min(start, end)];
   }
+}
+
+function parameterLiteral({ value, width, signed }, span) {
+  const literal = makeSignalLiteral(`${width}'${signed ? "s" : ""}d${Math.abs(value)}`, span);
+  if (value >= 0) return literal;
+  // Keep the finite low bits plus a sign fill; a very wide negative parameter
+  // must not allocate a digit for each declared bit.
+  const encodedWidth = Math.min(width, Math.abs(value).toString(2).length + 1);
+  const name = "-" + literal.name;
+  return { ...literal, name, displayName: name,
+    digits: BigInt.asUintN(encodedWidth, BigInt(value)).toString(2), fillBit: "1" };
 }
 
 function containsRange(range, left, right, width) {

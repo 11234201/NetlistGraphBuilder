@@ -25,6 +25,7 @@ export function buildWorkspaceGraph(module, options = {}) {
   const signalQuery = options.timing ? getSignalConnectionQuery(graph) : null;
   const annotatedGraph = annotateGraphTiming(graph, options.timing, {
     querySignalDrivers: signalQuery?.queryDrivers,
+    resolveSignalRange: signalQuery?.resolveRange,
     displayPolicy: options.timingDisplayPolicy,
     badgeChoices: options.timingBadgeChoices || {},
     badgePositions: options.timingBadgePositions || {},

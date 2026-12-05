@@ -8,7 +8,7 @@ export function getSignalConnectionQuery(graph) {
   if (!graph?.signalConnections) return null;
   const facts = graph.signalConnections;
   const identity = [facts, facts.drivers, facts.drivers?.length, facts.loads, facts.loads?.length,
-    facts.aliases, facts.aliases?.length, facts.wiring, facts.wiring?.length, facts.signalIds,
+    facts.aliases, facts.aliases?.length, facts.wiring, facts.wiring?.length, facts.signalIds, facts.signalRanges,
     graph.nodes, graph.nodes?.length];
   const previous = cached.get(graph);
   if (previous && identity.every((value, index) => previous.identity[index] === value)) return previous.query;
@@ -21,6 +21,8 @@ export function getSignalConnectionQuery(graph) {
 // data-only and may be snapshotted, sent to a Worker or persisted independently.
 export function createSignalConnectionQuery(graph, options = {}) {
   const facts = graph.signalConnections || {}, policy = normalizeSignalIntervalPolicy(options);
+  const signalIds = new Set(Object.values(facts.signalIds || {}));
+  const declaredRanges = facts.signalRanges || {};
   const wiringById = new Map(), pseudoDrivers = [], pseudoLoads = [];
   const setupDiagnostics = [...(facts.diagnostics || [])].slice(0, policy.maximumDiagnostics);
   const signalId = sequence => sequence.signalId || (Object.hasOwn(facts.signalIds || {}, sequence.rootName)
@@ -207,6 +209,19 @@ export function createSignalConnectionQuery(graph, options = {}) {
     }
   }
   return Object.freeze({ policy,
+    resolveRange(reference) {
+      if (typeof reference !== "string") return null;
+      // Canonical escaped scalars may look like a vector selector. Resolve
+      // complete identities before interpreting brackets as a range.
+      if (signalIds.has(reference)) {
+        const range = Object.hasOwn(declaredRanges, reference) ? declaredRanges[reference] : null;
+        return range ? { signalId: reference, left: range.msb, right: range.lsb } : null;
+      }
+      const selected = /^(.*)\[(-?\d+)(?::(-?\d+))?\]$/.exec(reference);
+      if (!selected || !signalIds.has(selected[1])) return null;
+      const left = Number(selected[2]), right = Number(selected[3] ?? selected[2]);
+      return intervalWidth({ left, right }) ? { signalId: selected[1], left, right } : null;
+    },
     physicalSlots: Object.freeze([...slots.values()].map(slot => Object.freeze({ ...slot, endpoint: Object.freeze({ ...slot.endpoint }) }))),
     queryDrivers: range => query(range, "drivers"), queryLoads: range => query(range, "loads"),
     query(range) {

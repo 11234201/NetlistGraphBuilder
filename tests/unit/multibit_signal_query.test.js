@@ -117,6 +117,11 @@ test("interval cache replaces its query service when the pure connection artifac
   assert.notEqual(next, previous);
   assert.deepEqual(next.queryDrivers(range("y", 0)).matches, []);
   assert.ok(previous.queryDrivers(range("y", 0)).matches.length);
+  assert.deepEqual(next.resolveRange("y"), range("y", 11, 0));
+  graph.signalConnections.signalRanges = { ...graph.signalConnections.signalRanges, y: { msb: 2, lsb: 1, width: 2 } };
+  const updated = getSignalConnectionQuery(graph);
+  assert.notEqual(updated, next);
+  assert.deepEqual(updated.resolveRange("y"), range("y", 2, 1));
 });
 
 test("invalid structured ranges return bounded diagnostics instead of throwing", () => {

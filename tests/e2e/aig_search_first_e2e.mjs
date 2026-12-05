@@ -69,12 +69,14 @@ await runBrowserTest(async ({ browser, url }) => {
       await page.locator("#pathCandidates .path-row").filter({ hasText: match }).first().locator(`[data-path-action="${role}"]`).click();
     }
     await action("apply").click(); await page.locator("#pathPanel[data-enabled]").waitFor(); await idle();
-    assert.match(await page.locator("#pathReportBody").innerText(), /To selected end 1 · From start 0/);
+    assert.match(await page.locator("#pathReportBody").innerText(), /To selected end\s+1 level\s+From start\s+0 levels/);
     const labels = await page.locator("#schematicMount .aig-node-label").allTextContents();
     assert.ok(labels.includes("n0") && labels.includes("n3") && !labels.includes("n4"));
-    assert.ok(labels.every((label) => !label.includes("demo/") && !label.includes("neither")));
+    assert.ok(labels.includes("In · demo/input_b"), "Show Path retains the cut input boundary");
+    assert.ok(!labels.some((label) => label.includes("demo/neither")));
     assert.equal(await calls(), 3);
-    await action("clear").click(); await indexed.waitFor(); await idle();
+    await page.locator('#pathReportDialog [data-path-action="close-report"]').click();
+    await page.locator('#pathToolbar [data-path-action="clear"]').click(); await indexed.waitFor(); await idle();
     assert.equal(await calls(), 3, "clearing a path returns directly to the index");
     await page.keyboard.press("Escape");
     await page.locator("#wholeViewButton").click(); await page.locator("#schematicMount [data-aig-node]").first().waitFor(); await idle();

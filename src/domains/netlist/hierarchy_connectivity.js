@@ -6,7 +6,7 @@ import { createModuleParameterEnvironment } from "../../netlist/parameter_occurr
 import { expressionCellSemantics, lowerGraphExpressions } from "../../netlist/expression_graph.js";
 import { evidencedDirection, resolveGraphOperator } from "../../netlist/graph_operator_profiles.js";
 
-import { resolveCellSemantics } from "../../infer/cell_semantics.js";
+import { resolveCellPinFormalWidth, resolveCellSemantics } from "../../infer/cell_semantics.js";
 
 export const DEFAULT_HIERARCHY_CONE_LIMITS = Object.freeze({
   faninDepth: 3,
@@ -227,14 +227,15 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
   });
   const lowered = lowerGraphExpressions(module, { resolver,
     resolveInput(cell, pin) {
-      const { pinDirections, kind } = getSemantics(cell);
+      const semantics = getSemantics(cell);
+      const { pinDirections, kind } = semantics;
       const direction = pinDirections[pin.pinDisplayName || pin.pin];
       const evidence = evidencedDirection(direction, kind, pin.pin);
       const operatorPort = evidence === "unknown" && resolveGraphOperator(cell, kind, pinDirections, resolver, operatorProfiles)
         ?.ports?.find(port => port.name === pin.pin && port.direction === port.expectedDirection);
       const binding = childBindings.get(cell), formal = binding?.ports.get(pin.pin);
       return { direction: operatorPort?.direction || evidence,
-        connectionWidth: formal ? binding.resolver.getPortSequence(formal).width : null };
+        connectionWidth: formal ? binding.resolver.getPortSequence(formal).width : resolveCellPinFormalWidth(semantics, pin.pin) };
     } });
   if (lowered) {
     module = lowered.module;
@@ -287,7 +288,8 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
       references.forEach(rememberReference);
       const childReferences = childPort ? binding.resolver.getPortEndpoints(childPort) : [];
       const actualWidth = resolver.getPinWidth(pin);
-      const formalWidth = childPort ? binding.resolver.getPortSequence(childPort).width : null;
+      const formalWidth = childPort ? binding.resolver.getPortSequence(childPort).width
+        : pin.expressionConnection ? resolveCellPinFormalWidth(semantics, pinName) : null;
       const widthMatches = !childPort || Number.isSafeInteger(actualWidth) && actualWidth === formalWidth;
       if (childPort && !widthMatches && templateDiagnostics.length < 200) templateDiagnostics.push({
         code: "hierarchy-port-width-mismatch", severity: "warning", partial: true, operation: "netlist.hierarchy.connectivity",

@@ -4,6 +4,7 @@ import { createGraphAliasIndex, expandGraphAliases } from "../../analysis/aliasN
 import { resolveCellConnectivity } from "../../infer/cell_connectivity.js";
 import { getPinConnectionEndpoints, getPinConnectionIssue } from "../../netlist/pin_connections.js";
 import { getSignalConnectionQuery } from "../../netlist/signal_connection_query.js";
+import { findGraphNodesByName } from "./graph_object_refs.js";
 
 const indexes = new WeakMap();
 const pinId = (id, pin) => JSON.stringify(["pin", id, pin]);
@@ -232,6 +233,40 @@ export function netlistPathIndex(graph) {
   }
   const unknownBoundary = { id: JSON.stringify(["signal-boundary", null]), targets: [] };
   let boundaryTopology, boundaryTopologyKey;
+  function preparePortEndpoint(key) {
+    if (endpoints.has(key)) return;
+    let value;
+    try { value = JSON.parse(key); } catch { return; }
+    if (!Array.isArray(value) || value.length !== 4 || value[0] !== "port" ||
+        !["port", "input", "output"].includes(value[1])) return;
+    const members = findGraphNodesByName(graph, value[1], value[2], value[3]);
+    const ids = members.map(node => node.id).filter(id => vertices.has(id));
+    if (!ids.length) return;
+    checkPathBudget(vertices.size + arcs.length + cuts.length + endpoints.size + ids.length + 1);
+    addEndpoint(key, value[2], value[1], ids);
+    endpoints.get(key).copyName = value[2];
+  }
+  function resolveEndpoint(ref) {
+    if (!ref) return null;
+    const name = ref.localId || ref.name;
+    if (ref.kind === "net") {
+      const exact = netPathKey(name);
+      if (endpoints.has(exact)) return exact;
+      const range = signalQuery?.resolveRange(name);
+      if (!range) return null;
+      const key = signalPathKey(range);
+      prepareSignalEndpoint(key);
+      return endpoints.has(key) ? key : null;
+    }
+    const kind = ref.kind === "port" && ["input", "output"].includes(ref.direction) ? ref.direction : ref.kind;
+    const members = findGraphNodesByName(graph, kind, name, ref.occurrencePath);
+    if (members.length === 1) return endpoints.has(members[0].id) ? members[0].id : null;
+    if (!members.length || !["port", "input", "output"].includes(ref.kind)) return null;
+    const key = JSON.stringify(["port", members.every(node => node.kind === members[0].kind) ? members[0].kind : kind,
+      name, ref.occurrencePath || null]);
+    preparePortEndpoint(key);
+    return endpoints.has(key) ? key : null;
+  }
   function prepareSignalEndpoint(key) {
     if (endpoints.has(key) || !signalQuery) return;
     let value;
@@ -262,6 +297,7 @@ export function netlistPathIndex(graph) {
   function queryTopology(value) {
     const active = new Map();
     for (const key of [...(value?.starts || []), ...(value?.ends || [])]) {
+      preparePortEndpoint(key);
       prepareSignalEndpoint(key);
       for (const [id, boundary] of signalProofs.get(key)?.boundaries || []) active.set(id, boundary);
     }
@@ -285,7 +321,7 @@ export function netlistPathIndex(graph) {
     return boundaryTopology.query(value);
   }
   let previous, cached;
-  const index = { endpoints, querySignal: range => signalQuery?.query(range) || null, query(value) {
+  const index = { endpoints, resolveEndpoint, querySignal: range => signalQuery?.query(range) || null, query(value) {
     const path = queryTopology(value);
     if (!path || path === previous) return path ? cached : null;
     const searchKeys = new Set(), nets = new Set();

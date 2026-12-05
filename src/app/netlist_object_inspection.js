@@ -1,10 +1,15 @@
 import { inspectGraphNet, inspectGraphPortGroup } from "../analysis/graphInspector.js";
-import { findGraphNodeByName, findGraphSyntheticBusTrunk, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNodeById, findGraphNodeByName, findGraphSyntheticBusTrunk, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
 import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter_inspection.js";
 import { bindObjectDetailsPanel, renderObjectDetails } from "../ui/objectDetailsPanel.js";
 import { bindNetRoutingPanel, renderNetRoutingPanel } from "../ui/net_routing_panel.js";
 import { renderNetTimingPanel } from "../ui/timingPanel.js";
 import { writeProcessLogSafely } from "./processLog.js";
+
+export function findPositionedInspectionNode(displayGraph, node) {
+  const displayed = findGraphNodeById(displayGraph, node?.id);
+  return Number.isFinite(displayed?.width) && Number.isFinite(displayed?.height) ? displayed : null;
+}
 
 export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDetails, readOptions, readHierarchyContext,
   onSelection, netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure }) {

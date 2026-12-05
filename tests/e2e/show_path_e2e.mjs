@@ -493,6 +493,7 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator('#schematicMount [data-node-id="cell:C"] .node-shape').first().click();
     await page.locator('[data-inspector-tab="attributes"]').click();
     assert.match(await page.locator("#selectionDetails").innerText(), /builtin/);
+    await page.locator('[data-inspector-inference-details] summary').click();
     assert.match(await page.locator("#selectionDetails").innerText(), /complex/);
     assert.match(await page.locator("#selectionDetails").innerText(), /Inputs for ZN/);
     await page.locator('#schematicMount [data-node-id="cell:G"] .node-shape').first().click();

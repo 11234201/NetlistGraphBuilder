@@ -11,7 +11,7 @@ import { parseCellConfig } from "../../src/infer/cellConfig.js";
 import { MeasuredAnchorLayoutProvider } from "../../src/layout/measured_anchor_layout.js";
 import { MeasuredElkLayoutProvider } from "../../src/layout/measured_elk_layout.js";
 import { validateLayoutGraph } from "../../src/layout/layoutValidator.js";
-import { getConnectionPoint } from "../../src/layout/nodeGeometry.js";
+import { getConnectionPoint, measureNode } from "../../src/layout/nodeGeometry.js";
 import { applyPositionedOverrides } from "../../src/layout/positionedRouting.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { renderSvgScene } from "../../src/render/svg_scene_renderer.js";
@@ -198,6 +198,80 @@ test("arithmetic circles keep only their notation and route declared bus labels 
       }
     }
   }
+});
+
+test("manual arithmetic title keeps legacy measured width and readable SVG in both symbol modes", async () => {
+  const title = "CUSTOM_ARITHMETIC_STAGE";
+  const verilog = "module t(input [31:0] a,b,output [31:0] y); ADD_UNS_OP u(.A(a),.B(b),.Z(y)); endmodule";
+  const base = projectNetlistBuses(graphFor(verilog));
+  const buses = projectNetlistBuses(graphFor(verilog, {
+    graphOverrides: { nodeProperties: { "cell:u": { title } } }
+  }));
+  const before = JSON.stringify(buses);
+  assert.equal(resolveNetlistNodeSymbol(node(base, "cell:u")).shape, "circle");
+  assert.equal(node(buses, "cell:u").hasExplicitTitle, true);
+  const legacyWidth = measureNode(node(buses, "cell:u")).width;
+  assert.ok(legacyWidth > 180);
+
+  for (const provider of providers) for (const mode of modes) {
+    const graph = await position(provider, buses, mode);
+    const target = node(graph, "cell:u");
+    const presentation = display(graph, mode);
+    const glyph = presentation.byNode(target.id);
+    const caption = glyph.children.find(item => item.attributes?.class === "gate-kind");
+    assert.equal(target.width, legacyWidth);
+    assert.equal(glyph.attributes["data-symbol-shape"], "rectangle");
+    assert.equal(caption.children[0].value, title);
+    assert.equal(caption.attributes.textLength, undefined);
+    assert.match(glyph.attributes["aria-label"], /CUSTOM_ARITHMETIC_STAGE/);
+    assert.equal(glyph.children.filter(item => item.tag === "title").length, 1);
+    assert.match(glyph.children.find(item => item.tag === "title").children[0].value, /ADD_UNS_OP.*CUSTOM_ARITHMETIC_STAGE/);
+    assert.match(createStandaloneSvg(presentation.svg), /<title>[^<]*CUSTOM_ARITHMETIC_STAGE/);
+    assert.equal(JSON.stringify(buses), before);
+  }
+
+  const longTitle = `${title} <ALU & BUS> ${"X".repeat(160)}`;
+  const longBuses = projectNetlistBuses(graphFor(verilog, {
+    graphOverrides: { nodeProperties: { "cell:u": { title: longTitle } } }
+  }));
+  const longGraph = await position(providers[0], longBuses, modes[0]);
+  const longPresentation = display(longGraph, modes[0]);
+  const longGlyph = longPresentation.byNode("cell:u");
+  const longCaption = longGlyph.children.find(item => item.attributes?.class === "gate-kind");
+  assert.ok(longCaption.children[0].value.endsWith("…"));
+  assert.ok(longGlyph.attributes["aria-label"].includes(longTitle));
+  assert.ok(longGlyph.children.some(item => item.tag === "title" && item.children[0].value.includes(longTitle)));
+  assert.match(createStandaloneSvg(longPresentation.svg), /CUSTOM_ARITHMETIC_STAGE &lt;ALU &amp; BUS&gt;/);
+});
+
+test("manual arithmetic label remains visible after compact-symbol inference", async () => {
+  const label = "CUSTOM_VECTOR_STAGE";
+  const verilog = "module t(input [31:0] a,b,output [31:0] y); ADD_UNS_OP u(.A(a),.B(b),.Z(y)); endmodule";
+  const buses = projectNetlistBuses(graphFor(verilog, {
+    graphOverrides: { nodeProperties: { "cell:u": { label } } }
+  }));
+  assert.equal(node(buses, "cell:u").hasExplicitLabel, true);
+  for (const mode of modes) {
+    const graph = await position(providers[0], buses, mode);
+    const glyph = display(graph, mode).byNode("cell:u");
+    assert.equal(glyph.attributes["data-symbol-shape"], "rectangle");
+    assert.deepEqual(glyph.children.filter(item => item.attributes?.class === "node-label")
+      .map(item => item.children[0].value), [label]);
+  }
+});
+
+test("manual arithmetic subtitle remains in the compact symbol tooltip and accessible name", async () => {
+  const subtitle = "CUSTOM_SOURCE_TYPE";
+  const verilog = "module t(input [31:0] a,b,output [31:0] y); ADD_UNS_OP u(.A(a),.B(b),.Z(y)); endmodule";
+  const buses = projectNetlistBuses(graphFor(verilog, {
+    graphOverrides: { nodeProperties: { "cell:u": { subtitle } } }
+  }));
+  const graph = await position(providers[0], buses, modes[0]);
+  const glyph = display(graph, modes[0]).byNode("cell:u");
+  assert.equal(glyph.attributes["data-symbol-shape"], "circle");
+  assert.equal(glyph.children.filter(item => item.tag === "title").length, 1);
+  assert.ok(glyph.children.find(item => item.tag === "title").children[0].value.includes(subtitle));
+  assert.ok(glyph.attributes["aria-label"].includes(subtitle));
 });
 
 test("RTL shifts and vector bitwise circles retain measured data inputs and shift-amount contacts", async () => {

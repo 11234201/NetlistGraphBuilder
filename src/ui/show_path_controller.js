@@ -315,7 +315,9 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   });
   get("pathSelection").addEventListener("click", (event) => {
     const side = event.target.closest("[data-path-selection]")?.dataset.pathSelection;
-    navigation++; explicitSide = undefined; sync(true); if (side) try { add(selection, side); } catch (error) { reportFailure(error, "show-path.add"); }
+    navigation++; explicitSide = undefined; sync(true);
+    if (side) try { add(current?.resolveSelectedKey ? current.resolveSelectedKey() : selection, side); }
+    catch (error) { reportFailure(error, "show-path.add"); }
   });
   subscribe(schedule);
   new doc.defaultView.MutationObserver(schedule).observe(get("statusBar"), { childList: true, characterData: true, subtree: true });

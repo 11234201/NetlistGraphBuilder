@@ -18,7 +18,8 @@ import { renderEmptySelection, renderObjectDetails, bindObjectDetailsPanel } fro
 import { inspectGraphNode } from "../analysis/graphInspector.js";
 import { renderAdjustPanel, bindAdjustPanel } from "../ui/adjustPanel.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
-import { createNetlistNetInspection, createNetlistPortInspection } from "./netlist_object_inspection.js";
+import { createNetlistNetInspection, createNetlistPortInspection, findPositionedInspectionNode } from "./netlist_object_inspection.js";
+import { retainedSingleNodeSelection } from "./selection_restore.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -134,6 +135,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function renderCompareSelection(side, node) {
+    const adjustable = findPositionedInspectionNode(readDisplayGraph(side), node);
     node = portInspection.resolveSource(side, node);
     if (portInspection.renderGroup(side, node)) return;
     inspectAnalysis?.(side, node?.id);
@@ -142,12 +144,12 @@ export function createInspectorController({ state, elements, services, netRoutin
     const choices = getTimingBadgeChoices(node, state.compare.timingBadgeChoices[side], timingKey);
     const inspection = inspectSelectedNode(node, side);
     const missing = missingCellTimingDetails(node, state.compare.graphs[side]?.timingSummary);
-    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node, side))}${renderTimingPanel(node, choices, missing)}${renderAdjustPanel(node, state.calibrationMode)}`;
+    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node, side))}${renderTimingPanel(node, choices, missing)}${renderAdjustPanel(adjustable, state.calibrationMode && Boolean(adjustable))}`;
     bindObjectDetailsPanel(elements.details, inspection);
-    bindCompareSelectionControls(side, node, missing);
+    bindCompareSelectionControls(side, node, missing, adjustable);
   }
 
-  function bindCompareSelectionControls(side, node, missing) {
+  function bindCompareSelectionControls(side, node, missing, adjustable) {
     const timingKey = getTimingKey(node);
     bindTimingPanel(elements.details, {
       onLogCellTiming: () => logCellTiming?.(side, missing),
@@ -167,7 +169,7 @@ export function createInspectorController({ state, elements, services, netRoutin
         services.renderCompareGraphs();
       }
     });
-    bindAdjustPanel(elements.details, node, state.calibrationMode, compareAdjustHandlers(side,node));
+    if (adjustable) bindAdjustPanel(elements.details, adjustable, state.calibrationMode, compareAdjustHandlers(side, adjustable));
   }
   function compareAdjustHandlers(side,node) {
     const instance = services.getNodeInstance(node);
@@ -249,6 +251,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function renderSelection(node) {
+    const adjustable = findPositionedInspectionNode(readDisplayGraph(null), node);
     if (node) node = portInspection.resolveSource(null, node);
     if (node && portInspection.renderGroup(null, node)) return;
     inspectAnalysis?.(null, node?.id);
@@ -266,9 +269,9 @@ export function createInspectorController({ state, elements, services, netRoutin
     const timingChoices = getTimingBadgeChoices(node, state.timingBadgeChoices, timingKey);
     const inspection = inspectSelectedNode(node);
     const missing = missingCellTimingDetails(node, state.graph?.timingSummary);
-    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node))}${renderTimingPanel(node, timingChoices, missing)}${renderAdjustPanel(node, state.calibrationMode)}`;
+    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node))}${renderTimingPanel(node, timingChoices, missing)}${renderAdjustPanel(adjustable, state.calibrationMode && Boolean(adjustable))}`;
     bindObjectDetailsPanel(elements.details, inspection);
-    bindSelectionControls(node, missing);
+    bindSelectionControls(node, missing, adjustable);
   }
 
   function currentHierarchyInspectionContext() {
@@ -294,7 +297,7 @@ export function createInspectorController({ state, elements, services, netRoutin
 
   const renderDiagnostics = () => renderInspectorDiagnostics(state, elements.diagnostics);
 
-  function bindSelectionControls(node, missing) {
+  function bindSelectionControls(node, missing, adjustable) {
     const timingKey = getTimingKey(node);
     bindTimingPanel(elements.details, {
       onLogCellTiming: () => logCellTiming?.(null, missing),
@@ -310,7 +313,7 @@ export function createInspectorController({ state, elements, services, netRoutin
       }
     });
 
-    bindAdjustPanel(elements.details, node, state.calibrationMode, singleAdjustHandlers(node));
+    if (adjustable) bindAdjustPanel(elements.details, adjustable, state.calibrationMode, singleAdjustHandlers(adjustable));
   }
   function singleAdjustHandlers(node) {
     const instance = services.getNodeInstance(node);
@@ -417,7 +420,8 @@ export function createInspectorController({ state, elements, services, netRoutin
     const previousTransform = { ...state.transform };
     services.renderCurrentModuleGraph(options);
     services.setSingleTransform(previousTransform);
-    services.setSelectedNode(selectedNodeId);
+    services.setSelectedNode(selectedNodeId, undefined, retainedSingleNodeSelection(
+      services.singleViewSession, state.fullGraph, state.graph, selectedNodeId));
     services.applyTransform();
   }
 
@@ -436,7 +440,7 @@ export const inspectorPorts = Object.freeze({
     "applyCompareTransforms", "applyTransform", "clamp", "compareViewSessions", "cssEscape",
     "getEdgeCenter", "getNodeInstance", "isEditableNodeProperty", "commitViewHistory",
     "renderCompareGraphs", "renderCurrentModuleGraph", "setCompareTransform", "setSelectedNode",
-    "setSingleTransform", "setStatus", "updateCellDefinitionControls", "updateCompareOverrides",
+    "setSingleTransform", "setStatus", "singleViewSession", "updateCellDefinitionControls", "updateCompareOverrides",
     "updateSingleOverrides", "updateViewControls"
   ]
 });

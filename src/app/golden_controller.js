@@ -13,6 +13,7 @@ import { NETLIST_CONNECTION_MODES, normalizeNetlistPresentationPolicy } from "..
 import { createSourceIdentity } from "../persistence/source_identity.js";
 import { findCompareNode } from "./compareWorkspace.js";
 import { errorMessage } from "../foundation/log_details.js";
+import { retainedSingleNodeSelection } from "./selection_restore.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -86,7 +87,8 @@ export function createGoldenController({ state, elements, services, exportScene 
       graphOverrides: createEmptyGraphOverrides()
     });
     services.renderCurrentModuleGraph();
-    services.setSelectedNode(selectedNode);
+    services.setSelectedNode(selectedNode, undefined, retainedSingleNodeSelection(
+      services.singleViewSession, state.fullGraph, state.graph, selectedNode));
     services.applyTransform();
     services.setStatus("Adjust overrides cleared");
   }

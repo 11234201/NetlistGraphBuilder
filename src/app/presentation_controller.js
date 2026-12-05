@@ -1,10 +1,12 @@
 import { normalizeLayoutPolicy } from "../layout/layoutPolicy.js";
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
+import { retainedSingleNodeSelection } from "./selection_restore.js";
+import { activePresentationPolicy } from "./netlist_presentation_scope.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createPresentationController({ state, elements, services }) {
-  let pendingSymbols = null;
+  let pendingPresentation = null;
   function handleGraphSimplificationChange() {
     state.useFanoutHubs = elements.fanoutHubsInput.checked;
     rerenderActiveGraph();
@@ -37,7 +39,8 @@ export function createPresentationController({ state, elements, services }) {
       rerenderActiveGraph();
       if (!state.compare.active) {
         services.setSingleTransform(previousTransform);
-        services.setSelectedNode(selectedNodeId);
+        services.setSelectedNode(selectedNodeId, undefined, retainedSingleNodeSelection(
+          services.singleViewSession, state.fullGraph, state.graph, selectedNodeId));
         services.applyTransform();
       }
       services.setStatus(`Cell spacing: ${value}px`);
@@ -50,7 +53,8 @@ export function createPresentationController({ state, elements, services }) {
     services.renderStats();
     services.renderDiagnostics();
     const selectedNode = state.selectedNodeId;
-    services.setSelectedNode(selectedNode);
+    services.setSelectedNode(selectedNode, undefined, retainedSingleNodeSelection(
+      services.singleViewSession, state.fullGraph, state.graph, selectedNode));
     services.applyTransform();
     services.setStatus(`Wire spacing: ${value}px`);
   }
@@ -67,8 +71,10 @@ export function createPresentationController({ state, elements, services }) {
   }
 
   function commitGateSymbolMode(mode, setting = "gateSymbolMode") {
-    const supersedingSymbols = Boolean(pendingSymbols);
-    pendingSymbols?.abort();
+    const supersedingSymbols = Boolean(pendingPresentation);
+    pendingPresentation?.abort();
+    pendingPresentation = null;
+    syncPresentationControls();
     if (setting === "connectionMode") return commitConnectionMode(mode);
     const previous = normalizeNetlistPresentationPolicy(state.presentationPolicy);
     const presentationPolicy = normalizeNetlistPresentationPolicy({ ...previous, gateSymbolMode: mode });
@@ -85,11 +91,11 @@ export function createPresentationController({ state, elements, services }) {
     }
 
     const request = new AbortController();
-    pendingSymbols = request;
+    pendingPresentation = request;
     const finish = () => {
-      if (pendingSymbols !== request) return;
-      pendingSymbols = null;
-      input.value = state.presentationPolicy.gateSymbolMode;
+      if (pendingPresentation !== request) return;
+      pendingPresentation = null;
+      syncPresentationControls();
     };
     const done = () => {
       finish();
@@ -99,7 +105,7 @@ export function createPresentationController({ state, elements, services }) {
       signal: request.signal,
       presentationCandidate: {
         presentationPolicy,
-        isCurrent: () => pendingSymbols === request && !request.signal.aborted,
+        isCurrent: () => pendingPresentation === request && !request.signal.aborted,
         commit: () => {
           services.singleViewSession.dispatch({ type: "presentation.policy.set", presentationPolicy,
             // The new geometry is already prepared for the current view.
@@ -121,15 +127,40 @@ export function createPresentationController({ state, elements, services }) {
     const connectionMode = normalizeNetlistPresentationPolicy({ connectionMode: mode }).connectionMode;
     if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = connectionMode;
     if (policies.every(([, policy]) => policy?.connectionMode === connectionMode)) return;
-    for (const [side, policy] of policies) {
-      const presentationPolicy = normalizeNetlistPresentationPolicy({ ...policy, connectionMode });
-      const command = { type: "presentation.policy.set", presentationPolicy, changesLayout: true };
-      if (side) services.compareViewSessions.dispatch(side, command);
-      else if (state.document?.documentId && state.currentModule?.name) services.singleViewSession.dispatch(command);
-      else services.singleViewSession.importState({ presentationPolicy });
-    }
-    rerenderActiveGraph();
-    services.persistSession();
+    const proposed = policies.map(([side, policy]) => [side, normalizeNetlistPresentationPolicy({ ...policy, connectionMode })]);
+    const commit = () => {
+      for (const [side, presentationPolicy] of proposed) {
+        const command = { type: "presentation.policy.set", presentationPolicy, changesLayout: false };
+        if (side) services.compareViewSessions.dispatch(side, command);
+        else if (state.document?.documentId && state.currentModule?.name) services.singleViewSession.dispatch(command);
+        else services.singleViewSession.importState({ presentationPolicy });
+      }
+      services.persistSession();
+    };
+    if (!state.document?.documentId || !state.currentModule?.name) { commit(); return; }
+    const request = new AbortController();
+    pendingPresentation = request;
+    const finish = () => {
+      if (pendingPresentation !== request) return;
+      pendingPresentation = null;
+      syncPresentationControls();
+    };
+    rerenderActiveGraph({
+      signal: request.signal,
+      presentationCandidate: {
+        setting: "connectionMode", presentationPolicy: proposed[0][1],
+        ...(state.compare.active ? { presentationPolicies: Object.fromEntries(proposed) } : {}),
+        isCurrent: () => pendingPresentation === request && !request.signal.aborted,
+        commit
+      },
+      onRendered: finish, onCommitted: finish, onCancelled: finish, onFailed: finish
+    });
+  }
+
+  function syncPresentationControls() {
+    const policy = activePresentationPolicy(state);
+    if (elements.gateSymbolModeSelect) elements.gateSymbolModeSelect.value = policy.gateSymbolMode;
+    if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = policy.connectionMode;
   }
 
   return Object.freeze({ handleGraphSimplificationChange, rerenderActiveGraph, commitLayoutSpacing, commitTimingDisplayPolicy, commitGateSymbolMode });
@@ -142,7 +173,7 @@ export const presentationPorts = Object.freeze({
   },
   state: [
     "compare", "currentModule", "document", "layoutPolicy", "presentationPolicy",
-    "selectedNodeId", "timing", "timingDisplayPolicy", "transform", "useFanoutHubs"
+    "fullGraph", "graph", "selectedNodeId", "timing", "timingDisplayPolicy", "transform", "useFanoutHubs"
   ],
   elements: [
     "fanoutHubsInput", "gateSymbolModeSelect", "netlistConnectionModeSelect"

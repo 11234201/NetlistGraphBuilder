@@ -150,19 +150,19 @@ function createCellPrimitive(node, presentationPolicy) {
     attributes["data-navigation-id"] = node.navigationTarget.id;
   }
   const children = [];
-  if (node.subtitle) {
-    const navigationHint = node.navigationTarget?.kind === "unit"
-      ? `; double-click to open ${node.navigationTarget.id}` : "";
-    children.push(title(`${node.subtitle}: ${node.label}${node.metadataText ? `; ${node.metadataText}` : ""}${navigationHint}`));
-  }
+  const navigationHint = node.navigationTarget?.kind === "unit"
+    ? `double-click to open ${node.navigationTarget.id}` : "";
+  const sourceTooltip = node.subtitle
+    ? [`${node.subtitle}: ${node.label}`, node.metadataText, navigationHint].filter(Boolean).join("; ") : "";
   if (operator) {
     const timingBadge = createTimingBadge(node, x, y, width, height);
-    children.push(title(operator.accessibleLabel), operator.body,
+    children.push(title([operator.accessibleLabel, node.metadataText, navigationHint].filter(Boolean).join("; ")), operator.body,
       ...createPortPrimitives(node, { operatorShape: operator.shape, portLabels: operator.pinLabels }),
       ...operatorPresentationLabels(operator, node, timingBadge));
     if (timingBadge) children.push(timingBadge);
     return svgElement("g", attributes, children);
   }
+  if (sourceTooltip) children.push(title(sourceTooltip));
   const outline = useConventionalSymbol ? conventionalGateOutline(node, x, y, width, height) : null;
   children.push(outline ? createConventionalGateShape(outline) : svgElement("rect", { class: "node-shape", x, y, width, height }));
   children.push(...createPortPrimitives(node, { outline }));

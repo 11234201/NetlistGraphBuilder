@@ -249,6 +249,10 @@ try {
         }
         await page.locator('#pathPanel [data-path-action="apply"]').click();
         await page.waitForFunction(() => document.querySelector("#pathPanel").hasAttribute("data-enabled") && document.querySelector('#pathPanel [data-path-action="cancel"]').hidden);
+        const reportDialog = page.locator("#pathReportDialog");
+        await reportDialog.waitFor({ state: "visible" });
+        await reportDialog.locator('[data-path-action="close-report"]').click();
+        await reportDialog.waitFor({ state: "hidden" });
         assert.equal(await page.locator('#leftSchematicMount [data-node-id="cell:isolated"]').count(), 0);
         const before = await geometry(page);
         await search(page, "isolated", "left");

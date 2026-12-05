@@ -7,6 +7,7 @@ import {
 } from "./timing_names.js";
 import { summarizePins } from "./timing_badges.js";
 import { TIMING_SAMPLE_LIMIT } from "./timing_diagnostics.js";
+import { isPreferredTimingRecord } from "./timing_records.js";
 
 export function buildCellIndex(nodes) {
   const items = [];
@@ -54,13 +55,12 @@ export function buildPortIndex(nodes) {
   const byName = new Map();
   const rangedBusPorts = new Map();
   const canonicalNames = new Set(nodes.filter(node => ["input", "output"].includes(node.kind))
-    .map(node => node.ref?.name).filter(Boolean));
+    .flatMap(node => [node.ref?.name, node.ref?.parentName]).filter(Boolean));
   const addPortName = (rawName, node, targetMap = byName) => {
     for (const name of new Set([String(rawName || "").trim(), normalizeHierarchicalName(rawName)])) {
-      if (!name || canonicalNames.has(name) && name !== node.ref?.name) continue;
-      if (!targetMap.has(name)) targetMap.set(name, []);
-      const list = targetMap.get(name);
-      if (!list.includes(node)) list.push(node);
+      if (!name || canonicalNames.has(name) && name !== node.ref?.name && name !== node.ref?.parentName) continue;
+      if (!targetMap.has(name)) targetMap.set(name, new Set());
+      targetMap.get(name).add(node);
     }
   };
   for (const node of nodes) {
@@ -68,6 +68,7 @@ export function buildPortIndex(nodes) {
     for (const rawName of [node.ref?.name, node.ref?.displayName, node.label]) {
       if (rawName) addPortName(rawName, node, byName);
     }
+    if (node.ref?.parentName) addPortName(node.ref.parentName, node, byName);
     const range = node.ref?.range;
     if (
       range &&
@@ -77,17 +78,17 @@ export function buildPortIndex(nodes) {
     ) {
       if (range.msb === range.lsb && !String(node.ref.name).includes("[")) {
         addPortName(`${node.ref.name}[${range.msb}]`, node, byName);
-      } else if (range.msb !== range.lsb && !node.ref?.parentName) {
-        for (const rawName of [node.ref.name, node.ref.displayName, node.label]) {
-          if (rawName) addPortName(rawName, node, rangedBusPorts);
-        }
       }
+      const rangeNames = node.ref.parentName ? [node.ref.parentName]
+        : [node.ref.name, node.ref.displayName, node.label];
+      for (const rawName of rangeNames) if (rawName) addPortName(rawName, node, rangedBusPorts);
     }
   }
+  for (const index of [byName, rangedBusPorts]) for (const [name, values] of index) index.set(name, [...values]);
   return { byName, rangedBusPorts };
 }
 
-export function buildNetSourceIndex(graph, { querySignalDrivers = null } = {}) {
+export function buildNetSourceIndex(graph, { querySignalDrivers = null, resolveSignalRange = null } = {}) {
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const assignLhsToRhs = new Map();
   const knownNets = new Map();
@@ -179,7 +180,7 @@ export function buildNetSourceIndex(graph, { querySignalDrivers = null } = {}) {
 
   return {
     knownNets,
-    directDriversByNet, ambiguousDrivers, nodeById, querySignalDrivers,
+    directDriversByNet, ambiguousDrivers, nodeById, querySignalDrivers, resolveSignalRange,
     resolveRootNet
   };
 }
@@ -355,31 +356,6 @@ function findLongestSuffixCells(instPath, cellIndex, attempt = null) {
   return [];
 }
 
-function isPreferredTimingRecord(incoming, existing, existingPoint = null) {
-  const inHasSlack = Number.isFinite(incoming?.slack);
-  const exHasSlack = Number.isFinite(existing?.slack);
-  if (inHasSlack && exHasSlack) {
-    if (incoming.slack !== existing.slack) {
-      return incoming.slack < existing.slack;
-    }
-  } else if (inHasSlack !== exHasSlack) {
-    return inHasSlack;
-  }
-
-  const inPoint = unescapeSlashes(normalizeHierarchicalName(incoming?.point));
-  const exPoint = unescapeSlashes(normalizeHierarchicalName(existingPoint ?? existing?.point));
-  if (inPoint !== exPoint) {
-    return inPoint.localeCompare(exPoint) < 0;
-  }
-  const edgeOrder = String(incoming?.edge || "").localeCompare(String(existing?.edge || ""));
-  if (edgeOrder) return edgeOrder < 0;
-  for (const metric of ["at", "rt", "delay", "slew"]) {
-    const left = incoming?.[metric] ?? Infinity, right = existing?.[metric] ?? Infinity;
-    if (left !== right) return left < right;
-  }
-  return Boolean(existing?.slackDerived) && !incoming?.slackDerived;
-}
-
 function addPinToGroup(cellPinGroups, matchPath, fullPath, pinName, record) {
   const normMatchPath = unescapeSlashes(normalizeHierarchicalName(matchPath));
   const normFullPath = unescapeSlashes(normalizeHierarchicalName(fullPath || matchPath));
@@ -415,16 +391,18 @@ function addPinToGroup(cellPinGroups, matchPath, fullPath, pinName, record) {
   };
 }
 
-function matchRangedBusPorts(baseName, bitIndex, rangedBusPorts) {
-  if (!rangedBusPorts || !Number.isInteger(bitIndex)) return null;
+function matchRangedBusPorts(baseName, bitIndex, rangedBusPorts, rightIndex = bitIndex) {
+  if (!rangedBusPorts || !Number.isSafeInteger(bitIndex) || !Number.isSafeInteger(rightIndex)) return null;
   const list = rangedBusPorts.get(baseName);
   if (!list || list.length === 0) return null;
+  const selectedLow = Math.min(bitIndex, rightIndex), selectedHigh = Math.max(bitIndex, rightIndex);
   const matching = list.filter((node) => {
     const range = node.ref?.range;
     if (!range) return false;
     const low = Math.min(range.msb, range.lsb);
     const high = Math.max(range.msb, range.lsb);
-    return bitIndex >= low && bitIndex <= high;
+    if (selectedLow < low || selectedHigh > high) return false;
+    return !node.ref.parentName || node.ref.bitIndex >= selectedLow && node.ref.bitIndex <= selectedHigh;
   });
   return matching.length > 0 ? matching : null;
 }
@@ -440,9 +418,10 @@ function resolveMatchingPortNodes(candidate, portIndex) {
     const direct = byName.get(item);
     if (direct && direct.length > 0) return direct;
 
-    const bracketMatch = item.match(/^(.+)\[(-?\d+)\]$/);
+    const bracketMatch = item.match(/^(.+)\[(-?\d+)(?::(-?\d+))?\]$/);
     if (bracketMatch) {
-      const ranged = matchRangedBusPorts(bracketMatch[1], Number(bracketMatch[2]), rangedBusPorts);
+      const ranged = matchRangedBusPorts(bracketMatch[1], Number(bracketMatch[2]), rangedBusPorts,
+        Number(bracketMatch[3] ?? bracketMatch[2]));
       if (ranged) return ranged;
     }
 
@@ -473,9 +452,13 @@ function resolveMatchingPortNodes(candidate, portIndex) {
 }
 
 export function tryAnnotatePort(record, candidates, portIndex, portTimingByNodeId) {
-  const rawPoint = normalizeHierarchicalName(record.point);
-  const exact = portIndex.byName.has(rawPoint) || portIndex.byName.has(unescapeSlashes(rawPoint));
-  const attempts = exact ? [{ text: rawPoint, occurrenceKey: "" }] : candidates;
+  const rawPoint = String(record.point || "").trim();
+  const normalizedPoint = normalizeHierarchicalName(rawPoint);
+  // An escaped scalar may coexist with a vector bit that has the same
+  // normalized spelling. Preserve the proven exact identity before aliases.
+  const exact = [rawPoint, normalizedPoint, unescapeSlashes(normalizedPoint)]
+    .find(point => portIndex.byName.has(point));
+  const attempts = exact ? [{ text: exact, occurrenceKey: "" }] : candidates;
   for (const { text: candidate, occurrenceKey } of attempts) {
     const portNodes = resolveMatchingPortNodes(candidate, portIndex);
     if (!portNodes || portNodes.length === 0) continue;
@@ -494,14 +477,22 @@ export function tryAnnotatePort(record, candidates, portIndex, portTimingByNodeI
 }
 
 export function tryAnnotateNet(record, candidates, netTopology, netTiming, cellPinGroups, portTimingByNodeId, diagnostics) {
-  if (record.signalRange) {
-    const resolved = resolveSignalTimingDrivers(netTopology, record.signalRange);
+  let rangeAttempt = record.signalRange ? { range: record.signalRange, text: record.point, occurrenceKey: "" } : null;
+  if (!rangeAttempt) for (const candidate of candidates) {
+    const range = netTopology.resolveSignalRange?.(candidate.text);
+    if (range) { rangeAttempt = { range, text: candidate.text, occurrenceKey: candidate.occurrenceKey }; break; }
+    // A proven scalar identity wins over later normalized vector candidates.
+    if (netTopology.knownNets.has(candidate.text)) break;
+  }
+  if (rangeAttempt) {
+    const { range, text, occurrenceKey } = rangeAttempt;
+    const resolved = resolveSignalTimingDrivers(netTopology, range);
     if (resolved) {
       const affected = resolved.matches.filter(match => match.endpoint?.nodeId)
         .slice(0, TIMING_SAMPLE_LIMIT).map(match => ({ node: netTopology.nodeById.get(match.endpoint.nodeId) }));
       if (resolved.segments.some(segment => segment.count > 1)) {
         diagnostics.unresolvedGroup("multiple-net-drivers", { firstRecord: record, recordCount: 1, fullPath: record.point }, affected);
-        return { occurrenceKey: "", targetKind: "net" };
+        return { occurrenceKey: occurrenceKey || "", targetKind: "net" };
       }
       if (resolved.partial) diagnostics.unresolvedGroup("partial-signal-range",
         { firstRecord: record, recordCount: 1, fullPath: record.point }, affected);
@@ -521,15 +512,20 @@ export function tryAnnotateNet(record, candidates, netTopology, netTiming, cellP
         }
       }
       const driver = physicalDrivers.size === 1 ? physicalDrivers.values().next().value : null;
-      const netEntry = { net: record.point, point: record.point, rootNet: record.signalRange.signalId,
-        signalRange: { ...record.signalRange }, slack: record.slack, at: record.at, rt: record.rt,
+      const netEntry = { net: text, point: record.point, rootNet: range.signalId,
+        signalRange: { ...range }, slack: record.slack, at: record.at, rt: record.rt,
         slackDerived: Boolean(record.slackDerived), delay: record.delay ?? null, slew: record.slew ?? null, edge: record.edge ?? null,
         driverNodeId: driver?.nodeId || null, driverPin: driver?.pin || null,
         driverRanges: resolved.matches.map(match => ({
           nodeId: match.endpoint?.nodeId || null, pin: match.endpoint?.pin || null, range: match.requested, sourceRange: match.source
         })), partial: resolved.partial };
-      if (!netTiming[record.point] || isPreferredTimingRecord(record, netTiming[record.point])) netTiming[record.point] = netEntry;
-      return { occurrenceKey: "", targetKind: "net" };
+      const whole = netTopology.resolveSignalRange?.(range.signalId);
+      const wholeSignal = whole && Math.min(whole.left, whole.right) === Math.min(range.left, range.right) &&
+        Math.max(whole.left, whole.right) === Math.max(range.left, range.right);
+      for (const key of new Set([record.point, text, ...(wholeSignal ? [range.signalId] : [])])) {
+        if (key && (!netTiming[key] || isPreferredTimingRecord(record, netTiming[key]))) netTiming[key] = netEntry;
+      }
+      return { occurrenceKey: occurrenceKey || "", targetKind: "net" };
     }
   }
   for (const { text: candidate, occurrenceKey } of candidates) {

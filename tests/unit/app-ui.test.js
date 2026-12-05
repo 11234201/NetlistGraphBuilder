@@ -241,6 +241,38 @@ test("net and cell selections expose the active Single occurrence's parent conne
   assert.doesNotMatch(details.innerHTML, /hierarchy-connection-section/);
 });
 
+test("Adjust reads positioned node dimensions for Single and Compare selections", () => {
+  const design = parseDesignSource("module top(input a,output y); BUF u0(.A(a),.Y(y)); endmodule");
+  const currentModule = design.modules[0];
+  const fullGraph = buildSchematicGraph(currentModule, { moduleLibrary: design.modules });
+  const graph = { ...fullGraph, nodes: fullGraph.nodes.map((node) => node.id === "cell:u0"
+    ? { ...node, x: 10, y: 20, width: 96, height: 48 }
+    : node) };
+  const cell = graph.nodes.find((node) => node.id === "cell:u0");
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  Object.assign(state, { design, currentModule, fullGraph, graph, calibrationMode: true });
+  state.compare.fullGraphs.left = fullGraph;
+  state.compare.graphs.left = graph;
+  const details = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  const inspector = createInspectorController({ state, elements: { details },
+    readSelection: () => ({ kind: "cell", localId: "u0", occurrencePath: [] }),
+    services: { updateCellDefinitionControls() {}, getNodeInstance: () => "u0" } });
+
+  inspector.renderSelection(cell);
+  assert.match(details.innerHTML, /id="nodeWidthInput"[^>]*value="96"/);
+  assert.match(details.innerHTML, /id="nodeHeightInput"[^>]*value="48"/);
+  inspector.renderCompareSelection("left", cell);
+  assert.match(details.innerHTML, /id="nodeWidthInput"[^>]*value="96"/);
+  assert.match(details.innerHTML, /id="nodeHeightInput"[^>]*value="48"/);
+
+  state.graph = { ...graph, nodes: [] };
+  inspector.renderSelection(cell);
+  assert.doesNotMatch(details.innerHTML, /id="nodeWidthInput"|value="NaN"/);
+  state.compare.graphs.left = state.graph;
+  inspector.renderCompareSelection("left", cell);
+  assert.doesNotMatch(details.innerHTML, /id="nodeWidthInput"|value="NaN"/);
+});
+
 test("module navigation distinguishes an explicit root occurrence from a missing context", async () => {
   const source = await readWorkbenchSource();
   const handler = source.match(/function selectModule\(moduleName, options = \{\}\) \{([\s\S]*?)\n\}/)?.[1] || "";

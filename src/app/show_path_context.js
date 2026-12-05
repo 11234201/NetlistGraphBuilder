@@ -22,12 +22,18 @@ export function netlistPathContext({ document, session, side, graph, full, occur
     occurrencePath: occurrence, sessionId: session.sessionId, side, viewMode: session.viewMode };
   const scope = JSON.stringify([document.documentId, document.sourceRevision, session.sessionId, session.unitId, occurrence]);
   return { scope, diagnostic, graph, side, selectedKey, query: session.showPath, path: graph.path, label: session.unitId,
+    resolveSelectedKey() {
+      return session.selectedObjectRef ? feature.pathIndex(full).resolveEndpoint?.(session.selectedObjectRef) || null : selectedKey;
+    },
     index: () => feature.pathIndex(full), locate,
     get boundaries() { return pathDisplayBoundaries(graph); },
     visible: (id) => visibleNodes(graph).has(id),
     get notes() {
       const roots = session.focusedRootRefs.filter((ref) => {
-        if (ref.kind === "net") return !feature.pathIndex(full).endpoints.get(netPathKey(ref.localId))?.starts.some((id) => graph.path.levels.has(id));
+        if (ref.kind === "net") {
+          const index = feature.pathIndex(full), key = index.resolveEndpoint?.(ref) || netPathKey(ref.localId);
+          return !index.endpoints.get(key)?.starts.some((id) => graph.path.levels.has(id));
+        }
         const node = findSearchTargetNode({ kind: ["input", "output"].includes(ref.kind) ? "port" : ref.kind,
           direction: ref.kind, name: ref.localId }, full);
         return node && !graph.path.nodeIds.has(node.id);
@@ -38,6 +44,8 @@ export function netlistPathContext({ document, session, side, graph, full, occur
     },
     searchKey(result) {
       if (result.moduleName !== session.unitId) return null;
+      const target = result.target, index = feature.pathIndex(full);
+      if (index.resolveEndpoint) return index.resolveEndpoint({ ...target, localId: target?.name });
       return result.target?.kind === "net" ? netPathKey(result.target.name) : findSearchTargetNode(result.target, full)?.id;
     },
     apply(candidate, signal, pathCurrent) {

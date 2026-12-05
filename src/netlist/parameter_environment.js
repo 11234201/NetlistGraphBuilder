@@ -27,7 +27,8 @@ export function evaluateConstantExpression(expression, scope = new Map(), option
     if (typeof result === "number") return numberValue(result, 32, true, node);
     if (result.status !== "known") abort(result.diagnostics?.[0]?.code || "parameter-reference-unknown",
       "Referenced parameter is unresolved", node, { parameter: name });
-    return numberValue(result.value, result.width || 32, result.signed !== false, node);
+    return { ...numberValue(result.value, result.width || 32, result.signed !== false, node),
+      ...(result.range ? { range: result.range } : {}) };
   };
   const shape = (node, depth = 0) => guarded(node, () => {
     if (!node || typeof node !== "object") abort("parameter-expression-invalid", "Expected structural expression AST", node);
@@ -66,8 +67,18 @@ export function evaluateConstantExpression(expression, scope = new Map(), option
   });
   const evaluate = (node, depth = 0, contextWidth = null, contextSigned = undefined) => guarded(node, () => {
     step(node, depth); const type = shape(node, depth), width = Math.max(type.width, contextWidth || 0);
-    if (node.kind === "literal") return convert(literal(node), width, contextSigned ?? type.signed, node);
-    if (node.kind === "reference") return convert(lookup(node), width, contextSigned ?? type.signed, node);
+    if (node.kind === "literal") {
+      const value = literal(node);
+      if (String(node.text).replace(/[\s_]/g, "") === "'1") {
+        return integral(mask(width, node), width, contextSigned ?? type.signed, node);
+      }
+      return convert(value, width, contextSigned ?? type.signed, node);
+    }
+    if (node.kind === "reference") {
+      const source = lookup(node);
+      return { ...convert(source, width, contextSigned ?? type.signed, node),
+        ...(source.range ? { range: source.range } : {}) };
+    }
     if (node.kind === "group") return evaluate(node.value, depth + 1, contextWidth, contextSigned);
     if (node.kind === "cast") return convert(evaluate(node.value, depth + 1), type.width, node.signed, node);
     if (node.kind === "unary") {
@@ -163,15 +174,27 @@ export function evaluateConstantExpression(expression, scope = new Map(), option
       return integral(raw, type.width, false, node);
     }
     if (node.kind === "select") {
-      const source = evaluate(node.value, depth + 1), selector = node.selector; let low, high;
-      if (selector.kind === "bit") low = high = Number(evaluate(selector.index, depth + 1).value);
-      else if (selector.kind === "range") { high = Number(evaluate(selector.left, depth + 1).value); low = Number(evaluate(selector.right, depth + 1).value); }
-      else {
+      const source = evaluate(node.value, depth + 1), selector = node.selector;
+      const range = source.range || { msb: source.width - 1, lsb: 0 };
+      const ascending = range.msb < range.lsb;
+      let left, right;
+      if (selector.kind === "bit") left = right = Number(evaluate(selector.index, depth + 1).value);
+      else if (selector.kind === "range") {
+        left = Number(evaluate(selector.left, depth + 1).value);
+        right = Number(evaluate(selector.right, depth + 1).value);
+      } else {
         const start = Number(evaluate(selector.start, depth + 1).value);
-        low = selector.direction === "+:" ? start : start - type.width + 1; high = low + type.width - 1;
+        const end = selector.direction === "+:" ? start + type.width - 1 : start - type.width + 1;
+        left = ascending ? Math.min(start, end) : Math.max(start, end);
+        right = ascending ? Math.max(start, end) : Math.min(start, end);
       }
-      if (low < 0 || high < low || high >= source.width) abort("parameter-selection-invalid", "Constant selector is outside its packed range", node);
-      return integral((unsigned(source, node) >> BigInt(low)) & mask(type.width, node), type.width, false, node);
+      const leftOffset = Math.abs(left - range.lsb), rightOffset = Math.abs(right - range.lsb);
+      if (!Number.isSafeInteger(leftOffset) || !Number.isSafeInteger(rightOffset) ||
+          leftOffset < rightOffset || leftOffset >= source.width || rightOffset >= source.width ||
+          Math.min(left, right) < Math.min(range.msb, range.lsb) || Math.max(left, right) > Math.max(range.msb, range.lsb)) {
+        abort("parameter-selection-invalid", "Constant selector is outside its packed range", node);
+      }
+      return integral((unsigned(source, node) >> BigInt(rightOffset)) & mask(type.width, node), type.width, false, node);
     }
     if (node.kind === "call" && node.name === "$clog2") {
       let value = evaluate(node.args[0], depth + 1).value;
@@ -220,6 +243,7 @@ export function createParameterEnvironment(definitions = [], overrides = new Map
       if (cache.has(name)) return cache.get(name);
       const definition = byName.get(name);
       let declaredWidth = definition?.width || (definition?.type === "integer" ? 32 : null);
+      let declaredRange = null;
       let declaredSigned = definition?.signed ?? (definition?.type === "integer" ? true : undefined);
       let result;
       if (!definition) result = failure("parameter-reference-unknown", "Unknown parameter reference", null);
@@ -233,7 +257,7 @@ export function createParameterEnvironment(definitions = [], overrides = new Map
           if (definition.rangeExpression) {
             const range = environment.resolveRange(definition.rangeExpression);
             if (range.status !== "known") result = { status: "unknown", value: null, diagnostics: range.diagnostics };
-            else { declaredWidth = range.range.width; declaredSigned ??= false; }
+            else { declaredRange = range.range; declaredWidth = declaredRange.width; declaredSigned ??= false; }
           }
           const overridden = supplied.has(name), value = overridden ? supplied.get(name) : definition.expression;
           const expression = typeof value === "number" ? { kind: "literal", text: String(value), span: definition.span } : value;
@@ -245,7 +269,8 @@ export function createParameterEnvironment(definitions = [], overrides = new Map
         try {
           const typed = convert(numberValue(result.value, result.width, result.signed, definition), declaredWidth || result.width,
             declaredSigned ?? result.signed, definition);
-          result = { ...result, value: Number(typed.value), width: typed.width, signed: typed.signed };
+          result = { ...result, value: Number(typed.value), width: typed.width, signed: typed.signed,
+            ...(declaredRange ? { range: declaredRange } : {}) };
         } catch (error) {
           if (!(error instanceof ConstantEvaluationFailure)) throw error;
           result = failure(error.code, error.message, definition);

@@ -4,6 +4,7 @@ import test from "node:test";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
+import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { graphNodeToObjectRef, objectRefToNodeId, findGraphNodeById, findGraphNodeByName,
   findGraphNetEdges, resolveGraphSignalRange } from "../../src/domains/netlist/graph_object_refs.js";
 import { findCompareNode, compareSelectionId } from "../../src/domains/netlist/compare_objects.js";
@@ -270,6 +271,94 @@ test("synchronized Compare zoom maps a synthetic trunk by identity past an escap
   assert.deepEqual(zoomedEdges, [trunk, otherTrunk]);
   assert.deepEqual(sides, ["left", "right"]);
 });
+
+test("Single history restores a logical bit port displayed inside a bus node", () => {
+  const { module, bits, bus } = graphs();
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  Object.assign(state, { currentModule: module, currentSource: source, fullGraph: bits, graph: bus,
+    document: { documentId: "d", model: { modules: [module] } } });
+  const bridge = createSingleViewSessionBridge({ state, getDocumentId: () => "d" });
+  const logicalNodeId = "input:a_2_";
+  const setNode = nodeId => {
+    const node = bits.nodes.find(item => item.id === nodeId);
+    bridge.dispatch(node ? { type: "selection.set", objectRef: bridge.objectRefForNode(node) }
+      : { type: "selection.clear" });
+  };
+  setNode(logicalNodeId);
+  const entry = createViewHistoryEntry(state);
+  setNode(null);
+  assert.ok(!bus.nodes.some(node => node.id === logicalNodeId));
+  assert.ok(findGraphNodeById(bus, logicalNodeId));
+
+  const errors = [], selectedIds = [];
+  const noOp = () => {};
+  const history = createHistoryController({ state,
+    elements: new Proxy({}, { get: (target, key) => target[key] ||= {} }),
+    services: new Proxy({ singleViewSession: bridge,
+      renderCurrentModuleGraph: ({ onRendered }) => onRendered(bus),
+      setSelectedNode: id => { selectedIds.push(id); setNode(id); },
+      logProcess: (...entry) => errors.push(entry)
+    }, { get: (target, key) => target[key] || noOp })
+  });
+  history.restoreViewHistoryEntry(entry);
+  assert.deepEqual(selectedIds, [logicalNodeId]);
+  assert.equal(bridge.readState().selectedObjectRef?.localId, "a[2]");
+  assert.equal(state.restoringViewHistory, false);
+
+  history.restoreViewHistoryEntry({ ...entry, selectedNodeId: "input:missing_2_" });
+  assert.equal(bridge.readState().selectedObjectRef, null);
+  assert.equal(state.restoringViewHistory, false);
+  assert.deepEqual(errors, [], "an unavailable history selection is an expected empty result");
+});
+
+for (const occurrencePath of [[], ["left"]]) {
+test(`Single history preserves a whole-port ObjectRef in Bits; occurrence=${occurrencePath.join("/") || "definition"}`, () => {
+  const { module } = graphs();
+  const bits = buildWorkspaceGraph(module, { occurrencePath });
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  Object.assign(state, { currentModule: module, currentSource: source, fullGraph: bits, graph: bits,
+    occurrenceContext: occurrencePath.length ? { rootModuleName: "top", occurrencePath } : null,
+    document: { documentId: "d", model: { modules: [module] } } });
+  const bridge = createSingleViewSessionBridge({ state, getDocumentId: () => "d" });
+  let navigation;
+  const { mount, nodes } = mountFor(bits);
+  const painter = createSchematicSelectionController({ container: mount,
+    onNodeSelection: (...args) => navigation.handleSingleNodeSelection(...args), onNetSelection() {} });
+  navigation = createSelectionNavigationController({ state, elements: {}, services: { singleViewSession: bridge,
+    schematicSelectionController: painter, renderSelection() {}, updateViewControls() {}, commitViewHistory() {} } });
+  const noOp = () => {};
+  const history = createHistoryController({ state,
+    elements: new Proxy({}, { get: (target, key) => target[key] ||= {} }),
+    services: new Proxy({ singleViewSession: bridge,
+      renderCurrentModuleGraph: ({ onRendered }) => {
+        state.fullGraph = bits;
+        bridge.refreshNavigation(bits);
+        state.graph = bits;
+        onRendered(bits);
+      },
+      setSelectedNode: (...args) => navigation.setSelectedNode(...args)
+    }, { get: (target, key) => target[key] || noOp })
+  });
+  const ref = graphNodeToObjectRef({ kind: "input", ref: { name: "a", occurrencePath } }, { documentId: "d", unitId: "t" });
+  const originalCss = globalThis.CSS;
+  globalThis.CSS = { escape: value => value };
+  try {
+    navigation.setSelectedNode("input:a_0_", false, { objectRef: ref });
+    history.recordViewHistory();
+    const entry = state.viewHistory.entries[state.viewHistory.index];
+    state.occurrenceContext = { rootModuleName: "top", occurrencePath: ["right"] };
+    state.fullGraph = state.graph = buildWorkspaceGraph(module, { occurrencePath: ["right"] });
+    bridge.importNavigation({});
+    navigation.setSelectedNode("cell:u", false);
+    assert.deepEqual(bridge.readState().selectedObjectRef.occurrencePath, ["right"]);
+    history.restoreViewHistoryEntry(entry);
+    assert.equal(bridge.readState().selectedObjectRef?.localId, "a");
+    assert.deepEqual(bridge.readState().selectedObjectRef?.occurrencePath || [], occurrencePath);
+    assert.equal(nodes.filter(node => node.classes.has("is-selected")).length, 4);
+    assert.equal(state.restoringViewHistory, false);
+  } finally { globalThis.CSS = originalCss; }
+});
+}
 
 test("Compare Search locates bit and range objects in a bus projection through shared policy", () => {
   const { bits, bus } = graphs(), selected = [], statuses = [];

@@ -7,7 +7,7 @@ import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 
 export function prepareComparePresentation({ candidate, currentPolicies, reusableWorkspace }) {
   const policies = candidate ? Object.fromEntries(Object.entries(currentPolicies).map(([side, current]) => [side,
-    scopedPresentationPolicy(candidate.presentationPolicy, current)])) : currentPolicies;
+    candidate.presentationPolicies?.[side] || scopedPresentationPolicy(candidate.presentationPolicy, current)])) : currentPolicies;
   const reusableSides = reusableWorkspace ? Object.keys(policies).filter(side => canRefreshWorkspaceScene(
     reusableWorkspace.graphs[side], currentPolicies[side], policies[side])) : [];
   return {

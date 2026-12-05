@@ -1,6 +1,6 @@
 import { LIBERTY_LIMITS } from "../contracts/liberty.js";
 import { inferPinDirection } from "../infer/defaultCellRules.js";
-import { resolveCellSemantics } from "../infer/cell_semantics.js";
+import { resolveCellPinFormalWidth, resolveCellSemantics } from "../infer/cell_semantics.js";
 import { builtinCellTitle } from "../infer/builtin_cells.js";
 import { getNetDisplayName, getPortDisplayName } from "./model.js";
 import { isInvertingOutputGate } from "../infer/defaultCellRules.js";
@@ -86,12 +86,13 @@ export function buildSchematicGraph(module, options = {}) {
   };
   const lowered = lowerGraphExpressions(module, { resolver,
     resolveInput(cell, pin) {
-      const { pinDirections, kind } = getSemantics(cell);
+      const semantics = getSemantics(cell);
+      const { pinDirections, kind } = semantics;
       const direction = pinDirections[pin.pinDisplayName || pin.pin];
       const referenced = referencedModuleFor(cell);
       const formal = referenced?.ports.find(({ name }) => name === pin.pin);
       const formalRange = formal ? resolveFormalRange(formal, getChildEnvironment(cell, referenced)) : null;
-      const connectionWidth = formal ? getFormalWidth(formal, formalRange) : null;
+      const connectionWidth = formal ? getFormalWidth(formal, formalRange) : resolveCellPinFormalWidth(semantics, pin.pin);
       const directionEvidence = evidencedDirection(direction, kind, pin.pin);
       const operatorPort = directionEvidence === "unknown" && resolveGraphOperator(cell, kind, pinDirections, resolver, operatorProfiles)
         ?.ports?.find((port) => port.name === pin.pin && port.direction === port.expectedDirection);
@@ -205,7 +206,8 @@ export function buildSchematicGraph(module, options = {}) {
     const childEnvironment = referencedModule && parameterizedChild
       ? getChildEnvironment(cell, referencedModule) : null;
     const formalPorts = referencedModule ? new Map(referencedModule.ports.map((port) => [port.name, port])) : null;
-    const { kind: cellKind, pinDirections, libraryCell, builtinCell, builtinRejection, diagnostics } = getSemantics(cell);
+    const semantics = getSemantics(cell);
+    const { kind: cellKind, pinDirections, libraryCell, builtinCell, builtinRejection, diagnostics } = semantics;
     const operatorInfo = cell.expressionOperator || resolveGraphOperator(cell, cellKind, pinDirections, resolver, operatorProfiles);
     const recognitionDiagnostics = operatorInfo?.interfaceStatus === "verified"
       ? diagnostics.filter(({ code }) => code !== "naming-interface-mismatch") : diagnostics;
@@ -253,12 +255,13 @@ export function buildSchematicGraph(module, options = {}) {
         const endpoints = pinEndpoints.get(pin);
         const formalPort = formalPorts?.get(pin.pin);
         const formalRange = formalPort ? resolveFormalRange(formalPort, childEnvironment) : null;
-        const formalWidth = formalPort ? getFormalWidth(formalPort, formalRange) : undefined;
+        const formalWidth = formalPort ? getFormalWidth(formalPort, formalRange)
+          : pin.expressionConnection ? resolveCellPinFormalWidth(semantics, pin.pin) : undefined;
         const operatorPort = operatorPorts.get(pin.pin);
-        const actual = formalPort ? resolver.getPinSequence(pin) : null;
+        const actual = formalPort || pin.expressionConnection ? resolver.getPinSequence(pin) : null;
         const actualWidth = pin.expressionConnection?.evaluationWidth ?? (actual ? (actual.reason ? null : actual.width || null) : operatorPort?.actualWidth);
-        const connectionConversion = formalPort && actualWidth !== null && formalWidth !== null && actualWidth !== formalWidth
-          ? describePortConversion(rule.direction, actualWidth, formalWidth, pin.expressionConnection?.evaluationSigned ?? actual.signed, formalPort.signed === true) : null;
+        const connectionConversion = formalWidth != null && actualWidth != null && actualWidth !== formalWidth
+          ? describePortConversion(rule.direction, actualWidth, formalWidth, pin.expressionConnection?.evaluationSigned ?? actual.signed, formalPort?.signed === true) : null;
         return (endpoints.length ? endpoints : [{ pin: pinName }]).map((endpoint) => ({
           pin: endpoint.pin,
           rawPin: pin.pin,
@@ -527,6 +530,7 @@ function applyNodePropertyOverrides(node, overrides) {
   for (const key of ["label", "title", "subtitle", "gateKind", "inferenceSource"]) {
     if (propertyOverride[key] !== undefined && propertyOverride[key] !== "") {
       node[key] = String(propertyOverride[key]);
+      if (key === "label") node.hasExplicitLabel = true;
       if (key === "title") node.hasExplicitTitle = true;
       if (key === "gateKind") node.hasExplicitGateKind = true;
     }

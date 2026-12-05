@@ -8,7 +8,7 @@ import { comparePresentationPolicies } from "./netlist_presentation_scope.js";
 import { createHistoryOperations } from "../foundation/view_history.js";
 export { createViewHistory, DEFAULT_VIEW_HISTORY_LIMIT } from "../foundation/view_history.js";
 
-export function createViewHistoryEntry(state, metadata = {}) {
+export function createViewHistoryEntry(state, metadata = {}, selectedObjectRef = null) {
   const focusedRootNodeIds = normalizeFocusedRootNodeIds(
     state.focusedRootNodeIds,
     state.coneRootNodeId
@@ -34,6 +34,7 @@ export function createViewHistoryEntry(state, metadata = {}) {
     fanoutDepth: normalizeDepth(state.fanoutDepth, 3),
     selectedNodeId: state.selectedNodeId || null,
     selectedNet: state.selectedNet || null,
+    ...(selectedObjectRef && { selectedObjectRef }),
     transform: normalizeTransform(state.transform),
     presentationPolicy: state.presentationPolicy ? { ...state.presentationPolicy } : null,
     overrides: snapshotOverrides(state),
@@ -99,6 +100,7 @@ export function remapHistoryAfterAppend(history, previousModules, mergedModules)
     moduleName: name(entry.moduleName),
     occurrenceContext: entry.occurrenceContext && { ...entry.occurrenceContext, rootModuleName: name(entry.occurrenceContext.rootModuleName) },
     focusedRootRefs: refs(entry.focusedRootRefs),
+    ...(entry.selectedObjectRef && { selectedObjectRef: ref(entry.selectedObjectRef) }),
     compare: entry.compare && {
       ...entry.compare,
       leftModuleName: name(entry.compare.leftModuleName),
@@ -143,6 +145,7 @@ function cloneEntry(entry = {}) {
     fanoutDepth: normalizeDepth(entry.fanoutDepth, 3),
     selectedNodeId: entry.selectedNodeId || null,
     selectedNet: entry.selectedNet || null,
+    ...(entry.selectedObjectRef && { selectedObjectRef: cloneObjectRefs([entry.selectedObjectRef])[0] }),
     transform: normalizeTransform(entry.transform),
     presentationPolicy: entry.presentationPolicy ? { ...entry.presentationPolicy } : null,
     overrides: cloneOverrides(entry.overrides),

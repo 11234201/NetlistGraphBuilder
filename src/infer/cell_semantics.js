@@ -7,6 +7,23 @@ import { getExactOperatorPortDefinitions } from "./operator_profiles.js";
 
 const own = (object, key) => Object.hasOwn(object || {}, key) ? object[key] : undefined;
 const known = (direction) => ["input", "output", "inout"].includes(direction);
+const libraryPinWidths = new WeakMap();
+
+// Widths require interface evidence, never a type-name or actual-expression
+// guess. Cell Config and pin overrides set kinds/directions, not widths;
+// retain independent library width evidence just as for other interface fields.
+export function resolveCellPinFormalWidth(semantics, pinName) {
+  const library = semantics.libraryCell;
+  if (!library || !own(library.pins, pinName)) return own(semantics.builtinCell?.pins, pinName) ? 1 : null;
+  const buses = library.buses;
+  let cached = libraryPinWidths.get(library);
+  if (!cached || cached.buses !== buses || cached.length !== buses?.length) {
+    cached = { buses, length: buses?.length,
+      widths: new Map((buses || []).map(bus => [bus.name, Math.abs(bus.from - bus.to) + 1])) };
+    libraryPinWidths.set(library, cached);
+  }
+  return cached.widths.get(pinName) ?? 1;
+}
 
 export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig = null, cellLibrary = null, overrides = {},
   builtinCellRecognition = true, netRanges = null, getPinWidth = null, operatorProfiles = cellConfig?.operatorProfiles } = {}) {

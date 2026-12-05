@@ -102,12 +102,54 @@ test("integral constants preserve width, signedness and finite shift semantics",
   assert.equal(environment.resolve("N").value, 0);
 });
 
+test("constant selectors use declared parameter bit indices and preserve range direction", () => {
+  const module = parseVerilog(`module m #(
+    parameter [7:4] P=4'b1010, parameter [0:3] Q=4'b1010,
+    parameter HI=P[7], LOW=P[4], PART=P[7:6], INDEXED=P[5+:2],
+    parameter ASC=Q[0:1], ASC_INDEXED=Q[1+:2],
+    parameter BAD=P[3], REVERSED=Q[1:0]
+  ) (); endmodule`).modules[0];
+  const before = structuredClone(module), environment = createParameterEnvironment(module.parameters);
+  for (const [name, expected] of [["HI", 1], ["LOW", 0], ["PART", 2], ["INDEXED", 1],
+    ["ASC", 2], ["ASC_INDEXED", 1]]) assert.equal(environment.resolve(name).value, expected, name);
+  for (const name of ["BAD", "REVERSED"]) {
+    const result = environment.resolve(name);
+    assert.equal(result.status, "unknown", name);
+    assert.equal(result.diagnostics[0].code, "parameter-selection-invalid", name);
+    assert.equal(result.diagnostics[0].operation, "netlist.parameters.evaluate", name);
+    assert.ok(result.diagnostics[0].span.line);
+  }
+  assert.deepEqual(module, before);
+});
+
 test("short-circuit and inactive conditional branches do not execute invalid arithmetic", () => {
   assert.equal(value("0 && (1/0)").value, 0);
   assert.equal(value("1 || unknown").value, 1);
   assert.equal(value("1 ? 8 : 1/0").value, 8);
   assert.equal(value("0 ? 1/0 : 7").value, 7);
   assert.equal(value("1 ? 0 : 4'bx").value, 0);
+});
+
+test("unbased fill literals use the parameter and operand context without widening self-determined values", () => {
+  const module = parseVerilog("module t #(parameter [7:0] MASK='1)(output [MASK:0] y); endmodule").modules[0];
+  const before = structuredClone(module), environment = createParameterEnvironment(module.parameters);
+  assert.equal(environment.resolve("MASK").value, 255);
+  assert.equal(environment.resolveRange(module.ports[0].rangeExpression).range.width, 256);
+  assert.equal(value("'1").value, 1);
+  assert.equal(value("8'hf0 & '1").value, 240);
+  assert.equal(value("{'1, '0}").value, 2);
+  assert.equal(value("'1", undefined, { contextWidth: 8, contextSigned: true }).value, -1);
+  assert.equal(value("1'b1", undefined, { contextWidth: 8 }).value, 1);
+  assert.deepEqual(module, before);
+
+  const overflow = value("'1", undefined, { contextWidth: 54 });
+  assert.equal(overflow.status, "unknown");
+  assert.equal(overflow.diagnostics[0].code, "parameter-integer-overflow");
+  assert.equal(overflow.diagnostics[0].operation, "netlist.parameters.evaluate");
+  assert.ok(overflow.diagnostics[0].span.line);
+  const limited = value("'1", undefined, { contextWidth: 1000000000 });
+  assert.equal(limited.status, "unknown");
+  assert.equal(limited.diagnostics[0].code, "parameter-bit-operation-budget");
 });
 
 test("constant failure classes carry operation/span and never turn uncertain values into zero", () => {

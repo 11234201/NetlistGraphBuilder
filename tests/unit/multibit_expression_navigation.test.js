@@ -18,6 +18,7 @@ import { createAppState } from "../../src/app/appState.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { resolveNetlistObject, objectRecord } from "../../src/app/remote_object_queries.js";
 import { createProcessLog } from "../../src/app/processLog.js";
+import { getCompareNodeName, getCompareNodeSelectionKind } from "../../src/domains/netlist/compare_objects.js";
 
 const moduleSource = name => `module ${name}(input [3:0] a,b,output [3:0] y); assign y=a+b; endmodule`;
 function fixture() {
@@ -41,6 +42,26 @@ test("real expression cells have canonical expression refs while structural anal
   assert.equal(resolved.node, node);
   assert.equal(objectRecord(view, resolved).kind, "expression");
   assert.equal(JSON.stringify(graph), before);
+});
+
+test("Single and Compare canvas selection resolve an expression cell to its canonical ref", () => {
+  const { design, full, expression } = fixture(), node = expression(full.t);
+  const singleState = createAppState(DEFAULT_LAYOUT_POLICY);
+  singleState.document = { documentId: "d", sourceRevision: 1 };
+  singleState.currentModule = design.modules[0];
+  singleState.fullGraph = full.t;
+  const single = createSingleViewSessionBridge({ state: singleState, getDocumentId: () => "d" });
+  assert.equal(single.objectRefForNode(node).kind, "expression");
+
+  const compareState = createAppState(DEFAULT_LAYOUT_POLICY);
+  compareState.document = singleState.document;
+  compareState.compare.leftModuleName = "t";
+  compareState.compare.fullGraphs.left = full.t;
+  compareState.compare.graphs.left = full.t;
+  const compare = createCompareViewSessionBridge({ state: compareState, getDocumentId: () => "d" });
+  const ref = compare.objectRef("left", getCompareNodeSelectionKind(node), getCompareNodeName(node));
+  assert.equal(ref.kind, "expression");
+  assert.equal(ref.localId, node.ref.instance);
 });
 
 test("Single graph-derived Search reveals the actual expression through shared Focused commands and rejects stale hits", () => {
