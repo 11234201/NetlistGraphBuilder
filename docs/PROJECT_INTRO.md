@@ -1,6 +1,6 @@
 # Netlist Graph Builder 项目介绍（面向研发与 EDA 开发人员）
 
-> **一句话定位**：**Netlist Graph Builder（v1.7.5）** 是一款 **100% 离线、零构建、零外部运行时依赖** 的门级结构化 Verilog 原理图与 AIG 逻辑分析工作台。无需商业 EDA GUI 或 `.lib` 库即可解析网表与 AIG、交互式追踪局部逻辑锥、标注 STA 时序与逻辑层级、并排对比双模块结构，并支持通过 SSH 端口转发与 `ngb.tcl` 从远程服务器驱动多个浏览器页面。
+> **一句话定位**：**Netlist Graph Builder（v1.8.0）** 是一款 **100% 离线、零构建、零外部运行时依赖** 的结构化 Verilog 原理图与 AIG 逻辑分析工作台。无需商业 EDA GUI 或 `.lib` 库即可解析门级网表、多比特连接与表达式算子，交互式追踪局部逻辑锥、标注 STA 时序与逻辑层级、并排对比双模块结构，并支持通过 SSH 端口转发与 `ngb.tcl` 从远程服务器驱动多个浏览器页面。
 
 ---
 
@@ -33,14 +33,14 @@
 
 ## 2. 项目基本情况一览
 
-| 维度 | 当前现状（`v1.7.5`） |
+| 维度 | 当前现状（`v1.8.0`） |
 | --- | --- |
-| **核心能力域** | **Netlist 工作区**（门级结构化 Verilog）+ **AIG 工作区**（ABC AIG `.dot` / 平坦两输入组合 `.blif` + `.level`） |
+| **核心能力域** | **Netlist 工作区**（结构化 Verilog、多比特总线与表达式算子）+ **AIG 工作区**（ABC AIG `.dot` / 平坦两输入组合 `.blif` + `.level`） |
 | **前端技术形态** | 浏览器原生 ES Modules + HTML/CSS + 交互式 SVG，无打包构建步骤（No bundler），零 npm 运行时依赖 |
 | **离线内置引擎** | 网表默认 `AnchorLayered`，失败时尝试 `ELK (vendored elkjs 0.11.1)`。AIG 使用 `Graphviz (Viz.js / WASM)` |
 | **运行与分发方式** | 通用源码单入口（`./ngb` / `.\ngb.cmd`）+ 四端共享 CLI 参数与 **182 条工作台命令（+5 简写）**：Node.js、Python 3、Windows 离线 EXE、Linux 单文件 ELF (`ngb`) |
 | **远程与 EDA 集成** | SSH 端口转发配对、`File → Open from server…`、终端交互 REPL（`ngb>`）、跨进程 `cmd`、EDA Tcl 封装 `tools/eda/ngb.tcl` |
-| **质量与验证规模** | 1,570+ 单元测试、Acorn AST 架构边界门禁、47/47 映射网表硬约束零违规、三端远程协议及浏览器 E2E 回归 |
+| **质量与验证规模** | 2,492 项单元测试通过（另 1 项跳过）、Acorn AST 架构边界门禁、47/47 映射网表硬约束零违规、三端远程协议及浏览器 E2E 回归 |
 | **运行安全边界** | 100% 离线运行；HTTP 服务仅绑定 `127.0.0.1`；输入转义防 XSS；日志自动脱敏不落盘网表原文 |
 
 ---
@@ -101,6 +101,7 @@
 
 ### 4.2 大图浏览、局部聚焦与手工校准（Netlist）
 
+- **多比特连接与算子**：`Settings → Display → Connections` 提供默认的 `Buses` 与按预算展开的 `Bits`，保留切片、拼接和复制的实际位序；Single 与 Compare 各自保留连接显示模式。表达式及已验证的单元接口显示对应算子，Inspector 可检查源位置、端口角色、求值宽度与连接转换，并按源区间追踪连接。
 - **大图 `Search-first`（> 500 单元）**：打开大型模块时默认先建立全量索引而不做耗时整图布局；通过顶部 `Search` 检索 `Module / Port / Net / Cell instance / Cell type`，点击或按 `Enter` 激活后立即以目标为中心展开 `Focused` 局部图。
 - **多根 `Focused` 局部锥（最多 32 个 roots）**：
   - `Fanin` / `Fanout` 深度可在 `0–99` 独立调节（`0` 关闭该方向扩展）；画布上方 `Roots` 菜单支持筛选、点击居中、单个移除与清空；Inspector 提供 `Add to Focused` 与 `Replace roots`。
@@ -108,7 +109,7 @@
   - `Navigator → Hierarchy` 浏览实例树（有界展开最多 2000 节点 / 64 层）；画布上**双击真实子模块实例（`hinst`）** 直接钻取进入。
   - `Inspector → Connections` 严格区分 `Current module` 与 `Hierarchy / Parent occurrence`（跨边界父层连接），点击即可逐跳连续追踪；`Inspector → Attributes` 展示注释属性与推断来源；`Navigator → Analysis` 分析当前可见组合逻辑中的重收敛路径。
 - **可读性控制、不布线 Net 与手工校准**：
-  - `Settings → Display` 支持切换 `Show aliases`、`Fanout hubs`（扇出 `≥ 8`）以及 `Gate symbols`（`Rectangles` 矩形框 ↔ `Conventional` 标准门符号，不改变几何尺寸与布线）。
+  - `Settings → Display` 支持切换 `Show aliases`、`Fanout hubs`（扇出 `≥ 8`）以及 `Gate symbols`（`Rectangles` 矩形框 ↔ `Conventional` 标准门符号）；符号的实际引脚侧向变化时同步更新测量与布线。
   - 选中 `clk` / `reset` 等高扇出线网后在 `Inspector → Connections → Net routing` 取消勾选 `Route net`，可隐藏其几何走线而保留完整连接与追踪能力。
   - 开启上下文栏 `Adjust` 可直接拖拽节点（释放后仅局部重布线）或在 `Inspector → Adjust` 覆盖单实例尺寸/属性/引脚方向；通过 `File → Save Golden` / `Load Golden…`（v5 带内容指纹校验）保存和复原。
 

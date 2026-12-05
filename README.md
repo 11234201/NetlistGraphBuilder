@@ -4,7 +4,8 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 **Netlist Graph Builder** 是一个离线可用的门级结构化 Verilog 原理图浏览器（Gate-level Structural Verilog Schematic Browser）。在缺乏 Liberty（`.lib`）时序库与大型商业 EDA 工具的环境中，它能够直接解析网表、自动推断常见标准单元（cell）与引脚（pin）语义，并生成支持搜索、路径追踪与双模块对比的交互式 SVG 结构图。此外，内置独立的 AIG 工作区，支持离线浏览与分析 ABC AIG DOT 和平坦两输入组合 BLIF。
 
-- **v1.7.5** BLIF 按源名称展示节点，支持以完整 `ci` 名匹配的 `newCiLv` 初始层级表格和 Inspector 附加字段。修复对称节点身份、旧存档恢复与导入分类；支持大 Liberty 文件分块读取，并修复 Focused 自反馈布局。[下载 Windows / Linux 版](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.7.5) · [更新日志](CHANGELOG.md)
+- **v1.8.0** 新增紧凑多比特连接、总线/逐位视图及表达式算子，支持切片、拼接、复制和算子来源检查。符号切换同步更新实际引脚与布线，Single/Compare、选区导航和存档共用源身份；修复参数选位、总线分流与远程区间导航问题，并移除 Simple 布局引擎。[下载 Windows / Linux 版](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.0) · [更新日志](CHANGELOG.md)
+- **v1.7.5** BLIF 按源名称展示节点，支持以完整 `ci` 名匹配的 `newCiLv` 初始层级表格和 Inspector 附加字段。修复对称节点身份、旧存档恢复与导入分类；支持大 Liberty 文件分块读取，并修复 Focused 自反馈布局。[版本发布页](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.7.5) · [更新日志](CHANGELOG.md)
 - **v1.7.4** Show Path 默认打开宽报告，支持排序、筛选、连续浏览和复制列表，并修复定位与错误恢复。结构路径可贯穿寄存器、黑盒和子模块实例；改进单元类别识别、Compare 配对与层级时序匹配。更新公开示例及来源说明，当前发布目录包含 2,879 个精确单元类型。[版本发布页](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.7.4) · [更新日志](CHANGELOG.md)
 - **v1.7.3** 修复 Show Path 提前停止，内置识别 2,917 种标准单元，并通过 Cell Config `AUTO` 保留自动依赖。修复无效连接、向量切片和转义名称的识别问题；标准门符号仍为可选项，Simple 保持冻结。[更新日志](CHANGELOG.md)
 - **v1.7.2** 默认按服务用户权限浏览服务器目录，保留可选的 `--browse-root` 限制，并加固 Bash 源码归档的 LF 换行。包含通用源码入口、服务器文件选择器和 SSH 访问修复。[下载 Windows / Linux 版](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.7.2) · [更新日志](CHANGELOG.md)
@@ -94,7 +95,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 ### Windows 离线正式版（无需安装 Node.js）
 
-Windows 当前离线发布包为 `NetlistGraphBuilder-v1.7.5-win-x64.zip`，完整解压后双击运行 `NetlistGraphBuilder.exe`。程序在本机回环地址 `127.0.0.1` 启动服务并自动打开默认浏览器。使用期间请保留控制台启动窗口，按 `Ctrl+C` 或关闭窗口即可退出服务。
+Windows 当前离线发布包为 `NetlistGraphBuilder-v1.8.0-win-x64.zip`，完整解压后双击运行 `NetlistGraphBuilder.exe`。程序在本机回环地址 `127.0.0.1` 启动服务并自动打开默认浏览器。使用期间请保留控制台启动窗口，按 `Ctrl+C` 或关闭窗口即可退出服务。
 
 完整解压后保留 `app/`、`runtime/` 与 EXE 同级。EXE 在自己的进程中加载包内 CPython 和工作台资源，使用当前 Windows 用户的命名管道处理 `cmd`、`status` 和 `stop`。包内提供示例、使用指南、`ngb.tcl` 及 Python、ELK 和 Graphviz 的许可证。若默认端口 `4173` 已被占用，启动器会自动顺延寻找空闲端口。
 

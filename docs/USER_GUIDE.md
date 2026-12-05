@@ -1,6 +1,6 @@
 # Netlist Graph Builder 完整使用教程
 
-本教程面向使用 **Netlist Graph Builder** 阅读、追踪与对比门级结构化 Verilog 网表，以及离线浏览和分析 AIG 图的工程师。内容对应 `v1.7.5`；完整教程拆分为 **9 份分册**，便于按主题查阅与维护。
+本教程面向使用 **Netlist Graph Builder** 阅读、追踪与对比门级结构化 Verilog 网表，以及离线浏览和分析 AIG 图的工程师。内容对应 `v1.8.0`；完整教程拆分为 **9 份分册**，便于按主题查阅与维护。
 
 - **网表默认布局与降级**：默认使用 `AnchorLayered`，失败时自动尝试一次 `ELK`。降级仅作用于本次操作。
 - **独立 AIG 工作区**：使用本地离线 Graphviz（Viz.js / WASM）曲线布局，支持 ABC AIG DOT 与平坦两输入组合 BLIF、同页多份 AIG 切换、`.level` 层级与裕量报告、结构重汇聚与 XOR / XNOR / MUX 识别。
