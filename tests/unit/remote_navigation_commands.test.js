@@ -1,11 +1,99 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRemoteRenderCompletion } from "../../src/app/remote_render_completion.js";
-import { hierarchyRows, objectRecord, resolveNetlistObject } from "../../src/app/remote_object_queries.js";
+import { hierarchyRows, inspectNetlist, objectRecord, resolveNetlistObject } from "../../src/app/remote_object_queries.js";
 import { objectRefToNodeId } from "../../src/domains/netlist/graph_object_refs.js";
 import { resolveLayoutGoldenModule } from "../../src/app/layoutGoldenImport.js";
 import { compareSelectionId } from "../../src/domains/netlist/compare_objects.js";
 import { renderCompareSelectionHighlights } from "../../src/app/compare_selection_highlights.js";
+import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { buildSchematicGraph } from "../../src/netlist/graph.js";
+import { createNavigationCommands } from "../../src/app/remote_navigation_commands.js";
+import { createLayoutCommands } from "../../src/app/remote_layout_commands.js";
+
+const busSource = "module top(input [7:0] a, output [3:0] hi,lo); assign hi=a[7:4]; assign lo=a[3:0]; endmodule";
+
+test("remote signal intervals resolve source identities and inspect only their actual loads", () => {
+  const full = buildSchematicGraph(parseVerilog(busSource).modules[0]);
+  const before = structuredClone(full);
+  const view = { documentId: "bus-doc", sourceRevision: 3, moduleName: "top", full };
+  for (const [range, output] of [["a[7:4]", "hi"], ["a[4:7]", "hi"], ["a[3:0]", "lo"]]) {
+    const item = resolveNetlistObject(view, { kind: "net", localId: range });
+    assert.equal(item.id, `net:${range}`);
+    assert.equal(resolveNetlistObject(view, objectRecord(view, item)).id, item.id);
+    const inspection = inspectNetlist(view, item, () => null);
+    const loads = inspection.connections.filter(row => row.pin === "load");
+    assert.equal(loads.length, 4);
+    assert.ok(loads.every(row => row.peerTargets.every(target => target.id.startsWith(`output:${output}_`))));
+  }
+  assert.throws(() => resolveNetlistObject(view, "net:a[19:18]"), { code: "OBJECT_NOT_FOUND" });
+  assert.throws(() => resolveNetlistObject(view, { kind: "net", localId: "a[7:4]", documentId: "old" }), { code: "STALE_REFERENCE" });
+  assert.deepEqual(full, before);
+});
+
+test("remote ranges retain compact wide signals and exact escaped scalar identities", () => {
+  const full = buildSchematicGraph(parseVerilog("module top(input [65535:0] a, output [65535:0] y); assign y=a; endmodule").modules[0]);
+  const view = { full, moduleName: "top" };
+  const inspection = inspectNetlist(view, resolveNetlistObject(view, "net:a[65535:32768]"), () => null);
+  assert.ok(full.nodes.length <= 4);
+  assert.equal(inspection.signalConnections.drivers.stats.materializedBits, 0);
+  assert.equal(inspection.signalConnections.loads.stats.materializedBits, 0);
+  assert.deepEqual(inspection.signalRange, { signalId: "a", left: 65535, right: 32768 });
+
+  const escaped = buildSchematicGraph(parseVerilog("module top(input \\a[7:4] , output y); BUF u(.A(\\a[7:4] ),.Y(y)); endmodule").modules[0]);
+  const escapedView = { full: escaped, moduleName: "top" };
+  const scalar = inspectNetlist(escapedView, resolveNetlistObject(escapedView, "net:a[7:4]"), () => null);
+  assert.equal(scalar.signalRange, undefined);
+  assert.equal(scalar.connections.filter(row => row.pin === "load")[0].peerTargets[0].id, "cell:u");
+});
+
+for (const side of [null, "left", "right"]) {
+  test(`remote selection receipts retain a source interval; side=${side}`, async () => {
+    const full = buildSchematicGraph(parseVerilog(busSource).modules[0]);
+    const view = { full, graph: full, moduleName: "top", documentId: "bus-doc", sourceRevision: 1,
+      compare: Boolean(side), side, selectedSide: side, selected: null };
+    const execute = createNavigationCommands({ read: () => view,
+      domainWorkbench: { navigation: { read: () => null } },
+      actions: {
+        setSelectedNet(name) { view.selected = `net:${name}`; },
+        selectCompareObject(kind, name, _focus, targetSide) {
+          assert.equal(kind, "net"); assert.equal(targetSide, side); view.selected = `net:${name}`;
+        }
+      }
+    });
+    const request = (name, args = []) => execute({ name, args, opts: side ? { side: side === "left" ? "A" : "B" } : {} });
+    const selected = await request("selection set", ["net:a[7:4]"]);
+    assert.equal(selected.selection.id, "net:a[7:4]");
+    assert.deepEqual((await request("selection get")).selection, selected.selection);
+    await assert.rejects(request("selection set", ["net:a[19:18]"]), { code: "OBJECT_NOT_FOUND" });
+    assert.deepEqual((await request("selection get")).selection, selected.selection);
+  });
+}
+
+test("remote routing rejects inspection-only intervals before changing overrides", async () => {
+  const full = buildSchematicGraph(parseVerilog(busSource).modules[0]);
+  const view = { full, moduleName: "top" }, overrides = new Set();
+  const failure = new Error("routing override failed");
+  let injected = false;
+  const layout = createLayoutCommands({ read: () => view, renderCompletion: createRemoteRenderCompletion(),
+    netRouting: {
+      setEnabled(name, enabled) {
+        if (injected) throw failure;
+        if (enabled) overrides.delete(name); else overrides.add(name);
+      },
+      isEnabled: name => !overrides.has(name)
+    }
+  });
+  const route = name => layout({ name: "net route", args: [name, "off"], opts: {} }, view);
+  await assert.rejects(route("a[7:4]"), { code: "INVALID_ARGUMENT" });
+  assert.equal(overrides.size, 0);
+  const exact = full.edges[0].net;
+  assert.deepEqual(await route(exact), { net: exact, enabled: false });
+  assert.deepEqual([...overrides], [exact]);
+  injected = true;
+  await assert.rejects(route(exact), error => error === failure);
+  assert.deepEqual([...overrides], [exact]);
+});
 
 test("command receipts await nested rendering without waiting on unrelated UI work", async () => {
   const tracker = createRemoteRenderCompletion();

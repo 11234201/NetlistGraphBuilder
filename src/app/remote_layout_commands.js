@@ -63,6 +63,8 @@ export function createLayoutCommands({read,actions,elements,renderCompletion,net
         const ref = reference(args[0]);
         const target = resolveNetlistObject(view,typeof ref === "string" ? {kind:"net",name:ref} : ref);
         if (target.kind !== "net") throw invalid("INVALID_ARGUMENT","Choose a net to route");
+        if (!view.full.edges.some(edge => edge.net === target.name) && !view.full.unroutedNets?.includes(target.name))
+          throw invalid("INVALID_ARGUMENT","Signal ranges cannot be routed separately");
         await run(() => netRouting.setEnabled(target.name,value,side));
         return {net:target.name,enabled:netRouting.isEnabled(target.name,side)};
       }

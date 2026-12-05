@@ -1,6 +1,7 @@
 import { inspectGraphNode, inspectGraphNet } from "../analysis/graphInspector.js";
 import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { findExpressionNode, isExpressionNode } from "../domains/netlist/expression_objects.js";
+import { findGraphNetEdges, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
 
 export function invalid(code, message, details) {
   return Object.assign(new Error(message), {code, ...details});
@@ -50,7 +51,7 @@ export function resolveNetlistObject(view, value) {
     if (nodes.length === 1) return {kind:"node", id:nodes[0].id, node:nodes[0]};
     if (nodes.length > 1) throw invalid("AMBIGUOUS_OBJECT", "Use a canonical object ID", {candidates:nodes.map(node => node.id)});
   }
-  if ((!kind || kind === "net") && (graph.edges.some(edge => edge.net === net) || graph.unroutedNets?.includes(net)))
+  if ((!kind || kind === "net") && (findGraphNetEdges(graph, net).length || graph.unroutedNets?.includes(net)))
     return {kind:"net",id:"net:" + net,name:net};
   throw invalid("OBJECT_NOT_FOUND", "Object is unavailable in this module");
 }
@@ -66,7 +67,10 @@ export function objectRecord(view, item) {
 
 export function inspectNetlist(view, item, hierarchyContext) {
   const options = {hierarchyContext:view.side ? null : hierarchyContext()};
-  return item.node ? inspectGraphNode(view.full, item.node, options) : inspectGraphNet(view.full, item.name, options);
+  if (item.node) return inspectGraphNode(view.full, item.node, options);
+  const logicalNet = view.full?.edges.some(edge => edge.net === item.name);
+  return inspectGraphNet(view.full, item.name, { ...options,
+    signalRange: logicalNet ? null : resolveGraphSignalRange(view.full, item.name) });
 }
 export function pageRows(rows, page = "1", limit = 100) {
   const number = Number(page);

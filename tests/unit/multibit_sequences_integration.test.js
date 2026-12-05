@@ -178,3 +178,65 @@ test("an unresolved typed parameter remains a scoped partial connection", () => 
   assert.equal(diagnostic.parameter, "MASK");
   assert.ok(diagnostic.span.line);
 });
+
+test("selected parameters remain constants with declared indices and unsigned selection semantics", () => {
+  const module = parse(String.raw`module t #(
+    parameter signed [7:4] P=4'b1010, parameter [0:3] Q=4'b1010,
+    parameter [-1:-4] N=4'b1010, parameter [3:0] \P[0] =4'b0110
+  )(output [5:0] y);
+    CUSTOM u(.A(P[7:6]),.B(P[5+:2]),.C(P[4]),.D(Q[0:1]),.E(Q[1+:2]),
+      .F(N[-1:-2]),.G(P[7:4]),.H(\P[0] [2:1]),.I(\P ));
+    assign y[5:0]=P[7:6];
+  endmodule`);
+  const before = structuredClone(module), resolver = createModuleConnectionResolver(module);
+  const sequences = module.cells[0].pins.map(pin => resolver.getPinSequence(pin));
+  const bits = sequence => Array.from({ length: sequence.width }, (_, index) => readSignalLiteralBit(sequence, index)).join("");
+  assert.deepEqual(sequences.map(bits), ["10", "01", "0", "10", "01", "10", "1010", "11", "1010"]);
+  assert.ok(sequences.every(sequence => sequence.kind === "literal"));
+  assert.ok(sequences.slice(0, -1).every(sequence => sequence.signed === false));
+  assert.equal(sequences.at(-1).signed, true);
+  assert.deepEqual(resolver.getAssignEndpoints(module.assigns[0]).map(({ rhs }) => rhs.name),
+    ["1'b0", "1'b0", "1'b0", "1'b0", "1'b1", "1'b0"]);
+  const graph = buildSchematicGraph(module);
+  assert.ok(!graph.nodes.some(node => node.kind === "implicit"));
+  assert.ok(!graph.diagnostics.some(diagnostic => /implicit|unresolved/.test(diagnostic.code)));
+  assert.deepEqual(module, before);
+});
+
+test("huge parameter selections retain finite literal storage and do not materialize bits", () => {
+  const module = parse(`module t #(parameter signed [999999:0] NEG=-1)(output y);
+    CUSTOM u(.A(NEG[999998:1]),.B(NEG[999999]),.C(NEG[999999:999990])); endmodule`);
+  const resolver = createModuleConnectionResolver(module);
+  const [wide, high, upper] = module.cells[0].pins.map(pin => resolver.getPinSequence(pin));
+  assert.equal(wide.width, 999998);
+  for (const sequence of [wide, high, upper]) {
+    assert.equal(sequence.kind, "literal");
+    assert.equal(sequence.signed, false);
+    assert.ok(sequence.digits.length < 64);
+    assert.equal(readSignalLiteralBit(sequence, 0), "1");
+    assert.equal(readSignalLiteralBit(sequence, sequence.width - 1), "1");
+  }
+  assert.equal(resolver.getPinEndpoints(module.cells[0].pins[0]).length, 1);
+  assert.equal(resolver.materializedBits, 0);
+  assert.deepEqual(resolver.diagnostics, []);
+});
+
+test("unresolved and invalid parameter selections preserve scoped partial diagnostics", () => {
+  const module = parse(`module t #(parameter [7:4] P=4'b1010, parameter [7:4] BAD=1/0)(output y);
+    CUSTOM u(.A(P[3]),.B(P[6:7]),.C(BAD[7:6])); endmodule`);
+  const resolver = createModuleConnectionResolver(module);
+  for (const pin of module.cells[0].pins) assert.ok(resolver.getPinEndpoints(pin).every(endpoint => endpoint.unresolved));
+  const invalid = resolver.diagnostics.find(diagnostic => diagnostic.code === "vector-range-invalid");
+  assert.equal(invalid.operation, "netlist.connections.resolve");
+  assert.equal(invalid.moduleName, "t");
+  assert.equal(invalid.net, "P");
+  assert.ok(invalid.span.line);
+  const unknown = resolver.diagnostics.find(diagnostic => diagnostic.code === "parameter-division-by-zero");
+  assert.equal(unknown.operation, "netlist.parameters.evaluate");
+  assert.equal(unknown.parameter, "BAD");
+  assert.equal(unknown.moduleName, "t");
+  assert.ok(unknown.span.line);
+  const count = resolver.diagnostics.length;
+  for (const pin of module.cells[0].pins) resolver.getPinEndpoints(pin);
+  assert.equal(resolver.diagnostics.length, count);
+});

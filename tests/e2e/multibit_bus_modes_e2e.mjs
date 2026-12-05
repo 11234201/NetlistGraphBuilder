@@ -186,6 +186,56 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.equal(await mode.inputValue(), "bits");
   assert.deepEqual(errors, []);
   await page.close();
+
+  for (const [range, first, second] of [["7:0", "7:4", "3:0"], ["4:11", "4:7", "8:11"]]) {
+    const aliasPage = await browser.newPage({ viewport: { width: 1440, height: 980 }, acceptDownloads: true });
+    const aliasErrors = [];
+    aliasPage.on("pageerror", error => aliasErrors.push(error.message));
+    await aliasPage.goto(url);
+    const aliasCanvas = aliasPage.locator("#schematicMount");
+    await aliasCanvas.locator("svg").waitFor();
+    await aliasPage.locator("#fileInput").setInputFiles({ name: "reordered_alias.v", mimeType: "text/plain",
+      buffer: Buffer.from(`module top(input [${range}] a,output [7:0] y);
+        assign y={a[${second}],a[${first}]}; endmodule`) });
+    const split = aliasCanvas.locator(".node.bus-adapter.split");
+    await split.waitFor();
+    assert.equal(await aliasPage.locator("#showAliasesInput").isChecked(), false);
+    const expectedTaps = [["y[3:0]", `[${first}]`], ["y[7:4]", `[${second}]`]];
+    const paintedTaps = await split.locator("[data-tap-pin]").evaluateAll(taps => taps.map(tap => [
+      tap.dataset.busTapNet, tap.querySelector(".bus-tap-label").textContent
+    ]));
+    assert.deepEqual(paintedTaps, expectedTaps, "Split captions identify source bits after alias reordering");
+    assert.equal(await split.locator("[data-bus-common-net]").getAttribute("data-bus-common-net"), `a[${range}]`);
+
+    await aliasPage.locator("#fitButton").click();
+    await split.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 } });
+    const mapping = aliasPage.locator('#inspectorPanel [data-bus-mapping="split"]');
+    await mapping.waitFor();
+    const row = pin => mapping.locator(`[data-bus-mapping-pin=${JSON.stringify(pin)}]`);
+    assert.deepEqual((await row("in").locator("td").allTextContents()).slice(0, 2), [`[${range}]`, `a[${range}]`]);
+    for (const [index, [net, bits]] of expectedTaps.entries()) {
+      assert.deepEqual((await row(String(index + 1)).locator("td").allTextContents()).slice(0, 2), [bits, net],
+        "Inspector and the visible Split agree on each source interval and destination signal");
+    }
+
+    const aliasExport = aliasPage.locator("#exportSvgButton");
+    await reveal(aliasExport);
+    const aliasDownload = aliasPage.waitForEvent("download");
+    await aliasExport.click();
+    const aliasSvg = await readFile(await (await aliasDownload).path(), "utf8");
+    const exported = await aliasPage.evaluate(text => {
+      const document = new DOMParser().parseFromString(text, "image/svg+xml");
+      const split = document.querySelector(".node.bus-adapter.split");
+      return { commonNet: split.querySelector("[data-bus-common-net]").getAttribute("data-bus-common-net"),
+        taps: [...split.querySelectorAll("[data-tap-pin]")].map(tap => [
+          tap.getAttribute("data-bus-tap-net"), tap.querySelector(".bus-tap-label").textContent
+        ]) };
+    }, aliasSvg);
+    assert.equal(exported.commonNet, `a[${range}]`);
+    assert.deepEqual(exported.taps, paintedTaps, "SVG export retains the same visible source-bit captions");
+    assert.deepEqual(aliasErrors, []);
+    await aliasPage.close();
+  }
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 
-console.log("Bus and bit layouts passed in Single and Compare, including scope isolation, refresh/re-entry, history, append, and Golden restore.");
+console.log("Bus and bit layouts passed in Single and Compare, including scope isolation, refresh/re-entry, history, append, Golden restore, and reordered-alias Split captions/Inspector/SVG export.");

@@ -162,6 +162,27 @@ test("Split distinguishes same-index slices on different named signals", () => {
   assert.deepEqual(findGraphNetEdges(displayed, "hi[1:0]").map(({ target }) => target), ["cell:h", split.id]);
 });
 
+test("input Split captions follow source bits when hidden aliases reorder destination ranges", () => {
+  for (const [range, first, second] of [["7:0", "7:4", "3:0"], ["4:11", "4:7", "8:11"]]) {
+    const logical = makeGraph(`module t(input [${range}] a,output [7:0] y);
+      assign y={a[${second}],a[${first}]}; endmodule`);
+    const visible = normalizeGraphAliases(logical, { showAliases: false });
+    const before = structuredClone(visible);
+    const projected = projectNetlistBuses(visible, logical);
+    const split = projected.nodes.find(node => node.gateKind === "split");
+    const trunk = projected.edges.find(edge => edge.id === `${split.id}:trunk`);
+    assert.equal(trunk.label, `a[${range}]`);
+    assert.equal(trunk.net, `a[${range}]`);
+    assert.deepEqual(split.busAdapter.taps.map(tap => [tap.rangeLabel, tap.signalLabel]),
+      [[`[${first}]`, "y[3:0]"], [`[${second}]`, "y[7:4]"]]);
+    const inspection = inspectNetlistBusAdapter(projected, split);
+    assert.deepEqual(inspection.busMapping.rows.slice(1).map(row => row.bits), [`[${first}]`, `[${second}]`]);
+    assert.deepEqual(visible, before);
+    const permuted = projectNetlistBuses({ ...visible, nodes: visible.nodes.toReversed(), edges: visible.edges.toReversed() }, logical);
+    assert.deepEqual(permuted.nodes.find(node => node.id === split.id).busAdapter, split.busAdapter);
+  }
+});
+
 test("whole buses preserve compact edges and scalar inputs reuse their graph", () => {
   const logical = normalizeGraphAliases(makeGraph("module t(input [65536:0] a,output [65536:0] y); assign y=a; endmodule"), { showAliases: false });
   const projected = projectNetlistBuses(logical);

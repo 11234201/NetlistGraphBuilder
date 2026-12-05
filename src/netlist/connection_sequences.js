@@ -57,12 +57,20 @@ export function resolveConnectionSequence(expression, scope = {}) {
     if (namedConstant) return namedConstant;
     const rootName = node.rootName || node.name;
     const declaration = scope.findDeclaration?.(rootName);
-    if (!selector && !declaration && !node.escapedRoot && scope.isParameter?.(rootName)) {
+    if (!declaration && scope.isParameter?.(rootName)) {
+      const unavailable = (reason) => ({ ...opaque(node, reason), rootName });
       const parameter = scope.resolveParameter?.(rootName);
-      if (parameter) return parameter.status === "known"
-        ? parameterLiteral(parameter, span) : opaque(node, "unknown-parameter-value");
-      const value = integer(node);
-      return value === null ? opaque(node, "unknown-parameter-value") : makeSignalLiteral(value, span);
+      if (parameter && parameter.status !== "known") return unavailable("unknown-parameter-value");
+      const value = parameter ? parameter.value : integer(node);
+      if (value === null) return unavailable("unknown-parameter-value");
+      const literal = parameter ? parameterLiteral(parameter, span) : makeSignalLiteral(value, span);
+      if (!selector) return literal;
+      const range = parameter?.range || { msb: literal.width - 1, lsb: 0 };
+      const bounds = readSelector(selector, range);
+      if (!bounds) return unavailable("unknown-vector-selection");
+      const [left, right] = bounds, width = Math.abs(left - right) + 1;
+      if (!containsRange(range, left, right, width)) return unavailable("invalid-vector-selection");
+      return selectParameterLiteral(literal, Math.abs(right - range.lsb), width, span);
     }
     const range = declaration?.range;
     if (!selector && !range && declaration?.rangeExpression) return opaque(node, "unknown-packing-range");
@@ -111,6 +119,15 @@ function parameterLiteral({ value, width, signed }, span) {
   const name = "-" + literal.name;
   return { ...literal, name, displayName: name,
     digits: BigInt.asUintN(encodedWidth, BigInt(value)).toString(2), fillBit: "1" };
+}
+
+function selectParameterLiteral(literal, fromRight, width, span) {
+  // Parameter literals store only their finite binary digits plus a fill bit.
+  // Drop the low digits without expanding a potentially huge selected range.
+  const end = Math.max(0, literal.digits.length - fromRight);
+  const name = `(${literal.name})[${fromRight + width - 1}:${fromRight}]`;
+  return { ...literal, name, displayName: name, span, width, signed: false,
+    declaredWidth: width, digits: literal.digits.slice(0, end), extensionBit: "0" };
 }
 
 function containsRange(range, left, right, width) {

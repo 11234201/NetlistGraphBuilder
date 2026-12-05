@@ -293,7 +293,9 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph) {
         edge.routingNet ??= edge.net;
         edge.net = `${span.signalId}${signalRangeLabel}`;
       }
-      const rangeLabel = split && carrier ? formatTapRange(edge.sourceSignalSpan) : signalRangeLabel;
+      // Alias projection may name the outgoing edge after a reordered
+      // destination. A source-port tap still describes the input's own bits.
+      const rangeLabel = split ? formatTapRange(edge.sourceSignalSpan) || signalRangeLabel : signalRangeLabel;
       taps.push({ pin: branchPin, net: edge.net, signalLabel: edge.connectionLabel || edge.label || edge.net, rangeLabel });
       if (split) { edge.source = id; edge.sourcePin = branchPin; }
       else { edge.target = id; edge.targetPin = branchPin; }
@@ -391,12 +393,14 @@ function formatTapRange(span) {
 }
 
 function splitTrunkSpan(branches, width) {
-  const first = branches[0]?.signalSpan;
+  const first = branches[0]?.sourceSignalSpan ?? branches[0]?.signalSpan;
   if (!first?.rootName) return null;
   // Fanout can repeat or overlap intervals. Every branch still has to map
   // consistently to one contiguous, fully covered source sequence.
   let increasing = true, decreasing = true, covered = 0;
-  for (const { signalSpan: span, sourceSequencePosition: start } of branches) {
+  for (const branch of branches) {
+    const span = branch.sourceSignalSpan ?? branch.signalSpan;
+    const start = branch.sourceSequencePosition;
     if (!span || span.signalId !== first.signalId || !Number.isSafeInteger(start) || start < 0 || start > covered ||
         !Number.isSafeInteger(span.width) || span.width < 1) return null;
     const end = start + span.width - 1;
