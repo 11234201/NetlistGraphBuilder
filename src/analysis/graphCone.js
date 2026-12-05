@@ -122,9 +122,10 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
   const orderedCandidateNodeIds = [...candidateNodeIds].sort((left, right) =>
     candidateDepth(left) - candidateDepth(right) || String(left).localeCompare(String(right))
   );
+  const seedNodes = new Set(seedNodeIds);
   const prioritizedNodeIds = [
     ...seedNodeIds.filter((id) => candidateNodeIds.has(id)),
-    ...orderedCandidateNodeIds.filter((id) => !seedNodeIds.includes(id))
+    ...orderedCandidateNodeIds.filter((id) => !seedNodes.has(id))
   ];
   const visibleNodeIds = maximumVisibleNodes === Infinity
     ? prioritizedNodeIds
@@ -264,9 +265,10 @@ function resolveNetSeedNodeIds(graph, rootNetIds) {
 }
 
 function diagnoseNetRoots(graph, rootNetIds) {
+  const roots = new Set(rootNetIds);
   const byNet = new Map();
   for (const edge of graph?.edges || []) {
-    if (!rootNetIds.includes(edge.net)) continue;
+    if (!roots.has(edge.net)) continue;
     if (!byNet.has(edge.net)) byNet.set(edge.net, { drivers: new Set(), loads: new Set() });
     const entry = byNet.get(edge.net);
     entry.drivers.add(edge.source);

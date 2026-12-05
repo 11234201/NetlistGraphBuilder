@@ -372,6 +372,7 @@ export function createModuleConnectionResolver(module, options = {}) {
     }); },
     maximumMaterializedBits,
     getSignalId: netKey,
+    getDeclarationRange: name => declarations.get(name)?.range,
     getNamedLogicLiteral,
     parameterEnvironment,
     getExpressionSequence(expression) {

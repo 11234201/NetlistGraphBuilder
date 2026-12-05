@@ -369,3 +369,26 @@ test("standalone SVG copies only highlights from the requested mount without cha
     assert.equal(scene.readNodes(0, 1)[0].attributes.class, "node");
   }
 });
+
+test("standalone SVG preserves individual memberships on a shared bus", () => {
+  const groups = [
+    { net: "a[7:0]", edgeId: "e,1", sharedEdgeIds: '["e,1","e2"]' },
+    { net: "a[7:0]", edgeId: "e,1", sharedEdgeIds: '["e,1","e3"]' },
+    { net: "a[7:0]", edgeId: "e,1" }
+  ];
+  const primitives = groups.map(({ net, edgeId, sharedEdgeIds }) => ({
+    attributes: { class: "edge", "data-net": net, "data-edge-id": edgeId, "data-shared-edge-ids": sharedEdgeIds }
+  }));
+  const scene = { readEdges: () => primitives };
+  const selected = { dataset: groups[0], classList: { contains: name => name === "is-selected" } };
+  const otherSegments = groups.slice(1).map(dataset => ({ dataset, classList: { contains: () => false } }));
+  const mount = (segments) => ({
+    querySelectorAll: selector => selector.startsWith(".edge") ? segments : [selected]
+  });
+  const classes = view => view.readEdges(0, 3).map(primitive => primitive.attributes.class);
+  assert.deepEqual(classes(withSchematicExportHighlights(scene, mount([selected, ...otherSegments]))),
+    ["edge is-selected", "edge", "edge"]);
+  assert.deepEqual(classes(withSchematicExportHighlights(scene, mount([selected]))),
+    ["edge is-selected", "edge is-selected", "edge is-selected"]);
+  assert.deepEqual(classes(scene), ["edge", "edge", "edge"]);
+});

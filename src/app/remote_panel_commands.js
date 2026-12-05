@@ -61,7 +61,9 @@ export function createPanelCommands({document:doc, windowTarget, context, readSh
       if (logEntry) result.set("log:" + logEntry.dataset.logSequence,element);
       else if (element.id) result.set(element.id,element);
       else if (element.matches(".inspector-canonical-name")) result.set("canonical-name",element);
-      else if (element.closest("#searchResults")) {
+      else if (element.matches("[data-object-connections] [data-connection-bit-details]")) {
+        result.set("connection-bits:" + element.dataset.connectionBitDetails,element);
+      } else if (element.closest("#searchResults")) {
         const index = [...get("searchResults").querySelectorAll("details")].indexOf(element);
         result.set("search-add:" + (index + 1),element);
       } else {

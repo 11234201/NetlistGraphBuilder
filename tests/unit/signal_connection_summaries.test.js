@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { inspectGraphNet } from "../../src/analysis/graphInspector.js";
+import { resolveGraphSignalRange } from "../../src/domains/netlist/graph_object_refs.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 
@@ -46,6 +47,25 @@ test("range summaries preserve requested order and resolved pin indices", () => 
   assert.equal(driver.peers, "a[0:3]");
   assert.equal(load.peers, "u.A[9:12]");
   assert.deepEqual(load.bitDetails.map(detail => detail.peerTargets[0].label), ["u.A{0}", "u.A{1}", "u.A{2}", "u.A{3}"]);
+});
+
+test("bare net selections keep the order of resolved ascending signal declarations", () => {
+  const graph = makeGraph(`module t #(parameter BASE=4)(input [BASE:BASE+3] a, output [3:0] y);
+    wire [10:13] w;
+    assign w = a;
+    assign y = ~w;
+  endmodule`, "bits");
+  for (const [signalId, left, right, driver] of [["a", 4, 7, "a[4:7]"], ["w", 10, 13, "a[4:7]"]]) {
+    const range = resolveGraphSignalRange(graph, signalId);
+    assert.deepEqual(range, { signalId, left, right });
+    const inspection = inspectGraphNet(graph, signalId, { signalRange: range, summarizeConnections: true });
+    assert.equal(inspection.summary.find(([key]) => key === "Name")[1], `${signalId}[${left}:${right}]`);
+    const [source] = inspection.connectionSummaries;
+    assert.equal(source.peers, driver);
+    assert.deepEqual(source.bitDetails.map(detail => detail.netTarget.name),
+      Array.from({ length: 4 }, (_, index) => `${signalId}[${left + index}]`));
+  }
+  assert.deepEqual(resolveGraphSignalRange(graph, "w[13:11]"), { signalId: "w", left: 13, right: 11 });
 });
 
 test("gaps, overlapping and repeated operands keep their exact rows", () => {

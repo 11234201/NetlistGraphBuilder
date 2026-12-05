@@ -8,6 +8,7 @@ import { getSignalConnectionQuery } from "../../netlist/signal_connection_query.
 import { annotateGraphTiming } from "../../timing/timingAnnotation.js";
 import { omitUnroutedNets } from "./net_routing.js";
 import { projectAliasRoutingIdentity } from "./alias_routing_identity.js";
+import { findGraphNetEdges, resolveGraphSignalRange } from "./graph_object_refs.js";
 import { preserveAliasDriverAmbiguity } from "./reconvergence_scope.js";
 
 export function buildWorkspaceGraph(module, options = {}) {
@@ -60,7 +61,7 @@ export function selectWorkspaceGraphView(fullGraph, options = {}) {
     const requestedNetRoots = options.rootNetIds || encodedNetRoots.map((id) => id.slice(4));
     const netRoots = Array.isArray(requestedNetRoots) ? requestedNetRoots : [requestedNetRoots];
     const rootNetIds = !options.preserveLegacyProjection && netRoots.length
-      ? [...expandGraphAliases(netRoots, createGraphAliasIndex(fullGraph))]
+      ? resolveFocusedRootNets(fullGraph, netRoots)
       : requestedNetRoots;
     return projectFocusedBoundaries(createFocusedNeighborhoodGraph(fullGraph, rootNodeIds, {
       rootNodeIds,
@@ -76,6 +77,44 @@ export function selectWorkspaceGraphView(fullGraph, options = {}) {
     });
   }
   return fullGraph;
+}
+
+function resolveFocusedRootNets(graph, roots) {
+  const aliases = createGraphAliasIndex(graph);
+  const expanded = expandGraphAliases(roots, aliases);
+  if (!graph.signalConnections) return [...expanded];
+
+  const existing = new Set(graph.edges.map(edge => edge.net));
+  const ranges = roots.filter(root => !existing.has(root) && !aliases.has(root))
+    .map(root => resolveGraphSignalRange(graph, root)).filter(Boolean);
+  if (!ranges.length) return [...expanded];
+
+  const query = getSignalConnectionQuery(graph);
+  const drivers = new Set(), loads = new Set();
+  for (const range of ranges) {
+    for (const edge of findGraphNetEdges(graph, range)) expanded.add(edge.net);
+    addFocusedTerminals(drivers, query.queryDrivers(range));
+    addFocusedTerminals(loads, query.queryLoads(range));
+  }
+  // Alias normalization can leave only the downstream spelling on an edge.
+  // A range root reaches that edge through its proven physical terminal.
+  for (const edge of graph.edges) {
+    if (drivers.has(terminalKey(edge.source, edge.sourcePin)) || loads.has(terminalKey(edge.target, edge.targetPin))) {
+      expanded.add(edge.net);
+    }
+  }
+  return [...expandGraphAliases(expanded, aliases)];
+}
+
+function addFocusedTerminals(terminals, result) {
+  for (const match of result.matches) {
+    if (match.proof?.kind !== "exact-slot") continue;
+    for (const { nodeId, pin } of match.projections) terminals.add(terminalKey(nodeId, pin));
+  }
+}
+
+function terminalKey(nodeId, pin) {
+  return JSON.stringify([nodeId, pin]);
 }
 
 export function shouldUseSearchFirst(value, threshold = 500) {

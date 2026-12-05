@@ -242,9 +242,10 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph) {
   // points to the original target terminal after a source is rewritten.
   for (const [key, list] of [...byOutput].sort(([a], [b]) => compare(a, b))) {
     const [nodeId, pin] = JSON.parse(key);
+    const sourceSpan = annotateInputSourceSpans(nodesByDisplayId.get(nodeId), list, fullGraph);
     const width = terminalWidth(nodeId, pin);
     if (width <= 1 || list.length <= 1) continue;
-    const portFanout = planWholePortFanout(nodesByDisplayId.get(nodeId), width, list, fullGraph);
+    const portFanout = planWholePortFanout(sourceSpan, width, list);
     if (portFanout) {
       if (portFanout.taps.length) insertAdapter("split", nodeId, pin, width, portFanout.taps, portFanout.carrier);
       continue;
@@ -285,7 +286,7 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph) {
         edge.routingNet ??= edge.net;
         edge.net = `${span.signalId}${signalRangeLabel}`;
       }
-      const rangeLabel = split && edge.sourceSignalSpan ? formatTapRange(edge.sourceSignalSpan) : signalRangeLabel;
+      const rangeLabel = split && carrier ? formatTapRange(edge.sourceSignalSpan) : signalRangeLabel;
       taps.push({ pin: branchPin, net: edge.net, signalLabel: edge.connectionLabel || edge.label || edge.net, rangeLabel });
       if (split) { edge.source = id; edge.sourcePin = branchPin; }
       else { edge.target = id; edge.targetPin = branchPin; }
@@ -313,21 +314,35 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph) {
   }
 }
 
-function planWholePortFanout(node, width, edges, fullGraph) {
-  const range = wholePortRange(node);
+function annotateInputSourceSpans(node, edges, fullGraph) {
+  if (node?.kind !== "input") return null;
+  const { range, parentName, name, displayName, rootDisplayName, bitIndex } = node.ref || {};
   const signalIds = fullGraph.signalConnections?.signalIds;
-  const rootName = node.ref?.name;
-  if (node.kind !== "input" || range?.width !== width || !Object.hasOwn(signalIds || {}, rootName)) return null;
+  const rootName = parentName || name;
+  if (!(range?.width > 1) || !Number.isSafeInteger(range.msb) || !Number.isSafeInteger(range.lsb) ||
+      !Object.hasOwn(signalIds || {}, rootName)) return null;
 
-  const { msb: left, lsb: right } = range;
-  const span = { signalId: signalIds[rootName], rootName, rootDisplayName: node.ref.displayName, left, right, width };
-  const whole = [], taps = [];
+  const { msb: left, lsb: right, width } = range;
+  const span = { signalId: signalIds[rootName], rootName, rootDisplayName: rootDisplayName || displayName, left, right, width };
+  const step = Math.sign(right - left);
   for (const edge of edges) {
     const start = edge.sourceSequencePosition, count = edge.busWidth || 1;
+    if (Number.isSafeInteger(bitIndex)) {
+      if (count === 1) edge.sourceSignalSpan = { ...span, left: bitIndex, right: bitIndex, width: 1 };
+      continue;
+    }
     if (!Number.isSafeInteger(start) || start < 0 || start + count > width ||
-        count > 1 && Math.abs(edge.sourceSequenceStep) !== 1) return null;
-    (count === width ? whole : taps).push(edge);
+        count > 1 && Math.abs(edge.sourceSequenceStep) !== 1) continue;
+    const first = left + step * start;
+    edge.sourceSignalSpan = { ...span, left: first, right: first + step * (count - 1), width: count };
   }
+  return span;
+}
+
+function planWholePortFanout(span, width, edges) {
+  if (span?.width !== width || edges.some(edge => !edge.sourceSignalSpan)) return null;
+  const whole = [], taps = [];
+  for (const edge of edges) (edge.sourceSignalSpan.width === width ? whole : taps).push(edge);
   const routingNet = whole[0]?.routingNet;
   if (!routingNet || whole.some(edge => edge.routingNet !== routingNet)) return null;
 
@@ -339,12 +354,6 @@ function planWholePortFanout(node, width, edges, fullGraph) {
   // Only a proper slice leaves the shared carrier through the Split. Keep
   // destination signal spans and names for inspection and logical path mapping.
   for (const edge of whole) Object.assign(edge, { connectionLabel: edge.label }, carrier);
-  const step = Math.sign(right - left);
-  for (const edge of taps) {
-    const first = left + step * edge.sourceSequencePosition;
-    const count = edge.busWidth || 1;
-    edge.sourceSignalSpan = { ...span, left: first, right: first + step * (count - 1), width: count };
-  }
   return { carrier, taps };
 }
 

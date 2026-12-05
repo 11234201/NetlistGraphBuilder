@@ -7,21 +7,45 @@ export function withSchematicExportHighlights(scene, mount) {
   const nets = new Map();
   const selector = highlightClasses.map(name => "." + name).join(",");
   for (const item of mount.querySelectorAll(selector)) {
-    const classes = highlightClasses.filter(name => item.classList.contains(name)).join(" ");
+    const classes = readHighlightClasses(item);
     if (item.dataset.nodeId !== undefined) nodes.set(item.dataset.nodeId, classes);
     if (item.dataset.net !== undefined) nets.set(item.dataset.net, classes);
   }
-  function decorate(primitives, index, attribute) {
+  if (!nodes.size && !nets.size) return scene;
+
+  // Several segments can share a net name but carry different branches.
+  // Record explicitly unhighlighted segments as well as highlighted ones.
+  const segments = new Map();
+  if (nets.size) {
+    for (const item of mount.querySelectorAll(".edge[data-net][data-edge-id]")) {
+      const { net, edgeId, sharedEdgeIds } = item.dataset;
+      if (nets.has(net)) segments.set(segmentKey(net, edgeId, sharedEdgeIds), readHighlightClasses(item));
+    }
+  }
+  function decorate(primitives, readClasses) {
     return primitives.map(primitive => {
       const attributes = primitive.attributes;
-      const classes = index.get(attributes?.[attribute]);
+      const classes = readClasses(attributes || {});
       if (!classes) return primitive;
       return { ...primitive, attributes: { ...attributes, class: attributes.class + " " + classes } };
     });
   }
-  if (!nodes.size && !nets.size) return scene;
   return { ...scene,
-    readNodes: (start, end) => decorate(scene.readNodes(start, end), nodes, "data-node-id"),
-    readEdges: (start, end) => decorate(scene.readEdges(start, end), nets, "data-net")
+    readNodes: (start, end) => decorate(scene.readNodes(start, end), attributes => nodes.get(attributes["data-node-id"])),
+    readEdges: (start, end) => decorate(scene.readEdges(start, end), attributes => {
+      const net = attributes["data-net"];
+      const fallback = nets.get(net);
+      if (!fallback) return undefined;
+      const key = segmentKey(net, attributes["data-edge-id"], attributes["data-shared-edge-ids"]);
+      return segments.get(key) ?? fallback;
+    })
   };
+}
+
+function readHighlightClasses(item) {
+  return highlightClasses.filter(name => item.classList.contains(name)).join(" ");
+}
+
+function segmentKey(net, edgeId, sharedEdgeIds) {
+  return JSON.stringify([net, edgeId, sharedEdgeIds]);
 }

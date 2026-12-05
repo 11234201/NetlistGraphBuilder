@@ -174,6 +174,19 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.ok(await canvas.locator('.edge.is-selected[data-net="y_rep[15:8]"]').count());
   assert.equal(await canvas.locator('.edge.is-selected[data-net="y_rep[23:16]"]').count(), 0);
 
+  await reveal(save);
+  downloaded = page.waitForEvent("download");
+  await save.click();
+  const selectedSvg = await readFile(await (await downloaded).path(), "utf8");
+  const [canvasSegments, exportedSegments] = await canvas.evaluate((mount, text) => {
+    const segments = root => [...root.querySelectorAll(".edge.is-selected")].map(edge => JSON.stringify([
+      edge.dataset.net, edge.dataset.edgeIds, edge.querySelector(".wire-hit-area").getAttribute("d")
+    ])).sort();
+    return [segments(mount), segments(new DOMParser().parseFromString(text, "image/svg+xml"))];
+  }, selectedSvg);
+  assert.ok(canvasSegments.length);
+  assert.deepEqual(exportedSegments, canvasSegments);
+
   const repeatTrunk = await repeatJoin.locator("[data-bus-common-net]").getAttribute("data-bus-common-net");
   assert.ok(repeatTrunk);
   await clickWire(page, canvas, repeatTrunk);
@@ -184,6 +197,14 @@ await runBrowserTest(async ({ browser, url }) => {
   for (const [index, bits] of copyRanges.entries()) {
     assert.deepEqual(await row("join", String(index + 1)).locator("td").allTextContents(), [bits, copyNets[index], "a [7:0]"]);
   }
+
+  await clickWire(page, canvas, "y_slice[3:0]");
+  await page.locator("#setFocusedRootButton").click();
+  await canvas.locator('.node[data-kind="input"][data-label="a [7:4]"]').waitFor();
+  await label.filter({ hasText: /^y_slice\[3:0\]$/ }).waitFor();
+  assert.equal(await canvas.locator('.node[data-kind="input"][data-label="a [7:0]"]').count(), 0);
+  await page.locator("#wholeViewButton").click();
+  await canvas.locator('.node[data-kind="input"][data-label="a [7:0]"]').waitFor();
 
   const shift = await fixture("03_shift_compare");
   await page.locator("#fileInput").setInputFiles(file("03_shift_compare.v", `${shift}\n${shift.replace("module top", "module peer")}`));
@@ -204,16 +225,41 @@ await runBrowserTest(async ({ browser, url }) => {
     for (const name of Object.values(shiftLoads)) await pin("load").getByText(name, { exact: true }).waitFor();
   }
 
-  async function openBitLinks(summaryRow) {
+  async function openBitLinks(summaryRow, width = 16) {
     const details = summaryRow.locator("details[data-connection-bit-details]");
     assert.equal(await details.getAttribute("open"), null);
     await details.locator(":scope > summary").click();
     const links = details.locator('.connection-bit-mapping-table [data-selection-target-kind="node"]');
     await links.first().waitFor();
-    assert.equal(await links.count(), 16);
+    assert.equal(await links.count(), width);
     return links.evaluateAll(targets => targets.map(target => [target.textContent, target.dataset.selectionTargetId]));
   }
 
+  await checkShiftSummary(canvas);
+  const runPanelCommand = (name, args = []) => page.evaluate(async job => {
+    const { createPanelCommands } = await import("/src/app/remote_panel_commands.js");
+    return createPanelCommands({ document, context: () => ({ mode: "Single" }) })(job);
+  }, { name, args });
+  const driverRowIndex = await pin("driver").getAttribute("data-connection-summary");
+  const driverDisclosure = pin("driver").locator("details[data-connection-bit-details]");
+  const driverControl = `connection-bits:${driverRowIndex}`;
+  const bitControls = (await runPanelCommand("ui controls"))
+    .filter(({ command, ref }) => command === "ui disclosure" && ref.startsWith("connection-bits:"));
+  assert.equal(bitControls.length, 8);
+  assert.ok(bitControls.some(({ ref, open }) => ref === driverControl && !open));
+  await page.getByRole("tab", { name: "Attributes", exact: true }).click();
+  await assert.rejects(runPanelCommand("ui disclosure", [driverControl, "open"]), /Unknown or unavailable disclosure/);
+  await page.getByRole("tab", { name: "Connections", exact: true }).click();
+  assert.deepEqual(await runPanelCommand("ui disclosure", [driverControl, "open"]), { ref: driverControl, open: true });
+  await driverDisclosure.locator(".connection-bit-mapping-table").waitFor();
+  assert.equal(await selection.locator("details[data-connection-bit-details][open]").count(), 1);
+  await driverDisclosure.locator(":scope > summary").press("Enter");
+  await driverDisclosure.locator(".connection-bit-mapping-table").waitFor({ state: "detached" });
+  assert.equal(await driverDisclosure.getAttribute("open"), null);
+  await driverDisclosure.locator(":scope > summary").press("Enter");
+  await driverDisclosure.locator('[data-selection-target-id="input:a_5_"]').click();
+  await label.filter({ hasText: /^a\[5\]$/ }).waitFor();
+  await canvas.locator('.node.is-selected[data-kind="input"][data-label="a [15:0]"]').waitFor();
   await checkShiftSummary(canvas);
   const bits = Array.from({ length: 16 }, (_, index) => 15 - index);
   assert.deepEqual(await openBitLinks(pin("driver")), bits.map(bit => [`a[${bit}].a[${bit}]`, `input:a_${bit}_`]));
@@ -277,6 +323,12 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.evaluate(() => { globalThis.failInspectorConnectionSummary = false; });
 
   await page.locator("#fileInput").setInputFiles(file("escaped-arithmetic.v", await fixture("10_attr_escape")));
+  await family(canvas, "MUL").waitFor();
+  await page.locator("#fitButton").click();
+  await clickWire(page, canvas, "a");
+  await label.filter({ hasText: /^a\[0:7\]$/ }).waitFor();
+  assert.deepEqual(await openBitLinks(pin("driver"), 8), Array.from({ length: 8 }, (_, bit) =>
+    [`a[${bit}].a[${bit}]`, `input:a_${bit}_`]));
   await family(canvas, "MUL").locator(".node-shape").click();
   await page.getByRole("tab", { name: "Attributes", exact: true }).click();
   const definition = selection.locator(".attributes-section").filter({

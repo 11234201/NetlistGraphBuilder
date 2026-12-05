@@ -5,6 +5,8 @@ import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { findModuleByName } from "./design_source_identity.js";
 import { findExpressionNode } from "../domains/netlist/expression_objects.js";
+import { getCompareNetCounterpartName } from "../domains/netlist/compare_objects.js";
+import { findGraphNetEdges } from "../domains/netlist/graph_object_refs.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -15,7 +17,7 @@ export function createFocusNavigationController({ state, elements, services }) {
       return;
     }
     if (state.selectedNet) {
-      const edge = state.graph?.edges.find((item) => item.net === state.selectedNet);
+      const edge = findGraphNetEdges(state.graph, state.selectedNet)[0];
       if (edge) {
         focusPositionedEdge(edge, elements.mount, state.transform, services.setSingleTransform);
         services.applyTransform();
@@ -173,6 +175,7 @@ export function createFocusNavigationController({ state, elements, services }) {
     const { selectedKind, selectedName } = state.compare;
     if (!["cell", "expression", "net", "port"].includes(selectedKind) || !selectedName) return;
     const activeSide = state.compare.selectedSide || "left";
+    const activeGraph = state.compare.graphs[activeSide];
     const sides = state.compare.selectionSynchronized ? ["left", "right"] : [activeSide];
     let located = false;
     for (const side of sides) {
@@ -183,7 +186,8 @@ export function createFocusNavigationController({ state, elements, services }) {
         located = true;
       };
       if (selectedKind === "net") {
-        const edge = graph?.edges.find(item => item.net === selectedName);
+        const netName = side === activeSide ? selectedName : getCompareNetCounterpartName(activeGraph, graph, selectedName);
+        const edge = findGraphNetEdges(graph, netName)[0];
         if (edge) focusPositionedEdge(edge, mount, state.compare.transforms[side], commit);
       } else {
         const node = findCompareNode(graph, selectedKind, selectedName);

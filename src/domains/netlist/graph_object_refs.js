@@ -94,7 +94,13 @@ export function resolveGraphSignalRange(graph, reference) {
   };
   for (const edge of graph?.edges || []) include(edge.signalSpan);
   for (const list of [graph?.signalConnections?.drivers, graph?.signalConnections?.loads]) for (const record of list || []) include(record);
-  return safeInterval(low, high) && high > low ? { signalId: resolved.signalId, left: high, right: low } : null;
+  if (!safeInterval(low, high) || high === low) return null;
+  const { signalId } = resolved;
+  const ranges = graph?.signalConnections?.signalRanges || {};
+  const declaration = Object.hasOwn(ranges, signalId) ? ranges[signalId] : null;
+  return declaration?.msb < declaration?.lsb
+    ? { signalId, left: low, right: high }
+    : { signalId, left: high, right: low };
 }
 
 function signalReference(graph, reference) {

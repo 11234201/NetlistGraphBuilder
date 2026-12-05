@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
@@ -9,12 +10,17 @@ import { findCompareNode, compareSelectionId } from "../../src/domains/netlist/c
 import { findSearchTargetNode, resolveSearchTargetAction } from "../../src/app/searchLocatePolicy.js";
 import { createSearchNavigationController } from "../../src/app/search_navigation_controller.js";
 import { createSelectionNavigationController } from "../../src/app/selection_navigation_controller.js";
+import { createFocusNavigationController } from "../../src/app/focus_navigation_controller.js";
+import { createHistoryController } from "../../src/app/history_controller.js";
 import { createCompareSearchNavigation } from "../../src/app/compare_search_navigation.js";
 import { renderCompareSelectionHighlights } from "../../src/app/compare_selection_highlights.js";
 import { createSchematicSelectionController, paintSchematicSelection } from "../../src/ui/schematic_selection_controller.js";
 import { createSingleViewSessionBridge } from "../../src/app/single_view_session_bridge.js";
 import { createAppState } from "../../src/app/appState.js";
+import { createViewHistoryEntry } from "../../src/app/viewHistory.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
+import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
+import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
 import { inspectGraphPortGroup } from "../../src/analysis/graphInspector.js";
 import { renderObjectDetails } from "../../src/ui/objectDetailsPanel.js";
 import { createInspectorController } from "../../src/app/inspector_controller.js";
@@ -188,6 +194,81 @@ test("Compare counterpart highlighting separates projected Join outputs from mat
   render();
   assert.deepEqual(right.edges.filter(edge => edge.classes.has("is-selected")).map(edge => edge.dataset.edgeId), ["source"]);
   assert.equal(left.edges.some(edge => edge.classes.has("is-compare-counterpart")), false);
+});
+
+test("Single zoom and history restore resolve the logical range behind a selected bus carrier", async () => {
+  const source = await readFile(new URL("../fixtures/multibit/03_shift_compare.v", import.meta.url), "utf8");
+  const design = parseVerilog(source);
+  const module = design.modules[0];
+  const { graph, fullGraph } = await buildModuleWorkspace({ module, layoutProvider: getLayoutProvider(),
+    presentationPolicy: { connectionMode: "bus" } });
+  const range = "a[15:0]";
+  assert.ok(graph.edges.every(edge => edge.net !== range), "the source carrier is rendered from projected edges");
+  const [matchingEdge] = findGraphNetEdges(graph, range);
+  assert.ok(matchingEdge);
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  Object.assign(state, { currentModule: module, currentSource: source, design, graph, fullGraph,
+    document: { documentId: "d", model: design } });
+  const bridge = createSingleViewSessionBridge({ state, getDocumentId: () => "d" });
+  const setNet = name => bridge.dispatch(name ? { type: "selection.set", objectRef: bridge.objectRefForNet(name) }
+    : { type: "selection.clear" });
+  setNet(range);
+  const entry = createViewHistoryEntry(state);
+  const svg = { viewBox: { baseVal: { width: 640, height: 420 } }, getBoundingClientRect: () => ({ width: 640, height: 420 }) };
+  const mount = { querySelector: () => svg };
+  const zoomedEdges = [];
+  let transforms = 0;
+  const focus = createFocusNavigationController({ state, elements: { mount }, services: {
+    getEdgeCenter: edge => { zoomedEdges.push(edge); return edge.points[0]; },
+    setSingleTransform: () => { transforms++; }, applyTransform() {}, recordViewHistory() {}, setStatus() {}
+  } });
+  focus.focusSelectedCell();
+  assert.deepEqual(zoomedEdges, [matchingEdge]);
+  assert.equal(transforms, 1);
+
+  setNet("b");
+  const noOp = () => {};
+  const restoredNets = [];
+  const history = createHistoryController({ state,
+    elements: new Proxy({ mount }, { get: (target, key) => target[key] ||= {} }),
+    services: new Proxy({ singleViewSession: bridge,
+      renderCurrentModuleGraph: ({ onRendered }) => onRendered(graph),
+      setSelectedNet: name => { restoredNets.push(name); setNet(name); },
+      setSelectedNode: () => setNet(null)
+    }, { get: (target, key) => target[key] || noOp })
+  });
+  history.restoreViewHistoryEntry(entry);
+  assert.deepEqual(restoredNets, [range]);
+  assert.equal(bridge.readState().selectedObjectRef?.localId, range);
+  assert.equal(state.restoringViewHistory, false);
+
+  history.restoreViewHistoryEntry({ ...entry, selectedNet: "missing[4:3]" });
+  assert.deepEqual(restoredNets, [range]);
+  assert.equal(bridge.readState().selectedObjectRef, null);
+  assert.equal(state.restoringViewHistory, false);
+});
+
+test("synchronized Compare zoom maps a synthetic trunk by identity past an escaped-name collision", () => {
+  const trunkId = 'bus-join:["cell:u","B"]:trunk';
+  const trunk = { id: trunkId, net: trunkId, syntheticNet: true, busAdapterNodeId: 'bus-join:["cell:u","B"]',
+    points: [{ x: 10, y: 20 }, { x: 20, y: 20 }] };
+  const otherTrunk = { ...trunk, net: `${trunkId}:display:1`, points: [{ x: 30, y: 40 }, { x: 40, y: 40 }] };
+  const unrelated = { id: "source", net: trunkId, points: [{ x: 100, y: 100 }, { x: 110, y: 100 }] };
+  const left = { nodes: [], busProjection: {}, edges: [trunk] };
+  const right = { ...left, edges: [unrelated, otherTrunk] };
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  Object.assign(state.compare, { active: true, selectedKind: "net", selectedName: trunkId,
+    selectedSide: "left", selectionSynchronized: true, graphs: { left, right } });
+  const svg = { viewBox: { baseVal: { width: 640, height: 420 } }, getBoundingClientRect: () => ({ width: 640, height: 420 }) };
+  const mount = { querySelector: () => svg };
+  const zoomedEdges = [], sides = [];
+  const focus = createFocusNavigationController({ state, elements: { leftMount: mount, rightMount: mount }, services: {
+    getEdgeCenter: edge => { zoomedEdges.push(edge); return edge.points[0]; },
+    setCompareTransform: side => sides.push(side), applyCompareTransforms() {}, recordViewHistory() {}, setStatus() {}
+  } });
+  focus.focusSelectedCell();
+  assert.deepEqual(zoomedEdges, [trunk, otherTrunk]);
+  assert.deepEqual(sides, ["left", "right"]);
 });
 
 test("Compare Search locates bit and range objects in a bus projection through shared policy", () => {

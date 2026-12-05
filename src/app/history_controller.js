@@ -14,6 +14,7 @@ import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { createSingleWorkspaceIdentity, createCompareWorkspaceIdentity } from "./workspace_identity.js";
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
+import { findGraphNetEdges } from "../domains/netlist/graph_object_refs.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { activePresentationPolicy, comparePresentationPolicies, comparePresentationPolicy, scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 
@@ -160,7 +161,7 @@ export function createHistoryController({ state, elements, services, refreshComp
       const finishRestore = () => {
         if (!isCurrent()) return;
         const nextGraph = state.graph || graph;
-        if (entry.selectedNet && (nextGraph?.edges.some((edge) => edge.net === entry.selectedNet) || nextGraph?.unroutedNets?.includes(entry.selectedNet))) services.setSelectedNet(entry.selectedNet);
+        if (entry.selectedNet && (findGraphNetEdges(nextGraph, entry.selectedNet).length || nextGraph?.unroutedNets?.includes(entry.selectedNet))) services.setSelectedNet(entry.selectedNet);
         else if (entry.selectedNodeId && nextGraph?.nodes.some((node) => node.id === entry.selectedNodeId)) services.setSelectedNode(entry.selectedNodeId);
         else services.setSelectedNode(null);
         services.applyTransform();
