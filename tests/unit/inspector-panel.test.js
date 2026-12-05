@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderObjectDetails, INSPECTION_ROW_PAGE_SIZE, INSPECTION_TARGET_PAGE_SIZE } from "../../src/ui/objectDetailsPanel.js";
+import { bindObjectDetailsPanel, openInspectionPage, renderObjectDetails, INSPECTION_ROW_PAGE_SIZE, INSPECTION_TARGET_PAGE_SIZE } from "../../src/ui/objectDetailsPanel.js";
 import { renderModuleAttributesSummary } from "../../src/ui/attributesPanel.js";
 import { renderTimingPanel } from "../../src/ui/timingPanel.js";
 import { renderAdjustPanel } from "../../src/ui/adjustPanel.js";
@@ -60,6 +60,51 @@ test("net summary does not repeat an unbounded load-name list above paginated co
   assert.doesNotMatch(html, /unbounded raw load list/);
   assert.match(html, /1 connection\(s\); see Connections/);
   assert.match(html, /data-selection-target-id="cell:u1"/);
+});
+
+test("connection summaries render collapsed and keep exact links in a lazy paginated bit mapping", () => {
+  const net = 'bus<&> [100:0]';
+  const bitDetails = Object.freeze(Array.from({ length: 101 }, (_, index) => connection(index)));
+  const aggregate = { pin: "load", direction: "input", net, peers: "wide<&>.A[100:0]", bitDetails };
+  const inspection = { kind: "net", summary: [["Name", net], ["Loads", "raw loads"]],
+    connections: [{ ...connection(999), pin: "load" }],
+    connectionSummaries: Object.freeze([aggregate, ...Array.from({ length: 100 }, (_, index) => connection(index + 200))]) };
+  const initial = renderObjectDetails(inspection);
+  assert.match(initial, /<tr data-connection-summary="0">/);
+  assert.match(initial, /<details class="connection-bit-mapping" data-connection-bit-details="0">/);
+  assert.match(initial, /aria-label="Bit mapping for bus&lt;&amp;&gt; \[100:0\] to [^"]+"/);
+  assert.match(initial, /wide&lt;&amp;&gt;\.A\[100:0\]/);
+  assert.doesNotMatch(initial, /data-selection-target-name="n(?:0|999)"/);
+
+  const handlers = new Map();
+  const panel = { querySelector() {}, addEventListener(type, handler) { handlers.set(type, handler); }, contains() { return true; },
+    querySelectorAll() { return [connections, bits]; } };
+  const bits = { dataset: { inspectionList: "connection-bits:0" }, innerHTML: "", closest: () => panel,
+    hasChildNodes() { return Boolean(this.innerHTML); }, querySelectorAll: () => [] };
+  const disclosure = { dataset: { connectionBitDetails: "0" }, open: true,
+    matches: selector => selector === "[data-connection-bit-details]", querySelector: () => bits };
+  const connections = { dataset: { inspectionList: "connections" }, parentElement: {}, closest: () => panel,
+    querySelectorAll: () => [disclosure] };
+  bindObjectDetailsPanel({ querySelector: selector => selector === "[data-object-connections]" ? panel : null }, inspection);
+
+  handlers.get("toggle")({ target: disclosure });
+  assert.match(bits.innerHTML, /data-selection-target-name="n0"/);
+  assert.match(bits.innerHTML, /data-selection-target-id="cell:u99"/);
+  assert.doesNotMatch(bits.innerHTML, /data-selection-target-id="cell:u100"/);
+  openInspectionPage(bits, 2);
+  assert.match(bits.innerHTML, /data-selection-target-id="cell:u100"/);
+  assert.doesNotMatch(bits.innerHTML, /data-selection-target-id="cell:u99"/);
+
+  openInspectionPage(connections, 2);
+  assert.doesNotMatch(connections.parentElement.outerHTML, /data-connection-bit-details/);
+  openInspectionPage(connections, 1);
+  assert.match(connections.parentElement.outerHTML, /data-connection-bit-details="0" open/);
+  assert.match(connections.parentElement.outerHTML, /data-selection-target-id="cell:u100"/);
+
+  disclosure.open = false;
+  handlers.get("toggle")({ target: disclosure });
+  assert.equal(bits.innerHTML, "");
+  assert.equal(bitDetails.length, 101);
 });
 
 test("timing and instance editing remain scoped sections with their existing controls", () => {

@@ -21,10 +21,11 @@ export function renderObjectDetails(inspection, options = {}) {
   }
   const label = options.label || inspection.summary.find(([key]) => key === "Label" || key === "Name")?.[1] || "Selected object";
   const canonicalName = options.canonicalName || label;
+  const connections = inspection.connectionSummaries ?? inspection.connections;
   const summary = inspection.summary.filter(([key]) => !["Label", "Name"].includes(key)).map(([key, value]) => {
     if (inspection.kind !== "net" || (key !== "Driver" && key !== "Loads")) return [key, value];
     const role = key === "Driver" ? "driver" : "load";
-    const count = inspection.connections?.filter((item) => item.pin === role).length || 0;
+    const count = connections?.filter((item) => item.pin === role).length || 0;
     return [key, `${count} connection(s); see Connections`];
   });
   const traversalSection = renderAnalysisSection(inspection.traversal, options.pages);
@@ -36,8 +37,8 @@ export function renderObjectDetails(inspection, options = {}) {
     <dl class="stats-list inspector-object-summary">${renderDefinitionRows(summary)}</dl>
     <span class="inspector-copy-status" data-inspector-copy-status role="status"></span>
   </header><section data-inspector-section="connections" data-object-connections aria-label="Connections">
-    ${options.connectionTools || ""}${renderBusMapping(inspection.busMapping, options.pages)}${renderConnections(inspection.connections, options.pages)}${renderHierarchyConnections(inspection.hierarchyConnections, options.pages)}
-    ${inspection.connections?.length || inspection.busMapping?.rows.length ? "" : "<p class=\"details-empty\">No connections available in this view.</p>"}</section>${renderObjectAttributesSection(inspection)}${traversalSection}`;
+    ${options.connectionTools || ""}${renderBusMapping(inspection.busMapping, options.pages)}${renderConnections(connections, options.pages)}${renderHierarchyConnections(inspection.hierarchyConnections, options.pages)}
+    ${connections?.length || inspection.busMapping?.rows.length ? "" : "<p class=\"details-empty\">No connections available in this view.</p>"}</section>${renderObjectAttributesSection(inspection)}${traversalSection}`;
 }
 
 function renderTraversal(traversal, pages = {}) {
@@ -61,17 +62,23 @@ function renderTraversal(traversal, pages = {}) {
   </section>`;
 }
 
-function renderConnections(connections, pages = {}) {
+function renderConnections(connections, pages = {}, expanded = new Set()) {
   if (!connections?.length) {
     return "";
   }
   const { page, start, items } = getPage(connections, "connections", pages, INSPECTION_ROW_PAGE_SIZE);
-  const rows = items.map((connection, index) => `<tr>
-    <td><code>${escapeHtml(connection.pin)}</code></td>
-    <td>${escapeHtml(connection.direction)}</td>
-    <td>${renderTarget(connection.netTarget, connection.net)}</td>
-    <td><div data-inspection-list="peers:${start + index}">${renderTargets(connection.peerTargets, connection.peers, `peers:${start + index}`, pages)}</div></td>
-  </tr>`).join("");
+  const rows = items.map((connection, index) => {
+    const rowIndex = start + index;
+    const peers = `peers:${rowIndex}`;
+    const summary = connection.bitDetails?.length;
+    return `<tr${summary ? ` data-connection-summary="${rowIndex}"` : ""}>
+      <td><code>${escapeHtml(connection.pin)}</code></td>
+      <td>${escapeHtml(connection.direction)}</td>
+      <td>${renderTarget(connection.netTarget, connection.net)}</td>
+      <td><div data-inspection-list="${peers}">${renderTargets(connection.peerTargets, connection.peers, peers, pages)}</div>
+        ${summary ? renderConnectionDisclosure(connection, rowIndex, pages, expanded.has(rowIndex)) : ""}</td>
+    </tr>`;
+  }).join("");
 
   return `<section class="connection-section">
     <h3>Connections <span class="connection-scope-label">Current module</span></h3>
@@ -82,6 +89,27 @@ function renderConnections(connections, pages = {}) {
       </table>
     </div>${renderPager(connections.length, "connections", page, INSPECTION_ROW_PAGE_SIZE)}</div>
   </section>`;
+}
+
+function renderConnectionDisclosure(connection, index, pages, open) {
+  const label = connection.netTarget?.label || connection.net;
+  return `<details class="connection-bit-mapping" data-connection-bit-details="${index}"${open ? " open" : ""}>
+    <summary aria-label="Bit mapping for ${escapeAttr(label)} to ${escapeAttr(connection.peers)}">Bit mapping</summary>
+    <div data-inspection-list="connection-bits:${index}">${open ? renderConnectionBitDetails(connection.bitDetails, index, pages) : ""}</div>
+  </details>`;
+}
+
+function renderConnectionBitDetails(details, index, pages) {
+  const group = `connection-bits:${index}`;
+  const { page, start, items } = getPage(details, group, pages, INSPECTION_ROW_PAGE_SIZE);
+  const rows = items.map((bit, offset) => {
+    const peers = `bit-peers:${index}:${start + offset}`;
+    return `<tr><td>${renderTarget(bit.netTarget, bit.net)}</td>
+      <td><div data-inspection-list="${peers}">${renderTargets(bit.peerTargets, bit.peers, peers, pages)}</div></td></tr>`;
+  }).join("");
+  return `<table class="connection-table connection-bit-mapping-table">
+    <thead><tr><th>Net</th><th>Connected</th></tr></thead><tbody>${rows}</tbody>
+  </table>${renderPager(details.length, group, page, INSPECTION_ROW_PAGE_SIZE)}`;
 }
 
 function renderBusMapping(mapping, pages = {}) {
@@ -175,6 +203,14 @@ export function bindObjectDetailsPanel(container, inspection) {
   ].filter((panel) => panel?.querySelector && panel?.addEventListener);
   if (panels.length === 0) return;
   const pages = {};
+  const connections = inspection.connectionSummaries ?? inspection.connections;
+  const expanded = new Set();
+  function rememberDisclosure(disclosure) {
+    const index = Number(disclosure.dataset.connectionBitDetails);
+    if (disclosure.open) expanded.add(index);
+    else expanded.delete(index);
+    return index;
+  }
   for (const panel of panels) {
     function changePage(group, page) {
       if (!Number.isInteger(page) || page < 0) return;
@@ -184,16 +220,26 @@ export function bindObjectDetailsPanel(container, inspection) {
       // Pagination owns these read-only lists; routing and edit controls retain their bindings.
       if (group === "bus-mapping") {
         list.parentElement.outerHTML = renderBusMapping(inspection.busMapping, pages);
-      } else if (group === "connections" || group === "hierarchy") {
-        const render = group === "connections" ? renderConnections : renderHierarchyConnections;
-        list.parentElement.outerHTML = render(group === "connections" ? inspection.connections : inspection.hierarchyConnections, pages);
+      } else if (group === "connections") {
+        for (const disclosure of list.querySelectorAll("[data-connection-bit-details]")) rememberDisclosure(disclosure);
+        list.parentElement.outerHTML = renderConnections(connections, pages, expanded);
+      } else if (group === "hierarchy") {
+        list.parentElement.outerHTML = renderHierarchyConnections(inspection.hierarchyConnections, pages);
       } else {
-        const [kind, rawIndex] = group.split(":");
+        const [kind, rawIndex, bitIndex] = group.split(":");
         const index = Number(rawIndex);
-        const item = kind === "peers" ? inspection.connections?.[index] : kind === "traversal" ? inspection.traversal?.[index] : null;
-        if (!item) return;
-        list.innerHTML = kind === "peers" ? renderTargets(item.peerTargets, item.peers, group, pages)
-          : renderTargets(item.immediateTargets, item.immediate.join(", ") || "-", group, pages);
+        const bits = connections?.[index]?.bitDetails;
+        if (kind === "connection-bits" && bits) {
+          list.innerHTML = renderConnectionBitDetails(bits, index, pages);
+        } else if (kind === "traversal") {
+          const item = inspection.traversal?.[index];
+          if (!item) return;
+          list.innerHTML = renderTargets(item.immediateTargets, item.immediate.join(", ") || "-", group, pages);
+        } else {
+          const item = kind === "peers" ? connections?.[index] : kind === "bit-peers" ? bits?.[Number(bitIndex)] : null;
+          if (!item) return;
+          list.innerHTML = renderTargets(item.peerTargets, item.peers, group, pages);
+        }
       }
       const updated = [...panel.querySelectorAll("[data-inspection-list]")].find((item) => item.dataset.inspectionList === group);
       const focusTarget = [...(updated?.querySelectorAll("[data-inspection-page-group]") || [])]
@@ -205,5 +251,15 @@ export function bindObjectDetailsPanel(container, inspection) {
       const button = event.target.closest?.("[data-inspection-page-group]");
       if (button && panel.contains(button)) changePage(button.dataset.inspectionPageGroup,Number(button.dataset.inspectionPage));
     });
+    panel.addEventListener("toggle", (event) => {
+      const disclosure = event.target;
+      if (!disclosure.matches?.("[data-connection-bit-details]") || !panel.contains(disclosure)) return;
+      const index = rememberDisclosure(disclosure);
+      const list = disclosure.querySelector("[data-inspection-list]");
+      const bits = connections?.[index]?.bitDetails;
+      if (!list || !bits) return;
+      if (!disclosure.open) list.innerHTML = "";
+      else if (!list.hasChildNodes()) list.innerHTML = renderConnectionBitDetails(bits, index, pages);
+    }, true);
   }
 }

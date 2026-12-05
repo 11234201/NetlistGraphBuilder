@@ -159,13 +159,10 @@ export function createWorkbenchControllers({ state, getElements, services, route
       readSelection: side => (side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState()).selectedObjectRef,
       logCellTiming: (side, details) => writeTimingLog(services.logProcess, "info", `Missing timing for ${details.instance}`,
         { operation: "timing.inspect-cell", code: "timing.cell-without-timing", view: side ? "compare" : "single", side, ...details }),
-      logBusTrunkInspectionFailure: ({ side, ...details }) => services.logProcess("warning", "navigation",
-        "Bus adapter mapping unavailable for selected connection", {
-          documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
-          occurrencePath: side ? undefined : state.occurrenceContext?.occurrencePath,
-          sessionId: (side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState()).sessionId,
-          view: side ? "compare" : "single", side, ...details
-        }),
+      logBusTrunkInspectionFailure: details => logInspectionWarning(state, services,
+        "Bus adapter mapping unavailable for selected connection", details),
+      logConnectionSummaryFailure: details => logInspectionWarning(state, services,
+        "Connection summary unavailable for selected signal", details),
       inspectAnalysis: (side, id) => structure?.inspect(side, id) } : {}),
     ...(owner === "workspace-render" ? { mounted(mount) {
       if (mount === getElements().mount && !state.compare.active) {
@@ -386,6 +383,15 @@ const OBJECT_SERVICE_KEYS = new Set([
   "schematicSelectionController", "singleViewSession", "timingDisplayController",
   "viewSessions", "wheelGestureController", "workspaceExecution", "workspaceJobs"
 ]);
+
+function logInspectionWarning(state, services, message, { side, ...details }) {
+  const session = side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState();
+  services.logProcess("warning", "navigation", message, {
+    documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
+    occurrencePath: session.selectedObjectRef?.occurrencePath ?? (side ? undefined : state.occurrenceContext?.occurrencePath),
+    sessionId: session.sessionId, view: side ? "compare" : "single", side, ...details
+  });
+}
 
 export function validateWorkbenchServiceDependency(services, key, owner) {
   const value = services[key];

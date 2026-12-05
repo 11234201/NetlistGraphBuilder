@@ -1242,6 +1242,21 @@ body.is-dragging-files .drop-overlay {
   white-space: nowrap;
 }
 
+.connection-bit-mapping {
+  margin-top: 4px;
+}
+
+.connection-bit-mapping > summary {
+  color: var(--accent-strong);
+  cursor: pointer;
+}
+
+.connection-bit-mapping-table code {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .connection-table .aig-ci-value {
   min-width: 0;
   white-space: pre-wrap;

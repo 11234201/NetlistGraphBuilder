@@ -4,6 +4,7 @@ import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
 import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
 import { inspectOperatorDetails, inspectOperatorOverview } from "./operator_inspection.js";
+import { formatConnectionRange, summarizeSignalConnections } from "./signal_connection_summaries.js";
 
 export function inspectGraphNode(graph, node, options = {}) {
   if (!node) {
@@ -234,7 +235,7 @@ function describeTraversal(label, cone, nodeById, rootCount = 1) {
 export function inspectGraphNet(graph, netName, options = {}) {
   if (options.signalRange) {
     const query = getSignalConnectionQuery(graph);
-    if (query) return inspectSignalRange(graph, options.signalRange, query.query(options.signalRange));
+    if (query) return inspectSignalRange(graph, options.signalRange, query.query(options.signalRange), options);
   }
   const edges = graph?.edges.filter((edge) => edge.net === netName) || [];
   const nodeById = new Map(graph?.nodes.map((node) => [node.id, node]) || []);
@@ -288,14 +289,17 @@ export function inspectGraphNet(graph, netName, options = {}) {
   };
 }
 
-function inspectSignalRange(graph, signalRange, result) {
+function inspectSignalRange(graph, signalRange, result, options) {
   const nodes = new Map((graph.nodes || []).map(node => [node.id, node]));
-  const { signalId, left, right } = signalRange;
-  const suffix = left === right ? `[${left}]` : `[${left}:${right}]`;
+  const { signalId } = signalRange;
   const span = (graph.edges || []).find(edge => edge.signalSpan?.signalId === signalId)?.signalSpan;
   const displayName = String(span?.rootDisplayName || span?.rootName || signalId || "");
-  const label = `${displayName}${displayName.startsWith("\\") ? " " : ""}${suffix}`;
-  const target = { ...createNetTarget(`${signalId}${suffix}`, label), signalRange: { ...signalRange } };
+  const makeTarget = (range) => {
+    const suffix = formatConnectionRange(range.left, range.right);
+    const label = `${displayName}${displayName.startsWith("\\") ? " " : ""}${suffix}`;
+    return { ...createNetTarget(`${signalId}${suffix}`, label), signalRange: { signalId, ...range } };
+  };
+  const target = makeTarget(signalRange), label = target.label;
   const rows = (matches, direction) => matches.map(match => {
     const endpoints = match.projections.length ? match.projections : [match.endpoint];
     const peers = uniqueTargets(endpoints.map(endpoint => createNodeTarget(nodes.get(endpoint?.nodeId), endpoint?.pin)));
@@ -304,11 +308,21 @@ function inspectSignalRange(graph, signalRange, result) {
       requestedRange: match.requested, sourceRange: match.source, proof: match.proof };
   });
   const drivers = rows(result.drivers.matches, "output"), loads = rows(result.loads.matches, "input");
-  return { kind: "net", signalRange: { ...signalRange }, signalConnections: result,
+  const inspection = { kind: "net", signalRange: { ...signalRange }, signalConnections: result,
     partial: result.partial, diagnostics: [...result.drivers.diagnostics, ...result.loads.diagnostics],
     summary: [["Kind", "net"], ["Name", label], ["Driver", drivers.map(row => row.peers).join(", ") || "-"],
       ["Loads", loads.map(row => row.peers).join(", ") || "-"], ["Coverage", result.partial ? "partial" : "complete"]],
     attributes: collectNetInspectionAttributes(graph, signalRange.signalId), connections: [...drivers, ...loads], hierarchyConnections: [] };
+  if (options.summarizeConnections) {
+    try {
+      const summaries = summarizeSignalConnections(result, inspection.connections, id => nodes.get(id), makeTarget, createNodeTarget);
+      if (summaries) inspection.connectionSummaries = summaries;
+    } catch (error) {
+      if (!options.onSummaryFailure) throw error;
+      options.onSummaryFailure(error);
+    }
+  }
+  return inspection;
 }
 
 function collectNetInspectionAttributes(graph, netName) {

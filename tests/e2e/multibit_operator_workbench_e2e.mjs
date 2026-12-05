@@ -30,6 +30,18 @@ await runBrowserTest(async ({ browser, url }) => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, acceptDownloads: true });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/src/analysis/signal_connection_summaries.js", async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace("export function summarizeSignalConnections(", "function summarize(");
+    await route.fulfill({ response, body: body + `
+      export function summarizeSignalConnections(...args) {
+        if (globalThis.failInspectorConnectionSummary) {
+          throw Object.assign(new Error("Injected connection summary failure"), { code: "TEST_SUMMARY_FAILURE" });
+        }
+        return summarize(...args);
+      }
+    ` });
+  });
   await page.goto(url);
   const canvas = page.locator("#schematicMount");
   const selection = page.locator("#inspectorPanel");
@@ -138,9 +150,10 @@ await runBrowserTest(async ({ browser, url }) => {
   const row = (kind, pin) => mapping(kind).locator(`[data-bus-mapping-pin=${JSON.stringify(pin)}]`);
   const clickAdapter = adapter => adapter.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 } });
   const connections = selection.locator('[data-inspection-list="connections"]');
+  const driverPeers = connections.getByRole("row", { name: /^driver / }).locator("td:last-child > div");
   await canvas.locator('.wire-label[data-wire-hit-net="a[7:0]"]').click();
   await label.filter({ hasText: /^a\[7:0\]$/ }).waitFor();
-  await connections.getByRole("row", { name: /driver.*a\[0\]/ }).waitFor();
+  await driverPeers.getByText(/^a\[(?:7:0\]|0\]\.a\[0\])$/).waitFor();
   await clickAdapter(concatJoin);
   assert.match(await row("join", "out").innerText(), /y_concat/);
   assert.deepEqual(await row("join", "1").locator("td").allTextContents(), ["[12:5]", "y_concat[12:5]", "a [7:0]"]);
@@ -149,14 +162,14 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.deepEqual(await row("split", "1").locator("td").allTextContents(), ["[7:4]", "y_slice[3:0]", "y_slice [3:0]"]);
   await tap.locator(".bus-adapter-junction").click();
   await label.filter({ hasText: /^y_slice\[3:0\]$/ }).waitFor();
-  await connections.getByRole("row", { name: /driver.*a\[7\]/ }).waitFor();
-  assert.match(await connections.innerText(), /a\[4\]/);
+  await driverPeers.getByText(/^a\[7(?::4\]|\]\.a\[7\])$/).waitFor();
+  assert.match(await connections.innerText(), /a\[(?:7:)?4\]/);
   assert.doesNotMatch(await connections.innerText(), /a\[3\]/);
 
   await clickWire(page, canvas, copyNets[1]);
   await label.filter({ hasText: /^y_rep\[15:8\]$/ }).waitFor();
-  await connections.getByRole("row", { name: /driver.*a\[7\]/ }).waitFor();
-  assert.match(await connections.innerText(), /a\[0\]/);
+  await driverPeers.getByText(/^a\[7(?::0\]|\]\.a\[7\])$/).waitFor();
+  assert.match(await connections.innerText(), /a\[(?:7:)?0\]/);
   assert.doesNotMatch(await connections.innerText(), /y_rep\[(?:16|7)\]/);
   assert.ok(await canvas.locator('.edge.is-selected[data-net="y_rep[15:8]"]').count());
   assert.equal(await canvas.locator('.edge.is-selected[data-net="y_rep[23:16]"]').count(), 0);
@@ -171,6 +184,97 @@ await runBrowserTest(async ({ browser, url }) => {
   for (const [index, bits] of copyRanges.entries()) {
     assert.deepEqual(await row("join", String(index + 1)).locator("td").allTextContents(), [bits, copyNets[index], "a [7:0]"]);
   }
+
+  const shift = await fixture("03_shift_compare");
+  await page.locator("#fileInput").setInputFiles(file("03_shift_compare.v", `${shift}\n${shift.replace("module top", "module peer")}`));
+  const connectionRows = connections.locator(":scope > .connection-table-wrap > table > tbody > tr");
+  const compactRows = connectionRows.filter({ has: page.locator("details[data-connection-bit-details]") });
+  const pin = (kind) => connectionRows.filter({ has: page.getByText(kind, { exact: true }) });
+  const shiftLoads = { and: "y_logic[15:0] (&).A[15:0]", xor: "y_logic[15:0] (^).A[15:0]" };
+
+  async function checkShiftSummary(mount) {
+    await family(mount, "AND").waitFor();
+    await page.locator("#fitButton").click();
+    await clickWire(page, mount, "a[15:0]");
+    await label.filter({ hasText: /^a\[15:0\]$/ }).waitFor();
+    await pin("driver").first().waitFor();
+    assert.equal(await pin("driver").count(), 1);
+    assert.equal(await pin("load").count(), 7);
+    assert.equal(await compactRows.count(), 8);
+    for (const name of Object.values(shiftLoads)) await pin("load").getByText(name, { exact: true }).waitFor();
+  }
+
+  async function openBitLinks(summaryRow) {
+    const details = summaryRow.locator("details[data-connection-bit-details]");
+    assert.equal(await details.getAttribute("open"), null);
+    await details.locator(":scope > summary").click();
+    const links = details.locator('.connection-bit-mapping-table [data-selection-target-kind="node"]');
+    await links.first().waitFor();
+    assert.equal(await links.count(), 16);
+    return links.evaluateAll(targets => targets.map(target => [target.textContent, target.dataset.selectionTargetId]));
+  }
+
+  await checkShiftSummary(canvas);
+  const bits = Array.from({ length: 16 }, (_, index) => 15 - index);
+  assert.deepEqual(await openBitLinks(pin("driver")), bits.map(bit => [`a[${bit}].a[${bit}]`, `input:a_${bit}_`]));
+  for (const [operator, name] of [["AND", shiftLoads.and], ["XOR", shiftLoads.xor]]) {
+    const operatorId = await family(canvas, operator).getAttribute("data-node-id");
+    const summaryRow = compactRows.filter({ has: page.getByText(name, { exact: true }) });
+    assert.deepEqual(await openBitLinks(summaryRow), bits.map(bit => [`y_logic[15:0].A{${bit}}`, operatorId]));
+  }
+
+  await page.locator("#compareButton").evaluate(element => element.click());
+  await checkShiftSummary(right);
+  assert.match(await selection.locator(".inspector-object-scope").innerText(), /^B · Compare/);
+  await page.locator("#compareButton").evaluate(element => element.click());
+  await page.locator("#compareMount").waitFor({ state: "hidden" });
+
+  const connectionMode = page.locator("#netlistConnectionModeSelect");
+  await reveal(connectionMode);
+  await connectionMode.selectOption("bits");
+  await canvas.locator('.node[data-kind="input"][data-label="a[5]"]').waitFor();
+  await page.locator("#fitButton").click();
+  await clickWire(page, canvas, "a[5]");
+  await label.filter({ hasText: /^a\[5\]$/ }).waitFor();
+  assert.equal(await pin("driver").count(), 1);
+  assert.equal(await pin("load").count(), 7);
+  assert.equal(await compactRows.count(), 0);
+  const singleDriver = await pin("driver").locator("td").last().innerText();
+  assert.equal(singleDriver, "a[5].a[5]");
+  const directLoads = await pin("load").locator('td:last-child [data-selection-target-kind="node"]').allTextContents();
+  assert.equal(directLoads.length, 7);
+  assert.ok(directLoads.every(name => name.endsWith(".A{5}")));
+  await reveal(connectionMode);
+  await connectionMode.selectOption("bus");
+  await canvas.locator('.node[data-kind="input"][data-label="a [15:0]"]').waitFor();
+
+  await page.evaluate(() => { globalThis.failInspectorConnectionSummary = true; });
+  await page.locator("#fitButton").click();
+  await clickWire(page, canvas, "a[15:0]");
+  await label.filter({ hasText: /^a\[15:0\]$/ }).waitFor();
+  assert.equal(await pin("driver").count(), 16);
+  assert.equal(await pin("load").count(), 7);
+  assert.equal(await compactRows.count(), 0);
+  await clickWire(page, canvas, "a[15:0]");
+  await page.locator("#toggleProcessLogButton").click();
+  const failure = page.locator("#processLogList li").filter({ hasText: "Connection summary unavailable for selected signal" });
+  await failure.locator("summary").click();
+  const failureDetails = JSON.parse(await failure.locator("pre").textContent());
+  assert.equal(await failure.count(), 1);
+  assert.equal(failureDetails.operation, "netlist.inspector.connection-summary");
+  assert.equal(failureDetails.code, "netlist.connection-summary-unavailable");
+  assert.equal(failureDetails.view, "single");
+  assert.equal(failureDetails.netName, "a[15:0]");
+  assert.ok(failureDetails.documentId && failureDetails.sessionId);
+  assert.equal(failureDetails.error.code, "TEST_SUMMARY_FAILURE");
+  assert.match(failureDetails.error.stack, /Injected connection summary failure/);
+  downloaded = page.waitForEvent("download");
+  await page.locator("#exportProcessLogButton").click();
+  const exportedWarnings = (await readFile(await (await downloaded).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
+  assert.deepEqual(exportedWarnings.filter(({ details }) => details?.code === failureDetails.code)
+    .map(({ details }) => details), [failureDetails]);
+  await page.locator("#closeProcessLogButton").click();
+  await page.evaluate(() => { globalThis.failInspectorConnectionSummary = false; });
 
   await page.locator("#fileInput").setInputFiles(file("escaped-arithmetic.v", await fixture("10_attr_escape")));
   await family(canvas, "MUL").locator(".node-shape").click();
@@ -206,4 +310,4 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 
-console.log("Expression Inspector, Search, Compare, operator SVG, concat/replicate/slice routing and structured diagnostics passed.");
+console.log("Expression Inspector, compact bus connections, Search, Compare, operator SVG, concat/replicate/slice routing and structured diagnostics passed.");

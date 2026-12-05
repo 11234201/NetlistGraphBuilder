@@ -22,7 +22,8 @@ import { createNetlistNetInspection, createNetlistPortInspection } from "./netli
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis, logCellTiming, readSelection, logBusTrunkInspectionFailure }) {
+export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis,
+  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure }) {
   const readFullGraph = (side) => side ? state.compare.fullGraphs[side] || state.compare.graphs[side] : state.fullGraph || state.graph;
   const readDisplayGraph = (side) => side ? state.compare.graphs[side] : state.graph;
   const portInspection = createNetlistPortInspection({ readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails: () => elements.details,
@@ -34,7 +35,7 @@ export function createInspectorController({ state, elements, services, netRoutin
       inspectAnalysis?.(side, null);
       services.updateCellDefinitionControls(null);
     },
-    netRouting, logBusTrunkInspectionFailure });
+    netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure });
   const inspectSelectedNode = (node, side = null) => inspectNetlistBusAdapter(readDisplayGraph(side), node) ||
     inspectGraphNode(readFullGraph(side), node, { hierarchyContext: side ? null : currentHierarchyInspectionContext() });
 

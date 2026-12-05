@@ -7,8 +7,9 @@ import { renderNetTimingPanel } from "../ui/timingPanel.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
 export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDetails, readOptions, readHierarchyContext,
-  onSelection, netRouting, logBusTrunkInspectionFailure }) {
+  onSelection, netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure }) {
   const reportedBusTrunkFailures = { single: new WeakSet(), left: new WeakSet(), right: new WeakSet() };
+  const reportedSummaryFailures = { single: new WeakSet(), left: new WeakSet(), right: new WeakSet() };
   return function renderNetSelection(netName, side = null) {
     onSelection(side);
     const graph = readGraph(side);
@@ -25,7 +26,18 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
         side, moduleName: displayed.moduleName, netName, adapterId: trunk.busAdapterNodeId,
         outcome: "connection endpoints retained"
       });
-    }) : inspectGraphNet(graph, netName, { signalRange, hierarchyContext: side ? null : readHierarchyContext() });
+    }) : inspectGraphNet(graph, netName, {
+      signalRange, hierarchyContext: side ? null : readHierarchyContext(), summarizeConnections: true,
+      onSummaryFailure(error) {
+        const failures = reportedSummaryFailures[side || "single"];
+        if (failures.has(graph)) return;
+        failures.add(graph);
+        writeProcessLogSafely(logConnectionSummaryFailure, {
+          operation: "netlist.inspector.connection-summary", code: "netlist.connection-summary-unavailable",
+          side, moduleName: graph.moduleName, netName, error, outcome: "exact connection rows retained"
+        });
+      }
+    });
     const canRoute = !trunk && !signalRange && (logicalNet || graph?.unroutedNets?.includes(netName));
     renderNetInspection({ details: readDetails(), inspection, netName, side,
       netTiming: trunk ? null : graph?.netTiming?.[netName], netRouting: canRoute ? netRouting : null,
