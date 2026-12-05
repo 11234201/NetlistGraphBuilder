@@ -143,7 +143,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - `src/app/compareWorkspace.js` 负责组合双模块对比（Compare）的图提取、别名规范化、逻辑锥裁剪、布局调用与统计计算，不直接持有 DOM 或全局应用状态。
 - `src/layout/positionedRouting.js` 在自动布局生成的 `PositionedGraph` 之上叠加手动节点位置与尺寸覆盖（overrides），并重新计算引脚坐标、图边界与带障碍物避让的正交（Manhattan）导线路径；在 Adjust 模式拖拽期间直接复用缓存的自动布局结果，不会重复运行自动布局引擎。
 - `src/render/progressiveSvgRenderer.js` 仅负责将渲染计划（render plan）按帧分批提交至 DOM，不参与任何几何布局或图拓扑分析。
-- Netlist 展示边界按实际 provider 解析交叉策略。AnchorLayered/ELK 的完整且唯一的物理树使用连接点，旧、缺失或不完整的物理树使用跨线桥。其它线网距连接点 6px 内仅裁剪可见 stroke，连续点击路径保持可用。`render/junction_point_index.js` 提供二维静态范围查询，`render/wire_junction_display.js` 惰性产生显示路径。Scene 将同一策略传递给同步与渐进 renderer。
+- Netlist 展示边界按实际 provider 解析交叉策略。AnchorLayered/ELK 的完整物理树及连通分量各自完整的实测森林使用连接点。旧图或连接归属不完整、有歧义的几何使用跨线桥。异网导线按连接点半径裁剪可见 stroke，连续点击路径保持可用。`render/junction_point_index.js` 提供二维静态范围查询，`render/wire_junction_display.js` 惰性产生显示路径。Scene 将同一策略传递给同步与渐进 renderer。
 - 保留的 SVG 跨线桥检测使用共享线段空间索引，严禁退化为全图两两扫描。交互预览可省略装饰，完成态按领域策略恢复全部几何路径、连接点/跨线桥、文本标签与点击热区。
 - `src/analysis/fanoutHub.js` 提供布局前的纯函数派生显示图变换。已退役的分组折叠仅在旧会话和 Layout Golden 解码边界保留字段兼容。
 - `src/app/sessionState.js` 负责会话快照的序列化边界；用户导入的网表文本仅保存在当前浏览器标签页的 `sessionStorage` 中。

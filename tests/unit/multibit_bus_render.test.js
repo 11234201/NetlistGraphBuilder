@@ -117,8 +117,10 @@ test("projected bus taps use their measured contacts, safe labels and compact SV
     for (const tap of taps) {
       const contact = getConnectionPoint(split, tap.attributes["data-tap-pin"], "source");
       const lead = tap.children.find(item => item.tag === "line");
+      const junction = tap.children.find(item => item.attributes?.class === "bus-adapter-junction");
       const round = value => Math.round(value * 10) / 10;
       assert.deepEqual([lead.attributes.x2, lead.attributes.y2], [round(contact.x), round(contact.y)]);
+      assert.equal(junction.attributes.r, 3.6);
     }
     const svg = renderSchematicSvg(positioned);
     assert.match(svg, /<title>a&lt;unsafe&gt;"&amp;\[12:5\]<\/title>/);

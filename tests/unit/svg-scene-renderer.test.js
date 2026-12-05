@@ -139,8 +139,55 @@ test("conventional gate symbols preserve the positioned bounds while changing on
   assert.match(conventional, /class="node xor cell gate-conventional"/);
   assert.match(conventional, /<path class="node-shape" d="M 40 42/);
   assert.match(conventional, /class="gate-extra-shape"/);
-  assert.match(conventional, /class="gate-port-lead" x1="40" y1="60" x2="54" y2="60"/);
+  const firstLead = conventional.match(/class="gate-port-lead" x1="40" y1="60" x2="([\d.]+)" y2="60"/);
+  assert.ok(firstLead && Math.abs(Number(firstLead[1]) - 52.5633) < 0.001);
   assert.doesNotMatch(conventional, /<rect class="node-shape"/);
   assert.match(conventional, />XOR<\/text>/);
   assert.doesNotMatch(conventional, />u0<\/text>|>XOR2<\/text>|class="pin-label"/);
+});
+
+test("straight conventional input faces meet the existing left pins without a lead through the body", () => {
+  const port = { pin: "A", direction: "input", side: "left", x: 0, y: 40 };
+  for (const gateKind of ["and", "nand", "buf", "inv"]) {
+    const node = { id: "cell:u", label: "u", kind: "cell", gateKind, x: 40, y: 30, width: 128, height: 80, ports: [port] };
+    const rendered = createNetlistNodePrimitive(node, { gateSymbolMode: "conventional" });
+    assert.ok(!rendered.children.some(child => child.attributes.class === "gate-port-lead"), gateKind);
+    const pin = rendered.children.find(child => child.attributes.class === "pin-dot");
+    assert.deepEqual([pin.attributes.cx, pin.attributes.cy], [40, 70]);
+  }
+});
+
+test("wide OR-family leads reach the concave silhouette and retain the positioned pin", () => {
+  const port = { pin: "A", direction: "input", side: "left", x: 0, y: 50 };
+  const output = { pin: "Y", direction: "output", side: "right", x: 400, y: 50 };
+  for (const gateKind of ["or", "nor", "xor", "xnor"]) {
+    const node = { id: "cell:u", label: "u", kind: "cell", gateKind, x: 40, y: 30, width: 400, height: 100,
+      outputBubble: gateKind === "nor" || gateKind === "xnor", ports: [port, output] };
+    const rectangle = createNetlistNodePrimitive(node, { gateSymbolMode: "rectangle" });
+    const conventional = createNetlistNodePrimitive(node, { gateSymbolMode: "conventional" });
+    const leads = conventional.children.filter(child => child.attributes.class === "gate-port-lead");
+    assert.equal(leads.length, 1, gateKind);
+    assert.deepEqual(leads[0].attributes, { class: "gate-port-lead", x1: 40, y1: 80, x2: 76, y2: 80 }, gateKind);
+    const markers = entry => entry.children.filter(child => child.tag === "circle").map(child => child.attributes);
+    assert.deepEqual(markers(conventional), markers(rectangle), gateKind);
+  }
+});
+
+test("overridden conventional input sides meet the first outline point along their pin axis", () => {
+  const cases = [
+    { gateKind: "buf", side: "top", pin: [200, 0], from: [240, 30], to: [240, 61] },
+    { gateKind: "and", side: "bottom", pin: [160, 100], from: [200, 130], to: [200, 118] },
+    { gateKind: "or", side: "top", pin: [184, 0], from: [224, 30], to: [224, 51.5] },
+    { gateKind: "xor", side: "right", pin: [400, 21.5], from: [440, 51.5], to: [224, 51.5] }
+  ];
+  for (const { gateKind, side, pin, from, to } of cases) {
+    const node = { id: "cell:u", label: "u", kind: "cell", gateKind, x: 40, y: 30, width: 400, height: 100,
+      ports: [{ pin: "A", direction: "input", side, x: pin[0], y: pin[1] }] };
+    const rendered = createNetlistNodePrimitive(node, { gateSymbolMode: "conventional" });
+    const lead = rendered.children.find(child => child.attributes.class === "gate-port-lead");
+    assert.ok(lead, `${gateKind} ${side}`);
+    const { x1, y1, x2, y2 } = lead.attributes;
+    assert.deepEqual([x1, y1], from);
+    assert.ok(Math.abs(x2 - to[0]) < 1e-8 && Math.abs(y2 - to[1]) < 1e-8, `${gateKind} ${side}: ${x2}, ${y2}`);
+  }
 });

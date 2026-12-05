@@ -1,9 +1,16 @@
 import { JunctionPointIndex } from "./junction_point_index.js";
 
 export const WIRE_JUNCTION_RADIUS = 2.8;
-// Leave room around the dot even for a highlighted foreign wire (3.2px).
-const FOREIGN_JUNCTION_CLEARANCE = 6;
+const JUNCTION_RADIUS_PER_STROKE = 4 / 3;
+// Visible gap plus half of the 3.2px highlighted wire stroke.
+const FOREIGN_STROKE_MARGIN = 3.2;
 const DISPLAY_SCALE = 10;
+
+export function getWireJunctionRadius(wire) {
+  const width = wire.appearance?.strokeWidth;
+  return Number.isFinite(width)
+    ? Math.max(WIRE_JUNCTION_RADIUS, round(width * JUNCTION_RADIUS_PER_STROKE)) : WIRE_JUNCTION_RADIUS;
+}
 
 /**
  * A display-only gap keeps a foreign wire from appearing connected to a dot.
@@ -14,42 +21,51 @@ const DISPLAY_SCALE = 10;
  */
 export function createJunctionPathReader(wires) {
   const points = [], seen = new Map();
+  let maximumRadius = WIRE_JUNCTION_RADIUS;
   for (const wire of wires) {
     for (const point of wire.junctions || []) {
       // Test the coordinates actually painted by SVG, including its 0.1px
       // quantization. Touching dots are as ambiguous as overlapping dots.
-      const rendered = {x:round(point.x), y:round(point.y), owner:wire.physicalOwner};
+      const radius = getWireJunctionRadius(wire);
+      const rendered = {x:round(point.x), y:round(point.y), owner:wire.physicalOwner, radius};
       const key = `${rendered.x}:${rendered.y}`;
       if (!seen.has(rendered.owner)) seen.set(rendered.owner, new Set());
       if (seen.get(rendered.owner).has(key)) continue;
       seen.get(rendered.owner).add(key);
       points.push(rendered);
+      maximumRadius = Math.max(maximumRadius, radius);
     }
   }
   if (points.length === 0) return () => null;
   const index = new JunctionPointIndex(points);
   for (const point of points) {
-    const separate = index.visit(pointBox(point, WIRE_JUNCTION_RADIUS * 2), point.owner, (other) =>
+    const separate = index.visit(pointBox(point, point.radius + maximumRadius), point.owner, (other) =>
       !junctionsTouch(point, other));
     if (!separate) return null;
   }
   return (wire) => {
+    const paintPoints = wire.paintPoints || wire.points;
+    const width = wire.appearance?.strokeWidth;
+    const margin = Number.isFinite(width) ? Math.max(FOREIGN_STROKE_MARGIN, width / 2 + FOREIGN_STROKE_MARGIN / 2)
+      : FOREIGN_STROKE_MARGIN;
+    const maximumClearance = maximumRadius + margin;
     const gapsBySegment = new Map();
-    for (let i = 1; i < wire.points.length; i += 1) {
-      const start = wire.points[i - 1], end = wire.points[i];
+    for (let i = 1; i < paintPoints.length; i += 1) {
+      const start = paintPoints[i - 1], end = paintPoints[i];
       const horizontal = start.y === end.y;
       const origin = horizontal ? start.x : start.y;
       const finish = horizontal ? end.x : end.y;
       const low = Math.min(origin, finish), high = Math.max(origin, finish);
       const gaps = [];
-      const box = { left: Math.min(start.x, end.x) - FOREIGN_JUNCTION_CLEARANCE,
-        right: Math.max(start.x, end.x) + FOREIGN_JUNCTION_CLEARANCE,
-        top: Math.min(start.y, end.y) - FOREIGN_JUNCTION_CLEARANCE,
-        bottom: Math.max(start.y, end.y) + FOREIGN_JUNCTION_CLEARANCE };
+      const box = { left: Math.min(start.x, end.x) - maximumClearance,
+        right: Math.max(start.x, end.x) + maximumClearance,
+        top: Math.min(start.y, end.y) - maximumClearance,
+        bottom: Math.max(start.y, end.y) + maximumClearance };
       index.visit(box, wire.physicalOwner, (point) => {
+        const clearance = point.radius + margin;
         const offset = Math.abs(horizontal ? point.y - start.y : point.x - start.x);
-        if (offset >= FOREIGN_JUNCTION_CLEARANCE) return;
-        const extent = Math.sqrt(FOREIGN_JUNCTION_CLEARANCE ** 2 - offset ** 2);
+        if (offset >= clearance) return;
+        const extent = Math.sqrt(clearance ** 2 - offset ** 2);
         const center = horizontal ? point.x : point.y;
         const from = Math.max(low, center - extent), to = Math.min(high, center + extent);
         if (from < to) gaps.push([from, to]);
@@ -58,21 +74,36 @@ export function createJunctionPathReader(wires) {
     }
     if (gapsBySegment.size === 0) return null;
     const parts = [];
-    for (let i = 1; i < wire.points.length; i += 1) {
-      const start = wire.points[i - 1], end = wire.points[i], horizontal = start.y === end.y;
+    let previousEnd = null;
+    for (let i = 1; i < paintPoints.length; i += 1) {
+      const start = paintPoints[i - 1], end = paintPoints[i], horizontal = start.y === end.y;
       const origin = horizontal ? start.x : start.y, finish = horizontal ? end.x : end.y;
       const low = Math.min(origin, finish), high = Math.max(origin, finish);
       let cursor = low;
+      const sections = [];
       const emit = (from, to) => {
         if (from >= to) return;
-        const point = (value) => horizontal ? `${round(value)} ${round(start.y)}` : `${round(start.x)} ${round(value)}`;
-        parts.push(`M ${point(from)} L ${point(to)}`);
+        sections.push([from, to]);
       };
       for (const [from, to] of gapsBySegment.get(i) || []) {
         emit(cursor, from);
         cursor = Math.max(cursor, to);
       }
       emit(cursor, high);
+      const point = (value) => horizontal ? `${round(value)} ${round(start.y)}` : `${round(start.x)} ${round(value)}`;
+      if (!wire.paintPoints) {
+        for (const [from, to] of sections) parts.push(`M ${point(from)} L ${point(to)}`);
+        continue;
+      }
+      // Retain a same-route elbow in the visible path unless the gap actually
+      // cuts its endpoint. The original points remain the continuous hit area.
+      const reversed = finish < origin;
+      if (reversed) sections.reverse();
+      for (const section of sections) {
+        const from = point(section[reversed ? 1 : 0]), to = point(section[reversed ? 0 : 1]);
+        parts.push(previousEnd === from ? `L ${to}` : `M ${from} L ${to}`);
+        previousEnd = to;
+      }
     }
     return parts.join(" ");
   };
@@ -90,7 +121,8 @@ function junctionsTouch(a, b) {
   // from escaping the test through floating-point subtraction or box edges.
   const dx = Math.round(a.x * DISPLAY_SCALE) - Math.round(b.x * DISPLAY_SCALE);
   const dy = Math.round(a.y * DISPLAY_SCALE) - Math.round(b.y * DISPLAY_SCALE);
-  return dx * dx + dy * dy <= (WIRE_JUNCTION_RADIUS * 2 * DISPLAY_SCALE) ** 2;
+  const sum = Math.round((a.radius + b.radius) * DISPLAY_SCALE);
+  return dx * dx + dy * dy <= sum * sum;
 }
 
 function round(value) {

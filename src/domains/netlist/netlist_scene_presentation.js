@@ -162,8 +162,9 @@ function createCellPrimitive(node, presentationPolicy) {
     if (timingBadge) children.push(timingBadge);
     return svgElement("g", attributes, children);
   }
-  children.push(createGateShape(node, gateKind, useConventionalSymbol, x, y, width, height));
-  children.push(...createPortPrimitives(node, { conventional: useConventionalSymbol }));
+  const outline = useConventionalSymbol ? conventionalGateOutline(gateKind, x, y, width, height) : null;
+  children.push(outline ? createConventionalGateShape(outline) : svgElement("rect", { class: "node-shape", x, y, width, height }));
+  children.push(...createPortPrimitives(node, { outline }));
   const timingBadge = useConventionalSymbol ? null : createTimingBadge(node, x, y, width, height);
   if (timingBadge) children.push(timingBadge);
   const displayCore = node.kind === "cell" && gateKind !== "module" && node.namingInference?.status === "candidate"
@@ -201,31 +202,73 @@ function operatorPresentationLabels(operator, node) {
     : label);
 }
 
-function createGateShape(node, gateKind, conventional, x, y, width, height) {
-  if (!conventional) return svgElement("rect", { class: "node-shape", x, y, width, height });
-  const inset = Math.min(12, Math.max(5, width * 0.08));
-  const left = x;
-  const right = x + width;
-  const top = y + inset;
-  const bottom = y + height - inset;
-  const mid = y + height / 2;
-  if (gateKind === "buf" || gateKind === "inv") {
+function conventionalGateOutline(gateKind, left, y, width, height) {
+  const inset = Math.min(12, Math.max(5, width * 0.08), height / 4);
+  const face = gateKind === "buf" || gateKind === "inv" ? "triangle"
+    : gateKind === "and" || gateKind === "nand" ? "ellipse" : "curve";
+  return { gateKind, face, width, left, right: left + width, top: y + inset, bottom: y + height - inset,
+    mid: y + height / 2, shoulder: left + width * (face === "ellipse" ? 0.45 : 0.42), backControl: left + width * 0.18 };
+}
+
+function createConventionalGateShape({ gateKind, face, width, left, right, top, bottom, mid, shoulder, backControl }) {
+  if (face === "triangle") {
     return svgElement("polygon", {
       class: "node-shape",
       points: `${left},${top} ${left},${bottom} ${right},${mid}`
     });
   }
-  if (gateKind === "and" || gateKind === "nand") {
-    const shoulder = left + (right - left) * 0.45;
+  if (face === "ellipse") {
     const d = `M ${left} ${top} L ${shoulder} ${top} A ${(right - shoulder)} ${(bottom - top) / 2} 0 0 1 ${shoulder} ${bottom} L ${left} ${bottom} Z`;
     return svgElement("path", { class: "node-shape", d });
   }
-  const shoulder = left + (right - left) * 0.42;
-  const d = `M ${left} ${top} Q ${left + (right - left) * 0.18} ${mid} ${left} ${bottom} Q ${shoulder} ${bottom} ${right} ${mid} Q ${shoulder} ${top} ${left} ${top} Z`;
+  const d = `M ${left} ${top} Q ${backControl} ${mid} ${left} ${bottom} Q ${shoulder} ${bottom} ${right} ${mid} Q ${shoulder} ${top} ${left} ${top} Z`;
   const shape = svgElement("path", { class: "node-shape", d });
   if (gateKind !== "xor" && gateKind !== "xnor") return shape;
-  const extraD = `M ${left - 7} ${top} Q ${left + (right - left) * 0.11} ${mid} ${left - 7} ${bottom}`;
+  const extraD = `M ${left - 7} ${top} Q ${left + width * 0.11} ${mid} ${left - 7} ${bottom}`;
   return svgElement("g", {}, [shape, svgElement("path", { class: "gate-extra-shape", d: extraD })]);
+}
+
+function createConventionalInputLead(outline, side, x, y) {
+  // The route ends at the measured pin. Only this SVG lead spans the space
+  // from that anchor to the first intersection with the drawn gate outline.
+  const { face, width, left, right, top, bottom, mid, shoulder, backControl } = outline;
+  const halfHeight = (bottom - top) / 2;
+  if (!(width > 0) || !(halfHeight > 0) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  let endX = x, endY = y;
+  if (side === "top" || side === "bottom") {
+    if (x < left || x > right) return null;
+    const fraction = (x - left) / width;
+    let rise;
+    if (face === "triangle") rise = fraction;
+    else if (face === "ellipse") {
+      const offset = Math.max(0, x - shoulder) / (right - shoulder);
+      rise = 1 - Math.sqrt(Math.max(0, 1 - offset * offset));
+    } else {
+      // Invert the front quadratic's x coordinate, then evaluate its y.
+      const control = (shoulder - left) / width;
+      const t = fraction / (control + Math.sqrt(control * control + (1 - 2 * control) * fraction));
+      rise = t * t;
+    }
+    endY = side === "top" ? top + halfHeight * rise : bottom - halfHeight * rise;
+    if (side === "top" ? endY <= y : endY >= y) return null;
+  } else {
+    if (y < top || y > bottom) return null;
+    if (side === "right") {
+      const relativeHeight = Math.abs(y - mid) / halfHeight;
+      if (face === "triangle") endX = right - width * relativeHeight;
+      else if (face === "ellipse") endX = shoulder + (right - shoulder) * Math.sqrt(Math.max(0, 1 - relativeHeight * relativeHeight));
+      else {
+        const t = Math.sqrt(Math.max(0, 1 - relativeHeight));
+        endX = left + t * (2 * (shoulder - left) * (1 - t) + width * t);
+      }
+      if (endX >= x) return null;
+    } else {
+      const t = (y - top) / (bottom - top);
+      endX = face === "curve" ? left + 2 * (backControl - left) * t * (1 - t) : left;
+      if (endX <= x) return null;
+    }
+  }
+  return svgElement("line", { class: "gate-port-lead", x1: x, y1: y, x2: endX, y2: endY });
 }
 
 function lookupPortTiming(pins, port) {
@@ -285,7 +328,7 @@ function lookupPortTiming(pins, port) {
   return { pinLabel: port.pin, timing: null };
 }
 
-function createPortPrimitives(node, { conventional = false, operatorShape } = {}) {
+function createPortPrimitives(node, { outline, operatorShape } = {}) {
   const ports = node.ports || [];
   const topPortCount = operatorShape === "trapezoid" ? ports.filter(port => port.side === "top").length : 0;
   return ports.flatMap((port) => {
@@ -315,11 +358,9 @@ function createPortPrimitives(node, { conventional = false, operatorShape } = {}
       ? svgElement("circle", { class: `pin-bubble${timingClass}`, cx: round(px + 5), cy: py, r: 5, ...markerAttributes }, markerChildren)
       : svgElement("circle", { class: `pin-dot${timingClass}`, cx: px, cy: py, r: 2.4, ...markerAttributes }, markerChildren);
     if (operatorShape === "circle") return [marker];
-    if (conventional) {
-      const lead = !vertical && !isOutput
-        ? svgElement("line", { class: "gate-port-lead", x1: px, y1: py, x2: round(px + 14), y2: py })
-        : null;
-      return [lead, marker].filter(Boolean);
+    if (outline) {
+      const lead = isOutput ? null : createConventionalInputLead(outline, port.side, px, py);
+      return lead ? [lead, marker] : [marker];
     }
     return [marker, svgElement("text", {
       class: "pin-label", x: labelX, y: labelY, "text-anchor": anchor, ...labelFit

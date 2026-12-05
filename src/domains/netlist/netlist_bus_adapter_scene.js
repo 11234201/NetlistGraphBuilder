@@ -1,6 +1,8 @@
 import { svgElement, svgText } from "../../render/svg_scene_renderer.js";
 import { BUS_ADAPTER_RAIL_INSET } from "./netlist_bus_adapter_geometry.js";
 
+const BUS_ADAPTER_JUNCTION_RADIUS = 3.6;
+
 export function createBusAdapterPrimitive(node, attributes) {
   const { x, y, width, height, busWidth, busAdapter, ports } = node;
   const split = node.gateKind === "split";
@@ -19,7 +21,7 @@ export function createBusAdapterPrimitive(node, attributes) {
     const branch = [
       title(tap.signalLabel || port.pin),
       horizontalLead(railX, round(x + port.x), tapY, port.busWidth),
-      svgElement("circle", { class: "bus-adapter-junction", cx: railX, cy: tapY, r: 2.4 })
+      svgElement("circle", { class: "bus-adapter-junction", cx: railX, cy: tapY, r: BUS_ADAPTER_JUNCTION_RADIUS })
     ];
     if (split && tap.rangeLabel) {
       const available = Math.max(1, width - inset - 5);

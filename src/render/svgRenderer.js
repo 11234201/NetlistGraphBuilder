@@ -1,7 +1,8 @@
 import { segmentsConflict } from "../layout/orthogonalRouting.js";
 import { getEdgeRouteSegments } from "../layout/routeSegmentIndex.js";
 import { RouteSegmentIndex } from "../layout/spatialIndex.js";
-import { createJunctionPathReader, WIRE_JUNCTION_RADIUS } from "./wire_junction_display.js";
+import { createJunctionPathReader, getWireJunctionRadius } from "./wire_junction_display.js";
+import { getWireElbowExtensions } from "./wire_elbow_display.js";
 import {
   createProgressiveSvgSceneRenderPlan,
   createSvgScene,
@@ -58,22 +59,29 @@ function createWireRenderItems(graph, createAppearance) {
     ? graph.edges || [] : (graph.edges || []).map(edge => ({ ...edge, appearance: appearance(edge) }));
   return graph.wireRoutes.flatMap((route) => {
     const wireAppearance = appearance(route);
-    return (route.segments || []).map((segment, index) => ({
-      id: segment.id || `${route.id}:${index}`,
-      points: [segment.start, segment.end],
-      net: route.net,
-      label: index === 0 ? route.label : "",
-      labelPoint: route.labelPoint || midpoint(segment.start, segment.end),
-      labelAnchor: route.labelAnchor || "middle",
-      showLabel: index === 0 && route.showLabel !== false,
-      logicalEdgeIds: (route.segmentHitMembership && segment.logicalEdgeIds) || route.logicalEdgeIds || segment.logicalEdgeIds || [],
-      routeEdgeIds: route.segmentHitMembership && index === 0 ? route.logicalEdgeIds : undefined,
-      primaryEdgeId: route.logicalEdgeIds?.[0],
-      routeId: route.id,
-      physicalOwner: route.netGroupKey,
-      appearance: wireAppearance,
-      junctions: index === 0 ? route.junctions || [] : []
-    }));
+    const segments = route.segments || [];
+    const elbows = getWireElbowExtensions(segments, wireAppearance?.strokeWidth);
+    return segments.map((segment, index) => {
+      const points = [segment.start, segment.end];
+      const elbow = elbows?.get(segment);
+      return {
+        id: segment.id || `${route.id}:${index}`,
+        points,
+        ...(elbow ? { paintPoints: [elbow.before, ...points, elbow.after].filter(Boolean) } : {}),
+        net: route.net,
+        label: index === 0 ? route.label : "",
+        labelPoint: route.labelPoint || midpoint(segment.start, segment.end),
+        labelAnchor: route.labelAnchor || "middle",
+        showLabel: index === 0 && route.showLabel !== false,
+        logicalEdgeIds: (route.segmentHitMembership && segment.logicalEdgeIds) || route.logicalEdgeIds || segment.logicalEdgeIds || [],
+        routeEdgeIds: route.segmentHitMembership && index === 0 ? route.logicalEdgeIds : undefined,
+        primaryEdgeId: route.logicalEdgeIds?.[0],
+        routeId: route.id,
+        physicalOwner: route.netGroupKey,
+        appearance: wireAppearance,
+        junctions: index === 0 ? route.junctions || [] : []
+      };
+    });
   });
 }
 
@@ -86,18 +94,17 @@ function renderRange(items, start, end, renderItem) {
 }
 
 function createEdgePrimitive(edge, crossings, junctionPath) {
-  const path = edge.points
-    .map((point, index) => `${index === 0 ? "M" : "L"} ${round(point.x)} ${round(point.y)}`)
-    .join(" ");
+  const path = wirePath(edge.points);
+  const paintPath = junctionPath ?? (edge.paintPoints ? wirePath(edge.paintPoints) : path);
   const logicalEdgeIds = edge.logicalEdgeIds || [edge.id];
   const appearance = edge.appearance || {};
   const children = [
     ...(appearance.ariaLabel ? [svgElement("title", {}, [svgText(appearance.ariaLabel)])] : []),
     svgElement("path", { class: "wire-hit-area", d: path, "pointer-events": "stroke" }),
-    svgElement("path", { class: "wire", d: junctionPath ?? path }),
+    svgElement("path", { class: "wire", d: paintPath, ...(edge.paintPoints ? { "pointer-events": "none" } : {}) }),
     ...crossings.flatMap(createWireBridgePrimitives),
     ...(edge.junctions || []).map((point) => svgElement("circle", {
-      class: "wire-junction", cx: round(point.x), cy: round(point.y), r: WIRE_JUNCTION_RADIUS
+      class: "wire-junction", cx: round(point.x), cy: round(point.y), r: getWireJunctionRadius(edge)
     }))
   ];
   if (edge.showLabel !== false && edge.labelPoint) {
@@ -120,6 +127,10 @@ function createEdgePrimitive(edge, crossings, junctionPath) {
     ...(Number.isFinite(appearance.strokeWidth) && appearance.strokeWidth > 0
       ? { style: `--wire-width:${appearance.strokeWidth}px` } : {})
   }, children);
+}
+
+function wirePath(points) {
+  return points.map((point, index) => `${index === 0 ? "M" : "L"} ${round(point.x)} ${round(point.y)}`).join(" ");
 }
 
 function midpoint(start, end) {

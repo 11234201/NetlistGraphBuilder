@@ -18,13 +18,14 @@ export function normalizeNetlistPresentationPolicy(value) {
 }
 
 // Use the provider that produced this graph, including automatic fallback.
-// Older stored geometry without a complete physical tree retains its display.
+// Every measured forest component already has its own connected geometry.
+// Older stored geometry without complete physical routes retains its display.
 // Old geometry remains readable without restoring a retired layout engine.
 export function resolveNetlistWireCrossingStyle(graph) {
   if (!["native-layered", "elk-layered"].includes(graph?.layoutProvider) ||
       !Array.isArray(graph.wireRoutes) || graph.wireRoutes.length === 0) return "legacy";
   const complete = graph.wireRoutes.every((route) =>
-    route.topology === "tree" && route.treeFallback === false &&
+    hasCompleteTopology(route) && route.treeFallback === false &&
     typeof route.netGroupKey === "string" && route.netGroupKey.length > 0 &&
     typeof route.id === "string" && route.id.length > 0 &&
     Array.isArray(route.logicalEdgeIds) && route.reachableTargetCount === route.logicalEdgeIds.length &&
@@ -37,6 +38,13 @@ export function resolveNetlistWireCrossingStyle(graph) {
       new Set(graph.wireRoutes.map((route) => route.id)).size !== graph.wireRoutes.length) return "legacy";
   const routedIds = new Set(graph.wireRoutes.flatMap((route) => route.logicalEdgeIds.map(String)));
   return graph.edges.every((edge) => routedIds.has(String(edge.id))) ? "junctions" : "legacy";
+}
+
+function hasCompleteTopology(route) {
+  return route.topology === "tree" || (
+    route.topology === "forest" && route.segmentHitMembership === true &&
+    Number.isInteger(route.componentCount) && route.componentCount > 1 && route.cycleCount === 0
+  );
 }
 
 function isPoint(point) {

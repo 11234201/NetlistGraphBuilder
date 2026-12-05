@@ -75,6 +75,28 @@ test("incomplete legacy physical routes retain their original presentation", () 
   }
 });
 
+test("complete measured forests retain dots and unmarked foreign crossings", () => {
+  const edges = [line("h1", "bus", "left", [p(0, 50), p(100, 50)]),
+    line("h2", "bus", "left", [p(0, 50), p(20, 50)]),
+    line("h3", "bus", "left", [p(120, 50), p(200, 50)]),
+    line("v", "foreign", "top", [p(50, 0), p(50, 100)])];
+  for (const provider of ["native-layered", "elk-layered"]) {
+    const value = graph(edges, provider);
+    const route = value.wireRoutes.find(({ net }) => net === "bus");
+    assert.equal(route.topology, "forest");
+    assert.equal(route.componentCount, 2);
+    assert.equal(resolveNetlistWireCrossingStyle(value), "junctions");
+    const svg = renderSchematicSvg(freeze(structuredClone(value)));
+    assert.match(svg, /class="wire-junction" cx="20" cy="50"/);
+    assert.match(svg, /class="wire" d="M 120 50 L 200 50"/);
+    assert.doesNotMatch(svg, /class="wire-bridge"/);
+    for (const incomplete of [{ segmentHitMembership: false }, { componentCount: 1 }, { cycleCount: 1 }]) {
+      assert.equal(resolveNetlistWireCrossingStyle({ ...value, wireRoutes: value.wireRoutes.map(item =>
+        item === route ? { ...route, ...incomplete } : item) }), "legacy");
+    }
+  }
+});
+
 test("same physical net T and X branches retain their junction, unrelated T and bend contacts do not add dots", () => {
   for (const ends of [[p(50, 0), p(100, 50)], [p(50, 0), p(100, 50), p(50, 100)]]) {
     const value = graph(ends.map((end, i) => line(`fan:${i}`, "fan", "left", [p(0, 50), p(50, 50), end])));

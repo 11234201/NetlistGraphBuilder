@@ -23,10 +23,29 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.equal(await mode.inputValue(), "bus");
   assert.equal(await canvas.locator('[data-kind="output"]').count(), 3);
 
-  async function setMode(value) {
-    for (const menu of await mode.locator("xpath=ancestor::details").all()) {
+  async function reveal(control) {
+    for (const menu of await control.locator("xpath=ancestor::details").all()) {
       if (!await menu.evaluate((element) => element.open)) await menu.locator(":scope > summary").click();
     }
+  }
+  const aliases = page.locator("#showAliasesInput");
+  const assign = canvas.locator('[data-kind="assign"]').first();
+  await reveal(aliases);
+  await aliases.check();
+  await assign.waitFor({ state: "attached" });
+  assert.equal(await canvas.locator(".wire-bridge").count(), 0, "Measured alias routes use unmarked crossings");
+  const exportSvg = page.locator("#exportSvgButton");
+  await reveal(exportSvg);
+  const svgDownload = page.waitForEvent("download");
+  await exportSvg.click();
+  const svg = await readFile(await (await svgDownload).path(), "utf8");
+  assert.doesNotMatch(svg, /class="wire-bridge"/);
+  await reveal(aliases);
+  await aliases.uncheck();
+  await assign.waitFor({ state: "detached" });
+
+  async function setMode(value) {
+    await reveal(mode);
     await mode.selectOption(value);
   }
   await setMode("bits");
