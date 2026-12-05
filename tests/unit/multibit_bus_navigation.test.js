@@ -171,6 +171,25 @@ test("Compare counterpart highlights preserve semantic bit selection across diff
   assert.equal(left.nodes.filter(node => node.classes.has("is-compare-counterpart")).length, 4);
 });
 
+test("Compare counterpart highlighting separates projected Join outputs from matching source net names", () => {
+  const trunkId = 'bus-join:["cell:u","B"]:trunk';
+  const trunk = { id: trunkId, net: trunkId, syntheticNet: true, busAdapterNodeId: 'bus-join:["cell:u","B"]' };
+  const graph = { nodes: [], busProjection: {}, edges: [trunk] };
+  const counterpart = { ...graph, edges: [{ ...trunk, net: `${trunkId}:display:1` }, { id: "source", net: trunkId }] };
+  const left = mountFor(graph), right = mountFor(counterpart);
+  const compare = { selectedSide: "left", graphs: { left: graph, right: counterpart } };
+  const ref = { kind: "net", localId: trunkId };
+  const render = () => renderCompareSelectionHighlights({ compare, elements: { leftMount: left.mount, rightMount: right.mount },
+    readSelection: side => side === compare.selectedSide ? ref : null, escape: value => value });
+
+  render();
+  assert.deepEqual(right.edges.filter(edge => edge.classes.has("is-compare-counterpart")).map(edge => edge.dataset.edgeId), [trunkId]);
+  compare.selectedSide = "right";
+  render();
+  assert.deepEqual(right.edges.filter(edge => edge.classes.has("is-selected")).map(edge => edge.dataset.edgeId), ["source"]);
+  assert.equal(left.edges.some(edge => edge.classes.has("is-compare-counterpart")), false);
+});
+
 test("Compare Search locates bit and range objects in a bus projection through shared policy", () => {
   const { bits, bus } = graphs(), selected = [], statuses = [];
   const context = { active: true, document: { documentId: "d", sourceRevision: 1 }, graphs: { right: bus }, fullGraphs: { right: bits } };
@@ -245,4 +264,51 @@ test("Inspector retains the exact range selection and offers routing control for
   inspector.renderNetSelection("a[1]");
   assert.match(details.innerHTML, /data-route-net/);
   assert.deepEqual(routed, ["a[1]"]);
+});
+
+test("Inspector resolves the projected Join output only in the selected view and retains endpoints on mapping failure", () => {
+  const [module] = parseVerilog(`module top(input a,b,c,d,s, output [1:0] y);
+    OP_MUX u(.A({a,b}),.B({c,d}),.S(s),.Y(y)); endmodule`).modules;
+  const full = buildSchematicGraph(module), bus = projectNetlistBuses(full);
+  const join = bus.nodes.find(node => node.gateKind === "join" && node.busAdapter.pin === "B");
+  const trunk = bus.edges.find(edge => edge.id === join.busAdapter.commonNet);
+  assert.equal(trunk.busAdapterNodeId, join.id);
+  assert.ok(full.edges.every(edge => edge.net !== trunk.net));
+
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  state.currentModule = module; state.fullGraph = full; state.graph = bus;
+  state.compare.fullGraphs = { left: full, right: full };
+  state.compare.graphs = { left: bus, right: full };
+  const details = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  const diagnostics = [];
+  const inspector = createInspectorController({ state, elements: { details },
+    services: { updateCellDefinitionControls() {} },
+    netRouting: { isEnabled() { assert.fail("Display-only Join is not a routable logical net"); } },
+    logBusTrunkInspectionFailure(diagnostic) {
+      diagnostics.push(diagnostic);
+      throw new Error("Unavailable diagnostic sink");
+    } });
+
+  for (const side of [null, "left"]) {
+    inspector.renderNetSelection(trunk.net, side);
+    assert.match(details.innerHTML, /data-selection-label[^>]*>2 bit<\/strong>/);
+    assert.match(details.innerHTML, /<code>Join\.out<\/code>/);
+    assert.match(details.innerHTML, /<code>u\.B<\/code>/);
+    assert.match(details.innerHTML, /data-bus-mapping/);
+    assert.doesNotMatch(details.innerHTML, /data-route-net/);
+  }
+
+  state.compare.graphs.left = { ...bus, nodes: bus.nodes.filter(node => node.id !== join.id) };
+  inspector.renderNetSelection(trunk.net, "left");
+  assert.match(details.innerHTML, /<code>u\.B<\/code>/);
+  assert.doesNotMatch(details.innerHTML, /data-bus-mapping/);
+  inspector.renderNetSelection(trunk.net, "left");
+  inspector.renderNetSelection(trunk.net, "right");
+  assert.match(details.innerHTML, /No connections available in this view/);
+  assert.doesNotMatch(details.innerHTML, /data-route-net/);
+  assert.equal(diagnostics.length, 1);
+  const { error, ...context } = diagnostics[0];
+  assert.match(error.stack, /Bus adapter for the selected connection is unavailable/);
+  assert.deepEqual(context, { operation: "netlist.inspector.bus-trunk", code: "netlist.bus-trunk-mapping-unavailable",
+    side: "left", moduleName: "top", netName: trunk.net, adapterId: join.id, outcome: "connection endpoints retained" });
 });

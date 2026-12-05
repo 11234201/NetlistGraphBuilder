@@ -1,4 +1,4 @@
-import { snapshotNavigationImport, resolveNavigationImport, projectNavigation, navigationGraph, importViewQuery } from "./view_navigation_import.js";
+import { snapshotNavigationImport, resolveNavigationImport, projectNavigation, navigationGraph, importViewQuery, lostProjectedBusSelection } from "./view_navigation_import.js";
 import { graphNodeToObjectRef, objectRefToNodeId as refToNodeId } from "../domains/netlist/graph_object_refs.js";
 import { createViewSessionStore } from "../application/view_session_store.js";
 import { createCommandBus } from "../application/command_bus.js";
@@ -165,11 +165,16 @@ export function createCompareViewSessionBridge({
     return mirrored;
   }
 
-  function refreshNavigation(side) {
+  function refreshNavigation(side, displayed = state.compare.graphs?.[side], previous = state.compare.graphs?.[side]) {
     const current = ensure(side);
     const graph = graphFor(side);
     const pending = pendingNavigation.get(side);
-    if (!pending || !graph) { project(side, current); return current; }
+    if (!pending || !graph) {
+      const next = lostProjectedBusSelection(current.selectedObjectRef, previous, displayed)
+        ? sessions.update(current.sessionId, () => ({ selectedObjectRef: null }), { invalidateComputation: false }) : current;
+      project(side, next);
+      return next;
+    }
     const next = sessions.update(current.sessionId,
       () => resolveNavigationImport(pending, current, graph), { invalidateComputation: false });
     pendingNavigation.delete(side);

@@ -42,11 +42,13 @@ test("schematic selection controller validates its bounded dependencies", () => 
   assert.throws(() => createSchematicSelectionController({}), /requires a container/);
 });
 
-test("schematic pointer hits read the canonical tap net or the ordinary wire net", () => {
+test("schematic pointer hits read tap, bus trunk, and ordinary wire nets", () => {
   const tap = selectable("tap", { busTapNet: "bus[3:2]" });
+  const common = selectable("common", { busCommonNet: "bus-join:output:trunk" });
   const edge = selectable("edge", { net: "n1" });
   const target = ancestors => ({ closest: selector => ancestors[selector] || null });
   assert.equal(readSchematicConnectionHit(target({ "[data-bus-tap-net]": tap })), "bus[3:2]");
+  assert.equal(readSchematicConnectionHit(target({ "[data-bus-common-net]": common })), "bus-join:output:trunk");
   assert.equal(readSchematicConnectionHit(target({ "[data-edge-id]": edge })), "n1");
   assert.equal(readSchematicConnectionHit(target({ "[data-node-id]": selectable("node") })), null);
 });

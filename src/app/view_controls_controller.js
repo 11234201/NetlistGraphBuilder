@@ -4,11 +4,22 @@ import { normalizeFocusedRootNodeIds } from "./appState.js";
 import { findCompareNode } from "./compareWorkspace.js";
 import { resolveFocusedRootTarget, focusedNetRootId } from "./focusedSelection.js";
 import { executeViewEffects, mergeViewEffects } from "../application/view_effects.js";
+import { findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
+import { selectedFocusedRootNet } from "./focused_root_context.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createViewControlsController({ state, elements, services }) {
   let focusedDepthChangeTimer = null;
+  function selectedSingleViewRoot() {
+    const nodeId = state.selectedNodeId;
+    if (nodeId) {
+      const selected = services.singleViewSession.readState().selectedObjectRef;
+      if (selected?.kind !== "wiring" || !findGraphNodeById(state.graph, nodeId)?.busAdapter) return nodeId;
+    }
+    return focusedNetRootId(selectedFocusedRootNet(state.graph, state.selectedNet));
+  }
+
   function setViewMode(mode) {
     return services.runViewHistoryTransaction({ label: `View mode: ${mode}` }, () => setViewModeImpl(mode));
   }
@@ -25,10 +36,8 @@ export function createViewControlsController({ state, elements, services }) {
         state.focusedRootNodeIds,
         state.coneRootNodeId
       );
-      const rootNodeIds = existingRootNodeIds.length > 0
-        ? existingRootNodeIds
-        : state.selectedNodeId ? [state.selectedNodeId]
-          : state.selectedNet ? [focusedNetRootId(state.selectedNet)] : [];
+      const selectedRoot = existingRootNodeIds.length === 0 && selectedSingleViewRoot();
+      const rootNodeIds = selectedRoot ? [selectedRoot] : existingRootNodeIds;
       if (rootNodeIds.length === 0) {
         services.setStatus("Select a cell before opening Focused view");
         return;
@@ -65,13 +74,13 @@ export function createViewControlsController({ state, elements, services }) {
       let result;
       if (context.roots.length === 0) {
         const ref = services.compareViewSessions.readState(context.side).selectedObjectRef;
-        const selected = ref?.kind === "net" ? {id:focusedNetRootId(ref.localId)}
-          : ["cell", "expression"].includes(ref?.kind) ? findCompareNode(context.fullGraph,ref.kind,ref.localId) : null;
+        const selected = ref?.kind === "net" ? focusedNetRootId(selectedFocusedRootNet(context.graph, ref.localId))
+          : ["cell", "expression"].includes(ref?.kind) ? findCompareNode(context.fullGraph, ref.kind, ref.localId)?.id : null;
         if (!selected) {
           services.setStatus("Select a compare cell before opening Focused view");
           return;
         }
-        result = services.setCompareFocusedRootNodeIds(context.side, [selected.id], selected.id);
+        result = services.setCompareFocusedRootNodeIds(context.side, [selected], selected);
       }
       services.setStatus(`Compare ${context.side} Focused: fanin ${state.faninDepth}, fanout ${state.fanoutDepth}`);
       return executeViewEffects(result, {
@@ -170,10 +179,11 @@ export function createViewControlsController({ state, elements, services }) {
   function updateViewControls() {
     const focusedContext = services.getFocusedRootContext();
     const selectedCompareCell = state.compare.active && ["cell", "expression"].includes(state.compare.selectedKind);
-    const selectedCompareNet = state.compare.active && state.compare.selectedKind === "net";
+    const selectedCompareNet = state.compare.active && state.compare.selectedKind === "net" &&
+      selectedFocusedRootNet(focusedContext.graph, state.compare.selectedName);
     const hasRoot = state.compare.active
       ? focusedContext.roots.length > 0 || selectedCompareCell || selectedCompareNet
-      : Boolean(state.selectedNodeId || state.selectedNet || state.focusedRootNodeIds.length || state.coneRootNodeId);
+      : Boolean(selectedSingleViewRoot() || state.focusedRootNodeIds.length || state.coneRootNodeId);
     const isFocused = state.compare.active
       ? focusedContext.roots.length > 0
       : state.viewMode === "focused";
@@ -193,7 +203,8 @@ export function createViewControlsController({ state, elements, services }) {
 
   function updateFocusedRootControl() {
     const focusedContext = services.getFocusedRootContext();
-    const selectedCompareNet = state.compare.active && state.compare.selectedKind === "net";
+    const selectedCompareNet = state.compare.active && state.compare.selectedKind === "net" &&
+      selectedFocusedRootNet(focusedContext.graph, state.compare.selectedName);
     const target = state.compare.active
       ? (["cell", "expression"].includes(state.compare.selectedKind)
         ? findCompareNode(focusedContext.fullGraph, state.compare.selectedKind, state.compare.selectedName)?.id || null
@@ -204,15 +215,15 @@ export function createViewControlsController({ state, elements, services }) {
         state.focusedRootNodeIds,
         state.viewMode
       );
-    const selectedSingleNet = !state.compare.active && Boolean(state.selectedNet);
+    const selectedSingleNet = !state.compare.active && selectedFocusedRootNet(state.graph, state.selectedNet);
     elements.setFocusedRootButton.disabled = !(target || selectedCompareNet || selectedSingleNet);
     const selectedCell = state.compare.active
       ? Boolean(target)
       : Boolean(services.getSelectedSingleCell());
     const selectedNodeId = target || services.getSelectedSingleCell()?.id || state.selectedNodeId;
     const selectedRootId = state.compare.active
-      ? (selectedCell ? selectedNodeId : selectedCompareNet ? focusedNetRootId(state.compare.selectedName) : null)
-      : (selectedCell ? selectedNodeId : state.selectedNet ? focusedNetRootId(state.selectedNet) : null);
+      ? (selectedCell ? selectedNodeId : focusedNetRootId(selectedCompareNet))
+      : (selectedCell ? selectedNodeId : focusedNetRootId(selectedSingleNet));
     elements.addFocusedRootButton.disabled = !selectedRootId || focusedContext.roots.includes(selectedRootId);
     elements.removeFocusedRootButton.disabled = !selectedRootId || !focusedContext.roots.includes(selectedRootId);
     elements.clearFocusedRootsButton.disabled = focusedContext.roots.length === 0;

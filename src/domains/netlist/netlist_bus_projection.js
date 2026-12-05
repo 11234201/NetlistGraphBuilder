@@ -13,7 +13,7 @@ export function projectNetlistPath(graph, path) {
   return { ...path, logicalEdgeIds: path.edgeIds, logicalNodeIds: path.nodeIds, edgeIds, nodeIds };
 }
 
-export function projectNetlistBuses(graph) {
+export function projectNetlistBuses(graph, fullGraph = graph) {
   // A concatenation can supply a multi-bit pin exclusively from scalar nets.
   if (!graph.edges.some((edge) => edge.signalSpan?.width > 0) &&
       !graph.nodes.some(node => wholePortRange(node) || node.kind === "cell" &&
@@ -102,7 +102,7 @@ export function projectNetlistBuses(graph) {
     }
     if (run.length) edges.push(createBusEdge(run));
   }
-  addTerminalAdapters(nodes, edges, nodesByDisplayId);
+  addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph);
   const displayEdgeIds = new Map();
   for (const edge of edges) {
     for (const id of edge.logicalEdgeIds || [edge.id]) {
@@ -225,8 +225,9 @@ function firstDefinedPosition(run, field) {
   return minimum;
 }
 
-function addTerminalAdapters(nodes, edges, nodesByDisplayId) {
+function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph) {
   const byInput = new Map(), byOutput = new Map();
+  let resolveTrunkNet;
   const widths = new Map();
   for (const [id, node] of nodesByDisplayId) {
     widths.set(id, new Map((node.portDescriptors || []).map((port) => [port.pin, port.busWidth || 1])));
@@ -279,23 +280,48 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId) {
       if (split) { edge.source = id; edge.sourcePin = branchPin; }
       else { edge.target = id; edge.targetPin = branchPin; }
     }
+    const trunkId = `${id}:trunk`;
+    const span = split ? splitTrunkSpan(sorted, width) : joinTrunkSpan(sorted, width);
+    const syntheticNet = !split || !span;
+    const projectedNet = (resolveTrunkNet ||= createBusTrunkNameResolver(fullGraph))(trunkId);
+    const commonNet = syntheticNet ? projectedNet : `${span.signalId}[${span.left}:${span.right}]`;
+    const occurrencePath = nodesByDisplayId.get(nodeId)?.ref?.occurrencePath;
     nodes.push({
       id, kind: "wiring", gateKind: kind, title: split ? "Split" : "Join",
       label: split ? "Split" : "Join", portDescriptors: descriptors, busWidth: width,
-      busAdapter: { nodeId, pin, commonPin, taps },
-      ref: { name: id, displayName: split ? "Split" : "Join" }
+      busAdapter: { nodeId, pin, commonPin, commonNet, taps },
+      ref: { name: id, displayName: split ? "Split" : "Join", ...(occurrencePath?.length ? { occurrencePath } : {}) }
     });
     const logicalEdgeIds = sorted.flatMap((edge) => edge.logicalEdgeIds || [edge.id]);
-    const net = `${id}:trunk`;
-    const span = split ? splitTrunkSpan(sorted, width) : joinTrunkSpan(sorted, width);
     edges.push({
-      id: net, source: split ? nodeId : id, sourcePin: split ? pin : commonPin,
+      id: trunkId, source: split ? nodeId : id, sourcePin: split ? pin : commonPin,
       target: split ? id : nodeId, targetPin: split ? commonPin : pin,
-      net: split && span ? `${span.signalId}[${span.left}:${span.right}]` : net,
-      ...(split && span ? { routingNet: net } : {}),
-      label: span ? formatBusRange(span) : `${width} bit`, busWidth: width, logicalEdgeIds
+      net: commonNet,
+      ...(syntheticNet ? { syntheticNet: true } : { routingNet: projectedNet }),
+      label: span ? formatBusRange(span) : `${width} bit`, busWidth: width, logicalEdgeIds, busAdapterNodeId: id
     });
   }
+}
+
+function createBusTrunkNameResolver(fullGraph) {
+  const reserved = new Set();
+  const reserve = (name) => {
+    if (typeof name === "string" && (name.startsWith("bus-join:") || name.startsWith("bus-split:"))) reserved.add(name);
+  };
+  for (const edge of fullGraph.edges) {
+    reserve(edge.net);
+    reserve(edge.signalSpan?.signalId);
+  }
+  for (const name of Object.values(fullGraph.signalConnections?.signalIds || {})) reserve(name);
+  for (const name of fullGraph.unroutedNets || []) reserve(name);
+  return (trunkId) => {
+    if (!reserved.has(trunkId)) return trunkId;
+    // Each adapter owns its suffix sequence, so probes across all adapters
+    // are bounded by the number of conflicting source names.
+    let suffix = 1;
+    while (reserved.has(`${trunkId}:display:${suffix}`)) suffix += 1;
+    return `${trunkId}:display:${suffix}`;
+  };
 }
 
 function formatTapRange(span) {

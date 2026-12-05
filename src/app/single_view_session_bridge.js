@@ -1,6 +1,6 @@
-import { snapshotNavigationImport, resolveNavigationImport, projectNavigation, navigationGraph, importViewQuery } from "./view_navigation_import.js";
+import { snapshotNavigationImport, resolveNavigationImport, projectNavigation, navigationGraph, importViewQuery, lostProjectedBusSelection } from "./view_navigation_import.js";
 import { normalizeViewQuery } from "../contracts/view_query.js";
-import { graphNodeToObjectRef } from "../domains/netlist/graph_object_refs.js";
+import { graphNodeToObjectRef, occurrenceMatches } from "../domains/netlist/graph_object_refs.js";
 import { createCommandBus } from "../application/command_bus.js";
 import { importViewState, initialViewState, projectViewState } from "./view_state_import.js";
 import { createViewCommandHandlers } from "../application/view_commands.js";
@@ -28,14 +28,37 @@ export function createSingleViewSessionBridge({
     occurrencePath: state.occurrenceContext?.occurrencePath });
   const currentGraph = () => navigationGraph(state.fullGraph, context().unitId, context().occurrencePath || []);
 
-  function project(session, graph = currentGraph()) {
+  function readBusAdapter(id, displayed) {
+    if (!id) return null;
+    const { unitId, occurrencePath = [] } = context();
+    const graph = navigationGraph(displayed, unitId, occurrencePath);
+    return graph?.nodes.find(node => node.busAdapter && node.id === id &&
+      occurrenceMatches(node.ref?.occurrencePath, occurrencePath) &&
+      occurrenceMatches(occurrencePath, node.ref?.occurrencePath)) || null;
+  }
+
+  function resolveNavigation(snapshot, graph, displayed = state.graph) {
+    const scope = context();
+    const navigation = resolveNavigationImport(snapshot, scope, graph);
+    if (navigation.selectedObjectRef) return navigation;
+    const adapter = readBusAdapter(snapshot.selectedNodeId, displayed);
+    return { ...navigation, selectedObjectRef: graphNodeToObjectRef(adapter, scope) };
+  }
+
+  function project(session, graph = currentGraph(), displayed = state.graph) {
     initialState = Object.freeze({ viewport: session.viewport, layoutPolicy: session.layoutPolicy,
       presentationPolicy: session.presentationPolicy, overrides: session.overrides });
     state.showPath = session.showPath;
     projectViewState(state, session);
     initialQuery = normalizeViewQuery(session);
     Object.assign(state, initialQuery);
-    Object.assign(state, projectNavigation(session, graph, pendingNavigation));
+    const navigation = projectNavigation(session, graph, pendingNavigation);
+    const selected = session.selectedObjectRef;
+    if (!navigation.selectedNodeId && selected?.kind === "wiring" &&
+        occurrenceMatches(context().occurrencePath, selected.occurrencePath)) {
+      navigation.selectedNodeId = readBusAdapter(selected.localId, displayed)?.id || null;
+    }
+    Object.assign(state, navigation);
   }
 
   function readQuery() {
@@ -89,7 +112,7 @@ export function createSingleViewSessionBridge({
       const viewState = current ? initialViewState({ layoutPolicy: initialState.layoutPolicy,
         presentationPolicy: initialState.presentationPolicy }) : initialState;
       const session = sessions.create({ sessionId: "single:primary", documentId, domainId: "netlist", unitId,
-        ...viewState, ...initialQuery, ...resolveNavigationImport(initial, context(), currentGraph()) });
+        ...viewState, ...initialQuery, ...resolveNavigation(initial, currentGraph()) });
       project(session);
       return session;
     }
@@ -100,7 +123,7 @@ export function createSingleViewSessionBridge({
     const current = synchronizeSession();
     const snapshot = snapshotNavigationImport(value);
     const graph = currentGraph();
-    const patch = { ...(Object.hasOwn(value, "showPath") ? { showPath: value.showPath } : {}), ...resolveNavigationImport(snapshot, context(), graph), ...importViewQuery(value, readQuery()),
+    const patch = { ...(Object.hasOwn(value, "showPath") ? { showPath: value.showPath } : {}), ...resolveNavigation(snapshot, graph), ...importViewQuery(value, readQuery()),
       ...importViewState(value, current) };
     const next = sessions.update(current.sessionId, () => patch);
     pendingNavigation = graph ? null : snapshot;
@@ -108,14 +131,19 @@ export function createSingleViewSessionBridge({
     return next;
   }
 
-  function refreshNavigation() {
+  function refreshNavigation(displayed = state.graph) {
     const current = synchronizeSession();
     const graph = currentGraph();
-    if (!pendingNavigation || !graph) { project(current, graph); return current; }
+    if (!pendingNavigation || !graph) {
+      const next = lostProjectedBusSelection(current.selectedObjectRef, state.graph, displayed)
+        ? sessions.update(current.sessionId, () => ({ selectedObjectRef: null }), { invalidateComputation: false }) : current;
+      project(next, graph, displayed);
+      return next;
+    }
     const next = sessions.update(current.sessionId,
-      () => resolveNavigationImport(pendingNavigation, context(), graph), { invalidateComputation: false });
+      () => resolveNavigation(pendingNavigation, graph, displayed), { invalidateComputation: false });
     pendingNavigation = null;
-    project(next, graph);
+    project(next, graph, displayed);
     return next;
   }
 

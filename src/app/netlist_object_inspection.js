@@ -1,10 +1,52 @@
-import { inspectGraphPortGroup } from "../analysis/graphInspector.js";
-import { findGraphNodeByName } from "../domains/netlist/graph_object_refs.js";
+import { inspectGraphNet, inspectGraphPortGroup } from "../analysis/graphInspector.js";
+import { findGraphNodeByName, findGraphSyntheticBusTrunk, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
+import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter_inspection.js";
 import { bindObjectDetailsPanel, renderObjectDetails } from "../ui/objectDetailsPanel.js";
 import { bindNetRoutingPanel, renderNetRoutingPanel } from "../ui/net_routing_panel.js";
 import { renderNetTimingPanel } from "../ui/timingPanel.js";
+import { writeProcessLogSafely } from "./processLog.js";
 
-export function renderNetInspection({ details, inspection, netName, netTiming, side, netRouting,
+export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDetails, readOptions, readHierarchyContext,
+  onSelection, netRouting, logBusTrunkInspectionFailure }) {
+  const reportedBusTrunkFailures = { single: new WeakSet(), left: new WeakSet(), right: new WeakSet() };
+  return function renderNetSelection(netName, side = null) {
+    onSelection(side);
+    const graph = readGraph(side);
+    const displayed = readDisplayGraph(side);
+    const trunk = findGraphSyntheticBusTrunk(displayed, netName);
+    const logicalNet = !trunk && graph?.edges.some(edge => edge.net === netName);
+    const signalRange = graph && !trunk && !logicalNet ? resolveGraphSignalRange(graph, netName) : null;
+    const inspection = trunk ? inspectNetlistAdapterTrunk(displayed, trunk, (error) => {
+      const failures = reportedBusTrunkFailures[side || "single"];
+      if (failures.has(trunk)) return;
+      failures.add(trunk);
+      logBusTrunkInspectionFailure?.({
+        operation: "netlist.inspector.bus-trunk", code: "netlist.bus-trunk-mapping-unavailable", error,
+        side, moduleName: displayed.moduleName, netName, adapterId: trunk.busAdapterNodeId,
+        outcome: "connection endpoints retained"
+      });
+    }) : inspectGraphNet(graph, netName, { signalRange, hierarchyContext: side ? null : readHierarchyContext() });
+    const canRoute = !trunk && !signalRange && (logicalNet || graph?.unroutedNets?.includes(netName));
+    renderNetInspection({ details: readDetails(), inspection, netName, side,
+      netTiming: trunk ? null : graph?.netTiming?.[netName], netRouting: canRoute ? netRouting : null,
+      readOptions, onRoutingChange: () => renderNetSelection(netName, side) });
+  };
+}
+
+function inspectNetlistAdapterTrunk(graph, trunk, onFailure) {
+  const inspection = inspectGraphNet(graph, trunk.net);
+  try {
+    const adapter = graph.nodes.find(node => node.id === trunk.busAdapterNodeId);
+    const adapterInspection = inspectNetlistBusAdapter(graph, adapter);
+    if (!adapterInspection) throw new Error("Bus adapter for the selected connection is unavailable");
+    return { ...inspection, busMapping: adapterInspection.busMapping };
+  } catch (error) {
+    writeProcessLogSafely(onFailure, error);
+    return inspection;
+  }
+}
+
+function renderNetInspection({ details, inspection, netName, netTiming, side, netRouting,
   readOptions, onRoutingChange }) {
   const canRoute = netRouting && netName;
   const label = inspection.summary.find(([key]) => key === "Name")?.[1] || netName;

@@ -90,7 +90,8 @@ export function buildSchematicGraph(module, options = {}) {
       const direction = pinDirections[pin.pinDisplayName || pin.pin];
       const referenced = referencedModuleFor(cell);
       const formal = referenced?.ports.find(({ name }) => name === pin.pin);
-      const connectionWidth = formal ? resolveFormalWidth(formal, getChildEnvironment(cell, referenced)) : null;
+      const formalRange = formal ? resolveFormalRange(formal, getChildEnvironment(cell, referenced)) : null;
+      const connectionWidth = formal ? getFormalWidth(formal, formalRange) : null;
       const directionEvidence = evidencedDirection(direction, kind, pin.pin);
       const operatorPort = directionEvidence === "unknown" && resolveGraphOperator(cell, kind, pinDirections, resolver, operatorProfiles)
         ?.ports?.find((port) => port.name === pin.pin && port.direction === port.expectedDirection);
@@ -251,7 +252,8 @@ export function buildSchematicGraph(module, options = {}) {
         const rule = pinDirections[pinName] || pinDirections[pin.pin] || inferPinDirection(pin.pin, cell.type);
         const endpoints = pinEndpoints.get(pin);
         const formalPort = formalPorts?.get(pin.pin);
-        const formalWidth = formalPort ? resolveFormalWidth(formalPort, childEnvironment) : undefined;
+        const formalRange = formalPort ? resolveFormalRange(formalPort, childEnvironment) : null;
+        const formalWidth = formalPort ? getFormalWidth(formalPort, formalRange) : undefined;
         const operatorPort = operatorPorts.get(pin.pin);
         const actual = formalPort ? resolver.getPinSequence(pin) : null;
         const actualWidth = pin.expressionConnection?.evaluationWidth ?? (actual ? (actual.reason ? null : actual.width || null) : operatorPort?.actualWidth);
@@ -267,6 +269,7 @@ export function buildSchematicGraph(module, options = {}) {
           role: operatorPort?.role || rule.role,
           ...(operatorPort?.role === "select" && !endpoint.unresolved && endpoint.width > 1 ? { busWidth: endpoint.width } : {}),
           ...(actualWidth !== undefined ? { actualWidth, formalWidth: formalWidth ?? operatorPort?.formalWidth ?? null } : {}),
+          ...(formalRange?.width > 1 ? { formalRange } : {}),
           ...(connectionConversion ? { connectionConversion } : {}),
           side: rule.side || (rule.direction === "output" ? "right" : "left")
         }));
@@ -449,9 +452,12 @@ function describePortConversion(direction, actualWidth, formalWidth, actualSigne
   return { kind, direction, fromWidth, toWidth };
 }
 
-function resolveFormalWidth(declaration, environment) {
-  if (!declaration.range && !environment) return declaration.rangeExpression ? null : 1;
-  return resolveDeclarationRange(declaration, environment)?.width ?? (declaration.rangeExpression ? null : 1);
+function resolveFormalRange(declaration, environment) {
+  return environment ? resolveDeclarationRange(declaration, environment) : declaration.range;
+}
+
+function getFormalWidth(declaration, range) {
+  return range?.width ?? (declaration.rangeExpression ? null : 1);
 }
 
 function annotateGraphMetadata(graph, pinEndpoints) {

@@ -1,4 +1,4 @@
-import { getCompareNodeName } from "./compareWorkspace.js";
+import { getCompareNodeName, getCompareNodeSelectionKind } from "../domains/netlist/compare_objects.js";
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { executeViewEffects } from "../application/view_effects.js";
 import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
@@ -227,7 +227,7 @@ export function createSelectionNavigationController({ state, elements, services 
       services.setStatus("Connected node is outside the current compare cone");
       return;
     }
-    const kind = node.kind === "cell" ? "cell" : "port";
+    const kind = getCompareNodeSelectionKind(node);
     const member = node.logicalPorts?.find(port => port.id === target.id);
     services.selectCompareObject(kind, member?.name || getCompareNodeName(node), true, side);
     services.setStatus(`Connected ${node.kind}: ${node.label}`);
@@ -237,8 +237,11 @@ export function createSelectionNavigationController({ state, elements, services 
 }
 
 function outsidePath(graph, target) {
-  return graph?.path && !(target.kind === "net" ? graph.path.nets.has(target.name) :
-    graph.path.nodeIds.has(target.id) || graph.path.logicalNodeIds?.has(target.id));
+  const path = graph?.path;
+  if (!path) return false;
+  if (target.kind !== "net") return !(path.nodeIds.has(target.id) || path.logicalNodeIds?.has(target.id));
+  return !(path.nets.has(target.name) || graph.edges.some(edge =>
+    edge.busAdapterNodeId && edge.net === target.name && path.edgeIds.has(edge.id)));
 }
 
 export const selectionNavigationPorts = Object.freeze({

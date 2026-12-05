@@ -1,5 +1,5 @@
 import { createObjectRef } from "../contracts/object_ref.js";
-import { graphNodeToObjectRef, objectRefToNodeId, occurrenceMatches } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNodeByName, findGraphSyntheticBusTrunk, graphNodeToObjectRef, objectRefToNodeId, occurrenceMatches } from "../domains/netlist/graph_object_refs.js";
 import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
 import { normalizeViewQuery } from "../contracts/view_query.js";
 import { normalizeViewMode } from "../foundation/view_policy.js";
@@ -82,6 +82,17 @@ export function projectNavigation(session, graph, pending = null) {
     selectedNet: pending ? pending.selectedNet
       : session.selectedObjectRef?.kind === "net" ? session.selectedObjectRef.localId : null
   };
+}
+
+export function lostProjectedBusSelection(selection, previous, displayed) {
+  if (!selection || !previous || !displayed || previous === displayed) return false;
+  const isProjected = (graph) => {
+    if (graph.moduleName && graph.moduleName !== selection.unitId) return false;
+    if (selection.kind === "net") return Boolean(findGraphSyntheticBusTrunk(graph, selection.localId));
+    return selection.kind === "wiring" &&
+      Boolean(findGraphNodeByName(graph, "wiring", selection.localId, selection.occurrencePath)?.busAdapter);
+  };
+  return isProjected(previous) && !isProjected(displayed);
 }
 
 export function navigationGraph(graph, unitId, occurrencePath) {

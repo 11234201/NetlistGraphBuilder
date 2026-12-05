@@ -36,8 +36,8 @@ export function renderObjectDetails(inspection, options = {}) {
     <dl class="stats-list inspector-object-summary">${renderDefinitionRows(summary)}</dl>
     <span class="inspector-copy-status" data-inspector-copy-status role="status"></span>
   </header><section data-inspector-section="connections" data-object-connections aria-label="Connections">
-    ${options.connectionTools || ""}${renderConnections(inspection.connections, options.pages)}${renderHierarchyConnections(inspection.hierarchyConnections, options.pages)}
-    ${inspection.connections?.length ? "" : "<p class=\"details-empty\">No connections available in this view.</p>"}</section>${renderObjectAttributesSection(inspection)}${traversalSection}`;
+    ${options.connectionTools || ""}${renderBusMapping(inspection.busMapping, options.pages)}${renderConnections(inspection.connections, options.pages)}${renderHierarchyConnections(inspection.hierarchyConnections, options.pages)}
+    ${inspection.connections?.length || inspection.busMapping?.rows.length ? "" : "<p class=\"details-empty\">No connections available in this view.</p>"}</section>${renderObjectAttributesSection(inspection)}${traversalSection}`;
 }
 
 function renderTraversal(traversal, pages = {}) {
@@ -81,6 +81,27 @@ function renderConnections(connections, pages = {}) {
         <tbody>${rows}</tbody>
       </table>
     </div>${renderPager(connections.length, "connections", page, INSPECTION_ROW_PAGE_SIZE)}</div>
+  </section>`;
+}
+
+function renderBusMapping(mapping, pages = {}) {
+  if (!mapping?.rows.length) return "";
+  const { page, items } = getPage(mapping.rows, "bus-mapping", pages, INSPECTION_ROW_PAGE_SIZE);
+  const title = mapping.kind === "split" ? "Bus Split" : "Bus Join";
+  const rows = items.map(row => `<tr data-bus-mapping-pin="${escapeAttr(row.pin)}">
+    <th scope="row"><code>${escapeHtml(row.pin)}</code><br>${escapeHtml(row.direction)}</th>
+    <td><code>${escapeHtml(row.bits || "—")}</code></td>
+    <td>${renderTarget(row.netTarget, row.net)}</td>
+    <td>${renderTarget(row.peerTarget)}</td>
+  </tr>`).join("");
+  return `<section class="connection-section" data-bus-mapping="${escapeAttr(mapping.kind)}">
+    <h3>${title} <span class="connection-scope-label">Bit mapping</span></h3>
+    <div data-inspection-list="bus-mapping"><div class="connection-table-wrap" tabindex="0" role="region" aria-label="${title} bit mapping">
+      <table class="connection-table">
+        <thead><tr><th>Pin</th><th>Bus bits</th><th>Signal</th><th>Connected</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>${renderPager(mapping.rows.length, "bus-mapping", page, INSPECTION_ROW_PAGE_SIZE)}</div>
   </section>`;
 }
 
@@ -161,7 +182,9 @@ export function bindObjectDetailsPanel(container, inspection) {
       const list = [...panel.querySelectorAll("[data-inspection-list]")].find((item) => item.dataset.inspectionList === group);
       if (!list) return;
       // Pagination owns these read-only lists; routing and edit controls retain their bindings.
-      if (group === "connections" || group === "hierarchy") {
+      if (group === "bus-mapping") {
+        list.parentElement.outerHTML = renderBusMapping(inspection.busMapping, pages);
+      } else if (group === "connections" || group === "hierarchy") {
         const render = group === "connections" ? renderConnections : renderHierarchyConnections;
         list.parentElement.outerHTML = render(group === "connections" ? inspection.connections : inspection.hierarchyConnections, pages);
       } else {

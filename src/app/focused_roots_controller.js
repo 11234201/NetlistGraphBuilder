@@ -1,6 +1,6 @@
 import { resetCompareRootViewport } from "./compare_sync_settings.js";
 import { createFocusedRootList } from "../ui/focused_root_list.js";
-import { resolveFocusedRootContext, selectedCompareRootCell } from "./focused_root_context.js";
+import { resolveFocusedRootContext, selectedCompareRootCell, selectedFocusedRootNet } from "./focused_root_context.js";
 import {
   normalizeFocusedRootNodeIds as normalizeFocusedSelectionRoots,
   resolveFocusedRootState,
@@ -105,7 +105,7 @@ export function createFocusedRootsController({ state, elements, services }) {
       state.focusedRootNodeIds,
       state.viewMode
     );
-    const rootId = nodeId || focusedNetRootId(state.selectedNet);
+    const rootId = nodeId || focusedNetRootId(selectedFocusedRootNet(state.graph, state.selectedNet));
     if (!rootId || state.compare.active) return;
     if (focusedNetName(rootId)) {
       return runSingleFocusedCommand({
@@ -136,7 +136,8 @@ export function createFocusedRootsController({ state, elements, services }) {
   function setSelectedCompareAsFocusedRoot() {
     const context = getFocusedRootContext();
     if (state.compare.selectedKind === "net" && state.compare.selectedName) {
-      const rootId = focusedNetRootId(state.compare.selectedName);
+      const rootId = focusedNetRootId(selectedFocusedRootNet(context.graph, state.compare.selectedName));
+      if (!rootId) return;
       applyCompareFocusedEffects(context.side, [setCompareFocusedRootNodeIds(context.side, [rootId], rootId)]);
       services.setStatus(`Focused compare ${context.side} view around net ${state.compare.selectedName}`);
       return;
@@ -155,7 +156,7 @@ export function createFocusedRootsController({ state, elements, services }) {
       return;
     }
     const node = getSelectedSingleCell();
-    const rootId = node?.id || focusedNetRootId(state.selectedNet);
+    const rootId = node?.id || focusedNetRootId(selectedFocusedRootNet(state.graph, state.selectedNet));
     if (!rootId || state.focusedRootNodeIds.includes(rootId)) return;
     const requestId = ++state.selectionFocusRequestId;
     return runSingleFocusedCommand({
@@ -177,8 +178,8 @@ export function createFocusedRootsController({ state, elements, services }) {
   function addSelectedCompareAsFocusedRoot() {
     const context = getFocusedRootContext();
     if (state.compare.selectedKind === "net" && state.compare.selectedName) {
-      const rootId = focusedNetRootId(state.compare.selectedName);
-      if (context.roots.includes(rootId)) return;
+      const rootId = focusedNetRootId(selectedFocusedRootNet(context.graph, state.compare.selectedName));
+      if (!rootId || context.roots.includes(rootId)) return;
       applyCompareFocusedEffects(context.side, [setCompareFocusedRootNodeIds(context.side, [...context.roots, rootId], rootId)]);
       services.setStatus(`Added net ${state.compare.selectedName} to Compare ${context.side} Focused roots`);
       return;

@@ -3,7 +3,9 @@ import { renderInspectorStats, renderInspectorDiagnostics, signed, formatGateKin
 import { missingCellTimingDetails } from "../timing/timing_diagnostics.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { getCompareNodeName, findCompareNode } from "./compareWorkspace.js";
-import { findGraphNetEdges, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges } from "../domains/netlist/graph_object_refs.js";
+import { getCompareNetCounterpartName } from "../domains/netlist/compare_objects.js";
+import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter_inspection.js";
 import { renderCompareSelectionHighlights } from "./compare_selection_highlights.js";
 import {
   getTimingBadgeChoices,
@@ -13,25 +15,40 @@ import {
   updateTimingBadgeChoices
 } from "../ui/timingPanel.js";
 import { renderEmptySelection, renderObjectDetails, bindObjectDetailsPanel } from "../ui/objectDetailsPanel.js";
-import { inspectGraphNet, inspectGraphNode } from "../analysis/graphInspector.js";
+import { inspectGraphNode } from "../analysis/graphInspector.js";
 import { renderAdjustPanel, bindAdjustPanel } from "../ui/adjustPanel.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
-import { createNetlistPortInspection, renderNetInspection } from "./netlist_object_inspection.js";
+import { createNetlistNetInspection, createNetlistPortInspection } from "./netlist_object_inspection.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis, logCellTiming, readSelection }) {
+export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis, logCellTiming, readSelection, logBusTrunkInspectionFailure }) {
   const readFullGraph = (side) => side ? state.compare.fullGraphs[side] || state.compare.graphs[side] : state.fullGraph || state.graph;
+  const readDisplayGraph = (side) => side ? state.compare.graphs[side] : state.graph;
   const portInspection = createNetlistPortInspection({ readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails: () => elements.details,
     readHierarchyContext: currentHierarchyInspectionContext, readOptions: inspectionOptions,
     updateCellDefinitionControls: (node) => services.updateCellDefinitionControls(node) });
+  const renderNetSelection = createNetlistNetInspection({ readGraph: readFullGraph, readDisplayGraph,
+    readDetails: () => elements.details, readOptions: inspectionOptions, readHierarchyContext: currentHierarchyInspectionContext,
+    onSelection: (side) => {
+      inspectAnalysis?.(side, null);
+      services.updateCellDefinitionControls(null);
+    },
+    netRouting, logBusTrunkInspectionFailure });
+  const inspectSelectedNode = (node, side = null) => inspectNetlistBusAdapter(readDisplayGraph(side), node) ||
+    inspectGraphNode(readFullGraph(side), node, { hierarchyContext: side ? null : currentHierarchyInspectionContext() });
 
   function renderStats() {
     refreshAnalysis?.();
     renderInspectorStats(state, elements);
   }
 
-  function applyCompareHighlights() {
+  function applyCompareHighlights(previousGraphs) {
+    if (previousGraphs) {
+      const { graphs, selectedSide } = state.compare;
+      for (const side of ["left", "right"]) services.compareViewSessions.refreshNavigation(side, graphs[side], previousGraphs[side]);
+      if (selectedSide && !state.compare.selectedSide) services.updateViewControls();
+    }
     const analysis = state.compare.analysis;
     if (!analysis) return;
     const matchedPorts = new Set(analysis.matchedPorts);
@@ -122,7 +139,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     elements.details.className = "details-block";
     const timingKey = getTimingKey(node);
     const choices = getTimingBadgeChoices(node, state.compare.timingBadgeChoices[side], timingKey);
-    const inspection = inspectGraphNode(state.compare.fullGraphs[side] || state.compare.graphs[side], node);
+    const inspection = inspectSelectedNode(node, side);
     const missing = missingCellTimingDetails(node, state.compare.graphs[side]?.timingSummary);
     elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node, side))}${renderTimingPanel(node, choices, missing)}${renderAdjustPanel(node, state.calibrationMode)}`;
     bindObjectDetailsPanel(elements.details, inspection);
@@ -197,14 +214,15 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function focusCompareSelection(kind, name) {
-    const sides = state.compare.selectionSynchronized ? ["left", "right"] : [state.compare.selectedSide];
+    const selectedSide = state.compare.selectedSide;
+    const sides = state.compare.selectionSynchronized ? ["left", "right"] : [selectedSide];
+    const sourceGraph = state.compare.graphs[selectedSide];
     for (const side of sides) {
       const graph = state.compare.graphs[side];
       const svg = (side === "left" ? elements.leftMount : elements.rightMount).querySelector("svg");
       const node = kind === "net" ? null : findCompareNode(graph, kind, name);
-      const edgePoint = kind === "net"
-        ? services.getEdgeCenter(findGraphNetEdges(graph, name)[0])
-        : null;
+      const netName = kind === "net" ? (side === selectedSide ? name : getCompareNetCounterpartName(sourceGraph, graph, name)) : null;
+      const edgePoint = netName ? services.getEdgeCenter(findGraphNetEdges(graph, netName)[0]) : null;
       if ((!node && !edgePoint) || !svg) continue;
       cancelCanvasGestures(svg);
       const objectWidth = node?.width || 100;
@@ -245,28 +263,11 @@ export function createInspectorController({ state, elements, services, netRoutin
     elements.details.className = "details-block";
     const timingKey = getTimingKey(node);
     const timingChoices = getTimingBadgeChoices(node, state.timingBadgeChoices, timingKey);
-    const inspection = inspectGraphNode(state.fullGraph || state.graph, node, {
-      hierarchyContext: currentHierarchyInspectionContext()
-    });
+    const inspection = inspectSelectedNode(node);
     const missing = missingCellTimingDetails(node, state.graph?.timingSummary);
     elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node))}${renderTimingPanel(node, timingChoices, missing)}${renderAdjustPanel(node, state.calibrationMode)}`;
     bindObjectDetailsPanel(elements.details, inspection);
     bindSelectionControls(node, missing);
-  }
-
-  function renderNetSelection(netName, side = null) {
-    inspectAnalysis?.(side, null);
-    services.updateCellDefinitionControls(null);
-    const graph = readFullGraph(side);
-    const signalRange = graph && !graph.edges.some(edge => edge.net === netName)
-      ? resolveGraphSignalRange(graph, netName) : null;
-    const inspection = inspectGraphNet(graph, netName, { signalRange,
-      hierarchyContext: side ? null : currentHierarchyInspectionContext()
-    });
-    renderNetInspection({ details: elements.details, inspection, netName, side,
-      netTiming: graph?.netTiming?.[netName], netRouting: signalRange ? null : netRouting,
-      readOptions: inspectionOptions, onRoutingChange: () => renderNetSelection(netName, side)
-    });
   }
 
   function currentHierarchyInspectionContext() {

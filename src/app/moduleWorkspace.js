@@ -184,7 +184,7 @@ export function buildModuleWorkspace(options) {
       unroutedNets: graphOverrides?.unroutedNets,
       useFanoutHubs,
     }),
-    project: (result) => useBusProjection ? projectNetlistBuses(result.visibleGraph) : result.visibleGraph,
+    project: (result) => useBusProjection ? projectNetlistBuses(result.visibleGraph, result.fullGraph) : result.visibleGraph,
     measure: (graph) => layoutProvider?.measurementContract === MEASURED_GRAPH_CONTRACT
       ? measureNetlistGraph(graph, { cellPinPitch: layoutPolicy?.spacing?.cellPinPitch,
         cellSpacing: layoutPolicy?.spacing?.cellSpacing,

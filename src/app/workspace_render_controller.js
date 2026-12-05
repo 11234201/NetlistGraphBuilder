@@ -113,7 +113,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
   function commitCurrentWorkspace(workspace, options = {}) {
     state.compare.singleWorkspaceInvalidated = false;
     state.fullGraph = workspace.fullGraph;
-    services.singleViewSession.refreshNavigation();
+    services.singleViewSession.refreshNavigation(workspace.graph);
     state.scene = workspace.scene;
     log("info", "layout", `Layout completed: ${workspace.graph.nodes.length} node(s), ${workspace.graph.edges.length} edge(s)`, {
       fullNodes: workspace.fullGraph.nodes.length,

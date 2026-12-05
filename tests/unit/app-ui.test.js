@@ -13,7 +13,9 @@ import {
   saveModuleWorkspace
 } from "../../src/app/appState.js";
 import { parseDesignSource } from "../../src/app/designInput.js";
+import { createInspectorController } from "../../src/app/inspector_controller.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
+import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { withSchematicExportHighlights } from "../../src/ui/schematic_export_highlights.js";
 import { renderAdjustPanel } from "../../src/ui/adjustPanel.js";
 import {
@@ -216,11 +218,27 @@ test("app forwards both Focused depths into the module workspace", async () => {
   assert.match(source, /fanoutDepthInput\.addEventListener\("change", scheduleFocusedDepthChange\)/);
 });
 
-test("net selection receives the same occurrence context as cell selection", async () => {
-  const source = await readWorkbenchSource();
-  const handler = source.match(/function renderNetSelection\(netName, side = null\) \{([\s\S]*?)\n\}/)?.[1] || "";
+test("net and cell selections expose the active Single occurrence's parent connection", () => {
+  const design = parseDesignSource(`module child(input a,output y); BUF u0(.A(a),.Y(y)); endmodule
+    module top(input a,output y); wire n;
+    child u_left(.a(a),.y(n)); child u_right(.a(n),.y(y)); endmodule`);
+  const currentModule = design.modules.find(module => module.name === "child");
+  const graph = buildSchematicGraph(currentModule, { moduleLibrary: design.modules });
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  Object.assign(state, { design, currentModule, fullGraph: graph, graph,
+    occurrenceContext: { rootModuleName: "top", occurrencePath: ["u_right"] } });
+  state.compare.fullGraphs.left = graph;
+  state.compare.graphs.left = graph;
+  const details = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  const inspector = createInspectorController({ state, elements: { details },
+    services: { updateCellDefinitionControls() {}, getNodeInstance: () => "u0" } });
 
-  assert.match(handler, /inspectGraphNet\([\s\S]*hierarchyContext: side \? null : currentHierarchyInspectionContext\(\)/);
+  inspector.renderSelection(graph.nodes.find(node => node.id === "cell:u0"));
+  assert.match(details.innerHTML, /hierarchy-connection-section[\s\S]*>top\.n</);
+  inspector.renderNetSelection("a");
+  assert.match(details.innerHTML, /hierarchy-connection-section[\s\S]*>top\.n</);
+  inspector.renderNetSelection("a", "left");
+  assert.doesNotMatch(details.innerHTML, /hierarchy-connection-section/);
 });
 
 test("module navigation distinguishes an explicit root occurrence from a missing context", async () => {

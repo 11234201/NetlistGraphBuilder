@@ -26,8 +26,43 @@ test("bus projection bundles adjacent lanes and inserts only needed terminal ada
   assert.equal(trunks.find(({ source }) => source === "cell:u5").label, "w12[1:0]");
   assert.equal(trunks.find(({ source }) => source === "cell:u3").label, "w10[1:0]");
   assert.equal(trunks.find(({ target, targetPin }) => target === "cell:u3" && targetPin === "B").label, "2 bit");
+  const joinOutput = trunks.find(({ target, targetPin }) => target === "cell:u3" && targetPin === "B");
+  assert.deepEqual(findGraphNetEdges(projected, joinOutput.net), [joinOutput]);
   for (const edge of logical.edges) assert.ok(projected.busProjection.displayEdgeIds[edge.id].length > 0);
   assert.deepEqual(logical, original);
+});
+
+test("escaped logical nets and projected Join outputs keep separate selectable identities", () => {
+  const trunkId = 'bus-join:["cell:u","B"]:trunk';
+  const candidate = `${trunkId}:display:1`;
+  const logical = makeGraph(`module t(input a,b,c,d,s, \\${trunkId} , \\${candidate} , output [1:0] y, output z, q);
+    OP_MUX u(.A({a,b}),.B({c,d}),.S(s),.Y(y));
+    OP_BUF v(.A(\\${trunkId} ),.Y(z)); OP_BUF w(.A(\\${candidate} ),.Y(q)); endmodule`);
+  const displayed = projectNetlistBuses(logical);
+  const trunk = displayed.edges.find(edge => edge.id === trunkId);
+  const join = displayed.nodes.find(node => node.id === trunk.busAdapterNodeId);
+  assert.equal(trunk.net, `${trunkId}:display:2`);
+  assert.equal(join.busAdapter.commonNet, trunk.net);
+  assert.equal(trunk.routingNet ?? trunk.net, trunk.net);
+  assert.deepEqual(findGraphNetEdges(displayed, trunk.net), [trunk]);
+  assert.deepEqual(findGraphNetEdges(displayed, trunkId).map(edge => edge.target), ["cell:v"]);
+  assert.deepEqual(findGraphNetEdges(displayed, candidate).map(edge => edge.target), ["cell:w"]);
+
+  const visible = { ...logical, nodes: logical.nodes.toReversed(), edges: logical.edges
+    .filter(edge => ![trunkId, candidate].includes(edge.net)).toReversed() };
+  assert.equal(projectNetlistBuses(visible, logical).edges.find(edge => edge.id === trunkId).net, trunk.net);
+});
+
+test("a named Split range keeps a separate routing identity from a colliding escaped net", () => {
+  const trunkId = 'bus-split:["cell:u","Y"]:trunk';
+  const displayed = projectNetlistBuses(makeGraph(`module t(input [1:0] a,b, input s, \\${trunkId} , output x,z,q);
+    wire [1:0] w;
+    OP_MUX u(.A(a),.B(b),.S(s),.Y(w));
+    OP_BUF high(.A(w[1]),.Y(x)); OP_BUF low(.A(w[0]),.Y(z)); OP_BUF scalar(.A(\\${trunkId} ),.Y(q)); endmodule`));
+  const trunk = displayed.edges.find(edge => edge.id === trunkId);
+  assert.equal(trunk.net, "w[1:0]");
+  assert.equal(trunk.routingNet, `${trunkId}:display:1`);
+  assert.deepEqual(findGraphNetEdges(displayed, trunkId).map(edge => edge.target), ["cell:scalar"]);
 });
 
 test("Split carriers retain one canonical range through repeat and overlapping fanout in both declaration directions", () => {

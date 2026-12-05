@@ -1,8 +1,23 @@
-import { findGraphNodeByName } from "./graph_object_refs.js";
+import { findGraphNodeByName, findGraphSyntheticBusTrunk } from "./graph_object_refs.js";
 import { expressionObjectId } from "./expression_objects.js";
 
 export function findCompareNode(graph, kind, name, portKind = null) {
+  if (kind === "wiring") {
+    const node = findGraphNodeByName(graph, kind, name);
+    return node?.busAdapter ? node : null;
+  }
   return ["cell", "expression", "port"].includes(kind) ? findGraphNodeByName(graph, kind === "port" && portKind ? portKind : kind, name) : null;
+}
+
+export function getCompareNodeSelectionKind(node) {
+  if (node?.busAdapter) return "wiring";
+  return node?.kind === "cell" ? "cell" : "port";
+}
+
+export function getCompareNetCounterpartName(sourceGraph, counterpartGraph, name) {
+  const trunk = findGraphSyntheticBusTrunk(sourceGraph, name);
+  if (trunk) return counterpartGraph?.edges.find(edge => edge.syntheticNet && edge.id === trunk.id)?.net || null;
+  return findGraphSyntheticBusTrunk(counterpartGraph, name) ? null : name;
 }
 
 export function getCompareNodeName(node) {

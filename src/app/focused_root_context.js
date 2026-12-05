@@ -1,8 +1,13 @@
 import { normalizeFocusedRootNodeIds as normalizeFocusedSelectionRoots } from "./focusedSelection.js";
 import { findCompareNode } from "../domains/netlist/compare_objects.js";
+import { findGraphSyntheticBusTrunk } from "../domains/netlist/graph_object_refs.js";
 
 export function selectedCompareRootCell(graph, compare) {
   return ["cell", "expression"].includes(compare.selectedKind) ? findCompareNode(graph, compare.selectedKind, compare.selectedName) : null;
+}
+
+export function selectedFocusedRootNet(graph, name) {
+  return name && !findGraphSyntheticBusTrunk(graph, name) ? name : null;
 }
 
 export function resolveFocusedRootContext(state, requestedSide) {

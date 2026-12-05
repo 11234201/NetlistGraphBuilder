@@ -159,13 +159,24 @@ export function createWorkbenchControllers({ state, getElements, services, route
       readSelection: side => (side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState()).selectedObjectRef,
       logCellTiming: (side, details) => writeTimingLog(services.logProcess, "info", `Missing timing for ${details.instance}`,
         { operation: "timing.inspect-cell", code: "timing.cell-without-timing", view: side ? "compare" : "single", side, ...details }),
+      logBusTrunkInspectionFailure: ({ side, ...details }) => services.logProcess("warning", "navigation",
+        "Bus adapter mapping unavailable for selected connection", {
+          documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
+          occurrencePath: side ? undefined : state.occurrenceContext?.occurrencePath,
+          sessionId: (side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState()).sessionId,
+          view: side ? "compare" : "single", side, ...details
+        }),
       inspectAnalysis: (side, id) => structure?.inspect(side, id) } : {}),
     ...(owner === "workspace-render" ? { mounted(mount) {
       if (mount === getElements().mount && !state.compare.active) {
         const selected = services.singleViewSession?.readState().selectedObjectRef;
-        paintSchematicSelection(mount, findGraphNodeById(state.graph, state.selectedNodeId)?.id || state.selectedNodeId, state.selectedNet,
+        const displayedNode = findGraphNodeById(state.graph, state.selectedNodeId);
+        paintSchematicSelection(mount, displayedNode?.id || state.selectedNodeId, state.selectedNet,
           { edgeIds: state.selectedNet ? findGraphNetEdges(state.graph, state.selectedNet).map(edge => edge.id) : [],
             ...(selected && selected.kind !== "net" ? { nodeIds: findGraphNodesByName(state.graph, selected.kind, selected.localId, selected.occurrencePath).map(node => node.id) } : {}) });
+        if (!selected || (selected.kind === "wiring" && !findGraphNodeById(state.fullGraph, state.selectedNodeId))) {
+          actions.renderSelection(displayedNode);
+        }
       }
       structure?.refresh(mount);
     } } : {}),

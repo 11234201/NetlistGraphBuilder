@@ -15,6 +15,7 @@ import { createLegacyPort } from "../../src/app/legacy_port.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
+import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
 import { createViewHistoryTransaction } from "../../src/app/viewHistoryTransaction.js";
 
 test("effects separate real selection and viewport commands from computation", () => {
@@ -87,10 +88,10 @@ test("settings outside the current query can save without computing", () => {
   assert.deepEqual(events, ["save"]);
 });
 
-function controllerHarness(compare = false) {
+function controllerHarness(compare = false, source = `module top(input a, output y); BUF u(.A(a),.Y(y)); endmodule
+    module peer(input a, output y); BUF u(.A(a),.Y(y)); endmodule`) {
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
-  state.design = parseVerilog(`module top(input a, output y); BUF u(.A(a),.Y(y)); endmodule
-    module peer(input a, output y); BUF u(.A(a),.Y(y)); endmodule`);
+  state.design = parseVerilog(source);
   state.document = { documentId: "d", domainId: "netlist" };
   state.currentModule = state.design.modules[0];
   state.fullGraph = state.graph = buildWorkspaceGraph(state.currentModule);
@@ -140,6 +141,7 @@ function controllerHarness(compare = false) {
   Object.assign(services, {
     getFocusedRootContext: roots.getFocusedRootContext,
     getSelectedSingleCell: roots.getSelectedSingleCell,
+    updateFocusSelectedControl: roots.updateFocusSelectedControl,
     setCompareFocusedRootNodeIds: roots.setCompareFocusedRootNodeIds,
     replaceSingleFocusedRoots: (ids) => singleViewSession.dispatch({ type: "focus.replace",
       objectRefs: ids.map((id) => singleViewSession.objectRefForNode(state.fullGraph.nodes.find((node) => node.id === id))) })
@@ -185,6 +187,59 @@ test("Single controls enable a selected net and retain its identity through root
   assert.deepEqual(h.state.focusedRootNodeIds, ["net:y"]);
   assert.equal(bridge.readState().activeFocusedRootRef.kind, "net");
   assert.equal(bridge.readState().activeFocusedRootRef.localId, "y");
+});
+
+const joinSource = `module top(input a,b,s, output [1:0] y); OP_MUX u(.A({a,b}),.B({b,a}),.S(s),.Y(y)); endmodule`;
+
+test("projected Join selections can be inspected without becoming Focused roots", () => {
+  for (const compare of [false, true]) {
+    const h = controllerHarness(compare, `${joinSource}\n${joinSource.replace("module top", "module peer")}`);
+    const graph = projectNetlistBuses(h.state.fullGraph);
+    h.state.graph = h.state.compare.graphs.left = graph;
+    const adapter = graph.nodes.find(node => node.gateKind === "join" && node.busAdapter);
+    const netName = adapter.busAdapter.commonNet;
+    const { compareViewSessions, singleViewSession } = h.services;
+    for (const kind of ["wiring", "net"]) {
+      const localId = kind === "net" ? netName : adapter.id;
+      if (compare) compareViewSessions.dispatch("left", { type: "selection.set",
+        objectRef: compareViewSessions.objectRef("left", kind, localId) });
+      else singleViewSession.dispatch({ type: "selection.set",
+        objectRef: kind === "net" ? singleViewSession.objectRefForNet(localId) : singleViewSession.objectRefForNode(adapter) });
+      h.controls.updateViewControls();
+      assert.equal(h.elements.focusedViewButton.disabled, true);
+      assert.equal(h.elements.setFocusedRootButton.disabled, true);
+      assert.equal(h.elements.addFocusedRootButton.disabled, true);
+      if (kind === "net") assert.equal(h.elements.focusSelectedButton.disabled, false);
+      h.roots.setSelectedAsFocusedRoot();
+      h.roots.addSelectedAsFocusedRoot();
+      if (compare) h.controls.setCompareViewModeImpl("focused");
+      else h.controls.setViewModeImpl("focused");
+      assert.deepEqual(h.roots.getFocusedRootContext().roots, []);
+      assert.deepEqual(h.events, []);
+    }
+  }
+});
+
+test("committing a projection without a synthetic Join clears only the scoped display selection", () => {
+  const h = controllerHarness(true, `${joinSource}\n${joinSource.replace("module top", "module peer")}`);
+  const bus = projectNetlistBuses(h.state.fullGraph);
+  const bits = buildWorkspaceGraph(h.state.currentModule, { connectionMode: "bits" });
+  const netName = bus.nodes.find(node => node.gateKind === "join" && node.busAdapter).busAdapter.commonNet;
+  const { compareViewSessions, singleViewSession } = h.services;
+  h.state.graph = h.state.compare.graphs.left = bus;
+  compareViewSessions.dispatch("right", { type: "selection.set", objectRef: compareViewSessions.objectRef("right", "net", "a") });
+  compareViewSessions.dispatch("left", { type: "selection.set", objectRef: compareViewSessions.objectRef("left", "net", netName) });
+  singleViewSession.dispatch({ type: "selection.set", objectRef: singleViewSession.objectRefForNet(netName) });
+  const singleRevision = singleViewSession.readState().computationRevision;
+  const leftRevision = compareViewSessions.readState("left").computationRevision;
+  assert.equal(singleViewSession.refreshNavigation(projectNetlistBuses(h.state.fullGraph)).selectedObjectRef.localId, netName);
+  assert.equal(singleViewSession.refreshNavigation(bits).computationRevision, singleRevision);
+  assert.equal(compareViewSessions.refreshNavigation("left", bits).computationRevision, leftRevision);
+  assert.equal(singleViewSession.readState().selectedObjectRef, null);
+  assert.equal(h.state.selectedNet, null);
+  assert.equal(h.state.compare.selectedSide, null);
+  assert.equal(compareViewSessions.readState("left").selectedObjectRef, null);
+  assert.equal(compareViewSessions.readState("right").selectedObjectRef.localId, "a");
 });
 
 test("Compare synchronized roots merge both command results into one rebuild", () => {

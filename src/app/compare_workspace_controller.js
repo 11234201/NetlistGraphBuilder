@@ -237,7 +237,7 @@ export function createCompareWorkspaceController({ state, elements, services }) 
         updateCompareSideStatus(side, side === "left" ? leftModule : rightModule, status);
       }
     };
-    const renderOptions = { ...options, requestId, layoutController, workspaceIdentity, jobContexts,
+    const renderOptions = { ...options, requestId, layoutController, workspaceIdentity, jobContexts, previousGraphs: state.compare.graphs,
       readWorkspaceIdentity: () => createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), services.getCurrentLayoutProvider().id) };
     function handleFailure(error, stage) {
       const { side, scene } = failedSides.get(error) || {};
@@ -348,7 +348,7 @@ export function createCompareWorkspaceController({ state, elements, services }) 
           requestId: renderRequest.id, provider: services.getCurrentLayoutProvider().id });
       }
       state.compare.workspaceIdentity = options.readWorkspaceIdentity?.() || options.workspaceIdentity || null;
-      services.applyCompareHighlights();
+      services.applyCompareHighlights(options.previousGraphs);
       services.applyCompareTransforms();
       log("info", "render", "Compare render completed", {
         leftNodes: state.compare.graphs.left.nodes.length,

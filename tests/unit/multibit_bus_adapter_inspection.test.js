@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { normalizeGraphAliases } from "../../src/analysis/aliasNormalizer.js";
+import { createAppState } from "../../src/app/appState.js";
+import { createInspectorController } from "../../src/app/inspector_controller.js";
+import { createSelectionNavigationController } from "../../src/app/selection_navigation_controller.js";
+import { createSingleViewSessionBridge } from "../../src/app/single_view_session_bridge.js";
+import { createViewHistoryEntry } from "../../src/app/viewHistory.js";
+import { getCompareNodeSelectionKind } from "../../src/domains/netlist/compare_objects.js";
+import { inspectNetlistBusAdapter } from "../../src/domains/netlist/netlist_bus_adapter_inspection.js";
+import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
+import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
+import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
+import { buildSchematicGraph } from "../../src/netlist/graph.js";
+import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { renderObjectDetails } from "../../src/ui/objectDetailsPanel.js";
+
+const muxSource = await readFile(new URL("../fixtures/multibit/01_vector_mux.v", import.meta.url), "utf8");
+
+function graphs(source) {
+  const module = parseVerilog(source).modules[0];
+  const full = normalizeGraphAliases(buildSchematicGraph(module, { connectionMode: "bus" }), { showAliases: false });
+  return { module, full, displayed: projectNetlistBuses(full) };
+}
+
+function readRows(inspection) {
+  return inspection.busMapping.rows.map(({ pin, bits, direction, net, peerTarget }) =>
+    [pin, bits, direction, net, peerTarget?.label]);
+}
+
+test("Inspector shows ordered Join and Split pins from the active projection in Single and Compare", () => {
+  const { module, full, displayed } = graphs(muxSource);
+  const join = displayed.nodes.find(({ busAdapter }) => busAdapter?.nodeId === "cell:u3" && busAdapter.pin === "B");
+  const split = displayed.nodes.find(({ busAdapter }) => busAdapter?.nodeId === "cell:u5" && busAdapter.pin === "Y");
+  assert.deepEqual(readRows(inspectNetlistBusAdapter(displayed, join)), [
+    ["out", "[1:0]", "output", "2 bit", "u3.B"],
+    ["1", "[1]", "input", "w12[1]", "Split.1"],
+    ["2", "[0]", "input", "sig", "sig"]
+  ]);
+  assert.deepEqual(readRows(inspectNetlistBusAdapter(displayed, split)), [
+    ["in", "[1:0]", "input", "w12[1:0]", "u5.Y"],
+    ["1", "[1]", "output", "w12[1]", "Join.1"],
+    ["2", "[0]", "output", "w12[0]", "q2_reg.next_state"]
+  ]);
+  const details = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  Object.assign(state, { currentModule: module, fullGraph: full, graph: displayed });
+  Object.assign(state.compare, { selectedKind: "wiring", selectedName: split.id, selectedSide: "right" });
+  state.compare.fullGraphs.right = full;
+  state.compare.graphs.right = displayed;
+  const inspector = createInspectorController({ state, elements: {
+    details, leftMount: { querySelectorAll: () => [] }, rightMount: { querySelectorAll: () => [], querySelector: () => null }
+  }, services: {
+    compareViewSessions: { readState: side => ({ selectedObjectRef: side === "right" ? { kind: "wiring", localId: split.id } : null }) },
+    updateCellDefinitionControls() {}, getNodeInstance: () => null, cssEscape: value => value
+  } });
+  inspector.renderSelection(join);
+  assert.match(details.innerHTML, /Single · top/);
+  assert.match(details.innerHTML, /data-bus-mapping="join"/);
+  assert.match(details.innerHTML, /data-selection-target-id="cell:u3"[^>]*><code>u3\.B/);
+  inspector.refreshCompareSelection();
+  assert.match(details.innerHTML, /B · Compare · top/);
+  assert.match(details.innerHTML, /data-bus-mapping="split"/);
+  assert.match(details.innerHTML, /data-selection-target-id="cell:u5"[^>]*><code>u5\.Y/);
+
+  const selected = [];
+  const navigation = createSelectionNavigationController({ state, elements: {}, services: {
+    selectCompareObject: (...args) => selected.push(args), setStatus() {}
+  } });
+  navigation.navigateCompareSelectionTarget({ kind: "node", id: join.id });
+  assert.deepEqual(selected, [[getCompareNodeSelectionKind(join), join.id, true, "right"]]);
+  assert.equal(getCompareNodeSelectionKind(join), "wiring");
+});
+
+test("Join preserves grouped, reversed and repeated sources with escaped display labels", () => {
+  const { displayed } = graphs(String.raw`module t(input [1:0] \<a[0]> ,input b,output [3:0] y);
+    OP_BUF x(.A({\<a[0]> [0],\<a[0]> [1],b,b}),.Y(y)); endmodule`);
+  const join = displayed.nodes.find(({ gateKind }) => gateKind === "join");
+  const inspection = inspectNetlistBusAdapter(displayed, join);
+  assert.deepEqual(inspection.busMapping.rows.slice(1).map(({ bits, net, netTarget }) => [bits, net, netTarget.name]), [
+    ["[2:3]", String.raw`\<a[0]> [1:0]`, "<a[0]>[1:0]"], ["[1]", "b", "b"], ["[0]", "b", "b"]
+  ]);
+  const html = renderObjectDetails(inspection);
+  assert.match(html, /data-selection-target-name="&lt;a\[0\]&gt;\[1:0\]"/);
+  assert.match(html, /\\&lt;a\[0\]&gt; \[1:0\]/);
+  assert.doesNotMatch(html, /<a\[0\]>/);
+});
+
+test("Split preserves declared ascending bus positions and repeated overlapping taps", () => {
+  const { displayed } = graphs(`module t(input [0:3] a,output [1:0] hi,lo,again);
+    OP_BUF h(.A(a[0:1]),.Y(hi)); OP_BUF l(.A(a[1:2]),.Y(lo)); OP_BUF l2(.A(a[1:2]),.Y(again)); endmodule`);
+  const split = displayed.nodes.find(({ gateKind }) => gateKind === "split");
+  const before = structuredClone(displayed);
+  const rows = readRows(inspectNetlistBusAdapter(displayed, split));
+  assert.deepEqual(rows.slice(0, 1).map(([, bits, direction]) => [bits, direction]), [["[0:3]", "input"]]);
+  assert.deepEqual(rows.slice(1).map(([, bits, , signal, connected]) => [bits, signal, connected]), [
+    ["[0:1]", "a[0:1]", "h.A"], ["[1:2]", "a[1:2]", "l.A"], ["[1:2]", "a[1:2]", "l2.A"]
+  ]);
+  assert.deepEqual(displayed, before);
+});
+
+test("Join and Split use the resolved formal indices of a hierarchical instance", () => {
+  const design = parseVerilog(`module top(input a,b,output h,l);
+    wire [9:8] w;
+    child #(.BASE(8)) u(.A({a,b}),.Y(w));
+    BUF x(.A(w[9]),.Y(h)); BUF y(.A(w[8]),.Y(l)); endmodule
+    module child #(parameter BASE = 4) (input [BASE:BASE+1] A, output [BASE+1:BASE] Y);
+    assign Y=A; endmodule`);
+  const full = buildWorkspaceGraph(design.modules[0], { moduleLibrary: design.modules, connectionMode: "bus" });
+  const projected = projectNetlistBuses(full);
+  const join = projected.nodes.find(({ busAdapter }) => busAdapter?.nodeId === "cell:u" && busAdapter.pin === "A");
+  const split = projected.nodes.find(({ busAdapter }) => busAdapter?.nodeId === "cell:u" && busAdapter.pin === "Y");
+  assert.deepEqual(readRows(inspectNetlistBusAdapter(projected, join)), [
+    ["out", "[8:9]", "output", "2 bit", "u.A"],
+    ["1", "[8]", "input", "a", "a"],
+    ["2", "[9]", "input", "b", "b"]
+  ]);
+  assert.deepEqual(readRows(inspectNetlistBusAdapter(projected, split)), [
+    ["in", "[9:8]", "input", "w[9:8]", "u.Y"],
+    ["1", "[9]", "output", "w[9]", "x.A"],
+    ["2", "[8]", "output", "w[8]", "y.A"]
+  ]);
+});
+
+test("Join keeps actual lane positions when formal width differs or is unresolved", () => {
+  const design = parseVerilog(`module top(input a,b,c);
+    child #(.BASE(8)) resized(.A({a,b,c}));
+    child #(.BASE(MISSING)) unresolved(.A({a,b,c})); endmodule
+    module child #(parameter BASE = 4) (input [BASE:BASE+1] A); endmodule`);
+  const full = buildWorkspaceGraph(design.modules[0], { moduleLibrary: design.modules, connectionMode: "bus" });
+  const projected = projectNetlistBuses(full);
+  for (const instance of ["resized", "unresolved"]) {
+    const join = projected.nodes.find(({ busAdapter }) => busAdapter?.nodeId === `cell:${instance}`);
+    assert.deepEqual(inspectNetlistBusAdapter(projected, join).busMapping.rows.map(row => row.bits),
+      ["[2:0]", "[2]", "[1]", "[0]"]);
+  }
+  assert.ok(full.diagnostics.some(item => item.code === "parameter-reference-unknown" && item.instance === "unresolved"));
+});
+
+test("Single preserves adapter selection through redraw and history in its owning occurrence", () => {
+  const module = parseVerilog(muxSource).modules[0];
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  state.currentModule = module;
+  state.occurrenceContext = { rootModuleName: "parent", occurrencePath: ["left"] };
+  const build = (connectionMode, occurrencePath = state.occurrenceContext.occurrencePath) =>
+    buildWorkspaceGraph(module, { connectionMode, occurrencePath });
+  state.fullGraph = build("bus");
+  state.graph = projectNetlistBuses(state.fullGraph);
+  const join = state.graph.nodes.find(({ busAdapter }) => busAdapter?.nodeId === "cell:u3" && busAdapter.pin === "B");
+  const cell = state.fullGraph.nodes.find(({ id }) => id === "cell:u3");
+  const bridge = createSingleViewSessionBridge({ state, getDocumentId: () => "d" });
+  bridge.dispatch({ type: "focus.set", objectRef: bridge.objectRefForNode(cell) });
+  bridge.dispatch({ type: "selection.set", objectRef: bridge.objectRefForNode(join) });
+  bridge.dispatch({ type: "viewport.set", viewport: { x: 7, y: 1, scale: 2 } });
+  assert.equal(state.selectedNodeId, join.id);
+  assert.deepEqual(bridge.readState().selectedObjectRef.occurrencePath, ["left"]);
+  const entry = createViewHistoryEntry(state);
+  assert.equal(entry.selectedNodeId, join.id);
+
+  const bus = projectNetlistBuses(state.fullGraph);
+  const bits = build("bits");
+  bridge.refreshNavigation(bus);
+  assert.equal(state.selectedNodeId, join.id, "refresh uses the accepted graph before it is assigned to state");
+  bridge.refreshNavigation(bits);
+  assert.equal(state.selectedNodeId, null, "the committed Bits graph omits the adapter");
+  assert.equal(bridge.readState().selectedObjectRef, null);
+  state.graph = bits;
+  bridge.refreshNavigation(bus);
+  assert.equal(state.selectedNodeId, null, "returning to Bus does not revive a cleared selection");
+  assert.deepEqual(state.focusedRootNodeIds, [cell.id]);
+  state.graph = bus;
+  bridge.dispatch({ type: "selection.clear" });
+  assert.equal(bridge.importNavigation(entry).selectedObjectRef.localId, join.id);
+  assert.equal(state.selectedNodeId, join.id);
+
+  state.occurrenceContext = { rootModuleName: "parent", occurrencePath: ["right"] };
+  state.fullGraph = build("bus");
+  bridge.refreshNavigation(projectNetlistBuses(state.fullGraph));
+  assert.equal(state.selectedNodeId, null, "a matching adapter ID in another occurrence is not the selected object");
+});

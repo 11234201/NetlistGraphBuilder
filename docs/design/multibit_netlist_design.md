@@ -225,6 +225,8 @@ Parser 保留完整的结构表达式 AST：reference/selector、literal、unary
 - 同一个 bundling carrier 只包含其明确有序片段；不同序列不能因共享一部分 bit 就被当成同一物理线。分支通过明确的 Split/Join 接入。
 - Alias 显示/隐藏、bus/bits 切换都不得改变真实驱动、可达关系和逻辑级数。
 
+在 Single 和 Compare 中，点击适配器可检查位映射，点击拼接的输出连线可检查并定位该连接段。Focused roots 使用实际逻辑连接，可从各个总线分支继续追踪。切换显示模式或视图范围后，当前图中已经消失的适配器选区随新图提交清除。
+
 ### 7.3 分析与 Show Path
 
 逻辑查询基于统一连接/区间依赖，而非遍历所有显示节点。语法 selector、派生 Split/Join、cast、resize 和接线 alias 的结构代价为 0；源实例（包括 BUF、SLICE）及真正表达式运算节点沿用当前穿过一个节点计一级的结构口径，不表示时延或功能可激活路径。不能因实例外观类似接线结构就改变计级。
@@ -240,7 +242,7 @@ Parser 保留完整的结构表达式 AST：reference/selector、literal、unary
 | 测量/布局 | Netlist 测量层给出符号外形、每个物理端口位置、控制端口侧向和标签空间；AL/ELK 只消费中性几何；仍验证正交、避障、端点和物理线身份 |
 | Scene/Render | 领域层选择运算图元、bus 粗细、宽度/区间标签、未验证标记；通用 Scene 属性传递到 renderer，不在共享 Render 识别算子 |
 | 符号切换 | 沿用 `Gate symbols` 两档。按第 8.1 节决定外形和端口侧向，几何有变化时用新的测量端点布线，逻辑 pin 和位映射继续指向同一对象 |
-| Inspector | 类型、实例或表达式、源行列、输入/输出/控制角色、实际位宽、signed 来源、profile/可信度、扩展截断和所有诊断；原始物理 pin 与显示 slot 分开展示 |
+| Inspector | 类型、实例或表达式、源行列、输入/输出/控制角色、实际位宽、signed 来源、profile/可信度、扩展截断和所有诊断；原始物理 pin 与显示 slot 分开展示。显示层的 Split/Join 按公共端位序列出分支范围和信号，位宽相符且声明区间已解析时采用实际引脚下标。Join 的输出连线使用显示段端点提供驱动与负载，单独选择分支时使用逻辑连接区间。 |
 | 搜索/层次 | 源 port/net/cell 索引保留；增加表达式算子条目并映射到赋值目标/来源；bus/slice 可定位和设 Focused root；参数变体和 occurrence 隔离 |
 | Focused/Compare | 统一查询/投影边界；按物理依赖追踪，不能因为 Join 成为可见对象扩大锥体；两侧使用相同机制，文档/请求/模式缓存不能串用 |
 | Timing | 向量 net/bit 挂载到真实驱动端口及相应区间；表达式没有匹配报告时不捏造时序值；显示模式不改变语义挂载 |

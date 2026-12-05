@@ -33,11 +33,17 @@ export function createBusAdapterPrimitive(node, attributes) {
   });
   const rail = svgElement("path", { class: "node-shape", d: `M ${railX} ${railTop} V ${railBottom}`, "stroke-linecap": "round" });
   const label = `${split ? "Bus taps" : "Bus join"}; ${busWidth}-bit bus`;
+  const commonLead = horizontalLead(round(x + common.x), railX, commonY, common.busWidth);
+  const commonConnection = busAdapter.commonNet ? svgElement("g", { "data-bus-common-net": busAdapter.commonNet }, [
+    commonLead,
+    svgElement("line", { ...commonLead.attributes, class: "bus-adapter-common-hit", stroke: "transparent",
+      "stroke-width": 8, "pointer-events": "stroke" })
+  ]) : commonLead;
   return svgElement("g", { ...attributes, "aria-label": label, "data-bus-width": busWidth }, [
     title(label),
     svgElement("rect", { class: "bus-adapter-hit", x: round(x), y: round(y), width: round(width), height: round(height),
       fill: "transparent", "pointer-events": "all" }),
-    horizontalLead(round(x + common.x), railX, commonY, common.busWidth),
+    commonConnection,
     rail,
     ...taps
   ]);

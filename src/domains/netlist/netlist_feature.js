@@ -123,7 +123,7 @@ export const netlistFeature = defineDomainFeature({
       unroutedNets: options.graphOverrides?.unroutedNets
     });
     const visibleGraph = options.presentationPolicy?.connectionMode === "bus" && !options.preserveLegacyProjection
-      ? projectNetlistBuses(result.visibleGraph) : result.visibleGraph;
+      ? projectNetlistBuses(result.visibleGraph, fullGraph) : result.visibleGraph;
     const path = projectNetlistPath(visibleGraph, result.path);
     return {
       fullGraph,

@@ -9,7 +9,7 @@ const source = await readFile(new URL("../fixtures/multibit/01_vector_mux.v", im
 const config = await readFile(new URL("../fixtures/multibit/01_vector_mux_cell_config.json", import.meta.url));
 
 async function clickWire(page, canvas, net) {
-  const paths = canvas.locator(`.edge[data-net="${net}"] .wire-hit-area`);
+  const paths = canvas.locator(`.edge[data-net=${JSON.stringify(net)}] .wire-hit-area`);
   const point = await paths.evaluateAll((elements, name) => {
     const segments = elements.map(path => ({ path, length: path.getTotalLength() })).sort((a, b) => b.length - a.length);
     for (const { path, length } of segments) {
@@ -23,6 +23,14 @@ async function clickWire(page, canvas, net) {
   }, net);
   assert.ok(point, `${net} has a visible wire hit area`);
   await page.mouse.click(point.x, point.y);
+}
+
+async function clickLead(page, lead) {
+  const { x, y } = await lead.evaluate(line => {
+    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return { x: point.x, y: point.y };
+  });
+  await page.mouse.click(x, y);
 }
 
 await runBrowserTest(async ({ browser, url }) => {
@@ -64,9 +72,9 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.deepEqual(await split.locator(".bus-tap-label").allTextContents(), ["[1]", "[0]"]);
   assert.deepEqual(await join.locator("[data-tap-pin] title").allTextContents(), ["w12[1]", "sig"]);
   const joinBox = join.locator(".bus-adapter-hit");
-  const right = Number(await joinBox.getAttribute("x")) + Number(await joinBox.getAttribute("width"));
+  const joinRight = Number(await joinBox.getAttribute("x")) + Number(await joinBox.getAttribute("width"));
   const input = canvas.locator('[data-node-id="cell:u3"] .pin-dot[data-pin="B"]');
-  const gap = Number(await input.getAttribute("cx")) - right;
+  const gap = Number(await input.getAttribute("cx")) - joinRight;
   assert.ok(gap > 0 && gap <= 24, `u3.B has a short Join lead (${gap}px)`);
   const navigator = page.locator("#toggleNavigatorButton");
   if (await navigator.getAttribute("aria-expanded") === "true") await navigator.click();
@@ -76,7 +84,73 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.match(inspector, /u5/);
   assert.match(inspector, /w12\[0\]/);
   assert.match(inspector, /w12\[1\]/);
+  const joinTrunk = `bus-join:${JSON.stringify(["cell:u3", "B"])}:trunk`;
+  const busInspector = page.locator("#inspectorPanel");
+
+  async function checkBitMapping(kind, commonPin, commonPeer, expected) {
+    const mapping = busInspector.locator(`[data-bus-mapping="${kind}"]`);
+    await mapping.waitFor();
+    const common = mapping.locator(`[data-bus-mapping-pin="${commonPin}"]`);
+    assert.ok((await common.innerText()).includes(commonPeer));
+    assert.equal(await mapping.locator("tbody tr").count(), expected.length + 1);
+    for (const [index, [bits, signal]] of expected.entries()) {
+      const row = mapping.locator(`[data-bus-mapping-pin="${index + 1}"]`);
+      assert.equal(await row.locator("td").nth(0).innerText(), bits);
+      assert.equal(await row.locator("td").nth(1).innerText(), signal);
+    }
+  }
+
+  const checkJoinMapping = () => checkBitMapping("join", "out", "u3.B", [["[1]", "w12[1]"], ["[0]", "sig"]]);
+  const checkSplitMapping = () => checkBitMapping("split", "in", "u5.Y", [["[1]", "w12[1]"], ["[0]", "w12[0]"]]);
+
+  async function checkDisplayOnlySelection() {
+    for (const id of ["focusedViewButton", "setFocusedRootButton", "addFocusedRootButton"]) {
+      assert.equal(await page.locator(`#${id}`).isDisabled(), true, id);
+    }
+    assert.equal(await page.locator("#focusSelectedButton").isEnabled(), true);
+  }
+
+  async function setConnectionMode(mode) {
+    const select = page.locator("#netlistConnectionModeSelect");
+    for (const menu of await select.locator("xpath=ancestor::details").all()) {
+      if (!await menu.evaluate(element => element.open)) await menu.locator(":scope > summary").click();
+    }
+    await select.selectOption(mode);
+  }
+
+  async function checkJoinOutput(mount) {
+    await busInspector.locator("[data-selection-label]").filter({ hasText: "2 bit" }).waitFor();
+    const connections = busInspector.locator('[data-inspection-list="connections"]');
+    await connections.getByRole("row", { name: /driver.*Join\.out/ }).waitFor();
+    await connections.getByRole("row", { name: /load.*u3\.B/ }).waitFor();
+    assert.equal(await busInspector.locator("[data-route-net]").count(), 0);
+    assert.equal(await mount.locator(`.edge.is-selected[data-net=${JSON.stringify(joinTrunk)}]`).count(), 1);
+    assert.equal(await mount.locator(".edge.is-selected").count(), 1);
+    await checkJoinMapping();
+  }
+
+  await joinBox.click();
+  await checkJoinMapping();
+  await split.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 }, timeout: 5000 });
+  await checkSplitMapping();
+  await page.locator("#moduleBackButton").click();
+  await checkJoinMapping();
+  await page.locator("#moduleForwardButton").click();
+  await checkSplitMapping();
+  await clickWire(page, canvas, joinTrunk);
+  await checkJoinOutput(canvas);
+  await canvas.locator('[data-node-id="cell:u5"] .node-shape').first().click();
+  await clickLead(page, join.locator("[data-bus-common-net] .bus-adapter-lead"));
+  await checkJoinOutput(canvas);
+  await checkDisplayOnlySelection();
+  await setConnectionMode("bits");
+  await join.waitFor({ state: "detached" });
+  await busInspector.locator("[data-selection-label]").waitFor({ state: "detached" });
+  await setConnectionMode("bus");
+  await joinBox.waitFor();
+  await page.locator("#fitButton").click();
   if (process.env.NGB_BUS_TAP_SCREENSHOT) {
+    await canvas.locator('[data-node-id="cell:u5"] .node-shape').first().click();
     await page.mouse.move(8, 8);
     await page.screenshot({ path: process.env.NGB_BUS_TAP_SCREENSHOT, animations: "disabled" });
   }
@@ -101,15 +175,10 @@ await runBrowserTest(async ({ browser, url }) => {
     await checkBitSelection(bit, load, otherLoad);
   }
 
-  const joinLead = await join.locator('[data-tap-pin="1"] .bus-adapter-lead').evaluate(line => {
-    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
-    return { x: point.x, y: point.y };
-  });
-  await page.mouse.click(joinLead.x, joinLead.y);
+  await clickLead(page, join.locator('[data-tap-pin="1"] .bus-adapter-lead'));
   await checkBitSelection(1, /\bu3\b/, /\bq2_reg\b/);
 
   await clickWire(page, canvas, "w12[1:0]");
-  const busInspector = page.locator("#inspectorPanel");
   await busInspector.locator("[data-selection-label]").filter({ hasText: "w12[1:0]" }).waitFor();
   assert.match(await busInspector.innerText(), /\bu3\b/);
   assert.match(await busInspector.innerText(), /\bq2_reg\b/);
@@ -131,8 +200,25 @@ await runBrowserTest(async ({ browser, url }) => {
   const leftSplit = left.locator(`[data-node-id='bus-split:${JSON.stringify(["cell:u5", "Y"])}']`);
   await leftSplit.getByText("[0]", { exact: true }).waitFor();
   await page.locator("#fitButton").click();
+  await leftSplit.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 }, timeout: 5000 });
+  await checkSplitMapping();
+  assert.match(await busInspector.locator(".inspector-object-scope").innerText(), /^A · Compare/);
   await leftSplit.getByText("[0]", { exact: true }).click({ timeout: 5000 });
   await checkBitSelection(0, /\bq2_reg\b/, /\bu3\b/, left);
+  const right = page.locator("#rightSchematicMount");
+  const rightJoin = right.locator(`[data-node-id='bus-join:${JSON.stringify(["cell:u3", "B"])}']`);
+  await rightJoin.locator(".bus-adapter-hit").waitFor();
+  await page.locator("#fitButton").click();
+  await rightJoin.locator(".bus-adapter-hit").click({ timeout: 5000 });
+  await checkJoinMapping();
+  await clickWire(page, right, joinTrunk);
+  await checkJoinOutput(right);
+  assert.match(await busInspector.locator(".inspector-object-scope").innerText(), /^B · Compare/);
+  await checkDisplayOnlySelection();
+  await setConnectionMode("bits");
+  await rightJoin.waitFor({ state: "detached" });
+  await busInspector.locator('[data-bus-mapping="join"]').waitFor({ state: "detached" });
+  await busInspector.locator("[data-selection-label]").filter({ hasText: "2 bit" }).waitFor({ state: "detached" });
   await page.locator("#compareButton").click();
   await page.locator("#compareMount").waitFor({ state: "hidden" });
 
@@ -148,6 +234,8 @@ await runBrowserTest(async ({ browser, url }) => {
   const rangeTap = rangeSplit.getByText("[3:2]", { exact: true });
   await rangeTap.waitFor({ timeout: 5000 });
   await page.locator("#fitButton").click();
+  await rangeSplit.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 }, timeout: 5000 });
+  await checkBitMapping("split", "in", "u.Y", [["[3:2]", "w[3:2]"], ["[2:1]", "w[2:1]"], ["[1:0]", "w[1:0]"], ["[1:0]", "w[1:0]"]]);
   await rangeTap.click({ timeout: 5000 });
   await busInspector.locator("[data-selection-label]").filter({ hasText: "w[3:2]" }).waitFor({ timeout: 5000 });
   assert.match(await busInspector.innerText(), /\bh\b/);
@@ -182,4 +270,4 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 
-console.log("Vector MUX taps, terminal Join, per-bit Inspector, Show Path candidates, and partial-connection JSONL passed.");
+console.log("Vector MUX taps, Join output connections, Single/Compare bit mappings, Show Path and connection warning JSONL passed.");

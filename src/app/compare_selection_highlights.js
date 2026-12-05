@@ -1,9 +1,11 @@
 import { findGraphNetEdges, findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
+import { getCompareNetCounterpartName } from "../domains/netlist/compare_objects.js";
 
 // A counterpart highlight is a visual match. Only the explicitly selected
 // object belongs to that side's ViewSession.
 export function renderCompareSelectionHighlights({ compare, elements, readSelection, escape }) {
   const active = compare.selectedSide ? readSelection(compare.selectedSide) : null;
+  const activeGraph = compare.graphs[compare.selectedSide];
   for (const side of ["left", "right"]) {
     const mount = side === "left" ? elements.leftMount : elements.rightMount;
     for (const old of mount.querySelectorAll(".is-selected,.is-compare-counterpart")) {
@@ -24,6 +26,10 @@ export function renderCompareSelectionHighlights({ compare, elements, readSelect
       }
     }
     highlight(readSelection(side), "is-selected");
-    if (side !== compare.selectedSide) highlight(active, "is-compare-counterpart");
+    if (side === compare.selectedSide) continue;
+    if (active?.kind === "net") {
+      const localId = getCompareNetCounterpartName(activeGraph, graph, active.localId);
+      if (localId) highlight({ ...active, localId }, "is-compare-counterpart");
+    } else highlight(active, "is-compare-counterpart");
   }
 }

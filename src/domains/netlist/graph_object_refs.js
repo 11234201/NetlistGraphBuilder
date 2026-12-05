@@ -59,6 +59,7 @@ export function findGraphNetEdges(graph, reference) {
   const range = signalReference(graph, reference), selected = new Set(), logical = new Set();
   const edges = graph.edges || [], byId = new Map(edges.map(edge => [edge.id, edge]));
   for (const edge of edges) {
+    if (matchesSyntheticBusTrunk(edge, reference)) return [edge];
     const span = edge.signalSpan;
     if (!(typeof reference === "string" && edge.net === reference) &&
         !(range && span?.signalId === range.signalId && (range.left === undefined ||
@@ -72,6 +73,15 @@ export function findGraphNetEdges(graph, reference) {
     for (const displayId of mapping[id]) if (byId.has(displayId)) selected.add(byId.get(displayId));
   }
   return edges.filter(edge => selected.has(edge));
+}
+
+export function findGraphSyntheticBusTrunk(graph, reference) {
+  if (!graph?.busProjection || typeof reference !== "string" || !reference.startsWith("bus-")) return null;
+  return graph.edges.find(edge => matchesSyntheticBusTrunk(edge, reference)) || null;
+}
+
+function matchesSyntheticBusTrunk(edge, reference) {
+  return edge.syntheticNet && edge.busAdapterNodeId && edge.net === reference;
 }
 
 export function resolveGraphSignalRange(graph, reference) {

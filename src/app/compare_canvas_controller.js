@@ -1,5 +1,5 @@
 import { resetCompareRootViewport } from "./compare_sync_settings.js";
-import { getCompareNodeName } from "./compareWorkspace.js";
+import { getCompareNodeName, getCompareNodeSelectionKind } from "../domains/netlist/compare_objects.js";
 import { startCanvasPan } from "../ui/canvas_pan_controller.js";
 import {
   normalizeFocusedRootNodeIds as normalizeFocusedSelectionRoots,
@@ -56,7 +56,7 @@ export function createCompareCanvasController({ state, elements, services }) {
           toggleCompareFocusedRoot(side, graphNode.id);
         });
       }
-      services.selectCompareObject(graphNode?.kind === "cell" ? "cell" : "port", getCompareNodeName(graphNode), true, side);
+      services.selectCompareObject(getCompareNodeSelectionKind(graphNode), getCompareNodeName(graphNode), true, side);
       return;
     }
     startCanvasPan({
@@ -91,7 +91,7 @@ export function createCompareCanvasController({ state, elements, services }) {
 
   function startCompareNodeDrag(event, side, node) {
     const mount = side === "left" ? elements.leftMount : elements.rightMount;
-    services.selectCompareObject(node.kind === "cell" ? "cell" : "port", getCompareNodeName(node), false, side, false);
+    services.selectCompareObject(getCompareNodeSelectionKind(node), getCompareNodeName(node), false, side, false);
     let draggedPosition = state.compare.nodePositions[side].get(node.id);
     startCanvasNodeDrag({
       event,

@@ -37,7 +37,8 @@ export function paintSchematicSelection(container, nodeId, netName, { edgeIds = 
 }
 
 export function readSchematicConnectionHit(target) {
-  return target.closest("[data-bus-tap-net]")?.dataset.busTapNet ?? target.closest("[data-edge-id]")?.dataset.net ?? null;
+  return target.closest("[data-bus-tap-net]")?.dataset.busTapNet ??
+    target.closest("[data-bus-common-net]")?.dataset.busCommonNet ?? target.closest("[data-edge-id]")?.dataset.net ?? null;
 }
 
 function cssEscape(value) {
