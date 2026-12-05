@@ -6,7 +6,7 @@ import { measureNetlistGraph } from "../../src/domains/netlist/measure_graph.js"
 import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { createNetlistScene } from "../../src/domains/netlist/netlist_scene.js";
-import { getNetlistSymbolGeometryKey } from "../../src/domains/netlist/netlist_symbol_strategy.js";
+import { getNetlistSymbolGeometryKey, resolveNetlistNodeSymbol } from "../../src/domains/netlist/netlist_symbol_strategy.js";
 import { parseCellConfig } from "../../src/infer/cellConfig.js";
 import { MeasuredAnchorLayoutProvider } from "../../src/layout/measured_anchor_layout.js";
 import { MeasuredElkLayoutProvider } from "../../src/layout/measured_elk_layout.js";
@@ -60,8 +60,9 @@ function assertPinContact(graph, presentation, nodeId, pin, side) {
   const marker = presentation.byNode(nodeId).children.find(item => item.attributes?.["data-pin"] === pin);
   assert.equal(marker.attributes["data-pin-side"], side);
   assert.deepEqual([marker.attributes.cx, marker.attributes.cy], [round(contact.x), round(contact.y)]);
+  const routeId = graph.wireRoutes?.find(route => route.logicalEdgeIds.includes(edges[0].id))?.id;
   assert.ok(presentation.scene.readEdges(0, presentation.scene.edgeCount).some(group =>
-    (group.attributes["data-edge-id"] === edges[0].id || group.attributes["data-edge-ids"]?.split(",").includes(edges[0].id)) &&
+    (group.attributes["data-edge-id"] === edges[0].id || routeId && group.attributes["data-wire-route-id"] === routeId) &&
     group.children.some(item => item.attributes?.class === "wire-hit-area" &&
       item.attributes.d.split(/[ML] /).slice(1).map(point => point.trim()).includes(`${round(contact.x)} ${round(contact.y)}`))));
 }
@@ -196,5 +197,70 @@ test("arithmetic circles keep only their notation and route declared bus labels 
             item.attributes?.class === "wire-label" && item.children[0].value === label)));
       }
     }
+  }
+});
+
+test("RTL shifts and vector bitwise circles retain measured data inputs and shift-amount contacts", async () => {
+  const buses = projectNetlistBuses(graphFor(await fixture("03_shift_compare.v")));
+  const families = new Map([["SHL", "<<"], ["SHR", ">>"], ["AND", "&"], ["XOR", "^"], ["OR", "|"]]);
+  for (const provider of providers) {
+    const positions = [];
+    for (const mode of modes) {
+      const graph = await position(provider, buses, mode);
+      positions.push(graph);
+      const presentation = display(graph, mode);
+      for (const target of graph.nodes.filter(({ operatorInfo }) => families.has(operatorInfo?.family))) {
+        const { family, provenance, ports } = target.operatorInfo;
+        const glyph = presentation.byNode(target.id);
+        assert.equal(provenance, "rtl");
+        assert.equal(glyph.attributes["data-symbol-shape"], "circle");
+        assert.deepEqual(glyph.children.filter(item => item.tag === "text").map(item => item.children[0].value), [families.get(family)]);
+        assertPinContact(graph, presentation, target.id, "A", "left");
+        assertPinContact(graph, presentation, target.id, "B", "left");
+        assert.equal(ports.find(({ name }) => name === "A").evaluationWidth, 16);
+        assert.equal(graph.edges.find(({ target: id, targetPin }) => id === target.id && targetPin === "A").busWidth, 16);
+        if (family === "SHL" || family === "SHR") {
+          assert.deepEqual(ports.filter(({ role }) => role === "shift").map(({ name, evaluationWidth }) => [name, evaluationWidth]), [["B", 4]]);
+          assert.deepEqual(target.ports.filter(({ role }) => role === "shift").map(({ pin, busWidth }) => [pin, busWidth]), [["B", 4]]);
+        }
+      }
+    }
+    assert.deepEqual(geometry(positions[0]), geometry(positions[1]));
+  }
+});
+
+test("compact rules include verified arithmetic shifts, vector XNOR/NOT and exact pre-mapping", () => {
+  const rtl = graphFor(`module t(input signed [15:0] a,b,input [3:0] sh,input one,two,
+    output [15:0] y0,y1,y2,y3,output bitwise);
+    assign y0=a<<<sh; assign y1=a>>>sh; assign y2=a^~b; assign y3=~a; assign bitwise=one&two;
+  endmodule`);
+  const makePort = (name, role, direction = "input") => ({ name, role, direction });
+  const cellConfig = parseCellConfig({ kind: "netlist-cell-config", version: 1, cells: {}, operatorProfiles: {
+    definitions: {
+      SYNTH_SHL: { id: "synth.shift", source: "exact upstream interface", provenance: "premapped", family: "SHL",
+        ports: [makePort("A", "data"), makePort("B", "shift"), makePort("Y", "result", "output")] },
+      SYNTH_XOR: { id: "synth.xor", source: "exact upstream interface", provenance: "premapped", family: "XOR",
+        ports: [makePort("A", "data"), makePort("B", "data"), makePort("Y", "result", "output")] }
+    }
+  } });
+  const upstream = graphFor(`module t(input [15:0] a,b,input [3:0] sh,input one,two,
+    output [15:0] shift,bitwise,candidate,output scalar,ordinary);
+    SYNTH_SHL us(.A(a),.B(sh),.Y(shift)); SYNTH_XOR ux(.A(a),.B(b),.Y(bitwise)); SYNTH_XOR ux1(.A(one),.B(two),.Y(scalar));
+    OP_SHL candidate_u(.A(a),.B(sh),.Y(candidate)); OP_AND and_u(.A(one),.B(two),.Y(ordinary));
+  endmodule`, { cellConfig });
+  for (const mode of modes) {
+    const symbols = rtl.nodes.filter(({ operatorInfo }) => operatorInfo).map(node => {
+      const { shape, notation } = resolveNetlistNodeSymbol(node, mode);
+      return [node.operatorInfo.family, shape, notation];
+    });
+    assert.deepEqual(symbols, [
+      ["SSHL", "circle", "<<<"], ["SSHR", "circle", ">>>"], ["XNOR", "circle", "~^"],
+      ["NOT", "circle", "~"], ["AND", "rectangle", "&"]
+    ]);
+    assert.equal(resolveNetlistNodeSymbol(node(upstream, "cell:us"), mode).shape, "circle");
+    assert.equal(resolveNetlistNodeSymbol(node(upstream, "cell:ux"), mode).shape, "circle");
+    assert.equal(resolveNetlistNodeSymbol(node(upstream, "cell:ux1"), mode).shape, "rectangle");
+    assert.equal(resolveNetlistNodeSymbol(node(upstream, "cell:candidate_u"), mode).shape, "rectangle");
+    assert.equal(resolveNetlistNodeSymbol(node(upstream, "cell:and_u"), mode).shape, mode === "rectangle" ? "rectangle" : "gate");
   }
 });

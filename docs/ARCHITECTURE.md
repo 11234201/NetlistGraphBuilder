@@ -196,7 +196,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - 管理选中、扇入/扇出、搜索命中与结构差异等可叠加高亮样式类（highlight classes）。
 - 渲染层严格保持无领域耦合：不解析 Verilog 网表，不读取私有推断规则，也不重新计算逻辑锥或布局坐标。
 
-Netlist 的 `netlist_symbol_strategy.js` 按原始类型、算子来源、已验证的接口与 `Gate symbols` 选择显示外形、端口侧向和记号。测量、定位布线、Adjust 和 Scene 使用同一套物理端点，普通 MUX 或 RTL 三元表达式换边时更新实际入线。表达式节点使用独立的 `expression` ObjectRef，结构路径计算仍走 cell 节点。搜索使用活动工作区已有的完整图，Inspector 显示来源、源位置、位宽、转换和诊断。
+Netlist 的 `netlist_symbol_strategy.js` 按原始类型、算子来源、已验证的接口与 `Gate symbols` 选择显示外形、端口侧向和记号。测量、定位布线、Adjust 和 Scene 使用同一套物理端点，普通 MUX 或 RTL 三元表达式换边时更新实际入线。表达式节点使用独立的 `expression` ObjectRef，结构路径计算仍走 cell 节点。搜索使用活动工作区已有的完整图，Inspector 默认显示定义摘要和实际转换，展开后可查看完整来源、位宽、角色及诊断。
 
 ---
 

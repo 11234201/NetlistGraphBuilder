@@ -4,6 +4,10 @@ import { resolvePositionedNetlistNodeSymbol } from "./netlist_symbol_strategy.js
 
 const controls = new Set(["clock", "enable", "reset", "set", "select", "shift"]);
 const multiOutput = new Set(["FA", "HA", "ADDC", "TADD"]);
+const dffRoleLabels = new Map([
+  ["data", "D"], ["clock", "CLK"], ["reset", "RST"], ["set", "SET"], ["enable", "EN"],
+  ["result", "Q"], ["inverted-result", "QN"]
+]);
 export const OPERATOR_SYMBOL_LIMITS = Object.freeze({ ports: 256, summaryPorts: 4, text: 160 });
 
 /**
@@ -29,9 +33,10 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.oper
   const symbol = boundedText(notation);
   const widthLabel = describeWidths(operatorInfo, ports);
   const controlLabels = describePortRoles(node, operatorInfo, ports);
+  const pinLabels = family === "DFF" && status !== "mismatch" ? getDffPinLabels(ports) : null;
   const baseCaption = node.hasExplicitTitle ? node.title
-    : statusLabel ? operatorInfo.originalType || node.subtitle || symbol : symbol;
-  const caption = baseCaption + (statusLabel ? ` · ${statusLabel}` : "");
+    : statusLabel && !pinLabels ? operatorInfo.originalType || node.subtitle || symbol : symbol;
+  const caption = baseCaption + (statusLabel && !pinLabels ? ` · ${statusLabel}` : "");
   const compact = shape === "circle";
   const trapezoid = shape === "trapezoid";
   const reduction = shape === "reduction";
@@ -41,17 +46,38 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.oper
   const captions = compact ? [text("gate-kind operator-notation", caption, captionX, captionY,
     Math.min(node.width, node.height) - 8, "middle", { "dominant-baseline": "central" })]
     : [text("gate-kind", caption, captionX, captionY, captionWidth)];
-  if (!compact && node.label) captions.push(text("node-label", getLeafDisplayName(node.label), captionX,
-    reduction || trapezoid ? captionY + 15 : node.y + Math.min(37, node.height * 0.63), captionWidth));
+  if (!compact && node.label) {
+    const labelY = reduction || trapezoid ? captionY + 15
+      : node.y + (pinLabels ? node.height * 0.62 : Math.min(37, node.height * 0.63));
+    captions.push(text("node-label", getLeafDisplayName(node.label), captionX, labelY,
+      pinLabels ? node.width * 0.5 : captionWidth));
+  }
   const widthLabelY = node.y + node.height - 6 - (trapezoid ? muxSlopeInset(node.height) : 0);
-  const labels = compact ? [] : [
+  const labels = compact || pinLabels ? [] : [
     ...(widthLabel ? [text("node-meta", widthLabel, node.x + node.width / 2, widthLabelY, node.width - 18)] : []),
     ...controlLabels.filter(label => !selectSide || label.role !== "select").map(label => label.primitive)
   ];
-  const accessibleLabel = [family, statusLabel || "verified interface", boundedText(node.label), widthLabel,
+  const accessibleLabel = [family, statusLabel || "verified interface", boundedText(node.label),
+    pinLabels && boundedText(operatorInfo.originalType), widthLabel,
     ...controlLabels.map(label => label.text)].filter(Boolean).join("; ");
-  return Object.freeze({ family, status, statusLabel, shape, conventional, symbol, widthLabel, accessibleLabel,
+  return Object.freeze({ family, status, statusLabel, shape, conventional, symbol, widthLabel, accessibleLabel, pinLabels,
     body: createBody(node, family, shape, conventional, ports), captions: Object.freeze(captions), labels: Object.freeze(labels) });
+}
+
+function getDffPinLabels(ports) {
+  const byRole = new Map();
+  for (const port of ports) {
+    const { role, roleSource, direction } = port;
+    if (!roleSource || !dffRoleLabels.has(role)) continue;
+    const expectedDirection = role === "result" || role === "inverted-result" ? "output" : "input";
+    if (direction === expectedDirection) byRole.set(role, byRole.has(role) ? null : port);
+  }
+  // The D, CLK and Q roles identify the symbol even if the edge or reset
+  // properties still lack evidence. Leave ambiguous role names on the pins.
+  if (!["data", "clock", "result"].every(role => byRole.get(role))) return null;
+  return new Map([...byRole].filter(([, port]) => port).map(([role, port]) => [port.name, {
+    name: dffRoleLabels.get(role), width: port.formalWidth ?? port.actualWidth
+  }]));
 }
 
 function muxSlopeInset(height) { return Math.min(height / 5, 18); }
@@ -136,7 +162,7 @@ function describePortRoles(node, info, ports) {
     const position = physical.get(String(port.name));
     if (!position || ![position.x, position.y].every(Number.isFinite)) continue;
     const roleLabel = describeControl(port.role, info.properties);
-    const label = `${roleLabel} [${width(port.formalWidth ?? port.actualWidth)}]`;
+    const label = `${roleLabel} [${width(port.formalWidth ?? port.actualWidth ?? port.evaluationWidth)}]`;
     const vertical = position.side === "top" || position.side === "bottom";
     const output = position.side === "right";
     const x = node.x + position.x + (vertical ? 0 : output ? -6 : 6);

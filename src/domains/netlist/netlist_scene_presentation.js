@@ -156,7 +156,8 @@ function createCellPrimitive(node, presentationPolicy) {
     children.push(title(`${node.subtitle}: ${node.label}${node.metadataText ? `; ${node.metadataText}` : ""}${navigationHint}`));
   }
   if (operator) {
-    children.push(title(operator.accessibleLabel), operator.body, ...createPortPrimitives(node, { operatorShape: operator.shape }),
+    children.push(title(operator.accessibleLabel), operator.body,
+      ...createPortPrimitives(node, { operatorShape: operator.shape, portLabels: operator.pinLabels }),
       ...operator.captions, ...operatorPresentationLabels(operator, node));
     const timingBadge = createTimingBadge(node, x, y, width, height);
     if (timingBadge) children.push(timingBadge);
@@ -288,8 +289,7 @@ function lookupPortTiming(pins, port) {
     }
   }
 
-  const isConcatSlot = Boolean(port.rawPin && port.pin !== port.rawPin && /\{\d+\}$/.test(String(port.pin || "")));
-  if (isConcatSlot) {
+  if (portSlotSuffix(port)) {
     return { pinLabel: port.pin, timing: null };
   }
 
@@ -328,7 +328,12 @@ function lookupPortTiming(pins, port) {
   return { pinLabel: port.pin, timing: null };
 }
 
-function createPortPrimitives(node, { outline, operatorShape } = {}) {
+function portSlotSuffix(port) {
+  if (!port.rawPin || port.pin === port.rawPin || port.pin === `\\${port.rawPin}`) return "";
+  return String(port.pin || "").match(/\{\d+\}$/)?.[0] || "";
+}
+
+function createPortPrimitives(node, { outline, operatorShape, portLabels } = {}) {
   const ports = node.ports || [];
   const topPortCount = operatorShape === "trapezoid" ? ports.filter(port => port.side === "top").length : 0;
   return ports.flatMap((port) => {
@@ -341,9 +346,13 @@ function createPortPrimitives(node, { outline, operatorShape } = {}) {
       : port.side === "bottom" ? py - 7 : py + 3;
     const anchor = vertical ? "middle" : isOutput ? "end" : "start";
     const displayLabel = getPortDisplayLabel(port);
+    const shortPin = portLabels?.get(port.rawPin ?? port.pin);
+    const slot = shortPin ? portSlotSuffix(port) : "";
+    const labelWidth = port.busWidth ?? (slot ? null : shortPin?.width);
+    const visibleLabel = shortPin ? getPortDisplayLabel({ pin: shortPin.name + slot, busWidth: labelWidth }) : displayLabel;
     const fitTopLabel = topPortCount > 0 && port.side === "top";
     const labelSpace = Math.max(1, fitTopLabel ? node.width / (topPortCount + 1) - 7 : node.width / 2 - 12);
-    const labelFit = (port.busWidth > 1 || fitTopLabel) && displayLabel.length * 5.5 > labelSpace
+    const labelFit = (labelWidth > 1 || fitTopLabel) && visibleLabel.length * 5.5 > labelSpace
       ? { textLength: round(labelSpace), lengthAdjust: "spacingAndGlyphs" } : {};
     const { pinLabel, timing } = lookupPortTiming(node.timing?.pins, port);
     const threshold = Number.isFinite(node.timing?.slackThreshold) ? node.timing.slackThreshold : 0.0;
@@ -364,7 +373,7 @@ function createPortPrimitives(node, { outline, operatorShape } = {}) {
     }
     return [marker, svgElement("text", {
       class: "pin-label", x: labelX, y: labelY, "text-anchor": anchor, ...labelFit
-    }, [svgText(displayLabel)])];
+    }, [svgText(visibleLabel)])];
   });
 }
 

@@ -3,10 +3,40 @@ const provenanceLabels = new Map([
   ["rtl", "RTL expression"], ["candidate", "Unverified candidate"], ["operator-profile", "Interface-verified operator"]
 ]);
 
+export function inspectOperatorOverview(operator) {
+  if (!operator) return [];
+  const expression = operator.origin === "expression";
+  const source = operator.source || {};
+  const origin = provenanceLabels.get(operator.provenance);
+  const rows = expression ? [
+    ["Expression", source.text || "-"],
+    ["Target", source.target || "-"],
+    ["Type", describeExpressionType(operator)],
+    ...(source.span?.line ? [["Source", describeSpan(source.span)]] : [])
+  ] : [
+    ["Operator", operator.family && operator.family === operator.symbol ? operator.family : operatorLabel(operator)],
+    ...(origin ? [["Origin", origin]] : [])
+  ];
+  if (operator.interfaceStatus !== "verified") rows.push(["Interface", operator.interfaceStatus || "unknown"]);
+  if (operator.widthStatus !== "known") rows.push(["Width status", operator.widthStatus || "unknown"]);
+  addConversions(rows, "Result", operator.conversions);
+  for (const port of operator.ports || []) {
+    // The expression's synthetic result pin carries the same conversions as the expression itself.
+    if (expression && port.direction === "output" && port.role === "result") continue;
+    addConversions(rows, port.displayName || port.name, port.conversions);
+  }
+  const diagnostics = operator.diagnostics || [];
+  if (diagnostics.length) {
+    const additional = diagnostics.length > 1 ? ` · ${diagnostics.length - 1} more in details` : "";
+    rows.push(["Diagnostic", `${describeDiagnostic(diagnostics[0])}${additional}`]);
+  } else if (operator.reason) rows.push(["Reason", operator.reason]);
+  return rows;
+}
+
 export function inspectOperatorDetails(operator) {
   if (!operator) return [];
   const rows = [
-    ["Operator", [operator.family, operator.symbol].filter(Boolean).join(" · ") || "Unknown"],
+    ["Operator", operatorLabel(operator)],
     ["Interface", operator.interfaceStatus || "unknown"],
     ["Confidence", operator.semanticConfidence || "unverified"],
     ["Profile", [operator.semanticProfileId, operator.profileSource].filter(Boolean).join(" · ") || "-"],
@@ -37,10 +67,23 @@ export function inspectOperatorDetails(operator) {
     rows.push([`Pin ${port.displayName || port.name}`, information.join(" · ")]);
     addConversions(rows, port.displayName || port.name, port.conversions);
   }
-  for (const { code, reason, pin, span } of operator.diagnostics || []) {
-    rows.push(["Diagnostic", [code, reason, pin, span && describeSpan(span)].filter(Boolean).join(" · ")]);
-  }
+  for (const diagnostic of operator.diagnostics || []) rows.push(["Diagnostic", describeDiagnostic(diagnostic)]);
   return rows;
+}
+
+function operatorLabel(operator) {
+  return [operator.family, operator.symbol].filter(Boolean).join(" · ") || "Unknown";
+}
+
+function describeDiagnostic({ code, reason, pin, span }) {
+  return [code, reason, pin, span && describeSpan(span)].filter(Boolean).join(" · ");
+}
+
+function describeExpressionType(value) {
+  const { selfWidth, evaluationWidth, connectionWidth, signed, evaluationSigned } = value;
+  const signedness = signed === evaluationSigned ? formatSigned(signed) : `${formatSigned(signed)} · evaluation ${formatSigned(evaluationSigned)}`;
+  return selfWidth === evaluationWidth && evaluationWidth === connectionWidth
+    ? `${formatWidth(selfWidth)} ${signedness}` : `${describeWidths(value)} · ${signedness}`;
 }
 
 function describeWidths(value) {

@@ -4,12 +4,14 @@ import { normalizeNetlistPresentationPolicy } from "./netlist_presentation_polic
 
 const conventionalGates = new Set(["and", "nand", "or", "nor", "xor", "xnor", "buf", "inv"]);
 const authoritativeSources = new Set(["module-definition", "user-config", "library", "builtin"]);
-const compactOperators = new Set(["ADD", "SUB", "MUL", "DIV", "LT", "LE", "GT", "GE", "EQ", "NE", "EQX", "NEX"]);
+const compactOperators = new Set(["ADD", "SUB", "MUL", "DIV", "LT", "LE", "GT", "GE", "EQ", "NE", "EQX", "NEX",
+  "SHL", "SHR", "SSHL", "SSHR"]);
+const compactVectorBitwise = new Set(["AND", "OR", "XOR", "XNOR", "NOT"]);
 const operatorFamilies = new Set(SUPPORTED_OPERATOR_FAMILIES);
 const compactPortPitch = 16;
 const minimumCircleSize = 46;
 const unorderedPort = Number.MAX_SAFE_INTEGER;
-const symbolGeometryVersion = "netlist-symbols.v1";
+const symbolGeometryVersion = "netlist-symbols.v2";
 const modeSensitivity = new WeakMap();
 
 export function resolveNetlistNodeSymbol(node, mode = "rectangle", info = node.operatorInfo) {
@@ -36,13 +38,20 @@ export function resolveNetlistNodeSymbol(node, mode = "rectangle", info = node.o
       (conventionalGates.has(node.gateKind) && node.cellClass !== "operator" && provenance !== "rtl")) {
     return { shape: conventionalGate ? "gate" : "rectangle" };
   }
-  if (resolvedGeometry && (premapped || provenance === "rtl") && compactOperators.has(family)) {
+  const compact = (premapped || provenance === "rtl") && (compactOperators.has(family) ||
+    (compactVectorBitwise.has(family) && operatorResultWidth(info) > 1));
+  if (resolvedGeometry && compact) {
     return { shape: "circle", family, notation: getOperatorDisplaySymbol(family) };
   }
   const reduction = family.startsWith("REDUCE_");
   const shape = verified && conventional && reduction ? "reduction" : "rectangle";
-  const geometryUnverified = !resolvedGeometry && (family === "MUX" || family === "SELECTOR" || (premapped && compactOperators.has(family)));
+  const geometryUnverified = !resolvedGeometry && (family === "MUX" || family === "SELECTOR" || (premapped && compact));
   return { shape, family, geometryUnverified, notation: (reduction ? null : info.symbol) || getOperatorDisplaySymbol(family) };
+}
+
+function operatorResultWidth(info) {
+  const result = info.ports?.find(port => port.role === "result");
+  return info.evaluationWidth ?? result?.formalWidth ?? result?.actualWidth;
 }
 
 // Only the confirmed ordinary and RTL MUX policies can change geometry when

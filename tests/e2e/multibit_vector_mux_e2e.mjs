@@ -45,6 +45,13 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await mux.getAttribute("data-operator-family"), "MUX");
     assert.equal(await mux.getAttribute("data-operator-status"), "verified");
   }
+  const dff = canvas.locator('[data-node-id="cell:q2_reg"]');
+  assert.equal(await dff.getAttribute("data-operator-family"), "DFF");
+  assert.equal(await dff.getAttribute("data-operator-status"), "unknown");
+  assert.equal(await dff.locator(".gate-kind").textContent(), "DFF");
+  assert.deepEqual((await dff.locator(".pin-label").allTextContents()).sort(), ["CLK", "D", "Q", "RST"]);
+  assert.equal(await dff.locator(".node-meta").count(), 0);
+  assert.equal(await dff.locator('[data-pin="next_state"] title').textContent(), "next_state");
   for (const name of ["w12[1:0]", "w10[1:0]"]) assert.ok((await canvas.locator(".wire-label").allTextContents()).includes(name));
   for (const name of ["w12[0]", "w12[1]", "w10[0]", "w10[1]"]) {
     await canvas.locator(`[data-net="${name}"]`).first().waitFor({ state: "attached" });

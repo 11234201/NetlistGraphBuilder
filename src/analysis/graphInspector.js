@@ -3,7 +3,7 @@ import { createGraphAliasIndex, expandGraphAliases } from "./aliasNormalizer.js"
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
 import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
-import { inspectOperatorDetails } from "./operator_inspection.js";
+import { inspectOperatorDetails, inspectOperatorOverview } from "./operator_inspection.js";
 
 export function inspectGraphNode(graph, node, options = {}) {
   if (!node) {
@@ -21,6 +21,8 @@ export function inspectGraphNode(graph, node, options = {}) {
     : [];
   const formalConnections = new Map((node.portDescriptors || []).filter(({ connectionConversion }) => connectionConversion)
     .map(({ rawPin, connectionConversion }) => [rawPin, connectionConversion]));
+  const connectionRows = [...formalConnections].map(([pin, conversion]) => [`${pin} connection`, conversion.kind === "unresolved"
+    ? `${conversion.direction} width conversion unresolved` : `${conversion.direction} · ${conversion.kind} · ${conversion.fromWidth} → ${conversion.toWidth} bits`]);
   const definitionRows = [
     ...(node.inferenceSource ? [["Inference", node.inferenceSource]] : []),
     ...(node.builtinInfo ? [
@@ -37,9 +39,14 @@ export function inspectGraphNode(graph, node, options = {}) {
       ...Object.entries(node.libraryInfo.functions || {}).map(([pin, expression]) => [`Function ${pin}`, expression])
     ] : []),
     ...inspectOperatorDetails(node.operatorInfo),
-    ...[...formalConnections].map(([pin, conversion]) => [`${pin} connection`, conversion.kind === "unresolved"
-      ? `${conversion.direction} width conversion unresolved` : `${conversion.direction} · ${conversion.kind} · ${conversion.fromWidth} → ${conversion.toWidth} bits`])
+    ...connectionRows
   ];
+  const definitionPresentation = {
+    overview: [...inspectOperatorOverview(node.operatorInfo),
+      ...(node.builtinInfo?.status ? [["Logic status", node.builtinInfo.status]] : []),
+      ...(node.libraryInfo?.logicStatus ? [["Library logic", node.libraryInfo.logicStatus]] : []), ...connectionRows],
+    details: node.operatorInfo || node.builtinInfo || node.libraryInfo ? definitionRows : []
+  };
 
   return {
     kind: node.kind,
@@ -57,6 +64,7 @@ export function inspectGraphNode(graph, node, options = {}) {
     referencedModuleDisplayName: node.referencedModuleDisplayName || referencedModuleName,
     moduleAttributes,
     definitionRows,
+    definitionPresentation,
     connections,
     hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext),
     traversal: inspectTraversal(graph, node)

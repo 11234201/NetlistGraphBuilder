@@ -312,6 +312,28 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.deepEqual(arithmetic.errors, []);
   await arithmetic.page.close();
 
+  const logic = await open();
+  await importNetlist(logic.page, "03_shift_compare.v", await fixture("03_shift_compare.v"));
+  const notations = new Map([["SHL", "<<"], ["SHR", ">>"], ["AND", "&"], ["XOR", "^"], ["OR", "|"]]);
+  for (const [mode, name] of [["rectangle", "rectangles"], ["conventional", "conventional"]]) {
+    if (mode === "conventional") {
+      await select(logic.page, "#gateSymbolModeSelect", mode);
+      await logic.page.locator("#statusBar").filter({ hasText: "Gate symbols: conventional" }).waitFor();
+    }
+    for (const [family, notation] of notations) {
+      const operator = logic.canvas.locator(`[data-operator-family="${family}"]`);
+      await operator.locator("circle.node-shape").waitFor();
+      assert.equal(await operator.locator(".operator-notation").textContent(), notation);
+      assert.deepEqual(await operator.locator('.pin-dot[data-pin-side="left"]').evaluateAll(
+        terminals => terminals.map(({ dataset }) => dataset.pin).sort()
+      ), ["A", "B"]);
+    }
+    assert.ok(await logic.canvas.locator('.edge[data-net="sh"][data-bus-width="4"]').count());
+    await screenshot(logic.page, `shift-bitwise-${name}`);
+  }
+  assert.deepEqual(logic.errors, []);
+  await logic.page.close();
+
   const selectors = await open();
   await importNetlist(selectors.page, "p8_selectors.v", await fixture("p8_selectors.v"), await fixture("p8_selector_cell_config.json"));
   const vectorSelect = selectors.canvas.locator('[data-node-id="cell:vector_select"]');

@@ -81,6 +81,26 @@ await runBrowserTest(async ({ browser, url }) => {
   const report = log.find(({ details }) => details?.diagnostics?.some(({ code }) => code === "operator-family-unknown"));
   assert.equal(report?.details.operation, "cell.recognize");
   assert.ok(report.details.diagnostics.some(({ instance, span }) => instance === "u_unknown" && span?.line));
+
+  await page.locator("#closeProcessLogButton").click();
+  await page.locator("#fileInput").setInputFiles(file("escaped-arithmetic.v", await fixture("10_attr_escape")));
+  await family(canvas, "MUL").locator(".node-shape").click();
+  await page.getByRole("tab", { name: "Attributes", exact: true }).click();
+  const definition = selection.locator(".attributes-section").filter({
+    has: page.getByRole("heading", { name: "Definition & inference", exact: true })
+  });
+  assert.deepEqual(await definition.locator(":scope > dl > dt").allTextContents(), ["Expression", "Target", "Type", "Source"]);
+  assert.deepEqual(await definition.locator(":scope > dl > dd").allTextContents(), [
+    "a[0:7] * b[7:0]", String.raw`\w[0] [7:0]`, "8-bit unsigned", "Line 12, column 26"
+  ]);
+  const evidence = definition.locator("details");
+  assert.equal(await evidence.evaluate(element => element.open), false);
+  assert.equal(await evidence.locator("dl").isVisible(), false);
+  await evidence.getByText("Inference details", { exact: true }).press("Enter");
+  assert.equal(await evidence.locator("dl").isVisible(), true);
+  assert.equal(await evidence.locator("dt").count(), 16);
+  assert.match(await evidence.locator("dl").textContent(), /verilog\.integral-expression\.v1/);
+  assert.match(await evidence.locator("dl").textContent(), /Pin Y.*Verilog operator rule/);
   assert.deepEqual(errors, []);
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });

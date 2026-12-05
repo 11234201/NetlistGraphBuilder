@@ -74,10 +74,14 @@ export function renderObjectAttributesSection(inspection) {
     </section>`);
   }
 
-  if (inspection.definitionRows?.length) {
+  const { overview = [], details = [] } = inspection.definitionPresentation || { overview: inspection.definitionRows };
+  if (overview.length || details.length) {
     blocks.push(`<section class="connection-section attributes-section">
       <h3>Definition &amp; inference</h3>
-      <dl class="stats-list">${renderDefinitionRows(inspection.definitionRows)}</dl>
+      ${overview.length ? `<dl class="stats-list">${renderDefinitionRows(overview)}</dl>` : ""}
+      ${details.length ? `<details><summary>Inference details</summary>
+        <dl class="stats-list">${renderDefinitionRows(details)}</dl>
+      </details>` : ""}
     </section>`);
   }
 

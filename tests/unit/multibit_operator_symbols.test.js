@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
 import { createOperatorSymbolPrimitives, OPERATOR_SYMBOL_LIMITS } from "../../src/domains/netlist/operator_symbol_primitives.js";
 import { resolveOperatorProfile, SUPPORTED_OPERATOR_FAMILIES } from "../../src/infer/operator_profiles.js";
+import { MeasuredAnchorLayoutProvider } from "../../src/layout/measured_anchor_layout.js";
 import { measureNode, buildNodePorts } from "../../src/layout/nodeGeometry.js";
+import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { serializeSvgPrimitive, svgElement } from "../../src/render/svg_scene_renderer.js";
 import { createNetlistNodePrimitive } from "../../src/domains/netlist/netlist_scene_presentation.js";
 import { createNetlistScene, createProgressiveSchematicRenderPlan, renderSchematicSvg } from "../../src/domains/netlist/netlist_scene.js";
@@ -131,6 +134,62 @@ test("sequential symbols show only evidenced clock/reset properties and retain v
   const latch = create(makeInfo("LATCH", { D: 8, EN: 1, Q: 8 }, { outputs: ["Q"], properties: { enablePolarity: evidence("active-high") } })).result;
   assert.match(latch.accessibleLabel, /enable high \[1\]/);
   assert.doesNotMatch(latch.accessibleLabel, /↑|↓/);
+});
+
+test("DFF with known pin roles shows one caption per pin and keeps raw marker identities", () => {
+  const widths = { clocked_on: 1, next_state: 16, clear: 1, Q: 16 };
+  const operatorInfo = makeInfo("ADFFR_PN", widths, { outputs: ["Q"] });
+  const node = { ...makeNode(operatorInfo), operatorInfo };
+  for (const gateSymbolMode of ["rectangle", "conventional"]) {
+    const primitive = createNetlistNodePrimitive(node, { gateSymbolMode });
+    assert.equal(primitive.attributes["data-operator-status"], "unknown");
+    assert.match(primitive.attributes["aria-label"], /unverified.*OP_ADFFR_PN.*clock \?/);
+    const itemText = className => primitive.children.filter(item => item.attributes?.class === className)
+      .map(item => item.children[0].value);
+    assert.deepEqual(itemText("gate-kind"), ["DFF"]);
+    assert.deepEqual(itemText("node-label"), ["u"]);
+    assert.deepEqual(itemText("pin-label").sort(), ["CLK", "D [16]", "Q [16]", "RST"]);
+    assert.deepEqual(itemText("node-meta"), []);
+    for (const port of node.ports) {
+      const marker = primitive.children.find(item => item.attributes?.["data-pin"] === port.pin);
+      assert.equal(marker.attributes.class, "pin-dot");
+      assert.equal(marker.attributes.cx, node.x + port.x);
+      assert.equal(marker.attributes.cy, node.y + port.y);
+      assert.match(marker.children[0].children[0].value, new RegExp(`^${port.pin}`));
+    }
+  }
+  const unresolved = { ...operatorInfo, ports: operatorInfo.ports.filter(({ role }) => role !== "clock") };
+  assert.match(markup(createOperatorSymbolPrimitives({ node, operatorInfo: unresolved })), /OP_ADFFR_PN · unverified/);
+
+  const withEscapedName = item => item.role === "data"
+    ? { ...item, name: "D{0}", rawPin: "D{0}", pin: String.raw`\D{0}` } : item;
+  const literalBrace = createNetlistNodePrimitive({ ...node, ports: node.ports.map(withEscapedName),
+    operatorInfo: { ...operatorInfo, ports: operatorInfo.ports.map(withEscapedName) } });
+  const dataLabel = literalBrace.children.find(child => child.attributes?.class === "pin-label" &&
+    /^D/.test(child.children[0].value));
+  assert.equal(dataLabel.children[0].value, "D [16]");
+});
+
+test("escaped DFF pins keep raw identities, whole-vector width and individual slot labels", async () => {
+  const design = parseVerilog(String.raw`
+    module top(input clk, rst, input [1:0] d, output [1:0] q);
+      OP_ADFFR_PN_GATE u(.\clocked_on (clk), .\next_state (d), .\clear (rst), .\Q (q));
+    endmodule`);
+  for (const [connectionMode, expected] of [
+    ["bus", ["CLK", "D [2]", "Q [2]", "RST"]],
+    ["bits", ["CLK", "D{0}", "D{1}", "Q{0}", "Q{1}", "RST"]]
+  ]) {
+    const presentationPolicy = { connectionMode, gateSymbolMode: "conventional" };
+    const { graph } = await buildModuleWorkspace({ module: design.modules[0],
+      layoutProvider: new MeasuredAnchorLayoutProvider(), presentationPolicy });
+    const node = graph.nodes.find(({ id }) => id === "cell:u");
+    const { children } = createNetlistNodePrimitive(node, presentationPolicy);
+    const labels = children.filter(child => child.attributes?.class === "pin-label").map(child => child.children[0].value);
+    assert.deepEqual(labels.sort(), expected);
+    assert.deepEqual(children.filter(child => child.attributes?.["data-pin"]).map(child => child.attributes["data-pin"]),
+      node.ports.map(port => port.pin));
+    assert.ok(node.ports.some(port => port.pin.startsWith("\\")));
+  }
 });
 
 test("multi-output sum/carry roles are visible without invented carry topology", () => {
