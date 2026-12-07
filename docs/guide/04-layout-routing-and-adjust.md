@@ -8,7 +8,7 @@
 
 ## 4.1 布局引擎选择与自动降级
 
-`Settings → Layout → Provider` 提供三种完全离线运行的网表布局引擎：
+`Settings → Layout → Provider` 提供两种完全离线运行的网表布局引擎：
 
 - **`AnchorLayered`（默认）**：内置物理锚点分层布局与正交布线引擎，Single 与 Compare 共用同一流水线。失败时记录诊断并尝试一次 `ELK`。
 - **`ELK Layered (Experimental)`**：本地内置的 Eclipse Layout Kernel（`elkjs 0.11.1`），提供不同的初始排布。ELK 失败时结束本次布局并显示诊断。
@@ -17,6 +17,7 @@
 
 - 新会话与命令行启动默认使用 `AnchorLayered`。自动降级仅影响当次布局，主动取消会结束本次操作。
 - 旧会话中保存的 `Simple` 或非法引擎首选项在恢复时迁移到 `AnchorLayered`，同时恢复已有的网表、视口和可用导航状态。命令中显式指定这些已退役或未知的引擎会收到错误。
+- 迁移无需手工清空浏览器存储；可在 `Log` 中查看 `layout.provider-preference-migrated` 记录，再在 `Provider` 中确认当前引擎。有效的旧 `ELK` 首选项会继续保留。旧 Golden 的坐标兼容处理见 [4.6](#46-导出-svglayout-golden-与状态恢复)。
 
 ---
 
@@ -39,15 +40,24 @@
 
 - **`Show aliases`**：默认关闭，系统自动折叠纯 `assign` 连续赋值别名链以减少冗余节点；勾选后显式展示 `assign` 别名结构（显式例化的物理 `BUF` 单元始终作为真实单元保留，不会被当作别名折叠）。
 - **`Fanout hubs`**：默认开启；对扇出负载数 `≥ 8` 的同源线网自动插入共享中继节点（hub），大幅减少长距离平行干线；取消勾选则逐一展开原始分支。
-- **`Gate symbols`** 可一键切换两种风格。普通 MUX 的选择端换边时，画布一起更新符号和连线。外形变化且端点相同时复用现有布局。
+- **`Connections`**：默认 `Buses` 将连续多位连接合并为总线，保留切片、拼接和复制的位序，并按需显示抽头和汇合点；`Bits` 显示逐位连接，受连接细节预算限制。大宽度连接优先使用 `Buses`，预算或不完整连接提示可在 `Log` 查看。
+- **`Gate symbols`** 可一键切换两种风格。普通 MUX 的选择端换边时，会重新测量实际引脚并按当前布局引擎更新布线；只有外形变化、测量几何与端点相同时才复用现有布局。
   - `Rectangles` 中，普通 MUX 为矩形，数据和选择端从左接入。
   - `Conventional` 中，普通 MUX 为梯形，选择端从顶部接入。已识别的 `BUF` / `INV`、`AND` / `NAND`、`OR` / `NOR`、`XOR` / `XNOR` 使用标准门形，反相输出带气泡。子模块及黑盒使用矩形。
-  - 已验证的 GTECH 和明确映射的预映射 MUX 在两档均使用梯形和顶部选择端。已验证的 GTECH 算术与比较节点以及相应的 RTL 运算在两档都显示圆形运算记号。
+  - 接口与位宽已确认的 GTECH 和明确映射的预映射 MUX 在两档均使用梯形和顶部选择端。加、减、乘、除、比较和移位等已确认的 GTECH/预映射与 RTL 算子，在两档都默认显示圆形运算记号；接口或位宽未确认时保持保守外形。
 - **门类型标题**：名称兜底识别出的功能核心可作为画布标题，例如 `ALPHA_ADFFR_PN_CELL` 的核心为 `ADFFR_PN`。核心可以位于开头或中间，前后文本不限；有冲突或接口不相容时保守显示。实例显式标题优先，Inspector 始终保留完整 `cell type`；名称提示本身不证明逻辑功能或路径连通性。
+
+切换与核对步骤：
+
+1. 打开网表，在 `Settings → Display → Connections` 选择 `Buses` 或 `Bits`，等待状态栏完成布局后检查总线或逐位端口。
+2. 在 `Gate symbols` 选择 `Conventional`。对已验证的普通 MUX，确认选择线从顶部接入；切回 `Rectangles` 后从左接入。未知或接口未验证的单元保持保守外形，以 Inspector 的来源和接口说明为准。
+3. 用顶部 `←` / `→` 或 `Ctrl+Z` / `Ctrl+Y` 撤销、恢复显示切换。源对象的选区按源身份保留；仅属于某种显示模式的抽头、汇合点或派生干线消失后，选区可能清除。
+
+`Gate symbols` 是 Single 与 Compare 共享偏好；`Connections` 分别保留 Single 和 Compare 的选择。在 Compare 中修改 `Connections` 会同时应用于 A/B，返回 Single 后使用原来的 Single 模式。切换时先准备完整新画布，Compare 两侧一起更新；若切换失败或被新操作取消，保留原画布与已生效设置，实际失败原因见 `Log`。
 
 ### 渐进式渲染与分组折叠退役说明
 
-- **分批渐进渲染**：当当前视图的可见节点与连线总数达到 `400` 时，自动启用可取消的分批 SVG 渲染，底部状态栏显示进度。拖拽或过渡预览帧中可临时省略装饰性跨线桥（wire bridge），完成后完整恢复所有桥接弧、标签与点击热区。
+- **分批渐进渲染**：当当前视图的可见节点与连线总数达到 `400` 时，自动启用可取消的分批 SVG 渲染，底部状态栏显示进度。拖拽或过渡预览帧中可临时省略接点或跨线装饰，完成后恢复相应标记、标签与点击热区；当前网表连接明确时使用接点圆点，歧义或旧几何使用跨线桥展示。
 - **分组折叠已退役**：结构分组折叠（Group collapse/expand）已退出产品路线；大图统一通过完整图、`Search-first` 或 `Focused` 局部图浏览（旧存档中的折叠字段仅作向后兼容忽略）。
 
 ---
@@ -65,6 +75,7 @@
 - 隐藏几何导线后，单元引脚标记、Inspector 连接详情、`Focused` 锥体追踪与重收敛逻辑分析均保持完整。
 - 隐藏后仍可通过顶部 `Search` 或相邻单元的 `Connections` 列表重新选中该 net 并勾选 `Route net` 恢复连线。
 - Compare 模式下 A/B 两侧独立维护各自的隐藏 net 集合。该设置支持视图历史、模块切换、Single 标签页刷新恢复、Golden 存取与 SVG 导出；执行 `Settings → Layout → Reset view overrides` 会一并恢复所有被隐藏 net 的布线。
+- 总线区间选区及显示用的 Split/Join 派生干线没有独立 `Route net` 开关。需要隐藏连线时，从 Connections 选择提供 `Net routing` 控件的真实 net；远程 `net route` 同样不支持单独关闭一个显示区间。
 
 ---
 
@@ -84,13 +95,16 @@
 
 ### 导出独立 SVG（`File → Export SVG`）
 
-Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focused 局部图）导出为自包含 `.svg` 文件，内嵌完整导线、跨线桥、标签、时序徽标与 CSS 样式，离线可用。Compare 模式下可在 `Show Path → Path information` 中导出所选 A 侧或 B 侧的 SVG。
+Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focused 局部图）导出为自包含 `.svg` 文件，内嵌完整导线、接点或跨线装饰、标签、时序徽标与 CSS 样式，离线可用。导出使用当前 `Connections`、`Gate symbols` 和时序显示策略。Compare 模式下可在 `Show Path → Path information` 中导出所选 A 侧或 B 侧的 SVG。
 
 ### Layout Golden 保存与加载
 
 - **`File → Save Golden`**：将当前 Single 模块名称、视图模式、Focused roots、扇入/扇出深度、所有节点位置/尺寸/实例覆盖、不布线 net 与导线路径保存为 Golden JSON（Compare 中不可用）。
 - **`File → Load Golden…`**：先载入对应网表后再加载 Golden JSON（在 Compare 中加载会退出对比并恢复对应的 Single 工作区）。
-- **Golden v5** 保存连接模式、投影版本和网表源码内容指纹。加载支持 v1～v5，并按当前网表重新计算连接。内容变更会在指纹校验时拒绝导入。只重命名文件时，内容相同的存档可继续使用。
+- **Golden v5** 保存连接模式、符号模式、投影版本和网表源码内容指纹。加载支持 v1～v5，并按当前网表重新计算连接。带指纹存档的内容不匹配时拒绝导入；只重命名文件时，内容相同的存档可继续使用。
+- **旧布局迁移**：旧版总线抽头/汇合点的坐标可能被跳过，其余兼容坐标继续使用。来自旧 Simple 等布局的坐标也要通过当前引擎与布线规则校验；若旧坐标无法合法布线、当前自动布局通过校验，则恢复自动布局并保留实例语义覆盖，`Log` 给出 `golden.geometry-reset`。自动布局同样无效时恢复失败。迁移坐标或跳过旧显示节点可见 `golden.projection-migrated`，不保证旧折线坐标原样重现。
+
+核对恢复时，可先在 Single 选择 `Buses` 和所需符号模式，等待布局完成后执行 `Save Golden`；再切成 `Bits`，通过 `Load Golden…` 载入刚保存的文件。Golden v5 会恢复保存时的连接与符号模式，再按当前规则生成画布。`Reset view overrides` 清除保存的位置等手工覆盖，返回当前模式的自动布局。
 
 > **注意**：Layout Golden（保存单模块几何布局与实例覆盖）与 `Cell Config`（保存可跨网表复用的单元类型语义）是两种独立 JSON 格式。
 
@@ -98,11 +112,13 @@ Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focus
 
 | 数据类型 | 存储位置 | 刷新标签页 | 关闭标签页 | 说明 |
 | --- | --- | --- | --- | --- |
-| 网表会话（网表、模块、Focused roots/深度、布局引擎/间距/符号、视口、手工微调、不布线 net） | `sessionStorage` | 自动恢复 | 自动清理 | 仅限当前标签页、当前站点地址 |
+| 网表会话（网表、模块、Focused roots/深度、布局引擎/间距/符号、连接模式、视口、不布线 net） | `sessionStorage` | 自动恢复 | 自动清理 | 仅限当前标签页、当前站点地址；Single 与 Compare 的连接模式分别保存 |
 | AIG 会话（同页多份 AIG、各图 Level 附件、活动图、Focused、高亮开关、视口） | `sessionStorage` | 自动恢复 | 自动清理 | 超出配额时清除旧存档防止误恢复 |
 | `Cell Config` 类型定义 | `localStorage` | 保留 | 保留 | 跨网表生效，可 JSON 导入导出 |
 | 工作台界面偏好（面板开关、宽度、最近页签） | `localStorage` | 保留 | 保留 | 按浏览器与站点地址（含端口）保存 |
 | Liberty `.lib` 库 | 页面内存 | **需重新加载** | 清除 | 不写入 `sessionStorage` 或 Golden |
+
+刷新通常先恢复 Single 画布；重新进入 Compare 时继续使用保存的 Compare 连接模式。需要跨标签页或跨机器保留手工位置、尺寸与实例覆盖时，使用 `Save Golden` 导出文件。
 
 ---
 

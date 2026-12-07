@@ -79,10 +79,41 @@ u0/ZN        0.825   0.814   -0.011   0.097   0.042   r      pin
 - **跨层级作用域隔离与转义名兼容**：
   - 支持多个源文件、任意顶层模块及显式 `occurrencePath` 下的严格层级时序隔离（多实例化子模块未指定具体 occurrence 时拒绝混合拼合不同实例引脚）。
   - 模块名精确匹配优先，并保持大小写和源文件归属。报告名称可用 `_`、`-`、`.`、`:` 包装完整的已知模块名；只有唯一候选且实际对象存在时才匹配。同名源文件、`Top` 与 `Top_copy` 等多候选不能靠去包装消歧，应改用精确模块名或实际实例路径。
-  - 允许顶层完整路径、中间模块相对路径与本模块短路径为同一实例的不同引脚补充时序；完整兼容 `a_q\[33\]` 方括号转义、未展开多比特总线回退、`\/` 转义斜杠及含 `:` 的转义实例名。
+  - 允许顶层完整路径、中间模块相对路径与本模块短路径为同一实例的不同引脚补充时序；支持 `a_q\[33\]` 方括号转义、整端口与显式切片、`\/` 转义斜杠及含 `:` 的转义实例名。多比特范围的覆盖与歧义边界见下文。
 - **`Inspector → Timing` 详情与徽标定制**：
   - 选中已匹配单元后，列出所有引脚的 `AT`、`RT`、`Slack`、最差引脚（`worst pin`）、最差裕量与违例状态；支持逐引脚/指标勾选画布 badge、调整挂载方位（左上/右上/左下/右下），点击 `Default badges` 一键恢复。
   - **缺时序漏配诊断**：若某颗单元未能匹配到时序，面板会展示与该实例相关的候选路径、因作用域或顶层歧义被过滤的记录及解析告警；点击 `Log cell timing details` 可将详情写入底部 `Process Log`（`Timing` 阶段）并导出 JSONL。名称候选歧义或预算超限分别显示 `timing.ambiguous-module-name`、`timing.module-name-budget` 告警，其他确定记录继续使用。
+
+### 多比特端口、区间时序与逐位核对
+
+`point` 可使用真实整端口名、位选或切片，如 `a`、`a[0]`、`a[3:1]`；用 `kind: port` 或文本的 `kind` 列明确指定端口。`kind: net` 的整线与切片记录仍表示其驱动源时序，并沿已确定的别名连接查找实际驱动。升序范围、非零下标、转义标量与向量位按源声明区分，不能只按画布标签猜测身份。
+
+可以用下面的小例子核对显示范围。先通过 `File → Netlist + Timing → Paste netlist…` 载入：
+
+```verilog
+module timing_bus_demo(input [3:0] a, output [3:0] y);
+  assign y = a;
+endmodule
+```
+
+再通过同一分组的 `Paste timing…` 导入：
+
+```text
+@module timing_bus_demo
+@unit ns
+point       slack   kind
+a           -0.2    port
+y[2:1]      -0.7    port
+```
+
+在默认 `Buses` 下，查看输入与输出端口的时序标记；再到 `Settings → Display → Connections` 切成 `Bits`，应看到 `a[3:0]` 的四个输入端口都带报告值，输出只有 `y[2]` 和 `y[1]` 带报告值。`y[3]` 与 `y[0]` 不会因显示为同一总线而获得时序。切回 `Buses` 后，端口标记是已有报告的汇总，不能据此认定每一位都有覆盖。
+
+核对区间时还需注意：
+
+- 多条逐位报告合并到一个总线端口时，按最差 Slack 选择完整记录；AT、RT 等值来自同一条记录，不能把总线徽标理解成各指标分别取极值。
+- 端口切片必须完整落在声明范围内。例如上例的 `a[4:3]` 越界，该条记录不接受，合法记录继续使用；`Log` 中的未匹配样本保留报告点名和行号。
+- 超宽紧凑总线的一小段不一定能证明整个物理引脚的时序。`partial-signal-range` 表示范围映射不完整，系统不会把片段的数值外推成整引脚时序；`multiple-net-drivers` 表示报告区间存在驱动冲突，不会随意选一个驱动挂载。
+- 显示切换不运行 STA，也不会为没有匹配报告的表达式算子补算延时或 Slack。发生范围或层次歧义时，打开底部 `Log`，筛选 `Timing`，展开 `timing.partial-match` 等记录，再复制或导出 JSONL 核对模块、Single/Compare 侧、未匹配样本与原因。
 
 ---
 
@@ -98,6 +129,13 @@ u0/ZN        0.825   0.814   -0.011   0.097   0.042   r      pin
 4. 点击顶部 `Single` 或 `Sync & cone → Return to Single` 返回单图模式（保持各自视口，不强制 Fit）。
 
 A/B 身份始终稳定：A 位于左侧（或上方），B 位于右侧（或下方）；`Inspector` 顶部明确标注 `A · Compare · <module>` 或 `B · Compare · <module>`。
+
+### 总线显示与 Single/Compare 的设置范围
+
+- **`Settings → Display → Connections`**：在 Compare 中选择 `Buses` 或 `Bits`，会同时更新 A/B 两侧；此设置与 Single 独立保存。例如先在 Single 使用 `Buses`，进入 Compare 改成 `Bits`，返回 Single 仍为 `Buses`，再次进入 Compare 则继续使用 `Bits`。
+- **`Gate symbols`**：Single 与 Compare 共享。涉及普通 MUX 选择端换边时，按当前引擎同步更新实际测量与导线，两侧准备完成后一起显示；失败时保留旧画布和原设置。
+- **历史与刷新**：顶部 `←` / `→` 或 `Ctrl+Z` / `Ctrl+Y` 可撤销和恢复连接/符号切换；刷新通常先恢复 Single，再进入 Compare 时恢复保存的 Compare 连接模式。显示模式改变不合并两侧各自的时序数据，范围匹配仍受上述源身份与作用域规则约束。
+- **Golden**：只保存 Single 工作区，包含其连接与符号模式；在 Compare 中 `Load Golden…` 会退出对比后恢复对应 Single。若要保存某一对比侧当前的显示结果，使用该侧 `Path information → Export SVG`。步骤与旧版坐标迁移见 [第 4 章](04-layout-routing-and-adjust.md#46-导出-svglayout-golden-与状态恢复)。
 
 ### 分屏方向与视口/点击同步
 

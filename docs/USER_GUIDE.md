@@ -1,8 +1,10 @@
 # Netlist Graph Builder 完整使用教程
 
-本教程面向使用 **Netlist Graph Builder** 阅读、追踪与对比门级结构化 Verilog 网表，以及离线浏览和分析 AIG 图的工程师。内容对应 `v1.8.0`；完整教程拆分为 **9 份分册**，便于按主题查阅与维护。
+本教程面向使用 **Netlist Graph Builder** 阅读结构化 Verilog 网表、多比特连接与表达式算子，以及离线浏览和分析 AIG 图的工程师。内容对应 `v1.8.0`；完整教程拆分为 **9 份分册**，便于按主题查阅与维护。
 
 - **网表默认布局与降级**：默认使用 `AnchorLayered`，失败时自动尝试一次 `ELK`。降级仅作用于本次操作。
+- **总线与算子跟做练习**：在 `Settings → Display → Connections` 切换 `Buses` / `Bits`，按 [第 3 章](guide/03-netlist-navigation-and-views.md) 的可粘贴示例核对 Split/Join 位序、表达式宽度和 GTECH 来源；Timing 区间核对见 [第 5 章](guide/05-timing-and-compare.md)。
+- **升级与下载**：[v1.8.0 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.0) 提供 Windows ZIP、Linux TAR.GZ 及各自的 SHA-256 校验文件，解压与升级步骤见 [第 1 章](guide/01-getting-started.md)。旧 Simple 首选项会迁移；需要保留手工几何时请先导出 Golden，恢复规则见 [第 4 章](guide/04-layout-routing-and-adjust.md)。
 - **独立 AIG 工作区**：使用本地离线 Graphviz（Viz.js / WASM）曲线布局，支持 ABC AIG DOT 与平坦两输入组合 BLIF、同页多份 AIG 切换、`.level` 层级与裕量报告、结构重汇聚与 XOR / XNOR / MUX 识别。
 - **通用源码单入口**：在仓库根目录直接执行 `./ngb`（Linux/macOS）或 `.\ngb.cmd`（Windows），无需 npm 自动探测 Node.js 18+ 或 Python 3.6+ 并原样透传参数，详见 [通用源码启动入口](UNIVERSAL_LAUNCHER.md)。
 - **Linux 单文件与构建**：关于 Linux 单文件二进制 `ngb`、CMake 嵌入构建与详细 Tcl 脚本说明，另见 [Linux 单文件启动器指南](LINUX_SINGLE_FILE_LAUNCHER.md)。
@@ -16,12 +18,12 @@
 | --- | --- |
 | [1. 安装、运行与界面总览](guide/01-getting-started.md) | 软件定位与能力边界、通用单入口 `./ngb` / `.\ngb.cmd` 与四端运行方式、工作台界面分区、左右面板隐藏/恢复与调宽、窗口宽度偏好、快捷键一览 |
 | [2. 导入设计、多文件合并、Liberty 库与 Cell Config](guide/02-import-and-libraries.md) | `File` 菜单、多文件追加与 `[filename]` 消歧、拖放与粘贴、批量失败保护、Verilog 语法与注释属性、Liberty（`.lib` / `.lib.gz`）大库加载/容量/耗时、Cell Config |
-| [3. 网表浏览、搜索、层次导航、Focused 与重收敛分析](guide/03-netlist-navigation-and-views.md) | 模块选择与层次树（`Hierarchy`）、双击 `hinst` 钻取、统一视图历史、顶部全局搜索、画布缩放平移与 `F` 居中、Inspector 五页签与跨父层连接、`Whole` / `Focused`（32 根）/ `Search-first` 大图流程、网表重收敛路径分析 |
+| [3. 网表浏览、搜索、层次导航、Focused 与重收敛分析](guide/03-netlist-navigation-and-views.md) | `Buses` / `Bits`、Split/Join 位序与算子宽度练习、Inspector 来源检查、模块与层次导航、搜索、视图历史、画布操作、`Whole` / `Focused` / `Search-first`、重收敛路径 |
 | [4. 布局引擎、显示选项、不布线 Net、Adjust 与导出恢复](guide/04-layout-routing-and-adjust.md) | `AnchorLayered` / `ELK` 布局与降级、Wire/Cell 间距与垂直引脚转角、`Show aliases` / `Fanout hubs` / `Gate symbols` / 渐进渲染、指定 Net 不布线（`Route net`）、`Adjust` 手工校准、SVG 导出、Layout Golden v5、会话恢复与持久化范围 |
-| [5. Timing 时序标注与 Compare 双模块对比](guide/05-timing-and-compare.md) | NGB Timing Format v1.0（列式/CSV/JSON、Net 驱动源回溯）、全局 `Metric` 与 `Threshold`、层级作用域隔离与漏配诊断、Compare 双模块对比（`A files` / `B files` 独立导入、分屏与视口/点击/roots 同步、差异高亮、同名 Output cone、对比统计） |
+| [5. Timing 时序标注与 Compare 双模块对比](guide/05-timing-and-compare.md) | NGB Timing Format v1.0、总线/切片 Timing 练习、最差记录汇总及冲突诊断、全局显示策略、层级隔离、Compare 配对与同步、连接模式的作用范围和差异高亮 |
 | [6. Show Path 路径追踪与逻辑级数](guide/06-show-path.md) | 跨 Netlist（Single/Compare）与 AIG 的多起点/多终点路径抽取、最短/最长逻辑级数报告（`Auto starts` / `Auto ends` / `From this start` / `Object levels`）、与 `Focused` 联动裁剪、Golden v5 保存、带摘要与 Compare 单侧导出 SVG、实战复现示例 |
 | [7. AIG 工作区完整指南](guide/07-aig-workspace.md) | DOT/BLIF 导入与同页多份 AIG 切换、Search-first 预筛选、`.level` 层级与裕量报告、图元与 BLIF 名称映射（`Names`）、`Logic View` / `Standard` 与连接/叠加层高亮、AIG `Focused`、重收敛与 XOR/XNOR/MUX 逻辑块识别、点相关查询、容量边界与动手练习 |
-| [8. SSH 远程工作台、命令行启动器与 EDA/Tcl 集成](guide/08-remote-workbench-and-eda.md) | SSH 端口转发与 `Open from server…`、终端 REPL（`ngb>` / `pages` / `use`）、182 条命令与 5 个简写、跨进程 `cmd` 与 `--async` / `job`、命令行启动参数与 `start`/`status`/`stop`、`ready` JSON 协议、`ngb.tcl` 接口 |
+| [8. SSH 远程工作台、命令行启动器与 EDA/Tcl 集成](guide/08-remote-workbench-and-eda.md) | SSH 配对与服务器文件、终端 REPL、182 条命令与 5 个简写、总线区间选择/连接检查练习、跨进程 `cmd` 与异步任务、启动/停止、`ready` 协议及 `ngb.tcl` |
 | [9. Process Log、终端日志、推荐工作流与常见问题](guide/09-logging-workflows-and-faq.md) | 浏览器 `Process Log` 与 `Diagnostics`（11 Phase、脱敏、JSONL 导出）、终端磁盘日志（轮转与 14 天清理）、六套典型工程推荐工作流、网表/Timing/Compare/Golden/界面/AIG 完整常见问题排查 |
 
 ---
@@ -37,6 +39,7 @@
 | 隐藏/恢复左右面板 | 面板标题 `‹ Hide` / `Hide ›`、上下文栏 `Navigator` / `Inspector` | [1.4](guide/01-getting-started.md#14-隐藏恢复与调整左右面板) |
 | 模块层次、统计、重收敛与路径 | 左侧 `Navigator` → `Hierarchy` / `Design` / `Analysis` / `Path`（AIG 含 `Objects` / `Names`） | [3.1](guide/03-netlist-navigation-and-views.md#31-模块选择与层次树导航) · [3.6](guide/03-netlist-navigation-and-views.md#36-分析当前子图的重收敛路径) · [6.1](guide/06-show-path.md#61-打开入口与指定端点) |
 | 对象连接、属性、分析、时序与调整 | 右侧 `Inspector` → `Connections` / `Attributes` / `Analysis` / `Timing` / `Adjust`（AIG 为 `Connections` / `Analysis` / `Source`） | [3.4](guide/03-netlist-navigation-and-views.md#34-inspector-五页签与跨层连接追踪) · [7.3](guide/07-aig-workspace.md#73-图元约定对象浏览与-blif-名称映射) |
+| 总线/逐位视图与算子符号 | `Settings → Display → Connections` 的 `Buses` / `Bits`；`Gate symbols` 的 `Rectangles` / `Conventional` | [第 3 章跟做练习](guide/03-netlist-navigation-and-views.md) · [4.3](guide/04-layout-routing-and-adjust.md#43-显示选项与大图渲染策略) |
 | 指定某条 net 不布线 | 选中线网后 `Inspector → Connections → Net routing` 取消勾选 `Route net` | [4.4](guide/04-layout-routing-and-adjust.md#44-指定-net-不布线net-routing) |
 | 显示、布局、时序、Liberty 与 Cell Config | 全局栏 `Settings` → `Display` / `Layout` / `Timing` / `Liberty` / `Cell Config`（AIG 为 `AIG overlays`） | [2.5](guide/02-import-and-libraries.md#25-liberty-标准单元库lib) · [2.6](guide/02-import-and-libraries.md#26-cell-config自定义单元类型配置) · [4.1](guide/04-layout-routing-and-adjust.md#41-布局引擎选择与自动降级) · [5.2](guide/05-timing-and-compare.md#52-全局时序显示策略) |
 | 聚焦根与扇入/扇出深度 | Focused 画布上方 `Roots`、`Fanin`、`Fanout` | [3.5](guide/03-netlist-navigation-and-views.md#35-wholefocused-与大图-search-first-视图) · [7.5](guide/07-aig-workspace.md#75-aig-focused-局部逻辑) |

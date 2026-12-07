@@ -26,14 +26,14 @@ Linux 构建机需具备 **CMake 3.16+**、支持 **C++17** 的编译器、**POS
 
 ```bash
 cmake -S . -B build/linux -DCMAKE_BUILD_TYPE=Release -DNGB_BUILD_TESTS=ON
-cmake --build build/linux --target ngb -j2
+cmake --build build/linux -j2
 ctest --test-dir build/linux --output-on-failure
 ./build/linux/native/ngb --help
 ./build/linux/native/ngb --licenses
 ```
 
 - **独立子目录构建**：也支持直接以 `native/` 作为顶层构建：`cmake -S native -B build/ngb`，此时生成的可执行文件位于 `build/ngb/ngb`。
-- **测试开关说明**：`NGB_BUILD_TESTS` 默认为 `OFF`。设为 `ON` 时，运行集成测试需要 **Python 3.6+**；若构建环境中可找到 `tclsh`，CMake 还会自动注册 Tcl 辅助脚本测试（缺少 `tclsh` 时不得将 Tcl 集成记为已验证）。`CTest` 套件完整覆盖 HTTP 服务、进程生命周期、Tcl 接口、CMake 增量重嵌入以及安装规则检查。
+- **测试开关说明**：`NGB_BUILD_TESTS` 默认为 `OFF`。设为 `ON` 时，上面的构建命令同时编译启动器与测试程序；若只构建 `--target ngb`，请勿直接将完整 CTest 套件记为已验证。运行集成测试需要 **Python 3.6+**；若可找到 `tclsh`，CMake 还会注册 Tcl 辅助脚本测试。`CTest` 覆盖 HTTP 服务、进程生命周期、Tcl 接口、CMake 增量重嵌入以及安装规则检查。
 - **静态资源自动嵌入**：`index.html`、`styles.css`、`src/**/*.js`、本地化的 `vendor/elkjs`、`vendor/graphviz`（含 WASM）以及开源许可证均在构建阶段自动打包嵌入 C++ 产物；对任何前端 JS 文件的新增、删除或修改都会自动触发重新嵌入。生成的资源清单与 C++ 源文件位于 `build/` 目录内（请勿手动编辑生成代码，亦不要将 `build/` 或 `dist/` 提交至 Git）。
 
 ---

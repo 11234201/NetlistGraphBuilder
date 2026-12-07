@@ -71,6 +71,30 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 --side B timing show a
 - **多页与侧别**：单页连接时可省略 `--page`，多页时建议显式传 `--page <ID>`；Compare 模式下用 `--side A` 或 `--side B` 指定目标侧。
 - **182 条公开命令与 5 个简写**覆盖全部工作台操作：服务与页面管理（`page` / `job`）、服务器目录与导入导出（`fs` / `files` / `design` / `timing` / `aig` / `level` / `export` / `golden`）、模块与导航（`module` / `search` / `history` / `viewport` / `panel`）、视图与布局（`view` / `focused` / `layout` / `display` / `adjust` / `net`）、时序/库/配置（`liberty` / `cell-config`）、对比与分析（`compare` / `path` / `analysis` / `log` / `diagnostics`）。完整命令清单见 [`docs/plans/remote_workbench_commands.md`](../plans/remote_workbench_commands.md)。
 
+### 选择和检查总线区间
+
+v1.8.0 的 `selection set`、`inspect show` 和 `inspect connections` 接受源信号的位或区间，例如 `net:a[7:4]`。下面在服务器的独立 shell 中创建小型测试网表并导入已配对的测试页 `p1`；将状态文件路径和页号换为启动输出中的实际值。若服务设置了 `--browse-root`，先进入该范围内的目录。对象名加引号，避免 shell 把方括号当作文件匹配符：
+
+```bash
+cat > ./bus-demo.v <<'VERILOG'
+module top(input [7:0] a, output [3:0] hi, lo);
+  assign hi = a[7:4];
+  assign lo = a[3:0];
+endmodule
+VERILOG
+ngb cmd --state-file "$HOME/ngb.state" --page p1 design open "$PWD/bus-demo.v"
+ngb cmd --state-file "$HOME/ngb.state" --page p1 selection set 'net:a[7:4]'
+ngb cmd --state-file "$HOME/ngb.state" --page p1 --json selection get
+ngb cmd --state-file "$HOME/ngb.state" --page p1 --json inspect show 'net:a[7:4]' --tab summary
+ngb cmd --state-file "$HOME/ngb.state" --page p1 --json inspect connections 'net:a[7:4]' --group load --page-number 1
+```
+
+选区回执保留 `net:a[7:4]`，负载查询只包含通往 `hi` 的连接，不包含 `lo`。切换画布上的 `Settings → Display → Connections → Buses / Bits` 后，仍按源信号身份解释该区间；当前命令目录没有单独切换 `Connections` 的 `display` 子命令。Compare 中先确认 A/B 已 Apply，并在上述对象命令中加 `--side A` 或 `--side B`。
+
+返回的 `selection` / `object` 对象也可作为 JSON 引用传回后续命令。引用携带的文档、版本、模块、层次 occurrence 和侧别用于校验所属工作区；切换设计或模块后应重新查询。过期引用返回 `STALE_REFERENCE`，不存在或与当前连接无匹配的范围返回 `OBJECT_NOT_FOUND`；被拒绝的 `selection set` 保留原选区。查询结果按现有连接的重叠区间返回，不能用查询成功替代完整声明范围校验。
+
+**可以检查区间，不代表可以单独关闭该区间的布线。** `net route <net> <on|off>` 只接受当前完整图中的实际 net。上例的 `a[7:4]` 是可检查的组合区间；执行 `net route 'a[7:4]' off` 会返回 `INVALID_ARGUMENT`，不写入布线覆盖。需要关闭布线时，先从 `inspect connections` 或 Inspector 核对实际 net 名，不要把显示主干的合成 ID 或临时区间当作独立线网。失败回执与日志的检查方法见 [Process Log](09-logging-workflows-and-faq.md#91-浏览器-process-log-与-diagnostics)。
+
 ### Liberty 大库加载与取消
 
 在已启动服务的 **`ngb>` 提示符内**直接输入工作台命令。以下 `REQUEST_ID` 需替换为第一条加载回执中的 `requestId`，`1200000` 表示最多等待 20 分钟：
@@ -179,7 +203,7 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 
 ## 8.5 EDA Tcl 辅助接口（`ngb.tcl`）
 
-仓库 `tools/eda/ngb.tcl` 及发布包根目录附带可复用 Tcl 封装，提供五个公共过程：
+仓库的 `tools/eda/ngb.tcl` 提供可复用 Tcl 封装。Windows 离线包将它放在根目录，Linux v1.8.0 归档保留 `tools/eda/ngb.tcl`；经 CMake 默认安装后位于 `<安装前缀>/share/netlist_graph_builder/ngb.tcl`。该封装提供五个公共过程：
 
 | Tcl 过程 | 作用 |
 | --- | --- |

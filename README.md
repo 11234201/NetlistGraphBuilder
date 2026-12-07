@@ -2,17 +2,18 @@
 
 Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE_FILE_LAUNCHER.md](docs/LINUX_SINGLE_FILE_LAUNCHER.md)。
 
-**Netlist Graph Builder** 是一个离线可用的门级结构化 Verilog 原理图浏览器（Gate-level Structural Verilog Schematic Browser）。在缺乏 Liberty（`.lib`）时序库与大型商业 EDA 工具的环境中，它能够直接解析网表、自动推断常见标准单元（cell）与引脚（pin）语义，并生成支持搜索、路径追踪与双模块对比的交互式 SVG 结构图。此外，内置独立的 AIG 工作区，支持离线浏览与分析 ABC AIG DOT 和平坦两输入组合 BLIF。
+**Netlist Graph Builder** 是一个离线运行的结构化 Verilog 原理图与 AIG 逻辑分析工作台。无需商业 EDA GUI 或 Liberty（`.lib`）库即可浏览门级网表、多比特连接与表达式算子，搜索源对象、追踪连接、查看时序报告并对比两个模块。独立 AIG 工作区支持 ABC AIG DOT 和平坦两输入组合 BLIF。
 
 - **v1.8.0** 新增紧凑多比特连接、总线/逐位视图及表达式算子，支持切片、拼接、复制和算子来源检查。符号切换同步更新实际引脚与布线，Single/Compare、选区导航和存档共用源身份；修复参数选位、总线分流与远程区间导航问题，并移除 Simple 布局引擎。[下载 Windows / Linux 版](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.0) · [更新日志](CHANGELOG.md)
-- **v1.7.5** BLIF 按源名称展示节点，支持以完整 `ci` 名匹配的 `newCiLv` 初始层级表格和 Inspector 附加字段。修复对称节点身份、旧存档恢复与导入分类；支持大 Liberty 文件分块读取，并修复 Focused 自反馈布局。[版本发布页](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.7.5) · [更新日志](CHANGELOG.md)
-- **v1.7.4** Show Path 默认打开宽报告，支持排序、筛选、连续浏览和复制列表，并修复定位与错误恢复。结构路径可贯穿寄存器、黑盒和子模块实例；改进单元类别识别、Compare 配对与层级时序匹配。更新公开示例及来源说明，当前发布目录包含 2,879 个精确单元类型。[版本发布页](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.7.4) · [更新日志](CHANGELOG.md)
-- **v1.7.3** 修复 Show Path 提前停止，内置识别 2,917 种标准单元，并通过 Cell Config `AUTO` 保留自动依赖。修复无效连接、向量切片和转义名称的识别问题；标准门符号仍为可选项，Simple 保持冻结。[更新日志](CHANGELOG.md)
-- **v1.7.2** 默认按服务用户权限浏览服务器目录，保留可选的 `--browse-root` 限制，并加固 Bash 源码归档的 LF 换行。包含通用源码入口、服务器文件选择器和 SSH 访问修复。[下载 Windows / Linux 版](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.7.2) · [更新日志](CHANGELOG.md)
-- **v1.7.1** 修复 Verilog 与时序导入、Compare 历史恢复、画布定位和启动器断连处理，并改善大图内存与交互响应。支持通过 SSH 转发在本地浏览器打开服务器文件，在启动终端继续输入命令，并用一个后端控制多个页面。用 `aig add` 可在同一页追加和切换多份 AIG；同时支持为 AIG 关联 `.level` 层级与裕量报告（主输入初始到达层级传播与逐点 AT / RT / Slack 报告），并在 `File` 菜单中按 `Netlist + Timing` 与 `AIG + Level` 配对分组。[下载 Windows / Linux 版](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.7.1) · [SSH 工作台](#ssh-工作台) · [AIG Level 规范](docs/design/aig_level_format_spec.md) · [更新日志](CHANGELOG.md)
-- **v1.6.3** 修复同一实例的 STA 记录因层级路径写法不同而漏配的问题。选中缺时序的 cell，可在 Inspector 的 Timing 页查看具体原因和报告位置。
-- **v1.6.2** 修复多文件 Global/Local 与多层 occurrence 上下文的时序隔离及多实例歧义保护，支持父模块视图子模块 `hinst` 展示 `kind: "port"` 引脚时序与整线总线最差位高亮，并兼容 `LocalDesign`、`a_q\[33\]`、`\/` 与含 `:` 的转义实例名，同时索引化 cell 查找以保证顺序无关与大模块性能。
-- **v1.6.1** 新增 Verilog 注释属性解析与 Inspector 分页，支持多文件网表/时序合并及 Compare A/B 独立导入，默认左右对比与副本自动配对，并将 Show Path 整合至左侧 Navigator。
+
+| 使用方式 | 下载或入口 | 首次启动 |
+| --- | --- | --- |
+| Windows 离线版 | [v1.8.0 ZIP](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.0/NetlistGraphBuilder-v1.8.0-win-x64.zip) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.0/NetlistGraphBuilder-v1.8.0-win-x64.zip.sha256) | 完整解压后双击 `NetlistGraphBuilder.exe`，保留同级 `app/` 与 `runtime/` |
+| Linux x64 离线版 | [v1.8.0 TAR.GZ](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.0/NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.0/NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz.sha256) | 解压后运行包内 `./ngb start --port 4173 --no-open` |
+| 源码运行 | 仓库根目录；已有 Node.js 18+ 或 Python 3.6+ | `./ngb --no-open`；Windows 用 `.\ngb.cmd --no-open`，无需 `npm install` |
+
+首次使用按 [安装与界面总览](docs/guide/01-getting-started.md) 操作；阅读总线和算子从 [网表浏览教程](docs/guide/03-netlist-navigation-and-views.md) 开始，远程服务器使用 [SSH 工作台教程](docs/guide/08-remote-workbench-and-eda.md)。历次变更见 [CHANGELOG](CHANGELOG.md)。
+
 - **默认布局引擎**：网表默认使用 `AnchorLayered`（物理锚点分层布局），失败时自动尝试一次 `ELK`。自动降级仅作用于本次操作。保存了旧 `Simple` 首选项的会话会迁移到 `AnchorLayered`。
 - **多比特连接和算子**：`Settings → Display → Connections` 提供默认的 `Buses` 与按预算展开的 `Bits`。算子支持矩形及 `Conventional` 显示。Inspector 可查看源位置、端口角色、求值宽度和连接宽度。[连接与视图](docs/guide/03-netlist-navigation-and-views.md)
 - **AIG 浏览**：从 `File → AIG + Level → Open AIG…`（或 `Open design…`）打开 ABC AIG DOT 或平坦两输入组合 BLIF，支持 `Add AIG file(s)…` 同页保留多份 AIG 并从顶栏切换；可同时或后续加载 `.level` 文件（`Open levels…` / `Paste levels…`）设定主输入初始层级并查看各点 AT / RT / Slack 层级报告。支持按映射名查找输入、输出和内部点，查看 XOR/XNOR 分解来源，并用多根 Focused 抽取局部逻辑。Standard、Logic View 和 SVG 导出共用当前展示范围。[AIG 使用说明](docs/guide/07-aig-workspace.md)
@@ -49,7 +50,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 | **离线 AIG 工作区** | `File → AIG + Level`、Navigator → `Analysis` | 在 Whole 或 Focused 中查看 Standard / Logic View 曲线图、当前子图重收敛与 XOR / XNOR / MUX，支持多图切换、Level 层级报告、对象追踪、刷新恢复和 SVG 导出。 |
 | **网表重收敛** | Navigator → `Analysis` | 列出当前可见逻辑内的分叉、汇合及两条独立路径，支持高亮、定位和详情。Compare 两侧各自计算。 |
 | **可隐藏的左右面板** | 面板标题 `Hide`、上下文栏 `Navigator` / `Inspector` | 两侧可分别隐藏或恢复，中央画布使用腾出的空间；Single、Focused 与 Compare 共用，保留当前阅读位置与缩放倍率。 |
-| **指定 Net 不布线** | `Inspector → Connections → Net routing` | 支持为 `clk`、`reset` 或任意选定线网单独关闭/恢复几何布线，同时完整保留引脚连接详情与 Focused 锥体追踪；Single 与 Compare 两侧独立生效。 |
+| **指定 Net 不布线** | `Inspector → Connections → Net routing` | 为图中的真实线网关闭/恢复几何布线，保留连接详情与 Focused 追踪；Single 与 Compare 两侧独立生效。仅用于查询的总线区间和派生 Split/Join 主干不提供独立布线覆盖。 |
 | **Liberty 标准单元库** | `Settings → Liberty`、拖放、粘贴与 `liberty load` | 加载、替换、取消和卸载 `.lib` / `.lib.gz`，文件及解压后各限 16 GiB、保留接口限 64 MiB；使用库方向和布尔 `function` 辅助推断，Single/Compare 共用。 |
 | **标准 STA 时序、层级隔离与漏配诊断** | `Settings → Timing`、`Inspector → Timing` 与全局输入 | 支持工业级标准 STA 表格与 JSON 格式、驱动源沿 `assign` 链回溯、多级 occurrence 与 `LocalDesign` 严格作用域隔离、父视图 `hinst` 引脚时序及转义名兼容；`Timing` 菜单提供 `Worst Slack`、`AT`、`RT`、`Delay`、`Slew`、`All` 与 `None` 及 `Threshold`；选中缺时序的 cell 可查看未匹配原因并一键写入 `Log`。 |
 | **Cell / Net 多根节点聚焦** | 顶部 `Search`、Inspector 操作区与 `Roots` 菜单 | 支持以 Cell 或 Net 作为聚焦根节点（最多保留 32 个）。点击未在当前画布绘制的搜索结果会追加为新 root 而不替换既有 roots；`Add to Focused` 为显式追加，`Replace roots` 为显式替换。 |
@@ -57,7 +58,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 | **可切换逻辑门符号** | `Settings → Display → Gate symbols` | 普通 MUX 在 `Rectangles` 下从左接入选择线，在 `Conventional` 下从顶接入，符号与导线同步更新。已验证的 GTECH 和明确映射的预映射 MUX 在两档都从顶接入。 |
 | **统一视图历史（View History）** | 顶部 `←` / `→`、`Ctrl+Z` / `Ctrl+Y`、`Alt+方向键` | 事务化记录并恢复模块切换、视图模式、Focused roots 与深度、选中项、视口缩放平移及手动布局调整。 |
 | **间距精确输入与垂直引脚转角** | `Settings → Layout` 与自动/手动布线 | `Wire spacing` 与 `Cell spacing` 支持滑块调节与数字直接输入（提交后自动吸附至最近的 4 的倍数）。连接顶部/底部引脚（top/bottom pin）的末段连线会预留可见转角，避免近距离折线重叠难辨。 |
-| **恢复校验、大图渐进渲染与日志** | Session、Layout Golden、渐进渲染与 `Log` | Golden v3/v4 采用内容指纹（fingerprint）校验网表一致性并恢复聚焦深度；批量导入支持网表依赖序列（Liberty → 网表 → 时序 → Golden）与 AIG + Level 智能配对。大图渐进渲染完成后完整恢复线桥（wire bridge）、标签与点击热区；浏览器与终端启动器分别提供结构化 JSONL 日志与 14 天自动清理。 |
+| **恢复校验、大图渐进渲染与日志** | Session、Layout Golden、渐进渲染与 `Log` | Golden v5 保存连接模式、源指纹及视图状态；批量导入支持 Liberty → 网表 → 时序 → Golden 与 AIG + Level 配对。渐进渲染完成后恢复连接点或线桥、标签与点击热区。浏览器日志可导出 JSONL，终端日志另有轮转与过期清理。 |
 
 ## 主要功能
 
@@ -79,7 +80,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 - **指定 Net 不布线（Net routing）**：在 `Inspector > Connections > Net routing` 取消勾选 `Route net`，可单独隐藏 `clk`、`reset` 等高扇出全局网络或指定线网的几何连线，同时完整保留引脚连接关系与 Focused 追踪能力。
 - **Adjust 手工校准模式**：支持拖拽微调节点位置，在 `Inspector > Adjust` 修改尺寸、实例显示属性与单实例引脚方向；释放鼠标后仅对受影响导线做局部正交重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向及不布线 net 覆盖，Compare 中同时作用于两侧。
 - **大图渲染优化**：支持渐进式分批渲染、高扇出中继节点（Fanout Hub）及低倍率缩放自动隐藏细节文字；后续性能演进均面向完整图与局部聚焦视图，不再使用结构分组折叠。
-- **Golden 快照与离线 SVG 导出**：通过 `File` 保存、校验并重载布局 Golden JSON，或导出带内嵌样式的独立 SVG。Single 使用 File 菜单导出。Compare 可从 A/B 侧的 Show Path 报告导出该侧 SVG。Golden 保存 Single 工作区，含路径查询时使用 v4。
+- **Golden 快照与离线 SVG 导出**：通过 `File` 保存、校验并重载布局 Golden JSON，或导出带内嵌样式的独立 SVG。Single 使用 File 菜单导出，Compare 可从 A/B 侧的 Show Path 报告导出该侧 SVG。当前 Golden v5 保存 Single 工作区的连接模式、投影版本、源指纹、路径查询与布局覆盖，并兼容读取 v1～v5。
 
 ### 模块对比、时序标注与工具链集成
 
@@ -107,13 +108,23 @@ npm run release:windows
 
 ### Linux 单文件启动器与 CMake 构建
 
-Release 提供 `NetlistGraphBuilder-v<version>-linux-x64` 单文件 ELF 可执行程序及 `.sha256` 校验文件；下载后执行 `chmod +x` 即可直接运行。该二进制在 Linux x86-64（glibc 2.35）环境下构建与验证，不承诺在 CentOS 7 或任意旧发行版上直接兼容。配套 Tcl 辅助脚本可从发布附件 `ngb.tcl` 下载，或直接取自仓库 `tools/eda/ngb.tcl`。
+v1.8.0 Release 提供 `NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz` 和对应的 `.sha256`。压缩包内含单文件 ELF `ngb`、`ngb.tcl`、示例、教程与许可证。下载两个文件到同一目录后执行：
+
+```bash
+sha256sum -c NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz.sha256
+tar -xzf NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz
+cd NetlistGraphBuilder-v1.8.0-linux-x64
+chmod +x ngb
+./ngb start --port 4173 --no-open
+```
+
+保持终端中的服务运行，并在浏览器访问终端输出的地址；服务器环境按 [SSH 工作台](#ssh-工作台) 转发端口。该二进制在 Linux x86-64（glibc 2.35）环境下构建与验证，运行时使用系统基础库；旧发行版可按下面的源码方式构建，或使用 Node/Python 源码入口。
 
 从源码构建 Linux 单文件启动器需要 CMake 3.16+、支持 C++17 的编译器与 POSIX threads；生成的二进制已内嵌全部前端源码、vendored ELK、Graphviz/Viz.js（含 WASM）与开源许可证，运行机器无需安装 Node.js、Python 或携带项目资源目录（仅依赖目标平台基础系统库与浏览器）：
 
 ```bash
 cmake -S . -B build/linux -DCMAKE_BUILD_TYPE=Release -DNGB_BUILD_TESTS=ON
-cmake --build build/linux --target ngb -j2
+cmake --build build/linux -j2
 ctest --test-dir build/linux --output-on-failure
 ./build/linux/native/ngb start --netlist ./examples/two_equivalent_style_modules.v --port 0 --no-open
 ```
@@ -223,7 +234,7 @@ Compare 模式同样支持收起左右面板，腾出的空间由 A/B 画布共�
 1. **载入设计与配套报告**：点击顶部 `File > Open design…`（可单选 Verilog / AIG 主文件，也可将 Verilog + Timing 或 AIG + Level 一同选中）、将文件直接拖入页面，或在页面空白处按 `Ctrl+V` 粘贴文本，均可快速加载；在 `File > Netlist + Timing` 与 `AIG + Level` 分组中还可通过 `Add design/timing/AIG file(s)…` 追加合并文件，或通过 `Open levels…` 为当前 AIG 附加 `.level` 报告。
 2. **代码片段直绘**：`File > Paste netlist…`、`Paste timing…`、`Paste AIG…`、`Paste levels…` 适合直接复制文本片段并立即应用，无需先保存为本地文件。
 3. **多文件智能识别与配对**：拖放与全局粘贴会自动区分 Liberty、Verilog 网表、AIG DOT/BLIF、AIG `.level`、Layout Golden 与时序日志；网表批次严格按“Liberty（如有）→ 网表 → Timing → Golden”的依赖顺序执行，AIG + Level 批次自动将 Level 绑定至对应 AIG（多份 AIG 时按同名文件主干配对）。
-4. **Golden 布局存取**：通过 `File > Save Golden` 保存当前模块的布局与手动微调结果；下次先载入相同网表，再点击 `File > Load Golden…` 即可恢复布局（Golden v3/v4 会自动校验目标模块名与网表内容指纹）。
+4. **Golden 布局存取**：通过 `File > Save Golden` 保存当前模块的布局与手动微调结果；下次先载入相同网表，再点击 `File > Load Golden…` 恢复。Golden v5 同时保存连接模式，恢复时核对模块与网表内容指纹；旧 Simple 存档按当前引擎重新计算有效几何。
 5. **层次化跳转**：双击画布中的子模块实例进入其模块上下文；也可通过 `Navigator > Hierarchy` 或全局 Search 选择模块。
 6. **模块实例树**：在 `Navigator > Hierarchy` 按模块/实例名筛选，查看实例路径并点击切换上下文；上下文栏显示当前模块和路径。
 
@@ -274,7 +285,7 @@ node tools/generate-large-example.mjs
 1. **布局引擎与降级**：`Layout` 默认选用 `AnchorLayered`，失败时尝试一次本地内置的 `ELK Layered (Experimental)`。主动取消会结束本次任务。
 2. **高扇出中继（Fanout hubs）**：默认开启，扇出数不少于 8 的同源线网会自动插入共享 hub 节点，显著减少长距离平行干线。
 3. **全图与聚焦策略**：结构分组折叠（Group-collapse）已退出产品路线；映射网表回归、性能优化与大图交互均围绕完整图、`Search-first` 与 `Focused` 局部图构建（旧存档中的折叠字段仅作向后兼容忽略）。
-4. **渐进式渲染**：当可见节点与连线总数达到 400 时，自动启用可取消的分批 SVG 渲染，底部状态栏实时显示渲染进度；渲染完成后会完整恢复所有跨线桥接弧（wire bridge）、线网标签与点击热区。
+4. **渐进式渲染**：当可见节点与连线总数达到 400 时，自动启用可取消的分批 SVG 渲染，底部状态栏实时显示渲染进度。完成后恢复完整几何、标签与点击热区：具有完整物理连接树的 AnchorLayered/ELK 网表使用连接点，歧义或旧式几何按线桥规则显示。
 5. **LOD 细节自适应**：当画布缩放倍率低于 `0.65` 时，自动隐藏引脚名、线网标签、单元元信息与时序徽标文字以保证流畅度，放大后自动恢复。
 6. **标签页会话保持**：当前网表与工作台状态自动保存在浏览器 `sessionStorage` 中；刷新同一标签页可无缝恢复网表、模块、聚焦状态与视口位置，关闭标签页后自动释放。
 7. **混合手工微调**：在 `AnchorLayered` 和 `ELK` 下均可开启 `Adjust` 拖拽节点，改动节点的关联导线会执行正交避障重布线。`Layout > Reset view overrides` 清除当前视图覆盖（含不布线 net），Compare 中作用于两侧。
@@ -302,11 +313,13 @@ npm run test:architecture
 npm run test:docs
 npm run test:launcher
 npm run test:remote-protocol
+npm run test:multibit-fixtures
 npm run test:mapped-cases
 ```
 
 - `npm test`：运行完整单元测试，覆盖语法解析（含注释属性）、Liberty 与无库推断、图模型提取、多文件合并、布局与正交布线、AIG 解析/Level 层级传播/分析/Graphviz 几何、时序标注与漏配诊断、远程工作台协议与命令目录、搜索、锥体分析、别名折叠、模块对比、会话持久化及 SVG 渲染。
 - `npm run test:aig` / `npm run test:liberty`：专项运行 AIG（DOT/BLIF 解析、Level 层级与裕量、多图集合、分析面板与 Graphviz 适配器）或 Liberty 库语义单元测试。
+- `npm run test:multibit-fixtures`：检查 10 个固定多比特样例在 `Buses` / `Bits`、AnchorLayered / ELK 下的 40 项组合；`npm run test:multibit-browser` 验证模式切换、算子、选区、Timing、Golden、SVG 与失败日志的浏览器流程。
 - `npm run test:liberty-stream-browser`：验证大库及 gzip 的真实命令行到浏览器导入、取消、旧库保护、Log/JSONL 和 Focused 自环。`npm run benchmark:liberty-stream` 测量实体大文件读取与解析；`benchmark:liberty-stream-browser` 通过 `NGB_LIBERTY_STREAM_SOURCE` 复用已有文件测完整导入，实测条件见 [大库教程](docs/guide/02-import-and-libraries.md#gb-级库的加载与耗时)。
 - `npm run test:aig-browser` / `npm run test:aig-structure` / `npm run test:aig-views`：在已配置浏览器驱动的测试环境中运行 AIG 工作台与 Level 导入、结构分析、Standard / Logic View 切换的真实浏览器回归；测试依赖不属于离线运行时。
 - `npm run test:remote-protocol` / `npm run test:remote-workbench` / `npm run test:remote-full`：验证 SSH 远程工作台控制协议、多页/多 AIG 会话与 182 条远程命令的端到端行为。
@@ -354,9 +367,9 @@ vendor/               本地化的第三方离线运行时资源（elkjs 与 Gra
 
 ## 当前已知限制
 
-- **Verilog 语法子集**：仅支持综合后常见的结构化门级 Verilog 子集，并非完整的 Verilog / SystemVerilog 编译前端（不支持行为级 `always`、宏展开或复杂参数化展开）。
+- **Verilog 语法子集**：支持结构化实例、连续赋值表达式、整数参数与连接区间，并非完整 Verilog / SystemVerilog 编译前端；行为级 `always`、宏及 `generate` 请先由上游工具展开。算子图表达结构依赖，不执行功能仿真或 STA。
 - **Liberty 支持边界**：可读取 `.lib` / `.lib.gz` 的接口与有限布尔语义，不执行 STA 或解析二进制 `.db`、`include_file`；源文件及解压后各限 16 GiB，保留接口和页面粘贴文本限 64 MiB。未知扩展、复杂 bus/bundle 与复杂 function 不承诺完整解释；缺库时仍可通过命名规则、`Cell Config` 或 `Adjust` 指定方向。
-- **超大图浏览策略**：深层 DAG 的 Balanced/Folded 折叠排布仍属暂缓的实验方向；当前针对大型模块优先通过 `AnchorLayered` / `ELK`、`Search-first` 与有限深度的 `Focused` 局部视图进行浏览，不再扩展结构分组折叠（group collapse）。
+- **超大图浏览策略**：优先使用 `Search-first` 与有限深度 `Focused`；`Bits` 展开受累计物化预算限制。结构分组折叠已退役，不属于当前浏览方式。
 - **启发式模块对比**：`Compare` 模式基于端口/线网名称、逻辑门类型及图统计特征提供启发式结构对比，不提供形式化等价性证明。
 - **AIG 支持范围**：ABC AIG DOT 与平坦零至两输入组合 BLIF 支持 Single 工作区的 Whole / Focused。AIGER、AIG Compare 和 Netlist 转 AIG 属于后续范围。
 

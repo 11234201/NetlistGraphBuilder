@@ -55,9 +55,44 @@
 
 ## 3.3 画布交互与居中放大
 
-在 `Settings → Display → Connections` 选择 `Buses` 或 `Bits`。默认 `Buses` 用粗线显示多比特连接。连续干线标注实际范围，例如 `w12[1:0]`，抽头标出 `[1]`、`[0]` 等成员。来自多个信号的拼接在目标引脚前按位序汇合，干线标出总位宽。点击抽头位号或分支可在 Inspector 查看该位或位段的驱动和负载。`Bits` 展开预算允许的位，超宽连接继续用紧凑段显示。
+### Buses / Bits：先看总线，再展开连接细节
 
-`Gate symbols` 可切换 `Rectangles` 和 `Conventional`。已验证的预映射 MUX 在两档均显示梯形，选择线从顶部接入。`Connections → Buses` 显示总线范围。算子的来源及接口状态可在 Inspector 的 `Attributes` 查看。
+在 `Settings → Display → Connections` 选择 `Buses` 或 `Bits`：
+
+- **`Buses`（默认）**：用粗线和范围标签表示多比特连接，例如 `a[7:0]`。需要分流时显示 **Split** 抽头，需要拼接时在目标端前显示 **Join**；不能证明为同一连续信号的主干显示总位宽，例如 `12 bit`。
+- **`Bits`**：展开预算允许的连接位，便于查看单个位的驱动、负载与交叉接线。超出位细节预算时保留可用紧凑连接并给出诊断；选择 `Bits` 不保证每根宽总线全部展开，也不会把加法、乘法等算子综合成门电路。
+
+Single 与 Compare 分别保存连接模式；在 Compare 中切换当前控件会更新 A/B 两侧。成功切换记入视图历史，可用 `←` / `→` 返回。切换需要重建显示图与布线时，等待底部状态栏完成；失败时保留上次提交的画布与连接模式，可在 `Diagnostics` 和 `Log` 查看原因。范围或预算诊断表示已知边界，不能据此认定某位没有连接。
+
+**动手练习：区分源位序与目的信号。** 通过 `File → Netlist + Timing → Paste netlist…` 导入以下内容，或保存为 `.v` 后用 `Open design…` 打开：
+
+```verilog
+module bus_walk(input [7:0] a, input [3:0] b,
+                output [7:0] swapped, output [11:0] joined);
+  assign swapped = {a[3:0], a[7:4]};
+  assign joined = {a, b};
+endmodule
+```
+
+1. 在 `Settings → Display` 取消 `Show aliases`，选择 `Connections → Buses`，然后点击 `Fit view`；标签太小时用滚轮放大。
+2. 找到输入 `a` 旁的 Split。抽头位号描述 **源端 `a` 的位区间**，分支信号名可以是 **目的端 `swapped` 的区间**。本例应按下表连接，不能把两边相同的数字直接配对。
+
+   | Split 源位区间 | 分支目的信号 |
+   | --- | --- |
+   | `a[7:4]` | `swapped[3:0]` |
+   | `a[3:0]` | `swapped[7:4]` |
+
+3. 点击 Split 节点的空白命中区，在 `Inspector → Connections → Bus Split / Bit mapping` 核对 `Bus bits`、`Signal` 和 `Connected`。点击抽头位号或分支导线则选中对应信号范围，可继续追踪其驱动与负载。
+4. 点击 `joined` 前的 Join。`Bus Join / Bit mapping` 中的 `Bus bits` 按 **目标端** 排列：`joined[11:4]` 来自 `a[7:0]`，`joined[3:0]` 来自 `b[3:0]`。表中的 `Signal` 可能沿用 alias 后的目的名称，用 `Connected` 一起核对真实端点。
+5. 切换 `Bits` 对照逐位连接，再切回 `Buses`。Split / Join 是显示接线对象，支持选中和 `Zoom to selection`，不能当作真实单元加入 Focused roots。导出的 SVG 使用同一套位号和连接展示，导出步骤见 [4.6](04-layout-routing-and-adjust.md#46-导出-svglayout-golden-与状态恢复)。
+
+### Gate symbols：外形与实际引脚侧向一起切换
+
+在 `Settings → Display → Gate symbols` 选择 `Rectangles` 或 `Conventional`。普通 MUX 与 RTL 三元表达式在前者中使用矩形、选择端从左侧接入，在后者中使用梯形、选择端从顶部接入；已验证的 GTECH / 明确预映射 MUX 在两档均为顶部选择端。切换影响实际布线，等待新图提交后再核对引脚。
+
+具有相应来源和已验证接口的算术、比较、移位及多比特位运算可使用圆形记号，如 `+`、`×`、`<<`；未知或接口不完整的候选保留矩形，并标出 `unverified` 或 `interface mismatch`。具体来源与宽度依据见 [Inspector](#34-inspector-五页签与跨层连接追踪)。
+
+### 缩放、平移与居中
 
 - **滚轮缩放**：以鼠标指针为中心缩放画布。系统根据画布实际宽高动态提升超宽/超高图的最大放大倍率上限（保证典型 `220px` 宽度的单元可放大至约 `440px`）。
 - **拖拽平移**：在空白区域按住鼠标左键拖动；平移距离严格按 SVG 实际等比例换算。**拖拽平移不会取消当前已选中导线或单元的高亮**，方便沿长线网拖动追踪；单击空白处才清除选中。
@@ -72,16 +107,37 @@
 
 ## 3.4 Inspector 五页签与跨层连接追踪
 
-单击画布中的 Cell、Port 或 Wire 后，右侧 Inspector 显示对象摘要（含完整名称、复制按钮与 Single / A / B 来源），并通过五个页签分层展示信息：
+单击画布中的 Cell、表达式算子、Port 或 Wire 后，右侧 Inspector 显示对象摘要（含完整名称、复制按钮与 Single / A / B 来源），并通过五个页签分层展示信息：
 
 1. **`Connections`**：
    - **Cell**：列出各引脚方向、连接的线网及相邻驱动/负载端点。
    - **Port**：列出端口方向、内部连接线网及相邻单元。
-   - **Net**：列出驱动源（driver）、所有负载（loads）、路径端点及 `Net routing` 布线开关（详见 [4.4 指定 Net 不布线](04-layout-routing-and-adjust.md#44-指定-net-不布线)）。
+   - **Net**：列出驱动源（driver）、负载（loads）与路径端点；真实可布线 net 提供 `Net routing` 开关，派生范围和合成接线主干不提供该开关（详见 [4.4 指定 Net 不布线](04-layout-routing-and-adjust.md#44-指定-net-不布线net-routing)）。
+   - **Split / Join**：列出接线对象的 `Bit mapping`，按源端或目标端位序逐项对照信号及相邻端点。
 2. **`Attributes`**：展示 Verilog 结构化注释属性（`Instance attributes` / `Port attributes` / `Net attributes`，折叠 `assign` 别名链时自动合并别名属性）；选中 `hinst` 时并列展示所引用模块的 `Module attributes`；在 `Definition & inference` 列出单元类型、推断的 `gate kind`、`inference source` 及 Liberty 原始布尔 `function`。
 3. **`Analysis`**：通过 `Traversal` 表格列出直接扇入/扇出目标、传递可达节点数与最大深度；对象参与当前可见子图的重收敛路径时展示 `Related reconvergence`。
 4. **`Timing`**：展示对象引脚时序、徽标方位定制与缺时序漏配诊断（详见 [5. Timing 时序标注与 Compare 双模块对比](05-timing-and-compare.md)）。
 5. **`Adjust`**：在开启 `Adjust` 模式时编辑单实例尺寸、显示属性与引脚方向覆盖（详见 [4.5 Adjust 手工校准](04-layout-routing-and-adjust.md#45-adjust-手工校准)）。
+
+### 动手查看表达式与 GTECH 算子
+
+导入下面的结构化网表，无需先加载 Liberty 或自定义 Cell Config：
+
+```verilog
+module operator_walk(input [7:0] a, b, input s,
+                     output [8:0] sum, output [7:0] mux, gtech_sum);
+  assign sum = a + b;
+  assign mux = s ? a : b;
+  ADD_UNS_OP u_add(.A(a), .B(b), .Z(gtech_sum));
+endmodule
+```
+
+1. 在画布选中 `sum` 对应的 `+` 算子，或在顶部搜索 `sum` 后选择类别为 `expression` 的结果。打开 `Inspector → Attributes → Definition & inference`，可看到 `Expression` 为 `a + b`、`Target` 为 `sum`，以及原始源码的行列位置。
+2. 展开 **`Inference details`** 查看完整证据。本例 `Widths` 为 `self 8-bit · evaluation 9-bit · connection 9-bit`：`self` 是按操作数自身得出的宽度，`evaluation` 包括此处赋值上下文要求的求值宽度，`connection` 是连接目标宽度。摘要还列出输入的 `zero-extend`；其他表达式可能有截断、符号扩展或未知宽度，需按实际记录解释，不能只凭输出位宽判断内部运算。
+3. 选中实例 `u_add`。其 `Origin` 显示 `GTECH operator`；详情保留 `Original type = ADD_UNS_OP`、命中的 `Profile`、`Interface`、`Confidence`、源码位置，以及各 `Pin` 的方向、角色、`actual` / `formal` 宽度和 signed 信息。`actual` 来自实际接线，`formal` 来自接口证据；没有证据的项会显示 unknown。
+4. 选中 `mux` 表达式，再切换 `Gate symbols` 两档，观察 `s` 的真实接入侧向；回到 `Attributes` 仍可查看原三元表达式与宽度。这与 `u_add` 的精确 GTECH 类型来源分开记录，不能因外形相似便推定来源相同。
+
+算子识别依据受支持的语法、精确类型或接口 profile；任意含 `ADD`、`MUX` 等字样的自定义类型不一定通过验证。已加载的模块定义、用户单元定义、Liberty 和内置库事实仍按其优先级生效。遇到 `unverified`、`mismatch`、`Width status = unknown/conflict` 时，先查看 `Diagnostic` / `Reason`、引脚角色与原连接，再按 [2.6 Cell Config](02-import-and-libraries.md#26-cell-config自定义单元类型配置) 补充有来源的定义。可证明的结构连接继续保留；`verified` 表示接口证据通过，不表示完成了功能仿真或等价验证。本工具也不执行完整行为级 RTL，语法边界见 [2.4](02-import-and-libraries.md#24-支持的-verilog-语法与注释属性)。
 
 **长表分页与连续追踪**：
 

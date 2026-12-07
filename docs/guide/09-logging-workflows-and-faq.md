@@ -22,6 +22,24 @@
   - 用户主动取消或过期的异步任务不记为当前操作错误。
   - 会话或 `Cell Config` 读写失败归入 `Persistence`（连续自动保存失败仅报告一次，恢复后记录 `Session saving recovered`）；配置已保存但刷新视图失败归入 `Render`；SVG / Golden / Cell Config 生成或下载失败归入 `Export`。
 
+### 显示切换失败时检查什么
+
+切换 `Connections → Buses / Bits` 或 `Gate symbols` 需要准备相应图形与布线。若本次准备或挂载失败，保留此前已成功显示的工作区，控件恢复到已提交的值；取消或被后一次切换替代的请求不会再追加错误。此时先查看状态栏，再打开 `Log` 中对应失败条目的详情：
+
+- 布局提供器失败可见 `operation=layout.provider`、`code=layout.provider-failed`；有降级机会时先记录降级，最终失败才表示本次切换未完成。
+- 场景挂载失败可见 `operation=render.mount`、`code=render.mount-failed`。
+- 显示切换的详情中核对 `setting`、拟切换的 `connectionMode` 或 `gateSymbolMode`、`view`、`documentId`、`requestId`、`jobId`（Compare 可为两侧 `jobs`）及 `outcome=retained-workspace`；`error` 保留原异常及可用的 stack / cause。
+
+展开详情后，可用 `Copy` 或 `Export` 保存同一份脱敏内容。导出前把 `Level` 和 `Phase` 改为全部，避免只带走当前筛选出的部分记录。已配对页面也可从服务器独立 shell 检查和导出；页号、状态文件及输出路径换为现场值：
+
+```bash
+ngb cmd --state-file "$HOME/ngb.state" --page p1 --json log list --level error --phase all
+ngb cmd --state-file "$HOME/ngb.state" --page p1 log filter --level all --phase all
+ngb cmd --state-file "$HOME/ngb.state" --page p1 log export "$PWD/netlist-process-log.jsonl"
+```
+
+`log list` 返回每条记录的 `sequence`，可用 `log detail SEQUENCE` 打开指定条目的页面详情。`log export` 将 JSONL 写到服务器路径；同名文件默认保留，确认替换时才加 `--overwrite`。若要由浏览器下载，改用 `log export --download`。远程对象命令被拒绝时，还应保留回执中的 `error.code` 与 `requestId`，并用 `selection get` 核对原选区；例如不存在的区间返回 `OBJECT_NOT_FOUND`，仅供检查的区间不能用于 `net route`，会返回 `INVALID_ARGUMENT`。
+
 ---
 
 ## 9.2 终端与启动器磁盘日志
@@ -70,7 +88,7 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 1. 点击上下文栏 `Adjust` 进入校准模式。
 2. 拖拽调整节点位置，或在 `Inspector → Adjust` 修改尺寸/属性/引脚方向，释放鼠标检查局部重布线。
 3. 再次点击 `Adjust` 退出校准，通过 `File → Save Golden` 导出 `.json` 快照。
-4. 日后复盘时先加载同一份网表，再通过 `File → Load Golden…` 完整还原视图、路径查询与微调坐标。
+4. 日后复盘时先加载同一份网表，再通过 `File → Load Golden…` 恢复视图、路径查询与兼容的微调坐标；旧投影或不可安全布线的坐标按 [Golden 升级规则](#timingcompare-与-golden) 迁移。
 
 ### 5. 对比优化前后的两个模块（Resyn vs. Flex）
 
@@ -102,6 +120,21 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 - **为什么点击搜索结果、`Add to Focused` 与 `Replace roots` 效果不同？**
   点击**已绘制**的搜索结果仅居中定位、不改 roots；点击**未绘制**的搜索结果自动**追加**为 root；`Add to Focused` 显式追加；`Replace roots` 显式清空旧集合仅保留当前选中项。上限 32 个 roots，跨模块搜索自动切换独立工作区。
 
+### 多比特连接与算子
+
+- **为什么多位端口只画一个节点，怎样逐位查看？**
+  `Settings → Display → Connections` 默认选 `Buses`，按声明合并多位 I/O，并以粗线、位宽和切片标签表达连接。选择 `Bits` 可查看预算允许的逐位连接；这会改变显示投影，不会把算术算子综合成标量门。搜索或选中的整端口、位和区间仍使用源身份，历史和 Inspector 可继续对应原信号。
+- **Split / Join 是否是新增逻辑，如何确认有没有接反位序？**
+  它们是总线拆分、拼接的展示接点，不增加逻辑级数。点击接点或相关导线，在 `Inspector → Connections` 核对引脚、位区间、信号与连接目标；隐藏 `Show aliases` 后仍保留可证明的位序映射。拼接中的低位由连接位置决定，不能只按标签里出现的数字推断。
+- **为什么名称像 `a[7:4]`，检查结果却是一个标量？**
+  Verilog 的转义名称 `\a[7:4] ` 可以合法表示一个完整标量名，区别于向量 `a` 的切片。检查原始声明和 Inspector 中的完整名称；远程对象解析优先保留实际存在的精确线网身份，不会强行把该标量解释成区间。
+- **巨大总线在 `Bits` 下没有全部展开，是连接丢失吗？**
+  详细显示受累计物化预算保护，超过预算会保留紧凑区间或带诊断的部分结果，不承诺逐位展开全部位宽。先切回 `Buses`，按所需位或小范围查询连接，结合 `Diagnostics` 检查预算或宽度未解析的原因；大设计继续优先使用 Search-first / Focused。
+- **区间能选中、能检查，为什么 `net route` 拒绝它？**
+  多个位合成的查询区间可能没有独立的实际 net。布线覆盖只作用于完整图中的真实线网；仅供检查的区间返回 `INVALID_ARGUMENT`，不会静默生成无效覆盖。参见 [远程总线区间示例](08-remote-workbench-and-eda.md#选择和检查总线区间)。
+- **切换 Buses / Bits 或符号后控件跳回原值，画布也没变？**
+  本次布局或挂载可能失败，原工作区被保留。查看状态栏和 [Log 详情及 JSONL](#显示切换失败时检查什么)；快速连续切换时，已取消的旧请求不会覆盖新工作区，也不会单独记作错误。
+
 ### Liberty 大库与长任务
 
 - **加载库时提示超过 16 MiB，GB 级 `.lib` 应该怎么打开？**
@@ -118,7 +151,11 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 - **Compare 中的红色虚线代表电路不等价吗？**
   **不是**。Compare 仅基于名称、方向、门类型与统计量做启发式结构提示，并非形式化等价验证（LEC）。
 - **为什么 Layout Golden 无法加载？**
-  请先载入对应网表。Golden v3～v5 校验领域、模块名与网表内容指纹。内容不匹配时，状态栏和 `Process Log` 会给出拒绝导入的原因。
+  请先载入对应网表。加载时校验 Golden 所带的领域、文档、源码身份与目标模块/层次 occurrence；源码不匹配时拒绝导入，原画布和历史保留，状态栏与 `Process Log` 给出原因。早期普通 Golden 可能缺少部分身份字段，仍按可用信息匹配并重新验证布局；Show Path Golden 必须带来源指纹。
+- **升级 v1.8.0 后为什么没有 Simple，旧会话还能打开吗？**
+  Simple 已移除，旧会话保存的 Simple 首选项在加载时迁移为 AnchorLayered，已保存的有效 ELK 选择保留。远程 `layout providers` 只列 AnchorLayered（`native-layered`）和 ELK（`elk-layered`）；显式请求 `layout provider simple-layered` 返回 `INVALID_ARGUMENT`。首选项迁移可在 Log 中看到 `layout.provider-preference-migrated`，无需手工修改存档。
+- **旧 Golden 已加载，为什么坐标或 Split / Join 外形变了？**
+  旧显示投影只保留仍可匹配的坐标，早期矩形总线接点按当前紧凑接点重建，迁移记录为 `golden.projection-migrated`。如果保存的几何无法满足当前布线约束，但当前自动布局有效，则跳过旧位置与尺寸、保留语义覆盖并恢复自动布局，记录 `golden.geometry-reset`。若自动布局也无有效结果则报告失败，不能把它当作成功恢复；迁移后核对画布，再另存新版 Golden。
 
 ### 界面、恢复与安全
 

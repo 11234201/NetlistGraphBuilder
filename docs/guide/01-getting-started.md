@@ -8,11 +8,12 @@
 
 ## 1.1 软件定位与能力边界
 
-**Netlist Graph Builder** 是一款离线运行的门级结构化 Verilog 原理图浏览器，同时内置独立的 AIG（And-Inverter Graph）浏览与逻辑分析工作区。
+**Netlist Graph Builder** 是一款离线运行的结构化 Verilog 原理图浏览器，支持门级实例、多比特连接与连续赋值表达式算子，同时内置独立的 AIG（And-Inverter Graph）浏览与逻辑分析工作区。
 
 **典型适用场景**：
 
 - 在缺乏 Liberty（`.lib`）库文件或商业 EDA 环境的条件下，直接解析综合（Synthesis）、重综合（Resyn）或 ECO 后的门级结构化 Verilog，自动推断常见逻辑门类型与引脚方向，生成交互式正交 SVG 原理图。
+- 通过 `Buses` / `Bits` 检查切片、拼接、复制及参数连接的位序，在 Inspector 核对表达式与已验证算子的来源、端口角色和位宽；练习见 [第 3 章](03-netlist-navigation-and-views.md)。
 - 从关键单元、线网或输出端口出发，向前（Fanin）、向后（Fanout）追踪指定层数的逻辑锥（Logic Cone），或用 `Show Path` 查看任意起点与终点间的逻辑路径及最短/最长逻辑级数。
 - 导入工业界标准列式或 JSON 时序报告（NGB Timing Format v1.0），在图元与面板中直观核对 `AT`、`RT`、`Slack`、`Delay`、`Slew` 与漏配原因。
 - 并排对比两个结构相近的模块（如优化前后版本），同步视口、聚焦根与同名输出逻辑锥，快速定位差异。
@@ -51,7 +52,14 @@ Windows PowerShell 或 CMD 使用：
 
 ### Windows 离线版
 
-1. 完整解压 `NetlistGraphBuilder-v<version>-win-x64.zip`（升级时请完整解压同一版本并核对 `.sha256` 校验值）。
+从 [v1.8.0 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.0) 下载 `NetlistGraphBuilder-v1.8.0-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
+
+```powershell
+Get-Content .\NetlistGraphBuilder-v1.8.0-win-x64.zip.sha256
+Get-FileHash .\NetlistGraphBuilder-v1.8.0-win-x64.zip -Algorithm SHA256
+```
+
+1. 完整解压 ZIP 到独立目录。
 2. 双击运行 `NetlistGraphBuilder.exe`。
 3. 程序会在 `127.0.0.1` 启动本地服务（默认端口 `4173`，占用时自动顺延）并自动打开默认浏览器。
 4. 使用期间请保留控制台启动窗口；按 `Ctrl+C` 或关闭窗口即可退出。
@@ -60,7 +68,24 @@ Windows PowerShell 或 CMD 使用：
 
 ### Linux 单文件启动器
 
-Release 提供 `NetlistGraphBuilder-v<version>-linux-x64` 单文件 ELF（已内嵌前端源码、vendored ELK、Graphviz/Viz.js WASM 与许可证），下载后 `chmod +x` 即可直接运行；也可通过 CMake 从源码构建。详见 [Linux 单文件启动器指南](../LINUX_SINGLE_FILE_LAUNCHER.md)。
+同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.0) 提供 `NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
+
+```bash
+sha256sum -c NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz.sha256
+tar -xzf NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz
+cd NetlistGraphBuilder-v1.8.0-linux-x64
+chmod +x ngb
+./ngb start --port 4173 --no-open
+```
+
+保持服务运行，在本机浏览器访问终端输出的地址；远程服务器先按 [SSH 教程](08-remote-workbench-and-eda.md#81-ssh-端口转发与服务器文件选择器) 转发端口。包内 `ngb` 是已嵌入前端与许可证的单文件 ELF，另附 `ngb.tcl`、示例与教程。运行依赖 Linux x86-64 的系统基础库；该包在 glibc 2.35 环境构建，旧系统可选择源码入口或自行构建，详见 [Linux 单文件启动器指南](../LINUX_SINGLE_FILE_LAUNCHER.md)。
+
+### 从旧版本升级
+
+1. 保留原始网表、时序和库文件；需要跨重启保留手工布局时先导出 `File → Save Golden`，共享单元定义则从 `Settings → Cell Config` 导出。
+2. 停止旧服务。Windows 完整解压新 ZIP，Linux 使用新包内的 `ngb`，不要将不同版本的启动器与资源混用。
+3. 重新启动后访问终端给出的实际 URL，并刷新或重新配对旧页面。面板偏好按浏览器与站点地址（含端口）隔离，Liberty 库需重新加载。
+4. 在 `Settings → Layout` 检查当前引擎：旧 Simple 首选项迁移到 AnchorLayered；旧 Golden 几何恢复与连接模式说明见 [第 4 章](04-layout-routing-and-adjust.md#46-导出-svglayout-golden-与状态恢复)。
 
 ### 直接指定 Node.js 或 Python 3 后端
 
