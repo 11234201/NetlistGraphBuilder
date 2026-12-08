@@ -19,7 +19,8 @@ export function projectNetlistBuses(graph, fullGraph = graph) {
   // A concatenation can supply a multi-bit pin exclusively from scalar nets.
   if (!graph.edges.some((edge) => edge.signalSpan?.width > 0) &&
       !graph.nodes.some(node => wholePortRange(node) || node.kind === "cell" &&
-        node.pinEndpoints?.some(endpoint => !endpoint.unresolved && endpoint.connectionIndex > 0))) return graph;
+        node.pinEndpoints?.some(endpoint => !endpoint.unresolved &&
+          (endpoint.connectionIndex > 0 || endpoint.compactConnection)))) return graph;
   const displayNodeIds = new Map(), nodes = [], nodesByDisplayId = new Map();
   const terminalAliases = new Map(), lanePositions = new Map(), groups = new Map();
   for (const node of graph.nodes) {
@@ -159,6 +160,7 @@ function terminalKey(nodeId, pin) {
 
 function mergeCellTerminals(node, aliases) {
   if (node.kind !== "cell" || !node.pinEndpoints?.length) return node;
+  const endpointByPin = new Map(node.pinEndpoints.map(endpoint => [endpoint.pin, endpoint]));
   const groups = new Map(), formalNames = new Map((node.ref?.pins || []).map((pin) =>
     [pin.pin, pin.pinDisplayName || pin.pin]));
   for (const descriptor of node.portDescriptors || []) {
@@ -166,19 +168,30 @@ function mergeCellTerminals(node, aliases) {
     if (!groups.has(raw)) groups.set(raw, []);
     groups.get(raw).push(descriptor);
   }
-  if ([...groups.values()].every((descriptors) => descriptors.length === 1)) return node;
+  if ([...groups.values()].every((descriptors) => descriptors.length === 1) &&
+      !node.pinEndpoints.some(endpoint => endpoint.compactConnection)) return node;
   const portDescriptors = [];
   for (const [raw, descriptors] of groups) {
     if (descriptors.length === 1) {
-      portDescriptors.push(descriptors[0]);
+      const [descriptor] = descriptors;
+      const endpoint = endpointByPin.get(descriptor.pin);
+      portDescriptors.push(endpoint?.compactConnection
+        ? { ...descriptor, busWidth: logicalPinWidth(descriptor) } : descriptor);
       continue;
     }
     const pin = formalNames.get(raw) || raw;
     for (const descriptor of descriptors) aliases.set(terminalKey(node.id, descriptor.pin), pin);
-    portDescriptors.push({ ...descriptors[0], pin, busWidth: descriptors.length,
+    const busWidth = descriptors.reduce((total, descriptor) => total + logicalPinWidth(descriptor), 0);
+    portDescriptors.push({ ...descriptors[0], pin, busWidth,
       logicalPins: descriptors.map((descriptor) => descriptor.pin) });
   }
   return { ...node, portDescriptors };
+
+  function logicalPinWidth(descriptor) {
+    const endpoint = endpointByPin.get(descriptor.pin);
+    const width = endpoint?.width ?? descriptor.busWidth ?? 1;
+    return (endpoint?.connectionRepetitions || []).reduce((bits, repeat) => bits * repeat.count, width);
+  }
 }
 
 function canMergeAdjacent(run, next) {

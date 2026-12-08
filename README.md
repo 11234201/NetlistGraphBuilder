@@ -331,6 +331,7 @@ npm run test:mapped-cases
 - `npm run test:docs`：校验核心文档与教程中的所有相对路径链接有效性。
 - `npm run test:launcher`：验证 Node.js 与 Python 启动器的 CLI 参数、状态文件及 HTTP 协议。
 - `npm run test:mapped-cases`：在 47 个真实综合映射网表（`tests/fixtures/mapped/`）上回归，默认跟随产品引擎（当前为 AnchorLayered / `native-layered`），可通过 `MAPPED_CASE_PROVIDER` 显式选择对照引擎。发布验收设置 `MAPPED_CASE_NO_COLLAPSE=1` 并执行 `npm run test:mapped-hard`，保留 45 秒与零硬违规门禁。
+- `npm run test:netlist-stages -- --manifest=<manifest.json> --report=<report.json>`：同一批 47 个设计的 `proc/coarse/mapped` 三阶段回归，逐位对照 Yosys JSON，并验证 Bus/Bits 下的严格布局及 SVG。生成方法和固定接口配置见[三阶段回归验收](docs/reports/netlist_stage_regression.md)。现有 `test:multibit-fixtures` 和 `test:multibit-browser` 继续覆盖专项边界。
 - 正式 `benchmark` 默认使用产品引擎并等待异步布局完成。可用 `BENCHMARK_PROVIDER` 显式选择活动引擎，mapped benchmark 优先读取 `MAPPED_BENCHMARK_PROVIDER`。
 - Linux 单文件启动器的 CMake、HTTP 生命周期、远程工作台任务与 Tcl 集成测试通过 `ctest --test-dir build/linux --output-on-failure` 独立运行。
 

@@ -14,7 +14,7 @@
 | 涉及范围 | 架构/设计中必须阅读的相关章节 | 按需扩展 |
 | --- | --- | --- |
 | Parser、IR、推断、图提取 | [架构](ARCHITECTURE.md) 的 `src/parser/`、`src/netlist/`、`src/infer/` 中受影响部分及 [数据模型核心不变量](ARCHITECTURE.md#数据模型核心不变量) | Skill 的 Parser 与图模型；层次、别名和 Focused 变化同时读对应展示契约 |
-| 总线、表达式与算子 | [多比特设计](design/multibit_netlist_design.md) 的连接区间、表达式宽度与工作区契约 | 先对照 `tests/fixtures/multibit/` 的原始输入。导线缺失检查连接区间和显示投影，算子降级检查语法或接口证据，跨模式选区检查 ObjectRef 映射 |
+| 总线、表达式与算子 | [多比特设计](design/multibit_netlist_design.md) 的连接区间、表达式宽度与工作区契约 | 先对照 `tests/fixtures/multibit/` 的原始输入。导线缺失检查连接区间和显示投影；Bits 细节预算耗尽后的拼接/复制检查 `connection_resolver.js` 的有界紧凑片段及 `multibit_compound_budget.test.js`。算子降级检查语法或接口证据，跨模式选区检查 ObjectRef 映射 |
 | Timing | [架构](ARCHITECTURE.md) 的 `src/timing/`；[时序格式规范](design/timing_format_spec.md) 的涉及格式 | Skill 的 Timing；显示变化另读 [设计规范](DESIGN_SPEC.md) 的相关交互 |
 | Layout、routing、测量 | [架构](ARCHITECTURE.md) 的 `src/layout/`、策略与子模块职责；[AnchorLayered 入口](../src/layout/anchor_layered/README.md) | Skill 的 Layout；[设计规范](DESIGN_SPEC.md) 的画布操作与原理图绘制；[Simple 移除验收](plans/multibit_netlist_implementation.md#p1d1-移除-simple) |
 | Render、canvas、UI | [架构](ARCHITECTURE.md) 的 `src/render/`、`src/ui/`；[设计规范](DESIGN_SPEC.md) 的对应交互及可访问性要求 | Skill 的 Render；若改变提交/取消，还读下面工作区边界 |

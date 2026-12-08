@@ -176,14 +176,20 @@ export function createSignalConnectionQuery(graph, options = {}) {
         match.proof = { kind: "boundary", ...(endpoint?.intervalProof || {}), ...(endpoint?.repeat ? { repeat: endpoint.repeat } : {}) };
       } else if (endpoint.detailed) {
         const values = lanes.get(slotKey(endpoint)) || [];
+        let projectedWidth = 0;
         for (let i = lowerBound(values, sourceLow); i < values.length && values[i].sequenceIndex <= sourceHigh; i++) {
-          if (++physicalCount > policy.maximumMatches) { report("signal.projection-budget", "Physical slot proof budget exceeded"); break; }
           const lane = values[i], position = lane.sequenceIndex;
-          const selected = mapPositions(match.source, match.requested, { left: position, right: position });
+          const width = lane.width ?? 1, last = position + width - 1;
+          // A compact lane represents a whole range on one displayed pin.
+          if (last > sourceHigh || lane.connectionRepetitions?.length) continue;
+          if (++physicalCount > policy.maximumMatches) { report("signal.projection-budget", "Physical slot proof budget exceeded"); break; }
+          const positions = match.source.left <= match.source.right ? { left: position, right: last } : { left: last, right: position };
+          const selected = mapPositions(match.source, match.requested, positions);
           match.projections.push({ nodeId: endpoint.nodeId, pin: lane.pin, rawPin: endpoint.rawPin, requested: selected,
-            source: { signalId: match.source.signalId, left: position, right: position } });
+            source: { signalId: match.source.signalId, ...positions } });
+          projectedWidth += width;
         }
-        match.proof = { kind: match.projections.length === intervalWidth(match.source) ? "exact-slot" : "boundary" };
+        match.proof = { kind: projectedWidth === intervalWidth(match.source) ? "exact-slot" : "boundary" };
       } else if (slot && sourceLow === slot.left && sourceHigh === slot.right &&
           !unresolvedSlots.has(slotKey(endpoint))) {
         if (++physicalCount <= policy.maximumMatches) {

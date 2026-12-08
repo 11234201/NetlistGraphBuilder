@@ -7,6 +7,7 @@ import { compactSignalDisplayKey } from "./compact_signal_display.js";
 
 export const MAX_CONNECTION_VECTOR_WIDTH = 65536;
 export const DEFAULT_MAXIMUM_MATERIALIZED_BITS = 4096;
+export const MAXIMUM_COMPACT_CONNECTION_SEGMENTS = 4096;
 const namedLogicConstants = new Map([["LOGICAL_0", "1'b0"], ["LOGICAL_1", "1'b1"]]);
 
 // This decoder is the compatibility boundary for old, hand-built IR. New
@@ -332,12 +333,20 @@ export function createModuleConnectionResolver(module, options = {}) {
       }
     }
   };
-  const project = (request) => {
+  const project = (request, compactCompoundPin = false) => {
     if (request.endpoints) return request.endpoints;
     const sequence = request.presentationSequence || request.sequence;
     if (sequence.kind === "empty") return request.endpoints = [];
     const failure = sequence.reason || (sequence.width === null ? "unsupported-pin-expression" : !request.allowed ? "bit-detail-budget" : null);
     if (failure) {
+      if (compactCompoundPin && failure === "bit-detail-budget" && ["concat", "repeat", "slice", "fill", "literal"].includes(sequence.kind)) {
+        const compact = compactConnectionEndpoints(sequence);
+        if (compact) {
+          report("vector-width-limit", sequence, failure, { width: sequence.width, maximumMaterializedBits,
+            compactSegments: compact.length });
+          return request.endpoints = compact;
+        }
+      }
       const declaredRange = declarations.get(sequence.rootName)?.range;
       if (failure !== "bit-detail-budget" || sequence.kind !== "reference" ||
           !sequence.scalar && !declaredRange) {
@@ -358,6 +367,46 @@ export function createModuleConnectionResolver(module, options = {}) {
     materializedBits += request.cost;
     return request.endpoints = result.map((endpoint, index) => ({ ...endpoint, sequenceIndex: index }));
   };
+  // A compound source does not become disconnected when the optional bit
+  // detail budget is full. Keep one slot per source segment and retain repeat
+  // provenance; neither vector width nor repeat count controls this work.
+  function compactConnectionEndpoints(sequence) {
+    const result = [], pending = [{ sequence, position: 0, repetitions: [] }];
+    let work = 0;
+    for (let cursor = 0; cursor < pending.length; cursor++) {
+      if (++work > MAXIMUM_COMPACT_CONNECTION_SEGMENTS) return null;
+      const entry = pending[cursor];
+      const queried = querySignalSequence(entry.sequence, { maximumSegments: MAXIMUM_COMPACT_CONNECTION_SEGMENTS - work + 1 });
+      if (queried.issue) return null;
+      for (const { segment, sequencePosition } of queried.runs) {
+        const position = entry.position + sequencePosition;
+        if (segment.kind === "repeat") {
+          if (pending.length + result.length >= MAXIMUM_COMPACT_CONNECTION_SEGMENTS) return null;
+          pending.push({ sequence: segment.item, position,
+            repetitions: [...entry.repetitions, { count: segment.count, width: segment.item.width }] });
+          continue;
+        }
+        if (result.length >= MAXIMUM_COMPACT_CONNECTION_SEGMENTS) return null;
+        const common = { ...segment, materializationLimited: true, compactConnection: true, sequenceIndex: position,
+          ...(entry.repetitions.length ? { connectionRepetitions: entry.repetitions } : {}) };
+        if (segment.kind === "reference" && !segment.reason) {
+          const declared = declarations.get(segment.rootName)?.range;
+          const compactRange = !segment.scalar && (!declared || segment.left !== declared.msb || segment.right !== declared.lsb);
+          const signalId = netKey(segment.rootName);
+          result.push({ ...common, name: compactRange ? compactSignalDisplayKey(signalId, segment.left, segment.right) : signalId,
+            displayName: compactRange ? `${segment.rootDisplayName || segment.rootName}${segment.escapedRoot ? " " : ""}[${segment.left === segment.right ? segment.left : `${segment.left}:${segment.right}`}]`
+              : segment.rootDisplayName || segment.rootName,
+            compactRange, ...(compactRange && segment.width === 1 ? { bitIndex: segment.left } : {}) });
+        } else if (["literal", "fill"].includes(segment.kind) || segment.kind === "slice" && segment.item.kind === "literal") {
+          const name = segment.kind === "literal" ? segment.name : segment.kind === "fill" ? `{${segment.width}{1'b${segment.digits}}}`
+            : `${segment.item.name}@${segment.start}:${segment.width}`;
+          const identity = declarations.has(name) && netKey(name) === name ? qualification + name : name;
+          result.push({ ...common, name: identity, displayName: name, literal: true, literalSequence: segment });
+        } else return null;
+      }
+    }
+    return result.toSorted((left, right) => left.sequenceIndex - right.sequenceIndex);
+  }
   const getPinRequest = (pin) => {
     if (!pinRequests.has(pin)) {
       const request = { sequence: resolve(getPinConnectionStructure(pin)), endpoints: null };
@@ -397,7 +446,7 @@ export function createModuleConnectionResolver(module, options = {}) {
     getPinEndpoints(pin) {
       const request = getPinRequest(pin);
       if (request.pinEndpoints) return request.pinEndpoints;
-      const references = project(request), pinName = pin.pinDisplayName || pin.pin;
+      const references = project(request, true), pinName = pin.pinDisplayName || pin.pin;
       return request.pinEndpoints = references.map((reference, index) => ({ ...reference,
         pin: references.length > 1 || pin.connection?.kind === "concat" ? `${pinName}{${references.length - 1 - index}}` : pinName,
         rawPin: pin.pin, pinDisplayName: pinName, connectionIndex: index }));

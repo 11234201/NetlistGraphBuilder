@@ -197,6 +197,30 @@ test("whole buses preserve compact edges and scalar inputs reuse their graph", (
   assert.equal(projectNetlistBuses(scalar), scalar);
 });
 
+test("bus projection counts compact source widths and repetitions instead of display slots", () => {
+  for (const [connection, width, slots] of [["{a[3:1],b}", 4, 2], ["{32768{a[1:0],b}}", 98304, 2], ["{65536{b}}", 65536, 1]]) {
+    const module = parseVerilog(`module top(input [2047:0] a,input b,output [2047:0] y,output z);
+      OP_BUF u(.A(a),.Y(y)); OP_AND v(.A(${connection}),.B(1'b1),.Y(z)); endmodule`).modules[0];
+    const cellConfig = { kind: "netlist-cell-config", version: 1, cells: {
+      OP_BUF: { gateKind: "BUF", pins: { A: "input", Y: "output" } },
+      OP_AND: { gateKind: "AND", pins: { A: "input", B: "input", Y: "output" } }
+    } };
+    const graph = buildSchematicGraph(module, { connectionMode: "bits", cellConfig });
+    const before = structuredClone(graph);
+    const compact = graph.nodes.find(node => node.ref?.instance === "v").pinEndpoints.filter(endpoint => endpoint.rawPin === "A");
+    assert.equal(compact.length, slots);
+    assert.ok(compact.every(endpoint => endpoint.compactConnection && !endpoint.unresolved));
+    const projected = projectNetlistBuses(graph);
+    const port = projected.nodes.find(node => node.ref?.instance === "v").portDescriptors.find(port => port.pin === "A");
+    assert.equal(port.busWidth, width);
+    const join = projected.nodes.find(node => node.busAdapter?.nodeId === "cell:v" && node.busAdapter.pin === "A");
+    assert.equal(join?.busWidth, slots > 1 ? width : undefined);
+    assert.deepEqual(graph, before);
+    const permuted = projectNetlistBuses({ ...graph, nodes: graph.nodes.toReversed(), edges: graph.edges.toReversed() });
+    assert.equal(permuted.nodes.find(node => node.ref?.instance === "v").portDescriptors.find(port => port.pin === "A").busWidth, width);
+  }
+});
+
 test("adjacent lanes preserve the declared ascending source ordering", () => {
   const graph = makeGraph("module t(input [0:3] a,output [3:0] y); BUF u (.A(a[0:3]),.Y(y)); endmodule");
   const displayed = projectNetlistBuses(normalizeGraphAliases(graph, { showAliases: false }));

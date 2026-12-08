@@ -27,6 +27,7 @@
     "test:docs": "node tools/check_docs_links.mjs",
     "test:architecture": "node tools/check_architecture.mjs",
     "test:mapped-cases": "node tools/test-mapped-cases.mjs",
+    "test:netlist-stages": "node tools/test_netlist_stages.mjs",
     "test:mapped-hard": "node tools/test-mapped-cases.mjs --hard",
     "benchmark": "node tools/benchmark-large.mjs",
     "benchmark:aig": "node tools/benchmark-aig.mjs",

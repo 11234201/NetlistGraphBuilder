@@ -563,7 +563,8 @@ function createImplicitDriver(module, graph, addNode, net, overrides, makeNodeId
     label: displayName,
     title: constant ? "CONST" : "IMPLICIT",
     order: -1,
-    ref: { name: net, displayName, ...(endpoint?.rootName ? { rootName: endpoint.rootName } : {}) }
+    ref: { name: net, displayName, ...(endpoint?.rootName ? { rootName: endpoint.rootName } : {}),
+      ...(constant && endpoint?.literalSequence ? { literalSequence: endpoint.literalSequence } : {}) }
   });
   applyNodePropertyOverrides(node, overrides);
 

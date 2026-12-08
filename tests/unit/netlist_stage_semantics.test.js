@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createYosysStageCellConfig, verifyNetlistStageSemantics, verifyStageGraphSemantics } from "../../tools/netlist_stage_semantics.mjs";
+
+const source = String.raw`module tc(input signed [1:0] a, input [0:1] b, output [1:0] y);
+wire [1:0] t;
+\$add #(.A_SIGNED(0), .B_SIGNED(0), .A_WIDTH(2), .B_WIDTH(2), .Y_WIDTH(2)) u
+  (.A({a[0], a[1]}), .B(b), .Y(t));
+assign y = t;
+endmodule`;
+const oracle = {
+  ports: { a: { direction: "input", bits: [2, 3] }, b: { direction: "input", bits: [4, 5], upto: 1 }, y: { direction: "output", bits: [6, 7] } },
+  netnames: { a: { bits: [2, 3], signed: 1 }, b: { bits: [4, 5], upto: 1 }, y: { bits: [6, 7] }, t: { bits: [6, 7] } },
+  cells: { u: { type: "$add", parameters: Object.fromEntries(Object.entries({ A_SIGNED: 0, B_SIGNED: 0, A_WIDTH: 2, B_WIDTH: 2, Y_WIDTH: 2 }).map(([name,value]) => [name, value.toString(2).padStart(32, "0")])),
+    port_directions: { A: "input", B: "input", Y: "output" }, connections: { A: [3, 2], B: [4, 5], Y: [6, 7] } } }
+};
+const options = { cellConfig: createYosysStageCellConfig() };
+
+test("three-stage semantic oracle verifies signed declarations, ascending ranges, concat order, parameters and Bus/Bits facts", () => {
+  const before = structuredClone(oracle), result = verifyNetlistStageSemantics(source, oracle, options);
+  assert.equal(result.metrics.pinBits, 6);
+  assert.equal(result.metrics.portBits, 6);
+  assert.equal(result.metrics.assignBits, 2);
+  assert.equal(result.metrics.operators, 1);
+  assert.deepEqual(oracle, before);
+});
+
+test("three-stage semantic oracle rejects a reversed pin bus even when widths match", () => {
+  assert.throws(() => verifyNetlistStageSemantics(source.replace("{a[0], a[1]}", "a"), oracle, options), /ordered connection bits/);
+});
+
+test("three-stage semantic oracle rejects width, signedness and parameter changes", () => {
+  assert.throws(() => verifyNetlistStageSemantics(source.replace("input signed [1:0]", "input signed [2:0]"), oracle, options), /port width/);
+  assert.throws(() => verifyNetlistStageSemantics(source.replace("input signed", "input"), oracle, options), /declaration signedness/);
+  assert.throws(() => verifyNetlistStageSemantics(source.replace(".A_WIDTH(2)", ".A_WIDTH(3)"), oracle, options), /parameter value/);
+});
+
+test("three-stage semantic oracle rejects an alias swap and missing graph alias", () => {
+  assert.throws(() => verifyNetlistStageSemantics(source.replace("assign y = t", "assign y = {t[0],t[1]}"), oracle, options), /alias bit mapping/);
+  const result = verifyNetlistStageSemantics(source, oracle, options);
+  const graph = structuredClone(result.graphs.bus);
+  graph.signalConnections.aliases = [];
+  assert.throws(() => verifyStageGraphSemantics(graph, result.module, oracle, options), /lost alias/);
+});
+
+test("three-stage semantic oracle rejects changed graph direction and physical slot connection", () => {
+  const result = verifyNetlistStageSemantics(source, oracle, options);
+  const wrongDirection = structuredClone(result.graphs.bus);
+  wrongDirection.nodes.find(node => node.ref?.instance === "u").pinDirections.A.direction = "output";
+  assert.throws(() => verifyStageGraphSemantics(wrongDirection, result.module, oracle, options), /graph pin direction/);
+  const wrongSlot = structuredClone(result.graphs.bus);
+  wrongSlot.signalConnections.loads.find(record => record.endpoint.rawPin === "A").endpoint.sequencePosition = 1;
+  assert.throws(() => verifyStageGraphSemantics(wrongSlot, result.module, oracle, options), /physical terminal bits/);
+  const wrongWidth = structuredClone(result.graphs.bus);
+  wrongWidth.nodes.find(node => node.ref?.instance === "u").operatorInfo.ports[0].actualWidth = 3;
+  assert.throws(() => verifyStageGraphSemantics(wrongWidth, result.module, oracle, options), /displayed operator width/);
+  const missingEdge = structuredClone(result.graphs.bus);
+  missingEdge.edges = missingEdge.edges.filter(edge => edge.targetPin !== "B");
+  assert.throws(() => verifyStageGraphSemantics(missingEdge, result.module, oracle, options), /missing display edge/);
+  const wrongSource = structuredClone(result.graphs.bus);
+  const cell = wrongSource.nodes.find(node => node.ref?.instance === "u");
+  const edge = wrongSource.edges.find(edge => edge.source === cell.id);
+  edge.sourcePin = "B";
+  assert.throws(() => verifyStageGraphSemantics(wrongSource, result.module, oracle, options), /display edge direction/);
+});
+
+test("three-stage semantic oracle preserves constant lanes and catches swapped constant edge", () => {
+  const withConstant = structuredClone(oracle);
+  withConstant.cells.u.connections.B = [4, "1"];
+  const result = verifyNetlistStageSemantics(source.replace(".B(b)", ".B({1'b1,b[1]})"), withConstant, options);
+  const graph = structuredClone(result.graphs.bus);
+  graph.nodes.find(node => node.kind === "constant").ref.name = "1'b0";
+  assert.throws(() => verifyStageGraphSemantics(graph, result.module, withConstant, options), /different physical bits/);
+});

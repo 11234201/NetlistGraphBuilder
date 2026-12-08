@@ -1,0 +1,102 @@
+# 47 个设计的三阶段回归验收
+
+日期：2026-12-08；服务器复验跨至 2026-12-09。扩展既有回归，不改变运行时输入契约。原始 RTL 的来源说明见
+[mapped fixtures](../../tests/fixtures/mapped/README.md)。
+
+## 范围与验收
+
+- 同一批 47 个 case ID 各导出 `proc`、`coarse`、`mapped`，共 141 个阶段输入。
+  `proc` 已转换过程块；`coarse` 保留 techmap 前的字级单元；`mapped` 完成 Nangate 映射。
+- 导出结构 Verilog 和同阶段 Yosys JSON。固定工具、RTL、库和产物的 SHA-256，禁止覆盖旧运行。
+- Parser/连接解析器逐位对照独立 JSON，包括声明宽度、方向、signed、实例参数、pin 位序、
+  常量、切片、拼接与 alias。图的物理端点及 Bus/Bits 连接事实必须一致。
+- 中间阶段使用固定的 Yosys 0.53 内部单元接口配置，不从被测 JSON 临时推断方向，
+  不以黑盒全通过代替算子覆盖。最终阶段配对实际 Liberty。
+- 所有阶段执行 Whole 全图、Bus/Bits 严格布局和 SVG 生成，默认 provider 跟随
+  `DEFAULT_LAYOUT_PROVIDER_ID`，保留显式覆盖。不得 fallback 掩盖失败。
+- 保留 checked-in 47 个 mapped fixtures 与现有多 bit 专项测试；生成的网表、JSON、日志、
+  报告留在服务器 `dc_runs/`，仓库保存稳定生成器和门禁。
+
+## 失败边界
+
+生成器按 case/stage 记录非零退出、超时和原始异常，保留失败尝试。
+runner 在拥有进程生命周期的边界记录有界 Process Log（operation/code、case/stage/mode/provider、
+原始 error/stack/cause），导出同一 JSONL。缺失/重复身份、hash 不符、子进程失败、超时、
+无效 JSON、错误 provider、未完成布线及几何违规均失败；不允许部分矩阵声称全量通过。
+本任务不改变浏览器操作流程，日志详情及 JSONL 在 CLI 边界验证。
+
+## 结果
+
+远端工作目录：`mfs-remote:/home/wzh/my_code/netlistGraphBuilder/netlist_stages_20261208`。
+使用服务器已有 RTL、Yosys 0.53 和 Nangate45 库，无需新增运行时依赖：
+
+```sh
+python3 tools/synthesize_netlist_stages.py \
+  --yosys /home/wzh/software/yosys_install/yosys \
+  --rtl-root /home/wzh/my_code/netlistGraphBuilder/liberty_synthesis_20261110/dc_runs/local_resyn_ut_yellow_cases_v6/yellow \
+  --library /home/wzh/open_source/ngb_liberty_synthesis_20261110/nangate45.lib \
+  --output dc_runs/generated --jobs 2
+npm run test:netlist-stages -- --manifest=dc_runs/generated/manifest.json --report=dc_runs/evidence/matrix-final.json
+MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-hard
+npm run test:multibit-fixtures
+npm run test:multibit-browser
+npm run test:brief
+npm run test:architecture
+npm run test:docs
+npm run benchmark
+```
+
+生成已完成 141/141，0 失败。首轮增强语义检查发现 11 个阶段输入在 Bits 细节预算耗尽后
+丢失拼接输入连线；失败记录保留于 `semantics_20261208/semantics_all2.json` 和
+本工作目录 `dc_runs/evidence/matrix1.*`。修复位于共享连接解析边界：耗尽 bit 细节预算时，
+拼接、复制、切片和常量保留有界源片段，最多 4096 段；重复数量不控制工作量。
+源 IR、原始完整连接事实和预算诊断保持可追溯。紧凑常量保留真实序列，与转义线网名称隔离。
+新增负例拒绝同网负载冒充驱动、错误的算子显示位宽，以及常量/转义名冲突。
+
+全量单测首轮使用的早期工作区快照有 5 个 history 测试因 mount DOM stub 缺少
+`classList.toggle` 失败；当前工作区已有对应夹具修复，更新快照后的聚焦 42 项全部通过。
+保留 `dc_runs/evidence/unit.log`，不改写首轮证据。
+
+最终快照基于 `63d0bd68564b0a9bc259b2cd797292553fa78132` 加本任务工作区改动。
+远端 `dc_runs/evidence/final-code.sha256` 固定两个运行时文件和两个校验入口的指纹；
+生成的 manifest SHA-256 为 `0b80059254ccd2db2aa21e49e57eb3c4d16cbebe952bcbf345e4f79ed3ba2e86`。
+Yosys 二进制及 Liberty 的指纹、每个 RTL/Verilog/JSON 的指纹均在 manifest 内。
+
+| 最终门禁 | 结果 | 远端 `dc_runs/evidence/` 下的证据 |
+| --- | --- | --- |
+| 47 × 3 × Bus/Bits，严格布局与语义 | 141 份输入，282/282 通过，硬违规 0；各阶段 94/94 | `matrix-final.json`、`matrix-final.log` |
+| 全量单测 | 2635 通过，1 个既有跳过，0 失败 | `unit-final.log` |
+| architecture / docs | 459 模块，1181 边，无缺失/跨层/循环；文档无失效链接 | `architecture-final.log`、`docs-final.log` |
+| 确定性 / layout fixtures | 5/5 | `layout-final.log` |
+| 既有严格 mapped | 47/47，硬违规 0 | `original-mapped-final.log` |
+| 原多 bit fixtures | 40/40，48 次模块/profile 检查 | `multibit-fixtures-final.log` |
+| 原多 bit 浏览器专项 | 10 个脚本全部通过（含 Log 详情与 JSONL） | `multibit-browser-final.log` |
+| 标准 benchmark | 1024/4096/8192 三档均 routed，硬违规 0 | `benchmark-final.log` |
+
+以上最终命令退出码全部为 0。完整矩阵 provider 为 `native-layered`，每个组合上限 45 秒，
+全图且禁用 provider fallback。最终失败 JSONL 为空；故障注入单测另外验证失败日志的
+operation/code、case/stage/mode、原始 stack/cause、作用域隔离及 JSONL 一次性导出。
+普通产品路径的失败/恢复和 JSONL 继续由原多 bit 浏览器专项验证。
+
+基准默认 provider 为 `native-layered`，每档重复 3 次；本轮与其他验证并行，
+不把时间差归因于性能改善。三档布局中位数分别为 310.4 / 1454.7 / 4060.8 ms。
+
+Windows 专用检查在本机执行（服务器无法运行 Windows 命名管道/启动器）：
+`npm run release:windows -- -SkipTests -PackageSuffix three-stage-regression-20261208`。
+普通沙箱首轮阻止命名管道与日志目录访问；授权执行后打包和离线 HTTP/Worker 资源烟测通过。
+复用上述服务器全量单测。产物为 ignored `dist/NetlistGraphBuilder-v1.8.0-win-x64-three-stage-regression-20261208.zip`，
+SHA-256 `3049e6dba0713e2a4fb07ca123657f3a002a9739df78f81f164327e36c6bc0ae`。
+包内运行时文件与服务器指纹相同，`ELKJS-LICENSE.md` 与 vendored 许可证指纹相同。
+
+## 提交前复核（2026-12-09）
+
+- 紧凑回退限定到实例引脚。alias 两侧段数相同、宽度不同仍按原有位置语义处理，显示层保留未证明的边界。
+- Bus 投影按源片段位宽与重复次数计算引脚宽度。区间查询覆盖整个紧凑显示槽时才给出精确命中，单 bit 查询保留范围边界。
+- 复验目录为 `mfs-remote:/home/wzh/my_code/netlistGraphBuilder/netlist_stages_review_20261209`。
+  复用原生成 manifest 和输入，候选代码指纹在 `dc_runs/evidence/review-code.sha256`。
+  `dc_runs/evidence/matrix-review.json` 记录 282/282 通过，硬违规 0。
+  单测 2636 通过，1 个既有跳过。原严格 mapped 47/47、多 bit fixtures 40/40、
+  多 bit 浏览器、架构、文档、布局确定性及基准均通过，日志在同一证据目录。
+- Windows 离线包与启动烟测通过，产物为 ignored
+  `dist/NetlistGraphBuilder-v1.8.0-win-x64-three-stage-reviewed-20261209.zip`，
+  SHA-256 `9cd8315a97cb22d8689ee057b845c6776057230e7e8bae869dd08325f012f71f`。
