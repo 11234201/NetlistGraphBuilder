@@ -34,35 +34,46 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.oper
   const symbol = boundedText(notation);
   const widthLabel = describeWidths(operatorInfo, ports);
   const controlLabels = describePortRoles(node, operatorInfo, ports);
-  const pinLabels = family === "DFF" && status !== "mismatch" ? getDffPinLabels(ports) : null;
+  const pinLabels = family === "DFF" && status !== "mismatch" ? getDffPinLabels(ports, operatorInfo.properties) : null;
+  const pinDecorations = status !== "mismatch" ? getPinDecorations(family, ports, operatorInfo.properties) : null;
+  const resetSummary = family === "DFF" ? describeResetSummary(operatorInfo.properties) : "";
   const baseCaption = node.hasExplicitTitle ? node.title
     : statusLabel && !pinLabels ? operatorInfo.originalType || node.subtitle || symbol : symbol;
   const caption = baseCaption + (statusLabel && !pinLabels ? ` · ${statusLabel}` : "");
   const compact = shape === "circle";
   const trapezoid = shape === "trapezoid";
+  const triangle = shape === "triangle";
   const reduction = shape === "reduction";
-  const captionX = node.x + node.width * (reduction ? 0.35 : 0.5);
-  const captionY = node.y + (compact ? node.height / 2 : trapezoid || reduction ? node.height / 2 - 4 : 20);
-  const captionWidth = reduction || trapezoid ? node.width * 0.55 : node.width - 18;
+  const shallowStorage = pinLabels && node.height < 48;
+  const captionX = node.x + node.width * (triangle ? 0.34 : reduction ? 0.35 : 0.5);
+  const captionY = node.y + (triangle ? node.height * 0.47 : shallowStorage ? node.height * 0.25 : compact ? node.height / 2 : trapezoid || reduction ? node.height / 2 - 4 : 20);
+  const captionWidth = triangle ? node.width * 0.48 : reduction || trapezoid ? node.width * 0.55 : node.width - 18;
   const captions = compact ? [compactCaption(node, caption, captionX, captionY)]
-    : [text("gate-kind", caption, captionX, captionY, captionWidth)];
+    : [text("gate-kind", caption, captionX, captionY, captionWidth, "middle", shallowStorage || triangle && node.height < 64
+      ? { style: `font-size: ${round(node.height / (triangle ? 7 : 6))}px` } : {})];
   if (!compact && node.label) {
-    const labelY = reduction || trapezoid ? captionY + 15
+    const labelY = triangle ? node.y + node.height * 0.65 : shallowStorage ? node.y + node.height * 0.5 : reduction || trapezoid ? captionY + 15
       : node.y + (pinLabels ? node.height * 0.62 : Math.min(37, node.height * 0.63));
     captions.push(text("node-label", getLeafDisplayName(node.label), captionX, labelY,
-      pinLabels ? node.width * 0.5 : captionWidth));
+      pinLabels ? node.width * 0.5 : captionWidth, "middle", shallowStorage ? { style: `font-size: ${round(node.height / 7)}px` } : {}));
   }
   const widthLabelY = node.y + node.height - 6 - (trapezoid ? muxSlopeInset(node.height) : 0);
   const labels = compact || pinLabels ? [] : [
-    ...(widthLabel ? [text("node-meta", widthLabel, node.x + node.width / 2, widthLabelY, node.width - 18)] : []),
-    ...controlLabels.filter(label => !selectSide || label.role !== "select").map(label => label.primitive)
+    ...(widthLabel ? [text(triangle ? "node-meta operator-width-summary" : "node-meta", triangle
+      ? `${width(ports.find(port => port.direction === "output")?.formalWidth ?? ports.find(port => port.direction === "output")?.actualWidth)}-bit`
+      : widthLabel, node.x + node.width * (triangle ? 0.17 : 0.5),
+      triangle ? node.y + node.height * 0.82 : widthLabelY, triangle ? node.width * 0.3 : node.width - 18)] : []),
+    ...controlLabels.filter(label => (!selectSide || label.role !== "select") && (!triangle || label.role !== "enable")).map(label => label.primitive)
   ];
+  if (resetSummary && pinLabels) labels.push(text("node-meta operator-reset-summary", resetSummary,
+    node.x + node.width / 2, node.y + (shallowStorage ? node.height * 0.8 : node.height - 7), node.width - 24,
+    "middle", shallowStorage ? { style: `font-size: ${round(node.height / 8)}px` } : {}));
   const accessibleLabel = [family, statusLabel || "verified interface", node.subtitle,
     node.hasExplicitTitle && node.title,
     boundedText(node.label),
-    pinLabels && boundedText(operatorInfo.originalType), widthLabel,
+    pinLabels && boundedText(operatorInfo.originalType), widthLabel, resetSummary,
     ...controlLabels.map(label => label.text)].filter(Boolean).join("; ");
-  return Object.freeze({ family, status, statusLabel, shape, conventional, symbol, widthLabel, accessibleLabel, pinLabels,
+  return Object.freeze({ family, status, statusLabel, shape, conventional, symbol, widthLabel, accessibleLabel, pinLabels, pinDecorations,
     body: createBody(node, family, shape, conventional, ports), captions: Object.freeze(captions), labels: Object.freeze(labels) });
 }
 
@@ -75,7 +86,7 @@ function compactCaption(node, value, x, y) {
   return text("gate-kind operator-notation", value, x, y, diameter - 8, "middle", attributes, glyphWidth);
 }
 
-function getDffPinLabels(ports) {
+function getDffPinLabels(ports, properties) {
   const byRole = new Map();
   for (const port of ports) {
     const { role, roleSource, direction } = port;
@@ -87,8 +98,43 @@ function getDffPinLabels(ports) {
   // properties still lack evidence. Leave ambiguous role names on the pins.
   if (!["data", "clock", "result"].every(role => byRole.get(role))) return null;
   return new Map([...byRole].filter(([, port]) => port).map(([role, port]) => [port.name, {
-    name: dffRoleLabels.get(role), width: port.formalWidth ?? port.actualWidth
+    name: role === "reset" && ["async", "sync"].includes(readProperty(properties, "resetKind"))
+      ? readProperty(properties, "resetKind") === "async" ? "ARST" : "SRST" : dffRoleLabels.get(role),
+    width: port.formalWidth ?? port.actualWidth
   }]));
+}
+
+function readProperty(properties, name) {
+  const property = properties?.[name];
+  return property && typeof property.source === "string" && property.source ? property.value : null;
+}
+
+function describeResetSummary(properties) {
+  const kind = readProperty(properties, "resetKind"), value = readProperty(properties, "resetValue");
+  if (!["async", "sync"].includes(kind) || !(typeof value === "string" || Number.isSafeInteger(value))) return "";
+  const context = readProperty(properties, "resetValueContext");
+  const conversion = context?.conversions?.find(item => item.stage === "connection" && item.kind !== "identity");
+  const suffix = conversion && Number.isSafeInteger(context.connectionWidth)
+    ? ` → ${context.connectionWidth}-bit (${boundedText(conversion.kind)})` : "";
+  return `${kind === "async" ? "ARST" : "SRST"}=${boundedText(value)}${suffix}`;
+}
+
+function getPinDecorations(family, ports, properties) {
+  if (!["DFF", "LATCH", "TRIBUF"].includes(family)) return null;
+  const result = new Map();
+  const roleCounts = new Map();
+  for (const port of ports) if (port.roleSource && port.direction === "input") roleCounts.set(port.role, (roleCounts.get(port.role) || 0) + 1);
+  for (const port of ports) {
+    if (!port.roleSource) continue;
+    if (port.direction === "input" && roleCounts.get(port.role) !== 1) continue;
+    const clock = family === "DFF" && port.role === "clock" && port.direction === "input" &&
+      ["rising", "falling"].includes(readProperty(properties, "clockEdge"));
+    const low = port.direction === "input" && (clock && readProperty(properties, "clockEdge") === "falling" ||
+      ["reset", "set", "enable"].includes(port.role) && readProperty(properties, `${port.role}Polarity`) === "active-low") ||
+      port.direction === "output" && port.role === "inverted-result";
+    if (clock || low) result.set(port.name, { clock, low });
+  }
+  return result;
 }
 
 function muxSlopeInset(height) { return Math.min(height / 5, 18); }
@@ -111,8 +157,8 @@ function createBody(node, family, shape, conventional, ports) {
     }).filter(Boolean);
     return svgElement("g", {}, [circle, ...leads]);
   }
-  if (shape === "trapezoid" || shape === "reduction") {
-    const reduction = shape === "reduction";
+  if (shape === "trapezoid" || shape === "reduction" || shape === "triangle") {
+    const reduction = shape === "reduction" || shape === "triangle";
     const inset = reduction ? height / 2 : muxSlopeInset(height);
     const points = reduction
       ? `${round(x)},${round(y)} ${round(x + width)},${round(y + height / 2)} ${round(x)},${round(y + height)}`
@@ -123,7 +169,10 @@ function createBody(node, family, shape, conventional, ports) {
       const targetY = port.side === "top" ? inset * ratio
         : port.side === "bottom" ? height - inset * ratio
           : port.side === "right" ? Math.max(inset, Math.min(height - inset, port.y)) : port.y;
-      return targetY === port.y ? [] : [portLead(node, port, { x: port.x, y: targetY })];
+      const targetX = reduction && port.side === "right"
+        ? width * (1 - Math.min(1, Math.abs(port.y - height / 2) / (height / 2))) : port.x;
+      const y = reduction && port.side === "right" ? port.y : targetY;
+      return y === port.y && targetX === port.x ? [] : [portLead(node, port, { x: targetX, y })];
     });
     return svgElement("g", {}, [svgElement("polygon", { class: "node-shape", points }), ...leads]);
   }

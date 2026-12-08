@@ -13,6 +13,7 @@ const EXPORT_CSS = `
 .node.gate-conventional .node-shape { stroke-linejoin: round; }
 .gate-extra-shape { fill: none; stroke: #334155; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .gate-port-lead { stroke: #334155; stroke-width: 1.4; }
+.pin-clock-triangle { fill: none; stroke: #334155; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .node.is-compare-match .node-shape { stroke: #0f766e; stroke-width: 2.2; }
 .node.is-compare-unmatched .node-shape { stroke: #dc2626; stroke-width: 2.2; stroke-dasharray: 5 3; }
 .edge.is-compare-match .wire { stroke: #0f766e; stroke-width: max(2.2px, var(--wire-width, 1.6px)); }

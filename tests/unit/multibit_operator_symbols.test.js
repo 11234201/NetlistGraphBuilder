@@ -197,14 +197,16 @@ test("DFF instance caption clears stacked bottom timing badges", () => {
     const presentation = { gateSymbolMode };
     const bottom = createNetlistNodePrimitive({ ...node, timing: { badges } }, presentation);
     const top = createNetlistNodePrimitive({ ...node, timing: { badges, badgePosition: "top-right" } }, presentation);
-    const untimed = createNetlistNodePrimitive(node, presentation);
     const get = (primitive, className) => primitive.children.find(item => item.attributes?.class === className);
     const bottomCaption = get(bottom, "node-label");
     const badge = get(bottom, "timing-badge timing-badge-bottom-right");
     assert.equal(badge.children.length, 4);
     assert.ok(bottomCaption.attributes.y + 12 <= badge.attributes.y);
     assert.ok(bottomCaption.attributes.y >= get(bottom, "gate-kind").attributes.y + 14);
-    assert.deepEqual(get(top, "node-label"), get(untimed, "node-label"));
+    const topBadge = get(top, "timing-badge timing-badge-top-right");
+    const topBadgeBottom = topBadge.attributes.y + topBadge.children.reduce((sum, child) => sum + Number(child.attributes.dy || 0), 0);
+    assert.ok(get(top, "gate-kind").attributes.y > topBadgeBottom);
+    assert.ok(get(top, "node-label").attributes.y > get(top, "gate-kind").attributes.y);
   }
 });
 

@@ -188,7 +188,7 @@ flowchart LR
 | Phase 1 解析器 | 已完成 | 独立审查后修复 partial AST、模块恢复、端口存储类型、重声明继承、数组拒绝与 ANSI 初始化；聚焦 33/33；最终 npm test 2512 通过/1 跳过；架构零违规/零循环，文档链接零缺失，浏览器 Log 详情/JSONL 通过。初轮 full-node mapped 47/47、硬违规 0；最终集成后仍须 Phase 5 回归 |
 | Phase 2 时序降级 | 已完成 | 独立审查修复异步同值根、参数切片 Q、signedness/复位转换证据和旧层次模块缺省 nets；35 项聚焦/工作区测试通过。最终 npm test 2547 通过/1 跳过；架构零违规/零循环；文档与浏览器 Log/JSONL 通过；full-node mapped 47/47、硬违规 0；三档 benchmark 均 routed/硬 0 |
 | Phase 3 组合降级 | 已完成 | 独立审查后修复常量可达分支假 Latch、深条件树预算和共享算子整组事务；59 项聚焦通过。npm test 2571 通过/1 跳过，架构/文档/浏览器均通过；全节点 mapped 47/47、硬违规 0；新增回滚字段 JSONL 预算专项通过 |
-| Phase 4 符号与展示 | 待实施/验收 | 必须独立审查与提交 |
+| Phase 4 符号与展示 | 已完成 | C1–C6、DFF 证据装饰、ARST/SRST/QN、Timing 与三态均独立审查修复；52 项聚焦、2583 单测通过/1 跳过、架构/文档/双模式双 provider 画廊和既有 P8 浏览器回归均通过；全节点 mapped 47/47、硬违规 0 |
 | Phase 5 全链路回归 | 待实施/验收 | 远端测试、mapped、benchmark、日志与离线发布 |
 
 计算与完整日志留在 `/home/wzh/my_code/netlistGraphBuilder/rtl_always_20261208`。实现前基准已运行，默认 provider 为 `native-layered`，1024/4096/8192 个 cell 均 routed、硬违规为 0；原始结果为 `benchmark_baseline.log`。耗时结果只用于同机对照，不以单次波动宣称性能收益。
@@ -214,3 +214,13 @@ Phase 1 完整日志：`phase1_parser.log`、`phase1_unit_final.log`、`phase1_a
 - Process Log 为回滚保存 groupId/ownerSpan/rolledBack，RTL 样本最多 10 项，requestId 在快照预算前部保留；专项验证诊断截断、原作用域和 JSONL 字段。浏览器实际核验正常组合 Single/Compare、Latch 诊断及导出；空逻辑导入保留 Loaded 状态，测试按当前模块诊断等待。
 - 远端日志：`phase3_unit_final.log`（2571 通过、1 跳过）、`phase3_architecture.log`（零违规/循环）、`phase3_docs.log`（missing=0）、`phase3_browser_final.log`、`phase3_log_groups.log`、`phase3_mapped.log`（47/47、硬违规 0、provider=native-layered、noCollapse=true、maxLayoutMs=17892）。聚焦日志为 `dc_runs/rtl_always_20261208/phase3_focused.log`（59/59）。
 - 代码、诊断和兼容边界已独立审查；本阶段提交后再进入 Phase 4，不提前恢复未验收符号草稿。
+
+
+## 10. Phase 4 验收
+
+- 有证据的 clock/低有效输入/QN 在框内装饰，保留原外部锚点和传统 INV/NAND 等 +10 反相输出偏移；重复 clock role 不臆测沿。ARST/SRST 与复位值/转换摘要使用明确属性，LATCH 不冒充边沿 DFF。
+- C1–C6 的独立审查修复包括 XOR 外弧/选中轮廓、三角文字内切区、基础门 Timing、非中线输出引线、四向控制标签和 verified TRIBUF 的实际测量/模式 key v3。真实截图发现的三态文字穿斜边已改为可读的 W-bit 摘要，尖端不再挤入重复 Y 字；完整引脚和宽度证据保留在 Inspector。
+- 聚焦 52/52；独立只读重放 32 组四向 clock/四角 Timing/两模式组合，源节点和全部外部锚点不变。完整 npm test 为 2583 通过、1 跳过；架构零违规/循环；文档 missing=0。
+- 真实 `rtl_symbols_e2e.mjs` 覆盖默认 AnchorLayered 与显式 ELK、两档符号、derived/profile DFF、QN、基本门 Timing、TRIBUF、Adjust/Reset、Compare 和离线 SVG。画布及独立导出截图已目视检查；完整产物保留在远端 `dc_runs/rtl_always_20261208/symbols/`。既有 `multibit_symbol_routing_e2e.mjs` 的切换失败/历史/会话/SVG 流程通过。
+- 日志：`phase4_unit_final.log`、`phase4_architecture.log`、`phase4_docs.log`、`phase4_browser_final.log`、`phase4_symbol_regression.log`、`phase4_mapped.log`（47/47、violations=0、provider=native-layered、noCollapse=true、maxLayoutMs=16205、maxHeapMiB=767）。
+- 本阶段源码已经审查修复并达到提交门禁。Phase 5 继续最终文档、性能对照和 Windows 离线发布输入验证，不发布新版本或自动推送。

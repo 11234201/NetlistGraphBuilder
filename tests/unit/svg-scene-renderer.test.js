@@ -25,7 +25,8 @@ test("Netlist selection outlines reserve the same shape without changing source 
       const shape = children.find((child) => child.attributes?.class === "node-shape");
       const outline = children.find((child) => child.attributes?.class === "node-selection-outline");
       assert.ok(shape && outline, `${kind} ${gateKind} ${gateSymbolMode}`);
-      assert.equal(children.filter((child) => child.attributes?.class === "node-selection-outline").length, 1);
+      const shapeCount = children.filter((child) => ["node-shape", "gate-extra-shape"].includes(child.attributes?.class)).length;
+      assert.equal(children.filter((child) => child.attributes?.class === "node-selection-outline").length, shapeCount);
       assert.equal(outline.tag, shape.tag);
       for (const name of ["d", "points", "x", "y", "cx", "cy", "r", "width", "height"]) {
         assert.equal(outline.attributes[name], shape.attributes[name], `${kind} ${name}`);
@@ -138,10 +139,11 @@ test("conventional gate symbols preserve the positioned bounds while changing on
   assert.match(rectangle, /<rect class="node-shape" x="40" y="30" width="160" height="80"><\/rect>/);
   assert.doesNotMatch(rectangle, /gate-extra-shape/);
   assert.match(conventional, /class="node xor cell gate-conventional"/);
-  assert.match(conventional, /<path class="node-shape" d="M 40 42/);
+  assert.match(conventional, /<path class="node-shape" d="M 47 42/);
   assert.match(conventional, /class="gate-extra-shape"/);
   const firstLead = conventional.match(/class="gate-port-lead" x1="40" y1="60" x2="([\d.]+)" y2="60"/);
-  assert.ok(firstLead && Math.abs(Number(firstLead[1]) - 52.5633) < 0.001);
+  const outerArcContact = 40 + 2 * (160 - 7) * 0.18 * (18 / 56) * (38 / 56);
+  assert.ok(firstLead && Math.abs(Number(firstLead[1]) - outerArcContact) < 0.001);
   assert.doesNotMatch(conventional, /<rect class="node-shape"/);
   assert.match(conventional, />XOR<\/text>/);
   assert.doesNotMatch(conventional, />u0<\/text>|>XOR2<\/text>|class="pin-label"/);
@@ -168,7 +170,8 @@ test("wide OR-family leads reach the concave silhouette and retain the positione
     const conventional = createNetlistNodePrimitive(node, { gateSymbolMode: "conventional" });
     const leads = conventional.children.filter(child => child.attributes.class === "gate-port-lead");
     assert.equal(leads.length, 1, gateKind);
-    assert.deepEqual(leads[0].attributes, { class: "gate-port-lead", x1: 40, y1: 80, x2: 76, y2: 80 }, gateKind);
+    const contact = gateKind === "xor" || gateKind === "xnor" ? 40 + (400 - 7) * 0.09 : 76;
+    assert.deepEqual(leads[0].attributes, { class: "gate-port-lead", x1: 40, y1: 80, x2: contact, y2: 80 }, gateKind);
     const markers = entry => entry.children.filter(child => child.tag === "circle").map(child => child.attributes);
     assert.deepEqual(markers(conventional), markers(rectangle), gateKind);
   }
@@ -183,8 +186,8 @@ test("compressing a conventional gate keeps the outer input pins on its silhouet
     const primitive = createNetlistNodePrimitive(node, { gateSymbolMode: "conventional" });
     const svg = serializeSvgPrimitive(primitive);
     // At the outer anchor rows, the left contour must touch the actual pins.
-    assert.match(svg, /class="node-shape" d="M 40 34 /);
-    assert.match(svg, / 40 50(?: | Z)/);
+    assert.match(svg, gateKind === "xor" ? /class="node-shape" d="M 47 34 / : /class="node-shape" d="M 40 34 /);
+    assert.match(svg, gateKind === "xor" ? / 47 50(?: | Z)/ : / 40 50(?: | Z)/);
     assert.match(svg, /class="pin-dot" cx="40" cy="34"/);
     assert.match(svg, /class="pin-dot" cx="40" cy="50"/);
     const leads = primitive.children.filter(item => item.attributes.class === "gate-port-lead");
@@ -198,7 +201,7 @@ test("overridden conventional input sides meet the first outline point along the
     { gateKind: "buf", side: "top", pin: [200, 0], from: [240, 30], to: [240, 61] },
     { gateKind: "and", side: "bottom", pin: [160, 100], from: [200, 130], to: [200, 118] },
     { gateKind: "or", side: "top", pin: [184, 0], from: [224, 30], to: [224, 51.5] },
-    { gateKind: "xor", side: "right", pin: [400, 21.5], from: [440, 51.5], to: [224, 51.5] }
+    { gateKind: "xor", side: "right", pin: [400, 21.5], from: [440, 51.5], to: [227.78, 51.5] }
   ];
   for (const { gateKind, side, pin, from, to } of cases) {
     const node = { id: "cell:u", label: "u", kind: "cell", gateKind, x: 40, y: 30, width: 400, height: 100,

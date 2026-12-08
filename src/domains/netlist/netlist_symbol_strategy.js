@@ -11,7 +11,7 @@ const operatorFamilies = new Set(SUPPORTED_OPERATOR_FAMILIES);
 const compactPortPitch = 16;
 const minimumCircleSize = 46;
 const unorderedPort = Number.MAX_SAFE_INTEGER;
-const symbolGeometryVersion = "netlist-symbols.v2";
+const symbolGeometryVersion = "netlist-symbols.v3";
 const modeSensitivity = new WeakMap();
 
 export function resolveNetlistNodeSymbol(node, mode = "rectangle", info = node.operatorInfo) {
@@ -33,6 +33,11 @@ export function resolveNetlistNodeSymbol(node, mode = "rectangle", info = node.o
     const shape = selectSide === "top" ? "trapezoid" : "rectangle";
     return { shape, family, selectSide, modeSensitive: !premapped,
       notation: provenance === "rtl" ? info.symbol : family };
+  }
+  if (family === "TRIBUF" && resolvedGeometry && info.ports?.some(port => port.role === "enable" && port.roleSource && port.direction === "input")) {
+    const enable = node.portDescriptors?.find(port => port.role === "enable" && port.direction === "input");
+    return { shape: conventional ? "triangle" : "rectangle", family, notation: "TRIBUF", modeSensitive: true,
+      enableSide: conventional ? enable?.side === "bottom" ? "bottom" : "top" : "left" };
   }
   if ((family !== "MUX" && (authoritativeSources.has(info.semanticSource) || authoritativeSources.has(node.inferenceSource))) ||
       (conventionalGates.has(node.gateKind) && node.cellClass !== "operator" && provenance !== "rtl")) {
@@ -57,7 +62,7 @@ function operatorResultWidth(info) {
   return info.evaluationWidth ?? result?.formalWidth ?? result?.actualWidth;
 }
 
-// Only the confirmed ordinary and RTL MUX policies can change geometry when
+// Confirmed MUX and three-state control terminals can change geometry when
 // Gate symbols changes. Graph and source/config identity are keyed separately.
 export function getNetlistSymbolGeometryKey(graph, presentationPolicy) {
   const { gateSymbolMode } = normalizeNetlistPresentationPolicy(presentationPolicy);
@@ -65,8 +70,8 @@ export function getNetlistSymbolGeometryKey(graph, presentationPolicy) {
   if (!Array.isArray(nodes)) return symbolGeometryVersion;
   let cached = modeSensitivity.get(nodes);
   if (cached?.length !== nodes.length) {
-    const variable = nodes.some(node => node.operatorInfo?.family === "MUX" &&
-      resolveNetlistNodeSymbol(node).modeSensitive && node.portDescriptors?.some(isSelectInput));
+    const variable = nodes.some(node => resolveNetlistNodeSymbol(node).modeSensitive && node.portDescriptors?.some(
+      node.operatorInfo?.family === "TRIBUF" ? isEnableInput : isSelectInput));
     cached = { length: nodes.length, variable };
     modeSensitivity.set(nodes, cached);
   }
@@ -83,18 +88,20 @@ export function prepareNetlistSymbolGeometry(node, mode, cellPinPitch = DEFAULT_
     const size = Math.max(minimumCircleSize, compactPortPitch * (Math.max(left, right) + 1));
     return { node, size: { width: size, height: size }, cellPinPitch: compactPortPitch };
   }
-  if (!symbol.selectSide || !node.portDescriptors?.some(isSelectInput)) return null;
+  const controlSide = symbol.selectSide || symbol.enableSide;
+  const isControl = symbol.enableSide ? isEnableInput : isSelectInput;
+  if (!controlSide || !node.portDescriptors?.some(isControl)) return null;
   const formalOrder = new Map(node.operatorInfo.ports?.map(port => [port.name, port.order]));
-  const portDescriptors = node.portDescriptors.map(port => isSelectInput(port) && port.side !== symbol.selectSide
-    ? { ...port, side: symbol.selectSide } : port).sort((a, b) => {
+  const portDescriptors = node.portDescriptors.map(port => isControl(port) && port.side !== controlSide
+    ? { ...port, side: controlSide } : port).sort((a, b) => {
     const rawA = a.rawPin ?? a.pin, rawB = b.rawPin ?? b.pin;
     return (formalOrder.get(rawA) ?? unorderedPort) - (formalOrder.get(rawB) ?? unorderedPort) ||
       (rawA < rawB ? -1 : rawA > rawB ? 1 : 0);
   });
   const measured = { ...node, portDescriptors };
   const size = measureNode(measured, cellPinPitch);
-  if (symbol.selectSide === "top") {
-    const selects = portDescriptors.filter(isSelectInput);
+  if (controlSide === "top" || controlSide === "bottom") {
+    const selects = portDescriptors.filter(isControl);
     // Fit each top annotation into its own slot. Above this budget SVG
     // text fitting still keeps long names within the available slot.
     const labelWidth = selects.reduce((maximum, port) => Math.max(maximum,
@@ -107,9 +114,14 @@ export function prepareNetlistSymbolGeometry(node, mode, cellPinPitch = DEFAULT_
 function isSelectInput(port) {
   return port.direction === "input" && port.role === "select";
 }
+function isEnableInput(port) { return port.direction === "input" && port.role === "enable"; }
 
 export function resolvePositionedNetlistNodeSymbol(node, mode, info) {
   const symbol = resolveNetlistNodeSymbol(node, mode, info);
+  if (symbol.enableSide && Array.isArray(node.ports)) {
+    const enables = node.ports.filter(isEnableInput);
+    return { ...symbol, shape: enables.length && enables.every(port => ["top", "bottom"].includes(port.side)) ? "triangle" : "rectangle" };
+  }
   if (!symbol.selectSide || !Array.isArray(node.ports)) return symbol;
   // The committed measured anchors determine the drawn shape. During
   // a pending workspace transition the old graph may still be mounted.
