@@ -2,8 +2,9 @@ import { LIBERTY_LIMITS } from "../contracts/liberty.js";
 import { analyzeExpressionSemantics } from "../infer/expression_semantics.js";
 import { createModuleConnectionResolver } from "./connection_resolver.js";
 import { makeSignalLiteral } from "./signal_literal.js";
+import { evaluateConstantExpression } from "./parameter_environment.js";
 
-export const ALWAYS_SEMANTICS_VERSION = 2;
+export const ALWAYS_SEMANTICS_VERSION = 3;
 export const ALWAYS_LOWERING_LIMITS = Object.freeze({ blocks: 2048, depth: 64, statements: 4096,
   targets: 256, expressionNodes: 20000, generatedNodes: 20000, moduleSteps: 200000, fingerprintLength: 200000,
   fingerprintCacheText: 2000000, moduleDescriptorText: 4000000 });
@@ -21,6 +22,15 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
     declarations.set(declaration.name, { ...previous, ...declaration,
       unsupportedDeclaration: previous?.unsupportedDeclaration || declaration.unsupportedDeclaration });
   }
+  const parameterNames = new Set((module.parameters || []).map(({ name }) => name));
+  // Speculative folding must not record "unknown parameter" for an ordinary
+  // runtime signal. The pure evaluator owns types; only declared parameter
+  // lookups reach the diagnostic-producing environment, preserving real errors.
+  const probeConstant = (value) => evaluateConstantExpression(syntax(value), (name) => {
+    const declaration = declarations.get(name);
+    return parameterNames.has(name) && (!declaration || declaration.declaredKind === "implicit")
+      ? resolver.parameterEnvironment.resolve(name) : undefined;
+  });
   let moduleSteps = 0, descriptorText = 0;
   const spend = (count = 1) => {
     moduleSteps += count;
@@ -156,7 +166,7 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
       if (statement.kind === "case") {
         if (statement.items.filter((item) => item.default).length > 1) fail("always-unsupported-statement", "Case has multiple default branches");
         for (const item of statement.items) {
-          if (!item.default && (!item.labels.length || item.labels.some((label) => !readConstant(label, resolver)))) {
+          if (!item.default && (!item.labels.length || item.labels.some((label) => !readConstant(label, probeConstant)))) {
             fail("always-unsupported-statement", "Case labels must be integral constants");
           }
         }
@@ -197,7 +207,7 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
     if (combinational) rejectBlockingReadback(block.body, intervals);
     const initial = new Map(targetList.map((target) => [target.key, combinational ? null : syntax(target.connection)]));
     const decisions = reduce(block.body, initial);
-    const timing = combinational ? null : classifyTiming(block, decisions.get(targetList[0].key), resolver, same);
+    const timing = combinational ? null : classifyTiming(block, decisions.get(targetList[0].key), resolver, same, probeConstant);
     // Commit nothing from this block until all targets and expressions pass.
     const result = [];
     for (const target of targetList) {
@@ -211,12 +221,12 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
         continue;
       }
       const properties = { clockEdge: evidence(timing.clock.edge === "negedge" ? "falling" : "rising") }, controls = [];
-      const hold = syntax(target.connection), condition = value?.kind === "ternary" && controlPredicate(value.condition, resolver);
+      const hold = syntax(target.connection), condition = value?.kind === "ternary" && controlPredicate(value.condition, resolver, probeConstant);
       let resetConstant = null;
       if (timing.reset) {
-        const extracted = extractReset(value, timing.reset, resolver, same);
+        const extracted = extractReset(value, timing.reset, resolver, same, probeConstant);
         if (!extracted) {
-          const mismatch = condition && condition.polarity !== timing.reset.polarity && readConstant(value.thenValue, resolver);
+          const mismatch = condition && condition.polarity !== timing.reset.polarity && readConstant(value.thenValue, probeConstant);
           fail(mismatch ? "always-reset-polarity-mismatch" : "always-unsupported-sensitivity",
             mismatch ? "Reset branch polarity conflicts with the sensitivity edge" : "Asynchronous reset must assign every target an integral constant",
             { target: target.sequence.rootName });
@@ -225,10 +235,10 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
         properties.resetKind = evidence("async"); properties.resetPolarity = evidence(timing.reset.polarity);
         properties.resetValue = evidence(extracted.constant.text); resetConstant = extracted.constant; value = extracted.data;
       } else if (condition) {
-        let extracted = extractReset(value, condition, resolver, same), predicate = condition;
+        let extracted = extractReset(value, condition, resolver, same, probeConstant), predicate = condition;
         if (!extracted) {
           predicate = { ...condition, polarity: invertPolarity(condition.polarity) };
-          extracted = extractReset(value, predicate, resolver, same);
+          extracted = extractReset(value, predicate, resolver, same, probeConstant);
         }
         if (extracted) {
           controls.push({ name: "SRST", role: "reset", connection: predicate.connection });
@@ -239,7 +249,7 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
       if (value?.kind === "ternary") {
         const thenHolds = same(value.thenValue, hold), elseHolds = same(value.elseValue, hold);
         if (thenHolds !== elseHolds) {
-          const predicate = controlPredicate(value.condition, resolver);
+          const predicate = controlPredicate(value.condition, resolver, probeConstant);
           const enable = predicate?.connection || (thenHolds ? unary("!", value.condition) : unary("!", unary("!", value.condition)));
           const polarity = predicate ? (thenHolds ? invertPolarity(predicate.polarity) : predicate.polarity) : "active-high";
           controls.push({ name: "EN", role: "enable", connection: enable });
@@ -351,7 +361,7 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
       return analyzed.root;
     }
     function constantTruth(value) {
-      const result = resolver.parameterEnvironment.evaluate(syntax(value));
+      const result = probeConstant(value);
       return result.status === "known" ? result.value !== 0 : null;
     }
     function caseCondition(statement, item) {
@@ -402,7 +412,7 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
     }
     function merge(condition, left, right) {
       const output = new Map();
-      const predicate = block.sensitivity?.items?.length === 2 && controlPredicate(condition, resolver);
+      const predicate = block.sensitivity?.items?.length === 2 && controlPredicate(condition, resolver, probeConstant);
       const asyncControl = predicate && block.sensitivity.items.some((item) => same(item.signal, predicate.connection));
       for (const target of targetList) {
         spend();
@@ -414,25 +424,25 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
   }
 }
 
-function classifyTiming(block, firstDecision, resolver, same) {
+function classifyTiming(block, firstDecision, resolver, same, probeConstant) {
   const items = block.sensitivity?.kind === "list" ? block.sensitivity.items : [];
   if (!items.length || items.length > 2 || items.some((item) => !["posedge", "negedge"].includes(item.edge) || !scalarReference(item.signal, resolver))) {
     fail("always-unsupported-sensitivity", "Only a scalar clock edge and optional scalar asynchronous reset are supported");
   }
   if (items.length === 1) return { clock: items[0], reset: null };
   if (same(items[0].signal, items[1].signal)) fail("always-unsupported-sensitivity", "Sensitivity items must refer to distinct signals");
-  const predicate = firstDecision?.kind === "ternary" && controlPredicate(firstDecision.condition, resolver);
+  const predicate = firstDecision?.kind === "ternary" && controlPredicate(firstDecision.condition, resolver, probeConstant);
   const reset = predicate && items.find((item) => same(item.signal, predicate.connection));
   if (!reset) fail("always-unsupported-sensitivity", "Asynchronous reset must be the outermost branch");
   return { clock: items.find((item) => item !== reset), reset: { ...predicate, polarity: reset.edge === "negedge" ? "active-low" : "active-high" } };
 }
 
-function extractReset(value, predicate, resolver, same) {
+function extractReset(value, predicate, resolver, same, probeConstant) {
   if (value?.kind !== "ternary") return null;
-  const actual = controlPredicate(value.condition, resolver);
+  const actual = controlPredicate(value.condition, resolver, probeConstant);
   if (!actual || !same(actual.connection, predicate.connection)) return null;
   const positive = actual.polarity === predicate.polarity;
-  const constant = readConstant(positive ? value.thenValue : value.elseValue, resolver);
+  const constant = readConstant(positive ? value.thenValue : value.elseValue, probeConstant);
   return constant ? { constant, data: positive ? value.elseValue : value.thenValue } : null;
 }
 
@@ -443,16 +453,16 @@ function scalarReference(connection, resolver) {
   return sequence.kind === "reference" && sequence.width === 1 && !sequence.reason ? value : null;
 }
 
-function controlPredicate(connection, resolver) {
+function controlPredicate(connection, resolver, probeConstant) {
   const value = syntax(connection), signal = scalarReference(value, resolver);
   if (signal) return { connection: signal, polarity: "active-high" };
   if (value?.kind === "unary" && ["!", "~"].includes(value.operator)) {
-    const predicate = controlPredicate(value.value, resolver);
+    const predicate = controlPredicate(value.value, resolver, probeConstant);
     return predicate && { ...predicate, polarity: invertPolarity(predicate.polarity) };
   }
   if (value?.kind === "binary" && ["==", "!=", "===", "!=="].includes(value.operator)) {
     for (const [operand, constant] of [[value.left, value.right], [value.right, value.left]]) {
-      const predicate = controlPredicate(operand, resolver), result = resolver.parameterEnvironment.evaluate(syntax(constant));
+      const predicate = controlPredicate(operand, resolver, probeConstant), result = probeConstant(constant);
       if (!predicate || result?.status !== "known" || ![0, 1].includes(result.value)) continue;
       const positive = ["==", "==="].includes(value.operator) === (result.value === 1);
       return { ...predicate, polarity: positive ? predicate.polarity : invertPolarity(predicate.polarity) };
@@ -461,13 +471,13 @@ function controlPredicate(connection, resolver) {
   return null;
 }
 
-function readConstant(connection, resolver) {
+function readConstant(connection, probeConstant) {
   const value = syntax(connection);
   if (value?.kind === "literal") {
     const text = String(value.text).replace(/\s/g, ""), facts = makeSignalLiteral(text, value.span);
     return facts.width && !facts.reason ? { text, syntax: value } : null;
   }
-  const result = resolver.parameterEnvironment.evaluate(value);
+  const result = probeConstant(value);
   return result?.status === "known" ? { text: String(result.value), syntax: value } : null;
 }
 

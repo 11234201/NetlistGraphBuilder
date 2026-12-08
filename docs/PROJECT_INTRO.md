@@ -235,7 +235,7 @@ flowchart TD
 
 **当前明确边界**：
 
-- 不是完整 Verilog / SystemVerilog 行为级仿真或编译器（不支持 `always`、`generate` 展开）。
+- 源码开发版支持结构化网表与明确受限的 `always` 子集；`generate` 和通用行为过程须先由上游工具转换，不提供完整 Verilog / SystemVerilog 编译、综合或仿真。
 - `Compare` 提供启发式结构差异提示，不等同于形式化逻辑等价验证（LEC）。
 - AIG 工作区暂不支持二进制/ASCII AIGER（`.aig` / `.aag`）、网表转 AIG 或 AIG 双图并排 Compare。
 

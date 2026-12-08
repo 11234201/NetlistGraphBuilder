@@ -26,7 +26,7 @@ test("edge lowering is immutable, repeatable and uses a single vector DFF", () =
   const module = parse("always_ff @(posedge clk) q <= d;");
   const before = JSON.stringify(module); freeze(module);
   const result = lowerAlwaysBlocks(module), cell = result.module.cells[0];
-  assert.equal(ALWAYS_SEMANTICS_VERSION, 2);
+  assert.equal(ALWAYS_SEMANTICS_VERSION, 3);
   assert.equal(JSON.stringify(module), before);
   assert.deepEqual(lowerAlwaysBlocks(module), result);
   assert.equal(result.module.cells.length, 1);
@@ -322,4 +322,14 @@ test("block and module budgets are structured, atomic and independent of source 
   cyclic.alwaysBlocks[0].body = { kind: "block", statements: [] };
   cyclic.alwaysBlocks[0].body.statements.push(cyclic.alwaysBlocks[0].body);
   assert.equal(lowerAlwaysBlocks(cyclic).module.cells.length, 0);
+});
+
+test("sequential reset and enable probes do not report signal data as unknown parameters", () => {
+  const header = "input clk,en,other, input[7:0] d,e, output reg[7:0] q";
+  for (const body of ["always @(posedge clk) if(en)q<=d;", "always @(posedge clk) if(en)q<=d;else q<=e;",
+    "always @(posedge clk) if(en==other)q<=d;else q<=e;"]) {
+    const graph = buildSchematicGraph(parse(body, header));
+    assert.ok(graph.nodes.some(({ operatorInfo }) => operatorInfo?.family === "DFF"));
+    assert.deepEqual(graph.diagnostics.filter(({ code }) => code.startsWith("parameter-")), [], body);
+  }
 });

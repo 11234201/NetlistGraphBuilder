@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { lowerAlwaysBlocks, ALWAYS_LOWERING_LIMITS } from "../../src/netlist/always_graph.js";
 import { createModuleConnectionResolver } from "../../src/netlist/connection_resolver.js";
@@ -234,4 +235,40 @@ test("shared expression budget injection is normalized at its owning boundary", 
   for (const maximumOperators of [0, -1, 1.5, Infinity, 20001]) {
     assert.throws(() => lowerExpressions(lowerAlwaysBlocks(module).module, maximumOperators), { code: "expression-graph-limit-invalid" });
   }
+});
+
+test("speculative combinational folding does not diagnose runtime signals as unknown parameters", () => {
+  for (const body of ["always_comb if(en)y=a;else y=b;", "always_comb if(a==b)y=a;else y=c;",
+    "always_comb case(en)1'b0:y=a;default:y=b;endcase"]) {
+    const graph = buildSchematicGraph(parse(body));
+    assert.deepEqual(graph.diagnostics.filter(({ code }) => code.startsWith("parameter-")), [], body);
+  }
+  const escaped = parseVerilog("module sample(input \\scope/en ,input[3:0] a,b,output logic[3:0] y);always_comb if(\\scope/en )y=a;else y=b;endmodule").modules[0];
+  assert.deepEqual(buildSchematicGraph(escaped).diagnostics.filter(({ code }) => code.startsWith("parameter-")), []);
+});
+
+test("the published guide RTL snippet builds its advertised graph without false parameter warnings", () => {
+  const markdown = readFileSync(new URL("../../docs/guide/02-import-and-libraries.md", import.meta.url), "utf8");
+  const snippet = markdown.match(/```verilog\r?\n([\s\S]*?)```/)[1];
+  const module = parseVerilog(snippet).modules[0], graph = buildSchematicGraph(module);
+  assert.equal(module.name, "rtl_preview");
+  assert.deepEqual(graph.nodes.map(({ operatorInfo }) => operatorInfo?.family).filter(Boolean).sort(), ["ADD", "DFF", "MUX"]);
+  assert.deepEqual(graph.diagnostics, []);
+});
+
+test("declared parameter failures remain visible while genuine constant branch folding still works", () => {
+  const invalid = parse("parameter BAD=MISSING;always_comb if(BAD)y=a;else y=b;");
+  assert.ok(buildSchematicGraph(invalid).diagnostics.some(({ code }) => code === "parameter-reference-unknown"));
+  const badRange = parseVerilog("module sample #(parameter WIDTH=MISSING)(input[3:0] a,output logic[WIDTH-1:0] y);always_comb y=a;endmodule").modules[0];
+  assert.ok(buildSchematicGraph(badRange).diagnostics.some(({ code }) => code === "parameter-reference-unknown"));
+  const valid = lower("parameter USE=1;always_comb if(USE)y=a;else y=b;");
+  assert.equal(expression(assignments(valid)[0]).rootName, "a");
+  assert.deepEqual(warnings(valid), []);
+});
+
+test("constant probes preserve unexpected parameter resolver exceptions", () => {
+  const module = parse("parameter USE=1;always_comb if(USE)y=a;else y=b;"), resolver = createModuleConnectionResolver(module);
+  const original = new Error("parameter lookup failed");
+  assert.throws(() => lowerAlwaysBlocks(module, { resolver: { ...resolver,
+    parameterEnvironment: { ...resolver.parameterEnvironment, resolve() { throw original; } } } }), error => error === original);
 });

@@ -49,7 +49,7 @@ Structural Verilog
 - **阶段 8（层次追踪、对象聚焦与大图交互收敛）**：核心功能已落地并持续收敛中，详见 [阶段 8 计划](STAGE_8_PLAN.md)。
 - **多 bit 网表与抽象算子（2026-12-04，已交付）**。向量 MUX 修复、通用多 bit 连接、总线视图及运算抽象符号已实现，Simple 已退役。详见 [Netlistsvg 调研](research/netlistsvg_bus_operator_reference.md)、[完整设计](design/multibit_netlist_design.md)与[验收记录](plans/multibit_netlist_implementation.md#p7-验收记录)。
 - **GTECH 算子与门级 MUX 接线（待实施）**。本轮在既有 `Gate symbols` 两档中区分预映射算子与普通门级单元。详见 [P8 实施计划和专项验收](plans/multibit_netlist_implementation.md#p8-gtech-符号与-mux-接线)。
-- **受限 RTL always 支持（实施中）**。扩展变量/supply 声明与纯语法 AST，逐阶段完成时序寄存器、完整组合块、安全拒绝及符号展示；不扩展为完整综合前端。每阶段须审查、修复、验证和独立 Git 提交，范围与证据见 [实施计划](plans/rtl_always_support_plan.md)。
+- **受限 RTL always 支持（源码开发版已完成）**。扩展变量/supply 声明与纯语法 AST，逐阶段完成时序寄存器、完整组合块、安全拒绝及符号展示；不扩展为完整综合前端。每阶段须审查、修复、验证和独立 Git 提交，范围与证据见 [实施计划](plans/rtl_always_support_plan.md)。
 - **当前架构收敛**：职责混杂、重复实现与依赖治理的优先级、实施批次和验证证据见 [2026-11 架构重构计划](plans/architecture_refactoring_2026_11.md)。该批次已完成 A1–A7 验收：ViewSession 单一写入、显式历史/保存、统一导航 effects 与活跃 provider 测量契约；旧存档解码、raw API 及 Simple 冻结路径作为明确兼容边界保留。随后测量开销优化及小规模延迟、峰值 RSS 对照见该计划第 12 节，性能数据与布局等价证据分别记录；只读集合新 API 与端口 ID 碰撞的审查修复及验证见第 13 节。本批次经用户验收归入 v1.4.1 修补版，发布验收、双平台产物与校验值见第 14 节。
 
 - **缺陷修复上下文成本**：[P0–P3 工程交付与验证](plans/context_efficiency_plan.md)已完成，包括阅读路由、排障地图和只读查询工具；试点返回文本减少，但检索次数增加，整体 token 收益待验证。P4 未实施。普通修复从[排障入口](DEBUGGING.md)按责任边界读取。

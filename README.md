@@ -6,6 +6,8 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 - **v1.8.0** 新增紧凑多比特连接、总线/逐位视图及表达式算子，支持切片、拼接、复制和算子来源检查。符号切换同步更新实际引脚与布线，Single/Compare、选区导航和存档共用源身份；修复参数选位、总线分流与远程区间导航问题，并移除 Simple 布局引擎。[下载 Windows / Linux 版](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.0) · [更新日志](CHANGELOG.md)
 
+- **源码开发版新增**：支持 `reg` / `logic` / `supply0` / `supply1` 声明及受限的时序、组合 `always`，可查看向量 DFF、复位/使能与组合 MUX/算子。此项不表示下面的 `v1.8.0` 发布附件已更新；可粘贴示例和支持边界见 [受限 RTL 过程](docs/guide/02-import-and-libraries.md#受限-rtl-过程源码开发版)。
+
 | 使用方式 | 下载或入口 | 首次启动 |
 | --- | --- | --- |
 | Windows 离线版 | [v1.8.0 ZIP](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.0/NetlistGraphBuilder-v1.8.0-win-x64.zip) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.0/NetlistGraphBuilder-v1.8.0-win-x64.zip.sha256) | 完整解压后双击 `NetlistGraphBuilder.exe`，保留同级 `app/` 与 `runtime/` |
@@ -64,7 +66,8 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 ### 浏览与逻辑追踪
 
-- **结构化 Verilog 解析**：支持 `module`、`port`、`wire`、`assign`、单元实例（cell instance）、转义标识符（escaped identifier）、向量切片、拼接表达式（concatenation）以及结构化注释属性（`module`、`port`/`bus port`、`net`/`bus net`、`instance`）。
+- **结构化 Verilog 与受限 RTL 解析**：支持 `module`、`port`、`wire`、`assign`、单元实例（cell instance）、转义标识符（escaped identifier）、向量切片、拼接表达式（concatenation）以及结构化注释属性（`module`、`port`/`bus port`、`net`/`bus net`、`instance`）。源码开发版另保留 `reg` / `logic` 声明的位宽与 signed 属性，为 `supply0` / `supply1` 按声明宽度提供常量驱动。
+- **受限过程原理图（源码开发版）**：`always @(posedge/negedge …)` / `always_ff` 的非阻塞赋值生成向量 DFF，提取有证据的 `ARST` / `SRST` 和 `EN`；`always @*` / `always @(*)` / `always_comb` 的完整阻塞赋值分支生成 MUX 与表达式算子。初始化声明仅告警，不作为硬件复位。缺路径和不支持的阻塞读回在 `Log` 中说明原因，并拒绝该过程块的硬件降级。[语法、示例与诊断](docs/guide/02-import-and-libraries.md#受限-rtl-过程源码开发版)
 - **可选 Liberty 库读取**：`Settings → Liberty` 支持 `.lib` / `.lib.gz` 分块导入，保留接口与原始 function，跳过 timing/power 数值表；失败或取消保留旧库，Single/Compare 共用并保留用户配置优先级。GB 级库可用 `liberty load ... --async`；容量边界、查询/取消和实测耗时见 [Liberty 导入](docs/guide/02-import-and-libraries.md#25-liberty-标准单元库lib)。
 - **无 `.lib` 智能推断**：在缺乏 Liberty 库文件时，根据单元与引脚命名自动推断逻辑门类型（gate kind）与引脚方向（pin direction）；未识别单元安全显示为黑盒（blackbox）。
 - **全局搜索与定位**：支持按 module、port、net、instance 及 cell type（AIG 模式下按对象名称或来源 ID）搜索并高亮定位目标对象；非编辑状态下按 `/` 聚焦搜索。
@@ -367,7 +370,7 @@ vendor/               本地化的第三方离线运行时资源（elkjs 与 Gra
 
 ## 当前已知限制
 
-- **Verilog 语法子集**：支持结构化实例、连续赋值表达式、整数参数与连接区间，并非完整 Verilog / SystemVerilog 编译前端；行为级 `always`、宏及 `generate` 请先由上游工具展开。算子图表达结构依赖，不执行功能仿真或 STA。
+- **Verilog 语法子集**：源码开发版在结构化实例、连续赋值表达式、整数参数和连接区间之外支持上述受限 `always`。循环、存储器/多维数组、`initial`、`task` / `function`、宏、`generate`、仿真延时及其它通用 RTL 须先由上游工具处理；不提供完整 Verilog / SystemVerilog 编译或综合。算子图表达结构依赖，不执行功能仿真或 STA。
 - **Liberty 支持边界**：可读取 `.lib` / `.lib.gz` 的接口与有限布尔语义，不执行 STA 或解析二进制 `.db`、`include_file`；源文件及解压后各限 16 GiB，保留接口和页面粘贴文本限 64 MiB。未知扩展、复杂 bus/bundle 与复杂 function 不承诺完整解释；缺库时仍可通过命名规则、`Cell Config` 或 `Adjust` 指定方向。
 - **超大图浏览策略**：优先使用 `Search-first` 与有限深度 `Focused`；`Bits` 展开受累计物化预算限制。结构分组折叠已退役，不属于当前浏览方式。
 - **启发式模块对比**：`Compare` 模式基于端口/线网名称、逻辑门类型及图统计特征提供启发式结构对比，不提供形式化等价性证明。

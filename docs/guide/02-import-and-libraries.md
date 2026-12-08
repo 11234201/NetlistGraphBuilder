@@ -61,10 +61,10 @@
 
 ## 2.4 支持的 Verilog 语法与注释属性
 
-本工具专注于综合映射后的门级结构化 Verilog（Gate-level Structural Verilog）：
+本工具以综合映射后的门级结构化 Verilog（Gate-level Structural Verilog）为主要输入。源码开发版另支持下述受限 RTL 过程；这不表示已发布的 `v1.8.0` 附件具有新增能力。
 
 - `module` / `endmodule` 模块定义，ANSI 与非 ANSI 端口声明
-- `input`、`output`、`inout`、`wire` 声明与向量位宽（如 `[31:0]`、`[0:0]`）
+- `input`、`output`、`inout`、`wire` 声明与向量位宽（如 `[31:0]`、`[0:0]`）；源码开发版还支持 `reg`、`logic`、`supply0`、`supply1`，保留 packed range 与 `signed` / `unsigned`。`supply0` / `supply1` 按声明宽度提供全 0 / 全 1 驱动。
 - 位选择/切片（`bus[7]`、`bus[3:0]`）、拼接表达式（`{a, b[1:0]}`）与常量字面量（`1'b0`、`4'hF`）
 - `assign` 和实例输入支持整数算术、比较、位运算、逻辑运算、移位和三元表达式。位选、范围切片、拼接、复制和常量保留连接顺序。
 - 声明范围支持整型 `parameter`、`localparam`、具名与按序实例参数覆盖，以及范围常量表达式中的 `$clog2`。
@@ -72,7 +72,51 @@
 - 转义标识符（Escaped identifiers，如 `\u_top/reg[0] `）与层次化名称
 - **结构化注释属性（Structured comment attributes）**：自动解析形如 `// module: <目标> : <类别>, key=value, ...` 的注释元数据（支持 `module`、`port`、`bus port`、`net`、`bus net`、`instance` / `inst` / `cell`），并在 `Navigator → Design`（模块级属性）与 `Inspector → Attributes`（对象属性及子模块引用属性；折叠 `assign` 别名链时自动合并线网属性）中分组展示。
 
-> 请使用结构化网表。输入中的行为级 `always` 块、宏预处理及 `generate` 须先由上游 EDA 工具展开或转换。
+### 受限 RTL 过程（源码开发版）
+
+通过 `File → Netlist + Timing → Paste netlist…` 粘贴以下代码并点击 `Draw`，或保存为 `.sv` 后从 `Open design…` 打开：
+
+```verilog
+module rtl_preview(
+  input clk, rst_n, en, sel,
+  input [7:0] a, b,
+  output reg [7:0] q,
+  output logic [7:0] next_data
+);
+  always_comb begin
+    if (sel) next_data = a + 8'd1;
+    else next_data = b;
+  end
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) q <= 8'hA5;
+    else if (en) q <= next_data;
+  end
+endmodule
+```
+
+画面中可查看加法器、组合 MUX 和一颗 8-bit DFF。DFF 保留 `CLK`、低有效 `ARST` 和 `EN`，复位值 `8'hA5` 不会把寄存器拆成 8 颗。切换 `Settings → Display → Gate symbols`，可查看有证据的时钟三角和低有效气泡；选中节点在 Inspector 查看过程类型、源码位置、触发沿、复位方式/极性/值及宽度转换。Single、Compare、Focused 与 SVG 导出沿用这些来源信息。
+
+支持的过程规则：
+
+- **时序过程**：`always @(posedge/negedge clk …)` 或 `always_ff @(…)`，使用非阻塞赋值 `<=`。支持单个时钟沿和至多一个异步复位沿，敏感项可用 `or` 或逗号分隔。支持 `begin/end`、命名块、`if/else if/else` 和普通 `case/default`。
+- **复位和保持**：外层复位条件与敏感列表中的复位沿一致时提取 `ARST`；仅时钟敏感、外层分支赋常量时可提取 `SRST`。例如 `if (rst) q <= 0; else q <= d;` 可显示同步复位。`if (en) q <= d;` 的缺省保持或 `else q <= q;` 可提取 `EN`。控制优先序仍由源码决定；不能安全提取的普通/同步次态选择保留为前端 MUX。敏感列表含异步控制沿、却无法证明每个目标的常量复位时，整块拒绝降级，不丢弃异步语义改画同步 MUX。
+- **组合过程**：`always @*`、`always @(*)` 或 `always_comb`，使用阻塞赋值 `=`。每个目标须在所有可达路径上获得完整赋值，可用 `else/default`，也可先默认赋值再条件覆盖，如 `y = a; if (en) y = b;`。普通 `case` 保留四态匹配；未知选择值没有覆盖时仍会告警。向量 `if` 条件按整个向量的真假处理。
+- **目标与声明**：过程赋值目标须为 `reg` / `logic`，或显式声明该存储类型的输出；支持完整变量、常量 bit 及互不重叠切片。多个过程驱动同一目标时保留多驱动诊断。`reg [3:0] q = 4'd0;` 等声明初始化只产生 `unsupported-inline-assignment` 告警，不解释为上电初值或硬件复位。
+
+尚不支持循环（`for/while/repeat/forever`）、存储器与多维数组、`initial`、`task/function`、`generate`、宏预处理、动态赋值目标、通配 `casez/casex`、显式 `always_latch` 和仿真时序控制（`#delay`、语句内事件、`wait`）。同一组合块内读取其已赋值区间的阻塞顺序链也会保守拒绝，例如 `y = a; z = y;`；可改为独立连续赋值，或交给上游综合工具处理。这些能力不构成完整 RTL 编译、综合或功能仿真支持。
+
+遇到部分绘制时，打开底部 `Diagnostics` 或 `Log` 的详情；过程告警包含 `netlist.always.resolve` 操作、模块和源码位置，可复制或导出 JSONL。常见诊断如下：
+
+| 诊断码 | 含义与处理 |
+| --- | --- |
+| `always-inferred-latch` | 组合目标缺少可达路径的赋值，或使用了不支持的显式 latch 过程。补齐默认赋值/分支后再导入；本工具不会把该块伪装成纯组合电路。 |
+| `always-sequential-overwrite-unsupported` | 阻塞读回/顺序依赖或不支持的重叠写区间。先由上游工具处理或拆成能明确表达依赖的受支持结构。 |
+| `always-mixed-assignment-kind` | 同一块混用了 `=` 与 `<=`。组合块使用 `=`，时序块使用 `<=`。 |
+| `always-reset-polarity-mismatch` | 复位条件与敏感列表中的沿极性矛盾，需核对原始 RTL。 |
+| `always-lowering-budget` | 语法、决策树或生成算子超过安全预算。缩小输入范围或先生成结构化网表；不通过截掉半个过程块继续绘图。 |
+
+不支持或缺路径的过程块整块停止降级，模块内其它受支持的实例/过程仍可显示；导入成功不代表所有 RTL 都已生成硬件。完整处理通用 RTL 时，请先由上游 EDA 工具展开宏、层次生成和行为过程，再导入结构化网表。
 
 ---
 

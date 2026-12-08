@@ -27,14 +27,14 @@
    - 一个 `reg [7:0] q` 默认降级为**单颗 8-bit 向量 DFF**，不因复位值是 `8'hA5` 而拆成 8 颗 1-bit `SEQGEN`；
    - 复位值、复位方式（`async` / `sync`）、极性与触发沿作为**有证据属性**保存在 `operatorInfo.properties` 中。
 2. **DC / Verdi 标准视觉记号（增量扩展 [operator_symbol_primitives.js](../../src/domains/netlist/operator_symbol_primitives.js)）**：
-   - `CLK` 引脚：有明确 `clockEdge` 证据时，在方框内侧绘制**时钟三角 `▶`**；`falling`（`negedge`）在外侧叠加**反相气泡 `○`**；
-   - `ARST` / `SRST` / `ASET` / `EN` 引脚：有明确 `low` 极性证据时，在引脚外侧绘制**反相气泡 `○`**；
+   - `CLK` 引脚：有明确 `clockEdge` 证据时，在方框内侧绘制**时钟三角 `▶`**；`falling`（`negedge`）在框内叠加**反相气泡 `○`**（外部路由锚点不变）；
+   - `ARST` / `SRST` / `ASET` / `EN` 引脚：有明确 `active-low` 极性证据时，在引脚内侧绘制**反相气泡 `○`**；
    - 引脚角色标签：`D`、`CLK`、`ARST` / `SRST`（或 `RST`）、`EN`、`Q`；符号摘要显示复位值（如 `rst=0`、`rst=8'hA5`）。
 3. **条件保持与复位降级规则**：
    - `if (en) q <= d;`（缺省 `else` 或 `else q <= q;`）：优先提取为 DFF 的 **`EN` 引脚**，避免画出冗长的 `Q -> MUX -> D` 反馈环；
    - 顶层 `if (rst) q <= CONST; else ...`：
-     - 若 `rst` 在敏感列表中（`posedge/negedge rst`）→ 映射为异步复位引脚 **`ARST`**（`resetSync: "async"`）；
-     - 若 `rst` 不在敏感列表中且复位值为常量 → 映射为同步复位引脚 **`SRST`**（`resetSync: "sync"`）；
+     - 若 `rst` 在敏感列表中（`posedge/negedge rst`）→ 映射为异步复位引脚 **`ARST`**（`resetKind: "async"`）；
+     - 若 `rst` 不在敏感列表中且复位值为常量 → 映射为同步复位引脚 **`SRST`**（`resetKind: "sync"`）；
      - 同步控制的复位值非常量或位于深层分支时可降级为普通前端 **MUX**；敏感列表含异步控制沿但无法证明对应常量复位时，必须诊断并拒绝整块，不能丢弃异步语义。
    - 组合 `if`/`else if`/`else` 与 `case`：复用现有 `MUX`（Rectangles 下矩形、Conventional 下顶选梯形）和 `expression_graph.js` 算子（`+`、`−`、`==`、`<<` 等圆形图元）。
 
@@ -119,7 +119,7 @@ flowchart LR
 - **[operator_symbol_primitives.js](../../src/domains/netlist/operator_symbol_primitives.js)** & **[netlist_scene_presentation.js](../../src/domains/netlist/netlist_scene_presentation.js)**：
   - 扩展 `dffRoleLabels` 支持 `ARST` / `SRST` 区分显示（无同步/异步证据时保持 `RST`）；
   - 当 `family === "DFF"` 且存在有证据的 `clockEdge` 时，在 `CLK` 引脚内侧绘制标准**时钟三角 `▶`**；
-  - 当 `clockEdge === "falling"` 或 `reset`/`set`/`enable` 极性为 `low` 时，在对应输入引脚绘制**反相气泡 `○`**（复用 `.pin-bubble` 样式，新增 `.pin-clock-triangle` 样式）；
+  - 当 `clockEdge === "falling"` 或 `reset`/`set`/`enable` 极性为 `active-low` 时，在对应输入引脚绘制**反相气泡 `○`**（复用 `.pin-bubble` 样式，新增 `.pin-clock-triangle` 样式）；
   - 在符号底部或副标题显示有界复位摘要（如 `ARST=0` / `SRST=8'hA5`），不覆盖显式 Adjust 标题。
 - **[svgExport.js](../../src/render/svgExport.js)**：同步 `.pin-clock-triangle` 等内联 SVG CSS，保证离线导出与画布完全一致。
 - **Inspector / ObjectRef / 缓存**：
@@ -189,7 +189,7 @@ flowchart LR
 | Phase 2 时序降级 | 已完成 | 独立审查修复异步同值根、参数切片 Q、signedness/复位转换证据和旧层次模块缺省 nets；35 项聚焦/工作区测试通过。最终 npm test 2547 通过/1 跳过；架构零违规/零循环；文档与浏览器 Log/JSONL 通过；full-node mapped 47/47、硬违规 0；三档 benchmark 均 routed/硬 0 |
 | Phase 3 组合降级 | 已完成 | 独立审查后修复常量可达分支假 Latch、深条件树预算和共享算子整组事务；59 项聚焦通过。npm test 2571 通过/1 跳过，架构/文档/浏览器均通过；全节点 mapped 47/47、硬违规 0；新增回滚字段 JSONL 预算专项通过 |
 | Phase 4 符号与展示 | 已完成 | C1–C6、DFF 证据装饰、ARST/SRST/QN、Timing 与三态均独立审查修复；52 项聚焦、2583 单测通过/1 跳过、架构/文档/双模式双 provider 画廊和既有 P8 浏览器回归均通过；全节点 mapped 47/47、硬违规 0 |
-| Phase 5 全链路回归 | 待实施/验收 | 远端测试、mapped、benchmark、日志与离线发布 |
+| Phase 5 全链路回归 | 已完成 | 最终审查修复常量探测的正常信号参数误报警；64 项聚焦通过，最终单测 2588 通过/1 跳过；架构/文档/RTL 与完整多 bit 浏览器通过；最终 full-node mapped 47/47、违规 0；基准与 Windows 离线包/启动冒烟/源码及许可证哈希核验完成 |
 
 计算与完整日志留在 `/home/wzh/my_code/netlistGraphBuilder/rtl_always_20261208`。实现前基准已运行，默认 provider 为 `native-layered`，1024/4096/8192 个 cell 均 routed、硬违规为 0；原始结果为 `benchmark_baseline.log`。耗时结果只用于同机对照，不以单次波动宣称性能收益。
 
@@ -224,3 +224,17 @@ Phase 1 完整日志：`phase1_parser.log`、`phase1_unit_final.log`、`phase1_a
 - 真实 `rtl_symbols_e2e.mjs` 覆盖默认 AnchorLayered 与显式 ELK、两档符号、derived/profile DFF、QN、基本门 Timing、TRIBUF、Adjust/Reset、Compare 和离线 SVG。画布及独立导出截图已目视检查；完整产物保留在远端 `dc_runs/rtl_always_20261208/symbols/`。既有 `multibit_symbol_routing_e2e.mjs` 的切换失败/历史/会话/SVG 流程通过。
 - 日志：`phase4_unit_final.log`、`phase4_architecture.log`、`phase4_docs.log`、`phase4_browser_final.log`、`phase4_symbol_regression.log`、`phase4_mapped.log`（47/47、violations=0、provider=native-layered、noCollapse=true、maxLayoutMs=16205、maxHeapMiB=767）。
 - 本阶段源码已经审查修复并达到提交门禁。Phase 5 继续最终文档、性能对照和 Windows 离线发布输入验证，不发布新版本或自动推送。
+
+
+## 11. Phase 5 最终验收与交付
+
+- 最终用户示例审查发现正常运行时信号被可选常量探测登记为未知参数。已统一使用无副作用的共享有类型常量求值器，只有声明参数才进入诊断环境，未吞异常；未知参数、范围与循环参数的真实诊断均保留。语义缓存版本为 3。修复后指南原样示例为 ADD+DFF+MUX 且 diagnostics=[]，新增聚焦回归 64/64 通过。
+- 最终 `npm test`：2588 通过、1 跳过、0 失败。`npm run test:architecture`：459 modules、1181 edges、零未解析/边界违规/循环。文档检查 missing=0。完整 `npm run test:multibit-browser` 十个脚本和最终 RTL sequential/combinational、Single/Compare、故障保留/恢复与 Log/JSONL 均通过。Focused/Show Path 的新 RTL 证据为真实 shared-query 集成单测，共享 UI 另由完整浏览器矩阵覆盖；没有将这两者混写成专用 RTL 按钮测试。
+- 最终 mapped 命令为 `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases`，47/47、violations=0、provider=native-layered、noCollapse=true、maxLayoutMs=15821、maxHeapMiB=651。本轮未传 `--hard`，不将标准 runner 的观察值冒称为另跑 hard 模式。
+- 最终 benchmark（默认 provider，三次中位）1024/4096/8192-cell pipeline 为 411.6/1751.8/4800.1 ms，实施前为 396.9/1956.2/5416.9 ms；均完整 routed、违规 0。parse 阶段分别 17.5/39.4/87.6 ms，基线 15.9/38.8/68.3 ms；仅三次中位存在波动，不能据此宣称所有阶段提速或普遍性能稳定。本次未增加图规模相关重试或全图两两扫描。
+- README、完整教程入口、导入分册及项目介绍已同步支持边界；标注源码开发版，不修改 v1.8.0 发布附件的既有承诺。文档明确无法证明的异步复位整块拒绝，初始化不变成复位，循环/memory/generate 等仍需上游处理。
+- Windows 平台打包必须使用本机 x64 CPython 和 C# 编译环境，因此只在本地执行专用构建：`npm run release:windows -- -SkipTests -PackageSuffix rtl-always-20261208`；单测已在远端完成，不重复本地全测。已重新构建包含最终修复的包，官方原生启动/HTTP 冒烟通过，包内 parser/always/expression/symbol/render/CSS 与工作区逐字节哈希一致，ELK 许可证与 vendored 原件相同。
+- 验证包为 `dist/NetlistGraphBuilder-v1.8.0-win-x64-rtl-always-20261208.zip`，SHA-256=`534af0e3f0146b70b2a85cf950a70aa785ba881df10188befa17dce0e80c8241`。这是未发布的独立验证包，没有替换现有正式附件、修改版本号、创建 tag 或推送。
+- 最终远端日志：`phase5_unit_final.log`、`phase5_architecture.log`、`phase5_docs.log`、`phase5_multibit_browser.log`、`phase5_rtl_browser_final.log`、`phase5_mapped_final.log`、`phase5_benchmark.log`；Windows 小型结果另归档在 `dc_runs/rtl_always_20261208/phase5_windows_release.log` 与 `phase5_windows_assets.json`。完整测试产物留在远端任务目录，本地仅保留 Windows 验证包/必要平台日志和少量视觉审查截图。
+
+各阶段均先独立审查、修复并通过对应验证，再单独提交：Phase 0 `bd5e84ec`、Phase 1 `b84d6cdf`、Phase 2 `0a1e7996`、Phase 3 `9bbaa516`、Phase 4 `db0b519a`；Phase 5 为本记录所在的收尾提交。仓库另有两份其它未跟踪计划，不属于本轮实现，未纳入提交。
