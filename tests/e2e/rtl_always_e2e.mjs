@@ -38,6 +38,14 @@ await runBrowserTest(async ({ browser, url }) => {
       }
     ` });
   });
+  await page.route("**/src/netlist/expression_graph.js", async route => {
+    const response = await route.fetch();
+    const defaultBudget = "maximumOperators = EXPRESSION_GRAPH_LIMITS.maximumOperators";
+    const body = await response.text();
+    assert.ok(body.includes(defaultBudget));
+    await route.fulfill({ response, body: body.replace(defaultBudget,
+      'maximumOperators = module.name === "budget_limited" ? 1 : EXPRESSION_GRAPH_LIMITS.maximumOperators') });
+  });
   await page.goto(url);
   await page.locator("#fileInput").setInputFiles({ name: "rtl.v", mimeType: "text/plain", buffer: Buffer.from(source) });
   await page.locator('#schematicMount .node[data-node-id="cell:u_survivor"]').waitFor();
@@ -133,6 +141,32 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.locator("#exportProcessLogButton").click();
   const latchRows = (await readFile(await (await latchDownload).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
   assert.deepEqual(latchRows.find(row => row.details?.moduleName === "incomplete" && row.details.operation === "netlist.always.resolve")?.details, latchDetails);
+  const budgetFailure = `module budget_limited(input clk, input [3:0] a,b, output reg [3:0] q,r, output y);
+    always @(posedge clk) begin q <= a + b; r <= a ^ b; end
+    BUF survivor(.A(a[0]),.Y(y));
+  endmodule`;
+  await page.locator("#fileInput").setInputFiles({ name: "budget_limited.v", mimeType: "text/plain", buffer: Buffer.from(budgetFailure) });
+  await page.locator('#schematicMount .node[data-node-id="cell:survivor"]').waitFor();
+  assert.equal(await page.locator('#schematicMount [data-operator-family="DFF"], #schematicMount [data-operator-family="ADD"], #schematicMount [data-operator-family="XOR"]').count(), 0);
+  if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
+  const budgetWarning = page.locator("#processLogList li.level-warning").filter({ hasText: "RTL process warning" })
+    .filter({ hasText: '"moduleName": "budget_limited"' });
+  await budgetWarning.waitFor({ state: "attached" });
+  assert.equal(await budgetWarning.count(), 1);
+  await budgetWarning.locator("summary").click();
+  const budgetDetails = JSON.parse(await budgetWarning.locator("pre").textContent());
+  assert.equal(budgetDetails.operation, "netlist.always.resolve");
+  assert.ok(budgetDetails.documentId && budgetDetails.requestId);
+  assert.equal(budgetDetails.count, 1);
+  const [budgetDiagnostic] = budgetDetails.diagnostics;
+  assert.equal(budgetDiagnostic.code, "always-lowering-budget");
+  assert.equal(budgetDiagnostic.reason, "expression-operator-budget");
+  assert.equal(budgetDiagnostic.rolledBack, true);
+  assert.equal(budgetDiagnostic.ownerSpan.line, 2);
+  const budgetDownload = page.waitForEvent("download");
+  await page.locator("#exportProcessLogButton").click();
+  const budgetRows = (await readFile(await (await budgetDownload).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
+  assert.deepEqual(budgetRows.find(row => row.details?.moduleName === "budget_limited" && row.details.operation === "netlist.always.resolve")?.details, budgetDetails);
   assert.deepEqual(errors, []);
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });

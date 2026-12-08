@@ -43,6 +43,24 @@ test("triangle captions fit left of the tip and Conventional timing/instance inf
   }
 });
 
+test("stacked Conventional Timing remains inside small Adjust bounds in every badge corner", () => {
+  for (const gateKind of ["buf", "inv", "xor"]) for (const height of [12, 24, 80]) {
+    for (const badgePosition of ["bottom-left", "bottom-right", "top-left", "top-right"]) {
+      const node = { ...base(gateKind), height, timing: { badgePosition,
+        badges: ["A", "B", "Y", "Z"].map(pin => ({ pin, metric: "slack", value: -0.5 })) } };
+      const primitive = createNetlistNodePrimitive(node, { gateSymbolMode: "conventional" });
+      const badge = all(primitive).find(item => item.attributes?.class?.startsWith("timing-badge "));
+      const fontSize = Number(/font-size: ([\d.]+)px/.exec(badge.attributes.style || "")?.[1] || 9);
+      let baseline = badge.attributes.y;
+      for (const line of badge.children) {
+        baseline += Number(line.attributes.dy || 0);
+        assert.ok(baseline - fontSize >= node.y, `${gateKind} ${height} ${badgePosition}: text top`);
+        assert.ok(baseline + fontSize / 4 <= node.y + height, `${gateKind} ${height} ${badgePosition}: text bottom`);
+      }
+    }
+  }
+});
+
 test("off-center outputs meet every Conventional silhouette without changing legacy bubble route offsets", () => {
   for (const gateKind of ["buf", "inv", "and", "nand", "or", "nor", "xor", "xnor"]) for (const y of [2, 18, 77]) {
     const node = { ...base(gateKind), outputBubble: ["inv", "nand", "nor", "xnor"].includes(gateKind) };

@@ -8,6 +8,10 @@ const groupEnds = new Map([["begin", "end"], ["case", "endcase"], ["casez", "end
   ["casex", "endcase"], ["fork", "join"], ["task", "endtask"], ["function", "endfunction"],
   ["generate", "endgenerate"]]);
 const boundaryWords = new Set(["endmodule", "module"]);
+const blockLabelKeywords = new Set([...groupEnds.keys(), ...groupEnds.values(), ...boundaryWords,
+  "if", "else", "for", "while", "repeat", "forever", "wait", "initial", "always", "always_ff",
+  "always_comb", "always_latch", "input", "output", "inout", "wire", "reg", "logic", "assign",
+  "parameter", "localparam", "join_any", "join_none"]);
 
 function value(token) { return token?.escaped || token?.kind === "string" ? null : token?.value; }
 function span(first, last = first) {
@@ -113,6 +117,13 @@ export function parseAlwaysBlock(tokens, position, { parseConnection }) {
     return { kind: "unsupported", code, keyword: firstToken.value, span: nodeSpan };
   };
   const expression = (expressionTokens) => expressionTokens?.length ? parseConnection(expressionTokens) : null;
+  const blockLabel = (colon) => {
+    const token = tokens[cursor];
+    if (token?.kind === "identifier" && (token.escaped ||
+        /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(token.value) && !blockLabelKeywords.has(token.value))) return take().value;
+    report("always-unsupported-statement", "Expected an identifier after the block label colon", colon);
+    return null;
+  };
   const statement = (depth = 0) => {
     budget(depth);
     const start = tokens[cursor];
@@ -120,14 +131,19 @@ export function parseAlwaysBlock(tokens, position, { parseConnection }) {
     if (peek() === ";") { take(); return { kind: "block", statements: [], span: span(start) }; }
     if (peek() === "begin") {
       take(); let name = null;
-      if (peek() === ":") { take(); if (tokens[cursor]?.kind === "identifier") name = take().value; }
+      if (peek() === ":") name = blockLabel(take());
       const statements = [];
       while (!stopped(tokens, cursor) && peek() !== "end") {
         const before = cursor; statements.push(statement(depth + 1));
         if (cursor === before) break;
       }
       if (peek() === "end") {
-        take(); if (peek() === ":") { take(); if (tokens[cursor]?.kind === "identifier") take(); }
+        take();
+        if (peek() === ":") {
+          const colon = take(), closingName = blockLabel(colon);
+          if (closingName !== null && closingName !== name) report("always-unsupported-statement",
+            name === null ? "An end label requires a matching named begin block" : "The end label must match the begin label", colon, tokens[cursor - 1]);
+        }
       } else {
         report("always-unsupported-statement", "Unterminated procedural block", start);
         statements.push({ kind: "unsupported", code: "always-unsupported-statement", keyword: "begin", span: span(start) });

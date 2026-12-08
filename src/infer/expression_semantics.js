@@ -68,6 +68,11 @@ export function analyzeExpressionSemantics(expression, options = {}) {
     } else if (syntax.kind === "group") {
       const value = child("item", syntax.value, ".value"); node.mode = "transparent";
       node.selfWidth = value.selfWidth; node.signed = value.signed; node.wiringKind = "group";
+    } else if (syntax.kind === "assignment-context") {
+      child("item", syntax.value, ".value");
+      if (!Number.isSafeInteger(syntax.width) || syntax.width < 1) return unknown(syntax, path, "invalid-assignment-width", true);
+      node.wiringKind = "assignment-context"; node.mode = "assignment";
+      node.selfWidth = syntax.width; node.signed = false;
     } else if (syntax.kind === "cast") {
       const value = child("item", syntax.value, ".value"); node.wiringKind = "cast";
       node.selfWidth = value.selfWidth; node.signed = typeof syntax.signed === "boolean" ? syntax.signed : null;
@@ -173,6 +178,7 @@ export function analyzeExpressionSemantics(expression, options = {}) {
       childWidth = maxWidths(info.children[0].node.selfWidth, info.children[1].node.selfWidth);
       childSigned = commonSigned(info.children[0].node.signed, info.children[1].node.signed);
     } else if (["context", "left-context", "transparent", "ternary"].includes(info.mode)) { childWidth = evaluationWidth; childSigned = evaluationSigned; }
+    else if (info.mode === "assignment") childWidth = info.selfWidth;
     for (const item of info.children) {
       const selfDetermined = info.mode === "logical" || info.mode === "boundary" || info.mode === "left-context" && item.role === "B" || info.mode === "ternary" && item.role === "S";
       result.children.push({ role: item.role, node: build(item.node, selfDetermined ? item.node.selfWidth : childWidth ?? item.node.selfWidth,

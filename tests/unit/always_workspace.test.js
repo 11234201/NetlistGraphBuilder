@@ -11,6 +11,9 @@ import { validateLayoutGraph } from "../../src/layout/layoutValidator.js";
 import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { MeasuredElkLayoutProvider } from "../../src/layout/measured_elk_layout.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
+import { lowerAlwaysBlocks } from "../../src/netlist/always_graph.js";
+import { createModuleConnectionResolver } from "../../src/netlist/connection_resolver.js";
+import { lowerGraphExpressions } from "../../src/netlist/expression_graph.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { searchDesignIndex } from "../../src/search/designSearch.js";
@@ -60,6 +63,64 @@ test("a register D expression receives the target width through the shared expre
   assert.deepEqual([port(dff, "D").formalWidth, port(dff, "Q").formalWidth], [16, 16]);
   assert.ok(graph.edges.some(edge => edge.source === multiply.id && edge.target === dff.id));
   assert.ok(!graph.diagnostics.some(({ code }) => /width-unknown|width-conflict|unsupported/.test(code)));
+});
+
+test("the shared expression budget discards every register and operator from a failed clocked process", () => {
+  const module = freeze(parse(`module register_budget(input clk, input [3:0] a,b, output reg [3:0] q,r,s, output y);
+    always @(posedge clk) begin q <= a + b; r <= a ^ b; end
+    always @(posedge clk) s <= a;
+    BUF u1(.A(a[0]),.Y(y));
+  endmodule`));
+  const before = snapshot(module), staged = lowerAlwaysBlocks(module).module;
+  const result = lowerGraphExpressions(staged, { resolver: createModuleConnectionResolver(staged), maximumOperators: 1,
+    resolveInput: (cell, pin) => cell.expressionOperator.ports.find(({ name }) => name === pin.pin) });
+  assert.deepEqual(result.module.cells.map(({ instanceDisplayName }) => instanceDisplayName).sort(), ["s", "u1"]);
+  assert.equal(result.module.nets.length, module.nets.length);
+  assert.equal(result.module.assigns.length, module.assigns.length);
+  assert.equal(result.diagnostics.length, 1);
+  const [warning] = result.diagnostics;
+  assert.equal(warning.operation, "netlist.always.resolve");
+  assert.equal(warning.code, "always-lowering-budget");
+  assert.equal(warning.reason, "expression-operator-budget");
+  assert.equal(warning.rolledBack, true);
+  assert.equal(warning.ownerSpan.line, 2);
+  assert.ok(warning.groupId);
+  assert.equal(snapshot(module), before);
+
+  const preparedTargets = [];
+  const lateFailure = lowerGraphExpressions(staged, { resolver: createModuleConnectionResolver(staged), maximumOperators: 4,
+    resolveInput(cell, pin) {
+      preparedTargets.push(cell.instanceDisplayName);
+      const formal = cell.expressionOperator.ports.find(({ name }) => name === pin.pin);
+      return cell.instanceDisplayName === "r" ? { ...formal, direction: "unknown" } : formal;
+    } });
+  assert.ok(preparedTargets.indexOf("q") >= 0 && preparedTargets.indexOf("q") < preparedTargets.indexOf("r"));
+  assert.deepEqual(lateFailure.module.cells.map(({ instanceDisplayName }) => instanceDisplayName).sort(), ["s", "u1"]);
+  assert.equal(lateFailure.module.nets.length, module.nets.length);
+  assert.equal(lateFailure.module.assigns.length, module.assigns.length);
+  assert.equal(lateFailure.diagnostics.length, 1);
+  assert.equal(lateFailure.diagnostics[0].reason, "expression-pin-direction-unknown");
+  assert.equal(lateFailure.diagnostics[0].groupId, warning.groupId);
+  assert.equal(lateFailure.diagnostics[0].rolledBack, true);
+});
+
+test("async reset comparisons must distinguish both scalar bit patterns at Verilog comparison width", () => {
+  for (const [declaration, condition] of [["input signed rst", "rst == 1"], ["input rst", "~rst == 1"]]) {
+    const module = parse(`module reset_predicate(input clk,d, ${declaration}, output reg q);
+      always @(posedge clk or posedge rst) if (${condition}) q <= 1'b0; else q <= d;
+    endmodule`);
+    const graph = buildSchematicGraph(module);
+    assert.equal(registers(graph).length, 0, condition);
+    const [warning] = graph.diagnostics.filter((entry) => entry.operation === "netlist.always.resolve");
+    assert.equal(warning.code, "always-unsupported-sensitivity");
+    assert.equal(warning.span.line, 2);
+  }
+  const graph = buildSchematicGraph(parse(`module valid_predicate(input clk,d, input signed rst, output reg q);
+    always @(posedge clk or posedge rst) if (rst == 1'sb1) q <= 1'b0; else q <= d;
+  endmodule`));
+  const [dff] = registers(graph);
+  assert.equal(dff?.operatorInfo.properties.resetPolarity.value, "active-high");
+  assert.deepEqual(graph.diagnostics, []);
 });
 
 test("parameterized hierarchy templates lower each register occurrence with isolated widths and source identity", () => {

@@ -4,7 +4,7 @@ import { createModuleConnectionResolver } from "./connection_resolver.js";
 import { makeSignalLiteral } from "./signal_literal.js";
 import { evaluateConstantExpression } from "./parameter_environment.js";
 
-export const ALWAYS_SEMANTICS_VERSION = 3;
+export const ALWAYS_SEMANTICS_VERSION = 4;
 export const ALWAYS_LOWERING_LIMITS = Object.freeze({ blocks: 2048, depth: 64, statements: 4096,
   targets: 256, expressionNodes: 20000, generatedNodes: 20000, moduleSteps: 200000, fingerprintLength: 200000,
   fingerprintCacheText: 2000000, moduleDescriptorText: 4000000 });
@@ -26,11 +26,11 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
   // Speculative folding must not record "unknown parameter" for an ordinary
   // runtime signal. The pure evaluator owns types; only declared parameter
   // lookups reach the diagnostic-producing environment, preserving real errors.
-  const probeConstant = (value) => evaluateConstantExpression(syntax(value), (name) => {
+  const probeConstant = (value, options = {}) => evaluateConstantExpression(syntax(value), (name) => {
     const declaration = declarations.get(name);
     return parameterNames.has(name) && (!declaration || declaration.declaredKind === "implicit")
       ? resolver.parameterEnvironment.resolve(name) : undefined;
-  });
+  }, options);
   let moduleSteps = 0, descriptorText = 0;
   const spend = (count = 1) => {
     moduleSteps += count;
@@ -81,7 +81,7 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
   // Content descriptors, collision groups and multiset slots are independent of
   // block order, declaration order and unrelated target assignment order.
   const hashes = new Map(), slots = new Map(), cells = [], unsupportedAssigns = [...(module.unsupportedAssigns || [])];
-  const groups = [...new Set(candidates.filter(({ combinational }) => combinational).map(({ group }) => group))]
+  const groups = [...new Set(candidates.map(({ group }) => group))]
     .sort((left, right) => compareText(left.descriptor, right.descriptor));
   const groupSlots = new Map(), groupHashes = new Map();
   for (const group of groups) {
@@ -180,7 +180,7 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
       assignmentKinds.add(statement.assignmentKind);
       const sequence = resolver.getExpressionSequence(statement.lhsConnection), declaration = declarations.get(sequence.rootName);
       if (!["reference", "select"].includes(syntax(statement.lhsConnection)?.kind) ||
-          sequence.kind !== "reference" || !sequence.width || sequence.reason || !declaration || declaration.unsupportedDeclaration ||
+          sequence.kind !== "reference" || !sequence.width || sequence.reason || !withinDeclaredSignal(sequence, resolver) || !declaration || declaration.unsupportedDeclaration ||
           !["reg", "logic"].includes(declaration.storageKind || declaration.declaredKind) || ["input", "inout"].includes(declaration.direction)) {
         fail("always-unsupported-statement", "Procedural target must be a declared variable with a constant selection");
       }
@@ -214,6 +214,7 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
       let value = decisions.get(target.key);
       if (combinational) {
         if (missingPath(value)) fail("always-inferred-latch", "Combinational target is not assigned on every path", { target: target.sequence.rootName });
+        value = prepareDecision(value, target);
         const dataInfo = validate(value, target.sequence.width, target);
         const descriptor = JSON.stringify([module.name, target.key, "combinational", keyFor(value)]);
         reserveDescriptor(descriptor);
@@ -221,10 +222,10 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
         continue;
       }
       const properties = { clockEdge: evidence(timing.clock.edge === "negedge" ? "falling" : "rising") }, controls = [];
-      const hold = syntax(target.connection), condition = value?.kind === "ternary" && controlPredicate(value.condition, resolver, probeConstant);
+      const hold = syntax(target.connection), condition = value?.kind === "procedural-branch" && controlPredicate(value.condition, resolver, probeConstant);
       let resetConstant = null;
       if (timing.reset) {
-        const extracted = extractReset(value, timing.reset, resolver, same, probeConstant);
+        const extracted = extractReset(value, timing.reset, resolver, same, probeConstant, target.sequence.width);
         if (!extracted) {
           const mismatch = condition && condition.polarity !== timing.reset.polarity && readConstant(value.thenValue, probeConstant);
           fail(mismatch ? "always-reset-polarity-mismatch" : "always-unsupported-sensitivity",
@@ -235,10 +236,10 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
         properties.resetKind = evidence("async"); properties.resetPolarity = evidence(timing.reset.polarity);
         properties.resetValue = evidence(extracted.constant.text); resetConstant = extracted.constant; value = extracted.data;
       } else if (condition) {
-        let extracted = extractReset(value, condition, resolver, same, probeConstant), predicate = condition;
+        let extracted = extractReset(value, condition, resolver, same, probeConstant, target.sequence.width), predicate = condition;
         if (!extracted) {
           predicate = { ...condition, polarity: invertPolarity(condition.polarity) };
-          extracted = extractReset(value, predicate, resolver, same, probeConstant);
+          extracted = extractReset(value, predicate, resolver, same, probeConstant, target.sequence.width);
         }
         if (extracted) {
           controls.push({ name: "SRST", role: "reset", connection: predicate.connection });
@@ -246,7 +247,7 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
           properties.resetValue = evidence(extracted.constant.text); resetConstant = extracted.constant; value = extracted.data;
         }
       }
-      if (value?.kind === "ternary") {
+      if (value?.kind === "procedural-branch") {
         const thenHolds = same(value.thenValue, hold), elseHolds = same(value.elseValue, hold);
         if (thenHolds !== elseHolds) {
           const predicate = controlPredicate(value.condition, resolver, probeConstant);
@@ -262,14 +263,16 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
           validate(resetConstant.syntax, target.sequence.width, target);
         properties.resetValueContext = evidence({ selfWidth, evaluationWidth, connectionWidth, signed, evaluationSigned, conversions });
       }
+      value = prepareDecision(value, target);
       const dataInfo = validate(value, target.sequence.width, target);
-      for (const control of controls) validate(control.connection, 1, target);
+      let operatorCount = countOperators(dataInfo);
+      for (const control of controls) operatorCount += countOperators(validate(control.connection, 1, target));
       const descriptor = JSON.stringify([module.name, target.key, keyFor(timing.clock.signal), timing.clock.edge,
         keyFor(value), controls.map(({ name, connection }) => [name, keyFor(connection)]), keyFor(properties)]);
       reserveDescriptor(descriptor);
-      result.push({ target, value, dataInfo, properties, controls, timing, descriptor, block });
+      result.push({ target, value, dataInfo, properties, controls, timing, descriptor, block, operatorCount });
     }
-    if (combinational) {
+    if (result.length) {
       const group = { descriptor: boundedJoin(result.map(({ descriptor }) => descriptor), "[", "]") };
       result.forEach((candidate) => { candidate.group = group; });
     }
@@ -288,10 +291,42 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
         if (depth > ALWAYS_LOWERING_LIMITS.depth) fail("always-lowering-budget", "Derived decision paths exceed their depth budget");
         if (cache.has(value)) return cache.get(value);
         spend();
-        const missing = value.kind === "ternary" && (visit(value.thenValue, depth + 1) || visit(value.elseValue, depth + 1));
+        const missing = value.kind === "procedural-branch" && (visit(value.thenValue, depth + 1) || visit(value.elseValue, depth + 1));
         cache.set(value, missing); return missing;
       };
       return visit(root);
+    }
+    function prepareDecision(root, target) {
+      if (root?.kind !== "procedural-branch") return root;
+      const pending = [root], seen = new WeakSet(), leaves = new Set();
+      while (pending.length) {
+        spend();
+        const value = pending.pop();
+        if (seen.has(value)) continue;
+        seen.add(value);
+        if (value.kind === "procedural-branch") pending.push(value.thenValue, value.elseValue);
+        else leaves.add(value);
+      }
+      // Each source assignment has its own RHS type and target-width context.
+      // A synthetic ternary must not make a signed shift/division unsigned or
+      // widen its evaluation because another branch has a different type.
+      let signed, needsBoundary = false;
+      for (const value of leaves) {
+        const info = validate(value, target.sequence.width, target);
+        if (signed === undefined) signed = info.signed;
+        needsBoundary ||= info.selfWidth !== target.sequence.width || info.evaluationWidth !== target.sequence.width || info.signed !== signed;
+      }
+      const cache = new WeakMap();
+      const emit = (value, depth = 0) => {
+        spend();
+        if (depth > ALWAYS_LOWERING_LIMITS.depth) fail("always-lowering-budget", "Derived decision paths exceed their depth budget");
+        if (cache.has(value)) return cache.get(value);
+        const result = value.kind === "procedural-branch"
+          ? { ...value, kind: "ternary", thenValue: emit(value.thenValue, depth + 1), elseValue: emit(value.elseValue, depth + 1) }
+          : needsBoundary ? { kind: "assignment-context", value, width: target.sequence.width, span: value.span } : value;
+        cache.set(value, result); return result;
+      };
+      return emit(root);
     }
     function countOperators(root) {
       const pending = [root]; let count = 0;
@@ -417,7 +452,7 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
       for (const target of targetList) {
         spend();
         const thenValue = left.get(target.key), elseValue = right.get(target.key);
-        output.set(target.key, !asyncControl && same(thenValue, elseValue) ? thenValue : { kind: "ternary", condition, thenValue, elseValue, span: condition?.span });
+        output.set(target.key, !asyncControl && same(thenValue, elseValue) ? thenValue : { kind: "procedural-branch", condition, thenValue, elseValue, span: condition?.span });
       }
       return output;
     }
@@ -431,18 +466,18 @@ function classifyTiming(block, firstDecision, resolver, same, probeConstant) {
   }
   if (items.length === 1) return { clock: items[0], reset: null };
   if (same(items[0].signal, items[1].signal)) fail("always-unsupported-sensitivity", "Sensitivity items must refer to distinct signals");
-  const predicate = firstDecision?.kind === "ternary" && controlPredicate(firstDecision.condition, resolver, probeConstant);
+  const predicate = firstDecision?.kind === "procedural-branch" && controlPredicate(firstDecision.condition, resolver, probeConstant);
   const reset = predicate && items.find((item) => same(item.signal, predicate.connection));
   if (!reset) fail("always-unsupported-sensitivity", "Asynchronous reset must be the outermost branch");
   return { clock: items.find((item) => item !== reset), reset: { ...predicate, polarity: reset.edge === "negedge" ? "active-low" : "active-high" } };
 }
 
-function extractReset(value, predicate, resolver, same, probeConstant) {
-  if (value?.kind !== "ternary") return null;
+function extractReset(value, predicate, resolver, same, probeConstant, contextWidth) {
+  if (value?.kind !== "procedural-branch") return null;
   const actual = controlPredicate(value.condition, resolver, probeConstant);
   if (!actual || !same(actual.connection, predicate.connection)) return null;
   const positive = actual.polarity === predicate.polarity;
-  const constant = readConstant(positive ? value.thenValue : value.elseValue, probeConstant);
+  const constant = readConstant(positive ? value.thenValue : value.elseValue, probeConstant, contextWidth);
   return constant ? { constant, data: positive ? value.elseValue : value.thenValue } : null;
 }
 
@@ -450,38 +485,61 @@ function scalarReference(connection, resolver) {
   const value = syntax(connection);
   if (!["reference", "select"].includes(value?.kind) || value.literal) return null;
   const sequence = resolver.getExpressionSequence(value);
-  return sequence.kind === "reference" && sequence.width === 1 && !sequence.reason ? value : null;
+  return sequence.kind === "reference" && sequence.width === 1 && !sequence.reason && withinDeclaredSignal(sequence, resolver) ? value : null;
+}
+
+function withinDeclaredSignal(sequence, resolver) {
+  const declared = resolver.getExpressionSequence({ kind: "reference", rootName: sequence.rootName, name: sequence.rootName,
+    ...(sequence.escapedRoot ? { escapedRoot: true, escaped: true } : {}) });
+  if (declared.kind !== "reference" || !declared.width || declared.reason) return false;
+  return Math.min(sequence.left, sequence.right) >= Math.min(declared.left, declared.right) &&
+    Math.max(sequence.left, sequence.right) <= Math.max(declared.left, declared.right);
 }
 
 function controlPredicate(connection, resolver, probeConstant) {
-  const value = syntax(connection), signal = scalarReference(value, resolver);
+  const signal = scalarReference(connection, resolver);
   if (signal) return { connection: signal, polarity: "active-high" };
-  if (value?.kind === "unary" && ["!", "~"].includes(value.operator)) {
-    const predicate = controlPredicate(value.value, resolver, probeConstant);
-    return predicate && { ...predicate, polarity: invertPolarity(predicate.polarity) };
-  }
-  if (value?.kind === "binary" && ["==", "!=", "===", "!=="].includes(value.operator)) {
-    for (const [operand, constant] of [[value.left, value.right], [value.right, value.left]]) {
-      const predicate = controlPredicate(operand, resolver, probeConstant), result = probeConstant(constant);
-      if (!predicate || result?.status !== "known" || ![0, 1].includes(result.value)) continue;
-      const positive = ["==", "==="].includes(value.operator) === (result.value === 1);
-      return { ...predicate, polarity: positive ? predicate.polarity : invertPolarity(predicate.polarity) };
+  const template = findSignal(connection);
+  if (!template) return null;
+  const signed = resolver.getExpressionSequence(template.connection).signed === true ? "s" : "";
+  const evaluateBit = (bit) => probeConstant(template.bind({ kind: "literal", text: `1'${signed}b${bit}` }));
+  // A comparison can widen '~rst' or sign-extend a signed one-bit signal.
+  // Infer polarity only when the typed expression distinguishes both values.
+  const low = evaluateBit(0), high = evaluateBit(1);
+  if (low.status !== "known" || high.status !== "known" || Boolean(low.value) === Boolean(high.value)) return null;
+  return { connection: template.connection, polarity: high.value ? "active-high" : "active-low" };
+
+  function findSignal(raw) {
+    const value = syntax(raw), reference = scalarReference(value, resolver);
+    if (reference) return { connection: reference, bind: (literal) => literal };
+    if (value?.kind === "unary" && ["!", "~"].includes(value.operator)) return bindOperand("value");
+    if (value?.kind === "binary" && ["==", "!=", "===", "!=="].includes(value.operator)) {
+      for (const [operand, constant] of [["left", "right"], ["right", "left"]]) {
+        if (probeConstant(value[constant]).status !== "known") continue;
+        const template = bindOperand(operand);
+        if (template) return template;
+      }
+    }
+    return null;
+
+    function bindOperand(key) {
+      const child = findSignal(value[key]);
+      return child && { connection: child.connection, bind: (literal) => ({ ...value, [key]: child.bind(literal) }) };
     }
   }
-  return null;
 }
 
-function readConstant(connection, probeConstant) {
+function readConstant(connection, probeConstant, contextWidth) {
   const value = syntax(connection);
   if (value?.kind === "literal") {
     const text = String(value.text).replace(/\s/g, ""), facts = makeSignalLiteral(text, value.span);
     return facts.width && !facts.reason ? { text, syntax: value } : null;
   }
-  const result = probeConstant(value);
+  const result = probeConstant(value, { contextWidth });
   return result?.status === "known" ? { text: String(result.value), syntax: value } : null;
 }
 
-function makeCell({ target, value, dataInfo, properties, controls, timing, descriptor, block }, instance, ambiguousOccurrence) {
+function makeCell({ target, value, dataInfo, properties, controls, timing, descriptor, block, group, operatorCount }, instance, ambiguousOccurrence) {
   const width = target.sequence.width;
   const definitions = [{ name: "D", role: "data", connection: value, width },
     { name: "CLK", role: "clock", connection: timing.clock.signal, width: 1 },
@@ -500,6 +558,7 @@ function makeCell({ target, value, dataInfo, properties, controls, timing, descr
       ...(resolved.name ? { net: resolved.name, netDisplayName: resolved.displayName } : {}) };
   });
   const source = { kind: "always", alwaysKind: block.kind, target: target.name, structuralId: instance,
+    groupId: group.id, operatorCount,
     syntaxPath: "body", span: target.span, ownerSpan: block.span, descriptor, ...(ambiguousOccurrence ? { ambiguousOccurrence: true } : {}) };
   const info = { family: "DFF", op: "dff", symbol: "DFF", origin: "expression", provenance: "rtl", semanticSource: "rtl-always",
     semanticConfidence: "language-defined", semanticProfileId: "verilog.rtl-always.v1", cellClass: "operator", interfaceStatus: "verified",

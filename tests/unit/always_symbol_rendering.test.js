@@ -122,3 +122,26 @@ test("explicit titles, reset summaries and stacked Timing badges get distinct bo
   assert.throws(() => createOperatorSymbolPrimitives({ node: invalid }), error => error.code === "operator-symbol-invalid-geometry" && error.diagnostic.nodeId === invalid.id);
   assert.match(readFileSync(new URL("../../styles.css", import.meta.url), "utf8"), /\.pin-clock-triangle\s*\{/);
 });
+
+test("shallow Adjust keeps controls at the first and last pin rows inside the committed box", () => {
+  const operatorInfo = info();
+  const clock = operatorInfo.ports.find(port => port.role === "clock");
+  const ordered = [clock, ...operatorInfo.ports.filter(port => port !== clock)];
+  for (const side of ["left", "right", "top", "bottom"]) {
+    const node = position(operatorInfo, { size: { width: 128, height: 12 },
+      portDescriptors: ordered.map(port => ({ pin: port.name, rawPin: port.name, direction: port.direction, role: port.role,
+        side: port.direction === "input" ? side : "right" })) });
+    const before = JSON.stringify(node), primitive = createNetlistNodePrimitive(node);
+    for (const triangle of named(primitive, "pin-clock-triangle")) for (const pair of triangle.attributes.points.split(" ")) {
+      const [x, y] = pair.split(",").map(Number);
+      assert.ok(x >= node.x && x <= node.x + node.width, `${side} triangle x`);
+      assert.ok(y >= node.y && y <= node.y + node.height, `${side} triangle y`);
+    }
+    for (const bubble of named(primitive, "pin-bubble")) {
+      const { cx, cy, r } = bubble.attributes;
+      assert.ok(cx - r >= node.x && cx + r <= node.x + node.width, `${side} bubble x`);
+      assert.ok(cy - r >= node.y && cy + r <= node.y + node.height, `${side} bubble y`);
+    }
+    assert.equal(JSON.stringify(node), before);
+  }
+});

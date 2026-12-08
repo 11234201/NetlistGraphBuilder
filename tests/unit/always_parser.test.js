@@ -233,6 +233,48 @@ test("partial sensitivity syntax is associated with its owning block", () => {
   assert.equal(module.diagnostics[0].code, "always-unsupported-sensitivity");
 });
 
+test("invalid named block labels are partial syntax without consuming following structure", () => {
+  for (const body of [
+    "begin : first q <= d; end : second",
+    "begin : ; q <= d; end",
+    "begin q <= d; end : orphan",
+    "begin : first q <= d; end : ;",
+    "begin : 123 q <= d; end"
+  ]) {
+    const module = parseModule(`always @(posedge clk) ${body}\nBUF after(.A(d),.Y(q));`);
+    assert.equal(module.alwaysBlocks[0].syntaxStatus, "partial", body);
+    assert.deepEqual(module.cells.map(({ instance }) => instance), ["after"], body);
+    assert.ok(module.diagnostics.some(({ code }) => code === "always-unsupported-statement"), body);
+    for (const diagnostic of module.diagnostics) {
+      assert.equal(diagnostic.operation, "netlist.always.resolve");
+      assert.equal(diagnostic.moduleName, "sample");
+      assert.equal(diagnostic.partial, true);
+      assert.equal(diagnostic.severity, "warning");
+      assert.ok(diagnostic.span?.line && diagnostic.span?.column);
+    }
+  }
+});
+
+test("named blocks accept matching canonical labels and optional end labels", () => {
+  const module = parseModule("always @(posedge clk) begin : block_name q <= d; end : \\block_name \nalways @(posedge clk) begin : optional_end q <= d; end");
+  assert.deepEqual(module.alwaysBlocks.map(({ syntaxStatus }) => syntaxStatus), ["valid", "valid"]);
+  assert.deepEqual(module.alwaysBlocks.map(({ body }) => body.name), ["block_name", "optional_end"]);
+  assert.equal(module.diagnostics.length, 0);
+});
+
+test("non-ANSI unsupported array declarations retain rejection evidence on their port and net", () => {
+  for (const declaration of ["reg [7:0] q[0:3];", "logic [1:0][3:0] q;"]) {
+    const module = parseVerilog(`module memory_port(q); output q; ${declaration} endmodule`).modules[0];
+    const net = module.nets.find(({ name }) => name === "q"), port = module.ports[0];
+    assert.equal(net.unsupportedDeclaration, true);
+    assert.equal(port.unsupportedDeclaration, true);
+    assert.deepEqual(port.unpackedDimensions, net.unpackedDimensions);
+    assert.deepEqual(port.packedDimensions, net.packedDimensions);
+    assert.equal(port.direction, "output");
+    assert.equal(module.diagnostics[0].code, "unsupported-declaration");
+  }
+});
+
 test("missing semicolon does not become an apparently valid assignment", () => {
   const module = parseModule("always_comb begin q = d end BUF after(.A(d),.Y(q));");
   assert.equal(module.alwaysBlocks[0].body.statements[0].kind, "unsupported");

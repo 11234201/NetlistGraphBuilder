@@ -403,8 +403,12 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
     const side = port.side || (isOutput ? "right" : "left");
     const vertical = side === "top" || side === "bottom";
     const decoration = pinDecorations?.get(port.rawPin ?? port.pin);
-    const scale = Math.min(1, (vertical ? node.height : node.width) / 48, (vertical ? node.width : node.height) / 20);
-    const radius = 5 * scale;
+    const tangentClearance = vertical ? Math.min(port.x, node.width - port.x) : Math.min(port.y, node.height - port.y);
+    const scale = Math.max(0, Math.min(1, (vertical ? node.height : node.width) / 48,
+      (vertical ? node.width : node.height) / 20, tangentClearance / 5));
+    // Quantize inward so separately rounded centers/radii cannot spill past
+    // the committed anchor by a tenth of a pixel in a shallow Adjust box.
+    const radius = Math.floor(5 * scale * 10) / 10;
     const depth = decoration?.clock ? (decoration.low ? radius * 2 : 0) + 8 * scale : decoration?.low ? radius * 2 : 0;
     const pinFont = Math.min(9, vertical ? node.height / 6 : node.height / 2);
     const contactY = operatorShape === "triangle" && vertical
@@ -472,10 +476,12 @@ function createTimingBadge(node, x, y, width, height) {
   const isLeft = position.endsWith("left");
   const isBottom = position.startsWith("bottom");
   const sequential = node.operatorInfo?.family === "DFF";
-  const linePitch = sequential ? Math.min(11, Math.max(0.01, (height - Math.min(32, height * 0.4)) / (lines.length + 2))) : 11;
+  const padding = Math.min(8, height / (sequential ? 12 : 4));
+  const linePitch = sequential ? Math.min(11, Math.max(0.01, (height - Math.min(32, height * 0.4)) / (lines.length + 2)))
+    : Math.min(11, (height - padding) / lines.length);
   const badgeX = round(isLeft ? x + 6 : x + width - 6);
-  const padding = sequential ? Math.min(8, height / 12) : 8;
-  const badgeY = round(isBottom ? y + height - padding - (lines.length - 1) * linePitch : y + (sequential ? padding + linePitch * 0.8 : 14));
+  const compactBadge = sequential || linePitch < 11;
+  const badgeY = round(isBottom ? y + height - padding - (lines.length - 1) * linePitch : y + (compactBadge ? padding + linePitch * 0.8 : 14));
   return svgElement("text", {
     class: `timing-badge timing-badge-${position}`,
     x: badgeX,

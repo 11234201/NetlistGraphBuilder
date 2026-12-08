@@ -400,6 +400,7 @@ class StructuralParser {
         if (packedDimensions.length > 1) target.packedDimensions = [...packedDimensions];
       };
       mark(entity); mark(ensureNet(module, signalToken.value));
+      if (entity.declaredKind === "port") mark(ensurePort(module, signalToken.value, signalToken.displayName));
       appendModuleDiagnostic(module, { severity: "warning", code: "unsupported-declaration", moduleName: module.name,
         partial: true, net: signalToken.value, span: tokenSpan(token), ...tokenSpan(token),
         message: "Unpacked arrays, memories and multiple packed dimensions are not supported" });

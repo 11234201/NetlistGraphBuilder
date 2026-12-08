@@ -26,7 +26,7 @@ test("edge lowering is immutable, repeatable and uses a single vector DFF", () =
   const module = parse("always_ff @(posedge clk) q <= d;");
   const before = JSON.stringify(module); freeze(module);
   const result = lowerAlwaysBlocks(module), cell = result.module.cells[0];
-  assert.equal(ALWAYS_SEMANTICS_VERSION, 3);
+  assert.equal(ALWAYS_SEMANTICS_VERSION, 4);
   assert.equal(JSON.stringify(module), before);
   assert.deepEqual(lowerAlwaysBlocks(module), result);
   assert.equal(result.module.cells.length, 1);
@@ -332,4 +332,57 @@ test("sequential reset and enable probes do not report signal data as unknown pa
     assert.ok(graph.nodes.some(({ operatorInfo }) => operatorInfo?.family === "DFF"));
     assert.deepEqual(graph.diagnostics.filter(({ code }) => code.startsWith("parameter-")), [], body);
   }
+});
+
+test("a clocked block shares one stable atomic group and reserves every D/control operator", () => {
+  const header = "input clk,en, input[3:0] a,b, output reg[3:0] q,r";
+  const first = lower("always @(posedge clk) begin q<=a+b;r<=a-b;end", header);
+  const reordered = lower("always @(posedge clk) begin r<=a-b;q<=a+b;end", header);
+  const sources = first.module.cells.map(({ expressionOperator }) => expressionOperator.source);
+  assert.equal(new Set(sources.map(({ groupId }) => groupId)).size, 1);
+  assert.deepEqual(sources.map(({ operatorCount }) => operatorCount), [1, 1]);
+  assert.deepEqual(first.module.cells.map(({ instance, expressionOperator }) => [instance, expressionOperator.source.groupId]),
+    reordered.module.cells.map(({ instance, expressionOperator }) => [instance, expressionOperator.source.groupId]));
+  const complex = lower("always @(posedge clk) if(a[0]&b[0])q<=a+b;", header).module.cells[0];
+  assert.equal(complex.expressionOperator.source.operatorCount, 4); // ADD plus AND and boolean !! control.
+});
+
+test("synthetic sequential branches preserve assignment typing while explicit ternary RHS keeps language typing", () => {
+  const header = "input clk,en, input signed[3:0] a, input[7:0] b, output reg[3:0] q";
+  const source = parse("always @(posedge clk) if(en)q<=a>>>1;else q<=b;", header);
+  const lowered = lowerAlwaysBlocks(source).module.cells[0], decision = expression(pin(lowered, "D"));
+  assert.equal(decision.thenValue.kind, "assignment-context");
+  assert.equal(decision.thenValue.width, 4);
+  const graph = buildSchematicGraph(source), shift = graph.nodes.find(({ operatorInfo }) => operatorInfo?.family === "SSHR");
+  assert.equal(shift.operatorInfo.evaluationWidth, 4);
+  assert.equal(shift.operatorInfo.evaluationSigned, true);
+  assert.deepEqual(graph.diagnostics, []);
+  const explicit = parse("always @(posedge clk) q<=en?(a>>>1):b;", header);
+  const explicitGraph = buildSchematicGraph(explicit), explicitShift = explicitGraph.nodes.find(({ operatorInfo }) => operatorInfo?.family === "SSHR");
+  assert.equal(explicitShift.operatorInfo.evaluationWidth, 8);
+  assert.equal(explicitShift.operatorInfo.evaluationSigned, false);
+  assert.equal(lowerAlwaysBlocks(explicit).module.cells[0].expressionOperator.properties.enablePolarity, undefined);
+});
+
+test("constant reset expressions fold with the register assignment width", () => {
+  const result = lower("always @(posedge clk or negedge rst_n) if(!rst_n)q<=8'd16*8'd16;else q<=d;",
+    "input clk,rst_n, input[15:0] d, output reg[15:0] q");
+  const cell = result.module.cells[0];
+  assert.equal(property(cell, "resetValue"), "256");
+  assert.equal(property(cell, "resetValueContext").evaluationWidth, 16);
+  assert.equal(property(cell, "resetKind"), "async");
+  assert.deepEqual(failures(result), []);
+});
+
+test("out-of-range scalar targets and scalar event selections never create hardware", () => {
+  const header = "input clk,rst_n,d,output reg q";
+  for (const body of ["always @(posedge clk)q[4]<=d;", "always @(posedge clk)q[4:0]<=d;",
+    "always @(posedge clk[4])q<=d;", "always @(posedge clk or negedge rst_n[4])if(!rst_n[4])q<=0;else q<=d;"]) {
+    const result = lower(body, header);
+    assert.equal(result.module.cells.length, 0, body);
+    assert.equal(failures(result).length, 1, body);
+    assert.ok(["always-unsupported-statement", "always-unsupported-sensitivity"].includes(failures(result)[0].code));
+  }
+  const valid = lower("always @(posedge clk)q[0]<=d;", header);
+  assert.equal(valid.module.cells.length, 1);
 });

@@ -27,35 +27,42 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
       ...entry, span: entry.span || owner.span, ...(owner.instance ? { instance: owner.instance, pin: owner.pin } : {}) });
   };
 
-  const alwaysGroups = new Map();
+  const alwaysGroups = new Map(), registersByCell = new Map(), instanceCells = [];
   for (const assign of module.unsupportedAssigns || []) {
-    const groupId = assign.alwaysSource?.groupId;
-    if (groupId) {
-      if (!alwaysGroups.has(groupId)) alwaysGroups.set(groupId, []);
-      alwaysGroups.get(groupId).push(assign);
-    } else lowerAssignment(assign);
+    if (assign.alwaysSource?.groupId) collectGroup(assign.alwaysSource).assignments.push(assign);
+    else lowerAssignment(assign);
   }
-  for (const [groupId, assignments] of [...alwaysGroups].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)) {
-    let count = 0;
-    for (const assign of assignments) {
-      const requested = assign.alwaysSource.operatorCount;
-      if (!Number.isSafeInteger(requested) || requested < 0) { count = Infinity; break; }
-      count += requested;
-    }
-    if (count + generatedCells.length > maximumOperators) {
-      report(assignments[0], { code: "always-lowering-budget", operation: "netlist.always.resolve", groupId,
-        span: assignments[0].alwaysSource.ownerSpan || assignments[0].span, ownerSpan: assignments[0].alwaysSource.ownerSpan,
-        target: assignments[0].alwaysSource.target,
-        reason: "expression-operator-budget", rolledBack: true, message: "Procedural block exceeds the remaining expression operator budget" });
+  for (const cell of module.cells) {
+    const source = cell.expressionOperator?.source;
+    if (source?.kind === "always" && source.groupId) collectGroup(source).registers.push(cell);
+    else instanceCells.push(cell);
+  }
+  // Keep derived registers provisional until every data and control pin from
+  // their process fits the same operator budget as the combinational outputs.
+  for (const [, group] of [...alwaysGroups].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)) {
+    const { source, operatorCount, assignments, registers } = group;
+    if (operatorCount + generatedCells.length > maximumOperators) {
+      reportGroup(source, { code: "always-lowering-budget", reason: "expression-operator-budget",
+        message: "Procedural block exceeds the remaining expression operator budget" });
       continue;
     }
     const checkpoint = { cells: generatedCells.length, nets: generatedNets.length, assigns: generatedAssigns.length,
       diagnostics: diagnostics.length, identities: new Map(), fingerprints: [], recovered: [] };
     activeGroup = checkpoint;
-    let complete = false, originalError = null;
-    try { complete = assignments.every(lowerAssignment); }
-    catch (error) { originalError = error; throw error; }
-    finally {
+    const prepared = [];
+    let complete = false, threw = false;
+    try {
+      complete = assignments.every(lowerAssignment) && registers.every((cell) => {
+        const lowered = lowerCell(cell, true);
+        if (!lowered) return false;
+        prepared.push(lowered);
+        return true;
+      });
+      if (complete) registers.forEach((cell, index) => registersByCell.set(cell, prepared[index]));
+    } catch (error) {
+      threw = true;
+      throw error;
+    } finally {
       activeGroup = null;
       if (!complete) {
         generatedCells.length = checkpoint.cells; generatedNets.length = checkpoint.nets; generatedAssigns.length = checkpoint.assigns;
@@ -69,16 +76,28 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
         }
         for (const key of checkpoint.recovered) recovered.delete(key);
         const issues = diagnostics.splice(checkpoint.diagnostics);
-        if (!originalError) {
+        if (!threw) {
           const budgetFailure = issues.some(({ code }) => code === "expression-graph-budget-or-boundary");
-          report(assignments[0], { code: budgetFailure ? "always-lowering-budget" : "always-unsupported-statement",
-            operation: "netlist.always.resolve", groupId, rolledBack: true,
-            target: assignments[0].alwaysSource.target, span: assignments[0].alwaysSource.ownerSpan || assignments[0].span,
-            ownerSpan: assignments[0].alwaysSource.ownerSpan, reason: issues[0]?.reason || issues[0]?.code,
+          reportGroup(source, { code: budgetFailure ? "always-lowering-budget" : "always-unsupported-statement",
+            reason: issues[0]?.reason || issues[0]?.code || "expression-lowering-incomplete",
             diagnosticCodes: issues.slice(0, 8).map(({ code }) => code), message: "Procedural expression group could not be committed" });
         }
       }
     }
+  }
+
+  function collectGroup(source) {
+    const { groupId, operatorCount } = source;
+    if (!alwaysGroups.has(groupId)) alwaysGroups.set(groupId, { assignments: [], registers: [], source, operatorCount: 0 });
+    const group = alwaysGroups.get(groupId);
+    group.operatorCount += Number.isSafeInteger(operatorCount) && operatorCount >= 0 ? operatorCount : Infinity;
+    return group;
+  }
+
+  function reportGroup(source, entry) {
+    const { target, span, ownerSpan, groupId } = source;
+    report(source, { operation: "netlist.always.resolve", groupId, rolledBack: true,
+      target, span: ownerSpan || span, ownerSpan, ...entry });
   }
 
   function lowerAssignment(assign) {
@@ -99,28 +118,8 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     return true;
   }
 
-  const cells = module.cells.map((cell) => {
-    if (!cell.pins.some(isExpressionPin)) return cell;
-    return { ...cell, pins: cell.pins.map((pin) => {
-      if (!isExpressionPin(pin)) return pin;
-      const { direction, connectionWidth } = resolveInput(cell, pin);
-      const owner = { kind: "instance-pin", instance: cell.instance, pin: pin.pin, span: pin.span || cell.span,
-        text: pin.connection.text, label: `${cell.instanceDisplayName || cell.instance}.${pin.pinDisplayName || pin.pin}`,
-        identity: ["pin", cell.instance, pin.pin], connectionWidth,
-        alwaysSource: cell.expressionOperator?.source?.kind === "always" ? cell.expressionOperator.source : undefined };
-      if (direction !== "input") {
-        report(owner, { code: direction === "output" || direction === "inout" ? "invalid-output-connection" : "expression-pin-direction-unknown",
-          message: direction === "output" || direction === "inout" ? "Output connection requires a writable signal" : "Expression pin direction is unresolved" });
-        return pin;
-      }
-      const lowered = lower(owner, pin.connection);
-      if (!lowered) return pin;
-      const replacement = resizeInput(owner, lowered);
-      rememberRecovered(diagnosticKey("unsupported-pin-expression", pin.span));
-      return { ...pin, net: replacement.name || null, netDisplayName: replacement.displayName || null,
-        connection: replacement, sourceExpression: pin.connection, expressionConnection: lowered.info };
-    }) };
-  });
+  const cells = instanceCells.map((cell) => lowerCell(cell));
+  for (const cell of module.cells) if (registersByCell.has(cell)) cells.push(registersByCell.get(cell));
   for (const [group, sources] of sourceGroups) if (siteCounts.get(group) > 1) {
     for (const source of sources) source.ambiguousOccurrence = true;
   }
@@ -129,6 +128,37 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
       assigns: [...module.assigns, ...generatedAssigns] },
     diagnostics: [...module.diagnostics.filter(({ code, span }) => !recovered.has(diagnosticKey(code, span))), ...diagnostics]
   };
+
+  function lowerCell(cell, atomic = false) {
+    if (!cell.pins.some(isExpressionPin)) return cell;
+    const pins = [];
+    for (const pin of cell.pins) {
+      if (!isExpressionPin(pin)) { pins.push(pin); continue; }
+      const lowered = lowerPin(cell, pin);
+      if (!lowered && atomic) return null;
+      pins.push(lowered || pin);
+    }
+    return { ...cell, pins };
+  }
+
+  function lowerPin(cell, pin) {
+    const { direction, connectionWidth } = resolveInput(cell, pin);
+    const owner = { kind: "instance-pin", instance: cell.instance, pin: pin.pin, span: pin.span || cell.span,
+      text: pin.connection.text, label: `${cell.instanceDisplayName || cell.instance}.${pin.pinDisplayName || pin.pin}`,
+      identity: ["pin", cell.instance, pin.pin], connectionWidth,
+      alwaysSource: cell.expressionOperator?.source?.kind === "always" ? cell.expressionOperator.source : undefined };
+    if (direction !== "input") {
+      report(owner, { code: direction === "output" || direction === "inout" ? "invalid-output-connection" : "expression-pin-direction-unknown",
+        message: direction === "output" || direction === "inout" ? "Output connection requires a writable signal" : "Expression pin direction is unresolved" });
+      return null;
+    }
+    const lowered = lower(owner, pin.connection);
+    if (!lowered) return null;
+    const replacement = resizeInput(owner, lowered);
+    rememberRecovered(diagnosticKey("unsupported-pin-expression", pin.span));
+    return { ...pin, net: replacement.name || null, netDisplayName: replacement.displayName || null,
+      connection: replacement, sourceExpression: pin.connection, expressionConnection: lowered.info };
+  }
 
   function lower(owner, connection) {
     const expression = connection?.expression || connection;
@@ -148,7 +178,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     const slot = siteCounts.get(group) || 0;
     siteCounts.set(group, slot + 1);
     const site = JSON.stringify([owner.identity, fingerprint, slot]);
-    const cells = [], nets = [];
+    const cells = [], nets = [], assigns = [];
     const result = lowerNode(analyzed.root);
     if (!result) {
       report(owner, { code: "expression-graph-budget-or-boundary", message: "Expression could not be represented in the connection graph" });
@@ -156,6 +186,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     }
     generatedCells.push(...cells);
     generatedNets.push(...nets);
+    generatedAssigns.push(...assigns);
     if (!sourceGroups.has(group)) sourceGroups.set(group, []);
     for (const cell of cells) sourceGroups.get(group).push(cell.expressionOperator.source);
     return { connection: result, info: expressionWidths(analyzed.root), site };
@@ -169,7 +200,10 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
       if (node.kind === "literal") return { kind: "literal", text: node.literalSyntax.text.replace(/\s/g, ""), span: node.span };
       const children = node.children.map(({ role, node: item }) => ({ role, node: item, connection: lowerNode(item) }));
       if (children.some((item) => !item.connection)) return null;
-      if (node.kind === "wiring") return lowerWiring(node, children);
+      if (node.kind === "wiring") {
+        if (node.wiringKind === "assignment-context") return lowerAssignmentContext(node, children[0].connection);
+        return lowerWiring(node, children);
+      }
       if (node.kind !== "operator" || cells.length + generatedCells.length >= maximumOperators) return null;
       const key = `${site}/${node.path}`;
       const instance = `${prefix}/node/${key}`;
@@ -196,6 +230,17 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
       nets.push({ name, displayName: output.displayName, declaredKind: "wire", signed: node.evaluationSigned,
         ...(width > 1 ? { range: { msb: width - 1, lsb: 0, width } } : {}) });
       return output;
+    }
+
+    function lowerAssignmentContext(node, rhs) {
+      const width = node.selfWidth, name = `${prefix}/context/${site}/${node.path}`;
+      const displayName = `${owner.label} branch`, span = node.span;
+      const target = { kind: "reference", name, rootName: name, displayName, span };
+      nets.push({ name, displayName, declaredKind: "wire", signed: node.signed,
+        ...(width > 1 ? { range: { msb: width - 1, lsb: 0, width } } : {}) });
+      assigns.push({ lhs: name, lhsDisplayName: displayName, rhs: rhs.name || owner.text,
+        lhsConnection: target, rhsConnection: rhs, span, expressionWiring: true });
+      return target;
     }
   }
 

@@ -272,3 +272,21 @@ test("constant probes preserve unexpected parameter resolver exceptions", () => 
   assert.throws(() => lowerAlwaysBlocks(module, { resolver: { ...resolver,
     parameterEnvironment: { ...resolver.parameterEnvironment, resolve() { throw original; } } } }), error => error === original);
 });
+
+test("procedural branches preserve separate RHS signed shift and multiply assignment contexts", () => {
+  const module = parse("always_comb if(en)y=a>>>1;else y=b;",
+    "input en, input signed[3:0] a, input[7:0] b, output logic[3:0] y");
+  const result = lowerAlwaysBlocks(module), decision = expression(assignments(result)[0]);
+  assert.equal(decision.thenValue.kind, "assignment-context");
+  assert.equal(decision.elseValue.kind, "assignment-context");
+  const graph = buildSchematicGraph(module), shift = graph.nodes.find(({ operatorInfo }) => operatorInfo?.family === "SSHR");
+  assert.equal(shift.operatorInfo.evaluationSigned, true);
+  assert.equal(shift.operatorInfo.evaluationWidth, 4);
+  assert.deepEqual(graph.diagnostics, []);
+  const wide = parse("always_comb if(en)y=a*b;else y=c;",
+    "input en, input[7:0] a,b, input[31:0] c, output logic[15:0] y");
+  const wideGraph = buildSchematicGraph(wide), multiply = wideGraph.nodes.find(({ operatorInfo }) => operatorInfo?.family === "MUL");
+  assert.equal(multiply.operatorInfo.selfWidth, 8);
+  assert.equal(multiply.operatorInfo.evaluationWidth, 16);
+  assert.equal(multiply.operatorInfo.evaluationSigned, false);
+});
