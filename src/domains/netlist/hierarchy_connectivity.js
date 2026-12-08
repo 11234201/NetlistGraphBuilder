@@ -4,6 +4,7 @@ import { builtinCellTitle } from "../../infer/builtin_cells.js";
 import { createModuleConnectionResolver, getPinConnectionStructure } from "../../netlist/connection_resolver.js";
 import { createModuleParameterEnvironment } from "../../netlist/parameter_occurrence.js";
 import { expressionCellSemantics, lowerGraphExpressions } from "../../netlist/expression_graph.js";
+import { lowerAlwaysBlocks } from "../../netlist/always_graph.js";
 import { evidencedDirection, resolveGraphOperator } from "../../netlist/graph_operator_profiles.js";
 
 import { resolveCellPinFormalWidth, resolveCellSemantics } from "../../infer/cell_semantics.js";
@@ -197,7 +198,7 @@ function rebuildTemplateRegistry(registry) {
 }
 
 function moduleSnapshot(module) {
-  return ["ports", "nets", "cells", "assigns", "unsupportedAssigns", "parameters"].flatMap(key => [module[key], module[key]?.length || 0]);
+  return ["ports", "nets", "cells", "assigns", "unsupportedAssigns", "alwaysBlocks", "parameters"].flatMap(key => [module[key], module[key]?.length || 0]);
 }
 
 function refreshTemplateRegistry(templates, options = {}) {
@@ -219,6 +220,12 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
   const parameterEnvironment = options.parameterEnvironment || createModuleParameterEnvironment(module);
   let prepared = prepareHierarchyResolvers(module, moduleByName, options, sameSourceMap, parameterEnvironment);
   let resolver = prepared.resolver, childBindings = prepared.childBindings;
+  const alwaysLowered = lowerAlwaysBlocks(module, { resolver });
+  if (alwaysLowered) {
+    module = alwaysLowered.module;
+    prepared = prepareHierarchyResolvers(module, moduleByName, { ...options, sourceModule }, sameSourceMap, parameterEnvironment);
+    resolver = prepared.resolver; childBindings = prepared.childBindings;
+  }
   let netRanges = new Map((module.nets || []).filter(net => net.range).map(net => [net.name, net.range]));
   const operatorProfiles = options.operatorProfiles || options.cellConfig?.operatorProfiles;
   const getSemantics = cell => cell.expressionOperator ? expressionCellSemantics(cell) : resolveCellSemantics(cell, {
@@ -234,8 +241,10 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
       const operatorPort = evidence === "unknown" && resolveGraphOperator(cell, kind, pinDirections, resolver, operatorProfiles)
         ?.ports?.find(port => port.name === pin.pin && port.direction === port.expectedDirection);
       const binding = childBindings.get(cell), formal = binding?.ports.get(pin.pin);
+      const derivedPort = cell.expressionOperator?.ports?.find((port) => port.name === pin.pin);
       return { direction: operatorPort?.direction || evidence,
-        connectionWidth: formal ? binding.resolver.getPortSequence(formal).width : resolveCellPinFormalWidth(semantics, pin.pin) };
+        connectionWidth: formal ? binding.resolver.getPortSequence(formal).width
+          : derivedPort?.formalWidth ?? derivedPort?.connectionWidth ?? resolveCellPinFormalWidth(semantics, pin.pin) };
     } });
   if (lowered) {
     module = lowered.module;
@@ -243,7 +252,7 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     resolver = prepared.resolver; childBindings = prepared.childBindings;
     netRanges = new Map((module.nets || []).filter(net => net.range).map(net => [net.name, net.range]));
   }
-  const templateDiagnostics = lowered ? [...lowered.diagnostics] : [];
+  const templateDiagnostics = [...(lowered?.diagnostics || alwaysLowered?.diagnostics || [])];
   const portEndpoints = (module.ports || []).flatMap(port => resolver.getPortEndpoints(port));
   const endpointsByRoot = new Map();
   for (const endpoint of portEndpoints) {

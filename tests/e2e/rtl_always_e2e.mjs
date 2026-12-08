@@ -10,11 +10,34 @@ const source = `module rtl(input a,output y);
   always @* begin for (integer i=0;i<4;i=i+1) q=a; end
   BUF u_survivor(.A(a),.Y(y));
 endmodule`;
+const registers = ["rtl", "peer"].map(name => `module ${name}(input clk,rst_n,en,input [7:0] d,output reg [7:0] q);
+  always_ff @(posedge clk or negedge rst_n) if (!rst_n) q <= 8'hA5; else if (en) q <= d;
+endmodule`).join("\n");
+
+async function select(page, selector, value) {
+  const target = page.locator(selector);
+  for (const menu of await target.locator("xpath=ancestor::details").all()) {
+    if (!await menu.evaluate(element => element.open)) await menu.locator(":scope > summary").click();
+  }
+  await target.selectOption(value);
+  if (await page.locator("#settingsMenu").evaluate(element => element.open)) await page.locator("#settingsMenu > summary").click();
+}
 
 await runBrowserTest(async ({ browser, url }) => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, acceptDownloads: true });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/src/netlist/always_graph.js", async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace("export function lowerAlwaysBlocks(", "function lowerActualAlwaysBlocks(");
+    await route.fulfill({ response, body: body + `
+      export function lowerAlwaysBlocks(...args) {
+        if (globalThis.injectAlwaysFailure) throw Object.assign(new Error("Injected RTL lowering failure", {
+          cause: new Error("Original RTL lowering cause") }), { code: "TEST_ALWAYS_FAILURE" });
+        return lowerActualAlwaysBlocks(...args);
+      }
+    ` });
+  });
   await page.goto(url);
   await page.locator("#fileInput").setInputFiles({ name: "rtl.v", mimeType: "text/plain", buffer: Buffer.from(source) });
   await page.locator('#schematicMount .node[data-node-id="cell:u_survivor"]').waitFor();
@@ -35,8 +58,48 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.locator("#exportProcessLogButton").click();
   const rows = (await readFile(await (await pending).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
   assert.deepEqual(rows.find(row => row.details?.operation === "netlist.always.resolve")?.details, details);
+  await page.locator("#toggleProcessLogButton").click();
+  await page.locator("#fileInput").setInputFiles({ name: "registers.v", mimeType: "text/plain", buffer: Buffer.from(registers) });
+  const dff = page.locator('#schematicMount [data-operator-family="DFF"]');
+  await dff.waitFor();
+  assert.equal(await dff.count(), 1);
+  await dff.locator(".node-shape").first().click();
+  assert.match(await page.locator("#selectionDetails").textContent(), /RTL always_ff/);
+  await select(page, "#layoutProviderSelect", "elk-layered");
+  await page.locator("#statusBar").filter({ hasText: /Ready.*ELK/i }).waitFor();
+  await page.evaluate(() => { globalThis.injectAlwaysFailure = true; globalThis.previousRtlSvg = document.querySelector("#schematicMount svg"); });
+  await select(page, "#netlistConnectionModeSelect", "bits");
+  await page.locator("#statusBar").filter({ hasText: "Layout failed: Injected RTL lowering failure" }).waitFor();
+  assert.equal(await page.locator("#netlistConnectionModeSelect").inputValue(), "bus");
+  assert.equal(await page.evaluate(() => document.querySelector("#schematicMount svg") === globalThis.previousRtlSvg), true);
+  if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
+  const failure = page.locator("#processLogList li.level-error").filter({ hasText: "Injected RTL lowering failure" });
+  assert.equal(await failure.count(), 1);
+  await failure.locator("summary").click();
+  const failureDetails = JSON.parse(await failure.locator("pre").textContent());
+  assert.equal(failureDetails.operation, "layout.provider");
+  assert.equal(failureDetails.code, "layout.provider-failed");
+  assert.equal(failureDetails.outcome, "retained-workspace");
+  assert.ok(failureDetails.documentId && failureDetails.requestId && failureDetails.jobId);
+  assert.equal(failureDetails.error.code, "TEST_ALWAYS_FAILURE");
+  assert.equal(failureDetails.error.cause.message, "Original RTL lowering cause");
+  assert.match(failureDetails.error.stack, /lowerAlwaysBlocks/);
+  const failureDownload = page.waitForEvent("download");
+  await page.locator("#exportProcessLogButton").click();
+  const failureRows = (await readFile(await (await failureDownload).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
+  assert.deepEqual(failureRows.find(row => row.details?.error?.code === "TEST_ALWAYS_FAILURE")?.details, failureDetails);
+  await page.locator("#toggleProcessLogButton").click();
+  await page.evaluate(() => { globalThis.injectAlwaysFailure = false; });
+  await select(page, "#netlistConnectionModeSelect", "bits");
+  await page.locator("#statusBar").filter({ hasText: /Ready.*ELK/i }).waitFor();
+  assert.equal(await dff.count(), 1);
+  await page.locator("#compareButton").click();
+  await page.locator("#statusBar").filter({ hasText: "Compare ready" }).waitFor();
+  for (const id of ["leftSchematicMount", "rightSchematicMount"]) {
+    assert.equal(await page.locator(`#${id} [data-operator-family="DFF"]`).count(), 1);
+  }
   assert.deepEqual(errors, []);
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 
-console.log("RTL unsupported syntax recovery and Process Log details/JSONL passed.");
+console.log("RTL register Single/Compare, failure retention/recovery and Process Log details/JSONL passed.");

@@ -17,6 +17,7 @@ import { DEFAULT_LAYOUT_PROVIDER_ID } from "../layout/providerDefaults.js";
 import { CELL_NAMING_VERSION } from "../infer/defaultCellRules.js";
 import { EXPRESSION_SEMANTICS_VERSION } from "../infer/expression_semantics.js";
 import { OPERATOR_PROFILE_VERSION } from "../infer/operator_profiles.js";
+import { ALWAYS_SEMANTICS_VERSION } from "../netlist/always_graph.js";
 
 // A cached positioned graph can outlive its canvas. Retain only a weak reference to the scene.
 const positionedScenes = new WeakMap();
@@ -248,6 +249,7 @@ export function buildModuleFullGraph(options = {}) {
     builtinCellRecognition,
     cellNamingVersion: CELL_NAMING_VERSION,
     expressionSemanticsVersion: EXPRESSION_SEMANTICS_VERSION,
+    alwaysSemanticsVersion: ALWAYS_SEMANTICS_VERSION,
     operatorProfileVersion: OPERATOR_PROFILE_VERSION,
     connectionMode: !options.preserveLegacyProjection && options.connectionMode === "bits" ? "bits" : null,
     timing,

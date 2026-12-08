@@ -1,0 +1,431 @@
+import { LIBERTY_LIMITS } from "../contracts/liberty.js";
+import { analyzeExpressionSemantics } from "../infer/expression_semantics.js";
+import { createModuleConnectionResolver } from "./connection_resolver.js";
+import { makeSignalLiteral } from "./signal_literal.js";
+
+export const ALWAYS_SEMANTICS_VERSION = 1;
+export const ALWAYS_LOWERING_LIMITS = Object.freeze({ blocks: 2048, depth: 64, statements: 4096,
+  targets: 256, expressionNodes: 20000, generatedNodes: 20000, moduleSteps: 200000, fingerprintLength: 200000,
+  fingerprintCacheText: 2000000, moduleDescriptorText: 4000000 });
+
+// This pure pass produces derived cells and wiring, retaining the parser IR.
+// The shared expression pass still owns typing, resizing and operator creation.
+export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionResolver(module) } = {}) {
+  const blocks = module.alwaysBlocks || [];
+  const supplies = (module.nets || []).filter((net) => ["supply0", "supply1"].includes(net.storageKind || net.declaredKind));
+  if (!blocks.length && !supplies.length) return null;
+  const diagnostics = [...module.diagnostics], candidates = [], assigns = [];
+  const declarations = new Map(), prefix = reservePrefix([...module.nets.map(({ name }) => name), ...module.cells.map(({ instance }) => instance)]);
+  for (const declaration of [...module.nets, ...module.ports]) {
+    const previous = declarations.get(declaration.name);
+    declarations.set(declaration.name, { ...previous, ...declaration,
+      unsupportedDeclaration: previous?.unsupportedDeclaration || declaration.unsupportedDeclaration });
+  }
+  let moduleSteps = 0, descriptorText = 0;
+  const spend = (count = 1) => {
+    moduleSteps += count;
+    if (moduleSteps > ALWAYS_LOWERING_LIMITS.moduleSteps) fail("always-lowering-budget", "Module exceeds its procedural lowering work budget", { moduleBudget: true });
+  };
+  const report = (block, error) => {
+    if (diagnostics.length < LIBERTY_LIMITS.maxDiagnostics) diagnostics.push({ code: error.code, message: error.message, severity: "warning",
+      partial: true, operation: "netlist.always.resolve", moduleName: module.name, span: block.span, ...error.details });
+  };
+  try {
+    if (blocks.length > ALWAYS_LOWERING_LIMITS.blocks) fail("always-lowering-budget", "Module exceeds the procedural block budget", { moduleBudget: true });
+    for (const block of blocks) {
+      try {
+        preflight(block);
+        if (block.syntaxStatus === "partial") {
+          // Parser diagnostics already own this syntax failure. Never lower a
+          // recovered AST after a missing condition/event has been discarded.
+          if (!module.diagnostics.some((entry) => entry.operation === "netlist.always.resolve" &&
+            entry.span?.line >= block.span?.line && entry.span?.line <= block.span?.endLine)) {
+            fail("always-unsupported-statement", "Partially parsed procedural blocks cannot be lowered");
+          }
+          continue;
+        }
+        candidates.push(...compileBlock(block));
+        if (candidates.length > ALWAYS_LOWERING_LIMITS.generatedNodes) fail("always-lowering-budget", "Module exceeds the generated register budget", { moduleBudget: true });
+      } catch (error) {
+        if (!(error instanceof AlwaysLoweringFailure) || error.details?.moduleBudget) throw error;
+        report(block, error);
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof AlwaysLoweringFailure)) throw error;
+    // A module-wide limit cannot select an arbitrary source-order prefix.
+    candidates.length = 0;
+    report(module, error);
+  }
+  for (const supply of [...supplies].sort((left, right) => compareText(left.name, right.name))) {
+    const lhsConnection = reference(supply.name, supply.displayName, supply.span, supply.escaped);
+    const sequence = resolver.getExpressionSequence(lhsConnection);
+    if (supply.unsupportedDeclaration || !sequence.width || sequence.reason) {
+      report(supply, new AlwaysLoweringFailure("always-unsupported-statement", "Supply declaration cannot be resolved safely", { target: supply.name }));
+      continue;
+    }
+    const rhsConnection = { kind: "literal", text: (supply.storageKind || supply.declaredKind) === "supply0" ? "'0" : "'1", span: supply.span };
+    assigns.push({ lhs: supply.name, lhsDisplayName: supply.displayName, lhsConnection,
+      rhs: rhsConnection.text, rhsDisplayName: rhsConnection.text, rhsConnection, rhsKind: "literal", span: supply.span, origin: "supply" });
+  }
+  // Content descriptors, collision groups and multiset slots are independent of
+  // block order, declaration order and unrelated target assignment order.
+  const hashes = new Map(), slots = new Map(), cells = [];
+  for (const candidate of candidates.sort((left, right) => compareText(left.descriptor, right.descriptor))) {
+    const { descriptor } = candidate, hash = structuralHash(descriptor);
+    if (!hashes.has(hash)) hashes.set(hash, new Map());
+    const collisions = hashes.get(hash);
+    if (!collisions.has(descriptor)) collisions.set(descriptor, collisions.size);
+    const slot = slots.get(descriptor) || 0;
+    slots.set(descriptor, slot + 1);
+    cells.push(makeCell(candidate, `${prefix}/cell/${hash}:${collisions.get(descriptor)}:${slot}`, slot > 0));
+  }
+  for (const cell of cells) {
+    const key = cell.expressionOperator.source.descriptor;
+    if (slots.get(key) > 1) cell.expressionOperator.source.ambiguousOccurrence = true;
+    delete cell.expressionOperator.source.descriptor;
+  }
+  const derived = { ...module, cells: [...module.cells, ...cells], assigns: [...module.assigns, ...assigns], diagnostics };
+  return { module: derived, diagnostics };
+
+  function preflight(block) {
+    let nodes = 0;
+    const active = new WeakSet();
+    const visit = (value, depth) => {
+      if (!value || typeof value !== "object") return;
+      spend();
+      if (depth > ALWAYS_LOWERING_LIMITS.depth * 3 || ++nodes > ALWAYS_LOWERING_LIMITS.expressionNodes) {
+        fail("always-lowering-budget", "Procedural syntax exceeds its structure budget");
+      }
+      if (active.has(value)) fail("always-unsupported-statement", "Cyclic procedural syntax cannot be lowered");
+      if (value.kind === "reference" && !value.literal && declarations.get(value.rootName || value.name)?.unsupportedDeclaration) {
+        fail("always-unsupported-statement", "Unsupported memory or multidimensional declarations cannot be read or written by this procedural subset");
+      }
+      active.add(value);
+      for (const [key, child] of Object.entries(value)) if (!["span", "path"].includes(key)) {
+        if (Array.isArray(child)) for (const item of child) visit(item, depth + 1);
+        else visit(child, depth + 1);
+      }
+      active.delete(value);
+    };
+    visit(block, 0);
+  }
+
+  function compileBlock(block) {
+    if (block.kind === "always_latch") fail("always-inferred-latch", "Explicit latch processes are outside the supported subset");
+    if (block.sensitivity?.kind === "star" || block.kind === "always_comb") {
+      fail("always-unsupported-statement", "Combinational procedural lowering is not enabled in this stage");
+    }
+    const targets = new Map(), targetByStatement = new WeakMap(), assignmentKinds = new Set();
+    let statementCount = 0;
+    const keyFor = createStructuralKey(resolver, spend);
+    const same = (left, right) => left === right || keyFor(left) === keyFor(right);
+    const scan = (statement, depth = 0) => {
+      if (!statement) return;
+      spend();
+      if (++statementCount > ALWAYS_LOWERING_LIMITS.statements || depth > ALWAYS_LOWERING_LIMITS.depth) fail("always-lowering-budget", "Procedural statement budget exceeded");
+      if (statement.kind === "block") { statement.statements.forEach((child) => scan(child, depth + 1)); return; }
+      if (statement.kind === "if") { scan(statement.consequent, depth + 1); scan(statement.alternate, depth + 1); return; }
+      if (statement.kind === "case") {
+        if (statement.items.filter((item) => item.default).length > 1) fail("always-unsupported-statement", "Case has multiple default branches");
+        for (const item of statement.items) {
+          if (!item.default && (!item.labels.length || item.labels.some((label) => !readConstant(label, resolver)))) {
+            fail("always-unsupported-statement", "Case labels must be integral constants");
+          }
+          scan(item.body, depth + 1);
+        }
+        return;
+      }
+      if (statement.kind !== "assign") fail(statement.code === "always-lowering-budget" ? statement.code : "always-unsupported-statement",
+        "Unsupported statement prevents lowering this procedural block", { keyword: statement.keyword });
+      assignmentKinds.add(statement.assignmentKind);
+      const sequence = resolver.getExpressionSequence(statement.lhsConnection), declaration = declarations.get(sequence.rootName);
+      if (!["reference", "select"].includes(syntax(statement.lhsConnection)?.kind) ||
+          sequence.kind !== "reference" || !sequence.width || sequence.reason || !declaration || declaration.unsupportedDeclaration ||
+          !["reg", "logic"].includes(declaration.storageKind || declaration.declaredKind) || ["input", "inout"].includes(declaration.direction)) {
+        fail("always-unsupported-statement", "Procedural target must be a declared variable with a constant selection");
+      }
+      const key = JSON.stringify([sequence.rootName, sequence.left, sequence.right, sequence.scalar, sequence.escapedRoot]);
+      targetByStatement.set(statement, key);
+      if (!targets.has(key)) targets.set(key, { key, connection: statement.lhsConnection, sequence,
+        name: statement.lhsConnection.displayName || sequence.displayName || sequence.rootName, span: statement.span });
+      if (targets.size > ALWAYS_LOWERING_LIMITS.targets) fail("always-lowering-budget", "Procedural target budget exceeded");
+    };
+    scan(block.body);
+    if (assignmentKinds.size > 1) fail("always-mixed-assignment-kind", "Mixed blocking and nonblocking procedural assignments are unsupported");
+    if (assignmentKinds.has("=")) fail("always-unsupported-statement", "Edge-triggered blocks require nonblocking assignments");
+    if (!targets.size) return [];
+    const targetList = [...targets.values()].sort((left, right) => compareText(left.key, right.key));
+    const intervals = [...targetList].sort((left, right) => compareText(left.sequence.rootName, right.sequence.rootName) ||
+      Math.min(left.sequence.left, left.sequence.right) - Math.min(right.sequence.left, right.sequence.right));
+    for (let index = 1; index < intervals.length; index++) {
+      const previous = intervals[index - 1].sequence, current = intervals[index].sequence;
+      if (previous.rootName === current.rootName && Math.min(current.left, current.right) <= Math.max(previous.left, previous.right)) {
+        fail("always-sequential-overwrite-unsupported", "Overlapping procedural target selections are unsupported", { target: current.rootName });
+      }
+    }
+    const initial = new Map(targetList.map((target) => [target.key, syntax(target.connection)]));
+    const decisions = reduce(block.body, initial);
+    const timing = classifyTiming(block, decisions.get(targetList[0].key), resolver, same);
+    // Commit nothing from this block until all targets and expressions pass.
+    const result = [];
+    for (const target of targetList) {
+      let value = decisions.get(target.key);
+      const properties = { clockEdge: evidence(timing.clock.edge === "negedge" ? "falling" : "rising") }, controls = [];
+      const hold = syntax(target.connection), condition = value?.kind === "ternary" && controlPredicate(value.condition, resolver);
+      let resetConstant = null;
+      if (timing.reset) {
+        const extracted = extractReset(value, timing.reset, resolver, same);
+        if (!extracted) {
+          const mismatch = condition && condition.polarity !== timing.reset.polarity && readConstant(value.thenValue, resolver);
+          fail(mismatch ? "always-reset-polarity-mismatch" : "always-unsupported-sensitivity",
+            mismatch ? "Reset branch polarity conflicts with the sensitivity edge" : "Asynchronous reset must assign every target an integral constant",
+            { target: target.sequence.rootName });
+        }
+        controls.push({ name: "ARST", role: "reset", connection: timing.reset.connection });
+        properties.resetKind = evidence("async"); properties.resetPolarity = evidence(timing.reset.polarity);
+        properties.resetValue = evidence(extracted.constant.text); resetConstant = extracted.constant; value = extracted.data;
+      } else if (condition) {
+        let extracted = extractReset(value, condition, resolver, same), predicate = condition;
+        if (!extracted) {
+          predicate = { ...condition, polarity: invertPolarity(condition.polarity) };
+          extracted = extractReset(value, predicate, resolver, same);
+        }
+        if (extracted) {
+          controls.push({ name: "SRST", role: "reset", connection: predicate.connection });
+          properties.resetKind = evidence("sync"); properties.resetPolarity = evidence(predicate.polarity);
+          properties.resetValue = evidence(extracted.constant.text); resetConstant = extracted.constant; value = extracted.data;
+        }
+      }
+      if (value?.kind === "ternary") {
+        const thenHolds = same(value.thenValue, hold), elseHolds = same(value.elseValue, hold);
+        if (thenHolds !== elseHolds) {
+          const predicate = controlPredicate(value.condition, resolver);
+          const enable = predicate?.connection || (thenHolds ? unary("!", value.condition) : unary("!", unary("!", value.condition)));
+          const polarity = predicate ? (thenHolds ? invertPolarity(predicate.polarity) : predicate.polarity) : "active-high";
+          controls.push({ name: "EN", role: "enable", connection: enable });
+          properties.enablePolarity = evidence(polarity); value = thenHolds ? value.elseValue : value.thenValue;
+        }
+      }
+      if (properties.resetKind && properties.enablePolarity) properties.controlPriority = evidence("reset-over-enable");
+      if (resetConstant) {
+        const { selfWidth, evaluationWidth, connectionWidth, signed, evaluationSigned, conversions } =
+          validate(resetConstant.syntax, target.sequence.width, target);
+        properties.resetValueContext = evidence({ selfWidth, evaluationWidth, connectionWidth, signed, evaluationSigned, conversions });
+      }
+      const dataInfo = validate(value, target.sequence.width, target);
+      for (const control of controls) validate(control.connection, 1, target);
+      const descriptor = JSON.stringify([module.name, target.key, keyFor(timing.clock.signal), timing.clock.edge,
+        keyFor(value), controls.map(({ name, connection }) => [name, keyFor(connection)]), keyFor(properties)]);
+      descriptorText += descriptor.length;
+      if (descriptorText > ALWAYS_LOWERING_LIMITS.moduleDescriptorText) {
+        fail("always-lowering-budget", "Module exceeds its procedural descriptor text budget", { moduleBudget: true });
+      }
+      result.push({ target, value, dataInfo, properties, controls, timing, descriptor, block });
+    }
+    return result;
+
+    function validate(value, width, target) {
+      const analyzed = analyzeExpressionSemantics(syntax(value), { connectionWidth: width,
+        maximumDepth: ALWAYS_LOWERING_LIMITS.depth, maximumNodes: ALWAYS_LOWERING_LIMITS.expressionNodes,
+        resolveReference: resolver.getExpressionSequence,
+        resolveLiteral: ({ text, span }) => makeSignalLiteral(text.replace(/\s/g, ""), span),
+        evaluateConstant: (node) => resolver.parameterEnvironment.evaluate(node).value });
+      spend(analyzed.nodeCount || 1);
+      if (!analyzed.root || analyzed.widthStatus !== "known") fail("always-unsupported-statement", "Procedural expression cannot be resolved safely",
+        { target: target.sequence.rootName, reason: analyzed.diagnostics[0]?.reason || "expression-width-unknown" });
+      return analyzed.root;
+    }
+    function reduce(statement, input) {
+      if (!statement) return input;
+      spend();
+      if (statement.kind === "assign") return new Map(input).set(targetByStatement.get(statement), syntax(statement.rhsConnection));
+      if (statement.kind === "block") {
+        let output = input;
+        for (const child of statement.statements) output = reduce(child, output);
+        return output;
+      }
+      if (statement.kind === "if") return merge(syntax(statement.condition), reduce(statement.consequent, input), reduce(statement.alternate, input));
+      if (statement.kind === "case") {
+        const defaultItem = statement.items.find((item) => item.default);
+        let output = defaultItem ? reduce(defaultItem.body, input) : input;
+        for (const item of [...statement.items].reverse()) {
+          if (item.default) continue;
+          const matches = item.labels.map((label) => binary("===", syntax(statement.expression), syntax(label)));
+          const condition = matches.reduce((left, right) => binary("||", left, right));
+          output = merge(condition, reduce(item.body, input), output);
+        }
+        return output;
+      }
+      return input;
+    }
+    function merge(condition, left, right) {
+      const output = new Map();
+      const predicate = block.sensitivity?.items?.length === 2 && controlPredicate(condition, resolver);
+      const asyncControl = predicate && block.sensitivity.items.some((item) => same(item.signal, predicate.connection));
+      for (const target of targetList) {
+        spend();
+        const thenValue = left.get(target.key), elseValue = right.get(target.key);
+        output.set(target.key, !asyncControl && same(thenValue, elseValue) ? thenValue : { kind: "ternary", condition, thenValue, elseValue, span: condition?.span });
+      }
+      return output;
+    }
+  }
+}
+
+function classifyTiming(block, firstDecision, resolver, same) {
+  const items = block.sensitivity?.kind === "list" ? block.sensitivity.items : [];
+  if (!items.length || items.length > 2 || items.some((item) => !["posedge", "negedge"].includes(item.edge) || !scalarReference(item.signal, resolver))) {
+    fail("always-unsupported-sensitivity", "Only a scalar clock edge and optional scalar asynchronous reset are supported");
+  }
+  if (items.length === 1) return { clock: items[0], reset: null };
+  if (same(items[0].signal, items[1].signal)) fail("always-unsupported-sensitivity", "Sensitivity items must refer to distinct signals");
+  const predicate = firstDecision?.kind === "ternary" && controlPredicate(firstDecision.condition, resolver);
+  const reset = predicate && items.find((item) => same(item.signal, predicate.connection));
+  if (!reset) fail("always-unsupported-sensitivity", "Asynchronous reset must be the outermost branch");
+  return { clock: items.find((item) => item !== reset), reset: { ...predicate, polarity: reset.edge === "negedge" ? "active-low" : "active-high" } };
+}
+
+function extractReset(value, predicate, resolver, same) {
+  if (value?.kind !== "ternary") return null;
+  const actual = controlPredicate(value.condition, resolver);
+  if (!actual || !same(actual.connection, predicate.connection)) return null;
+  const positive = actual.polarity === predicate.polarity;
+  const constant = readConstant(positive ? value.thenValue : value.elseValue, resolver);
+  return constant ? { constant, data: positive ? value.elseValue : value.thenValue } : null;
+}
+
+function scalarReference(connection, resolver) {
+  const value = syntax(connection);
+  if (!["reference", "select"].includes(value?.kind) || value.literal) return null;
+  const sequence = resolver.getExpressionSequence(value);
+  return sequence.kind === "reference" && sequence.width === 1 && !sequence.reason ? value : null;
+}
+
+function controlPredicate(connection, resolver) {
+  const value = syntax(connection), signal = scalarReference(value, resolver);
+  if (signal) return { connection: signal, polarity: "active-high" };
+  if (value?.kind === "unary" && ["!", "~"].includes(value.operator)) {
+    const predicate = controlPredicate(value.value, resolver);
+    return predicate && { ...predicate, polarity: invertPolarity(predicate.polarity) };
+  }
+  if (value?.kind === "binary" && ["==", "!=", "===", "!=="].includes(value.operator)) {
+    for (const [operand, constant] of [[value.left, value.right], [value.right, value.left]]) {
+      const predicate = controlPredicate(operand, resolver), result = resolver.parameterEnvironment.evaluate(syntax(constant));
+      if (!predicate || result?.status !== "known" || ![0, 1].includes(result.value)) continue;
+      const positive = ["==", "==="].includes(value.operator) === (result.value === 1);
+      return { ...predicate, polarity: positive ? predicate.polarity : invertPolarity(predicate.polarity) };
+    }
+  }
+  return null;
+}
+
+function readConstant(connection, resolver) {
+  const value = syntax(connection);
+  if (value?.kind === "literal") {
+    const text = String(value.text).replace(/\s/g, ""), facts = makeSignalLiteral(text, value.span);
+    return facts.width && !facts.reason ? { text, syntax: value } : null;
+  }
+  const result = resolver.parameterEnvironment.evaluate(value);
+  return result?.status === "known" ? { text: String(result.value), syntax: value } : null;
+}
+
+function makeCell({ target, value, dataInfo, properties, controls, timing, descriptor, block }, instance, ambiguousOccurrence) {
+  const width = target.sequence.width;
+  const definitions = [{ name: "D", role: "data", connection: value, width },
+    { name: "CLK", role: "clock", connection: timing.clock.signal, width: 1 },
+    ...controls.map((control) => ({ ...control, width: 1 })),
+    { name: "Q", role: "result", direction: "output", connection: target.connection, width }];
+  const ports = definitions.map(({ name, role, direction = "input", width: portWidth }) => ({ name, role, roleSource: "rtl-always", direction,
+    expectedDirection: direction, formalWidth: portWidth, actualWidth: name === "D" ? dataInfo.selfWidth : portWidth,
+    selfWidth: name === "D" ? dataInfo.selfWidth : portWidth, evaluationWidth: name === "D" ? dataInfo.evaluationWidth : portWidth,
+    connectionWidth: portWidth, widthStatus: "known", signed: name === "D" ? dataInfo.signed : role === "result" ? target.sequence.signed : false,
+    ...(name === "D" ? { actualSigned: dataInfo.signed, evaluationSigned: dataInfo.evaluationSigned,
+      formalSigned: target.sequence.signed, conversions: dataInfo.conversions } : {}) }));
+  const pins = definitions.map(({ name, connection }) => {
+    const original = syntax(connection), wiring = name === "Q" || name !== "D" && ["reference", "literal", "select"].includes(original?.kind);
+    const resolved = wiring ? original : { kind: "unsupported", expression: original, span: original?.span };
+    return { pin: name, pinDisplayName: name, connection: resolved,
+      ...(resolved.name ? { net: resolved.name, netDisplayName: resolved.displayName } : {}) };
+  });
+  const source = { kind: "always", alwaysKind: block.kind, target: target.name, structuralId: instance,
+    syntaxPath: "body", span: target.span, ownerSpan: block.span, descriptor, ...(ambiguousOccurrence ? { ambiguousOccurrence: true } : {}) };
+  const info = { family: "DFF", op: "dff", symbol: "DFF", origin: "expression", provenance: "rtl", semanticSource: "rtl-always",
+    semanticConfidence: "language-defined", semanticProfileId: "verilog.rtl-always.v1", cellClass: "operator", interfaceStatus: "verified",
+    widthStatus: "known", selfWidth: width, evaluationWidth: width, connectionWidth: width, signed: target.sequence.signed,
+    evaluationSigned: target.sequence.signed, signedSource: "variable-declaration", properties, ports, source, diagnostics: [] };
+  return { type: "RTL_DFF", typeDisplayName: "RTL DFF", instance, instanceDisplayName: target.name, pins, span: block.span,
+    origin: "always", expressionOperator: info, alwaysOperator: info, declarationOccurrence: source };
+}
+
+// Fingerprint actual signal intervals, rather than comparing parser-specific
+// reference spellings. Memoized keys and explicit text budgets bound DAG growth.
+function createStructuralKey(resolver, spend) {
+  const cache = new WeakMap();
+  let cachedText = 0;
+  return key;
+  function key(raw, depth = 0) {
+    const value = syntax(raw);
+    if (value === null || value === undefined) return "null";
+    if (typeof value !== "object") return JSON.stringify(value);
+    if (cache.has(value)) return cache.get(value);
+    spend();
+    if (depth > ALWAYS_LOWERING_LIMITS.depth) fail("always-lowering-budget", "Derived decision tree exceeds its depth budget");
+    const sequence = ["reference", "select"].includes(value.kind) && resolver.getExpressionSequence(value);
+    let result;
+    if (sequence?.kind === "reference" && !sequence.reason) {
+      result = JSON.stringify(["signal", sequence.rootName, sequence.left, sequence.right, sequence.scalar, sequence.escapedRoot]);
+    } else {
+      const parts = [];
+      for (const name of Object.keys(value).sort(compareText)) if (!["span", "displayName", "rootDisplayName", "path", "text"].includes(name) || name === "text" && value.kind === "literal") {
+        const child = value[name];
+        const item = Array.isArray(child) ? boundedJoin(child.map((entry) => key(entry, depth + 1)), "[", "]") : key(child, depth + 1);
+        parts.push(JSON.stringify(name) + ":" + item);
+      }
+      result = boundedJoin(parts, "{", "}");
+    }
+    if (result.length > ALWAYS_LOWERING_LIMITS.fingerprintLength) fail("always-lowering-budget", "Derived decision fingerprint exceeds its text budget");
+    cachedText += result.length;
+    if (cachedText > ALWAYS_LOWERING_LIMITS.fingerprintCacheText) fail("always-lowering-budget", "Derived decision fingerprints exceed their cache text budget");
+    cache.set(value, result); return result;
+  }
+}
+
+function boundedJoin(parts, first, last) {
+  if (parts.reduce((sum, part) => sum + part.length + 1, 2) > ALWAYS_LOWERING_LIMITS.fingerprintLength) {
+    fail("always-lowering-budget", "Derived decision fingerprint exceeds its text budget");
+  }
+  return first + parts.join(",") + last;
+}
+function syntax(value) {
+  if (value === null || value === undefined) return null;
+  if (value.kind === "unsupported" && value.expression) return syntax(value.expression);
+  if (value.kind === "group") return syntax(value.value);
+  if (value.kind === "reference" && value.literal) return { kind: "literal", text: value.name, span: value.span };
+  return value;
+}
+function reference(name, displayName = name, span, escapedRoot = false) {
+  return { kind: "reference", name, rootName: name, displayName, ...(escapedRoot ? { escapedRoot: true, escaped: true } : {}), span };
+}
+function evidence(value) { return { value, source: "rtl-always" }; }
+function invertPolarity(value) { return value === "active-low" ? "active-high" : "active-low"; }
+function unary(operator, value) { return { kind: "unary", operator, value, span: value?.span }; }
+function binary(operator, left, right) { return { kind: "binary", operator, left, right, span: left?.span }; }
+function reservePrefix(names) {
+  const root = "@always";
+  let length = 0;
+  for (const name of names) if (name?.startsWith(root)) length = Math.max(length, /^_*\//.exec(name.slice(root.length))?.[0].length || 0);
+  return root + "_".repeat(length);
+}
+function structuralHash(value) {
+  let left = 0x811c9dc5, right = 0x9e3779b9;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index); left = Math.imul(left ^ code, 0x01000193); right = Math.imul(right ^ code, 0x85ebca6b);
+  }
+  return `${(left >>> 0).toString(36)}-${(right >>> 0).toString(36)}`;
+}
+function compareText(left, right) { return left < right ? -1 : left > right ? 1 : 0; }
+function fail(code, message, details = {}) { throw new AlwaysLoweringFailure(code, message, details); }
+class AlwaysLoweringFailure extends Error {
+  constructor(code, message, details = {}) { super(message); this.code = code; this.details = details; }
+}

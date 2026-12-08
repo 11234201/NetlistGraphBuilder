@@ -30,7 +30,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput }) {
       continue;
     }
     const owner = { kind: "assign", span: assign.span, text: assign.syntax?.rhs, label: assign.syntax?.lhs || "assign",
-      identity: ["assign", targetIdentity(lhs)], connectionWidth: lhs.width };
+      identity: ["assign", targetIdentity(lhs)], connectionWidth: lhs.width, alwaysSource: assign.alwaysSource };
     const lowered = lower(owner, assign.rhsConnection);
     if (!lowered) continue;
     const rhs = lowered.connection;
@@ -46,7 +46,8 @@ export function lowerGraphExpressions(module, { resolver, resolveInput }) {
       const { direction, connectionWidth } = resolveInput(cell, pin);
       const owner = { kind: "instance-pin", instance: cell.instance, pin: pin.pin, span: pin.span || cell.span,
         text: pin.connection.text, label: `${cell.instanceDisplayName || cell.instance}.${pin.pinDisplayName || pin.pin}`,
-        identity: ["pin", cell.instance, pin.pin], connectionWidth };
+        identity: ["pin", cell.instance, pin.pin], connectionWidth,
+        alwaysSource: cell.expressionOperator?.source?.kind === "always" ? cell.expressionOperator.source : undefined };
       if (direction !== "input") {
         report(owner, { code: direction === "output" || direction === "inout" ? "invalid-output-connection" : "expression-pin-direction-unknown",
           message: direction === "output" || direction === "inout" ? "Output connection requires a writable signal" : "Expression pin direction is unresolved" });
@@ -121,8 +122,10 @@ export function lowerGraphExpressions(module, { resolver, resolveInput }) {
       const ports = children.map(({ role, node: operand }) => ({ ...expressionWidths(operand), name: role, direction: "input",
         role: role === "S" ? "select" : (["SHL", "SHR", "SSHL", "SSHR"].includes(node.family) && role === "B") ? "shift" : "data" }));
       ports.push({ ...expressionWidths(node), name: "Y", direction: "output", role: "result" });
-      const source = { kind: owner.kind, target: owner.label, instance: owner.instance, pin: owner.pin,
-        structuralId: key, syntaxPath: node.path, span: node.span, ownerSpan: owner.span, text: owner.text?.slice(0, 1000) };
+      const source = { ...(owner.alwaysSource ? { kind: "always", alwaysKind: owner.alwaysSource.alwaysKind } : { kind: owner.kind }),
+        target: owner.label, instance: owner.instance, pin: owner.pin,
+        structuralId: key, syntaxPath: node.path, span: node.span, ownerSpan: owner.alwaysSource?.ownerSpan || owner.span,
+        text: owner.text?.slice(0, 1000) };
       const operatorInfo = { ...expressionWidths(node), family: node.family, op: node.family.toLowerCase(), symbol: node.operator,
         origin: "expression", provenance: "rtl", semanticSource: "expression", interfaceStatus: "verified", semanticConfidence: "language-defined", cellClass: "operator",
         semanticProfileId: "verilog.integral-expression.v1", ports, source, diagnostics: [] };

@@ -98,6 +98,7 @@ node --test tests/unit/process-log.test.js tests/unit/process-log-controller.tes
 | process-log | `src/app/processLog.js` | `createProcessLog` | `tests/unit/process-log.test.js`, `tests/unit/process-log-controller.test.js` |
 | process-log | `src/ui/process_log_controller.js` | `createProcessLogController` | `tests/unit/process-log.test.js`, `tests/unit/process-log-controller.test.js` |
 | rtl-always | `src/parser/always_parser.js` | `parseAlwaysBlock` | `tests/unit/always_parser.test.js` |
+| rtl-always | `src/netlist/always_graph.js` | `lowerAlwaysBlocks` | `tests/unit/always_graph.test.js`, `tests/unit/always_workspace.test.js` |
 | rtl-always | `src/app/cell_recognition_log.js` | `createCellRecognitionReporter` | `tests/unit/cell_recognition_log.test.js` |
 <!-- context-routes:end -->
 

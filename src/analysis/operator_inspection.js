@@ -7,10 +7,11 @@ export function inspectOperatorOverview(operator) {
   if (!operator) return [];
   const expression = operator.origin === "expression";
   const source = operator.source || {};
-  const origin = provenanceLabels.get(operator.provenance);
+  const origin = operatorOrigin(operator);
   const rows = expression ? [
     ["Expression", source.text || "-"],
     ["Target", source.target || "-"],
+    ...(source.kind === "always" ? [["Origin", origin]] : []),
     ["Type", describeExpressionType(operator)],
     ...(source.span?.line ? [["Source", describeSpan(source.span)]] : [])
   ] : [
@@ -42,22 +43,23 @@ export function inspectOperatorDetails(operator) {
     ["Profile", [operator.semanticProfileId, operator.profileSource].filter(Boolean).join(" · ") || "-"],
     ["Width status", operator.widthStatus || "unknown"]
   ];
-  if (provenanceLabels.has(operator.provenance)) {
-    rows.push(["Operator origin", [provenanceLabels.get(operator.provenance), operator.semanticSource].filter(Boolean).join(" · ")]);
+  if (operatorOrigin(operator)) {
+    rows.push(["Operator origin", [operatorOrigin(operator), operator.semanticSource].filter(Boolean).join(" · ")]);
   }
   if (operator.origin === "expression") {
     const source = operator.source || {};
     rows.push(["Expression", source.text || "-"], ["Target", source.target || "-"], ["Expression path", source.syntaxPath || "-"],
       ["Source", describeSpan(source.span)], ["Widths", describeWidths(operator)], ["Signedness", describeSignedness(operator)]);
+    if (source.kind === "always" && source.ownerSpan) rows.push(["Process source", describeSpan(source.ownerSpan)]);
     addConversions(rows, "Result", operator.conversions);
   } else {
     if (operator.originalType) rows.push(["Original type", operator.originalType]);
     if (operator.span) rows.push(["Source", describeSpan(operator.span)]);
     if (operator.match?.token) rows.push(["Type match", [operator.match.token, operator.match.source].filter(Boolean).join(" · ")]);
     if (operator.reason) rows.push(["Reason", operator.reason]);
-    for (const [name, evidence] of Object.entries(operator.properties || {})) {
-      rows.push([name, `${typeof evidence.value === "object" ? JSON.stringify(evidence.value) : String(evidence.value)} · ${evidence.source}`]);
-    }
+  }
+  for (const [name, evidence] of Object.entries(operator.properties || {})) {
+    rows.push([name, `${typeof evidence.value === "object" ? JSON.stringify(evidence.value) : String(evidence.value)} · ${evidence.source}`]);
   }
   for (const port of operator.ports || []) {
     const information = [port.direction || "unknown direction", port.role, port.roleSource, port.directionSource].filter(Boolean);
@@ -73,6 +75,11 @@ export function inspectOperatorDetails(operator) {
 
 function operatorLabel(operator) {
   return [operator.family, operator.symbol].filter(Boolean).join(" · ") || "Unknown";
+}
+
+function operatorOrigin(operator) {
+  return operator.source?.kind === "always" ? `RTL ${operator.source.alwaysKind || "always"}`
+    : provenanceLabels.get(operator.provenance);
 }
 
 function describeDiagnostic({ code, reason, pin, span }) {

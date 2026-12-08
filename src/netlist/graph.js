@@ -10,6 +10,7 @@ import { createGraphSignalConnections } from "./graph_signal_connections.js";
 import { isWritableSignalSequence } from "./connection_sequences.js";
 import { createCompactSignalDisplayPlan } from "./compact_signal_display.js";
 import { expressionCellSemantics, lowerGraphExpressions } from "./expression_graph.js";
+import { lowerAlwaysBlocks } from "./always_graph.js";
 import { evidencedDirection, resolveGraphOperator } from "./graph_operator_profiles.js";
 import {
   createModuleParameterEnvironment, resolveDeclarationRange, resolveOccurrenceParameterEnvironment
@@ -69,6 +70,12 @@ export function buildSchematicGraph(module, options = {}) {
   }
   const resolverOptions = { parameterEnvironment, connectionMode: options.connectionMode, useLogicalConstants: operatorProfiles?.logicalConstants === true };
   let resolver = createModuleConnectionResolver(module, resolverOptions);
+  const alwaysLowered = lowerAlwaysBlocks(module, { resolver });
+  if (alwaysLowered) {
+    graph.diagnostics = [...alwaysLowered.diagnostics, ...graph.diagnostics.slice(module.diagnostics.length)];
+    module = alwaysLowered.module;
+    resolver = createModuleConnectionResolver(module, resolverOptions);
+  }
   const referencedModuleFor = (cell) => sameFileModules.get(cell.type) || moduleByName.get(cell.type);
   const childEnvironments = new WeakMap();
   const getChildEnvironment = (cell, referencedModule) => {
@@ -89,10 +96,12 @@ export function buildSchematicGraph(module, options = {}) {
       const semantics = getSemantics(cell);
       const { pinDirections, kind } = semantics;
       const direction = pinDirections[pin.pinDisplayName || pin.pin];
-      const referenced = referencedModuleFor(cell);
+      const referenced = cell.expressionOperator ? null : referencedModuleFor(cell);
       const formal = referenced?.ports.find(({ name }) => name === pin.pin);
       const formalRange = formal ? resolveFormalRange(formal, getChildEnvironment(cell, referenced)) : null;
-      const connectionWidth = formal ? getFormalWidth(formal, formalRange) : resolveCellPinFormalWidth(semantics, pin.pin);
+      const derivedPort = cell.expressionOperator?.ports?.find((port) => port.name === pin.pin);
+      const connectionWidth = formal ? getFormalWidth(formal, formalRange)
+        : derivedPort?.formalWidth ?? derivedPort?.connectionWidth ?? resolveCellPinFormalWidth(semantics, pin.pin);
       const directionEvidence = evidencedDirection(direction, kind, pin.pin);
       const operatorPort = directionEvidence === "unknown" && resolveGraphOperator(cell, kind, pinDirections, resolver, operatorProfiles)
         ?.ports?.find((port) => port.name === pin.pin && port.direction === port.expectedDirection);
