@@ -133,11 +133,13 @@ Parser 保留完整的结构表达式 AST：reference/selector、literal、unary
 | 一元 | `+ - ~ !`，以及 reduction `& ~& \| ~\| ^ ~^ ^~` |
 | 二元 | `+ - * / % ** << >> <<< >>> < <= > >= == != === !== & \| ^ ~^ ^~ && \|\|` |
 | 其他 | 括号、右结合三元、位选、常量 part-select、concat、常量 replicate、`$signed/$unsigned` |
-| 声明 | input/output/inout/wire 的 range、signed/unsigned、canonical/display 名、声明 span、属性 |
+| 声明 | input/output/inout/wire/reg/logic/supply0/supply1 的 range、signed/unsigned、canonical/display 名、声明 span、属性；数组及多维 packed 声明显式标为不支持 |
 | 常量 | 定宽数值、十进制和 x/z 信息；未定宽常量的支持子集和固定规则见第 6.3 节 |
 | 属性 | 跳过表达式中的词法属性；已有结构化对象属性继续保存，不因新增解析器丢弃 |
 
-参数范围支持整型 parameter/localparam、具名/按序实例参数覆盖、参数引用和受预算约束的整型常量运算（上述算术、位运算、比较、逻辑和三元），以及整型范围所需的 `$clog2`。不执行用户函数、过程块、宏预处理或 generate elaboration。未解析的预处理/动态范围必须明确诊断，不能拿首个数字当范围。
+参数范围支持整型 parameter/localparam、具名/按序实例参数覆盖、参数引用和受预算约束的整型常量运算（上述算术、位运算、比较、逻辑和三元），以及整型范围所需的 `$clog2`。不执行用户函数、宏预处理或 generate elaboration。未解析的预处理/动态范围必须明确诊断，不能拿首个数字当范围。
+
+过程支持限于[RTL always 计划](../plans/rtl_always_support_plan.md)的明确子集：Parser 保存语法；派生层将边沿时序过程转换为向量寄存器，将完整组合过程转换为接线/MUX/表达式。`always @*`、`always @(*)`、`always_comb` 必须逐目标全路径赋值；默认赋值后条件覆盖可用。无法证明完整覆盖的过程报告 `always-inferred-latch`，同块读取已赋值区间的阻塞依赖链报告 `always-sequential-overwrite-unsupported`，均不伪造纯组合硬件。循环、延时、memory、generate 与完整综合前端仍不在支持范围。
 
 参数求值属于派生语义阶段。相同模块不同覆盖生成独立参数环境/派生变体，源模块不改写；循环引用或未知值只影响相应 occurrence/连接。实例参数和声明的源码表达式同时保留，Inspector 可解释宽度来源。
 

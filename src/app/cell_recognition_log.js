@@ -52,18 +52,19 @@ export function createCellRecognitionReporter() {
       code: "netlist.always-partial",
       message: `${alwaysDiagnostics.length} RTL process warning(s)`,
       outcome: "unsupported RTL retained as diagnostic boundary",
-      sample: ({ code, reason, target, keyword, span, severity, partial }) =>
-        ({ code, reason, target, keyword, span, severity, partial })
+      maximumSamples: 10,
+      sample: ({ code, reason, target, keyword, span, severity, partial, groupId, ownerSpan, rolledBack }) =>
+        ({ code, reason, target, keyword, span, severity, partial, groupId, ownerSpan, rolledBack })
     });
 
-    function report(operation, entries, { code, message, outcome, sample }) {
+    function report(operation, entries, { code, message, outcome, sample, maximumSamples = 20 }) {
       const scopeKey = `${scope}:${operation}`;
       if (!entries.length) { lastByView.delete(scopeKey); return; }
       const details = { ...context, operation, code, count: entries.length,
-        diagnostics: entries.slice(0, 20).map(sample), truncated: entries.length > 20, outcome };
+        diagnostics: entries.slice(0, maximumSamples).map(sample), truncated: entries.length > maximumSamples, outcome };
       const key = JSON.stringify(details);
       if (lastByView.get(scopeKey) === key) return;
-      writeProcessLogSafely(logProcess, "warning", "graph", message, { ...details, requestId });
+      writeProcessLogSafely(logProcess, "warning", "graph", message, { requestId, ...details });
       lastByView.set(scopeKey, key);
     }
   };

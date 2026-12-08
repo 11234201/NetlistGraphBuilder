@@ -26,7 +26,7 @@ test("edge lowering is immutable, repeatable and uses a single vector DFF", () =
   const module = parse("always_ff @(posedge clk) q <= d;");
   const before = JSON.stringify(module); freeze(module);
   const result = lowerAlwaysBlocks(module), cell = result.module.cells[0];
-  assert.equal(ALWAYS_SEMANTICS_VERSION, 1);
+  assert.equal(ALWAYS_SEMANTICS_VERSION, 2);
   assert.equal(JSON.stringify(module), before);
   assert.deepEqual(lowerAlwaysBlocks(module), result);
   assert.equal(result.module.cells.length, 1);
@@ -302,11 +302,13 @@ test("mixed assignments, delay expressions and a late invalid target leave no st
   }
 });
 
-test("phase two explicitly defers combinational blocks", () => {
+test("combinational blocks are derived wiring without an invented register", () => {
   const result = lower("always_comb q = d;");
   assert.equal(result.module.cells.length, 0);
   assert.equal(result.module.assigns.length, 0);
-  assert.equal(failures(result)[0].code, "always-unsupported-statement");
+  assert.equal(result.module.unsupportedAssigns.length, 1);
+  assert.equal(result.module.unsupportedAssigns[0].alwaysSource.alwaysKind, "always_comb");
+  assert.deepEqual(failures(result), []);
 });
 
 test("block and module budgets are structured, atomic and independent of source prefix", () => {

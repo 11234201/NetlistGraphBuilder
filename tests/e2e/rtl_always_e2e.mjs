@@ -98,8 +98,43 @@ await runBrowserTest(async ({ browser, url }) => {
   for (const id of ["leftSchematicMount", "rightSchematicMount"]) {
     assert.equal(await page.locator(`#${id} [data-operator-family="DFF"]`).count(), 1);
   }
+  await page.locator("#compareButton").click();
+  const combinational = ["comb", "peer"].map(name => `module ${name}(input en,input [7:0] a,b,output logic [7:0] y);
+    always_comb begin y = a; if (en) y = b + 8'd1; end
+  endmodule`).join("\n");
+  await page.locator("#fileInput").setInputFiles({ name: "combinational.v", mimeType: "text/plain", buffer: Buffer.from(combinational) });
+  const mux = page.locator('#schematicMount [data-operator-family="MUX"]');
+  await mux.waitFor();
+  assert.equal(await page.locator('#schematicMount [data-operator-family="ADD"]').count(), 1);
+  assert.equal(await dff.count(), 0);
+  await mux.locator(".node-shape").first().click();
+  assert.match(await page.locator("#selectionDetails").textContent(), /RTL always_comb/);
+  await page.locator("#compareButton").click();
+  await page.locator("#statusBar").filter({ hasText: "Compare ready" }).waitFor();
+  for (const id of ["leftSchematicMount", "rightSchematicMount"]) {
+    assert.equal(await page.locator(`#${id} [data-operator-family="MUX"]`).count(), 1);
+  }
+  await page.locator("#compareButton").click();
+  const latch = `module incomplete(input en,a,output logic y);
+    always_comb if (en) y = a;
+  endmodule`;
+  await page.locator("#fileInput").setInputFiles({ name: "incomplete.v", mimeType: "text/plain", buffer: Buffer.from(latch) });
+  if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
+  const latchWarning = page.locator("#processLogList li.level-warning").filter({ hasText: "RTL process warning" })
+    .filter({ hasText: '"moduleName": "incomplete"' });
+  await latchWarning.waitFor({ state: "attached" });
+  await latchWarning.locator("summary").click();
+  const latchDetails = JSON.parse(await latchWarning.locator("pre").textContent());
+  assert.equal(latchDetails.operation, "netlist.always.resolve");
+  assert.equal(latchDetails.moduleName, "incomplete");
+  assert.ok(latchDetails.diagnostics.some(item => item.code === "always-inferred-latch" && item.span.line === 2));
+  assert.equal(await mux.count(), 0);
+  const latchDownload = page.waitForEvent("download");
+  await page.locator("#exportProcessLogButton").click();
+  const latchRows = (await readFile(await (await latchDownload).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
+  assert.deepEqual(latchRows.find(row => row.details?.moduleName === "incomplete" && row.details.operation === "netlist.always.resolve")?.details, latchDetails);
   assert.deepEqual(errors, []);
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 
-console.log("RTL register Single/Compare, failure retention/recovery and Process Log details/JSONL passed.");
+console.log("RTL sequential/combinational Single/Compare, failure recovery and Process Log details/JSONL passed.");

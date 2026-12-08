@@ -187,7 +187,7 @@ flowchart LR
 | Phase 0 契约与夹具 | 已完成 | 16 份固定输入与 readme；独立审查后修复 Latch/异步复位语义约定及保留字实例名，补齐 default/hold/拒绝语法。远端 npm run test:docs 通过（missing=0）；本阶段不宣称实现已可用 |
 | Phase 1 解析器 | 已完成 | 独立审查后修复 partial AST、模块恢复、端口存储类型、重声明继承、数组拒绝与 ANSI 初始化；聚焦 33/33；最终 npm test 2512 通过/1 跳过；架构零违规/零循环，文档链接零缺失，浏览器 Log 详情/JSONL 通过。初轮 full-node mapped 47/47、硬违规 0；最终集成后仍须 Phase 5 回归 |
 | Phase 2 时序降级 | 已完成 | 独立审查修复异步同值根、参数切片 Q、signedness/复位转换证据和旧层次模块缺省 nets；35 项聚焦/工作区测试通过。最终 npm test 2547 通过/1 跳过；架构零违规/零循环；文档与浏览器 Log/JSONL 通过；full-node mapped 47/47、硬违规 0；三档 benchmark 均 routed/硬 0 |
-| Phase 3 组合降级 | 待实施/验收 | 必须独立审查与提交 |
+| Phase 3 组合降级 | 已完成 | 独立审查后修复常量可达分支假 Latch、深条件树预算和共享算子整组事务；59 项聚焦通过。npm test 2571 通过/1 跳过，架构/文档/浏览器均通过；全节点 mapped 47/47、硬违规 0；新增回滚字段 JSONL 预算专项通过 |
 | Phase 4 符号与展示 | 待实施/验收 | 必须独立审查与提交 |
 | Phase 5 全链路回归 | 待实施/验收 | 远端测试、mapped、benchmark、日志与离线发布 |
 
@@ -198,10 +198,19 @@ Phase 1 完整日志：`phase1_parser.log`、`phase1_unit_final.log`、`phase1_a
 
 ## 8. Phase 2 验收与继续入口
 
-- 当前交付只开放时序过程及 supply 常量，组合过程仍显式诊断并跳过；Phase 3–5 尚未完成。
+- Phase 2 提交时只开放时序过程及 supply 常量，组合过程当时显式诊断并跳过；后续进度以阶段状态表为准。
 - 两轮独立审查发现并修复：异步条件的 canonical 匹配、同值分支过早简化、参数化输出切片误包成输入表达式、复位/EN 优先序、变量/存储证据、源模型不可变性、模块累计预算及未声明 `nets` 的旧层次模块兼容。多目标降级为事务，模块级超限清空派生候选，不能按源顺序留下前缀硬件。
 - 真实工作区验证涵盖 DFF/表达式目标位宽、参数 occurrence 隔离、默认紧凑根和显式逐位根、Inspector 赋值/过程双位置、搜索/ObjectRef、Show Path/Focused、AnchorLayered/ELK 排列与硬约束。异常注入验证旧画布保留、恢复、原始 stack/cause、文档/请求/作业归属以及 Log 详情和 JSONL 一致。
 - 完整日志留在远端任务目录：`phase2_unit_final.log`、`phase2_architecture.log`、`phase2_docs.log`、`phase2_browser_final.log`、`phase2_mapped.log`、`phase2_benchmark.log`。mapped 使用 `MAPPED_CASE_NO_COLLAPSE=1`，provider=`native-layered`，47/47、violations=0、maxLayoutMs=16398、maxHeapMiB=642。
 - 同机三次中位 benchmark 的 1024/4096/8192-cell pipeline 为 408.8/1697.8/4621.2 ms；实施前为 396.9/1956.2/5416.9 ms。三个规模均完整 routed、硬违规 0；样本不足以宣称提速或稳定性能收益。
 - 下一阶段先实现组合完整性、default 后覆盖和安全拒绝阻塞读回，再独立审查、修复及提交。Phase 4 早期未验收草稿已从运行时移出，保存在本地忽略补丁 `dc_runs/rtl_always_drafts/phase4_symbols.patch`，届时审查后恢复；不属于本阶段源码或提交。
 - Windows 离线包、符号可视验收和最终全链路矩阵留在 Phase 4/5；当前没有发布新版本或替换现有发布附件。
+
+
+## 9. Phase 3 验收
+
+- 组合过程复用 scan/reduce 与共享表达式语义链。默认赋值后覆盖、普通 case/default、多 bit 条件的整向量 truth、参数/有类型常量分支剪枝、非重叠切片的逐目标完整性均有回归；缺路径不生成伪组合电路，重叠阻塞读回保守拒绝。
+- 共享 expression graph 按稳定过程 group 预留既有算子限额。失败回滚该组生成单元、线网、接线及身份缓存；普通连续 assign 保留原有行为，意外异常原样传播。深层派生决策和累计文本使用显式预算，不依靠栈溢出停止。
+- Process Log 为回滚保存 groupId/ownerSpan/rolledBack，RTL 样本最多 10 项，requestId 在快照预算前部保留；专项验证诊断截断、原作用域和 JSONL 字段。浏览器实际核验正常组合 Single/Compare、Latch 诊断及导出；空逻辑导入保留 Loaded 状态，测试按当前模块诊断等待。
+- 远端日志：`phase3_unit_final.log`（2571 通过、1 跳过）、`phase3_architecture.log`（零违规/循环）、`phase3_docs.log`（missing=0）、`phase3_browser_final.log`、`phase3_log_groups.log`、`phase3_mapped.log`（47/47、硬违规 0、provider=native-layered、noCollapse=true、maxLayoutMs=17892）。聚焦日志为 `dc_runs/rtl_always_20261208/phase3_focused.log`（59/59）。
+- 代码、诊断和兼容边界已独立审查；本阶段提交后再进入 Phase 4，不提前恢复未验收符号草稿。

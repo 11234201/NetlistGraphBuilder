@@ -3,7 +3,7 @@ import { analyzeExpressionSemantics } from "../infer/expression_semantics.js";
 import { createModuleConnectionResolver } from "./connection_resolver.js";
 import { makeSignalLiteral } from "./signal_literal.js";
 
-export const ALWAYS_SEMANTICS_VERSION = 1;
+export const ALWAYS_SEMANTICS_VERSION = 2;
 export const ALWAYS_LOWERING_LIMITS = Object.freeze({ blocks: 2048, depth: 64, statements: 4096,
   targets: 256, expressionNodes: 20000, generatedNodes: 20000, moduleSteps: 200000, fingerprintLength: 200000,
   fingerprintCacheText: 2000000, moduleDescriptorText: 4000000 });
@@ -70,7 +70,19 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
   }
   // Content descriptors, collision groups and multiset slots are independent of
   // block order, declaration order and unrelated target assignment order.
-  const hashes = new Map(), slots = new Map(), cells = [];
+  const hashes = new Map(), slots = new Map(), cells = [], unsupportedAssigns = [...(module.unsupportedAssigns || [])];
+  const groups = [...new Set(candidates.filter(({ combinational }) => combinational).map(({ group }) => group))]
+    .sort((left, right) => compareText(left.descriptor, right.descriptor));
+  const groupSlots = new Map(), groupHashes = new Map();
+  for (const group of groups) {
+    const hash = structuralHash(group.descriptor);
+    if (!groupHashes.has(hash)) groupHashes.set(hash, new Map());
+    const collisions = groupHashes.get(hash);
+    if (!collisions.has(group.descriptor)) collisions.set(group.descriptor, collisions.size);
+    const slot = groupSlots.get(group.descriptor) || 0;
+    groupSlots.set(group.descriptor, slot + 1);
+    group.id = `${prefix}/group/${hash}:${collisions.get(group.descriptor)}:${slot}`;
+  }
   for (const candidate of candidates.sort((left, right) => compareText(left.descriptor, right.descriptor))) {
     const { descriptor } = candidate, hash = structuralHash(descriptor);
     if (!hashes.has(hash)) hashes.set(hash, new Map());
@@ -78,14 +90,23 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
     if (!collisions.has(descriptor)) collisions.set(descriptor, collisions.size);
     const slot = slots.get(descriptor) || 0;
     slots.set(descriptor, slot + 1);
-    cells.push(makeCell(candidate, `${prefix}/cell/${hash}:${collisions.get(descriptor)}:${slot}`, slot > 0));
+    const identity = `${prefix}/${candidate.combinational ? "comb" : "cell"}/${hash}:${collisions.get(descriptor)}:${slot}`;
+    if (candidate.combinational) {
+      unsupportedAssigns.push({ lhsConnection: candidate.target.connection,
+        rhsConnection: { kind: "unsupported", expression: candidate.value, span: candidate.value.span },
+        syntax: { lhs: candidate.target.name }, span: candidate.target.span,
+        alwaysSource: { kind: "always", alwaysKind: candidate.block.kind, structuralId: identity,
+          target: candidate.target.name, span: candidate.target.span, ownerSpan: candidate.block.span,
+          groupId: candidate.group.id, operatorCount: candidate.operatorCount } });
+    } else cells.push(makeCell(candidate, identity, slot > 0));
   }
   for (const cell of cells) {
     const key = cell.expressionOperator.source.descriptor;
     if (slots.get(key) > 1) cell.expressionOperator.source.ambiguousOccurrence = true;
     delete cell.expressionOperator.source.descriptor;
   }
-  const derived = { ...module, cells: [...module.cells, ...cells], assigns: [...module.assigns, ...assigns], diagnostics };
+  const derived = { ...module, cells: [...module.cells, ...cells], assigns: [...module.assigns, ...assigns],
+    ...(unsupportedAssigns.length ? { unsupportedAssigns } : {}), diagnostics };
   return { module: derived, diagnostics };
 
   function preflight(block) {
@@ -113,8 +134,9 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
 
   function compileBlock(block) {
     if (block.kind === "always_latch") fail("always-inferred-latch", "Explicit latch processes are outside the supported subset");
-    if (block.sensitivity?.kind === "star" || block.kind === "always_comb") {
-      fail("always-unsupported-statement", "Combinational procedural lowering is not enabled in this stage");
+    const combinational = block.sensitivity?.kind === "star";
+    if (block.kind === "always_comb" && (!combinational || !block.sensitivity.implicit) || block.kind === "always_ff" && combinational) {
+      fail("always-unsupported-sensitivity", "Procedural keyword and sensitivity control do not match the supported subset");
     }
     const targets = new Map(), targetByStatement = new WeakMap(), assignmentKinds = new Set();
     let statementCount = 0;
@@ -125,15 +147,22 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
       spend();
       if (++statementCount > ALWAYS_LOWERING_LIMITS.statements || depth > ALWAYS_LOWERING_LIMITS.depth) fail("always-lowering-budget", "Procedural statement budget exceeded");
       if (statement.kind === "block") { statement.statements.forEach((child) => scan(child, depth + 1)); return; }
-      if (statement.kind === "if") { scan(statement.consequent, depth + 1); scan(statement.alternate, depth + 1); return; }
+      if (statement.kind === "if") {
+        const known = combinational ? constantTruth(statement.condition) : null;
+        if (known !== false) scan(statement.consequent, depth + 1);
+        if (known !== true) scan(statement.alternate, depth + 1);
+        return;
+      }
       if (statement.kind === "case") {
         if (statement.items.filter((item) => item.default).length > 1) fail("always-unsupported-statement", "Case has multiple default branches");
         for (const item of statement.items) {
           if (!item.default && (!item.labels.length || item.labels.some((label) => !readConstant(label, resolver)))) {
             fail("always-unsupported-statement", "Case labels must be integral constants");
           }
-          scan(item.body, depth + 1);
         }
+        const selected = combinational && knownCaseBranch(statement);
+        if (selected?.known) scan(selected.item?.body, depth + 1);
+        else statement.items.forEach((item) => scan(item.body, depth + 1));
         return;
       }
       if (statement.kind !== "assign") fail(statement.code === "always-lowering-budget" ? statement.code : "always-unsupported-statement",
@@ -153,7 +182,8 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
     };
     scan(block.body);
     if (assignmentKinds.size > 1) fail("always-mixed-assignment-kind", "Mixed blocking and nonblocking procedural assignments are unsupported");
-    if (assignmentKinds.has("=")) fail("always-unsupported-statement", "Edge-triggered blocks require nonblocking assignments");
+    if (assignmentKinds.has(combinational ? "<=" : "=")) fail("always-unsupported-statement",
+      combinational ? "Combinational blocks require blocking assignments" : "Edge-triggered blocks require nonblocking assignments");
     if (!targets.size) return [];
     const targetList = [...targets.values()].sort((left, right) => compareText(left.key, right.key));
     const intervals = [...targetList].sort((left, right) => compareText(left.sequence.rootName, right.sequence.rootName) ||
@@ -164,13 +194,22 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
         fail("always-sequential-overwrite-unsupported", "Overlapping procedural target selections are unsupported", { target: current.rootName });
       }
     }
-    const initial = new Map(targetList.map((target) => [target.key, syntax(target.connection)]));
+    if (combinational) rejectBlockingReadback(block.body, intervals);
+    const initial = new Map(targetList.map((target) => [target.key, combinational ? null : syntax(target.connection)]));
     const decisions = reduce(block.body, initial);
-    const timing = classifyTiming(block, decisions.get(targetList[0].key), resolver, same);
+    const timing = combinational ? null : classifyTiming(block, decisions.get(targetList[0].key), resolver, same);
     // Commit nothing from this block until all targets and expressions pass.
     const result = [];
     for (const target of targetList) {
       let value = decisions.get(target.key);
+      if (combinational) {
+        if (missingPath(value)) fail("always-inferred-latch", "Combinational target is not assigned on every path", { target: target.sequence.rootName });
+        const dataInfo = validate(value, target.sequence.width, target);
+        const descriptor = JSON.stringify([module.name, target.key, "combinational", keyFor(value)]);
+        reserveDescriptor(descriptor);
+        result.push({ combinational: true, block, target, value, descriptor, operatorCount: countOperators(dataInfo) });
+        continue;
+      }
       const properties = { clockEdge: evidence(timing.clock.edge === "negedge" ? "falling" : "rising") }, controls = [];
       const hold = syntax(target.connection), condition = value?.kind === "ternary" && controlPredicate(value.condition, resolver);
       let resetConstant = null;
@@ -217,13 +256,88 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
       for (const control of controls) validate(control.connection, 1, target);
       const descriptor = JSON.stringify([module.name, target.key, keyFor(timing.clock.signal), timing.clock.edge,
         keyFor(value), controls.map(({ name, connection }) => [name, keyFor(connection)]), keyFor(properties)]);
+      reserveDescriptor(descriptor);
+      result.push({ target, value, dataInfo, properties, controls, timing, descriptor, block });
+    }
+    if (combinational) {
+      const group = { descriptor: boundedJoin(result.map(({ descriptor }) => descriptor), "[", "]") };
+      result.forEach((candidate) => { candidate.group = group; });
+    }
+    return result;
+
+    function reserveDescriptor(descriptor) {
       descriptorText += descriptor.length;
       if (descriptorText > ALWAYS_LOWERING_LIMITS.moduleDescriptorText) {
         fail("always-lowering-budget", "Module exceeds its procedural descriptor text budget", { moduleBudget: true });
       }
-      result.push({ target, value, dataInfo, properties, controls, timing, descriptor, block });
     }
-    return result;
+    function missingPath(root) {
+      const cache = new WeakMap();
+      const visit = (value, depth = 0) => {
+        if (!value) return true;
+        if (depth > ALWAYS_LOWERING_LIMITS.depth) fail("always-lowering-budget", "Derived decision paths exceed their depth budget");
+        if (cache.has(value)) return cache.get(value);
+        spend();
+        const missing = value.kind === "ternary" && (visit(value.thenValue, depth + 1) || visit(value.elseValue, depth + 1));
+        cache.set(value, missing); return missing;
+      };
+      return visit(root);
+    }
+    function countOperators(root) {
+      const pending = [root]; let count = 0;
+      while (pending.length) {
+        spend();
+        const node = pending.pop();
+        if (node.kind === "operator") count++;
+        for (const { node: child } of node.children) pending.push(child);
+      }
+      return count;
+    }
+    function rejectBlockingReadback(body, orderedTargets) {
+      const byRoot = new Map();
+      for (const { sequence } of orderedTargets) {
+        if (!byRoot.has(sequence.rootName)) byRoot.set(sequence.rootName, []);
+        byRoot.get(sequence.rootName).push([Math.min(sequence.left, sequence.right), Math.max(sequence.left, sequence.right)]);
+      }
+      const reads = (raw) => {
+        if (!raw || typeof raw !== "object") return;
+        spend();
+        const value = syntax(raw), sequence = ["reference", "select"].includes(value?.kind) && resolver.getExpressionSequence(value);
+        if (sequence?.kind === "reference" && !sequence.reason) {
+          const intervals = byRoot.get(sequence.rootName) || [], low = Math.min(sequence.left, sequence.right), high = Math.max(sequence.left, sequence.right);
+          let left = 0, right = intervals.length;
+          while (left < right) {
+            const middle = (left + right) >>> 1;
+            if (intervals[middle][1] < low) left = middle + 1; else right = middle;
+          }
+          if (intervals[left]?.[0] <= high) fail("always-sequential-overwrite-unsupported",
+            "Reads of a procedurally assigned interval require unsupported blocking evaluation", { target: sequence.rootName });
+          return;
+        }
+        for (const [key, child] of Object.entries(value || {})) if (!["span", "path"].includes(key)) {
+          if (Array.isArray(child)) child.forEach(reads); else if (child && typeof child === "object") reads(child);
+        }
+      };
+      const visit = (statement) => {
+        if (!statement) return;
+        spend();
+        if (statement.kind === "assign") reads(statement.rhsConnection);
+        if (statement.kind === "if") {
+          reads(statement.condition);
+          const known = constantTruth(statement.condition);
+          if (known !== false) visit(statement.consequent);
+          if (known !== true) visit(statement.alternate);
+        }
+        if (statement.kind === "case") {
+          reads(statement.expression);
+          const selected = knownCaseBranch(statement);
+          if (selected.known) visit(selected.item?.body);
+          else statement.items.forEach(({ body: child }) => visit(child));
+        }
+        if (statement.kind === "block") statement.statements.forEach(visit);
+      };
+      visit(body);
+    }
 
     function validate(value, width, target) {
       const analyzed = analyzeExpressionSemantics(syntax(value), { connectionWidth: width,
@@ -236,6 +350,23 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
         { target: target.sequence.rootName, reason: analyzed.diagnostics[0]?.reason || "expression-width-unknown" });
       return analyzed.root;
     }
+    function constantTruth(value) {
+      const result = resolver.parameterEnvironment.evaluate(syntax(value));
+      return result.status === "known" ? result.value !== 0 : null;
+    }
+    function caseCondition(statement, item) {
+      return item.labels.map((label) => binary("===", syntax(statement.expression), syntax(label)))
+        .reduce((left, right) => binary("||", left, right));
+    }
+    function knownCaseBranch(statement) {
+      for (const item of statement.items) {
+        if (item.default) continue;
+        const known = constantTruth(caseCondition(statement, item));
+        if (known === null) return { known: false };
+        if (known) return { known: true, item };
+      }
+      return { known: true, item: statement.items.find((item) => item.default) };
+    }
     function reduce(statement, input) {
       if (!statement) return input;
       spend();
@@ -245,14 +376,24 @@ export function lowerAlwaysBlocks(module, { resolver = createModuleConnectionRes
         for (const child of statement.statements) output = reduce(child, output);
         return output;
       }
-      if (statement.kind === "if") return merge(syntax(statement.condition), reduce(statement.consequent, input), reduce(statement.alternate, input));
+      if (statement.kind === "if") {
+        let condition = syntax(statement.condition);
+        const known = combinational ? constantTruth(condition) : null;
+        if (known !== null) return reduce(known ? statement.consequent : statement.alternate, input);
+        // A procedural vector condition means truth of the whole vector, never
+        // truncation to its low bit at a one-bit schematic select terminal.
+        if (validate(condition, null, targetList[0]).selfWidth !== 1) condition = unary("!", unary("!", condition));
+        return merge(condition, reduce(statement.consequent, input), reduce(statement.alternate, input));
+      }
       if (statement.kind === "case") {
         const defaultItem = statement.items.find((item) => item.default);
         let output = defaultItem ? reduce(defaultItem.body, input) : input;
         for (const item of [...statement.items].reverse()) {
           if (item.default) continue;
-          const matches = item.labels.map((label) => binary("===", syntax(statement.expression), syntax(label)));
-          const condition = matches.reduce((left, right) => binary("||", left, right));
+          const condition = caseCondition(statement, item);
+          const known = combinational ? constantTruth(condition) : null;
+          if (known === true) { output = reduce(item.body, input); continue; }
+          if (known === false) continue;
           output = merge(condition, reduce(item.body, input), output);
         }
         return output;

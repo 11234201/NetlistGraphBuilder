@@ -49,7 +49,8 @@ test("RTL syntax warnings retain process location, bounded JSONL and per-documen
   const write = (level, phase, message, details) => log.append({ level, phase, message, details });
   const graph = { moduleName: "rtl", diagnostics: Array.from({ length: 25 }, (_, index) => ({
     code: "always-unsupported-statement", operation: "netlist.always.resolve", severity: "warning", partial: true,
-    keyword: "for", span: { line: index + 2, column: 3, endLine: index + 2, endColumn: 40 }
+    keyword: "for", span: { line: index + 2, column: 3, endLine: index + 2, endColumn: 40 },
+    groupId: "rtl-group", ownerSpan: { line: 1, column: 1 }, rolledBack: true
   })) };
   const before = structuredClone(graph), context = { document: { documentId: "rtl-doc", sourceRevision: 1 }, requestId: 9 };
   report(write, graph, context);
@@ -64,10 +65,13 @@ test("RTL syntax warnings retain process location, bounded JSONL and per-documen
   assert.equal(row.details.requestId, 9);
   assert.equal(row.details.count, 25);
   assert.equal(row.details.truncated, true);
-  assert.equal(row.details.diagnostics.length, 20);
+  assert.equal(row.details.diagnostics.length, 10);
   assert.deepEqual(row.details.diagnostics[0].span, graph.diagnostics[0].span);
   assert.equal(row.details.diagnostics[0].partial, true);
   assert.equal(row.details.diagnostics[0].keyword, "for");
+  assert.equal(row.details.diagnostics[0].groupId, "rtl-group");
+  assert.deepEqual(row.details.diagnostics[0].ownerSpan, { line: 1, column: 1 });
+  assert.equal(row.details.diagnostics[0].rolledBack, true);
   for (const side of ["left", "right"]) report(write, graph, { ...context, side });
   report(write, graph, { ...context, document: { documentId: "new-rtl", sourceRevision: 1 } });
   assert.equal(log.entries().length, 4);
