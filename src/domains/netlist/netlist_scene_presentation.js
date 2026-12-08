@@ -22,11 +22,18 @@ function createWiringPrimitive(node) {
   if (node.busAdapter) return createBusAdapterPrimitive(node, nodeAttributes(node, `node wiring ${node.gateKind} bus-adapter`));
   const { x, y, width, height } = node;
   const widthText = node.busWidth > 1 ? `; ${node.busWidth}-bit bus` : "";
+  const displayTitle = node.title || node.label;
+  const description = node.title && node.title !== node.label
+    ? `${node.title}; ${node.label}${widthText}` : `${displayTitle}${widthText}`;
+  const compact = height < 32;
+  const titleFont = Math.min(12, height * 0.55);
+  const titleY = compact ? y + height / 2 + titleFont * 0.3 : y + 18;
   return svgElement("g", { ...nodeAttributes(node, `node wiring ${node.gateKind}`),
-    "aria-label": `${node.title || node.label}${widthText}`, "data-bus-width": node.busWidth }, [
-    title(`${node.title || node.label}${widthText}`),
+    "aria-label": description, "data-bus-width": node.busWidth }, [
+    title(description),
     svgElement("rect", { class: "node-shape", x: round(x), y: round(y), width: round(width), height: round(height), rx: 5 }),
-    svgElement("text", { class: "gate-kind", x: round(x + width / 2), y: round(y + 18), "text-anchor": "middle" }, [svgText(node.title || node.label)]),
+    svgElement("text", { class: "gate-kind", x: round(x + width / 2), y: round(titleY), "text-anchor": "middle",
+      ...(compact ? { style: `font-size: ${round(titleFont)}px` } : {}) }, [svgText(displayTitle)]),
     ...createPortPrimitives(node)
   ]);
 }
@@ -92,7 +99,7 @@ function createPortPrimitive(node, portKind) {
   children.push(
     svgElement("polygon", { class: "node-shape", points }),
     svgElement("text", {
-      class: "node-label", x: textX, y: labelY, "text-anchor": "middle"
+      class: "node-label port-label", x: textX, y: labelY, "text-anchor": "middle"
     }, [svgText(getLeafDisplayName(node.label))])
   );
   if (hasBadge) {
@@ -162,16 +169,23 @@ function createCellPrimitive(node, presentationPolicy) {
     if (timingBadge) children.push(timingBadge);
     return svgElement("g", attributes, children);
   }
-  if (sourceTooltip || useConventionalSymbol) children.push(title(sourceTooltip || node.label));
+  const compactRectangle = !useConventionalSymbol && height < 48;
+  const compactSingleLine = compactRectangle && height < 20;
+  const displayCore = node.kind === "cell" && gateKind !== "module" && node.namingInference?.status === "candidate"
+    ? node.namingInference.core : null;
+  const caption = node.hasExplicitTitle ? node.title : displayCore;
+  const displayedTitle = caption || node.title || gateKind.toUpperCase();
+  const compactDescription = [displayedTitle, node.subtitle, node.label, node.metadataText, navigationHint].filter(Boolean).join("; ");
+  if (compactRectangle) attributes["aria-label"] = compactDescription;
+  if (sourceTooltip || useConventionalSymbol || compactRectangle) {
+    children.push(title(compactRectangle ? compactDescription : sourceTooltip || node.label));
+  }
   const outline = useConventionalSymbol ? conventionalGateOutline(node, x, y, width, height) : null;
   children.push(outline ? createConventionalGateShape(outline) : svgElement("rect", { class: "node-shape", x, y, width, height }));
   children.push(...createPortPrimitives(node, { outline }));
   const timingBadge = createTimingBadge(node, x, y, width, height);
   if (timingBadge) children.push(timingBadge);
-  const displayCore = node.kind === "cell" && gateKind !== "module" && node.namingInference?.status === "candidate"
-    ? node.namingInference.core : null;
-  const caption = node.hasExplicitTitle ? node.title : displayCore;
-  const textFit = caption && caption.length * 8 > width - 18
+  const textFit = displayedTitle.length * 8 > width - 18
     ? { textLength: Math.max(1, width - 18), lengthAdjust: "spacingAndGlyphs" } : {};
   if (useConventionalSymbol) {
     const triangle = outline.face === "triangle";
@@ -181,15 +195,20 @@ function createCellPrimitive(node, presentationPolicy) {
       class: "gate-kind", x: x + width * (triangle ? 0.34 : 0.5), y: y + height / 2 + 4, "text-anchor": "middle",
       ...(conventionalCaption.length * 8 > available ? { textLength: Math.max(1, available), lengthAdjust: "spacingAndGlyphs" } : {})
     }, [svgText(conventionalCaption)]));
-  } else children.push(
-    svgElement("text", {
-      class: "gate-kind", x: x + width / 2, y: y + 22, "text-anchor": "middle", ...textFit
-    }, [svgText(caption || node.title || gateKind.toUpperCase())]),
-    svgElement("text", {
-      class: "node-label", x: x + width / 2, y: y + 42, "text-anchor": "middle"
-    }, [svgText(getLeafDisplayName(node.label))])
-  );
-  if (!useConventionalSymbol && node.kind === "cell" && node.metadataText && getTimingBadgeLines(node).length === 0) {
+  } else {
+    const compactFont = compactSingleLine ? Math.min(9, height * 0.6) : Math.min(11, height / 4);
+    children.push(svgElement("text", {
+      class: "gate-kind", x: x + width / 2,
+      y: round(y + (compactSingleLine ? height * 0.68 : compactRectangle ? height / 3 : 22)),
+      "text-anchor": "middle", ...textFit,
+      ...(compactRectangle ? { style: `font-size: ${round(compactFont)}px` } : {})
+    }, [svgText(displayedTitle)]));
+    if (!compactSingleLine) children.push(svgElement("text", {
+      class: "node-label", x: x + width / 2, y: round(y + (compactRectangle ? height * 2 / 3 : 42)), "text-anchor": "middle",
+      ...(compactRectangle ? { style: `font-size: ${round(compactFont)}px` } : {})
+    }, [svgText(getLeafDisplayName(node.label))]));
+  }
+  if (!useConventionalSymbol && !compactRectangle && node.kind === "cell" && node.metadataText && getTimingBadgeLines(node).length === 0) {
     children.push(svgElement("text", {
       class: "node-meta", x: x + width / 2, y: y + height - 6, "text-anchor": "middle"
     }, [svgText(truncateText(node.metadataText, 34))]));
@@ -395,12 +414,14 @@ function portSlotSuffix(port) {
 
 function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDecorations } = {}) {
   const ports = node.ports || [];
+  const crowdedSides = getCrowdedPinSides(ports, node.height);
   const topPortCount = operatorShape === "trapezoid" ? ports.filter(port => port.side === "top").length : 0;
   return ports.flatMap((port) => {
     const px = round(node.x + port.x);
     const py = round(node.y + port.y);
     const isOutput = port.direction === "output";
     const side = port.side || (isOutput ? "right" : "left");
+    const hideLabel = crowdedSides.has(side);
     const vertical = side === "top" || side === "bottom";
     const decoration = pinDecorations?.get(port.rawPin ?? port.pin);
     const tangentClearance = vertical ? Math.min(port.x, node.width - port.x) : Math.min(port.y, node.height - port.y);
@@ -437,9 +458,11 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
       ? timing.isCritical
       : (timing && Number.isFinite(timing.slack) && timing.slack < threshold);
     const timingClass = timing ? (isCritical ? " pin-critical" : " pin-timing") : "";
-    const widthText = port.busWidth > 1 ? `${displayLabel}; ${port.busWidth}-bit port` : operatorShape ? displayLabel : "";
+    const widthText = port.busWidth > 1 ? `${displayLabel}; ${port.busWidth}-bit port`
+      : operatorShape || outline || hideLabel ? displayLabel : "";
     const markerChildren = [...(widthText ? [title(widthText)] : []), ...(timing ? [title(formatPinTimingTooltip(pinLabel, timing))] : [])];
-    const markerAttributes = operatorShape ? { "data-pin": port.pin, "data-pin-side": port.side } : {};
+    const markerAttributes = { ...(operatorShape ? { "data-pin": port.pin, "data-pin-side": port.side } : {}),
+      ...(hideLabel ? { "aria-label": displayLabel } : {}) };
     const inward = side === "right" ? { x: -1, y: 0 } : side === "top" ? { x: 0, y: 1 }
       : side === "bottom" ? { x: 0, y: -1 } : { x: 1, y: 0 };
     const bubbleY = operatorShape === "triangle" && vertical ? contactY - inward.y * radius : py + inward.y * radius;
@@ -448,7 +471,8 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
         r: round(radius), ...markerAttributes }, markerChildren)
       : isOutput && node.outputBubble === true
       ? svgElement("circle", { class: `pin-bubble${timingClass}`, cx: round(px + 5), cy: py, r: 5, ...markerAttributes }, markerChildren)
-      : svgElement("circle", { class: `pin-dot${timingClass}`, cx: px, cy: py, r: 2.4, ...markerAttributes }, markerChildren);
+      : svgElement("circle", { class: `pin-dot${timingClass}`, cx: px, cy: py,
+        r: round(Math.max(0, Math.min(2.4, tangentClearance))), ...markerAttributes }, markerChildren);
     const clock = decoration?.clock ? createClockTriangle(px, py, inward, decoration.low ? radius * 2 : 0, scale) : null;
     if (operatorShape === "circle") return [marker];
     if (operatorShape === "triangle" && isOutput) return [marker];
@@ -456,11 +480,39 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
       const lead = createConventionalInputLead(outline, port.side, px, py);
       return lead ? [lead, marker] : [marker];
     }
-    return [marker, ...(clock ? [clock] : []), svgElement("text", {
+    return [marker, ...(clock ? [clock] : []), ...(hideLabel ? [] : [svgElement("text", {
       class: "pin-label", x: labelX, y: labelY, "text-anchor": anchor, ...labelFit,
       ...(pinFont < 9 ? { style: `font-size: ${round(pinFont)}px` } : {})
-    }, [svgText(visibleLabel)])];
+    }, [svgText(visibleLabel)])])];
   });
+}
+
+const emptyCrowdedPinSides = new Set();
+function getCrowdedPinSides(ports, height) {
+  if (ports.length < 2) return emptyCrowdedPinSides;
+  const minimumGap = Math.min(9, height / 2) + 1;
+  if (ports.length === 2) {
+    const [first, second] = ports;
+    const firstSide = first.side || (first.direction === "output" ? "right" : "left");
+    const secondSide = second.side || (second.direction === "output" ? "right" : "left");
+    if (firstSide !== secondSide || (firstSide !== "left" && firstSide !== "right") ||
+        !Number.isFinite(first.y) || !Number.isFinite(second.y) ||
+        Math.abs(first.y - second.y) >= minimumGap) return emptyCrowdedPinSides;
+    return new Set([firstSide]);
+  }
+  const rows = new Map();
+  for (const port of ports) {
+    const side = port.side || (port.direction === "output" ? "right" : "left");
+    if (side !== "left" && side !== "right" || !Number.isFinite(port.y)) continue;
+    if (!rows.has(side)) rows.set(side, []);
+    rows.get(side).push(port.y);
+  }
+  const crowded = new Set();
+  for (const [side, positions] of rows) {
+    positions.sort((a, b) => a - b);
+    if (positions.some((position, index) => index > 0 && position - positions[index - 1] < minimumGap)) crowded.add(side);
+  }
+  return crowded.size ? crowded : emptyCrowdedPinSides;
 }
 
 function createClockTriangle(x, y, inward, offset, scale) {

@@ -3,6 +3,7 @@ import test from "node:test";
 import { readdir, readFile } from "node:fs/promises";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { createModule, ensureNet, ensurePort } from "../../src/netlist/model.js";
+import { lowerAlwaysBlocks } from "../../src/netlist/always_graph.js";
 
 const parseModule = (body) => parseVerilog(`module sample(input clk, rst, d, sel, output q);\n${body}\nendmodule`).modules[0];
 
@@ -252,6 +253,29 @@ test("invalid named block labels are partial syntax without consuming following 
       assert.equal(diagnostic.severity, "warning");
       assert.ok(diagnostic.span?.line && diagnostic.span?.column);
     }
+  }
+});
+
+test("a case default without a colon is partial and cannot become combinational logic", () => {
+  for (const item of ["default y=1;", "default"]) {
+    const design = parseVerilog(`module sample(input a, output logic y);
+always_comb case (a) ${item} endcase
+BUF after(.A(a),.Y(y)); assign y = a;
+endmodule
+module intact(input a, output y); BUF next_cell(.A(a),.Y(y)); endmodule`);
+    const [module, intact] = design.modules;
+    assert.equal(module.alwaysBlocks[0].syntaxStatus, "partial", item);
+    assert.equal(module.alwaysBlocks[0].body.items[0].body.kind, "unsupported", item);
+    assert.deepEqual(module.cells.map(({ instance }) => instance), ["after"], item);
+    assert.equal(module.assigns.length, 1, item);
+    assert.deepEqual(intact.cells.map(({ instance }) => instance), ["next_cell"], item);
+    const diagnostic = module.diagnostics.find(({ code }) => code === "always-unsupported-statement");
+    assert.equal(diagnostic.operation, "netlist.always.resolve", item);
+    assert.equal(diagnostic.partial, true, item);
+    assert.ok(diagnostic.span?.line && diagnostic.span?.column, item);
+    const lowered = lowerAlwaysBlocks(module);
+    assert.equal(lowered.module.unsupportedAssigns?.length || 0, 0, item);
+    assert.deepEqual(lowered.module.cells.map(({ instance }) => instance), ["after"], item);
   }
 });
 

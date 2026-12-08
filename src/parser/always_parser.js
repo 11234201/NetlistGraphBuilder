@@ -181,7 +181,18 @@ export function parseAlwaysBlock(tokens, position, { parseConnection }) {
           labels.push(expression(currentLabel));
         }
         if (peek() === ":") take();
-        else if (!isDefault) { items.push({ labels, default: false, body: unsupported(itemStart), span: span(itemStart, tokens[cursor - 1]) }); break; }
+        else {
+          // A default item also requires a colon. Keep the following endcase
+          // available to the case reader so recovery does not escape the block.
+          if (!stopped(tokens, cursor) && !["end", "endcase"].includes(peek())) cursor = skipProceduralStatement(tokens, cursor);
+          const itemEnd = tokens[Math.max(position, cursor - 1)];
+          report("always-unsupported-statement", "Expected ':' after case item label", itemStart, itemEnd);
+          items.push({ labels, default: isDefault,
+            body: { kind: "unsupported", code: "always-unsupported-statement", keyword: itemStart.value, span: span(itemStart, itemEnd) },
+            span: span(itemStart, itemEnd) });
+          if (!isDefault) break;
+          continue;
+        }
         const before = cursor, body = statement(depth + 1);
         items.push({ labels, default: isDefault, body, span: span(itemStart, tokens[cursor - 1]) });
         if (cursor === before) break;

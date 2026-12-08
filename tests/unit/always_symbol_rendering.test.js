@@ -145,3 +145,45 @@ test("shallow Adjust keeps controls at the first and last pin rows inside the co
     assert.equal(JSON.stringify(node), before);
   }
 });
+
+test("small Adjust rectangles keep captions inside bounds and expose crowded pins through markers", () => {
+  for (const height of [12, 24]) for (const [kind, gateKind] of [["cell", "and"], ["wiring", "split"]]) {
+    const node = { id: `${kind}:${height}`, kind, gateKind, label: "u_compact", title: "Compact gate", metadataText: "source details",
+      x: 40, y: 30, width: 128, height,
+      portDescriptors: ["A", "B", "C", "D", "E"].map(pin => ({ pin, rawPin: pin, direction: "input", side: "left" })) };
+    node.ports = buildNodePorts(node, node);
+    const before = JSON.stringify(node), primitive = createNetlistNodePrimitive(node, { gateSymbolMode: "rectangle" });
+    const captions = [...named(primitive, "gate-kind"), ...named(primitive, "node-label")];
+    assert.equal(captions.length, kind === "cell" && height === 24 ? 2 : 1);
+    const extents = [];
+    for (const label of captions) {
+      const fontSize = Number(/font-size: ([\d.]+)px/.exec(label.attributes.style || "")?.[1] ||
+        (label.attributes.class === "gate-kind" ? 12 : 11));
+      assert.ok(label.attributes.y - fontSize >= node.y, `${kind} ${height}: caption top`);
+      assert.ok(label.attributes.y + fontSize / 4 <= node.y + height, `${kind} ${height}: caption bottom`);
+      extents.push([label.attributes.y - fontSize, label.attributes.y + fontSize / 4]);
+    }
+    if (extents.length === 2) assert.ok(extents[0][1] <= extents[1][0], `${kind} ${height}: captions overlap`);
+    assert.equal(named(primitive, "pin-label").length, 0);
+    const markers = named(primitive, "pin-dot");
+    assert.equal(markers.length, node.ports.length);
+    for (const [index, marker] of markers.entries()) {
+      assert.equal(marker.attributes["aria-label"], node.ports[index].pin);
+      assert.equal(marker.children.find(item => item.tag === "title")?.children[0].value, node.ports[index].pin);
+      assert.equal(marker.attributes.cy, node.y + node.ports[index].y);
+      assert.ok(marker.attributes.cy - marker.attributes.r >= node.y);
+      assert.ok(marker.attributes.cy + marker.attributes.r <= node.y + height);
+    }
+    assert.ok(children(primitive).some(item => item.tag === "title" && item.children?.[0]?.value.includes("u_compact")));
+    if (kind === "cell") assert.match(primitive.attributes["aria-label"], /Compact gate; u_compact; source details/);
+    assert.equal(JSON.stringify(node), before);
+  }
+  const pair = (sides) => {
+    const node = { id: "pair", kind: "cell", gateKind: "and", label: "pair", x: 0, y: 0, width: 128, height: 12,
+      portDescriptors: sides.map((side, index) => ({ pin: `P${index}`, direction: "input", side })) };
+    node.ports = buildNodePorts(node, node);
+    return createNetlistNodePrimitive(node, { gateSymbolMode: "rectangle" });
+  };
+  assert.equal(named(pair(["left", "right"]), "pin-label").length, 2);
+  assert.equal(named(pair(["left", "left"]), "pin-label").length, 0);
+});

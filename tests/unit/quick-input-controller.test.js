@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createQuickInputController as createController, isEditableInputTarget } from "../../src/ui/quick_input_controller.js";
 import { createProcessLog } from "../../src/app/processLog.js";
+import { createProcessLogController } from "../../src/ui/process_log_controller.js";
+import { createInputController } from "../../src/app/input_controller.js";
+import { createAppState } from "../../src/app/appState.js";
+import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { createImportRequests } from "../../src/application/import_requests.js";
 import { getQuickInputPriority } from "../../src/app/quickInput.js";
 import { importAigSource } from "../../src/domains/aig/aig_import.js";
@@ -130,6 +134,30 @@ test("file read, detection, batch and paste failures log context and preserve ca
   rejectOld(failure);
   await old;
   assert.equal(log.size, currentCount);
+});
+
+test("a failed Verilog file import records its original parse error once across input and Process Log boundaries", async () => {
+  const logControl = () => ({ ...eventTarget(), hidden: true, value: "", checked: false,
+    textContent: "", innerHTML: "", scrollTop: 0, scrollHeight: 0, setAttribute() {} });
+  const logElements = Object.fromEntries(["toggleButton", "count", "controls", "levelFilter", "phaseFilter", "autoScroll",
+    "copyButton", "exportButton", "clearButton", "list"].map(key => [key, logControl()]));
+  const processLog = createProcessLogController({ elements: logElements, setStatus() {},
+    copyText: async () => {}, downloadText() {} });
+  const logProcess = (...entry) => processLog.append(...entry);
+  const input = createInputController({ state: createAppState(DEFAULT_LAYOUT_POLICY), elements: {},
+    services: { logProcess, setStatus() {} } });
+  const quickInput = createQuickInputController({ elements: inputElements(), windowTarget: eventTarget(),
+    setStatus() {}, logProcess, loadText: input.loadQuickInputText });
+  await quickInput.loadFiles([{ name: "broken.v", text: async () => "garbage" }], { operation: "import-file" });
+  const errors = processLog.model.entries({ level: "error" });
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].details.operation, "import.netlist");
+  assert.equal(errors[0].details.code, "netlist.parse-failed");
+  assert.equal(errors[0].details.fileName, "broken.v");
+  assert.equal(errors[0].details.error.message, "No module declarations found");
+  assert.match(errors[0].details.error.stack, /importSource/);
+  assert.deepEqual(JSON.parse(processLog.model.toJsonLines().split("\n").find(row => JSON.parse(row).level === "error")), errors[0]);
+  processLog.dispose();
 });
 
 test("standalone Level picker, explicit editor and clipboard share the attachment request", async () => {
