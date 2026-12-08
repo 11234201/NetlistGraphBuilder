@@ -99,7 +99,8 @@ function createPortPrimitive(node, portKind) {
   children.push(
     svgElement("polygon", { class: "node-shape", points }),
     svgElement("text", {
-      class: "node-label port-label", x: textX, y: labelY, "text-anchor": "middle"
+      class: hasBadge ? "node-label port-label port-label-with-badge" : "node-label port-label",
+      x: textX, y: labelY, "text-anchor": "middle"
     }, [svgText(getLeafDisplayName(node.label))])
   );
   if (hasBadge) {

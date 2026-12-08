@@ -61,11 +61,33 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.mouse.up();
   await restored("#schematicMount");
 
+  await page.locator("#searchInput").fill("u16");
+  await page.locator(".search-result").filter({ has: page.locator(".search-result-label", { hasText: /^u16$/ }) }).first().locator("[data-search-index]").click();
+  await clickVisible("#setFocusedRootButton");
+  await page.locator("#schematicMount .focus-input .node-label").waitFor();
+  await page.locator("#schematicMount .focus-output .node-label").waitFor();
+  await page.locator("#fitButton").click();
+  await restored("#schematicMount");
+  await checkLowDetail("#schematicMount", "Single Focused", ["focus-input", "focus-output"]);
+  await clickVisible("#wholeViewButton");
+  await page.waitForFunction(() => document.querySelectorAll('#schematicMount [data-kind="cell"]').length === 32);
+  await page.locator("#fitButton").click();
+  await checkLowDetail("#schematicMount", "Single before Compare", ["input", "output"], false);
+
   await clickVisible("#compareButton");
   await page.locator("#leftModuleSelect").selectOption("top");
   await page.locator("#rightModuleSelect").selectOption("alt");
   await clickVisible("#applyCompareButton");
   await page.waitForFunction(() => document.querySelector("#leftSchematicMount .node") && document.querySelector("#rightSchematicMount .node"));
+  await page.locator("#fitButton").click();
+  await page.waitForFunction(() => [...document.querySelectorAll("#compareMount .compare-side")]
+    .every(side => !side.classList.contains("is-low-detail")));
+  for (const mount of ["#leftSchematicMount", "#rightSchematicMount"]) {
+    assert.ok(await page.locator(`${mount} .node[data-kind="cell"] .node-label`).evaluateAll(labels =>
+      labels.length > 0 && labels.every(label => getComputedStyle(label).display !== "none")),
+    `${mount}: Single LOD must not hide Compare cell names`);
+  }
+  cases.push("Single low-detail state does not hide either Compare side");
   await exercise("#leftSchematicMount", "Compare synced");
   await openMenus(page.locator("#syncCompareInput"));
   await page.locator("#syncCompareInput").uncheck();
@@ -118,6 +140,36 @@ await runBrowserTest(async ({ browser, url }) => {
     await restored(mount);
     assert.deepEqual(await geometry(mount), original);
     cases.push(`${name}: pan, wheel, takeover, cancel, capture loss, Fit, resize and complete details`);
+    await checkLowDetail(mount, name);
+  }
+  async function checkLowDetail(mount, name, portKinds = ["input", "output"], restoreAfter = true) {
+    const origin = await blankPoint(mount);
+    await page.mouse.move(origin.x, origin.y);
+    for (let step = 0; step < 5; step++) {
+      if (await page.locator(mount).evaluate(element => (element.closest(".compare-side") || element).classList.contains("is-low-detail"))) break;
+      const previous = await transform(mount);
+      await page.mouse.wheel(0, 120);
+      await page.waitForFunction(({ mount, previous }) =>
+        document.querySelector(`${mount} .schematic-content`).getAttribute("transform") !== previous, { mount, previous });
+    }
+    await page.waitForFunction((mount) => (document.querySelector(mount).closest(".compare-side") || document.querySelector(mount))?.classList.contains("is-low-detail") &&
+      !document.querySelector("#canvas").matches(".is-panning,.is-view-interacting"), mount);
+    const labels = await page.locator(`${mount} .node-label`).evaluateAll((elements) => elements.map((element) => ({
+      kind: element.closest(".node").dataset.kind, text: element.textContent,
+      visible: getComputedStyle(element).display !== "none" && getComputedStyle(element).visibility === "visible"
+    })));
+    for (const kind of portKinds) {
+      const ports = labels.filter(label => label.kind === kind);
+      assert.ok(ports.length > 0, `${name}: ${kind} labels exist`);
+      assert.ok(ports.every(label => label.visible && label.text), `${name}: ${kind} names survive LOD`);
+    }
+    const cells = labels.filter(label => label.kind === "cell");
+    assert.ok(cells.length > 0 && cells.every(label => !label.visible), `${name}: cell names still simplify`);
+    if (restoreAfter) {
+      await page.locator("#fitButton").click();
+      await restored(mount);
+    }
+    cases.push(`${name}: low-detail overview retains port names${restoreAfter ? " and Fit restores cell details" : ""}`);
   }
   async function beginPan(mount) {
     const point = await blankPoint(mount);

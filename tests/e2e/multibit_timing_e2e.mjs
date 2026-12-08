@@ -73,6 +73,32 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await page.locator('#schematicMount [data-kind="output"] .timing-badge').count(), 2);
     assert.equal(await page.locator('#schematicMount [data-label="y[0]"] .timing-badge').count(), 0);
     assert.doesNotMatch(await page.locator("#schematicMount").innerText(), /-99/);
+    const portLod = await page.evaluate(() => {
+      const canvas = document.querySelector("#schematicMount");
+      const annotated = document.querySelector('#schematicMount [data-kind="input"] .port-label-with-badge');
+      const plain = document.querySelector('#schematicMount [data-label="y[0]"] .port-label');
+      const badge = annotated?.parentElement.querySelector(".timing-badge-port");
+      if (!annotated || !plain || !badge) return null;
+      const wasLowDetail = canvas.classList.contains("is-low-detail");
+      const centerOffset = (label) => {
+        const text = label.getBoundingClientRect();
+        const shape = label.parentElement.querySelector(".node-shape").getBoundingClientRect();
+        return text.y + text.height / 2 - shape.y - shape.height / 2;
+      };
+      canvas.classList.remove("is-low-detail");
+      const normalOffset = centerOffset(annotated);
+      canvas.classList.add("is-low-detail");
+      const result = { normalOffset, annotatedOffset: centerOffset(annotated), plainOffset: centerOffset(plain),
+        annotatedVisible: getComputedStyle(annotated).display !== "none",
+        plainVisible: getComputedStyle(plain).display !== "none",
+        badgeHidden: getComputedStyle(badge).display === "none" };
+      canvas.classList.toggle("is-low-detail", wasLowDetail);
+      return result;
+    });
+    assert.ok(portLod?.annotatedVisible && portLod.plainVisible && portLod.badgeHidden);
+    assert.ok(Math.abs(portLod.annotatedOffset - portLod.plainOffset) < 2, "LOD recenters a timed port name");
+    assert.ok(Math.abs(portLod.normalOffset - portLod.plainOffset) >
+      Math.abs(portLod.annotatedOffset - portLod.plainOffset) + 1, "timing keeps its normal two-line layout");
     await mode.selectOption("bus");
     await page.waitForFunction(() => document.querySelectorAll('#schematicMount [data-kind="input"] .timing-badge').length === 1);
 

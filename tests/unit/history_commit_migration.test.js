@@ -80,7 +80,9 @@ function setup(t, { compare = false } = {}) {
     }
   }, { get: (target, key) => key in target ? target[key] : noOp });
   const elements = new Proxy({ moduleBackButton: {}, moduleForwardButton: {},
-    canvas: { classList: { toggle: noOp } }, mount: { querySelector: () => ({ setAttribute: noOp }) }
+    canvas: { classList: { toggle: noOp } }, mount: {
+      classList: { toggle: noOp }, querySelector: () => ({ setAttribute: noOp })
+    }
   }, { get: (target, key) => target[key] ||= {} });
   persistence = createSessionPersistenceController({ state, elements, services });
   history = createHistoryController({ state, elements, services });

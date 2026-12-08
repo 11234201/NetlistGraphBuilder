@@ -181,6 +181,25 @@ test("hierarchical node names use only the leaf on canvas while preserving the f
   assert.doesNotMatch(svg, /class="node-label"[^>]*>\\stage\/data/);
 });
 
+test("whole and focused boundary names are marked as port labels without promoting cell details", () => {
+  const label = 'data<&"[7:0]';
+  const kinds = ["input", "output", "focus-input", "focus-output", "cell", "implicit", "constant"];
+  const nodes = kinds.map((kind, index) => ({
+    id: `${kind}:data`, kind, label, gateKind: "buffer", x: index * 180, y: 10, width: 140, height: 72,
+    ports: [], busWidth: 8, timing: { slack: -0.1, badge: { label: "slack -0.1" } }
+  }));
+  const before = structuredClone(nodes);
+  const svg = renderSchematicSvg({ moduleDisplayName: "ports", width: 1300, height: 140, nodes, edges: [] });
+
+  for (const kind of kinds) {
+    const group = svg.match(new RegExp(`<g\\b[^>]*data-node-id="${kind}:data"[^>]*>([\\s\\S]*?)</g>`))?.[1];
+    assert.ok(group, kind);
+    assert.match(group, /class="node-label(?: port-label(?: port-label-with-badge)?)?"[^>]*>data&lt;&amp;"\[7:0\]<\/text>/);
+    assert.equal(/class="node-label port-label port-label-with-badge"/.test(group), kinds.indexOf(kind) < 4, kind);
+  }
+  assert.deepEqual(nodes, before);
+});
+
 test("standalone SVG export embeds namespace and schematic styles", () => {
   const exported = createStandaloneSvg('<svg class="schematic-svg" viewBox="0 0 10 10"><g></g></svg>');
 

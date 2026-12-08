@@ -304,7 +304,7 @@ async function layoutCases(browser, url) {
         await expectInsideViewport(page, page.locator("[data-inspector-summary]"), "reopened selection summary");
         assert.match(await page.locator("[data-selection-label]").textContent(), /u_parity/);
         const reading = await readingPosition(page);
-        const lowDetailBefore = await page.locator("#canvas").evaluate((element) => element.classList.contains("is-low-detail"));
+        const lowDetailBefore = await page.locator("#schematicMount").evaluate((element) => element.classList.contains("is-low-detail"));
         await click(page, "#toggleNavigatorButton");
         await expectReadingPosition(page, reading, "Navigator toggle");
         await click(page, "#toggleNavigatorButton");
@@ -321,7 +321,7 @@ async function layoutCases(browser, url) {
         await page.mouse.move(widerHandle.x + widerHandle.width / 2 + 32, widerHandle.y + widerHandle.height / 2, { steps: 4 });
         await page.mouse.up();
         await expectReadingPosition(page, reading, "Inspector restored");
-        assert.equal(await page.locator("#canvas").evaluate((element) => element.classList.contains("is-low-detail")), lowDetailBefore, "Shell resizing preserves physical detail level");
+        assert.equal(await page.locator("#schematicMount").evaluate((element) => element.classList.contains("is-low-detail")), lowDetailBefore, "Shell resizing preserves physical detail level");
         assert.deepEqual(await geometrySignature(page), geometry, "Shell changes preserve node and route geometry");
         assert.equal(await layoutCount(page), layoutsBefore, "Panel toggles and selection do not recompute layout");
         await expectNoHorizontalOverflow(page);

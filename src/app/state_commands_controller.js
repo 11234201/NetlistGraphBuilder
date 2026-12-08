@@ -14,7 +14,7 @@ export function createStateCommandsController({ state, elements, services }) {
     }
     const { scale } = state.transform;
     paintSchematicViewport(content, state.transform);
-    elements.canvas.classList.toggle("is-low-detail", scale < 0.65);
+    elements.mount.classList.toggle("is-low-detail", scale < 0.65);
     if (shouldPersist) services.persistSession();
   }
 

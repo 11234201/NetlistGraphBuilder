@@ -72,7 +72,9 @@ test("resize compensation preserves Single and both Compare LOD states across th
           viewBox: { baseVal: { x: 0, y: 0, width: 1000, height: 500 } },
           getBoundingClientRect: () => ({ width, height: 600 }), querySelector: () => content
         };
-        return { id, content, host, mount: { querySelector: () => svg, closest: () => host }, viewport: { x: 0, y: 0, scale: index ? 0.6 : 0.75 } };
+        return { id, content, host, mount: { classList: host.classList, querySelector: () => svg,
+          closest: () => { if (id === "single") throw new Error("Single LOD belongs to its mount"); return host; }
+        }, viewport: { x: 0, y: 0, scale: index ? 0.6 : 0.75 } };
       });
       const paint = () => views.forEach((view) => {
         view.content.setAttribute("transform", formatViewportTransform(view.viewport));

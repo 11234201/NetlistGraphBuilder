@@ -13,7 +13,7 @@ export function createWorkbenchViewportBridge({
       // the Compare adapter repaints both sides on either side's commit.
       const detailHosts = new Map();
       for (const view of readViews() || []) {
-        const host = view.mount?.closest?.(view.id === "single" ? ".canvas" : ".compare-side");
+        const host = view.id === "single" ? view.mount : view.mount?.closest?.(".compare-side");
         if (host?.classList) detailHosts.set(host, host.classList.contains("is-low-detail"));
       }
       const command = { type: "viewport.set", viewport, recordHistory: false };
