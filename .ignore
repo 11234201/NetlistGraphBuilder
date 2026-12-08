@@ -1,0 +1,18 @@
+# Search-only exclusions for generated data, dependencies and large fixtures.
+# Search a specific file by path, or use `rg --no-ignore-dot` for a broader search.
+
+# Generated catalog with megabyte-long lines.
+/src/infer/builtin_cell_catalog_data.js
+
+# Third-party bundles.
+/vendor/
+/native/vendor/
+/tools/vendor/
+
+# Frozen research assets and tools.
+/docs/research/assets/
+/tools/research/
+
+# Recorded layout oracles and synthesized netlists.
+/tests/fixtures/elk_parity/oracles/
+/tests/fixtures/mapped/**/*.v

@@ -112,3 +112,8 @@ ordinary local fixes do not require every stage plan. All constraints below rema
   the task explicitly changes them.
 - Update architecture or design documents only when their contract changes. Keep roadmap detail in the
   appropriate stage plan instead of duplicating it in this file.
+- Follow `.ignore` for default text searches. Name the file explicitly to search generated catalogs,
+  vendor bundles, frozen research, recorded oracles, or mapped Verilog. Apply the same path exclusions
+  manually with tools that do not read `.ignore`, including `git grep`.
+- Read UTF-8 text with `Get-Content -Encoding UTF8` on Windows PowerShell 5.1. Keep files UTF-8 without BOM.
+- Use `npm run test:brief` for concise unit-test output. It uses the same runner and test suite as `npm test`.
