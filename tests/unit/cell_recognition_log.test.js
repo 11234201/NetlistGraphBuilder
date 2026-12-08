@@ -43,3 +43,34 @@ test("recognition reporter stays silent for expected unknown cells and tolerates
     moduleName: "top", diagnostics: [{ code: "builtin-interface-mismatch", cellType: "AND2_X1", instance: "g" }]
   }));
 });
+
+test("RTL syntax warnings retain process location, bounded JSONL and per-document/side deduplication", () => {
+  const report = createCellRecognitionReporter(), log = createProcessLog();
+  const write = (level, phase, message, details) => log.append({ level, phase, message, details });
+  const graph = { moduleName: "rtl", diagnostics: Array.from({ length: 25 }, (_, index) => ({
+    code: "always-unsupported-statement", operation: "netlist.always.resolve", severity: "warning", partial: true,
+    keyword: "for", span: { line: index + 2, column: 3, endLine: index + 2, endColumn: 40 }
+  })) };
+  const before = structuredClone(graph), context = { document: { documentId: "rtl-doc", sourceRevision: 1 }, requestId: 9 };
+  report(write, graph, context);
+  report(write, graph, { ...context, requestId: 10 });
+  assert.equal(log.entries().length, 1);
+  const row = JSON.parse(log.toJsonLines());
+  assert.equal(row.level, "warning");
+  assert.equal(row.details.operation, "netlist.always.resolve");
+  assert.equal(row.details.code, "netlist.always-partial");
+  assert.equal(row.details.moduleName, "rtl");
+  assert.equal(row.details.documentId, "rtl-doc");
+  assert.equal(row.details.requestId, 9);
+  assert.equal(row.details.count, 25);
+  assert.equal(row.details.truncated, true);
+  assert.equal(row.details.diagnostics.length, 20);
+  assert.deepEqual(row.details.diagnostics[0].span, graph.diagnostics[0].span);
+  assert.equal(row.details.diagnostics[0].partial, true);
+  assert.equal(row.details.diagnostics[0].keyword, "for");
+  for (const side of ["left", "right"]) report(write, graph, { ...context, side });
+  report(write, graph, { ...context, document: { documentId: "new-rtl", sourceRevision: 1 } });
+  assert.equal(log.entries().length, 4);
+  assert.doesNotThrow(() => report(() => { throw new Error("sink failed"); }, graph, { ...context, side: "new-side" }));
+  assert.deepEqual(graph, before);
+});

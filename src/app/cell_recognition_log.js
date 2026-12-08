@@ -10,7 +10,7 @@ const connectionCodes = new Set([
   "vector-width-limit", "vector-range-invalid", "connection-width-mismatch",
   "net-multiple-drivers", "net-unresolved-driver", "net-interval-multiple-drivers",
   "connection-assignment-unresolved", "connection-interval-incomplete", "interval.record-limit",
-  "parameter-occurrence-unresolved", "invalid-output-connection"
+  "parameter-occurrence-unresolved", "invalid-output-connection", "unsupported-declaration"
 ]);
 
 // Called only after a current workspace commits. Keep one bounded outcome per
@@ -27,6 +27,7 @@ export function createCellRecognitionReporter() {
     const connectionDiagnostics = diagnostics.filter((item) => item.operation !== "netlist.expressions.resolve" &&
       (connectionCodes.has(item.code) || item.operation === "netlist.parameters.resolve" || item.operation === "netlist.compact-display"));
     const expressionDiagnostics = diagnostics.filter((item) => item.operation === "netlist.expressions.resolve");
+    const alwaysDiagnostics = diagnostics.filter((item) => item.operation === "netlist.always.resolve");
     report("cell.recognize", cellDiagnostics, {
       code: cellDiagnostics.some((item) => item.code.startsWith("naming-"))
         ? "cell.naming-unverified" : "cell.interface-mismatch",
@@ -46,6 +47,13 @@ export function createCellRecognitionReporter() {
       message: `${expressionDiagnostics.length} expression warning(s)`,
       outcome: "graph retained with unresolved expression boundary",
       sample: ({ code, reason, instance, pin, span }) => ({ code, reason, instance, pin, span })
+    });
+    report("netlist.always.resolve", alwaysDiagnostics, {
+      code: "netlist.always-partial",
+      message: `${alwaysDiagnostics.length} RTL process warning(s)`,
+      outcome: "unsupported RTL retained as diagnostic boundary",
+      sample: ({ code, reason, target, keyword, span, severity, partial }) =>
+        ({ code, reason, target, keyword, span, severity, partial })
     });
 
     function report(operation, entries, { code, message, outcome, sample }) {

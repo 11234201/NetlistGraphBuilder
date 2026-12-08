@@ -115,7 +115,9 @@ test("structural attributes and escaped keywords preserve neighboring declaratio
   assert.ok(module.nets.some((net) => net.name === "c"));
   assert.ok(!module.nets.some((net) => net.name === "b"));
   assert.deepEqual(module.diagnostics.map((d) => d.code), [
-    "unsupported-inline-assignment", ...Array(4).fill("unsupported-declaration"), "unsupported-positional-ports"]);
+    "unsupported-inline-assignment", "unsupported-positional-ports"]);
+  assert.deepEqual(["x", "z", "g", "v"].map((name) => module.nets.find((net) => net.name === name)?.declaredKind),
+    ["reg", "logic", "supply0", "supply1"]);
   assert.equal(module.parameters[0].name, "W");
   assert.equal(module.parameters[0].expression.text, "8");
   assert.ok(module.diagnostics.every((d) => d.moduleName === "wire" && d.span.line && d.span.column));
@@ -146,7 +148,10 @@ test("attached ranges retain structural instance names and do not change the nex
   assert.deepEqual(module.cells.map(({ instance, instanceDisplayName, pins }) =>
     [instance, instanceDisplayName, pins.map(({ net }) => net)]),
     [["b[1:0]", "b[1:0]", ["x", "y"]], ["c[3:2]", "c[3:2]", ["x", "scalar"]]]);
-  assert.ok(module.nets.some(({ name }) => name === "bank[3:0]"));
+  const bank = module.nets.find(({ name }) => name === "bank");
+  assert.equal(bank.unsupportedDeclaration, true);
+  assert.equal(bank.unpackedDimensions.length, 1);
+  assert.deepEqual(module.diagnostics.map(({ code }) => code), ["unsupported-declaration"]);
   assert.equal(module.nets.find(({ name }) => name === "scalar").range ?? null, null);
 });
 

@@ -26,6 +26,7 @@ export function createModule(name, displayName = name, span = null) {
     nets: [],
     cells: [],
     assigns: [],
+    alwaysBlocks: [],
     diagnostics: []
   };
 }

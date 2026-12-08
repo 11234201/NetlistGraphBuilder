@@ -52,6 +52,7 @@ parser -> netlist IR -> inference -> graph extraction -> layout -> render -> UI
 - 规范化处理转义标识符（escaped identifier）。
 - 解析 `module`、`port`、线网声明（net declaration）、`assign` 连续赋值、单元实例化（cell instance）及位选择/拼接表达式。
 - 保留源码行列范围（source span），便于精确定位语法错误。
+- `reg`、`logic`、`supply0/supply1` 声明保留类型、范围和 signed；端口的变量/线网类型另存 `storageKind`，不覆盖 `declaredKind=port`。初始化仅诊断，不解释为复位；数组及多维 packed 声明标记 `unsupportedDeclaration`。`always_parser.js` 保存受限过程的 `AlwaysBlock` 语法树（敏感列表、block/if/case/assign、完整 span），不推断时钟、复位或硬件。损坏语法标为 `syntaxStatus=partial`；不支持的过程与超预算块平衡跳过，不能污染后续实例和模块。
 
 **职责边界（不负责）**：
 - 不推断逻辑门类型（gate kind）。
@@ -76,6 +77,7 @@ Module
   nets
   cells
   assigns
+  alwaysBlocks  # 纯语法过程记录，旧输入可为空
 
 Port
   name
@@ -83,7 +85,7 @@ Port
 
 Net
   name
-  declaredKind: port | wire | implicit
+  declaredKind: port | wire | reg | logic | supply0 | supply1 | implicit | literal
 
 Cell
   type

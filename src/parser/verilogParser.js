@@ -11,6 +11,7 @@
 } from "../netlist/model.js";
 import { parseAttributeComment } from "./netlistAttributes.js";
 import { parseExpression, parseRangeExpression, readExpressionOperator } from "./constant_expression.js";
+import { parseAlwaysBlock, skipProceduralStatement } from "./always_parser.js";
 
 const PUNCTUATION = new Set(["(", ")", ";", ",", ".", "=", "{", "}", "#", "@"]);
 const DECLARATION_QUALIFIERS = new Set(["wire", "reg", "logic", "signed", "unsigned", "supply0", "supply1"]);
@@ -107,6 +108,17 @@ export function tokenize(source, attributeComments = null, diagnostics = null) {
 
     const startLine = line;
     const startColumn = column;
+
+    if (char === '"') {
+      let raw = advance();
+      while (index < source.length) {
+        const next = advance(); raw += next;
+        if (next === "\\" && index < source.length) raw += advance();
+        else if (next === '"') break;
+      }
+      pushToken("string", raw, raw, startLine, startColumn);
+      continue;
+    }
 
     if (char === "(" && source[index + 1] === "*" && source[index + 2] !== ")" && tokens.at(-1)?.raw !== "@") {
       advance();
@@ -249,7 +261,9 @@ class StructuralParser {
       let headerRange = null;
       let headerRangeExpression = null;
       let headerSigned = false;
-      while (!this.isEof() && !this.matchValue(")")) {
+      let headerStorageKind = null;
+      let headerDimensions = [];
+      while (!this.isEof() && !["module", "endmodule"].includes(this.peekValue()) && !this.matchValue(")")) {
         const token = this.consume();
         if (token.kind !== "identifier") continue;
         if (!token.escaped && PORT_DIRECTIONS.has(token.value)) {
@@ -257,35 +271,58 @@ class StructuralParser {
           headerRange = null;
           headerRangeExpression = null;
           headerSigned = false;
+          headerStorageKind = null;
+          headerDimensions = [];
           continue;
         }
         if (!token.escaped && token.value.startsWith("[")) {
           headerRange = parseRangeToken(module, token);
           headerRangeExpression = parseRangeStructure(module, token);
+          headerDimensions.push(headerRangeExpression);
           continue;
         }
         if (!token.escaped && DECLARATION_QUALIFIERS.has(token.value)) {
           if (token.value === "signed" || token.value === "unsigned") headerSigned = token.value === "signed";
+          else headerStorageKind = token.value;
           continue;
         }
-        declareSignal(module, token, headerDirection, headerRange, headerRangeExpression, headerSigned);
+        this.parseSignalDeclarator(module, token, headerDirection, headerRange, headerRangeExpression, headerSigned, headerStorageKind, headerDimensions);
+        if (this.matchValue("=")) {
+          warn(module, token, "unsupported-inline-assignment", "Skipped inline port initializer");
+          let depth = 0;
+          while (!this.isEof() && !["module", "endmodule", ";"].includes(this.peekValue())) {
+            const current = this.peekValue();
+            if (!depth && [",", ")"].includes(current)) break;
+            this.consume();
+            if (current === "(" || current === "{") depth++;
+            else if (current === ")" || current === "}") depth = Math.max(0, depth - 1);
+          }
+        }
       }
     }
     this.matchValue(";");
 
-    while (!this.isEof() && this.peekValue() !== "endmodule") {
+    while (!this.isEof() && this.peekValue() !== "endmodule" && this.peekValue() !== "module") {
       const value = this.peekValue();
       if (PORT_DIRECTIONS.has(value)) {
         this.parseDeclaration(module, value);
-      } else if (value === "wire") {
-        this.parseDeclaration(module, "wire");
+      } else if (["wire", "reg", "logic", "supply0", "supply1"].includes(value)) {
+        this.parseDeclaration(module, value);
       } else if (value === "assign") {
         this.parseAssign(module);
       } else if (value === "parameter" || value === "localparam") {
         const declaration = this.consumeUntilValue(";"); this.matchValue(";"); appendParameterDefinitions(module, declaration);
-      } else if (["reg", "logic", "supply0", "supply1"].includes(value)) {
-        warn(module, this.peek(), "unsupported-declaration", "Skipped unsupported " + value + " declaration");
-        this.skipStatement();
+      } else if (["always", "always_ff", "always_comb", "always_latch"].includes(value)) {
+        const result = parseAlwaysBlock(this.tokens, this.position, { parseConnection: parseConnectionTokens });
+        this.position = result.position;
+        module.alwaysBlocks.push(result.block);
+        for (const diagnostic of result.diagnostics) appendModuleDiagnostic(module, { ...diagnostic, moduleName: module.name });
+      } else if (["initial", "task", "function", "generate"].includes(value)) {
+        const first = this.peek();
+        this.position = skipProceduralStatement(this.tokens, this.position);
+        appendModuleDiagnostic(module, { severity: "warning", code: "always-unsupported-statement", moduleName: module.name,
+          operation: "netlist.always.resolve", partial: true, span: tokenSpan(first), ...tokenSpan(first),
+          keyword: value, message: `Skipped unsupported ${value} construct` });
       } else if (this.isCellInstanceStart()) {
         this.parseCellInstance(module);
       } else {
@@ -295,6 +332,7 @@ class StructuralParser {
 
     const moduleStartLine = moduleToken.line;
     const matchedEnd = this.matchValue("endmodule");
+    if (!matchedEnd) warn(module, moduleToken, "unterminated-module", "Missing endmodule before the next module or end of input");
     const endToken = matchedEnd ? this.tokens[this.position - 1] : this.peek();
     const moduleEndLine = endToken?.line ?? moduleStartLine;
     const firstComment = this.commentIndex;
@@ -305,12 +343,14 @@ class StructuralParser {
 
   parseDeclaration(module, declarationKind) {
     this.consume();
-    const direction = declarationKind === "wire" ? null : declarationKind;
+    const direction = PORT_DIRECTIONS.has(declarationKind) ? declarationKind : null;
     let range = null;
     let rangeExpression = null;
-    let signed = false;
+    let signed = null;
+    let storageKind = direction ? null : declarationKind;
+    const packedDimensions = [];
 
-    while (!this.isEof() && !this.matchValue(";")) {
+    while (!this.isEof() && !["module", "endmodule"].includes(this.peekValue()) && !this.matchValue(";")) {
       const token = this.consume();
       if (token.kind !== "identifier") {
         continue;
@@ -318,18 +358,20 @@ class StructuralParser {
       if (!token.escaped && token.value.startsWith("[")) {
         range = parseRangeToken(module, token);
         rangeExpression = parseRangeStructure(module, token);
+        packedDimensions.push(rangeExpression);
         continue;
       }
       if (!token.escaped && DECLARATION_QUALIFIERS.has(token.value)) {
         if (token.value === "signed" || token.value === "unsigned") signed = token.value === "signed";
+        else storageKind = token.value;
         continue;
       }
 
-      declareSignal(module, token, direction, range, rangeExpression, signed);
+      this.parseSignalDeclarator(module, token, direction, range, rangeExpression, signed, storageKind, packedDimensions);
       if (this.matchValue("=")) {
         warn(module, token, "unsupported-inline-assignment", "Skipped inline net initializer");
         let depth = 0;
-        while (!this.isEof() && this.peekValue() !== ";" && (depth || this.peekValue() !== ",")) {
+        while (!this.isEof() && !["module", "endmodule", ";"].includes(this.peekValue()) && (depth || this.peekValue() !== ",")) {
           const value = this.peekValue();
           this.consume();
           if (value === "(" || value === "{") depth++;
@@ -337,6 +379,32 @@ class StructuralParser {
         }
       }
     }
+  }
+
+  parseSignalDeclarator(module, token, direction, range, rangeExpression, signed, storageKind, packedDimensions) {
+    // A post-name range is an unpacked dimension, never the packed width of
+    // the next declarator. Keep its root identity and explicit rejection.
+    const attached = !token.escaped && token.value.match(/^([A-Za-z_$][A-Za-z0-9_$]*)(\[.*)$/);
+    const signalToken = attached ? { ...token, value: attached[1], displayName: attached[1], raw: attached[1] } : token;
+    const unpackedDimensions = [];
+    if (attached) {
+      for (const match of attached[2].matchAll(/\[[^\]]*\]/g)) unpackedDimensions.push(parseRangeStructure(module,
+        { ...token, value: match[0], raw: match[0], column: token.column + attached[1].length + match.index }));
+    }
+    while (!this.peek().escaped && this.peekValue()?.startsWith("[")) unpackedDimensions.push(parseRangeStructure(module, this.consume()));
+    const entity = declareSignal(module, signalToken, direction, range, rangeExpression, signed, storageKind);
+    if (unpackedDimensions.length || packedDimensions.length > 1) {
+      const mark = (target) => {
+        target.unsupportedDeclaration = true;
+        if (unpackedDimensions.length) target.unpackedDimensions = unpackedDimensions;
+        if (packedDimensions.length > 1) target.packedDimensions = [...packedDimensions];
+      };
+      mark(entity); mark(ensureNet(module, signalToken.value));
+      appendModuleDiagnostic(module, { severity: "warning", code: "unsupported-declaration", moduleName: module.name,
+        partial: true, net: signalToken.value, span: tokenSpan(token), ...tokenSpan(token),
+        message: "Unpacked arrays, memories and multiple packed dimensions are not supported" });
+    }
+    return entity;
   }
 
   parseAssign(module) {
@@ -523,8 +591,7 @@ class StructuralParser {
   }
 
   skipStatement() {
-    while (!this.isEof() && this.peekValue() !== ";" && this.peekValue() !== "endmodule") this.consume();
-    this.matchValue(";");
+    this.position = skipProceduralStatement(this.tokens, this.position);
   }
 
   skipUntilValue(value) {
@@ -813,17 +880,26 @@ function appendModuleDiagnostic(module, diagnostic) {
   });
 }
 
-function declareSignal(module, token, direction, range, rangeExpression = null, signed = false) {
+function declareSignal(module, token, direction, range, rangeExpression = null, signed = false, declaredKind = null) {
+  const declaredNet = ensureNet(module, token.value, token.displayName, direction ? "port" : declaredKind || "wire", range);
   const entity = direction
-    ? ensurePort(module, token.value, token.displayName, direction, range)
-    : ensureNet(module, token.value, token.displayName, "wire", range);
+    ? ensurePort(module, token.value, token.displayName, direction, range || declaredNet.range)
+    : declaredNet;
   entity.span = entity.span || { line: token.line, column: token.column };
-  entity.signed = signed;
-  if (rangeExpression) entity.rangeExpression = rangeExpression;
+  entity.signed = signed ?? entity.signed ?? declaredNet.signed ?? false;
+  const storageKind = declaredKind || entity.storageKind || declaredNet.storageKind;
+  if (storageKind) entity.storageKind = storageKind;
+  if (rangeExpression || declaredNet.rangeExpression) entity.rangeExpression = rangeExpression || declaredNet.rangeExpression;
   if (direction) {
     const net = ensureNet(module, token.value);
-    net.signed = signed;
-    if (rangeExpression) net.rangeExpression = rangeExpression;
+    net.signed = entity.signed;
+    if (entity.storageKind) net.storageKind = entity.storageKind;
+    if (entity.rangeExpression) net.rangeExpression = entity.rangeExpression;
+  } else if (entity.declaredKind === "port") {
+    const port = ensurePort(module, token.value, token.displayName, "unknown", range);
+    port.signed = entity.signed;
+    if (entity.storageKind) port.storageKind = entity.storageKind;
+    if (rangeExpression) port.rangeExpression = rangeExpression;
   }
   if (token.escaped) {
     entity.escaped = true;
@@ -837,6 +913,7 @@ function declareSignal(module, token, direction, range, rangeExpression = null, 
     appendModuleDiagnostic(module, { code: "vector-width-limit", severity: "warning", moduleName: module.name, net: token.value,
       reason: "unsafe-vector-range", message: "Packed range bounds exceed safe integer arithmetic", span: tokenSpan(token), ...tokenSpan(token) });
   }
+  return entity;
 }
 
 function isIntegerSyntax(expression) {

@@ -41,6 +41,7 @@ test("module name indexes preserve the public IR shape and declaration semantics
     "nets",
     "cells",
     "assigns",
+    "alwaysBlocks",
     "diagnostics"
   ]);
 });

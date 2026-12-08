@@ -185,10 +185,12 @@ flowchart LR
 | 阶段 | 状态 | 证据 |
 | --- | --- | --- |
 | Phase 0 契约与夹具 | 已完成 | 16 份固定输入与 readme；独立审查后修复 Latch/异步复位语义约定及保留字实例名，补齐 default/hold/拒绝语法。远端 npm run test:docs 通过（missing=0）；本阶段不宣称实现已可用 |
-| Phase 1 解析器 | 开发中 | 纯语法 AST，与派生硬件层分开 |
+| Phase 1 解析器 | 已完成 | 独立审查后修复 partial AST、模块恢复、端口存储类型、重声明继承、数组拒绝与 ANSI 初始化；聚焦 33/33；最终 npm test 2512 通过/1 跳过；架构零违规/零循环，文档链接零缺失，浏览器 Log 详情/JSONL 通过。初轮 full-node mapped 47/47、硬违规 0；最终集成后仍须 Phase 5 回归 |
 | Phase 2 时序降级 | 待实施/验收 | 必须在 Phase 1 审查提交后继续 |
 | Phase 3 组合降级 | 待实施/验收 | 必须独立审查与提交 |
 | Phase 4 符号与展示 | 待实施/验收 | 必须独立审查与提交 |
 | Phase 5 全链路回归 | 待实施/验收 | 远端测试、mapped、benchmark、日志与离线发布 |
 
 计算与完整日志留在 `/home/wzh/my_code/netlistGraphBuilder/rtl_always_20261208`。实现前基准已运行，默认 provider 为 `native-layered`，1024/4096/8192 个 cell 均 routed、硬违规为 0；原始结果为 `benchmark_baseline.log`。耗时结果只用于同机对照，不以单次波动宣称性能收益。
+
+Phase 1 完整日志：`phase1_parser.log`、`phase1_unit_final.log`、`phase1_architecture.log`、`phase1_docs.log`、`phase1_browser_final.log`、`phase1_mapped.log`。源码冻结后的全量单测和浏览器验收完成后再提交本阶段。
