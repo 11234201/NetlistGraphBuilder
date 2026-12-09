@@ -25,11 +25,22 @@ await runBrowserTest(async ({ browser, url }) => {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const panel = page.locator("#pathPanel");
+  const dialog = page.locator("#pathReportDialog");
   const node = (id) => page.locator(`#schematicMount [data-node-id="cell:${id}"]`).first();
-  const action = (name) => panel.locator(`[data-path-action="${name}"]`);
+  const panelAction = (name) => panel.locator(`[data-path-action="${name}"]`);
+  const reportAction = (name) => dialog.locator(`[data-path-action="${name}"]`);
 
   async function openPath() {
-    if (!await panel.isVisible()) await page.locator("#showPathButton").click();
+    if (await dialog.isVisible()) await reportAction("edit-query").click();
+    if (!await panel.isVisible()) {
+      await page.locator("#showPathButton").click();
+      if (await dialog.isVisible()) await reportAction("edit-query").click();
+    }
+  }
+
+  async function openReport() {
+    if (!await dialog.isVisible()) await page.locator("#showPathButton").click();
+    await dialog.waitFor();
   }
 
   async function applyOutputPath() {
@@ -37,9 +48,10 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator("#pathFind").fill("output:z");
     await page.locator("#pathCandidates .path-row").filter({ hasText: /^z · output/ }).first()
       .locator('[data-path-action="ends"]').click();
-    await action("apply").click();
+    await panelAction("apply").click();
     await page.waitForFunction(() => document.querySelector("#pathPanel").hasAttribute("data-enabled") &&
       document.querySelector('#pathPanel [data-path-action="cancel"]').hidden);
+    await dialog.waitFor();
   }
 
   async function assertNode(id, kind, title) {
@@ -51,17 +63,19 @@ await runBrowserTest(async ({ browser, url }) => {
   }
 
   async function pathSnapshot() {
-    await openPath();
-    await action("tab-starts").click();
+    await openReport();
+    await reportAction("tab-starts").click();
+    const startLabel = await reportAction("tab-starts").innerText();
     return {
       status: (await page.locator("#pathReportBody .path-report-summary").innerText()).trim().split(/\s/)[0].toLowerCase(),
       nodes: await page.locator("#schematicMount [data-node-id]").evaluateAll((nodes) =>
         [...new Set(nodes.map((element) => element.dataset.nodeId))].sort()),
-      startCount: await action("from").count()
+      startCount: Number(startLabel.match(/\((\d+)\)/)?.[1])
     };
   }
 
   async function saveAutomatic(id, type) {
+    if (await dialog.isVisible()) await reportAction("close-report").click();
     await node(id).locator(".node-shape").first().click();
     await page.locator("#editCellDefinitionButton").click();
     assert.equal(await page.locator("#cellDefinitionGateKind").inputValue(), "AUTO");
@@ -79,6 +93,7 @@ await runBrowserTest(async ({ browser, url }) => {
   }
 
   async function exportedLog() {
+    if (await dialog.isVisible()) await reportAction("close-report").click();
     if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true")
       await page.locator("#toggleProcessLogButton").click();
     const waiting = page.waitForEvent("download");

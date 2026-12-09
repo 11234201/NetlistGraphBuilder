@@ -2,7 +2,7 @@ const OUTPUT_PINS = new Set(["Z", "ZN", "Y", "Q", "QN", "CO"]);
 const INVERTING_OUTPUT_GATES = new Set(["nand", "nor", "inv", "xnor", "aoi", "oai"]);
 const MUX_SELECT_PINS = /^(S|S\d+|SEL|SELECT)$/;
 export const isMuxSelectPinName = (name) => typeof name === "string" && MUX_SELECT_PINS.test(name.toUpperCase());
-export const CELL_NAMING_VERSION = 4;
+export const CELL_NAMING_VERSION = 5;
 // Longer functional cores own their whole interval (e.g. XNOR, not NOR/OR).
 // One bounded scan is shared by symbols, pin hints and dependency verification.
 const CORE_PATTERN = /LOGIC_NOT|(?:SDFF|ADFF|DFF)[RS]*(?:_[PN]{1,2})?|AOI\d*|OAI\d*|AO\d+|OA\d+|XNOR\d*|XNR\d*|XOR\d*|NAND\d*|NOR\d*|AND\d*|OR\d*|CKND\d*|ND\d+|NR\d+|CKINV\d*|INV\d*|NOT\d*|BUFF?\d*|MUX\d*|MXI?\d+|EQ|(?:^|(?<=_))(?:ADDF|HADD|ADD|FA|HA)\d*(?=_?X|_|$)/g;
@@ -17,6 +17,16 @@ const COMPOUND_INPUTS = Object.freeze({
   AOI221: ["A", "B1", "B2", "C1", "C2"], AOI222: ["A1", "A2", "B1", "B2", "C1", "C2"],
   OAI21: ["A", "B1", "B2"], OAI211: ["A", "B", "C1", "C2"], OAI22: ["A1", "A2", "B1", "B2"],
   OAI221: ["A", "B1", "B2", "C1", "C2"], OAI33: ["A1", "A2", "A3", "B1", "B2", "B3"]
+});
+const ARITHMETIC_PIN_TEMPLATES = Object.freeze({
+  fa: [
+    { inputs: ["A", "B", "CI"], outputs: ["S", "CO"] },
+    { inputs: ["A", "B", "C"], outputs: ["YS", "YC"] }
+  ],
+  ha: [
+    { inputs: ["A", "B"], outputs: ["S", "CO"] },
+    { inputs: ["A", "B"], outputs: ["YS", "YC"] }
+  ]
 });
 
 export function inferCellKind(cellType, context = null, { preserveLegacyKinds = false } = {}) {
@@ -80,9 +90,15 @@ export function inferPinDirection(pinName, cellType = "", inferred = null) {
       side: "left"
     };
   }
-  if (pin === "S" && ["FA", "HA", "ADD", "ADDF", "HADD"].includes(kind.naming?.family)) {
+  const arithmeticKind = ["fa", "ha"].includes(kind.kind) ? kind.kind
+    : ["FA", "ADDF"].includes(kind.naming?.family) ? "fa"
+      : ["HA", "HADD"].includes(kind.naming?.family) ? "ha" : null;
+  const arithmeticOutput = ARITHMETIC_PIN_TEMPLATES[arithmeticKind]?.some((template) => template.outputs.includes(pin));
+  if ((arithmeticOutput && ["S", "YS"].includes(pin)) ||
+      (pin === "S" && ["ADD", "ADDF", "HADD"].includes(kind.naming?.family))) {
     return { direction: "output", source: "cell-rule", role: "sum" };
   }
+  if (arithmeticOutput && pin === "YC") return { direction: "output", source: "cell-rule" };
   if (OUTPUT_PINS.has(pin)) {
     return { direction: "output", source: "rule" };
   }
@@ -189,7 +205,10 @@ function verifyInterface(naming, { pins = [], pinDirections = {}, netRanges = nu
     const direction = pinDirections[pin.pinDisplayName || name]?.direction;
     if (names.has(name) || !["input", "output"].includes(direction)) return false;
     names.add(name);
-    if (!hasScalarConnection(pin, netRanges)) return false;
+    // A mapped cell may leave an unused output open. An open input still lacks
+    // the scalar evidence needed to verify the interface.
+    const openOutput = direction === "output" && !pin.connection && !pin.reference && pin.net === "";
+    if (!openOutput && !hasScalarConnection(pin, netRanges)) return false;
     (direction === "input" ? inputs : outputs).push(name.toUpperCase());
   }
   if (naming.candidateKind === "dff") {
@@ -197,9 +216,9 @@ function verifyInterface(naming, { pins = [], pinDirections = {}, netRanges = nu
       inputs.some((pin) => ["D", "DATA", "NEXT_STATE"].includes(pin));
   }
   if (["fa", "ha"].includes(naming.candidateKind)) {
-    const expected = naming.candidateKind === "fa" ? ["A", "B", "CI"] : ["A", "B"];
-    return inputs.length === expected.length && expected.every((pin) => inputs.includes(pin)) &&
-      outputs.length > 0 && outputs.every((pin) => ["S", "CO"].includes(pin));
+    return ARITHMETIC_PIN_TEMPLATES[naming.candidateKind].some((template) =>
+      inputs.length === template.inputs.length && template.inputs.every((pin) => inputs.includes(pin)) &&
+      outputs.length > 0 && outputs.every((pin) => template.outputs.includes(pin)));
   }
   if (outputs.length !== 1 || !["Z", "ZN", "Y"].includes(outputs[0])) return false;
   if (["ao", "oa", "aoi", "oai"].includes(naming.candidateKind)) {
@@ -252,9 +271,13 @@ function compoundInputTemplates(naming) {
   // Two-level standard cells have bounded, explicitly grouped scalar inputs.
   if (!/^[1-4]{2,4}$/.test(digits) || !/[2-4]/.test(digits)) return [];
   const sizes = [...digits].map(Number);
-  return [sizes, [...sizes].reverse()].flatMap((groups) => [false, true].map((numberSingles) =>
+  const grouped = [sizes, [...sizes].reverse()].flatMap((groups) => [false, true].map((numberSingles) =>
     groups.flatMap((size, index) => Array.from({ length: size }, (_, pin) =>
       String.fromCharCode(65 + index) + (size === 1 && !numberSingles ? "" : pin + 1)))));
+  // Some libraries number groups; others name the same scalar interface A, B, C, ...
+  const lettered = Array.from({ length: sizes.reduce((total, size) => total + size, 0) },
+    (_, index) => String.fromCharCode(65 + index));
+  return [...grouped, lettered];
 }
 
 function hasScalarConnection(pin, netRanges) {

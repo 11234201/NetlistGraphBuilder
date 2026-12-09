@@ -16,6 +16,15 @@ const graphFor = (type, connections = ".A(a),.B(b),.Y(y)", options = {}) => {
   return { module, graph: buildSchematicGraph(module, { builtinCellRecognition: false, ...options }) };
 };
 const cellOf = (graph) => graph.nodes.find((node) => node.id === "cell:g");
+const mappedCell = (type, inputs, outputs) => {
+  const ports = [...inputs.map((pin) => `input in_${pin}`), ...outputs.map((pin) => `output out_${pin}`)];
+  const connections = [...inputs.map((pin) => `.${pin}(in_${pin})`),
+    ...outputs.map((pin) => `.${pin}(out_${pin})`)];
+  const module = parseVerilog(`module top(${ports.join(",")}); ${type} g(${connections.join(",")}); endmodule`).modules[0];
+  const original = structuredClone(module);
+  const graph = buildSchematicGraph(module);
+  return { module, original, graph, node: cellOf(graph) };
+};
 const connectivity = (node) => resolveCellConnectivity(node, {
   inputPins: node.portDescriptors.filter((pin) => pin.direction === "input").map((pin) => pin.pin),
   outputPins: node.portDescriptors.filter((pin) => pin.direction === "output").map((pin) => pin.pin)
@@ -90,6 +99,108 @@ test("register and mux pin conventions follow their core without requiring a nam
   assert.equal(cellOf(graph).gateKind, "mux");
   assert.deepEqual(cellOf(graph).pinDirections.S, { direction: "input", source: "cell-rule", role: "select", side: "left" });
   assert.equal(cellOf(graphFor("MYSTERY", ".clocked_on(s),.clear(b),.Q(y)").graph).gateKind, "blackbox");
+});
+
+test("lettered compound and arithmetic interfaces share rule-based recognition", () => {
+  for (const [type, kind, inputs, outputs] of [
+    ["AOI21X1", "aoi", ["A", "B", "C"], ["Y"]],
+    ["AOI22X1", "aoi", ["A", "B", "C", "D"], ["Y"]],
+    ["OAI21X1", "oai", ["A", "B", "C"], ["Y"]],
+    ["OAI22X1", "oai", ["A", "B", "C", "D"], ["Y"]],
+    ["FAX1", "fa", ["A", "B", "C"], ["YC", "YS"]],
+    ["HAX1", "ha", ["A", "B"], ["YC", "YS"]]
+  ]) {
+    const sample = mappedCell(type, inputs, outputs);
+    assert.equal(sample.node.gateKind, kind, type);
+    assert.equal(sample.node.inferenceSource, "rule", type);
+    assert.equal(sample.node.namingInference.interface, "compatible", type);
+    assert.equal(sample.node.namingInference.semanticConfidence, "supported-convention", type);
+    for (const pin of inputs) assert.equal(sample.node.pinDirections[pin].direction, "input", `${type}.${pin}`);
+    for (const pin of outputs) {
+      assert.equal(sample.node.pinDirections[pin].direction, "output", `${type}.${pin}`);
+      assert.deepEqual(connectivity(sample.node).dependencies.get(pin), inputs, `${type}.${pin}`);
+      const path = netlistPathIndex(sample.graph).query({ enabled: true, starts: [], ends: [`output:out_${pin}`] });
+      assert.equal(path.status, "complete", `${type}.${pin}`);
+      assert.equal(path.startCount, inputs.length, `${type}.${pin}`);
+    }
+    assert.ok(!sample.graph.diagnostics.some((entry) => entry.code === "naming-interface-mismatch"), type);
+    assert.deepEqual(sample.module, sample.original, `${type} leaves parser IR intact`);
+  }
+  assert.equal(mappedCell("FAX1", ["A", "B", "C"], ["YS"]).node.gateKind, "fa",
+    "an unconnected carry output does not invalidate a full adder");
+  const legacy = inferCellKind("FAX1", null, { preserveLegacyKinds: true });
+  assert.equal(legacy.kind, "blackbox");
+  for (const pin of ["YS", "YC"]) {
+    assert.equal(inferPinDirection(pin, "FAX1", legacy).direction, "output", `legacy ${pin}`);
+  }
+});
+
+test("other common mapped families retain their existing recognition", () => {
+  for (const [type, kind, inputs, output] of [
+    ["BUFX2", "buf", ["A"], "Y"],
+    ["CLKBUF1", "buf", ["A"], "Y"],
+    ["INVX1", "inv", ["A"], "Y"],
+    ["NAND2X1", "nand", ["A", "B"], "Y"],
+    ["NOR3X1", "nor", ["A", "B", "C"], "Y"],
+    ["MUX2X1", "mux", ["A", "B", "S"], "Y"],
+    ["DFFPOSX1", "dff", ["CLK", "D"], "Q"]
+  ]) {
+    const sample = mappedCell(type, inputs, [output]);
+    assert.equal(sample.node.gateKind, kind, type);
+    assert.equal(sample.node.pinDirections[output].direction, "output", type);
+    assert.ok(!sample.graph.diagnostics.some((entry) => entry.code === "naming-interface-mismatch"), type);
+  }
+});
+
+test("explicitly open outputs keep a verified cell kind while open inputs reject it", () => {
+  for (const [type, connections, kind] of [
+    ["FAX1", ".A(a),.B(b),.C(c),.YS(y),.YC()", "fa"],
+    ["HAX1", ".A(a),.B(b),.YC(y),.YS()", "ha"],
+    ["FA_X128", ".A(a),.B(b),.CI(c),.S(y),.CO()", "fa"],
+    ["AOI21X1", ".A(a),.B(b),.C(c),.Y()", "aoi"]
+  ]) {
+    const module = parseVerilog(`module top(input a,input b,input c,output y); ${type} g(${connections}); endmodule`).modules[0];
+    const graph = buildSchematicGraph(module), node = cellOf(graph);
+    assert.equal(node.gateKind, kind, type);
+    assert.ok(!graph.diagnostics.some((entry) => entry.code === "naming-interface-mismatch"), type);
+  }
+  const module = parseVerilog(`module top(input a,input b,output y);
+    FAX1 g(.A(a),.B(b),.C(),.YS(y)); endmodule`).modules[0];
+  const graph = buildSchematicGraph(module);
+  assert.equal(cellOf(graph).gateKind, "blackbox");
+  assert.ok(graph.diagnostics.some((entry) => entry.code === "naming-interface-mismatch"));
+});
+
+test("malformed lettered interfaces remain blackboxes with scoped recognition diagnostics", () => {
+  for (const [type, inputs, outputs] of [
+    ["AOI21X1", ["A", "B", "D"], ["Y"]],
+    ["FAX1", ["A", "B"], ["YS"]],
+    ["HAX1", ["A"], ["YC"]]
+  ]) {
+    const sample = mappedCell(type, inputs, outputs);
+    assert.equal(sample.node.gateKind, "blackbox", type);
+    assert.equal(sample.node.namingInference.interface, "incompatible", type);
+    assert.ok(sample.graph.diagnostics.some((entry) => entry.code === "naming-interface-mismatch"), type);
+  }
+  const report = createCellRecognitionReporter(), log = createProcessLog();
+  const write = (level, phase, message, details) => log.append({ level, phase, message, details });
+  const context = { document: { documentId: "lettered", sourceRevision: 4 }, side: "left", requestId: 13 };
+  const malformed = mappedCell("FAX1", ["A", "B"], ["YS"]);
+  report(write, malformed.graph, context);
+  report(write, malformed.graph, context);
+  const [row] = log.toJsonLines().split("\n").filter(Boolean).map(JSON.parse);
+  assert.equal(log.entries().length, 1);
+  assert.equal(row.level, "warning");
+  assert.equal(row.details.operation, "cell.recognize");
+  assert.equal(row.details.code, "cell.naming-unverified");
+  assert.equal(row.details.documentId, "lettered");
+  assert.equal(row.details.side, "left");
+  assert.equal(row.details.requestId, 13);
+  assert.equal(row.details.diagnostics[0].code, "naming-interface-mismatch");
+  assert.equal(row.details.diagnostics[0].cellType, "FAX1");
+  assert.equal(row.details.diagnostics[0].span.line, 1);
+  report(write, mappedCell("FAX1", ["A", "B", "C"], ["YS"]).graph, context);
+  assert.equal(log.entries().length, 1, "a valid interface adds no warning");
 });
 
 test("incompatible, duplicated, vector or direction-conflicting interfaces reject shape candidates", () => {
