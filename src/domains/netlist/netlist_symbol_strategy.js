@@ -4,7 +4,7 @@ import { normalizeNetlistPresentationPolicy } from "./netlist_presentation_polic
 
 const conventionalGates = new Set(["and", "nand", "or", "nor", "xor", "xnor", "buf", "inv"]);
 const authoritativeSources = new Set(["module-definition", "user-config", "library", "builtin"]);
-const compactOperators = new Set(["ADD", "SUB", "MUL", "DIV", "LT", "LE", "GT", "GE", "EQ", "NE", "EQX", "NEX",
+const compactOperators = new Set(["ADD", "SUB", "MUL", "DIV", "MOD", "POW", "LT", "LE", "GT", "GE", "EQ", "NE", "EQX", "NEX",
   "SHL", "SHR", "SSHL", "SSHR"]);
 const compactVectorBitwise = new Set(["AND", "OR", "XOR", "XNOR", "NOT"]);
 const operatorFamilies = new Set(SUPPORTED_OPERATOR_FAMILIES);

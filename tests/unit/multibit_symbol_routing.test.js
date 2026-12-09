@@ -174,7 +174,8 @@ test("arithmetic circles keep only their notation and route declared bus labels 
   const cases = [
     ["assign y=a+b;", "+", "31:0", 32], ["assign y=a+b;", "+", "32:0", 33],
     ["assign y=a-b;", "−", "31:0", 32], ["assign y=a*b;", "×", "31:0", 32],
-    ["assign y=a/b;", "/", "31:0", 32], ["assign y=a<=b;", "≤", null, 1],
+    ["assign y=a/b;", "/", "31:0", 32], ["assign y=a%b;", "%", "31:0", 32],
+    ["assign y=a**b;", "**", "31:0", 32], ["assign y=a<=b;", "≤", null, 1],
     ["ADD_UNS_OP u(.A(a),.B(b),.Z(y));", "+", "31:0", 32]
   ];
   for (const [body, notation, resultRange, width] of cases) {
@@ -196,6 +197,19 @@ test("arithmetic circles keep only their notation and route declared bus labels 
           group.attributes["data-bus-width"] === bits && group.children.some(item =>
             item.attributes?.class === "wire-label" && item.children[0].value === label)));
       }
+    }
+  }
+});
+
+test("modulo and power keep their rectangle fallback when width evidence is missing", () => {
+  for (const [operator, family] of [["%", "MOD"], ["**", "POW"]]) {
+    const graph = graphFor(`module t(input [7:0] a,b,output [7:0] y); assign y=a${operator}b; endmodule`);
+    const expression = graph.nodes.find(node => node.operatorInfo?.family === family);
+    assert.ok(expression);
+    for (const mode of modes) {
+      assert.equal(resolveNetlistNodeSymbol(expression, mode).shape, "circle");
+      const uncertain = { ...expression, operatorInfo: { ...expression.operatorInfo, widthStatus: "unknown" } };
+      assert.equal(resolveNetlistNodeSymbol(uncertain, mode).shape, "rectangle");
     }
   }
 });
