@@ -100,3 +100,30 @@ SHA-256 `3049e6dba0713e2a4fb07ca123657f3a002a9739df78f81f164327e36c6bc0ae`。
 - Windows 离线包与启动烟测通过，产物为 ignored
   `dist/NetlistGraphBuilder-v1.8.0-win-x64-three-stage-reviewed-20261209.zip`，
   SHA-256 `9cd8315a97cb22d8689ee057b845c6776057230e7e8bae869dd08325f012f71f`。
+
+## 嵌套复制与工作区语义复核（2026-12-09）
+
+嵌套复制实例引脚的区间事实现保留内层信号、外层偏移和每层重复步长。遍历受共享步数、
+段数、深度和记录数预算约束，预算用尽返回有界诊断。
+
+三阶段门禁增加对实际工作区的检查。显示投影必须覆盖原物理连接，Split/Join 分支与主干的
+逻辑边及位宽必须一致，布局后的连接身份和显示位宽必须与布局前相符。
+真实 provider 输出的删边和位宽篡改均有拒绝用例。固定上游配置未包含的中间单元类型会使门禁失败。
+
+复验使用独立目录 `mfs-remote:/home/wzh/my_code/netlistGraphBuilder/netlist_stage_followup_20261209`，
+基线为 `e1f94e4e8bb05e27efefef4644766ca5e9fcd863` 加本轮修正。
+`dc_runs/evidence/followup-code.sha256` 记录最终代码指纹，完整布局矩阵保存在 `matrix-final.*`。
+此前 `matrix-followup.log` 的未完成运行因校验器收尾更新而主动停止，保留作过程记录。
+
+Windows 离线包及启动烟测通过。产物为 ignored
+`dist/NetlistGraphBuilder-v1.8.0-win-x64-three-stage-followup-20261209.zip`，
+SHA-256 `5eccfc57e607413ba808388a95cd28cfa17dc0316a15477987e186ef2fb5a355`。
+
+| 本轮门禁 | 结果 | `dc_runs/evidence/` 证据 |
+| --- | --- | --- |
+| 最终三阶段布局及工作区语义 | 141 份输入，282/282 通过，各阶段 94/94，硬违规 0 | `matrix-final.json`、`matrix-final.log` |
+| 全量单测 | 2642 通过，1 个既有跳过，0 失败 | `unit-final.log` |
+| 原严格 mapped | 47/47，硬违规 0 | `mapped-followup.log` |
+| 原多 bit fixtures | 40/40，48 次模块/profile 检查 | `multibit-followup.log` |
+| 原多 bit 浏览器 | 10 个脚本全部通过，含 Log/JSONL | `browser-followup.log` |
+| 架构 / 文档 / 基准 | 全部通过，三档基准均 routed、硬违规 0 | `architecture-followup.log`、`docs-followup.log`、`benchmark-followup.log` |

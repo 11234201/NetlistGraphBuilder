@@ -128,6 +128,7 @@ export function verifyStageGraphSemantics(graph, module, oracle, options = {}) {
       assert.equal(node.inferenceSource, "library", `${name} paired library provenance`);
     }
     const profile = options.cellConfig?.operatorProfiles?.definitions?.[cell.type];
+    if (options.cellConfig) assert.ok(profile || Object.hasOwn(options.cellConfig.cells || {}, cell.type), `${name} type absent from fixed upstream interfaces`);
     if (profile) {
       assert.equal(node.operatorInfo?.family, profile.family, `${name} operator family`);
       assert.equal(node.operatorInfo?.interfaceStatus, "verified", `${name} operator interface`);
@@ -164,10 +165,10 @@ export function verifyStageGraphSemantics(graph, module, oracle, options = {}) {
     assert.ok(node, "Connection fact references a missing node");
     const name = names.get(record.signalId), step = record.left <= record.right ? 1 : -1;
     assert.ok(name, `Unknown signal ID ${record.signalId}`);
-    for (let copy = 0; copy < (endpoint.repeat?.count || 1); copy++) for (let offset = 0; offset <= Math.abs(record.right - record.left); offset++) {
+    for (const repeatOffset of repeatOffsets(endpoint.repeat)) for (let offset = 0; offset <= Math.abs(record.right - record.left); offset++) {
       const bit = oracleBit(oracle, name, record.left + offset * step);
       if (typeof bit === "number" && endpoint.kind === "cell") actualTerms.push(term(direction, node.ref.instance, endpoint.rawPin,
-        endpoint.sequencePosition + offset + copy * (endpoint.repeat?.width || 0), bit));
+        endpoint.sequencePosition + offset + repeatOffset, bit));
       else if (typeof bit === "number" && (endpoint.kind === "input" || endpoint.kind === "output")) {
         const port = oracle.ports[endpoint.rawPin], index = record.left + offset * step - (port.offset || 0);
         const position = port.upto ? index : port.bits.length - 1 - index;
@@ -193,6 +194,155 @@ export function verifyStageGraphSemantics(graph, module, oracle, options = {}) {
     assert.ok(name, `Unknown alias signal ID ${range.signalId}`);
     return Array.from({ length: Math.abs(range.right - range.left) + 1 }, (_, index) => oracleBit(oracle, name, range.left + index * step));
   }
+}
+
+// Check the graph actually sent to the canvas, including projection and layout.
+// A Split/Join trunk repeats logical IDs for its own branch paths; ordinary
+// projected edges must cover the full graph's physical connections exactly once.
+export function verifyStageWorkspaceSemantics(workspace, module, oracle, options = {}) {
+  const full = workspace.fullGraph, projected = workspace.sourceGraph;
+  verifyStageGraphSemantics(full, module, oracle, options);
+  const originalNodes = new Map(full.nodes.map(node => [node.id, node]));
+  const originalEdges = new Map(full.edges.map(edge => [edge.id, edge]));
+  const nodes = new Map(projected.nodes.map(node => [node.id, node]));
+  const edges = new Map(projected.edges.map(edge => [edge.id, edge])), covered = new Set();
+  const trunks = new Map(), branches = new Map();
+  const tapPins = new Map(projected.nodes.filter(node => node.busAdapter).map(node => [node.id, new Set(node.busAdapter.taps.map(tap => tap.pin))]));
+  const append = (map, key, edge) => { if (!map.has(key)) map.set(key, []); map.get(key).push(edge); };
+  assert.equal(nodes.size, projected.nodes.length, "Duplicate projected node");
+  assert.equal(edges.size, projected.edges.length, "Duplicate projected edge");
+  const resolver = createModuleConnectionResolver(module);
+  for (const node of projected.nodes) {
+    if (node.kind === "cell") {
+      const expected = oracle.cells[node.ref.instance];
+      assert.ok(expected, "Projected cell absent from JSON");
+      for (const port of node.operatorInfo?.ports || []) assert.equal(port.actualWidth, expected.connections[port.name]?.length, "Projected operator width differs");
+      for (const descriptor of node.portDescriptors || []) {
+        const raw = descriptor.rawPin || descriptor.pin;
+        assert.equal(node.pinDirections[raw]?.direction, expected.port_directions[raw], "Projected pin direction differs");
+        if (descriptor.actualWidth !== undefined) assert.equal(descriptor.actualWidth, expected.connections[raw]?.length, "Projected pin width differs");
+        if (descriptor.busWidth !== undefined) assert.equal(descriptor.busWidth, terminalWidth(node, descriptor.pin), "Projected pin bus width differs");
+      }
+    } else if (["input", "output"].includes(node.kind) && node.busWidth !== undefined) {
+      assert.equal(node.busWidth, terminalWidth(node, node.label), "Projected port bus width differs");
+    }
+  }
+  for (const edge of projected.edges) {
+    assert.ok(nodes.has(edge.source) && nodes.has(edge.target), "Projected edge references missing node");
+    const ids = edge.logicalEdgeIds || [edge.id];
+    assert.ok(ids.length && new Set(ids).size === ids.length, "Invalid projected logical edge IDs");
+    for (const id of ids) assert.ok(originalEdges.has(id), `Unknown projected logical edge ${id}`);
+    if (edge.busAdapterNodeId) {
+      append(trunks, edge.busAdapterNodeId, edge);
+      const adapter = nodes.get(edge.busAdapterNodeId), mapping = adapter?.busAdapter;
+      assert.ok(mapping && ["split", "join"].includes(adapter.gateKind), "Invalid projected adapter trunk");
+      const split = adapter.gateKind === "split";
+      assert.equal(edge[split ? "source" : "target"], mapping.nodeId, "Adapter trunk lost physical terminal");
+      assert.equal(edge[split ? "sourcePin" : "targetPin"], mapping.pin, "Adapter trunk lost physical pin");
+      assert.equal(edge[split ? "target" : "source"], adapter.id, "Adapter trunk lost adapter");
+      assert.equal(edge[split ? "targetPin" : "sourcePin"], mapping.commonPin, "Adapter trunk lost common pin");
+      assert.equal(edge.busWidth, terminalWidth(nodes.get(mapping.nodeId), mapping.pin), "Adapter trunk width differs");
+      continue;
+    }
+    for (const [nodeField, pinField] of [["source", "sourcePin"], ["target", "targetPin"]]) {
+      if (nodes.get(edge[nodeField])?.busAdapter) append(branches, JSON.stringify([edge[nodeField], edge[pinField]]), edge);
+    }
+    for (const id of ids) {
+      assert.ok(!covered.has(id), `Duplicate projected logical connection ${id}`);
+      covered.add(id);
+      const original = originalEdges.get(id);
+      terminalMatches(edge.source, edge.sourcePin, original.source, original.sourcePin, true);
+      terminalMatches(edge.target, edge.targetPin, original.target, original.targetPin, false);
+      const declared = projected.busProjection?.displayEdgeIds[id];
+      if (declared) assert.ok(declared.includes(edge.id), "Bus projection lost logical edge mapping");
+    }
+    const width = ids.reduce((sum, id) => sum + (originalEdges.get(id).busWidth || originalEdges.get(id).signalSpan?.width || 1), 0);
+    if (edge.busWidth !== undefined) assert.equal(edge.busWidth, width, "Projected edge bus width differs");
+    if (edge.signalSpan) assert.equal(edge.signalSpan.width, width, "Projected edge signal width differs");
+  }
+  assert.deepEqual([...covered].sort(), [...originalEdges.keys()].sort(), "Projection lost physical connections");
+  for (const node of projected.nodes.filter(node => node.busAdapter)) {
+    const nodeTrunks = trunks.get(node.id) || [];
+    assert.equal(nodeTrunks.length, 1, "Adapter must have exactly one trunk");
+    const branchIds = [];
+    for (const tap of node.busAdapter.taps) {
+      const tapBranches = branches.get(JSON.stringify([node.id, tap.pin])) || [];
+      assert.equal(tapBranches.length, 1, "Adapter tap lost branch");
+      branchIds.push(...(tapBranches[0].logicalEdgeIds || [tapBranches[0].id]));
+    }
+    assert.deepEqual([...nodeTrunks[0].logicalEdgeIds].sort(), branchIds.sort(), "Adapter trunk/branch logical coverage differs");
+  }
+  assert.deepEqual(snapshot(workspace.graph), snapshot(projected), "Workspace changed projected connection semantics");
+
+  function terminalWidth(node, pin) {
+    assert.ok(node, "Missing projected terminal");
+    const originals = (node.logicalNodeIds || [node.id]).map(id => originalNodes.get(id));
+    assert.ok(originals.every(Boolean), "Projected terminal lost original node");
+    if (node.kind === "cell") {
+      const original = originals[0], descriptor = node.portDescriptors.find(item => item.pin === pin);
+      const names = descriptor?.logicalPins || [pin];
+      return names.reduce((sum, name) => {
+        const endpoint = original.pinEndpoints?.find(item => item.pin === name);
+        if (endpoint) return sum + (endpoint.connectionRepetitions || []).reduce((width, repeat) => width * repeat.count, endpoint.width);
+        const raw = original.portDescriptors.find(item => item.pin === name)?.rawPin || name;
+        const actual = original.ref.pins.find(item => item.pin === raw);
+        assert.ok(actual, "Projected terminal lost source pin");
+        return sum + resolver.getPinSequence(actual).width;
+      }, 0);
+    }
+    return originals.reduce((sum, original) => {
+      if (original.signalFragment) {
+        const range = pin === "I" ? original.signalFragment.driverRange : original.signalFragment;
+        return sum + Math.abs(range.right - range.left) + 1;
+      }
+      if (original.signalJoin) return sum + (pin === "Z" ? original.signalJoin.width
+        : original.signalJoin.connections.find(connection => connection.inputPin === pin)?.width || 0);
+      if (original.kind === "assign") {
+        const connection = original.assignConnections.find(pair => pair.inputPin === pin || pair.outputPin === pin);
+        assert.ok(connection, "Projected alias terminal missing");
+        return sum + (connection.inputPin === pin ? connection.rhs.width : connection.lhs.width);
+      }
+      if (original.kind === "constant") return sum + (original.ref.literalSequence || makeSignalLiteral(original.ref.name)).width;
+      return sum + (original.ref.width || 1);
+    }, 0);
+  }
+  function terminalMatches(nodeId, pin, expectedId, expectedPin, output) {
+    const node = nodes.get(nodeId);
+    if (node?.busAdapter) {
+      assert.equal(node.gateKind, output ? "split" : "join", "Projected adapter direction differs");
+      assert.ok(tapPins.get(node.id).has(pin), "Unknown adapter tap");
+      return terminalMatches(node.busAdapter.nodeId, node.busAdapter.pin, expectedId, expectedPin, output);
+    }
+    assert.ok((node.logicalNodeIds || [nodeId]).includes(expectedId), "Projected edge physical node differs");
+    if (["input", "output"].includes(node.kind)) assert.equal(pin, node.label, "Projected port pin differs");
+    else {
+      const descriptor = node.portDescriptors?.find(item => item.pin === pin);
+      assert.ok((descriptor?.logicalPins || [pin]).includes(expectedPin), "Projected edge physical pin differs");
+    }
+  }
+}
+
+function snapshot(graph) {
+  const sort = rows => rows.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  return {
+    nodes: sort(graph.nodes.map(node => ({ id: node.id, kind: node.kind, busWidth: node.busWidth,
+      descriptors: node.portDescriptors && sort(node.portDescriptors.map(({ pin, rawPin, direction, actualWidth, formalWidth, busWidth, logicalPins }) =>
+        ({ pin, rawPin, direction, actualWidth, formalWidth, busWidth, logicalPins }))), directions: node.pinDirections, adapter: node.busAdapter,
+      operator: node.operatorInfo && { family: node.operatorInfo.family, interfaceStatus: node.operatorInfo.interfaceStatus,
+        ports: node.operatorInfo.ports.map(({ name, actualWidth, formalWidth }) => ({ name, actualWidth, formalWidth })) } }))),
+    edges: sort(graph.edges.map(({ id, source, target, sourcePin, targetPin, busWidth, logicalEdgeIds, busAdapterNodeId, signalSpan }) =>
+      ({ id, source, target, sourcePin, targetPin, busWidth, logicalEdgeIds: logicalEdgeIds?.toSorted(), busAdapterNodeId, signalSpan })))
+  };
+}
+
+function repeatOffsets(repeat) {
+  let offsets = [0];
+  for (const dimension of repeat ? [repeat, ...(repeat.nested || [])] : []) {
+    assert.ok(Number.isSafeInteger(dimension.count) && dimension.count > 0 && Number.isSafeInteger(dimension.width) && dimension.width > 0, "Invalid repeated terminal");
+    assert.ok(offsets.length * dimension.count <= 1_000_000, "Test repeated terminal expansion exceeds one million copies");
+    offsets = offsets.flatMap(offset => Array.from({ length: dimension.count }, (_, copy) => offset + copy * dimension.width));
+  }
+  return offsets;
 }
 
 function verifyDisplayEdges(graph, module, oracle) {

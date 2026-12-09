@@ -93,3 +93,58 @@ test("over-segment and invalid compound connections retain bounded partial diagn
   const badResolver = createModuleConnectionResolver(invalid, {maximumMaterializedBits:0});
   assert.ok(badResolver.getPinEndpoints(invalid.cells[0].pins[0]).some(endpoint => endpoint.unresolved));
 });
+
+test("nested repeated pin facts retain every source lane, outer offsets and compact provenance", () => {
+  const module = parse("module top(input a,b,c,d,output y); X u(.A({c,{32768{{2{a}},b}},d}),.Y(y)); endmodule");
+  const before = structuredClone(module);
+  const cellConfig = { kind: "netlist-cell-config", version: 1, cells: {
+    X: { gateKind: "MACRO", pins: { A: "input", Y: "output" } }
+  } };
+  const graph = buildSchematicGraph(module, { connectionMode: "bits", cellConfig });
+  const facts = graph.signalConnections;
+  assert.deepEqual(facts.diagnostics, []);
+  const loads = facts.loads.filter(record => record.endpoint.rawPin === "A");
+  assert.equal(loads.length, 4);
+  const bySignal = new Map(loads.map(record => [record.signalId, record]));
+  assert.deepEqual([bySignal.get("c").source.left, bySignal.get("a").source.left,
+    bySignal.get("b").source.left, bySignal.get("d").source.left], [0, 1, 3, 98305]);
+  assert.deepEqual(bySignal.get("a").endpoint.repeat, { count: 32768, width: 3, nested: [{ count: 2, width: 1 }] });
+  assert.deepEqual(bySignal.get("b").endpoint.repeat, { count: 32768, width: 3 });
+  const result = getSignalConnectionQuery(graph).queryLoads({ signalId: "a", left: 0, right: 0 });
+  const match = result.matches.find(match => match.endpoint.rawPin === "A");
+  assert.ok(match);
+  assert.equal(match.proof.kind, "boundary");
+  assert.deepEqual(match.proof.repeat, bySignal.get("a").endpoint.repeat);
+  assert.ok(graph.edges.some(edge => edge.source === "input:a" && edge.target === "cell:u"));
+  assert.deepEqual(module, before);
+});
+
+test("pin interval traversal reports bounded partial diagnostics when segment or nesting budgets end", async () => {
+  const { createGraphSignalConnections } = await import("../../src/netlist/graph_signal_connections.js");
+  const { SIGNAL_INTERVAL_POLICY } = await import("../../src/netlist/signal_interval_index.js");
+  const module = parse("module top(input [0:0] a,output y); X u(.A(a),.Y(y)); endmodule");
+  const reference = { kind: "reference", rootName: "a", left: 0, right: 0, width: 1 };
+  const span = { start: 42, end: 55, line: 2, column: 3 };
+  const wide = { kind: "concat", width: SIGNAL_INTERVAL_POLICY.maximumSegments + 1,
+    items: Array(SIGNAL_INTERVAL_POLICY.maximumSegments + 1).fill(reference), span };
+  let nested = reference;
+  for (let depth = 0; depth <= SIGNAL_INTERVAL_POLICY.maximumAliasDepth; depth++) {
+    // Unit-count wrappers keep a valid finite width while isolating the
+    // sequence query's nesting budget from the parser's earlier depth gate.
+    nested = { kind: "repeat", count: 1, width: 1, item: nested, span };
+  }
+  for (const sequence of [wide, nested]) {
+    const resolver = { getPinSequence: () => sequence, getSignalId: name => name,
+      getDeclarationRange: () => ({ msb: 0, lsb: 0, width: 1 }) };
+    const builder = createGraphSignalConnections(module, resolver);
+    builder.addPin({ id: "cell:u" }, module.cells[0].pins[0], [], "input");
+    const facts = builder.finish();
+    const diagnostic = facts.diagnostics.find(entry => entry.code === "connection-interval-incomplete");
+    assert.ok(diagnostic);
+    assert.equal(diagnostic.reason, "sequence-segment-budget");
+    assert.equal(diagnostic.moduleName, "top");
+    assert.equal(diagnostic.partial, true);
+    assert.deepEqual(diagnostic.span, span);
+    assert.ok(facts.loads.length <= SIGNAL_INTERVAL_POLICY.maximumSegments);
+  }
+});

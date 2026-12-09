@@ -58,16 +58,35 @@ export function createGraphSignalConnections(module, resolver) {
       const detailed = endpoints.length > 1, rawPin = pin.pin;
       const endpoint = { nodeId: node.id, pin: detailed ? rawPin : endpoints[0]?.pin || pin.pinDisplayName || rawPin,
         rawPin, detailed, kind: "cell", displayName: pin.pinDisplayName || rawPin };
-      const { runs, issue } = querySignalSequence(sequence);
-      if (issue) report("connection-interval-incomplete", issue, sequence.span);
-      for (const { segment, sequencePosition } of runs) {
-        if (segment.kind === "reference") addTerminal(range(segment), endpoint, direction, sequencePosition, segment.width);
-        else if (segment.kind === "repeat") {
-          // Identical repeated source lanes are represented once. The endpoint
-          // carries replication provenance for an on-demand positional query.
-          for (const item of querySignalSequence(segment.item).runs) if (item.segment.kind === "reference") {
-            addTerminal(range(item.segment), { ...endpoint, repeat: { count: segment.count, width: segment.item.width } },
-              direction, sequencePosition + item.sequencePosition, item.segment.width);
+      const pending = [{ sequence, position: 0, repeats: [] }];
+      let steps = 0;
+      pinRuns: for (let cursor = 0; cursor < pending.length && !limited; cursor++) {
+        if (++steps > SIGNAL_INTERVAL_POLICY.maximumQuerySteps) {
+          report("connection-interval-incomplete", "sequence-segment-budget", sequence.span); break;
+        }
+        const item = pending[cursor];
+        const queried = querySignalSequence(item.sequence, {
+          maximumSegments: Math.min(SIGNAL_INTERVAL_POLICY.maximumSegments, SIGNAL_INTERVAL_POLICY.maximumQuerySteps - steps)
+        });
+        if (queried.issue) report("connection-interval-incomplete", queried.issue, sequence.span);
+        for (const { segment, sequencePosition } of queried.runs) {
+          if (++steps > SIGNAL_INTERVAL_POLICY.maximumQuerySteps) {
+            report("connection-interval-incomplete", "sequence-segment-budget", sequence.span); break pinRuns;
+          }
+          const position = item.position + sequencePosition;
+          if (segment.kind === "reference") {
+            // Keep one interval per source lane even for nested replication.
+            // Counts and strides describe all copies without enumerating bits.
+            const repeated = item.repeats.length ? { repeat: { ...item.repeats[0],
+              ...(item.repeats.length > 1 ? { nested: item.repeats.slice(1) } : {}) } } : {};
+            addTerminal(range(segment), { ...endpoint, ...repeated }, direction, position, segment.width);
+            if (limited) break pinRuns;
+          } else if (segment.kind === "repeat") {
+            if (item.repeats.length >= SIGNAL_INTERVAL_POLICY.maximumAliasDepth || pending.length >= SIGNAL_INTERVAL_POLICY.maximumQuerySteps) {
+              report("connection-interval-incomplete", "sequence-segment-budget", sequence.span); break pinRuns;
+            }
+            pending.push({ sequence: segment.item, position,
+              repeats: [...item.repeats, { count: segment.count, width: segment.item.width }] });
           }
         }
       }

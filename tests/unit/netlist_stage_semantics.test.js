@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createYosysStageCellConfig, verifyNetlistStageSemantics, verifyStageGraphSemantics } from "../../tools/netlist_stage_semantics.mjs";
+import { createYosysStageCellConfig, verifyNetlistStageSemantics, verifyStageGraphSemantics, verifyStageWorkspaceSemantics } from "../../tools/netlist_stage_semantics.mjs";
+import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
+import { getProductLayoutProvider } from "../../tools/layout_product_graph.mjs";
 
 const source = String.raw`module tc(input signed [1:0] a, input [0:1] b, output [1:0] y);
 wire [1:0] t;
@@ -71,4 +73,58 @@ test("three-stage semantic oracle preserves constant lanes and catches swapped c
   const graph = structuredClone(result.graphs.bus);
   graph.nodes.find(node => node.kind === "constant").ref.name = "1'b0";
   assert.throws(() => verifyStageGraphSemantics(graph, result.module, withConstant, options), /different physical bits/);
+});
+
+async function workspaceFixture(mutate = graph => graph) {
+  const fixtureOracle = structuredClone(oracle); fixtureOracle.cells.u.connections.B = [4, "1"];
+  const checked = verifyNetlistStageSemantics(source.replace(".B(b)", ".B({1'b1,b[1]})"), fixtureOracle, options), provider = await getProductLayoutProvider("native-layered");
+  const wrapped = { id: provider.id, label: provider.label, measurementContract: provider.measurementContract,
+    layoutMeasured: async (graph, request) => mutate(await provider.layoutMeasured(graph, { ...request, strictRouting: true })) };
+  const workspace = await buildModuleWorkspace({ module: checked.module, moduleLibrary: checked.design.modules,
+    cellConfig: options.cellConfig, layoutProvider: wrapped, useFanoutHubs: false, viewMode: "whole",
+    presentationPolicy: { connectionMode: "bus", gateSymbolMode: "conventional" } });
+  return { workspace, checked, fixtureOracle };
+}
+
+test("workspace semantics cover Bus projection adapters and aliases through the real provider", async () => {
+  const { workspace, checked, fixtureOracle } = await workspaceFixture();
+  assert.ok(workspace.sourceGraph.nodes.some(node => node.busAdapter));
+  verifyStageWorkspaceSemantics(workspace, checked.module, fixtureOracle, options);
+  const removed = { ...workspace, sourceGraph: { ...workspace.sourceGraph, edges: workspace.sourceGraph.edges.filter(edge => edge.busAdapterNodeId) } };
+  assert.throws(() => verifyStageWorkspaceSemantics(removed, checked.module, fixtureOracle, options), /lost physical connections/);
+  const badWidth = structuredClone(workspace.sourceGraph);
+  const edge = badWidth.edges.find(edge => !edge.busAdapterNodeId && edge.busWidth > 1);
+  assert.ok(edge); edge.busWidth++;
+  assert.throws(() => verifyStageWorkspaceSemantics({ ...workspace, sourceGraph: badWidth }, checked.module, fixtureOracle, options), /edge bus width differs/);
+});
+
+test("workspace semantics reject provider output with dropped edges or changed displayed pin width", async () => {
+  for (const mutate of [
+    graph => ({ ...graph, edges: [] }),
+    graph => ({ ...graph, nodes: graph.nodes.map(node => node.kind === "cell" ? { ...node, operatorInfo: { ...node.operatorInfo,
+      ports: node.operatorInfo.ports.map((port, index) => index === 0 ? { ...port, actualWidth: port.actualWidth + 1 } : port) } } : node) })
+  ]) {
+    const { workspace, checked, fixtureOracle } = await workspaceFixture(mutate);
+    assert.throws(() => verifyStageWorkspaceSemantics(workspace, checked.module, fixtureOracle, options), /changed projected connection semantics/);
+  }
+});
+
+test("stage semantics reject unknown intermediate cell types absent from fixed interfaces", () => {
+  const altered = structuredClone(oracle); altered.cells.u.type = "$unsupported";
+  assert.throws(() => verifyNetlistStageSemantics(source.replace("\\$add", "\\$unsupported"), altered, options), /fixed upstream interfaces/);
+});
+
+test("nested replication preserves every physical pin position in the independent oracle", () => {
+  const nestedSource = String.raw`module tc(input [1:0] a,input b,output [9:0] y);
+\$not #(.A_SIGNED(0),.A_WIDTH(10),.Y_WIDTH(10)) u(.A({2{{2{a}},b}}),.Y(y)); endmodule`;
+  const nestedOracle = { ports: { a: { direction: "input", bits: [2,3] }, b: { direction: "input", bits: [4] },
+    y: { direction: "output", bits: Array.from({ length: 10 }, (_, index) => 5 + index) } },
+    netnames: { a: { bits: [2,3] }, b: { bits: [4] }, y: { bits: Array.from({ length: 10 }, (_, index) => 5 + index) } },
+    cells: { u: { type: "$not", parameters: Object.fromEntries(Object.entries({ A_SIGNED: 0, A_WIDTH: 10, Y_WIDTH: 10 }).map(([name,value]) => [name,value.toString(2).padStart(32,"0")])),
+      port_directions: { A: "input", Y: "output" }, connections: { A: [4,2,3,2,3,4,2,3,2,3], Y: Array.from({ length: 10 }, (_, index) => 5 + index) } } } };
+  const checked = verifyNetlistStageSemantics(nestedSource, nestedOracle, options);
+  const corrupt = structuredClone(checked.graphs.bus), repeated = corrupt.signalConnections.loads.find(record => record.endpoint.repeat?.nested?.length);
+  assert.ok(repeated);
+  repeated.endpoint.repeat.nested[0].width++;
+  assert.throws(() => verifyStageGraphSemantics(corrupt, checked.module, nestedOracle, options), /physical terminal bits/);
 });

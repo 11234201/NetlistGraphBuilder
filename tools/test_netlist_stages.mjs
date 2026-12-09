@@ -123,7 +123,7 @@ async function verifyWorker(manifestPath, indexText, mode, providerId) {
     const [source, json] = await Promise.all([
       checkedFile(entry.netlist, entry.netlistSha256, "Verilog"), checkedFile(entry.design, entry.designSha256, "Yosys JSON")
     ]);
-    const [{ verifyNetlistStageSemantics, createYosysStageCellConfig }, { buildModuleWorkspace },
+    const [{ verifyNetlistStageSemantics, verifyStageWorkspaceSemantics, createYosysStageCellConfig }, { buildModuleWorkspace },
       { getProductLayoutProvider }, { validateLayoutGraph }, { renderSvgScene }] = await Promise.all([
       import("./netlist_stage_semantics.mjs"), import("../src/app/moduleWorkspace.js"), import("./layout_product_graph.mjs"),
       import("../src/layout/layoutValidator.js"), import("../src/render/svg_scene_renderer.js")
@@ -148,6 +148,7 @@ async function verifyWorker(manifestPath, indexText, mode, providerId) {
       cellLibrary, cellConfig, layoutProvider: strictProvider, viewMode: "whole", useFanoutHubs: false,
       presentationPolicy: { connectionMode: mode, gateSymbolMode: "conventional" } });
     const graph = workspace.graph;
+    verifyStageWorkspaceSemantics(workspace, checked.module, oracle, { cellLibrary, cellConfig });
     assert.equal(graph.layoutProvider, providerId, "Provider fallback is forbidden in this gate");
     assert.equal(graph.layoutStatus, "routed", "Incomplete provider routing");
     assert.ok(graph.edges.every(edge => edge.points?.length >= 2), "Incomplete edge geometry");
