@@ -941,8 +941,19 @@ int runStart(const StartOptions& options) {
     state.stateFile = options.stateFile.empty() ? endpoint.Directory()+"/state.json" : options.stateFile;
     state.control = endpoint.Path();
     const auto logs = ngb::fs::weakly_canonical(ngb::TerminalLog::Instance().Directory());
-    state.owner = ngb::WorkbenchToken();
-    const auto broker = std::make_shared<ngb::WorkbenchBroker>(ngb::WorkbenchFiles(options.browseRoots,state.stateFile,endpoint.Directory(),logs),state.stateFile,state.owner);
+    std::shared_ptr<ngb::WorkbenchBroker> broker;
+    try {
+        state.owner = ngb::WorkbenchToken();
+        broker = std::make_shared<ngb::WorkbenchBroker>(
+            ngb::WorkbenchFiles(options.browseRoots, state.stateFile, endpoint.Directory(), logs),
+            state.stateFile, state.owner);
+    } catch (const ngb::WorkbenchError& startupError) {
+        close(listener);
+        const ngb::Json details = {{"operation", "server.start"}, {"stage", "initialize"},
+            {"code", startupError.m_code}, {"error", ngb::WorkbenchFailure(startupError).at("error")}};
+        ngb::TerminalLog::Instance().Write("error", "server.start_failed", "Cannot initialize workbench", details.dump());
+        return 1;
+    }
     state.m_processStartTicks = ngb::ReadProcessStartTicks(state.pid);
     if (!state.stateFile.empty() && !writeStateFile(state, &error)) {
         close(listener);

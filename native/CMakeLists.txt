@@ -47,6 +47,7 @@ add_custom_command(
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_assets.cmake"
     VERBATIM
 )
+add_custom_target(ngb-embedded-assets DEPENDS "${NGB_ASSET_CPP}")
 
 add_executable(ngb
     launcher/main.cpp
@@ -57,6 +58,7 @@ add_executable(ngb
     launcher/HttpRepresentation.h
     "${NGB_ASSET_CPP}"
 )
+add_dependencies(ngb ngb-embedded-assets)
 
 target_compile_features(ngb PRIVATE cxx_std_17)
 set_target_properties(ngb PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
@@ -64,8 +66,12 @@ target_compile_definitions(ngb PRIVATE _FILE_OFFSET_BITS=64)
 target_include_directories(ngb PRIVATE launcher)
 target_link_libraries(ngb PRIVATE Threads::Threads)
 
+option(NGB_STATIC_LIBSTDCPP "Statically link the C++ and GCC runtimes into ngb" OFF)
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(ngb PRIVATE NGB_LINUX=1)
+    if (NGB_STATIC_LIBSTDCPP)
+        target_link_options(ngb PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
 else()
     message(FATAL_ERROR "The native launcher currently supports Linux only")
 endif()

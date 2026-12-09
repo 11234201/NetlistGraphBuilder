@@ -1,4 +1,5 @@
 """Linux-only, standard-library integration tests against a copied single file."""
+import gzip
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 BINARY = Path(sys.argv.pop(1)).resolve()
 SOURCE = Path(sys.argv.pop(1)).resolve()
@@ -24,6 +25,7 @@ class NativeLauncherTest(unittest.TestCase):
         self.binary = self.root / "single ngb"
         shutil.copy2(str(BINARY), str(self.binary))
         self.state = self.root / "session.json"
+        self.env = dict(os.environ, PATH="/nonexistent", NGB_LOG_DIR=str(self.root / "logs"))
         self.children = []
 
     def tearDown(self):
@@ -43,14 +45,13 @@ class NativeLauncherTest(unittest.TestCase):
         self.temp.cleanup()
 
     def command(self, *args):
-        return subprocess.run([str(self.binary)] + list(args), cwd=str(self.root),
+        return subprocess.run([str(self.binary)] + list(args), cwd=str(self.root), env=self.env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
 
     def start(self, *args):
-        env = dict(os.environ, PATH="/nonexistent")  # runtime needs no node/python/xdg-open
         child = subprocess.Popen([str(self.binary), "start", "--port", "0", "--no-open",
                                   "--state-file", str(self.state)] + list(args),
-                                 cwd=str(self.root), env=env, stdout=subprocess.PIPE,
+                                 cwd=str(self.root), env=self.env, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE)
         self.children.append(child)
         with selectors.DefaultSelector() as selector:
@@ -78,6 +79,10 @@ class NativeLauncherTest(unittest.TestCase):
                 self.assertEqual(response.read(), (SOURCE / source).read_bytes())
                 if route.endswith(".js"):
                     self.assertIn("javascript", response.headers["Content-Type"])
+        request = Request(base + "/", headers={"Accept-Encoding": "gzip, identity;q=0"})
+        with urlopen(request, timeout=3) as response:
+            self.assertEqual(response.headers["Content-Encoding"], "gzip")
+            self.assertEqual(gzip.decompress(response.read()), (SOURCE / "index.html").read_bytes())
         with urlopen(base + "/__ngb_startup__.json", timeout=3) as response:
             manifest = json.load(response)
             self.assertEqual(manifest["inputs"]["netlist"]["text"], netlist.read_text())
@@ -93,6 +98,9 @@ class NativeLauncherTest(unittest.TestCase):
         status = self.command("status", "--state-file", str(self.state))
         self.assertEqual(status.returncode, 0, status.stderr)
         self.assertIn(b"status=running", status.stdout)
+        pages = self.command("cmd", "--state-file", str(self.state), "--json", "pages")
+        self.assertEqual(pages.returncode, 0, pages.stderr)
+        self.assertEqual(json.loads(pages.stdout)["status"], "committed")
         stopped = self.command("stop", "--state-file", str(self.state))
         self.assertEqual(stopped.returncode, 0, stopped.stderr)
         record, status_line = stopped.stdout.splitlines()
@@ -171,6 +179,22 @@ class NativeLauncherTest(unittest.TestCase):
         self.assertIn(b"Built-in cell interface catalogue (source attribution and notices)", license_output.stdout)
         self.assertIn((SOURCE / "src/infer/builtin_cell_catalog_notice.txt").read_bytes(), license_output.stdout)
 
+    def test_initialization_failure_keeps_original_diagnostic(self):
+        browse_root = self.root / "regular-file"
+        browse_root.touch()
+        result = self.command("start", "--port", "0", "--no-open", "--state-file",
+                              str(self.state), "--browse-root", str(browse_root))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, b"")
+        self.assertFalse(self.state.exists())
+        error_log, = (self.root / "logs").glob("*.error.jsonl")
+        entries = [json.loads(line) for line in error_log.read_text().splitlines()]
+        failure, = (entry for entry in entries if entry["event"] == "server.start_failed")
+        self.assertEqual(failure["details"], {
+            "operation": "server.start", "stage": "initialize", "code": "NOT_DIRECTORY",
+            "error": {"code": "NOT_DIRECTORY", "message": "Invalid browse root"},
+        })
+
     def test_invalid_state_and_symlink_lock_fail_closed(self):
         self.state.write_text('{"version":1,"pid":0}')
         self.assertNotEqual(self.command("stop", "--state-file", str(self.state)).returncode, 0)
@@ -189,7 +213,7 @@ class NativeLauncherTest(unittest.TestCase):
         child.wait(timeout=4)
         # Optional subcommand must still be recognized as the same owner.
         child = subprocess.Popen([str(self.binary), "--state-file", str(self.state), "--port", "0", "--no-open"],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                 cwd=str(self.root), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.children.append(child)
         with selectors.DefaultSelector() as selector:
             selector.register(child.stdout, selectors.EVENT_READ)
@@ -199,7 +223,8 @@ class NativeLauncherTest(unittest.TestCase):
 
     def test_concurrent_start_has_exactly_one_owner(self):
         command = [str(self.binary), "start", "--state-file", str(self.state), "--port", "0", "--no-open"]
-        contenders = [subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+        contenders = [subprocess.Popen(command, cwd=str(self.root), env=self.env,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
         self.children.extend(contenders)
         deadline = time.monotonic() + 4
         while all(p.poll() is None for p in contenders) and time.monotonic() < deadline:
@@ -217,7 +242,8 @@ sys.stdin.read(1)
 '''
         parent = subprocess.Popen([sys.executable, "-c", script, str(self.binary), "start", "--no-open",
                                    "--parent-death", "--state-file", str(self.state)],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                  cwd=str(self.root), env=self.env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.children.append(parent)
         with selectors.DefaultSelector() as selector:
             selector.register(parent.stdout, selectors.EVENT_READ)

@@ -36,6 +36,18 @@ ctest --test-dir build/linux --output-on-failure
 - **测试开关说明**：`NGB_BUILD_TESTS` 默认为 `OFF`。设为 `ON` 时，上面的构建命令同时编译启动器与测试程序；若只构建 `--target ngb`，请勿直接将完整 CTest 套件记为已验证。运行集成测试需要 **Python 3.6+**；若可找到 `tclsh`，CMake 还会注册 Tcl 辅助脚本测试。`CTest` 覆盖 HTTP 服务、进程生命周期、Tcl 接口、CMake 增量重嵌入以及安装规则检查。
 - **静态资源自动嵌入**：`index.html`、`styles.css`、`src/**/*.js`、本地化的 `vendor/elkjs`、`vendor/graphviz`（含 WASM）以及开源许可证均在构建阶段自动打包嵌入 C++ 产物；对任何前端 JS 文件的新增、删除或修改都会自动触发重新嵌入。生成的资源清单与 C++ 源文件位于 `build/` 目录内（请勿手动编辑生成代码，亦不要将 `build/` 或 `dist/` 提交至 Git）。
 
+### 验证 glibc 2.17 兼容包
+
+在 glibc 2.17 的构建环境中运行以下命令，例如 x86-64 的 `manylinux2014` 容器。环境还需提供 `readelf`、`objdump`、Python 3.6+ 与 Tcl 8.5+ 的 `tclsh`。
+
+```bash
+bash tools/build_linux_compat.sh --build-dir dc_runs/linux_compat/build --jobs 2
+```
+
+脚本为 `ngb` 开启 `NGB_STATIC_LIBSTDCPP`（CMake 默认关闭），静态链接 C++ 和 GCC 运行库，对动态 glibc 符号执行版本上限检查，并运行 CTest。随后在独立目录用空 `PATH` 验证复制出的单文件，覆盖帮助、许可证、`start`、`status`、`cmd`、`stop`、`--parent-death` 和 Tcl 调用。测试驱动通过绝对路径运行 Python 与 Tcl。
+
+构建目录保留二进制、ELF 版本依赖清单及测试日志。使用 `--toolchain FILE` 指定兼容工具链，用 `--max-glibc VERSION` 设置发布目标的版本上限。已有产物可通过 `--abi-only /path/to/ngb` 单独核验 ABI。检查失败时，报告违规符号或动态依赖及所需版本，并返回非零退出码。
+
 ---
 
 ## 3. 安装部署与 EDA CMake 工程接入
@@ -209,5 +221,5 @@ puts [::ngb::Status $ngb_bin $ngb_state]
 ## 8. 远程端口转发、系统兼容性与开源许可证
 
 - **远程服务器访问**：在远程 Linux 服务器上启动时，`ready.url` 中的端口为远程服务器回环端口。请通过 VS Code `Ports` 面板或 SSH 本地端口转发（例如将远端 `43821` 转发至本地 `43822`），随后在本地浏览器打开 `http://127.0.0.1:43822/?startup=1`。切勿混淆远端与本地端口号，亦不能将请求参数中的 `--port 0` 当作实际监听端口。
-- **发行版与系统库兼容性**：单文件 ELF 仅代表“前端资源已内嵌、无外部脚本依赖”，并不等同于完全静态链接（static binary）或跨任意 Linux 发行版通用。建议在不高于目标生产环境 glibc 基线的构建机上编译，并在发布前使用 `file ngb` 与 `ldd ngb` 核查动态库依赖（必要时可附加 `-static-libgcc -static-libstdc++`，但仍受限于目标系统的 glibc 版本；musl libc 属于独立构建目标，未经验收前不宣称兼容）。
+- **发行版与系统库兼容性**：单文件 ELF 内嵌前端资源，运行时由目标 Linux 发行版提供 glibc。发布前在目标环境运行第 2 节的兼容验证，并用 `file ngb` 核对架构。musl libc 属于独立构建目标。
 - **内嵌开源许可证**：vendored ELK `0.11.1`（`EPL-2.0`）、Viz.js（`MIT`）、Graphviz（`EPL-1.0`）、Expat（`MIT`）以及 `nlohmann/json`（`MIT`）许可证文本均已直接内嵌至 `ngb` 二进制中，随时可通过 `ngb --licenses` 打印查看，无需附带外部许可证文件。

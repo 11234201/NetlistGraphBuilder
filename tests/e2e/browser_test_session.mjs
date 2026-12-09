@@ -80,7 +80,7 @@ export async function closeBrowserTestResources({ browser, server }, timeoutMs =
   if (errors.length) throw new AggregateError(errors, "Browser test cleanup failed");
 }
 
-export async function runBrowserTest(run, { root, chromium, executablePath, cleanupTimeoutMs = 10000,
+export async function runBrowserTest(run, { root, chromium, executablePath, cleanupTimeoutMs = 10000, browserArgs = [],
   createServer = () => spawn(process.execPath, ["tools/serve.mjs", "--no-browser", "--port", "0"], {
     cwd: root, stdio: ["ignore", "pipe", "pipe"], windowsHide: true
   })
@@ -90,7 +90,7 @@ export async function runBrowserTest(run, { root, chromium, executablePath, clea
   let browser, failure, result;
   try {
     const url = await waitForBrowserTestServer(server);
-    browser = await chromium.launch({ headless: true, executablePath, args: ["--no-sandbox"], timeout: 30000 });
+    browser = await chromium.launch({ headless: true, executablePath, args: ["--no-sandbox", ...browserArgs], timeout: 30000 });
     result = await run({ browser, url });
   } catch (error) { failure = error; }
   try { await closeBrowserTestResources({ browser, server }, cleanupTimeoutMs); }

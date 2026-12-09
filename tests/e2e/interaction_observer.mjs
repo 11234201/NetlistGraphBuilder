@@ -2,7 +2,7 @@
 // reading geometry or changing application state in the measurement window.
 export function installInteractionObserver() {
   let active = null, lastFrame = performance.now();
-  const state = window.__interaction = { samples: [],
+  const state = window.__interaction = { samples: [], heapPeakBytes: null,
     get recoveryComplete() { return Boolean(active?.recoveries.some((entry) => entry.inputTime === active.lastInput)); },
     begin(kind) {
     state.samples = [];
@@ -22,7 +22,14 @@ export function installInteractionObserver() {
       workerCalls: result.workerCalls, svgReplacements: result.svgReplacements, transformChanges: result.transformChanges,
       activeMs: result.lastInput - result.firstInput };
   } };
-  function frame(time) { if (active) active.frames.push([time, time - lastFrame]); lastFrame = time; requestAnimationFrame(frame); }
+  function frame(time) {
+    if (active) active.frames.push([time, time - lastFrame]);
+    if (window.__canvasBaseline && performance.memory) {
+      state.heapPeakBytes = Math.max(state.heapPeakBytes || 0, performance.memory.usedJSHeapSize);
+    }
+    lastFrame = time;
+    requestAnimationFrame(frame);
+  }
   requestAnimationFrame(frame);
   if (PerformanceObserver.supportedEntryTypes.includes("longtask")) new PerformanceObserver((list) => {
     if (active) active.longTasks.push(...list.getEntries().map(({ startTime, duration }) => ({ startTime, duration })));
@@ -64,20 +71,22 @@ export function installInteractionObserver() {
   });
   for (const type of ["pointerdown", "pointermove", "pointerup", "wheel"]) document.addEventListener(type, (event) => {
     if (!active || !event.target.closest("#canvas")) return;
-    const isInput = active.kind === "select" ? type === "pointerdown" : active.kind === "zoom" ? type === "wheel" : type !== "wheel" && (event.buttons || type === "pointerup");
+    const selecting = active.kind === "select" || active.kind === "select-net";
+    const isInput = selecting ? type === "pointerdown" : active.kind === "zoom" ? type === "wheel" : type !== "wheel" && (event.buttons || type === "pointerup");
     if (!isInput) return;
     const start = performance.now();
     active.firstInput ??= start; active.lastInput = start;
     active.inputTimes.push(start);
-    if (active.kind !== "select") return;
-    const node = event.target.closest("[data-node-id], [data-aig-node]");
-    if (!node) return;
-    const operation = active, id = node.dataset.nodeId || node.dataset.aigNode;
+    if (!selecting) return;
+    const net = active.kind === "select-net";
+    const target = event.target.closest(net ? ".edge[data-net]" : "[data-node-id], [data-aig-node]");
+    if (!target) return;
+    const operation = active, id = net ? target.dataset.net : target.dataset.nodeId || target.dataset.aigNode;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (active !== operation) return;
       const identity = document.querySelector("[data-inspector-summary]")?.dataset.selectionIdentity;
       const aigIdentity = document.querySelector("[data-aig-inspected-id]")?.dataset.aigInspectedId;
-      const highlighted = node.classList.contains("is-selected") || node.querySelector('.aig-selection-halo[visibility="visible"]') !== null;
+      const highlighted = target.classList.contains("is-selected") || target.querySelector('.aig-selection-halo[visibility="visible"]') !== null;
       let details = aigIdentity === id;
       if (identity) { try { details ||= JSON.parse(identity).includes(id); } catch {} }
       state.samples.push({ id, ms: performance.now() - start, highlighted, details });

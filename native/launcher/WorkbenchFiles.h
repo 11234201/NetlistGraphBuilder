@@ -5,7 +5,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
-#include <sys/random.h>
+#include <sys/syscall.h>
 #include <array>
 #include <set>
 #include <memory>
@@ -20,17 +20,50 @@ struct WorkbenchError : std::runtime_error {
     explicit WorkbenchError(std::string code, std::string message)
         : std::runtime_error(message), m_code(std::move(code)) {}
 };
+inline WorkbenchError WorkbenchRandomFailure(int errorNumber) {
+    return WorkbenchError("RANDOM_FAILED", "Cannot initialize workbench identity: " +
+        std::error_code(errorNumber, std::generic_category()).message());
+}
+inline void ReadWorkbenchRandomDevice(unsigned char *bytes, size_t count) {
+    // Older kernels may lack getrandom. /dev/random also waits for entropy at boot.
+    int descriptor;
+    do {
+        descriptor = open("/dev/random", O_RDONLY | O_CLOEXEC);
+    } while (descriptor < 0 && errno == EINTR);
+    if (descriptor < 0)
+        throw WorkbenchRandomFailure(errno);
+    while (count > 0) {
+        const auto size = read(descriptor, bytes, count);
+        if (size < 0 && errno == EINTR)
+            continue;
+        if (size <= 0) {
+            const int errorNumber = size < 0 ? errno : EIO;
+            close(descriptor);
+            throw WorkbenchRandomFailure(errorNumber);
+        }
+        bytes += size;
+        count -= size;
+    }
+    close(descriptor);
+}
 inline std::string WorkbenchToken() {
     unsigned char bytes[16];
     size_t filled = 0;
+#ifdef SYS_getrandom
     while (filled < sizeof(bytes)) {
-        auto n = getrandom(bytes + filled, sizeof(bytes) - filled, 0);
-        if (n < 0 && errno == EINTR)
+        // The glibc wrapper was introduced in 2.25. The Linux syscall works with 2.17.
+        const auto count = syscall(SYS_getrandom, bytes + filled, sizeof(bytes) - filled, 0U);
+        if (count < 0 && errno == EINTR)
             continue;
-        if (n <= 0)
-            throw WorkbenchError("RANDOM_FAILED", "Cannot initialize workbench identity");
-        filled += n;
+        if (count < 0 && errno == ENOSYS)
+            break;
+        if (count <= 0)
+            throw WorkbenchRandomFailure(count < 0 ? errno : EIO);
+        filled += count;
     }
+#endif
+    if (filled < sizeof(bytes))
+        ReadWorkbenchRandomDevice(bytes + filled, sizeof(bytes) - filled);
     const char digits[] = "0123456789abcdef";
     std::string value;
     for (auto b : bytes) {

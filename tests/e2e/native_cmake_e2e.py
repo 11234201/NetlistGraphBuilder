@@ -6,12 +6,25 @@ import sys
 import tempfile
 
 source = Path(sys.argv[1]).resolve()
+
+
+def copy_frontend_fixture(original, target):
+    # Native integration checks the bytes of real assets. Keep the same asset
+    # paths here with small scripts so rebuild probes measure CMake behavior.
+    if original.endswith(".js"):
+        Path(target).write_text("export {};\n", encoding="utf-8")
+        return target
+    return shutil.copy2(original, target)
+
+
 with tempfile.TemporaryDirectory(prefix="ngb cmake 空格 ", dir=str(Path.cwd())) as temporary:
     root = Path(temporary)
     checkout = root / "source"
     checkout.mkdir()
-    for name in ("native", "src", "vendor", "tools"):
+    for name in ("native", "tools"):
         shutil.copytree(str(source / name), str(checkout / name))
+    for name in ("src", "vendor"):
+        shutil.copytree(str(source / name), str(checkout / name), copy_function=copy_frontend_fixture)
     for name in ("index.html", "styles.css"):
         shutil.copy2(str(source / name), str(checkout / name))
     build = root / "build"
@@ -25,23 +38,27 @@ with tempfile.TemporaryDirectory(prefix="ngb cmake 空格 ", dir=str(Path.cwd())
 
     run("cmake", "-S", checkout / "native", "-B", build, "-DCMAKE_BUILD_TYPE=Release",
         "-DNGB_INSTALL_BINDIR=libexec/eda")
-    run("cmake", "--build", build, "-j2")
+    asset_build = ("cmake", "--build", build, "--target", "ngb-embedded-assets")
+    run(*asset_build)
     generated = build / "generated/embedded_assets.cpp"
     stamp = generated.stat().st_mtime_ns
-    run("cmake", "--build", build, "-j2")
+    run(*asset_build)
     assert generated.stat().st_mtime_ns == stamp, "no-op build rewrote asset bundle"
     probe = checkout / "src/maintenance_probe.js"
     probe.write_text("export const probe = true;\n")
-    run("cmake", "--build", build, "-j2")
+    run(*asset_build)
     assert '"src/maintenance_probe.js"' in generated.read_text()
     probe.unlink()
-    run("cmake", "--build", build, "-j2")
+    run(*asset_build)
     assert '"src/maintenance_probe.js"' not in generated.read_text(), "removed asset still embedded"
     with (checkout / "styles.css").open("a") as stream:
         stream.write("\n/* incremental maintenance probe */\n")
     stamp = generated.stat().st_mtime_ns
-    run("cmake", "--build", build, "-j2")
+    run(*asset_build)
     assert generated.stat().st_mtime_ns != stamp, "changed asset did not rebuild"
+    stamp = generated.stat().st_mtime_ns
+    run("cmake", "--build", build, "-j2")
+    assert generated.stat().st_mtime_ns == stamp, "link build rewrote current asset bundle"
     prefix = root / "install"
     run("cmake", "--install", build, "--prefix", prefix)
     assert (prefix / "libexec/eda/ngb").is_file()
@@ -63,7 +80,7 @@ add_subdirectory("%s/native" ngb)
 
     # A release must fail closed if the required catalogue attribution is absent.
     (checkout / "src/infer/builtin_cell_catalog_notice.txt").unlink()
-    missing_notice = subprocess.run(["cmake", "--build", str(build), "-j2"],
+    missing_notice = subprocess.run(list(map(str, asset_build)),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=30)
     assert missing_notice.returncode != 0, "missing catalogue notice was silently omitted"
     assert "builtin_cell_catalog_notice.txt" in missing_notice.stdout, missing_notice.stdout

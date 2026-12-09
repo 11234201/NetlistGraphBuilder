@@ -3,16 +3,21 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
+import { arch, loadavg, platform, release } from "node:os";
 import { performance } from "node:perf_hooks";
 import { DEFAULT_AIG_VIEW_STYLE } from "../../src/domains/aig/aig_presentation.js";
+import { sanitizeLogDetails } from "../../src/foundation/log_details.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { focusWholeCanvasTarget, installCanvasBaselineObserver, measureWholeMount } from "./canvas_baseline_observer.mjs";
 import { installInteractionObserver } from "./interaction_observer.mjs";
 import { startInteractionTrace } from "./interaction_trace.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const artifacts = resolve(process.env.NGB_INTERACTION_ARTIFACTS || `${root}/dc_runs/interaction-${Date.now()}`);
+const canvasBaseline = process.env.NGB_CANVAS_BASELINE === "1";
+const outputDirectory = canvasBaseline ? "canvas_perf_baseline" : "";
+const artifacts = resolve(process.env.NGB_INTERACTION_ARTIFACTS || `${root}/dc_runs/${outputDirectory}/interaction-${Date.now()}`);
 const runs = integer("NGB_INTERACTION_RUNS", 5, 1, 20);
 const clicks = integer("NGB_INTERACTION_CLICKS", 20, 2, 100);
 const gestureMs = integer("NGB_INTERACTION_GESTURE_MS", 3000, 500, 10000);
@@ -22,14 +27,26 @@ const baseline = process.env.NGB_INTERACTION_BASELINE === "1";
 const diagnosticCss = process.env.NGB_INTERACTION_DIAGNOSTIC_CSS || "";
 const detailMode = process.env.NGB_INTERACTION_DETAIL_MODE || "product";
 assert.ok(["product", "display", "visibility", "full"].includes(detailMode));
-const cases = (process.env.NGB_INTERACTION_CASES || "netlist_1024,netlist_4096,aig_256_standard,aig_1024_standard,aig_256_abc").split(",");
+const defaultCases = canvasBaseline
+  ? "netlist_1024,netlist_4096,mapped:datapath/dp_020_mapped.v,mapped:sop/sop_015_mapped.v"
+  : "netlist_1024,netlist_4096,aig_256_standard,aig_1024_standard,aig_256_abc";
+const cases = (process.env.NGB_INTERACTION_CASES || defaultCases).split(",");
 const report = { measurementVersion: 2, browser: null, provider, runs, clicks, gestureMs, trace, detailMode, baseline, diagnosticCss, samples: [], errors: [], baselineViolations: [],
   measurement: "Real pointer/wheel input. Selection feedback/details measured at the second animation frame after pointerdown (presentation proxy, not exact pixel latency). Gesture frames exclude preparation and settlement. No CPU profiler attached." };
+if (canvasBaseline) Object.assign(report, { measurementVersion: 3, canvasBaseline, os: { platform: platform(), release: release(), arch: arch() },
+  loadAverageAtStart: loadavg(),
+  warmupRuns: 1, viewMode: "whole", noCollapse: true,
+  mountMeasurement: "Whole workspace commit entry to completed render callback; a fresh browser context for each round.",
+  heapMeasurement: "Peak observed renderer JS heap sampled on animation frames; post-GC DOM and JS heap independently recorded." });
 await mkdir(artifacts, { recursive: true });
 
 try {
   await runBrowserTest(async ({ browser, url }) => {
     report.browser = await browser.version();
+    if (canvasBaseline) {
+      await runCanvasBaseline(browser, url);
+      return;
+    }
     for (const name of cases) {
       const input = await scenario(name);
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -73,40 +90,7 @@ try {
           });
           assert.equal(selection.selections.length, clicks);
           assert.ok(selection.selections.every((entry) => entry.highlighted && entry.details), "Selection and inspector must match every real click");
-          await page.locator("#fitButton").click();
-          await page.waitForTimeout(250);
-          const blank = await blankPoint(page);
-          const beforeZoom = await transform(page);
-          const zoom = await measure(page, cdp, "zoom", async () => {
-            await page.mouse.move(blank.x, blank.y);
-            const started = performance.now();
-            let i = 0;
-            while (performance.now() - started < gestureMs) {
-              // Keep the same bounded reading scale; do not zoom most geometry away.
-              await page.mouse.wheel(0, i++ % 12 < 6 ? -40 : 40);
-              await page.waitForTimeout(20);
-            }
-          });
-          assert.ok(zoom.transformChanges > 0, "Wheel must update the actual viewport");
-          assert.equal(zoom.workerCalls, 0);
-          await page.locator("#fitButton").click();
-          await page.waitForTimeout(250);
-          const origin = await blankPoint(page);
-          const beforePan = await transform(page);
-          const pan = await measure(page, cdp, "pan", async () => {
-            await page.mouse.move(origin.x, origin.y);
-            await page.mouse.down();
-            const started = performance.now();
-            let i = 0;
-            while (performance.now() - started < gestureMs) {
-              const dx = 35 + 25 * Math.sin(i++ / 8);
-              await page.mouse.move(origin.x + dx, origin.y + 12);
-              await page.waitForTimeout(16);
-            }
-            await page.mouse.up();
-          });
-          assert.notEqual(await transform(page), beforePan, "Pan must move the actual viewport");
-          assert.ok(beforeZoom);
+          const { zoom, pan } = await measureGestures(page, cdp);
           for (const sample of [selection, zoom, pan]) {
             assert.equal(sample.workerCalls, 0, "Interactions must not request automatic layout");
             assert.equal(sample.svgReplacements, 0, "Interactions must retain the SVG root");
@@ -136,10 +120,144 @@ try {
         throw error;
       } finally { await context.close(); }
     }
-  }, { root, chromium, executablePath: process.env.NGB_CHROME });
+  }, { root, chromium, executablePath: process.env.NGB_CHROME,
+    browserArgs: canvasBaseline ? ["--enable-precise-memory-info"] : [] });
   report.status = report.baselineViolations.length ? "baseline-with-violations" : "passed";
 } catch (error) { report.status = "failed"; report.failure = error.stack; process.exitCode = 1; }
-finally { await writeFile(`${artifacts}/report.json`, JSON.stringify(report, null, 2)); console.log(JSON.stringify({ status: report.status, artifacts })); }
+finally {
+  if (canvasBaseline) report.loadAverageAtEnd = loadavg();
+  await writeFile(`${artifacts}/report.json`, JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({ status: report.status, artifacts }));
+}
+
+async function runCanvasBaseline(browser, url) {
+  const failures = [];
+  for (const name of cases) {
+    const input = await scenario(name);
+    assert.ok(!input.aig, "Canvas baseline cases must use Netlist inputs");
+    const sourceSha256 = createHash("sha256").update(input.text).digest("hex");
+    for (let run = -1; run < runs; run++) {
+      console.log(JSON.stringify({ name, run, status: "RUNNING" }));
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+      const page = await context.newPage();
+      const pageErrors = [];
+      let phase = "startup", readProbeFailure;
+      page.on("pageerror", (error) => pageErrors.push(error));
+      page.on("requestfailed", (request) => {
+        if (request.url().endsWith("/src/app/workspace_render_controller.js")) {
+          pageErrors.push(new Error(`Mount instrumentation failed: ${request.failure()?.errorText}`));
+        }
+      });
+      try {
+        readProbeFailure = await installCanvasBaselineObserver(page);
+        await page.addInitScript(installInteractionObserver);
+        const cdp = await context.newCDPSession(page);
+        await cdp.send("Performance.enable");
+        await page.goto(url);
+        await page.locator("#schematicMount svg").waitFor();
+        await selectLayoutProvider(page);
+        phase = "mount";
+        const mount = await measureWholeMount(page, input);
+        assert.equal(mount.provider, provider);
+        assert.ok(mount.mountMs >= 0 && mount.nodeCount > 0 && mount.edgeCount > 0);
+        phase = "selection";
+        const selection = await measureCanvasSelection(page, cdp, input, "node");
+        const netSelection = await measureCanvasSelection(page, cdp, input, "net");
+        phase = "gesture";
+        const { zoom, pan } = await measureGestures(page, cdp);
+        for (const sample of [selection, netSelection, zoom, pan]) {
+          assert.equal(sample.workerCalls, 0, "Canvas input must not run automatic layout");
+          assert.equal(sample.svgReplacements, 0, "Canvas input must retain the mounted Whole graph");
+        }
+        assert.ok(zoom.framesMs.count && pan.framesMs.count, "Canvas gestures must provide frame samples");
+        for (const sample of [zoom, pan]) {
+          assert.equal(sample.savesDuringGesture, 0, "Canvas gesture must not save while active");
+          assert.ok(sample.recoveries.length > 0, "Canvas gesture must provide recovery time");
+        }
+        phase = "memory";
+        const heapPeakBytes = await page.evaluate(() => window.__interaction.heapPeakBytes);
+        assert.ok(heapPeakBytes > 0, "Chromium JS heap peak is required");
+        await cdp.send("HeapProfiler.collectGarbage");
+        const memory = { ...await cdp.send("Memory.getDOMCounters"), heapPeakBytes,
+          heapBytes: (await cdp.send("Performance.getMetrics")).metrics.find(({ name }) => name === "JSHeapUsedSize")?.value };
+        if (pageErrors.length) throw new AggregateError(pageErrors, "Page reported errors");
+        if (run >= 0) {
+          report.samples.push({ name, run, status: "PASSED", sourceSha256, ...mount, memory, selection, netSelection, zoom, pan });
+          await writeFile(`${artifacts}/report.json`, JSON.stringify(report, null, 2));
+        }
+        console.log(JSON.stringify({ name, run, mountMs: mount.mountMs,
+          nodeP95: selection.feedbackMs.p95, netP95: netSelection.feedbackMs.p95, zoomP95: zoom.framesMs.p95, panP95: pan.framesMs.p95 }));
+      } catch (error) {
+        const cause = readProbeFailure?.() || error;
+        failures.push(cause);
+        const failure = sanitizeLogDetails({ name, run, status: "FAILED", phase, provider,
+          operation: "benchmark.canvas-baseline", code: `benchmark.canvas-${phase}-failed`, error: cause,
+          pageErrors, workbenchStatus: await page.locator("#statusBar").textContent({ timeout: 1000 }).catch(() => null) });
+        report.errors.push(failure);
+        console.error(JSON.stringify(failure));
+        await page.screenshot({ path: `${artifacts}/failure-${input.name}.png`, timeout: 5000 }).catch(() => {});
+        break;
+      } finally { await context.close(); }
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, `${failures.length} canvas benchmark case(s) failed`);
+}
+
+async function measureCanvasSelection(page, cdp, input, kind) {
+  const target = await focusWholeCanvasTarget(page, input, kind);
+  const blank = await blankPoint(page);
+  const selection = await measure(page, cdp, kind === "node" ? "select" : "select-net", async () => {
+    for (let i = 0; i < clicks; i++) {
+      await page.mouse.click(blank.x, blank.y);
+      await page.waitForFunction(() => !document.querySelector("[data-inspector-summary]"), null, { timeout: 10000 });
+      await page.mouse.click(target.x, target.y);
+      await page.waitForFunction(({ count, id }) => {
+        const samples = window.__interaction.samples;
+        return samples.length >= count && samples.at(-1).id === id;
+      }, { count: i + 1, id: target.id }, { timeout: 10000 });
+    }
+  });
+  assert.equal(selection.selections.length, clicks);
+  assert.ok(selection.selections.every(({ highlighted, details }) => highlighted && details),
+    `${kind} click must select the target in the canvas and inspector`);
+  return { ...selection, target: target.id, segments: target.segments };
+}
+
+async function measureGestures(page, cdp) {
+  await page.locator("#fitButton").click();
+  await page.waitForTimeout(250);
+  const blank = await blankPoint(page);
+  const zoom = await measure(page, cdp, "zoom", async () => {
+    await page.mouse.move(blank.x, blank.y);
+    const started = performance.now();
+    let i = 0;
+    while (performance.now() - started < gestureMs) {
+      // Keep the same bounded reading scale; do not zoom most geometry away.
+      await page.mouse.wheel(0, i++ % 12 < 6 ? -40 : 40);
+      await page.waitForTimeout(20);
+    }
+  });
+  assert.ok(zoom.transformChanges > 0, "Wheel must update the actual viewport");
+  assert.equal(zoom.workerCalls, 0);
+  await page.locator("#fitButton").click();
+  await page.waitForTimeout(250);
+  const origin = await blankPoint(page);
+  const beforePan = await transform(page);
+  const pan = await measure(page, cdp, "pan", async () => {
+    await page.mouse.move(origin.x, origin.y);
+    await page.mouse.down();
+    const started = performance.now();
+    let i = 0;
+    while (performance.now() - started < gestureMs) {
+      const dx = 35 + 25 * Math.sin(i++ / 8);
+      await page.mouse.move(origin.x + dx, origin.y + 12);
+      await page.waitForTimeout(16);
+    }
+    await page.mouse.up();
+  });
+  assert.notEqual(await transform(page), beforePan, "Pan must move the actual viewport");
+  return { zoom, pan };
+}
 
 async function measure(page, cdp, kind, action) {
   const finishTrace = trace ? await startInteractionTrace(cdp, `${artifacts}/${kind}-${Date.now()}.json`) : null;
@@ -147,7 +265,7 @@ async function measure(page, cdp, kind, action) {
   await page.evaluate((kind) => window.__interaction.begin(kind), kind);
   const start = performance.now();
   await action();
-  if (kind !== "select") await page.waitForFunction(() => window.__interaction.recoveryComplete &&
+  if (kind === "zoom" || kind === "pan") await page.waitForFunction(() => window.__interaction.recoveryComplete &&
     !document.querySelector("#canvas").matches(".is-panning,.is-view-interacting"), null, { timeout: 10000 });
   await page.waitForTimeout(350);
   const observed = await page.evaluate(() => window.__interaction.end());
@@ -157,6 +275,7 @@ async function measure(page, cdp, kind, action) {
   const phases = await finishTrace?.();
   return { kind, ...observed, roundTripMs: performance.now() - start, metrics, phases,
     feedbackMs: stats(observed.selections.map((entry) => entry.ms)), framesMs: stats(observed.frames),
+    recoveryMs: stats(observed.recoveries.map((entry) => entry.fromLastInputMs)),
     slowFrames: observed.frames.filter((ms) => ms > 34).length,
     blockingMs: observed.longTasks.reduce((sum, task) => sum + Math.max(0, task.duration - 50), 0) };
 }
@@ -171,17 +290,22 @@ async function load(page, input) {
       await page.waitForFunction((id) => JSON.parse(sessionStorage.getItem("ngb.domain-workspace.v1"))?.presentationPolicy?.viewStyle === id, input.style, { timeout: 30000 });
     }
   } else {
-    if (provider !== DEFAULT_LAYOUT_PROVIDER_ID) {
-      await page.locator("#settingsMenu > summary").click();
-      await page.locator("#layoutMenu > summary").click();
-      await page.locator("#layoutProviderSelect").selectOption(provider);
-      await page.keyboard.press("Escape");
-    }
-    assert.equal(await page.locator("#layoutProviderSelect").inputValue(), provider);
+    await selectLayoutProvider(page);
     await page.locator("#wholeViewButton").click();
     await page.waitForFunction(() => document.querySelector("#schematicMount .node") && /^Ready/.test(document.querySelector("#statusBar").textContent), null, { timeout: 90000 });
   }
   await page.waitForTimeout(300);
+}
+
+async function selectLayoutProvider(page) {
+  const select = page.locator("#layoutProviderSelect");
+  if (await select.inputValue() !== provider) {
+    await page.locator("#settingsMenu > summary").click();
+    await page.locator("#layoutMenu > summary").click();
+    await select.selectOption(provider);
+    await page.keyboard.press("Escape");
+  }
+  assert.equal(await select.inputValue(), provider);
 }
 
 async function focusNeighborhood(page, input) {
@@ -238,6 +362,15 @@ async function scenario(name) {
   const match = /^(netlist|aig)_(\d+)(?:_(standard|abc))?$/.exec(name);
   assert.ok(match, `Unknown case ${name}`);
   const size = Number(match[2]); assert.ok(size >= 2 && size <= 8192);
+  if (canvasBaseline && match[1] === "netlist") {
+    const fanout = Math.min(32, Math.floor(size / 2));
+    const chain = size - fanout;
+    return { name: `${name}.v`, label: `u_${Math.floor(chain / 2)}`, fanoutNet: "fanout",
+      text: `module benchmark(a,fanout,z,taps); input a,fanout; output z; output [${fanout - 1}:0] taps;\n` +
+        `wire ${Array.from({ length: chain - 1 }, (_, i) => `n${i}`).join(",")};\n` +
+        Array.from({ length: chain }, (_, i) => `BUF_X1 u_${i} (.A(${i ? `n${i - 1}` : "a"}), .Z(${i === chain - 1 ? "z" : `n${i}`}));`).join("\n") + "\n" +
+        Array.from({ length: fanout }, (_, i) => `BUF_X1 tap_${i} (.A(fanout), .Z(taps[${i}]));`).join("\n") + "\nendmodule\n" };
+  }
   if (match[1] === "netlist") return { name: `${name}.v`, label: `u_${Math.floor(size / 2)}`,
     text: `module benchmark(a,z); input a; output z; wire ${Array.from({ length: size - 1 }, (_, i) => `n${i}`).join(",")};\n` +
       Array.from({ length: size }, (_, i) => `BUF_X1 u_${i} (.A(${i ? `n${i - 1}` : "a"}), .Z(${i === size - 1 ? "z" : `n${i}`}));`).join("\n") + "\nendmodule" };
