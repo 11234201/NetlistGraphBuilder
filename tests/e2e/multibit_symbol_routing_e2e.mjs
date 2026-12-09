@@ -185,6 +185,7 @@ await runBrowserTest(async ({ browser, url }) => {
   if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
   const vector = await open();
   await importNetlist(vector.page, "01_vector_mux.v", vectorMuxSource, vectorMuxConfig);
+  await select(vector.page, "#gateSymbolModeSelect", "rectangle");
   for (const [mode, name] of [["rectangle", "rectangles"], ["conventional", "conventional"]]) {
     if (mode === "conventional") {
       await select(vector.page, "#gateSymbolModeSelect", mode);
@@ -210,6 +211,7 @@ await runBrowserTest(async ({ browser, url }) => {
   const scalar = await open();
   await importNetlist(scalar.page, "rtl_scalar_gates.v", `module rtl_scalar_gates(input a,b,output y_and,y_or,y_xor);
     assign y_and=a&b; assign y_or=a|b; assign y_xor=a^b; endmodule`);
+  await select(scalar.page, "#gateSymbolModeSelect", "rectangle");
   for (const mode of ["rectangle", "conventional"]) {
     if (mode === "conventional") await select(scalar.page, "#gateSymbolModeSelect", mode);
     for (const family of ["AND", "OR", "XOR"]) {
@@ -225,6 +227,9 @@ await runBrowserTest(async ({ browser, url }) => {
     const { page, canvas, errors } = await open();
     const peer = gateMuxSource.replace("module top", "module peer");
     await importNetlist(page, "ordinary_gate_mux.v", `${gateMuxSource}\n${peer}`, gateMuxConfig);
+    assert.equal(await page.locator("#gateSymbolModeSelect").inputValue(), "conventional");
+    await expectMux(canvas, "gate_mux", "sel", "top");
+    await select(page, "#gateSymbolModeSelect", "rectangle");
     const mux = await expectMux(canvas, "gate_mux", "sel", "left");
     assert.match(await mux.textContent(), /MUX/);
     if (provider === "elk-layered") {
@@ -292,6 +297,7 @@ await runBrowserTest(async ({ browser, url }) => {
     if (provider === "elk-layered") {
       const failure = await open();
       await importNetlist(failure.page, "ordinary_gate_mux.v", gateMuxSource, gateMuxConfig);
+      await select(failure.page, "#gateSymbolModeSelect", "rectangle");
       await expectMux(failure.canvas, "gate_mux", "sel", "left");
       await select(failure.page, "#layoutProviderSelect", "elk-layered");
       await failure.page.locator("#statusBar").filter({ hasText: /Ready.*ELK/i }).waitFor();
@@ -308,6 +314,7 @@ await runBrowserTest(async ({ browser, url }) => {
 
   const arithmetic = await open();
   await importNetlist(arithmetic.page, "rtl_add32.v", arithmeticSource);
+  await select(arithmetic.page, "#gateSymbolModeSelect", "rectangle");
   const add = arithmetic.canvas.locator('[data-operator-family="ADD"]');
   for (const [mode, name] of [["rectangle", "rectangles"], ["conventional", "conventional"]]) {
     if (mode === "conventional") {
@@ -363,6 +370,7 @@ await runBrowserTest(async ({ browser, url }) => {
 
   const logic = await open();
   await importNetlist(logic.page, "03_shift_compare.v", await fixture("03_shift_compare.v"));
+  await select(logic.page, "#gateSymbolModeSelect", "rectangle");
   const notations = new Map([["SHL", "<<"], ["SHR", ">>"], ["AND", "&"], ["XOR", "^"], ["OR", "|"]]);
   for (const [mode, name] of [["rectangle", "rectangles"], ["conventional", "conventional"]]) {
     if (mode === "conventional") {
@@ -385,6 +393,7 @@ await runBrowserTest(async ({ browser, url }) => {
 
   const selectors = await open();
   await importNetlist(selectors.page, "p8_selectors.v", await fixture("p8_selectors.v"), await fixture("p8_selector_cell_config.json"));
+  await select(selectors.page, "#gateSymbolModeSelect", "rectangle");
   const vectorSelect = selectors.canvas.locator('[data-node-id="cell:vector_select"]');
   const pinSelect = selectors.canvas.locator('[data-node-id="cell:pin_select"]');
   for (const [mode, name] of [["rectangle", "rectangles"], ["conventional", "conventional"]]) {
@@ -404,6 +413,7 @@ await runBrowserTest(async ({ browser, url }) => {
 
   const boundary = await open();
   await importNetlist(boundary.page, "symbol_classification.v", boundarySource, gateMuxConfig);
+  await select(boundary.page, "#gateSymbolModeSelect", "rectangle");
   const brokenMux = boundary.canvas.locator('[data-node-id="cell:broken_mux"]');
   const hierarchy = boundary.canvas.locator('[data-node-id="cell:hierarchy"]');
   const ordinaryAnd = boundary.canvas.locator('[data-node-id="cell:and_gate"]');

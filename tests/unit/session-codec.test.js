@@ -24,11 +24,15 @@ test("session v2 codec preserves domain, unit and source identity", () => {
   assert.deepEqual(decoded.presentationPolicy, { gateSymbolMode: "rectangle" });
 });
 
-test("session v2 codec preserves the optional conventional gate symbol mode", () => {
+test("session v2 codec preserves an explicit gate symbol mode", () => {
   const decoded = decodeSessionSnapshot(encodeSessionSnapshot({
     presentationPolicy: { gateSymbolMode: "conventional" }
   }));
   assert.deepEqual(decoded.presentationPolicy, { gateSymbolMode: "conventional" });
+  const rectangle = decodeSessionSnapshot(encodeSessionSnapshot({
+    presentationPolicy: { gateSymbolMode: "rectangle" }
+  }));
+  assert.deepEqual(rectangle.presentationPolicy, { gateSymbolMode: "rectangle" });
 });
 
 test("session v2 codec preserves occurrence-aware focused root refs", () => {

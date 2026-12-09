@@ -76,6 +76,7 @@ for (const compare of [false, true]) {
   for (const failure of [new Error("history mount failed"), null, "plain rejection"]) {
     test(`cached history failures release restore state; compare=${compare}; reason=${String(failure)}`, async () => {
       const state = createAppState(DEFAULT_LAYOUT_POLICY);
+      state.presentationPolicy.gateSymbolMode = "rectangle";
       state.currentModule = { name: "top", displayName: "top" };
       state.currentSource = "module top; endmodule";
       state.graph = { nodes: [], edges: [] };

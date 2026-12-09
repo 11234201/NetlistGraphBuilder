@@ -1,7 +1,7 @@
 export const GATE_SYMBOL_MODES = Object.freeze(["rectangle", "conventional"]);
 export const NETLIST_CONNECTION_MODES = Object.freeze(["bus", "bits"]);
 export const DEFAULT_NETLIST_PRESENTATION_POLICY = Object.freeze({
-  gateSymbolMode: "rectangle",
+  gateSymbolMode: "conventional",
   connectionMode: "bus"
 });
 

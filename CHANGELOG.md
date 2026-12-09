@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-09
+
+- 新 Netlist 工作区的 `Gate symbols` 默认使用 `Conventional`；显式选择的 `Rectangles` 保持有效，旧会话缺失该设置时继续按矩形恢复。
+- 修复字母编号单元与开放输出的识别，以及受支持 `assign` 被误报为不支持的问题。
+- 修复 AnchorLayered 中多比特 DFF 的排列、Inspector 与层次画布的导航同步，并统一模运算和幂运算的符号呈现。
+- 保留跨连接区间的终端汇接，改进路由诊断的确定性。
+
 ## [1.8.1] - 2026-12-09
 
 - 支持受限 RTL 过程原理图：保留 `reg` / `logic` 的位宽和 signed 属性，按声明宽度解析 `supply0` / `supply1`；时序 `always` / `always_ff` 生成向量 DFF，提取有证据的复位、使能和保持，完整组合 `always @*` / `always_comb` 生成 MUX 与表达式算子。

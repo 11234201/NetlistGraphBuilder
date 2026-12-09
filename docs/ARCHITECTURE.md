@@ -321,7 +321,7 @@ ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的
 
 Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，仅应用保存的显示名称与显式引脚方向覆盖。编辑器按 canonical pin 汇总，显示拼写差异不生成重复接口；新建内置类型或受支持的命名接口定义默认选择 Auto，保存时只保留相对自动方向修改的引脚。显式 `BLACKBOX` 仍拥有优先级，旧定义不会被自动改写。浏览器和 Python 服务共同接受扩展的门类别。Show Path 使用已经解析的引脚方向和实际连接追踪当前层级，不要求类型具有已知功能依赖。
 
-内置目录按 IR 的 canonical cell 名精确匹配，不再次去除转义前缀，并校验实际连接的标量引脚；可省略未连接的输出/电源，但缺失或被覆盖为未知的依赖输入不能证明组合贯穿。同名语义冲突从目录排除并禁止重新落入命名猜测；不匹配接口产生 `builtin-interface-mismatch`。门外形遵循独立的 `Gate symbols` 选项，默认 `rectangle`；`conventional` 为 AND/NAND/OR/NOR/XOR/XNOR/BUF/INV 提供标准符号。复合门使用明确类型和矩形，AOI/OAI 带输出反相泡；`builtinInfo` 继续保留类别、来源族和逐输出输入集合。Liberty 对正输入、无重复依赖的两级 AND-OR/OR-AND 及整体反相按 AST 识别 AO/OA/AOI/OAI，其余函数保留复杂或不支持状态；已知常量、锁存器、其它顺序、三态及有函数的多输出接口也保留明确类型。显式 module、Cell Config、实例覆盖与 Liberty 附件保留优先级。
+内置目录按 IR 的 canonical cell 名精确匹配，不再次去除转义前缀，并校验实际连接的标量引脚；可省略未连接的输出/电源，但缺失或被覆盖为未知的依赖输入不能证明组合贯穿。同名语义冲突从目录排除并禁止重新落入命名猜测；不匹配接口产生 `builtin-interface-mismatch`。门外形遵循独立的 `Gate symbols` 选项，新工作区默认 `conventional`，旧会话缺失设置时仍按 `rectangle` 恢复；`conventional` 为 AND/NAND/OR/NOR/XOR/XNOR/BUF/INV 提供标准符号。复合门使用明确类型和矩形，AOI/OAI 带输出反相泡；`builtinInfo` 继续保留类别、来源族和逐输出输入集合。Liberty 对正输入、无重复依赖的两级 AND-OR/OR-AND 及整体反相按 AST 识别 AO/OA/AOI/OAI，其余函数保留复杂或不支持状态；已知常量、锁存器、其它顺序、三态及有函数的多输出接口也保留明确类型。显式 module、Cell Config、实例覆盖与 Liberty 附件保留优先级。
 
 `builtinCellRecognition` 在 full graph 构造前选择，纳入 full graph 和层次模板缓存身份。Single、Compare 和领域查询默认启用内置识别，`preserveLegacyProjection` 兼容投影禁用内置识别。命名策略版本进入全图、层次模板及领域查询缓存。`cell_recognition_log.js` 在有效工作区成功挂载后按 Single/Compare 侧聚合一次识别警告，保留文档、模块、请求、数量与有界样本；接口拒绝、命名歧义及预算停止区分 code，正常未知类型不报错，取消或过期工作不记录新图的警告。实际异常仍由原工作区/Show Path 操作边界以 `details.error` 记录。
 

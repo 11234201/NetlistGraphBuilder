@@ -52,7 +52,7 @@ test("cached positioned graphs reuse their scene only for matching geometry and 
     module, moduleLibrary: [module], layoutProvider: getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID),
     artifactCache: createWorkspaceArtifactCache(), artifactIdentity: { documentId: "scene-cache", sourceRevision: 1 }
   };
-  const first = await buildModuleWorkspace(common);
+  const first = await buildModuleWorkspace({ ...common, presentationPolicy: { gateSymbolMode: "rectangle" } });
   const warm = await buildModuleWorkspace({ ...common, presentationPolicy: { gateSymbolMode: "rectangle" } });
   assert.equal(warm.scene, first.scene);
   const policy = { gateSymbolMode: "conventional" };

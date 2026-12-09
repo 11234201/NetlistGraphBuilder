@@ -50,6 +50,10 @@ await runBrowserTest(async ({ browser, url }) => {
   const arithmetic = await fixture("02_arith_expr");
   await page.locator("#fileInput").setInputFiles(file("arithmetic.v", `${arithmetic}\n${arithmetic.replace("module top", "module peer")}`));
   await add.waitFor();
+  await reveal(page.locator("#gateSymbolModeSelect"));
+  await page.locator("#gateSymbolModeSelect").selectOption("rectangle");
+  await page.locator("#settingsMenu > summary").click();
+  await mux.locator("rect.node-shape").waitFor();
   assert.equal(await canvas.locator("[data-operator-family]").count(), 4);
   assert.equal(await add.getAttribute("data-operator-status"), "verified");
   assert.match(await add.getAttribute("aria-label"), /self 34.*eval 35.*out 35/);

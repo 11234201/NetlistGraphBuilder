@@ -203,7 +203,7 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 
 ## 8.5 EDA Tcl 辅助接口（`ngb.tcl`）
 
-仓库的 `tools/eda/ngb.tcl` 提供可复用 Tcl 封装。Windows 离线包将它放在根目录，Linux v1.8.1 归档保留 `tools/eda/ngb.tcl`；经 CMake 默认安装后位于 `<安装前缀>/share/netlist_graph_builder/ngb.tcl`。该封装提供五个公共过程：
+仓库的 `tools/eda/ngb.tcl` 提供可复用 Tcl 封装。Windows 离线包将它放在根目录，Linux v1.8.2 归档保留 `tools/eda/ngb.tcl`；经 CMake 默认安装后位于 `<安装前缀>/share/netlist_graph_builder/ngb.tcl`。该封装提供五个公共过程：
 
 | Tcl 过程 | 作用 |
 | --- | --- |

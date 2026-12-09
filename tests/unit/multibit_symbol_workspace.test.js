@@ -35,6 +35,9 @@ function svgMount(ownerDocument) {
 
 function setup({ compare = false, left = mux, right = and, vector = false } = {}) {
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  state.presentationPolicy.gateSymbolMode = "rectangle";
+  state.compare.presentationPolicies.left.gateSymbolMode = "rectangle";
+  state.compare.presentationPolicies.right.gateSymbolMode = "rectangle";
   const workspaces = createWorkspaceServices();
   const log = createProcessLog();
   const documentId = "p8-document";

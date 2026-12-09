@@ -156,7 +156,7 @@ test("graph and svg render fixture module", async () => {
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
   const laidOut = (await layoutGraph(graph));
-  const svg = renderSchematicSvg(laidOut);
+  const svg = renderSchematicSvg(laidOut, { presentationPolicy: { gateSymbolMode: "rectangle" } });
 
   assert.ok(graph.nodes.some((node) => node.gateKind === "nand"));
   assert.ok(graph.nodes.some((node) => node.gateKind === "xor"));

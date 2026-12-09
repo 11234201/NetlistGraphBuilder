@@ -1,11 +1,11 @@
 # Netlist Graph Builder 完整使用教程
 
-本教程面向使用 **Netlist Graph Builder** 阅读结构化 Verilog 网表、受限 RTL 过程、多比特连接与表达式算子，以及离线浏览和分析 AIG 图的工程师。内容对应 `v1.8.1`，受限 RTL 功能已包含在 Windows / Linux 发布包中。完整教程拆分为 **9 份分册**，便于按主题查阅与维护。
+本教程面向使用 **Netlist Graph Builder** 阅读结构化 Verilog 网表、受限 RTL 过程、多比特连接与表达式算子，以及离线浏览和分析 AIG 图的工程师。内容对应 `v1.8.2`，受限 RTL 功能已包含在 Windows / Linux 发布包中。完整教程拆分为 **9 份分册**，便于按主题查阅与维护。
 
 - **网表默认布局与降级**：默认使用 `AnchorLayered`，失败时自动尝试一次 `ELK`。降级仅作用于本次操作。
 - **总线与算子跟做练习**：在 `Settings → Display → Connections` 切换 `Buses` / `Bits`，按 [第 3 章](guide/03-netlist-navigation-and-views.md) 的可粘贴示例核对 Split/Join 位序、表达式宽度和 GTECH 来源；Timing 区间核对见 [第 5 章](guide/05-timing-and-compare.md)。
 - **受限 RTL**：支持 `reg` / `logic` / `supply0` / `supply1` 声明、时序 `always/always_ff` 与组合 `always @*/always_comb` 原理图。向量 DFF 显示有证据的 `EN`、`ARST/SRST` 和复位值；声明初始化仅告警。可粘贴例子、符号与诊断核对步骤、循环/存储器等不支持范围见 [第 2 章受限 RTL 过程](guide/02-import-and-libraries.md#受限-rtl-过程)。
-- **升级与下载**：[v1.8.1 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.1) 提供 Windows ZIP、Linux TAR.GZ 及各自的 SHA-256 校验文件，解压与升级步骤见 [第 1 章](guide/01-getting-started.md)。旧 Simple 首选项会迁移；需要保留手工几何时请先导出 Golden，恢复规则见 [第 4 章](guide/04-layout-routing-and-adjust.md)。
+- **升级与下载**：[v1.8.2 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.2) 提供 Windows ZIP、Linux TAR.GZ 及各自的 SHA-256 校验文件，解压与升级步骤见 [第 1 章](guide/01-getting-started.md)。旧 Simple 首选项会迁移；需要保留手工几何时请先导出 Golden，恢复规则见 [第 4 章](guide/04-layout-routing-and-adjust.md)。
 - **独立 AIG 工作区**：使用本地离线 Graphviz（Viz.js / WASM）曲线布局，支持 ABC AIG DOT 与平坦两输入组合 BLIF、同页多份 AIG 切换、`.level` 层级与裕量报告、结构重汇聚与 XOR / XNOR / MUX 识别。
 - **通用源码单入口**：在仓库根目录直接执行 `./ngb`（Linux/macOS）或 `.\ngb.cmd`（Windows），无需 npm 自动探测 Node.js 18+ 或 Python 3.6+ 并原样透传参数，详见 [通用源码启动入口](UNIVERSAL_LAUNCHER.md)。
 - **Linux 单文件与构建**：关于 Linux 单文件二进制 `ngb`、CMake 嵌入构建与详细 Tcl 脚本说明，另见 [Linux 单文件启动器指南](LINUX_SINGLE_FILE_LAUNCHER.md)。

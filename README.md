@@ -4,14 +4,14 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 **Netlist Graph Builder** 是一个离线运行的结构化 Verilog 原理图与 AIG 逻辑分析工作台。无需商业 EDA GUI 或 Liberty（`.lib`）库即可浏览门级网表、多比特连接与表达式算子，搜索源对象、追踪连接、查看时序报告并对比两个模块。独立 AIG 工作区支持 ABC AIG DOT 和平坦两输入组合 BLIF。
 
-- **v1.8.1** 发布受限 RTL 过程原理图，修复紧凑连接预算下的拼接、嵌套复制与位宽保留，改进寄存器/逻辑门符号和低倍率端口名称显示。[下载 Windows / Linux 版](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.1) · [更新日志](CHANGELOG.md)
+- **v1.8.2** 将新工作区的门符号默认设为 `Conventional`，修复单元识别、层次导航、多比特寄存器排列及网表连接与路由诊断。[下载 Windows / Linux 版](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.2) · [更新日志](CHANGELOG.md)
 
 - **受限 RTL**：支持 `reg` / `logic` / `supply0` / `supply1` 声明及受限的时序、组合 `always`，可查看向量 DFF、复位/使能与组合 MUX/算子。不支持的过程整块停止转换，并在 `Log` 中说明原因；可粘贴示例、核对步骤和支持边界见 [受限 RTL 过程](docs/guide/02-import-and-libraries.md#受限-rtl-过程)。
 
 | 使用方式 | 下载或入口 | 首次启动 |
 | --- | --- | --- |
-| Windows 离线版 | [v1.8.1 ZIP](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.1/NetlistGraphBuilder-v1.8.1-win-x64.zip) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.1/NetlistGraphBuilder-v1.8.1-win-x64.zip.sha256) | 完整解压后双击 `NetlistGraphBuilder.exe`，保留同级 `app/` 与 `runtime/` |
-| Linux x64 离线版 | [v1.8.1 TAR.GZ](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.1/NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.1/NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz.sha256) | 解压后运行包内 `./ngb start --port 4173 --no-open` |
+| Windows 离线版 | [v1.8.2 ZIP](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.2/NetlistGraphBuilder-v1.8.2-win-x64.zip) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.2/NetlistGraphBuilder-v1.8.2-win-x64.zip.sha256) | 完整解压后双击 `NetlistGraphBuilder.exe`，保留同级 `app/` 与 `runtime/` |
+| Linux x64 离线版 | [v1.8.2 TAR.GZ](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.2/NetlistGraphBuilder-v1.8.2-linux-x64.tar.gz) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.2/NetlistGraphBuilder-v1.8.2-linux-x64.tar.gz.sha256) | 解压后运行包内 `./ngb start --port 4173 --no-open` |
 | 源码运行 | 仓库根目录；已有 Node.js 18+ 或 Python 3.6+ | `./ngb --no-open`；Windows 用 `.\ngb.cmd --no-open`，无需 `npm install` |
 
 首次使用按 [安装与界面总览](docs/guide/01-getting-started.md) 操作；阅读总线和算子从 [网表浏览教程](docs/guide/03-netlist-navigation-and-views.md) 开始，远程服务器使用 [SSH 工作台教程](docs/guide/08-remote-workbench-and-eda.md)。历次变更见 [CHANGELOG](CHANGELOG.md)。
@@ -99,7 +99,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 ### Windows 离线正式版（无需安装 Node.js）
 
-Windows 当前离线发布包为 `NetlistGraphBuilder-v1.8.1-win-x64.zip`，完整解压后双击运行 `NetlistGraphBuilder.exe`。程序在本机回环地址 `127.0.0.1` 启动服务并自动打开默认浏览器。使用期间请保留控制台启动窗口，按 `Ctrl+C` 或关闭窗口即可退出服务。
+Windows 当前离线发布包为 `NetlistGraphBuilder-v1.8.2-win-x64.zip`，完整解压后双击运行 `NetlistGraphBuilder.exe`。程序在本机回环地址 `127.0.0.1` 启动服务并自动打开默认浏览器。使用期间请保留控制台启动窗口，按 `Ctrl+C` 或关闭窗口即可退出服务。
 
 完整解压后保留 `app/`、`runtime/` 与 EXE 同级。EXE 在自己的进程中加载包内 CPython 和工作台资源，使用当前 Windows 用户的命名管道处理 `cmd`、`status` 和 `stop`。包内提供示例、使用指南、`ngb.tcl` 及 Python、ELK 和 Graphviz 的许可证。若默认端口 `4173` 已被占用，启动器会自动顺延寻找空闲端口。
 
@@ -111,12 +111,12 @@ npm run release:windows
 
 ### Linux 单文件启动器与 CMake 构建
 
-v1.8.1 Release 提供 `NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz` 和对应的 `.sha256`。压缩包内含单文件 ELF `ngb`、`ngb.tcl`、示例、教程与许可证。下载两个文件到同一目录后执行：
+v1.8.2 Release 提供 `NetlistGraphBuilder-v1.8.2-linux-x64.tar.gz` 和对应的 `.sha256`。压缩包内含单文件 ELF `ngb`、`ngb.tcl`、示例、教程与许可证。下载两个文件到同一目录后执行：
 
 ```bash
-sha256sum -c NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz.sha256
-tar -xzf NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz
-cd NetlistGraphBuilder-v1.8.1-linux-x64
+sha256sum -c NetlistGraphBuilder-v1.8.2-linux-x64.tar.gz.sha256
+tar -xzf NetlistGraphBuilder-v1.8.2-linux-x64.tar.gz
+cd NetlistGraphBuilder-v1.8.2-linux-x64
 chmod +x ngb
 ./ngb start --port 4173 --no-open
 ```
