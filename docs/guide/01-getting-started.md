@@ -54,11 +54,11 @@ Windows PowerShell 或 CMD 使用：
 
 ### Windows 离线版
 
-从 [v1.8.2 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.2) 下载 `NetlistGraphBuilder-v1.8.2-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
+从 [v1.8.3 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.3) 下载 `NetlistGraphBuilder-v1.8.3-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
 
 ```powershell
-Get-Content .\NetlistGraphBuilder-v1.8.2-win-x64.zip.sha256
-Get-FileHash .\NetlistGraphBuilder-v1.8.2-win-x64.zip -Algorithm SHA256
+Get-Content .\NetlistGraphBuilder-v1.8.3-win-x64.zip.sha256
+Get-FileHash .\NetlistGraphBuilder-v1.8.3-win-x64.zip -Algorithm SHA256
 ```
 
 1. 完整解压 ZIP 到独立目录。
@@ -70,12 +70,12 @@ Get-FileHash .\NetlistGraphBuilder-v1.8.2-win-x64.zip -Algorithm SHA256
 
 ### Linux 单文件启动器
 
-同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.2) 提供 `NetlistGraphBuilder-v1.8.2-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
+同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.3) 提供 `NetlistGraphBuilder-v1.8.3-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
 
 ```bash
-sha256sum -c NetlistGraphBuilder-v1.8.2-linux-x64.tar.gz.sha256
-tar -xzf NetlistGraphBuilder-v1.8.2-linux-x64.tar.gz
-cd NetlistGraphBuilder-v1.8.2-linux-x64
+sha256sum -c NetlistGraphBuilder-v1.8.3-linux-x64.tar.gz.sha256
+tar -xzf NetlistGraphBuilder-v1.8.3-linux-x64.tar.gz
+cd NetlistGraphBuilder-v1.8.3-linux-x64
 chmod +x ngb
 ./ngb start --port 4173 --no-open
 ```

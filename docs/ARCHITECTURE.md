@@ -278,7 +278,9 @@ ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的
 
 隐藏 assign 的活动视图在 fanout hub 之前为别名边附加 `routingNet`，以稳定的别名组名称标识布线身份；
 逻辑 `net`、显示标签与源图保持不变。Hub 分组与共享布局线网键消费该身份，仍按驱动节点隔离；
-常量赋值不合并独立信号。显式历史投影适配由 `preserveLegacyProjection` 控制。
+常量赋值不合并独立信号。同一逻辑常量驱动多个独立线网时，`constant_driver_projection.js`
+在 fanout hub 之前为各布线组派生独立的常量图元和出线锚点，保留逻辑边、常量 ObjectRef 与路径映射。
+显式历史投影适配由 `preserveLegacyProjection` 控制。
 
 活动 provider 的 Focused 查询沿共享 assign 别名索引解析 net 根，保留会话中的原始 canonical 名称。
 边界投影对完整图做一次索引查找扫描：若外部驱动已有输入边界，且同一物理 net 仍有范围外负载，

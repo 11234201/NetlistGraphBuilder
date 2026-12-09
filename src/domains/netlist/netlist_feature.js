@@ -162,6 +162,10 @@ function createProjectionMap(documentId, unitId, sourceGraph, visibleGraph) {
       projectionMap.set(node.id, sourceRef);
       continue;
     }
+    if (node.kind === "constant" && node.logicalNodeIds?.length) {
+      projectionMap.set(node.id, sourceRefById.get(node.logicalNodeIds[0]));
+      continue;
+    }
     if (node.logicalNodeIds?.length && node.ref?.name && ["input", "output"].includes(node.kind)) {
       projectionMap.set(node.id, createObjectRef({ documentId, unitId, kind: "port", localId: node.ref.name }));
       continue;

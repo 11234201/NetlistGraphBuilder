@@ -8,6 +8,7 @@ import { getSignalConnectionQuery } from "../../netlist/signal_connection_query.
 import { annotateGraphTiming } from "../../timing/timingAnnotation.js";
 import { omitUnroutedNets } from "./net_routing.js";
 import { projectAliasRoutingIdentity } from "./alias_routing_identity.js";
+import { projectConstantDrivers } from "./constant_driver_projection.js";
 import { findGraphNetEdges, resolveGraphSignalRange } from "./graph_object_refs.js";
 import { preserveAliasDriverAmbiguity } from "./reconvergence_scope.js";
 
@@ -139,6 +140,7 @@ export function resolveCellConfigRefreshView({ module, fullGraph, selectedNodeId
 export function applyWorkspaceGraphTransforms(graph, options = {}) {
   let result = omitUnroutedNets(graph, options.unroutedNets, options.fullGraph || graph);
   if (!options.preserveLegacyProjection) result = projectAliasRoutingIdentity(result, options.fullGraph || graph);
+  if (!options.preserveLegacyProjection) result = projectConstantDrivers(result);
   if (options.useFanoutHubs !== false) result = simplifyFanoutWithHubs(result);
   return result;
 }

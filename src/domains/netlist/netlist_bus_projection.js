@@ -6,8 +6,8 @@ import { getNetGroupKey } from "../../layout/layoutTopology.js";
 export const NETLIST_BUS_PROJECTION_VERSION = 5;
 
 export function projectNetlistPath(graph, path) {
-  if (!path || !graph.busProjection) return path;
-  const { displayNodeIds, displayEdgeIds } = graph.busProjection;
+  if (!path || !graph.busProjection && !graph.nodes.some(node => node.kind === "constant" && node.logicalNodeIds?.length)) return path;
+  const { displayNodeIds = {}, displayEdgeIds = {} } = graph.busProjection || {};
   const edgeIds = new Set([...path.edgeIds].flatMap((id) => Object.hasOwn(displayEdgeIds, id) ? displayEdgeIds[id] : [id]));
   const nodeIds = new Set([...path.nodeIds].map((id) => Object.hasOwn(displayNodeIds, id) ? displayNodeIds[id] : id));
   for (const edge of graph.edges) {

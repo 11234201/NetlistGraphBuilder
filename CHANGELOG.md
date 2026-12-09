@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+## [1.8.3] - 2026-12-09
+
+- 修复粘贴或导入含常量 assign 别名的网表时，独立线网共用常量出线口导致 AnchorLayered 报 `foreign-wire-overlap` 并回退到 ELK 的问题；独立线网使用各自的常量展示锚点，真实别名仍共享扇出。
+- 补充 Single / Compare、Buses / Bits、Focused、Adjust、高扇出及输入排列回归，并验证粘贴入口、原始 Worker 失败诊断和 Log / JSONL 导出。
+
 ## [1.8.2] - 2026-12-09
 
 - 新 Netlist 工作区的 `Gate symbols` 默认使用 `Conventional`；显式选择的 `Rectangles` 保持有效，旧会话缺失该设置时继续按矩形恢复。
