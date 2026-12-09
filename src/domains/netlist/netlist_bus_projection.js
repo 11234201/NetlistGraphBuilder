@@ -1,8 +1,9 @@
 import { isPreferredTimingRecord } from "../../timing/timing_records.js";
+import { getNetGroupKey } from "../../layout/layoutTopology.js";
 
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 3;
+export const NETLIST_BUS_PROJECTION_VERSION = 5;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection) return path;
@@ -129,6 +130,66 @@ export function projectNetlistBuses(graph, fullGraph = graph) {
   };
 }
 
+// A physical input pin cannot receive overlapping routes from different
+// source-owned trees. Bus projection handles multi-bit joins; this final
+// display projection also covers scalar Buses and individual Bits terminals.
+export function projectForeignTerminalJoins(graph, fullGraph = graph) {
+  const byTerminal = new Map();
+  for (const edge of graph.edges) {
+    const key = terminalKey(edge.target, edge.targetPin);
+    if (!byTerminal.has(key)) byTerminal.set(key, []);
+    byTerminal.get(key).push(edge);
+  }
+  const conflicts = [...byTerminal].filter(([, edges]) => edges.length > 1 &&
+    new Set(edges.map(getNetGroupKey)).size > 1).sort(([a], [b]) => compare(a, b));
+  if (!conflicts.length) return graph;
+
+  const byNode = new Map(graph.nodes.map(node => [node.id, node]));
+  const resolveTrunkNet = createBusTrunkNameResolver(fullGraph, graph);
+  const changes = new Map(), joins = [], trunks = [];
+  const displayEdgeIds = Object.fromEntries(Object.entries(graph.busProjection?.displayEdgeIds || {})
+    .map(([id, ids]) => [id, [...ids]]));
+  for (const [key, incoming] of conflicts) {
+    const [nodeId, pin] = JSON.parse(key), target = byNode.get(nodeId);
+    const id = `bus-join:${key}`, trunkId = `${id}:trunk`;
+    const sorted = [...incoming].sort((a, b) => compare(a.source, b.source) ||
+      compare(a.sourcePin, b.sourcePin) || compare(a.routingNet ?? a.net, b.routingNet ?? b.net) ||
+      compare(a.net, b.net) || compare(a.targetSequencePosition ?? 0, b.targetSequencePosition ?? 0) ||
+      compare(a.id, b.id));
+    const branchWidth = edge => validWidth(edge.busWidth) || validWidth(edge.signalSpan?.width) || 1;
+    const endpointWidth = target?.pinEndpoints?.find(endpoint => endpoint.pin === pin)?.width;
+    const portWidth = target?.portDescriptors?.find(port => port.pin === pin)?.busWidth;
+    const widths = sorted.map(branchWidth);
+    const width = validWidth(endpointWidth) || validWidth(portWidth) || widths.reduce((largest, current) => Math.max(largest, current), 1);
+    const commonNet = resolveTrunkNet(trunkId);
+    const taps = sorted.map((edge, index) => {
+      const branchPin = String(index + 1);
+      changes.set(edge, { ...edge, target: id, targetPin: branchPin });
+      for (const logicalId of edge.logicalEdgeIds || [edge.id]) {
+        const mapped = Object.hasOwn(displayEdgeIds, logicalId) ? displayEdgeIds[logicalId] : [edge.id];
+        displayEdgeIds[logicalId] = [...new Set([...mapped, trunkId])].sort(compare);
+      }
+      return { pin: branchPin, net: edge.net, signalLabel: edge.connectionLabel || edge.label || edge.net,
+        rangeLabel: formatTapRange(edge.signalSpan) };
+    });
+    const occurrencePath = target?.ref?.occurrencePath;
+    joins.push({ id, kind: "wiring", gateKind: "join", title: "Join", label: "Join", busWidth: width,
+      portDescriptors: [...taps.map((tap, index) => ({ pin: tap.pin, direction: "input", side: "left", busWidth: widths[index] })),
+        { pin: "out", direction: "output", side: "right", busWidth: width }],
+      busAdapter: { nodeId, pin, commonPin: "out", commonNet, taps },
+      ref: { name: id, displayName: "Join", ...(occurrencePath?.length ? { occurrencePath } : {}) } });
+    trunks.push({ id: trunkId, source: id, sourcePin: "out", target: nodeId, targetPin: pin,
+      net: commonNet, syntheticNet: true, label: `${width} bit`, busWidth: width,
+      logicalEdgeIds: [...new Set(sorted.flatMap(edge => edge.logicalEdgeIds || [edge.id]))].sort(compare),
+      busAdapterNodeId: id });
+  }
+  return { ...graph, nodes: [...graph.nodes, ...joins], edges: [...graph.edges.map(edge => changes.get(edge) || edge), ...trunks],
+    busProjection: { version: NETLIST_BUS_PROJECTION_VERSION,
+      displayNodeIds: graph.busProjection?.displayNodeIds || {}, displayEdgeIds } };
+}
+
+function validWidth(width) { return Number.isSafeInteger(width) && width > 0 ? width : null; }
+
 function wholePortRange(node) {
   if (node.kind !== "input" && node.kind !== "output" || node.ref?.bitIndex !== undefined) return null;
   const range = node.ref?.range;
@@ -189,7 +250,7 @@ function mergeCellTerminals(node, aliases) {
 
   function logicalPinWidth(descriptor) {
     const endpoint = endpointByPin.get(descriptor.pin);
-    const width = endpoint?.width ?? descriptor.busWidth ?? 1;
+    const width = endpoint?.width ?? terminalDescriptorWidth(descriptor);
     return (endpoint?.connectionRepetitions || []).reduce((bits, repeat) => bits * repeat.count, width);
   }
 }
@@ -251,7 +312,7 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph) {
   let resolveTrunkNet;
   const widths = new Map();
   for (const [id, node] of nodesByDisplayId) {
-    widths.set(id, new Map((node.portDescriptors || []).map((port) => [port.pin, port.busWidth || 1])));
+    widths.set(id, new Map((node.portDescriptors || []).map((port) => [port.pin, terminalDescriptorWidth(port)])));
   }
   const terminalWidth = (nodeId, pin) => widths.get(nodeId)?.get(pin) || nodesByDisplayId.get(nodeId)?.busWidth || 1;
   for (const edge of edges) {
@@ -336,6 +397,13 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph) {
   }
 }
 
+function terminalDescriptorWidth(port) {
+  for (const width of [port.busWidth, port.actualWidth, port.formalWidth]) {
+    if (Number.isSafeInteger(width) && width > 0) return width;
+  }
+  return 1;
+}
+
 function annotateInputSourceSpans(node, edges, fullGraph) {
   if (node?.kind !== "input") return null;
   const { range, parentName, name, displayName, rootDisplayName, bitIndex } = node.ref || {};
@@ -379,24 +447,28 @@ function planWholePortFanout(span, width, edges) {
   return { carrier, taps };
 }
 
-function createBusTrunkNameResolver(fullGraph) {
+function createBusTrunkNameResolver(...graphs) {
   const reserved = new Set();
   const reserve = (name) => {
     if (typeof name === "string" && (name.startsWith("bus-join:") || name.startsWith("bus-split:"))) reserved.add(name);
   };
-  for (const edge of fullGraph.edges) {
-    reserve(edge.net);
-    reserve(edge.signalSpan?.signalId);
+  for (const graph of graphs) {
+    for (const edge of graph.edges) {
+      reserve(edge.net);
+      reserve(edge.signalSpan?.signalId);
+    }
+    for (const name of Object.values(graph.signalConnections?.signalIds || {})) reserve(name);
+    for (const name of graph.unroutedNets || []) reserve(name);
   }
-  for (const name of Object.values(fullGraph.signalConnections?.signalIds || {})) reserve(name);
-  for (const name of fullGraph.unroutedNets || []) reserve(name);
   return (trunkId) => {
-    if (!reserved.has(trunkId)) return trunkId;
+    if (!reserved.has(trunkId)) { reserved.add(trunkId); return trunkId; }
     // Each adapter owns its suffix sequence, so probes across all adapters
     // are bounded by the number of conflicting source names.
     let suffix = 1;
     while (reserved.has(`${trunkId}:display:${suffix}`)) suffix += 1;
-    return `${trunkId}:display:${suffix}`;
+    const name = `${trunkId}:display:${suffix}`;
+    reserved.add(name);
+    return name;
   };
 }
 

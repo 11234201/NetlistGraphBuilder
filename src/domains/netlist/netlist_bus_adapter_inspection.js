@@ -10,25 +10,54 @@ export function inspectNetlistBusAdapter(graph, node) {
   }
 
   const split = node.gateKind === "split";
+  const scalar = node.busWidth === 1;
   const terminal = byId.get(adapter.nodeId);
   const portRange = ["input", "output"].includes(terminal?.kind) ? terminal.ref?.range : null;
   const formalRange = terminal?.portDescriptors?.find(port => port.pin === adapter.pin)?.formalRange;
   // When the instance connection resizes the bus, its actual lanes are not the formal pin's whole range.
-  const range = portRange || (formalRange?.width === node.busWidth ? formalRange :
+  const range = scalar ? null : portRange || (formalRange?.width === node.busWidth ? formalRange :
     { msb: node.busWidth - 1, lsb: 0, width: node.busWidth });
-  const commonBits = range.width === node.busWidth ? formatRange(range.msb, range.lsb) : null;
+  const terminalBits = scalar ? scalarTerminalBitRange(terminal, adapter.pin) : null;
+  const scalarBits = scalar ? adapter.taps.map(tap => terminalBits || scalarBitRange(graph, edgeByPin.get(tap.pin))) : [];
+  const commonBits = scalar
+    ? scalarBits.length > 0 && scalarBits.every(bits => bits && bits === scalarBits[0]) ? scalarBits[0] : null
+    : range.width === node.busWidth ? formatRange(range.msb, range.lsb) : null;
   const rows = [
     makeRow(adapter.commonPin, commonBits, edgeByPin.get(adapter.commonPin), byId, split),
-    ...adapter.taps.map(tap => {
+    ...adapter.taps.map((tap, index) => {
       const edge = edgeByPin.get(tap.pin);
-      return makeRow(tap.pin, getTapBits(edge, range, split), edge, byId, !split, tap.signalLabel);
+      return makeRow(tap.pin, scalar ? scalarBits[index] : getTapBits(edge, range, split),
+        edge, byId, !split, tap.signalLabel);
     })
   ];
   return {
     kind: node.kind,
-    summary: [["Kind", split ? "Bus Split" : "Bus Join"], ["Label", node.label], ["Bus width", `${node.busWidth} bits`]],
+    summary: [["Kind", scalar ? "Signal Join" : split ? "Bus Split" : "Bus Join"], ["Label", node.label],
+      [scalar ? "Width" : "Bus width", `${node.busWidth} ${scalar ? "bit" : "bits"}`]],
     busMapping: { kind: node.gateKind, rows }
   };
+}
+
+function scalarTerminalBitRange(terminal, pin) {
+  const descriptor = terminal?.portDescriptors?.find(port => port.pin === pin);
+  const endpoint = terminal?.pinEndpoints?.find(candidate => candidate.pin === pin);
+  const range = descriptor?.formalRange;
+  // Bits slots retain the complete formal range and their connection position.
+  // Only equal widths prove a direct mapping into that range.
+  if (range?.width > 1 && range.width === descriptor.actualWidth &&
+      Number.isSafeInteger(range.msb) && Number.isSafeInteger(range.lsb) &&
+      Number.isSafeInteger(endpoint?.sequenceIndex) && endpoint.sequenceIndex >= 0 && endpoint.sequenceIndex < range.width) {
+    const index = range.msb + Math.sign(range.lsb - range.msb) * endpoint.sequenceIndex;
+    return formatRange(index, index);
+  }
+  return null;
+}
+
+function scalarBitRange(graph, edge) {
+  const span = edge?.signalSpan;
+  const declared = graph.signalConnections?.signalRanges?.[span?.signalId];
+  return declared?.width > 1 && span?.width === 1 && Number.isSafeInteger(span.left) && span.left === span.right
+    ? formatRange(span.left, span.right) : null;
 }
 
 function makeRow(pin, bits, edge, byId, input, signalLabel) {

@@ -9,7 +9,7 @@ import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
 import { getNetlistSymbolGeometryKey } from "../domains/netlist/netlist_symbol_strategy.js";
 import {
-  NETLIST_BUS_PROJECTION_VERSION, projectNetlistBuses, projectNetlistPath
+  NETLIST_BUS_PROJECTION_VERSION, projectNetlistBuses, projectForeignTerminalJoins, projectNetlistPath
 } from "../domains/netlist/netlist_bus_projection.js";
 import { createWorkspaceArtifactKey, workspaceArtifactReference } from "./workspaceArtifactCache.js";
 import { DEFAULT_FOCUSED_VIEW_POLICY } from "../foundation/view_policy.js";
@@ -124,7 +124,7 @@ export function buildModuleWorkspace(options) {
     providerInstance: workspaceArtifactReference(layoutProvider),
     moduleName: module?.name || null,
     preserveLegacyProjection,
-    connectionProjection: useBusProjection ? NETLIST_BUS_PROJECTION_VERSION : null,
+    connectionProjection: preserveLegacyProjection ? null : NETLIST_BUS_PROJECTION_VERSION,
     symbolGeometry: getNetlistSymbolGeometryKey(fullGraph, presentationPolicy),
     viewMode,
     coneRootNodeId,
@@ -186,7 +186,8 @@ export function buildModuleWorkspace(options) {
       unroutedNets: graphOverrides?.unroutedNets,
       useFanoutHubs,
     }),
-    project: (result) => useBusProjection ? projectNetlistBuses(result.visibleGraph, result.fullGraph) : result.visibleGraph,
+    project: (result) => preserveLegacyProjection ? result.visibleGraph : projectForeignTerminalJoins(
+      useBusProjection ? projectNetlistBuses(result.visibleGraph, result.fullGraph) : result.visibleGraph, result.fullGraph),
     measure: (graph) => layoutProvider?.measurementContract === MEASURED_GRAPH_CONTRACT
       ? measureNetlistGraph(graph, { cellPinPitch: layoutPolicy?.spacing?.cellPinPitch,
         cellSpacing: layoutPolicy?.spacing?.cellSpacing,

@@ -86,6 +86,30 @@ async function position(provider, graph, gateSymbolMode) {
 
 const providers = [new MeasuredAnchorLayoutProvider(), new MeasuredElkLayoutProvider({ elkFactory: () => new Elk() })];
 for (const provider of providers) {
+  test(`${provider.id} draws verified scalar RTL bitwise expressions as conventional gates without moving terminals`, async () => {
+    for (const [operator, family] of [["&", "AND"], ["|", "OR"], ["^", "XOR"]]) {
+      const source = projectNetlistBuses(graphFor(`module m(input a,b,output y); assign y=a${operator}b; endmodule`));
+      const expression = source.nodes.find(item => item.operatorInfo?.origin === "expression");
+      assert.equal(resolveNetlistNodeSymbol({ ...expression, hasExplicitTitle: true }, "conventional").shape, "rectangle");
+      assert.equal(resolveNetlistNodeSymbol({ ...expression, hasExplicitLabel: true }, "conventional").shape, "rectangle");
+      const before = JSON.stringify(source);
+      const rectangle = await position(provider, source, "rectangle");
+      const conventional = await position(provider, source, "conventional");
+      assert.deepEqual(geometry(conventional), geometry(rectangle));
+      assert.equal(getNetlistSymbolGeometryKey(source, policy("rectangle")),
+        getNetlistSymbolGeometryKey(source, policy("conventional")));
+      const primitive = display(conventional, "conventional").byNode(expression.id);
+      assert.equal(primitive.attributes["data-operator-family"], family);
+      assert.equal(primitive.attributes["data-symbol-shape"], "gate");
+      assert.match(primitive.attributes.class, /gate-conventional/);
+      assert.ok(primitive.children.some(item => item.attributes?.class === "node-shape" && item.tag === "path") ||
+        primitive.children.some(item => item.children?.some(child => child.attributes?.class === "node-shape" && child.tag === "path")));
+      assert.equal(display(rectangle, "rectangle").byNode(expression.id).attributes["data-symbol-shape"], "rectangle");
+      for (const pin of ["A", "B"]) assertPinContact(conventional, display(conventional, "conventional"), expression.id, pin, "left");
+      assert.equal(JSON.stringify(source), before);
+    }
+  });
+
   test(`${provider.id} draws and routes known u3/u5 selectors to the top in both modes`, async () => {
     const config = parseCellConfig(await fixture("01_vector_mux_cell_config.json"));
     const source = graphFor(await fixture("01_vector_mux.v"), { cellConfig: config });
@@ -343,7 +367,7 @@ test("compact rules include verified arithmetic shifts, vector XNOR/NOT and exac
     });
     assert.deepEqual(symbols, [
       ["SSHL", "circle", "<<<"], ["SSHR", "circle", ">>>"], ["XNOR", "circle", "~^"],
-      ["NOT", "circle", "~"], ["AND", "rectangle", "&"]
+      ["NOT", "circle", "~"], ["AND", mode === "conventional" ? "gate" : "rectangle", "&"]
     ]);
     assert.equal(resolveNetlistNodeSymbol(node(upstream, "cell:us"), mode).shape, "circle");
     assert.equal(resolveNetlistNodeSymbol(node(upstream, "cell:ux"), mode).shape, "circle");

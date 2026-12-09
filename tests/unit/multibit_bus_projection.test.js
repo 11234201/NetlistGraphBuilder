@@ -5,10 +5,14 @@ import { normalizeGraphAliases } from "../../src/analysis/aliasNormalizer.js";
 import { inspectGraphNet } from "../../src/analysis/graphInspector.js";
 import { findGraphNetEdges, resolveGraphSignalRange } from "../../src/domains/netlist/graph_object_refs.js";
 import { inspectNetlistBusAdapter } from "../../src/domains/netlist/netlist_bus_adapter_inspection.js";
-import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
+import { projectForeignTerminalJoins, projectNetlistBuses, projectNetlistPath } from "../../src/domains/netlist/netlist_bus_projection.js";
 import { applyWorkspaceGraphTransforms, buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
+import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
+import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
+import { validateLayoutGraph } from "../../src/layout/layoutValidator.js";
 
 const source = await readFile(new URL("../fixtures/multibit/01_vector_mux.v", import.meta.url), "utf8");
 const concatSource = await readFile(new URL("../fixtures/multibit/04_concat_replicate.v", import.meta.url), "utf8");
@@ -33,6 +37,135 @@ test("bus projection bundles adjacent lanes and inserts only needed terminal ada
   assert.deepEqual(findGraphNetEdges(projected, joinOutput.net), [joinOutput]);
   for (const edge of logical.edges) assert.ok(projected.busProjection.displayEdgeIds[edge.id].length > 0);
   assert.deepEqual(logical, original);
+});
+
+test("Buses separates multiple full-width assign drivers at an expression input before AnchorLayered routing", async () => {
+  const module = parseVerilog(`module m(input [16:0] a,b,c,output [16:0] y);
+    wire [16:0] t; assign t=a; assign t=b; assign y=t&c; endmodule`).modules[0];
+  const full = buildWorkspaceGraph(module, { connectionMode: "bus" });
+  const visible = applyWorkspaceGraphTransforms(full);
+  const before = structuredClone(visible);
+  const projected = projectNetlistBuses(visible, full);
+  assert.equal(projectForeignTerminalJoins(projected, full), projected);
+  const expression = projected.nodes.find(node => node.operatorInfo?.origin === "expression");
+  assert.equal(expression.portDescriptors.find(port => port.pin === "A").actualWidth, 17);
+  const join = projected.nodes.find(node => node.busAdapter?.nodeId === expression.id && node.busAdapter.pin === "A");
+  assert.equal(join.busWidth, 17);
+  assert.deepEqual(projected.edges.filter(edge => edge.target === join.id).map(edge => edge.source).sort(),
+    ["input:a", "input:b"]);
+  assert.deepEqual(projected.edges.filter(edge => edge.target === expression.id && edge.targetPin === "A")
+    .map(edge => edge.source), [join.id]);
+  const permuted = projectNetlistBuses({ ...visible, nodes: visible.nodes.toReversed(), edges: visible.edges.toReversed() }, full);
+  assert.deepEqual(permuted.nodes.find(node => node.id === join.id).busAdapter, join.busAdapter);
+  assert.deepEqual(visible, before);
+  const provider = getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID);
+  assert.equal(provider.id, "native-layered");
+  const workspace = await buildModuleWorkspace({ module, layoutProvider: provider,
+    presentationPolicy: { connectionMode: "bus", gateSymbolMode: "conventional" } });
+  assert.equal(workspace.graph.layoutProvider, provider.id);
+  assert.equal(workspace.graph.layoutStatus, "routed");
+  assert.deepEqual(validateLayoutGraph(workspace.graph), []);
+  assert.ok(workspace.graph.diagnostics.some(diagnostic => diagnostic.code === "net-interval-multiple-drivers"));
+});
+
+test("scalar Buses and vector Bits project multi-driver input pins without losing paths or diagnostics", async () => {
+  const provider = getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID);
+  for (const [connectionMode, range] of [["bus", ""], ["bits", "[1:0] "]]) {
+    let branchOrder;
+    for (const drivers of ["assign t=a; assign t=b;", "assign t=b; assign t=a;"]) {
+      const module = parseVerilog(`module m(input ${range}a,b,c,output ${range}y);
+        wire ${range}t; ${drivers} assign y=t&c; endmodule`).modules[0];
+      const full = buildWorkspaceGraph(module, { connectionMode });
+      const visible = applyWorkspaceGraphTransforms(full);
+      const displayInput = connectionMode === "bus" ? projectNetlistBuses(visible, full) : visible;
+      const before = structuredClone(displayInput);
+      const projected = projectForeignTerminalJoins(displayInput, full);
+      const expressions = projected.nodes.filter(node => node.operatorInfo?.origin === "expression");
+      const joins = projected.nodes.filter(node => node.busAdapter && expressions.some(expression =>
+        expression.id === node.busAdapter.nodeId) && node.busAdapter.pin.startsWith("A"));
+      assert.equal(joins.length, connectionMode === "bus" ? 1 : 2, connectionMode);
+      const ordered = [];
+      for (const join of joins) {
+        const incoming = projected.edges.filter(edge => edge.target === join.id)
+          .sort((a, b) => Number(a.targetPin) - Number(b.targetPin));
+        const trunk = projected.edges.find(edge => edge.id === `${join.id}:trunk`);
+        assert.equal(join.busWidth, 1, join.id);
+        assert.ok(join.portDescriptors.every(port => port.busWidth === 1), join.id);
+        assert.deepEqual(incoming.map(edge => {
+          const source = projected.nodes.find(node => node.id === edge.source);
+          return source.ref?.parentName || source.ref?.name;
+        }), ["a", "b"]);
+        assert.deepEqual([trunk.source, trunk.target, trunk.targetPin],
+          [join.id, join.busAdapter.nodeId, join.busAdapter.pin]);
+        assert.equal(trunk.syntheticNet, true);
+        assert.equal(join.busAdapter.commonNet, trunk.net);
+        const path = projectNetlistPath(projected, { edgeIds: new Set(incoming.flatMap(edge =>
+          edge.logicalEdgeIds || [edge.id])), nodeIds: new Set(incoming.map(edge => edge.source)) });
+        assert.ok(path.edgeIds.has(trunk.id));
+        assert.ok(path.nodeIds.has(join.id));
+        assert.ok(findGraphNetEdges(projected, incoming[0].net).includes(trunk));
+        const inspection = inspectNetlistBusAdapter(projected, join);
+        assert.deepEqual(inspection.summary[0], ["Kind", "Signal Join"]);
+        assert.deepEqual(inspection.summary[2], ["Width", "1 bit"]);
+        const bits = connectionMode === "bits" ? `[${join.busAdapter.pin.match(/\d+/)?.[0]}]` : null;
+        assert.deepEqual(inspection.busMapping.rows.map(row => row.bits), [bits, bits, bits]);
+        ordered.push([join.busAdapter.pin, incoming.map(edge => [edge.source, edge.targetPin])]);
+      }
+      ordered.sort(([a], [b]) => a.localeCompare(b));
+      if (branchOrder) assert.deepEqual(ordered, branchOrder, `${connectionMode}: assign order`);
+      else branchOrder = ordered;
+      const permutedInput = { ...displayInput, nodes: displayInput.nodes.toReversed(), edges: displayInput.edges.toReversed() };
+      const permuted = projectForeignTerminalJoins(permutedInput, full);
+      assert.deepEqual(permuted.nodes.filter(node => joins.some(join => join.id === node.id)).map(node => node.busAdapter)
+        .sort((a, b) => a.pin.localeCompare(b.pin)),
+      joins.map(node => node.busAdapter).sort((a, b) => a.pin.localeCompare(b.pin)));
+      assert.deepEqual(displayInput, before);
+      const workspace = await buildModuleWorkspace({ module, layoutProvider: provider,
+        presentationPolicy: { connectionMode, gateSymbolMode: "conventional" } });
+      assert.equal(workspace.graph.layoutProvider, provider.id, connectionMode);
+      assert.equal(workspace.graph.layoutStatus, "routed", connectionMode);
+      assert.deepEqual(validateLayoutGraph(workspace.graph), [], connectionMode);
+      assert.ok(workspace.graph.diagnostics.some(diagnostic => ["net-multiple-drivers", "net-interval-multiple-drivers"]
+        .includes(diagnostic.code)), connectionMode);
+    }
+  }
+});
+
+test("Bits Signal Join inspection maps branches to the declared common port indices", () => {
+  for (const [formalRange, expected] of [["9:8", ["[9]", "[8]"]], ["8:9", ["[8]", "[9]"]]]) {
+    const design = parseVerilog(`module child(input [${formalRange}] d,output [${formalRange}] z);
+      assign z=d; endmodule
+      module m(input [1:0] a,b,output [1:0] y); wire [1:0] t;
+      assign t=a; assign t=b; child u(.d(t),.z(y)); endmodule`);
+    const full = buildWorkspaceGraph(design.modules.find(module => module.name === "m"),
+      { moduleLibrary: design.modules, connectionMode: "bits" });
+    const visible = applyWorkspaceGraphTransforms(full);
+    const before = structuredClone(visible);
+    const projected = projectForeignTerminalJoins(visible, full);
+    for (const [pin, bits, net] of [["d{1}", expected[0], "t[1]"], ["d{0}", expected[1], "t[0]"]]) {
+      const join = projected.nodes.find(node => node.busAdapter?.nodeId === "cell:u" && node.busAdapter.pin === pin);
+      assert.ok(join);
+      const rows = inspectNetlistBusAdapter(projected, join).busMapping.rows;
+      assert.deepEqual(rows.map(row => row.bits), [bits, bits, bits]);
+      assert.deepEqual(rows.slice(1).map(row => row.net), [net, net]);
+    }
+    assert.deepEqual(visible, before);
+  }
+});
+
+test("post-projection Join net avoids names already occupied in the display graph", () => {
+  const joinId = 'bus-join:["cell:consumer","A"]', trunkId = `${joinId}:trunk`;
+  const graph = { nodes: [{ id: "input:a", kind: "input" }, { id: "input:b", kind: "input" },
+    { id: "cell:consumer", kind: "cell", portDescriptors: [{ pin: "A", busWidth: 1 }] },
+    { id: "cell:other", kind: "cell" }],
+  edges: [{ id: "a", source: "input:a", sourcePin: "a", target: "cell:consumer", targetPin: "A", net: "t" },
+    { id: "b", source: "input:b", sourcePin: "b", target: "cell:consumer", targetPin: "A", net: "t" },
+    { id: "existing", source: "input:a", sourcePin: "a", target: "cell:other", targetPin: "A",
+      net: trunkId, syntheticNet: true }] };
+  const full = { ...graph, edges: graph.edges.slice(0, 2) };
+  const projected = projectForeignTerminalJoins(graph, full);
+  assert.equal(projected.edges.find(edge => edge.id === trunkId).net, `${trunkId}:display:1`);
+  assert.deepEqual(graph.edges[2].net, trunkId);
 });
 
 test("escaped logical nets and projected Join outputs keep separate selectable identities", () => {
@@ -195,6 +328,7 @@ test("whole buses preserve compact edges and scalar inputs reuse their graph", (
   assert.ok(!projected.nodes.some(({ kind }) => kind === "wiring"));
   const scalar = makeGraph("module t(input a,output y); BUF g(.A(a),.Y(y)); endmodule");
   assert.equal(projectNetlistBuses(scalar), scalar);
+  assert.equal(projectForeignTerminalJoins(scalar), scalar);
 });
 
 test("bus projection counts compact source widths and repetitions instead of display slots", () => {

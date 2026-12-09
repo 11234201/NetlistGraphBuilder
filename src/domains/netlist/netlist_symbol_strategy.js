@@ -7,6 +7,8 @@ const authoritativeSources = new Set(["module-definition", "user-config", "libra
 const compactOperators = new Set(["ADD", "SUB", "MUL", "DIV", "MOD", "POW", "LT", "LE", "GT", "GE", "EQ", "NE", "EQX", "NEX",
   "SHL", "SHR", "SSHL", "SSHR"]);
 const compactVectorBitwise = new Set(["AND", "OR", "XOR", "XNOR", "NOT"]);
+const scalarRtlGates = new Map([["AND", "and"], ["OR", "or"], ["XOR", "xor"],
+  ["LOGIC_AND", "and"], ["LOGIC_OR", "or"]]);
 const operatorFamilies = new Set(SUPPORTED_OPERATOR_FAMILIES);
 const compactPortPitch = 16;
 const minimumCircleSize = 46;
@@ -42,6 +44,12 @@ export function resolveNetlistNodeSymbol(node, mode = "rectangle", info = node.o
   if ((family !== "MUX" && (authoritativeSources.has(info.semanticSource) || authoritativeSources.has(node.inferenceSource))) ||
       (conventionalGates.has(node.gateKind) && node.cellClass !== "operator" && provenance !== "rtl")) {
     return { shape: conventionalGate ? "gate" : "rectangle" };
+  }
+  if (conventional && provenance === "rtl" && resolvedGeometry && scalarRtlGates.has(family) &&
+      !node.hasExplicitTitle && !node.hasExplicitLabel &&
+      operatorResultWidth(info) === 1 && info.ports?.length &&
+      info.ports.every(port => (port.actualWidth ?? port.formalWidth) === 1)) {
+    return { shape: "gate", family, gateKind: scalarRtlGates.get(family), notation: info.symbol || getOperatorDisplaySymbol(family) };
   }
   const compact = (premapped || provenance === "rtl") && (compactOperators.has(family) ||
     (compactVectorBitwise.has(family) && operatorResultWidth(info) > 1));

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Elk from "../../vendor/elkjs-0.11.1/lib/elk.bundled.js";
 import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
+import { conventionalGateOutline } from "../../src/domains/netlist/conventional_gate_shape.js";
 import { createNetlistNodePrimitive } from "../../src/domains/netlist/netlist_scene_presentation.js";
 import { getNetlistSymbolGeometryKey, prepareNetlistSymbolGeometry } from "../../src/domains/netlist/netlist_symbol_strategy.js";
 import { resolveOperatorProfile } from "../../src/infer/operator_profiles.js";
@@ -15,6 +16,25 @@ import { parseVerilog } from "../../src/parser/verilogParser.js";
 const all = item => [item, ...(item.children || []).flatMap(child => child.tag ? all(child) : [])];
 const base = gateKind => ({ id: "cell:gate", kind: "cell", gateKind, label: "original_instance", x: 40, y: 30, width: 160, height: 80,
   ports: [{ pin: "A", direction: "input", side: "left", x: 0, y: 30 }, { pin: "Y", direction: "output", side: "right", x: 160, y: 40 }] });
+
+test("Conventional gate outlines quantize fractional bounds for inferred cells and RTL expressions", async () => {
+  const module = parseVerilog("module m(input a,b,output y); assign y=a&b; endmodule").modules[0];
+  const workspace = await buildModuleWorkspace({ module, layoutProvider: getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID),
+    presentationPolicy: { connectionMode: "bus", gateSymbolMode: "conventional" } });
+  const rtl = workspace.graph.nodes.find(node => node.operatorInfo?.origin === "expression");
+  for (const node of [base("and"), rtl]) {
+    const fractional = { ...node, x: 1.23456789, y: 2.3456789,
+      width: node.width + 0.98765432, height: node.height + 0.111111 };
+    const outline = conventionalGateOutline(fractional, "and");
+    assert.equal(outline.outerLeft, 1.2);
+    assert.equal(outline.width, Math.round(fractional.width * 10) / 10);
+    assert.equal(outline.mid, 2.3 + Math.round(fractional.height * 10) / 20);
+    const primitive = createNetlistNodePrimitive(fractional, { gateSymbolMode: "conventional" });
+    const shape = all(primitive).find(child => child.attributes?.class === "node-shape" && child.tag === "path");
+    assert.ok(shape.attributes.d.startsWith(`M ${outline.left} ${outline.top} `));
+    assert.ok(!shape.attributes.d.includes("1.23456789"));
+  }
+});
 
 test("XOR/XNOR secondary arcs stay inside measured bounds and participate in selection outlines", () => {
   for (const gateKind of ["xor", "xnor"]) {

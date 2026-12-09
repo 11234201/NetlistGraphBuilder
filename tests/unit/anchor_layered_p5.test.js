@@ -72,6 +72,60 @@ test('elk_native final validator rejects corrupt routes without repair or tolera
   assert.throws(()=>validateRoutes(diagonal),/wrong-port-access|non-orthogonal-route/);
 });
 
+test('elk_native foreign overlap identifies both physical routes and bounded geometry',()=>{
+  const graph={nodes:[
+    {id:'a',x:0,y:0,width:40,height:40,ports:[{id:'ao',side:'EAST',x:40,y:20,anchor:{x:0,y:0}}]},
+    {id:'b',x:0,y:80,width:40,height:40,ports:[{id:'bo',side:'EAST',x:40,y:20,anchor:{x:0,y:0}}]},
+    {id:'d',x:0,y:160,width:40,height:40,ports:[{id:'do',side:'EAST',x:40,y:20,anchor:{x:0,y:0}}]},
+    {id:'c',x:140,y:40,width:40,height:40,ports:[{id:'ci',side:'WEST',x:0,y:20,anchor:{x:0,y:0}}]}
+  ],edges:[
+    {id:'ac',physicalNetId:'na',sourcePortId:'ao',targetPortId:'ci',points:[
+      {x:40,y:20},{x:80,y:20},{x:80,y:60},{x:140,y:60}]},
+    {id:'bc',physicalNetId:'nb',sourcePortId:'bo',targetPortId:'ci',points:[
+      {x:40,y:100},{x:90,y:100},{x:90,y:60},{x:140,y:60}]},
+    {id:'dc',physicalNetId:'nd',sourcePortId:'do',targetPortId:'ci',points:[
+      {x:40,y:180},{x:100,y:180},{x:100,y:60},{x:140,y:60}]}
+  ]};
+  const before=structuredClone(graph);
+  const capture=(edges)=>{
+    try{validateRoutes({...graph,edges});assert.fail('overlap must fail');}
+    catch(error){
+      assert.equal(error.code,'foreign-wire-overlap');
+      return error.diagnostic;
+    }
+  };
+  const diagnostic=capture(graph.edges);
+  assert.deepEqual(diagnostic.entityIds,['ac','bc']);
+  assert.equal(diagnostic.detail,'sharedPort=target;segments=[[80,60,140,60],[90,60,140,60]]');
+  for(const order of [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]])
+    assert.deepEqual(capture(order.map(index=>graph.edges[index])),diagnostic);
+  assert.deepEqual(graph,before);
+});
+
+test('elk_native overlap diagnostics retain short vertical segments indexed on both axes',()=>{
+  const graph={nodes:[
+    {id:'s1',x:0,y:5.1,width:10,height:10,ports:[{id:'s1o',side:'EAST',x:10,y:5,anchor:{x:0,y:0}}]},
+    {id:'s2',x:0,y:35,width:10,height:10,ports:[{id:'s2o',side:'EAST',x:10,y:5,anchor:{x:0,y:0}}]},
+    {id:'t1',x:100,y:5,width:10,height:10,ports:[{id:'t1i',side:'WEST',x:0,y:5,anchor:{x:0,y:0}}]},
+    {id:'t2',x:100,y:-5,width:10,height:10,ports:[{id:'t2i',side:'WEST',x:0,y:5,anchor:{x:0,y:0}}]}
+  ],edges:[
+    {id:'a',physicalNetId:'na',sourcePortId:'s1o',targetPortId:'t1i',points:[
+      {x:10,y:10.1},{x:40,y:10.1},{x:40,y:10},{x:100,y:10}]},
+    {id:'b',physicalNetId:'nb',sourcePortId:'s2o',targetPortId:'t2i',points:[
+      {x:10,y:40},{x:40,y:40},{x:40,y:0},{x:100,y:0}]}
+  ]};
+  for(const edges of [graph.edges,[...graph.edges].reverse()])assert.throws(()=>validateRoutes({...graph,edges}),error=>{
+    assert.equal(error.code,'foreign-wire-overlap');
+    assert.deepEqual(error.diagnostic.entityIds,['a','b']);
+    assert.equal(error.diagnostic.detail,'sharedPort=none;segments=[[40,10.1,40,10],[40,40,40,0]]');
+    return true;
+  });
+});
+
+test('elk_native validation honors cancellation before sorting or accepting an empty graph',()=>{
+  assert.throws(()=>validateRoutes({nodes:[],edges:[]},{signal:AbortSignal.abort()}),{name:'AbortError'});
+});
+
 test('elk_native fixed W/E self-hyperloops reserve margins before BK and restore immutable routes',()=>{
   for(const sameSide of [false,true])for(const shared of [false,true]){
     const input={nodes:[{id:'a',width:60,height:60,ports:[

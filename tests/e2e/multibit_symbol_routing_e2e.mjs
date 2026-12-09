@@ -207,6 +207,20 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.deepEqual(vector.errors, []);
   await vector.page.close();
 
+  const scalar = await open();
+  await importNetlist(scalar.page, "rtl_scalar_gates.v", `module rtl_scalar_gates(input a,b,output y_and,y_or,y_xor);
+    assign y_and=a&b; assign y_or=a|b; assign y_xor=a^b; endmodule`);
+  for (const mode of ["rectangle", "conventional"]) {
+    if (mode === "conventional") await select(scalar.page, "#gateSymbolModeSelect", mode);
+    for (const family of ["AND", "OR", "XOR"]) {
+      const operator = scalar.canvas.locator(`[data-operator-family="${family}"]`);
+      await operator.locator(`${mode === "rectangle" ? "rect" : "path"}.node-shape`).waitFor();
+      assert.equal(await operator.getAttribute("data-symbol-shape"), mode === "rectangle" ? "rectangle" : "gate");
+    }
+  }
+  assert.deepEqual(scalar.errors, []);
+  await scalar.page.close();
+
   for (const provider of [DEFAULT_LAYOUT_PROVIDER_ID, "elk-layered"]) {
     const { page, canvas, errors } = await open();
     const peer = gateMuxSource.replace("module top", "module peer");

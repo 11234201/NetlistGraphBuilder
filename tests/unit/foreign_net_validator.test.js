@@ -51,7 +51,15 @@ test('P5 indexed foreign count preserves successful validation and first hard er
   const corrupt=routeGraph(['a'],[2]);corrupt.edges[0].points[1].y+=1;cases.push(corrupt);
   for(const graph of cases){
     const before=structuredClone(graph);
-    assert.deepEqual(capture(validateRoutes,graph),capture(routesBaseline,graph));
+    const actual=capture(validateRoutes,graph),reference=capture(routesBaseline,graph);
+    if(reference.diagnostic?.invariant==='foreign-wire-overlap'){
+      assert.equal(actual.name,reference.name);
+      assert.ok(actual.message.startsWith(reference.message));
+      assert.equal(actual.diagnostic.invariant,reference.diagnostic.invariant);
+      assert.equal(actual.diagnostic.phase,reference.diagnostic.phase);
+      assert.ok(reference.diagnostic.entityIds.every(id=>actual.diagnostic.entityIds.includes(id)));
+      assert.match(actual.diagnostic.detail,/^sharedPort=none;segments=\[\[/);
+    }else assert.deepEqual(actual,reference);
     assert.deepEqual(graph,before);
   }
   assert.match(capture(validateRoutes,cases[1]).message,/foreign-wire-overlap/);

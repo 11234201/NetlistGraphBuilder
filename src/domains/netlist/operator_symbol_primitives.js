@@ -1,6 +1,7 @@
 import { getLeafDisplayName } from "../../layout/nodeGeometry.js";
 import { svgElement, svgText } from "../../render/svg_scene_renderer.js";
 import { resolvePositionedNetlistNodeSymbol } from "./netlist_symbol_strategy.js";
+import { conventionalGateOutline, createConventionalGateShape } from "./conventional_gate_shape.js";
 
 const controls = new Set(["clock", "enable", "reset", "set", "select", "shift"]);
 const multiOutput = new Set(["FA", "HA", "ADDC", "TADD"]);
@@ -17,7 +18,7 @@ export const OPERATOR_SYMBOL_LIMITS = Object.freeze({ ports: 256, summaryPorts: 
  */
 export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.operatorInfo, gateSymbolMode = "rectangle", symbolPolicy } = {}) {
   if (!node || !operatorInfo) return null;
-  const { family, shape, notation, selectSide, geometryUnverified } = symbolPolicy
+  const { family, shape, gateKind, notation, selectSide, geometryUnverified } = symbolPolicy
     ?? resolvePositionedNetlistNodeSymbol(node, gateSymbolMode, operatorInfo);
   if (!family) return null;
   if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !(node.width > 0) || !(node.height > 0)) {
@@ -41,6 +42,7 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.oper
     : statusLabel && !pinLabels ? operatorInfo.originalType || node.subtitle || symbol : symbol;
   const caption = baseCaption + (statusLabel && !pinLabels ? ` · ${statusLabel}` : "");
   const compact = shape === "circle";
+  const gate = shape === "gate";
   const trapezoid = shape === "trapezoid";
   const triangle = shape === "triangle";
   const reduction = shape === "reduction";
@@ -48,17 +50,18 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.oper
   const captionX = node.x + node.width * (triangle ? 0.34 : reduction ? 0.35 : 0.5);
   const captionY = node.y + (triangle ? node.height * 0.47 : shallowStorage ? node.height * 0.25 : compact ? node.height / 2 : trapezoid || reduction ? node.height / 2 - 4 : 20);
   const captionWidth = triangle ? node.width * 0.48 : reduction || trapezoid ? node.width * 0.55 : node.width - 18;
-  const captions = compact ? [compactCaption(node, caption, captionX, captionY)]
+  const captions = gate ? [text("gate-kind", caption, node.x + node.width / 2, node.y + node.height / 2 + 4,
+    node.width * 0.7)] : compact ? [compactCaption(node, caption, captionX, captionY)]
     : [text("gate-kind", caption, captionX, captionY, captionWidth, "middle", shallowStorage || triangle && node.height < 64
       ? { style: `font-size: ${round(node.height / (triangle ? 7 : 6))}px` } : {})];
-  if (!compact && node.label) {
+  if (!compact && !gate && node.label) {
     const labelY = triangle ? node.y + node.height * 0.65 : shallowStorage ? node.y + node.height * 0.5 : reduction || trapezoid ? captionY + 15
       : node.y + (pinLabels ? node.height * 0.62 : Math.min(37, node.height * 0.63));
     captions.push(text("node-label", getLeafDisplayName(node.label), captionX, labelY,
       pinLabels ? node.width * 0.5 : captionWidth, "middle", shallowStorage ? { style: `font-size: ${round(node.height / 7)}px` } : {}));
   }
   const widthLabelY = node.y + node.height - 6 - (trapezoid ? muxSlopeInset(node.height) : 0);
-  const labels = compact || pinLabels ? [] : [
+  const labels = compact || gate || pinLabels ? [] : [
     ...(widthLabel ? [text(triangle ? "node-meta operator-width-summary" : "node-meta", triangle
       ? `${width(ports.find(port => port.direction === "output")?.formalWidth ?? ports.find(port => port.direction === "output")?.actualWidth)}-bit`
       : widthLabel, node.x + node.width * (triangle ? 0.17 : 0.5),
@@ -73,8 +76,10 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.oper
     boundedText(node.label),
     pinLabels && boundedText(operatorInfo.originalType), widthLabel, resetSummary,
     ...controlLabels.map(label => label.text)].filter(Boolean).join("; ");
+  const outline = gate ? Object.freeze(conventionalGateOutline(node, gateKind)) : null;
   return Object.freeze({ family, status, statusLabel, shape, conventional, symbol, widthLabel, accessibleLabel, pinLabels, pinDecorations,
-    body: createBody(node, family, shape, conventional, ports), captions: Object.freeze(captions), labels: Object.freeze(labels) });
+    outline, body: outline ? createConventionalGateShape(outline) : createBody(node, family, shape, conventional, ports),
+    captions: Object.freeze(captions), labels: Object.freeze(labels) });
 }
 
 function compactCaption(node, value, x, y) {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createOfflineReleaseTestServer, runBrowserTest } from "./browser_test_session.mjs";
+import { NETLIST_BUS_PROJECTION_VERSION } from "../../src/domains/netlist/netlist_bus_projection.js";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -127,7 +128,7 @@ await runBrowserTest(async ({ browser, url }) => {
   await save.click();
   const golden = JSON.parse(await readFile(await (await downloaded).path(), "utf8"));
   assert.equal(golden.version, 5);
-  assert.deepEqual(golden.projection, { connectionMode: "bus", version: 3 });
+  assert.deepEqual(golden.projection, { connectionMode: "bus", version: NETLIST_BUS_PROJECTION_VERSION });
   assert.equal(golden.layoutOptions.display.presentationPolicy.connectionMode, "bus");
 
   await page.locator("#moduleBackButton").evaluate((element) => element.click());

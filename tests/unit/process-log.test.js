@@ -3,6 +3,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { createProcessLog, filterProcessLogEntries } from "../../src/app/processLog.js";
 import { LOG_DETAIL_LIMITS } from "../../src/foundation/log_details.js";
+import { PhaseError } from "../../src/layout/anchor_layered/protocol.js";
 
 test("process log keeps a fixed-capacity ordered buffer", () => {
   let tick = 0;
@@ -83,6 +84,21 @@ test("error snapshots preserve stack, cause and provider diagnostics without ret
   entry.details.error.diagnostic.entityIds.push("caller");
   log.entries()[0].details.error.diagnostic.entityIds.push("reader");
   assert.deepEqual(log.entries()[0].details.error.diagnostic.entityIds, ["cell:a"]);
+});
+
+test("P5 overlap details and both edge IDs survive Process Log details and JSONL", () => {
+  const error = new PhaseError("p5", "foreign-wire-overlap", ["edge:b", "edge:a"],
+    "sharedPort=target;segments=[[10,20,30,20],[15,20,30,20]]");
+  const log = createProcessLog();
+  const entry = log.append({ level: "warning", phase: "layout", message: "AnchorLayered fallback", details: {
+    operation: "layout.provider", code: "layout.provider-failed", provider: "native-layered",
+    fallbackProvider: "elk-layered", documentId: "document:primary", documentRevision: 1,
+    requestId: 7, outcome: "fallback", error
+  } });
+  assert.equal(entry.details.error.stack, error.stack);
+  assert.deepEqual(entry.details.error.diagnostic.entityIds, ["edge:a", "edge:b"]);
+  assert.equal(entry.details.error.diagnostic.detail, error.diagnostic.detail);
+  assert.deepEqual(JSON.parse(log.toJsonLines()), entry);
 });
 
 test("diagnostics are recursively redacted, bounded and safe for cyclic or hostile values", () => {

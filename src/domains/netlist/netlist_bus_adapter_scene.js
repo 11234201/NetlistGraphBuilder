@@ -32,7 +32,7 @@ export function createBusAdapterPrimitive(node, attributes) {
     return [svgElement("g", { "data-tap-pin": port.pin, "data-tap-range": tap.rangeLabel, "data-bus-tap-net": tap.net }, branch)];
   });
   const rail = svgElement("path", { class: "node-shape", d: `M ${railX} ${railTop} V ${railBottom}`, "stroke-linecap": "round" });
-  const label = `${split ? "Bus taps" : "Bus join"}; ${busWidth}-bit bus`;
+  const label = busWidth === 1 ? "Signal join; 1 bit" : `${split ? "Bus taps" : "Bus join"}; ${busWidth}-bit bus`;
   const commonLead = horizontalLead(round(x + common.x), railX, commonY, common.busWidth);
   const commonConnection = busAdapter.commonNet ? svgElement("g", { "data-bus-common-net": busAdapter.commonNet }, [
     commonLead,
