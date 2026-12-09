@@ -17,6 +17,20 @@ export function normalizeNetlistPresentationPolicy(value) {
   });
 }
 
+export function resolveNetlistNodeTimingClass(node) {
+  const timing = node.timing;
+  if (!timing) return "";
+  const isPort = ["input", "output", "focus-input", "focus-output"].includes(node.kind);
+  const slack = isPort && !Number.isFinite(timing.worstSlack) ? timing.slack : timing.worstSlack;
+  const threshold = Number.isFinite(timing.slackThreshold) ? timing.slackThreshold : 0;
+  const critical = typeof timing.isCritical === "boolean" ? timing.isCritical : Number.isFinite(slack) && slack < threshold;
+  return critical ? "timing-critical" : "timing-annotated";
+}
+
+export function hasHierarchyPinTargets(node) {
+  return node?.kind === "cell" && Boolean(node.referencedModuleName || node.gateKind === "blackbox");
+}
+
 // Use the provider that produced this graph, including automatic fallback.
 // Every measured forest component already has its own connected geometry.
 // Older stored geometry without complete physical routes retains its display.

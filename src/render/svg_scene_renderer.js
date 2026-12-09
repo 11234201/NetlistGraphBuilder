@@ -9,13 +9,15 @@ export function createSvgScene(value) {
   if (typeof value.readEdges !== "function" || typeof value.readNodes !== "function") {
     throw new Error("SVG scene requires lazy edge and node readers");
   }
-  return Object.freeze({
+  const scene = {
     ...value,
     bounds: Object.freeze({ width: value.bounds.width, height: value.bounds.height }),
     ariaLabel: String(value.ariaLabel || "Diagram"),
     edgeCount: normalizeCount(value.edgeCount, "edgeCount"),
     nodeCount: normalizeCount(value.nodeCount, "nodeCount")
-  });
+  };
+  if (typeof scene.readDisplayScene === "function") Object.defineProperty(scene, "displayScene", { get: scene.readDisplayScene });
+  return Object.freeze(scene);
 }
 
 export function createProgressiveSvgSceneRenderPlan(scene) {

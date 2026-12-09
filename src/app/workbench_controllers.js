@@ -51,6 +51,11 @@ import { createWorkbenchSearchScope } from "./workbench_search_scope.js";
 import { createCompareSearchNavigation } from "./compare_search_navigation.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { attachPinHierarchyNavigation } from "./pin_hierarchy_workbench.js";
+import { createWorkspacePresentation } from "./workspace_presentation.js";
+import { createRendererPreference } from "./renderer_preference.js";
+import { writeProcessLogSafely } from "./processLog.js";
+import { createCanvasViewportHost } from "../render/canvas/canvas_viewport_host.js";
+import { reportWorkspaceRenderFailure } from "./workspace_render_failure.js";
 
 export function createViewSessionBridges(state, sessions, onDispatch) {
   const options = { state, sessions, onDispatch, getDocumentId: () => state.document?.documentId || null };
@@ -60,6 +65,78 @@ export function createViewSessionBridges(state, sessions, onDispatch) {
 // Declarative composition. Each adapter owns its explicit legacy capabilities.
 export function createWorkbenchControllers({ state, getElements, services, routeAction = (_name, action, args) => action(...args) }) {
   const actions = Object.create(null);
+  let structure, pathCommand;
+  const mountFor = side => {
+    const elements = getElements();
+    return side === "left" ? elements.leftMount : side === "right" ? elements.rightMount : elements.mount;
+  };
+  const sideOf = target => target === mountFor("left") ? "left" : target === mountFor("right") ? "right" : null;
+  function readViewportData(target) {
+    const side = sideOf(target);
+    return { transform: side ? state.compare.transforms[side] : state.transform,
+      isDisplayed: Boolean(side) === state.compare.active, context: {
+      side, view: side ? "compare" : "single", documentId: state.document?.documentId,
+      documentRevision: state.document?.sourceRevision, sessionId: side ? `compare:${side}` : "single:primary"
+    } };
+  }
+  function scheduleAdjustedDrag({ target, graph, isCurrent, commit, preview }) {
+    const request = services.renderGeneration.current();
+    const current = () => request.isCurrent() && isCurrent();
+    const context = { ...readViewportData(target).context, moduleName: graph.moduleName,
+      provider: graph.layoutProvider, requestId: request.id, outcome: "retained-workspace" };
+    actions.runAfterNextPaint(async () => {
+      try {
+        if (current()) await commit(current);
+      } catch (error) {
+        if (current()) reportWorkspaceRenderFailure(error, context, services);
+      } finally {
+        preview?.clear();
+      }
+    });
+  }
+  const refreshMountedBackend = target => {
+    onWorkspaceMounted(target);
+    if (state.compare.active) {
+      actions.applyCompareHighlights();
+      actions.applyCompareTransforms();
+    } else actions.applyTransform();
+  };
+  const presentation = createWorkspacePresentation({
+    createCanvasHost: createCanvasViewportHost,
+    readPreference: () => rendererPreference.read(),
+    logProcess: (...args) => services.logProcess(...args),
+    readViewportData,
+    onBackendReplacement: refreshMountedBackend
+  });
+  const rendererPreference = createRendererPreference({
+    readUrl: () => getElements().rendererSelect?.ownerDocument.location.search || "",
+    readControl: () => getElements().rendererSelect,
+    needsBackend: presentation.needsBackend,
+    readViews() {
+      const request = services.renderGeneration.current();
+      return (state.compare.active ? ["left", "right"] : [null]).flatMap(side => {
+        const target = mountFor(side);
+        const graph = side ? state.compare.graphs[side] : state.graph;
+        const scene = side ? state.compare.scenes[side] : state.scene;
+        if (!scene || !presentation.isMounted(target, graph)) return [];
+        return [{ target, workspace: { graph, scene }, isCurrent: request.isCurrent, renderSignal: request.signal }];
+      });
+    },
+    stage: (views, isCurrent, options) => presentation.stage(views, isCurrent, error => {
+      if (isCurrent()) writeProcessLogSafely(services.logProcess, "error", "render", "Renderer change failed", {
+        operation: "render.backend.select", code: "render.backend-select-failed", error,
+        documentId: state.document?.documentId, preference: options.preference
+      });
+    }, options),
+    refresh: refreshMountedBackend,
+    setStatus: (...args) => services.setStatus(...args)
+  });
+  actions.setRendererPreference = async preference => {
+    const selected = await rendererPreference.set(preference);
+    return state.compare.active
+      ? { preference: selected, backends: { A: presentation.backend(mountFor("left")), B: presentation.backend(mountFor("right")) } }
+      : { preference: selected, backend: presentation.backend(mountFor(null)) };
+  };
   const navigatePin = attachPinHierarchyNavigation({ actions, services, readDocumentElement: () => getElements().canvas,
     readContext(side) {
       if (state.compare.active !== Boolean(side)) return null;
@@ -99,7 +176,6 @@ export function createWorkbenchControllers({ state, getElements, services, route
     hideResults: () => { getElements().searchResults.hidden = true; }
   });
   const renderCompletion = createRemoteRenderCompletion();
-  let structure, pathCommand;
   actions.runPathCommand = job => pathCommand(job);
   actions.runNetlistAnalysisCommand = job => structure.command(job);
   const netRouting = createNetRoutingBridge({
@@ -132,6 +208,22 @@ export function createWorkbenchControllers({ state, getElements, services, route
       occurrencePath: occurrence?.occurrencePath });
     services.netlistFeature.pathIndex(full).query({ ...query, enabled: true });
   }
+  function onWorkspaceMounted(mount) {
+    if (mount === getElements().mount && !state.compare.active) {
+      const selected = services.singleViewSession?.readState().selectedObjectRef;
+      const displayedNode = findGraphNodeById(state.graph, state.selectedNodeId);
+      paintSchematicSelection(mount, displayedNode?.id || state.selectedNodeId, state.selectedNet,
+        { edgeIds: state.selectedNet ? findGraphNetEdges(state.graph, state.selectedNet).map(edge => edge.id) : [],
+          ...findGraphPinSelection(state.graph, displayedNode?.id, selected?.terminalId),
+          ...(selected && selected.kind !== "net" ? {
+            nodeIds: findGraphNodesByName(state.graph, selected.kind, selected.localId, selected.occurrencePath).map(node => node.id)
+          } : {}) });
+      if (!selected || (selected.kind === "wiring" && !findGraphNodeById(state.fullGraph, state.selectedNodeId))) {
+        actions.renderSelection(displayedNode);
+      }
+    }
+    structure?.refresh(mount);
+  }
   const wire = (owner, factory, ports) => factory({
     state: createLegacyPort(() => state, ports.state, {
       writable: true,
@@ -141,8 +233,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
     }),
     elements: createLegacyPort(getElements, ports.elements),
     services: createLegacyPort(() => services, ports.services),
-    ...(owner === "canvas" ? { navigatePin } : {}),
-    ...(owner === "compare-canvas" ? { readTerminalCenteringScope: () => compareTerminalCenteringScope(state.compare) } : {}),
+    ...(owner === "canvas" ? { navigatePin, scheduleAdjustedDrag } : {}),
+    ...(owner === "compare-canvas" ? { scheduleAdjustedDrag, readTerminalCenteringScope: () => compareTerminalCenteringScope(state.compare) } : {}),
     ...(owner === "history" ? { refreshCompareSelection: () => actions.refreshCompareSelection() } : {}),
     ...(owner === "search-navigation" ? { compareSearch, acceptExpressionResult: searchScope.acceptsSingleExpression } : {}),
     ...(owner === "golden" ? { validateSavedPath,
@@ -186,20 +278,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
       logConnectionSummaryFailure: details => logInspectionWarning(state, services,
         "Connection summary unavailable for selected signal", details),
       inspectAnalysis: (side, id) => structure?.inspect(side, id) } : {}),
-    ...(owner === "workspace-render" ? { mounted(mount) {
-      if (mount === getElements().mount && !state.compare.active) {
-        const selected = services.singleViewSession?.readState().selectedObjectRef;
-        const displayedNode = findGraphNodeById(state.graph, state.selectedNodeId);
-        paintSchematicSelection(mount, displayedNode?.id || state.selectedNodeId, state.selectedNet,
-          { edgeIds: state.selectedNet ? findGraphNetEdges(state.graph, state.selectedNet).map(edge => edge.id) : [],
-            ...findGraphPinSelection(state.graph, displayedNode?.id, selected?.terminalId),
-            ...(selected && selected.kind !== "net" ? { nodeIds: findGraphNodesByName(state.graph, selected.kind, selected.localId, selected.occurrencePath).map(node => node.id) } : {}) });
-        if (!selected || (selected.kind === "wiring" && !findGraphNodeById(state.fullGraph, state.selectedNodeId))) {
-          actions.renderSelection(displayedNode);
-        }
-      }
-      structure?.refresh(mount);
-    } } : {}),
+    ...(owner === "workspace-render" ? { mounted: onWorkspaceMounted, presentation } : {}),
+    ...(owner === "compare-workspace" ? { presentation } : {}),
     ...(owner === "cell-config" ? { present: (action) => routeAction("presentCellConfig", action, []) } : {})
   });
   const controllers = [
@@ -223,6 +303,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
   }
   queueMicrotask(() => {
     const elementTarget = getElements();
+    rendererPreference.bind();
     for (const [side, mount] of [["left",elementTarget.leftMount],["right",elementTarget.rightMount]])
       mount?.addEventListener("pointerdown", () => services.compareViewSessions.setActiveSide(side));
     for (const [owner, , ports] of controllers) {

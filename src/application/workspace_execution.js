@@ -33,8 +33,12 @@ export function createWorkspaceExecution({ jobs, artifacts }) {
         let presentation;
         try {
           presentation = await preparePresentation(results);
-          if (!active) return;
-          if (!presentation || !results.every((result) => jobs.isCurrent(result.context))) { abort(); return; }
+          if (!active || !results.every((result) => jobs.isCurrent(result.context))) {
+            presentation?.discard?.();
+            if (active) abort();
+            return;
+          }
+          if (!presentation) { abort(); return; }
           // Install all prepared views before publishing any artifact or query.
           if (presentation.install && !presentation.install()) { abort(); return; }
         } catch (error) { fail(error, "render"); return; }

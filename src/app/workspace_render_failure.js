@@ -13,7 +13,7 @@ export function presentationFailureContext(options, state, provider) {
     jobId: jobContext?.jobId,
     sessionId: jobContext?.sessionId,
     ...(!jobContext && jobContexts && { jobs: Object.entries(jobContexts).map(([side, job]) => ({ side, jobId: job.jobId, sessionId: job.sessionId })) }),
-    setting: presentationCandidate?.setting || "gateSymbolMode",
+    ...(presentationCandidate && { setting: presentationCandidate.setting || "gateSymbolMode" }),
     gateSymbolMode: presentationCandidate?.presentationPolicy.gateSymbolMode,
     ...(presentationCandidate?.setting === "connectionMode" && { connectionMode: presentationCandidate.presentationPolicy.connectionMode }),
     outcome: "retained-workspace"

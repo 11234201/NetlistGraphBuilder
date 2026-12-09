@@ -5,10 +5,15 @@
  */
 export function createRenderGeneration() {
   let revision = 0;
+  let controller = new AbortController();
 
   function begin() {
+    const previous = controller;
     revision += 1;
-    return capture(revision);
+    controller = new AbortController();
+    const request = capture(revision);
+    previous.abort();
+    return request;
   }
 
   function current() {
@@ -18,6 +23,7 @@ export function createRenderGeneration() {
   function capture(expectedRevision) {
     return Object.freeze({
       id: expectedRevision,
+      signal: controller.signal,
       isCurrent: () => expectedRevision === revision,
       guard: (callback) => (...args) => expectedRevision === revision ? callback(...args) : undefined
     });

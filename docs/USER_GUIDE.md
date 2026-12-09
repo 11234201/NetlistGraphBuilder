@@ -24,7 +24,7 @@
 | [5. Timing 时序标注与 Compare 双模块对比](guide/05-timing-and-compare.md) | NGB Timing Format v1.0、总线/切片 Timing 练习、最差记录汇总及冲突诊断、全局显示策略、层级隔离、Compare 配对与同步、连接模式的作用范围和差异高亮 |
 | [6. Show Path 路径追踪与逻辑级数](guide/06-show-path.md) | 跨 Netlist（Single/Compare）与 AIG 的多起点/多终点路径抽取、最短/最长逻辑级数报告（`Auto starts` / `Auto ends` / `From this start` / `Object levels`）、与 `Focused` 联动裁剪、Golden v5 保存、带摘要与 Compare 单侧导出 SVG、实战复现示例 |
 | [7. AIG 工作区完整指南](guide/07-aig-workspace.md) | DOT/BLIF 导入与同页多份 AIG 切换、Search-first 预筛选、`.level` 层级与裕量报告、图元与 BLIF 名称映射（`Names`）、`Logic View` / `Standard` 与连接/叠加层高亮、AIG `Focused`、重收敛与 XOR/XNOR/MUX 逻辑块识别、点相关查询、容量边界与动手练习 |
-| [8. SSH 远程工作台、命令行启动器与 EDA/Tcl 集成](guide/08-remote-workbench-and-eda.md) | SSH 配对与服务器文件、终端 REPL、182 条命令与 5 个简写、总线区间选择/连接检查练习、跨进程 `cmd` 与异步任务、启动/停止、`ready` 协议及 `ngb.tcl` |
+| [8. SSH 远程工作台、命令行启动器与 EDA/Tcl 集成](guide/08-remote-workbench-and-eda.md) | SSH 配对与服务器文件、终端 REPL、183 条命令与 5 个简写、总线区间选择/连接检查练习、跨进程 `cmd` 与异步任务、启动/停止、`ready` 协议及 `ngb.tcl` |
 | [9. Process Log、终端日志、推荐工作流与常见问题](guide/09-logging-workflows-and-faq.md) | 浏览器 `Process Log` 与 `Diagnostics`（11 Phase、脱敏、JSONL 导出）、终端磁盘日志（轮转与 14 天清理）、六套典型工程推荐工作流、网表/Timing/Compare/Golden/界面/AIG 完整常见问题排查 |
 
 ---

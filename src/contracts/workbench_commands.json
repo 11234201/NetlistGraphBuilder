@@ -78,6 +78,7 @@
 {"name":"display aliases","syntax":"display aliases <on|off>","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"enums":{"0":["on","off"]},"modes":["Single","Compare"]},
 {"name":"display hubs","syntax":"display hubs <on|off>","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"enums":{"0":["on","off"]},"modes":["Single","Compare"]},
 {"name":"display symbols","syntax":"display symbols <rectangle|conventional>","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"enums":{"0":["rectangle","conventional"]},"modes":["Single","Compare"]},
+{"name":"display renderer","syntax":"display renderer <auto|svg|canvas>","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"enums":{"0":["auto","svg","canvas"]},"modes":["Single","Compare"]},
 {"name":"layout providers","syntax":"layout providers","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0],"modes":["Single","Compare"]},
 {"name":"layout provider","syntax":"layout provider <ID>","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"modes":["Single","Compare"]},
 {"name":"layout spacing","syntax":"layout spacing [--wire <值>] [--cell <值>]","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0],"options":["wire","cell"],"modes":["Single","Compare"]},

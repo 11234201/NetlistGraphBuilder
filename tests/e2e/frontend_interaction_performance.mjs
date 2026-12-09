@@ -9,14 +9,20 @@ import { DEFAULT_AIG_VIEW_STYLE } from "../../src/domains/aig/aig_presentation.j
 import { sanitizeLogDetails } from "../../src/foundation/log_details.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 import { runBrowserTest } from "./browser_test_session.mjs";
-import { focusWholeCanvasTarget, installCanvasBaselineObserver, measureWholeMount } from "./canvas_baseline_observer.mjs";
+import { connectCanvasBenchmarkHost, focusWholeCanvasTarget, installCanvasBaselineObserver,
+  measureCanvasHitIndex, measureWholeMount } from "./canvas_baseline_observer.mjs";
 import { installInteractionObserver } from "./interaction_observer.mjs";
 import { startInteractionTrace } from "./interaction_trace.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const canvasBaseline = process.env.NGB_CANVAS_BASELINE === "1";
-const outputDirectory = canvasBaseline ? "canvas_perf_baseline" : "";
+const paired = process.env.NGB_CANVAS_BACKEND_PAIR === "1";
+const renderer = process.env.NGB_CANVAS_BACKEND || "svg";
+assert.ok(["svg", "canvas"].includes(renderer), "NGB_CANVAS_BACKEND must be svg or canvas");
+const renderers = paired ? ["svg", "canvas"] : [renderer];
+const canvasOutput = paired || renderer === "canvas" ? "phase2_canvas_2d_perf" : "canvas_perf_baseline";
+const outputDirectory = canvasBaseline ? canvasOutput : "";
 const artifacts = resolve(process.env.NGB_INTERACTION_ARTIFACTS || `${root}/dc_runs/${outputDirectory}/interaction-${Date.now()}`);
 const runs = integer("NGB_INTERACTION_RUNS", 5, 1, 20);
 const clicks = integer("NGB_INTERACTION_CLICKS", 20, 2, 100);
@@ -33,10 +39,11 @@ const defaultCases = canvasBaseline
 const cases = (process.env.NGB_INTERACTION_CASES || defaultCases).split(",");
 const report = { measurementVersion: 2, browser: null, provider, runs, clicks, gestureMs, trace, detailMode, baseline, diagnosticCss, samples: [], errors: [], baselineViolations: [],
   measurement: "Real pointer/wheel input. Selection feedback/details measured at the second animation frame after pointerdown (presentation proxy, not exact pixel latency). Gesture frames exclude preparation and settlement. No CPU profiler attached." };
-if (canvasBaseline) Object.assign(report, { measurementVersion: 3, canvasBaseline, os: { platform: platform(), release: release(), arch: arch() },
+if (canvasBaseline) Object.assign(report, { measurementVersion: 4, canvasBaseline, paired, renderers, cases,
+  os: { platform: platform(), release: release(), arch: arch() },
   loadAverageAtStart: loadavg(),
   warmupRuns: 1, viewMode: "whole", noCollapse: true,
-  mountMeasurement: "Whole workspace commit entry to completed render callback; a fresh browser context for each round.",
+  mountMeasurement: "Whole workspace render entry (including detached Canvas preparation) to completed render callback; a fresh browser context for each backend and round.",
   heapMeasurement: "Peak observed renderer JS heap sampled on animation frames; post-GC DOM and JS heap independently recorded." });
 await mkdir(artifacts, { recursive: true });
 
@@ -125,7 +132,10 @@ try {
   report.status = report.baselineViolations.length ? "baseline-with-violations" : "passed";
 } catch (error) { report.status = "failed"; report.failure = error.stack; process.exitCode = 1; }
 finally {
-  if (canvasBaseline) report.loadAverageAtEnd = loadavg();
+  if (canvasBaseline) {
+    report.loadAverageAtEnd = loadavg();
+    report.summary = summarizeCanvasResults();
+  }
   await writeFile(`${artifacts}/report.json`, JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ status: report.status, artifacts }));
 }
@@ -136,75 +146,133 @@ async function runCanvasBaseline(browser, url) {
     const input = await scenario(name);
     assert.ok(!input.aig, "Canvas baseline cases must use Netlist inputs");
     const sourceSha256 = createHash("sha256").update(input.text).digest("hex");
-    for (let run = -1; run < runs; run++) {
-      console.log(JSON.stringify({ name, run, status: "RUNNING" }));
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
-      const page = await context.newPage();
-      const pageErrors = [];
-      let phase = "startup", readProbeFailure;
-      page.on("pageerror", (error) => pageErrors.push(error));
-      page.on("requestfailed", (request) => {
-        if (request.url().endsWith("/src/app/workspace_render_controller.js")) {
-          pageErrors.push(new Error(`Mount instrumentation failed: ${request.failure()?.errorText}`));
+    rounds: for (let run = -1; run < runs; run++) {
+      const order = paired && run % 2 !== 0 ? [...renderers].reverse() : renderers;
+      for (const requestedBackend of order) {
+        const failure = await runBaselineRound({ browser, url, input, name, run, requestedBackend, sourceSha256 });
+        if (failure) { failures.push(failure); break rounds; }
+      }
+      if (paired && run >= 0) {
+        const [first, second] = report.samples.slice(-2);
+        if (first.selection.target !== second.selection.target || first.netSelection.target !== second.netSelection.target) {
+          const error = new Error(`Paired node or net target changed in ${name}`);
+          first.status = second.status = "FAILED";
+          const failure = sanitizeLogDetails({ name, run, status: "FAILED", phase: "selection", provider,
+            operation: "benchmark.canvas-baseline", code: "benchmark.canvas-pair-target-mismatch", error,
+            targets: [first, second].map(sample => ({ backend: sample.backend,
+              node: sample.selection.target, net: sample.netSelection.target })) });
+          report.errors.push(failure);
+          console.error(JSON.stringify(failure));
+          failures.push(error);
+          break rounds;
         }
-      });
-      try {
-        readProbeFailure = await installCanvasBaselineObserver(page);
-        await page.addInitScript(installInteractionObserver);
-        const cdp = await context.newCDPSession(page);
-        await cdp.send("Performance.enable");
-        await page.goto(url);
-        await page.locator("#schematicMount svg").waitFor();
-        await selectLayoutProvider(page);
-        phase = "mount";
-        const mount = await measureWholeMount(page, input);
-        assert.equal(mount.provider, provider);
-        assert.ok(mount.mountMs >= 0 && mount.nodeCount > 0 && mount.edgeCount > 0);
-        phase = "selection";
-        const selection = await measureCanvasSelection(page, cdp, input, "node");
-        const netSelection = await measureCanvasSelection(page, cdp, input, "net");
-        phase = "gesture";
-        const { zoom, pan } = await measureGestures(page, cdp);
-        for (const sample of [selection, netSelection, zoom, pan]) {
-          assert.equal(sample.workerCalls, 0, "Canvas input must not run automatic layout");
-          assert.equal(sample.svgReplacements, 0, "Canvas input must retain the mounted Whole graph");
-        }
-        assert.ok(zoom.framesMs.count && pan.framesMs.count, "Canvas gestures must provide frame samples");
-        for (const sample of [zoom, pan]) {
-          assert.equal(sample.savesDuringGesture, 0, "Canvas gesture must not save while active");
-          assert.ok(sample.recoveries.length > 0, "Canvas gesture must provide recovery time");
-        }
-        phase = "memory";
-        const heapPeakBytes = await page.evaluate(() => window.__interaction.heapPeakBytes);
-        assert.ok(heapPeakBytes > 0, "Chromium JS heap peak is required");
-        await cdp.send("HeapProfiler.collectGarbage");
-        const memory = { ...await cdp.send("Memory.getDOMCounters"), heapPeakBytes,
-          heapBytes: (await cdp.send("Performance.getMetrics")).metrics.find(({ name }) => name === "JSHeapUsedSize")?.value };
-        if (pageErrors.length) throw new AggregateError(pageErrors, "Page reported errors");
-        if (run >= 0) {
-          report.samples.push({ name, run, status: "PASSED", sourceSha256, ...mount, memory, selection, netSelection, zoom, pan });
-          await writeFile(`${artifacts}/report.json`, JSON.stringify(report, null, 2));
-        }
-        console.log(JSON.stringify({ name, run, mountMs: mount.mountMs,
-          nodeP95: selection.feedbackMs.p95, netP95: netSelection.feedbackMs.p95, zoomP95: zoom.framesMs.p95, panP95: pan.framesMs.p95 }));
-      } catch (error) {
-        const cause = readProbeFailure?.() || error;
-        failures.push(cause);
-        const failure = sanitizeLogDetails({ name, run, status: "FAILED", phase, provider,
-          operation: "benchmark.canvas-baseline", code: `benchmark.canvas-${phase}-failed`, error: cause,
-          pageErrors, workbenchStatus: await page.locator("#statusBar").textContent({ timeout: 1000 }).catch(() => null) });
-        report.errors.push(failure);
-        console.error(JSON.stringify(failure));
-        await page.screenshot({ path: `${artifacts}/failure-${input.name}.png`, timeout: 5000 }).catch(() => {});
-        break;
-      } finally { await context.close(); }
+      }
     }
   }
   if (failures.length) throw new AggregateError(failures, `${failures.length} canvas benchmark case(s) failed`);
 }
 
-async function measureCanvasSelection(page, cdp, input, kind) {
-  const target = await focusWholeCanvasTarget(page, input, kind);
+async function runBaselineRound({ browser, url, input, name, run, requestedBackend, sourceSha256 }) {
+  console.log(JSON.stringify({ name, run, requestedBackend, status: "RUNNING" }));
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const pageErrors = [];
+  let phase = "startup", readProbeFailure;
+  page.on("pageerror", (error) => pageErrors.push(error));
+  page.on("requestfailed", (request) => {
+    if (request.url().endsWith("/src/app/workspace_render_controller.js")) {
+      pageErrors.push(new Error(`Mount instrumentation failed: ${request.failure()?.errorText}`));
+    }
+  });
+  try {
+    readProbeFailure = await installCanvasBaselineObserver(page);
+    await page.addInitScript(installInteractionObserver);
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Performance.enable");
+    const sampleUrl = new URL(url);
+    sampleUrl.searchParams.set("renderer", requestedBackend);
+    await page.goto(sampleUrl.href);
+    await page.locator("#schematicMount > :is(svg,.schematic-canvas-host)").waitFor();
+    await selectLayoutProvider(page);
+    phase = "mount";
+    const mount = await measureWholeMount(page, input);
+    assert.equal(mount.provider, provider);
+    assert.equal(mount.backend, requestedBackend);
+    assert.ok(mount.mountMs >= 0 && mount.nodeCount > 0 && mount.edgeCount > 0);
+    if (mount.backend === "canvas") {
+      assert.ok(mount.domElements <= 8, "Canvas DOM size must stay bounded");
+      await connectCanvasBenchmarkHost(page);
+    }
+    if (paired) mount.autoBackend = await page.evaluate(async () => {
+      const { resolveRenderBackend } = await import("/src/render/render_backend_policy.js");
+      return resolveRenderBackend(window.__canvasBaseline.readGraph(), "auto");
+    });
+    if (paired) assert.equal(mount.autoBackend, mount.nodeCount > 2000 || mount.wireSegments > 15000 ? "canvas" : "svg");
+    phase = "selection";
+    const selection = await measureCanvasSelection(page, cdp, input, "node", mount.backend);
+    const netSelection = await measureCanvasSelection(page, cdp, input, "net", mount.backend);
+    phase = "gesture";
+    const { zoom, pan } = await measureGestures(page, cdp);
+    for (const sample of [selection, netSelection, zoom, pan]) {
+      assert.equal(sample.workerCalls, 0, "Canvas input must not run automatic layout");
+      assert.equal(sample.svgReplacements, 0, "Canvas input must retain the mounted Whole graph");
+    }
+    assert.ok(zoom.framesMs.count && pan.framesMs.count, "Canvas gestures must provide frame samples");
+    for (const sample of [zoom, pan]) {
+      assert.equal(sample.savesDuringGesture, 0, "Canvas gesture must not save while active");
+      assert.ok(sample.recoveries.length > 0, "Canvas gesture must provide recovery time");
+    }
+    phase = "memory";
+    const heapPeakBytes = await page.evaluate(() => window.__interaction.heapPeakBytes);
+    assert.ok(heapPeakBytes > 0, "Chromium JS heap peak is required");
+    if (mount.backend === "canvas") {
+      phase = "scene-hit-audit";
+      Object.assign(mount, await measureCanvasHitIndex(page));
+      assert.ok(Number.isFinite(mount.sceneIndexMs), "Canvas hit index construction time is required");
+      phase = "memory";
+    }
+    await cdp.send("HeapProfiler.collectGarbage");
+    const memory = { ...await cdp.send("Memory.getDOMCounters"), heapPeakBytes,
+      heapBytes: (await cdp.send("Performance.getMetrics")).metrics.find(({ name }) => name === "JSHeapUsedSize")?.value };
+    if (pageErrors.length) throw new AggregateError(pageErrors, "Page reported errors");
+    if (run >= 0) {
+      report.samples.push({ name, run, status: "PASSED", sourceSha256, ...mount, memory, selection, netSelection, zoom, pan });
+      await writeFile(`${artifacts}/report.json`, JSON.stringify(report, null, 2));
+    }
+    console.log(JSON.stringify({ name, run, backend: mount.backend, mountMs: mount.mountMs,
+      nodeP95: selection.feedbackMs.p95, netP95: netSelection.feedbackMs.p95, zoomP95: zoom.framesMs.p95, panP95: pan.framesMs.p95 }));
+  } catch (error) {
+    const cause = readProbeFailure?.() || error;
+    const failure = sanitizeLogDetails({ name, run, requestedBackend, status: "FAILED", phase, provider,
+      operation: "benchmark.canvas-baseline", code: `benchmark.canvas-${phase}-failed`, error: cause,
+      pageErrors, workbenchStatus: await page.locator("#statusBar").textContent({ timeout: 1000 }).catch(() => null) });
+    report.errors.push(failure);
+    console.error(JSON.stringify(failure));
+    await page.screenshot({ path: `${artifacts}/failure-${requestedBackend}-${input.name}.png`, timeout: 5000 }).catch(() => {});
+    return cause;
+  } finally { await context.close(); }
+}
+
+function summarizeCanvasResults() {
+  return cases.map(name => ({ name, backends: renderers.map(backend => {
+    const samples = report.samples.filter(sample => sample.name === name && sample.backend === backend && sample.status === "PASSED");
+    const selection = key => stats(samples.flatMap(sample => sample[key].selections.map(click => click.ms)));
+    const gesture = key => ({ framesMs: stats(samples.flatMap(sample => sample[key].frames)),
+      recoveryMs: stats(samples.flatMap(sample => sample[key].recoveries.map(item => item.fromLastInputMs))),
+      maximumBlockingMs: Math.max(0, ...samples.map(sample => sample[key].blockingMs)) });
+    const hitAudits = samples.map(sample => sample.sceneHitAudit).filter(Boolean);
+    return { backend, validRuns: samples.length, mountMs: stats(samples.map(sample => sample.mountMs)),
+      sceneIndexMs: stats(samples.map(sample => sample.sceneIndexMs).filter(Number.isFinite)),
+      maximumIndexHitMs: hitAudits.length ? Math.max(...hitAudits.map(audit => audit.maximumHitMs)) : null,
+      p95IndexHitMsByRound: hitAudits.map(audit => audit.p95HitMs),
+      nodeSelectionMs: selection("selection"), netSelectionMs: selection("netSelection"), pan: gesture("pan"), zoom: gesture("zoom"),
+      peakHeapBytes: Math.max(0, ...samples.map(sample => sample.memory.heapPeakBytes)),
+      peakDomElements: Math.max(0, ...samples.map(sample => sample.domElements)) };
+  }) }));
+}
+
+async function measureCanvasSelection(page, cdp, input, kind, backend) {
+  const target = await focusWholeCanvasTarget(page, input, kind, backend);
   const blank = await blankPoint(page);
   const selection = await measure(page, cdp, kind === "node" ? "select" : "select-net", async () => {
     for (let i = 0; i < clicks; i++) {
@@ -337,15 +405,21 @@ async function visibleTargets(page, aig) {
 async function blankPoint(page) {
   return page.evaluate(() => {
     const canvas = document.querySelector("#canvas"), box = canvas.getBoundingClientRect();
+    const host = window.__canvasBaseline?.readViewportHost?.();
     for (const dx of [20, 70, 140]) for (const dy of [20, 70, 140]) {
       const x = box.x + dx, y = box.y + dy, hit = document.elementFromPoint(x, y);
-      if (canvas.contains(hit) && !hit.closest("[data-node-id], [data-edge-id], [data-domain-object]")) return { x, y };
+      if (canvas.contains(hit) && !host?.hitTest(x, y) && !hit.closest("[data-node-id], [data-edge-id], [data-domain-object]")) return { x, y };
     }
     throw new Error("No blank pan origin found");
   });
 }
 
-function transform(page) { return page.locator("#schematicMount .schematic-content").getAttribute("transform"); }
+function transform(page) {
+  return page.evaluate(() => {
+    const host = window.__canvasBaseline?.readViewportHost?.();
+    return host ? JSON.stringify(host.getTransform()) : document.querySelector("#schematicMount .schematic-content")?.getAttribute("transform");
+  });
+}
 function geometrySignature(page) { return page.locator("#schematicMount svg").evaluate((svg) => [...svg.querySelectorAll("[d], [points], [x], [y], [cx]")]
   .map((node) => [node.tagName, ...["d", "points", "x", "y", "cx", "cy", "width", "height"].map((name) => node.getAttribute(name))])); }
 function stats(values) {

@@ -1,7 +1,9 @@
 import { createLatestFrameScheduler } from "./frameScheduler.js";
-import { setVectorGesturePreview } from "./schematic_viewport.js";
+import { hasCanvasViewport, hasCompositedViewport, setViewportGesturePreview } from "./viewport_host.js";
 import { finishCanvasPan } from "./canvas_pan_controller.js";
 import { registerCanvasGesture } from "./canvas_gesture_lifecycle.js";
+
+const CANVAS_QUIET_INTERVAL_MS = 96;
 
 export function createWheelGestureController({ canvas, apply, onSettled, settleDelay = 140, schedulerFactory = createLatestFrameScheduler, timers = globalThis }) {
   if (!canvas || typeof apply !== "function") throw new Error("Wheel gesture controller requires canvas and apply port");
@@ -30,12 +32,13 @@ export function createWheelGestureController({ canvas, apply, onSettled, settleD
   // next wheel input is already waiting to be dispatched.
   const afterPaint = schedulerFactory((token) => {
     if (token !== generation || pending) return;
+    const quietInterval = hasCanvasViewport(canvas) ? Math.min(settleDelay, CANVAS_QUIET_INTERVAL_MS) : settleDelay;
     settleTimer = timers.setTimeout(() => {
       if (token !== generation) return;
       settleTimer = null;
-      if (canvas.querySelector?.("svg[data-composited-viewport]")) confirmPaint.schedule({ token, presented: false });
+      if (hasCompositedViewport(canvas)) confirmPaint.schedule({ token, presented: false });
       else settle(token);
-    }, settleDelay);
+    }, quietInterval);
   });
   const frames = schedulerFactory((sample) => {
     if (pending === sample) pending = null;
@@ -47,7 +50,7 @@ export function createWheelGestureController({ canvas, apply, onSettled, settleD
   function setInteracting(value) {
     if (interacting === value) return;
     interacting = value;
-    setVectorGesturePreview(canvas, "is-vector-zooming", value);
+    setViewportGesturePreview(canvas, "wheel", value);
     canvas.classList[value ? "add" : "remove"]("is-view-interacting");
   }
 

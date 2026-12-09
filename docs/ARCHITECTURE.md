@@ -203,6 +203,8 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 
 Netlist 的 `netlist_symbol_strategy.js` 按原始类型、算子来源、已验证的接口与 `Gate symbols` 选择显示外形、端口侧向和记号。测量、定位布线、Adjust 和 Scene 使用同一套物理端点，普通 MUX 或 RTL 三元表达式换边时更新实际入线。表达式节点使用独立的 `expression` ObjectRef，结构路径计算仍走 cell 节点。搜索使用活动工作区已有的完整图，Inspector 默认显示定义摘要和实际转换，展开后可查看完整来源、位宽、角色及诊断。
 
+Netlist Scene 提供惰性的 `readDisplayScene()`。`DisplayScene` 冻结布局坐标与命中语义，节点符号、导线绘制数据和 SVG 使用同一套惰性图元。渐进 SVG 挂载与 SVG 导出继续使用原有分段读取接口。`SceneSpatialIndex` 按图元尺寸分级，每项只登记其中心格。可视区和点击查询按各档图元的最大半宽、半高扩展候选范围，再验证实际几何。重叠时依次考虑总线抽头、引脚、节点和导线。
+
 ---
 
 ### 6. `src/timing/`
@@ -220,7 +222,8 @@ Netlist 的 `netlist_symbol_strategy.js` 按原始类型、算子来源、已验
 
 负责浏览器 DOM 交互、手势收敛与面板渲染：
 
-- `src/ui/viewport.js`：封装纯数学的缩放、平移、屏幕/SVG 坐标换算与矩阵变换计算，事件处理器仅提供 DOM 测量值并提交状态，不重复编写视口数学逻辑。
+- `src/foundation/viewport.js`：统一 SVG 与 Canvas 2D 使用的 `xMidYMid meet` 投影、缩放、平移及屏幕与场景坐标换算。原 UI 导入入口 `src/ui/viewport.js` 继续转发这些纯函数。
+- `src/ui/viewport_host.js`：按画布容器提供同一套视口、选择、高亮、命中和拖拽预览接口。提交 Canvas 候选时注册新 Host，SVG 适配器保留原有渐进节点、引脚命中区域和合成预览。Single 与 Compare 通过同一接口更新视口，两侧可使用不同后端。
 - `src/ui/nodeDrag.js`：提供与具体布局引擎无关的节点拖拽位移、边界保护与坐标相等性计算，由 Single 与 Compare 画布共用。
 - `src/ui/pointerSession.js`：统一管理指针捕获（pointer capture）及 `move` / `up` / `cancel` 生命周期清理，供侧栏拖拽调宽、画布平移与节点拖拽共用。
 - `src/ui/frameScheduler.js`：将高频指针移动与滚轮事件合并为每动画帧（`requestAnimationFrame`）最多执行一次轻量更新，并在手势结束时精确刷新最终位置。

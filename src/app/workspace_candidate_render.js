@@ -6,39 +6,53 @@ export function renderSearchFirstPlaceholder(mount, graph) {
 
 // Keep the original DOM nodes (and their listeners) until every side has
 // transferred successfully. An interrupted Compare never exposes a mixed pair.
-export async function prepareWorkspaceCandidate(sides, isCurrent, onMountError = () => {}) {
-  const mounts = await Promise.all(sides.map(async ({ target, workspace }, index) => {
+export async function prepareWorkspaceCandidate(sides, isCurrent, onMountError = () => {}, { prepare = prepareSvgWorkspace } = {}) {
+  const results = await Promise.allSettled(sides.map(async (side, index) => {
     try {
-      const prepared = target.ownerDocument.createElement("div");
-      if (workspace.graph?.view?.mode === "search-first") renderSearchFirstPlaceholder(prepared, workspace.graph);
-      else {
-        const result = await renderSvgSceneIntoMount(prepared, workspace.scene, { isCurrent });
-        if (result.cancelled) return null;
-      }
-      return { target, prepared, index };
+      const presentation = await prepare(side, isCurrent);
+      return presentation && { target: side.target, presentation, index };
     } catch (error) {
       onMountError(error, index);
       throw error;
     }
   }));
-  if (!isCurrent() || mounts.some((entry) => !entry)) return null;
-  return { install() {
-    if (!isCurrent()) return false;
+  const mounts = results.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
+  const discard = () => { for (const { presentation } of mounts) presentation.discard?.(); };
+  const failed = results.find(result => result.status === "rejected");
+  if (failed || !isCurrent() || mounts.length < sides.length) {
+    discard();
+    if (failed) throw failed.reason;
+    return null;
+  }
+  return { discard, install() {
+    if (!isCurrent()) { discard(); return false; }
     const installed = [];
     let activeIndex;
     try {
-      for (const { target, prepared, index } of mounts) {
+      for (const { target, presentation, index } of mounts) {
         activeIndex = index;
         const previous = [...target.childNodes];
         cancelSchematicRender(target);
-        target.replaceChildren(...prepared.childNodes);
+        target.replaceChildren(...presentation.nodes);
         installed.push({ target, previous });
       }
+      for (const { presentation } of mounts) presentation.activate?.();
       return true;
     } catch (error) {
       for (const { target, previous } of installed.reverse()) target.replaceChildren(...previous);
+      discard();
       onMountError(error, activeIndex);
       throw error;
     }
   } };
+}
+
+export async function prepareSvgWorkspace({ target, workspace }, isCurrent) {
+  const prepared = target.ownerDocument.createElement("div");
+  if (workspace.graph?.view?.mode === "search-first") renderSearchFirstPlaceholder(prepared, workspace.graph);
+  else {
+    const result = await renderSvgSceneIntoMount(prepared, workspace.scene, { isCurrent });
+    if (result.cancelled) return null;
+  }
+  return { nodes: [...prepared.childNodes] };
 }

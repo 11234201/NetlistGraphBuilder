@@ -15,7 +15,7 @@ import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createWorkspaceRenderController({ state, elements, services, mounted }) {
+export function createWorkspaceRenderController({ state, elements, services, mounted, presentation }) {
   const reportTiming = createTimingMatchReporter();
   const reportCells = createCellRecognitionReporter();
   const log = (...entry) => writeProcessLogSafely(services.logProcess, ...entry);
@@ -26,6 +26,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     const candidate = options.presentationCandidate;
     const navigation = options.navigationCandidate;
     const staged = candidate || options.commitPath || navigation;
+    const previousIdentity = state.singleWorkspaceIdentity;
     const request = services.renderGeneration.begin();
     const onCancelled = options.onCancelled;
     let cancellationReported = false;
@@ -68,8 +69,11 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     services.workspaceExecution.execute({
       provider: layoutProvider,
       signal: options.signal,
-      preparePresentation: staged && (([result]) => prepareWorkspaceCandidate([{ target: elements.mount, workspace: result.artifact.value }],
-        () => isCurrentSingleRequest() && (!options.commitPath || options.pathCurrent()))),
+      preparePresentation: (staged || presentation) && (([result]) => (presentation?.stage || prepareWorkspaceCandidate)(
+        [{ target: elements.mount, workspace: result.artifact.value }],
+        () => isCurrentSingleRequest() && (!options.commitPath || options.pathCurrent()), undefined,
+        { signal: options.signal, renderSignal: request.signal, allowProgressiveSvg: !staged,
+          context: { requestId, jobId: jobContext?.jobId } })),
       tasks: [{
         beginComputation: () => services.singleViewSession.beginComputation(),
         kind: "single-workspace",
@@ -100,7 +104,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
           navigationCommitted = true;
         }
         options.onWorkspaceCommit?.(value, { requestId, jobId: result.context?.jobId, sessionId: result.context?.sessionId });
-        commitCurrentWorkspace(value, { ...options, requestId, jobContext: result.context, alreadyMounted: Boolean(presentation) });
+        commitCurrentWorkspace(value, { ...options, requestId, jobContext: result.context, alreadyMounted: Boolean(presentation?.install) });
       },
       onSettled: (results) => {
         if (results.some((result) => result.status !== "committed") || !isCurrentSingleRequest()) {
@@ -111,7 +115,8 @@ export function createWorkspaceRenderController({ state, elements, services, mou
         if (!isCurrentSingleRequest() || readErrorField(error, "name") === "AbortError") { options.onCancelled?.(); return; }
         if (options.commitPath || navigation) { options.onFailed(error); return; }
         const failures = { ...options, requestId, jobContext };
-        if (candidate && (stage === "render" || sceneFailures.has(error))) {
+        if (stage === "render" || candidate && sceneFailures.has(error)) {
+          if (!staged) state.singleWorkspaceIdentity = previousIdentity;
           reportWorkspaceRenderFailure(error, presentationFailureContext(failures, state, layoutProvider.id), services, options.onFailed);
         } else handleLayoutFailure(error, failures);
       }
@@ -166,18 +171,36 @@ export function createWorkspaceRenderController({ state, elements, services, mou
   }
 
   async function renderGraphMount(mount, graph, renderOptions = {}) {
+    if (renderOptions.adjusted) renderOptions = services.bindViewHistoryCallbacks(renderOptions, "onMounted");
     const request = services.renderGeneration.current();
-    const isCurrent = () => request.isCurrent() && !renderOptions.signal?.aborted;
+    const isCurrent = () => request.isCurrent() && !renderOptions.signal?.aborted && renderOptions.isCurrent?.() !== false;
+    const finishMount = () => {
+      renderOptions.onMounted?.();
+      mounted?.(mount);
+    };
     if (!isCurrent()) return { cancelled: true };
     cancelCanvasGestures(mount);
     if (renderOptions.alreadyMounted) {
-      mounted?.(mount);
+      finishMount();
+      return { cancelled: false };
+    }
+    if (presentation && (renderOptions.adjusted || presentation.shouldStage(mount, { graph, scene: renderOptions.scene }))) {
+      const prepared = await presentation.stage([{ target: mount, workspace: { graph, scene: renderOptions.scene } }],
+        isCurrent, undefined, { ...renderOptions, renderSignal: request.signal,
+          context: { requestId: request.id } });
+      if (!prepared?.install()) return { cancelled: true };
+      finishMount();
       return { cancelled: false };
     }
     if (graph?.view?.mode === "search-first") {
       cancelSchematicRender(mount);
       renderSearchFirstPlaceholder(mount, graph);
-      return Promise.resolve().then(() => { if (isCurrent()) mounted?.(mount); return { cancelled: !isCurrent() }; });
+      return Promise.resolve().then(() => {
+        if (!isCurrent()) return { cancelled: true };
+        presentation?.markSvg(mount, graph);
+        finishMount();
+        return { cancelled: false };
+      });
     }
     if (!renderOptions.scene) {
       throw new Error("Graph mount requires a prepared scene");
@@ -196,7 +219,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       }
     }).then((result) => {
       if (!isCurrent()) return { ...result, cancelled: true };
-      if (!result?.cancelled) mounted?.(mount);
+      if (!result?.cancelled) { presentation?.markSvg(mount, graph); finishMount(); }
       return result;
     });
     if (!renderOptions.signal) return rendering;

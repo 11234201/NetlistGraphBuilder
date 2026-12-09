@@ -1,9 +1,11 @@
 import { snapNodePosition } from "../layout/snap.js";
 import { createLatestFrameScheduler } from "./frameScheduler.js";
 import { getDraggedNodePosition, sameNodePosition } from "./nodeDrag.js";
-import { createNodeDragPreview } from "./nodeDragPreview.js";
+import { getViewportHost } from "./viewport_host.js";
 import { startPointerSession } from "./pointerSession.js";
 import { registerCanvasGesture } from "./canvas_gesture_lifecycle.js";
+
+const previews = new WeakMap();
 
 export function startCanvasNodeDrag({
   event,
@@ -20,17 +22,33 @@ export function startCanvasNodeDrag({
   if (!event || !target || !mount || !graph || !node || typeof updatePosition !== "function") {
     return false;
   }
-  const startPoint = clientPointToContent(mount, event);
+  const host = getViewportHost(mount);
+  const getIdentity = () => host.getMountIdentity?.() || host.getPresentationElement?.();
+  const identity = getIdentity();
+  const toScene = (point) => host.screenToScene(point.x, point.y);
+  const startPoint = toScene(clientPoint(event));
   if (!startPoint) return false;
 
   event.preventDefault?.();
   const startPosition = { x: node.x, y: node.y };
-  const preview = createNodeDragPreview(mount, graph, node.id, startPosition);
+  const connectedEdgeIds = (graph.edges || [])
+    .filter(edge => edge.source === node.id || edge.target === node.id).map(edge => edge.id);
+  previews.get(host)?.clear();
+  host.beginNodeDragPreview(node.id, connectedEdgeIds, startPosition);
+  const preview = {
+    clear() {
+      if (previews.get(host) !== preview) return;
+      previews.delete(host);
+      host.endNodeDragPreview();
+    }
+  };
+  previews.set(host, preview);
   let moved = false;
   let latestPosition = startPosition;
   let latestSnap = null;
   const frames = createLatestFrameScheduler((pointer) => {
-    const point = clientPointToContent(mount, pointer);
+    if (getIdentity() !== identity || previews.get(host) !== preview) return;
+    const point = toScene(pointer);
     if (!point) return;
     const candidate = getDraggedNodePosition(startPosition, startPoint, point);
     const snapResult = snapNodePosition(graph, node.id, candidate);
@@ -40,7 +58,7 @@ export function startCanvasNodeDrag({
     latestPosition = nextPosition;
     latestSnap = snapResult.snap || null;
     updatePosition(nextPosition);
-    preview.update(nextPosition);
+    host.updateNodeDragPreview(nextPosition.x - startPosition.x, nextPosition.y - startPosition.y);
     onPreview?.({ position: nextPosition, snap: latestSnap });
   });
 
@@ -56,8 +74,9 @@ export function startCanvasNodeDrag({
       finally { releaseGesture?.(); }
     },
     onEnd: (endEvent) => {
-      onEnd?.({ moved, cancelled: endEvent?.type === "pointercancel" });
-      if (!moved || endEvent?.type === "pointercancel") {
+      const cancelled = endEvent?.type === "pointercancel" || getIdentity() !== identity || previews.get(host) !== preview;
+      onEnd?.({ moved, cancelled });
+      if (!moved || cancelled) {
         preview.clear();
         return;
       }
@@ -76,25 +95,12 @@ export function startCanvasNodeDrag({
   return true;
 }
 
-function clientPointToContent(mount, event) {
-  const svg = mount.querySelector?.("svg");
-  const matrix = mount.querySelector?.(".schematic-content")?.getScreenCTM?.();
-  if (!svg || !matrix) return null;
-  const point = svg.createSVGPoint();
-  const client = clientPoint(event);
-  point.x = client.x;
-  point.y = client.y;
-  return point.matrixTransform(matrix.inverse());
-}
-
 function clientPoint(event) {
   const x = Number(event?.clientX);
   const y = Number(event?.clientY);
   return {
     x: Number.isFinite(x) ? x : 0,
-    y: Number.isFinite(y) ? y : 0,
-    clientX: Number.isFinite(x) ? x : 0,
-    clientY: Number.isFinite(y) ? y : 0
+    y: Number.isFinite(y) ? y : 0
   };
 }
 

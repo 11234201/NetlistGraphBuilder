@@ -5,6 +5,7 @@ import {
 } from "../../render/svgRenderer.js";
 import { renderSvgScene } from "../../render/svg_scene_renderer.js";
 import { createNetlistNodePrimitive } from "./netlist_scene_presentation.js";
+import { createNetlistDisplayNode } from "./netlist_display_geometry.js";
 import { normalizeNetlistPresentationPolicy, resolveNetlistWireCrossingStyle } from "./netlist_presentation_policy.js";
 
 export function createNetlistScene(graph, options = {}) {
@@ -15,10 +16,12 @@ function sceneOptions(graph, options) {
   const presentationPolicy = normalizeNetlistPresentationPolicy(options.presentationPolicy);
   return {
     ...options,
+    domainId: "netlist",
     wireCrossingStyle: resolveNetlistWireCrossingStyle(graph),
     createWireAppearance: createWireAppearanceReader(graph),
     createWireRoutePresentation: createSourceBusPresentationReader(graph),
-    createNodePrimitive: (node) => createNetlistNodePrimitive(node, presentationPolicy)
+    createNodePrimitive: (node) => createNetlistNodePrimitive(node, presentationPolicy),
+    createDisplayNode: createNetlistDisplayNode
   };
 }
 
@@ -40,7 +43,7 @@ function createSourceBusPresentationReader(graph) {
         const segmentNet = member?.net || net;
         const segmentLabel = member?.connectionLabel || member?.label || (member ? segmentNet : label);
         const segmentAppearance = width ? { ...appearance, ariaLabel: `${segmentLabel}; ${width}-bit bus` } : appearance;
-        return { net: segmentNet, appearance: segmentAppearance };
+        return { net: segmentNet, appearance: segmentAppearance, signalSpan: member?.signalSpan };
       }
     };
   };

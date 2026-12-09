@@ -36,6 +36,7 @@ Compare 配置行仅在对比时显示，位于画布上方；Focused roots 与 
 - 同一多 bit 寄存器组中的单 bit DFF 在默认布局的同一层内按位号从上到下或从下到上单调排列。优先用实际输出位连接识别组，实例位号作为补充。
 - 支持切换 `AnchorLayered` 和 `ELK`。默认采用 `AnchorLayered`，失败时可尝试一次 `ELK`。主动取消或 ELK 最终失败后结束本次操作。异步布局与渐进式分批渲染通过底部状态栏汇报进度。
 - 大规模模块不再采用结构分组折叠（group collapse/expand），统一通过完整图（Whole）、搜索优先（Search-first）或局部聚焦（Focused）管理加载与可见范围。
+- Settings 中的 Renderer 可选择 Auto、SVG 或 Canvas 2D。Auto 在 Whole 视图超过 2,000 个节点或 15,000 个物理线段时使用 Canvas 2D，两侧 Compare 按各自规模选择。Canvas 不可用时自动回退 SVG。两种后端使用同一份原理图几何导出 SVG。
 - 当缩放倍率低于阈值（`0.65`）时，输入、输出及 Focused 边界端口名称保持可见；引脚名称、线网标签、单元实例名、元信息与时序文字可自动隐藏，放大后恢复。Single 与 Compare 使用同一规则，手势期间仍允许临时简化文字。
 - 支持 `Adjust` 手工布局校准模式：开启后可直接拖拽移动单个原理图节点（普通浏览模式下拖拽画布仍为平移视口）。
 - `AnchorLayered` 与 `ELK` 下的手工校准均采用“自动布局基底 + 手动覆盖（override）”混合机制：未移动的节点保持原自动布局坐标，被移动节点的关联导线自动执行正交避障重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向与不布线 net 覆盖；Compare 中同时作用于 A/B。

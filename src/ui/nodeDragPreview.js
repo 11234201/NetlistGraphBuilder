@@ -1,9 +1,9 @@
-export function createNodeDragPreview(mount, graph, nodeId, startPosition) {
+export function createNodeDragPreview(mount, graph, nodeId, startPosition, edgeIds) {
   const nodeElement = findByDataset(mount, "[data-node-id]", "nodeId", nodeId);
   if (!nodeElement) return createEmptyPreview();
 
   const previousTransform = nodeElement.getAttribute?.("transform");
-  const connectedEdgeIds = new Set((graph?.edges || [])
+  const connectedEdgeIds = new Set(edgeIds ?? (graph?.edges || [])
     .filter((edge) => edge.source === nodeId || edge.target === nodeId)
     .map((edge) => edge.id));
   const edgeElements = [...(mount.querySelectorAll?.("[data-edge-id]") || [])]
@@ -11,11 +11,15 @@ export function createNodeDragPreview(mount, graph, nodeId, startPosition) {
   nodeElement.classList?.add("is-drag-preview-node");
   for (const element of edgeElements) element.classList?.add("is-drag-preview-edge");
 
+  function offset(dx, dy) {
+    nodeElement.setAttribute?.("transform", `translate(${round(dx)} ${round(dy)})`);
+  }
   return {
+    offset,
     update(position) {
       const dx = finite(position?.x) - finite(startPosition?.x);
       const dy = finite(position?.y) - finite(startPosition?.y);
-      nodeElement.setAttribute?.("transform", `translate(${round(dx)} ${round(dy)})`);
+      offset(dx, dy);
     },
     clear() {
       if (previousTransform === null || previousTransform === undefined) {
@@ -35,7 +39,7 @@ function findByDataset(root, selector, property, value) {
 }
 
 function createEmptyPreview() {
-  return { update() {}, clear() {} };
+  return { offset() {}, update() {}, clear() {} };
 }
 
 function finite(value) {

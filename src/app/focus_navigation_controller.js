@@ -1,4 +1,4 @@
-import { schematicViewportRect } from "../ui/schematic_viewport.js";
+import { getViewportHost } from "../ui/viewport_host.js";
 import { findCompareNode } from "./compareWorkspace.js";
 import { getFocusedObjectTransform, getAdaptiveMaxScale } from "../ui/viewport.js";
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
@@ -204,46 +204,28 @@ export function createFocusNavigationController({ state, elements, services }) {
   }
 
   function focusPositionedCell(node, mount, currentTransform, commit) {
-    const svg = mount.querySelector("svg");
-    if (!svg) return;
-    cancelCanvasGestures(mount);
-    const viewport = schematicViewportRect(svg);
-    commit(getFocusedObjectTransform({
-      viewBox: svg.viewBox.baseVal,
-      viewportWidth: viewport.width,
-      viewportHeight: viewport.height,
-      bounds: node,
-      targetPixels: 320,
-      minimumScale: 0.25,
-      maximumScale: getAdaptiveMaxScale(
-        svg.viewBox.baseVal.width,
-        viewport.width,
-        svg.viewBox.baseVal.height,
-        viewport.height
-      ),
-      currentTransform
-    }));
+    focusInViewport(node, 320, mount, currentTransform, commit);
   }
 
   function focusPositionedEdge(edge, mount, currentTransform, commit) {
     const point = services.getEdgeCenter(edge);
-    const svg = mount.querySelector("svg");
-    if (!point || !svg) return;
+    if (!point) return;
+    focusInViewport({ x: point.x - 50, y: point.y - 18, width: 100, height: 36 }, 260, mount, currentTransform, commit);
+  }
+
+  function focusInViewport(bounds, targetPixels, mount, currentTransform, commit) {
+    const host = getViewportHost(mount);
+    const viewBox = host?.getContentBounds(), viewport = host?.getViewportRect();
+    if (!viewBox || !viewport) return;
     cancelCanvasGestures(mount);
-    const viewport = schematicViewportRect(svg);
     commit(getFocusedObjectTransform({
-      viewBox: svg.viewBox.baseVal,
+      viewBox,
       viewportWidth: viewport.width,
       viewportHeight: viewport.height,
-      bounds: { x: point.x - 50, y: point.y - 18, width: 100, height: 36 },
-      targetPixels: 260,
+      bounds,
+      targetPixels,
       minimumScale: 0.25,
-      maximumScale: getAdaptiveMaxScale(
-        svg.viewBox.baseVal.width,
-        viewport.width,
-        svg.viewBox.baseVal.height,
-        viewport.height
-      ),
+      maximumScale: getAdaptiveMaxScale(viewBox.width, viewport.width, viewBox.height, viewport.height),
       currentTransform
     }));
   }

@@ -7,6 +7,8 @@ import { buildSchematicGraph } from "../src/netlist/graph.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
 import { getProductLayoutProvider, layoutProductGraph } from "./layout_product_graph.mjs";
 import { projectNetlistBuses } from "../src/domains/netlist/netlist_bus_projection.js";
+import { auditDisplayScene } from "./audit_display_scene.mjs";
+import { sanitizeLogDetails } from "../src/foundation/log_details.js";
 
 const input = process.argv[2];
 const hardInvariants = process.argv.includes("--hard") || process.env.MAPPED_HARD_INVARIANTS === "1";
@@ -48,6 +50,16 @@ const violations = validateLayoutGraph(laidOut, {
 });
 const routedEdges = laidOut.edges.filter((edge) => edge.points?.length >= 2).length;
 const edgeById = new Map(laidOut.edges.map((edge) => [String(edge.id), edge]));
+let displayScene;
+if (process.env.MAPPED_CASE_DISPLAY_SCENE === "1") {
+  console.error("stage=display-scene");
+  try { displayScene = auditDisplayScene(laidOut); }
+  catch (error) {
+    console.error(JSON.stringify(sanitizeLogDetails({ operation: "test.mapped.display-scene",
+      code: error.code || "test.mapped.display-scene-failed", input, providerId, error })));
+    process.exitCode = 1;
+  }
+}
 
 console.log(JSON.stringify({
   input,
@@ -69,6 +81,7 @@ console.log(JSON.stringify({
   hardInvariants,
   layoutStatus: laidOut.layoutStatus || "unknown",
   layoutMetrics: laidOut.layoutMetrics || null,
+  displayScene,
   routingMetrics: laidOut.routingMetrics || null,
   validationMetrics: laidOut.validationMetrics || null,
   violations: violations.length,

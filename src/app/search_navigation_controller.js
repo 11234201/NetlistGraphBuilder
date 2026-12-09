@@ -1,4 +1,4 @@
-import { schematicViewportRect } from "../ui/schematic_viewport.js";
+import { getViewportHost } from "../ui/viewport_host.js";
 import { resolveSearchTargetAction, findSearchTargetNode, isSearchTargetInPath } from "./searchLocatePolicy.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
@@ -177,13 +177,12 @@ export function createSearchNavigationController({ state, elements, services, co
   }
 
   function centerGraphPoint(point, objectWidth = 100) {
-    const svg = services.getSvg();
-    if (!svg || !point) {
+    const host = getViewportHost(elements.mount);
+    const viewBox = host?.getContentBounds(), viewport = host?.getViewportRect();
+    if (!viewBox || !viewport || !point) {
       return;
     }
-    cancelCanvasGestures(svg);
-    const viewBox = svg.viewBox.baseVal;
-    const viewport = schematicViewportRect(svg);
+    cancelCanvasGestures(elements.mount);
     const scale = getReadableObjectScale({
       viewBoxWidth: viewBox.width,
       viewportWidth: viewport.width,
@@ -193,8 +192,8 @@ export function createSearchNavigationController({ state, elements, services, co
       currentScale: state.transform.scale
     });
     services.setSingleTransform({
-      x: viewBox.width / 2 - point.x * scale,
-      y: viewBox.height / 2 - point.y * scale,
+      x: (viewBox.x ?? 0) + viewBox.width / 2 - point.x * scale,
+      y: (viewBox.y ?? 0) + viewBox.height / 2 - point.y * scale,
       scale
     });
     services.applyTransform();
@@ -219,10 +218,10 @@ export const searchNavigationPorts = Object.freeze({
     "transform"
   ],
   elements: [
-    "searchResults"
+    "mount", "searchResults"
   ],
   services: [
-    "applyTransform", "getSvg", "renderCurrentModuleGraph", "selectModule",
+    "applyTransform", "renderCurrentModuleGraph", "selectModule",
     "setSelectedNet", "setSelectedNode", "setSingleTransform", "setStatus", "singleViewSession"
   ]
 });

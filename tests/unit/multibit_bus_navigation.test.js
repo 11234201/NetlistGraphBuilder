@@ -45,7 +45,7 @@ function mountFor(graph) {
   const edges = graph.edges.map(edge => selectable({ edgeId: edge.id, net: edge.net }));
   const mount = {
     querySelectorAll: selector => selector === ".edge" ? edges : [...nodes, ...edges],
-    querySelector: selector => nodes.find(node => selector.includes(node.dataset.nodeId)) || null
+    querySelector: selector => nodes.find(node => selector.replace(/\\(.)/g, "$1").includes(node.dataset.nodeId)) || null
   };
   return { mount, nodes, edges };
 }
@@ -165,7 +165,7 @@ test("Compare counterpart highlights preserve semantic bit selection across diff
   const compare = { selectedSide: "left", graphs: { left: bits, right: bus } };
   let ref = { kind: "net", localId: "a[3]" };
   const render = () => renderCompareSelectionHighlights({ compare, elements: { leftMount: left.mount, rightMount: right.mount },
-    readSelection: side => side === compare.selectedSide ? ref : null, escape: value => value });
+    readSelection: side => side === compare.selectedSide ? ref : null });
   render();
   assert.equal(left.edges.filter(edge => edge.classes.has("is-selected")).length, 1);
   assert.equal(right.edges.filter(edge => edge.classes.has("is-compare-counterpart")).length, 2);
@@ -187,7 +187,7 @@ test("Compare counterpart highlighting separates projected Join outputs from mat
   const compare = { selectedSide: "left", graphs: { left: graph, right: counterpart } };
   const ref = { kind: "net", localId: trunkId };
   const render = () => renderCompareSelectionHighlights({ compare, elements: { leftMount: left.mount, rightMount: right.mount },
-    readSelection: side => side === compare.selectedSide ? ref : null, escape: value => value });
+    readSelection: side => side === compare.selectedSide ? ref : null });
 
   render();
   assert.deepEqual(right.edges.filter(edge => edge.classes.has("is-compare-counterpart")).map(edge => edge.dataset.edgeId), [trunkId]);

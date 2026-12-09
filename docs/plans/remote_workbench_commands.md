@@ -1,6 +1,6 @@
 # SSH 远程文件、EDA 工作台命令与多 AIG 开发计划
 
-2026-11-22，首版 R01–R13 与完整版 R14–R24 均已实现。启动器、命令和性能数据见[首版 A1–A6](remote_workbench_v1_results.md)与[完整版现场验收](remote_workbench_full_results.md)。第 3 节是公开命令的唯一清单。目录共 182 条，另有 5 个简写。本文的运行示例用于开发验收。首版开发前，npm 与 Linux 单文件启动器能在启动时读取指定网表、时序和 Cell Config，现有 Tcl 提供 `::ngb::Start`、`::ngb::Status`、`::ngb::Stop`。
+2026-11-22，首版 R01–R13 与完整版 R14–R24 均已实现。启动器、命令和性能数据见[首版 A1–A6](remote_workbench_v1_results.md)与[完整版现场验收](remote_workbench_full_results.md)。第 3 节是公开命令的唯一清单。目录共 183 条，另有 5 个简写。本文的运行示例用于开发验收。首版开发前，npm 与 Linux 单文件启动器能在启动时读取指定网表、时序和 Cell Config，现有 Tcl 提供 `::ngb::Start`、`::ngb::Status`、`::ngb::Stop`。
 
 开发任务 R01–R24、依赖、逐项通过条件和首版现场脚本见[开发需求与验收标准](remote_workbench_acceptance.md)。
 
@@ -178,6 +178,7 @@ history forward                              前进一次视图操作
 display aliases <on|off>                     Show aliases
 display hubs <on|off>                        Fanout hubs
 display symbols <rectangle|conventional>     Gate symbols
+display renderer <auto|svg|canvas>           画布渲染后端
 layout providers                             返回已注册 provider 的稳定 ID 和展示名
 layout provider <ID>                         设置 provider，包括现有 AnchorLayered / ELK / Simple
 layout spacing [--wire <值>] [--cell <值>]   两类间距，滑条与数值框共用

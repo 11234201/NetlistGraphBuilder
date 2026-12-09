@@ -1,0 +1,108 @@
+import { getSceneSpatialIndex } from "../scene_spatial_index.js";
+import { getCanvasDetailLevel } from "./canvas_scene_painter.js";
+
+const LARGE_PAINT_THRESHOLD = 6000;
+const FRAME_BUDGET_MS = 10;
+const OVERVIEW_CHUNK_SIZE = 256;
+const DETAIL_CHUNK_SIZE = 24;
+const VIEWPORT_MARGIN_PIXELS = 32;
+
+export function createCanvasRenderer({ scene, painter, context, requestFrame, cancelFrame, now, onPaint, onError }) {
+  let paintEpoch = 0;
+  let pendingFrame = null;
+
+  function cancel() {
+    paintEpoch++;
+    if (pendingFrame !== null) cancelFrame(pendingFrame);
+    pendingFrame = null;
+  }
+
+  function paint(view) {
+    cancel();
+    const epoch = paintEpoch;
+    let nodeIndexes, wireIndexes, detail, nodeCount, wireCount;
+    let nextNode = 0;
+    let nextWire = 0;
+
+    function schedule(callback) {
+      pendingFrame = requestFrame(() => {
+        pendingFrame = null;
+        if (epoch !== paintEpoch || !view.isCurrent()) return;
+        try { callback(); } catch (error) { onError(error); }
+      });
+    }
+
+    function start() {
+      clearCanvas(context);
+      if (view.width <= 0 || view.height <= 0) {
+        onPaint(view, 0, 0, "overview");
+        return;
+      }
+      const { projection } = view;
+      const visible = visibleGeometry(scene, view);
+      nodeIndexes = visible.nodeIndexes;
+      wireIndexes = visible.wireIndexes;
+      nodeCount = nodeIndexes?.length ?? scene.nodes.length;
+      wireCount = wireIndexes?.length ?? scene.wireItems.length;
+      detail = getCanvasDetailLevel(projection.scale);
+      applySceneTransform(context, view);
+      batch();
+    }
+
+    function batch() {
+      const sliced = nodeCount + wireCount > LARGE_PAINT_THRESHOLD;
+      const deadline = now() + FRAME_BUDGET_MS;
+      const chunk = detail === "overview" ? OVERVIEW_CHUNK_SIZE : DETAIL_CHUNK_SIZE;
+      const compare = view.compare;
+      while (nextWire < wireCount) {
+        const end = Math.min(nextWire + chunk, wireCount);
+        if (detail === "overview") {
+          painter.drawOverviewWires(context, scene.wireItems, nextWire, end, view.projection.scale, wireIndexes, compare?.matchedNetNames);
+        } else {
+          for (; nextWire < end; nextWire++) {
+            const wire = scene.wireItems[wireIndexes?.[nextWire] ?? nextWire];
+            painter.drawWire(context, wire, detail, compare && (compare.matchedNetNames.has(wire.selectionNet ?? wire.net) ? "matched" : "unmatched"));
+          }
+        }
+        nextWire = end;
+        if (sliced && now() >= deadline) { schedule(batch); return; }
+      }
+      while (nextNode < nodeCount) {
+        const end = Math.min(nextNode + chunk, nodeCount);
+        for (; nextNode < end; nextNode++) {
+          const node = scene.nodes[nodeIndexes?.[nextNode] ?? nextNode];
+          const kind = compare?.unmatchedNodeIds.has(node.id) ? "unmatched" : compare?.matchedNodeIds.has(node.id) ? "matched" : null;
+          painter.drawNode(context, node, detail, kind);
+        }
+        if (sliced && now() >= deadline) { schedule(batch); return; }
+      }
+      onPaint(view, nodeCount, wireCount, detail);
+    }
+
+    schedule(start);
+  }
+
+  return Object.freeze({ paint, cancel });
+}
+
+function visibleGeometry(scene, { width, height, projection }) {
+  const { x, y, scale } = projection;
+  const region = { left: -x / scale, top: -y / scale, width: width / scale, height: height / scale };
+  const margin = VIEWPORT_MARGIN_PIXELS / scale;
+  if (region.left <= margin && region.top <= margin &&
+      region.left + region.width + margin >= scene.bounds.width &&
+      region.top + region.height + margin >= scene.bounds.height) {
+    return { nodeIndexes: null, wireIndexes: null };
+  }
+  return getSceneSpatialIndex(scene).queryViewport(region, margin);
+}
+
+export function applySceneTransform(context, { projection, dpr }) {
+  const { scale, x, y } = projection;
+  context.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * x, dpr * y);
+}
+
+export function clearCanvas(context) {
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.clearRect(0, 0, context.canvas.width, context.canvas.height);
+}

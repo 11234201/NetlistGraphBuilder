@@ -1,4 +1,4 @@
-import { paintSchematicViewport } from "../ui/schematic_viewport.js";
+import { getViewportHost } from "../ui/viewport_host.js";
 import { cloneGraphOverrides } from "../domains/netlist/graph_overrides.js";
 import { normalizeLayoutPolicy } from "../layout/layoutPolicy.js";
 import { normalizeSingleViewMode } from "./singleViewMode.js";
@@ -8,12 +8,12 @@ import { focusedNetName } from "./focusedSelection.js";
 // by the composition root; peer actions are explicit, late-bound services.
 export function createStateCommandsController({ state, elements, services }) {
   function applyTransform(shouldPersist = true) {
-    const content = elements.mount.querySelector(".schematic-content");
-    if (!content) {
+    const host = getViewportHost(elements.mount);
+    if (!host?.getPresentationElement?.()) {
       return;
     }
     const { scale } = state.transform;
-    paintSchematicViewport(content, state.transform);
+    host.setTransform(state.transform);
     elements.mount.classList.toggle("is-low-detail", scale < 0.65);
     if (shouldPersist) services.persistSession();
   }

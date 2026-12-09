@@ -22,6 +22,17 @@ export function prepareComparePresentation({ candidate, currentPolicies, reusabl
   };
 }
 
+export function assembleCompareWorkspace({ prepared, results, reusableGraphs, analysis, leftModule, rightModule }) {
+  const [left, right] = results.map(result => result.artifact.value);
+  return {
+    fullGraphs: prepared.fullGraphs,
+    autoGraphs: { left: left.autoGraph, right: right.autoGraph },
+    graphs: { left: left.graph, right: right.graph },
+    scenes: { left: left.scene, right: right.scene },
+    analysis: reusableGraphs ? analysis : compareModules(leftModule, rightModule, prepared.fullGraphs.left, prepared.fullGraphs.right)
+  };
+}
+
 export function prepareCompareWorkspace(options = {}) {
   const {
     leftModule,

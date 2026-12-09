@@ -156,12 +156,15 @@ test("Compare preserves per-side selections while highlighting the homolog on th
       }}];
     }));
     return {nodes,querySelectorAll:() => Object.values(nodes),
-      querySelector:selector => nodes[selector.match(/data-node-id="([^"]+)"/)[1]]};
+      querySelector(selector) {
+        const id = selector.match(/data-node-id="([^"]+)"/)?.[1];
+        return id ? nodes[id.replace(/\\(.)/g, "$1")] : null;
+      }};
   }
   const refs = {left:{kind:"cell",localId:"first"},right:{kind:"cell",localId:"second"}};
   const elements = {leftMount:mount(),rightMount:mount()};
   const compare = {selectedSide:"right",graphs:{left:graph,right:graph}};
-  const render = () => renderCompareSelectionHighlights({compare,elements,readSelection:side => refs[side],escape:s => s});
+  const render = () => renderCompareSelectionHighlights({compare,elements,readSelection:side => refs[side]});
   render();
   assert.equal(compareSelectionId(graph,refs.left),"cell:first");
   assert.equal(compareSelectionId(graph,refs.right),"cell:second");

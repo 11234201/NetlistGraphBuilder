@@ -348,6 +348,10 @@ export function createHistoryController({ state, elements, services, refreshComp
 
   function bindViewHistoryCallbacks(options = {}, successKey = "onRendered") {
     const callbacks = { ...options, [successKey]: transactions.bind(options[successKey] || (() => {}), () => options.onCancelled?.()) };
+    if (options.isCurrent) {
+      const historyCurrent = transactions.bindCurrent();
+      callbacks.isCurrent = () => historyCurrent() && options.isCurrent();
+    }
     for (const key of ["presentationCandidate", "navigationCandidate"]) {
       const candidate = options[key];
       if (candidate) {

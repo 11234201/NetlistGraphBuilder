@@ -6,8 +6,10 @@ export function installInteractionObserver() {
     get recoveryComplete() { return Boolean(active?.recoveries.some((entry) => entry.inputTime === active.lastInput)); },
     begin(kind) {
     state.samples = [];
+    const host = window.__canvasBaseline?.readViewportHost?.();
     active = { kind, started: performance.now(), frames: [], longTasks: [], firstInput: null, lastInput: null,
-      saves: [], inputTimes: [], recoveries: [], workerCalls: 0, svgReplacements: 0, transformChanges: 0 };
+      saves: [], inputTimes: [], recoveries: [], workerCalls: 0, svgReplacements: 0, transformChanges: 0,
+      canvasHost: host?.backend === "canvas" ? host : null, lastTransform: host?.getTransform() };
   }, end() {
     const result = active; active = null;
     const inside = (time) => time >= result.firstInput && time <= result.lastInput;
@@ -24,6 +26,11 @@ export function installInteractionObserver() {
   } };
   function frame(time) {
     if (active) active.frames.push([time, time - lastFrame]);
+    if (active?.canvasHost && (active.kind === "pan" || active.kind === "zoom")) {
+      const current = active.canvasHost.getTransform(), previous = active.lastTransform;
+      if (current.x !== previous.x || current.y !== previous.y || current.scale !== previous.scale) active.transformChanges++;
+      active.lastTransform = current;
+    }
     if (window.__canvasBaseline && performance.memory) {
       state.heapPeakBytes = Math.max(state.heapPeakBytes || 0, performance.memory.usedJSHeapSize);
     }
@@ -47,6 +54,8 @@ export function installInteractionObserver() {
   } });
   document.addEventListener("DOMContentLoaded", () => {
     const mount = document.querySelector("#schematicMount");
+    const canvas = document.querySelector("#canvas");
+    if (!mount || !canvas) return;
     new MutationObserver((records) => {
       if (!active) return;
       for (const record of records) {
@@ -54,17 +63,17 @@ export function installInteractionObserver() {
         if (record.target.classList?.contains("schematic-content") && record.attributeName === "transform") active.transformChanges++;
       }
     }).observe(mount, { childList: true, subtree: true, attributes: true, attributeFilter: ["transform"] });
-    const canvas = document.querySelector("#canvas");
     let interacting = false;
     new MutationObserver(() => {
       const next = canvas.matches(".is-panning,.is-view-interacting");
       if (interacting && !next && active && active.kind !== "select") {
         const operation = active, start = performance.now(), inputTime = active.lastInput;
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          if (operation === active && operation.lastInput === inputTime && !canvas.matches(".is-panning,.is-view-interacting")) {
-            operation.recoveries.push({ inputTime, paintProxyMs: performance.now() - start, fromLastInputMs: performance.now() - inputTime });
-          }
-        }));
+        const afterPaint = () => {
+          if (operation !== active || operation.lastInput !== inputTime || canvas.matches(".is-panning,.is-view-interacting")) return;
+          if (operation.canvasHost?.inspect?.().painting) { requestAnimationFrame(afterPaint); return; }
+          operation.recoveries.push({ inputTime, paintProxyMs: performance.now() - start, fromLastInputMs: performance.now() - inputTime });
+        };
+        requestAnimationFrame(() => requestAnimationFrame(afterPaint));
       }
       interacting = next;
     }).observe(canvas, { attributes: true, attributeFilter: ["class"] });
@@ -79,14 +88,18 @@ export function installInteractionObserver() {
     active.inputTimes.push(start);
     if (!selecting) return;
     const net = active.kind === "select-net";
-    const target = event.target.closest(net ? ".edge[data-net]" : "[data-node-id], [data-aig-node]");
-    if (!target) return;
-    const operation = active, id = net ? target.dataset.net : target.dataset.nodeId || target.dataset.aigNode;
+    const operation = active;
+    const hit = operation.canvasHost?.hitTest(event.clientX, event.clientY);
+    const target = operation.canvasHost ? null : event.target.closest(net ? ".edge[data-net]" : "[data-node-id], [data-aig-node]");
+    const id = net ? hit?.netName || target?.dataset.net : hit?.nodeId || target?.dataset.nodeId || target?.dataset.aigNode;
+    if (!id) return;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (active !== operation) return;
       const identity = document.querySelector("[data-inspector-summary]")?.dataset.selectionIdentity;
       const aigIdentity = document.querySelector("[data-aig-inspected-id]")?.dataset.aigInspectedId;
-      const highlighted = target.classList.contains("is-selected") || target.querySelector('.aig-selection-halo[visibility="visible"]') !== null;
+      const selected = operation.canvasHost?.inspect?.().selection;
+      const highlighted = operation.canvasHost ? (net ? selected?.netName === id : Boolean(selected?.nodeIds?.includes(id))) :
+        target.classList.contains("is-selected") || target.querySelector('.aig-selection-halo[visibility="visible"]') !== null;
       let details = aigIdentity === id;
       if (identity) { try { details ||= JSON.parse(identity).includes(id); } catch {} }
       state.samples.push({ id, ms: performance.now() - start, highlighted, details });

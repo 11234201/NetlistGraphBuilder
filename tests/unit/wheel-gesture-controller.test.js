@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createWheelGestureController } from "../../src/ui/wheel_gesture_controller.js";
 import { createLatestFrameScheduler } from "../../src/ui/frameScheduler.js";
+import { registerViewportHost } from "../../src/ui/viewport_host.js";
 
-function fixture({ onApply = () => {}, composited = false } = {}) {
-  const frames = new Map(), timers = new Map(), applied = [], events = [], classes = new Set();
+function fixture({ onApply = () => {}, composited = false, canvasViewport = false, hidden = false } = {}) {
+  const frames = new Map(), timers = new Map(), applied = [], events = [], classes = new Set(), delays = [];
+  const mount = { closest: () => hidden ? {} : null };
+  if (canvasViewport) registerViewportHost(mount, { backend: "canvas", setGesturePreview() {}, isCompositedViewport: () => true });
   let next = 0;
   const controller = createWheelGestureController({
-    canvas: { querySelector: () => composited, classList: {
+    canvas: { querySelector: () => composited, querySelectorAll: () => canvasViewport ? [mount] : [], classList: {
       add(name) { classes.add(name); events.push("start"); },
       remove(name) { classes.delete(name); events.push("end"); }
     } },
@@ -17,14 +20,24 @@ function fixture({ onApply = () => {}, composited = false } = {}) {
       requestFrame(task) { frames.set(++next, task); return next; },
       cancelFrame(id) { frames.delete(id); }
     }),
-    timers: { setTimeout(task) { timers.set(++next, task); return next; }, clearTimeout(id) { timers.delete(id); } }
+    timers: { setTimeout(task, delay) { delays.push(delay); timers.set(++next, task); return next; },
+      clearTimeout(id) { timers.delete(id); } }
   });
-  return { controller, frames, timers, applied, events, classes,
+  return { controller, frames, timers, applied, events, classes, delays,
     queue(value = {}) { controller.queue({ mode: "single", clientX: 1, clientY: 2, deltaY: -1, ...value }); },
     frame() { const ready = [...frames.entries()]; for (const [id, task] of ready) if (frames.delete(id)) task(); },
     idle() { const ready = [...timers.entries()]; for (const [id, task] of ready) if (timers.delete(id)) task(); }
   };
 }
+
+test("a visible Canvas viewport uses its quiet interval without changing SVG or hidden views", () => {
+  for (const [options, expected] of [[{}, 140], [{ canvasViewport: true }, 96], [{ canvasViewport: true, hidden: true }, 140]]) {
+    const f = fixture(options);
+    f.queue(); f.frame(); f.frame();
+    assert.deepEqual(f.delays, [expected]);
+    f.controller.cancel();
+  }
+});
 
 test("wheel controller coalesces one target and flushes before switching canvases", () => {
   const f = fixture();

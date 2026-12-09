@@ -1,0 +1,163 @@
+import { createCanvasPrimitivePainter } from "./canvas_primitive_painter.js";
+
+const REGISTER_KIND = /^(?:dff|sdff|register|latch)/i;
+const PIN_MARKER = /(?:^|\s)(?:pin-dot|pin-bubble)(?:\s|$)/;
+const COMPARE_CLASS = Object.freeze({ matched: "is-compare-match", unmatched: "is-compare-unmatched" });
+
+export function getCanvasDetailLevel(scale) {
+  if (scale < 0.25) return "overview";
+  if (scale < 0.65) return "middle";
+  return "full";
+}
+
+export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
+  const primitives = createCanvasPrimitivePainter(theme, Path);
+  let colors = null;
+  const failedItems = new WeakSet();
+
+  function drawNode(context, node, detail, compareKind) {
+    colors ??= theme.readOverview();
+    if (detail === "overview") {
+      context.fillStyle = colors[compareKind] || nodeColor(node, colors);
+      context.fillRect(node.x, node.y, node.width, node.height);
+      return;
+    }
+    if (failedItems.has(node)) { drawFallbackNode(context, node, colors.node); return; }
+    try {
+      primitives.paint(context, node.symbolSpec, { secondaryText: detail === "full", groupClass: COMPARE_CLASS[compareKind] });
+    } catch (error) {
+      warn(node, error, "node");
+      drawFallbackNode(context, node, colors.node);
+    }
+  }
+
+  function drawWire(context, wire, detail, compareKind) {
+    colors ??= theme.readOverview();
+    if (failedItems.has(wire)) {
+      drawStraightWires(context, [wire], 0, 1, wire.strokeWidth || 1.6, colors.wire);
+      return;
+    }
+    try {
+      primitives.paint(context, wire.paintSpec, { wireWidth: wire.strokeWidth, secondaryText: detail === "full",
+        groupClass: COMPARE_CLASS[compareKind] });
+    } catch (error) {
+      warn(wire, error, "wire");
+      drawStraightWires(context, [wire], 0, 1, wire.strokeWidth || 1.6, colors.wire);
+    }
+  }
+
+  function drawOverviewWires(context, wires, first, last, scale, indexes = null, matchedNetNames) {
+    colors ??= theme.readOverview();
+    if (matchedNetNames) {
+      const byStatus = { matched: [], unmatched: [] };
+      for (let position = first; position < last; position++) {
+        const wire = wires[indexes?.[position] ?? position];
+        byStatus[matchedNetNames.has(wire.selectionNet ?? wire.net) ? "matched" : "unmatched"].push(wire);
+      }
+      for (const [kind, selected] of Object.entries(byStatus)) {
+        drawStraightWires(context, selected, 0, selected.length, 1 / scale, colors[kind]);
+      }
+      return;
+    }
+    drawStraightWires(context, wires, first, last, 1 / scale, colors.wire, indexes);
+  }
+
+  function drawNodeHighlight(context, node, detail, { kind = "selected", pins, outline = true } = {}) {
+    colors ??= theme.readOverview();
+    if (detail === "overview" || failedItems.has(node)) {
+      if (!outline) return;
+      context.strokeStyle = colors[kind] || colors.selected;
+      context.lineWidth = 2.6;
+      context.setLineDash(kind === "unmatched" ? [5, 3] : []);
+      context.strokeRect(node.x, node.y, node.width, node.height);
+      return;
+    }
+    const compareClass = COMPARE_CLASS[kind];
+    try {
+      primitives.paint(context, node.symbolSpec, {
+        groupClass: compareClass || "is-selected",
+        accept(attributes) {
+          if (outline && compareClass && attributes.class === "node-shape") return "outline";
+          if (outline && !compareClass && attributes.class === "node-selection-outline") return "outline";
+          return PIN_MARKER.test(attributes.class) && pickPin(pins, attributes) ? "pin" : false;
+        }
+      });
+    } catch (error) {
+      warn(node, error, "node");
+    }
+  }
+
+  function drawWireHighlight(context, wire, detail, scale, kind = "selected") {
+    colors ??= theme.readOverview();
+    if (detail === "overview" || failedItems.has(wire)) {
+      drawStraightWires(context, [wire], 0, 1, Math.max(wire.strokeWidth || 1.6, 2 / scale), colors[kind] || colors.selected);
+      return;
+    }
+    try {
+      primitives.paint(context, wire.paintSpec, { groupClass: COMPARE_CLASS[kind] || "is-selected", wireWidth: wire.strokeWidth,
+        accept: attributes => attributes.class === "wire" && "outline" });
+    } catch (error) {
+      warn(wire, error, "wire");
+    }
+  }
+
+  function drawOverviewHighlights(context, wires, scale) {
+    colors ??= theme.readOverview();
+    drawStraightWires(context, wires, 0, wires.length, 2 / scale, colors.selected);
+  }
+
+  function warn(item, error, primitiveType) {
+    if (failedItems.has(item)) return;
+    failedItems.add(item);
+    try { onWarning?.(error, { primitiveType, itemId: item.id }); } catch { /* The owning reporter must not interrupt paint. */ }
+  }
+
+  function refreshTheme() {
+    theme.clear();
+    primitives.resetStyles();
+    colors = null;
+  }
+
+  return Object.freeze({ drawNode, drawWire, drawOverviewWires, drawNodeHighlight, drawWireHighlight,
+    drawOverviewHighlights, refreshTheme });
+}
+
+export function traceWirePoints(context, points) {
+  context.moveTo(points[0].x, points[0].y);
+  for (let index = 1; index < points.length; index++) context.lineTo(points[index].x, points[index].y);
+}
+
+function nodeColor(node, colors) {
+  if (node.timingClass === "timing-critical") return colors.critical;
+  if (node.isHinst) return colors.module;
+  if (REGISTER_KIND.test(node.gateKind || "")) return colors.register;
+  return colors.node;
+}
+
+function drawStraightWires(context, wires, first, last, width, color, indexes = null) {
+  if (first === last) return;
+  context.globalAlpha = 1;
+  context.strokeStyle = color;
+  context.lineWidth = width;
+  context.lineCap = "butt";
+  context.lineJoin = "round";
+  context.setLineDash([]);
+  context.beginPath();
+  for (let position = first; position < last; position++) {
+    const wire = wires[indexes ? indexes[position] : position];
+    traceWirePoints(context, wire.paintPoints || wire.points);
+  }
+  context.stroke();
+}
+
+function pickPin(pins, attributes) {
+  return pins?.has(attributes["data-pin-terminal"]) || pins?.has(attributes["data-pin-name"]);
+}
+
+function drawFallbackNode(context, node, color) {
+  context.globalAlpha = 1;
+  context.strokeStyle = color;
+  context.lineWidth = 1.4;
+  context.setLineDash([]);
+  context.strokeRect(node.x, node.y, node.width, node.height);
+}

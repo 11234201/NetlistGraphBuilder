@@ -54,7 +54,7 @@ for (const [index, netlist] of netlists.entries()) {
     execution.timedOut
       ? "TIMEOUT"
       : passed
-        ? `PASS ${metrics.layoutMs} ms, violations=${metrics.violations}`
+        ? `PASS ${metrics.layoutMs} ms, violations=${metrics.violations}${displaySceneSummary(metrics.displayScene)}`
         : "FAIL"
   );
 }
@@ -135,6 +135,10 @@ async function isDirectory(target) {
   } catch {
     return false;
   }
+}
+
+function displaySceneSummary(scene) {
+  return scene ? `, sceneIndexMs=${scene.indexMs.toFixed(2)}, maxHitMs=${scene.maximumHitMs.toFixed(3)}, hitProbes=${scene.hitProbes}` : "";
 }
 
 function numberFromEnvironment(name, fallback) {

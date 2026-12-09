@@ -6,19 +6,19 @@ import {
   toggleFocusedRootNodeId
 } from "./focusedSelection.js";
 import { startCanvasNodeDrag } from "../ui/canvas_node_drag_controller.js";
-import { readSchematicConnectionHit } from "../ui/schematic_selection_controller.js";
-import { getSteppedZoomedTransform, clientPointToViewBox } from "../ui/viewport.js";
-import { paintSchematicViewport, schematicViewportRect } from "../ui/schematic_viewport.js";
+import { getViewportHost } from "../ui/viewport_host.js";
+import { getSteppedZoomedTransform } from "../ui/viewport.js";
 import { buildAdjustedView } from "../application/adjusted_view.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
+import { hasHierarchyPinTargets } from "../domains/netlist/netlist_presentation_policy.js";
 import { getLayoutProvider } from "../layout/layoutProvider.js";
 import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
-import { readPinHierarchyHit } from "../ui/pin_hierarchy_hit.js";
 import { createCompareTerminalCentering } from "./compare_terminal_centering.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCompareCanvasController({ state, elements, services, readTerminalCenteringScope }) {
+export function createCompareCanvasController({ state, elements, services, readTerminalCenteringScope, scheduleAdjustedDrag }) {
+  const mountFor = side => side === "left" ? elements.leftMount : elements.rightMount;
   const terminalCentering = createCompareTerminalCentering({
     readCanvas: () => elements.canvas, readScope: readTerminalCenteringScope,
     select: (...args) => services.selectCompareObject(...args),
@@ -31,8 +31,7 @@ export function createCompareCanvasController({ state, elements, services, readT
     terminalCentering.cancel();
     const sideElement = event.target.closest("[data-compare-side]");
     const side = sideElement?.dataset.compareSide;
-    const svg = sideElement?.querySelector("svg");
-    if (!side || !svg) return;
+    if (!side || !getViewportHost(mountFor(side))?.getContentBounds()) return;
     event.preventDefault();
     queueWheelGesture({
       mode: "compare",
@@ -47,21 +46,21 @@ export function createCompareCanvasController({ state, elements, services, readT
     terminalCentering.cancel();
     const sideElement = event.target.closest("[data-compare-side]");
     const side = sideElement?.dataset.compareSide;
-    const svg = sideElement?.querySelector("svg");
-    if (!side || !svg || event.button !== 0) return;
+    if (!side || event.button !== 0) return;
+    const host = getViewportHost(mountFor(side));
+    if (!host?.getContentBounds()) return;
     services.wheelGestureController.flush();
-    const nodeElement = event.target.closest("[data-node-id]");
-    const graphNode = nodeElement && state.compare.graphs[side]?.nodes.find((node) => node.id === nodeElement.dataset.nodeId);
+    const hit = host.hitTest(event.clientX, event.clientY, event.target);
+    const graphNode = hit?.nodeId && state.compare.graphs[side]?.nodes.find((node) => node.id === hit.nodeId);
     if (state.calibrationMode && graphNode) {
       startCompareNodeDrag(event, side, graphNode);
       return;
     }
-    const netName = readSchematicConnectionHit(event.target);
-    if (netName !== null) {
-      services.selectCompareObject("net", netName, true, side);
+    if (hit?.kind === "wire" || hit?.kind === "bus-tap") {
+      services.selectCompareObject("net", hit.netName, true, side);
       return;
     }
-    if (nodeElement) {
+    if (hit?.nodeId) {
       if (event.shiftKey && graphNode?.kind === "cell") {
         return services.runViewHistoryTransaction({ label: "Toggle Compare Focused root" }, () => {
           services.selectCompareObject("cell", getCompareNodeName(graphNode), false, side);
@@ -69,7 +68,7 @@ export function createCompareCanvasController({ state, elements, services, readT
         });
       }
       const kind = getCompareNodeSelectionKind(graphNode), name = getCompareNodeName(graphNode);
-      if (readPinHierarchyHit(event.target)) {
+      if (hit.kind === "port" || (hit.kind === "pin" && hasHierarchyPinTargets(graphNode))) {
         terminalCentering.selectTerminal(kind, name, side, state.compare.graphs[side]?.moduleName);
       } else services.selectCompareObject(kind, name, true, side);
       return;
@@ -77,7 +76,7 @@ export function createCompareCanvasController({ state, elements, services, readT
     startCanvasPan({
       event,
       target: elements.canvas,
-      svg,
+      host,
       readTransform: () => state.compare.transforms[side],
       commit: (transform) => setCompareTransform(side, transform),
       onEnd({ didPan, cancelled }) {
@@ -105,14 +104,15 @@ export function createCompareCanvasController({ state, elements, services, readT
   }
 
   function startCompareNodeDrag(event, side, node) {
-    const mount = side === "left" ? elements.leftMount : elements.rightMount;
+    const mount = mountFor(side);
+    const graph = state.compare.graphs[side];
     services.selectCompareObject(getCompareNodeSelectionKind(node), getCompareNodeName(node), false, side, false);
     let draggedPosition = state.compare.nodePositions[side].get(node.id);
     startCanvasNodeDrag({
       event,
       target: elements.canvas,
       mount,
-      graph: state.compare.graphs[side],
+      graph,
       node,
       getPreviousPosition: () => draggedPosition,
       updatePosition: (position) => { draggedPosition = position; },
@@ -120,13 +120,13 @@ export function createCompareCanvasController({ state, elements, services, readT
         if (!moved && !cancelled) services.commitViewHistory({ label: "Select Compare object" });
       },
       onCommit({ preview }) {
-        services.updateCompareOverrides(side, (overrides) => overrides.nodePositions.set(node.id, draggedPosition));
         services.setStatus(`Rerouting ${side} ${node.label}…`);
-        runAfterNextPaint(() => {
-          preview.clear();
-          renderAdjustedCompareSide(side).then((result) => {
+        scheduleAdjustedDrag({ target: mount, graph, preview,
+          isCurrent: () => state.compare.active && state.compare.graphs[side] === graph,
+          async commit(isCurrent) {
+            const result = await renderAdjustedCompareSide(side, { position: draggedPosition, nodeId: node.id, isCurrent });
             if (!result?.cancelled) services.setStatus(`${side} ${node.label}: position adjusted`);
-          });
+          }
         });
       }
     });
@@ -138,39 +138,18 @@ export function createCompareCanvasController({ state, elements, services, readT
 
   function applyPendingWheelGesture(sample) {
     if (!sample) return;
-    if (sample.mode === "compare") {
-      const mount = sample.side === "left" ? elements.leftMount : elements.rightMount;
-      const svg = mount.querySelector("svg");
-      if (!svg) return;
-      const rect = schematicViewportRect(svg);
-      const point = eventPointToSvg(svg, sample);
-      setCompareTransform(sample.side, getSteppedZoomedTransform(
-        state.compare.transforms[sample.side],
-        point,
-        sample.steps,
-        svg.viewBox.baseVal.width,
-        rect.width,
-        0.25,
-        svg.viewBox.baseVal.height,
-        rect.height
-      ));
-      return;
+    const side = sample.mode === "compare" ? sample.side : null;
+    const host = getViewportHost(side ? mountFor(side) : elements.mount);
+    const bounds = host?.getContentBounds(), rect = host?.getViewportRect();
+    const point = host?.screenToViewport(sample.clientX, sample.clientY);
+    if (!bounds || !rect || !point) return;
+    const transform = side ? state.compare.transforms[side] : state.transform;
+    const next = getSteppedZoomedTransform(transform, point, sample.steps, bounds.width, rect.width, 0.25, bounds.height, rect.height);
+    if (side) setCompareTransform(side, next);
+    else {
+      services.setSingleTransform(next);
+      services.applyTransform(false);
     }
-    const svg = getSvg();
-    if (!svg) return;
-    const rect = schematicViewportRect(svg);
-    const point = eventPointToSvg(svg, sample);
-    services.setSingleTransform(getSteppedZoomedTransform(
-      state.transform,
-      point,
-      sample.steps,
-      svg.viewBox.baseVal.width,
-      rect.width,
-      0.25,
-      svg.viewBox.baseVal.height,
-      rect.height
-    ));
-    services.applyTransform(false);
   }
 
   function runAfterNextPaint(task) {
@@ -179,29 +158,35 @@ export function createCompareCanvasController({ state, elements, services, readT
     requestFrame(() => globalThis.setTimeout(task, 0));
   }
 
-  function renderAdjustedCompareSide(side, renderOptions = {}) {
+  async function renderAdjustedCompareSide(side, { position, nodeId, isCurrent, ...renderOptions } = {}) {
     const autoGraph = state.compare.autoGraphs[side];
     if (!autoGraph) {
       services.renderCompareGraphs();
-      return Promise.resolve();
+      return;
     }
+    const source = state.compare.graphs[side];
+    const nodePositions = state.compare.nodePositions[side];
     const { graph, scene } = buildAdjustedView(autoGraph, {
-      nodePositions: state.compare.nodePositions[side],
+      nodePositions: position ? new Map(nodePositions).set(nodeId, position) : nodePositions,
       nodeSizes: state.compare.nodeSizes[side],
       layoutPolicy: state.layoutPolicy,
       applyOverrides: applyWorkspaceOverrides,
       createScene: (graph) => createNetlistScene(graph, { presentationPolicy: services.compareViewSessions.readState(side).presentationPolicy })
     });
-    state.compare.graphs[side] = graph;
-    state.compare.scenes[side] = scene;
-    const mount = side === "left" ? elements.leftMount : elements.rightMount;
-    return services.renderGraphMount(mount, graph, { ...renderOptions, scene: state.compare.scenes[side] }).then((result) => {
-      if (result?.cancelled) return result;
-      services.applyCompareHighlights();
-      applyCompareTransforms();
-      services.updateCalibrationControls();
-      return result;
+    const mount = mountFor(side);
+    const result = await services.renderGraphMount(mount, graph, { ...renderOptions, scene, adjusted: true,
+      isCurrent: () => state.compare.active && state.compare.graphs[side] === source && isCurrent?.() !== false,
+      onMounted() {
+        state.compare.graphs[side] = graph;
+        state.compare.scenes[side] = scene;
+        if (position) services.updateCompareOverrides(side, (overrides) => overrides.nodePositions.set(nodeId, position));
+      }
     });
+    if (result?.cancelled) return result;
+    services.applyCompareHighlights();
+    applyCompareTransforms();
+    services.updateCalibrationControls();
+    return result;
   }
 
   function setCompareTransform(side, transform, synchronize = state.compare.synchronized) {
@@ -217,33 +202,20 @@ export function createCompareCanvasController({ state, elements, services, readT
 
   function applyCompareTransforms() {
     for (const side of ["left", "right"]) {
-      const mount = side === "left" ? elements.leftMount : elements.rightMount;
-      const content = mount.querySelector(".schematic-content");
-      if (!content) continue;
+      const mount = mountFor(side);
+      const host = getViewportHost(mount);
+      if (!host?.getPresentationElement?.()) continue;
       const { scale } = state.compare.transforms[side];
-      paintSchematicViewport(content, state.compare.transforms[side]);
+      host.setTransform(state.compare.transforms[side]);
       mount.closest(".compare-side")?.classList.toggle("is-low-detail", scale < 0.65);
     }
-  }
-
-  function eventPointToSvg(svg, event) {
-    const rect = schematicViewportRect(svg);
-    return clientPointToViewBox(
-      { x: event.clientX, y: event.clientY },
-      rect,
-      svg.viewBox.baseVal
-    );
-  }
-
-  function getSvg() {
-    return elements.mount.querySelector("svg");
   }
 
   function getCurrentLayoutProvider() {
     return getLayoutProvider(state.layoutProviderId);
   }
 
-  return Object.freeze({ handleCompareWheel, handleComparePointerDown, toggleCompareFocusedRoot, startCompareNodeDrag, queueWheelGesture, applyPendingWheelGesture, runAfterNextPaint, renderAdjustedCompareSide, setCompareTransform, applyCompareTransforms, eventPointToSvg, getSvg, getCurrentLayoutProvider });
+  return Object.freeze({ handleCompareWheel, handleComparePointerDown, toggleCompareFocusedRoot, startCompareNodeDrag, queueWheelGesture, applyPendingWheelGesture, runAfterNextPaint, renderAdjustedCompareSide, setCompareTransform, applyCompareTransforms, getCurrentLayoutProvider });
 }
 
 export const compareCanvasPorts = Object.freeze({

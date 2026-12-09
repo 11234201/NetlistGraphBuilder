@@ -79,11 +79,9 @@ export function createLayoutCommands({read,actions,elements,renderCompletion,net
       case "adjust move": {
         const target = {x:number(args[1],"x coordinate"),y:number(args[2],"y coordinate")};
         const {position} = snapNodePosition(view.graph,node.id,target);
-        const commit = side ? change => actions.updateCompareOverrides(side,change) : actions.updateSingleOverrides;
-        await run(() => actions.runViewHistoryTransaction({label:"Move node"}, () => {
-          commit(overlay => overlay.nodePositions.set(node.id, normalizePosition(position)));
-          return side ? actions.renderAdjustedCompareSide(side) : actions.commitNodeDrag(node.id);
-        }));
+        const adjustment = { nodeId: node.id, position: normalizePosition(position) };
+        await run(() => actions.runViewHistoryTransaction({label:"Move node"}, () => side
+          ? actions.renderAdjustedCompareSide(side, adjustment) : actions.commitNodeDrag(node.id, adjustment)));
         break;
       }
       case "adjust size":

@@ -3,10 +3,10 @@ import { writeProcessLogSafely } from "./processLog.js";
 import { readErrorField } from "../foundation/log_details.js";
 import { assignCompareModules, createCompareRemotePort } from "./compare_remote_port.js";
 import { prepareWorkspaceCandidate } from "./workspace_candidate_render.js";
-import { recommendModulePair, compareModules } from "../analysis/moduleCompare.js";
+import { recommendModulePair } from "../analysis/moduleCompare.js";
 import { saveCompareWorkspace, restoreCompareWorkspace } from "./appState.js";
 import { createCompareWorkspaceIdentity } from "./workspace_identity.js";
-import { prepareComparePresentation, prepareCompareWorkspace, buildCompareSideWorkspace } from "./compareWorkspace.js";
+import { assembleCompareWorkspace, prepareComparePresentation, prepareCompareWorkspace, buildCompareSideWorkspace } from "./compareWorkspace.js";
 import { renderModuleChoices, renderCompareOutputChoices, updateCompareModeControls } from "../ui/compare_module_options.js";
 import { cancelSchematicRender } from "../render/progressiveSvgRenderer.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
@@ -18,7 +18,7 @@ import { prepareComparePinHierarchy } from "./compare_pin_hierarchy.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCompareWorkspaceController({ state, elements, services }) {
+export function createCompareWorkspaceController({ state, elements, services, presentation: workspacePresentation }) {
   const reportTiming = createTimingMatchReporter();
   const reportCells = createCellRecognitionReporter();
   const log = (...entry) => writeProcessLogSafely(services.logProcess, ...entry);
@@ -116,6 +116,8 @@ export function createCompareWorkspaceController({ state, elements, services }) 
     services.workspaceJobs.cancelSession("compare:left");
     services.workspaceJobs.cancelSession("compare:right");
     services.renderGeneration.begin();
+    workspacePresentation?.release(elements.leftMount);
+    workspacePresentation?.release(elements.rightMount);
     saveCompareWorkspace(state);
     state.compare.active = false;
     const rebuildSingleWorkspace = state.compare.singleWorkspaceInvalidated === true && !options.deferSingleRender;
@@ -249,7 +251,7 @@ export function createCompareWorkspaceController({ state, elements, services }) 
       const failures = { ...renderOptions, side, jobContext: jobContexts[side] };
       if (!isCurrent() || readErrorField(error, "name") === "AbortError") options.onCancelled();
       else if (options.commitPath || navigation) options.onFailed(error);
-      else if (candidate && (stage === "render" || scene)) {
+      else if (stage === "render" || candidate && scene) {
         reportWorkspaceRenderFailure(error, presentationFailureContext(failures, state, compareLayoutProvider.id), services, options.onFailed);
       } else services.handleLayoutFailure(error, failures);
     }
@@ -262,7 +264,7 @@ export function createCompareWorkspaceController({ state, elements, services }) 
         services.compareViewSessions.importQuery(query, prepared.workspaceInputs);
         for (const side of ["left", "right"]) services.compareViewSessions.refreshNavigation(side);
       };
-      if (!staged) projectInputs();
+      if (!staged && !workspacePresentation) projectInputs();
       const buildSide = (side, context) => buildCompareSideWorkspace({
         ...workspaceOptions,
         side,
@@ -276,32 +278,29 @@ export function createCompareWorkspaceController({ state, elements, services }) 
       });
       const commitResults = (results, presentation) => {
         if (!isCurrent() || results.some((result) => result.status !== "committed")) return;
-        const [leftResult, rightResult] = results;
-        const value = {
-          fullGraphs: prepared.fullGraphs,
-          autoGraphs: { left: leftResult.artifact.value.autoGraph, right: rightResult.artifact.value.autoGraph },
-          graphs: { left: leftResult.artifact.value.graph, right: rightResult.artifact.value.graph },
-          scenes: { left: leftResult.artifact.value.scene, right: rightResult.artifact.value.scene },
-          analysis: proposed.fullGraphs ? state.compare.analysis : compareModules(leftModule, rightModule, prepared.fullGraphs.left, prepared.fullGraphs.right)
-        };
+        const value = assembleCompareWorkspace({ prepared, results, reusableGraphs: proposed.fullGraphs,
+          analysis: state.compare.analysis, leftModule, rightModule });
         options.commitLayoutFallback?.();
         navigation?.commit(() => {
           saveCompareWorkspace(state);
           pinStep.commit(prepared, state, elements, services.compareViewSessions);
         });
         navigationCommitted = Boolean(pinStep);
-        if (staged) { options.commitPath?.(); candidate?.commit(); projectInputs(); }
-        commitCompareWorkspace(value, leftModule, rightModule, { ...renderOptions, alreadyMounted: Boolean(presentation) });
+        if (staged || workspacePresentation) { options.commitPath?.(); candidate?.commit(); projectInputs(); }
+        commitCompareWorkspace(value, leftModule, rightModule, { ...renderOptions, alreadyMounted: Boolean(presentation?.install) });
       };
       services.workspaceExecution.execute({
         provider: compareLayoutProvider,
         signal: options.signal,
-        preparePresentation: staged && ((results) => {
+        preparePresentation: (staged || workspacePresentation) && ((results) => {
           pinStep?.confirm(results);
-          return prepareWorkspaceCandidate(
+          return (workspacePresentation?.stage || prepareWorkspaceCandidate)(
             sides.flatMap((side, index) => pinStep && side !== pinStep.side ? [] : [
-              { target: side === "left" ? elements.leftMount : elements.rightMount, workspace: results[index].artifact.value }]),
-            () => isCurrent() && (!options.commitPath || options.pathCurrent()), (error, index) => failedSides.set(error, { side: sides[index] }));
+              { target: side === "left" ? elements.leftMount : elements.rightMount, workspace: results[index].artifact.value,
+                context: { jobId: jobContexts[side]?.jobId } }]),
+            () => isCurrent() && (!options.commitPath || options.pathCurrent()),
+            (error, index) => failedSides.set(error, { side: pinStep?.side || sides[index] }),
+            { signal: options.signal, renderSignal: request.signal, allowProgressiveSvg: !staged, context: { requestId } });
         }),
         tasks: sides.map((side) => ({
           beginComputation: () => services.compareViewSessions.beginComputation(side),

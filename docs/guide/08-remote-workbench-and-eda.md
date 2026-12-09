@@ -2,7 +2,7 @@
 
 > 返回 [完整使用教程目录](../USER_GUIDE.md) · 上一章：[7. AIG 工作区完整指南](07-aig-workspace.md)
 
-本章介绍通过 SSH 端口转发操作服务器文件与多页面工作台、交互式终端 REPL、182 条跨平台工作台命令、命令行启动参数、状态文件生命周期以及 EDA Tcl 辅助接口（`ngb.tcl`）。关于 Linux 单文件 `ngb` 的 CMake 构建与安装细节，请结合参阅 [Linux 单文件启动器指南](../LINUX_SINGLE_FILE_LAUNCHER.md)。
+本章介绍通过 SSH 端口转发操作服务器文件与多页面工作台、交互式终端 REPL、183 条跨平台工作台命令、命令行启动参数、状态文件生命周期以及 EDA Tcl 辅助接口（`ngb.tcl`）。关于 Linux 单文件 `ngb` 的 CMake 构建与安装细节，请结合参阅 [Linux 单文件启动器指南](../LINUX_SINGLE_FILE_LAUNCHER.md)。
 
 ---
 
@@ -35,7 +35,7 @@
 
 - 输入 `pages` 查看所有已连接页面（ID、名称、当前设计、模式与状态），用 `use p1` 切换当前终端的默认目标页。
 - 支持服务器路径 **Tab 补全**、引号包裹含空格路径、以及按 `↑` / `↓` 浏览最近 **100 条**命令历史（`text set` 与带 `--text` 的内联文本命令不写入历史）。
-- 输入 `commands --available` 查看当前页适用的命令，`commands` 列出全部 182 条命令与 5 个简写，`help <命令>`（如 `help fs`、`help timing show`）查看详细参数与示例。
+- 输入 `commands --available` 查看当前页适用的命令，`commands` 列出全部 183 条命令与 5 个简写，`help <命令>`（如 `help fs`、`help timing show`）查看详细参数与示例。
 
 以下示例演示在两个浏览器标签页中分别操作网表与多份 AIG + Level（请将页号与路径替换为现场值）：
 
@@ -69,7 +69,7 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 --side B timing show a
 - **异步长任务**：大库导入、耗时分析或布局可加 `--async` 立即返回 `requestId`，随后用 `job status <ID>` 查询或 `job wait <ID>` 等待。`job cancel <ID>` 只取消尚未开始执行的作业；已开始的库扫描使用下文的 `liberty cancel`。
 - **等待时限**：默认等待回执 **90 秒**；`--timeout <毫秒>` 可延长本次等待。返回 `WAIT_TIMEOUT` 只表示终端等待结束，**不会取消后台任务**。保留回执中的 `requestId`，查询或继续等待同一任务，避免重复提交；浏览器目标页与连接应保持打开。
 - **多页与侧别**：单页连接时可省略 `--page`，多页时建议显式传 `--page <ID>`；Compare 模式下用 `--side A` 或 `--side B` 指定目标侧。
-- **182 条公开命令与 5 个简写**覆盖全部工作台操作：服务与页面管理（`page` / `job`）、服务器目录与导入导出（`fs` / `files` / `design` / `timing` / `aig` / `level` / `export` / `golden`）、模块与导航（`module` / `search` / `history` / `viewport` / `panel`）、视图与布局（`view` / `focused` / `layout` / `display` / `adjust` / `net`）、时序/库/配置（`liberty` / `cell-config`）、对比与分析（`compare` / `path` / `analysis` / `log` / `diagnostics`）。完整命令清单见 [`docs/plans/remote_workbench_commands.md`](../plans/remote_workbench_commands.md)。
+- **183 条公开命令与 5 个简写**覆盖全部工作台操作：服务与页面管理（`page` / `job`）、服务器目录与导入导出（`fs` / `files` / `design` / `timing` / `aig` / `level` / `export` / `golden`）、模块与导航（`module` / `search` / `history` / `viewport` / `panel`）、视图与布局（`view` / `focused` / `layout` / `display` / `adjust` / `net`）、时序/库/配置（`liberty` / `cell-config`）、对比与分析（`compare` / `path` / `analysis` / `log` / `diagnostics`）。完整命令清单见 [`docs/plans/remote_workbench_commands.md`](../plans/remote_workbench_commands.md)。
 
 ### 选择和检查总线区间
 

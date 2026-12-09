@@ -248,7 +248,7 @@ async function check(adapter,s,dir,roots,t){
     await s.page(a,"poll",{context:{mode:"Single",pickerState:"closed"}});
     assert.ok(!names(await available("--page",a.page)).includes("level open"));
     const full=await s.admin("command",{argv:["commands","--page","missing"]});
-    assert.equal(full.result.length,182);
+    assert.equal(full.result.length,183);
     const logs=join(dir,"logs-"+adapter);
     const files=(await readdir(logs)).filter(name=>name.endsWith(".error.jsonl"));
     const records=(await Promise.all(files.map(name=>readFile(join(logs,name),"utf8"))))
@@ -276,7 +276,7 @@ async function check(adapter,s,dir,roots,t){
     await readFile(sentinel);
     assert.ok((await stat(sentinel)).atimeMs>0,"fixture filesystem must record a real read");
     const rows=(await command("catalogue","commands")).result;
-    assert.equal(new Set(rows.map(row=>row.name)).size,182);
+    assert.equal(new Set(rows.map(row=>row.name)).size,183);
     assert.ok(rows.every(row=>row.syntax && row.capability && row.target && row.completion));
   });
   await t.test(adapter+" R03/R04 queue, cancellation at receive and commit gate, deduplication and unknown outcome",async()=>{

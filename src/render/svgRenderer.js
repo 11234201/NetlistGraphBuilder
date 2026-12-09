@@ -3,6 +3,7 @@ import { getEdgeRouteSegments } from "../layout/routeSegmentIndex.js";
 import { RouteSegmentIndex } from "../layout/spatialIndex.js";
 import { createJunctionPathReader, getWireJunctionRadius, WIRE_JUNCTION_RADIUS } from "./wire_junction_display.js";
 import { getWireElbowExtensions } from "./wire_elbow_display.js";
+import { createDisplayScene } from "./display_scene.js";
 import {
   createProgressiveSvgSceneRenderPlan,
   createSvgScene,
@@ -43,17 +44,37 @@ export function createSchematicScene(graph, options = {}) {
   const getJunctionRadius = readJunctionPath?.radiusFor ||
     (showJunctions && !readJunctionPath ? () => WIRE_JUNCTION_RADIUS : getWireJunctionRadius);
   const crossingByEdge = options.wireBridges === false || readJunctionPath ? new Map() : findWireCrossings(wireItems);
+  const edgePrimitive = (edge) => createEdgePrimitive(edge, crossingByEdge.get(edge.id) || [], readJunctionPath?.(edge), getJunctionRadius);
+  const bounds = { width: graph.width || 640, height: graph.height || 420 };
+  const ariaLabel = `${String(graph.moduleDisplayName || "Diagram")} schematic`;
+  let displayScene;
+  const readDisplayScene = options.createDisplayNode && (() => displayScene ??= createDisplayScene({
+    bounds, ariaLabel, domainId: options.domainId, layoutProvider: graph.layoutProvider,
+    wireCrossingStyle: options.wireCrossingStyle,
+    nodes: graph.nodes.map(node => ({ ...options.createDisplayNode(node), readSymbolSpec: () => options.createNodePrimitive(node) })),
+    wireItems: wireItems.map(edge => displayWire(edge, crossingByEdge.get(edge.id), edgePrimitive))
+  }));
   return createSvgScene({
     kind: SVG_SCENE_CONTRACT,
-    bounds: { width: graph.width || 640, height: graph.height || 420 },
-    ariaLabel: `${String(graph.moduleDisplayName || "Diagram")} schematic`,
+    bounds, ariaLabel,
     compositedOverview: graph.layoutProvider === "native-layered",
     edgeCount: wireItems.length,
     nodeCount: graph.nodes.length,
-    readEdges: (start, end) => renderRange(wireItems, start, end, (edge) =>
-      createEdgePrimitive(edge, crossingByEdge.get(edge.id) || [], readJunctionPath?.(edge), getJunctionRadius)),
-    readNodes: (start, end) => renderRange(graph.nodes, start, end, options.createNodePrimitive)
+    readEdges: (start, end) => renderRange(wireItems, start, end, edgePrimitive),
+    readNodes: (start, end) => renderRange(graph.nodes, start, end, options.createNodePrimitive),
+    ...(readDisplayScene && { readDisplayScene })
   });
+}
+
+function displayWire(edge, bridgeArcs, readPrimitive) {
+  const appearance = edge.appearance || {};
+  return { id: edge.id, points: edge.points, paintPoints: edge.paintPoints, net: edge.net,
+    selectionNet: edge.selectionNet, routeSelectionNet: edge.routeSelectionNet,
+    logicalEdgeIds: edge.logicalEdgeIds, primaryEdgeId: edge.primaryEdgeId, sharedEdgeIds: edge.sharedEdgeIds,
+    label: edge.label, labelPoint: edge.labelPoint, labelAnchor: edge.labelAnchor, showLabel: edge.showLabel !== false,
+    strokeWidth: appearance.strokeWidth, className: appearance.className, busWidth: appearance.attributes?.["data-bus-width"],
+    signalSpan: edge.signalSpan, arrowPoints: edge.arrowPoints, junctionPoints: edge.junctions,
+    bridgeArcs, readPaintSpec: () => readPrimitive(edge) };
 }
 
 function createWireRenderItems(graph, createAppearance, createRoutePresentation) {
@@ -76,6 +97,7 @@ function createWireRenderItems(graph, createAppearance, createRoutePresentation)
         ...(elbow ? { paintPoints: [elbow.before, ...points, elbow.after].filter(Boolean) } : {}),
         net: route.net,
         selectionNet: selection?.net,
+        signalSpan: selection?.signalSpan,
         routeSelectionNet: presentation?.net,
         sharedEdgeIds: selection && logicalEdgeIds.length > 1 ? logicalEdgeIds : undefined,
         label: index === 0 ? route.label : "",

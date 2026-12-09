@@ -35,6 +35,7 @@ export function createRemoteDesignCommands({readTimingView, updateBadges, settin
   }
   return job => completed(() => {
     const {name,args} = job;
+    if (name === "display renderer") return actions.setRendererPreference(args[0]);
     if (name.startsWith("cell-config ") && name !== "cell-config import") return actions.runCellConfigCommand(job);
     if (name === "timing metric" || name === "timing threshold") {
       const el = getElements();

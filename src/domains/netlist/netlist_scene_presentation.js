@@ -4,6 +4,7 @@ import { createOperatorSymbolPrimitives } from "./operator_symbol_primitives.js"
 import { resolvePositionedNetlistNodeSymbol } from "./netlist_symbol_strategy.js";
 import { createBusAdapterPrimitive } from "./netlist_bus_adapter_scene.js";
 import { conventionalGateOutline, createConventionalGateShape } from "./conventional_gate_shape.js";
+import { hasHierarchyPinTargets, resolveNetlistNodeTimingClass } from "./netlist_presentation_policy.js";
 
 export function createNetlistNodePrimitive(node, presentationPolicy = {}) {
   return withSelectionOutline(createNodePrimitive(node, presentationPolicy));
@@ -112,12 +113,7 @@ function createPortPrimitive(node, portKind) {
       "text-anchor": "middle"
     }, [svgText(badgeLines[0])]));
   }
-  const portSlack = Number.isFinite(node.timing?.worstSlack) ? node.timing.worstSlack : node.timing?.slack;
-  const threshold = Number.isFinite(node.timing?.slackThreshold) ? node.timing.slackThreshold : 0.0;
-  const isCritical = typeof node.timing?.isCritical === "boolean"
-    ? node.timing.isCritical
-    : (Number.isFinite(portSlack) && portSlack < threshold);
-  const timingClass = node.timing ? (isCritical ? " timing-critical" : " timing-annotated") : "";
+  const timingClass = getTimingClass(node);
   const attributes = nodeAttributes(node, `node ${portKind}${timingClass}`);
   if ((portKind === "input" || portKind === "output") && node.ref?.name) {
     attributes["data-port-name"] = node.ref.parentName || node.ref.name;
@@ -433,7 +429,7 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
     const markerChildren = [...(widthText ? [title(widthText)] : []), ...(timing ? [title(formatPinTimingTooltip(pinLabel, timing))] : [])];
     const markerAttributes = { ...(operatorShape ? { "data-pin": port.pin, "data-pin-side": port.side } : {}),
       ...(hideLabel ? { "aria-label": displayLabel } : {}) };
-    const hierarchyAttributes = (node.referencedModuleName || node.gateKind === "blackbox") && node.kind === "cell"
+    const hierarchyAttributes = hasHierarchyPinTargets(node)
       ? { "data-pin-name": port.rawPin || port.pin, "data-pin-direction": port.direction,
         "data-pin-terminal": port.logicalPins ? port.rawPin : port.pin } : null;
     Object.assign(markerAttributes, hierarchyAttributes);
@@ -534,12 +530,8 @@ function getTimingBadgeLines(node) {
 }
 
 function getTimingClass(node) {
-  if (!node.timing) return "";
-  const threshold = Number.isFinite(node.timing.slackThreshold) ? node.timing.slackThreshold : 0.0;
-  const isCritical = typeof node.timing.isCritical === "boolean"
-    ? node.timing.isCritical
-    : (Number.isFinite(node.timing.worstSlack) && node.timing.worstSlack < threshold);
-  return isCritical ? " timing-critical" : " timing-annotated";
+  const timingClass = resolveNetlistNodeTimingClass(node);
+  return timingClass ? ` ${timingClass}` : "";
 }
 
 function formatPinTimingTooltip(pinName, timing) {

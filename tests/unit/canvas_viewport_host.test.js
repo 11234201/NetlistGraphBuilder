@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createCanvasViewportHost } from "../../src/render/canvas/canvas_viewport_host.js";
+import { createDisplayScene } from "../../src/render/display_scene.js";
+import { svgElement } from "../../src/render/svg_scene_renderer.js";
+
+function displayScene(count = 1) {
+  const width = Math.max(640, count * 30);
+  const nodes = Array.from({ length: count }, (_, index) => {
+    const x = 20 + index * 30;
+    return { id: `u${index}`, x, y: 30, width: 15, height: 20,
+      symbolSpec: svgElement("g", { class: "node" }, [
+        svgElement("rect", { class: "node-shape", x, y: 30, width: 15, height: 20 })]) };
+  });
+  return createDisplayScene({ bounds: { width, height: 420 }, ariaLabel: "Workspace schematic", nodes, wireItems: [] });
+}
+
+function browser({ width = 640, height = 420, dpr = 1, missingContext = false } = {}) {
+  const frames = new Map(), canvases = [];
+  let time = 0, handle = 0, resize, media;
+  const window = {
+    devicePixelRatio: dpr,
+    performance: { now() { time += 11; return time; } },
+    Path2D: class { rect() {} },
+    ResizeObserver: class { constructor(callback) { resize = callback; } observe() {} disconnect() {} },
+    matchMedia() { return media = new EventTarget(); },
+    getComputedStyle() { return { fill: "#ffffff", stroke: "#334155", getPropertyValue: () => "" }; },
+    requestAnimationFrame(callback) { frames.set(++handle, callback); return handle; },
+    cancelAnimationFrame(id) { frames.delete(id); }
+  };
+  const document = { defaultView: window, createElement: create, createElementNS: (_, tag) => create(tag) };
+
+  function create(tag) {
+    const attrs = new Map();
+    const element = Object.assign(new EventTarget(), { ownerDocument: document, parent: null, children: [],
+      style: { setProperty() {}, removeProperty() {} }, classList: { add() {} }, dataset: {},
+      setAttribute(key, value) { attrs.set(key, String(value)); }, removeAttribute(key) { attrs.delete(key); },
+      getAttribute(key) { return attrs.get(key); },
+      append(...children) { for (const child of children) { child.remove(); this.children.push(child); child.parent = this; } },
+      replaceChildren(...children) { for (const child of this.children.slice()) child.remove(); this.append(...children); },
+      remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; },
+      getBoundingClientRect() { return { left: 40, top: 60, width, height }; }
+    });
+    if (tag === "canvas") {
+      const operations = [];
+      const context = { canvas: element, operations, getImageData: () => ({}) };
+      for (const name of ["clearRect", "setTransform", "drawImage", "setLineDash", "fill", "stroke", "strokeRect",
+        "fillRect", "putImageData", "translate", "moveTo", "lineTo", "beginPath"]) {
+        context[name] = (...args) => operations.push([name, ...args]);
+      }
+      element.getContext = () => missingContext ? null : context;
+      canvases.push(element);
+    }
+    return element;
+  }
+
+  function flushOne() {
+    const [id, callback] = frames.entries().next().value || [];
+    if (!callback) return false;
+    frames.delete(id);
+    callback();
+    return true;
+  }
+  function flush() {
+    for (let index = 0; index < 200; index++) if (!flushOne()) return;
+    assert.fail("Canvas frame queue did not drain");
+  }
+  return { mountElement: create("section"), viewportElement: create("main"), canvases, flush, flushOne,
+    resize(nextWidth, nextHeight) { width = nextWidth; height = nextHeight; resize?.(); },
+    setDpr(value) { window.devicePixelRatio = value; media?.dispatchEvent(new Event("change")); } };
+}
+
+test("Canvas uses SVG coordinates, three DPR-scaled layers, and restores a dragged node's base pixels", () => {
+  const env = browser({ dpr: 1.25 });
+  const painted = [];
+  const host = createCanvasViewportHost({ ...env, displayScene: displayScene(), onPaintComplete: view => painted.push(view) });
+  assert.equal(host.inspect().painting, true);
+  env.flush();
+  assert.equal(host.inspect().painting, false);
+  assert.equal(host.inspect().visibleNodeCount, 1);
+  assert.equal(env.mountElement.children.length, 4);
+  assert.equal(env.mountElement.children[3].getAttribute("role"), "img");
+  for (const canvas of env.canvases) assert.deepEqual([canvas.width, canvas.height], [800, 525]);
+  assert.deepEqual(host.getContentBounds(), { x: 0, y: 0, width: 640, height: 420 });
+  const position = host.sceneToScreen(24, 35);
+  assert.deepEqual(position, { x: 64, y: 95 });
+  assert.equal(host.hitTest(position.x, position.y).nodeId, "u0");
+  host.setSelection({ nodeIds: ["u0"] });
+  assert.deepEqual(host.getSelection().nodeIds, ["u0"]);
+  host.beginNodeDragPreview("u0", []);
+  const base = env.canvases[0].getContext("2d").operations;
+  const before = base.length;
+  host.updateNodeDragPreview(9, 6);
+  host.updateNodeDragPreview(15, 8);
+  env.flush();
+  assert.equal(base.length, before, "drag updates must paint only the gesture layer");
+  assert.deepEqual(env.canvases[2].getContext("2d").operations.findLast(([name]) => name === "translate"), ["translate", 15, 8]);
+  host.endNodeDragPreview();
+  assert.equal(base.at(-1)[0], "putImageData");
+  env.setDpr(1.5);
+  env.flush();
+  for (const canvas of env.canvases) assert.deepEqual([canvas.width, canvas.height], [960, 630]);
+  assert.deepEqual(painted.map(view => view.initial), [true, false]);
+  host.dispose();
+  assert.equal(env.mountElement.children.length, 0);
+  assert.ok(env.canvases.every(canvas => canvas.width === 0 && canvas.height === 0));
+});
+
+test("large Canvas paints cancel obsolete slices and retain the prior bitmap during a gesture", () => {
+  const env = browser();
+  const complete = [];
+  const host = createCanvasViewportHost({ ...env, displayScene: displayScene(7000), onPaintComplete: info => complete.push(info) });
+  env.flushOne();
+  assert.equal(complete.length, 0);
+  host.setTransform({ x: -2, y: 0, scale: 1 });
+  env.flush();
+  assert.equal(complete.length, 1);
+  assert.equal(complete[0].detail, "overview");
+  host.setGesturePreview("pan", true);
+  host.setTransform({ x: -4, y: 0, scale: 1 });
+  assert.match(env.canvases[0].style.transform, /^translate\(/);
+  assert.equal(env.flushOne(), false);
+  host.setGesturePreview("pan", false);
+  env.flush();
+  assert.equal(complete.length, 2);
+  assert.equal(env.canvases[0].style.transform, "");
+  host.dispose();
+});
+
+test("oversized viewports respect the Canvas backing limit without changing scene coordinates", () => {
+  const env = browser({ width: 20000, height: 10000, dpr: 2 });
+  const host = createCanvasViewportHost({ ...env, displayScene: displayScene() });
+  env.flush();
+  for (const canvas of env.canvases) assert.deepEqual([canvas.width, canvas.height], [16384, 8192]);
+  const point = host.sceneToScreen(24, 35);
+  assert.equal(host.hitTest(point.x, point.y).nodeId, "u0");
+  host.dispose();
+});
+
+test("Canvas abandons stale staged work and reports context loss once", () => {
+  const env = browser();
+  let current = true, mounts = 0;
+  const failures = [];
+  const host = createCanvasViewportHost({ ...env, displayScene: displayScene(), isCurrent: () => current,
+    onPaintComplete() { mounts++; }, onContextLost: error => failures.push(error) });
+  current = false;
+  env.canvases[0].dispatchEvent(new Event("contextlost"));
+  env.flush();
+  assert.equal(mounts, 0);
+  assert.deepEqual(failures, []);
+  host.dispose();
+
+  const available = browser();
+  const resumed = createCanvasViewportHost({ ...available, displayScene: displayScene(), onContextLost: error => failures.push(error) });
+  available.canvases[0].dispatchEvent(new Event("contextlost"));
+  available.canvases[1].dispatchEvent(new Event("contextlost"));
+  available.flush();
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].code, "render.canvas-context-lost");
+  resumed.dispose();
+  const missing = browser({ missingContext: true });
+  assert.throws(() => createCanvasViewportHost({ ...missing, displayScene: displayScene() }), { code: "render.canvas-context-lost" });
+  assert.equal(missing.mountElement.children.length, 0);
+});

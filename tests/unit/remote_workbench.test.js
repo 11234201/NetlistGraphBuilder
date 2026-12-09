@@ -200,9 +200,9 @@ test("R01 published grammar matches the eight command groups and five aliases", 
         .map(line => line.trim().split(/\s{2,}/)[0])
         .filter(line => /^[a-z]/.test(line));
   });
-  assert.deepEqual(groups.map(g => g.length), [16, 26, 34, 33, 16, 24, 7, 26]);
+  assert.deepEqual(groups.map(g => g.length), [16, 26, 34, 34, 16, 24, 7, 26]);
   assert.deepEqual(catalogue.commands.map(c => c.syntax), groups.flat());
-  assert.equal(new Set(catalogue.commands.map(c => c.name)).size, 182);
+  assert.equal(new Set(catalogue.commands.map(c => c.name)).size, 183);
   assert.deepEqual(catalogue.aliases, {
     pages: "page list",
     use: "page use",

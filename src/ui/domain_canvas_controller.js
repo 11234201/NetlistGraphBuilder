@@ -1,10 +1,11 @@
 import { startCanvasPan } from "./canvas_pan_controller.js";
 import { createWheelGestureController } from "./wheel_gesture_controller.js";
 import { cancelCanvasGestures } from "./canvas_gesture_lifecycle.js";
-import { clientPointToViewBox, getSteppedZoomedTransform, getFocusedObjectTransform, formatViewportTransform } from "./viewport.js";
+import { getViewportHost } from "./viewport_host.js";
+import { getSteppedZoomedTransform, getFocusedObjectTransform } from "./viewport.js";
 
 export function createDomainCanvas({ canvas, mount, readViewport, writeViewport, select, save }) {
-  const getSvg = () => mount.querySelector("svg");
+  const getHost = () => getViewportHost(mount);
   let preview = null;
   let epoch = 0;
   let panning = false;
@@ -13,16 +14,15 @@ export function createDomainCanvas({ canvas, mount, readViewport, writeViewport,
   const read = () => preview || readViewport();
   const paint = (viewport) => {
     preview = viewport;
-    getSvg()?.querySelector(".schematic-content")?.setAttribute("transform", formatViewportTransform(viewport));
+    getHost()?.setTransform(viewport);
   };
   const settle = () => { if (preview) writeViewport(preview); preview = null; save(); };
   const wheel = createWheelGestureController({ canvas, onSettled: settle, apply(sample) {
     if (sample.epoch !== epoch) return;
-    const svg = getSvg();
-    if (!svg) return;
-    const box = svg.viewBox.baseVal;
-    const rect = svg.getBoundingClientRect();
-    const point = clientPointToViewBox({ x: sample.clientX, y: sample.clientY }, rect, box);
+    const host = getHost();
+    const box = host?.getContentBounds(), rect = host?.getViewportRect();
+    const point = host?.screenToViewport(sample.clientX, sample.clientY);
+    if (!box || !rect || !point) return;
     paint(getSteppedZoomedTransform(read(), point, sample.steps, box.width, rect.width, 0.05, box.height, rect.height));
   } });
   // A following gesture consumes the last queued pan frame before advancing
@@ -46,17 +46,17 @@ export function createDomainCanvas({ canvas, mount, readViewport, writeViewport,
       const object = event.target.closest("[data-domain-object]");
       if (object) { select(object.dataset.domainObject, false); return; }
       const gestureEpoch = epoch;
-      panning = startCanvasPan({ event, target: canvas, svg: getSvg(), readTransform: read, commit: (value) => { if (epoch === gestureEpoch) paint(value); },
+      panning = startCanvasPan({ event, target: canvas, host: getHost(), readTransform: read, commit: (value) => { if (epoch === gestureEpoch) paint(value); },
         onSession(finish) { endPan = finish; },
         onEnd({ didPan, cancelled }) { endPan = null; if (epoch !== gestureEpoch) return; panning = false; settle(); if (!didPan && !cancelled) select(null, false); } });
     },
     fit() { stop(); paint({ x: 0, y: 0, scale: 1 }); settle(); },
     focus(bounds) {
-      const svg = getSvg();
-      if (!svg || !bounds) return;
+      const host = getHost();
+      const viewBox = host?.getContentBounds(), rect = host?.getViewportRect();
+      if (!viewBox || !rect || !bounds) return;
       stop();
-      const rect = svg.getBoundingClientRect();
-      paint(getFocusedObjectTransform({ viewBox: svg.viewBox.baseVal, viewportWidth: rect.width,
+      paint(getFocusedObjectTransform({ viewBox, viewportWidth: rect.width,
         viewportHeight: rect.height, bounds, targetPixels: 180 }));
       settle();
     }

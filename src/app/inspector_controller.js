@@ -1,12 +1,12 @@
-import { schematicViewportRect } from "../ui/schematic_viewport.js";
+import { getViewportHost } from "../ui/viewport_host.js";
 import { renderInspectorStats, renderInspectorDiagnostics, signed, formatGateKinds } from "./inspector_summary.js";
 import { missingCellTimingDetails } from "../timing/timing_diagnostics.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
-import { getCompareNodeName, findCompareNode } from "./compareWorkspace.js";
+import { findCompareNode } from "./compareWorkspace.js";
 import { findGraphNetEdges } from "../domains/netlist/graph_object_refs.js";
 import { getCompareNetCounterpartName } from "../domains/netlist/compare_objects.js";
 import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter_inspection.js";
-import { renderCompareSelectionHighlights } from "./compare_selection_highlights.js";
+import { renderCompareDiffHighlights, renderCompareSelectionHighlights } from "./compare_selection_highlights.js";
 import {
   getTimingBadgeChoices,
   renderTimingPanel,
@@ -51,35 +51,13 @@ export function createInspectorController({ state, elements, services, netRoutin
       for (const side of ["left", "right"]) services.compareViewSessions.refreshNavigation(side, graphs[side], previousGraphs[side]);
       if (selectedSide && !state.compare.selectedSide) services.updateViewControls();
     }
-    const analysis = state.compare.analysis;
-    if (!analysis) return;
-    const matchedPorts = new Set(analysis.matchedPorts);
-    const unmatchedPorts = new Set(analysis.unmatchedPorts);
-    const commonNets = new Set(analysis.commonNets);
-    for (const side of ["left", "right"]) {
-      const mount = side === "left" ? elements.leftMount : elements.rightMount;
-      const graph = state.compare.graphs[side];
-      for (const node of mount.querySelectorAll(".node")) {
-        const id = node.dataset.nodeId || "";
-        const graphNode = graph.nodes.find((item) => item.id === id);
-        const name = getCompareNodeName(graphNode);
-        if (matchedPorts.has(name)) node.classList.add("is-compare-match");
-        if (unmatchedPorts.has(name)) node.classList.add("is-compare-unmatched");
-        if (graphNode?.kind === "cell") {
-          node.classList.add(analysis.commonGateKinds.includes(graphNode.gateKind || "blackbox")
-            ? "is-compare-match"
-            : "is-compare-unmatched");
-        }
-      }
-      for (const edge of mount.querySelectorAll(".edge")) {
-        edge.classList.add(commonNets.has(edge.dataset.net) ? "is-compare-match" : "is-compare-unmatched");
-      }
-    }
+    if (!state.compare.analysis) return;
+    renderCompareDiffHighlights({ compare: state.compare, elements });
     refreshCompareSelection();
   }
 
   function updateCompareSelectionHighlights() {
-    renderCompareSelectionHighlights({compare:state.compare,elements,escape:services.cssEscape,
+    renderCompareSelectionHighlights({compare:state.compare,elements,
       readSelection:side => services.compareViewSessions.readState(side).selectedObjectRef});
   }
 
@@ -222,28 +200,30 @@ export function createInspectorController({ state, elements, services, netRoutin
     const sourceGraph = state.compare.graphs[selectedSide];
     for (const side of sides) {
       const graph = state.compare.graphs[side];
-      const svg = (side === "left" ? elements.leftMount : elements.rightMount).querySelector("svg");
+      const mount = side === "left" ? elements.leftMount : elements.rightMount;
+      const host = getViewportHost(mount);
+      const viewBox = host?.getContentBounds(), viewport = host?.getViewportRect();
       const node = kind === "net" ? null : findCompareNode(graph, kind, name);
       const netName = kind === "net" ? (side === selectedSide ? name : getCompareNetCounterpartName(sourceGraph, graph, name)) : null;
       const edgePoint = netName ? services.getEdgeCenter(findGraphNetEdges(graph, netName)[0]) : null;
-      if ((!node && !edgePoint) || !svg) continue;
-      cancelCanvasGestures(svg);
+      if ((!node && !edgePoint) || !viewBox || !viewport) continue;
+      cancelCanvasGestures(mount);
       const objectWidth = node?.width || 100;
       const point = edgePoint || {
         x: node.x + node.width / 2,
         y: node.y + node.height / 2
       };
       const scale = getReadableObjectScale({
-        viewBoxWidth: svg.viewBox.baseVal.width,
-        viewportWidth: schematicViewportRect(svg).width,
-        viewBoxHeight: svg.viewBox.baseVal.height,
-        viewportHeight: schematicViewportRect(svg).height,
+        viewBoxWidth: viewBox.width,
+        viewportWidth: viewport.width,
+        viewBoxHeight: viewBox.height,
+        viewportHeight: viewport.height,
         objectWidth,
         currentScale: state.compare.transforms[side].scale
       });
       services.setCompareTransform(side, {
-        x: svg.viewBox.baseVal.width / 2 - point.x * scale,
-        y: svg.viewBox.baseVal.height / 2 - point.y * scale,
+        x: (viewBox.x ?? 0) + viewBox.width / 2 - point.x * scale,
+        y: (viewBox.y ?? 0) + viewBox.height / 2 - point.y * scale,
         scale
       }, false);
     }
@@ -437,7 +417,7 @@ export const inspectorPorts = Object.freeze({
     "compareMount", "details", "diagnostics", "leftMount", "moduleAttributes", "rightMount", "stats"
   ],
   services: [
-    "applyCompareTransforms", "applyTransform", "clamp", "compareViewSessions", "cssEscape",
+    "applyCompareTransforms", "applyTransform", "clamp", "compareViewSessions",
     "getEdgeCenter", "getNodeInstance", "isEditableNodeProperty", "commitViewHistory",
     "renderCompareGraphs", "renderCurrentModuleGraph", "setCompareTransform", "setSelectedNode",
     "setSingleTransform", "setStatus", "singleViewSession", "updateCellDefinitionControls", "updateCompareOverrides",

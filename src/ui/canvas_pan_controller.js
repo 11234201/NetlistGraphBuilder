@@ -1,7 +1,8 @@
 import { createLatestFrameScheduler } from "./frameScheduler.js";
 import { hasPointerDragged } from "./pointerGesture.js";
 import { startPointerSession } from "./pointerSession.js";
-import { schematicViewportRect, setVectorGesturePreview } from "./schematic_viewport.js";
+import { createSvgViewportHost } from "./svg_viewport_host.js";
+import { setViewportGesturePreview } from "./viewport_host.js";
 import { getPannedTransform } from "./viewport.js";
 import { registerCanvasGesture } from "./canvas_gesture_lifecycle.js";
 
@@ -11,8 +12,12 @@ export function finishCanvasPan(target) {
   activePans.get(target)?.({ type: "pointercancel" });
 }
 
-export function startCanvasPan({ event, target, svg, transform, readTransform, commit, onEnd, onSession }) {
-  if (!event || !target || !svg || typeof commit !== "function") return false;
+export function startCanvasPan({ event, target, host, svg, transform, readTransform, commit, onEnd, onSession }) {
+  if (!event || !target || (!host && !svg) || typeof commit !== "function") return false;
+  const viewportHost = host || createSvgViewportHost(svg?.parentElement, { readSvg: () => svg });
+  const getIdentity = () => viewportHost.getMountIdentity?.() || viewportHost.getPresentationElement?.();
+  const identity = getIdentity();
+  if (!viewportHost.getContentBounds()) return false;
   finishCanvasPan(target);
   // Finishing an earlier pan can commit its last queued frame. Read the new
   // origin afterwards, including when Compare uses independent viewports.
@@ -20,15 +25,18 @@ export function startCanvasPan({ event, target, svg, transform, readTransform, c
   let releaseGesture;
   let didPan = false;
   const frames = createLatestFrameScheduler((point) => {
+    if (getIdentity() !== identity) return;
+    const bounds = viewportHost.getContentBounds(), rect = viewportHost.getViewportRect();
+    if (!bounds || !rect) return;
     commit(getPannedTransform(
       start.transform,
       start,
       point,
-      svg.viewBox.baseVal,
-      schematicViewportRect(svg)
+      bounds,
+      rect
     ));
   });
-  setVectorGesturePreview(target, "is-vector-panning", true);
+  setViewportGesturePreview(target, "pan", true);
   const finish = startPointerSession({
     target,
     pointerId: event.pointerId,
@@ -42,12 +50,12 @@ export function startCanvasPan({ event, target, svg, transform, readTransform, c
       try { frames.flush(); }
       finally {
         if (activePans.get(target) === finish) activePans.delete(target);
-        setVectorGesturePreview(target, "is-vector-panning", false);
+        setViewportGesturePreview(target, "pan", false);
         releaseGesture?.();
       }
     },
     onEnd(endEvent) {
-      onEnd?.({ didPan, cancelled: endEvent?.type === "pointercancel" });
+      onEnd?.({ didPan, cancelled: endEvent?.type === "pointercancel" || getIdentity() !== identity });
     }
   });
   activePans.set(target, finish);

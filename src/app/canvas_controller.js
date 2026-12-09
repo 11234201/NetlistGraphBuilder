@@ -3,22 +3,21 @@ import { startCanvasPan, finishCanvasPan } from "../ui/canvas_pan_controller.js"
 import { findReferencedModule } from "./moduleNavigation.js";
 import { findModuleOccurrences, buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { startCanvasNodeDrag } from "../ui/canvas_node_drag_controller.js";
-import { readSchematicConnectionHit } from "../ui/schematic_selection_controller.js";
+import { getViewportHost } from "../ui/viewport_host.js";
 import { buildAdjustedView } from "../application/adjusted_view.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
+import { hasHierarchyPinTargets } from "../domains/netlist/netlist_presentation_policy.js";
 import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
-import { readPinHierarchyHit } from "../ui/pin_hierarchy_hit.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCanvasController({ state, elements, services, navigatePin }) {
+export function createCanvasController({ state, elements, services, navigatePin, scheduleAdjustedDrag }) {
   function handleWheel(event) {
     if (state.compare.active) {
       services.handleCompareWheel(event);
       return;
     }
-    const svg = services.getSvg();
-    if (!svg) {
+    if (!getViewportHost(elements.mount)?.getContentBounds()) {
       return;
     }
     event.preventDefault();
@@ -35,24 +34,24 @@ export function createCanvasController({ state, elements, services, navigatePin 
       services.handleComparePointerDown(event);
       return;
     }
-    const svg = services.getSvg();
-    if (!svg || event.button !== 0) {
+    const host = getViewportHost(elements.mount);
+    if (!host?.getContentBounds() || event.button !== 0) {
       return;
     }
     services.wheelGestureController.flush();
 
-    const nodeElement = event.target.closest("[data-node-id]");
-    if (state.calibrationMode && nodeElement) {
-      startNodeDrag(event, nodeElement.dataset.nodeId);
+    const hit = host.hitTest(event.clientX, event.clientY, event.target);
+    const nodeId = hit?.nodeId;
+    if (state.calibrationMode && nodeId) {
+      startNodeDrag(event, nodeId);
       return;
     }
-    const netName = readSchematicConnectionHit(event.target);
-    if (netName !== null) {
-      services.setSelectedNet(netName);
+    if (hit?.kind === "wire" || hit?.kind === "bus-tap") {
+      services.setSelectedNet(hit.netName);
       return;
     }
-    if (nodeElement) {
-      const clickedNode = state.graph?.nodes.find((node) => node.id === nodeElement.dataset.nodeId);
+    if (nodeId) {
+      const clickedNode = state.graph?.nodes.find((node) => node.id === nodeId);
       if (event.shiftKey && clickedNode?.kind === "cell") {
         return services.runViewHistoryTransaction({ label: "Toggle Focused root" }, () => {
           const nextRoots = toggleFocusedRootNodeId(state.focusedRootNodeIds, clickedNode.id);
@@ -66,14 +65,14 @@ export function createCanvasController({ state, elements, services, navigatePin 
             : `Removed Focused root: ${clickedNode.label}`);
         });
       }
-      services.setSelectedNode(nodeElement.dataset.nodeId);
+      services.setSelectedNode(nodeId);
       return;
     }
 
     startCanvasPan({
       event,
       target: elements.canvas,
-      svg,
+      host,
       readTransform: () => state.transform,
       commit(transform) {
         services.setSingleTransform(transform);
@@ -87,25 +86,20 @@ export function createCanvasController({ state, elements, services, navigatePin 
   }
 
   function handleCanvasDoubleClick(event) {
-    const hit = readPinHierarchyHit(event.target);
-    if (hit && navigatePin) {
+    const sideElement = state.compare.active ? event.target.closest?.("[data-compare-side]") : null;
+    const side = sideElement?.dataset.compareSide;
+    if (state.compare.active && !side) return;
+    const mount = sideElement ? sideElement.querySelector(".schematic-mount") : elements.mount;
+    const hit = getViewportHost(mount)?.hitTest(event.clientX, event.clientY, event.target);
+    if (!hit?.nodeId) return;
+    const graph = side ? state.compare.graphs[side] : state.graph;
+    const node = graph?.nodes.find((item) => item.id === hit.nodeId);
+    if ((hit.kind === "port" || (hit.kind === "pin" && hasHierarchyPinTargets(node))) && navigatePin) {
       event.preventDefault();
       event.stopPropagation();
-      return navigatePin(hit);
+      return navigatePin({ ...hit, side: side || hit.side });
     }
-    const nodeElement = event.target.closest?.("[data-node-id]");
-    if (!nodeElement) return;
-
-    let node = null;
-    let sourceModule = state.currentModule;
-    if (state.compare.active) {
-      const side = event.target.closest?.("[data-compare-side]")?.dataset.compareSide;
-      if (!side) return;
-      node = state.compare.graphs[side]?.nodes.find((item) => item.id === nodeElement.dataset.nodeId);
-      sourceModule = services.getCompareModule(side);
-    } else {
-      node = state.graph?.nodes.find((item) => item.id === nodeElement.dataset.nodeId);
-    }
+    const sourceModule = side ? services.getCompareModule(side) : state.currentModule;
     if (!node?.referencedModuleName) return;
 
     const referencedModule = findReferencedModule(state.design, node);
@@ -141,7 +135,8 @@ export function createCanvasController({ state, elements, services, navigatePin 
   }
 
   function startNodeDrag(event, nodeId) {
-    const node = state.graph?.nodes.find((item) => item.id === nodeId);
+    const graph = state.graph;
+    const node = graph?.nodes.find((item) => item.id === nodeId);
     if (!node) {
       return;
     }
@@ -152,7 +147,7 @@ export function createCanvasController({ state, elements, services, navigatePin 
       event,
       target: elements.canvas,
       mount: elements.mount,
-      graph: state.graph,
+      graph,
       node,
       getPreviousPosition: () => draggedPosition,
       updatePosition: (position) => { draggedPosition = position; },
@@ -167,36 +162,42 @@ export function createCanvasController({ state, elements, services, navigatePin 
         if (!moved && !cancelled) services.commitViewHistory({ label: "Select object" });
       },
       onCommit({ preview }) {
-        services.updateSingleOverrides((overrides) => overrides.nodePositions.set(nodeId, draggedPosition));
         services.setStatus(`Rerouting ${node.label}…`);
-        services.runAfterNextPaint(() => commitNodeDrag(nodeId, preview));
+        scheduleAdjustedDrag({ target: elements.mount, graph, preview,
+          isCurrent: () => state.graph === graph && !state.compare.active,
+          commit: isCurrent => commitNodeDrag(nodeId, { position: draggedPosition, isCurrent })
+        });
       }
     });
   }
 
-  function commitNodeDrag(nodeId, preview) {
+  async function commitNodeDrag(nodeId, { position, isCurrent } = {}) {
     if (!state.autoGraph) {
-      preview?.clear();
       services.renderCurrentModuleGraph();
       return;
     }
+    const source = state.graph;
     const adjusted = buildAdjustedView(state.autoGraph, {
-      nodePositions: state.nodePositions,
+      nodePositions: position ? new Map(state.nodePositions).set(nodeId, position) : state.nodePositions,
       nodeSizes: state.nodeSizes,
       layoutPolicy: state.layoutPolicy,
       applyOverrides: applyWorkspaceOverrides,
       createScene: (graph) => createNetlistScene(graph, { presentationPolicy: state.presentationPolicy })
     });
-    state.graph = adjusted.graph;
-    state.scene = adjusted.scene;
-    preview?.clear();
-    return services.renderGraphMount(elements.mount, state.graph, { scene: state.scene }).then((result) => {
-      if (result?.cancelled) return;
-      services.setSelectedNode(nodeId, false);
-      services.applyTransform();
-      services.updateCalibrationControls();
-      services.setStatus(`Layout overrides: ${state.nodePositions.size} moved node(s)`);
+    const result = await services.renderGraphMount(elements.mount, adjusted.graph, { scene: adjusted.scene, adjusted: true,
+      isCurrent: () => !state.compare.active && state.graph === source && isCurrent?.() !== false,
+      onMounted() {
+        state.graph = adjusted.graph;
+        state.scene = adjusted.scene;
+        if (position) services.updateSingleOverrides((overrides) => overrides.nodePositions.set(nodeId, position));
+      }
     });
+    if (result?.cancelled) return result;
+    services.setSelectedNode(nodeId, false);
+    services.applyTransform();
+    services.updateCalibrationControls();
+    services.setStatus(`Layout overrides: ${state.nodePositions.size} moved node(s)`);
+    return result;
   }
 
   function fitToView() {
@@ -232,10 +233,10 @@ export const canvasPorts = Object.freeze({
     "canvas", "mount"
   ],
   services: [
-    "applyCompareTransforms", "applyTransform", "exitCompareView", "getCompareModule", "getSvg",
+    "applyCompareTransforms", "applyTransform", "exitCompareView", "getCompareModule",
     "handleComparePointerDown", "handleCompareWheel", "commitViewHistory", "runViewHistoryTransaction", "queueWheelGesture",
     "recordViewHistory", "renderCurrentModuleGraph", "renderGraphMount", "replaceSingleFocusedRoots",
-    "runAfterNextPaint", "selectModule", "setCompareTransform", "setSelectedNet", "setSelectedNode",
+    "selectModule", "setCompareTransform", "setSelectedNet", "setSelectedNode",
     "setSingleTransform", "setStatus", "updateCalibrationControls", "updateSingleOverrides", "wheelGestureController"
   ]
 });

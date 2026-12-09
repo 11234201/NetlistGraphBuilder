@@ -1,6 +1,6 @@
 import { createLatestFrameScheduler } from "./frameScheduler.js";
-import { paintSchematicViewport, schematicViewportRect } from "./schematic_viewport.js";
-import { formatViewportTransform, getResizedViewportTransform } from "./viewport.js";
+import { getViewportHost } from "./viewport_host.js";
+import { getResizedViewportTransform } from "./viewport.js";
 
 export function createCanvasResizeController({
   readViews,
@@ -52,22 +52,24 @@ export function createCanvasResizeController({
   }
 
   function snapshot(view, measureSize = true) {
-    const svg = view.mount?.querySelector("svg");
-    const content = svg?.querySelector(".schematic-content");
-    const raw = svg?.viewBox?.baseVal;
+    const host = getViewportHost(view.mount);
+    const content = host?.getPresentationElement?.();
+    const identity = host?.getMountIdentity?.() || content;
+    const raw = host?.getContentBounds();
     const viewBox = raw ? { x: raw.x, y: raw.y, width: raw.width, height: raw.height } : null;
     const previous = cached.get(view.id);
-    // A content transform changes the viewport, not the SVG's CSS box. Reading
-    // its box here forces pending SVG layout on every wheel/pan frame. Actual
+    // A content transform leaves the viewport box untouched. Reading its
+    // box here forces pending layout on every wheel/pan frame. Actual
     // resize, mount replacement and explicit rebase still measure the box.
-    const bounds = !measureSize && previous && previous.svg === svg && previous.content === content &&
-      viewBox && sameViewBox(previous.viewBox, viewBox) ? previous.size : schematicViewportRect(svg);
+    const bounds = !measureSize && previous?.host === host && previous?.identity === identity &&
+      previous?.content === content && viewBox && sameViewBox(previous.viewBox, viewBox)
+      ? previous.size : host?.getViewportRect();
     const viewport = view.viewport;
-    if (!content || !viewBox || !(bounds.width > 0 && bounds.height > 0) ||
+    if (!content || !viewBox || !(bounds?.width > 0 && bounds.height > 0) ||
         !(viewBox.width > 0 && viewBox.height > 0) ||
         !viewport || ![viewport.x, viewport.y, viewport.scale].every(Number.isFinite) || viewport.scale <= 0) return null;
     return {
-      svg, content, viewBox, mount: view.mount,
+      host, identity, content, viewBox,
       size: { width: bounds.width, height: bounds.height },
       authoritative: { ...viewport }
     };
@@ -82,9 +84,9 @@ export function createCanvasResizeController({
   function ensureEntry(view, current) {
     const previous = cached.get(view.id);
     const externalViewport = previous && !sameViewport(previous.authoritative, current.authoritative);
-    const externalPaint = previous?.pending &&
-      current.content.getAttribute("transform") !== formatViewportTransform(previous.display);
-    if (!previous || previous.svg !== current.svg || previous.content !== current.content ||
+    const externalPaint = previous?.pending && !(current.host.matchesTransform?.(previous.display) ??
+        sameViewport(current.host.getTransform(), previous.display));
+    if (!previous || previous.host !== current.host || previous.identity !== current.identity || previous.content !== current.content ||
         !sameViewBox(previous.viewBox, current.viewBox) || externalViewport || externalPaint) {
       const entry = { ...current, display: { ...current.authoritative }, pending: false };
       cached.set(view.id, entry);
@@ -127,8 +129,8 @@ export function createCanvasResizeController({
       entry.pending ||= changed;
       // The retained layer's pixel origin follows xMidYMid letterboxing even
       // when the fit scale (and therefore the world viewport) stays constant.
-      if (changed || current.svg.hasAttribute?.("data-composited-viewport")) {
-        paintSchematicViewport(current.content, next);
+      if (changed || current.host.needsResizeRepaint?.()) {
+        current.host.setTransform(next);
       }
       // Keep the pending resize while recognizing our own published preview.
       if (changed && preview && previewViewport?.(view.id, { ...next })) entry.authoritative = { ...next };
@@ -190,7 +192,7 @@ export function createCanvasResizeController({
 }
 
 function sameViewport(left, right) {
-  return left.x === right.x && left.y === right.y && left.scale === right.scale;
+  return left?.x === right.x && left?.y === right.y && left?.scale === right.scale;
 }
 
 function sameViewBox(left, right) {

@@ -1,0 +1,165 @@
+import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
+import { readonlyCollection } from "../foundation/readonly_collection.js";
+
+export const DISPLAY_SCENE_KIND = "display-scene.v1";
+const EMPTY_ARRAY = Object.freeze([]);
+const indexesByScene = new WeakMap();
+const primitiveReaders = new WeakMap();
+const primitiveValues = new WeakMap();
+
+export function getDisplayScene(scene) {
+  return scene?.kind === DISPLAY_SCENE_KIND ? scene : scene?.readDisplayScene?.() ?? null;
+}
+
+export function createDisplayScene({ bounds, ariaLabel, domainId, layoutProvider, wireCrossingStyle, nodes, wireItems } = {}) {
+  if (!Array.isArray(nodes) || !Array.isArray(wireItems)) throw sceneError("node and wire arrays are required");
+  const edgeIdLists = new WeakMap();
+  const scene = {
+    kind: DISPLAY_SCENE_KIND,
+    bounds: Object.freeze({ width: dimension(bounds?.width, "scene width"), height: dimension(bounds?.height, "scene height") }),
+    ariaLabel: String(ariaLabel || "Diagram"),
+    domainId: domainId || null,
+    layoutProvider: layoutProvider || null,
+    wireCrossingStyle: wireCrossingStyle === "junctions" ? "junctions" : "bridges",
+    nodes: Object.freeze(nodes.map(createDisplayNode)),
+    wireItems: Object.freeze(wireItems.map(wire => createDisplayWire(wire, edgeIdLists)))
+  };
+  Object.defineProperty(scene, "indexes", { get: () => getDisplaySceneIndexes(scene) });
+  return Object.freeze(scene);
+}
+
+export function getDisplaySceneIndexes(scene) {
+  let indexes = indexesByScene.get(scene);
+  if (indexes) return indexes;
+  let nodeById, wireItemsByNet, wireItemsByEdgeId;
+  indexes = Object.freeze({
+    get nodeById() { return nodeById ??= readonlyCollection(new Map(scene.nodes.map(node => [node.id, node]))); },
+    get wireItemsByNet() { return wireItemsByNet ??= indexWiresByNet(scene.wireItems); },
+    get wireItemsByEdgeId() { return wireItemsByEdgeId ??= indexWiresByEdgeId(scene.wireItems); }
+  });
+  indexesByScene.set(scene, indexes);
+  return indexes;
+}
+
+function indexWiresByNet(wires) {
+  const index = new Map();
+  for (const wire of wires) {
+    register(index, wire.net, wire);
+    if (wire.selectionNet !== wire.net) register(index, wire.selectionNet, wire);
+    if (wire.routeSelectionNet !== wire.net && wire.routeSelectionNet !== wire.selectionNet) register(index, wire.routeSelectionNet, wire);
+  }
+  return freezeIndex(index);
+}
+
+function indexWiresByEdgeId(wires) {
+  const index = new Map();
+  for (const wire of wires) for (const id of wire.logicalEdgeIds) register(index, id, wire);
+  return freezeIndex(index);
+}
+
+function register(index, key, value) {
+  if (typeof key !== "string" || !key) return;
+  const group = index.get(key);
+  if (group) group.push(value);
+  else index.set(key, [value]);
+}
+
+function freezeIndex(index) {
+  for (const group of index.values()) Object.freeze(group);
+  return readonlyCollection(index);
+}
+
+function createDisplayNode(value) {
+  const { readSymbolSpec, symbolSpec, ports = EMPTY_ARRAY, busTaps = EMPTY_ARRAY, ...node } = value;
+  validateBox(node, `node ${node.id}`);
+  snapshotFields(node);
+  node.ports = ports.length ? Object.freeze(ports.map(port => {
+    validatePoint(port, `node ${node.id} pin ${port.pinName}`);
+    return Object.freeze(snapshotFields({ ...port }));
+  })) : EMPTY_ARRAY;
+  node.busTaps = busTaps.length ? Object.freeze(busTaps.map(tap => {
+    validateBox(tap, `node ${node.id} bus tap ${tap.pinName}`);
+    return Object.freeze(snapshotFields({ ...tap }));
+  })) : EMPTY_ARRAY;
+  lazyPrimitive(node, "symbolSpec", readSymbolSpec, symbolSpec);
+  Object.defineProperty(node, "timingBadge", { get: timingBadge });
+  return Object.freeze(node);
+}
+
+function createDisplayWire(value, edgeIdLists) {
+  const { readPaintSpec, paintSpec, points, paintPoints, labelPoint, junctionPoints = EMPTY_ARRAY, bridgeArcs = EMPTY_ARRAY,
+    arrowPoints = EMPTY_ARRAY, logicalEdgeIds, sharedEdgeIds, ...wire } = value;
+  if (!Array.isArray(points) || points.length < 2) throw sceneError(`wire ${wire.id} requires at least two points`);
+  snapshotFields(wire);
+  wire.points = snapshotPoints(points, `wire ${wire.id}`);
+  wire.paintPoints = paintPoints ? snapshotPoints(paintPoints, `wire ${wire.id} paint`) : wire.points;
+  wire.labelPoint = labelPoint ? snapshotPoint(labelPoint, `wire ${wire.id} label`) : null;
+  wire.junctionPoints = snapshotPoints(junctionPoints, `wire ${wire.id} junction`);
+  wire.bridgeArcs = snapshotPoints(bridgeArcs, `wire ${wire.id} bridge`);
+  wire.arrowPoints = snapshotPoints(arrowPoints, `wire ${wire.id} arrow`);
+  wire.logicalEdgeIds = snapshotIds(logicalEdgeIds, edgeIdLists) || Object.freeze([wire.id]);
+  wire.sharedEdgeIds = snapshotIds(sharedEdgeIds, edgeIdLists) || EMPTY_ARRAY;
+  lazyPrimitive(wire, "paintSpec", readPaintSpec, paintSpec);
+  return Object.freeze(wire);
+}
+
+function snapshotIds(ids, cache) {
+  if (!ids) return null;
+  if (!cache.has(ids)) cache.set(ids, Object.freeze([...new Set(ids)]));
+  return cache.get(ids);
+}
+
+function lazyPrimitive(target, name, read, value) {
+  if (!read) {
+    target[name] = immutableSnapshot(value);
+    return;
+  }
+  primitiveReaders.set(target, read);
+  Object.defineProperty(target, name, { get: readPrimitive });
+}
+
+function readPrimitive() {
+  if (!primitiveValues.has(this)) primitiveValues.set(this, primitiveReaders.get(this)());
+  return primitiveValues.get(this);
+}
+
+function timingBadge() {
+  return this.symbolSpec?.children?.find(primitive => primitive.attributes?.class?.split(" ").includes("timing-badge")) ?? null;
+}
+
+function snapshotFields(record) {
+  for (const key in record) {
+    const value = record[key];
+    if (value !== null && typeof value === "object") record[key] = immutableSnapshot(value);
+  }
+  return record;
+}
+
+function snapshotPoints(points, context) {
+  return points.length ? Object.freeze(points.map(point => snapshotPoint(point, context))) : EMPTY_ARRAY;
+}
+
+function snapshotPoint(point, context) {
+  validatePoint(point, context);
+  return Object.freeze({ x: point.x, y: point.y });
+}
+
+function validateBox(box, context) {
+  validatePoint(box, context);
+  dimension(box.width, `${context} width`);
+  dimension(box.height, `${context} height`);
+  if (!Number.isFinite(box.x + box.width) || !Number.isFinite(box.y + box.height)) throw sceneError(`invalid ${context} extent`);
+}
+
+function validatePoint(point, context) {
+  if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) throw sceneError(`invalid ${context} coordinate`);
+}
+
+function dimension(value, context) {
+  if (!Number.isFinite(value) || value < 0) throw sceneError(`invalid ${context}`);
+  return value;
+}
+
+function sceneError(message) {
+  return Object.assign(new TypeError(`DisplayScene: ${message}`), { code: "render.display-scene-invalid" });
+}
