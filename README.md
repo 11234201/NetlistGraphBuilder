@@ -4,14 +4,14 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 **Netlist Graph Builder** 是一个离线运行的结构化 Verilog 原理图与 AIG 逻辑分析工作台。无需商业 EDA GUI 或 Liberty（`.lib`）库即可浏览门级网表、多比特连接与表达式算子，搜索源对象、追踪连接、查看时序报告并对比两个模块。独立 AIG 工作区支持 ABC AIG DOT 和平坦两输入组合 BLIF。
 
-- **v1.8.0** 新增紧凑多比特连接、总线/逐位视图及表达式算子，支持切片、拼接、复制和算子来源检查。符号切换同步更新实际引脚与布线，Single/Compare、选区导航和存档共用源身份；修复参数选位、总线分流与远程区间导航问题，并移除 Simple 布局引擎。[下载 Windows / Linux 版](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.0) · [更新日志](CHANGELOG.md)
+- **v1.8.1** 发布受限 RTL 过程原理图，修复紧凑连接预算下的拼接、嵌套复制与位宽保留，改进寄存器/逻辑门符号和低倍率端口名称显示。[下载 Windows / Linux 版](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.1) · [更新日志](CHANGELOG.md)
 
-- **源码开发版新增**：支持 `reg` / `logic` / `supply0` / `supply1` 声明及受限的时序、组合 `always`，可查看向量 DFF、复位/使能与组合 MUX/算子。此项不表示下面的 `v1.8.0` 发布附件已更新；可粘贴示例和支持边界见 [受限 RTL 过程](docs/guide/02-import-and-libraries.md#受限-rtl-过程源码开发版)。
+- **受限 RTL**：支持 `reg` / `logic` / `supply0` / `supply1` 声明及受限的时序、组合 `always`，可查看向量 DFF、复位/使能与组合 MUX/算子。不支持的过程整块停止转换，并在 `Log` 中说明原因；可粘贴示例、核对步骤和支持边界见 [受限 RTL 过程](docs/guide/02-import-and-libraries.md#受限-rtl-过程)。
 
 | 使用方式 | 下载或入口 | 首次启动 |
 | --- | --- | --- |
-| Windows 离线版 | [v1.8.0 ZIP](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.0/NetlistGraphBuilder-v1.8.0-win-x64.zip) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.0/NetlistGraphBuilder-v1.8.0-win-x64.zip.sha256) | 完整解压后双击 `NetlistGraphBuilder.exe`，保留同级 `app/` 与 `runtime/` |
-| Linux x64 离线版 | [v1.8.0 TAR.GZ](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.0/NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.0/NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz.sha256) | 解压后运行包内 `./ngb start --port 4173 --no-open` |
+| Windows 离线版 | [v1.8.1 ZIP](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.1/NetlistGraphBuilder-v1.8.1-win-x64.zip) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.1/NetlistGraphBuilder-v1.8.1-win-x64.zip.sha256) | 完整解压后双击 `NetlistGraphBuilder.exe`，保留同级 `app/` 与 `runtime/` |
+| Linux x64 离线版 | [v1.8.1 TAR.GZ](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.1/NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.8.1/NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz.sha256) | 解压后运行包内 `./ngb start --port 4173 --no-open` |
 | 源码运行 | 仓库根目录；已有 Node.js 18+ 或 Python 3.6+ | `./ngb --no-open`；Windows 用 `.\ngb.cmd --no-open`，无需 `npm install` |
 
 首次使用按 [安装与界面总览](docs/guide/01-getting-started.md) 操作；阅读总线和算子从 [网表浏览教程](docs/guide/03-netlist-navigation-and-views.md) 开始，远程服务器使用 [SSH 工作台教程](docs/guide/08-remote-workbench-and-eda.md)。历次变更见 [CHANGELOG](CHANGELOG.md)。
@@ -66,8 +66,8 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 ### 浏览与逻辑追踪
 
-- **结构化 Verilog 与受限 RTL 解析**：支持 `module`、`port`、`wire`、`assign`、单元实例（cell instance）、转义标识符（escaped identifier）、向量切片、拼接表达式（concatenation）以及结构化注释属性（`module`、`port`/`bus port`、`net`/`bus net`、`instance`）。源码开发版另保留 `reg` / `logic` 声明的位宽与 signed 属性，为 `supply0` / `supply1` 按声明宽度提供常量驱动。
-- **受限过程原理图（源码开发版）**：`always @(posedge/negedge …)` / `always_ff` 的非阻塞赋值生成向量 DFF，提取有证据的 `ARST` / `SRST` 和 `EN`；`always @*` / `always @(*)` / `always_comb` 的完整阻塞赋值分支生成 MUX 与表达式算子。初始化声明仅告警，不作为硬件复位。缺路径和不支持的阻塞读回在 `Log` 中说明原因，并拒绝该过程块的硬件降级。[语法、示例与诊断](docs/guide/02-import-and-libraries.md#受限-rtl-过程源码开发版)
+- **结构化 Verilog 与受限 RTL 解析**：支持 `module`、`port`、`wire`、`assign`、单元实例（cell instance）、转义标识符（escaped identifier）、向量切片、拼接表达式（concatenation）以及结构化注释属性（`module`、`port`/`bus port`、`net`/`bus net`、`instance`）。保留 `reg` / `logic` 声明的位宽与 signed 属性，为 `supply0` / `supply1` 按声明宽度提供常量驱动。
+- **受限过程原理图**：`always @(posedge/negedge …)` / `always_ff` 的非阻塞赋值生成向量 DFF，提取有证据的 `ARST` / `SRST` 和 `EN`；`always @*` / `always @(*)` / `always_comb` 的完整阻塞赋值分支生成 MUX 与表达式算子。初始化声明仅告警，不作为硬件复位。缺路径和不支持的阻塞读回在 `Log` 中说明原因，并拒绝该过程块的硬件降级。[语法、示例与诊断](docs/guide/02-import-and-libraries.md#受限-rtl-过程)
 - **可选 Liberty 库读取**：`Settings → Liberty` 支持 `.lib` / `.lib.gz` 分块导入，保留接口与原始 function，跳过 timing/power 数值表；失败或取消保留旧库，Single/Compare 共用并保留用户配置优先级。GB 级库可用 `liberty load ... --async`；容量边界、查询/取消和实测耗时见 [Liberty 导入](docs/guide/02-import-and-libraries.md#25-liberty-标准单元库lib)。
 - **无 `.lib` 智能推断**：在缺乏 Liberty 库文件时，根据单元与引脚命名自动推断逻辑门类型（gate kind）与引脚方向（pin direction）；未识别单元安全显示为黑盒（blackbox）。
 - **全局搜索与定位**：支持按 module、port、net、instance 及 cell type（AIG 模式下按对象名称或来源 ID）搜索并高亮定位目标对象；非编辑状态下按 `/` 聚焦搜索。
@@ -82,7 +82,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 - **多布局引擎离线切换**：网表内置 `AnchorLayered` 和 `ELK`，支持离线布局以及导线间距（Wire spacing）和单元间距（Cell spacing）调整。
 - **指定 Net 不布线（Net routing）**：在 `Inspector > Connections > Net routing` 取消勾选 `Route net`，可单独隐藏 `clk`、`reset` 等高扇出全局网络或指定线网的几何连线，同时完整保留引脚连接关系与 Focused 追踪能力。
 - **Adjust 手工校准模式**：支持拖拽微调节点位置，在 `Inspector > Adjust` 修改尺寸、实例显示属性与单实例引脚方向；释放鼠标后仅对受影响导线做局部正交重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向及不布线 net 覆盖，Compare 中同时作用于两侧。
-- **大图渲染优化**：支持渐进式分批渲染、高扇出中继节点（Fanout Hub）及低倍率缩放自动隐藏细节文字；后续性能演进均面向完整图与局部聚焦视图，不再使用结构分组折叠。
+- **大图渲染优化**：支持渐进式分批渲染、高扇出中继节点（Fanout Hub）及低倍率缩放自动隐藏细节文字，输入/输出端口名称始终保留；后续性能演进均面向完整图与局部聚焦视图，不再使用结构分组折叠。
 - **Golden 快照与离线 SVG 导出**：通过 `File` 保存、校验并重载布局 Golden JSON，或导出带内嵌样式的独立 SVG。Single 使用 File 菜单导出，Compare 可从 A/B 侧的 Show Path 报告导出该侧 SVG。当前 Golden v5 保存 Single 工作区的连接模式、投影版本、源指纹、路径查询与布局覆盖，并兼容读取 v1～v5。
 
 ### 模块对比、时序标注与工具链集成
@@ -99,7 +99,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 ### Windows 离线正式版（无需安装 Node.js）
 
-Windows 当前离线发布包为 `NetlistGraphBuilder-v1.8.0-win-x64.zip`，完整解压后双击运行 `NetlistGraphBuilder.exe`。程序在本机回环地址 `127.0.0.1` 启动服务并自动打开默认浏览器。使用期间请保留控制台启动窗口，按 `Ctrl+C` 或关闭窗口即可退出服务。
+Windows 当前离线发布包为 `NetlistGraphBuilder-v1.8.1-win-x64.zip`，完整解压后双击运行 `NetlistGraphBuilder.exe`。程序在本机回环地址 `127.0.0.1` 启动服务并自动打开默认浏览器。使用期间请保留控制台启动窗口，按 `Ctrl+C` 或关闭窗口即可退出服务。
 
 完整解压后保留 `app/`、`runtime/` 与 EXE 同级。EXE 在自己的进程中加载包内 CPython 和工作台资源，使用当前 Windows 用户的命名管道处理 `cmd`、`status` 和 `stop`。包内提供示例、使用指南、`ngb.tcl` 及 Python、ELK 和 Graphviz 的许可证。若默认端口 `4173` 已被占用，启动器会自动顺延寻找空闲端口。
 
@@ -111,12 +111,12 @@ npm run release:windows
 
 ### Linux 单文件启动器与 CMake 构建
 
-v1.8.0 Release 提供 `NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz` 和对应的 `.sha256`。压缩包内含单文件 ELF `ngb`、`ngb.tcl`、示例、教程与许可证。下载两个文件到同一目录后执行：
+v1.8.1 Release 提供 `NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz` 和对应的 `.sha256`。压缩包内含单文件 ELF `ngb`、`ngb.tcl`、示例、教程与许可证。下载两个文件到同一目录后执行：
 
 ```bash
-sha256sum -c NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz.sha256
-tar -xzf NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz
-cd NetlistGraphBuilder-v1.8.0-linux-x64
+sha256sum -c NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz.sha256
+tar -xzf NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz
+cd NetlistGraphBuilder-v1.8.1-linux-x64
 chmod +x ngb
 ./ngb start --port 4173 --no-open
 ```
@@ -371,7 +371,7 @@ vendor/               本地化的第三方离线运行时资源（elkjs 与 Gra
 
 ## 当前已知限制
 
-- **Verilog 语法子集**：源码开发版在结构化实例、连续赋值表达式、整数参数和连接区间之外支持上述受限 `always`。循环、存储器/多维数组、`initial`、`task` / `function`、宏、`generate`、仿真延时及其它通用 RTL 须先由上游工具处理；不提供完整 Verilog / SystemVerilog 编译或综合。算子图表达结构依赖，不执行功能仿真或 STA。
+- **Verilog 语法子集**：在结构化实例、连续赋值表达式、整数参数和连接区间之外支持上述受限 `always`。循环、存储器/多维数组、`initial`、`task` / `function`、宏、`generate`、仿真延时及其它通用 RTL 须先由上游工具处理；不提供完整 Verilog / SystemVerilog 编译或综合。算子图表达结构依赖，不执行功能仿真或 STA。
 - **Liberty 支持边界**：可读取 `.lib` / `.lib.gz` 的接口与有限布尔语义，不执行 STA 或解析二进制 `.db`、`include_file`；源文件及解压后各限 16 GiB，保留接口和页面粘贴文本限 64 MiB。未知扩展、复杂 bus/bundle 与复杂 function 不承诺完整解释；缺库时仍可通过命名规则、`Cell Config` 或 `Adjust` 指定方向。
 - **超大图浏览策略**：优先使用 `Search-first` 与有限深度 `Focused`；`Bits` 展开受累计物化预算限制。结构分组折叠已退役，不属于当前浏览方式。
 - **启发式模块对比**：`Compare` 模式基于端口/线网名称、逻辑门类型及图统计特征提供启发式结构对比，不提供形式化等价性证明。

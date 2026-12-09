@@ -61,10 +61,10 @@
 
 ## 2.4 支持的 Verilog 语法与注释属性
 
-本工具以综合映射后的门级结构化 Verilog（Gate-level Structural Verilog）为主要输入。源码开发版另支持下述受限 RTL 过程；这不表示已发布的 `v1.8.0` 附件具有新增能力。
+本工具以综合映射后的门级结构化 Verilog（Gate-level Structural Verilog）为主要输入。`v1.8.1` 同时支持下述受限 RTL 过程，适合检查寄存器、复位/使能和组合数据通路；通用 RTL 仍需先由上游工具转换。
 
 - `module` / `endmodule` 模块定义，ANSI 与非 ANSI 端口声明
-- `input`、`output`、`inout`、`wire` 声明与向量位宽（如 `[31:0]`、`[0:0]`）；源码开发版还支持 `reg`、`logic`、`supply0`、`supply1`，保留 packed range 与 `signed` / `unsigned`。`supply0` / `supply1` 按声明宽度提供全 0 / 全 1 驱动。
+- `input`、`output`、`inout`、`wire`、`reg`、`logic`、`supply0`、`supply1` 声明与向量位宽（如 `[31:0]`、`[0:0]`），保留 packed range 与 `signed` / `unsigned`。`supply0` / `supply1` 按声明宽度提供全 0 / 全 1 驱动。
 - 位选择/切片（`bus[7]`、`bus[3:0]`）、拼接表达式（`{a, b[1:0]}`）与常量字面量（`1'b0`、`4'hF`）
 - `assign` 和实例输入支持整数算术、比较、位运算、逻辑运算、移位和三元表达式。位选、范围切片、拼接、复制和常量保留连接顺序。
 - 声明范围支持整型 `parameter`、`localparam`、具名与按序实例参数覆盖，以及范围常量表达式中的 `$clog2`。
@@ -72,7 +72,7 @@
 - 转义标识符（Escaped identifiers，如 `\u_top/reg[0] `）与层次化名称
 - **结构化注释属性（Structured comment attributes）**：自动解析形如 `// module: <目标> : <类别>, key=value, ...` 的注释元数据（支持 `module`、`port`、`bus port`、`net`、`bus net`、`instance` / `inst` / `cell`），并在 `Navigator → Design`（模块级属性）与 `Inspector → Attributes`（对象属性及子模块引用属性；折叠 `assign` 别名链时自动合并线网属性）中分组展示。
 
-### 受限 RTL 过程（源码开发版）
+### 受限 RTL 过程
 
 通过 `File → Netlist + Timing → Paste netlist…` 粘贴以下代码并点击 `Draw`，或保存为 `.sv` 后从 `Open design…` 打开：
 
@@ -96,6 +96,13 @@ endmodule
 ```
 
 画面中可查看加法器、组合 MUX 和一颗 8-bit DFF。DFF 保留 `CLK`、低有效 `ARST` 和 `EN`，复位值 `8'hA5` 不会把寄存器拆成 8 颗。切换 `Settings → Display → Gate symbols`，可查看有证据的时钟三角和低有效气泡；选中节点在 Inspector 查看过程类型、源码位置、触发沿、复位方式/极性/值及宽度转换。Single、Compare、Focused 与 SVG 导出沿用这些来源信息。
+
+按下面步骤核对这张图：
+
+1. 保持 `Connections → Buses`，从输出 `q` 的连接详情追到 DFF，核对 `D` 来自 `next_data`、`Q` 驱动 `q`，并检查 8-bit 数据宽度。
+2. 切换 `Gate symbols → Conventional`，检查 `CLK` 的时钟三角、`ARST` 的低有效气泡，以及独立的 `EN`。`8'hA5` 是复位值；不要仅凭寄存器外形推断复位或使能。
+3. 选中组合 MUX 和加法器，在 `Inspector → Attributes` 核对表达式、端口角色和源码位置。切换 `Bits` 仅展开连接细节，向量 DFF 与算子仍保留为多比特节点。
+4. 在另一次导入中删去组合块的 `else next_data = b;`，打开 `Log` 并查看 `always-inferred-latch`：缺少赋值路径的组合块不生成部分硬件，时序块仍可显示。恢复完整代码后重新导入，即可继续正常浏览。
 
 支持的过程规则：
 

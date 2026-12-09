@@ -73,7 +73,7 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 --side B timing show a
 
 ### 选择和检查总线区间
 
-v1.8.0 的 `selection set`、`inspect show` 和 `inspect connections` 接受源信号的位或区间，例如 `net:a[7:4]`。下面在服务器的独立 shell 中创建小型测试网表并导入已配对的测试页 `p1`；将状态文件路径和页号换为启动输出中的实际值。若服务设置了 `--browse-root`，先进入该范围内的目录。对象名加引号，避免 shell 把方括号当作文件匹配符：
+自 v1.8.0 起， `selection set`、`inspect show` 和 `inspect connections` 接受源信号的位或区间，例如 `net:a[7:4]`。下面在服务器的独立 shell 中创建小型测试网表并导入已配对的测试页 `p1`；将状态文件路径和页号换为启动输出中的实际值。若服务设置了 `--browse-root`，先进入该范围内的目录。对象名加引号，避免 shell 把方括号当作文件匹配符：
 
 ```bash
 cat > ./bus-demo.v <<'VERILOG'
@@ -203,7 +203,7 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 
 ## 8.5 EDA Tcl 辅助接口（`ngb.tcl`）
 
-仓库的 `tools/eda/ngb.tcl` 提供可复用 Tcl 封装。Windows 离线包将它放在根目录，Linux v1.8.0 归档保留 `tools/eda/ngb.tcl`；经 CMake 默认安装后位于 `<安装前缀>/share/netlist_graph_builder/ngb.tcl`。该封装提供五个公共过程：
+仓库的 `tools/eda/ngb.tcl` 提供可复用 Tcl 封装。Windows 离线包将它放在根目录，Linux v1.8.1 归档保留 `tools/eda/ngb.tcl`；经 CMake 默认安装后位于 `<安装前缀>/share/netlist_graph_builder/ngb.tcl`。该封装提供五个公共过程：
 
 | Tcl 过程 | 作用 |
 | --- | --- |

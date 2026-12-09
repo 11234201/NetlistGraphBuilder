@@ -1,6 +1,6 @@
 # Netlist Graph Builder 项目介绍（面向研发与 EDA 开发人员）
 
-> **一句话定位**：**Netlist Graph Builder（v1.8.0）** 是一款 **100% 离线、零构建、零外部运行时依赖** 的结构化 Verilog 原理图与 AIG 逻辑分析工作台。无需商业 EDA GUI 或 `.lib` 库即可解析门级网表、多比特连接与表达式算子，交互式追踪局部逻辑锥、标注 STA 时序与逻辑层级、并排对比双模块结构，并支持通过 SSH 端口转发与 `ngb.tcl` 从远程服务器驱动多个浏览器页面。
+> **一句话定位**：**Netlist Graph Builder（v1.8.1）** 是一款 **100% 离线、零构建、零外部运行时依赖** 的结构化 Verilog 原理图与 AIG 逻辑分析工作台。无需商业 EDA GUI 或 `.lib` 库即可解析门级网表、多比特连接与表达式算子，交互式追踪局部逻辑锥、标注 STA 时序与逻辑层级、并排对比双模块结构，并支持通过 SSH 端口转发与 `ngb.tcl` 从远程服务器驱动多个浏览器页面。
 
 ---
 
@@ -33,7 +33,7 @@
 
 ## 2. 项目基本情况一览
 
-| 维度 | 当前现状（`v1.8.0`） |
+| 维度 | 当前现状（`v1.8.1`） |
 | --- | --- |
 | **核心能力域** | **Netlist 工作区**（结构化 Verilog、多比特总线与表达式算子）+ **AIG 工作区**（ABC AIG `.dot` / 平坦两输入组合 `.blif` + `.level`） |
 | **前端技术形态** | 浏览器原生 ES Modules + HTML/CSS + 交互式 SVG，无打包构建步骤（No bundler），零 npm 运行时依赖 |
@@ -235,7 +235,7 @@ flowchart TD
 
 **当前明确边界**：
 
-- 源码开发版支持结构化网表与明确受限的 `always` 子集；`generate` 和通用行为过程须先由上游工具转换，不提供完整 Verilog / SystemVerilog 编译、综合或仿真。
+- 支持结构化网表与明确受限的 `always` 子集；`generate` 和通用行为过程须先由上游工具转换，不提供完整 Verilog / SystemVerilog 编译、综合或仿真。
 - `Compare` 提供启发式结构差异提示，不等同于形式化逻辑等价验证（LEC）。
 - AIG 工作区暂不支持二进制/ASCII AIGER（`.aig` / `.aag`）、网表转 AIG 或 AIG 双图并排 Compare。
 

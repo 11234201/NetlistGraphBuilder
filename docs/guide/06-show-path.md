@@ -91,7 +91,7 @@ Netlist 使用与绘图共享解析的引脚方向和实际连接。每个实例
 
 ### 示例 3：无 Liberty 的 SOP 组合逻辑追踪
 
-本例使用源码仓库的回归网表 `tests/fixtures/mapped/sop/sop_002_mapped.v`，不随离线发行包分发。源码用户可直接使用该文件；离线包用户先在可联网环境从 [v1.8.0 样例源码](https://github.com/11234201/NetlistGraphBuilder/blob/v1.8.0/tests/fixtures/mapped/sop/sop_002_mapped.v) 另存为 `.v`，再带到运行环境。无需额外准备文件的练习可使用上面的两个随包示例。
+本例使用源码仓库的回归网表 `tests/fixtures/mapped/sop/sop_002_mapped.v`，不随离线发行包分发。源码用户可直接使用该文件；离线包用户先在可联网环境从 [v1.8.1 样例源码](https://github.com/11234201/NetlistGraphBuilder/blob/v1.8.1/tests/fixtures/mapped/sop/sop_002_mapped.v) 另存为 `.v`，再带到运行环境。无需额外准备文件的练习可使用上面的两个随包示例。
 
 1. 打开已准备好的 `sop_002_mapped.v`，使用模块 `tc` 的 Whole 视图，不加载 Liberty。
 2. 打开 `Show Path`，将 cell `_203_` 加入 `Ends`，留空 `Starts` 并点击 `Apply`。

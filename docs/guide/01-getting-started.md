@@ -14,6 +14,7 @@
 
 - 在缺乏 Liberty（`.lib`）库文件或商业 EDA 环境的条件下，直接解析综合（Synthesis）、重综合（Resyn）或 ECO 后的门级结构化 Verilog，自动推断常见逻辑门类型与引脚方向，生成交互式正交 SVG 原理图。
 - 通过 `Buses` / `Bits` 检查切片、拼接、复制及参数连接的位序，在 Inspector 核对表达式与已验证算子的来源、端口角色和位宽；练习见 [第 3 章](03-netlist-navigation-and-views.md)。
+- 阅读受限 `always` / `always_ff` / `always_comb` 的向量寄存器、复位、使能与组合选择逻辑；可粘贴练习和不支持的语法见 [第 2 章](02-import-and-libraries.md#受限-rtl-过程)。
 - 从关键单元、线网或输出端口出发，向前（Fanin）、向后（Fanout）追踪指定层数的逻辑锥（Logic Cone），或用 `Show Path` 查看任意起点与终点间的逻辑路径及最短/最长逻辑级数。
 - 导入工业界标准列式或 JSON 时序报告（NGB Timing Format v1.0），在图元与面板中直观核对 `AT`、`RT`、`Slack`、`Delay`、`Slew` 与漏配原因。
 - 并排对比两个结构相近的模块（如优化前后版本），同步视口、聚焦根与同名输出逻辑锥，快速定位差异。
@@ -24,6 +25,7 @@
 **能力边界说明**：
 
 - 本工具并非完整的 Verilog / SystemVerilog 编译器，亦不提供形式化逻辑等价验证（Formal Equivalence Checking）。
+- 受限 RTL 的不支持过程会整块停止转换并记录诊断；成功打开文件不表示所有行为过程都已绘制。循环、存储器、`generate` 等通用 RTL 请先由上游综合工具处理。
 - Netlist 工作区与 AIG 工作区相互独立：AIG 支持 ABC AIG DOT 与平坦两输入组合 BLIF，尚不支持二进制/ASCII AIGER（`.aig` / `.aag`）、网表转 AIG 或 AIG 双图并排 Compare；Netlist 专属能力（Timing、Liberty、Cell Config、Adjust、Compare、Golden）不适用于 AIG。
 - 100% 离线运行，仅绑定本机回环地址 `127.0.0.1`，不发起任何外网请求。
 
@@ -52,11 +54,11 @@ Windows PowerShell 或 CMD 使用：
 
 ### Windows 离线版
 
-从 [v1.8.0 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.0) 下载 `NetlistGraphBuilder-v1.8.0-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
+从 [v1.8.1 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.1) 下载 `NetlistGraphBuilder-v1.8.1-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
 
 ```powershell
-Get-Content .\NetlistGraphBuilder-v1.8.0-win-x64.zip.sha256
-Get-FileHash .\NetlistGraphBuilder-v1.8.0-win-x64.zip -Algorithm SHA256
+Get-Content .\NetlistGraphBuilder-v1.8.1-win-x64.zip.sha256
+Get-FileHash .\NetlistGraphBuilder-v1.8.1-win-x64.zip -Algorithm SHA256
 ```
 
 1. 完整解压 ZIP 到独立目录。
@@ -68,12 +70,12 @@ Get-FileHash .\NetlistGraphBuilder-v1.8.0-win-x64.zip -Algorithm SHA256
 
 ### Linux 单文件启动器
 
-同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.0) 提供 `NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
+同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.1) 提供 `NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
 
 ```bash
-sha256sum -c NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz.sha256
-tar -xzf NetlistGraphBuilder-v1.8.0-linux-x64.tar.gz
-cd NetlistGraphBuilder-v1.8.0-linux-x64
+sha256sum -c NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz.sha256
+tar -xzf NetlistGraphBuilder-v1.8.1-linux-x64.tar.gz
+cd NetlistGraphBuilder-v1.8.1-linux-x64
 chmod +x ngb
 ./ngb start --port 4173 --no-open
 ```
