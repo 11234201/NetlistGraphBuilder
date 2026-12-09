@@ -9,10 +9,11 @@ import { alignModulePorts, analyzeGraphStats } from "../../src/analysis/moduleCo
 import { createCanonicalGraph } from "../../src/layout/anchor_layered/ir.js";
 import { layoutGraph as layoutAnchor } from "../../src/layout/anchor_layered/anchor.js";
 
-test("parser rejects expression assigns instead of converting them to false aliases", () => {
+test("parser defers expression assigns instead of converting them to false aliases or warnings", () => {
   const module = parseVerilog("module m(input a,b,output y); assign y = a & b; endmodule").modules[0];
   assert.deepEqual(module.assigns, []);
-  assert.match(module.diagnostics[0].message, /unsupported assign/i);
+  assert.equal(module.unsupportedAssigns[0].rhsConnection.expression.operator, "&");
+  assert.deepEqual(module.diagnostics, []);
 });
 
 test("parser accepts whitespace around bit selects, adjacent comments, and repeated instances", () => {

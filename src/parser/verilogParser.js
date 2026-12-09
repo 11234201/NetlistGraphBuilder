@@ -433,15 +433,20 @@ class StructuralParser {
       module.unsupportedAssigns.push({ lhsConnection: lhs, rhsConnection: rhs,
         syntax: { lhs: tokensText(lhsTokens), rhs: tokensText(rhsTokens) },
         span: { line: assignToken.line, column: assignToken.column } });
-      appendModuleDiagnostic(module, {
-        severity: "warning",
-        code: "unsupported-assign-expression",
-        moduleName: module.name,
-        span: { line: assignToken.line, column: assignToken.column },
-        message: "Skipped unsupported assign statement",
-        line: assignToken.line,
-        column: assignToken.column
-      });
+      // A valid expression is lowered after declarations and widths are known.
+      // Keep it in the pending bucket without reporting a failure at parse time.
+      if (!(isWritableConnection(lhs) && rhs?.kind === "unsupported" &&
+          rhs.expression && rhs.expression.kind !== "unsupported")) {
+        appendModuleDiagnostic(module, {
+          severity: "warning",
+          code: "unsupported-assign-expression",
+          moduleName: module.name,
+          span: { line: assignToken.line, column: assignToken.column },
+          message: "Skipped unsupported assign statement",
+          line: assignToken.line,
+          column: assignToken.column
+        });
+      }
     }
   }
 

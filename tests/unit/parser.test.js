@@ -42,6 +42,24 @@ test("parser reads fixture modules and structural statements", async () => {
   assert.equal(flex.assigns[0].rhs, "result");
 });
 
+test("mux assigns with selected buses remain pending without a parser warning", () => {
+  const module = parseVerilog(`module mux(input [3:0] a,b,input s,output [3:0] y);
+    assign y[3:0]=s?a[3:0]:b[3:0]; endmodule`).modules[0];
+  assert.deepEqual(module.assigns, []);
+  assert.equal(module.unsupportedAssigns.length, 1);
+  assert.equal(module.unsupportedAssigns[0].rhsConnection.expression.kind, "ternary");
+  assert.deepEqual(module.diagnostics, []);
+});
+
+test("malformed mux assign still reports its module and source position", () => {
+  const module = parseVerilog(`module mux(input [3:0] a,input s,output [3:0] y);
+    assign y[3:0]=s?a[3:0]:; endmodule`).modules[0];
+  assert.equal(module.unsupportedAssigns[0].rhsConnection.expression.kind, "unsupported");
+  assert.deepEqual(module.diagnostics.map(({ code, moduleName, line, column, span }) =>
+    [code, moduleName, line, column, span]),
+    [["unsupported-assign-expression", "mux", 2, 5, { line: 2, column: 5 }]]);
+});
+
 test("parser preserves packed ranges on ports and wires", () => {
   const design = parseVerilog(`module vector_ports(a, y);
 input [3:0] a;

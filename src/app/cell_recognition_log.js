@@ -12,6 +12,7 @@ const connectionCodes = new Set([
   "connection-assignment-unresolved", "connection-interval-incomplete", "interval.record-limit",
   "parameter-occurrence-unresolved", "invalid-output-connection", "unsupported-declaration"
 ]);
+const expressionOperations = new Set(["netlist.expressions.resolve", "netlist.expression.analyze"]);
 
 // Called only after a current workspace commits. Keep one bounded outcome per
 // view, so redraws do not repeat warnings and superseded jobs never report here.
@@ -24,9 +25,9 @@ export function createCellRecognitionReporter() {
       moduleName: graph?.moduleName, provider };
     const diagnostics = graph?.diagnostics || [];
     const cellDiagnostics = diagnostics.filter((item) => recognitionCodes.has(item.code));
-    const connectionDiagnostics = diagnostics.filter((item) => item.operation !== "netlist.expressions.resolve" &&
+    const connectionDiagnostics = diagnostics.filter((item) => !expressionOperations.has(item.operation) &&
       (connectionCodes.has(item.code) || item.operation === "netlist.parameters.resolve" || item.operation === "netlist.compact-display"));
-    const expressionDiagnostics = diagnostics.filter((item) => item.operation === "netlist.expressions.resolve");
+    const expressionDiagnostics = diagnostics.filter((item) => expressionOperations.has(item.operation));
     const alwaysDiagnostics = diagnostics.filter((item) => item.operation === "netlist.always.resolve");
     report("cell.recognize", cellDiagnostics, {
       code: cellDiagnostics.some((item) => item.code.startsWith("naming-"))

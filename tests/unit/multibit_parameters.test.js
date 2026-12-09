@@ -242,7 +242,7 @@ test("P5 arithmetic assigns preserve complete expression/source while legacy ali
   assert.equal(module.unsupportedAssigns[0].rhsConnection.expression.operator, "*");
   assert.equal(module.unsupportedAssigns[0].rhsConnection.expression.left.kind, "group");
   assert.equal(module.unsupportedAssigns[0].syntax.rhs, "(a+b)*2");
-  assert.equal(module.diagnostics[0].code, "unsupported-assign-expression");
+  assert.deepEqual(module.diagnostics, []);
 });
 
 test("occurrence templates isolate two parameter overrides while public defaults and source IR stay unchanged", () => {
