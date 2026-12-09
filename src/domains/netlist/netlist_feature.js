@@ -189,6 +189,11 @@ function assertNetlistDocument(document) {
   }
 }
 
+export function readNetlistConnectivityTemplates(document, options) {
+  assertNetlistDocument(document);
+  return getConnectivityTemplates(document, options);
+}
+
 function getConnectivityTemplates(document, options = {}) {
   const builtinCellRecognition = options.builtinCellRecognition !== false && options.preserveLegacyProjection !== true;
   const cached = connectivityTemplateCache.get(document);

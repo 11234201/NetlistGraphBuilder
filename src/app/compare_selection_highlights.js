@@ -1,6 +1,6 @@
-import { findGraphNetEdges, findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges, findGraphNodesByName, findGraphPinSelection } from "../domains/netlist/graph_object_refs.js";
 import { getCompareNetCounterpartName } from "../domains/netlist/compare_objects.js";
-import { matchesSchematicNet } from "../ui/schematic_selection_controller.js";
+import { matchesSchematicNet, paintSchematicSelection } from "../ui/schematic_selection_controller.js";
 
 // A counterpart highlight is a visual match. Only the explicitly selected
 // object belongs to that side's ViewSession.
@@ -22,7 +22,9 @@ export function renderCompareSelectionHighlights({ compare, elements, readSelect
         }
       } else {
         for (const node of findGraphNodesByName(graph, ref.kind, ref.localId, ref.occurrencePath)) {
-          mount.querySelector(`[data-node-id="${escape(node.id)}"]`)?.classList.add(className);
+          if (className === "is-selected" && ref.terminalId) {
+            paintSchematicSelection(mount, node.id, null, findGraphPinSelection(graph, node.id, ref.terminalId));
+          } else mount.querySelector(`[data-node-id="${escape(node.id)}"]`)?.classList.add(className);
         }
       }
     }

@@ -233,7 +233,9 @@ export function createHistoryController({ state, elements, services, refreshComp
     if (!state.compare.active || pairChanged) {
       elements.leftModuleSelect.value = compare.leftModuleName || "";
       elements.rightModuleSelect.value = compare.rightModuleName || "";
-      services.applyCompareSelection({ historyMode: "restore", deferRender: true });
+      services.applyCompareSelection({ historyMode: "restore", deferRender: true,
+        ...(compare.leftModuleName === compare.rightModuleName &&
+          (compare.occurrenceContexts?.left || compare.occurrenceContexts?.right) && { allowSameUnit: true }) });
     }
 
     state.compare.active = true;
@@ -246,6 +248,7 @@ export function createHistoryController({ state, elements, services, refreshComp
     if (!stagePresentation) applyPresentation();
     state.compare.leftModuleName = compare.leftModuleName;
     state.compare.rightModuleName = compare.rightModuleName;
+    state.compare.occurrenceContexts = { left: null, right: null, ...compare.occurrenceContexts };
     state.compare.layout = compare.layout || "horizontal";
     state.compare.outputName = compare.outputName || null;
     state.compare.wholeRequested = compare.wholeRequested === true;
@@ -345,12 +348,13 @@ export function createHistoryController({ state, elements, services, refreshComp
 
   function bindViewHistoryCallbacks(options = {}, successKey = "onRendered") {
     const callbacks = { ...options, [successKey]: transactions.bind(options[successKey] || (() => {}), () => options.onCancelled?.()) };
-    if (options.presentationCandidate) {
-      const candidate = options.presentationCandidate;
-      const historyCurrent = transactions.bindCurrent();
-      callbacks.presentationCandidate = { ...candidate,
-        isCurrent: () => historyCurrent() && candidate.isCurrent(),
-        commit: transactions.bind(candidate.commit) };
+    for (const key of ["presentationCandidate", "navigationCandidate"]) {
+      const candidate = options[key];
+      if (candidate) {
+        const historyCurrent = transactions.bindCurrent();
+        callbacks[key] = { ...candidate, isCurrent: () => historyCurrent() && candidate.isCurrent(),
+          ...(candidate.commit && { commit: transactions.bind(candidate.commit) }) };
+      }
     }
     return callbacks;
   }

@@ -83,14 +83,14 @@ export function createInspectorController({ state, elements, services, netRoutin
       readSelection:side => services.compareViewSessions.readState(side).selectedObjectRef});
   }
 
-  function selectCompareObject(kind, name, focus = true, selectedSide = state.compare.selectedSide, shouldRecord = true) {
+  function selectCompareObject(kind, name, focus = true, selectedSide = state.compare.selectedSide, shouldRecord = true, selection = {}) {
     if (!selectedSide) return;
     services.compareViewSessions.dispatch(selectedSide, {
       type: "selection.set",
-      objectRef: services.compareViewSessions.objectRef(selectedSide, kind, name)
+      objectRef: selection.objectRef || services.compareViewSessions.objectRef(selectedSide, kind, name)
     });
     services.updateViewControls();
-    if (focus) focusCompareSelection(kind, name);
+    if (focus) focusCompareSelection(kind, name, selection.localOnly);
     refreshCompareSelection();
     if (shouldRecord) services.commitViewHistory();
   }
@@ -216,9 +216,9 @@ export function createInspectorController({ state, elements, services, netRoutin
     };
   }
 
-  function focusCompareSelection(kind, name) {
+  function focusCompareSelection(kind, name, localOnly = false) {
     const selectedSide = state.compare.selectedSide;
-    const sides = state.compare.selectionSynchronized ? ["left", "right"] : [selectedSide];
+    const sides = state.compare.selectionSynchronized && !localOnly ? ["left", "right"] : [selectedSide];
     const sourceGraph = state.compare.graphs[selectedSide];
     for (const side of sides) {
       const graph = state.compare.graphs[side];

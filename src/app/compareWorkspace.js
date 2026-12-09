@@ -61,6 +61,8 @@ export function prepareCompareWorkspace(options = {}) {
       connectionMode: (options.presentationPolicies?.left || options.presentationPolicy)?.connectionMode,
       layoutProvider: options.layoutProvider,
       moduleLibrary,
+      occurrenceRootModuleName: options.occurrenceContexts?.left?.rootModuleName,
+      occurrencePath: options.occurrenceContexts?.left?.occurrencePath,
       artifactCache,
       artifactIdentity: artifactIdentity && { ...artifactIdentity, sessionId: "compare:left", unitId: leftModule?.name }
     }),
@@ -77,6 +79,8 @@ export function prepareCompareWorkspace(options = {}) {
       connectionMode: (options.presentationPolicies?.right || options.presentationPolicy)?.connectionMode,
       layoutProvider: options.layoutProvider,
       moduleLibrary,
+      occurrenceRootModuleName: options.occurrenceContexts?.right?.rootModuleName,
+      occurrencePath: options.occurrenceContexts?.right?.occurrencePath,
       artifactCache,
       artifactIdentity: artifactIdentity && { ...artifactIdentity, sessionId: "compare:right", unitId: rightModule?.name }
     })

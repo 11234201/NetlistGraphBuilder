@@ -1,7 +1,7 @@
 import { getCompareNodeName, getCompareNodeSelectionKind } from "../domains/netlist/compare_objects.js";
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { executeViewEffects } from "../application/view_effects.js";
-import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName, findGraphPinSelection } from "../domains/netlist/graph_object_refs.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
@@ -38,7 +38,8 @@ export function createSelectionNavigationController({ state, elements, services 
     const displayNodeId = findGraphNodeById(state.graph, nodeId)?.id || nodeId;
     const objectRef = selection.objectRef;
     const displayNodeIds = objectRef ? findGraphNodesByName(state.graph, objectRef.kind, objectRef.localId, objectRef.occurrencePath).map(node => node.id) : [displayNodeId];
-    services.schematicSelectionController.selectNode(nodeId, { displayNodeId, displayNodeIds, selection });
+    const pin = objectRef?.terminalId ? findGraphPinSelection(state.graph, displayNodeId, objectRef.terminalId) : undefined;
+    services.schematicSelectionController.selectNode(nodeId, { displayNodeId, displayNodeIds, selection, ...(pin && { pin }) });
     if (shouldRecord) services.commitViewHistory();
   }
 

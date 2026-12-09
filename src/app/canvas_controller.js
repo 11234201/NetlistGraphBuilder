@@ -7,10 +7,11 @@ import { readSchematicConnectionHit } from "../ui/schematic_selection_controller
 import { buildAdjustedView } from "../application/adjusted_view.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
+import { readPinHierarchyHit } from "../ui/pin_hierarchy_hit.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCanvasController({ state, elements, services }) {
+export function createCanvasController({ state, elements, services, navigatePin }) {
   function handleWheel(event) {
     if (state.compare.active) {
       services.handleCompareWheel(event);
@@ -86,6 +87,12 @@ export function createCanvasController({ state, elements, services }) {
   }
 
   function handleCanvasDoubleClick(event) {
+    const hit = readPinHierarchyHit(event.target);
+    if (hit && navigatePin) {
+      event.preventDefault();
+      event.stopPropagation();
+      return navigatePin(hit);
+    }
     const nodeElement = event.target.closest?.("[data-node-id]");
     if (!nodeElement) return;
 

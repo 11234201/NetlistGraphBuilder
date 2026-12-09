@@ -118,7 +118,13 @@ function createPortPrimitive(node, portKind) {
     ? node.timing.isCritical
     : (Number.isFinite(portSlack) && portSlack < threshold);
   const timingClass = node.timing ? (isCritical ? " timing-critical" : " timing-annotated") : "";
-  return svgElement("g", nodeAttributes(node, `node ${portKind}${timingClass}`), children);
+  const attributes = nodeAttributes(node, `node ${portKind}${timingClass}`);
+  if ((portKind === "input" || portKind === "output") && node.ref?.name) {
+    attributes["data-port-name"] = node.ref.parentName || node.ref.name;
+    attributes["data-port-net"] = node.ref.name;
+    attributes["data-port-direction"] = node.ref.direction || portKind;
+  }
+  return svgElement("g", attributes, children);
 }
 
 function createSimplePrimitive(node, className) {
@@ -150,6 +156,7 @@ function createCellPrimitive(node, presentationPolicy) {
   const useConventionalSymbol = symbolPolicy.shape === "gate";
   const symbolClass = useConventionalSymbol ? " gate-conventional" : "";
   const attributes = nodeAttributes(node, `node ${operator ? "operator" : gateKind} ${node.kind}${timingClass}${focusedClass}${symbolClass}`);
+  if (node.referencedModuleName) attributes["data-hinst-target-module"] = node.referencedModuleName;
   if (operator) Object.assign(attributes, {
     "data-operator-family": operator.family, "data-operator-status": operator.status,
     "data-symbol-shape": operator.shape, "aria-label": operator.accessibleLabel
@@ -426,6 +433,10 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
     const markerChildren = [...(widthText ? [title(widthText)] : []), ...(timing ? [title(formatPinTimingTooltip(pinLabel, timing))] : [])];
     const markerAttributes = { ...(operatorShape ? { "data-pin": port.pin, "data-pin-side": port.side } : {}),
       ...(hideLabel ? { "aria-label": displayLabel } : {}) };
+    const hierarchyAttributes = (node.referencedModuleName || node.gateKind === "blackbox") && node.kind === "cell"
+      ? { "data-pin-name": port.rawPin || port.pin, "data-pin-direction": port.direction,
+        "data-pin-terminal": port.logicalPins ? port.rawPin : port.pin } : null;
+    Object.assign(markerAttributes, hierarchyAttributes);
     const inward = side === "right" ? { x: -1, y: 0 } : side === "top" ? { x: 0, y: 1 }
       : side === "bottom" ? { x: 0, y: -1 } : { x: 1, y: 0 };
     const bubbleY = operatorShape === "triangle" && vertical ? contactY - inward.y * radius : py + inward.y * radius;
@@ -445,6 +456,7 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
     }
     return [marker, ...(clock ? [clock] : []), ...(hideLabel ? [] : [svgElement("text", {
       class: "pin-label", x: labelX, y: labelY, "text-anchor": anchor, ...labelFit,
+      ...hierarchyAttributes,
       ...(pinFont < 9 ? { style: `font-size: ${round(pinFont)}px` } : {})
     }, [svgText(visibleLabel)])])];
   });

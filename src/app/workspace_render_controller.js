@@ -3,7 +3,7 @@ import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { prepareWorkspaceCandidate, renderSearchFirstPlaceholder } from "./workspace_candidate_render.js";
 import { createSingleWorkspaceInput } from "./workspace_inputs.js";
-import { buildModuleWorkspace, refreshWorkspaceScene } from "./moduleWorkspace.js";
+import { buildModuleFullGraph, buildModuleWorkspace, refreshWorkspaceScene } from "./moduleWorkspace.js";
 import { cancelSchematicRender, renderSvgSceneIntoMount } from "../render/progressiveSvgRenderer.js";
 import { listLayoutProviders, getLayoutProvider } from "../layout/layoutProvider.js";
 import { escapeAttr, escapeHtml } from "../ui/html.js";
@@ -24,7 +24,8 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     cancelCanvasGestures(elements.mount);
     options = services.bindViewHistoryCallbacks(options);
     const candidate = options.presentationCandidate;
-    const staged = candidate || options.commitPath;
+    const navigation = options.navigationCandidate;
+    const staged = candidate || options.commitPath || navigation;
     const request = services.renderGeneration.begin();
     const onCancelled = options.onCancelled;
     let cancellationReported = false;
@@ -59,8 +60,10 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     const sceneFailures = new Set();
     if (candidate) Object.assign(workspaceOptions, { presentationPolicy: candidate.presentationPolicy,
       onSceneFailure: error => sceneFailures.add(error) });
+    let navigationCommitted = false;
     const isCurrentSingleRequest = () => request.isCurrent() && !state.compare.active &&
-      !options.signal?.aborted && (!candidate || candidate.isCurrent());
+      !options.signal?.aborted && (!candidate || candidate.isCurrent()) &&
+      (!navigation || navigationCommitted || navigation.isCurrent());
     let jobContext;
     services.workspaceExecution.execute({
       provider: layoutProvider,
@@ -75,7 +78,8 @@ export function createWorkspaceRenderController({ state, elements, services, mou
           const refreshed = reusable && refreshWorkspaceScene({ ...previousArtifact, ...reusable }, previousPolicy,
             candidate.presentationPolicy, workspaceOptions.onSceneFailure);
           if (refreshed) return refreshed;
-          const workspace = buildModuleWorkspace({ ...workspaceOptions, signal: context.signal, jobId: context.jobId });
+          const input = navigation ? navigation.prepareInput(workspaceOptions, buildModuleFullGraph) : workspaceOptions;
+          const workspace = buildModuleWorkspace({ ...input, signal: context.signal, jobId: context.jobId });
           if (!options.prepareWorkspace) return workspace;
           const prepare = value => options.prepareWorkspace(value, workspaceOptions.presentationPolicy);
           return isPromise(workspace) ? workspace.then(prepare) : prepare(workspace);
@@ -91,6 +95,10 @@ export function createWorkspaceRenderController({ state, elements, services, mou
         options.commitLayoutFallback?.();
         options.commitPath?.();
         candidate?.commit();
+        if (navigation) {
+          navigation.commit(value);
+          navigationCommitted = true;
+        }
         options.onWorkspaceCommit?.(value, { requestId, jobId: result.context?.jobId, sessionId: result.context?.sessionId });
         commitCurrentWorkspace(value, { ...options, requestId, jobContext: result.context, alreadyMounted: Boolean(presentation) });
       },
@@ -101,7 +109,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       },
       onError: (error, stage) => {
         if (!isCurrentSingleRequest() || readErrorField(error, "name") === "AbortError") { options.onCancelled?.(); return; }
-        if (options.commitPath) { options.onFailed(error); return; }
+        if (options.commitPath || navigation) { options.onFailed(error); return; }
         const failures = { ...options, requestId, jobContext };
         if (candidate && (stage === "render" || sceneFailures.has(error))) {
           reportWorkspaceRenderFailure(error, presentationFailureContext(failures, state, layoutProvider.id), services, options.onFailed);

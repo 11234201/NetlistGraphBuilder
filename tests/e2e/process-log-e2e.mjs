@@ -108,7 +108,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   });
   await upload("#fileInput", "single-round.v", `
     module LocalDesign_1of1(input a, output y);
-      wire n; reg skipped; (* keep *) BUF u_seen (.A(a), .Z(n)); BUF u_missing (.A(n), .Z(y));
+      wire n; reg skipped [0:3]; (* keep *) BUF u_seen (.A(a), .Z(n)); BUF u_missing (.A(n), .Z(y));
     endmodule
     module Peer(input a, output y); BUF u_peer (.A(a), .Z(y)); endmodule`);
   await page.locator('#schematicMount [data-node-id="cell:u_seen"]').first().waitFor();

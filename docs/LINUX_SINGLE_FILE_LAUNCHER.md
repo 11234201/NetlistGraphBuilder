@@ -200,6 +200,38 @@ if {[catch {::ngb::Cmd $state --page p1 --timeout 1000 aig add /work/eco.blif} m
 
 ```tcl
 source /opt/eda/share/netlist_graph_builder/ngb.tcl
+::ngb::ExportShellCommands
+gui_start -binary /opt/eda/bin/ngb -netlist {/work/run/mapped design.v} -module top
+# 浏览器打开配对 URL 后执行下列工作台命令。
+gui_open_module top
+gui_focus u_alu -fanin 1 -fanout 2
+gui_load_timing {/work/run/top timing.rpt}
+gui_show_path -from {input:a} -to {output:y}
+set instances [gui_get_selection -type instance]
+gui_stop
+```
+
+`::ngb::StartGui` 与 `gui_start` 返回配对 URL，并把默认会话记录在 `::ngb::defaultState`。首次启动的状态文件默认为 `$TMPDIR/ngb-用户-PID.state`，未设置 `TMPDIR` 时使用 `/tmp`。可通过 `-state` 指定路径。检测到 SSH 或 Linux 无 `DISPLAY` 时，自动打印可供本地转发的 URL。可用 `-headless 0` 或 `-headless 1` 覆盖检测。重复启动同一会话会回显现有地址，使用 `-replace 1` 可请求安全替换。
+
+`gui_get_selection` 返回规范对象名列表。`-raw` 返回完整 Tcl 字典回执，包括请求标识。`gui_show_path` 接受 Show Path 端点键，重名时可使用 `input:a`、`output:y` 这类限定键。`-cross_hier` 需要 Cross-Hierarchy Path View 能力。
+
+将安装目录 `/opt/eda/share/netlist_graph_builder` 加入 Python 的模块搜索路径后，可直接导入 `ngb_shell.Shell`。
+
+```python
+from ngb_shell import Shell
+
+gui = Shell(binary="/opt/eda/bin/ngb")
+gui.start_gui(netlist="/work/run/mapped design.v", module="top")
+# 浏览器配对后
+gui.gui_focus("u_alu", fanin=1, fanout=2)
+selected = gui.gui_get_selection(type="instance")
+gui.gui_stop()
+```
+
+底层接口仍支持在同一 Tcl 解释器中通过不同的状态文件显式管理多个会话。
+
+```tcl
+source /opt/eda/share/netlist_graph_builder/ngb.tcl
 set ngb_bin /opt/eda/bin/ngb
 set ngb_state [file normalize ./results/ngb-session.json]
 set url [::ngb::Start $ngb_bin $ngb_state \

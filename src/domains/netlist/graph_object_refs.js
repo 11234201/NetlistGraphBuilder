@@ -32,6 +32,32 @@ export function findGraphNodeByName(graph, kind, name, occurrencePath) {
   return findGraphNodesByName(graph, kind, name, occurrencePath)[0] || null;
 }
 
+export function findGraphPinSelection(graph, nodeId, terminalId) {
+  if (!terminalId || !graph) return {};
+  const node = findGraphNodeById(graph, nodeId);
+  if (node?.kind !== "cell") return {};
+  const ports = (node.ports || []).filter(port => port.pin === terminalId || port.rawPin === terminalId ||
+    port.logicalPins?.includes(terminalId));
+  if (!ports.length) return {};
+  const names = new Set(ports.map(port => port.pin));
+  const edgeIds = [], adapters = new Set();
+  for (const edge of graph.edges) {
+    if ((edge.target === node.id && names.has(edge.targetPin)) ||
+        (edge.source === node.id && names.has(edge.sourcePin))) {
+      edgeIds.push(edge.id);
+      if (edge.busAdapterNodeId) adapters.add(edge.busAdapterNodeId);
+    }
+  }
+  if (adapters.size) {
+    const seen = new Set(edgeIds);
+    for (const edge of graph.edges) {
+      if (!seen.has(edge.id) && adapters.has(edge.busAdapterNodeId)) edgeIds.push(edge.id);
+    }
+  }
+  return { terminalId, edgeIds, pinIds: [...new Set([terminalId, ...ports.map(port =>
+    port.logicalPins ? port.rawPin : port.pin)])] };
+}
+
 export function findGraphNodesByName(graph, kind, name, occurrencePath) {
   if (!graph || !name) return [];
   if (kind === "expression") {

@@ -5,7 +5,7 @@ import { normalizeShowPath } from "../contracts/show_path.js";
 import { comparePathSnapshot } from "./sessionState.js";
 import { copyBrowserText } from "../platform/browser_clipboard.js";
 import { paintSchematicSelection } from "../ui/schematic_selection_controller.js";
-import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName, findGraphPinSelection } from "../domains/netlist/graph_object_refs.js";
 import { withSchematicExportHighlights } from "../ui/schematic_export_highlights.js";
 import { bindShowPath } from "../ui/show_path_controller.js";
 import { netlistPathContext } from "./show_path_context.js";
@@ -30,6 +30,7 @@ import {
 import { createSearchNavigationController, searchNavigationPorts } from "./search_navigation_controller.js";
 import { createInspectorController, inspectorPorts } from "./inspector_controller.js";
 import { createCanvasController, canvasPorts } from "./canvas_controller.js";
+import { compareTerminalCenteringScope } from "./compare_terminal_centering.js";
 import { createGoldenController, goldenPorts } from "./golden_controller.js";
 import { createStateCommandsController, stateCommandsPorts } from "./state_commands_controller.js";
 import { createCompareCanvasController, compareCanvasPorts } from "./compare_canvas_controller.js";
@@ -49,6 +50,7 @@ import { createNavigationPort } from "./remote_navigation_port.js";
 import { createWorkbenchSearchScope } from "./workbench_search_scope.js";
 import { createCompareSearchNavigation } from "./compare_search_navigation.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
+import { attachPinHierarchyNavigation } from "./pin_hierarchy_workbench.js";
 
 export function createViewSessionBridges(state, sessions, onDispatch) {
   const options = { state, sessions, onDispatch, getDocumentId: () => state.document?.documentId || null };
@@ -58,6 +60,22 @@ export function createViewSessionBridges(state, sessions, onDispatch) {
 // Declarative composition. Each adapter owns its explicit legacy capabilities.
 export function createWorkbenchControllers({ state, getElements, services, routeAction = (_name, action, args) => action(...args) }) {
   const actions = Object.create(null);
+  const navigatePin = attachPinHierarchyNavigation({ actions, services, readDocumentElement: () => getElements().canvas,
+    readContext(side) {
+      if (state.compare.active !== Boolean(side)) return null;
+      const graph = side ? state.compare.graphs[side] : state.graph;
+      const sessionId = side ? `compare:${side}` : "single:primary";
+      return { graph, document: state.document, moduleName: graph?.moduleName,
+        sessionId, sessionRevision: services.viewSessions?.get(sessionId)?.sessionRevision,
+        ...(side ? state.compare.occurrenceContexts[side] : state.occurrenceContext),
+        connectivityOptions: { cellConfig: state.cellConfig, cellLibrary: services.readCellLibrary?.() } };
+    },
+    readDestination(moduleName) {
+      const saved = state.currentModule?.name === moduleName ? state : state.moduleWorkspaces.get(moduleName);
+      const workspace = Object.fromEntries(["graphOverrides", "nodePositions", "nodeSizes", "timingBadgeChoices", "timingBadgePositions"]
+        .map(key => [key, saved?.[key]]));
+      return { module: state.design.modules.find(item => item.name === moduleName), workspace, documentId: state.document.documentId };
+    } });
   const searchScope = createWorkbenchSearchScope({
     readContext: () => ({ document: state.document, active: state.compare.active,
       modules: { left: state.compare.leftModuleName, right: state.compare.rightModuleName },
@@ -123,6 +141,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
     }),
     elements: createLegacyPort(getElements, ports.elements),
     services: createLegacyPort(() => services, ports.services),
+    ...(owner === "canvas" ? { navigatePin } : {}),
+    ...(owner === "compare-canvas" ? { readTerminalCenteringScope: () => compareTerminalCenteringScope(state.compare) } : {}),
     ...(owner === "history" ? { refreshCompareSelection: () => actions.refreshCompareSelection() } : {}),
     ...(owner === "search-navigation" ? { compareSearch, acceptExpressionResult: searchScope.acceptsSingleExpression } : {}),
     ...(owner === "golden" ? { validateSavedPath,
@@ -172,6 +192,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
         const displayedNode = findGraphNodeById(state.graph, state.selectedNodeId);
         paintSchematicSelection(mount, displayedNode?.id || state.selectedNodeId, state.selectedNet,
           { edgeIds: state.selectedNet ? findGraphNetEdges(state.graph, state.selectedNet).map(edge => edge.id) : [],
+            ...findGraphPinSelection(state.graph, displayedNode?.id, selected?.terminalId),
             ...(selected && selected.kind !== "net" ? { nodeIds: findGraphNodesByName(state.graph, selected.kind, selected.localId, selected.occurrencePath).map(node => node.id) } : {}) });
         if (!selected || (selected.kind === "wiring" && !findGraphNodeById(state.fullGraph, state.selectedNodeId))) {
           actions.renderSelection(displayedNode);
@@ -353,7 +374,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
 const ALL_COMPARE_FIELDS = Object.freeze([
   "active", "showPath", "activeFocusedRootNodeId", "analysis", "autoGraphs", "focusedRootNodeIds", "focusedRootRefs",
   "focusedRootsSynchronized", "fullGraphs", "graphOverrides", "graphs", "layout", "layoutAbortController",
-  "leftModuleName", "nodePositions", "nodeSizes", "outputName", "rightModuleName", "scenes", "selectedKind",
+  "leftModuleName", "nodePositions", "nodeSizes", "occurrenceContexts", "outputName", "rightModuleName", "scenes", "selectedKind",
   "activeSide", "selectedName", "selectedSide", "selectedObjectRefs", "selectionSynchronized", "sideTiming", "sideTimingLabels", "singleWorkspaceInvalidated", "synchronized", "timingBadgeChoices",
   "timingBadgePositions", "transforms", "wholeRequested", "workspaceIdentity", "presentationPolicies"
 ]);

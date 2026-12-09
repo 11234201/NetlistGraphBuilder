@@ -13,11 +13,22 @@ import { buildAdjustedView } from "../application/adjusted_view.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { getLayoutProvider } from "../layout/layoutProvider.js";
 import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
+import { readPinHierarchyHit } from "../ui/pin_hierarchy_hit.js";
+import { createCompareTerminalCentering } from "./compare_terminal_centering.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCompareCanvasController({ state, elements, services }) {
+export function createCompareCanvasController({ state, elements, services, readTerminalCenteringScope }) {
+  const terminalCentering = createCompareTerminalCentering({
+    readCanvas: () => elements.canvas, readScope: readTerminalCenteringScope,
+    select: (...args) => services.selectCompareObject(...args),
+    runHistory: (...args) => services.runViewHistoryTransaction(...args),
+    bindHistory: (...args) => services.bindViewHistoryCallbacks(...args),
+    logProcess: (...args) => services.logProcess(...args)
+  });
+
   function handleCompareWheel(event) {
+    terminalCentering.cancel();
     const sideElement = event.target.closest("[data-compare-side]");
     const side = sideElement?.dataset.compareSide;
     const svg = sideElement?.querySelector("svg");
@@ -33,6 +44,7 @@ export function createCompareCanvasController({ state, elements, services }) {
   }
 
   function handleComparePointerDown(event) {
+    terminalCentering.cancel();
     const sideElement = event.target.closest("[data-compare-side]");
     const side = sideElement?.dataset.compareSide;
     const svg = sideElement?.querySelector("svg");
@@ -56,7 +68,10 @@ export function createCompareCanvasController({ state, elements, services }) {
           toggleCompareFocusedRoot(side, graphNode.id);
         });
       }
-      services.selectCompareObject(getCompareNodeSelectionKind(graphNode), getCompareNodeName(graphNode), true, side);
+      const kind = getCompareNodeSelectionKind(graphNode), name = getCompareNodeName(graphNode);
+      if (readPinHierarchyHit(event.target)) {
+        terminalCentering.selectTerminal(kind, name, side, state.compare.graphs[side]?.moduleName);
+      } else services.selectCompareObject(kind, name, true, side);
       return;
     }
     startCanvasPan({
@@ -239,7 +254,7 @@ export const compareCanvasPorts = Object.freeze({
     "canvas", "leftMount", "mount", "rightMount"
   ],
   services: [
-    "applyCompareHighlights", "applyTransform", "compareViewSessions", "commitViewHistory", "runViewHistoryTransaction",
+    "applyCompareHighlights", "applyTransform", "bindViewHistoryCallbacks", "compareViewSessions", "commitViewHistory", "logProcess", "runViewHistoryTransaction",
     "renderCompareGraphs", "renderGraphMount", "selectCompareObject", "setCompareFocusedRootNodeIds",
     "setSingleTransform", "setStatus", "syncCompareFocusedRootNode", "updateCalibrationControls",
     "updateCompareOverrides", "updateViewControls", "wheelGestureController"

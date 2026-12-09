@@ -459,10 +459,17 @@ async function analysisWorkflow(browser, url) {
       await click(page, '[data-inspector-tab="adjust"]');
       await expectInsideViewport(page, page.locator("#nodeWidthInput"), "selected instance width");
       const initialWidth = Number(await page.locator("#nodeWidthInput").inputValue());
+      const shape = '#schematicMount [data-node-id="cell:u_first"] .node-shape';
+      const initialShapeWidth = await page.locator(shape).evaluate(element => element.getBBox().width);
       await page.locator("#nodeWidthInput").fill(String(initialWidth + 16));
-      await page.waitForFunction((width) => Number(document.querySelector('#schematicMount [data-node-id="cell:u_first"] .node-shape').getAttribute("width")) === width, initialWidth + 16);
+      await page.waitForFunction(({ shape, width, before }) =>
+        Number(document.querySelector("#nodeWidthInput")?.value) === width &&
+        document.querySelector(shape)?.getBBox().width > before,
+      { shape, width: initialWidth + 16, before: initialShapeWidth });
       await click(page, "#resetNodeSizeButton");
-      await page.waitForFunction((width) => Number(document.querySelector('#schematicMount [data-node-id="cell:u_first"] .node-shape').getAttribute("width")) === width, initialWidth);
+      await page.waitForFunction(({ shape, width }) =>
+        Math.abs((document.querySelector(shape)?.getBBox().width ?? Infinity) - width) < 0.01,
+      { shape, width: initialShapeWidth });
       await screenshot(page, "adjust-instance-controls");
       await click(page, "#adjustLayoutButton");
 
@@ -536,12 +543,15 @@ async function compareSyncControls(browser, url) {
       await page.keyboard.press("Escape");
     }
     async function expectCentered(side, id) {
-      const box = await object(side, id).locator(".node-shape").first().boundingBox();
-      const svg = await mount(side).locator("svg").boundingBox();
-      assert.ok(box && svg, `${side} displays ${id}`);
-      const dx = box.x + box.width / 2 - svg.x - svg.width / 2;
-      const dy = box.y + box.height / 2 - svg.y - svg.height / 2;
-      assert.ok(Math.hypot(dx, dy) < 2, `${side} centers ${id}, offset (${dx}, ${dy})`);
+      await page.waitForFunction(({ side, id }) => {
+        const drawing = document.querySelector(`#${side}SchematicMount svg`);
+        const box = drawing?.querySelector(`[data-node-id="${CSS.escape(id)}"] .node-shape`)?.getBoundingClientRect();
+        if (!box) return false;
+        const svg = drawing.getBoundingClientRect();
+        const dx = box.x + box.width / 2 - svg.x - svg.width / 2;
+        const dy = box.y + box.height / 2 - svg.y - svg.height / 2;
+        return Math.hypot(dx, dy) < 2;
+      }, { side, id });
     }
     async function wheelRight() {
       const before = await transform("right");

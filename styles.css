@@ -1700,6 +1700,12 @@ body.is-dragging-files .drop-overlay {
   stroke: #b91c1c;
 }
 
+:is(.pin-dot, .pin-bubble)[data-pin-name].is-selected {
+  fill: var(--selected);
+  stroke: var(--selected);
+  opacity: 1;
+}
+
 .pin-label {
   font-size: 9px;
   fill: #64748b;

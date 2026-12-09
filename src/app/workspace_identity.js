@@ -30,6 +30,7 @@ export function createCompareWorkspaceIdentity(state, cellLibrary = null, provid
     document: [state.document?.documentId || null, state.document?.sourceRevision || 0],
     showPath: state.compare.showPath,
     modules: [state.compare.leftModuleName, state.compare.rightModuleName],
+    occurrenceContexts: state.compare.occurrenceContexts || null,
     output: [state.compare.outputName, state.compare.wholeRequested],
     roots: [state.compare.focusedRootNodeIds, state.compare.focusedRootRefs, state.compare.activeFocusedRootNodeId],
     depths: [state.coneDepth, state.faninDepth, state.fanoutDepth],

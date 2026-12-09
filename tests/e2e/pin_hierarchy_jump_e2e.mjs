@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { runBrowserTest } from "./browser_test_session.mjs";
+
+const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const extraCells = Array.from({ length: 510 }, (_, index) =>
+  `wire unused${index}; BUF c${index}(.A(spare),.Y(unused${index}));`).join("\n");
+const source = `
+module top(input [7:0] a, input [3:0] b, output [7:0] y);
+  mid left(.D({a[7:4],b}), .Q(y));
+  mid right(.D(a), .Q());
+  large large_i(.d(a[0]), .q());
+  MISSING missing(.A(a),.Z());
+endmodule
+module mid(input [7:0] D, output [7:0] Q);
+  leaf u0(.D(D),.Q(Q));
+endmodule
+module leaf(input [7:0] D, output [7:0] Q);
+  assign Q = D;
+endmodule
+module reference(input a, output y);
+  BUF x(.A(a), .Y(y));
+endmodule
+module large(input d, input spare, output q);
+  BUF first(.A(d),.Y(q));
+  ${extraCells}
+endmodule
+`;
+
+const result = await runBrowserTest(async ({ browser, url }) => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto(url);
+  await page.locator("#schematicMount svg").waitFor();
+  await page.locator("#fileInput").setInputFiles({
+    name: "pin_hierarchy.v", mimeType: "text/plain", buffer: Buffer.from(source)
+  });
+  const single = "#schematicMount";
+  const node = (mount, id) => page.locator(`${mount} [data-node-id="${id}"]`);
+  const pin = (mount, instance, name) => node(mount, `cell:${instance}`).locator(`circle[data-pin-name="${name}"]`).first();
+  const selectedPort = mount => page.locator(`${mount} [data-port-name="D"].is-selected`);
+  const waitContext = value => page.waitForFunction(label =>
+    document.querySelector("#moduleHierarchyCurrent").textContent === label, value);
+
+  await pin(single, "left", "D").dblclick();
+  await waitContext("mid @ left");
+  await selectedPort(single).waitFor();
+  await selectedPort(single).locator(".node-shape").dblclick();
+  await waitContext("top");
+  await node(single, "cell:left").locator('circle[data-pin-name="D"].is-selected').waitFor();
+  assert.ok(await page.locator(`${single} .edge.is-selected`).count() > 0);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await waitContext("mid @ left");
+  await selectedPort(single).waitFor();
+  await page.keyboard.press("Alt+ArrowRight");
+  await waitContext("top");
+  await node(single, "cell:left").locator('circle[data-pin-name="D"].is-selected').waitFor();
+
+  await page.locator("#fitButton").click();
+  await pin(single, "missing", "A").dblclick();
+  await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("definition is unavailable"));
+  await waitContext("top");
+  await page.locator("#toggleProcessLogButton").click();
+  const row = page.locator("#processLogList li").filter({ hasText: "Module definition is unavailable for this pin" }).last();
+  await row.locator("summary").click();
+  const warning = JSON.parse(await row.locator("details[open] pre").innerText());
+  assert.equal(warning.operation, "hierarchy.step");
+  assert.equal(warning.code, "hierarchy.pin-unresolved");
+  assert.equal(warning.moduleName, "top");
+  assert.equal(warning.pinName, "A");
+  const download = page.waitForEvent("download");
+  await page.locator("#exportProcessLogButton").click();
+  let contents = "";
+  for await (const chunk of await (await download).createReadStream()) contents += chunk.toString("utf8");
+  const entries = contents.trim().split("\n").map(JSON.parse);
+  assert.deepEqual(entries.filter(entry => entry.details?.code === warning.code).map(entry => entry.details), [warning]);
+  assert.equal(contents.includes(source), false);
+  await page.locator("#toggleProcessLogButton").click();
+
+  await page.locator("#fitButton").click();
+  await pin(single, "large_i", "d").dblclick();
+  await waitContext("large @ large_i");
+  await page.locator(`${single} [data-port-name="d"].is-selected`).waitFor();
+  await node(single, "cell:first").waitFor();
+  assert.equal(await node(single, "cell:c509").count(), 0);
+  await page.locator(`${single} [data-port-name="d"] .node-shape`).dblclick();
+  await waitContext("top");
+  await node(single, "cell:large_i").waitFor();
+
+  await page.locator("#compareButton").click();
+  await page.locator("#leftModuleSelect").selectOption("top");
+  await page.locator("#rightModuleSelect").selectOption("reference");
+  await page.locator("#applyCompareButton").click();
+  const left = "#leftSchematicMount", right = "#rightSchematicMount";
+  await node(right, "cell:x").waitFor();
+  const opposite = await page.locator(`${right} svg`).elementHandle();
+  await pin(left, "left", "D").dblclick();
+  await selectedPort(left).waitFor();
+  assert.equal(await page.locator("#leftModuleSelect").inputValue(), "mid");
+  assert.equal(await page.locator("#rightModuleSelect").inputValue(), "reference");
+  assert.equal(await opposite.evaluate(svg => svg.isConnected), true);
+  await selectedPort(left).locator(".node-shape").dblclick();
+  await node(left, "cell:left").locator('circle[data-pin-name="D"].is-selected').waitFor();
+  assert.equal(await page.locator("#leftModuleSelect").inputValue(), "top");
+  await page.keyboard.press("Alt+ArrowLeft");
+  await selectedPort(left).waitFor();
+  assert.equal(await page.locator("#leftModuleSelect").inputValue(), "mid");
+  await page.locator("#leftModuleSelect").selectOption("top");
+  await page.locator("#rightModuleSelect").selectOption("mid");
+  await page.locator("#applyCompareButton").click();
+  await page.locator(`${right} [data-port-name="D"] .node-shape`).dblclick();
+  const chooser = page.getByRole("dialog", { name: "Choose a parent occurrence" });
+  await chooser.waitFor();
+  await chooser.getByRole("button", { name: "top / right" }).click();
+  await node(right, "cell:right").locator('circle[data-pin-name="D"].is-selected').waitFor();
+  assert.equal(await page.locator("#rightModuleSelect").inputValue(), "top");
+  assert.deepEqual(errors, []);
+  return { single: true, compare: true, history: true, warning: warning.code };
+}, { root, chromium, executablePath: process.env.NGB_CHROME || process.env.NGB_BROWSER_PATH });
+
+console.log(JSON.stringify(result));

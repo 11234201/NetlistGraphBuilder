@@ -63,6 +63,7 @@ with tempfile.TemporaryDirectory(prefix="ngb cmake 空格 ", dir=str(Path.cwd())
     run("cmake", "--install", build, "--prefix", prefix)
     assert (prefix / "libexec/eda/ngb").is_file()
     assert (prefix / "share/netlist_graph_builder/ngb.tcl").is_file()
+    assert (prefix / "share/netlist_graph_builder/ngb_shell.py").is_file()
     run(prefix / "libexec/eda/ngb", "--licenses")
 
     # EDA parent owns installation policy; add_subdirectory must not force it.

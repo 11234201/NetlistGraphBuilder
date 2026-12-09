@@ -1,0 +1,63 @@
+import { buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
+import { readNetlistConnectivityTemplates } from "../domains/netlist/netlist_feature.js";
+import { resolveStepIntoPinTarget, resolveStepOutPortTarget } from "../domains/netlist/pin_hierarchy_jump.js";
+import { errorMessage } from "../foundation/log_details.js";
+import { writeProcessLogSafely } from "./processLog.js";
+
+export function createPinHierarchyNavigation({ readContext, chooseOccurrence, openTarget, setStatus, logProcess }) {
+  let latestRequest = 0;
+  return async function navigate(hit) {
+    const context = readContext(hit.side);
+    const node = context?.graph?.nodes.find(item => item.id === hit.nodeId);
+    if (!node || !context.document) return;
+    const requestId = ++latestRequest;
+    const isCurrent = () => {
+      if (requestId !== latestRequest) return false;
+      const current = readContext(hit.side);
+      return current?.graph === context.graph && current.document === context.document;
+    };
+    const report = (level, code, message, error) => {
+      writeProcessLogSafely(logProcess, level, "navigation", message, {
+        operation: "hierarchy.step", code, requestId, side: hit.side,
+        view: hit.side ? "compare" : "single", sessionId: context.sessionId,
+        sessionRevision: context.sessionRevision, span: node.ref?.span,
+        documentId: context.document.documentId, documentRevision: context.document.sourceRevision,
+        moduleName: context.moduleName, occurrencePath: context.occurrencePath || [],
+        pinName: hit.pinName || hit.portName, outcome: "previous-workspace-retained", ...(error && { error })
+      });
+    };
+    try {
+      const templates = readNetlistConnectivityTemplates(context.document, context.connectivityOptions);
+      let target;
+      if (hit.kind === "pin") {
+        target = resolveStepIntoPinTarget(templates, context, node.ref.instance, hit.pinName, hit.terminalId);
+      } else {
+        const roots = context.occurrencePath?.length ? [] : buildModuleHierarchy(context.document.model);
+        target = resolveStepOutPortTarget(templates, roots, context, hit.portName, hit.portNet);
+        if (target.reason === "ambiguous-parent") {
+          const occurrence = await chooseOccurrence(target.occurrences, context.moduleName);
+          if (!occurrence || !isCurrent()) return;
+          target = resolveStepOutPortTarget(templates, roots, { ...context, ...occurrence }, hit.portName, hit.portNet);
+        }
+      }
+      if (target.reason === "already-at-top") {
+        setStatus("Already at top-level module");
+        return;
+      }
+      if (!target.ok) {
+        const message = target.reason === "blackbox" ? "Module definition is unavailable for this pin"
+          : target.reason === "occurrence-limit" ? "Parent occurrence could not be resolved within the hierarchy limit"
+            : "No verified connection across this module pin";
+        setStatus(message);
+        report("warning", "hierarchy.pin-unresolved", message);
+        return;
+      }
+      await openTarget(target, hit.side, isCurrent);
+    } catch (error) {
+      if (!isCurrent() || error?.name === "AbortError") return;
+      const message = `Hierarchy step failed: ${errorMessage(error)}`;
+      setStatus(message);
+      report("error", "hierarchy.step-failed", message, error);
+    }
+  };
+}

@@ -78,6 +78,7 @@ export function createCompareState(syncSettings) {
     active: false,
     leftModuleName: null,
     rightModuleName: null,
+    occurrenceContexts: { left: null, right: null },
     graphs: { left: null, right: null },
     scenes: { left: null, right: null },
     autoGraphs: { left: null, right: null },
@@ -193,6 +194,7 @@ export function restoreCompareWorkspace(state, leftModuleName, rightModuleName, 
 }) {
   const saved = state.compareWorkspaces.get(compareWorkspaceKey(leftModuleName, rightModuleName));
   const fresh = saved || createCompareState(state.compare);
+  state.compare.occurrenceContexts = { ...fresh.occurrenceContexts };
   state.compare.outputName = fresh.outputName || null;
   state.compare.wholeRequested = fresh.wholeRequested === true;
   state.compare.timingBadgeChoices = {
@@ -251,6 +253,7 @@ function compareWorkspaceKey(left, right) {
 
 function cloneCompareAdjustments(compare) {
   return {
+    occurrenceContexts: { ...compare.occurrenceContexts },
     showPath: { ...compare.showPath },
     presentationPolicies: {
       left: { ...compare.presentationPolicies?.left }, right: { ...compare.presentationPolicies?.right }

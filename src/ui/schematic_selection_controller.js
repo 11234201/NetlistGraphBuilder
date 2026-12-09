@@ -4,14 +4,14 @@ export function createSchematicSelectionController({ container, onNodeSelection,
   }
 
   function clearDomSelection() {
-    for (const element of container.querySelectorAll(".node.is-selected, .edge.is-selected")) {
+    for (const element of container.querySelectorAll(".node.is-selected, .edge.is-selected, [data-pin-name].is-selected")) {
       element.classList.remove("is-selected");
     }
   }
 
-  function selectNode(nodeId, { displayNodeId = nodeId, displayNodeIds = [displayNodeId], selection } = {}) {
+  function selectNode(nodeId, { displayNodeId = nodeId, displayNodeIds = [displayNodeId], selection, pin } = {}) {
     clearDomSelection();
-    paintSchematicSelection(container, displayNodeId, null, { nodeIds: displayNodeIds });
+    paintSchematicSelection(container, displayNodeId, null, { nodeIds: displayNodeIds, ...pin });
     onNodeSelection(nodeId || null, selection);
   }
 
@@ -26,9 +26,19 @@ export function createSchematicSelectionController({ container, onNodeSelection,
 
 // A committed re-render replaces the SVG subtree. Reapply the visual state
 // without dispatching another selection command or recording history.
-export function paintSchematicSelection(container, nodeId, netName, { edgeIds = [], nodeIds = nodeId ? [nodeId] : [] } = {}) {
-  for (const id of nodeIds) container.querySelector(`[data-node-id="${cssEscape(id)}"]`)?.classList.add("is-selected");
-  if (netName) {
+export function paintSchematicSelection(container, nodeId, netName, {
+  edgeIds = [], nodeIds = nodeId ? [nodeId] : [], pinIds = []
+} = {}) {
+  for (const id of nodeIds) {
+    const node = container.querySelector(`[data-node-id="${cssEscape(id)}"]`);
+    node?.classList.add("is-selected");
+    for (const pin of pinIds) {
+      for (const marker of node?.querySelectorAll(`[data-pin-terminal="${cssEscape(pin)}"]`) || []) {
+        marker.classList.add("is-selected");
+      }
+    }
+  }
+  if (netName || edgeIds.length) {
     const ids = new Set(edgeIds);
     for (const edge of container.querySelectorAll(".edge")) {
       if (matchesSchematicNet(edge, netName, ids)) edge.classList.add("is-selected");
@@ -38,7 +48,8 @@ export function paintSchematicSelection(container, nodeId, netName, { edgeIds = 
 
 export function matchesSchematicNet(edge, netName, edgeIds) {
   const { net, edgeId, sharedEdgeIds } = edge.dataset;
-  return net === netName || edgeIds.has(edgeId) || Boolean(sharedEdgeIds && JSON.parse(sharedEdgeIds).some(id => edgeIds.has(id)));
+  return (netName !== null && net === netName) || edgeIds.has(edgeId) ||
+    Boolean(sharedEdgeIds && JSON.parse(sharedEdgeIds).some(id => edgeIds.has(id)));
 }
 
 export function readSchematicConnectionHit(target) {

@@ -77,12 +77,13 @@ else()
 endif()
 
 include(GNUInstallDirs)
-option(NGB_INSTALL "Install ngb and its EDA Tcl helper" ON)
+option(NGB_INSTALL "Install ngb and its EDA shell helpers" ON)
 set(NGB_INSTALL_BINDIR "${CMAKE_INSTALL_BINDIR}" CACHE STRING "ngb installation directory")
-set(NGB_INSTALL_DATADIR "${CMAKE_INSTALL_DATADIR}/netlist_graph_builder" CACHE STRING "ngb Tcl helper directory")
+set(NGB_INSTALL_DATADIR "${CMAKE_INSTALL_DATADIR}/netlist_graph_builder" CACHE STRING "ngb shell helper directory")
 if (NGB_INSTALL)
     install(TARGETS ngb RUNTIME DESTINATION "${NGB_INSTALL_BINDIR}")
-    install(FILES "${NGB_SOURCE_ROOT}/tools/eda/ngb.tcl" DESTINATION "${NGB_INSTALL_DATADIR}")
+    install(FILES "${NGB_SOURCE_ROOT}/tools/eda/ngb.tcl" "${NGB_SOURCE_ROOT}/tools/eda/ngb_shell.py"
+        DESTINATION "${NGB_INSTALL_DATADIR}")
 endif()
 
 option(NGB_BUILD_TESTS "Build native launcher smoke tests" OFF)
@@ -120,7 +121,11 @@ if (NGB_BUILD_TESTS)
             COMMAND "${NGB_TCLSH}" "${NGB_SOURCE_ROOT}/tests/e2e/native_launcher_tcl.test.tcl"
                 "$<TARGET_FILE:ngb>" "${NGB_SOURCE_ROOT}/tools/eda/ngb.tcl")
         set_tests_properties(ngb-tcl PROPERTIES TIMEOUT 30)
+        add_test(NAME ngb-shell
+            COMMAND "${CMAKE_COMMAND}" -E env "NGB_TCLSH=${NGB_TCLSH}"
+                "${Python3_EXECUTABLE}" -B "${NGB_SOURCE_ROOT}/tests/e2e/ngb_tcl_shell_e2e.py" "$<TARGET_FILE:ngb>")
+        set_tests_properties(ngb-shell PROPERTIES TIMEOUT 30)
     else()
-        message(STATUS "tclsh not found: ngb-tcl test is unavailable")
+        message(STATUS "tclsh not found: ngb-tcl and ngb-shell tests are unavailable")
     endif()
 endif()

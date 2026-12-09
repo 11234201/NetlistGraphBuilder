@@ -43,6 +43,7 @@ export function createViewHistoryEntry(state, metadata = {}, selectedObjectRef =
       presentationPolicies: comparePresentationPolicies(state),
       leftModuleName: state.compare.leftModuleName || null,
       rightModuleName: state.compare.rightModuleName || null,
+      occurrenceContexts: state.compare.occurrenceContexts,
       layout: state.compare.layout || "horizontal",
       outputName: state.compare.outputName || null,
       wholeRequested: state.compare.wholeRequested === true,
@@ -95,16 +96,18 @@ export function remapHistoryAfterAppend(history, previousModules, mergedModules)
   const ref = value => renamed.has(value?.unitId) ? { ...value, unitId: name(value.unitId) } : value;
   const refs = values => values?.map(ref);
   const sides = (values, change) => values && { left: change(values.left), right: change(values.right) };
+  const occurrence = value => value && { ...value, rootModuleName: name(value.rootModuleName) };
   return { ...history, entries: history.entries.map(entry => ({
     ...entry,
     moduleName: name(entry.moduleName),
-    occurrenceContext: entry.occurrenceContext && { ...entry.occurrenceContext, rootModuleName: name(entry.occurrenceContext.rootModuleName) },
+    occurrenceContext: occurrence(entry.occurrenceContext),
     focusedRootRefs: refs(entry.focusedRootRefs),
     ...(entry.selectedObjectRef && { selectedObjectRef: ref(entry.selectedObjectRef) }),
     compare: entry.compare && {
       ...entry.compare,
       leftModuleName: name(entry.compare.leftModuleName),
       rightModuleName: name(entry.compare.rightModuleName),
+      occurrenceContexts: sides(entry.compare.occurrenceContexts, occurrence),
       focusedRootRefs: sides(entry.compare.focusedRootRefs, refs),
       selectedObjectRefs: sides(entry.compare.selectedObjectRefs, ref)
     }
@@ -156,6 +159,10 @@ function cloneEntry(entry = {}) {
       } } : {}),
       leftModuleName: entry.compare.leftModuleName || null,
       rightModuleName: entry.compare.rightModuleName || null,
+      occurrenceContexts: {
+        left: cloneOccurrence(entry.compare.occurrenceContexts?.left),
+        right: cloneOccurrence(entry.compare.occurrenceContexts?.right)
+      },
       layout: entry.compare.layout === "vertical" ? "vertical" : "horizontal",
       outputName: entry.compare.outputName || null,
       wholeRequested: entry.compare.wholeRequested === true,
@@ -201,6 +208,11 @@ function snapshotOverrides(state) {
     nodeSizes: [...(state.nodeSizes || new Map()).entries()].map(([id, value]) => [id, { ...value }]),
     graphOverrides: cloneGraphOverrides(state.graphOverrides)
   };
+}
+
+function cloneOccurrence(value) {
+  return value?.rootModuleName && Array.isArray(value.occurrencePath)
+    ? { rootModuleName: value.rootModuleName, occurrencePath: [...value.occurrencePath] } : null;
 }
 
 function snapshotSideOverrides(compare, side) {

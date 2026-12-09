@@ -263,6 +263,8 @@ Netlist 的 `netlist_symbol_strategy.js` 按原始类型、算子来源、已验
 
 ## 数据模型与错误处理原则
 
+Pin 穿墙从 occurrence 的连接模板解析实际端口位映射。Single 与 Compare 先用目标参数环境构建候选画布，再提交模块、occurrence、选区和视口。Compare 两侧各自保存 occurrence，导航保留另一侧画布和隐藏的 Single 工作区。目标未验证或候选失败时保留当前模块，导航边界负责结构化日志。
+
 ### Net 布线排除覆盖
 
 `graphOverrides.unroutedNets` 保存当前视图不布线的 canonical net 名称。Netlist 领域的
