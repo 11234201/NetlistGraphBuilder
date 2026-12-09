@@ -40,6 +40,18 @@ export function createCanonicalGraph(input, policy = {}, { signal } = {}) {
       margins: { top: node.margins?.top ?? 0, right: node.margins?.right ?? 0,
         bottom: node.margins?.bottom ?? 0, left: node.margins?.left ?? 0 }, ports };
   }).sort((a, b) => compareIds(a.id, b.id));
+  const nodeIds = new Set(nodes.map((node) => node.id)), orderedIds = new Set();
+  if (input.orderChains !== undefined && !Array.isArray(input.orderChains)) throw new PhaseError('p0', 'invalid-order-chain');
+  const orderChains = (input.orderChains || []).map((chain) => {
+    if (!Array.isArray(chain) || chain.length < 2) throw new PhaseError('p0', 'invalid-order-chain');
+    for (const id of chain) {
+      if (typeof id !== 'string' || !nodeIds.has(id) || orderedIds.has(id)) {
+        throw new PhaseError('p0', 'invalid-order-chain', [id]);
+      }
+      orderedIds.add(id);
+    }
+    return [...chain];
+  }).sort((a, b) => compareIds(a[0], b[0]));
   const ports = new Map(nodes.flatMap((node) => node.ports.map((port) => [port.id, port])));
   const edges = input.edges.map((edge) => ({ id: edge.id, logicalEdgeId: edge.id,
     physicalNetId: edge.physicalNetId, sourcePortId: edge.sourcePortId, targetPortId: edge.targetPortId,
@@ -57,6 +69,7 @@ export function createCanonicalGraph(input, policy = {}, { signal } = {}) {
     physicalNets.set(edge.physicalNetId, group);
   }
   const canonical = { contractVersion: CONTRACT_VERSION, nodes, edges: normalEdges, selfLoops,
+    ...(orderChains.length ? { orderChains } : {}),
     physicalNets: [...physicalNets].sort(([a], [b]) => compareIds(a, b))
       .map(([id, edgeIds]) => ({ id, edgeIds })), options };
   validateP0(canonical);

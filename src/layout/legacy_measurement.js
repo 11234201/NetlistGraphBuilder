@@ -26,7 +26,8 @@ export function measureLegacyLayoutGraph(graph, options = {}) {
     });
   }
   return createMeasuredLayoutGraph(graph, { nodes,
-    orderGroups: options.focusedOrderGroups ? buildFocusedFaninTreeBlocks(graph.nodes, graph.edges).entries : [] });
+    orderGroups: options.focusedOrderGroups ? buildFocusedFaninTreeBlocks(graph.nodes, graph.edges).entries : [],
+    orderChains: options.orderChains || [] });
 }
 
 export function restoreLegacyLayoutGraph(graph, sourceGraph) {

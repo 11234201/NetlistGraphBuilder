@@ -4,6 +4,7 @@ import {countCrossings} from './crossing_counter.js';
 import {forecastOrderGroupBands} from './order_group_bands.js';
 import {scoreOrderGroups} from './order_group_score.js';
 import {validateProperGraph} from './validate_proper.js';
+import {orderChainsAreMonotonic,orderChainsByLayer} from './order_chains.js';
 export function buildOrderGroupCandidates(graph,entries,bands){
   const membership=new Map(entries.map(entry=>[entry.nodeId,entry.membershipKey]));
   requireEqualOrderGroup(membership.size,entries.length);
@@ -45,9 +46,11 @@ export function selectOrderGroupCandidate(graph,entries,{extraCandidates=[]}={})
   const baselineCrossings=countCrossings(graph),evidence=[];
   requireEqualOrderGroup(baselineCrossings,graph.phaseData.crossings);
   let selected=null,selectedTuple=null;
+  const chainsByLayer=orderChainsByLayer(graph);
   for(const candidate of [...buildOrderGroupCandidates(graph,entries,forecast.bands),...extraCandidates]){
     const positions=new Map(candidate.graph.layers.flatMap(layer=>layer.nodeIds.map((id,index)=>[id,index])));
-    const valid=(graph.orderConstraints??[]).every(({before,after})=>positions.get(before)<positions.get(after));
+    const valid=(graph.orderConstraints??[]).every(({before,after})=>positions.get(before)<positions.get(after))
+      && orderChainsAreMonotonic(candidate.graph,chainsByLayer);
     const crossings=countCrossings(candidate.graph),orderedBands=forecast.bands.map(band=>({...band,
       nodeIds:band.nodeIds.toSorted((a,b)=>positions.get(a)-positions.get(b))}));
     const score=scoreOrderGroups(orderedBands,entries),admissible=valid&&crossings<=baselineCrossings;

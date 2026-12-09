@@ -4,6 +4,7 @@ import { crossingContext, createSweepCrossingCounter } from './crossing_counter.
 import { calculatePortRanks } from './port_ranks.js';
 import { resolveOrderConstraints } from './order_constraints.js';
 import {cohereBandIds,cohereLayoutUnits} from './group_sweep.js';
+import { applyOrderChains, orderChainsByLayer, orderChainsAreMonotonic } from './order_chains.js';
 
 // Source-visible 0.07 perturbation, named here rather than mixed into arbitrary costs.
 const BARYCENTER_PERTURBATION = 0.07;
@@ -35,7 +36,7 @@ function prepareSweep(context, forward) {
   return sweep;
 }
 
-function sortFreeLayer(layers, index, forward, first, model, context, sweep, random, constraints, groupContext, layoutUnits) {
+function sortFreeLayer(layers, index, forward, first, model, context, sweep, random, constraints, groupContext, layoutUnits, chains) {
   const ids = layers[index], ranks = calculatePortRanks(layers[index + (forward ? -1 : 1)], context, forward, model, sweep);
   const states = new Map(), visiting = new Set();
   const calculate = (id) => {
@@ -80,7 +81,7 @@ function sortFreeLayer(layers, index, forward, first, model, context, sweep, ran
   // Stable sort preserves the preceding order for equal barycenters.
   ids.sort((a, b) => states.get(a).value - states.get(b).value);
   const grouped=groupContext?(layoutUnits?cohereLayoutUnits:cohereBandIds)(ids,states,groupContext.bandsByRank.get(index)??[]):ids;
-  layers[index] = resolveOrderConstraints(grouped, states, constraints);
+  layers[index] = applyOrderChains(resolveOrderConstraints(grouped, states, constraints), chains);
 }
 
 export function orderLayers(input, { signal, observe = true, orderingDigest, groupContext, layoutUnits = false } = {}) {
@@ -93,6 +94,7 @@ export function orderLayers(input, { signal, observe = true, orderingDigest, gro
   const sweeps = [prepareSweep(context, false), prepareSweep(context, true)];
   const scoreLayers = createSweepCrossingCounter(input, context);
   const constraints = input.orderConstraints ?? [];
+  const chainsByLayer = orderChainsByLayer(input);
   for (const { before, after } of constraints) {
     if (!context.nodes.has(before) || !context.nodes.has(after)
       || context.nodes.get(before).layer !== context.nodes.get(after).layer) {
@@ -100,8 +102,9 @@ export function orderLayers(input, { signal, observe = true, orderingDigest, gro
     }
   }
   let current = input.layers.map((layer) => [...layer.nodeIds]);
-  current = current.map((ids) => resolveOrderConstraints(ids,
-    new Map(ids.map((id, position) => [id, { sum: position, degree: 1, value: position }])), constraints));
+  current = current.map((ids, index) => applyOrderChains(resolveOrderConstraints(ids,
+    new Map(ids.map((id, position) => [id, { sum: position, degree: 1, value: position }])), constraints),
+    chainsByLayer.get(index)));
   let best = copyLayers(current), bestScore = scoreLayers(current);
   const events = [];
   if (current.length > 1) for (let attempt = 0; attempt < input.options.thoroughness; attempt++) {
@@ -113,15 +116,16 @@ export function orderLayers(input, { signal, observe = true, orderingDigest, gro
     current[firstIndex].sort((a, b) => values.get(a) - values.get(b) || compareIds(a, b));
     if(groupContext)current[firstIndex]=(layoutUnits?cohereLayoutUnits:cohereBandIds)(current[firstIndex],
       new Map([...values].map(([id,value])=>[id,{value,degree:1}])),groupContext.bandsByRank.get(firstIndex)??[]);
-    current[firstIndex] = resolveOrderConstraints(current[firstIndex],
-      new Map([...values].map(([id, value]) => [id, { sum: value, degree: 1, value }])), constraints);
+    current[firstIndex] = applyOrderChains(resolveOrderConstraints(current[firstIndex],
+      new Map([...values].map(([id, value]) => [id, { sum: value, degree: 1, value }])), constraints),
+      chainsByLayer.get(firstIndex));
     let retained = null, retainedScore = Infinity;
     let first = true;
     // Only strictly decreasing complete sweeps continue: integer crossing score supplies a termination proof.
     while (true) {
       checkCancelled(signal);
       for (let index = forward ? 1 : current.length - 2; forward ? index < current.length : index >= 0;
-        index += forward ? 1 : -1) sortFreeLayer(current, index, forward, first, model, context, sweeps[Number(forward)], random, constraints, groupContext, layoutUnits);
+        index += forward ? 1 : -1) sortFreeLayer(current, index, forward, first, model, context, sweeps[Number(forward)], random, constraints, groupContext, layoutUnits, chainsByLayer.get(index));
       const score = scoreLayers(current);
       const improves = score < retainedScore;
       if (observe) events.push({ event: 'candidate', attempt, model, forward, crossings: score, retained: improves,
@@ -141,6 +145,9 @@ export function orderLayers(input, { signal, observe = true, orderingDigest, gro
   const positions = new Map(best.flatMap((ids) => ids.map((id, order) => [id, order])));
   if (constraints.some(({ before, after }) => positions.get(before) >= positions.get(after))) {
     throw new PhaseError('p3', 'unsatisfied-order-constraint');
+  }
+  if (!orderChainsAreMonotonic({...input, layers:best.map((nodeIds, index) => ({index,nodeIds}))}, chainsByLayer)) {
+    throw new PhaseError('p3', 'unsatisfied-order-chain');
   }
   const result = { ...input, phase: 'p3', nodes: input.nodes.map((node) => ({ ...node, order: positions.get(node.id) })),
     layers: best.map((nodeIds, index) => ({ index, nodeIds })), phaseData: { crossings: bestScore, events,

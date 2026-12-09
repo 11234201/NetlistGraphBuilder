@@ -136,6 +136,8 @@ LayoutProvider
 
 **生产测量边界**：`contracts/measured_graph.js` 校验并保护完整尺寸、端口 ID、侧、局部坐标、源/目标连接偏移、端口 resize 策略和顺序组。`domains/netlist/measure_graph.js` 在布局前解析展示几何。AnchorLayered 和 ELK 的 `layoutMeasured` 消费该测量结果。公开 `layout(rawGraph)` 通过 `legacy_measurement.js` 适配离线调用。Anchor 通过 `native_port_ids.js` 检查真实/虚拟端口的组合 ID，仅在发生冲突的组对内部 ID 使用 `[nodeId, port/virtual, localId/role]` 元组。该编码对输入顺序稳定，公开节点和端口身份仍由调用方提供。
 
+Netlist 测量另根据单 bit 寄存器输出的同一物理向量位号、必要时的实例位号，生成互不重叠的 `orderChains`。该提示在测量契约中校验并冻结；默认的 AnchorLayered 保持同层成员的单调位序，不改变源图或手工覆盖。ELK 忽略该提示，沿用原有排序与性能特征。
+
 测量边界只复制一次自有几何记录，并冻结尺寸、端口、连接偏移和策略；可选端口元数据及顺序组继续通过严格快照隔离。布局物化创建独立节点框架并复用只读局部端口，resize 必须先复制端口再调整，raw API 仍返回兼容投影。只读 Map/Set 的代理封装由 `foundation/readonly_collection.js` 共享，调用方必须私有持有 backing collection 并保护条目，禁止发布可写 backing 引用。 代理只为显式读取方法绑定 backing，未知函数调用一律拒绝，未知 getter 的 receiver 保持为代理；因此浏览器新增的集合写方法不能绕过命令和修订号。
 
 Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 `nodeSpacing.vertical`。仅相邻节点都声明紧凑间距时取两者最大值；混排普通 cell、缺省中立图和 raw 兼容路径保持原间距。Anchor 的对齐、压紧与校验共用该规则；ELK 使用 individual spacing 表达。此元数据不参与 Anchor P3 排序随机种子，仍计入完整输入摘要。

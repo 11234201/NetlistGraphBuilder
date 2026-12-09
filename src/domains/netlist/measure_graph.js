@@ -3,6 +3,7 @@ import { normalizeLayoutPolicy } from "../../layout/layoutPolicy.js";
 import { normalizeNetlistPresentationPolicy } from "./netlist_presentation_policy.js";
 import { prepareNetlistSymbolGeometry } from "./netlist_symbol_strategy.js";
 import { prepareBusAdapterGeometry } from "./netlist_bus_adapter_geometry.js";
+import { buildDffOrderChains } from "./dff_order_chains.js";
 
 const COMPACT_BOUNDARIES = new Set(["input", "output", "focus-input", "focus-output"]);
 
@@ -14,7 +15,8 @@ export function measureNetlistGraph(graph, options = {}) {
   const nodeSpacing = new Map(graph.nodes.filter(node => COMPACT_BOUNDARIES.has(node.kind))
     .map(node => [node.id, { vertical }]));
   const { gateSymbolMode } = normalizeNetlistPresentationPolicy(options.presentationPolicy);
-  return measureLegacyLayoutGraph(graph, { ...options, nodeSpacing, respectExistingSize: false,
+  return measureLegacyLayoutGraph(graph, { ...options, nodeSpacing,
+    orderChains: buildDffOrderChains(graph), respectExistingSize: false,
     prepareNodeGeometry: (node, pitch) =>
       prepareBusAdapterGeometry(node) ?? prepareNetlistSymbolGeometry(node, gateSymbolMode, pitch) });
 }

@@ -45,9 +45,22 @@ export async function layoutGraph(input,{policy={},signal,onPhase,yieldControl,p
   const nodeByPort=new Map(canonical.nodes.flatMap((node)=>node.ports.map((port)=>[port.id,node.id])));
   for(const edge of [...canonical.edges,...canonical.selfLoops]){const index=owners.get(nodeByPort.get(edge.sourcePortId));
     (nodeByPort.get(edge.sourcePortId)===nodeByPort.get(edge.targetPortId)?loopGroups:edgeGroups)[index].push(edge);}
+  // Distribute each chain once. Filtering every chain for every disconnected
+  // component makes a sparse register graph quadratic in component count.
+  const componentChains=members.length>1&&canonical.orderChains?.length?members.map(()=>[]):null;
+  if(componentChains)for(const chain of canonical.orderChains){
+    const local=new Map();
+    for(const id of chain){
+      const owner=owners.get(id);
+      if(!local.has(owner))local.set(owner,[]);
+      local.get(owner).push(id);
+    }
+    for(const [owner,ids] of local)if(ids.length>1)componentChains[owner].push(ids);
+  }
   for(let index=0;index<members.length;index++){
     const componentId=members[index][0],phaseOptions={signal,observe};
-    let graph=members.length===1?canonical:createCanonicalGraph({nodes:nodeGroups[index],edges:[...edgeGroups[index],...loopGroups[index]]},canonical.options,{signal});
+    const orderChains=componentChains?.[index]??[];
+    let graph=members.length===1?canonical:createCanonicalGraph({nodes:nodeGroups[index],edges:[...edgeGroups[index],...loopGroups[index]],orderChains},canonical.options,{signal});
     if(anchor&&members.length!==1)graph=withStructuralOrdering(graph);
     await checkpoint(graph,componentId);let crossings=null,ranking=null;
     for(const phase of [orientGraph,assignLayers,buildProperGraph,orderLayers,mergeHyperedgeDummies,preparePortGeometry,prepareSelfLoops]){

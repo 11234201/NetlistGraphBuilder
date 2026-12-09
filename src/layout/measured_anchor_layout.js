@@ -37,7 +37,8 @@ export class MeasuredAnchorLayoutProvider{
     const policy = normalizePolicy({ nodeNodeSpacing:40+cellSpacing,nodeNodeBetweenLayers:72+cellSpacing,
       ...options.nativeLayered?.policy });
     const { portsByNode, endpoint } = createMeasuredNativePorts(measured, policy);
-    const input={nodes:measured.map((node)=>({id:node.id,displayName:node.label??node.id,width:node.width,height:node.height,
+    const input={orderChains:measuredGraph.measurements.orderChains,
+      nodes:measured.map((node)=>({id:node.id,displayName:node.label??node.id,width:node.width,height:node.height,
       ...(node.nodeSpacing === undefined ? {} : { nodeSpacing: node.nodeSpacing }),
       ports: portsByNode.get(node.id)})),edges:graph.edges.map((edge)=>{
       const sourceNode=nodeById.get(edge.source),targetNode=nodeById.get(edge.target);

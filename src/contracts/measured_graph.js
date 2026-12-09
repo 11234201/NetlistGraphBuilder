@@ -51,9 +51,24 @@ export function createMeasuredLayoutGraph(diagram, measurements) {
       portLayout: immutableSnapshot(portLayout, {}, seen) }));
   }
   if (nodes.size !== measurements.nodes.size) throw new Error("Measured graph contains unknown node measurements");
+  const orderChains = measurements.orderChains || [];
+  const orderedIds = new Set();
+  const invalidOrderChain = (id) => Object.assign(new Error("Invalid measured node order chain"), {
+    code: "invalid-order-chain", diagnostic: { phase: "measure", ...(id ? { entityIds: [id] } : {}) }
+  });
+  if (!Array.isArray(orderChains)) throw invalidOrderChain();
+  for (const chain of orderChains) {
+    if (!Array.isArray(chain) || chain.length < 2) throw invalidOrderChain();
+    for (const id of chain) {
+      if (typeof id !== "string" || !nodes.has(id) || orderedIds.has(id)) throw invalidOrderChain(id);
+      orderedIds.add(id);
+    }
+  }
   return Object.freeze({ contract: MEASURED_GRAPH_CONTRACT, diagram,
     measurements: Object.freeze({ nodes: readonlyCollection(nodes),
-      orderGroups: immutableSnapshot(measurements.orderGroups || [], {}, seen) }) });
+      orderGroups: immutableSnapshot(measurements.orderGroups || [], {}, seen),
+      orderChains: Object.freeze(orderChains.map((chain) => Object.freeze([...chain]))
+        .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)) }) });
 }
 
 function positive(value) { return Number.isFinite(value) && value > 0; }
