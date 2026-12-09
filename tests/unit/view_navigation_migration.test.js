@@ -220,6 +220,28 @@ test("module navigation imports Search-first defaults and restores the saved mod
   assert.deepEqual(bridge.readQuery(), { viewMode: "focused", faninDepth: 0, fanoutDepth: 8, coneDepth: 3 });
 });
 
+test("deferred hierarchy navigation cannot reuse the previous module's ready workspace", () => {
+  const { state, singleViewSession: bridge } = setup();
+  const parentRef = bridge.objectRefForNet("y");
+  bridge.dispatch({ type: "focus.replace", objectRefs: [parentRef], activeObjectRef: parentRef });
+  state.singleWorkspaceIdentity = "ready-top";
+  const services = new Proxy({ singleViewSession: bridge, SEARCH_FIRST_NODE_THRESHOLD: 500,
+    moduleHierarchyController: { render() {} },
+    setSingleTransform: (viewport) => bridge.dispatch({ type: "viewport.set", viewport })
+  }, { get: (target, key) => key in target ? target[key] : () => {} });
+  const port = createLegacyPort(() => state, Object.keys(state), { writable: true, readOnly: SINGLE_NAVIGATION_FIELDS });
+  const controller = createModuleNavigationController({ state: port, services,
+    elements: new Proxy({}, { get: (target, key) => target[key] ||= {} }) });
+  controller.selectModule("peer", { deferRender: true });
+  assert.equal(bridge.isWorkspaceReady(), false);
+  state.fullGraph = state.graph = state.compare.fullGraphs.right;
+  state.singleWorkspaceIdentity = "ready-peer";
+  controller.selectModule("top", { deferRender: true });
+  const sameRoot = bridge.objectRefForNet("y");
+  assert.equal(bridge.dispatch({ type: "focus.replace", objectRefs: [sameRoot], activeObjectRef: sameRoot }).effects.query, false);
+  assert.equal(bridge.isWorkspaceReady(), false, "an unchanged root still needs the destination workspace rendered");
+});
+
 test("legacy IDs wait for the destination graph and a newer explicit import wins", () => {
   const { state, singleViewSession: bridge, node } = setup();
   const destination = state.fullGraph;

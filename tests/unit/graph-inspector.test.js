@@ -11,6 +11,7 @@ import { inspectGraphNet, inspectGraphNode } from "../../src/analysis/graphInspe
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { renderObjectDetails } from "../../src/ui/objectDetailsPanel.js";
+import { resolveGraphSignalRange } from "../../src/domains/netlist/graph_object_refs.js";
 
 const source = `module m(a, y1, y2);
 input a; output y1; output y2; wire n;
@@ -258,6 +259,39 @@ test("focused neighborhood accepts a net root and keeps both driver and load see
   );
   assert.deepEqual(focused.view.netRootDiagnostics, [{
     net: "n", driverCount: 1, loadCount: 2, diagnostics: []
+  }]);
+});
+
+test("a net with one parent instance pin remains visible as a Focused root", () => {
+  const design = parseVerilog(`module child(a,y); input a; output y; BUF u0(.A(a),.Y(y)); endmodule
+module top(a,y); input a; output y; wire orphan; child u_child(.a(a),.y(orphan)); BUF u_top(.A(a),.Y(y)); endmodule`);
+  const full = buildSchematicGraph(design.modules.find((module) => module.name === "top"),
+    { moduleLibrary: design.modules });
+  assert.equal(full.edges.some((edge) => edge.net === "orphan"), false);
+  assert.equal(resolveGraphSignalRange(full, null), null);
+  const focused = createFocusedNeighborhoodGraph(full, null, {
+    rootNetIds: ["orphan"], faninDepth: 0, fanoutDepth: 0
+  });
+  assert.deepEqual(focused.nodes.map((node) => node.id), ["cell:u_child"]);
+  assert.equal(focused.nodes[0].isFocusedNetEndpoint, true);
+  assert.deepEqual(focused.view.rootNetIds, ["orphan"]);
+  assert.deepEqual(focused.view.netRootDiagnostics, [{
+    net: "orphan", driverCount: 1, loadCount: 0, diagnostics: ["missing-load"]
+  }]);
+});
+
+test("a pin-only bit from a split parent connection remains a Focused root", () => {
+  const design = parseVerilog(`module child(output [1:0] y); endmodule
+module top(input a); wire [1:0] orphan; child u_child(.y({orphan[1],orphan[0]})); endmodule`);
+  const full = buildSchematicGraph(design.modules.find((module) => module.name === "top"),
+    { moduleLibrary: design.modules });
+  assert.equal(full.edges.some((edge) => edge.net === "orphan[0]"), false);
+  const focused = createFocusedNeighborhoodGraph(full, null, {
+    rootNetIds: ["orphan[0]"], faninDepth: 0, fanoutDepth: 0
+  });
+  assert.deepEqual(focused.nodes.map((node) => node.id), ["cell:u_child"]);
+  assert.deepEqual(focused.view.netRootDiagnostics, [{
+    net: "orphan[0]", driverCount: 1, loadCount: 0, diagnostics: ["missing-load"]
   }]);
 });
 

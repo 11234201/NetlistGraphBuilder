@@ -59,6 +59,9 @@ export function createModuleNavigationController({ state, elements, services }) 
     if (!module) {
       return;
     }
+    // A deferred switch keeps the old SVG mounted until its caller renders.
+    // Its workspace must not satisfy a no-op focus command in the new context.
+    if (options.deferRender) state.singleWorkspaceIdentity = null;
     const hasExplicitOccurrencePath = Array.isArray(options.occurrencePath);
     const ambiguousOccurrences = !hasExplicitOccurrencePath
       ? findModuleOccurrences(buildModuleHierarchy(state.design), module.name)
@@ -133,7 +136,7 @@ export const moduleNavigationPorts = Object.freeze({
     "coneRootNodeId", "currentModule", "design", "faninDepth", "fanoutDepth",
     "focusedRootNodeIds", "focusedRootRefs", "fullGraph", "graph", "graphOverrides", "showPath", "moduleWorkspaces",
     "nodePositions", "nodeSizes", "occurrenceContext", "restoringViewHistory", "scene", "searchResults",
-    "selectedNet", "selectedNodeId", "timing", "timingBadgeChoices", "timingBadgePositions",
+    "selectedNet", "selectedNodeId", "singleWorkspaceIdentity", "timing", "timingBadgeChoices", "timingBadgePositions",
     "viewHistory", "viewMode", "workspaceArtifactCache"
   ],
   elements: [

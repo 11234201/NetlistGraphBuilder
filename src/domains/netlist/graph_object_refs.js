@@ -104,7 +104,7 @@ export function resolveGraphSignalRange(graph, reference) {
 }
 
 function signalReference(graph, reference) {
-  if (typeof reference === "object") {
+  if (reference && typeof reference === "object") {
     const { signalId, left, right } = reference;
     return typeof signalId === "string" && safeInterval(left, right) ? { signalId, left, right } : null;
   }

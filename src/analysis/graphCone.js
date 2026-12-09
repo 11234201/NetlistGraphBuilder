@@ -95,8 +95,7 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
     options.rootNodeIds === undefined ? startNodeId : options.rootNodeIds,
     new Set((graph?.nodes || []).map((node) => node.id))
   );
-  const rootNetIds = normalizeRootNetIds(graph, options.rootNetIds ?? options.rootNetId);
-  const netSeedNodeIds = resolveNetSeedNodeIds(graph, rootNetIds);
+  const { rootNetIds, netSeedNodeIds, pinOnlyDirections } = resolveNetRoots(graph, options.rootNetIds ?? options.rootNetId);
   const seedNodeIds = normalizeStartNodeIds([...rootNodeIds, ...netSeedNodeIds], new Set((graph?.nodes || []).map((node) => node.id)));
   const fanin = analyzeGraphCone(graph, seedNodeIds, {
     direction: "fanin",
@@ -155,7 +154,7 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
       candidateNodeIds.size - visibleNodeIds.length
     ),
     truncated: Boolean(fanin.truncated || fanout.truncated || candidateNodeIds.size !== visibleNodeIds.length),
-    netRootDiagnostics: diagnoseNetRoots(graph, rootNetIds)
+    netRootDiagnostics: diagnoseNetRoots(graph, rootNetIds, pinOnlyDirections)
   };
 }
 
@@ -250,21 +249,46 @@ function normalizeStartNodeIds(value, graphNodeIds) {
   );
 }
 
-function normalizeRootNetIds(graph, value) {
+function resolveNetRoots(graph, value) {
   const values = Array.isArray(value) ? value : value ? [value] : [];
-  const available = new Set((graph?.edges || []).map((edge) => edge.net).filter(Boolean));
-  return [...new Set(values.filter((net) => typeof net === "string" && net.length > 0 && available.has(net)))].sort((left, right) =>
-    String(left).localeCompare(String(right))
-  );
-}
-
-function resolveNetSeedNodeIds(graph, rootNetIds) {
-  const roots = new Set(rootNetIds);
-  return [...new Set((graph?.edges || []).flatMap((edge) => roots.has(edge.net) ? [edge.source, edge.target] : []))]
+  const requested = [...new Set(values.filter((net) => typeof net === "string" && net.length > 0))]
     .sort((left, right) => String(left).localeCompare(String(right)));
+  const seeds = new Map(requested.map((net) => [net, new Set()]));
+  const routed = new Set();
+  for (const edge of graph?.edges || []) {
+    if (!seeds.has(edge.net)) continue;
+    seeds.get(edge.net).add(edge.source).add(edge.target);
+    routed.add(edge.net);
+  }
+  const missing = new Set(requested.filter((net) => !routed.has(net)));
+  const pinOnlyDirections = new Map();
+  const addPin = (net, node, direction) => {
+    if (!missing.has(net)) return;
+    seeds.get(net).add(node.id);
+    if (!pinOnlyDirections.has(net)) pinOnlyDirections.set(net, { drivers: new Set(), loads: new Set() });
+    if (direction === "output") pinOnlyDirections.get(net).drivers.add(node.id);
+    if (direction === "input") pinOnlyDirections.get(net).loads.add(node.id);
+  };
+  if (missing.size) for (const node of graph?.nodes || []) {
+    if (node.pinEndpoints) {
+      for (const endpoint of node.pinEndpoints) {
+        if (!endpoint.unresolved) addPin(endpoint.name, node,
+          node.pinDirections?.[endpoint.pin]?.direction
+          || node.pinDirections?.[endpoint.pinDisplayName || endpoint.rawPin]?.direction);
+      }
+    } else for (const pin of node.ref?.pins || []) {
+      addPin(pin.net, node, node.pinDirections?.[pin.pinDisplayName || pin.pin]?.direction);
+    }
+    if (node.kind === "input") addPin(node.ref?.name, node, "output");
+    if (node.kind === "output") addPin(node.ref?.name, node, "input");
+  }
+  const rootNetIds = requested.filter((net) => seeds.get(net).size > 0);
+  const netSeedNodeIds = [...new Set(rootNetIds.flatMap((net) => [...seeds.get(net)]))]
+    .sort((left, right) => String(left).localeCompare(String(right)));
+  return { rootNetIds, netSeedNodeIds, pinOnlyDirections };
 }
 
-function diagnoseNetRoots(graph, rootNetIds) {
+function diagnoseNetRoots(graph, rootNetIds, pinOnlyDirections = new Map()) {
   const roots = new Set(rootNetIds);
   const byNet = new Map();
   for (const edge of graph?.edges || []) {
@@ -275,7 +299,7 @@ function diagnoseNetRoots(graph, rootNetIds) {
     entry.loads.add(edge.target);
   }
   return rootNetIds.map((net) => {
-    const entry = byNet.get(net) || { drivers: new Set(), loads: new Set() };
+    const entry = byNet.get(net) || pinOnlyDirections.get(net) || { drivers: new Set(), loads: new Set() };
     const diagnostics = [];
     if (entry.drivers.size === 0) diagnostics.push("missing-driver");
     if (entry.drivers.size > 1) diagnostics.push("multiple-drivers");

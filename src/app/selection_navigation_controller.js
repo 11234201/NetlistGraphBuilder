@@ -2,6 +2,7 @@ import { getCompareNodeName, getCompareNodeSelectionKind } from "../domains/netl
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { executeViewEffects } from "../application/view_effects.js";
 import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
+import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -24,7 +25,11 @@ export function createSelectionNavigationController({ state, elements, services 
       type: "selection.set",
       objectRef: services.singleViewSession.objectRefForNet(netName)
     } : { type: "selection.clear" });
-    const render = () => { services.renderNetSelection(netName); services.updateViewControls(); };
+    const render = () => {
+      if (netName) services.renderNetSelection(netName);
+      else services.renderSelection(null);
+      services.updateViewControls();
+    };
     executeViewEffects(result, { render, onUnchanged: render });
   }
 
@@ -150,6 +155,17 @@ export function createSelectionNavigationController({ state, elements, services 
   }
 
   function replaceFocusWithSelectionTarget(target) {
+    let requestContext = null;
+    const report = (level, message, code, outcome, error = null, nodeId = null) => {
+      const session = services.singleViewSession.readState();
+      writeProcessLogSafely(services.logProcess, level, "navigation", message, {
+        operation: "navigation.hierarchy.parent", code, view: "single",
+        documentId: session.documentId, sessionId: session.sessionId, sessionRevision: session.sessionRevision,
+        moduleName: target.moduleName, occurrencePath: target.occurrencePath,
+        netName: target.name, ...requestContext, outcome,
+        ...(nodeId ? { nodeId } : {}), ...(error ? { error } : {})
+      });
+    };
     const node = target.kind === "node"
       ? state.fullGraph?.nodes.find((item) => item.id === target.id)
       : null;
@@ -166,18 +182,43 @@ export function createSelectionNavigationController({ state, elements, services 
       readGraph: () => state.graph,
       isReady: () => services.singleViewSession.isWorkspaceReady(),
       resetViewport: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }),
-      rebuild: (options) => services.renderCurrentModuleGraph(options),
+      rebuild: (options) => services.renderCurrentModuleGraph({
+        ...options,
+        onWorkspaceCommit: (workspace, context) => {
+          requestContext = context;
+          options.onWorkspaceCommit?.(workspace, context);
+        }
+      }),
       onRendered: (graph) => {
+        let status = `Focused connected object in ${state.currentModule.displayName}`;
         if (target.kind === "net") {
           const edge = findGraphNetEdges(graph, target.name)[0];
-          setSelectedNet(edge || graph.unroutedNets?.includes(target.name) ? target.name : null, false);
+          const endpoint = graph.nodes.find((item) => item.kind === "cell" && item.isFocusedNetEndpoint)
+            || graph.nodes.find((item) => item.isFocusedNetEndpoint);
+          if (edge || graph.unroutedNets?.includes(target.name)) setSelectedNet(target.name, false);
+          else if (endpoint) {
+            setSelectedNode(endpoint.id, false);
+            const endpointType = endpoint.kind === "cell" ? "instance" : "endpoint";
+            status = `Focused parent ${endpointType} ${endpoint.label}; ${target.name} has no drawn connection`;
+            report("warning", "Parent net has no drawable segment; focused its connected endpoint",
+              "hierarchy.parent-net-without-edge", `parent-${endpointType}-focused`, null, endpoint.id);
+          } else {
+            setSelectedNode(null, false);
+            const error = new Error("Parent connection has no available endpoint");
+            report("error", error.message, "hierarchy.parent-target-unavailable", "target-unavailable", error);
+            services.setStatus(error.message);
+            return;
+          }
           if (edge) services.centerGraphPoint(services.getEdgeCenter(edge));
+          else if (endpoint) services.centerGraphPoint({
+            x: endpoint.x + endpoint.width / 2, y: endpoint.y + endpoint.height / 2
+          }, endpoint.width);
         } else {
           const positioned = findGraphNodeById(graph, target.id);
           setSelectedNode(positioned ? target.id : null, false);
           if (positioned) services.centerGraphPoint({ x: positioned.x + positioned.width / 2, y: positioned.y + positioned.height / 2 }, positioned.width);
         }
-        services.setStatus(`Focused connected object in ${state.currentModule.displayName}`);
+        services.setStatus(status);
       }
     });
   }
@@ -259,7 +300,7 @@ export const selectionNavigationPorts = Object.freeze({
   ],
   services: [
     "renderSelection", "renderNetSelection", "centerGraphPoint", "getEdgeCenter", "commitViewHistory", "renderCurrentModuleGraph",
-    "runViewHistoryTransaction", "sameOccurrencePath", "schematicSelectionController",
+    "logProcess", "runViewHistoryTransaction", "sameOccurrencePath", "schematicSelectionController",
     "selectCompareObject", "selectModule", "setSingleTransform", "setStatus", "singleViewSession",
     "updateViewControls"
   ]
