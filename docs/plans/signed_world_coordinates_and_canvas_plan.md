@@ -1,0 +1,291 @@
+# 有符号世界坐标与自由画布执行计划
+
+创建日期：2026-12-10。检视基线：`c2f6d47e78a13977b9d9081368ac2eaa17c7c0e0`（v1.8.3）。
+
+状态：**已开始分阶段实施，S0 基线固定；S1 基础正在验收**。各阶段实际证据记录在第 10 节；未记录通过的阶段与验收项仍为交付要求，不代表已经通过验证。
+
+## 1. 目标、检视顺序与范围
+
+目标是让 `(0,0)` 成为稳定的世界坐标参考点，内容可以向左、右、上、下扩展。跨过原点时不截断坐标、不整体平移其它对象、不让画面跳动。继续采用屏幕坐标方向：**X 向右、Y 向下**；本任务不反转 Y 轴。
+
+初步检视计划按以下顺序执行，后续章节是据此核对源码后的完整实施方案：
+
+1. 追踪 provider → 工作区偏移 → overrides → 局部路由 → validator，区分自动布局初始坐标与交互世界坐标。
+2. 追踪图边界 → SVG Scene / DisplayScene → SVG / Canvas Host → 投影、裁剪、命中、导出。
+3. 追踪 UI / 远程移动、吸附、提交/取消、Single / Compare 与视口同步。
+4. 核对 Golden、Session、历史、模块工作区与缓存，确定 topPadding 的兼容边界。
+5. 确定实施依赖、失败处理、回归集合和可量化验收标准。
+
+本次计划包含有符号几何边界、视口重投影、两种渲染后端、局部布线、自动 Join、相关导出、Debug 编辑、旧档兼容，以及新工作区退出 topPadding 补偿。
+
+保持现有产品范围：
+
+- Adjust、拖动、resize、属性/引脚编辑仍默认关闭，只能由 `?debug=1` 授权；旧档恢复负坐标不要求 Debug。远程编辑继续同时检查 Debug、Adjust 与目标工作区。
+- 保留 AnchorLayered 默认、单次 ELK 降级、主动取消不降级；不要求 provider 首次布局围绕原点居中。provider 初始正坐标、布局 margin 和正常规范化仍然合法。
+- 保留 Focused 顺序组、共享测量/几何/吸附/路由/空间索引、独立 SVG 导出与普通 Golden 保存。
+- 不恢复 Simple、group collapse，不扩展普通 Session 为完整的手工几何存档，不增加无限尺寸 Canvas 位图、地图瓦片系统、坐标轴/标尺或新的布局引擎。
+- “自由扩展”指没有象限与内容矩形造成的编辑限制，不承诺数学无限精度；非有限数、溢出及不可用尺寸仍须在拥有边界处理。
+
+## 2. 源码检视结果与修改边界
+
+下表行号对应上述基线。结论来自静态调用链核对；渲染侧另用轻量 Scene/投影探针确认：输入负原点时 Scene 丢失 x/y，而共享投影数学可以往返负坐标。实际浏览器效果与性能仍待实施阶段验证。
+
+| 边界 | 已确认的行为与证据 | 实施要求 |
+| --- | --- | --- |
+| 拖动位移 | [nodeDrag.js](../../src/ui/nodeDrag.js) 第 8–11 行把坐标限制为至少 16 | 删除世界位置下限，保留精度、吸附和 pointer 生命周期 |
+| UI / 远程坐标 | [canvas_node_drag_controller.js](../../src/ui/canvas_node_drag_controller.js) 第 107–110 行再次限制为至少 16；[remote_layout_commands.js](../../src/app/remote_layout_commands.js) 的移动命令复用它 | 收敛到非 DOM 的共享位置归一化；负数合法，非法数字不能因取消 clamp 被放行 |
+| 覆盖后的重布线 | [positionedRouting.js](../../src/layout/positionedRouting.js) 第 121–138 行在负 bounds 出现后整体平移节点、边和物理线树 | 去掉交互覆盖路径的重基底；未移动对象保持世界坐标 |
+| 权威路由校验 | [layoutValidator.js](../../src/layout/layoutValidator.js) 第 255–260 行把负 x/y 视为越界，最终图默认启用此检查 | 基于显式 signed bounds 校验逻辑边和 wireRoutes，不能关闭 bounds 检查 |
+| 几何 bounds | [nodeGeometry.js](../../src/layout/nodeGeometry.js) 的 `computeBoundsWithRoutes` 已支持负节点、折线、物理线段、junction 和可见导线标签 | 复用；`computeSafeLayoutExtent` 只有 width/height，须保留为旧零原点适配或替换其调用，不能当作 signed 矩形 |
+| 自动 Join | [netlist_bus_adapter_placement.js](../../src/domains/netlist/netlist_bus_adapter_placement.js) 第 48 行直接拒绝负候选 | 放开符号条件，保留碰撞、路由合法性、64 条候选边预算和失败回退 |
+| 顶部补偿 | [layoutWorkspace.js](../../src/app/layoutWorkspace.js) 第 29、35–49 行在 provider 后平移全部几何；[layoutPolicy.js](../../src/layout/layoutPolicy.js) 默认 160、范围 0–800 | 先建立兼容导入，再令新工作区默认 0；旧基底不能直接跟随新默认 |
+| SVG Scene | [svgRenderer.js](../../src/render/svgRenderer.js) 第 48 行只传 width/height；[svg_scene_renderer.js](../../src/render/svg_scene_renderer.js) 第 14、33 行丢原点并固定零原点 viewBox | 显式传递和消费 x/y；同步渲染、渐进计划与导出一致 |
+| Canvas Scene / Host | [display_scene.js](../../src/render/display_scene.js) 第 22 行、[canvas_viewport_host.js](../../src/render/canvas/canvas_viewport_host.js) 第 23 行同样丢原点 | DisplayScene、投影、绘制和命中使用同一矩形 |
+| Canvas 裁剪 | [canvas_renderer.js](../../src/render/canvas/canvas_renderer.js) 第 93–95 行的全图可见快路径假定 `0..width/height` | 改为真实四边；继续使用稀疏索引和有界可视区查询 |
+| 层次叠加框 | [hierarchy_group_overlay.js](../../src/render/hierarchy_group_overlay.js) 第 47–48 行把框原点限制为非负 | 框/标题可跨原点，并纳入完整呈现边界 |
+| Show Path SVG | [svgExport.js](../../src/render/svgExport.js) 第 76、92–95 行依赖零原点整数 viewBox 正则及报告坐标 | 改用结构化 bounds，报告相对真实 bottom 放置，仅扩大导出范围 |
+| 共享投影 | [viewport.js](../../src/foundation/viewport.js) 第 172–195 行已支持非零原点；SVG Host、对象居中、resize 已有相关支持 | 扩展共享基础，不另写一套负坐标投影 |
+| bounds 变化后的相机 | [canvas_controller.js](../../src/app/canvas_controller.js) 第 191–201 行、[compare_canvas_controller.js](../../src/app/compare_canvas_controller.js) 第 185–195 行重挂后复用旧 transform；resize 只处理容器变化 | 提交前按旧/新 Scene frame 重投影，保持世界锚点和实际屏幕倍率 |
+| Compare 同步 | [compare_canvas_controller.js](../../src/app/compare_canvas_controller.js) 第 200–205 行原样复制 transform | 两侧原点/尺寸不同时需要按共享手势语义转换，不能把相等 raw transform 当作相等屏幕运动 |
+| 缩放限制与 LOD | [viewport.js](../../src/foundation/viewport.js) 第 95–99 行、[remote_viewport_commands.js](../../src/app/remote_viewport_commands.js) 使用相对 scale 下限；SVG 的 [state_commands_controller.js](../../src/app/state_commands_controller.js) 和 Compare 按 raw scale 隐藏文字，Canvas 按实际投影倍率 | reframe 后下一次缩放不能被强行钳回旧范围；同实际倍率下 LOD 保持一致 |
+| 存档和历史 | [layout_golden.js](../../src/domains/netlist/layout_golden.js) 已接受有限负位置；[sessionState.js](../../src/app/sessionState.js) 的普通快照没有 Single 节点位置/尺寸；[viewHistory.js](../../src/app/viewHistory.js) 保存内存历史几何 | 分别验收实际已有能力；Golden 加载当前执行 Fit，不保存 camera，不借本任务改变此契约 |
+| 旧几何恢复 | [golden_controller.js](../../src/app/golden_controller.js) 第 135–190 行与 [golden_geometry.js](../../src/domains/netlist/golden_geometry.js) 保留旧投影迁移、合法路由回退 | 继续保留，不为兼容跳过 validator；缺 policy 不能继承当前文档的任意偏移 |
+| 缓存和状态 | [moduleWorkspace.js](../../src/app/moduleWorkspace.js) 的自动产物身份已包含 layoutPolicy；ViewSession 的 override Map 快照保护不等于有限数校验 | 保留 policy 缓存依赖；新增 frame 元数据走 canonical 状态/快照边界，不增加全局副本 |
+
+无需重写的共享能力：负桶已经可用的布局/渲染空间索引；已能处理负值的网格吸附；有合法 provider 适配用途的 `translateLayoutGeometry`；Focused 成员/顺序组；源图不可变保护；Worker、任务代际与渐进取消机制。AIG 使用公共 Scene，其 width/height-only 输入须默认原点为 0，不改变 AIG 布局。
+
+## 3. 推荐采用的契约与决策
+
+### 3.1 世界几何、内容边界、呈现范围分离
+
+统一矩形数据形式为 `{ x, y, width, height }`：x/y 为有限有符号数，width/height 为有限非负跨度，right/bottom 按加法推导，不同时维护第二套可写四边。
+
+- `PositionedGraph.bounds` 表达世界几何包络。节点、逻辑折线、物理线树、junction、可见导线标签仍使用原世界坐标。
+- Scene / DisplayScene 的 `bounds` 表达完整呈现范围，可因引脚、文字、气泡、线宽、层次标题等外伸而更大。展示侧负责补充图元包络，布局侧不依赖 SVG DOM 的 `getBBox()`。
+- Fit/导出留白只扩大相应呈现矩形，不通过移动节点制造编辑空间。已有 provider/routing 的 `margin` 继续遵循其原契约，不与新增呈现留白混成同一个调参项。
+- 最小呈现和留白按内容跨度向外扩张，不强行把 `(0,0)` 并入范围。远离原点的全负图，与平移到原点附近的同图，Fit 实际倍率应相同。
+- 公共旧输入缺 x/y 时按 `(0,0)` 适配；只有 width/height 的 provider 图仍按旧 extent 解释。新显式 bounds 存在时以其为准，width/height 兼容投影必须等于该矩形的跨度，不能有的消费者当 span、有的当绝对 right/bottom。
+- 空图和零跨度图统一转换成可投影的有限呈现矩形；当前 640×420 最小呈现策略集中计算一次，SVG 与 Canvas 不各扩张一次。原始几何允许零跨度，禁止除零/NaN。
+- 仅在布局/覆盖提交、Scene 创建等已有低频边界计算包络；利用已有测量和展示度量，不为求 bounds 提前遍历全部惰性 `readNodes/readEdges`、生成所有 SVG 图元/字符串或挂载全图 DOM。pointer/wheel 热路径只变换预览。
+- S1 起仍启用的 legacy `addWorkspaceHeadroom` 必须同步转换/重算显式 bounds 及其 width/height 投影，不能只移动几何、改旧 height 后留下过期 bounds。几何包络与用于解释旧 camera 的零原点参考矩形分别按其契约计算。
+- 保留已验证 autoGraph 的缓存/增量路由快路径；不为 signed bounds 在每次覆盖提交强加全图重新验证。新增候选继续接受原有精确校验，专项测试另用完整 validator 审计；禁止的是为绕过负坐标问题新增关闭检查的补丁。
+
+### 3.2 保留现有 viewport 形状，用共享重投影保持相机
+
+本次选择保留 ViewSession 的 `{x,y,scale}` 作为唯一可写视口状态，**不全面改写为新的绝对 camera 存储格式**。
+
+新增 foundation 纯函数，接收旧/新 viewBox、容器 rect、旧/新屏幕锚点与 transform，保持指定世界锚点对应到目标屏幕点，以及实际 `CSS px / world unit`。优先复用 `createViewportProjection`；不能只比较 raw scale，因为基础 Fit 比例也会随 bounds 变化。同容器内容变化使用同一屏幕锚点；容器 resize/侧栏开合使用各自容器中心，维持已有“中心世界点和阅读倍率不变”的契约。
+
+- 同一工作区覆盖提交、bounds 扩大/缩小、SVG↔Canvas 切换：重投影保持当前屏幕映射，不隐式 Fit。
+- 显式 Fit、新工作区首次打开、Golden 成功加载：按目标内容执行 Fit；identity 仍表示 Fit 当前呈现矩形，不表示世界原点固定在屏幕中心。
+- Search / `F` / Zoom to selection：负位置对象通过已有共享对象居中计算定位。
+- 重投影不钳制有效 camera。缩放步进/上下限换算与 LOD 统一走共享的实际屏幕倍率策略，不能在旧 raw scale=0.25 或 SVG raw scale=0.65 处突然跳变。Fit 或 reframe 产生策略范围外的有效倍率时，后续手动缩放须按方向连续步进或在边界停止，不能反向放大/缩小；不得增加一套按世界坐标绝对值变化的 zoom 限制。
+- viewport、graph、Scene 和 overrides 在同一成功提交边界生效；旧任务失败/取消不提交新 frame 或相机补偿。
+- 需要恢复 camera 的 Session、内存历史及 Compare Show Path 快照，在原 transform 旁保存必要的纯数据 `viewportFrame`。模块工作区目前只保存几何/查询，不保存 camera，本轮保持其现有模块切换 Fit/导航规则，不增加逐模块 camera 记忆。普通 Golden 不新增 camera。
+- 旧档缺 frame 时，先按旧零原点 extent、最小呈现和其 legacy topPadding 重建旧参考矩形，再转到新 Scene；不能把旧 transform 直接解释成新 frame。若旧投影/拓扑已无法对应，沿已有恢复策略明确 Fit/回退及必要诊断，不伪造像素一致。
+
+`viewportFrame` 的 v1 结构固定为：
+
+```js
+{ version: 1,
+  viewBox: { x, y, width, height },       // 世界单位，解释同一次提交的 transform
+  viewportSize: { width, height } }      // 捕获时容器的 CSS px，不含 DPR/client 偏移
+```
+
+frame 仅保存参考基准，不另存中心或缩放真值。ViewSession 中 transform 与 frame 经同一 canonical 命令原子更新，legacy 投影仍只读；判等包含 frame，不能因三项 transform 数值相同而短路 frame 更新。frame 单独变化不推进 computationRevision、不触发布局、不进入布局缓存键、不新增用户历史；按既有低频提交/保存生命周期处理。
+
+参考 viewBox 和 viewportSize 的跨度必须为正有限数。未挂载或隐藏容器没有有效尺寸时延迟重投影，不用 0/NaN 造 frame。新快照在有有效 camera 时写 frame；同尺寸恢复保持屏幕映射，不同尺寸恢复保持保存时中心世界点和实际 CSS 倍率。旧档无 viewportSize，无法知道旧窗口的绝对像素倍率，按当前容器解释旧 transform 后转换，验收其现有恢复语义。
+
+frame 缺失走 legacy 适配；frame 字段存在但版本未知或矩形/尺寸非法时，不静默当 legacy：存档仍恢复其它有效内容，camera 明确回退 Fit 并记录一次有界 `viewport.frame-invalid` warning。显式运行期非法 frame 则由拥有命令/挂载的边界失败处理，不把损坏状态写入 canonical session。
+
+### 3.3 Compare 的联动语义
+
+保留两个独立视口和所有现有开关。Sync pan / zoom 联动的是**相同 CSS 平移增量和相同实际倍率变化比例**，经两侧各自 frame 换算；各侧保留自己的世界锚点，不强制变成相同绝对世界中心。`Center match on click` 继续独立负责匹配对象居中。
+
+这需要同步审查手势预览、结束提交、工具栏缩放、Fit 与历史恢复：Fit 各侧适配自己的内容；恢复已保存的两侧 camera 时不再额外广播一次手势；一侧仅因内容 bounds 改变而发生的数值重投影，不得被误当作用户平移同步到另一侧。该语义在实施时同步写入设计规范和用户指南。
+
+鼠标缩放以源侧指针在容器中的归一化位置作为目标侧对应锚点；无 `--at`/工具栏缩放用各侧中心。先按两侧共享缩放规则计算可接受倍率区间，再取双方都能执行的共同 factor；任一侧到边界时两侧共同停止该方向，不能分别 clamp 后悄悄失去联动比例。重投影后处于策略范围外的有效倍率也遵循连续步进规则。
+
+### 3.4 topPadding 采用最小兼容方案
+
+本次不为了负坐标单独升级 Session / Golden 容器版本，也不新增可切换的坐标 profile。保留 `spacing.topPadding` 作为内部兼容字段，规则固定如下：
+
+1. 新工作区默认 0，不再把自动图统一下移来制造编辑余量；不增加新的设置控件。具体入口是**非存档恢复、非 append 的新设计替换加载**：只将 topPadding 归 0，保留 cellSpacing 等有效偏好。当前 `input_controller` / `resetDesignWorkspace` 不重置 layoutPolicy，实施时必须补齐此入口，而非只改常量。`loadDesign` 的 restore 参数也可能只是 `{moduleName}` 启动导航提示，不能按参数有无判定存档恢复；须显式区分导入意图。追加设计文件/Compare merge、同文档模块切换、Focused、Compare 和 Reset 继续沿用当前 p，不因 document revision 变化误判为全新设计。
+2. 新 Session / Golden 始终显式写出 0 或该旧工作区实际沿用的 p。不能删除字段后靠“缺失”猜测新旧坐标语义。
+3. 旧 Session v1/v2、Golden v1–v5 缺 policy 或缺 topPadding 时，在 **Netlist 导入边界**补旧默认 160；旧显式 p 按原 0–800 数值转换/归一化语义保留，含明确的 0，非法非有限输入仍回落旧默认 160，不能误用新默认 0。公共 ViewSession / AIG 不应用此迁移。
+4. legacy 自动基底仍在 provider 后按 p 平移，再运行自动 Join。绝对 override 坐标不加不减；只恢复已有节点/投影能对应的几何。
+5. Reset 回到该工作区对应的自动基底。加载旧档后不得自动把 p 清成 0；已有内存 graph/autoGraph 不做运行中全局坐标迁移。
+6. 同一导入缺省必须产生相同 policy，不能取决于导入前打开的文档。p 保留在规范化 policy 中，因此继续参加现有自动图缓存身份；不另存一份未纳入缓存的 offset。
+7. 如果未来要求连旧档再保存也不写 topPadding，必须另立明确的坐标 profile/version 迁移任务。本轮不混用两种方案。
+
+## 4. 风险与对应处理
+
+| 风险 | 后果 | 处理与验证 |
+| --- | --- | --- |
+| 只改一个 clamp | 仍卡住或重布线后跳回 | 两处 UI、远程、路由重基底、validator 按依赖一起覆盖 |
+| 把跨度当零原点 extent | 全负图、远离原点的图被裁切 | 显式矩形贯穿 graph→Scene→Host→export；旧输入单独适配 |
+| 内容范围改变基础 Fit | 未移动节点的屏幕位置和倍率跳动 | 共享重投影；扩张与缩小都测，不能只检查世界坐标 |
+| Scene 只统计节点框 | 长标签、引脚、桥/连接点、层次标题或报告被裁切 | 完整图元包络与固定浏览器视觉样例 |
+| 新 Join 候选开始生效 | 原点附近自动几何/软指标变化 | 保留原预算与硬约束，做新旧几何差异审查及 47 mapped；不能把所有变化都当回归或都忽略 |
+| 取消重基底破坏共享树 | 自动图或未受影响组件被原地修改 | 冻结输入、对象/几何不变检查、置换与平移等价测试 |
+| 非法输入经 Number coercion 变成 0 | 位置被悄悄重置、索引污染 | 命令拒绝与旧档容错分别测试；有限数归一化仍在拥有边界 |
+| topPadding 缺省跟着默认变成 0 | 旧 Session camera、旧部分覆盖漂移 | 先建立 legacy 缺省导入；保留原绝对坐标与实际 p |
+| frame 元数据没有一起保存 | Undo/Redo、Compare 快照或刷新后跳动 | 已有 camera 快照一并保存/恢复；模块工作区仍沿现有导航规则 |
+| 相对缩放限制/LOD 随 frame 改变 | 下一次缩小反而放大，或未缩放就隐藏文字 | 统一实际倍率规则、连续步进；补边界状态与 LOD 两后端测试 |
+| raw transform 同步跨不同 frame | Compare 一侧跳动、隐藏 Single 被污染 | 按屏幕增量/倍率换算，区分数值重投影与用户动作 |
+| 按世界范围铺位图/扫描空桶 | 坐标远离原点后内存/耗时暴涨 | Canvas 仅按视口×DPR 分配，稀疏索引继续按对象量工作 |
+| 半提交或迟到回调 | 新几何配旧 camera，错误串到新文档 | 同事务/代际提交；失败、取消、Debug 失效均保留原有效状态 |
+
+## 5. 分阶段执行与退出条件
+
+以下顺序是依赖顺序。每阶段先补所拥有边界的失败验证，再实现、检视修复、运行适用测试；保留清楚的独立提交，不能依赖最后一次总测才发现前面契约不成立。
+
+| 阶段 | 工作与主要落点 | 阶段退出条件 |
+| --- | --- | --- |
+| S0 基线与样例 | 固定源码 revision、provider、浏览器/系统/DPR、测试语料、正坐标导出与交互基线；建立 signed 专项样例和旧档矩阵 | 每个样例有明确预期；正坐标现状可复现；记录已知旧断言，不将已有失败记为新通过 |
+| S1 矩形与投影基础 | 增加共享矩形归一化与 frame 重投影纯函数（拟放 `foundation/`）；贯通 graph bounds / validator；旧 extent fallback、零跨度策略及仍启用的 headroom/bounds 同步 | signed 几何可校验；缺 x/y 旧输入不变；p=160/800 下 bounds 有效；数学投影和重投影测试通过；此时不放开产品拖动 |
+| S2 Scene、两后端与导出 | 增加 SVG Scene / DisplayScene、Canvas Host/culling、层次框、渐进计划、SVG 导出与 Show Path 报告支持；呈现包络低频计算且保留惰性 | signed Scene 可完整显示、命中和离线导出；旧 AIG/零原点输入兼容；正式工作区切换新 frame 与 S3 一起启用 |
+| S3 工作区相机与恢复 | 将共享重投影接入 Single/Compare 挂载、后端切换、bounds 变化与 resize；Session/内存历史/Compare 快照的 frame；Compare 联动、zoom 限制与 LOD 适配 | 几何/frame/camera 原子提交；旧 camera 转换通过；后续缩放连续；LOD 按实际倍率；取消/过期不提交；Fit 与重投影区分清楚 |
+| S4 放开编辑与共享路由 | 移除两处位置下限、统一 UI/remote 坐标归一化、移除覆盖重布线的全图重基底、允许 Join 负候选；保持 Debug 门禁、吸附、有限数/尺寸规则；同步替换负覆盖重基底的旧测试 | 鼠标/远程可跨原点；未动组件世界/屏幕不漂移；路由硬违规 0；旧档负坐标恢复不要求 Debug |
+| S5 退出新顶部补偿 | 先补 Session/Golden legacy topPadding 缺省，再令新默认为 0 并接入非存档恢复、非 append 的新设计入口；区分启动导航提示与存档；新档显式记录真实 p；同步替换默认 160 旧测试，检查 cache、Reset、缺 policy、重复导入 | 新图无顶部补偿，旧档800→新网表为0、append/merge仍沿原p；旧图绝对坐标与基底按矩阵恢复；普通/诊断 Golden 恢复一致，普通保存仍不计算额外诊断 |
+| S6 统一审查与交付 | 复核各阶段已更新的语义测试、跑完整门禁、审查 signed 路由与渲染差异、核对 Log/JSONL、更新正式文档与 Windows 离线包 | 第 6 节验收全有证据；无未解释失败；只提交本任务显式路径；发布包资源与源码一致 |
+
+S1 可先建立接受 signed 数据的基础。S2/S3 是一个完整的可发布切换：S2 可先以兼容输入建立能力和测试，但不能先让正式工作区使用新 Scene frame、再原样套旧 transform；新 frame 在 S3 适配完成后一起启用。S4 必须等待二者。S5 默认变化必须等待 legacy 导入测试先通过。旧断言在拥有阶段同批更新，不留到 S6。阶段不得通过临时关闭 validator、去掉测试或放宽搜索预算来推进。
+
+回滚以完整阶段为单位：保留 legacy decoder 和显式 topPadding 写出，不反向改写用户文件。若已写出 signed 存档，回退旧运行时不能保证相同渲染，故 signed 交互启用后不得只回滚 Scene/validator；需把交互、图契约、相机和渲染作为整体恢复，先修复再发布。既有离线包保持原样，构建新包不覆盖用户存档。
+
+## 6. 验收标准
+
+### 6.1 功能、几何与视口
+
+| ID | 必须通过的断言 | 证据层级 |
+| --- | --- | --- |
+| AC-01 四向扩展 | 节点可到 `(0,0)`、`(-24,20)`、`(20,-24)`、`(-240,-180)`，并可继续跨原点往返；支持全负内容、跨原点线网、单节点、空图、极宽/极高图 | 纯几何 + 真实 provider 工作区 + 浏览器 |
+| AC-02 世界坐标稳定 | 只移动一个组件，另一独立组件的节点、逻辑折线、物理树、标签逐值不变；provider 自动图、输入 override 不变；Reset 精确恢复 autoGraph | 冻结输入单测，Single/Compare 两条路径 |
+| AC-03 路由合法 | signed 图的逻辑边、wireRoutes 都接受实际 bounds 校验；正交、引脚接入、本体保护、避障、异网不共线规则全部保留，硬违规 0 | validator、fixture、真实 AnchorLayered/ELK 集成 |
+| AC-04 原点无算法特权 | 对同一 positioned 图与所有覆盖整体平移 `(±1000,±1000)` 四组整数位移，逆平移后路由/标签/验证摘要一致；置换节点/边数组后结果一致 | 固定种子平移和 permutation 单测；不对重新自动布局的 raw graph 强加这一性质 |
+| AC-05 完整呈现 | 节点、外侧 pin/label、宽字符导线标签、气泡/连接点/桥、层次框标题、时序徽标和 Show Path 报告均在相应呈现/导出范围内；signed/小数 viewBox 可导出，无 NaN/Infinity | Scene 包络单测 + 两后端截图与独立 SVG 打开 |
+| AC-06 相机稳定 | 内容 bounds 扩张/缩小后，未移动可见参考点的屏幕漂移 ≤1 CSS px，实际倍率相对变化 ≤0.1%；连续跨原点往返 20 次最终漂移仍 ≤1 CSS px | 浏览器同时量测 world→screen、实际像素倍率；不是只比 raw transform |
+| AC-07 投影与手势 | 负原点、上下/左右 letterbox 下，screen→world→screen 数学误差 ≤1e-8 CSS px；滚轮/pan/后端切换相对预期锚点误差 ≤1 CSS px；resize/侧栏开合保持中心世界点与倍率，误差相对新容器中心量测；DPR=1/1.25/1.5/2 | 纯函数 + 浏览器；保留原 SVG 向量、合成概览、Canvas retained preview 三条路径 |
+| AC-08 命中与后端一致 | 每种后端至少 50 个固定点，覆盖 node/pin/bus tap/wire/空白及负区域，ObjectRef 100% 一致；增量索引查询等于完整重建；同一 committed Scene 从两后端导出的 SVG SHA-256 相同 | 扩展现有 backend parity；排除文件名/不稳定元数据后不得有几何差异 |
+| AC-09 Compare 隔离 | SVG/SVG、Canvas/Canvas、SVG/Canvas、Canvas/SVG 四组合；两侧有不同原点/尺寸。同步增量、归一化缩放锚点、共同有效 factor 正确，覆盖一侧到上下限；独立时互不影响；编辑不改变另一侧世界几何或隐藏 Single；Fit、匹配居中、历史恢复分别验证 | 真实浏览器和 session/command 边界单测 |
+| AC-10 自动 Join | 原点附近 top/left pin 与负象限 consumer 可生成合法 Join；保留碰撞、候选失败回退、64 条边预算；正常空结果不记 error | multibit 工作区集成与失败注入 |
+| AC-11 缩放与 LOD 连续 | 构造 reframe 后 raw scale 低于 0.25 的有效视口，下一次 wheel/工具栏/remote 缩小不能反向放大、缩放不能跳过既定单步；同实际倍率下 reframe/后端切换不改变文字显隐；Fit 与 maxScale 对整体平移图保持相同实际倍率 | zoom/LOD 边界单测与真实浏览器 |
+
+上述数值为本计划的验收门槛，尚未实测达成。不得因 implementation 输出不同而直接放宽阈值；若有底层精度证据需调整，先记录原因和测量方法并审查计划。
+
+### 6.2 存档与恢复矩阵
+
+| 输入 / 场景 | 必须保持的行为 |
+| --- | --- |
+| 旧 Session v1/v2：p=0/160/800、缺 policy、缺 topPadding | 缺省补旧 160，显式值按旧范围处理；模块/查询和 camera 依据旧 frame 转换后恢复。普通 Session 仍不额外承诺 Single 节点覆盖持久化 |
+| 旧 Golden v1–v5：完整/部分几何、缺 policy、有旧诊断字段 | 可对应且可路由的节点按原绝对坐标恢复；不统一 ±160、不授予 Debug；普通与旧完整诊断文件恢复相同几何；加载继续 Fit |
+| 旧 bus adapter / ambiguous geometry / 不可路由几何 | 保留现有有界过滤、projection 迁移或自动基底回退与明确 warning；不得把负坐标本身作为回退理由 |
+| 新 signed Golden：四象限、小数、原点 | 普通和 Debug 诊断导出恢复一致；Golden 现有 0.1 坐标量化保持，每轴单次往返误差 ≤0.05，重复保存稳定，不宣称字节级无损；普通保存仍无 edges/diff/quality/svgSnapshot |
+| 新建工作区与旧档再保存 | 非存档恢复、非 append 的新设计 p=0，含“旧档800→新网表0”及带启动目标模块提示的替换导入，保留其它有效偏好；append/Compare merge、同文档模块/Focused/Compare/Reset 不改 p；新 Session/Golden 显式写真实 p；旧档再保存仍为同一兼容基底 |
+| Undo/Redo、模块切换、Compare Show Path 快照 | 已有几何快照保留负坐标与选区；已有 camera 快照连同 viewportFrame 恢复；模块工作区不增加 camera 记忆；成功手势一条历史，取消零条，无额外平移或跨 session 污染 |
+| frame 元数据与容器变化 | 同尺寸恢复保持映射，不同尺寸保持中心世界点和保存时 CSS 倍率；旧档无尺寸按既有当前窗口解释。缺 frame 走 legacy，未知版本/坏 frame 明确警告并仅回退 camera；未就绪容器延迟转换；frame-only 更新不被判等短路、不触发布局/额外历史 |
+| 默认页面 / Debug / remote | 默认仍拒绝编辑与诊断导出；旧负坐标 Golden 可正常恢复。Debug 下鼠标移动与 `adjust move` 使用相同坐标规则；远程失败只由 owning command 边界记录一次 |
+
+为同一缺省旧档分别从 p=0 和 p=800 的当前工作区发起导入，结果必须相同。对带 camera 的旧档先验证可重建的同一源/投影路径；只有现有迁移本来已无法对应的输入才允许明确回退，不能用 Fit 掩盖普通兼容失败。
+
+### 6.3 性能与算法预算
+
+- 语料包含 1024/4096 级链、`dp_020`、`sop_015`、稀疏远坐标图，以及全部 47 mapped；默认 provider 来自 `DEFAULT_LAYOUT_PROVIDER_ID`，保留显式活跃 provider 覆盖并记录实际选择。
+- 同机、同浏览器、同 provider、同输入、同呈现模式，预热后正负坐标分别运行 5 轮；记录 median/P95、峰值内存、Scene/index 数量、挂载、命中、手势与恢复耗时。大型测量串行，避免并行争抢制造噪声。
+- 新实现的正坐标基线，和旧实现同语料相比，布局、覆盖提交/路由、Scene/索引构建、挂载、交互 P95、峰值内存均不得出现未解释的 >10% 回归；≤5ms 的短指标允许最多 0.5ms 绝对抖动。该相对门槛不覆盖现有已生效的更严格门禁。
+- 同一图整体移到 `±1e6` 范围，索引记录数、Canvas backing buffer 大小、路由候选预算不得随绝对坐标/空白面积增加；对应阶段耗时/内存沿用上述相对门槛。
+- pointer/wheel 期间 provider 调用、整图/Scene 重建、持久化次数为 0；每动画帧至多一次轻量预览；释放后一个有效手势只提交一次覆盖和重布线。新增 bounds 计算不进入热路径。
+- 不新增与离原点距离、图规模挂钩的重试循环，不扫描空白网格或进行全图两两扫描；原 route limits、Join 预算、渐进渲染及取消能力必须保留。
+
+## 7. 失败日志与状态处理
+
+复用 [日志开发规范第 7 节](../SKILLS_AND_RULES.md#7-错误日志开发与验收要求)，在实际拥有用例生命周期的边界记录一次。纯矩形/投影/路由函数抛出带明确 code 的异常或返回结构化诊断，不自行写 Process Log。
+
+| 场景 | 拥有边界与分类 | 必须验证 |
+| --- | --- | --- |
+| 显式移动位置非有限、null/空串等非法输入 | UI/命令输入边界拒绝；远程保留 `INVALID_ARGUMENT`，由 remote workbench 记录原异常 | overrides、camera、history 不变；负值/0/-0 不误拒绝 |
+| 新 Scene bounds 非有限、尺寸溢出、无效 frame | 创建/挂载用例；沿既有 render failure operation/code，附错误自身的几何诊断 code | 保留原异常/cause、document/session/side/job；旧有效画布保留，候选不半提交 |
+| 存档 frame 版本未知或损坏 | 所属 Session/历史恢复边界，`viewport.frame-invalid` warning，camera 回退 Fit | 其它有效文档/几何仍恢复；不静默套 legacy；原始异常与恢复结果可查 |
+| signed 重布线失败或挂载失败 | 既有 adjusted drag / workspace render failure 边界 | graph/overrides/frame/camera 原子回滚或不提交；失败不伪装成保存成功 |
+| 旧 Golden 不可对应/不可路由 | 现有 `golden.restore` 的迁移/`golden.geometry-reset` 警告 | 原兼容回退保持；有效负坐标不触发该警告 |
+| SVG / Show Path / Golden 导出失败 | `export-svg` / `svg.export-failed`、`export-golden` / `golden.export-failed`；remote capture 交给远程边界 | 原异常与所属工作区一致；失败一次；普通 Golden 不为诊断增加计算 |
+| Canvas 故障 | 复用现有 Canvas→SVG 降级边界与原错误上下文 | 降级后使用相同 signed frame，几何与 camera 不丢失 |
+| 手势取消、切文档、切后端、Debug 失效、请求过期 | 现有 gesture/job/generation 生命周期正常取消 | 不提交、不保存、不追加历史、不把旧错误记到新文档；无新增 error 噪声 |
+
+新增/改变的工作流须真实打开 Log 详情并复制或导出 JSONL，核对 operation/code、原始 error/stack/cause、可用的 document/session/side/request/job、处理结果及脱敏后字段。不得记录源码、完整图/Scene/Session；日志故障不能遮蔽原异常。仅断言日志条数或 console 调用不足以通过。
+
+## 8. 测试、文档与发布执行清单
+
+### 8.1 聚焦测试落点
+
+- 几何/路由：`positioned-routing.test.js`、`positioned_wire_label_bounds.test.js`、`positioned_wire_label_invalidation.test.js`、`orthogonal-routing.test.js`、`spatial-index.test.js`、`foreign_net_spatial_index.test.js`、`multibit_bus_adapter_workspace.test.js`、`layout-workspace.test.js`、`measured_layout_boundary.test.js`。
+- 渲染/投影：`viewport.test.js`、`viewport_host.test.js`、`canvas_viewport_host.test.js`、`svg-scene-renderer.test.js`、`display_scene.test.js`、`scene_spatial_index.test.js`、`schematic-viewport.test.js`、`canvas-resize-controller.test.js`、`workspace_canvas_backend.test.js`；同时扩展 remote zoom、SVG/Canvas LOD 与 Compare 边界测试。
+- 交互/兼容：`node-drag.test.js`、`canvas-node-drag-controller.test.js`、`layout-policy.test.js`、`layout-golden-import.test.js`、`golden_diagnostics.test.js`、`golden_export_controller.test.js`、`session-codec.test.js`、`view_state_migration.test.js`、`history_commit_migration.test.js`、`remote_golden_commands.test.js`、`remote_navigation_commands.test.js`。
+- 若需要新文件，建议新增 `tests/unit/signed_world_bounds.test.js`、`viewport_reframe.test.js`、`signed_coordinates_compat.test.js` 与 `tests/e2e/signed_coordinates_e2e.mjs`；这些为拟建测试，不是当前已存在的命令入口。单测保留在 runner 发现的顶层目录。
+
+必须替换而非简单删除的旧语义断言：`positioned-routing` 中移动负坐标导致其它组件整体偏移；`positioned_wire_label_bounds` 中强求 top=0、label 正坐标和零原点 viewBox；`layout-workspace` 中默认统一加 160。分别改成稳定世界坐标、完整 signed 包络、新默认 0 和 legacy p 明确兼容。保留显式平移 helper 与负桶测试。
+
+### 8.2 验证命令和执行位置
+
+实施时构建、完整测试、mapped、浏览器和 benchmark 优先用 `mfs-remote`，工作与输出放 `/home/wzh/my_code/netlistGraphBuilder/` 下的隔离任务目录；日志、截图和中间数据留 `dc_runs/`，带回小型结果。Windows 发布编译/本机 GUI 专项只在确实需要 Windows 时本地运行并说明原因。
+
+现有命令（Linux shell 中执行，聚焦测试按阶段选择，完成后执行全量）：
+
+```sh
+node --test tests/unit/positioned-routing.test.js tests/unit/positioned_wire_label_bounds.test.js tests/unit/layout-workspace.test.js tests/unit/layout-policy.test.js
+node --test tests/unit/viewport.test.js tests/unit/svg-scene-renderer.test.js tests/unit/display_scene.test.js tests/unit/canvas_viewport_host.test.js tests/unit/scene_spatial_index.test.js
+node --test tests/unit/layout-determinism.test.js tests/unit/layout-fixtures.test.js
+npm run test:brief
+npm run test:architecture
+npm run test:docs
+MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases
+npm run benchmark
+npm run benchmark:interaction
+npm run test:debug-editing-browser
+npm run test:workbench
+npm run test:ui-workbench
+npm run test:show-path-browser
+npm run test:hierarchy-browser
+node tests/e2e/canvas_backend_parity_e2e.mjs
+node tests/e2e/canvas_visual_semantics_e2e.mjs
+node tests/e2e/canvas_lod_and_fallback_e2e.mjs
+npm run test:aig-views
+npm run test:multibit-browser
+NGB_CANVAS_BASELINE=1 NGB_CANVAS_BACKEND_PAIR=1 NGB_INTERACTION_RUNS=5 npm run benchmark:frontend
+```
+
+浏览器命令复用远端已有 Playwright/Chrome 配置，不给离线运行时引入新依赖。signed 专项新 E2E 建立后须单独运行并纳入稳定验证入口；普通 mapped 全通过不能替代负坐标验收。全量单测含 determinism/fixture，阶段聚焦后不必无理由重复全量。
+
+### 8.3 正式文档与最终交付
+
+实现时同步更新 [ARCHITECTURE](../ARCHITECTURE.md)、[DESIGN_SPEC](../DESIGN_SPEC.md)、[DEBUGGING](../DEBUGGING.md)、受影响的用户指南、远程命令说明及相关存档/导出说明。只更新发生变化的契约；历史冻结报告和其它聊天的未跟踪计划保持原样，不把本计划状态提前写成已实现。
+
+最终交付必须包含：
+
+1. 本计划各阶段/AC 的实际通过记录、命令、环境、退出码、日志路径及未通过项；不以静态检视替代运行验收。
+2. 四象限、全负内容、跨原点前后不漂移、Compare 混合后端、SVG/Show Path 导出和旧档恢复的可复核证据。
+3. 对正常空结果、失败、取消、降级、日志详情与 JSONL 的核验；47 mapped 全节点全部通过、硬违规 0，架构零违规/零环。
+4. 同机性能对照及软几何变化说明，不隐瞒 Join 新候选引起的差异，不通过调大预算或缩减样例验收。
+5. 更新后的 Windows 自包含离线包：`npm run release:windows`、启动 smoke、静态资源与源版本一致、vendored ELK 及许可证完整，附 SHA-256。发布产物不进源码提交。
+6. Git 提交前后检查状态，仅显式暂存本任务相关路径，检视并修复发现的问题；计划/实现/验收状态可追溯。提交与发布在后续实现授权范围内执行，本轮仅编写计划。
+
+## 9. 本轮计划编制记录
+
+- 已按布局/路由、渲染/视口、存档/交互三条边界完成只读检视，并将交叉风险合并。
+- 推荐采用显式 signed bounds + 保留 viewport 形状的共享重投影 + 新默认 0/旧偏移兼容字段方案；尚未实施，也未实测宣称达到验收阈值。
+- 本轮仅新增本计划并在总计划登记入口；不改运行时代码、不改现有三份未跟踪 EDA 平台计划、不创建功能提交。
+- 已经布局、渲染、存档三条边界独立复核并修订：补齐 legacy headroom 的 bounds 同步、S2/S3 联合启用、缩放/LOD 连续性、Compare 缩放锚点/限制、frame v1 原子恢复，以及新设计/append/启动导航提示的导入区分。
+- 本轮仅文档，运行轻量本地链接检查以避免不必要的远端同步；`npm.cmd run test:docs` 通过（1397 个相对链接、缺失 0；不验证外部 URL/锚点）。`git diff --check`、新计划空白/UTF-8 无 BOM 检查、现有聚焦测试路径核对通过。未运行 runtime 单测、浏览器、mapped、benchmark 或发布构建，这些是后续实施验收。
+
+## 10. 分阶段实施记录
+
+### S0：基线与样例（2026-12-10）
+
+- 源码固定为 `c2f6d47e78a13977b9d9081368ac2eaa17c7c0e0` 的 Git archive。远程目录 `/home/wzh/my_code/netlistGraphBuilder/signed-world-20261210-baseline` 保留原实现，`signed-world-20261210-work` 用于阶段验证；原有目录未覆盖。
+- 环境：Linux 6.2.0-32-generic x86_64、Node v24.16.0、npm 12.0.2、Chrome 146.0.7680.164。Playwright 使用服务器已有开发依赖，不增加运行时依赖；浏览器实测 DPR 1/1.25/1.5/2 与请求一致，记录在 `dc_runs/s0/browser-environment.json`。
+- 新增 [signed 专项源样例与矩阵](../../tests/fixtures/signed_world/README.md)，包含独立组件、向量/长标签和层次实例；冻结四向、全负、远坐标、空/单/极宽高以及 Session v1/v2、Golden v1–v5 的兼容预期。现有 clamp/rebase 断言在 S4 前保留。
+- `BENCHMARK_SIZES=1024,4096 BENCHMARK_RUNS=5 npm run benchmark` 退出 0，provider=`native-layered`，两种规模均 routed、硬违规 0。layout median 为 254.5/1257.1 ms，SVG 为 48.6/190.5 ms，pipeline 为 344.2/1582.5 ms。原始输出 `dc_runs/s0/benchmark.log`；这些为 median，不冒充 P95。
+- `npm run benchmark:interaction` 独立 5 轮全部退出 0；1024/4096 的 base median 为 551.4/1945.0 ms，move 为 39.3/2190.4 ms，warm move 为 31.6/2160.3 ms，Focused 为 23.2/20.8 ms。4096 的缓存容量/重算行为属于原基线。输出 `dc_runs/s0/interaction-*.log` 与 `interaction-summary.json`。
+- 上次提交的完整单测和 mapped 日志已复核：`golden-cleanup-20261210/dc_runs/logs/full-unit.log` 为 2881 项、2880 pass、1 平台 skip、fail 0；`mapped.log` 为 47/47、硬违规 0、全节点、provider=`native-layered`。这是上次验证证据，不是本阶段重新执行。
+- frontend 双后端 5 轮的性能对照继续在基线目录执行，作为后续性能验收的补充；不把尚未完成的输出记为通过。S0 已固定源码、环境、样例、预期及可复现的正坐标布局/交互基线。
