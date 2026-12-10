@@ -23,7 +23,7 @@ export function describeCrossHierarchyState(state, documentId, rootModuleName) {
 }
 
 export function projectCrossHierarchyPath({
-  documentId, rootModuleName, members, arcs, ordered, proof, startRecords, endRecords, maximumVisibleNodes
+  documentId, rootModuleName, members, arcs, ordered, proof, startRecords, endRecords, endPhase, maximumVisibleNodes
 }) {
   const nodes = new Map(), endpoints = new Map(), projectionMap = new Map();
   const explicit = new Set([...startRecords, ...endRecords].flatMap(record => [...record.states.keys()]));
@@ -70,11 +70,18 @@ export function projectCrossHierarchyPath({
     node.portDescriptors?.sort((a, b) => compareText(a.pin, b.pin));
     node.ref.pins?.sort((a, b) => compareText(a.pinDisplayName, b.pinDisplayName));
   }
-  const displayIdByState = new Map();
-  for (const [key, visible] of endpoints) if (visible) displayIdByState.set(members.get(key).state.id, visible.id);
+  // A terminal can occur in the proven schematic as an intermediate point
+  // without serving as a start or end after respecting the ordered checkpoints.
+  const displaysByStart = new Map(), displaysByEnd = new Map();
+  for (const [key, visible] of endpoints) {
+    if (!visible) continue;
+    const { state, phase } = members.get(key);
+    if (phase === 0) displaysByStart.set(state.id, visible.id);
+    if (phase === endPhase) displaysByEnd.set(state.id, visible.id);
+  }
   const rows = (records, end) => records.map(({ endpoint, key, states }) => {
-    const selected = [...states.values()];
-    const display = selected.find(state => displayIdByState.has(state.id));
+    const displayIdByState = end ? displaysByEnd : displaysByStart;
+    const display = [...states.values()].find(state => displayIdByState.has(state.id));
     const name = display ? path(display).label : [rootModuleName, ...(endpoint.ref.occurrencePath || []),
       endpoint.ref.localId].join("/");
     return {

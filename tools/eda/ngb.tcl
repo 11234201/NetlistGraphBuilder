@@ -330,7 +330,16 @@ proc ::ngb::gui_show_path {args} {
     if {[dict exists $old side] && [dict get $old side] in {left right}} {
         lappend target --side [dict get {left A right B} [dict get $old side]]
     }
-    if {[catch {SetPathDraft $stateFile $target $old $starts $ends} message options]} {
+    set scope {}
+    if {$crossHierarchy} {
+        set scope {--cross-hierarchy}
+    } elseif {[dict exists $old acrossHierarchy] && [dict get $old acrossHierarchy]} {
+        set scope {--local}
+    }
+    if {[catch {
+        SetPathDraft $stateFile $target $old $starts $ends
+        Cmd $stateFile {*}$target path apply {*}$scope
+    } result options]} {
         if {[dict get $options -errorcode] ni {{NGB WAIT_TIMEOUT} {NGB CANCELLED} {NGB STALE_DOCUMENT} {NGB PAGE_UNAVAILABLE}} &&
             [catch {
                 set current [dict get [Cmd $stateFile {*}$target path draft] result]
@@ -338,9 +347,9 @@ proc ::ngb::gui_show_path {args} {
             } rollback]} {
             dict set options -ngbrollbackerror $rollback
         }
-        return -options $options $message
+        return -options $options $result
     }
-    return [Cmd $stateFile {*}$target path apply {*}[expr {$crossHierarchy ? {--cross-hierarchy} : {}}]]
+    return $result
 }
 
 proc ::ngb::gui_load_timing {path} {

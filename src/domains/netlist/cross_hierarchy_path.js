@@ -35,7 +35,10 @@ export async function queryCrossHierarchyPath(design, {
   // Give the caller a task boundary before touching any occurrence templates.
   await yieldControl();
   signal?.throwIfAborted();
-  templates ||= readTemplates?.() || buildModuleConnectivityTemplates(design, connectivityOptions);
+  templates ||= readTemplates?.();
+  signal?.throwIfAborted();
+  templates ||= buildModuleConnectivityTemplates(design, connectivityOptions);
+  signal?.throwIfAborted();
   if (!templates.has(rootModuleName)) throw pathError("invalid-scope", "The hierarchy root is unavailable.");
   const connection = createCrossHierarchyConnections(templates, rootModuleName, budget);
   let sinceYield = 0;
@@ -86,7 +89,7 @@ export async function queryCrossHierarchyPath(design, {
     starts.length ? forward : null, ends.length ? backward : null, limits.maximumCrossedLevels);
   if (hasCycle(members, arcs)) diagnostics.add("combinational-cycle");
   const projected = projectCrossHierarchyPath({ documentId, rootModuleName, members, arcs, ordered, proof,
-    startRecords, endRecords, maximumVisibleNodes: limits.maximumVisibleNodes });
+    startRecords, endRecords, endPhase: through.length, maximumVisibleNodes: limits.maximumVisibleNodes });
   if (projected.truncated) diagnostics.add("visible-node-limit");
   const report = diagnostics.finish();
   const path = {

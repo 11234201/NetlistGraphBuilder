@@ -36,22 +36,28 @@ export function startCanvasPan({ event, target, host, svg, transform, readTransf
       rect
     ));
   });
-  setViewportGesturePreview(target, "pan", true);
   const finish = startPointerSession({
     target,
     pointerId: event.pointerId,
-    className: "is-panning",
     onMove(moveEvent) {
       const point = clientPoint(moveEvent);
-      didPan ||= hasPointerDragged(start, point);
+      if (!didPan) {
+        if (!hasPointerDragged(start, point)) return;
+        didPan = true;
+        target.classList.add("is-panning");
+        setViewportGesturePreview(target, "pan", true);
+      }
       frames.schedule(point);
     },
     beforeEnd() {
       try { frames.flush(); }
       finally {
         if (activePans.get(target) === finish) activePans.delete(target);
-        setViewportGesturePreview(target, "pan", false);
         releaseGesture?.();
+        if (didPan) {
+          try { setViewportGesturePreview(target, "pan", false); }
+          finally { target.classList.remove("is-panning"); }
+        }
       }
     },
     onEnd(endEvent) {

@@ -1,6 +1,6 @@
 import { resetCompareRootViewport } from "./compare_sync_settings.js";
 import { createFocusedRootList } from "../ui/focused_root_list.js";
-import { resolveFocusedRootContext, selectedCompareRootCell, selectedFocusedRootNet } from "./focused_root_context.js";
+import { canZoomNetlistSelection, resolveFocusedRootContext, selectedCompareRootCell, selectedFocusedRootNet } from "./focused_root_context.js";
 import {
   normalizeFocusedRootNodeIds as normalizeFocusedSelectionRoots,
   resolveFocusedRootState,
@@ -385,13 +385,7 @@ export function createFocusedRootsController({ state, elements, services }) {
   }
 
   function updateFocusSelectedControl() {
-    const singleCell = !state.compare.active && state.fullGraph?.nodes.some(
-      (node) => node.id === state.selectedNodeId && node.kind === "cell"
-    );
-    const singleNet = !state.compare.active && Boolean(state.selectedNet);
-    const compareObject = state.compare.active && ["cell", "expression", "net", "port"].includes(state.compare.selectedKind)
-      && Boolean(state.compare.selectedName);
-    elements.focusSelectedButton.disabled = !(singleCell || singleNet || compareObject);
+    elements.focusSelectedButton.disabled = !canZoomNetlistSelection(state);
   }
 
   function handleFocusSelectedShortcut(event) {

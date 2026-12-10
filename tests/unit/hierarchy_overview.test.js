@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Elk from "../../vendor/elkjs-0.11.1/lib/elk.bundled.js";
-import { findGraphNodeById } from "../../src/domains/netlist/graph_object_refs.js";
+import { findGraphNodeById, findGraphPinSelection } from "../../src/domains/netlist/graph_object_refs.js";
+import { buildModuleConnectivityTemplates } from "../../src/domains/netlist/hierarchy_connectivity.js";
 import { createHierarchyOverview, hierarchyOverviewSubmoduleCount } from "../../src/domains/netlist/hierarchy_overview.js";
 import { measureNetlistGraph } from "../../src/domains/netlist/measure_graph.js";
 import { netlistFeature } from "../../src/domains/netlist/netlist_feature.js";
+import { resolveStepIntoPinTarget } from "../../src/domains/netlist/pin_hierarchy_jump.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { queryNetlistView } from "../../src/domains/netlist/netlist_view_query.js";
-import { createNetlistScene } from "../../src/domains/netlist/netlist_scene.js";
+import { createNetlistScene, renderSchematicSvg } from "../../src/domains/netlist/netlist_scene.js";
 import { validateLayoutGraph } from "../../src/layout/layoutValidator.js";
 import { MeasuredAnchorLayoutProvider } from "../../src/layout/measured_anchor_layout.js";
 import { MeasuredElkLayoutProvider } from "../../src/layout/measured_elk_layout.js";
@@ -198,7 +200,7 @@ test("the glue depth boundary reports a partial result and retains shallower and
   assert.equal(warnings[0].outcome, "partial-result");
 });
 
-test("compact slices and joins sum the consumed intervals of each true source", () => {
+test("compact slices and joins sum each source's intervals and route disjoint lanes separately", async () => {
   const { design, fullGraph } = graphFrom(`
     module producer(output [65536:0] Q); endmodule
     module receiver(input [131073:0] D, input [31:0] S); endmodule
@@ -222,6 +224,66 @@ test("compact slices and joins sum the consumed intervals of each true source", 
     [{ id: "n", label: "n", bitWidth: 32 }]);
   assert.equal(connection(graph, "cell:lo", "cell:narrow", "direct"), undefined);
   assert.equal(graph.edges.length, 3);
+
+  const formal = fullGraph.nodes.find(node => node.id === "cell:sink").portDescriptors.find(port => port.pin === "D");
+  const providers = [new MeasuredAnchorLayoutProvider(), new MeasuredElkLayoutProvider({ elkFactory: () => new Elk() })];
+  for (const provider of providers) {
+    const positioned = await provider.layoutMeasured(measureNetlistGraph(graph));
+    assert.deepEqual(validateLayoutGraph(positioned), [], provider.id);
+    const inputs = positioned.edges.filter(edge => edge.target === "cell:sink");
+    assert.equal(new Set(inputs.map(edge => edge.targetPin)).size, 2, provider.id);
+    const selection = findGraphPinSelection(positioned, "cell:sink", "D");
+    assert.deepEqual(new Set(selection.edgeIds), new Set(inputs.map(edge => edge.id)), provider.id);
+    assert.deepEqual(selection.pinIds, ["D"], provider.id);
+
+    const display = createNetlistScene(positioned).readDisplayScene();
+    const ports = display.nodes.find(node => node.id === "cell:sink").ports.filter(port => port.pinName === "D");
+    assert.equal(ports.length, 2, provider.id);
+    assert.ok(ports.every(port => port.busWidth === formal.busWidth), provider.id);
+    const index = getSceneSpatialIndex(display);
+    const templates = buildModuleConnectivityTemplates(design);
+    for (const port of ports) {
+      const hit = index.hitTestPoint(port.x, port.y, 1);
+      assert.equal(hit?.pinName, "D", provider.id);
+      assert.equal(hit?.terminalId, "D", provider.id);
+      const step = resolveStepIntoPinTarget(templates, { moduleName: "top" }, "sink", hit.pinName, hit.terminalId);
+      assert.equal(step.ok, true, provider.id);
+      assert.equal(step.portName, "D", provider.id);
+    }
+    const markup = renderSchematicSvg(positioned);
+    assert.equal([...markup.matchAll(/<circle\b[^>]*data-pin-name="D"[^>]*data-pin-terminal="D"/g)].length, 2, provider.id);
+    for (const edge of inputs) {
+      const branch = display.wireItems.find(wire => wire.logicalEdgeIds.length === 1 && wire.logicalEdgeIds[0] === edge.id);
+      assert.equal(branch?.selectionNet ?? branch?.net, edge.net, provider.id);
+    }
+  }
+});
+
+test("a declaration-level primary output can receive disjoint slices on separate contacts", async () => {
+  const { design, fullGraph } = graphFrom(`
+    module producer(output [3:0] Q); endmodule
+    module top(output [7:0] y);
+      producer hi(.Q(y[7:4]));
+      producer lo(.Q(y[3:0]));
+    endmodule`);
+  const graph = overview(fullGraph, design);
+  const output = graph.nodes.find(node => node.kind === "output");
+  assert.equal(graph.nodes.filter(node => node.kind === "output").length, 1);
+  assert.equal(output.ref.name, "y");
+  assert.deepEqual(graph.edges.map(edge => edge.overviewSummary.bitWidth), [4, 4]);
+  assert.equal(new Set(graph.edges.map(edge => edge.targetPin)).size, 2);
+  const providers = [new MeasuredAnchorLayoutProvider(), new MeasuredElkLayoutProvider({ elkFactory: () => new Elk() })];
+  for (const provider of providers) {
+    const positioned = await provider.layoutMeasured(measureNetlistGraph(graph));
+    assert.deepEqual(validateLayoutGraph(positioned), [], provider.id);
+    const scene = createNetlistScene(positioned).readDisplayScene();
+    const boundary = scene.nodes.find(node => node.id === output.id);
+    assert.equal(boundary.portName, "y", provider.id);
+    assert.equal(boundary.ports.length, 2, provider.id);
+    const outline = boundary.symbolSpec.children.find(shape => shape.attributes.class === "node-shape");
+    const contacts = new Set(outline.attributes.points.split(" "));
+    assert.ok(boundary.ports.every(port => contacts.has(`${port.x},${port.y}`) && !port.hitEnabled), provider.id);
+  }
 });
 
 test("primary ports are declaration-level anchors and both measured providers accept their summaries", async () => {
@@ -326,7 +388,7 @@ test("empty designs and domain query entry points retain explicit view contracts
     module top(input x); child u(.A(x)); endmodule`;
   const document = netlistFeature.importSource({ name: "overview.v", text: source });
   const result = netlistFeature.queryView(document, { unitId: "top", mode: "hierarchy-overview",
-    showPath: { enabled: true, starts: ["not-in-this-view"] } },
+    showPath: { enabled: false, starts: ["not-in-this-view"] } },
     { presentationPolicy: { connectionMode: "bus" }, graphOverrides: { unroutedNets: ["x"] } });
   assert.equal(result.path, null);
   assert.equal(result.visibleGraph.view.mode, "hierarchy-overview");
@@ -334,6 +396,13 @@ test("empty designs and domain query entry points retain explicit view contracts
   assert.equal(result.visibleGraph.busProjection, undefined);
   assert.equal(hierarchyOverviewSubmoduleCount(result.fullGraph), 1);
   assert.equal(queryNetlistView(result.fullGraph, { mode: "search-first" }).visibleGraph.view.submoduleCount, 1);
+  const withPath = starts => netlistFeature.queryView(document, { unitId: "top", mode: "hierarchy-overview",
+    showPath: { enabled: true, starts } });
+  assert.throws(() => withPath(["not-in-this-view"]), { code: "show-path.stale-endpoint" });
+  const active = withPath(["input:x"]);
+  assert.ok(active.path.nodeIds.has("input:x"));
+  assert.notEqual(active.visibleGraph.view?.mode, "hierarchy-overview");
+  assert.ok(active.visibleGraph.edges.every(edge => !edge.overviewSummary));
 
   const empty = netlistFeature.queryView(document, { unitId: "child", mode: "hierarchy-overview" }).visibleGraph;
   assert.equal(empty.emptyReason, "no-submodules");

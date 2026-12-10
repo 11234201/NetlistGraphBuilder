@@ -27,16 +27,16 @@ export function createFocusNavigationController({ state, elements, services }) {
       return;
     }
     const selectedNodeId = state.selectedNodeId;
-    const fullNode = state.fullGraph?.nodes.find((node) => node.id === selectedNodeId && node.kind === "cell");
-    if (!fullNode) return;
     const positioned = state.graph?.nodes.find((node) => node.id === selectedNodeId);
-    if (positioned) {
+    const fullNode = state.fullGraph?.nodes.find((node) => node.id === selectedNodeId && node.kind === "cell");
+    if (positioned && (fullNode || positioned.objectRef && state.graph.view?.mode === "cross-hierarchy-path")) {
       focusPositionedCell(positioned, elements.mount, state.transform, services.setSingleTransform);
       services.applyTransform();
-      services.setStatus(`Focused ${fullNode.label}`);
+      services.setStatus(`Focused ${fullNode?.label || positioned.label}`);
       services.recordViewHistory();
       return;
     }
+    if (!fullNode) return;
 
     const requestId = ++state.selectionFocusRequestId;
     return runFocusedViewCommand({
@@ -173,10 +173,10 @@ export function createFocusNavigationController({ state, elements, services }) {
 
   function zoomToCompareSelection() {
     const { selectedKind, selectedName } = state.compare;
-    if (!["cell", "expression", "net", "port"].includes(selectedKind) || !selectedName) return;
+    if (!["cell", "expression", "net", "port", "cross-path"].includes(selectedKind) || !selectedName) return;
     const activeSide = state.compare.selectedSide || "left";
     const activeGraph = state.compare.graphs[activeSide];
-    const sides = state.compare.selectionSynchronized ? ["left", "right"] : [activeSide];
+    const sides = state.compare.selectionSynchronized && selectedKind !== "cross-path" ? ["left", "right"] : [activeSide];
     let located = false;
     for (const side of sides) {
       const graph = state.compare.graphs[side];

@@ -2,7 +2,8 @@ import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { createLayoutCommands } from "./remote_layout_commands.js";
 import { runViewportCommand } from "./remote_viewport_commands.js";
 import { createRemoteAigNavigation } from "./remote_aig_navigation.js";
-import { checkScope, hierarchyRows, invalid, number, objectRecord, reference, resolveNetlistObject } from "./remote_object_queries.js";
+import { checkScope, hierarchyRows, invalid, number, objectRecord, reference, resolveNetlistObject,
+  resolveNetlistSelection } from "./remote_object_queries.js";
 import { readRemoteInspection } from "./remote_netlist_inspection.js";
 
 const scoped = new Set(["hierarchy enter","search open","selection set","selection get","selection clear","selection zoom",
@@ -18,12 +19,14 @@ export function createNavigationCommands(services) {
   const aigCommands = createRemoteAigNavigation(domainWorkbench);
   let searches = [];
   function select(view,item,record = true) {
+    if (view.side && item.displayProjection) return a.selectCompareObject(item.node ? "cross-path" : "net",
+      item.node?.id || item.name, false, view.side, record, { localOnly: true });
     if (view.side) return a.selectCompareObject(item.node ? (item.node.kind === "cell" ? "cell" : "port") : "net",
       item.node ? getCompareNodeName(item.node) : item.name,false,view.side,record);
     if (!item.node) return a.setSelectedNet(item.name,record);
     return a.setSelectedNode(item.id,record);
   }
-  const currentSelection = view => view.selected ? objectRecord(view,resolveNetlistObject(view,view.selected)) : null;
+  const currentSelection = view => view.selected ? objectRecord(view,resolveNetlistSelection(view,view.selected)) : null;
   function roots(view,filter = "") {
     const matches = String(filter).toLocaleLowerCase();
     return {roots:view.roots.filter(id => id.toLocaleLowerCase().includes(matches)),active:view.activeRoot,
@@ -96,11 +99,11 @@ export function createNavigationCommands(services) {
       return target;
     }
     if (group === "selection") {
-      if (action === "set") select(view,resolveNetlistObject(view,args[0]));
+      if (action === "set") select(view,resolveNetlistSelection(view,args[0]));
       else if (action === "clear") view.side ? a.clearCompareSelection(view.side) : a.setSelectedNode(null);
       else if (action === "zoom") {
         if (!view.selected) throw invalid("NO_SELECTION","Select an object first");
-        if (view.side) select(view,resolveNetlistObject(view,view.selected),false);
+        if (view.side) select(view,resolveNetlistSelection(view,view.selected),false);
         await run(() => a.focusSelectedCell());
       } else if (action !== "get") return;
       const selection = currentSelection(read(side));

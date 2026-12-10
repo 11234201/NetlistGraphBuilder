@@ -72,6 +72,22 @@ test("explicit pins, one-sided queries and ordered checkpoints have directional 
   })).path.status, "no-path");
 });
 
+test("the ordered report counts endpoints only on the correct side of all checkpoints", async () => {
+  const design = parseVerilog(`module top(input a, output y);
+    wire n1,n2;
+    BUF_X1 first(.A(a),.Z(n1));
+    BUF_X1 checkpoint(.A(n1),.Z(n2));
+    BUF_X1 last(.A(n2),.Z(y));
+    endmodule`);
+  const result = await query(design, [port("a"), pin("last", "A", "top")],
+    [pin("first", "Z", "top"), port("y")], { through: [pin("checkpoint", "Z", "top")] });
+  assert.equal(result.path.status, "complete");
+  assert.deepEqual(leaves(result).map(node => node.objectRef.localId), ["checkpoint", "first", "last"]);
+  const rows = side => Object.fromEntries(result.path[side].map(row => [row.objectRef.localId, row.reachable]));
+  assert.deepEqual(rows("starts"), { a: true, last: false });
+  assert.deepEqual(rows("ends"), { first: false, y: true });
+});
+
 test("ascending formal indices and concatenated actual slices match only their positional lanes", async () => {
   const design = parseVerilog(`
 module lane(input [0:1] a, output [1:0] y);
@@ -91,6 +107,39 @@ endmodule`);
   assert.equal(wrongBit.path.status, "no-path");
   assert.equal(wrongBit.path.boundaryDiagnosticCount, 0);
   assert.deepEqual(wrongBit.visibleGraph.nodes, []);
+});
+
+test("a terminal's explicit signal range can select a resolved lane without warning about other lanes", async () => {
+  const design = parseVerilog(`module lane(input [1:0] a, output [1:0] y); assign y=a; endmodule
+    module top(input [1:0] a, output [1:0] y); lane u_lane(.a({a[1],a[0]}), .y(y)); endmodule`);
+  const templates = buildModuleConnectivityTemplates(design);
+  const facts = getHierarchyTemplatePathFacts(templates.get("top"));
+  const select = (left, right) => ({ ref: pin("u_lane", "a", "top"),
+    signalSpan: { signalId: facts.getSignalId("a"), left, right } });
+  const result = await query(design, [select(0, 0)], [port("y[0]")], { templates });
+  assert.equal(result.path.status, "complete", JSON.stringify(result.path.boundaryDiagnostics));
+  assert.equal(result.path.boundaryDiagnosticCount, 0);
+  const partial = await query(design, [select(2, 0)], [port("y[0]")], { templates });
+  assert.equal(partial.path.status, "partial");
+  assert.ok(partial.path.reasons.includes("unresolved-signal-range"));
+});
+
+test("a signal range cannot redirect a canonical net endpoint to a different net", async () => {
+  const design = parseVerilog(`module top(input [1:0] a,b, output y); BUF_X1 gate0(.A(b[0]),.Z(y)); endmodule`);
+  const templates = buildModuleConnectivityTemplates(design);
+  const facts = getHierarchyTemplatePathFacts(templates.get("top"));
+  const bit = { signalId: facts.getSignalId("b"), left: 0, right: 0 };
+  const select = localId => ({ ref: { ...port(localId), kind: "net" }, signalSpan: bit });
+  const redirected = await query(design, [select("a")], [port("y")], { templates });
+  assert.equal(redirected.path.status, "partial");
+  assert.ok(redirected.path.reasons.includes("unresolved-signal-range"));
+  assert.deepEqual(redirected.visibleGraph.edges, []);
+  const differentLane = await query(design, [select("b[1]")], [port("y")], { templates });
+  assert.equal(differentLane.path.status, "partial");
+  assert.deepEqual(differentLane.visibleGraph.edges, []);
+  const qualified = await query(design, [select(bit.signalId)], [port("y")], { templates });
+  assert.equal(qualified.path.status, "complete");
+  assert.deepEqual(leaves(qualified).map(node => node.objectRef.localId), ["gate0"]);
 });
 
 test("unrelated inputs return a clean no-path and budget warnings are bounded", async () => {
@@ -199,4 +248,19 @@ test("cancellation during traversal preserves the original AbortError", async ()
   }), error => error === cancellation);
   assert.equal(yields, 2);
   assert.equal((await query(design, [port("a")], [port("y")])).path.status, "complete");
+});
+
+test("cancellation during template acquisition wins over a missing-root failure", async () => {
+  const cancellation = new DOMException("Design switched during preparation", "AbortError");
+  const design = { get modules() { assert.fail("Cancelled template fallback should not start"); } };
+  for (const acquired of [new Map(), undefined]) {
+    const controller = new AbortController();
+    await assert.rejects(query(design, [port("a")], [port("y")], {
+      signal: controller.signal,
+      readTemplates() {
+        controller.abort(cancellation);
+        return acquired;
+      }
+    }), error => error === cancellation);
+  }
 });

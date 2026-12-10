@@ -173,6 +173,8 @@ history forward                              前进一次视图操作
 
 `inspect` 按域和所选对象公开有效字段。父层有多个 occurrence 时先返回可选 ID。Search-first 状态、灰显的对象和超预算的截断信息一并返回。Netlist 大图的自动 Search-first 沿用现有入口。
 
+跨层路径的 `selection get` 返回当前画布的节点 ID 和源对象 `objectRef`，包括实际模块和实例路径。可在相同画布与 Compare 侧传回该选区记录来执行 `selection set`，然后用 `selection zoom` 居中。
+
 ### 3.4 Netlist 显示、手动校准、时序与类型定义
 
 ```text
@@ -245,7 +247,7 @@ path find <文本> [--cross-hierarchy] [--page-number <N>]  查可用端点，�
 path draft                                   返回尚未 Apply 的 Starts / Ends
 path add <start|end> <端点…>                 搜索结果、Inspector 或路径面板加入端点
 path remove <start|end> <端点…>              删除草稿端点
-path apply [--cross-hierarchy]               从当前草稿计算路径
+path apply [--cross-hierarchy|--local]       从当前草稿计算路径，可指定跨层或当前模块
 path enable <on|off>                         Turn on / off，保留端点
 path clear                                   清除查询及草稿
 path cancel                                  取消在途 Apply
@@ -269,6 +271,8 @@ analysis clear                               Clear highlight
 Netlist 的 Reconvergence 可按 Compare 侧查看。详情分组含独立的两条见证路径、路径并集与相关结果。AIG 另有 Blocks，类型为 XOR2、XNOR2、MUX2，详情含根函数、引脚映射、根输出用途和内部信号外部用途。AIG 的路径并集失败可重选结果重试。各域报告实际支持的重试、筛选、关联数量及分页能力。Show Path 草稿、已提交查询与报告里的距离观察点分别保留。
 
 Netlist 跨层端点可用 `path find <文本> --cross-hierarchy` 查找。使用结果的 key 或完整实例路径（例如 `top/u_cpu/u_gate/Z`）执行 `path add start` 或 `path add end`，再用 `path apply --cross-hierarchy` 应用。同一查询也可由 Tcl 的 `gui_show_path -from … -to … -cross_hier` 提交。
+
+显式传入 `--cross-hierarchy` 时，查询使用当前工作区的根，并应用草稿的开始和结束端点。直接执行 `path apply` 或点击界面中的 Apply 会保留 STA 草稿的根和有序途经点。
 
 ### 3.7 AIG 对象、名称与高亮
 

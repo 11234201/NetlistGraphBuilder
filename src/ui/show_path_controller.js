@@ -213,14 +213,17 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   function endpointLabel(key) {
     return current?.hierarchy?.label(key, draft?.rootModuleName) || current?.index().endpoints.get(key)?.label || key;
   }
-  function setAcrossHierarchy(enabled) {
+  function draftForScope(enabled, preservePathMetadata = true) {
     requireValue(!enabled || current?.hierarchy, "DOMAIN_MISMATCH", "Cross-hierarchy paths require a Netlist design");
     const { acrossHierarchy: priorMode, rootModuleName, through, ...local } = draft;
-    const next = enabled ? { ...draft, acrossHierarchy: true } : {
-      ...local, starts: local.starts.filter(key => !current?.hierarchy?.label(key)),
-      ends: local.ends.filter(key => !current?.hierarchy?.label(key))
-    };
-    editDraft(next);
+    return enabled ? { ...(preservePathMetadata ? draft : local), acrossHierarchy: true } : local;
+  }
+  function setAcrossHierarchy(enabled) {
+    const scoped = draftForScope(enabled);
+    editDraft(enabled ? scoped : {
+      ...scoped, starts: scoped.starts.filter(key => !current?.hierarchy?.label(key)),
+      ends: scoped.ends.filter(key => !current?.hierarchy?.label(key))
+    });
     searchPage = 0; candidates();
   }
   function add(key, side) {
@@ -230,14 +233,15 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     normalizeShowPath({ ...draft, [side]: keys });
     openPanel(false); editDraft({ ...draft, [side]: keys });
   }
-  async function commit(action, fromCommand = false) {
+  async function commit(action, fromCommand = false, acrossHierarchy) {
     const owner = current;
     if (!owner) return;
     if (action === "clear" && !owner.query && !pending) {
       draft = { starts: [], ends: [] }; message.textContent = ""; drawDraft(); return;
     }
+    const applyDraft = acrossHierarchy === undefined ? draft : draftForScope(acrossHierarchy, false);
     const candidate = action === "clear" ? null : normalizeShowPath(action === "toggle" ?
-      { ...owner.query, enabled: !owner.query.enabled } : { ...draft, enabled: true });
+      { ...owner.query, enabled: !owner.query.enabled } : { ...applyDraft, enabled: true });
     pending?.controller.abort();
     const request = { controller: new AbortController(), scope: owner.scope, draft, candidate, action,
       queryKey: JSON.stringify(candidate), keepDraft: action === "toggle" };
@@ -376,7 +380,9 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     return value;
   }
   function endpoint(name) {
-    const cross = current.hierarchy?.resolve(name, draft?.rootModuleName);
+    const hierarchy = current.hierarchy, draftRoot = draft?.rootModuleName;
+    const cross = hierarchy?.resolve(name, draftRoot) ||
+      (hierarchy && draftRoot && draftRoot !== hierarchy.rootModuleName ? hierarchy.resolve(name) : null);
     if (cross) return cross;
     const endpoints = current.index().endpoints;
     if (endpoints.has(name)) return name;
@@ -455,10 +461,12 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         editDraft(next);
         return snapshot();
       }
-      case "path apply":
-        if (opts["cross-hierarchy"]) setAcrossHierarchy(true);
-        await commit("apply",true);
+      case "path apply": {
+        requireValue(!opts.local || !opts["cross-hierarchy"], "INVALID_ARGUMENT", "Choose either --local or --cross-hierarchy");
+        const acrossHierarchy = opts.local ? false : opts["cross-hierarchy"] ? true : undefined;
+        await commit("apply", true, acrossHierarchy);
         return reportPage();
+      }
       case "path clear": await commit("clear",true); return snapshot();
       case "path enable":
         requireValue(current.query, "NO_PATH_REPORT", "Apply a path query first");

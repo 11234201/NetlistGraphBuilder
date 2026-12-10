@@ -6,12 +6,12 @@ const RAIL_STROKE_RADIUS = 1.5;
 
 export function createNetlistDisplayNode(node) {
   const { id, x, y, width, height, kind, gateKind, title, label, busWidth, compareState } = node;
+  const primary = (kind === "input" || kind === "output") && node.ref?.name;
   const ports = (node.ports || []).map(port => ({ x: round(x + port.x), y: round(y + port.y),
     offsetX: port.x, offsetY: port.y, pinName: port.rawPin || port.pin,
-    terminalId: port.logicalPins ? port.rawPin : port.pin, direction: port.direction,
+    terminalId: port.terminalId ?? (port.logicalPins ? port.rawPin : port.pin), direction: port.direction,
     side: port.side, label: getPortDisplayLabel(port), busWidth: port.busWidth, signalSpan: port.signalSpan,
-    hitEnabled: !node.busAdapter }));
-  const primary = (kind === "input" || kind === "output") && node.ref?.name;
+    hitEnabled: !node.busAdapter && !(primary && port.terminalId) }));
   return { id, x, y, width, height, kind, gateKind, title, label, busWidth, compareState, ports,
     displayLabel: getLeafDisplayName(label),
     timingClass: resolveNetlistNodeTimingClass(node),

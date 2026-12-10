@@ -70,9 +70,12 @@ function createPortPrimitive(node, portKind) {
   const width = round(node.width);
   const height = round(node.height);
   const isInput = portKind === "input" || portKind === "focus-input";
+  const receivingLanes = !isInput && node.ports?.length > 1 ? node.ports : null;
+  const receivingFace = receivingLanes
+    ? `${x},${round(y + receivingLanes.at(-1).y)} ${x},${round(y + receivingLanes[0].y)}` : `${x},${y + height / 2}`;
   const points = isInput
     ? `${x},${y} ${x + width - 14},${y} ${x + width},${y + height / 2} ${x + width - 14},${y + height} ${x},${y + height}`
-    : `${x + 14},${y} ${x + width},${y} ${x + width},${y + height} ${x + 14},${y + height} ${x},${y + height / 2}`;
+    : `${x + 14},${y} ${x + width},${y} ${x + width},${y + height} ${x + 14},${y + height} ${receivingFace}`;
   const timingMetrics = node.timing?.metrics || (node.timing ? {
     at: node.timing.at,
     rt: node.timing.rt,
@@ -431,7 +434,7 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
       ...(hideLabel ? { "aria-label": displayLabel } : {}) };
     const hierarchyAttributes = hasHierarchyPinTargets(node)
       ? { "data-pin-name": port.rawPin || port.pin, "data-pin-direction": port.direction,
-        "data-pin-terminal": port.logicalPins ? port.rawPin : port.pin } : null;
+        "data-pin-terminal": port.terminalId ?? (port.logicalPins ? port.rawPin : port.pin) } : null;
     Object.assign(markerAttributes, hierarchyAttributes);
     const inward = side === "right" ? { x: -1, y: 0 } : side === "top" ? { x: 0, y: 1 }
       : side === "bottom" ? { x: 0, y: -1 } : { x: 1, y: 0 };

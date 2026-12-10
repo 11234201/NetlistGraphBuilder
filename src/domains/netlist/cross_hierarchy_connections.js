@@ -49,7 +49,7 @@ export function createCrossHierarchyConnections(templates, rootModuleName, budge
   }
 
   function findPort(context, name) {
-    return context.facts?.portsByNet.get(name) || context.template.portEndpoints?.find(entry =>
+    return context.facts ? context.facts.portsByNet.get(name) : context.template.portEndpoints?.find(entry =>
       entry.name === name && !entry.unresolved);
   }
 
@@ -108,23 +108,27 @@ export function createCrossHierarchyConnections(templates, rootModuleName, budge
         yield { issue: "missing-terminal" };
         return;
       }
+      const coverage = [];
       for (const descriptor of pins) {
         if (!budget.scan(1)) return;
         const state = pin(context, cell, descriptor);
-        if (usablePin(context, descriptor) && matchesSpan(signalSpan, context, state.reference)) yield { state };
-        else yield { issue: "unverified-terminal", state };
+        if (!matchesSpan(signalSpan, context, state.reference)) continue;
+        if (usablePin(context, descriptor)) {
+          if (signalSpan) coverage.push(rangeOf(state.reference));
+          yield { state };
+        } else yield { issue: "unverified-terminal", state };
         if (budget.exhausted) return;
       }
+      if (signalSpan && !coversSpan(coverage, signalSpan)) yield { issue: "unresolved-signal-range" };
       return;
     }
     const isPort = ["port", "input", "output"].includes(ref.kind);
     const template = context.template;
-    const rootName = signalSpan && context.facts?.rootsBySignalId.get(signalSpan.signalId) || ref.localId;
+    const exactPort = isPort && findPort(context, ref.localId);
     const names = isPort
-      ? !signalSpan && findPort(context, ref.localId) ? [ref.localId]
-        : template.portNetNames.get(ref.localId) || (findPort(context, ref.localId) ? [ref.localId] : [])
-      : template.connections.has(ref.localId) && !signalSpan ? [ref.localId]
-        : template.signalNetNames.get(rootName) || (template.connections.has(ref.localId) ? [ref.localId] : []);
+      ? !signalSpan && exactPort ? [ref.localId]
+        : template.portNetNames.get(ref.localId) || (exactPort ? [ref.localId] : [])
+      : netEndpointNames(context, ref.localId, signalSpan);
     let matched = false;
     const coverage = [];
     for (const name of names || []) {
@@ -250,6 +254,17 @@ export function createCrossHierarchyConnections(templates, rootModuleName, budge
   }
 
   return { readContext, endpointStates, neighbors };
+}
+
+function netEndpointNames(context, localId, signalSpan) {
+  const { connections, signalNetNames } = context.template;
+  const exact = connections.has(localId) ? [localId] : [];
+  if (!signalSpan) return exact.length ? exact : signalNetNames.get(localId);
+  // A signal identifier can qualify the named conductor, but cannot replace
+  // a different canonical net or widen an explicitly named physical lane.
+  const rootName = context.facts?.rootsBySignalId.get(signalSpan.signalId);
+  if (rootName && (localId === rootName || localId === signalSpan.signalId)) return signalNetNames.get(rootName) || exact;
+  return exact;
 }
 
 function link(state, relation = "wire") {

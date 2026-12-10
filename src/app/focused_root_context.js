@@ -10,6 +10,17 @@ export function selectedFocusedRootNet(graph, name) {
   return name && !findGraphSyntheticBusTrunk(graph, name) ? name : null;
 }
 
+export function canZoomNetlistSelection({ compare, fullGraph, graph, selectedNet, selectedNodeId }) {
+  if (compare.active) {
+    return Boolean(compare.selectedName) && ["cell", "expression", "net", "port", "cross-path"].includes(compare.selectedKind);
+  }
+  if (selectedNet) return true;
+  if (graph?.view?.mode === "cross-hierarchy-path") {
+    return graph.nodes.some(node => node.id === selectedNodeId && node.objectRef);
+  }
+  return Boolean(fullGraph?.nodes.some(node => node.id === selectedNodeId && node.kind === "cell"));
+}
+
 export function resolveFocusedRootContext(state, requestedSide) {
   if (state.compare.active) {
     const side = requestedSide || state.compare.selectedSide || "left";

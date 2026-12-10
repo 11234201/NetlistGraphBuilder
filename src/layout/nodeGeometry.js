@@ -2,6 +2,8 @@ export const DEFAULT_PIN_NODE_HEIGHT = 36;
 export const DEFAULT_INPUT_NODE_HEIGHT = 28;
 export const DEFAULT_CELL_PIN_PITCH = 36;
 
+const hasDistributedOutputPorts = node => node.kind === "output" && node.portDescriptors?.length > 1;
+
 export function measureNode(node, cellPinPitch = DEFAULT_CELL_PIN_PITCH) {
   const labelLength = Math.max(
     getLeafDisplayName(node.label).length,
@@ -22,7 +24,7 @@ export function measureNode(node, cellPinPitch = DEFAULT_CELL_PIN_PITCH) {
       ? 20
       : node.kind === "cell" || node.kind === "wiring"
       ? Math.max(58, cellPinPitch * (pinCount + 1))
-      : node.kind === "group"
+      : node.kind === "group" || hasDistributedOutputPorts(node)
         ? Math.max(DEFAULT_PIN_NODE_HEIGHT, cellPinPitch * (pinCount + 1))
       : node.kind === "assign"
         ? 58
@@ -51,7 +53,7 @@ export function buildNodePorts(node, size, cellPinPitch = DEFAULT_CELL_PIN_PITCH
       y: size.height / 2
     }];
   }
-  if (node.kind === "output" || node.kind === "focus-output") {
+  if ((node.kind === "output" || node.kind === "focus-output") && !hasDistributedOutputPorts(node)) {
     return [{
       pin: node.label,
       direction: "input",
@@ -78,6 +80,7 @@ export function buildNodePorts(node, size, cellPinPitch = DEFAULT_CELL_PIN_PITCH
     const port = {
       pin: descriptor.pin,
       rawPin: descriptor.rawPin,
+      ...(descriptor.terminalId ? { terminalId: descriptor.terminalId } : {}),
       direction,
       role: descriptor.role,
       ...(validBusWidth(descriptor.busWidth) ? { busWidth: descriptor.busWidth } : {}),
@@ -284,7 +287,7 @@ function getMaxPinCount(node) {
     }
     return Math.max(leftPins, rightPins, 1);
   }
-  if (node.kind !== "cell" && node.kind !== "wiring") {
+  if (node.kind !== "cell" && node.kind !== "wiring" && !hasDistributedOutputPorts(node)) {
     return 1;
   }
 
@@ -299,7 +302,7 @@ function getMaxPinCount(node) {
 }
 
 export function getPortDisplayLabel(port) {
-  const name = String(port.pin ?? "");
+  const name = String(port.terminalId ?? port.pin ?? "");
   return validBusWidth(port.busWidth) > 1 ? `${name} [${port.busWidth}]` : name;
 }
 

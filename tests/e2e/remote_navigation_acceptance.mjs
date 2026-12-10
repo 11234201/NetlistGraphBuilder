@@ -35,7 +35,20 @@ export async function verifyRemoteNavigation({command,page,project,scratch}) {
   assert.deepEqual(await ok("focus","list","--side","B"),peerBeforeOverview);
   assert.deepEqual((await ok("view","mode","hierarchy-overview")).modes,
     { A:"hierarchy-overview", B:"hierarchy-overview" });
+  await ok("path","add","start","input:a","--side","B");
+  await ok("path","add","end","output:y","--side","B");
+  assert.equal((await ok("path","apply","--side","B")).status,"complete");
+  await fails("INVALID_ARGUMENT","path","apply","--side","B","--cross-hierarchy","--local");
+  assert.equal((await ok("path","report","--side","B")).status,"complete");
+  assert.equal((await ok("path","draft","--side","A")).enabled,false);
+  assert.equal((await ok("view","mode","hierarchy-overview","--side","B")).mode,"hierarchy-overview");
+  assert.equal((await ok("path","draft","--side","B")).enabled,false);
   await ok("compare","exit");
+  await ok("path","add","start","input:a");
+  await ok("path","add","end","output:y");
+  assert.equal((await ok("path","apply","--local")).status,"complete");
+  assert.equal((await ok("view","mode","hierarchy-overview")).mode,"hierarchy-overview");
+  assert.equal((await ok("path","draft")).enabled,false);
   const tree = await ok("hierarchy","list","--filter","u_compute");
   const choices = await ok("hierarchy","occurrences","compute_cluster");
   assert.equal(choices.length,2);
@@ -230,6 +243,47 @@ export async function verifyRemoteNavigation({command,page,project,scratch}) {
   const exportedFailure = exportedLog.text.split("\n").filter(Boolean).map(line => JSON.parse(line))
     .find(entry => entry.details?.requestId === invalidRange.requestId);
   assert.deepEqual(exportedFailure.details,failure.details);
+
+  const hierarchyDesign = `module top(input a, output y);
+  wire middle;
+  child u_left(.a(a), .y(middle));
+  child u_right(.a(middle), .y(y));
+endmodule
+module child(input a, output y);
+  BUF_X1 gate0(.A(a), .Z(y));
+endmodule`;
+  await ok("design","open","--text",hierarchyDesign,"--name","projected-selection.v");
+  await ok("path","add","start","top/a");
+  await ok("path","add","end","top/y");
+  assert.equal((await ok("path","apply","--cross-hierarchy")).status,"complete");
+  await page.locator('#pathReportDialog [data-path-action="close-report"]').click();
+  const gates = page.locator('#schematicMount [data-kind="cell"][data-label="gate0"]');
+  assert.equal(await gates.count(),2);
+  const projectedId = (await gates.evaluateAll(nodes => nodes.map(node => node.dataset.nodeId)))
+    .find(id => id.includes('"u_right"'));
+  assert.ok(projectedId);
+  await page.locator(`#schematicMount [data-node-id=${JSON.stringify(projectedId)}] .node-shape`).first().click();
+  const projected = (await ok("selection","get")).selection;
+  assert.deepEqual([projected.id,projected.name,projected.moduleName,projected.occurrencePath],
+    [projectedId,"gate0","child",["u_right"]]);
+  assert.deepEqual((await ok("selection","set",JSON.stringify(projected))).selection,projected);
+  assert.equal(await page.locator("#focusSelectedButton").isEnabled(),true);
+  await ok("selection","zoom");
+  assert.match(await page.locator("#statusBar").innerText(),/Focused gate0/);
+  const staleProjection = await fails("STALE_REFERENCE","selection","set",
+    JSON.stringify({...projected,occurrencePath:["u_left"]}));
+  assert.deepEqual((await ok("selection","get")).selection,projected);
+  const projectionFailure = (await ok("log","list","--level","error"))
+    .filter(entry => entry.details?.requestId === staleProjection.requestId);
+  assert.equal(projectionFailure.length,1);
+  assert.equal(projectionFailure[0].details.error.code,"STALE_REFERENCE");
+  assert.ok(projectionFailure[0].details.error.stack);
+  await ok("log","detail",String(projectionFailure[0].sequence));
+  assert.match(await page.locator(`[data-log-sequence="${projectionFailure[0].sequence}"] details`).innerText(),/STALE_REFERENCE/);
+  const projectionLog = (await ok("log","copy")).text.split("\n").filter(Boolean).map(line => JSON.parse(line));
+  assert.deepEqual(projectionLog.find(entry => entry.details?.requestId === staleProjection.requestId)?.details,
+    projectionFailure[0].details);
+
   await ok("aig","open",project + "/examples/aig_mapped_names.blif");
   await ok("selection","set","n0");
   const oldAig = (await ok("selection","get")).selection;

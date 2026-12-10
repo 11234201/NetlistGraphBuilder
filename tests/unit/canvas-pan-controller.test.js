@@ -37,6 +37,28 @@ test("canvas pan rejects missing surfaces", () => {
   assert.equal(startCanvasPan({}), false);
 });
 
+test("a stationary click or sub-threshold motion preserves full detail and viewport", () => {
+  for (const move of [null, { clientX: 11, clientY: 11, pointerId: 1 }]) {
+    const target = pointerTarget(), endings = [];
+    target.classList = {
+      add() { assert.fail("click enabled the panning state"); },
+      remove() { assert.fail("click changed the panning state"); }
+    };
+    target.querySelectorAll = () => [{
+      hasAttribute: () => false, classList: { toggle() { assert.fail("click changed the SVG preview"); } }
+    }];
+    const svg = { viewBox: { baseVal: { width: 200, height: 100 } } };
+    startCanvasPan({ event: { clientX: 10, clientY: 10, pointerId: 1 }, target, svg,
+      transform: { x: 0, y: 0, scale: 1 },
+      commit() { assert.fail("click committed a viewport change"); },
+      onEnd: value => endings.push(value)
+    });
+    if (move) target.listeners.pointermove(move);
+    target.listeners.pointerup({ type: "pointerup", pointerId: 1 });
+    assert.deepEqual(endings, [{ didPan: false, cancelled: false }]);
+  }
+});
+
 test("pan commits its last frame before restoring details and settles after cleanup", () => {
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     const target = pointerTarget(), classes = new Set(), events = [];

@@ -4,7 +4,7 @@ import { applyWorkspaceGraphTransforms, selectWorkspaceGraphView } from "./netli
 // Domain query contract shared by DomainFeature and the cached product pipeline.
 // Full-graph construction/caching and provider selection remain outside it.
 export function queryNetlistView(fullGraph, query, transforms = {}) {
-  if (query.mode === "hierarchy-overview") {
+  if (query.mode === "hierarchy-overview" && !query.showPath?.enabled) {
     return { fullGraph, path: null, visibleGraph: selectWorkspaceGraphView(fullGraph, {
       viewMode: query.mode, moduleLibrary: query.moduleLibrary, signal: query.signal,
       hierarchyOverviewLimits: query.hierarchyOverviewLimits
@@ -14,7 +14,7 @@ export function queryNetlistView(fullGraph, query, transforms = {}) {
   const pathGraph = path ? { ...fullGraph, nodes: fullGraph.nodes.filter((n) => path.nodeIds.has(n.id)),
     edges: fullGraph.edges.filter((e) => path.edgeIds.has(e.id)) } : fullGraph;
   const selectedGraph = selectWorkspaceGraphView(pathGraph, {
-    viewMode: path && query.mode === "search-first" ? "whole" : query.mode,
+    viewMode: path && ["search-first", "hierarchy-overview"].includes(query.mode) ? "whole" : query.mode,
     rootNodeIds: query.rootNodeIds,
     rootNetIds: query.rootNetIds,
     rootNodeId: query.rootNodeId,

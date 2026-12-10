@@ -12,14 +12,15 @@ export function createNavigationPort({ state, getElements, actions, netRouting, 
     side = compare ? side || selectedSide || "left" : null;
     const full = side ? compare.fullGraphs[side] : state.fullGraph;
     const graph = side ? compare.graphs[side] : state.graph;
+    const selection = side ? readSelection(side) : null;
     const el = getElements();
     return {
       compare:Boolean(compare), side, selectedSide, graph, full:full || graph,
-      selected:side ? compareSelectionId(full || graph, readSelection(side)) :
+      selected:side ? compareSelectionId(selection?.kind === "cross-path" ? graph : full || graph, selection) :
         state.selectedNodeId || (state.selectedNet ? "net:" + state.selectedNet : null),
       moduleName:side ? compare[side + "ModuleName"] : state.currentModule?.name,
       documentId:state.document?.documentId, sourceRevision:state.document?.sourceRevision,
-      occurrence:side ? null : state.occurrenceContext,
+      occurrence:side ? compare.occurrenceContexts?.[side] || null : state.occurrenceContext,
       mode:graph?.view?.mode || state.viewMode,
       roots:side ? compare.focusedRootNodeIds[side] : state.focusedRootNodeIds,
       activeRoot:side ? compare.activeFocusedRootNodeId[side] : state.activeFocusedRootNodeId,

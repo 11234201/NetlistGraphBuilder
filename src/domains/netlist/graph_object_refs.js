@@ -39,7 +39,7 @@ export function findGraphPinSelection(graph, nodeId, terminalId) {
   if (!terminalId || !graph) return {};
   const node = findGraphNodeById(graph, nodeId);
   if (node?.kind !== "cell") return {};
-  const ports = (node.ports || []).filter(port => port.pin === terminalId || port.rawPin === terminalId ||
+  const ports = (node.ports || []).filter(port => port.pin === terminalId || port.rawPin === terminalId || port.terminalId === terminalId ||
     port.logicalPins?.includes(terminalId));
   if (!ports.length) return {};
   const names = new Set(ports.map(port => port.pin));
@@ -58,7 +58,7 @@ export function findGraphPinSelection(graph, nodeId, terminalId) {
     }
   }
   return { terminalId, edgeIds, pinIds: [...new Set([terminalId, ...ports.map(port =>
-    port.logicalPins ? port.rawPin : port.pin)])] };
+    port.terminalId ?? (port.logicalPins ? port.rawPin : port.pin))])] };
 }
 
 export function findGraphNodesByName(graph, kind, name, occurrencePath) {

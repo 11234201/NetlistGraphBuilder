@@ -1,4 +1,5 @@
 import { getSignalConnectionQuery } from "../../netlist/signal_connection_query.js";
+import { getNetGroupKey } from "../../layout/layoutTopology.js";
 import { NETLIST_BUS_PROJECTION_VERSION, projectPrimaryBusPorts } from "./netlist_bus_projection.js";
 import { fixedOutput, sourceIndex } from "./reconvergence_scope.js";
 
@@ -129,8 +130,8 @@ export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limi
   if (unresolved.size) diagnostics.push(diagnostic("hierarchy.overview-unresolved", "Some paths have unresolved directions or drivers", {
     boundaryCount: unresolved.size, sampleNodeIds: [...unresolved].sort(compareText).slice(0, SAMPLE_LIMIT)
   }));
-  const projectedAnchors = [...new Set(anchorById.values())].map(node => projectAnchor(node, definitions))
-    .sort((a, b) => compareText(a.id, b.id));
+  const projectedAnchors = projectTargetLanes([...new Set(anchorById.values())]
+    .map(node => projectAnchor(node, definitions)).sort((a, b) => compareText(a.id, b.id)), edges);
   const projection = displayNodeIds.size ? {
     busProjection: { version: NETLIST_BUS_PROJECTION_VERSION, displayNodeIds: Object.fromEntries(displayNodeIds), displayEdgeIds: {} }
   } : {};
@@ -165,6 +166,49 @@ export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limi
       stats: { ports: nodes.length - hinstCount, nets: edges.length, cells: hinstCount, assigns: 0 },
       view: { mode: "hierarchy-overview", summaryStats, truncated: Boolean(exceeded) || depthLimited, partial: diagnostics.length > 0 } };
   }
+}
+
+// Unlike one driver's shared trunk, different sources cannot share the same
+// physical receiver track. Give each source tree its own contact on the same
+// displayed terminal. The lane IDs belong only to the derived view.
+function projectTargetLanes(nodes, edges) {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const groups = new Map();
+  for (const edge of edges) {
+    const node = byId.get(edge.target);
+    const terminal = node.kind === "output" ? node.label : edge.targetPin;
+    if (!groups.has(node.id)) groups.set(node.id, new Map());
+    const byPin = groups.get(node.id);
+    if (!byPin.has(terminal)) byPin.set(terminal, new Map());
+    const byTree = byPin.get(terminal);
+    const key = getNetGroupKey(edge);
+    if (!byTree.has(key)) byTree.set(key, []);
+    byTree.get(key).push(edge);
+  }
+  return nodes.map(node => {
+    const byPin = groups.get(node.id);
+    if (!byPin || ![...byPin.values()].some(trees => trees.size > 1)) return node;
+    const ports = node.portDescriptors?.length ? node.portDescriptors
+      : [{ pin: node.label, rawPin: node.ref?.name, direction: "input", side: "left", busWidth: node.busWidth }];
+    // Choose a namespace outside every existing pin or raw-pin name, even
+    // when an escaped Verilog identifier looks like a synthetic lane ID.
+    const lastName = ports.reduce((last, port) => {
+      const name = port.rawPin > port.pin ? port.rawPin : port.pin;
+      return name > last ? name : last;
+    }, "");
+    const prefix = `${lastName}:overview-lane:`;
+    const portDescriptors = ports.flatMap(port => {
+      const trees = byPin.get(port.pin);
+      if (port.direction === "output" || !trees || trees.size < 2) return [port];
+      return [...trees.entries()].sort(([a], [b]) => compareText(a, b)).map(([, group], index) => {
+        const pin = index === 0 ? port.pin : `${prefix}${JSON.stringify([port.pin, index])}`;
+        for (const edge of group) edge.targetPin = pin;
+        return { ...port, pin, rawPin: port.rawPin || port.pin, terminalId: port.pin,
+          direction: index === 0 ? port.direction : "input" };
+      });
+    });
+    return { ...node, portDescriptors };
+  });
 }
 
 function compareConnections(a, b) {

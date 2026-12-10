@@ -56,13 +56,58 @@ export function resolveNetlistObject(view, value) {
   throw invalid("OBJECT_NOT_FOUND", "Object is unavailable in this module");
 }
 
+// Projected selections have their own canvas IDs. Keep this lookup scoped to
+// selection so operations on source objects cannot mistake them for roots.
+export function resolveNetlistSelection(view, value) {
+  const ref = reference(value);
+  checkScope(ref, view);
+  const id = typeof ref === "string" ? ref : ref?.id;
+  const graph = view.graph, mode = graph?.view?.mode;
+  if (typeof id === "string" && (mode === "cross-hierarchy-path" || mode === "hierarchy-overview")) {
+    const node = mode === "cross-hierarchy-path" ? graph.nodes.find(item => item.id === id && item.objectRef) : null;
+    const edge = id.startsWith("net:") ? graph.edges.find(item =>
+      "net:" + item.net === id && (item.objectRef || item.overviewSummary)) : null;
+    const objectRef = node?.objectRef || edge?.objectRef;
+    if (node || edge) {
+      checkScope(ref?.objectRef, view);
+      const expectedPath = objectRef ? objectRef.occurrencePath || [] : view.occurrence?.occurrencePath || [];
+      const root = graph.hierarchyRootModuleName || view.occurrence?.rootModuleName;
+      const kind = objectRef?.kind || "net";
+      if (ref?.kind && ref.kind !== kind && !(node && ref.kind === "node")) {
+        throw invalid("OBJECT_NOT_FOUND", "Projected selection has a different object type");
+      }
+      if (ref?.moduleName && ref.moduleName !== (objectRef?.unitId || view.moduleName) ||
+          ref?.rootModuleName && ref.rootModuleName !== root ||
+          ref?.occurrencePath && !samePath(ref.occurrencePath, expectedPath) ||
+          ref?.objectRef && (!objectRef || !sameProjectedObject(ref.objectRef, objectRef))) {
+        throw invalid("STALE_REFERENCE", "Projected selection belongs to another occurrence");
+      }
+      return { kind: node ? "node" : "net", id, node, name: edge?.net,
+        label: edge?.label, displayProjection: true, objectRef, root };
+    }
+  }
+  return resolveNetlistObject(view, value);
+}
+
+function samePath(value, expected) {
+  return Array.isArray(value) && value.length === expected.length && value.every((part, index) => part === expected[index]);
+}
+
+function sameProjectedObject(value, expected) {
+  return ["documentId", "unitId", "kind", "localId", "terminalId"].every(key => value[key] === expected[key]) &&
+    samePath(value.occurrencePath || [], expected.occurrencePath || []);
+}
+
 export function objectRecord(view, item) {
   if (!item) return null;
-  const node = item.node;
-  return {id:item.id, kind:isExpressionNode(node) ? "expression" : node?.kind || "net", name:node ? getCompareNodeName(node) : item.name,
-    label:node?.label || item.name, moduleName:view.moduleName, rootModuleName:view.occurrence?.rootModuleName,
-    occurrencePath:view.occurrence?.occurrencePath || [], documentId:view.documentId, sourceRevision:view.sourceRevision,
-    side:view.side ? ({left:"A",right:"B"})[view.side] : null};
+  const { node, objectRef } = item;
+  return {id:item.id, kind:objectRef?.kind || (isExpressionNode(node) ? "expression" : node?.kind || "net"),
+    name:objectRef?.localId || (node ? getCompareNodeName(node) : item.name),
+    label:node?.label || item.label || item.name, moduleName:objectRef?.unitId || view.moduleName,
+    rootModuleName:item.root || view.occurrence?.rootModuleName,
+    occurrencePath:objectRef ? objectRef.occurrencePath || [] : view.occurrence?.occurrencePath || [],
+    documentId:view.documentId, sourceRevision:view.sourceRevision, side:view.side ? ({left:"A",right:"B"})[view.side] : null,
+    ...(objectRef && { objectRef })};
 }
 
 export function inspectNetlist(view, item, hierarchyContext) {
