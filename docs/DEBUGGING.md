@@ -33,6 +33,12 @@
 
 ### layout-policy
 
+signed bounds 的基础契约由 `foundation/world_bounds.js` 拥有，显式矩形优先、旧 extent 仍按零原点解释。`layoutValidator.js` 继续检查逻辑与物理路由，不能以负坐标为由关闭 bounds 校验。`getReframedViewportTransform` 是尚待工作区接通的共享投影基础，非法 frame 抛出有界诊断，由拥有挂载/恢复生命周期的边界记录原异常；零尺寸容器需延迟转换。阶段状态及正式启用条件见[自由画布计划](plans/signed_world_coordinates_and_canvas_plan.md)。
+
+```sh
+node --test tests/unit/signed_world_bounds.test.js tests/unit/viewport_reframe.test.js tests/unit/layout-workspace.test.js
+```
+
 Netlist 现行策略只保留 `spacing.cellSpacing`、`cellPinPitch`、`margin` 与 `topPadding`。旧 Session/Golden 可以继续读取；`layoutPolicy.js` 和 Netlist 会话导入桥忽略退役的 14 项 spacing、11 项 features、8 项 layering 及 `wireLanePitch`，新 Session 不再写出这些无效配置。不要把此白名单施加到公共 ViewSession 或 AIG 策略，也不要据此删除仍在使用的共享测量、Focused 顺序组、自动 Join 放置或局部路由。Golden 格式、覆盖恢复和 `topPadding` 的布局行为保持原有契约。
 
 开发比较工具 `tools/compare_eq012_layouts.mjs` 保留有效的 `--cell-spacing`；`--fanout-x`、`--recursive-tree-max-shift`、`--carrier-min-fanout`、`--balanced-placement`、`--minimal-span`、`--long-edge-dummies`、`--physical-carriers`、`--routing-driven-spacing`、`--recursive-tree` 已退役，调用应明确失败，避免生成看似使用了这些参数的实验报告。远程 spacing 仅接受 `--cell`；`workbench_commands.json` 的命令选项与全局 arity 均不再声明 `wire`。历史计划和冻结报告中的旧参数只用于追溯。

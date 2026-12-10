@@ -171,7 +171,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 #### 布局策略与各子模块职责边界（Layout Policy & Modules）
 
 - `src/layout/layoutPolicy.js`：拥有 Netlist 命名布局策略（如 `schematic-readable-v1`），在入口按白名单归一化 `spacing.cellSpacing`、`cellPinPitch`、`margin` 与 `topPadding`，下游直接消费统一范围和默认值。`topPadding` 仍由工作区保留顶部空间；AnchorLayered 的算法策略由其独立的 `nativeLayered.policy` 边界拥有。已无算法消费者的 14 项旧 spacing、全部 11 项 features 和 8 项 layering，以及已退役的 `wireLanePitch`，在旧 Session/Golden 输入时忽略，不再进入现行 Netlist 策略或新 Session 快照。Netlist 导入桥负责清洗旧会话策略；公共 ViewSession 与 AIG 自有策略不应用这份白名单。共享测量、Focused 顺序组、增量路由与覆盖恢复继续独立使用。
-- `src/layout/nodeGeometry.js`：负责节点尺寸测量、引脚排布、连接点计算与全图外框边界（bounds）计算。
+- `src/layout/nodeGeometry.js`：负责节点尺寸测量、引脚排布、连接点计算与全图外框边界（bounds）计算。`foundation/world_bounds.js` 统一有限的有符号矩形 `{x,y,width,height}`，跨度非负并检查 right/bottom 溢出；显式 `PositionedGraph.bounds` 优先，旧 width/height-only 输入继续解释为零原点 extent。validator 对逻辑边和物理线树使用同一矩形；非法显式 bounds 不能静默退回旧 extent。
 - `src/layout/nodeOverrides.js`：作为手工节点位置与尺寸覆盖（overrides）的唯一归一化入口，负责集合形态转换、数值合法性校验与尺寸上下限约束。
 - `src/layout/layered/focusedTreeBlocks.js`：只构造 Focused fanin 的拓扑成员分组，保留独占分支与共享节点的归属，由 `legacy_measurement.js` 写入测量契约的 `orderGroups`；不分配或修改节点坐标。已无运行时消费者的 balanced placement、membership-block placement、recursive tree placement 及其专属 `nodePlacementShared.js` 辅助模块已删除；共享测量、几何和路由继续由各自边界拥有。
 - `tools/layout_diagnostics/branch_placement_metrics.mjs` 与 `focused_tree_metrics.mjs`：开发工具侧的受控 sink 间距、分支碎片、父子中心误差及层次统计，供 `compare_eq012_layouts.mjs` 和诊断测试使用。统计复用运行时的 Focused 成员分组，保持输入只读，不进入浏览器模块依赖或布局决策。
@@ -224,7 +224,7 @@ Netlist Scene 提供惰性的 `readDisplayScene()`。`DisplayScene` 冻结布局
 
 负责浏览器 DOM 交互、手势收敛与面板渲染：
 
-- `src/foundation/viewport.js`：统一 SVG 与 Canvas 2D 使用的 `xMidYMid meet` 投影、缩放、平移及屏幕与场景坐标换算。原 UI 导入入口 `src/ui/viewport.js` 继续转发这些纯函数。
+- `src/foundation/viewport.js`：统一 SVG 与 Canvas 2D 使用的 `xMidYMid meet` 投影、缩放、平移及屏幕与场景坐标换算。`getReframedViewportTransform` 在旧/新 viewBox、容器和 CSS client 锚点之间重述相机，保持世界锚点和实际 CSS 倍率，不钳制有效 raw scale；默认锚点为各自容器中心。零尺寸容器由调用者延迟处理，非法 frame 抛 `viewport.frame-invalid`，纯函数不自行写过程日志。原 UI 导入入口 `src/ui/viewport.js` 继续转发这些纯函数。自由画布的生产接入与验收状态见[执行计划](plans/signed_world_coordinates_and_canvas_plan.md)。
 - `src/ui/viewport_host.js`：按画布容器提供同一套视口、选择、高亮、命中和拖拽预览接口。提交 Canvas 候选时注册新 Host，SVG 适配器保留原有渐进节点、引脚命中区域和合成预览。Single 与 Compare 通过同一接口更新视口，两侧可使用不同后端。
 - `src/ui/nodeDrag.js`：提供与具体布局引擎无关的节点拖拽位移、边界保护与坐标相等性计算，由 Single 与 Compare 画布共用。
 - `src/ui/pointerSession.js`：统一管理指针捕获（pointer capture）及 `move` / `up` / `cancel` 生命周期清理，供侧栏拖拽调宽、画布平移与节点拖拽共用。

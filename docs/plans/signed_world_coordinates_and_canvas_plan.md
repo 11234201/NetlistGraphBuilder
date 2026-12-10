@@ -2,7 +2,7 @@
 
 创建日期：2026-12-10。检视基线：`c2f6d47e78a13977b9d9081368ac2eaa17c7c0e0`（v1.8.3）。
 
-状态：**已开始分阶段实施，S0 基线固定；S1 基础正在验收**。各阶段实际证据记录在第 10 节；未记录通过的阶段与验收项仍为交付要求，不代表已经通过验证。
+状态：**S0、S1 已通过各自阶段退出条件；S2/S3 联合切换正在实施和验证**。全局性能验收仍有未决项，不将阶段提交当作 S6 全功能验收通过。各阶段实际证据记录在第 10 节；未记录通过的阶段与验收项仍为交付要求，不代表已经通过验证。
 
 ## 1. 目标、检视顺序与范围
 
@@ -289,3 +289,23 @@ NGB_CANVAS_BASELINE=1 NGB_CANVAS_BACKEND_PAIR=1 NGB_INTERACTION_RUNS=5 npm run b
 - `npm run benchmark:interaction` 独立 5 轮全部退出 0；1024/4096 的 base median 为 551.4/1945.0 ms，move 为 39.3/2190.4 ms，warm move 为 31.6/2160.3 ms，Focused 为 23.2/20.8 ms。4096 的缓存容量/重算行为属于原基线。输出 `dc_runs/s0/interaction-*.log` 与 `interaction-summary.json`。
 - 上次提交的完整单测和 mapped 日志已复核：`golden-cleanup-20261210/dc_runs/logs/full-unit.log` 为 2881 项、2880 pass、1 平台 skip、fail 0；`mapped.log` 为 47/47、硬违规 0、全节点、provider=`native-layered`。这是上次验证证据，不是本阶段重新执行。
 - frontend 双后端 5 轮的性能对照继续在基线目录执行，作为后续性能验收的补充；不把尚未完成的输出记为通过。S0 已固定源码、环境、样例、预期及可复现的正坐标布局/交互基线。
+
+### S1：矩形与投影基础（2026-12-10）
+
+- 新增 `foundation/world_bounds.js`，显式 bounds 严格归一化并优先于旧 extent，拒绝非法数字、负跨度和边界加法溢出。`computeWorldBoundsWithRoutes` 在既有一次几何遍历中执行严格校验；旧 helper 的默认兼容语义不变。
+- validator 的逻辑边与物理线树按实际四边校验；finalizer 同步显式 bounds 的 width/height 投影，覆盖缓存快路也进行 O(1) 的矩形契约检查，未增加全图审计。现阶段覆盖结果仍保留旧重基底；尚未开放负坐标编辑。
+- legacy headroom 的过渡包络保留 origin、height 增加 p，并同步 width/height。这是包含兼容顶部留白的包络，不是紧包络；p=160/800 的几何有效、源图不变。Scene 与旧 camera 参考矩形的分离在 S2/S3/S4 接续完成。
+- 新增共享 `getReframedViewportTransform`，保持指定世界锚点与实际 CSS 倍率，支持 signed frame、resize 中心、显式 client 锚点；不钳制有效 raw scale。隐藏/零尺寸容器须延迟处理，非法 frame/中间溢出抛原始结构化异常，不由纯函数写日志。该阶段尚未接入生产挂载。
+- 三条边界交叉检视后修复了 finalizer 投影不一致、缓存快路对坏 bounds 的绕过以及非有限几何被旧包络忽略的问题。新增 19 项专项测试；旧拖动、rebase、padding 默认测试仍保留。
+- 远程工作目录 `signed-world-20261210-work` 只同步 S1 文件，与本地正在准备的 S2/S3 隔离。`dc_runs/s1/focused.log`：70/70；`unit.log`：2900 项、2899 pass、1 平台 skip、fail 0；`architecture.log`：498 modules / 1318 edges，unresolved / boundary violations / cycles 均 0；`docs.log`：1318 相对链接、缺失 0；所有命令退出 0。全量单测包含 determinism/fixture。
+- `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 退出 0，47/47、违规 0、provider=`native-layered`，maxLayout 17437 ms、maxHeap 643 MiB，日志 `dc_runs/s1/mapped.log`。
+- 两轮独立 benchmark 曾出现 4096 layout median 超过 10% 的差异，未直接接受。随后在同一 Node 进程、固定 CPU 4、双方预热和计时外显式 GC 下，对 A=原基线 / B=S1 执行 AB/BA 五轮交错。第一次 layout median 差 5.92%，但单轮尾部导致 P95 差 16.59%；该轮多个未改动阶段也同时变慢，原日志保留，未记作全部性能通过。
+- 带 GC observer 的完整受控复测：1024 layout median/P95 为 -0.76%/-1.45%，4096 为 +8.90%/+9.55%；4096 SVG median/P95 为 -1.75%/-4.25%，sampled heap 差在 +1.73% 内；每轮 SVG hash 一致、违规 0。双方 4096 layout 每轮均有 10 次 GC，不能把前次尾部武断归因给 GC。未改动 parse 的波动另记为测量限制；本阶段已改动布局/呈现指标的受控复测未超过既定门槛，S6 继续统一对照，不隐藏先前结果。证据为 `dc_runs/s1/benchmark*.log`、`interleaved_ab.log`、`interleaved_ab_gc.log`。
+- S0 的 frontend 已完成 1024/4096 双后端各五轮，共 20 个完整样本；为阶段验收主动中断后续 mapped 批次，未把中断记为通过。剩余 dp_020/sop_015 单独续跑；`frontend-partial-run.json` 保留原因。free_canvas 三个正坐标工作区均 routed、违规 0，几何与 SVG hash 留在基线的 `dc_runs/s0/positive-export-baseline.json`。
+- 本阶段为基础契约，无新增异步用户工作流；失败专项验证原异常 code/stack 和有界诊断，既有 owning 日志回归随全量单测通过。生产挂载/恢复的新增日志与真实 JSONL 验收归 S2/S3；Windows 包统一在 S6 构建，不覆盖既有离线包。
+- 提交前继续分解开销的 micro 检视发现真实局部回归：4096 包络 median 0.704→3.624 ms、P95 0.713→4.183 ms；validator median 6.681→7.878 ms、P95 7.350→8.105 ms。包络超出短指标 0.5 ms 容差，当时暂停提交并修复，不能只看总布局。原始结果留 `dc_runs/s1/micro.log`。
+- 修复恢复旧包络 collector 原函数体，严格校验采用独立单遍 walker，继续共享标签规则和矩形 normalizer；没有第二遍扫描、规则豁免或预算增加。新增 50 组有限几何及反序输入等价验证。优化后包络 median/P95 为 A=1.011/1.022 ms、B=1.010/1.013 ms；bounds-only validator 为 8.447/9.064→8.255/9.204 ms。聚焦复验 76/76。
+- 最终 S1 源码重新运行：`unit-final.log` 为 2901 项、2900 pass、1 平台 skip、fail 0；`architecture-final.log` 全零违规；`mapped-final.log` 47/47、违规 0、maxLayout 22327 ms、maxHeap 638 MiB。`benchmark-final.log` 完成、违规 0，但其所有阶段较早先基线明显变慢，不据此宣称性能通过。
+- 后续因果检视均保留原始失败结果：两份字节相同源码 A/A 的 layout 中位差为 +4.61%，未改动 graph 阶段可偏移 -17.88%；最终真实单根独立 child A/B（CPU4、每 child 2 次预热、5 轮 AB/BA）的 4096 layout median/P95 为 +10.40%/+3.57%，pipeline 为 +7.13%/+1.98%，生命周期 maxRSS 为 +2.48%/+0.91%。layout median 仍略超全局 10% 门槛，**不记为全局性能验收通过**，也不从 A/A 差异中相减造净值。
+- 插桩诊断没有复现 native core 变慢（代码 53 个文件 SHA 一致），一度把差异定位到 finalize；进一步用同一 4096 图、未插桩默认完整审计（没有关闭 obstacle/overlap/bounds）验证，A median/P95=292.859/324.583 ms，B=287.147/296.745 ms，GC=0，输入/诊断哈希一致且输入不变。CPU 热点均在未改空间索引，新 bounds checker 不在前 25。没有证据支持继续盲改校验器。证据为 `post_opt_interleaved_ab_gc.log`、`aa_control_interleaved_gc.log`、`independent_root_ab_gc.log`、`instrumented_root_ab.log`、`full_validator_ab.log` 与其 manifest/CPU profile。
+- S1 按第 5 节自身退出条件完成：signed 几何/旧 extent/p=160/800/数学重投影均通过，产品拖动仍未放开；已发现的局部热路径回归已修复并复验。整体性能的测量差异和 S2/S3 冷 Scene 新开销继续作为 S6 未决项处理，阈值不变，后续不得把本阶段提交当作全部 AC 的通过证据。

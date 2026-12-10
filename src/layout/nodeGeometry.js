@@ -1,4 +1,5 @@
 import { estimateWireLabelViewportWidth, getWireLabelBox } from "./wireLabelPolicy.js";
+import { normalizeWorldBounds } from "../foundation/world_bounds.js";
 
 export const DEFAULT_PIN_NODE_HEIGHT = 36;
 export const DEFAULT_INPUT_NODE_HEIGHT = 28;
@@ -197,6 +198,51 @@ export function computeBoundsWithRoutes(nodes = [], edges = [], wireRoutes = [])
     width: Math.max(0, maximumX - minimumX),
     height: Math.max(0, maximumY - minimumY)
   };
+}
+
+/** Signed world envelope, without adding the origin or provider presentation margins. */
+export function computeWorldBoundsWithRoutes(nodes = [], edges = [], wireRoutes = []) {
+  // Strict numeric geometry has a separate single-pass collector: adding its
+  // checks to the legacy coercive collector prevents the latter's hot inlining.
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  const includePoint = point => {
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) throw invalidWorldGeometry("point");
+    left = Math.min(left, point.x); right = Math.max(right, point.x);
+    top = Math.min(top, point.y); bottom = Math.max(bottom, point.y);
+  };
+  const includeLabel = (item, defaultAnchor) => {
+    if (!item?.labelPoint || !item.label || item.showLabel === false) return;
+    if (!Number.isFinite(item.labelPoint.x) || !Number.isFinite(item.labelPoint.y)) throw invalidWorldGeometry("labelPoint");
+    const box = getWireLabelBox(item.labelPoint, estimateWireLabelViewportWidth(item.label), item.labelAnchor || defaultAnchor);
+    includePoint({ x: box.left, y: box.top }); includePoint({ x: box.right, y: box.bottom });
+  };
+  for (const node of nodes) {
+    if (!node || !Number.isFinite(node.width) || !Number.isFinite(node.height) ||
+        node.width < 0 || node.height < 0) throw invalidWorldGeometry("node");
+    includePoint(node);
+    includePoint({ x: node.x + node.width, y: node.y + node.height });
+  }
+  for (const edge of edges) {
+    for (const point of edge?.points || []) includePoint(point);
+    includeLabel(edge, "start");
+  }
+  for (const route of wireRoutes) {
+    for (const segment of route?.segments || []) {
+      if (!segment || typeof segment !== "object") throw invalidWorldGeometry("segment");
+      includePoint(segment.start); includePoint(segment.end);
+    }
+    for (const point of route?.junctions || []) includePoint(point);
+    includeLabel(route, "middle");
+  }
+  return normalizeWorldBounds(left === Infinity ? { x: 0, y: 0, width: 0, height: 0 }
+    : { x: left, y: top, width: right - left, height: bottom - top });
+}
+
+function invalidWorldGeometry(field) {
+  const error = new RangeError(`World bounds cannot include invalid ${field} geometry`);
+  error.code = "geometry.bounds-invalid";
+  error.diagnostic = { field, reason: "invalid-geometry" };
+  return error;
 }
 
 /**

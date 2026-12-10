@@ -1,3 +1,5 @@
+import { normalizeWorldBounds } from "./world_bounds.js";
+
 const MINIMUM_MAX_SCALE = 2;
 const MAX_CELL_MAGNIFICATION = 2;
 
@@ -194,6 +196,78 @@ export function createViewportProjection(viewport, viewBox, transform = {}) {
       return { x: left + x + sceneX * scale, y: top + y + sceneY * scale };
     }
   };
+}
+
+// Re-express a camera against another xMidYMid meet frame without changing its
+// actual CSS-pixel magnification. Explicit client anchors permit both a stable
+// screen mapping and centre-preserving container resize. Callers must defer
+// hidden/unmounted (zero-sized) frames rather than inventing a usable frame.
+export function getReframedViewportTransform(options) {
+  const previousViewBox = reframeViewBox(options?.previousViewBox, "previousViewBox");
+  const nextViewBox = reframeViewBox(options?.nextViewBox, "nextViewBox");
+  const previousViewport = reframeViewport(options?.previousViewport, "previousViewport");
+  const nextViewport = reframeViewport(options?.nextViewport, "nextViewport");
+  const transform = reframeTransform(options?.transform);
+  const previousAnchor = reframeAnchor(options?.previousAnchor, previousViewport, "previousAnchor");
+  const nextAnchor = reframeAnchor(options?.nextAnchor, nextViewport, "nextAnchor");
+  const previousProjection = createViewportProjection(previousViewport, previousViewBox, transform);
+  const nextProjection = createViewportProjection(nextViewport, nextViewBox);
+  for (const [name, projection] of [["previousProjection", previousProjection], ["nextProjection", nextProjection]]) {
+    if (![projection.x, projection.y, projection.fitScale, projection.scale].every(Number.isFinite) ||
+        projection.fitScale <= 0 || projection.scale <= 0) {
+      throw invalidViewportFrame(name, "projection-overflow");
+    }
+  }
+  const world = previousProjection.screenToScene(previousAnchor.x, previousAnchor.y);
+  const viewportPoint = nextProjection.screenToViewport(nextAnchor.x, nextAnchor.y);
+  const scale = previousProjection.scale / nextProjection.fitScale;
+  const next = { x: viewportPoint.x - world.x * scale, y: viewportPoint.y - world.y * scale, scale };
+  if (![world.x, world.y, viewportPoint.x, viewportPoint.y, next.x, next.y, next.scale].every(Number.isFinite) || scale <= 0) {
+    throw invalidViewportFrame("transform", "projection-overflow");
+  }
+  return next;
+}
+
+function reframeViewBox(value, field) {
+  const bounds = normalizeWorldBounds(value, { code: "viewport.frame-invalid" });
+  if (bounds.width <= 0 || bounds.height <= 0) throw invalidViewportFrame(field, "non-positive-size");
+  return bounds;
+}
+
+function reframeViewport(value, field) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalidViewportFrame(field, "invalid-rectangle");
+  const bounds = normalizeWorldBounds({
+    x: value?.left === undefined ? 0 : value.left,
+    y: value?.top === undefined ? 0 : value.top,
+    width: value?.width,
+    height: value?.height
+  }, { code: "viewport.frame-invalid" });
+  if (bounds.width <= 0 || bounds.height <= 0) throw invalidViewportFrame(field, "non-positive-size");
+  return { left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height };
+}
+
+function reframeTransform(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      ![value.x, value.y, value.scale].every(Number.isFinite) || value.scale <= 0) {
+    throw invalidViewportFrame("transform", "invalid-camera");
+  }
+  return { x: value.x, y: value.y, scale: value.scale };
+}
+
+function reframeAnchor(value, viewport, field) {
+  const anchor = value === undefined
+    ? { x: viewport.left + viewport.width / 2, y: viewport.top + viewport.height / 2 }
+    : value;
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor) ||
+      ![anchor.x, anchor.y].every(Number.isFinite)) throw invalidViewportFrame(field, "invalid-anchor");
+  return { x: anchor.x, y: anchor.y };
+}
+
+function invalidViewportFrame(field, reason) {
+  const error = new TypeError(`Invalid viewport frame: ${field} (${reason})`);
+  error.code = "viewport.frame-invalid";
+  error.diagnostic = { field, reason };
+  return error;
 }
 
 export function svgViewportComponents(transform) {

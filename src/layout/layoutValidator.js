@@ -1,4 +1,5 @@
 import { getConnectionPoint } from "./nodeGeometry.js";
+import { getGraphBounds } from "../foundation/world_bounds.js";
 import {
   collinearSegmentsOverlap,
   getRouteSegments,
@@ -22,6 +23,13 @@ export function validateLayoutGraph(graph, options = {}) {
   const checkObstacles = options.checkObstacles !== false;
   const checkOverlaps = options.checkOverlaps !== false;
   const checkBounds = options.checkBounds === true;
+  // Old callers without an extent did not request a bounded geometry check.
+  // An explicit rectangle, including a malformed one, must never take that path.
+  const rectangle = checkBounds && (Object.hasOwn(graph, "bounds") ||
+    (Number.isFinite(Number(graph.width)) && Number.isFinite(Number(graph.height))))
+    ? getGraphBounds(graph) : null;
+  const bounds = rectangle && { left: rectangle.x, top: rectangle.y,
+    right: rectangle.x + rectangle.width, bottom: rectangle.y + rectangle.height };
   const maximumViolations = normalizeMaximumViolations(options.maxViolations);
 
   for (const edge of edges) {
@@ -69,7 +77,7 @@ export function validateLayoutGraph(graph, options = {}) {
       }
     }
     if (checkBounds) {
-      const outOfBounds = findOutOfBoundsPoint(points, graph.width, graph.height);
+      const outOfBounds = bounds && findOutOfBoundsPoint(points, bounds.left, bounds.top, bounds.right, bounds.bottom);
       if (outOfBounds) {
         violations.push(violation(
           edge,
@@ -87,8 +95,7 @@ export function validateLayoutGraph(graph, options = {}) {
       checkObstacles,
       checkBounds,
       nodeIndex,
-      width: graph.width,
-      height: graph.height
+      bounds
     }, maximumViolations), maximumViolations);
   }
   return violations;
@@ -103,6 +110,10 @@ function appendViolations(target, source, maximum = Infinity) {
 
 /** Attach a single provider-level status without changing the graph contract. */
 export function finalizeLayoutGraph(graph, options = {}) {
+  if (Object.hasOwn(graph, "bounds")) {
+    const bounds = getGraphBounds(graph);
+    graph = { ...graph, bounds, width: bounds.width, height: bounds.height };
+  }
   const diagnostics = validateLayoutGraph(graph, {
     checkObstacles: options.checkObstacles !== false,
     checkOverlaps: options.checkOverlaps !== false,
@@ -209,7 +220,8 @@ function findWireRouteViolations(wireRoutes, nodes = [], options = {}, maximumVi
         ));
       }
       if (options.checkBounds === true) {
-        const point = findOutOfBoundsPoint([segment.start, segment.end], options.width, options.height);
+        const bounds = options.bounds;
+        const point = bounds && findOutOfBoundsPoint([segment.start, segment.end], bounds.left, bounds.top, bounds.right, bounds.bottom);
         if (point) {
           violations.push(violation(route, "wire-route-out-of-bounds", "Physical wire route extends outside provider bounds", { point }));
           break;
@@ -252,11 +264,10 @@ function hasCollinearSegmentOverlap(segments) {
   return false;
 }
 
-function findOutOfBoundsPoint(points, width, height) {
-  if (!Number.isFinite(Number(width)) || !Number.isFinite(Number(height))) return null;
+function findOutOfBoundsPoint(points, left, top, right, bottom) {
   for (const point of points || []) {
     if (!Number.isFinite(Number(point?.x)) || !Number.isFinite(Number(point?.y)) ||
-      point.x < 0 || point.y < 0 || point.x > width || point.y > height) {
+      point.x < left || point.y < top || point.x > right || point.y > bottom) {
       return point || null;
     }
   }

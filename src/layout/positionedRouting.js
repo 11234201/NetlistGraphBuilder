@@ -23,10 +23,19 @@ import { updateWireRoutes } from "./wireRoutes.js";
 import { getNetGroupKey } from "./layoutTopology.js";
 import { finalizeLayoutGraph } from "./layoutValidator.js";
 import { resizeMeasuredPorts } from "./measured_geometry.js";
+import { getGraphBounds } from "../foundation/world_bounds.js";
 
 // An optional candidate may bound its precise invalidated route set. A null
 // result means the budget declined the candidate before local routing began.
 export function applyPositionedOverrides(positionedGraph, options = {}) {
+  // The cached-validation fast path can omit the geometry audit, never the
+  // explicit rectangle contract. Checking its four fields is constant work.
+  if (Object.hasOwn(positionedGraph, "bounds")) {
+    const bounds = getGraphBounds(positionedGraph);
+    if (positionedGraph.width !== bounds.width || positionedGraph.height !== bounds.height) {
+      positionedGraph = { ...positionedGraph, bounds, width: bounds.width, height: bounds.height };
+    }
+  }
   const nodePositions = normalizeNodeOverrides(options.nodePositions);
   const nodeSizes = normalizeNodeOverrides(options.nodeSizes);
   if (nodePositions.size === 0 && nodeSizes.size === 0) return positionedGraph;
@@ -134,6 +143,7 @@ export function applyPositionedOverrides(positionedGraph, options = {}) {
     nodes,
     edges,
     wireRoutes,
+    bounds: { x: 0, y: 0, ...safeExtent },
     width: safeExtent.width,
     height: safeExtent.height,
     hasPositionOverrides: true
