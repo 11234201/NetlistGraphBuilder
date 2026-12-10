@@ -15,12 +15,77 @@ export function createWorkspaceCanvasBackend({ createHost, readPreference, logPr
   function release(target) {
     const record = active.get(target);
     if (!record) return;
-    active.delete(target);
+    detach(target, record);
+    disposeRecord(record);
+    record.finalizePrevious?.();
+  }
+
+  function detach(target, record) {
     record.observer?.disconnect();
-    record.unregister();
-    record.host.dispose();
+    record.unregister?.();
+    record.unregister = null;
+    if (active.get(target) !== record) return;
+    active.delete(target);
     delete target.__ngbViewportInspect;
     delete target.dataset.renderBackend;
+  }
+
+  function attach(target, record) {
+    record.unregister = registerViewportHost(target, record.host);
+    active.set(target, record);
+    try {
+      const Observer = target.ownerDocument.defaultView?.MutationObserver;
+      if (Observer) {
+        record.observer ||= new Observer(() => {
+          if (active.get(target) === record && !target.contains(record.wrapper)) release(target);
+        });
+        record.observer.observe(target, { childList: true });
+      }
+      target.dataset.renderBackend = "canvas";
+      target.__ngbViewportInspect = record.inspect;
+    } catch (error) {
+      detach(target, record);
+      throw error;
+    }
+  }
+
+  function disposeRecord(record) {
+    if (record.disposed) return;
+    record.disposed = true;
+    record.host.dispose();
+  }
+
+  // Installation may replace several panes and their cameras. Keep the prior
+  // Canvas alive until the entire transaction succeeds, including SVG cutover.
+  function suspend(target) {
+    let previous = active.get(target);
+    if (previous) detach(target, previous);
+    let pending = true;
+    return {
+      rollback() {
+        if (!pending) return;
+        pending = false;
+        const retained = previous;
+        previous = null;
+        if (!retained || retained.disposed) return;
+        if (active.has(target)) {
+          disposeRecord(retained);
+          retained.finalizePrevious?.();
+          return;
+        }
+        attach(target, retained);
+      },
+      finalize() {
+        if (!pending) return;
+        pending = false;
+        const retained = previous;
+        previous = null;
+        if (retained) {
+          disposeRecord(retained);
+          retained.finalizePrevious?.();
+        }
+      }
+    };
   }
 
   async function prepare(target, workspace, options) {
@@ -86,25 +151,39 @@ export function createWorkspaceCanvasBackend({ createHost, readPreference, logPr
         host.dispose();
         return null;
       }
+      let state = "prepared", previous;
+      function rollback() {
+        if (state !== "activated") return;
+        state = "rolled-back";
+        try {
+          detach(target, record);
+          disposeRecord(record);
+        } finally { previous.rollback(); }
+      }
       return {
         nodes: [wrapper],
         activate() {
-          release(target);
-          record = { host, displayScene, unregister: registerViewportHost(target, host) };
-          active.set(target, record);
-          const Observer = target.ownerDocument.defaultView?.MutationObserver;
-          if (Observer) {
-            record.observer = new Observer(() => { if (!target.contains(wrapper)) release(target); });
-            record.observer.observe(target, { childList: true });
-          }
-          target.dataset.renderBackend = "canvas";
-          target.__ngbViewportInspect = () => ({
-            backend: "canvas",
-            ...(host.inspect?.() || {}),
-            hitTest: (x, y) => host.hitTest(x, y)
-          });
+          if (state !== "prepared") return;
+          previous = suspend(target);
+          state = "activated";
+          record = { host, displayScene, wrapper, disposed: false, finalizePrevious: previous.finalize,
+            inspect: () => ({
+              backend: "canvas",
+              ...(host.inspect?.() || {}),
+              hitTest: (x, y) => host.hitTest(x, y)
+            }) };
+          attach(target, record);
         },
-        discard() { host.dispose(); }
+        rollback,
+        finalize() {
+          if (state !== "activated") return;
+          state = "finalized";
+          previous.finalize();
+        },
+        discard() {
+          if (state === "activated") rollback();
+          else if (state === "prepared") { state = "discarded"; host.dispose(); }
+        }
       };
     } catch (error) {
       host?.dispose();
@@ -117,5 +196,5 @@ export function createWorkspaceCanvasBackend({ createHost, readPreference, logPr
     }
   }
 
-  return Object.freeze({ usesCanvas, prepare, release, hasCanvas: target => active.has(target) });
+  return Object.freeze({ usesCanvas, prepare, release, suspend, hasCanvas: target => active.has(target) });
 }

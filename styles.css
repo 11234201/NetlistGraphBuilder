@@ -663,7 +663,10 @@ body.is-dragging-files .drop-overlay {
 .is-low-detail .pin-label,
 .is-low-detail .node-label:not(.port-label),
 .is-low-detail .node-meta,
-.is-low-detail .timing-badge { display: none; }
+.is-low-detail .timing-badge,
+.is-low-detail .bus-tap-label { display: none; }
+
+.is-overview .gate-kind { display: none; }
 
 /* The port name sits above a visible timing badge. Recenter it when LOD
    hides the badge, without changing the SVG layout or export geometry. */

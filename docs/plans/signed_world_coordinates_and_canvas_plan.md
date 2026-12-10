@@ -2,7 +2,7 @@
 
 创建日期：2026-12-10。检视基线：`c2f6d47e78a13977b9d9081368ac2eaa17c7c0e0`（v1.8.3）。
 
-状态：**S0、S1 已通过各自阶段退出条件；S2/S3 联合切换正在实施和验证**。全局性能验收仍有未决项，不将阶段提交当作 S6 全功能验收通过。各阶段实际证据记录在第 10 节；未记录通过的阶段与验收项仍为交付要求，不代表已经通过验证。
+状态：**S0～S3 已通过各自阶段退出条件；下一阶段为 S4 signed 编辑与路由**。全局性能验收仍有未决项，不将阶段提交当作 S6 全功能验收通过。各阶段实际证据记录在第 10 节；未记录通过的阶段与验收项仍为交付要求，不代表已经通过验证。
 
 ## 1. 目标、检视顺序与范围
 
@@ -288,7 +288,7 @@ NGB_CANVAS_BASELINE=1 NGB_CANVAS_BACKEND_PAIR=1 NGB_INTERACTION_RUNS=5 npm run b
 - `BENCHMARK_SIZES=1024,4096 BENCHMARK_RUNS=5 npm run benchmark` 退出 0，provider=`native-layered`，两种规模均 routed、硬违规 0。layout median 为 254.5/1257.1 ms，SVG 为 48.6/190.5 ms，pipeline 为 344.2/1582.5 ms。原始输出 `dc_runs/s0/benchmark.log`；这些为 median，不冒充 P95。
 - `npm run benchmark:interaction` 独立 5 轮全部退出 0；1024/4096 的 base median 为 551.4/1945.0 ms，move 为 39.3/2190.4 ms，warm move 为 31.6/2160.3 ms，Focused 为 23.2/20.8 ms。4096 的缓存容量/重算行为属于原基线。输出 `dc_runs/s0/interaction-*.log` 与 `interaction-summary.json`。
 - 上次提交的完整单测和 mapped 日志已复核：`golden-cleanup-20261210/dc_runs/logs/full-unit.log` 为 2881 项、2880 pass、1 平台 skip、fail 0；`mapped.log` 为 47/47、硬违规 0、全节点、provider=`native-layered`。这是上次验证证据，不是本阶段重新执行。
-- frontend 双后端 5 轮的性能对照继续在基线目录执行，作为后续性能验收的补充；不把尚未完成的输出记为通过。S0 已固定源码、环境、样例、预期及可复现的正坐标布局/交互基线。
+- frontend 双后端 5 轮的基线已分批补齐：先前的 1024/4096 链 20 个样本，加上 `dp_020` / `sop_015` 的 20 个样本，共 40 个 measured 样本。后者报告 `dc_runs/s0/frontend-mapped-rerun/report.json` 为 passed、errors=0、provider=`native-layered`、Chrome 146.0.7680.164。首次重启因未设置已有 Chrome 路径在零样本时失败，报告保留；补齐运行的 SSH 在报告完成后连接重置，已用独立读取核实报告完整及服务正常停止，不将传输退出码当作测量结果。S0 已固定源码、环境、样例、预期及可复现的正坐标布局/交互基线。
 
 ### S1：矩形与投影基础（2026-12-10）
 
@@ -309,3 +309,19 @@ NGB_CANVAS_BASELINE=1 NGB_CANVAS_BACKEND_PAIR=1 NGB_INTERACTION_RUNS=5 npm run b
 - 后续因果检视均保留原始失败结果：两份字节相同源码 A/A 的 layout 中位差为 +4.61%，未改动 graph 阶段可偏移 -17.88%；最终真实单根独立 child A/B（CPU4、每 child 2 次预热、5 轮 AB/BA）的 4096 layout median/P95 为 +10.40%/+3.57%，pipeline 为 +7.13%/+1.98%，生命周期 maxRSS 为 +2.48%/+0.91%。layout median 仍略超全局 10% 门槛，**不记为全局性能验收通过**，也不从 A/A 差异中相减造净值。
 - 插桩诊断没有复现 native core 变慢（代码 53 个文件 SHA 一致），一度把差异定位到 finalize；进一步用同一 4096 图、未插桩默认完整审计（没有关闭 obstacle/overlap/bounds）验证，A median/P95=292.859/324.583 ms，B=287.147/296.745 ms，GC=0，输入/诊断哈希一致且输入不变。CPU 热点均在未改空间索引，新 bounds checker 不在前 25。没有证据支持继续盲改校验器。证据为 `post_opt_interleaved_ab_gc.log`、`aa_control_interleaved_gc.log`、`independent_root_ab_gc.log`、`instrumented_root_ab.log`、`full_validator_ab.log` 与其 manifest/CPU profile。
 - S1 按第 5 节自身退出条件完成：signed 几何/旧 extent/p=160/800/数学重投影均通过，产品拖动仍未放开；已发现的局部热路径回归已修复并复验。整体性能的测量差异和 S2/S3 冷 Scene 新开销继续作为 S6 未决项处理，阈值不变，后续不得把本阶段提交当作全部 AC 的通过证据。
+
+### S2/S3：完整呈现与相机联合切换（2026-12-10～11）
+
+- Scene / DisplayScene / SVG / Canvas 保留 signed origin，呈现包络覆盖实际文字、引脚、装饰、层次标题与导线；构造包络不读取惰性 SVG 图元。布局包络与呈现包络分开，AIG 的旧 width/height-only 输入继续按零原点适配。
+- 工作区挂载预计算 frame/camera，并与多侧候选安装一起提交；失败恢复原 DOM、Canvas Host 和 canonical camera。Session、内存历史及已有 Compare camera 快照保存参考 frame；模块工作区不增加 camera 记忆，Golden 不增加 camera 持久化。
+- Compare 使用 CSS 平移增量、公共缩放比例及归一化锚点；有效但超出手动范围的 raw scale 连续向范围内缩放。两后端使用实际 CSS 倍率的统一 LOD。
+- 独立审查发现并正在复验的缺陷包括：极小 scale 被 SVG 三位小数截断、Compare rollback 的 bridge 参数错误、普通手势 identity 被误判为 Fit、异步导航的内存历史丢失 pending Fit 意图，以及 Canvas 未实现已用于包络计算的 `textLength`。这些不能以此前单测通过代替真实接线与绘制验证。
+- 远端 `signed-world-20261210-integration/dc_runs/s23` 保留每次快照的日志。早期全量单测为 2952 项、2951 pass、1 平台 skip；architecture 为 506 modules / 1355 edges、全零违规；优化后的聚焦复验 96/96。真实 `gate,session` 浏览器专项通过同/异容器恢复、坏 frame 只 Fit camera、Log 详情及下载 JSONL；后续修改仍须重新验证，以上不冒充最终快照的通过证据。
+- 原冷阶段对照 v1 的四个固定输入全部完成 5 次预热和 5 次测量，几何与 SVG 内部内容 hash 一致，但 Scene/Plan/Display 存在明显新增开销，4096 链完整 SVG 一度增加 15.7%；原始失败报告保留在 `cold_phase/`。优化后的 v2 改为一次普通冻结输入，每个样本仍创建全新 Scene/Display/index 并验证身份与源 hash，不使用跨样本产物缓存，不与 v1 混合。
+- v2 的 1024 smoke 仍未通过：Scene median 3.945→9.959 ms、coldPlan 3.915→10.507 ms、Display 6.512→7.674 ms；SVG 45.634→44.349 ms。当前正在按 CPU profile 定向优化实际呈现度量；未提前启动 signed 大矩阵，未将未测项或失败记为通过。第 6.3 节阈值不变。
+- 按 profile 修正了把不可见 metadata 算入 conventional 包络的重复工作，并共享实际 operator、pin、timing 文字描述；真实图元矩阵还补齐了未知 operator 降级、窄 bus rail/tap 和 tiny hub 的外伸。`render_review_focused.log` 74/74；新 v2 smoke 为 Scene 3.608→6.626 ms、Plan 3.560→6.561 ms、Display 6.349→7.789 ms、SVG 38.849→43.719 ms。虽降低开销，仍未通过全局门槛，不能把 Scene+Display 总成本转移或归零；四正图与 signed 大矩阵仍待 S6。报告 `cold_phase_v2_policy_smoke_20261211_0739/` 保留每次 raw 样本与源指纹。
+- 第一轮完整 review 单测为 3004 项、2998 pass、5 fail、1 平台 skip；发现并修复旧格式/引用断言与 Compare 责任预算（完整请求生命周期提取，未上调预算）。真实浏览器另发现 composition 提前读取尚未初始化的 session getter，已改为窄惰性读取并增加 TDZ 回归；不能只凭模块单测声明启动可用。修复后的跨层聚焦 `review_fixes_focused.log` 为 88/88，包含 Single/Compare 普通 SVG 候选失败/取消、首幅 progressive、camera/metadata rollback、真实 bridge 和 pending Fit 保存恢复。
+- 最终 `review_fixes_unit.log`：3015 项、3014 pass、1 平台 skip、fail 0，退出 0（包含 determinism/fixture、责任预算与完整静态依赖检查）。`review_fixes_gate_session.log`：SVG/Canvas 同尺寸与异尺寸恢复、旧 extent、未知版本/坏尺寸回退、Debug 与诊断门禁、原始 warning 的 Log 详情及真实下载 JSONL 全过；初次 browser boot 的 TDZ 失败日志保留，没有删掉失败报告。
+- `canvas_backend_parity_e2e.log`、`canvas_visual_semantics_e2e.log`、`canvas_lod_and_fallback_e2e.log` 均退出 0：50 点命中与 SVG SHA 一致、调整/撤销/重做、双侧和混合后端 pan/zoom、context-loss 降级、Timing/选区像素、DPR 1/1.25/1.5/2 及 5 次资源释放。普通 SVG 的首幅保持可见渐进，已有有效 Single/Compare 替换采用相同惰性预算的 detached 候选，失败与取消保留旧 graph/DOM/frame/camera 和 inspection 元数据。
+- `review_fixes_mapped.log`：47/47、failed=0、违规 0、全节点、provider=`native-layered`，maxLayout=17013 ms、maxHeap=661 MiB，退出 0。S2/S3 按第 5 节自身出口联合完成；尚未放开编辑坐标、改变 topPadding 默认值或宣称第 6.3 节全部性能通过。后续 S4/S5/S6 仍须完成各自验收和提交。
+- 最终 `review_fixes_architecture.log` 为 511 modules / 1370 edges，unresolved / boundary violations / cycles 均 0；`review_fixes_docs.log` 为 1400 个相对链接、缺失 0，两项退出 0。本地 `git diff --check` 通过，既有三个未跟踪 EDA 计划不进入本次提交。

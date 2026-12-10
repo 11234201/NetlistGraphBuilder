@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCanvasScenePainter, getCanvasDetailLevel } from "../../src/render/canvas/canvas_scene_painter.js";
+import { createCanvasPrimitivePainter } from "../../src/render/canvas/canvas_primitive_painter.js";
 import { svgElement, svgText } from "../../src/render/svg_scene_renderer.js";
+import { createNetlistNodePrimitive } from "../../src/domains/netlist/netlist_scene_presentation.js";
+import { getNetlistNodePaintBounds } from "../../src/domains/netlist/netlist_paint_bounds.js";
 
 const style = Object.freeze({ visible: true, fill: "#ffffff", stroke: "#334155", width: 1.4,
   fillOpacity: 1, strokeOpacity: 1, opacity: 1, cap: "round", join: "round", dash: [],
@@ -71,3 +74,177 @@ test("malformed Canvas shape degrades to a local outline and reports its origina
   assert.ok(warnings[0][0] instanceof TypeError);
   assert.deepEqual(warnings[0][1], { primitiveType: "node", itemId: "bad" });
 });
+
+test("Canvas overview preserves every primary port label while cells keep lazy symbols and secondary text stays hidden", () => {
+  const { ctx, painter, painted, warnings } = fixture();
+  let cellReads = 0, portReads = 0;
+  const cell = { id: "cell", kind: "cell", x: -40, y: -30, width: 100, height: 80,
+    get symbolSpec() { cellReads++; throw new Error("Cell overview must not read SVG symbols"); } };
+  painter.drawNode(ctx, cell, "overview");
+  assert.equal(cellReads, 0);
+  assert.deepEqual(painted.splice(0), [["box", -40, -30, 100, 80]]);
+  for (const kind of ["input", "output", "focus-input", "focus-output"]) {
+    const source = { id: kind, kind, label: "primary " + kind, x: -400, y: -300, width: 120, height: 28,
+      timing: { badge: { label: "hidden timing" } } };
+    const primitive = createNetlistNodePrimitive(source);
+    const label = primitive.children.find(item => item.tag === "text" && isPortLabelClass(item.attributes.class));
+    const node = { ...source, get symbolSpec() { portReads++; return primitive; } };
+    for (const scale of [0.1, 0.45]) {
+      painter.drawNode(ctx, node, getCanvasDetailLevel(scale));
+      assert.deepEqual(painted.splice(0).filter(([kind]) => kind === "text"),
+        [["text", source.label, label.attributes.x, label.attributes.y + 6]], "hidden badge must recenter the port's primary text");
+    }
+  }
+  assert.equal(portReads, 8);
+  assert.deepEqual(warnings, []);
+});
+
+test("Canvas middle detail hides cell instance names while retaining the gate caption", () => {
+  const { ctx, painter, painted } = fixture();
+  const node = { id: "cell", kind: "cell", x: 0, y: 0, width: 120, height: 80,
+    symbolSpec: svgElement("g", { class: "node" }, [
+      svgElement("text", { class: "gate-kind", x: 60, y: 22 }, [svgText("AND")]),
+      svgElement("text", { class: "node-label", x: 60, y: 42 }, [svgText("hidden instance")]),
+      svgElement("text", { class: "node-meta", x: 60, y: 72 }, [svgText("hidden metadata")])
+    ]) };
+  painter.drawNode(ctx, node, "middle");
+  assert.deepEqual(painted.filter(([kind]) => kind === "text"), [["text", "AND", 60, 22]]);
+});
+
+test("an overview port symbol failure keeps its original exception and degrades once", () => {
+  const { ctx, painter, painted, warnings } = fixture();
+  const cause = new Error("port presentation unavailable");
+  const failure = Object.assign(new Error("port symbol failed", { cause }), { code: "test.port-symbol-failed" });
+  let reads = 0;
+  const node = { id: "port", kind: "input", x: -40, y: -30, width: 100, height: 28,
+    get symbolSpec() { reads++; throw failure; } };
+  painter.drawNode(ctx, node, "overview");
+  painter.drawNode(ctx, node, "overview");
+  assert.equal(reads, 1);
+  assert.deepEqual(painted, [["fallback", -40, -30, 100, 28], ["fallback", -40, -30, 100, 28]]);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0][0], failure);
+  assert.equal(warnings[0][0].cause, cause);
+  assert.deepEqual(warnings[0][1], { primitiveType: "node", itemId: "port" });
+});
+
+test("Canvas textLength scales glyphs and halos about every anchor without leaking its transform", () => {
+  for (const align of ["left", "center", "right"]) for (const target of [20, 120]) for (const strokeFirst of [true, false]) {
+    const ctx = textContext({ a: 2, d: 3, e: 17, f: -13 });
+    const originalTransform = { ...ctx.transform };
+    const painter = createCanvasPrimitivePainter({ read: () => ({ ...style, align, strokeFirst }) });
+    const text = svgElement("text", { x: -40, y: -30, textLength: target, lengthAdjust: "spacingAndGlyphs" }, [svgText("WWWWW")]);
+    painter.paint(ctx, text);
+    assert.deepEqual(ctx.transform, originalTransform);
+    assert.equal(ctx.saved.length, 0);
+    assert.equal(ctx.measurements, 1);
+    assert.equal(ctx.globalAlpha, 1);
+    assert.deepEqual(ctx.painted.map(item => item.kind), strokeFirst ? ["stroke", "fill"] : ["fill", "stroke"]);
+    const anchorFraction = align === "left" ? 0 : align === "center" ? 0.5 : 1;
+    for (const item of ctx.painted) {
+      assert.equal(item.align, align);
+      assert.equal(item.left, 17 + 2 * (-40 - target * anchorFraction));
+      assert.equal(item.right - item.left, 2 * target);
+      assert.equal(item.baseline, -13 + 3 * -30);
+      if (item.kind === "stroke") assert.equal(item.lineWidth, style.width);
+    }
+    painter.paint(ctx, svgElement("text", { x: 4, y: 8 }, [svgText("unfitted")]));
+    assert.equal(ctx.measurements, 1, "unfitted text keeps the measurement-free path");
+    assert.deepEqual(ctx.painted.at(-1).transform, originalTransform);
+  }
+});
+
+test("Canvas fitted text preserves span baselines and restores state when fill or stroke fails", () => {
+  const ctx = textContext();
+  const painter = createCanvasPrimitivePainter({ read: () => style });
+  painter.paint(ctx, svgElement("text", { x: -40, y: -30 }, [
+    svgElement("tspan", { x: -20, dy: 5, textLength: 30, lengthAdjust: "spacingAndGlyphs" }, [svgText("WWWWW")]),
+    svgElement("tspan", { x: -10, dy: 7 }, [svgText("plain")])
+  ]));
+  assert.deepEqual(ctx.painted.filter(item => item.kind === "fill").map(item => [item.baseline, item.right - item.left]), [[-25, 30], [-18, 60]]);
+  for (const kind of ["fillText", "strokeText"]) {
+    const failed = textContext({ a: 2, d: 3, e: 17, f: -13 });
+    const originalTransform = { ...failed.transform };
+    const error = new Error("text paint failed");
+    failed[kind] = () => { throw error; };
+    assert.throws(() => painter.paint(failed,
+      svgElement("text", { x: -40, y: -30, textLength: 20, lengthAdjust: "spacingAndGlyphs" }, [svgText("WWWWW")])), value => value === error);
+    assert.deepEqual(failed.transform, originalTransform);
+    assert.equal(failed.saved.length, 0);
+    assert.equal(failed.globalAlpha, 1);
+  }
+});
+
+test("invalid Canvas text fitting reports the original bounded primitive failure only once", () => {
+  const invalid = [
+    { attributes: { textLength: -1 } }, { attributes: { textLength: Infinity } },
+    { attributes: { textLength: "" } }, { attributes: { textLength: true } },
+    { attributes: { textLength: 20, lengthAdjust: "spacing" } },
+    { attributes: { textLength: 20, lengthAdjust: undefined } },
+    { measured: NaN }, { measured: Infinity }, { measured: -1 }, { measured: 0 },
+    { measured: Number.MIN_VALUE, attributes: { textLength: Number.MAX_VALUE } }
+  ];
+  for (const entry of invalid) {
+    const { painter, warnings } = fixture();
+    const ctx = textContext();
+    ctx.strokeRect = () => {};
+    if (Object.hasOwn(entry, "measured")) ctx.measureText = () => ({ width: entry.measured });
+    const node = { id: "bad-fit", x: -100, y: -100, width: 120, height: 80,
+      symbolSpec: svgElement("text", { x: -40, y: -30, textLength: 20, lengthAdjust: "spacingAndGlyphs", ...entry.attributes }, [svgText("WWWWW")]) };
+    painter.drawNode(ctx, node, "full");
+    painter.drawNode(ctx, node, "full");
+    assert.equal(warnings.length, 1);
+    assert.ok(warnings[0][0] instanceof Error);
+    assert.match(warnings[0][0].stack, /canvas_primitive_painter\.js/);
+    assert.deepEqual(warnings[0][1], { primitiveType: "node", itemId: "bad-fit" });
+    assert.equal(ctx.painted.length, 0);
+    assert.equal(ctx.saved.length, 0);
+    assert.deepEqual(ctx.transform, { a: 1, d: 1, e: 0, f: 0 });
+  }
+  const zero = textContext();
+  createCanvasPrimitivePainter({ read: () => style }).paint(zero,
+    svgElement("text", { x: -40, y: -30, textLength: 0, lengthAdjust: "spacingAndGlyphs" }, [svgText("WWWWW")]));
+  assert.ok(zero.painted.every(item => Number.isFinite(item.left) && item.left === item.right));
+});
+
+test("actual Canvas long cell captions fit the same signed paint envelope as SVG", () => {
+  for (const title of ["W".repeat(100), "界".repeat(100)]) for (const gateSymbolMode of ["rectangle", "conventional"]) {
+    const node = { id: "wide", kind: "cell", gateKind: "and", label: "u", title, hasExplicitTitle: true,
+      x: -1000, y: -700, width: 128, height: 80, ports: [] };
+    const primitive = createNetlistNodePrimitive(node, { gateSymbolMode });
+    const caption = primitive.children.find(item => item.tag === "text" && item.attributes.class === "gate-kind");
+    const bounds = getNetlistNodePaintBounds(node);
+    const ctx = textContext();
+    createCanvasPrimitivePainter({ read: () => style }).paint(ctx, caption);
+    assert.ok(caption.attributes.textLength < title.length * 12, "fixture must need real glyph compression");
+    for (const item of ctx.painted) {
+      assert.ok(Math.abs(item.right - item.left - caption.attributes.textLength) < 1e-8);
+      assert.ok(item.left >= bounds.x && item.right <= bounds.x + bounds.width);
+      assert.ok(item.baseline - 12 * 1.3 >= bounds.y && item.baseline + 12 * 0.4 <= bounds.y + bounds.height);
+    }
+  }
+});
+
+function textContext(transform = { a: 1, d: 1, e: 0, f: 0 }) {
+  const context = { transform: { ...transform }, saved: [], painted: [], measurements: 0, globalAlpha: 1,
+    save() { this.saved.push({ transform: { ...this.transform }, globalAlpha: this.globalAlpha, lineWidth: this.lineWidth }); },
+    restore() { Object.assign(this, this.saved.pop()); },
+    translate(x, y) { this.transform.e += this.transform.a * x; this.transform.f += this.transform.d * y; },
+    scale(x, y) { this.transform.a *= x; this.transform.d *= y; },
+    measureText(label) { this.measurements++; return { width: label.length * 12 }; },
+    fillText(label, x, y) { record("fill", label, x, y); },
+    strokeText(label, x, y) { record("stroke", label, x, y); },
+    setLineDash() {}
+  };
+  function record(kind, label, x, y) {
+    const transform = context.transform;
+    const width = label.length * 12;
+    const fraction = context.textAlign === "center" ? 0.5 : context.textAlign === "right" ? 1 : 0;
+    const left = transform.e + transform.a * (x - width * fraction);
+    context.painted.push({ kind, label, align: context.textAlign, transform: { ...transform }, lineWidth: context.lineWidth,
+      left, right: left + transform.a * width, baseline: transform.f + transform.d * y });
+  }
+  return context;
+}
+
+function isPortLabelClass(value) { return /(?:^|\s)port-label(?:\s|$)/.test(value); }

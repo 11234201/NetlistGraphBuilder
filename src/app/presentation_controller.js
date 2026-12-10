@@ -28,10 +28,8 @@ export function createPresentationController({ state, elements, services }) {
     if (!state.currentModule) return;
 
     const selectedNodeId = state.selectedNodeId;
-    const previousTransform = { ...state.transform };
     rerenderActiveGraph();
     if (!state.compare.active) {
-      services.setSingleTransform(previousTransform);
       services.setSelectedNode(selectedNodeId, undefined, retainedSingleNodeSelection(
         services.singleViewSession, state.fullGraph, state.graph, selectedNodeId));
       services.applyTransform();
@@ -153,7 +151,7 @@ export const presentationPorts = Object.freeze({
   },
   state: [
     "compare", "currentModule", "document", "layoutPolicy", "presentationPolicy",
-    "fullGraph", "graph", "selectedNodeId", "timing", "timingDisplayPolicy", "transform", "useFanoutHubs"
+    "fullGraph", "graph", "selectedNodeId", "timing", "timingDisplayPolicy", "useFanoutHubs"
   ],
   elements: [
     "fanoutHubsInput", "gateSymbolModeSelect", "netlistConnectionModeSelect"
@@ -161,7 +159,7 @@ export const presentationPorts = Object.freeze({
   services: [
     "applyTransform", "compareViewSessions",
     "persistSession", "renderCompareGraphs", "renderCurrentModuleGraph",
-    "setSelectedNode", "setSingleLayoutPolicy", "setSingleTransform",
+    "setSelectedNode", "setSingleLayoutPolicy",
     "setStatus", "singleViewSession", "syncLayoutSpacingControls"
   ]
 });

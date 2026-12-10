@@ -102,7 +102,7 @@ export function createModuleNavigationController({ state, elements, services }) 
     updateModuleHierarchyPicker();
     renderModuleHierarchy();
     if (switchingModule && !restoredWorkspace) services.singleViewSession.importQuery({ viewMode: defaultViewMode });
-    services.setSingleTransform({ x: 0, y: 0, scale: 1 });
+    services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
     const requestedOnRendered = options.onRendered;
     if (!options.deferRender) {
       services.renderCurrentModuleGraph({

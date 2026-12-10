@@ -17,6 +17,150 @@ function viewport() {
   };
 }
 
+function transactionBackend(target, { failObserver = () => false } = {}) {
+  const hosts = [], observers = [], diagnostics = [];
+  target.ownerDocument.defaultView = { MutationObserver: class {
+    constructor(callback) { this.callback = callback; this.connected = false; observers.push(this); }
+    observe() {
+      if (failObserver(observers.indexOf(this))) throw Object.assign(new Error("Observer activation failed"), { code: "test.observer-failed" });
+      this.connected = true;
+    }
+    disconnect() { this.connected = false; }
+  } };
+  const backend = createWorkspaceCanvasBackend({
+    createHost(options) {
+      const host = { backend: "canvas", disposeCount: 0, dispose() { this.disposeCount++; },
+        inspect: () => ({ hostId: hosts.length }), hitTest: () => ({ kind: "node", nodeId: "retained" }) };
+      hosts.push(host);
+      options.onPaintComplete();
+      return host;
+    },
+    readPreference: () => "canvas", logProcess: (...args) => diagnostics.push(args)
+  });
+  const options = { isCurrent: () => true, fallback() { throw new Error("Unexpected fallback"); } };
+  return { backend, hosts, observers, diagnostics, async prepare() { return backend.prepare(target, workspace, options); },
+    async install() {
+      const presentation = await backend.prepare(target, workspace, options);
+      target.children = presentation.nodes;
+      presentation.activate(); presentation.finalize();
+      return presentation;
+    } };
+}
+
+test("failed camera commit can restore the retained Canvas host, observer and inspection proxy", async () => {
+  const target = viewport(), f = transactionBackend(target);
+  const initial = await f.install(), originalInspect = target.__ngbViewportInspect;
+  const replacement = await f.prepare();
+  target.children = replacement.nodes;
+  replacement.activate();
+  assert.equal(getViewportHost(target), f.hosts[1]);
+  assert.equal(f.hosts[0].disposeCount, 0, "activation must retain the old backing buffers");
+  assert.equal(f.observers[0].connected, false);
+  replacement.rollback();
+  target.children = initial.nodes;
+  assert.equal(getViewportHost(target), f.hosts[0]);
+  assert.equal(f.hosts[0].disposeCount, 0);
+  assert.equal(f.hosts[1].disposeCount, 1);
+  assert.equal(f.observers[0].connected, true);
+  assert.equal(f.observers[1].connected, false);
+  assert.equal(target.__ngbViewportInspect, originalInspect);
+  assert.equal(target.__ngbViewportInspect().hitTest().nodeId, "retained");
+  replacement.discard(); replacement.rollback(); replacement.finalize();
+  assert.equal(f.hosts[1].disposeCount, 1, "rollback/discard/finalize are idempotent");
+  assert.deepEqual(f.diagnostics, []);
+  f.backend.release(target);
+  assert.equal(f.hosts[0].disposeCount, 1);
+});
+
+test("successful replacement disposes the old Canvas only when the transaction finalizes", async () => {
+  const target = viewport(), f = transactionBackend(target);
+  await f.install();
+  const next = await f.prepare();
+  target.children = next.nodes;
+  next.activate();
+  assert.deepEqual(f.hosts.map(host => host.disposeCount), [0, 0]);
+  next.finalize(); next.finalize(); next.discard(); next.rollback();
+  assert.deepEqual(f.hosts.map(host => host.disposeCount), [1, 0]);
+  assert.equal(getViewportHost(target), f.hosts[1]);
+  assert.equal(f.observers[0].connected, false);
+  f.backend.release(target);
+  assert.deepEqual(f.hosts.map(host => host.disposeCount), [1, 1]);
+});
+
+test("Canvas-to-SVG suspension can roll back without disposing or losing its observer", async () => {
+  const target = viewport(), f = transactionBackend(target);
+  const initial = await f.install();
+  const suspended = f.backend.suspend(target);
+  target.children = [{ svg: true }];
+  assert.equal(f.backend.hasCanvas(target), false);
+  assert.equal(f.hosts[0].disposeCount, 0);
+  suspended.rollback();
+  target.children = initial.nodes;
+  assert.equal(f.backend.hasCanvas(target), true);
+  assert.equal(getViewportHost(target), f.hosts[0]);
+  assert.equal(f.observers[0].connected, true);
+  suspended.finalize(); suspended.rollback();
+  assert.equal(f.hosts[0].disposeCount, 0);
+  f.backend.release(target);
+});
+
+test("Canvas-to-SVG finalization disposes the suspended host exactly once", async () => {
+  const target = viewport(), f = transactionBackend(target);
+  await f.install();
+  const suspended = f.backend.suspend(target);
+  suspended.finalize(); suspended.finalize(); suspended.rollback();
+  assert.equal(f.backend.hasCanvas(target), false);
+  assert.equal(f.hosts[0].disposeCount, 1);
+  assert.equal(f.observers[0].connected, false);
+  assert.equal(target.dataset.renderBackend, undefined);
+  assert.equal(target.__ngbViewportInspect, undefined);
+  f.backend.release(target);
+  assert.equal(f.hosts[0].disposeCount, 1);
+});
+
+test("observer activation failure retains the original exception and permits Canvas rollback", async () => {
+  const target = viewport(), f = transactionBackend(target, { failObserver: index => index === 1 });
+  const initial = await f.install();
+  const next = await f.prepare();
+  target.children = next.nodes;
+  assert.throws(() => next.activate(), { code: "test.observer-failed" });
+  next.rollback();
+  target.children = initial.nodes;
+  assert.equal(getViewportHost(target), f.hosts[0]);
+  assert.equal(f.observers[0].connected, true);
+  assert.deepEqual(f.hosts.map(host => host.disposeCount), [0, 1]);
+  assert.deepEqual(f.diagnostics, [], "the owning candidate boundary logs the original activation error");
+  f.backend.release(target);
+});
+
+test("discarding an uninstalled candidate and releasing an unfinalized replacement do not leak hosts", async () => {
+  const target = viewport(), f = transactionBackend(target);
+  await f.install();
+  const abandoned = await f.prepare();
+  const discard = abandoned.discard;
+  discard(); discard();
+  assert.deepEqual(f.hosts.map(host => host.disposeCount), [0, 1]);
+  assert.equal(getViewportHost(target), f.hosts[0]);
+  const next = await f.prepare();
+  target.children = next.nodes;
+  next.activate();
+  f.backend.release(target);
+  next.discard(); next.rollback(); next.finalize();
+  assert.deepEqual(f.hosts.map(host => host.disposeCount), [1, 1, 1]);
+  assert.equal(f.backend.hasCanvas(target), false);
+});
+
+test("a stale suspension rollback cannot unregister a newer committed Canvas", async () => {
+  const target = viewport(), f = transactionBackend(target);
+  await f.install();
+  const suspended = f.backend.suspend(target);
+  await f.install();
+  suspended.rollback();
+  assert.equal(getViewportHost(target), f.hosts[1]);
+  assert.deepEqual(f.hosts.map(host => host.disposeCount), [1, 0]);
+  f.backend.release(target);
+});
+
 test("Canvas registers only on installation; live context loss falls back once and releases the host", async () => {
   const target = viewport(), diagnostics = [];
   let callbacks, disposed = 0, fallbacks = 0;

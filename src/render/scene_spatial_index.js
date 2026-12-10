@@ -152,8 +152,9 @@ function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
           const index = recordIndex(record, kind);
           const slot = packed ? Math.floor(record / KIND_STRIDE) % base.slotStride : record.slot;
           if (kind === WIRE) {
-            const points = scene.wireItems[index].points, start = points[slot - 1], end = points[slot];
-            if (segmentBoundsOverlap(start, end, box) && segmentIntersectsBox(start, end, box)) wires.add(index);
+            const wire = scene.wireItems[index], points = wire.points, start = points[slot - 1], end = points[slot];
+            if (slot === 1 && wire.paintBounds && boxBoundsOverlap(wire.paintBounds, box) ||
+                segmentBoundsOverlap(start, end, box) && segmentIntersectsBox(start, end, box)) wires.add(index);
           } else if (nodeBoundsOverlap(scene.nodes[index], kind, slot, box)) nodes.add(index);
         }
       }
@@ -231,7 +232,8 @@ function* bucketsInRows(rows, first, last) {
 }
 
 function visitNodeRecords(node, index, visit) {
-  visit(index, node.portName ? PORT : NODE, 0, node.x, node.x + node.width, node.y, node.y + node.height);
+  const box = node.paintBounds || node;
+  visit(index, node.portName ? PORT : NODE, 0, box.x, box.x + box.width, box.y, box.y + box.height);
   for (let slot = 0; slot < node.ports.length; slot++) {
     const point = node.ports[slot];
     if (point.hitEnabled === false) continue;
@@ -247,8 +249,9 @@ function visitNodeRecords(node, index, visit) {
 function visitWireRecords(wire, index, visit) {
   for (let slot = 1; slot < wire.points.length; slot++) {
     const start = wire.points[slot - 1], end = wire.points[slot];
-    visit(index, WIRE, slot, Math.min(start.x, end.x), Math.max(start.x, end.x),
-      Math.min(start.y, end.y), Math.max(start.y, end.y));
+    const paint = slot === 1 ? wire.paintBounds : null;
+    visit(index, WIRE, slot, Math.min(start.x, end.x, paint?.x ?? Infinity), Math.max(start.x, end.x, paint ? paint.x + paint.width : -Infinity),
+      Math.min(start.y, end.y, paint?.y ?? Infinity), Math.max(start.y, end.y, paint ? paint.y + paint.height : -Infinity));
   }
 }
 
@@ -283,13 +286,16 @@ function collectGeometryChanges(previousItems, items, equal) {
 
 function sameNodeGeometry(left, right) {
   return Boolean(left.portName) === Boolean(right.portName) && sameBox(left, right) &&
+    samePaintBounds(left.paintBounds, right.paintBounds) &&
     sameList(left.ports, right.ports, (a, b) => (a.hitEnabled === false) === (b.hitEnabled === false) && samePoint(a, b)) &&
     sameList(left.busTaps, right.busTaps, sameBox);
 }
 
 function sameWireGeometry(left, right) {
-  return sameList(left.points, right.points, samePoint);
+  return samePaintBounds(left.paintBounds, right.paintBounds) && sameList(left.points, right.points, samePoint);
 }
+
+function samePaintBounds(left, right) { return left === right || Boolean(left && right && sameBox(left, right)); }
 
 function sameList(left, right, equal) {
   return left === right || left.length === right.length && left.every((item, index) => equal(item, right[index]));
@@ -443,7 +449,10 @@ function containsBox(outer, inner) {
 
 function nodeBoundsOverlap(node, kind, slot, box) {
   if (kind === PIN) return pinBoundsOverlap(node.ports[slot], box);
-  const shape = kind === BUS_TAP ? node.busTaps[slot] : node;
+  return boxBoundsOverlap(kind === BUS_TAP ? node.busTaps[slot] : node.paintBounds || node, box);
+}
+
+function boxBoundsOverlap(shape, box) {
   return boundsOverlap(shape.x, shape.x + shape.width, shape.y, shape.y + shape.height, box);
 }
 

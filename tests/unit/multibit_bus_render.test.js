@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { getNetlistNodePaintBounds } from "../../src/domains/netlist/netlist_paint_bounds.js";
 import Elk from "../../vendor/elkjs-0.11.1/lib/elk.bundled.js";
 import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
 import { measureNetlistGraph } from "../../src/domains/netlist/measure_graph.js";
@@ -294,7 +295,8 @@ test("bus marker metadata survives Adjust reflow and scalar appearance remains u
   assert.deepEqual(automatic, before);
   assert.match(renderSchematicSvg(adjusted), /data-bus-width="13"/);
   const scalar = simpleGraph(1), netlist = renderSchematicSvg(scalar);
-  const generic = renderSvgScene(createSchematicScene(scalar, { createNodePrimitive: createNetlistNodePrimitive }));
+  const generic = renderSvgScene(createSchematicScene(scalar, { createNodePrimitive: createNetlistNodePrimitive,
+    getNodePaintBounds: getNetlistNodePaintBounds, useWorldBounds: true }));
   assert.equal(netlist, generic);
   for (const bad of [0, -1, NaN, Infinity, "8"]) {
     const group = createNetlistScene(simpleGraph(bad)).readEdges(0, 1)[0];

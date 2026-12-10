@@ -24,7 +24,9 @@ test("Debug position and size overrides keep a label's full height inside the SV
   assert.deepEqual(direct.wireRoutes[0].labelPoint, direct.edges[0].labelPoint);
   assert.equal(computeBoundsWithRoutes(direct.nodes, direct.edges, direct.wireRoutes).top, 0);
   const svg = renderSchematicSvg(direct);
-  assert.match(svg, /viewBox="0 0 \d+ \d+"/);
+  const [x, y, width, height] = /viewBox="([^"]+)"/.exec(svg)[1].split(/\s+/).map(Number);
+  const geometry = computeBoundsWithRoutes(direct.nodes, direct.edges, direct.wireRoutes);
+  assert.ok(x <= geometry.left && y <= geometry.top && x + width >= geometry.right && y + height >= geometry.bottom);
   assert.match(svg, new RegExp(`<text class="wire-label"[^>]+ y="${direct.edges[0].labelPoint.y}"[^>]*>LABEL</text>`));
 
   const overrideDraft = new Map([["input:ALPHA", nodePositions.get("input:ALPHA")]]);
@@ -66,6 +68,9 @@ test("wide wire glyphs fit the viewport while SVG and Canvas use the same placed
   assert.ok(edge.labelPoint.x >= 707, "128 wide glyphs and the halo must stay inside the left viewBox edge");
   const canvasWire = display.wireItems.find(wire => wire.label === label);
   assert.deepEqual(canvasWire?.labelPoint, edge.labelPoint);
-  assert.deepEqual(display.bounds, { width: graph.width, height: graph.height });
+  assert.deepEqual(display.bounds, scene.bounds);
+  const geometry = computeBoundsWithRoutes(graph.nodes, graph.edges, graph.wireRoutes);
+  assert.ok(display.bounds.x <= geometry.left && display.bounds.y <= geometry.top);
+  assert.ok(display.bounds.x + display.bounds.width >= geometry.right && display.bounds.y + display.bounds.height >= geometry.bottom);
   assert.match(renderSchematicSvg(graph), new RegExp(`<text class="wire-label"[^>]* x="${edge.labelPoint.x}"`));
 });

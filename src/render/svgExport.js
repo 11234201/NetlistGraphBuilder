@@ -1,5 +1,6 @@
 import { svgElement, svgText, serializeSvgPrimitive } from "./svg_scene_renderer.js";
 import { levelText, pathBoundaryReportLines } from "../contracts/show_path.js";
+import { normalizeWorldBounds } from "../foundation/world_bounds.js";
 
 const EXPORT_CSS = `
 :root { --wire: #64748b; --selected: #c2410c; }
@@ -73,8 +74,8 @@ export function createStandaloneSvg(svgMarkup, path, scope = "", display = {}) {
 }
 
 function appendPathReport(markup, path, scope, display) {
-  const bounds = /viewBox="0 0 (\d+) (\d+)"/.exec(markup);
-  if (!bounds) throw new Error("Show Path SVG requires scene bounds");
+  const viewBox = readSvgViewBox(markup);
+  const bounds = viewBox.bounds;
   const lines = ["Show Path · " + scope, [path.status, ...path.reasons,
     path.nodeIds.size + " nodes", path.edgeIds.size + " wires"].join(" · ")];
   if (display.boundaries) lines.push("Display boundaries: " + display.boundaries.length);
@@ -87,10 +88,28 @@ function appendPathReport(markup, path, scope, display) {
       row.label + " · " + levelText(row) + (!row.reachable && !row.reachabilityUnknown ? " · unreachable" : display.visible && !display.visible.has(row.displayId) ? " · outside Focused" : ""));
     if (rows.length < count) lines.push("Endpoint list truncated at " + rows.length);
   }
-  const width = lines.reduce((w, line) => Math.max(w, 32 + 14 * line.length), Number(bounds[1]));
-  const height = Number(bounds[2]), lineHeight = 19;
-  const text = lines.map((line, i) => svgElement("text", { x: 16, y: height + (i + 1) * lineHeight }, [svgText(line)]));
+  const width = lines.reduce((w, line) => Math.max(w, 32 + 14 * line.length), bounds.width);
+  const lineHeight = 19, bottom = bounds.y + bounds.height;
+  const expanded = normalizeWorldBounds({ ...bounds, width, height: bounds.height + (lines.length + 1) * lineHeight },
+    { code: "svg.export-bounds-invalid" });
+  const text = lines.map((line, i) => svgElement("text", { x: bounds.x + 16, y: bottom + (i + 1) * lineHeight }, [svgText(line)]));
   const report = serializeSvgPrimitive(svgElement("g", { "aria-label": "Show Path", fill: "#213247", "font-size": 13 }, text));
-  return markup.replace(bounds[0], `viewBox="0 0 ${width} ${height + (lines.length + 1) * lineHeight}"`)
+  return markup.replace(viewBox.attribute, `viewBox="${expanded.x} ${expanded.y} ${expanded.width} ${expanded.height}"`)
     .replace(/<\/svg>$/, () => report + "</svg>");
+}
+
+function readSvgViewBox(markup) {
+  const opening = markup.slice(0, markup.indexOf(">") + 1);
+  const match = /\bviewBox\s*=\s*(["'])(.*?)\1/.exec(opening);
+  const values = match?.[2].trim().split(/[\s,]+/);
+  const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+  if (!values || values.length !== 4 || values.some(value => !numeric.test(value))) {
+    throw Object.assign(new Error("Show Path SVG requires a finite scene viewBox"), { code: "svg.export-bounds-invalid" });
+  }
+  const [x, y, width, height] = values.map(Number);
+  const bounds = normalizeWorldBounds({ x, y, width, height }, { code: "svg.export-bounds-invalid" });
+  if (width <= 0 || height <= 0) {
+    throw Object.assign(new Error("Show Path SVG requires positive scene spans"), { code: "svg.export-bounds-invalid" });
+  }
+  return { attribute: match[0], bounds };
 }

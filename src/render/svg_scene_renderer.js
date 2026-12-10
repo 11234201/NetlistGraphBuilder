@@ -1,17 +1,16 @@
+import { getScenePresentationBounds } from "./scene_bounds.js";
+
 const SVG_SCENE_KIND = "svg-scene.v1";
 
 export function createSvgScene(value) {
   if (!value || value.kind !== SVG_SCENE_KIND) throw new Error("Expected an SVG scene");
-  if (!value.bounds || !Number.isFinite(value.bounds.width) || !Number.isFinite(value.bounds.height) ||
-      value.bounds.width < 0 || value.bounds.height < 0) {
-    throw new Error("SVG scene bounds are required");
-  }
+  const bounds = Object.freeze(getScenePresentationBounds(value.bounds));
   if (typeof value.readEdges !== "function" || typeof value.readNodes !== "function") {
     throw new Error("SVG scene requires lazy edge and node readers");
   }
   const scene = {
     ...value,
-    bounds: Object.freeze({ width: value.bounds.width, height: value.bounds.height }),
+    bounds,
     ariaLabel: String(value.ariaLabel || "Diagram"),
     edgeCount: normalizeCount(value.edgeCount, "edgeCount"),
     nodeCount: normalizeCount(value.nodeCount, "nodeCount")
@@ -22,15 +21,15 @@ export function createSvgScene(value) {
 
 export function createProgressiveSvgSceneRenderPlan(scene) {
   const checked = createSvgScene(scene);
-  const width = Math.max(640, Math.ceil(checked.bounds.width));
-  const height = Math.max(420, Math.ceil(checked.bounds.height));
+  const { x, y, width, height } = checked.bounds;
   const background = checked.background?.map(serializeSvgPrimitive).join("") || "";
   return Object.freeze({
     edgeCount: checked.edgeCount,
     nodeCount: checked.nodeCount,
     renderEdges: (start, end) => checked.readEdges(start, end).map(serializeSvgPrimitive),
     renderNodes: (start, end) => checked.readNodes(start, end).map(serializeSvgPrimitive),
-    openSvg: `<svg class="schematic-svg" viewBox="0 0 ${width} ${height}" role="img"${checked.compositedOverview ? ` data-scene-nodes="${checked.nodeCount}"` : ""} aria-label="${escapeAttribute(checked.ariaLabel)}">
+    bounds: checked.bounds,
+    openSvg: `<svg class="schematic-svg" viewBox="${x} ${y} ${width} ${height}" role="img"${checked.compositedOverview ? ` data-scene-nodes="${checked.nodeCount}"` : ""} aria-label="${escapeAttribute(checked.ariaLabel)}">
   <g class="schematic-content">${background}
     <g class="edges">`,
     betweenGroups: `</g><g class="nodes">`,

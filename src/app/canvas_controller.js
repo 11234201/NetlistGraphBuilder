@@ -59,7 +59,7 @@ export function createCanvasController({ state, elements, services, navigatePin,
           services.setSelectedNode(clickedNode.id);
           services.replaceSingleFocusedRoots(nextRoots,
             nextRoots.includes(clickedNode.id) ? clickedNode.id : null);
-          services.setSingleTransform({ x: 0, y: 0, scale: 1 });
+          services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
           services.renderCurrentModuleGraph();
           services.setStatus(nextRoots.includes(clickedNode.id)
             ? `Added Focused root: ${clickedNode.label}`
@@ -208,14 +208,14 @@ export function createCanvasController({ state, elements, services, navigatePin,
     finishCanvasPan(elements.canvas);
     services.wheelGestureController.flush();
     if (state.compare.active) {
-      services.setCompareTransform("left", { x: 0, y: 0, scale: 1 }, false);
-      services.setCompareTransform("right", { x: 0, y: 0, scale: 1 }, false);
+      services.setCompareTransform("left", { x: 0, y: 0, scale: 1 }, false, { fitCurrent: true });
+      services.setCompareTransform("right", { x: 0, y: 0, scale: 1 }, false, { fitCurrent: true });
       services.applyCompareTransforms();
       services.setStatus("Fit both compare views");
       services.recordViewHistory();
       return;
     }
-    services.setSingleTransform({ x: 0, y: 0, scale: 1 });
+    services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitCurrent: true });
     services.applyTransform();
     services.recordViewHistory();
   }

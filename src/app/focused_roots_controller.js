@@ -41,7 +41,7 @@ export function createFocusedRootsController({ state, elements, services }) {
       },
       readGraph: () => state.graph,
       isReady: () => services.singleViewSession.isWorkspaceReady(),
-      resetViewport: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }),
+      resetViewport: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true }),
       rebuild: (callbacks) => services.renderCurrentModuleGraph(callbacks),
       ...options,
       onAccepted: (result) => { services.updateViewControls(); options.onAccepted?.(result); }

@@ -122,7 +122,7 @@ export function createSearchNavigationController({ state, elements, services, co
       dispatch: (command) => services.singleViewSession.dispatch(command),
       readGraph: () => state.graph,
       isReady: () => services.singleViewSession.isWorkspaceReady(),
-      resetViewport: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }),
+      resetViewport: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true }),
       rebuild: (options) => services.renderCurrentModuleGraph(options),
       onRejected: () => services.setStatus("Search target could not be added to Focused roots"),
       onRendered
@@ -153,7 +153,7 @@ export function createSearchNavigationController({ state, elements, services, co
       dispatch: (command) => services.singleViewSession.dispatch(command),
       readGraph: () => state.graph,
       isReady: () => services.singleViewSession.isWorkspaceReady(),
-      resetViewport: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }),
+      resetViewport: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true }),
       rebuild: (options) => services.renderCurrentModuleGraph(options),
       onRejected: () => services.setStatus("Focused root limit reached"),
       onUnchanged: () => {

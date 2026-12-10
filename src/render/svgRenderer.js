@@ -4,6 +4,7 @@ import { RouteSegmentIndex } from "../layout/spatialIndex.js";
 import { createJunctionPathReader, getWireJunctionRadius, WIRE_JUNCTION_RADIUS } from "./wire_junction_display.js";
 import { getWireElbowExtensions } from "./wire_elbow_display.js";
 import { createDisplayScene } from "./display_scene.js";
+import { getScenePresentationBounds, getSchematicPaintBounds, getWirePaintBounds } from "./scene_bounds.js";
 import {
   createProgressiveSvgSceneRenderPlan,
   createSvgScene,
@@ -45,16 +46,38 @@ export function createSchematicScene(graph, options = {}) {
     (showJunctions && !readJunctionPath ? () => WIRE_JUNCTION_RADIUS : getWireJunctionRadius);
   const crossingByEdge = options.wireBridges === false || readJunctionPath ? new Map() : findWireCrossings(wireItems);
   const edgePrimitive = (edge) => createEdgePrimitive(edge, crossingByEdge.get(edge.id) || [], readJunctionPath?.(edge), getJunctionRadius);
-  const bounds = { width: graph.width || 640, height: graph.height || 420 };
+  const worldBounds = options.useWorldBounds === true;
+  const nodeBounds = worldBounds && options.getNodePaintBounds ? new WeakMap() : null;
+  const wireBounds = worldBounds ? new WeakMap() : null;
+  const readNodePaintBounds = nodeBounds && (node => {
+    let bounds = nodeBounds.get(node);
+    if (!bounds) { bounds = options.getNodePaintBounds(node); nodeBounds.set(node, bounds); }
+    return bounds;
+  });
+  const readWirePaintBounds = wireBounds && (wire => {
+    let bounds = wireBounds.get(wire);
+    if (!bounds) { bounds = getWirePaintBounds(wire); wireBounds.set(wire, bounds); }
+    return bounds;
+  });
+  const bounds = worldBounds
+    ? getSchematicPaintBounds(graph, wireItems, { ...options, getNodePaintBounds: readNodePaintBounds || undefined, readWirePaintBounds })
+    : getScenePresentationBounds({ width: graph.width || 640, height: graph.height || 420 });
   const ariaLabel = `${String(graph.moduleDisplayName || "Diagram")} schematic`;
   const background = options.background;
+  const describeNode = readNodePaintBounds
+    ? node => ({ ...options.createDisplayNode(node), paintBounds: readNodePaintBounds(node), readSymbolSpec: () => options.createNodePrimitive(node) })
+    : node => ({ ...options.createDisplayNode(node), readSymbolSpec: () => options.createNodePrimitive(node) });
+  const describeWire = readWirePaintBounds ? edge => {
+    const wire = displayWire(edge, crossingByEdge.get(edge.id), edgePrimitive);
+    wire.paintBounds = readWirePaintBounds(edge);
+    return wire;
+  } : edge => displayWire(edge, crossingByEdge.get(edge.id), edgePrimitive);
   let displayScene;
   const readDisplayScene = options.createDisplayNode && (() => displayScene ??= createDisplayScene({
     bounds, ariaLabel, domainId: options.domainId, layoutProvider: graph.layoutProvider, background,
     wireCrossingStyle: options.wireCrossingStyle,
     nodes: graph.nodes, wireItems,
-    describeNode: node => ({ ...options.createDisplayNode(node), readSymbolSpec: () => options.createNodePrimitive(node) }),
-    describeWire: edge => displayWire(edge, crossingByEdge.get(edge.id), edgePrimitive)
+    describeNode, describeWire
   }));
   return createSvgScene({
     kind: SVG_SCENE_CONTRACT,

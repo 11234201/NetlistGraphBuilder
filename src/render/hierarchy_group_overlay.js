@@ -44,8 +44,8 @@ function nearby(left, right) {
 }
 
 function frame(id, bounds, rootModuleName) {
-  const x = Math.max(0, bounds.left - BOX_PADDING);
-  const y = Math.max(0, bounds.top - LABEL_HEIGHT);
+  const x = bounds.left - BOX_PADDING;
+  const y = bounds.top - LABEL_HEIGHT;
   const width = bounds.right - x + BOX_PADDING;
   const height = bounds.bottom - y + BOX_PADDING;
   const label = [rootModuleName, ...bounds.path].filter(Boolean).join("/");

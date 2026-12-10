@@ -90,9 +90,9 @@ function visibleGeometry(scene, { width, height, projection }) {
   const { x, y, scale } = projection;
   const region = { left: -x / scale, top: -y / scale, width: width / scale, height: height / scale };
   const margin = VIEWPORT_MARGIN_PIXELS / scale;
-  if (region.left <= margin && region.top <= margin &&
-      region.left + region.width + margin >= scene.bounds.width &&
-      region.top + region.height + margin >= scene.bounds.height) {
+  if (region.left - margin <= scene.bounds.x && region.top - margin <= scene.bounds.y &&
+      region.left + region.width + margin >= scene.bounds.x + scene.bounds.width &&
+      region.top + region.height + margin >= scene.bounds.y + scene.bounds.height) {
     return { nodeIndexes: null, wireIndexes: null };
   }
   return getSceneSpatialIndex(scene).queryViewport(region, margin);

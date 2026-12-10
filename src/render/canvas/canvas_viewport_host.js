@@ -20,8 +20,7 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
   const window = document.defaultView;
   const requestFrame = window.requestAnimationFrame.bind(window);
   const cancelFrame = window.cancelAnimationFrame.bind(window);
-  const bounds = Object.freeze({ x: 0, y: 0, width: Math.max(640, Math.ceil(displayScene.bounds.width)),
-    height: Math.max(420, Math.ceil(displayScene.bounds.height)) });
+  const bounds = displayScene.bounds;
   const canvases = ["base", "overlay", "gesture"].map(name => createLayer(document, name));
   const [base, overlay, gesture] = canvases;
   const buffer = document.createElement("canvas");

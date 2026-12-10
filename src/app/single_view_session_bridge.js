@@ -2,7 +2,7 @@ import { snapshotNavigationImport, resolveNavigationImport, projectNavigation, n
 import { normalizeViewQuery } from "../contracts/view_query.js";
 import { graphNodeToObjectRef, occurrenceMatches } from "../domains/netlist/graph_object_refs.js";
 import { createCommandBus } from "../application/command_bus.js";
-import { importViewState, initialViewState, projectViewState, normalizeNetlistLayoutCommand } from "./view_state_import.js";
+import { importViewState, initialViewState, projectViewState, normalizeNetlistLayoutCommand, importArchivedViewport } from "./view_state_import.js";
 import { createViewCommandHandlers } from "../application/view_commands.js";
 import { createViewSessionStore } from "../application/view_session_store.js";
 import { createObjectRef, objectRefKey } from "../contracts/object_ref.js";
@@ -46,7 +46,7 @@ export function createSingleViewSessionBridge({
   }
 
   function project(session, graph = currentGraph(), displayed = state.graph) {
-    initialState = Object.freeze({ viewport: session.viewport, layoutPolicy: session.layoutPolicy,
+    initialState = Object.freeze({ viewport: session.viewport, viewportFrame: session.viewportFrame, layoutPolicy: session.layoutPolicy,
       presentationPolicy: session.presentationPolicy, overrides: session.overrides });
     state.showPath = session.showPath;
     projectViewState(state, session);
@@ -156,6 +156,11 @@ export function createSingleViewSessionBridge({
         ...(showPath?.enabled && s.viewMode === "search-first" ? { viewMode: "whole" } : {}) })));
     },
     sessions, importNavigation, refreshNavigation, importQuery, readQuery, readState, importState,
+    importViewport(value, { onWarning } = {}) {
+      const { warning, ...patch } = importArchivedViewport(value);
+      if (warning) { try { onWarning?.(warning); } catch { /* Logging cannot block camera recovery. */ } }
+      return importState(patch);
+    },
     isWorkspaceReady: () => Boolean(state.graph && state.singleWorkspaceIdentity),
     resetNavigation() {
       initialQuery = normalizeViewQuery({ ...readQuery(), viewMode: "whole" });

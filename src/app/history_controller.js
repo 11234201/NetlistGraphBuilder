@@ -17,14 +17,19 @@ import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_p
 import { findGraphNetEdges, findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { activePresentationPolicy, comparePresentationPolicies, comparePresentationPolicy, scopedPresentationPolicy } from "./netlist_presentation_scope.js";
+import { createHistoryViewportRestore } from "./history_viewport_restore.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createHistoryController({ state, elements, services, refreshCompareSelection = services.applyCompareHighlights }) {
+export function createHistoryController({ state, elements, services, refreshCompareSelection = services.applyCompareHighlights,
+  reframeMountedViewports = () => {} }) {
   let nextViewTransactionId = 1;
   let nextRestoreId = 1;
   let activeRestoreId = 0;
   let unchangedContinuation = null;
+  const restoreCameraFrames = createHistoryViewportRestore({ readDocumentContext: () => ({ documentId: state.document?.documentId,
+    documentRevision: state.document?.sourceRevision }),
+    logProcess: (...args) => services.logProcess(...args) });
   const transactions = createViewHistoryTransaction({
     before() {
       unchangedContinuation = null;
@@ -89,7 +94,7 @@ export function createHistoryController({ state, elements, services, refreshComp
     restoreViewHistoryEntry(result.entry, result.history);
   }
 
-  function restoreViewHistoryEntry(entry, nextHistory) {
+  function restoreViewHistoryEntry(entry, nextHistory, { archive = false } = {}) {
     const view = entry.kind === "compare" && entry.compare ? "compare" : "single";
     const modules = state.document?.model?.modules;
     if (modules) {
@@ -102,6 +107,7 @@ export function createHistoryController({ state, elements, services, refreshComp
         return;
       }
     }
+    entry = restoreCameraFrames(entry, view, { archive });
     const previousHistory = state.viewHistory;
     const restoreDocument = state.document;
     if (nextHistory) state.viewHistory = nextHistory;
@@ -153,7 +159,8 @@ export function createHistoryController({ state, elements, services, refreshComp
       elements.coneDepthInput.value = String(state.coneDepth);
       elements.faninDepthInput.value = String(state.faninDepth);
       elements.fanoutDepthInput.value = String(state.fanoutDepth);
-      services.singleViewSession.importState({ overrides: entry.overrides || null, viewport: entry.transform });
+      services.singleViewSession.importState({ overrides: entry.overrides || null, viewport: entry.transform,
+        viewportFrame: entry.viewportFrame });
       const workspaceMatches = () => Boolean(
         !state.compare.singleWorkspaceInvalidated && state.graph &&
         state.singleWorkspaceIdentity === previousWorkspaceIdentity &&
@@ -186,6 +193,7 @@ export function createHistoryController({ state, elements, services, refreshComp
       applyPresentation();
       const canReuseWorkspace = workspaceMatches();
       if (canReuseWorkspace && JSON.stringify(previousPolicy || {}) === JSON.stringify(state.presentationPolicy || {})) {
+        reframeMountedViewports();
         finishRestore();
         return;
       }
@@ -300,6 +308,7 @@ export function createHistoryController({ state, elements, services, refreshComp
     }
     if (stagePresentation) applyPresentation();
     if (canReuseWorkspace && JSON.stringify(previousPolicies) === JSON.stringify(comparePresentationPolicies(state))) {
+      reframeMountedViewports();
       services.renderCompareOutputOptions(services.getCompareModule("left"), services.getCompareModule("right"));
       services.renderStats();
       services.renderDiagnostics();
@@ -402,6 +411,7 @@ export function createHistoryController({ state, elements, services, refreshComp
 
   function noteViewCommandDispatch(command, result) {
     if (command?.recordHistory === false) return;
+    if (result?.viewportFrameOnly) return;
     if (!result || result.rejected || !Object.values(result.effects || {}).some(Boolean)) return;
     const sessionId = command?.sessionId;
     const previous = state.pendingViewCommandMetadata;
@@ -461,7 +471,7 @@ export const historyPorts = Object.freeze({
     "nodePositions", "nodeSizes", "occurrenceContext", "pendingViewCommandMetadata",
     "presentationPolicy", "restoringViewHistory", "scene", "searchQuery", "searchResults",
     "selectedNet", "selectedNodeId", "showAliases", "singleWorkspaceIdentity", "sourceIdentity", "timing", "timingBadgeChoices",
-    "timingBadgePositions", "timingDisplayPolicy", "transform", "useFanoutHubs", "viewHistory",
+    "timingBadgePositions", "timingDisplayPolicy", "transform", "viewportFrame", "useFanoutHubs", "viewHistory",
     "viewMode", "workspaceArtifactCache"
   ],
   elements: [

@@ -33,7 +33,11 @@
 
 ### layout-policy
 
-signed bounds 的基础契约由 `foundation/world_bounds.js` 拥有，显式矩形优先、旧 extent 仍按零原点解释。`layoutValidator.js` 继续检查逻辑与物理路由，不能以负坐标为由关闭 bounds 校验。`getReframedViewportTransform` 是尚待工作区接通的共享投影基础，非法 frame 抛出有界诊断，由拥有挂载/恢复生命周期的边界记录原异常；零尺寸容器需延迟转换。阶段状态及正式启用条件见[自由画布计划](plans/signed_world_coordinates_and_canvas_plan.md)。
+signed bounds 的基础契约由 `foundation/world_bounds.js` 拥有，显式矩形优先、旧 extent 仍按零原点解释。`layoutValidator.js` 继续检查逻辑与物理路由，不能以负坐标为由关闭 bounds 校验。`getReframedViewportTransform` 经 `workspace_viewport.js` 接入共享挂载边界，非法 frame 抛出有界诊断，由拥有挂载/恢复生命周期的边界记录原异常；零尺寸容器延迟转换。阶段状态及正式启用条件见[自由画布计划](plans/signed_world_coordinates_and_canvas_plan.md)。
+
+内容 bounds 或后端改变时跳动先核对 canonical transform 与 viewportFrame 是否同次读取/提交，不能复制 Compare raw transform。两侧联动使用相同 CSS 平移量、相同倍率比例和归一化指针锚点；到缩放边界时取两侧共同 factor。`viewport_zoom.js` 允许超出手动范围的有效 camera 连续向范围内缩放，不能把 reframe 后的小 raw scale 强行拉回 0.25。LOD 使用实际 CSS 倍率。
+
+旧档有 camera、缺 frame 与坏 frame 必须区分：前者重建旧参考，后者记录 `viewport.frame-invalid` warning 并只 Fit camera。挂载前 pending Fit 的新档同时省略 camera/frame，恢复时直接 Fit；内存历史保留 null 意图，不能误走 legacy。普通手势回到 identity 不等于显式 Fit。Session operation 为 `session.restore`，历史为 `history.restore`，细节保留原始 `details.error`。浏览器专项 `NGB_SIGNED_SECTIONS=gate,session node tests/e2e/signed_coordinates_e2e.mjs` 核对同尺寸/异尺寸恢复、坏档、Log 详情及下载 JSONL；完整阶段矩阵见上述计划。
 
 ```sh
 node --test tests/unit/signed_world_bounds.test.js tests/unit/viewport_reframe.test.js tests/unit/layout-workspace.test.js

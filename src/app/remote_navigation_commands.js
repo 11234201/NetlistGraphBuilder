@@ -162,8 +162,8 @@ export function createNavigationCommands(services) {
       return {index:read().historyIndex,moduleName:read().moduleName};
     }
     if (group === "viewport") {
-      const apply = next => a.runViewHistoryTransaction({label:name},() => {
-        if (view.side) { a.setCompareTransform(view.side,next); a.applyCompareTransforms(); }
+      const apply = (next, gesture) => a.runViewHistoryTransaction({label:name},() => {
+        if (view.side) { a.setCompareTransform(view.side,next,undefined,gesture); a.applyCompareTransforms(); }
         else { a.setSingleTransform(next); a.applyTransform(); }
         a.commitViewHistory();
       });

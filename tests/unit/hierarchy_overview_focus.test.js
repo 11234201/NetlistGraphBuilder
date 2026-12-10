@@ -43,7 +43,7 @@ test("glue focus replaces its roots and selection after candidate mount inside o
   assert.deepEqual(focus.objectRefs.map(ref => ref.localId), ["x", "y"]);
   assert.deepEqual(focus.activeObjectRef.occurrencePath, ["top_occurrence"]);
   assert.deepEqual(selection, { type: "selection.set", objectRef: focus.activeObjectRef });
-  assert.deepEqual(viewport, { type: "viewport.set", viewport: { x: 0, y: 0, scale: 1 } });
+  assert.deepEqual(viewport, { type: "viewport.set", viewport: { x: 0, y: 0, scale: 1 }, viewportFrame: null });
 });
 
 test("Compare glue focus stages its side and records a failed mount without moving the peer", async () => {

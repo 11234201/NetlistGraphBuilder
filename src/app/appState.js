@@ -9,6 +9,7 @@ import { resolveFocusedRootState } from "./focusedSelection.js";
 import { createViewHistory } from "./viewHistory.js";
 import { createWorkspaceArtifactCache } from "./workspaceArtifactCache.js";
 import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
+import { normalizeViewportFrame } from "../foundation/viewport_frame.js";
 
 export function hasLoadedDesignSource(state) {
   return Boolean(state?.currentSource || state?.sourceFiles?.length);
@@ -29,6 +30,7 @@ export function createAppState(layoutPolicy) {
     scene: null,
     singleWorkspaceIdentity: null,
     transform: { x: 0, y: 0, scale: 1 },
+    viewportFrame: null,
     selectedNodeId: null,
     selectedNet: null,
     viewMode: "whole",
@@ -92,6 +94,7 @@ export function createCompareState(syncSettings) {
       left: { x: 0, y: 0, scale: 1 },
       right: { x: 0, y: 0, scale: 1 }
     },
+    viewportFrames: { left: null, right: null },
     ...normalizeCompareSyncSettings(syncSettings),
     layout: "horizontal",
     selectedName: null,
@@ -215,6 +218,7 @@ export function restoreCompareWorkspace(state, leftModuleName, rightModuleName, 
       left: { ...fresh.transforms.left },
       right: { ...fresh.transforms.right }
     },
+    viewportFrames: cloneCompareViewportFrames(fresh.viewportFrames),
     nodePositions: cloneSideMaps(fresh.nodePositions),
     nodeSizes: cloneSideMaps(fresh.nodeSizes),
     graphOverrides: {
@@ -268,6 +272,7 @@ function cloneCompareAdjustments(compare) {
       left: { ...compare.transforms.left },
       right: { ...compare.transforms.right }
     },
+    viewportFrames: cloneCompareViewportFrames(compare.viewportFrames),
     nodePositions: cloneSideMaps(compare.nodePositions),
     nodeSizes: cloneSideMaps(compare.nodeSizes),
     graphOverrides: {
@@ -300,6 +305,11 @@ function cloneCompareAdjustments(compare) {
 
 function cloneSideMaps(value) {
   return { left: new Map(value.left), right: new Map(value.right) };
+}
+
+function cloneCompareViewportFrames(value) {
+  return Object.fromEntries(["left", "right"].map(side => [side,
+    value?.[side] == null ? value?.[side] : normalizeViewportFrame(value[side])]));
 }
 
 function cloneRecord(value = {}) {

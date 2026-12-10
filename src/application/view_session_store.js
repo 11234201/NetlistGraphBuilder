@@ -2,6 +2,7 @@ import { normalizeShowPath } from "../contracts/show_path.js";
 import { createObjectRef, isObjectRef, objectRefKey } from "../contracts/object_ref.js";
 import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
 import { normalizeViewQuery } from "../contracts/view_query.js";
+import { normalizeViewportFrame, sameViewportFrames } from "../foundation/viewport_frame.js";
 
 function requireId(value, label) {
   if (typeof value !== "string" || value.length === 0) throw new Error(`${label} is required`);
@@ -32,7 +33,11 @@ export function createViewSession(value) {
     layoutPolicy: normalizeRecord(value.layoutPolicy, "layoutPolicy"),
     presentationPolicy: normalizeRecord(value.presentationPolicy, "presentationPolicy"),
     overrides: immutableSnapshot(value.overrides || null),
-    viewport: normalizeViewport(value.viewport)
+    viewport: normalizeViewport(value.viewport),
+    // undefined is an internal pending legacy import; a fresh session uses null.
+    viewportFrame: Object.hasOwn(value, "viewportFrame")
+      ? value.viewportFrame == null ? value.viewportFrame : immutableSnapshot(normalizeViewportFrame(value.viewportFrame))
+      : null
   });
 }
 
@@ -80,13 +85,16 @@ export function createViewSessionStore(initialSessions = []) {
       return session;
     },
     update,
-    updateViewport(sessionId, viewport) {
+    updateViewport(sessionId, viewport, options = {}) {
       const previous = sessions.get(sessionId);
       if (!previous) throw new Error(`Unknown view session: ${sessionId}`);
       const normalized = normalizeViewport(viewport);
-      return sameViewport(previous.viewport, normalized)
+      const viewportFrame = Object.hasOwn(options, "viewportFrame")
+        ? options.viewportFrame === null ? null : immutableSnapshot(normalizeViewportFrame(options.viewportFrame))
+        : previous.viewportFrame;
+      return sameViewport(previous.viewport, normalized) && sameViewportFrames(previous.viewportFrame, viewportFrame)
         ? previous
-        : update(sessionId, () => ({ viewport: normalized }), { invalidateComputation: false });
+        : update(sessionId, () => ({ viewport: normalized, viewportFrame }), { invalidateComputation: false });
     },
     close(sessionId) {
       const previous = sessions.get(sessionId);

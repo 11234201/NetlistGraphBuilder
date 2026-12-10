@@ -1,10 +1,30 @@
 import { getViewportHost } from "../ui/viewport_host.js";
 import { createWorkspaceCanvasBackend } from "./workspace_canvas_backend.js";
 import { prepareSvgWorkspace, prepareWorkspaceCandidate } from "./workspace_candidate_render.js";
+import { prepareWorkspaceViewport } from "./workspace_viewport.js";
 
-export function createWorkspacePresentation({ createCanvasHost, readPreference, readViewportData, logProcess, onBackendReplacement }) {
+export function createWorkspacePresentation({ createCanvasHost, readPreference, readViewportData, commitViewportData, logProcess, onBackendReplacement }) {
   const canvas = createWorkspaceCanvasBackend({ createHost: createCanvasHost, readPreference, logProcess });
   const committed = new WeakMap();
+
+  function hasMounted(target) {
+    const record = committed.get(target);
+    return Boolean(record?.element && target.firstElementChild === record.element);
+  }
+
+  function preserveViewportMetadata(target) {
+    const backendExists = Boolean(target.dataset && Object.hasOwn(target.dataset, "renderBackend"));
+    const backend = target.dataset?.renderBackend;
+    const inspectExists = Object.hasOwn(target, "__ngbViewportInspect"), inspect = target.__ngbViewportInspect;
+    return () => {
+      if (target.dataset) {
+        if (backendExists) target.dataset.renderBackend = backend;
+        else delete target.dataset.renderBackend;
+      }
+      if (inspectExists) target.__ngbViewportInspect = inspect;
+      else delete target.__ngbViewportInspect;
+    };
+  }
 
   function markSvg(target, graph) {
     canvas.release(target);
@@ -22,17 +42,62 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
     });
   }
 
-  async function prepareSvg(side, isCurrent) {
+  function prepareViewport(target, workspace) {
+    if (!commitViewportData) return null;
+    const calculate = () => prepareWorkspaceViewport(readViewportData(target), workspace, target.getBoundingClientRect());
+    const initial = calculate();
+    if (!initial) return null;
+    let current, previous, changed = false;
+    return { ...initial,
+      preflight() {
+        previous = readViewportData(target);
+        current = calculate();
+      },
+      commit() {
+        if (!previous) { previous = readViewportData(target); current = calculate(); }
+        if (!current) return;
+        changed = true;
+        commitViewportData(target, current.viewport, current.viewportFrame);
+        getViewportHost(target)?.setTransform(current.viewport);
+      },
+      rollback() {
+        if (!changed) return;
+        commitViewportData(target, previous.transform, previous.viewportFrame, { restore: true });
+        changed = false;
+      }
+    };
+  }
+
+  async function prepareSvg(side, isCurrent, camera = prepareViewport(side.target, side.workspace)) {
     const presentation = await prepareSvgWorkspace(side, isCurrent);
-    return presentation && { ...presentation, activate: () => markSvg(side.target, side.workspace.graph) };
+    let suspended, previous, restoreMetadata, activated = false;
+    return presentation && { ...presentation, preflight: () => camera?.preflight(),
+      commit: () => camera?.commit(),
+      rollback() {
+        camera?.rollback();
+        if (!activated) return;
+        suspended?.rollback();
+        if (previous) committed.set(side.target, previous);
+        else committed.delete(side.target);
+        restoreMetadata();
+      },
+      finalize: () => suspended?.finalize(),
+      activate() {
+        previous = committed.get(side.target);
+        restoreMetadata = preserveViewportMetadata(side.target);
+        suspended = canvas.suspend(side.target);
+        activated = true;
+        markSvg(side.target, side.workspace.graph);
+      } };
   }
 
   function stage(sides, isCurrent, onError, options = {}) {
     if (options.allowProgressiveSvg && sides.every(({ target, workspace }) =>
-      !canvas.hasCanvas(target) && !canvas.usesCanvas(workspace, options.preference))) return {};
+      !hasMounted(target) && !canvas.hasCanvas(target) && !canvas.usesCanvas(workspace, options.preference))) return {};
     return prepareWorkspaceCandidate(sides, isCurrent, onError, { prepare: async (side, isCurrent) => {
       const { target, workspace } = side;
       const { transform, context } = readViewportData(target);
+      const camera = prepareViewport(target, workspace);
       const fallback = async (_workspace, stillMounted) => {
         const presentation = await prepareWorkspaceCandidate([side], stillMounted, undefined, { prepare: prepareSvg });
         if (presentation?.install()) onBackendReplacement(target);
@@ -40,11 +105,22 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
       const prepared = await canvas.prepare(target, workspace, { ...options, isCurrent, fallback,
         isMountCurrent() {
           const current = readViewportData(target);
-          return target.isConnected && current.isDisplayed && current.context.documentId === context.documentId;
+          return target.isConnected && current.isDisplayed && ["documentId", "documentRevision", "sessionId", "unitId"]
+            .every(key => current.context[key] === context[key]);
         },
-        transform: side.transform || transform, context: { ...context, ...options.context, ...side.context } });
-      if (!prepared) return isCurrent() ? prepareSvg(side, isCurrent) : null;
-      return { ...prepared, activate() {
+        transform: camera?.viewport || side.transform || transform, context: { ...context, ...options.context, ...side.context } });
+      if (!prepared) return isCurrent() ? prepareSvg(side, isCurrent, camera) : null;
+      const previous = committed.get(target);
+      let restoreMetadata;
+      return { ...prepared, preflight: () => camera?.preflight(),
+        commit: () => camera?.commit(), rollback() {
+          camera?.rollback();
+          prepared.rollback?.();
+          if (previous) committed.set(target, previous);
+          else committed.delete(target);
+          restoreMetadata?.();
+        }, activate() {
+        restoreMetadata = preserveViewportMetadata(target);
         prepared.activate();
         committed.set(target, { graph: workspace.graph, element: target.firstElementChild });
       } };
@@ -52,12 +128,12 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
   }
 
   return Object.freeze({
-    stage, markSvg, release: canvas.release,
-    shouldStage: (target, workspace, preference) => canvas.hasCanvas(target) || canvas.usesCanvas(workspace, preference),
+    stage, markSvg, prepareViewport, release: canvas.release,
+    shouldStage: (target, workspace, preference) => hasMounted(target) || canvas.hasCanvas(target) || canvas.usesCanvas(workspace, preference),
     needsBackend: ({ target, workspace }, preference) => canvas.hasCanvas(target) !== canvas.usesCanvas(workspace, preference),
     isMounted(target, graph) {
       const record = committed.get(target);
-      return Boolean(record?.element && record.graph === graph && target.firstElementChild === record.element);
+      return Boolean(record?.graph === graph && hasMounted(target));
     },
     backend: target => canvas.hasCanvas(target) ? "canvas" : "svg"
   });

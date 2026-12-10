@@ -81,6 +81,29 @@ test("DisplayScene snapshots shared nested fields once per immutable scene", () 
   assert.deepEqual(createDisplayScene(options).nodes[0].signalSpan.range, [7, 0]);
 });
 
+test("DisplayScene owns validated immutable numeric paint rectangles without sharing mutable metadata", () => {
+  const nodeBounds = { x: -300, y: -200, width: 600, height: 400 };
+  const wireBounds = Object.freeze({ x: -500, y: -400, width: 1000, height: 800 });
+  const nodeMetadata = { range: [3, 0] };
+  const scene = createDisplayScene({ bounds: { x: -1000, y: -1000, width: 2000, height: 2000 },
+    nodes: [{ id: "n", x: -100, y: -100, width: 100, height: 80, paintBounds: nodeBounds, signalSpan: nodeMetadata }],
+    wireItems: [{ id: "w", points: [{ x: -200, y: -100 }, { x: -100, y: -100 }], paintBounds: wireBounds }] });
+  assert.notEqual(scene.nodes[0].paintBounds, nodeBounds);
+  assert.notEqual(scene.wireItems[0].paintBounds, wireBounds, "external frozen objects are still copied");
+  assert.deepEqual(scene.nodes[0].paintBounds, nodeBounds);
+  assert.deepEqual(scene.wireItems[0].paintBounds, wireBounds);
+  nodeBounds.x = 999; nodeMetadata.range[0] = 999;
+  assert.equal(scene.nodes[0].paintBounds.x, -300);
+  assert.equal(scene.nodes[0].signalSpan.range[0], 3);
+  assert.throws(() => { scene.nodes[0].paintBounds.x = 999; }, TypeError);
+  assert.throws(() => { scene.wireItems[0].paintBounds.width = 999; }, TypeError);
+  for (const paintBounds of [{ x: null, y: 0, width: 1, height: 1 }, { x: 0, y: 0, width: -1, height: 1 },
+    { x: 1e308, y: 0, width: 1e308, height: 1 }, { x: NaN, y: 0, width: 1, height: 1 }]) {
+    assert.throws(() => createDisplayScene({ bounds: { width: 640, height: 420 }, wireItems: [],
+      nodes: [{ id: "n", x: 0, y: 0, width: 100, height: 80, paintBounds }] }), { code: "render.display-scene-invalid" });
+  }
+});
+
 test("bus adapter rail, common lead and branch taps retain separate SVG hits", () => {
   const graph = { ...geometry(), edges: [], nodes: [{ id: "join", kind: "wiring", gateKind: "join",
     label: "Join", x: 20, y: 20, width: 24, height: 20, busWidth: 4,

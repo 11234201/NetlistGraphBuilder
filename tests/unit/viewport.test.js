@@ -115,7 +115,7 @@ test("pan and client conversion use viewBox-to-viewport scale", () => {
   );
   assert.equal(
     formatViewportTransform({ x: 1.23456, y: 7.89123, scale: 1.23456 }),
-    "scale(1.235) translate(1 6.392)"
+    `scale(1.23456) translate(1 ${7.89123 / 1.23456})`
   );
 });
 
@@ -126,7 +126,10 @@ test("viewport transform keeps large-canvas translation operands near graph coor
     scale: 895.678
   });
 
-  assert.equal(transform, "scale(895.678) translate(-20537.508 -61998.805)");
+  const [scale, x, y] = /^scale\(([^)]+)\) translate\(([^ ]+) ([^)]+)\)$/.exec(transform).slice(1).map(Number);
+  assert.equal(scale, 895.678);
+  assert.ok(Math.abs(x * scale + 18394994.186) < 1e-8);
+  assert.ok(Math.abs(y * scale + 55530965.356) < 1e-8);
   assert.doesNotMatch(transform, /18394994|55530965/);
 });
 

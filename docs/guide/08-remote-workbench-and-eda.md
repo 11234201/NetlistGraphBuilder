@@ -232,4 +232,6 @@ set reply [::ngb::Cmd $state --page p1 design add {/work/run/macro cells.v}]
 
 `layout spacing` 仅接受 `--cell <值>`；已移除无实际路由消费者的 `--wire`。
 
+`viewport get` 的 viewBox 可包含负原点。`viewport pan` 仍以 CSS 像素为增量，`viewport zoom` 仍以倍率比例缩放，`--at` 为目标容器内的 CSS 坐标。Compare 同步开启时，另一侧采用相同屏幕增量/倍率和相对锚点；到边界时取两侧共同可执行的比例，不复制 raw transform。相机重投影后的小 raw scale 可继续平滑缩放，不会跳回旧下限。
+
 > 下一章：[9. Process Log、终端日志、推荐工作流与常见问题](09-logging-workflows-and-faq.md)

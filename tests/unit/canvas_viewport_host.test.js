@@ -15,6 +15,32 @@ function displayScene(count = 1) {
   return createDisplayScene({ bounds: { width, height: 420 }, ariaLabel: "Workspace schematic", nodes, wireItems: [] });
 }
 
+test("signed Canvas bounds preserve projection and hits at each DPR without allocating the empty world area", () => {
+  for (const dpr of [1, 1.25, 1.5, 2]) {
+    const env = browser({ width: 1000, height: 500, dpr });
+    const scene = createDisplayScene({ bounds: { x: -1200, y: -800, width: 1000, height: 500 },
+      nodes: [{ id: "negative", x: -1100, y: -700, width: 200, height: 200, symbolSpec: svgElement("g") }], wireItems: [] });
+    const host = createCanvasViewportHost({ ...env, displayScene: scene });
+    env.flush();
+    assert.deepEqual(host.getContentBounds(), scene.bounds);
+    assert.equal(host.inspect().visibleNodeCount, 1);
+    for (let index = 0; index < 50; index++) {
+      const world = { x: -1090 + (index % 10) * 18, y: -690 + Math.floor(index / 10) * 35 };
+      const screen = host.sceneToScreen(world.x, world.y);
+      const restored = host.screenToScene(screen.x, screen.y);
+      assert.ok(Math.abs(restored.x - world.x) < 1e-8 && Math.abs(restored.y - world.y) < 1e-8);
+      assert.deepEqual(host.hitTest(screen.x, screen.y), { kind: "node", nodeId: "negative" });
+    }
+    for (const canvas of env.canvases) assert.deepEqual([canvas.width, canvas.height], [1000 * dpr, 500 * dpr]);
+    // This viewport contains the old zero-origin extent, but no signed content.
+    // Its culling fast path must compare the scene's actual four sides.
+    host.setTransform({ x: -1200, y: -800, scale: 1 });
+    env.flush();
+    assert.equal(host.inspect().visibleNodeCount, 0);
+    host.dispose();
+  }
+});
+
 function browser({ width = 640, height = 420, dpr = 1, missingContext = false } = {}) {
   const frames = new Map(), canvases = [];
   let time = 0, handle = 0, resize, media;

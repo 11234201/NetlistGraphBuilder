@@ -35,11 +35,11 @@ export function createViewControlsController({ state, elements, services }) {
       if (side) {
         services.compareViewSessions.setShowPath(side, null);
         services.compareViewSessions.dispatch(side, { type: "view.mode.set", viewMode: HIERARCHY_OVERVIEW_MODE });
-        services.compareViewSessions.dispatch(side, { type: "viewport.set", viewport });
+        services.compareViewSessions.dispatch(side, { type: "viewport.set", viewport, viewportFrame: null });
       } else {
         services.singleViewSession.setShowPath(null);
         services.setSingleViewMode(HIERARCHY_OVERVIEW_MODE);
-        services.setSingleTransform(viewport);
+        services.setSingleTransform(viewport, { fitNext: true });
       }
     }
   });
@@ -88,7 +88,7 @@ export function createViewControlsController({ state, elements, services }) {
     services.setStatus(message);
     return executeViewEffects({ ...modeResult, effects: mergeViewEffects(rootsResult?.effects, modeResult?.effects) }, {
       requireReady: true, isReady: () => services.singleViewSession.isWorkspaceReady(),
-      beforeCompute: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }),
+      beforeCompute: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true }),
       compute: (options) => services.renderCurrentModuleGraph(options),
       onCommitted: () => {
         if (mode === "focused" && !state.selectedNodeId && state.coneRootNodeId) services.setSelectedNode(state.coneRootNodeId);
@@ -143,7 +143,7 @@ export function createViewControlsController({ state, elements, services }) {
       services.setStatus("Whole compare modules");
       return executeViewEffects({ effects }, {
         requireReady: true, isReady: () => services.compareViewSessions.isWorkspaceReady(),
-        beforeCompute: () => { for (const side of ["left", "right"]) services.setCompareTransform(side, { x: 0, y: 0, scale: 1 }, false); },
+      beforeCompute: () => { for (const side of ["left", "right"]) services.setCompareTransform(side, { x: 0, y: 0, scale: 1 }, false, { fitNext: true }); },
         compute: ({ onRendered, ...callbacks }) => services.renderCompareGraphs({ ...callbacks, onCommitted: onRendered }),
         render: updateViewControls
       });
@@ -181,7 +181,7 @@ export function createViewControlsController({ state, elements, services }) {
       shouldCompute: Boolean(focused && result?.effects?.layout),
       requireReady: focused,
       isReady: () => state.compare.active ? services.compareViewSessions.isWorkspaceReady() : services.singleViewSession.isWorkspaceReady(),
-      beforeCompute: () => { if (!state.compare.active) services.setSingleTransform({ x: 0, y: 0, scale: 1 }); },
+      beforeCompute: () => { if (!state.compare.active) services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true }); },
       compute: (options) => {
         if (!state.compare.active) services.renderCurrentModuleGraph(options);
         else { const { onRendered, ...callbacks } = options; services.renderCompareGraphs({ ...callbacks, onCommitted: onRendered }); }

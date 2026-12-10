@@ -200,7 +200,10 @@ export function buildModuleWorkspace(options) {
     layout: (graph) => layoutWorkspaceGraphAutomatically(graph, {
       layoutProvider, layoutPolicy, signal: options.signal, jobId: options.jobId
     }),
-    applyOverrides: (autoGraph) => applyWorkspaceOverrides(autoGraph, { layoutPolicy, nodePositions, nodeSizes }),
+    applyOverrides: (autoGraph) => {
+      if (options.signal?.aborted) throw Object.assign(new Error("Workspace request was cancelled"), { name: "AbortError" });
+      return applyWorkspaceOverrides(autoGraph, { layoutPolicy, nodePositions, nodeSizes });
+    },
     createScene: (graph, request) => workspaceScene(graph, request.presentationPolicy, reuseScene, request.onSceneFailure)
   }, options);
   const finalize = (result) => {

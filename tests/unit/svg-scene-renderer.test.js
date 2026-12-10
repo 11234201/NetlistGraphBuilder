@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { getNetlistNodePaintBounds } from "../../src/domains/netlist/netlist_paint_bounds.js";
 import { getNodeOverrideGeometry } from "../../src/layout/positionedRouting.js";
 import { createSchematicScene } from "../../src/render/svgRenderer.js";
 import { createNetlistScene, renderSchematicSvg } from "../../src/domains/netlist/netlist_scene.js";
@@ -99,7 +100,8 @@ test("generic renderer rejects raw SVG fragments", () => {
 
 test("Netlist presentation injection preserves legacy node geometry and markup", () => {
   const legacy = renderSvgScene(createNetlistScene(graph));
-  const injected = renderSvgScene(createSchematicScene(graph, { createNodePrimitive: createNetlistNodePrimitive }));
+  const injected = renderSvgScene(createSchematicScene(graph, { createNodePrimitive: createNetlistNodePrimitive,
+    getNodePaintBounds: getNetlistNodePaintBounds, useWorldBounds: true }));
 
   assert.equal(injected, legacy);
 });

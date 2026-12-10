@@ -30,6 +30,7 @@ Compare 配置行仅在对比时显示，位于画布上方；Focused roots 与 
 - 支持鼠标滚轮以指针为中心缩放，支持按住空白区域拖拽平移。
 - 支持一键适配视口（`Fit view`），支持选中对象后一键居中放大（Inspector 的 `Zoom to selection` / 快捷键 `F`）。
 - 支持将当前视图导出为自包含的离线 SVG 文件。
+- 画布将世界坐标、内容范围和视口分开，X 向右、Y 向下。内容范围改变或切换 SVG/Canvas 时保留当前屏幕映射与实际阅读倍率；显式 `Fit view` 才适配内容。面板 resize 保持容器中心的世界点及倍率。导出使用完整内容范围，包含负原点与外伸标签。
 - Netlist 默认以总线呈现多比特连接。`Connections` 可切换至逐位视图，细节预算用尽时保留紧凑连接与可用范围。Single 和 Compare 独立保存设置，模式切换纳入视图历史。`Gate symbols` 改变物理引脚侧向时，工作台同时提交新的外形、引脚命中区和走线。几何相同的切换复用可用布局。
 - AnchorLayered/ELK 的完整物理接线在实际分支处画连接点。一个线组可以包含多个分别连通的分量，无点交叉表示不连接。其它线网经过连接点附近时保留小断口，避免误读。Single、Compare 与导出一致。旧图或连接归属不完整、有歧义的几何保留跨线桥。
 - input/output 成组排列使用独立的紧凑空隙，保留实际节点高度、标签、命中区及与普通 cell 的防重叠间距。可以合法逐 pin 对齐时减少折线；不能保证所有多负载或拥挤布局都水平直连。
@@ -38,7 +39,7 @@ Compare 配置行仅在对比时显示，位于画布上方；Focused roots 与 
 - 支持切换 `AnchorLayered` 和 `ELK`。默认采用 `AnchorLayered`，失败时可尝试一次 `ELK`。主动取消或 ELK 最终失败后结束本次操作。异步布局与渐进式分批渲染通过底部状态栏汇报进度。
 - 大规模模块不再采用结构分组折叠（group collapse/expand），统一通过完整图（Whole）、搜索优先（Search-first）或局部聚焦（Focused）管理加载与可见范围。
 - Settings 中的 Renderer 可选择 Auto、SVG 或 Canvas 2D。Auto 在 Whole 视图超过 2,000 个节点或 15,000 个物理线段时使用 Canvas 2D，两侧 Compare 按各自规模选择。Canvas 不可用时自动回退 SVG。两种后端使用同一份原理图几何导出 SVG。
-- 当缩放倍率低于阈值（`0.65`）时，输入、输出及 Focused 边界端口名称保持可见；引脚名称、线网标签、单元实例名、元信息与时序文字可自动隐藏，放大后恢复。Single 与 Compare 使用同一规则，手势期间仍允许临时简化文字。
+- 当实际 CSS px / 世界单位倍率低于 `0.65` 时，输入、输出及 Focused 边界端口名称保持可见；引脚名称、线网/抽头标签、单元实例名、元信息与时序文字隐藏，放大后恢复。低于 `0.25` 的 overview 同时隐藏 cell 标题，保留端口主名。Single、Compare 与两后端使用同一规则，手势期间仍允许临时简化文字。
 - `Adjust` 及节点拖拽、尺寸、实例显示属性与引脚方向编辑仅供 Debug。URL 显式加入 `?debug=1` 并重新打开页面后，显示 `Debug: Adjust`；默认页面隐藏并禁止编辑。开关不写入 Session/Golden，旧档覆盖仍可恢复与重置。UI、控制器和远程 `adjust` 命令使用同一能力门禁；远程默认返回 `DEBUG_REQUIRED`。
 - `AnchorLayered` 与 `ELK` 下的手工校准均采用“自动布局基底 + 手动覆盖（override）”混合机制：未移动的节点保持原自动布局坐标，被移动节点的关联导线自动执行正交避障重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向与不布线 net 覆盖；Compare 中同时作用于 A/B。
 - Debug 手工校准模式支持网格吸附（Grid snap）以及与相邻引脚的水平（$Y$ 轴）对齐吸附，便于快速将导线调整为水平直连或简洁短折线。
@@ -80,7 +81,7 @@ Single 支持跨模块搜索以下五类对象；Compare 的搜索范围为已 `
 ### 4. Compare 作用域
 
 - A/B 为稳定身份：A 对应上方或左侧，B 对应下方或右侧；`Split` 只改变分屏方向。配置草稿在 `Apply` 后生效，Inspector 标明实际选中对象所属侧与模块。
-- 两侧分别保存 roots、选择、视口和实例覆盖。`Sync pan / zoom` 联动平移和缩放，`Center match on click` 在选择对象时居中对侧当前图中的同名对象，`Sync Focus roots` 联动匹配 cell 的根操作。三个开关各自生效。
+- 两侧分别保存 roots、选择、视口和实例覆盖。`Sync pan / zoom` 联动相同 CSS 平移增量和相同实际倍率变化比例，指针锚点按容器归一化位置对应；工具栏无指针时各用中心。任一侧到缩放边界时两侧共同停止该方向，Fit 分别适配各侧内容。`Center match on click` 在选择对象时居中对侧当前图中的同名对象，`Sync Focus roots` 联动匹配 cell 的根操作。三个开关各自生效。
 - `Focused` 以活动侧为起点，Fanin/Fanout 深度为两侧共享设置；`Whole` 清除两侧 roots 和 Output cone，`Fit view` 适配两侧，`Reset view overrides` 清除两侧覆盖。
 - `File > Export SVG` 与 `Save Golden` 仅在 Single 可用；加载 Golden 会退出 Compare 并恢复对应的 Single 工作区。
 - `Save Golden` 只保存恢复所需的身份、节点几何、覆盖与视图设置。以 `?debug=1` 打开页面后，可显式选择 `File > Save Golden diagnostics` 附加导线几何、质量比较、完整差异和 SVG 快照；无需开启 Adjust。远程 `golden save --diagnostics` 使用相同 Debug 门禁，默认拒绝并返回 `DEBUG_REQUIRED`。旧 v1～v5 完整存档仍可加载，普通保存不影响独立 SVG 导出。

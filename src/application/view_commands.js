@@ -2,6 +2,8 @@ import { isObjectRef, objectRefKey } from "../contracts/object_ref.js";
 import { DEFAULT_FOCUSED_VIEW_POLICY, normalizeMaximumRoots } from "../foundation/view_policy.js";
 import { areStructuredValuesEqual } from "../foundation/structured_value.js";
 import { normalizeViewDepth } from "../contracts/view_query.js";
+import { normalizeViewportFrame, sameViewportFrames } from "../foundation/viewport_frame.js";
+import { svgViewportComponents } from "../foundation/viewport.js";
 
 const NO_EFFECTS = Object.freeze({ query: false, layout: false, render: false, viewport: false, persist: false });
 
@@ -75,7 +77,8 @@ export function createViewCommandHandlers({
           activeFocusedRootRef: null,
           selectedObjectRef: null,
           overrides: null,
-          viewport: { x: 0, y: 0, scale: 1 }
+          viewport: { x: 0, y: 0, scale: 1 },
+          viewportFrame: null
         },
         effects: computeEffects({ query: true, layout: true, render: true, viewport: true, persist: true })
       };
@@ -168,13 +171,19 @@ export function createViewCommandHandlers({
       if (!command.sessionId) throw new Error(`${command.type} requires sessionId`);
       const viewport = requireViewport(command.viewport);
       const current = sessions.require(command.sessionId);
-      if (sameViewport(current.viewport, viewport)) {
+      const viewportFrame = Object.hasOwn(command, "viewportFrame")
+        ? command.viewportFrame === null ? null : normalizeViewportFrame(command.viewportFrame)
+        : current.viewportFrame;
+      const viewportChanged = !sameViewport(current.viewport, viewport);
+      if (!viewportChanged && sameViewportFrames(current.viewportFrame, viewportFrame)) {
         return { session: current, rejected: null, effects: NO_EFFECTS };
       }
       return {
-        session: sessions.updateViewport(command.sessionId, viewport),
+        session: sessions.updateViewport(command.sessionId, viewport,
+          Object.hasOwn(command, "viewportFrame") ? { viewportFrame } : {}),
         rejected: null,
-        effects: computeEffects({ viewport: true, persist: true })
+        viewportFrameOnly: !viewportChanged,
+        effects: computeEffects({ viewport: viewportChanged, persist: true })
       };
     },
     "layout.policy.set": (command) => withSession(command, (session) => {
@@ -244,6 +253,7 @@ function requireViewport(value) {
   if (!Object.values(viewport).every(Number.isFinite) || viewport.scale <= 0) {
     throw new Error("Command requires a finite positive viewport");
   }
+  svgViewportComponents(viewport);
   return viewport;
 }
 

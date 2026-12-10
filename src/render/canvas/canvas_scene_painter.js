@@ -1,14 +1,9 @@
 import { createCanvasPrimitivePainter } from "./canvas_primitive_painter.js";
+export { getViewportDetailLevel as getCanvasDetailLevel } from "../../foundation/viewport_detail.js";
 
 const REGISTER_KIND = /^(?:dff|sdff|register|latch)/i;
 const PIN_MARKER = /(?:^|\s)(?:pin-dot|pin-bubble)(?:\s|$)/;
 const COMPARE_CLASS = Object.freeze({ matched: "is-compare-match", unmatched: "is-compare-unmatched" });
-
-export function getCanvasDetailLevel(scale) {
-  if (scale < 0.25) return "overview";
-  if (scale < 0.65) return "middle";
-  return "full";
-}
 
 export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
   const primitives = createCanvasPrimitivePainter(theme, Path);
@@ -25,7 +20,8 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
 
   function drawNode(context, node, detail, compareKind) {
     colors ??= theme.readOverview();
-    if (detail === "overview") {
+    const primaryPort = node.kind === "input" || node.kind === "output" || node.kind === "focus-input" || node.kind === "focus-output";
+    if (detail === "overview" && !primaryPort) {
       context.fillStyle = colors[compareKind] || nodeColor(node, colors);
       context.fillRect(node.x, node.y, node.width, node.height);
       return;

@@ -22,6 +22,7 @@ import { createSourceIdentity } from "../persistence/source_identity.js";
 import { normalizeSingleViewMode } from "./singleViewMode.js";
 import { writeTimingLog } from "./timing_match_log.js";
 import { remapHistoryAfterAppend } from "./viewHistory.js";
+import { restoreSessionCameraAndRouting } from "./session_view_restore.js";
 
 function formatImportedTimingCount({ instanceCount, pathCount }) {
   return `${instanceCount} instance(s)${pathCount ? ` · ${pathCount} critical path(s)` : ""}`;
@@ -324,12 +325,9 @@ export function createInputController({ state, elements, services, restoreCompar
       elements.coneDepthInput.value = String(state.coneDepth);
       elements.faninDepthInput.value = String(state.faninDepth);
       elements.fanoutDepthInput.value = String(state.fanoutDepth);
-      if (restore?.unroutedNets) services.setSingleOverrides({
-        nodePositions: state.nodePositions,
-        nodeSizes: state.nodeSizes,
-        graphOverrides: { ...state.graphOverrides, unroutedNets: restore.unroutedNets }
-      });
-      if (restore?.transform) services.setSingleTransform(restore.transform);
+      restoreSessionCameraAndRouting(restore, { bridge: services.singleViewSession, setOverrides: services.setSingleOverrides,
+        overrides: { nodePositions: state.nodePositions, nodeSizes: state.nodeSizes, graphOverrides: state.graphOverrides },
+        logProcess: services.logProcess, documentId: state.document.documentId, documentRevision: state.document.sourceRevision, moduleName: firstModule.name });
       const completion = new Promise((resolve, reject) => services.renderCurrentModuleGraph({
         signal,
         readyMessage,

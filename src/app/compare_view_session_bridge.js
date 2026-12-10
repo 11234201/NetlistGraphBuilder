@@ -2,7 +2,7 @@ import { snapshotNavigationImport, resolveNavigationImport, projectNavigation, n
 import { graphNodeToObjectRef, objectRefToNodeId as refToNodeId } from "../domains/netlist/graph_object_refs.js";
 import { createViewSessionStore } from "../application/view_session_store.js";
 import { createCommandBus } from "../application/command_bus.js";
-import { importViewState, initialViewState, compareSideViewState, projectCompareViewState, normalizeNetlistLayoutCommand } from "./view_state_import.js";
+import { importViewState, initialViewState, compareSideViewState, projectCompareViewState, normalizeNetlistLayoutCommand, importArchivedViewport } from "./view_state_import.js";
 import { createViewCommandHandlers } from "../application/view_commands.js";
 import { createObjectRef } from "../contracts/object_ref.js";
 import { hasProjectedValueChange } from "../foundation/structured_value.js";
@@ -197,6 +197,11 @@ export function createCompareViewSessionBridge({
       project(side, sessions.update(s.sessionId, () => ({ showPath })));
     },
     sessions, ensure, replaceRoots, dispatch, refreshNavigation, importState, readState: ensure,
+    importViewport(side, value, { onWarning } = {}) {
+      const { warning, ...patch } = importArchivedViewport(value);
+      if (warning) { try { onWarning?.(warning); } catch { /* Logging cannot block camera recovery. */ } }
+      return importState(side, patch);
+    },
     isWorkspaceReady: () => Boolean(!state.compare.layoutAbortController && state.compare.workspaceIdentity && state.compare.graphs?.left && state.compare.graphs?.right),
     resetState() {
       pendingNavigation.clear();
@@ -301,6 +306,7 @@ function findGraphNetNode(graph, localId) {
 
 function ensureProjectionContainers(compare) {
   compare.transforms ||= { left: { x: 0, y: 0, scale: 1 }, right: { x: 0, y: 0, scale: 1 } };
+  compare.viewportFrames ||= { left: null, right: null };
   compare.nodePositions ||= { left: new Map(), right: new Map() };
   compare.nodeSizes ||= { left: new Map(), right: new Map() };
   compare.graphOverrides ||= {

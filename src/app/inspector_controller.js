@@ -302,9 +302,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function rerenderPreservingView(selectedNodeId, options = {}) {
-    const previousTransform = { ...state.transform };
     services.renderCurrentModuleGraph(options);
-    services.setSingleTransform(previousTransform);
     services.setSelectedNode(selectedNodeId, undefined, retainedSingleNodeSelection(
       services.singleViewSession, state.fullGraph, state.graph, selectedNodeId));
     services.applyTransform();
@@ -316,7 +314,7 @@ export function createInspectorController({ state, elements, services, netRoutin
 export const inspectorPorts = Object.freeze({
   state: [
     "calibrationMode", "compare", "currentModule", "design", "fullGraph", "graph", "nodeSizes",
-    "occurrenceContext", "timing", "timingBadgeChoices", "timingBadgePositions", "transform"
+    "occurrenceContext", "timing", "timingBadgeChoices", "timingBadgePositions"
   ],
   elements: [
     "compareMount", "details", "diagnostics", "leftMount", "moduleAttributes", "rightMount", "stats"
@@ -325,7 +323,7 @@ export const inspectorPorts = Object.freeze({
     "applyCompareTransforms", "applyTransform", "clamp", "compareViewSessions",
     "getEdgeCenter", "getNodeInstance", "isEditableNodeProperty", "commitViewHistory",
     "renderCompareGraphs", "renderCurrentModuleGraph", "setCompareTransform", "setSelectedNode",
-    "setSingleTransform", "setStatus", "singleViewSession", "updateCellDefinitionControls", "updateCompareOverrides",
+    "setStatus", "singleViewSession", "updateCellDefinitionControls", "updateCompareOverrides",
     "updateSingleOverrides", "updateViewControls"
   ]
 });

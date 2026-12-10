@@ -25,7 +25,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     options = services.bindViewHistoryCallbacks(options);
     const candidate = options.presentationCandidate;
     const navigation = options.navigationCandidate;
-    const staged = candidate || options.commitPath || navigation;
+    const staged = candidate || options.commitPath || navigation || presentation?.isMounted?.(elements.mount, state.graph);
     const previousIdentity = state.singleWorkspaceIdentity;
     const request = services.renderGeneration.begin();
     const onCancelled = options.onCancelled;
@@ -174,7 +174,11 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     if (renderOptions.adjusted) renderOptions = services.bindViewHistoryCallbacks(renderOptions, "onMounted");
     const request = services.renderGeneration.current();
     const isCurrent = () => request.isCurrent() && !renderOptions.signal?.aborted && renderOptions.isCurrent?.() !== false;
+    const staged = presentation && (renderOptions.adjusted || presentation.shouldStage(mount, { graph, scene: renderOptions.scene }));
+    const camera = !renderOptions.alreadyMounted && !staged
+      ? presentation?.prepareViewport?.(mount, { graph, scene: renderOptions.scene }) : null;
     const finishMount = () => {
+      camera?.commit();
       renderOptions.onMounted?.();
       mounted?.(mount);
     };
@@ -184,7 +188,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       finishMount();
       return { cancelled: false };
     }
-    if (presentation && (renderOptions.adjusted || presentation.shouldStage(mount, { graph, scene: renderOptions.scene }))) {
+    if (staged) {
       const prepared = await presentation.stage([{ target: mount, workspace: { graph, scene: renderOptions.scene } }],
         isCurrent, undefined, { ...renderOptions, renderSignal: request.signal,
           context: { requestId: request.id } });
@@ -260,7 +264,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     }
     state.layoutFallbackFromProviderId = null;
     state.layoutProviderId = provider.id;
-    services.setSingleTransform({ x: 0, y: 0, scale: 1 });
+    services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
     if (state.compare.active) services.renderCompareGraphs();
     else renderCurrentModuleGraph();
     services.persistSession();

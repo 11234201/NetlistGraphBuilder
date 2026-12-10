@@ -4,6 +4,7 @@ import { cloneGraphOverrides } from "../domains/netlist/graph_overrides.js";
 import { normalizeSingleViewMode } from "./singleViewMode.js";
 import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
 import { comparePresentationPolicies } from "./netlist_presentation_scope.js";
+import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
 
 import { createHistoryOperations } from "../foundation/view_history.js";
 export { createViewHistory, DEFAULT_VIEW_HISTORY_LIMIT } from "../foundation/view_history.js";
@@ -36,6 +37,7 @@ export function createViewHistoryEntry(state, metadata = {}, selectedObjectRef =
     selectedNet: state.selectedNet || null,
     ...(selectedObjectRef && { selectedObjectRef }),
     transform: normalizeTransform(state.transform),
+    ...(state.viewportFrame !== undefined ? { viewportFrame: state.viewportFrame } : {}),
     presentationPolicy: state.presentationPolicy ? { ...state.presentationPolicy } : null,
     overrides: snapshotOverrides(state),
     compare: state.compare?.active ? {
@@ -75,6 +77,8 @@ export function createViewHistoryEntry(state, metadata = {}, selectedObjectRef =
         left: normalizeTransform(state.compare.transforms?.left),
         right: normalizeTransform(state.compare.transforms?.right)
       },
+      ...(state.compare.viewportFrames ? { viewportFrames: Object.fromEntries(["left", "right"]
+        .filter(side => state.compare.viewportFrames[side] !== undefined).map(side => [side, state.compare.viewportFrames[side]])) } : {}),
       overrides: {
         left: snapshotSideOverrides(state.compare, "left"),
         right: snapshotSideOverrides(state.compare, "right")
@@ -150,6 +154,7 @@ function cloneEntry(entry = {}) {
     selectedNet: entry.selectedNet || null,
     ...(entry.selectedObjectRef && { selectedObjectRef: cloneObjectRefs([entry.selectedObjectRef])[0] }),
     transform: normalizeTransform(entry.transform),
+    ...(Object.hasOwn(entry, "viewportFrame") ? { viewportFrame: immutableSnapshot(entry.viewportFrame) } : {}),
     presentationPolicy: entry.presentationPolicy ? { ...entry.presentationPolicy } : null,
     overrides: cloneOverrides(entry.overrides),
     compare: entry.compare ? {
@@ -194,6 +199,7 @@ function cloneEntry(entry = {}) {
         left: normalizeTransform(entry.compare.transforms?.left),
         right: normalizeTransform(entry.compare.transforms?.right)
       },
+      ...(entry.compare.viewportFrames ? { viewportFrames: immutableSnapshot(entry.compare.viewportFrames) } : {}),
       overrides: {
         left: cloneOverrides(entry.compare.overrides?.left),
         right: cloneOverrides(entry.compare.overrides?.right)

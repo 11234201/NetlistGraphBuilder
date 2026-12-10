@@ -1,5 +1,6 @@
 import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
 import { readonlyCollection } from "../foundation/readonly_collection.js";
+import { getScenePresentationBounds } from "./scene_bounds.js";
 
 export const DISPLAY_SCENE_KIND = "display-scene.v1";
 const EMPTY_ARRAY = Object.freeze([]);
@@ -19,7 +20,7 @@ export function createDisplayScene({ bounds, ariaLabel, domainId, layoutProvider
   const edgeIdLists = new WeakMap();
   const scene = {
     kind: DISPLAY_SCENE_KIND,
-    bounds: Object.freeze({ width: dimension(bounds?.width, "scene width"), height: dimension(bounds?.height, "scene height") }),
+    bounds: Object.freeze(displayBounds(bounds)),
     ariaLabel: String(ariaLabel || "Diagram"),
     domainId: domainId || null,
     layoutProvider: layoutProvider || null,
@@ -30,6 +31,11 @@ export function createDisplayScene({ bounds, ariaLabel, domainId, layoutProvider
   };
   Object.defineProperty(scene, "indexes", { get: () => getDisplaySceneIndexes(scene) });
   return Object.freeze(scene);
+}
+
+function displayBounds(value) {
+  try { return getScenePresentationBounds(value); }
+  catch (cause) { throw Object.assign(sceneError("scene bounds are invalid"), { cause }); }
 }
 
 export function getDisplaySceneIndexes(scene) {
@@ -74,9 +80,10 @@ function freezeIndex(index) {
 }
 
 function createDisplayNode(value, fieldSnapshots) {
-  const { readSymbolSpec, symbolSpec, ports = EMPTY_ARRAY, busTaps = EMPTY_ARRAY, ...node } = value;
+  const { readSymbolSpec, symbolSpec, ports = EMPTY_ARRAY, busTaps = EMPTY_ARRAY, paintBounds, ...node } = value;
   validateBox(node, `node ${node.id}`);
   snapshotFields(node, fieldSnapshots);
+  if (paintBounds !== undefined) node.paintBounds = snapshotPaintBounds(paintBounds, `node ${node.id} paint`);
   node.ports = ports.length ? Object.freeze(ports.map(port => {
     validatePoint(port, `node ${node.id} pin ${port.pinName}`);
     return Object.freeze(snapshotFields({ ...port }, fieldSnapshots));
@@ -92,9 +99,10 @@ function createDisplayNode(value, fieldSnapshots) {
 
 function createDisplayWire(value, fieldSnapshots, edgeIdLists) {
   const { readPaintSpec, paintSpec, points, paintPoints, labelPoint, junctionPoints = EMPTY_ARRAY, bridgeArcs = EMPTY_ARRAY,
-    arrowPoints = EMPTY_ARRAY, logicalEdgeIds, sharedEdgeIds, ...wire } = value;
+    arrowPoints = EMPTY_ARRAY, logicalEdgeIds, sharedEdgeIds, paintBounds, ...wire } = value;
   if (!Array.isArray(points) || points.length < 2) throw sceneError(`wire ${wire.id} requires at least two points`);
   snapshotFields(wire, fieldSnapshots);
+  if (paintBounds !== undefined) wire.paintBounds = snapshotPaintBounds(paintBounds, `wire ${wire.id} paint`);
   wire.points = snapshotPoints(points, `wire ${wire.id}`);
   wire.paintPoints = paintPoints ? snapshotPoints(paintPoints, `wire ${wire.id} paint`) : wire.points;
   wire.labelPoint = labelPoint ? snapshotPoint(labelPoint, `wire ${wire.id} label`) : null;
@@ -105,6 +113,13 @@ function createDisplayWire(value, fieldSnapshots, edgeIdLists) {
   wire.sharedEdgeIds = snapshotIds(sharedEdgeIds, edgeIdLists) || EMPTY_ARRAY;
   lazyPrimitive(wire, "paintSpec", readPaintSpec, paintSpec);
   return Object.freeze(wire);
+}
+
+function snapshotPaintBounds(value, context) {
+  if (!value) return value;
+  const bounds = { x: value.x, y: value.y, width: value.width, height: value.height };
+  validateBox(bounds, context);
+  return Object.freeze(bounds);
 }
 
 function snapshotIds(ids, cache) {

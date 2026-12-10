@@ -59,7 +59,7 @@ test("a new domain viewport discards pending legacy gestures on the shared canva
     assert.equal(f.listeners.size, 0);
     stale({ pointerId: 1, clientX: 100, clientY: 80 }); f.wheel.flush();
     assert.deepEqual(f.read(), { x: 0, y: 0, scale: 1 }, "unpainted old input must be discarded");
-    assert.equal(painted, "scale(3) translate(33.333 16.667)");
+    assert.equal(painted, "scale(3) translate(33.333333333333336 16.666666666666668)");
   }
 });
 

@@ -207,6 +207,8 @@ Netlist 的 `netlist_symbol_strategy.js` 按原始类型、算子来源、已验
 
 Netlist Scene 提供惰性的 `readDisplayScene()`。`DisplayScene` 冻结布局坐标与命中语义，节点符号、导线绘制数据和 SVG 使用同一套惰性图元。渐进 SVG 挂载与 SVG 导出继续使用原有分段读取接口。`SceneSpatialIndex` 按图元尺寸分级，每项只登记其中心格。可视区和点击查询按各档图元的最大半宽、半高扩展候选范围，再验证实际几何。重叠时依次考虑总线抽头、引脚、节点和导线。
 
+Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_bounds.js` 集中计算最小 640×420 呈现矩形和留白；显式原点围绕内容扩张，不强制包括世界原点。Netlist 的 `netlist_paint_bounds.js` 按同一 presentationPolicy，用共享 caption、operator text、timing 和 pin 描述补足实际绘制包络，不提前读取惰性符号或挂载 DOM；被抑制的 operatorInfo 继续走真实的普通单元展示。Canvas 对领域产生的 `textLength` / `spacingAndGlyphs` 在文本锚点处缩放，保持 SVG 拟合语义。索引的候选范围包括 paintBounds，精确命中仍检查本体或中心线；空间记录数量不随空白面积增加。SVG、Canvas Host、culling 与独立导出消费同一矩形，Show Path 报告接在真实 bottom。
+
 ---
 
 ### 6. `src/timing/`
@@ -255,6 +257,12 @@ Netlist Scene 提供惰性的 `readDisplayScene()`。`DisplayScene` 冻结布局
 - **不可变会话快照與事务化视图历史（`viewHistoryTransaction.js`）**：`ViewSession` 中的策略与手工覆盖均为深冻结的不可变快照（含嵌套 `Map` / `Set`），任何状态修改必须经过 store 命令更新。复合视图操作通过 `viewHistoryTransaction` 在最外层操作完成时一次性提交单条历史快照。
 - **启动协议与持久化边界（`startupController.js` & `src/persistence/`）**：`startupController.js` 通过注入的处理器按序执行 `Cell Config`、网表、时序、目标模块与初始聚焦动作，相关的编解码器统一收敛于 `src/persistence/`。Node.js、Python 与 Windows 启动器仅提供本地回环（`127.0.0.1`）静态资源服务、参数校验与 `/__ngb_startup__.json` 清单传输，绝不在服务端复制前端业务算法。
 - **工作台界面偏好与视口桥接**：`contracts/workbench_ui_preferences.js` 定义面板开关、宽度与页签的规范化契约；`persistence/ui_preferences_codec.js` 处理版本化编解码，`platform/ui_preferences_storage.js` 封装 `localStorage`，`app/ui_preferences.js` 负责默认值与失败报告。该存储与网表 session、Cell Config、Golden、ViewHistory 分离，不保存网表或新增领域状态。`app/workbench_viewport_bridge.js` 将 shell 尺寸调整桥接到既有 Single/Compare 会话的 `viewport.set`，不记录视图历史、不重新布局。
+
+`viewportFrame` v1 是 camera transform 的参考元数据：`{version:1,viewBox:{x,y,width,height},viewportSize:{width,height}}`，size 为 CSS px，不含 DPR/client 偏移。transform/frame 经同一 `viewport.set` 原子更新；frame-only 更新不推进 computationRevision、不进入布局缓存或新增用户历史。Session、内存历史、已有 Compare 快照和配对记忆保存有效 frame；模块工作区仍不记 camera，普通 Golden 加载仍 Fit。
+
+`app/workspace_viewport.js` 在挂载前按同次 canonical transform/frame 计算重投影，`workspace_presentation.js` 负责两侧 preflight、安装、camera 提交与失败回滚。旧 Canvas Host 保留到完整事务 finalize，后侧失败可恢复前侧 Host、注册、frame 与 camera。已有有效工作区的 SVG 替换也在 detached 候选中按原预算分批生成，完成安装后才发布产物；首幅没有旧有效图时继续可见渐进，取消可以清除首幅 partial。Single/Compare 请求依据匹配当前 graph 的已完成挂载保留旧状态，过期请求不发布 frame。历史复用已挂载工作区时也经同一重投影入口；Cell Config、spacing 和 Timing 刷新不再另写旧 raw transform。新模块/未来 Scene 的 Fit 意图为内部 null，不能在旧 Host 仍挂载时捕获成旧 frame；显式当前画布 Fit 才直接捕获当前参考。
+
+旧存档有 camera、缺 frame 时，明确的 archive 导入边界保存内部 undefined 意图，待目标几何就绪后按旧零原点 extent 解释；普通运行期 transform 导入不会被误当旧档。异步挂载前的 pending Fit 在内存历史中保留 null；持久化时同时省略对应 camera/frame，两者都缺失的恢复直接 Fit。普通手势即使回到数值 identity 也不改变参考，只有显式 Fit/reset 意图可以更新参考。未知版本或坏 frame 只将 camera 回退 Fit，Session / 历史的拥有边界以 `viewport.frame-invalid` warning 记录原异常，其它有效状态继续恢复。`session_view_restore.js` 与 `history_viewport_restore.js` 分别拥有这些兼容导入；纯 frame/投影函数不写日志。
 - **工作台装配**：`app/workbench_ui_bootstrap.js` 组合 shell、Inspector、上下文展示与视口适配，通过窄查询、订阅及回调接入既有会话；UI 新增状态留在各控制器或界面偏好契约中，不扩大 legacy ports 或将全局 state 传入新控制器。
 
 ---

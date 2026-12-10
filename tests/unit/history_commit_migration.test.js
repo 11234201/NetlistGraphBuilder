@@ -14,8 +14,13 @@ import { createSingleWorkspaceIdentity, createCompareWorkspaceIdentity } from ".
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
+import { createViewportFrame } from "../../src/foundation/viewport_frame.js";
+import { sanitizeLogDetails } from "../../src/foundation/log_details.js";
+import { comparePathSnapshot } from "../../src/app/sessionState.js";
+import { restoreSessionCameraAndRouting } from "../../src/app/session_view_restore.js";
+import { decodeSessionSnapshot, encodeSessionSnapshot } from "../../src/persistence/session_codec.js";
 
-function setup(t, { compare = false } = {}) {
+function setup(t, { compare = false, reframeMountedViewports } = {}) {
   const callbacks = new Map();
   let nextTimer = 0;
   t.mock.method(globalThis, "setTimeout", (callback) => {
@@ -79,13 +84,16 @@ function setup(t, { compare = false } = {}) {
       selectNet: (netName) => selection.handleSingleNetSelection(netName)
     }
   }, { get: (target, key) => key in target ? target[key] : noOp });
+  const content = { setAttribute: noOp };
+  const svg = { viewBox: { baseVal: { x: 0, y: 0, width: 1000, height: 600 } },
+    querySelector: () => content, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 600 }) };
   const elements = new Proxy({ moduleBackButton: {}, moduleForwardButton: {},
     canvas: { classList: { toggle: noOp } }, mount: {
-      classList: { toggle: noOp }, querySelector: () => ({ setAttribute: noOp })
+      classList: { toggle: noOp }, querySelector: selector => selector === "svg" ? svg : content
     }
   }, { get: (target, key) => target[key] ||= {} });
-  persistence = createSessionPersistenceController({ state, elements, services });
-  history = createHistoryController({ state, elements, services });
+  persistence = createSessionPersistenceController({ state, elements, services, readComparePath: () => comparePathSnapshot(state) });
+  history = createHistoryController({ state, elements, services, reframeMountedViewports });
   commands = createStateCommandsController({ state, elements, services });
   selection = createSelectionNavigationController({ state, elements, services });
   singleViewSession.importQuery({});
@@ -110,6 +118,8 @@ function setup(t, { compare = false } = {}) {
 
 test("session saving neither appends history nor consumes pending command metadata", (t) => {
   const h = setup(t);
+  h.singleViewSession.dispatch({ type: "viewport.set", viewport: h.state.transform,
+    viewportFrame: createViewportFrame({ x: -120, y: -240, width: 900, height: 600 }, { width: 1200, height: 700 }) });
   h.commands.setSingleTransform({ x: 13, y: 8, scale: 2 });
   const pending = h.state.pendingViewCommandMetadata;
   assert.ok(pending);
@@ -390,6 +400,174 @@ test("Back and Forward cannot reactivate an old callback when its history identi
   assert.equal(JSON.stringify(h.state.viewHistory), before);
 });
 
+test("a canonical camera frame update creates no pending user history or layout work", t => {
+  const h = setup(t), before = h.state.viewHistory.entries.length;
+  const viewportFrame = createViewportFrame({ x: -120, y: -240, width: 900, height: 600 }, { width: 1200, height: 700 });
+  const result = h.singleViewSession.dispatch({ type: "viewport.set", viewport: h.state.transform, viewportFrame });
+  assert.equal(result.viewportFrameOnly, true);
+  assert.equal(h.state.pendingViewCommandMetadata, null);
+  assert.equal(h.state.viewHistory.entries.length, before);
+  assert.equal(h.layouts(), 0);
+  h.persistence.persistSession(); h.flushStorage();
+  assert.deepEqual(h.writes.at(-1).value.viewportFrame, viewportFrame);
+});
+
+for (const compare of [false, true]) test(`${compare ? "Compare" : "Single"} asynchronous reset snapshots retain Fit intent before the new Scene mounts`, t => {
+  const h = setup(t, { compare });
+  const frame = createViewportFrame({ x: -120, y: -240, width: 900, height: 600 }, { width: 1200, height: 700 });
+  const viewport = { x: 30, y: -40, scale: 1.5 };
+  if (compare) for (const side of ["left", "right"]) h.compareViewSessions.dispatch(side,
+    { type: "viewport.set", viewport, viewportFrame: frame });
+  else h.singleViewSession.dispatch({ type: "viewport.set", viewport, viewportFrame: frame });
+  h.history.recordViewHistory({ label: "Before pending reset" });
+  h.history.runViewHistoryTransaction({ label: "Pending view computation" }, () => {
+    h.commands.setSingleFocusedDepths(4, 5);
+    if (compare) {
+      for (const side of ["left", "right"]) h.compareViewSessions.dispatch(side,
+        { type: "viewport.set", viewport: { x: 0, y: 0, scale: 1 }, viewportFrame: null });
+      h.services.renderCompareGraphs({});
+    } else {
+      h.commands.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
+      h.services.renderCurrentModuleGraph({});
+    }
+  });
+  const pending = h.state.viewHistory.entries.at(-1);
+  if (compare) assert.deepEqual(pending.compare.viewportFrames, { left: null, right: null });
+  else assert.equal(pending.viewportFrame, null);
+  assert.ok(h.renderRequests.length > 0, "the first computation is still pending when history captures the reset");
+  h.history.restoreViewHistoryEntry(pending);
+  assert.equal(compare ? h.compareViewSessions.readState("left").viewportFrame : h.singleViewSession.readState().viewportFrame, null);
+  assert.deepEqual(h.logs, [], "a pending in-memory Fit is not an invalid archive warning");
+  h.completeRender();
+  assert.equal(h.state.restoringViewHistory, false);
+  assert.deepEqual(h.logs, []);
+});
+
+for (const compare of [false, true]) test(`${compare ? "Compare path" : "Single"} saves and restores pending progressive Fit without a legacy camera or warning`, t => {
+  const h = setup(t, { compare });
+  const frame = createViewportFrame({ x: -120, y: -240, width: 900, height: 600 }, { width: 1200, height: 700 });
+  const viewport = { x: 30, y: -40, scale: 1.5 };
+  h.singleViewSession.dispatch({ type: "viewport.set", viewport, viewportFrame: frame });
+  if (compare) {
+    for (const side of ["left", "right"]) h.compareViewSessions.dispatch(side,
+      { type: "viewport.set", viewport, viewportFrame: frame });
+    h.compareViewSessions.setShowPath("left", { enabled: true, starts: ["cell:u"], ends: [] });
+  }
+  h.history.runViewHistoryTransaction({ label: "Progressive reset" }, () => {
+    h.commands.setSingleFocusedDepths(4, 5);
+    if (compare) {
+      h.compareViewSessions.dispatch("left", { type: "viewport.set", viewport: { x: 0, y: 0, scale: 1 }, viewportFrame: null });
+      h.services.renderCompareGraphs({});
+    } else {
+      h.commands.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
+      h.services.renderCurrentModuleGraph({});
+    }
+  });
+  assert.ok(h.renderRequests.length, "the progressive render has not completed");
+  h.persistence.persistSession(); h.flushStorage();
+  const saved = decodeSessionSnapshot(encodeSessionSnapshot(h.writes.at(-1).value));
+  if (compare) {
+    assert.equal(Object.hasOwn(saved.comparePathView.compare.transforms, "left"), false);
+    assert.equal(Object.hasOwn(saved.comparePathView.compare.viewportFrames, "left"), false);
+    assert.deepEqual(saved.comparePathView.compare.transforms.right, viewport);
+    assert.deepEqual(saved.comparePathView.compare.viewportFrames.right, frame);
+    h.compareViewSessions.dispatch("left", { type: "viewport.set", viewport, viewportFrame: frame });
+    h.history.restoreViewHistoryEntry(saved.comparePathView, undefined, { archive: true });
+    assert.deepEqual(h.compareViewSessions.readState("left").viewport, { x: 0, y: 0, scale: 1 });
+    assert.equal(h.compareViewSessions.readState("left").viewportFrame, null);
+    assert.deepEqual(h.compareViewSessions.readState("right").viewportFrame, frame);
+  } else {
+    assert.equal(Object.hasOwn(saved, "transform"), false);
+    assert.equal(Object.hasOwn(saved, "viewportFrame"), false);
+    h.singleViewSession.dispatch({ type: "viewport.set", viewport, viewportFrame: frame });
+    restoreSessionCameraAndRouting(saved, { bridge: h.singleViewSession, logProcess: h.services.logProcess });
+    assert.deepEqual(h.singleViewSession.readState().viewport, { x: 0, y: 0, scale: 1 });
+    assert.equal(h.singleViewSession.readState().viewportFrame, null);
+  }
+  assert.deepEqual(h.logs, [], "absence of an unmounted camera is a valid fresh Fit intent");
+  // The actual presentation commit supplies the first usable reference; a later
+  // autosave can then persist this camera and its frame together.
+  const command = { type: "viewport.set", viewport: { x: 0, y: 0, scale: 1 }, viewportFrame: frame, recordHistory: false };
+  if (compare) { h.compareViewSessions.dispatch("left", command); h.completeRender(); }
+  else h.singleViewSession.dispatch(command);
+  h.persistence.persistSession(); h.flushStorage();
+  const mounted = h.writes.at(-1).value;
+  assert.deepEqual(compare ? mounted.comparePathView.compare.viewportFrames.left : mounted.viewportFrame, frame);
+  assert.deepEqual(compare ? mounted.comparePathView.compare.transforms.left : mounted.transform, command.viewport);
+  assert.deepEqual(h.logs, []);
+});
+
+for (const compare of [false, true]) test(`${compare ? "Compare" : "Single"} archive null frame remains a scoped invalid-frame warning`, t => {
+  const h = setup(t, { compare }), entry = createViewHistoryEntry(h.state);
+  if (compare) {
+    entry.compare.viewportFrames = { ...entry.compare.viewportFrames,
+      right: createViewportFrame({ x: 0, y: 0, width: 900, height: 600 }, { width: 1200, height: 700 }) };
+    h.state.compare.workspaceIdentity = createCompareWorkspaceIdentity(h.state);
+  } else h.state.singleWorkspaceIdentity = createSingleWorkspaceIdentity(h.state);
+  h.history.restoreViewHistoryEntry(entry, undefined, { archive: true });
+  assert.equal(h.logs.length, 1);
+  const details = h.logs[0][3];
+  assert.equal(details.code, "viewport.frame-invalid");
+  assert.equal(details.operation, "history.restore");
+  assert.equal(details.side, compare ? "left" : null);
+  assert.ok(details.error.stack);
+});
+
+for (const compare of [false, true]) test(`${compare ? "Compare" : "Single"} damaged camera frame restores valid state and logs one scoped warning`, t => {
+  const h = setup(t, { compare }), original = createViewHistoryEntry(h.state);
+  const bad = { version: 99, viewBox: { x: -20, y: -30, width: 100, height: 100 }, viewportSize: { width: 800, height: 600 } };
+  const entry = compare ? { ...original, compare: { ...original.compare,
+    transforms: { left: { x: 5, y: 6, scale: 2 }, right: original.compare.transforms.right },
+    viewportFrames: { left: bad } } }
+    : { ...original, transform: { x: 5, y: 6, scale: 2 }, viewportFrame: bad };
+  if (compare) h.state.compare.workspaceIdentity = createCompareWorkspaceIdentity(h.state);
+  else h.state.singleWorkspaceIdentity = createSingleWorkspaceIdentity(h.state);
+  h.history.restoreViewHistoryEntry(entry);
+  assert.equal(h.logs.length, 1);
+  const [level, phase, , details] = h.logs[0];
+  assert.equal(level, "warning"); assert.equal(phase, "navigation");
+  assert.equal(details.operation, "history.restore"); assert.equal(details.code, "viewport.frame-invalid");
+  assert.equal(details.documentId, "history-test");
+  assert.equal(details.side, compare ? "left" : null);
+  assert.equal(details.sessionId, compare ? "compare:left" : "single:primary");
+  assert.equal(details.error.code, "viewport.frame-invalid"); assert.ok(details.error.stack);
+  const sanitized = sanitizeLogDetails(details);
+  assert.equal(sanitized.error.code, "viewport.frame-invalid"); assert.ok(sanitized.error.stack);
+  assert.equal(sanitized.outcome, "fit");
+  assert.deepEqual(compare ? h.state.compare.transforms.left : h.state.transform, { x: 0, y: 0, scale: 1 });
+  assert.equal(compare ? h.state.compare.viewportFrames.left : h.state.viewportFrame, null);
+  assert.equal(h.state.restoringViewHistory, false);
+  assert.deepEqual(compare ? h.state.compare.nodePositions.left.size : h.state.nodePositions.size, 0);
+});
+
+for (const compare of [false, true]) test(`${compare ? "Compare" : "Single"} reused history viewport uses the injected reframe boundary`, t => {
+  let reframes = 0;
+  const h = setup(t, { compare, reframeMountedViewports() { reframes++; } });
+  const entry = createViewHistoryEntry(h.state);
+  if (compare) h.state.compare.workspaceIdentity = createCompareWorkspaceIdentity(h.state);
+  else h.state.singleWorkspaceIdentity = createSingleWorkspaceIdentity(h.state);
+  h.history.restoreViewHistoryEntry(entry);
+  assert.equal(reframes, 1);
+  assert.equal(h.layouts(), 0);
+});
+
+for (const compare of [false, true]) test(`${compare ? "Compare" : "Single"} reused history reframe failure retains original error at its owning boundary`, t => {
+  const failure = new Error("camera projection failed", { cause: new Error("frame overflow") });
+  const h = setup(t, { compare, reframeMountedViewports() { throw failure; } });
+  const entry = createViewHistoryEntry(h.state);
+  if (compare) h.state.compare.workspaceIdentity = createCompareWorkspaceIdentity(h.state);
+  else h.state.singleWorkspaceIdentity = createSingleWorkspaceIdentity(h.state);
+  assert.throws(() => h.history.restoreViewHistoryEntry(entry), error => error === failure);
+  assert.equal(h.logs.length, 1);
+  const details = h.logs[0][3];
+  assert.equal(details.error, failure); assert.equal(details.operation, "history.restore");
+  assert.equal(details.code, "history.restore-failed");
+  assert.equal(details.view, compare ? "compare" : "single");
+  assert.equal(details.documentId, "history-test");
+  assert.equal(sanitizeLogDetails(details).error.cause.message, "frame overflow");
+  assert.equal(h.state.restoringViewHistory, false);
+});
+
 for (const compare of [false, true]) {
   test(`${compare ? "Compare" : "Single"} selection-only history restore reuses its committed graphs`, (t) => {
     const h = setup(t, { compare });
@@ -512,6 +690,19 @@ test("pure selection and viewport operations preserve computation and never sche
   });
   assert.equal(h.state.viewHistory.entries.length, 3);
   assert.equal(h.viewSessions.require("single:primary").computationRevision, revision);
+  assert.equal(h.layouts(), 0);
+});
+
+test("a pending workspace Fit cannot capture the still-mounted old frame", t => {
+  const h = setup(t);
+  h.singleViewSession.dispatch({ type: "viewport.set", viewport: { x: 30, y: 40, scale: 2 },
+    viewportFrame: createViewportFrame({ x: -8000, y: -9000, width: 12000, height: 14000 }, { width: 1000, height: 600 }) });
+  h.commands.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
+  h.commands.applyTransform(false);
+  assert.equal(h.singleViewSession.readState().viewportFrame, null, "new Scene must establish its own Fit reference");
+  h.commands.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitCurrent: true });
+  assert.deepEqual(h.singleViewSession.readState().viewportFrame,
+    createViewportFrame({ x: 0, y: 0, width: 1000, height: 600 }, { width: 1000, height: 600 }));
   assert.equal(h.layouts(), 0);
 });
 

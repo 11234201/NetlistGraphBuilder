@@ -3,6 +3,9 @@ import { cloneGraphOverrides } from "../domains/netlist/graph_overrides.js";
 import { normalizeLayoutPolicy } from "../layout/layoutPolicy.js";
 import { normalizeSingleViewMode } from "./singleViewMode.js";
 import { focusedNetName } from "./focusedSelection.js";
+import { createViewportProjection } from "../foundation/viewport.js";
+import { createViewportFrame, createViewportFrameUpdate } from "../foundation/viewport_frame.js";
+import { getViewportDetailLevel } from "../foundation/viewport_detail.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -12,19 +15,30 @@ export function createStateCommandsController({ state, elements, services }) {
     if (!host?.getPresentationElement?.()) {
       return;
     }
-    const { scale } = state.transform;
+    let frame = services.singleViewSession.readState().viewportFrame;
+    if (!frame) {
+      const bounds = host.getContentBounds(), rect = host.getViewportRect();
+      if (bounds && rect?.width > 0 && rect?.height > 0) frame = createViewportFrame(bounds, rect);
+    }
+    const scale = frame ? createViewportProjection(frame.viewportSize, frame.viewBox, state.transform).scale : state.transform.scale;
     host.setTransform(state.transform);
-    elements.mount.classList.toggle("is-low-detail", scale < 0.65);
+    const detail = getViewportDetailLevel(scale);
+    elements.mount.classList.toggle("is-low-detail", detail !== "full");
+    elements.mount.classList.toggle("is-overview", detail === "overview");
     if (shouldPersist) services.persistSession();
   }
 
-  function setSingleTransform(transform) {
+  function setSingleTransform(transform, { fitCurrent = false, fitNext = false } = {}) {
+    const host = fitCurrent && getViewportHost(elements.mount);
+    const bounds = host && host.getContentBounds(), rect = host && host.getViewportRect();
+    const frameUpdate = createViewportFrameUpdate({ fitCurrent, fitNext }, bounds, rect);
     if (!state.document?.documentId || !state.currentModule?.name) {
-      return services.singleViewSession.importState({ viewport: transform }).viewport;
+      return services.singleViewSession.importState({ viewport: transform, ...frameUpdate }).viewport;
     }
     return services.singleViewSession.dispatch({
       type: "viewport.set",
-      viewport: transform
+      viewport: transform,
+      ...frameUpdate
     }).session.viewport;
   }
 

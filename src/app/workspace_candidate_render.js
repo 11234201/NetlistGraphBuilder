@@ -32,6 +32,7 @@ export async function prepareWorkspaceCandidate(sides, isCurrent, onMountError =
     const installed = [];
     let activeIndex;
     try {
+      for (const { presentation, index } of mounts) { activeIndex = index; presentation.preflight?.(); }
       for (const { target, presentation, index } of mounts) {
         activeIndex = index;
         const previous = [...target.childNodes];
@@ -39,9 +40,14 @@ export async function prepareWorkspaceCandidate(sides, isCurrent, onMountError =
         target.replaceChildren(...presentation.nodes);
         installed.push({ target, previous });
       }
-      for (const { presentation } of mounts) presentation.activate?.();
+      for (const { presentation, index } of mounts) { activeIndex = index; presentation.activate?.(); }
+      for (const { presentation, index } of mounts) { activeIndex = index; presentation.commit?.(); }
+      for (const { presentation, index } of mounts) { activeIndex = index; presentation.finalize?.(); }
       return true;
     } catch (error) {
+      for (const { presentation } of [...mounts].reverse()) {
+        try { presentation.rollback?.(); } catch { /* Preserve the original mount failure. */ }
+      }
       for (const { target, previous } of installed.reverse()) target.replaceChildren(...previous);
       discard();
       onMountError(error, activeIndex);

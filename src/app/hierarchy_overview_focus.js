@@ -38,7 +38,7 @@ export function createHierarchyOverviewFocus({ readScope, dispatch, runHistory, 
         const result = dispatch(side, { type: "focus.replace", objectRefs, activeObjectRef });
         if (result.rejected) throw Object.assign(new Error("The sampled glue cells exceed the Focused root limit."), { code: "FOCUS_LIMIT" });
         dispatch(side, { type: "selection.set", objectRef: activeObjectRef });
-        dispatch(side, { type: "viewport.set", viewport: initialViewport });
+        dispatch(side, { type: "viewport.set", viewport: initialViewport, viewportFrame: null });
         committed = true;
       };
       await runHistory({ label: "Focus glue logic", affectedSessionIds: [sessionId] },

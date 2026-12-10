@@ -225,6 +225,7 @@ export function getReframedViewportTransform(options) {
   if (![world.x, world.y, viewportPoint.x, viewportPoint.y, next.x, next.y, next.scale].every(Number.isFinite) || scale <= 0) {
     throw invalidViewportFrame("transform", "projection-overflow");
   }
+  svgViewportComponents(next);
   return next;
 }
 
@@ -274,7 +275,8 @@ export function svgViewportComponents(transform) {
   const scale = positiveNumber(transform?.scale, 1);
   const translatedX = finiteNumber(transform?.x, 0) / scale;
   const translatedY = finiteNumber(transform?.y, 0) / scale;
-  return { scale: round(scale), translatedX: round(translatedX), translatedY: round(translatedY) };
+  if (!Number.isFinite(translatedX) || !Number.isFinite(translatedY)) throw invalidViewportFrame("transform", "projection-overflow");
+  return { scale, translatedX, translatedY };
 }
 
 // The SVG itself uses xMidYMid meet. Preserve the world point at its centre
@@ -333,8 +335,4 @@ function positiveNumber(value, fallback) {
 function finiteNumber(value, fallback) {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
-}
-
-function round(value) {
-  return Math.round(value * 1000) / 1000;
 }

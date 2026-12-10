@@ -139,7 +139,6 @@ export function createCellConfigController({ state, elements, services, present 
       services.renderCompareGraphs();
     } else if (state.currentModule) {
       const selectedNodeId = state.selectedNodeId;
-      const previousTransform = { ...state.transform };
       const refreshView = resolveCellConfigRefreshView({
         module: state.currentModule,
         fullGraph: state.fullGraph,
@@ -158,7 +157,6 @@ export function createCellConfigController({ state, elements, services, present 
       services.renderCurrentModuleGraph({
         readyMessage: message,
         onRendered: (graph) => {
-          services.setSingleTransform(previousTransform);
           services.setSelectedNode(graph.nodes.some((node) => node.id === selectedNodeId) ? selectedNodeId : null);
           services.applyTransform();
         }
@@ -223,7 +221,7 @@ export function createCellConfigController({ state, elements, services, present 
 export const cellConfigPorts = Object.freeze({
   state: [
     "cellConfig", "compare", "coneRootNodeId", "currentModule", "design", "focusedRootNodeIds",
-    "fullGraph", "graph", "selectedNodeId", "transform", "viewMode"
+    "fullGraph", "graph", "selectedNodeId", "viewMode"
   ],
   elements: [
     "cellDefinitionBody", "cellDefinitionDialog", "cellDefinitionForm", "deleteCellDefinitionButton",
@@ -232,6 +230,6 @@ export const cellConfigPorts = Object.freeze({
   services: [
     "SEARCH_FIRST_NODE_THRESHOLD", "applyTransform", "browserDownload", "cellConfigUseCases",
     "renderCompareGraphs", "renderCurrentModuleGraph", "replaceSingleFocusedRoots", "setSelectedNode",
-    "setSingleTransform", "setSingleViewMode", "setStatus", "logProcess", "singleViewSession"
+    "setSingleViewMode", "setStatus", "logProcess", "singleViewSession"
   ]
 });

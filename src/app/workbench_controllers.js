@@ -58,6 +58,7 @@ import { createCanvasViewportHost } from "../render/canvas/canvas_viewport_host.
 import { reportWorkspaceRenderFailure } from "./workspace_render_failure.js";
 import { bindHierarchyOverviewControls } from "../ui/hierarchy_overview_controls.js";
 import { createDebugEditing } from "./debug_editing.js";
+import { createWorkspaceViewportCommit } from "./workspace_viewport_commit.js";
 
 export function createViewSessionBridges(state, sessions, onDispatch) {
   const options = { state, sessions, onDispatch, getDocumentId: () => state.document?.documentId || null };
@@ -76,10 +77,12 @@ export function createWorkbenchControllers({ state, getElements, services, route
   const sideOf = target => target === mountFor("left") ? "left" : target === mountFor("right") ? "right" : null;
   function readViewportData(target) {
     const side = sideOf(target);
-    return { transform: side ? state.compare.transforms[side] : state.transform,
+    const session = side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState();
+    return { transform: session.viewport, viewportFrame: session.viewportFrame,
       isDisplayed: Boolean(side) === state.compare.active, context: {
       side, view: side ? "compare" : "single", documentId: state.document?.documentId,
-      documentRevision: state.document?.sourceRevision, sessionId: side ? `compare:${side}` : "single:primary"
+      documentRevision: state.document?.sourceRevision, sessionId: side ? `compare:${side}` : "single:primary",
+      unitId: side ? state.compare[`${side}ModuleName`] : state.currentModule?.name
     } };
   }
   function scheduleAdjustedDrag({ target, graph, isCurrent, commit, preview }) {
@@ -110,6 +113,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
     readPreference: () => rendererPreference.read(),
     logProcess: (...args) => services.logProcess(...args),
     readViewportData,
+    commitViewportData: createWorkspaceViewportCommit({ readSingleViewSession: () => services.singleViewSession,
+      readCompareViewSessions: () => services.compareViewSessions, sideOf }),
     onBackendReplacement: refreshMountedBackend
   });
   const rendererPreference = createRendererPreference({
@@ -234,7 +239,15 @@ export function createWorkbenchControllers({ state, getElements, services, route
     services: createLegacyPort(() => services, ports.services),
     ...(owner === "canvas" ? { navigatePin, scheduleAdjustedDrag } : {}),
     ...(owner === "compare-canvas" ? { scheduleAdjustedDrag, readTerminalCenteringScope: () => compareTerminalCenteringScope(state.compare) } : {}),
-    ...(owner === "history" ? { refreshCompareSelection: () => actions.refreshCompareSelection() } : {}),
+    ...(owner === "history" ? { refreshCompareSelection: () => actions.refreshCompareSelection(),
+      reframeMountedViewports() {
+        for (const side of state.compare.active ? ["left", "right"] : [null]) {
+          const target = mountFor(side);
+          const graph = side ? state.compare.graphs[side] : state.graph;
+          const scene = side ? state.compare.scenes[side] : state.scene;
+          presentation.prepareViewport(target, { graph, scene })?.commit();
+        }
+      } } : {}),
     ...(owner === "search-navigation" ? { compareSearch, acceptExpressionResult: searchScope.acceptsSingleExpression } : {}),
     ...(owner === "golden" ? { validateSavedPath,
       exportScene(scene, side) {
@@ -263,7 +276,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
             operation: "show-path.restore", code: error.code, error, side, documentId: state.document.documentId, moduleName: module.name });
         }
       }
-      return actions.restoreViewHistoryEntry({ ...entry, compare: { ...compare, showPath } });
+      return actions.restoreViewHistoryEntry({ ...entry, compare: { ...compare, showPath } }, undefined, { archive: true });
     } } : {}),
     ...(owner === "session-persistence" ? { readComparePath: () => comparePathSnapshot(state),
       canPersist: () => !getElements().canvas?.matches?.(".is-panning,.is-node-dragging,.is-view-interacting")
@@ -482,7 +495,7 @@ const ALL_COMPARE_FIELDS = Object.freeze([
   "focusedRootsSynchronized", "fullGraphs", "graphOverrides", "graphs", "layout", "layoutAbortController",
   "leftModuleName", "nodePositions", "nodeSizes", "occurrenceContexts", "outputName", "rightModuleName", "scenes", "selectedKind",
   "activeSide", "selectedName", "selectedSide", "selectedObjectRefs", "selectionSynchronized", "sideTiming", "sideTimingLabels", "singleWorkspaceInvalidated", "synchronized", "timingBadgeChoices",
-  "timingBadgePositions", "transforms", "viewModes", "wholeRequested", "workspaceIdentity", "presentationPolicies"
+  "timingBadgePositions", "transforms", "viewportFrames", "viewModes", "wholeRequested", "workspaceIdentity", "presentationPolicies"
 ]);
 
 const COMPARE_FIELDS_BY_CONTROLLER = Object.freeze({
@@ -500,7 +513,7 @@ const COMPARE_FIELDS_BY_CONTROLLER = Object.freeze({
   "module-navigation": ["active"],
   "presentation": ["active", "activeSide", "selectedSide", "presentationPolicies", "graphs", "scenes"],
   "selection-navigation": ["active", "graphs", "selectedSide"],
-  "session-persistence": ["focusedRootsSynchronized", "selectionSynchronized", "synchronized", "presentationPolicies"],
+  "session-persistence": ["focusedRootsSynchronized", "selectionSynchronized", "synchronized", "presentationPolicies", "viewportFrames"],
   "state-commands": ["graphOverrides", "nodePositions", "nodeSizes"],
   "view-controls": ["active", "activeSide", "focusedRootNodeIds", "focusedRootsSynchronized", "fullGraphs", "leftModuleName", "occurrenceContexts", "outputName", "rightModuleName", "selectedKind", "selectedName", "showPath", "synchronized", "viewModes", "wholeRequested"],
   "workspace-render": ["active", "leftModuleName", "rightModuleName", "singleWorkspaceInvalidated"]

@@ -9,6 +9,7 @@ import { normalizeLayoutPolicy } from "../layout/layoutPolicy.js";
 import { cloneNetRoutingOverrides } from "../domains/netlist/net_routing.js";
 import { NETLIST_BUS_PROJECTION_VERSION } from "../domains/netlist/netlist_bus_projection.js";
 import { comparePresentationPolicies } from "./netlist_presentation_scope.js";
+import { normalizeViewportFrame } from "../foundation/viewport_frame.js";
 
 export function getSessionLayoutProviderId(session) {
   const providerId = session?.layoutProviderId;
@@ -26,7 +27,7 @@ export function getSessionLayoutProviderMigration(session) {
 
 export function comparePathSnapshot(state) {
   if (!state.compare?.active || !(state.compare.showPath?.left || state.compare.showPath?.right)) return null;
-  return createViewHistoryEntry(state, { kind: "compare" });
+  return archiveComparePathCameraFrames(createViewHistoryEntry(state, { kind: "compare" }));
 }
 
 export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(state)) {
@@ -47,7 +48,7 @@ export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(
     ...(state.sourceFiles?.length > 1 ? { sourceFiles: state.sourceFiles.map(({ name, text }) => ({ name, text })) } : {}),
     moduleName: state.currentModule?.name || null,
     compareSync: normalizeCompareSyncSettings(state.compare),
-    ...(compareEntry ? { comparePathView: compareEntry } : {}),
+    ...(compareEntry ? { comparePathView: archiveComparePathCameraFrames(compareEntry) } : {}),
     showPath: state.showPath, occurrenceContext: state.occurrenceContext,
     viewMode: state.viewMode,
     coneRootNodeId: state.coneRootNodeId,
@@ -64,7 +65,7 @@ export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(
     ...cloneNetRoutingOverrides(state.graphOverrides),
     layoutProviderId: getSessionLayoutProviderId({ layoutProviderId: state.layoutFallbackFromProviderId || state.layoutProviderId }),
     layoutProviderPreferenceVersion: 2,
-    transform: { ...state.transform },
+    ...archiveCamera(state.transform, state.viewportFrame),
     useFanoutHubs: state.useFanoutHubs,
     layoutPolicy: normalizeLayoutPolicy(state.layoutPolicy),
     presentationPolicy: { ...(state.presentationPolicy || {}) },
@@ -81,6 +82,28 @@ export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(
 
 function normalizeFocusedRootNodeIds(value, legacyRootNodeId = null) {
   return normalizePolicyRoots(value, legacyRootNodeId);
+}
+
+// null is a pending Fit intent in memory. Until mounting establishes a frame,
+// omit its transform too so a reload does not reinterpret it as a legacy camera.
+function archiveCamera(transform, viewportFrame) {
+  if (viewportFrame === null || transform === undefined) return {};
+  return { transform: { ...transform },
+    ...(viewportFrame !== undefined ? { viewportFrame: normalizeViewportFrame(viewportFrame) } : {}) };
+}
+
+function archiveComparePathCameraFrames(entry) {
+  const { transform, viewportFrame, compare, ...snapshot } = entry;
+  const { transforms, viewportFrames, ...compareSnapshot } = compare || {};
+  const cameras = Object.fromEntries(["left", "right"].map(side =>
+    [side, archiveCamera(transforms?.[side], viewportFrames?.[side])]));
+  const savedTransforms = Object.fromEntries(Object.entries(cameras).filter(([, camera]) => camera.transform)
+    .map(([side, camera]) => [side, camera.transform]));
+  const savedFrames = Object.fromEntries(Object.entries(cameras).filter(([, camera]) => camera.viewportFrame)
+    .map(([side, camera]) => [side, camera.viewportFrame]));
+  return { ...snapshot, ...archiveCamera(transform, viewportFrame), compare: compare ? { ...compareSnapshot,
+    ...(Object.keys(savedTransforms).length ? { transforms: savedTransforms } : {}),
+    ...(Object.keys(savedFrames).length ? { viewportFrames: savedFrames } : {}) } : null };
 }
 
 function normalizeFocusedRootRefs(value) {

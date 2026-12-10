@@ -7,7 +7,10 @@ import { renderSvgScene } from "../../render/svg_scene_renderer.js";
 import { createHierarchyGroupOverlay } from "../../render/hierarchy_group_overlay.js";
 import { createNetlistNodePrimitive } from "./netlist_scene_presentation.js";
 import { createNetlistDisplayNode } from "./netlist_display_geometry.js";
+import { getNetlistNodePaintBounds } from "./netlist_paint_bounds.js";
 import { normalizeNetlistPresentationPolicy, resolveNetlistWireCrossingStyle } from "./netlist_presentation_policy.js";
+
+const LEGACY_SYMBOL_POLICY = Object.freeze({ gateSymbolMode: "rectangle" });
 
 export function createNetlistScene(graph, options = {}) {
   return createSchematicScene(graph, sceneOptions(graph, options));
@@ -20,6 +23,7 @@ function sceneOptions(graph, options) {
     ? createOverviewRoutePresentationReader(graph, createWireAppearance) : createSourceBusPresentationReader(graph);
   return {
     ...options,
+    useWorldBounds: options.useWorldBounds !== false,
     domainId: "netlist",
     ...(graph.view?.mode === "cross-hierarchy-path" && {
       background: createHierarchyGroupOverlay(graph.nodes, graph.edges, graph.hierarchyRootModuleName || graph.moduleName)
@@ -28,6 +32,7 @@ function sceneOptions(graph, options) {
     createWireAppearance,
     createWireRoutePresentation,
     createNodePrimitive: (node) => createNetlistNodePrimitive(node, presentationPolicy),
+    getNodePaintBounds: node => getNetlistNodePaintBounds(node, presentationPolicy),
     createDisplayNode: createNetlistDisplayNode
   };
 }
@@ -163,6 +168,7 @@ function planOptions(graph, options) {
   // Active providers share the scene's symbol policy.
   if (!["native-layered", "elk-layered"].includes(graph?.layoutProvider)) {
     resolved.createNodePrimitive = createNetlistNodePrimitive;
+    resolved.getNodePaintBounds = node => getNetlistNodePaintBounds(node, LEGACY_SYMBOL_POLICY);
   }
   return resolved;
 }

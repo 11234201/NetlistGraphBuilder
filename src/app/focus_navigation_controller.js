@@ -116,7 +116,7 @@ export function createFocusNavigationController({ state, elements, services }) {
         dispatch: (command) => services.singleViewSession.dispatch(command),
         readGraph: () => state.graph,
         isReady: () => services.singleViewSession.isWorkspaceReady(),
-        resetViewport: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }),
+        resetViewport: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true }),
         rebuild: (options) => services.renderCurrentModuleGraph(options),
         onAccepted: () => {
           if (focusTargets[0]?.kind === "net") services.setSelectedNet(focusTargets[0].localId);

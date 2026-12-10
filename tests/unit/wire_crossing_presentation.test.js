@@ -37,7 +37,7 @@ function freeze(value) {
   return value;
 }
 function legacySvg(value) {
-  return renderLegacySvg(value, { createNodePrimitive: createNetlistNodePrimitive });
+  return renderLegacySvg(value, { createNodePrimitive: createNetlistNodePrimitive, useWorldBounds: true });
 }
 
 test("actual active providers use dots and preserve source geometry; Simple and fallback stay identical", () => {

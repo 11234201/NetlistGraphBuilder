@@ -47,7 +47,7 @@ function createInputHarness(state) {
     viewSessions: { closeByDocument: noOp },
     workspaceJobs: { cancelDocument: noOp },
     netlistFeature: { buildSearchIndex: () => [] },
-    singleViewSession: { resetNavigation: noOp, importQuery: noOp, importNavigation: noOp },
+    singleViewSession: { resetNavigation: noOp, importQuery: noOp, importNavigation: noOp, importViewport: noOp },
     compareViewSessions: { resetState: noOp },
     selectModule(name) {
       state.currentModule = state.design.modules.find((item) => item.name === name) || null;

@@ -139,7 +139,7 @@ export function createGoldenController({ state, elements, services, exportScene 
     elements.faninDepthInput.value = String(state.faninDepth);
     elements.fanoutDepthInput.value = String(state.fanoutDepth);
     services.syncLayoutSpacingControls();
-    services.setSingleTransform({ x: 0, y: 0, scale: 1 });
+    services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
     services.setSelectedNode(null);
     services.updateViewControls();
     const completion = new Promise((resolve, reject) => services.renderCurrentModuleGraph({

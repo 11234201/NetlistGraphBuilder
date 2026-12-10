@@ -17,6 +17,19 @@ export const OPERATOR_SYMBOL_LIMITS = Object.freeze({ ports: 256, summaryPorts: 
  * The caller draws the corresponding physical pin markers and timing badges.
  */
 export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.operatorInfo, gateSymbolMode = "rectangle", symbolPolicy } = {}) {
+  const presentation = getOperatorSymbolPresentation({ node, operatorInfo, gateSymbolMode, symbolPolicy });
+  if (!presentation) return null;
+  const { family, shape, conventional, gateKind, ports } = presentation;
+  const outline = shape === "gate" ? Object.freeze(conventionalGateOutline(node, gateKind)) : null;
+  return Object.freeze({ ...presentation, presentation, outline,
+    body: outline ? createConventionalGateShape(outline) : createBody(node, family, shape, conventional, ports),
+    captions: Object.freeze(presentation.captions.map(createOperatorLabelPrimitive)),
+    labels: Object.freeze(presentation.labels.map(createOperatorLabelPrimitive)) });
+}
+
+// Text/terminal descriptors are shared by SVG construction and the committed
+// paint-envelope pass. Reading these metrics never creates a lazy SVG body.
+export function getOperatorSymbolPresentation({ node, operatorInfo = node?.operatorInfo, gateSymbolMode = "rectangle", symbolPolicy } = {}) {
   if (!node || !operatorInfo) return null;
   const { family, shape, gateKind, notation, selectSide, geometryUnverified } = symbolPolicy
     ?? resolvePositionedNetlistNodeSymbol(node, gateSymbolMode, operatorInfo);
@@ -77,10 +90,55 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.oper
     boundedText(node.label),
     pinLabels && boundedText(operatorInfo.originalType), widthLabel, resetSummary,
     ...controlLabels.map(label => label.text)].filter(Boolean).join("; ");
-  const outline = gate ? Object.freeze(conventionalGateOutline(node, gateKind)) : null;
-  return Object.freeze({ family, status, statusLabel, shape, conventional, symbol, widthLabel, accessibleLabel, pinLabels, pinDecorations,
-    outline, body: outline ? createConventionalGateShape(outline) : createBody(node, family, shape, conventional, ports),
+  return Object.freeze({ family, status, statusLabel, shape, conventional, gateKind, ports, symbol, widthLabel, accessibleLabel, pinLabels, pinDecorations,
     captions: Object.freeze(captions), labels: Object.freeze(labels) });
+}
+
+export function createOperatorLabelPrimitive(label) {
+  return svgElement("text", label.attributes, [svgText(label.value)]);
+}
+
+// Timing reflow consumes the same rounded badge/label coordinates as SVG.
+// Descriptors retain the exact style precision used by the existing renderer.
+export function getOperatorPresentationLabels(operator, node, timingBadge) {
+  const labels = [...operator.captions, ...operator.labels];
+  const badgePosition = node.timing?.badgePosition || "bottom-right";
+  if (!timingBadge) return labels;
+  if (operator.pinLabels && badgePosition.startsWith("top")) {
+    const rows = labels.filter(label => ["gate-kind", "node-label", "node-meta operator-reset-summary"].includes(label.attributes.class));
+    const badgeBottom = timingBadge.y + timingBadge.lines.reduce((sum, _line, index) => sum + (index ? timingBadge.linePitch : 0), 0);
+    const pitch = Math.min(14, Math.max(0.1, (node.y + node.height - 2 - badgeBottom) / (rows.length + 1)));
+    return labels.map(label => {
+      const index = rows.indexOf(label);
+      if (index < 0) return label;
+      const baseline = Math.min(node.y + node.height - 1, Math.max(label.attributes.y, badgeBottom + (index + 1) * pitch));
+      const nominal = label.attributes.class === "gate-kind" ? 12 : label.attributes.class === "node-label" ? 11 : 8;
+      const font = Math.min(nominal, pitch - 2 > 0 ? pitch - 2 : pitch * 0.72);
+      return { ...label, attributes: { ...label.attributes, y: round(baseline), ...(font < nominal ? { style: `font-size: ${round(font)}px` } : {}) } };
+    });
+  }
+  if (!badgePosition.startsWith("bottom")) return labels;
+  if (operator.pinLabels) {
+    const metadata = labels.filter(label => ["node-label", "node-meta operator-reset-summary"].includes(label.attributes.class));
+    const titleBaseline = operator.captions[0].attributes.y;
+    const clearance = Math.min(12, node.height / 8);
+    const available = timingBadge.y - titleBaseline - clearance;
+    const pitch = Math.min(14, Math.max(0.5, available / (metadata.length + 1)));
+    return labels.map(label => {
+      const index = metadata.indexOf(label);
+      if (index < 0) return label;
+      const baseline = Math.min(label.attributes.y, timingBadge.y - clearance - (metadata.length - index - 1) * pitch);
+      const fontSize = Math.min(label.attributes.class === "node-label" ? 11 : 8, Math.max(0.3, pitch * 0.72));
+      return { ...label, attributes: { ...label.attributes, y: round(baseline), style: `font-size: ${round(fontSize)}px` } };
+    });
+  }
+  const baselineAboveBadge = node.y + node.height - 12 * (timingBadge.lines.length + 1);
+  return labels.map(label => {
+    const widthSummary = label.attributes.class === "node-meta" && label.value === operator.widthLabel ||
+      label.attributes.class === "node-meta operator-width-summary";
+    return !widthSummary ? label : { ...label, attributes: { ...label.attributes,
+      y: round(Math.min(label.attributes.y, baselineAboveBadge)) } };
+  });
 }
 
 function compactCaption(node, value, x, y) {
@@ -261,9 +319,9 @@ function describeControl(role, properties) {
 function text(className, value, x, y, available, anchor = "middle", attributes = {},
   glyphWidth = className.startsWith("gate-kind") ? 8 : 5.5) {
   const content = boundedText(value), space = Math.max(1, available);
-  return svgElement("text", { class: className, x: round(x), y: round(y), "text-anchor": anchor,
+  return { value: content, attributes: { class: className, x: round(x), y: round(y), "text-anchor": anchor,
     ...(content.length * glyphWidth > space
-      ? { textLength: round(space), lengthAdjust: "spacingAndGlyphs" } : {}), ...attributes }, [svgText(content)]);
+      ? { textLength: round(space), lengthAdjust: "spacingAndGlyphs" } : {}), ...attributes } };
 }
 function width(value) { return Number.isSafeInteger(value) && value > 0 ? String(value) : "?"; }
 function polarity(value) { return value === "active-high" ? "high" : value === "active-low" ? "low" : ""; }

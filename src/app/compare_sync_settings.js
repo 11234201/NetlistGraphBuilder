@@ -11,5 +11,8 @@ export function normalizeCompareSyncSettings(settings) {
 
 // Focus changes can reset the other canvas only when both controls link the two sides.
 export function resetCompareRootViewport(compare, side, setTransform) {
-  setTransform(side, { x: 0, y: 0, scale: 1 }, compare.focusedRootsSynchronized !== false && compare.synchronized);
+  setTransform(side, { x: 0, y: 0, scale: 1 }, false, { fitNext: true });
+  if (compare.focusedRootsSynchronized !== false && compare.synchronized) {
+    setTransform(side === "left" ? "right" : "left", { x: 0, y: 0, scale: 1 }, false, { fitNext: true });
+  }
 }

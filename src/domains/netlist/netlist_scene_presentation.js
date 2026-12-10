@@ -1,10 +1,12 @@
-import { getLeafDisplayName, getPortDisplayLabel } from "../../layout/nodeGeometry.js";
+import { getLeafDisplayName } from "../../layout/nodeGeometry.js";
 import { svgElement, svgText } from "../../render/svg_scene_renderer.js";
-import { createOperatorSymbolPrimitives } from "./operator_symbol_primitives.js";
+import { createOperatorSymbolPrimitives, createOperatorLabelPrimitive, getOperatorPresentationLabels } from "./operator_symbol_primitives.js";
 import { resolvePositionedNetlistNodeSymbol } from "./netlist_symbol_strategy.js";
 import { createBusAdapterPrimitive } from "./netlist_bus_adapter_scene.js";
 import { conventionalGateOutline, createConventionalGateShape } from "./conventional_gate_shape.js";
 import { hasHierarchyPinTargets, resolveNetlistNodeTimingClass } from "./netlist_presentation_policy.js";
+import { getNetlistCellCaptions, getNetlistCaptionTextLength, getNetlistWiringCaption } from "./netlist_caption.js";
+import { getNetlistPinPresentation, getNetlistPortSlotSuffix } from "./netlist_pin_presentation.js";
 
 export function createNetlistNodePrimitive(node, presentationPolicy = {}) {
   return withSelectionOutline(createNodePrimitive(node, presentationPolicy));
@@ -24,12 +26,13 @@ function createWiringPrimitive(node) {
   if (node.busAdapter) return createBusAdapterPrimitive(node, nodeAttributes(node, `node wiring ${node.gateKind} bus-adapter`));
   const { x, y, width, height } = node;
   const widthText = node.busWidth > 1 ? `; ${node.busWidth}-bit bus` : "";
-  const displayTitle = node.title || node.label;
+  const caption = getNetlistWiringCaption(node);
+  const displayTitle = caption.text;
   const description = node.title && node.title !== node.label
     ? `${node.title}; ${node.label}${widthText}` : `${displayTitle}${widthText}`;
-  const compact = height < 32;
-  const titleFont = Math.min(12, height * 0.55);
-  const titleY = compact ? y + height / 2 + titleFont * 0.3 : y + 18;
+  const compact = caption.compact;
+  const titleFont = caption.fontSize;
+  const titleY = caption.y;
   return svgElement("g", { ...nodeAttributes(node, `node wiring ${node.gateKind}`),
     "aria-label": description, "data-bus-width": node.busWidth }, [
     title(description),
@@ -170,20 +173,19 @@ function createCellPrimitive(node, presentationPolicy) {
   const sourceTooltip = node.subtitle
     ? [`${node.subtitle}: ${node.label}`, node.metadataText, navigationHint].filter(Boolean).join("; ") : "";
   if (operator) {
-    const timingBadge = createTimingBadge(node, x, y, width, height);
+    const timingBadge = getTimingBadgeLayout(node);
     children.push(title([operator.accessibleLabel, node.metadataText, navigationHint].filter(Boolean).join("; ")), operator.body,
       ...createPortPrimitives(node, { outline: operator.outline, operatorShape: operator.shape,
         portLabels: operator.pinLabels, pinDecorations: operator.pinDecorations }),
-      ...operatorPresentationLabels(operator, node, timingBadge));
-    if (timingBadge) children.push(timingBadge);
+      ...(timingBadge ? getOperatorPresentationLabels(operator.presentation, node, timingBadge).map(createOperatorLabelPrimitive)
+        : [...operator.captions, ...operator.labels]));
+    if (timingBadge) children.push(createTimingBadge(timingBadge));
     return svgElement("g", attributes, children);
   }
   const compactRectangle = !useConventionalSymbol && height < 48;
   const compactSingleLine = compactRectangle && height < 20;
-  const displayCore = node.kind === "cell" && gateKind !== "module" && node.namingInference?.status === "candidate"
-    ? node.namingInference.core : null;
-  const caption = node.hasExplicitTitle ? node.title : displayCore;
-  const displayedTitle = caption || node.title || gateKind.toUpperCase();
+  const captions = getNetlistCellCaptions(node);
+  const displayedTitle = captions.rectangle;
   const compactDescription = [displayedTitle, node.subtitle, node.label, node.metadataText, navigationHint].filter(Boolean).join("; ");
   if (compactRectangle) attributes["aria-label"] = compactDescription;
   if (sourceTooltip || useConventionalSymbol || compactRectangle) {
@@ -192,17 +194,18 @@ function createCellPrimitive(node, presentationPolicy) {
   const outline = useConventionalSymbol ? conventionalGateOutline(node) : null;
   children.push(outline ? createConventionalGateShape(outline) : svgElement("rect", { class: "node-shape", x, y, width, height }));
   children.push(...createPortPrimitives(node, { outline }));
-  const timingBadge = createTimingBadge(node, x, y, width, height);
-  if (timingBadge) children.push(timingBadge);
-  const textFit = displayedTitle.length * 8 > width - 18
-    ? { textLength: Math.max(1, width - 18), lengthAdjust: "spacingAndGlyphs" } : {};
+  const timingBadge = getTimingBadgeLayout(node);
+  if (timingBadge) children.push(createTimingBadge(timingBadge));
+  const fittedWidth = getNetlistCaptionTextLength(displayedTitle, width - 18);
+  const textFit = fittedWidth === undefined ? {} : { textLength: fittedWidth, lengthAdjust: "spacingAndGlyphs" };
   if (useConventionalSymbol) {
     const triangle = outline.face === "triangle";
-    const conventionalCaption = caption || gateKind.toUpperCase();
+    const conventionalCaption = captions.conventional;
     const available = width * (triangle ? 0.48 : 0.7);
+    const fittedConventionalWidth = getNetlistCaptionTextLength(conventionalCaption, available);
     children.push(svgElement("text", {
       class: "gate-kind", x: x + width * (triangle ? 0.34 : 0.5), y: y + height / 2 + 4, "text-anchor": "middle",
-      ...(conventionalCaption.length * 8 > available ? { textLength: Math.max(1, available), lengthAdjust: "spacingAndGlyphs" } : {})
+      ...(fittedConventionalWidth === undefined ? {} : { textLength: fittedConventionalWidth, lengthAdjust: "spacingAndGlyphs" })
     }, [svgText(conventionalCaption)]));
   } else {
     const compactFont = compactSingleLine ? Math.min(9, height * 0.6) : Math.min(11, height / 4);
@@ -223,47 +226,6 @@ function createCellPrimitive(node, presentationPolicy) {
     }, [svgText(truncateText(node.metadataText, 34))]));
   }
   return svgElement("g", attributes, children);
-}
-
-function operatorPresentationLabels(operator, node, timingBadge) {
-  const labels = [...operator.captions, ...operator.labels];
-  const badgePosition = node.timing?.badgePosition || "bottom-right";
-  if (!timingBadge) return labels;
-  if (operator.pinLabels && badgePosition.startsWith("top")) {
-    const rows = labels.filter(label => ["gate-kind", "node-label", "node-meta operator-reset-summary"].includes(label.attributes.class));
-    const badgeBottom = timingBadge.attributes.y + timingBadge.children.reduce((sum, child) => sum + Number(child.attributes.dy || 0), 0);
-    const pitch = Math.min(14, Math.max(0.1, (node.y + node.height - 2 - badgeBottom) / (rows.length + 1)));
-    return labels.map(label => {
-      const index = rows.indexOf(label);
-      if (index < 0) return label;
-      const baseline = Math.min(node.y + node.height - 1, Math.max(label.attributes.y, badgeBottom + (index + 1) * pitch));
-      const nominal = label.attributes.class === "gate-kind" ? 12 : label.attributes.class === "node-label" ? 11 : 8;
-      const font = Math.min(nominal, pitch - 2 > 0 ? pitch - 2 : pitch * 0.72);
-      return svgElement(label.tag, { ...label.attributes, y: round(baseline), ...(font < nominal ? { style: `font-size: ${round(font)}px` } : {}) }, label.children);
-    });
-  }
-  if (!badgePosition.startsWith("bottom")) return labels;
-  if (operator.pinLabels) {
-    const metadata = labels.filter(label => ["node-label", "node-meta operator-reset-summary"].includes(label.attributes.class));
-    const titleBaseline = operator.captions[0].attributes.y;
-    const clearance = Math.min(12, node.height / 8);
-    const available = timingBadge.attributes.y - titleBaseline - clearance;
-    const pitch = Math.min(14, Math.max(0.5, available / (metadata.length + 1)));
-    return labels.map(label => {
-      const index = metadata.indexOf(label);
-      if (index < 0) return label;
-      const baseline = Math.min(label.attributes.y, timingBadge.attributes.y - clearance - (metadata.length - index - 1) * pitch);
-      const fontSize = Math.min(label.attributes.class === "node-label" ? 11 : 8, Math.max(0.3, pitch * 0.72));
-      return svgElement(label.tag, { ...label.attributes, y: round(baseline), style: `font-size: ${round(fontSize)}px` }, label.children);
-    });
-  }
-  const baselineAboveBadge = node.y + node.height - 12 * (timingBadge.children.length + 1);
-  return labels.map(label => {
-    const widthSummary = label.attributes.class === "node-meta" && label.children?.[0]?.value === operator.widthLabel ||
-      label.attributes.class === "node-meta operator-width-summary";
-    if (!widthSummary) return label;
-    return svgElement(label.tag, { ...label.attributes, y: round(Math.min(label.attributes.y, baselineAboveBadge)) }, label.children);
-  });
 }
 
 function createConventionalInputLead(outline, side, x, y) {
@@ -337,7 +299,7 @@ function lookupPortTiming(pins, port) {
     }
   }
 
-  if (portSlotSuffix(port)) {
+  if (getNetlistPortSlotSuffix(port)) {
     return { pinLabel: port.pin, timing: null };
   }
 
@@ -376,51 +338,15 @@ function lookupPortTiming(pins, port) {
   return { pinLabel: port.pin, timing: null };
 }
 
-function portSlotSuffix(port) {
-  if (!port.rawPin || port.pin === port.rawPin || port.pin === `\\${port.rawPin}`) return "";
-  return String(port.pin || "").match(/\{\d+\}$/)?.[0] || "";
-}
-
 function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDecorations } = {}) {
   const ports = node.ports || [];
   const crowdedSides = getCrowdedPinSides(ports, node.height);
   const topPortCount = operatorShape === "trapezoid" ? ports.filter(port => port.side === "top").length : 0;
   return ports.flatMap((port) => {
-    const px = round(node.x + port.x);
-    const py = round(node.y + port.y);
-    const isOutput = port.direction === "output";
-    const side = port.side || (isOutput ? "right" : "left");
+    const pin = getNetlistPinPresentation(node, port, { operatorShape, portLabels, pinDecorations, topPortCount });
+    const { px, py, isOutput, side, displayLabel, visibleLabel, labelX, labelY, anchor } = pin;
     const hideLabel = crowdedSides.has(side);
-    const vertical = side === "top" || side === "bottom";
-    const decoration = pinDecorations?.get(port.rawPin ?? port.pin);
-    const tangentClearance = vertical ? Math.min(port.x, node.width - port.x) : Math.min(port.y, node.height - port.y);
-    const scale = Math.max(0, Math.min(1, (vertical ? node.height : node.width) / 48,
-      (vertical ? node.width : node.height) / 20, tangentClearance / 5));
-    // Quantize inward so separately rounded centers/radii cannot spill past
-    // the committed anchor by a tenth of a pixel in a shallow Adjust box.
-    const radius = Math.floor(5 * scale * 10) / 10;
-    const depth = decoration?.clock ? (decoration.low ? radius * 2 : 0) + 8 * scale : decoration?.low ? radius * 2 : 0;
-    const pinFont = Math.min(9, vertical ? node.height / 6 : node.height / 2);
-    const contactY = operatorShape === "triangle" && vertical
-      ? node.y + (side === "top" ? node.height * (port.x / node.width) / 2 : node.height - node.height * (port.x / node.width) / 2) : py;
-    const decorationInset = decoration ? depth + 6 : 6;
-    const triangleControl = operatorShape === "triangle" && vertical;
-    const labelX = triangleControl ? px + radius + 4 : vertical ? px : side === "right" ? px - decorationInset : px + decorationInset;
-    const labelY = triangleControl ? side === "top" ? Math.max(node.y + pinFont, contactY - 4)
-      : Math.min(node.y + node.height - 2, contactY + pinFont + 4) : side === "top" ? Math.min(node.y + node.height - 2,
-      contactY + (operatorShape === "trapezoid" ? 27 : depth + pinFont + 4))
-      : side === "bottom" ? Math.max(node.y + pinFont, contactY - depth - 4) : py + pinFont / 3;
-    const anchor = triangleControl ? "start" : vertical ? "middle" : side === "right" ? "end" : "start";
-    const displayLabel = getPortDisplayLabel(port);
-    const shortPin = portLabels?.get(port.rawPin ?? port.pin);
-    const slot = shortPin ? portSlotSuffix(port) : "";
-    const labelWidth = port.busWidth ?? (slot ? null : shortPin?.width);
-    const visibleLabel = shortPin ? getPortDisplayLabel({ pin: shortPin.name + slot, busWidth: labelWidth }) : displayLabel;
-    const fitTopLabel = topPortCount > 0 && port.side === "top";
-    const labelSpace = Math.max(1, triangleControl ? node.x + node.width - labelX - 6
-      : fitTopLabel ? node.width / (topPortCount + 1) - 7 : node.width / 2 - decorationInset - 6);
-    const labelFit = visibleLabel.length * 5.5 > labelSpace
-      ? { textLength: round(labelSpace), lengthAdjust: "spacingAndGlyphs" } : {};
+    const labelFit = pin.textLength === undefined ? {} : { textLength: pin.textLength, lengthAdjust: "spacingAndGlyphs" };
     const { pinLabel, timing } = lookupPortTiming(node.timing?.pins, port);
     const threshold = Number.isFinite(node.timing?.slackThreshold) ? node.timing.slackThreshold : 0.0;
     const isCritical = typeof timing?.isCritical === "boolean"
@@ -436,17 +362,9 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
       ? { "data-pin-name": port.rawPin || port.pin, "data-pin-direction": port.direction,
         "data-pin-terminal": port.terminalId ?? (port.logicalPins ? port.rawPin : port.pin) } : null;
     Object.assign(markerAttributes, hierarchyAttributes);
-    const inward = side === "right" ? { x: -1, y: 0 } : side === "top" ? { x: 0, y: 1 }
-      : side === "bottom" ? { x: 0, y: -1 } : { x: 1, y: 0 };
-    const bubbleY = operatorShape === "triangle" && vertical ? contactY - inward.y * radius : py + inward.y * radius;
-    const marker = decoration?.low
-      ? svgElement("circle", { class: `pin-bubble${timingClass}`, cx: round(px + inward.x * radius), cy: round(bubbleY),
-        r: round(radius), ...markerAttributes }, markerChildren)
-      : isOutput && node.outputBubble === true
-      ? svgElement("circle", { class: `pin-bubble${timingClass}`, cx: round(px + 5), cy: py, r: 5, ...markerAttributes }, markerChildren)
-      : svgElement("circle", { class: `pin-dot${timingClass}`, cx: px, cy: py,
-        r: round(Math.max(0, Math.min(2.4, tangentClearance))), ...markerAttributes }, markerChildren);
-    const clock = decoration?.clock ? createClockTriangle(px, py, inward, decoration.low ? radius * 2 : 0, scale) : null;
+    const marker = svgElement("circle", { class: `${pin.bubble ? "pin-bubble" : "pin-dot"}${timingClass}`,
+      cx: pin.markerX, cy: pin.markerY, r: pin.markerRadius, ...markerAttributes }, markerChildren);
+    const clock = pin.clock ? createClockTriangle(px, py, pin.inward, pin.clockOffset, pin.scale) : null;
     if (operatorShape === "circle") return [marker];
     if (operatorShape === "triangle" && isOutput) return [marker];
     if (outline) {
@@ -456,7 +374,7 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
     return [marker, ...(clock ? [clock] : []), ...(hideLabel ? [] : [svgElement("text", {
       class: "pin-label", x: labelX, y: labelY, "text-anchor": anchor, ...labelFit,
       ...hierarchyAttributes,
-      ...(pinFont < 9 ? { style: `font-size: ${round(pinFont)}px` } : {})
+      ...(pin.compactFont ? { style: `font-size: ${pin.fontSize}px` } : {})
     }, [svgText(visibleLabel)])])];
   });
 }
@@ -495,9 +413,9 @@ function createClockTriangle(x, y, inward, offset, scale) {
   return svgElement("polyline", { class: "pin-clock-triangle", points: `${point(offset, -5 * scale)} ${point(offset + 8 * scale, 0)} ${point(offset, 5 * scale)}` });
 }
 
-function createTimingBadge(node, x, y, width, height) {
-  const lines = getTimingBadgeLines(node);
+export function getTimingBadgeLayout(node, lines = getTimingBadgeLines(node)) {
   if (lines.length === 0) return null;
+  const x = round(node.x), y = round(node.y), width = round(node.width), height = round(node.height);
   const position = node.timing?.badgePosition || "bottom-right";
   const isLeft = position.endsWith("left");
   const isBottom = position.startsWith("bottom");
@@ -508,16 +426,21 @@ function createTimingBadge(node, x, y, width, height) {
   const badgeX = round(isLeft ? x + 6 : x + width - 6);
   const compactBadge = sequential || linePitch < 11;
   const badgeY = round(isBottom ? y + height - padding - (lines.length - 1) * linePitch : y + (compactBadge ? padding + linePitch * 0.8 : 14));
-  return svgElement("text", {
-    class: `timing-badge timing-badge-${position}`,
-    x: badgeX,
-    y: badgeY,
-    "text-anchor": isLeft ? "start" : "end",
-    ...(linePitch < 11 ? { style: `font-size: ${round(linePitch * 0.8)}px` } : {})
-  }, lines.map((line, index) => svgElement("tspan", { x: badgeX, dy: index ? linePitch : 0 }, [svgText(line)])));
+  return { lines, position, x: badgeX, y: badgeY, linePitch,
+    fontSize: linePitch < 11 ? round(linePitch * 0.8) : 9,
+    anchor: isLeft ? "start" : "end", compact: linePitch < 11 };
 }
 
-function getTimingBadgeLines(node) {
+function createTimingBadge(badge) {
+  const { lines, position, x, y, linePitch, anchor, fontSize, compact } = badge;
+  return svgElement("text", {
+    class: `timing-badge timing-badge-${position}`,
+    x, y, "text-anchor": anchor,
+    ...(compact ? { style: `font-size: ${fontSize}px` } : {})
+  }, lines.map((line, index) => svgElement("tspan", { x, dy: index ? linePitch : 0 }, [svgText(line)])));
+}
+
+export function getTimingBadgeLines(node) {
   if (Array.isArray(node.timing?.badges)) {
     const isPort = node.kind === "input" || node.kind === "focus-input" || node.kind === "output" || node.kind === "focus-output";
     const byPin = new Map();
