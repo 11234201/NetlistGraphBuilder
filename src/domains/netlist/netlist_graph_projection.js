@@ -11,6 +11,7 @@ import { projectAliasRoutingIdentity } from "./alias_routing_identity.js";
 import { projectConstantDrivers } from "./constant_driver_projection.js";
 import { findGraphNetEdges, resolveGraphSignalRange } from "./graph_object_refs.js";
 import { preserveAliasDriverAmbiguity } from "./reconvergence_scope.js";
+import { createHierarchyOverview, hierarchyOverviewSubmoduleCount } from "./hierarchy_overview.js";
 
 export function buildWorkspaceGraph(module, options = {}) {
   const graph = buildSchematicGraph(module, {
@@ -52,8 +53,12 @@ function applyOccurrenceContext(graph, occurrencePath) {
 export function selectWorkspaceGraphView(fullGraph, options = {}) {
   const viewMode = normalizeViewMode(options.viewMode);
   if (viewMode === "search-first") {
-    return { ...fullGraph, nodes: [], edges: [], view: { mode: "search-first", totalNodes: fullGraph.nodes.length } };
+    return { ...fullGraph, nodes: [], edges: [], view: { mode: "search-first", totalNodes: fullGraph.nodes.length,
+      submoduleCount: hierarchyOverviewSubmoduleCount(fullGraph) } };
   }
+  if (viewMode === "hierarchy-overview") return createHierarchyOverview(fullGraph, {
+    moduleLibrary: options.moduleLibrary, signal: options.signal, limits: options.hierarchyOverviewLimits
+  });
   if (viewMode === "whole") return fullGraph;
   if (viewMode === "focused") {
     const requestedRootIds = options.rootNodeIds === undefined ? options.rootNodeId : options.rootNodeIds;

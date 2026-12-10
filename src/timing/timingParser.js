@@ -45,6 +45,9 @@ const NUMBER_REGEX = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
 const VALID_STAGES = new Set(["pre_map", "post_map", "post_layout"]);
 const VALID_UNITS = new Set(["ns", "ps"]);
 const VALID_KINDS = new Set(["port", "pin", "net"]);
+export const TIMING_PATH_LIMITS = Object.freeze({
+  maximumPaths: 512, maximumEndpoints: 32, maximumEndpointLength: 1024, maximumIdLength: 128, maximumLabelLength: 256
+});
 
 export function parseTimingLog(text, { onParseError } = {}) {
   const source = String(text || "");
@@ -154,6 +157,7 @@ function parseTimingJson(source, onParseError) {
   const unit = parsed.unit !== undefined ? normalizeUnit(parsed.unit, diagnostics, 1) : "ns";
   const topModule = parsed.module ? cleanPointIdentifier(String(parsed.module)) : null;
   const records = [];
+  const paths = Object.hasOwn(parsed, "paths") ? extractJsonPaths(parsed.paths, topModule, diagnostics) : [];
 
   if (Object.hasOwn(parsed, "points")) {
     extractJsonPoints(parsed.points, topModule, records, diagnostics);
@@ -173,8 +177,81 @@ function parseTimingJson(source, onParseError) {
     stage,
     unit,
     records,
+    paths,
     diagnostics
   });
+}
+
+function extractJsonPaths(value, defaultModule, diagnostics) {
+  const { maximumPaths, maximumEndpoints, maximumEndpointLength, maximumIdLength, maximumLabelLength } = TIMING_PATH_LIMITS;
+  const paths = [], usedIds = new Map();
+  const warning = (code, message, pathIndex, field, module = defaultModule) =>
+    diagnostics.push({ severity: "warning", code, message, pathIndex, field, module });
+  if (!Array.isArray(value)) {
+    warning("invalid-timing-paths", "Timing paths must be an array.", undefined, "paths");
+    return paths;
+  }
+  if (value.length > maximumPaths) warning("timing-path-limit", `Only the first ${maximumPaths} timing path entries were read.`,
+    maximumPaths + 1, "paths");
+  for (const [index, raw] of value.slice(0, maximumPaths).entries()) {
+    const pathIndex = index + 1;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      warning("invalid-timing-path", "A timing path entry must be an object.", pathIndex, "paths");
+      continue;
+    }
+    const rootModuleName = raw.rootModuleName === undefined ? defaultModule : timingPathText(raw.rootModuleName, maximumEndpointLength);
+    if (raw.rootModuleName !== undefined && !rootModuleName) {
+      warning("invalid-timing-path", "The timing path root module name is invalid.", pathIndex, "rootModuleName");
+      continue;
+    }
+    const fields = ["starts", "through", "ends"];
+    const endpoints = {};
+    for (const field of fields) {
+      const points = raw[field] ?? (field === "through" ? [] : null);
+      if (!Array.isArray(points) || points.length > maximumEndpoints || (!points.length && field !== "through")) break;
+      const validated = points.map(point => timingPathText(point, maximumEndpointLength));
+      if (validated.some(point => !point)) break;
+      endpoints[field] = field === "through" ? validated : [...new Set(validated)];
+    }
+    const invalid = fields.find(field => !Object.hasOwn(endpoints, field));
+    if (invalid) {
+      warning("invalid-timing-path", `Expected a bounded list of hierarchical endpoints in ${invalid}.`, pathIndex, invalid, rootModuleName);
+      continue;
+    }
+    const requestedId = raw.id === undefined ? `path-${pathIndex}` : timingPathText(raw.id, maximumIdLength);
+    const label = raw.label === undefined ? null : timingPathText(raw.label, maximumLabelLength);
+    if (!requestedId || (raw.label !== undefined && !label)) {
+      warning("invalid-timing-path", "The timing path ID or label is invalid.", pathIndex, requestedId ? "label" : "id", rootModuleName);
+      continue;
+    }
+    const id = uniqueTimingPathId(requestedId, usedIds);
+    if (id !== requestedId) warning("duplicate-timing-path-id", "The duplicate timing path ID was made unique.",
+      pathIndex, "id", rootModuleName);
+    const slack = Number.isFinite(raw.slack) ? raw.slack : null;
+    if (slack === null && raw.slack !== null && raw.slack !== undefined) {
+      warning("invalid-timing-path-slack", "The timing path slack must be a finite number.", pathIndex, "slack", rootModuleName);
+    }
+    paths.push({ id, label: label || requestedId, rootModuleName, ...endpoints, slack });
+  }
+  return paths;
+}
+
+function timingPathText(value, limit) {
+  if (typeof value !== "string" || value.length > limit || /[\u0000-\u001f\u007f]/.test(value)) return null;
+  return value.trim() || null;
+}
+
+function uniqueTimingPathId(id, usedIds) {
+  if (!usedIds.has(id)) {
+    usedIds.set(id, 2);
+    return id;
+  }
+  let suffix = usedIds.get(id);
+  let unique;
+  do unique = `${id}#${suffix++}`; while (usedIds.has(unique));
+  usedIds.set(id, suffix);
+  usedIds.set(unique, 2);
+  return unique;
 }
 
 function extractJsonPoints(pointsObj, moduleName, records, diagnostics) {
@@ -388,7 +465,7 @@ function createTimingPointRecord({ point, module, kind, at, rt, slack, delay, sl
   };
 }
 
-function buildTimingDataset({ format, module, stage, unit, records, diagnostics }) {
+function buildTimingDataset({ format, module, stage, unit, records, paths = [], diagnostics }) {
   const scopes = Object.create(null);
   const distinctSubjects = new Set();
 
@@ -399,6 +476,8 @@ function buildTimingDataset({ format, module, stage, unit, records, diagnostics 
     distinctSubjects.add(`${scopeKey}::${getSubjectKey(record.point, record.kind)}`);
   }
 
+  const scopeNames = new Set(Object.keys(scopes));
+  for (const path of paths) scopeNames.add(path.rootModuleName || "__default__");
   return {
     version: "1.0",
     kind: "timing-dataset",
@@ -407,10 +486,12 @@ function buildTimingDataset({ format, module, stage, unit, records, diagnostics 
     stage,
     unit,
     records,
+    paths,
     scopes,
     recordCount: records.length,
+    pathCount: paths.length,
     instanceCount: distinctSubjects.size,
-    scopeCount: Object.keys(scopes).length,
+    scopeCount: scopeNames.size,
     diagnostics
   };
 }
@@ -421,11 +502,12 @@ export function mergeTimingDatasets(datasets = []) {
   if (valid.length === 0) return null;
   const targetUnit = valid.find(({ unit }) => !unit || VALID_UNITS.has(unit))?.unit || "ns";
 
-  const records = [];
+  const records = [], paths = [], pathIds = new Map();
   const diagnostics = [];
   const formats = new Set();
   const stages = new Set();
   const modules = new Set();
+  let pathLimitReported = false;
 
   for (const dataset of valid) {
     const unit = dataset.unit || targetUnit;
@@ -452,6 +534,26 @@ export function mergeTimingDatasets(datasets = []) {
         records.push(record);
       }
     }
+    for (const path of Array.isArray(dataset.paths) ? dataset.paths : []) {
+      if (typeof path?.id !== "string") continue;
+      if (paths.length >= TIMING_PATH_LIMITS.maximumPaths) {
+        if (!pathLimitReported) diagnostics.push({ severity: "warning", code: "timing-path-limit", field: "paths",
+          fileName: dataset.fileName, message: "The merged timing path limit was reached." });
+        pathLimitReported = true;
+        break;
+      }
+      const rootModuleName = path.rootModuleName === undefined ? dataset.module || null : path.rootModuleName;
+      if (rootModuleName) modules.add(rootModuleName);
+      const fileName = path.fileName || dataset.fileName;
+      const entry = { ...path, id: uniqueTimingPathId(path.id, pathIds), rootModuleName, ...(fileName ? { fileName } : {}) };
+      convertTimingMetrics(entry, unit, targetUnit);
+      if (Number.isFinite(path.slack) && !Number.isFinite(entry.slack)) {
+        entry.slack = null;
+        diagnostics.push({ severity: "warning", code: "invalid-timing-path-slack", field: "slack",
+          module: rootModuleName, fileName, message: "The converted timing path slack is outside the finite range." });
+      }
+      paths.push(entry);
+    }
   }
 
   const result = buildTimingDataset({
@@ -460,6 +562,7 @@ export function mergeTimingDatasets(datasets = []) {
     stage: stages.size === 1 ? [...stages][0] : ([...stages].join(", ") || null),
     unit: targetUnit,
     records,
+    paths,
     diagnostics
   });
   return valid.length === 1 ? { ...valid[0], ...result } : result;

@@ -247,12 +247,13 @@ function normalizeTransform(value) {
 }
 
 function compareViewMode(compare, side) {
+  if (compare.viewModes?.[side] === "hierarchy-overview") return "hierarchy-overview";
   if (compare.focusedRootNodeIds?.[side]?.length) return "focused";
   if (compare.outputName) return "fanin";
   return "whole";
 }
 
 function normalizeCompareViewMode(value, compare, side) {
-  if (["whole", "focused", "fanin", "search-first"].includes(value)) return value;
+  if (["whole", "focused", "fanin", "search-first", "hierarchy-overview"].includes(value)) return value;
   return compareViewMode(compare, side);
 }

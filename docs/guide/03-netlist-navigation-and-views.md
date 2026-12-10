@@ -2,7 +2,7 @@
 
 > 返回 [完整使用教程目录](../USER_GUIDE.md) · 上一章：[2. 导入设计、多文件合并、Liberty 库与 Cell Config](02-import-and-libraries.md)
 
-本章介绍网表工作区的模块层次导航、全局搜索、画布交互、Inspector 详情与跨层连接追踪、`Whole` / `Focused` / `Search-first` 视图，以及当前子图的重收敛路径分析。
+本章介绍网表工作区的模块层次导航、全局搜索、画布交互、Inspector 详情与跨层连接追踪、`Whole` / `Focused` / `Search-first` / `Hierarchy Overview` 视图，以及当前子图的重收敛路径分析。
 
 ---
 
@@ -25,7 +25,7 @@
 上下文栏的 `←` / `→` 按钮（快捷键 `Ctrl+Z` / `Alt+Left` 后退，`Ctrl+Shift+Z` / `Ctrl+Y` / `Alt+Right` 前进）事务化记录并恢复以下状态：
 
 - 当前模块与层次实例路径（Occurrence breadcrumb）
-- 视图模式（`Whole` / `Focused` / `Search-first`）
+- 视图模式（`Whole` / `Focused` / `Search-first` / `Hierarchy Overview`）
 - 连接显示模式（`Buses` / `Bits`）
 - `Focused` 根节点集合（roots）与 Fanin / Fanout 深度
 - 当前选中对象（Selection）与视口缩放平移（Pan / Zoom）
@@ -163,6 +163,17 @@ endmodule
 
 渲染当前模块的全部端口、单元与线网。中小型模块（`≤ 500` 单元）默认打开 `Whole`；大型模块可在需要宏观浏览时显式点击上下文栏 `Whole`。
 
+### Hierarchy Overview（层次框图）
+
+模块包含已定义的直接子模块时，点击上下文栏的 `Overview`。也可在大图的 `Search-first` 占位页点击 `Open Hierarchy Overview`，先查看本层主端口、子模块实例与它们之间的连接。模块框显示实例名、引用的模块名和子模块规模。已有边界时序数据时，可查看最差 Slack。
+
+- **实线**表示直接连接，包括经过 `assign` 别名或纯接线 Split / Join 的连接。标签显示合并位宽。
+- **虚线**表示信号经过本层胶合逻辑，例如缓冲器、组合门或寄存器。标签给出信号数、估算位宽和经过的最少与最多胶合级数。
+- 点击虚线，在 `Inspector → Connections` 查看两端、信号和胶合单元样本。点击 `Focus glue logic` 以样本单元打开 `Focused`，按 `Alt+Left` 返回刚才的框图和选区。
+- 双击子模块实例进入该实例。Compare 模式在 `Overview` 旁选择 `A`、`B` 或 `Both`，再点击按钮切换相应画布。
+
+画布显示 `Partial` 时，可在 `Diagnostics` 或 `Log` 查看预算截断和未定义黑盒等原因。此时框图保留已确认的连接，逐条核对时可以使用 `Focused`。
+
 ### Focused（多根节点双向局部聚焦视图）
 
 以一个或多个选定对象（**Cell 或 Net，最多 32 个 roots**）为起点向前后扩展局部原理图：
@@ -197,7 +208,7 @@ Focused 是局部视图；若回路中部分节点位于当前范围之外，可
 2. 点击或按 `Enter` 激活结果，瞬间生成围绕该对象的 `Focused` 局部图。
 3. 在画布上方调节 `Fanin` / `Fanout` 增减上下文层数。
 4. 在 `Inspector → Connections` 点击上下游驱动、负载或跨层连接逐步追踪。
-5. 仅在需要审视宏观轮廓时，再显式点击 `Whole`。
+5. 需要审视宏观轮廓时，按模块结构选择 `Open Hierarchy Overview` 或 `Whole`。
 
 ---
 

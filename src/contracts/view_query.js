@@ -1,4 +1,4 @@
-const VIEW_MODES = new Set(["whole", "focused", "search-first"]);
+const VIEW_MODES = new Set(["whole", "focused", "search-first", "hierarchy-overview"]);
 
 /** Normalizes a domain query while retaining domain-specific extension fields. */
 export function createViewQuery(value) {

@@ -61,6 +61,10 @@ export function createCompareViewSessionBridge({
     });
     ensureProjectionContainers(state.compare);
     state.compare.showPath = { ...state.compare.showPath, [side]: session.showPath || null };
+    const explicitMode = session.viewMode === "hierarchy-overview" ? session.viewMode : null;
+    if (state.compare.viewModes?.[side] !== explicitMode) {
+      state.compare.viewModes = Object.freeze({ ...state.compare.viewModes, [side]: explicitMode });
+    }
     projectCompareViewState(state.compare, side, session);
     const value = projectNavigation(session, graphFor(side), pendingNavigation.get(side));
     for (const key of ["focusedRootRefs", "focusedRootNodeIds", "activeFocusedRootNodeId"]) {
@@ -95,7 +99,8 @@ export function createCompareViewSessionBridge({
     const navigation = resolveNavigationImport(snapshot, { documentId, unitId }, graph);
     const session = sessions.create({
       sessionId, documentId, domainId: "netlist", unitId,
-      viewMode: snapshot.focusedRootNodeIds.length > 0 ? "focused" : "whole",
+      viewMode: !current && state.compare.viewModes?.[side] === "hierarchy-overview" ? "hierarchy-overview"
+        : snapshot.focusedRootNodeIds.length > 0 ? "focused" : "whole",
       ...navigation,
       ...(current ? initialViewState() : initialStates[side]),
       ...policies(side, current)
@@ -209,7 +214,7 @@ export function createCompareViewSessionBridge({
           faninDepth: query.faninDepth, fanoutDepth: query.fanoutDepth,
           ...(workspaceInputs ? { viewMode: "whole", ...workspaceInputs[side] } : {})
         }, current);
-        if (hasProjectedValueChange(current, nextQuery)) sessions.update(current.sessionId, () => nextQuery);
+        if (hasProjectedValueChange(current, nextQuery)) project(side, sessions.update(current.sessionId, () => nextQuery));
       }
     },
     importNavigation(value = {}) {
@@ -221,7 +226,8 @@ export function createCompareViewSessionBridge({
         const next = sessions.update(current.sessionId, () => ({
           showPath: value.showPath?.[side] || null,
           ...resolveNavigationImport(snapshot, current, graph),
-          viewMode: snapshot.focusedRootNodeIds.length ? "focused" : "whole",
+          viewMode: value.viewModes?.[side] === "hierarchy-overview" ? "hierarchy-overview"
+            : snapshot.focusedRootNodeIds.length ? "focused" : "whole",
           ...importViewState(compareSideViewState(value, side), current)
         }));
         if (graph) pendingNavigation.delete(side); else pendingNavigation.set(side, snapshot);

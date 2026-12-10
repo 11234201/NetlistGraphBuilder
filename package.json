@@ -20,6 +20,7 @@
     "test:aig-views": "node tests/e2e/aig_views_e2e.mjs",
     "test:aig-structure": "node tests/e2e/aig_structure_e2e.mjs",
     "test:show-path-browser": "node tests/e2e/show_path_e2e.mjs && node tests/e2e/show_path_report_list_e2e.mjs",
+    "test:hierarchy-browser": "node tests/e2e/hierarchy_dc_workflow_e2e.mjs",
     "test:multibit-browser": "node tests/e2e/multibit_bus_modes_e2e.mjs && node tests/e2e/multibit_operator_workbench_e2e.mjs && node tests/e2e/multibit_golden_migration_e2e.mjs && node tests/e2e/multibit_symbol_routing_e2e.mjs && node tests/e2e/multibit_vector_mux_e2e.mjs && node tests/e2e/multibit_timing_e2e.mjs && node tests/e2e/multibit_concat_budget_e2e.mjs && node tests/e2e/multibit_library_expressions_e2e.mjs && node tests/e2e/multibit_presentation_failure_e2e.mjs && node tests/e2e/multibit_show_path_e2e.mjs",
     "test:multibit-fixtures": "node tools/test-multibit-fixtures.mjs",
     "test:constant-alias-browser": "node tests/e2e/constant_alias_routing_e2e.mjs",

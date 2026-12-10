@@ -6,7 +6,7 @@ import { prepareWorkspaceCandidate } from "./workspace_candidate_render.js";
 import { recommendModulePair } from "../analysis/moduleCompare.js";
 import { saveCompareWorkspace, restoreCompareWorkspace } from "./appState.js";
 import { createCompareWorkspaceIdentity } from "./workspace_identity.js";
-import { assembleCompareWorkspace, prepareComparePresentation, prepareCompareWorkspace, buildCompareSideWorkspace } from "./compareWorkspace.js";
+import { assembleCompareWorkspace, prepareCompareOverview, prepareComparePresentation, prepareCompareWorkspace, buildCompareSideWorkspace } from "./compareWorkspace.js";
 import { renderModuleChoices, renderCompareOutputChoices, updateCompareModeControls } from "../ui/compare_module_options.js";
 import { cancelSchematicRender } from "../render/progressiveSvgRenderer.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
@@ -30,8 +30,11 @@ export function createCompareWorkspaceController({ state, elements, services, pr
   function handleCompareOutputChange(event) {
     state.compare.outputName = event.target.value || null;
     state.compare.wholeRequested = !state.compare.outputName;
-    if (state.compare.outputName) {
-      for (const side of ["left", "right"]) services.compareViewSessions.dispatch(side, { type: "focus.clear" });
+    for (const side of ["left", "right"]) {
+      if (state.compare.viewModes?.[side] === "hierarchy-overview") {
+        services.compareViewSessions.dispatch(side, { type: "view.mode.set", viewMode: "whole" });
+      }
+      if (state.compare.outputName) services.compareViewSessions.dispatch(side, { type: "focus.clear" });
     }
     elements.coneDepthInput.disabled = !state.compare.outputName;
     renderCompareGraphs();
@@ -144,7 +147,8 @@ export function createCompareWorkspaceController({ state, elements, services, pr
     options = services.bindViewHistoryCallbacks(options, "onCommitted");
     const candidate = options.presentationCandidate;
     const navigation = options.navigationCandidate;
-    const staged = candidate || options.commitPath || navigation;
+    const overview = options.overviewCandidate;
+    const staged = candidate || options.commitPath || navigation || overview;
     const leftModule = navigation?.side === "left" ? navigation.module : getCompareModule("left");
     const rightModule = navigation?.side === "right" ? navigation.module : getCompareModule("right");
     if (!leftModule || !rightModule) { options.onCancelled?.(); return; }
@@ -156,7 +160,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
     let navigationCommitted = false;
     const isCurrent = () => request.isCurrent() && state.compare.active && !layoutController.signal.aborted &&
       !options.signal?.aborted && (!candidate || candidate.isCurrent()) &&
-      (!navigation || navigationCommitted || navigation.isCurrent());
+      (!navigation || navigationCommitted || navigation.isCurrent()) && (!overview || overview.isCurrent());
     const onCancelled = options.onCancelled;
     const onFailed = options.onFailed;
     function retainPrevious() {
@@ -201,19 +205,21 @@ export function createCompareWorkspaceController({ state, elements, services, pr
       provider: compareLayoutProvider.id
     });
     const query = services.singleViewSession.readQuery();
+    const overviewStep = prepareCompareOverview(state.compare, services.compareViewSessions, options);
     const workspaceOptions = {
       leftModule,
       rightModule,
       occurrenceContexts: state.compare.occurrenceContexts,
       layoutProvider: compareLayoutProvider,
       layoutPolicy: state.layoutPolicy,
-      showPath: { ...state.compare.showPath, ...options.pathCandidate },
+      showPath: overviewStep.showPath,
       outputName: options.focusCandidate ? options.focusCandidate.outputName : state.compare.outputName,
       coneDepth: query.coneDepth,
       faninDepth: query.faninDepth,
       fanoutDepth: query.fanoutDepth,
       focusedRootNodeIds: options.focusCandidate?.focusedRootNodeIds || state.compare.focusedRootNodeIds,
       activeFocusedRootNodeId: options.focusCandidate?.activeFocusedRootNodeId || state.compare.activeFocusedRootNodeId,
+      viewModes: overviewStep.viewModes,
       showAliases: state.showAliases,
       presentationPolicies: proposed.policies,
       timing: state.timing,
@@ -227,7 +233,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
       nodePositions: state.compare.nodePositions,
       nodeSizes: state.compare.nodeSizes,
       useFanoutHubs: state.useFanoutHubs,
-      moduleLibrary: state.design.modules,
+      document: state.document, moduleLibrary: state.design.modules,
       forceWhole: state.compare.wholeRequested,
       artifactCache: state.workspaceArtifactCache,
       artifactIdentity: {
@@ -250,7 +256,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
       const { side, scene } = failedSides.get(error) || {};
       const failures = { ...renderOptions, side, jobContext: jobContexts[side] };
       if (!isCurrent() || readErrorField(error, "name") === "AbortError") options.onCancelled();
-      else if (options.commitPath || navigation) options.onFailed(error);
+      else if (options.commitPath || navigation || overview) options.onFailed(error);
       else if (stage === "render" || candidate && scene) {
         reportWorkspaceRenderFailure(error, presentationFailureContext(failures, state, compareLayoutProvider.id), services, options.onFailed);
       } else services.handleLayoutFailure(error, failures);
@@ -258,6 +264,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
     try {
       const prepared = proposed.fullGraphs ? { fullGraphs: proposed.fullGraphs } : prepareCompareWorkspace(workspaceOptions);
       pinStep?.prepare(prepared, state.compare, services.compareViewSessions);
+      overviewStep.prepare(prepared);
       const projectInputs = () => {
         if (!prepared.workspaceInputs) return;
         state.compare.fullGraphs = prepared.fullGraphs;
@@ -286,6 +293,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
           pinStep.commit(prepared, state, elements, services.compareViewSessions);
         });
         navigationCommitted = Boolean(pinStep);
+        overview?.commit();
         if (staged || workspacePresentation) { options.commitPath?.(); candidate?.commit(); projectInputs(); }
         commitCompareWorkspace(value, leftModule, rightModule, { ...renderOptions, alreadyMounted: Boolean(presentation?.install) });
       };
@@ -295,11 +303,11 @@ export function createCompareWorkspaceController({ state, elements, services, pr
         preparePresentation: (staged || workspacePresentation) && ((results) => {
           pinStep?.confirm(results);
           return (workspacePresentation?.stage || prepareWorkspaceCandidate)(
-            sides.flatMap((side, index) => pinStep && side !== pinStep.side ? [] : [
+            sides.flatMap((side, index) => (pinStep && side !== pinStep.side) || overviewStep.retained.has(side) ? [] : [
               { target: side === "left" ? elements.leftMount : elements.rightMount, workspace: results[index].artifact.value,
                 context: { jobId: jobContexts[side]?.jobId } }]),
             () => isCurrent() && (!options.commitPath || options.pathCurrent()),
-            (error, index) => failedSides.set(error, { side: pinStep?.side || sides[index] }),
+            (error, index) => failedSides.set(error, { side: pinStep?.side || overview?.sides[index] || sides[index] }),
             { signal: options.signal, renderSignal: request.signal, allowProgressiveSvg: !staged, context: { requestId } });
         }),
         tasks: sides.map((side) => ({
@@ -307,7 +315,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
           kind: `compare-${side}-workspace`,
           run: (context, previousArtifact) => {
             jobContexts[side] = context;
-            return pinStep?.retain(side, state.compare) ||
+            return pinStep?.retain(side, state.compare) || overviewStep.retained.get(side) ||
               proposed.refreshSide(side, previousArtifact, error => recordSceneFailure(side, error)) || buildSide(side, context);
           }
         })),
@@ -365,6 +373,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
       state.compare.workspaceIdentity = options.readWorkspaceIdentity?.() || options.workspaceIdentity || null;
       services.applyCompareHighlights(options.previousGraphs);
       services.applyCompareTransforms();
+      services.updateViewControls();
       log("info", "render", "Compare render completed", {
         leftNodes: state.compare.graphs.left.nodes.length,
         rightNodes: state.compare.graphs.right.nodes.length

@@ -22,8 +22,9 @@ export function projectNetlistBuses(graph, fullGraph = graph) {
       !graph.nodes.some(node => wholePortRange(node) || node.kind === "cell" &&
         node.pinEndpoints?.some(endpoint => !endpoint.unresolved &&
           (endpoint.connectionIndex > 0 || endpoint.compactConnection)))) return graph;
-  const displayNodeIds = new Map(), nodes = [], nodesByDisplayId = new Map();
-  const terminalAliases = new Map(), lanePositions = new Map(), groups = new Map();
+  const { bundled, displayNodeIds } = projectPrimaryBusPorts(graph.nodes);
+  const nodes = [], nodesByDisplayId = new Map();
+  const terminalAliases = new Map(), lanePositions = new Map();
   for (const node of graph.nodes) {
     for (const endpoint of node.pinEndpoints || []) {
       lanePositions.set(terminalKey(node.id, endpoint.pin), endpoint.sequenceIndex);
@@ -31,47 +32,8 @@ export function projectNetlistBuses(graph, fullGraph = graph) {
     if (Number.isSafeInteger(node.ref?.sequenceIndex)) {
       lanePositions.set(terminalKey(node.id, node.label), node.ref.sequenceIndex);
     }
-    const root = portRoot(node);
-    if (!root) continue;
-    const key = JSON.stringify([node.kind, root]);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(node);
-  }
-  const bundled = new Map();
-  for (const group of groups.values()) {
-    if (group.length < 2) continue;
-    group.sort((a, b) => compare(a.id, b.id));
-    const first = group[0], root = portRoot(first);
-    const id = `bus-port:${JSON.stringify([first.kind, root])}`;
-    const baseLabel = first.ref?.rootDisplayName || root;
-    const memberIds = group.map((node) => node.id);
-    const range = first.ref.range;
-    const members = group.map((node) => node.ref.bitIndex).sort((a, b) => range.msb < range.lsb ? a - b : b - a);
-    const label = `${baseLabel} ${formatPortSelection(members)}`;
-    let timing;
-    for (const member of group) {
-      if (member.timing && (!timing || isPreferredTimingRecord(member.timing, timing))) timing = member.timing;
-    }
-    const node = {
-      ...first, id, label, order: Math.min(...group.map(({ order }) => order ?? 0)),
-      ...(timing ? { timing } : {}),
-      logicalNodeIds: memberIds,
-      logicalPorts: group.map((member) => ({
-        id: member.id, name: member.ref.name, kind: member.kind,
-        ...(member.ref.occurrencePath ? { occurrencePath: member.ref.occurrencePath } : {})
-      })),
-      ref: { ...first.ref, name: root, displayName: baseLabel, range, bitIndex: undefined, parentName: undefined },
-      busWidth: members.length, isFocusedRoot: group.some((member) => member.isFocusedRoot),
-      isActiveFocusedRoot: group.some((member) => member.isActiveFocusedRoot)
-    };
-    for (const member of memberIds) {
-      bundled.set(member, node);
-      displayNodeIds.set(member, id);
-    }
   }
   for (const source of graph.nodes) {
-    const range = wholePortRange(source);
-    if (range) bundled.set(source.id, { ...source, label: `${source.label} [${range.msb}:${range.lsb}]`, busWidth: range.width });
     const node = bundled.get(source.id) || mergeCellTerminals(source, terminalAliases);
     if (!nodesByDisplayId.has(node.id)) {
       nodesByDisplayId.set(node.id, node);
@@ -128,6 +90,53 @@ export function projectNetlistBuses(graph, fullGraph = graph) {
     },
     layoutContract: "netlist-bus-projection"
   };
+}
+
+// Overview also uses declaration-level primary ports. Keep this projection
+// independent of cell pin aggregation and the Split/Join display adapters.
+export function projectPrimaryBusPorts(nodes) {
+  const bundled = new Map(), displayNodeIds = new Map(), groups = new Map();
+  for (const node of nodes) {
+    const range = wholePortRange(node);
+    if (range) bundled.set(node.id, { ...node, label: `${node.label} [${range.msb}:${range.lsb}]`, busWidth: range.width });
+    const root = portRoot(node);
+    if (!root) continue;
+    const key = JSON.stringify([node.kind, root]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(node);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => compare(a.id, b.id));
+    const first = group[0], root = portRoot(first);
+    const id = `bus-port:${JSON.stringify([first.kind, root])}`;
+    const baseLabel = first.ref?.rootDisplayName || root;
+    const memberIds = group.map((node) => node.id);
+    const range = first.ref.range;
+    const members = group.map((node) => node.ref.bitIndex).sort((a, b) => range.msb < range.lsb ? a - b : b - a);
+    const label = `${baseLabel} ${formatPortSelection(members)}`;
+    let timing;
+    for (const member of group) {
+      if (member.timing && (!timing || isPreferredTimingRecord(member.timing, timing))) timing = member.timing;
+    }
+    const node = {
+      ...first, id, label, order: Math.min(...group.map(({ order }) => order ?? 0)),
+      ...(timing ? { timing } : {}),
+      logicalNodeIds: memberIds,
+      logicalPorts: group.map((member) => ({
+        id: member.id, name: member.ref.name, kind: member.kind,
+        ...(member.ref.occurrencePath ? { occurrencePath: member.ref.occurrencePath } : {})
+      })),
+      ref: { ...first.ref, name: root, displayName: baseLabel, range, bitIndex: undefined, parentName: undefined },
+      busWidth: members.length, isFocusedRoot: group.some((member) => member.isFocusedRoot),
+      isActiveFocusedRoot: group.some((member) => member.isActiveFocusedRoot)
+    };
+    for (const member of memberIds) {
+      bundled.set(member, node);
+      displayNodeIds.set(member, id);
+    }
+  }
+  return { bundled, displayNodeIds };
 }
 
 // A physical input pin cannot receive overlapping routes from different

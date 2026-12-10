@@ -3,6 +3,9 @@ import { expressionNodeToObjectRef, findExpressionNode, isExpressionNode } from 
 
 export function graphNodeToObjectRef(node, { documentId, unitId }) {
   if (!node || !documentId || !unitId) return null;
+  if (node.hierarchyRootModuleName && node.objectRef) {
+    return createObjectRef({ documentId, unitId, kind: "cross-path", localId: node.id });
+  }
   if (isExpressionNode(node)) return expressionNodeToObjectRef(node, { documentId, unitId });
   return createObjectRef({
     documentId,
@@ -60,6 +63,9 @@ export function findGraphPinSelection(graph, nodeId, terminalId) {
 
 export function findGraphNodesByName(graph, kind, name, occurrencePath) {
   if (!graph || !name) return [];
+  if (kind === "cross-path") {
+    return graph.view?.mode === "cross-hierarchy-path" ? graph.nodes.filter(node => node.id === name) : [];
+  }
   if (kind === "expression") {
     const node = findExpressionNode(graph, { kind, localId: name, occurrencePath });
     return node ? [node] : [];

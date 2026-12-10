@@ -4,6 +4,7 @@ import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter
 import { bindObjectDetailsPanel, renderObjectDetails } from "../ui/objectDetailsPanel.js";
 import { bindNetRoutingPanel, renderNetRoutingPanel } from "../ui/net_routing_panel.js";
 import { renderNetTimingPanel } from "../ui/timingPanel.js";
+import { escapeHtml } from "../ui/html.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
 export function findPositionedInspectionNode(displayGraph, node) {
@@ -12,13 +13,19 @@ export function findPositionedInspectionNode(displayGraph, node) {
 }
 
 export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDetails, readOptions, readHierarchyContext,
-  onSelection, netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure }) {
+  onSelection, onFocusGlue, netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure }) {
   const reportedBusTrunkFailures = { single: new WeakSet(), left: new WeakSet(), right: new WeakSet() };
   const reportedSummaryFailures = { single: new WeakSet(), left: new WeakSet(), right: new WeakSet() };
   return function renderNetSelection(netName, side = null) {
     onSelection(side);
     const graph = readGraph(side);
     const displayed = readDisplayGraph(side);
+    const overview = displayed?.view?.mode === "hierarchy-overview" &&
+      displayed.edges.find(edge => edge.net === netName && edge.overviewSummary);
+    if (overview) {
+      renderOverviewConnection(readDetails(), graph, displayed, overview, side, readOptions, onFocusGlue);
+      return;
+    }
     const trunk = findGraphSyntheticBusTrunk(displayed, netName);
     const logicalNet = !trunk && graph?.edges.some(edge => edge.net === netName);
     const signalRange = graph && !trunk && !logicalNet ? resolveGraphSignalRange(graph, netName) : null;
@@ -48,6 +55,38 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
       netTiming: trunk ? null : graph?.netTiming?.[netName], netRouting: canRoute ? netRouting : null,
       readOptions, onRoutingChange: () => renderNetSelection(netName, side) });
   };
+}
+
+function renderOverviewConnection(details, fullGraph, displayed, edge, side, readOptions, onFocusGlue) {
+  const { kind, signalCount, bitWidth, signals, minGlueDepth, maxGlueDepth, glueCellCount, glueCellSampleIds } = edge.overviewSummary;
+  const glue = kind === "glue";
+  const name = key => displayed.nodes.find(node => node.id === key)?.label || key;
+  const summary = [
+    ["Connection", glue ? "Glue-abstracted" : "Direct"],
+    ["Source", name(edge.source)], ["Target", name(edge.target)],
+    ["Signals", signalCount], [glue ? "Estimated bit width" : "Bit width", bitWidth]
+  ];
+  if (glue) summary.push(["Glue levels", `${minGlueDepth}–${maxGlueDepth}`], ["Glue cells", glueCellCount]);
+  const sampleIds = new Set(glueCellSampleIds);
+  const samples = new Map((fullGraph?.nodes || []).filter(node => sampleIds.has(node.id)).map(node => [node.id, node.label]));
+  const signalList = `<details class="connection-section" ${signalCount > 8 ? "" : "open"}><summary>Signals</summary>
+    <ul>${signals.map(signal => `<li><code>${escapeHtml(signal.label)}</code> · ${escapeHtml(signal.bitWidth)} bit${signal.bitWidth === 1 ? "" : "s"}</li>`).join("")}</ul></details>`;
+  const glueList = !glue ? "" : `<div class="connection-section"><h3>Glue cell samples</h3>
+    <ul>${glueCellSampleIds.map(id => `<li><code>${escapeHtml(samples.get(id) || id)}</code></li>`).join("")}</ul>
+    ${onFocusGlue && glueCellSampleIds.length ? '<button type="button" class="mini-button" data-focus-hierarchy-glue>Focus glue logic</button>' : ""}</div>`;
+  const inspection = { kind: "net", summary, connections: [] };
+  details.className = "details-block";
+  details.innerHTML = renderObjectDetails(inspection, {
+    ...readOptions({ kind: "net", id: edge.net, label: edge.label }, side),
+    connectionContent: `<div data-hierarchy-overview-connection="${kind}">${signalList}${glueList}</div>`
+  });
+  bindObjectDetailsPanel(details, inspection);
+  details.querySelector("[data-focus-hierarchy-glue]")?.addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try { await onFocusGlue(edge, side, displayed); }
+    finally { if (button.isConnected) button.disabled = false; }
+  });
 }
 
 function inspectNetlistAdapterTrunk(graph, trunk, onFailure) {

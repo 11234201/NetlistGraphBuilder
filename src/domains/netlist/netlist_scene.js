@@ -4,6 +4,7 @@ import {
   createSchematicScene
 } from "../../render/svgRenderer.js";
 import { renderSvgScene } from "../../render/svg_scene_renderer.js";
+import { createHierarchyGroupOverlay } from "../../render/hierarchy_group_overlay.js";
 import { createNetlistNodePrimitive } from "./netlist_scene_presentation.js";
 import { createNetlistDisplayNode } from "./netlist_display_geometry.js";
 import { normalizeNetlistPresentationPolicy, resolveNetlistWireCrossingStyle } from "./netlist_presentation_policy.js";
@@ -14,14 +15,47 @@ export function createNetlistScene(graph, options = {}) {
 
 function sceneOptions(graph, options) {
   const presentationPolicy = normalizeNetlistPresentationPolicy(options.presentationPolicy);
+  const createWireAppearance = createWireAppearanceReader(graph);
+  const createWireRoutePresentation = graph.view?.mode === "hierarchy-overview"
+    ? createOverviewRoutePresentationReader(graph, createWireAppearance) : createSourceBusPresentationReader(graph);
   return {
     ...options,
     domainId: "netlist",
+    ...(graph.view?.mode === "cross-hierarchy-path" && {
+      background: createHierarchyGroupOverlay(graph.nodes, graph.edges, graph.hierarchyRootModuleName || graph.moduleName)
+    }),
     wireCrossingStyle: resolveNetlistWireCrossingStyle(graph),
-    createWireAppearance: createWireAppearanceReader(graph),
-    createWireRoutePresentation: createSourceBusPresentationReader(graph),
+    createWireAppearance,
+    createWireRoutePresentation,
     createNodePrimitive: (node) => createNetlistNodePrimitive(node, presentationPolicy),
     createDisplayNode: createNetlistDisplayNode
+  };
+}
+
+function createOverviewRoutePresentationReader(graph, readAppearance) {
+  const byId = new Map(graph.edges.map(edge => [String(edge.id), edge]));
+  return (route, appearance) => {
+    if (!route.segmentHitMembership || !(route.logicalEdgeIds?.length > 1)) return null;
+    const labeled = new Set();
+    const branches = new Set(route.segments.filter(segment => segment.logicalEdgeIds?.length === 1)
+      .map(segment => segment.logicalEdgeIds[0]));
+    return {
+      readSegment(ids, index) {
+        const edge = ids.length === 1 ? byId.get(ids[0]) : null;
+        const net = edge?.net || route.net;
+        // A shared segment has no unique destination. Its default hit opens
+        // the deterministic representative, and its membership paints every
+        // corresponding selection.
+        const showLabel = edge ? !labeled.has(edge.id) && edge.showLabel !== false
+          : index === 0 && !branches.has(route.net) && route.showLabel !== false;
+        if (edge) labeled.add(edge.id);
+        const label = edge?.label || route.label;
+        const labelPoint = edge?.labelPoint || route.labelPoint;
+        const labelAnchor = edge?.labelAnchor || route.labelAnchor;
+        return { net, displayNet: net, routeSelectionNet: net, label, labelPoint, labelAnchor, showLabel,
+          appearance: ids.length === route.logicalEdgeIds.length ? appearance : readAppearance?.({ logicalEdgeIds: ids, net, label }) };
+      }
+    };
   };
 }
 
@@ -50,7 +84,7 @@ function createSourceBusPresentationReader(graph) {
 }
 
 function createWireAppearanceReader(graph) {
-  if (!(graph.edges || []).some(edge => (edge.busWidth ?? edge.signalSpan?.width) > 1)) return undefined;
+  if (!(graph.edges || []).some(edge => edge.overviewSummary || (edge.busWidth ?? edge.signalSpan?.width) > 1)) return undefined;
   const byId = new Map((graph.edges || []).map(edge => [String(edge.id), edge]));
   return wire => {
     const members = wire.logicalEdgeIds ? wire.logicalEdgeIds.map(id => byId.get(String(id))) : [wire];
@@ -60,9 +94,10 @@ function createWireAppearanceReader(graph) {
     }));
     const width = Number.isSafeInteger(wire.busWidth) && wire.busWidth > 0 ? wire.busWidth
       : widths.size === 1 ? widths.values().next().value : null;
-    if (!(width > 1)) return null;
+    const glue = members.length > 0 && members.every(edge => edge?.overviewSummary?.kind === "glue");
+    if (!(width > 1)) return glue ? { className: "overview-glue" } : null;
     const label = String(wire.label || members.find(edge => edge?.label)?.label || wire.net || "Bus");
-    return { className: "bus-wire", strokeWidth: 3,
+    return { className: glue ? "bus-wire overview-glue" : "bus-wire", strokeWidth: 3,
       ariaLabel: `${label}; ${width}-bit bus`, attributes: { "data-bus-width": width } };
   };
 }

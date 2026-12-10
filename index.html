@@ -114,7 +114,7 @@
         <button id="toggleNavigatorButton" class="mini-button panel-toggle" type="button" aria-controls="navigatorPanel" aria-expanded="false"><svg class="panel-toggle-icon" viewBox="0 0 18 16" aria-hidden="true"><rect x="1" y="1" width="16" height="14" rx="2"/><path d="M6 1v14"/><path class="panel-icon-region" d="M2 2h3v12H2z"/></svg>Navigator</button>
         <div class="history-controls"><button id="moduleBackButton" class="square-button" type="button" title="Back through view history (Ctrl+Z / Alt+Left)" aria-label="Back through view history" disabled>←</button><button id="moduleForwardButton" class="square-button" type="button" title="Forward through view history (Ctrl+Shift+Z / Ctrl+Y / Alt+Right)" aria-label="Forward through view history" disabled>→</button></div>
         <div class="workspace-heading"><span id="workspaceTitle">No module</span><span id="workspaceMode" class="mode-indicator">Whole</span></div>
-        <div class="view-mode-control" role="group" aria-label="Schematic view mode"><button id="wholeViewButton" type="button">Whole</button><button id="focusedViewButton" type="button">Focused</button></div>
+        <div class="view-mode-control" role="group" aria-label="Schematic view mode"><button id="wholeViewButton" type="button">Whole</button><button id="focusedViewButton" type="button">Focused</button><button id="overviewViewButton" type="button" aria-pressed="false" disabled>Overview</button><select id="overviewTargetSelect" aria-label="Hierarchy Overview scope" hidden><option value="both">Both</option><option value="left">A</option><option value="right">B</option></select></div>
         <button id="showPathButton" class="mini-button path-toggle-button" type="button" title="Open Show Path panel in Navigator" aria-pressed="false">Show Path</button>
         <button id="fitButton" class="mini-button" type="button" title="Fit the view; fits both views in Compare">Fit view</button>
         <button id="adjustLayoutButton" class="mini-button" type="button" aria-pressed="false" title="Drag nodes to create instance overrides">Adjust</button>
@@ -168,7 +168,9 @@
           <section id="netlistAnalysis" role="tabpanel" aria-labelledby="analysisTab" data-nav-panel="analysis" class="panel-section" hidden></section>
           <section id="pathPanel" role="tabpanel" aria-labelledby="pathTab" data-nav-panel="path" class="panel-section path-panel" aria-label="Show Path" hidden>
             <header class="path-heading"><strong>Show Path</strong><select id="pathSide" aria-label="Compare side" hidden><option value="left">A</option><option value="right">B</option></select><span id="pathScope"></span></header>
-            <div class="path-editor"><label>Find an endpoint <input id="pathFind" type="search" placeholder="Name or ID" autocomplete="off"></label>
+            <div class="path-editor"><label id="pathHierarchyOption" hidden><input id="pathAcrossHierarchy" type="checkbox"> Across hierarchy</label>
+              <label>Find an endpoint <input id="pathFind" type="search" placeholder="Name or ID" autocomplete="off"></label>
+              <div id="pathTimingPaths" hidden></div>
             <div id="pathCandidates"></div><div id="pathDraft"></div></div>
             <div class="path-actions"><button class="primary-action" type="button" data-path-action="apply">Apply</button><button type="button" data-path-action="toggle">Turn off</button><button type="button" data-path-action="clear">Clear</button><button type="button" data-path-action="cancel" hidden>Cancel</button></div>
             <p id="pathDraftStatus" class="path-draft-status" role="status" hidden></p>

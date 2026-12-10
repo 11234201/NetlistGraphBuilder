@@ -117,12 +117,16 @@ export const netlistFeature = defineDomainFeature({
     });
     const result = queryNetlistView(fullGraph, {
       ...normalizedQuery,
+      moduleLibrary: document.model.modules,
+      signal: options.signal ?? normalizedQuery.signal,
+      hierarchyOverviewLimits: options.hierarchyOverviewLimits ?? normalizedQuery.hierarchyOverviewLimits,
       preserveLegacyProjection: options.preserveLegacyProjection === true
     }, {
       ...options.transforms,
       unroutedNets: options.graphOverrides?.unroutedNets
     });
-    const visibleGraph = options.presentationPolicy?.connectionMode === "bus" && !options.preserveLegacyProjection
+    const visibleGraph = normalizedQuery.mode !== "hierarchy-overview" &&
+      options.presentationPolicy?.connectionMode === "bus" && !options.preserveLegacyProjection
       ? projectNetlistBuses(result.visibleGraph, fullGraph) : result.visibleGraph;
     const path = projectNetlistPath(visibleGraph, result.path);
     return {

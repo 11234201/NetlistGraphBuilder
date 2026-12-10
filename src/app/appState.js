@@ -107,6 +107,7 @@ export function createCompareState(syncSettings) {
     sideTimingLabels: { left: null, right: null },
     outputName: null,
     wholeRequested: false,
+    viewModes: Object.freeze({ left: null, right: null }),
     showPath: { left: null, right: null },
     focusedRootNodeIds: { left: [], right: [] },
     focusedRootRefs: { left: [], right: [] },
@@ -207,6 +208,7 @@ export function restoreCompareWorkspace(state, leftModuleName, rightModuleName, 
   };
   restoreNavigation({
     showPath: fresh.showPath,
+    viewModes: fresh.viewModes,
     presentationPolicies: fresh.presentationPolicies,
     transforms: {
       left: { ...fresh.transforms.left },
@@ -260,6 +262,7 @@ function cloneCompareAdjustments(compare) {
     },
     outputName: compare.outputName || null,
     wholeRequested: compare.wholeRequested === true,
+    viewModes: { ...compare.viewModes },
     transforms: {
       left: { ...compare.transforms.left },
       right: { ...compare.transforms.right }

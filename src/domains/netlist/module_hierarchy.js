@@ -12,7 +12,8 @@ export function buildModuleHierarchy(design, options = {}) {
     }
   }
   const roots = modules.filter((module) => !instantiated.has(module.name));
-  const rootModules = roots.length > 0 ? roots : modules;
+  const rootModules = options.rootModuleName ? modules.filter(module => module.name === options.rootModuleName) :
+    roots.length > 0 ? roots : modules;
   const context = {
     maximumNodes: normalizeLimit(options.maximumNodes, DEFAULT_MODULE_HIERARCHY_LIMITS.maximumNodes),
     maximumDepth: normalizeLimit(options.maximumDepth, DEFAULT_MODULE_HIERARCHY_LIMITS.maximumDepth, 0),

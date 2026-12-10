@@ -327,7 +327,7 @@ test("compound view actions commit one history transaction", async () => {
   const source = await readWorkbenchSource();
   assert.match(source, /createViewHistoryTransaction\(\{[\s\S]*commit: \(metadata\) => commitViewHistory\(metadata\)/);
   assert.match(source, /function applyCompareSelection\(options = \{\}\) \{[\s\S]*runViewHistoryTransaction\(\{ label: "Compare selection" \}/);
-  assert.match(source, /function setViewMode\(mode\) \{[\s\S]*runViewHistoryTransaction\(\{ label: `View mode: \$\{mode\}` \}/);
+  assert.match(source, /function setViewMode\(mode, side\) \{[\s\S]*runViewHistoryTransaction\(\{ label: `View mode: \$\{mode\}` \}/);
   assert.match(source, /function setCompareViewMode\(mode\) \{[\s\S]*runViewHistoryTransaction\(\{ label: `Compare view mode: \$\{mode\}` \}/);
   assert.match(source, /function resetLayoutOverrides\(\) \{[\s\S]*runViewHistoryTransaction\(\{ label: "Reset layout overrides" \}/);
   assert.match(source, /function loadLayoutGolden\(imported, label\) \{[\s\S]*runViewHistoryTransaction\(\{ label: `Load Golden: \$\{label\}` \}/);

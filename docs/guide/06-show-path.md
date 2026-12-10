@@ -2,7 +2,7 @@
 
 > 返回 [完整使用教程目录](../USER_GUIDE.md) · 上一章：[5. Timing 时序标注与 Compare 双模块对比](05-timing-and-compare.md)
 
-**Show Path** 同时支持 **Netlist（Single 与 Compare A/B 两侧）** 与 **AIG** 工作区，用于抽取指定起点与终点之间的连接路径并集，并计算各输入、输出和中间对象之间的最短/最长级数。Netlist 追踪当前层级的节点连接；AIG 按 AND 节点计算逻辑深度。
+**Show Path** 同时支持 **Netlist（Single 与 Compare A/B 两侧）** 与 **AIG** 工作区，用于抽取指定起点与终点之间的连接路径并集。Netlist 默认追踪当前模块，也可按实例跨层追踪。当前模块和 AIG 路径报告提供级数范围。
 
 ---
 
@@ -24,6 +24,16 @@
 ---
 
 ## 6.2 查询模式与级数报告（Path information）
+
+### 跨层路径（Across hierarchy）
+
+1. 在 Netlist 的 Path 面板勾选 **Across hierarchy**。搜索端口、线网、单元或引脚，例如 `top/u_cpu/u_alu/u_gate/Z`。重复使用同一模块定义时，可按完整实例路径区分两个对象。
+2. 把对象加入 Starts 和 Ends，点击 **Apply**。画布只绘制已经证实的有向路径并集，虚线分组标出实例路径。SVG 导出保留这些分组。
+3. 选中图中的叶子单元，在 Inspector 点击 **Open in module**，即可打开它所属的实例并定位该单元。按 **Alt+Left** 返回跨层路径。
+
+时序 JSON 的 `paths` 列表可在 Path 面板的 **STA critical paths** 下开启路径图。**Open path schematic** 沿报告的有序途经点约束查询。格式见 [Timing Log 规范](../design/timing_format_spec.md)。跨层报告显示连接状态与未解析边界，距离范围留空。遇到方向不明的黑盒或查询预算时，结果标记为 **Partial**，Process Log 记录 `show-path.cross-hierarchy`。路径确实不连通时显示 **No path**。
+
+### 当前模块与 AIG 路径
 
 点击 **`Apply`** 后，系统按端点组合执行路径提取，成功后自动打开 `Path information` 宽报告窗口：
 

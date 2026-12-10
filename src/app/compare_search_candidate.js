@@ -38,7 +38,7 @@ export function createCompareSearchCandidate({ context, bridge, side, target }) 
   }
   return { effects: mergeViewEffects(...results.map((result) => result.effects),
     context.outputName ? { query: true, layout: true, render: true, persist: true } : null),
-    focusCandidate: { focusedRootNodeIds, activeFocusedRootNodeId, outputName: null },
+    focusCandidate: { focusedRootNodeIds, activeFocusedRootNodeId, outputName: null, sides: commands.map(item => item.side) },
     commit() { for (const item of commands) bridge.dispatch(item.side, item.command); }
   };
 }

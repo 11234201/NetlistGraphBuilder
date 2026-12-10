@@ -61,6 +61,8 @@ export function createWorkbenchElements(document) {
     searchResults: document.querySelector("#searchResults"),
     wholeViewButton: document.querySelector("#wholeViewButton"),
     focusedViewButton: document.querySelector("#focusedViewButton"),
+    overviewViewButton: document.querySelector("#overviewViewButton"),
+    overviewTargetSelect: document.querySelector("#overviewTargetSelect"),
     coneDepthInput: document.querySelector("#coneDepthInput"),
     faninDepthInput: document.querySelector("#faninDepthInput"),
     fanoutDepthInput: document.querySelector("#fanoutDepthInput"),

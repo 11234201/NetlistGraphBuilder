@@ -6,6 +6,7 @@ import { createPathReportView } from "./show_path_report_view.js";
 export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg, navigateResult }) {
   const doc = panel.ownerDocument, get = (id) => doc.getElementById(id);
   const sidePicker = get("pathSide"), search = get("pathFind"), message = get("pathMessage");
+  const acrossHierarchy = get("pathAcrossHierarchy"), timingPathList = get("pathTimingPaths");
   const showPathButton = get("showPathButton"), pathToolbar = get("pathToolbar"), pathToolbarSummary = get("pathToolbarSummary");
   const reportDialog = get("pathReportDialog"), reportMessage = get("pathReportMessage");
   let current, scope, saved, draft, explicitSide, pending, matches = [], sourceLevels;
@@ -104,7 +105,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       const cached = changed && sideDrafts.get(activeSide);
       const editedDuringApply = !changed && pending && saved === pending.queryKey && (pending.draft !== draft || pending.keepDraft);
       if (!editedDuringApply) draft = cached?.scope === scope && cached?.saved === saved ? cached.draft
-        : { starts: [...(current?.query?.starts || [])], ends: [...(current?.query?.ends || [])] };
+        : { ...current?.query, starts: [...(current?.query?.starts || [])], ends: [...(current?.query?.ends || [])] };
       if (changed) {
         closeReport(false);
         section = "starts";
@@ -137,7 +138,13 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     const terms = term.toLowerCase().trim().split(/\s+/);
     const skip = pageSize * pageIndex;
     let count = 0;
-    for (const entry of current.index().endpoints.values()) {
+    const hierarchy = current.hierarchy, root = draft?.rootModuleName;
+    if (draft?.acrossHierarchy && hierarchy) {
+      const exact = hierarchy.resolve(term.trim(), root);
+      if (exact) return pageIndex === 0 ? [{ key: exact, label: hierarchy.label(exact, root), kind: "endpoint" }] : [];
+    }
+    const entries = draft?.acrossHierarchy && hierarchy ? hierarchy.entries(root) : current.index().endpoints.values();
+    for (const entry of entries) {
       const text = (entry.label + " " + entry.kind + " " + entry.key).toLowerCase();
       if (!terms.every((term) => text.includes(term))) continue;
       if (count++ >= skip) found.push(entry);
@@ -155,17 +162,28 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     if (matches.length > pageSize) host.insertAdjacentHTML("beforeend", button("Next", "search-next", 0));
   }
   function drawDraft() {
-    const endpoints = draft?.starts.length || draft?.ends.length ? current?.index().endpoints : null;
-    get("pathDraft").innerHTML = ["starts", "ends"].map((side) => {
+    if (acrossHierarchy) acrossHierarchy.checked = Boolean(draft?.acrossHierarchy);
+    if (acrossHierarchy) get("pathHierarchyOption").hidden = !current?.hierarchy;
+    const timingPaths = current?.timingPaths || [];
+    if (timingPathList) timingPathList.hidden = !current?.hierarchy || !timingPaths.length;
+    if (timingPathList && !timingPathList.hidden) {
+      const open = timingPathList.querySelector("details")?.open;
+      timingPathList.innerHTML = `<details${open ? " open" : ""}><summary>STA critical paths</summary>` +
+      timingPaths.map((path, i) => `<div class="path-row"><span>${escapeHtml(path.label || path.id)}${Number.isFinite(path.slack) ?
+        " · Slack " + escapeHtml(path.slack) : ""}</span>${button("Open path schematic", "timing-path", i)}</div>`).join("") + "</details>";
+    }
+    const sections = draft?.through?.length ? ["starts", "through", "ends"] : ["starts", "ends"];
+    get("pathDraft").innerHTML = sections.map((side) => {
       const keys = draft?.[side] || [];
       const rows = keys.map((key, i) => {
-        const label = endpoints?.get(key)?.label || key;
+        const label = endpointLabel(key);
         return `<div class="path-row"><span>${escapeHtml(label)}</span><button type="button" data-path-action="remove-${side}" data-index="${i}" aria-label="Remove ${escapeHtml(label)}">×</button></div>`;
       });
       const automatic = side === "starts"
         ? draft?.ends.length ? "Automatic starts: trace back from the ends." : "Automatic starts: choose an end to trace back."
         : draft?.starts.length ? "Automatic ends: trace forward from the starts." : "Automatic ends: choose a start to trace forward.";
-      return `<section><h4>${side === "starts" ? "Starts" : "Ends"} (${keys.length})</h4>${rows.join("") || `<p class="path-query-hint">${automatic}</p>`}</section>`;
+      return `<section><h4>${{ starts: "Starts", through: "Through", ends: "Ends" }[side]} (${keys.length})</h4>${rows.join("") ||
+        `<p class="path-query-hint">${draft?.acrossHierarchy ? "Choose an endpoint in this hierarchy." : automatic}</p>`}</section>`;
     }).join("");
     const dirty = hasPathDraftChanges(draft, current?.query);
     const status = get("pathDraftStatus");
@@ -192,8 +210,22 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     page = Math.min(page, Math.max(0, Math.ceil(count / pageSize) - 1));
   }
   function editDraft(next) { draft = next; message.textContent = ""; drawDraft(); }
+  function endpointLabel(key) {
+    return current?.hierarchy?.label(key, draft?.rootModuleName) || current?.index().endpoints.get(key)?.label || key;
+  }
+  function setAcrossHierarchy(enabled) {
+    requireValue(!enabled || current?.hierarchy, "DOMAIN_MISMATCH", "Cross-hierarchy paths require a Netlist design");
+    const { acrossHierarchy: priorMode, rootModuleName, through, ...local } = draft;
+    const next = enabled ? { ...draft, acrossHierarchy: true } : {
+      ...local, starts: local.starts.filter(key => !current?.hierarchy?.label(key)),
+      ends: local.ends.filter(key => !current?.hierarchy?.label(key))
+    };
+    editDraft(next);
+    searchPage = 0; candidates();
+  }
   function add(key, side) {
-    if (!current || !key || !current.index().endpoints.has(key)) return;
+    if (!current || !key || !(draft.acrossHierarchy && current.hierarchy?.label(key, draft.rootModuleName)) &&
+        !current.index().endpoints.has(key)) return;
     const keys = [...new Set([...draft[side], key])];
     normalizeShowPath({ ...draft, [side]: keys });
     openPanel(false); editDraft({ ...draft, [side]: keys });
@@ -222,10 +254,12 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         const path = current?.path;
         message.textContent = path?.status === "no-path" ? "No path between these endpoints." : path?.boundaryDiagnosticCount
           ? "Partial path: unresolved logic boundaries. See Path information." : "Query applied.";
-        const partial = path?.reasons.length || path?.endpointsTruncated;
+        const cross = candidate?.acrossHierarchy;
+        const partial = path?.status === "partial" || path?.reasons?.length || path?.endpointsTruncated;
         if (partial || path?.unknownDistanceCount) {
           try { log("warning", "graph", partial ? "Show Path returned partial results" : "Some Show Path distances are unknown", { ...owner.diagnostic,
-            operation: "show-path.apply", code: partial ? "show-path.partial" : "show-path.distance-unknown",
+            operation: cross ? "show-path.cross-hierarchy" : "show-path.apply",
+            code: cross && partial ? "show-path.budget-truncated" : partial ? "show-path.partial" : "show-path.distance-unknown",
             reasons: path.reasons, endpointsTruncated: path.endpointsTruncated, unknownDistanceCount: path.unknownDistanceCount,
             startCount: path.startCount, endCount: path.endCount, nodeCount: path.nodeIds.size, wireCount: path.edgeIds.size,
             boundaryDiagnosticCount: path.boundaryDiagnosticCount || 0,
@@ -238,7 +272,8 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       }
     } catch (error) {
       if (fromCommand) throw error;
-      if (!signal.aborted) reportFailure(error, "show-path.apply", owner, request.draft);
+      if (!signal.aborted && error?.name !== "AbortError")
+        reportFailure(error, candidate?.acrossHierarchy ? "show-path.cross-hierarchy" : "show-path.apply", owner, request.draft);
     }
     finally { if (pending === request) { pending = null; sync(true); } }
   }
@@ -255,6 +290,17 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       if (type === "close-report") { closeReport(); return; }
       if (type === "edit-query") { closeReport(false); openPanel(true); return; }
       if (["apply", "clear", "toggle"].includes(type)) return await commit(type);
+      if (type === "timing-path") {
+        const path = owner.timingPaths[i], hierarchy = owner.hierarchy;
+        const resolve = label => requireValue(hierarchy.resolve(label, path.rootModuleName),
+          "ENDPOINT_NOT_FOUND", "Unknown STA endpoint " + label);
+        const next = normalizeShowPath({
+          starts: path.starts.map(resolve), ends: path.ends.map(resolve), through: (path.through || []).map(resolve),
+          acrossHierarchy: true, rootModuleName: path.rootModuleName
+        });
+        editDraft(next);
+        return await commit("apply");
+      }
       if (type === "cancel") { pending?.controller.abort(); message.textContent = "Cancelled"; return; }
       if (type === "starts" || type === "ends") return add(matches[i]?.key, type);
       if (type.startsWith("remove-")) {
@@ -297,6 +343,9 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     searchPage = 0;
     try { sync(); candidates(); } catch (error) { reportFailure(error, "show-path.inspect"); }
   });
+  acrossHierarchy?.addEventListener("change", () => {
+    try { setAcrossHierarchy(acrossHierarchy.checked); } catch (error) { reportFailure(error, "show-path.cross-hierarchy"); }
+  });
   sidePicker.addEventListener("change", () => { navigation++; explicitSide = sidePicker.value; sync(true); });
   doc.addEventListener("show-path-add", async (event) => {
     sync(); const { result, side } = event.detail;
@@ -327,6 +376,8 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     return value;
   }
   function endpoint(name) {
+    const cross = current.hierarchy?.resolve(name, draft?.rootModuleName);
+    if (cross) return cross;
     const endpoints = current.index().endpoints;
     if (endpoints.has(name)) return name;
     const matches = [];
@@ -385,11 +436,13 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     }
     openPanel();
     requireValue(current, "NO_DOCUMENT", "Open a design first");
-    const snapshot = () => ({starts:[...draft.starts], ends:[...draft.ends], enabled:Boolean(current.query?.enabled), side:current.side});
+    const snapshot = () => ({starts:[...draft.starts], ends:[...draft.ends], enabled:Boolean(current.query?.enabled), side:current.side,
+      ...(draft.acrossHierarchy && { acrossHierarchy: true })});
     switch (name) {
       case "path open":
       case "path draft": return snapshot();
       case "path find":
+        if (opts["cross-hierarchy"]) setAcrossHierarchy(true);
         return searchAt(args[0],Number(opts["page-number"] || 1));
       case "path add":
       case "path remove": {
@@ -403,6 +456,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         return snapshot();
       }
       case "path apply":
+        if (opts["cross-hierarchy"]) setAcrossHierarchy(true);
         await commit("apply",true);
         return reportPage();
       case "path clear": await commit("clear",true); return snapshot();

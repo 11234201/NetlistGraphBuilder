@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { parseLiberty } from "../../src/parser/liberty_parser.js";
+import { buildLibertyModel } from "../../src/infer/liberty_model.js";
+import { queryCrossHierarchyPath } from "../../src/domains/netlist/cross_hierarchy_path.js";
+import { buildModuleConnectivityTemplates, getHierarchyTemplatePathFacts } from "../../src/domains/netlist/hierarchy_connectivity.js";
+
+const source = `
+module leaf(input a, output y);
+  BUF_X1 gate0(.A(a), .Z(y));
+endmodule
+module mid(input a, output y);
+  leaf u_leaf(.a(a), .y(y));
+endmodule
+module tile(input a, output y);
+  mid u_mid(.a(a), .y(y));
+endmodule
+module top(input a, output yl, output yr);
+  tile u_left(.a(a), .y(yl));
+  tile u_right(.a(a), .y(yr));
+endmodule`;
+const port = (localId, unitId = "top", occurrencePath = []) => ({ documentId: "test-design", kind: "port", localId, unitId, occurrencePath });
+const pin = (localId, terminalId, unitId = "leaf", occurrencePath = []) =>
+  ({ ...port(localId, unitId, occurrencePath), kind: "cell", terminalId });
+const left = ["u_left", "u_mid", "u_leaf"], right = ["u_right", "u_mid", "u_leaf"];
+const query = (design, starts, ends, options = {}) => queryCrossHierarchyPath(design,
+  { documentId: "test-design", rootModuleName: "top", starts, ends, ...options });
+const leaves = result => result.visibleGraph.nodes.filter(node => node.kind === "cell");
+const leafPaths = result => leaves(result).map(node => node.hierarchyPath);
+
+test("the proven path crosses four levels and retains distinct repeated occurrences", async () => {
+  const design = parseVerilog(source), snapshot = JSON.stringify(design);
+  const templates = buildModuleConnectivityTemplates(design);
+  const both = await query(design, [port("a")], [port("yr"), port("yl")], { templates });
+  assert.equal(both.path.status, "complete");
+  assert.deepEqual(leafPaths(both), [left, right]);
+  assert.equal(new Set(leaves(both).map(node => node.id)).size, 2);
+  for (const node of leaves(both)) {
+    assert.deepEqual(node.objectRef, { documentId: "test-design", unitId: "leaf", kind: "cell",
+      localId: "gate0", occurrencePath: node.hierarchyPath });
+    assert.equal(both.projectionMap.get(node.id), node.objectRef);
+    assert.deepEqual(node.portDescriptors.map(port => port.pin), ["A", "Z"]);
+  }
+  const rightOnly = await query(design, [port("a")], [port("yr")], { templates });
+  assert.equal(rightOnly.path.status, "complete");
+  assert.deepEqual(leafPaths(rightOnly), [right]);
+  const nodes = new Map(rightOnly.visibleGraph.nodes.map(node => [node.id, node]));
+  assert.equal(rightOnly.visibleGraph.edges.length, 8);
+  for (const edge of rightOnly.visibleGraph.edges) {
+    assert.ok(nodes.has(edge.source) && nodes.has(edge.target));
+    if (nodes.get(edge.source).kind === "cell") assert.equal(edge.sourcePin, "Z");
+    if (nodes.get(edge.target).kind === "cell") assert.equal(edge.targetPin, "A");
+  }
+  assert.equal(JSON.stringify(design), snapshot);
+});
+
+test("explicit pins, one-sided queries and ordered checkpoints have directional meaning", async () => {
+  const design = parseVerilog(source), templates = buildModuleConnectivityTemplates(design);
+  const path = await query(design, [pin("gate0", "Z", "leaf", left)], [port("yl")], { templates });
+  assert.equal(path.path.status, "complete");
+  assert.deepEqual(leaves(path)[0].portDescriptors.map(port => port.pin), ["Z"]);
+  assert.deepEqual(leafPaths(await query(design, [], [port("yr")], { templates })), [right]);
+  assert.deepEqual(leafPaths(await query(design, [port("a")], [], { templates })), [left, right]);
+  const through = [pin("gate0", "A", "leaf", right), pin("gate0", "Z", "leaf", right)];
+  const ordered = await query(design, [port("a")], [port("yl"), port("yr")], { templates, through });
+  assert.equal(ordered.path.status, "complete");
+  assert.deepEqual(leafPaths(ordered), [right]);
+  assert.equal(ordered.path.ends.find(row => row.objectRef.localId === "yl").reachable, false);
+  assert.equal((await query(design, [port("a")], [port("yr")], {
+    templates, through: [...through].reverse()
+  })).path.status, "no-path");
+});
+
+test("ascending formal indices and concatenated actual slices match only their positional lanes", async () => {
+  const design = parseVerilog(`
+module lane(input [0:1] a, output [1:0] y);
+  BUF_X1 hi(.A(a[0]), .Z(y[1]));
+  BUF_X1 lo(.A(a[1]), .Z(y[0]));
+endmodule
+module top(input [3:0] a, output [1:0] y);
+  lane u_lane(.a({a[0],a[3]}), .y(y));
+endmodule`);
+  const templates = buildModuleConnectivityTemplates(design);
+  const facts = getHierarchyTemplatePathFacts(templates.get("top"));
+  const select = (localId, bit) => ({ ref: port(localId), signalSpan: { signalId: facts.getSignalId(localId), left: bit, right: bit } });
+  const result = await query(design, [select("a", 0)], [select("y", 1)], { templates });
+  assert.equal(result.path.status, "complete");
+  assert.deepEqual(leaves(result).map(node => node.objectRef.localId), ["hi"]);
+  const wrongBit = await query(design, [select("a", 0)], [select("y", 0)], { templates });
+  assert.equal(wrongBit.path.status, "no-path");
+  assert.equal(wrongBit.path.boundaryDiagnosticCount, 0);
+  assert.deepEqual(wrongBit.visibleGraph.nodes, []);
+});
+
+test("unrelated inputs return a clean no-path and budget warnings are bounded", async () => {
+  const design = parseVerilog(source), templates = buildModuleConnectivityTemplates(design);
+  const noPath = await query(design, [pin("gate0", "Z", "leaf", right)], [port("yl")], { templates });
+  assert.equal(noPath.path.status, "no-path");
+  assert.deepEqual(noPath.path.reasons, []);
+  const depth = await query(design, [port("a")], [port("yr")], { templates, limits: { maximumCrossedLevels: 5 } });
+  assert.equal(depth.path.status, "partial");
+  assert.deepEqual(depth.visibleGraph.edges, []);
+  assert.ok(depth.path.reasons.includes("crossed-level-limit"));
+  const nodeLimit = await query(design, [port("a")], [port("yr")], { templates, limits: { maximumVisibleNodes: 3 } });
+  assert.equal(nodeLimit.visibleGraph.nodes.length, 3);
+  assert.ok(nodeLimit.path.reasons.includes("visible-node-limit"));
+  const stateLimit = await query(design, [port("a")], [port("yr")], { templates, limits: { maximumVisitedStates: 6 } });
+  assert.equal(stateLimit.path.work.visitedStates, 6);
+  assert.ok(stateLimit.path.reasons.includes("visited-state-limit"));
+  for (const result of [depth, nodeLimit, stateLimit]) {
+    assert.equal(result.path.code, "show-path.budget-truncated");
+    assert.equal(result.path.operation, "show-path.cross-hierarchy");
+    assert.equal(result.path.boundaryDiagnostics[0].severity, "warning");
+  }
+});
+
+test("blackboxes, unverified port connections and directed cycles never invent paths", async () => {
+  const blackbox = parseVerilog("module top(input a, output y); Mystery mystery(.A(a), .Z(y)); endmodule");
+  const opaque = await query(blackbox, [port("a")], [port("y")], {
+    graphOverrides: { cellPinDirections: { mystery: { A: "input", Z: "output" } } }
+  });
+  assert.equal(opaque.path.status, "partial");
+  assert.ok(opaque.path.reasons.includes("blackbox-boundary"));
+  assert.deepEqual(opaque.visibleGraph.edges, []);
+  assert.ok(opaque.path.boundaryDiagnostics.some(issue => issue.objectRef?.localId === "mystery"));
+
+  const mismatch = parseVerilog(`module child(input [1:0] a, output y); assign y=a[0]; endmodule
+    module top(input a, output y); child u_child(.a(a), .y(y)); endmodule`);
+  const result = await query(mismatch, [port("a")], [port("y")]);
+  assert.equal(result.path.status, "partial");
+  assert.ok(result.path.reasons.includes("unresolved-port-binding"));
+  assert.deepEqual(result.visibleGraph.edges, []);
+
+  const loop = parseVerilog(`module top(input a, output y); wire n0,n1;
+    OR2_X1 u_or(.A1(a),.A2(n1),.ZN(n0)); BUF_X1 u_buf(.A(n0),.Z(n1)); assign y=n1;
+    endmodule`);
+  const cyclic = await query(loop, [port("a")], [port("y")]);
+  assert.equal(cyclic.path.status, "partial");
+  assert.ok(cyclic.path.reasons.includes("combinational-cycle"), JSON.stringify(cyclic.path.boundaryDiagnostics));
+  assert.equal(leaves(cyclic).length, 2);
+});
+
+test("permutations preserve canonical path IDs, edges and visited work", async () => {
+  const design = parseVerilog(source), permutation = structuredClone(design);
+  permutation.modules.reverse();
+  for (const module of permutation.modules) {
+    module.cells.reverse();
+    module.ports.reverse();
+    for (const cell of module.cells) cell.pins.reverse();
+  }
+  const before = await query(design, [port("a")], [port("yl"), port("yr")]);
+  const after = await query(permutation, [port("a")], [port("yr"), port("yl")]);
+  assert.deepEqual(after.visibleGraph.nodes, before.visibleGraph.nodes);
+  assert.deepEqual(after.visibleGraph.edges, before.visibleGraph.edges);
+  assert.deepEqual(after.path.work, before.path.work);
+});
+
+test("Liberty outputs retain only their verified dependencies", async () => {
+  const design = parseVerilog(`module top(input a,b, output x,y);
+    PAIR gates(.A(a),.B(b),.X(x),.Y(y));
+    endmodule`);
+  const cellLibrary = buildLibertyModel(parseLiberty(`library(sample) { cell(PAIR) {
+    pin(A) { direction : input; } pin(B) { direction : input; }
+    pin(X) { direction : output; function : "A"; } pin(Y) { direction : output; function : "B"; }
+  } }`));
+  const proven = await query(design, [port("a")], [port("x")], { cellLibrary });
+  assert.equal(proven.path.status, "complete");
+  assert.deepEqual(leaves(proven)[0].portDescriptors.map(port => port.pin), ["A", "X"]);
+  const wrong = await query(design, [port("a")], [port("y")], { cellLibrary });
+  assert.equal(wrong.path.status, "no-path");
+  assert.deepEqual(wrong.visibleGraph.edges, []);
+});
+
+test("a vector conditional keeps separate data lanes and retains its scalar selector", async () => {
+  const design = parseVerilog(`module top(input [1:0] a,b, input s, output [1:0] y);
+    assign y[1:0] = s ? a[1:0] : b[1:0];
+    endmodule`);
+  const templates = buildModuleConnectivityTemplates(design);
+  const good = await query(design, [port("a[0]"), port("s")], [port("y[0]")], { templates });
+  assert.equal(good.path.status, "complete", JSON.stringify(good.path.boundaryDiagnostics));
+  assert.equal(leaves(good).length, 1);
+  assert.ok(good.path.starts.every(row => row.reachable));
+  const wrong = await query(design, [port("a[1]")], [port("y[0]")]);
+  assert.equal(wrong.path.status, "no-path");
+});
+
+test("cancellation during traversal preserves the original AbortError", async () => {
+  const chain = Array.from({ length: 60 }, (_, index) =>
+    `BUF_X1 buf${index}(.A(${index ? "n" + (index - 1) : "a"}),.Z(${index < 59 ? "n" + index : "y"}));`).join("\n");
+  const design = parseVerilog(`module top(input a, output y); ${chain} endmodule`);
+  const controller = new AbortController(), cancellation = new DOMException("Design switched", "AbortError");
+  let yields = 0;
+  await assert.rejects(query(design, [port("a")], [port("y")], {
+    signal: controller.signal, yieldControl() {
+      if (++yields === 2) controller.abort(cancellation);
+      return Promise.resolve();
+    }
+  }), error => error === cancellation);
+  assert.equal(yields, 2);
+  assert.equal((await query(design, [port("a")], [port("y")])).path.status, "complete");
+});

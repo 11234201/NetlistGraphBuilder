@@ -61,7 +61,9 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
     elements.searchInput.focus();
     elements.searchResults.hidden = true;
   });
-  elements.details.addEventListener("click", handleSelectionNavigationClick);
+  elements.details.addEventListener("click", (event) => {
+    if (event.target.closest?.("[data-selection-target-kind]")) handleSelectionNavigationClick(event);
+  });
   elements.moduleOccurrenceChoices.addEventListener("click", handleOccurrenceChoiceClick);
   elements.wholeViewButton.addEventListener("click", () => setViewMode("whole"));
   elements.focusedViewButton.addEventListener("click", () => setViewMode("focused"));

@@ -6,6 +6,7 @@ import { createModuleParameterEnvironment } from "../../netlist/parameter_occurr
 import { expressionCellSemantics, lowerGraphExpressions } from "../../netlist/expression_graph.js";
 import { lowerAlwaysBlocks } from "../../netlist/always_graph.js";
 import { evidencedDirection, resolveGraphOperator } from "../../netlist/graph_operator_profiles.js";
+import { isWritableSignalSequence } from "../../netlist/connection_sequences.js";
 
 import { resolveCellPinFormalWidth, resolveCellSemantics } from "../../infer/cell_semantics.js";
 
@@ -35,6 +36,24 @@ export function buildModuleConnectivityTemplates(design, options = {}) {
 export function getOccurrenceConnectivityTemplate(templates, rootModuleName, occurrencePath = []) {
   refreshTemplateRegistry(templates);
   return resolveOccurrenceContext(templates, rootModuleName, normalizeOccurrencePath(occurrencePath))?.template || null;
+}
+
+// Query readers share the template registry's occurrence elaboration and its
+// parameter bindings. Inspect the registry once at the start of the query.
+export function createHierarchyOccurrenceReader(templates, rootModuleName) {
+  refreshTemplateRegistry(templates);
+  const occurrences = new Map();
+  return occurrencePath => {
+    const key = JSON.stringify(occurrencePath);
+    if (!occurrences.has(key)) {
+      occurrences.set(key, resolveOccurrenceContext(templates, rootModuleName, occurrencePath));
+    }
+    return occurrences.get(key);
+  };
+}
+
+export function getHierarchyTemplatePathFacts(template) {
+  return templateVariantDetails.get(template)?.pathFacts || null;
 }
 
 function buildSameSourceModuleMap(modules) {
@@ -269,14 +288,21 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
   const portByName = new Map(ports.map((port) => [port.name, port]));
   const portNetNames = new Map();
   const signalNetNames = new Map();
+  const references = new Map(), portsByNet = new Map(), rootsBySignalId = new Map(), leafSemantics = new Map();
+  const uncertainPins = new Map(), childNets = new WeakMap(), pinPositions = new WeakMap(), invalidOutputs = new WeakSet();
   const rememberReference = reference => {
     if (!reference?.name || reference.unresolved) return;
     const root = reference.rootName || reference.name;
-    if (!signalNetNames.has(root)) signalNetNames.set(root, new Set());
+    if (!signalNetNames.has(root)) {
+      signalNetNames.set(root, new Set());
+      rootsBySignalId.set(resolver.getSignalId(root), root);
+    }
     signalNetNames.get(root).add(reference.name);
+    if (!references.has(reference.name)) references.set(reference.name, reference);
   };
   for (const endpoint of portEndpoints) {
     rememberReference(endpoint);
+    if (!endpoint.unresolved) portsByNet.set(endpoint.name, endpoint);
     const root = endpoint.parentName || endpoint.rootName || endpoint.name;
     if (!portNetNames.has(root)) portNetNames.set(root, []);
     if (!endpoint.unresolved) portNetNames.get(root).push(endpoint.name);
@@ -286,6 +312,7 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     const binding = childBindings.get(cell);
     const childModule = binding?.module || null;
     const semantics = getSemantics(cell);
+    if (!childModule && (semantics.libraryCell || semantics.builtinCell)) leafSemantics.set(cell.instance, semantics);
     const operatorInfo = cell.expressionOperator || resolveGraphOperator(cell, semantics.kind, semantics.pinDirections, resolver, operatorProfiles);
     const pins = [...(cell.pins || [])].flatMap((pin) => {
       const pinName = pin.pin;
@@ -300,30 +327,50 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
       const formalWidth = childPort ? binding.resolver.getPortSequence(childPort).width
         : pin.expressionConnection ? resolveCellPinFormalWidth(semantics, pinName) : null;
       const widthMatches = !childPort || Number.isSafeInteger(actualWidth) && actualWidth === formalWidth;
+      const actualSequence = resolver.getPinSequence(pin);
+      const invalidOutput = ["output", "inout"].includes(direction) && actualSequence.width > 0 &&
+        !actualSequence.reason && !isWritableSignalSequence(actualSequence);
       if (childPort && !widthMatches && templateDiagnostics.length < 200) templateDiagnostics.push({
         code: "hierarchy-port-width-mismatch", severity: "warning", partial: true, operation: "netlist.hierarchy.connectivity",
         moduleName: module.name, instance: cell.instance, pin: pinName, actualWidth, formalWidth,
         message: `Unverified port width at ${cell.instance}.${pinName}`, ...(cell.span ? { span: cell.span } : {})
       });
-      return (references.length ? references : [{ name: "", displayName: "" }]).map((reference) => ({
-        name: pinName,
-        rawName: pinName,
-        displayName: pin.pinDisplayName || pinName,
-        slot: reference.pin || pin.pinDisplayName || pinName,
-        net: reference.unresolved ? "" : reference.name,
-        netDisplayName: reference.displayName,
-        direction,
-        directionVerified: directionEvidence !== "unknown",
-        ...(reference.connectionIssue ? { connectionIssue: reference.connectionIssue } : {}),
-        childPortName: childPort?.name || null,
-        actualWidth,
-        formalWidth,
-        childNet: widthMatches && childReferences.length === references.length &&
-          childReferences[reference.sequenceIndex ?? 0]?.width === reference.width &&
-          !childReferences[reference.sequenceIndex ?? 0]?.unresolved
-          ? childReferences[reference.sequenceIndex ?? 0]?.name || null : null,
-        unresolved: Boolean(reference.unresolved)
-      }));
+      return (references.length ? references : [{ name: "", displayName: "" }]).map((reference) => {
+        const sequenceIndex = reference.sequenceIndex ?? 0;
+        const childReference = childReferences[sequenceIndex];
+        const descriptor = {
+          name: pinName,
+          rawName: pinName,
+          displayName: pin.pinDisplayName || pinName,
+          slot: reference.pin || pin.pinDisplayName || pinName,
+          net: reference.unresolved ? "" : reference.name,
+          netDisplayName: reference.displayName,
+          direction,
+          directionVerified: directionEvidence !== "unknown",
+          ...(reference.connectionIssue ? { connectionIssue: reference.connectionIssue } : {}),
+          childPortName: childPort?.name || null,
+          actualWidth,
+          formalWidth,
+          childNet: widthMatches && childReferences.length === references.length &&
+            childReferences[reference.sequenceIndex ?? 0]?.width === reference.width &&
+            !childReferences[reference.sequenceIndex ?? 0]?.unresolved
+            ? childReferences[reference.sequenceIndex ?? 0]?.name || null : null,
+          unresolved: Boolean(reference.unresolved)
+        };
+        if (widthMatches && !reference.connectionRepetitions && childReference &&
+            (childReference.sequenceIndex ?? 0) === sequenceIndex &&
+            childReference.width === reference.width && !childReference.unresolved) {
+          childNets.set(descriptor, childReference.name);
+        }
+        if (reference.sequenceIndex !== undefined) pinPositions.set(descriptor, reference.sequenceIndex);
+        if (invalidOutput) invalidOutputs.add(descriptor);
+        if (reference.name && (directionEvidence === "unknown" || direction === "inout" || invalidOutput)) {
+          if (!uncertainPins.has(reference.name)) uncertainPins.set(reference.name, []);
+          uncertainPins.get(reference.name).push({ instance: cell.instance, pin: descriptor,
+            code: invalidOutput ? "invalid-output-connection" : "unknown-pin-direction" });
+        }
+        return descriptor;
+      });
     }).toSorted((left, right) => compareNamed(left, right) || compareValues(left.net, right.net));
     return {
       instance: cell.instance,
@@ -431,8 +478,12 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     connections: normalizedConnections,
     diagnostics: Object.freeze([...resolver.diagnostics, ...templateDiagnostics])
   });
-  templateVariantDetails.set(template, { childForceDetailedSignals: new Map([...childBindings].map(([cell, binding]) =>
-    [cell.instance, binding.forceDetailedSignals])) });
+  templateVariantDetails.set(template, {
+    childForceDetailedSignals: new Map([...childBindings].map(([cell, binding]) =>
+      [cell.instance, binding.forceDetailedSignals])),
+    pathFacts: { references, portsByNet, rootsBySignalId, leafSemantics, uncertainPins, childNets, pinPositions, invalidOutputs,
+      getSignalId: resolver.getSignalId }
+  });
   return template;
 }
 

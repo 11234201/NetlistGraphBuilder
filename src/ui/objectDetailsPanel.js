@@ -29,6 +29,9 @@ export function renderObjectDetails(inspection, options = {}) {
     return [key, `${count} connection(s); see Connections`];
   });
   const traversalSection = renderAnalysisSection(inspection.traversal, options.pages);
+  const connectionContent = options.connectionContent ?? `${options.connectionTools || ""}${renderBusMapping(inspection.busMapping, options.pages)}
+    ${renderConnections(connections, options.pages)}${renderHierarchyConnections(inspection.hierarchyConnections, options.pages)}
+    ${connections?.length || inspection.busMapping?.rows.length ? "" : '<p class="details-empty">No connections available in this view.</p>'}`;
   return `<header class="inspector-object-header" data-inspector-summary data-selection-identity="${escapeAttr(options.identity || `${inspection.kind}:${canonicalName}`)}">
     ${options.scope ? `<div class="inspector-object-scope">${escapeHtml(options.scope)}</div>` : ""}
     <div class="inspector-object-name"><strong data-selection-label title="${escapeAttr(label)}">${escapeHtml(label)}</strong>
@@ -37,8 +40,7 @@ export function renderObjectDetails(inspection, options = {}) {
     <dl class="stats-list inspector-object-summary">${renderDefinitionRows(summary)}</dl>
     <span class="inspector-copy-status" data-inspector-copy-status role="status"></span>
   </header><section data-inspector-section="connections" data-object-connections aria-label="Connections">
-    ${options.connectionTools || ""}${renderBusMapping(inspection.busMapping, options.pages)}${renderConnections(connections, options.pages)}${renderHierarchyConnections(inspection.hierarchyConnections, options.pages)}
-    ${connections?.length || inspection.busMapping?.rows.length ? "" : "<p class=\"details-empty\">No connections available in this view.</p>"}</section>${renderObjectAttributesSection(inspection)}${traversalSection}`;
+    ${connectionContent}</section>${renderObjectAttributesSection(inspection)}${traversalSection}`;
 }
 
 function renderTraversal(traversal, pages = {}) {

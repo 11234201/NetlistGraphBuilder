@@ -6,6 +6,9 @@ import { defaultPathReportSort, pathRowDistances } from "./show_path_report_mode
 export const PATH_REPORT_ROW_HEIGHT = 36;
 
 export function hasPathDraftChanges(draft, query) {
+  if (Boolean(draft?.acrossHierarchy) !== Boolean(query?.acrossHierarchy) ||
+      draft?.rootModuleName !== query?.rootModuleName ||
+      JSON.stringify(draft?.through || []) !== JSON.stringify(query?.through || [])) return true;
   return ["starts", "ends"].some((side) => {
     const saved = new Set(query?.[side] || []), edited = draft?.[side] || [];
     return saved.size !== edited.length || edited.some((key) => !saved.has(key));
@@ -18,9 +21,9 @@ function levelRange(range, blankUnreachable = false) {
   return (min === max ? String(min) : `${min}…${max}`) + (min === 1 && max === 1 ? " level" : " levels");
 }
 
-function querySide(keys, endpoints, automatic, count) {
+function querySide(keys, labelFor, automatic, count) {
   if (!keys?.length) return `${automatic} (${count})`;
-  const names = keys.slice(0, 3).map((key) => endpoints.get(key)?.label || key);
+  const names = keys.slice(0, 3).map(labelFor);
   return names.join(", ") + (keys.length > 3 ? ` +${keys.length - 3} more` : "");
 }
 
@@ -89,8 +92,10 @@ export function renderPathReport({ current, section, rows, sourceLevels, button,
   const { path } = current;
   const endpoints = current.index().endpoints;
   const query = current.query;
-  const queryText = querySide(query?.starts, endpoints, "Auto starts", path.startCount) + " → " +
-    querySide(query?.ends, endpoints, "Auto ends", path.endCount);
+  const labelFor = key => current.hierarchy?.label(key, query?.rootModuleName) || endpoints.get(key)?.label || key;
+  const through = query?.through?.length ? querySide(query.through, labelFor) + " → " : "";
+  const queryText = querySide(query?.starts, labelFor, "Auto starts", path.startCount) + " → " +
+    through + querySide(query?.ends, labelFor, "Auto ends", path.endCount);
   const status = path.status === "no-path" ? "No path" : path.status === "complete" ? "Complete" : "Partial";
   const notes = [...path.reasons, path.endpointsTruncated ? "Endpoint list truncated; sorting covers reported objects only." : "", ...(current.notes || [])].filter(Boolean);
   const boundaryReport = pathBoundaryReportLines(path);
@@ -111,7 +116,9 @@ export function renderPathReport({ current, section, rows, sourceLevels, button,
   const detail = renderPathReportDetail({ current, section, row: selectedRow, sourceLevels, button, index: detailIndex });
   const explanation = `<div class="path-report-explanation"><details class="path-report-help"><summary>How to read levels</summary><p>Levels count traversed nodes, not time. A range is shortest…longest across the selected endpoints.</p>` +
     `<p>To selected/auto end: remaining levels to the query ends. From start: levels from the query starts, or the start chosen below.</p>` +
-    `<p>Netlist follows current-level input-to-output connections. Each instance adds one level, including BUF/INV, registers, black boxes and module instances. Module contents are not expanded. This is structural connectivity, not a proof of Boolean activation or internal logic depth.</p>` +
+    (query?.acrossHierarchy
+      ? "<p>The schematic shows the directed union through the selected occurrences and ordered through-points. Distance ranges are unavailable for this view.</p>"
+      : "<p>Netlist follows current-level input-to-output connections. Each instance adds one level, including BUF/INV, registers, black boxes and module instances. Module contents are not expanded. This is structural connectivity, not a proof of Boolean activation or internal logic depth.</p>") +
     `<p>AIG counts AND nodes; inverted edges add no level. Counting begins after the start. Ambiguous directions, multiple drivers or missing connections can make a result partial. Cycles can make distances unknown.</p>` +
     `<p>Unknown means the distance cannot be determined. Unreachable means no connection. Not in path means the query excludes the object. Outside Focused means a path object is outside the visible view.</p>` +
     `<p>This is a sorted list of objects in a path union, not one ordered path. Use the arrow keys, Home and End to select a row; Enter locates a visible object.</p></details>` +

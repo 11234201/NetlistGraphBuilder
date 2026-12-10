@@ -1,0 +1,344 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import Elk from "../../vendor/elkjs-0.11.1/lib/elk.bundled.js";
+import { findGraphNodeById } from "../../src/domains/netlist/graph_object_refs.js";
+import { createHierarchyOverview, hierarchyOverviewSubmoduleCount } from "../../src/domains/netlist/hierarchy_overview.js";
+import { measureNetlistGraph } from "../../src/domains/netlist/measure_graph.js";
+import { netlistFeature } from "../../src/domains/netlist/netlist_feature.js";
+import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
+import { queryNetlistView } from "../../src/domains/netlist/netlist_view_query.js";
+import { createNetlistScene } from "../../src/domains/netlist/netlist_scene.js";
+import { validateLayoutGraph } from "../../src/layout/layoutValidator.js";
+import { MeasuredAnchorLayoutProvider } from "../../src/layout/measured_anchor_layout.js";
+import { MeasuredElkLayoutProvider } from "../../src/layout/measured_elk_layout.js";
+import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { getSceneSpatialIndex } from "../../src/render/scene_spatial_index.js";
+
+const parallelPaths = 36;
+const pathNames = Array.from({ length: parallelPaths }, (_, index) => `extra${String(index).padStart(2, "0")}`);
+const largeSource = `
+module nested(); endmodule
+module producer(input A, output [7:0] Q, output G, output F);
+  nested child();
+  BUFX1 internal_buf(.A(A), .Y(G));
+endmodule
+module consumer(input [7:0] D, input [3:0] H, input G1, G4, RM, ${pathNames.join(", ")});
+endmodule
+module unused(input A, output Y);
+  assign Y = A;
+endmodule
+module top(input start, clock, inout spare, output result);
+  wire [7:0] n, alias_n;
+  wire data, feedback, g1, g4, joined, left_n, right_n, middle1, middle2, middle3, loop_n;
+  wire ${pathNames.join(", ")};
+  wire ${Array.from({ length: 1955 }, (_, index) => `unused${index}`).join(", ")};
+  producer u_source(.A(start), .Q(n), .G(data), .F(feedback));
+  consumer u_sink(.D(alias_n), .H(n[7:4]), .G1(g1), .G4(g4), .RM(joined),
+    ${pathNames.map(name => `.${name}(${name})`).join(", ")});
+  unused u_closure(.A(feedback), .Y(result));
+  ${Array.from({ length: 5 }, (_, index) => `unused spare_module${index}();`).join("\n")}
+  assign alias_n[7:0] = n[7:0];
+  BUFX1 short_path(.A(data), .Y(g1));
+  BUFX1 long_1(.A(data), .Y(middle1));
+  AND2_X1 long_2(.A1(middle1), .A2(loop_n), .ZN(middle2));
+  DFF_X1 long_3(.D(middle2), .CK(clock), .Q(middle3));
+  INV_X1 long_4(.A(middle3), .ZN(g4));
+  BUFX1 feedback_path(.A(middle2), .Y(loop_n));
+  BUFX1 left_path(.A(data), .Y(left_n));
+  BUFX1 right_path(.A(data), .Y(right_n));
+  AND2_X1 merge_path(.A1(left_n), .A2(right_n), .ZN(joined));
+  ${pathNames.map(name => `BUFX1 path_${name}(.A(data), .Y(${name}));`).join("\n")}
+  sky130_fd_sc_hd__conb_1 tie(.HI(unused0));
+  ${Array.from({ length: 1954 }, (_, index) => `BUFX1 leaf${index}(.A(unused${index}), .Y(unused${index + 1}));`).join("\n")}
+endmodule`;
+
+function graphFrom(source, options = {}) {
+  const design = parseVerilog(source);
+  const fullGraph = buildWorkspaceGraph(design.modules.at(-1), { moduleLibrary: design.modules, ...options });
+  return { design, fullGraph };
+}
+
+function overview(fullGraph, design, options = {}) {
+  return createHierarchyOverview(fullGraph, { moduleLibrary: design.modules, ...options });
+}
+
+function connection(graph, source, target, kind) {
+  return graph.edges.find(edge => edge.source === source && edge.target === target && edge.overviewSummary.kind === kind);
+}
+
+function freeze(value) {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
+  for (const child of Object.values(value)) freeze(child);
+  return Object.freeze(value);
+}
+
+function shuffled(values, seed) {
+  const shuffled = values.slice();
+  for (let index = shuffled.length - 1; index > 0; index--) {
+    seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+    const position = seed % (index + 1);
+    [shuffled[index], shuffled[position]] = [shuffled[position], shuffled[index]];
+  }
+  return shuffled;
+}
+
+test("projects the large real netlist into direct and glue summaries without modifying its source", () => {
+  const { design, fullGraph } = graphFrom(largeSource);
+  assert.equal(fullGraph.nodes.filter(node => node.kind === "cell" && !node.referencedModuleName).length, 2000);
+  const before = JSON.stringify({ design, fullGraph });
+  freeze(design);
+  freeze(fullGraph);
+
+  const graph = overview(fullGraph, design);
+  assert.equal(JSON.stringify({ design, fullGraph }), before);
+  assert.equal(graph.view.mode, "hierarchy-overview");
+  assert.equal(graph.view.truncated, false);
+  assert.equal(graph.view.partial, false);
+  assert.equal(graph.view.summaryStats.hinstCount, 8);
+  assert.ok(graph.view.summaryStats.visits < 128, "the disconnected tie and its fanout stay out of traversal");
+  assert.equal(graph.nodes.filter(node => node.kind === "cell").length, 8);
+  assert.ok(graph.nodes.some(node => node.kind === "input" && node.ref.direction === "inout"));
+  assert.ok(graph.nodes.some(node => node.kind === "output" && node.ref.direction === "inout"));
+  assert.ok(graph.nodes.every(node => ["cell", "input", "output"].includes(node.kind)));
+  const producer = graph.nodes.find(node => node.id === "cell:u_source");
+  assert.deepEqual(producer.hierarchySummary, { leafCount: 1, hinstCount: 1 });
+  assert.equal(producer.title, "producer");
+  assert.deepEqual(producer.navigationTarget, { kind: "unit", id: "producer" });
+  assert.equal(connection(graph, "input:start", "cell:u_source", "direct").overviewSummary.bitWidth, 1);
+  assert.equal(connection(graph, "input:start", "cell:u_sink", "glue"), undefined, "a child is a one-layer boundary");
+
+  const direct = connection(graph, "cell:u_source", "cell:u_sink", "direct");
+  assert.equal(direct.overviewSummary.bitWidth, 8);
+  assert.deepEqual(direct.overviewSummary.signals, [{ id: "n", label: "n", bitWidth: 8 }]);
+  assert.equal(direct.overviewSummary.glueCellCount, 0);
+
+  const glue = connection(graph, "cell:u_source", "cell:u_sink", "glue").overviewSummary;
+  assert.equal(glue.signalCount, parallelPaths + 3);
+  assert.equal(glue.bitWidth, parallelPaths + 3);
+  assert.deepEqual([glue.minGlueDepth, glue.maxGlueDepth], [1, 4]);
+  assert.equal(glue.glueCellCount, parallelPaths + 8);
+  assert.equal(glue.glueCellSampleIds.length, 32);
+  assert.ok(glue.glueCellSampleIds.includes("cell:left_path"));
+  assert.ok(glue.glueCellSampleIds.includes("cell:merge_path"));
+  assert.ok(!glue.glueCellSampleIds.includes("cell:feedback_path"));
+  assert.deepEqual(glue.glueCellSampleIds, glue.glueCellSampleIds.toSorted());
+});
+
+test("five parser-IR permutations preserve canonical overview edges and summary statistics", () => {
+  const { design, fullGraph } = graphFrom(largeSource);
+  const top = design.modules.at(-1);
+  const project = graph => ({
+    nodes: graph.nodes.map(node => [node.id, node.title, node.hierarchySummary]),
+    edges: graph.edges,
+    view: graph.view
+  });
+  const expected = project(overview(fullGraph, design));
+  for (let seed = 1; seed <= 5; seed++) {
+    const module = { ...top, cells: shuffled(top.cells, seed), nets: shuffled(top.nets, seed * 31),
+      assigns: shuffled(top.assigns, seed * 37) };
+    const permuted = buildWorkspaceGraph(module, { moduleLibrary: design.modules });
+    assert.deepEqual(project(overview(permuted, design)), expected);
+  }
+});
+
+test("bounded visits, summary count, and cancellation retain structured outcomes", () => {
+  const { design, fullGraph } = graphFrom(largeSource);
+  const start = performance.now();
+  const limited = overview(fullGraph, design, { limits: { maximumGlueVisits: 3 } });
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 50, `three-visit projection took ${elapsed.toFixed(2)} ms`);
+  assert.equal(limited.view.truncated, true);
+  assert.equal(limited.view.summaryStats.visits, 3);
+  const warning = limited.diagnostics.find(diagnostic => diagnostic.code === "hierarchy.overview-truncated");
+  const { operation, severity, moduleName, hinstCount, limit, budget, outcome } = warning;
+  assert.deepEqual({ operation, severity, moduleName, hinstCount, limit, budget, outcome }, {
+    operation: "hierarchy.overview", severity: "warning", moduleName: "top", hinstCount: 8,
+    limit: "maximumGlueVisits", budget: 3, outcome: "partial-result"
+  });
+
+  const edgeLimited = overview(fullGraph, design, { limits: { maximumSummaryEdges: 1 } });
+  assert.equal(edgeLimited.edges.length, 1);
+  assert.equal(edgeLimited.view.truncated, true);
+  assert.equal(edgeLimited.diagnostics.find(diagnostic => diagnostic.code === warning.code).limit, "maximumSummaryEdges");
+
+  const reason = new Error("superseded");
+  const signal = AbortSignal.abort(reason);
+  assert.throws(() => overview(fullGraph, design, { signal }), error => error === reason);
+});
+
+test("the glue depth boundary reports a partial result and retains shallower and later anchor summaries", () => {
+  const { design, fullGraph } = graphFrom(`
+    module producer(output Y); endmodule
+    module consumer(input A); endmodule
+    module top(output pass);
+      wire signal, middle, deep, shallow;
+      producer a_source(.Y(signal));
+      producer z_source(.Y(pass));
+      BUFX1 deep_first(.A(signal), .Y(middle));
+      BUFX1 deep_second(.A(middle), .Y(deep));
+      BUFX1 shallow_only(.A(signal), .Y(shallow));
+      consumer deep_target(.A(deep));
+      consumer shallow_target(.A(shallow));
+    endmodule`);
+  const complete = overview(fullGraph, design);
+  assert.equal(complete.view.partial, false);
+  assert.equal(connection(complete, "cell:a_source", "cell:deep_target", "glue").overviewSummary.maxGlueDepth, 2);
+
+  const partial = overview(fullGraph, design, { limits: { maximumGlueDepth: 1 } });
+  assert.equal(partial.view.partial, true);
+  assert.equal(partial.view.truncated, true);
+  assert.equal(connection(partial, "cell:a_source", "cell:deep_target", "glue"), undefined);
+  assert.equal(connection(partial, "cell:a_source", "cell:shallow_target", "glue").overviewSummary.maxGlueDepth, 1);
+  assert.ok(connection(partial, "cell:z_source", "output:pass", "direct"));
+  const warnings = partial.diagnostics.filter(diagnostic => diagnostic.code === "hierarchy.overview-truncated");
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].operation, "hierarchy.overview");
+  assert.equal(warnings[0].limit, "maximumGlueDepth");
+  assert.equal(warnings[0].budget, 1);
+  assert.equal(warnings[0].outcome, "partial-result");
+});
+
+test("compact slices and joins sum the consumed intervals of each true source", () => {
+  const { design, fullGraph } = graphFrom(`
+    module producer(output [65536:0] Q); endmodule
+    module receiver(input [131073:0] D, input [31:0] S); endmodule
+    module tap(input [31:0] T); endmodule
+    module top;
+      wire [131073:0] n;
+      producer hi(.Q(n[131073:65537]));
+      producer lo(.Q(n[65536:0]));
+      receiver sink(.D(n), .S(n[131000:130969]));
+      tap narrow(.T(n[131000:130969]));
+    endmodule`);
+  assert.ok(fullGraph.nodes.some(node => node.signalFragment));
+  assert.ok(fullGraph.nodes.some(node => node.signalJoin));
+  const graph = overview(fullGraph, design);
+  assert.equal(graph.view.partial, false);
+  for (const name of ["cell:hi", "cell:lo"]) {
+    const { overviewSummary } = connection(graph, name, "cell:sink", "direct");
+    assert.deepEqual(overviewSummary.signals, [{ id: "n", label: "n", bitWidth: 65537 }]);
+  }
+  assert.deepEqual(connection(graph, "cell:hi", "cell:narrow", "direct").overviewSummary.signals,
+    [{ id: "n", label: "n", bitWidth: 32 }]);
+  assert.equal(connection(graph, "cell:lo", "cell:narrow", "direct"), undefined);
+  assert.equal(graph.edges.length, 3);
+});
+
+test("primary ports are declaration-level anchors and both measured providers accept their summaries", async () => {
+  const source = `
+    module child(input [7:0] A, input [3:0] B, input C, output [7:0] Q); endmodule
+    module top(input [7:0] a, input c, output [7:0] y);
+      wire [7:0] alias_a;
+      wire c_buffered;
+      assign alias_a = a;
+      BUFX1 buf1(.A(c), .Y(c_buffered));
+      child u(.A(alias_a), .B(a[7:4]), .C(c_buffered), .Q(y));
+    endmodule`;
+  for (const connectionMode of ["bus", "bits"]) {
+    const { design, fullGraph } = graphFrom(source, { connectionMode });
+    const graph = overview(fullGraph, design);
+    const from = graph.nodes.find(node => node.ref.name === "a"), to = graph.nodes.find(node => node.ref.name === "y");
+    assert.equal(graph.nodes.length, 4);
+    assert.equal(from.logicalPorts.length, 8);
+    assert.equal(to.busWidth, 8);
+    assert.equal(findGraphNodeById(graph, from.logicalPorts[0].id), from);
+    for (const [source, target] of [[from.id, "cell:u"], ["cell:u", to.id]]) {
+      const edge = connection(graph, source, target, "direct");
+      assert.equal(edge.overviewSummary.bitWidth, 8);
+      assert.equal(edge.overviewSummary.signalCount, 1);
+    }
+    if (connectionMode === "bus") {
+      const providers = [new MeasuredAnchorLayoutProvider(), new MeasuredElkLayoutProvider({ elkFactory: () => new Elk() })];
+      for (const provider of providers) {
+        const positioned = await provider.layoutMeasured(measureNetlistGraph(graph));
+        assert.deepEqual(validateLayoutGraph(positioned), [], provider.id);
+        assert.equal(positioned.edges.length, graph.edges.length, provider.id);
+        assert.ok(positioned.edges.every(edge => edge.points.length > 1 && edge.overviewSummary), provider.id);
+      }
+    }
+  }
+});
+
+test("shared-source Overview summaries route a common tree and each target branch selects its own edge", async () => {
+  const { design, fullGraph } = graphFrom(`
+    module child(input A, output Q); assign Q = A; endmodule
+    module top(input a, output y_left, y_right, y_glue);
+      wire buffered;
+      child u_left(.A(a), .Q(y_left));
+      child u_right(.A(a), .Q(y_right));
+      BUFX1 glue(.A(a), .Y(buffered));
+      child u_glue(.A(buffered), .Q(y_glue));
+    endmodule`);
+  const overviewGraph = overview(fullGraph, design);
+  const fanout = overviewGraph.edges.filter(edge => edge.source === "input:a");
+  assert.equal(fanout.length, 3);
+  assert.equal(new Set(fanout.map(edge => edge.net)).size, 3);
+  assert.equal(new Set(fanout.map(edge => edge.routingNet)).size, 1);
+  const providers = [new MeasuredAnchorLayoutProvider(), new MeasuredElkLayoutProvider({ elkFactory: () => new Elk() })];
+  for (const provider of providers) {
+    const positioned = await provider.layoutMeasured(measureNetlistGraph(overviewGraph));
+    assert.deepEqual(validateLayoutGraph(positioned), [], provider.id);
+    const route = positioned.wireRoutes.find(item => item.sourceNodeId === "input:a");
+    assert.deepEqual(new Set(route.logicalEdgeIds), new Set(fanout.map(edge => edge.id)), provider.id);
+    assert.ok(route.segments.some(segment => segment.logicalEdgeIds.length > 1), provider.id);
+
+    const display = createNetlistScene(positioned).readDisplayScene();
+    const index = getSceneSpatialIndex(display);
+    for (const edge of fanout) {
+      const branches = display.wireItems.filter(wire => wire.logicalEdgeIds.length === 1 && wire.logicalEdgeIds[0] === edge.id);
+      assert.ok(branches.length, `${provider.id} branch for ${edge.target}`);
+      assert.ok(branches.every(wire => wire.selectionNet === edge.net && wire.primaryEdgeId === edge.id), provider.id);
+      assert.ok(branches.every(wire => Boolean(wire.className?.includes("overview-glue")) === (edge.overviewSummary.kind === "glue")),
+        `${provider.id} style for ${edge.target}`);
+      assert.ok(branches.some(wire => {
+        const [start, end] = wire.points;
+        const hit = index.hitTestPoint((start.x + end.x) / 2, (start.y + end.y) / 2, 1);
+        return hit?.netName === edge.net && hit.edgeId === edge.id;
+      }), `${provider.id} hit for ${edge.target}`);
+      const measured = positioned.edges.find(candidate => candidate.id === edge.id);
+      assert.deepEqual(branches.filter(wire => wire.showLabel).map(wire => wire.label),
+        measured.showLabel === false ? [] : [edge.label], provider.id);
+    }
+  }
+});
+
+test("defined instance feedback ends at its own anchor and unknown macros cut coverage", () => {
+  const { design, fullGraph } = graphFrom(`
+    module block(input A, output Y); endmodule
+    module top(output z);
+      wire feedback, signal, ghost;
+      block u(.A(feedback), .Y(signal));
+      BUFX1 path(.A(signal), .Y(feedback));
+      MYSTERY_MACRO missing(.A(signal), .Y(ghost));
+      BUFX1 result(.A(ghost), .Y(z));
+    endmodule`);
+  const graph = overview(fullGraph, design);
+  assert.equal(graph.view.truncated, false);
+  assert.equal(graph.view.partial, true);
+  assert.deepEqual(graph.diagnostics.find(item => item.code === "hierarchy.overview-blackbox").sampleNodeIds, ["cell:missing"]);
+  const feedback = connection(graph, "cell:u", "cell:u", "glue").overviewSummary;
+  assert.deepEqual([feedback.minGlueDepth, feedback.maxGlueDepth, feedback.glueCellCount], [1, 1, 1]);
+  assert.equal(graph.edges.some(edge => edge.target === "output:z"), false);
+});
+
+test("empty designs and domain query entry points retain explicit view contracts", () => {
+  const source = `module child(input A); endmodule
+    module top(input x); child u(.A(x)); endmodule`;
+  const document = netlistFeature.importSource({ name: "overview.v", text: source });
+  const result = netlistFeature.queryView(document, { unitId: "top", mode: "hierarchy-overview",
+    showPath: { enabled: true, starts: ["not-in-this-view"] } },
+    { presentationPolicy: { connectionMode: "bus" }, graphOverrides: { unroutedNets: ["x"] } });
+  assert.equal(result.path, null);
+  assert.equal(result.visibleGraph.view.mode, "hierarchy-overview");
+  assert.ok(connection(result.visibleGraph, "input:x", "cell:u", "direct"));
+  assert.equal(result.visibleGraph.busProjection, undefined);
+  assert.equal(hierarchyOverviewSubmoduleCount(result.fullGraph), 1);
+  assert.equal(queryNetlistView(result.fullGraph, { mode: "search-first" }).visibleGraph.view.submoduleCount, 1);
+
+  const empty = netlistFeature.queryView(document, { unitId: "child", mode: "hierarchy-overview" }).visibleGraph;
+  assert.equal(empty.emptyReason, "no-submodules");
+  assert.equal(empty.view.partial, false);
+  assert.deepEqual(empty.nodes, []);
+  assert.deepEqual(empty.edges, []);
+  assert.equal(empty.diagnostics.some(item => item.operation === "hierarchy.overview"), false);
+});

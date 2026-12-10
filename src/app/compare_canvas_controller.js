@@ -61,6 +61,10 @@ export function createCompareCanvasController({ state, elements, services, readT
       return;
     }
     if (hit?.nodeId) {
+      if (graphNode?.hierarchyRootModuleName && graphNode.objectRef) {
+        services.selectCompareObject("cross-path", graphNode.id, true, side, true, { localOnly: true });
+        return;
+      }
       if (event.shiftKey && graphNode?.kind === "cell") {
         return services.runViewHistoryTransaction({ label: "Toggle Compare Focused root" }, () => {
           services.selectCompareObject("cell", getCompareNodeName(graphNode), false, side);

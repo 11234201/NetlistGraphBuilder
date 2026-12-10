@@ -1,15 +1,14 @@
 import { createSingleViewSessionBridge } from "./single_view_session_bridge.js";
 import { createCompareViewSessionBridge } from "./compare_view_session_bridge.js";
 import { buildModuleFullGraph } from "./moduleWorkspace.js";
-import { normalizeShowPath } from "../contracts/show_path.js";
 import { comparePathSnapshot } from "./sessionState.js";
 import { copyBrowserText } from "../platform/browser_clipboard.js";
 import { paintSchematicSelection } from "../ui/schematic_selection_controller.js";
 import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName, findGraphPinSelection } from "../domains/netlist/graph_object_refs.js";
 import { withSchematicExportHighlights } from "../ui/schematic_export_highlights.js";
 import { bindShowPath } from "../ui/show_path_controller.js";
-import { netlistPathContext } from "./show_path_context.js";
-import { locateNetlistPathNode } from "./show_path_navigation.js";
+import { createSavedPathValidator, netlistPathContext } from "./show_path_context.js";
+import { locateNetlistPathNode, navigateShowPathSearchResult, openPathObjectInModule } from "./show_path_navigation.js";
 import { netPathKey } from "../domains/netlist/show_path.js";
 import { createSessionPersistenceController, sessionPersistencePorts } from "./session_persistence_controller.js";
 import { createInputController, inputPorts } from "./input_controller.js";
@@ -29,6 +28,7 @@ import {
 } from "./selection_navigation_controller.js";
 import { createSearchNavigationController, searchNavigationPorts } from "./search_navigation_controller.js";
 import { createInspectorController, inspectorPorts } from "./inspector_controller.js";
+import { createHierarchyOverviewFocus } from "./hierarchy_overview_focus.js";
 import { createCanvasController, canvasPorts } from "./canvas_controller.js";
 import { compareTerminalCenteringScope } from "./compare_terminal_centering.js";
 import { createGoldenController, goldenPorts } from "./golden_controller.js";
@@ -56,6 +56,7 @@ import { createRendererPreference } from "./renderer_preference.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { createCanvasViewportHost } from "../render/canvas/canvas_viewport_host.js";
 import { reportWorkspaceRenderFailure } from "./workspace_render_failure.js";
+import { bindHierarchyOverviewControls } from "../ui/hierarchy_overview_controls.js";
 
 export function createViewSessionBridges(state, sessions, onDispatch) {
   const options = { state, sessions, onDispatch, getDocumentId: () => state.document?.documentId || null };
@@ -137,7 +138,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
       ? { preference: selected, backends: { A: presentation.backend(mountFor("left")), B: presentation.backend(mountFor("right")) } }
       : { preference: selected, backend: presentation.backend(mountFor(null)) };
   };
-  const navigatePin = attachPinHierarchyNavigation({ actions, services, readDocumentElement: () => getElements().canvas,
+  const { navigatePin, openTarget: openHierarchyTarget } = attachPinHierarchyNavigation({ actions, services, readDocumentElement: () => getElements().canvas,
     readContext(side) {
       if (state.compare.active !== Boolean(side)) return null;
       const graph = side ? state.compare.graphs[side] : state.graph;
@@ -197,17 +198,11 @@ export function createWorkbenchControllers({ state, getElements, services, route
       actions.refreshCompareSelection();
     }
   };
-  function validateSavedPath(value, module, occurrence, graphOverrides = state.graphOverrides, connectionMode) {
-    if (!value) return;
-    const query = normalizeShowPath(value);
-    if (!query) return;
-    const full = buildModuleFullGraph({ module, moduleLibrary: state.design.modules, graphOverrides, cellConfig: state.cellConfig,
-      cellLibrary: services.readCellLibrary?.(), showAliases: state.showAliases, connectionMode,
-      layoutProvider: services.getCurrentLayoutProvider(),
-      occurrenceRootModuleName: occurrence?.rootModuleName || null,
-      occurrencePath: occurrence?.occurrencePath });
-    services.netlistFeature.pathIndex(full).query({ ...query, enabled: true });
-  }
+  const validateSavedPath = createSavedPathValidator(() => ({
+    documentId: state.document?.documentId, moduleLibrary: state.design.modules, graphOverrides: state.graphOverrides,
+    cellConfig: state.cellConfig, cellLibrary: services.readCellLibrary?.(), showAliases: state.showAliases,
+    layoutProvider: services.getCurrentLayoutProvider()
+  }), graph => services.netlistFeature.pathIndex(graph), buildModuleFullGraph);
   function onWorkspaceMounted(mount) {
     if (mount === getElements().mount && !state.compare.active) {
       const selected = services.singleViewSession?.readState().selectedObjectRef;
@@ -257,7 +252,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
       for (const side of ["left", "right"]) {
         const module = state.design.modules.find((item) => item.name === compare[side + "ModuleName"]);
         if (!module) return;
-        try { validateSavedPath(showPath[side], module, null, compare.overrides?.[side]?.graphOverrides); }
+        try { validateSavedPath(showPath[side], module, compare.occurrenceContexts?.[side], compare.overrides?.[side]?.graphOverrides); }
         catch (error) {
           showPath[side] = null;
           services.logProcess("warning", "persistence", "Saved Show Path could not be restored", {
@@ -270,6 +265,31 @@ export function createWorkbenchControllers({ state, getElements, services, route
       canPersist: () => !getElements().canvas?.matches?.(".is-panning,.is-node-dragging,.is-view-interacting")
     } : {}),
     ...(owner === "inspector" ? { netRouting, refreshAnalysis: () => structure?.refresh(),
+      focusOverviewGlue: createHierarchyOverviewFocus({
+        readScope(side) {
+          if (!state.document?.documentId || state.compare.active !== Boolean(side)) return null;
+          const graph = side ? state.compare.graphs[side] : state.graph;
+          const fullGraph = side ? state.compare.fullGraphs[side] : state.fullGraph;
+          const session = side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState();
+          return {
+            graph, fullGraph, sessionId: session.sessionId, unitId: session.unitId, documentId: state.document.documentId,
+            documentRevision: state.document.sourceRevision,
+            selectedName: session.selectedObjectRef?.kind === "net" ? session.selectedObjectRef.localId : null,
+            outputName: state.compare.outputName, focusedRootNodeIds: state.compare.focusedRootNodeIds,
+            activeFocusedRootNodeId: state.compare.activeFocusedRootNodeId
+          };
+        },
+        dispatch: (side, command) => side ? services.compareViewSessions.dispatch(side, command) : services.singleViewSession.dispatch(command),
+        runHistory: (metadata, run) => services.runViewHistoryTransaction(metadata, run),
+        renderSingle: options => actions.renderCurrentModuleGraph(options),
+        renderCompare: options => actions.renderCompareGraphs(options),
+        logProcess: (...args) => services.logProcess(...args), setStatus: message => services.setStatus(message)
+      }),
+      openProjectedNode: (node, side) => openPathObjectInModule(node, side, {
+        readScope: side => state.compare.active === Boolean(side) ?
+          { document: state.document, graph: side ? state.compare.graphs[side] : state.graph } : null,
+        openTarget: openHierarchyTarget, log: services.logProcess, setStatus: services.setStatus
+      }),
       readSelection: side => (side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState()).selectedObjectRef,
       logCellTiming: (side, details) => writeTimingLog(services.logProcess, "info", `Missing timing for ${details.instance}`,
         { operation: "timing.inspect-cell", code: "timing.cell-without-timing", view: side ? "compare" : "single", side, ...details }),
@@ -304,6 +324,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
   queueMicrotask(() => {
     const elementTarget = getElements();
     rendererPreference.bind();
+    bindHierarchyOverviewControls(elementTarget, side => actions.setViewMode("hierarchy-overview", side),
+      () => actions.updateViewControls(), message => actions.setStatus(message));
     for (const [side, mount] of [["left",elementTarget.leftMount],["right",elementTarget.rightMount]])
       mount?.addEventListener("pointerdown", () => services.compareViewSessions.setActiveSide(side));
     for (const [owner, , ports] of controllers) {
@@ -314,25 +336,12 @@ export function createWorkbenchControllers({ state, getElements, services, route
     elementTarget.compareRightClearTimingButton?.addEventListener("click", () => actions.clearCompareSideTiming("right", { onCommitted: refreshCompareSelection }));
     if (elementTarget.pathPanel) pathCommand = bindShowPath(elementTarget.pathPanel, {
       copyText: (text) => copyBrowserText(text, elementTarget.pathPanel.ownerDocument.defaultView.navigator.clipboard),
-      async navigateResult(result, preferred) {
-        if (!result?.target || !result.moduleName) return preferred;
-        if (result.searchScope !== undefined && !searchScope.accepts(result)) {
-          actions.setStatus("Search scope changed. Search again in the applied Compare modules.");
-          return null;
-        }
-        const switchModule = state.currentModule?.name !== result.moduleName;
-        if (state.compare.active) {
-          const side = [result.side, preferred, state.compare.selectedSide, "left", "right"].find((s) => s && state.compare.graphs[s]?.moduleName === result.moduleName);
-          if (side) return side;
-          actions.exitCompareView({ deferSingleRender: true });
-        } else if (!switchModule) return undefined;
-        const rendered = await new Promise((resolve, reject) => {
-          const callbacks = { onRendered: () => resolve(true), onFailed: reject, onCancelled: () => resolve(false) };
-          if (switchModule) actions.selectModule(result.moduleName, callbacks);
-          else services.renderCurrentModuleGraph(callbacks);
-        });
-        return rendered ? undefined : null;
-      },
+      navigateResult: (result, preferred) => navigateShowPathSearchResult(result, preferred, {
+        accept: searchScope.accepts, read: () => ({ currentModule: state.currentModule?.name,
+          compareSide: state.compare.selectedSide, compareGraphs: state.compare.active ? state.compare.graphs : null }),
+        selectModule: actions.selectModule, renderSingle: services.renderCurrentModuleGraph,
+        exitCompare: actions.exitCompareView, setStatus: actions.setStatus
+      }),
       exportSvg: (side) => actions.exportCurrentSvg(side),
       log: services.logProcess, subscribe: (listener) => services.viewSessions.subscribe(listener),
       read: (preferredSide) => routeAction("readShowPath", () => {
@@ -342,9 +351,12 @@ export function createWorkbenchControllers({ state, getElements, services, route
         const graph = side ? state.compare.graphs[side] : state.graph;
         const full = side ? state.compare.fullGraphs[side] : state.fullGraph;
         const ref = session?.selectedObjectRef;
-        return netlistPathContext({ document: state.document, session, side, graph, full,
-          occurrence: side ? null : state.occurrenceContext?.occurrencePath,
-          selectedKey: ref?.kind === "net" ? netPathKey(ref.localId) : side ? ref && objectRefToNodeId(ref, full) : state.selectedNodeId,
+        const occurrence = side ? state.compare.occurrenceContexts[side] : state.occurrenceContext;
+        const timing = side && state.compare.sideTiming[side] || state.timing;
+        return netlistPathContext({ document: state.document, design: state.design, session, side, graph, full,
+          occurrence: occurrence?.occurrencePath, rootModuleName: occurrence?.rootModuleName, timingPaths: timing?.paths,
+          selectedKey: ref?.kind === "net" ? netPathKey(ref.localId) : ref?.kind === "cross-path" ? ref.localId :
+            side ? ref && objectRefToNodeId(ref, full) : state.selectedNodeId,
           feature: services.netlistFeature, render: side ? services.renderCompareGraphs : services.renderCurrentModuleGraph,
           commit: (candidate) => side ? services.compareViewSessions.setShowPath(side, candidate) : services.singleViewSession.setShowPath(candidate),
           remember: () => services.commitViewHistory({ label: "Show Path", affectedSessionIds: [sessionId] }),
@@ -457,7 +469,7 @@ const ALL_COMPARE_FIELDS = Object.freeze([
   "focusedRootsSynchronized", "fullGraphs", "graphOverrides", "graphs", "layout", "layoutAbortController",
   "leftModuleName", "nodePositions", "nodeSizes", "occurrenceContexts", "outputName", "rightModuleName", "scenes", "selectedKind",
   "activeSide", "selectedName", "selectedSide", "selectedObjectRefs", "selectionSynchronized", "sideTiming", "sideTimingLabels", "singleWorkspaceInvalidated", "synchronized", "timingBadgeChoices",
-  "timingBadgePositions", "transforms", "wholeRequested", "workspaceIdentity", "presentationPolicies"
+  "timingBadgePositions", "transforms", "viewModes", "wholeRequested", "workspaceIdentity", "presentationPolicies"
 ]);
 
 const COMPARE_FIELDS_BY_CONTROLLER = Object.freeze({
@@ -477,7 +489,7 @@ const COMPARE_FIELDS_BY_CONTROLLER = Object.freeze({
   "selection-navigation": ["active", "graphs", "selectedSide"],
   "session-persistence": ["focusedRootsSynchronized", "selectionSynchronized", "synchronized", "presentationPolicies"],
   "state-commands": ["graphOverrides", "nodePositions", "nodeSizes"],
-  "view-controls": ["active", "activeSide", "focusedRootNodeIds", "focusedRootsSynchronized", "outputName", "selectedKind", "selectedName", "synchronized", "wholeRequested"],
+  "view-controls": ["active", "activeSide", "focusedRootNodeIds", "focusedRootsSynchronized", "fullGraphs", "leftModuleName", "occurrenceContexts", "outputName", "rightModuleName", "selectedKind", "selectedName", "showPath", "synchronized", "viewModes", "wholeRequested"],
   "workspace-render": ["active", "leftModuleName", "rightModuleName", "singleWorkspaceInvalidated"]
 });
 

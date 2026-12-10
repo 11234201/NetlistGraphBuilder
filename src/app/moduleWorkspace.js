@@ -18,6 +18,7 @@ import { CELL_NAMING_VERSION } from "../infer/defaultCellRules.js";
 import { EXPRESSION_SEMANTICS_VERSION } from "../infer/expression_semantics.js";
 import { OPERATOR_PROFILE_VERSION } from "../infer/operator_profiles.js";
 import { ALWAYS_SEMANTICS_VERSION } from "../netlist/always_graph.js";
+import { buildCrossHierarchyPathQuery } from "./cross_hierarchy_path_workspace.js";
 
 // A cached positioned graph can outlive its canvas. Retain only a weak reference to the scene.
 const positionedScenes = new WeakMap();
@@ -169,7 +170,8 @@ export function buildModuleWorkspace(options) {
     };
   }
   const pipeline = runViewPipeline({
-    query: () => queryNetlistView(fullGraph, {
+    query: () => options.showPath?.enabled && options.showPath.acrossHierarchy ? buildCrossHierarchyPathQuery(fullGraph, options)
+      : queryNetlistView(fullGraph, {
       mode: viewMode,
       showPath: options.showPath,
       rootNodeIds: focusedRootNodeIds ?? coneRootNodeId,
@@ -181,12 +183,13 @@ export function buildModuleWorkspace(options) {
       fanoutDepth,
       maximumVisibleNodes,
       maximumFrontier,
-      preserveLegacyProjection
+      preserveLegacyProjection, moduleLibrary, signal: options.signal
     }, {
       unroutedNets: graphOverrides?.unroutedNets,
       useFanoutHubs,
     }),
-    project: (result) => preserveLegacyProjection ? result.visibleGraph : projectForeignTerminalJoins(
+    project: (result) => preserveLegacyProjection || ["hierarchy-overview", "cross-hierarchy-path"].includes(result.visibleGraph.view?.mode)
+      ? result.visibleGraph : projectForeignTerminalJoins(
       useBusProjection ? projectNetlistBuses(result.visibleGraph, result.fullGraph) : result.visibleGraph, result.fullGraph),
     measure: (graph) => layoutProvider?.measurementContract === MEASURED_GRAPH_CONTRACT
       ? measureNetlistGraph(graph, { cellPinPitch: layoutPolicy?.spacing?.cellPinPitch,
@@ -287,6 +290,7 @@ export function buildModuleFullGraph(options = {}) {
 }
 
 function withPath(graph, path) {
+  if (path?.operation === "show-path.cross-hierarchy") return { ...graph, path, pathEdgeIds: path.edgeIds };
   const projected = projectNetlistPath(graph, path);
   return projected ? { ...graph, path: projected, pathEdgeIds: projected.edgeIds } : graph;
 }

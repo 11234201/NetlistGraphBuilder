@@ -3,6 +3,7 @@
 export function createSingleWorkspaceInput(state, layoutProvider, query, cellLibrary = null) {
   return {
     module: state.currentModule,
+    document: state.document,
     moduleLibrary: state.design.modules,
     graphOverrides: state.graphOverrides,
     cellConfig: state.cellConfig,

@@ -210,6 +210,32 @@ u_add_0/A1      pin     f       0.098    0.065    0.728    0.717   -0.011
 
 ---
 
+#### (4) 可选的 STA 关键路径
+
+在 JSON 顶层添加 `paths` 数组可导入完整的关键路径。每条路径需要非空的 `starts` 和 `ends`，并可用 `through` 按信号传播顺序列出必须经过的引脚、端口或线网。名称由打开原理图时的层次连接查询核验。仅提供 `paths` 的文件也可导入。
+
+```json
+{
+  "module": "top",
+  "stage": "post_layout",
+  "unit": "ps",
+  "paths": [
+    {
+      "id": "setup-1",
+      "label": "Worst setup path",
+      "starts": ["top/u_launch/Q"],
+      "through": ["top/u_pipe/u_gate/A", "top/u_pipe/u_gate/Z"],
+      "ends": ["top/u_capture/D"],
+      "slack": -30
+    }
+  ]
+}
+```
+
+`rootModuleName` 缺省继承顶层 `module`。`id` 缺省按数组位置生成，`label` 缺省使用路径 ID。`slack` 可省略，合并报告时其单位与时序点一起换算。单次导入及合并结果最多保留 512 条路径，每组端点最多 32 项，端点名称最多 1024 字符。输入不合法时，导入诊断指出对应字段和路径在数组中的位置。
+
+---
+
 ## 4. 缺失值、自动推导与名称匹配规则
 
 ### 4.1 缺失值与自动推导（Auto-Inference）
@@ -270,8 +296,10 @@ TimingDataset
   stage: "pre_map" | "post_map" | "post_layout"
   unit: "ns" | "ps"
   records: TimingPointRecord[]           # 扁平化总记录数组
+  paths: TimingPathRecord[]              # 保留有序途经点的 STA 关键路径
   scopes: Record<string, TimingPointRecord[]> # 按模块名分组的记录（无模块归入 "__default__"）
   recordCount: number                    # 有效时序点记录总数（供导入器与 CLI 校验）
+  pathCount: number                      # 有效 STA 关键路径数量
   instanceCount: number                  # 涉及的独立对象/实例估算数（供状态栏摘要展示）
   diagnostics: Diagnostic[]
 
@@ -287,4 +315,14 @@ TimingPointRecord
   slew: number | null                    # 详细模式可选
   edge: "r" | "f" | null                 # 详细模式可选
   line: number | null                    # 源文件行号（供诊断定位）
+
+TimingPathRecord
+  id: string
+  label: string
+  rootModuleName: string | null
+  starts: string[]
+  through: string[]                      # 必须按顺序经过的端点
+  ends: string[]
+  slack: number | null
+  fileName?: string                      # 供导入后诊断定位
 ```

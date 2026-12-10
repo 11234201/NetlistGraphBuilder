@@ -324,9 +324,6 @@ proc ::ngb::gui_show_path {args} {
         error "Specify 1 to 63 endpoints for both -from and -to"
     }
     set stateFile [CurrentState]
-    if {$crossHierarchy} {
-        return -code error -errorcode {NGB CAPABILITY_UNAVAILABLE} "Cross-Hierarchy Path View is unavailable"
-    }
     set draft [Cmd $stateFile path draft]
     set old [dict get $draft result]
     set target [list --page [dict get $draft page]]
@@ -343,7 +340,7 @@ proc ::ngb::gui_show_path {args} {
         }
         return -options $options $message
     }
-    return [Cmd $stateFile {*}$target path apply]
+    return [Cmd $stateFile {*}$target path apply {*}[expr {$crossHierarchy ? {--cross-hierarchy} : {}}]]
 }
 
 proc ::ngb::gui_load_timing {path} {

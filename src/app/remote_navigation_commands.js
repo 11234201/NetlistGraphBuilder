@@ -165,6 +165,11 @@ export function createNavigationCommands(services) {
       return runViewportCommand(job,view.transform,view.mount,apply,a.fitToView) || {...read(side).transform};
     }
     if (group === "view") {
+      if (action === "mode") {
+        await run(() => a.setViewMode(args[0], side));
+        if (view.compare && !side) return { modes: { A: read("left").mode, B: read("right").mode } };
+        return roots(read(side));
+      }
       if (action === "focused" && !view.selected && !view.roots.length) throw invalid("NO_SELECTION","Select a Focused root");
       if (action === "focused" && view.compare && !view.roots.length) {
         const target = resolveNetlistObject(view,view.selected);

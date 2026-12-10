@@ -1,4 +1,4 @@
-const VIEW_MODES = new Set(["whole", "focused", "search-first"]);
+const VIEW_MODES = new Set(["whole", "focused", "search-first", "hierarchy-overview"]);
 
 export const DEFAULT_FOCUSED_VIEW_POLICY = Object.freeze({
   maximumRoots: 32,

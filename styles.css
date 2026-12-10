@@ -970,7 +970,7 @@ body.is-dragging-files .drop-overlay {
   cursor: pointer;
 }
 
-.view-mode-control button:last-child {
+.view-mode-control button:last-of-type {
   border-right-width: 1px;
 }
 
@@ -1537,6 +1537,8 @@ body.is-dragging-files .drop-overlay {
   stroke-width: var(--wire-width, 1.6px);
 }
 
+.edge.overview-glue .wire { stroke-dasharray: 6 4; }
+
 .wire-hit-area {
   fill: none;
   stroke: #000;
@@ -2007,7 +2009,8 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .view-mode-control { display: flex; flex: 0 0 auto; }
 .view-mode-control button { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 0; }
 .view-mode-control button:first-child { border-radius: 4px 0 0 4px; }
-.view-mode-control button:last-child { border-radius: 0 4px 4px 0; }
+.view-mode-control button:last-of-type { border-radius: 0 4px 4px 0; }
+.view-mode-control select { height: 28px; margin-inline-start: 4px; font-size: 12px; }
 .selection-summary-button { max-width: 145px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 0; background: transparent; color: var(--ui-accent); padding: 4px 6px; cursor: pointer; }
 .context-note { font-size: 11px; color: var(--ui-muted); white-space: nowrap; }
 .compare-config { grid-row: 3; display: flex; align-items: center; gap: 8px; padding: 5px 12px; height: 44px; min-width: 0; background: #eef5f6; border-bottom: 1px solid #cbdfe2; z-index: 14; }

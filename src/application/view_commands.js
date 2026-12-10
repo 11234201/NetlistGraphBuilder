@@ -258,7 +258,7 @@ function requireId(value, label) {
 }
 
 function requireViewMode(value) {
-  if (!["whole", "focused", "search-first"].includes(value)) throw new Error("Command requires a valid viewMode");
+  if (!["whole", "focused", "search-first", "hierarchy-overview"].includes(value)) throw new Error("Command requires a valid viewMode");
   return value;
 }
 

@@ -1,5 +1,24 @@
 import { findSearchTargetNode } from "./searchLocatePolicy.js";
 import { netPathKey } from "../domains/netlist/show_path.js";
+import { normalizeShowPath } from "../contracts/show_path.js";
+import { createCrossHierarchyEndpointPicker, crossHierarchyEndpointKey, readCrossHierarchyPathQuery } from "./cross_hierarchy_path_workspace.js";
+
+export function createSavedPathValidator(readOptions, readPathIndex, buildFullGraph) {
+  return (value, module, occurrence, graphOverrides, connectionMode) => {
+    const query = normalizeShowPath(value);
+    if (!query) return;
+    const { documentId, ...options } = readOptions();
+    const full = buildFullGraph({ ...options, module,
+      graphOverrides: graphOverrides === undefined ? options.graphOverrides : graphOverrides, connectionMode,
+      occurrenceRootModuleName: occurrence?.rootModuleName, occurrencePath: occurrence?.occurrencePath });
+    if (query.acrossHierarchy) {
+      readCrossHierarchyPathQuery(full, query, { documentId, unitId: module.name,
+        rootModuleName: occurrence?.rootModuleName, occurrencePath: occurrence?.occurrencePath });
+      return;
+    }
+    readPathIndex(full).query({ ...query, enabled: true });
+  };
+}
 
 const views = new WeakMap();
 const displayCuts = new WeakMap();
@@ -16,19 +35,27 @@ function visibleNodes(graph) {
   return nodes;
 }
 
-export function netlistPathContext({ document, session, side, graph, full, occurrence, selectedKey, locate, render, commit, remember, feature }) {
+export function netlistPathContext({ document, design, session, side, graph, full, occurrence, rootModuleName, timingPaths,
+  selectedKey, locate, render, commit, remember, feature }) {
   if (!graph || !full || !session || graph.moduleName !== session.unitId || !document) return null;
   const diagnostic = { documentId: document.documentId, documentRevision: document.sourceRevision, moduleName: session.unitId,
     occurrencePath: occurrence, sessionId: session.sessionId, side, viewMode: session.viewMode };
-  const scope = JSON.stringify([document.documentId, document.sourceRevision, session.sessionId, session.unitId, occurrence]);
+  const scope = JSON.stringify([document.documentId, document.sourceRevision, session.sessionId, session.unitId, rootModuleName, occurrence]);
+  const hierarchy = design && createCrossHierarchyEndpointPicker(design, document.documentId, rootModuleName || session.unitId);
   return { scope, diagnostic, graph, side, selectedKey, query: session.showPath, path: graph.path, label: session.unitId,
+    hierarchy, timingPaths,
     resolveSelectedKey() {
+      if (session.selectedObjectRef?.kind === "cross-path") {
+        const node = visibleNodes(graph).get(session.selectedObjectRef.localId);
+        return node?.objectRef ? crossHierarchyEndpointKey(node.objectRef) : null;
+      }
       return session.selectedObjectRef ? feature.pathIndex(full).resolveEndpoint?.(session.selectedObjectRef) || null : selectedKey;
     },
     index: () => feature.pathIndex(full), locate,
     get boundaries() { return pathDisplayBoundaries(graph); },
     visible: (id) => visibleNodes(graph).has(id),
     get notes() {
+      if (graph.view?.mode === "cross-hierarchy-path") return [];
       const roots = session.focusedRootRefs.filter((ref) => {
         if (ref.kind === "net") {
           const index = feature.pathIndex(full), key = index.resolveEndpoint?.(ref) || netPathKey(ref.localId);

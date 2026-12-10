@@ -4,6 +4,12 @@ import { applyWorkspaceGraphTransforms, selectWorkspaceGraphView } from "./netli
 // Domain query contract shared by DomainFeature and the cached product pipeline.
 // Full-graph construction/caching and provider selection remain outside it.
 export function queryNetlistView(fullGraph, query, transforms = {}) {
+  if (query.mode === "hierarchy-overview") {
+    return { fullGraph, path: null, visibleGraph: selectWorkspaceGraphView(fullGraph, {
+      viewMode: query.mode, moduleLibrary: query.moduleLibrary, signal: query.signal,
+      hierarchyOverviewLimits: query.hierarchyOverviewLimits
+    }) };
+  }
   const path = query.showPath?.enabled ? netlistPathIndex(fullGraph).query(query.showPath) : null;
   const pathGraph = path ? { ...fullGraph, nodes: fullGraph.nodes.filter((n) => path.nodeIds.has(n.id)),
     edges: fullGraph.edges.filter((e) => path.edgeIds.has(e.id)) } : fullGraph;

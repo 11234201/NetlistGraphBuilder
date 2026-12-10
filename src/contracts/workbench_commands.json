@@ -1,4 +1,4 @@
-{"version":1,"inputTransfer":{"maxBytes":17179869184,"chunkBytes":1048576},"aliases":{"pages":"page list","use":"page use","open":"design open","add":"design add","add-timing":"timing add"},"optionArity":{"page":1,"side":1,"request-id":1,"timeout":1,"json":0,"async":0,"available":0,"overwrite":0,"download":0,"out":1,"text":1,"name":1,"action":1,"dir":1,"view":1,"filter":1,"on-conflict":1,"page-number":1,"tab":1,"group":1,"fanin":1,"fanout":1,"at":2,"wire":1,"cell":1,"confirm":0,"whole":0,"depth":1,"all":0,"type":1,"section":1,"kind":1,"query":1,"sort":1,"level":1,"phase":1,"clipboard":0},"commands":[
+{"version":1,"inputTransfer":{"maxBytes":17179869184,"chunkBytes":1048576},"aliases":{"pages":"page list","use":"page use","open":"design open","add":"design add","add-timing":"timing add"},"optionArity":{"page":1,"side":1,"request-id":1,"timeout":1,"json":0,"async":0,"available":0,"overwrite":0,"download":0,"out":1,"text":1,"name":1,"action":1,"dir":1,"view":1,"filter":1,"on-conflict":1,"page-number":1,"tab":1,"group":1,"fanin":1,"fanout":1,"at":2,"wire":1,"cell":1,"confirm":0,"whole":0,"depth":1,"all":0,"type":1,"section":1,"kind":1,"query":1,"sort":1,"level":1,"phase":1,"clipboard":0,"cross-hierarchy":0},"commands":[
 {"name":"start","syntax":"start [启动参数]","target":"launcher","capability":"v1","completion":"lifecycle-result","arguments":[0,0]},
 {"name":"status","syntax":"status --state-file <文件>","target":"launcher","capability":"v1","completion":"lifecycle-result","arguments":[0,0]},
 {"name":"stop","syntax":"stop --state-file <文件> [--force]","target":"launcher","capability":"v1","completion":"lifecycle-result","arguments":[0,0]},
@@ -62,6 +62,7 @@
 {"name":"inspect copy","syntax":"inspect copy <对象或字段引用>","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"options":["clipboard"],"compareSide":"optional"},
 {"name":"view whole","syntax":"view whole","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0]},
 {"name":"view focused","syntax":"view focused","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0]},
+{"name":"view mode","syntax":"view mode hierarchy-overview [--side A|B]","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"enums":{"0":["hierarchy-overview"]},"modes":["Single","Compare"],"compareSide":"optional"},
 {"name":"focus list","syntax":"focus list [--filter <文本>]","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0],"options":["filter"],"compareSide":"optional"},
 {"name":"focus add","syntax":"focus add <对象…>","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,64],"compareSide":"optional"},
 {"name":"focus replace","syntax":"focus replace <对象…>","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,64],"compareSide":"optional"},
@@ -126,11 +127,11 @@
 {"name":"compare cone-depth","syntax":"compare cone-depth <N>","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"modes":["Compare"]},
 {"name":"compare summary","syntax":"compare summary","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0],"modes":["Compare"]},
 {"name":"path open","syntax":"path open [--side A|B]","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0],"compareSide":"optional"},
-{"name":"path find","syntax":"path find <文本> [--page-number <N>]","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"options":["page-number"],"compareSide":"optional"},
+{"name":"path find","syntax":"path find <文本> [--cross-hierarchy] [--page-number <N>]","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"options":["cross-hierarchy","page-number"],"compareSide":"optional"},
 {"name":"path draft","syntax":"path draft","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0],"compareSide":"optional"},
 {"name":"path add","syntax":"path add <start|end> <端点…>","target":"page","capability":"v1","completion":"workspace-result","arguments":[2,64],"enums":{"0":["start","end"]},"compareSide":"optional"},
 {"name":"path remove","syntax":"path remove <start|end> <端点…>","target":"page","capability":"v1","completion":"workspace-result","arguments":[2,64],"enums":{"0":["start","end"]},"compareSide":"optional"},
-{"name":"path apply","syntax":"path apply","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0],"compareSide":"optional"},
+{"name":"path apply","syntax":"path apply [--cross-hierarchy]","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0],"options":["cross-hierarchy"],"compareSide":"optional"},
 {"name":"path enable","syntax":"path enable <on|off>","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"enums":{"0":["on","off"]},"compareSide":"optional"},
 {"name":"path clear","syntax":"path clear","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0],"compareSide":"optional"},
 {"name":"path cancel","syntax":"path cancel","target":"page","capability":"v1","completion":"workspace-result","arguments":[0,0],"compareSide":"optional","interrupt":true},

@@ -93,9 +93,8 @@ gui_start -binary $::env(NGB_TEST_BINARY) -netlist $::env(NGB_TEST_NETLIST) -mod
   assert.equal(await evaluate(`catch {gui_show_path -from {input:a} -to {missing-port}} msg opts
 dict get $opts -errorcode`), "NGB ENDPOINT_NOT_FOUND");
   assert.equal(await evaluate("dict get [::ngb::Cmd $::ngb::defaultState path draft] result"), draft);
-  assert.equal(await evaluate(`catch {gui_show_path -from {input:a} -to {output:z} -cross_hier} msg opts
-dict get $opts -errorcode`), "NGB CAPABILITY_UNAVAILABLE");
   assert.ok(await page.evaluate(() => window.shellOriginalSvg === document.querySelector("#schematicMount svg")));
+  assert.equal(await evaluate("dict get [gui_show_path -from {top/a} -to {top/z} -cross_hier] result status"), "complete");
 
   const report = page.locator("#pathReportDialog");
   if (await report.isVisible()) await report.locator('[data-path-action="close-report"]').click();

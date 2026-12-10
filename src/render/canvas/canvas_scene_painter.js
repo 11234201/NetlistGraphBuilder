@@ -15,6 +15,14 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
   let colors = null;
   const failedItems = new WeakSet();
 
+  function drawBackground(context, items) {
+    for (const item of items) {
+      try {
+        primitives.paint(context, item);
+      } catch (error) { warn(item, error, "background"); }
+    }
+  }
+
   function drawNode(context, node, detail, compareKind) {
     colors ??= theme.readOverview();
     if (detail === "overview") {
@@ -118,7 +126,7 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
     colors = null;
   }
 
-  return Object.freeze({ drawNode, drawWire, drawOverviewWires, drawNodeHighlight, drawWireHighlight,
+  return Object.freeze({ drawNode, drawWire, drawOverviewWires, drawNodeHighlight, drawWireHighlight, drawBackground,
     drawOverviewHighlights, refreshTheme });
 }
 

@@ -24,13 +24,14 @@ export function createProgressiveSvgSceneRenderPlan(scene) {
   const checked = createSvgScene(scene);
   const width = Math.max(640, Math.ceil(checked.bounds.width));
   const height = Math.max(420, Math.ceil(checked.bounds.height));
+  const background = checked.background?.map(serializeSvgPrimitive).join("") || "";
   return Object.freeze({
     edgeCount: checked.edgeCount,
     nodeCount: checked.nodeCount,
     renderEdges: (start, end) => checked.readEdges(start, end).map(serializeSvgPrimitive),
     renderNodes: (start, end) => checked.readNodes(start, end).map(serializeSvgPrimitive),
     openSvg: `<svg class="schematic-svg" viewBox="0 0 ${width} ${height}" role="img"${checked.compositedOverview ? ` data-scene-nodes="${checked.nodeCount}"` : ""} aria-label="${escapeAttribute(checked.ariaLabel)}">
-  <g class="schematic-content">
+  <g class="schematic-content">${background}
     <g class="edges">`,
     betweenGroups: `</g><g class="nodes">`,
     closeSvg: `</g></g></svg>`

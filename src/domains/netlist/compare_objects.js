@@ -2,6 +2,7 @@ import { findGraphNodeByName, findGraphSyntheticBusTrunk } from "./graph_object_
 import { expressionObjectId } from "./expression_objects.js";
 
 export function findCompareNode(graph, kind, name, portKind = null) {
+  if (kind === "cross-path") return findGraphNodeByName(graph, kind, name);
   if (kind === "wiring") {
     const node = findGraphNodeByName(graph, kind, name);
     return node?.busAdapter ? node : null;
@@ -10,6 +11,7 @@ export function findCompareNode(graph, kind, name, portKind = null) {
 }
 
 export function getCompareNodeSelectionKind(node) {
+  if (node?.hierarchyRootModuleName && node.objectRef) return "cross-path";
   if (node?.busAdapter) return "wiring";
   return node?.kind === "cell" ? "cell" : "port";
 }
@@ -24,6 +26,7 @@ export function getCompareNodeName(node) {
   if (!node) {
     return null;
   }
+  if (node.hierarchyRootModuleName && node.objectRef) return node.id;
   const expression = expressionObjectId(node);
   if (expression) return expression;
   return node.kind === "cell"

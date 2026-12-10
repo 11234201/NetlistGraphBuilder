@@ -12,7 +12,7 @@ export function getDisplayScene(scene) {
   return scene?.kind === DISPLAY_SCENE_KIND ? scene : scene?.readDisplayScene?.() ?? null;
 }
 
-export function createDisplayScene({ bounds, ariaLabel, domainId, layoutProvider, wireCrossingStyle, nodes, wireItems,
+export function createDisplayScene({ bounds, ariaLabel, domainId, layoutProvider, wireCrossingStyle, nodes, wireItems, background,
   describeNode = identity, describeWire = identity } = {}) {
   if (!Array.isArray(nodes) || !Array.isArray(wireItems)) throw sceneError("node and wire arrays are required");
   const fieldSnapshots = new WeakMap();
@@ -24,6 +24,7 @@ export function createDisplayScene({ bounds, ariaLabel, domainId, layoutProvider
     domainId: domainId || null,
     layoutProvider: layoutProvider || null,
     wireCrossingStyle: wireCrossingStyle === "junctions" ? "junctions" : "bridges",
+    ...(background?.length && { background: immutableSnapshot(background) }),
     nodes: Object.freeze(nodes.map(node => createDisplayNode(describeNode(node), fieldSnapshots))),
     wireItems: Object.freeze(wireItems.map(wire => createDisplayWire(describeWire(wire), fieldSnapshots, edgeIdLists)))
   };

@@ -9,7 +9,7 @@ export function importTimingSource(text, options = {}) {
   const timing = mergeTimingDatasets([{ ...dataset, fileName }]);
   const summary = summarizeTimingDataset(timing);
   const unknownUnit = timing.diagnostics.find((item) => item.code === "unknown-unit");
-  if (summary.recordCount === 0 || unknownUnit) {
+  if (!(summary.recordCount || summary.pathCount) || unknownUnit) {
     const error = new Error(unknownUnit?.message || "no timing scope or instance record was recognized", { cause: parseError });
     error.diagnostic = summary;
     throw error;
@@ -25,6 +25,7 @@ export function summarizeTimingDataset(timing) {
   const recordCount = timing?.recordCount || timing?.instanceCount || 0;
   return Object.freeze({
     recordCount,
+    pathCount: timing?.pathCount || 0,
     scopeCount: timing?.scopeCount || 0,
     instanceCount: timing?.instanceCount || 0,
     format: timing?.format || "auto",
@@ -32,8 +33,8 @@ export function summarizeTimingDataset(timing) {
     unit: timing?.unit || "ns",
     diagnosticCount: timing?.diagnostics?.length || 0,
     diagnosticExamples: (timing?.diagnostics || []).slice(0, TIMING_SAMPLE_LIMIT).map(
-      ({ code, severity, line, column, field, point, module, fileName }) => ({
-        code, severity, line, column, field, point: timingNameSample(point) || undefined,
+      ({ code, severity, line, column, field, point, module, fileName, pathIndex }) => ({
+        code, severity, line, column, field, ...(pathIndex === undefined ? {} : { pathIndex }), point: timingNameSample(point) || undefined,
         scope: timingNameSample(module) || null, fileName: timingNameSample(fileName || timing.fileName) || undefined
       })
     )

@@ -21,7 +21,7 @@ export function pinHierarchyQuery(graph, module, target, threshold) {
 }
 
 export function findPinHierarchyNodes(graph, target) {
-  const kind = target.instance ? "cell" : "port";
+  const kind = target.objectKind || (target.instance ? "cell" : "port");
   const name = target.instance || target.portNet;
   const exact = findGraphNodesByName(graph, kind, name, target.occurrencePath);
   return exact.length || name === target.portName ? exact
@@ -40,7 +40,7 @@ export function selectPinHierarchyTarget(graph, target, documentId) {
   return {
     node,
     objectRef: createObjectRef({
-      documentId, unitId: target.moduleName, kind: node.kind,
+      documentId, unitId: target.moduleName, kind: target.objectKind || node.kind,
       localId: target.instance || (foundBit ? target.portNet : target.portName), occurrencePath: target.occurrencePath,
       terminalId: target.terminalId || (target.portNet !== target.portName ? target.portNet : undefined)
     })

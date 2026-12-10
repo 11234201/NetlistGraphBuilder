@@ -5,6 +5,31 @@ import { shouldUseSearchFirst } from "./graphWorkspace.js";
 import { workspaceArtifactReference } from "./workspaceArtifactCache.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 
+export function prepareCompareOverview(compare, bridge, { overviewCandidate, focusCandidate, pathCandidate }) {
+  const overviewSides = overviewCandidate?.sides || [];
+  const changedSides = overviewCandidate ? overviewSides : focusCandidate?.retainPeer ? focusCandidate.sides : null;
+  const viewModes = { ...compare.viewModes };
+  const showPath = { ...compare.showPath, ...pathCandidate };
+  for (const side of focusCandidate?.sides || []) viewModes[side] = null;
+  for (const side of overviewSides) {
+    viewModes[side] = "hierarchy-overview";
+    showPath[side] = null;
+  }
+  const retained = new Map(changedSides ? ["left", "right"]
+    .filter(side => !changedSides.includes(side) && compare.graphs[side])
+    .map(side => [side, { graph: compare.graphs[side], fullGraph: compare.fullGraphs[side],
+      autoGraph: compare.autoGraphs[side], scene: compare.scenes[side] }]) : []);
+  return {
+    viewModes, showPath, retained,
+    prepare({ fullGraphs, workspaceInputs }) {
+      for (const [side, workspace] of retained) {
+        fullGraphs[side] = workspace.fullGraph;
+        workspaceInputs[side] = bridge.readState(side);
+      }
+    }
+  };
+}
+
 export function prepareComparePresentation({ candidate, currentPolicies, reusableWorkspace }) {
   const policies = candidate ? Object.fromEntries(Object.entries(currentPolicies).map(([side, current]) => [side,
     candidate.presentationPolicies?.[side] || scopedPresentationPolicy(candidate.presentationPolicy, current)])) : currentPolicies;
@@ -120,6 +145,7 @@ export function prepareCompareWorkspace(options = {}) {
     fanoutDepth: options.fanoutDepth,
     focusedRootNodeIds,
     activeFocusedRootNodeId,
+    viewModes: options.viewModes,
     searchFirstThreshold: options.searchFirstThreshold,
     forceWhole: options.forceWhole
   });
@@ -154,10 +180,16 @@ export function buildCompareSideWorkspace(options = {}) {
   try {
     const result = buildModuleWorkspace({
       module,
+      document: options.document,
+      moduleLibrary: options.moduleLibrary,
       preparedFullGraph: fullGraph,
       builtinCellRecognition: options.builtinCellRecognition,
       preserveLegacyProjection: options.preserveLegacyProjection,
       graphOverrides: options.graphOverrides?.[side],
+      cellConfig: options.cellConfig,
+      cellLibrary: options.cellLibrary,
+      occurrenceRootModuleName: options.occurrenceContexts?.[side]?.rootModuleName,
+      occurrencePath: options.occurrenceContexts?.[side]?.occurrencePath,
       layoutProvider,
       layoutPolicy,
       presentationPolicy: options.presentationPolicies?.[side] || presentationPolicy,
@@ -241,11 +273,16 @@ export function resolveCompareWorkspaceInputs({
   fanoutDepth = coneDepth,
   focusedRootNodeIds = { left: [], right: [] },
   activeFocusedRootNodeId = { left: null, right: null },
+  viewModes = {},
   searchFirstThreshold = 500,
   forceWhole = false
 }) {
   const workspaceInputs = {};
   for (const side of ["left", "right"]) {
+    if (viewModes[side] === "hierarchy-overview") {
+      workspaceInputs[side] = { viewMode: "hierarchy-overview" };
+      continue;
+    }
     const rootNodeIds = normalizeRootNodeIds(focusedRootNodeIds?.[side]);
     if (rootNodeIds.length > 0) {
       workspaceInputs[side] = {

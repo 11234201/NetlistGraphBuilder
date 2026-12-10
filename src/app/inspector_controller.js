@@ -24,7 +24,7 @@ import { retainedSingleNodeSelection } from "./selection_restore.js";
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis,
-  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure }) {
+  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, openProjectedNode, focusOverviewGlue }) {
   const readFullGraph = (side) => side ? state.compare.fullGraphs[side] || state.compare.graphs[side] : state.fullGraph || state.graph;
   const readDisplayGraph = (side) => side ? state.compare.graphs[side] : state.graph;
   const portInspection = createNetlistPortInspection({ readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails: () => elements.details,
@@ -32,6 +32,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     updateCellDefinitionControls: (node) => services.updateCellDefinitionControls(node) });
   const renderNetSelection = createNetlistNetInspection({ readGraph: readFullGraph, readDisplayGraph,
     readDetails: () => elements.details, readOptions: inspectionOptions, readHierarchyContext: currentHierarchyInspectionContext,
+    onFocusGlue: focusOverviewGlue,
     onSelection: (side) => {
       inspectAnalysis?.(side, null);
       services.updateCellDefinitionControls(null);
@@ -113,6 +114,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function renderCompareSelection(side, node) {
+    if (renderPathNode(node, side)) return;
     const adjustable = findPositionedInspectionNode(readDisplayGraph(side), node);
     node = portInspection.resolveSource(side, node);
     if (portInspection.renderGroup(side, node)) return;
@@ -231,6 +233,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function renderSelection(node) {
+    if (renderPathNode(node, null)) return;
     const adjustable = findPositionedInspectionNode(readDisplayGraph(null), node);
     if (node) node = portInspection.resolveSource(null, node);
     if (node && portInspection.renderGroup(null, node)) return;
@@ -252,6 +255,22 @@ export function createInspectorController({ state, elements, services, netRoutin
     elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node))}${renderTimingPanel(node, timingChoices, missing)}${renderAdjustPanel(adjustable, state.calibrationMode && Boolean(adjustable))}`;
     bindObjectDetailsPanel(elements.details, inspection);
     bindSelectionControls(node, missing, adjustable);
+  }
+
+  function renderPathNode(node, side) {
+    if (readDisplayGraph(side)?.view?.mode !== "cross-hierarchy-path" || !node?.objectRef) return false;
+    const ref = node.objectRef;
+    services.updateCellDefinitionControls(null);
+    inspectAnalysis?.(side, null);
+    const path = [node.hierarchyRootModuleName, ...(ref.occurrencePath || [])].join("/");
+    elements.details.className = "details-block";
+    elements.details.innerHTML = renderObjectDetails({ kind: ref.kind, summary: [
+      ["Type", node.title], ["Module", ref.unitId], ["Occurrence", path]
+    ], connections: [] }, { label: node.label, canonicalName: ref.localId, scope: path }) +
+      (node.kind === "cell" ? '<button type="button" data-inspector-action="open-in-module">Open in module</button>' : "");
+    elements.details.querySelector('[data-inspector-action="open-in-module"]')
+      ?.addEventListener("click", () => openProjectedNode?.(node, side));
+    return true;
   }
 
   function currentHierarchyInspectionContext() {

@@ -11,7 +11,8 @@ export function createWorkbenchContextController({ document, windowTarget, readC
     const element = get(id);
     if (element && element.textContent !== value) element.textContent = value;
   };
-  const modeName = (mode) => mode === "search-first" ? "Search-first" : mode === "focused" || mode === "cone" ? "Focused" : "Whole";
+  const modeName = (mode) => mode === "hierarchy-overview" ? "Hierarchy Overview"
+    : mode === "search-first" ? "Search-first" : mode === "focused" || mode === "cone" ? "Focused" : "Whole";
   function refresh() {
     if (disposed) return;
     const context = readContext();

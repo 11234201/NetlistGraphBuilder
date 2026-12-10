@@ -54,6 +54,8 @@ export function createSingleViewSessionBridge({
     Object.assign(state, initialQuery);
     const navigation = projectNavigation(session, graph, pendingNavigation);
     const selected = session.selectedObjectRef;
+    if (selected?.kind === "cross-path") navigation.selectedNodeId = displayed?.view?.mode === "cross-hierarchy-path" &&
+      displayed.nodes.some(node => node.id === selected.localId) ? selected.localId : null;
     if (!navigation.selectedNodeId && selected?.kind === "wiring" &&
         occurrenceMatches(context().occurrencePath, selected.occurrencePath)) {
       navigation.selectedNodeId = readBusAdapter(selected.localId, displayed)?.id || null;

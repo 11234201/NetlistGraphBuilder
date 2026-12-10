@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { importTimingSource } from "../../src/domains/netlist/timing_import.js";
+import { importTimingSource, mergeImportedTiming } from "../../src/domains/netlist/timing_import.js";
+import { parseTimingLog, TIMING_PATH_LIMITS } from "../../src/timing/timingParser.js";
 
 test("timing import validates input and returns an immutable application result", () => {
   const source = "@module top\npoint at rt slack\nu0/A 1.0 0.1 -0.2";
@@ -13,6 +14,91 @@ test("timing import validates input and returns an immutable application result"
   assert.equal(Object.isFrozen(imported), true);
   assert.throws(() => importTimingSource(new Uint8Array()), /must be text/);
   assert.throws(() => importTimingSource("unrecognized"), /no timing scope/);
+});
+
+test("JSON can import ordered critical paths without point records", () => {
+  const escaped = "top/u_stage/\\u\\/pipe /Z";
+  const source = JSON.stringify({ module: "top", stage: "post_layout", unit: "ps", paths: [
+    { id: "setup-1", label: "Worst setup", starts: ["top/in"], through: [escaped, "top/u_ff/D", escaped],
+      ends: ["top/out"], slack: -30 },
+    { starts: ["other/in"], ends: ["other/out"], rootModuleName: "other" }
+  ] });
+  const { timing, summary } = importTimingSource(source, { name: "critical.json" });
+  assert.equal(timing.unit, "ps");
+  assert.equal(timing.stage, "post_layout");
+  assert.equal(summary.recordCount, 0);
+  assert.equal(summary.pathCount, 2);
+  assert.equal(summary.scopeCount, 2);
+  assert.deepEqual(timing.paths, [
+    { id: "setup-1", label: "Worst setup", starts: ["top/in"], through: [escaped, "top/u_ff/D", escaped],
+      ends: ["top/out"], rootModuleName: "top", slack: -30, fileName: "critical.json" },
+    { id: "path-2", label: "path-2", starts: ["other/in"], through: [], ends: ["other/out"],
+      rootModuleName: "other", slack: null, fileName: "critical.json" }
+  ]);
+});
+
+test("merged timing paths keep their source, order and unit-correct slack", () => {
+  const makeReport = (unit, slack, suffix) => importTimingSource(JSON.stringify({
+    unit, module: "top", paths: [{ id: "setup", starts: ["top/in"], ends: [`top/${suffix}`], slack }],
+    points: { in: { at: 1, rt: 2, slack: 1 } }
+  }), { name: `${suffix}.json` }).timing;
+  const first = makeReport("ns", -0.02, "a"), second = makeReport("ps", -45, "b");
+  const before = structuredClone(second.paths);
+  const merged = mergeImportedTiming(first, second);
+  assert.deepEqual(merged.paths.map(({ id, fileName, slack }) => [id, fileName, slack]),
+    [["setup", "a.json", -0.02], ["setup#2", "b.json", -0.045]]);
+  assert.equal(merged.pathCount, 2);
+  assert.equal(merged.recordCount, 2);
+  assert.equal(merged.unit, "ns");
+  assert.deepEqual(second.paths, before);
+});
+
+test("unscoped timing paths stay unscoped when point records name another module", () => {
+  const { timing } = importTimingSource(JSON.stringify({
+    modules: { other: { points: { pin: [0, 1, 1] } } },
+    paths: [{ starts: ["top/in"], ends: ["top/out"] }]
+  }));
+  assert.equal(timing.module, "other");
+  assert.equal(timing.paths[0].rootModuleName, null);
+});
+
+test("merged path limits and non-finite unit conversions produce bounded warnings", () => {
+  const makeReport = (unit, slack, name) => importTimingSource(JSON.stringify({
+    unit, module: "top", paths: Array.from({ length: 300 }, (_, index) =>
+      ({ id: name + index, starts: ["top/in"], ends: ["top/out"], ...(index === 0 && { slack }) }))
+  }), { name: name + ".json" }).timing;
+  const merged = mergeImportedTiming(makeReport("ps", 0, "a"), makeReport("ns", 1e308, "b"));
+  assert.equal(merged.pathCount, TIMING_PATH_LIMITS.maximumPaths);
+  assert.equal(merged.paths.find(path => path.id === "b0").slack, null);
+  assert.deepEqual(merged.diagnostics.map(({ code, fileName }) => [code, fileName]), [
+    ["invalid-timing-path-slack", "b.json"], ["timing-path-limit", "b.json"]
+  ]);
+});
+
+test("invalid and over-budget path entries produce scoped import warnings", () => {
+  const valid = { starts: ["top/in"], ends: ["top/out"] };
+  const dataset = parseTimingLog(JSON.stringify({ module: "top", paths: [
+    { starts: [], ends: ["top/out"] },
+    { ...valid, id: "known", slack: "large-invalid-value", rootModuleName: "scope" },
+    { ...valid, id: "known" },
+    ...Array.from({ length: TIMING_PATH_LIMITS.maximumPaths }, () => valid)
+  ] }));
+  assert.equal(dataset.pathCount, TIMING_PATH_LIMITS.maximumPaths - 1);
+  assert.deepEqual(dataset.paths.slice(0, 2).map(({ id, slack }) => [id, slack]), [["known", null], ["known#2", null]]);
+  assert.deepEqual(dataset.diagnostics.map(({ code, pathIndex, field, module }) => [code, pathIndex, field, module]), [
+    ["timing-path-limit", TIMING_PATH_LIMITS.maximumPaths + 1, "paths", "top"],
+    ["invalid-timing-path", 1, "starts", "top"],
+    ["invalid-timing-path-slack", 2, "slack", "scope"],
+    ["duplicate-timing-path-id", 3, "id", "top"]
+  ]);
+  assert.throws(() => importTimingSource(JSON.stringify({ module: "top", paths: [
+    { ...valid, through: [{ pin: "top/in" }] }
+  ] }), { name: "invalid.json" }), error => {
+    const [diagnostic] = error.diagnostic.diagnosticExamples;
+    return error.diagnostic.pathCount === 0 && diagnostic.code === "invalid-timing-path" &&
+      diagnostic.fileName === "invalid.json" && diagnostic.scope === "top" &&
+      diagnostic.field === "through" && diagnostic.pathIndex === 1;
+  });
 });
 
 test("unit directives apply to subsequent records within a multi-module timing file", () => {

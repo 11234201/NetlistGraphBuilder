@@ -155,6 +155,7 @@ inspect tooltip <对象或引脚>                 读取悬停可见的名称、
 inspect copy <对象或字段引用>                完整规范名、AIG 来源 ID 或映射名称
 view whole                                   Whole，Compare 作用于两侧
 view focused                                 Focused，沿用当前选择和根集规则
+view mode hierarchy-overview [--side A|B]    层次总览，Compare 默认同时切换两侧
 focus list [--filter <文本>]                 Roots 菜单及筛选
 focus add <对象…>                            Add to Focused，允许使用搜索结果
 focus replace <对象…>                        Replace roots
@@ -240,11 +241,11 @@ compare summary                              结构提示、差异汇总和匹�
 
 ```text
 path open [--side A|B]                       打开 Navigator → Path，也可选报告侧
-path find <文本> [--page-number <N>]         查可用端点，含 net、cell、pin、port、AIG 信号
+path find <文本> [--cross-hierarchy] [--page-number <N>]  查可用端点，含 net、cell、pin、port、AIG 信号
 path draft                                   返回尚未 Apply 的 Starts / Ends
 path add <start|end> <端点…>                 搜索结果、Inspector 或路径面板加入端点
 path remove <start|end> <端点…>              删除草稿端点
-path apply                                   从当前草稿计算路径
+path apply [--cross-hierarchy]               从当前草稿计算路径
 path enable <on|off>                         Turn on / off，保留端点
 path clear                                   清除查询及草稿
 path cancel                                  取消在途 Apply
@@ -266,6 +267,8 @@ analysis clear                               Clear highlight
 ```
 
 Netlist 的 Reconvergence 可按 Compare 侧查看。详情分组含独立的两条见证路径、路径并集与相关结果。AIG 另有 Blocks，类型为 XOR2、XNOR2、MUX2，详情含根函数、引脚映射、根输出用途和内部信号外部用途。AIG 的路径并集失败可重选结果重试。各域报告实际支持的重试、筛选、关联数量及分页能力。Show Path 草稿、已提交查询与报告里的距离观察点分别保留。
+
+Netlist 跨层端点可用 `path find <文本> --cross-hierarchy` 查找。使用结果的 key 或完整实例路径（例如 `top/u_cpu/u_gate/Z`）执行 `path add start` 或 `path add end`，再用 `path apply --cross-hierarchy` 应用。同一查询也可由 Tcl 的 `gui_show_path -from … -to … -cross_hier` 提交。
 
 ### 3.7 AIG 对象、名称与高亮
 

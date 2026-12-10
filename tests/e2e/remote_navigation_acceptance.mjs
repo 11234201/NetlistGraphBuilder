@@ -19,6 +19,23 @@ export async function verifyRemoteNavigation({command,page,project,scratch}) {
   }
   await ok("design","open",project + "/examples/module_hierarchy_demo.v");
   await ok("module","open","hierarchy_demo_top");
+  assert.equal((await ok("view","mode","hierarchy-overview")).mode,"hierarchy-overview");
+  assert.match(await page.locator("#workspaceMode").innerText(),/Hierarchy Overview/);
+  await fails("INVALID_ARGUMENT","view","mode","unknown");
+  await ok("history","back");
+  assert.notEqual((await ok("focus","list")).mode,"hierarchy-overview");
+  await ok("history","forward");
+  assert.equal((await ok("focus","list")).mode,"hierarchy-overview");
+  await ok("compare","enter");
+  await ok("compare","module","A","hierarchy_demo_top");
+  await ok("compare","module","B","compute_cluster");
+  await ok("compare","apply");
+  const peerBeforeOverview = await ok("focus","list","--side","B");
+  assert.equal((await ok("view","mode","hierarchy-overview","--side","A")).mode,"hierarchy-overview");
+  assert.deepEqual(await ok("focus","list","--side","B"),peerBeforeOverview);
+  assert.deepEqual((await ok("view","mode","hierarchy-overview")).modes,
+    { A:"hierarchy-overview", B:"hierarchy-overview" });
+  await ok("compare","exit");
   const tree = await ok("hierarchy","list","--filter","u_compute");
   const choices = await ok("hierarchy","occurrences","compute_cluster");
   assert.equal(choices.length,2);
@@ -49,6 +66,9 @@ export async function verifyRemoteNavigation({command,page,project,scratch}) {
 
   const design = "module top(input a, output y); wire n; BUF u1 (.A(a), .Y(n)); INV u2 (.A(n), .Y(y)); endmodule";
   await ok("design","open","--text",design,"--name","edit.v");
+  const beforeUnsupported = await ok("focus","list");
+  await fails("UNSUPPORTED_FOR_MODULE","view","mode","hierarchy-overview");
+  assert.deepEqual(await ok("focus","list"),beforeUnsupported);
   await ok("timing","open","--text","@module top\npoint at rt slack kind\nn 0.25 0.20 -0.05 net\n","--name","nav.rpt");
   const netTiming = (await ok("inspect","show","net:n","--tab","timing")).timing;
   assert.equal(netTiming.slack,-0.05);

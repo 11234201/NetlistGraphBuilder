@@ -46,6 +46,7 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
       wireCount = wireIndexes?.length ?? scene.wireItems.length;
       detail = getCanvasDetailLevel(projection.scale);
       applySceneTransform(context, view);
+      if (scene.background?.length) painter.drawBackground(context, scene.background);
       batch();
     }
 

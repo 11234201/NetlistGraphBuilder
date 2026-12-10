@@ -265,6 +265,7 @@ export function createHistoryController({ state, elements, services, refreshComp
     services.compareViewSessions.importQuery(query, resolveCompareWorkspaceInputs({
       ...query, leftModule: services.getCompareModule("left"), rightModule: services.getCompareModule("right"),
       fullGraphs: state.compare.fullGraphs, outputName: state.compare.outputName,
+      viewModes: state.compare.viewModes,
       focusedRootNodeIds: state.compare.focusedRootNodeIds, forceWhole: state.compare.wholeRequested
     }));
     elements.compareLayoutSelect.value = state.compare.layout;
@@ -352,7 +353,7 @@ export function createHistoryController({ state, elements, services, refreshComp
       const historyCurrent = transactions.bindCurrent();
       callbacks.isCurrent = () => historyCurrent() && options.isCurrent();
     }
-    for (const key of ["presentationCandidate", "navigationCandidate"]) {
+    for (const key of ["presentationCandidate", "navigationCandidate", "overviewCandidate"]) {
       const candidate = options[key];
       if (candidate) {
         const historyCurrent = transactions.bindCurrent();

@@ -52,7 +52,7 @@ export function createCanvasController({ state, elements, services, navigatePin,
     }
     if (nodeId) {
       const clickedNode = state.graph?.nodes.find((node) => node.id === nodeId);
-      if (event.shiftKey && clickedNode?.kind === "cell") {
+      if (event.shiftKey && clickedNode?.kind === "cell" && state.graph?.view?.mode !== "cross-hierarchy-path") {
         return services.runViewHistoryTransaction({ label: "Toggle Focused root" }, () => {
           const nextRoots = toggleFocusedRootNodeId(state.focusedRootNodeIds, clickedNode.id);
           services.setSelectedNode(clickedNode.id);

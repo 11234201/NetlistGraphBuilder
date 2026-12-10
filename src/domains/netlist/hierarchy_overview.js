@@ -1,0 +1,328 @@
+import { getSignalConnectionQuery } from "../../netlist/signal_connection_query.js";
+import { NETLIST_BUS_PROJECTION_VERSION, projectPrimaryBusPorts } from "./netlist_bus_projection.js";
+import { fixedOutput, sourceIndex } from "./reconvergence_scope.js";
+
+export const DEFAULT_HIERARCHY_OVERVIEW_LIMITS = Object.freeze({
+  maximumGlueDepth: 6,
+  maximumGlueVisits: 4096,
+  maximumSummaryEdges: 2000
+});
+
+const SAMPLE_LIMIT = 32;
+const OPERATION = "hierarchy.overview";
+const childCounts = new WeakMap();
+const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const cellAnchor = node => node.kind === "cell" && node.referencedModuleName;
+const primary = node => ["input", "output", "inout"].includes(node.kind);
+const transparent = node => node.kind === "assign" || node.kind === "wiring";
+const tieCell = node => node.kind === "constant" || node.libraryInfo?.logicStatus === "constant" || node.builtinInfo?.category === "constant";
+const unknownCell = node => node.kind === "cell" && !node.referencedModuleName && node.gateKind === "blackbox" &&
+  !node.builtinInfo && !node.libraryInfo && !node.operatorInfo && !node.hasExplicitGateKind;
+
+// The full-graph builder records only the effective, resolved module name.
+export function hierarchyOverviewSubmoduleCount(fullGraph) {
+  if (!childCounts.has(fullGraph)) {
+    childCounts.set(fullGraph, fullGraph.nodes.reduce((count, node) => count + Number(Boolean(cellAnchor(node))), 0));
+  }
+  return childCounts.get(fullGraph);
+}
+
+export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limits: requestedLimits } = {}) {
+  signal?.throwIfAborted();
+  const limits = Object.fromEntries(Object.entries(DEFAULT_HIERARCHY_OVERVIEW_LIMITS).map(([name, fallback]) => {
+    const value = requestedLimits?.[name];
+    return [name, Number.isSafeInteger(value) && value >= 0 ? value : fallback];
+  }));
+  const definitions = indexDefinitions(moduleLibrary);
+  const anchors = fullGraph.nodes.filter(node => primary(node) || cellAnchor(node) && definitions.get(node.referencedModuleName))
+    .sort((a, b) => compareText(a.id, b.id));
+  const hinstCount = anchors.filter(cellAnchor).length;
+  const summaryStats = { hinstCount, visitedGlueNodes: 0, visits: 0, directEdges: 0, glueEdges: 0 };
+  let exceeded = null, depthLimited = false;
+  if (!hinstCount) return project([], [], [], { emptyReason: "no-submodules" });
+
+  const { bundled, displayNodeIds } = projectPrimaryBusPorts(anchors);
+  const anchorById = new Map(anchors.map(node => [node.id, bundled.get(node.id) || node]));
+  const source = sourceIndex(fullGraph);
+  const outgoing = new Map(), ports = new Map(), glueNodes = new Set();
+  const summaries = new Map(), blackboxes = new Set(), unresolved = new Set();
+  const readSignals = createOverviewSignalReader(fullGraph);
+  for (const anchor of anchors) {
+    const levels = [[{ node: anchor, previous: null, first: null, drive: null, narrowest: null }]];
+    for (let depth = 0; depth < levels.length && !exceeded; depth++) {
+      for (let cursor = 0; cursor < levels[depth].length && !exceeded; cursor++) {
+        const state = levels[depth][cursor];
+        if (!outgoing.has(state.node.id)) {
+          outgoing.set(state.node.id, [...(source.outgoing.get(state.node.id) || [])].sort(compareConnections));
+        }
+        for (const edge of outgoing.get(state.node.id)) {
+          if (summaryStats.visits >= limits.maximumGlueVisits) {
+            exceeded = "maximumGlueVisits";
+            break;
+          }
+          if (summaryStats.visits++ % 128 === 0) signal?.throwIfAborted();
+          const target = source.nodes.get(edge.target);
+          if (!target || tieCell(target) && !anchorById.has(target.id) ||
+              !canUse(state.node, edge.sourcePin, "output") ||
+              !anchorById.has(state.node.id) && fixedOutput(state.node, rawPin(state.node, edge.sourcePin))) continue;
+          if (unknownCell(target) || cellAnchor(target) && !anchorById.has(target.id)) {
+            blackboxes.add(target.id);
+            continue;
+          }
+          if (source.uncertain(edge) || !canUse(target, edge.targetPin, "input")) {
+            unresolved.add(target.id);
+            continue;
+          }
+
+          const first = state.first || edge;
+          const drive = transparent(state.node) ? state.drive : edge;
+          const prior = transparent(state.node) ? state.narrowest : null;
+          const narrowest = prior && edgeWidth(prior) <= edgeWidth(edge) ? prior : edge;
+          if (anchorById.has(target.id)) {
+            const kind = depth === 0 ? "direct" : "glue";
+            const startId = anchorById.get(anchor.id).id, endId = anchorById.get(target.id).id;
+            const startPin = bundled.get(anchor.id)?.label || first.sourcePin;
+            const endPin = bundled.get(target.id)?.label || edge.targetPin;
+            const id = ["hierarchy-overview", kind, startId, endId].map(encodeURIComponent).join(":");
+            let summary = summaries.get(id);
+            if (!summary) {
+              if (summaries.size >= limits.maximumSummaryEdges) {
+                exceeded = "maximumSummaryEdges";
+                break;
+              }
+              summary = { id, kind, source: startId, target: endId, pinPair: [startPin, endPin],
+                minGlueDepth: depth, maxGlueDepth: depth, signals: new Map(), glueCells: new Set() };
+              summaries.set(id, summary);
+            }
+            const driverPin = rawPin(source.nodes.get(drive.source), drive.sourcePin);
+            addConnection(summary, startPin, endPin, depth, state, readSignals(drive, driverPin, edge, narrowest));
+            continue;
+          }
+          if ((!transparent(target) && target.kind !== "cell") || containsNode(state, target.id)) continue;
+          const nextDepth = depth + Number(!transparent(target));
+          if (nextDepth > limits.maximumGlueDepth) {
+            depthLimited = true;
+            continue;
+          }
+          if (nextDepth > depth) glueNodes.add(target.id);
+          (levels[nextDepth] ||= []).push({ node: target, previous: state, first, drive, narrowest });
+        }
+      }
+    }
+    if (exceeded) break;
+  }
+  signal?.throwIfAborted();
+
+  const edges = [...summaries.values()].map(projectSummary).sort((a, b) => compareText(a.id, b.id));
+  const diagnostics = [];
+  summaryStats.visitedGlueNodes = glueNodes.size;
+  summaryStats.directEdges = edges.filter(edge => edge.overviewSummary.kind === "direct").length;
+  summaryStats.glueEdges = edges.length - summaryStats.directEdges;
+  const limit = exceeded || (depthLimited ? "maximumGlueDepth" : null);
+  if (limit) diagnostics.push(diagnostic("hierarchy.overview-truncated", "Hierarchy overview reached its traversal budget", {
+    limit, budget: limits[limit], visitedGlueNodes: glueNodes.size, visits: summaryStats.visits,
+    ...(exceeded && depthLimited ? { depthLimitReached: true } : {})
+  }));
+  if (blackboxes.size) diagnostics.push(diagnostic("hierarchy.overview-blackbox", "Some paths end at a cell without a verified definition", {
+    boundaryCount: blackboxes.size, sampleNodeIds: [...blackboxes].sort(compareText).slice(0, SAMPLE_LIMIT)
+  }));
+  if (unresolved.size) diagnostics.push(diagnostic("hierarchy.overview-unresolved", "Some paths have unresolved directions or drivers", {
+    boundaryCount: unresolved.size, sampleNodeIds: [...unresolved].sort(compareText).slice(0, SAMPLE_LIMIT)
+  }));
+  const projectedAnchors = [...new Set(anchorById.values())].map(node => projectAnchor(node, definitions))
+    .sort((a, b) => compareText(a.id, b.id));
+  const projection = displayNodeIds.size ? {
+    busProjection: { version: NETLIST_BUS_PROJECTION_VERSION, displayNodeIds: Object.fromEntries(displayNodeIds), displayEdgeIds: {} }
+  } : {};
+  return project(projectedAnchors, edges, diagnostics, projection);
+
+  function terminal(node, pin) {
+    if (!ports.has(node.id)) ports.set(node.id, new Map((node.portDescriptors || []).map(port => [port.pin, port])));
+    return ports.get(node.id).get(pin);
+  }
+
+  function rawPin(node, pin) {
+    return primary(node) ? node.ref?.parentName || node.ref?.name || pin : terminal(node, pin)?.rawPin || pin;
+  }
+
+  function canUse(node, pin, direction) {
+    if (node.kind === "input") return direction === "output";
+    if (node.kind === "output") return direction === "input";
+    if (node.kind !== "cell") return true;
+    const descriptor = terminal(node, pin);
+    const rule = node.pinDirections?.[pin] || node.pinDirections?.[descriptor?.rawPin] || descriptor;
+    if (!rule || ["power", "internal"].includes(rule.role) || rule.source === "fallback-guarantee" || descriptor?.connectionIssue) return false;
+    return rule.direction === direction || rule.direction === "inout";
+  }
+
+  function diagnostic(code, message, context) {
+    return { code, message, operation: OPERATION, severity: "warning", partial: true, outcome: "partial-result",
+      moduleName: fullGraph.moduleName, hinstCount, ...context };
+  }
+
+  function project(nodes, edges, diagnostics, extras) {
+    return { ...fullGraph, nodes, edges, ...extras, diagnostics: [...(fullGraph.diagnostics || []), ...diagnostics],
+      stats: { ports: nodes.length - hinstCount, nets: edges.length, cells: hinstCount, assigns: 0 },
+      view: { mode: "hierarchy-overview", summaryStats, truncated: Boolean(exceeded) || depthLimited, partial: diagnostics.length > 0 } };
+  }
+}
+
+function compareConnections(a, b) {
+  return compareText(a.target, b.target) || compareText(a.sourcePin, b.sourcePin) ||
+    compareText(a.targetPin, b.targetPin) || compareText(a.net, b.net) ||
+    (a.signalSpan?.left ?? 0) - (b.signalSpan?.left ?? 0) || (a.signalSpan?.right ?? 0) - (b.signalSpan?.right ?? 0);
+}
+
+function containsNode(state, id) {
+  for (let current = state; current; current = current.previous) if (current.node.id === id) return true;
+  return false;
+}
+
+function addConnection(summary, sourcePin, targetPin, depth, state, signals) {
+  if (compareText(sourcePin, summary.pinPair[0]) < 0 ||
+      sourcePin === summary.pinPair[0] && compareText(targetPin, summary.pinPair[1]) < 0) {
+    summary.pinPair = [sourcePin, targetPin];
+  }
+  summary.minGlueDepth = Math.min(summary.minGlueDepth, depth);
+  summary.maxGlueDepth = Math.max(summary.maxGlueDepth, depth);
+  for (let current = state; current?.previous; current = current.previous) {
+    if (!transparent(current.node)) summary.glueCells.add(current.node.id);
+  }
+  for (const { id, label, left, right } of signals) {
+    if (!summary.signals.has(id)) summary.signals.set(id, { label, intervals: [] });
+    const signal = summary.signals.get(id);
+    if (compareText(label, signal.label) < 0) signal.label = label;
+    signal.intervals.push([Math.min(left, right), Math.max(left, right)]);
+  }
+}
+
+function projectSummary(summary) {
+  const { id, kind, source, target, minGlueDepth, maxGlueDepth, glueCells, pinPair } = summary;
+  const signals = [...summary.signals].sort(([a], [b]) => compareText(a, b))
+    .map(([signalId, signal]) => ({ id: signalId, label: signal.label, bitWidth: unionWidth(signal.intervals) }));
+  const signalCount = signals.length;
+  const bitWidth = signals.reduce((sum, signal) => sum + signal.bitWidth, 0);
+  const label = kind === "direct" ? `${bitWidth} ${bitWidth === 1 ? "bit" : "bits"}`
+    : `${signalCount} ${signalCount === 1 ? "signal" : "signals"} · ${bitWidth} ${bitWidth === 1 ? "bit" : "bits"} · d${minGlueDepth}..${maxGlueDepth} glue levels`;
+  // The layout key also includes the source node. Summaries starting at its
+  // same physical pin share the departure track while retaining their IDs.
+  const routingNet = `hierarchy-overview-pin:${encodeURIComponent(pinPair[0])}`;
+  return { id, net: id, routingNet, source, target, sourcePin: pinPair[0], targetPin: pinPair[1], label, busWidth: bitWidth,
+    overviewSummary: { kind, signalCount, bitWidth, signals, minGlueDepth, maxGlueDepth,
+      glueCellCount: glueCells.size, glueCellSampleIds: [...glueCells].sort(compareText).slice(0, SAMPLE_LIMIT) } };
+}
+
+function unionWidth(intervals) {
+  let width = 0, high = -Infinity;
+  for (const [left, right] of intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+    if (right <= high) continue;
+    width += right - Math.max(left, high + 1) + 1;
+    high = right;
+  }
+  return width;
+}
+
+function edgeWidth(edge) {
+  const width = edge.signalSpan?.width ?? edge.busWidth;
+  return Number.isSafeInteger(width) && width > 0 ? width : 1;
+}
+
+function createOverviewSignalReader(graph) {
+  const facts = graph.signalConnections;
+  const aliases = new Map((graph.aliases || []).map(({ lhs, rhs }) => [lhs, rhs]));
+  const scalarNames = new Map(), ranges = new Map();
+  let query, origins, labels;
+  function displayLabel(id) {
+    if (!labels) {
+      labels = new Map();
+      for (const edge of graph.edges) {
+        const span = edge.signalSpan;
+        const key = span?.signalId || edge.net;
+        const label = span ? span.rootDisplayName || span.rootName || key : edge.label || key;
+        if (!labels.has(key) || compareText(label, labels.get(key)) < 0) labels.set(key, label);
+      }
+    }
+    return labels.get(id) || id;
+  }
+
+  function scalarName(net) {
+    if (scalarNames.has(net)) return scalarNames.get(net);
+    const visited = new Set();
+    let name = net;
+    while (aliases.has(name) && !visited.has(name)) {
+      visited.add(name);
+      name = aliases.get(name);
+    }
+    for (const entry of visited) scalarNames.set(entry, name);
+    return name;
+  }
+  return (drive, rawPin, last, narrowest) => {
+    const span = last.signalSpan;
+    const scalar = facts?.signalIds && Object.hasOwn(facts.signalIds, last.net)
+      ? { signalId: facts.signalIds[last.net], left: 0, right: 0 } : null;
+    const range = span || scalar;
+    if (range && facts) {
+      if (!query) {
+        query = getSignalConnectionQuery(graph);
+        origins = new Map((facts.drivers || []).map(record => [record.source?.signalId, record]));
+      }
+      const key = JSON.stringify([range.signalId, range.left, range.right]);
+      if (!ranges.has(key)) {
+        const drivers = new Map();
+        for (const match of query.queryDrivers(range).matches) {
+          const origin = origins.get(match.source.signalId);
+          if (!origin || !match.endpoint?.nodeId) continue;
+          const terminal = JSON.stringify([match.endpoint.nodeId, match.endpoint.rawPin]);
+          if (!drivers.has(terminal)) drivers.set(terminal, []);
+          const mapPosition = position => origin.left + Math.sign(origin.right - origin.left) * (position - origin.source.left);
+          drivers.get(terminal).push({ id: origin.signalId, label: displayLabel(origin.signalId),
+            left: mapPosition(match.source.left), right: mapPosition(match.source.right) });
+        }
+        ranges.set(key, drivers);
+      }
+      const evidence = ranges.get(key).get(JSON.stringify([drive.source, rawPin]));
+      if (evidence?.length) return evidence;
+    }
+    const selected = narrowest.signalSpan || drive.signalSpan;
+    if (selected) return [{ id: selected.signalId, label: selected.rootDisplayName || selected.rootName || selected.signalId,
+      left: selected.left, right: selected.right }];
+    const name = scalarName(drive.net);
+    return [{ id: name, label: displayLabel(name), left: 0, right: edgeWidth(narrowest) - 1 }];
+  };
+}
+
+function indexDefinitions(moduleLibrary) {
+  const modules = moduleLibrary instanceof Map ? [...moduleLibrary.values()]
+    : Array.isArray(moduleLibrary) ? moduleLibrary : moduleLibrary?.modules || [];
+  const byName = new Map(), byFile = new Map(), scales = new Map();
+  for (const module of modules) {
+    byName.set(module.name, module);
+    if (!module.sourceFile) continue;
+    if (!byFile.has(module.sourceFile)) byFile.set(module.sourceFile, new Set());
+    const names = byFile.get(module.sourceFile);
+    names.add(module.name);
+    if (module.originalName) names.add(module.originalName);
+  }
+  return {
+    get: name => byName.get(name),
+    scale(child) {
+      if (!scales.has(child)) {
+        const cells = child.cells || [], localNames = byFile.get(child.sourceFile);
+        const hinstCount = cells.filter(cell => !cell.expressionOperator &&
+          (localNames?.has(cell.type) || byName.has(cell.type))).length;
+        scales.set(child, { leafCount: cells.length - hinstCount, hinstCount });
+      }
+      return scales.get(child);
+    }
+  };
+}
+
+function projectAnchor(node, definitions) {
+  if (!cellAnchor(node)) return { ...node };
+  const child = definitions.get(node.referencedModuleName);
+  const { leafCount, hinstCount } = definitions.scale(child);
+  const worstSlack = node.timing?.worstSlack;
+  return { ...node, title: node.referencedModuleDisplayName || child.displayName || child.name,
+    metadataText: `${leafCount} leaf · ${hinstCount} hinst`,
+    hierarchySummary: { leafCount, hinstCount, ...(Number.isFinite(worstSlack) && { worstSlack }) } };
+}

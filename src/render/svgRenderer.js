@@ -47,9 +47,10 @@ export function createSchematicScene(graph, options = {}) {
   const edgePrimitive = (edge) => createEdgePrimitive(edge, crossingByEdge.get(edge.id) || [], readJunctionPath?.(edge), getJunctionRadius);
   const bounds = { width: graph.width || 640, height: graph.height || 420 };
   const ariaLabel = `${String(graph.moduleDisplayName || "Diagram")} schematic`;
+  const background = options.background;
   let displayScene;
   const readDisplayScene = options.createDisplayNode && (() => displayScene ??= createDisplayScene({
-    bounds, ariaLabel, domainId: options.domainId, layoutProvider: graph.layoutProvider,
+    bounds, ariaLabel, domainId: options.domainId, layoutProvider: graph.layoutProvider, background,
     wireCrossingStyle: options.wireCrossingStyle,
     nodes: graph.nodes, wireItems,
     describeNode: node => ({ ...options.createDisplayNode(node), readSymbolSpec: () => options.createNodePrimitive(node) }),
@@ -57,7 +58,7 @@ export function createSchematicScene(graph, options = {}) {
   }));
   return createSvgScene({
     kind: SVG_SCENE_CONTRACT,
-    bounds, ariaLabel,
+    bounds, ariaLabel, ...(background?.length && { background }),
     compositedOverview: graph.layoutProvider === "native-layered",
     edgeCount: wireItems.length,
     nodeCount: graph.nodes.length,
@@ -91,20 +92,20 @@ function createWireRenderItems(graph, createAppearance, createRoutePresentation)
       const points = [segment.start, segment.end];
       const elbow = elbows?.get(segment);
       const logicalEdgeIds = (route.segmentHitMembership && segment.logicalEdgeIds) || route.logicalEdgeIds || segment.logicalEdgeIds || [];
-      const selection = presentation?.readSegment(logicalEdgeIds);
+      const selection = presentation?.readSegment(logicalEdgeIds, index);
       return {
         id: segment.id || `${route.id}:${index}`,
         points,
         ...(elbow ? { paintPoints: [elbow.before, ...points, elbow.after].filter(Boolean) } : {}),
-        net: route.net,
+        net: selection?.displayNet ?? route.net,
         selectionNet: selection?.net,
         signalSpan: selection?.signalSpan,
-        routeSelectionNet: presentation?.net,
+        routeSelectionNet: selection?.routeSelectionNet ?? presentation?.net,
         sharedEdgeIds: selection && logicalEdgeIds.length > 1 ? logicalEdgeIds : undefined,
-        label: index === 0 ? route.label : "",
-        labelPoint: route.labelPoint || midpoint(segment.start, segment.end),
-        labelAnchor: route.labelAnchor || "middle",
-        showLabel: index === 0 && route.showLabel !== false,
+        label: selection?.label ?? (index === 0 ? route.label : ""),
+        labelPoint: selection?.labelPoint || route.labelPoint || midpoint(segment.start, segment.end),
+        labelAnchor: selection?.labelAnchor || route.labelAnchor || "middle",
+        showLabel: selection?.showLabel ?? (index === 0 && route.showLabel !== false),
         logicalEdgeIds,
         routeEdgeIds: route.segmentHitMembership && index === 0 ? route.logicalEdgeIds : undefined,
         primaryEdgeId: selection ? logicalEdgeIds[0] : route.logicalEdgeIds?.[0],

@@ -6,11 +6,43 @@ import { resolveFocusedRootTarget, focusedNetRootId } from "./focusedSelection.j
 import { executeViewEffects, mergeViewEffects } from "../application/view_effects.js";
 import { findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
 import { selectedFocusedRootNet } from "./focused_root_context.js";
+import { createHierarchyOverviewTransition, HIERARCHY_OVERVIEW_MODE } from "./hierarchy_overview_transition.js";
+import { hierarchyOverviewSubmoduleCount } from "../domains/netlist/hierarchy_overview.js";
+import { renderHierarchyOverviewControls } from "../ui/hierarchy_overview_controls.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createViewControlsController({ state, elements, services }) {
   let focusedDepthChangeTimer = null;
+  const overviewCount = side => {
+    const graph = side ? state.compare.fullGraphs[side] : state.fullGraph;
+    const moduleName = side ? state.compare[`${side}ModuleName`] : state.currentModule?.name;
+    return graph && graph.moduleName === moduleName ? hierarchyOverviewSubmoduleCount(graph) : 0;
+  };
+  const openOverview = createHierarchyOverviewTransition({
+    readScope: () => ({ documentId: state.document?.documentId, sourceRevision: state.document?.sourceRevision, compare: state.compare.active,
+      modules: { single: state.currentModule?.name, left: state.compare.leftModuleName, right: state.compare.rightModuleName },
+      occurrences: { single: state.occurrenceContext, ...state.compare.occurrenceContexts },
+      overlaid: { single: state.showPath?.enabled, left: state.compare.showPath?.left?.enabled, right: state.compare.showPath?.right?.enabled },
+      modes: { single: state.viewMode, ...state.compare.viewModes } }),
+    readCount: overviewCount,
+    renderSingle: options => services.renderCurrentModuleGraph(options),
+    renderCompare: options => services.renderCompareGraphs(options),
+    runHistory: (metadata, run) => services.runViewHistoryTransaction(metadata, run),
+    updateControls: updateViewControls,
+    logProcess: (...args) => services.logProcess(...args),
+    commitSide(side, viewport) {
+      if (side) {
+        services.compareViewSessions.setShowPath(side, null);
+        services.compareViewSessions.dispatch(side, { type: "view.mode.set", viewMode: HIERARCHY_OVERVIEW_MODE });
+        services.compareViewSessions.dispatch(side, { type: "viewport.set", viewport });
+      } else {
+        services.singleViewSession.setShowPath(null);
+        services.setSingleViewMode(HIERARCHY_OVERVIEW_MODE);
+        services.setSingleTransform(viewport);
+      }
+    }
+  });
   function selectedSingleViewRoot() {
     const nodeId = state.selectedNodeId;
     if (nodeId) {
@@ -20,18 +52,19 @@ export function createViewControlsController({ state, elements, services }) {
     return focusedNetRootId(selectedFocusedRootNet(state.graph, state.selectedNet));
   }
 
-  function setViewMode(mode) {
+  function setViewMode(mode, side) {
+    if (mode === HIERARCHY_OVERVIEW_MODE) return openOverview(side);
     return services.runViewHistoryTransaction({ label: `View mode: ${mode}` }, () => setViewModeImpl(mode));
   }
 
-  function setViewModeImpl(mode) {
+  function setViewModeImpl(mode, side) {
+    if (mode === HIERARCHY_OVERVIEW_MODE) return openOverview(side);
     mode = normalizeSingleViewMode(mode);
     if (state.compare.active) {
-      setCompareViewMode(mode);
-      return;
+      return setCompareViewMode(mode);
     }
     let rootsResult;
-    if (mode !== "whole" && mode !== "search-first") {
+    if (mode === "focused") {
       const existingRootNodeIds = normalizeFocusedRootNodeIds(
         state.focusedRootNodeIds,
         state.coneRootNodeId
@@ -82,6 +115,9 @@ export function createViewControlsController({ state, elements, services }) {
         }
         result = services.setCompareFocusedRootNodeIds(context.side, [selected], selected);
       }
+      if (state.compare.viewModes?.[context.side] === HIERARCHY_OVERVIEW_MODE) {
+        result = services.compareViewSessions.dispatch(context.side, { type: "view.mode.set", viewMode: "focused" });
+      }
       services.setStatus(`Compare ${context.side} Focused: fanin ${state.faninDepth}, fanout ${state.fanoutDepth}`);
       return executeViewEffects(result, {
         requireReady: true, isReady: () => services.compareViewSessions.isWorkspaceReady(),
@@ -91,9 +127,13 @@ export function createViewControlsController({ state, elements, services }) {
       });
     }
     if (mode === "whole") {
-      const changedQuery = !state.compare.wholeRequested || Boolean(state.compare.outputName);
+      const changedQuery = !state.compare.wholeRequested || Boolean(state.compare.outputName) ||
+        Object.values(state.compare.viewModes || {}).includes(HIERARCHY_OVERVIEW_MODE);
       const results = [];
       for (const side of ["left", "right"]) {
+        if (state.compare.viewModes?.[side] === HIERARCHY_OVERVIEW_MODE) {
+          results.push(services.compareViewSessions.dispatch(side, { type: "view.mode.set", viewMode: "whole" }));
+        }
         results.push(services.setCompareFocusedRootNodeIds(side, []));
       }
       state.compare.outputName = null;
@@ -184,12 +224,19 @@ export function createViewControlsController({ state, elements, services }) {
     const hasRoot = state.compare.active
       ? focusedContext.roots.length > 0 || selectedCompareCell || selectedCompareNet
       : Boolean(selectedSingleViewRoot() || state.focusedRootNodeIds.length || state.coneRootNodeId);
+    const activeCompareOverview = state.compare.viewModes?.[focusedContext.side] === HIERARCHY_OVERVIEW_MODE;
     const isFocused = state.compare.active
-      ? focusedContext.roots.length > 0
+      ? !activeCompareOverview && focusedContext.roots.length > 0
       : state.viewMode === "focused";
-    elements.wholeViewButton.classList.toggle("is-active", state.compare.active ? !isFocused : state.viewMode === "whole");
+    elements.wholeViewButton.classList.toggle("is-active", state.compare.active ? !isFocused && !activeCompareOverview : state.viewMode === "whole");
     elements.focusedViewButton.classList.toggle("is-active", isFocused);
     elements.focusedViewButton.disabled = !hasRoot;
+    renderHierarchyOverviewControls(elements.overviewViewButton, elements.overviewTargetSelect, {
+      compare: state.compare.active,
+      count: overviewCount,
+      active: side => (side ? state.compare.viewModes?.[side] : state.viewMode) === HIERARCHY_OVERVIEW_MODE &&
+        !(side ? state.compare.showPath?.[side] : state.showPath)?.enabled
+    });
     elements.coneDepthInput.disabled = !state.compare.active || !state.compare.outputName;
     elements.faninDepthInput.disabled = state.compare.active ? !isFocused : state.viewMode !== "focused";
     elements.fanoutDepthInput.disabled = state.compare.active ? !isFocused : state.viewMode !== "focused";
@@ -239,19 +286,19 @@ export const viewControlsPorts = Object.freeze({
   },
   state: [
     "activeFocusedRootNodeId", "activeSearchResult", "autoGraph", "compare", "compareWorkspaces",
-    "coneDepth", "coneRootNodeId", "faninDepth", "fanoutDepth",
+    "coneDepth", "coneRootNodeId", "currentModule", "document", "faninDepth", "fanoutDepth",
     "focusedRootNodeIds", "focusedRootRefs", "fullGraph", "graph", "graphOverrides", "moduleWorkspaces",
     "nodePositions", "nodeSizes", "occurrenceContext", "restoringViewHistory", "scene", "searchResults",
-    "selectedNet", "selectedNodeId", "showAliases", "timing", "timingBadgeChoices",
+    "selectedNet", "selectedNodeId", "showAliases", "showPath", "timing", "timingBadgeChoices",
     "timingBadgePositions", "useFanoutHubs", "viewHistory", "viewMode", "workspaceArtifactCache"
   ],
   elements: [
     "addFocusedRootButton", "clearFocusedRootsButton", "coneDepthInput", "faninDepthInput",
-    "fanoutDepthInput", "fanoutHubsInput", "focusedViewButton", "removeFocusedRootButton",
+    "fanoutDepthInput", "fanoutHubsInput", "focusedViewButton", "overviewTargetSelect", "overviewViewButton", "removeFocusedRootButton",
     "setFocusedRootButton", "showAliasesInput", "wholeViewButton"
   ],
   services: [
-    "applyTransform", "clamp", "compareViewSessions", "getFocusedRootContext", "getSelectedSingleCell", "persistSession",
+    "applyTransform", "clamp", "compareViewSessions", "getFocusedRootContext", "getSelectedSingleCell", "logProcess", "persistSession",
     "renderCompareGraphs", "renderCurrentModuleGraph", "renderFocusedRootList", "renderStats",
     "replaceSingleFocusedRoots", "runViewHistoryTransaction", "setCompareFocusedRootNodeIds",
     "setCompareTransform", "setSelectedNode", "setSingleFocusedDepths", "setSingleTransform",
