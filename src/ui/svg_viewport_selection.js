@@ -1,7 +1,10 @@
 // SVG paint only. Selection state and canonical object resolution belong to
 // the view session and its domain controller.
-const wireIndexes = new WeakMap();
+const selectedElements = new WeakMap();
+const recentWireQueries = new WeakMap();
 const sharedMemberships = new WeakMap();
+const MAX_EDGE_SELECTOR_IDS = 24;
+const EMPTY_ELEMENTS = new Set();
 
 export function cssEscape(value) {
   if (globalThis.CSS?.escape) return globalThis.CSS.escape(value);
@@ -9,7 +12,7 @@ export function cssEscape(value) {
 }
 
 function sharedIds(edge) {
-  const encoded = edge.dataset.sharedEdgeIds;
+  const encoded = readWireAttribute(edge, "shared-edge-ids", "sharedEdgeIds");
   if (!encoded) return [];
   const prior = sharedMemberships.get(edge);
   if (prior?.encoded === encoded) return prior.ids;
@@ -19,69 +22,88 @@ function sharedIds(edge) {
 }
 
 export function matchesSchematicNet(edge, netName, edgeIds) {
-  const { net, edgeId } = edge.dataset;
-  return (netName !== null && net === netName) || edgeIds.has(edgeId) ||
-    sharedIds(edge).some(id => edgeIds.has(id));
+  if (netName !== null && readWireAttribute(edge, "net", "net") === netName) return true;
+  return edgeIds.size > 0 && (edgeIds.has(readWireAttribute(edge, "edge-id", "edgeId")) ||
+    sharedIds(edge).some(id => edgeIds.has(id)));
 }
 
-function append(index, key, edge) {
-  if (key == null) return;
-  const values = index.get(key);
-  if (values) values.push(edge);
-  else index.set(key, [edge]);
+function readWireAttribute(edge, attribute, datasetKey) {
+  return edge.getAttribute ? edge.getAttribute(`data-${attribute}`) : edge.dataset[datasetKey];
 }
 
-function getWireIndex(mount) {
-  const group = mount.querySelector(".edges");
-  if (!group || !Number.isInteger(group.childElementCount)) return null;
-  const count = group.childElementCount;
-  const previous = wireIndexes.get(group);
-  if (previous?.count === count) return previous;
-  const byNet = new Map(), byId = new Map();
-  for (const edge of group.children) {
-    if (!edge.classList.contains("edge")) continue;
-    append(byNet, edge.dataset.net, edge);
-    append(byId, edge.dataset.edgeId, edge);
-    for (const id of sharedIds(edge)) if (id !== edge.dataset.edgeId) append(byId, id, edge);
+function readDrawingGroup(svg, className) {
+  const content = svg.firstElementChild;
+  if (content?.classList?.contains("schematic-content")) {
+    return [...content.children].find(group => group.classList.contains(className));
   }
-  const index = { count, byNet, byId };
-  wireIndexes.set(group, index);
-  return index;
+  return svg.querySelector(`.${className}`);
 }
 
-function findEdges(mount, netName, edgeIds) {
-  const index = getWireIndex(mount);
-  if (!index) {
+function queryWires(group, netName, edgeIds) {
+  const ids = new Set(edgeIds);
+  const matches = new Set();
+  let candidates;
+  if (ids.size <= MAX_EDGE_SELECTOR_IDS) {
+    const selectors = netName === null ? [] : [`.edge[data-net="${cssEscape(netName)}"]`];
+    for (const id of ids) {
+      selectors.push(`.edge[data-edge-id="${cssEscape(id)}"]`,
+        `.edge[data-shared-edge-ids*="${cssEscape(JSON.stringify(id))}"]`);
+    }
+    candidates = group.querySelectorAll(selectors.join(","));
+  } else {
+    // Large fanout is cheaper as one pass than a rule per logical edge.
+    candidates = group.children;
+  }
+  for (const wire of candidates) {
+    if (matchesSchematicNet(wire, netName, ids)) matches.add(wire);
+  }
+  return matches;
+}
+
+function findEdges(svg, netName, edgeIds) {
+  const group = readDrawingGroup(svg, "edges");
+  if (!group?.querySelectorAll) {
     const ids = new Set(edgeIds);
-    return [...mount.querySelectorAll(".edge")].filter(edge => matchesSchematicNet(edge, netName, ids));
+    return [...(group?.children || svg.querySelectorAll(".edge"))].filter(edge => matchesSchematicNet(edge, netName, ids));
   }
-  const candidates = new Set(index.byNet.get(netName));
-  for (const id of edgeIds) for (const edge of index.byId.get(id) || []) candidates.add(edge);
-  return candidates;
+  const count = group.childElementCount, last = group.lastElementChild;
+  const previous = recentWireQueries.get(group);
+  if (previous?.count === count && previous.last === last && previous.netName === netName &&
+    previous.edgeIds.length === edgeIds.length && edgeIds.every((id, index) => id === previous.edgeIds[index])) {
+    return previous.matches;
+  }
+  const matches = queryWires(group, netName, edgeIds);
+  recentWireQueries.set(group, { count, last, netName, edgeIds: edgeIds.slice(), matches });
+  return matches;
 }
 
-export function clearSvgSelection(mount, className = "is-selected") {
-  const selector = className === "is-selected"
-    ? ".node.is-selected, .edge.is-selected, [data-pin-name].is-selected"
-    : ".is-compare-counterpart";
-  for (const element of mount.querySelectorAll(selector)) element.classList.remove(className);
-}
-
-export function paintSvgSelection(mount, {
-  netName = null, edgeIds = [], nodeIds = [], pinIds = []
-} = {}, className = "is-selected") {
+export function setSvgSelection(svg, selection, className = "is-selected") {
+  const { netName = null, edgeIds = [], nodeIds = [], pinIds = [] } = selection || {};
+  const active = selectedElements.get(svg);
+  const previous = active?.get(className) || EMPTY_ELEMENTS;
+  if (!previous.size && !nodeIds.length && !netName && !edgeIds.length) return;
+  const next = new Set();
+  const nodes = nodeIds.length ? readDrawingGroup(svg, "nodes") || svg : null;
   for (const id of nodeIds) {
-    const node = mount.querySelector(`[data-node-id="${cssEscape(id)}"]`);
-    node?.classList.add(className);
+    const node = nodes.querySelector(`[data-node-id="${cssEscape(id)}"]`);
+    if (!node) continue;
+    next.add(node);
     for (const pin of pinIds) {
-      for (const marker of node?.querySelectorAll(`[data-pin-terminal="${cssEscape(pin)}"]`) || []) {
-        marker.classList.add(className);
+      for (const marker of node.querySelectorAll(`[data-pin-terminal="${cssEscape(pin)}"]`)) {
+        next.add(marker);
       }
     }
   }
   if (netName || edgeIds.length) {
-    for (const edge of findEdges(mount, netName, edgeIds)) edge.classList.add(className);
+    for (const edge of findEdges(svg, netName, edgeIds)) next.add(edge);
   }
+  for (const element of previous) if (!next.has(element)) element.classList.remove(className);
+  for (const element of next) if (!previous.has(element)) element.classList.add(className);
+  if (next.size) {
+    const tracked = active || new Map();
+    tracked.set(className, next);
+    selectedElements.set(svg, tracked);
+  } else active?.delete(className);
 }
 
 export function paintSvgCompare(mount, compare) {

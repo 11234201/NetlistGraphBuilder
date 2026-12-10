@@ -1,25 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createSchematicSelectionController, matchesSchematicNet, readSchematicConnectionHit } from "../../src/ui/schematic_selection_controller.js";
+import { getViewportHost } from "../../src/ui/viewport_host.js";
 
 function selectable(kind, data = {}) {
-  const classes = new Set([kind, "is-selected"]);
+  const classes = new Set([kind]);
   return { dataset: data, classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name) }, classes };
 }
 
 test("schematic selection controller owns node and net DOM state through restricted ports", () => {
   const oldNode = selectable("node");
   const targetNode = selectable("node");
-  targetNode.classes.delete("is-selected");
   const firstEdge = selectable("edge", { net: "n1" });
   const secondEdge = selectable("edge", { net: "n2" });
-  secondEdge.classes.delete("is-selected");
   const calls = [];
   const container = {
     querySelectorAll(selector) {
       return selector === ".edge" ? [firstEdge, secondEdge] : [oldNode, firstEdge];
     },
     querySelector(selector) {
+      if (selector.includes("cell\\:old")) return oldNode;
       return selector.includes("cell\\:u0") ? targetNode : null;
     }
   };
@@ -29,6 +29,7 @@ test("schematic selection controller owns node and net DOM state through restric
     onNetSelection: (value) => calls.push(["net", value])
   });
 
+  getViewportHost(container).setSelection({ nodeIds: ["cell:old"], netName: "n1" });
   controller.selectNode("cell:u0");
   assert.equal(oldNode.classes.has("is-selected"), false);
   assert.equal(targetNode.classes.has("is-selected"), true);

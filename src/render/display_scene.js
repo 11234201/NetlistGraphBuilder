@@ -6,13 +6,16 @@ const EMPTY_ARRAY = Object.freeze([]);
 const indexesByScene = new WeakMap();
 const primitiveReaders = new WeakMap();
 const primitiveValues = new WeakMap();
+const identity = item => item;
 
 export function getDisplayScene(scene) {
   return scene?.kind === DISPLAY_SCENE_KIND ? scene : scene?.readDisplayScene?.() ?? null;
 }
 
-export function createDisplayScene({ bounds, ariaLabel, domainId, layoutProvider, wireCrossingStyle, nodes, wireItems } = {}) {
+export function createDisplayScene({ bounds, ariaLabel, domainId, layoutProvider, wireCrossingStyle, nodes, wireItems,
+  describeNode = identity, describeWire = identity } = {}) {
   if (!Array.isArray(nodes) || !Array.isArray(wireItems)) throw sceneError("node and wire arrays are required");
+  const fieldSnapshots = new WeakMap();
   const edgeIdLists = new WeakMap();
   const scene = {
     kind: DISPLAY_SCENE_KIND,
@@ -21,8 +24,8 @@ export function createDisplayScene({ bounds, ariaLabel, domainId, layoutProvider
     domainId: domainId || null,
     layoutProvider: layoutProvider || null,
     wireCrossingStyle: wireCrossingStyle === "junctions" ? "junctions" : "bridges",
-    nodes: Object.freeze(nodes.map(createDisplayNode)),
-    wireItems: Object.freeze(wireItems.map(wire => createDisplayWire(wire, edgeIdLists)))
+    nodes: Object.freeze(nodes.map(node => createDisplayNode(describeNode(node), fieldSnapshots))),
+    wireItems: Object.freeze(wireItems.map(wire => createDisplayWire(describeWire(wire), fieldSnapshots, edgeIdLists)))
   };
   Object.defineProperty(scene, "indexes", { get: () => getDisplaySceneIndexes(scene) });
   return Object.freeze(scene);
@@ -69,28 +72,28 @@ function freezeIndex(index) {
   return readonlyCollection(index);
 }
 
-function createDisplayNode(value) {
+function createDisplayNode(value, fieldSnapshots) {
   const { readSymbolSpec, symbolSpec, ports = EMPTY_ARRAY, busTaps = EMPTY_ARRAY, ...node } = value;
   validateBox(node, `node ${node.id}`);
-  snapshotFields(node);
+  snapshotFields(node, fieldSnapshots);
   node.ports = ports.length ? Object.freeze(ports.map(port => {
     validatePoint(port, `node ${node.id} pin ${port.pinName}`);
-    return Object.freeze(snapshotFields({ ...port }));
+    return Object.freeze(snapshotFields({ ...port }, fieldSnapshots));
   })) : EMPTY_ARRAY;
   node.busTaps = busTaps.length ? Object.freeze(busTaps.map(tap => {
     validateBox(tap, `node ${node.id} bus tap ${tap.pinName}`);
-    return Object.freeze(snapshotFields({ ...tap }));
+    return Object.freeze(snapshotFields({ ...tap }, fieldSnapshots));
   })) : EMPTY_ARRAY;
   lazyPrimitive(node, "symbolSpec", readSymbolSpec, symbolSpec);
   Object.defineProperty(node, "timingBadge", { get: timingBadge });
   return Object.freeze(node);
 }
 
-function createDisplayWire(value, edgeIdLists) {
+function createDisplayWire(value, fieldSnapshots, edgeIdLists) {
   const { readPaintSpec, paintSpec, points, paintPoints, labelPoint, junctionPoints = EMPTY_ARRAY, bridgeArcs = EMPTY_ARRAY,
     arrowPoints = EMPTY_ARRAY, logicalEdgeIds, sharedEdgeIds, ...wire } = value;
   if (!Array.isArray(points) || points.length < 2) throw sceneError(`wire ${wire.id} requires at least two points`);
-  snapshotFields(wire);
+  snapshotFields(wire, fieldSnapshots);
   wire.points = snapshotPoints(points, `wire ${wire.id}`);
   wire.paintPoints = paintPoints ? snapshotPoints(paintPoints, `wire ${wire.id} paint`) : wire.points;
   wire.labelPoint = labelPoint ? snapshotPoint(labelPoint, `wire ${wire.id} label`) : null;
@@ -105,7 +108,7 @@ function createDisplayWire(value, edgeIdLists) {
 
 function snapshotIds(ids, cache) {
   if (!ids) return null;
-  if (!cache.has(ids)) cache.set(ids, Object.freeze([...new Set(ids)]));
+  if (!cache.has(ids)) cache.set(ids, Object.freeze(Array.isArray(ids) && ids.length === 1 ? [ids[0]] : [...new Set(ids)]));
   return cache.get(ids);
 }
 
@@ -127,10 +130,10 @@ function timingBadge() {
   return this.symbolSpec?.children?.find(primitive => primitive.attributes?.class?.split(" ").includes("timing-badge")) ?? null;
 }
 
-function snapshotFields(record) {
+function snapshotFields(record, fieldSnapshots) {
   for (const key in record) {
     const value = record[key];
-    if (value !== null && typeof value === "object") record[key] = immutableSnapshot(value);
+    if (value !== null && typeof value === "object") record[key] = immutableSnapshot(value, null, fieldSnapshots);
   }
   return record;
 }

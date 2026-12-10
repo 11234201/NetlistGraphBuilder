@@ -3,7 +3,8 @@ import test from "node:test";
 import { createViewportProjection, clientPointToViewBox } from "../../src/foundation/viewport.js";
 import { startCanvasPan } from "../../src/ui/canvas_pan_controller.js";
 import { createSvgViewportHost } from "../../src/ui/svg_viewport_host.js";
-import { getViewportHost, registerViewportHost } from "../../src/ui/viewport_host.js";
+import { getViewportHost, hasCanvasViewport, hasCompositedViewport, registerViewportHost,
+  setViewportGesturePreview } from "../../src/ui/viewport_host.js";
 
 test("viewport projection preserves letterboxing, non-zero origin and user translation", () => {
   const bounds = { x: -40, y: 30, width: 500, height: 100 };
@@ -28,6 +29,32 @@ test("mount registration survives a stale release and restores the current SVG",
   assert.equal(getViewportHost(mount), next);
   releaseNext();
   assert.equal(getViewportHost(mount), initialSvg);
+});
+
+test("gestures inspect the Single and Compare shells without traversing schematic DOM", () => {
+  const element = (className, children = []) => ({ children, classList: { contains: name => name === className } });
+  const svg = element("schematic-mount"), left = element("schematic-mount"), right = element("schematic-mount");
+  let comparing = false;
+  svg.closest = () => comparing ? {} : null;
+  left.closest = right.closest = () => comparing ? null : {};
+  for (const mount of [svg, left, right]) {
+    Object.defineProperty(mount, "children", { get() { assert.fail("opened schematic descendants"); } });
+  }
+  const canvas = element("canvas", [svg, element("compare-mount", [element("compare-side", [left]), element("compare-side", [right])])]);
+  canvas.querySelectorAll = canvas.querySelector = () => assert.fail("scanned schematic descendants");
+  const previews = [];
+  registerViewportHost(svg, { backend: "svg", isCompositedViewport: () => true,
+    setGesturePreview: (...args) => previews.push(["single", ...args]) });
+  registerViewportHost(left, { backend: "canvas", setGesturePreview: (...args) => previews.push(["left", ...args]) });
+  registerViewportHost(right, { backend: "svg", setGesturePreview: (...args) => previews.push(["right", ...args]) });
+
+  assert.equal(hasCanvasViewport(canvas), false);
+  assert.equal(hasCompositedViewport(canvas), true);
+  comparing = true;
+  assert.equal(hasCanvasViewport(canvas), true);
+  assert.equal(hasCompositedViewport(canvas), false);
+  setViewportGesturePreview(canvas, "wheel", true);
+  assert.deepEqual(previews, [["single", "wheel", true], ["left", "wheel", true], ["right", "wheel", true]]);
 });
 
 test("SVG host maps semantic hits and ignores input after disposal", () => {
@@ -67,6 +94,20 @@ test("SVG host maps semantic hits and ignores input after disposal", () => {
   assert.equal(attributes.get("transform"), "scale(2) translate(5 -3)");
 });
 
+test("the SVG host follows the current direct drawing without a descendant selector", () => {
+  const draw = (width) => ({ localName: "svg", viewBox: { baseVal: { width, height: 100 } },
+    firstElementChild: { classList: { contains: name => name === "schematic-content" } },
+    querySelector() { assert.fail("searched SVG children"); } });
+  const first = draw(200), next = draw(400);
+  const mount = { firstElementChild: first, querySelector() { assert.fail("searched mount descendants"); } };
+  const host = createSvgViewportHost(mount);
+  assert.equal(host.getPresentationElement(), first.firstElementChild);
+  assert.equal(host.getContentBounds().width, 200);
+  mount.firstElementChild = next;
+  assert.equal(host.getPresentationElement(), next.firstElementChild);
+  assert.equal(host.getContentBounds().width, 400);
+});
+
 test("a late pan frame cannot publish against a disposed SVG", () => {
   const listeners = new Map(), commits = [], endings = [];
   const target = {
@@ -100,7 +141,18 @@ test("SVG counterpart, diff and selection remain independent across progressive 
   }
   const node = element({ nodeId: "cell:hinst" }, ["node"]);
   const edges = [element({ net: "trunk", edgeId: "trunk", sharedEdgeIds: '["trunk","edge,one"]' }, ["edge"])];
-  const group = { children: edges, get childElementCount() { return edges.length; } };
+  let wireQueries = 0;
+  const group = {
+    children: edges,
+    get childElementCount() { return edges.length; },
+    get lastElementChild() { return edges.at(-1); },
+    querySelectorAll(selector) {
+      wireQueries++;
+      assert.match(selector, /data-edge-id/);
+      assert.match(selector, /data-shared-edge-ids/);
+      return edges;
+    }
+  };
   const mount = {
     querySelector(selector) {
       if (selector === ".edges") return group;
@@ -121,9 +173,69 @@ test("SVG counterpart, diff and selection remain independent across progressive 
   host.setSelection({ edgeIds: ["edge,one"] });
   assert.ok(node.classes.has("is-compare-unmatched") && node.classes.has("is-compare-counterpart"));
   assert.ok(edges[0].classes.has("is-compare-match") && edges[0].classes.has("is-selected"));
+  host.setSelection();
+  host.setSelection({ edgeIds: ["edge,one"] });
+  assert.equal(wireQueries, 1);
   edges.push(element({ net: "second", edgeId: "edge,one" }, ["edge"]));
   host.setSelection({ edgeIds: ["edge,one"] });
+  assert.equal(wireQueries, 2);
   assert.ok(edges.every(edge => edge.classes.has("is-selected")));
   host.setHighlights({ counterpart: null });
   assert.ok(node.classes.has("is-compare-unmatched") && !node.classes.has("is-compare-counterpart"));
+});
+
+test("SVG selection only touches elements changed inside the current drawing", () => {
+  const writes = [];
+  function node(id) {
+    return { classList: {
+      add: name => writes.push(["add", id, name]), remove: name => writes.push(["remove", id, name])
+    } };
+  }
+  const first = node("first"), pin = node("pin"), other = node("other");
+  first.querySelectorAll = () => [pin];
+  const drawing = (nodes) => ({
+    localName: "svg",
+    querySelector(selector) { return selector === ".nodes" ? nodes : null; },
+    querySelectorAll() { assert.fail("scanned for selected descendants"); }
+  });
+  const mount = { firstElementChild: drawing({ querySelector: () => first }) };
+  const host = createSvgViewportHost(mount);
+  host.setSelection();
+  host.setSelection({ nodeIds: ["n"], pinIds: ["D"] });
+  host.setSelection({ nodeIds: ["n"], pinIds: ["D"] });
+  host.setSelection({ nodeIds: ["n"] });
+  mount.firstElementChild = drawing({ querySelector: () => other });
+  host.setSelection();
+  host.setSelection({ nodeIds: ["n"] });
+  host.setSelection();
+  assert.deepEqual(writes, [
+    ["add", "first", "is-selected"], ["add", "pin", "is-selected"], ["remove", "pin", "is-selected"],
+    ["add", "other", "is-selected"], ["remove", "other", "is-selected"]
+  ]);
+});
+
+test("SVG selection scans a high-fanout edge group once for a repeated query", () => {
+  const edgeIds = Array.from({ length: 32 }, (_, index) => `edge:${index}`);
+  const aliases = [...edgeIds, "unrelated"].map((id, index) => {
+    const classes = new Set();
+    return {
+      classes, dataset: { edgeId: `alias:${index}`, sharedEdgeIds: JSON.stringify([id]) },
+      classList: { add: name => classes.add(name), remove: name => classes.delete(name) }
+    };
+  });
+  let scans = 0;
+  const group = {
+    childElementCount: aliases.length,
+    lastElementChild: aliases.at(-1),
+    get children() { scans++; return aliases; },
+    querySelectorAll() { assert.fail("created a selector per logical wire on a high-fanout net"); }
+  };
+  const svg = { localName: "svg", querySelector: name => name === ".edges" ? group : null };
+  const host = createSvgViewportHost({ firstElementChild: svg });
+  host.setSelection({ edgeIds });
+  host.setSelection();
+  host.setSelection({ edgeIds: edgeIds.slice() });
+  assert.equal(scans, 1);
+  assert.ok(aliases.slice(0, -1).every(alias => alias.classes.has("is-selected")));
+  assert.ok(!aliases.at(-1).classes.has("is-selected"));
 });

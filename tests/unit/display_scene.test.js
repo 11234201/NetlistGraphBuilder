@@ -65,6 +65,22 @@ test("DisplayScene validation is lazy in SVG and preserves diagnostic codes", ()
     nodes: [{ id: "n", x: NaN, y: 2, width: 2, height: 2 }] }), expected);
 });
 
+test("DisplayScene snapshots shared nested fields once per immutable scene", () => {
+  const source = geometry();
+  const signalSpan = { net: "bus", range: [3, 0] };
+  const options = { bounds: source, nodes: [{ ...source.nodes[0], signalSpan,
+    ports: [{ ...source.nodes[0].ports[0], signalSpan }] }],
+    wireItems: [{ ...source.edges[0], signalSpan }] };
+  const first = createDisplayScene(options);
+  const span = first.nodes[0].signalSpan;
+  assert.equal(first.nodes[0].ports[0].signalSpan, span);
+  assert.equal(first.wireItems[0].signalSpan, span);
+  assert.throws(() => { span.range[0] = 7; }, TypeError);
+  signalSpan.range[0] = 7;
+  assert.deepEqual(span.range, [3, 0]);
+  assert.deepEqual(createDisplayScene(options).nodes[0].signalSpan.range, [7, 0]);
+});
+
 test("bus adapter rail, common lead and branch taps retain separate SVG hits", () => {
   const graph = { ...geometry(), edges: [], nodes: [{ id: "join", kind: "wiring", gateKind: "join",
     label: "Join", x: 20, y: 20, width: 24, height: 20, busWidth: 4,

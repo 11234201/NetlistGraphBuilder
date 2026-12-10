@@ -61,17 +61,19 @@ export function svgText(value) {
 export function serializeSvgPrimitive(primitive) {
   if (primitive?.type === "text") return escapeText(primitive.value);
   if (primitive?.type !== "element") throw new Error("Unknown SVG scene primitive");
-  const attributes = Object.entries(primitive.attributes || {})
-    .filter(([, value]) => value !== null && value !== undefined && value !== false)
-    .map(([name, value]) => {
-      if (!/^[a-z_:][a-z0-9_.:-]*$/i.test(name) || /^on/i.test(name)) {
-        throw new Error(`Invalid SVG attribute: ${name}`);
-      }
-      return ` ${name}="${escapeAttribute(value === true ? "" : value)}"`;
-    })
-    .join("");
-  const children = (primitive.children || []).map(serializeSvgPrimitive).join("");
-  return `<${primitive.tag}${attributes}>${children}</${primitive.tag}>`;
+  let markup = `<${primitive.tag}`;
+  const attributes = primitive.attributes;
+  for (const name of Object.keys(attributes || {})) {
+    const value = attributes[name];
+    if (value === null || value === undefined || value === false) continue;
+    if (!/^[a-z_:][a-z0-9_.:-]*$/i.test(name) || /^on/i.test(name)) {
+      throw new Error(`Invalid SVG attribute: ${name}`);
+    }
+    markup += ` ${name}="${escapeAttribute(value === true ? "" : value)}"`;
+  }
+  markup += ">";
+  for (const child of primitive.children || []) markup += serializeSvgPrimitive(child);
+  return `${markup}</${primitive.tag}>`;
 }
 
 function escapeText(value) {

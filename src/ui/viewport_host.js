@@ -26,8 +26,8 @@ export function getViewportHost(mount) {
 }
 
 export function setViewportGesturePreview(canvas, kind, active) {
-  const mounts = canvas.querySelectorAll?.(".schematic-mount");
-  if (mounts?.length) {
+  const mounts = viewportMounts(canvas);
+  if (mounts.length) {
     for (const mount of mounts) getViewportHost(mount)?.setGesturePreview(kind, active);
   } else {
     setVectorGesturePreview(canvas, kind === "pan" ? "is-vector-panning" : "is-vector-zooming", active);
@@ -35,12 +35,27 @@ export function setViewportGesturePreview(canvas, kind, active) {
 }
 
 export function hasCompositedViewport(canvas) {
-  const mounts = canvas.querySelectorAll?.(".schematic-mount");
-  if (!mounts?.length) return Boolean(canvas.querySelector?.("svg[data-composited-viewport]"));
-  return [...mounts].some(mount => getViewportHost(mount)?.isCompositedViewport?.());
+  const mounts = viewportMounts(canvas);
+  if (!mounts.length) return Boolean(canvas.querySelector?.("svg[data-composited-viewport]"));
+  return mounts.some(mount => !mount.closest?.("[hidden]") && getViewportHost(mount)?.isCompositedViewport?.());
 }
 
 export function hasCanvasViewport(canvas) {
-  const mounts = canvas.querySelectorAll?.(".schematic-mount") || [];
-  return [...mounts].some(mount => registeredHosts.get(mount)?.backend === "canvas" && !mount.closest?.("[hidden]"));
+  return viewportMounts(canvas).some(mount => registeredHosts.get(mount)?.backend === "canvas" && !mount.closest?.("[hidden]"));
+}
+
+// Pan and wheel use the workbench's outer Single/Compare shells. A descendant
+// selector on the canvas would also walk every element in the schematic.
+function viewportMounts(canvas) {
+  const mounts = [];
+  for (const child of canvas.children || []) {
+    if (child.classList.contains("schematic-mount")) mounts.push(child);
+    if (!child.classList.contains("compare-mount")) continue;
+    for (const pane of child.children) {
+      for (const mount of pane.children) {
+        if (mount.classList.contains("schematic-mount")) mounts.push(mount);
+      }
+    }
+  }
+  return mounts;
 }

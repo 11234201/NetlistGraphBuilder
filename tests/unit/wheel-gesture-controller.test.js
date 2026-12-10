@@ -6,11 +6,11 @@ import { registerViewportHost } from "../../src/ui/viewport_host.js";
 
 function fixture({ onApply = () => {}, composited = false, canvasViewport = false, hidden = false } = {}) {
   const frames = new Map(), timers = new Map(), applied = [], events = [], classes = new Set(), delays = [];
-  const mount = { closest: () => hidden ? {} : null };
+  const mount = { classList: { contains: name => name === "schematic-mount" }, closest: () => hidden ? {} : null };
   if (canvasViewport) registerViewportHost(mount, { backend: "canvas", setGesturePreview() {}, isCompositedViewport: () => true });
   let next = 0;
   const controller = createWheelGestureController({
-    canvas: { querySelector: () => composited, querySelectorAll: () => canvasViewport ? [mount] : [], classList: {
+    canvas: { querySelector: () => composited, children: canvasViewport ? [mount] : [], classList: {
       add(name) { classes.add(name); events.push("start"); },
       remove(name) { classes.delete(name); events.push("end"); }
     } },

@@ -51,8 +51,9 @@ export function createSchematicScene(graph, options = {}) {
   const readDisplayScene = options.createDisplayNode && (() => displayScene ??= createDisplayScene({
     bounds, ariaLabel, domainId: options.domainId, layoutProvider: graph.layoutProvider,
     wireCrossingStyle: options.wireCrossingStyle,
-    nodes: graph.nodes.map(node => ({ ...options.createDisplayNode(node), readSymbolSpec: () => options.createNodePrimitive(node) })),
-    wireItems: wireItems.map(edge => displayWire(edge, crossingByEdge.get(edge.id), edgePrimitive))
+    nodes: graph.nodes, wireItems,
+    describeNode: node => ({ ...options.createDisplayNode(node), readSymbolSpec: () => options.createNodePrimitive(node) }),
+    describeWire: edge => displayWire(edge, crossingByEdge.get(edge.id), edgePrimitive)
   }));
   return createSvgScene({
     kind: SVG_SCENE_CONTRACT,

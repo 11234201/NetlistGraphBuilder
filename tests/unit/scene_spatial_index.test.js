@@ -107,3 +107,33 @@ test("Adjust falls back to fresh buckets when scene IDs cannot identify distinct
   assert.equal(rebuilt.updatedBucketCount, undefined);
   assert.deepEqual(rebuilt.queryViewport({ x: 340, y: 340, width: 48, height: 48 }), { nodeIndexes: [0], wireIndexes: [] });
 });
+
+test("bus common leads retain tap priority and declaration order over coincident wires", () => {
+  const scene = createDisplayScene({ bounds: { width: 10000, height: 350 },
+    nodes: [{ id: "join", x: 10, y: 50, width: 40, height: 25,
+      busTaps: [
+        { x: 28, y: 60, width: 22, height: 8, pinName: "common", netName: "bus", kind: "wire" },
+        { x: 28, y: 60, width: 22, height: 8, pinName: "branch", netName: "bus[0]" }
+      ] }],
+    wireItems: [{ id: "coarse-wire", net: "behind", points: [{ x: 0, y: 64 }, { x: 10000, y: 64 }] }] });
+  const index = getSceneSpatialIndex(scene);
+  assert.deepEqual(index.hitTestPoint(38, 64, 1), { kind: "wire", nodeId: "join", pinName: "common", netName: "bus", signalSpan: undefined });
+  assert.equal(index.hitTestPoint(100, 64, 1).netName, "behind");
+});
+
+test("Adjust accepts new pin slots beyond a packed scene's original stride", () => {
+  const bounds = { width: 900, height: 400 };
+  const left = { id: "left", x: -40, y: 50, width: 30, height: 20 };
+  const right = { id: "right", x: 410, y: 30, width: 20, height: 30 };
+  const scene = createDisplayScene({ bounds, nodes: [left, right], wireItems: [] });
+  const before = getSceneSpatialIndex(scene);
+  const next = createDisplayScene({ bounds, nodes: [right, { ...left, ports: [
+    { x: -40, y: 50, pinName: "a" }, { x: -40, y: 60, pinName: "b" }, { x: -40, y: 70, pinName: "c" }
+  ] }], wireItems: [] });
+  const updated = prepareAdjustedSceneSpatialIndex(scene, next);
+  assert.equal(updated.hitTestPoint(-40, 70).pinName, "c");
+  assert.equal(updated.hitTestPoint(417, 40).nodeId, "right");
+  assert.equal(before.hitTestPoint(-40, 70).kind, "node");
+  assert.deepEqual(updated.queryViewport({ x: -45, y: 42, width: 35, height: 34 }), { nodeIndexes: [1], wireIndexes: [] });
+  assert.deepEqual(updated.queryViewport({ x: 407, y: 30, width: 20, height: 31 }), { nodeIndexes: [0], wireIndexes: [] });
+});

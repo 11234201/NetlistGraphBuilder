@@ -2,18 +2,23 @@ import { createViewportProjection, formatViewportTransform } from "../foundation
 import { createNodeDragPreview } from "./nodeDragPreview.js";
 import { readPinHierarchyHit } from "./pin_hierarchy_hit.js";
 import { paintSchematicViewport, schematicViewportRect } from "./schematic_viewport.js";
-import { clearSvgSelection, paintSvgCompare, paintSvgSelection } from "./svg_viewport_selection.js";
+import { paintSvgCompare, setSvgSelection } from "./svg_viewport_selection.js";
 
 const gestureClasses = Object.freeze({ pan: "is-vector-panning", wheel: "is-vector-zooming" });
 const initialTransform = Object.freeze({ x: 0, y: 0, scale: 1 });
 const viewportTransformPattern = /^scale\(([^)]+)\) translate\(([^ ]+) ([^)]+)\)$/;
 
-export function createSvgViewportHost(mountElement, { readSvg = () => mountElement?.querySelector?.("svg") } = {}) {
+export function createSvgViewportHost(mountElement, { readSvg = () => readDrawing(mountElement) } = {}) {
   let disposed = false;
   let preview = null;
   const getSvg = () => disposed ? null : readSvg();
-  const getPresentationElement = () => getSvg()?.querySelector?.(".schematic-content") ||
-    (!disposed ? mountElement?.querySelector?.(".schematic-content") : null);
+  const getPresentationElement = () => {
+    if (disposed) return null;
+    const svg = getSvg();
+    const content = svg?.firstElementChild;
+    if (content?.classList.contains("schematic-content")) return content;
+    return svg?.querySelector?.(".schematic-content") || mountElement?.querySelector?.(".schematic-content");
+  };
   const getContentBounds = () => {
     const box = getSvg()?.viewBox?.baseVal;
     return box ? { x: box.x ?? 0, y: box.y ?? 0, width: box.width, height: box.height } : null;
@@ -63,14 +68,12 @@ export function createSvgViewportHost(mountElement, { readSvg = () => mountEleme
     },
     setSelection(selection) {
       if (disposed || !mountElement) return;
-      clearSvgSelection(mountElement);
-      paintSvgSelection(mountElement, selection);
+      setSvgSelection(getSvg() || mountElement, selection);
     },
     setHighlights(spec = {}) {
       if (disposed || !mountElement) return;
       if (Object.hasOwn(spec, "counterpart")) {
-        clearSvgSelection(mountElement, "is-compare-counterpart");
-        if (spec.counterpart) paintSvgSelection(mountElement, spec.counterpart, "is-compare-counterpart");
+        setSvgSelection(getSvg() || mountElement, spec.counterpart, "is-compare-counterpart");
       }
       if (Object.hasOwn(spec, "compare")) paintSvgCompare(mountElement, spec.compare);
     },
@@ -102,6 +105,11 @@ export function createSvgViewportHost(mountElement, { readSvg = () => mountEleme
       disposed = true;
     }
   });
+}
+
+function readDrawing(mount) {
+  const first = mount?.firstElementChild;
+  return first?.localName === "svg" ? first : mount?.querySelector?.("svg");
 }
 
 export function readSvgHit(target) {
