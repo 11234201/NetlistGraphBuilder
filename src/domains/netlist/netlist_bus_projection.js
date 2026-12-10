@@ -1,10 +1,11 @@
 import { isPreferredTimingRecord } from "../../timing/timing_records.js";
 import { getNetGroupKey } from "../../layout/layoutTopology.js";
 import { DEFAULT_MAXIMUM_MATERIALIZED_BITS } from "../../netlist/connection_resolver.js";
+import { createSignalIntervalIndex } from "../../netlist/signal_interval_index.js";
 
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 8;
+export const NETLIST_BUS_PROJECTION_VERSION = 9;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection && !graph.nodes.some(node => node.kind === "constant" && node.logicalNodeIds?.length)) return path;
@@ -417,7 +418,7 @@ function expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDisplayId, f
 
 function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainingSplitBits = DEFAULT_MAXIMUM_MATERIALIZED_BITS) {
   const byInput = new Map(), byOutput = new Map();
-  let resolveTrunkNet, readWholeOutputSpan;
+  let resolveTrunkNet, readOutputSpan;
   let omittedSplitAdapters = 0;
   const widths = new Map();
   for (const [id, node] of nodesByDisplayId) {
@@ -448,12 +449,15 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
     }
     // Same-terminal whole-width aliases identify one physical departure
     // track even when their logical destinations have different names.
-    const routingGroup = getNetGroupKey(list[0]);
-    if (list.every(edge => edge.busWidth === width && (edge.sourceSequencePosition ?? 0) === 0) &&
-        list.some(edge => getNetGroupKey(edge) !== routingGroup)) {
-      const routingNet = (resolveTrunkNet ||= createBusTrunkNameResolver(fullGraph))(`bus-split:${key}:carrier`);
-      const span = sourceSpan?.width === width ? sourceSpan
-        : (readWholeOutputSpan ||= createWholeOutputSpanReader(fullGraph))(nodesByDisplayId.get(nodeId), pin, width);
+    if (list.length < 2) continue;
+    const first = list[0], routingGroup = getNetGroupKey(first);
+    const needsRoutingGroup = list.some(edge => getNetGroupKey(edge) !== routingGroup);
+    if ((needsRoutingGroup || list.some(edge => edge.net !== first.net)) &&
+        list.every(edge => edge.busWidth === width && (edge.sourceSequencePosition ?? 0) === 0)) {
+      const routingNet = needsRoutingGroup
+        ? (resolveTrunkNet ||= createBusTrunkNameResolver(fullGraph))(`bus-split:${key}:carrier`)
+        : first.routingNet ?? first.net;
+      const span = readCarrierSpan(nodesByDisplayId.get(nodeId), pin, sourceSpan, 0, width);
       if (span) applyWholePortCarrier(list, { ...makeWholePortCarrier(span, routingNet), sharedAliasCarrier: true });
       else for (const edge of list) Object.assign(edge, { routingNet, sharedAliasCarrier: true });
     }
@@ -472,6 +476,11 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(edge);
   }
+  function readCarrierSpan(node, pin, inputSourceSpan, position, width) {
+    if (!Number.isSafeInteger(position) || position < 0) return null;
+    return inputSourceSpan ? sliceSourceSpan(inputSourceSpan, position, width)
+      : (readOutputSpan ||= createOutputSpanReader(fullGraph))(node, pin, position, width);
+  }
   function insertAdapter(kind, nodeId, pin, width, list, carrier, inputSourceSpan) {
     const split = kind === "split";
     // The slice-only adapter has different measured geometry from the legacy
@@ -483,7 +492,8 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
     const position = split ? "sourceSequencePosition" : "targetSequencePosition";
     const sorted = [...list].sort((a, b) => (a[position] ?? 0) - (b[position] ?? 0) ||
       (b.signalSpan?.left ?? 0) - (a.signalSpan?.left ?? 0) || compare(a.id, b.id));
-    const sourceBitAt = split ? splitSourceBitAt(nodesByDisplayId.get(nodeId), pin, width, sorted, fullGraph, inputSourceSpan) : null;
+    const sourceNode = nodesByDisplayId.get(nodeId);
+    const sourceBitAt = split ? splitSourceBitAt(sourceNode, pin, width, sorted, fullGraph, inputSourceSpan) : null;
     const hasSourcePosition = edge => split && Number.isSafeInteger(edge.sourceSequencePosition) &&
       edge.sourceSequencePosition >= 0 && edge.sourceSequencePosition + (edge.busWidth || 1) <= width;
     const groupByPosition = split && sorted.every(hasSourcePosition);
@@ -525,18 +535,25 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
       const sourceRangeLabel = split && hasSourcePosition(edge) && sourceBitAt
         ? sourcePositionRangeLabel(sourceBitAt, slot.position, slot.width) : null;
       const rangeLabel = split ? sourceRangeLabel || formatTapRange(edge.sourceSignalSpan) || signalRangeLabel : signalRangeLabel;
+      const branchRoutingNet = split && slot.branches.length > 1
+        ? (resolveTrunkNet ||= createBusTrunkNameResolver(fullGraph))(`${id}:branch:${branchPin}`) : null;
+      let branchCarrier;
+      if (branchRoutingNet) {
+        const branchSpan = edge.sourceSignalSpan ?? readCarrierSpan(sourceNode, pin, inputSourceSpan, slot.position, slot.width);
+        const branchRange = branchSpan?.signalId && formatTapRange(branchSpan);
+        branchCarrier = { routingNet: branchRoutingNet, sharedAliasCarrier: true,
+          ...(branchRange ? { sourceSignalSpan: branchSpan, sourceBusNet: `${branchSpan.signalId}${branchRange}` } : {}) };
+      }
       const source = edge.sourceSignalSpan ?? span;
       const sourceNet = slot.branches.length > 1 && source?.signalId && formatTapRange(source)
         ? `${source.signalId}${formatTapRange(source)}` : null;
       taps.push({ pin: branchPin, net: sourceNet || edge.net,
         signalLabel: (slot.branches.length > 1 ? sourceNet : null) || edge.connectionLabel || edge.label || edge.net, rangeLabel,
         ...(hasSourcePosition(edge) ? { sourceSequencePosition: slot.position } : {}) });
-      const branchRoutingNet = split && slot.branches.length > 1
-        ? (resolveTrunkNet ||= createBusTrunkNameResolver(fullGraph))(`${id}:branch:${branchPin}`) : null;
       for (const branch of slot.branches) {
         if (split) { branch.source = id; branch.sourcePin = branchPin; }
         else { branch.target = id; branch.targetPin = branchPin; }
-        if (branchRoutingNet) branch.routingNet = branchRoutingNet;
+        if (branchCarrier) Object.assign(branch, branchCarrier);
       }
     }
     const trunkId = `${id}:trunk`;
@@ -677,26 +694,75 @@ function makeWholePortCarrier(span, routingNet) {
   };
 }
 
-function createWholeOutputSpanReader(graph) {
+function sliceSourceSpan(span, position, width) {
+  if (!span || !Number.isSafeInteger(position) || position < 0 || position + width > span.width) return null;
+  const step = Math.sign(span.right - span.left);
+  const left = span.left + step * position;
+  return { ...span, left, right: left + step * (width - 1), width };
+}
+
+function createOutputSpanReader(graph) {
   const facts = graph.signalConnections;
   const rootById = new Map(Object.entries(facts?.signalIds || {}).map(([root, id]) => [id, root]));
-  const byTerminal = new Map();
-  for (const record of facts?.drivers || []) {
-    if (record.endpoint?.kind !== "cell") continue;
-    const key = terminalKey(record.endpoint.nodeId, record.endpoint.rawPin || record.endpoint.pin);
-    byTerminal.set(key, byTerminal.has(key) ? null : record);
-  }
-  return (node, pin, width) => {
-    const rawPin = node?.portDescriptors?.find(port => port.pin === pin)?.rawPin || pin;
-    const record = byTerminal.get(terminalKey(node?.id, rawPin));
-    if (!record || record.endpoint.repeat || record.source?.left !== 0 || record.source.right !== width - 1 ||
-        Math.abs(record.left - record.right) + 1 !== width) return null;
-    const rootName = rootById.get(record.signalId);
+  const indexes = new Map();
+  let byTerminal;
+  return (node, pin, position, width) => {
+    const port = node?.portDescriptors?.find(port => port.pin === pin);
+    const rawPin = port?.rawPin || pin;
+    const fragment = node?.signalFragment;
+    const range = fragment?.kind === "interval-slice" && port?.direction === "output"
+      ? sliceSourceSpan({ ...fragment, width: terminalDescriptorWidth(port) }, position, width)
+      : readOutputRange(node?.id, rawPin, position, width);
+    if (!range) return null;
+    const { signalId, left, right } = range;
+    const rootName = rootById.get(signalId);
     if (!rootName) return null;
     const reference = node.ref?.pins?.find(entry => entry.pin === rawPin)?.connection;
-    return { signalId: record.signalId, rootName, rootDisplayName: reference?.rootDisplayName || rootName,
-      left: record.left, right: record.right, width };
+    return { signalId, rootName, rootDisplayName: reference?.rootName === rootName ? reference.rootDisplayName || rootName : rootName,
+      left, right, width };
   };
+
+  function readOutputRange(nodeId, pin, position, width) {
+    byTerminal ??= collectOutputRangeFacts(facts?.drivers || []);
+    const key = terminalKey(nodeId, pin), records = byTerminal.get(key);
+    if (!records?.length) return null;
+    if (!indexes.has(key)) {
+      // The facts index signals by declaration. Invert that mapping to verify
+      // coverage by position on this output pin without expanding any range.
+      const drivers = records.map((record, index) => ({ id: String(index), signalId: key,
+        left: record.source?.left, right: record.source?.right,
+        source: { signalId: record.signalId, left: record.left, right: record.right } }));
+      indexes.set(key, records.some(record => record.endpoint.repeat || record.endpoint.unverified)
+        ? null : createSignalIntervalIndex({ drivers }));
+    }
+    const found = indexes.get(key)?.queryDirect({ signalId: key, left: position, right: position + width - 1 });
+    if (!found || found.partial || !found.matches.length || found.segments.some(segment => segment.count !== 1)) return null;
+    return mergeOutputRanges(found.matches);
+  }
+}
+
+function collectOutputRangeFacts(drivers) {
+  const byTerminal = new Map();
+  for (const record of drivers) {
+    if (record.endpoint?.kind !== "cell") continue;
+    const key = terminalKey(record.endpoint.nodeId, record.endpoint.rawPin || record.endpoint.pin);
+    if (!byTerminal.has(key)) byTerminal.set(key, []);
+    byTerminal.get(key).push(record);
+  }
+  return byTerminal;
+}
+
+function mergeOutputRanges(matches) {
+  const { signalId, left } = matches[0].source;
+  let right = matches[0].source.right, step = Math.sign(right - left);
+  for (let index = 1; index < matches.length; index++) {
+    const next = matches[index].source, gap = next.left - right;
+    const nextStep = Math.sign(next.right - next.left);
+    if (next.signalId !== signalId || Math.abs(gap) !== 1 || (step && step !== gap) || (nextStep && nextStep !== gap)) return null;
+    step = gap;
+    right = next.right;
+  }
+  return { signalId, left, right };
 }
 
 function applyWholePortCarrier(edges, carrier) {

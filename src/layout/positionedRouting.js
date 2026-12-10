@@ -108,7 +108,8 @@ export function applyPositionedOverrides(positionedGraph, options = {}) {
   let edges = placeWireLabelsIncremental(routedEdges, nodes, {
     compareEdges,
     previousEdges: positionedGraph.edges,
-    affectedEdgeIds: rerouteEdgeIds
+    affectedEdgeIds: rerouteEdgeIds,
+    changedNodeGeometries: [...positionedGraph.nodes.filter(node => changedNodeIds.has(node.id)), ...changedNodes]
   });
   let wireRoutes = updateWireRoutes(
     edges,

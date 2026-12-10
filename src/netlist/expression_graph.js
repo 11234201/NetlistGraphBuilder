@@ -5,7 +5,7 @@ import { isWritableSignalSequence } from "./connection_sequences.js";
 import { makeSignalLiteral } from "./signal_literal.js";
 
 export const EXPRESSION_GRAPH_LIMITS = Object.freeze({ maximumOperators: 20000, maximumSourceText: 1000 });
-export const EXPRESSION_GRAPH_VERSION = 2;
+export const EXPRESSION_GRAPH_VERSION = 3;
 
 export function expressionCellSemantics(cell) {
   const pinDirections = Object.fromEntries(cell.expressionOperator.ports.map((port) => [port.name,
@@ -20,9 +20,8 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
   if (!module.unsupportedAssigns?.length && !module.cells.some((cell) => cell.pins.some(isExpressionPin))) return null;
   const generatedCells = [], generatedNets = [], generatedAssigns = [], diagnostics = [];
   const siteCounts = new Map(), recovered = new Set(), sourceGroups = new Map(), usedFingerprints = new Map();
-  let activeGroup = null;
-  const prefix = expressionPrefix([...module.nets, ...module.ports].map(({ name }) => name)
-    .concat(module.cells.map(({ instance }) => instance)));
+  let activeGroup = null, sourceNames;
+  const readNames = () => sourceNames ??= readSourceExpressionNames(module);
   const report = (owner, entry) => {
     if (diagnostics.length >= LIBERTY_LIMITS.maxDiagnostics) return;
     diagnostics.push({ severity: "warning", partial: true, moduleName: module.name, operation: "netlist.expressions.resolve",
@@ -125,7 +124,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
   for (const [group, sources] of sourceGroups) if (siteCounts.get(group) > 1) {
     for (const source of sources) source.ambiguousOccurrence = true;
   }
-  const named = nameExpressionNets(module, [...cells, ...generatedCells], generatedNets, generatedAssigns);
+  const named = nameExpressionNets([...cells, ...generatedCells], generatedNets, generatedAssigns, readNames);
   return {
     module: { ...module, cells: named.cells, nets: [...module.nets, ...named.nets],
       assigns: [...module.assigns, ...named.assigns] },
@@ -210,6 +209,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
       }
       if (node.kind !== "operator" || cells.length + generatedCells.length >= maximumOperators) return null;
       const key = `${site}/${node.path}`;
+      const { prefix } = readNames();
       const instance = `${prefix}/node/${key}`;
       const name = `${prefix}/net/${key}`;
       const output = expressionNetReference(name, node.span);
@@ -236,7 +236,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     }
 
     function lowerAssignmentContext(node, rhs) {
-      const width = node.selfWidth, name = `${prefix}/context/${site}/${node.path}`;
+      const width = node.selfWidth, name = `${readNames().prefix}/context/${site}/${node.path}`;
       const span = node.span, target = expressionNetReference(name, span), displayName = target.displayName;
       nets.push({ name, displayName, declaredKind: "wire", signed: node.signed,
         ...(width > 1 ? { range: { msb: width - 1, lsb: 0, width } } : {}) });
@@ -249,7 +249,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
   function resizeInput(owner, { connection, info, site }) {
     const width = owner.connectionWidth;
     if (!Number.isSafeInteger(width) || width === info.evaluationWidth) return connection;
-    const name = `${prefix}/input/${site}`;
+    const name = `${readNames().prefix}/input/${site}`;
     const target = expressionNetReference(name, owner.span);
     generatedNets.push({ name, displayName: target.displayName, declaredKind: "wire", signed: info.evaluationSigned,
       ...(width > 1 ? { range: { msb: width - 1, lsb: 0, width } } : {}) });
@@ -301,9 +301,9 @@ function expressionNetReference(name, span) {
   return { kind: "reference", name, rootName: name, displayName: name, rootDisplayName: name, span };
 }
 
-function nameExpressionNets(module, cells, nets, assigns) {
+function nameExpressionNets(cells, nets, assigns, readNames) {
   if (!nets.length) return { cells, nets, assigns };
-  const occupied = readSourceExpressionNames(module);
+  const { occupied } = readNames();
   const names = new Map(), references = new WeakMap();
   let ordinal = 0;
   // Only presentation ordinals depend on this sorted structural identity set.
@@ -346,20 +346,30 @@ function nameExpressionNets(module, cells, nets, assigns) {
 }
 
 function readSourceExpressionNames(module) {
-  const names = new Set(), seen = new WeakSet(), pending = [];
+  const namespace = "@expression", occupied = new Set(), seen = new WeakSet(), pending = [];
+  let suffixLength = 0;
   const reserve = name => {
-    if (typeof name === "string" && /^n[0-9a-z]+$/.test(name)) names.add(name);
+    if (typeof name === "string" && /^n[0-9a-z]+$/.test(name)) occupied.add(name);
+  };
+  const reserveNamespace = name => {
+    if (typeof name === "string" && name.startsWith(namespace)) {
+      suffixLength = Math.max(suffixLength, /^_*\//.exec(name.slice(namespace.length))?.[0].length || 0);
+    }
   };
   for (const declarations of [module.nets, module.ports]) for (const net of declarations) {
+    reserveNamespace(net.name);
     reserve(net.name);
     reserve(net.displayName);
   }
-  for (const cell of module.cells) for (const pin of cell.pins) scan(getPinConnectionStructure(pin));
+  for (const cell of module.cells) {
+    reserveNamespace(cell.instance);
+    for (const pin of cell.pins) scan(getPinConnectionStructure(pin));
+  }
   for (const assignments of [module.assigns, module.unsupportedAssigns || []]) for (const assign of assignments) {
     scan(assign.lhsConnection || getStructuralReference({ name: assign.lhs, displayName: assign.lhsDisplayName }));
     scan(assign.rhsConnection || getStructuralReference({ name: assign.rhs, displayName: assign.rhsDisplayName }));
   }
-  return names;
+  return { prefix: namespace + "_".repeat(suffixLength), occupied };
 
   // An expression can refer to an implicit net absent from the declarations,
   // even when a wider expression or pin cannot be lowered. Scan source
@@ -374,6 +384,7 @@ function readSourceExpressionNames(module) {
         case "reference": {
           if (syntax.literal) break;
           const ref = syntax.rootName === undefined ? getStructuralReference(syntax) : syntax;
+          reserveNamespace(ref.rootName || ref.name);
           for (const name of [ref.rootName, ref.rootDisplayName, ref.name, ref.displayName]) reserve(name);
           break;
         }
@@ -464,14 +475,6 @@ function targetIdentity(sequence) {
 }
 
 function diagnosticKey(code, span) { return JSON.stringify([code, span?.line ?? null, span?.column ?? null]); }
-
-function expressionPrefix(names) {
-  const root = "@expression";
-  let suffixLength = 0;
-  for (const name of names) if (name?.startsWith(root)) suffixLength = Math.max(suffixLength,
-    /^_*\//.exec(name.slice(root.length))?.[0].length || 0);
-  return root + "_".repeat(suffixLength);
-}
 
 function structuralHash(text) {
   let left = 0x811c9dc5, right = 0x9e3779b9;
