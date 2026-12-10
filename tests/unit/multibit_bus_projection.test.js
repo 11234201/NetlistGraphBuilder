@@ -79,6 +79,37 @@ test("Split shares one pin per source bit, preserves every load, and shows unuse
     .map(edge => [edge.id, edge.sourcePin]).sort(), branches.map(edge => [edge.id, edge.sourcePin]).sort());
 });
 
+test("hidden direct assigns still project selected vector bits through one Split pin", () => {
+  for (const [range, bit, expected] of [
+    ["3:0", 0, ["[3]", "[2]", "[1]", "[0]"]],
+    ["0:3", 1, ["[0]", "[1]", "[2]", "[3]"]]
+  ]) {
+    const module = parseVerilog(`module t(input [${range}] a,output y,z);
+      assign y=a[${bit}]; assign z=a[${bit}]; endmodule`).modules[0];
+    const full = buildWorkspaceGraph(module, { connectionMode: "bus", showAliases: false });
+    const visible = applyWorkspaceGraphTransforms(full, { useFanoutHubs: false });
+    const before = structuredClone(visible);
+    assert.ok(visible.edges.every(edge => !edge.signalSpan));
+    const projected = projectNetlistBuses(visible, full);
+    const input = projected.nodes.find(node => node.kind === "input");
+    const split = projected.nodes.find(node => node.gateKind === "split" && node.busAdapter.nodeId === input?.id);
+    assert.equal(input?.busWidth, 4);
+    assert.equal(input.label, `a [${range}]`);
+    assert.ok(split);
+    assert.deepEqual(split.busAdapter.taps.map(tap => tap.rangeLabel), expected);
+    const used = split.busAdapter.taps.find(tap => tap.rangeLabel === `[${bit}]`);
+    const branches = projected.edges.filter(edge => edge.source === split.id && edge.sourcePin === used.pin);
+    assert.deepEqual(branches.map(edge => edge.target).sort(), ["output:y", "output:z"]);
+    assert.equal(new Set(branches.map(edge => edge.routingNet)).size, 1);
+    assert.equal(split.busAdapter.taps.filter(tap => !projected.edges.some(edge =>
+      edge.source === split.id && edge.sourcePin === tap.pin)).length, 3);
+    assert.deepEqual(visible, before);
+    const permuted = projectNetlistBuses({ ...visible, nodes: visible.nodes.toReversed(),
+      edges: visible.edges.toReversed() }, full);
+    assert.deepEqual(permuted.nodes.find(node => node.id === split.id).busAdapter, split.busAdapter);
+  }
+});
+
 test("an overlapping slice and bit load share the Split bit pin while Join retains the slice", () => {
   for (const internal of [false, true]) {
     const sourceName = internal ? "w" : "a";

@@ -8,6 +8,7 @@ import { createSelectionNavigationController } from "../../src/app/selection_nav
 import { createSingleViewSessionBridge } from "../../src/app/single_view_session_bridge.js";
 import { createViewHistoryEntry } from "../../src/app/viewHistory.js";
 import { getCompareNodeSelectionKind } from "../../src/domains/netlist/compare_objects.js";
+import { findGraphNetEdges } from "../../src/domains/netlist/graph_object_refs.js";
 import { inspectNetlistBusAdapter } from "../../src/domains/netlist/netlist_bus_adapter_inspection.js";
 import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
@@ -122,6 +123,37 @@ test("Split Inspector lists every load of a shared bit and marks unused pins emp
   assert.match(html, /data-bus-mapping-pin="4"/);
   assert.match(html, /y\.A/);
   assert.match(html, /z\.A/);
+});
+
+test("Split Inspector links every distinct net on a shared bit pin", () => {
+  const { displayed } = graphs(`module t(input [3:0] a, output [7:0] y, output z);
+    wire [3:0] w;
+    OP_BUF u(.A(a), .Y(w));
+    assign y[7:4] = w;
+    OP_BUF v(.A(w[0]), .Y(z)); endmodule`);
+  const before = structuredClone(displayed);
+  const split = displayed.nodes.find(node => node.gateKind === "split" && node.busAdapter?.nodeId === "cell:u");
+  const branches = displayed.edges.filter(edge => edge.source === split.id && edge.sourcePin === "4");
+  assert.deepEqual(branches.map(edge => edge.net).sort(), ["w[0]", "y[4]"]);
+
+  const inspection = inspectNetlistBusAdapter(displayed, split);
+  const row = inspection.busMapping.rows.find(item => item.pin === "4");
+  assert.deepEqual(row.peerTargets.map(peer => peer.label).sort(), ["Join.4", "v.A"]);
+  assert.deepEqual(row.netTargets?.map(target => target.name).sort(), ["w[0]", "y[4]"]);
+  for (const netTarget of row.netTargets) {
+    assert.equal(netTarget.kind, "net");
+    const matching = findGraphNetEdges(displayed, netTarget.name);
+    assert.ok(matching.some(edge => branches.includes(edge)), `${netTarget.name} must locate its own Split branch`);
+  }
+  assert.deepEqual(new Set(row.netTargets.flatMap(target => findGraphNetEdges(displayed, target.name))
+    .filter(edge => branches.includes(edge)).map(edge => edge.id)), new Set(branches.map(edge => edge.id)));
+
+  const html = renderObjectDetails(inspection);
+  const pinHtml = html.match(/<tr data-bus-mapping-pin="4">([\s\S]*?)<\/tr>/)?.[1];
+  assert.ok(pinHtml);
+  assert.match(pinHtml, /data-selection-target-name="y\[4\]"[^>]*><code>y\[4\]<\/code><\/button>/);
+  assert.match(pinHtml, /data-selection-target-name="w\[0\]"[^>]*><code>w\[0\]<\/code><\/button>/);
+  assert.deepEqual(displayed, before);
 });
 
 test("Join and Split use the resolved formal indices of a hierarchical instance", () => {

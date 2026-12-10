@@ -4,7 +4,7 @@ import { DEFAULT_MAXIMUM_MATERIALIZED_BITS } from "../../netlist/connection_reso
 
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 6;
+export const NETLIST_BUS_PROJECTION_VERSION = 7;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection && !graph.nodes.some(node => node.kind === "constant" && node.logicalNodeIds?.length)) return path;
@@ -19,8 +19,9 @@ export function projectNetlistPath(graph, path) {
 
 export function projectNetlistBuses(graph, fullGraph = graph) {
   // A concatenation can supply a multi-bit pin exclusively from scalar nets.
+  // Alias folding can also remove signal spans from selected vector bits.
   if (!graph.edges.some((edge) => edge.signalSpan?.width > 0) &&
-      !graph.nodes.some(node => wholePortRange(node) || node.kind === "cell" &&
+      !graph.nodes.some(node => wholePortRange(node) || portRoot(node) || node.kind === "cell" &&
         node.pinEndpoints?.some(endpoint => !endpoint.unresolved &&
           (endpoint.connectionIndex > 0 || endpoint.compactConnection)))) return graph;
   const { bundled, displayNodeIds } = projectPrimaryBusPorts(graph.nodes);
@@ -117,15 +118,19 @@ export function projectPrimaryBusPorts(nodes) {
     groups.get(key).push(node);
   }
   for (const group of groups.values()) {
-    if (group.length < 2) continue;
     group.sort((a, b) => compare(a.id, b.id));
     const first = group[0], root = portRoot(first);
+    const range = first.ref.range;
+    const completeInputRange = first.kind === "input" &&
+      Number.isSafeInteger(range.msb) && Number.isSafeInteger(range.lsb) &&
+      Math.abs(range.msb - range.lsb) + 1 === range.width;
+    if (group.length < 2 && !completeInputRange) continue;
     const id = `bus-port:${JSON.stringify([first.kind, root])}`;
     const baseLabel = first.ref?.rootDisplayName || root;
     const memberIds = group.map((node) => node.id);
-    const range = first.ref.range;
     const members = group.map((node) => node.ref.bitIndex).sort((a, b) => range.msb < range.lsb ? a - b : b - a);
-    const label = `${baseLabel} ${formatPortSelection(members)}`;
+    const label = `${baseLabel} ${completeInputRange
+      ? `[${range.msb}:${range.lsb}]` : formatPortSelection(members)}`;
     let timing;
     for (const member of group) {
       if (member.timing && (!timing || isPreferredTimingRecord(member.timing, timing))) timing = member.timing;
@@ -139,7 +144,8 @@ export function projectPrimaryBusPorts(nodes) {
         ...(member.ref.occurrencePath ? { occurrencePath: member.ref.occurrencePath } : {})
       })),
       ref: { ...first.ref, name: root, displayName: baseLabel, range, bitIndex: undefined, parentName: undefined },
-      busWidth: members.length, isFocusedRoot: group.some((member) => member.isFocusedRoot),
+      busWidth: completeInputRange ? range.width : members.length,
+      isFocusedRoot: group.some((member) => member.isFocusedRoot),
       isActiveFocusedRoot: group.some((member) => member.isActiveFocusedRoot)
     };
     for (const member of memberIds) {

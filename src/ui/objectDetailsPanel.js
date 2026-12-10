@@ -121,7 +121,9 @@ function renderBusMapping(mapping, pages = {}) {
   const rows = items.map(row => `<tr data-bus-mapping-pin="${escapeAttr(row.pin)}">
     <th scope="row"><code>${escapeHtml(row.pin)}</code><br>${escapeHtml(row.direction)}</th>
     <td><code>${escapeHtml(row.bits || "—")}</code></td>
-    <td>${renderTarget(row.netTarget, row.net)}</td>
+    <td>${row.netTargets?.length > 1
+      ? `<div data-inspection-list="bus-nets:${escapeAttr(row.pin)}">${renderTargets(row.netTargets, row.net, `bus-nets:${row.pin}`, pages)}</div>`
+      : renderTarget(row.netTarget, row.net)}</td>
     <td>${row.peerTargets?.length > 1
       ? `<div data-inspection-list="bus-peers:${escapeAttr(row.pin)}">${renderTargets(row.peerTargets, "-", `bus-peers:${row.pin}`, pages)}</div>`
       : renderTarget(row.peerTarget)}</td>
@@ -239,6 +241,10 @@ export function bindObjectDetailsPanel(container, inspection) {
           const item = inspection.traversal?.[index];
           if (!item) return;
           list.innerHTML = renderTargets(item.immediateTargets, item.immediate.join(", ") || "-", group, pages);
+        } else if (kind === "bus-nets") {
+          const item = inspection.busMapping?.rows.find(row => row.pin === rawIndex);
+          if (!item) return;
+          list.innerHTML = renderTargets(item.netTargets, item.net, group, pages);
         } else {
           const item = kind === "peers" ? connections?.[index] : kind === "bit-peers" ? bits?.[Number(bitIndex)]
             : kind === "bus-peers" ? inspection.busMapping?.rows.find(row => row.pin === rawIndex) : null;

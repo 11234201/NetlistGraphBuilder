@@ -67,6 +67,8 @@ function scalarBitRange(graph, edge) {
 function makeRow(pin, bits, edges = [], byId, input, signalLabel, netName) {
   const edge = edges[0];
   const net = signalLabel || edge?.label || edge?.net;
+  const distinctNets = [...new Set(edges.map(item => item.net).filter(Boolean))]
+    .sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
   const peerTargets = [...new Map(edges.map(item => {
     const peer = byId.get(input ? item.source : item.target);
     const peerPin = input ? item.sourcePin : item.targetPin;
@@ -80,6 +82,7 @@ function makeRow(pin, bits, edges = [], byId, input, signalLabel, netName) {
     direction: input ? "input" : "output",
     net,
     netTarget: (netName || edge?.net) ? { kind: "net", name: netName || edge.net, label: net } : null,
+    ...(distinctNets.length > 1 ? { netTargets: distinctNets.map(name => ({ kind: "net", name, label: name })) } : {}),
     peerTarget: peerTargets[0] || null,
     ...(peerTargets.length > 1 ? { peerTargets } : {})
   };

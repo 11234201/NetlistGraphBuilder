@@ -39,6 +39,29 @@ test("a single high-fanout pin and traversal list also have bounded target pages
   assert.equal(targets.length, 30);
 });
 
+test("Split pin net links use bounded pages and keep every alias branch reachable", () => {
+  const targets = Object.freeze(Array.from({ length: 25 }, (_, index) =>
+    ({ kind: "net", name: `n[${index}]`, label: `n[${index}]` })));
+  const inspection = { kind: "wiring", summary: [["Label", "Split"]],
+    busMapping: { kind: "split", rows: [{ pin: "4", bits: "[0]", direction: "output", net: "n[0]",
+      netTarget: targets[0], netTargets: targets }] } };
+  const initial = renderObjectDetails(inspection);
+  assert.equal((initial.match(/data-selection-target-name=/g) || []).length, INSPECTION_TARGET_PAGE_SIZE);
+  assert.doesNotMatch(initial, /data-selection-target-name="n\[20\]"/);
+  assert.match(initial, /data-inspection-page-group="bus-nets:4" data-inspection-page="1"/);
+
+  const panel = { querySelector() {}, addEventListener() {}, contains() { return true; },
+    querySelectorAll() { return [list]; } };
+  const list = { dataset: { inspectionList: "bus-nets:4" }, innerHTML: "", closest: () => panel,
+    querySelectorAll: () => [] };
+  bindObjectDetailsPanel({ querySelector: selector => selector === "[data-object-connections]" ? panel : null }, inspection);
+  openInspectionPage(list, 2);
+  assert.match(list.innerHTML, /data-selection-target-name="n\[20\]"/);
+  assert.match(list.innerHTML, /data-selection-target-name="n\[24\]"/);
+  assert.doesNotMatch(list.innerHTML, /data-selection-target-name="n\[19\]"/);
+  assert.equal(targets.length, 25);
+});
+
 test("inspector exposes full escaped display and canonical names with selection scope", () => {
   const canonicalName = 'top/instance/<img src=x onerror="bad">';
   const html = renderObjectDetails({ kind: "cell", summary: [["Label", "Shown name"], ["Inference", "library"]], connections: [] }, {
