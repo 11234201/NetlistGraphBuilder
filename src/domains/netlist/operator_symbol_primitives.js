@@ -54,14 +54,15 @@ export function createOperatorSymbolPrimitives({ node, operatorInfo = node?.oper
     node.width * 0.7)] : compact ? [compactCaption(node, caption, captionX, captionY)]
     : [text("gate-kind", caption, captionX, captionY, captionWidth, "middle", shallowStorage || triangle && node.height < 64
       ? { style: `font-size: ${round(node.height / (triangle ? 7 : 6))}px` } : {})];
-  if (!compact && !gate && node.label) {
+  const expression = operatorInfo.origin === "expression" && !["DFF", "LATCH"].includes(family);
+  if (!compact && !gate && (!expression || node.hasExplicitLabel) && node.label) {
     const labelY = triangle ? node.y + node.height * 0.65 : shallowStorage ? node.y + node.height * 0.5 : reduction || trapezoid ? captionY + 15
       : node.y + (pinLabels ? node.height * 0.62 : Math.min(37, node.height * 0.63));
     captions.push(text("node-label", getLeafDisplayName(node.label), captionX, labelY,
       pinLabels ? node.width * 0.5 : captionWidth, "middle", shallowStorage ? { style: `font-size: ${round(node.height / 7)}px` } : {}));
   }
   const widthLabelY = node.y + node.height - 6 - (trapezoid ? muxSlopeInset(node.height) : 0);
-  const labels = compact || gate || pinLabels ? [] : [
+  const labels = compact || gate || pinLabels || expression ? [] : [
     ...(widthLabel ? [text(triangle ? "node-meta operator-width-summary" : "node-meta", triangle
       ? `${width(ports.find(port => port.direction === "output")?.formalWidth ?? ports.find(port => port.direction === "output")?.actualWidth)}-bit`
       : widthLabel, node.x + node.width * (triangle ? 0.17 : 0.5),

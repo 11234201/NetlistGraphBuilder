@@ -202,7 +202,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - 管理选中、扇入/扇出、搜索命中与结构差异等可叠加高亮样式类（highlight classes）。
 - 渲染层严格保持无领域耦合：不解析 Verilog 网表，不读取私有推断规则，也不重新计算逻辑锥或布局坐标。
 
-Netlist 的 `netlist_symbol_strategy.js` 按原始类型、算子来源、已验证的接口与 `Gate symbols` 选择显示外形、端口侧向和记号。测量、定位布线、Adjust 和 Scene 使用同一套物理端点，普通 MUX 或 RTL 三元表达式换边时更新实际入线。表达式节点使用独立的 `expression` ObjectRef，结构路径计算仍走 cell 节点。搜索使用活动工作区已有的完整图，Inspector 默认显示定义摘要和实际转换，展开后可查看完整来源、位宽、角色及诊断。
+Netlist 的 `netlist_symbol_strategy.js` 按原始类型、算子来源、已验证的接口与 `Gate symbols` 选择显示外形、端口侧向和记号。测量、定位布线、Adjust 和 Scene 使用同一套物理端点，普通 MUX 或 RTL 三元表达式换边时更新实际入线。表达式节点使用独立的 `expression` ObjectRef，结构路径计算仍走 cell 节点。`expression_graph.js` 保持 canonical 身份，派生匿名结果的稳定短显示名及有界子表达式文本；完整图缓存包含其独立版本。搜索使用活动工作区已有的完整图，算子及输出 net 的 Inspector 默认显示对应定义摘要和实际转换，展开后可查看完整来源、位宽、角色及诊断。
 
 Netlist Scene 提供惰性的 `readDisplayScene()`。`DisplayScene` 冻结布局坐标与命中语义，节点符号、导线绘制数据和 SVG 使用同一套惰性图元。渐进 SVG 挂载与 SVG 导出继续使用原有分段读取接口。`SceneSpatialIndex` 按图元尺寸分级，每项只登记其中心格。可视区和点击查询按各档图元的最大半宽、半高扩展候选范围，再验证实际几何。重叠时依次考虑总线抽头、引脚、节点和导线。
 

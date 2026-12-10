@@ -139,8 +139,15 @@ function findClearLabelPlacement(edge, collisionIndexes, options) {
 
   for (const segment of candidates) {
     const centerX = (segment.start.x + segment.end.x) / 2;
-    for (const baselineOffset of baselineOffsets) {
-      const point = { x: centerX, y: segment.start.y + baselineOffset };
+    const inset = (labelWidth + minimumPadding) / 2;
+    const lowX = Math.min(segment.start.x, segment.end.x) + inset;
+    const highX = Math.max(segment.start.x, segment.end.x) - inset;
+    // Keep existing placements first, then try the two ends of the same
+    // segment. The fixed candidate set can clear a crossing near its centre.
+    const centers = [...new Set([centerX, segment.end.x >= segment.start.x ? highX : lowX,
+      segment.end.x >= segment.start.x ? lowX : highX])];
+    for (const x of centers) for (const baselineOffset of baselineOffsets) {
+      const point = { x, y: segment.start.y + baselineOffset };
       const placement = { point, anchor: "middle", box: labelBox(point, labelWidth, "middle") };
       if (!placementIsClear(
         placement,

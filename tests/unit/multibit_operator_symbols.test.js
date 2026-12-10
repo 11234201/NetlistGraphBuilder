@@ -334,7 +334,8 @@ test("Netlist Scene consumes instance and expression symbols with unchanged port
       for (const port of node.ports) assert.match(markup, new RegExp(`cx="${node.x + port.x}" cy="${node.y + port.y}"`));
       const widthLabel = primitive.children.find(item => item.children?.[0]?.value === createOperatorSymbolPrimitives({ node, operatorInfo }).widthLabel);
       const badge = primitive.children.find(item => String(item.attributes?.class).startsWith("timing-badge"));
-      assert.ok(widthLabel.attributes.y < badge.attributes.y);
+      if (expression) assert.equal(widthLabel, undefined, "expression widths belong on wires and in Inspector");
+      else assert.ok(widthLabel.attributes.y < badge.attributes.y);
       const options = { presentationPolicy: { gateSymbolMode } }, svg = renderSchematicSvg(graph, options);
       const plan = createProgressiveSchematicRenderPlan(graph, options);
       assert.equal(plan.renderNodes(0, 1)[0], serializeSvgPrimitive(createNetlistScene(graph, options).readNodes(0, 1)[0]));

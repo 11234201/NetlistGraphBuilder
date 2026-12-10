@@ -239,6 +239,7 @@ export function inspectGraphNet(graph, netName, options = {}) {
   }
   const edges = graph?.edges.filter((edge) => edge.net === netName) || [];
   const nodeById = new Map(graph?.nodes.map((node) => [node.id, node]) || []);
+  const query = getSignalConnectionQuery(graph), range = query?.resolveRange(netName);
   const driverEndpoints = uniqueNetEndpoints(edges.map((edge) => ({
     node: nodeById.get(edge.source),
     pin: edge.sourcePin
@@ -281,6 +282,8 @@ export function inspectGraphNet(graph, netName, options = {}) {
       ["Loads", loads.join(", ") || "-"],
       ["Fanout", edges.length]
     ],
+    ...inspectExpressionDrivers(range ? expressionDriverNodes(query.queryDrivers(range).matches, nodeById)
+      : aliasExpressionDriverNodes(graph, driverEndpoints, nodeById)),
     attributes: collectNetInspectionAttributes(graph, netName),
     connections,
     hierarchyConnections: inspectParentHierarchyConnections([
@@ -309,6 +312,7 @@ function inspectSignalRange(graph, signalRange, result, options) {
   });
   const drivers = rows(result.drivers.matches, "output"), loads = rows(result.loads.matches, "input");
   const inspection = { kind: "net", signalRange: { ...signalRange }, signalConnections: result,
+    ...inspectExpressionDrivers(expressionDriverNodes(result.drivers.matches, nodes)),
     partial: result.partial, diagnostics: [...result.drivers.diagnostics, ...result.loads.diagnostics],
     summary: [["Kind", "net"], ["Name", label], ["Driver", drivers.map(row => row.peers).join(", ") || "-"],
       ["Loads", loads.map(row => row.peers).join(", ") || "-"], ["Coverage", result.partial ? "partial" : "complete"]],
@@ -323,6 +327,42 @@ function inspectSignalRange(graph, signalRange, result, options) {
     }
   }
   return inspection;
+}
+
+function inspectExpressionDrivers(nodes) {
+  const expressions = new Map(nodes.filter(node => node?.operatorInfo?.origin === "expression").map(node => [node.id, node.operatorInfo]));
+  if (!expressions.size) return {};
+  if (expressions.size > 1) {
+    const overview = [["Expression drivers", expressions.size],
+      ["Expression details", "Select a driver under Connections to inspect its expression and source."]];
+    return { definitionRows: overview, definitionPresentation: { overview, details: [] } };
+  }
+  const operators = [...expressions].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([, info]) => info);
+  const definitionRows = operators.flatMap(inspectOperatorDetails);
+  return { definitionRows, definitionPresentation: { overview: operators.flatMap(inspectOperatorOverview), details: definitionRows } };
+}
+
+function expressionDriverNodes(matches, nodes) {
+  return matches.flatMap(match => [match.endpoint, ...match.projections]).map(endpoint => nodes.get(endpoint?.nodeId));
+}
+
+function aliasExpressionDriverNodes(graph, endpoints, nodes) {
+  const pending = endpoints.map(({ node }) => node), drivers = [], visited = new Set();
+  if (!pending.some(node => node?.kind === "assign")) return pending;
+  const incoming = new Map();
+  for (const edge of graph.edges || []) {
+    if (nodes.get(edge.target)?.kind !== "assign") continue;
+    if (!incoming.has(edge.target)) incoming.set(edge.target, []);
+    incoming.get(edge.target).push(edge.source);
+  }
+  for (let cursor = 0; cursor < pending.length; cursor++) {
+    const node = pending[cursor];
+    if (!node || visited.has(node.id)) continue;
+    visited.add(node.id);
+    if (node.kind === "assign") for (const id of incoming.get(node.id) || []) pending.push(nodes.get(id));
+    else drivers.push(node);
+  }
+  return drivers;
 }
 
 function collectNetInspectionAttributes(graph, netName) {

@@ -129,8 +129,8 @@ await runBrowserTest(async ({ browser, url }) => {
   if (await navigator.getAttribute("aria-expanded") === "true") await navigator.click();
   await page.locator("#fitButton").click();
 
-  const tap = sliceSplit.locator("[data-tap-pin]");
-  assert.equal(await tap.count(), 1, "only the source slice is a Split tap");
+  const tap = sliceSplit.locator("[data-tap-pin][data-bus-tap-net]");
+  assert.equal(await tap.count(), 1, "only the source slice is a connected Split tap");
   assert.equal(await tap.getAttribute("data-tap-range"), "[7:4]");
   assert.equal(await tap.getAttribute("data-bus-tap-net"), "y_slice[3:0]");
   assert.equal(await sliceSplit.locator("[data-bus-common-net]").getAttribute("data-bus-common-net"), "a[7:0]");
@@ -204,9 +204,10 @@ await runBrowserTest(async ({ browser, url }) => {
 
   await clickWire(page, canvas, "y_slice[3:0]");
   await page.locator("#setFocusedRootButton").click();
-  await canvas.locator('.node[data-kind="input"][data-label="a [7:4]"]').waitFor();
+  await canvas.locator('.node[data-kind="input"][data-label="a [7:0]"]').waitFor();
   await label.filter({ hasText: /^y_slice\[3:0\]$/ }).waitFor();
-  assert.equal(await canvas.locator('.node[data-kind="input"][data-label="a [7:0]"]').count(), 0);
+  assert.equal(await canvas.locator('.node[data-kind="input"][data-label="a [7:4]"]').count(), 0);
+  assert.equal(await sliceSplit.locator("[data-tap-pin][data-bus-tap-net]").count(), 1);
   await page.locator("#wholeViewButton").click();
   await canvas.locator('.node[data-kind="input"][data-label="a [7:0]"]').waitFor();
 

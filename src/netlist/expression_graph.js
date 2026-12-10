@@ -3,7 +3,8 @@ import { analyzeExpressionSemantics } from "../infer/expression_semantics.js";
 import { isWritableSignalSequence } from "./connection_sequences.js";
 import { makeSignalLiteral } from "./signal_literal.js";
 
-export const EXPRESSION_GRAPH_LIMITS = Object.freeze({ maximumOperators: 20000 });
+export const EXPRESSION_GRAPH_LIMITS = Object.freeze({ maximumOperators: 20000, maximumSourceText: 1000 });
+export const EXPRESSION_GRAPH_VERSION = 2;
 
 export function expressionCellSemantics(cell) {
   const pinDirections = Object.fromEntries(cell.expressionOperator.ports.map((port) => [port.name,
@@ -123,9 +124,10 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
   for (const [group, sources] of sourceGroups) if (siteCounts.get(group) > 1) {
     for (const source of sources) source.ambiguousOccurrence = true;
   }
+  const named = nameExpressionNets(module, [...cells, ...generatedCells], generatedNets, generatedAssigns);
   return {
-    module: { ...module, cells: [...cells, ...generatedCells], nets: [...module.nets, ...generatedNets],
-      assigns: [...module.assigns, ...generatedAssigns] },
+    module: { ...module, cells: named.cells, nets: [...module.nets, ...named.nets],
+      assigns: [...module.assigns, ...named.assigns] },
     diagnostics: [...module.diagnostics.filter(({ code, span }) => !recovered.has(diagnosticKey(code, span))), ...diagnostics]
   };
 
@@ -178,6 +180,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     const slot = siteCounts.get(group) || 0;
     siteCounts.set(group, slot + 1);
     const site = JSON.stringify([owner.identity, fingerprint, slot]);
+    const sourceText = createExpressionSourceReader(expression);
     const cells = [], nets = [], assigns = [];
     const result = lowerNode(analyzed.root);
     if (!result) {
@@ -208,8 +211,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
       const key = `${site}/${node.path}`;
       const instance = `${prefix}/node/${key}`;
       const name = `${prefix}/net/${key}`;
-      const output = { kind: "reference", name, rootName: name, displayName: `${owner.label} ${node.operator}`,
-        span: node.span };
+      const output = expressionNetReference(name, node.span);
       const width = node.evaluationWidth;
       if (!Number.isSafeInteger(width) || width < 1) return null;
       const inputPins = children.map(({ role, connection }) => ({ pin: role, pinDisplayName: role, connection,
@@ -221,7 +223,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
       const source = { ...(owner.alwaysSource ? { kind: "always", alwaysKind: owner.alwaysSource.alwaysKind } : { kind: owner.kind }),
         target: owner.label, instance: owner.instance, pin: owner.pin,
         structuralId: key, syntaxPath: node.path, span: node.span, ownerSpan: owner.alwaysSource?.ownerSpan || owner.span,
-        text: owner.text?.slice(0, 1000) };
+        text: owner.text?.slice(0, EXPRESSION_GRAPH_LIMITS.maximumSourceText), expressionText: sourceText(node.path) };
       const operatorInfo = { ...expressionWidths(node), family: node.family, op: node.family.toLowerCase(), symbol: node.operator,
         origin: "expression", provenance: "rtl", semanticSource: "expression", interfaceStatus: "verified", semanticConfidence: "language-defined", cellClass: "operator",
         semanticProfileId: "verilog.integral-expression.v1", ports, source, diagnostics: [] };
@@ -234,8 +236,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
 
     function lowerAssignmentContext(node, rhs) {
       const width = node.selfWidth, name = `${prefix}/context/${site}/${node.path}`;
-      const displayName = `${owner.label} branch`, span = node.span;
-      const target = { kind: "reference", name, rootName: name, displayName, span };
+      const span = node.span, target = expressionNetReference(name, span), displayName = target.displayName;
       nets.push({ name, displayName, declaredKind: "wire", signed: node.signed,
         ...(width > 1 ? { range: { msb: width - 1, lsb: 0, width } } : {}) });
       assigns.push({ lhs: name, lhsDisplayName: displayName, rhs: rhs.name || owner.text,
@@ -248,7 +249,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     const width = owner.connectionWidth;
     if (!Number.isSafeInteger(width) || width === info.evaluationWidth) return connection;
     const name = `${prefix}/input/${site}`;
-    const target = { kind: "reference", name, rootName: name, displayName: `${owner.label} connection`, span: owner.span };
+    const target = expressionNetReference(name, owner.span);
     generatedNets.push({ name, displayName: target.displayName, declaredKind: "wire", signed: info.evaluationSigned,
       ...(width > 1 ? { range: { msb: width - 1, lsb: 0, width } } : {}) });
     generatedAssigns.push({ lhs: name, lhsDisplayName: target.displayName, rhs: connection.name || owner.text,
@@ -293,6 +294,114 @@ function expressionWidths({ selfWidth, evaluationWidth, connectionWidth, signed,
   const signedSource = ({ reference: "declaration", literal: "literal spelling", cast: "explicit cast", select: "selection rule",
     concat: "concatenation rule", repeat: "replication rule" })[syntaxKind] || "Verilog operator rule";
   return { selfWidth, evaluationWidth, connectionWidth, actualWidth: selfWidth, signed, signedSource, evaluationSigned, widthStatus, conversions, span };
+}
+
+function expressionNetReference(name, span) {
+  return { kind: "reference", name, rootName: name, displayName: name, rootDisplayName: name, span };
+}
+
+function nameExpressionNets(module, cells, nets, assigns) {
+  const occupied = new Set([...module.nets, ...module.ports].flatMap(net => [net.name, net.displayName]).filter(Boolean));
+  const names = new Map(), references = new WeakMap();
+  let ordinal = 0;
+  // Only presentation ordinals depend on this sorted structural identity set.
+  // Canonical nets, expression ObjectRefs and source records stay unchanged.
+  for (const name of nets.map(net => net.name).sort()) {
+    let displayName;
+    do { displayName = `n${(ordinal++).toString(36)}`; } while (occupied.has(displayName));
+    occupied.add(displayName);
+    names.set(name, displayName);
+  }
+  const rename = (connection) => {
+    if (!connection || typeof connection !== "object") return connection;
+    if (references.has(connection)) return references.get(connection);
+    let result = connection;
+    const displayName = names.get(connection.rootName || connection.name);
+    if (displayName) result = { ...connection, displayName, rootDisplayName: displayName };
+    else if (connection.kind === "concat") {
+      const items = connection.items.map(rename);
+      if (items.some((item, index) => item !== connection.items[index])) result = { ...connection, items };
+    } else {
+      const field = connection.kind === "repeat" ? "item" : ["select", "cast", "group"].includes(connection.kind) ? "value" : null;
+      if (field && rename(connection[field]) !== connection[field]) result = { ...connection, [field]: rename(connection[field]) };
+    }
+    references.set(connection, result);
+    return result;
+  };
+  return {
+    nets: nets.map(net => ({ ...net, displayName: names.get(net.name) })),
+    cells: cells.map(cell => {
+      const pins = cell.pins.map(pin => {
+        const connection = rename(pin.connection), displayName = names.get(pin.net);
+        return connection !== pin.connection || displayName ? { ...pin, connection,
+          ...(displayName ? { netDisplayName: displayName } : {}) } : pin;
+      });
+      return pins.some((pin, index) => pin !== cell.pins[index]) ? { ...cell, pins } : cell;
+    }),
+    assigns: assigns.map(assign => ({ ...assign, lhsConnection: rename(assign.lhsConnection), rhsConnection: rename(assign.rhsConnection),
+      ...(names.has(assign.lhs) ? { lhsDisplayName: names.get(assign.lhs) } : {}) }))
+  };
+}
+
+// Reuse source ASTs and memoized, bounded text; never parse labels back into syntax.
+function createExpressionSourceReader(expression) {
+  const cache = new WeakMap(), maximumText = EXPRESSION_GRAPH_LIMITS.maximumSourceText;
+  const read = (node) => {
+    if (!node || typeof node !== "object") return String(node ?? "");
+    if (cache.has(node)) return cache.get(node);
+    let text;
+    switch (node.kind) {
+      case "reference":
+        text = Array.isArray(node.path) && node.path.some(part => part.escaped)
+          ? node.path.map(part => part.escaped ? `\\${part.name} ` : part.name).join(".")
+          : node.displayName || node.rootDisplayName || node.name || node.rootName;
+        if (node.escapedRoot && !text.endsWith(" ")) text += " ";
+        break;
+      case "literal": text = node.text; break;
+      case "unary": text = `${node.operator}${operand(node.value)}`; break;
+      case "binary": text = `${operand(node.left)} ${node.operator} ${operand(node.right)}`; break;
+      case "ternary": text = `${operand(node.condition)} ? ${read(node.thenValue)} : ${read(node.elseValue)}`; break;
+      case "group": text = `(${read(node.value)})`; break;
+      case "cast": text = `$${node.signed ? "signed" : "unsigned"}(${read(node.value)})`; break;
+      case "concat": text = `{${readItems(node.items)}}`; break;
+      case "repeat": text = `{${read(node.count)}${read(node.item)}}`; break;
+      case "assignment-context": text = read(node.value); break;
+      case "select": text = `${operand(node.value)}${selector(node.selector)}`; break;
+      default: text = node.text || "";
+    }
+    if (node.kind === "reference" && node.selector) {
+      const root = node.rootDisplayName || node.rootName || text;
+      text = root + (node.escapedRoot ? " " : "") + selector(node.selector);
+    }
+    text = String(text || "");
+    if (text.length > maximumText) text = text.slice(0, maximumText - 1) + "…";
+    cache.set(node, text);
+    return text;
+  };
+  const operand = (node) => {
+    let syntax = node;
+    while (syntax?.kind === "assignment-context") syntax = syntax.value;
+    const text = read(node);
+    // Procedural lowering can create operator children without source groups.
+    // Keep their AST grouping explicit instead of owning another precedence table.
+    return ["unary", "binary", "ternary"].includes(syntax?.kind) ? `(${text})` : text;
+  };
+  const selector = (selection) => selection.kind === "bit" ? `[${read(selection.index)}]`
+    : selection.kind === "range" ? `[${read(selection.left)}:${read(selection.right)}]`
+      : `[${read(selection.start)} ${selection.direction} ${read(selection.width)}]`;
+  const readItems = (items) => {
+    let text = "";
+    for (const item of items) {
+      text += (text ? ", " : "") + read(item);
+      if (text.length > maximumText) break;
+    }
+    return text;
+  };
+  return (path) => {
+    let syntax = expression;
+    for (const key of path.split(".").slice(1)) syntax = syntax?.[key];
+    return read(syntax);
+  };
 }
 
 function targetIdentity(sequence) {

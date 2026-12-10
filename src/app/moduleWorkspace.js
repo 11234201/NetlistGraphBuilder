@@ -16,6 +16,7 @@ import { DEFAULT_FOCUSED_VIEW_POLICY } from "../foundation/view_policy.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../layout/providerDefaults.js";
 import { CELL_NAMING_VERSION } from "../infer/defaultCellRules.js";
 import { EXPRESSION_SEMANTICS_VERSION } from "../infer/expression_semantics.js";
+import { EXPRESSION_GRAPH_VERSION } from "../netlist/expression_graph.js";
 import { OPERATOR_PROFILE_VERSION } from "../infer/operator_profiles.js";
 import { ALWAYS_SEMANTICS_VERSION } from "../netlist/always_graph.js";
 import { buildCrossHierarchyPathQuery } from "./cross_hierarchy_path_workspace.js";
@@ -253,6 +254,7 @@ export function buildModuleFullGraph(options = {}) {
     builtinCellRecognition,
     cellNamingVersion: CELL_NAMING_VERSION,
     expressionSemanticsVersion: EXPRESSION_SEMANTICS_VERSION,
+    expressionGraphVersion: EXPRESSION_GRAPH_VERSION,
     alwaysSemanticsVersion: ALWAYS_SEMANTICS_VERSION,
     operatorProfileVersion: OPERATOR_PROFILE_VERSION,
     connectionMode: !options.preserveLegacyProjection && options.connectionMode === "bits" ? "bits" : null,

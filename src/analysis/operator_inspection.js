@@ -9,7 +9,7 @@ export function inspectOperatorOverview(operator) {
   const source = operator.source || {};
   const origin = operatorOrigin(operator);
   const rows = expression ? [
-    ["Expression", source.text || "-"],
+    ["Expression", source.expressionText || source.text || "-"],
     ["Target", source.target || "-"],
     ...(source.kind === "always" ? [["Origin", origin]] : []),
     ["Type", describeExpressionType(operator)],
@@ -48,7 +48,9 @@ export function inspectOperatorDetails(operator) {
   }
   if (operator.origin === "expression") {
     const source = operator.source || {};
-    rows.push(["Expression", source.text || "-"], ["Target", source.target || "-"], ["Expression path", source.syntaxPath || "-"],
+    rows.push(["Expression", source.expressionText || source.text || "-"],
+      ...(source.expressionText && source.text && source.expressionText !== source.text ? [["Assignment expression", source.text]] : []),
+      ["Target", source.target || "-"], ["Expression path", source.syntaxPath || "-"],
       ["Source", describeSpan(source.span)], ["Widths", describeWidths(operator)], ["Signedness", describeSignedness(operator)]);
     if (source.kind === "always" && source.ownerSpan) rows.push(["Process source", describeSpan(source.ownerSpan)]);
     addConversions(rows, "Result", operator.conversions);

@@ -21,6 +21,25 @@ test("wire label placement preserves the caller's edge order", () => {
   assert.deepEqual(placeWireLabels(edges, []).map((edge) => edge.id), ["z", "a"]);
 });
 
+test("a crossing at the segment centre leaves a bounded label candidate near the target", () => {
+  const wire = createEdge("sum", "sum[7:0]");
+  const crossing = { ...createEdge("crossing", "crossing"), label: "", points: [{ x: 80, y: -100 }, { x: 80, y: 200 }] };
+  const edges = [wire, crossing], before = structuredClone(edges);
+  const placed = placeWireLabels(edges, []);
+  assert.equal(placed[0].showLabel, true);
+  assert.ok(placed[0].labelPoint.x > 80);
+  assert.deepEqual(normalize(placeWireLabels(edges.toReversed(), [])), normalize(placed));
+  assert.deepEqual(edges, before);
+  const incremental = placeWireLabelsIncremental(edges, [], { previousEdges: placed, affectedEdgeIds: new Set(["sum"]) });
+  assert.deepEqual(incremental[0].labelPoint, placed[0].labelPoint);
+});
+
+test("endpoint label candidates retain segment length and geometry collision requirements", () => {
+  const wire = createEdge("sum", "sum[7:0]");
+  assert.equal(placeWireLabels([{ ...wire, points: [{ x: 0, y: 40 }, { x: 40, y: 40 }] }], [])[0].showLabel, false);
+  assert.equal(placeWireLabels([wire], [{ id: "obstacle", x: 0, y: -100, width: 160, height: 300 }])[0].showLabel, false);
+});
+
 test("incremental label placement retains untouched labels and replans moved edges", () => {
   const previous = placeWireLabels([
     createEdge("untouched", "untouched"),
