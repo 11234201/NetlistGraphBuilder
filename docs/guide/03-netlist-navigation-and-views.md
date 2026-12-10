@@ -92,7 +92,7 @@ endmodule
 
 在 `Settings → Display → Gate symbols` 选择 `Rectangles` 或 `Conventional`。普通 MUX 与 RTL 三元表达式在前者中使用矩形、选择端从左侧接入，在后者中使用梯形、选择端从顶部接入；已验证的 GTECH / 明确预映射 MUX 在两档均为顶部选择端。切换影响实际布线，等待新图提交后再核对引脚。
 
-具有相应来源和已验证接口的算术、比较、移位及多比特位运算可使用圆形记号，如 `+`、`×`、`<<`；未知或接口不完整的候选保留矩形，并标出 `unverified` 或 `interface mismatch`。具体来源与宽度依据见 [Inspector](#34-inspector-五页签与跨层连接追踪)。
+具有相应来源和已验证接口的算术、比较、移位及多比特位运算可使用圆形记号，如 `+`、`×`、`<<`；未知或接口不完整的候选保留矩形，并标出 `unverified` 或 `interface mismatch`。具体来源与宽度依据见 [Inspector](#34-inspector-页签与跨层连接追踪)。
 
 ### 缩放、平移与居中
 
@@ -107,9 +107,9 @@ endmodule
 
 ---
 
-## 3.4 Inspector 五页签与跨层连接追踪
+## 3.4 Inspector 页签与跨层连接追踪
 
-单击画布中的 Cell、表达式算子、Port 或 Wire 后，右侧 Inspector 显示对象摘要（含完整名称、复制按钮与 Single / A / B 来源），并通过五个页签分层展示信息：
+单击画布中的 Cell、表达式算子、Port 或 Wire 后，右侧 Inspector 显示对象摘要（含完整名称、复制按钮与 Single / A / B 来源），默认通过前四个页签分层展示信息，Debug Adjust 激活后追加第五页签：
 
 1. **`Connections`**：
    - **Cell**：列出各引脚方向、连接的线网及相邻驱动/负载端点。
@@ -119,7 +119,7 @@ endmodule
 2. **`Attributes`**：展示 Verilog 结构化注释属性（`Instance attributes` / `Port attributes` / `Net attributes`，折叠 `assign` 别名链时自动合并别名属性）；选中 `hinst` 时并列展示所引用模块的 `Module attributes`；在 `Definition & inference` 列出单元类型、推断的 `gate kind`、`inference source` 及 Liberty 原始布尔 `function`。
 3. **`Analysis`**：通过 `Traversal` 表格列出直接扇入/扇出目标、传递可达节点数与最大深度；对象参与当前可见子图的重收敛路径时展示 `Related reconvergence`。
 4. **`Timing`**：展示对象引脚时序、徽标方位定制与缺时序漏配诊断（详见 [5. Timing 时序标注与 Compare 双模块对比](05-timing-and-compare.md)）。
-5. **`Adjust`**：在开启 `Adjust` 模式时编辑单实例尺寸、显示属性与引脚方向覆盖（详见 [4.5 Adjust 手工校准](04-layout-routing-and-adjust.md#45-adjust-手工校准)）。
+5. **`Adjust`**：仅在显式以 `?debug=1` 打开页面并开启 `Debug: Adjust` 后显示，用于编辑单实例尺寸、显示属性与引脚方向覆盖（详见 [4.5 Adjust 手工校准](04-layout-routing-and-adjust.md#45-adjust-手工校准)）。
 
 ### 动手查看表达式与 GTECH 算子
 

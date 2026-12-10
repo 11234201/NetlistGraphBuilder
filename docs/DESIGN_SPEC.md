@@ -5,9 +5,9 @@
 本项目是面向芯片综合与验证工程师的专业分析工具，而非营销展示页。打开页面后的第一屏即直接进入可操作的工作台：
 
 - **全局栏**：`File` 管理导入、SVG 导出及 Golden 存取；`Settings` 集中显示、布局、时序、Liberty 库和单元定义，保留全局 Search、Compare/Single 切换及帮助入口。
-- **上下文工具栏**：展示当前模块/实例与视图状态，提供历史、Whole/Focused、Show Path、Fit view、Adjust、选中对象摘要和两侧面板开关。
+- **上下文工具栏**：展示当前模块/实例与视图状态，提供历史、Whole/Focused、Show Path、Fit view、选中对象摘要和两侧面板开关。
 - **Navigator**：左侧导航区以 `Hierarchy` / `Design` 页签组织模块实例树、筛选、实例上下文选择和设计统计。
-- **Inspector**：右侧检查区保留对象摘要、Single 或 A/B 来源、完整名称与复制入口；以 `Connections` / `Timing` / `Adjust` 页签组织对象详情，清楚区分实例覆盖与 `Edit cell type…` 类型定义。
+- **Inspector**：右侧检查区保留对象摘要、Single 或 A/B 来源、完整名称与复制入口；以 `Connections` / `Attributes` / `Analysis` / `Timing` 页签组织对象详情；Debug 开启 Adjust 后追加编辑页签，清楚区分实例覆盖与 `Edit cell type…` 类型定义。
 - **中央主画布**：最大化呈现交互式 SVG 原理图。
 - **底部状态栏与抽屉**：集中展示解析/布局状态、provider 信息及 `Diagnostics` / `Log` 计数；诊断与过程日志在独立抽屉中查看。
 
@@ -34,13 +34,14 @@ Compare 配置行仅在对比时显示，位于画布上方；Focused roots 与 
 - AnchorLayered/ELK 的完整物理接线在实际分支处画连接点。一个线组可以包含多个分别连通的分量，无点交叉表示不连接。其它线网经过连接点附近时保留小断口，避免误读。Single、Compare 与导出一致。旧图或连接归属不完整、有歧义的几何保留跨线桥。
 - input/output 成组排列使用独立的紧凑空隙，保留实际节点高度、标签、命中区及与普通 cell 的防重叠间距。可以合法逐 pin 对齐时减少折线；不能保证所有多负载或拥挤布局都水平直连。
 - 同一多 bit 寄存器组中的单 bit DFF 在默认布局的同一层内按位号从上到下或从下到上单调排列。优先用实际输出位连接识别组，实例位号作为补充。
+- Layout 仅提供有效的 `Cell spacing` 调节；已退役的 `Wire spacing` 无界面与远程选项，旧配置字段在归一化边界忽略。
 - 支持切换 `AnchorLayered` 和 `ELK`。默认采用 `AnchorLayered`，失败时可尝试一次 `ELK`。主动取消或 ELK 最终失败后结束本次操作。异步布局与渐进式分批渲染通过底部状态栏汇报进度。
 - 大规模模块不再采用结构分组折叠（group collapse/expand），统一通过完整图（Whole）、搜索优先（Search-first）或局部聚焦（Focused）管理加载与可见范围。
 - Settings 中的 Renderer 可选择 Auto、SVG 或 Canvas 2D。Auto 在 Whole 视图超过 2,000 个节点或 15,000 个物理线段时使用 Canvas 2D，两侧 Compare 按各自规模选择。Canvas 不可用时自动回退 SVG。两种后端使用同一份原理图几何导出 SVG。
 - 当缩放倍率低于阈值（`0.65`）时，输入、输出及 Focused 边界端口名称保持可见；引脚名称、线网标签、单元实例名、元信息与时序文字可自动隐藏，放大后恢复。Single 与 Compare 使用同一规则，手势期间仍允许临时简化文字。
-- 支持 `Adjust` 手工布局校准模式：开启后可直接拖拽移动单个原理图节点（普通浏览模式下拖拽画布仍为平移视口）。
+- `Adjust` 及节点拖拽、尺寸、实例显示属性与引脚方向编辑仅供 Debug。URL 显式加入 `?debug=1` 并重新打开页面后，显示 `Debug: Adjust`；默认页面隐藏并禁止编辑。开关不写入 Session/Golden，旧档覆盖仍可恢复与重置。UI、控制器和远程 `adjust` 命令使用同一能力门禁；远程默认返回 `DEBUG_REQUIRED`。
 - `AnchorLayered` 与 `ELK` 下的手工校准均采用“自动布局基底 + 手动覆盖（override）”混合机制：未移动的节点保持原自动布局坐标，被移动节点的关联导线自动执行正交避障重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向与不布线 net 覆盖；Compare 中同时作用于 A/B。
-- 手工校准模式支持网格吸附（Grid snap）以及与相邻引脚的水平（$Y$ 轴）对齐吸附，便于快速将导线调整为水平直连或简洁短折线。
+- Debug 手工校准模式支持网格吸附（Grid snap）以及与相邻引脚的水平（$Y$ 轴）对齐吸附，便于快速将导线调整为水平直连或简洁短折线。
 - 面板开关与调宽保持当前图中心和阅读比例，只提交视口调整，不触发布局或新增视图历史。界面偏好独立于网表 session 与 Golden 存储；非法或不可用的偏好存储回退至默认值。
 
 ### 2. 搜索定位

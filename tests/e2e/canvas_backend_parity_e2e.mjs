@@ -26,6 +26,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   page.on("pageerror", error => errors.push(error.message));
   const entry = new URL(url);
   entry.searchParams.set("renderer", "svg");
+  entry.searchParams.set("debug", "1");
   await page.goto(entry.href);
   const waitBackend = (mount, backend) => page.waitForFunction(({ mount, backend }) => {
     const info = document.querySelector(mount).__ngbViewportInspect?.();

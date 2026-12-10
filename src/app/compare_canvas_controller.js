@@ -14,10 +14,11 @@ import { hasHierarchyPinTargets } from "../domains/netlist/netlist_presentation_
 import { getLayoutProvider } from "../layout/layoutProvider.js";
 import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
 import { createCompareTerminalCentering } from "./compare_terminal_centering.js";
+import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCompareCanvasController({ state, elements, services, readTerminalCenteringScope, scheduleAdjustedDrag }) {
+export function createCompareCanvasController({ state, elements, services, readTerminalCenteringScope, scheduleAdjustedDrag, debugEditing = DISABLED_DEBUG_EDITING }) {
   const mountFor = side => side === "left" ? elements.leftMount : elements.rightMount;
   const terminalCentering = createCompareTerminalCentering({
     readCanvas: () => elements.canvas, readScope: readTerminalCenteringScope,
@@ -52,7 +53,7 @@ export function createCompareCanvasController({ state, elements, services, readT
     services.wheelGestureController.flush();
     const hit = host.hitTest(event.clientX, event.clientY, event.target);
     const graphNode = hit?.nodeId && state.compare.graphs[side]?.nodes.find((node) => node.id === hit.nodeId);
-    if (state.calibrationMode && graphNode) {
+    if (debugEditing.isActive(state.calibrationMode) && graphNode) {
       startCompareNodeDrag(event, side, graphNode);
       return;
     }
@@ -108,6 +109,7 @@ export function createCompareCanvasController({ state, elements, services, readT
   }
 
   function startCompareNodeDrag(event, side, node) {
+    if (!debugEditing.isActive(state.calibrationMode)) return;
     const mount = mountFor(side);
     const graph = state.compare.graphs[side];
     services.selectCompareObject(getCompareNodeSelectionKind(node), getCompareNodeName(node), false, side, false);
@@ -163,6 +165,8 @@ export function createCompareCanvasController({ state, elements, services, readT
   }
 
   async function renderAdjustedCompareSide(side, { position, nodeId, isCurrent, ...renderOptions } = {}) {
+    const canEdit = debugEditing.capture(() => state.calibrationMode);
+    if (position && !canEdit()) return { cancelled: true };
     const autoGraph = state.compare.autoGraphs[side];
     if (!autoGraph) {
       services.renderCompareGraphs();
@@ -179,7 +183,7 @@ export function createCompareCanvasController({ state, elements, services, readT
     });
     const mount = mountFor(side);
     const result = await services.renderGraphMount(mount, graph, { ...renderOptions, scene, adjusted: true,
-      isCurrent: () => state.compare.active && state.compare.graphs[side] === source && isCurrent?.() !== false,
+      isCurrent: () => (!position || canEdit()) && state.compare.active && state.compare.graphs[side] === source && isCurrent?.() !== false,
       onMounted() {
         state.compare.graphs[side] = graph;
         state.compare.scenes[side] = scene;

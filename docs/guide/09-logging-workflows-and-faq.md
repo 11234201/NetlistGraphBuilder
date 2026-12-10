@@ -83,12 +83,12 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 3. 点击 `Save`，确认同类型实例全部更新且来源变为 `user-config`。
 4. 通过 `Settings → Cell Config → Export definitions` 导出 JSON，供团队成员导入或通过 `--cell-config` 传入启动脚本。
 
-### 4. 手工微调原理图并保存为 Golden 复盘
+### 4. Debug 手工微调与 Golden 复盘
 
-1. 点击上下文栏 `Adjust` 进入校准模式。
+1. 调试时在 URL 显式加入 `?debug=1`（已有查询参数则追加 `&debug=1`）并重新加载，点击 `Debug: Adjust` 进入校准模式。默认页面关闭编辑。
 2. 拖拽调整节点位置，或在 `Inspector → Adjust` 修改尺寸/属性/引脚方向，释放鼠标检查局部重布线。
-3. 再次点击 `Adjust` 退出校准，通过 `File → Save Golden` 导出 `.json` 快照。
-4. 日后复盘时先加载同一份网表，再通过 `File → Load Golden…` 恢复视图、路径查询与兼容的微调坐标；旧投影或不可安全布线的坐标按 [Golden 升级规则](#timingcompare-与-golden) 迁移。
+3. 再次点击 `Debug: Adjust` 退出校准，通过 `File → Save Golden` 导出 `.json` 快照。
+4. 普通模式同样可以复盘：先加载同一份网表，再通过 `File → Load Golden…` 恢复视图、路径查询与兼容的微调坐标；旧投影或不可安全布线的坐标按 [Golden 升级规则](#timingcompare-与-golden) 迁移。
 
 ### 5. 对比优化前后的两个模块（Resyn vs. Flex）
 

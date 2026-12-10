@@ -1,3 +1,4 @@
+import { debugEditingUrl } from "./debug_editing_helpers.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -42,7 +43,7 @@ await runBrowserTest(async ({ browser, url }) => {
       }
     ` });
   });
-  await page.goto(url);
+  await page.goto(debugEditingUrl(url));
   const canvas = page.locator("#schematicMount");
   const selection = page.locator("#inspectorPanel");
   const family = (mount, kind) => mount.locator(`[data-operator-family="${kind}"]`);

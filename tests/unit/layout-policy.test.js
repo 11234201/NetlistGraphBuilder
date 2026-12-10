@@ -8,8 +8,8 @@ import {
   snapLayoutSpacingValue
 } from "../../src/layout/layoutPolicy.js";
 
-test("default routing channels use 24-pixel lane spacing", () => {
-  assert.equal(DEFAULT_LAYOUT_POLICY.spacing.wireLanePitch, 24);
+test("default layout policy excludes retired wire spacing", () => {
+  assert.equal(DEFAULT_LAYOUT_POLICY.spacing.wireLanePitch, undefined);
   assert.equal(DEFAULT_LAYOUT_POLICY.spacing.fanoutX, 292);
   assert.equal(DEFAULT_LAYOUT_POLICY.spacing.focusedFanoutX, 544);
   assert.equal(DEFAULT_LAYOUT_POLICY.spacing.focusedTreeGroupGap, 512);
@@ -19,9 +19,9 @@ test("default routing channels use 24-pixel lane spacing", () => {
 
 test("direct spacing values snap to the nearest configured step", () => {
   assert.equal(LAYOUT_SPACING_STEP, 4);
-  assert.equal(snapLayoutSpacingValue(29, LAYOUT_SPACING_LIMITS.wireLanePitch), 28);
-  assert.equal(snapLayoutSpacingValue(30, LAYOUT_SPACING_LIMITS.wireLanePitch), 32);
-  assert.equal(snapLayoutSpacingValue(2, LAYOUT_SPACING_LIMITS.wireLanePitch), 4);
+  assert.equal(snapLayoutSpacingValue(29, LAYOUT_SPACING_LIMITS.cellSpacing), 28);
+  assert.equal(snapLayoutSpacingValue(30, LAYOUT_SPACING_LIMITS.cellSpacing), 32);
+  assert.equal(snapLayoutSpacingValue(2, LAYOUT_SPACING_LIMITS.cellSpacing), 4);
   assert.equal(snapLayoutSpacingValue(319, LAYOUT_SPACING_LIMITS.cellSpacing), 320);
   assert.equal(snapLayoutSpacingValue("invalid", LAYOUT_SPACING_LIMITS.cellSpacing, 4, 24), 24);
 });
@@ -43,7 +43,7 @@ test("layout policy normalizes numeric values without mutating its input", () =>
   };
   const policy = normalizeLayoutPolicy(input);
 
-  assert.equal(policy.spacing.wireLanePitch, 32);
+  assert.equal(Object.hasOwn(policy.spacing, "wireLanePitch"), false);
   assert.equal(policy.spacing.cellSpacing, LAYOUT_SPACING_LIMITS.cellSpacing[1]);
   assert.equal(policy.spacing.cellPinPitch, LAYOUT_SPACING_LIMITS.cellPinPitch[1]);
   assert.equal(policy.spacing.branchBandSize, LAYOUT_SPACING_LIMITS.branchBandSize[1]);
@@ -75,7 +75,7 @@ test("legacy layout options pass through the same policy limits", () => {
     branchAwareLanes: false
   });
 
-  assert.equal(policy.spacing.wireLanePitch, LAYOUT_SPACING_LIMITS.wireLanePitch[0]);
+  assert.equal(Object.hasOwn(policy.spacing, "wireLanePitch"), false);
   assert.equal(policy.spacing.cellSpacing, LAYOUT_SPACING_LIMITS.cellSpacing[0]);
   assert.equal(policy.spacing.compactX, LAYOUT_SPACING_LIMITS.compactX[1]);
   assert.equal(policy.features.branchAwareLanes, false);

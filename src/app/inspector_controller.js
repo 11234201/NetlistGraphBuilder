@@ -20,11 +20,12 @@ import { renderAdjustPanel, bindAdjustPanel } from "../ui/adjustPanel.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
 import { createNetlistNetInspection, createNetlistPortInspection, findPositionedInspectionNode } from "./netlist_object_inspection.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
+import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis,
-  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, openProjectedNode, focusOverviewGlue }) {
+  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, openProjectedNode, focusOverviewGlue, debugEditing = DISABLED_DEBUG_EDITING }) {
   const readFullGraph = (side) => side ? state.compare.fullGraphs[side] || state.compare.graphs[side] : state.fullGraph || state.graph;
   const readDisplayGraph = (side) => side ? state.compare.graphs[side] : state.graph;
   const portInspection = createNetlistPortInspection({ readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails: () => elements.details,
@@ -124,7 +125,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     const choices = getTimingBadgeChoices(node, state.compare.timingBadgeChoices[side], timingKey);
     const inspection = inspectSelectedNode(node, side);
     const missing = missingCellTimingDetails(node, state.compare.graphs[side]?.timingSummary);
-    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node, side))}${renderTimingPanel(node, choices, missing)}${renderAdjustPanel(adjustable, state.calibrationMode && Boolean(adjustable))}`;
+    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node, side))}${renderTimingPanel(node, choices, missing)}${renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable))}`;
     bindObjectDetailsPanel(elements.details, inspection);
     bindCompareSelectionControls(side, node, missing, adjustable);
   }
@@ -149,11 +150,11 @@ export function createInspectorController({ state, elements, services, netRoutin
         services.renderCompareGraphs();
       }
     });
-    if (adjustable) bindAdjustPanel(elements.details, adjustable, state.calibrationMode, compareAdjustHandlers(side, adjustable));
+    if (adjustable) bindAdjustPanel(elements.details, adjustable, debugEditing.isActive(state.calibrationMode), compareAdjustHandlers(side, adjustable));
   }
   function compareAdjustHandlers(side,node) {
     const instance = services.getNodeInstance(node);
-    return {
+    return debugEditing.guardHandlers(() => state.calibrationMode, {
       onSizeChange: (size) => {
         services.updateCompareOverrides(side, (overrides) => overrides.nodeSizes.set(node.id, {
           width: services.clamp(Number(size.width), 24, 420),
@@ -193,7 +194,7 @@ export function createInspectorController({ state, elements, services, netRoutin
         if (instance) services.updateCompareOverrides(side, (overrides) => delete overrides.graphOverrides.cellPinDirections[instance]);
         services.renderCompareGraphs();
       }
-    };
+    });
   }
 
   function focusCompareSelection(kind, name, localOnly = false) {
@@ -252,7 +253,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     const timingChoices = getTimingBadgeChoices(node, state.timingBadgeChoices, timingKey);
     const inspection = inspectSelectedNode(node);
     const missing = missingCellTimingDetails(node, state.graph?.timingSummary);
-    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node))}${renderTimingPanel(node, timingChoices, missing)}${renderAdjustPanel(adjustable, state.calibrationMode && Boolean(adjustable))}`;
+    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node))}${renderTimingPanel(node, timingChoices, missing)}${renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable))}`;
     bindObjectDetailsPanel(elements.details, inspection);
     bindSelectionControls(node, missing, adjustable);
   }
@@ -312,11 +313,11 @@ export function createInspectorController({ state, elements, services, netRoutin
       }
     });
 
-    if (adjustable) bindAdjustPanel(elements.details, adjustable, state.calibrationMode, singleAdjustHandlers(adjustable));
+    if (adjustable) bindAdjustPanel(elements.details, adjustable, debugEditing.isActive(state.calibrationMode), singleAdjustHandlers(adjustable));
   }
   function singleAdjustHandlers(node) {
     const instance = services.getNodeInstance(node);
-    return {
+    return debugEditing.guardHandlers(() => state.calibrationMode, {
       onSizeChange: (size) => updateNodeSize(node.id, size),
       onResetSize: () => {
         services.updateSingleOverrides((overrides) => overrides.nodeSizes.delete(node.id));
@@ -337,7 +338,7 @@ export function createInspectorController({ state, elements, services, netRoutin
         rerenderPreservingView(node.id);
         services.setStatus(`${node.label}: pin directions reset`);
       }
-    };
+    });
   }
 
   function editNodeOverride(side, node, operation, ...args) {
@@ -356,6 +357,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function updateNodeSize(nodeId, size) {
+    if (!debugEditing.isActive(state.calibrationMode)) return;
     const node = state.graph?.nodes.find((item) => item.id === nodeId);
     if (!node) {
       return;
@@ -376,6 +378,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function updateNodeProperty(nodeId, property, value) {
+    if (!debugEditing.isActive(state.calibrationMode)) return;
     const node = state.graph?.nodes.find((item) => item.id === nodeId);
     if (!node || !services.isEditableNodeProperty(property)) {
       return;
@@ -392,6 +395,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function updateCellPinDirection(node, pinName, direction) {
+    if (!debugEditing.isActive(state.calibrationMode)) return;
     const instance = services.getNodeInstance(node);
     if (!instance || (direction !== "input" && direction !== "output")) {
       return;

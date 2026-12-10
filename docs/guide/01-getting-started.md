@@ -116,7 +116,7 @@ python3 -u tools/serve.py
   - 全局 `Search` 框、当前源徽标（`Sample` 或文件名）、同页多份 AIG 图选择器（`Active AIG graph`）、配对页号（如 `p1`）、`Compare` / `Single` 切换按钮与 `?` 帮助弹窗。
 - **上下文工具栏（Contextbar）**：
   - 左侧 `Navigator` 显隐开关、视图历史 `←` / `→` 按钮、当前模块/实例路径标题与视图模式徽标。
-  - `Whole` / `Focused` 切换、`Show Path` 开关、`Fit view`、`Adjust` 手工校准开关。
+  - `Whole` / `Focused` 切换、`Show Path` 开关、`Fit view`；显式开启 Debug 后才显示 `Debug: Adjust`。
   - 右侧当前选中对象摘要（点击可快速展开 Inspector）与 `Inspector` 显隐开关。
 - **条件工具栏（画布上方）**：
   - Compare 模式下显示 A/B 配置行（模块选择器、`A files` / `B files`、`Apply`、`Split`、`Sync & cone`）。
@@ -127,7 +127,7 @@ python3 -u tools/serve.py
   - AIG 模式：`Design`、`Objects`、`Names`（存在 BLIF 名称映射时显示）、`Analysis`、`Path`。
 - **Inspector（右侧详情面板）**：
   - 顶部固定展示对象摘要（完整名称、复制按钮、Single / Compare A/B 来源），并提供 `Zoom to selection`、`Add to Focused`、`Replace roots` 及 Show Path 快捷添加按钮。
-  - 网表模式五页签：`Connections`、`Attributes`、`Analysis`、`Timing`、`Adjust`；底部 `Edit cell type…` 打开类型级 `Cell Config` 编辑器。
+  - 网表模式默认四页签：`Connections`、`Attributes`、`Analysis`、`Timing`；Debug Adjust 开启后追加 `Adjust`；底部 `Edit cell type…` 打开类型级 `Cell Config` 编辑器。
   - AIG 模式三页签：`Connections`、`Analysis`、`Source`。
 - **中央主画布**：渲染当前模块的交互式 SVG 原理图，或在 Compare 模式下分屏展示 A/B 两侧画布。
 - **底部状态栏**：显示最新操作状态、当前布局 provider，以及带计数的 `Diagnostics` 与 `Log` 抽屉开关。

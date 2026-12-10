@@ -1,3 +1,4 @@
+import { debugEditingUrl } from "./debug_editing_helpers.mjs";
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -43,7 +44,7 @@ try {
    && Boolean(document.querySelector('#rightSchematicMount [data-node-id="cell:u_alt_upstream"]'))===hasUpstream;
  },{depth,hasUpstream});
  page.on('pageerror',error=>errors.push(error.message));page.on('worker',()=>workers++);
- await page.goto(url);
+ await page.goto(debugEditingUrl(url));
  try { await page.locator('#schematicMount svg').waitFor({timeout:30000}); }
  catch (error) { throw new Error(`${error.message}\nPage errors: ${errors.join(' | ')}`); }
 

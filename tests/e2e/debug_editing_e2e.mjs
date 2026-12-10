@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { runBrowserTest, createOfflineReleaseTestServer } from "./browser_test_session.mjs";
+import { debugEditingUrl } from "./debug_editing_helpers.mjs";
+
+const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const source = "module top(input a,output y); BUF u(.A(a),.Y(y)); endmodule\n" +
+  "module peer(input a,output y); BUF v(.A(a),.Y(y)); endmodule";
+const file = (name, value) => ({ name, mimeType: "text/plain", buffer: Buffer.from(typeof value === "string" ? value : JSON.stringify(value)) });
+
+const report = await runBrowserTest(async ({ browser, url }) => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, acceptDownloads: true });
+  const errors = [], queue = [], pending = new Map();
+  let sequence = 0;
+  page.on("pageerror", error => errors.push(error.message));
+  // Exercise the real page command boundary and its logger with a deterministic host queue.
+  await page.route("**/__ngb/workbench", async route => {
+    const body = route.request().postDataJSON();
+    let response = {};
+    if (body.op === "join") response = { page: "p1", resume: "debug-test", connection: "c1" };
+    else if (body.op === "poll") response = { job: queue.shift() };
+    else if (body.op === "grant") response = { granted: true };
+    else if (body.op === "ack") {
+      pending.get(body.id)?.(body);
+      pending.delete(body.id);
+    }
+    await route.fulfill({ json: response });
+  });
+  async function command(name, args = [], opts = {}) {
+    const id = `debug:${++sequence}`;
+    let timer;
+    try {
+      return await Promise.race([
+        new Promise(resolve => { pending.set(id, resolve); queue.push({ id, name, args, opts }); }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`Command timed out: ${name}`)), 15000); })
+      ]);
+    } finally { clearTimeout(timer); }
+  }
+  async function click(selector) {
+    const control = page.locator(selector);
+    for (const menu of await control.locator("xpath=ancestor::details").all())
+      if (!await menu.evaluate(element => element.open)) await menu.locator(":scope > summary").click();
+    await control.click();
+  }
+  async function downloadedText(selector) {
+    const pendingDownload = page.waitForEvent("download");
+    await click(selector);
+    let text = "";
+    for await (const chunk of await (await pendingDownload).createReadStream()) text += chunk.toString("utf8");
+    return text;
+  }
+  const save = async () => JSON.parse(await downloadedText("#saveGoldenButton"));
+  const ordinary = new URL(url);
+  ordinary.hash = "ngb=debug-tests";
+  await page.goto(ordinary.href);
+  await page.locator("#remotePageLabel").filter({ hasText: "p1" }).waitFor();
+  await page.locator("#fileInput").setInputFiles(file("debug.v", source));
+  const cell = page.locator('#schematicMount [data-node-id="cell:u"]');
+  await cell.waitFor();
+  assert.equal(await page.locator("[data-debug-editing]").isVisible(), false);
+  assert.equal(await page.locator("#adjustLayoutButton").isDisabled(), true);
+  assert.equal(await page.locator('[id^="wireSpacing"]').count(), 0);
+  await cell.click();
+  assert.equal(await page.locator('[data-inspector-tab="adjust"]').count(), 0);
+  for (const [name, args] of [["adjust mode", ["on"]], ["adjust size", ["cell:u", "125", "65"]]])
+    assert.equal((await command(name, args)).error.code, "DEBUG_REQUIRED");
+  await page.locator("#compareButton").click();
+  await page.locator("#statusBar").filter({ hasText: /Compare ready/ }).waitFor();
+  assert.equal((await command("adjust move", ["cell:u", "100", "100"], { side: "A" })).error.code, "DEBUG_REQUIRED");
+  const rejected = await command("adjust size", ["cell:v", "125", "65"], { side: "B" });
+  assert.equal(rejected.error.code, "DEBUG_REQUIRED");
+  const before = await page.locator("#compareMount").innerHTML();
+  await command("adjust mode", ["on"]);
+  assert.equal(await page.locator("#compareMount").innerHTML(), before);
+
+  if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await click("#toggleProcessLogButton");
+  const entry = page.locator("#processLogList li").filter({ hasText: rejected.id }).last();
+  await entry.locator("summary").click();
+  const details = JSON.parse(await entry.locator("details[open] pre").innerText());
+  assert.equal(details.code, "DEBUG_REQUIRED");
+  assert.equal(details.operation, "adjust size");
+  assert.equal(details.side, "B");
+  assert.ok(details.documentId);
+  assert.match(details.error.stack, /requireEnabled/);
+  const rows = (await downloadedText("#exportProcessLogButton")).trim().split("\n").map(JSON.parse);
+  assert.deepEqual(rows.filter(row => row.details?.requestId === rejected.id).map(row => row.details), [details]);
+  await click("#closeProcessLogButton");
+  await click("#exitCompareButton");
+  await cell.waitFor();
+
+  await page.goto(debugEditingUrl(url));
+  await cell.waitFor();
+  assert.equal(await page.locator("[data-debug-editing]").isVisible(), true);
+  assert.equal(await page.locator("#adjustLayoutButton").isEnabled(), true);
+  assert.equal((await command("adjust size", ["cell:u", "125", "65"])).error.code, "ADJUST_DISABLED");
+  await page.locator("#adjustLayoutButton").click();
+  const beforeDrag = await save();
+  await click("#fileMenu > summary");
+  const dragBox = await cell.boundingBox();
+  await page.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(dragBox.x + dragBox.width / 2 + 64, dragBox.y + dragBox.height / 2 + 32, { steps: 3 });
+  assert.equal(await page.locator("#canvas").evaluate(element => element.classList.contains("is-node-dragging")), true);
+  assert.equal((await command("adjust mode", ["off"])).error, undefined);
+  assert.equal(await page.locator("#canvas").evaluate(element => element.classList.contains("is-node-dragging")), false);
+  await page.mouse.up();
+  assert.equal((await command("adjust mode", ["on"])).error, undefined);
+  assert.deepEqual((await save()).nodes, beforeDrag.nodes);
+  await click("#fileMenu > summary");
+  await cell.click();
+  await page.locator('[data-inspector-tab="adjust"]').click();
+  const initialWidth = await cell.locator(".node-shape").evaluate(element => element.getBBox().width);
+  await page.locator("#nodeWidthInput").fill("125");
+  await page.waitForFunction(before => document.querySelector("#nodeWidthInput")?.value === "125" &&
+    document.querySelector('#schematicMount [data-node-id="cell:u"] .node-shape')?.getBBox().width !== before, initialWidth);
+  const caption = await command("adjust property", ["cell:u", "label", "saved debug label"]);
+  assert.equal(caption.error, undefined);
+  await page.evaluate(async () => {
+    const { registerCanvasGesture } = await import("/src/ui/canvas_gesture_lifecycle.js");
+    registerCanvasGesture(document.querySelector("#canvas"), () => {
+      throw new Error("Injected Adjust cancellation failure", { cause: new Error("original gesture failure") });
+    });
+  });
+  assert.equal((await command("adjust mode", ["off"])).error.code, "COMMAND_FAILED");
+  if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await click("#toggleProcessLogButton");
+  const cancellation = page.locator("#processLogList li").filter({ hasText: "adjust.gesture-cancel-failed" });
+  assert.equal(await cancellation.count(), 1);
+  await cancellation.locator("summary").click();
+  const cancellationDetails = JSON.parse(await cancellation.locator("details[open] pre").innerText());
+  assert.equal(cancellationDetails.operation, "adjust.mode");
+  assert.equal(cancellationDetails.view, "single");
+  assert.ok(cancellationDetails.documentId);
+  assert.match(cancellationDetails.error.errors[0].stack, /Injected Adjust cancellation failure/);
+  assert.equal(cancellationDetails.error.errors[0].cause.message, "original gesture failure");
+  const cancellationRows = (await downloadedText("#exportProcessLogButton")).trim().split("\n").map(JSON.parse);
+  assert.deepEqual(cancellationRows.filter(row => row.details?.code === "adjust.gesture-cancel-failed").map(row => row.details), [cancellationDetails]);
+  await click("#closeProcessLogButton");
+  assert.equal((await command("adjust mode", ["on"])).error, undefined);
+  const golden = await save();
+  assert.equal(golden.nodes.find(node => node.id === "cell:u").width, 125);
+  golden.layoutOptions.layoutPolicy.spacing.wireLanePitch = 44;
+
+  await page.goto(url);
+  await cell.waitFor();
+  assert.equal(await page.locator("[data-debug-editing]").isVisible(), false);
+  await page.locator("#goldenInput").setInputFiles(file("old-debug.json", golden));
+  await page.locator("#statusBar").filter({ hasText: /Loaded Golden old-debug.json/ }).waitFor();
+  assert.equal(await page.locator('[data-inspector-tab="adjust"]').count(), 0);
+  assert.equal((await command("adjust mode", ["on"])).error.code, "DEBUG_REQUIRED");
+  const restored = await save();
+  assert.deepEqual(restored.nodes, golden.nodes);
+  assert.equal(restored.layoutOptions.graphOverrides.nodeProperties["cell:u"].label, "saved debug label");
+  assert.equal(Object.hasOwn(restored.layoutOptions.layoutPolicy.spacing, "wireLanePitch"), false);
+  await click("#resetLayoutButton");
+  await page.waitForFunction(width => Math.abs((document.querySelector('#schematicMount [data-node-id="cell:u"] .node-shape')?.getBBox().width ?? Infinity) - width) < 0.01,
+    initialWidth);
+  const reset = await save();
+  assert.deepEqual(reset.layoutOptions.graphOverrides.nodeProperties, {});
+  assert.notEqual(reset.nodes.find(node => node.id === "cell:u").width, 125);
+  assert.deepEqual(errors, []);
+  return { defaultEditing: "blocked", debugEditing: "passed", cancelledDrag: "passed", compareIsolation: "passed", logDetailsAndJsonl: "passed", oldGolden: "passed" };
+}, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
+console.log(JSON.stringify(report));

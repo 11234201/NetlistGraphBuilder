@@ -41,7 +41,7 @@ function wholePortSelection() {
   return { state, services, session };
 }
 
-for (const spacing of ["cellSpacing", "wireLanePitch"]) {
+for (const spacing of ["cellSpacing"]) {
   test(`${spacing} retains a whole-port selection represented by one visible bit`, () => {
     const { state, services, session } = wholePortSelection();
     createPresentationController({ state, elements: {}, services }).commitLayoutSpacing(spacing, 12);

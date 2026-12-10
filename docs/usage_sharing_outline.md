@@ -102,7 +102,7 @@ flowchart TD
 | --- | --- | --- |
 | **左侧 Navigator** | 选范围、看统计、进分析 | `Hierarchy`：切换模块与浏览子模块层次树；`Design`：查看当前模块单元总数、门类型分布、估算逻辑深度与最大扇出；预告 `Analysis`（重收敛）和 `Path`（路径级数） |
 | **中央画布** | 看结构、选对象 | 滚轮缩放、拖拽平移、`Fit view` 一键适配；单击选中单元/端口/线网高亮其关联连接（拖拽平移不会取消高亮，点空白处取消）；顺带提顶部 `←` / `→`（`Ctrl+Z` / `Ctrl+Y`）支持视图历史回退 |
-| **右侧 Inspector** | 看选中对象的详情 | `Connections`：查看驱动（driver）、负载（load）及跨层次父层连接，点击条目可直接跳转并居中；`Attributes`：查看单元推断来源与 Verilog 注释属性；预告 `Timing` 与 `Adjust` |
+| **右侧 Inspector** | 看选中对象的详情 | `Connections`：查看驱动（driver）、负载（load）及跨层次父层连接，点击条目可直接跳转并居中；`Attributes`：查看单元推断来源与 Verilog 注释属性；查看 `Timing`；`Adjust` 仅在 Debug 激活后显示 |
 | **顶部搜索与布局控制** | 找对象、腾空间 | 顶部搜索框（快捷键 `/`）支持按 module / port / net / instance / cell type 搜索；选中后按 `F` 居中放大；点击面板 `Hide` 或顶栏 `Navigator` / `Inspector` 开关可隐藏左右栏，让画布占满宽度（不触发重排） |
 
 ### 现场演示步骤
@@ -151,13 +151,13 @@ flowchart TD
    - `Show aliases`：控制是否把 `assign` 别名连线显式画出来（预告在 `compare_demo_Flex` 的 `assign y = result` 上最直观）。
 2. **调整布局与间距（`Settings → Layout`）**：
    - 说明默认引擎是 `AnchorLayered`（失败时自动按 `AnchorLayered → ELK → Simple` 降级，全部离线）。
-   - 演示 `Cell spacing` / `Wire spacing` 可滑动或直接输数字微调疏密；强调高扇出（≥8）会自动插入 `Fanout hubs` 减少平行长线。
+   - 演示 `Cell spacing` 可滑动或直接输数字微调疏密；强调高扇出（≥8）会自动插入 `Fanout hubs` 减少平行长线。
 3. **改善单元识别（`Settings → Liberty` & `Cell Config`）**：
    - `Liberty`：有工艺库时可在此加载 `.lib`，利用库里的引脚方向与布尔 `function` 提高识别准确度；无库也不影响浏览。
    - `Cell Config`：遇到私有/冷门单元显示为黑盒时，可手工补充门类型与引脚方向，并支持 JSON 导出分享给团队。
 4. **两条实用的读图小技巧**：
    - **指定 Net 不布线**：选中 `clk`、`reset` 等满屏飞线，在 `Inspector → Connections → Net routing` 取消勾选 `Route net`；强调**只隐藏几何走线，不破坏连接关系与逻辑锥追踪**。
-   - **`Adjust` 手工微调**：需要截图汇报时可进入 `Adjust` 拖拽节点微调位置，松手后仅局部重布关联导线；用 `Layout → Reset view overrides` 一键还原。
+   - **Debug `Adjust` 调试**：以 `?debug=1` 打开页面后可进入 `Debug: Adjust` 拖拽节点微调位置，松手后仅局部重布关联导线；用 `Layout → Reset view overrides` 一键还原。
 
 ### 现场演示步骤
 
@@ -285,7 +285,7 @@ flowchart TD
 
 1. **导出与快照**：
    - **Export SVG**（`File → Export & snapshots → Export SVG`）：导出带内嵌样式的独立 SVG，适合贴进文档、PPT 或发给同事评审；Show Path 报告也会附带在导出结果中（Compare 单侧可在 `Path information` 内导出该侧 SVG）。
-   - **Layout Golden**（`Save Golden` / `Load Golden…`）：保存 Netlist Single 工作区的布局、手动 `Adjust` 微调、Focused 深度与路径查询（v4），下次加载同一网表时自动校验指纹并无损恢复。
+   - **Layout Golden**（`Save Golden` / `Load Golden…`）：保存 Netlist Single 工作区的布局、旧存档或 Debug `Adjust` 微调、Focused 深度与路径查询（v4），下次加载同一网表时自动校验指纹并无损恢复。
    - 顺带提一句：同一浏览器标签页刷新会自动通过 `sessionStorage` 恢复当前状态，不用担心误刷新丢失现场。
 2. **异常排错入口**：
    - 指一下底部状态栏的 `Diagnostics` 与 `Log`（Process Log）：导入失败、语法告警或时序漏配时，在这里按 Phase/Level 查看明细，并可一键导出脱敏 JSONL 日志反馈问题。
@@ -300,5 +300,5 @@ flowchart TD
 - **主案例贯穿到底**：第 3–9 节尽量只用 `two_equivalent_style_modules.v` + `compare_demo_timing.txt`，避免频繁换文件打断听众注意力。
 - **先抛问题，再点按钮**：每个功能前先说一句具体问题（如“为什么 `y` 违例了？”“从 `a` 到 `y` 有几级？”），再操作界面给出答案。
 - **层层递进**：先单对象再多对象、先 Single 再 Compare、先 Netlist 再 AIG，让听众始终在复用前面刚学会的操作。
-- **时间紧张时的裁剪策略**：必讲 1、2、3、4、5、7、8、9 与 10 的基础部分；把 SSH 远程工作台、`ngb.tcl`、复杂 STA/Level 格式细节、`Cell Config` 完整配置和 `Adjust` 手工微调留到会后问答。
+- **时间紧张时的裁剪策略**：必讲 1、2、3、4、5、7、8、9 与 10 的基础部分；把 SSH 远程工作台、`ngb.tcl`、复杂 STA/Level 格式细节、`Cell Config` 完整配置和 Debug `Adjust` 调试留到会后问答。
 - 演示示例来源与构造说明见 [examples 说明](../examples/README.md)；所有教学 Timing / Level 数值仅用于演示操作与显示机制。

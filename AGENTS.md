@@ -42,6 +42,16 @@ ordinary local fixes do not require every stage plan. All constraints below rema
   `src/layout/providerDefaults.js`, report the selected provider, and preserve explicit active
   provider overrides.
 
+## Debug editing (2026-12-10)
+
+- Adjust, node dragging/resizing, instance properties and pin-direction editing are Debug-only.
+  Enable explicitly with `?debug=1`; normal pages default to disabled. Do not persist or restore this
+  capability from Session/Golden, and gate remote `adjust` commands as well as UI/controller entry points.
+- Preserve shared positioned routing, automatic bus Join placement, and old Session/Golden overrides.
+  Golden, SVG export, Reset view overrides, Route net and Cell Config retain their independent roles.
+- Wire spacing is retired: remove active controls/commands and ignore legacy `wireLanePitch` input
+  at policy normalization. Cell spacing remains supported.
+
 ## Layout and performance invariants
 
 - Layout and routing results must not depend on parser statement order or raw node/edge array order.

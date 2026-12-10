@@ -1,7 +1,7 @@
 import { LAYOUT_SPACING_LIMITS, snapLayoutSpacingValue } from "../layout/layoutPolicy.js";
 
 export function syncSpacingControls(elements, spacing) {
-  for (const [prefix, key] of [["wire", "wireLanePitch"], ["cell", "cellSpacing"]]) {
+  for (const [prefix, key] of [["cell", "cellSpacing"]]) {
     const [minimum, maximum] = LAYOUT_SPACING_LIMITS[key];
     const value = String(Math.max(minimum, Math.min(maximum, spacing[key])));
     elements[`${prefix}SpacingInput`].value = value;

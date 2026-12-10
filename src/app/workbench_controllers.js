@@ -57,6 +57,7 @@ import { writeProcessLogSafely } from "./processLog.js";
 import { createCanvasViewportHost } from "../render/canvas/canvas_viewport_host.js";
 import { reportWorkspaceRenderFailure } from "./workspace_render_failure.js";
 import { bindHierarchyOverviewControls } from "../ui/hierarchy_overview_controls.js";
+import { createDebugEditing } from "./debug_editing.js";
 
 export function createViewSessionBridges(state, sessions, onDispatch) {
   const options = { state, sessions, onDispatch, getDocumentId: () => state.document?.documentId || null };
@@ -66,6 +67,7 @@ export function createViewSessionBridges(state, sessions, onDispatch) {
 // Declarative composition. Each adapter owns its explicit legacy capabilities.
 export function createWorkbenchControllers({ state, getElements, services, routeAction = (_name, action, args) => action(...args) }) {
   const actions = Object.create(null);
+  const debugEditing = createDebugEditing(() => getElements().canvas?.ownerDocument?.location?.search || "");
   let structure, pathCommand;
   const mountFor = side => {
     const elements = getElements();
@@ -82,7 +84,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
   }
   function scheduleAdjustedDrag({ target, graph, isCurrent, commit, preview }) {
     const request = services.renderGeneration.current();
-    const current = () => request.isCurrent() && isCurrent();
+    const canEdit = debugEditing.capture(() => state.calibrationMode);
+    const current = () => canEdit() && request.isCurrent() && isCurrent();
     const context = { ...readViewportData(target).context, moduleName: graph.moduleName,
       provider: graph.layoutProvider, requestId: request.id, outcome: "retained-workspace" };
     actions.runAfterNextPaint(async () => {
@@ -220,6 +223,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
     structure?.refresh(mount);
   }
   const wire = (owner, factory, ports) => factory({
+    ...(["canvas", "compare-canvas", "inspector", "golden"].includes(owner) ? { debugEditing } : {}),
     state: createLegacyPort(() => state, ports.state, {
       writable: true,
       readOnly: [...SINGLE_NAVIGATION_FIELDS, ...SINGLE_VIEW_STATE_FIELDS],
@@ -459,7 +463,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
     logTiming:(view,details,job) => writeTimingLog(services.logProcess,"info","Cell timing details",{
       operation:job.name, code:"timing.inspect-cell",requestId:job.id,documentId:view.documentId,side:view.side,...details})
   });
-  actions.createRemoteNavigation = extra => createNavigationPort({ state, getElements, actions, netRouting, renderCompletion,
+  actions.createRemoteNavigation = extra => createNavigationPort({ state, getElements, actions, netRouting, renderCompletion, debugEditing,
     readSelection:side => services.compareViewSessions.readState(side).selectedObjectRef, ...extra });
   return Object.freeze(actions);
 }

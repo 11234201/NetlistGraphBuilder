@@ -18,6 +18,7 @@ export function createPresentationController({ state, elements, services }) {
   }
 
   function commitLayoutSpacing(key, value) {
+    if (key !== "cellSpacing") throw Object.assign(new Error("Only cell spacing is supported"), { code: "INVALID_ARGUMENT" });
     services.setSingleLayoutPolicy(normalizeLayoutPolicy({
       ...state.layoutPolicy,
       spacing: { ...state.layoutPolicy.spacing, [key]: value }
@@ -26,37 +27,16 @@ export function createPresentationController({ state, elements, services }) {
     services.persistSession();
     if (!state.currentModule) return;
 
-    if (key === "wireLanePitch" && state.compare.active) {
-      services.renderCompareGraphs();
-      services.renderStats();
-      services.setStatus(`Wire spacing: ${value}px`);
-      return;
-    }
-
-    if (key === "cellSpacing") {
-      const selectedNodeId = state.selectedNodeId;
-      const previousTransform = { ...state.transform };
-      rerenderActiveGraph();
-      if (!state.compare.active) {
-        services.setSingleTransform(previousTransform);
-        services.setSelectedNode(selectedNodeId, undefined, retainedSingleNodeSelection(
-          services.singleViewSession, state.fullGraph, state.graph, selectedNodeId));
-        services.applyTransform();
-      }
-      services.setStatus(`Cell spacing: ${value}px`);
-      return;
-    }
-
+    const selectedNodeId = state.selectedNodeId;
     const previousTransform = { ...state.transform };
-    services.renderCurrentModuleGraph();
-    services.setSingleTransform(previousTransform);
-    services.renderStats();
-    services.renderDiagnostics();
-    const selectedNode = state.selectedNodeId;
-    services.setSelectedNode(selectedNode, undefined, retainedSingleNodeSelection(
-      services.singleViewSession, state.fullGraph, state.graph, selectedNode));
-    services.applyTransform();
-    services.setStatus(`Wire spacing: ${value}px`);
+    rerenderActiveGraph();
+    if (!state.compare.active) {
+      services.setSingleTransform(previousTransform);
+      services.setSelectedNode(selectedNodeId, undefined, retainedSingleNodeSelection(
+        services.singleViewSession, state.fullGraph, state.graph, selectedNodeId));
+      services.applyTransform();
+    }
+    services.setStatus(`Cell spacing: ${value}px`);
   }
 
   function commitTimingDisplayPolicy(policy) {
@@ -180,8 +160,8 @@ export const presentationPorts = Object.freeze({
   ],
   services: [
     "applyTransform", "compareViewSessions",
-    "persistSession", "renderCompareGraphs", "renderCurrentModuleGraph", "renderDiagnostics",
-    "renderStats", "setSelectedNode", "setSingleLayoutPolicy", "setSingleTransform",
+    "persistSession", "renderCompareGraphs", "renderCurrentModuleGraph",
+    "setSelectedNode", "setSingleLayoutPolicy", "setSingleTransform",
     "setStatus", "singleViewSession", "syncLayoutSpacingControls"
   ]
 });

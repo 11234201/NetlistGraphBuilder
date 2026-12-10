@@ -224,4 +224,10 @@ set reply [::ngb::Cmd $state --page p1 design add {/work/run/macro cells.v}]
 
 ---
 
+### Debug 编辑命令
+
+页面默认禁止全部 `adjust` 命令，返回 `DEBUG_REQUIRED`，并在 Process Log 保留命令、请求与文档/Compare 侧及原始异常。需要调试时，在目标页面 URL 显式加入 `debug=1` 并重新加载；随后先执行 `adjust mode on`，再使用移动、尺寸、属性或引脚编辑命令。远程命令不能替页面开启 Debug，旧 Session/Golden 也不会开启它。Golden 恢复、SVG 导出、Route net 与 Reset view overrides 继续可用。
+
+`layout spacing` 仅接受 `--cell <值>`；已移除无实际路由消费者的 `--wire`。
+
 > 下一章：[9. Process Log、终端日志、推荐工作流与常见问题](09-logging-workflows-and-faq.md)

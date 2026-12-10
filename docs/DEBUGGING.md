@@ -23,9 +23,13 @@
 | 日志、诊断、存储 | [过程日志架构](ARCHITECTURE.md#过程日志与错误诊断)、[日志开发与验收](SKILLS_AND_RULES.md#7-错误日志开发与验收要求) | [日志使用/导出](guide/09-logging-workflows-and-faq.md)；若改恢复时序，还读工作区边界 |
 | 开发工具、Agent 规则 | [静态依赖门禁](ARCHITECTURE.md#模块边界与静态依赖门禁)、[文档和技能维护](SKILLS_AND_RULES.md) 第 1–4、6 节 | 修改工具的失败边界仍适用日志要求；修改技能按 `skill-creator`；不扩展运行时依赖 |
 
-## 五类常见问题
+## 常见问题
 
 以下是已经核对的定位起点，不表示当前存在这些缺陷，也不保证枚举了全部影响面。表中的源码与测试路径相对仓库根；聚焦命令在仓库根执行。
+
+### debug-editing
+
+普通页面不显示 Adjust 或远程返回 `DEBUG_REQUIRED` 是预期行为。`app/debug_editing.js` 从页面 URL 的显式 `debug=1` 读取能力，`workbench_controllers.js` 为 UI、Single/Compare 控制器与远程命令注入同一对象；Session/Golden 不能授予编辑能力。恢复旧覆盖、自动 bus Join 放置与共享局部路由不受此门禁影响。拒绝命令的原始异常由 `remote_workbench.js` 按原命令 operation、requestId 和文档/side 记录一次；真实浏览器验收为 `npm run test:debug-editing-browser`，包含 Log 详情和 JSONL 导出。
 
 ### compare-search
 
@@ -84,6 +88,7 @@ node --test tests/unit/process-log.test.js tests/unit/process-log-controller.tes
 <!-- context-routes:start -->
 | route | file | symbol | tests |
 | --- | --- | --- | --- |
+| debug-editing | `src/app/debug_editing.js` | `createDebugEditing` | `tests/unit/debug_editing.test.js`, `tests/unit/debug_editing_cancellation.test.js`, `tests/unit/remote_navigation_commands.test.js` |
 | compare-search | `src/app/workbench_search_scope.js` | `createWorkbenchSearchScope` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js` |
 | compare-search | `src/app/compare_search_navigation.js` | `createCompareSearchNavigation` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js` |
 | import-lifecycle | `src/application/import_requests.js` | `createImportRequests` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |

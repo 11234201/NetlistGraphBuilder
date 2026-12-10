@@ -11,7 +11,7 @@ const businessControls = {
   pasteAigButton:"text open",addAigText:"text open",timingInput:"timing open",addTimingInput:"timing add",pasteTimingButton:"text open",
   levelInput:"level open",pasteLevelButton:"text open",goldenInput:"golden load",saveGoldenButton:"golden save",exportSvgButton:"svg export",showAliasesInput:"display aliases",
   fanoutHubsInput:"display hubs",gateSymbolModeSelect:"display symbols",layoutProviderSelect:"layout provider",
-  wireSpacingInput:"layout spacing",cellSpacingInput:"layout spacing",resetLayoutButton:"layout reset-overrides",
+  cellSpacingInput:"layout spacing",resetLayoutButton:"layout reset-overrides",
   timingMetricSelect:"timing metric",timingSlackThresholdInput:"timing threshold",libertyInput:"liberty load",
   clearLibertyButton:"liberty unload",cancelLibertyButton:"liberty cancel",cellConfigInput:"cell-config import",
   exportCellConfigButton:"cell-config export",resetCellConfigButton:"cell-config reset",editCellDefinitionButton:"cell-config edit",

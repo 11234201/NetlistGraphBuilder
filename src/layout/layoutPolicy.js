@@ -5,9 +5,6 @@ export const DEFAULT_LAYOUT_POLICY = Object.freeze({
     y: 88,
     margin: 48,
     topPadding: 160,
-    // Keep parallel net lanes readable at the default zoom. Routing and
-    // congested channel-width calculations consume the same value.
-    wireLanePitch: 24,
     cellSpacing: 8,
     cellPinPitch: 36,
     branchTopY: 80,
@@ -103,7 +100,6 @@ export const LAYOUT_SPACING_LIMITS = Object.freeze({
   y: Object.freeze([24, 400]),
   margin: Object.freeze([8, 200]),
   topPadding: Object.freeze([0, 800]),
-  wireLanePitch: Object.freeze([4, 96]),
   cellSpacing: Object.freeze([4, 320]),
   cellPinPitch: Object.freeze([18, 72]),
   branchTopY: Object.freeze([0, 2000]),
@@ -143,6 +139,8 @@ export function normalizeLayoutPolicy(policy = {}, legacyOptions = {}) {
     ...DEFAULT_LAYOUT_POLICY.spacing,
     ...(policy.spacing || {})
   };
+  // Retired tuning field: accept old Session/Golden input without reviving it.
+  delete spacing.wireLanePitch;
   const features = {
     ...DEFAULT_LAYOUT_POLICY.features,
     ...(policy.features || {})
@@ -223,7 +221,6 @@ function applyLegacySpacing(spacing, options) {
     ["ySpacing", "y"],
     ["margin", "margin"],
     ["topPadding", "topPadding"],
-    ["wireLanePitch", "wireLanePitch"],
     ["cellSpacing", "cellSpacing"],
     ["cellPinPitch", "cellPinPitch"],
     ["branchTopY", "branchTopY"],

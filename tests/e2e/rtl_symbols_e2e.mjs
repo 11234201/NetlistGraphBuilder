@@ -1,3 +1,4 @@
+import { debugEditingUrl } from "./debug_editing_helpers.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -40,7 +41,7 @@ await runBrowserTest(async ({ browser, url }) => {
   page.setDefaultTimeout(20000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto(url);
+  await page.goto(debugEditingUrl(url));
   await page.locator("#cellConfigInput").setInputFiles(file("rtl-cell-config.json", config));
   for (const provider of [DEFAULT_LAYOUT_PROVIDER_ID, "elk-layered"]) {
     for (const [name, source] of [["registers", register("registers") + "\n" + register("peer")], ["gates", gates], ["tristate", tristate]]) {

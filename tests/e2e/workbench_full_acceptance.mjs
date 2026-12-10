@@ -1,3 +1,4 @@
+import { debugEditingUrl } from "./debug_editing_helpers.mjs";
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {once} from "node:events";
@@ -61,7 +62,7 @@ async function ok(...args) {
   return r;
 }
 async function register(page,url) {
-  await page.goto(url);
+  await page.goto(debugEditingUrl(url));
   await page.waitForFunction(()=>/^p\d+/.test(document.getElementById("remotePageLabel")?.textContent),undefined,{timeout:20000});
   return JSON.parse(await page.evaluate(()=>sessionStorage.getItem("ngb.remote.page"))).page;
 }

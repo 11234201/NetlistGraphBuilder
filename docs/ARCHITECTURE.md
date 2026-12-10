@@ -147,7 +147,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - `src/layout/layoutProvider.js` 维护布局引擎注册表并拒绝显式未知 ID。`providerDefaults.js` 提供默认 ID 与本次请求的单次降级目标。`sessionState.js` 单独迁移持久化的旧首选项。
 - `layout(graph, options)` 支持同步返回 `PositionedGraph` 或异步返回 `Promise`；应用编排层统一通过修订号（revision）校验并仅提交最新请求，过期的异步结果绝不会覆盖当前最新视图状态。
 - `src/app/compareWorkspace.js` 负责组合双模块对比（Compare）的图提取、别名规范化、逻辑锥裁剪、布局调用与统计计算，不直接持有 DOM 或全局应用状态。
-- `src/layout/positionedRouting.js` 在自动布局生成的 `PositionedGraph` 之上叠加手动节点位置与尺寸覆盖（overrides），并重新计算引脚坐标、图边界与带障碍物避让的正交（Manhattan）导线路径；在 Adjust 模式拖拽期间直接复用缓存的自动布局结果，不会重复运行自动布局引擎。
+- `src/layout/positionedRouting.js` 在自动布局生成的 `PositionedGraph` 之上叠加手动节点位置与尺寸覆盖（overrides），并重新计算引脚坐标、图边界与带障碍物避让的正交（Manhattan）导线路径；在 Debug Adjust 模式拖拽期间直接复用缓存的自动布局结果，不会重复运行自动布局引擎。
 - `src/render/progressiveSvgRenderer.js` 仅负责将渲染计划（render plan）按帧分批提交至 DOM，不参与任何几何布局或图拓扑分析。
 - Netlist 展示边界按实际 provider 解析交叉策略。AnchorLayered/ELK 的完整物理树及连通分量各自完整的实测森林使用连接点。旧图或连接归属不完整、有歧义的几何使用跨线桥。异网导线按连接点半径裁剪可见 stroke，连续点击路径保持可用。`render/junction_point_index.js` 提供二维静态范围查询，`render/wire_junction_display.js` 惰性产生显示路径。Scene 将同一策略传递给同步与渐进 renderer。
 - 保留的 SVG 跨线桥检测使用共享线段空间索引，严禁退化为全图两两扫描。交互预览可省略装饰，完成态按领域策略恢复全部几何路径、连接点/跨线桥、文本标签与点击热区。
@@ -170,7 +170,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 
 #### 布局策略与各子模块职责边界（Layout Policy & Modules）
 
-- `src/layout/layoutPolicy.js`：拥有命名布局策略（如 `schematic-readable-v1`）并负责在入口边界一次性完成间距与功能开关的数值归一化；下游算法直接消费归一化后的策略，严禁各自编码冲突的默认范围或类型转换。策略将间距参数（`wire lane pitch`、`cell pin pitch`、`branch lane origin/pitch`）与拓扑特征开关（驱动对齐、分支通道、单扇出局部输入）解耦，且仅依赖引脚顺序与节点类别等拓扑特征，绝不按特定测试用例的实例名硬编码。
+- `src/layout/layoutPolicy.js`：拥有命名布局策略（如 `schematic-readable-v1`）并负责在入口边界一次性完成间距与功能开关的数值归一化；下游算法直接消费归一化后的策略，严禁各自编码冲突的默认范围或类型转换。策略将间距参数（`cell spacing`、`cell pin pitch`、`branch lane origin/pitch`）与拓扑特征开关（驱动对齐、分支通道、单扇出局部输入）解耦，且仅依赖引脚顺序与节点类别等拓扑特征，绝不按特定测试用例的实例名硬编码。已退役的 `wireLanePitch` 仅在归一化入口忽略旧配置，不进入现行策略、控件或远程 spacing 命令。
 - `src/layout/nodeGeometry.js`：负责节点尺寸测量、引脚排布、连接点计算与全图外框边界（bounds）计算。
 - `src/layout/nodeOverrides.js`：作为手工节点位置与尺寸覆盖（overrides）的唯一归一化入口，负责集合形态转换、数值合法性校验与尺寸上下限约束。
 - `src/layout/nodePlacementShared.js`：为 Focused 端口顺序组提供确定性排序与空闲区间查找。
@@ -178,7 +178,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - `src/layout/orthogonalRouting.js`：定义引脚侧向接入、端点本体保护、线段冲突判定及路径点规范化。
 - `src/layout/routeCandidateValidation.js`：对候选路径实施正交性、节点避障和端点接入检查。
 - `src/layout/routeLaneCandidates.js`：负责从节点外框与已占用导线边界提取稳定的局部水平通道（Y-lane）候选。
-- `src/layout/localOrthogonalRouter.js` 与 `src/layout/localRouteCandidates.js`：负责 Adjust 模式下的增量局部重布线。按策略顺序惰性生成局部直连、障碍物边缘及外围通道候选，并复用共享打分成本选出最优无冲突正交路径。
+- `src/layout/localOrthogonalRouter.js` 与 `src/layout/localRouteCandidates.js`：负责共享增量局部重布线，同时服务自动 bus Join 放置、旧存档覆盖和 Debug Adjust。按策略顺序惰性生成局部直连、障碍物边缘及外围通道候选，并复用共享打分成本选出最优无冲突正交路径。
 - `src/layout/layoutValidator.js`：负责对最终生成的 `PositionedGraph` 执行权威几何审计，输出稳定的违规代码（violation codes）供测试与 Golden 门禁断言。
 - `src/layout/wireLabelPlacement.js`：唯一的导线文本标签避障与可见性裁决模块；基于显式稳定的边优先级（而非数组原始顺序）执行碰撞检测。
 - `src/layout/spatialIndex.js` 与 `src/layout/routeSegmentIndex.js`：提供动态线段空间索引与静态节点空间索引。空间索引仅用于高效缩小候选集，最终合法性仍由精确几何谓词裁决；`routeSegmentIndex.js` 在入库前附加边归属、线段序号与方向元数据，供渲染器跨线桥、标签避障与增量重布线失效分析共用。
@@ -231,7 +231,7 @@ Netlist Scene 提供惰性的 `readDisplayScene()`。`DisplayScene` 冻结布局
 - `src/ui/workbench_shell_controller.js` 与 `workbench_shell_policy.js`：管理 Navigator/Inspector 的停靠与抽屉、页签、面板宽度、菜单/帮助焦点和搜索快捷键。响应式默认值是纯策略，控制器通过窄接口读写界面偏好及通知视口尺寸变化，不读取完整应用状态或调度布局。
 - `src/ui/workbench_context_controller.js`：通过窄 `readContext` 查询刷新模式/对象/作用域摘要、Compare 待应用状态、Focused 控件可见性和诊断入口，不持有业务状态副本。
 - `src/ui/canvas_resize_controller.js`：面板尺寸变化时保持图中心与阅读比例，合并高频尺寸更新；通过注入的视口提交回调供 Single/Compare 共用，不重建图或调用 provider。
-- `src/ui/inspector_tabs_controller.js`：在保留的 `#selectionDetails` 容器内管理 Connections/Timing/Adjust 页签、完整名称复制和选择变更后的滚动；测量摘要高度并用 ResizeObserver 跟随换行/调宽，使固定摘要下方的页签保持正确偏移。更换摘要或释放控制器时解除观察。`objectDetailsPanel.js` 对连接/层次表按 100 行、关联目标按 20 项分页，只限制 DOM 数量，不截断 inspection 模型；HTML 内容继续由共享转义边界处理。
+- `src/ui/inspector_tabs_controller.js`：在保留的 `#selectionDetails` 容器内管理 Connections/Attributes/Analysis/Timing 页签（Debug Adjust 激活后追加 Adjust）、完整名称复制和选择变更后的滚动；测量摘要高度并用 ResizeObserver 跟随换行/调宽，使固定摘要下方的页签保持正确偏移。更换摘要或释放控制器时解除观察。`objectDetailsPanel.js` 对连接/层次表按 100 行、关联目标按 20 项分页，只限制 DOM 数量，不截断 inspection 模型；HTML 内容继续由共享转义边界处理。
 - `src/ui/timingPanel.js`、`src/ui/adjustPanel.js`、`src/ui/cellDefinitionPanel.js`、`src/ui/objectDetailsPanel.js`、`src/ui/processLogPanel.js`、`src/ui/module_hierarchy_panel.js`：分别负责各功能面板的 HTML 渲染与事件绑定；面板自身不持有全局应用状态，状态变更统一通过注入的窄接口回调或命令触发。
 - `src/ui/html.js`：提供全项目共用的 HTML/SVG 安全字符转义与格式化工具。
 
@@ -249,6 +249,7 @@ Netlist Scene 提供惰性的 `readDisplayScene()`。`DisplayScene` 冻结布局
 - **阶段缓存与提交产物**：`workspaceArtifactCache.js` 采用带容量权重上限的 LRU 缓存复用不可变的全图与自动布局产物；缓存键包含文档、源码指纹、会话、模块、查询、布局引擎及布局策略依赖（排除视口与选中状态）。`ArtifactStore` 则按 session/kind 保存经修订校验后提交的不可变产物，随会话/文档清理；它不是第二个 LRU 阶段缓存。
 - **符号切换**：Single 和 Compare 共用 `Gate symbols` 偏好，`Connections` 按工作区保留。工作区将生效符号几何纳入布局和历史恢复的身份。几何保持一致时复用布局，换边时按现有 provider 调度测量和路由。新的图、Scene 与设置在候选画布准备好后共同发布，Compare 的两侧一同挂载。
 - **共享领域查询与纯数据快照**：`domains/netlist/netlist_view_query.js` 同时服务 `netlistFeature.queryView` 与生产 `moduleWorkspace`，统一 whole/Focused/Search-first 的选择与显示变换；工作区保留缓存、测量、布局与 Scene 编排。`graph_overrides.js` 拥有领域覆盖快照，`contracts/object_ref.js` 拥有引用列表复制；Cell Config 统计和推断在 `cell_definition_query.js`，UI 仅渲染和读取表单。
+- **Debug 编辑能力**：`app/debug_editing.js` 从页面 URL 的显式 `debug=1` 一次性读取能力，默认关闭且不持久化。`workbench_controllers.js` 为 Golden 控件、Single/Compare 拖拽、Inspector 编辑和远程导航注入同一窄能力对象。切换 Adjust 会推进编辑代际并取消画布手势；已排队/挂载中的拖拽及旧 Inspector 回调不会在关闭或重新开启后提交。门禁只控制新增编辑；共享路由与 Session/Golden 已有覆盖恢复不受 Debug 开关影响。远程拒绝保持原异常，由 `remote_workbench.js` 拥有命令日志并记录一次 `DEBUG_REQUIRED`。
 - **应用用例与兼容入口**：`application/adjusted_view.js` 供 Single/Compare 共用自动产物到 Adjust 图与 Scene 的过程，不调用 provider；`view_effects.js` 统一合并命令 effects、拒绝/无变化短路及计算、轻量 UI/viewport、成功后保存的顺序；`focused_view_command.js` 和导航控制器通过该边界贯通 Single/Compare roots、模式/深度、搜索与连接 reveal。无变化请求仍检查产物就绪；在途 Focused 等操作重新绑定当前工作，避免过早使用旧图。手势预览的保存仍延迟到提交边界，Adjust/timing 等领域用例保持各自计算职责。`session_persistence_controller.js` 组合快照 codec 与 `debounced_persistence.js`，只负责保存及失败/恢复通知；`persistSession()` 不修改历史。控制器以 `historyActions` 声明用户操作，事务按同步段捕获嵌套命令，显式绑定的异步回调更新本操作历史项；若同步阶段无变化，首次异步有效变化才追加，保留撤销基线；新操作或历史导航使旧回调失效并走取消收尾。pan/wheel/drag 在手势完成时显式提交，布局完成和选区投影不追加条目。历史恢复同时校验恢复前的请求身份，避免复用过期的 Adjust 图。实施证据见 [架构收敛计划](plans/architecture_refactoring_2026_11.md)。
 - **不可变会话快照與事务化视图历史（`viewHistoryTransaction.js`）**：`ViewSession` 中的策略与手工覆盖均为深冻结的不可变快照（含嵌套 `Map` / `Set`），任何状态修改必须经过 store 命令更新。复合视图操作通过 `viewHistoryTransaction` 在最外层操作完成时一次性提交单条历史快照。
 - **启动协议与持久化边界（`startupController.js` & `src/persistence/`）**：`startupController.js` 通过注入的处理器按序执行 `Cell Config`、网表、时序、目标模块与初始聚焦动作，相关的编解码器统一收敛于 `src/persistence/`。Node.js、Python 与 Windows 启动器仅提供本地回环（`127.0.0.1`）静态资源服务、参数校验与 `/__ngb_startup__.json` 清单传输，绝不在服务端复制前端业务算法。

@@ -1,3 +1,4 @@
+import { debugEditingUrl } from "./debug_editing_helpers.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -176,7 +177,7 @@ await runBrowserTest(async ({ browser, url }) => {
     const page = await browser.newPage({ viewport: { width: 1800, height: 1000 }, deviceScaleFactor: 1, acceptDownloads: true });
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto(url);
+    await page.goto(debugEditingUrl(url));
     const canvas = page.locator("#schematicMount");
     await canvas.locator("svg").waitFor();
     return { page, canvas, errors };

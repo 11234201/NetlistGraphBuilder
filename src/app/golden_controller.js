@@ -1,4 +1,6 @@
 import { writeProcessLogSafely } from "./processLog.js";
+import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
+import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { warnLegacyCollapse } from "./legacy_display_options.js";
 import { pathDisplayBoundaries } from "./show_path_context.js";
 import { sanitizeDownloadFileName } from "../platform/browser_download.js";
@@ -17,7 +19,7 @@ import { retainedSingleNodeSelection } from "./selection_restore.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createGoldenController({ state, elements, services, exportScene = (scene) => scene, markExport = (markup) => markup, validateSavedPath }) {
+export function createGoldenController({ state, elements, services, exportScene = (scene) => scene, markExport = (markup) => markup, validateSavedPath, debugEditing = DISABLED_DEBUG_EDITING }) {
   function exportCurrentSvg(requestedSide, capture = false) {
     const side = state.compare.active && ["left", "right"].includes(requestedSide) ? requestedSide : null;
     if (!side && (state.compare.active || state.compare.singleWorkspaceInvalidated)) {
@@ -53,8 +55,19 @@ export function createGoldenController({ state, elements, services, exportScene 
   }
 
   function toggleCalibrationMode() {
+    if (!debugEditing.enabled) return false;
     state.calibrationMode = !state.calibrationMode;
+    debugEditing.invalidate();
     updateCalibrationControls();
+    try { cancelCanvasGestures(elements.canvas); }
+    catch (error) {
+      writeProcessLogSafely(services.logProcess, "error", "layout", "Could not cancel Adjust gesture", {
+        operation: "adjust.mode", code: "adjust.gesture-cancel-failed", error,
+        documentId: state.document?.documentId, moduleName: state.currentModule?.name,
+        view: state.compare.active ? "compare" : "single"
+      });
+      throw error;
+    }
     services.setStatus(state.calibrationMode ? "Layout calibration mode enabled" : "Layout calibration mode disabled");
   }
 
@@ -73,7 +86,7 @@ export function createGoldenController({ state, elements, services, exportScene 
       }
       services.renderCompareGraphs();
       updateCalibrationControls();
-      services.setStatus("Compare Adjust overrides cleared");
+      services.setStatus("Compare view overrides cleared");
       return;
     }
     if (state.nodePositions.size === 0 && state.nodeSizes.size === 0 && services.countGraphOverrides() === 0) {
@@ -90,7 +103,7 @@ export function createGoldenController({ state, elements, services, exportScene 
     services.setSelectedNode(selectedNode, undefined, retainedSingleNodeSelection(
       services.singleViewSession, state.fullGraph, state.graph, selectedNode));
     services.applyTransform();
-    services.setStatus("Adjust overrides cleared");
+    services.setStatus("View overrides cleared");
   }
 
   function loadLayoutGolden(imported, label) {
@@ -254,9 +267,13 @@ export function createGoldenController({ state, elements, services, exportScene 
   }
 
   function updateCalibrationControls() {
-    elements.canvas.classList.toggle("is-calibrating", state.calibrationMode);
-    elements.adjustLayoutButton.classList.toggle("is-active", state.calibrationMode);
-    elements.adjustLayoutButton.setAttribute("aria-pressed", String(state.calibrationMode));
+    const active = debugEditing.isActive(state.calibrationMode);
+    const debugControls = elements.adjustLayoutButton.closest?.("[data-debug-editing]");
+    if (debugControls) debugControls.hidden = !debugEditing.enabled;
+    elements.adjustLayoutButton.disabled = !debugEditing.enabled;
+    elements.canvas.classList.toggle("is-calibrating", active);
+    elements.adjustLayoutButton.classList.toggle("is-active", active);
+    elements.adjustLayoutButton.setAttribute("aria-pressed", String(active));
     const singleWorkspaceUnavailable = state.compare.singleWorkspaceInvalidated || !state.singleWorkspaceIdentity;
     elements.saveGoldenButton.disabled = state.compare.active || !state.graph || singleWorkspaceUnavailable;
     elements.exportSvgButton.disabled = state.compare.active || !state.graph || singleWorkspaceUnavailable;

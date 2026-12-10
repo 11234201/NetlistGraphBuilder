@@ -1,3 +1,4 @@
+import { debugEditingUrl } from "./debug_editing_helpers.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -90,7 +91,7 @@ async function openPage(browser, url, viewport = { width: 1366, height: 768 }) {
       requestAnimationFrame(() => requestAnimationFrame(() => observations.interactions.push({ kind, startTime, duration: performance.now() - startTime })));
     }, true);
   });
-  await page.goto(url, { timeout: 45000 });
+  await page.goto(debugEditingUrl(url), { timeout: 45000 });
   await page.locator("#schematicMount svg").waitFor({ timeout: 45000 });
   await page.waitForFunction(() => !/^(Layout|Rendering)/.test(document.querySelector("#statusBar").textContent));
   assert.equal(await page.locator("#layoutProviderSelect").inputValue(), DEFAULT_LAYOUT_PROVIDER_ID, "UI acceptance uses the product default provider");

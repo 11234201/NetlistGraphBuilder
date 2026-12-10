@@ -183,8 +183,8 @@ display hubs <on|off>                        Fanout hubs
 display symbols <rectangle|conventional>     Gate symbols
 display renderer <auto|svg|canvas>           画布渲染后端
 layout providers                             返回已注册 provider 的稳定 ID 和展示名
-layout provider <ID>                         设置 provider，包括现有 AnchorLayered / ELK / Simple
-layout spacing [--wire <值>] [--cell <值>]   两类间距，滑条与数值框共用
+layout provider <ID>                         设置 AnchorLayered / ELK；拒绝已退役的 Simple
+layout spacing [--cell <值>]   单元间距，滑条与数值框共用
 layout reset-overrides                       Reset view overrides，Compare 同时清除两侧覆盖
 adjust mode <on|off>                         Adjust 按钮
 adjust move <节点> <x> <y>                   按图坐标提交一次拖动，沿用吸附、历史与局部重布线
@@ -213,6 +213,8 @@ cell-config cancel                           放弃草稿并关闭编辑器
 cell-config delete <类型>                    Delete saved，移除指定类型的已存规则
 cell-config reset [--confirm]                Reset all，支持现有确认流程
 ```
+
+2026-12-10：本节全部 `adjust` 命令只允许页面 URL 显式启用 `debug=1` 后执行；默认返回 `DEBUG_REQUIRED`，不改动覆盖。Debug 能力不持久化，Golden/旧会话恢复与清除覆盖仍可用。已退役 `--wire`。
 
 命令目录同时注明存储作用域。设计、选区、侧别、Liberty 和手动覆盖沿用各自工作区的边界。Cell Config 目前持久化到浏览器同源 localStorage，界面偏好也有跨页存储。对这类操作在帮助、页面与回执中标出影响范围。Cell Config 导入冲突默认保留原定义并返回冲突项，脚本可以显式选择覆盖。
 

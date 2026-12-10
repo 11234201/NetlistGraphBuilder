@@ -59,7 +59,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 | **跨层次连接与模块树** | `Navigator → Hierarchy` 与 `Inspector → Connections` | 可筛选模块/实例并点击切换，遇到递归或超大层次时有界截断。Inspector 将连接明确划分为 `Current module`（本层连接）与 `Parent occurrence`（跨边界父层连接），长表分页显示，完整名称可查看与复制。 |
 | **可切换逻辑门符号** | `Settings → Display → Gate symbols` | 普通 MUX 在 `Rectangles` 下从左接入选择线，在 `Conventional` 下从顶接入，符号与导线同步更新。已验证的 GTECH 和明确映射的预映射 MUX 在两档都从顶接入。 |
 | **统一视图历史（View History）** | 顶部 `←` / `→`、`Ctrl+Z` / `Ctrl+Y`、`Alt+方向键` | 事务化记录并恢复模块切换、视图模式、Focused roots 与深度、选中项、视口缩放平移及手动布局调整。 |
-| **间距精确输入与垂直引脚转角** | `Settings → Layout` 与自动/手动布线 | `Wire spacing` 与 `Cell spacing` 支持滑块调节与数字直接输入（提交后自动吸附至最近的 4 的倍数）。连接顶部/底部引脚（top/bottom pin）的末段连线会预留可见转角，避免近距离折线重叠难辨。 |
+| **间距精确输入与垂直引脚转角** | `Settings → Layout` 与自动/手动布线 | `Cell spacing` 支持滑块调节与数字直接输入（提交后自动吸附至最近的 4 的倍数）。连接顶部/底部引脚（top/bottom pin）的末段连线会预留可见转角，避免近距离折线重叠难辨。 |
 | **恢复校验、大图渐进渲染与日志** | Session、Layout Golden、渐进渲染与 `Log` | Golden v5 保存连接模式、源指纹及视图状态；批量导入支持 Liberty → 网表 → 时序 → Golden 与 AIG + Level 配对。渐进渲染完成后恢复连接点或线桥、标签与点击热区。浏览器日志可导出 JSONL，终端日志另有轮转与过期清理。 |
 
 ## 主要功能
@@ -72,16 +72,16 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 - **无 `.lib` 智能推断**：在缺乏 Liberty 库文件时，根据单元与引脚命名自动推断逻辑门类型（gate kind）与引脚方向（pin direction）；未识别单元安全显示为黑盒（blackbox）。
 - **全局搜索与定位**：支持按 module、port、net、instance 及 cell type（AIG 模式下按对象名称或来源 ID）搜索并高亮定位目标对象；非编辑状态下按 `/` 聚焦搜索。
 - **层次化浏览**：在 `Navigator > Hierarchy` 查看和筛选实例层次路径，点击节点或双击画布中的子模块实例进入对应模块上下文。
-- **连接详情、属性与锥体追踪**：在 Inspector 的 `Connections`、`Attributes`、`Analysis`、`Timing`、`Adjust` 五页签（AIG 模式下为 `Connections`、`Analysis`、`Source`）查看驱动（driver）、负载（load）、跨边界父层连接、对象注释属性与推断来源、扇入/扇出（fanin/fanout）统计及关联重收敛；点击面板中的关联项即可连续跳转并自动居中目标。
+- **连接详情、属性与锥体追踪**：在 Inspector 的 `Connections`、`Attributes`、`Analysis`、`Timing` 四页签（Debug Adjust 激活后追加 `Adjust`；AIG 模式下为 `Connections`、`Analysis`、`Source`）查看驱动（driver）、负载（load）、跨边界父层连接、对象注释属性与推断来源、扇入/扇出（fanin/fanout）统计及关联重收敛；点击面板中的关联项即可连续跳转并自动居中目标。
 - **Whole 与 Focused 视图切换**：`Focused` 支持多根节点与独立的前向/后向追踪深度；大型模块默认采用 `Search-first`（搜索优先）模式按需加载局部图。
 - **一键居中放大**：支持将当前选中单元或线网按稳定阅读比例居中放大（快捷键 `F`），或将其设为新的聚焦根节点。
 
 ### 布局、微调与导出
 
 - **正交原理图渲染**：网表采用从左到右的分层布局与正交（Manhattan）布线渲染交互式 SVG（AIG 采用自下向上的 Graphviz 曲线布局），支持滚轮缩放、拖拽平移与一键适配窗口（`Fit view`）。
-- **多布局引擎离线切换**：网表内置 `AnchorLayered` 和 `ELK`，支持离线布局以及导线间距（Wire spacing）和单元间距（Cell spacing）调整。
+- **多布局引擎离线切换**：网表内置 `AnchorLayered` 和 `ELK`，支持离线布局以及单元间距（Cell spacing）调整。
 - **指定 Net 不布线（Net routing）**：在 `Inspector > Connections > Net routing` 取消勾选 `Route net`，可单独隐藏 `clk`、`reset` 等高扇出全局网络或指定线网的几何连线，同时完整保留引脚连接关系与 Focused 追踪能力。
-- **Adjust 手工校准模式**：支持拖拽微调节点位置，在 `Inspector > Adjust` 修改尺寸、实例显示属性与单实例引脚方向；释放鼠标后仅对受影响导线做局部正交重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向及不布线 net 覆盖，Compare 中同时作用于两侧。
+- **Debug 专用 Adjust**：默认关闭；页面 URL 显式加入 `?debug=1` 后，才显示 `Debug: Adjust` 并允许编辑和远程 `adjust` 命令。支持拖拽微调节点位置，在 `Inspector > Adjust` 修改尺寸、实例显示属性与单实例引脚方向；释放鼠标后仅对受影响导线做局部正交重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向及不布线 net 覆盖，Compare 中同时作用于两侧。
 - **大图渲染优化**：支持渐进式分批渲染、高扇出中继节点（Fanout Hub）及低倍率缩放自动隐藏细节文字，输入/输出端口名称始终保留；后续性能演进均面向完整图与局部聚焦视图，不再使用结构分组折叠。
 - **Golden 快照与离线 SVG 导出**：通过 `File` 保存、校验并重载布局 Golden JSON，或导出带内嵌样式的独立 SVG。Single 使用 File 菜单导出，Compare 可从 A/B 侧的 Show Path 报告导出该侧 SVG。当前 Golden v5 保存 Single 工作区的连接模式、投影版本、源指纹、路径查询与布局覆盖，并兼容读取 v1～v5。
 
@@ -228,7 +228,7 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 1. 初次打开可直接浏览内置示例；按需点击顶部 `Navigator` 选择模块。
 2. 完成模块选择后，点击 Navigator 标题旁的 `Hide`；暂时不看对象详情时，也收起 Inspector。
 3. 用滚轮缩放、拖动空白处平移；需要重新展示整幅当前图时点击 `Fit view`。
-4. 选中对象后，点击顶部 `Inspector` 或对象名称摘要打开详情，再在 `Connections` / `Attributes` / `Analysis` / `Timing` / `Adjust`（AIG 模式下为 `Connections` / `Analysis` / `Source`）间切换。主动关闭的 Inspector 不会因再次选择对象而自动弹出。
+4. 选中对象后，点击顶部 `Inspector` 或对象名称摘要打开详情，再在 `Connections` / `Attributes` / `Analysis` / `Timing`（Debug Adjust 激活后追加 `Adjust`；AIG 模式下为 `Connections` / `Analysis` / `Source`）间切换。主动关闭的 Inspector 不会因再次选择对象而自动弹出。
 
 Compare 模式同样支持收起左右面板，腾出的空间由 A/B 画布共用。需要对比统计时打开 `Navigator > Design`，需要对象详情时打开 Inspector，并核对其 A/B 来源。完整练习见 [放大画布并按需恢复详情](docs/guide/09-logging-workflows-and-faq.md#6-放大画布并按需恢复详情)。
 
@@ -267,7 +267,7 @@ node tools/generate-large-example.mjs
 3. 双击子模块实例可直接进入对应的子模块定义视图。
 4. 点击上下文栏 `Whole` 查看完整模块图；对于大型模块，搜索未绘制的单元会进入或追加至 `Focused` 局部视图。画布上方的 `Fanin` / `Fanout` 控制展开层数，`Roots` 管理根集合；搜索或 Inspector 中的 `Add to Focused` 追加根，Inspector 的 `Replace roots` 替换全部根。
 5. 在 `Settings → Display` 切换 `Show aliases` 控制 `assign` 别名连线；`Gate symbols` 在矩形框与标准逻辑门符号之间切换。
-6. 开启 `Adjust` 后可自由拖拽节点位置或修改尺寸；通过 `File > Save Golden` 保存校准结果，通过 `File > Load Golden…` 恢复。
+6. 调试时以 `?debug=1` 打开页面并开启 `Debug: Adjust`，可拖拽节点或修改尺寸；普通模式同样可以通过 `File > Save Golden` 保存校准结果，通过 `File > Load Golden…` 恢复。
 7. 点击 `File > Export SVG` 可将当前完整模块或局部聚焦原理图导出为独立 SVG 文件。
 
 ### Compare View（双模块对比视图）操作流程
@@ -291,8 +291,8 @@ node tools/generate-large-example.mjs
 4. **渐进式渲染**：当可见节点与连线总数达到 400 时，自动启用可取消的分批 SVG 渲染，底部状态栏实时显示渲染进度。完成后恢复完整几何、标签与点击热区：具有完整物理连接树的 AnchorLayered/ELK 网表使用连接点，歧义或旧式几何按线桥规则显示。
 5. **LOD 细节自适应**：当画布缩放倍率低于 `0.65` 时，自动隐藏引脚名、线网标签、单元元信息与时序徽标文字以保证流畅度，放大后自动恢复。
 6. **标签页会话保持**：当前网表与工作台状态自动保存在浏览器 `sessionStorage` 中；刷新同一标签页可无缝恢复网表、模块、聚焦状态与视口位置，关闭标签页后自动释放。
-7. **混合手工微调**：在 `AnchorLayered` 和 `ELK` 下均可开启 `Adjust` 拖拽节点，改动节点的关联导线会执行正交避障重布线。`Layout > Reset view overrides` 清除当前视图覆盖（含不布线 net），Compare 中作用于两侧。
-8. **间距吸附与引脚可读性**：`Wire spacing` 与 `Cell spacing` 支持滑块和数字输入（自动吸附至 4 的倍数）；连接单元上下边缘引脚的导线会自动保留末段可见转角。
+7. **Debug 手工微调**：以 `?debug=1` 打开页面后，在 `AnchorLayered` 和 `ELK` 下均可开启 `Debug: Adjust` 拖拽节点，改动节点的关联导线会执行正交避障重布线。`Layout > Reset view overrides` 清除当前视图覆盖（含不布线 net），Compare 中作用于两侧。
+8. **间距吸附与引脚可读性**：`Cell spacing` 支持滑块和数字输入（自动吸附至 4 的倍数）；连接单元上下边缘引脚的导线会自动保留末段可见转角。
 
 ### 结构差异高亮说明
 
@@ -372,7 +372,7 @@ vendor/               本地化的第三方离线运行时资源（elkjs 与 Gra
 ## 当前已知限制
 
 - **Verilog 语法子集**：在结构化实例、连续赋值表达式、整数参数和连接区间之外支持上述受限 `always`。循环、存储器/多维数组、`initial`、`task` / `function`、宏、`generate`、仿真延时及其它通用 RTL 须先由上游工具处理；不提供完整 Verilog / SystemVerilog 编译或综合。算子图表达结构依赖，不执行功能仿真或 STA。
-- **Liberty 支持边界**：可读取 `.lib` / `.lib.gz` 的接口与有限布尔语义，不执行 STA 或解析二进制 `.db`、`include_file`；源文件及解压后各限 16 GiB，保留接口和页面粘贴文本限 64 MiB。未知扩展、复杂 bus/bundle 与复杂 function 不承诺完整解释；缺库时仍可通过命名规则、`Cell Config` 或 `Adjust` 指定方向。
+- **Liberty 支持边界**：可读取 `.lib` / `.lib.gz` 的接口与有限布尔语义，不执行 STA 或解析二进制 `.db`、`include_file`；源文件及解压后各限 16 GiB，保留接口和页面粘贴文本限 64 MiB。未知扩展、复杂 bus/bundle 与复杂 function 不承诺完整解释；缺库时仍可通过命名规则、`Cell Config` 指定方向；单实例临时覆盖仅在 Debug Adjust 中编辑。
 - **超大图浏览策略**：优先使用 `Search-first` 与有限深度 `Focused`；`Bits` 展开受累计物化预算限制。结构分组折叠已退役，不属于当前浏览方式。
 - **启发式模块对比**：`Compare` 模式基于端口/线网名称、逻辑门类型及图统计特征提供启发式结构对比，不提供形式化等价性证明。
 - **AIG 支持范围**：ABC AIG DOT 与平坦零至两输入组合 BLIF 支持 Single 工作区的 Whole / Focused。AIGER、AIG Compare 和 Netlist 转 AIG 属于后续范围。

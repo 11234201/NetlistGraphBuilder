@@ -1,3 +1,4 @@
+import { debugEditingUrl } from "./debug_editing_helpers.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -23,7 +24,7 @@ await runBrowserTest(async ({ browser, url }) => {
       return save.apply(this, args);
     };
   });
-  await page.goto(url);
+  await page.goto(debugEditingUrl(url));
   await page.locator("#fileInput").setInputFiles({ name: "gestures.v", mimeType: "text/plain",
     buffer: Buffer.from(moduleText("top") + "\n" + moduleText("alt")) });
   await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Loaded gestures.v"));

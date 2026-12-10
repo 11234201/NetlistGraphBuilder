@@ -1,3 +1,4 @@
+import { debugEditingUrl } from "./debug_editing_helpers.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,7 @@ await runBrowserTest(async ({ browser, url }) => {
   const canvas = page.locator("#schematicMount");
   const mode = page.locator("#netlistConnectionModeSelect");
   const bus = canvas.locator('[data-node-id^="bus-port:"]');
-  await page.goto(url);
+  await page.goto(debugEditingUrl(url));
   await canvas.locator("svg").waitFor();
   await page.locator("#fileInput").setInputFiles({
     name: "04_concat_replicate.v", mimeType: "text/plain", buffer: Buffer.from(`${source}\n${source.replace("module top", "module peer")}`)
@@ -80,12 +81,7 @@ await runBrowserTest(async ({ browser, url }) => {
   await cellSpacing.press("Tab");
   await page.locator("#statusBar").filter({ hasText: "Cell spacing: 12px" }).waitFor();
   await expectWholePortSelection("Cell spacing");
-  const wireSpacing = page.locator("#wireSpacingNumberInput");
-  await reveal(wireSpacing);
-  await wireSpacing.fill("28");
-  await wireSpacing.press("Tab");
-  await page.locator("#statusBar").filter({ hasText: "Wire spacing: 28px" }).waitFor();
-  await expectWholePortSelection("Wire spacing");
+  assert.equal(await page.locator("#wireSpacingNumberInput").count(), 0);
   await page.locator("#statusBar").filter({ hasText: /^Ready/ }).waitFor();
   await expectWholePortSelection("Completed spacing render");
   if (await page.locator("#settingsMenu").evaluate((element) => element.open)) {

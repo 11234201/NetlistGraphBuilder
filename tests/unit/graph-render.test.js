@@ -352,20 +352,16 @@ test("localized input remains separate from an unconnected input", async () => {
   assert.equal(overlappingNodes(graph).length, 0);
 });
 
-test("wire and cell spacing changes preserve node and route separation", async () => {
+test("cell spacing changes preserve node and route separation", async () => {
   const source = await readFile(vectorHierarchyUrl, "utf8");
   const design = parseVerilog(source);
   const module = design.modules.find((item) => item.name === "packed_pipeline");
   const graph = buildSchematicGraph(module, { builtinCellRecognition: false, moduleLibrary: design.modules });
 
   for (const cellSpacing of [4, 32, 320]) {
-    for (const wireLanePitch of [4, 96]) {
-      const laidOut = (await layoutGraph(graph, {
-        layoutPolicy: { spacing: { cellSpacing, wireLanePitch } }
-      }));
-      assert.deepEqual(validateLayoutGraph(laidOut, { checkBounds: true }), []);
-      assert.equal(overlappingNodes(laidOut).length, 0);
-    }
+    const laidOut = (await layoutGraph(graph, { layoutPolicy: { spacing: { cellSpacing } } }));
+    assert.deepEqual(validateLayoutGraph(laidOut, { checkBounds: true }), []);
+    assert.equal(overlappingNodes(laidOut).length, 0);
   }
 });
 

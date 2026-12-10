@@ -139,7 +139,8 @@ export async function verifyRemoteNavigation({command,page,project,scratch}) {
   await page.locator("#schematicMount[data-render-backend=canvas]").waitFor();
   await fails("INVALID_ARGUMENT", "display", "renderer", "invalid");
   assert.deepEqual(await ok("display","renderer","svg"), { preference: "svg", backend: "svg" });
-  assert.equal((await ok("layout","spacing","--wire","32")).wire,32);
+  await fails("INVALID_ARGUMENT","layout","spacing","--wire","32");
+  assert.deepEqual(await ok("layout","spacing","--cell","32"), {cell:32});
   assert.ok(await page.locator("#showAliasesInput").isChecked());
   await fails("ADJUST_DISABLED","adjust","size","cell:u1","125","65");
   await ok("adjust","mode","on");

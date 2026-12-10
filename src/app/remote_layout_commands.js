@@ -3,16 +3,18 @@ import { snapNodePosition } from "../layout/snap.js";
 import { normalizePosition } from "../ui/canvas_node_drag_controller.js";
 import { readSpacingInput } from "../ui/spacingControls.js";
 import { invalid, number, reference, resolveNetlistObject } from "./remote_object_queries.js";
+import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 
 function enabled(word) {
   if (!["on","off"].includes(word)) throw invalid("INVALID_ARGUMENT","Expected on or off");
   return word === "on";
 }
 
-export function createLayoutCommands({read,actions,elements,renderCompletion,netRouting}) {
+export function createLayoutCommands({read,actions,elements,renderCompletion,netRouting,debugEditing = DISABLED_DEBUG_EDITING}) {
   const run = operation => renderCompletion.run(operation);
   return async function layout(job, view) {
     const {name,args,opts} = job;
+    if (name.startsWith("adjust ")) debugEditing.requireEnabled();
     const side = view.side;
     const fresh = () => read(side);
     switch (name) {
@@ -47,10 +49,12 @@ export function createLayoutCommands({read,actions,elements,renderCompletion,net
         return {provider:fresh().provider};
       }
       case "layout spacing": {
-        const fields = [["wire","wireLanePitch"],["cell","cellSpacing"]].filter(([option]) => opts[option] !== undefined);
-        const values = fields.map(([option,key]) => [key, readSpacingInput(number(opts[option],"spacing"),key,view.spacing[key])]);
-        for (const [key,value] of values) if (value !== fresh().spacing[key]) await run(() => actions.commitLayoutSpacing(key,value));
-        return {wire:fresh().spacing.wireLanePitch,cell:fresh().spacing.cellSpacing};
+        if (opts.wire !== undefined) throw invalid("INVALID_ARGUMENT", "Wire spacing has been retired; use --cell");
+        if (opts.cell !== undefined) {
+          const value = readSpacingInput(number(opts.cell,"spacing"),"cellSpacing",view.spacing.cellSpacing);
+          if (value !== fresh().spacing.cellSpacing) await run(() => actions.commitLayoutSpacing("cellSpacing",value));
+        }
+        return {cell:fresh().spacing.cellSpacing};
       }
       case "layout reset-overrides":
         await run(() => actions.resetLayoutOverrides());

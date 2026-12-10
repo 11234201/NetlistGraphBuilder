@@ -14,6 +14,7 @@ import {
 } from "../../src/app/appState.js";
 import { parseDesignSource } from "../../src/app/designInput.js";
 import { createInspectorController } from "../../src/app/inspector_controller.js";
+import { createDebugEditing } from "../../src/app/debug_editing.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { withSchematicExportHighlights } from "../../src/ui/schematic_export_highlights.js";
@@ -182,9 +183,8 @@ test("lightweight inputs expose paste and Golden load controls", async () => {
   assert.match(html, /id="focusSelectedButton"[^>]+disabled/);
   assert.match(html, /id="syncCompareFocusInput" type="checkbox" checked/);
   assert.match(html, /id="setFocusedRootButton"[^>]+disabled/);
-  assert.match(html, /id="wireSpacingInput"[^>]+min="4"[^>]+max="96"[^>]+step="4"[^>]+value="24"/);
-  assert.match(html, /id="wireSpacingNumberInput"[^>]+type="number"[^>]+min="4"[^>]+max="96"[^>]+step="4"[^>]+value="24"/);
-  assert.match(html, /id="wireSpacingValue"[^>]*>24<\/output>/);
+  assert.doesNotMatch(html, /id="wireSpacing/);
+  assert.match(html, /data-debug-editing hidden><button id="adjustLayoutButton"[^>]*disabled/);
   assert.match(html, /id="cellSpacingInput"[^>]+min="4"[^>]+max="320"[^>]+step="4"/);
   assert.match(html, /id="cellSpacingNumberInput"[^>]+type="number"[^>]+min="4"[^>]+max="320"[^>]+step="4"[^>]+value="8"/);
   assert.match(html, /id="processLogDrawer"/);
@@ -255,6 +255,7 @@ test("Adjust reads positioned node dimensions for Single and Compare selections"
   state.compare.graphs.left = graph;
   const details = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
   const inspector = createInspectorController({ state, elements: { details },
+    debugEditing: createDebugEditing("?debug=1"),
     readSelection: () => ({ kind: "cell", localId: "u0", occurrencePath: [] }),
     services: { updateCellDefinitionControls() {}, getNodeInstance: () => "u0" } });
 

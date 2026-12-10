@@ -8,10 +8,11 @@ import { buildAdjustedView } from "../application/adjusted_view.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { hasHierarchyPinTargets } from "../domains/netlist/netlist_presentation_policy.js";
 import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
+import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCanvasController({ state, elements, services, navigatePin, scheduleAdjustedDrag }) {
+export function createCanvasController({ state, elements, services, navigatePin, scheduleAdjustedDrag, debugEditing = DISABLED_DEBUG_EDITING }) {
   function handleWheel(event) {
     if (state.compare.active) {
       services.handleCompareWheel(event);
@@ -42,7 +43,7 @@ export function createCanvasController({ state, elements, services, navigatePin,
 
     const hit = host.hitTest(event.clientX, event.clientY, event.target);
     const nodeId = hit?.nodeId;
-    if (state.calibrationMode && nodeId) {
+    if (debugEditing.isActive(state.calibrationMode) && nodeId) {
       startNodeDrag(event, nodeId);
       return;
     }
@@ -135,6 +136,7 @@ export function createCanvasController({ state, elements, services, navigatePin,
   }
 
   function startNodeDrag(event, nodeId) {
+    if (!debugEditing.isActive(state.calibrationMode)) return;
     const graph = state.graph;
     const node = graph?.nodes.find((item) => item.id === nodeId);
     if (!node) {
@@ -172,6 +174,8 @@ export function createCanvasController({ state, elements, services, navigatePin,
   }
 
   async function commitNodeDrag(nodeId, { position, isCurrent } = {}) {
+    const canEdit = debugEditing.capture(() => state.calibrationMode);
+    if (!canEdit()) return { cancelled: true };
     if (!state.autoGraph) {
       services.renderCurrentModuleGraph();
       return;
@@ -185,7 +189,7 @@ export function createCanvasController({ state, elements, services, navigatePin,
       createScene: (graph) => createNetlistScene(graph, { presentationPolicy: state.presentationPolicy })
     });
     const result = await services.renderGraphMount(elements.mount, adjusted.graph, { scene: adjusted.scene, adjusted: true,
-      isCurrent: () => !state.compare.active && state.graph === source && isCurrent?.() !== false,
+      isCurrent: () => canEdit() && !state.compare.active && state.graph === source && isCurrent?.() !== false,
       onMounted() {
         state.graph = adjusted.graph;
         state.scene = adjusted.scene;

@@ -5,6 +5,7 @@ import { createRemoteAigNavigation } from "./remote_aig_navigation.js";
 import { checkScope, hierarchyRows, invalid, number, objectRecord, reference, resolveNetlistObject,
   resolveNetlistSelection } from "./remote_object_queries.js";
 import { readRemoteInspection } from "./remote_netlist_inspection.js";
+import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 
 const scoped = new Set(["hierarchy enter","search open","selection set","selection get","selection clear","selection zoom",
   "inspect show","inspect connections","inspect follow","inspect tooltip","inspect copy","focus list","focus add","focus replace",
@@ -35,6 +36,7 @@ export function createNavigationCommands(services) {
   return async function execute(job) {
     const {name,args,opts} = job, [group,action] = name.split(" ");
     if (!groups.has(group) && name !== "golden save" || name === "net route" && !services.netRouting) return;
+    if (group === "adjust") (services.debugEditing || DISABLED_DEBUG_EDITING).requireEnabled();
     const activeAig = domainWorkbench.navigation.read();
     const side = ({A:"left",B:"right"})[opts.side];
     const view = activeAig || read(side);
