@@ -43,6 +43,18 @@ Netlist 现行策略只保留 `spacing.cellSpacing`、`cellPinPitch`、`margin` 
 node --test tests/unit/layout-policy.test.js tests/unit/layout-golden-import.test.js tests/unit/view_state_migration.test.js tests/unit/session-codec.test.js tests/unit/compare_layout_options.test.js tests/unit/remote_workbench.test.js
 ```
 
+### golden-export
+
+普通 `Save Golden` 不包含 `edges`、`diff`、`quality` 或 `svgSnapshot` 是预期行为；恢复依靠身份、节点几何、覆盖、布局策略与视图设置，连线按当前源图重新计算。`domains/netlist/layout_golden.js` 保持 v1～v5 加载兼容，旧诊断字段不参与恢复。旧投影几何迁移和 `golden_geometry.js` 的合法自动布局回退仍属于正式恢复路径，`topPadding` 的布局与旧档坐标约定保持不变。
+
+在显式 `?debug=1` 页面通过 `File → Save Golden diagnostics` 或远程 `golden save <输出> --diagnostics` 才导出完整证据，无需开启 Adjust。质量只计算基底和当前图各一次并保存在 `diff.quality`，不再重复顶层 `quality`，也不再生成依赖旧 `node.level` 的 `sameLevelOrderChanges`。普通保存不为状态提示执行完整比较或生成 SVG；独立 `Export SVG` 继续可用。
+
+导出入口由 `app/golden_controller.js` 拥有，UI 失败以 `operation=export-golden`、`code=golden.export-failed` 记录原始异常；未授权的诊断请求保留 `DEBUG_REQUIRED`。远程拒绝或导出失败由 `remote_workbench.js` 按原命令 operation、requestId 和工作区上下文记录一次，不由 capture 路径重复记录。验收核对普通与诊断文件恢复一致、旧完整存档、默认页面拒绝，以及 Log 详情和 JSONL 中的异常上下文。
+
+```sh
+node --test tests/unit/golden_diagnostics.test.js tests/unit/golden_export_controller.test.js tests/unit/remote_golden_commands.test.js tests/unit/layout-golden-import.test.js tests/unit/config_export_logging.test.js tests/unit/remote_navigation_commands.test.js
+```
+
 ### focused-order-groups
 
 Focused fanin 分支顺序异常先检查 `legacy_measurement.js` 生成的 `orderGroups` 和 `layout/layered/focusedTreeBlocks.js` 的成员归属；共享节点应同时记录所有分支 owner，不复制节点或改写坐标。当前坐标由 AnchorLayered/ELK 分配，旧 balanced、membership-block 和 recursive tree placement 已删除。共享几何、局部路由、旧存档覆盖恢复及 `topPadding` 不属于这次删除范围。
@@ -111,6 +123,9 @@ node --test tests/unit/process-log.test.js tests/unit/process-log-controller.tes
 | route | file | symbol | tests |
 | --- | --- | --- | --- |
 | debug-editing | `src/app/debug_editing.js` | `createDebugEditing` | `tests/unit/debug_editing.test.js`, `tests/unit/debug_editing_cancellation.test.js`, `tests/unit/remote_navigation_commands.test.js` |
+| golden-export | `src/domains/netlist/layout_golden.js` | `createLayoutGolden` | `tests/unit/golden_diagnostics.test.js`, `tests/unit/layout-golden-import.test.js` |
+| golden-export | `src/app/golden_controller.js` | `createGoldenController` | `tests/unit/golden_export_controller.test.js`, `tests/unit/config_export_logging.test.js`, `tests/unit/workbench-lifecycle.test.js` |
+| golden-export | `src/app/remote_layout_commands.js` | `createLayoutCommands` | `tests/unit/remote_golden_commands.test.js`, `tests/unit/remote_workbench.test.js` |
 | compare-search | `src/app/workbench_search_scope.js` | `createWorkbenchSearchScope` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js` |
 | compare-search | `src/app/compare_search_navigation.js` | `createCompareSearchNavigation` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js` |
 | import-lifecycle | `src/application/import_requests.js` | `createImportRequests` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |

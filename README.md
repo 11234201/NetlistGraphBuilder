@@ -83,7 +83,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 - **指定 Net 不布线（Net routing）**：在 `Inspector > Connections > Net routing` 取消勾选 `Route net`，可单独隐藏 `clk`、`reset` 等高扇出全局网络或指定线网的几何连线，同时完整保留引脚连接关系与 Focused 追踪能力。
 - **Debug 专用 Adjust**：默认关闭；页面 URL 显式加入 `?debug=1` 后，才显示 `Debug: Adjust` 并允许编辑和远程 `adjust` 命令。支持拖拽微调节点位置，在 `Inspector > Adjust` 修改尺寸、实例显示属性与单实例引脚方向；释放鼠标后仅对受影响导线做局部正交重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向及不布线 net 覆盖，Compare 中同时作用于两侧。
 - **大图渲染优化**：支持渐进式分批渲染、高扇出中继节点（Fanout Hub）及低倍率缩放自动隐藏细节文字，输入/输出端口名称始终保留；后续性能演进均面向完整图与局部聚焦视图，不再使用结构分组折叠。
-- **Golden 快照与离线 SVG 导出**：通过 `File` 保存、校验并重载布局 Golden JSON，或导出带内嵌样式的独立 SVG。Single 使用 File 菜单导出，Compare 可从 A/B 侧的 Show Path 报告导出该侧 SVG。当前 Golden v5 保存 Single 工作区的连接模式、投影版本、源指纹、路径查询与布局覆盖，并兼容读取 v1～v5。
+- **Golden 快照与离线 SVG 导出**：通过 `File` 保存、校验并重载布局 Golden JSON，或导出带内嵌样式的独立 SVG。Single 使用 File 菜单导出，Compare 可从 A/B 侧的 Show Path 报告导出该侧 SVG。当前 Golden v5 普通保存只记录恢复所需的节点几何、连接模式、投影版本、源指纹、路径查询与布局覆盖，并兼容读取 v1～v5 完整存档。导线几何、质量比较、完整差异和嵌入 SVG 仅由 Debug 页面显式选择 `Save Golden diagnostics` 导出，远程对应 `golden save <输出> --diagnostics`。
 
 ### 模块对比、时序标注与工具链集成
 

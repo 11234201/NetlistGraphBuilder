@@ -19,8 +19,12 @@ export function createLayoutCommands({read,actions,elements,renderCompletion,net
     const fresh = () => read(side);
     switch (name) {
       case "golden save":
+        if (opts.diagnostics !== undefined && opts.diagnostics !== true)
+          throw invalid("INVALID_ARGUMENT","--diagnostics is a flag");
+        if (opts.diagnostics === true) debugEditing.requireEnabled();
         if (view.compare) throw invalid("DOMAIN_MISMATCH","Open Single view to save a Golden");
-        return actions.saveLayoutGolden(true);
+        return opts.diagnostics === true
+          ? actions.saveLayoutGolden(true, { diagnostics: true }) : actions.saveLayoutGolden(true);
       case "display aliases":
       case "display hubs": {
         const alias = name === "display aliases", checked = enabled(args[0]);

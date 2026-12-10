@@ -126,6 +126,7 @@ for (const operation of ["export-svg", "export-golden", "export-cell-config"]) {
       if (stage === "serialize") {
         state.scene = null;
         state.cellConfig = { kind: "invalid" };
+        if (operation === "export-golden") Object.defineProperty(state.graph, "nodes", { get() { throw failure; } });
       }
       const { log, statuses, services } = logging();
       const download = () => { downloads++; throw failure; };

@@ -103,9 +103,10 @@ Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focus
 
 ### Layout Golden 保存与加载
 
-- **`File → Save Golden`**：将当前 Single 模块名称、视图模式、Focused roots、扇入/扇出深度、所有节点位置/尺寸/实例覆盖、不布线 net 与导线路径保存为 Golden JSON（Compare 中不可用）。
+- **`File → Save Golden`**：将当前 Single 模块身份、视图模式、Focused roots、扇入/扇出深度、所有节点位置/尺寸、布局策略、实例覆盖、不布线 net 等恢复数据保存为 Golden JSON（Compare 中不可用）。普通保存不附带导线路径、质量分析、布局差异或 SVG 快照。
+- **`File → Save Golden diagnostics`**：仅在 URL 显式启用 `?debug=1` 后显示，额外保存导线几何 `edges`、完整 `diff`（包含质量比较）及 `svgSnapshot`，用于排障和开发比较；无需开启 Adjust。普通 `Save Golden` 即使在 Debug 页面也保持精简。独立 SVG 文件仍由 `Export SVG` 导出。
 - **`File → Load Golden…`**：先载入对应网表后再加载 Golden JSON（在 Compare 中加载会退出对比并恢复对应的 Single 工作区）。
-- **Golden v5** 保存连接模式、符号模式、投影版本和网表源码内容指纹。加载支持 v1～v5，并按当前网表重新计算连接。带指纹存档的内容不匹配时拒绝导入；只重命名文件时，内容相同的存档可继续使用。
+- **Golden v5** 保存连接模式、符号模式、投影版本和网表源码内容指纹。精简保存沿用现有版本，加载继续支持 v1～v5，包括带旧诊断字段的完整存档；两类文件均按当前网表重新计算连接，不回放保存的导线路径。带指纹存档的内容不匹配时拒绝导入；只重命名文件时，内容相同的存档可继续使用。
 - **旧布局迁移**：旧版总线抽头/汇合点的坐标可能被跳过，其余兼容坐标继续使用。来自旧 Simple 等布局的坐标也要通过当前引擎与布线规则校验；若旧坐标无法合法布线、当前自动布局通过校验，则恢复自动布局并保留实例语义覆盖，`Log` 给出 `golden.geometry-reset`。自动布局同样无效时恢复失败。迁移坐标或跳过旧显示节点可见 `golden.projection-migrated`，不保证旧折线坐标原样重现。
 
 核对恢复时，可先在 Single 选择 `Buses` 和所需符号模式，等待布局完成后执行 `Save Golden`；再切成 `Bits`，通过 `Load Golden…` 载入刚保存的文件。Golden v5 会恢复保存时的连接与符号模式，再按当前规则生成画布。`Reset view overrides` 清除保存的位置等手工覆盖，返回当前模式的自动布局。

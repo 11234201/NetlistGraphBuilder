@@ -89,6 +89,7 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 2. 拖拽调整节点位置，或在 `Inspector → Adjust` 修改尺寸/属性/引脚方向，释放鼠标检查局部重布线。
 3. 再次点击 `Debug: Adjust` 退出校准，通过 `File → Save Golden` 导出 `.json` 快照。
 4. 普通模式同样可以复盘：先加载同一份网表，再通过 `File → Load Golden…` 恢复视图、路径查询与兼容的微调坐标；旧投影或不可安全布线的坐标按 [Golden 升级规则](#timingcompare-与-golden) 迁移。
+5. 需要检查导线几何、布局差异和质量比较时，在 Debug 页面显式选择 `File → Save Golden diagnostics`；普通 `Save Golden` 只保存恢复数据。诊断导出无需开启 Adjust，远程等价命令为 `golden save <输出> --diagnostics`，默认页面会拒绝该选项。
 
 ### 5. 对比优化前后的两个模块（Resyn vs. Flex）
 

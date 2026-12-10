@@ -83,6 +83,7 @@ Single 支持跨模块搜索以下五类对象；Compare 的搜索范围为已 `
 - 两侧分别保存 roots、选择、视口和实例覆盖。`Sync pan / zoom` 联动平移和缩放，`Center match on click` 在选择对象时居中对侧当前图中的同名对象，`Sync Focus roots` 联动匹配 cell 的根操作。三个开关各自生效。
 - `Focused` 以活动侧为起点，Fanin/Fanout 深度为两侧共享设置；`Whole` 清除两侧 roots 和 Output cone，`Fit view` 适配两侧，`Reset view overrides` 清除两侧覆盖。
 - `File > Export SVG` 与 `Save Golden` 仅在 Single 可用；加载 Golden 会退出 Compare 并恢复对应的 Single 工作区。
+- `Save Golden` 只保存恢复所需的身份、节点几何、覆盖与视图设置。以 `?debug=1` 打开页面后，可显式选择 `File > Save Golden diagnostics` 附加导线几何、质量比较、完整差异和 SVG 快照；无需开启 Adjust。远程 `golden save --diagnostics` 使用相同 Debug 门禁，默认拒绝并返回 `DEBUG_REQUIRED`。旧 v1～v5 完整存档仍可加载，普通保存不影响独立 SVG 导出。
 
 ## 原理图（Schematic）绘制规范
 

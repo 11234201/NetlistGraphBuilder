@@ -92,7 +92,8 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
   elements.fitButton.addEventListener("click", fitToView);
   elements.exportSvgButton.addEventListener("click", exportCurrentSvg);
   elements.adjustLayoutButton.addEventListener("click", toggleCalibrationMode);
-  elements.saveGoldenButton.addEventListener("click", saveLayoutGolden);
+  elements.saveGoldenButton.addEventListener("click", () => saveLayoutGolden());
+  elements.saveGoldenDiagnosticsButton?.addEventListener("click", () => saveLayoutGolden(false, { diagnostics: true }));
   elements.resetLayoutButton.addEventListener("click", resetLayoutOverrides);
   elements.canvas.addEventListener("wheel", handleWheel, { passive: false });
   elements.canvas.addEventListener("pointerdown", handlePointerDown);

@@ -19,7 +19,7 @@ export function createDebugEditing(search = "") {
         (...args) => isCurrent() ? handler(...args) : undefined]));
     },
     requireEnabled() {
-      if (!isEnabled()) throw Object.assign(new Error("Layout editing requires Debug mode (?debug=1)"), { code: "DEBUG_REQUIRED" });
+      if (!isEnabled()) throw Object.assign(new Error("This operation requires Debug mode (?debug=1)"), { code: "DEBUG_REQUIRED" });
     }
   });
 }

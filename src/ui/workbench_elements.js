@@ -97,6 +97,7 @@ export function createWorkbenchElements(document) {
     exportSvgButton: document.querySelector("#exportSvgButton"),
     adjustLayoutButton: document.querySelector("#adjustLayoutButton"),
     saveGoldenButton: document.querySelector("#saveGoldenButton"),
+    saveGoldenDiagnosticsButton: document.querySelector("#saveGoldenDiagnosticsButton"),
     resetLayoutButton: document.querySelector("#resetLayoutButton"),
     workspace: document.querySelector(".workspace"),
     sidebarResizeHandle: document.querySelector("#sidebarResizeHandle"),

@@ -8,13 +8,13 @@ import { createStandaloneSvg } from "../render/svgExport.js";
 import { renderSvgScene } from "../render/svg_scene_renderer.js";
 import { createEmptyGraphOverrides } from "./appState.js";
 import { resolveLayoutGoldenModule, applyLayoutGoldenState } from "./layoutGoldenImport.js";
-import { compareLayoutGraphs, createLayoutGolden } from "../domains/netlist/layout_golden.js";
+import { createLayoutGolden } from "../domains/netlist/layout_golden.js";
 import { prepareGoldenWorkspace } from "../domains/netlist/golden_geometry.js";
 import { NETLIST_BUS_PROJECTION_VERSION } from "../domains/netlist/netlist_bus_projection.js";
 import { NETLIST_CONNECTION_MODES, normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
 import { createSourceIdentity } from "../persistence/source_identity.js";
 import { findCompareNode } from "./compareWorkspace.js";
-import { errorMessage } from "../foundation/log_details.js";
+import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
@@ -196,24 +196,24 @@ export function createGoldenController({ state, elements, services, exportScene 
     return completion;
   }
 
-  function saveLayoutGolden(capture = false) {
-    if (!state.graph || !state.currentModule || !state.singleWorkspaceIdentity || state.compare.singleWorkspaceInvalidated) {
+  function saveLayoutGolden(capture = false, { diagnostics = false } = {}) {
+    if (!state.graph || !state.currentModule || !state.singleWorkspaceIdentity || state.compare.active || state.compare.singleWorkspaceInvalidated) {
       if (capture === true) throw Object.assign(new Error("Single workspace is not ready"), {code:"WORKSPACE_UNAVAILABLE"});
       services.setStatus("Wait for the current Single workspace before saving a Golden");
       return;
     }
 
-    const fileName = `layout-golden-${sanitizeDownloadFileName(state.currentModule.name)}.json`;
+    const fileName = `layout-golden-${sanitizeDownloadFileName(state.currentModule.name)}${diagnostics ? "-diagnostics" : ""}.json`;
     try {
-      return exportLayoutGolden(fileName, capture === true);
+      if (diagnostics) debugEditing.requireEnabled();
+      return exportLayoutGolden(fileName, capture === true, diagnostics === true);
     } catch (error) {
       if (capture === true) throw error;
-      reportExportFailure(error, "export-golden", fileName);
+      reportExportFailure(error, "export-golden", fileName, { diagnostics: diagnostics === true });
     }
   }
 
-  function exportLayoutGolden(fileName, capture) {
-    const diff = compareLayoutGraphs(state.autoGraph, state.graph);
+  function exportLayoutGolden(fileName, capture, diagnostics) {
     const golden = createLayoutGolden(state.graph, {
       identity: currentPersistenceIdentity(),
       layoutOptions: {
@@ -234,22 +234,20 @@ export function createGoldenController({ state, elements, services, exportScene 
           presentationPolicy: normalizeNetlistPresentationPolicy(state.presentationPolicy),
         }
       },
-      svgSnapshot: renderSvgScene(state.scene)
+      ...(diagnostics ? { diagnostics: true, baseGraph: state.autoGraph, svgSnapshot: renderSvgScene(state.scene) } : {})
     });
-    const value = { ...golden, diff };
-    if (capture) return {text:JSON.stringify(value, null, 2), name:fileName, mime:"application/json"};
-    services.browserDownload.json(value, fileName);
+    if (capture) return {text:JSON.stringify(golden, null, 2), name:fileName, mime:"application/json"};
+    services.browserDownload.json(golden, fileName);
     services.logProcess("info", "export", `Exported layout Golden for ${state.currentModule.displayName}`, {
-      movedNodeCount: diff.movedNodeCount,
-      maxMove: diff.maxMove
+      diagnostics
     });
-    services.setStatus(`Saved layout golden: ${diff.movedNodeCount} moved node(s), max move ${diff.maxMove}px`);
+    services.setStatus(`Saved layout Golden${diagnostics ? " with diagnostics" : ""}: ${fileName}`);
   }
 
   function reportExportFailure(error, operation, fileName, scope = {}) {
     const message = `${operation === "export-svg" ? "SVG" : "Layout Golden"} export failed: ${errorMessage(error)}`;
     writeProcessLogSafely(services.logProcess, "error", "export", message, {
-      error, operation, code: operation === "export-svg" ? "svg.export-failed" : "golden.export-failed", fileName, moduleName: state.currentModule?.name, view: state.viewMode, ...scope
+      error, operation, code: readErrorField(error, "code") === "DEBUG_REQUIRED" ? "DEBUG_REQUIRED" : operation === "export-svg" ? "svg.export-failed" : "golden.export-failed", fileName, documentId: state.document?.documentId, moduleName: state.currentModule?.name, view: state.viewMode, ...scope
     });
     services.setStatus(message);
   }
@@ -276,6 +274,10 @@ export function createGoldenController({ state, elements, services, exportScene 
     elements.adjustLayoutButton.setAttribute("aria-pressed", String(active));
     const singleWorkspaceUnavailable = state.compare.singleWorkspaceInvalidated || !state.singleWorkspaceIdentity;
     elements.saveGoldenButton.disabled = state.compare.active || !state.graph || singleWorkspaceUnavailable;
+    if (elements.saveGoldenDiagnosticsButton) {
+      elements.saveGoldenDiagnosticsButton.hidden = !debugEditing.enabled;
+      elements.saveGoldenDiagnosticsButton.disabled = !debugEditing.enabled || elements.saveGoldenButton.disabled;
+    }
     elements.exportSvgButton.disabled = state.compare.active || !state.graph || singleWorkspaceUnavailable;
     elements.resetLayoutButton.disabled = state.compare.active
       ? !services.hasCompareLayoutOverrides()
@@ -315,7 +317,7 @@ export const goldenPorts = Object.freeze({
   ],
   elements: [
     "adjustLayoutButton", "canvas", "coneDepthInput", "exportSvgButton", "faninDepthInput", "fanoutDepthInput",
-    "gateSymbolModeSelect", "netlistConnectionModeSelect", "resetLayoutButton", "saveGoldenButton"
+    "gateSymbolModeSelect", "netlistConnectionModeSelect", "resetLayoutButton", "saveGoldenButton", "saveGoldenDiagnosticsButton"
   ],
   services: [
     "singleViewSession",

@@ -5,7 +5,7 @@ import { simplifyFanoutWithHubs } from "../../src/analysis/fanoutHub.js";
 import { normalizeGraphAliases } from "../../src/analysis/aliasNormalizer.js";
 import { inferCellKind, inferPinDirection } from "../../src/infer/defaultCellRules.js";
 import { ensureFallbackCellPinDirections } from "../../src/infer/defaultCellRules.js";
-import { compareLayoutGraphs, createLayoutGolden } from "../../src/domains/netlist/layout_golden.js";
+import { createLayoutGolden } from "../../src/domains/netlist/layout_golden.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { analyzeLayoutQuality } from "../../src/layout/layoutQuality.js";
 import { validateLayoutGraph } from "../../src/layout/layoutValidator.js";
@@ -611,7 +611,7 @@ test("independently composed alternate fixture preserves ordered signal flow", a
 
 
 
-test("layout golden records moved nodes and diff summary", async () => {
+test("Debug layout golden records moved nodes, route geometry and diff summary", async () => {
   const source = await readFile(fixtureUrl, "utf8");
   const design = parseVerilog(source);
   const graph = buildSchematicGraph(design.modules[0], { builtinCellRecognition: false });
@@ -620,12 +620,14 @@ test("layout golden records moved nodes and diff summary", async () => {
   const adjusted = (await layoutGraph(graph, {
     nodePositions: { [node.id]: { x: node.x + 20, y: node.y + 10 } }
   }));
-  const golden = createLayoutGolden(adjusted, { layoutOptions: { wireLanePitch: 18 } });
-  const diff = compareLayoutGraphs(base, adjusted);
+  const golden = createLayoutGolden(adjusted, {
+    diagnostics: true, baseGraph: base, layoutOptions: { layoutPolicy: DEFAULT_LAYOUT_POLICY }
+  });
+  const diff = golden.diff;
 
   assert.equal(golden.kind, "netlist-layout-golden");
   assert.equal(golden.version, 3);
-  assert.equal(golden.layoutOptions.wireLanePitch, 18);
+  assert.deepEqual(golden.layoutOptions.layoutPolicy, DEFAULT_LAYOUT_POLICY);
   assert.ok(golden.nodes.some((item) => item.id === node.id && item.x === node.x + 20));
   assert.ok(golden.nodes.every((item) => Number.isFinite(item.width) && Number.isFinite(item.height)));
   assert.equal(golden.edges.length, adjusted.edges.length);

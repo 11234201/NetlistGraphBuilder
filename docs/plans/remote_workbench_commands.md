@@ -122,12 +122,14 @@ liberty load <文件>                          Settings → Liberty → Load .li
 liberty status                               当前库、摘要与导入诊断
 liberty cancel                               取消正在进行的库导入
 liberty unload                               卸载当前库
-golden save <输出>                           保存当前 Single 工作区
+golden save <输出> [--diagnostics]           保存当前 Single 工作区；额外诊断仅限 Debug
 golden load <文件>                           校验指纹并恢复 Single，必要时退出 Compare
 svg export <输出>                            导出当前 Netlist Single 或 AIG 视图
 ```
 
 支持五个简写。`pages` = `page list`，`use` = `page use`，`open` = `design open`，`add` = `design add`，`add-timing` = `timing add`。三个入口都接受相同简写。网页的服务器文件选择器也支持 Liberty、Cell Config、Golden、AIG 和 Compare 侧所允许的文件类型。批量包含多个网表或时序时沿用现有批次次序和追加决策，逐文件返回成功、失败、跳过及原因。
+
+`golden save` 默认仅保存恢复所需数据。`--diagnostics` 附加导线几何、完整差异、质量比较与 SVG 快照，要求目标页面 URL 显式启用 `debug=1`；未开启时返回 `DEBUG_REQUIRED`。该选项无需开启 Adjust，不改变普通保存或旧 v1～v5 Golden 的加载兼容。
 
 单独打开主图仍可执行 `aig open top.blif`。若同时有配套文件，可执行 `files import top.blif inputs.level`，两份文件校验成功后一起提交。向已打开的 AIG 补载或替换时，执行 `level open inputs.level` 或 `level open --text "a 3" --name inputs.level`。服务器选取器提供同一动作 `files browse --action "level open"`。Level 数据随所属图保存，切图后使用各自的输入层级和报告。[AIG Level 文件格式](../design/aig_level_format_spec.md)
 

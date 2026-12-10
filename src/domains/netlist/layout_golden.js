@@ -1,5 +1,5 @@
 import { normalizeShowPath } from "../../contracts/show_path.js";
-import { analyzeLayoutQuality, compareLayoutQuality } from "../../layout/layoutQuality.js";
+import { compareLayoutQuality } from "../../layout/layoutQuality.js";
 import { cloneNetRoutingOverrides } from "./net_routing.js";
 import { normalizeLayoutPolicy } from "../../layout/layoutPolicy.js";
 import { normalizeFocusedRootIds as normalizePolicyRoots } from "../../foundation/view_policy.js";
@@ -13,7 +13,7 @@ export function createLayoutGolden(graph, options = {}) {
   const display = options.layoutOptions?.display;
   const projection = display?.presentationPolicy?.connectionMode
     ? { connectionMode: display.presentationPolicy.connectionMode, version: NETLIST_BUS_PROJECTION_VERSION } : null;
-  return {
+  const golden = {
     kind: "netlist-layout-golden",
     version: projection ? 5 : display?.showPath || display?.occurrenceContext ? 4 : 3,
     ...(projection ? { projection } : {}),
@@ -33,7 +33,12 @@ export function createLayoutGolden(graph, options = {}) {
       width: round(node.width),
       height: round(node.height),
       ...(projection && node.operatorInfo?.source?.ambiguousOccurrence ? { stableGeometry: false } : {})
-    })).toSorted(compareIds),
+    })).toSorted(compareIds)
+  };
+  if (options.diagnostics !== true) return golden;
+
+  return {
+    ...golden,
     edges: graph.edges.map((edge) => ({
       id: edge.id,
       net: edge.net,
@@ -48,7 +53,7 @@ export function createLayoutGolden(graph, options = {}) {
       labelAnchor: edge.labelAnchor,
       showLabel: edge.showLabel !== false
     })).toSorted(compareIds),
-    quality: analyzeLayoutQuality(graph),
+    diff: compareLayoutGraphs(options.baseGraph || graph, graph),
     svgSnapshot: options.svgSnapshot || null
   };
 }
@@ -213,7 +218,7 @@ export function compareLayoutGraphs(baseGraph, adjustedGraph) {
     });
   }
 
-  movedNodes.sort((left, right) => right.distance - left.distance);
+  movedNodes.sort((left, right) => right.distance - left.distance || compareIds(left, right));
   const changedEdges = compareRoutes(baseGraph?.edges || [], adjustedGraph?.edges || []);
 
   return {
@@ -222,7 +227,6 @@ export function compareLayoutGraphs(baseGraph, adjustedGraph) {
     averageMove: round(
       movedNodes.reduce((sum, item) => sum + item.distance, 0) / Math.max(1, movedNodes.length)
     ),
-    sameLevelOrderChanges: compareSameLevelOrder(baseGraph, adjustedGraph),
     changedEdgeCount: changedEdges.length,
     changedEdges,
     quality: compareLayoutQuality(baseGraph, adjustedGraph),
@@ -268,49 +272,6 @@ function routeSummary(edge) {
     points: (edge.points || []).map(roundPoint),
     showLabel: edge.showLabel !== false
   };
-}
-
-function compareSameLevelOrder(baseGraph, adjustedGraph) {
-  const adjustedById = new Map((adjustedGraph?.nodes || []).map((node) => [node.id, node]));
-  const baseLevels = new Map();
-
-  for (const node of baseGraph?.nodes || []) {
-    const level = node.level ?? 0;
-    if (!baseLevels.has(level)) {
-      baseLevels.set(level, []);
-    }
-    baseLevels.get(level).push(node);
-  }
-
-  const changes = [];
-  for (const [level, baseNodes] of baseLevels) {
-    const adjustedNodes = baseNodes
-      .map((node) => adjustedById.get(node.id))
-      .filter(Boolean);
-    if (adjustedNodes.length <= 1) {
-      continue;
-    }
-
-    const baseOrder = baseNodes.toSorted(compareYThenX).map((node) => node.id);
-    const adjustedOrder = adjustedNodes.toSorted(compareYThenX).map((node) => node.id);
-    if (baseOrder.join("\n") === adjustedOrder.join("\n")) {
-      continue;
-    }
-    changes.push({
-      level,
-      before: baseOrder,
-      after: adjustedOrder
-    });
-  }
-
-  return changes;
-}
-
-function compareYThenX(left, right) {
-  if (left.y !== right.y) {
-    return left.y - right.y;
-  }
-  return left.x - right.x;
 }
 
 function compareIds(left, right) {

@@ -71,6 +71,13 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   await cell.waitFor();
   assert.equal(await page.locator("[data-debug-editing]").isVisible(), false);
   assert.equal(await page.locator("#adjustLayoutButton").isDisabled(), true);
+  assert.equal(await page.locator("#saveGoldenDiagnosticsButton").isVisible(), false);
+  await page.waitForFunction(() => !document.querySelector("#saveGoldenButton").disabled);
+  const ordinaryGolden = await save();
+  for (const key of ["edges", "quality", "diff", "svgSnapshot"]) assert.equal(Object.hasOwn(ordinaryGolden, key), false);
+  assert.ok((await command("golden save")).result.text);
+  const goldenRejected = await command("golden save", [], { diagnostics: true });
+  assert.equal(goldenRejected.error.code, "DEBUG_REQUIRED");
   assert.equal(await page.locator('[id^="wireSpacing"]').count(), 0);
   await cell.click();
   assert.equal(await page.locator('[data-inspector-tab="adjust"]').count(), 0);
@@ -96,6 +103,14 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.match(details.error.stack, /requireEnabled/);
   const rows = (await downloadedText("#exportProcessLogButton")).trim().split("\n").map(JSON.parse);
   assert.deepEqual(rows.filter(row => row.details?.requestId === rejected.id).map(row => row.details), [details]);
+  const goldenEntry = page.locator("#processLogList li").filter({ hasText: goldenRejected.id }).last();
+  await goldenEntry.locator("summary").click();
+  const goldenDetails = JSON.parse(await goldenEntry.locator("details[open] pre").innerText());
+  assert.equal(goldenDetails.operation, "golden save");
+  assert.equal(goldenDetails.code, "DEBUG_REQUIRED");
+  assert.ok(goldenDetails.documentId);
+  assert.match(goldenDetails.error.stack, /requireEnabled/);
+  assert.deepEqual(rows.filter(row => row.details?.requestId === goldenRejected.id).map(row => row.details), [goldenDetails]);
   await click("#closeProcessLogButton");
   await click("#exitCompareButton");
   await cell.waitFor();
@@ -104,6 +119,36 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   await cell.waitFor();
   assert.equal(await page.locator("[data-debug-editing]").isVisible(), true);
   assert.equal(await page.locator("#adjustLayoutButton").isEnabled(), true);
+  assert.equal(await page.locator("#saveGoldenDiagnosticsButton").getAttribute("hidden"), null);
+  const remoteDiagnostics = await command("golden save", [], { diagnostics: true });
+  assert.equal(remoteDiagnostics.error, undefined);
+  const debugGolden = JSON.parse(remoteDiagnostics.result.text);
+  assert.ok(debugGolden.edges.length);
+  assert.ok(debugGolden.diff.quality.candidate);
+  assert.equal(Object.hasOwn(debugGolden.diff, "sameLevelOrderChanges"), false);
+  assert.equal(Object.hasOwn(debugGolden, "quality"), false);
+  assert.match(debugGolden.svgSnapshot, /<svg/);
+  await page.evaluate(() => {
+    const original = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function() {
+      throw new Error("Injected Golden diagnostics download failure", { cause: new Error("original download cause") });
+    };
+    try { document.querySelector("#saveGoldenDiagnosticsButton").click(); }
+    finally { HTMLAnchorElement.prototype.click = original; }
+  });
+  if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await click("#toggleProcessLogButton");
+  const diagnosticFailure = page.locator("#processLogList li").filter({ hasText: "Injected Golden diagnostics download failure" }).last();
+  await diagnosticFailure.locator("summary").click();
+  const diagnosticDetails = JSON.parse(await diagnosticFailure.locator("details[open] pre").innerText());
+  assert.equal(diagnosticDetails.operation, "export-golden");
+  assert.equal(diagnosticDetails.code, "golden.export-failed");
+  assert.equal(diagnosticDetails.diagnostics, true);
+  assert.ok(diagnosticDetails.documentId);
+  assert.match(diagnosticDetails.error.stack, /Injected Golden/);
+  assert.equal(diagnosticDetails.error.cause.message, "original download cause");
+  const diagnosticRows = (await downloadedText("#exportProcessLogButton")).trim().split("\n").map(JSON.parse);
+  assert.deepEqual(diagnosticRows.filter(row => row.details?.operation === "export-golden" && row.details?.diagnostics).map(row => row.details), [diagnosticDetails]);
+  await click("#closeProcessLogButton");
   assert.equal((await command("adjust size", ["cell:u", "125", "65"])).error.code, "ADJUST_DISABLED");
   await page.locator("#adjustLayoutButton").click();
   const beforeDrag = await save();
@@ -208,7 +253,12 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.equal(await leftShape.evaluate(element => element.getBBox().width), leftWidth);
   await click("#exitCompareButton");
   await page.waitForFunction(() => !document.querySelector("#saveGoldenButton").disabled);
-  const golden = await save();
+  const compactGolden = await save();
+  const golden = JSON.parse(await downloadedText("#saveGoldenDiagnosticsButton"));
+  assert.deepEqual(compactGolden.nodes, golden.nodes);
+  for (const key of ["edges", "quality", "diff", "svgSnapshot"]) assert.equal(Object.hasOwn(compactGolden, key), false);
+  golden.quality = golden.diff.quality.candidate; // Legacy complete-file evidence remains loadable.
+  golden.diff.sameLevelOrderChanges = [{ level: 0, before: ["cell:u"], after: ["cell:u"] }];
   assert.equal(golden.nodes.find(node => node.id === "cell:u").width, 125);
   assert.equal(golden.nodes.find(node => node.id === "cell:u").height, 65);
   golden.layoutOptions.layoutPolicy.spacing.wireLanePitch = 44;
@@ -231,6 +281,6 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.deepEqual(reset.layoutOptions.graphOverrides.nodeProperties, {});
   assert.notEqual(reset.nodes.find(node => node.id === "cell:u").width, 125);
   assert.deepEqual(errors, ["Injected size override failure"]);
-  return { defaultEditing: "blocked", debugEditing: "passed", sizeDraftAndSubmit: "passed", cancelledDrag: "passed", compareIsolation: "passed", logDetailsAndJsonl: "passed", oldGolden: "passed" };
+  return { defaultEditing: "blocked", debugEditing: "passed", sizeDraftAndSubmit: "passed", cancelledDrag: "passed", compareIsolation: "passed", logDetailsAndJsonl: "passed", oldGolden: "passed", compactGolden: "passed", debugGolden: "passed", goldenRemoteGateAndFailureLog: "passed" };
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 console.log(JSON.stringify(report));

@@ -140,7 +140,7 @@ try {
    goldenBeforeImport=golden;
    assert.equal(golden.unitId,'top');
    assert.ok(golden.nodes.some(node=>node.id==='cell:u_migrate'));
-   assert.ok(golden.diff.movedNodeCount>0);
+   for (const key of ['diff','quality','edges','svgSnapshot']) assert.equal(Object.hasOwn(golden,key),false);
    assert.equal(golden.layoutOptions.display.faninDepth,0);
    assert.equal(golden.layoutOptions.display.fanoutDepth,2);
   } else {
@@ -155,7 +155,7 @@ try {
   && !document.querySelector('#saveGoldenButton').disabled);
  const undoneGolden=(await readGolden()).value;
  assert.deepEqual(nodeGeometry(undoneGolden,'cell:u_migrate'),nodeGeometry(beforeDragGolden,'cell:u_migrate'));
- assert.equal(undoneGolden.diff.movedNodeCount,0);
+ assert.deepEqual(undoneGolden.nodes,beforeDragGolden.nodes);
  await clickVisible('#moduleForwardButton');
  await page.waitForFunction(()=>!document.querySelector('#resetLayoutButton').disabled
   && !document.querySelector('#saveGoldenButton').disabled);

@@ -255,7 +255,7 @@ Parser 保留完整的结构表达式 AST：reference/selector、literal、unary
 | 缓存/Worker | key 包含 source revision、参数环境、连接/算子规则版本、profile/config/library 版本、显示模式及必要 policy；AST/段结构可传输，Worker 异常保留 stack/cause |
 | Golden/SVG | 新存档记录显示模式和投影/语义版本；拓扑不兼容时不套用旧几何。SVG 导出与画布符号、宽度标签和连接标记一致且完全离线 |
 
-Session 保存 provider 偏好、源输入和 Single 视口等状态。工作台保存 Golden v5，读取 v1～v5。v5 记录连接模式和投影版本。编解码器读出可复用的位置和尺寸，恢复入口按当前拓扑重算连线，并应用可迁移的导航与覆盖。普通 Golden 恢复会重置 Single 视口与选中项。见 [Session 快照](../../src/app/sessionState.js)、[Golden 编解码](../../src/domains/netlist/layout_golden.js)和[导入入口](../../src/app/golden_controller.js)。
+Session 保存 provider 偏好、源输入和 Single 视口等状态。工作台保存 Golden v5，读取 v1～v5。v5 记录连接模式和投影版本；普通保存仅写出恢复数据，导线几何、完整差异、质量比较与 SVG 快照由显式 Debug 诊断导出附加。旧完整存档继续兼容，不因省略可选诊断字段升级格式版本。编解码器读出可复用的位置和尺寸，恢复入口按当前拓扑重算连线，并应用可迁移的导航与覆盖。普通 Golden 恢复会重置 Single 视口与选中项。见 [Session 快照](../../src/app/sessionState.js)、[Golden 编解码](../../src/domains/netlist/layout_golden.js)和[导入入口](../../src/app/golden_controller.js)。
 
 | 边界 | 当前可恢复的相关数据 | 本次验收 |
 | --- | --- | --- |

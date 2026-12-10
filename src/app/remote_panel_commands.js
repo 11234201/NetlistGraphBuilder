@@ -9,7 +9,7 @@ const businessControls = {
   fileInput:"files import",addDesignInput:"design add",aigFileInput:"aig open",addAigInput:"aig add",serverFiles:"files browse",
   aigSearchFirstInput:"aig import-mode",cancelDomainImportButton:"aig cancel-import",pasteNetlistButton:"text open",
   pasteAigButton:"text open",addAigText:"text open",timingInput:"timing open",addTimingInput:"timing add",pasteTimingButton:"text open",
-  levelInput:"level open",pasteLevelButton:"text open",goldenInput:"golden load",saveGoldenButton:"golden save",exportSvgButton:"svg export",showAliasesInput:"display aliases",
+  levelInput:"level open",pasteLevelButton:"text open",goldenInput:"golden load",saveGoldenButton:"golden save",saveGoldenDiagnosticsButton:"golden save --diagnostics",exportSvgButton:"svg export",showAliasesInput:"display aliases",
   fanoutHubsInput:"display hubs",gateSymbolModeSelect:"display symbols",layoutProviderSelect:"layout provider",
   cellSpacingInput:"layout spacing",resetLayoutButton:"layout reset-overrides",
   timingMetricSelect:"timing metric",timingSlackThresholdInput:"timing threshold",libertyInput:"liberty load",
