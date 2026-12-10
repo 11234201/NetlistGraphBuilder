@@ -14,6 +14,17 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   const errors = [], queue = [], pending = new Map();
   let sequence = 0;
   page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/src/app/state_commands_controller.js", async route => {
+    const response = await route.fetch();
+    const script = await response.text();
+    const marker = "function updateSingleOverrides(update) {";
+    assert.ok(script.includes(marker));
+    await route.fulfill({ response, body: script.replace(marker, `${marker}
+      if (globalThis.failNextSizeEdit) {
+        globalThis.failNextSizeEdit = false;
+        throw new Error("Injected size override failure", { cause: new Error("original override failure") });
+      }`) });
+  });
   // Exercise the real page command boundary and its logger with a deterministic host queue.
   await page.route("**/__ngb/workbench", async route => {
     const body = route.request().postDataJSON();
@@ -110,10 +121,29 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   await click("#fileMenu > summary");
   await cell.click();
   await page.locator('[data-inspector-tab="adjust"]').click();
-  const initialWidth = await cell.locator(".node-shape").evaluate(element => element.getBBox().width);
-  await page.locator("#nodeWidthInput").fill("125");
+  const shape = cell.locator(".node-shape");
+  const initialWidth = await shape.evaluate(element => element.getBBox().width);
+  const widthInput = page.locator("#nodeWidthInput");
+  await widthInput.selectText();
+  await widthInput.pressSequentially("125");
+  assert.equal(await widthInput.inputValue(), "125", "typing a dimension must keep the original input focused");
+  assert.equal(await shape.evaluate(element => element.getBBox().width), initialWidth,
+    "editing the draft must leave the routed graph untouched");
+  await page.locator("#nodeHeightInput").fill("65");
+  await widthInput.press("Enter");
   await page.waitForFunction(before => document.querySelector("#nodeWidthInput")?.value === "125" &&
+    document.querySelector("#nodeHeightInput")?.value === "65" &&
     document.querySelector('#schematicMount [data-node-id="cell:u"] .node-shape')?.getBBox().width !== before, initialWidth);
+  assert.equal(await shape.evaluate(element => element.getBBox().width), 125);
+  const applySize = page.getByRole("button", { name: "Apply size", exact: true });
+  await widthInput.clear();
+  await applySize.click();
+  assert.equal(await widthInput.evaluate(input => input.validity.valueMissing), true);
+  assert.equal(await cell.locator(".node-shape").evaluate(element => element.getBBox().width), 125);
+  await widthInput.fill("129");
+  await page.evaluate(() => { globalThis.failNextSizeEdit = true; });
+  await applySize.click();
+  assert.equal(await cell.locator(".node-shape").evaluate(element => element.getBBox().width), 125);
   const caption = await command("adjust property", ["cell:u", "label", "saved debug label"]);
   assert.equal(caption.error, undefined);
   await page.evaluate(async () => {
@@ -124,6 +154,17 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   });
   assert.equal((await command("adjust mode", ["off"])).error.code, "COMMAND_FAILED");
   if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await click("#toggleProcessLogButton");
+  const sizeFailure = page.locator("#processLogList li").filter({ hasText: "adjust.size-failed" });
+  assert.equal(await sizeFailure.count(), 1);
+  await sizeFailure.locator("summary").click();
+  const sizeDetails = JSON.parse(await sizeFailure.locator("details[open] pre").innerText());
+  assert.equal(sizeDetails.operation, "adjust.size");
+  assert.equal(sizeDetails.view, "single");
+  assert.equal(sizeDetails.nodeId, "cell:u");
+  assert.equal(sizeDetails.moduleName, "top");
+  assert.ok(sizeDetails.sessionId && sizeDetails.documentId);
+  assert.match(sizeDetails.error.stack, /Injected size override failure/);
+  assert.equal(sizeDetails.error.cause.message, "original override failure");
   const cancellation = page.locator("#processLogList li").filter({ hasText: "adjust.gesture-cancel-failed" });
   assert.equal(await cancellation.count(), 1);
   await cancellation.locator("summary").click();
@@ -134,11 +175,42 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.match(cancellationDetails.error.errors[0].stack, /Injected Adjust cancellation failure/);
   assert.equal(cancellationDetails.error.errors[0].cause.message, "original gesture failure");
   const cancellationRows = (await downloadedText("#exportProcessLogButton")).trim().split("\n").map(JSON.parse);
+  assert.deepEqual(cancellationRows.filter(row => row.details?.code === "adjust.size-failed").map(row => row.details), [sizeDetails]);
+  assert.equal(cancellationRows.filter(row => row.details?.error?.message === "Injected size override failure").length, 1);
   assert.deepEqual(cancellationRows.filter(row => row.details?.code === "adjust.gesture-cancel-failed").map(row => row.details), [cancellationDetails]);
   await click("#closeProcessLogButton");
   assert.equal((await command("adjust mode", ["on"])).error, undefined);
+
+  await page.locator("#compareButton").click();
+  await page.locator("#statusBar").filter({ hasText: /Compare ready/ }).waitFor();
+  assert.equal((await command("adjust mode", ["off"])).error, undefined);
+  assert.equal(await page.locator("#selectionDetails [data-inspector-summary]").count(), 0,
+    "Adjust must leave an empty Compare Inspector empty even if Single retains a selection");
+  assert.equal((await command("adjust mode", ["on"])).error, undefined);
+  assert.equal(await page.locator("#nodeSizeForm").count(), 0);
+
+  const leftShape = page.locator('#leftSchematicMount [data-node-id="cell:u"] .node-shape');
+  const rightShape = page.locator('#rightSchematicMount [data-node-id="cell:v"] .node-shape');
+  const leftWidth = await leftShape.evaluate(element => element.getBBox().width);
+  await rightShape.click();
+  await page.locator('[data-inspector-tab="adjust"]').click();
+  const rightWidth = await widthInput.inputValue();
+  await widthInput.fill("130");
+  assert.equal((await command("adjust mode", ["off"])).error, undefined);
+  assert.equal(await page.locator("#nodeSizeForm").count(), 0);
+  assert.equal((await command("adjust mode", ["on"])).error, undefined);
+  assert.equal(await widthInput.inputValue(), rightWidth);
+  await widthInput.fill("135");
+  await page.locator("#nodeHeightInput").fill("75");
+  await applySize.click();
+  await page.waitForFunction(() =>
+    document.querySelector('#rightSchematicMount [data-node-id="cell:v"] .node-shape')?.getBBox().width === 135);
+  assert.equal(await leftShape.evaluate(element => element.getBBox().width), leftWidth);
+  await click("#exitCompareButton");
+  await page.waitForFunction(() => !document.querySelector("#saveGoldenButton").disabled);
   const golden = await save();
   assert.equal(golden.nodes.find(node => node.id === "cell:u").width, 125);
+  assert.equal(golden.nodes.find(node => node.id === "cell:u").height, 65);
   golden.layoutOptions.layoutPolicy.spacing.wireLanePitch = 44;
 
   await page.goto(url);
@@ -158,7 +230,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   const reset = await save();
   assert.deepEqual(reset.layoutOptions.graphOverrides.nodeProperties, {});
   assert.notEqual(reset.nodes.find(node => node.id === "cell:u").width, 125);
-  assert.deepEqual(errors, []);
-  return { defaultEditing: "blocked", debugEditing: "passed", cancelledDrag: "passed", compareIsolation: "passed", logDetailsAndJsonl: "passed", oldGolden: "passed" };
+  assert.deepEqual(errors, ["Injected size override failure"]);
+  return { defaultEditing: "blocked", debugEditing: "passed", sizeDraftAndSubmit: "passed", cancelledDrag: "passed", compareIsolation: "passed", logDetailsAndJsonl: "passed", oldGolden: "passed" };
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 console.log(JSON.stringify(report));

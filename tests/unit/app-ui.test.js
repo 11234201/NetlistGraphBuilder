@@ -18,7 +18,7 @@ import { createDebugEditing } from "../../src/app/debug_editing.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { withSchematicExportHighlights } from "../../src/ui/schematic_export_highlights.js";
-import { renderAdjustPanel } from "../../src/ui/adjustPanel.js";
+import { bindAdjustPanel, renderAdjustPanel } from "../../src/ui/adjustPanel.js";
 import {
   renderCellDefinitionEditor
 } from "../../src/ui/cellDefinitionPanel.js";
@@ -29,6 +29,31 @@ import {
   renderTimingPanel,
   updateTimingBadgeChoices
 } from "../../src/ui/timingPanel.js";
+
+test("Adjust size submits both numeric fields once and prevents navigation", () => {
+  const width = { valueAsNumber: 96 };
+  const height = { valueAsNumber: 48 };
+  let submit;
+  const sizeForm = {
+    elements: { namedItem: name => ({ width, height })[name] },
+    addEventListener(type, handler) {
+      assert.equal(type, "submit");
+      submit = handler;
+    }
+  };
+  const changes = [];
+  bindAdjustPanel({
+    querySelector: selector => selector === "#nodeSizeForm" ? sizeForm : null,
+    querySelectorAll: () => []
+  }, { onSizeChange: size => changes.push(size) });
+  width.valueAsNumber = 125;
+  height.valueAsNumber = 65;
+  assert.deepEqual(changes, []);
+  let prevented = false;
+  submit({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(changes, [{ width: 125, height: 65 }]);
+});
 
 test("app state reset helpers keep lifecycle boundaries explicit", () => {
   const state = createAppState(DEFAULT_LAYOUT_POLICY);

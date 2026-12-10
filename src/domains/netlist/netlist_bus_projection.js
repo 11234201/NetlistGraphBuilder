@@ -1,11 +1,11 @@
 import { isPreferredTimingRecord } from "../../timing/timing_records.js";
 import { getNetGroupKey } from "../../layout/layoutTopology.js";
-import { DEFAULT_MAXIMUM_MATERIALIZED_BITS } from "../../netlist/connection_resolver.js";
+import { DEFAULT_MAXIMUM_MATERIALIZED_BITS, getConnectionSourceReferences, getPinConnectionStructure } from "../../netlist/connection_resolver.js";
 import { createSignalIntervalIndex } from "../../netlist/signal_interval_index.js";
 
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 9;
+export const NETLIST_BUS_PROJECTION_VERSION = 10;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection && !graph.nodes.some(node => node.kind === "constant" && node.logicalNodeIds?.length)) return path;
@@ -704,23 +704,34 @@ function sliceSourceSpan(span, position, width) {
 function createOutputSpanReader(graph) {
   const facts = graph.signalConnections;
   const rootById = new Map(Object.entries(facts?.signalIds || {}).map(([root, id]) => [id, root]));
-  const indexes = new Map();
-  let byTerminal;
+  const indexes = new Map(), displayNamesByTerminal = new Map();
+  let byTerminal, compactDisplayNames;
   return (node, pin, position, width) => {
     const port = node?.portDescriptors?.find(port => port.pin === pin);
     const rawPin = port?.rawPin || pin;
     const fragment = node?.signalFragment;
-    const range = fragment?.kind === "interval-slice" && port?.direction === "output"
+    const compact = fragment?.kind === "interval-slice" && port?.direction === "output";
+    const range = compact
       ? sliceSourceSpan({ ...fragment, width: terminalDescriptorWidth(port) }, position, width)
       : readOutputRange(node?.id, rawPin, position, width);
     if (!range) return null;
     const { signalId, left, right } = range;
     const rootName = rootById.get(signalId);
     if (!rootName) return null;
-    const reference = node.ref?.pins?.find(entry => entry.pin === rawPin)?.connection;
-    return { signalId, rootName, rootDisplayName: reference?.rootName === rootName ? reference.rootDisplayName || rootName : rootName,
-      left, right, width };
+    const displayName = compact ? (compactDisplayNames ??= collectCompactDisplayNames(graph.edges)).get(node.id)
+      : readOutputDisplayName(node, rawPin, rootName);
+    return { signalId, rootName, rootDisplayName: displayName || rootName, left, right, width };
   };
+
+  function readOutputDisplayName(node, pin, rootName) {
+    const key = terminalKey(node.id, pin);
+    if (!displayNamesByTerminal.has(key)) {
+      const source = node.ref?.pins?.find(entry => entry.pin === pin);
+      const references = source ? getConnectionSourceReferences(getPinConnectionStructure(source)) : [];
+      displayNamesByTerminal.set(key, new Map(references.map(reference => [reference.rootName, reference.rootDisplayName])));
+    }
+    return displayNamesByTerminal.get(key).get(rootName);
+  }
 
   function readOutputRange(nodeId, pin, position, width) {
     byTerminal ??= collectOutputRangeFacts(facts?.drivers || []);
@@ -739,6 +750,19 @@ function createOutputSpanReader(graph) {
     if (!found || found.partial || !found.matches.length || found.segments.some(segment => segment.count !== 1)) return null;
     return mergeOutputRanges(found.matches);
   }
+}
+
+function collectCompactDisplayNames(edges) {
+  const displayNames = new Map();
+  for (const edge of edges) {
+    const proof = edge.compactDisplayProof, span = edge.signalSpan;
+    // The compact fragment's input edge retains the original signal spelling
+    // alongside the interval proof. The fragment label already includes a range.
+    if (proof?.kind === "interval-slice" && span?.signalId === proof.signalId && span.rootDisplayName) {
+      displayNames.set(edge.target, span.rootDisplayName);
+    }
+  }
+  return displayNames;
 }
 
 function collectOutputRangeFacts(drivers) {

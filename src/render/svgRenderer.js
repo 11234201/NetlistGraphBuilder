@@ -101,6 +101,7 @@ function createWireRenderItems(graph, createAppearance, createRoutePresentation)
         selectionNet: selection?.net,
         signalSpan: selection?.signalSpan,
         routeSelectionNet: selection?.routeSelectionNet ?? presentation?.net,
+        ...(selection?.labelHit && { labelHit: selection.labelHit }),
         sharedEdgeIds: selection && logicalEdgeIds.length > 1 ? logicalEdgeIds : undefined,
         label: selection?.label ?? (index === 0 ? route.label : ""),
         labelPoint: selection?.labelPoint || route.labelPoint || midpoint(segment.start, segment.end),
@@ -146,7 +147,8 @@ function createEdgePrimitive(edge, crossings, junctionPath, getJunctionRadius) {
       class: "wire-label",
       x: round(edge.labelPoint.x),
       y: round(edge.labelPoint.y),
-      "data-wire-hit-net": edge.routeSelectionNet,
+      "data-wire-hit-net": edge.labelHit?.net ?? edge.routeSelectionNet,
+      "data-wire-hit-edge-id": edge.labelHit?.edgeId,
       "text-anchor": edge.labelAnchor || "start"
     }, [svgText(edge.label)]));
   }

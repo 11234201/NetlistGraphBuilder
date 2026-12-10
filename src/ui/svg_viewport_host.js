@@ -123,7 +123,8 @@ export function readSvgHit(target) {
   if (terminal) return terminal;
   if (nodeId) return { kind: "node", nodeId, side };
   const edge = target.closest?.("[data-edge-id]");
-  const netName = target.closest?.("[data-wire-hit-net]")?.dataset.wireHitNet ?? edge?.dataset.net;
-  if (netName) return { kind: "wire", netName, edgeId: edge?.dataset.edgeId, side };
+  const hit = target.closest?.("[data-wire-hit-net]")?.dataset;
+  const netName = hit?.wireHitNet ?? edge?.dataset.net;
+  if (netName) return { kind: "wire", netName, edgeId: hit?.wireHitEdgeId ?? edge?.dataset.edgeId, side };
   return null;
 }

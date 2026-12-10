@@ -16,7 +16,8 @@ import {
 } from "../ui/timingPanel.js";
 import { renderEmptySelection, renderObjectDetails, bindObjectDetailsPanel } from "../ui/objectDetailsPanel.js";
 import { inspectGraphNode } from "../analysis/graphInspector.js";
-import { renderAdjustPanel, bindAdjustPanel } from "../ui/adjustPanel.js";
+import { renderAdjustPanel } from "../ui/adjustPanel.js";
+import { createInspectorAdjustments } from "./inspector_adjustments.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
 import { createNetlistNetInspection, createNetlistPortInspection, findPositionedInspectionNode } from "./netlist_object_inspection.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
@@ -25,7 +26,15 @@ import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis,
-  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, openProjectedNode, focusOverviewGlue, debugEditing = DISABLED_DEBUG_EDITING }) {
+  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue, debugEditing = DISABLED_DEBUG_EDITING }) {
+  const { bindInstanceAdjustPanel, ...adjustActions } = createInspectorAdjustments({
+    debugEditing, services, rerenderPreservingView,
+    readMode: () => state.calibrationMode,
+    readSingleNode: nodeId => state.graph?.nodes.find(node => node.id === nodeId),
+    readSingleSize: nodeId => state.nodeSizes.get(nodeId),
+    readDetails: () => elements.details,
+    reportSizeFailure: logAdjustSizeFailure
+  });
   const readFullGraph = (side) => side ? state.compare.fullGraphs[side] || state.compare.graphs[side] : state.fullGraph || state.graph;
   const readDisplayGraph = (side) => side ? state.compare.graphs[side] : state.graph;
   const portInspection = createNetlistPortInspection({ readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails: () => elements.details,
@@ -150,53 +159,8 @@ export function createInspectorController({ state, elements, services, netRoutin
         services.renderCompareGraphs();
       }
     });
-    if (adjustable) bindAdjustPanel(elements.details, adjustable, debugEditing.isActive(state.calibrationMode), compareAdjustHandlers(side, adjustable));
+    bindInstanceAdjustPanel(side, adjustable);
   }
-  function compareAdjustHandlers(side,node) {
-    const instance = services.getNodeInstance(node);
-    return debugEditing.guardHandlers(() => state.calibrationMode, {
-      onSizeChange: (size) => {
-        services.updateCompareOverrides(side, (overrides) => overrides.nodeSizes.set(node.id, {
-          width: services.clamp(Number(size.width), 24, 420),
-          height: services.clamp(Number(size.height), 12, 260)
-        }));
-        services.renderCompareGraphs();
-      },
-      onResetSize: () => {
-        services.updateCompareOverrides(side, (overrides) => overrides.nodeSizes.delete(node.id));
-        services.renderCompareGraphs();
-      },
-      onPropertyChange: (property, value) => {
-        if (!services.isEditableNodeProperty(property)) return;
-        const trimmed = String(value ?? "").trim();
-        services.updateCompareOverrides(side, (snapshot) => {
-          const overrides = snapshot.graphOverrides.nodeProperties;
-          overrides[node.id] ||= {};
-          if (trimmed) overrides[node.id][property] = trimmed;
-          else delete overrides[node.id][property];
-          if (Object.keys(overrides[node.id]).length === 0) delete overrides[node.id];
-        });
-        services.renderCompareGraphs();
-      },
-      onResetProperties: () => {
-        services.updateCompareOverrides(side, (overrides) => delete overrides.graphOverrides.nodeProperties[node.id]);
-        services.renderCompareGraphs();
-      },
-      onPinDirectionChange: (pin, direction) => {
-        if (!instance) return;
-        services.updateCompareOverrides(side, (overrides) => {
-          const pins = overrides.graphOverrides.cellPinDirections[instance] ||= {};
-          pins[pin] = direction;
-        });
-        services.renderCompareGraphs();
-      },
-      onResetPinDirections: () => {
-        if (instance) services.updateCompareOverrides(side, (overrides) => delete overrides.graphOverrides.cellPinDirections[instance]);
-        services.renderCompareGraphs();
-      }
-    });
-  }
-
   function focusCompareSelection(kind, name, localOnly = false) {
     const selectedSide = state.compare.selectedSide;
     const sides = state.compare.selectionSynchronized && !localOnly ? ["left", "right"] : [selectedSide];
@@ -313,37 +277,7 @@ export function createInspectorController({ state, elements, services, netRoutin
       }
     });
 
-    if (adjustable) bindAdjustPanel(elements.details, adjustable, debugEditing.isActive(state.calibrationMode), singleAdjustHandlers(adjustable));
-  }
-  function singleAdjustHandlers(node) {
-    const instance = services.getNodeInstance(node);
-    return debugEditing.guardHandlers(() => state.calibrationMode, {
-      onSizeChange: (size) => updateNodeSize(node.id, size),
-      onResetSize: () => {
-        services.updateSingleOverrides((overrides) => overrides.nodeSizes.delete(node.id));
-        rerenderPreservingView(node.id);
-        services.setStatus(`${node.label}: size reset`);
-      },
-      onPropertyChange: (property, value) => updateNodeProperty(node.id, property, value),
-      onResetProperties: () => {
-        services.updateSingleOverrides((overrides) => delete overrides.graphOverrides.nodeProperties[node.id]);
-        rerenderPreservingView(node.id);
-        services.setStatus(`${node.label}: properties reset`);
-      },
-      onPinDirectionChange: (pin, direction) => updateCellPinDirection(node, pin, direction),
-      onResetPinDirections: () => {
-        if (instance) {
-          services.updateSingleOverrides((overrides) => delete overrides.graphOverrides.cellPinDirections[instance]);
-        }
-        rerenderPreservingView(node.id);
-        services.setStatus(`${node.label}: pin directions reset`);
-      }
-    });
-  }
-
-  function editNodeOverride(side, node, operation, ...args) {
-    const handlers = side ? compareAdjustHandlers(side,node) : singleAdjustHandlers(node);
-    return handlers[operation](...args);
+    bindInstanceAdjustPanel(null, adjustable);
   }
 
   function updateTimingBadgePosition(node, position) {
@@ -354,58 +288,6 @@ export function createInspectorController({ state, elements, services, netRoutin
     state.timingBadgePositions[timingKey] = position;
     rerenderPreservingView(node.id);
     services.setStatus(`${node.label}: timing badges ${position}`);
-  }
-
-  function updateNodeSize(nodeId, size) {
-    if (!debugEditing.isActive(state.calibrationMode)) return;
-    const node = state.graph?.nodes.find((item) => item.id === nodeId);
-    if (!node) {
-      return;
-    }
-
-    const nextSize = {
-      width: services.clamp(Number(size.width), 24, 420),
-      height: services.clamp(Number(size.height), 12, 260)
-    };
-    const previous = state.nodeSizes.get(nodeId);
-    if (previous?.width === nextSize.width && previous?.height === nextSize.height) {
-      return;
-    }
-
-    services.updateSingleOverrides((overrides) => overrides.nodeSizes.set(nodeId, nextSize));
-    rerenderPreservingView(nodeId);
-    services.setStatus(`${node.label}: width=${nextSize.width}, height=${nextSize.height}`);
-  }
-
-  function updateNodeProperty(nodeId, property, value) {
-    if (!debugEditing.isActive(state.calibrationMode)) return;
-    const node = state.graph?.nodes.find((item) => item.id === nodeId);
-    if (!node || !services.isEditableNodeProperty(property)) {
-      return;
-    }
-    const trimmed = String(value ?? "").trim();
-    services.updateSingleOverrides((overrides) => {
-      const properties = overrides.graphOverrides.nodeProperties[nodeId] ||= {};
-      if (trimmed === "") delete properties[property];
-      else properties[property] = trimmed;
-      if (Object.keys(properties).length === 0) delete overrides.graphOverrides.nodeProperties[nodeId];
-    });
-    rerenderPreservingView(nodeId);
-    services.setStatus(`${node.label}: ${property} updated`);
-  }
-
-  function updateCellPinDirection(node, pinName, direction) {
-    if (!debugEditing.isActive(state.calibrationMode)) return;
-    const instance = services.getNodeInstance(node);
-    if (!instance || (direction !== "input" && direction !== "output")) {
-      return;
-    }
-    services.updateSingleOverrides((overrides) => {
-      const pins = overrides.graphOverrides.cellPinDirections[instance] ||= {};
-      pins[pinName] = direction;
-    });
-    rerenderPreservingView(node.id);
-    services.setStatus(`${node.label}.${pinName}: ${direction}`);
   }
 
   function updateTimingBadgeChoice(node, pin, metric, checked) {
@@ -428,7 +310,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     services.applyTransform();
   }
 
-  return Object.freeze({ editNodeOverride, renderStats, signed, formatGateKinds, applyCompareHighlights, refreshCompareSelection, selectCompareObject, clearCompareSelection, compareObjectExists, renderCompareSelection, bindCompareSelectionControls, focusCompareSelection, renderSelection, renderNetSelection, currentHierarchyInspectionContext, renderDiagnostics, bindSelectionControls, updateTimingBadgePosition, updateNodeSize, updateNodeProperty, updateCellPinDirection, updateTimingBadgeChoice, rerenderPreservingView });
+  return Object.freeze({ ...adjustActions, renderStats, signed, formatGateKinds, applyCompareHighlights, refreshCompareSelection, selectCompareObject, clearCompareSelection, compareObjectExists, renderCompareSelection, bindCompareSelectionControls, focusCompareSelection, renderSelection, renderNetSelection, currentHierarchyInspectionContext, renderDiagnostics, bindSelectionControls, updateTimingBadgePosition, updateTimingBadgeChoice, rerenderPreservingView });
 }
 
 export const inspectorPorts = Object.freeze({

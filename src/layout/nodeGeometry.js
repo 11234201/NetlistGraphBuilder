@@ -1,3 +1,5 @@
+import { estimateWireLabelViewportWidth, getWireLabelBox } from "./wireLabelPolicy.js";
+
 export const DEFAULT_PIN_NODE_HEIGHT = 36;
 export const DEFAULT_INPUT_NODE_HEIGHT = 28;
 export const DEFAULT_CELL_PIN_PITCH = 36;
@@ -160,6 +162,12 @@ export function computeBoundsWithRoutes(nodes = [], edges = [], wireRoutes = [])
       maximumY = Math.max(maximumY, Number(point.y));
     }
   };
+  const includeLabel = (item, defaultAnchor) => {
+    if (!item?.labelPoint || !item.label || item.showLabel === false) return;
+    const box = getWireLabelBox(item.labelPoint, estimateWireLabelViewportWidth(item.label), item.labelAnchor || defaultAnchor);
+    includePoint({ x: box.left, y: box.top });
+    includePoint({ x: box.right, y: box.bottom });
+  };
   for (const node of nodes) {
     if (!node) continue;
     includePoint({ x: Number(node.x), y: Number(node.y) });
@@ -170,14 +178,14 @@ export function computeBoundsWithRoutes(nodes = [], edges = [], wireRoutes = [])
   }
   for (const edge of edges) {
     for (const point of edge?.points || []) includePoint(point);
-    includePoint(edge?.labelPoint);
+    includeLabel(edge, "start");
   }
   for (const route of wireRoutes) {
     for (const segment of route?.segments || []) {
       includePoint(segment.start);
       includePoint(segment.end);
     }
-    includePoint(route?.labelPoint);
+    includeLabel(route, "middle");
     for (const point of route?.junctions || []) includePoint(point);
   }
   if (!Number.isFinite(minimumX)) return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };

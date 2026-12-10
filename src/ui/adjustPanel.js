@@ -9,23 +9,13 @@ export function renderAdjustPanel(node, calibrationMode) {
     ${renderNodeSizeControls(node)}${renderNodePropertyControls(node)}${renderPinDirectionControls(node)}</section>`;
 }
 
-export function bindAdjustPanel(container, node, calibrationMode, handlers) {
-  if (!calibrationMode) {
-    return;
-  }
-
-  const widthInput = container.querySelector("#nodeWidthInput");
-  const heightInput = container.querySelector("#nodeHeightInput");
-  widthInput?.addEventListener("input", () => {
+export function bindAdjustPanel(container, handlers) {
+  const sizeForm = container.querySelector("#nodeSizeForm");
+  sizeForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
     handlers.onSizeChange?.({
-      width: widthInput.value,
-      height: heightInput?.value ?? node.height
-    });
-  });
-  heightInput?.addEventListener("input", () => {
-    handlers.onSizeChange?.({
-      width: widthInput?.value ?? node.width,
-      height: heightInput.value
+      width: sizeForm.elements.namedItem("width").valueAsNumber,
+      height: sizeForm.elements.namedItem("height").valueAsNumber
     });
   });
   container.querySelector("#resetNodeSizeButton")?.addEventListener("click", () => {
@@ -52,18 +42,19 @@ export function bindAdjustPanel(container, node, calibrationMode, handlers) {
 }
 
 function renderNodeSizeControls(node) {
-  return `<div class="adjust-section size-controls" aria-label="Node size controls">
+  return `<form id="nodeSizeForm" class="adjust-section size-controls" aria-label="Node size controls">
     <h3>Size</h3>
     <label>
       <span>Width</span>
-      <input id="nodeWidthInput" type="number" min="24" max="420" step="1" value="${Math.round(node.width)}">
+      <input id="nodeWidthInput" name="width" type="number" min="24" max="420" step="1" required value="${Math.round(node.width)}">
     </label>
     <label>
       <span>Height</span>
-      <input id="nodeHeightInput" type="number" min="12" max="260" step="1" value="${Math.round(node.height)}">
+      <input id="nodeHeightInput" name="height" type="number" min="12" max="260" step="1" required value="${Math.round(node.height)}">
     </label>
+    <button class="mini-button" type="submit">Apply size</button>
     <button id="resetNodeSizeButton" class="mini-button" type="button">Reset size</button>
-  </div>`;
+  </form>`;
 }
 
 function renderNodePropertyControls(node) {

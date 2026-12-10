@@ -22,12 +22,16 @@ for (const options of [
     driver: "wire [1:0] w,k; OP_BUF u(.A(a),.Y({w,k}));" },
   { name: "reversed Split output", output: "[1:0]", rhs: "w[2:1]", split: true, sourceSpan: "w[1:2]", suffixOnNet: "[0:1]",
     driver: "wire [3:0] w; OP_BUF u(.A(a),.Y({w[0],w[1],w[2],w[3]}));" },
-  { name: "proven compact slice", range: "65536:0", suffix: "[1:0]", output: "[1:0]", sourceSpan: "a[1:0]" }
+  { name: "proven compact slice", range: "65536:0", suffix: "[1:0]", output: "[1:0]", sourceSpan: "a[1:0]" },
+  { name: "escaped internal output", sourceSpan: "w.name[3:0]", sourceLabel: String.raw`\w.name [3:0]`, rhs: String.raw`\w.name `,
+    driver: String.raw`wire [3:0] \w.name ; OP_BUF u(.A(a),.Y(\w.name ));` },
+  { name: "escaped compact slice", range: "65536:0", sourceName: String.raw`\a.name `, output: "[1:0]", split: true,
+    rhs: String.raw`\a.name [1:0]`, sourceSpan: "a.name[1:0]", sourceLabel: String.raw`\a.name [1:0]` }
 ]) {
   test(`normalized ${options.name} keeps alias branch selection and shared source distinct`, async () => {
     const { range = "3:0", driver, output = `[${range}]`, suffix = "", suffixOnNet = "", sourceSpan } = options;
     const rhs = options.rhs || (driver ? "w" : "a") + suffix;
-    const module = parseVerilog(`module t(input [${range}] a, output ${output} y,z);
+    const module = parseVerilog(`module t(input [${range}] ${options.sourceName || "a"}, output ${output} y,z);
       ${driver === true ? "wire [3:0] w; OP_BUF u(.A(a),.Y(w));" : driver || ""}
       assign y=${rhs}; assign z=${rhs}; endmodule`).modules[0];
     const full = buildWorkspaceGraph(module, { connectionMode: "bus" });
@@ -37,6 +41,8 @@ for (const options of [
     const names = [`y${suffixOnNet}`, `z${suffixOnNet}`];
     const branches = graph.edges.filter(edge => names.includes(edge.net));
     assert.equal(branches.length, 2);
+    if (options.sourceLabel) assert.ok(branches.every(edge => edge.label === options.sourceLabel),
+      JSON.stringify(branches.map(edge => edge.label)));
     assert.equal(new Set(branches.map(edge => edge.routingNet)).size, 1);
     assert.equal(graph.nodes.filter(node => node.gateKind === "split").length, Number(Boolean(suffix || options.split)));
     const positioned = await provider.layoutMeasured(measureNetlistGraph(graph));

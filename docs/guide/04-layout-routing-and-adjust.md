@@ -84,7 +84,7 @@
 `Adjust` 已收为默认关闭的 Debug 功能。调试时在页面 URL 加入 `?debug=1`（已有查询参数则追加 `&debug=1`）并重新加载，再点击上下文栏的 `Debug: Adjust` 进入或退出编辑。普通页面不显示按钮和 Adjust 页签，不能拖动或修改实例覆盖。该能力不随会话或 Golden 恢复；`AnchorLayered` 和 `ELK` 共用相同编辑门禁。
 
 - **拖拽移动节点**：按住任意单元或端口拖动，过程仅更新轻量级预览并弱化关联导线，支持网格吸附与相邻引脚水平对齐吸附；松开鼠标后仅对受影响的关联导线执行正交避障重布线。自动布局器会在画布顶部预留编辑缓冲区，方便将最顶排节点继续上移。
-- **调整节点尺寸（`Inspector → Adjust → Size`）**：支持精确修改 `Width`（`24–420 px`）与 `Height`（`12–260 px`），`Reset size` 恢复自动计算尺寸。
+- **调整节点尺寸（`Inspector → Adjust → Size`）**：修改 `Width`（`24–420 px`）与 `Height`（`12–260 px`）后，点击 `Apply size` 或在输入框内按 Enter 提交两项尺寸。`Reset size` 恢复自动计算尺寸。
 - **覆盖单实例显示属性（`Properties`）**：可针对当前选中单个实例临时覆盖 `label`、`title`、`subtitle`、`gateKind`、`inferenceSource`，`Reset properties` 恢复默认值（如需按 `cell type` 批量复用请使用 `Cell Config`）。
 - **覆盖单实例引脚方向（`Pin directions`）**：可将当前选中实例的某个引脚临时指定为 `input` 或 `output`，便于验证局部连接与布线效果；`Reset pin directions` 清除临时覆盖。
 - **重置全部覆盖**：`Settings → Layout → Reset view overrides` 一次性清除当前视图的位置、尺寸、实例属性、引脚方向及不布线 net 覆盖（Compare 模式下同时作用于 A/B 两侧）。

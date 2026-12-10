@@ -280,18 +280,19 @@ export function createGoldenController({ state, elements, services, exportScene 
     elements.resetLayoutButton.disabled = state.compare.active
       ? !services.hasCompareLayoutOverrides()
       : state.nodePositions.size === 0 && state.nodeSizes.size === 0 && services.countGraphOverrides() === 0;
-    if (state.compare.active && state.compare.selectedSide && state.compare.selectedName) {
-      if (state.compare.selectedKind === "net") {
-        services.renderNetSelection(state.compare.selectedName, state.compare.selectedSide);
+    if (state.compare.active) {
+      const { selectedSide, selectedName, selectedKind } = state.compare;
+      if (!selectedSide || !selectedName) {
+        services.renderSelection(null);
         return;
       }
-      const node = findCompareNode(
-        state.compare.graphs[state.compare.selectedSide],
-        state.compare.selectedKind,
-        state.compare.selectedName
-      );
-      if (node) services.renderCompareSelection(state.compare.selectedSide, node);
-    } else if (!state.compare.active && state.selectedNet) {
+      if (selectedKind === "net") {
+        services.renderNetSelection(selectedName, selectedSide);
+        return;
+      }
+      const node = findCompareNode(state.compare.graphs[selectedSide], selectedKind, selectedName);
+      if (node) services.renderCompareSelection(selectedSide, node);
+    } else if (state.selectedNet) {
       services.renderNetSelection(state.selectedNet);
     } else {
       services.renderSelection(state.graph?.nodes.find((item) => item.id === state.selectedNodeId) || null);

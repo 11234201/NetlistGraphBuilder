@@ -104,6 +104,7 @@ export function createModuleConnectionResolver(module, options = {}) {
   const diagnostics = [], diagnosticKeys = new Set(), requests = [], pinRequests = new WeakMap(), portRequests = new WeakMap();
   const assignRequests = new WeakMap(), assignRequestList = [], referenceRequests = new WeakMap();
   const selectedRoots = new Set(options.forceDetailedSignals || []), literalNames = new Set();
+  const signalNames = new Set(declarations.keys());
   if (options.connectionMode === "bits") {
     for (const [name, declaration] of declarations) if (declaration.range?.width > 1 || declaration.rangeExpression) selectedRoots.add(name);
   }
@@ -138,14 +139,8 @@ export function createModuleConnectionResolver(module, options = {}) {
     }
     const reference = getStructuralReference(connection);
     const namedConstant = getNamedLogicLiteral(reference);
-    if (namedConstant) {
-      literalNames.add(namedConstant.name);
-      return namedConstant;
-    }
-    if (reference.literal) {
-      literalNames.add(reference.name);
-      return makeSignalLiteral(reference.name, reference.span);
-    }
+    if (namedConstant) return namedConstant;
+    if (reference.literal) return makeSignalLiteral(reference.name, reference.span);
     const declaration = expressionScope.findDeclaration(reference.rootName);
     if ((!declaration && parameterNames.has(reference.rootName)) || (!declaration?.range && declaration?.rangeExpression)) {
       return resolveConnectionSequence(reference, expressionScope);
@@ -185,8 +180,13 @@ export function createModuleConnectionResolver(module, options = {}) {
     if (connection.kind === "reference" && !connection.literal) {
       const reference = getStructuralReference(connection);
       if (reference.selector) selectedRoots.add(reference.rootName);
-      if (reference.selector?.kind === "bit" || (!getNamedLogicLiteral(reference) && !reference.selector && !declarations.get(reference.rootName)?.range &&
-          !declarations.get(reference.rootName)?.rangeExpression)) continue;
+      const declaration = expressionScope.findDeclaration(reference.rootName);
+      const parameter = !declaration && parameterNames.has(reference.rootName);
+      if (!parameter && (reference.selector?.kind === "bit" || (!getNamedLogicLiteral(reference) &&
+          !reference.selector && !declaration?.range && !declaration?.rangeExpression))) {
+        signalNames.add(reference.rootName);
+        continue;
+      }
     }
     pinRequests.set(pin, register("pin:" + JSON.stringify([cell.instance, pin.pin, connectionSignature(connection)], ignoreSourceSpan), connection));
   }
@@ -228,27 +228,43 @@ export function createModuleConnectionResolver(module, options = {}) {
     request.cost = detail && sequence.width > 1 && Number.isSafeInteger(sequence.width)
       && !sequence.reason ? sequence.width : 0;
   };
-  for (const request of requests) setDetail(request);
+  for (const request of requests) {
+    signalRoots(request.sequence, signalNames, literalNames);
+    setDetail(request);
+  }
   for (const pair of assignRequestList) {
     if (!pair.lhs.detail && !pair.rhs.detail) continue;
     if (!pair.lhs.sequence.reason && !pair.rhs.sequence.reason) {
       pair.rhs.presentationSequence = resizeSignalSequence(pair.rhs.sequence, pair.lhs.sequence.width);
+      signalRoots(pair.rhs.presentationSequence, signalNames, literalNames);
     }
     setDetail(pair.lhs, true);
     setDetail(pair.rhs, true);
   }
-  // A root named "q[0]" and bit 0 of root "q" are different identities. Only
-  // ambiguous roots are qualified, preserving old scalar/mapped graph keys.
-  const ambiguousRoots = new Set();
-  for (const name of declarations.keys()) {
-    const match = name.match(/^(.*)\[-?\d+(?::-?\d+)?\]$/);
-    if (match && (selectedRoots.has(match[1]) || declarations.get(match[1])?.range) || literalNames.has(name)) ambiguousRoots.add(name);
-  }
+  // A root named "q[0]" and bit 0 of root "q" are different identities.
+  // Resolved connections can introduce roots absent from the declarations.
+  const ambiguousRoots = new Map();
   let maximumLeadingSlashes = 0;
-  for (const name of declarations.keys()) maximumLeadingSlashes = Math.max(maximumLeadingSlashes, name.match(/^\\*/)[0].length);
+  for (const name of signalNames) {
+    if (typeof name !== "string") continue;
+    const match = name.match(/^(.*)\[-?\d+(?::-?\d+)?\]$/);
+    if (match && (selectedRoots.has(match[1]) || declarations.get(match[1])?.range) || literalNames.has(name)) {
+      ambiguousRoots.set(name, match?.[1]);
+    }
+    maximumLeadingSlashes = Math.max(maximumLeadingSlashes, name.match(/^\\*/)[0].length);
+  }
   const qualification = "\\".repeat(maximumLeadingSlashes + 1);
+  const qualifiedRoots = new Map();
+  // Compact selections append one range to the canonical root. Alternate
+  // reserved prefixes along ambiguous parent chains to keep those keys
+  // distinct from scalar roots. Sorting puts each exact prefix first.
+  for (const rootName of [...ambiguousRoots.keys()].sort()) {
+    const parent = ambiguousRoots.get(rootName);
+    const prefix = qualifiedRoots.get(parent) === qualification + parent ? qualification + qualification : qualification;
+    qualifiedRoots.set(rootName, prefix + rootName);
+  }
   const netKey = (rootName, bitIndex) => bitIndex === undefined
-    ? (ambiguousRoots.has(rootName) ? qualification + rootName : rootName) : `${rootName}[${bitIndex}]`;
+    ? qualifiedRoots.get(rootName) ?? rootName : `${rootName}[${bitIndex}]`;
   // Every use of a detailed signal must agree on its representation. Reserve
   // connected request groups together, so a detailed load cannot outlive an
   // over-budget whole-bus driver and manufacture an implicit bit source.
@@ -400,7 +416,7 @@ export function createModuleConnectionResolver(module, options = {}) {
         } else if (["literal", "fill"].includes(segment.kind) || segment.kind === "slice" && segment.item.kind === "literal") {
           const name = segment.kind === "literal" ? segment.name : segment.kind === "fill" ? `{${segment.width}{1'b${segment.digits}}}`
             : `${segment.item.name}@${segment.start}:${segment.width}`;
-          const identity = declarations.has(name) && netKey(name) === name ? qualification + name : name;
+          const identity = signalNames.has(name) && netKey(name) === name ? qualification + name : name;
           result.push({ ...common, name: identity, displayName: name, literal: true, literalSequence: segment });
         } else return null;
       }
@@ -547,10 +563,17 @@ function detailedRoots(sequence, roots = new Set()) {
   return roots;
 }
 
-function signalRoots(sequence, roots = new Set()) {
+function signalRoots(sequence, roots = new Set(), literalNames) {
   if (sequence.kind === "reference") roots.add(sequence.rootName);
-  if (sequence.kind === "concat") for (const item of sequence.items) signalRoots(item, roots);
-  if (["repeat", "slice"].includes(sequence.kind)) signalRoots(sequence.item, roots);
+  if (sequence.kind === "literal" && literalNames) {
+    literalNames.add(sequence.name);
+    // Expanded sequences can emit these bit spellings even when their source
+    // literal was written at another width or radix.
+    if (sequence.width > 1) for (const digit of "01xz") literalNames.add(`1'b${digit}`);
+  }
+  if (sequence.kind === "fill") literalNames?.add(`1'b${sequence.digits}`);
+  if (sequence.kind === "concat") for (const item of sequence.items) signalRoots(item, roots, literalNames);
+  if (["repeat", "slice"].includes(sequence.kind)) signalRoots(sequence.item, roots, literalNames);
   return roots;
 }
 

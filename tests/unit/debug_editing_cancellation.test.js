@@ -38,11 +38,11 @@ async function editingFixture(side = null, logProcess = () => {}) {
   const elements = Object.fromEntries(["canvas", "mount", "leftMount", "rightMount", "adjustLayoutButton",
     "saveGoldenButton", "exportSvgButton", "resetLayoutButton"].map(name => [name, control()]));
   const debugEditing = createDebugEditing("?debug=1");
-  const writes = [], statuses = [];
+  const writes = [], statuses = [], selections = [];
   let pendingMount, installed = 0;
   const services = {
     logProcess, setStatus: value => statuses.push(value), countGraphOverrides: () => 0,
-    hasCompareLayoutOverrides: () => false, renderSelection() {},
+    hasCompareLayoutOverrides: () => false, renderSelection: node => selections.push(node),
     compareViewSessions: { readState: () => ({ presentationPolicy: state.presentationPolicy }) },
     renderGraphMount(target, graph, options) {
       return new Promise(resolve => {
@@ -65,7 +65,7 @@ async function editingFixture(side = null, logProcess = () => {}) {
   const golden = createGoldenController({ state, elements, services, debugEditing });
   const canvas = side ? createCompareCanvasController({ state, elements, services, debugEditing })
     : createCanvasController({ state, elements, services, debugEditing });
-  return { state, workspace, elements, debugEditing, golden, canvas, writes, statuses,
+  return { state, workspace, elements, debugEditing, golden, canvas, writes, statuses, selections,
     pendingMount: () => pendingMount, installed: () => installed };
 }
 
@@ -105,6 +105,17 @@ for (const side of [null, "left", "right"]) {
     });
   }
 }
+
+test("Adjust controls never project the retained Single selection into an empty Compare Inspector", async () => {
+  const { golden, state, selections } = await editingFixture("right");
+  state.selectedNodeId = "cell:u";
+  golden.toggleCalibrationMode();
+  golden.toggleCalibrationMode();
+  assert.deepEqual(selections, [null, null]);
+  state.compare.active = false;
+  golden.updateCalibrationControls();
+  assert.equal(selections.at(-1)?.id, "cell:u");
+});
 
 test("Adjust off/on cancels registered gestures and cannot revive captured Inspector handlers", async () => {
   const { golden, state, elements, debugEditing } = await editingFixture();

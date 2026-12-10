@@ -8,16 +8,21 @@ import {
   segmentBox,
   SpatialHashIndex
 } from "./spatialIndex.js";
-import { DEFAULT_WIRE_LABEL_OFFSETS } from "./wireLabelPolicy.js";
+import {
+  DEFAULT_WIRE_LABEL_OFFSETS,
+  estimateWireLabelWidth,
+  getWireLabelBox,
+  WIRE_LABEL_BOX_METRICS
+} from "./wireLabelPolicy.js";
 import { compareGraphEdges } from "./layoutTopology.js";
 import {
   createEdgeRouteSegmentIndex,
   createIncrementalEdgeRouteSegmentIndex
 } from "./routeSegmentIndex.js";
 
-const labelSidePadding = 3;
-const labelAscent = 13;
-const labelDescent = 4;
+export { estimateWireLabelWidth } from "./wireLabelPolicy.js";
+
+const { sidePadding, ascent, descent } = WIRE_LABEL_BOX_METRICS;
 
 export function placeWireLabels(edges, nodes, options = {}) {
   const collisionIndexes = {
@@ -97,8 +102,8 @@ export function placeWireLabelsIncremental(edges, nodes, options = {}) {
     if (preserved.showLabel === false || !preserved.label || !preserved.labelPoint) continue;
     const width = estimateWireLabelWidth(preserved.label);
     const anchor = preserved.labelAnchor || "middle";
-    collisionIndexes.labels.insert({ edgeId: preserved.id, box: labelBox(preserved.labelPoint, width, anchor) },
-      labelBox(preserved.labelPoint, width, anchor));
+    const box = getWireLabelBox(preserved.labelPoint, width, anchor);
+    collisionIndexes.labels.insert({ edgeId: preserved.id, box }, box);
   }
 
   for (const edge of edges.toSorted(compareEdges)) {
@@ -132,8 +137,8 @@ function invalidateNeighboringLabels(edges, previousById, rerouted, affected, se
   const visitObstacle = (bounds, overlaps, mode) => {
     // A horizontal route supports a label within the configured baselines.
     // Query only that band, then use the same candidates as placement.
-    const support = { left: bounds.left - labelSidePadding, right: bounds.right + labelSidePadding,
-      top: bounds.top - maxOffset - labelDescent, bottom: bounds.bottom - minOffset + labelAscent };
+    const support = { left: bounds.left - sidePadding, right: bounds.right + sidePadding,
+      top: bounds.top - maxOffset - descent, bottom: bounds.bottom - minOffset + ascent };
     for (const segment of segments.queryBox(support)) {
       const id = String(segment.edgeId);
       if (affected.has(id) || Math.abs(segment.start.y - segment.end.y) >= 0.5) continue;
@@ -143,7 +148,7 @@ function invalidateNeighboringLabels(edges, previousById, rerouted, affected, se
       const width = estimateWireLabelWidth(edge.label), padding = getMinimumPadding(edge, options);
       const previous = previousById.get(id);
       if (previous?.showLabel !== false && previous?.labelPoint &&
-          overlaps(labelBox(previous.labelPoint, width, previous.labelAnchor || "middle"))) {
+          overlaps(getWireLabelBox(previous.labelPoint, width, previous.labelAnchor || "middle"))) {
         affected.add(id);
         continue;
       }
@@ -168,7 +173,7 @@ function invalidateNeighboringLabels(edges, previousById, rerouted, affected, se
     if (previous?.showLabel !== false && previous?.labelPoint && previous.label) {
       // Released text space can recover a hidden label; keep other visible
       // placements unless their supporting geometry or clearance changes.
-      visitBox(labelBox(previous.labelPoint, estimateWireLabelWidth(previous.label), previous.labelAnchor || "middle"), "hidden");
+      visitBox(getWireLabelBox(previous.labelPoint, estimateWireLabelWidth(previous.label), previous.labelAnchor || "middle"), "hidden");
     }
     const oldPoints = previous?.points || [], newPoints = current?.points || [];
     if (oldPoints.length !== newPoints.length || oldPoints.some((point, index) =>
@@ -177,10 +182,6 @@ function invalidateNeighboringLabels(edges, previousById, rerouted, affected, se
       visitWire(current, "placed");
     }
   }
-}
-
-export function estimateWireLabelWidth(label) {
-  return Math.max(12, String(label || "").length * 6.5);
 }
 
 function findClearLabelPlacement(edge, collisionIndexes, options) {
@@ -196,7 +197,7 @@ function findClearLabelPlacement(edge, collisionIndexes, options) {
     const preferred = {
       point: edge.labelPoint,
       anchor,
-      box: labelBox(edge.labelPoint, labelWidth, anchor)
+      box: getWireLabelBox(edge.labelPoint, labelWidth, anchor)
     };
     if (placementIsClear(preferred, edge, null, collisionIndexes, options)) {
       return preferred;
@@ -232,7 +233,7 @@ function* placementsForSegment(segment, labelWidth, minimumPadding, baselineOffs
     segment.end.x >= segment.start.x ? lowX : highX])];
   for (const x of centers) for (const offset of baselineOffsets) {
     const point = { x, y: segment.start.y + offset };
-    yield { point, anchor: "middle", box: labelBox(point, labelWidth, "middle") };
+    yield { point, anchor: "middle", box: getWireLabelBox(point, labelWidth, "middle") };
   }
 }
 
@@ -270,20 +271,6 @@ function placementIsClear(
     supportingSegment && candidate.edgeId === edge.id && sameSegment(candidate, supportingSegment)
       ? false
       : orthogonalSegmentIntersectsBox(candidate.start, candidate.end, box));
-}
-
-function labelBox(point, width, anchor) {
-  const left = anchor === "start"
-    ? point.x
-    : anchor === "end"
-      ? point.x - width
-      : point.x - width / 2;
-  return {
-    left: left - labelSidePadding,
-    right: left + width + labelSidePadding,
-    top: point.y - labelAscent,
-    bottom: point.y + labelDescent
-  };
 }
 
 function sameSegment(left, right) {

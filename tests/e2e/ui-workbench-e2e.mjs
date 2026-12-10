@@ -463,6 +463,7 @@ async function analysisWorkflow(browser, url) {
       const shape = '#schematicMount [data-node-id="cell:u_first"] .node-shape';
       const initialShapeWidth = await page.locator(shape).evaluate(element => element.getBBox().width);
       await page.locator("#nodeWidthInput").fill(String(initialWidth + 16));
+      await page.getByRole("button", { name: "Apply size", exact: true }).click();
       await page.waitForFunction(({ shape, width, before }) =>
         Number(document.querySelector("#nodeWidthInput")?.value) === width &&
         document.querySelector(shape)?.getBBox().width > before,

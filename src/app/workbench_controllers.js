@@ -301,6 +301,15 @@ export function createWorkbenchControllers({ state, getElements, services, route
         "Bus adapter mapping unavailable for selected connection", details),
       logConnectionSummaryFailure: details => logInspectionWarning(state, services,
         "Connection summary unavailable for selected signal", details),
+      logAdjustSizeFailure(side, nodeId, error) {
+        const graph = side ? state.compare.graphs[side] : state.graph;
+        writeProcessLogSafely(services.logProcess, "error", "layout", "Could not apply node size", {
+          operation: "adjust.size", code: "adjust.size-failed", error, nodeId, side,
+          view: side ? "compare" : "single", moduleName: graph?.moduleName,
+          sessionId: side ? `compare:${side}` : "single:primary", documentId: state.document?.documentId,
+          documentRevision: state.document?.sourceRevision
+        });
+      },
       inspectAnalysis: (side, id) => structure?.inspect(side, id) } : {}),
     ...(owner === "workspace-render" ? { mounted: onWorkspaceMounted, presentation } : {}),
     ...(owner === "compare-workspace" ? { presentation } : {}),

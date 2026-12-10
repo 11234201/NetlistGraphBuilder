@@ -42,7 +42,7 @@ function createOverviewRoutePresentationReader(graph, readAppearance) {
     return {
       readSegment(ids, index) {
         const edge = ids.length === 1 ? byId.get(ids[0]) : null;
-        const net = edge?.net || route.net;
+        const net = byId.get(ids[0])?.net || route.net;
         // A shared segment has no unique destination. Its default hit opens
         // the deterministic representative, and its membership paints every
         // corresponding selection.
@@ -73,20 +73,57 @@ function createSourceBusPresentationReader(graph) {
         : edge?.sourceBusNet === net;
     };
     if ((!net && !sharedAliasCarrier) || !route.logicalEdgeIds.every(matchesCarrier)) return null;
-    const label = source.label || net;
+    const label = readCarrierLabel(route, byId, net);
     const width = appearance?.attributes?.["data-bus-width"];
     return {
       net,
-      readSegment(ids) {
+      readSegment(ids, index) {
         const member = ids.length === 1 ? byId.get(ids[0]) : null;
         if (ids.length === 0 || !ids.every(matchesCarrier)) return null;
         const segmentNet = member?.net || net || route.net;
-        const segmentLabel = member?.connectionLabel || member?.label || (member ? segmentNet : label);
+        const segmentLabel = member?.connectionLabel || member?.label || (member ? segmentNet : route.label || segmentNet);
         const segmentAppearance = width ? { ...appearance, ariaLabel: `${segmentLabel}; ${width}-bit bus` } : appearance;
-        return { net: segmentNet, displayNet: segmentNet, appearance: segmentAppearance, signalSpan: member?.signalSpan };
+        const showLabel = label?.index === index;
+        return { net: segmentNet, displayNet: segmentNet, appearance: segmentAppearance, signalSpan: member?.signalSpan,
+          showLabel, ...(showLabel && { label: route.label, labelHit: label.hit }) };
       }
     };
   };
+}
+
+function readCarrierLabel(route, byId, sourceNet) {
+  if (route.showLabel === false || !route.label) return null;
+  const edgeId = route.logicalEdgeIds.find(id => {
+    const edge = byId.get(id);
+    return edge?.net === route.net && edge.label === route.label && edge.showLabel !== false;
+  });
+  if (!edgeId) return { index: 0 };
+  const edge = byId.get(edgeId);
+  // Whole-width carrier labels describe the source. Split branches keep the
+  // destination range used when laying out the label.
+  const net = edge.connectionLabel !== undefined ? sourceNet || edge.net : edge.net;
+  return { index: closestLabelSegment(route, edgeId, net === edge.net), hit: { net, edgeId } };
+}
+
+function closestLabelSegment(route, edgeId, preferExclusive) {
+  const point = route.labelPoint;
+  let bestIndex = 0, bestDistance = Infinity, bestExclusive = false;
+  for (const [index, segment] of route.segments.entries()) {
+    const ids = segment.logicalEdgeIds;
+    if (!ids?.includes(edgeId)) continue;
+    const exclusive = preferExclusive && ids.length === 1;
+    const { start, end } = segment;
+    const distance = point ? axisDistance(point.x, start.x, end.x) + axisDistance(point.y, start.y, end.y) : 0;
+    if (distance > bestDistance || (distance === bestDistance && (!exclusive || bestExclusive))) continue;
+    bestIndex = index;
+    bestExclusive = exclusive;
+    bestDistance = distance;
+  }
+  return bestIndex;
+}
+
+function axisDistance(position, start, end) {
+  return Math.max(Math.min(start, end) - position, position - Math.max(start, end), 0);
 }
 
 function createWireAppearanceReader(graph) {
