@@ -44,7 +44,7 @@ test("sop015 Focused reset input remains visibly connected to both reset DFFs", 
 });
 
 test("sop015 cell spacing 84 preserves the secondary fanout endpoint connection", async () => {
-  const laidOut = (await layoutGraph(await loadFocusedGraph(), { cellSpacing: 84 }));
+  const laidOut = (await layoutGraph(await loadFocusedGraph(), { layoutPolicy: { spacing: { cellSpacing: 84 } } }));
   const edge = laidOut.edges.find((candidate) =>
     candidate.net === "_1212_" && candidate.target === "cell:_4569_");
 
@@ -55,12 +55,12 @@ test("sop015 cell spacing 84 preserves the secondary fanout endpoint connection"
 
 test("sop015 Focused spacing repair is invariant to graph array order", async () => {
   const graph = await loadFocusedGraph();
-  const forward = (await layoutGraph(graph, { cellSpacing: 84 }));
+  const forward = (await layoutGraph(graph, { layoutPolicy: { spacing: { cellSpacing: 84 } } }));
   const reversed = (await layoutGraph({
     ...graph,
     nodes: graph.nodes.toReversed(),
     edges: graph.edges.toReversed()
-  }, { cellSpacing: 84 }));
+  }, { layoutPolicy: { spacing: { cellSpacing: 84 } } }));
   const routeFor = (layout) => layout.edges.find((edge) =>
     edge.net === "_1212_" && edge.target === "cell:_4569_");
 

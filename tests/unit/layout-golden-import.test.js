@@ -10,6 +10,7 @@ import {
   parseLayoutGolden
 } from "../../src/domains/netlist/layout_golden.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
+import { LEGACY_LAYOUT_POLICY } from "../support/legacy_layout_policy.js";
 
 test("layout Golden import restores bounded layout and display state", () => {
   const source = {
@@ -22,9 +23,9 @@ test("layout Golden import restores bounded layout and display state", () => {
     ],
     layoutOptions: {
       layoutPolicy: {
+        ...structuredClone(LEGACY_LAYOUT_POLICY),
         name: "imported",
-        spacing: { wireLanePitch: 999 },
-        features: { alignDrivenLinks: false }
+        spacing: { ...LEGACY_LAYOUT_POLICY.spacing, cellSpacing: 28, topPadding: 160 }
       },
       graphOverrides: {
         nodeProperties: { "cell:u0": { label: "renamed" } },
@@ -60,7 +61,10 @@ test("layout Golden import restores bounded layout and display state", () => {
   assert.deepEqual(imported.nodePositions.get("cell:u0"), { x: 160, y: 20 });
   assert.deepEqual(imported.nodeSizes.get("input:a"), { width: 80, height: 36 });
   assert.equal(Object.hasOwn(imported.layoutPolicy.spacing, "wireLanePitch"), false);
-  assert.equal(imported.layoutPolicy.features.alignDrivenLinks, false);
+  assert.equal(Object.hasOwn(imported.layoutPolicy, "features"), false);
+  assert.deepEqual(imported.layoutPolicy, { name: "imported", spacing: {
+    ...DEFAULT_LAYOUT_POLICY.spacing, cellSpacing: 28
+  } });
   assert.equal(imported.graphOverrides.nodeProperties["cell:u0"].label, "renamed");
   assert.deepEqual(imported.timingBadgeChoices.u0, [{ pin: "Y", metric: "at" }]);
   assert.deepEqual(imported.timingBadgePositions, { u0: "top-left" });

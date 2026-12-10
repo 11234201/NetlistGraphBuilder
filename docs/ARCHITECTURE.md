@@ -170,7 +170,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 
 #### 布局策略与各子模块职责边界（Layout Policy & Modules）
 
-- `src/layout/layoutPolicy.js`：拥有命名布局策略（如 `schematic-readable-v1`）并负责在入口边界一次性完成间距与功能开关的数值归一化；下游算法直接消费归一化后的策略，严禁各自编码冲突的默认范围或类型转换。策略将间距参数（`cell spacing`、`cell pin pitch`、`branch lane origin/pitch`）与拓扑特征开关（驱动对齐、分支通道、单扇出局部输入）解耦，且仅依赖引脚顺序与节点类别等拓扑特征，绝不按特定测试用例的实例名硬编码。已退役的 `wireLanePitch` 仅在归一化入口忽略旧配置，不进入现行策略、控件或远程 spacing 命令。
+- `src/layout/layoutPolicy.js`：拥有 Netlist 命名布局策略（如 `schematic-readable-v1`），在入口按白名单归一化 `spacing.cellSpacing`、`cellPinPitch`、`margin` 与 `topPadding`，下游直接消费统一范围和默认值。`topPadding` 仍由工作区保留顶部空间；AnchorLayered 的算法策略由其独立的 `nativeLayered.policy` 边界拥有。已无算法消费者的 14 项旧 spacing、全部 11 项 features 和 8 项 layering，以及已退役的 `wireLanePitch`，在旧 Session/Golden 输入时忽略，不再进入现行 Netlist 策略或新 Session 快照。Netlist 导入桥负责清洗旧会话策略；公共 ViewSession 与 AIG 自有策略不应用这份白名单。共享测量、Focused 顺序组、增量路由与覆盖恢复继续独立使用。
 - `src/layout/nodeGeometry.js`：负责节点尺寸测量、引脚排布、连接点计算与全图外框边界（bounds）计算。
 - `src/layout/nodeOverrides.js`：作为手工节点位置与尺寸覆盖（overrides）的唯一归一化入口，负责集合形态转换、数值合法性校验与尺寸上下限约束。
 - `src/layout/nodePlacementShared.js`：为 Focused 端口顺序组提供确定性排序与空闲区间查找。

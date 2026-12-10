@@ -7,14 +7,14 @@ import {
   normalizeLayoutPolicy,
   snapLayoutSpacingValue
 } from "../../src/layout/layoutPolicy.js";
+import { LEGACY_LAYOUT_POLICY } from "../support/legacy_layout_policy.js";
 
-test("default layout policy excludes retired wire spacing", () => {
-  assert.equal(DEFAULT_LAYOUT_POLICY.spacing.wireLanePitch, undefined);
-  assert.equal(DEFAULT_LAYOUT_POLICY.spacing.fanoutX, 292);
-  assert.equal(DEFAULT_LAYOUT_POLICY.spacing.focusedFanoutX, 544);
-  assert.equal(DEFAULT_LAYOUT_POLICY.spacing.focusedTreeGroupGap, 512);
-  assert.equal(DEFAULT_LAYOUT_POLICY.spacing.recursiveTreeMaximumShift, 32);
-  assert.equal(DEFAULT_LAYOUT_POLICY.features.recursiveFocusedTreePlacement, true);
+test("Netlist layout policy exposes only the four consumed spacing fields", () => {
+  assert.deepEqual(DEFAULT_LAYOUT_POLICY, {
+    name: "schematic-readable-v1",
+    spacing: { margin: 48, topPadding: 160, cellSpacing: 8, cellPinPitch: 36 }
+  });
+  assert.deepEqual(Object.keys(LAYOUT_SPACING_LIMITS).sort(), Object.keys(DEFAULT_LAYOUT_POLICY.spacing).sort());
 });
 
 test("direct spacing values snap to the nearest configured step", () => {
@@ -26,57 +26,30 @@ test("direct spacing values snap to the nearest configured step", () => {
   assert.equal(snapLayoutSpacingValue("invalid", LAYOUT_SPACING_LIMITS.cellSpacing, 4, 24), 24);
 });
 
-test("layout policy normalizes numeric values without mutating its input", () => {
-  const input = {
-    spacing: {
-      wireLanePitch: "32",
-      cellSpacing: 999,
-      cellPinPitch: 500,
-      branchBandSize: 999,
-      branchBandGap: -1,
-      focusedTreeGroupGap: 9999,
-      branchCenterGap: 9999,
-      margin: "invalid",
-      topPadding: 9999
-    },
-    features: { alignDrivenLinks: "false" }
-  };
-  const policy = normalizeLayoutPolicy(input);
-
-  assert.equal(Object.hasOwn(policy.spacing, "wireLanePitch"), false);
-  assert.equal(policy.spacing.cellSpacing, LAYOUT_SPACING_LIMITS.cellSpacing[1]);
-  assert.equal(policy.spacing.cellPinPitch, LAYOUT_SPACING_LIMITS.cellPinPitch[1]);
-  assert.equal(policy.spacing.branchBandSize, LAYOUT_SPACING_LIMITS.branchBandSize[1]);
-  assert.equal(policy.spacing.branchBandGap, LAYOUT_SPACING_LIMITS.branchBandGap[0]);
-  assert.equal(policy.spacing.focusedTreeGroupGap,
-    LAYOUT_SPACING_LIMITS.focusedTreeGroupGap[1]);
-  assert.equal(policy.spacing.branchCenterGap, LAYOUT_SPACING_LIMITS.branchCenterGap[1]);
-  assert.equal(policy.spacing.margin, DEFAULT_LAYOUT_POLICY.spacing.margin);
-  assert.equal(policy.spacing.topPadding, LAYOUT_SPACING_LIMITS.topPadding[1]);
-  assert.equal(policy.features.alignDrivenLinks, false);
-  assert.deepEqual(input.spacing, {
-    wireLanePitch: "32",
-    cellSpacing: 999,
-    cellPinPitch: 500,
-    branchBandSize: 999,
-    branchBandGap: -1,
-    focusedTreeGroupGap: 9999,
-    branchCenterGap: 9999,
-    margin: "invalid",
-    topPadding: 9999
-  });
+test("layout policy bounds active spacing without mutating its input", () => {
+  const input = { name: "imported", spacing: {
+    cellSpacing: 999, cellPinPitch: 500, margin: "invalid", topPadding: 9999
+  } };
+  const before = structuredClone(input);
+  assert.deepEqual(normalizeLayoutPolicy(input), { name: "imported", spacing: {
+    cellSpacing: 320, cellPinPitch: 72, margin: 48, topPadding: 800
+  } });
+  assert.deepEqual(input, before);
+  assert.deepEqual(normalizeLayoutPolicy({ spacing: {
+    cellSpacing: "12", cellPinPitch: 1, margin: 1, topPadding: 0
+  } }).spacing, { margin: 8, topPadding: 0, cellSpacing: 12, cellPinPitch: 18 });
 });
 
-test("legacy layout options pass through the same policy limits", () => {
-  const policy = normalizeLayoutPolicy({}, {
-    wireLanePitch: 1,
-    cellSpacing: 1,
-    compactX: 5000,
-    branchAwareLanes: false
-  });
-
-  assert.equal(Object.hasOwn(policy.spacing, "wireLanePitch"), false);
-  assert.equal(policy.spacing.cellSpacing, LAYOUT_SPACING_LIMITS.cellSpacing[0]);
-  assert.equal(policy.spacing.compactX, LAYOUT_SPACING_LIMITS.compactX[1]);
-  assert.equal(policy.features.branchAwareLanes, false);
+test("old Simple tuning fields are accepted but never enter the current policy", () => {
+  const before = structuredClone(LEGACY_LAYOUT_POLICY);
+  assert.deepEqual(normalizeLayoutPolicy(LEGACY_LAYOUT_POLICY), DEFAULT_LAYOUT_POLICY);
+  assert.deepEqual(LEGACY_LAYOUT_POLICY, before);
+  const imported = { ...before, spacing: { ...before.spacing,
+    margin: 64, topPadding: 200, cellSpacing: 28, cellPinPitch: 44, unknownSpacing: 99
+  }, unknownSection: { enabled: true } };
+  const normalized = normalizeLayoutPolicy(imported);
+  assert.deepEqual(normalized, { name: before.name, spacing: {
+    margin: 64, topPadding: 200, cellSpacing: 28, cellPinPitch: 44
+  } });
+  assert.deepEqual(normalizeLayoutPolicy(normalized), normalized);
 });

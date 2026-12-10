@@ -6,6 +6,41 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { decodeSessionSnapshot, encodeSessionSnapshot, SESSION_CODEC_VERSION } from "../../src/persistence/session_codec.js";
 import { LEGACY_SESSION_STATE_KEY, SESSION_STATE_KEY, loadSessionState, saveSessionState } from "../../src/app/sessionState.js";
+import { createSessionSnapshot } from "../../src/app/sessionState.js";
+import { createSingleViewSessionBridge } from "../../src/app/single_view_session_bridge.js";
+import { LEGACY_LAYOUT_POLICY } from "../support/legacy_layout_policy.js";
+import { createViewSessionStore } from "../../src/application/view_session_store.js";
+
+test("old Netlist sessions load active spacing and omit retired tuning on resave", () => {
+  for (const version of [1, 2]) {
+    const saved = { version, domainId: "netlist", moduleName: "top", layoutPolicy: {
+      ...structuredClone(LEGACY_LAYOUT_POLICY), spacing: { ...LEGACY_LAYOUT_POLICY.spacing,
+        margin: 64, topPadding: 200, cellSpacing: 28, cellPinPitch: 44
+      }
+    } };
+    const before = structuredClone(saved);
+    const restored = decodeSessionSnapshot(JSON.stringify(saved));
+    const state = createAppState(DEFAULT_LAYOUT_POLICY);
+    const bridge = createSingleViewSessionBridge({ state, getDocumentId: () => null });
+    bridge.importState(restored);
+    const expected = { name: DEFAULT_LAYOUT_POLICY.name, spacing: {
+      margin: 64, topPadding: 200, cellSpacing: 28, cellPinPitch: 44
+    } };
+    assert.deepEqual(bridge.readState().layoutPolicy, expected);
+    const next = decodeSessionSnapshot(encodeSessionSnapshot(createSessionSnapshot(state)));
+    assert.deepEqual(next.layoutPolicy, expected);
+    assert.deepEqual(saved, before);
+  }
+});
+
+test("generic domain sessions retain their independent layout policy", () => {
+  const layoutPolicy = { deferWholeLayout: true, maxDummyNodes: 1234 };
+  const sessions = createViewSessionStore([{ sessionId: "aig", documentId: "d", unitId: "top",
+    domainId: "aig", layoutPolicy }]);
+  assert.deepEqual(sessions.require("aig").layoutPolicy, layoutPolicy);
+  const decoded = decodeSessionSnapshot(encodeSessionSnapshot({ domainId: "aig", layoutPolicy }));
+  assert.deepEqual(decoded.layoutPolicy, layoutPolicy);
+});
 
 test("session v2 codec preserves domain, unit and source identity", () => {
   const snapshot = {

@@ -6,7 +6,7 @@ import { applyPositionedOverrides } from "../../src/layout/positionedRouting.js"
 // Compose the same active-provider / Adjust boundaries used by a workspace.
 // Keep raw schematic fixtures useful without retaining the retired engine.
 export async function layoutGraph(graph, options = {}) {
-  const layoutPolicy = normalizeLayoutPolicy(options.layoutPolicy || {}, options);
+  const layoutPolicy = normalizeLayoutPolicy(options.layoutPolicy);
   const positioned = await getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID).layout(graph, { ...options, layoutPolicy });
   return applyPositionedOverrides(positioned, { ...options, layoutPolicy });
 }

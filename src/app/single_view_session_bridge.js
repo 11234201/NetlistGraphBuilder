@@ -2,7 +2,7 @@ import { snapshotNavigationImport, resolveNavigationImport, projectNavigation, n
 import { normalizeViewQuery } from "../contracts/view_query.js";
 import { graphNodeToObjectRef, occurrenceMatches } from "../domains/netlist/graph_object_refs.js";
 import { createCommandBus } from "../application/command_bus.js";
-import { importViewState, initialViewState, projectViewState } from "./view_state_import.js";
+import { importViewState, initialViewState, projectViewState, normalizeNetlistLayoutCommand } from "./view_state_import.js";
 import { createViewCommandHandlers } from "../application/view_commands.js";
 import { createViewSessionStore } from "../application/view_session_store.js";
 import { createObjectRef, objectRefKey } from "../contracts/object_ref.js";
@@ -170,7 +170,7 @@ export function createSingleViewSessionBridge({
     },
     dispatch(command) {
       const synchronized = synchronizeSession();
-      const result = bus.dispatch({ ...command,
+      const result = bus.dispatch({ ...normalizeNetlistLayoutCommand(command),
         ...(command.type === "overrides.set" ? { overrides: importViewState({ overrides: command.overrides ?? null }, synchronized).overrides } : {}),
         sessionId: "single:primary" });
       if (command.type.startsWith("focus.") || command.type === "unit.set" || command.type === "selection.reveal") {

@@ -15,111 +15,137 @@ import { parseVerilog } from "../src/parser/verilogParser.js";
 import Elk from "../vendor/elkjs-0.11.1/lib/elk.bundled.js";
 import { renderSchematicSvg } from "../src/domains/netlist/netlist_scene.js";
 import { createStandaloneSvg } from "../src/render/svgExport.js";
+import { createProcessLog, writeProcessLogSafely } from "../src/app/processLog.js";
 
-const argumentsList = process.argv.slice(2);
-const fixtureArgument = parseStringArgument(argumentsList, "--fixture=");
-const fixturePath = fixtureArgument
-  ? resolve(fixtureArgument)
-  : fileURLToPath(new URL("../tests/fixtures/mapped/equal/eq_012_mapped.v", import.meta.url));
-const source = await readFile(fixturePath, "utf8");
-const design = parseVerilog(source);
-const module = design.modules.find((item) => item.name === "tc") || design.modules[0];
-const layoutPolicy = parseLayoutPolicy(argumentsList);
-const scenario = parseScenario(argumentsList, layoutPolicy);
-const providers = [
-  getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID),
-  new ElkLayoutProvider({ elkFactory: () => new Elk() })
-];
-const reports = [];
-const positionedGraphs = [];
+const retiredPolicyOptions = new Set([
+  "--fanout-x", "--recursive-tree-max-shift", "--carrier-min-fanout",
+  "--balanced-placement", "--minimal-span", "--long-edge-dummies",
+  "--physical-carriers", "--routing-driven-spacing", "--recursive-tree"
+]);
 
-for (const provider of providers) {
-  const startedAt = performance.now();
-  const workspace = await buildModuleWorkspace({
-    module,
-    viewMode: "focused",
-    ...scenario.focusOptions,
-    faninDepth: scenario.faninDepth,
-    fanoutDepth: scenario.fanoutDepth,
-    useFanoutHubs: true,
-    collapseLargeGroups: false,
-    layoutProvider: provider,
-    layoutPolicy
-  });
-  positionedGraphs.push(workspace.graph);
-  reports.push(summarizeWorkspace(provider, workspace, performance.now() - startedAt));
-}
+export async function compareEq012Layouts(argumentsList) {
+  const layoutPolicy = parseCompareLayoutPolicy(argumentsList);
+  const fixtureArgument = parseStringArgument(argumentsList, "--fixture=");
+  const fixturePath = fixtureArgument
+    ? resolve(fixtureArgument)
+    : fileURLToPath(new URL("../tests/fixtures/mapped/equal/eq_012_mapped.v", import.meta.url));
+  const source = await readFile(fixturePath, "utf8");
+  const design = parseVerilog(source);
+  const module = design.modules.find((item) => item.name === "tc") || design.modules[0];
+  const scenario = parseScenario(argumentsList, layoutPolicy);
+  const providers = [
+    getLayoutProvider(DEFAULT_LAYOUT_PROVIDER_ID),
+    new ElkLayoutProvider({ elkFactory: () => new Elk() })
+  ];
+  const reports = [];
+  const positionedGraphs = [];
 
-const report = {
-  scenario: {
-    fixture: relative(process.cwd(), fixturePath).replaceAll("\\", "/"),
-    module: module?.name || null,
-    ...scenario.reportFocus,
-    faninDepth: scenario.faninDepth,
-    fanoutDepth: scenario.fanoutDepth,
-    useFanoutHubs: true,
-    collapseLargeGroups: false,
-    layoutPolicy
-  },
-  providers: reports,
-  placementComparison: compareProviderPlacements(positionedGraphs[0], positionedGraphs[1])
-};
-const svgDirectoryArgument = argumentsList.find((argument) => argument.startsWith("--write-svg-dir="));
-if (svgDirectoryArgument) {
-  const outputDirectory = resolve(svgDirectoryArgument.slice("--write-svg-dir=".length));
-  await mkdir(outputDirectory, { recursive: true });
-  for (let index = 0; index < positionedGraphs.length; index += 1) {
-    const providerId = reports[index].providerId;
-    const graph = positionedGraphs[index];
-    const standalone = createStandaloneSvg(renderSchematicSvg(graph));
-    await writeFile(
-      resolve(outputDirectory, `${providerId}.svg`),
-      standalone,
-      "utf8"
-    );
-    const cropWidth = Math.min(1800, Number(graph.width) || 1800);
-    const rightCrop = standalone.replace(
-      /viewBox="[^"]+"/,
-      `viewBox="${Math.max(0, Number(graph.width) - cropWidth)} 0 ${cropWidth} ${Number(graph.height)}"`
-    );
-    await writeFile(resolve(outputDirectory, `${providerId}-right.svg`), rightCrop, "utf8");
-    const focusedRoot = graph.nodes.find((node) => node.isFocusedRoot === true);
-    if (focusedRoot) {
-      const focusWidth = Math.min(3400, Number(graph.width) || 3400);
-      const focusHeight = Math.min(5200, Number(graph.height) || 5200);
-      const focusX = Math.max(0, Number(focusedRoot.x) - focusWidth * 0.82);
-      const focusY = Math.max(0, Number(focusedRoot.y) - focusHeight / 2);
-      const focusCrop = standalone.replace(
-        /viewBox="[^"]+"/,
-        `viewBox="${focusX} ${focusY} ${focusWidth} ${focusHeight}"`
+  for (const provider of providers) {
+    const startedAt = performance.now();
+    const workspace = await buildModuleWorkspace({
+      module,
+      viewMode: "focused",
+      ...scenario.focusOptions,
+      faninDepth: scenario.faninDepth,
+      fanoutDepth: scenario.fanoutDepth,
+      useFanoutHubs: true,
+      collapseLargeGroups: false,
+      layoutProvider: provider,
+      layoutPolicy
+    });
+    positionedGraphs.push(workspace.graph);
+    reports.push(summarizeWorkspace(provider, workspace, performance.now() - startedAt));
+  }
+
+  const report = {
+    scenario: {
+      fixture: relative(process.cwd(), fixturePath).replaceAll("\\", "/"),
+      module: module?.name || null,
+      ...scenario.reportFocus,
+      faninDepth: scenario.faninDepth,
+      fanoutDepth: scenario.fanoutDepth,
+      useFanoutHubs: true,
+      collapseLargeGroups: false,
+      layoutPolicy
+    },
+    providers: reports,
+    placementComparison: compareProviderPlacements(positionedGraphs[0], positionedGraphs[1])
+  };
+  const svgDirectoryArgument = argumentsList.find((argument) => argument.startsWith("--write-svg-dir="));
+  if (svgDirectoryArgument) {
+    const outputDirectory = resolve(svgDirectoryArgument.slice("--write-svg-dir=".length));
+    await mkdir(outputDirectory, { recursive: true });
+    for (let index = 0; index < positionedGraphs.length; index += 1) {
+      const providerId = reports[index].providerId;
+      const graph = positionedGraphs[index];
+      const standalone = createStandaloneSvg(renderSchematicSvg(graph));
+      await writeFile(
+        resolve(outputDirectory, `${providerId}.svg`),
+        standalone,
+        "utf8"
       );
-      await writeFile(resolve(outputDirectory, `${providerId}-focus.svg`), focusCrop, "utf8");
+      const cropWidth = Math.min(1800, Number(graph.width) || 1800);
+      const rightCrop = standalone.replace(
+        /viewBox="[^"]+"/,
+        `viewBox="${Math.max(0, Number(graph.width) - cropWidth)} 0 ${cropWidth} ${Number(graph.height)}"`
+      );
+      await writeFile(resolve(outputDirectory, `${providerId}-right.svg`), rightCrop, "utf8");
+      const focusedRoot = graph.nodes.find((node) => node.isFocusedRoot === true);
+      if (focusedRoot) {
+        const focusWidth = Math.min(3400, Number(graph.width) || 3400);
+        const focusHeight = Math.min(5200, Number(graph.height) || 5200);
+        const focusX = Math.max(0, Number(focusedRoot.x) - focusWidth * 0.82);
+        const focusY = Math.max(0, Number(focusedRoot.y) - focusHeight / 2);
+        const focusCrop = standalone.replace(
+          /viewBox="[^"]+"/,
+          `viewBox="${focusX} ${focusY} ${focusWidth} ${focusHeight}"`
+        );
+        await writeFile(resolve(outputDirectory, `${providerId}-focus.svg`), focusCrop, "utf8");
+      }
     }
   }
+  return (
+    argumentsList.some((argument) => argument.startsWith("--physical-net="))
+      ? physicalNetReport(report, parseStringArgument(argumentsList, "--physical-net="))
+      : argumentsList.some((argument) => argument.startsWith("--node-neighborhood="))
+      ? nodeNeighborhoodReport(report, positionedGraphs,
+        parseStringArgument(argumentsList, "--node-neighborhood="),
+        parseDepthArgument(argumentsList, "--neighborhood-depth=", 2))
+      : argumentsList.some((argument) => argument.startsWith("--route-kind="))
+      ? routeKindReport(report, positionedGraphs, parseStringArgument(argumentsList, "--route-kind="))
+      : argumentsList.includes("--route-bounds")
+      ? routeBoundsReport(report, positionedGraphs)
+      : argumentsList.includes("--level-bounds")
+      ? levelBoundsReport(report, positionedGraphs)
+      : argumentsList.includes("--branch-topology")
+      ? branchTopologyReport(report, positionedGraphs)
+      : argumentsList.includes("--tree-blocks")
+      ? treeBlockReport(report, positionedGraphs)
+      : argumentsList.includes("--branch-metrics-only")
+      ? branchMetricsReport(report)
+      : argumentsList.includes("--compact") ? compactReport(report) : report
+  );
 }
-console.log(JSON.stringify(
-  argumentsList.some((argument) => argument.startsWith("--physical-net="))
-    ? physicalNetReport(report, parseStringArgument(argumentsList, "--physical-net="))
-    : argumentsList.some((argument) => argument.startsWith("--node-neighborhood="))
-    ? nodeNeighborhoodReport(report, positionedGraphs,
-      parseStringArgument(argumentsList, "--node-neighborhood="),
-      parseDepthArgument(argumentsList, "--neighborhood-depth=", 2))
-    : argumentsList.some((argument) => argument.startsWith("--route-kind="))
-    ? routeKindReport(report, positionedGraphs, parseStringArgument(argumentsList, "--route-kind="))
-    : argumentsList.includes("--route-bounds")
-    ? routeBoundsReport(report, positionedGraphs)
-    : argumentsList.includes("--level-bounds")
-    ? levelBoundsReport(report, positionedGraphs)
-    : argumentsList.includes("--branch-topology")
-    ? branchTopologyReport(report, positionedGraphs)
-    : argumentsList.includes("--tree-blocks")
-    ? treeBlockReport(report, positionedGraphs)
-    : argumentsList.includes("--branch-metrics-only")
-    ? branchMetricsReport(report)
-    : argumentsList.includes("--compact") ? compactReport(report) : report,
-  null,
-  2
-));
+
+/** CLI failure owner: keep the original error and emit one bounded diagnostic. */
+export async function runCompareEq012Layouts(argumentsList, options = {}) {
+  try {
+    return { exitCode: 0, output: await (options.compare || compareEq012Layouts)(argumentsList) };
+  } catch (error) {
+    const details = { operation: "layout.compare-eq012", code: error?.code || "layout.compare-eq012-failed", error };
+    const log = createProcessLog({ capacity: 1 });
+    const entry = { level: "error", phase: "layout", message: "Layout comparison failed", details };
+    log.append(entry);
+    if (options.logProcess) writeProcessLogSafely(options.logProcess, entry.level, entry.phase, entry.message, details);
+    return { exitCode: 1, output: { status: "error", diagnostic: log.entries()[0] } };
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { exitCode, output } = await runCompareEq012Layouts(process.argv.slice(2));
+  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+  process.exitCode = exitCode;
+}
 
 function nodeNeighborhoodReport(report, graphs, rawNodeId, maximumDepth) {
   const nodeId = rawNodeId.includes(":") ? rawNodeId : `cell:${rawNodeId}`;
@@ -516,60 +542,24 @@ function compareNodeCenters(left, right) {
   return centerDifference || compareIds(left.id, right.id);
 }
 
-function parseLayoutPolicy(argumentsList) {
+export function parseCompareLayoutPolicy(argumentsList) {
+  for (const argument of argumentsList) {
+    const option = argument.split("=", 1)[0];
+    if (retiredPolicyOptions.has(option)) {
+      throw Object.assign(new Error(`${option} is retired; it does not affect active layout providers`), {
+        code: "layout.retired-policy-option"
+      });
+    }
+  }
   const spacingArgument = argumentsList.find((argument) => argument.startsWith("--cell-spacing="));
-  const fanoutXArgument = argumentsList.find((argument) => argument.startsWith("--fanout-x="));
-  const recursiveTreeMaximumShiftArgument = argumentsList.find((argument) =>
-    argument.startsWith("--recursive-tree-max-shift="));
-  const carrierMinimumFanoutArgument = argumentsList.find((argument) =>
-    argument.startsWith("--carrier-min-fanout="));
-  const features = {
-    ...(argumentsList.includes("--balanced-placement") ? { balancedLayerPlacement: true } : {}),
-    ...(argumentsList.includes("--minimal-span") ? { minimalSpanLayering: true } : {}),
-    ...(argumentsList.includes("--long-edge-dummies") ? { longEdgeDummies: true } : {}),
-    ...(argumentsList.includes("--physical-carriers") ? { physicalCarrierRouting: true } : {}),
-    ...(argumentsList.includes("--routing-driven-spacing") ? { routingDrivenLayerSpacing: true } : {}),
-    ...(argumentsList.includes("--recursive-tree")
-      ? { recursiveFocusedTreePlacement: true } : {})
-  };
-  if (!spacingArgument && !fanoutXArgument && !recursiveTreeMaximumShiftArgument &&
-    !carrierMinimumFanoutArgument &&
-    Object.keys(features).length === 0) return undefined;
-  const spacing = {};
-  const layering = {};
-  if (spacingArgument) {
-    const cellSpacing = Number(spacingArgument.slice("--cell-spacing=".length));
-    if (!Number.isFinite(cellSpacing)) throw new Error("--cell-spacing must be a finite number");
-    spacing.cellSpacing = cellSpacing;
+  if (!spacingArgument) return undefined;
+  const cellSpacing = Number(spacingArgument.slice("--cell-spacing=".length));
+  if (!Number.isFinite(cellSpacing)) {
+    throw Object.assign(new Error("--cell-spacing must be a finite number"), {
+      code: "layout.invalid-cell-spacing"
+    });
   }
-  if (fanoutXArgument) {
-    const fanoutX = Number(fanoutXArgument.slice("--fanout-x=".length));
-    if (!Number.isFinite(fanoutX)) throw new Error("--fanout-x must be a finite number");
-    spacing.fanoutX = fanoutX;
-  }
-  if (recursiveTreeMaximumShiftArgument) {
-    const maximumShift = Number(
-      recursiveTreeMaximumShiftArgument.slice("--recursive-tree-max-shift=".length)
-    );
-    if (!Number.isFinite(maximumShift)) {
-      throw new Error("--recursive-tree-max-shift must be a finite number");
-    }
-    spacing.recursiveTreeMaximumShift = maximumShift;
-  }
-  if (carrierMinimumFanoutArgument) {
-    const carrierMinimumFanout = Number(
-      carrierMinimumFanoutArgument.slice("--carrier-min-fanout=".length)
-    );
-    if (!Number.isFinite(carrierMinimumFanout)) {
-      throw new Error("--carrier-min-fanout must be a finite number");
-    }
-    layering.carrierMinimumFanout = carrierMinimumFanout;
-  }
-  return {
-    ...(Object.keys(spacing).length > 0 ? { spacing } : {}),
-    ...(Object.keys(features).length > 0 ? { features } : {}),
-    ...(Object.keys(layering).length > 0 ? { layering } : {})
-  };
+  return { spacing: { cellSpacing } };
 }
 
 function parseScenario(argumentsList, layoutPolicy) {

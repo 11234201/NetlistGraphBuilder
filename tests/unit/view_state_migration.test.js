@@ -14,6 +14,8 @@ import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { applyLayoutGoldenState } from "../../src/app/layoutGoldenImport.js";
 import { getLayoutGoldenState } from "../../src/domains/netlist/layout_golden.js";
+import { LEGACY_LAYOUT_POLICY } from "../support/legacy_layout_policy.js";
+import { createSingleWorkspaceIdentity, createCompareWorkspaceIdentity } from "../../src/app/workspace_identity.js";
 
 const SINGLE_STATE_FIELDS = [...SINGLE_NAVIGATION_FIELDS,
   "transform", "layoutPolicy", "presentationPolicy", "nodePositions", "nodeSizes", "graphOverrides"];
@@ -46,6 +48,49 @@ function setup() {
 function policy(cellSpacing) {
   return normalizeLayoutPolicy({ ...DEFAULT_LAYOUT_POLICY, spacing: { ...DEFAULT_LAYOUT_POLICY.spacing, cellSpacing } });
 }
+
+test("Netlist imports and commands discard retired tuning before state and cache identity", () => {
+  const { state, single, compare } = setup();
+  single.importState({ layoutPolicy: policy(28) });
+  compare.ensure("left");
+  compare.ensure("right");
+  const expected = policy(28);
+  const legacy = { ...structuredClone(LEGACY_LAYOUT_POLICY), spacing: {
+    ...LEGACY_LAYOUT_POLICY.spacing, ...expected.spacing
+  } };
+  const before = structuredClone(legacy);
+  const current = single.readState();
+  const singleIdentity = createSingleWorkspaceIdentity(state);
+  const compareIdentity = createCompareWorkspaceIdentity(state);
+  single.importState({ layoutPolicy: legacy });
+  assert.equal(single.readState(), current, "inert archive fields cannot create a new state revision");
+  single.dispatch({ type: "layout.policy.set", layoutPolicy: legacy });
+  for (const side of ["left", "right"]) {
+    compare.importState(side, { layoutPolicy: legacy });
+    compare.dispatch(side, { type: "layout.policy.set", layoutPolicy: legacy });
+    assert.deepEqual(compare.readState(side).layoutPolicy, expected);
+  }
+  assert.deepEqual(single.readState().layoutPolicy, expected);
+  assert.equal(single.readState().computationRevision, current.computationRevision);
+  assert.equal(createSingleWorkspaceIdentity(state), singleIdentity);
+  assert.equal(createCompareWorkspaceIdentity(state), compareIdentity);
+  assert.deepEqual(legacy, before);
+});
+
+test("malformed explicit Netlist policy commands still fail without resetting the current policy", () => {
+  const { single, compare } = setup();
+  single.importState({ layoutPolicy: policy(28) });
+  const current = single.readState();
+  const sides = ["left", "right"].map(side => compare.ensure(side));
+  for (const layoutPolicy of [undefined, null, [], "retired-policy", 42]) {
+    assert.throws(() => single.dispatch({ type: "layout.policy.set", layoutPolicy }), /Command requires layoutPolicy/);
+    assert.equal(single.readState(), current);
+    for (const [index, side] of ["left", "right"].entries()) {
+      assert.throws(() => compare.dispatch(side, { type: "layout.policy.set", layoutPolicy }), /Command requires layoutPolicy/);
+      assert.equal(compare.readState(side), sides[index]);
+    }
+  }
+});
 
 function overrides(nodeId, x = 42) {
   return {

@@ -3,6 +3,7 @@ import { normalizeSingleViewMode } from "./singleViewMode.js";
 import { cloneGraphOverrides } from "../domains/netlist/graph_overrides.js";
 import { DEFAULT_NETLIST_PRESENTATION_POLICY } from "../domains/netlist/netlist_presentation_policy.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../layout/providerDefaults.js";
+import { normalizeLayoutPolicy } from "../layout/layoutPolicy.js";
 import { normalizeFocusedRootNodeIds as normalizePolicyRoots } from "./focusedViewPolicy.js";
 import { resolveFocusedRootState } from "./focusedSelection.js";
 import { createViewHistory } from "./viewHistory.js";
@@ -61,7 +62,7 @@ export function createAppState(layoutPolicy) {
     layoutFallbackFromProviderId: null,
     layoutRequestId: 0,
     selectionFocusRequestId: 0,
-    layoutPolicy: cloneLayoutPolicy(layoutPolicy),
+    layoutPolicy: normalizeLayoutPolicy(layoutPolicy),
     presentationPolicy: { ...DEFAULT_NETLIST_PRESENTATION_POLICY },
     moduleWorkspaces: new Map(),
     viewHistory: createViewHistory(),
@@ -306,14 +307,6 @@ function cloneRecord(value = {}) {
     key,
     Array.isArray(item) ? item.map((entry) => ({ ...entry })) : { ...item }
   ]));
-}
-
-function cloneLayoutPolicy(policy) {
-  return {
-    name: policy.name,
-    spacing: { ...policy.spacing },
-    features: { ...policy.features }
-  };
 }
 
 function normalizeDepth(value, fallback) {

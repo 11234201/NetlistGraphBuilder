@@ -31,6 +31,18 @@
 
 普通页面不显示 Adjust 或远程返回 `DEBUG_REQUIRED` 是预期行为。`app/debug_editing.js` 从页面 URL 的显式 `debug=1` 读取能力，`workbench_controllers.js` 为 UI、Single/Compare 控制器与远程命令注入同一对象；Session/Golden 不能授予编辑能力。恢复旧覆盖、自动 bus Join 放置与共享局部路由不受此门禁影响。拒绝命令的原始异常由 `remote_workbench.js` 按原命令 operation、requestId 和文档/side 记录一次；真实浏览器验收为 `npm run test:debug-editing-browser`，包含 Log 详情和 JSONL 导出。
 
+### layout-policy
+
+Netlist 现行策略只保留 `spacing.cellSpacing`、`cellPinPitch`、`margin` 与 `topPadding`。旧 Session/Golden 可以继续读取；`layoutPolicy.js` 和 Netlist 会话导入桥忽略退役的 14 项 spacing、11 项 features、8 项 layering 及 `wireLanePitch`，新 Session 不再写出这些无效配置。不要把此白名单施加到公共 ViewSession 或 AIG 策略，也不要据此删除仍在使用的共享测量、Focused 顺序组、自动 Join 放置或局部路由。Golden 格式、覆盖恢复和 `topPadding` 的布局行为保持原有契约。
+
+开发比较工具 `tools/compare_eq012_layouts.mjs` 保留有效的 `--cell-spacing`；`--fanout-x`、`--recursive-tree-max-shift`、`--carrier-min-fanout`、`--balanced-placement`、`--minimal-span`、`--long-edge-dummies`、`--physical-carriers`、`--routing-driven-spacing`、`--recursive-tree` 已退役，调用应明确失败，避免生成看似使用了这些参数的实验报告。远程 spacing 仅接受 `--cell`；`workbench_commands.json` 的命令选项与全局 arity 均不再声明 `wire`。历史计划和冻结报告中的旧参数只用于追溯。
+
+比较工具失败以非零退出码和有界 JSON 诊断返回，保留原始异常及 cause；`operation=layout.compare-eq012`，退役参数为 `code=layout.retired-policy-option`，参数校验先于 fixture 读取和布局。显式 Netlist 策略命令仍拒绝非法对象；旧档中已退役字段的忽略属于正常兼容，不记错误。
+
+```sh
+node --test tests/unit/layout-policy.test.js tests/unit/layout-golden-import.test.js tests/unit/view_state_migration.test.js tests/unit/session-codec.test.js tests/unit/compare_layout_options.test.js tests/unit/remote_workbench.test.js
+```
+
 ### compare-search
 
 症状：Compare 搜索命中错误侧、改变配对后仍激活旧结果。`createWorkbenchSearchScope` 拥有已 Apply 的配对作用域/版本；`createCompareSearchNavigation.handle` 核对对象身份和请求，新候选成功后经 `createCompareSearchCandidate.commit` 与 Compare session bridge 提交 roots。选区/视口最终走注入的 `select`，不要改隐藏的 Single 状态。

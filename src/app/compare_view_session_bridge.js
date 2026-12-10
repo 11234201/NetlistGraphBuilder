@@ -2,7 +2,7 @@ import { snapshotNavigationImport, resolveNavigationImport, projectNavigation, n
 import { graphNodeToObjectRef, objectRefToNodeId as refToNodeId } from "../domains/netlist/graph_object_refs.js";
 import { createViewSessionStore } from "../application/view_session_store.js";
 import { createCommandBus } from "../application/command_bus.js";
-import { importViewState, initialViewState, compareSideViewState, projectCompareViewState } from "./view_state_import.js";
+import { importViewState, initialViewState, compareSideViewState, projectCompareViewState, normalizeNetlistLayoutCommand } from "./view_state_import.js";
 import { createViewCommandHandlers } from "../application/view_commands.js";
 import { createObjectRef } from "../contracts/object_ref.js";
 import { hasProjectedValueChange } from "../foundation/structured_value.js";
@@ -128,7 +128,7 @@ export function createCompareViewSessionBridge({
 
   function dispatch(side, command) {
     const current = ensure(side);
-    const result = bus.dispatch({ ...command,
+    const result = bus.dispatch({ ...normalizeNetlistLayoutCommand(command),
       ...(command.type === "overrides.set" ? { overrides: importViewState({ overrides: command.overrides ?? null }, current).overrides } : {}),
       sessionId: current.sessionId });
     if (command.type.startsWith("focus.") && !result.rejected) pendingNavigation.delete(side);

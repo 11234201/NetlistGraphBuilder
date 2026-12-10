@@ -5,6 +5,7 @@ export { SESSION_STATE_KEY, LEGACY_SESSION_STATE_KEY, loadSessionState, saveSess
 import { createSourceIdentity } from "../persistence/source_identity.js";
 import { isObjectRef } from "../contracts/object_ref.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID, isLayoutProviderId } from "../layout/providerDefaults.js";
+import { normalizeLayoutPolicy } from "../layout/layoutPolicy.js";
 import { cloneNetRoutingOverrides } from "../domains/netlist/net_routing.js";
 import { NETLIST_BUS_PROJECTION_VERSION } from "../domains/netlist/netlist_bus_projection.js";
 import { comparePresentationPolicies } from "./netlist_presentation_scope.js";
@@ -65,11 +66,7 @@ export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(
     layoutProviderPreferenceVersion: 2,
     transform: { ...state.transform },
     useFanoutHubs: state.useFanoutHubs,
-    layoutPolicy: {
-      name: state.layoutPolicy?.name,
-      spacing: { ...(state.layoutPolicy?.spacing || {}) },
-      features: { ...(state.layoutPolicy?.features || {}) }
-    },
+    layoutPolicy: normalizeLayoutPolicy(state.layoutPolicy),
     presentationPolicy: { ...(state.presentationPolicy || {}) },
     comparePresentationPolicies: comparePresentationPolicies(state),
     connectionProjectionVersion: NETLIST_BUS_PROJECTION_VERSION,

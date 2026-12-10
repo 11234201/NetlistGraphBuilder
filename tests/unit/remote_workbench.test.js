@@ -213,6 +213,7 @@ test("R01 published grammar matches the eight command groups and five aliases", 
   assert.ok(catalogue.commands.every(c => c.target && c.capability && c.completion));
   assert.throws(() => parseCommand(["aig", "open", "a", "b"]), {code: "INVALID_ARGUMENT"});
   assert.throws(() => parseCommand(["layout", "spacing", "--wire", "28"]), {code: "INVALID_ARGUMENT"});
+  assert.equal(Object.hasOwn(catalogue.optionArity, "wire"), false);
   assert.deepEqual(parseCommand(["layout", "spacing", "--cell", "28"]).opts, {cell: "28"});
   assert.deepEqual(parseCommand(["compare","sync-selection","off"]).args, ["off"]);
   assert.throws(() => parseCommand(["compare","sync-selection","toggle"]), {code:"INVALID_ARGUMENT"});
