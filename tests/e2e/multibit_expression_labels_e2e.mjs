@@ -10,6 +10,10 @@ const source = ["top", "peer"].map(name => `module ${name}(input [7:0] a,b,c,inp
   assign sum=(a+b)*c;
   assign y=s ? sum : b;
 endmodule`).join("\n");
+const joinSource = ["top", "peer"].map(name => `module ${name}(input [3:0] a,b,output [7:0] y);
+  assign y[7:4]=a+b;
+  assign y[3:0]=a*b;
+endmodule`).join("\n");
 
 async function select(page, selector, value) {
   const control = page.locator(selector);
@@ -133,6 +137,36 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.deepEqual(errors, []);
     await page.close();
   }
+
+  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  page.setDefaultTimeout(15000);
+  await page.goto(url);
+  await page.locator("#fileInput").setInputFiles({ name: "expression_join.v", mimeType: "text/plain", buffer: Buffer.from(joinSource) });
+  await page.locator('#schematicMount [data-operator-family="ADD"]').waitFor();
+  for (const mount of ["#schematicMount", "#rightSchematicMount"]) {
+    if (mount === "#rightSchematicMount") {
+      await page.locator("#compareButton").click();
+      await page.locator("#statusBar").filter({ hasText: "Compare ready" }).waitFor();
+    }
+    const trunk = page.locator(`${mount} [data-net^="bus-join:"] .wire-hit-area`);
+    await trunk.first().waitFor({ state: "attached" });
+    const point = await trunk.evaluateAll(paths => {
+      const path = paths.reduce((longest, candidate) => candidate.getTotalLength() > longest.getTotalLength() ? candidate : longest);
+      const center = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+      return { x: center.x, y: center.y };
+    });
+    await page.mouse.click(point.x, point.y);
+    const inspector = page.locator("#inspectorPanel");
+    await inspector.locator("[data-selection-label]").filter({ hasText: /^y\[7:0\]$/ }).waitFor();
+    assert.match(await inspector.locator("[data-object-attributes]").textContent(), /Expression drivers\s*2/);
+    const connections = inspector.locator('[data-inspection-list="connections"]');
+    const drivers = connections.locator('[data-selection-target-kind="node"]');
+    assert.ok(await drivers.filter({ hasText: /^y\[3:0\].*\.Y/ }).count());
+    await drivers.filter({ hasText: /^y\[7:4\].*\.Y/ }).first().click();
+    await inspector.locator("[data-selection-label]").filter({ hasText: /^y\[7:4\]$/ }).waitFor();
+    assert.match(await inspector.locator("[data-object-attributes]").textContent(), /a \+ b/);
+  }
+  await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 
 console.log("Expression labels, source Inspector, Buses/Bits, Single/Compare, SVG and failure Log/JSONL passed.");

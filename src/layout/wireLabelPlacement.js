@@ -23,7 +23,9 @@ export function placeWireLabels(edges, nodes, options = {}) {
   const placedById = new Map();
   const compareEdges = options.compareEdges || compareGraphEdges;
   for (const edge of edges.toSorted(compareEdges)) {
-    if (edge.showLabel === false) {
+    // Placement failures belong to the old geometry. Explicit visibility
+    // choices remain authoritative when that geometry is rebuilt.
+    if (edge.showLabel === false && !edge.labelPlacementHidden) {
       placedById.set(edge.id, edge);
       continue;
     }
@@ -33,7 +35,7 @@ export function placeWireLabels(edges, nodes, options = {}) {
       options
     );
     if (!placement) {
-      placedById.set(edge.id, { ...edge, showLabel: false });
+      placedById.set(edge.id, { ...edge, showLabel: false, labelPlacementHidden: true });
       continue;
     }
     collisionIndexes.labels.insert(placement, placement.box);
@@ -41,7 +43,8 @@ export function placeWireLabels(edges, nodes, options = {}) {
       ...edge,
       labelPoint: placement.point,
       labelAnchor: placement.anchor,
-      showLabel: true
+      showLabel: true,
+      labelPlacementHidden: false
     });
   }
   return edges.map((edge) => placedById.get(edge.id) || edge);
@@ -80,7 +83,8 @@ export function placeWireLabelsIncremental(edges, nodes, options = {}) {
       ...edge,
       labelPoint: previous.labelPoint,
       labelAnchor: previous.labelAnchor,
-      showLabel: previous.showLabel
+      showLabel: previous.showLabel,
+      labelPlacementHidden: previous.labelPlacementHidden
     } : edge;
     placedById.set(edge.id, preserved);
     if (preserved.showLabel === false || !preserved.label || !preserved.labelPoint) continue;
@@ -92,13 +96,13 @@ export function placeWireLabelsIncremental(edges, nodes, options = {}) {
 
   for (const edge of edges.toSorted(compareEdges)) {
     if (!affected.has(String(edge.id))) continue;
-    if (edge.showLabel === false) {
+    if (edge.showLabel === false && !edge.labelPlacementHidden) {
       placedById.set(edge.id, edge);
       continue;
     }
     const placement = findClearLabelPlacement(edge, collisionIndexes, options);
     if (!placement) {
-      placedById.set(edge.id, { ...edge, showLabel: false });
+      placedById.set(edge.id, { ...edge, showLabel: false, labelPlacementHidden: true });
       continue;
     }
     collisionIndexes.labels.insert(placement, placement.box);
@@ -106,7 +110,8 @@ export function placeWireLabelsIncremental(edges, nodes, options = {}) {
       ...edge,
       labelPoint: placement.point,
       labelAnchor: placement.anchor,
-      showLabel: true
+      showLabel: true,
+      labelPlacementHidden: false
     });
   }
   return edges.map((edge) => placedById.get(edge.id) || edge);

@@ -2,6 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { applyPositionedOverrides, canReusePositionedValidation } from "../../src/layout/positionedRouting.js";
 import { buildWireRoutes } from "../../src/layout/wireRoutes.js";
+import { placeWireLabels } from "../../src/layout/wireLabelPlacement.js";
+
+test("moving an output restores a label hidden by the automatic layout's short wire", () => {
+  for (const layoutProvider of ["native-layered", "elk-layered"]) {
+    const nodes = [
+      { id: "a", kind: "input", x: 0, y: 40, width: 92, height: 28 },
+      { id: "y", kind: "output", x: 140, y: 40, width: 92, height: 28 }
+    ];
+    const edges = placeWireLabels([{
+      id: "ay", source: "a", target: "y", sourcePin: "a", targetPin: "y", net: "result", label: "result[7:0]",
+      points: [{ x: 92, y: 54 }, { x: 140, y: 54 }]
+    }], nodes);
+    const graph = { layoutProvider, layoutStatus: "routed", nodes, edges,
+      wireRoutes: buildWireRoutes(edges, { measuredRoutes: true }) };
+    assert.equal(graph.edges[0].showLabel, false);
+    const before = structuredClone(graph);
+    const adjusted = applyPositionedOverrides(graph, { nodePositions: new Map([["y", { x: 500, y: 40 }]]) });
+    assert.equal(adjusted.edges[0].showLabel, true, layoutProvider);
+    assert.equal(adjusted.wireRoutes[0].showLabel, true, layoutProvider);
+    assert.deepEqual(graph, before);
+  }
+});
 
 test("only identified measured layouts opt into measured wire reconstruction after moving a node", () => {
   const graph = {

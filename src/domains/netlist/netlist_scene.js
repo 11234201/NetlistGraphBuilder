@@ -60,24 +60,30 @@ function createOverviewRoutePresentationReader(graph, readAppearance) {
 }
 
 function createSourceBusPresentationReader(graph) {
-  if (!(graph.edges || []).some(edge => edge.sourceBusNet)) return undefined;
+  if (!(graph.edges || []).some(edge => edge.sourceBusNet || edge.sharedAliasCarrier)) return undefined;
   const byId = new Map(graph.edges.map(edge => [String(edge.id), edge]));
   return (route, appearance) => {
     if (!route.segmentHitMembership || route.treeFallback || !route.logicalEdgeIds?.length) return null;
     const source = byId.get(route.logicalEdgeIds[0]);
     const net = source?.sourceBusNet;
-    if (!net || !route.logicalEdgeIds.every(id => byId.get(id)?.sourceBusNet === net)) return null;
+    const sharedAliasCarrier = source?.sharedAliasCarrier;
+    const matchesCarrier = id => {
+      const edge = byId.get(id);
+      return sharedAliasCarrier ? edge?.sharedAliasCarrier && edge.routingNet === source.routingNet
+        : edge?.sourceBusNet === net;
+    };
+    if ((!net && !sharedAliasCarrier) || !route.logicalEdgeIds.every(matchesCarrier)) return null;
     const label = source.label || net;
     const width = appearance?.attributes?.["data-bus-width"];
     return {
       net,
       readSegment(ids) {
         const member = ids.length === 1 ? byId.get(ids[0]) : null;
-        if (ids.length === 0 || !ids.every(id => byId.get(id)?.sourceBusNet === net)) return null;
-        const segmentNet = member?.net || net;
+        if (ids.length === 0 || !ids.every(matchesCarrier)) return null;
+        const segmentNet = member?.net || net || route.net;
         const segmentLabel = member?.connectionLabel || member?.label || (member ? segmentNet : label);
         const segmentAppearance = width ? { ...appearance, ariaLabel: `${segmentLabel}; ${width}-bit bus` } : appearance;
-        return { net: segmentNet, appearance: segmentAppearance, signalSpan: member?.signalSpan };
+        return { net: segmentNet, displayNet: segmentNet, appearance: segmentAppearance, signalSpan: member?.signalSpan };
       }
     };
   };

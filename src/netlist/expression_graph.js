@@ -1,5 +1,6 @@
 import { LIBERTY_LIMITS } from "../contracts/liberty.js";
 import { analyzeExpressionSemantics } from "../infer/expression_semantics.js";
+import { getPinConnectionStructure, getStructuralReference } from "./connection_resolver.js";
 import { isWritableSignalSequence } from "./connection_sequences.js";
 import { makeSignalLiteral } from "./signal_literal.js";
 
@@ -301,7 +302,8 @@ function expressionNetReference(name, span) {
 }
 
 function nameExpressionNets(module, cells, nets, assigns) {
-  const occupied = new Set([...module.nets, ...module.ports].flatMap(net => [net.name, net.displayName]).filter(Boolean));
+  if (!nets.length) return { cells, nets, assigns };
+  const occupied = readSourceExpressionNames(module);
   const names = new Map(), references = new WeakMap();
   let ordinal = 0;
   // Only presentation ordinals depend on this sorted structural identity set.
@@ -341,6 +343,58 @@ function nameExpressionNets(module, cells, nets, assigns) {
     assigns: assigns.map(assign => ({ ...assign, lhsConnection: rename(assign.lhsConnection), rhsConnection: rename(assign.rhsConnection),
       ...(names.has(assign.lhs) ? { lhsDisplayName: names.get(assign.lhs) } : {}) }))
   };
+}
+
+function readSourceExpressionNames(module) {
+  const names = new Set(), seen = new WeakSet(), pending = [];
+  const reserve = name => {
+    if (typeof name === "string" && /^n[0-9a-z]+$/.test(name)) names.add(name);
+  };
+  for (const declarations of [module.nets, module.ports]) for (const net of declarations) {
+    reserve(net.name);
+    reserve(net.displayName);
+  }
+  for (const cell of module.cells) for (const pin of cell.pins) scan(getPinConnectionStructure(pin));
+  for (const assignments of [module.assigns, module.unsupportedAssigns || []]) for (const assign of assignments) {
+    scan(assign.lhsConnection || getStructuralReference({ name: assign.lhs, displayName: assign.lhsDisplayName }));
+    scan(assign.rhsConnection || getStructuralReference({ name: assign.rhs, displayName: assign.rhsDisplayName }));
+  }
+  return names;
+
+  // An expression can refer to an implicit net absent from the declarations,
+  // even when a wider expression or pin cannot be lowered. Scan source
+  // syntax directly without materializing selections or repetitions.
+  function scan(root) {
+    pending.push(root);
+    while (pending.length) {
+      const syntax = pending.pop();
+      if (!syntax || typeof syntax !== "object" || seen.has(syntax)) continue;
+      seen.add(syntax);
+      switch (syntax.kind || "reference") {
+        case "reference": {
+          if (syntax.literal) break;
+          const ref = syntax.rootName === undefined ? getStructuralReference(syntax) : syntax;
+          for (const name of [ref.rootName, ref.rootDisplayName, ref.name, ref.displayName]) reserve(name);
+          break;
+        }
+        case "binary": pending.push(syntax.left, syntax.right); break;
+        case "ternary": pending.push(syntax.condition, syntax.thenValue, syntax.elseValue); break;
+        case "unary":
+        case "cast":
+        case "group":
+        case "select":
+        case "assignment-context": pending.push(syntax.value); break;
+        case "repeat": pending.push(syntax.item); break;
+        case "concat":
+          for (const item of syntax.items || []) pending.push(item);
+          break;
+        case "call":
+          for (const arg of syntax.args || []) pending.push(arg);
+          break;
+        case "unsupported": pending.push(syntax.expression); break;
+      }
+    }
+  }
 }
 
 // Reuse source ASTs and memoized, bounded text; never parse labels back into syntax.

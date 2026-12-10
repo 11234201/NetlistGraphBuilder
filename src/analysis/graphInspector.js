@@ -239,7 +239,9 @@ export function inspectGraphNet(graph, netName, options = {}) {
   }
   const edges = graph?.edges.filter((edge) => edge.net === netName) || [];
   const nodeById = new Map(graph?.nodes.map((node) => [node.id, node]) || []);
-  const query = getSignalConnectionQuery(graph), range = query?.resolveRange(netName);
+  const hasExpressions = !edges.some(edge => edge.syntheticNet) && graph?.nodes.some(node => node.operatorInfo?.origin === "expression");
+  const query = hasExpressions ? getSignalConnectionQuery(graph) : null, range = query?.resolveRange(netName);
+  if (range && !edges.length) return inspectSignalRange(graph, range, query.query(range), options);
   const driverEndpoints = uniqueNetEndpoints(edges.map((edge) => ({
     node: nodeById.get(edge.source),
     pin: edge.sourcePin
@@ -282,8 +284,8 @@ export function inspectGraphNet(graph, netName, options = {}) {
       ["Loads", loads.join(", ") || "-"],
       ["Fanout", edges.length]
     ],
-    ...inspectExpressionDrivers(range ? expressionDriverNodes(query.queryDrivers(range).matches, nodeById)
-      : aliasExpressionDriverNodes(graph, driverEndpoints, nodeById)),
+    ...(hasExpressions ? inspectExpressionDrivers(range ? expressionDriverNodes(query.queryDrivers(range).matches, nodeById)
+      : aliasExpressionDriverNodes(graph, driverEndpoints, nodeById)) : {}),
     attributes: collectNetInspectionAttributes(graph, netName),
     connections,
     hierarchyConnections: inspectParentHierarchyConnections([

@@ -4,7 +4,7 @@ import { DEFAULT_MAXIMUM_MATERIALIZED_BITS } from "../../netlist/connection_reso
 
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 7;
+export const NETLIST_BUS_PROJECTION_VERSION = 8;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection && !graph.nodes.some(node => node.kind === "constant" && node.logicalNodeIds?.length)) return path;
@@ -417,7 +417,7 @@ function expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDisplayId, f
 
 function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainingSplitBits = DEFAULT_MAXIMUM_MATERIALIZED_BITS) {
   const byInput = new Map(), byOutput = new Map();
-  let resolveTrunkNet;
+  let resolveTrunkNet, readWholeOutputSpan;
   let omittedSplitAdapters = 0;
   const widths = new Map();
   for (const [id, node] of nodesByDisplayId) {
@@ -442,7 +442,21 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
     }
     // A partial consumer needs a Split even when it is the only load. A
     // complete bus with several consumers keeps its direct fanout.
-    if (list.some(edge => (edge.busWidth || 1) < width)) insertAdapter("split", nodeId, pin, width, list, null, sourceSpan);
+    if (list.some(edge => (edge.busWidth || 1) < width)) {
+      insertAdapter("split", nodeId, pin, width, list, null, sourceSpan);
+      continue;
+    }
+    // Same-terminal whole-width aliases identify one physical departure
+    // track even when their logical destinations have different names.
+    const routingGroup = getNetGroupKey(list[0]);
+    if (list.every(edge => edge.busWidth === width && (edge.sourceSequencePosition ?? 0) === 0) &&
+        list.some(edge => getNetGroupKey(edge) !== routingGroup)) {
+      const routingNet = (resolveTrunkNet ||= createBusTrunkNameResolver(fullGraph))(`bus-split:${key}:carrier`);
+      const span = sourceSpan?.width === width ? sourceSpan
+        : (readWholeOutputSpan ||= createWholeOutputSpanReader(fullGraph))(nodesByDisplayId.get(nodeId), pin, width);
+      if (span) applyWholePortCarrier(list, { ...makeWholePortCarrier(span, routingNet), sharedAliasCarrier: true });
+      else for (const edge of list) Object.assign(edge, { routingNet, sharedAliasCarrier: true });
+    }
   }
   for (const [key, list] of [...byInput].sort(([a], [b]) => compare(a, b))) {
     const [nodeId, pin] = JSON.parse(key);
@@ -543,6 +557,7 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
       target: split ? id : nodeId, targetPin: split ? commonPin : pin,
       net: commonNet,
       ...(carrier || (syntheticNet ? { syntheticNet: true } : { routingNet: projectedNet })),
+      ...(syntheticNet && span?.signalId ? { logicalSignalRange: { signalId: span.signalId, left: span.left, right: span.right } } : {}),
       label: span ? formatBusRange(span) : `${width} bit`, busWidth: width, logicalEdgeIds, busAdapterNodeId: id
     });
   }
@@ -649,15 +664,45 @@ function planWholePortFanout(span, width, edges) {
   const routingNet = whole[0]?.routingNet;
   if (!routingNet || whole.some(edge => edge.routingNet !== routingNet)) return null;
 
-  const carrier = {
+  const carrier = makeWholePortCarrier(span, routingNet);
+  applyWholePortCarrier(whole, carrier);
+  return { carrier, taps };
+}
+
+function makeWholePortCarrier(span, routingNet) {
+  return {
     routingNet, sourceSignalSpan: span,
     sourceBusNet: `${span.signalId}${formatTapRange(span)}`,
     label: formatBusRange(span)
   };
-  // Only a proper slice leaves the shared carrier through the Split. Keep
-  // destination signal spans and names for inspection and logical path mapping.
-  for (const edge of whole) Object.assign(edge, { connectionLabel: edge.label }, carrier);
-  return { carrier, taps };
+}
+
+function createWholeOutputSpanReader(graph) {
+  const facts = graph.signalConnections;
+  const rootById = new Map(Object.entries(facts?.signalIds || {}).map(([root, id]) => [id, root]));
+  const byTerminal = new Map();
+  for (const record of facts?.drivers || []) {
+    if (record.endpoint?.kind !== "cell") continue;
+    const key = terminalKey(record.endpoint.nodeId, record.endpoint.rawPin || record.endpoint.pin);
+    byTerminal.set(key, byTerminal.has(key) ? null : record);
+  }
+  return (node, pin, width) => {
+    const rawPin = node?.portDescriptors?.find(port => port.pin === pin)?.rawPin || pin;
+    const record = byTerminal.get(terminalKey(node?.id, rawPin));
+    if (!record || record.endpoint.repeat || record.source?.left !== 0 || record.source.right !== width - 1 ||
+        Math.abs(record.left - record.right) + 1 !== width) return null;
+    const rootName = rootById.get(record.signalId);
+    if (!rootName) return null;
+    const reference = node.ref?.pins?.find(entry => entry.pin === rawPin)?.connection;
+    return { signalId: record.signalId, rootName, rootDisplayName: reference?.rootDisplayName || rootName,
+      left: record.left, right: record.right, width };
+  };
+}
+
+function applyWholePortCarrier(edges, carrier) {
+  // Keep the destination signal identities while naming the shared trunk
+  // after its source declaration.
+  for (const edge of edges) Object.assign(edge, { connectionLabel: edge.label }, carrier);
 }
 
 function createBusTrunkNameResolver(...graphs) {

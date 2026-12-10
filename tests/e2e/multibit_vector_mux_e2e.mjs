@@ -231,13 +231,14 @@ await runBrowserTest(async ({ browser, url }) => {
     endmodule
   `);
   const rangeSplit = canvas.locator("[data-node-id^='bus-split:']");
-  const rangeTap = rangeSplit.getByText("[3:2]", { exact: true });
+  const rangeTap = rangeSplit.getByText("[2]", { exact: true });
   await rangeTap.waitFor({ timeout: 5000 });
+  assert.deepEqual(await rangeSplit.locator(".bus-tap-label").allTextContents(), ["[3]", "[2]", "[1]", "[0]"]);
   await page.locator("#fitButton").click();
   await rangeSplit.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 }, timeout: 5000 });
-  await checkBitMapping("split", "in", "u.Y", [["[3:2]", "w[3:2]"], ["[2:1]", "w[2:1]"], ["[1:0]", "w[1:0]"], ["[1:0]", "w[1:0]"]]);
+  await checkBitMapping("split", "in", "u.Y", [["[3]", "w[3]"], ["[2]", "w[2]"], ["[1]", "w[1]"], ["[0]", "w[0]"]]);
   await rangeTap.click({ timeout: 5000 });
-  await busInspector.locator("[data-selection-label]").filter({ hasText: "w[3:2]" }).waitFor({ timeout: 5000 });
+  await busInspector.locator("[data-selection-label]").filter({ hasText: "w[2]" }).waitFor({ timeout: 5000 });
   assert.match(await busInspector.innerText(), /\bh\b/);
   assert.match(await busInspector.innerText(), /\bm\b/);
   assert.doesNotMatch(await busInspector.innerText(), /\bl[01]\b/);

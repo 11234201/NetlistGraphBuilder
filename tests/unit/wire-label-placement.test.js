@@ -62,6 +62,26 @@ test("incremental label placement retains untouched labels and replans moved edg
   );
 });
 
+test("rerouted labels retry after automatic placement failure without reviving explicitly hidden labels", () => {
+  const wire = createEdge("sum", "sum[7:0]");
+  const blocked = placeWireLabels([wire], [{ id: "obstacle", x: 0, y: -100, width: 160, height: 300 }]);
+  assert.equal(blocked[0].showLabel, false);
+  const before = structuredClone(blocked);
+  const rerouted = blocked.map(edge => ({ ...edge, points: [{ x: 0, y: 240 }, { x: 160, y: 240 }] }));
+  const restored = placeWireLabelsIncremental(rerouted, [], {
+    previousEdges: blocked, affectedEdgeIds: new Set(["sum"])
+  });
+  assert.equal(restored[0].showLabel, true);
+  assert.equal(placeWireLabels(blocked, [])[0].showLabel, true);
+  assert.deepEqual(blocked, before);
+
+  const explicit = [{ ...wire, showLabel: false }];
+  assert.equal(placeWireLabels(explicit, [])[0].showLabel, false);
+  assert.equal(placeWireLabelsIncremental(explicit, [], {
+    previousEdges: explicit, affectedEdgeIds: new Set(["sum"])
+  })[0].showLabel, false);
+});
+
 function createEdge(id, net) {
   return {
     id,

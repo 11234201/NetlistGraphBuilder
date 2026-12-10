@@ -29,7 +29,7 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
     const trunk = findGraphSyntheticBusTrunk(displayed, netName);
     const logicalNet = !trunk && graph?.edges.some(edge => edge.net === netName);
     const signalRange = graph && !trunk && !logicalNet ? resolveGraphSignalRange(graph, netName) : null;
-    const inspection = trunk ? inspectNetlistAdapterTrunk(displayed, trunk, (error) => {
+    const inspection = trunk ? inspectNetlistAdapterTrunk(displayed, graph, trunk, (error) => {
       const failures = reportedBusTrunkFailures[side || "single"];
       if (failures.has(trunk)) return;
       failures.add(trunk);
@@ -89,17 +89,30 @@ function renderOverviewConnection(details, fullGraph, displayed, edge, side, rea
   });
 }
 
-function inspectNetlistAdapterTrunk(graph, trunk, onFailure) {
-  const inspection = inspectGraphNet(graph, trunk.net);
+function inspectNetlistAdapterTrunk(graph, fullGraph, trunk, onFailure) {
+  let inspection = inspectGraphNet(graph, trunk.net);
   try {
     const adapter = graph.nodes.find(node => node.id === trunk.busAdapterNodeId);
     const adapterInspection = inspectNetlistBusAdapter(graph, adapter);
     if (!adapterInspection) throw new Error("Bus adapter for the selected connection is unavailable");
-    return { ...inspection, busMapping: adapterInspection.busMapping };
+    inspection = { ...inspection, busMapping: adapterInspection.busMapping };
+    const signalRange = trunk.logicalSignalRange;
+    if (signalRange && fullGraph) {
+      const expressions = new Set(fullGraph.nodes.filter(node => node.operatorInfo?.origin === "expression").map(node => node.id));
+      if (expressions.size) {
+        const logical = inspectGraphNet(fullGraph, trunk.net, { signalRange, summarizeConnections: true });
+        if (logical.definitionPresentation) {
+          const drivers = (logical.connectionSummaries ?? logical.connections).filter(row => row.pin === "driver" &&
+            row.peerTargets.some(target => expressions.has(target.id)));
+          inspection = { ...inspection, definitionRows: logical.definitionRows, definitionPresentation: logical.definitionPresentation,
+            connections: [...inspection.connections, ...drivers] };
+        }
+      }
+    }
   } catch (error) {
     writeProcessLogSafely(onFailure, error);
-    return inspection;
   }
+  return inspection;
 }
 
 function renderNetInspection({ details, inspection, netName, netTiming, side, netRouting,
