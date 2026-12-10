@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  buildFocusedFaninTreeBlocks,
-  buildFocusedFaninHierarchy,
-  applyFocusedFaninTreeBlockPlacement,
-  applyRecursiveFocusedFaninTreePlacement,
-  summarizeFocusedFaninTreeBlocks
-} from "../../src/layout/layered/focusedTreeBlocks.js";
+import { buildFocusedFaninTreeBlocks } from "../../src/layout/layered/focusedTreeBlocks.js";
+import { measureNetlistGraph } from "../../src/domains/netlist/measure_graph.js";
+import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
+import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { immutableSnapshot } from "../../src/foundation/immutable_snapshot.js";
 
 function fixture() {
   const nodes = [
@@ -28,120 +26,84 @@ function fixture() {
   return { nodes, edges };
 }
 
-test("fanin tree decomposition retains shared leaves once with all owners", () => {
+const memberships = result => result.entries.map(({ nodeId, ownerIds, shared }) => ({ nodeId, ownerIds, shared }));
+
+test("Focused membership retains shared leaves once with all owners", () => {
   const { nodes, edges } = fixture();
   const result = buildFocusedFaninTreeBlocks(nodes, edges);
+  assert.equal(result.rootId, "root");
   assert.deepEqual(result.branchRootIds, ["a", "b"]);
-  assert.deepEqual(result.membershipByNodeId.get("shared").ownerIds, ["a", "b"]);
-  assert.equal(result.entries.filter((entry) => entry.nodeId === "shared").length, 1);
-  assert.equal(summarizeFocusedFaninTreeBlocks(nodes, edges).sharedNodeCount, 1);
-});
-
-test("recursive tree placement centres sibling subtrees around their parent", () => {
-  const { nodes, edges } = fixture();
-  for (const node of nodes) node.x = node.level * 100;
-  applyFocusedFaninTreeBlockPlacement(nodes, edges, [1, 2, 3], {
-    gap: 8,
-    groupGap: 40,
-    targetCenter: 100
-  });
-  const result = applyRecursiveFocusedFaninTreePlacement(nodes, edges, [1, 2, 3], {
-    gap: 8,
-    siblingGap: 40
-  });
-  assert.equal(result.branchCount, 2);
-  assert.equal(result.desiredNodeCount, 4);
-  assert.ok(result.layerCount >= 2);
-  assert.equal(summarizeFocusedFaninTreeBlocks(nodes, edges).fragmentedGroupCount, 0);
-});
-
-test("recursive tree placement is invariant to graph array order", () => {
-  const first = fixture();
-  const second = fixture();
-  second.nodes.reverse();
-  second.edges.reverse();
-  for (const graph of [first, second]) {
-    for (const node of graph.nodes) node.x = node.level * 100;
-    applyFocusedFaninTreeBlockPlacement(graph.nodes, graph.edges, [1, 2, 3], {
-      gap: 8,
-      groupGap: 40,
-      targetCenter: 100
-    });
-    applyRecursiveFocusedFaninTreePlacement(graph.nodes, graph.edges, [1, 2, 3], {
-      gap: 8,
-      siblingGap: 40,
-      maximumShift: 32
-    });
-  }
-  assert.deepEqual(
-    new Map(first.nodes.map((node) => [node.id, node.y])),
-    new Map(second.nodes.map((node) => [node.id, node.y]))
-  );
-});
-
-test("fanin hierarchy keeps exclusive trees separate from shared bridges", () => {
-  const { nodes, edges } = fixture();
-  const hierarchy = buildFocusedFaninHierarchy(nodes, edges);
-  assert.deepEqual(hierarchy.branches.map(({ rootId, nodeCount, leafCount }) =>
-    ({ rootId, nodeCount, leafCount })), [
-    { rootId: "a", nodeCount: 2, leafCount: 1 },
-    { rootId: "b", nodeCount: 2, leafCount: 1 }
+  assert.deepEqual(memberships(result), [
+    { nodeId: "a", ownerIds: ["a"], shared: false },
+    { nodeId: "a-leaf", ownerIds: ["a"], shared: false },
+    { nodeId: "b", ownerIds: ["b"], shared: false },
+    { nodeId: "b-leaf", ownerIds: ["b"], shared: false },
+    { nodeId: "shared", ownerIds: ["a", "b"], shared: true }
   ]);
-  assert.deepEqual(hierarchy.sharedGroups.map(({ ownerIds, nodeCount }) =>
-    ({ ownerIds, nodeCount })), [{ ownerIds: ["a", "b"], nodeCount: 1 }]);
+  assert.equal(result.membershipByNodeId.get("shared"), result.entries.at(-1));
 });
 
-test("tree-block placement makes every membership contiguous in each layer", () => {
+test("Focused membership is invariant to node/edge order and duplicate connections", () => {
   const { nodes, edges } = fixture();
-  nodes.find((node) => node.id === "a-leaf").y = 0;
-  nodes.find((node) => node.id === "b-leaf").y = 50;
-  nodes.find((node) => node.id === "shared").y = 100;
-  applyFocusedFaninTreeBlockPlacement(nodes, edges, [1, 2, 3], {
-    gap: 8,
-    groupGap: 40,
-    targetCenter: 100
-  });
-  const summary = summarizeFocusedFaninTreeBlocks(nodes, edges);
-  assert.equal(summary.fragmentedGroupCount, 0);
-  assert.equal(summary.sharedNodeCount, 1);
+  const expected = buildFocusedFaninTreeBlocks(nodes, edges);
+  const actual = buildFocusedFaninTreeBlocks(nodes.toReversed(), [...edges.toReversed(), edges[0]]);
+  assert.deepEqual(actual, expected);
 });
 
-test("tree-block placement is invariant to node and edge permutations", () => {
-  const first = fixture();
-  const second = fixture();
-  second.nodes.reverse();
-  second.edges.reverse();
-  const options = { gap: 8, groupGap: 40, targetCenter: 100 };
-  applyFocusedFaninTreeBlockPlacement(first.nodes, first.edges, [1, 2, 3], options);
-  applyFocusedFaninTreeBlockPlacement(second.nodes, second.edges, [1, 2, 3], options);
-  assert.deepEqual(
-    new Map(first.nodes.map((node) => [node.id, node.y])),
-    new Map(second.nodes.map((node) => [node.id, node.y]))
-  );
+test("Focused membership keeps its input geometry and topology unchanged", () => {
+  const graph = immutableSnapshot(fixture());
+  const before = structuredClone(fixture());
+  const result = buildFocusedFaninTreeBlocks(graph.nodes, graph.edges);
+  assert.deepEqual(graph, before);
+  assert.ok(Object.isFrozen(result));
+  assert.ok(Object.isFrozen(result.branchRootIds));
+  assert.ok(Object.isFrozen(result.entries));
+  assert.throws(() => result.entries[0].ownerIds.push("other"), TypeError);
 });
 
-test("fanin tree decomposition is invariant to input permutations", () => {
-  const first = fixture();
-  const second = fixture();
-  second.nodes.reverse();
-  second.edges.reverse();
-  const project = (result) => result.entries.map(({ nodeId, ownerIds }) => [nodeId, ownerIds]);
-  assert.deepEqual(
-    project(buildFocusedFaninTreeBlocks(first.nodes, first.edges)),
-    project(buildFocusedFaninTreeBlocks(second.nodes, second.edges))
-  );
-});
-
-test("tree summary infers visual ranks when a provider omits logical levels", () => {
+test("Focused membership bounds cyclic reachability and ignores missing endpoints and root self-loops", () => {
   const { nodes, edges } = fixture();
-  for (const node of nodes) delete node.level;
-  nodes.find((node) => node.id === "root").x = 300;
-  for (const id of ["a", "b"]) nodes.find((node) => node.id === id).x = 200;
-  for (const id of ["a-leaf", "shared", "b-leaf"]) {
-    nodes.find((node) => node.id === id).x = 100;
+  const result = buildFocusedFaninTreeBlocks(nodes, [...edges,
+    { source: "a", target: "a-leaf" }, { source: "root", target: "root" },
+    { source: "missing", target: "a" }, { source: "a", target: "missing" }
+  ]);
+  assert.equal(result.entries.length, 5);
+  assert.equal(result.membershipByNodeId.has("missing"), false);
+  assert.equal(result.membershipByNodeId.has("root"), false);
+  assert.deepEqual(result.membershipByNodeId.get("a-leaf").ownerIds, ["a"]);
+  assert.deepEqual(result.membershipByNodeId.get("shared").ownerIds, ["a", "b"]);
+});
+
+test("Focused membership is empty without exactly one focused cell root", () => {
+  const { nodes, edges } = fixture();
+  for (const candidates of [[], nodes.map(node => ({ ...node, isFocusedRoot: false })),
+    nodes.map(node => ({ ...node, isFocusedRoot: ["root", "a"].includes(node.id) })),
+    nodes.map(node => node.id === "root" ? { ...node, kind: "focus-output" } : node)]) {
+    const result = buildFocusedFaninTreeBlocks(candidates, edges);
+    assert.equal(result.rootId, null);
+    assert.deepEqual(result.entries, []);
+    assert.deepEqual(result.branchRootIds, []);
+    assert.equal(result.membershipByNodeId.size, 0);
   }
-  const summary = summarizeFocusedFaninTreeBlocks(nodes, edges);
-  assert.equal(summary.providerLevelsPresent, false);
-  assert.equal(summary.visualRankCount, 2);
-  assert.deepEqual(summary.levels.map((level) => level.nodeCount), [3, 2]);
+});
+
+test("real Netlist measurement carries deterministic Focused order groups without changing source", () => {
+  const module = parseVerilog(`module top(input a,b,output y);
+    wire s,l,r;
+    AND2 shared(.A(a),.B(b),.Y(s));
+    BUF left(.A(s),.Y(l)); INV right(.A(s),.Y(r));
+    AND2 root(.A(l),.B(r),.Y(y));
+  endmodule`).modules[0];
+  const full = buildWorkspaceGraph(module);
+  const graph = { ...full, nodes: full.nodes.map(node => ({ ...node, isFocusedRoot: node.id === "cell:root" })) };
+  const before = structuredClone(graph);
+  const measured = measureNetlistGraph(graph, { focusedOrderGroups: true });
+  assert.deepEqual(measured.measurements.orderGroups.find(entry => entry.nodeId === "cell:shared").ownerIds,
+    ["cell:left", "cell:right"]);
+  assert.ok(Object.isFrozen(measured.measurements.orderGroups));
+  const permuted = measureNetlistGraph({ ...graph, nodes: graph.nodes.toReversed(), edges: graph.edges.toReversed() },
+    { focusedOrderGroups: true });
+  assert.deepEqual(permuted.measurements.orderGroups, measured.measurements.orderGroups);
+  assert.deepEqual(measureNetlistGraph(graph).measurements.orderGroups, []);
+  assert.deepEqual(graph, before);
 });

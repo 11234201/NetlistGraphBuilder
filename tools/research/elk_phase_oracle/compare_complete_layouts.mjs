@@ -8,7 +8,7 @@ import Elk from '../../../vendor/elkjs-0.11.1/lib/elk.bundled.js';
 import { renderSchematicSvg } from '../../../src/domains/netlist/netlist_scene.js';
 import { createStandaloneSvg } from '../../../src/render/svgExport.js';
 import { analyzeLayoutQuality } from '../../../src/layout/layoutQuality.js';
-import { summarizeFocusedFaninTreeBlocks } from '../../../src/layout/layered/focusedTreeBlocks.js';
+import { summarizeFocusedFaninTreeBlocks } from '../../layout_diagnostics/focused_tree_metrics.mjs';
 import {createQualityBaseline,sha256} from './quality_baseline.mjs';
 import {fileURLToPath} from 'node:url';
 

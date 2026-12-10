@@ -325,7 +325,7 @@ Parser/算法返回结构诊断；导入/图构建/工作区等拥有操作生�
 1. 删除注册、选择项、`SimpleLayeredLayoutProvider` 和专属 `simple*.js`，同步清除工具/产品静态导入。
 2. 失败链成为 AnchorLayered → ELK → 当前操作失败。取消不降级，两个 provider 各最多一次，不回环；临时降级不覆盖用户首选项。
 3. 旧 Session 中所有 Simple 或非法首选项由配置迁移边界归一到 `DEFAULT_LAYOUT_PROVIDER_ID`，保留旧档实际写入的源输入、有效 roots、可映射的布线排除项和视口，重新计算布局并记录一次迁移信息。新 UI/远程/工具显式请求 Simple 或未知 provider ID 必须失败，不静默换成其他 provider；执行 ID 与返回/报告 ID 必须一致。只有缺省请求直接使用默认 provider。
-4. 保留 AL Worker、ELK、Adjust 及共享 routing/validation/spatial index；不能整删 `layout/layered/`。`focusedTreeBlocks`、`balancedPlacement` 和 `legacy_measurement` 仍有活跃消费者，按依赖可达性保留。
+4. 保留 AL Worker、ELK、Debug Adjust 及共享 routing/validation/spatial index；不能整删 `layout/layered/`。`focusedTreeBlocks` 中仍被 `legacy_measurement` 消费的拓扑成员分组继续生成 Focused `orderGroups`；已无运行时消费者的 balanced、membership-block 和 recursive tree 坐标放置算法已删除。分支与层次诊断统计迁至 `tools/layout_diagnostics/`，开发比较工具继续使用，运行时不导入诊断模块。
 5. Golden/旧几何的读取兼容、legacy crossing fallback 保留；它们不等于保留 Simple 引擎。
 6. 专属算法测试可退役，但其中覆盖通用不变量的断言需迁移到活动 provider；历史报告保留历史身份，不继续作为产品 release gate。
 7. Windows/Linux 打包按源码树收集资源，必须实际清除专属运行时文件并重建验证；保留 ELK 许可和 AL Worker。

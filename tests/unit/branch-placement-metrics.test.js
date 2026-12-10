@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { summarizeControlledSinkSpacing } from "../../src/layout/layered/branchPlacementMetrics.js";
+import { summarizeControlledSinkSpacing } from "../../tools/layout_diagnostics/branch_placement_metrics.mjs";
 
 function node(id, x, y, level = undefined) {
   return { id, x, y, level, width: 60, height: 20 };
@@ -52,4 +52,26 @@ test("controlled sink metrics are invariant to node and edge order", () => {
     summarizeControlledSinkSpacing(nodes, edges, options),
     summarizeControlledSinkSpacing(nodes.toReversed(), edges.toReversed(), options)
   );
+});
+
+test("controlled sink diagnostics accept frozen graphs and keep empty results ordinary", () => {
+  const nodes = Object.freeze([
+    node("control", 0, 0), node("p0", 100, 0), node("p1", 100, 100),
+    node("s0", 200, 0), node("s1", 200, 80)
+  ].map(Object.freeze));
+  const edges = Object.freeze([
+    { id: "c0", source: "control", target: "s0" },
+    { id: "c1", source: "control", target: "s1" },
+    { id: "d0", source: "p0", target: "s0" },
+    { id: "d1", source: "p1", target: "s1" }
+  ].map(Object.freeze));
+  const before = structuredClone({ nodes, edges });
+  const summary = summarizeControlledSinkSpacing(nodes, edges, { sharedSourceFanout: 2, primarySourceFanout: 1 });
+  assert.equal(summary.sinkCount, 2);
+  assert.equal(Object.isFrozen(summary.columns), true);
+  assert.deepEqual({ nodes, edges }, before);
+  assert.deepEqual(summarizeControlledSinkSpacing([], []), {
+    sinkCount: 0, columnCount: 0, columns: [], largeGapCount: 0,
+    maximumGap: 0, meanPrimaryAlignmentError: 0
+  });
 });

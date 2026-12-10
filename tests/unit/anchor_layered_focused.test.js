@@ -5,7 +5,7 @@ import { parseVerilog } from '../../src/parser/verilogParser.js';
 import { buildModuleWorkspace } from '../../src/app/moduleWorkspace.js';
 import { NativeLayeredLayoutProvider } from '../../src/layout/anchor_layout_provider.js';
 import { getConnectionPoint } from '../../src/layout/nodeGeometry.js';
-import { summarizeFocusedFaninTreeBlocks } from '../../src/layout/layered/focusedTreeBlocks.js';
+import { summarizeFocusedFaninTreeBlocks } from '../../tools/layout_diagnostics/focused_tree_metrics.mjs';
 import { analyzeLayoutQuality } from '../../src/layout/layoutQuality.js';
 import { ElkLayoutProvider } from '../../src/layout/elkLayoutProvider.js';
 import Elk from '../../vendor/elkjs-0.11.1/lib/elk.bundled.js';

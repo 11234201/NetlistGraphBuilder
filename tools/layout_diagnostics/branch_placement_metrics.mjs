@@ -1,10 +1,7 @@
-import { round } from "../nodePlacementShared.js";
-
 /**
  * Measure repeated controlled sinks (for example a DFF bank with shared
  * clock/reset trunks) without relying on cell type or fixture identity.
- * The metric is diagnostic: placement uses the resulting primary data parent
- * in a later stage, while this boundary freezes the visual baseline first.
+ * Developer-only diagnostics: these measurements never change placement.
  */
 export function summarizeControlledSinkSpacing(nodes, edges, {
   sharedSourceFanout = 16,
@@ -167,4 +164,8 @@ function compareEdges(left, right) {
 
 function compareIdsByNode(left, right) {
   return String(left?.id || "").localeCompare(String(right?.id || ""));
+}
+
+function round(value) {
+  return Math.round(value * 1000) / 1000;
 }

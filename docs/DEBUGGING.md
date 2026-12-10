@@ -43,6 +43,16 @@ Netlist 现行策略只保留 `spacing.cellSpacing`、`cellPinPitch`、`margin` 
 node --test tests/unit/layout-policy.test.js tests/unit/layout-golden-import.test.js tests/unit/view_state_migration.test.js tests/unit/session-codec.test.js tests/unit/compare_layout_options.test.js tests/unit/remote_workbench.test.js
 ```
 
+### focused-order-groups
+
+Focused fanin 分支顺序异常先检查 `legacy_measurement.js` 生成的 `orderGroups` 和 `layout/layered/focusedTreeBlocks.js` 的成员归属；共享节点应同时记录所有分支 owner，不复制节点或改写坐标。当前坐标由 AnchorLayered/ELK 分配，旧 balanced、membership-block 和 recursive tree placement 已删除。共享几何、局部路由、旧存档覆盖恢复及 `topPadding` 不属于这次删除范围。
+
+分支碎片、父子中心误差、层次与受控 sink 间距统计已迁至 `tools/layout_diagnostics/`，从开发比较工具 `compare_eq012_layouts.mjs` 查看。统计只读取完成的布局，不参与排序或几何修复；无 Focused cell 或空图返回正常空统计。工具异常继续由 `layout.compare-eq012` 边界记录原始异常并返回非零退出码。
+
+```sh
+node --test tests/unit/focused-tree-blocks.test.js tests/unit/anchor_layered_focused.test.js tests/unit/branch-placement-metrics.test.js tests/unit/focused_tree_metrics.test.js
+```
+
 ### compare-search
 
 症状：Compare 搜索命中错误侧、改变配对后仍激活旧结果。`createWorkbenchSearchScope` 拥有已 Apply 的配对作用域/版本；`createCompareSearchNavigation.handle` 核对对象身份和请求，新候选成功后经 `createCompareSearchCandidate.commit` 与 Compare session bridge 提交 roots。选区/视口最终走注入的 `select`，不要改隐藏的 Single 状态。

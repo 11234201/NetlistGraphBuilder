@@ -71,8 +71,7 @@ P4 与 P5 可在固定的语义/连接契约上并行；同一公共文件指定
 ```text
 domains/netlist/measure_graph.js
   → layout/legacy_measurement.js
-  → layout/layered/focusedTreeBlocks.js
-  → balancedPlacement.js / nodePlacementShared.js
+  → layout/layered/focusedTreeBlocks.js（拓扑成员分组 → Focused orderGroups）
 
 application/adjusted_view.js
   → positionedRouting.js
@@ -80,7 +79,9 @@ application/adjusted_view.js
   → shared routing / validation / spatial index
 ```
 
-AL 的 `native_layout_worker.js`/execution 也必须保留；不存在可以因 Simple 移除而直接删除的“Simple 专属 Worker”。legacy crossing fallback 仍服务旧图和不完整物理树。
+上述链路已将拓扑成员分组与坐标放置拆开：无运行时消费者的 `balancedPlacement.js`、membership-block placement、recursive tree placement 及其专属 `nodePlacementShared.js` 辅助模块已删除；分支间距、碎片和层次统计迁至 `tools/layout_diagnostics/`，由比较工具消费，不再进入浏览器依赖。共享测量、节点几何和路由仍按其实际消费者保留。
+
+AL 的 `native_layout_worker.js`/execution 也必须保留；不存在可以因 Simple 移除而直接删除的“Simple 专属 Worker”。legacy crossing fallback 仍服务旧图和不完整物理树。Golden/Session 兼容、旧覆盖恢复及 `topPadding` 保持原有边界。
 
 **验证**：D1-A1～A5；provider/fallback、Session、Golden、远程列表与错误、AL Worker 成功/失败/取消、Adjust 和 AL Focused。执行架构静态引用门禁和正常产品测试；重建离线包检查专属文件确实不在资源树中。
 

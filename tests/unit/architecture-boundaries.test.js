@@ -33,6 +33,9 @@ function sourceFiles(directory) {
 
 test("complete runtime module graph is resolved, acyclic and respects layer ownership", () => {
   const sources = readModuleSources(join(projectRoot, "src"));
+  for (const retired of ["layout/layered/balancedPlacement.js", "layout/layered/branchPlacementMetrics.js", "layout/nodePlacementShared.js"]) {
+    assert.equal(sources.has(retired), false, `${retired} must not ship in the runtime source tree`);
+  }
   for (const name of sources.keys()) {
     assert.doesNotMatch(name, /(?:^|\/)native_layered\//, "Retired algorithms must not ship under src");
   }
