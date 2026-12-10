@@ -150,7 +150,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       state.singleWorkspaceIdentity = options.workspaceIdentity || null;
       reportTiming(services.logProcess, state.fullGraph, state.timing, { document: state.document, requestId: renderRequest.id });
       reportCells(services.logProcess, state.fullGraph, { document: state.document, requestId: renderRequest.id,
-        provider: services.getCurrentLayoutProvider().id });
+        provider: services.getCurrentLayoutProvider().id, displayGraph: graph });
       services.applyTransform();
       services.setStatus(readyMessage || `Ready (${services.getCurrentLayoutProvider().label})`);
       services.updateCalibrationControls();

@@ -44,6 +44,48 @@ test("recognition reporter stays silent for expected unknown cells and tolerates
   }));
 });
 
+test("Split detail-budget warnings keep view scope, details, and JSONL export", () => {
+  const report = createCellRecognitionReporter(), log = createProcessLog();
+  const write = (level, phase, message, details) => log.append({ level, phase, message, details });
+  const fullGraph = { moduleName: "wide", diagnostics: [] };
+  const warning = { code: "vector-width-limit", operation: "netlist.bus-projection", severity: "warning",
+    partial: true, reason: "bit-detail-budget", maximumMaterializedBits: 4096, omittedSplitAdapters: 2 };
+  const displayGraph = { moduleName: "wide", diagnostics: [warning] };
+  const context = { document: { documentId: "wide-doc", sourceRevision: 7 }, requestId: 14,
+    provider: "native-layered", displayGraph };
+  report(write, fullGraph, context);
+  report(write, fullGraph, { ...context, requestId: 15 });
+  assert.equal(log.entries().length, 1);
+  const row = JSON.parse(log.toJsonLines());
+  assert.equal(row.level, "warning");
+  assert.equal(row.details.operation, "netlist.bus-projection");
+  assert.equal(row.details.code, "netlist.bus-projection-partial");
+  assert.equal(row.details.documentId, "wide-doc");
+  assert.equal(row.details.provider, "native-layered");
+  assert.deepEqual(row.details.diagnostics, [{ code: "vector-width-limit", reason: "bit-detail-budget",
+    maximumMaterializedBits: 4096, omittedSplitAdapters: 2 }]);
+  report(write, fullGraph, { ...context, side: "left" });
+  report(write, fullGraph, { ...context, side: "right" });
+  assert.equal(log.entries().length, 3);
+  report(write, fullGraph, { ...context, displayGraph: { diagnostics: [] } });
+  report(write, fullGraph, context);
+  assert.equal(log.entries().length, 4);
+  assert.doesNotThrow(() => report(() => { throw new Error("sink failed"); }, fullGraph,
+    { ...context, side: "new-side" }));
+});
+
+test("unresolved overlapping Split intervals export the original projection reason", () => {
+  const report = createCellRecognitionReporter(), log = createProcessLog();
+  const write = (level, phase, message, details) => log.append({ level, phase, message, details });
+  report(write, { moduleName: "compact", diagnostics: [] }, { requestId: 2,
+    displayGraph: { diagnostics: [{ code: "bus-overlap-unresolved", operation: "netlist.bus-projection",
+      severity: "warning", partial: true, reason: "compact-source-interval", unresolvedOverlapClusters: 1 }] } });
+  const row = JSON.parse(log.toJsonLines());
+  assert.equal(row.details.operation, "netlist.bus-projection");
+  assert.deepEqual(row.details.diagnostics, [{ code: "bus-overlap-unresolved",
+    reason: "compact-source-interval", unresolvedOverlapClusters: 1 }]);
+});
+
 test("RTL syntax warnings retain process location, bounded JSONL and per-document/side deduplication", () => {
   const report = createCellRecognitionReporter(), log = createProcessLog();
   const write = (level, phase, message, details) => log.append({ level, phase, message, details });

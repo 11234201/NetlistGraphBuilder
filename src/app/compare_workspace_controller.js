@@ -368,7 +368,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
         reportTiming(services.logProcess, workspace.fullGraphs[side], state.compare.sideTiming?.[side] || state.timing,
           { document: state.document, side, requestId: renderRequest.id });
         reportCells(services.logProcess, workspace.fullGraphs[side], { document: state.document, side,
-          requestId: renderRequest.id, provider: services.getCurrentLayoutProvider().id });
+          requestId: renderRequest.id, provider: services.getCurrentLayoutProvider().id, displayGraph: workspace.graphs[side] });
       }
       state.compare.workspaceIdentity = options.readWorkspaceIdentity?.() || options.workspaceIdentity || null;
       services.applyCompareHighlights(options.previousGraphs);

@@ -18,7 +18,7 @@ const expressionOperations = new Set(["netlist.expressions.resolve", "netlist.ex
 // view, so redraws do not repeat warnings and superseded jobs never report here.
 export function createCellRecognitionReporter() {
   const lastByView = new Map();
-  return (logProcess, graph, { document, side = null, requestId, provider } = {}) => {
+  return (logProcess, graph, { document, side = null, requestId, provider, displayGraph } = {}) => {
     const view = side ? "compare" : "single", scope = side || "single";
     const context = { view, side,
       documentId: document?.documentId, documentRevision: document?.sourceRevision,
@@ -42,6 +42,14 @@ export function createCellRecognitionReporter() {
       outcome: "graph retained with partial connections",
       sample: ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin }) =>
         ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin })
+    });
+    const projectionDiagnostics = (displayGraph?.diagnostics || []).filter(item => item.operation === "netlist.bus-projection");
+    report("netlist.bus-projection", projectionDiagnostics, {
+      code: "netlist.bus-projection-partial",
+      message: `${projectionDiagnostics.length} bus display warning(s)`,
+      outcome: "bus display detail partially omitted",
+      sample: ({ code, reason, maximumMaterializedBits, omittedSplitAdapters, omittedOverlapClusters, unresolvedOverlapClusters }) =>
+        ({ code, reason, maximumMaterializedBits, omittedSplitAdapters, omittedOverlapClusters, unresolvedOverlapClusters })
     });
     report("netlist.expressions.resolve", expressionDiagnostics, {
       code: "netlist.expressions-partial",

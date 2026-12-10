@@ -267,8 +267,9 @@ export function verifyStageWorkspaceSemantics(workspace, module, oracle, options
     const branchIds = [];
     for (const tap of node.busAdapter.taps) {
       const tapBranches = branches.get(JSON.stringify([node.id, tap.pin])) || [];
-      assert.equal(tapBranches.length, 1, "Adapter tap lost branch");
-      branchIds.push(...(tapBranches[0].logicalEdgeIds || [tapBranches[0].id]));
+      if (tap.net === null) assert.equal(tapBranches.length, 0, "Unused adapter tap gained a branch");
+      else assert.ok(tapBranches.length > 0, "Adapter tap lost branch");
+      for (const branch of tapBranches) branchIds.push(...(branch.logicalEdgeIds || [branch.id]));
     }
     assert.deepEqual([...nodeTrunks[0].logicalEdgeIds].sort(), branchIds.sort(), "Adapter trunk/branch logical coverage differs");
   }

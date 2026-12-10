@@ -87,17 +87,41 @@ test("Join preserves grouped, reversed and repeated sources with escaped display
   assert.doesNotMatch(html, /<a\[0\]>/);
 });
 
-test("Split preserves declared ascending bus positions and repeated overlapping taps", () => {
+test("Split preserves declared ascending positions and shares overlapping slice bits", () => {
   const { displayed } = graphs(`module t(input [0:3] a,output [1:0] hi,lo,again);
     OP_BUF h(.A(a[0:1]),.Y(hi)); OP_BUF l(.A(a[1:2]),.Y(lo)); OP_BUF l2(.A(a[1:2]),.Y(again)); endmodule`);
   const split = displayed.nodes.find(({ gateKind }) => gateKind === "split");
   const before = structuredClone(displayed);
   const rows = readRows(inspectNetlistBusAdapter(displayed, split));
   assert.deepEqual(rows.slice(0, 1).map(([, bits, direction]) => [bits, direction]), [["[0:3]", "input"]]);
-  assert.deepEqual(rows.slice(1).map(([, bits, , signal, connected]) => [bits, signal, connected]), [
-    ["[0:1]", "a[0:1]", "h.A"], ["[1:2]", "a[1:2]", "l.A"], ["[1:2]", "a[1:2]", "l2.A"]
+  assert.deepEqual(rows.slice(1).map(([, bits, , signal]) => [bits, signal]), [
+    ["[0]", "a[0]"], ["[1]", "a[1]"], ["[2]", "a[2]"], ["[3]", undefined]
   ]);
+  const joins = new Map(displayed.nodes.filter(node => node.gateKind === "join" &&
+    ["cell:h", "cell:l", "cell:l2"].includes(node.busAdapter?.nodeId)).map(node => [node.busAdapter.nodeId, node.id]));
+  const mapping = inspectNetlistBusAdapter(displayed, split).busMapping.rows;
+  assert.equal(mapping[1].peerTarget.id, joins.get("cell:h"));
+  assert.deepEqual(mapping[2].peerTargets.map(peer => peer.id).sort(), [...joins.values()].sort());
+  assert.deepEqual(mapping[3].peerTargets.map(peer => peer.id).sort(),
+    [joins.get("cell:l"), joins.get("cell:l2")].sort());
+  assert.equal(mapping[4].peerTarget, null);
   assert.deepEqual(displayed, before);
+});
+
+test("Split Inspector lists every load of a shared bit and marks unused pins empty", () => {
+  const { displayed } = graphs(`module t(input [3:0] a,input m,output y,z);
+    assign y=a[0]&m; assign z=a[0]|m; endmodule`);
+  const split = displayed.nodes.find(({ gateKind }) => gateKind === "split");
+  const inspection = inspectNetlistBusAdapter(displayed, split);
+  assert.deepEqual(inspection.busMapping.rows.map(row => row.bits), ["[3:0]", "[3]", "[2]", "[1]", "[0]"]);
+  assert.deepEqual(inspection.busMapping.rows.slice(1, 4).map(row => [row.netTarget, row.peerTarget]),
+    [[null, null], [null, null], [null, null]]);
+  const peers = inspection.busMapping.rows[4].peerTargets;
+  assert.deepEqual(peers.map(peer => peer.label).sort(), ["y.A", "z.A"]);
+  const html = renderObjectDetails(inspection);
+  assert.match(html, /data-bus-mapping-pin="4"/);
+  assert.match(html, /y\.A/);
+  assert.match(html, /z\.A/);
 });
 
 test("Join and Split use the resolved formal indices of a hierarchical instance", () => {

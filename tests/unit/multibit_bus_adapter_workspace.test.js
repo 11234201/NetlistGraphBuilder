@@ -12,9 +12,15 @@ import { validateLayoutGraph } from "../../src/layout/layoutValidator.js";
 import { MeasuredElkLayoutProvider } from "../../src/layout/measured_elk_layout.js";
 import { getConnectionPoint } from "../../src/layout/nodeGeometry.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { createNetlistNodePrimitive } from "../../src/domains/netlist/netlist_scene_presentation.js";
+import { serializeSvgPrimitive } from "../../src/render/svg_scene_renderer.js";
 
 const fixture = file => readFile(new URL(`../fixtures/multibit/${file}`, import.meta.url), "utf8");
 const source = await fixture("01_vector_mux.v");
+const splitSource = await fixture("11_split_bit_fanout.v");
+const overlappingSplitSource = `module t(input [3:0] a,output [1:0] wide_out,output bit_out,output [2:0] joined);
+  OP_BUF wide(.A(a[1:0]),.Y(wide_out)); OP_BUF bit(.A(a[0]),.Y(bit_out));
+  assign joined={wide_out,bit_out}; endmodule`;
 const cellConfig = parseCellConfig(await fixture("01_vector_mux_cell_config.json"));
 const bus = { connectionMode: "bus", gateSymbolMode: "rectangle" };
 
@@ -42,6 +48,78 @@ function assertRoutedU5(graph) {
 }
 
 for (const provider of [getLayoutProvider(), new MeasuredElkLayoutProvider({ elkFactory: () => new Elk() })]) {
+  test(`${provider.id} routes an overlapping slice through one Split pin per bit and a Join at the wide load`, async () => {
+    const module = parseVerilog(overlappingSplitSource).modules[0];
+    const before = JSON.stringify(module);
+    const { graph } = await buildModuleWorkspace({ module, layoutProvider: provider,
+      useFanoutHubs: false, presentationPolicy: bus });
+    const split = graph.nodes.find(candidate => candidate.gateKind === "split" &&
+      candidate.busAdapter?.nodeId === 'bus-port:["input","a"]');
+    const join = graph.nodes.find(candidate => candidate.gateKind === "join" &&
+      candidate.busAdapter?.nodeId === "cell:wide" && candidate.busAdapter.pin === "A");
+    assert.ok(split && join);
+    assert.deepEqual(split.busAdapter.taps.map(tap => tap.rangeLabel), ["[3]", "[2]", "[1]", "[0]"]);
+    const bitZero = split.busAdapter.taps.at(-1);
+    const outgoing = graph.edges.filter(edge => edge.source === split.id && edge.sourcePin === bitZero.pin);
+    assert.deepEqual(outgoing.map(edge => edge.target).sort(), [join.id, "cell:bit"].sort());
+    const contact = getConnectionPoint(split, bitZero.pin, "source");
+    for (const edge of outgoing) {
+      assertSameContact(edge.points[0], contact);
+      assertSameContact(edge.points.at(-1), getConnectionPoint(node(graph, edge.target), edge.targetPin, "target"));
+    }
+    const physical = graph.wireRoutes.filter(route => outgoing.some(edge => route.logicalEdgeIds.includes(edge.id)));
+    assert.equal(physical.length, 1);
+    assert.ok(outgoing.every(edge => physical[0].logicalEdgeIds.includes(edge.id)));
+    const joinTrunk = graph.edges.find(edge => edge.source === join.id && edge.target === "cell:wide" && edge.targetPin === "A");
+    assert.ok(joinTrunk);
+    assertSameContact(joinTrunk.points[0], getConnectionPoint(join, join.busAdapter.commonPin, "source"));
+    assertSameContact(joinTrunk.points.at(-1), getConnectionPoint(node(graph, "cell:wide"), "A", "target"));
+    const outputJoin = graph.nodes.find(candidate => candidate.gateKind === "join" &&
+      candidate.busAdapter?.nodeId === 'bus-port:["output","joined"]');
+    assert.ok(outputJoin);
+    assert.deepEqual(graph.edges.filter(edge => edge.target === outputJoin.id).map(edge => edge.source).sort(),
+      ["cell:wide", "cell:bit"].sort());
+    assert.equal(graph.layoutStatus, "routed");
+    assert.deepEqual(validateLayoutGraph(graph), []);
+    assert.equal(JSON.stringify(module), before);
+  });
+
+  test(`${provider.id} draws every Split bit and branches repeated loads from one physical pin`, async () => {
+    const module = parseVerilog(splitSource).modules[0];
+    const original = JSON.stringify(module);
+    const { graph } = await buildModuleWorkspace({ module, layoutProvider: provider,
+      useFanoutHubs: false, presentationPolicy: bus });
+    const split = graph.nodes.find(candidate => candidate.gateKind === "split" &&
+      candidate.busAdapter.nodeId === 'bus-port:["input","a"]');
+    assert.ok(split);
+    assert.deepEqual(split.busAdapter.taps.map(tap => tap.rangeLabel), ["[3]", "[2]", "[1]", "[0]"]);
+    const repeated = split.busAdapter.taps.at(-1);
+    const branches = graph.edges.filter(edge => edge.source === split.id && edge.sourcePin === repeated.pin);
+    assert.equal(branches.length, 2);
+    const contact = getConnectionPoint(split, repeated.pin, "source");
+    for (const edge of branches) {
+      assertSameContact(edge.points[0], contact);
+      assertSameContact(edge.points.at(-1), getConnectionPoint(node(graph, edge.target), edge.targetPin, "target"));
+    }
+    const physical = graph.wireRoutes.filter(route => branches.some(edge => route.logicalEdgeIds.includes(edge.id)));
+    assert.equal(physical.length, 1);
+    assert.ok(branches.every(edge => physical[0].logicalEdgeIds.includes(edge.id)));
+    const touchesRoute = point => physical[0].segments.some(({ start, end }) =>
+      point.x >= Math.min(start.x, end.x) - 0.01 && point.x <= Math.max(start.x, end.x) + 0.01 &&
+      point.y >= Math.min(start.y, end.y) - 0.01 && point.y <= Math.max(start.y, end.y) + 0.01 &&
+      Math.abs((end.x - start.x) * (point.y - start.y) - (end.y - start.y) * (point.x - start.x)) < 0.01);
+    assert.ok(touchesRoute(contact));
+    assert.ok(branches.every(edge => touchesRoute(edge.points.at(-1))));
+    assert.deepEqual(split.busAdapter.taps.filter(tap => !graph.edges.some(edge =>
+      edge.source === split.id && edge.sourcePin === tap.pin)).map(tap => tap.rangeLabel), ["[3]", "[1]"]);
+    const svg = serializeSvgPrimitive(createNetlistNodePrimitive(split));
+    assert.deepEqual([...svg.matchAll(/data-tap-range="(\[\d+\])"/g)].map(match => match[1]),
+      ["[3]", "[2]", "[1]", "[0]"]);
+    assert.equal(graph.layoutStatus, "routed");
+    assert.deepEqual(validateLayoutGraph(graph), []);
+    assert.equal(JSON.stringify(module), original);
+  });
+
   test(`${provider.id} draws u5's tap order and routes the compact u3.B Join to the measured pin`, async () => {
     const design = parseVerilog(source);
     const previous = JSON.stringify(design);
