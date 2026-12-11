@@ -1,0 +1,181 @@
+#include "Provider.hpp"
+#include "SubgraphTracer.hpp"
+#include <chrono>
+#include <future>
+#include <iostream>
+#include <thread>
+
+using namespace ngb;
+namespace {
+void Require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
+template<class Function> void Rejects(Function function) {
+    bool rejected = false; try { function(); } catch (const std::exception&) { rejected = true; }
+    Require(rejected, "Expected rejection");
+}
+Json Identity(const std::string& id) { return Json::Object{{"canonicalId", id}, {"displayName", id}, {"escaped", false}}; }
+Json Signal(const std::string& id) {
+    auto signal = Identity(id); signal["kind"] = "reference"; signal["signalSpan"] = nullptr; return signal;
+}
+Json Cell(const std::string& id, const std::string& type = "BUF", bool hierarchy = false) {
+    auto cell = Identity(id); cell["type"] = type; cell["isHinst"] = hierarchy; cell["moduleName"] = hierarchy ? Json(type) : Json(nullptr);
+    cell["parameterBinding"] = Json::Array{};
+    auto input = Identity("A"), output = Identity("Y");
+    input["direction"] = "input"; input["range"] = nullptr;
+    output["direction"] = "output"; output["range"] = nullptr;
+    cell["pins"] = Json::Array{input, output}; return cell;
+}
+Snapshot Fixture(std::size_t count = 3) {
+    Snapshot snapshot;
+    snapshot.m_topModules = {"top"}; snapshot.m_sourcePass = "unit";
+    auto module = Identity("top"); module["designId"] = snapshot.m_designId; module["sourceRevision"] = 1; module["occurrencePath"] = Json::Array{};
+    module["parameterBinding"] = Json::Array{}; module["ports"] = Json::Array{}; module["diagnostics"] = Json::Array{}; module["assigns"] = Json::Array{};
+    Json::Array nets, cells, connections;
+    for (std::size_t i = 0; i <= count; ++i) {
+        auto net = Identity("n" + std::to_string(i)); net["range"] = nullptr; net["signalSpan"] = nullptr; net["declaredKind"] = "wire"; nets.push_back(net);
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto id = "u" + std::to_string(i); cells.push_back(Cell(id));
+        connections.emplace_back(Json::Object{{"cellId", id}, {"pinId", "A"}, {"signal", Signal("n" + std::to_string(i))}});
+        connections.emplace_back(Json::Object{{"cellId", id}, {"pinId", "Y"}, {"signal", Signal("n" + std::to_string(i + 1))}});
+    }
+    module["nets"] = nets; module["cells"] = cells; module["connections"] = connections; snapshot.m_modules["top"] = module; return snapshot;
+}
+Json Scope() { return Json::Object{{"designId", "yosys-design"}, {"revision", 1}, {"moduleName", "top"}, {"occurrencePath", Json::Array{}}}; }
+Json Object(const std::string& id, const std::string& kind = "cell") {
+    auto ref = Identity(id); ref["kind"] = kind; ref["moduleName"] = "top"; ref["occurrencePath"] = Json::Array{}; ref["signalSpan"] = nullptr; return ref;
+}
+Json Cone(std::string id = "u1", std::int64_t budget = 100) {
+    auto params = Scope(); params["queryKind"] = "cone"; params["roots"] = Json::Array{Object(id)};
+    params["faninDepth"] = 2; params["fanoutDepth"] = 2; params["maxNodes"] = budget; params["requestId"] = "trace"; params["crossHierarchy"] = false; return params;
+}
+Json Call(Provider& provider, const std::string& method, Json params = Json::Object{}, Json id = "rpc") {
+    return provider.Handle(Json::Object{{"jsonrpc", "2.0"}, {"id", std::move(id)}, {"method", method}, {"params", std::move(params)}});
+}
+void JsonTests() {
+    const auto json = Json::Parse("{\"a\":[null,true,false,-42,1.5,1e2,\"\\uD83D\\uDE00\\n\"]}");
+    Require(Json::Parse(json.Dump()) == json, "JSON round trip");
+    Require(Json::Parse("1.0").IsInt(), "Mathematical integer");
+    for (const auto* input : {"[1,]", "{\"a\":1,\"a\":2}", "{\"__proto__\":1}", "{\"constructor\":1}", "\"\\ud800\"", "01", "1e9999", "9007199254740992", "null x", "[truefalse]"})
+        Rejects([&] { Json::Parse(input); });
+    Rejects([] { Json::Parse(std::string("\"\xc0\xaf\"")); });
+    Rejects([] { Json(std::string(65537, 'x')).Dump(); });
+    Rejects([] { Json::Parse(std::string(66, '[') + "0" + std::string(66, ']')); });
+    Require(Json::Parse("\"constructor\"").AsString() == "constructor", "Forbidden keys remain legal values");
+}
+void CatalogTests() {
+    SnapshotCatalog catalog(2, 1024 * 1024);
+    Require(catalog.Publish(Fixture()) == 1, "First revision");
+    const auto pinned = catalog.Acquire(1); catalog.Publish(Fixture()); catalog.Publish(Fixture());
+    Require(pinned->m_revision == 1 && pinned->m_modules.at("top").At("sourceRevision").AsInt() == 1, "Pinned revision immutable");
+    try { catalog.Acquire(1); Require(false, "Must be stale"); } catch (const ProviderError& error) { Require(error.m_code == "STALE_REVISION", "Stale code"); }
+    { SnapshotCatalog::WriteGuard guard(catalog); Require(catalog.IsBusy(), "Busy set");
+        try { catalog.Acquire(); Require(false, "Must be busy"); } catch (const ProviderError& error) { Require(error.m_code == "PROVIDER_BUSY", "Busy code"); }
+    }
+    Require(!catalog.IsBusy(), "RAII busy reset");
+    const auto old = catalog.CurrentRevision(); auto invalid = Fixture(); invalid.m_modules.clear(); Rejects([&] { catalog.Publish(invalid); }); Require(catalog.CurrentRevision() == old, "Failed publish preserves current revision");
+    auto oversized = Fixture(); oversized.m_modules.at("top")["diagnostics"] = Json::Array{std::string(65537, 'x')}; Rejects([&] { catalog.Publish(oversized); }); Require(catalog.CurrentRevision() == old, "Budget failure preserves revision");
+    auto wrongDesign = Fixture(); wrongDesign.m_designId = "other"; Rejects([&] { catalog.Publish(wrongDesign); }); Require(catalog.CurrentRevision() == old, "Cross-design publish rejected atomically");
+    std::atomic<bool> stop{false};
+    auto reader = std::async(std::launch::async, [&] { while (!stop.load()) { auto current = catalog.Acquire(); Require(current->m_modules.at("top").At("sourceRevision").AsInt() == std::int64_t(current->m_revision), "Atomic publication"); } });
+    for (unsigned i = 0; i < 50; ++i) catalog.Publish(Fixture());
+    stop.store(true); reader.get(); Require(catalog.List().size() == 2, "Bounded retained count");
+}
+void ProviderTests() {
+    SnapshotCatalog catalog; catalog.Publish(Fixture()); Provider provider(catalog);
+    std::vector<Json> records; std::exception_ptr captured;
+    provider.SetDiagnosticSink([&](const Json& record, std::exception_ptr error) { records.push_back(record); captured = error; });
+    Require(Call(provider, "provider.getCapabilities").At("result").At("readOnly").AsBool(), "Read only");
+    Require(Call(provider, "design.getInfo").At("result").At("sourceRevision").AsInt() == 1, "Info");
+    auto params = Scope(); params["includeLeafCells"] = true;
+    Require(Call(provider, "design.getModuleGraph", params).At("result").At("cells").AsArray().size() == 3, "Module");
+    params["includeLeafCells"] = false;
+    auto summary = Call(provider, "design.getModuleGraph", params).At("result");
+    Require(summary.At("cells").AsArray().empty() && summary.At("connections").AsArray().empty(), "Leaf filter has no dangling connections");
+    params["revision"] = 99;
+    auto stale = Call(provider, "design.getModuleGraph", params);
+    Require(stale.At("error").At("data").At("code").AsString() == "STALE_REVISION", "RPC stale");
+    Require(records.size() == 1 && captured && records.back().At("details").At("operation").AsString() == "provider.request", "Original exception and operation");
+    Require(records.back().At("level").AsString() == "warning", "Stale is warning");
+    bool original = false; try { std::rethrow_exception(captured); } catch (const ProviderError& error) { original = error.m_code == "STALE_REVISION"; } Require(original, "Original provider exception preserved");
+    provider.SetDiagnosticSink([](const Json&, std::exception_ptr) { throw std::runtime_error("sink failed"); });
+    Require(Call(provider, "design.getModuleGraph", params).Contains("error"), "Sink failure does not mask error");
+    Require(Call(provider, "evil.method").At("error").At("code").AsInt() == -32601, "Unknown method");
+    Require(Call(provider, "design.getInfo", Json::Object{{"unknown", true}}).At("error").At("code").AsInt() == -32602, "Closed params");
+    Require(provider.Handle(Json::Array{}).At("error").At("code").AsInt() == -32600, "No batch");
+    Require(!Call(provider, "design.cancelRequest", Json::Object{{"requestId", "missing"}}).At("result").At("cancelled").AsBool(), "Unknown cancellation");
+    auto timing = Scope(); timing["scope"] = "module"; timing["corner"] = "default"; timing["mode"] = "default";
+    Require(Call(provider, "timing.getOverlay", timing).At("result").At("records").AsArray().empty(), "No fabricated timing");
+    Require(Call(provider, "events.subscribe", Json::Object{{"designId", "yosys-design"}, {"sinceRevision", 0}}).At("result").At("subscribed").AsBool(), "Subscribe");
+    Require(!catalog.IsBusy(), "Queries leave catalog live");
+    provider.CancelAll();
+    Require(Call(provider, "design.getInfo").At("error").At("data").At("code").AsString() == "CANCELLED", "Stop gate rejects late registration");
+}
+void HierarchyTests() {
+    auto fixture = Fixture(); auto child = fixture.m_modules.at("top"); child["canonicalId"] = "child"; child["displayName"] = "child"; child["cells"] = Json::Array{}; child["connections"] = Json::Array{};
+    fixture.m_modules["child"] = child;
+    fixture.m_modules.at("top")["cells"].AsArray().push_back(Cell("h0", "child", true));
+    fixture.m_modules.at("top")["cells"].AsArray().push_back(Cell("h1", "child", true));
+    SnapshotCatalog catalog; catalog.Publish(fixture); Provider provider(catalog);
+    auto params = Json::Object{{"designId", "yosys-design"}, {"revision", 1}, {"parentOccurrencePath", Json::Array{}}, {"depth", 2}, {"limit", 1}, {"cursor", nullptr}};
+    const auto first = Call(provider, "design.getHierarchy", params).At("result");
+    Require(first.At("truncated").AsBool() && first.At("nodes").AsArray().front().At("canonicalId").AsString() == "h0", "Stable hierarchy page");
+    params["cursor"] = first.At("nextCursor");
+    const auto second = Call(provider, "design.getHierarchy", params).At("result");
+    Require(!second.At("truncated").AsBool() && second.At("nodes").AsArray().front().At("canonicalId").AsString() == "h1", "Hierarchy continuation");
+    params["depth"] = 1; Require(Call(provider, "design.getHierarchy", params).Contains("error"), "Cursor bound to query scope");
+    auto graph = Scope(); graph["moduleName"] = "child"; graph["occurrencePath"] = Json::Array{"h0"}; graph["rootModuleName"] = "top"; graph["includeLeafCells"] = true;
+    Require(Call(provider, "design.getModuleGraph", graph).At("result").At("rootModuleName").AsString() == "top", "Occurrence root retained");
+    graph["occurrencePath"] = Json::Array{"missing"}; Require(Call(provider, "design.getModuleGraph", graph).At("error").At("data").At("code").AsString() == "OBJECT_NOT_FOUND", "Unknown scope rejected");
+}
+void TraceTests() {
+    SnapshotCatalog catalog; catalog.Publish(Fixture()); Provider provider(catalog);
+    auto cone = Call(provider, "design.traceSubgraph", Cone()).At("result");
+    Require(cone.At("module").At("cells").AsArray().size() == 3 && !cone.At("truncated").AsBool(), "Cone traversal");
+    auto small = Call(provider, "design.traceSubgraph", Cone("u1", 1)).At("result");
+    Require(small.At("truncated").AsBool() && small.At("module").At("cells").AsArray().size() == 1, "Node budget");
+    auto path = Scope(); path["queryKind"] = "path"; path["starts"] = Json::Array{Object("u0")}; path["ends"] = Json::Array{Object("u2")}; path["maxNodes"] = 10; path["requestId"] = "path"; path["crossHierarchy"] = false;
+    Require(Call(provider, "design.traceSubgraph", path).At("result").At("module").At("cells").AsArray().size() == 3, "Directed path");
+    path["ends"] = Json::Array{Object("u0")}; path["starts"] = Json::Array{Object("u2")};
+    auto empty = Call(provider, "design.traceSubgraph", path).At("result"); Require(empty.At("module").At("cells").AsArray().empty() && !empty.At("truncated").AsBool(), "No path is empty success");
+    path["through"] = Json::Array{Object("u1")}; Require(Call(provider, "design.traceSubgraph", path).At("error").At("code").AsInt() == -32602, "Unsupported ordered checkpoints rejected");
+    auto invalidRoot = Cone(); invalidRoot["roots"].AsArray()[0]["moduleName"] = "other"; Require(Call(provider, "design.traceSubgraph", invalidRoot).Contains("error"), "Root scope isolation");
+    auto token = std::make_shared<std::atomic<bool>>(true);
+    try { SubgraphTracer::Trace(catalog.Acquire()->m_modules.at("top"), Cone(), token); Require(false, "Cancel must terminate"); } catch (const ProviderError& error) { Require(error.m_code == "CANCELLED", "Cooperative cancel"); }
+}
+void InFlightCancellationTest() {
+    SnapshotCatalog catalog(2, 256 * 1024 * 1024); catalog.Publish(Fixture(5000)); Provider provider(catalog);
+    auto query = Cone("u2500", 50000); query["faninDepth"] = 64; query["fanoutDepth"] = 64;
+    auto future = std::async(std::launch::async, [&] { return Call(provider, "design.traceSubgraph", query, "active"); });
+    bool cancelled = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (std::chrono::steady_clock::now() < deadline && future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+        auto response = Call(provider, "design.cancelRequest", Json::Object{{"requestId", "trace"}}, "cancel");
+        if (response.At("result").At("cancelled").AsBool()) { cancelled = true; break; }
+        std::this_thread::yield();
+    }
+    const auto result = future.get(); Require(cancelled, "Cancelled an actually active query");
+    Require(result.At("error").At("data").At("code").AsString() == "CANCELLED", "Active query returns cancellation");
+    Require(!Call(provider, "design.cancelRequest", Json::Object{{"requestId", "active"}}, "cancel").At("result").At("cancelled").AsBool(), "Registry cleaned after cancel");
+}
+void PortEndpointTest() {
+    auto fixture = Fixture(); auto& module = fixture.m_modules.at("top");
+    Json::Array ports;
+    for (const auto& name : {"n0", "n3"}) {
+        auto port = Identity(name); port["direction"] = std::string(name) == "n0" ? "input" : "output"; port["range"] = nullptr; port["signalSpan"] = nullptr; ports.push_back(port);
+    }
+    module["ports"] = ports;
+    auto query = Scope(); query["queryKind"] = "path"; query["starts"] = Json::Array{Object("n0", "port")}; query["ends"] = Json::Array{Object("n3", "port")}; query["crossHierarchy"] = false; query["maxNodes"] = 10; query["requestId"] = "ports";
+    auto token = std::make_shared<std::atomic<bool>>(false);
+    const auto path = SubgraphTracer::Trace(module, query, token).At("module");
+    Require(path.At("ports").AsArray().size() == 2 && path.At("cells").AsArray().size() == 3, "Typed port endpoints retained");
+    std::reverse(module.At("cells").AsArray().begin(), module.At("cells").AsArray().end());
+    std::reverse(module.At("connections").AsArray().begin(), module.At("connections").AsArray().end());
+    std::reverse(module.At("ports").AsArray().begin(), module.At("ports").AsArray().end());
+    const auto reversed = SubgraphTracer::Trace(module, query, token).At("module");
+    Require(path.At("cells") == reversed.At("cells") && path.At("ports") == reversed.At("ports"), "Permutation preserves path and endpoints");
+}
+} // namespace
+int main() {
+    try { JsonTests(); CatalogTests(); ProviderTests(); HierarchyTests(); TraceTests(); PortEndpointTest(); InFlightCancellationTest(); std::cout << "CoreTests passed\n"; return 0; }
+    catch (const std::exception& error) { std::cerr << "CoreTests failed: " << error.what() << '\n'; return 1; }
+}

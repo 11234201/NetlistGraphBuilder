@@ -1591,3 +1591,6 @@ human review question for sop001/eq006/dp002; no overall acceptance or default p
 - 环境：SSH 可用，Yosys 0.53/GCC11.4/Node24.16；远端隔离目录 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_plugin_20261211`。负载较高，完整日志/构建均留远端。
 - 并行实施：通用模型/RPC、HTTP/SSE、Yosys 提取/入口分开实现，由主 agent 集成并逐节点复验；当前尚未签收实现节点。
 - YCP-00 第一轮检视：统一 PascalCase、可选测试路径、FIFO 与保留字节预算，取消未经测量的复用/延迟保证；第二轮宿主适配审查确认流程可执行，补充 raw memories 拒绝及 Python derivation 诊断对照口径。远端 `npm run test:docs` 退出 0，1498 links/missing 0（`dc_runs/ycp00-docs.log`）；`git diff --check` 通过。计划节点签收，继续 YCP-01。
+- YCP-01 第一轮独立审查修复：目录淘汰前预分配退休句柄、锁外释放大对象；Tracer 引脚方向索引消除 O(P²)、typed refs 校验；HTTP 编码预算错误保留 RPC id、accept 失败仍可 Stop/join。第二轮独立审查修复：UTF-16 字符预算、最终 stamp 后 DTO/metadata 预算、端口路径端点、canonical 排列确定性、层次 64 层及游标预算；取消停止登记闸门及 OOM 登记清理。所有原异常经 exception_ptr 注入窄日志 sink，sink 失败不遮蔽结果。
+- YCP-01 无 SDK Debug 编译零警告；CoreTests/HttpTests 2/2 通过（4.34s），ASan+UBSan+leak detection 2/2 通过（6.27s），日志 `dc_runs/ycp01-{build,ctest,asan-ctest}.log`；含真实在途取消、50 publish 并发读取、HTTP 50 请求/有界拒绝、SSE gap/重放/停止与 listener 故障注入。通用层节点签收。
+- 默认 npm 门禁实测：3538 tests，3536 pass/1 fail/1 skip，301.73s；唯一失败为未修改的 `hierarchy_overview.test.js` 原 50ms 门槛测得 111.65ms。当前服务器 load >100，原失败保留，后续单独复验，不调整阈值。架构 552 modules/1524 edges，零 unresolved/跨层/环（exit 0）。
