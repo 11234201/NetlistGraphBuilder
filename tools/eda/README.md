@@ -11,4 +11,6 @@
 
 关于安装路径定制、完整参数语义与远程端口转发说明，请参阅 [Linux 单文件启动器与 EDA/Tcl 集成指南](../../docs/LINUX_SINGLE_FILE_LAUNCHER.md)。
 
+关于 `::ngb::StartGui`、7 条 DC 风格快捷命令、`::ngb::OnSelection` SSE 实时选区推送以及 Python 封装 `ngb_shell.py` 的完整实战指南，请参阅 [11. Tcl / Python Shell ↔ NGB 双向联动完整指南](../../docs/guide/11-shell-bidirectional-workflow.md)。
+
 需要在 EDA shell 中直接执行打开、选择、聚焦和路径查询时，按 [第 8 章](../../docs/guide/08-remote-workbench-and-eda.md) 配置快捷接口。该章也给出 `display renderer`、层次概览和跨层路径的可跟做命令；目标页面的 Debug 编辑能力仍须通过 URL 显式开启。

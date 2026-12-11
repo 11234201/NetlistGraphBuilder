@@ -14,7 +14,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 | Linux x64 离线版 | [v1.9.1 TAR.GZ](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.9.1/NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.9.1/NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz.sha256) | 解压后运行包内 `./ngb start --port 4173 --no-open` |
 | 源码运行 | 仓库根目录；已有 Node.js 18+ 或 Python 3.6+ | `./ngb --no-open`；Windows 用 `.\ngb.cmd --no-open`，无需 `npm install` |
 
-首次使用按 [安装与界面总览](docs/guide/01-getting-started.md) 操作；阅读总线和算子从 [网表浏览教程](docs/guide/03-netlist-navigation-and-views.md) 开始，远程服务器使用 [SSH 工作台教程](docs/guide/08-remote-workbench-and-eda.md)。历次变更见 [CHANGELOG](CHANGELOG.md)。
+首次使用按 [安装与界面总览](docs/guide/01-getting-started.md) 操作；阅读总线和算子从 [网表浏览教程](docs/guide/03-netlist-navigation-and-views.md) 开始，远程服务器使用 [SSH 工作台教程](docs/guide/08-remote-workbench-and-eda.md)，Tcl / Python Shell 双向联动见 [Shell 双向联动指南](docs/guide/11-shell-bidirectional-workflow.md)，接入内存级综合/STA 数据库见 [Live Snapshot Adapter 指南](docs/guide/10-live-snapshot-adapter.md)。历次变更见 [CHANGELOG](CHANGELOG.md)。
 
 - **默认布局引擎**：网表默认使用 `AnchorLayered`（物理锚点分层布局），失败时自动尝试一次 `ELK`。自动降级仅作用于本次操作。保存了旧 `Simple` 首选项的会话会迁移到 `AnchorLayered`。
 - **多比特连接和算子**：`Settings → Display → Connections` 提供默认的 `Buses` 与按预算展开的 `Bits`。算子支持矩形及 `Conventional` 显示。Inspector 可查看源位置、端口角色、求值宽度和连接宽度。[连接与视图](docs/guide/03-netlist-navigation-and-views.md)
@@ -54,6 +54,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 | 能力领域 | 入口位置 | 当前行为说明 |
 | --- | --- | --- |
+| **Live Data Provider、双向选区流与快照对比** | `--provider`、`Snapshots`、`ngb.tcl`、`ngb_shell.py` | 通过本地回环安全代理直连外部只读 `ngb-provider/1.0` 内存网表与时序（不落盘、带 `sourceRevision` 新鲜度告警），支持 `rev N` vs `rev N+1` 快照结构映射对比；`ngb.tcl` 提供 7 条 DC 风格快捷命令与 `::ngb::OnSelection` SSE 实时选区推送。提供可选开源 [Yosys 参考 Adapter](examples/yosys_adapter/README.md) 及 [C++ 进程内插件规划](docs/plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)。[Adapter 接入](docs/guide/10-live-snapshot-adapter.md) · [Shell 双向联动](docs/guide/11-shell-bidirectional-workflow.md) |
 | **SVG / Canvas 2D 与四象限画布** | `Settings → Display → Renderer`、`Fit view` | `Auto` 按当前图选择后端；两种后端共享选择、缩放与连接语义，SVG 导出保持可用。新工作区无顶部留白，旧 Session/Golden 保留兼容偏移。[渲染与恢复](docs/guide/04-layout-routing-and-adjust.md) |
 | **层次概览与跨层追踪** | `Overview`、实例引脚/模块端口双击、`Show Path → Across hierarchy` | 查看直接子模块边界连接，沿已验证端口进入/返回对应 occurrence，按明确端点抽取跨层路径；递归、黑盒与预算边界保留诊断。[层次浏览](docs/guide/03-netlist-navigation-and-views.md) · [路径教程](docs/guide/06-show-path.md) |
 | **SSH 工作台与多页/多 AIG** | `File → Open from server…`、启动终端、`cmd`、`ngb.tcl`、顶栏图选择器 | 四种启动器共用 184 条命令与 5 个简写；单个后端可配对多个浏览器页（`pages` / `use`），单页可通过 `aig add` / `Add AIG file(s)…` 保留并切换多份 AIG。 |
@@ -104,7 +105,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 - **便捷多格式输入**：`File` 菜单顶部提供 `Open design…`（可单选主文件，也可将 Verilog + Timing 或 AIG + Level 一同选中导入），下方按 `Netlist + Timing` 与 `AIG + Level` 分组提供追加文件（`Add design/timing/AIG file(s)…`）与专用粘贴对话框（`Paste netlist / timing / AIG / levels…`）。页面同时支持任意位置拖放与非输入框 `Ctrl+V` 全局粘贴，自动识别 Liberty 库、Verilog 网表、ABC AIG DOT / 两输入组合 BLIF、AIG `.level`、Layout Golden 与时序日志。
 - **自定义单元配置（Cell Config）**：支持在界面内编辑、浏览器本地持久化及 JSON 导入/导出未知单元类型的逻辑门种类与引脚方向。
 - **过程日志与终端日志（Process & Terminal Log）**：底部可折叠 `Log` 面板支持按阶段（Phase）和级别（Level）过滤、一键复制与脱敏导出 JSONL；各平台终端启动器自动按约 2 MiB 轮转运行/错误 JSONL 日志，并在启动时清理超过 14 天的已退出进程旧日志。
-- **跨平台 EDA 启动与远程命令接口**：Node.js、Python、Windows 离线版与 Linux 单文件启动器共享统一的启动参数、状态文件生命周期与 184 条远程工作台命令（含 `cmd` 子命令与交互式终端 REPL）；配套 `ngb.tcl` 同时提供 `Start/Status/Stop` 与 `Connect/Cmd` 接口。
+- **跨平台 EDA 启动、Shell 双向联动与 Live Provider**：Node.js、Python、Windows 离线版与 Linux 单文件启动器共享统一的启动参数、状态文件生命周期与 184 条远程工作台命令（含 `cmd` 子命令与交互式终端 REPL）；配套 [`tools/eda/ngb.tcl`](tools/eda/ngb.tcl) 与 [`tools/eda/ngb_shell.py`](tools/eda/ngb_shell.py) 提供 `gui_start/stop/open_module/focus/show_path/load_timing/get_selection` 及 `::ngb::OnSelection` 实时 SSE 选区推送；同时支持 `--provider` 回环代理接入公开 `ngb-provider/1.0` 与 `ngb-provider-snapshots/1.0` 只读内存数据源（附可选 [Yosys 参考 Adapter](examples/yosys_adapter/README.md)）。详见 [Shell 双向联动指南](docs/guide/11-shell-bidirectional-workflow.md) 与 [Live Adapter 指南](docs/guide/10-live-snapshot-adapter.md)。
 
 ## 运行方式
 
@@ -230,7 +231,7 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 
 ## SSH 工作台
 
-通过 SSH 转发打开 `ready.pairUrl`，本地网页的 **File → Open from server…** 可选择服务器文件（既可单选主文件，也可同时勾选 Verilog + Timing 或 AIG + Level 配对导入，或选 `level open` 为当前 AIG 补载 Level）。一个后端可配对多个页面。在启动终端输入 `pages` 查看页号，`use p1` 指定页面，随后用 `add`、`timing add`、`aig add`、`level open` 或 `files import` 增量加载。页内图选择器和 `module open` 均可切换该页保留的 AIG（每张图各自保留其 Level 附件、选区与视口）。npm、Linux ELF、Python 和 Windows 离线包共用 184 条命令与 5 个简写。`commands --available` 列出当前页适用的命令，`help <命令>` 显示参数。[启动、转发和 Tcl 示例](docs/LINUX_SINGLE_FILE_LAUNCHER.md#6-在-ssh-转发的页面中追加文件) · [完整命令表](docs/plans/remote_workbench_commands.md)
+通过 SSH 转发打开 `ready.pairUrl`，本地网页的 **File → Open from server…** 可选择服务器文件（既可单选主文件，也可同时勾选 Verilog + Timing 或 AIG + Level 配对导入，或选 `level open` 为当前 AIG 补载 Level）。一个后端可配对多个页面。在启动终端输入 `pages` 查看页号，`use p1` 指定页面，随后用 `add`、`timing add`、`aig add`、`level open` 或 `files import` 增量加载。页内图选择器和 `module open` 均可切换该页保留的 AIG（每张图各自保留其 Level 附件、选区与视口）。npm、Linux ELF、Python 和 Windows 离线包共用 184 条命令与 5 个简写。`commands --available` 列出当前页适用的命令，`help <命令>` 显示参数。[启动、转发和 Tcl 示例](docs/LINUX_SINGLE_FILE_LAUNCHER.md#6-在-ssh-转发的页面中追加文件) · [Shell 双向联动指南](docs/guide/11-shell-bidirectional-workflow.md) · [完整命令表](docs/plans/remote_workbench_commands.md)
 
 ## 快速上手指南
 

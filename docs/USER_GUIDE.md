@@ -1,6 +1,6 @@
 # Netlist Graph Builder 完整使用教程
 
-本教程面向使用 **Netlist Graph Builder** 阅读结构化 Verilog 网表、受限 RTL 过程、多比特连接与表达式算子，以及离线浏览和分析 AIG 图的工程师。内容对应 `v1.9.1` 源码与 Windows / Linux 离线包。完整教程拆分为 **10 份分册**，便于按主题查阅与维护。
+本教程面向使用 **Netlist Graph Builder** 阅读结构化 Verilog 网表、受限 RTL 过程、多比特连接与表达式算子，以及离线浏览和分析 AIG 图的工程师。内容对应 `v1.9.1` 源码与 Windows / Linux 离线包。完整教程拆分为 **11 份分册**，便于按主题查阅与维护。
 
 - **网表默认布局与降级**：默认使用 `AnchorLayered`，失败时自动尝试一次 `ELK`。降级仅作用于本次操作。
 - **v1.9 阅读路线**：初次使用先按 [第 1 章](guide/01-getting-started.md) 启动当前源码；用 [第 3 章](guide/03-netlist-navigation-and-views.md) 的层次示例体验 `Overview` 和引脚跨层导航，再按 [第 6 章](guide/06-show-path.md) 抽取跨层路径。`SVG` / `Canvas 2D`、四象限、旧档恢复与 Debug 编辑见 [第 4 章](guide/04-layout-routing-and-adjust.md)，已知性能限制见随包的 `CHANGELOG.md`。
@@ -27,7 +27,8 @@
 | [7. AIG 工作区完整指南](guide/07-aig-workspace.md) | DOT/BLIF 导入与同页多份 AIG 切换、Search-first 预筛选、`.level` 层级与裕量报告、图元与 BLIF 名称映射（`Names`）、`Logic View` / `Standard` 与连接/叠加层高亮、AIG `Focused`、重收敛与 XOR/XNOR/MUX 逻辑块识别、点相关查询、容量边界与动手练习 |
 | [8. SSH 远程工作台、命令行启动器与 EDA/Tcl 集成](guide/08-remote-workbench-and-eda.md) | SSH 配对与服务器文件、终端 REPL、184 条命令与 5 个简写、总线区间与跨层路径练习、跨进程 `cmd` 与异步任务、启动/停止、`ready` 协议及 `ngb.tcl` 快捷接口 |
 | [9. Process Log、终端日志、推荐工作流与常见问题](guide/09-logging-workflows-and-faq.md) | 浏览器 `Process Log` 与 `Diagnostics`（11 Phase、脱敏、JSONL 导出）、终端磁盘日志（轮转与 14 天清理）、六套典型工程推荐工作流、网表/Timing/Compare/Golden/界面/AIG 完整常见问题排查 |
-| [10. Live Snapshot Compare 与公开 Adapter 接入](guide/10-live-snapshot-adapter.md) | 当前开发分支的历史 revision 选择、五类结构映射、双侧 Focused 与 Slack、可选 JSON 映射、Yosys 参考实现及虚构 EDA 接入示例 |
+| [10. Live Snapshot Compare 与公开 Adapter 接入](guide/10-live-snapshot-adapter.md) | 历史 revision 选择、五类结构映射、双侧 Focused 与 Slack、可选 JSON 映射、Yosys 参考实现及虚构 EDA 接入示例 |
+| [11. Tcl / Python Shell ↔ NGB 双向联动完整指南](guide/11-shell-bidirectional-workflow.md) | `ngb.tcl` / `ngb_shell.py` 一键启动、SSH 自动无头模式、7 条 DC 风格快捷命令、`gui_get_selection` 主动拉取、`::ngb::OnSelection` SSE 实时选区推送与 Live Provider 端到端闭环 |
 
 ---
 
@@ -49,6 +50,8 @@
 | 聚焦根与扇入/扇出深度 | Focused 画布上方 `Roots`、`Fanin`、`Fanout` | [3.5](guide/03-netlist-navigation-and-views.md#35-wholefocused-与大图-search-first-视图) · [7.5](guide/07-aig-workspace.md#75-aig-focused-局部逻辑) |
 | Compare 配对、独立文件与同步 | Compare 画布上方 A/B 选择器、`A files` / `B files`、`Apply`、`Split`、`Sync & cone` | [5.4](guide/05-timing-and-compare.md#54-compare-双模块对比) |
 | 诊断与过程日志 | 底部状态栏 `Diagnostics` / `Log` | [9.1](guide/09-logging-workflows-and-faq.md#91-浏览器-process-log-与-diagnostics) |
+| Live 数据源与历史快照对比 | `--provider`、顶部 Live 状态行 `Snapshots`、Compare mapping 面板 | [第 10 章](guide/10-live-snapshot-adapter.md) |
+| Tcl / Python Shell 双向联动 | `tools/eda/ngb.tcl`（`gui_start` / `OnSelection`）、`tools/eda/ngb_shell.py` | [第 11 章](guide/11-shell-bidirectional-workflow.md) |
 
 ---
 
@@ -69,5 +72,7 @@
 
 - [NGB Timing Format v1.0 规范](design/timing_format_spec.md)
 - [AIG Level 格式规范](design/aig_level_format_spec.md)
+- [Live Data Provider Contract v1](design/live_data_provider_contract_v1.md) · [Snapshot 扩展 v1](design/provider_snapshot_extension_v1.md) · [只读 AI 语义工具层 v1](design/semantic_tool_layer_v1.md)
 - [通用源码启动入口（`./ngb` / `.\ngb.cmd`）](UNIVERSAL_LAUNCHER.md)
 - [Linux 单文件启动器与 Tcl 指南](LINUX_SINGLE_FILE_LAUNCHER.md)
+- [Yosys 参考 Adapter](../examples/yosys_adapter/README.md) · [Yosys C++ 进程内 Plugin 执行计划](plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)

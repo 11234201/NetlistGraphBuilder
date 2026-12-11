@@ -1,0 +1,245 @@
+# 11. Tcl / Python Shell ↔ NGB 双向联动完整指南
+
+> 返回 [完整使用教程目录](../USER_GUIDE.md) · 上一章：[10. 接入只读 Live Snapshot Adapter](10-live-snapshot-adapter.md)
+
+本章提供 **EDA Shell（Tcl 8.5+ / Python 3.6+）与 Netlist Graph Builder（NGB）双向联动**的端到端实战指南：如何在启动 Shell 时一键无感拉起 NGB（含 Linux SSH 无桌面集群）、如何从命令行直接指挥画布（模块、聚焦、跨层路径、时序），以及如何把浏览器里的点选结果实时回传给 EDA Shell（主动拉取 + SSE 实时推送）。
+
+---
+
+## 11.1 两种协作模式怎么选
+
+| 模式 | 适用场景 | 数据入口 | 双向联动能力 |
+| --- | --- | --- | --- |
+| **模式 A：Tcl / Python Shell 命令联动**（开箱即用） | 已有 Verilog / 时序文件，希望在 EDA Tcl/Python Shell 里像 DC GUI 一样一键看图、追路径、查选中对象 | 启动参数或 `design open` / `timing open` | `gui_start` / `gui_focus` / `gui_show_path` / `gui_get_selection` / `::ngb::OnSelection`（SSE） |
+| **模式 B：Live Data Provider 内存直连**（不落盘） | 自研或开源综合/STA 工具已有内存数据库，希望跳过 `write_verilog`、边优化边对比 `rev N` vs `rev N+1` | `--provider http://127.0.0.1:<port>` + `NGB_PROVIDER_TOKEN` | 覆盖模式 A 全部联动 + 懒加载层次树 + `revision.changed` 推送 + `Snapshots` 对比（见 [第 10 章](10-live-snapshot-adapter.md)） |
+
+---
+
+## 11.2 准备启动器与脚本路径
+
+- **Linux 单文件二进制（推荐给内部集群）**：`ngb`（来自 Release TAR.GZ 或 CMake 构建产物），配套脚本位于 `tools/eda/ngb.tcl` 与 `tools/eda/ngb_shell.py`（CMake 默认安装于 `<prefix>/share/netlist_graph_builder/`）。
+- **源码仓库直接运行**：仓库根目录 `./ngb`（Linux/macOS）或 `.\ngb.cmd`（Windows）；其中 `ngb.tcl` 的 `StartGui` 与 `ngb_shell.py` 的 `Shell` 面向 Linux 原生 `ngb`（若未加入 `PATH`，显式传入 `-binary /path/to/ngb` 或 `Shell(binary="/path/to/ngb")`）。
+
+---
+
+## 11.3 Tcl Shell ↔ NGB 完整用法（`tools/eda/ngb.tcl`）
+
+[`tools/eda/ngb.tcl`](../../tools/eda/ngb.tcl) 仅依赖原生 **Tcl 8.5+**，无需 `Tcllib` 或外部 Shell 拼接。
+
+### 1. 加载脚本并导出 DC 风格快捷命令
+
+```tcl
+source /path/to/tools/eda/ngb.tcl
+
+# 可选：把 7 个高层命令导入全局命名空间（若全局已有同名命令会安全报错，不静默覆盖）
+::ngb::ExportShellCommands
+```
+
+导出的 7 个快捷命令为：`gui_start`、`gui_stop`、`gui_open_module`、`gui_focus`、`gui_show_path`、`gui_load_timing`、`gui_get_selection`。不导出时也可以直接用 `::ngb::gui_start` 等带命名空间的形式调用。
+
+### 2. 一键拉起工作台（`gui_start` / `::ngb::StartGui`）
+
+```tcl
+# 最简启动（自动查找 PATH 中的 ngb，自动生成 $TMPDIR/ngb-$USER-$PID.state）
+set url [gui_start -binary /opt/eda/bin/ngb -netlist ./work/top.v -timing ./work/setup.rpt -module top]
+```
+
+**`StartGui` 完整参数表**：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-binary <path>` | `PATH` 中的 `ngb` | NGB 启动器可执行路径 |
+| `-state <path>` | `$TMPDIR/ngb-$USER-$PID.state` | 会话状态文件路径（自动按用户与 PID 隔离） |
+| `-netlist <path>` | 无 | 启动时自动加载的 Verilog 网表 |
+| `-timing <path>` | 无 | 启动时自动加载的时序报告 |
+| `-module <name>` | 无 | 启动后默认打开的模块名 |
+| `-replace 0\|1` | `0` | `0`：同一 Shell 重复调用时校验 PID 并**复用已有存活会话**；`1`：按身份安全关闭旧会话并重启 |
+| `-headless auto\|0\|1` | `auto` | `auto` 自动检测 `$SSH_CONNECTION`、`$SSH_TTY` 或 Linux 无 `$DISPLAY`：无桌面时强制 `--no-open` 并仅打印 `Open workbench: <pairUrl>` |
+
+**生命周期保障**：
+- 自动附加 `--port 0`（操作系统分配空闲端口，同机多开 Shell 零冲突）与 `--parent-death`（EDA Shell 正常退出或异常崩溃时，后台 `ngb` 自动终止并清理私有凭据目录，不留僵尸进程）。
+- 若启动失败或 10 秒内未收到 `ready` JSON，会按身份校验清理本次拉起的子进程并向上抛出结构化 Tcl 错误（带 `-errorcode {NGB START_...}`）。
+
+### 3. Shell → GUI：命令行直接操作画布
+
+浏览器打开终端打印的 `pairUrl` 完成配对后，直接在 EDA Shell 中执行：
+
+```tcl
+# 切换模块
+gui_open_module u_alu
+
+# 聚焦某个实例或线网，并指定前向/后向深度
+gui_focus u_add0 -fanin 2 -fanout 3
+
+# 抽取路径原理图（支持 -cross_hier 穿透子模块边界！）
+gui_show_path -from {in_a in_b} -to {out_y} -cross_hier
+
+# 重新加载最新时序报告
+gui_load_timing ./work/eco_setup.rpt
+```
+
+如需调用未包在 7 个快捷命令中的其余 180+ 条工作台命令（如切换 `Hierarchy Overview`、开启 Compare、切换 Canvas 2D 渲染器），直接使用 `::ngb::Cmd` 搭配 `[::ngb::CurrentState]`：
+
+```tcl
+set st [::ngb::CurrentState]
+::ngb::Cmd $st view mode hierarchy-overview
+::ngb::Cmd $st display renderer canvas
+::ngb::Cmd $st design add ./work/sub_macros.v
+```
+
+> 底层参数传输采用 UTF-8 十六进制 `--argv-stdin` 编码，支持含空格、反斜杠、方括号与转义标识符的对象名，不经过 Shell 展开。
+
+### 4. GUI → Shell（方式一）：主动拉取当前选中对象
+
+在浏览器里点选单元、线网、端口或总线区间后，在 EDA Shell 里直接读取：
+
+```tcl
+# 按类型过滤（instance / net / port），返回规范对象名列表
+set cells [gui_get_selection -type instance]
+if {[llength $cells]} {
+    puts "Selected instance: $cells"
+    # 衔接 EDA Shell 自身分析命令，例如：
+    # report_timing -through $cells
+}
+
+# 读取完整原始回执（含 documentId / documentRevision / module / occurrencePath / side / signalSpan）
+set fullReceipt [gui_get_selection -raw]
+```
+
+### 5. GUI → Shell（方式二）：SSE 实时选区推送（`::ngb::OnSelection`）
+
+若希望工程师在画布里**每点选一个对象，EDA Shell 自动响应**，无需反复敲 `gui_get_selection`，可注册非阻塞 SSE 回调：
+
+```tcl
+proc on_gui_select {event} {
+    set ref [dict get $event objectRef]
+    if {$ref eq ""} {
+        puts "\[NGB\] Selection cleared"
+        return
+    }
+    set kind   [dict get $ref kind]
+    set mod    [dict get $ref unitId]
+    set local  [dict get $ref localId]
+    set side   [dict get $event side]
+    set rev    [dict get $event documentRevision]
+    set path   [expr {[dict exists $ref occurrencePath] ? [join [dict get $ref occurrencePath] "/"] : ""}]
+    puts "\[NGB rev=$rev side=$side\] $kind $local @ $mod ($path)"
+}
+
+# 订阅（要求目标会话由 gui_start / StartGui 启动，从而持有本机端口与会话令牌）
+set st [::ngb::CurrentState]
+::ngb::OnSelection $st on_gui_select
+
+# 取消订阅并释放本机 socket
+# ::ngb::OffSelection $st
+```
+
+**机制说明**：
+- 基于 Tcl 原生非阻塞 `socket -async 127.0.0.1` + `fileevent readable`，**不阻塞交互式提示符**。
+- 只推送已提交的选区变化（前端经过去抖合并，绝不推送高频鼠标悬停）；断线自动携带 `Last-Event-ID` 补发并去重。
+- 业务回调内部若抛错会被隔离并记录诊断，不会把 SSE 连接打挂。
+- 结束会话时调用 `gui_stop` 自动释放通道并安全关闭服务。
+
+---
+
+## 11.4 Python Shell ↔ NGB 完整用法（`tools/eda/ngb_shell.py`）
+
+[`tools/eda/ngb_shell.py`](../../tools/eda/ngb_shell.py) 为纯 Python 3 标准库实现（零三方依赖），适合 Python 驱动的自研综合、验证或回归框架。
+
+### 1. 基础启动与控制闭环
+
+```python
+import sys
+sys.path.insert(0, "/path/to/tools/eda")
+from ngb_shell import Shell, ShellError
+
+shell = Shell(binary="/opt/eda/bin/ngb")  # state 默认自动生成在 $TMPDIR/ngb-$USER-$PID.state
+
+try:
+    url = shell.start_gui(
+        netlist="./work/top.v",
+        timing="./work/setup.rpt",
+        module="top",
+        headless="auto",   # SSH/无 DISPLAY 自动 --no-open
+        replace=False,
+    )
+    print("请在浏览器打开:", url)
+
+    # 浏览器配对完成后，由 Python 控制画布：
+    shell.gui_open_module("u_alu")
+    shell.gui_focus("u_add0", fanin=2, fanout=3)
+    shell.gui_show_path(starts=["in_a"], ends=["out_y"])
+    shell.gui_load_timing("./work/eco_setup.rpt")
+
+    # 主动拉取当前选区
+    cells = shell.gui_get_selection(type="instance")
+    raw = shell.gui_get_selection(raw=True)
+    print("Selected:", cells, raw["result"]["selection"])
+except ShellError as err:
+    print(f"NGB error [{err.operation}/{err.code}]: {err}")
+finally:
+    shell.gui_stop()
+```
+
+### 2. Python 封装与 Tcl 封装的当前差异提醒
+
+| 能力 | `tools/eda/ngb.tcl` | `tools/eda/ngb_shell.py` |
+| --- | --- | --- |
+| `gui_start` / `gui_stop` / `gui_open_module` / `gui_focus` / `gui_load_timing` / `gui_get_selection` | 支持 | 支持 |
+| `gui_show_path` 跨层参数 | 支持 `-cross_hier`（发 `--cross-hierarchy`） | 当前版本 `cross_hier=True` 显式抛出 `CAPABILITY_UNAVAILABLE`；需跨层路径时可直接调用 `ngb cmd --state-file <state> path apply --cross-hierarchy` |
+| `Selection Event Stream` SSE 订阅 | 内置 `::ngb::OnSelection` / `OffSelection` | 可直接用标准库 `urllib.request` 订阅 `http://127.0.0.1:<port>/api/workbench/events?topics=selection`（请求头带 `Authorization: Bearer <token>` 与 `Accept: text/event-stream`，`<port>` 与 `<token>` 取自 `start_gui()` 返回的 `pairUrl` 片段 `#ngb=<token>`） |
+
+---
+
+## 11.5 三套典型工程实战闭环
+
+### 实战 A：Linux SSH 无桌面服务器一键看图
+
+1. 通过 VS Code Remote-SSH / Cursor / MobaXterm 或 `ssh -L` 登录远程计算节点，进入你的 EDA Shell。
+2. 执行 `gui_start -binary /opt/eda/bin/ngb -netlist ./run/top.v`。
+3. 脚本检测到 `$SSH_CONNECTION`，自动附加 `--no-open` 并在终端打印 `Open workbench: http://127.0.0.1:43210/?...#ngb=...`。
+4. VS Code / Cursor 会自动弹出本地端口转发通知，点击链接即可在**本地电脑浏览器**以 Canvas 2D / SVG 满帧看图，完全绕开卡顿的 X11 Forwarding。
+
+### 实战 B：画布选点 → Shell 查时序 / 做分析
+
+```tcl
+# 场景 1：按需拉取（最像 DC Shell）
+set insts [gui_get_selection -type instance]
+set nets  [gui_get_selection -type net]
+# 将 $insts / $nets 交给内部 EDA Shell 命令，如 report_timing -through $insts
+
+# 场景 2：持续监听（点哪里，Shell 自动打印哪里）
+::ngb::OnSelection [::ngb::CurrentState] [list apply {{ev} {
+    set ref [dict get $ev objectRef]
+    if {$ref ne ""} {
+        puts "Clicked [dict get $ref kind]: [dict get $ref localId] in [dict get $ref unitId]"
+    }
+}}]
+```
+
+### 实战 C：不落盘 Live Data Provider + 双向选区回传（Yosys 公开示例）
+
+仓库的 [`examples/yosys_adapter/`](../../examples/yosys_adapter/README.md) 提供了完整可运行的参考闭环：
+
+1. 启动内存 Provider（通过环境变量传递令牌，绝不写入命令行）：
+   ```bash
+   export NGB_PROVIDER_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+   python3 -B examples/yosys_adapter/yosys_provider.py \
+     --yosys /path/to/yosys --rtl examples/yosys_adapter/edge_cases.v --top adapter_top
+   ```
+2. 通过 [`start_provider_gui.sh`](../../examples/yosys_adapter/start_provider_gui.sh) 配合 `::ngb::StartGui` 拉起带 `--provider http://127.0.0.1:<port>` 的 NGB（浏览器通过本地安全代理直连 Provider，不写 `.v` 文件）。
+3. 加载 [`selection_bridge.tcl`](../../examples/yosys_adapter/selection_bridge.tcl) 并执行 `::yosys_ngb::Attach $stateFile $providerChannel`：浏览器点选任意门后，事件经 SSE → Tcl → Hex 编码管道安全回传给 Yosys 执行 `select` / `stat`，全程零 Shell 字符串拼接。
+4. 在 Provider 推进综合步骤（`opt` / `abc`）后，前端收到 `revision.changed`，旧时序自动标 `Stale`，顶部 **Snapshots** 面板直接对比 `rev N` 与 `rev N+1`。
+
+---
+
+## 11.6 安全边界与常见故障排查
+
+- **安全边界**：
+  - 仅监听 `127.0.0.1` 回环地址；`ngb.tcl` 与 `ngb_shell.py` 均拦截以 `<`、`>`、`2>`、`|`、`&` 开头的路径参数，防止 Tcl 管道重定向注入。
+  - `--provider` 仅接受本机回环 URL，会话令牌只通过 `NGB_PROVIDER_TOKEN` 环境变量传递，不出现在 `ps` 命令行、Process Log 或 JSONL 导出中。
+- **常见报错速查**：
+  - `NGB NO_CONNECTION`（`Start a GUI session with gui_start first`）：尚未调用 `gui_start`，或已调用 `gui_stop`。
+  - `NGB EVENT_SESSION_REQUIRED`（`OnSelection requires a session managed by StartGui`）：`OnSelection` 需要从 `StartGui` 记录的 `pairUrl` 读取本机端口与会话令牌，不能仅靠无令牌的 `Connect` 订阅。
+  - 端口转发后浏览器提示无法连接：核对本地转发端口是否与 `pairUrl` 端口一致（若映射为本地其他端口，仅替换 URL 中的端口号，**保留路径与 `#ngb=...` 片段**）。
+  - Shell 异常强杀后残留旧状态文件：先用 `ngb status --state-file <state>` 确认进程已退出，再使用 `gui_start -replace 1` 或清理失效状态文件后重连。

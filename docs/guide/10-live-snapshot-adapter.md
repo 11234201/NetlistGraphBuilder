@@ -205,3 +205,7 @@ proc HandleSelection {event} {
 Adapter 的宿主绑定、第三方库、构建依赖和示例设计放在独立、显式选择的包或私有仓库。默认 Windows 离线包与浏览器运行时继续不依赖它们；Linux 单文件启动器的 glibc/Tcl 验证也不能替代宿主 SDK 自身的 ABI 验证。
 
 交付时保留同一快照下的核心 Schema、可选扩展、取消/忙状态、历史保留、映射降级、日志详情与 JSONL、真实 SVG/Canvas 和独立 SVG 导出证据。可复用 [Mock 聚焦测试](../../tests/unit/mock_eda_provider.test.js) 与 [真实 Live Provider 浏览器验收](../../tests/e2e/live_provider_e2e.mjs)，再补宿主专有转换的测试；本仓库的合成用例不能替代外部 Adapter 的独立签收。
+
+---
+
+> 下一章：[11. Tcl / Python Shell ↔ NGB 双向联动完整指南](11-shell-bidirectional-workflow.md)
