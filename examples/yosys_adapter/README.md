@@ -1,0 +1,134 @@
+# Yosys reference adapter
+
+This optional Linux example connects one persistent, real Yosys process to the
+public [Provider v1 contract](../../docs/design/live_data_provider_contract_v1.md).
+It uses Python 3.9+ standard library modules and an existing Yosys executable.
+Yosys, these helper scripts and this fixture are excluded from the default
+Windows offline package and the default unit suite. No core module imports them.
+
+## Run and verify
+
+Run the optional integration test from the repository root:
+
+```sh
+NGB_YOSYS_BINARY=/path/to/yosys npm run test:yosys-adapter
+```
+
+When Yosys is unavailable this optional command reports a skip. With Yosys
+installed it drives the real `read_verilog → hierarchy → proc → opt → techmap →
+abc` sequence, validates every response with `normalizeProviderResponse`, and
+passes DTOs through the normal IR, default layout provider and SVG renderer.
+It also verifies cancellation, write-lock `PROVIDER_BUSY`, snapshot retention,
+revision SSE replay, parameter specialization and structural mapping evidence.
+
+Add the existing browser-test environment to exercise actual SVG/Canvas and
+`GUI → Selection SSE → Tcl → Yosys select/stat`:
+
+```sh
+NGB_YOSYS_BINARY=/path/to/yosys \
+NGB_YOSYS_BROWSER=1 \
+NGB_PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs \
+NGB_CHROME=/path/to/chrome \
+npm run test:yosys-adapter
+```
+
+This lane additionally needs Tcl 8.5+, Node, and the project's existing browser
+test tooling. Evidence stays in ignored `dc_runs/phase4_yosys_adapter/`, including
+`acceptance.json`, an offline SVG and a Canvas screenshot.
+
+To start just the provider, provide a session token through the environment:
+
+```sh
+export NGB_PROVIDER_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+python3 -B examples/yosys_adapter/yosys_provider.py \
+  --yosys /path/to/yosys --rtl examples/yosys_adapter/edge_cases.v --top adapter_top
+```
+
+The ready record contains only host, port and document revision. Launch NGB with
+`--provider http://127.0.0.1:<port>` and the same environment token. The optional
+`start_provider_gui.sh` wrapper works with `::ngb::StartGui`; set
+`NGB_PROVIDER_URL` and make the wrapper executable before using it. It forwards
+`status`, `stop` and `cmd` normally and adds the provider URL only to `start`.
+
+## Source data and derived snapshots
+
+The adapter reads the supplied original RTL once. It never writes a mapped `.v`
+file and never invokes the NGB Verilog parser. `write_json /dev/stdout` transfers
+RTLIL JSON through the persistent process pipe. All graph conversion belongs in
+this optional adapter.
+
+Older Yosys JSON backends cannot serialize processes. Snapshot capture therefore
+uses `design -push-copy`, derives hierarchy and process lowering on that copy,
+exports JSON to stdout, and executes `design -pop`. The live design stays at its
+actual pass. `/snapshots` distinguishes `sourcePass`, `rawProcessCount` and the
+`[hierarchy, proc]` derivation; a read-stage snapshot does not claim that `proc`
+already ran on the live database. `stat` text is read only for these counters;
+graph structure always comes from Yosys JSON.
+
+The public fixture contains repeated parameterized instances with two widths,
+`$paramod` definitions, anonymous cells, a blackbox, empty formal pin connections,
+mixed constants/slices, an escaped scalar named `sig[3:0]`, and a live process.
+Identity and display spelling stay separate. Binary parameter strings become
+sized Verilog literals such as `32'b000...0100`, so IR consumers cannot interpret
+them as decimal text. Null connections remain explicit.
+
+## Read-only data plane and owner control
+
+The authenticated loopback HTTP data plane exposes `/rpc` and `/events`; the
+seven v1 methods and optional subscription return contract DTOs. `/snapshots`
+and `/mapping?from=N&to=M` are separate optional, authenticated reference
+endpoints until the versioned Compare extension is standardized.
+
+Only the process owner can request synthesis passes through its stdin JSON pipe:
+
+```json
+{"id":"step-2","op":"pass","name":"hierarchy"}
+{"id":"step-3","op":"pass","name":"proc"}
+{"id":"step-4","op":"pass","name":"opt"}
+```
+
+Allowed pass names are `hierarchy`, `proc`, `opt`, `techmap`, and `abc`. The pipe
+also accepts `trace-delay` (bounded to 3000 ms) and a bounded `holdMs` on `pass`
+for deterministic cancellation/busy tests. They are absent from public RPC.
+Successful passes publish a new immutable revision and a `revision.changed`
+event. A failed operation preserves already published snapshots and emits a
+bounded structured diagnostic with the original exception; RTL, JSON snapshots
+and bearer credentials are excluded from diagnostics.
+
+Source `tools/eda/ngb.tcl`, then `selection_bridge.tcl`, and attach the managed GUI
+state to the provider's writable owner pipe:
+
+```tcl
+::yosys_ngb::Attach $stateFile $providerChannel
+# Later:
+::yosys_ngb::Detach $stateFile
+```
+
+The callback carries only UTF-8 hex identities. The adapter verifies the module
+and object against the current snapshot and uses a Linux memfd selection list
+with Yosys `select -read`, followed by real `stat`. GUI text is never evaluated
+as Tcl, shell commands or a Yosys command pattern. Objects that exist only in a
+derived pre-proc snapshot report `OBJECT_NOT_FOUND` when absent from the live
+source stage. The optional browser test includes a pipe relay and verifies the
+actual selected-cell count.
+
+## Bounds and current scope
+
+- Top-module CLI names must be ordinary Verilog identifiers. Nested canonical
+  names, `$paramod`, escaped names, slices and mixed connections are preserved.
+- At most 16 published snapshots and 128 revision events are retained. Each
+  Yosys output and HTTP response is bounded at 32 MiB; tool commands have a
+  30-second budget. Trace work has an independent connectivity-visit budget.
+- Module-local cone/path traces are supported. Requested cross-hierarchy traces
+  return explicit hierarchy/blackbox boundaries; this example does not pretend
+  to implement an in-process cross-design engine.
+  It does not advertise `traceOrderedPath`; direct RPC requests with nonempty
+  `through` checkpoints fail with JSON-RPC `-32602` and preserve the snapshot.
+- Yosys does not run STA. `timing.getOverlay` returns a versioned empty overlay
+  with a `yosys-no-sta` run identity and never invents slack values.
+- Mapping uses canonical cell names and canonical output net/bit evidence.
+  Numeric bit IDs from separate Yosys JSON exports are not cross-version IDs.
+  The result expresses structural correspondence, including one-to-many
+  regions, and is not formal equivalence. Compare UI acceptance belongs to
+  WP-17; this package proves the real-data transport and mapping input.
+- The optional C++ in-process plugin tier is not included.

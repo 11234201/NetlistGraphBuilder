@@ -109,7 +109,14 @@ foreach ($asset in $graphvizManifest.files) {
 Copy-Item -LiteralPath (Join-Path $repoRoot "vendor\graphviz\manifest.json") -Destination $graphvizTarget
 Copy-Item -LiteralPath (Join-Path $repoRoot "vendor\graphviz\README.md") -Destination $graphvizTarget
 
-Copy-Item -LiteralPath (Join-Path $repoRoot "examples") -Destination $packageRoot -Recurse
+$releaseExamplesRoot = Join-Path $packageRoot "examples"
+New-Item -ItemType Directory -Force -Path $releaseExamplesRoot | Out-Null
+# Reference synthesis adapters are optional development integrations. Keep the
+# default offline package independent of Yosys, Python helper source and fixtures.
+foreach ($exampleEntry in (Get-ChildItem -LiteralPath (Join-Path $repoRoot "examples"))) {
+  if ($exampleEntry.Name -eq "yosys_adapter") { continue }
+  Copy-Item -LiteralPath $exampleEntry.FullName -Destination $releaseExamplesRoot -Recurse
+}
 Copy-Item -LiteralPath (Join-Path $repoRoot "README.md") -Destination $packageRoot
 Copy-Item -LiteralPath (Join-Path $repoRoot "CHANGELOG.md") -Destination $packageRoot
 # Keep the repository layout for offline guide links, plus the traditional root guide.

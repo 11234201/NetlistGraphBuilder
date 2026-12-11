@@ -121,13 +121,15 @@ Windows 验证输出留在本地 ignored dc_runs/phase4_release_source/ 与 dc_r
 最终 ZIP SHA-256：2eae2b00f95a35bf3d89ba05995ac27737f0079eceb0f9c1d6dda9a06ae1fdcc。
 整个 Phase4 仍等待 WP16b 的真实 Snapshot Compare 压测，按 WP17 链路闭环后签收。
 
-## WP-16b：可选 Yosys 参考实现（等待公共链路最终复验）
+## WP-16b：可选 Yosys 参考实现（基础链路已验收）
 
 独立外部进程实现及 Tcl 桥已完成两轮检视；真实 Yosys 0.13 持久会话运行六步 pass，revision 1–6，
 DTO→IR→默认 AnchorLayered→SVG/Canvas、GUI→SSE→Tcl→同一 Yosys select/stat 已验证。
-独立验收约 12.3s，实际选中 1 cell、31 条结构映射证据，运行目录没有生成 `.v/.sv`。
+最终公共 main 复验 9.21s（runner 10.74s）：29 个 SVG/29 个 Canvas 单元、实际 Shell select/stat 选中 1 cell、31 条结构映射证据，运行目录没有生成 `.v/.sv`。
+最终报告 dc_runs/phase4_yosys_adapter/run-rDBqsy/acceptance.json，日志 browser_final.log；默认 provider 为 native-layered。
 本包不提供 STA 或可选 C++ Plugin 档；完整 Snapshot Compare 的 UI 验收还依赖 WP-17。
-原始证据在远端 `dc_runs/phase4_yosys_adapter/`，示例从默认 Windows 包逐项复制清单排除。
+原始证据在远端 `dc_runs/phase4_yosys_adapter/`，示例从默认 Windows 包逐项复制清单排除；含示例源码的隔离发布树再次构建通过，Windows 可选命令明确 skip、默认包不含 yosys_adapter。
+两轮检视覆盖持久进程所有权、原始 process/派生 JSON 区分、参数/位身份、选择列表 memfd 安全、busy/cancel 与日志。
 
 ## WP-18：只读语义工具与 Physical Overlay（独立契约复审中）
 
@@ -139,6 +141,6 @@ DTO→IR→默认 AnchorLayered→SVG/Canvas、GUI→SSE→Tcl→同一 Yosys se
 ## 后续状态
 
 WP-15 基线提交 `e2c15d54`；WP-13 为 `ad2b0c94`、WP-14 为 `5e034aa6`。
-WP-16 已独立验收；WP-16b 基础实现待独立提交，真实 Snapshot Compare 压测随 WP-17 收口。
+WP-16 已提交203a75ab；WP-16b 基础链路已独立验收，真实 Snapshot Compare 压测随 WP-17 收口。
 WP-17 开源侧实施中，WP-18 契约两轮复审完成、待独立提交。
 用户追加要求先完成开源侧；本次不以私有 Adapter 仓库为前置条件，私有交付仍由内部仓库独立签收。

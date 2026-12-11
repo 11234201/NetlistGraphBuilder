@@ -1,0 +1,602 @@
+#!/usr/bin/env python3
+"""Optional Linux Yosys reference Provider; standard library only, read-only RPC."""
+import argparse
+import collections
+import datetime
+import hmac
+import http.server
+import json
+import os
+import re
+from pathlib import Path
+import signal
+import sys
+import threading
+import time
+import traceback
+from urllib.parse import parse_qs, urlsplit
+
+from yosys_dto import identity, mapping, module_dto, object_ref, packed_range, parameters, resolve_occurrence
+from yosys_session import Quote, YosysSession, YosysSessionError
+
+PROTOCOL = "ngb-provider/1.0"
+MAX_BYTES = 32 * 1024 * 1024
+MAX_SNAPSHOTS = 16
+MAX_NODES = 50000
+MAX_TRACE_VISITS = 1000000
+ERRORS = dict(PROVIDER_UNREACHABLE=-32001, PROVIDER_TIMEOUT=-32002, PROVIDER_BUSY=-32003,
+              PROVIDER_UNAUTHORIZED=-32004, STALE_REVISION=-32005, OBJECT_NOT_FOUND=-32006,
+              BUDGET_EXCEEDED=-32007, CANCELLED=-32008)
+PASSES = {"hierarchy", "proc", "opt", "techmap", "abc"}
+_log_secret = ""
+
+
+class ProviderError(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def diagnostic(operation, error, level="error", **context):
+    # Do not log Yosys stdout, design snapshots, input RTL, HTTP bodies or tokens.
+    def safe(value, limit):
+        return value.replace(_log_secret, "[redacted]")[:limit] if _log_secret else value[:limit]
+    original = dict(name=type(error).__name__, message=safe(str(error), 2048), code=getattr(error, "code", "adapter.failed"),
+                    stack=safe("".join(traceback.format_exception(type(error), error, error.__traceback__)), 4096))
+    if error.__cause__:
+        original["cause"] = dict(name=type(error.__cause__).__name__, message=safe(str(error.__cause__), 2048))
+    details = dict(operation=operation, code=original["code"], error=original, **context)
+    try:
+        print(json.dumps(dict(time=datetime.datetime.now(datetime.timezone.utc).isoformat(), level=level,
+              runtime="yosys-adapter", pid=os.getpid(), event=original["code"], message="Yosys adapter diagnostic", details=details)), file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass  # A log sink failure cannot mask the owned operation failure.
+
+
+class Provider:
+    def __init__(self, binary, rtl, top):
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", top):
+            raise ValueError("The reference adapter requires a plain top-module identifier")
+        self.session, self.top = YosysSession(binary), top
+        self.design_id = "yosys-reference"
+        self.lock = threading.Lock()
+        self.snapshots = collections.OrderedDict()
+        self.revision = 0
+        self.events = collections.deque(maxlen=128)
+        self.changed = threading.Condition()
+        self.requests = {}
+        self.request_lock = threading.Lock()
+        self.trace_delay_ms = 0
+        self.closed = False
+        try:
+            self.session.run("read_verilog " + Quote(str(Path(rtl).resolve())))
+            self._snapshot("read_verilog")
+        except Exception:
+            self.session.close()
+            raise
+
+    def _snapshot(self, pass_name):
+        raw, stats = self.session.snapshot(self.top)
+        if self.top not in raw.get("modules", {}):
+            raise ProviderError("OBJECT_NOT_FOUND", "Top module was not present in the Yosys snapshot")
+        process_count = sum(module.get("num_processes", 0) for module in stats.get("modules", {}).values())
+        revision = self.revision + 1
+        snapshot = dict(raw=raw, rawStats=stats, rawProcessCount=process_count, revision=revision, pass_name=pass_name,
+                        designId=self.design_id, updatedAt=datetime.datetime.now(datetime.timezone.utc).isoformat())
+        snapshot["pass"] = pass_name
+        self.snapshots[revision] = snapshot
+        while len(self.snapshots) > MAX_SNAPSHOTS:
+            self.snapshots.popitem(last=False)
+        with self.changed:
+            self.revision = revision
+            self.events.append(dict(type="revision.changed", eventId=revision, designId=self.design_id,
+                                    newRevision=revision, changeSummary="Yosys pass " + pass_name, cellMappingAvailable=revision > 1))
+            self.changed.notify_all()
+
+    def run_pass(self, name, hold_ms=0):
+        if name not in PASSES or type(hold_ms) is not int or not 0 <= hold_ms <= 1000:
+            raise ValueError("Unsupported owner pass or hold budget")
+        with self.lock:
+            if hold_ms:
+                time.sleep(hold_ms / 1000)
+            self.session.run("select -clear; " + ("hierarchy -top " + self.top if name == "hierarchy" else name))
+            self._snapshot(name)
+            return self.snapshot_summary(self.snapshots[self.revision])
+
+    def snapshot_summary(self, snapshot):
+        return dict(designId=self.design_id, sourceRevision=snapshot["revision"], sourcePass=snapshot["pass"],
+                    rawProcessCount=snapshot["rawProcessCount"], derivation=["hierarchy", "proc"],
+                    moduleNames=sorted(snapshot["raw"]["modules"]), updatedAt=snapshot["updatedAt"])
+
+    def get_snapshot(self, revision):
+        if type(revision) is not int or revision not in self.snapshots:
+            raise ProviderError("STALE_REVISION", "Requested Yosys snapshot is unavailable")
+        return self.snapshots[revision]
+
+    def rpc(self, method, params):
+        if not isinstance(params, dict):
+            raise ValueError("Provider params must be an object")
+        if method == "provider.getCapabilities":
+            return dict(protocol=PROTOCOL, protocolVersion="1.0", providerName="Yosys reference adapter",
+                        capabilities=["hierarchy", "moduleGraph", "traceCone", "tracePath", "revisionEvents", "snapshots", "cellMapping"],
+                        readOnly=True, limits=dict(maxNodes=MAX_NODES, maxDepth=64, maxResponseBytes=MAX_BYTES))
+        if method == "design.cancelRequest":
+            with self.request_lock:
+                event = self.requests.get(str(params.get("requestId")))
+                if event:
+                    event.set()
+            return dict(cancelled=event is not None)
+        if not self.lock.acquire(False):
+            raise ProviderError("PROVIDER_BUSY", "Yosys is executing a pass; retry the read-only request")
+        try:
+            if method == "design.getInfo":
+                snapshot = self.snapshots[self.revision]
+                return dict(designId=self.design_id, sourceRevision=self.revision, topModules=[self.top],
+                            moduleCount=len(snapshot["raw"]["modules"]), updatedAt=snapshot["updatedAt"])
+            if params.get("designId") != self.design_id:
+                raise ProviderError("OBJECT_NOT_FOUND", "Unknown design identity")
+            if method == "events.subscribe":
+                return dict(subscribed=True, designId=self.design_id, sourceRevision=self.revision)
+            snapshot = self.get_snapshot(params.get("revision"))
+            if method == "design.getHierarchy":
+                return self.hierarchy(snapshot, params)
+            name, occurrence = params.get("moduleName"), params.get("occurrencePath", [])
+            root = params.get("rootModuleName", self.top)
+            if root not in snapshot["raw"]["modules"]:
+                raise ProviderError("OBJECT_NOT_FOUND", "Unknown hierarchy root")
+            if name not in snapshot["raw"]["modules"] or not isinstance(occurrence, list) or len(occurrence) > 64:
+                raise ProviderError("OBJECT_NOT_FOUND", "Unknown module or occurrence")
+            if (occurrence or "rootModuleName" in params) and resolve_occurrence(snapshot, root, occurrence)[0] != name:
+                raise ProviderError("OBJECT_NOT_FOUND", "Module does not match the requested occurrence")
+            if method == "design.getModuleGraph":
+                dto = module_dto(snapshot, name, occurrence)
+                if "rootModuleName" in params:
+                    dto["rootModuleName"] = root
+                if params.get("includeLeafCells") is False:
+                    keep = {cell["canonicalId"] for cell in dto["cells"] if cell["isHinst"]}
+                    dto["cells"] = [cell for cell in dto["cells"] if cell["canonicalId"] in keep]
+                    dto["connections"] = [item for item in dto["connections"] if item["cellId"] in keep]
+                return dto
+            if method == "design.traceSubgraph":
+                # Snapshots are immutable. Release the live-tool write lock for
+                # bounded tracing so a separate cancellation RPC can interrupt it.
+                self.lock.release()
+                try:
+                    return self.trace(snapshot, params)
+                finally:
+                    self.lock.acquire()
+            if method == "timing.getOverlay":
+                # Yosys performs no STA. Report an empty, versioned overlay and
+                # never invent Slack values for a real synthesized design.
+                result = dict(designId=self.design_id, sourceRevision=snapshot["revision"], moduleName=name, occurrencePath=occurrence,
+                            staRunId="yosys-no-sta-rev-" + str(snapshot["revision"]), corner=params["corner"], mode=params["mode"],
+                            unit="ns", records=[], paths=[])
+                if "rootModuleName" in params:
+                    result["rootModuleName"] = root
+                return result
+            raise ValueError("Unknown provider method")
+        finally:
+            self.lock.release()
+
+    def hierarchy(self, snapshot, params):
+        parent = params.get("parentOccurrencePath", [])
+        if not isinstance(parent, list) or len(parent) > 64:
+            raise ValueError("Invalid hierarchy occurrence budget")
+        depth, limit = params.get("depth", 1), params.get("limit", 100)
+        if type(depth) is not int or not 1 <= depth <= 64 or type(limit) is not int or not 1 <= limit <= 100000:
+            raise ValueError("Invalid hierarchy query budget")
+        root = params.get("rootModuleName", self.top)
+        if root not in snapshot["raw"]["modules"]:
+            raise ProviderError("OBJECT_NOT_FOUND", "Unknown hierarchy root")
+        module, ancestors = resolve_occurrence(snapshot, root, parent)
+        queue = collections.deque([(module, parent, ancestors, 0)])
+        nodes, modules, traversal_limited = [], snapshot["raw"]["modules"], False
+        while queue and len(nodes) < 100000:
+            name, path, chain, level = queue.popleft()
+            for key, cell in sorted(modules[name].get("cells", {}).items()):
+                target = modules.get(cell["type"])
+                if target is None:
+                    continue
+                if len(nodes) >= 100000:
+                    traversal_limited = True
+                    break
+                child_count = sum(item["type"] in modules for item in target.get("cells", {}).values())
+                cycle = cell["type"] in chain
+                nodes.append(dict(identity(key), moduleName=cell["type"], canonicalPath=path + [key], childCount=child_count,
+                                  leafCount=len(target.get("cells", {})) - child_count, isCycle=cycle,
+                                  parameterBinding=parameters(cell.get("parameters", {}))))
+                if level + 1 < depth and not cycle:
+                    queue.append((cell["type"], path + [key], chain + [cell["type"]], level + 1))
+        cursor = params.get("cursor")
+        if cursor is not None and (not isinstance(cursor, str) or not re.fullmatch(r"[0-9]{1,6}", cursor)):
+            raise ValueError("Invalid hierarchy cursor")
+        offset = 0 if cursor is None else int(cursor)
+        if offset < 0 or offset > len(nodes):
+            raise ValueError("Invalid hierarchy cursor")
+        page = nodes[offset:offset + limit]
+        has_page = offset + len(page) < len(nodes)
+        more = has_page or bool(queue) or traversal_limited
+        result = dict(designId=self.design_id, sourceRevision=snapshot["revision"], nodes=page, truncated=more,
+                      nextCursor=str(offset + len(page)) if has_page else None)
+        if "rootModuleName" in params:
+            result["rootModuleName"] = root
+        return result
+
+    def trace(self, snapshot, params):
+        if "through" in params and (not isinstance(params["through"], list) or params["through"]):
+            raise ValueError("Ordered path checkpoints are not supported by this adapter")
+        request_id = str(params["requestId"])
+        cancelled = threading.Event()
+        with self.request_lock:
+            if request_id in self.requests:
+                raise ValueError("Trace request identity is already active")
+            if len(self.requests) >= 8:
+                raise ProviderError("PROVIDER_BUSY", "Trace request capacity reached")
+            self.requests[request_id] = cancelled
+        try:
+            if cancelled.wait(self.trace_delay_ms / 1000):
+                raise ProviderError("CANCELLED", "Trace request cancelled")
+            budget = params.get("maxNodes")
+            if type(budget) is not int or not 1 <= budget <= MAX_NODES:
+                raise ValueError("Invalid trace node budget")
+            module_name, occurrence = params["moduleName"], params["occurrencePath"]
+            raw = snapshot["raw"]["modules"][module_name]
+            cells = raw.get("cells", {})
+            drivers, loads = {}, {}
+            for key, cell in cells.items():
+                for pin, bits in cell.get("connections", {}).items():
+                    direction = cell.get("port_directions", {}).get(pin, "unknown")
+                    for bit in bits:
+                        if type(bit) is int:
+                            if direction in ("output", "inout"):
+                                drivers.setdefault(bit, set()).add(key)
+                            if direction in ("input", "inout"):
+                                loads.setdefault(bit, set()).add(key)
+            visits = [0]
+            def neighbors(key, downstream):
+                result = set()
+                for pin, bits in cells[key].get("connections", {}).items():
+                    direction = cells[key].get("port_directions", {}).get(pin, "unknown")
+                    if direction not in (("output", "inout") if downstream else ("input", "inout")):
+                        continue
+                    for bit in bits:
+                        candidates = (loads if downstream else drivers).get(bit, ())
+                        visits[0] += len(candidates)
+                        if visits[0] > MAX_TRACE_VISITS:
+                            raise ProviderError("BUDGET_EXCEEDED", "Trace connectivity work budget exceeded")
+                        result.update(candidates)
+                return result
+
+            def roots(refs, role="both"):
+                result = set()
+                for ref in refs:
+                    key = ref["canonicalId"]
+                    if ref.get("moduleName") != module_name or ref.get("occurrencePath") != occurrence:
+                        raise ProviderError("OBJECT_NOT_FOUND", "Trace root belongs to another module occurrence")
+                    if ref["kind"] in ("cell", "pin"):
+                        if key not in cells:
+                            raise ProviderError("OBJECT_NOT_FOUND", "Trace cell identity was not found")
+                        if ref["kind"] == "pin":
+                            cell = cells[key]
+                            formal = set(cell.get("connections", {})) | set(cell.get("port_directions", {})) | set(snapshot["raw"]["modules"].get(cell["type"], {}).get("ports", {}))
+                            if ref.get("terminalId") not in formal:
+                                raise ProviderError("OBJECT_NOT_FOUND", "Trace pin identity was not found")
+                        result.add(key)
+                    else:
+                        if ref["kind"] not in ("net", "port"):
+                            raise ProviderError("OBJECT_NOT_FOUND", "Unsupported trace root kind")
+                        wire = raw.get("ports", {}).get(key) if ref["kind"] == "port" else raw.get("netnames", {}).get(key) or raw.get("ports", {}).get(key)
+                        if not wire:
+                            raise ProviderError("OBJECT_NOT_FOUND", "Trace root was not found")
+                        selected_bits = wire["bits"]
+                        chosen = ref.get("signalSpan")
+                        if chosen:
+                            bounds = packed_range(wire)
+                            left, right = chosen.get("left"), chosen.get("right")
+                            if (not bounds or chosen.get("signalId") != key or type(left) is not int or type(right) is not int or
+                                min(left, right) < min(bounds.values()) or max(left, right) > max(bounds.values())):
+                                raise ProviderError("OBJECT_NOT_FOUND", "Trace signal span is not present")
+                            selected_bits = [bit for position, bit in enumerate(wire["bits"]) if
+                                             min(left, right) <= bounds["lsb"] + (position if bounds["msb"] >= bounds["lsb"] else -position) <= max(left, right)]
+                        for bit in selected_bits:
+                            if role in ("both", "end"):
+                                result.update(drivers.get(bit, ()))
+                            if role in ("both", "start"):
+                                result.update(loads.get(bit, ()))
+                return result
+
+            selected, truncated = set(), False
+            if params["queryKind"] == "path":
+                starts, ends = roots(params["starts"], "start"), roots(params["ends"], "end")
+                queue, previous, found = collections.deque(sorted(starts)), {key: None for key in starts}, None
+                while queue and len(previous) <= budget:
+                    if cancelled.is_set():
+                        raise ProviderError("CANCELLED", "Trace request cancelled")
+                    current = queue.popleft()
+                    if current in ends:
+                        found = current
+                        break
+                    for next_key in sorted(neighbors(current, True)):
+                        if next_key not in previous:
+                            if len(previous) >= budget:
+                                truncated = True
+                                break
+                            previous[next_key] = current
+                            queue.append(next_key)
+                while found is not None:
+                    selected.add(found)
+                    found = previous[found]
+                truncated |= bool(queue and not selected)
+            else:
+                role = "end" if params["faninDepth"] > 0 and not params["fanoutDepth"] else "start" if params["fanoutDepth"] > 0 and not params["faninDepth"] else "both"
+                selected = roots(params["roots"], role)
+                for downstream, depth in ((False, params["faninDepth"]), (True, params["fanoutDepth"])):
+                    if type(depth) is not int or not 0 <= depth <= 64:
+                        raise ValueError("Invalid trace depth budget")
+                    frontier = set(selected)
+                    visited = set(selected)
+                    for _ in range(depth):
+                        if cancelled.is_set():
+                            raise ProviderError("CANCELLED", "Trace request cancelled")
+                        candidates = {item for key in frontier for item in neighbors(key, downstream)} - visited
+                        room = max(0, budget - len(selected))
+                        accepted = set(sorted(candidates)[:room])
+                        truncated |= len(accepted) < len(candidates)
+                        selected.update(accepted); visited.update(accepted); frontier = accepted
+                        if not frontier:
+                            break
+            dto = module_dto(snapshot, module_name, occurrence)
+            if "rootModuleName" in params:
+                dto["rootModuleName"] = params["rootModuleName"]
+            port_budget = len(dto["ports"])
+            if port_budget > budget:
+                raise ProviderError("BUDGET_EXCEEDED", "Trace budget cannot include the module interface")
+            if len(selected) + port_budget > budget:
+                selected = set(sorted(selected)[:budget - port_budget]); truncated = True
+            dto["cells"] = [item for item in dto["cells"] if item["canonicalId"] in selected]
+            dto["connections"] = [item for item in dto["connections"] if item["cellId"] in selected]
+            boundaries = [dict(objectRef=object_ref(item["canonicalId"], "cell", module_name, occurrence),
+                               reason="blackbox" if item.get("blackbox") else "unsupported")
+                          for item in dto["cells"] if item["isHinst"] and params.get("crossHierarchy")]
+            if boundaries:
+                dto["diagnostics"].append(dict(severity="warning", code="yosys.trace-hierarchy-boundary",
+                    message="This reference adapter returns module-local traces with explicit hierarchy boundaries"))
+            result = dict(designId=self.design_id, sourceRevision=snapshot["revision"], module=dto,
+                          boundaries=boundaries, truncated=truncated)
+            if "rootModuleName" in params:
+                result["rootModuleName"] = params["rootModuleName"]
+            return result
+        finally:
+            with self.request_lock:
+                self.requests.pop(request_id, None)
+
+    def select(self, module, key):
+        with self.lock:
+            raw = self.snapshots[self.revision]["raw"]["modules"].get(module)
+            if raw is None:
+                raise ProviderError("OBJECT_NOT_FOUND", "Selected module is not present")
+            names = set(raw.get("cells", {})) | set(raw.get("netnames", {})) | set(raw.get("ports", {}))
+            if key not in names:
+                for prefix in ("cell:", "hinst:", "port:", "net:"):
+                    if key.startswith(prefix) and key[len(prefix):] in names:
+                        key = key[len(prefix):]
+                        break
+            if key not in names:
+                raise ProviderError("OBJECT_NOT_FOUND", "Selected object is not present")
+            result = self.session.select(module, key)
+            if not sum(item.get("num_cells", 0) + item.get("num_wires", 0) + item.get("num_processes", 0) for item in result["modules"].values()):
+                raise ProviderError("OBJECT_NOT_FOUND", "Object exists only in the derived snapshot, not the live source stage")
+            return result
+
+    def close(self):
+        self.closed = True
+        with self.request_lock:
+            for event in self.requests.values():
+                event.set()
+        with self.changed:
+            self.changed.notify_all()
+        with self.lock:
+            self.session.close()
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(15)
+
+    def log_message(self, *_):
+        pass
+
+    def authorized(self):
+        if (self.client_address[0] != "127.0.0.1" or self.headers.get("Host") != "127.0.0.1:" + str(self.server.server_port) or
+            (self.headers.get("Origin") and self.headers.get("Origin") != "http://127.0.0.1:" + str(self.server.server_port))):
+            self.respond(403, dict(error="Loopback same-origin access required"))
+            return False
+        value = self.headers.get("Authorization", "")
+        if not hmac.compare_digest(value.encode(), ("Bearer " + self.server.token).encode()):
+            self.respond(401, dict(error="Provider authorization required"))
+            return False
+        return True
+
+    def respond(self, status, value):
+        body = json.dumps(value, separators=(",", ":")).encode("utf8")
+        if len(body) > MAX_BYTES:
+            status, body = 413, b'{"error":"Provider response budget exceeded"}'
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = True
+
+    def do_POST(self):
+        if not self.authorized():
+            return
+        request = {}
+        try:
+            if self.path != "/rpc" or self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
+                raise ValueError("Invalid provider RPC request")
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= MAX_BYTES:
+                raise ValueError("Invalid provider RPC byte budget")
+            self.connection.settimeout(15)
+            request = json.loads(self.rfile.read(length))
+            if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or type(request.get("id")) not in (str, int):
+                raise ValueError("Invalid JSON-RPC envelope")
+            result = self.server.provider.rpc(request["method"], request.get("params", {}))
+            self.respond(200, dict(jsonrpc="2.0", id=request["id"], result=result))
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as error:
+            code = getattr(error, "code", None)
+            if code in ERRORS:
+                failure = dict(code=ERRORS[code], message=str(error), data=dict(code=code))
+                if code == "PROVIDER_BUSY":
+                    failure["data"]["retryAfterMs"] = 100
+            else:
+                failure = dict(code=-32602 if isinstance(error, (KeyError, ValueError)) else -32603, message="Provider request could not be completed")
+            if code not in ("CANCELLED", "PROVIDER_BUSY", "OBJECT_NOT_FOUND", "STALE_REVISION"):
+                diagnostic("provider.request", error)
+            self.respond(200, dict(jsonrpc="2.0", id=request.get("id") if isinstance(request, dict) else None, error=failure))
+
+    def do_GET(self):
+        if not self.authorized():
+            return
+        provider = self.server.provider
+        parsed = urlsplit(self.path)
+        if parsed.path == "/snapshots":
+            with provider.lock:
+                self.respond(200, dict(designId=provider.design_id, snapshots=[provider.snapshot_summary(item) for item in provider.snapshots.values()]))
+        elif parsed.path == "/mapping":
+            try:
+                query = parse_qs(parsed.query)
+                if set(query) != {"from", "to"} or any(len(query[key]) != 1 or not re.fullmatch(r"[1-9][0-9]{0,15}", query[key][0]) for key in query):
+                    raise ValueError("Invalid mapping revision range")
+                with provider.lock:
+                    self.respond(200, mapping(provider.get_snapshot(int(query["from"][0])), provider.get_snapshot(int(query["to"][0]))))
+            except (KeyError, ValueError, ProviderError):
+                self.respond(400, dict(error="Invalid mapping revision range"))
+        elif parsed.path == "/events":
+            raw_id = self.headers.get("Last-Event-ID", "0")
+            if not raw_id.isascii() or not raw_id.isdecimal() or len(raw_id) > 16 or int(raw_id) > provider.revision:
+                self.respond(400, dict(error="Invalid event cursor")); return
+            last_id = int(raw_id)
+            if not self.server.event_slots.acquire(False):
+                self.respond(503, dict(error="Provider event capacity reached")); return
+            self.close_connection = True
+            sent_bytes = 0
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Connection", "close")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                while not provider.closed:
+                    with provider.changed:
+                        events = [event for event in provider.events if event["eventId"] > last_id]
+                        if not events:
+                            provider.changed.wait(timeout=1)
+                    if events:
+                        for event in events:
+                            frame = ("id: %d\nevent: revision.changed\ndata: %s\n\n" %
+                                     (event["eventId"], json.dumps(event, separators=(",", ":")))).encode()
+                            if sent_bytes + len(frame) > MAX_BYTES:
+                                diagnostic("provider.events", ProviderError("BUDGET_EXCEEDED", "Provider event response budget reached"),
+                                           level="warning", documentRevision=provider.revision)
+                                return
+                            self.wfile.write(frame)
+                            sent_bytes += len(frame)
+                            last_id = event["eventId"]
+                    else:
+                        frame = b": keepalive\n\n"
+                        if sent_bytes + len(frame) > MAX_BYTES:
+                            diagnostic("provider.events", ProviderError("BUDGET_EXCEEDED", "Provider event response budget reached"),
+                                       level="warning", documentRevision=provider.revision)
+                            return
+                        self.wfile.write(frame)
+                        sent_bytes += len(frame)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except OSError as error:
+                diagnostic("provider.events", error, level="warning", documentRevision=provider.revision)
+            finally:
+                self.server.event_slots.release()
+        else:
+            self.respond(404, dict(error="Unknown provider endpoint"))
+
+
+def main():
+    global _log_secret
+    if any(argument.startswith("--provider-token") for argument in sys.argv[1:]):
+        raise ValueError("Plaintext token arguments are forbidden; set NGB_PROVIDER_TOKEN")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--yosys", default="yosys")
+    parser.add_argument("--rtl", default=str(Path(__file__).with_name("edge_cases.v")))
+    parser.add_argument("--top", default="adapter_top")
+    parser.add_argument("--port", type=int, default=0)
+    args = parser.parse_args()
+    token = os.environ.pop("NGB_PROVIDER_TOKEN", "")
+    _log_secret = token
+    if not 1 <= len(token) <= 4096 or any(ord(char) < 33 or ord(char) > 126 for char in token):
+        raise ValueError("Set a bounded NGB_PROVIDER_TOKEN; plaintext token flags are unsupported")
+    provider = Provider(args.yosys, args.rtl, args.top)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server.daemon_threads = True
+    server.provider, server.token = provider, token
+    server.event_slots = threading.BoundedSemaphore(8)
+    output_lock = threading.Lock()
+    def emit(value):
+        with output_lock:
+            print(json.dumps(value, separators=(",", ":")), flush=True)
+    def control():
+        for line in sys.stdin:
+            if len(line) > 16384:
+                diagnostic("adapter.control", ValueError("Owner control message exceeds budget")); continue
+            try:
+                command = json.loads(line)
+                ticket = command.get("id")
+                if command["op"] == "pass":
+                    emit(dict(event="control.started", id=ticket))
+                    result = provider.run_pass(command["name"], command.get("holdMs", 0))
+                elif command["op"] == "select":
+                    module = bytes.fromhex(command["moduleHex"]).decode("utf8")
+                    key = bytes.fromhex(command["objectHex"]).decode("utf8")
+                    result = provider.select(module, key)
+                elif command["op"] == "trace-delay":
+                    delay = command["milliseconds"]
+                    if type(delay) is not int or not 0 <= delay <= 3000:
+                        raise ValueError("Invalid trace delay budget")
+                    provider.trace_delay_ms = delay
+                    result = dict(delayMs=delay)
+                else:
+                    raise ValueError("Unknown owner control operation")
+                emit(dict(event="control.completed", id=ticket, result=result))
+            except Exception as error:
+                diagnostic("adapter.control", error, documentRevision=provider.revision)
+                emit(dict(event="control.failed", id=ticket if 'ticket' in locals() else None, code=getattr(error, "code", "adapter.control-failed")))
+    threading.Thread(target=control, daemon=True).start()
+    def stop(*_):
+        provider.closed = True
+        with provider.changed:
+            provider.changed.notify_all()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    emit(dict(event="ready", host="127.0.0.1", port=server.server_port, designId=provider.design_id, sourceRevision=provider.revision))
+    try:
+        server.serve_forever(poll_interval=0.1)
+    finally:
+        server.server_close()
+        provider.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as failure:
+        diagnostic("adapter.start", failure)
+        sys.exit(1)
