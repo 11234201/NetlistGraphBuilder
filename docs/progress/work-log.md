@@ -17,6 +17,15 @@
 - WP-16 最终全单测3404通过/1跳过；mapped47/47/违规0；三规模基准routed/违规0；Node/Python/Native真Chrome各9stage、glibc2.17/CTest10/10、Tcl8.5/8.6及Windows隔离包/实际EXE通过。完整报告见阶段执行记录，生成物不提交。
 - 用户明确先完成开源侧；继续WP-16b、Snapshot/Mapping Compare与WP-18，不等待私有仓库。
 
+- WP-16b 基线已独立提交 `61bfa645`，追加的真实历史 Snapshot Compare 已闭环：Yosys `proc@3 → abc@6` 通过标准 RPC 与实际 UI，13 个映射组、2 个 restructured；保持原29 SVG/29 Canvas、Tcl select/stat选中1 cell和零Verilog中间文件，不提供STA时不显示误导delta。
+- WP-17 两轮独立检视修复涵盖source/lease与双侧事务、映射预算/事实/JSON原异常、旧异步隔离；实际浏览器又发现并修复modal遮挡、跨source历史Promise/render收据、退出快照后普通Compare旧choices和Timing/query/ref残留。canonical字段严格比较，取消及过期不误报。
+- WP-17真实Node/Python/Native各9阶段全部通过，阶段合计26.367/28.791/25.271s（仅正确性记录）；包含五类SVG/Canvas实际像素色、N:M精确Focus集合、独立源/Timing、历史目录HTTP500保旧和恢复、JSON四类warning及实际Log/JSONL。pageErrors/源文件请求/凭证和原文泄漏均0。
+- Node另验4份来自SVG/Canvas后端的A/B独立file://SVG，6/7 cells与映射配色一致且外部HTTP请求0；原AC-16默认Mock Node9/9、拥有边界聚焦22/22及真实ENOENT启动清理通过。原始报告在远端 `dc_runs/phase5_mapping_compare/`。
+- 最终glibc2.17资源重新构建、ABI/CTest10/10/空PATH单文件通过，最终binary已用于Native9stage。Windows离线包/实际EXE代理验证通过，553 runtime files中552个SHA完全相同，`builtin_cell_catalog_notice.txt`仅CRLF转换，所有JS字节一致；ZIP SHA-256为`7d1887d0fa8db05c3a6a6cbfdfb1d3677d5574d7bd78aa29cfe42fa33467039f`。ELK/VIZ/GRAPHVIZ/EXPAT四份许可证SHA均与源原字节一致。
+- 最终完整单测依据AGENTS远端容量例外在本机Windows运行，运行前已说明容量原因：3538 tests/3521 pass/17 skip/0 fail，75.603s（`dc_runs/phase5_unit_windows_cleanup_final.log`）。Linux两轮3532 pass/1 fail/1 skip，唯一未改动Overview 50ms断言84.11ms；远端独立114.68ms/固定CPU124.19ms，本机同fixture cold23.165ms。服务器load67.84、约64 runnable、64% user及多个非本任务Python满核证据保留，未改runtime/fixture/阈值；Linux平台特有测试通过，Linux计时失败不改写为完整通过。
+- 本次index文本全LF；全仓另有6个既有CRLF/mixed冻结AIG研究资产受`-text`保护，均不在本次修改路径，原样保留，不声称全仓零CRLF。
+- 最后清理诊断修复4项先红后绿，29/29及真实view9/9，旧scope/once/取消/日志sink失败通过；最终三host9/9已复验。Windows full-node mapped47/47/违规0，三规模各3轮benchmark routed/违规0，pipeline中位423.0/1507.9/3583.2ms；架构552模块/1524边和文档1456 links均零违规/缺链。远端mapped3项45s超时及原Overview失败按容量例外保留。同一原生CMake维护脚本在host Clang14＋GCC11标准库下通过，仍保留90/120s限制及原GCC超时。WP-17及开源Phase4–5按[阶段记录](../plans/eda_platform_phase4_execution_2026_12.md#最终门禁与开源侧签收)随本次提交签收；WP-18预留契约已提交`4be39cb8`，私有Adapter由内部仓库独立签收。
+
 ## 2026-11-12 — v1.4.0 UI 改造版发布验收
 
 - 用户授权提交本轮UI与文档并推出正式版本；版本升至1.4.0，更新README、CHANGELOG、使用教程和Linux指南中的当前版本及升级说明。明确暂存52个相关文件，保留用户`.vscode/settings.json`修改，构建产物不进入Git。

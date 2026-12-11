@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from yosys_dto import identity, mapping, module_dto, object_ref, packed_range, parameters, resolve_occurrence
 from yosys_session import Quote, YosysSession, YosysSessionError
+from snapshot_extension import catalogue, historical_info, prepare_mapping, revision_mapping
 
 PROTOCOL = "ngb-provider/1.0"
 MAX_BYTES = 32 * 1024 * 1024
@@ -113,12 +114,12 @@ class Provider:
             raise ProviderError("STALE_REVISION", "Requested Yosys snapshot is unavailable")
         return self.snapshots[revision]
 
-    def rpc(self, method, params):
+    def rpc(self, method, params, request_id=None):
         if not isinstance(params, dict):
             raise ValueError("Provider params must be an object")
         if method == "provider.getCapabilities":
             return dict(protocol=PROTOCOL, protocolVersion="1.0", providerName="Yosys reference adapter",
-                        capabilities=["hierarchy", "moduleGraph", "traceCone", "tracePath", "revisionEvents", "snapshots", "cellMapping"],
+                        capabilities=["hierarchy", "moduleGraph", "traceCone", "tracePath", "revisionEvents", "revisionSnapshots", "cellMapping"],
                         readOnly=True, limits=dict(maxNodes=MAX_NODES, maxDepth=64, maxResponseBytes=MAX_BYTES))
         if method == "design.cancelRequest":
             with self.request_lock:
@@ -130,9 +131,23 @@ class Provider:
             raise ProviderError("PROVIDER_BUSY", "Yosys is executing a pass; retry the read-only request")
         try:
             if method == "design.getInfo":
-                snapshot = self.snapshots[self.revision]
-                return dict(designId=self.design_id, sourceRevision=self.revision, topModules=[self.top],
-                            moduleCount=len(snapshot["raw"]["modules"]), updatedAt=snapshot["updatedAt"])
+                return historical_info(self.snapshots[self.revision], self.top)
+            if method == "design.listRevisions":
+                return catalogue(params, self.design_id, self.top, self.revision, self.snapshots, ProviderError)
+            if method == "design.getRevisionMapping":
+                scopes, snapshots = prepare_mapping(params, self.design_id, self.get_snapshot, ProviderError)
+                key, cancelled = str(request_id), threading.Event()
+                with self.request_lock:
+                    if key in self.requests or len(self.requests) >= 8:
+                        raise ProviderError("PROVIDER_BUSY", "Snapshot mapping request capacity reached")
+                    self.requests[key] = cancelled
+                self.lock.release()
+                try:
+                    return revision_mapping(scopes, snapshots, cancelled, ProviderError)
+                finally:
+                    with self.request_lock:
+                        self.requests.pop(key, None)
+                    self.lock.acquire()
             if params.get("designId") != self.design_id:
                 raise ProviderError("OBJECT_NOT_FOUND", "Unknown design identity")
             if method == "events.subscribe":
@@ -446,7 +461,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length))
             if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or type(request.get("id")) not in (str, int):
                 raise ValueError("Invalid JSON-RPC envelope")
-            result = self.server.provider.rpc(request["method"], request.get("params", {}))
+            result = self.server.provider.rpc(request["method"], request.get("params", {}), request["id"])
             self.respond(200, dict(jsonrpc="2.0", id=request["id"], result=result))
         except (BrokenPipeError, ConnectionResetError):
             pass

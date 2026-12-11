@@ -48,11 +48,12 @@ export class ProviderRequestError extends Error {
 // document/canvas until a successful request is installed by their own transaction.
 export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.bind(globalThis),
   endpoint = "/api/provider/rpc", headers = {}, timeoutMs = PROVIDER_CLIENT_POLICY.timeoutMs,
-  logProcess = () => {}, isCurrent = () => true,
+  logProcess = () => {}, isCurrent = () => true, codecs = [],
   setTimeout: schedule = globalThis.setTimeout, clearTimeout: unschedule = globalThis.clearTimeout } = {}) {
   if (typeof fetchRequest !== "function") throw new TypeError("ProviderClient requires fetch");
   if (typeof endpoint !== "string" || !/^\/(?!\/)[^?#]*$/.test(endpoint)) throw new TypeError("ProviderClient requires a same-origin path without query or fragment");
   normalizeTimeout(timeoutMs);
+  const protocols = extensionCodecs(codecs);
   // HTTP cancellation is shared by the upstream service, including other tabs.
   // A module-local counter alone would restart at 1 in every browser realm.
   const prefix = `ngb-provider-${requestNamespace()}-${++clientSequence}`, pending = new Map();
@@ -91,7 +92,7 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
     if (!current()) throw cancelled(options.signal?.reason);
     let params, id = nextId();
     try {
-      params = normalizeProviderParams(method, value);
+      params = protocols.has(method) ? protocols.get(method).normalizeParams(method, value) : normalizeProviderParams(method, value);
       if (method === "design.traceSubgraph") id = params.requestId;
       if (pending.has(id)) throw new ProviderDtoError("$.params.requestId", "request identity is already in flight");
     } catch (error) { report(error, method, id, context, current); throw error; }
@@ -125,7 +126,8 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
           throw new ProviderRequestError(providerCode,
             "Provider HTTP request failed", { cause: Object.assign(new Error("Provider HTTP status was unsuccessful"), { status: response.status }) });
         }
-        return normalizeProviderResponse(method, await readJson(response, controller.signal));
+        const value = await readJson(response, controller.signal);
+        return protocols.has(method) ? protocols.get(method).normalizeResponse(method, value) : normalizeProviderResponse(method, value);
       })();
       const response = await Promise.race([transport, stopped]);
       if (!current()) { stop(cancelled()); throw cancelled(); }
@@ -139,9 +141,12 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
         throw error;
       }
       validateScope(method, params, response.result);
+      protocols.get(method)?.validateScope(method, params, response.result);
       return response.result;
     } catch (original) {
-      const error = original instanceof ProviderDtoError || original instanceof ProviderRequestError ? original :
+      let extensionError = false;
+      try { extensionError = protocols.get(method)?.isDtoError?.(original) === true; } catch { /* Preserve the owning exception. */ }
+      const error = original instanceof ProviderDtoError || original instanceof ProviderRequestError || extensionError ? original :
         new ProviderRequestError("PROVIDER_UNREACHABLE", "Provider request could not be completed", { cause: original });
       if (error.code === "CANCELLED" || !current()) throw cancelled(error);
       report(error, method, id, context, current);
@@ -163,7 +168,7 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
       if (snapshot.cause && error.cause && typeof error.cause === "object") registerDiagnosticErrorSnapshot(error.cause, snapshot.cause);
     }
     try {
-      logProcess(["PROVIDER_BUSY", "STALE_REVISION", "BUDGET_EXCEEDED"].includes(error.providerCode) ? "warning" : "error",
+      logProcess(protocols.get(method)?.recoverable || ["PROVIDER_BUSY", "STALE_REVISION", "BUDGET_EXCEEDED"].includes(error.providerCode) ? "warning" : "error",
         "import", "Provider request failed", { operation: "provider.request", code: error.code,
           requestId: id, providerMethod: method, ...context, error }, { onlyIfUnreported: true });
     } catch { /* A diagnostic sink cannot mask the original request failure. */ }
@@ -174,6 +179,28 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
     closed = true;
     for (const stop of pending.values()) stop(cancelled());
   } });
+}
+
+function extensionCodecs(codecs) {
+  if (!Array.isArray(codecs) || codecs.length > 8) throw new TypeError("Provider codecs require a bounded list");
+  const methods = new Map();
+  for (const codec of codecs) {
+    if (!codec || !Array.isArray(codec.methods) || !codec.methods.length || codec.methods.length > 32 ||
+        ["normalizeParams", "normalizeResponse", "validateScope"].some(name => typeof codec[name] !== "function") ||
+        codec.isDtoError !== undefined && typeof codec.isDtoError !== "function")
+      throw new TypeError("Provider codecs require declared methods and normalizers");
+    const recoverable = codec.recoverableMethods || [];
+    if (!Array.isArray(recoverable) || recoverable.length > codec.methods.length || recoverable.some(method => !codec.methods.includes(method)))
+      throw new TypeError("Recoverable Provider codec methods must be declared");
+    for (const method of codec.methods) {
+      if (typeof method !== "string" || !method || method.length > 256 || methods.has(method) || Object.hasOwn(PROVIDER_SCHEMAS.params, method))
+        throw new TypeError("Provider codec methods must be unique and cannot replace core methods");
+      methods.set(method, Object.freeze({ normalizeParams: codec.normalizeParams, normalizeResponse: codec.normalizeResponse,
+        validateScope: codec.validateScope, isDtoError: codec.isDtoError, recoverable: recoverable.includes(method) }));
+    }
+    collectDiagnosticFields(codec.schemas);
+  }
+  return methods;
 }
 
 function normalizeTimeout(value) {
@@ -259,12 +286,13 @@ function logErrorSnapshot(error) {
 }
 
 const diagnosticFields = new Set(["params", "result", "event", "__proto__", "constructor", "prototype"]);
-function collectDiagnosticFields(schema) {
-  if (!schema || typeof schema !== "object") return;
+function collectDiagnosticFields(schema, seen = new WeakSet(), depth = 0) {
+  if (!schema || typeof schema !== "object" || seen.has(schema) || depth > 64) return;
+  seen.add(schema);
   for (const key of Object.keys(schema.properties || {})) diagnosticFields.add(key);
   for (const value of Object.values(schema)) if (value && typeof value === "object") {
-    if (Array.isArray(value)) value.forEach(collectDiagnosticFields);
-    else collectDiagnosticFields(value);
+    if (Array.isArray(value)) value.forEach(item => collectDiagnosticFields(item, seen, depth + 1));
+    else collectDiagnosticFields(value, seen, depth + 1);
   }
 }
 collectDiagnosticFields(PROVIDER_SCHEMAS);

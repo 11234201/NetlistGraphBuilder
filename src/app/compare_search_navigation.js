@@ -7,6 +7,7 @@ import { errorMessage, readErrorField } from "../foundation/log_details.js";
 export function createCompareSearchNavigation({ scope, readBridge, select, clearSelection, rebuild,
   commitFocus, updateControls, setStatus, logProcess, hideResults }) {
   let requestId = 0, pending;
+  const scopeFailures = new WeakSet();
   const immutableIds = new WeakMap();
   let nextImmutableId = 1;
   const identity = value => {
@@ -27,7 +28,19 @@ export function createCompareSearchNavigation({ scope, readBridge, select, clear
       })]);
   }
   function handle(result, add = false) {
-    const context = scope.snapshot();
+    let context;
+    try { context = scope.snapshot(); }
+    catch (error) {
+      if (result?.searchScope === undefined) return false;
+      if (!scopeFailures.has(error)) {
+        if (error && typeof error === "object") scopeFailures.add(error);
+        writeProcessLogSafely(logProcess, "error", "navigation", "Compare search scope failed", { operation: "search.compare.navigate",
+          code: "search.compare.failed", side: result.side, documentId: result.objectRef?.documentId,
+          documentRevision: result.sourceRevision, moduleName: result.moduleName, retainedPreviousView: true, error });
+      }
+      try { setStatus("Compare search is unavailable. See Process Log."); } catch { /* Preserve the source scope failure. */ }
+      return true;
+    }
     if (!context.active && result?.searchScope === undefined) return false;
     const id = ++requestId;
     pending?.abort(); pending = null;
@@ -51,13 +64,17 @@ export function createCompareSearchNavigation({ scope, readBridge, select, clear
     let isCurrent = isScopeCurrent;
     const label = `${side === "left" ? "A" : "B"} · ${result.moduleName}`;
     const reportFailure = (error) => {
-      if (settled || !isCurrent() || readErrorField(error, "name") === "AbortError") return;
+      if (settled || id !== requestId || readErrorField(error, "name") === "AbortError") return;
+      try { if (!isCurrent()) return; } catch { /* Preserve the original callback exception. */ }
       settled = true;
+      const document = context.documents?.[side] || context.document;
+      const occurrence = context.occurrences?.[side];
       // Once mounted, the render boundary owns any presentation failure.
       if (!committed) writeProcessLogSafely(logProcess, "error", "navigation", "Compare search failed", {
-        operation: "search.compare.navigate", code: "search.compare.failed", error, side, requestId: id,
-        documentId: context.document.documentId, documentRevision: context.document.sourceRevision,
-        moduleName: result.moduleName, kind: target.kind, retainedPreviousView: true
+        operation: "search.compare.navigate", code: "search.compare.failed", side, requestId: id,
+        documentId: document.documentId, documentRevision: document.sourceRevision,
+        moduleName: result.moduleName, rootModuleName: occurrence?.rootModuleName,
+        occurrencePath: occurrence?.occurrencePath, kind: target.kind, retainedPreviousView: true, error
       });
       setStatus(`Search ${label}: ${errorMessage(error)}`);
     };

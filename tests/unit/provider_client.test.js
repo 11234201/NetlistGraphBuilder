@@ -4,6 +4,8 @@ import { createProviderClient, ProviderRequestError, PROVIDER_CLIENT_POLICY, was
 import { ProviderDtoError, PROVIDER_LIMITS, PROVIDER_ERROR_CODES, normalizeProviderRequest } from "../../src/contracts/data_provider.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 import { sanitizeLogDetails } from "../../src/foundation/log_details.js";
+import { PROVIDER_SNAPSHOT_EXTENSION_CODEC, PROVIDER_SNAPSHOT_EXTENSION_PROTOCOL } from "../../src/contracts/provider_snapshot_extension.js";
+import { ProviderSnapshotError } from "../../src/contracts/provider_snapshot.js";
 
 const designInfo = () => ({ designId: "chip", sourceRevision: 7, topModules: ["top"], moduleCount: 2, updatedAt: "2026-12-11T00:00:00Z" });
 const emptyModule = () => ({ canonicalId: "top", displayName: "top", escaped: false, designId: "chip", sourceRevision: 7,
@@ -13,6 +15,10 @@ const traceQuery = () => ({ designId: "chip", revision: 7, moduleName: "top", oc
   faninDepth: 1, fanoutDepth: 0, crossHierarchy: false, maxNodes: 10, requestId: "trace-1" });
 const response = (request, result) => new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }), { headers: { "content-type": "application/json" } });
 const flush = () => new Promise(resolve => setImmediate(resolve));
+const snapshotScope = sourceRevision => ({ designId: "chip", sourceRevision, moduleName: "top", rootModuleName: "top", occurrencePath: [] });
+const catalogue = () => ({ protocol: PROVIDER_SNAPSHOT_EXTENSION_PROTOCOL, designId: "chip", currentRevision: 7,
+  snapshots: [6, 7].map(sourceRevision => ({ info: { ...designInfo(), sourceRevision,
+    moduleCount: sourceRevision === 6 ? 1 : 2, updatedAt: `2026-12-11T00:00:0${sourceRevision}Z` } })), truncated: false, nextCursor: null });
 
 function harness(handle, options = {}) {
   const calls = [], logs = [], model = createProcessLog(), timers = new Map();
@@ -362,4 +368,53 @@ test("an explicit hierarchy root must be echoed by the Provider response", async
   await assert.rejects(client.request("design.getHierarchy", { designId: "chip", revision: 1, rootModuleName: "top",
     parentOccurrencePath: [], depth: 1, limit: 10, cursor: null }), { code: "provider.invalid-dto", path: "$.result.rootModuleName" });
   client.close();
+});
+
+test("snapshot extensions are explicitly injected and retain true historical metadata alongside core methods", async () => {
+  const plain = harness(request => response(request, catalogue()));
+  await assert.rejects(plain.client.request("design.listRevisions", { designId: "chip", limit: 10, cursor: null }), ProviderDtoError);
+  assert.equal(plain.calls.length, 0);
+  const h = harness(request => response(request, request.method === "design.getInfo" ? designInfo() : catalogue()), { codecs: [PROVIDER_SNAPSHOT_EXTENSION_CODEC] });
+  const result = await h.client.request("design.listRevisions", { designId: "chip", limit: 10, cursor: null });
+  assert.deepEqual(result.snapshots.map(row => [row.info.sourceRevision, row.info.moduleCount]), [[6, 1], [7, 2]]);
+  assert.ok(Object.isFrozen(result.snapshots[0].info));
+  assert.equal((await h.client.request("design.getInfo", {})).sourceRevision, 7);
+  assert.deepEqual(h.logs, []);
+});
+
+test("extension scope and malformed mapping failures preserve original contract errors and report once", async () => {
+  const h = harness(request => response(request, request.method === "design.listRevisions" ? catalogue() : {
+    protocol: PROVIDER_SNAPSHOT_EXTENSION_PROTOCOL, mapping: { version: 2, from: snapshotScope(6), to: snapshotScope(7), groups: [] }
+  }), { codecs: [PROVIDER_SNAPSHOT_EXTENSION_CODEC] });
+  await assert.rejects(h.client.request("design.listRevisions", { designId: "other", limit: 10, cursor: null }), ProviderDtoError);
+  assert.equal(h.logs.length, 1); assert.equal(h.logs[0].level, "error");
+  let original;
+  await assert.rejects(h.client.request("design.getRevisionMapping", { from: snapshotScope(6), to: snapshotScope(7) }, {
+    context: { documentId: "historical-left", documentRevision: 6, side: "A" }
+  }), error => { original = error; return error instanceof ProviderSnapshotError; });
+  assert.equal(h.logs.length, 2); assert.equal(h.logs[1].level, "warning");
+  assert.equal(h.logs[1].details.error, original); assert.equal(wasProviderRequestReported(original), true);
+  assert.equal(h.logs[1].details.documentId, "historical-left"); assert.equal(h.logs[1].details.side, "A");
+  assert.equal(h.model.entries()[1].details.error.code, "compare.mapping-invalid");
+});
+
+test("snapshot extension cancellation targets the same request and cannot publish a late mapping", async () => {
+  let late;
+  const h = harness(() => new Promise(resolve => { late = resolve; }), { codecs: [PROVIDER_SNAPSHOT_EXTENSION_CODEC] });
+  const abort = new AbortController(), pending = h.client.request("design.getRevisionMapping", {
+    from: snapshotScope(6), to: snapshotScope(7)
+  }, { signal: abort.signal });
+  abort.abort(); await assert.rejects(pending, { code: "CANCELLED" }); await flush();
+  assert.equal(h.calls[0].init.signal.aborted, true);
+  assert.equal(h.calls[1].request.params.requestId, h.calls[0].request.id);
+  late(response(h.calls[0].request, { protocol: PROVIDER_SNAPSHOT_EXTENSION_PROTOCOL,
+    mapping: { version: 1, from: snapshotScope(6), to: snapshotScope(7), groups: [] } }));
+  await flush(); assert.deepEqual(h.logs, []); assert.equal(h.timers.size, 0);
+});
+
+test("extension configuration cannot override core methods or expand its bounded recoverable list", () => {
+  const valid = PROVIDER_SNAPSHOT_EXTENSION_CODEC;
+  for (const codecs of [[valid, valid], [{ ...valid, methods: ["design.getInfo"] }],
+    [{ ...valid, recoverableMethods: new Array(1000000) }], [{ ...valid, recoverableMethods: ["unknown"] }],
+    [{ ...valid, normalizeResponse: null }]]) assert.throws(() => createProviderClient({ codecs }), TypeError);
 });

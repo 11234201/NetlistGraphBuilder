@@ -1,6 +1,23 @@
 import { findGraphNetEdges, findGraphNodesByName, findGraphPinSelection } from "../domains/netlist/graph_object_refs.js";
 import { getCompareNetCounterpartName, getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { getViewportHost } from "../ui/viewport_host.js";
+import { CELL_MAPPING_CHANGES } from "../contracts/provider_snapshot.js";
+import { readonlyCollection } from "../foundation/readonly_collection.js";
+
+const mappingRoles = new WeakMap(), mappingChanges = new Set(CELL_MAPPING_CHANGES);
+function readMappingRoles(mapping) {
+  if (!mapping) return null;
+  let roles = mappingRoles.get(mapping);
+  if (!roles) {
+    const left = new Map(), right = new Map();
+    for (const group of mapping.groups || []) if (mappingChanges.has(group.change)) {
+      for (const id of group.leftNodeIds || []) left.set(id, group.change);
+      for (const id of group.rightNodeIds || []) right.set(id, group.change);
+    }
+    roles = { left: readonlyCollection(left), right: readonlyCollection(right) }; mappingRoles.set(mapping, roles);
+  }
+  return roles;
+}
 
 // A counterpart highlight is a visual match. Only the explicitly selected
 // object belongs to that side's ViewSession.
@@ -41,7 +58,11 @@ function projectHighlight(graph, ref, includePins) {
 
 export function renderCompareDiffHighlights({ compare, elements }) {
   const analysis = compare.analysis;
-  if (!analysis) return;
+  if (!analysis) {
+    for (const mount of [elements.leftMount, elements.rightMount]) getViewportHost(mount)?.setHighlights({ compare: null });
+    return;
+  }
+  const mapping = readMappingRoles(analysis.mapping);
   const matchedPorts = new Set(analysis.matchedPorts);
   const unmatchedPorts = new Set(analysis.unmatchedPorts);
   const commonGateKinds = new Set(analysis.commonGateKinds);
@@ -55,6 +76,7 @@ export function renderCompareDiffHighlights({ compare, elements }) {
       if (unmatchedPorts.has(name) || (cell && !commonGate)) unmatchedNodeIds.add(node.id);
     }
     const mount = side === "left" ? elements.leftMount : elements.rightMount;
-    getViewportHost(mount)?.setHighlights({ compare: { matchedNodeIds, unmatchedNodeIds, matchedNetNames } });
+    getViewportHost(mount)?.setHighlights({ compare: { matchedNodeIds, unmatchedNodeIds, matchedNetNames,
+      mappingKinds: mapping?.[side] || new Map() } });
   }
 }

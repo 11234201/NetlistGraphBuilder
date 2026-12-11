@@ -45,6 +45,11 @@ const EXPORT_CSS = `
 .node.assign .node-shape { fill: #edf7ed; stroke: #2f855a; }
 .node.hub .node-shape { fill: #dbeafe; stroke: #2563eb; }
 .node.group .node-shape { fill: #f3e8ff; stroke: #7e22ce; stroke-width: 2; stroke-dasharray: 7 3; }
+.node.is-mapping-added .node-shape { stroke: #15803d; stroke-width: 3.2; stroke-dasharray: none; }
+.node.is-mapping-removed .node-shape { stroke: #b91c1c; stroke-width: 3.2; stroke-dasharray: 6 3; }
+.node.is-mapping-replaced .node-shape { stroke: #7e22ce; stroke-width: 3.2; stroke-dasharray: none; }
+.node.is-mapping-rewired .node-shape { stroke: #b45309; stroke-width: 3.2; stroke-dasharray: 3 2; }
+.node.is-mapping-restructured .node-shape { stroke: #1d4ed8; stroke-width: 3.2; stroke-dasharray: 8 3 2 3; }
 .node:is(.is-selected,.is-compare-counterpart) .node-shape { stroke-opacity: 0; }
 .node:is(.is-selected,.is-compare-counterpart) .node-selection-outline { visibility: visible; }
 .node.is-compare-unmatched .node-selection-outline { stroke-dasharray: 5 3; }

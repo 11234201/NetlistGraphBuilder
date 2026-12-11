@@ -1,9 +1,11 @@
 import { createCanvasPrimitivePainter } from "./canvas_primitive_painter.js";
+import { CELL_MAPPING_CHANGES } from "../../contracts/provider_snapshot.js";
 export { getViewportDetailLevel as getCanvasDetailLevel } from "../../foundation/viewport_detail.js";
 
 const REGISTER_KIND = /^(?:dff|sdff|register|latch)/i;
 const PIN_MARKER = /(?:^|\s)(?:pin-dot|pin-bubble)(?:\s|$)/;
 const COMPARE_CLASS = Object.freeze({ matched: "is-compare-match", unmatched: "is-compare-unmatched" });
+const MAPPING_CLASS = Object.freeze(Object.fromEntries(CELL_MAPPING_CHANGES.map(kind => [kind, "is-mapping-" + kind])));
 
 export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
   const primitives = createCanvasPrimitivePainter(theme, Path);
@@ -18,17 +20,19 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
     }
   }
 
-  function drawNode(context, node, detail, compareKind) {
+  function drawNode(context, node, detail, compareKind, mappingKind) {
     colors ??= theme.readOverview();
+    const mappingClass = Object.hasOwn(MAPPING_CLASS, mappingKind) ? MAPPING_CLASS[mappingKind] : undefined;
     const primaryPort = node.kind === "input" || node.kind === "output" || node.kind === "focus-input" || node.kind === "focus-output";
     if (detail === "overview" && !primaryPort) {
-      context.fillStyle = colors[compareKind] || nodeColor(node, colors);
+      context.fillStyle = (mappingClass && colors.mapping?.[mappingKind]) || colors[compareKind] || nodeColor(node, colors);
       context.fillRect(node.x, node.y, node.width, node.height);
       return;
     }
     if (failedItems.has(node)) { drawFallbackNode(context, node, colors.node); return; }
     try {
-      primitives.paint(context, node.symbolSpec, { secondaryText: detail === "full", groupClass: COMPARE_CLASS[compareKind] });
+      const groupClass = [COMPARE_CLASS[compareKind], mappingClass].filter(Boolean).join(" ");
+      primitives.paint(context, node.symbolSpec, { secondaryText: detail === "full", groupClass });
     } catch (error) {
       warn(node, error, "node");
       drawFallbackNode(context, node, colors.node);

@@ -332,3 +332,14 @@ node --test tests/unit/data_provider_contract.test.js
 切片/拼接/重复/四态常量、参数、多实例局部身份、合法空图、非法引用与重复身份、位宽和 JSON 预算、
 accessor/原型污染/循环/稀疏数组、timing 必填元数据、事件与标准错误码，以及原始异常在既有日志 sanitizer 中的字段和 stack。
 完整阶段仍按仓库规则运行单测、架构和文档门禁；`WP-15/16` 再补代理、取消、真实 Log/JSONL 与无 `.v` 浏览器工作流验收。
+
+## 7. 可选历史快照扩展
+
+七个核心方法与 `ngb-provider/1.0` 保持独立。声明 `revisionSnapshots` / `cellMapping` 的来源可协商
+[ngb-provider-snapshots/1.0](provider_snapshot_extension_v1.md) 的 `design.listRevisions` 与
+`design.getRevisionMapping`；浏览器显式注入 codec，普通核心客户端不会自动接受额外方法。
+历史目录提供各真实 revision 的完整 info，不以最新 metadata 改写 revision 伪造过去。
+每侧创建独立不可变文档和源能力，canonical 模块名保持原值；取消使用精确 RPC ID。
+映射/JSON 导入复用同一 [CellMapping v1](../../src/contracts/provider_snapshot.js) 契约。
+失效对象、版本或 scope 为 `compare.mapping-partial` warning，回退结构匹配；损坏 JSON 原 cause
+仅通过安全诊断快照记录一次。启动器代理继续透传有界字节，不解析扩展 DTO。

@@ -5,6 +5,9 @@ import { normalizeProviderRequest, normalizeProviderResult, normalizeProviderEve
   PROVIDER_PROTOCOL, PROVIDER_ERROR_CODES, PROVIDER_LIMITS } from "../src/contracts/data_provider.js";
 import { readProviderToken } from "./provider_proxy.mjs";
 import { createTerminalLog } from "./terminal_log.mjs";
+import { normalizeSnapshotExtensionRequest, normalizeSnapshotExtensionResult, PROVIDER_SNAPSHOT_EXTENSION_METHODS } from "../src/contracts/provider_snapshot_extension.js";
+import { createMockMappingModule } from "./mock_provider_mapping_fixture.mjs";
+import { createMockSnapshotExtension } from "./mock_provider_snapshots.mjs";
 
 const identity=(canonicalId,escaped=false)=>({canonicalId,displayName:escaped?`\\${canonicalId} `:canonicalId,escaped});
 const range=(width)=>width===1?null:{msb:width-1,lsb:0};
@@ -238,13 +241,18 @@ export function traceMockSubgraph(graph,params,aliases=new Map()) {
     boundaries:truncated?[{objectRef:rootRefs[0],reason:"budget"}]:[],truncated});
 }
 
-export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSize=100,nestedHierarchy=false,testControls=false,log}={}) {
+export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSize=100,nestedHierarchy=false,mappingFixture=false,testControls=false,log}={}) {
   if(typeof token!=="string"||!/^[\x21-\x7e]{1,4096}$/.test(token))throw error("PROVIDER_UNAUTHORIZED","A bounded mock provider token is required");
   if(!Number.isInteger(hierarchyPageSize)||hierarchyPageSize<1||hierarchyPageSize>100)throw error("BUDGET_EXCEEDED","Mock hierarchy page size exceeds its budget");
   if(typeof nestedHierarchy!=="boolean")throw error("BUDGET_EXCEEDED","Mock nested hierarchy flag must be boolean");
+  if(typeof mappingFixture!=="boolean")throw error("BUDGET_EXCEEDED","Mock mapping fixture flag must be boolean");
   const snapshots=new Map([[1,createMockDesign(1,largeNodeCount,{nestedHierarchy})],[2,createMockDesign(2,largeNodeCount,{nestedHierarchy})]]),jobs=new Map(),clients=new Set(),events=[];
   const requests=[];
   let revision=1,eventId=0,mode="normal",modeMethod=null,delayMs=1000,closed=false;
+  if(mappingFixture)for(const [sourceRevision,model] of snapshots)model.set("mapping_top",createMockMappingModule(sourceRevision));
+  const snapshotExtension=createMockSnapshotExtension({snapshots,currentRevision:()=>revision,enabled:mappingFixture});
+  const isExtension=method=>PROVIDER_SNAPSHOT_EXTENSION_METHODS.includes(method);
+  const normalizeResult=(method,result)=>isExtension(method)?normalizeSnapshotExtensionResult(method,result):normalizeProviderResult(method,result);
   function record(original,method){try{const details={operation:"provider.mock.request",code:original.code||"provider.mock.failed",method};
     if(original.code==="PROVIDER_BUSY"&&log?.write)log.write("warning","provider.mock.busy","Mock synthesis pass is busy",{...details,error:original});
     else log?.error("provider.mock.failed",original,details);}catch{}}
@@ -268,10 +276,11 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
         if(signal?.aborted)stop();else signal?.addEventListener("abort",stop,{once:true});});
     }
     switch(method){
+      case "design.listRevisions":case "design.getRevisionMapping":return snapshotExtension.dispatch(method,params);
       case "provider.getCapabilities":return {protocol:PROVIDER_PROTOCOL,protocolVersion:"1.0",providerName:"NGB Mock EDA",readOnly:true,
-        capabilities:["hierarchy","moduleGraph","traceCone","tracePath","traceOrderedPath","timing","revisionEvents","cancel"],limits:{maxNodes:50000,maxDepth:64,maxResponseBytes:32*1024*1024},
+        capabilities:["hierarchy","moduleGraph","traceCone","tracePath","traceOrderedPath","timing","revisionEvents","cancel",...(mappingFixture?["revisionSnapshots","cellMapping"]:[])],limits:{maxNodes:50000,maxDepth:64,maxResponseBytes:32*1024*1024},
         timingContexts:[{corner:"slow",mode:"functional",unit:"ns"}]};
-      case "design.getInfo":return {designId,sourceRevision:revision,topModules:["top","large"],moduleCount:snapshots.get(revision).size,updatedAt:`2026-12-11T00:00:0${revision}Z`};
+      case "design.getInfo":return snapshotExtension.info();
       case "design.getModuleGraph":{const value=graph(params);if(params.includeLeafCells)return value;
         const cells=value.cells.filter(item=>item.isHinst),ids=new Set(cells.map(item=>item.canonicalId));return {...value,cells,connections:value.connections.filter(item=>ids.has(item.cellId))};}
       case "design.getHierarchy":{
@@ -302,7 +311,7 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
       default:throw error("OBJECT_NOT_FOUND","Provider method is unavailable");
     }
   }
-  function advance(){if(revision===2)return revision;revision=2;const event=normalizeProviderEvent({type:"revision.changed",eventId:++eventId,designId,newRevision:revision,changeSummary:"Mock ECO updated buffer functions",cellMappingAvailable:false});
+  function advance(){if(revision===2)return revision;revision=2;const event=normalizeProviderEvent({type:"revision.changed",eventId:++eventId,designId,newRevision:revision,changeSummary:"Mock ECO updated buffer functions",cellMappingAvailable:mappingFixture});
     events.push(event);for(const client of clients)if(!client.res.write(`id: ${event.eventId}\nevent: revision.changed\ndata: ${JSON.stringify(event)}\n\n`))client.res.destroy();return revision;}
   async function read(req){const parts=[];let size=0;for await(const part of req){size+=part.length;if(size>1024*1024)throw error("BUDGET_EXCEEDED","Mock request body exceeds budget");parts.push(part);}
     try{return JSON.parse(Buffer.concat(parts).toString("utf8"));}catch(original){
@@ -331,7 +340,7 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
         send(res,200,{sourceRevision:revision,mode});return;
       }
       if(req.method!=="POST"||req.url!=="/rpc"){send(res,404,{error:{code:"OBJECT_NOT_FOUND",message:"Unknown mock endpoint"}});return;}
-      const request=normalizeProviderRequest(await read(req));({id,method}=request);
+      const envelope=await read(req),request=isExtension(envelope?.method)?normalizeSnapshotExtensionRequest(envelope):normalizeProviderRequest(envelope);({id,method}=request);
       const {revision:requestRevision,moduleName,rootModuleName,occurrencePath,parentOccurrencePath,depth,limit,cursor,queryKind,crossHierarchy,corner,mode:timingMode}=request.params;
       const clip=value=>value.slice(0,256),clipPath=value=>Object.freeze(value.map(part=>part.slice(0,64)));
       requests.push(Object.freeze({method,...(requestRevision!==undefined&&{revision:requestRevision}),
@@ -353,7 +362,7 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
         if(jobs.size>=32||jobs.has(activeKey))throw error("PROVIDER_BUSY","Mock request budget reached");jobs.set(activeKey,active);
       }
       res.once("close",()=>{if(!res.writableFinished)active.abort();});
-      const result=normalizeProviderResult(method,await dispatch(method,request.params,active.signal));
+      const result=normalizeResult(method,await dispatch(method,request.params,active.signal));
       if(!active.signal.aborted)send(res,200,{jsonrpc:"2.0",id,result});
       else send(res,200,{jsonrpc:"2.0",id,error:{code:PROVIDER_ERROR_CODES.CANCELLED,message:"Request cancelled",data:{code:"CANCELLED"}}});
     }catch(original){
@@ -365,7 +374,7 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
     }finally{if(activeKey!==undefined&&jobs.get(activeKey)===active)jobs.delete(activeKey);}
   });
   server.maxConnections=64;
-  return {server,dispatch:async(method,params)=>normalizeProviderResult(method,await dispatch(method,params)),
+  return {server,dispatch:async(method,params)=>normalizeResult(method,await dispatch(method,params)),
     advanceRevision:advance,revision:()=>revision,requests:()=>Object.freeze([...requests]),
     async listen(port=0){server.listen(port,"127.0.0.1");await new Promise((resolve,reject)=>{server.once("listening",resolve);server.once("error",reject);});return server.address();},
     async close(){closed=true;for(const job of jobs.values())job.abort();for(const client of clients){clearInterval(client.timer);client.res.end();}server.closeAllConnections();if(server.listening)await new Promise(resolve=>server.close(resolve));}};
@@ -374,16 +383,17 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const log=createTerminalLog("mock-provider");
   try{
-    let port=0,largeNodeCount=2101,testControls=false,tokenFd;
+    let port=0,largeNodeCount=2101,testControls=false,mappingFixture=false,tokenFd;
     for(let index=2;index<process.argv.length;index++)switch(process.argv[index]){
       case "--port":port=Number(process.argv[++index]);break;
       case "--large-nodes":largeNodeCount=Number(process.argv[++index]);break;
       case "--test-controls":testControls=true;break;
+      case "--mapping-fixture":mappingFixture=true;break;
       case "--provider-token-fd":tokenFd=process.argv[++index];break;
       default:throw error("PROVIDER_UNAUTHORIZED","Unknown mock provider argument; use environment or token descriptor");
     }
     if(!Number.isInteger(port)||port<0||port>65535)throw error("BUDGET_EXCEEDED","Invalid mock provider port");
-    const provider=createMockEdaProvider({token:readProviderToken({tokenFd}),largeNodeCount,testControls,log});
+    const provider=createMockEdaProvider({token:readProviderToken({tokenFd}),largeNodeCount,testControls,mappingFixture,log});
     const address=await provider.listen(port);console.log(JSON.stringify({event:"ready",host:"127.0.0.1",port:address.port,url:`http://127.0.0.1:${address.port}`,protocol:PROVIDER_PROTOCOL}));
     process.once("SIGINT",()=>void provider.close());process.once("SIGTERM",()=>void provider.close());
   }catch(original){log.error("provider.mock.start-failed",original,{operation:"provider.mock.start",code:original.code||"provider.mock.failed"});process.exitCode=1;}

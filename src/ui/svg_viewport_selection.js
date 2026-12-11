@@ -1,5 +1,7 @@
 // SVG paint only. Selection state and canonical object resolution belong to
 // the view session and its domain controller.
+import { CELL_MAPPING_CHANGES } from "../contracts/provider_snapshot.js";
+const mappingChanges = new Set(CELL_MAPPING_CHANGES);
 const selectedElements = new WeakMap();
 const recentWireQueries = new WeakMap();
 const sharedMemberships = new WeakMap();
@@ -107,7 +109,7 @@ export function setSvgSelection(svg, selection, className = "is-selected") {
 }
 
 export function paintSvgCompare(mount, compare) {
-  const { matchedNodeIds, unmatchedNodeIds, matchedNetNames } = compare || {};
+  const { matchedNodeIds, unmatchedNodeIds, matchedNetNames, mappingKinds } = compare || {};
   function apply(element, matches, unmatched) {
     element.classList[matches ? "add" : "remove"]("is-compare-match");
     element.classList[unmatched ? "add" : "remove"]("is-compare-unmatched");
@@ -115,6 +117,10 @@ export function paintSvgCompare(mount, compare) {
   for (const node of mount.querySelectorAll(".node")) {
     const id = node.dataset.nodeId;
     apply(node, matchedNodeIds?.has(id), unmatchedNodeIds?.has(id));
+    const kind = mappingKinds?.get(id);
+    for (const change of CELL_MAPPING_CHANGES) node.classList[change === kind ? "add" : "remove"]("is-mapping-" + change);
+    if (mappingChanges.has(kind)) node.setAttribute("data-mapping-change", kind);
+    else node.removeAttribute("data-mapping-change");
   }
   for (const edge of mount.querySelectorAll(".edge")) {
     const matches = matchedNetNames?.has(edge.dataset.net);

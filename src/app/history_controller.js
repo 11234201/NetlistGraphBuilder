@@ -22,10 +22,13 @@ import { createHistoryViewportRestore } from "./history_viewport_restore.js";
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createHistoryController({ state, elements, services, refreshCompareSelection = services.applyCompareHighlights,
-  reframeMountedViewports = () => {} }) {
+  reframeMountedViewports = () => {}, readSnapshotScopes = () => null, restoreSnapshotPair = () => {},
+  readCompareSource = () => ({ document: state.document, modules: state.document?.model?.modules || state.design?.modules || [] }),
+  readCompareIdentity = () => createCompareWorkspaceIdentity(state, services.readCellLibrary?.()) }) {
   let nextViewTransactionId = 1;
   let nextRestoreId = 1;
   let activeRestoreId = 0;
+  let pendingRestoreReceipt = null;
   let unchangedContinuation = null;
   const restoreCameraFrames = createHistoryViewportRestore({ readDocumentContext: () => ({ documentId: state.document?.documentId,
     documentRevision: state.document?.sourceRevision }),
@@ -43,7 +46,7 @@ export function createHistoryController({ state, elements, services, refreshComp
     if (state.restoringViewHistory || !state.currentModule) return;
     const current = state.viewHistory.entries[state.viewHistory.index];
     if (current) state.viewHistory = replaceCurrentViewHistory(state.viewHistory,
-      createViewHistoryEntry(state, current, services.singleViewSession?.readState?.()?.selectedObjectRef));
+      createViewHistoryEntry(state, current, services.singleViewSession?.readState?.()?.selectedObjectRef, readSnapshotScopes()));
   }
 
   function logRestoreFailure(error, view, code, moduleName = state.currentModule?.name) {
@@ -91,19 +94,29 @@ export function createHistoryController({ state, elements, services, refreshComp
       updateViewHistoryControls();
       return;
     }
-    restoreViewHistoryEntry(result.entry, result.history);
+    return restoreViewHistoryEntry(result.entry, result.history);
   }
 
-  function restoreViewHistoryEntry(entry, nextHistory, { archive = false } = {}) {
+  function restoreViewHistoryEntry(entry, nextHistory, { archive = false, snapshotPrepared = false, onFinished } = {}) {
     const view = entry.kind === "compare" && entry.compare ? "compare" : "single";
+    if (view === "compare" && entry.compare.snapshotScopes && !snapshotPrepared &&
+        JSON.stringify(entry.compare.snapshotScopes) !== JSON.stringify(readSnapshotScopes()))
+      return restoreSnapshotPair(entry, nextHistory, { archive });
+    if (view === "compare" && !entry.compare.snapshotScopes && readSnapshotScopes()) {
+      const error = Object.assign(new Error("This history entry belongs to another Compare source. Return to Single before reopening it."),
+        { code: "history.snapshot-scope-unavailable" });
+      logRestoreFailure(error, view, error.code, entry.moduleName); services.setStatus(error.message); onFinished?.({ error }); return;
+    }
     const modules = state.document?.model?.modules;
     if (modules) {
       const requested = view === "compare" ? [entry.compare.leftModuleName, entry.compare.rightModuleName] : [entry.moduleName];
-      for (const name of requested) {
-        if (modules.some(module => module.name === name)) continue;
+      for (const [index, name] of requested.entries()) {
+        const sourceModules = view === "compare" ? readCompareSource(index === 0 ? "left" : "right").modules : modules;
+        if (sourceModules.some(module => module.name === name)) continue;
         const error = new Error(`History module is unavailable: ${name || "(unspecified)"}`);
         logRestoreFailure(error, view, "history.module-unavailable", name);
         services.setStatus(error.message);
+        onFinished?.({ error });
         return;
       }
     }
@@ -114,20 +127,24 @@ export function createHistoryController({ state, elements, services, refreshComp
     unchangedContinuation = null;
     transactions.invalidate();
     const restoreId = nextRestoreId++;
+    pendingRestoreReceipt?.({ cancelled: true });
+    pendingRestoreReceipt = onFinished;
     activeRestoreId = restoreId;
     state.restoringViewHistory = true;
-    const endRestore = () => {
-      if (activeRestoreId !== restoreId) return;
+    const endRestore = (outcome = {}) => {
+      if (activeRestoreId !== restoreId) { onFinished?.({ cancelled: true }); return; }
       activeRestoreId = 0;
       state.restoringViewHistory = false;
-      updateViewHistoryControls();
-      services.persistSession();
+      if (pendingRestoreReceipt === onFinished) pendingRestoreReceipt = null;
+      try { updateViewHistoryControls(); services.persistSession(); }
+      catch (error) { onFinished?.({ error }); throw error; }
+      onFinished?.(outcome);
     };
     const isCurrent = () => activeRestoreId === restoreId;
     const cancelRestore = () => {
       if (!isCurrent()) return;
       if (nextHistory && state.document === restoreDocument) state.viewHistory = previousHistory;
-      endRestore();
+      endRestore({ cancelled: true });
     };
     try {
       if (view === "compare") restoreCompareViewHistoryEntry(entry, endRestore, isCurrent, cancelRestore);
@@ -140,6 +157,8 @@ export function createHistoryController({ state, elements, services, refreshComp
         state.restoringViewHistory = false;
         updateViewHistoryControls();
       }
+      if (pendingRestoreReceipt === onFinished) pendingRestoreReceipt = null;
+      onFinished?.({ error });
       throw error;
     }
   }
@@ -341,7 +360,7 @@ export function createHistoryController({ state, elements, services, refreshComp
   }
 
   function createCompareWorkspaceHistoryIdentity() {
-    return createCompareWorkspaceIdentity(state, services.readCellLibrary?.());
+    return readCompareIdentity();
   }
 
   function updateViewHistoryControls() {
@@ -397,7 +416,7 @@ export function createHistoryController({ state, elements, services, refreshComp
       transactionId: mergedMetadata.transactionId || `view:${nextViewTransactionId++}`,
       label: mergedMetadata.label || "View change",
       affectedSessionIds
-    }, services.singleViewSession?.readState?.()?.selectedObjectRef);
+    }, services.singleViewSession?.readState?.()?.selectedObjectRef, readSnapshotScopes());
     // A synchronous no-op owns no entry yet. Its first asynchronous change must
     // append (so Undo retains the baseline); subsequent completions replace it.
     state.viewHistory = mergedMetadata.continuation && !firstAsyncChange

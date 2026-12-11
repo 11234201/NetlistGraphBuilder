@@ -75,9 +75,14 @@ them as decimal text. Null connections remain explicit.
 ## Read-only data plane and owner control
 
 The authenticated loopback HTTP data plane exposes `/rpc` and `/events`; the
-seven v1 methods and optional subscription return contract DTOs. `/snapshots`
-and `/mapping?from=N&to=M` are separate optional, authenticated reference
-endpoints until the versioned Compare extension is standardized.
+seven v1 methods and optional subscription return contract DTOs. It advertises
+`revisionSnapshots` and `cellMapping` for the independent
+`ngb-provider-snapshots/1.0` extension: `design.listRevisions` pages genuine
+historical `getInfo` metadata and source-pass evidence; `design.getRevisionMapping`
+returns scoped canonical cell groups. Connected overlapping evidence becomes one
+N:M group, with bounded work and cancellation. These are structural relationships,
+without a formal equivalence claim. `/snapshots` and `/mapping?from=N&to=M` remain
+authenticated compatibility endpoints.
 
 Only the process owner can request synthesis passes through its stdin JSON pipe:
 

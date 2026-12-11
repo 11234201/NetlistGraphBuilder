@@ -135,7 +135,8 @@ test("a late pan frame cannot publish against a disposed SVG", () => {
 test("SVG counterpart, diff and selection remain independent across progressive wire publication", () => {
   function element(dataset, kinds) {
     const classes = new Set(kinds);
-    return { dataset, classes, classList: {
+    return { dataset, classes, setAttribute(name, value) { if (name === "data-mapping-change") dataset.mappingChange = value; },
+      removeAttribute(name) { if (name === "data-mapping-change") delete dataset.mappingChange; }, classList: {
       contains: name => classes.has(name), add: name => classes.add(name), remove: name => classes.delete(name)
     } };
   }

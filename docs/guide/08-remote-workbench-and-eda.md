@@ -375,7 +375,7 @@ Provider 需实现[公共数据契约](../design/live_data_provider_contract_v1.
 
 Provider 文档有页面内导航历史，但没有可离线恢复的源文本，因此不伪造 Session 源文件。
 普通文件替换仍可用；向当前 Provider 快照追加文件或合并至 Compare 侧会返回
-`provider.mixed-source-append`，保留原状态。跨版本 Compare 由独立快照工作包接入。
+`provider.mixed-source-append`，保留原状态。跨版本 Compare 使用独立、协商启用的历史快照扩展。
 
 层次树先显示根，仅在点击 `Expand` / `Load more` 时按 canonical occurrence 请求一页；
 路径分量中的 `/`、方括号和转义名不会被显示文本拆分。Focus 与路径查询共用数据来源的有界子图请求。
@@ -386,6 +386,12 @@ Provider 文档有页面内导航历史，但没有可离线恢复的源文本�
 
 开发者可用独立标准库工具 `tools/mock_eda_provider.mjs` 测试无 Verilog/Timing 文件的实时链路。
 可选真实综合参考位于 `examples/yosys_adapter/`；它需要既有 Linux Yosys，不进入默认单测或 Windows 离线包。
+
+Provider 声明 `revisionSnapshots` 时，底部 `Snapshots` 打开历史目录；分别选择 A/B revision，并填写共用的 canonical module、root 和 occurrence path。两侧来源、布局与渲染全部准备完成后才一起提交；取消或查询失败保留旧视图。大模块沿用 Search-first，区域按钮按需进入双侧 Focused。
+
+Compare 映射面板显示增、删、替换、重连、局部重构五类区域；多对多区域保留成员集合。可选 JSON 映射失效时记录 `compare.mapping-partial` 并回退结构启发式。界面始终注明“非形式化等价证明”。同 corner/mode/原单位且源绑定有效时显示两侧各自最差路径 Slack 与数值差；缺少 STA 时不生成差值。历史只保存源 scope，保留版本不可用时保持当前画布。退出后原 Single 来源、选区和相机继续有效。
+
+完整操作、公开 JSON 格式及虚构 C++/Python 接入见[第 10 章](10-live-snapshot-adapter.md)，扩展 wire schema 见[历史快照契约](../design/provider_snapshot_extension_v1.md)。可选验证入口为 `npm run test:yosys-adapter`、`npm run test:mapping-compare`。
 
 维护验证入口为 `npm run test:provider-security`、`npm run test:provider-browser` 和 `npm run test:live-provider`；
 前者可通过 `NGB_NATIVE_BINARY` 加入原生启动器，后者需现有 Playwright/Chrome 测试环境。

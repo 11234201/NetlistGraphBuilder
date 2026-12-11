@@ -1,6 +1,6 @@
 # Netlist Graph Builder 完整使用教程
 
-本教程面向使用 **Netlist Graph Builder** 阅读结构化 Verilog 网表、受限 RTL 过程、多比特连接与表达式算子，以及离线浏览和分析 AIG 图的工程师。内容对应 `v1.9.1` 源码与 Windows / Linux 离线包。完整教程拆分为 **9 份分册**，便于按主题查阅与维护。
+本教程面向使用 **Netlist Graph Builder** 阅读结构化 Verilog 网表、受限 RTL 过程、多比特连接与表达式算子，以及离线浏览和分析 AIG 图的工程师。内容对应 `v1.9.1` 源码与 Windows / Linux 离线包。完整教程拆分为 **10 份分册**，便于按主题查阅与维护。
 
 - **网表默认布局与降级**：默认使用 `AnchorLayered`，失败时自动尝试一次 `ELK`。降级仅作用于本次操作。
 - **v1.9 阅读路线**：初次使用先按 [第 1 章](guide/01-getting-started.md) 启动当前源码；用 [第 3 章](guide/03-netlist-navigation-and-views.md) 的层次示例体验 `Overview` 和引脚跨层导航，再按 [第 6 章](guide/06-show-path.md) 抽取跨层路径。`SVG` / `Canvas 2D`、四象限、旧档恢复与 Debug 编辑见 [第 4 章](guide/04-layout-routing-and-adjust.md)，已知性能限制见随包的 `CHANGELOG.md`。
@@ -27,6 +27,7 @@
 | [7. AIG 工作区完整指南](guide/07-aig-workspace.md) | DOT/BLIF 导入与同页多份 AIG 切换、Search-first 预筛选、`.level` 层级与裕量报告、图元与 BLIF 名称映射（`Names`）、`Logic View` / `Standard` 与连接/叠加层高亮、AIG `Focused`、重收敛与 XOR/XNOR/MUX 逻辑块识别、点相关查询、容量边界与动手练习 |
 | [8. SSH 远程工作台、命令行启动器与 EDA/Tcl 集成](guide/08-remote-workbench-and-eda.md) | SSH 配对与服务器文件、终端 REPL、184 条命令与 5 个简写、总线区间与跨层路径练习、跨进程 `cmd` 与异步任务、启动/停止、`ready` 协议及 `ngb.tcl` 快捷接口 |
 | [9. Process Log、终端日志、推荐工作流与常见问题](guide/09-logging-workflows-and-faq.md) | 浏览器 `Process Log` 与 `Diagnostics`（11 Phase、脱敏、JSONL 导出）、终端磁盘日志（轮转与 14 天清理）、六套典型工程推荐工作流、网表/Timing/Compare/Golden/界面/AIG 完整常见问题排查 |
+| [10. Live Snapshot Compare 与公开 Adapter 接入](guide/10-live-snapshot-adapter.md) | 当前开发分支的历史 revision 选择、五类结构映射、双侧 Focused 与 Slack、可选 JSON 映射、Yosys 参考实现及虚构 EDA 接入示例 |
 
 ---
 

@@ -52,9 +52,10 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
     });
   }
 
-  function prepareViewport(target, workspace) {
+  function prepareViewport(target, workspace, { viewportData, viewportRect } = {}) {
     if (!commitViewportData) return null;
-    const calculate = () => prepareWorkspaceViewport(readViewportData(target), workspace, target.getBoundingClientRect());
+    const calculate = () => prepareWorkspaceViewport(viewportData || readViewportData(target), workspace,
+      viewportRect || target.getBoundingClientRect());
     const initial = calculate();
     if (!initial) return null;
     let current, previous, referenceBefore, referenceAfter, changed = false;
@@ -79,7 +80,7 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
       },
       rollback() {
         if (!changed) return;
-        commitViewportData(target, previous.transform, previous.viewportFrame, { restore: true });
+        if (previous.transform) commitViewportData(target, previous.transform, previous.viewportFrame, { restore: true });
         if (referenceAfter && committed.get(target) === referenceAfter) committed.set(target, referenceBefore);
         changed = false;
       }
@@ -116,17 +117,23 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
       const transactional = prepared => {
         if (!prepared || !options.commitState) return prepared;
         let rollbackState;
-        return { ...prepared, commit() { prepared.commit?.(); rollbackState = options.commitState(side); },
+        return { ...prepared, commit() {
+          if (options.commitBeforeViewport) rollbackState = options.commitState(side);
+          prepared.commit?.();
+          if (!options.commitBeforeViewport) rollbackState = options.commitState(side);
+        },
           rollback() { try { rollbackState?.(); } finally { prepared.rollback?.(); } } };
       };
       const { target, workspace } = side;
-      const { transform, context } = readViewportData(target);
-      const camera = prepareViewport(target, workspace);
+      const { transform, context: previousContext } = side.viewportData || readViewportData(target);
+      const context = { ...previousContext, ...side.context };
+      const camera = prepareViewport(target, workspace, side);
       const fallback = async (_workspace, stillMounted) => {
         const presentation = await prepareWorkspaceCandidate([side], stillMounted, undefined, { prepare: prepareSvg });
         if (presentation?.install()) onBackendReplacement(target);
       };
       const prepared = await canvas.prepare(target, workspace, { ...options, isCurrent, fallback,
+        viewportRect: side.viewportRect,
         isMountCurrent() {
           const current = readViewportData(target);
           return target.isConnected && current.isDisplayed && ["documentId", "documentRevision", "sessionId", "unitId"]

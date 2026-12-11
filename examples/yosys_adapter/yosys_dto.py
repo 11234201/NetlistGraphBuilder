@@ -123,10 +123,23 @@ def resolve_occurrence(snapshot, top, path):
     return module, ancestors
 
 
-def mapping(before, after):
+class MappingBudgetError(ValueError):
+    code = "BUDGET_EXCEEDED"
+
+
+def mapping(before, after, checkpoint=None):
+    work = 0
+    def spend(count=1):
+        nonlocal work
+        work += count
+        if work > 1000000:
+            raise MappingBudgetError("Structural mapping work budget exceeded")
+        if checkpoint:
+            checkpoint()
     records = []
     old_modules, new_modules = before["raw"]["modules"], after["raw"]["modules"]
     for module in sorted(set(old_modules) | set(new_modules)):
+        spend()
         old, new = old_modules.get(module, {}).get("cells", {}), new_modules.get(module, {}).get("cells", {})
         def labels(raw):
             wires = dict(raw.get("netnames", {}))
@@ -134,6 +147,7 @@ def mapping(before, after):
                 wires.setdefault(name, port)
             result = {}
             for name in sorted(wires, key=lambda key: (0 if key in raw.get("ports", {}) else 2 if wires[key].get("hide_name") else 1, key)):
+                spend(len(wires[name].get("bits", [])) + 1)
                 bounds = packed_range(wires[name])
                 for position, bit in enumerate(wires[name].get("bits", [])):
                     if type(bit) is int:
@@ -142,32 +156,42 @@ def mapping(before, after):
             return result
         old_labels, new_labels = labels(old_modules.get(module, {})), labels(new_modules.get(module, {}))
         def signature(cell, names):
+            spend(sum(len(bits) + 1 for bits in cell.get("connections", {}).values()) + 1)
             return (cell["type"], cell.get("parameters", {}),
                     {pin: [names.get(bit, ("unmapped", bit)) if type(bit) is int else ("constant", bit) for bit in bits]
                      for pin, bits in cell.get("connections", {}).items()})
         old_left, new_left = set(old), set(new)
         for key in sorted(set(old) & set(new)):
+            spend()
             records.append(dict(moduleName=module, before=[key], after=[key], relation="preserved" if signature(old[key], old_labels) == signature(new[key], new_labels) else "changed", evidence="canonical-name-and-net-bits"))
             old_left.discard(key); new_left.discard(key)
         # JSON backend integers are snapshot-local. Match canonical wire/index
         # identities, never numeric bit IDs across revisions.
         def driven(cell, names):
+            spend(sum(len(bits) + 1 for bits in cell.get("connections", {}).values()) + 1)
             return {names[bit] for pin, bits in cell.get("connections", {}).items() if cell.get("port_directions", {}).get(pin) == "output"
                     for bit in bits if type(bit) is int and bit in names}
         old_drivers = {key: driven(old[key], old_labels) for key in old_left}
         new_drivers = {key: driven(new[key], new_labels) for key in new_left}
         by_bit = {}
         for key, bits in new_drivers.items():
+            spend(len(bits) + 1)
             for bit in bits:
                 by_bit.setdefault(bit, set()).add(key)
         for key in sorted(old_left):
-            matches = sorted({item for bit in old_drivers[key] for item in by_bit.get(bit, ())})
+            matches = set()
+            for bit in old_drivers[key]:
+                candidates = by_bit.get(bit, ())
+                spend(len(candidates) + 1)
+                matches.update(candidates)
+            matches = sorted(matches)
             if matches:
                 records.append(dict(moduleName=module, before=[key], after=matches, relation="restructured", evidence="shared-canonical-output-net-bits"))
                 new_left.difference_update(matches)
             else:
                 records.append(dict(moduleName=module, before=[key], after=[], relation="removed", evidence="unmatched"))
         for key in sorted(new_left):
+            spend()
             records.append(dict(moduleName=module, before=[], after=[key], relation="added", evidence="unmatched"))
     return dict(designId=before["designId"], fromRevision=before["revision"], toRevision=after["revision"],
                 semantics="structural mapping; not formal equivalence", records=records)

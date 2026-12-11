@@ -9,6 +9,7 @@ import { deriveTimingDataset } from "../timing/timing_freshness.js";
 import { createLiveProviderStatus } from "../ui/live_provider_status.js";
 import { registerProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
 import { errorMessage } from "../foundation/log_details.js";
+import { PROVIDER_SNAPSHOT_EXTENSION_CODEC } from "../contracts/provider_snapshot_extension.js";
 
 // Browser composition for a source lifetime. The application session owns
 // revisions/timing, while the port alone installs source and presentation state.
@@ -81,6 +82,18 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
         { client, info: result.info, documentId: sourceDocument.documentId, isCurrent: sourceCurrent,
           signal: controller.signal, capabilities: result.capabilities.capabilities,
           availableRevision: () => session.availableRevision() }));
+      const detachSnapshots = status && providerPort.attachSnapshots?.({ parent: status.element,
+        info: result.info, capabilities: result.capabilities, readView: () => providerPort.readView(),
+        createClient: overrides => createProviderClient({ fetch: w.fetch.bind(w), headers,
+          logProcess(level, phase, message, details, options) {
+            if (details.providerMethod === "design.getRevisionMapping") return logProcess("warning", "navigation", message,
+              { ...details, operation: "compare.mapping", code: "compare.mapping-partial", providerErrorCode: details.code, outcome: "heuristic-fallback" }, options);
+            if (details.providerMethod === "timing.getOverlay") return logProcess("warning", "timing", message,
+              { ...details, operation: "compare.snapshot.timing", code: "compare.snapshot-timing-unavailable", providerErrorCode: details.code }, options);
+            return logProcess(level, phase, message, details, options);
+          },
+          ...overrides, codecs: [PROVIDER_SNAPSHOT_EXTENSION_CODEC] }) });
+      if (detachSnapshots) releases.push(detachSnapshots);
       const previous = active; active = candidate; installed = true;
       removeSource = providerPort.installSource(candidate);
       if (previous !== candidate) previous?.dispose();

@@ -96,6 +96,27 @@ function browser({ width = 640, height = 420, dpr = 1, missingContext = false } 
     setDpr(value) { window.devicePixelRatio = value; media?.dispatchEvent(new Event("change")); } };
 }
 
+test("Canvas Compare snapshots mapping roles and rejects unknown paint classes without changing caller data", () => {
+  const env = browser(), palette = { added: "#15803d", removed: "#b91c1c" };
+  env.mountElement.ownerDocument.defaultView.getComputedStyle = element => {
+    const group = element.parent?.getAttribute("class") || "", kind = /is-mapping-(\w+)/.exec(group)?.[1];
+    return { fill: "#fff", stroke: palette[kind] || "#334155", getPropertyValue: () => "" };
+  };
+  const host = createCanvasViewportHost({ ...env, displayScene: displayScene() }); env.flush();
+  const mappingKinds = new Map([["u0", "added"]]);
+  host.setHighlights({ compare: { matchedNodeIds: new Set(["u0"]), mappingKinds } });
+  mappingKinds.set("u0", "removed"); env.flush();
+  const exported=host.getMappingHighlights();assert.deepEqual(exported,new Map([["u0","added"]]));
+  exported.set("u0","restructured");exported.set("foreign","removed");
+  assert.deepEqual(host.getMappingHighlights(),new Map([["u0","added"]]),"Read-only export snapshots never expose mutable internal state");
+  const buffer = env.canvases.at(-1).getContext("2d");
+  assert.equal(buffer.strokeStyle, palette.added, "A caller's later map changes cannot alter a staged Canvas paint");
+  assert.equal(mappingKinds.get("u0"), "removed");
+  host.setHighlights({ compare: { mappingKinds: new Map([["u0", "constructor"]]) } }); env.flush();
+  assert.equal(buffer.strokeStyle, "#334155");assert.deepEqual(host.getMappingHighlights(),new Map());host.dispose();
+  assert.deepEqual(host.getMappingHighlights(),new Map());
+});
+
 test("Canvas uses SVG coordinates, three DPR-scaled layers, and restores a dragged node's base pixels", () => {
   const env = browser({ dpr: 1.25 });
   const painted = [];

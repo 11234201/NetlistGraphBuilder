@@ -4,28 +4,30 @@ import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
 import { activePresentationPolicy, comparePresentationPolicy } from "./netlist_presentation_scope.js";
 import { ProviderDtoError } from "../contracts/data_provider.js";
 import { deriveTimingDataset } from "../timing/timing_freshness.js";
+import { readNetlistViewSource } from "./compare_source_scope.js";
 
 // Purpose-named legacy projection and state-command bridge. Scheduling lives in
 // application/, while this adapter owns only existing state and host fields.
-export function createProviderTimingCommands({ state, getElements, services, actions, presentation, identity, mounted = () => {} }) {
-  const scopeKey = side => JSON.stringify([state.document?.documentId, state.document?.sourceRevision,
-    side ? state.compare[side + "ModuleName"] : state.currentModule?.name,
-    side ? state.compare.occurrenceContexts[side] : state.occurrenceContext, state.compare.active]);
+export function createProviderTimingCommands({ state, getElements, services, actions, presentation, identity, mounted = () => {},
+  readCompareSource = side => readNetlistViewSource(state, side) }) {
+  const scopeKey = side => { const source = readCompareSource(side);
+    return JSON.stringify([source.document?.documentId, source.document?.sourceRevision, source.scope.moduleName,
+      source.scope.rootModuleName, source.scope.occurrencePath, state.compare.active]); };
   function read(scope) {
     const side = scope.side === "A" ? "left" : scope.side === "B" ? "right" : scope.side || null;
     if (side && !["left", "right"].includes(side)) throw new ProviderDtoError("$.side", "invalid timing view");
-    const document = state.document;
+    const source = readCompareSource(side), document = source.document;
     if (!document?.model.provider || scope.documentId && scope.documentId !== document.documentId ||
         (scope.documentRevision ?? scope.sourceRevision) && (scope.documentRevision ?? scope.sourceRevision) !== document.sourceRevision) return null;
-    const unitId = side ? state.compare[side + "ModuleName"] : state.currentModule?.name;
-    const occurrence = side ? state.compare.occurrenceContexts[side] : state.occurrenceContext;
+    const unitId = source.scope.moduleName;
+    const occurrence = { rootModuleName: source.scope.rootModuleName, occurrencePath: source.scope.occurrencePath };
     if (!unitId || scope.moduleName && scope.moduleName !== unitId || scope.rootModuleName &&
         scope.rootModuleName !== (occurrence?.rootModuleName || unitId) || scope.occurrencePath &&
         JSON.stringify(scope.occurrencePath) !== JSON.stringify(occurrence?.occurrencePath || [])) return null;
     const fullGraph = side ? state.compare.fullGraphs[side] : state.fullGraph;
     const autoGraph = side ? state.compare.autoGraphs[side] : state.autoGraph;
     const graph = side ? state.compare.graphs[side] : state.graph;
-    return { document, side, unitId, sessionId: side ? `compare:${side}` : "single:primary", occurrence,
+    return { document, modules: source.modules, side, unitId, sessionId: side ? `compare:${side}` : "single:primary", occurrence,
       key: scopeKey(side), fullGraph, autoGraph, graph, presentationPolicy: side ? comparePresentationPolicy(state, side) : activePresentationPolicy(state),
       displayed: Boolean(side) === state.compare.active && Boolean(graph && fullGraph && graph.moduleName === unitId),
       identityCurrent: (side ? state.compare.workspaceIdentity : state.singleWorkspaceIdentity) === identity(side),
@@ -62,7 +64,7 @@ export function createProviderTimingCommands({ state, getElements, services, act
     } catch (error) { restore(); throw error; }
   }
   return createProviderTimingPresentation({ read,
-    isCurrent: capture => state.document === capture.document && scopeKey(capture.side) === capture.key && (capture.side ? state.compare.graphs[capture.side] : state.graph) ===
+    isCurrent: capture => readCompareSource(capture.side).document === capture.document && scopeKey(capture.side) === capture.key && (capture.side ? state.compare.graphs[capture.side] : state.graph) ===
       (capture.installedGraph || capture.graph),
     begin: capture => {
       if (!capture.side) capture.renderRequest = services.renderGeneration.begin();
@@ -72,7 +74,7 @@ export function createProviderTimingCommands({ state, getElements, services, act
     project(capture, dataset) {
       const workspace = projectProviderTiming({ fullGraph: capture.fullGraph, autoGraph: capture.autoGraph, graph: capture.graph }, dataset,
         { current: capture.document.model.provider,
-        moduleLibrary: state.design.modules, occurrenceRootModuleName: capture.occurrence?.rootModuleName,
+        moduleLibrary: capture.modules, occurrenceRootModuleName: capture.occurrence?.rootModuleName,
         occurrencePath: capture.occurrence?.occurrencePath || [], displayPolicy: state.timingDisplayPolicy,
         badgeChoices: capture.side ? state.compare.timingBadgeChoices[capture.side] : state.timingBadgeChoices,
         badgePositions: capture.side ? state.compare.timingBadgePositions[capture.side] : state.timingBadgePositions });
@@ -96,8 +98,8 @@ export function createProviderTimingCommands({ state, getElements, services, act
       try { services.logProcess(details.committed ? "warning" : "error", "timing", "Provider timing presentation failed", {
         operation: "provider.timing.present", code: "timing.provider-presentation-failed",
         documentId: capture.document?.documentId || capture.documentId,
-        documentRevision: capture.document?.sourceRevision || capture.documentRevision,
-        side: capture.side, moduleName: capture.unitId, ...details, error
+        documentRevision: capture.document?.sourceRevision || capture.documentRevision || capture.sourceRevision,
+        side: capture.side, moduleName: capture.unitId || capture.moduleName, ...details, error
       }, { onlyIfUnreported: true }); } catch { /* Logging cannot mask the original failure. */ }
     }
   });

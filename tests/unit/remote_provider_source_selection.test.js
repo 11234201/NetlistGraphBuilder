@@ -7,17 +7,23 @@ import { createViewSessionStore } from "../../src/application/view_session_store
 import { createRemoteSelectionEvents } from "../../src/app/remote_selection_events.js";
 import { createNavigationPort } from "../../src/app/remote_navigation_port.js";
 import { readRemoteInspection } from "../../src/app/remote_netlist_inspection.js";
+import { snapshotFixture } from "../helpers/provider_snapshot_fixture.js";
+import { readNetlistViewSource } from "../../src/app/compare_source_scope.js";
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
-function harness(side = null) {
-  const f = fixture(), sessions = createViewSessionStore(), events = [], timers = new Map(), selectors = [];
-  Object.assign(f.state, { document: { documentId: "doc", sourceRevision: 7 }, viewHistory: { index: 0, entries: [] }, faninDepth: 3, fanoutDepth: 3 });
+function harness(side = null, snapshots = false) {
+  const f = snapshots ? snapshotFixture() : fixture(), sessions = createViewSessionStore(), events = [], timers = new Map(), selectors = [];
+  Object.assign(f.state, { document: f.state.document || { documentId: "doc", sourceRevision: 7 }, viewHistory: { index: 0, entries: [] }, faninDepth: 3, fanoutDepth: 3 });
   f.state.compare.active = Boolean(side);
+  f.state.compare.activeSide = side;
   const single = createSingleViewSessionBridge({ state: f.state, sessions, getDocumentId: () => "doc" });
   const compare = createCompareViewSessionBridge({ state: f.state, sessions, getDocumentId: () => "doc" });
   const clock = { setTimeout(callback) { const id = {}; timers.set(id, callback); return id; }, clearTimeout(id) { timers.delete(id); } };
-  const context = () => ({ documentId: "doc", sourceRevision: 7, documentVersion: 1, mode: side ? "Compare" : "Single", moduleName: "top",
-    pair: ["top", "top"], activeSide: side === "right" ? "B" : "A", sessionId: side ? "compare:" + side : "single:primary" });
+  const context = () => {
+    const active = f.state.compare.active ? f.state.compare.activeSide : null, source = readNetlistViewSource(f.state, active);
+    return { documentId: source.document.documentId, sourceRevision: source.document.sourceRevision, documentVersion: 1, mode: active ? "Compare" : "Single", moduleName: "top",
+      pair: ["top", "top"], activeSide: active === "right" ? "B" : "A", sessionId: active ? "compare:" + active : "single:primary" };
+  };
   const owner = createRemoteSelectionEvents({ subscribe: listener => sessions.subscribe(listener), context, publish: async event => events.push(event), windowTarget: clock });
   owner.setSubscribed(true);
   const mount = { querySelector(selector) { selectors.push(selector); return { querySelector: () => ({ textContent: "ROI display tooltip" }) }; } };
@@ -38,6 +44,26 @@ function harness(side = null) {
     async tick() { await flush(); for (const [id, callback] of [...timers]) { timers.delete(id); callback(); } await flush(); },
     dispose() { owner.dispose(); f.dispose(); } };
 }
+
+for (const side of ["left", "right"]) test(`snapshot ${side} typed SSE ref keeps its own revision, remote selection and complete child source Inspector`, async () => {
+  const h = harness(side, true), document = h.state.document, original = h.state.fullGraph, node = h[side].graph.nodes[0];
+  h.select(node); await h.tick();
+  const event = h.events.at(-1), revision = side === "left" ? 1 : 2;
+  assert.equal(event.documentRevision, revision); assert.equal(event.objectRef.documentId, "snapshot:" + side);
+  const selected = await h.invoke("selection set", [JSON.stringify(event)]);
+  assert.equal(selected.selection.objectRef.unitId, "child"); assert.equal(selected.selection.id, node.id);
+  assert.equal((await h.invoke("selection get")).selection.documentId, "snapshot:" + side);
+  const inspection = await h.invoke("inspect show", [JSON.stringify(event.objectRef)]);
+  const targets = inspection.connections.flatMap(row => row.peerTargets || []);
+  assert.ok(targets.some(target => target.id === "cell:tail_" + side));
+  assert.ok(!targets.some(target => target.id === "cell:tail_" + (side === "left" ? "right" : "left")));
+  const tail = targets.find(target => target.id === "cell:tail_" + side);
+  assert.equal(tail.documentId, "snapshot:" + side); assert.equal(tail.sourceRevision, revision);
+  assert.deepEqual(tail.occurrencePath, ["u/0"]); assert.equal(tail.rootModuleName, "top");
+  await assert.rejects(h.invoke("selection set", [JSON.stringify({ ...event, documentRevision: revision + 10 })]), { code: "STALE_REFERENCE" });
+  await assert.rejects(h.invoke("focus add", [JSON.stringify(event.objectRef)]), { code: "STALE_REFERENCE" });
+  assert.equal(h.state.document, document); assert.equal(h.state.fullGraph, original); h.dispose();
+});
 
 for (const side of [null, "left", "right"]) {
   test(`real committed SSE source ref round-trips remote selection and source Inspector; side=${side}`, async () => {

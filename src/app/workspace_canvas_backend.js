@@ -136,6 +136,7 @@ export function createWorkspaceCanvasBackend({ createHost, readPreference, logPr
       const previousScene = options.adjusted && active.get(target)?.displayScene;
       if (previousScene) prepareAdjustedSceneSpatialIndex(previousScene, displayScene);
       host = createHost({ mountElement: wrapper, viewportElement: target, displayScene,
+        readViewportRect: () => !record && options.viewportRect || target.getBoundingClientRect(),
         onContextLost: error => onCanvasFailure(error, "render.canvas-context-lost"),
         onError: error => onCanvasFailure(error, "render.canvas-paint-failed"),
         initialTransform: options.transform, isCurrent,

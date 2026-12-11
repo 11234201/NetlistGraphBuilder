@@ -37,13 +37,11 @@ export function findProviderSelectionNode(graph, ref) {
 // and cached derivatives remain outside Session/IR and are never serialized.
 export function createProviderSourceSnapshotQuery({ readModules, readScope, readDisplayGraph }) {
   const caches = new WeakMap(), proofs = new Map();
-  let latestModules;
   function environment(side) {
     const scope = readScope(side), graph = readDisplayGraph(side);
     if (!scope || !graph?.view?.providerTrace || graph.moduleName !== scope.unitId) return null;
-    const modules = readModules();
+    const modules = readModules(side);
     if (!Array.isArray(modules)) return null;
-    if (modules !== latestModules) { proofs.clear(); latestModules = modules; }
     let cache = caches.get(modules);
     if (!cache) { cache = { lookup: createProviderSourceLookup(modules), graphs: new Map() }; caches.set(modules, cache); }
     const root = scope.rootModuleName || scope.unitId;

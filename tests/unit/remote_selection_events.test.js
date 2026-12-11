@@ -98,3 +98,30 @@ test("a failed document cannot suppress diagnostics in another document revision
   h.select("b"); await h.tick(); assert.equal(h.logs.length, 2);
   assert.equal(h.logs[1][3].documentRevision, 2); h.owner.dispose();
 });
+
+test("same-name snapshot side sessions publish only their own active document/revision and drop a queued event after side scope changes", async () => {
+  const h = harness(); h.owner.setSubscribed(true); Object.assign(h.scope, { mode: "Compare", pair: ["top", "top"], activeSide: "A", documentId: "snapshot:A", sourceRevision: 1 });
+  const select = (side, revision, name) => {
+    h.scope.activeSide = side; h.scope.documentId = "snapshot:" + side; h.scope.sourceRevision = revision;
+    const id = "compare:" + (side === "A" ? "left" : "right"), objectRef = { ...ref(name), documentId: "snapshot:" + side };
+    if (!h.sessions.get(id)) h.sessions.create({ sessionId: id, domainId: "netlist", documentId: objectRef.documentId, unitId: "top", selectedObjectRef: objectRef });
+    else h.sessions.update(id, () => ({ selectedObjectRef: objectRef }));
+  };
+  select("A", 1, "same"); await h.tick(); select("B", 2, "same"); await h.tick();
+  assert.deepEqual(h.events.map(event => [event.side, event.documentRevision, event.objectRef.documentId]), [["A", 1, "snapshot:A"], ["B", 2, "snapshot:B"]]);
+  select("A", 1, "queued"); await Promise.resolve();
+  h.scope.activeSide = "B"; h.scope.documentId = "snapshot:B"; h.scope.sourceRevision = 2;
+  await h.tick(); assert.equal(h.events.length, 2);
+  select("A", 1, "old-path"); await Promise.resolve(); h.scope.occurrence = { rootModuleName: "top", occurrencePath: ["new/instance"] };
+  await h.tick(); assert.equal(h.events.length, 2); assert.deepEqual(h.logs, []); h.owner.dispose();
+});
+
+test("an in-place occurrence context change cannot rewrite the captured scope of a queued or failed publication", async () => {
+  const h = harness(); h.owner.setSubscribed(true); h.scope.occurrence = { rootModuleName: "top", occurrencePath: ["old/path"] };
+  h.select("queued"); await Promise.resolve(); h.scope.occurrence.occurrencePath[0] = "new/path";
+  await h.tick(); assert.deepEqual(h.events, []); assert.deepEqual(h.logs, []); h.owner.dispose();
+  let reject; const failed = harness(() => new Promise((resolve, fail) => { reject = fail; }));
+  failed.owner.setSubscribed(true); failed.scope.occurrence = { rootModuleName: "top", occurrencePath: ["old"] };
+  failed.select("in-flight"); await failed.tick(); failed.scope.occurrence.occurrencePath.push("new");
+  reject(new Error("old transport failure")); await failed.tick(); assert.deepEqual(failed.logs, []); failed.owner.dispose();
+});

@@ -1,3 +1,4 @@
+import { CELL_MAPPING_CHANGES } from "../../contracts/provider_snapshot.js";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const MAX_STYLES = 512;
 const PRESENTATION_ATTRIBUTES = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity",
@@ -56,7 +57,9 @@ export function createCanvasThemeTokens(viewportElement) {
       critical: read("rect", shape, "node timing-critical").stroke,
       selected: read("path", { class: "wire" }, "edge is-selected").stroke,
       matched: read("path", { class: "wire" }, "edge is-compare-match").stroke,
-      unmatched: read("path", { class: "wire" }, "edge is-compare-unmatched").stroke
+      unmatched: read("path", { class: "wire" }, "edge is-compare-unmatched").stroke,
+      mapping: Object.freeze(Object.fromEntries(CELL_MAPPING_CHANGES.map(kind => [kind,
+        read("rect", shape, "node is-mapping-" + kind).stroke])))
     });
   }
 

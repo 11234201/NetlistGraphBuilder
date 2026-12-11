@@ -9,16 +9,24 @@ import { hasProjectedValueChange } from "../foundation/structured_value.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 import { findExpressionNode } from "../domains/netlist/expression_objects.js";
 import { createProviderSourceSnapshotQuery, findProviderSelectionNode } from "./provider_source_snapshot.js";
+import { readNetlistViewSource } from "./compare_source_scope.js";
 
 export function createCompareViewSessionBridge({
   state,
   getDocumentId,
+  readCompareSource = side => readNetlistViewSource(state, side),
   sessions = createViewSessionStore(),
   onDispatch = null
 }) {
   const validateSelectionRef = (ref, session) => providerSelections.accepts(ref, session, session.sessionId === "compare:left" ? "left" : "right");
   const bus = createCommandBus(createViewCommandHandlers({ sessions, validateSelectionRef }), { onDispatch });
   const sessionIdFor = (side) => `compare:${side}`;
+  const contextFor = side => {
+    const source = readCompareSource(side);
+    return { documentId: source.document?.documentId || getDocumentId(side), sourceRevision: source.scope.sourceRevision,
+      unitId: state.compare[`${side}ModuleName`], rootModuleName: source.scope.rootModuleName,
+      occurrencePath: source.scope.occurrencePath };
+  };
 
   const pendingNavigation = new Map();
   const initialStates = Object.fromEntries(["left", "right"].map((side) => [side,
@@ -38,7 +46,7 @@ export function createCompareViewSessionBridge({
       const current = sessions.get(sessionIdFor(side));
       const patch = { layoutPolicy: next.layoutPolicy,
         presentationPolicy: scopedPresentationPolicy(next.presentationPolicy, current?.presentationPolicy) };
-      if (!current || current.documentId !== next.documentId || !hasProjectedValueChange(current, patch)) continue;
+      if (!current || current.documentId !== contextFor(side).documentId || !hasProjectedValueChange(current, patch)) continue;
       project(side, sessions.update(current.sessionId, () => patch, {
         invalidateComputation: hasProjectedValueChange(current, { layoutPolicy: next.layoutPolicy })
       }));
@@ -46,10 +54,8 @@ export function createCompareViewSessionBridge({
   });
   const graphFor = (side) => navigationGraph(state.compare.fullGraphs?.[side] || state.compare.graphs?.[side],
     state.compare[`${side}ModuleName`]);
-  const providerSelections = createProviderSourceSnapshotQuery({ readModules: () => state.design?.modules,
-    readDisplayGraph: side => state.compare.graphs?.[side], readScope: side => ({ documentId: getDocumentId(),
-      unitId: state.compare[`${side}ModuleName`], rootModuleName: state.compare.occurrenceContexts?.[side]?.rootModuleName || state.compare[`${side}ModuleName`],
-      occurrencePath: state.compare.occurrenceContexts?.[side]?.occurrencePath || [] }) });
+  const providerSelections = createProviderSourceSnapshotQuery({ readModules: side => readCompareSource(side).modules,
+    readDisplayGraph: side => state.compare.graphs?.[side], readScope: contextFor });
   for (const side of ["left", "right"]) sessions.setSelectionRefValidator(sessionIdFor(side), validateSelectionRef);
   const importedSide = (value, side) => ({
     focusedRootNodeIds: value.focusedRootNodeIds?.[side] || [],
@@ -58,7 +64,7 @@ export function createCompareViewSessionBridge({
     selectedObjectRef: value.selectedObjectRefs && Object.hasOwn(value.selectedObjectRefs, side)
       ? value.selectedObjectRefs[side]
       : value.selectedSide === side && value.selectedName ? objectRefForSelection(graphFor(side),
-        { documentId: getDocumentId(), unitId: state.compare[`${side}ModuleName`] },
+        contextFor(side),
         value.selectedKind || "cell", value.selectedName) : null
   });
 
@@ -96,7 +102,7 @@ export function createCompareViewSessionBridge({
   function ensure(side) {
     const sessionId = sessionIdFor(side);
     const unitId = side === "left" ? state.compare.leftModuleName : state.compare.rightModuleName;
-    const documentId = getDocumentId();
+    const context = contextFor(side), documentId = context.documentId;
     const current = sessions.get(sessionId);
     if (current && current.documentId === documentId && current.unitId === unitId) return current;
     if (current) sessions.close(sessionId);
@@ -104,7 +110,7 @@ export function createCompareViewSessionBridge({
     const graph = graphFor(side);
     if (!graph) pendingNavigation.set(side, snapshot);
     else pendingNavigation.delete(side);
-    const navigation = resolveNavigationImport(snapshot, { documentId, unitId }, graph, state.compare.graphs?.[side]);
+    const navigation = resolveNavigationImport(snapshot, { ...context, unitId }, graph, state.compare.graphs?.[side]);
     const session = sessions.create({
       sessionId, documentId, domainId: "netlist", unitId,
       viewMode: !current && state.compare.viewModes?.[side] === "hierarchy-overview" ? "hierarchy-overview"
@@ -118,7 +124,7 @@ export function createCompareViewSessionBridge({
   }
 
   function importState(side, value = {}) {
-    if (!getDocumentId() || !state.compare[`${side}ModuleName`]) {
+    if (!contextFor(side).documentId || !state.compare[`${side}ModuleName`]) {
       initialStates[side] = initialViewState({ ...initialStates[side], ...importViewState(value, initialStates[side]) });
       projectCompareViewState(state.compare, side, initialStates[side]);
       return initialStates[side];

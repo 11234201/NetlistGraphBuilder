@@ -32,7 +32,7 @@ const {
   handleSidebarResizeKeydown,
   setSidebarWidth,
   loadQuickInputText,
-  applyProviderTiming,
+  providerCommands,
   renderModuleOptions,
   renderModuleHierarchy,
   renderOccurrenceChoicePanel,
@@ -325,7 +325,7 @@ const domainWorkbench = createDomainWorkbench({ document, windowTarget: window, 
   setStatus, logProcess, suspendLegacy: () => workspaceJobs.cancelDocument(state.document?.documentId) });
 domainRouter.connect(domainWorkbench.routeCommand);
 const processLogController = createWorkbenchProcessLog({ elements, windowTarget: window, setStatus, browserDownload });
-const remoteContext = createRemoteNetlistContext(state, viewSessions, { applyTiming: applyProviderTiming, logProcess,
+const remoteContext = createRemoteNetlistContext(state, viewSessions, { ...providerCommands, logProcess,
   refreshHierarchy: () => renderModuleHierarchy(), search: query => domainWorkbench.search(scopeSearchIndex(state.searchIndex), query) });
 const { moduleHierarchyController, schematicSelectionController, layoutSpacingController, timingDisplayController, wheelGestureController } = createCanvasControls({
   elements, selectModule, readHierarchy: remoteContext.readHierarchy, reportHierarchyFailure: remoteContext.reportHierarchyFailure,

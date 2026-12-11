@@ -454,3 +454,30 @@ Netlist 默认以总线显示连接。`netlist_bus_projection.js` 在查询后�
 - 各领域的 module Worker 持有该次作用域的索引，按需查询一对已找到端点的路径并集。`application/workspace_analysis` 将运行和详情任务绑定到文档、会话与当前逻辑范围，详情缓存最多 8 项。改变可见拓扑会取消旧请求，等价范围的布局与视口操作可以复用结果。Worker 以有界结构传回异常和原因，操作拥有者将任务、作用域及恢复状态写入 Process Log。
 - `app/aig_structure_bridge` 通过窄读写回调连接可选 DomainFeature 分析贡献、面板状态与 DOM 覆盖层；应用公共层不读取 AIG 模型。`structure_query / structure_presentation` 提供结果索引和展示描述；`ui/aig_structure_panels / aig_structure_canvas` 负责列表及增量高亮。标签分批挂载，点选只更新旧、新成员集合与根级淡化属性，开关标签不重建 SVG 或重新布局。
 - Session 存档仅保存类别、筛选、分页、选中结果 ID、标签和淡化偏好。分析结果含版本、文档/源修订、策略指纹与覆盖诊断，只作为运行时 Artifact；恢复时重新分析后校验结果 ID。SVG 导出与画布使用同一领域展示描述，保留反相虚线。
+
+## Provider 历史快照与映射比较
+
+历史扩展契约见 [provider_snapshot_extension_v1.md](design/provider_snapshot_extension_v1.md)。
+`ProviderClient` 通过注入 codec 协商可选只读方法，核心七方法不导入扩展。`provider_snapshot_loader`
+仅消费真实历史 metadata 和指定 revision 的模块闭包；源 IR 不经文本生成或 Parser。
+`provider_snapshot_compare` 拥有并发查询、取消、候选租约和失败日志；`provider_snapshot_workspace`
+复用 WorkspaceExecution，在临时 canonical session 发布纯产物后释放临时 session/artifact。
+安装前的失败保留原画布，安装后的展示/清理异常明确返回 committed partial，不释放已安装的新来源。
+
+`compare_source_scope` 是瞬时来源绑定的唯一投影入口。Compare A/B 各自持有独立 DocumentEnvelope、
+module library、sourceRevision/root/path，模块 canonical 名称不重命名。Client/租约只在用例闭包与
+模块 WeakMap 中；`state.compare.sourceBindings` 只含不可变 document/scope，不进入 Session、Golden
+或历史。历史与 source cache 只记录 scope/视图，源不可用时不降成同名的当前文档。
+Single/Compare 的选区、Inspector、搜索、Pin、时序与 remote/SSE 都读取实际侧来源。
+Pinned timing 缺失时不借用 Single，最新 revision 通知也不会使历史快照的有效时序失效。
+
+`provider_snapshot_commands`/`provider_snapshot_view` 通过窄 workspace/identity port 装配旧工作区边界。
+共享 presentation 接受候选 viewport/context，并在原 DOM/Host 可回滚的事务中提交双方 source 与 camera；
+隐藏 Canvas 可用候选 viewport 预绘，安装后改读真实 mount。`compare_workspace_sources` 同时投影计算输入
+与诊断上下文，避免同名双侧串文档；大设计仍先 Search-first，显式 Whole 或 Focused 才布局。
+跨来源历史恢复回传完成 Promise，并等待末次查询/渲染的 receipt，不能提早宣布 committed。
+
+`mapping_compare` 在原 Compare 统计上优先消费显式 0:N/N:0/1:N/N:M 映射，失效组回退稳定结构启发式；
+不展开笛卡尔对应。五类角色经同一 ViewportHost 高亮接口进入 SVG/Canvas，独立 SVG 导出复制角色类与
+固定离线 CSS，源 Scene/IR 不变。数值 Slack 只比较同 STA context 的两侧有效最差路径，不构成路径或形式等价证明。
+只读 AI 工具设计与物理 DTO 是独立预留契约，当前逻辑渲染不导入物理属性。

@@ -2125,6 +2125,19 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .status-bar:has(.live-provider-status:not([hidden])) { flex-wrap: wrap; }
 .live-provider-status { order: 1; flex: 1 0 100%; min-width: 0; padding-block: 4px; line-height: 18px; border-top: 1px solid var(--ui-border); }
 .live-provider-timing, .live-provider-error { color: #92400e; overflow-wrap: anywhere; }
+.provider-snapshot-panel { position: fixed; inset: auto 16px 70px auto; width: min(520px, calc(100vw - 32px)); max-height: 70vh; overflow: auto; margin: 0; padding: 16px; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--panel); color: var(--text); box-shadow: 0 8px 36px #0003; }
+.provider-snapshot-panel form, .snapshot-revisions { display: flex; justify-content: space-between; gap: 12px; }
+.provider-snapshot-panel label { display: grid; gap: 4px; margin-block: 10px; }
+.provider-snapshot-panel input, .provider-snapshot-panel select { min-width: 0; width: 100%; padding: 6px; }
+.mapping-compare-panel { max-height: 34vh; overflow: auto; margin-block: 10px; padding: 10px; border: 1px solid var(--ui-border); border-radius: 6px; }
+.mapping-compare-panel h3, .mapping-compare-panel p { margin: 6px 0; }
+.mapping-compare-panel ul { margin: 4px 0; padding-left: 18px; }
+.mapping-compare-panel button { margin: 3px; }
+.node.is-mapping-added .node-shape { stroke: #15803d; stroke-width: 3.2; stroke-dasharray: none; }
+.node.is-mapping-removed .node-shape { stroke: #b91c1c; stroke-width: 3.2; stroke-dasharray: 6 3; }
+.node.is-mapping-replaced .node-shape { stroke: #7e22ce; stroke-width: 3.2; stroke-dasharray: none; }
+.node.is-mapping-rewired .node-shape { stroke: #b45309; stroke-width: 3.2; stroke-dasharray: 3 2; }
+.node.is-mapping-restructured .node-shape { stroke: #1d4ed8; stroke-width: 3.2; stroke-dasharray: 8 3 2 3; }
 .help-dialog { width: min(640px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--ui-border); border-radius: 10px; }
 .help-content { padding: 12px 22px 20px; font-size: 13px; line-height: 1.7; }
 .help-content dl { display: grid; grid-template-columns: 180px 1fr; gap: 8px; }

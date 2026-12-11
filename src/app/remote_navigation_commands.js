@@ -50,7 +50,9 @@ export function createNavigationCommands(services) {
     if (view.compare && scoped.has(name) && !side && !view.selectedSide)
       throw invalid("SIDE_REQUIRED","Choose side A or B",{candidates:["A","B"]});
     if (name === "search find") {
-      searches = services.search(args[0]).map(hit => ({...hit,documentId:view.documentId,sourceRevision:view.sourceRevision,
+      searches = services.search(args[0]).map(hit => ({...hit,
+        documentId:view.compare ? hit.documentId || hit.objectRef?.documentId || view.documentId : view.documentId,
+        sourceRevision:view.compare ? hit.sourceRevision ?? view.sourceRevision : view.sourceRevision,
         ...(hit.side ? {side:({left:"A",right:"B"})[hit.side] || hit.side} : {}),
         ...(activeAig && {graphId:view.graphId})}));
       return searches;
@@ -80,7 +82,7 @@ export function createNavigationCommands(services) {
     if (activeAig) return aigCommands(job,activeAig);
     if (group === "hierarchy") {
       if (view.compare && action !== "enter") throw invalid("DOMAIN_MISMATCH","Open hierarchy in Single view");
-      const tree = hierarchy(), rows = hierarchyRows(tree);
+      const tree = hierarchy(view.side), rows = hierarchyRows(tree);
       if (action === "list") {
         const filter = (opts.filter || "").toLocaleLowerCase();
         return {items:rows.filter(row => [row.moduleName,row.label,row.instanceName].some(x => x?.toLocaleLowerCase().includes(filter))),
@@ -125,7 +127,7 @@ export function createNavigationCommands(services) {
         if (!target || !["node","net"].includes(target.kind)) throw invalid("INVALID_ARGUMENT","Pass a connection target");
         if (view.side && target.moduleName && target.moduleName !== view.moduleName) throw invalid("STALE_REFERENCE","Target belongs to another module");
         if (target.moduleName) {
-          const exists = hierarchyRows(hierarchy()).some(r => r.moduleName === target.moduleName && r.rootModuleName === target.rootModuleName &&
+          const exists = hierarchyRows(hierarchy(view.side)).some(r => r.moduleName === target.moduleName && r.rootModuleName === target.rootModuleName &&
             JSON.stringify(r.occurrencePath) === JSON.stringify(target.occurrencePath));
           if (!exists) throw invalid("OCCURRENCE_NOT_FOUND","Connection occurrence no longer exists");
         } else resolveNetlistObject(view,target);

@@ -13,6 +13,9 @@ import { AnchorLayeredLayoutProvider } from "../../src/layout/anchor_layout_prov
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 import { renderSvgScene } from "../../src/render/svg_scene_renderer.js";
 import { createStandaloneSvg } from "../../src/render/svgExport.js";
+import { PROVIDER_SNAPSHOT_EXTENSION_METHODS, normalizeSnapshotExtensionParams, normalizeSnapshotExtensionResponse } from "../../src/contracts/provider_snapshot_extension.js";
+import { compareMappedModules } from "../../src/domains/netlist/mapping_compare.js";
+import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const binary = process.env.NGB_YOSYS_BINARY || "yosys";
@@ -67,12 +70,13 @@ test("optional Yosys adapter preserves real RTLIL, revisions, tracing and struct
   const url=`http://127.0.0.1:${ready.port}`;
   let sequence=0;
   async function ask(method,params,allowError=false){
-    normalizeProviderParams(method,params);
+    const extension=PROVIDER_SNAPSHOT_EXTENSION_METHODS.includes(method);
+    (extension?normalizeSnapshotExtensionParams:normalizeProviderParams)(method,params);
     const id=++sequence;
     const response=await fetch(url+"/rpc",{method:"POST",headers:{authorization:"Bearer "+secret,"content-type":"application/json"},
       body:JSON.stringify({jsonrpc:"2.0",id,method,params})});
     assert.equal(response.status,200);
-    const value=normalizeProviderResponse(method,await response.json());
+    const value=(extension?normalizeSnapshotExtensionResponse:normalizeProviderResponse)(method,await response.json());
     assert.equal(value.id,id);
     if(value.error&&!allowError)throw Object.assign(new Error(value.error.message),{code:value.error.data?.code||value.error.code});
     return allowError?value:value.result;
@@ -86,6 +90,7 @@ test("optional Yosys adapter preserves real RTLIL, revisions, tracing and struct
   const capabilities=await ask("provider.getCapabilities",{});
   assert.equal(capabilities.readOnly,true);
   assert.equal(capabilities.capabilities.includes("traceOrderedPath"),false,"The optional adapter does not claim ordered tracing");
+  assert.ok(capabilities.capabilities.includes("revisionSnapshots")&&capabilities.capabilities.includes("cellMapping"));
   const initial=await ask("design.getInfo",{});
   assert.equal(initial.sourceRevision,1);
   const scope=revision=>({designId:initial.designId,revision,rootModuleName:"adapter_top",moduleName:"adapter_top",occurrencePath:[]});
@@ -167,6 +172,20 @@ test("optional Yosys adapter preserves real RTLIL, revisions, tracing and struct
   assert.ok(mapping.records.some(item=>item.relation==="restructured"));
   assert.ok(mapping.records.every(item=>item.evidence!=="shared-rtlil-output-bits"),"Snapshot-local numeric bit IDs cannot establish cross-revision identity");
   assert.match(mapping.semantics,/not formal equivalence/);
+  const historical=await ask("design.listRevisions",{designId:initial.designId,limit:2,cursor:null});
+  const catalogue=[...historical.snapshots];let next=historical.nextCursor;
+  while(next!==null){const page=await ask("design.listRevisions",{designId:initial.designId,limit:2,cursor:next});catalogue.push(...page.snapshots);next=page.nextCursor;}
+  assert.deepEqual(catalogue.map(row=>row.info.sourceRevision),[1,2,3,4,5,6]);
+  assert.equal(catalogue[0].info.updatedAt,initial.updatedAt);assert.equal(catalogue[0].rawProcessCount,snapshots.snapshots[0].rawProcessCount);
+  assert.deepEqual(catalogue.map(row=>row.sourcePass),["read_verilog","hierarchy","proc","opt","techmap","abc"]);
+  const snapshotScope=sourceRevision=>({designId:initial.designId,sourceRevision,moduleName:"adapter_top",rootModuleName:"adapter_top",occurrencePath:[]});
+  const standardized=await ask("design.getRevisionMapping",{from:snapshotScope(3),to:snapshotScope(6)});
+  const preOpt=await graph(3),mapped=providerDesignToDocument(catalogue[2].info,[preOpt]),post=providerDesignToDocument(catalogue[5].info,[after]);
+  const leftModule=mapped.model.modules[0],rightModule=post.model.modules[0];
+  const compared=compareMappedModules({leftModule,rightModule,leftGraph:buildWorkspaceGraph(leftModule),rightGraph:buildWorkspaceGraph(rightModule),
+    from:snapshotScope(3),to:snapshotScope(6),cellMapping:standardized.mapping});
+  assert.deepEqual(compared.mapping.diagnostics,[]);assert.equal(compared.mapping.source,"provider");
+  assert.ok(compared.mapping.changes.restructured.length>0,"Actual proc-before-opt to abc mapping remains a real N:M group");
   const stats=await control({op:"select",moduleHex:Buffer.from("adapter_top").toString("hex"),objectHex:Buffer.from("u_left").toString("hex")});
   assert.equal(stats.design.num_cells,1,"Actual Yosys select/stat chooses exactly the requested cell");
   await control({op:"trace-delay",milliseconds:1000});
@@ -188,7 +207,9 @@ test("optional Yosys adapter preserves real RTLIL, revisions, tracing and struct
   assert.equal((await graph(6)).sourceRevision,6,"A bad read retains the published design snapshot");
   const evidence={yosysVersion:available.stdout.trim(),layoutProvider:provider.id,sourcePasses:passRecords,
     revisions:stream.events.map(event=>event.newRevision),snapshotCells:top.cells.length,mappedCells:after.cells.length,
-    mappingRecords:mapping.records.length,busyVerified:true,cancelVerified:true,orderedPathUnsupported:true,structuredFailureVerified:true,
+    mappingRecords:mapping.records.length,standardSnapshotRevisions:catalogue.map(row=>row.info.sourceRevision),
+    standardMappingGroups:standardized.mapping.groups.length,standardMappingChanges:Object.fromEntries(Object.entries(compared.mapping.changes).map(([key,groups])=>[key,groups.length])),
+    busyVerified:true,cancelVerified:true,orderedPathUnsupported:true,structuredFailureVerified:true,
     browser:process.env.NGB_YOSYS_BROWSER==="1"?await browserEvidence(initial,moduleValues,url,secret,child,host):"not requested"};
   evidence.verilogIntermediateFiles=(await readdir(output,{recursive:true})).filter(name=>/\.(?:v|sv)$/i.test(name)).length;
   assert.equal(evidence.verilogIntermediateFiles,0,"No generated Verilog files are permitted in the isolated adapter run");
@@ -277,8 +298,25 @@ async function shellBrowserEvidence(browser,providerUrl,providerToken,providerPr
     await sleep(250);await cell.click();
     const selected=await providerRecords.wait(record=>record.event==="control.completed"&&String(record.id).startsWith("shell-selection-"));
     assert.ok(forwarded>0);assert.equal(selected.result.design.num_cells,1);
+    await page.getByRole("button",{name:"Snapshots",exact:true}).click();
+    const dialog=page.getByRole("dialog",{name:"Live Snapshot Compare"});
+    await dialog.locator('[data-snapshot-revision="right"] option[value="6"]').waitFor({state:"attached"});
+    await dialog.locator('[data-snapshot-revision="left"]').selectOption("3");
+    await dialog.locator('[data-snapshot-revision="right"]').selectOption("6");
+    await dialog.locator("[data-snapshot-module]").fill("adapter_top");
+    await dialog.locator("[data-snapshot-root]").fill("adapter_top");
+    await dialog.locator("[data-snapshot-occurrence]").fill("[]");
+    await dialog.locator("[data-snapshot-compare]").click();
+    await page.waitForFunction(()=>document.querySelector("[data-snapshot-status]")?.textContent==="Snapshot pair ready",{},{timeout:20000});
+    const source=page.locator("[data-mapping-source]");await source.waitFor({state:"visible"});
+    assert.match(await source.textContent(),/Provider Mapping/);
+    const restructured=page.locator('[data-mapping-kind="restructured"] [data-mapping-group]');
+    const restructuredGroups=await restructured.count();assert.ok(restructuredGroups>0);
+    assert.equal(await page.locator("[data-slack-delta]").count(),0,"Yosys does not invent an STA comparison");
+    await page.screenshot({path:join(output,"snapshot_compare_proc_abc.png")});
     assert.deepEqual(errors,[]);assert.ok(!stderr.includes(providerToken));
-    return {tclSelection:true,yosysSelectedCells:selected.result.design.num_cells,liveProviderGui:true};
+    return {tclSelection:true,yosysSelectedCells:selected.result.design.num_cells,liveProviderGui:true,
+      snapshotCompare:{fromRevision:3,toRevision:6,source:"provider",restructuredGroups,timingAvailable:false}};
   }finally{
     await page?.close();if(shell.exitCode===null&&!shell.stdin.destroyed)shell.stdin.end("stop\n");
     await Promise.race([closed,sleep(5000).then(()=>shell.kill())]);

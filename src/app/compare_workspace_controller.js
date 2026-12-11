@@ -16,16 +16,21 @@ import { comparePresentationPolicy } from "./netlist_presentation_scope.js";
 import { prepareComparePinHierarchy } from "./compare_pin_hierarchy.js";
 import { createCompareRenderLifecycle } from "./compare_render_lifecycle.js";
 import { legacyJoinPlacementForSession } from "./legacy_join_placement.js";
+import { createCompareWorkspaceSources } from "./compare_workspace_sources.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCompareWorkspaceController({ state, elements, services, presentation: workspacePresentation }) {
+export function createCompareWorkspaceController({ state, elements, services, presentation: workspacePresentation,
+  readCompareSource = () => ({ document: state.document, modules: state.design?.modules || [], sourceIdentity: state.sourceIdentity }),
+  analyzeCompare, onCompareCommitted = () => {}, onExit = () => {},
+  readWorkspaceIdentity = providerId => createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), providerId) }) {
   const reportTiming = createTimingMatchReporter();
   const reportCells = createCellRecognitionReporter();
+  const sources = createCompareWorkspaceSources(readCompareSource);
   const log = (...entry) => writeProcessLogSafely(services.logProcess, ...entry);
   function renderCompareModuleOptions() {
-    renderModuleChoices(elements.leftModuleSelect, state.design.modules);
-    renderModuleChoices(elements.rightModuleSelect, state.design.modules);
+    renderModuleChoices(elements.leftModuleSelect, readCompareSource("left").modules);
+    renderModuleChoices(elements.rightModuleSelect, readCompareSource("right").modules);
   }
 
   function handleCompareOutputChange(event) {
@@ -44,6 +49,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
   }
 
   function enterCompareView() {
+    renderCompareModuleOptions();
     const left = state.currentModule || state.design?.modules[0];
     const right = recommendModulePair(state.design?.modules || [], left?.name)
       || state.design?.modules.find((module) => module !== left);
@@ -62,9 +68,9 @@ export function createCompareWorkspaceController({ state, elements, services, pr
   }
 
   function applyCompareSelectionImpl(options = {}) {
-    const left = state.design.modules.find((module) => module.name === elements.leftModuleSelect.value);
-    const right = state.design.modules.find((module) => module.name === elements.rightModuleSelect.value);
-    if (!left || !right || (left === right && !options.allowSameUnit)) {
+    const left = readCompareSource("left").modules.find((module) => module.name === elements.leftModuleSelect.value);
+    const right = readCompareSource("right").modules.find((module) => module.name === elements.rightModuleSelect.value);
+    if (!left || !right || (left === right && !options.allowSameUnit && !readCompareSource("left").pinned)) {
       services.setStatus("Choose two different modules to compare");
       return;
     }
@@ -75,7 +81,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
     state.compare.singleWorkspaceInvalidated = true;
     const pairChanged = state.compare.leftModuleName !== left.name || state.compare.rightModuleName !== right.name;
     if (state.compare.leftModuleName && state.compare.rightModuleName) {
-      saveCompareWorkspace(state);
+      saveCompareWorkspace(state, { pinned: readCompareSource("left").pinned });
     }
     state.compare.active = true;
     state.compare.leftModuleName = left.name;
@@ -122,7 +128,8 @@ export function createCompareWorkspaceController({ state, elements, services, pr
     services.renderGeneration.begin();
     workspacePresentation?.release(elements.leftMount);
     workspacePresentation?.release(elements.rightMount);
-    saveCompareWorkspace(state);
+    saveCompareWorkspace(state, { pinned: readCompareSource("left").pinned });
+    onExit();
     state.compare.active = false;
     const rebuildSingleWorkspace = state.compare.singleWorkspaceInvalidated === true && !options.deferSingleRender;
     services.updateFocusSelectedControl();
@@ -184,7 +191,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
     const compareLayoutProvider = options.layoutProviderOverride || services.getCurrentLayoutProvider();
     const sides = ["left", "right"];
     const sideStates = Object.fromEntries(sides.map(side => [side, services.compareViewSessions.readState(side)]));
-    const workspaceIdentity = createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), compareLayoutProvider.id);
+    const workspaceIdentity = readWorkspaceIdentity(compareLayoutProvider.id);
     const proposed = prepareComparePresentation({ candidate,
       currentPolicies: Object.fromEntries(sides.map(side => [side, sideStates[side].presentationPolicy])),
       reusableWorkspace: candidate && state.compare.workspaceIdentity === workspaceIdentity ? state.compare : null });
@@ -197,6 +204,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
     const query = services.singleViewSession.readQuery();
     const overviewStep = prepareCompareOverview(state.compare, services.compareViewSessions, options);
     const workspaceOptions = {
+      ...sources.options(sides),
       leftModule,
       rightModule,
       occurrenceContexts: state.compare.occurrenceContexts,
@@ -210,7 +218,8 @@ export function createCompareWorkspaceController({ state, elements, services, pr
       fanoutDepth: query.fanoutDepth,
       focusedRootNodeIds: options.focusCandidate?.focusedRootNodeIds || state.compare.focusedRootNodeIds,
       activeFocusedRootNodeId: options.focusCandidate?.activeFocusedRootNodeId || state.compare.activeFocusedRootNodeId,
-      viewModes: overviewStep.viewModes,
+      viewModes: Object.fromEntries(sides.map(side => [side, options.focusCandidate?.viewModes?.[side] ||
+        (sideStates[side].viewMode === "focused" && !sideStates[side].focusedRootRefs.length ? "focused" : overviewStep.viewModes[side])])),
       showAliases: state.showAliases,
       presentationPolicies: proposed.policies,
       timing: state.timing,
@@ -242,7 +251,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
     };
     const pinStep = navigation && prepareComparePinHierarchy(navigation, workspaceOptions);
     const renderOptions = { ...options, requestId, layoutController, workspaceIdentity, jobContexts, previousGraphs: state.compare.graphs,
-      readWorkspaceIdentity: () => createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), services.getCurrentLayoutProvider().id) };
+      readWorkspaceIdentity: () => readWorkspaceIdentity(services.getCurrentLayoutProvider().id) };
     function handleFailure(error, stage) {
       const { side, scene } = failedSides.get(error) || {};
       const failures = { ...renderOptions, side, jobContext: jobContexts[side] };
@@ -277,7 +286,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
       const commitResults = (results, presentation) => {
         if (!isCurrent() || results.some((result) => result.status !== "committed")) return;
         const value = assembleCompareWorkspace({ prepared, results, reusableGraphs: proposed.fullGraphs,
-          analysis: state.compare.analysis, leftModule, rightModule });
+          analysis: state.compare.analysis, leftModule, rightModule, ...(analyzeCompare && { analyze: analyzeCompare }) });
         options.commitLayoutFallback?.();
         navigation?.commit(() => {
           saveCompareWorkspace(state);
@@ -355,13 +364,10 @@ export function createCompareWorkspaceController({ state, elements, services, pr
         options.onCancelled?.(); return;
       }
       if (results.some((result) => result?.cancelled)) { options.onCancelled?.(); return; }
-      for (const side of ["left", "right"]) {
-        reportTiming(services.logProcess, workspace.fullGraphs[side], state.compare.sideTiming?.[side] || state.timing,
-          { document: state.document, side, requestId: renderRequest.id });
-        reportCells(services.logProcess, workspace.fullGraphs[side], { document: state.document, side,
-          requestId: renderRequest.id, provider: services.getCurrentLayoutProvider().id, displayGraph: workspace.graphs[side] });
-      }
+      sources.report({ workspace, compare: state.compare, sharedTiming: state.timing, logProcess: services.logProcess,
+        reportTiming, reportCells, requestId: renderRequest.id, provider: services.getCurrentLayoutProvider().id });
       state.compare.workspaceIdentity = options.readWorkspaceIdentity?.() || options.workspaceIdentity || null;
+      onCompareCommitted(workspace);
       services.applyCompareHighlights(options.previousGraphs);
       services.applyCompareTransforms();
       services.updateViewControls();
@@ -384,7 +390,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
   }
 
   const { updateCompareSideStatus, updateCompareSideTimingControls, setCompareSideTiming, clearCompareSideTiming } =
-    createCompareSideTiming({ readCompare: () => state.compare, elements, readTiming: () => state.timing, renderCompareGraphs,
+    createCompareSideTiming({ readCompare: () => state.compare, elements, readTiming: () => state.timing, readSource: readCompareSource, renderCompareGraphs,
       renderStats: () => services.renderStats(), setStatus: (message) => services.setStatus(message) });
 
   function assignCompareSideModule(options = {}) {
@@ -398,7 +404,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
   }
 
   function getCompareModule(side) {
-    return state.design?.modules.find((module) => module.name === state.compare[`${side}ModuleName`]);
+    return readCompareSource(side).modules.find((module) => module.name === state.compare[`${side}ModuleName`]);
   }
 
   const runCompareCommand = createCompareRemotePort({ state, elements, services, enterCompareView, applyCompareSelection,

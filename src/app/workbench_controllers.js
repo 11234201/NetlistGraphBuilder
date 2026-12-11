@@ -62,9 +62,13 @@ import { reportWorkspaceRenderFailure } from "./workspace_render_failure.js";
 import { bindHierarchyOverviewControls } from "../ui/hierarchy_overview_controls.js";
 import { createDebugEditing } from "./debug_editing.js";
 import { createWorkspaceViewportCommit } from "./workspace_viewport_commit.js";
+import { readNetlistViewSource } from "./compare_source_scope.js";
+import { createProviderSnapshotCommands } from "./provider_snapshot_commands.js";
+import { createCompareState, saveCompareWorkspace } from "./appState.js";
+import { prepareCompareWorkspace, buildCompareSideWorkspace, assembleCompareWorkspace } from "./compareWorkspace.js";
 
 export function createViewSessionBridges(state, sessions, onDispatch) {
-  const options = { state, sessions, onDispatch, getDocumentId: () => state.document?.documentId || null };
+  const options = { state, sessions, onDispatch, getDocumentId: side => readNetlistViewSource(state, side).document?.documentId || null };
   return { singleViewSession: createSingleViewSessionBridge(options), compareViewSessions: createCompareViewSessionBridge(options) };
 }
 
@@ -72,7 +76,15 @@ export function createViewSessionBridges(state, sessions, onDispatch) {
 export function createWorkbenchControllers({ state, getElements, services, routeAction = (_name, action, args) => action(...args) }) {
   const actions = Object.create(null);
   const debugEditing = createDebugEditing(() => getElements().canvas?.ownerDocument?.location?.search || "");
-  let structure, pathCommand;
+  let structure, pathCommand, snapshotCommands;
+  const readSource = side => readNetlistViewSource(state, side);
+  const searchIndexes = new WeakMap();
+  const sideSearchIndex = side => {
+    const source = readSource(side);
+    if (!source.document) return [];
+    if (!searchIndexes.has(source.document)) searchIndexes.set(source.document, services.netlistFeature.buildSearchIndex(source.document));
+    return searchIndexes.get(source.document);
+  };
   const mountFor = side => {
     const elements = getElements();
     return side === "left" ? elements.leftMount : side === "right" ? elements.rightMount : elements.mount;
@@ -81,7 +93,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
   function readViewportData(target) {
     const side = sideOf(target);
     return readWorkbenchViewportData({ side, compareActive: state.compare.active,
-      documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
+      documentId: readSource(side).document?.documentId, documentRevision: readSource(side).document?.sourceRevision,
       unitId: side ? state.compare[`${side}ModuleName`] : state.currentModule?.name
     }, () => side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState());
   }
@@ -152,19 +164,23 @@ export function createWorkbenchControllers({ state, getElements, services, route
       if (state.compare.active !== Boolean(side)) return null;
       const graph = side ? state.compare.graphs[side] : state.graph;
       const sessionId = side ? `compare:${side}` : "single:primary";
-      return { graph, document: state.document, moduleName: graph?.moduleName,
+      return { graph, document: readSource(side).document, moduleName: graph?.moduleName,
         sessionId, sessionRevision: services.viewSessions?.get(sessionId)?.sessionRevision,
         ...(side ? state.compare.occurrenceContexts[side] : state.occurrenceContext),
         connectivityOptions: { cellConfig: state.cellConfig, cellLibrary: services.readCellLibrary?.() } };
     },
-    readDestination(moduleName) {
-      const saved = state.currentModule?.name === moduleName ? state : state.moduleWorkspaces.get(moduleName);
+    readDestination(moduleName, side) {
+      const source = readSource(side);
+      const saved = side ? null : state.currentModule?.name === moduleName ? state : state.moduleWorkspaces.get(moduleName);
       const workspace = Object.fromEntries(["graphOverrides", "nodePositions", "nodeSizes", "timingBadgeChoices", "timingBadgePositions"]
         .map(key => [key, saved?.[key]]));
-      return { module: state.design.modules.find(item => item.name === moduleName), workspace, documentId: state.document.documentId };
+      return { module: source.modules.find(item => item.name === moduleName), workspace, documentId: source.document.documentId };
     } });
   const searchScope = createWorkbenchSearchScope({
+    readSideIndex: sideSearchIndex,
     readContext: () => ({ document: state.document, active: state.compare.active,
+      documents: Object.fromEntries(["left", "right"].map(side => [side, readSource(side).document])),
+      occurrences: state.compare.occurrenceContexts,
       modules: { left: state.compare.leftModuleName, right: state.compare.rightModuleName },
       graphs: state.compare.graphs, fullGraphs: state.compare.fullGraphs, singleGraph: state.graph, singleFullGraph: state.fullGraph,
       singleModuleName: state.currentModule?.name,
@@ -242,6 +258,9 @@ export function createWorkbenchControllers({ state, getElements, services, route
     ...(owner === "compare-canvas" ? { scheduleAdjustedDrag, isCompareActive: () => state.compare.active,
       readTerminalCenteringScope: () => compareTerminalCenteringScope(state.compare) } : {}),
     ...(owner === "history" ? { refreshCompareSelection: () => actions.refreshCompareSelection(),
+      readSnapshotScopes: () => snapshotCommands.currentScopes(), readCompareSource: readSource,
+      readCompareIdentity: () => createCompareWorkspaceIdentity(state, services.readCellLibrary?.()),
+      restoreSnapshotPair: (...args) => snapshotCommands.restoreHistory(...args),
       reframeMountedViewports() {
         for (const side of state.compare.active ? ["left", "right"] : [null]) {
           const target = mountFor(side);
@@ -284,11 +303,12 @@ export function createWorkbenchControllers({ state, getElements, services, route
       canPersist: () => !getElements().canvas?.matches?.(".is-panning,.is-node-dragging,.is-view-interacting")
     } : {}),
     ...(owner === "inspector" ? { netRouting, refreshAnalysis: () => structure?.refresh(),
+      readCompareSource: readSource, readProviderInspectionModules: side => readSource(side).modules,
       readProviderInspectionScope(side) {
         if (state.compare.active !== Boolean(side)) return null;
         const unitId = side ? state.compare[side + "ModuleName"] : state.currentModule?.name;
         const occurrence = side ? state.compare.occurrenceContexts[side] : state.occurrenceContext;
-        return { documentId: state.document?.documentId, sourceRevision: state.document?.sourceRevision, unitId,
+        return { documentId: readSource(side).document?.documentId, sourceRevision: readSource(side).document?.sourceRevision, unitId,
           rootModuleName: occurrence?.rootModuleName || unitId, occurrencePath: occurrence?.occurrencePath || [] };
       },
       reportProviderInspectionFailure(error, details) {
@@ -304,8 +324,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
           const fullGraph = side ? state.compare.fullGraphs[side] : state.fullGraph;
           const session = side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState();
           return {
-            graph, fullGraph, sessionId: session.sessionId, unitId: session.unitId, documentId: state.document.documentId,
-            documentRevision: state.document.sourceRevision,
+            graph, fullGraph, sessionId: session.sessionId, unitId: session.unitId, documentId: readSource(side).document.documentId,
+            documentRevision: readSource(side).document.sourceRevision,
             selectedName: session.selectedObjectRef?.kind === "net" ? session.selectedObjectRef.localId : null,
             outputName: state.compare.outputName, focusedRootNodeIds: state.compare.focusedRootNodeIds,
             activeFocusedRootNodeId: state.compare.activeFocusedRootNodeId
@@ -319,7 +339,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
       }),
       openProjectedNode: (node, side) => openPathObjectInModule(node, side, {
         readScope: side => state.compare.active === Boolean(side) ?
-          { document: state.document, graph: side ? state.compare.graphs[side] : state.graph,
+          { document: readSource(side).document, graph: side ? state.compare.graphs[side] : state.graph,
             rootModuleName: (side ? state.compare.occurrenceContexts[side] : state.occurrenceContext)?.rootModuleName ||
               (side ? state.compare[side + "ModuleName"] : state.currentModule?.name) } : null,
         openTarget: openHierarchyTarget, log: services.logProcess, setStatus: services.setStatus
@@ -344,7 +364,10 @@ export function createWorkbenchControllers({ state, getElements, services, route
       },
       inspectAnalysis: (side, id) => structure?.inspect(side, id) } : {}),
     ...(owner === "workspace-render" ? { mounted: onWorkspaceMounted, presentation } : {}),
-    ...(owner === "compare-workspace" ? { presentation } : {}),
+    ...(owner === "compare-workspace" ? { presentation, readCompareSource: readSource,
+      analyzeCompare: (...args) => snapshotCommands.analyzeCurrent(...args),
+      onCompareCommitted: () => snapshotCommands.refresh(), onExit: () => snapshotCommands.close(),
+      readWorkspaceIdentity: providerId => createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), providerId) } : {}),
     ...(owner === "cell-config" ? { present: (action) => routeAction("presentCellConfig", action, []) } : {})
   });
   const controllers = [
@@ -397,8 +420,9 @@ export function createWorkbenchControllers({ state, getElements, services, route
         const full = side ? state.compare.fullGraphs[side] : state.fullGraph;
         const ref = session?.selectedObjectRef;
         const occurrence = side ? state.compare.occurrenceContexts[side] : state.occurrenceContext;
-        const timing = side && state.compare.sideTiming[side] || state.timing;
-        return netlistPathContext({ document: state.document, design: state.design, session, side, graph, full,
+        const source = readSource(side);
+        const timing = side ? source.pinned ? state.compare.sideTiming[side] : state.compare.sideTiming[side] || state.timing : state.timing;
+        return netlistPathContext({ document: source.document, design: { modules: source.modules }, session, side, graph, full,
           occurrence: occurrence?.occurrencePath, rootModuleName: occurrence?.rootModuleName, timingPaths: timing?.paths,
           selectedKey: ref?.kind === "net" ? netPathKey(ref.localId) : ref?.kind === "cross-path" ? ref.localId :
             side ? ref && objectRefToNodeId(ref, full) : state.selectedNodeId,
@@ -429,7 +453,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
           const graph = single ? state.graph : state.compare.graphs[id];
           const unitId = graph?.moduleName;
           const session = services.viewSessions.get(sessionId);
-          return { document: state.document, sessionId, unitId, sessionReady: Boolean(session && session.documentId === state.document?.documentId && session.unitId === unitId),
+          const source = readSource(single ? null : id);
+          return { document: source.document, sessionId, unitId, sessionReady: Boolean(session && session.documentId === source.document?.documentId && session.unitId === unitId),
             selectedNode: () => single ? state.selectedNodeId : objectRefToNodeId(session.selectedObjectRef, graph),
             unitKey: JSON.stringify([unitId, single ? state.occurrenceContext?.occurrencePath : null]),
             graph, fullGraph: single ? state.fullGraph : state.compare.fullGraphs[id], mount: mountFor(id) };
@@ -488,9 +513,11 @@ export function createWorkbenchControllers({ state, getElements, services, route
       const side = state.compare.active ? (target === "A" ? "left" : target === "B" ? "right" : state.compare.activeSide) : null;
       if (state.compare.active && !side) throw Object.assign(new Error("Choose Compare side A or B"),{code:"SIDE_REQUIRED",candidates:["A","B"]});
       const graph = side ? state.compare.graphs[side] : state.graph;
+      const source = readSource(side);
       return {side,graph, full:(side ? state.compare.fullGraphs[side] : state.fullGraph) || graph,
-        moduleName:graph?.moduleName || state.currentModule?.name, documentId:state.document?.documentId,
-        occurrence:side ? null : state.occurrenceContext, sourceRevision:state.document?.sourceRevision, selected:state.selectedNodeId,
+        moduleName:graph?.moduleName || state.currentModule?.name, documentId:source.document?.documentId,
+        occurrence:{ rootModuleName: source.scope.rootModuleName, occurrencePath: source.scope.occurrencePath },
+        sourceRevision:source.document?.sourceRevision, selected:state.selectedNodeId,
         badges:side ? state.compare.timingBadgeChoices[side] : state.timingBadgeChoices,
         positions:side ? state.compare.timingBadgePositions[side] : state.timingBadgePositions};
     },
@@ -506,13 +533,19 @@ export function createWorkbenchControllers({ state, getElements, services, route
   });
   actions.createRemoteNavigation = extra => createNavigationPort({ state, getElements, actions, netRouting, renderCompletion, debugEditing,
     readSelection:side => services.compareViewSessions.readState(side).selectedObjectRef, ...extra });
-  const providerTiming = createProviderTimingCommands({ state, getElements, services: {
+  snapshotCommands = createProviderSnapshotCommands({ state, getElements, services, actions, presentation, workspace: {
+    createState: createCompareState, prepare: prepareCompareWorkspace, buildSide: buildCompareSideWorkspace, assemble: assembleCompareWorkspace,
+    saveState: compare => saveCompareWorkspace({ compare, compareWorkspaces: state.compareWorkspaces }),
+    identity: { compare: providerId => createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), providerId),
+      single: () => createSingleWorkspaceIdentity(state, services.readCellLibrary?.()) } } });
+  const providerTiming = createProviderTimingCommands({ state, getElements, readCompareSource: readSource, services: {
     get singleViewSession() { return services.singleViewSession; }, get compareViewSessions() { return services.compareViewSessions; },
     get renderGeneration() { return services.renderGeneration; }, get workspaceJobs() { return services.workspaceJobs; },
     get workspaceExecution() { return services.workspaceExecution; }, logProcess: (...args) => services.logProcess(...args)
   }, actions, presentation, mounted: onWorkspaceMounted, identity: side => side ? createCompareWorkspaceIdentity(state, services.readCellLibrary?.()) :
     createSingleWorkspaceIdentity(state, services.readCellLibrary?.()) });
   actions.applyProviderTiming = providerTiming.apply;
+  actions.providerCommands = Object.freeze({ applyTiming: providerTiming.apply, attachSnapshots: snapshotCommands.attach });
   return Object.freeze(actions);
 }
 
@@ -554,8 +587,10 @@ const OBJECT_SERVICE_KEYS = new Set([
 
 function logInspectionWarning(state, services, message, { side, ...details }) {
   const session = side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState();
+  let document = state.document;
+  try { document = readNetlistViewSource(state, side).document; } catch { /* Preserve the original inspection failure. */ }
   services.logProcess("warning", "navigation", message, {
-    documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
+    documentId: document?.documentId, documentRevision: document?.sourceRevision,
     occurrencePath: session.selectedObjectRef?.occurrencePath ?? (side ? undefined : state.occurrenceContext?.occurrencePath),
     sessionId: session.sessionId, view: side ? "compare" : "single", side, ...details
   });

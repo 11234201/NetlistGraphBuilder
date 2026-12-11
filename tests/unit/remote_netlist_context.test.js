@@ -3,6 +3,7 @@ import test from "node:test";
 import { createRemoteNetlistContext } from "../../src/app/remote_netlist_context.js";
 import { createAppState } from "../../src/app/appState.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
+import { snapshotFixture } from "../helpers/provider_snapshot_fixture.js";
 
 function fixture(options = {}) {
   const state = createAppState(DEFAULT_LAYOUT_POLICY), listeners = [], logs = [];
@@ -46,4 +47,36 @@ test("hierarchy UI refresh failure cannot prevent source installation, removal o
   assert.equal(h.logs[0][3].error, original); assert.equal(h.logs[0][3].operation, "provider.hierarchy.ui");
   assert.equal(h.logs[0][3].documentId, "provider:chip");
   assert.doesNotThrow(remove); assert.notEqual(h.context.readHierarchy(), source.hierarchy);
+});
+
+test("snapshot side scopes and timing remain independent while live revision invalidation only sees its original Single source", () => {
+  const f = snapshotFixture(); f.state.timing = { records: [{ point: "x", slack: -7 }] };
+  f.state.compare.sideTiming.left = { records: [{ point: "x", slack: -1 }] };
+  f.state.compare.sideTiming.right = { records: [{ point: "x", slack: 2 }] };
+  const context = createRemoteNetlistContext(f.state, { subscribe() {} });
+  assert.equal(context.providerPort.readSource(), f.state.document);
+  for (const [side, revision] of [["left", 1], ["right", 2]]) {
+    f.state.compare.activeSide = side;
+    const view = context.providerPort.readView(), remote = context.readNetlist();
+    assert.equal(view.documentId, "snapshot:" + side); assert.equal(view.sourceRevision, revision); assert.equal(view.moduleName, "top");
+    assert.equal(remote.documentId, view.documentId); assert.equal(remote.sourceRevision, revision); assert.equal(remote.activeSide, side === "left" ? "A" : "B");
+    assert.equal(context.timing("x", side)[0].slack, side === "left" ? -1 : 2);
+    assert.equal(context.readHierarchy(), context.readHierarchy(), "immutable snapshot hierarchy stays stable across view notifications");
+  }
+  assert.deepEqual(context.providerPort.readTimingViews().map(view => view.documentId), ["doc"]);
+  f.state.compare.sideTiming.left = null;
+  assert.deepEqual(context.timing("x", "left"), [], "missing historical timing cannot borrow Single metrics");
+  f.state.transform = { x: 11, y: 12, scale: 2 }; f.state.compare.transforms = { left: { x: 90, y: 80, scale: 4 }, right: { x: 70, y: 60, scale: 3 } };
+  f.state.compare.activeSide = "left";
+  assert.deepEqual(context.providerPort.readRefreshView().transform, f.state.transform, "live refresh retains the original Single camera");
+  f.state.compare.active = false;
+  assert.equal(context.readNetlist().documentId, "doc"); assert.equal(context.providerPort.readView().sourceRevision, 7); f.dispose();
+});
+
+test("snapshot attachment passes only its explicit arguments and preserves an original callback failure", () => {
+  const error = new Error("snapshot UI failed", { cause: new Error("original attachment cause") }), calls = [];
+  const h = fixture({ attachSnapshots(...args) { calls.push(args); throw error; } });
+  const inputs = { capabilities: { revisionSnapshots: true } };
+  assert.throws(() => h.port.attachSnapshots(inputs), value => value === error);
+  assert.deepEqual(calls, [[inputs]]); assert.deepEqual(h.logs, []);
 });

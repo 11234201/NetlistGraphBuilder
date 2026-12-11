@@ -4,7 +4,7 @@ import { confirmPinHierarchyWorkspace, preparePinHierarchyWorkspaceInput, select
 
 export function attachPinHierarchyNavigation({ readContext, readDestination, readDocumentElement, services, actions }) {
   function openTarget(target, side, isCurrent, label) {
-    const { module, workspace, documentId } = readDestination(target.moduleName);
+    const { module, workspace, documentId } = readDestination(target.moduleName, side);
     if (!module) return;
     return actions.runViewHistoryTransaction({
       label: label || (target.instance ? "Step out to parent pin" : "Step into module pin"),

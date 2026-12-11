@@ -47,14 +47,14 @@ export function prepareComparePresentation({ candidate, currentPolicies, reusabl
   };
 }
 
-export function assembleCompareWorkspace({ prepared, results, reusableGraphs, analysis, leftModule, rightModule }) {
+export function assembleCompareWorkspace({ prepared, results, reusableGraphs, analysis, leftModule, rightModule, analyze = compareModules }) {
   const [left, right] = results.map(result => result.artifact.value);
   return {
     fullGraphs: prepared.fullGraphs,
     autoGraphs: { left: left.autoGraph, right: right.autoGraph },
     graphs: { left: left.graph, right: right.graph },
     scenes: { left: left.scene, right: right.scene },
-    analysis: reusableGraphs ? analysis : compareModules(leftModule, rightModule, prepared.fullGraphs.left, prepared.fullGraphs.right)
+    analysis: reusableGraphs ? analysis : analyze(leftModule, rightModule, prepared.fullGraphs.left, prepared.fullGraphs.right)
   };
 }
 
@@ -81,8 +81,8 @@ export function prepareCompareWorkspace(options = {}) {
     signal = null
   } = options;
   throwIfAborted(signal);
-  const leftTiming = sideTiming?.left || timing;
-  const rightTiming = sideTiming?.right || timing;
+  const leftTiming = sideValue(sideTiming, "left", timing, options.independentTiming);
+  const rightTiming = sideValue(sideTiming, "right", timing, options.independentTiming);
   const fullGraphs = {
     left: buildModuleFullGraph({
       module: leftModule,
@@ -96,11 +96,11 @@ export function prepareCompareWorkspace(options = {}) {
       preserveLegacyProjection: options.preserveLegacyProjection,
       connectionMode: (options.presentationPolicies?.left || options.presentationPolicy)?.connectionMode,
       layoutProvider: options.layoutProvider,
-      moduleLibrary,
+      moduleLibrary: options.sideModuleLibraries?.left || moduleLibrary,
       occurrenceRootModuleName: options.occurrenceContexts?.left?.rootModuleName,
       occurrencePath: options.occurrenceContexts?.left?.occurrencePath,
       artifactCache,
-      artifactIdentity: artifactIdentity && { ...artifactIdentity, sessionId: "compare:left", unitId: leftModule?.name }
+      artifactIdentity: artifactIdentity && { ...(options.sideArtifactIdentities?.left || artifactIdentity), sessionId: "compare:left", unitId: leftModule?.name }
     }),
     right: buildModuleFullGraph({
       module: rightModule,
@@ -114,11 +114,11 @@ export function prepareCompareWorkspace(options = {}) {
       preserveLegacyProjection: options.preserveLegacyProjection,
       connectionMode: (options.presentationPolicies?.right || options.presentationPolicy)?.connectionMode,
       layoutProvider: options.layoutProvider,
-      moduleLibrary,
+      moduleLibrary: options.sideModuleLibraries?.right || moduleLibrary,
       occurrenceRootModuleName: options.occurrenceContexts?.right?.rootModuleName,
       occurrencePath: options.occurrenceContexts?.right?.occurrencePath,
       artifactCache,
-      artifactIdentity: artifactIdentity && { ...artifactIdentity, sessionId: "compare:right", unitId: rightModule?.name }
+      artifactIdentity: artifactIdentity && { ...(options.sideArtifactIdentities?.right || artifactIdentity), sessionId: "compare:right", unitId: rightModule?.name }
     })
   };
   const alignedPorts = alignModulePorts(leftModule, rightModule);
@@ -180,13 +180,13 @@ export function buildCompareSideWorkspace(options = {}) {
   try {
     const result = buildModuleWorkspace({
       module,
-      document: options.document,
-      moduleLibrary: options.moduleLibrary,
+      document: options.sideDocuments?.[side] || options.document,
+      moduleLibrary: options.sideModuleLibraries?.[side] || options.moduleLibrary,
       preparedFullGraph: fullGraph,
       builtinCellRecognition: options.builtinCellRecognition,
       preserveLegacyProjection: options.preserveLegacyProjection,
       graphOverrides: options.graphOverrides?.[side],
-      timing: options.sideTiming?.[side] || options.timing,
+      timing: sideValue(options.sideTiming, side, options.timing, options.independentTiming),
       timingDisplayPolicy: options.timingDisplayPolicy,
       timingBadgeChoices: options.timingBadgeChoices?.[side] || options.timingBadgeChoices,
       timingBadgePositions: options.timingBadgePositions?.[side] || options.timingBadgePositions,
@@ -202,7 +202,7 @@ export function buildCompareSideWorkspace(options = {}) {
       nodeSizes: nodeSizes[side],
       useFanoutHubs,
       artifactCache,
-      artifactIdentity: artifactIdentity && { ...artifactIdentity, sessionId: `compare:${side}`, unitId: module?.name },
+      artifactIdentity: artifactIdentity && { ...(options.sideArtifactIdentities?.[side] || artifactIdentity), sessionId: `compare:${side}`, unitId: module?.name },
       ...workspaceInput,
       legacyJoinPlacement: options.legacyJoinPlacements?.[side] === true,
       showPath: options.showPath?.[side],
@@ -261,7 +261,7 @@ export function buildCompareWorkspace(options = {}) {
       autoGraphs: { left: left.autoGraph, right: right.autoGraph },
       graphs: { left: left.graph, right: right.graph },
       scenes: { left: left.scene, right: right.scene },
-      analysis: compareModules(leftModule, rightModule, prepared.fullGraphs.left, prepared.fullGraphs.right)
+      analysis: (options.analyzeCompare || compareModules)(leftModule, rightModule, prepared.fullGraphs.left, prepared.fullGraphs.right)
     };
   };
   return isPromise(leftLayout) || isPromise(rightLayout)
@@ -290,7 +290,7 @@ export function resolveCompareWorkspaceInputs({
       continue;
     }
     const rootNodeIds = normalizeRootNodeIds(focusedRootNodeIds?.[side]);
-    if (rootNodeIds.length > 0) {
+    if (rootNodeIds.length > 0 || viewModes[side] === "focused") {
       workspaceInputs[side] = {
         viewMode: "focused",
         focusedRootNodeIds: rootNodeIds,
@@ -346,3 +346,7 @@ function alignPortNodeOrder(graphs, alignedPorts) {
   });
 }
 import { findCompareNode } from "../domains/netlist/compare_objects.js";
+
+function sideValue(values, side, fallback, independent = false) {
+  return independent && values && Object.hasOwn(values, side) ? values[side] : values?.[side] || fallback;
+}

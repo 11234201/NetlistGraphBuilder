@@ -73,7 +73,7 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
         for (; nextNode < end; nextNode++) {
           const node = scene.nodes[nodeIndexes?.[nextNode] ?? nextNode];
           const kind = compare?.unmatchedNodeIds.has(node.id) ? "unmatched" : compare?.matchedNodeIds.has(node.id) ? "matched" : null;
-          painter.drawNode(context, node, detail, kind);
+          painter.drawNode(context, node, detail, kind, compare?.mappingKinds?.get(node.id));
         }
         if (sliced && now() >= deadline) { schedule(batch); return; }
       }

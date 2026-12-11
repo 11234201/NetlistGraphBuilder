@@ -1,5 +1,6 @@
 import { createViewportProjection } from "../../foundation/viewport.js";
 import { getSceneSpatialIndex } from "../scene_spatial_index.js";
+import { CELL_MAPPING_CHANGES } from "../../contracts/provider_snapshot.js";
 import { createCanvasDragOverlay } from "./canvas_drag_overlay.js";
 import { clearCanvas, createCanvasRenderer } from "./canvas_renderer.js";
 import { createCanvasScenePainter } from "./canvas_scene_painter.js";
@@ -15,7 +16,8 @@ const LAYER_STYLE = Object.freeze({ display: "block", position: "absolute", inse
   pointerEvents: "none", transformOrigin: "0 0" });
 
 export function createCanvasViewportHost({ mountElement, viewportElement = mountElement, displayScene,
-  initialTransform = INITIAL_TRANSFORM, isCurrent = () => true, onContextLost, onError, onWarning, onPaintComplete }) {
+  initialTransform = INITIAL_TRANSFORM, readViewportRect = () => viewportElement.getBoundingClientRect(),
+  isCurrent = () => true, onContextLost, onError, onWarning, onPaintComplete }) {
   const document = mountElement.ownerDocument;
   const window = document.defaultView;
   const requestFrame = window.requestAnimationFrame.bind(window);
@@ -60,7 +62,7 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
   watchDpr();
   paint();
 
-  function getViewportRect() { return disposed ? null : viewportElement.getBoundingClientRect(); }
+  function getViewportRect() { return disposed ? null : readViewportRect(); }
   function plot() { return createViewportProjection(getViewportRect(), bounds, transform); }
   function paintIsCurrent() { return !disposed && !failed && (paintedView !== null || isCurrent()); }
 
@@ -259,6 +261,7 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
 
   return Object.freeze({
     backend: "canvas", mountElement, getViewportRect, getTransform: () => transform, matchesTransform, getSelection: selection.getSelection,
+    getMappingHighlights: () => new Map(disposed ? [] : compare?.mappingKinds),
     getContentBounds: () => disposed ? null : bounds, getMountIdentity: () => disposed ? null : mountElement,
     getPresentationElement: () => disposed ? null : mountElement, needsResizeRepaint: () => !disposed,
     isCompositedViewport: () => !disposed,
@@ -318,6 +321,8 @@ function normalizeTransform(value) {
     scale: Number.isFinite(scale) && scale > 0 ? scale : 1 });
 }
 
-function normalizeCompare({ matchedNodeIds, unmatchedNodeIds, matchedNetNames }) {
-  return { matchedNodeIds: new Set(matchedNodeIds), unmatchedNodeIds: new Set(unmatchedNodeIds), matchedNetNames: new Set(matchedNetNames) };
+function normalizeCompare({ matchedNodeIds, unmatchedNodeIds, matchedNetNames, mappingKinds }) {
+  const allowed = new Set(CELL_MAPPING_CHANGES);
+  return { matchedNodeIds: new Set(matchedNodeIds), unmatchedNodeIds: new Set(unmatchedNodeIds), matchedNetNames: new Set(matchedNetNames),
+    mappingKinds: new Map([...mappingKinds || []].filter(([id, kind]) => typeof id === "string" && allowed.has(kind))) };
 }

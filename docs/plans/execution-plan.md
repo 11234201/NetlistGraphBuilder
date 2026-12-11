@@ -13,6 +13,11 @@
 
 - WP-16 两轮独立检视与平台复验完成：单测3404通过/1跳过、mapped47/47/违规0、三规模基准routed、三宿主真实9stage、glibc2.17/CTest10/10与Tcl8.5/8.6快捷浏览器链、Windows隔离包/实际EXE均通过。继续WP-16b及WP-17开源Snapshot Compare；原始证据见阶段执行记录。
 
+- WP-16b 已提交 `61bfa645`；完整历史 Compare 已经实际 Yosys `proc@3 → abc@6` 验证，13 个结构映射组、2 个 restructured，保留原 SVG/Canvas/Tcl 链且不伪造 STA。WP-18 预留设计/DTO 契约已独立提交 `4be39cb8`，不代表运行时工具服务已交付。
+- WP-17 开源实现完成两轮独立检视修复。Node/Python/Native actual UI 各9阶段、Node从SVG/Canvas后端导出的4份独立SVG、默认AC-16 Node9阶段和glibc2.17/Windows最终平台包验证已通过；详细证据见[Phase 4–5执行记录](eda_platform_phase4_execution_2026_12.md)。
+- 最终完整单测按AGENTS远端容量例外在Windows完成：3538 tests/3521 pass/17 skip/0 fail，75.603s。Linux两轮3532 pass/1 fail/1 skip，唯一原Overview 50ms断言84.11ms；远端独立/固定CPU仍超限、同fixture本机cold23.165ms，服务器高竞争负载证据及原失败保留，未修改runtime/fixture/阈值。Linux平台特有测试已通过。
+- 最后清理诊断修复 4 项先红后绿，29/29＋view 9/9，通过旧 scope/once/取消/日志 sink 故障验证；最终三宿主各9/9。Windows full-node mapped 47/47、违规0，三规模各3轮 benchmark routed/违规0（423.0/1507.9/3583.2ms）；架构552/1524、文档1456 links均零违规/缺链。远程mapped 3项45s超时及Overview失败按容量例外原样保留。开源Phase4–5随本次WP-17提交签收，原生CMake维护测试在host Clang14＋GCC11标准库下保持原90/120s限制通过，兼容环境原超时记录保留；见阶段记录。
+
 ## 2026-11-12 UI 工作台改造
 
 当前用户授权按 [UI 工作台改造计划](ui_workbench_redesign.md) 持续完成 U0–U8。

@@ -83,6 +83,7 @@ export function createAppState(layoutPolicy) {
 export function createCompareState(syncSettings) {
   return Object.preventExtensions({
     active: false,
+    sourceBindings: null,
     leftModuleName: null,
     rightModuleName: null,
     occurrenceContexts: { left: null, right: null },
@@ -192,7 +193,8 @@ export function restoreModuleWorkspace(state, moduleName, restoreNavigation = (v
   return true;
 }
 
-export function saveCompareWorkspace(state) {
+export function saveCompareWorkspace(state, { pinned = false } = {}) {
+  if (pinned || Object.getOwnPropertyDescriptor(state.compare, "sourceBindings")?.value) return;
   const key = compareWorkspaceKey(state.compare.leftModuleName, state.compare.rightModuleName);
   if (!key) return;
   state.compareWorkspaces.set(key, cloneCompareAdjustments(state.compare));

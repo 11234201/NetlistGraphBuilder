@@ -29,7 +29,9 @@ import { createProviderSourceInspector } from "./provider_source_inspector.js";
 // by the composition root; peer actions are explicit, late-bound services.
 export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis,
   logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logFanoutInspectionFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue,
-  readProviderInspectionScope = () => null, reportProviderInspectionFailure, debugEditing = DISABLED_DEBUG_EDITING }) {
+  readProviderInspectionScope = () => null, readCompareSource = () => ({ modules: state.design?.modules }),
+  readProviderInspectionModules = side => readCompareSource(side).modules,
+  reportProviderInspectionFailure, debugEditing = DISABLED_DEBUG_EDITING }) {
   const { bindInstanceAdjustPanel, ...adjustActions } = createInspectorAdjustments({
     debugEditing, services, rerenderPreservingView,
     readMode: () => state.calibrationMode,
@@ -41,7 +43,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   const readFullGraph = (side) => side ? state.compare.fullGraphs[side] || state.compare.graphs[side] : state.fullGraph || state.graph;
   const readDisplayGraph = (side) => side ? state.compare.graphs[side] : state.graph;
   const providerInspection = createProviderSourceInspector({
-    query: createProviderSourceSnapshotQuery({ readModules: () => state.design?.modules, readScope: readProviderInspectionScope, readDisplayGraph }),
+    query: createProviderSourceSnapshotQuery({ readModules: readProviderInspectionModules, readScope: readProviderInspectionScope, readDisplayGraph }),
     readScope: readProviderInspectionScope, readDisplayGraph, readDetails: () => elements.details,
     reportFailure: reportProviderInspectionFailure, openInModule: openProjectedNode,
     onInspection: side => { inspectAnalysis?.(side, null); services.updateCellDefinitionControls(null); }
@@ -61,7 +63,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   const inspectFanout = createNetlistFanoutInspection({ readGraph: readFullGraph, readDisplayGraph,
     readHierarchyContext: currentHierarchyInspectionContext, reportFailure: logFanoutInspectionFailure });
   const inspectSelectedNode = (node, side = null) => inspectFanout(node, side) || inspectNetlistBusAdapter(readDisplayGraph(side), node) ||
-    inspectGraphNode(readFullGraph(side), node, { hierarchyContext: side ? null : currentHierarchyInspectionContext() });
+    inspectGraphNode(readFullGraph(side), node, { hierarchyContext: currentHierarchyInspectionContext(side) });
 
   function renderStats() {
     refreshAnalysis?.();
@@ -252,7 +254,13 @@ export function createInspectorController({ state, elements, services, netRoutin
     return true;
   }
 
-  function currentHierarchyInspectionContext() {
+  function currentHierarchyInspectionContext(side = null) {
+    if (side) {
+      const source = readCompareSource(side);
+      if (!source.scope) return null;
+      return { design: { modules: source.modules }, currentModule: source.modules.find(module => module.name === source.scope.moduleName),
+        rootModuleName: source.scope.rootModuleName, occurrencePath: source.scope.occurrencePath };
+    }
     return {
       design: state.design,
       currentModule: state.currentModule,
@@ -264,7 +272,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   function inspectionOptions(node, side = null) {
     const graph = side ? state.compare.fullGraphs?.[side] || state.compare.graphs?.[side] : state.fullGraph || state.graph;
     const moduleName = graph?.moduleName || state.currentModule?.name || "";
-    const occurrencePath = node.ref?.occurrencePath || (side ? [] : state.occurrenceContext?.occurrencePath || []);
+    const occurrencePath = node.ref?.occurrencePath || (side ? readCompareSource(side).scope?.occurrencePath || [] : state.occurrenceContext?.occurrencePath || []);
     return {
       identity: JSON.stringify([side || "single", moduleName, occurrencePath, node.kind, node.id]),
       label: node.label,

@@ -26,8 +26,11 @@ export function createSingleWorkspaceIdentity(state, cellLibrary = null, graph =
 }
 
 export function createCompareWorkspaceIdentity(state, cellLibrary = null, providerId = state.layoutProviderId) {
+  const bindings = Object.getOwnPropertyDescriptor(state.compare, "sourceBindings")?.value;
   return createWorkspaceArtifactKey({
     document: [state.document?.documentId || null, state.document?.sourceRevision || 0],
+    ...(bindings && { snapshots: ["left", "right"].map(side => [bindings[side].document.documentId,
+      bindings[side].document.sourceRevision, bindings[side].scope]) }),
     showPath: state.compare.showPath,
     modules: [state.compare.leftModuleName, state.compare.rightModuleName],
     occurrenceContexts: state.compare.occurrenceContexts || null,
@@ -44,7 +47,7 @@ export function createCompareWorkspaceIdentity(state, cellLibrary = null, provid
     connectionModes: ["left", "right"].map(side => comparePresentationPolicy(state, side).connectionMode),
     symbolGeometry: ["left", "right"].map(side => getNetlistSymbolGeometryKey(state.compare.graphs?.[side], comparePresentationPolicy(state, side))),
     timing: [
-      state.timing,
+      bindings ? null : state.timing,
       state.compare.sideTiming?.left || null,
       state.compare.sideTiming?.right || null,
       state.timingDisplayPolicy,

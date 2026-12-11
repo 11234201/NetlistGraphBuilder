@@ -1,11 +1,13 @@
 import { mergeImportedTiming } from "../domains/netlist/timing_import.js";
 
-export function createCompareSideTiming({ readCompare, elements, readTiming, renderCompareGraphs, renderStats, setStatus }) {
+export function createCompareSideTiming({ readCompare, elements, readTiming, renderCompareGraphs, renderStats, setStatus,
+  readSource = () => ({ pinned: false }) }) {
   function updateCompareSideStatus(side, module, status) {
     const compare = readCompare();
     const header = elements.compareMount.querySelector(`[data-compare-side="${side}"] > header`);
     if (!header) return;
-    const timingLabel = compare.sideTiming?.[side]
+    const source = readSource(side);
+    const timingLabel = source.pinned ? `rev ${source.scope.sourceRevision}${compare.sideTiming?.[side] ? " timing" : " · no timing"}` : compare.sideTiming?.[side]
       ? (compare.sideTimingLabels?.[side] || "timing override")
       : null;
     const base = `${side === "left" ? "A" : "B"} · ${module?.displayName || module?.name || side}`;
@@ -27,7 +29,7 @@ export function createCompareSideTiming({ readCompare, elements, readTiming, ren
       const sideTiming = compare.sideTiming?.[side];
       const label = compare.sideTimingLabels?.[side];
       if (statusEl) {
-        const shared = readTiming();
+        const shared = readSource(side).pinned ? null : readTiming();
         statusEl.textContent = sideTiming
           ? `${label || "override"} (${sideTiming.instanceCount})`
           : shared ? `shared (${shared.instanceCount})` : "none";

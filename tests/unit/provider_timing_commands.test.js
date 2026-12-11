@@ -62,7 +62,7 @@ function harness({ realExecution = false, vector = false } = {}) {
     h.services.workspaceJobs = jobs; h.services.workspaceExecution = createWorkspaceExecution({ jobs, artifacts });
     h.services.singleViewSession = { beginComputation: () => sessions.update("single:primary", () => ({})) };
     h.services.compareViewSessions = { beginComputation: side => sessions.update("compare:" + side, () => ({})) };
-    h.artifacts = artifacts; h.sessions = sessions;
+    h.artifacts = artifacts; h.sessions = sessions; h.documents = documents;
   }
   class HostElement {}
   h.targets = { mount: new HostElement(), leftMount: new HostElement(), rightMount: new HostElement() };
@@ -205,4 +205,56 @@ test("wrong document/root/occurrence scopes cancel normally and a wrong-design d
   const result = await h.commands.apply(bad, scope("left"));
   assert.equal(result.status, "failed"); assert.equal(result.error.code, "provider.invalid-dto"); assert.equal(h.state.compare.sideTiming.left, null);
   assert.equal(h.logs.length, 1); h.commands.dispose();
+});
+
+function independentSources(h) {
+  const bindings = {};
+  for (const [side, revision] of [["left", 1], ["right", 2]]) {
+    const document = createDocumentEnvelope({ documentId: "snapshot:" + side, domainId: "netlist", sourceRevision: revision,
+      model: { ...h.state.design, provider: { ...binding, sourceRevision: revision },
+        modules: h.state.design.modules.map(module => ({ ...module, providerBinding: { ...binding, sourceRevision: revision } })) } });
+    const scope = Object.freeze({ ...binding, sourceRevision: revision, moduleName: "top", rootModuleName: "top", occurrencePath: Object.freeze([]) });
+    bindings[side] = Object.freeze({ document, scope });
+    const graph = buildWorkspaceGraph(document.model.modules[0], { moduleLibrary: document.model.modules });
+    graph.nodes = graph.nodes.map((node, index) => ({ ...node, x: index * 100, y: 30, width: 40, height: 40 }));
+    for (const key of ["fullGraphs", "autoGraphs", "graphs"]) h.state.compare[key][side] = graph;
+    if (h.documents) {
+      h.documents.open(document); h.sessions.close("compare:" + side);
+      h.sessions.create({ sessionId: "compare:" + side, documentId: document.documentId, domainId: "netlist", unitId: "top" });
+    }
+  }
+  h.state.compare.sourceBindings = Object.freeze(bindings); h.state.compare.active = true;
+  return side => ({ ...scope(side), documentId: "snapshot:" + side, sourceRevision: side === "left" ? 1 : 2 });
+}
+
+test("real timing jobs use each same-name snapshot document/library and never borrow or replace Single source metrics", async () => {
+  const h = harness({ realExecution: true }), sideScope = independentSources(h), originalDocument = h.state.document, originalGraph = h.state.graph;
+  const singleTiming = h.state.timing = dataset();
+  for (const [side, revision] of [["left", 1], ["right", 2]]) {
+    assert.deepEqual(await h.commands.apply(dataset(revision), sideScope(side)), { status: "committed" });
+    assert.equal(h.state.compare.sideTiming[side].freshness.status, "fresh");
+    assert.equal(h.state.compare.sideTiming[side].providerBinding.sourceRevision, revision);
+    assert.equal(h.artifacts.get("compare:" + side, "provider-timing").context.documentId, "snapshot:" + side);
+  }
+  assert.equal(h.state.document, originalDocument); assert.equal(h.state.timing, singleTiming); assert.equal(h.state.graph, originalGraph);
+  assert.deepEqual(await h.commands.apply(dataset(2), { ...sideScope("right"), documentId: "snapshot:left" }), { status: "cancelled" });
+  assert.deepEqual(h.logs, []); h.commands.dispose();
+});
+
+test("snapshot source replacement cancels an older timing presentation and bad side bindings retain graph and original scoped diagnostic", async () => {
+  const h = harness({ realExecution: true }), sideScope = independentSources(h), graph = h.state.compare.graphs.right;
+  h.beforeInstall = () => {
+    const previous = h.state.compare.sourceBindings.right;
+    const document = createDocumentEnvelope(previous.document);
+    h.state.compare.sourceBindings = Object.freeze({ ...h.state.compare.sourceBindings, right: Object.freeze({ document, scope: previous.scope }) });
+  };
+  assert.deepEqual(await h.commands.apply(dataset(2), sideScope("right")), { status: "cancelled" });
+  assert.equal(h.state.compare.graphs.right, graph); assert.deepEqual(h.logs, []); h.beforeInstall = null;
+  const previous = h.state.compare.sourceBindings.right;
+  h.state.compare.sourceBindings = Object.freeze({ ...h.state.compare.sourceBindings, right: Object.freeze({ document: previous.document,
+    scope: { ...previous.scope, designId: "foreign" } }) });
+  const result = await h.commands.apply(dataset(2), sideScope("right"));
+  assert.equal(result.status, "failed"); assert.equal(result.error.code, "compare.snapshot-invalid");
+  assert.equal(h.logs.length, 1); assert.equal(h.logs[0].details.error, result.error); assert.equal(h.logs[0].details.documentId, "snapshot:right");
+  assert.equal(h.logs[0].details.documentRevision, 2); assert.equal(h.state.compare.graphs.right, graph); h.commands.dispose();
 });

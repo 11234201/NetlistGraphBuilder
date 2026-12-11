@@ -5,11 +5,14 @@ import { normalizeSingleViewMode } from "./singleViewMode.js";
 import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
 import { comparePresentationPolicies } from "./netlist_presentation_scope.js";
 import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
+import { normalizeSnapshotScope } from "../contracts/provider_snapshot.js";
 
 import { createHistoryOperations } from "../foundation/view_history.js";
 export { createViewHistory, DEFAULT_VIEW_HISTORY_LIMIT } from "../foundation/view_history.js";
 
-export function createViewHistoryEntry(state, metadata = {}, selectedObjectRef = null) {
+export function createViewHistoryEntry(state, metadata = {}, selectedObjectRef = null, snapshotScopes = null) {
+  const bindings = Object.getOwnPropertyDescriptor(state.compare || {}, "sourceBindings")?.value;
+  snapshotScopes ||= bindings && Object.fromEntries(["left", "right"].map(side => [side, bindings[side].scope]));
   const focusedRootNodeIds = normalizeFocusedRootNodeIds(
     state.focusedRootNodeIds,
     state.coneRootNodeId
@@ -41,6 +44,7 @@ export function createViewHistoryEntry(state, metadata = {}, selectedObjectRef =
     presentationPolicy: state.presentationPolicy ? { ...state.presentationPolicy } : null,
     overrides: snapshotOverrides(state),
     compare: state.compare?.active ? {
+      ...(snapshotScopes && { snapshotScopes }),
       showPath: { ...state.compare.showPath },
       presentationPolicies: comparePresentationPolicies(state),
       leftModuleName: state.compare.leftModuleName || null,
@@ -158,6 +162,8 @@ function cloneEntry(entry = {}) {
     presentationPolicy: entry.presentationPolicy ? { ...entry.presentationPolicy } : null,
     overrides: cloneOverrides(entry.overrides),
     compare: entry.compare ? {
+      ...(entry.compare.snapshotScopes && { snapshotScopes: Object.freeze(Object.fromEntries(["left", "right"]
+        .map(side => [side, normalizeSnapshotScope(entry.compare.snapshotScopes[side])]))) }),
       showPath: { ...entry.compare.showPath },
       ...(entry.compare.presentationPolicies ? { presentationPolicies: {
         left: { ...entry.compare.presentationPolicies.left }, right: { ...entry.compare.presentationPolicies.right }

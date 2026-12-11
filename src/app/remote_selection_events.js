@@ -9,17 +9,18 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
   const latest = new Map();
   const clear = () => { if (timer !== null) clock.clearTimeout(timer); timer = null; pending = null; ready = false; };
   const signature = session => JSON.stringify([session?.documentId, session?.unitId, session?.selectedObjectRef || null]);
-  const scopeKey = scope => JSON.stringify([scope.documentId, scope.sourceRevision, scope.documentVersion, scope.activeSide]);
-  function report(error, scope) {
+  const scopeKey = scope => JSON.stringify([scope.documentId, scope.sourceRevision, scope.documentVersion, scope.activeSide,
+    scope.sessionId, scope.moduleName, scope.occurrence, scope.pair]);
+  function report(error, scope, expectedKey = scopeKey(scope)) {
     if (disposed || error?.name === "AbortError" || error?.code === "CANCELLED") return;
-    try { if (scope.documentId && scopeKey(context()) !== scopeKey(scope)) return; }
+    try { if (scope.documentId && scopeKey(context()) !== expectedKey) return; }
     catch { /* A failing context query must not mask its original exception. */ }
-    const key = scopeKey(scope);
+    const key = expectedKey;
     if (failedScope === key) return;
     failedScope = key;
     try { logProcess?.("warning", "navigation", errorMessage(error), {
-      error, operation: "workbench.events", code: "events.disconnected",
-      documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page
+      operation: "workbench.events", code: "events.disconnected",
+      documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page, error
     }); } catch { /* Diagnostics cannot interrupt selection. */ }
   }
   async function flush() {
@@ -31,10 +32,10 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
       while (enabled && !disposed && ready && pending) {
         const item = pending; pending = null; ready = false;
         try {
-          if (scopeKey(context()) !== scopeKey(item.scope)) continue;
+          if (scopeKey(context()) !== item.key) continue;
           await publish(item.event);
-          if (failedScope === scopeKey(item.scope)) failedScope = null;
-        } catch (error) { report(error, item.scope); }
+          if (failedScope === item.key) failedScope = null;
+        } catch (error) { report(error, item.scope, item.key); }
       }
     } finally { inFlight = false; }
   }
@@ -60,7 +61,7 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
         scope.mode === "Compare" ? scope.pair?.[side === "A" ? 0 : 1] : scope.moduleName;
       if (unitId && next.unitId !== unitId) return;
       clear();
-      pending = { scope, sessionId: next.sessionId, event: { topic: "selection",
+      pending = { scope, key: scopeKey(scope), sessionId: next.sessionId, event: { topic: "selection",
         side, documentRevision: scope.sourceRevision, objectRef: next.selectedObjectRef || null,
         occurrencePath: next.selectedObjectRef?.occurrencePath || next.occurrencePath || [] } };
       timer = clock.setTimeout(() => { void flush(); }, 80);
