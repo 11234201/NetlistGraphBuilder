@@ -1,4 +1,4 @@
-import { inspectGraphNet, inspectGraphPortGroup } from "../analysis/graphInspector.js";
+import { inspectGraphNet, inspectGraphNode, inspectGraphPortGroup } from "../analysis/graphInspector.js";
 import { findGraphNodeById, findGraphNodeByName, findGraphSyntheticBusTrunk, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
 import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter_inspection.js";
 import { bindObjectDetailsPanel, renderObjectDetails } from "../ui/objectDetailsPanel.js";
@@ -10,6 +10,33 @@ import { writeProcessLogSafely } from "./processLog.js";
 export function findPositionedInspectionNode(displayGraph, node) {
   const displayed = findGraphNodeById(displayGraph, node?.id);
   return Number.isFinite(displayed?.width) && Number.isFinite(displayed?.height) ? displayed : null;
+}
+
+export function createNetlistFanoutInspection({ readGraph, readDisplayGraph, readHierarchyContext, reportFailure }) {
+  const reportedFailures = { single: new WeakMap(), left: new WeakMap(), right: new WeakMap() };
+  return function inspectFanout(node, side = null) {
+    if (node?.kind !== "hub") return null;
+    const displayed = readDisplayGraph(side);
+    const failures = reportedFailures[side || "single"];
+    const scope = displayed || node;
+    const options = { hierarchyContext: side ? null : readHierarchyContext() };
+    try {
+      const inspection = inspectGraphNode(displayed, node, options);
+      failures.get(scope)?.delete(node.id);
+      return inspection;
+    } catch (error) {
+      if (!failures.has(scope)) failures.set(scope, new Set());
+      if (!failures.get(scope).has(node.id)) {
+        failures.get(scope).add(node.id);
+        writeProcessLogSafely(reportFailure, {
+          operation: "netlist.inspector.fanout-hub", code: "netlist.fanout-hub-connections-unavailable",
+          side, moduleName: displayed?.moduleName, nodeId: node.id, netName: node.ref?.name, error,
+          outcome: "logical net connections retained"
+        });
+      }
+      return inspectGraphNet(readGraph(side), node.ref?.name, options);
+    }
+  };
 }
 
 export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDetails, readOptions, readHierarchyContext,

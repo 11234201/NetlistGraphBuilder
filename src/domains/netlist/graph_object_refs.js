@@ -11,7 +11,7 @@ export function graphNodeToObjectRef(node, { documentId, unitId }) {
     documentId,
     unitId,
     kind: node.kind,
-    localId: node.ref?.instance || node.ref?.name || node.ref?.localId || node.id,
+    localId: node.kind === "hub" ? node.ref?.localId || node.id : node.ref?.instance || node.ref?.name || node.ref?.localId || node.id,
     occurrencePath: node.ref?.occurrencePath
   });
 }
@@ -69,6 +69,13 @@ export function findGraphNodesByName(graph, kind, name, occurrencePath) {
   if (kind === "expression") {
     const node = findExpressionNode(graph, { kind, localId: name, occurrencePath });
     return node ? [node] : [];
+  }
+  if (kind === "hub") {
+    const hubs = graph.nodes.filter(node => node.kind === "hub" && occurrenceMatches(node.ref?.occurrencePath, occurrencePath));
+    const stable = hubs.filter(node => node.ref?.localId === name);
+    if (stable.length) return stable;
+    const byId = hubs.filter(node => node.id === name);
+    return byId.length ? byId : hubs.filter(node => !node.ref?.localId && node.ref?.name === name);
   }
   const accepts = nodeKind => kind === "port" ? ["input", "output"].includes(nodeKind) : nodeKind === kind;
   const exact = graph.nodes.filter(node => accepts(node.kind) && (

@@ -22,12 +22,15 @@ export function simplifyFanoutWithHubs(graph, options = {}) {
   for (const [index, fanoutEdges] of hubGroups.entries()) {
     const first = fanoutEdges[0];
     const hubId = `hub:${safeId(first.net)}:${index}`;
+    const occurrencePath = nodeById.get(first.source)?.ref?.occurrencePath;
     nodes.push({
       id: hubId,
       kind: "hub",
       label: first.label || first.net,
       title: "FANOUT",
-      ref: { name: first.net, fanout: fanoutEdges.length }
+      ref: { name: first.net, fanout: fanoutEdges.length,
+        localId: `fanout:${JSON.stringify([first.source, first.routingNet ?? first.net])}`,
+        ...(occurrencePath?.length ? { occurrencePath: [...occurrencePath] } : {}) }
     });
     edges.push({
       ...first,

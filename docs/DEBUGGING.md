@@ -139,6 +139,19 @@ node --test tests/unit/workspace_mount_capture.test.js tests/unit/canvas-resize-
 node --test tests/unit/history_commit_migration.test.js
 ```
 
+### fanout-inspection
+
+点击连接多个 Join 的 FANOUT 节点后 Connections 为空，检查 `graphInspector.js` 的 hub 邻接查询与 `netlist_object_inspection.js` 的 `createNetlistFanoutInspection`：hub 只存在于派生显示图，应从当前侧显示图读取上游驱动和下游 Join，不能在源图中查询 hub ID。连接按方向、引脚与线网分组，复用关联目标分页。
+
+同网多个驱动的 hub 误选、Cell spacing 调整后详情清空或历史恢复丢失选区，检查 `fanoutHub.js` 派生的稳定 `ref.localId` 与 occurrence、`graph_object_refs.js` / `compare_objects.js` 的身份查询和 Single bridge 的显示图选区投影。稳定身份按驱动节点及布线组区分，不能用 net 名或会随全图分组顺序变化的布局 ID 代替；旧布局 ID 保持兼容。`lostProjectedSelection` 由 Single/Compare 共用，在 hub 不再存在或 occurrence 改变后清除选区，不能误选复用旧布局 ID 的另一个 hub。
+
+显示查询异常由上述检查边界以 `netlist.inspector.fanout-hub` / `netlist.fanout-hub-connections-unavailable` 记录原异常并回退至源图逻辑端点；同一侧、显示图、hub 的连续失败去重，成功查询后解除去重。浏览器回归验证 Single/Compare 的 SVG/Canvas 点击、翻页、Join 定位，以及 Log 详情和 JSONL 导出。
+
+```sh
+node --test tests/unit/fanout_hub_inspection.test.js tests/unit/graph-inspector.test.js tests/unit/inspector-panel.test.js
+node tests/e2e/fanout_hub_inspection_e2e.mjs
+```
+
 ### process-log
 
 症状：详情/JSONL 丢异常上下文、重复记录或日志故障遮蔽原异常。拥有操作的边界传 `details.error`；`createProcessLog` 与 `sanitizeLogDetails` 拥有有界快照，`createProcessLogController` 拥有过滤、复制、导出和同一异常对象去重。`toJsonLines` 导出模型的同一脱敏内容；日志控制器不拥有业务状态。
@@ -169,6 +182,7 @@ node --test tests/unit/process-log.test.js tests/unit/process-log-controller.tes
 | import-lifecycle | `src/ui/quick_input_controller.js` | `createQuickInputController` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
 | render-generation | `src/render/renderGeneration.js` | `createRenderGeneration` | `tests/unit/render-generation.test.js`, `tests/unit/workbench-lifecycle.test.js` |
 | render-generation | `src/app/workspace_render_controller.js` | `createWorkspaceRenderController` | `tests/unit/render-generation.test.js`, `tests/unit/workbench-lifecycle.test.js` |
+| fanout-inspection | `src/app/netlist_object_inspection.js` | `createNetlistFanoutInspection` | `tests/unit/fanout_hub_inspection.test.js` |
 | history-restore | `src/app/history_controller.js` | `createHistoryController` | `tests/unit/history_commit_migration.test.js` |
 | history-restore | `src/app/state_commands_controller.js` | `createStateCommandsController` | `tests/unit/history_commit_migration.test.js` |
 | process-log | `src/app/processLog.js` | `createProcessLog` | `tests/unit/process-log.test.js`, `tests/unit/process-log-controller.test.js` |

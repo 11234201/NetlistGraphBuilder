@@ -19,14 +19,14 @@ import { inspectGraphNode } from "../analysis/graphInspector.js";
 import { renderAdjustPanel } from "../ui/adjustPanel.js";
 import { createInspectorAdjustments } from "./inspector_adjustments.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
-import { createNetlistNetInspection, createNetlistPortInspection, findPositionedInspectionNode } from "./netlist_object_inspection.js";
+import { createNetlistFanoutInspection, createNetlistNetInspection, createNetlistPortInspection, findPositionedInspectionNode } from "./netlist_object_inspection.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis,
-  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue, debugEditing = DISABLED_DEBUG_EDITING }) {
+  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logFanoutInspectionFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue, debugEditing = DISABLED_DEBUG_EDITING }) {
   const { bindInstanceAdjustPanel, ...adjustActions } = createInspectorAdjustments({
     debugEditing, services, rerenderPreservingView,
     readMode: () => state.calibrationMode,
@@ -48,7 +48,9 @@ export function createInspectorController({ state, elements, services, netRoutin
       services.updateCellDefinitionControls(null);
     },
     netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure });
-  const inspectSelectedNode = (node, side = null) => inspectNetlistBusAdapter(readDisplayGraph(side), node) ||
+  const inspectFanout = createNetlistFanoutInspection({ readGraph: readFullGraph, readDisplayGraph,
+    readHierarchyContext: currentHierarchyInspectionContext, reportFailure: logFanoutInspectionFailure });
+  const inspectSelectedNode = (node, side = null) => inspectFanout(node, side) || inspectNetlistBusAdapter(readDisplayGraph(side), node) ||
     inspectGraphNode(readFullGraph(side), node, { hierarchyContext: side ? null : currentHierarchyInspectionContext() });
 
   function renderStats() {

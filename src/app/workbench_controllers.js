@@ -314,6 +314,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
         "Bus adapter mapping unavailable for selected connection", details),
       logConnectionSummaryFailure: details => logInspectionWarning(state, services,
         "Connection summary unavailable for selected signal", details),
+      logFanoutInspectionFailure: details => logInspectionWarning(state, services,
+        "Fanout connections unavailable for selected node", details),
       logAdjustSizeFailure(side, nodeId, error) {
         const graph = side ? state.compare.graphs[side] : state.graph;
         writeProcessLogSafely(services.logProcess, "error", "layout", "Could not apply node size", {

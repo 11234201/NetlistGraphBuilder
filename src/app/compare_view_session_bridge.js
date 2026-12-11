@@ -1,4 +1,4 @@
-import { snapshotNavigationImport, resolveNavigationImport, projectNavigation, navigationGraph, importViewQuery, lostProjectedBusSelection } from "./view_navigation_import.js";
+import { snapshotNavigationImport, resolveNavigationImport, projectNavigation, navigationGraph, importViewQuery, lostProjectedSelection } from "./view_navigation_import.js";
 import { graphNodeToObjectRef, objectRefToNodeId as refToNodeId } from "../domains/netlist/graph_object_refs.js";
 import { createViewSessionStore } from "../application/view_session_store.js";
 import { createCommandBus } from "../application/command_bus.js";
@@ -175,7 +175,7 @@ export function createCompareViewSessionBridge({
     const graph = graphFor(side);
     const pending = pendingNavigation.get(side);
     if (!pending || !graph) {
-      const next = lostProjectedBusSelection(current.selectedObjectRef, previous, displayed)
+      const next = lostProjectedSelection(current.selectedObjectRef, previous, displayed)
         ? sessions.update(current.sessionId, () => ({ selectedObjectRef: null }), { invalidateComputation: false }) : current;
       project(side, next);
       return next;
@@ -251,7 +251,7 @@ export function createCompareViewSessionBridge({
     },
     objectRef(side, kind, localId) {
       const session = ensure(side);
-      const graph = state.compare.fullGraphs?.[side] || state.compare.graphs?.[side];
+      const graph = kind === "hub" ? state.compare.graphs?.[side] : state.compare.fullGraphs?.[side] || state.compare.graphs?.[side];
       if (kind === "net") {
         const netNode = findGraphNetNode(graph, localId);
         return createObjectRef({

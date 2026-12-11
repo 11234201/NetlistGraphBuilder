@@ -413,6 +413,8 @@ function uniqueNetEndpoints(endpoints) {
 }
 
 function getNodeConnections(graph, node) {
+  if (node.kind === "hub") return getHubConnections(graph, node);
+
   if (node.kind === "cell") {
     const endpoints = new Map();
     for (const endpoint of node.pinEndpoints || []) {
@@ -453,6 +455,28 @@ function getNodeConnections(graph, node) {
   }
 
   return [];
+}
+
+function getHubConnections(graph, node) {
+  const nodes = new Map((graph?.nodes || []).map(candidate => [candidate.id, candidate]));
+  const groups = new Map();
+  for (const edge of graph?.edges || []) {
+    const incoming = edge.target === node.id;
+    if (!incoming && edge.source !== node.id) continue;
+    const direction = incoming ? "input" : "output";
+    const pin = incoming ? edge.targetPin : edge.sourcePin;
+    const key = JSON.stringify([direction, pin, edge.net]);
+    if (!groups.has(key)) groups.set(key, { pin, direction, net: edge.label || edge.net,
+      netTarget: createNetTarget(edge.net, edge.label || edge.net), peerTargets: [] });
+    const peer = createNodeTarget(nodes.get(incoming ? edge.source : edge.target), incoming ? edge.sourcePin : edge.targetPin);
+    if (peer) groups.get(key).peerTargets.push(peer);
+  }
+  const compare = (left, right) => left < right ? -1 : left > right ? 1 : 0;
+  return [...groups.values()].sort((left, right) => compare(left.direction, right.direction) ||
+    compare(left.pin, right.pin) || compare(left.netTarget?.name, right.netTarget?.name)).map(row => {
+    const peerTargets = uniqueTargets(row.peerTargets.sort((left, right) => compare(left.id, right.id) || compare(left.label, right.label)));
+    return { ...row, peerTargets, peers: peerTargets.map(target => target.label).join(", ") || "-" };
+  });
 }
 
 function inspectPin(graph, node, pinName, netLabel, netName, direction) {

@@ -7,12 +7,13 @@ export function findCompareNode(graph, kind, name, portKind = null) {
     const node = findGraphNodeByName(graph, kind, name);
     return node?.busAdapter ? node : null;
   }
-  return ["cell", "expression", "port"].includes(kind) ? findGraphNodeByName(graph, kind === "port" && portKind ? portKind : kind, name) : null;
+  return ["cell", "expression", "port", "hub"].includes(kind) ? findGraphNodeByName(graph, kind === "port" && portKind ? portKind : kind, name) : null;
 }
 
 export function getCompareNodeSelectionKind(node) {
   if (node?.hierarchyRootModuleName && node.objectRef) return "cross-path";
   if (node?.busAdapter) return "wiring";
+  if (node?.kind === "hub") return "hub";
   return node?.kind === "cell" ? "cell" : "port";
 }
 
@@ -27,6 +28,7 @@ export function getCompareNodeName(node) {
     return null;
   }
   if (node.hierarchyRootModuleName && node.objectRef) return node.id;
+  if (node.kind === "hub") return node.ref?.localId || node.id;
   const expression = expressionObjectId(node);
   if (expression) return expression;
   return node.kind === "cell"

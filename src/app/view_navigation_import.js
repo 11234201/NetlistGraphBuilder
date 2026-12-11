@@ -84,11 +84,12 @@ export function projectNavigation(session, graph, pending = null) {
   };
 }
 
-export function lostProjectedBusSelection(selection, previous, displayed) {
+export function lostProjectedSelection(selection, previous, displayed) {
   if (!selection || !previous || !displayed || previous === displayed) return false;
   const isProjected = (graph) => {
     if (graph.moduleName && graph.moduleName !== selection.unitId) return false;
     if (selection.kind === "net") return Boolean(findGraphSyntheticBusTrunk(graph, selection.localId));
+    if (selection.kind === "hub") return Boolean(findGraphNodeByName(graph, "hub", selection.localId, selection.occurrencePath));
     return selection.kind === "wiring" &&
       Boolean(findGraphNodeByName(graph, "wiring", selection.localId, selection.occurrencePath)?.busAdapter);
   };
