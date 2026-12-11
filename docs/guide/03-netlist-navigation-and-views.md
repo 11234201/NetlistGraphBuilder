@@ -20,6 +20,15 @@
 
 当画布中的子模块实例（Hierarchical instance，简称 `hinst`）引用了当前网表中真实存在的 `module` 定义时，**双击该实例**即可直接钻取进入对应的子模块实例上下文。真实子模块的端口方向严格取自其自身 `module` 端口声明。
 
+### 沿引脚进入子层、沿端口返回父层
+
+- **双击子模块的具体引脚**：进入该实例，并选中、定位子模块内对应的端口及连接。双击实例本体则按模块钻取，不指定某个引脚。
+- **双击子模块画布中的端口**：返回父层，定位父实例的对应引脚及相连线网。仅按模块定义打开、存在多个父实例时，会弹出 `Choose a parent occurrence`，需选择实际实例；已在顶层时保持当前视图。
+- 目标模块较大时，先打开对应端口附近的 `Focused`，不强制绘制整图。Compare 中只切换发生双击的 A 或 B 侧，另一侧保留自己的模块与画布。
+- 没有模块定义的黑盒或无法证实的跨边界连接不会猜测目标；当前画布保留，可在 `Log` 查看 `hierarchy.pin-unresolved`。成功跳转记入视图历史，`Alt+Left` 可返回。
+
+**跟做：沿同一个引脚往返。** 打开 [`examples/module_hierarchy_demo.v`](../../examples/module_hierarchy_demo.v)，选择 `hierarchy_demo_top`。双击 `u_compute_left` 的输入引脚 `a`，应进入 `compute_cluster @ u_compute_left` 并选中端口 `a`；再双击该端口回到顶层，`u_compute_left` 的对应引脚和连接保持选中。按 `Alt+Left` / `Alt+Right` 对照两个实例上下文。
+
 ### 统一视图历史（View History）
 
 上下文栏的 `←` / `→` 按钮（快捷键 `Ctrl+Z` / `Alt+Left` 后退，`Ctrl+Shift+Z` / `Ctrl+Y` / `Alt+Right` 前进）事务化记录并恢复以下状态：
@@ -97,7 +106,7 @@ endmodule
 ### 缩放、平移与居中
 
 - **滚轮缩放**：以鼠标指针为中心缩放画布。系统根据画布实际宽高动态提升超宽/超高图的最大放大倍率上限（保证典型 `220px` 宽度的单元可放大至约 `440px`）。
-- **拖拽平移**：在空白区域按住鼠标左键拖动；平移距离严格按 SVG 实际等比例换算。**拖拽平移不会取消当前已选中导线或单元的高亮**，方便沿长线网拖动追踪；单击空白处才清除选中。
+- **拖拽平移**：在空白区域按住鼠标左键拖动；SVG 与 Canvas 都按实际屏幕位移平移。**拖拽平移不会取消当前已选中导线或单元的高亮**，方便沿长线网拖动追踪；单击空白处才清除选中。
 - **低倍率细节隐藏（LOD）**：缩放倍率低于 `0.65` 时，自动暂时隐藏普通单元标题、引脚名、线网标签、单元元信息与时序文字；输入/输出端口名称继续显示，便于定位图的边界。放大后恢复细节；仅收起或恢复左右面板会保留当前缩放和细节状态。
 - **`Fit view`**：将当前 Single 图或 Compare A/B 两侧图完整适配至可视窗口中央。
 - **`Zoom to selection`（快捷键 `F`）**：
@@ -173,6 +182,8 @@ endmodule
 - 双击子模块实例进入该实例。Compare 模式在 `Overview` 旁选择 `A`、`B` 或 `Both`，再点击按钮切换相应画布。
 
 画布显示 `Partial` 时，可在 `Diagnostics` 或 `Log` 查看预算截断和未定义黑盒等原因。此时框图保留已确认的连接，逐条核对时可以使用 `Focused`。
+
+**跟做：先看层次，再进入实例。** 打开 [`examples/module_hierarchy_demo.v`](../../examples/module_hierarchy_demo.v)，在 `hierarchy_demo_top` 点击 `Overview`，核对 `u_compute_left`、`u_compute_right`、`u_io` 与 `u_diagnostic` 四个实例框。双击 `u_compute_left` 进入其独立实例上下文，再按 `Alt+Left` 返回框图。该示例的 `cycle_probe` 分支故意递归，用于演示层次展开保护；它不代表整幅设计已完成跨层连接证明。
 
 ### Focused（多根节点双向局部聚焦视图）
 

@@ -2,7 +2,7 @@
 
 > 返回 [完整使用教程目录](../USER_GUIDE.md) · 上一章：[7. AIG 工作区完整指南](07-aig-workspace.md)
 
-本章介绍通过 SSH 端口转发操作服务器文件与多页面工作台、交互式终端 REPL、183 条跨平台工作台命令、命令行启动参数、状态文件生命周期以及 EDA Tcl 辅助接口（`ngb.tcl`）。关于 Linux 单文件 `ngb` 的 CMake 构建与安装细节，请结合参阅 [Linux 单文件启动器指南](../LINUX_SINGLE_FILE_LAUNCHER.md)。
+本章介绍通过 SSH 端口转发操作服务器文件与多页面工作台、交互式终端 REPL、184 条跨平台工作台命令、命令行启动参数、状态文件生命周期以及 EDA Tcl 辅助接口（`ngb.tcl`）。关于 Linux 单文件 `ngb` 的 CMake 构建与安装细节，请结合参阅 [Linux 单文件启动器指南](../LINUX_SINGLE_FILE_LAUNCHER.md)。
 
 ---
 
@@ -35,7 +35,9 @@
 
 - 输入 `pages` 查看所有已连接页面（ID、名称、当前设计、模式与状态），用 `use p1` 切换当前终端的默认目标页。
 - 支持服务器路径 **Tab 补全**、引号包裹含空格路径、以及按 `↑` / `↓` 浏览最近 **100 条**命令历史（`text set` 与带 `--text` 的内联文本命令不写入历史）。
-- 输入 `commands --available` 查看当前页适用的命令，`commands` 列出全部 183 条命令与 5 个简写，`help <命令>`（如 `help fs`、`help timing show`）查看详细参数与示例。
+- 输入 `commands --available` 查看当前页适用的命令，`commands` 列出全部 184 条命令与 5 个简写，`help <命令>`（如 `help fs`、`help timing show`）查看详细参数与示例。
+
+5 个简写分别为 `pages` → `page list`、`use` → `page use`、`open` → `design open`、`add` → `design add`、`add-timing` → `timing add`。
 
 以下示例演示在两个浏览器标签页中分别操作网表与多份 AIG + Level（请将页号与路径替换为现场值）：
 
@@ -69,7 +71,7 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 --side B timing show a
 - **异步长任务**：大库导入、耗时分析或布局可加 `--async` 立即返回 `requestId`，随后用 `job status <ID>` 查询或 `job wait <ID>` 等待。`job cancel <ID>` 只取消尚未开始执行的作业；已开始的库扫描使用下文的 `liberty cancel`。
 - **等待时限**：默认等待回执 **90 秒**；`--timeout <毫秒>` 可延长本次等待。返回 `WAIT_TIMEOUT` 只表示终端等待结束，**不会取消后台任务**。保留回执中的 `requestId`，查询或继续等待同一任务，避免重复提交；浏览器目标页与连接应保持打开。
 - **多页与侧别**：单页连接时可省略 `--page`，多页时建议显式传 `--page <ID>`；Compare 模式下用 `--side A` 或 `--side B` 指定目标侧。
-- **183 条公开命令与 5 个简写**覆盖全部工作台操作：服务与页面管理（`page` / `job`）、服务器目录与导入导出（`fs` / `files` / `design` / `timing` / `aig` / `level` / `export` / `golden`）、模块与导航（`module` / `search` / `history` / `viewport` / `panel`）、视图与布局（`view` / `focused` / `layout` / `display` / `adjust` / `net`）、时序/库/配置（`liberty` / `cell-config`）、对比与分析（`compare` / `path` / `analysis` / `log` / `diagnostics`）。完整命令清单见 [`docs/plans/remote_workbench_commands.md`](../plans/remote_workbench_commands.md)。
+- **184 条公开命令与 5 个简写**覆盖全部工作台操作：服务与页面管理（`page` / `job`）、服务器目录与导入导出（`fs` / `files` / `design` / `timing` / `aig` / `level` / `export` / `golden`）、模块与导航（`module` / `hierarchy` / `search` / `history` / `viewport` / `panel`）、视图与布局（`view` / `focus` / `layout` / `display` / `adjust` / `net`）、时序/库/配置（`liberty` / `cell-config`）、对比与分析（`compare` / `path` / `analysis` / `log` / `diagnostics`）。完整参数与当前可用操作以运行中的 `commands` / `help` 为准。
 
 ### 选择和检查总线区间
 
@@ -94,6 +96,49 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 --json inspect connections 'net
 返回的 `selection` / `object` 对象也可作为 JSON 引用传回后续命令。引用携带的文档、版本、模块、层次 occurrence 和侧别用于校验所属工作区；切换设计或模块后应重新查询。过期引用返回 `STALE_REFERENCE`，不存在或与当前连接无匹配的范围返回 `OBJECT_NOT_FOUND`；被拒绝的 `selection set` 保留原选区。查询结果按现有连接的重叠区间返回，不能用查询成功替代完整声明范围校验。
 
 **可以检查区间，不代表可以单独关闭该区间的布线。** `net route <net> <on|off>` 只接受当前完整图中的实际 net。上例的 `a[7:4]` 是可检查的组合区间；执行 `net route 'a[7:4]' off` 会返回 `INVALID_ARGUMENT`，不写入布线覆盖。需要关闭布线时，先从 `inspect connections` 或 Inspector 核对实际 net 名，不要把显示主干的合成 ID 或临时区间当作独立线网。失败回执与日志的检查方法见 [Process Log](09-logging-workflows-and-faq.md#91-浏览器-process-log-与-diagnostics)。
+
+### 层次总览、渲染后端与跨层路径
+
+先把下面的最小层次设计保存为服务器上的 `/work/run/hierarchy-demo.v`，或换成自己的多模块网表：
+
+```verilog
+module top(input a, output y);
+  wire middle;
+  child u_left(.a(a), .y(middle));
+  child u_right(.a(middle), .y(y));
+endmodule
+module child(input a, output y);
+  BUF_X1 gate0(.A(a), .Z(y));
+endmodule
+```
+
+在已配对页面的 `ngb>` 提示符执行：
+
+```text
+use p1
+design open /work/run/hierarchy-demo.v
+module open top
+display renderer canvas
+view mode hierarchy-overview
+viewport fit
+```
+
+总览显示当前模块的子模块实例与连线。`display renderer auto` 让工作台自动选择后端，`svg` 和 `canvas` 用于显式选择；切换后端保留当前阅读位置，独立 `export svg` 仍输出 SVG。Compare 已 Apply 后，`view mode hierarchy-overview --side A` 只切换 A；省略侧别会切换两侧。叶模块不支持层次总览。普通 Whole 视图使用 `view whole`。
+
+在浏览器中双击子模块的引脚可进入该实例并选中对应端口；双击内部端口可返回父实例并选中原引脚。多个父 occurrence 需要先选择实际实例；缺少模块定义的黑盒保留当前画布，并在 Process Log 记录 `hierarchy.pin-unresolved` warning。Compare 内的引脚跳转只改变被操作的一侧；Back/Forward 可恢复导航。
+
+回到 `top` 后，下面的命令跨 `u_left`、`u_right` 追踪 `a` 到 `y`：
+
+```text
+module open top
+path find top/ --cross-hierarchy
+path add start top/a
+path add end top/y
+path apply --cross-hierarchy
+path report boundaries
+```
+
+`path find` 返回可用的层次端点；实际设计应使用它返回的端点键，保留完整 occurrence 路径以区分重复实例。`path draft` 查看当前草稿；已有端点时先用 `path remove start <端点>` / `path remove end <端点>` 移除，再添加新端点。`path apply --local` 切回当前模块范围，两种 scope 选项不能同时使用。Compare 的 `path` 命令可加 `--side A` / `--side B`。路径状态为 `no-path` 时表示没有符合查询的路径；部分结果、取消和真实失败应结合回执与 [Process Log](09-logging-workflows-and-faq.md) 区分，不能把任何非完整结果都当作成功。
 
 ### Liberty 大库加载与取消
 
@@ -203,7 +248,38 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 
 ## 8.5 EDA Tcl 辅助接口（`ngb.tcl`）
 
-仓库的 `tools/eda/ngb.tcl` 提供可复用 Tcl 封装。Windows 离线包将它放在根目录，Linux v1.8.3 归档保留 `tools/eda/ngb.tcl`；经 CMake 默认安装后位于 `<安装前缀>/share/netlist_graph_builder/ngb.tcl`。该封装提供五个公共过程：
+仓库的 `tools/eda/ngb.tcl` 提供 Tcl 8.5+ 封装，无需 Tcllib。Windows 离线包将它放在根目录，Linux 发行归档保留 `tools/eda/ngb.tcl`；经 CMake 默认安装后位于 `<安装前缀>/share/netlist_graph_builder/ngb.tcl`。先选用下面的 EDA shell 快捷接口，或用后面的底层接口显式管理多个会话。
+
+### 在 EDA shell 中启动并操作工作台
+
+```tcl
+source /opt/eda/share/netlist_graph_builder/ngb.tcl
+::ngb::ExportShellCommands
+gui_start -binary /opt/eda/bin/ngb -netlist /work/run/hierarchy-demo.v -module top
+# 在浏览器打开返回的配对 URL；SSH 场景先转发其中的监听端口。
+gui_open_module top
+gui_focus u_left -fanin 1 -fanout 2
+gui_load_timing /work/run/top.rpt
+set selected [gui_get_selection -type instance]
+gui_show_path -from {top/a} -to {top/y} -cross_hier
+# 全部操作完成后关闭服务：
+gui_stop
+```
+
+示例沿用上文层次设计；`gui_load_timing` 的报告需换成自己的文件，无时序报告时可省略该行。`gui_start` 返回配对 URL，检测 SSH 或 Linux 无 `DISPLAY` 时打印地址供本地浏览器打开。`-headless 0|1` 可覆盖检测，`-state <路径>` 可指定会话文件；重复启动同一受管理会话会返回现有地址，`-replace 1` 请求安全替换。
+
+| 快捷接口 | 用法 |
+| --- | --- |
+| `gui_start` / `gui_stop` | 启动或停止默认会话 |
+| `gui_open_module <模块>` | 打开模块 |
+| `gui_focus <实例或net> -fanin N -fanout N` | 替换 Focused 根并设置扩展深度 |
+| `gui_show_path -from <列表> -to <列表> ?-cross_hier?` | 设置并应用路径查询；省略 `-cross_hier` 使用当前模块范围 |
+| `gui_load_timing <文件>` | 加载时序报告 |
+| `gui_get_selection ?-type instance|net|port? ?-raw?` | 返回规范对象名列表；`-raw` 返回完整 Tcl 字典回执 |
+
+`ExportShellCommands` 遇到已有同名全局命令会返回 `NGB COMMAND_EXISTS`；此时直接使用 `::ngb::gui_start` 等带命名空间的过程。更细的操作继续通过 `::ngb::Cmd $::ngb::defaultState ...` 调用，例如 `::ngb::Cmd $::ngb::defaultState display renderer svg`。多页时先用该接口执行 `page use p1`，或在每条底层命令显式传 `--page`。
+
+### 显式管理状态文件的底层接口
 
 | Tcl 过程 | 作用 |
 | --- | --- |
@@ -233,6 +309,19 @@ set reply [::ngb::Cmd $state --page p1 design add {/work/run/macro cells.v}]
 `golden save <输出>` 在普通页面保存恢复所需的精简 Golden。需要导线几何、完整差异、质量比较和 SVG 快照时，使用 `golden save <输出> --diagnostics`；目标页面必须已显式开启 `debug=1`，否则返回 `DEBUG_REQUIRED`，不会生成诊断文件。该选项无需开启 Adjust，也不会改变普通保存的默认行为。两种 Golden 都写出实际布局策略（含 topPadding=0），不保存相机，加载后 Fit；均可由普通页面加载，旧 v1～v5 完整存档继续兼容。
 
 `layout spacing` 仅接受 `--cell <值>`；已移除无实际路由消费者的 `--wire`。
+
+例如，在已开启 `debug=1` 的目标页执行以下步骤，将示例的 `u_left` 移到负坐标，再检查 camera 和日志：
+
+```text
+use p1
+adjust mode on
+adjust move cell:u_left -240 -160
+viewport fit
+viewport get
+log list --level error
+```
+
+移动使用现有网格及引脚吸附规则，最终坐标可能有小幅吸附。若命令失败，从 `log list` 回执取条目序号执行 `log detail <序号>`，核对该请求的 operation、requestId、文档/side 及 `error`；用 `log export /work/run/ngb-errors.jsonl` 保存同一份诊断。重新加载 Debug 页面后页号可能改变，先用 `pages` 确认目标页。
 
 Netlist 的 `design open` 或文本替换加载把兼容留白 topPadding 归零，保留 Cell spacing 等有效偏好；实际 `design add` 和 Compare A/B 追加继续保留当前 p，模块切换、Focused、Compare 与 Reset 也不重置它。启动时指定 moduleName 只是导航目标，不是恢复旧会话的请求。旧 Session/Golden 缺策略或 padding 时补旧 160，显式值仍按旧转换和 0～800 范围处理。新会话和两种 Golden 明确写实际 p；没有新增 padding 命令或控件，Debug 门禁不变。
 

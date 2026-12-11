@@ -39,6 +39,7 @@ SVG 和 Canvas 使用同一内容范围，范围可以带负坐标，并包括�
 
 ### `Settings → Display`
 
+- **`Renderer`**：选择 `Auto`（默认）、`SVG` 或 `Canvas 2D`，只改变绘制后端，不改变布局引擎。`Auto` 在 Whole 视图超过 2000 个节点或 15000 条走线段时选择 Canvas，其余使用 SVG；Focused、Hierarchy Overview 和 Show Path 在 Auto 下仍使用 SVG，可手动指定 Canvas。Single 与 Compare 共用本页选择，Auto 可按 A/B 各自规模选择不同后端。
 - **`Show aliases`**：默认关闭，系统自动折叠纯 `assign` 连续赋值别名链以减少冗余节点；勾选后显式展示 `assign` 别名结构（显式例化的物理 `BUF` 单元始终作为真实单元保留，不会被当作别名折叠）。
 - **`Fanout hubs`**：默认开启；对扇出负载数 `≥ 8` 的同源线网自动插入共享中继节点（hub），大幅减少长距离平行干线；取消勾选则逐一展开原始分支。
 - **`Connections`**：默认 `Buses` 将连续多位连接合并为总线，保留切片、拼接和复制的位序，并按需显示抽头和汇合点；`Bits` 显示逐位连接，受连接细节预算限制。大宽度连接优先使用 `Buses`，预算或不完整连接提示可在 `Log` 查看。
@@ -56,6 +57,10 @@ SVG 和 Canvas 使用同一内容范围，范围可以带负坐标，并包括�
 3. 用顶部 `←` / `→` 或 `Ctrl+Z` / `Ctrl+Y` 撤销、恢复显示切换。源对象的选区按源身份保留；仅属于某种显示模式的抽头、汇合点或派生干线消失后，选区可能清除。
 
 `Gate symbols` 是 Single 与 Compare 共享偏好；`Connections` 分别保留 Single 和 Compare 的选择。在 Compare 中修改 `Connections` 会同时应用于 A/B，返回 Single 后使用原来的 Single 模式。切换时先准备完整新画布，Compare 两侧一起更新；若切换失败或被新操作取消，保留原画布与已生效设置，实际失败原因见 `Log`。
+
+**核对两种渲染后端。** 打开一个网表，选中单元并放大到可阅读尺寸，在 `Renderer` 中依次选择 `SVG`、`Canvas 2D`，检查选区、引脚、标签和阅读位置保持对应。可继续用滚轮、空白拖动、搜索定位与 Inspector 追踪；两种后端都支持 SVG 导出。Canvas 不可用或绘制失败时会尝试 SVG 回退，原因记录在 `Log` 的 Render 条目；若回退也失败，需查看对应错误详情。
+
+Renderer 选择仅用于当前页面，不写入 Session 或 Golden。需要重载后固定后端时，可在 URL 加入 `?renderer=canvas` 或 `?renderer=svg`；已有查询参数则用 `&renderer=…`。例如调试页面可使用 `?debug=1&renderer=canvas`。Canvas 的可见区域绘制不等于裁剪设计，完整内容仍可搜索、定位和导出。
 
 ### 渐进式渲染与分组折叠退役说明
 
@@ -105,7 +110,7 @@ SVG 和 Canvas 使用同一内容范围，范围可以带负坐标，并包括�
 
 ### 导出独立 SVG（`File → Export SVG`）
 
-Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focused 局部图）导出为自包含 `.svg` 文件，内嵌完整导线、接点或跨线装饰、标签、时序徽标与 CSS 样式，离线可用。导出使用当前 `Connections`、`Gate symbols` 和时序显示策略。Compare 模式下可在 `Show Path → Path information` 中导出所选 A 侧或 B 侧的 SVG。
+Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focused 局部图）导出为自包含 `.svg` 文件，内嵌完整导线、接点或跨线装饰、标签、时序徽标与 CSS 样式，离线可用。导出使用当前 `Connections`、`Gate symbols` 和时序显示策略；即使当前使用 Canvas，也导出完整矢量 SVG，包含负坐标内容，不受当前窗口、平移或缩放裁剪。Compare 模式下可在 `Show Path → Path information` 中导出所选 A 侧或 B 侧的 SVG。
 
 ### Layout Golden 保存与加载
 
@@ -133,7 +138,9 @@ Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focus
 
 新会话同样明确保存实际 topPadding，避免旧工作区的 160/800 在刷新后被新默认 0 覆盖。新设计替换后的会话保存 0；追加、Reset 或 Focused/Compare 操作后保存仍在使用的值。旧留白兼容不改变 Debug 门禁，也不授予编辑能力。
 
-会话和视图历史同时保存相机的参考范围。换窗口尺寸恢复时保持中心世界点与实际阅读倍率；旧档缺少参考范围时沿旧坐标约定解释。损坏或未知版本的相机参考只让画面 Fit，其它有效网表状态继续恢复，可在 `Log` 的 `viewport.frame-invalid` 记录查看原因。Golden 仍在加载成功后 Fit，不保存 camera。
+会话和视图历史同时保存相机的参考范围。同尺寸恢复时保持原屏幕映射；换窗口尺寸恢复时保持中心世界点与实际阅读倍率，边缘可见内容随窗口大小改变。旧档缺少参考范围时沿旧坐标约定解释。损坏或未知版本的相机参考只让画面 Fit，其它有效网表状态继续恢复，可在 `Log` 的 `viewport.frame-invalid` 记录查看原因。Golden 仍在加载成功后 Fit，不保存 camera。
+
+**核对升级后的恢复。** 在 Single 中搜索并选中一个单元，放大、平移后刷新同一标签页，核对当前选区与阅读位置；再调整窗口大小后刷新，检查中心对象与阅读倍率。随后保存 Golden、改变视图并加载该文件：它恢复保存的工作区和有效几何后 Fit，而不是恢复刚才的相机。若要开始无旧版顶部留白的新工作区，用 `Open design…` 或粘贴替换设计；`Add design file(s)…` 继续沿用已有工作区策略。
 
 ---
 

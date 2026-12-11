@@ -12,7 +12,7 @@
 
 **典型适用场景**：
 
-- 在缺乏 Liberty（`.lib`）库文件或商业 EDA 环境的条件下，直接解析综合（Synthesis）、重综合（Resyn）或 ECO 后的门级结构化 Verilog，自动推断常见逻辑门类型与引脚方向，生成交互式正交 SVG 原理图。
+- 在缺乏 Liberty（`.lib`）库文件或商业 EDA 环境的条件下，直接解析综合（Synthesis）、重综合（Resyn）或 ECO 后的门级结构化 Verilog，自动推断常见逻辑门类型与引脚方向，以 SVG 或 Canvas 2D 浏览正交原理图。
 - 通过 `Buses` / `Bits` 检查切片、拼接、复制及参数连接的位序，在 Inspector 核对表达式与已验证算子的来源、端口角色和位宽；练习见 [第 3 章](03-netlist-navigation-and-views.md)。
 - 阅读受限 `always` / `always_ff` / `always_comb` 的向量寄存器、复位、使能与组合选择逻辑；可粘贴练习和不支持的语法见 [第 2 章](02-import-and-libraries.md#受限-rtl-过程)。
 - 从关键单元、线网或输出端口出发，向前（Fanin）、向后（Fanout）追踪指定层数的逻辑锥（Logic Cone），或用 `Show Path` 查看任意起点与终点间的逻辑路径及最短/最长逻辑级数。
@@ -33,7 +33,9 @@
 
 ## 1.2 运行方式
 
-仓库提供通用源码单入口（`./ngb` / `.\ngb.cmd`）以及四种底层运行时启动器（Windows 离线版、Linux 单文件 `ngb`、Node.js、Python 3），均共享同一套命令行参数与 183 条远程工作台命令，详见 [8. SSH 远程工作台与 EDA 集成](08-remote-workbench-and-eda.md) 与 [通用源码启动入口](../UNIVERSAL_LAUNCHER.md)。
+本教程对应源码 `v1.9.0`；以下已发布二进制下载仍为 `v1.8.3`，未包含 Canvas 2D、层次概览、跨层路径和四象限画布等本次新增能力。体验这些功能请使用 `v1.9.0` 源码入口或从该版本源码重新构建，不要只替换旧 Linux 单文件旁边的网页文件。
+
+仓库提供通用源码单入口（`./ngb` / `.\ngb.cmd`）以及四种底层运行时启动器（Windows 离线版、Linux 单文件 `ngb`、Node.js、Python 3），均共享同一套命令行参数与 184 条远程工作台命令，详见 [8. SSH 远程工作台与 EDA 集成](08-remote-workbench-and-eda.md) 与 [通用源码启动入口](../UNIVERSAL_LAUNCHER.md)。
 
 ### 通用源码单入口（推荐，无需 npm）
 
@@ -88,6 +90,7 @@ chmod +x ngb
 2. 停止旧服务。Windows 完整解压新 ZIP，Linux 使用新包内的 `ngb`，不要将不同版本的启动器与资源混用。
 3. 重新启动后访问终端给出的实际 URL，并刷新或重新配对旧页面。面板偏好按浏览器与站点地址（含端口）隔离，Liberty 库需重新加载。
 4. 在 `Settings → Layout` 检查当前引擎：旧 Simple 首选项迁移到 AnchorLayered；旧 Golden 几何恢复与连接模式说明见 [第 4 章](04-layout-routing-and-adjust.md#46-导出-svglayout-golden-与状态恢复)。
+5. 升级到 v1.9.0 后，新网表不再预留顶部编辑空间，旧 Session/Golden 的既有坐标仍按兼容规则恢复；普通页面不会从存档恢复编辑权限。需要手工编辑时，显式在 URL 加 `?debug=1`（已有参数则追加 `&debug=1`）并重新加载，再点击 `Debug: Adjust`。
 
 ### 直接指定 Node.js 或 Python 3 后端
 
@@ -116,7 +119,7 @@ python3 -u tools/serve.py
   - 全局 `Search` 框、当前源徽标（`Sample` 或文件名）、同页多份 AIG 图选择器（`Active AIG graph`）、配对页号（如 `p1`）、`Compare` / `Single` 切换按钮与 `?` 帮助弹窗。
 - **上下文工具栏（Contextbar）**：
   - 左侧 `Navigator` 显隐开关、视图历史 `←` / `→` 按钮、当前模块/实例路径标题与视图模式徽标。
-  - `Whole` / `Focused` 切换、`Show Path` 开关、`Fit view`；显式开启 Debug 后才显示 `Debug: Adjust`。
+  - `Whole` / `Focused` / `Overview` 切换、`Show Path` 开关、`Fit view`；`Overview` 适用于含已定义子模块的网表，Compare 可选 A/B/Both。显式开启 Debug 后才显示 `Debug: Adjust`。
   - 右侧当前选中对象摘要（点击可快速展开 Inspector）与 `Inspector` 显隐开关。
 - **条件工具栏（画布上方）**：
   - Compare 模式下显示 A/B 配置行（模块选择器、`A files` / `B files`、`Apply`、`Split`、`Sync & cone`）。
@@ -129,7 +132,7 @@ python3 -u tools/serve.py
   - 顶部固定展示对象摘要（完整名称、复制按钮、Single / Compare A/B 来源），并提供 `Zoom to selection`、`Add to Focused`、`Replace roots` 及 Show Path 快捷添加按钮。
   - 网表模式默认四页签：`Connections`、`Attributes`、`Analysis`、`Timing`；Debug Adjust 开启后追加 `Adjust`；底部 `Edit cell type…` 打开类型级 `Cell Config` 编辑器。
   - AIG 模式三页签：`Connections`、`Analysis`、`Source`。
-- **中央主画布**：渲染当前模块的交互式 SVG 原理图，或在 Compare 模式下分屏展示 A/B 两侧画布。
+- **中央主画布**：通过 `Settings → Display → Renderer` 以 `Auto`、`SVG` 或 `Canvas 2D` 显示网表，Compare 分屏展示 A/B 两侧；AIG 使用 SVG。切换渲染后端不更改网表连接，Canvas 下仍可导出 SVG。
 - **底部状态栏**：显示最新操作状态、当前布局 provider，以及带计数的 `Diagnostics` 与 `Log` 抽屉开关。
 
 **交互细节**：所有下拉菜单均可再次点击、点击外部或按 `Esc` 收起；长名称支持完整查看与复制，宽时序表仅在表内横向滚动。

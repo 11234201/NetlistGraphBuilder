@@ -33,6 +33,8 @@
 
 时序 JSON 的 `paths` 列表可在 Path 面板的 **STA critical paths** 下开启路径图。**Open path schematic** 沿报告的有序途经点约束查询。格式见 [Timing Log 规范](../design/timing_format_spec.md)。跨层报告显示连接状态与未解析边界，距离范围留空。遇到方向不明的黑盒或查询预算时，结果标记为 **Partial**，Process Log 记录 `show-path.cross-hierarchy`。路径确实不连通时显示 **No path**。
 
+跨层查询使用完整实例路径区分重复模块，按已证实的端口映射进入模块内部；当前模块查询则把子模块实例作为一个结构节点。两种查询的范围与级数含义不同，不能把跨层报告中的空距离当作 0 级。查询失败保留原画布；取消或被后续操作替代的查询不会提交迟到结果。
+
 ### 当前模块与 AIG 路径
 
 点击 **`Apply`** 后，系统按端点组合执行路径提取，成功后自动打开 `Path information` 宽报告窗口：
@@ -107,6 +109,26 @@ Netlist 使用与绘图共享解析的引脚方向和实际连接。每个实例
 2. 打开 `Show Path`，将 cell `_203_` 加入 `Ends`，留空 `Starts` 并点击 `Apply`。
 3. 回溯应贯穿 `_201_`、`_202_`、`_162_`，继续追踪到当前层级的实际源端；路径经过寄存器、黑盒或 module 实例时也继续贯穿。
 4. 分别将 End 替换为 pin `_203_.ZN` 和 net `fanout_comb[0]`，路径成员和自动起点的级数应与选择 cell 时一致。
+
+### 示例 4：按实际实例追踪跨层路径
+
+通过 `File → Netlist + Timing → Paste netlist…` 导入下例，无需 Liberty：
+
+```verilog
+module hierarchy_path_walk(input a, output left_y, right_y);
+  path_leaf u_left(.a(a), .y(left_y));
+  path_leaf u_right(.a(a), .y(right_y));
+endmodule
+module path_leaf(input a, output y);
+  BUF_X1 u_buf(.A(a), .Z(y));
+endmodule
+```
+
+1. 选择顶层 `hierarchy_path_walk`，打开 Show Path 并勾选 `Across hierarchy`。
+2. 搜索完整端口名 `hierarchy_path_walk/a` 并加入 Starts；搜索 `hierarchy_path_walk/left_y` 并加入 Ends，再 Apply。
+3. 核对路径图只包含 `u_left` 分组中的 `u_buf`，报告关注已确认的连接与边界，跨层距离列留空。
+4. 选中 `u_buf`，在 Inspector 点击 `Open in module`，核对上下文为 `path_leaf @ u_left`，再按 `Alt+Left` 返回。重新编辑查询，把 `hierarchy_path_walk/right_y` 作为另一个 End 后 Apply，图中应出现 `u_left`、`u_right` 两个分组；两个 `u_buf` 属于不同实例。
+5. 从 Path information 导出 SVG，检查实例分组和查询摘要。也可在 `Settings → Display → Renderer` 手动切换 Canvas，继续定位同一来源对象；Auto 下此类路径图使用 SVG。
 
 ---
 

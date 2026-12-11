@@ -134,6 +134,7 @@ A/B 身份始终稳定：A 位于左侧（或上方），B 位于右侧（或下
 
 - **`Settings → Display → Connections`**：在 Compare 中选择 `Buses` 或 `Bits`，会同时更新 A/B 两侧；此设置与 Single 独立保存。例如先在 Single 使用 `Buses`，进入 Compare 改成 `Bits`，返回 Single 仍为 `Buses`，再次进入 Compare 则继续使用 `Bits`。
 - **`Gate symbols`**：Single 与 Compare 共享。涉及普通 MUX 选择端换边时，按当前引擎同步更新实际测量与导线，两侧准备完成后一起显示；失败时保留旧画布和原设置。
+- **`Renderer`**：当前页面共用 `Auto` / `SVG` / `Canvas 2D` 选择；Auto 按每侧的视图与规模分别决定后端，因此 A/B 可以使用不同后端。两侧仍各自保留选区和相机，切换后端不改模块配对或布局引擎，详见 [4.3](04-layout-routing-and-adjust.md#43-显示选项与大图渲染策略)。
 - **历史与刷新**：顶部 `←` / `→` 或 `Ctrl+Z` / `Ctrl+Y` 可撤销和恢复连接/符号切换；刷新通常先恢复 Single，再进入 Compare 时恢复保存的 Compare 连接模式。显示模式改变不合并两侧各自的时序数据，范围匹配仍受上述源身份与作用域规则约束。
 - **Golden**：只保存 Single 工作区，包含其连接与符号模式；在 Compare 中 `Load Golden…` 会退出对比后恢复对应 Single。若要保存某一对比侧当前的显示结果，使用该侧 `Path information → Export SVG`。步骤与旧版坐标迁移见 [第 4 章](04-layout-routing-and-adjust.md#46-导出-svglayout-golden-与状态恢复)。
 
@@ -143,6 +144,14 @@ A/B 身份始终稳定：A 位于左侧（或上方），B 位于右侧（或下
 - **`Sync & cone → Sync pan / zoom`**（默认开启）：平移时两侧移动相同屏幕像素，缩放时使用相同倍率比例，指针按各容器中的相对位置对应；工具栏缩放用各侧中心。任一侧到缩放边界时两侧共同停止该方向，`Fit view` 分别适配各侧内容。两侧保留自己的阅读位置；取消勾选后独立操作。
 - **`Sync & cone → Center match on click`**（默认开启）：在一侧单击端口、cell 或 net 时，另一侧自动将当前图中的同名对象居中；关闭后仅高亮对侧同名对象而不移动对侧视口。
 - **`Fit view`**：同时将 A/B 两侧画布适配至各自可视窗口。
+
+### Compare 搜索与层次导航
+
+顶部 Search 在 Compare 中仅检索已经 `Apply` 的 A/B 模块，结果标明所属侧。选择结果会在对应侧定位；目标未绘制时，在该侧扩展或建立 Focused。修改 A/B 下拉框但尚未 Apply 时，搜索仍属于原配对；应用新配对后应重新搜索，避免按旧结果理解当前画布。
+
+`Overview` 旁可选择 `A`、`B` 或 `Both`，只切换指定侧的层次框图。双击子模块引脚进入、双击端口返回父层也只作用于操作侧，另一侧保留原模块与阅读位置；父实例不唯一时需显式选择实例。步骤见 [3.1](03-netlist-navigation-and-views.md#31-模块选择与层次树导航)。
+
+**跟做：核对同名端口与两侧阅读位置。** 打开 [`examples/two_equivalent_style_modules.v`](../../examples/two_equivalent_style_modules.v)，将 A 设为 `compare_demo`、B 设为 `compare_demo_Flex` 并 Apply。搜索 `y`，分别激活 A/B 端口结果，核对 Inspector 的来源。开启 `Sync pan / zoom` 后拖动和缩放一侧，再切换 SVG / Canvas，检查两侧各自的阅读位置；用 `Fit view` 才分别重新适配内容。该练习只核对交互与结构提示，不构成等价证明。
 
 ### 跨侧联动与启发式结构差异高亮
 

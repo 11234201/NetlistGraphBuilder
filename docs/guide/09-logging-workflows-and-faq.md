@@ -163,6 +163,17 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 
 ### 界面、恢复与安全
 
+- **选择 Canvas 2D 后变回 SVG，如何判断是否失败？**
+  `Auto` 会按当前图选择后端；显式 Canvas 遇到上下文丢失、准备或绘制失败时也可能回退 SVG。先核对 `Settings → Display → Renderer`，再在 `Log` 查看 `render.canvas-context-lost`、`render.canvas-prepare-failed` 或 `render.canvas-paint-failed`，保留原始 `error`、文档及 Compare 侧信息；已挂载后的 SVG 回退失败会另记 `render.canvas-fallback-failed`，其余失败查看对应 Render 详情。不要仅凭仍能看见画布判断本次切换成功。正常切换不需要 Debug，SVG 导出与显示后端独立。
+- **升级后顶部空白消失，旧存档的节点会被移走吗？**
+  新 Netlist 工作区取消默认顶部留白，旧 Session/Golden 按其实际偏移与绝对覆盖恢复。普通打开新网表会采用新默认值，实际追加保留当前兼容留白；模块、Focused、Compare 和 Reset 不会把旧档偷偷改为新基底。具体迁移与核对步骤见 [第 4 章](04-layout-routing-and-adjust.md)。
+- **恢复 Session 后视口 Fit，但节点微调仍在？**
+  缺失 frame 的旧档走兼容恢复；未知版本或损坏的 frame 会记录 `viewport.frame-invalid` 警告，仅回退相机到 Fit，保留其余可恢复数据。打开 Log 详情并导出 JSONL 核对原异常及工作区。Golden 不保存相机，加载后 Fit 属于正常行为。
+- **为什么没有 Adjust，或远程编辑返回 `DEBUG_REQUIRED`？**
+  v1.9.0 的编辑须由页面 URL 显式启用 `debug=1`，再打开 `Debug: Adjust`；Session/Golden 和远程命令不能授予该权限。普通页面仍可用 Cell Config、Route net、Reset view overrides、加载 Golden 与 SVG 导出。按 [Debug 微调工作流](#4-debug-手工微调与-golden-复盘) 操作。
+- **Canvas 2D 是否保证大图比旧版本更快？**
+  本版本仍有大图性能对照的未决退化，详见 [更新日志](../../CHANGELOG.md)；切换后端不代表布局和覆盖路由的耗时会消失。大型设计优先 Search-first 与有限深度 Focused，再按需要查看 Whole。
+
 - **缩小后为什么只剩端口名，单元标题和时序文字不见了？**
   这是低倍率细节隐藏。输入/输出端口名称保留，普通单元标题、引脚名、线网标签和时序文字会隐藏；放大或用 `F` 定位选中对象即可查看细节。收起或恢复左右面板保持原来的缩放与细节状态。
 
