@@ -37,6 +37,7 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
     context() {
       const workspace = readWorkspace();
       return workspace ? { compareActive: false, moduleLabel: workspace.document.model.name, documentId:workspace.document.documentId, sourceRevision:workspace.document.sourceRevision, graphId:collection.active(),
+      sessionId: workspace.sessionId, unitId: session().unitId,
       sourceLabel: workspace.document.source.name, viewMode: session().viewMode, pathEnabled: Boolean(workspace.path), providerLabel: "Graphviz" } : {};
     },
     routeCommand(name, action, args) {

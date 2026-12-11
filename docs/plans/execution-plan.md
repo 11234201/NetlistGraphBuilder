@@ -1,5 +1,15 @@
 # ELK-inspired Simple layout and routing execution plan
 
+## 2026-12-11 EDA 平台 Phase 4–5 续行
+
+- 依据用户指定的三份 `eda_platform_*_2026_12.md` 计划续行；Phase 0–3 已合入，当前从 WP-13 开始。独立分支 `codex/eda-platform-phase4-5`，按 WP 独立验收及提交。
+- 顺序：WP-13 选区事件流；可并行 WP-14 公共契约；随后 WP-15 安全代理/客户端/IR、WP-16 Mock 与时序新鲜度、WP-16b 可选 Yosys 参考适配、WP-17 开源 Compare 与接入说明、WP-18 扩展契约。私有 Adapter 由内部仓库独立签收。
+- 每个工作包执行两轮代码检视、修复和复验；未满足 AC 的项目保持未完成，记录精确限制，不能仅凭单测通过签收整个 Phase。
+- 验证在 `/home/wzh/my_code/netlistGraphBuilder/eda_platform_phase4_20261211` 隔离快照运行，完整日志/构建/临时数据留远端；本地仅轻量检查与必要 Windows 发布验证。
+- WP-13 失败矩阵：非法/缺失凭证与非回环拒绝；断线释放/限频诊断；发布失败保留画布、原异常进入 `workbench.events`；关闭/取消及旧文档定时器不误报、不迟到发布；JSONL 脱敏验证。WP-14 纯校验错误携带字段路径，由后续操作边界记录一次。
+- 开始状态：工作树只有三份用户未跟踪计划；保留原内容，不混入无关文件。下一次记录应填写实现、两轮审查、验证命令/退出码及提交。
+- WP-13 两轮检视、三宿主事件/浏览器、Tcl/native、远程协议和 Windows 离线构建均完成；全单测 3170 通过/1 跳过，架构/文档通过。工作包证据与限制见 [Phase 4 执行记录](eda_platform_phase4_execution_2026_12.md)。WP-14 独立验收后提交，WP-15 准备中，整个 Phase 4 尚未签收。
+
 ## 2026-11-12 UI 工作台改造
 
 当前用户授权按 [UI 工作台改造计划](ui_workbench_redesign.md) 持续完成 U0–U8。

@@ -1,0 +1,135 @@
+import { randomUUID, timingSafeEqual } from "node:crypto";
+import { failure } from "./workbench_files.mjs";
+
+const endpoint = "/api/workbench/events";
+const maxBytes = 16 * 1024;
+const topics = new Set(["selection", "revision"]);
+const loopback = address => ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(address);
+
+// Copy only bounded JSON data. Event streams never retain graph/session snapshots.
+export function normalizeWorkbenchEvent(value) {
+  let count = 0;
+  function copy(item, depth = 0) {
+    if (++count > 2048 || depth > 10) throw failure("INVALID_ARGUMENT", "Event data exceeds its structural budget");
+    if (item === null || typeof item === "boolean") return item;
+    if (typeof item === "number" && Number.isFinite(item)) return item;
+    if (typeof item === "string" && Buffer.byteLength(item) <= 4096) return item;
+    if (Array.isArray(item)) return item.map(child => copy(child, depth + 1));
+    if (item && typeof item === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(item))) {
+      const result = {};
+      for (const [key, child] of Object.entries(item)) {
+        if (["__proto__", "prototype", "constructor"].includes(key) || Buffer.byteLength(key) > 128)
+          throw failure("INVALID_ARGUMENT", "Invalid event data key");
+        result[key] = copy(child, depth + 1);
+      }
+      return result;
+    }
+    throw failure("INVALID_ARGUMENT", "Expected bounded JSON event data");
+  }
+  const event = copy(value);
+  if (!event || Array.isArray(event) || !topics.has(event.topic) ||
+      ![null, undefined, "A", "B"].includes(event.side) ||
+      !Number.isSafeInteger(event.documentRevision) || event.documentRevision < 0 ||
+      event.objectRef !== null && (!event.objectRef || typeof event.objectRef !== "object" || Array.isArray(event.objectRef)) ||
+      !Array.isArray(event.occurrencePath) || event.occurrencePath.length > 64 ||
+      event.occurrencePath.some(part => typeof part !== "string" || Buffer.byteLength(part) > 1024) ||
+      Object.keys(event).some(key => !["topic", "side", "documentRevision", "objectRef", "occurrencePath"].includes(key)))
+    throw failure("INVALID_ARGUMENT", "Invalid workbench event envelope");
+  if (Buffer.byteLength(JSON.stringify(event)) > maxBytes) throw failure("REQUEST_LIMIT", "Event data is too large");
+  return { topic:event.topic, side:event.side || null, documentRevision:event.documentRevision,
+    objectRef:event.objectRef, occurrencePath:event.occurrencePath };
+}
+
+export function createWorkbenchEvents({ token, log, onChange = () => {}, sessionId = randomUUID(), heartbeatMs = 1000 }) {
+  const clients = new Set(), ring = [];
+  let serial = 0, closed = false, lastDisconnected = -Infinity;
+  const subscribed = () => clients.size > 0;
+  const frame = event => `id: ${event.eventId}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+  function report(error) {
+    if (Date.now() - lastDisconnected < 10000) return;
+    lastDisconnected = Date.now();
+    try { log?.write("warning", "events.disconnected", "Event subscriber disconnected", {
+      error, operation:"workbench.events", code:"events.disconnected", sessionId
+    }); } catch { /* Logging cannot affect event delivery or cleanup. */ }
+  }
+  function disconnect(client, error) {
+    if (!clients.delete(client)) return;
+    clearInterval(client.timer);
+    if (error) report(error);
+    onChange();
+  }
+  function write(client, text) {
+    try {
+      if (!client.res.write(text)) {
+        const error = failure("EVENT_BACKPRESSURE", "Event subscriber is too slow");
+        disconnect(client, error);
+        client.res.destroy();
+      }
+    } catch (error) { disconnect(client, error); client.res.destroy(); }
+  }
+  function publish(value, pageId) {
+    const data = normalizeWorkbenchEvent(value);
+    if (!subscribed()) return { eventsSubscribed:false };
+    if (closed || serial >= Number.MAX_SAFE_INTEGER) throw failure("SERVER_STOPPING", "Event stream is unavailable");
+    const event = { ...data, eventId:++serial, type:data.topic + ".changed", sessionId, pageId };
+    ring.push(event);
+    if (ring.length > 128) ring.shift();
+    const text = frame(event);
+    for (const client of clients) if (client.topics.has(event.topic)) write(client, text);
+    return { eventId:event.eventId, eventsSubscribed:subscribed() };
+  }
+  function route(req, res) {
+    let parsed;
+    try { parsed = new URL(req.url, "http://127.0.0.1"); } catch { return false; }
+    if (parsed.pathname !== endpoint) return false;
+    try {
+      const host = new URL("http://" + req.headers.host);
+      if (!loopback(req.socket.remoteAddress) || !["127.0.0.1", "[::1]"].includes(host.hostname) ||
+          req.headers.origin && new URL(req.headers.origin).origin !== host.origin)
+        throw Object.assign(failure("ACCESS_DENIED", "Event stream requires a loopback same-origin request"), {status:403});
+      const authorization = req.headers.authorization || "";
+      const expected = "Bearer " + token;
+      if (Buffer.byteLength(authorization) !== Buffer.byteLength(expected) || !timingSafeEqual(Buffer.from(authorization), Buffer.from(expected)))
+        throw Object.assign(failure("UNAUTHORIZED", "Event stream requires a session token"), {status:401});
+      if (req.method !== "GET") throw Object.assign(failure("INVALID_ARGUMENT", "Event stream requires GET"), {status:405});
+      if (closed) throw Object.assign(failure("SERVER_STOPPING", "Event stream is closed"), {status:503});
+      const requested = (parsed.searchParams.get("topics") ?? "selection").split(",");
+      if (requested.some(topic => !topics.has(topic)) || [...parsed.searchParams.keys()].some(key => key !== "topics") ||
+          parsed.searchParams.getAll("topics").length > 1)
+        throw failure("INVALID_ARGUMENT", "Invalid event topics");
+      const rawLastId = req.headers["last-event-id"];
+      const lastId = rawLastId === undefined ? 0 : Number(rawLastId);
+      if (rawLastId !== undefined && !/^\d{1,16}$/.test(rawLastId) || !Number.isSafeInteger(lastId) || lastId < 0 || lastId > serial)
+        throw failure("INVALID_ARGUMENT", "Invalid Last-Event-ID");
+      if (clients.size >= 8) throw Object.assign(failure("EVENT_LIMIT", "Too many event subscribers"), {status:429});
+      // Tcl 8.5 consumes ordinary SSE lines; close-delimited HTTP avoids a chunk decoder.
+      res.useChunkedEncodingByDefault = false;
+      res.writeHead(200, {"content-type":"text/event-stream; charset=utf-8", "cache-control":"no-cache, no-transform",
+        "connection":"close", "x-content-type-options":"nosniff"});
+      res.flushHeaders();
+      const client = {res, topics:new Set(requested)};
+      clients.add(client);
+      res.on("close", () => disconnect(client));
+      res.on("error", error => disconnect(client, error));
+      client.timer = setInterval(() => write(client, ": heartbeat\n\n"), heartbeatMs);
+      client.timer.unref();
+      onChange();
+      write(client, ": connected\n\n");
+      if (rawLastId !== undefined)
+        for (const event of ring) if (clients.has(client) && event.eventId > lastId && client.topics.has(event.topic)) write(client, frame(event));
+    } catch (error) {
+      const status = error.status || 400;
+      try { log?.error("workbench.events_failed", error, {operation:"workbench.events", code:error.code, sessionId}); }
+      catch { /* A diagnostic sink cannot mask a rejected request. */ }
+      res.writeHead(status, {"content-type":"application/json", "cache-control":"no-store", "connection":"close"});
+      res.end(JSON.stringify({error:{code:error.code || "INVALID_ARGUMENT", message:error.message}}));
+    }
+    return true;
+  }
+  function close() {
+    closed = true;
+    for (const client of clients) { disconnect(client); client.res.end(); }
+    ring.length = 0;
+  }
+  return { subscribed, publish, route, close, sessionId };
+}

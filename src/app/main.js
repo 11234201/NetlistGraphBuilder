@@ -6,7 +6,8 @@ import { createRenderGeneration } from "../render/renderGeneration.js";
 
 
 import { createWorkbenchLibraries } from "./workbench_libraries.js";
-import { bindWorkbenchInput, remoteNetlistContext } from "./workbench_input_bindings.js";
+import { bindWorkbenchInput } from "./workbench_input_bindings.js";
+import { createRemoteNetlistContext } from "./remote_netlist_context.js";
 
 import { bindWorkbenchEvents } from "./workbench_event_bindings.js";
 import { createWorkbenchUi, createWorkbenchProcessLog } from "./workbench_ui_bootstrap.js";
@@ -343,13 +344,11 @@ const searchWorkspace = query => domainWorkbench.search(scopeSearchIndex(state.s
 const remoteInput = bindWorkbenchInput({
   elements, document, windowTarget: window, importRequests, imports: domainWorkbench.imports,
   loadNetlistText: loadQuickInputText, loadLibertyText: libertyController.load, domainWorkbench,
-  modules: () => state.design?.modules.map(m => ({id:m.name,name:m.name,active:m === state.currentModule})) || [],
-  readNetlist: () => remoteNetlistContext(state.currentSourceLabel,state.currentModule,state.occurrenceContext,state.compare,state.document),
+  ...createRemoteNetlistContext(state, viewSessions),
   search:searchWorkspace, exportCurrentSvg, selectModule,
   navigation:createRemoteNavigation({domainWorkbench,search:searchWorkspace,clearSearch:() => clearSearch(),document,download:browserDownload}),
   runRemoteDesign, libertyController, runPathCommand, runNetlistAnalysisCommand, processLogController,
   readShell:() => workbenchUi.shell, downloadText:(text,name,mime) => browserDownload.text(text,name,mime),
-  timing: (point, side) => ((side && state.compare.sideTiming[side] || state.timing)?.records || []).filter(r => r.point === point && (!r.module || r.module === (side ? state.compare.graphs[side]?.moduleName : state.currentModule?.name))),
   downloadSvg: ({text, name}) => browserDownload.text(text, name, "image/svg+xml"),
   loadCellConfig,
   setStatus, logProcess

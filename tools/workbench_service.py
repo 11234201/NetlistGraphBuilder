@@ -9,6 +9,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 from workbench_protocol import CommandError, completed, error_info, token
+from workbench_events import WorkbenchEvents
 
 
 class Page:
@@ -21,6 +22,7 @@ class Page:
         self.context = {}
         self.handles = OrderedDict()
         self.paths = {}
+        self.event_versions = {}
 
     def describe(self):
         return dict(self.context, id=self.id, name=self.name, online=bool(self.connection))
@@ -85,6 +87,11 @@ class WorkbenchService:
         self.polling = set()
         self.readers = ThreadPoolExecutor(max_workers=4)
         self.stopping = False
+        self.events = WorkbenchEvents(self.pair, log, self.events_changed)
+
+    def events_changed(self):
+        with self.changed:
+            self.changed.notify_all()
 
     def close_sources(self, job):
         for source in job.sources.values():
@@ -116,6 +123,7 @@ class WorkbenchService:
     def close(self):
         with self.changed:
             self.stopping = True
+            self.events.close()
             for page in self.pages.values():
                 self.disconnect(page)
         self.readers.shutdown(wait=True)
@@ -427,9 +435,11 @@ class WorkbenchService:
                 else:
                     self.disconnect(p)
                 p.context = {}  # Document versions start again in the new browser connection.
+                p.event_versions.clear()
                 p.connection = token()
                 p.seen = time.monotonic()
-                return {"page":p.id, "connection":p.connection, "resume":p.resume, "cancelLane":True}
+                return {"page":p.id, "connection":p.connection, "resume":p.resume, "cancelLane":True,
+                        "eventsSubscribed":self.events.subscribed()}
             p = self.pages.get(b.get("page"))
             if not p or not p.connection or p.connection != b.get("connection"):
                 raise CommandError("PAGE_UNAVAILABLE","Page connection expired")
@@ -439,6 +449,10 @@ class WorkbenchService:
                 return {}
             if op == "pulse":
                 return {}
+            if op == "events-status":
+                return {"eventsSubscribed":self.events.subscribed()}
+            if op == "events-publish":
+                return self.events.publish(b.get("event"), p.id)
             if op == "list":
                 self.changed.release()
                 try:
@@ -562,23 +576,29 @@ class WorkbenchService:
             return next((j for j in self.jobs.values() if j.page is p and not j.finished and
                          (lane is None or j.interrupt == (lane == "cancel"))),None)
         job = next_job()
+        events_generation = self.events.snapshot()[0]
+        events_changed = p.event_versions.get(lane, 0) != events_generation
         wait = min(8, max(0, int(b.get("waitMs") or 0) / 1000.0))
-        if (not job or job.phase == "reading") and wait and key not in self.polling and len(self.polling) < 16:
+        if (not job or job.phase == "reading") and not events_changed and wait and key not in self.polling and len(self.polling) < 16:
             self.polling.add(key)
             try:
                 def deliverable():
                     queued = next_job()
-                    return p.connection != b["connection"] or (queued and queued.phase != "reading")
+                    return (p.connection != b["connection"] or (queued and queued.phase != "reading") or
+                            self.events.generation != events_generation)
                 self.changed.wait_for(deliverable, wait)
             finally:
                 self.polling.discard(key)
             if p.connection != b["connection"]:
                 raise CommandError("PAGE_UNAVAILABLE","Page connection expired")
             job = next_job()
+        generation, subscribed = self.events.snapshot()
+        p.event_versions[lane] = generation
         if not job or job.phase not in ("queued","delivered") or not self.check_document(job,p):
-            return {"name":p.name}
+            return {"name":p.name, "eventsSubscribed":subscribed}
         job.phase = "delivered"
-        return {"name":p.name, "job":dict(job.payload, hasInputs=bool(job.payload["files"]), files=[])}
+        return {"name":p.name, "job":dict(job.payload, hasInputs=bool(job.payload["files"]), files=[]),
+                "eventsSubscribed":subscribed}
 
     def ack(self,job,b,p):
         job.version = p.context.get("documentVersion", job.version)

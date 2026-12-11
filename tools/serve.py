@@ -54,6 +54,8 @@ class PreviewHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         self._response_started = False
         try:
+            if self.server.events.route(self):
+                return
             if self.path.split("?", 1)[0] == STARTUP_ENDPOINT:
                 RESPONSES.send_json(self, lambda: self.startup_json.encode("utf-8"))
                 return
@@ -471,7 +473,7 @@ def main(argv=None):
                     return {"version":1,"status":"stopped"}
             return service.handle(body,admin)
         endpoint = ControlEndpoint(temporary.name,dispatch,LOG)
-        server.dispatch, server.log = dispatch, LOG
+        server.dispatch, server.log, server.events = dispatch, LOG, service.events
         state["control"] = endpoint.path
         write_state(state)
         ready["stateFile"] = state["stateFile"]

@@ -1,5 +1,14 @@
 # ELK-inspired Simple layout and routing work log
 
+## 2026-12-11 — EDA 平台后续阶段启动
+
+- 核对三份计划及源码：Phase 0–3 已合入，Phase 4/5 待实施。按用户要求创建 `codex/eda-platform-phase4-5`；按 WP 提交，每包两轮检视修复。
+- WP-13 分成前端 canonical ViewSession 选区提交、Node/Python SSE、C++/Tcl 三条协作实现；WP-14 纯契约并行。五语言启动器仍保持控制面与数据面边界。
+- `mfs-remote` 可用，Node v24.16.0 / Python 3.10.12 / tclsh 已存在；当前目录为多个历史任务的父目录，新验证使用独立子目录，不覆盖已有资产。未检测到系统 `yosys`，后续可选适配验证需另行核对可用工具位置。
+- WP-13 完成两轮独立检视修复：wire 字段、模块/会话过期、发送顺序、订阅通知窗口竞态、Python 原子快照、Tcl callback 隔离和诊断脱敏。最终三宿主浏览器点击至事件为 141/138/136ms；host 3/3、remote protocol 60/60、native 4/4、Tcl 4/4；Log 详情及 JSONL 实际验证通过。
+- 远端最终全单测 3170 通过/1 跳过/0 失败（含并行 WP-14 27 项）；架构零违规/环、文档 missing=0。完整日志留在远端 `dc_runs/phase4_live_provider/`。详见[阶段执行记录](../plans/eda_platform_phase4_execution_2026_12.md)。
+- Windows 发布检查暴露两项既有平台单测问题，聚焦修复后独立提交 `67b0c9a8`。Windows 专用包构建、静态资源校验与启动冒烟通过；本地输出仅用于平台验证，不提交产物。
+
 ## 2026-11-12 — v1.4.0 UI 改造版发布验收
 
 - 用户授权提交本轮UI与文档并推出正式版本；版本升至1.4.0，更新README、CHANGELOG、使用教程和Linux指南中的当前版本及升级说明。明确暂存52个相关文件，保留用户`.vscode/settings.json`修改，构建产物不进入Git。

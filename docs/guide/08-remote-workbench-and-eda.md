@@ -327,4 +327,33 @@ Netlist 的 `design open` 或文本替换加载把兼容留白 topPadding 归零
 
 `viewport get` 的 viewBox 可包含负原点。`viewport pan` 仍以 CSS 像素为增量，`viewport zoom` 仍以倍率比例缩放，`--at` 为目标容器内的 CSS 坐标。Compare 同步开启时，另一侧采用相同屏幕增量/倍率和相对锚点；到边界时取两侧共同可执行的比例，不复制 raw transform。相机重投影后的小 raw scale 可继续平滑缩放，不会跳回旧下限。
 
+## 选区事件回调
+
+`StartGui` 管理的会话支持 Tcl 8.5+ 非阻塞选区订阅；无需 Tcllib，也不轮询 `selection get`：
+
+```tcl
+proc selection_changed {event} {
+    puts [dict get $event objectRef]
+    # 使用 canonical objectRef 查找工具对象；不要把网表名称当 Tcl 代码执行。
+}
+::ngb::OnSelection $::ngb::defaultState selection_changed
+# 退出订阅；可重复调用。Stop 也会释放连接及重连定时器。
+::ngb::OffSelection $::ngb::defaultState
+```
+
+事件含 `eventId`、`type=selection.changed`、启动器 `sessionId`、`pageId`、`side`（空值/A/B）、
+`documentRevision`、canonical `objectRef` 和 `occurrencePath`。选区清空时 `objectRef` 为 null；
+Tcl JSON 解码将 null 表示为空字符串。总线区间保留在 ObjectRef 的 `localId` 中。
+80ms 内连续提交合并为最后一个选区；hover、平移和缩放不发选区事件。
+
+底层端点为 `GET /api/workbench/events?topics=selection,revision`，必须来自回环地址，
+使用现有配对凭证 `Authorization: Bearer …`，浏览器 Origin 必须匹配本服务。
+令牌不放在 URL、state 或日志中。断线重连用 `Last-Event-ID` 补发最近 128 条已发布事件；
+没有订阅者时不采集选区，长时间断线应另用 `selection get` 查询当前状态。
+`revision` 为后续 Provider 的预留主题，当前文件导入路径只主动发布选区。
+
+`OnSelection` 依赖 `StartGui` 缓存的会话凭证。仅用 `Connect` 打开的 state 不包含该凭证，
+调用时返回 `NGB EVENT_SESSION_REQUIRED`，可继续使用既有 `selection get`。
+回调抛错不会阻塞 Shell 或重连；断线及回调错误有界去重，`OffSelection` 释放句柄。
+
 > 下一章：[9. Process Log、终端日志、推荐工作流与常见问题](09-logging-workflows-and-faq.md)

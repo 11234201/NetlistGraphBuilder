@@ -2,6 +2,7 @@
 #include "WorkbenchFiles.h"
 #include "embedded_assets.hpp"
 #include "TerminalLog.h"
+#include "WorkbenchEvents.h"
 #include <mutex>
 #include <map>
 #include <chrono>
@@ -140,6 +141,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         Json m_context = Json::object();
         std::deque<std::string> m_handleOrder;
         std::map<std::string, std::string> m_pathsByHandle, m_handlesByPath;
+        std::map<std::string, unsigned long long> m_eventGenerations;
     };
     struct Job {
         std::string m_id, m_page, m_selector, m_key, m_phase, m_output;
@@ -158,6 +160,10 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
     unsigned serial_ = 0;
     std::mutex mutex_;
     std::condition_variable changed_;
+    WorkbenchEvents events_{[this] {
+        std::lock_guard<std::mutex> lock(mutex_);
+        changed_.notify_all();
+    }};
     bool stopping_ = false;
     std::set<std::string> waitingConnections_;
     WorkbenchFiles files_;
@@ -271,9 +277,11 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         auto *job = NextDelivery(page,lane);
         const auto duration = std::clamp(message.value("waitMs", 0LL), 0LL, 8000LL);
         const auto connection = page.m_connection;
+        const auto subscriptionVersion = events_.SubscriptionVersion();
+        const bool changedEvents = page.m_eventGenerations[lane] != subscriptionVersion;
         // The listener admits 32 clients. At most half may wait idle so commands,
         // file delivery and normal HTTP requests can still make progress.
-        if (!job && duration > 0 && waitingConnections_.size() < 16 &&
+        if (!job && !changedEvents && duration > 0 && waitingConnections_.size() < 16 &&
             waitingConnections_.insert(connection + lane).second) {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(duration);
             try {
@@ -282,7 +290,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                     if (!page.m_online || page.m_connection != connection)
                         throw WorkbenchError("PAGE_UNAVAILABLE", "Page connection expired");
                     job = NextDelivery(page,lane);
-                    if (wake == std::cv_status::timeout)
+                    if (wake == std::cv_status::timeout || subscriptionVersion != events_.SubscriptionVersion())
                         break;
                 }
             } catch (...) {
@@ -291,9 +299,11 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             }
             waitingConnections_.erase(connection + lane);
         }
+        const auto status = events_.Snapshot();
+        page.m_eventGenerations[lane] = status.m_generation;
         if (job)
-            return {{"job", job->m_payload}, {"name", page.m_name}};
-        return {{"name", page.m_name}};
+            return {{"job", job->m_payload}, {"name", page.m_name}, {"eventsSubscribed",status.m_subscribed}};
+        return {{"name", page.m_name}, {"eventsSubscribed",status.m_subscribed}};
     }
     void Prune() {
         const auto now = now_();
@@ -786,10 +796,12 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
 
   public:
     const std::string m_pair = WorkbenchToken();
+    WorkbenchEvents &Events() { return events_; }
     WorkbenchBroker(WorkbenchFiles files, std::string statePath, std::string owner,
                     long long (*now)() = WorkbenchNow)
         : files_(std::move(files)), statePath_(std::move(statePath)), owner_(std::move(owner)), now_(now) {}
     void BeginShutdown() {
+        events_.Close();
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = true;
         for (auto &entry : pages_)
@@ -849,7 +861,8 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             p.m_context = Json::object();
             p.m_connection = WorkbenchToken();
             p.m_seen = now_();
-            return {{"page", key}, {"resume", p.m_resume}, {"connection", p.m_connection}, {"cancelLane",true}};
+            return {{"page", key}, {"resume", p.m_resume}, {"connection", p.m_connection}, {"cancelLane",true},
+                {"eventsSubscribed",events_.Subscribed()}};
         }
         if (it == pages_.end() || !it->second.m_online || it->second.m_connection != Field(b, "connection"))
             throw WorkbenchError("PAGE_UNAVAILABLE", "Page connection expired");
@@ -861,6 +874,8 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         }
         if (op == "pulse")
             return Json::object();
+        if (op == "events-status") return {{"eventsSubscribed",events_.Subscribed()}};
+        if (op == "events-publish") return events_.Publish(key, b.at("event"));
         if (op == "list")
             return ListForPage(p, b, lock);
         if (op == "import") {

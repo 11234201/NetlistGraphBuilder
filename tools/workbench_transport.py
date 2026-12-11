@@ -73,7 +73,10 @@ def handle_post(handler, admin=False):
         if isinstance(message,dict):
             data["requestId"] = message.get("id")
             data["page"] = message.get("page")
-            if message.get("op") in ("list", "picker-files") and detail["code"] != "CANCELLED":
+            if message.get("op") in ("events-publish", "events-status"):
+                handler.server.log.write("error", "workbench.events_failed", "Event publication failed",error=exc,
+                                         operation="workbench.events",code=detail["code"],page=message.get("page"))
+            elif message.get("op") in ("list", "picker-files") and detail["code"] != "CANCELLED":
                 handler.server.log.write("error","workbench.files_failed","File request failed",error=exc,
                                          operation=message["op"],code=detail["code"],page=message.get("page"),
                                          requestId=message.get("id"))

@@ -101,6 +101,11 @@ if (NGB_BUILD_TESTS)
     target_link_options(ngb-workbench-jobs-test PRIVATE "-Wl,--wrap=open" "-Wl,--wrap=read" "-Wl,--wrap=pread" "-Wl,--wrap=fsync")
     add_test(NAME ngb-workbench-jobs COMMAND ngb-workbench-jobs-test "${NGB_SOURCE_ROOT}/src/contracts/workbench_commands.json")
     set_tests_properties(ngb-workbench-jobs PROPERTIES TIMEOUT 20)
+    add_executable(ngb-workbench-events-test "${NGB_SOURCE_ROOT}/tests/native/WorkbenchEventsTest.cpp")
+    target_compile_features(ngb-workbench-events-test PRIVATE cxx_std_17)
+    target_include_directories(ngb-workbench-events-test PRIVATE launcher)
+    target_link_libraries(ngb-workbench-events-test PRIVATE Threads::Threads)
+    add_test(NAME ngb-workbench-events COMMAND ngb-workbench-events-test)
     add_test(
         NAME ngb-help
         COMMAND ngb --help)

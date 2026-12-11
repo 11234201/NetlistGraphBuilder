@@ -606,9 +606,10 @@ void sendResponse(int descriptor, int status, const std::string& type,
                   const std::string& body, bool headOnly, bool noStore,
                   const std::string& etag = "", const std::string& encoding = "") {
     ngb::TerminalLog::Instance().Request(requestMethod, requestPath, status);
-    const char* phrase = status == 200 ? "OK" : status == 403 ? "Forbidden" :
+    const char* phrase = status == 200 ? "OK" : status == 401 ? "Unauthorized" : status == 403 ? "Forbidden" :
         status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" :
-        status == 304 ? "Not Modified" : status == 406 ? "Not Acceptable" : "Bad Request";
+        status == 304 ? "Not Modified" : status == 406 ? "Not Acceptable" :
+        status == 429 ? "Too Many Requests" : status == 503 ? "Service Unavailable" : "Bad Request";
     std::ostringstream headers;
     headers << "HTTP/1.1 " << status << ' ' << phrase << "\r\n"
             << "Content-Type: " << type << "\r\n"
@@ -622,6 +623,71 @@ void sendResponse(int descriptor, int status, const std::string& type,
     const std::string headerText = headers.str();
     if (!sendAll(descriptor, headerText.c_str(), headerText.size())) return;
     if (status != 304 && !headOnly && !body.empty()) sendAll(descriptor, body.data(), body.size());
+}
+
+bool SendEventBytes(int descriptor, const std::string &text) {
+    size_t sent = 0;
+    while (sent < text.size()) {
+        const auto count = send(descriptor, text.data() + sent, text.size() - sent, MSG_NOSIGNAL);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        sent += static_cast<size_t>(count);
+    }
+    return true;
+}
+
+void ServeWorkbenchEvents(int descriptor, const std::shared_ptr<ServerContext> &context,
+                          const std::string &method, const std::string &target, const std::string &header) {
+    auto &events = context->workbench->Events();
+    ngb::WorkbenchEvents::Subscription subscription;
+    try {
+        if (method != "GET") throw ngb::WorkbenchError("INVALID_METHOD", "Events require GET");
+        if (!ngb::WorkbenchEvents::IsLoopback(descriptor))
+            throw ngb::WorkbenchError("ACCESS_DENIED", "Events require a loopback connection");
+        const auto fields = ngb::WorkbenchEvents::Headers(header);
+        const auto auth = fields.find("authorization");
+        if (auth == fields.end() || auth->second != "Bearer " + context->workbench->m_pair)
+            throw ngb::WorkbenchError("UNAUTHORIZED", "Event session authorization required");
+        const auto origin = fields.find("origin"), host = fields.find("host");
+        if (host == fields.end() || (host->second.rfind("127.0.0.1:",0) != 0 && host->second.rfind("[::1]:",0) != 0))
+            throw ngb::WorkbenchError("ACCESS_DENIED", "Events require a loopback host");
+        if (origin != fields.end() && (host == fields.end() || origin->second != "http://" + host->second))
+            throw ngb::WorkbenchError("ACCESS_DENIED", "Cross-origin event request rejected");
+        const auto lastId = fields.find("last-event-id");
+        if (lastId != fields.end() && lastId->second.empty())
+            throw ngb::WorkbenchError("INVALID_ARGUMENT", "Invalid Last-Event-ID");
+        subscription = events.Open(ngb::WorkbenchEvents::Topics(target), lastId == fields.end() ? "" : lastId->second);
+    } catch (const std::exception &error) {
+        const auto failure = ngb::WorkbenchFailure(error);
+        const auto code = ngb::Field(failure.at("error"),"code");
+        const int status = code == "UNAUTHORIZED" ? 401 : code == "ACCESS_DENIED" ? 403 : code == "INVALID_METHOD" ? 405 :
+            code == "EVENT_CAPACITY" ? 429 : code == "SERVER_STOPPING" ? 503 : 400;
+        ngb::TerminalLog::Instance().Write("warning", "events.rejected", "Event subscription rejected",
+            ngb::Json{{"operation","workbench.events"},{"code",code},{"sessionId",events.SessionId()},
+                {"error",{{"name","WorkbenchError"},{"code",code},{"message",std::string(error.what()).substr(0,2048)}}}}.dump(),false);
+        sendResponse(descriptor,status,"application/json; charset=utf-8",failure.dump(),false,true);
+        close(descriptor);
+        return;
+    }
+    struct Release {
+        ngb::WorkbenchEvents &m_events;
+        ngb::WorkbenchEvents::Subscription m_subscription;
+        ~Release() { m_events.Release(m_subscription); }
+    } release{events,subscription};
+    ngb::TerminalLog::Instance().Request(method, requestPath, 200);
+    bool connected = SendEventBytes(descriptor,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n"
+        "Cache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n: connected\n\n");
+    while (connected && !g_stopRequested) {
+        const auto batch = events.Read(subscription);
+        if (batch.is_null()) break;
+        if (batch.empty()) connected = SendEventBytes(descriptor,": keepalive\n\n");
+        else for (const auto &event : batch) {
+            connected = SendEventBytes(descriptor,ngb::WorkbenchEvents::Frame(event));
+            if (!connected) break;
+        }
+    }
+    if (!connected) events.Disconnected(errno ? errno : ECONNRESET);
+    close(descriptor);
 }
 
 void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context, bool admin) {
@@ -656,6 +722,10 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
     request >> method >> target >> version;
     requestMethod = method;
     requestPath = target.substr(0, target.find_first_of("?#"));
+    if (!admin && requestPath == "/api/workbench/events") {
+        ServeWorkbenchEvents(descriptor,context,method,target,header);
+        return;
+    }
     if (admin || target == "/__ngb/workbench") {
         ngb::Json body, message; int status = 200;
         try {
@@ -669,8 +739,9 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
             const auto code = ngb::Field(error, "code");
             status = code == "ACCESS_DENIED" ? 403 : 400;
             const bool files = op == "list" || op == "picker-files";
-            if (code != "CANCELLED" && (files || message.is_null() || code == "ACCESS_DENIED")) {
-                const ngb::Json details = {{"operation",op.substr(0,80)}, {"code",error.at("code")},
+            const bool events = op == "events-publish" || op == "events-status";
+            if (code != "CANCELLED" && (files || events || message.is_null() || code == "ACCESS_DENIED")) {
+                const ngb::Json details = {{"operation",events ? "workbench.events" : op.substr(0,80)}, {"code",error.at("code")},
                     {"requestId",ngb::Field(message,"id").substr(0,120)}, {"page",ngb::Field(message,"page").substr(0,80)},
                     {"error",{{"code",code},{"message",ngb::Field(error,"message").substr(0,2048)}}}};
                 ngb::TerminalLog::Instance().Write("error", files ? "workbench.files_failed" : "workbench.request_failed",

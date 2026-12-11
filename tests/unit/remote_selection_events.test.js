@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createRemoteSelectionEvents } from "../../src/app/remote_selection_events.js";
+import { createViewSessionStore } from "../../src/application/view_session_store.js";
+import { createProcessLog } from "../../src/app/processLog.js";
+
+const ref = name => ({ documentId: "design", unitId: "top", kind: "net", localId: name,
+  occurrencePath: ["u[0]"] });
+function harness(publish) {
+  const sessions = createViewSessionStore();
+  const session = sessions.create({ sessionId: "single:primary", domainId: "netlist",
+    documentId: "design", unitId: "top", viewMode: "whole" });
+  const scope = { documentId: "design", sourceRevision: 1, documentVersion: 1, mode: "Single", page: "page:1" };
+  const callbacks = new Map(), events = [], logs = [];
+  let id = 0;
+  const owner = createRemoteSelectionEvents({ subscribe: listener => sessions.subscribe(listener), context: () => ({ ...scope }),
+    publish: publish || (async event => { events.push(event); }), logProcess: (...args) => logs.push(args),
+    windowTarget: { setTimeout(fn, delay) { assert.equal(delay, 80); callbacks.set(++id, fn); return id; },
+      clearTimeout(key) { callbacks.delete(key); } } });
+  const tick = async () => { await Promise.resolve(); for (const [key, fn] of [...callbacks]) { callbacks.delete(key); fn(); }
+    await new Promise(resolve => setImmediate(resolve)); };
+  return { owner, scope, events, logs, sessions, session, tick, callbacks,
+    select: name => sessions.update(session.sessionId, () => ({ selectedObjectRef: name ? ref(name) : null }), { invalidateComputation: false }) };
+}
+
+test("committed selections publish only for subscribers, debounce to the canonical final range, ignore viewport/hover", async () => {
+  const h = harness();
+  h.select("a"); await h.tick(); assert.deepEqual(h.events, []);
+  h.owner.setSubscribed(true);
+  for (const name of ["a[7]", "a[6]", "a[5]", "a[4]", "a[7:4]"]) h.select(name);
+  await Promise.resolve(); assert.equal(h.callbacks.size, 1);
+  await h.tick();
+  assert.equal(h.events.length, 1);
+  assert.deepEqual(h.events[0], { topic: "selection", side: null,
+    documentRevision: 1, objectRef: ref("a[7:4]"), occurrencePath: ["u[0]"] });
+  h.sessions.updateViewport(h.session.sessionId, { scale: 2, x: 10, y: 20 });
+  await h.tick(); assert.equal(h.events.length, 1);
+  h.select(null); await h.tick(); assert.equal(h.events.at(-1).objectRef, null);
+  h.owner.dispose();
+});
+
+test("Compare emits the committed active side and isolates hidden Single and AIG sessions", async () => {
+  const h = harness(); h.owner.setSubscribed(true); h.scope.mode = "Compare"; h.scope.activeSide = "B";
+  for (const [sessionId, domainId] of [["compare:left", "netlist"], ["compare:right", "netlist"], ["domain:aig", "aig"]]) {
+    h.sessions.create({ sessionId, domainId, documentId: "design", unitId: "top", selectedObjectRef: ref(sessionId) });
+  }
+  h.select("hidden"); await h.tick();
+  assert.equal(h.events.length, 1); assert.equal(h.events[0].side, "B");
+  assert.equal(h.events[0].objectRef.localId, "compare:right");
+  h.owner.dispose();
+});
+
+test("document replacement, unsubscribe and page disposal discard pending selections", async () => {
+  for (const stop of [h => { h.scope.sourceRevision++; }, h => { h.scope.documentId = "other"; },
+    h => h.owner.setSubscribed(false), h => h.owner.dispose()]) {
+    const h = harness(); h.owner.setSubscribed(true); h.select("a"); await Promise.resolve();
+    stop(h); await h.tick(); assert.deepEqual(h.events, []); assert.deepEqual(h.logs, []); h.owner.dispose();
+  }
+});
+
+test("failed publication retains original exception, deduplicates until recovery and exports bounded JSONL", async () => {
+  const cause = new Error("connection reset"); const failure = new Error("Event stream unavailable", { cause });
+  let broken = true;
+  const h = harness(async () => { if (broken) throw failure; }); h.owner.setSubscribed(true);
+  h.select("a"); await h.tick(); h.select("b"); await h.tick();
+  assert.equal(h.logs.length, 1);
+  const [level, phase, message, details] = h.logs[0];
+  assert.equal(level, "warning"); assert.equal(details.error, failure);
+  assert.equal(details.operation, "workbench.events"); assert.equal(details.code, "events.disconnected");
+  assert.equal(details.documentRevision, 1); assert.equal(details.page, "page:1");
+  const log = createProcessLog(); log.append({level, phase, message, details});
+  const json = log.toJsonLines(); assert.match(json, /connection reset/); assert.match(json, /events.disconnected/);
+  broken = false; h.select("c"); await h.tick(); broken = true; h.select("d"); await h.tick();
+  assert.equal(h.logs.length, 2);
+  h.owner.dispose();
+});
+
+test("delayed publication preserves delivery order and coalesces the waiting selection", async () => {
+  let release;
+  const sent = [], gate = new Promise(resolve => { release = resolve; });
+  const h = harness(async event => { sent.push(event.objectRef.localId); if (sent.length === 1) await gate; });
+  h.owner.setSubscribed(true); h.select("a"); await h.tick();
+  h.select("b"); await h.tick(); h.select("c"); await h.tick();
+  assert.deepEqual(sent, ["a"]);
+  release(); await h.tick(); assert.deepEqual(sent, ["a", "c"]); h.owner.dispose();
+});
+
+test("same-document module changes and session closure cannot publish old selections", async () => {
+  for (const stop of [h => { h.scope.moduleName = "child"; }, h => h.sessions.close(h.session.sessionId)]) {
+    const h = harness(); h.owner.setSubscribed(true); h.select("a"); stop(h); await h.tick();
+    assert.deepEqual(h.events, []); assert.deepEqual(h.logs, []); h.owner.dispose();
+  }
+});
+
+test("a failed document cannot suppress diagnostics in another document revision", async () => {
+  const h = harness(async () => { throw new Error("offline"); }); h.owner.setSubscribed(true);
+  h.select("a"); await h.tick(); h.scope.sourceRevision++;
+  h.select("b"); await h.tick(); assert.equal(h.logs.length, 2);
+  assert.equal(h.logs[1][3].documentRevision, 2); h.owner.dispose();
+});

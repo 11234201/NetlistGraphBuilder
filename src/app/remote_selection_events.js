@@ -1,0 +1,73 @@
+import { errorMessage } from "../foundation/log_details.js";
+
+// Observe committed sessions, never DOM hover or pointer previews. The caller
+// owns page identity and the authenticated transport.
+export function createRemoteSelectionEvents({ subscribe, context, publish, logProcess,
+  windowTarget: clock = globalThis }) {
+  let enabled = false, disposed = false, timer = null, pending = null, failedScope = null;
+  let inFlight = false, ready = false;
+  const latest = new Map();
+  const clear = () => { if (timer !== null) clock.clearTimeout(timer); timer = null; pending = null; ready = false; };
+  const signature = session => JSON.stringify([session?.documentId, session?.unitId, session?.selectedObjectRef || null]);
+  const scopeKey = scope => JSON.stringify([scope.documentId, scope.sourceRevision, scope.documentVersion, scope.activeSide]);
+  function report(error, scope) {
+    if (disposed || error?.name === "AbortError" || error?.code === "CANCELLED") return;
+    try { if (scope.documentId && scopeKey(context()) !== scopeKey(scope)) return; }
+    catch { /* A failing context query must not mask its original exception. */ }
+    const key = scopeKey(scope);
+    if (failedScope === key) return;
+    failedScope = key;
+    try { logProcess?.("warning", "navigation", errorMessage(error), {
+      error, operation: "workbench.events", code: "events.disconnected",
+      documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page
+    }); } catch { /* Diagnostics cannot interrupt selection. */ }
+  }
+  async function flush() {
+    timer = null;
+    ready = true;
+    if (inFlight) return;
+    inFlight = true;
+    try {
+      while (enabled && !disposed && ready && pending) {
+        const item = pending; pending = null; ready = false;
+        try {
+          if (scopeKey(context()) !== scopeKey(item.scope)) continue;
+          await publish(item.event);
+          if (failedScope === scopeKey(item.scope)) failedScope = null;
+        } catch (error) { report(error, item.scope); }
+      }
+    } finally { inFlight = false; }
+  }
+  const unsubscribe = subscribe?.((next, previous) => {
+    if (!next) {
+      latest.delete(previous?.sessionId);
+      if (pending?.sessionId === previous?.sessionId) clear();
+      return;
+    }
+    if (!enabled || disposed || signature(next) === signature(previous)) return;
+    latest.set(next.sessionId, next);
+    // Legacy bridges finish projecting the same synchronous commit before the
+    // active view is queried. No work occurs in a pointer/wheel handler.
+    Promise.resolve().then(() => {
+      if (!enabled || disposed || latest.get(next.sessionId) !== next) return;
+      const scope = context();
+      if (next.documentId !== scope.documentId) return;
+      const side = next.sessionId === "compare:left" ? "A" : next.sessionId === "compare:right" ? "B" : null;
+      if (scope.mode === "Compare" ? !side || side !== scope.activeSide : Boolean(side)) return;
+      if (scope.mode === "AIG" ? next.domainId !== "aig" : next.domainId !== "netlist") return;
+      if (scope.sessionId && scope.sessionId !== next.sessionId) return;
+      const unitId = scope.mode === "AIG" ? scope.unitId :
+        scope.mode === "Compare" ? scope.pair?.[side === "A" ? 0 : 1] : scope.moduleName;
+      if (unitId && next.unitId !== unitId) return;
+      clear();
+      pending = { scope, sessionId: next.sessionId, event: { topic: "selection",
+        side, documentRevision: scope.sourceRevision, objectRef: next.selectedObjectRef || null,
+        occurrencePath: next.selectedObjectRef?.occurrencePath || next.occurrencePath || [] } };
+      timer = clock.setTimeout(() => { void flush(); }, 80);
+    }).catch(error => report(error, {}));
+  });
+  return Object.freeze({
+    setSubscribed(value) { enabled = value === true; if (!enabled) clear(); },
+    dispose() { disposed = true; enabled = false; clear(); latest.clear(); unsubscribe?.(); }
+  });
+}

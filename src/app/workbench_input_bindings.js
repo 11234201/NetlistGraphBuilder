@@ -3,13 +3,7 @@ import { readAigLevelFile } from "./aig_level_input.js";
 import { createQuickInputElements } from "../ui/workbench_elements.js";
 
 import { bindRemoteWorkbench } from "./remote_workbench.js";
-
-export function remoteNetlistContext(source, module, occurrence, compare, document) {
-  return {source, mode:compare.active ? "Compare" : "Single", moduleName:module?.name, occurrence,
-    pair:compare.active ? [compare.leftModuleName,compare.rightModuleName] : undefined,
-    activeSide:compare.active ? ({left:"A",right:"B"})[compare.activeSide] : undefined,
-    documentId:document?.documentId, sourceRevision:document?.sourceRevision};
-}
+export { remoteNetlistContext } from "./remote_netlist_context.js";
 
 export function bindWorkbenchInput({ elements, document, windowTarget, importRequests,
   imports, loadNetlistText, loadLibertyText, setStatus, logProcess, ...actions }) {

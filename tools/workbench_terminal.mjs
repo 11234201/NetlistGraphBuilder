@@ -87,7 +87,9 @@ export async function remoteHost(options, log, onStop) {
       const id = typeof message?.id === "string" ? message.id : undefined;
       const page = typeof message?.page === "string" ? message.page : undefined;
       data = {version: 1, status: "failed", requestId: id, page, error: errorInfo(error)};
-      if (["list", "picker-files"].includes(message?.op) && error.code !== "CANCELLED")
+      if (["events-publish", "events-status"].includes(message?.op))
+        log.error("workbench.events_failed", error, {operation:"workbench.events", code:error.code, page});
+      else if (["list", "picker-files"].includes(message?.op) && error.code !== "CANCELLED")
         log.error(
             "workbench.files_failed", error, {operation: message.op, code: error.code, requestId: id, page});
       else if (status === 403)
@@ -112,6 +114,7 @@ export async function remoteHost(options, log, onStop) {
     stopPolling: broker.close,
     guard,
     route: (req, res) => route(req, res, false),
+    events: broker.events.route,
     run: b => broker.handle(b, true),
     identify(record) {
       record.workbenchHost = "node";

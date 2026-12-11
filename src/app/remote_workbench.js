@@ -3,6 +3,7 @@ import { createAnalysisCommands } from "./remote_analysis_commands.js";
 import { errorMessage, sanitizeLogDetails } from "../foundation/log_details.js";
 import { copyBrowserText } from "../platform/browser_clipboard.js";
 import { createServerFilePicker } from "../ui/server_file_picker.js";
+import { createRemoteSelectionEvents } from "./remote_selection_events.js";
 
 const pendingStates = new Set(["reading", "queued", "delivered", "executing"]);
 const maxPendingPickerRetries = 64;
@@ -23,7 +24,8 @@ function commandPhase(operation) {
 
 export async function bindRemoteWorkbench({ document, windowTarget: w, domainWorkbench, loadText,
   importRequests, modules, readNetlist, selectModule, search, timing, priority, loadCellConfig,
-  exportCurrentSvg, downloadSvg, logProcess, setStatus, navigation, runRemoteDesign, libertyController, ...extras }) {
+  exportCurrentSvg, downloadSvg, logProcess, setStatus, navigation, runRemoteDesign, libertyController,
+  subscribeSelections, ...extras }) {
   const hash = new URLSearchParams(w.location.hash.slice(1));
   let storage, previous, token = hash.get("ngb");
   try {
@@ -38,7 +40,8 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     const domain = domainWorkbench.context();
     const active = domain.sourceLabel ? {
       source: domain.sourceLabel, mode: "AIG", documentId:domain.documentId,
-      sourceRevision:domain.sourceRevision, graphId:domain.graphId
+      sourceRevision:domain.sourceRevision, graphId:domain.graphId,
+      sessionId:domain.sessionId, unitId:domain.unitId
     } : readNetlist();
     const documentKey = JSON.stringify([active.documentId, active.sourceRevision, active.graphId, active.mode, active.moduleName, active.occurrence, active.pair, active.activeSide]);
     if (documentKey !== lastDocument) { lastDocument = documentKey; documentVersion++; }
@@ -72,6 +75,8 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     storage?.setItem("ngb.remote.token", token);
   } catch { /* The page is paired in memory for its lifetime. */ }
   if (hash.has("ngb")) w.history.replaceState(null, "", w.location.pathname + w.location.search);
+  const selectionEvents = createRemoteSelectionEvents({ subscribe: subscribeSelections, context,
+    publish: event => call("events-publish", {event}), logProcess, windowTarget: w });
   const label = document.getElementById("remotePageLabel");
   const button = document.getElementById("serverFiles");
   label.hidden = button.hidden = false;
@@ -143,6 +148,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   }
   w.addEventListener("pagehide", () => {
     closing = true;
+    selectionEvents.dispose();
     pickerContinuations.clear();
     void call("leave", {}, true).catch(() => {});
   });
@@ -248,6 +254,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
       try {
         if (!pending) {
           const polled = await call("poll", {lane, ...(lane !== "cancel" && {context:context()}), waitMs:5000});
+          if (lane !== "cancel") selectionEvents.setSubscribed(polled.eventsSubscribed);
           label.textContent = [identity.page, polled.name].filter(Boolean).join(" · ");
           if (polled.job) pending = {job:polled.job};
         }

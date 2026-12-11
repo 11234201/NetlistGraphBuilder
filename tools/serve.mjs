@@ -103,6 +103,7 @@ const mimeTypes = new Map([
 
 const workbench = await remoteHost(options, log, () => shutdown("control"));
 const server = createServer(async (request, response) => {
+  if (workbench.events(request, response)) return;
   if (request.url === "/__ngb/workbench") return workbench.route(request,response);
   const requestPath = (request.url || "/").split(/[?#]/, 1)[0];
   let reported = false, operationSettled = false, responseError = null;

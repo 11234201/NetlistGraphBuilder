@@ -182,6 +182,29 @@ int main(int argc, char **argv) {
             fields.update(Json{{"op",op},{"version",1}});
             return broker->Handle(fields, false);
         };
+        // A subscriber may arrive between browser polls. Remember notifications
+        // per lane so the next long poll immediately advertises the change.
+        for (const auto &lane : {"work","cancel"}) page(a,"poll",{{"lane",lane}});
+        auto selectionStream = broker->Events().Open({"selection"});
+        for (const auto &lane : {"work","cancel"}) {
+            const auto before = std::chrono::steady_clock::now();
+            const auto response = page(a,"poll",{{"lane",lane},{"waitMs",5000}});
+            Require(response.at("eventsSubscribed") && std::chrono::steady_clock::now() - before < std::chrono::milliseconds(200),
+                "Subscription in the gap between polls must be advertised immediately in each lane");
+        }
+        broker->Events().Release(selectionStream);
+        for (const auto &lane : {"work","cancel"}) {
+            const auto before = std::chrono::steady_clock::now();
+            const auto response = page(a,"poll",{{"lane",lane},{"waitMs",5000}});
+            Require(!response.at("eventsSubscribed") && std::chrono::steady_clock::now() - before < std::chrono::milliseconds(200),
+                "Unsubscribe between polls must be advertised immediately in each lane");
+        }
+        auto pendingEvents = std::async(std::launch::async,[&] { return page(a,"poll",{{"lane","work"},{"waitMs",5000}}); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        selectionStream = broker->Events().Open({"selection"});
+        Require(pendingEvents.wait_for(std::chrono::milliseconds(200)) == std::future_status::ready &&
+            pendingEvents.get().at("eventsSubscribed"), "Opening an event stream must wake an existing poll");
+        broker->Events().Release(selectionStream);
         auto cmd = [&](const Json &args, const std::string &id, const Json &target) {
             return broker->Handle({{"op","command"},{"version",1},{"id",id},{"argv",args},
                                    {"page",target.at("page")},{"cwd",root.string()}}, true);

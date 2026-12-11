@@ -284,6 +284,18 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 
 ## 数据模型与错误处理原则
 
+### 本地选区事件流
+
+`remote_selection_events.js` 订阅 canonical ViewSession 提交，按活动文档、模块、侧别和会话校验，
+80ms 去抖并串行发送；只在宿主报告有订阅者时发布，不读取 hover 或扫描画布 DOM。
+Node/Python/C++ 的 `/api/workbench/events` 复用配对 token 和回环/同源鉴权，保留有界的 128 条重放缓冲。
+`sessionId`/`pageId`/`eventId` 由宿主赋值；浏览器只发送有界选区事实。订阅代际经两条 poll lane 通知，
+包括两次 poll 间隙的变化；不同后端共享相同事件语义。
+
+发布失败由前端 `workbench.events` 边界记录原异常为可恢复 warning，code 为 `events.disconnected`；
+去重隔离到文档/版本/侧别，旧任务与页面关闭不污染新文档。宿主拒绝和连接写失败归各自传输边界，
+不保留事件正文或凭证。Tcl 使用原生非阻塞 socket/fileevent，回调异常独立于连接失败。
+
 Pin 穿墙从 occurrence 的连接模板解析实际端口位映射。Single 与 Compare 先用目标参数环境构建候选画布，再提交模块、occurrence、选区和视口。Compare 两侧各自保存 occurrence，导航保留另一侧画布和隐藏的 Single 工作区。目标未验证或候选失败时保留当前模块，导航边界负责结构化日志。
 
 ### Net 布线排除覆盖

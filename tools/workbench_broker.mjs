@@ -2,6 +2,7 @@ import {readFile} from "node:fs/promises";
 import {randomUUID, createHash} from "node:crypto";
 import {resolve, dirname, basename} from "node:path";
 import {failure} from "./workbench_files.mjs";
+import {createWorkbenchEvents} from "./workbench_events.mjs";
 
 export const catalogue =
     JSON.parse(await readFile(new URL("../src/contracts/workbench_commands.json", import.meta.url)));
@@ -72,7 +73,11 @@ export function errorInfo(error) {
 }
 export function createBroker({files, log}) {
   const pair = randomUUID(), pages = new Map(), jobs = new Map(), expired = new Set();
-  let serial = 0, waiting = 0, stopping = false;
+  let serial = 0, waiting = 0, stopping = false, eventsVersion = 0;
+  const events = createWorkbenchEvents({token:pair, log, onChange() {
+    eventsVersion++;
+    for (const page of pages.values()) notifyPage(page);
+  }});
   const active = p => p.online && Date.now() - p.seen < 45000;
   const describe = p => ({id: p.id, name: p.name, online: active(p), ...p.context});
   const done = (result, page = null) => ({version:1,protocolVersion:1,status:"committed",page,pageId:page,result});
@@ -474,8 +479,8 @@ export function createBroker({files, log}) {
         disconnect(p);
       Object.assign(
           p,
-          {online: true, context:{}, connection: randomUUID(), seen: Date.now(), handles: new Map(), paths: new Map()});
-      return {page:p.id, connection:p.connection, resume:p.resume, cancelLane:true};
+          {online: true, context:{}, connection: randomUUID(), seen: Date.now(), handles: new Map(), paths: new Map(), eventVersions:new Map()});
+      return {page:p.id, connection:p.connection, resume:p.resume, cancelLane:true, eventsSubscribed:events.subscribed()};
     }
     const p = pages.get(b.page);
     if (!p || !p.online || p.connection !== b.connection)
@@ -487,6 +492,8 @@ export function createBroker({files, log}) {
     }
     if (b.op === "pulse")
       return {};
+    if (b.op === "events-status") return {eventsSubscribed:events.subscribed()};
+    if (b.op === "events-publish") return events.publish(b.event, p.id);
     if (b.op === "list") {
       const list = await files.list(b.path, b.filter || "", Number(b.number ?? 1));
       if (!p.online || p.connection !== b.connection)
@@ -508,8 +515,9 @@ export function createBroker({files, log}) {
       if (b.context) p.context = pageContext(b.context, p.context);
       const lane = b.lane || "";
       if (!["","work","cancel"].includes(lane)) throw failure("INVALID_ARGUMENT","Invalid poll lane");
+      const eventsChanged = (p.eventVersions.get(lane) || 0) !== eventsVersion;
       let j = nextJob(p,lane);
-      if (!j || j.phase === "reading") {
+      if ((!j || j.phase === "reading") && !eventsChanged) {
         const waitMs = Math.min(8000,Math.max(0,Number(b.waitMs) || 0));
         if (waitMs) {
           await waitForWork(p,lane,waitMs);
@@ -517,9 +525,11 @@ export function createBroker({files, log}) {
           j = nextJob(p,lane);
         }
       }
-      if (!j || !["queued","delivered"].includes(j.phase) || !checkDocument(j,p.context)) return {name:p.name};
+      p.eventVersions.set(lane,eventsVersion);
+      if (!j || !["queued","delivered"].includes(j.phase) || !checkDocument(j,p.context))
+        return {name:p.name, eventsSubscribed:events.subscribed()};
       j.phase = "delivered";
-      return {job:{...j.payload,files:[],hasInputs:j.payload.files.length > 0},name:p.name};
+      return {job:{...j.payload,files:[],hasInputs:j.payload.files.length > 0},name:p.name,eventsSubscribed:events.subscribed()};
     }
     const j = lookup(b.id);
     if (j.page !== p)
@@ -617,8 +627,9 @@ export function createBroker({files, log}) {
         disconnect(p);
   }, 5000);
   sweep.unref();
-  return {pair,handle,close() {
+  return {pair,handle,events,close() {
     stopping = true;
+    events.close();
     clearInterval(sweep);
     for (const page of pages.values()) if (page.online) disconnect(page);
   }};

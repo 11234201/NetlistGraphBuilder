@@ -9,6 +9,8 @@ namespace eval ::ngb {
     variable serial 0
     variable pending
     variable diagnostics
+    variable selectionStreams [dict create]
+    variable selectionErrors [dict create]
 }
 
 proc ::ngb::ReadReady {channel ticket} {
@@ -44,6 +46,7 @@ proc ::ngb::DrainLauncher {channel} {
 }
 
 proc ::ngb::CloseChannel {stateFile} {
+    OffSelection $stateFile
     variable channels
     if {[dict exists $channels $stateFile]} {
         set channel [dict get $channels $stateFile]
@@ -191,6 +194,243 @@ proc ::ngb::Stop {binary stateFile} {
     variable sessions
     if {[dict exists $sessions $stateFile]} {dict unset sessions $stateFile}
     CloseChannel $stateFile
+}
+
+# Small bounded JSON reader for SSE payloads. It never evaluates JSON as Tcl.
+# Objects become dicts, arrays become lists, null becomes an empty Tcl value.
+proc ::ngb::EventJsonString {textVar indexVar} {
+    upvar 1 $textVar text $indexVar index
+    incr index
+    set result {}
+    while {$index < [string length $text]} {
+        set char [string index $text $index]
+        incr index
+        if {$char eq {"}} {return $result}
+        scan $char %c number
+        if {$number == 92} {
+            set char [string index $text $index]
+            incr index
+            if {$char eq ""} {error "Invalid event JSON escape"}
+            scan $char %c number
+            switch -- $number {
+                34 - 92 - 47 {append result $char}
+                98 {append result \b}
+                102 {append result \f}
+                110 {append result \n}
+                114 {append result \r}
+                116 {append result \t}
+                117 {
+                    set hex [string range $text $index [expr {$index + 3}]]
+                    if {![regexp {^[0-9a-fA-F]{4}$} $hex]} {error "Invalid event JSON unicode escape"}
+                    scan $hex %x number
+                    append result [format %c $number]
+                    incr index 4
+                }
+                default {error "Invalid event JSON escape"}
+            }
+        } else {
+            scan $char %c number
+            if {$number < 32} {error "Invalid event JSON string"}
+            append result $char
+        }
+    }
+    error "Unterminated event JSON string"
+}
+
+proc ::ngb::EventJsonValue {textVar indexVar countVar {depth 0}} {
+    upvar 1 $textVar text $indexVar index $countVar count
+    if {$depth > 12 || [incr count] > 4096} {error "Event JSON exceeds structural budget"}
+    while {[string is space -strict [string index $text $index]]} {incr index}
+    set char [string index $text $index]
+    if {$char eq {"}} {return [EventJsonString text index]}
+    if {$char eq "\{" || $char eq "\["} {
+        set object [expr {$char eq "\{"}]
+        set end [expr {$object ? "\}" : "\]"}]
+        incr index
+        set result {}
+        while {1} {
+            while {[string is space -strict [string index $text $index]]} {incr index}
+            if {[string index $text $index] eq $end} {incr index; return $result}
+            if {$object} {
+                if {[string index $text $index] ne {"}} {error "Invalid event JSON object key"}
+                set key [EventJsonString text index]
+                if {$key in {__proto__ constructor prototype} || [dict exists $result $key]} {error "Invalid event JSON field"}
+                while {[string is space -strict [string index $text $index]]} {incr index}
+                if {[string index $text $index] ne {:}} {error "Invalid event JSON object"}
+                incr index
+            }
+            set value [EventJsonValue text index count [expr {$depth + 1}]]
+            if {$object} {dict set result $key $value} else {lappend result $value}
+            while {[string is space -strict [string index $text $index]]} {incr index}
+            if {[string index $text $index] eq $end} {incr index; return $result}
+            if {[string index $text $index] ne {,}} {error "Invalid event JSON separator"}
+            incr index
+            # A comma must be followed by a value, never by the closing token.
+            while {[string is space -strict [string index $text $index]]} {incr index}
+            if {[string index $text $index] eq $end} {error "Invalid event JSON trailing comma"}
+        }
+    }
+    set remaining [string range $text $index end]
+    if {[regexp {^(true|false|null)(\y|$)} $remaining token]} {
+        incr index [string length $token]
+        if {$token eq "null"} {return {}}
+        return [expr {$token eq "true"}]
+    }
+    if {[regexp {^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?} $remaining token]} {
+        incr index [string length $token]
+        return $token
+    }
+    error "Invalid event JSON value"
+}
+
+proc ::ngb::DecodeEventJson {text} {
+    if {[string bytelength $text] > 32768} {error "Event JSON exceeds 32 KiB"}
+    set index 0
+    set count 0
+    set result [EventJsonValue text index count]
+    if {[string trim [string range $text $index end]] ne ""} {error "Trailing event JSON data"}
+    return $result
+}
+
+proc ::ngb::OffSelection {stateFile} {
+    variable selectionStreams
+    set stateFile [file normalize $stateFile]
+    if {![dict exists $selectionStreams $stateFile]} {return}
+    set stream [dict get $selectionStreams $stateFile]
+    dict unset selectionStreams $stateFile
+    if {[dict exists $stream timer]} {after cancel [dict get $stream timer]}
+    if {[dict exists $stream channel]} {
+        set channel [dict get $stream channel]
+        catch {fileevent $channel readable {}}
+        catch {close $channel}
+    }
+}
+
+proc ::ngb::SelectionDiagnostic {stateFile code message options} {
+    variable selectionStreams
+    variable selectionErrors
+    if {![dict exists $selectionStreams $stateFile]} {return}
+    set stream [dict get $selectionStreams $stateFile]
+    if {![dict exists $selectionErrors $stateFile] || [dict get $selectionErrors $stateFile code] ne $code} {
+        set redact [list [dict get $stream token] {[redacted]}]
+        set original [dict create message [string range [string map $redact $message] 0 2047]]
+        if {[dict exists $options -errorinfo]} {
+            dict set original stack [string range [string map $redact [dict get $options -errorinfo]] 0 4095]
+        }
+        set details [dict create operation workbench.events code $code error $original]
+        dict set selectionErrors $stateFile $details
+        catch {puts stderr [list ngb.warning $details]}
+    }
+}
+
+proc ::ngb::SelectionFailure {stateFile message options {reconnect 1}} {
+    variable selectionStreams
+    if {![dict exists $selectionStreams $stateFile]} {return}
+    SelectionDiagnostic $stateFile events.disconnected $message $options
+    set stream [dict get $selectionStreams $stateFile]
+    if {[dict exists $stream channel]} {
+        set channel [dict get $stream channel]
+        catch {fileevent $channel readable {}}
+        catch {close $channel}
+        dict unset stream channel
+    }
+    if {$reconnect} {dict set stream timer [after 1000 [list ::ngb::OpenSelection $stateFile]]}
+    dict set selectionStreams $stateFile $stream
+}
+
+proc ::ngb::OpenSelection {stateFile} {
+    variable selectionStreams
+    if {![dict exists $selectionStreams $stateFile]} {return}
+    set stream [dict get $selectionStreams $stateFile]
+    if {[dict exists $stream timer]} {dict unset stream timer}
+    dict set selectionStreams $stateFile $stream
+    if {[catch {
+        set channel [socket -async 127.0.0.1 [dict get $stream port]]
+        fconfigure $channel -blocking 0 -buffering line -encoding utf-8 -translation {auto crlf}
+        dict set stream channel $channel
+        dict set stream headers 1
+        dict set stream headerBytes 0
+        dict set stream httpStatus {}
+        dict set stream data {}
+        dict set stream event {}
+        dict set stream id {}
+        dict set selectionStreams $stateFile $stream
+        fileevent $channel readable [list ::ngb::ReadSelection $stateFile $channel]
+        puts $channel "GET /api/workbench/events?topics=selection HTTP/1.1"
+        puts $channel "Host: 127.0.0.1:[dict get $stream port]"
+        puts $channel "Authorization: Bearer [dict get $stream token]"
+        puts $channel "Accept: text/event-stream"
+        if {[dict get $stream lastId] ne ""} {puts $channel "Last-Event-ID: [dict get $stream lastId]"}
+        puts $channel "Connection: close"
+        puts $channel {}
+        flush $channel
+    } message options]} {SelectionFailure $stateFile "Could not connect to selection event stream" $options}
+}
+
+proc ::ngb::ReadSelection {stateFile channel} {
+    variable selectionStreams
+    variable selectionErrors
+    if {![dict exists $selectionStreams $stateFile channel] || [dict get $selectionStreams $stateFile channel] ne $channel} {return}
+    if {[catch {
+        for {set lineCount 0} {$lineCount < 64 && [gets $channel line] >= 0} {incr lineCount} {
+            if {[string bytelength $line] > 32768} {error "Event stream line exceeds budget"}
+            set stream [dict get $selectionStreams $stateFile]
+            if {[dict get $stream headers]} {
+                dict incr stream headerBytes [string bytelength $line]
+                if {[dict get $stream headerBytes] > 16384} {error "Event stream headers exceed budget"}
+                if {[dict get $stream httpStatus] eq ""} {
+                    if {![regexp {^HTTP/1\.[01] ([0-9]{3}) } $line -> status] || $status ne "200"} {error "Event stream request rejected"}
+                    dict set stream httpStatus $status
+                } elseif {$line eq ""} {dict set stream headers 0}
+                dict set selectionStreams $stateFile $stream
+                continue
+            }
+            if {$line eq ""} {
+                set data [dict get $stream data]
+                dict set stream data {}
+                dict set selectionStreams $stateFile $stream
+                if {$data eq ""} {continue}
+                set event [DecodeEventJson $data]
+                if {![dict exists $event eventId] || ![string is wideinteger -strict [dict get $event eventId]] ||
+                    [dict get $event eventId] < 1} {error "Invalid event identity"}
+                set eventId [dict get $event eventId]
+                if {[dict get $stream lastId] ne "" && $eventId <= [dict get $stream lastId]} {continue}
+                dict set selectionStreams $stateFile lastId $eventId
+                if {[dict get $stream event] eq "selection.changed"} {
+                    if {[catch {uplevel #0 [linsert [dict get $stream callback] end $event]} callbackMessage callbackOptions]} {
+                        SelectionDiagnostic $stateFile events.callback-failed $callbackMessage $callbackOptions
+                    } elseif {[dict exists $selectionErrors $stateFile]} {dict unset selectionErrors $stateFile}
+                    if {![dict exists $selectionStreams $stateFile channel] || [dict get $selectionStreams $stateFile channel] ne $channel} {return}
+                }
+            } elseif {[string match {data:*} $line]} {
+                set data [string range $line 5 end]
+                if {[string index $data 0] eq " "} {set data [string range $data 1 end]}
+                dict append stream data $data
+                if {[string bytelength [dict get $stream data]] > 32768} {error "Event frame exceeds budget"}
+                dict set selectionStreams $stateFile $stream
+            } elseif {[string match {event:*} $line]} {
+                dict set selectionStreams $stateFile event [string trim [string range $line 6 end]]
+            }
+        }
+        if {[eof $channel]} {error "Selection event stream disconnected"}
+    } message options]} {SelectionFailure $stateFile $message $options}
+}
+
+proc ::ngb::OnSelection {stateFile callback} {
+    variable sessions
+    variable selectionStreams
+    variable selectionErrors
+    set stateFile [file normalize $stateFile]
+    if {![llength $callback]} {return -code error -errorcode {NGB INVALID_ARGUMENT} "Selection callback required"}
+    if {![dict exists $sessions $stateFile pairUrl] ||
+        ![regexp {^http://127\.0\.0\.1:([0-9]+)/[^#]*#ngb=([a-zA-Z0-9-]+)(?:&|$)} [dict get $sessions $stateFile pairUrl] -> port token]} {
+        return -code error -errorcode {NGB EVENT_SESSION_REQUIRED} "OnSelection requires a session managed by StartGui"
+    }
+    OffSelection $stateFile
+    if {[dict exists $selectionErrors $stateFile]} {dict unset selectionErrors $stateFile}
+    dict set selectionStreams $stateFile [dict create port $port token $token callback $callback lastId {}]
+    OpenSelection $stateFile
+    return $stateFile
 }
 
 proc ::ngb::DefaultStateFile {} {
