@@ -9,7 +9,7 @@ import brief from "../../tools/test-reporters/brief.mjs";
 
 const repository = new URL("../../", import.meta.url);
 const reporterUrl = new URL("tools/test-reporters/brief.mjs", repository);
-const reporterPath = fileURLToPath(reporterUrl);
+const reporterPath = reporterUrl.href;
 const relativeTestFile = "tests/unit/test_brief_reporter.test.js";
 
 function runNode(args, reporter, { slowest } = {}) {

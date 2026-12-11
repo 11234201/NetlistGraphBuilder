@@ -150,7 +150,7 @@ test("streamed reads detect a same-size rewrite during a chunk", async t => {
       mutate = false;
       await writeFile(path,"rewritten".slice(0,8));
       // Force a distinct timestamp even on coarse-resolution test filesystems.
-      await this.utimes(new Date(1000),new Date(1000));
+      await utimes(path,new Date(1000),new Date(1000));
     }
     return result;
   });
