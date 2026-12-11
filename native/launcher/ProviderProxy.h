@@ -397,6 +397,14 @@ class ProviderProxy {
             std::string body = streaming ? "" : ReadRequest(client,request,fields,deadline);
             if (streaming && (fields.count("transfer-encoding") || (fields.count("content-length") && fields.at("content-length") != "0") ||
                 request.size() != end + 4)) throw ProviderProxyError("provider.invalid-request","Provider events do not accept a request body");
+            std::string lastId;
+            if (streaming && fields.count("last-event-id")) {
+                lastId = fields.at("last-event-id");
+                if (lastId.empty() || lastId.size() > 16 || lastId.find_first_not_of("0123456789") != std::string::npos ||
+                    std::stoull(lastId) > 9007199254740991ULL)
+                    throw ProviderProxyError("provider.invalid-request","Invalid provider event cursor");
+                lastId = "Last-Event-ID: " + lastId + "\r\n";
+            }
             Descriptor upstream(Connect(client,deadline));
             {
                 std::lock_guard<std::mutex> lock(activeMutex_);
@@ -404,13 +412,6 @@ class ProviderProxy {
                 upstreams_.insert(upstream.m_value);
             }
             ActiveUpstream activeUpstream{this,upstream.m_value};
-            std::string lastId;
-            if (streaming && fields.count("last-event-id")) {
-                lastId = fields.at("last-event-id");
-                if (lastId.empty() || lastId.size() > 16 || lastId.find_first_not_of("0123456789") != std::string::npos)
-                    throw ProviderProxyError("provider.invalid-request","Invalid provider event cursor");
-                lastId = "Last-Event-ID: " + lastId + "\r\n";
-            }
             const auto upstreamHead = method + (streaming ? " /events HTTP/1.1\r\n" : " /rpc HTTP/1.1\r\n") +
                 "Host: " + endpoint_.m_host + ":" + std::to_string(endpoint_.m_port) + "\r\nAuthorization: Bearer " + token_ +
                 "\r\nConnection: close\r\nAccept-Encoding: identity\r\nAccept: " + (streaming ? "text/event-stream" : "application/json") + "\r\n" + lastId +

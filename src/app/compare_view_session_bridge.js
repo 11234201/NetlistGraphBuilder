@@ -8,6 +8,7 @@ import { createObjectRef } from "../contracts/object_ref.js";
 import { hasProjectedValueChange } from "../foundation/structured_value.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 import { findExpressionNode } from "../domains/netlist/expression_objects.js";
+import { createProviderSourceSnapshotQuery, findProviderSelectionNode } from "./provider_source_snapshot.js";
 
 export function createCompareViewSessionBridge({
   state,
@@ -15,7 +16,8 @@ export function createCompareViewSessionBridge({
   sessions = createViewSessionStore(),
   onDispatch = null
 }) {
-  const bus = createCommandBus(createViewCommandHandlers({ sessions }), { onDispatch });
+  const validateSelectionRef = (ref, session) => providerSelections.accepts(ref, session, session.sessionId === "compare:left" ? "left" : "right");
+  const bus = createCommandBus(createViewCommandHandlers({ sessions, validateSelectionRef }), { onDispatch });
   const sessionIdFor = (side) => `compare:${side}`;
 
   const pendingNavigation = new Map();
@@ -44,6 +46,11 @@ export function createCompareViewSessionBridge({
   });
   const graphFor = (side) => navigationGraph(state.compare.fullGraphs?.[side] || state.compare.graphs?.[side],
     state.compare[`${side}ModuleName`]);
+  const providerSelections = createProviderSourceSnapshotQuery({ readModules: () => state.design?.modules,
+    readDisplayGraph: side => state.compare.graphs?.[side], readScope: side => ({ documentId: getDocumentId(),
+      unitId: state.compare[`${side}ModuleName`], rootModuleName: state.compare.occurrenceContexts?.[side]?.rootModuleName || state.compare[`${side}ModuleName`],
+      occurrencePath: state.compare.occurrenceContexts?.[side]?.occurrencePath || [] }) });
+  for (const side of ["left", "right"]) sessions.setSelectionRefValidator(sessionIdFor(side), validateSelectionRef);
   const importedSide = (value, side) => ({
     focusedRootNodeIds: value.focusedRootNodeIds?.[side] || [],
     focusedRootRefs: value.focusedRootRefs?.[side] || [],
@@ -66,18 +73,19 @@ export function createCompareViewSessionBridge({
       state.compare.viewModes = Object.freeze({ ...state.compare.viewModes, [side]: explicitMode });
     }
     projectCompareViewState(state.compare, side, session);
-    const value = projectNavigation(session, graphFor(side), pendingNavigation.get(side));
+    const value = projectNavigation(session, graphFor(side), pendingNavigation.get(side), state.compare.graphs?.[side]);
     for (const key of ["focusedRootRefs", "focusedRootNodeIds", "activeFocusedRootNodeId"]) {
       state.compare[key] = Object.freeze({ ...state.compare[key], [side]: value[key] });
     }
     if (state.compare.selectedObjectRefs?.[side] !== session.selectedObjectRef) {
       state.compare.selectedObjectRefs = Object.freeze({ ...state.compare.selectedObjectRefs, [side]: session.selectedObjectRef });
     }
-    if (select && session.selectedObjectRef) {
+    if ((select || state.compare.selectedSide === side) && session.selectedObjectRef) {
       state.compare.selectedKind = session.selectedObjectRef.kind;
-      state.compare.selectedName = session.selectedObjectRef.localId;
+      const sourceObject = findProviderSelectionNode(state.compare.graphs?.[side], session.selectedObjectRef);
+      state.compare.selectedName = (session.selectedObjectRef.kind === "net" ? sourceObject?.net : sourceObject?.id) || session.selectedObjectRef.localId;
       state.compare.selectedSide = side;
-      state.compare.activeSide = side;
+      if (select) state.compare.activeSide = side;
     } else if (!session.selectedObjectRef && state.compare.selectedSide === side) {
       state.compare.selectedKind = null;
       state.compare.selectedName = null;
@@ -96,7 +104,7 @@ export function createCompareViewSessionBridge({
     const graph = graphFor(side);
     if (!graph) pendingNavigation.set(side, snapshot);
     else pendingNavigation.delete(side);
-    const navigation = resolveNavigationImport(snapshot, { documentId, unitId }, graph);
+    const navigation = resolveNavigationImport(snapshot, { documentId, unitId }, graph, state.compare.graphs?.[side]);
     const session = sessions.create({
       sessionId, documentId, domainId: "netlist", unitId,
       viewMode: !current && state.compare.viewModes?.[side] === "hierarchy-overview" ? "hierarchy-overview"
@@ -181,7 +189,7 @@ export function createCompareViewSessionBridge({
       return next;
     }
     const next = sessions.update(current.sessionId,
-      () => resolveNavigationImport(pending, current, graph), { invalidateComputation: false });
+      () => resolveNavigationImport(pending, current, graph, displayed), { invalidateComputation: false });
     pendingNavigation.delete(side);
     project(side, next);
     return next;
@@ -230,7 +238,7 @@ export function createCompareViewSessionBridge({
         const graph = graphFor(side);
         const next = sessions.update(current.sessionId, () => ({
           showPath: value.showPath?.[side] || null,
-          ...resolveNavigationImport(snapshot, current, graph),
+          ...resolveNavigationImport(snapshot, current, graph, state.compare.graphs?.[side]),
           viewMode: value.viewModes?.[side] === "hierarchy-overview" ? "hierarchy-overview"
             : snapshot.focusedRootNodeIds.length ? "focused" : "whole",
           ...importViewState(compareSideViewState(value, side), current)
@@ -251,7 +259,11 @@ export function createCompareViewSessionBridge({
     },
     objectRef(side, kind, localId) {
       const session = ensure(side);
-      const graph = kind === "hub" ? state.compare.graphs?.[side] : state.compare.fullGraphs?.[side] || state.compare.graphs?.[side];
+      const displayed = state.compare.graphs?.[side];
+      const sourceEdge = kind === "net" && displayed?.view?.providerTrace && displayed.edges?.find(edge => edge.net === localId && edge.providerObjectRef);
+      if (sourceEdge) return graphNodeToObjectRef(sourceEdge, session);
+      const graph = kind === "hub" || displayed?.view?.providerTrace && findGraphNode(displayed, kind, localId)
+        ? displayed : state.compare.fullGraphs?.[side] || displayed;
       if (kind === "net") {
         const netNode = findGraphNetNode(graph, localId);
         return createObjectRef({

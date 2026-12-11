@@ -13,6 +13,7 @@ import { findGraphNetEdges, resolveGraphSignalRange } from "./graph_object_refs.
 import { preserveAliasDriverAmbiguity } from "./reconvergence_scope.js";
 import { createHierarchyOverview, hierarchyOverviewSubmoduleCount } from "./hierarchy_overview.js";
 import { mergeProviderGraphOverrides } from "./provider_ir_adapter.js";
+import { deriveTimingDataset } from "../../timing/timing_freshness.js";
 
 export function buildWorkspaceGraph(module, options = {}) {
   const graph = buildSchematicGraph(module, {
@@ -25,8 +26,13 @@ export function buildWorkspaceGraph(module, options = {}) {
     occurrencePath: options.occurrencePath || null,
     builtinCellRecognition: options.builtinCellRecognition !== false && options.preserveLegacyProjection !== true
   });
-  const signalQuery = options.timing ? getSignalConnectionQuery(graph) : null;
-  const annotatedGraph = annotateGraphTiming(graph, options.timing, {
+  const timing = options.timing?.providerBinding && options.timing.allowCriticalHighlight !== false
+    ? deriveTimingDataset(options.timing, { ...module.providerBinding,
+      ...(options.currentProviderRevision && { sourceRevision: options.currentProviderRevision }) },
+    { moduleName: module.name, rootModuleName: options.occurrenceRootModuleName || module.name,
+      occurrencePath: options.occurrencePath || [] }) : options.timing;
+  const signalQuery = timing ? getSignalConnectionQuery(graph) : null;
+  const annotatedGraph = annotateGraphTiming(graph, timing, {
     querySignalDrivers: signalQuery?.queryDrivers,
     resolveSignalRange: signalQuery?.resolveRange,
     displayPolicy: options.timingDisplayPolicy,

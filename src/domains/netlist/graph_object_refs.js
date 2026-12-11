@@ -3,6 +3,10 @@ import { expressionNodeToObjectRef, findExpressionNode, isExpressionNode } from 
 
 export function graphNodeToObjectRef(node, { documentId, unitId }) {
   if (!node || !documentId || !unitId) return null;
+  const providerRef = node.providerObjectRef || node.ref?.providerObjectRef;
+  if (providerRef) return createObjectRef({ documentId, unitId: providerRef.moduleName,
+    kind: providerRef.kind, localId: providerRef.canonicalId, occurrencePath: providerRef.occurrencePath,
+    ...(providerRef.terminalId && { terminalId: providerRef.terminalId }) });
   if (node.hierarchyRootModuleName && node.objectRef) {
     return createObjectRef({ documentId, unitId, kind: "cross-path", localId: node.id });
   }
@@ -17,6 +21,10 @@ export function graphNodeToObjectRef(node, { documentId, unitId }) {
 }
 
 export function objectRefToNodeId(ref, graph) {
+  if (ref && (graph?.providerSourceRefs === true || graph?.view?.providerTrace === true)) {
+    const node = graph.nodes.find(node => providerNodeMatches(node, ref.kind, ref.localId, ref.occurrencePath, ref.unitId));
+    if (node) return node.id;
+  }
   // A canonical net root is available while the destination occurrence's
   // first graph is still being prepared.
   if (ref?.kind === "net") return `net:${ref.localId}`;
@@ -63,6 +71,10 @@ export function findGraphPinSelection(graph, nodeId, terminalId) {
 
 export function findGraphNodesByName(graph, kind, name, occurrencePath) {
   if (!graph || !name) return [];
+  if (graph.providerSourceRefs === true || graph.view?.providerTrace === true) {
+    const providerMatches = graph.nodes.filter(node => providerNodeMatches(node, kind, name, occurrencePath));
+    if (providerMatches.length) return providerMatches;
+  }
   if (kind === "cross-path") {
     return graph.view?.mode === "cross-hierarchy-path" ? graph.nodes.filter(node => node.id === name) : [];
   }
@@ -89,6 +101,14 @@ export function findGraphNodesByName(graph, kind, name, occurrencePath) {
   // The parentName field is source evidence, never a parsed display label.
   return graph.nodes.filter(node => accepts(node.kind) && node.ref?.parentName === name &&
     occurrenceMatches(node.ref?.occurrencePath, occurrencePath)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+function providerNodeMatches(node, kind, name, occurrencePath, unitId) {
+  const ref = node.providerObjectRef || node.ref?.providerObjectRef;
+  return Boolean(ref && ref.canonicalId === name && (!unitId || ref.moduleName === unitId) &&
+    (ref.kind === kind || kind === "port" && ["input", "output"].includes(ref.kind) ||
+      ref.kind === "port" && kind === node.kind) &&
+    (occurrencePath === undefined || JSON.stringify(ref.occurrencePath || []) === JSON.stringify(occurrencePath || [])));
 }
 
 // Match only explicitly named signal intervals. Display labels and sanitized

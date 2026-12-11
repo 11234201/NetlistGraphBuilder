@@ -1,0 +1,116 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { fixture } from "../helpers/provider_source_fixture.js";
+import { createSingleViewSessionBridge } from "../../src/app/single_view_session_bridge.js";
+import { createCompareViewSessionBridge } from "../../src/app/compare_view_session_bridge.js";
+import { createViewSessionStore } from "../../src/application/view_session_store.js";
+import { createRemoteSelectionEvents } from "../../src/app/remote_selection_events.js";
+import { createNavigationPort } from "../../src/app/remote_navigation_port.js";
+import { readRemoteInspection } from "../../src/app/remote_netlist_inspection.js";
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function harness(side = null) {
+  const f = fixture(), sessions = createViewSessionStore(), events = [], timers = new Map(), selectors = [];
+  Object.assign(f.state, { document: { documentId: "doc", sourceRevision: 7 }, viewHistory: { index: 0, entries: [] }, faninDepth: 3, fanoutDepth: 3 });
+  f.state.compare.active = Boolean(side);
+  const single = createSingleViewSessionBridge({ state: f.state, sessions, getDocumentId: () => "doc" });
+  const compare = createCompareViewSessionBridge({ state: f.state, sessions, getDocumentId: () => "doc" });
+  const clock = { setTimeout(callback) { const id = {}; timers.set(id, callback); return id; }, clearTimeout(id) { timers.delete(id); } };
+  const context = () => ({ documentId: "doc", sourceRevision: 7, documentVersion: 1, mode: side ? "Compare" : "Single", moduleName: "top",
+    pair: ["top", "top"], activeSide: side === "right" ? "B" : "A", sessionId: side ? "compare:" + side : "single:primary" });
+  const owner = createRemoteSelectionEvents({ subscribe: listener => sessions.subscribe(listener), context, publish: async event => events.push(event), windowTarget: clock });
+  owner.setSubscribed(true);
+  const mount = { querySelector(selector) { selectors.push(selector); return { querySelector: () => ({ textContent: "ROI display tooltip" }) }; } };
+  const commands = createNavigationPort({ state: f.state, getElements: () => ({ mount, leftMount: mount, rightMount: mount }),
+    readSelection: side => compare.readState(side).selectedObjectRef,
+    domainWorkbench: { navigation: { read: () => null } }, renderCompletion: { run: callback => callback() },
+    actions: {
+      setSelectedNode(id, record, selection = {}) { single.dispatch({ type: "selection.set", objectRef: selection.objectRef || single.objectRefForNode(f.state.graph.nodes.find(node => node.id === id)) }); },
+      setSelectedNet(name) { single.dispatch({ type: "selection.set", objectRef: single.objectRefForNet(name) }); },
+      clearCompareSelection(side) { compare.dispatch(side, { type: "selection.clear" }); },
+      selectCompareObject(kind, name, focus, side, record, selection = {}) { compare.dispatch(side, { type: "selection.set", objectRef: selection.objectRef || compare.objectRef(side, kind, name) }); },
+      currentHierarchyInspectionContext: () => ({ design: f.state.design, currentModule: f.root, rootModuleName: "top", occurrencePath: [] })
+    } });
+  const invoke = (name, args = [], overrides = {}) => commands({ name, args, opts: { ...(side ? { side: side === "left" ? "A" : "B" } : {}), ...overrides } });
+  return { ...f, sessions, single, compare, events, selectors, commands, invoke,
+    select(node) { if (side) compare.dispatch(side, { type: "selection.set", objectRef: compare.objectRef(side, "cell", node.id) });
+      else single.dispatch({ type: "selection.set", objectRef: single.objectRefForNode(node) }); },
+    async tick() { await flush(); for (const [id, callback] of [...timers]) { timers.delete(id); callback(); } await flush(); },
+    dispose() { owner.dispose(); f.dispose(); } };
+}
+
+for (const side of [null, "left", "right"]) {
+  test(`real committed SSE source ref round-trips remote selection and source Inspector; side=${side}`, async () => {
+    const h = harness(side), before = JSON.stringify(h.fullGraph); h.select(h.nodes[1]); await h.tick();
+    const event = h.events.at(-1); assert.ok(event); assert.equal(event.documentRevision, 7);
+    assert.equal(event.objectRef.unitId, "child"); assert.equal(event.objectRef.localId, "buf/0"); assert.deepEqual(event.objectRef.occurrencePath, ["u1"]);
+    const selected = await h.invoke("selection set", [JSON.stringify(event)]);
+    assert.equal(selected.selection.id, h.nodes[1].id); assert.equal(selected.selection.name, "buf/0");
+    assert.equal(selected.selection.moduleName, "child"); assert.equal(selected.selection.rootModuleName, "top");
+    assert.deepEqual(selected.selection.objectRef, event.objectRef);
+    assert.deepEqual((await h.invoke("selection get")).selection, selected.selection);
+    assert.deepEqual((await h.invoke("selection set", [JSON.stringify(event.objectRef)])).selection, selected.selection);
+    const inspection = await h.invoke("inspect show", [JSON.stringify(selected.selection)]);
+    assert.equal(inspection.object.id, h.nodes[1].id); assert.equal(inspection.object.moduleName, "child");
+    assert.ok(inspection.connections.some(row => row.peerTargets.some(target => target.id === "cell:tail")));
+    const connections = await h.invoke("inspect connections", [JSON.stringify(event.objectRef)]);
+    const target = connections.items.flatMap(row => row.peerTargets).find(target => target.id === "cell:tail");
+    assert.equal(target.moduleName, "child"); assert.equal(target.rootModuleName, "top"); assert.deepEqual(target.occurrencePath, ["u1"]);
+    assert.equal(target.documentId, "doc"); assert.equal(target.sourceRevision, 7);
+    const currentInspection = await h.invoke("inspect show"); assert.equal(currentInspection.object.id, h.nodes[1].id);
+    await assert.rejects(h.invoke("focus add", [JSON.stringify(event.objectRef)]), { code: "STALE_REFERENCE" });
+    assert.equal(h.state.fullGraph, h.fullGraph); assert.equal(JSON.stringify(h.fullGraph), before); h.dispose();
+  });
+}
+
+test("expired version/document/side/root/path references cannot change the prior valid selection", async () => {
+  const h = harness("left"); h.select(h.nodes[0]); await h.tick();
+  const event = h.events.at(-1), before = (await h.invoke("selection get")).selection;
+  for (const damaged of [{ ...event, documentRevision: 6 }, { ...event, sourceRevision: 6 }, { ...event, side: "B" },
+    { ...event, rootModuleName: "wrong-root" }, { ...event, occurrencePath: ["u1"] },
+    { ...event, objectRef: { ...event.objectRef, documentId: "other" } },
+    { ...event, objectRef: { ...event.objectRef, occurrencePath: ["missing"] } }]) {
+    await assert.rejects(h.invoke("selection set", [JSON.stringify(damaged)]), { code: "STALE_REFERENCE" });
+    assert.deepEqual((await h.invoke("selection get")).selection, before);
+  }
+  h.state.compare.graphs.left = h.fullGraph; h.compare.refreshNavigation("left");
+  assert.equal((await h.invoke("selection get")).selection, null);
+  await assert.rejects(h.invoke("selection set", [JSON.stringify(event)]), { code: "STALE_REFERENCE" });
+  await assert.rejects(h.invoke("inspect show", [JSON.stringify(event)]), { code: "STALE_REFERENCE" }); h.dispose();
+});
+
+test("flatten net SSE identities round-trip with the unique display net while inspecting original child connectivity", async () => {
+  for (const side of [null, "left"]) {
+    const h = harness(side), net = "u/0/mid";
+    h.roi.edges = [{ id: "flat-mid", source: h.nodes[0].id, target: h.nodes[1].id, net, label: "Flatten net label",
+      providerObjectRef: { kind: "net", canonicalId: "mid", displayName: "Child mid", escaped: false, moduleName: "child", occurrencePath: ["u/0"], signalSpan: null } }];
+    if (side) h.compare.dispatch(side, { type: "selection.set", objectRef: h.compare.objectRef(side, "net", net) });
+    else h.single.dispatch({ type: "selection.set", objectRef: h.single.objectRefForNet(net) });
+    await h.tick(); const event = h.events.at(-1);
+    assert.equal(event.objectRef.kind, "net"); assert.equal(event.objectRef.localId, "mid");
+    const receipt = await h.invoke("selection set", [JSON.stringify(event)]);
+    assert.equal(receipt.selection.id, "net:" + net); assert.equal(receipt.selection.name, "mid");
+    assert.deepEqual((await h.invoke("selection get")).selection, receipt.selection);
+    const inspection = await h.invoke("inspect show", [JSON.stringify(receipt.selection)]);
+    assert.ok(inspection.connections.some(row => row.peerTargets.some(target => target.id === "cell:tail")));
+    assert.ok(inspection.connections.every(row => row.peerTargets.every(target => target.moduleName === "child")));
+    h.dispose();
+  }
+});
+
+test("read-only source inspection preserves the original snapshot exception and tooltip uses the ROI display host", async () => {
+  const h = harness(); h.select(h.nodes[0]); await h.tick();
+  const before = globalThis.CSS; globalThis.CSS = { escape: value => value };
+  try {
+    const tooltip = await h.invoke("inspect tooltip", [JSON.stringify(h.events[0].objectRef)]);
+    assert.equal(tooltip.text, "ROI display tooltip"); assert.ok(h.selectors.some(selector => selector.includes(h.nodes[0].id)));
+  } finally { if (before === undefined) delete globalThis.CSS; else globalThis.CSS = before; }
+  const original = new Error("snapshot failed", { cause: new Error("original cause") });
+  const objectRef = h.events[0].objectRef, node = h.nodes[0];
+  assert.throws(() => readRemoteInspection({ name: "inspect show", args: [JSON.stringify(objectRef)], opts: {} }, {
+    documentId: "doc", sourceRevision: 7, moduleName: "top", graph: h.roi, full: h.fullGraph,
+    acceptsSourceRef: () => true, sourceRefForObject: () => objectRef, readNetlistScope: () => ({ rootModuleName: "top" }),
+    readSourceSnapshot() { throw original; }
+  }, () => null), error => error === original);
+  assert.equal(h.state.graph.nodes.includes(node), true); h.dispose();
+});

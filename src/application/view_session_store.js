@@ -9,12 +9,13 @@ function requireId(value, label) {
   return value;
 }
 
-export function createViewSession(value) {
+export function createViewSession(value, { validateSelectionRef } = {}) {
   const documentId = requireId(value?.documentId, "View documentId");
   const unitId = requireId(value?.unitId, "View unitId");
   const focusedRootRefs = normalizeRefs(value.focusedRootRefs, documentId, unitId, "focusedRootRefs");
   const activeFocusedRootRef = normalizeRef(value.activeFocusedRootRef, documentId, unitId, "activeFocusedRootRef");
-  const selectedObjectRef = normalizeRef(value.selectedObjectRef, documentId, unitId, "selectedObjectRef");
+  const selectedObjectRef = normalizeRef(value.selectedObjectRef, documentId, unitId, "selectedObjectRef",
+    ref => validateSelectionRef?.(ref, value) === true);
   if (activeFocusedRootRef && !focusedRootRefs.some((ref) => objectRefKey(ref) === objectRefKey(activeFocusedRootRef))) {
     throw new Error("View activeFocusedRootRef must be one of focusedRootRefs");
   }
@@ -43,6 +44,7 @@ export function createViewSession(value) {
 
 export function createViewSessionStore(initialSessions = []) {
   const sessions = new Map();
+  const selectionValidators = new Map();
   for (const value of initialSessions) {
     const session = createViewSession(value);
     if (sessions.has(session.sessionId)) throw new Error(`Duplicate view session: ${session.sessionId}`);
@@ -55,12 +57,19 @@ export function createViewSessionStore(initialSessions = []) {
     if (!previous) throw new Error(`Unknown view session: ${sessionId}`);
     const decision = decide(previous);
     if (!decision || decision === previous) return previous;
-    const next = createViewSession({
+    const candidate = {
       ...previous,
       ...decision,
       sessionRevision: previous.sessionRevision + 1,
       computationRevision: previous.computationRevision + (options.invalidateComputation === false ? 0 : 1)
-    });
+    };
+    const validateSelectionRef = selectionValidators.get(sessionId);
+    // Display provenance is transient. A viewport/layout publication must not
+    // fail because the previous ROI selection disappeared with its graph.
+    if (!Object.hasOwn(decision, "selectedObjectRef") && candidate.selectedObjectRef?.unitId !== candidate.unitId &&
+        candidate.selectedObjectRef && validateSelectionRef?.(candidate.selectedObjectRef, candidate) !== true)
+      candidate.selectedObjectRef = null;
+    const next = createViewSession(candidate, { validateSelectionRef });
     if (next.sessionId !== previous.sessionId || next.documentId !== previous.documentId || next.domainId !== previous.domainId) {
       throw new Error("View session identity cannot change during update");
     }
@@ -69,9 +78,15 @@ export function createViewSessionStore(initialSessions = []) {
     return next;
   };
   return Object.freeze({
+    setSelectionRefValidator(sessionId, validate) {
+      requireId(sessionId, "View sessionId");
+      if (typeof validate !== "function") throw new TypeError("Selection scope validator must be a function");
+      selectionValidators.set(sessionId, validate);
+      return () => { if (selectionValidators.get(sessionId) === validate) selectionValidators.delete(sessionId); };
+    },
     create(value) {
       if (sessions.has(value?.sessionId)) throw new Error(`Duplicate view session: ${value.sessionId}`);
-      const session = createViewSession(value);
+      const session = createViewSession(value, { validateSelectionRef: selectionValidators.get(value.sessionId) });
       sessions.set(session.sessionId, session);
       notify(session, null);
       return session;
@@ -136,11 +151,11 @@ function normalizeRefs(values, documentId, unitId, label) {
   return Object.freeze(refs);
 }
 
-function normalizeRef(value, documentId, unitId, label) {
+function normalizeRef(value, documentId, unitId, label, validateProjected = () => false) {
   if (value === undefined || value === null) return null;
   if (!isObjectRef(value)) throw new Error(`View ${label} must contain ObjectRef values`);
   const ref = createObjectRef(value);
-  if (ref.documentId !== documentId || ref.unitId !== unitId) {
+  if (ref.documentId !== documentId || ref.unitId !== unitId && !validateProjected(ref)) {
     throw new Error(`View ${label} belongs to another document or unit`);
   }
   return ref;

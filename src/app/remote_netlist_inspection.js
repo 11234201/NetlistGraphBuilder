@@ -1,5 +1,5 @@
 import { INSPECTION_ROW_PAGE_SIZE, INSPECTION_TARGET_PAGE_SIZE } from "../ui/objectDetailsPanel.js";
-import { inspectNetlist, invalid, objectRecord, pageRows, reference, resolveNetlistObject } from "./remote_object_queries.js";
+import { inspectNetlist, invalid, objectRecord, pageRows, reference, resolveNetlistObject, resolveNetlistSelection } from "./remote_object_queries.js";
 
 function connectionGroup(inspection, group) {
   const {connections = [],hierarchyConnections = [],traversal = []} = inspection;
@@ -14,8 +14,9 @@ function connectionGroup(inspection, group) {
   throw invalid("INVALID_ARGUMENT","Unknown connection group");
 }
 
-function scopedInspection(inspection, object) {
-  const scope = {documentId:object.documentId,sourceRevision:object.sourceRevision,side:object.side,origin:object};
+function scopedInspection(inspection, object, sourceProjection) {
+  const scope = {documentId:object.documentId,sourceRevision:object.sourceRevision,side:object.side,origin:object,
+    ...(sourceProjection ? { moduleName: object.moduleName, rootModuleName: object.rootModuleName, occurrencePath: object.occurrencePath } : {})};
   const scoped = target => target && {...scope,...target};
   return {...inspection, connections:(inspection.connections || []).map(row => ({...row,netTarget:scoped(row.netTarget),
     peerTargets:row.peerTargets?.map(scoped)})),
@@ -26,7 +27,8 @@ function scopedInspection(inspection, object) {
 export function readRemoteInspection(job,view,hierarchyContext) {
   const {name,args,opts} = job;
   const ref = reference(args[0] || view.selected);
-  const item = resolveNetlistObject(view,ref), object = objectRecord(view,item);
+  const item = view.graph?.view?.providerTrace ? resolveNetlistSelection(view,ref) : resolveNetlistObject(view,ref);
+  const object = objectRecord(view,item);
   if (name === "inspect copy") {
     const field = ref?.field || "name";
     if (!["name","id","label"].includes(field)) throw invalid("FIELD_NOT_FOUND","No such object name field");
@@ -35,9 +37,10 @@ export function readRemoteInspection(job,view,hierarchyContext) {
   if (name === "inspect tooltip") {
     const selector = item.node ? `[data-node-id="${CSS.escape(item.id)}"]` : `[data-net="${CSS.escape(item.name)}"]`;
     const rendered = view.mount?.querySelector(selector);
-    if (ref?.pin !== undefined) {
+    const terminal = ref?.pin ?? item.objectRef?.terminalId;
+    if (terminal !== undefined) {
       const positioned = view.graph?.nodes.find(n => n.id === item.id);
-      const index = positioned?.ports?.findIndex(port => port.pin === ref.pin);
+      const index = positioned?.ports?.findIndex(port => port.pin === terminal || port.rawPin === terminal || port.terminalId === terminal);
       if (index === undefined || index < 0) throw invalid("PIN_NOT_FOUND","Pin is unavailable in the active view");
       const port = positioned.ports[index], marker = rendered?.querySelectorAll(".pin-dot,.pin-bubble")[index];
       const tooltip = marker?.querySelector("title")?.textContent;
@@ -45,14 +48,22 @@ export function readRemoteInspection(job,view,hierarchyContext) {
     }
     return {object,text:rendered?.querySelector(":scope > title")?.textContent || item.node?.title || object.label};
   }
-  const inspection = scopedInspection(inspectNetlist(view,item,hierarchyContext),object);
+  let inspectView = view, inspectItem = item, sourceContext = hierarchyContext;
+  if (item.sourceProjection) {
+    const snapshot = view.readSourceSnapshot?.(item.node || item.edge);
+    if (!snapshot) throw invalid("STALE_REFERENCE", "Source inspection snapshot is no longer current");
+    inspectView = { ...view, full: snapshot.graph, graph: snapshot.graph, sourceHierarchyContext: snapshot.hierarchyContext };
+    inspectItem = { ...item, node: snapshot.node, name: snapshot.netName };
+    sourceContext = () => snapshot.hierarchyContext;
+  }
+  const inspection = scopedInspection(inspectNetlist(inspectView,inspectItem,sourceContext),object,item.sourceProjection);
   if (name === "inspect connections") {
     const group = opts.group || "connections";
     const [rows,size] = connectionGroup(inspection,group);
     return {...pageRows(rows,opts["page-number"],size),object,group};
   }
   const fields = {summary:inspection.summary,properties:inspection.definitionRows || [],attributes:inspection.attributes || [],
-    connections:inspection.connections,timing:(item.node ? item.node.timing : view.full?.netTiming?.[item.name]) || null,
+    connections:inspection.connections,timing:(inspectItem.node ? inspectItem.node.timing : inspectView.full?.netTiming?.[inspectItem.name]) || null,
     source:object,analysis:inspection.traversal};
   if (opts.tab && !Object.hasOwn(fields,opts.tab)) throw invalid("INVALID_ARGUMENT","Unknown inspector tab");
   return {object,...(opts.tab ? {[opts.tab]:fields[opts.tab]} : {...fields,hierarchyConnections:inspection.hierarchyConnections})};

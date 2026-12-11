@@ -8,6 +8,7 @@ import { createViewSessionStore } from "../application/view_session_store.js";
 import { createObjectRef, objectRefKey } from "../contracts/object_ref.js";
 import { DEFAULT_FOCUSED_VIEW_POLICY } from "../foundation/view_policy.js";
 import { hasProjectedValueChange } from "../foundation/structured_value.js";
+import { createProviderSourceSnapshotQuery } from "./provider_source_snapshot.js";
 
 export function createSingleViewSessionBridge({
   state,
@@ -16,7 +17,8 @@ export function createSingleViewSessionBridge({
   maxFocusedRoots = DEFAULT_FOCUSED_VIEW_POLICY.maximumRoots,
   onDispatch = null
 }) {
-  const bus = createCommandBus(createViewCommandHandlers({ sessions, maxFocusedRoots }), { onDispatch });
+  const validateSelectionRef = (ref, session) => providerSelections.accepts(ref, session);
+  const bus = createCommandBus(createViewCommandHandlers({ sessions, maxFocusedRoots, validateSelectionRef }), { onDispatch });
 
   let pendingNavigation = null;
   // Before a document opens, explicitly imported startup preferences live here.
@@ -25,8 +27,12 @@ export function createSingleViewSessionBridge({
   let initialState = initialViewState(state);
   projectViewState(state, initialState);
   const context = () => ({ documentId: getDocumentId(), unitId: state.currentModule?.name,
+    rootModuleName: state.occurrenceContext?.rootModuleName || state.currentModule?.name,
     occurrencePath: state.occurrenceContext?.occurrencePath });
   const currentGraph = () => navigationGraph(state.fullGraph, context().unitId, context().occurrencePath || []);
+  const providerSelections = createProviderSourceSnapshotQuery({ readModules: () => state.design?.modules,
+    readScope: context, readDisplayGraph: () => state.graph });
+  sessions.setSelectionRefValidator("single:primary", validateSelectionRef);
 
   function readProjectedInspectionNode(kind, id, displayed) {
     if (!id) return null;
@@ -40,7 +46,7 @@ export function createSingleViewSessionBridge({
 
   function resolveNavigation(snapshot, graph, displayed = state.graph) {
     const scope = context();
-    const navigation = resolveNavigationImport(snapshot, scope, graph);
+    const navigation = resolveNavigationImport(snapshot, scope, graph, displayed);
     if (navigation.selectedObjectRef) return navigation;
     const projected = readProjectedInspectionNode("wiring", snapshot.selectedNodeId, displayed) ||
       readProjectedInspectionNode("hub", snapshot.selectedNodeId, displayed);
@@ -54,7 +60,7 @@ export function createSingleViewSessionBridge({
     projectViewState(state, session);
     initialQuery = normalizeViewQuery(session);
     Object.assign(state, initialQuery);
-    const navigation = projectNavigation(session, graph, pendingNavigation);
+    const navigation = projectNavigation(session, graph, pendingNavigation, displayed);
     const selected = session.selectedObjectRef;
     if (selected?.kind === "cross-path") navigation.selectedNodeId = displayed?.view?.mode === "cross-hierarchy-path" &&
       displayed.nodes.some(node => node.id === selected.localId) ? selected.localId : null;
@@ -198,6 +204,8 @@ export function createSingleViewSessionBridge({
       return nodeToRef(node, getDocumentId(), state.currentModule?.name);
     },
     objectRefForNet(netName) {
+      const sourceEdge = state.graph?.view?.providerTrace && state.graph.edges?.find(edge => edge.net === netName && edge.providerObjectRef);
+      if (sourceEdge) return graphNodeToObjectRef(sourceEdge, context());
       return valueToRef("net", netName, getDocumentId(), state.currentModule?.name, state.occurrenceContext?.occurrencePath);
     },
     visibleObjectKeys() {

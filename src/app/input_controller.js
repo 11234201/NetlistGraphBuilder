@@ -22,7 +22,7 @@ import { writeTimingLog } from "./timing_match_log.js";
 import { remapHistoryAfterAppend } from "./viewHistory.js";
 import { restoreSessionCameraAndRouting, restoreSessionNavigation } from "./session_view_restore.js";
 import { resolveImportedWorkspacePolicy, assertCurrentImport } from "./netlist_workspace_policy.js";
-import { prepareProviderDocument, preparedDesignSources, providerInputIdentity, installInputDocument, assertProviderFileMerge } from "./prepared_design_input.js";
+import { prepareProviderDocument, preparedDesignSources, providerInputIdentity, installInputDocument, assertProviderFileMerge, prepareProviderView } from "./prepared_design_input.js";
 
 function formatImportedTimingCount({ instanceCount, pathCount }) {
   return `${instanceCount} instance(s)${pathCount ? ` · ${pathCount} critical path(s)` : ""}`;
@@ -117,7 +117,7 @@ export function createInputController({ state, elements, services, restoreCompar
     const compareSide = options.compareSide || null;
     if (signal?.aborted) return Promise.reject(createStartupCancellationError("Input cancelled"));
     if (kind === "netlist") {
-      return loadDesign(text, label, null, { signal, append, compareSide, onDesignParsed: options.onDesignParsed,
+      return loadDesign(text, label, prepareProviderView(options.preparedDocument, options.preparedView), { signal, append, compareSide, onDesignParsed: options.onDesignParsed,
         preparedDocument: options.preparedDocument }).then(() => kind);
     }
     if (kind === "golden") {

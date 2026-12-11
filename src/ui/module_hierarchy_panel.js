@@ -28,14 +28,28 @@ function renderNode(node, currentModuleName, currentOccurrenceContext) {
   const canonicalPath = node.canonicalOccurrencePath?.join("/") || "";
   const rootModuleName = node.rootModuleName || node.moduleName;
   const pathLabel = [rootModuleName, ...node.canonicalOccurrencePath || []].join(" / ");
-  const button = `<button type="button" class="module-hierarchy-link${current ? " is-current" : ""}" data-module-hierarchy-name="${escapeAttr(node.moduleName)}" data-module-hierarchy-id="${escapeAttr(node.id)}" data-module-hierarchy-path="${escapeAttr(canonicalPath)}" data-module-hierarchy-root="${escapeAttr(rootModuleName)}" title="${escapeAttr(pathLabel)}"${current ? ' aria-current="page"' : ""}>${escapeHtml(label)}${node.cycle ? ' <span class="module-hierarchy-cycle">cycle</span>' : ""}</button>`;
+  const identity = node.providerChildren
+    ? ` data-module-hierarchy-path-json="${escapeAttr(JSON.stringify(node.canonicalOccurrencePath || []))}" data-module-hierarchy-root-json="${escapeAttr(JSON.stringify(rootModuleName))}"`
+    : "";
+  const button = `<button type="button" class="module-hierarchy-link${current ? " is-current" : ""}" data-module-hierarchy-name="${escapeAttr(node.moduleName)}" data-module-hierarchy-id="${escapeAttr(node.id)}" data-module-hierarchy-path="${escapeAttr(canonicalPath)}" data-module-hierarchy-root="${escapeAttr(rootModuleName)}"${identity} title="${escapeAttr(pathLabel)}"${current ? ' aria-current="page"' : ""}>${escapeHtml(label)}${node.cycle ? ' <span class="module-hierarchy-cycle">cycle</span>' : ""}</button>`;
+  const state=node.providerChildren;
+  const action = state && (state.canLoad || state.hasMore || state.loading)
+    ? `<button type="button" class="module-hierarchy-load" data-provider-hierarchy-action="${state.hasMore ? "more" : "expand"}" data-provider-hierarchy-root-json="${escapeAttr(JSON.stringify(rootModuleName))}" data-provider-hierarchy-path-json="${escapeAttr(JSON.stringify(node.canonicalOccurrencePath || []))}"${state.loading ? " disabled" : ""} aria-label="${escapeAttr((state.hasMore ? "Load more instances in " : "Expand ") + pathLabel)}">${state.loading ? "Loading…" : state.failed ? "Retry" : state.hasMore ? "Load more" : "Expand"}</button>`
+    : "";
   const children = node.children.length
     ? `<ul>${node.children.map((child) => renderNode(child, currentModuleName, currentOccurrenceContext)).join("")}</ul>`
     : "";
   const truncated = node.truncated
     ? '<span class="module-hierarchy-truncated">More instances omitted</span>'
     : "";
-  return `<li>${button}${children}${truncated}</li>`;
+  return `<li>${action}${button}${children}${truncated}</li>`;
+}
+
+export function readProviderHierarchyIdentity(dataset, prefix="moduleHierarchy") {
+  const root=JSON.parse(dataset[`${prefix}RootJson`]),path=JSON.parse(dataset[`${prefix}PathJson`]);
+  if(typeof root!=="string"||!root||!Array.isArray(path)||path.length>64||path.some(part=>typeof part!=="string"||!part))
+    throw Object.assign(new Error("Invalid Provider hierarchy identity"),{code:"provider.hierarchy-invalid-identity"});
+  return {rootModuleName:root,occurrencePath:path};
 }
 
 function matchesOccurrence(node, context) {

@@ -58,9 +58,11 @@ export function mergeProviderGraphOverrides(module, overrides) {
 function moduleFromDto(dto) {
   const module = createModule(dto.canonicalId, dto.displayName);
   module.providerGraphOverrides = graphFacts(dto);
+  module.providerBinding = { designId: dto.designId, sourceRevision: dto.sourceRevision };
   module.escaped = dto.escaped;
   module.parameterBinding = dto.parameterBinding;
   module.occurrencePath = dto.occurrencePath;
+  if (dto.rootModuleName !== undefined) module.providerRootModuleName = dto.rootModuleName;
   module.parameters = dto.parameterBinding.map(parameter => ({ name: parameter.canonicalId, displayName: parameter.displayName,
     escaped: parameter.escaped, kind: "parameter", local: false, expression: parameterExpression(parameter.value) }));
   module.portOrder = dto.ports.map(port => port.canonicalId);
@@ -76,6 +78,7 @@ function moduleFromDto(dto) {
     connections.get(connection.cellId).set(connection.pinId, connection.signal);
   }
   module.cells = dto.cells.map(cell => ({ instance: cell.canonicalId, instanceDisplayName: cell.displayName, escaped: cell.escaped,
+    ...(cell.sourceRef && { providerObjectRef: cell.sourceRef }),
     type: cell.isHinst ? cell.moduleName : cell.type, typeDisplayName: cell.type, isHinst: cell.isHinst,
     providerCellType: cell.type, ...(cell.blackbox !== undefined ? { blackbox: cell.blackbox } : {}),
     parameterBinding: cell.parameterBinding,
@@ -101,6 +104,7 @@ function graphFacts(dto) {
 
 function declaration(value) {
   return { name: value.canonicalId, displayName: value.displayName, escaped: value.escaped,
+    ...(value.sourceRef && { providerObjectRef: value.sourceRef }),
     ...(value.range ? { range: { ...value.range, width: Math.abs(value.range.msb - value.range.lsb) + 1 } } : {}),
     signalSpan: value.signalSpan };
 }

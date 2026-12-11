@@ -5,7 +5,7 @@ export const PROVIDER_LIMITS = Object.freeze({
   maxResponseBytes: 32 * 1024 * 1024, maxValues: 1000000, maxDepth: 64,
   maxStringLength: 65536, maxTotalCharacters: 8 * 1024 * 1024,
   maxArrayLength: 200000, maxVectorWidth: 65536, maxOccurrenceDepth: 64,
-  maxObjects: 100000, maxTraceNodes: 50000, maxHierarchyDepth: 64
+  maxObjects: 100000, maxTraceNodes: 50000, maxHierarchyDepth: 64, maxTraceCheckpoints: 32
 });
 export const PROVIDER_ERROR_CODES = Object.freeze({
   PROVIDER_UNREACHABLE: -32001, PROVIDER_TIMEOUT: -32002, PROVIDER_BUSY: -32003,
@@ -32,6 +32,8 @@ const enumeration = (...values) => ({ enum: values });
 const nullable = schema => ({ anyOf: [schema, { type: "null" }] });
 const array = (items, maxItems = PROVIDER_LIMITS.maxObjects, minItems = 0) => ({ type: "array", items, minItems, maxItems });
 const object = (properties, required = Object.keys(properties)) => ({ type: "object", properties, required, additionalProperties: false });
+const rootedObject = (properties, required = Object.keys(properties)) => object({ ...properties, rootModuleName: text() }, required);
+const withOptional = (schema, properties) => ({ ...schema, properties: { ...schema.properties, ...properties } });
 const identity = { canonicalId: text(), displayName: text(), escaped: boolean };
 const direction = enumeration("input", "output", "inout", "unknown");
 const path = array(text(), PROVIDER_LIMITS.maxOccurrenceDepth);
@@ -49,13 +51,13 @@ const definitions = {
   range: object({ msb: integer(-Number.MAX_SAFE_INTEGER), lsb: integer(-Number.MAX_SAFE_INTEGER) }),
   signalSpan: object({ signalId: text(), left: integer(-Number.MAX_SAFE_INTEGER), right: integer(-Number.MAX_SAFE_INTEGER) }),
   parameter: object({ ...identity, value: { anyOf: [text(), real, boolean] } }),
-  port: object({ ...identity, direction, range, signalSpan }),
-  net: object({ ...identity, range, signalSpan, declaredKind: enumeration("wire", "tri", "reg", "logic", "implicit", "port") },
-    [...Object.keys(identity), "range", "signalSpan"]),
+  port: withOptional(object({ ...identity, direction, range, signalSpan }), { sourceRef: ref("objectRef") }),
+  net: withOptional(object({ ...identity, range, signalSpan, declaredKind: enumeration("wire", "tri", "reg", "logic", "implicit", "port") },
+    [...Object.keys(identity), "range", "signalSpan"]), { sourceRef: ref("objectRef") }),
   pin: object({ ...identity, direction, range }),
-  cell: object({ ...identity, type: text(), isHinst: boolean, moduleName: nullable(text()),
+  cell: withOptional(object({ ...identity, type: text(), isHinst: boolean, moduleName: nullable(text()),
     parameterBinding: binding, pins: array(ref("pin"), 65536), blackbox: boolean },
-  [...Object.keys(identity), "type", "isHinst", "moduleName", "parameterBinding", "pins"]),
+  [...Object.keys(identity), "type", "isHinst", "moduleName", "parameterBinding", "pins"]), { sourceRef: ref("objectRef") }),
   reference: object({ kind: { const: "reference" }, ...identity, signalSpan }),
   constant: object({ kind: { const: "constant" }, bits: { ...text(PROVIDER_LIMITS.maxVectorWidth), pattern: "^[01xz]+$" } }),
   concat: object({ kind: { const: "concat" }, items: array(ref("signal"), 4096, 1) }),
@@ -71,7 +73,7 @@ const definitions = {
   [...Object.keys(identity), "kind", "moduleName", "occurrencePath", "signalSpan"]),
   hierarchyNode: object({ ...identity, moduleName: text(), canonicalPath: path, childCount: integer(),
     leafCount: integer(), isCycle: boolean, parameterBinding: binding }),
-  moduleGraph: object(moduleFields),
+  moduleGraph: rootedObject(moduleFields),
   boundary: object({ objectRef: ref("objectRef"), reason: enumeration("budget", "blackbox", "unconnected", "cycle", "unsupported") }),
   timingRecord: { ...object({ objectRef: ref("objectRef"), slack: real, arrival: real, required: real,
     slew: real, capacitance: real }, ["objectRef"]),
@@ -89,13 +91,14 @@ const definitions = {
 const params = {
   "provider.getCapabilities": object({}),
   "design.getInfo": object({}),
-  "design.getHierarchy": object({ ...scope, parentOccurrencePath: path,
+  "design.getHierarchy": rootedObject({ ...scope, parentOccurrencePath: path,
     depth: integer(1, PROVIDER_LIMITS.maxHierarchyDepth), limit: integer(1, PROVIDER_LIMITS.maxObjects), cursor: nullable(text(4096)) }),
-  "design.getModuleGraph": object({ ...moduleScope, includeLeafCells: boolean }),
-  "design.traceSubgraph": { anyOf: [object({ ...moduleScope, ...traceFields("cone"),
+  "design.getModuleGraph": rootedObject({ ...moduleScope, includeLeafCells: boolean }),
+  "design.traceSubgraph": { anyOf: [rootedObject({ ...moduleScope, ...traceFields("cone"),
     roots: array(ref("objectRef"), 64, 1), faninDepth: integer(0, 64), fanoutDepth: integer(0, 64) }),
-  object({ ...moduleScope, ...traceFields("path"), starts: array(ref("objectRef"), 64, 1), ends: array(ref("objectRef"), 64, 1) })] },
-  "timing.getOverlay": object({ ...moduleScope, scope: enumeration("module", "occurrence"), corner: text(), mode: text() }),
+  withOptional(rootedObject({ ...moduleScope, ...traceFields("path"), starts: array(ref("objectRef"), 64, 1), ends: array(ref("objectRef"), 64, 1) }),
+    { through: array(ref("objectRef"), PROVIDER_LIMITS.maxTraceCheckpoints) })] },
+  "timing.getOverlay": rootedObject({ ...moduleScope, scope: enumeration("module", "occurrence"), corner: text(), mode: text() }),
   "design.cancelRequest": object({ requestId }),
   "events.subscribe": object({ designId: text(), sinceRevision: integer() })
 };
@@ -105,19 +108,20 @@ function traceFields(kind) {
 }
 
 const results = {
-  "provider.getCapabilities": object({ protocol: { const: PROVIDER_PROTOCOL }, protocolVersion: { const: PROVIDER_PROTOCOL_VERSION },
+  "provider.getCapabilities": withOptional(object({ protocol: { const: PROVIDER_PROTOCOL }, protocolVersion: { const: PROVIDER_PROTOCOL_VERSION },
     providerName: text(256), capabilities: { ...array(text(256), 64), uniqueItems: true }, readOnly: { const: true },
     limits: object({ maxNodes: integer(1, PROVIDER_LIMITS.maxObjects), maxDepth: integer(1, PROVIDER_LIMITS.maxHierarchyDepth),
       maxResponseBytes: integer(1, PROVIDER_LIMITS.maxResponseBytes) }) }),
+  { timingContexts: array(object({ corner: text(), mode: text(), unit: enumeration("s", "ns", "ps", "fs") }), 64) }),
   "design.getInfo": object({ designId: text(), sourceRevision: revision,
     topModules: { ...array(text(), PROVIDER_LIMITS.maxObjects, 1), uniqueItems: true }, moduleCount: integer(1),
     updatedAt: { ...text(64), pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$" } }),
-  "design.getHierarchy": object({ designId: text(), sourceRevision: revision,
+  "design.getHierarchy": rootedObject({ designId: text(), sourceRevision: revision,
     nodes: array(ref("hierarchyNode")), truncated: boolean, nextCursor: nullable(text(4096)) }),
   "design.getModuleGraph": ref("moduleGraph"),
-  "design.traceSubgraph": object({ designId: text(), sourceRevision: revision, module: ref("moduleGraph"),
+  "design.traceSubgraph": rootedObject({ designId: text(), sourceRevision: revision, module: ref("moduleGraph"),
     boundaries: array(ref("boundary")), truncated: boolean }),
-  "timing.getOverlay": object({ designId: text(), sourceRevision: revision, moduleName: text(), occurrencePath: path,
+  "timing.getOverlay": rootedObject({ designId: text(), sourceRevision: revision, moduleName: text(), occurrencePath: path,
     staRunId: text(), corner: text(), mode: text(), unit: enumeration("s", "ns", "ps", "fs"),
     records: array(ref("timingRecord")), paths: array(ref("timingPath")) }),
   "design.cancelRequest": object({ cancelled: boolean }),
@@ -153,6 +157,8 @@ function validateResultSemantics(method, result) {
     validateModule(result.module, "$.result.module");
     if (result.module.designId !== result.designId) fail("$.result.module.designId", "must match the trace design");
     if (result.module.sourceRevision !== result.sourceRevision) fail("$.result.module.sourceRevision", "must match the trace revision");
+    if (result.rootModuleName !== undefined && result.module.rootModuleName !== result.rootModuleName)
+      fail("$.result.module.rootModuleName", "must match the trace hierarchy root");
     if (result.module.cells.length + result.module.ports.length > PROVIDER_LIMITS.maxTraceNodes)
       fail("$.result.module", "trace node budget exceeded");
   }
@@ -308,6 +314,16 @@ function unique(items, key, fieldPath, field = "canonicalId") {
 
 function validateModule(module, fieldPath) {
   for (const key of ["ports", "nets", "cells", "assigns", "parameterBinding"]) unique(module[key], item => item.canonicalId, `${fieldPath}.${key}`);
+  for (const [key, kind] of [["ports", "port"], ["nets", "net"], ["cells", "cell"]]) module[key].forEach((item, index) => {
+    const source = item.sourceRef, path = `${fieldPath}.${key}[${index}].sourceRef`;
+    if (!source) return;
+    if (source.kind !== kind) fail(`${path}.kind`, "source identity must match the declared object kind");
+    if (source.terminalId !== undefined) fail(`${path}.terminalId`, "a source declaration cannot name a pin terminal");
+    if (source.signalSpan) {
+      if (kind === "cell") fail(`${path}.signalSpan`, "cell source identities cannot select signal bits");
+      validateSpan(source.signalSpan, { ...item, canonicalId: source.canonicalId }, `${path}.signalSpan`);
+    }
+  });
   const declarations = new Map(module.nets.map(net => [net.canonicalId, net]));
   module.ports.forEach((port, index) => {
     const net = declarations.get(port.canonicalId);

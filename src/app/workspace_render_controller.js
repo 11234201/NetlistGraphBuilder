@@ -13,6 +13,7 @@ import { createTimingMatchReporter } from "./timing_match_log.js";
 import { createCellRecognitionReporter } from "./cell_recognition_log.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { legacyJoinPlacementForSession } from "./legacy_join_placement.js";
+import { reportProviderWorkspaceFailure } from "./provider_workspace_failure.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -279,6 +280,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     const context = state.compare.active
       ? { view: "compare", leftModule: state.compare.leftModuleName, rightModule: state.compare.rightModuleName }
       : { view: "single", moduleName: state.currentModule?.name };
+    if (reportProviderWorkspaceFailure(error, context, services, options.onFailed)) return;
     if (typeof code === "string" && code.startsWith("show-path.")) {
       const message = `Show Path query failed: ${reason}`;
       log(code === "show-path.budget" ? "warning" : "error", "graph", message, {

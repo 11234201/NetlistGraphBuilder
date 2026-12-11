@@ -123,10 +123,13 @@ export function getPort(node, pin, role) {
   const preferredDirection = role === "source" ? "output" : "input";
   const directionMatches = (candidate) =>
     candidate.direction === preferredDirection || candidate.direction === "inout";
+  // An explicit edge may use an unresolved terminal without proving its logic
+  // direction. Retain that exact physical anchor before choosing a fallback.
+  const exactMatches = candidate => directionMatches(candidate) || candidate.direction === "unknown";
   return (
-    node.ports?.find((candidate) => candidate.id !== undefined && candidate.id === pin && directionMatches(candidate)) ||
-    node.ports?.find((candidate) => candidate.pin === pin && directionMatches(candidate)) ||
-    node.ports?.find((candidate) => candidate.rawPin === pin && directionMatches(candidate)) ||
+    node.ports?.find((candidate) => candidate.id !== undefined && candidate.id === pin && exactMatches(candidate)) ||
+    node.ports?.find((candidate) => candidate.pin === pin && exactMatches(candidate)) ||
+    node.ports?.find((candidate) => candidate.rawPin === pin && exactMatches(candidate)) ||
     node.ports?.find((candidate) => directionMatches(candidate)) ||
     node.ports?.[0]
   );

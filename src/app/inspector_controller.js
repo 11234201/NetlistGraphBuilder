@@ -22,11 +22,14 @@ import { getReadableObjectScale } from "../ui/viewport.js";
 import { createNetlistFanoutInspection, createNetlistNetInspection, createNetlistPortInspection, findPositionedInspectionNode } from "./netlist_object_inspection.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
+import { createProviderSourceSnapshotQuery } from "./provider_source_snapshot.js";
+import { createProviderSourceInspector } from "./provider_source_inspector.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis,
-  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logFanoutInspectionFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue, debugEditing = DISABLED_DEBUG_EDITING }) {
+  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logFanoutInspectionFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue,
+  readProviderInspectionScope = () => null, reportProviderInspectionFailure, debugEditing = DISABLED_DEBUG_EDITING }) {
   const { bindInstanceAdjustPanel, ...adjustActions } = createInspectorAdjustments({
     debugEditing, services, rerenderPreservingView,
     readMode: () => state.calibrationMode,
@@ -37,10 +40,16 @@ export function createInspectorController({ state, elements, services, netRoutin
   });
   const readFullGraph = (side) => side ? state.compare.fullGraphs[side] || state.compare.graphs[side] : state.fullGraph || state.graph;
   const readDisplayGraph = (side) => side ? state.compare.graphs[side] : state.graph;
+  const providerInspection = createProviderSourceInspector({
+    query: createProviderSourceSnapshotQuery({ readModules: () => state.design?.modules, readScope: readProviderInspectionScope, readDisplayGraph }),
+    readScope: readProviderInspectionScope, readDisplayGraph, readDetails: () => elements.details,
+    reportFailure: reportProviderInspectionFailure, openInModule: openProjectedNode,
+    onInspection: side => { inspectAnalysis?.(side, null); services.updateCellDefinitionControls(null); }
+  });
   const portInspection = createNetlistPortInspection({ readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails: () => elements.details,
     readHierarchyContext: currentHierarchyInspectionContext, readOptions: inspectionOptions,
     updateCellDefinitionControls: (node) => services.updateCellDefinitionControls(node) });
-  const renderNetSelection = createNetlistNetInspection({ readGraph: readFullGraph, readDisplayGraph,
+  const renderOrdinaryNetSelection = createNetlistNetInspection({ readGraph: readFullGraph, readDisplayGraph,
     readDetails: () => elements.details, readOptions: inspectionOptions, readHierarchyContext: currentHierarchyInspectionContext,
     onFocusGlue: focusOverviewGlue,
     onSelection: (side) => {
@@ -48,6 +57,7 @@ export function createInspectorController({ state, elements, services, netRoutin
       services.updateCellDefinitionControls(null);
     },
     netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure });
+  const renderNetSelection = (name, side = null) => providerInspection.renderNet(name, side) || renderOrdinaryNetSelection(name, side);
   const inspectFanout = createNetlistFanoutInspection({ readGraph: readFullGraph, readDisplayGraph,
     readHierarchyContext: currentHierarchyInspectionContext, reportFailure: logFanoutInspectionFailure });
   const inspectSelectedNode = (node, side = null) => inspectFanout(node, side) || inspectNetlistBusAdapter(readDisplayGraph(side), node) ||
@@ -126,6 +136,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function renderCompareSelection(side, node) {
+    if (providerInspection.renderNode(node, side)) return;
     if (renderPathNode(node, side)) return;
     const adjustable = findPositionedInspectionNode(readDisplayGraph(side), node);
     node = portInspection.resolveSource(side, node);
@@ -200,6 +211,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function renderSelection(node) {
+    if (providerInspection.renderNode(node, null)) return;
     if (renderPathNode(node, null)) return;
     const adjustable = findPositionedInspectionNode(readDisplayGraph(null), node);
     if (node) node = portInspection.resolveSource(null, node);

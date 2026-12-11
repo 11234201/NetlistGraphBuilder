@@ -135,7 +135,7 @@ LayoutProvider
 - **`AnchorLayered`（默认主力）**：基于 `src/layout/anchor_layered/` 的纯静态 ES 模块分层布局与边界超边正交布线引擎。基于物理锚点分层布局（AnchorLayered，原称 H08），实现逻辑端点独立与物理锚点共享。
 - **`ElkLayoutProvider`（内置离线备选）**：封装 `vendor/elkjs-0.11.1/lib/elk.bundled.js`，将内部图转换为 ELK Layered 格式并规范化回 `PositionedGraph`。浏览器由 `platform/elk_runtime.js` 在首次实际选择或降级到 ELK 时加载本地资源，同一页面并发请求共享加载；取消只终止当前等待者，加载失败/超时交给既有布局边界记录。CLI 同步 factory 继续兼容。
 
-**生产测量边界**：`contracts/measured_graph.js` 校验并保护完整尺寸、端口 ID、侧、局部坐标、源/目标连接偏移、端口 resize 策略和顺序组。`domains/netlist/measure_graph.js` 在布局前解析展示几何。AnchorLayered 和 ELK 的 `layoutMeasured` 消费该测量结果。公开 `layout(rawGraph)` 通过 `legacy_measurement.js` 适配离线调用。Anchor 通过 `native_port_ids.js` 检查真实/虚拟端口的组合 ID，仅在发生冲突的组对内部 ID 使用 `[nodeId, port/virtual, localId/role]` 元组。该编码对输入顺序稳定，公开节点和端口身份仍由调用方提供。
+**生产测量边界**：`contracts/measured_graph.js` 校验并保护完整尺寸、端口 ID、侧、局部坐标、源/目标连接偏移、端口 resize 策略和顺序组。方向可为 input/output/inout/unknown，未知方向保留源语义，仍必须有有限坐标及明确物理侧。`domains/netlist/measure_graph.js` 在布局前解析展示几何。AnchorLayered 和 ELK 的 `layoutMeasured` 消费该测量结果。公开 `layout(rawGraph)` 通过 `legacy_measurement.js` 适配离线调用。Anchor 通过 `native_port_ids.js` 检查真实/虚拟端口的组合 ID；冲突或多角色端口使用内部元组编码，inout/unknown 的 source/target 角色分别编码以保留连接偏移。该编码对输入顺序稳定，公开节点和端口身份仍由调用方提供。几何角色不证明逻辑驱动方向；显式 unknown pin 取其真实锚点，不能落到其它正常输入/输出引脚上。
 
 Netlist 测量另根据单 bit 寄存器输出的同一物理向量位号、必要时的实例位号，生成互不重叠的 `orderChains`。该提示在测量契约中校验并冻结；默认的 AnchorLayered 保持同层成员的单调位序，不改变源图或手工覆盖。ELK 忽略该提示，沿用原有排序与性能特征。
 
@@ -300,7 +300,8 @@ Node/Python/C++ 的 `/api/workbench/events` 复用配对 token 和回环/同源�
 
 `contracts/data_provider.js` 定义只读 DTO/JSON-RPC 及有界校验；`platform/provider_client.js` 拥有
 请求身份、取消、超时、版本/作用域校验和单次失败诊断。损坏 JSON 的原始 SyntaxError 向调用者传播，
-日志仅保存不带响应正文的安全错误快照；`wasProviderRequestReported` 避免外层重复归因。
+日志通过 foundation 的弱引用诊断快照保留原异常身份及去重关联，省略不受信的 JSON/RPC 响应正文；
+外层重新记录同一异常仍得到安全诊断，调用者的原始 cause 保持不变。`wasProviderRequestReported` 避免重复归因。
 Node/Python/C++ 仅按固定 `/rpc`、`/events` 做回环鉴权字节代理，不解析网表，凭证不进入浏览器。
 原生启用 Provider 时预留控制容量，将空闲 page poll 配额从 16 调为 8，普通模式保持原配额。
 
@@ -312,6 +313,20 @@ Node/Python/C++ 仅按固定 `/rpc`、`/events` 做回环鉴权字节代理，�
 源方向事实保存在不可变 Module 的 `providerGraphOverrides`，在共享图构造及层次模板拥有边界合并；
 显式用户覆盖优先，源事实不写入 Session 手工编辑，也不会开启 Debug。Parser、布局和通用渲染继续不理解 Provider DTO。
 完整规范和聚焦验证见[Live Provider Contract v1](design/live_data_provider_contract_v1.md)。
+
+`application/live_provider_session.js` 拥有快照期内的 revision/SSE、STA 生命周期和跨 Single/Compare 新鲜度失效；
+`provider_hierarchy.js` 只按展开 occurrence 分页，UI 控制器独立取消关闭面板的请求。
+`remote_netlist_context.js` 提供窄来源/视图/提交端口，业务用例不读取全局 state。
+runtime 来源能力通过 immutable Module 的 WeakMap 注册，不进入 IR、Session 或序列化文档。
+可用 revision 与已显示 sourceRevision 分离；事件不会替换源或布局。时序投影保留 sourceTiming，
+清除不匹配的有效指标，再经共享 presentation 事务提交图、Scene、state 和 Host；不调用布局 Provider。
+失效数据在候选展示前就停止参与后续计算，DOM/state 提交失败可回滚，取消和过期工作不记错误。
+
+跨层 ROI 的 sourceRef 保留真实 source module/occurrence 与图内唯一连接 ID。共享 source snapshot 查询
+先验证当前图 provenance 和 live capability，再取真实源模块的完整连接用于 Inspector，不把 ROI 当成完整源图。
+ViewSessionStore 的 `setSelectionRefValidator` 是进程内窄策略：只允许经当前 provenance 证明的跨 unit 选区，
+不放宽 Focus roots，不写入 Session；默认归一化仍拒绝外 unit 引用。旧图消失后清除这类选区。
+正向 proof 只按精确 source/graph/library/context 身份缓存，wheel/viewport 更新不扫描 ROI 或重建源图。
 
 Pin 穿墙从 occurrence 的连接模板解析实际端口位映射。Single 与 Compare 先用目标参数环境构建候选画布，再提交模块、occurrence、选区和视口。Compare 两侧各自保存 occurrence，导航保留另一侧画布和隐藏的 Single 工作区。目标未验证或候选失败时保留当前模块，导航边界负责结构化日志。
 

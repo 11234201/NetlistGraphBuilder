@@ -3,6 +3,15 @@
 export const LOG_DETAIL_LIMITS = Object.freeze({ depth: 6, items: 32, nodes: 256, text: 4096, characters: 16384 });
 const SENSITIVE_KEY = /(?:token|secret|password|source|netlist|timingText|rawText|configText)/i;
 const ERROR_FIELDS = ["name", "message", "stack", "code", "diagnostic", "diagnostics", "cause", "errors", "span", "line", "column"];
+const diagnosticSnapshots = new WeakMap();
+
+// Transport parsers can retain an original exception whose native message quotes
+// an untrusted body. Keep its identity for correlation and propagation, while all
+// diagnostic owners see the same bounded, body-free representation.
+export function registerDiagnosticErrorSnapshot(error, snapshot) {
+  if (!error || typeof error !== "object") throw new TypeError("A diagnostic snapshot requires an error object");
+  diagnosticSnapshots.set(error, sanitizeLogDetails(snapshot));
+}
 
 export function readErrorField(value, key) {
   try { return value?.[key]; } catch { return "[Unreadable]"; }
@@ -33,6 +42,7 @@ export function sanitizeLogDetails(value) {
     if (item == null || typeof item === "boolean") return item ?? null;
     if (typeof item === "number") return Number.isFinite(item) ? item : String(item);
     if (typeof item !== "object") return text(typeof item === "function" ? "[Function]" : String(item));
+    if (diagnosticSnapshots.has(item)) return visit(diagnosticSnapshots.get(item), depth);
     if (ancestors.has(item)) return "[Circular]";
     if (depth >= LOG_DETAIL_LIMITS.depth) return "[Max depth]";
     ancestors.add(item);

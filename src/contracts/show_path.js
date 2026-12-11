@@ -7,6 +7,17 @@ export function pathError(code, message) {
   return Object.assign(new Error(message), { code: "show-path." + code });
 }
 
+export function crossHierarchyEndpointKey(ref, signalSpan = null) {
+  const parts = ["hierarchy-endpoint", ref.unitId, ref.occurrencePath || [], ref.kind, ref.localId, ref.terminalId || null];
+  if (signalSpan) {
+    if (ref.kind !== "net" || signalSpan.signalId !== ref.localId ||
+        !Number.isSafeInteger(signalSpan.left) || !Number.isSafeInteger(signalSpan.right))
+      throw pathError("invalid-endpoint", "A path signal interval requires an exact net identity and safe integer bounds.");
+    parts.push([signalSpan.left, signalSpan.right]);
+  }
+  return JSON.stringify(parts);
+}
+
 export function normalizeShowPath(value) {
   if (!value) return null;
   function side(keys = []) {

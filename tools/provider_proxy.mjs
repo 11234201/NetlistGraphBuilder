@@ -121,7 +121,7 @@ export function createProviderProxy({providerUrl, providerToken, browserToken, l
       client={req,res,abort};clients.add(client);
       const stream = path.endsWith("/events");
       const lastId = req.headers["last-event-id"];
-      if (stream && lastId !== undefined && !/^[0-9]{1,16}$/.test(lastId))
+      if (stream && lastId !== undefined && (!/^[0-9]{1,16}$/.test(lastId) || !Number.isSafeInteger(Number(lastId))))
         throw failure("provider.invalid-request","Invalid provider event cursor",400);
       if (stream && (req.headers["transfer-encoding"] || Number(req.headers["content-length"] || 0) !== 0))
         throw failure("provider.invalid-request","Provider events do not accept request bodies",400);

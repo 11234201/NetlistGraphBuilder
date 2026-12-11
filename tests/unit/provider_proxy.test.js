@@ -76,7 +76,8 @@ test("paired metadata and opaque RPC/SSE proxy isolate session/upstream credenti
   assert.equal(h.calls[0].body,'{"any":"unvalidated DTO"}');
   assert.equal(h.calls[0].headers.authorization,"Bearer "+providerToken);
   assert.equal(h.calls[0].headers["accept-encoding"],"identity");
-  assert.equal((await h.call({path:"/api/provider/events",body:null,lastId:"unsafe\tvalue"})).status,400);
+  for (const lastId of ["unsafe\tvalue", "-1", "1e3", "9007199254740992", ""])
+    assert.equal((await h.call({path:"/api/provider/events",body:null,lastId})).status,400);
   const stream=await h.call({path:"/api/provider/events",body:null,lastId:"42"});
   assert.equal(stream.status,200);assert.match(stream.text,/revision.changed/);
   assert.equal(stream.headers["transfer-encoding"],undefined);

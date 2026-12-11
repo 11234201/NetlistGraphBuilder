@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { prepareProviderDocument, preparedDesignSources, providerInputIdentity, installInputDocument } from "../../src/app/prepared_design_input.js";
+import { prepareProviderDocument, preparedDesignSources, providerInputIdentity, installInputDocument, prepareProviderView } from "../../src/app/prepared_design_input.js";
 import { createModule } from "../../src/netlist/model.js";
 import { createDocumentEnvelope } from "../../src/contracts/document.js";
 import { createDocumentStore } from "../../src/application/document_store.js";
@@ -13,6 +13,21 @@ import { createInputController } from "../../src/app/input_controller.js";
 const document = revision => createDocumentEnvelope({ documentId: "provider:chip", domainId: "netlist", sourceRevision: revision,
   source: { name: "Chip", mediaType: "application/vnd.ngb.provider+json", size: 0 },
   model: { modules: [createModule("top", "Top")], provider: { designId: "chip", sourceRevision: revision } } });
+
+test("explicit Provider refresh preserves the canonical occurrence and camera without restoring debug edits or source timing", () => {
+  const top = createModule("top"), child = createModule("child");
+  top.cells.push({ instance: "u/a[0]", type: "child", isHinst: true });
+  const source = createDocumentEnvelope({ ...document(8), model: { modules: [top, child], provider: { designId: "chip", sourceRevision: 8 } } });
+  const view = { moduleName: "child", occurrenceContext: { rootModuleName: "top", occurrencePath: ["u/a[0]"] },
+    transform: { x: 12, y: 30, k: 0.8 }, viewMode: "whole", timing: { old: true }, debug: true, nodePositions: { old: true } };
+  const restore = prepareProviderView(source, view);
+  assert.deepEqual(restore.occurrenceContext, view.occurrenceContext);
+  assert.deepEqual(restore.transform, view.transform);
+  assert.equal(restore.timing, undefined); assert.equal(restore.nodePositions, undefined); assert.equal(restore.debug, undefined);
+  assert.equal(prepareProviderView(source, { moduleName: "removed" }), null);
+  assert.equal(prepareProviderView(source, { ...view, occurrenceContext: { rootModuleName: "top", occurrencePath: ["missing"] } }).occurrenceContext, undefined);
+  assert.deepEqual(view.occurrenceContext.occurrencePath, ["u/a[0]"]);
+});
 
 test("prepared Provider documents preserve IR and revision without creating file/session source", () => {
   const original = document(10);

@@ -129,6 +129,20 @@ test("Provider path and cone requests require their own endpoints and bounded bu
   invalid(() => normalizeProviderParams("design.traceSubgraph", { ...query, occurrencePath: Array(65).fill("u") }), "$.params.occurrencePath");
 });
 
+test("ordered Provider path checkpoints are optional, typed, ordered and globally bounded", () => {
+  const first = { ...objectRef(), canonicalId: "mid0", displayName: "Mid 0", kind: "pin", terminalId: "Y", signalSpan: null },
+    second = { ...objectRef(), canonicalId: "a", signalSpan: span("a", 2, 1) };
+  const query = { ...scope, queryKind: "path", starts: [objectRef()], ends: [objectRef()],
+    crossHierarchy: true, maxNodes: 100, requestId: "ordered-path", through: [first, second] };
+  const result = normalizeProviderParams("design.traceSubgraph", query);
+  assert.deepEqual(result.through, [first, second]); assert.notEqual(result.through, query.through);
+  assert.equal(PROVIDER_LIMITS.maxTraceCheckpoints, 32);
+  invalid(() => normalizeProviderParams("design.traceSubgraph", { ...query, through: Array(33).fill(first) }), "$.params.through");
+  invalid(() => normalizeProviderParams("design.traceSubgraph", { ...query, through: [{ ...first, kind: "edge" }] }), "$.params.through[0].kind");
+  const cone = examples()["design.traceSubgraph"].params;
+  invalid(() => normalizeProviderParams("design.traceSubgraph", { ...cone, through: [first] }), "$.params.through");
+});
+
 test("all Provider source revisions are positive safe integers without coercion", () => {
   const info = examples()["design.getInfo"].result;
   for (const sourceRevision of [0, -1, 0.1, "1", Number.MAX_SAFE_INTEGER + 1, null])
@@ -300,4 +314,36 @@ test("ProviderDtoError carries bounded structural diagnostics and original stack
   assert.match(details.error.stack, /ProviderDtoError/);
   assert.equal(details.error.diagnostic.fieldPath, "$.result.sourceRevision");
   assert.doesNotMatch(JSON.stringify(details), /SECRET_NETLIST_TEXT/);
+});
+
+test("optional hierarchy roots disambiguate multiple top modules without changing legacy request shapes", () => {
+  for (const method of ["design.getHierarchy", "design.getModuleGraph", "design.traceSubgraph", "timing.getOverlay"]) {
+    const example = examples()[method];
+    const request = normalizeProviderParams(method, { ...example.params, rootModuleName: "alternate_top" });
+    assert.equal(request.rootModuleName, "alternate_top");
+    const result = { ...example.result, rootModuleName: "alternate_top" };
+    if (method === "design.traceSubgraph") result.module = { ...result.module, rootModuleName: "alternate_top" };
+    assert.equal(normalizeProviderResult(method, result).rootModuleName, "alternate_top");
+    invalid(() => normalizeProviderParams(method, { ...example.params, rootModuleName: "" }), "$.params.rootModuleName");
+    assert.equal(normalizeProviderParams(method, example.params).rootModuleName, undefined);
+  }
+});
+
+test("derived trace declarations preserve explicit source identities independently of flattened graph IDs", () => {
+  const graph = moduleGraph();
+  graph.cells[0].sourceRef = { ...identity("leaf[0]", true), kind: "cell", moduleName: "child",
+    occurrencePath: ["u/a[0]"], signalSpan: null };
+  graph.nets[0].sourceRef = { ...identity("source_a"), kind: "net", moduleName: "child",
+    occurrencePath: ["u/a[0]"], signalSpan: span("source_a", 7, 0) };
+  const result = normalizeProviderResult("design.getModuleGraph", graph);
+  assert.equal(result.cells[0].canonicalId, "u/add[0]");
+  assert.equal(result.cells[0].sourceRef.canonicalId, "leaf[0]");
+  assert.deepEqual(result.cells[0].sourceRef.occurrencePath, ["u/a[0]"]);
+  assert.ok(Object.isFrozen(result.cells[0].sourceRef.occurrencePath));
+  const bad = structuredClone(graph); bad.cells[0].sourceRef.kind = "net";
+  invalid(() => normalizeProviderResult("design.getModuleGraph", bad), "$.result.cells[0].sourceRef.kind");
+  const terminal = structuredClone(graph); terminal.cells[0].sourceRef.terminalId = "A";
+  invalid(() => normalizeProviderResult("design.getModuleGraph", terminal), "$.result.cells[0].sourceRef.terminalId");
+  const outside = structuredClone(graph); outside.nets[0].sourceRef.signalSpan.left = 8;
+  invalid(() => normalizeProviderResult("design.getModuleGraph", outside), "$.result.nets[0].sourceRef.signalSpan");
 });

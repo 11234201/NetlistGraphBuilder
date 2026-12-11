@@ -20,6 +20,8 @@ import { EXPRESSION_GRAPH_VERSION } from "../netlist/expression_graph.js";
 import { OPERATOR_PROFILE_VERSION } from "../infer/operator_profiles.js";
 import { ALWAYS_SEMANTICS_VERSION } from "../netlist/always_graph.js";
 import { buildCrossHierarchyPathQuery } from "./cross_hierarchy_path_workspace.js";
+import { currentProviderWorkspaceRevision, queryProviderWorkspace } from "./provider_workspace_query.js";
+import { getProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
 
 // A cached positioned graph can outlive its canvas. Retain only a weak reference to the scene.
 const positionedScenes = new WeakMap();
@@ -86,6 +88,9 @@ export function buildModuleWorkspace(options) {
     artifactCache = null,
     artifactIdentity = null
   } = options;
+  const currentProviderRevision = currentProviderWorkspaceRevision(module);
+  if (getProviderModuleSource(module) && options.signal?.aborted)
+    throw Object.assign(new Error("Provider workspace request was cancelled"), { name: "AbortError" });
   const legacyJoinPlacement = options.legacyJoinPlacement === true;
   const useBusProjection = presentationPolicy?.connectionMode === "bus" && !preserveLegacyProjection;
   const fullGraph = preparedFullGraph || buildModuleFullGraph({
@@ -125,6 +130,8 @@ export function buildModuleWorkspace(options) {
     showPath: options.showPath?.enabled ? options.showPath : null,
     fullGraph: workspaceArtifactReference(fullGraph),
     providerInstance: workspaceArtifactReference(layoutProvider),
+    sourceCapability: workspaceArtifactReference(getProviderModuleSource(module)),
+    currentProviderRevision,
     moduleName: module?.name || null,
     preserveLegacyProjection,
     connectionProjection: preserveLegacyProjection ? null : NETLIST_BUS_PROJECTION_VERSION,
@@ -174,7 +181,8 @@ export function buildModuleWorkspace(options) {
     };
   }
   const pipeline = runViewPipeline({
-    query: () => options.showPath?.enabled && options.showPath.acrossHierarchy ? buildCrossHierarchyPathQuery(fullGraph, options)
+    query: () => queryProviderWorkspace({ module, fullGraph, options }) ||
+      (options.showPath?.enabled && options.showPath.acrossHierarchy ? buildCrossHierarchyPathQuery(fullGraph, options)
       : queryNetlistView(fullGraph, {
       mode: viewMode,
       showPath: options.showPath,
@@ -191,8 +199,9 @@ export function buildModuleWorkspace(options) {
     }, {
       unroutedNets: graphOverrides?.unroutedNets,
       useFanoutHubs,
-    }),
-    project: (result) => preserveLegacyProjection || ["hierarchy-overview", "cross-hierarchy-path"].includes(result.visibleGraph.view?.mode)
+    })),
+    project: (result) => preserveLegacyProjection || result.visibleGraph.view?.mode === "hierarchy-overview" ||
+      result.visibleGraph.view?.mode === "cross-hierarchy-path" && !result.visibleGraph.view?.providerTrace
       ? result.visibleGraph : projectForeignTerminalJoins(
       useBusProjection ? projectNetlistBuses(result.visibleGraph, result.fullGraph) : result.visibleGraph, result.fullGraph),
     measure: (graph) => layoutProvider?.measurementContract === MEASURED_GRAPH_CONTRACT
@@ -250,6 +259,7 @@ export function buildModuleFullGraph(options = {}) {
   } = options;
   const builtinCellRecognition = options.builtinCellRecognition !== false &&
     options.preserveLegacyProjection !== true;
+  const currentProviderRevision = currentProviderWorkspaceRevision(module);
   const identity = artifactIdentity && {
     ...artifactIdentity,
     stage: "full-graph",
@@ -265,6 +275,7 @@ export function buildModuleFullGraph(options = {}) {
     operatorProfileVersion: OPERATOR_PROFILE_VERSION,
     connectionMode: !options.preserveLegacyProjection && options.connectionMode === "bits" ? "bits" : null,
     timing,
+    currentProviderRevision,
     timingDisplayPolicy,
     timingBadgeChoices,
     timingBadgePositions,
@@ -283,6 +294,7 @@ export function buildModuleFullGraph(options = {}) {
     builtinCellRecognition,
     connectionMode: options.preserveLegacyProjection ? undefined : options.connectionMode,
     timing,
+    currentProviderRevision,
     timingDisplayPolicy,
     timingBadgeChoices,
     timingBadgePositions,

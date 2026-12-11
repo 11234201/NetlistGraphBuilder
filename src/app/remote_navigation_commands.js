@@ -20,6 +20,12 @@ export function createNavigationCommands(services) {
   const aigCommands = createRemoteAigNavigation(domainWorkbench);
   let searches = [];
   function select(view,item,record = true) {
+    if (item.sourceProjection) {
+      if (view.side) return a.selectCompareObject(item.node ? item.node.kind === "cell" ? "cell" : "port" : "net",
+        item.node?.id || item.name, false, view.side, record, { localOnly: true, objectRef: item.objectRef });
+      if (item.node) return a.setSelectedNode(item.id, record, { objectRef: item.objectRef });
+      return a.setSelectedNet(item.name, record);
+    }
     if (view.side && item.displayProjection) return a.selectCompareObject(item.node ? "cross-path" : "net",
       item.node?.id || item.name, false, view.side, record, { localOnly: true });
     if (view.side) return a.selectCompareObject(item.node ? (item.node.kind === "cell" ? "cell" : "port") : "net",

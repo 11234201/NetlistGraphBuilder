@@ -2,6 +2,8 @@ import { inspectGraphNode, inspectGraphNet } from "../analysis/graphInspector.js
 import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { findExpressionNode, isExpressionNode } from "../domains/netlist/expression_objects.js";
 import { findGraphNetEdges, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
+import { createObjectRef } from "../contracts/object_ref.js";
+import { findProviderSelectionNode } from "./provider_source_snapshot.js";
 
 export function invalid(code, message, details) {
   return Object.assign(new Error(message), {code, ...details});
@@ -18,6 +20,7 @@ export function checkScope(ref, view) {
   if (!ref || typeof ref !== "object") return;
   if (ref.documentId && ref.documentId !== view.documentId || ref.graphId && ref.graphId !== view.graphId ||
       ref.sourceRevision != null && ref.sourceRevision !== view.sourceRevision ||
+      ref.documentRevision != null && ref.documentRevision !== view.sourceRevision ||
       ref.side && ref.side !== ({left:"A", right:"B"})[view.side])
     throw invalid("STALE_REFERENCE", "Object reference belongs to another workspace");
 }
@@ -61,6 +64,8 @@ export function resolveNetlistObject(view, value) {
 export function resolveNetlistSelection(view, value) {
   const ref = reference(value);
   checkScope(ref, view);
+  const provider = resolveProviderSelection(view, ref);
+  if (provider) return provider;
   const id = typeof ref === "string" ? ref : ref?.id;
   const graph = view.graph, mode = graph?.view?.mode;
   if (typeof id === "string" && (mode === "cross-hierarchy-path" || mode === "hierarchy-overview")) {
@@ -89,6 +94,38 @@ export function resolveNetlistSelection(view, value) {
   return resolveNetlistObject(view, value);
 }
 
+// Only selection/read-only inspection consume this proven display-to-source
+// mapping. Ordinary source-object, Focus and editing queries remain strict.
+function resolveProviderSelection(view, ref) {
+  const graph = view.graph;
+  if (!graph?.view?.providerTrace || !view.acceptsSourceRef || !view.sourceRefForObject) return null;
+  const object = ref?.objectRef || ref;
+  checkScope(object, view);
+  const id = typeof ref === "string" ? ref : ref?.id;
+  let requested;
+  if (object && typeof object === "object" && object.unitId && object.localId) {
+    try { requested = createObjectRef({ ...object, documentId: object.documentId || view.documentId }); }
+    catch { throw invalid("INVALID_ARGUMENT", "Expected a complete source ObjectRef"); }
+  }
+  const entity = id ? id.startsWith("net:") ? graph.edges?.find(edge => "net:" + edge.net === id && edge.providerObjectRef)
+    : graph.nodes?.find(node => node.id === id && (node.providerObjectRef || node.ref?.providerObjectRef))
+    : requested && findProviderSelectionNode(graph, requested);
+  if (!entity) return null;
+  const original = view.sourceRefForObject(entity);
+  const typed = requested?.terminalId ? createObjectRef({ ...original, terminalId: requested.terminalId }) : original;
+  if (!typed || !view.acceptsSourceRef(typed)) throw invalid("STALE_REFERENCE", "Source reference has no current display provenance");
+  const root = view.readNetlistScope?.().rootModuleName || view.occurrence?.rootModuleName || view.moduleName;
+  if (requested && !sameProjectedObject(requested, typed) ||
+      ref?.moduleName && ref.moduleName !== typed.unitId || ref?.rootModuleName && ref.rootModuleName !== root ||
+      ref?.occurrencePath && !samePath(ref.occurrencePath, typed.occurrencePath || []) ||
+      ref?.kind && ref.kind !== typed.kind && !(typed.kind === "port" && ["input", "output"].includes(ref.kind)) && ref.kind !== "node")
+    throw invalid("STALE_REFERENCE", "Source reference belongs to another object or occurrence");
+  const net = typed.kind === "net";
+  return { kind: net ? "net" : "node", id: net ? "net:" + entity.net : entity.id,
+    ...(net ? { edge: entity, name: entity.net, label: entity.label } : { node: entity }),
+    sourceProjection: true, displayProjection: true, objectRef: typed, root };
+}
+
 function samePath(value, expected) {
   return Array.isArray(value) && value.length === expected.length && value.every((part, index) => part === expected[index]);
 }
@@ -111,7 +148,7 @@ export function objectRecord(view, item) {
 }
 
 export function inspectNetlist(view, item, hierarchyContext) {
-  const options = {hierarchyContext:view.side ? null : hierarchyContext()};
+  const options = {hierarchyContext:view.sourceHierarchyContext || (view.side ? null : hierarchyContext())};
   if (item.node) return inspectGraphNode(view.full, item.node, options);
   const logicalNet = view.full?.edges.some(edge => edge.net === item.name);
   return inspectGraphNet(view.full, item.name, { ...options,

@@ -13,6 +13,10 @@
 - WP-15 最终单测 3220 通过/1 跳过、架构及文档通过；full-node mapped 47/47、违规 0，1024/4096/8192 三轮基准均 routed/违规 0。三宿主真实浏览器、原生 CTest 10/10、Windows 离线构建及 packaged EXE 的 Provider 代理实际冒烟通过。完整证据仍保存在远端，不提交日志/产物。
 - WP-15 初始装载是有界模块定义快照；WP-16 继续按计划完成懒层次查询、远程局部子图与实时 timing。Mock/时序纯基础和独立 Yosys 参考实现并行准备，尚不签收 Phase 4。
 
+- WP-16 两轮独立检视修复及最终验收完成：实时层级/ROI/版本与timing事务、typed源身份/Inspector/remote、有序STA、unknown引脚测量均闭环。跨realm RPC身份及Windows关闭响应502在最终平台检视修复，新增原异常/取消/边界回归。
+- WP-16 最终全单测3404通过/1跳过；mapped47/47/违规0；三规模基准routed/违规0；Node/Python/Native真Chrome各9stage、glibc2.17/CTest10/10、Tcl8.5/8.6及Windows隔离包/实际EXE通过。完整报告见阶段执行记录，生成物不提交。
+- 用户明确先完成开源侧；继续WP-16b、Snapshot/Mapping Compare与WP-18，不等待私有仓库。
+
 ## 2026-11-12 — v1.4.0 UI 改造版发布验收
 
 - 用户授权提交本轮UI与文档并推出正式版本；版本升至1.4.0，更新README、CHANGELOG、使用教程和Linux指南中的当前版本及升级说明。明确暂存52个相关文件，保留用户`.vscode/settings.json`修改，构建产物不进入Git。

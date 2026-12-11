@@ -1,45 +1,101 @@
 import { createProviderClient, wasProviderRequestReported } from "../platform/provider_client.js";
+import { createProviderEventStream } from "../platform/provider_events.js";
 import { loadProviderDocument } from "../application/provider_document_loader.js";
+import { createLiveProviderSession } from "../application/live_provider_session.js";
+import { createProviderHierarchy } from "../application/provider_hierarchy.js";
 import { providerDesignToDocument } from "../domains/netlist/provider_ir_adapter.js";
+import { timingOverlayToDataset } from "../domains/netlist/provider_timing_adapter.js";
+import { deriveTimingDataset } from "../timing/timing_freshness.js";
+import { createLiveProviderStatus } from "../ui/live_provider_status.js";
+import { registerProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
 import { errorMessage } from "../foundation/log_details.js";
 
-export function createLiveProviderInput({ windowTarget: w, token, importRequests, context, loadText, setStatus, logProcess }) {
-  let request, client, disposed = false;
+// Browser composition for a source lifetime. The application session owns
+// revisions/timing, while the port alone installs source and presentation state.
+export function createLiveProviderInput({ windowTarget: w, document, providerPort, token, importRequests,
+  context, loadText, setStatus, logProcess }) {
+  let request, active, loadingClient, disposed = false;
   const headers = () => ({ authorization: "Bearer " + token });
   function report(error, scope) {
     if (disposed || error?.name === "AbortError" || error?.code === "CANCELLED" || wasProviderRequestReported(error)) return;
     try { logProcess("error", "import", "Could not load live design", {
-      operation: "provider.import", code: error.code || "provider.import-failed", error,
-      documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page
+      operation: "provider.import", code: error.code || "provider.import-failed",
+      documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page, error
     }, { onlyIfUnreported: true }); } catch { /* Diagnostics cannot replace the original result. */ }
   }
-  return Object.freeze({
-    async start() {
-      if (disposed || new URLSearchParams(w.location.search).get("provider") !== "1") return;
-      const ticket = importRequests.begin();
-      request = ticket;
-      const current = () => !disposed && request === ticket && ticket.isCurrent();
-      let scope = {};
-      try {
-        scope = context();
-        const response = await w.fetch("/api/provider/config", { headers: headers(), signal: ticket.signal, credentials: "same-origin" });
-        if (!response.ok) throw Object.assign(new Error("Live Provider configuration is unavailable"), { code: "provider.unreachable" });
-        const config = await response.json();
-        if (!current() || !config.enabled) return;
-        if (config.protocol !== "ngb-provider/1.0") throw Object.assign(new Error("Unsupported live Provider protocol"), { code: "provider.invalid-dto" });
-        client = createProviderClient({ fetch: w.fetch.bind(w), headers, logProcess, isCurrent: current });
-        setStatus("Loading live design…");
-        const result = await loadProviderDocument({ client, toDocument: providerDesignToDocument, signal: ticket.signal,
-          context: { documentId: scope.documentId, documentRevision: scope.sourceRevision,
-            sessionId: scope.sessionId || "single:primary", moduleName: scope.moduleName, side: scope.activeSide }, isCurrent: current });
-        if (!current()) return;
-        await loadText(null, { kind: "netlist", label: result.label, request: ticket, preparedDocument: result.document });
-      } catch (error) {
-        if (!current()) return;
-        report(error, scope);
-        if (error?.name !== "AbortError" && error?.code !== "CANCELLED") setStatus(errorMessage(error));
-      }
-    },
-    dispose() { disposed = true; request?.cancel(); client?.close(); }
+  async function start(refresh = false) {
+    if (disposed || new URLSearchParams(w.location.search).get("provider") !== "1") return;
+    const ticket = importRequests.begin(); request = ticket;
+    const current = () => !disposed && request === ticket && ticket.isCurrent();
+    let scope = {}, candidate, client, installed = false;
+    try {
+      scope = context();
+      active?.setLoading(true);
+      const response = await w.fetch("/api/provider/config", { headers: headers(), signal: ticket.signal, credentials: "same-origin" });
+      if (!response.ok) throw Object.assign(new Error("Live Provider configuration is unavailable"), { code: "provider.unreachable" });
+      const config = await response.json();
+      if (!current() || !config.enabled) return;
+      if (config.protocol !== "ngb-provider/1.0") throw Object.assign(new Error("Unsupported live Provider protocol"), { code: "provider.invalid-dto" });
+      const sourceCurrent = () => !disposed && (installed ? active === candidate && providerPort?.readSource()?.documentId === candidate.documentId &&
+        providerPort?.readSource()?.sourceRevision === candidate.sourceRevision : current());
+      client = createProviderClient({ fetch: w.fetch.bind(w), headers, logProcess, isCurrent: sourceCurrent });
+      loadingClient = client;
+      setStatus("Loading live design…");
+      const result = await loadProviderDocument({ client, toDocument: providerDesignToDocument, signal: ticket.signal,
+        context: { documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page,
+          sessionId: scope.sessionId || "single:primary", moduleName: scope.moduleName, side: scope.activeSide }, isCurrent: current });
+      if (!current()) return;
+      const previousDocument = providerPort?.readSource();
+      if (refresh && active && result.info.designId === active.designId && result.info.sourceRevision < active.session.availableRevision())
+        throw Object.assign(new Error("The Provider has not made the announced revision available"), { code: "provider.stale-revision" });
+      const sameSource = previousDocument?.documentId === result.document.documentId && previousDocument.sourceRevision === result.document.sourceRevision;
+      if (!sameSource) await loadText(null, { kind: "netlist", label: result.label, request: ticket, preparedDocument: result.document,
+        preparedView: refresh ? providerPort?.readRefreshView() : undefined });
+      if (!current() || !providerPort) return;
+      const sourceDocument = providerPort.readSource();
+      if (sourceDocument?.documentId !== result.document.documentId || sourceDocument.sourceRevision !== result.document.sourceRevision)
+        throw Object.assign(new Error("Live design installation was superseded"), { name: "AbortError" });
+      const controller = new AbortController(), releases = [];
+      let session, status, removeSource, stopped = false, statusModel = {};
+      candidate = { documentId: sourceDocument.documentId, sourceRevision: sourceDocument.sourceRevision, designId: result.info.designId,
+        get session() { return session; }, get hierarchy() { return session?.hierarchy; },
+        setLoading(loading) { status?.render({ ...statusModel, loading }); },
+        dispose() {
+          if (stopped) return;
+          stopped = true; controller.abort(); session?.dispose(); client.close();
+          for (const release of releases) release();
+          status?.dispose(); removeSource?.();
+          if (active === candidate) active = null;
+        }
+      };
+      status = document?.getElementById("statusBar") ? createLiveProviderStatus({ statusBar: document.getElementById("statusBar"),
+        onRefresh: () => start(true), onTiming: () => session.refreshTiming().catch(() => {}) }) : null;
+      session = createLiveProviderSession({ client, info: result.info, capabilities: result.capabilities,
+        documentId: sourceDocument.documentId, modules: sourceDocument.model.modules, signal: controller.signal,
+        isCurrent: sourceCurrent, port: providerPort, makeHierarchy: createProviderHierarchy,
+        makeEvents: options => createProviderEventStream({ ...options, fetch: w.fetch.bind(w), headers }),
+        toTimingDataset: timingOverlayToDataset, deriveTimingDataset,
+        renderStatus: model => { statusModel = model; status?.render(model); },
+        logProcess, wasReported: wasProviderRequestReported });
+      for (const module of sourceDocument.model.modules) releases.push(registerProviderModuleSource(module,
+        { client, info: result.info, documentId: sourceDocument.documentId, isCurrent: sourceCurrent,
+          signal: controller.signal, capabilities: result.capabilities.capabilities,
+          availableRevision: () => session.availableRevision() }));
+      const previous = active; active = candidate; installed = true;
+      removeSource = providerPort.installSource(candidate);
+      if (previous !== candidate) previous?.dispose();
+      await session.start();
+    } catch (error) {
+      if (!current()) return;
+      report(error, scope);
+      if (error?.name !== "AbortError" && error?.code !== "CANCELLED") setStatus(errorMessage(error));
+    } finally {
+      if (!installed) { candidate?.dispose(); client?.close(); }
+      if (loadingClient === client) loadingClient = null;
+      if (request === ticket) active?.setLoading(false);
+    }
+  }
+  return Object.freeze({ start,
+    dispose() { disposed = true; request?.cancel(); loadingClient?.close(); active?.dispose(); }
   });
 }

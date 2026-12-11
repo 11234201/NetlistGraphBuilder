@@ -9,7 +9,8 @@ const NO_EFFECTS = Object.freeze({ query: false, layout: false, render: false, v
 
 export function createViewCommandHandlers({
   sessions,
-  maxFocusedRoots = DEFAULT_FOCUSED_VIEW_POLICY.maximumRoots
+  maxFocusedRoots = DEFAULT_FOCUSED_VIEW_POLICY.maximumRoots,
+  validateSelectionRef = () => false
 }) {
   const focusedRootLimit = normalizeMaximumRoots(maxFocusedRoots);
   const withSession = (command, decide, options = {}) => {
@@ -126,7 +127,9 @@ export function createViewCommandHandlers({
       };
     }),
     "selection.set": (command) => withSession(command, (session) => {
-      const selectedObjectRef = requireSessionRef(session, command.objectRef);
+      const selectedObjectRef = requireDocumentRef(session, command.objectRef);
+      if (selectedObjectRef.unitId !== session.unitId && validateSelectionRef(selectedObjectRef, session) !== true)
+        throw new Error("ObjectRef belongs to another unit without current display provenance");
       if (objectRefKeyOrNull(selectedObjectRef) === objectRefKeyOrNull(session.selectedObjectRef)) {
         return { effects: NO_EFFECTS };
       }
@@ -212,7 +215,7 @@ export function createViewCommandHandlers({
     "selection.reveal": (command) => withSession(command, (session) => {
       const ref = requireDocumentRef(session, command.objectRef);
       const visible = new Set(command.visibleObjectKeys || []).has(objectRefKey(ref));
-      if (ref.unitId === session.unitId && visible) {
+      if (visible && (ref.unitId === session.unitId || validateSelectionRef(ref, session) === true)) {
         const selected = objectRefKeyOrNull(ref) === objectRefKeyOrNull(session.selectedObjectRef);
         return {
           ...(selected ? {} : { patch: { selectedObjectRef: ref } }),

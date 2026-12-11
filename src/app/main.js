@@ -13,7 +13,6 @@ import { bindWorkbenchEvents } from "./workbench_event_bindings.js";
 import { createWorkbenchUi, createWorkbenchProcessLog } from "./workbench_ui_bootstrap.js";
 import { createDefaultDomainRegistry } from "../bootstrap/default_domains.js";
 import { createCanvasControls } from "./workbench_canvas_controls.js";
-import { buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 
 import { createBrowserDownload } from "../platform/browser_download.js";
 import { createAppState, hasLoadedDesignSource } from "./appState.js";
@@ -33,8 +32,7 @@ const {
   handleSidebarResizeKeydown,
   setSidebarWidth,
   loadQuickInputText,
-  loadTimingText,
-  loadDesign,
+  applyProviderTiming,
   renderModuleOptions,
   renderModuleHierarchy,
   renderOccurrenceChoicePanel,
@@ -327,8 +325,10 @@ const domainWorkbench = createDomainWorkbench({ document, windowTarget: window, 
   setStatus, logProcess, suspendLegacy: () => workspaceJobs.cancelDocument(state.document?.documentId) });
 domainRouter.connect(domainWorkbench.routeCommand);
 const processLogController = createWorkbenchProcessLog({ elements, windowTarget: window, setStatus, browserDownload });
+const remoteContext = createRemoteNetlistContext(state, viewSessions, { applyTiming: applyProviderTiming, logProcess,
+  refreshHierarchy: () => renderModuleHierarchy(), search: query => domainWorkbench.search(scopeSearchIndex(state.searchIndex), query) });
 const { moduleHierarchyController, schematicSelectionController, layoutSpacingController, timingDisplayController, wheelGestureController } = createCanvasControls({
-  elements, selectModule, readHierarchy: () => state.design ? buildModuleHierarchy(state.design) : null,
+  elements, selectModule, readHierarchy: remoteContext.readHierarchy, reportHierarchyFailure: remoteContext.reportHierarchyFailure,
   readCurrentModule: () => state.currentModule?.name, readOccurrence: () => state.occurrenceContext,
   handleSingleNodeSelection, handleSingleNetSelection, readSpacing: () => state.layoutPolicy.spacing,
   commitLayoutSpacing, readTimingPolicy: () => state.timingDisplayPolicy, commitTimingDisplayPolicy, applyPendingWheelGesture, commitViewHistory
@@ -340,13 +340,11 @@ const {cellConfigUseCases,libertyService,libertyController,loadCellConfig} = cre
   renderCompare:renderCompareGraphs, readCellConfig:() => state.cellConfig, writeCellConfig:value => { state.cellConfig = value; },
   setStatus, logProcess
 });
-const searchWorkspace = query => domainWorkbench.search(scopeSearchIndex(state.searchIndex),query);
 const remoteInput = bindWorkbenchInput({
   elements, document, windowTarget: window, importRequests, imports: domainWorkbench.imports,
   loadNetlistText: loadQuickInputText, loadLibertyText: libertyController.load, domainWorkbench,
-  ...createRemoteNetlistContext(state, viewSessions),
-  search:searchWorkspace, exportCurrentSvg, selectModule,
-  navigation:createRemoteNavigation({domainWorkbench,search:searchWorkspace,clearSearch:() => clearSearch(),document,download:browserDownload}),
+  ...remoteContext, exportCurrentSvg, selectModule,
+  navigation:createRemoteNavigation({domainWorkbench,search:remoteContext.search,clearSearch:() => clearSearch(),document,download:browserDownload}),
   runRemoteDesign, libertyController, runPathCommand, runNetlistAnalysisCommand, processLogController,
   readShell:() => workbenchUi.shell, downloadText:(text,name,mime) => browserDownload.text(text,name,mime),
   downloadSvg: ({text, name}) => browserDownload.text(text, name, "image/svg+xml"),

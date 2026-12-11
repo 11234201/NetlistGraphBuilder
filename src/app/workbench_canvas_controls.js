@@ -7,7 +7,7 @@ import { createSchematicSelectionController } from "../ui/schematic_selection_co
 
 export function createCanvasControls({ elements, readHierarchy, readCurrentModule, readOccurrence, selectModule,
   handleSingleNodeSelection, handleSingleNetSelection, readSpacing, commitLayoutSpacing, readTimingPolicy,
-  commitTimingDisplayPolicy, applyPendingWheelGesture, commitViewHistory }) {
+  commitTimingDisplayPolicy, applyPendingWheelGesture, commitViewHistory, reportHierarchyFailure }) {
   const moduleHierarchyController = createModuleHierarchyController({
     container: elements.moduleHierarchyTree,
     panel: elements.moduleHierarchyMenu,
@@ -15,7 +15,7 @@ export function createCanvasControls({ elements, readHierarchy, readCurrentModul
     getHierarchy: readHierarchy,
     getCurrentModuleName: readCurrentModule,
     getCurrentOccurrenceContext: readOccurrence,
-    navigate: selectModule
+    navigate: selectModule, reportFailure: reportHierarchyFailure
   });
   const schematicSelectionController = createSchematicSelectionController({
     container: elements.mount,

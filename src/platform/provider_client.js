@@ -1,4 +1,5 @@
-import { normalizeProviderParams, normalizeProviderResponse, ProviderDtoError, PROVIDER_LIMITS } from "../contracts/data_provider.js";
+import { normalizeProviderParams, normalizeProviderResponse, ProviderDtoError, PROVIDER_LIMITS, PROVIDER_SCHEMAS } from "../contracts/data_provider.js";
+import { registerDiagnosticErrorSnapshot } from "../foundation/log_details.js";
 
 export const PROVIDER_CLIENT_POLICY = Object.freeze({ timeoutMs: 15000, cancelTimeoutMs: 1000, maximumTimeoutMs: 300000 });
 const codes = Object.freeze({ PROVIDER_UNREACHABLE: "provider.unreachable", PROVIDER_TIMEOUT: "provider.timeout",
@@ -6,6 +7,30 @@ const codes = Object.freeze({ PROVIDER_UNREACHABLE: "provider.unreachable", PROV
   OBJECT_NOT_FOUND: "provider.object-not-found", BUDGET_EXCEEDED: "provider.budget-exceeded", CANCELLED: "CANCELLED" });
 let clientSequence = 0;
 const parseFailureStacks = new WeakMap(), reportedFailures = new WeakSet();
+const rpcFailureSnapshots = new WeakMap();
+
+function requestNamespace() {
+  try {
+    const crypto = globalThis.crypto;
+    const uuid = crypto?.randomUUID?.();
+    if (typeof uuid === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(uuid)) return uuid;
+  } catch { /* Restricted contexts may deny randomUUID but expose random values. */ }
+  try {
+    const words = new Uint32Array(4);
+    if (typeof globalThis.crypto?.getRandomValues === "function") {
+      globalThis.crypto.getRandomValues(words);
+      return [...words].map(value => value.toString(16).padStart(8, "0")).join("");
+    }
+  } catch { /* ID isolation is still available in older/offline restricted hosts. */ }
+  const number = read => { try { const value = read(); return Number.isFinite(value) ? value.toString(36).slice(0, 24) : "0"; } catch { return "0"; } };
+  const random = [];
+  for (let index = 0; index < 4; index++) {
+    try { const value = Math.random(); random.push(Number.isFinite(value) && value >= 0 && value < 1
+      ? Math.floor(value * 0x100000000).toString(16).padStart(8, "0") : "00000000"); }
+    catch { random.push("00000000"); }
+  }
+  return `fallback-${number(() => Date.now())}-${number(() => globalThis.performance?.timeOrigin)}-${number(() => globalThis.performance?.now())}-${random.join("")}`;
+}
 
 export function wasProviderRequestReported(error) { return reportedFailures.has(error); }
 
@@ -28,7 +53,9 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
   if (typeof fetchRequest !== "function") throw new TypeError("ProviderClient requires fetch");
   if (typeof endpoint !== "string" || !/^\/(?!\/)[^?#]*$/.test(endpoint)) throw new TypeError("ProviderClient requires a same-origin path without query or fragment");
   normalizeTimeout(timeoutMs);
-  const prefix = `ngb-provider-${++clientSequence}`, pending = new Map();
+  // HTTP cancellation is shared by the upstream service, including other tabs.
+  // A module-local counter alone would restart at 1 in every browser realm.
+  const prefix = `ngb-provider-${requestNamespace()}-${++clientSequence}`, pending = new Map();
   let serial = 0, closed = false;
   const nextId = () => {
     let id;
@@ -103,9 +130,14 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
       const response = await Promise.race([transport, stopped]);
       if (!current()) { stop(cancelled()); throw cancelled(); }
       if (response.id !== id) throw new ProviderDtoError("$.id", "response identity does not match the request");
-      if (response.error) throw new ProviderRequestError(response.error.data?.code || "PROVIDER_UNREACHABLE", "Provider returned a query error", {
-        cause: response.error, retryAfterMs: response.error.data?.retryAfterMs
-      });
+      if (response.error) {
+        const error = new ProviderRequestError(response.error.data?.code || "PROVIDER_UNREACHABLE", "Provider returned a query error", {
+          cause: response.error, retryAfterMs: response.error.data?.retryAfterMs });
+        rpcFailureSnapshots.set(error, { name: "ProviderRpcError", message: "Provider query was rejected (message omitted)",
+          code: response.error.code, ...(response.error.data && { data: { code: response.error.data.code,
+            ...(response.error.data.retryAfterMs !== undefined && { retryAfterMs: response.error.data.retryAfterMs }) } }) });
+        throw error;
+      }
       validateScope(method, params, response.result);
       return response.result;
     } catch (original) {
@@ -125,10 +157,15 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
   function report(error, method, id, context, current) {
     if (error.code === "CANCELLED" || !current()) return;
     reportedFailures.add(error);
+    const snapshot = logErrorSnapshot(error);
+    if (snapshot !== error) {
+      registerDiagnosticErrorSnapshot(error, snapshot);
+      if (snapshot.cause && error.cause && typeof error.cause === "object") registerDiagnosticErrorSnapshot(error.cause, snapshot.cause);
+    }
     try {
       logProcess(["PROVIDER_BUSY", "STALE_REVISION", "BUDGET_EXCEEDED"].includes(error.providerCode) ? "warning" : "error",
         "import", "Provider request failed", { operation: "provider.request", code: error.code,
-          error: logErrorSnapshot(error), requestId: id, providerMethod: method, ...context }, { onlyIfUnreported: true });
+          requestId: id, providerMethod: method, ...context, error }, { onlyIfUnreported: true });
     } catch { /* A diagnostic sink cannot mask the original request failure. */ }
   }
 
@@ -153,6 +190,9 @@ function captureContext(context = {}) {
     const value = context[key];
     if (typeof value === "string" || typeof value === "number" && Number.isFinite(value)) result[key] = value;
   }
+  if (typeof context.rootModuleName === "string") result.rootModuleName = context.rootModuleName.slice(0, 1024);
+  if (Array.isArray(context.occurrencePath) && context.occurrencePath.length <= 64 &&
+      context.occurrencePath.every(part => typeof part === "string" && part.length <= 1024)) result.occurrencePath = Object.freeze([...context.occurrencePath]);
   return Object.freeze(result);
 }
 
@@ -201,14 +241,44 @@ async function readJson(response, signal) {
 }
 
 function logErrorSnapshot(error) {
-  if (!parseFailureStacks.has(error)) return error;
+  if (rpcFailureSnapshots.has(error)) return { name: error.name, message: error.message, code: error.code,
+    stack: error.stack, cause: rpcFailureSnapshots.get(error) };
+  if (!parseFailureStacks.has(error)) {
+    if (!(error instanceof ProviderDtoError)) return error;
+    const path = safeDiagnosticPath(error.path);
+    if (path === error.path) return error;
+    const message = "Provider DTO did not satisfy the public contract";
+    return { name: error.name, message, code: error.code, path,
+      stack: `${error.name}: ${message}\n${String(error.stack || "").split("\n").slice(1, 17).join("\n")}`,
+      diagnostic: { code: error.code, fieldPath: path, reason: "Unknown or unsafe DTO field" } };
+  }
   const causeStack = String(parseFailureStacks.get(error) || "").split("\n").slice(1, 17).join("\n");
   return { name: error.name, message: error.message, code: error.code, stack: error.stack, diagnostic: error.diagnostic,
     cause: { name: error.cause.name, message: "Provider JSON response could not be parsed (body omitted)",
       stack: `${error.cause.name}: Provider JSON response could not be parsed\n${causeStack}` } };
 }
 
+const diagnosticFields = new Set(["params", "result", "event", "__proto__", "constructor", "prototype"]);
+function collectDiagnosticFields(schema) {
+  if (!schema || typeof schema !== "object") return;
+  for (const key of Object.keys(schema.properties || {})) diagnosticFields.add(key);
+  for (const value of Object.values(schema)) if (value && typeof value === "object") {
+    if (Array.isArray(value)) value.forEach(collectDiagnosticFields);
+    else collectDiagnosticFields(value);
+  }
+}
+collectDiagnosticFields(PROVIDER_SCHEMAS);
+function safeDiagnosticPath(path) {
+  if (typeof path !== "string" || !path.startsWith("$")) return "$.[unknown]";
+  return path.replace(/\.([A-Za-z_$][\w$]*)|\[("(?:\\.|[^"\\])*")\]/g, (part, bare, quoted) => {
+    const key = bare ?? JSON.parse(quoted);
+    return diagnosticFields.has(key) ? part : ".[unknown]";
+  });
+}
+
 function validateScope(method, params, result) {
+  if (params.rootModuleName !== undefined && result.rootModuleName !== params.rootModuleName)
+    throw new ProviderDtoError("$.result.rootModuleName", "response belongs to another hierarchy root");
   if (params.designId !== undefined && result.designId !== undefined && result.designId !== params.designId)
     throw new ProviderDtoError("$.result.designId", "response belongs to another design");
   if (params.revision !== undefined && result.sourceRevision !== params.revision)

@@ -2,7 +2,7 @@
 
 本规范是 Phase 4 `WP-14` 的开源数据面契约。协议名为 `ngb-provider/1.0`，协商版本为 `1.0`。
 Provider 只读访问设计数据库；取消请求仅停止查询。网表 DTO 不经过 Verilog 文本生成或 Parser。
-本文定义接口与校验边界；启动器代理、ProviderClient、DTO→IR、Mock 和时序刷新分别由后续工作包实现。
+本文定义接口与校验边界；启动器代理、ProviderClient、DTO→IR、Mock 和时序刷新由各自拥有边界实现。
 
 ## 1. 责任与传输边界
 
@@ -63,6 +63,10 @@ Schema 表达结构校验；下文跨字段的位宽、声明引用、唯一身�
 accessor、非枚举字段、稀疏数组与循环均拒绝。任意深度的属性键 `__proto__`、`constructor`、`prototype`
 均拒绝；同名字符串作为 **canonicalId 的值**仍是合法标识符。
 
+调用者收到的 `ProviderDtoError.path` 保持精确；传输日志中的不受信未知属性名以 `[unknown]` 代替，
+避免响应把 token 或原文放进 JSON 键名后，经异常 message/stack/diagnostic 再次进入 Log/JSONL。
+安全诊断仍关联同一原异常身份；外层重抛不会恢复这些正文片段，原始 cause 和错误路径不被改写。
+
 ## 3. 公共类型与预算
 
 下表为完整字段表的类型记法：`T?` 表示可选字段，`T|null` 表示字段必填但允许 null；
@@ -98,7 +102,7 @@ scalar 的 `range`、`signalSpan` 都为 null。单 bit **vector** 可用 `{msb:
 | 单个字符串 / 总键值文本 | 65,536 / 8,388,608 UTF-16 code units |
 | 单个普通数组 / 普通实体列表 | 200,000 / 100,000 |
 | 模块 pin 数 / 参数数 / diagnostics 数 | 每 cell 65,536 / 每 binding 4,096 / 每图 1,000 |
-| concat 项数 / cone roots / path starts、ends | 4,096 / 64 / 各 64 |
+| concat 项数 / cone roots / path starts、ends / ordered checkpoints | 4,096 / 64 / 各 64 / 32 |
 | occurrence 层数 / hierarchy depth / cone depth | 64 / 64 / 0–64 |
 | trace 请求 maxNodes / 返回 cell+port 节点 | 1–50,000 / 最多 50,000 |
 
@@ -150,8 +154,15 @@ Provider 错误：    {code:<下表数字>,message:string≤4096,
 结果 `{protocol:"ngb-provider/1.0",protocolVersion:"1.0",providerName:string≤256,
 capabilities:string≤256[],readOnly:true,limits:{maxNodes:positiveInteger≤100000,
 maxDepth:positiveInteger≤64,maxResponseBytes:positiveInteger≤33554432}}`。
+可选 `timingContexts:[{corner:Id,mode:Id,unit:s|ns|ps|fs}]` 最多 64 项，顺序由 Provider 指定。
+客户端初次使用首项；旧 Provider 未声明时使用命名的 `default/default`，不会从数值猜测单位或分析角。
 capabilities 最多 64 项且不得重复；例如 `hierarchy,moduleGraph,traceCone,tracePath,timing,revisionEvents`。
 `revisionSnapshots,cellMapping` 是后续 v1.1 语义能力预留，本 v1.0 不开放对应 RPC 方法。
+
+层级、模块图、trace 和时序请求/结果均可携带 `rootModuleName:Id`。它是独立的 canonical 根定义名，
+不能从 occurrence path 的分隔符推断。新客户端在 occurrence 查询时显式提供，Provider 必须原样回应；
+trace 的外层结果与 `module.rootModuleName` 必须一致。同名模块/相同路径位于不同 top 下时不可复用数据。
+旧未声明该字段的模块定义快照仍可导入；显式请求根的响应缺失/不符则拒绝，不能静默退回其他根。
 
 ### 5.2 `design.getInfo`
 
@@ -193,6 +204,15 @@ includeLeafCells=false 用于层次摘要，只省略 leaf cells 及与被省略
 | `connections:connection[]` | `{cellId:Id,pinId:Id,signal:signal|null}`；每个 cell/pin 最多一项，null 表示显式未连接 |
 | `assigns:assign[]` | `Identity + {lhs:lvalue,rhs:signal}`；保留 alias 与结构连接，不在 DTO 层合并 |
 | `diagnostics:diagnostic[]` | 有界结构化诊断；空数组合法 |
+
+`port`、`net`、`cell` 可选 `sourceRef:objectRef`，用于跨层 trace 派生图。图内 `canonicalId` 仍是本次 ROI
+的唯一连接键；`sourceRef` 独立携带真实源对象的 canonical ID、moduleName、完整 occurrencePath、escaped 和位段。
+同一 `buf0` 位于 `u0` 与 `u1` 时必须以两条显式 sourceRef 区分，客户端不能拆分图内 ID 或显示标签来猜路径。
+sourceRef.kind 必须与声明一致，不能带 terminalId；cell 的 signalSpan 必须为 null。
+源对象实际存在性和根路径解析由持有源模块库的领域边界校验。普通模块图不带 sourceRef 时保持原行为。
+当前 ROI 选区端口只接受 whole-object sourceRef；非 null sourceRef.signalSpan 或带该引用的派生 bit 节点
+返回 `provider.unsupported-source-span` warning 并保留旧视图，避免现有 UI ObjectRef 静默丢掉位段。
+这是 UI 选区边界限制；trace 请求中已有的 typed signalSpan 查询仍受支持。
 
 同类命名列表、同一 cell 内 pins/bindings 与模块 binding 的 canonicalId 必须唯一。
 port 与 net 可共享 canonicalId，表示同一信号，但 escaped 与 range 必须一致；不同 JSON 属性顺序不影响一致性。
@@ -237,8 +257,14 @@ roots:objectRef[1..64],faninDepth:integer(0..64),fanoutDepth:integer(0..64),cros
 maxNodes:integer(1..50000),requestId:RequestId}`。
 
 path 参数 `{designId:Id,revision:Revision,moduleName:Id,occurrencePath:OccurrencePath,queryKind:"path",
-starts:objectRef[1..64],ends:objectRef[1..64],crossHierarchy:boolean,maxNodes:integer(1..50000),requestId:RequestId}`。
+starts:objectRef[1..64],ends:objectRef[1..64],through?:objectRef[0..32],crossHierarchy:boolean,maxNodes:integer(1..50000),requestId:RequestId}`。
 两种参数不能混用 roots/starts/ends；graph walk 必须有界，不能按设计规模无限重试。
+
+非空 `through` 仅在 capability 包含 `traceOrderedPath` 时发送，按列表顺序经过每个 typed checkpoint。
+普通无 checkpoint 请求不增加此字段。客户端不得删除、重排中间点或把无能力的 Provider 当作已支持；
+不支持时保留旧视图并报告 `provider.unsupported-query` warning。Adapter 也必须明确拒绝不支持的非空
+`through`，不能静默忽略。整个查询只有一个 `requestId`、同一版本、同一全局 `maxNodes`/walk budget，
+并由同一 `design.cancelRequest` 取消；不能分段放大预算或把缺少任一段的结果伪装成完整路径。
 
 结果 `{designId:Id,sourceRevision:Revision,module:moduleGraph,boundaries:boundary[],truncated:boolean}`。
 `boundary={objectRef:objectRef,reason:budget|blackbox|unconnected|cycle|unsupported}`。

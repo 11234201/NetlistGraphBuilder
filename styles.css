@@ -868,6 +868,9 @@ body.is-dragging-files .drop-overlay {
   font-size: 10px;
 }
 
+.module-hierarchy-load { margin: 3px 6px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel-strong); color: var(--accent-strong); font: inherit; cursor: pointer; }
+.module-hierarchy-load:disabled { opacity: .6; cursor: wait; }
+
 .panel-field,
 .timing-policy-panel label {
   display: grid;
@@ -1808,7 +1811,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible, [tabindex]:focus-v
 button:disabled { opacity: .48; cursor: not-allowed; }
 button:not(:disabled):hover { border-color: #91b7bd; }
 .sr-only, .topbar-search-label { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0 !important; }
-.app-shell { grid-template-rows: 48px 40px auto minmax(0, 1fr) auto auto 24px; }
+.app-shell { grid-template-rows: 48px 40px auto minmax(0, 1fr) auto auto var(--status-row-height, 24px); }
 .topbar { grid-row: 1; flex-wrap: nowrap; min-height: 0; gap: 8px; padding: 8px 12px; border-color: var(--ui-border); }
 .brand { min-width: 0; gap: 8px; margin-right: 8px; }
 .brand-title { font-size: 13px; }
@@ -2118,6 +2121,10 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 #statusBar { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-bar button { border: 0; background: transparent; color: var(--ui-muted); height: 24px; padding: 0 5px; white-space: nowrap; cursor: pointer; font-size: 11px; }
 .status-bar button[aria-expanded=true] { color: var(--ui-accent); background: var(--ui-accent-soft); }
+.app-shell:has(.live-provider-status:not([hidden])) { --status-row-height: minmax(24px, auto); }
+.status-bar:has(.live-provider-status:not([hidden])) { flex-wrap: wrap; }
+.live-provider-status { order: 1; flex: 1 0 100%; min-width: 0; padding-block: 4px; line-height: 18px; border-top: 1px solid var(--ui-border); }
+.live-provider-timing, .live-provider-error { color: #92400e; overflow-wrap: anywhere; }
 .help-dialog { width: min(640px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--ui-border); border-radius: 10px; }
 .help-content { padding: 12px 22px 20px; font-size: 13px; line-height: 1.7; }
 .help-content dl { display: grid; grid-template-columns: 180px 1fr; gap: 8px; }
@@ -2127,7 +2134,7 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 @media (max-width: 1099px) { .brand-title { display: none; } }
 @media (max-width: 1279px) { .selection-summary-button { max-width: 110px; } .source-badge, #compareSyncSummary { display: none; } .contextbar { gap: 4px; padding-inline: 8px; } .contextbar .mini-button, .compact-menu > summary { padding-inline: 6px; } }
 @media (max-width: 1023px) { .topbar { gap: 6px; } .topbar-search { min-width: 110px; } .workspace-heading { padding: 0; } .mode-indicator, .selection-summary-button { display: none; } .contextbar .view-mode-control button { padding-inline: 6px; } .contextbar #adjustLayoutButton { font-size: 11px; } .compare-config { gap: 5px; padding-inline: 8px; } .compare-config > .compare-orientation { flex-basis: 145px; } #focusedDepthScope { display: none; } }
-@media (max-width: 600px) { .app-shell { grid-template-rows: 84px 40px auto minmax(0,1fr) auto auto 24px; } .topbar { flex-wrap: wrap; align-content: center; } .topbar-search { order: 10; flex-basis: 100%; max-width: none; } }
+@media (max-width: 600px) { .app-shell { grid-template-rows: 84px 40px auto minmax(0,1fr) auto auto var(--status-row-height, 24px); } .topbar { flex-wrap: wrap; align-content: center; } .topbar-search { order: 10; flex-basis: 100%; max-width: none; } }
 @media (max-width: 759px) { #narrowWindowNotice { display: block !important; position: fixed; bottom: 24px; left: 0; right: 0; margin: 0; background: #fff3d6; color: #775511; padding: 6px 10px; z-index: 80; font-size: 12px; } .contextbar { overflow-x: auto; } .contextbar > * { flex-shrink: 0; } .workspace-heading { max-width: 120px; } .compare-config { overflow-x: auto; } .compare-config > label { flex-shrink: 0; min-width: 180px; } }
 
 .navigation-hierarchy, .navigation-panel [data-nav-panel], .hierarchy-content,

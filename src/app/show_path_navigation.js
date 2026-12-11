@@ -31,9 +31,13 @@ export async function openPathObjectInModule(node, side, { readScope, openTarget
     const active = readScope(side);
     return active?.document === document && active.graph === graph;
   };
-  const { unitId, localId, occurrencePath = [] } = node.objectRef;
-  const target = { moduleName: unitId, instance: localId, occurrencePath, rootModuleName: node.hierarchyRootModuleName,
-    objectKind: node.objectRef.kind };
+  const providerRef = node.providerObjectRef || node.ref?.providerObjectRef;
+  const ref = node.objectRef || providerRef && { unitId: providerRef.moduleName, localId: providerRef.canonicalId,
+    occurrencePath: providerRef.occurrencePath, kind: providerRef.kind };
+  if (!ref) return;
+  const { unitId, localId, occurrencePath = [] } = ref;
+  const target = { moduleName: unitId, instance: localId, occurrencePath, rootModuleName: node.hierarchyRootModuleName || scope.rootModuleName,
+    objectKind: ref.kind };
   try { await openTarget(target, side, isCurrent, "Open path object in module"); }
   catch (error) {
     if (!isCurrent() || error?.name === "AbortError") return;

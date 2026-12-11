@@ -153,7 +153,8 @@ class ProviderProxy:
                 self.clients[handler.connection] = cancelled
             stream = path.endswith("/events")
             last_id = handler.headers.get("Last-Event-ID")
-            if stream and last_id is not None and not re.fullmatch(r"[0-9]{1,16}", last_id):
+            if stream and last_id is not None and (len(handler.headers.get_all("Last-Event-ID", [])) != 1 or
+                    not re.fullmatch(r"[0-9]{1,16}", last_id) or int(last_id) > 9007199254740991):
                 raise ProviderProxyError("provider.invalid-request", "Invalid provider event cursor", 400)
             if stream and (handler.headers.get("Transfer-Encoding") or handler.headers.get("Content-Length", "0") != "0"):
                 raise ProviderProxyError("provider.invalid-request", "Provider events do not accept request bodies", 400)
@@ -234,7 +235,7 @@ class ProviderProxy:
                 handler.wfile.flush()
                 response_started = True
             parts, size = [], 0
-            while True:
+            while not response.isclosed():
                 remaining = self.timeout if stream else deadline - time.monotonic()
                 if remaining <= 0:
                     raise ProviderProxyError("provider.timeout", "Provider request timed out", 504)

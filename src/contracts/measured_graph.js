@@ -3,7 +3,7 @@ import { readonlyCollection } from "../foundation/readonly_collection.js";
 
 export const MEASURED_GRAPH_CONTRACT = "measured-layout-graph.v1";
 const SIDES = new Set(["left", "right", "top", "bottom"]);
-const DIRECTIONS = new Set(["input", "output", "inout"]);
+const DIRECTIONS = new Set(["input", "output", "inout", "unknown"]);
 
 /** Geometry is supplied by a domain adapter, never inferred by a layout provider. */
 export function createMeasuredLayoutGraph(diagram, measurements) {
@@ -20,7 +20,10 @@ export function createMeasuredLayoutGraph(diagram, measurements) {
       if (typeof port.id !== "string" || !port.id || ids.has(port.id)) throw new Error(`Invalid measured port id on ${node.id}: ${port.id}`);
       ids.add(port.id);
       if (!SIDES.has(port.side) || !DIRECTIONS.has(port.direction) || !Number.isFinite(port.x) || !Number.isFinite(port.y)) {
-        throw new Error(`Invalid measured port geometry: ${node.id}/${port.id}`);
+        throw Object.assign(new Error(`Invalid measured port geometry: ${node.id}/${port.id}`), {
+          code: "geometry.measured-port-invalid", diagnostic: { phase: "measure", entityIds: [node.id], portId: port.id,
+            reason: !SIDES.has(port.side) ? "invalid-side" : !DIRECTIONS.has(port.direction) ? "invalid-direction" : "nonfinite-coordinate" }
+        });
       }
       // Own the flat geometry record once. Only optional metadata needs the
       // general recursive snapshot path; symbols/functions remain rejected.

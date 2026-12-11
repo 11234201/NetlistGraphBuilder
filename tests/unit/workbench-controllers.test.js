@@ -4,12 +4,23 @@ import { createLegacyPort } from "../../src/app/legacy_port.js";
 import { createStateCommandsController } from "../../src/app/state_commands_controller.js";
 import { createSingleViewSessionBridge } from "../../src/app/single_view_session_bridge.js";
 import { createAppState } from "../../src/app/appState.js";
-import { validateWorkbenchServiceDependency } from "../../src/app/workbench_controllers.js";
+import { createWorkbenchControllers, validateWorkbenchServiceDependency } from "../../src/app/workbench_controllers.js";
 import { goldenPorts } from "../../src/app/golden_controller.js";
 import { workspaceRenderPorts } from "../../src/app/workspace_render_controller.js";
 import { historyPorts } from "../../src/app/history_controller.js";
 import { createSingleWorkspaceIdentity } from "../../src/app/workspace_identity.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
+
+test("composition defers service and DOM queries until the browser has initialized its workspace", t => {
+  t.mock.method(globalThis, "queueMicrotask", () => {});
+  const state = createAppState(DEFAULT_LAYOUT_POLICY);
+  const services = new Proxy({}, { has: () => true,
+    get(_target, key) { throw new ReferenceError(`Service ${String(key)} is not initialized`); } });
+  const actions = createWorkbenchControllers({ state, services,
+    getElements() { throw new ReferenceError("Elements are not initialized"); } });
+  assert.equal(typeof actions.applyProviderTiming, "function");
+  assert.equal(typeof actions.loadQuickInputText, "function");
+});
 
 test("legacy ports expose explicit live fields without allowing additional state", () => {
   let target = { value: 1, privateField: 2 };

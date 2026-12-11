@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createProviderClient, ProviderRequestError, PROVIDER_CLIENT_POLICY, wasProviderRequestReported } from "../../src/platform/provider_client.js";
-import { ProviderDtoError, PROVIDER_LIMITS, PROVIDER_ERROR_CODES } from "../../src/contracts/data_provider.js";
+import { ProviderDtoError, PROVIDER_LIMITS, PROVIDER_ERROR_CODES, normalizeProviderRequest } from "../../src/contracts/data_provider.js";
 import { createProcessLog } from "../../src/app/processLog.js";
+import { sanitizeLogDetails } from "../../src/foundation/log_details.js";
 
 const designInfo = () => ({ designId: "chip", sourceRevision: 7, topModules: ["top"], moduleCount: 2, updatedAt: "2026-12-11T00:00:00Z" });
 const emptyModule = () => ({ canonicalId: "top", displayName: "top", escaped: false, designId: "chip", sourceRevision: 7,
@@ -126,6 +127,58 @@ test("Abort immediately rejects, aborts fetch and sends a separate best-effort c
   assert.equal(h.timers.size, 0);
 });
 
+test("independent client realms share a service without request or cancellation ID collisions", async t => {
+  const realmA = await import(new URL("../../src/platform/provider_client.js?client-identity-realm-a", import.meta.url));
+  const realmB = await import(new URL("../../src/platform/provider_client.js?client-identity-realm-b", import.meta.url));
+  const active = new Map(), requests = [], cancelled = [], logs = [];
+  const fetch = async (_, init) => {
+    const request = JSON.parse(init.body); requests.push(request);
+    assert.doesNotThrow(() => normalizeProviderRequest(request));
+    if (request.method === "design.cancelRequest") {
+      cancelled.push(request.params.requestId); active.delete(request.params.requestId);
+      return response(request, { cancelled: true });
+    }
+    assert.equal(active.has(request.id), false, "The shared service cannot confuse another realm's first request");
+    return new Promise(resolve => active.set(request.id, { request, resolve }));
+  };
+  const a = realmA.createProviderClient({ fetch, logProcess: (...args) => logs.push(args) }),
+    b = realmB.createProviderClient({ fetch, logProcess: (...args) => logs.push(args) });
+  t.after(() => { a.close(); b.close(); });
+  const controller = new AbortController(), first = a.request("design.getInfo", {}, { signal: controller.signal }),
+    second = b.request("design.getInfo", {});
+  const [left, right] = requests;
+  assert.notEqual(left.id, right.id); assert.ok(left.id.length <= 256 && right.id.length <= 256);
+  controller.abort(); await assert.rejects(first, { code: "CANCELLED" }); await flush();
+  assert.deepEqual(cancelled, [left.id]); assert.equal(active.has(right.id), true);
+  const job = active.get(right.id); active.delete(right.id); job.resolve(response(job.request, designInfo()));
+  assert.equal((await second).sourceRevision, 7); assert.deepEqual(logs, []);
+});
+
+test("UUID, random-values and restricted-host fallback IDs stay within the public request budget", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  const modes = [
+    { randomUUID: () => "too-long-".repeat(100), getRandomValues: words => { words.set([1, 2, 3, 4]); return words; } },
+    { randomUUID() { throw new Error("restricted UUID"); }, getRandomValues() { throw new Error("restricted random values"); } },
+    undefined
+  ];
+  try {
+    for (const [mode, crypto] of modes.entries()) {
+      Object.defineProperty(globalThis, "crypto", { configurable: true, value: crypto });
+      const realm = await import(new URL(`../../src/platform/provider_client.js?client-identity-fallback-${mode}`, import.meta.url));
+      const requests = [], client = realm.createProviderClient({ fetch: async (_, init) => {
+        const request = JSON.parse(init.body); requests.push(request);
+        normalizeProviderRequest(request); return response(request, designInfo());
+      } });
+      await client.request("design.getInfo", {}); await client.request("design.getInfo", {});
+      assert.notEqual(requests[0].id, requests[1].id);
+      assert.ok(requests.every(request => request.id.length > 20 && request.id.length <= 256));
+      client.close();
+    }
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, "crypto", descriptor); else delete globalThis.crypto;
+  }
+});
+
 test("timeout reports one original deadline failure, sends cancellation, and ignores a late result", async () => {
   let late;
   const h = harness(() => new Promise(resolve => { late = resolve; }));
@@ -229,7 +282,38 @@ test("malformed response previews never leak token/netlist text through Log deta
   assert.equal(details.error.diagnostic.fieldPath, "$");
   assert.doesNotMatch(JSON.stringify(details), /PRIVATE_PROVIDER_TOKEN|PRIVATE_NETLIST|forged/);
   assert.doesNotMatch(h.model.toJsonLines(), /PRIVATE_PROVIDER_TOKEN|PRIVATE_NETLIST|forged/);
-  assert.notEqual(h.logs[0].details.error, failure);
+  assert.equal(h.logs[0].details.error, failure);
+  const outer = new Error("Navigation failed", { cause: failure });
+  assert.doesNotMatch(JSON.stringify(sanitizeLogDetails({ error: outer })), /PRIVATE_PROVIDER_TOKEN|PRIVATE_NETLIST|forged/);
+  assert.equal(outer.cause, failure);
+  assert.doesNotMatch(JSON.stringify(sanitizeLogDetails(failure.cause)), /PRIVATE_PROVIDER_TOKEN|PRIVATE_NETLIST|forged/);
+});
+
+test("RPC error messages remain available to callers but cannot leak through outer diagnostic owners", async () => {
+  const h = harness(request => Response.json({ jsonrpc: "2.0", id: request.id, error: {
+    code: PROVIDER_ERROR_CODES.PROVIDER_BUSY, message: "PRIVATE_PROVIDER_TOKEN PRIVATE_NETLIST",
+    data: { code: "PROVIDER_BUSY", retryAfterMs: 200 } } }));
+  let failure;
+  await assert.rejects(h.client.request("design.getInfo", {}), error => {
+    failure = error; return error.code === "provider.busy" && /PRIVATE_NETLIST/.test(error.cause.message);
+  });
+  assert.equal(h.logs[0].details.error, failure);
+  assert.doesNotMatch(h.model.toJsonLines(), /PRIVATE_PROVIDER_TOKEN|PRIVATE_NETLIST/);
+  assert.doesNotMatch(JSON.stringify(sanitizeLogDetails({ error: new Error("Outer", { cause: failure }) })), /PRIVATE_PROVIDER_TOKEN|PRIVATE_NETLIST/);
+});
+
+test("unknown JSON field names cannot carry response secrets into DTO diagnostics or an outer rethrow", async () => {
+  for (const key of ["PRIVATE_PROVIDER_TOKEN", "PRIVATE_PROVIDER_TOKEN\n at forged (PRIVATE_NETLIST:1:1)"]) {
+    const h = harness(request => response(request, { ...designInfo(), [key]: true }));
+    let original;
+    await assert.rejects(h.client.request("design.getInfo", {}), error => {
+      original = error; return error instanceof ProviderDtoError && error.path.includes("PRIVATE_PROVIDER_TOKEN");
+    });
+    assert.equal(h.logs[0].details.error, original);
+    assert.equal(h.model.entries()[0].details.error.diagnostic.fieldPath, "$.result.[unknown]");
+    assert.doesNotMatch(h.model.toJsonLines(), /PRIVATE_PROVIDER_TOKEN|PRIVATE_NETLIST|forged/);
+    assert.doesNotMatch(JSON.stringify(sanitizeLogDetails(new Error("Outer", { cause: original }))), /PRIVATE_PROVIDER_TOKEN|PRIVATE_NETLIST|forged/);
+  }
 });
 
 test("declared and streamed response byte budgets cancel the body without allocating an oversized graph", async () => {
@@ -252,8 +336,30 @@ test("a failed diagnostic sink never masks the original request failure", async 
   await assert.rejects(h.client.request("design.getInfo", {}), error => error.cause === original);
 });
 
+test("large original error chains cannot displace request and document scope from bounded diagnostics", async () => {
+  let original = new Error("x".repeat(8000));
+  for (let index = 0; index < 6; index++) original = new Error("x".repeat(8000), { cause: original });
+  const h = harness(() => { throw original; });
+  await assert.rejects(h.client.request("design.getInfo", {}, { context: { documentId: "doc", documentRevision: 7, sessionId: "compare:right", side: "right" } }));
+  const details = h.model.entries()[0].details;
+  assert.equal(details.documentId, "doc"); assert.equal(details.documentRevision, 7);
+  assert.equal(details.sessionId, "compare:right"); assert.equal(details.side, "right");
+  assert.ok(details.requestId); assert.equal(details.providerMethod, "design.getInfo"); assert.ok(details.error);
+});
+
 test("ProviderClient configuration rejects external paths and invalid timeout policies", () => {
   for (const endpoint of ["http://example.com/rpc", "//example.com/rpc", "/rpc?token=secret", "/rpc#secret"])
     assert.throws(() => createProviderClient({ endpoint }), TypeError);
   for (const timeoutMs of [0, -1, Infinity, "1000", 300001]) assert.throws(() => createProviderClient({ timeoutMs }), TypeError);
+});
+
+test("an explicit hierarchy root must be echoed by the Provider response", async () => {
+  const client = createProviderClient({ fetch: async (_url, options) => {
+    const request = JSON.parse(options.body);
+    return Response.json({ jsonrpc: "2.0", id: request.id, result: { designId: "chip", sourceRevision: 1,
+      rootModuleName: "other", nodes: [], truncated: false, nextCursor: null } });
+  } });
+  await assert.rejects(client.request("design.getHierarchy", { designId: "chip", revision: 1, rootModuleName: "top",
+    parentOccurrencePath: [], depth: 1, limit: 10, cursor: null }), { code: "provider.invalid-dto", path: "$.result.rootModuleName" });
+  client.close();
 });

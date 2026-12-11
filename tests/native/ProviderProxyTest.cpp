@@ -137,6 +137,11 @@ void VerifyValidation() {
     response = Run(disabled,Request("GET","/api/provider/config?secret=x",""));
     Require(response.find(" 400 ") != std::string::npos,"Provider query injection accepted");
     Require(response.find("upstream-secret") == std::string::npos,"Provider credential exposed");
+    ngb::ProviderProxy enabled("http://127.0.0.1:1","upstream-secret");
+    for (const auto &cursor : {"-1","1e2","9007199254740992",""}) {
+        response = Run(enabled,Request("GET","/api/provider/events","",std::string("Authorization: Bearer local-pair\r\nLast-Event-ID: ") + cursor + "\r\n"));
+        Require(response.find(" 400 ") != std::string::npos,"Invalid provider event cursor was not rejected before upstream connection");
+    }
 }
 void VerifyRpc() {
     const std::string payload = "{\"result\":{\"__proto__\":\"opaque provider bytes\"}}";

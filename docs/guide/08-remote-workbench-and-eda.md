@@ -375,9 +375,19 @@ Provider 需实现[公共数据契约](../design/live_data_provider_contract_v1.
 
 Provider 文档有页面内导航历史，但没有可离线恢复的源文本，因此不伪造 Session 源文件。
 普通文件替换仍可用；向当前 Provider 快照追加文件或合并至 Compare 侧会返回
-`provider.mixed-source-append`，保留原状态。跨版本源合并、懒层次查询、远程局部子图及实时刷新继续按后续工作包接入。
+`provider.mixed-source-append`，保留原状态。跨版本 Compare 由独立快照工作包接入。
 
-维护验证入口为 `npm run test:provider-security` 和 `npm run test:provider-browser`；
+层次树先显示根，仅在点击 `Expand` / `Load more` 时按 canonical occurrence 请求一页；
+路径分量中的 `/`、方括号和转义名不会被显示文本拆分。Focus 与路径查询共用数据来源的有界子图请求。
+底部 Live 状态显示当前设计/revision；`Refresh timing` 更新当前 occurrence 的时序标注，保留布局和阅读视口。
+新 revision 的事件只显示可用版本，并立即停用旧时序指标及关键红标，不自动替换正在阅读的设计。
+此时先点击 `Refresh design` 明确装载新版本，再刷新对应时序。时序的 corner/mode/unit 以 Provider 能力声明为准；
+不提供 STA 的来源不显示时序刷新按钮。刷新查询失败时保留已展示内容，可在 Log 查看原异常并重试。
+
+开发者可用独立标准库工具 `tools/mock_eda_provider.mjs` 测试无 Verilog/Timing 文件的实时链路。
+可选真实综合参考位于 `examples/yosys_adapter/`；它需要既有 Linux Yosys，不进入默认单测或 Windows 离线包。
+
+维护验证入口为 `npm run test:provider-security`、`npm run test:provider-browser` 和 `npm run test:live-provider`；
 前者可通过 `NGB_NATIVE_BINARY` 加入原生启动器，后者需现有 Playwright/Chrome 测试环境。
 这些可选开发依赖不进入运行时或离线发布包。
 

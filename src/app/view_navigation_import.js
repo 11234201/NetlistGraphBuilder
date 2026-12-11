@@ -3,6 +3,7 @@ import { findGraphNodeByName, findGraphSyntheticBusTrunk, graphNodeToObjectRef, 
 import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
 import { normalizeViewQuery } from "../contracts/view_query.js";
 import { normalizeViewMode } from "../foundation/view_policy.js";
+import { findProviderSelectionNode } from "./provider_source_snapshot.js";
 
 export function importViewQuery(value, current) {
   return normalizeViewQuery({ ...value,
@@ -32,7 +33,7 @@ export function snapshotNavigationImport(value = {}) {
   });
 }
 
-export function resolveNavigationImport(value, context, graph) {
+export function resolveNavigationImport(value, context, graph, displayed = graph) {
   const candidates = value.focusedRootRefs.filter((ref) =>
     ref.documentId === context.documentId && ref.unitId === context.unitId &&
     occurrenceMatches(ref.occurrencePath, context.occurrencePath));
@@ -58,17 +59,20 @@ export function resolveNavigationImport(value, context, graph) {
   const active = refs.find((ref) => objectRefToNodeId(ref, graph) === value.activeFocusedRootNodeId)
     || (!graph ? refs[activeIndex] : null) || refs[0] || null;
   const selected = value.selectedObjectRef;
+  const displayedSelection = displayed?.view?.providerTrace && displayed.nodes?.find(node => node.id === value.selectedNodeId);
   return {
     focusedRootRefs: refs,
     activeFocusedRootRef: active,
-    selectedObjectRef: selected?.documentId === context.documentId && selected.unitId === context.unitId
+    selectedObjectRef: selected?.documentId === context.documentId &&
+      (selected.unitId === context.unitId || findProviderSelectionNode(displayed, selected))
       ? selected : value.selectedNet
         ? refForId(`net:${value.selectedNet}`)
-        : refForId(value.selectedNodeId)
+        : displayedSelection?.providerObjectRef || displayedSelection?.ref?.providerObjectRef
+          ? graphNodeToObjectRef(displayedSelection, context) : refForId(value.selectedNodeId)
   };
 }
 
-export function projectNavigation(session, graph, pending = null) {
+export function projectNavigation(session, graph, pending = null, displayed = graph) {
   const rootIds = pending ? pending.focusedRootNodeIds
     : session.focusedRootRefs.map((ref) => objectRefToNodeId(ref, graph)).filter(Boolean);
   return {
@@ -78,14 +82,17 @@ export function projectNavigation(session, graph, pending = null) {
       : objectRefToNodeId(session.activeFocusedRootRef, graph),
     coneRootNodeId: rootIds[0] || null,
     selectedNodeId: pending ? pending.selectedNodeId
-      : session.selectedObjectRef?.kind === "net" ? null : objectRefToNodeId(session.selectedObjectRef, graph),
+      : session.selectedObjectRef?.kind === "net" ? null : findProviderSelectionNode(displayed, session.selectedObjectRef)?.id || objectRefToNodeId(session.selectedObjectRef, graph),
     selectedNet: pending ? pending.selectedNet
-      : session.selectedObjectRef?.kind === "net" ? session.selectedObjectRef.localId : null
+      : session.selectedObjectRef?.kind === "net" ? findProviderSelectionNode(displayed, session.selectedObjectRef)?.net || session.selectedObjectRef.localId : null
   };
 }
 
 export function lostProjectedSelection(selection, previous, displayed) {
-  if (!selection || !previous || !displayed || previous === displayed) return false;
+  if (!selection || !displayed) return false;
+  if (displayed.moduleName && selection.unitId !== displayed.moduleName && !findProviderSelectionNode(displayed, selection)) return true;
+  if (!previous || previous === displayed) return false;
+  if (findProviderSelectionNode(previous, selection)) return !findProviderSelectionNode(displayed, selection);
   const isProjected = (graph) => {
     if (graph.moduleName && graph.moduleName !== selection.unitId) return false;
     if (selection.kind === "net") return Boolean(findGraphSyntheticBusTrunk(graph, selection.localId));

@@ -1,0 +1,304 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createLiveProviderSession } from "../../src/application/live_provider_session.js";
+import { timingOverlayToDataset } from "../../src/domains/netlist/provider_timing_adapter.js";
+import { deriveTimingDataset } from "../../src/timing/timing_freshness.js";
+import { createProcessLog } from "../../src/app/processLog.js";
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+const info = { designId: "chip", sourceRevision: 1, topModules: ["top"], moduleCount: 2,
+  updatedAt: "2026-12-11T00:00:00Z" };
+const view = (extra = {}) => ({ documentId: "doc-1", sourceRevision: 1, moduleName: "top", rootModuleName: "top",
+  occurrencePath: [], side: null, sessionId: "single:primary", ...extra });
+const capabilities = { capabilities: ["hierarchy", "timing", "revisionEvents"],
+  timingContexts: [{ corner: "slow", mode: "functional", unit: "ps" }] };
+const event = (newRevision = 2, designId = "chip") => ({ type: "revision.changed", eventId: newRevision, designId, newRevision });
+function overlay(params = {}, extra = {}) {
+  const moduleName = params.moduleName || "top", occurrencePath = params.occurrencePath || [];
+  return { designId: "chip", sourceRevision: 1, moduleName, occurrencePath, rootModuleName: params.rootModuleName || "top",
+    staRunId: "sta-1", corner: params.corner || "slow", mode: params.mode || "functional", unit: "ps",
+    records: [{ objectRef: { kind: "port", canonicalId: "a", displayName: "Input a", escaped: false,
+      moduleName, occurrencePath, signalSpan: null }, slack: -100, arrival: 200, required: 100 }], paths: [], ...extra };
+}
+const same = (left, right) => left.side === right.side && left.moduleName === right.moduleName &&
+  left.rootModuleName === right.rootModuleName && JSON.stringify(left.occurrencePath) === JSON.stringify(right.occurrencePath);
+function deferred() { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
+function harness(options = {}) {
+  const h = { view: view(), views: [{ ...view(), dataset: null }], requests: [], applies: [], statuses: [], logs: [], order: [],
+    active: true, listener: null, events: null, streamStarts: 0, streamCloses: 0, hierarchyDisposes: 0, unsubscribes: 0,
+    modules: [{ name: "top", cells: [] }], processLog: createProcessLog() };
+  h.port = {
+    readView: () => h.view, readTimingViews: () => h.views,
+    async applyTiming(dataset, scope) {
+      h.applies.push({ dataset, scope });
+      if (!scope.isCurrent()) return { status: "cancelled" };
+      const target = h.views.find(row => same(row, scope));
+      if (target) target.dataset = dataset;
+      return { status: "committed" };
+    },
+    subscribeView(listener) { h.listener = listener; return () => { h.unsubscribes++; h.listener = null; }; },
+    ...options.port
+  };
+  h.session = createLiveProviderSession({ info, documentId: "doc-1", modules: h.modules, capabilities,
+    client: { async request(method, params, context) {
+      h.requests.push({ method, params, options: context }); h.order.push(method);
+      if (options.request) return options.request(method, params, context, h);
+      return method === "events.subscribe" ? { subscribed: true, designId: "chip", sourceRevision: 1 } : overlay(params);
+    } },
+    port: h.port, isCurrent: () => h.active,
+    makeHierarchy(args) { h.hierarchyArgs = args; return { dispose() { h.hierarchyDisposes++; } }; },
+    makeEvents(args) { h.events = args; h.order.push("makeEvents"); return {
+      start() { h.streamStarts++; h.order.push("SSE.start"); }, close() { h.streamCloses++; }
+    }; },
+    toTimingDataset: timingOverlayToDataset,
+    deriveTimingDataset,
+    renderStatus(model) { h.statuses.push(model); },
+    logProcess(level, phase, message, details) {
+      h.logs.push({ level, phase, message, details }); h.processLog.append({ level, phase, message, details });
+    },
+    ...options.session
+  });
+  h.changeView = (value, { replaceTiming = true } = {}) => {
+    h.view = value;
+    if (replaceTiming) h.views = [{ ...value, dataset: null }];
+    h.listener?.();
+  };
+  return h;
+}
+
+test("one source session subscribes once before SSE and auto-loads timing through the shared presentation port", async () => {
+  const before = JSON.stringify({ info, capabilities }), h = harness();
+  assert.equal(h.requests.length, 0); assert.equal(h.hierarchyArgs.modules, h.modules);
+  assert.equal(h.hierarchyArgs.context.documentRevision, 1);
+  const first = h.session.start(); assert.equal(h.session.start(), first);
+  assert.deepEqual(await first, { status: "started" });
+  assert.deepEqual(h.order, ["events.subscribe", "makeEvents", "SSE.start", "timing.getOverlay"]);
+  assert.deepEqual(h.requests[0].params, { designId: "chip", sinceRevision: 1 });
+  assert.deepEqual(h.requests[1].params, { designId: "chip", revision: 1, moduleName: "top", rootModuleName: "top",
+    occurrencePath: [], scope: "module", corner: "slow", mode: "functional" });
+  assert.equal(h.applies.length, 1); assert.equal(h.applies[0].dataset.records[0].slack, -0.1);
+  assert.equal(h.applies[0].dataset.providerBinding.unit, "ps"); assert.equal(h.applies[0].dataset.freshness.status, "fresh");
+  assert.equal(h.applies[0].scope.documentRevision, 1); assert.equal(h.applies[0].scope.sessionId, "single:primary");
+  assert.equal(h.statuses.at(-1).canRefreshTiming, true); assert.equal(h.statuses.at(-1).loading, false);
+  assert.equal(JSON.stringify({ info, capabilities }), before); assert.deepEqual(h.logs, []);
+  h.session.dispose(); h.session.dispose();
+  assert.equal(h.streamCloses, 1); assert.equal(h.hierarchyDisposes, 1); assert.equal(h.unsubscribes, 1);
+  assert.equal(h.hierarchyArgs.signal.aborted, true);
+});
+
+test("capability absence and legacy default/default analysis are explicit normal states", async () => {
+  const empty = harness({ session: { capabilities: { capabilities: ["hierarchy"] } } });
+  assert.deepEqual(await empty.session.start(), { status: "started" }); assert.deepEqual(empty.requests, []);
+  assert.equal(empty.statuses.at(-1).hasTiming, false); assert.equal(empty.statuses.at(-1).canRefreshTiming, false);
+  assert.deepEqual(await empty.session.refreshTiming(), { status: "unsupported" }); empty.session.dispose();
+  const legacy = harness({ session: { capabilities: { capabilities: ["timing"] } } });
+  await legacy.session.start(); assert.equal(legacy.requests[0].params.corner, "default"); assert.equal(legacy.requests[0].params.mode, "default");
+  assert.equal(legacy.applies[0].dataset.freshness.status, "fresh"); legacy.session.dispose();
+});
+
+test("view notifications coalesce only canonical module/root/path/side changes and ignore projection feedback", async () => {
+  const h = harness(); await h.session.start();
+  for (let index = 0; index < 3; index++) { h.view = { ...h.view, selection: [index], sessionRevision: index, viewport: { x: index } }; h.listener(); }
+  await flush(); assert.equal(h.requests.length, 2);
+  h.changeView(view({ moduleName: "child", occurrencePath: ["u/left[1]"] }));
+  h.changeView(view({ moduleName: "child", rootModuleName: "second", occurrencePath: ["u/left[1]"], side: "left", sessionId: "compare:left" }));
+  await flush(); assert.equal(h.requests.length, 3);
+  assert.deepEqual(h.requests.at(-1).params.occurrencePath, ["u/left[1]"]);
+  assert.equal(h.requests.at(-1).params.rootModuleName, "second"); assert.equal(h.requests.at(-1).params.scope, "occurrence");
+  assert.equal(h.applies.at(-1).scope.side, "left");
+  h.listener(); await flush(); assert.equal(h.requests.length, 3); h.session.dispose();
+});
+
+test("a superseded timing request is aborted and cannot replace the new occurrence or log its old error", async () => {
+  const pending = deferred(); let query = 0;
+  const h = harness({ request(method, params) {
+    if (method === "events.subscribe") return { subscribed: true, designId: "chip", sourceRevision: 1 };
+    return ++query === 1 ? pending.promise : overlay(params);
+  } });
+  const start = h.session.start(); await flush(); const old = h.requests[1];
+  h.changeView(view({ moduleName: "child", occurrencePath: ["u/a"] })); await flush();
+  assert.equal(old.options.signal.aborted, true); assert.equal(h.applies.length, 1);
+  const original = new Error("old source failed"); pending.reject(original);
+  assert.deepEqual(await start, { status: "cancelled" }); assert.deepEqual(h.logs, []);
+  assert.equal(h.views[0].dataset.providerBinding.moduleName, "child"); h.session.dispose();
+});
+
+test("revision events update availability and invalidate both timing sides without changing source or invoking layout", async () => {
+  const h = harness(); await h.session.start();
+  const left = view({ side: "left", sessionId: "compare:left" }), right = view({ side: "right", moduleName: "child",
+    rootModuleName: "second", occurrencePath: ["u/right"], sessionId: "compare:right" });
+  const leftData = h.views[0].dataset, rightData = timingOverlayToDataset(overlay(right), { rootModuleName: "second" });
+  h.view = left; h.views = [{ ...left, dataset: leftData }, { ...right, dataset: rightData }];
+  const sourceBefore = JSON.stringify({ info, leftData, rightData }), requestsBefore = h.requests.length;
+  await h.events.onEvent(event(2));
+  assert.equal(h.session.availableRevision(), 2); assert.equal(h.requests.length, requestsBefore);
+  assert.equal(h.view.sourceRevision, 1); assert.equal(h.applies.length, 3);
+  for (const row of h.views) {
+    assert.equal(row.dataset.freshness.status, "stale"); assert.equal(row.dataset.records.length, 0);
+    assert.equal(row.dataset.allowCriticalHighlight, false); assert.equal(row.dataset.sourceTiming.records.length, 1);
+  }
+  assert.equal(JSON.stringify({ info, leftData, rightData }), sourceBefore);
+  assert.equal(h.statuses.at(-1).displayedRevision, 1); assert.equal(h.statuses.at(-1).availableRevision, 2);
+  assert.equal(h.statuses.at(-1).canRefreshTiming, false);
+  assert.equal(h.statuses.at(-1).timingText, "Stale timing (rev 1 ≠ current rev 2)");
+  assert.equal(h.logs.length, 2); assert.ok(h.logs.every(item => item.level === "warning" && item.details.code === "timing.stale-revision"));
+  assert.equal(h.logs[0].details.unit, "ps"); assert.equal(h.logs[0].details.staRunId, "sta-1");
+  assert.equal(h.logs[0].details.documentId, "doc-1"); assert.equal(h.logs[0].details.documentRevision, 1);
+  assert.deepEqual(await h.session.refreshTiming(), { status: "stale" }); assert.equal(h.requests.length, requestsBefore);
+  await h.events.onEvent(event(2)); await h.events.onEvent(event(1)); await h.events.onEvent(event(9, "other"));
+  assert.equal(h.applies.length, 3); assert.equal(h.logs.length, 2);
+  assert.doesNotMatch(h.processLog.toJsonLines(), /"records"|"objectRef"|"graphs"/); h.session.dispose();
+});
+
+test("an advanced subscription acknowledgement invalidates old metrics before any timing RPC", async () => {
+  const h = harness({ request(method, params) {
+    return method === "events.subscribe" ? { subscribed: true, designId: "chip", sourceRevision: 4 } : overlay(params);
+  } });
+  h.views[0].dataset = timingOverlayToDataset(overlay());
+  await h.session.start(); assert.equal(h.session.availableRevision(), 4);
+  assert.deepEqual(h.requests.map(row => row.method), ["events.subscribe"]); assert.equal(h.streamStarts, 1);
+  assert.equal(h.views[0].dataset.freshness.status, "stale"); h.session.dispose();
+});
+
+test("late timing results are cancelled when a new source revision becomes available", async () => {
+  const pending = deferred(), h = harness({ request(method) {
+    return method === "events.subscribe" ? { subscribed: true, designId: "chip", sourceRevision: 1 } : pending.promise;
+  } });
+  const started = h.session.start(); await flush();
+  await h.events.onEvent(event()); assert.equal(h.requests[1].options.signal.aborted, true);
+  pending.resolve(overlay()); assert.deepEqual(await started, { status: "cancelled" });
+  assert.deepEqual(h.applies, []); assert.deepEqual(h.logs, []); h.session.dispose();
+});
+
+test("timing and ordinary port errors preserve the old valid data and log the original exception once", async () => {
+  const original = new Error("conversion failed", { cause: new Error("original cause") });
+  let broken = false;
+  const h = harness({ session: { toTimingDataset(...args) { if (broken) throw original; return timingOverlayToDataset(...args); } } });
+  await h.session.start(); const previous = h.views[0].dataset; broken = true;
+  await assert.rejects(h.session.refreshTiming(), error => error === original);
+  assert.equal(h.views[0].dataset, previous); assert.equal(h.applies.length, 1); assert.equal(h.logs.length, 1);
+  assert.equal(h.logs[0].details.error, original); assert.equal(h.logs[0].details.operation, "provider.timing.refresh");
+  assert.match(h.processLog.toJsonLines(), /original cause/); assert.match(h.processLog.toJsonLines(), /live_provider_session\.test\.js/);
+  assert.equal(h.statuses.at(-1).loading, false); assert.equal(h.statuses.at(-1).error, "Could not refresh timing");
+  h.session.dispose();
+});
+
+test("client-owned errors and already-reported presentation failures are not logged twice", async () => {
+  const original = Object.assign(new Error("request original"), { code: "provider.timeout" });
+  const h = harness({ request() { throw original; }, session: { wasReported: error => error === original } });
+  await assert.rejects(h.session.start(), error => error === original); assert.deepEqual(h.logs, []); h.session.dispose();
+  const presented = new Error("present original"), p = harness({ port: { async applyTiming() { return { status: "failed", error: presented, reported: true }; } } });
+  await assert.rejects(p.session.start(), error => error === presented); assert.deepEqual(p.logs, []); p.session.dispose();
+});
+
+test("a committed presentation partial failure stays explicit with its original error", async () => {
+  const original = new Error("post commit refresh failed"), h = harness({ port: {
+    async applyTiming() { return { status: "committed", partial: true, error: original, reported: true }; }
+  } });
+  const result = await h.session.start(); assert.equal(result.status, "started"); assert.equal(result.partial, true);
+  assert.equal(result.error, original); assert.deepEqual(h.logs, []);
+  assert.match(h.statuses.at(-1).error, /incomplete/); h.session.dispose();
+});
+
+test("SSE failures use only transport's safe snapshot in Process Log details and JSONL", async () => {
+  const h = harness(); await h.session.start();
+  const original = new SyntaxError("PRIVATE_TOKEN PRIVATE_NETLIST_SENTINEL"), snapshot = {
+    name: "SyntaxError", message: "Provider event body omitted", stack: "SyntaxError: body omitted\n at provider_events.js:20:3"
+  };
+  h.events.onFailure(original, { operation: "provider.events", code: "provider.events-disconnected", category: "protocol", error: snapshot });
+  assert.equal(h.logs.length, 1); assert.equal(h.logs[0].details.error, snapshot);
+  const output = h.processLog.toJsonLines(); assert.match(output, /provider.events-disconnected/); assert.match(output, /SyntaxError/);
+  assert.doesNotMatch(output, /PRIVATE_TOKEN|PRIVATE_NETLIST_SENTINEL/);
+  h.active = false; h.events.onFailure(original, { error: snapshot }); assert.equal(h.logs.length, 1); h.session.dispose();
+});
+
+test("an event presentation failure is original, once reported, and does not masquerade as an applied event", async () => {
+  const original = new Error("projection failed"), h = harness(); await h.session.start();
+  h.port.applyTiming = async () => { throw original; };
+  await assert.rejects(h.events.onEvent(event()), error => error === original);
+  assert.equal(h.logs.length, 1); assert.equal(h.logs[0].details.error, original);
+  h.events.onFailure(original, { code: "provider.events-callback-failed", error: { name: "Error", message: "safe" } });
+  assert.equal(h.logs.length, 1); assert.equal(h.session.availableRevision(), 2); h.session.dispose();
+});
+
+test("source disposal, foreign documents and aborted parent lifetime cannot submit or report late work", async () => {
+  for (const stop of [h => h.session.dispose(), h => { h.active = false; }, h => h.parent.abort()]) {
+    const pending = deferred(), parent = new AbortController();
+    const h = harness({ request(method) { return method === "events.subscribe" ? { subscribed: true, designId: "chip", sourceRevision: 1 } : pending.promise; },
+      session: { signal: parent.signal } }); h.parent = parent;
+    const start = h.session.start(); await flush(); stop(h); pending.reject(new Error("late transport failure"));
+    assert.deepEqual(await start, { status: "cancelled" }); assert.deepEqual(h.applies, []); assert.deepEqual(h.logs, []); h.session.dispose();
+  }
+  const h = harness(); h.view = view({ documentId: "another" });
+  await h.session.start(); assert.deepEqual(h.requests.map(row => row.method), ["events.subscribe"]);
+  assert.equal(h.statuses.at(-1).canRefreshTiming, false); h.session.dispose();
+});
+
+test("pre-aborted construction disposes the hierarchy and never starts subscriptions", async () => {
+  const parent = new AbortController(); parent.abort();
+  const h = harness({ session: { signal: parent.signal } });
+  assert.equal(h.hierarchyDisposes, 1); assert.equal(h.hierarchyArgs.signal.aborted, true);
+  assert.deepEqual(await h.session.start(), { status: "cancelled" });
+  assert.deepEqual(h.requests, []); assert.equal(h.listener, null); h.session.dispose();
+});
+
+test("a normal presentation cancellation clears the loading state without an error", async () => {
+  const h = harness({ port: { async applyTiming() { return { status: "cancelled" }; } } });
+  assert.deepEqual(await h.session.start(), { status: "cancelled" });
+  assert.equal(h.statuses.at(-1).loading, false); assert.deepEqual(h.logs, []); h.session.dispose();
+});
+
+test("a throwing currentness callback in view notifications is owned once instead of escaping the microtask", async () => {
+  const original = new Error("scope query failed"); let broken = false;
+  const h = harness({ session: { isCurrent() { if (broken) throw original; return true; } } });
+  await h.session.start(); broken = true;
+  assert.doesNotThrow(() => h.listener()); await flush();
+  assert.equal(h.logs.length, 1); assert.equal(h.logs[0].details.error, original);
+  h.listener(); await flush(); assert.equal(h.logs.length, 1); h.session.dispose();
+});
+
+test("a broken status callback cannot prevent derived stale data from replacing effective metrics", async () => {
+  const original = new Error("status render failed"); let broken = false;
+  const h = harness({ session: { renderStatus() { if (broken) throw original; } } });
+  await h.session.start(); broken = true;
+  await assert.rejects(h.events.onEvent(event()), error => error === original);
+  assert.equal(h.views[0].dataset.freshness.status, "stale"); assert.equal(h.views[0].dataset.records.length, 0);
+  assert.equal(h.session.availableRevision(), 2);
+  assert.equal(h.logs.filter(item => item.level === "error").length, 1); h.session.dispose();
+});
+
+test("an obsolete asynchronous stale presentation rejection is cancelled without attaching its error to the new view", async () => {
+  const pending = deferred(), h = harness(); await h.session.start();
+  let captured;
+  h.port.applyTiming = async (dataset, scope) => { captured = scope; return pending.promise; };
+  const advancing = h.events.onEvent(event()); await flush();
+  h.changeView(view({ documentId: "another" })); await flush();
+  assert.equal(captured.signal.aborted, true);
+  pending.reject(new Error("old stale projection failed"));
+  assert.deepEqual(await advancing, { status: "cancelled" });
+  assert.deepEqual(h.logs, []); h.session.dispose();
+});
+
+test("a still-current cancelled stale presentation returns cancellation and never claims a commit or warning", async () => {
+  const h = harness(); await h.session.start();
+  h.port.applyTiming = async () => ({ status: "cancelled" });
+  const previous = h.views[0].dataset;
+  assert.deepEqual(await h.events.onEvent(event()), { status: "cancelled" });
+  assert.equal(h.views[0].dataset, previous); assert.deepEqual(h.logs, []);
+  assert.equal(h.statuses.at(-1).canRefreshTiming, false); h.session.dispose();
+});
+
+test("a pending timing presentation receives a generation signal and cannot commit after an occurrence switch", async () => {
+  const pending = deferred(); let first = true, captured;
+  const h = harness();
+  const install = h.port.applyTiming;
+  h.port.applyTiming = async (dataset, scope) => {
+    if (first) { first = false; captured = scope; await pending.promise; }
+    return install(dataset, scope);
+  };
+  const started = h.session.start(); await flush();
+  h.changeView(view({ moduleName: "child", rootModuleName: "second", occurrencePath: ["u/slash"] })); await flush();
+  assert.equal(captured.signal.aborted, true); assert.equal(captured.isCurrent(), false);
+  pending.resolve(); assert.deepEqual(await started, { status: "cancelled" });
+  assert.equal(h.views[0].dataset.providerBinding.moduleName, "child"); assert.deepEqual(h.logs, []); h.session.dispose();
+});

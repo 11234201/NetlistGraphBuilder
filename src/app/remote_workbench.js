@@ -26,7 +26,7 @@ function commandPhase(operation) {
 export async function bindRemoteWorkbench({ document, windowTarget: w, domainWorkbench, loadText,
   importRequests, modules, readNetlist, selectModule, search, timing, priority, loadCellConfig,
   exportCurrentSvg, downloadSvg, logProcess, setStatus, navigation, runRemoteDesign, libertyController,
-  subscribeSelections, ...extras }) {
+  subscribeSelections, providerPort, ...extras }) {
   const hash = new URLSearchParams(w.location.hash.slice(1));
   let storage, previous, token = hash.get("ngb");
   try {
@@ -78,7 +78,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   if (hash.has("ngb")) w.history.replaceState(null, "", w.location.pathname + w.location.search);
   const selectionEvents = createRemoteSelectionEvents({ subscribe: subscribeSelections, context,
     publish: event => call("events-publish", {event}), logProcess, windowTarget: w });
-  const liveProvider = createLiveProviderInput({ windowTarget: w, token, importRequests, context, loadText, setStatus, logProcess });
+  const liveProvider = createLiveProviderInput({ windowTarget: w, document, providerPort, token, importRequests, context, loadText, setStatus, logProcess });
   const label = document.getElementById("remotePageLabel");
   const button = document.getElementById("serverFiles");
   label.hidden = button.hidden = false;

@@ -205,14 +205,14 @@ function buildElkPortIds(graph) {
     const resolvedId = occupied.has(id) || counts.get(id) > 1
       ? `${greatestId}::port:${JSON.stringify([nodeId, port.id, role])}` : id;
     const ids = portIds.get(nodeId).get(port.id);
-    if (port.direction === "inout") ids[role] = resolvedId;
+    if (port.direction === "inout" || port.direction === "unknown") ids[role] = resolvedId;
     else ids.source = ids.target = resolvedId;
   }
   return portIds;
 }
 
 function elkPortRoles(port) {
-  return port.direction === "inout" ? ["source", "target"]
+  return port.direction === "inout" || port.direction === "unknown" ? ["source", "target"]
     : [port.direction === "output" ? "source" : "target"];
 }
 
@@ -226,7 +226,7 @@ function implicitPort(node, role) {
 
 function elkPortId(nodeId, port, role) {
   const id = `${nodeId}::${port.direction}:${encodeURIComponent(port.rawPin || port.pin || port.id)}`;
-  return port.direction === "inout" ? `${id}::${role}` : id;
+  return port.direction === "inout" || port.direction === "unknown" ? `${id}::${role}` : id;
 }
 
 function attachToExactPorts(points, start, end, sourceSide = "right", targetSide = "left") {

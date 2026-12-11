@@ -4,6 +4,8 @@ import { createLiveProviderInput } from "../../src/app/live_provider_input.js";
 import { createImportRequests } from "../../src/application/import_requests.js";
 import { loadProviderDocument, PROVIDER_IMPORT_POLICY } from "../../src/application/provider_document_loader.js";
 import { createProcessLog } from "../../src/app/processLog.js";
+import { createRemoteNetlistContext } from "../../src/app/remote_netlist_context.js";
+import { getProviderModuleSource } from "../../src/domains/netlist/provider_source_registry.js";
 
 const identity = canonicalId => ({ canonicalId, displayName: canonicalId, escaped: false });
 const graph = { ...identity("top"), designId: "chip", sourceRevision: 7, occurrencePath: [], parameterBinding: [],
@@ -74,6 +76,106 @@ test("superseded configuration response and page disposal cannot install or diag
     const h = harness({ config: () => new Promise(resolve => { release = resolve; }) });
     const pending = h.input.start(); stop(h); release(Response.json({ enabled: true, protocol: "ngb-provider/1.0" }));
     await pending; assert.deepEqual(h.installed, []); assert.deepEqual(h.logs, []); h.input.dispose();
+  }
+});
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
+function sourceHarness() {
+  const listeners = new Set(), requests = createImportRequests();
+  const previous = { name: "ordinary", cells: [], ports: [], nets: [], assigns: [] };
+  const state = { document: { documentId: "ordinary-file", sourceRevision: 1, model: { modules: [previous] } },
+    design: { modules: [previous] }, currentModule: previous, occurrenceContext: null,
+    currentSourceLabel: "ordinary file", timing: null, transform: { x: 9, y: 7, scale: 1 }, viewMode: "whole",
+    focusedRootNodeIds: [], compare: { active: false, leftModuleName: null, rightModuleName: null,
+      occurrenceContexts: { left: null, right: null }, sideTiming: {} } };
+  const h = { state, requests, calls: [], installed: [], logs: [], statuses: [], query: null,
+    listenerCount: () => listeners.size, notify: () => { for (const listener of [...listeners]) listener(); } };
+  const bus = { subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
+  h.facade = createRemoteNetlistContext(state, bus, { refreshHierarchy() {},
+    applyTiming() { assert.fail("moduleGraph-only Provider must not schedule STA"); },
+    logProcess: (...args) => h.logs.push(args) });
+  const w = { location: { search: "?provider=1" }, async fetch(url, options) {
+    assert.equal(new Headers(options.headers).get("authorization"), "Bearer browser-pair");
+    if (url.endsWith("/config")) return Response.json({ enabled: true, protocol: "ngb-provider/1.0" });
+    const body = JSON.parse(options.body); h.calls.push(body);
+    const custom = await h.query?.(body, options);
+    if (custom !== undefined) return custom;
+    const result = { "provider.getCapabilities": capabilities, "design.getInfo": info,
+      "design.getModuleGraph": graph, "design.cancelRequest": { cancelled: true } }[body.method];
+    return Response.json({ jsonrpc: "2.0", id: body.id, result });
+  } };
+  h.input = createLiveProviderInput({ windowTarget: w, token: "browser-pair", importRequests: requests,
+    providerPort: h.facade.providerPort, context: h.facade.readNetlist,
+    async loadText(text, options) {
+      h.installed.push({ text, options });
+      state.document = options.preparedDocument; state.design = state.document.model;
+      state.currentModule = state.design.modules.find(module => module.name === "top");
+      state.occurrenceContext = { rootModuleName: "top", occurrencePath: [] }; h.notify();
+    }, setStatus: value => h.statuses.push(value), logProcess: (...args) => h.logs.push(args) });
+  h.replaceOrdinary = () => {
+    requests.begin();
+    state.document = { documentId: "another-file", sourceRevision: 2, model: { modules: [previous] } };
+    state.design = state.document.model; state.currentModule = previous; state.occurrenceContext = null; h.notify();
+  };
+  return h;
+}
+
+test("live source installation registers a real client; failed refresh preserves its session, registry and requests", async t => {
+  const h = sourceHarness(); t.after(() => h.input.dispose());
+  await h.input.start();
+  const module = h.state.currentModule, source = getProviderModuleSource(module), hierarchy = h.facade.readHierarchy();
+  assert.ok(source); assert.equal(source.isCurrent(), true); assert.equal(source.signal.aborted, false);
+  assert.equal(hierarchy.kind, "provider-hierarchy"); assert.equal(h.listenerCount(), 2);
+  assert.equal(h.installed.length, 1); assert.equal(h.installed[0].text, null);
+  const failure = new Error("refresh transport disconnected", { cause: new Error("original socket") });
+  h.query = body => { if (body.method === "design.getInfo") throw failure; };
+  await h.input.start(true);
+  assert.equal(h.installed.length, 1); assert.equal(h.state.currentModule, module);
+  assert.equal(getProviderModuleSource(module), source); assert.equal(h.facade.readHierarchy(), hierarchy);
+  assert.equal(source.signal.aborted, false); assert.equal(source.isCurrent(), true); assert.equal(h.listenerCount(), 2);
+  h.query = null;
+  assert.deepEqual(await source.client.request("design.getInfo", {}), info, "The old committed client remains usable after a failed candidate import");
+  assert.equal(h.logs.length, 1); const details = h.logs[0][3];
+  assert.equal(details.operation, "provider.request"); assert.equal(details.code, "provider.unreachable");
+  assert.equal(details.error.cause, failure); assert.equal(details.documentId, h.state.document.documentId); assert.equal(details.documentRevision, 7);
+});
+
+test("same-revision live refresh reuses installed IR and old disposers cannot erase the new registry/source", async t => {
+  const h = sourceHarness(); t.after(() => h.input.dispose());
+  await h.input.start();
+  const module = h.state.currentModule, oldSource = getProviderModuleSource(module), oldHierarchy = h.facade.readHierarchy();
+  await h.input.start(true);
+  const source = getProviderModuleSource(module);
+  assert.equal(h.installed.length, 1, "A same-revision source is not passed through loadText again");
+  assert.equal(h.state.currentModule, module); assert.ok(source); assert.notEqual(source, oldSource);
+  assert.equal(oldSource.signal.aborted, true); assert.equal(source.signal.aborted, false); assert.equal(source.isCurrent(), true);
+  assert.notEqual(h.facade.readHierarchy(), oldHierarchy); assert.equal(h.facade.readHierarchy().kind, "provider-hierarchy");
+  oldSource.dispose(); oldHierarchy.dispose();
+  assert.equal(getProviderModuleSource(module), source); assert.equal(h.listenerCount(), 2);
+  assert.deepEqual(await source.client.request("design.getInfo", {}), info);
+  await assert.rejects(oldSource.client.request("design.getInfo", {}), { code: "CANCELLED" });
+  assert.deepEqual(h.logs, []);
+});
+
+test("ordinary source replacement and whole input disposal cancel active and late refresh queries without reinstalling old IR", async t => {
+  for (const stop of [h => h.replaceOrdinary(), h => h.input.dispose()]) {
+    const h = sourceHarness(); t.after(() => h.input.dispose());
+    await h.input.start(); const module = h.state.currentModule, source = getProviderModuleSource(module);
+    const entered = deferred(), late = deferred();
+    h.query = body => {
+      if (body.method !== "design.getInfo") return;
+      entered.resolve(body); return late.promise;
+    };
+    const pending = h.input.start(true), body = await entered.promise;
+    stop(h); await flush();
+    late.resolve(Response.json({ jsonrpc: "2.0", id: body.id, result: info }));
+    await pending; await flush();
+    assert.equal(h.installed.length, 1); assert.equal(getProviderModuleSource(module), null);
+    assert.equal(source.signal.aborted, true); assert.equal(source.isCurrent(), false); assert.equal(h.listenerCount(), 1);
+    assert.notEqual(h.facade.readHierarchy()?.kind, "provider-hierarchy");
+    await assert.rejects(source.client.request("design.getInfo", {}), { code: "CANCELLED" });
+    assert.deepEqual(h.logs, [], "Expected cancellation cannot be diagnosed against the replacement source");
   }
 });
 

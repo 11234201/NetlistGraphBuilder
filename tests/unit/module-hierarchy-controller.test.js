@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createModuleHierarchyController } from "../../src/ui/module_hierarchy_controller.js";
 import { buildModuleHierarchy } from "../../src/domains/netlist/module_hierarchy.js";
+import { createProviderHierarchy } from "../../src/application/provider_hierarchy.js";
+import { renderModuleHierarchyPanel, readProviderHierarchyIdentity } from "../../src/ui/module_hierarchy_panel.js";
 
 test("module hierarchy controller renders and navigates through restricted ports", () => {
   let clickHandler;
@@ -232,4 +234,88 @@ test("module hierarchy can choose another occurrence of the current module", () 
     rootModuleName: "top"
   }]]);
   controller.dispose();
+});
+
+function lazyController(query) {
+  const info={designId:"chip",sourceRevision:1,topModules:["top"],moduleCount:2},calls=[],logs=[],navigated=[];
+  let release,toggle,filter,current;
+  const create=(label="Top")=>createProviderHierarchy({info,modules:[{name:"top",displayName:label,cells:[{isHinst:true,type:"child"}]},{name:"child",cells:[]}],
+    client:{request(method,params,options){calls.push({method,params,options});return query?query(params,options):new Promise(resolve=>{release=resolve;});}},
+    reportFailure:(error,details)=>logs.push({error,details})});
+  current=create();const original=current;
+  const panel={open:true,addEventListener(type,fn){if(type==="toggle")toggle=fn;},removeEventListener(){}};
+  const input={value:"",addEventListener(type,fn){if(type==="input")filter=fn;},removeEventListener(){}};
+  const container={innerHTML:"",addEventListener(){},removeEventListener(){}};
+  const controller=createModuleHierarchyController({container,panel,filterInput:input,getHierarchy:()=>current,getCurrentModuleName:()=>"top",
+    navigate:(...args)=>navigated.push(args),reportFailure:(error,details)=>logs.push({error,details})});
+  const event=(action="expand",path=[])=>({target:{closest(selector){return selector==="[data-provider-hierarchy-action]"?{dataset:{providerHierarchyAction:action,
+    providerHierarchyRootJson:JSON.stringify("top"),providerHierarchyPathJson:JSON.stringify(path)}}:null;}}});
+  const result={designId:"chip",sourceRevision:1,rootModuleName:"top",nodes:[{canonicalId:"u/slash[0]",displayName:"u/slash[0]",escaped:true,moduleName:"child",
+    canonicalPath:["u/slash[0]"],childCount:0,leafCount:1,isCycle:false,parameterBinding:[]}],truncated:false,nextCursor:null};
+  return {controller,container,panel,input,calls,logs,navigated,event,result,source:original,
+    release:()=>release(result),toggle:()=>toggle(),filter:()=>filter(),replace(){current=create("Replacement");return current;},
+    legacy(){current=[];},dispose(){controller.dispose();original.dispose();current.dispose?.();}};
+}
+const nextTurn=()=>new Promise(resolve=>setImmediate(resolve));
+
+test("Provider hierarchy expands asynchronously without eager requests and filters only cached nodes",async()=>{
+  const h=lazyController();h.controller.render();assert.equal(h.calls.length,0);assert.match(h.container.innerHTML,/Expand/);
+  assert.equal(h.controller.handleClick(h.event()),true);assert.equal(h.calls.length,1);assert.match(h.container.innerHTML,/Loading…/);
+  h.release();await nextTurn();assert.match(h.container.innerHTML,/u\/slash\[0\]/);
+  assert.match(h.container.innerHTML,/data-module-hierarchy-path-json=/);assert.doesNotMatch(h.container.innerHTML,/Loading…/);
+  h.input.value="slash";h.filter();assert.equal(h.calls.length,1);assert.match(h.container.innerHTML,/u\/slash/);h.dispose();
+});
+
+test("closing/replacing/disposing a Provider hierarchy panel cancels work and discards late DOM updates",async()=>{
+  for(const stop of [h=>{h.panel.open=false;h.toggle();},h=>{h.replace();h.controller.render();},h=>h.controller.dispose()]){
+    const h=lazyController();h.controller.render();h.controller.handleClick(h.event());stop(h);
+    const html=h.container.innerHTML;assert.equal(h.calls[0].options.signal.aborted,true);
+    h.release();await nextTurn();assert.equal(h.container.innerHTML,html);assert.deepEqual(h.logs,[]);h.dispose();
+  }
+});
+
+test("Provider hierarchy navigates complete JSON identities even when legacy slash attributes are ambiguous",()=>{
+  const h=lazyController();h.controller.render();
+  const path=["u/slash[0]","other/name"];
+  const dataset={moduleHierarchyName:"child",moduleHierarchyPath:"incorrect/split",moduleHierarchyRoot:"incorrect",
+    moduleHierarchyPathJson:JSON.stringify(path),moduleHierarchyRootJson:JSON.stringify("top/escaped")};
+  const event={target:{closest(selector){return selector==="[data-module-hierarchy-name]"?{dataset}:null;}}};
+  assert.equal(h.controller.handleClick(event),true);assert.deepEqual(h.navigated,[["child",{rootModuleName:"top/escaped",occurrencePath:path}]]);
+  assert.equal(h.panel.open,false);h.dispose();
+});
+
+test("Provider hierarchy refuses stale-source navigation and reports malformed identities without changing the tree",()=>{
+  const h=lazyController();h.controller.render();
+  const dataset={moduleHierarchyName:"child",moduleHierarchyPathJson:"not JSON",moduleHierarchyRootJson:'"top"'};
+  const event={target:{closest(selector){return selector==="[data-module-hierarchy-name]"?{dataset}:null;}}};
+  const html=h.container.innerHTML;assert.equal(h.controller.handleClick(event),false);assert.equal(h.container.innerHTML,html);
+  assert.equal(h.logs.length,1);assert.ok(h.logs[0].error instanceof Error);assert.equal(h.logs[0].details.operation,"provider.hierarchy.ui");
+  h.replace();dataset.moduleHierarchyPathJson="[]";
+  assert.equal(h.controller.handleClick(event),false);assert.deepEqual(h.navigated,[]);assert.match(h.container.innerHTML,/Replacement/);
+  h.legacy();h.controller.render();assert.equal(h.controller.handleClick(event),false);assert.deepEqual(h.navigated,[],"old Provider DOM identity cannot navigate a replacement file tree");h.dispose();
+});
+
+test("Provider hierarchy async mount failures keep the original exception at the UI boundary",async()=>{
+  const h=lazyController(),failure=new Error("Tree mount failed");let html="",broken=false;
+  Object.defineProperty(h.container,"innerHTML",{get:()=>html,set:value=>{if(broken)throw failure;html=value;}});
+  h.controller.render();h.controller.handleClick(h.event());broken=true;h.release();await nextTurn();
+  assert.equal(h.logs.length,1);assert.equal(h.logs[0].error,failure);assert.equal(h.logs[0].details.operation,"provider.hierarchy.ui");h.dispose();
+});
+
+test("an old Provider rejection cannot report into a source changed before the controller rerenders",async()=>{
+  let reject,current;const logs=[],container={innerHTML:"",addEventListener(){},removeEventListener(){}};
+  const first={kind:"provider-hierarchy",read:()=>[],loadChildren:()=>new Promise((_,no)=>{reject=no;})};current=first;
+  const controller=createModuleHierarchyController({container,getHierarchy:()=>current,navigate(){},reportFailure:(...args)=>logs.push(args)});
+  controller.render();controller.handleClick({target:{closest(selector){return selector==="[data-provider-hierarchy-action]"?{dataset:{providerHierarchyAction:"expand",providerHierarchyRootJson:'"top"',providerHierarchyPathJson:"[]"}}:null;}}});
+  current={kind:"provider-hierarchy",read:()=>[],loadChildren(){}};const html=container.innerHTML;
+  reject(new Error("old source failure"));await nextTurn();assert.deepEqual(logs,[]);assert.equal(container.innerHTML,html);controller.dispose();
+});
+
+test("Provider hierarchy renderer escapes labels and uses JSON identity data for expansion and paging",()=>{
+  const source=createProviderHierarchy({info:{designId:"chip",sourceRevision:1,topModules:['top<"/'],moduleCount:1},
+    modules:[],client:{request(){throw Error("not requested");}}});
+  const html=renderModuleHierarchyPanel(source.read(),null);
+  assert.match(html,/data-provider-hierarchy-root-json=/);assert.match(html,/&lt;/);assert.match(html,/&quot;/);assert.doesNotMatch(html,/<script/);
+  const path=['u/<"/x'];assert.deepEqual(readProviderHierarchyIdentity({providerHierarchyRootJson:JSON.stringify('top<"/'),providerHierarchyPathJson:JSON.stringify(path)},"providerHierarchy"),
+    {rootModuleName:'top<"/',occurrencePath:path});source.dispose();
 });

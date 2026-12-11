@@ -17,6 +17,24 @@ export function preparedDesignSources(label) {
   return { nextSourceFiles: [], restoreMulti: false, canAppend: false, effectiveLabel: label };
 }
 
+export function prepareProviderView(document, view) {
+  if (!document || !view || !document.model.modules.some(module => module.name === view.moduleName)) return null;
+  const restore = { moduleName: view.moduleName };
+  const occurrence = view.occurrenceContext;
+  if (occurrence && Array.isArray(occurrence.occurrencePath) && occurrence.occurrencePath.length <= 64) {
+    let owner = document.model.modules.find(module => module.name === occurrence.rootModuleName);
+    for (const name of occurrence.occurrencePath) {
+      const cell = owner?.cells.find(item => (item.instance ?? item.name) === name && item.isHinst !== false);
+      owner = document.model.modules.find(module => module.name === cell?.type);
+    }
+    if (owner?.name === view.moduleName) restore.occurrenceContext = {
+      rootModuleName: occurrence.rootModuleName, occurrencePath: [...occurrence.occurrencePath] };
+  }
+  for (const key of ["transform", "viewportFrame", "viewMode", "focusedRootNodeIds", "faninDepth", "fanoutDepth", "coneDepth"])
+    if (view[key] !== undefined) restore[key] = view[key];
+  return restore;
+}
+
 export function assertProviderFileMerge(document, append, compareSide) {
   if ((append || compareSide) && document?.source?.mediaType === "application/vnd.ngb.provider+json")
     throw Object.assign(new Error("Adding source files to a live Provider snapshot is unavailable; open the file as a replacement"),

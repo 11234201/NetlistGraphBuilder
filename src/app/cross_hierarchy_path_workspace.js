@@ -1,4 +1,5 @@
-import { pathError, SHOW_PATH_POLICY } from "../contracts/show_path.js";
+import { pathError, SHOW_PATH_POLICY, crossHierarchyEndpointKey } from "../contracts/show_path.js";
+export { crossHierarchyEndpointKey } from "../contracts/show_path.js";
 import { queryCrossHierarchyPath } from "../domains/netlist/cross_hierarchy_path.js";
 import { netlistPathIndex } from "../domains/netlist/show_path.js";
 import { findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
@@ -6,10 +7,6 @@ import { buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { readNetlistConnectivityTemplates } from "../domains/netlist/netlist_feature.js";
 
 const ENDPOINT = "hierarchy-endpoint";
-
-export function crossHierarchyEndpointKey(ref) {
-  return JSON.stringify([ENDPOINT, ref.unitId, ref.occurrencePath || [], ref.kind, ref.localId, ref.terminalId || null]);
-}
 
 function readCrossHierarchyEndpoint(key, documentId) {
   if (!key.startsWith(`["${ENDPOINT}",`)) return null;

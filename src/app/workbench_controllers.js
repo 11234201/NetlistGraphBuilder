@@ -46,6 +46,8 @@ import { writeTimingLog } from "./timing_match_log.js";
 import { createNetlistStructureBridge } from "./netlist_structure_bridge.js";
 import { objectRefToNodeId } from "../domains/netlist/graph_object_refs.js";
 import { createRemoteRenderCompletion } from "./remote_render_completion.js";
+import { createProviderTimingCommands } from "./provider_timing_commands.js";
+import { createSingleWorkspaceIdentity, createCompareWorkspaceIdentity } from "./workspace_identity.js";
 import { createRemoteDesignCommands } from "./remote_design_commands.js";
 import { createNavigationPort } from "./remote_navigation_port.js";
 import { createWorkbenchSearchScope } from "./workbench_search_scope.js";
@@ -282,6 +284,19 @@ export function createWorkbenchControllers({ state, getElements, services, route
       canPersist: () => !getElements().canvas?.matches?.(".is-panning,.is-node-dragging,.is-view-interacting")
     } : {}),
     ...(owner === "inspector" ? { netRouting, refreshAnalysis: () => structure?.refresh(),
+      readProviderInspectionScope(side) {
+        if (state.compare.active !== Boolean(side)) return null;
+        const unitId = side ? state.compare[side + "ModuleName"] : state.currentModule?.name;
+        const occurrence = side ? state.compare.occurrenceContexts[side] : state.occurrenceContext;
+        return { documentId: state.document?.documentId, sourceRevision: state.document?.sourceRevision, unitId,
+          rootModuleName: occurrence?.rootModuleName || unitId, occurrencePath: occurrence?.occurrencePath || [] };
+      },
+      reportProviderInspectionFailure(error, details) {
+        writeProcessLogSafely(services.logProcess, "warning", "navigation", "Projected source inspection is unavailable", {
+          operation: "provider.source.inspect", code: "provider.source-inspection-unavailable",
+          documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision, ...details, error
+        }, { onlyIfUnreported: true });
+      },
       focusOverviewGlue: createHierarchyOverviewFocus({
         readScope(side) {
           if (!state.document?.documentId || state.compare.active !== Boolean(side)) return null;
@@ -304,7 +319,9 @@ export function createWorkbenchControllers({ state, getElements, services, route
       }),
       openProjectedNode: (node, side) => openPathObjectInModule(node, side, {
         readScope: side => state.compare.active === Boolean(side) ?
-          { document: state.document, graph: side ? state.compare.graphs[side] : state.graph } : null,
+          { document: state.document, graph: side ? state.compare.graphs[side] : state.graph,
+            rootModuleName: (side ? state.compare.occurrenceContexts[side] : state.occurrenceContext)?.rootModuleName ||
+              (side ? state.compare[side + "ModuleName"] : state.currentModule?.name) } : null,
         openTarget: openHierarchyTarget, log: services.logProcess, setStatus: services.setStatus
       }),
       readSelection: side => (side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState()).selectedObjectRef,
@@ -489,6 +506,13 @@ export function createWorkbenchControllers({ state, getElements, services, route
   });
   actions.createRemoteNavigation = extra => createNavigationPort({ state, getElements, actions, netRouting, renderCompletion, debugEditing,
     readSelection:side => services.compareViewSessions.readState(side).selectedObjectRef, ...extra });
+  const providerTiming = createProviderTimingCommands({ state, getElements, services: {
+    get singleViewSession() { return services.singleViewSession; }, get compareViewSessions() { return services.compareViewSessions; },
+    get renderGeneration() { return services.renderGeneration; }, get workspaceJobs() { return services.workspaceJobs; },
+    get workspaceExecution() { return services.workspaceExecution; }, logProcess: (...args) => services.logProcess(...args)
+  }, actions, presentation, mounted: onWorkspaceMounted, identity: side => side ? createCompareWorkspaceIdentity(state, services.readCellLibrary?.()) :
+    createSingleWorkspaceIdentity(state, services.readCellLibrary?.()) });
+  actions.applyProviderTiming = providerTiming.apply;
   return Object.freeze(actions);
 }
 

@@ -85,8 +85,60 @@ Windows 自包含包构建/资源校验/启动冒烟及实际 EXE 的鉴权 Prov
 ZIP SHA-256：`5dd8f6ffbd4b91a17bc02653ae2ae1e37abb88172a660878cb956588f93b6d14`。
 整个 Phase 4 仍未签收。
 
+## WP-16：实时层级、局部查询与时序新鲜度（已验收）
+
+标准库 Mock、多根 canonical 层次分页、源/请求生命周期、SSE 可用版本通知及 STA 上下文已接入。
+revision 事件保留已显示源及相机，先停用旧 effective timing，再以不调用布局的共享 presentation 更新标注。
+sourceTiming 保留源事实；Single/Compare 使用同一事务。Focus/路径实际消费 Provider ROI，原 fullGraph 保留。
+可选 traceOrderedPath 能力承载最多 32 个有序 through 点；不支持的 Provider 明确拒绝，不伪造 STA 路径。
+
+两轮独立检视与修复：
+
+1. 修复多 top 下 root/path 歧义、同 revision 来源替换后的旧 disposer、失效 netTiming 残留、
+   Dataset/画面状态不一致、双侧 state/Host 回滚、早期 composition TDZ 及原 JSON/RPC cause 二次日志泄露。
+   首轮完整单测 3332 通过、3 失败、1 跳过；失败的跨层组合和旧 fixture 源绑定随后修复并复验。
+2. 用真实 Chrome 检视修复合法 unknown/未连接引脚测量、几何角色 ID 冲突、DOM 混入 ArtifactStore、
+   timing remount 丢选区、源 Inspector/remote selection 串 occurrence、旧 ROI 冒充新版源及有序 STA。
+   派生连接 ID 与 module/path/canonicalId 分开；路径展示复用共享层次 Overlay，Provider 失败不触发 ELK。
+   最终平台检视补齐跨浏览器 realm 请求 ID 隔离，并修复 Windows Python 读完 Connection:close 响应后
+   再访问已关闭 socket 的 502；真实 HTTPResponse + Windows socket 规则的 7 项回归与实际 EXE 均通过。
+
+| 最终检查 | 结果与原始证据 |
+| --- | --- |
+| 完整单测 | 3404 通过、1 跳过、0 失败；wp16_unit_windows_transport_final.log |
+| 架构/文档 | 未解析/越层/环均 0，文档 missing=0；wp16_arch_final.log / wp16_docs_final.log |
+| Node / Python / Native 真浏览器 | 各 9 阶段通过；live_provider_node.json / live_provider_python.json / live_provider_native.json |
+| 源身份与 STA | u0/u1 同名门 typed selection/remote/Inspector 源 tail/Open 正确；ordered throughCount=1；旧 revision 立即去红且相机/视图保留，显式刷新恢复 |
+| 大图与日志 | 2101 cells 自动 Canvas、独立 SVG 2101 cells；实际 Log 详情/JSONL，凭证及原文泄漏 0、.v/.Timing 请求 0、pageErrors 0 |
+| full-node mapped | 47/47、违规 0/120、native-layered/noCollapse=true；maxLayout 17054ms / maxHeap 826MiB；wp16_mapped_final.log |
+| 基准 | 1024/4096/8192 三轮均 routed/违规 0；pipeline 中位 407.1/2025.4/5703.6ms；wp16_benchmark_final.log |
+| 原生及低版本兼容 | host CTest10/10；当前资源 glibc2.17 构建、无动态 C++/GCC 依赖、CTest10/10、空 PATH 单文件通过；compat/build_final.log |
+| 真实 Tcl8.5.13 / 8.6.12 | 各生命周期3/3、OnSelection4/4、DC 快捷命令真浏览器链通过；compat/tcl85_browser.log / tcl86_browser.log |
+| Windows 离线包 | 从 WP16 暂存树隔离构建，资源哈希/启动/实际 EXE 鉴权 RPC/事件游标通过，ELK 许可保留；未包含后续契约或 Yosys 示例 |
+
+不同运行负载不可据基准记录宣称性能提升。远端证据根为本记录前述任务目录下 dc_runs/phase4_live_provider/。
+Windows 验证输出留在本地 ignored dc_runs/phase4_release_source/ 与 dc_runs/phase4_live_provider/。
+最终 ZIP SHA-256：2eae2b00f95a35bf3d89ba05995ac27737f0079eceb0f9c1d6dda9a06ae1fdcc。
+整个 Phase4 仍等待 WP16b 的真实 Snapshot Compare 压测，按 WP17 链路闭环后签收。
+
+## WP-16b：可选 Yosys 参考实现（等待公共链路最终复验）
+
+独立外部进程实现及 Tcl 桥已完成两轮检视；真实 Yosys 0.13 持久会话运行六步 pass，revision 1–6，
+DTO→IR→默认 AnchorLayered→SVG/Canvas、GUI→SSE→Tcl→同一 Yosys select/stat 已验证。
+独立验收约 12.3s，实际选中 1 cell、31 条结构映射证据，运行目录没有生成 `.v/.sv`。
+本包不提供 STA 或可选 C++ Plugin 档；完整 Snapshot Compare 的 UI 验收还依赖 WP-17。
+原始证据在远端 `dc_runs/phase4_yosys_adapter/`，示例从默认 Windows 包逐项复制清单排除。
+
+## WP-18：只读语义工具与 Physical Overlay（独立契约复审中）
+
+新增 10 个拟议语义工具的设计及 A/B/C 权限、取消/上下文/审计规则，并核对当前实际 184 条命令。
+纯物理 DTO 契约不被现有运行时路径导入，校验源版本、单位/DBU、物理 frame、估算线长、拥塞和密度。
+两轮自检修复未知 key 诊断泄露、原点加 bounds 溢出、limits getter、共享预算及过大数组枚举。
+远端聚焦 11/11、文档无缺链、架构零违规；独立复审及最终完整单测后再提交，不把预留契约称为已交付工具服务。
+
 ## 后续状态
 
-WP-15 基线完成；WP-13 为 `ad2b0c94`、WP-14 为 `5e034aa6`。
-WP-16 的 Mock/时序基础与 WP-16b 可选 Yosys 参考实现开发中；完整 UI 矩阵未签收。
-WP-17、WP-18 保持待实施。不得将已完成的前置基础设施视为整阶段交付。
+WP-15 基线提交 `e2c15d54`；WP-13 为 `ad2b0c94`、WP-14 为 `5e034aa6`。
+WP-16 已独立验收；WP-16b 基础实现待独立提交，真实 Snapshot Compare 压测随 WP-17 收口。
+WP-17 开源侧实施中，WP-18 契约两轮复审完成、待独立提交。
+用户追加要求先完成开源侧；本次不以私有 Adapter 仓库为前置条件，私有交付仍由内部仓库独立签收。

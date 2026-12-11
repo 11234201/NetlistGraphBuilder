@@ -110,9 +110,15 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
   }
 
   function stage(sides, isCurrent, onError, options = {}) {
-    if (options.allowProgressiveSvg && sides.every(({ target, workspace }) =>
+    if (!options.commitState && options.allowProgressiveSvg && sides.every(({ target, workspace }) =>
       !hasMounted(target) && !canvas.hasCanvas(target) && !canvas.usesCanvas(workspace, options.preference))) return {};
     return prepareWorkspaceCandidate(sides, isCurrent, onError, { prepare: async (side, isCurrent) => {
+      const transactional = prepared => {
+        if (!prepared || !options.commitState) return prepared;
+        let rollbackState;
+        return { ...prepared, commit() { prepared.commit?.(); rollbackState = options.commitState(side); },
+          rollback() { try { rollbackState?.(); } finally { prepared.rollback?.(); } } };
+      };
       const { target, workspace } = side;
       const { transform, context } = readViewportData(target);
       const camera = prepareViewport(target, workspace);
@@ -127,10 +133,10 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
             .every(key => current.context[key] === context[key]);
         },
         transform: camera?.viewport || side.transform || transform, context: { ...context, ...options.context, ...side.context } });
-      if (!prepared) return isCurrent() ? prepareSvg(side, isCurrent, camera) : null;
+      if (!prepared) return isCurrent() ? transactional(await prepareSvg(side, isCurrent, camera)) : null;
       const previous = committed.get(target);
       let restoreMetadata;
-      return { ...prepared, preflight: () => camera?.preflight(),
+      return transactional({ ...prepared, preflight: () => camera?.preflight(),
         commit: () => camera?.commit(), rollback() {
           camera?.rollback();
           prepared.rollback?.();
@@ -141,7 +147,7 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
         restoreMetadata = preserveViewportMetadata(target);
         prepared.activate();
         committed.set(target, { graph: workspace.graph, element: target.firstElementChild });
-      } };
+      } });
     } });
   }
 
