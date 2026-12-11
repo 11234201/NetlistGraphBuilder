@@ -30,7 +30,7 @@ for (const debug of [false, true]) test(`ordinary Golden never reads diagnostic 
   assert.deepEqual(JSON.parse(JSON.stringify(downloads[0].value)), captured);
   for (const key of ["diff", "quality", "edges", "svgSnapshot"]) assert.equal(Object.hasOwn(captured, key), false);
   assert.equal(captured.nodes[0].y, 180);
-  assert.equal(captured.layoutOptions.layoutPolicy.spacing.topPadding, 160);
+  assert.equal(captured.layoutOptions.layoutPolicy.spacing.topPadding, 0);
   assert.equal(log.entries({ level: "error" }).length, 0);
 });
 

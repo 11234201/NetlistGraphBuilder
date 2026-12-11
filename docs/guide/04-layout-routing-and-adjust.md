@@ -85,7 +85,7 @@ SVG 和 Canvas 使用同一内容范围，范围可以带负坐标，并包括�
 
 `Adjust` 已收为默认关闭的 Debug 功能。调试时在页面 URL 加入 `?debug=1`（已有查询参数则追加 `&debug=1`）并重新加载，再点击上下文栏的 `Debug: Adjust` 进入或退出编辑。普通页面不显示按钮和 Adjust 页签，不能拖动或修改实例覆盖。该能力不随会话或 Golden 恢复；`AnchorLayered` 和 `ELK` 共用相同编辑门禁。
 
-- **拖拽移动节点**：按住任意单元或端口拖动，过程仅更新轻量级预览并弱化关联导线，支持网格吸附与相邻引脚水平对齐吸附；松开鼠标后仅对受影响的关联导线执行正交避障重布线。节点可越过 `(0,0)` 向任意方向移动，整幅内容也可以位于负坐标区；其它独立组件保留原坐标，画面不会因内容边界改变而重新 Fit。当前自动布局仍保留默认 `topPadding=160` 的既有坐标偏移，这不构成编辑边界。
+- **拖拽移动节点**：按住任意单元或端口拖动，过程仅更新轻量级预览并弱化关联导线，支持网格吸附与相邻引脚水平对齐吸附；松开鼠标后仅对受影响的关联导线执行正交避障重布线。节点可越过 `(0,0)` 向任意方向移动，整幅内容也可以位于负坐标区；其它独立组件保留原坐标，画面不会因内容边界改变而重新 Fit。新工作区不再为编辑统一下移自动图；旧工作区的兼容留白也不构成编辑边界。
 - **调整节点尺寸（`Inspector → Adjust → Size`）**：修改 `Width`（`24–420 px`）与 `Height`（`12–260 px`）后，点击 `Apply size` 或在输入框内按 Enter 提交两项尺寸。`Reset size` 恢复自动计算尺寸。
 - **覆盖单实例显示属性（`Properties`）**：可针对当前选中单个实例临时覆盖 `label`、`title`、`subtitle`、`gateKind`、`inferenceSource`，`Reset properties` 恢复默认值（如需按 `cell type` 批量复用请使用 `Cell Config`）。
 - **覆盖单实例引脚方向（`Pin directions`）**：可将当前选中实例的某个引脚临时指定为 `input` 或 `output`，便于验证局部连接与布线效果；`Reset pin directions` 清除临时覆盖。
@@ -101,6 +101,8 @@ SVG 和 Canvas 使用同一内容范围，范围可以带负坐标，并包括�
 
 普通模式仍支持 Golden、SVG、`Route net`、`Reset view overrides` 和 Cell Config。旧 Session/Golden 的有效位置、尺寸、显示属性与引脚覆盖继续恢复；它们不会开启 Debug。`Wire spacing` 已退役，旧 `wireLanePitch` 字段在策略归一化时忽略。
 
+新打开或粘贴网表以替换设计时，兼容字段 `topPadding` 归零，Cell spacing 等有效偏好保留；追加设计文件或 Compare 合并继续沿用当前值。切换同一设计的模块、Focused、Compare，或执行 `Reset view overrides`，也不会改变该值。它是旧布局的兼容字段，没有新增调节控件。旧 Session v1/v2、Golden v1～v5 缺布局策略或 padding 时按旧默认 160 恢复；旧显式值继续按原数值转换与 0～800 范围处理，包含明确的 0。保存的绝对节点坐标不会再叠加一次留白。
+
 ### 导出独立 SVG（`File → Export SVG`）
 
 Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focused 局部图）导出为自包含 `.svg` 文件，内嵌完整导线、接点或跨线装饰、标签、时序徽标与 CSS 样式，离线可用。导出使用当前 `Connections`、`Gate symbols` 和时序显示策略。Compare 模式下可在 `Show Path → Path information` 中导出所选 A 侧或 B 侧的 SVG。
@@ -110,7 +112,7 @@ Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focus
 - **`File → Save Golden`**：将当前 Single 模块身份、视图模式、Focused roots、扇入/扇出深度、所有节点位置/尺寸、布局策略、实例覆盖、不布线 net 等恢复数据保存为 Golden JSON（Compare 中不可用）。普通保存不附带导线路径、质量分析、布局差异或 SVG 快照。
 - **`File → Save Golden diagnostics`**：仅在 URL 显式启用 `?debug=1` 后显示，额外保存导线几何 `edges`、完整 `diff`（包含质量比较）及 `svgSnapshot`，用于排障和开发比较；无需开启 Adjust。普通 `Save Golden` 即使在 Debug 页面也保持精简。独立 SVG 文件仍由 `Export SVG` 导出。
 - **`File → Load Golden…`**：先载入对应网表后再加载 Golden JSON（在 Compare 中加载会退出对比并恢复对应的 Single 工作区）。
-- **Golden v5** 保存连接模式、符号模式、投影版本和网表源码内容指纹。精简保存沿用现有版本，加载继续支持 v1～v5，包括带旧诊断字段的完整存档；两类文件均按当前网表重新计算连接，不回放保存的导线路径。带指纹存档的内容不匹配时拒绝导入；只重命名文件时，内容相同的存档可继续使用。
+- **Golden v5** 保存连接模式、符号模式、投影版本和网表源码内容指纹。普通和诊断保存都明确记录当前布局策略的实际 topPadding，包括 0，并沿用现有版本；两者均不保存相机，加载后 Fit。加载继续支持 v1～v5，包括带旧诊断字段的完整存档；两类文件均按当前网表重新计算连接，不回放保存的导线路径。带指纹存档的内容不匹配时拒绝导入；只重命名文件时，内容相同的存档可继续使用。
 - **旧布局迁移**：旧版总线抽头/汇合点的坐标可能被跳过，其余兼容坐标继续使用。来自旧 Simple 等布局的坐标也要通过当前引擎与布线规则校验；若旧坐标无法合法布线、当前自动布局通过校验，则恢复自动布局并保留实例语义覆盖，`Log` 给出 `golden.geometry-reset`。自动布局同样无效时恢复失败。迁移坐标或跳过旧显示节点可见 `golden.projection-migrated`，不保证旧折线坐标原样重现。
 
 核对恢复时，可先在 Single 选择 `Buses` 和所需符号模式，等待布局完成后执行 `Save Golden`；再切成 `Bits`，通过 `Load Golden…` 载入刚保存的文件。Golden v5 会恢复保存时的连接与符号模式，再按当前规则生成画布。`Reset view overrides` 清除保存的位置等手工覆盖，返回当前模式的自动布局。
@@ -128,6 +130,8 @@ Single 视图下点击 `File → Export SVG`，将当前画布（整图或 Focus
 | Liberty `.lib` 库 | 页面内存 | **需重新加载** | 清除 | 不写入 `sessionStorage` 或 Golden |
 
 刷新通常先恢复 Single 画布；重新进入 Compare 时继续使用保存的 Compare 连接模式。需要跨标签页或跨机器保留手工位置、尺寸与实例覆盖时，使用 `Save Golden` 导出文件。
+
+新会话同样明确保存实际 topPadding，避免旧工作区的 160/800 在刷新后被新默认 0 覆盖。新设计替换后的会话保存 0；追加、Reset 或 Focused/Compare 操作后保存仍在使用的值。旧留白兼容不改变 Debug 门禁，也不授予编辑能力。
 
 会话和视图历史同时保存相机的参考范围。换窗口尺寸恢复时保持中心世界点与实际阅读倍率；旧档缺少参考范围时沿旧坐标约定解释。损坏或未知版本的相机参考只让画面 Fit，其它有效网表状态继续恢复，可在 `Log` 的 `viewport.frame-invalid` 记录查看原因。Golden 仍在加载成功后 Fit，不保存 camera。
 

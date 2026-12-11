@@ -230,9 +230,11 @@ set reply [::ngb::Cmd $state --page p1 design add {/work/run/macro cells.v}]
 
 `adjust move <节点> <x> <y>` 使用绝对世界坐标，可提交负值、0 和 -0，不再钳制到第一象限或触发全图重基底。null、空串、布尔和非有限坐标返回 `INVALID_ARGUMENT`；派生空间索引 key 已无法安全表示时返回 `geometry.spatial-index-invalid`（例如 ±1e20），原图/覆盖/相机不提交。±1e6 仍属于有效坐标范围。拒绝记录沿用该条远程命令的 operation/requestId，Log 详情及 JSONL 保留原异常，不由纯索引函数重复记录。
 
-`golden save <输出>` 在普通页面保存恢复所需的精简 Golden。需要导线几何、完整差异、质量比较和 SVG 快照时，使用 `golden save <输出> --diagnostics`；目标页面必须已显式开启 `debug=1`，否则返回 `DEBUG_REQUIRED`，不会生成诊断文件。该选项无需开启 Adjust，也不会改变普通保存的默认行为。两种 Golden 均可由普通页面加载，旧 v1～v5 完整存档继续兼容。
+`golden save <输出>` 在普通页面保存恢复所需的精简 Golden。需要导线几何、完整差异、质量比较和 SVG 快照时，使用 `golden save <输出> --diagnostics`；目标页面必须已显式开启 `debug=1`，否则返回 `DEBUG_REQUIRED`，不会生成诊断文件。该选项无需开启 Adjust，也不会改变普通保存的默认行为。两种 Golden 都写出实际布局策略（含 topPadding=0），不保存相机，加载后 Fit；均可由普通页面加载，旧 v1～v5 完整存档继续兼容。
 
 `layout spacing` 仅接受 `--cell <值>`；已移除无实际路由消费者的 `--wire`。
+
+Netlist 的 `design open` 或文本替换加载把兼容留白 topPadding 归零，保留 Cell spacing 等有效偏好；实际 `design add` 和 Compare A/B 追加继续保留当前 p，模块切换、Focused、Compare 与 Reset 也不重置它。启动时指定 moduleName 只是导航目标，不是恢复旧会话的请求。旧 Session/Golden 缺策略或 padding 时补旧 160，显式值仍按旧转换和 0～800 范围处理。新会话和两种 Golden 明确写实际 p；没有新增 padding 命令或控件，Debug 门禁不变。
 
 `viewport get` 的 viewBox 可包含负原点。`viewport pan` 仍以 CSS 像素为增量，`viewport zoom` 仍以倍率比例缩放，`--at` 为目标容器内的 CSS 坐标。Compare 同步开启时，另一侧采用相同屏幕增量/倍率和相对锚点；到边界时取两侧共同可执行的比例，不复制 raw transform。相机重投影后的小 raw scale 可继续平滑缩放，不会跳回旧下限。
 

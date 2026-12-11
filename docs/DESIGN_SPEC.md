@@ -31,6 +31,7 @@ Compare 配置行仅在对比时显示，位于画布上方；Focused roots 与 
 - 支持一键适配视口（`Fit view`），支持选中对象后一键居中放大（Inspector 的 `Zoom to selection` / 快捷键 `F`）。
 - 支持将当前视图导出为自包含的离线 SVG 文件。
 - 画布将世界坐标、内容范围和视口分开，X 向右、Y 向下。内容范围改变或切换 SVG/Canvas 时保留当前屏幕映射与实际阅读倍率；显式 `Fit view` 才适配内容。面板 resize 保持容器中心的世界点及倍率。导出使用完整内容范围，包含负原点与外伸标签。
+- 新 Netlist 工作区默认 `topPadding=0`，不再统一下移自动图来预留编辑空间，也不新增 padding 控件。新设计替换只清除此兼容留白，保留 Cell spacing 等有效偏好；实际追加设计、同文档模块切换、Focused、Compare 和 Reset 沿用当前 p。旧 Session/Golden 缺布局策略或 padding 时按旧 160 恢复，显式值按旧范围保留；新档明确记录实际 p，包括 0。
 - Netlist 默认以总线呈现多比特连接。`Connections` 可切换至逐位视图，细节预算用尽时保留紧凑连接与可用范围。Single 和 Compare 独立保存设置，模式切换纳入视图历史。`Gate symbols` 改变物理引脚侧向时，工作台同时提交新的外形、引脚命中区和走线。几何相同的切换复用可用布局。
 - AnchorLayered/ELK 的完整物理接线在实际分支处画连接点。一个线组可以包含多个分别连通的分量，无点交叉表示不连接。其它线网经过连接点附近时保留小断口，避免误读。Single、Compare 与导出一致。旧图或连接归属不完整、有歧义的几何保留跨线桥。
 - input/output 成组排列使用独立的紧凑空隙，保留实际节点高度、标签、命中区及与普通 cell 的防重叠间距。可以合法逐 pin 对齐时减少折线；不能保证所有多负载或拥挤布局都水平直连。
@@ -85,7 +86,7 @@ Single 支持跨模块搜索以下五类对象；Compare 的搜索范围为已 `
 - 两侧分别保存 roots、选择、视口和实例覆盖。`Sync pan / zoom` 联动相同 CSS 平移增量和相同实际倍率变化比例，指针锚点按容器归一化位置对应；工具栏无指针时各用中心。任一侧到缩放边界时两侧共同停止该方向，Fit 分别适配各侧内容。`Center match on click` 在选择对象时居中对侧当前图中的同名对象，`Sync Focus roots` 联动匹配 cell 的根操作。三个开关各自生效。
 - `Focused` 以活动侧为起点，Fanin/Fanout 深度为两侧共享设置；`Whole` 清除两侧 roots 和 Output cone，`Fit view` 适配两侧，`Reset view overrides` 清除两侧覆盖。
 - `File > Export SVG` 与 `Save Golden` 仅在 Single 可用；加载 Golden 会退出 Compare 并恢复对应的 Single 工作区。
-- `Save Golden` 只保存恢复所需的身份、节点几何、覆盖与视图设置。以 `?debug=1` 打开页面后，可显式选择 `File > Save Golden diagnostics` 附加导线几何、质量比较、完整差异和 SVG 快照；无需开启 Adjust。远程 `golden save --diagnostics` 使用相同 Debug 门禁，默认拒绝并返回 `DEBUG_REQUIRED`。旧 v1～v5 完整存档仍可加载，普通保存不影响独立 SVG 导出。
+- `Save Golden` 只保存恢复所需的身份、节点几何、布局策略、覆盖与视图设置。以 `?debug=1` 打开页面后，可显式选择 `File > Save Golden diagnostics` 附加导线几何、质量比较、完整差异和 SVG 快照；无需开启 Adjust。远程 `golden save --diagnostics` 使用相同 Debug 门禁，默认拒绝并返回 `DEBUG_REQUIRED`。两种 Golden 都不保存相机，加载后 Fit；旧 v1～v5 完整存档仍可加载，普通保存不影响独立 SVG 导出。
 
 ## 原理图（Schematic）绘制规范
 

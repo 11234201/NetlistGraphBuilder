@@ -2,7 +2,7 @@ export const DEFAULT_LAYOUT_POLICY = Object.freeze({
   name: "schematic-readable-v1",
   spacing: Object.freeze({
     margin: 48,
-    topPadding: 160,
+    topPadding: 0,
     cellSpacing: 8,
     cellPinPitch: 36
   })
@@ -47,6 +47,14 @@ export function normalizeLayoutPolicy(policy = {}) {
     name: policy?.name || DEFAULT_LAYOUT_POLICY.name,
     spacing
   };
+}
+
+// Archive-only migration: missing padding predates the new-workspace default.
+// Keep the old Number conversion (including explicit 0/null/empty string).
+export function normalizeLegacyNetlistLayoutPolicy(policy) {
+  const numeric = Number(policy?.spacing?.topPadding);
+  return normalizeLayoutPolicy({ ...policy, spacing: { ...policy?.spacing,
+    topPadding: Number.isFinite(numeric) ? numeric : 160 } });
 }
 
 function clamp(value, minimum, maximum) {

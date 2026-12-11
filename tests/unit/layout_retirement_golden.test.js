@@ -14,6 +14,7 @@ import { prepareGoldenWorkspace } from "../../src/domains/netlist/golden_geometr
 import { renderSvgScene } from "../../src/render/svg_scene_renderer.js";
 import { immutableSnapshot } from "../../src/foundation/immutable_snapshot.js";
 import { createTestViewBridges } from "../helpers/view_session_bridges.js";
+import { createStateCommandsController } from "../../src/app/state_commands_controller.js";
 
 function preferencesFixture(logProcess) {
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
@@ -21,6 +22,7 @@ function preferencesFixture(logProcess) {
   const services = { ...createTestViewBridges(state), logProcess,
     clamp: (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value)),
     layoutSpacingController: { sync() {} }, timingDisplayController: { sync() {} } };
+  services.setSingleLayoutPolicy = createStateCommandsController({ state, elements, services }).setSingleLayoutPolicy;
   return { state, controller: createPreferencesController({ state, elements, services }) };
 }
 
@@ -33,7 +35,9 @@ test("retired and invalid saved preferences migrate once without changing their 
       controller.applySessionPreferences(saved);
       controller.applySessionPreferences(saved);
       assert.equal(state.layoutProviderId, "native-layered");
+      assert.equal(state.layoutPolicy.spacing.topPadding, 160, "missing archive policy keeps legacy padding during provider migration");
       assert.equal(saved.layoutProviderId, layoutProviderId);
+      assert.equal(Object.hasOwn(saved, "layoutPolicy"), false);
       assert.equal(entries.length, 1);
       assert.equal(entries[0][0], "info");
       assert.equal(entries[0][3].operation, "layout.provider-preference.migrate");
@@ -53,6 +57,7 @@ test("valid ELK preference survives and a failing migration logger cannot break 
   const valid = preferencesFixture((...entry) => entries.push(entry));
   valid.controller.applySessionPreferences({ layoutProviderId: "elk-layered", layoutProviderPreferenceVersion: 1 });
   assert.equal(valid.state.layoutProviderId, "elk-layered");
+  assert.equal(valid.state.layoutPolicy.spacing.topPadding, 160);
   assert.equal(entries.length, 0);
   const brokenLog = preferencesFixture(() => { throw new Error("log sink unavailable"); });
   assert.doesNotThrow(() => brokenLog.controller.applySessionPreferences({ layoutProviderId: "simple-layered" }));

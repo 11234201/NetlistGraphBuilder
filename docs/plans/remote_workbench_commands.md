@@ -129,7 +129,9 @@ svg export <输出>                            导出当前 Netlist Single 或 A
 
 支持五个简写。`pages` = `page list`，`use` = `page use`，`open` = `design open`，`add` = `design add`，`add-timing` = `timing add`。三个入口都接受相同简写。网页的服务器文件选择器也支持 Liberty、Cell Config、Golden、AIG 和 Compare 侧所允许的文件类型。批量包含多个网表或时序时沿用现有批次次序和追加决策，逐文件返回成功、失败、跳过及原因。
 
-`golden save` 默认仅保存恢复所需数据。`--diagnostics` 附加导线几何、完整差异、质量比较与 SVG 快照，要求目标页面 URL 显式启用 `debug=1`；未开启时返回 `DEBUG_REQUIRED`。该选项无需开启 Adjust，不改变普通保存或旧 v1～v5 Golden 的加载兼容。
+`golden save` 默认仅保存恢复所需数据。`--diagnostics` 附加导线几何、完整差异、质量比较与 SVG 快照，要求目标页面 URL 显式启用 `debug=1`；未开启时返回 `DEBUG_REQUIRED`。该选项无需开启 Adjust，不改变普通保存或旧 v1～v5 Golden 的加载兼容。两种文件都明确写出实际布局策略的 topPadding（含 0），均不保存 camera，加载成功后 Fit。
+
+Netlist `design open` 的新设计替换仅将兼容 topPadding 归零，保留 Cell spacing 等有效偏好；实际 `design add`/Compare 追加保留当前 p，模块、Focused、Compare 与 Reset 不清除此兼容值。启动 moduleName 参数只是导航提示，不能被解释为存档恢复；Session 恢复由明确的 archive 导入入口决定。旧 Session v1/v2、Golden v1～v5 缺 policy 或 padding 时补旧 160，显式 p 继续按原 Number 转换和 0～800 范围归一化，新 Session 明确写实际 p。此变更不新增 padding 命令、用户配置或持久化格式版本，原 Debug 门禁不变。
 
 单独打开主图仍可执行 `aig open top.blif`。若同时有配套文件，可执行 `files import top.blif inputs.level`，两份文件校验成功后一起提交。向已打开的 AIG 补载或替换时，执行 `level open inputs.level` 或 `level open --text "a 3" --name inputs.level`。服务器选取器提供同一动作 `files browse --action "level open"`。Level 数据随所属图保存，切图后使用各自的输入层级和报告。[AIG Level 文件格式](../design/aig_level_format_spec.md)
 

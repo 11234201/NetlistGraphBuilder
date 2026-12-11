@@ -20,7 +20,7 @@ test("layout workspace keeps automatic and adjusted graphs separate", () => {
     nodePositions: new Map([["n", { x: 120, y: 80 }]])
   });
 
-  assert.deepEqual({ x: result.autoGraph.nodes[0].x, y: result.autoGraph.nodes[0].y }, { x: 0, y: 160 });
+  assert.deepEqual({ x: result.autoGraph.nodes[0].x, y: result.autoGraph.nodes[0].y }, { x: 0, y: 0 });
   assert.deepEqual({ x: result.graph.nodes[0].x, y: result.graph.nodes[0].y }, { x: 120, y: 80 });
 });
 
@@ -39,7 +39,7 @@ test("layout workspace retains legacy top padding with a separate zero-origin ca
       labelPoint: { x: 60, y: 10 }
     }]
   };
-  const adjusted = addWorkspaceHeadroom(providerGraph);
+  const adjusted = addWorkspaceHeadroom(providerGraph, { spacing: { topPadding: 160 } });
 
   assert.equal(providerGraph.nodes[0].y, 0);
   assert.equal(providerGraph.edges[0].points[0].y, 10);

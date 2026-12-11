@@ -2,7 +2,7 @@
 
 创建日期：2026-12-10。检视基线：`c2f6d47e78a13977b9d9081368ac2eaa17c7c0e0`（v1.8.3）。
 
-状态：**S0～S4 已通过各自阶段退出条件；S5 顶部补偿迁移待实施**。全局性能验收仍有未决项，不将阶段提交当作 S6 全功能验收通过。各阶段实际证据记录在第 10 节；未记录通过的阶段与验收项仍为交付要求，不代表已经通过验证。
+状态：**S0～S5 已通过各自阶段退出条件；S6 全局性能复核与交付待完成**。全局性能验收仍有未决项，不将阶段提交当作 S6 全功能验收通过。各阶段实际证据记录在第 10 节；未记录通过的阶段与验收项仍为交付要求，不代表已经通过验证。
 
 ## 1. 目标、检视顺序与范围
 
@@ -243,6 +243,7 @@ MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases
 npm run benchmark
 npm run benchmark:interaction
 npm run test:debug-editing-browser
+npm run test:signed-coordinates-browser
 npm run test:workbench
 npm run test:ui-workbench
 npm run test:show-path-browser
@@ -343,3 +344,12 @@ NGB_CANVAS_BASELINE=1 NGB_CANVAS_BACKEND_PAIR=1 NGB_INTERACTION_RUNS=5 npm run b
 - 独立审查还确认旧 SVG 与 Canvas 都对零原点 extent 做 ceil；原转换若使用 700.1×500.1 原跨度，会相对旧 701×501 的实际 viewBox 产生约 0.18% 倍率差。现只在缺 frame 的 legacy 分支恢复旧 ceil，当前 signed frame 保留小数；新增宽限/高限/最小尺寸及旧 metadata/fallback 的独立映射测试。
 - `mapped_final.log` 47/47、failed=0、违规 0、全节点、provider=`native-layered`，maxLayout=16858 ms、maxHeap=826 MiB，退出 0。`benchmark_final.log` 为 1024/4096 各 5 轮、两种规模均 routed/违规 0；layout median 260.9/1544.3 ms、SVG 57.6/221.8 ms、pipeline 379.2/1888.4 ms，另完成 5 轮 `interaction-*.log`。这些阶段回归结果不冒充同机交错 A/B 的性能通过；全局性能与 sampled heap 波动仍按 S6 原门槛审查。
 - 最终兼容补强的 `lifetime_ceil_focused.log` 26/26；`unit_accepted.log` 为 3061 项、3060 pass、1 平台 skip、fail 0；`architecture_accepted.log` 512 modules / 1376 edges、unresolved / boundary violations / cycles 均 0；`docs_accepted.log` 1400 个相对链接、缺失 0，全部退出 0。独立只读检视发现的 legacy ceil 已修复并复核，其余指定边界无新增阻断。S4 自身出口通过；S5 与 S6 全局性能/交付继续执行。
+
+### S5：新工作区退出顶部补偿（已通过阶段出口）
+
+- S4 提交为 `88cace8b` 后才启用新默认 0。旧 Session/Golden 缺省迁移只放在 Netlist 拥有的导入边界；显式旧 p、绝对覆盖、共享 codec/AIG 与 Debug 能力保持各自契约。新网表替换、真实 append/Compare merge、启动模块提示与真实 archive 意图区分处理。
+- 新增稳定浏览器入口 `npm run test:signed-coordinates-browser`；覆盖普通/诊断 Golden、四象限、旧 camera 与 frame、两后端与 DPR、追加 p=800 保留及新网表 p=0。阶段通过记录须等待正式源码的远程实际运行，不以 draft 静态检查代替。
+- 远端隔离目录为 `/home/wzh/my_code/netlistGraphBuilder/signed-world-20261211-s5`，从已验证 S4 源复制后同步本阶段显式文件，未覆盖 S0/S1/S2-S3/S4 的证据。首轮 focused 为 137 项、135 pass、2 fail：真实桥使旧测试直接修改只读 Compare 投影不再合法，旧 preferences mock 也缺少现在必须调用的策略 setter。现使用真实 focus/selection commands 和 state commands，保留原 merge Undo/Redo、失败/取消、持久化时序及旧 collapse notice 断言；`focused_fixed.log` 137/137。首轮 full unit 的另两处 preferences mock 同样修复，未给产品代码增加可选调用来绕过接线。
+- 独立审查修复两个取消边界：AIG→Netlist 的 `onDesignParsed` 返回后检查相同请求 signal，再退出原领域；启动失败后的内置示例回退也传入同一 signal，窄处理预期取消/过期、保留非取消原异常传播。真实 Input/Single bridge/WorkspaceRenderController/RenderGeneration 测试确认迟到 commit/error/settled 不提交、不增历史和错误；原 transport/render 错误分别由拥有边界记录一次，stack/cause 和 JSONL 保留。`review_focused.log` 43/43、`preference_focused.log` 22/22，全部退出 0。
+- 最终 `unit_accepted.log`：3081 项、3080 pass、1 平台 skip、fail 0；`architecture_accepted.log`：513 modules / 1380 edges，unresolved / boundary violations / cycles 均 0；`docs_accepted.log`：1400 个相对链接、缺失 0，全部退出 0。`mapped.log` 为 47/47、failed=0、违规 0、全节点、provider=`native-layered`，maxLayout=17153 ms、maxHeap=834 MiB，退出 0。
+- 完整 `npm run test:signed-coordinates-browser` 退出 0，报告 `dc_runs/s5/signed_browser/report.json`：默认/Debug 门禁、两后端 20 次跨原点往返、普通/诊断和全负 Golden、±1e6 Fit 与固定 backing buffer、p800→append800→新网表0、Session 同/异尺寸/legacy extent/坏 frame Log/JSONL、Compare 四种后端配对均过。SVG 最大漂移 0.000030518 CSS px、相对倍率误差 1.05e-8，Canvas 为 1.14e-13 px / 1.12e-16；四档 DPR × 三样例 600/600 命中一致，各样例 SVG SHA 跨后端/DPR 一致。README、拥有文档、指南与稳定测试入口已同步，独立检视发现项均修复后复验。S5 自身出口通过，S6 全局性能、其它产品浏览器门禁及 Windows 交付尚未完成。

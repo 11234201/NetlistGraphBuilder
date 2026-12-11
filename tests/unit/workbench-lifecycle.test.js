@@ -481,7 +481,7 @@ test("design restore applies state before one final render and preserves its com
     moduleName: "top", viewMode: "focused", focusedRootNodeIds: ["cell:u"],
     coneDepth: 4, faninDepth: 5, fanoutDepth: 6, onRendered: () => completions++,
     onFailed: failure, onCancelled: cancellation
-  });
+  }, { archiveRestore: true });
   assert.equal(selectOptions.deferRender, true);
   assert.equal(renders, 1);
   assert.equal(state.viewMode, "focused");

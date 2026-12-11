@@ -12,7 +12,7 @@ import { LEGACY_LAYOUT_POLICY } from "../support/legacy_layout_policy.js";
 test("Netlist layout policy exposes only the four consumed spacing fields", () => {
   assert.deepEqual(DEFAULT_LAYOUT_POLICY, {
     name: "schematic-readable-v1",
-    spacing: { margin: 48, topPadding: 160, cellSpacing: 8, cellPinPitch: 36 }
+    spacing: { margin: 48, topPadding: 0, cellSpacing: 8, cellPinPitch: 36 }
   });
   assert.deepEqual(Object.keys(LAYOUT_SPACING_LIMITS).sort(), Object.keys(DEFAULT_LAYOUT_POLICY.spacing).sort());
 });

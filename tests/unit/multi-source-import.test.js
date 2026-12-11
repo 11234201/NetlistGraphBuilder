@@ -26,6 +26,7 @@ import { createProcessLog } from "../../src/app/processLog.js";
 import { createSessionSnapshot } from "../../src/app/sessionState.js";
 import { sessionPersistencePorts } from "../../src/app/session_persistence_controller.js";
 import { encodeSessionSnapshot, decodeSessionSnapshot } from "../../src/persistence/session_codec.js";
+import { createTestViewBridges } from "../helpers/view_session_bridges.js";
 
 function createHarnessState() {
   return createAppState(DEFAULT_LAYOUT_POLICY);
@@ -42,13 +43,11 @@ function createInputHarness(state) {
   };
   const noOp = () => {};
   const services = new Proxy({
+    ...createTestViewBridges(state),
     documents: createDocumentStore(),
     importRequests: createImportRequests(),
-    viewSessions: { closeByDocument: noOp },
     workspaceJobs: { cancelDocument: noOp },
     netlistFeature: { buildSearchIndex: () => [] },
-    singleViewSession: { resetNavigation: noOp, importQuery: noOp, importNavigation: noOp, importViewport: noOp },
-    compareViewSessions: { resetState: noOp },
     selectModule(name) {
       state.currentModule = state.design.modules.find((item) => item.name === name) || null;
     },
@@ -364,14 +363,14 @@ test("Compare interaction settings survive session restore independently without
   assert.equal(saved.comparePathView, undefined);
   state.compare.selectionSynchronized = false;
   state.compare.focusedRootsSynchronized = true;
-  await controller.loadDesign(source, "top.v", saved);
+  await controller.loadDesign(source, "top.v", saved, { archiveRestore: true });
   assert.equal(state.compare.synchronized, false);
   assert.equal(state.compare.selectionSynchronized, true);
   assert.equal(state.compare.focusedRootsSynchronized, false);
 
   delete saved.compareSync.selectionSynchronized;
   delete saved.compareSync.focusedRootsSynchronized;
-  await controller.loadDesign(source, "top.v", saved);
+  await controller.loadDesign(source, "top.v", saved, { archiveRestore: true });
   assert.equal(state.compare.selectionSynchronized, false);
   assert.equal(state.compare.synchronized, false);
   assert.equal(state.compare.focusedRootsSynchronized, true);
@@ -391,13 +390,13 @@ test("multi-file session round-trip, malformed sourceFiles restore guard, batch 
   assert.equal(decoded.sourceFiles.length, 2);
   const restoredState = createHarnessState();
   const restored = createInputHarness(restoredState);
-  await restored.controller.loadDesign(decoded.sourceFiles[0].text, decoded.sourceFiles[0].name, decoded);
+  await restored.controller.loadDesign(decoded.sourceFiles[0].text, decoded.sourceFiles[0].name, decoded, { archiveRestore: true });
   assert.deepEqual(restoredState.design.modules.map(module => module.name), ["m1", "m2"]);
   assert.deepEqual(restoredState.sourceFiles, state.sourceFiles);
 
   await controller.loadDesign("module fallback_m(input a, output y); BUF u2(.A(a), .Y(y)); endmodule", "clean.v", {
     sourceFiles: [null, { name: "bad" }, { name: "clean.v", text: "module fallback_m(input a, output y); BUF u2(.A(a), .Y(y)); endmodule" }]
-  });
+  }, { archiveRestore: true });
   assert.equal(state.design.modules[0].name, "fallback_m");
 
   let refreshedCount = 0;
@@ -502,7 +501,7 @@ test("a missing module in a multi-file session retains the old design and logs t
   ];
   await controller.loadDesign(sourceFiles[0].text, "left.v");
   const previous = state.document;
-  assert.throws(() => controller.loadDesign(sourceFiles[0].text, "left.v", { sourceFiles, moduleName: "gone" }), /gone/);
+  assert.throws(() => controller.loadDesign(sourceFiles[0].text, "left.v", { sourceFiles, moduleName: "gone" }, { archiveRestore: true }), /gone/);
   assert.equal(state.document, previous);
   const errors = events.filter(entry => entry.level === "error");
   assert.equal(errors.length, 1);
@@ -586,8 +585,8 @@ test("Compare design merge commits one undoable module pair and persists only af
     await controller.loadDesign("module a(); endmodule module b(); endmodule", "before.v");
     Object.assign(state.compare, { active: true, leftModuleName: "a", rightModuleName: "b" });
     const ref = { documentId: state.document.documentId, unitId: "b", kind: "cell", localId: "u" };
-    state.compare.focusedRootRefs.right = [ref];
-    state.compare.selectedObjectRefs = { left: null, right: ref };
+    services.compareViewSessions.dispatch("right", { type: "focus.replace", objectRefs: [ref], activeObjectRef: ref });
+    services.compareViewSessions.dispatch("right", { type: "selection.set", objectRef: ref });
     history.recordViewHistory({ label: "Compare" });
     const previousCount = state.viewHistory.entries.length;
     const pending = controller.loadDesign("module b(); endmodule", "after.v", null, { compareSide: "right" });

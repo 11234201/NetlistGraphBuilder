@@ -1,7 +1,7 @@
 import { normalizeShowPath } from "../../contracts/show_path.js";
 import { compareLayoutQuality } from "../../layout/layoutQuality.js";
 import { cloneNetRoutingOverrides } from "./net_routing.js";
-import { normalizeLayoutPolicy } from "../../layout/layoutPolicy.js";
+import { normalizeLayoutPolicy, normalizeLegacyNetlistLayoutPolicy } from "../../layout/layoutPolicy.js";
 import { normalizeFocusedRootIds as normalizePolicyRoots } from "../../foundation/view_policy.js";
 import { isObjectRef } from "../../contracts/object_ref.js";
 import { NETLIST_BUS_PROJECTION_VERSION } from "./netlist_bus_projection.js";
@@ -23,7 +23,7 @@ export function createLayoutGolden(graph, options = {}) {
     sourceIdentity: identity.sourceIdentity || null,
     moduleName: graph.moduleName,
     moduleDisplayName: graph.moduleDisplayName,
-    layoutOptions: { ...(options.layoutOptions || {}) },
+    layoutOptions: { ...(options.layoutOptions || {}), layoutPolicy: normalizeLayoutPolicy(options.layoutOptions?.layoutPolicy) },
     nodes: graph.nodes.map((node) => ({
       id: node.id,
       kind: node.kind,
@@ -144,9 +144,7 @@ export function getLayoutGoldenState(value) {
     nodeSizes,
     ...(ambiguousGeometry.size ? { skippedAmbiguousGeometry: ambiguousGeometry.size } : {}),
     ...(legacyBusAdapters.size ? { skippedBusAdapterGeometry: legacyBusAdapters.size } : {}),
-    layoutPolicy: isRecord(layoutOptions.layoutPolicy)
-      ? normalizeLayoutPolicy(layoutOptions.layoutPolicy)
-      : null,
+    layoutPolicy: normalizeLegacyNetlistLayoutPolicy(layoutOptions.layoutPolicy),
     graphOverrides: {
       ...cloneNetRoutingOverrides(graphOverrides),
       nodeProperties,

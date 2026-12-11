@@ -3,6 +3,7 @@ import { getSessionLayoutProviderId, getSessionLayoutProviderMigration } from ".
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
+import { normalizeLegacyNetlistLayoutPolicy } from "../layout/layoutPolicy.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -33,7 +34,7 @@ export function createPreferencesController({ state, elements, services }) {
       for (const side of ["left", "right"]) services.compareViewSessions?.importState(side, {
         presentationPolicy: scopedPresentationPolicy(state.presentationPolicy, session.comparePresentationPolicies?.[side] || session.presentationPolicy)
       });
-      if (session.layoutPolicy) services.setSingleLayoutPolicy(session.layoutPolicy);
+      services.setSingleLayoutPolicy(normalizeLegacyNetlistLayoutPolicy(session.layoutPolicy));
       const metrics = session.timingDisplayPolicy?.metrics;
       const rawThreshold = session.timingDisplayPolicy?.threshold;
       state.timingDisplayPolicy = {

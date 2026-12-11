@@ -81,7 +81,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 - **正交原理图渲染**：网表采用从左到右的分层布局与正交（Manhattan）布线渲染交互式 SVG（AIG 采用自下向上的 Graphviz 曲线布局），支持滚轮缩放、拖拽平移与一键适配窗口（`Fit view`）。
 - **多布局引擎离线切换**：网表内置 `AnchorLayered` 和 `ELK`，支持离线布局以及单元间距（Cell spacing）调整。
 - **指定 Net 不布线（Net routing）**：在 `Inspector > Connections > Net routing` 取消勾选 `Route net`，可单独隐藏 `clk`、`reset` 等高扇出全局网络或指定线网的几何连线，同时完整保留引脚连接关系与 Focused 追踪能力。
-- **Debug 专用 Adjust**：默认关闭；页面 URL 显式加入 `?debug=1` 后，才显示 `Debug: Adjust` 并允许编辑和远程 `adjust` 命令。支持拖拽微调节点位置，在 `Inspector > Adjust` 修改尺寸、实例显示属性与单实例引脚方向；释放鼠标后仅对受影响导线做局部正交重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向及不布线 net 覆盖，Compare 中同时作用于两侧。
+- **Debug 专用 Adjust**：默认关闭；页面 URL 显式加入 `?debug=1` 后，才显示 `Debug: Adjust` 并允许编辑和远程 `adjust` 命令。节点可越过 `(0,0)` 向四个方向移动，其它独立组件保持原坐标与阅读位置；新设计不再预留顶部编辑空间，旧存档保留兼容基底与绝对坐标。在 `Inspector > Adjust` 可修改尺寸、实例显示属性与单实例引脚方向；释放鼠标后仅对受影响导线做局部正交重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向及不布线 net 覆盖，Compare 中同时作用于两侧。
 - **大图渲染优化**：支持渐进式分批渲染、高扇出中继节点（Fanout Hub）及低倍率缩放自动隐藏细节文字，输入/输出端口名称始终保留；后续性能演进均面向完整图与局部聚焦视图，不再使用结构分组折叠。
 - **Golden 快照与离线 SVG 导出**：通过 `File` 保存、校验并重载布局 Golden JSON，或导出带内嵌样式的独立 SVG。Single 使用 File 菜单导出，Compare 可从 A/B 侧的 Show Path 报告导出该侧 SVG。当前 Golden v5 普通保存只记录恢复所需的节点几何、连接模式、投影版本、源指纹、路径查询与布局覆盖，并兼容读取 v1～v5 完整存档。导线几何、质量比较、完整差异和嵌入 SVG 仅由 Debug 页面显式选择 `Save Golden diagnostics` 导出，远程对应 `golden save <输出> --diagnostics`。
 
@@ -289,7 +289,7 @@ node tools/generate-large-example.mjs
 2. **高扇出中继（Fanout hubs）**：默认开启，扇出数不少于 8 的同源线网会自动插入共享 hub 节点，显著减少长距离平行干线。
 3. **全图与聚焦策略**：结构分组折叠（Group-collapse）已退出产品路线；映射网表回归、性能优化与大图交互均围绕完整图、`Search-first` 与 `Focused` 局部图构建（旧存档中的折叠字段仅作向后兼容忽略）。
 4. **渐进式渲染**：当可见节点与连线总数达到 400 时，自动启用可取消的分批 SVG 渲染，底部状态栏实时显示渲染进度。完成后恢复完整几何、标签与点击热区：具有完整物理连接树的 AnchorLayered/ELK 网表使用连接点，歧义或旧式几何按线桥规则显示。
-5. **LOD 细节自适应**：当画布缩放倍率低于 `0.65` 时，自动隐藏引脚名、线网标签、单元元信息与时序徽标文字以保证流畅度，放大后自动恢复。
+5. **LOD 细节自适应**：当画布实际 CSS 缩放倍率低于 `0.65` 时，自动隐藏引脚名、线网标签、单元元信息与时序徽标文字以保证流畅度，放大后自动恢复；内容范围或后端改变时保持同一倍率的细节级别。
 6. **标签页会话保持**：当前网表与工作台状态自动保存在浏览器 `sessionStorage` 中；刷新同一标签页可无缝恢复网表、模块、聚焦状态与视口位置，关闭标签页后自动释放。
 7. **Debug 手工微调**：以 `?debug=1` 打开页面后，在 `AnchorLayered` 和 `ELK` 下均可开启 `Debug: Adjust` 拖拽节点，改动节点的关联导线会执行正交避障重布线。`Layout > Reset view overrides` 清除当前视图覆盖（含不布线 net），Compare 中作用于两侧。
 8. **间距吸附与引脚可读性**：`Cell spacing` 支持滑块和数字输入（自动吸附至 4 的倍数）；连接单元上下边缘引脚的导线会自动保留末段可见转角。
@@ -315,6 +315,7 @@ npm run test:liberty
 npm run test:architecture
 npm run test:docs
 npm run test:launcher
+npm run test:signed-coordinates-browser
 npm run test:remote-protocol
 npm run test:multibit-fixtures
 npm run test:mapped-cases
@@ -330,6 +331,7 @@ npm run test:mapped-cases
 - `npm run test:architecture`：基于离线 Acorn AST 校验全仓模块依赖方向、跨层边界与无环约束。
 - `npm run test:docs`：校验核心文档与教程中的所有相对路径链接有效性。
 - `npm run test:launcher`：验证 Node.js 与 Python 启动器的 CLI 参数、状态文件及 HTTP 协议。
+- `npm run test:signed-coordinates-browser`：验证四象限移动、未动组件与相机稳定、SVG/Canvas 命中与导出、DPR、旧 Session/Golden、Debug 门禁及日志详情/JSONL；需要已配置的浏览器测试环境。
 - `npm run test:mapped-cases`：在 47 个真实综合映射网表（`tests/fixtures/mapped/`）上回归，默认跟随产品引擎（当前为 AnchorLayered / `native-layered`），可通过 `MAPPED_CASE_PROVIDER` 显式选择对照引擎。发布验收设置 `MAPPED_CASE_NO_COLLAPSE=1` 并执行 `npm run test:mapped-hard`，保留 45 秒与零硬违规门禁。
 - `npm run test:netlist-stages -- --manifest=<manifest.json> --report=<report.json>`：同一批 47 个设计的 `proc/coarse/mapped` 三阶段回归，逐位对照 Yosys JSON，并验证 Bus/Bits 下的严格布局及 SVG。生成方法和固定接口配置见[三阶段回归验收](docs/reports/netlist_stage_regression.md)。现有 `test:multibit-fixtures` 和 `test:multibit-browser` 继续覆盖专项边界。
 - 正式 `benchmark` 默认使用产品引擎并等待异步布局完成。可用 `BENCHMARK_PROVIDER` 显式选择活动引擎，mapped benchmark 优先读取 `MAPPED_BENCHMARK_PROVIDER`。

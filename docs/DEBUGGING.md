@@ -35,7 +35,7 @@
 
 signed bounds 的基础契约由 `foundation/world_bounds.js` 拥有，显式矩形优先、旧 extent 仍按零原点解释。`layoutValidator.js` 继续检查逻辑与物理路由，不能以负坐标为由关闭 bounds 校验。`getReframedViewportTransform` 经 `workspace_viewport.js` 接入共享挂载边界，非法 frame 抛出有界诊断，由拥有挂载/恢复生命周期的边界记录原异常；零尺寸容器延迟转换。阶段状态及正式启用条件见[自由画布计划](plans/signed_world_coordinates_and_canvas_plan.md)。
 
-Debug 拖动或远程 `adjust move` 跨原点后其它组件变化，先检查 `nodeOverrides.js` 的共享有限位置入口与 `positionedRouting.js` 的局部失效集合：位置允许四象限及 0/-0，不能恢复 UI clamp 或全图 rebase。紧 `graph.bounds` 来自一次实际几何收集，`width/height` 是跨度；旧 camera 的 `legacyViewportBounds/Translation` 不能作为实际节点平移或路由评分输入。`topPadding` 本阶段仍默认 160，显式旧值仍平移实际几何，不能提前按后续默认 0 解释。
+Debug 拖动或远程 `adjust move` 跨原点后其它组件变化，先检查 `nodeOverrides.js` 的共享有限位置入口与 `positionedRouting.js` 的局部失效集合：位置允许四象限及 0/-0，不能恢复 UI clamp 或全图 rebase。紧 `graph.bounds` 来自一次实际几何收集，`width/height` 是跨度；旧 camera 的 `legacyViewportBounds/Translation` 不能作为实际节点平移或路由评分输入。新工作区 `topPadding` 默认为 0，旧档的实际 p 仍平移自动基底；已保存的绝对覆盖不能再加一次 p。
 
 极远位置导致异常或卡住时检查 `layout/spatialIndex.js` 的数字几何和 safe bucket key。±1e6 属于有效回归范围；如 ±1e20 已不能安全递增派生 key，应立即抛 `geometry.spatial-index-invalid`，由原 UI/远程拥有边界保留 `details.error`、stack/cause 和工作区上下文并记录一次。不能只捕获错误消息、静默忽略或新增任意坐标 cap；宽范围查询必须保留 occupied-bucket fallback。自动 Join 仍使用碰撞/权威路由校验与 64-edge 预算，候选被正常拒绝不记 error。
 
@@ -43,14 +43,16 @@ Debug 拖动或远程 `adjust move` 跨原点后其它组件变化，先检查 `
 
 旧档挂载后拖动独立组件却改变另一组件的 Join，检查保留自动图的 `legacyJoinPlacement` 标记是否随 Artifact snapshot 复制，以及 `applyWorkspaceOverrides` 在未显式给 flag 时是否继承它。只按挂载后已变有效的 frame 重新判断，或仅用 WeakSet 记原对象 identity，都会丢失同一自动基底的兼容策略。fresh 自动图必须按本次 false 请求清掉 provider 夹带标记；不能添加 Session 字段或钳制用户负覆盖。回归见 `tests/unit/legacy_join_lifetime.test.js`。
 
-旧档有 camera、缺 frame 与坏 frame 必须区分：前者重建旧参考，后者记录 `viewport.frame-invalid` warning 并只 Fit camera。挂载前 pending Fit 的新档同时省略 camera/frame，恢复时直接 Fit；内存历史保留 null 意图，不能误走 legacy。普通手势回到 identity 不等于显式 Fit。Session operation 为 `session.restore`，历史为 `history.restore`，细节保留原始 `details.error`。浏览器专项 `NGB_SIGNED_SECTIONS=gate,session node tests/e2e/signed_coordinates_e2e.mjs` 核对同尺寸/异尺寸恢复、坏档、Log 详情及下载 JSONL；完整阶段矩阵见上述计划。
+旧档有 camera、缺 frame 与坏 frame 必须区分：前者重建旧参考，后者记录 `viewport.frame-invalid` warning 并只 Fit camera。挂载前 pending Fit 的新档同时省略 camera/frame，恢复时直接 Fit；内存历史保留 null 意图，不能误走 legacy。普通手势回到 identity 不等于显式 Fit。Session operation 为 `session.restore`，历史为 `history.restore`，细节保留原始 `details.error`。浏览器稳定入口为 `npm run test:signed-coordinates-browser`；可用 `NGB_SIGNED_SECTIONS=gate,session npm run test:signed-coordinates-browser` 选择同尺寸/异尺寸恢复、坏档、Log 详情及下载 JSONL 场景，完整阶段矩阵见上述计划。
 
 ```sh
 node --test tests/unit/signed_world_bounds.test.js tests/unit/viewport_reframe.test.js tests/unit/layout-workspace.test.js
 node --test tests/unit/signed_position_overrides.test.js tests/unit/spatial_index_precision.test.js tests/unit/positioned-routing.test.js tests/unit/multibit_bus_adapter_workspace.test.js
 ```
 
-Netlist 现行策略只保留 `spacing.cellSpacing`、`cellPinPitch`、`margin` 与 `topPadding`。旧 Session/Golden 可以继续读取；`layoutPolicy.js` 和 Netlist 会话导入桥忽略退役的 14 项 spacing、11 项 features、8 项 layering 及 `wireLanePitch`，新 Session 不再写出这些无效配置。不要把此白名单施加到公共 ViewSession 或 AIG 策略，也不要据此删除仍在使用的共享测量、Focused 顺序组、自动 Join 放置或局部路由。Golden 格式、覆盖恢复和 `topPadding` 的布局行为保持原有契约。
+Netlist 现行策略只保留 `spacing.cellSpacing`、`cellPinPitch`、`margin` 与 `topPadding`。旧 Session/Golden 可以继续读取；`layoutPolicy.js` 和 Netlist 会话导入桥忽略退役的 14 项 spacing、11 项 features、8 项 layering 及 `wireLanePitch`，新 Session 不再写出这些无效配置。不要把此白名单或旧 padding 迁移施加到公共 ViewSession、通用 codec 或 AIG，也不要据此删除共享测量、Focused 顺序组、自动 Join 放置或局部路由。
+
+旧档顶部偏移恢复错误先查 `normalizeLegacyNetlistLayoutPolicy`：Session v1/v2、Golden v1～v5 缺 policy/缺 padding 或非法非有限值必须补旧 160，显式 0/160/800 依旧 Number 及范围规则处理，不能继承上一个文档的 p。新文件明确写实际 p，普通/诊断 Golden 都不增加 camera。旧档后新网表仍带留白时，查 `netlist_workspace_policy.js` 与 `loadDesign` 的显式 archiveRestore/实际 canAppend：普通替换仅 reset p0，moduleName-only 启动提示仍是普通替换，实际追加/Compare merge、模块/Focused/Compare/Reset 保 p。提交前取消或解析/模块校验失败保留旧策略；取消不记 error，失败沿导入拥有边界保留原异常。
 
 开发比较工具 `tools/compare_eq012_layouts.mjs` 保留有效的 `--cell-spacing`；`--fanout-x`、`--recursive-tree-max-shift`、`--carrier-min-fanout`、`--balanced-placement`、`--minimal-span`、`--long-edge-dummies`、`--physical-carriers`、`--routing-driven-spacing`、`--recursive-tree` 已退役，调用应明确失败，避免生成看似使用了这些参数的实验报告。远程 spacing 仅接受 `--cell`；`workbench_commands.json` 的命令选项与全局 arity 均不再声明 `wire`。历史计划和冻结报告中的旧参数只用于追溯。
 
@@ -58,11 +60,12 @@ Netlist 现行策略只保留 `spacing.cellSpacing`、`cellPinPitch`、`margin` 
 
 ```sh
 node --test tests/unit/layout-policy.test.js tests/unit/layout-golden-import.test.js tests/unit/view_state_migration.test.js tests/unit/session-codec.test.js tests/unit/compare_layout_options.test.js tests/unit/remote_workbench.test.js
+node --test tests/unit/signed_coordinates_compat.test.js tests/unit/multi-source-import.test.js tests/unit/startup-input-lifecycle.test.js tests/unit/workspace-cache-dependencies.test.js
 ```
 
 ### golden-export
 
-普通 `Save Golden` 不包含 `edges`、`diff`、`quality` 或 `svgSnapshot` 是预期行为；恢复依靠身份、节点几何、覆盖、布局策略与视图设置，连线按当前源图重新计算。`domains/netlist/layout_golden.js` 保持 v1～v5 加载兼容，旧诊断字段不参与恢复。旧投影几何迁移和 `golden_geometry.js` 的合法自动布局回退仍属于正式恢复路径，`topPadding` 的布局与旧档坐标约定保持不变。
+普通 `Save Golden` 不包含 `edges`、`diff`、`quality` 或 `svgSnapshot` 是预期行为；恢复依靠身份、节点几何、覆盖、布局策略与视图设置，连线按当前源图重新计算。`domains/netlist/layout_golden.js` 保持 v1～v5 加载兼容，旧诊断字段不参与恢复。旧投影几何迁移和 `golden_geometry.js` 的合法自动布局回退仍属于正式恢复路径；旧档 padding 缺省补 160，显式 p 与绝对坐标继续有效，普通/诊断新档写出实际 p，包括 0。
 
 在显式 `?debug=1` 页面通过 `File → Save Golden diagnostics` 或远程 `golden save <输出> --diagnostics` 才导出完整证据，无需开启 Adjust。质量只计算基底和当前图各一次并保存在 `diff.quality`，不再重复顶层 `quality`，也不再生成依赖旧 `node.level` 的 `sameLevelOrderChanges`。普通保存不为状态提示执行完整比较或生成 SVG；独立 `Export SVG` 继续可用。
 
@@ -95,6 +98,10 @@ node --test tests/unit/compare_search_boundaries.test.js tests/unit/compare_sear
 ### import-lifecycle
 
 症状：快速导入时旧文件覆盖新工作区、取消后迟到提交。`createImportRequests.begin` 拥有当前请求并中止旧 signal；`createQuickInputController` 在读取/分类/加载后检查当前性，`bindWorkbenchInput` 把同一请求交给领域导入。解析后的 Netlist 数据由 `createInputController.loadDesign` 与既有 session/import 边界应用；不能把“保留已解析数据”和“保留旧画布”混为一项策略。
+
+AIG 切换到 Netlist 时，`domain_view_commands.js` 在原 `onDesignParsed` 回调之后再次检查同一 signal（含 quick-input 的 request.signal），再离开当前领域。回调中取消保留原 AIG 与后台 Netlist 文档/策略，不记 error；回调抛错沿原导入边界记录一次原异常，正常导入才继续切域。`signed_coordinates_compat.test.js` 覆盖直接导入、文本导入与 Log/JSONL。
+
+`initializeApplication` 的常规启动、manifest loader 与失败后的内置示例回退共享同一 request.signal。回退进行中的取消或过期在启动拥有边界正常结束，不把 AbortError 变成额外 startup error 或未处理的拒绝；非取消回退失败仍保留原异常传播。`startup-input-lifecycle.test.js` 通过真实渲染控制器验证信号传递、取消后迟到结果不提交，以及各失败拥有边界的日志。
 
 契约：工作区边界、[架构 AIG 接入](ARCHITECTURE.md) 的导入请求说明，以及 [设计规范](DESIGN_SPEC.md) 的导入/取消约定。请求管理器自身不记日志；quick-input 边界用 `import-file`/`import-batch` 等 operation，code 优先保留异常 code，否则为 `operation + ".failed"`；Netlist 加载可见 `import.netlist`/`netlist.load-failed`。失败和取消行为按所属领域核对。
 

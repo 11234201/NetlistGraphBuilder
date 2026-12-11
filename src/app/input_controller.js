@@ -13,16 +13,15 @@ import { importTimingSource, mergeImportedTiming } from "../domains/netlist/timi
 import { mergeNetlistSources } from "../domains/netlist/design_merge.js";
 import {
   resetTimingPresentation,
-  resetDesignWorkspace,
-  normalizeFocusedRootNodeIds
+  resetDesignWorkspace
 } from "./appState.js";
 import { logDesignDiagnostics } from "./design_diagnostics.js";
 import { importDesignSource } from "./designInput.js";
 import { createSourceIdentity } from "../persistence/source_identity.js";
-import { normalizeSingleViewMode } from "./singleViewMode.js";
 import { writeTimingLog } from "./timing_match_log.js";
 import { remapHistoryAfterAppend } from "./viewHistory.js";
-import { restoreSessionCameraAndRouting } from "./session_view_restore.js";
+import { restoreSessionCameraAndRouting, restoreSessionNavigation } from "./session_view_restore.js";
+import { resolveImportedWorkspacePolicy, assertCurrentImport } from "./netlist_workspace_policy.js";
 
 function formatImportedTimingCount({ instanceCount, pathCount }) {
   return `${instanceCount} instance(s)${pathCount ? ` · ${pathCount} critical path(s)` : ""}`;
@@ -44,23 +43,29 @@ export function createInputController({ state, elements, services, restoreCompar
           : null;
         const startupSource = firstRestoredFile?.text || session?.source || sampleNetlist;
         const startupLabel = firstRestoredFile?.name || session?.sourceLabel || "built-in sample";
-        await loadDesign(startupSource, startupLabel, session);
+        await loadDesign(startupSource, startupLabel, session, { archiveRestore: Boolean(session), signal: request.signal });
         restoringSession = false;
         if (session?.comparePathView && !session.pathSourceUnverified && request.isCurrent() && session.sourceIdentity?.fingerprint === state.sourceIdentity?.fingerprint) await restoreComparePath?.(session.comparePathView);
         return;
       }
       emitImportLog("info", "launcher", "Applying EDA startup manifest");
-      await executeStartupManifest(manifest, createStartupHandlers(), { signal: request.signal });
+      await executeStartupManifest(manifest, createStartupHandlers(request.signal), { signal: request.signal });
     } catch (error) {
       if (!request.isCurrent() || readErrorField(error, "name") === "AbortError") return;
       if (!restoringSession) emitImportLog("error", "launcher", `Startup failed: ${errorMessage(error)}`, {
         operation: "startup.apply", code: "startup.failed", error
       });
-      if (!state.currentModule) await loadDesign(sampleNetlist, "built-in sample");
+      if (!state.currentModule) {
+        try { await loadDesign(sampleNetlist, "built-in sample", null, { signal: request.signal }); }
+        catch (fallbackError) {
+          if (!request.isCurrent() || readErrorField(fallbackError, "name") === "AbortError") return;
+          throw fallbackError;
+        }
+      }
     }
   }
 
-  function createStartupHandlers() {
+  function createStartupHandlers(signal) {
     return {
       configureTarget(target) {
         state.layoutProviderId = DEFAULT_LAYOUT_PROVIDER_ID;
@@ -77,14 +82,14 @@ export function createInputController({ state, elements, services, restoreCompar
         });
       },
       loadNetlist(input, target) {
-        return loadDesign(input.text, input.name, { moduleName: target.module });
+        return loadDesign(input.text, input.name, { moduleName: target.module }, { signal });
       },
       loadTiming(input) {
         return loadTimingText(input.text, input.name);
       },
       ensureDesign() {
         if (state.currentModule) return undefined;
-        return loadDesign(sampleNetlist, "built-in sample");
+        return loadDesign(sampleNetlist, "built-in sample", null, { signal });
       },
       selectModule: services.selectStartupModule,
       focusCell: services.focusStartupCell,
@@ -195,7 +200,8 @@ export function createInputController({ state, elements, services, restoreCompar
     writeProcessLogSafely(services.logProcess, level, phase, message, details);
   }
 
-  function loadDesign(source, label, restore = null, { signal, append = false, compareSide = null, onDesignParsed } = {}) {
+  function loadDesign(source, label, restore = null, { signal, append = false, compareSide = null, onDesignParsed, archiveRestore = false } = {}) {
+    assertCurrentImport(signal);
     emitImportLog("info", "import", `Loading design ${label}`);
     const { nextSourceFiles, restoreMulti, canAppend, effectiveLabel } =
       prepareDesignSources(state, source, label, restore, append, compareSide);
@@ -230,6 +236,7 @@ export function createInputController({ state, elements, services, restoreCompar
         throw new Error(`Startup module not found: ${restore.moduleName}`);
       }
       onDesignParsed?.();
+      assertCurrentImport(signal);
       logDesignDiagnostics(emitImportLog, design, effectiveLabel, nextSourceFiles.length, compareSide, canAppend);
 
       const prevCurrentSnapshot = snapshotModuleIdentity(state.currentModule);
@@ -267,6 +274,8 @@ export function createInputController({ state, elements, services, restoreCompar
       state.sourceFiles = nextSourceFiles;
       services.compareViewSessions.resetState();
       state.currentModule = null;
+      services.singleViewSession.importState({ layoutPolicy: resolveImportedWorkspacePolicy(services.singleViewSession.readState().layoutPolicy,
+        { archiveRestore, canAppend, storedPolicy: restore?.layoutPolicy }) });
       state.searchIndex = services.netlistFeature.buildSearchIndex(documentEnvelope);
       services.clearSearch();
       if (restore?.timing) {
@@ -305,23 +314,7 @@ export function createInputController({ state, elements, services, restoreCompar
           restore = { ...restore, showPath: null };
         }
       }
-      const restoredFocusedRoots = normalizeFocusedRootNodeIds(
-        restore?.focusedRootNodeIds,
-        restore?.coneRootNodeId
-      );
-      const restoredQuery = {};
-      for (const key of ["coneDepth", "faninDepth", "fanoutDepth"]) {
-        if (Number.isFinite(Number(restore?.[key]))) restoredQuery[key] = Number(restore[key]);
-      }
-      const restoredViewMode = restore?.viewMode ? normalizeSingleViewMode(restore.viewMode) : null;
-      if (restoredViewMode && (restoredViewMode !== "focused" || restoredFocusedRoots.length > 0)) {
-        services.singleViewSession.importNavigation({
-          ...restoredQuery, showPath: restore.showPath || null, viewMode: restoredViewMode,
-          focusedRootNodeIds: restoredViewMode === "focused" ? restoredFocusedRoots : [],
-          focusedRootRefs: restore?.focusedRootRefs,
-          activeFocusedRootNodeId: restore.activeFocusedRootNodeId
-        });
-      } else services.singleViewSession.importQuery(restoredQuery);
+      restoreSessionNavigation(restore, services.singleViewSession);
       elements.coneDepthInput.value = String(state.coneDepth);
       elements.faninDepthInput.value = String(state.faninDepth);
       elements.fanoutDepthInput.value = String(state.fanoutDepth);
@@ -348,6 +341,7 @@ export function createInputController({ state, elements, services, restoreCompar
       services.renderStats();
       return completion;
     } catch (error) {
+      if (error?.name === "AbortError" || signal?.aborted) throw error;
       if (restoreMulti) reportRestoreFailure(error);
       else emitImportLog("error", "import", `Load failed: ${errorMessage(error)}`, {
         operation: "import.netlist", code: "netlist.load-failed", label, fileName: label, error

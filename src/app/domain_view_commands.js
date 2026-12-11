@@ -49,6 +49,7 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
         const options = args[optionsIndex];
         routed[optionsIndex] = { ...options, onDesignParsed(...values) {
           options?.onDesignParsed?.(...values);
+          if (options?.signal?.aborted || options?.request?.signal?.aborted) return;
           leave();
         } };
         return action(...routed);

@@ -63,7 +63,7 @@ test("layout Golden import restores bounded layout and display state", () => {
   assert.equal(Object.hasOwn(imported.layoutPolicy.spacing, "wireLanePitch"), false);
   assert.equal(Object.hasOwn(imported.layoutPolicy, "features"), false);
   assert.deepEqual(imported.layoutPolicy, { name: "imported", spacing: {
-    ...DEFAULT_LAYOUT_POLICY.spacing, cellSpacing: 28
+    ...DEFAULT_LAYOUT_POLICY.spacing, cellSpacing: 28, topPadding: 160
   } });
   assert.equal(imported.graphOverrides.nodeProperties["cell:u0"].label, "renamed");
   assert.deepEqual(imported.timingBadgeChoices.u0, [{ pin: "Y", metric: "at" }]);

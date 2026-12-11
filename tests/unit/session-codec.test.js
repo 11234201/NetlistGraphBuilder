@@ -10,6 +10,7 @@ import { createSessionSnapshot } from "../../src/app/sessionState.js";
 import { createSingleViewSessionBridge } from "../../src/app/single_view_session_bridge.js";
 import { LEGACY_LAYOUT_POLICY } from "../support/legacy_layout_policy.js";
 import { createViewSessionStore } from "../../src/application/view_session_store.js";
+import { createStateCommandsController } from "../../src/app/state_commands_controller.js";
 
 test("old Netlist sessions load active spacing and omit retired tuning on resave", () => {
   for (const version of [1, 2]) {
@@ -163,17 +164,22 @@ test("legacy collapse requests produce one notice and restore ordinary view pref
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
   const entries = [];
   const sync = () => {};
+  const bridge = createSingleViewSessionBridge({ state, getDocumentId: () => null });
+  const commands = createStateCommandsController({ state, elements: {}, services: { singleViewSession: bridge } });
   const preferences = createPreferencesController({
     state, elements: { coneDepthInput: {}, faninDepthInput: {}, fanoutDepthInput: {}, gateSymbolModeSelect: {} },
-    services: { singleViewSession: { importQuery: sync, importState: sync }, clamp: value => value,
+    services: { singleViewSession: bridge, setSingleLayoutPolicy: commands.setSingleLayoutPolicy, clamp: value => value,
       layoutSpacingController: { sync }, timingDisplayController: { sync }, logProcess: (...args) => entries.push(args) }
   });
   preferences.applySessionPreferences(decodeSessionSnapshot({ version: 1, collapseLargeGroups: true, moduleName: "top" }));
   assert.equal(state.collapseLargeGroups, false);
+  assert.equal(bridge.readState().layoutPolicy.spacing.topPadding, 160, "legacy missing policy retains its old default");
+  assert.equal(state.layoutPolicy.spacing.topPadding, 160);
   assert.deepEqual(entries.map(([level, phase, , details]) => [level, phase, details.operation, details.code]),
     [["warning", "persistence", "session.restore", "display.legacy-collapse-ignored"]]);
   preferences.applySessionPreferences(decodeSessionSnapshot({ version: 2 }));
   assert.equal(entries.length, 1);
+  assert.equal(bridge.readState().layoutPolicy.spacing.topPadding, 160);
 });
 
 test("a closing workspace retains its snapshot failure when the log sink throws", () => {

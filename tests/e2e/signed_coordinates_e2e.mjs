@@ -463,7 +463,7 @@ async function checkSessionRecovery(h) {
     await h.restoreSession(legacy);
     const actual = await frame(h.page, mounts.single, [reference]);
     const expectedProjection = createViewportProjection(actual.rect,
-      { x: 0, y: 0, width: Math.max(640, extent.width), height: Math.max(420, extent.height) }, legacy.transform);
+      { x: 0, y: 0, width: Math.max(640, Math.ceil(extent.width)), height: Math.max(420, Math.ceil(extent.height)) }, legacy.transform);
     samePoint(actual.points[0], expectedProjection.sceneToScreen(reference.x, reference.y), 1, "Legacy Session extent conversion");
     close(actual.scale / expectedProjection.scale, 1, 0.001, "Legacy Session magnification");
 

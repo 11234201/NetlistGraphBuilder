@@ -133,7 +133,7 @@ test("invalid override positions fail before changing graph geometry or the cach
 });
 
 test("automatic workspace geometry gets tight signed bounds while legacy headroom preserves its old camera extent", () => {
-  assert.equal(DEFAULT_LAYOUT_POLICY.spacing.topPadding, 160, "S4 does not change S5's policy default");
+  assert.equal(DEFAULT_LAYOUT_POLICY.spacing.topPadding, 0, "New workspaces start without legacy padding");
   for (const topPadding of [0, 160, 800]) {
     const { bounds: ignored, ...providerGraph } = twoComponents();
     providerGraph.width = 700; providerGraph.height = 500;
