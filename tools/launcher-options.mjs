@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { parseDesignSource } from "../src/app/designInput.js";
 import { parseCellConfig } from "../src/infer/cellConfig.js";
 import { parseTimingLog } from "../src/timing/timingParser.js";
+import { parseProviderEndpoint } from "./provider_proxy.mjs";
 
 export const STARTUP_ENDPOINT = "/__ngb_startup__.json";
 
@@ -42,11 +43,15 @@ export function parseLauncherArgs(argv, options = {}) {
     ["--focus", "focus"],
     ["--fanin-depth", "faninDepth"],
     ["--fanout-depth", "fanoutDepth"],
-    ["--state-file", "stateFile"]
+    ["--state-file", "stateFile"],
+    ["--provider", "providerUrl"],
+    ["--provider-token-fd", "providerTokenFd"]
   ]);
 
   for (let index = firstOption; index < argv.length; index += 1) {
     const argument = argv[index];
+    if (argument === "--provider-token" || argument.startsWith("--provider-token="))
+      throw new LauncherArgumentError("Use NGB_PROVIDER_TOKEN or --provider-token-fd for provider credentials");
     if (argument === "--no-open" || argument === "--no-browser") {
       result.openBrowser = false;
       continue;
@@ -78,12 +83,16 @@ export function parseLauncherArgs(argv, options = {}) {
     if (key === "port") result.port = parsePort(value, argument);
     else if (key === "faninDepth" || key === "fanoutDepth") result.target[key] = parseDepth(value, argument);
     else if (key === "stateFile") result.stateFile = resolve(cwd, value);
+    else if (key === "providerUrl") { parseProviderEndpoint(value); result.providerUrl = value; }
+    else if (key === "providerTokenFd") result.providerTokenFd = value;
     else if (key === "module" || key === "focus") result.target[key] = value;
     else result.inputs[key] = resolve(cwd, value);
   }
   if (result.replaceExisting && !result.stateFile) {
     throw new LauncherArgumentError("--replace requires --state-file");
   }
+  if (result.providerTokenFd !== undefined && !result.providerUrl)
+    throw new LauncherArgumentError("--provider-token-fd requires --provider");
   return result;
 }
 
@@ -153,6 +162,8 @@ export function getLauncherHelp(command = "node tools/serve.mjs") {
     "  --fanin-depth <0-99>   focused fanin depth\n" +
     "  --fanout-depth <0-99>  focused fanout depth\n" +
     "  --port <0-65535>       localhost port; 0 selects an idle port (default: 4173)\n" +
+    "  --provider <url>       literal loopback HTTP Provider address and port\n" +
+    "  --provider-token-fd N  consume token descriptor (or NGB_PROVIDER_TOKEN environment)\n" +
     "  --state-file <path>    managed session state file\n" +
     "  --replace              stop the verified session in state-file first\n" +
     "  --parent-death         stop when the launching process exits\n" +

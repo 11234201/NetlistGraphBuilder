@@ -54,7 +54,39 @@ Windows 发布门禁遇到两项已有平台测试问题：绝对路径被当 ES
 独立复核了 parser/IR、只读契约与日志职责边界：纯契约不吞错、不记录数据，后续操作边界保存原异常。
 27/27 聚焦、最终完整单测 3170 通过/1 跳过、架构及文档门禁通过，证据同上表。
 
+## WP-15：安全代理、客户端与直接 IR 装载
+
+Node/Python/C++ 支持严格回环 URL、环境/FD 凭证、配对鉴权、固定 RPC/SSE 字节代理、32 MiB/15s/8 并发预算；
+Windows 复用 Python 模块。`provider=1` 自动装载真实 Provider 快照，DTO 不经 Verilog/Parser。
+ProviderClient 守卫请求 ID、源 revision、模块/occurrence 与取消；IR Adapter 保留结构及 source pin facts。
+初始模块定义快照有累计预算；Provider 层次树懒查询、remote cone/path 与实时 timing 交给 WP-16 收口。
+
+两轮检视与修复：
+
+1. 修复 HTTP timeout/busy 分类、损坏 JSON 原文进入异常日志、请求流释放/取消先后、source-less 历史、累计 DTO 预算和客户端重入。
+2. 交叉审查修复慢上传/短 Content-Length/断线 socket 取消、原生控制容量和 shutdown 顺序，
+   Provider→文件追加丢 IR、旧文档释放及跨层模板遗漏源 pin 方向；实际无语义引脚名/显式覆盖回归锁定。
+
+当前证据（远端 `dc_runs/phase4_live_provider/`）：
+
+| 检查 | 结果 |
+| --- | --- |
+| 客户端/Adapter 聚焦 | 24/24 |
+| 安全代理真实 HTTP | Node/Python 两轮 2/2，C++ 两轮通过；含 env/FD、ps/state/JSONL 无 token、32 MiB、真实 15s、取消/恢复 |
+| 浏览器 API 与自动启动 | 真实 DTO→AnchorLayered→SVG/Canvas；零 `.v` 请求、取消/超时/busy/恢复、旧画布保留、Log 详情及 JSONL 脱敏 |
+| 首轮完整单测 | 3209 通过、1 跳过、0 失败；`wp15_unit_round1.log` |
+| full-node mapped | 47/47、0 违规、默认 `native-layered`（AnchorLayered）；maxLayout 35822ms / maxHeap 812MiB；`wp15_mapped.log` |
+| benchmark | 1024/4096/8192 全部 routed/0 违规；三轮中位 pipeline 786.1/3854.8/10987.5ms；`wp15_benchmark.log` |
+
+最终复验完成：全单测 3220 通过、1 跳过、0 失败；521 模块/1404 边，未解析/越层/环均 0；
+文档 1426 链接、missing=0。原生重新生成前端内嵌资源，完整 CTest 10/10；
+Python/C++ 真实浏览器 API、自动启动、故障恢复、SVG/Canvas、Log/JSONL 均通过。
+Windows 自包含包构建/资源校验/启动冒烟及实际 EXE 的鉴权 Provider RPC 透传通过，ELK 许可保留。
+ZIP SHA-256：`5dd8f6ffbd4b91a17bc02653ae2ae1e37abb88172a660878cb956588f93b6d14`。
+整个 Phase 4 仍未签收。
+
 ## 后续状态
 
-WP-15 客户端/IR/安全代理开发中；WP-13 提交为 `ad2b0c94`。
-WP-16、WP-16b、WP-17、WP-18 保持待实施。不得将已完成的前置基础设施视为整阶段交付。
+WP-15 基线完成；WP-13 为 `ad2b0c94`、WP-14 为 `5e034aa6`。
+WP-16 的 Mock/时序基础与 WP-16b 可选 Yosys 参考实现开发中；完整 UI 矩阵未签收。
+WP-17、WP-18 保持待实施。不得将已完成的前置基础设施视为整阶段交付。

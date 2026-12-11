@@ -1,4 +1,4 @@
-import { hasLoadedDesignSource } from "./appState.js";
+import { hasOpenDesign } from "./appState.js";
 import { createViewHistoryTransaction } from "./viewHistoryTransaction.js";
 import { isEditableInputTarget } from "../ui/quick_input_controller.js";
 import {
@@ -387,7 +387,7 @@ export function createHistoryController({ state, elements, services, refreshComp
         affectedSessionIds: metadata.affectedSessionIds || pendingCommand.affectedSessionIds
       }
       : metadata;
-    if (!hasLoadedDesignSource(state) || !state.currentModule || state.restoringViewHistory) return;
+    if (!hasOpenDesign(state) || !state.currentModule || state.restoringViewHistory) return;
     if (transactions.capture(mergedMetadata)) return;
     if (!mergedMetadata.transactionId) transactions.invalidate();
     const affectedSessionIds = mergedMetadata.affectedSessionIds || (state.compare.active

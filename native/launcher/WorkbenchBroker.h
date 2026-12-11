@@ -12,6 +12,7 @@
 #include <thread>
 
 namespace ngb {
+constexpr size_t defaultWorkbenchIdlePollLimit = 16;
 inline long long WorkbenchNow() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::steady_clock::now().time_since_epoch())
@@ -165,6 +166,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         changed_.notify_all();
     }};
     bool stopping_ = false;
+    size_t maxIdlePolls_;
     std::set<std::string> waitingConnections_;
     WorkbenchFiles files_;
     std::string statePath_, owner_;
@@ -279,9 +281,9 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         const auto connection = page.m_connection;
         const auto subscriptionVersion = events_.SubscriptionVersion();
         const bool changedEvents = page.m_eventGenerations[lane] != subscriptionVersion;
-        // The listener admits 32 clients. At most half may wait idle so commands,
-        // file delivery and normal HTTP requests can still make progress.
-        if (!job && !changedEvents && duration > 0 && waitingConnections_.size() < 16 &&
+        // The listener reserves worker capacity for commands and file delivery;
+        // provider mode lowers this quota to leave room for both event streams.
+        if (!job && !changedEvents && duration > 0 && waitingConnections_.size() < maxIdlePolls_ &&
             waitingConnections_.insert(connection + lane).second) {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(duration);
             try {
@@ -798,15 +800,24 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
     const std::string m_pair = WorkbenchToken();
     WorkbenchEvents &Events() { return events_; }
     WorkbenchBroker(WorkbenchFiles files, std::string statePath, std::string owner,
-                    long long (*now)() = WorkbenchNow)
-        : files_(std::move(files)), statePath_(std::move(statePath)), owner_(std::move(owner)), now_(now) {}
-    void BeginShutdown() {
-        events_.Close();
+                    long long (*now)() = WorkbenchNow, size_t maxIdlePolls = defaultWorkbenchIdlePollLimit)
+        : maxIdlePolls_(maxIdlePolls), files_(std::move(files)), statePath_(std::move(statePath)), owner_(std::move(owner)), now_(now) {
+        if (!maxIdlePolls_ || maxIdlePolls_ > defaultWorkbenchIdlePollLimit)
+            throw WorkbenchError("INVALID_ARGUMENT","Invalid idle workbench poll quota");
+    }
+    size_t WaitingPollCount() {
         std::lock_guard<std::mutex> lock(mutex_);
-        stopping_ = true;
-        for (auto &entry : pages_)
-            if (entry.second.m_online)
-                Disconnect(entry.second);
+        return waitingConnections_.size();
+    }
+    void BeginShutdown() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+            for (auto &entry : pages_)
+                if (entry.second.m_online)
+                    Disconnect(entry.second);
+        }
+        events_.Close();
     }
     bool HasPendingFileWork() {
         std::lock_guard<std::mutex> lock(mutex_);

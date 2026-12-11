@@ -356,4 +356,29 @@ Tcl JSON 解码将 null 表示为空字符串。总线区间保留在 ObjectRef 
 调用时返回 `NGB EVENT_SESSION_REQUIRED`，可继续使用既有 `selection get`。
 回调抛错不会阻塞 Shell 或重连；断线及回调错误有界去重，`OffSelection` 释放句柄。
 
+## Live Provider 接入（开发分支）
+
+启动器支持可选 `--provider http://127.0.0.1:<port>`，或 IPv6 字面地址 `http://[::1]:<port>`。
+上游凭证由 `NGB_PROVIDER_TOKEN` 环境变量或继承的 `--provider-token-fd N` 提供；
+不接受明文 `--provider-token`，也不把凭证放到 URL、state、浏览器配置或日志。
+启用后打开的页面带公开布尔参数 `provider=1`，使用现有配对会话访问本地代理。
+
+Provider 需实现[公共数据契约](../design/live_data_provider_contract_v1.md)，固定上游路径为 `/rpc`、`/events`。
+本地 `/api/provider/config`、`/api/provider/rpc`、`/api/provider/events` 都要求配对 Bearer、回环与同源校验。
+代理不解析网表，不跟随重定向；每次 RPC 限 32 MiB/15s，最多 8 个并发查询。
+前端独立校验 DTO、响应 ID、设计/版本/模块/实例路径，并在取消时发送 `design.cancelRequest`。
+
+当前启动基线有界加载模块定义快照（最多 256 个模块，累计 JSON 值/记录/文本预算见源码策略），
+直接转换为不可变 Netlist IR，不生成 Verilog。Provider 原始引脚方向经共享图和层次模板边界消费，
+显式用户方向覆盖仍优先。查询失败、busy、取消或过期结果保留已显示文档；
+错误详情保留安全调用栈与上下文，不导出损坏 JSON 的正文片段。
+
+Provider 文档有页面内导航历史，但没有可离线恢复的源文本，因此不伪造 Session 源文件。
+普通文件替换仍可用；向当前 Provider 快照追加文件或合并至 Compare 侧会返回
+`provider.mixed-source-append`，保留原状态。跨版本源合并、懒层次查询、远程局部子图及实时刷新继续按后续工作包接入。
+
+维护验证入口为 `npm run test:provider-security` 和 `npm run test:provider-browser`；
+前者可通过 `NGB_NATIVE_BINARY` 加入原生启动器，后者需现有 Playwright/Chrome 测试环境。
+这些可选开发依赖不进入运行时或离线发布包。
+
 > 下一章：[9. Process Log、终端日志、推荐工作流与常见问题](09-logging-workflows-and-faq.md)

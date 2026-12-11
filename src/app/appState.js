@@ -15,6 +15,10 @@ export function hasLoadedDesignSource(state) {
   return Boolean(state?.currentSource || state?.sourceFiles?.length);
 }
 
+export function hasOpenDesign(state) {
+  return hasLoadedDesignSource(state) || Boolean(state?.document?.domainId === "netlist" && state.document.model?.modules?.length);
+}
+
 export function createAppState(layoutPolicy) {
   return {
     design: null,

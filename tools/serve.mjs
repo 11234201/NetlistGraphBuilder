@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createTerminalLog } from "./terminal_log.mjs";
 import { formatPromptStartup } from "./workbench_display.mjs";
 import { httpResponses } from "./http_responses.mjs";
+import { createProviderProxy, readProviderToken } from "./provider_proxy.mjs";
 import {
   STARTUP_ENDPOINT,
   buildStartupUrl,
@@ -38,6 +39,7 @@ import { cli, remoteHost, terminal } from "./workbench_terminal.mjs";
 if (process.argv[2] === "cmd") process.exit(await cli(process.argv.slice(3), log));
 let options;
 let startupManifest;
+let providerToken;
 try {
   options = parseLauncherArgs(process.argv.slice(2));
   if (options.help) {
@@ -45,6 +47,7 @@ try {
     process.exit(0);
   }
   startupManifest = await createStartupManifest(options);
+  if (options.providerUrl) providerToken = readProviderToken({tokenFd:options.providerTokenFd});
 } catch (error) {
   log.error("startup.failed", error);
   process.exit(error.exitCode || 1);
@@ -102,7 +105,9 @@ const mimeTypes = new Map([
 ]);
 
 const workbench = await remoteHost(options, log, () => shutdown("control"));
+const providerProxy = createProviderProxy({providerUrl:options.providerUrl,providerToken,browserToken:workbench.pair,log});
 const server = createServer(async (request, response) => {
+  if (await providerProxy.route(request,response)) return;
   if (workbench.events(request, response)) return;
   if (request.url === "/__ngb/workbench") return workbench.route(request,response);
   const requestPath = (request.url || "/").split(/[?#]/, 1)[0];
@@ -176,6 +181,7 @@ let shuttingDown = false;
 function shutdown(reason = "shutdown") {
   if (shuttingDown) return;
   shuttingDown = true;
+  providerProxy.close();
   workbench.stopPolling();
   log.write("info", "server.stopping", "Stopping preview server", { reason });
   if (parentCheck) clearInterval(parentCheck);
@@ -204,6 +210,9 @@ log.write("info", "server.starting", "Starting Netlist Graph Builder preview ser
 server.listen(options.port, host, () => {
   const port = server.address().port;
   const ready = createReadyRecord(port, startupManifest);
+  if (options.providerUrl) {
+    const url=new URL(ready.url);url.searchParams.set("provider","1");ready.url=url.href;
+  }
   const finishStart = async () => {
     try {
       launcherState = makeLauncherState({port,url:ready.url,stateFile:workbench.state});

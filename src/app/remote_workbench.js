@@ -4,6 +4,7 @@ import { errorMessage, sanitizeLogDetails } from "../foundation/log_details.js";
 import { copyBrowserText } from "../platform/browser_clipboard.js";
 import { createServerFilePicker } from "../ui/server_file_picker.js";
 import { createRemoteSelectionEvents } from "./remote_selection_events.js";
+import { createLiveProviderInput } from "./live_provider_input.js";
 
 const pendingStates = new Set(["reading", "queued", "delivered", "executing"]);
 const maxPendingPickerRetries = 64;
@@ -77,6 +78,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   if (hash.has("ngb")) w.history.replaceState(null, "", w.location.pathname + w.location.search);
   const selectionEvents = createRemoteSelectionEvents({ subscribe: subscribeSelections, context,
     publish: event => call("events-publish", {event}), logProcess, windowTarget: w });
+  const liveProvider = createLiveProviderInput({ windowTarget: w, token, importRequests, context, loadText, setStatus, logProcess });
   const label = document.getElementById("remotePageLabel");
   const button = document.getElementById("serverFiles");
   label.hidden = button.hidden = false;
@@ -149,6 +151,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   w.addEventListener("pagehide", () => {
     closing = true;
     selectionEvents.dispose();
+    liveProvider.dispose();
     pickerContinuations.clear();
     void call("leave", {}, true).catch(() => {});
   });
@@ -330,6 +333,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
       await sleep(healthy ? 160 : 1500);
     }
   }
-  if (identity.cancelLane) await Promise.all([receive("work"),receive("cancel")]);
-  else await receive("");
+  const providerReady = liveProvider.start();
+  if (identity.cancelLane) await Promise.all([providerReady,receive("work"),receive("cancel")]);
+  else await Promise.all([providerReady,receive("")]);
 }

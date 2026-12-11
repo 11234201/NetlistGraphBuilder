@@ -12,10 +12,11 @@ import { projectConstantDrivers } from "./constant_driver_projection.js";
 import { findGraphNetEdges, resolveGraphSignalRange } from "./graph_object_refs.js";
 import { preserveAliasDriverAmbiguity } from "./reconvergence_scope.js";
 import { createHierarchyOverview, hierarchyOverviewSubmoduleCount } from "./hierarchy_overview.js";
+import { mergeProviderGraphOverrides } from "./provider_ir_adapter.js";
 
 export function buildWorkspaceGraph(module, options = {}) {
   const graph = buildSchematicGraph(module, {
-    overrides: options.graphOverrides,
+    overrides: mergeProviderGraphOverrides(module, options.graphOverrides),
     moduleLibrary: options.moduleLibrary || [],
     cellLibrary: options.cellLibrary,
     cellConfig: options.cellConfig,

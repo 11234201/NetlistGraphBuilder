@@ -24,6 +24,7 @@ from workbench_server_files import WorkbenchFiles, canonical, inside, opened_pat
 from workbench_service import WorkbenchService
 from workbench_transport import BrowserServer, ControlEndpoint, control_call, handle_post
 from http_responses import RESPONSES
+from provider_proxy import ProviderProxy, ProviderProxyError, parse_provider_endpoint, read_provider_token
 
 WINDOWS_PACKAGE = os.name == "nt" and os.environ.get("NGB_WINDOWS_PACKAGE_RUNTIME") == "1"
 LOG = TerminalLog("windows" if WINDOWS_PACKAGE else "python")
@@ -54,6 +55,8 @@ class PreviewHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         self._response_started = False
         try:
+            if self.server.provider.route(self):
+                return
             if self.server.events.route(self):
                 return
             if self.path.split("?", 1)[0] == STARTUP_ENDPOINT:
@@ -83,6 +86,8 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         super().send_response(code, message)
 
     def do_POST(self):
+        if self.server.provider.route(self):
+            return
         handle_post(self)
 
     def translate_path(self, path):
@@ -151,6 +156,8 @@ def bounded_integer(minimum, maximum):
 
 def parse_args(argv):
     arguments = list(argv)
+    if any(arg == "--provider-token" or arg.startswith("--provider-token=") for arg in arguments):
+        raise ProviderProxyError("provider.invalid-token-argument", "Use NGB_PROVIDER_TOKEN or --provider-token-fd for provider credentials", 400)
     command = "start"
     if arguments and arguments[0] in ("start", "stop", "status"):
         command = arguments.pop(0)
@@ -165,6 +172,8 @@ def parse_args(argv):
     parser.add_argument("--fanin-depth", type=bounded_integer(0, 99), dest="fanin_depth")
     parser.add_argument("--fanout-depth", type=bounded_integer(0, 99), dest="fanout_depth")
     parser.add_argument("--port", type=bounded_integer(0, 65535), default=os.environ.get("PORT", "4173"))
+    parser.add_argument("--provider")
+    parser.add_argument("--provider-token-fd", dest="provider_token_fd")
     parser.add_argument("--browse-root",dest="roots",action="append",default=[],
                         help="restrict server file browsing to this directory (repeatable; default: current user filesystem access)")
     interactive = parser.add_mutually_exclusive_group()
@@ -183,6 +192,10 @@ def parse_args(argv):
         args.state_file = os.path.abspath(args.state_file)
     if args.replace_existing and not args.state_file:
         raise ValueError("--replace requires --state-file")
+    if args.provider:
+        parse_provider_endpoint(args.provider)
+    if args.provider_token_fd is not None and not args.provider:
+        raise ProviderProxyError("provider.invalid-token-fd", "--provider-token-fd requires --provider", 400)
     return args
 
 
@@ -395,6 +408,7 @@ def main(argv=None):
                 print(json.dumps(state, ensure_ascii=False, separators=(",", ":")))
             print("status={}".format(status))
             return 1 if status == "running" else 0
+        provider_token = read_provider_token(token_fd=args.provider_token_fd) if args.provider else None
         manifest = create_manifest(args)
         parent_pid = os.getppid()
         caller_pid = parent_pid
@@ -426,7 +440,7 @@ def main(argv=None):
                 if process_exists(state["pid"]):
                     raise ValueError("A Netlist Graph Builder session is already running for state file: {}".format(args.state_file))
                 remove_owned_state(state)
-    except ValueError as error:
+    except (ValueError, ProviderProxyError) as error:
         LOG.write("error", "startup.failed", str(error), error=error)
         return 2
     PreviewHandler.startup_json = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"))
@@ -446,6 +460,8 @@ def main(argv=None):
     has_startup = bool(manifest["inputs"] or manifest["target"])
     actual_port = server.server_address[1]
     url = "http://{}:{}/{}".format(HOST, actual_port, "?startup=1" if has_startup else "")
+    if args.provider:
+        url += ("&" if has_startup else "?") + "provider=1"
     ready = {
         "event": "ready", "host": HOST, "port": actual_port, "url": url,
         "startup": {
@@ -464,6 +480,7 @@ def main(argv=None):
     try:
         server.files = WorkbenchFiles(args.roots, state["stateFile"], temporary.name, LOG)
         service = WorkbenchService(grammar,server.files,LOG)
+        server.provider = ProviderProxy(args.provider, provider_token, service.pair, LOG)
         def dispatch(body, admin):
             if admin and isinstance(body,dict) and body.get("version") == 1:
                 if body.get("op") == "identity":
@@ -526,6 +543,7 @@ def main(argv=None):
         RUNNING = False
     finally:
         LOG.write("info", "server.stopping", "Stopping preview server", reason=stop_reason[0])
+        server.provider.close()
         service.close()
         server.server_close()
         endpoint.close()

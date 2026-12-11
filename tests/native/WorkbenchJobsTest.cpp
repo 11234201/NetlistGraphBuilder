@@ -175,6 +175,34 @@ int main(int argc, char **argv) {
         auto broker = std::make_shared<ngb::WorkbenchBroker>(
             ngb::WorkbenchFiles({root.string()}, root / "state", root / "private", root / "logs"),
             (root / "state").string(), "test", +[] { return now.load(); });
+        {
+            auto bounded = std::make_shared<ngb::WorkbenchBroker>(
+                ngb::WorkbenchFiles({root.string()}, root / "state", root / "private", root / "logs"),
+                (root / "state").string(),"provider-capacity",+[] { return now.load(); },8);
+            std::vector<std::future<bool>> polls;
+            for (int index = 0; index < 8; ++index) {
+                auto identity = bounded->Handle({{"op","join"},{"version",1},{"token",bounded->m_pair}},false);
+                polls.push_back(std::async(std::launch::async,[bounded,identity] {
+                    auto request = identity;
+                    request.update(Json{{"op","poll"},{"version",1},{"lane","work"},{"waitMs",5000}});
+                    try { bounded->Handle(request,false); }
+                    catch (const ngb::WorkbenchError &error) { return error.m_code == "PAGE_UNAVAILABLE"; }
+                    return false;
+                }));
+            }
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+            while (bounded->WaitingPollCount() != 8 && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+            Require(bounded->WaitingPollCount() == 8,"Provider idle poll quota did not admit its eight reserved waiters");
+            auto ninth = bounded->Handle({{"op","join"},{"version",1},{"token",bounded->m_pair}},false);
+            ninth.update(Json{{"op","poll"},{"version",1},{"lane","work"},{"waitMs",5000}});
+            const auto before = std::chrono::steady_clock::now();
+            Require(!bounded->Handle(ninth,false).contains("job") &&
+                std::chrono::steady_clock::now() - before < std::chrono::milliseconds(200),
+                "A ninth idle poll must return immediately and preserve control worker capacity");
+            bounded->BeginShutdown();
+            for (auto &poll : polls) Require(poll.get(),"Shutdown must cancel every capacity-limited idle poll");
+            Require(!bounded->WaitingPollCount(),"Cancelled capacity-limited polls leaked their quota");
+        }
         auto join = [&] { return broker->Handle({{"op","join"},{"version",1},{"token",broker->m_pair}}, false); };
         auto a = join(), b = join();
         auto page = [&](const Json &identity, const std::string &op, Json fields = Json::object()) {

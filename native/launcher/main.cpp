@@ -3,6 +3,7 @@
 #include "ProcessGuard.h"
 #include "WorkbenchTransport.h"
 #include "TerminalLog.h"
+#include "ProviderProxy.h"
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -33,6 +34,7 @@
 namespace {
 
 const char* kStartupEndpoint = "/__ngb_startup__.json";
+constexpr size_t providerWorkbenchIdlePollLimit = 8;
 volatile std::sig_atomic_t g_stopRequested = 0;
 thread_local std::string requestMethod;
 thread_local std::string requestPath;
@@ -57,6 +59,8 @@ struct StartOptions {
     std::string focus;
     int faninDepth = -1;
     int fanoutDepth = -1;
+    std::string m_providerUrl;
+    int m_providerTokenFd = -1;
 };
 
 struct StateRecord {
@@ -72,6 +76,7 @@ struct StateRecord {
 struct ServerContext {
     std::string startupJson;
     std::shared_ptr<ngb::WorkbenchBroker> workbench;
+    std::shared_ptr<ngb::ProviderProxy> m_provider;
     std::atomic<int> m_activeClients{0};
 };
 
@@ -722,6 +727,13 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
     request >> method >> target >> version;
     requestMethod = method;
     requestPath = target.substr(0, target.find_first_of("?#"));
+    if (!admin && ngb::ProviderProxy::Matches(target)) {
+        int status = 0;
+        context->m_provider->Route(descriptor,method,target,header,context->workbench->m_pair,&status);
+        if (status) ngb::TerminalLog::Instance().Request(method,requestPath,status);
+        close(descriptor);
+        return;
+    }
     if (!admin && requestPath == "/api/workbench/events") {
         ServeWorkbenchEvents(descriptor,context,method,target,header);
         return;
@@ -852,6 +864,8 @@ void printUsage(const char* command) {
         << "  --port <0-65535>       localhost port; 0 selects an idle port\n"
         << "  --state-file <path>    managed session state file\n"
         << "  --browse-root <dir>    restrict server file picker roots (repeatable; default: user-accessible filesystem)\n"
+        << "  --provider <url>       loopback HTTP data provider (token from NGB_PROVIDER_TOKEN)\n"
+        << "  --provider-token-fd <fd> read provider token from an inherited descriptor\n"
         << "  --[no-]interactive     enable or disable the command prompt (default: TTY)\n"
         << "  --replace              stop the verified session in state-file first\n"
         << "  --parent-death         stop when the launching EDA process exits\n"
@@ -912,6 +926,15 @@ bool parseStartOptions(int argc, char** argv, int first, StartOptions* options, 
         } else if (argument == "--browse-root") {
             if (!requireValue(argc,argv,&index,&value,error)) return false;
             options->browseRoots.push_back(absolutePath(value));
+        } else if (argument == "--provider") {
+            if (!options->m_providerUrl.empty()) { *error = "Repeated --provider"; return false; }
+            if (!requireValue(argc,argv,&index,&options->m_providerUrl,error)) return false;
+        } else if (argument == "--provider-token-fd") {
+            if (options->m_providerTokenFd >= 0) { *error = "Repeated --provider-token-fd"; return false; }
+            if (!requireValue(argc,argv,&index,&value,error) || !parseInteger(value,0,2147483647,&options->m_providerTokenFd)) {
+                *error = "--provider-token-fd requires a valid file descriptor";
+                return false;
+            }
         } else if (argument == "--interactive" || argument == "--no-interactive") {
             options->interactive = argument == "--interactive";
         } else if (argument == "--open") {
@@ -969,6 +992,30 @@ bool parseStartOptions(int argc, char** argv, int first, StartOptions* options, 
 }
 
 int runStart(const StartOptions& options) {
+    const auto providerDetails = [](const ngb::ProviderProxyError &failure, const std::string &operation) {
+        ngb::Json original = {{"name","ProviderProxyError"},{"code",failure.m_code},{"message",failure.what()}};
+        if (failure.m_errorNumber) original["cause"] = {{"name","SystemError"},{"code",failure.m_errorNumber},
+            {"message",std::strerror(failure.m_errorNumber)}};
+        return ngb::Json{{"operation",operation},{"code",failure.m_code},{"error",std::move(original)}};
+    };
+    std::shared_ptr<ngb::ProviderProxy> provider;
+    try {
+        const auto endpoint = ngb::ProviderEndpoint::Parse(options.m_providerUrl);
+        if (!endpoint.m_enabled && options.m_providerTokenFd >= 0)
+            throw ngb::ProviderProxyError("provider.invalid-token-fd","--provider-token-fd requires --provider");
+        auto token = endpoint.m_enabled ? ngb::ProviderProxy::ReadToken(options.m_providerTokenFd) : std::string();
+        provider = std::make_shared<ngb::ProviderProxy>(options.m_providerUrl,std::move(token),ngb::ProviderProxyPolicy{},
+            [providerDetails](const ngb::ProviderProxyError &failure,const std::string &path) {
+                auto details = providerDetails(failure,"provider.request");
+                details["path"] = path;
+                ngb::TerminalLog::Instance().Write(failure.m_code == "provider.busy" ? "warning" : "error",
+                    "provider.request-failed","Provider proxy request failed",details.dump(),false);
+            });
+    } catch (const ngb::ProviderProxyError &failure) {
+        ngb::TerminalLog::Instance().Write("error","provider.start-failed","Provider configuration rejected",
+            providerDetails(failure,"provider.start").dump());
+        return 2;
+    }
     bool hasStartup = false;
     std::string error;
     const std::string startupJson = createStartupManifest(options, &hasStartup, &error);
@@ -1008,6 +1055,7 @@ int runStart(const StartOptions& options) {
     state.pid = static_cast<int>(getpid());
     state.port = actualPort;
     state.url = buildUrl(actualPort, hasStartup);
+    if (provider->Enabled()) state.url += (state.url.find('?') == std::string::npos ? "?" : "&") + std::string("provider=1");
     ngb::WorkbenchEndpoint endpoint;
     state.stateFile = options.stateFile.empty() ? endpoint.Directory()+"/state.json" : options.stateFile;
     state.control = endpoint.Path();
@@ -1017,7 +1065,8 @@ int runStart(const StartOptions& options) {
         state.owner = ngb::WorkbenchToken();
         broker = std::make_shared<ngb::WorkbenchBroker>(
             ngb::WorkbenchFiles(options.browseRoots, state.stateFile, endpoint.Directory(), logs),
-            state.stateFile, state.owner);
+            state.stateFile, state.owner,ngb::WorkbenchNow,
+            provider->Enabled() ? providerWorkbenchIdlePollLimit : ngb::defaultWorkbenchIdlePollLimit);
     } catch (const ngb::WorkbenchError& startupError) {
         close(listener);
         const ngb::Json details = {{"operation", "server.start"}, {"stage", "initialize"},
@@ -1061,11 +1110,13 @@ int runStart(const StartOptions& options) {
     const std::shared_ptr<ServerContext> context(new ServerContext);
     context->startupJson = startupJson;
     context->workbench = broker;
+    context->m_provider = provider;
     for (;;) {
         if (g_stopRequested && listener >= 0) {
             close(listener);
             listener = -1;
             broker->BeginShutdown();
+            provider->Close();
         }
         // Keep the private endpoint available for process identity checks while
         // existing reads unwind and an acknowledged export completes atomically.
@@ -1155,6 +1206,14 @@ int runStatus(const std::string& statePath) {
 }
 
 int runCommand(int argc, char** argv) {
+    for (int index = 1; index < argc; ++index) {
+        const std::string argument = argv[index];
+        if (argument == "--provider-token" || argument.rfind("--provider-token=",0) == 0) {
+            ngb::TerminalLog::Instance().Write("error","provider.start-failed","Use NGB_PROVIDER_TOKEN or --provider-token-fd",
+                "{\"operation\":\"provider.start\",\"code\":\"provider.invalid-token\",\"error\":{\"name\":\"ProviderProxyError\",\"message\":\"Plaintext provider token arguments are forbidden\"}}");
+            return 2;
+        }
+    }
     if (argc < 2) {
         printUsage(argv[0]);
         return 2;

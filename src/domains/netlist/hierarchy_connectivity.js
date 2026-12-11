@@ -9,6 +9,7 @@ import { evidencedDirection, resolveGraphOperator } from "../../netlist/graph_op
 import { isWritableSignalSequence } from "../../netlist/connection_sequences.js";
 
 import { resolveCellPinFormalWidth, resolveCellSemantics } from "../../infer/cell_semantics.js";
+import { mergeProviderGraphOverrides } from "./provider_ir_adapter.js";
 
 export const DEFAULT_HIERARCHY_CONE_LIMITS = Object.freeze({
   faninDepth: 3,
@@ -235,6 +236,7 @@ function refreshTemplateRegistry(templates, options = {}) {
 }
 
 export function createModuleConnectivityTemplate(module, moduleByName = new Map(), options = {}, sameSourceMap = null) {
+  const graphOverrides = mergeProviderGraphOverrides(module, options.graphOverrides);
   const sourceModule = module;
   const parameterEnvironment = options.parameterEnvironment || createModuleParameterEnvironment(module);
   let prepared = prepareHierarchyResolvers(module, moduleByName, options, sameSourceMap, parameterEnvironment);
@@ -249,7 +251,7 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
   const operatorProfiles = options.operatorProfiles || options.cellConfig?.operatorProfiles;
   const getSemantics = cell => cell.expressionOperator ? expressionCellSemantics(cell) : resolveCellSemantics(cell, {
     ...options, moduleDefinition: childBindings.get(cell)?.module || null, netRanges,
-    getPinWidth: pin => resolver.getPinWidth(pin), overrides: options.graphOverrides?.cellPinDirections?.[cell.instance] || {}
+    getPinWidth: pin => resolver.getPinWidth(pin), overrides: graphOverrides?.cellPinDirections?.[cell.instance] || {}
   });
   const lowered = lowerGraphExpressions(module, { resolver,
     resolveInput(cell, pin) {

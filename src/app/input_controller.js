@@ -22,6 +22,7 @@ import { writeTimingLog } from "./timing_match_log.js";
 import { remapHistoryAfterAppend } from "./viewHistory.js";
 import { restoreSessionCameraAndRouting, restoreSessionNavigation } from "./session_view_restore.js";
 import { resolveImportedWorkspacePolicy, assertCurrentImport } from "./netlist_workspace_policy.js";
+import { prepareProviderDocument, preparedDesignSources, providerInputIdentity, installInputDocument, assertProviderFileMerge } from "./prepared_design_input.js";
 
 function formatImportedTimingCount({ instanceCount, pathCount }) {
   return `${instanceCount} instance(s)${pathCount ? ` · ${pathCount} critical path(s)` : ""}`;
@@ -116,7 +117,8 @@ export function createInputController({ state, elements, services, restoreCompar
     const compareSide = options.compareSide || null;
     if (signal?.aborted) return Promise.reject(createStartupCancellationError("Input cancelled"));
     if (kind === "netlist") {
-      return loadDesign(text, label, null, { signal, append, compareSide, onDesignParsed: options.onDesignParsed }).then(() => kind);
+      return loadDesign(text, label, null, { signal, append, compareSide, onDesignParsed: options.onDesignParsed,
+        preparedDocument: options.preparedDocument }).then(() => kind);
     }
     if (kind === "golden") {
       return Promise.resolve(services.loadLayoutGolden(getLayoutGoldenState(text), label)).then(() => kind);
@@ -200,11 +202,11 @@ export function createInputController({ state, elements, services, restoreCompar
     writeProcessLogSafely(services.logProcess, level, phase, message, details);
   }
 
-  function loadDesign(source, label, restore = null, { signal, append = false, compareSide = null, onDesignParsed, archiveRestore = false } = {}) {
+  function loadDesign(source, label, restore = null, { signal, append = false, compareSide = null, onDesignParsed, archiveRestore = false, preparedDocument = null } = {}) {
     assertCurrentImport(signal);
     emitImportLog("info", "import", `Loading design ${label}`);
     const { nextSourceFiles, restoreMulti, canAppend, effectiveLabel } =
-      prepareDesignSources(state, source, label, restore, append, compareSide);
+      preparedDocument ? preparedDesignSources(label) : prepareDesignSources(state, source, label, restore, append, compareSide);
     const revision = (state.document?.sourceRevision || 0) + 1;
 
     function reportRestoreFailure(error) {
@@ -215,23 +217,26 @@ export function createInputController({ state, elements, services, restoreCompar
     }
     let documentEnvelope;
     try {
-      documentEnvelope = nextSourceFiles.length > 1
+      assertProviderFileMerge(state.document, append, compareSide);
+      documentEnvelope = prepareProviderDocument(preparedDocument, { append, compareSide, source }) || (nextSourceFiles.length > 1
         ? mergeNetlistSources(nextSourceFiles, { documentId: "document:primary", sourceRevision: revision })
-        : importDesignSource(source, { name: label, documentId: "document:primary", sourceRevision: revision });
+        : importDesignSource(source, { name: label, documentId: "document:primary", sourceRevision: revision }));
     } catch (error) {
+      const providerFailure = readErrorField(error, "code")?.startsWith("provider.");
       if (restoreMulti) reportRestoreFailure(error);
-      else emitImportLog("error", "parse", `Design parse failed: ${errorMessage(error)}`, {
+      else emitImportLog("error", providerFailure ? "import" : "parse", `Design ${providerFailure ? "import" : "parse"} failed: ${errorMessage(error)}`, {
         operation: canAppend ? "import.merge-netlist" : "import.netlist",
-        code: canAppend ? "netlist.merge-parse-failed" : "netlist.parse-failed",
-        fileName: label, domainId: "netlist", compareSide, append: canAppend, error
+        code: readErrorField(error, "code") || (canAppend ? "netlist.merge-parse-failed" : "netlist.parse-failed"),
+        fileName: label, domainId: "netlist", compareSide, append: canAppend, error,
+        documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision
       });
-      services.setStatus(`Parse failed: ${errorMessage(error)}`);
+      services.setStatus(`${providerFailure ? "Import" : "Parse"} failed: ${errorMessage(error)}`);
       throw error;
     }
 
     try {
       const design = documentEnvelope.model;
-      const restoredModule = findModuleByName(design.modules, restore?.moduleName);
+      const restoredModule = findModuleByName(design.modules, restore?.moduleName || preparedDocument?.model.provider.topModules?.[0]);
       if (restore?.moduleName && !restoredModule) {
         throw new Error(`Startup module not found: ${restore.moduleName}`);
       }
@@ -257,12 +262,11 @@ export function createInputController({ state, elements, services, restoreCompar
 
       if (state.compare.active) services.exitCompareView({ deferSingleRender: true });
       if (state.document?.documentId) services.workspaceJobs.cancelDocument(state.document.documentId);
-      state.document = services.documents.open(documentEnvelope);
-      services.viewSessions.closeByDocument(documentEnvelope.documentId);
+      state.document = installInputDocument(services.documents, services.viewSessions, state.document, documentEnvelope);
       state.design = design;
       state.currentSource = nextSourceFiles.length === 1 ? source : null;
       state.currentSourceLabel = effectiveLabel;
-      state.sourceIdentity = createSourceIdentity(effectiveLabel, sourcePayloadForIdentity(nextSourceFiles, source));
+      state.sourceIdentity = createSourceIdentity(effectiveLabel, preparedDocument ? providerInputIdentity(documentEnvelope) : sourcePayloadForIdentity(nextSourceFiles, source));
       if ((restore?.showPath || restore?.comparePathView) && (restore.pathSourceUnverified || restore.sourceIdentity?.fingerprint !== state.sourceIdentity.fingerprint)) {
         emitImportLog("warning", "persistence", "Source changed; saved Show Path endpoints cleared", {
           operation: "show-path.restore", code: "show-path.source-mismatch", moduleName: restore.moduleName, documentId: state.document.documentId });

@@ -106,6 +106,11 @@ if (NGB_BUILD_TESTS)
     target_include_directories(ngb-workbench-events-test PRIVATE launcher)
     target_link_libraries(ngb-workbench-events-test PRIVATE Threads::Threads)
     add_test(NAME ngb-workbench-events COMMAND ngb-workbench-events-test)
+    add_executable(ngb-provider-proxy-test "${NGB_SOURCE_ROOT}/tests/native/ProviderProxyTest.cpp")
+    target_compile_features(ngb-provider-proxy-test PRIVATE cxx_std_17)
+    target_include_directories(ngb-provider-proxy-test PRIVATE launcher)
+    target_link_libraries(ngb-provider-proxy-test PRIVATE Threads::Threads)
+    add_test(NAME ngb-provider-proxy COMMAND ngb-provider-proxy-test)
     add_test(
         NAME ngb-help
         COMMAND ngb --help)

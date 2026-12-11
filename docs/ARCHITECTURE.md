@@ -296,6 +296,23 @@ Node/Python/C++ 的 `/api/workbench/events` 复用配对 token 和回环/同源�
 去重隔离到文档/版本/侧别，旧任务与页面关闭不污染新文档。宿主拒绝和连接写失败归各自传输边界，
 不保留事件正文或凭证。Tcl 使用原生非阻塞 socket/fileevent，回调异常独立于连接失败。
 
+### Live Provider 数据面
+
+`contracts/data_provider.js` 定义只读 DTO/JSON-RPC 及有界校验；`platform/provider_client.js` 拥有
+请求身份、取消、超时、版本/作用域校验和单次失败诊断。损坏 JSON 的原始 SyntaxError 向调用者传播，
+日志仅保存不带响应正文的安全错误快照；`wasProviderRequestReported` 避免外层重复归因。
+Node/Python/C++ 仅按固定 `/rpc`、`/events` 做回环鉴权字节代理，不解析网表，凭证不进入浏览器。
+原生启用 Provider 时预留控制容量，将空闲 page poll 配额从 16 调为 8，普通模式保持原配额。
+
+`application/provider_document_loader.js` 管理初始有界快照，领域 Adapter 直接生成 Module/DocumentEnvelope。
+`live_provider_input.js` 使用同一 ImportRequest，成功后经显式 `preparedDocument` 能力进入既有导入边界；
+文件/文本/Session 路径无法借此反序列化任意内存文档。Provider 文档没有伪造的源文本，导航历史与
+源文件持久化分别判断；普通文件的混合来源追加明确失败。新文档接受后释放旧文档及其会话。
+
+源方向事实保存在不可变 Module 的 `providerGraphOverrides`，在共享图构造及层次模板拥有边界合并；
+显式用户覆盖优先，源事实不写入 Session 手工编辑，也不会开启 Debug。Parser、布局和通用渲染继续不理解 Provider DTO。
+完整规范和聚焦验证见[Live Provider Contract v1](design/live_data_provider_contract_v1.md)。
+
 Pin 穿墙从 occurrence 的连接模板解析实际端口位映射。Single 与 Compare 先用目标参数环境构建候选画布，再提交模块、occurrence、选区和视口。Compare 两侧各自保存 occurrence，导航保留另一侧画布和隐藏的 Single 工作区。目标未验证或候选失败时保留当前模块，导航边界负责结构化日志。
 
 ### Net 布线排除覆盖
