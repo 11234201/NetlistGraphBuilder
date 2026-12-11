@@ -179,11 +179,22 @@ void Provider::CancelAll() {
     for (const auto& entry : requests_) entry.second->store(true, std::memory_order_relaxed);
 }
 Json Provider::Handle(const Json& request) {
+    return HandleRequest(request, nullptr);
+}
+std::string Provider::HandleEncoded(const Json& request) {
+    std::string encoded;
+    auto response = HandleRequest(request, &encoded);
+    // Error/early control responses are small owned envelopes. Successful read
+    // encoding happens inside HandleRequest while cancellation is registered.
+    return encoded.empty() ? response.Dump() : std::move(encoded);
+}
+Json Provider::HandleRequest(const Json& request, std::string* encoded) {
     Json id = nullptr;
     Json context = Json::Object{};
     std::string method;
     RequestCancelToken token;
     std::vector<std::string> registered;
+    bool encoding = false;
     const auto cleanup = [&] {
         std::lock_guard<std::mutex> lock(requestMutex_);
         for (const auto& key : registered) { auto found = requests_.find(key); if (found != requests_.end() && found->second == token) requests_.erase(found); }
@@ -233,17 +244,30 @@ Json Provider::Handle(const Json& request) {
             for (const auto& key : keys) if (requests_.count(key)) throw ProviderError("PROVIDER_BUSY", "Request identity is already active", "Provider::Handle");
             for (const auto& key : keys) requests_.emplace(key, token);
         }
-        auto result = Dispatch(method, params, token); CheckCancelled(token); cleanup();
-        // cleanup shares the cancellation mutex. A cancel accepted before its
-        // erase must win; a later cancel correctly reports no active request.
-        CheckCancelled(token);
+        ModuleProjection projection;
+        auto result = Dispatch(method, params, token, encoded ? &projection : nullptr); CheckCancelled(token);
         // std::map's initializer_list copies const elements, even when a value
         // was spelled std::move. Emplace the large result to avoid an implicit
         // uncancellable full DTO copy at the RPC envelope boundary.
         Json::Object response;
         response.emplace("jsonrpc", "2.0"); response.emplace("id", id); response.emplace("result", std::move(result));
+        if (encoded) {
+            encoding = true;
+            const auto checkpoint = [&] { CheckCancelled(token); };
+            const Json envelope(std::move(response));
+            *encoded = projection.m_module
+                ? Json::DumpWithObjectFieldProjection(envelope, "result", *projection.m_module, projection.m_scopeOverrides, checkpoint)
+                : envelope.Dump(checkpoint);
+            encoding = false;
+        }
+        cleanup();
+        // cleanup shares the cancellation mutex. A cancel accepted before its
+        // erase must win; a later cancel correctly reports no active request.
+        CheckCancelled(token);
+        if (encoded) return nullptr;
         return response;
     } catch (const ProviderError& error) {
+        if (encoded) encoded->clear();
         const auto original = std::current_exception(); cleanup();
         const int code = ErrorCode(error.m_code);
         const auto symbol = code == -32603 ? std::string() : error.m_code;
@@ -251,10 +275,18 @@ Json Provider::Handle(const Json& request) {
         // Only fixed implementation messages are ProviderError messages.
         return ErrorResponse(id, code, code == -32603 ? "Provider request failed" : error.what(), symbol);
     } catch (const std::invalid_argument&) {
+        if (encoded) encoded->clear();
         const auto original = std::current_exception(); cleanup();
+        if (encoding) {
+            // Preserve the actual encoder exception at the request owner, with
+            // its original ID/scope. Do not wrap it as a new ProviderError.
+            Diagnostic(method, id, context, "provider.response-budget", "Response cannot be encoded within transport bounds", original, true);
+            return ErrorResponse(id, -32007, "Response cannot be encoded within transport bounds", "BUDGET_EXCEEDED");
+        }
         Diagnostic(method, id, context, "provider.invalid-params", "Invalid provider request parameters", original, true);
         return ErrorResponse(id, -32602, "Invalid provider request parameters");
     } catch (...) {
+        if (encoded) encoded->clear();
         const auto original = std::current_exception(); cleanup();
         Diagnostic(method, id, context, "provider.internal-failed", "Provider request failed", original, false);
         return ErrorResponse(id, -32603, "Provider request failed");
@@ -273,7 +305,7 @@ void Provider::Diagnostic(const std::string& method, const Json& id, const Json&
         sink(Json::Object{{"timestamp", UtcNow()}, {"level", warning ? "warning" : "error"}, {"phase", "provider"}, {"message", message}, {"details", details}}, error);
     } catch (...) { /* A diagnostic sink cannot mask the owned failure. */ }
 }
-Json Provider::Dispatch(const std::string& method, const Json& params, const RequestCancelToken& token) {
+Json Provider::Dispatch(const std::string& method, const Json& params, const RequestCancelToken& token, ModuleProjection* projection) {
     CheckCancelled(token);
     if (method == "provider.getCapabilities") {
         Fields(params, {});
@@ -317,6 +349,16 @@ Json Provider::Dispatch(const std::string& method, const Json& params, const Req
     const auto snapshot = catalog_.Acquire(std::uint64_t(params.At("revision").AsInt()));
     if (params.At("designId").AsString() != snapshot->m_designId) throw ProviderError("OBJECT_NOT_FOUND", "Unknown design identity", "Provider::Dispatch");
     if (method == "design.getHierarchy") return Hierarchy(*snapshot, params, token);
+    if (projection && method == "design.getModuleGraph" && params.At("includeLeafCells").AsBool()) {
+        ValidateModuleScope(*snapshot, params); CheckCancelled(token);
+        // Pin the exact immutable revision through the full encoding. Only
+        // scope fields change; the source DTO and its nested values stay const.
+        projection->m_snapshot = snapshot;
+        projection->m_module = &snapshot->m_modules.at(params.At("moduleName").AsString());
+        projection->m_scopeOverrides.emplace("occurrencePath", CopyJsonChecked(params.At("occurrencePath"), token));
+        if (params.Contains("rootModuleName")) projection->m_scopeOverrides.emplace("rootModuleName", params.At("rootModuleName"));
+        return nullptr;
+    }
     auto module = ScopedModule(*snapshot, params, token); CheckCancelled(token);
     if (method == "design.getModuleGraph") {
         if (!params.At("includeLeafCells").AsBool()) {

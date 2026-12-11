@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | YPF-00 | 固定源码、原基准与失败证据，分解准备/复制/编码/发送成本 | 新远端隔离副本；原 Overview 50ms 和原公平 benchmark 不变；profile/原始日志可复现 | completed |
 | YPF-01 | 消除低访问预算 Overview 的无关全量准备，保持源图与查询语义 | 原 `hierarchy_overview.test.js` 原50ms断言通过；完整 npm 原阈值通过；排列/预算/原诊断/取消不回归；必要映射/基准/浏览器与发布验证 | planned |
-| YPF-02 | 根据真实1024单元 DTO profile 优化 C++ 数据面重复工作 | 零第三方依赖；DTO/作用域/版本/字节预算/不可变快照/取消与失败日志不变；既有 CTest/sanitizer/真实 Yosys/UI 通过 | planned |
+| YPF-02 | 根据真实1024单元 DTO profile 优化 C++ 数据面重复工作 | 零第三方依赖；DTO/作用域/版本/字节预算/不可变快照/取消与失败日志不变；既有 CTest/sanitizer/真实 Yosys/UI 通过 | completed |
 | YPF-03 | 在同一原公平基准上连续复验并收口 | 至少5轮连续运行，每轮1024单元、16真实保留版、3预热/20交错样本、同阶段完整DTO对照、查询p50改善严格>50%；全部原始结果保留，不挑选成功轮次 | planned |
 
 每节点完成后两轮检视、修复、复测和本地提交。检视一关注拥有边界/算法/语义/复杂度；检视二关注失败路径/并发/取消/内存/回归。变更确有触发时补原 owning boundary 回归，不为低影响文档或纯镜像逻辑堆测试。
@@ -34,3 +34,12 @@
 - 从真实 C++ Provider 抓取1024cell/3,150,711bytes DTO，独立 `QueryProfile.cpp` 在新目录16满版本、3预热/20次测得 p50：ScopedModule copy23.53ms、Handle24.57ms、Dump32.06ms、释放12.42ms、完整socket收包88.02ms（诊断不含客户端JSON parse）。文件 `dc_runs/profile_module.json`、`query-profile-before.json`；捕获辅助脚本一次路径错误已纠正，不改被测实现。
 - 选择 C++ 窄投影编码：共用验证/登记/Dispatch，借用并pin不可变module，仅覆盖scope字段，编码结束再cleanup，保留完整共享JSON预算/取消/原异常；不用全局COW或无界缓存。
 - Overview 文件在定位期间被另一活跃chat同步修改；本chat暂停写这些源文件，先只读复核并向用户协调所有权，不覆盖或暂存对方变更。C++优化与隔离基线可独立继续。
+
+## YPF-02 实施与复验
+
+- 共享 `HandleRequest`/`Dispatch` 生命周期，HTTP 使用 `HandleEncoded`。完整模块查询只借用 `shared_ptr<const Snapshot>` 固定版本并覆盖 occurrence/root 字段，直接经原 JSON Encoder 生成完整 envelope；不新增 raw JSON 缓存或全局 COW。其它查询保持 owned 模型，原 `Handle` API 不变。
+- 借用编码保留全部 values/depth/UTF-16/bytes 预算、转义与 forbidden-key 校验；token/版本句柄活到编码结束，清理后再确认取消；原编码异常在 Provider owner 一次记录、保留 RPC id，不重复 HTTP error。
+- 两轮独立代码检视及 root 复核无未解决问题。新增 EncodedQueryTests 验证逐字节/Parse等价、scope隔离、源不变、四预算、淘汰句柄和在途取消；HttpTests 核对原异常及 exactly-once 归属。
+- Release 4/4（3.76s）、ASan/UBSan 4/4（26.28s）、TSan 4/4（79.06s），零编译警告。真实综合/全部RPC/50路混合并发及完整浏览器通过（`run-dCzc0g`：Pin、SVG/Canvas、真busy/stale、Log/JSONL38rows/secret0）。
+- 相同真实 DTO 分段 profile：原 owned Handle/Dump/free 约24.57/32.06/12.42ms；候选 HandleEncoded34.92ms（仍含完整编码），socket完整收包88.02→35.89ms。这些诊断数字不替代原 HTTP→客户端JSONparse的五轮公平验收。
+- 候选已冻结；YPF-03 严格5轮正在运行，必须每轮均>50%才签收，不预写成功。

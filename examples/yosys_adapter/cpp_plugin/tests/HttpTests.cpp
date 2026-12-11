@@ -117,17 +117,26 @@ void CheckEncodingBudget() {
     ngb::Provider provider(catalog);
     ngb::LoopbackHttpServer server(provider, catalog, Token);
     std::atomic<bool> diagnosticValid{false};
-    server.SetDiagnosticSink([&](const ngb::Json& record, std::exception_ptr error) {
+    std::atomic<unsigned> diagnosticCount{0};
+    const auto sink = [&](const ngb::Json& record, std::exception_ptr error) {
+        diagnosticCount.fetch_add(1);
+        bool originalEncoderError = false;
+        try { if (error) std::rethrow_exception(error); }
+        catch (const std::invalid_argument&) { originalEncoderError = true; }
+        catch (...) {}
         diagnosticValid.store(error && record.At("level").AsString() == "warning" &&
-            record.At("details").At("operation").AsString() == "provider.http.encode" &&
+            originalEncoderError && record.At("details").At("operation").AsString() == "provider.request" &&
             record.At("details").At("code").AsString() == "provider.response-budget" &&
             record.At("details").At("documentRevision").AsInt() == 1 &&
             record.Dump().find(Token) == std::string::npos);
         throw std::runtime_error("Broken diagnostic sink");
-    });
+    };
+    provider.SetDiagnosticSink(sink);
+    server.SetDiagnosticSink(sink);
     const auto response = Exchange(server.Start(), Post("{\"jsonrpc\":\"2.0\",\"id\":\"budget-request\",\"method\":\"design.getModuleGraph\",\"params\":{\"designId\":\"http-fixture\",\"revision\":1,\"moduleName\":\"top\",\"occurrencePath\":[],\"includeLeafCells\":true}}"));
     Check(response.find("HTTP/1.1 200") == 0 && response.find("BUDGET_EXCEEDED") != std::string::npos &&
         response.find("budget-request") != std::string::npos, "Response encoding limit must preserve the RPC ID in a budget error");
+    Check(diagnosticCount.load() == 1, "Encoding failure has exactly one owner diagnostic");
     Check(diagnosticValid.load(), "Encoding diagnostic must preserve original exception, classification and revision");
     server.Stop();
 }

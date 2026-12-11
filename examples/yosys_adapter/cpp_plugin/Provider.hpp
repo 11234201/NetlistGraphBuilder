@@ -12,6 +12,7 @@ public:
     using ExtensionHandler = std::function<Json(const std::string&, const Json&, const RequestCancelToken&)>;
     explicit Provider(SnapshotCatalog& catalog, ExtensionHandler extension = {}) : catalog_(catalog), extension_(std::move(extension)) {}
     Json Handle(const Json& request);
+    std::string HandleEncoded(const Json& request);
     void CancelAll();
     void SetDiagnosticSink(DiagnosticSink sink) { std::lock_guard<std::mutex> lock(requestMutex_); diagnosticSink_ = std::move(sink); }
 private:
@@ -21,7 +22,13 @@ private:
     std::map<std::string, RequestCancelToken> requests_;
     DiagnosticSink diagnosticSink_;
     bool stopping_ = false;
-    Json Dispatch(const std::string& method, const Json& params, const RequestCancelToken& token);
+    struct ModuleProjection {
+        std::shared_ptr<const Snapshot> m_snapshot;
+        const Json* m_module = nullptr;
+        Json::Object m_scopeOverrides;
+    };
+    Json HandleRequest(const Json& request, std::string* encoded);
+    Json Dispatch(const std::string& method, const Json& params, const RequestCancelToken& token, ModuleProjection* projection);
     void Diagnostic(const std::string& method, const Json& id, const Json& context, const std::string& code, const char* message, std::exception_ptr error, bool warning) noexcept;
 };
 

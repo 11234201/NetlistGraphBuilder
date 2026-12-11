@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
         const Json request = Json::Object{{"jsonrpc", "2.0"}, {"id", "profile"}, {"method", "design.getModuleGraph"}, {"params", params}};
         const auto token = std::make_shared<std::atomic<bool>>(false);
         const auto wireRequest = request.Dump();
-        std::vector<double> copyMs, dumpMs, releaseMs, handleMs, responseDumpMs, responseReleaseMs, networkMs;
+        std::vector<double> copyMs, dumpMs, releaseMs, handleMs, responseDumpMs, responseReleaseMs, encodedQueryMs, networkMs;
         std::size_t payload = 0;
         for (unsigned iteration = 0; iteration < 23; ++iteration) {
             auto start = Clock::now(); auto module = ScopedModule(*snapshot, params, token); const auto copying = Milliseconds(start);
@@ -77,7 +77,9 @@ int main(int argc, char** argv) {
             start = Clock::now(); auto encodedResponse = response.Dump(); const auto responseEncoding = Milliseconds(start);
             if (encodedResponse.size() < payload) throw std::runtime_error("Profile RPC encoding was unexpectedly small");
             start = Clock::now(); response = Json(); const auto responseReleasing = Milliseconds(start);
-            if (iteration >= 3) { copyMs.push_back(copying); dumpMs.push_back(encoding); releaseMs.push_back(releasing); handleMs.push_back(handling); responseDumpMs.push_back(responseEncoding); responseReleaseMs.push_back(responseReleasing); }
+            start = Clock::now(); auto directlyEncoded = provider.HandleEncoded(request); const auto encodedQuery = Milliseconds(start);
+            if (directlyEncoded != encodedResponse) throw std::runtime_error("Encoded profile query changed the response");
+            if (iteration >= 3) { copyMs.push_back(copying); dumpMs.push_back(encoding); releaseMs.push_back(releasing); handleMs.push_back(handling); responseDumpMs.push_back(responseEncoding); responseReleaseMs.push_back(responseReleasing); encodedQueryMs.push_back(encodedQuery); }
         }
         const std::string credential = "profile-" + std::to_string(Clock::now().time_since_epoch().count());
         LoopbackHttpServer server(provider, catalog, credential); const auto port = server.Start();
@@ -89,7 +91,7 @@ int main(int argc, char** argv) {
         server.Stop();
         const Json report = Json::Object{{"samples", 20}, {"retainedSnapshots", 16}, {"moduleBytes", std::uint64_t(payload)}, {"cells", std::uint64_t(graph.At("cells").AsArray().size())},
             {"scopeCopy", Summary(copyMs)}, {"moduleDump", Summary(dumpMs)}, {"moduleRelease", Summary(releaseMs)}, {"handle", Summary(handleMs)},
-            {"rpcDump", Summary(responseDumpMs)}, {"rpcRelease", Summary(responseReleaseMs)}, {"httpRoundtrip", Summary(networkMs)},
+            {"rpcDump", Summary(responseDumpMs)}, {"rpcRelease", Summary(responseReleaseMs)}, {"encodedQuery", Summary(encodedQueryMs)}, {"httpRoundtrip", Summary(networkMs)},
             {"note", "Same real DTO, 3 warmups and 20 sequential samples per stage. HTTP includes request handling, encoding, socket I/O and client buffering; no client JSON parse. Stage timings are diagnostic, not fair Python/C++ acceptance."}};
         std::cout << report.Dump() << '\n'; return 0;
     } catch (const std::exception& error) { std::cerr << "QueryProfile failed: " << error.what() << '\n'; return 1; }

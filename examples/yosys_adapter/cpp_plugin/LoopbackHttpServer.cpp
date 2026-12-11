@@ -440,22 +440,29 @@ private:
                     std::atomic<std::size_t>* m_count;
                     ~ComputationSlot() { if (m_count) m_count->fetch_sub(1); }
                 } computation{computationSlot ? &activeComputations_ : nullptr};
-                const Json result = validJson ? provider_.Handle(parsed) : Json(Json::Object{{"jsonrpc", "2.0"}, {"id", nullptr},
-                    {"error", Json::Object{{"code", -32700}, {"message", "Invalid JSON request"}}}});
+                // This defensive transport fallback only carries a bounded,
+                // valid ID. The Provider remains the request/encoding owner.
+                Json responseId = nullptr;
+                if (validJson && parsed.Contains("id")) {
+                    const auto& id = parsed.At("id");
+                    if ((id.IsInt() && id.AsInt() > 0) ||
+                        (id.IsString() && !id.AsString().empty() && Json::TextLength(id.AsString()) <= 256)) responseId = id;
+                }
                 std::string body;
                 try {
-                    body = result.Dump();
+                    body = validJson ? provider_.HandleEncoded(parsed) : Json(Json::Object{{"jsonrpc", "2.0"}, {"id", nullptr},
+                        {"error", Json::Object{{"code", -32700}, {"message", "Invalid JSON request"}}}}).Dump();
                 } catch (const std::invalid_argument&) {
                     Report("provider.http.encode", "provider.response-budget", std::current_exception(), "warning");
                     body = Json(Json::Object{{"jsonrpc", "2.0"},
-                        {"id", result.Contains("id") ? result.At("id") : Json(nullptr)},
+                        {"id", responseId},
                         {"error", Json::Object{{"code", -32007}, {"message", "Response cannot be encoded within transport bounds"},
                             {"data", Json::Object{{"code", "BUDGET_EXCEEDED"}}}}}}).Dump();
                 }
                 responseStarted = true;
                 if (body.size() > MaxResponseBody) {
                     Respond(clientSocket, 200, Json(Json::Object{{"jsonrpc", "2.0"},
-                        {"id", result.Contains("id") ? result.At("id") : Json(nullptr)},
+                        {"id", responseId},
                         {"error", Json::Object{{"code", -32007}, {"message", "Response exceeds transport budget"},
                             {"data", Json::Object{{"code", "BUDGET_EXCEEDED"}}}}}}).Dump());
                 } else Respond(clientSocket, 200, body);

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -74,6 +75,35 @@ public:
         Encode(*this, result, values, text, 0);
         return result;
     }
+    std::string Dump(const std::function<void()>& checkpoint) const {
+        if (checkpoint) checkpoint();
+        std::string result;
+        std::size_t values = 0, text = 0;
+        Encode(*this, result, values, text, 0, &checkpoint);
+        if (checkpoint) checkpoint();
+        return result;
+    }
+    // Serialize one object-valued envelope field from an immutable base plus
+    // small explicit overrides. No raw JSON fragment or mutable alias escapes;
+    // envelope and projected object share exactly the ordinary Encode budgets.
+    static std::string DumpWithObjectFieldProjection(const Json& envelope, const std::string& field,
+        const Json& object, const Object& overrides, const std::function<void()>& checkpoint = {}) {
+        if (!envelope.IsObject() || !envelope.Contains(field) || !object.IsObject()) Fail();
+        if (checkpoint) checkpoint();
+        std::string output = "{";
+        std::size_t values = 1, text = 0;
+        bool comma = false;
+        for (const auto& entry : envelope.AsObject()) {
+            if (comma) output += ',';
+            comma = true; EncodeKey(entry.first, output, text);
+            if (entry.first == field) Encode(object, output, values, text, 1, &checkpoint, &overrides);
+            else Encode(entry.second, output, values, text, 1, &checkpoint);
+        }
+        output += '}';
+        if (output.size() > MaxBytes) Fail();
+        if (checkpoint) checkpoint();
+        return output;
+    }
     // Conservative retained-size accounting, including map/vector allocation overhead.
     std::size_t EstimatedBytes() const {
         std::size_t bytes = sizeof(Json) + 32;
@@ -125,8 +155,14 @@ private:
         }
         output += '"';
     }
-    static void Encode(const Json& value, std::string& output, std::size_t& values, std::size_t& text, unsigned depth) {
+    static void EncodeKey(const std::string& key, std::string& output, std::size_t& text) {
+        if (Forbidden(key)) Fail();
+        CheckText(key, text); Quote(key, output); output += ':';
+    }
+    static void Encode(const Json& value, std::string& output, std::size_t& values, std::size_t& text, unsigned depth,
+        const std::function<void()>* checkpoint = nullptr, const Object* overrides = nullptr) {
         if (++values > MaxValues || depth > 64 || output.size() > MaxBytes) Fail();
+        if ((values & 63) == 0 && checkpoint && *checkpoint) (*checkpoint)();
         if (value.IsNull()) output += "null";
         else if (value.IsBool()) output += value.AsBool() ? "true" : "false";
         else if (value.IsInt()) output += std::to_string(value.AsInt());
@@ -138,16 +174,29 @@ private:
         else if (value.IsArray()) {
             if (value.AsArray().size() > 200000) Fail();
             output += '['; bool comma = false;
-            for (const auto& item : value.AsArray()) { if (comma) output += ','; comma = true; Encode(item, output, values, text, depth + 1); }
+            for (const auto& item : value.AsArray()) { if (comma) output += ','; comma = true; Encode(item, output, values, text, depth + 1, checkpoint); }
             output += ']';
         } else {
             output += '{'; bool comma = false;
-            for (const auto& entry : value.AsObject()) {
-                if (Forbidden(entry.first)) Fail();
-                CheckText(entry.first, text);
-                if (comma) output += ',';
-                comma = true; Quote(entry.first, output); output += ':';
-                Encode(entry.second, output, values, text, depth + 1);
+            const auto& base = value.AsObject();
+            if (!overrides) {
+                for (const auto& entry : base) {
+                    if (comma) output += ',';
+                    comma = true; EncodeKey(entry.first, output, text);
+                    Encode(entry.second, output, values, text, depth + 1, checkpoint);
+                }
+            } else {
+                auto baseItem = base.begin(), overlayItem = overrides->begin();
+                while (baseItem != base.end() || overlayItem != overrides->end()) {
+                    const Object::value_type* entry;
+                    if (overlayItem != overrides->end() && (baseItem == base.end() || overlayItem->first <= baseItem->first)) {
+                        entry = &*overlayItem++;
+                        if (baseItem != base.end() && baseItem->first == entry->first) ++baseItem;
+                    } else entry = &*baseItem++;
+                    if (comma) output += ',';
+                    comma = true; EncodeKey(entry->first, output, text);
+                    Encode(entry->second, output, values, text, depth + 1, checkpoint);
+                }
             }
             output += '}';
         }
