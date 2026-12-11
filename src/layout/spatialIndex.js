@@ -73,18 +73,12 @@ export class RouteSegmentIndex {
     this.horizontalBuckets = new Map();
     this.verticalBuckets = new Map();
     this.otherIndex = new SpatialHashIndex(this.cellSize);
-    this.push(...segments);
+    // A whole graph can exceed the engine's function-argument limit.
+    appendRouteRecords(this, segments);
   }
 
   push(...segments) {
-    for (const segment of segments) {
-      const record = { segment, box: segmentBox(segment) };
-      getCellRange(record.box, this.cellSize);
-      const geometryKey = routeSegmentGeometryKey(segment);
-      if (this.geometryKeys.has(geometryKey)) this.duplicateInsertions += 1;
-      appendRouteRecord(this, record, geometryKey);
-    }
-    return this.items.length;
+    return appendRouteRecords(this, segments);
   }
 
   pushUnique(...segments) {
@@ -363,6 +357,17 @@ function countAxisMatches(buckets, box, axis, cellSize, inactiveSegments, predic
     return count >= maximum;
   });
   return count;
+}
+
+function appendRouteRecords(index, segments) {
+  for (const segment of segments) {
+    const record = { segment, box: segmentBox(segment) };
+    getCellRange(record.box, index.cellSize);
+    const geometryKey = routeSegmentGeometryKey(segment);
+    if (index.geometryKeys.has(geometryKey)) index.duplicateInsertions += 1;
+    appendRouteRecord(index, record, geometryKey);
+  }
+  return index.items.length;
 }
 
 function prepareRouteRecords(segments, cellSize) {
