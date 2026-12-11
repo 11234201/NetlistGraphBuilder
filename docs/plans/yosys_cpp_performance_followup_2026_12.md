@@ -1,0 +1,36 @@
+# Yosys C++ 性能与 Overview 原时限收口
+
+日期：2026-12-12。依据用户追加要求，继续处理[上一轮两项例外](../progress/yosys_cpp_plugin_execution_2026_12.md)，不放宽任何既有阈值、fixture、数据规模或预算。源码起点 `5523b2ed`；既有未跟踪 QA/frontend 文档和目录均保留。
+
+## 节点与验收
+
+| 节点 | 行动/假设 | 必须满足的条件 | 状态 |
+| --- | --- | --- | --- |
+| YPF-00 | 固定源码、原基准与失败证据，分解准备/复制/编码/发送成本 | 新远端隔离副本；原 Overview 50ms 和原公平 benchmark 不变；profile/原始日志可复现 | completed |
+| YPF-01 | 消除低访问预算 Overview 的无关全量准备，保持源图与查询语义 | 原 `hierarchy_overview.test.js` 原50ms断言通过；完整 npm 原阈值通过；排列/预算/原诊断/取消不回归；必要映射/基准/浏览器与发布验证 | planned |
+| YPF-02 | 根据真实1024单元 DTO profile 优化 C++ 数据面重复工作 | 零第三方依赖；DTO/作用域/版本/字节预算/不可变快照/取消与失败日志不变；既有 CTest/sanitizer/真实 Yosys/UI 通过 | planned |
+| YPF-03 | 在同一原公平基准上连续复验并收口 | 至少5轮连续运行，每轮1024单元、16真实保留版、3预热/20交错样本、同阶段完整DTO对照、查询p50改善严格>50%；全部原始结果保留，不挑选成功轮次 | planned |
+
+每节点完成后两轮检视、修复、复测和本地提交。检视一关注拥有边界/算法/语义/复杂度；检视二关注失败路径/并发/取消/内存/回归。变更确有触发时补原 owning boundary 回归，不为低影响文档或纯镜像逻辑堆测试。
+
+## 测量边界
+
+- 远端：`/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_perf_followup_20261212`；原始基线和候选构建分目录，全部日志/二进制留服务器。
+- 原 Overview 计时包含原调用实际工作，不把全图准备挪出计时来制造通过；不只靠预热/CPU绑定/降低并发负载掩盖问题。可用阶段 profile 解释开销，但验收仍是原测试。
+- 性能仍测完整 HTTP→客户端 JSON parse，保持双方真实 pass、保留数、FIFO、20次交错采样和退出结果；profile 不代替端到端验收。记录每轮 p50/p95、payload、RSS、负载、版本。
+- 原始未达标结果不覆盖。若一次变更对语义或 scope 有风险，先补反例/失败注入再优化。
+- Overview 属于产品图变换，除 focused/default/architecture/docs 外运行原 full-node mapped、benchmark、真实浏览器和发布输入触发的 Windows 验证；C++ 插件继续独立且不进入默认发布依赖。
+
+## 已有事实与待验证假设
+
+- 原完整 npm：3536 pass/1 fail/1 skip；唯一 Overview 原50ms断言全套111.65ms、独立57.43ms。它在极低访问预算下仍准备所有 source/signal 索引（待 CPU profile 定量）。
+- 原公平查询 p50 改善50.72%/48.24%，不足以签收稳定>50%。静态路径含 `ScopedModule` 全 DTO 深复制及 `Json::Dump` 重复校验/编码，尚需真实 DTO 分段计时确认占比。
+- 当前服务器负载约112（96逻辑CPU）；记录为环境信息，不以此替代修复或放宽原时限。
+
+## YPF-00 基线实测与决策
+
+- 新隔离目录完整固定基线 Release 构建成功；原公平脚本未改，`benchmark-aJkPC9` 查询 p50 C++131.97/Python234.61ms，改善43.75%，p95 155.99/284.25ms；发布120.66/486.54ms。`dc_runs/benchmark-baseline.log` 与其原始 JSON 保留。
+- 原样 Overview 同文件复验失败（`dc_runs/overview-baseline.log`）。旧副本8次cold profile为40.97–79.16ms，CPU累计热点是完整 immutableSnapshot/信号query/interval tree准备；仅邻接sourceIndex约3.4ms/cold。原始 `dc_runs/overview_profile/before.cpuprofile` 留旧 Yosys 插件目录，不能与候选覆盖。
+- 从真实 C++ Provider 抓取1024cell/3,150,711bytes DTO，独立 `QueryProfile.cpp` 在新目录16满版本、3预热/20次测得 p50：ScopedModule copy23.53ms、Handle24.57ms、Dump32.06ms、释放12.42ms、完整socket收包88.02ms（诊断不含客户端JSON parse）。文件 `dc_runs/profile_module.json`、`query-profile-before.json`；捕获辅助脚本一次路径错误已纠正，不改被测实现。
+- 选择 C++ 窄投影编码：共用验证/登记/Dispatch，借用并pin不可变module，仅覆盖scope字段，编码结束再cleanup，保留完整共享JSON预算/取消/原异常；不用全局COW或无界缓存。
+- Overview 文件在定位期间被另一活跃chat同步修改；本chat暂停写这些源文件，先只读复核并向用户协调所有权，不覆盖或暂存对方变更。C++优化与隔离基线可独立继续。

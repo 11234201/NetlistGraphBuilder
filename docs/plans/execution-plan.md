@@ -1,5 +1,11 @@
 # ELK-inspired Simple layout and routing execution plan
 
+## 2026-12-12 Yosys 性能与 Overview 两项例外收口
+
+- 用户要求继续真正解决两项例外，原阈值不变；按[受控优化计划](yosys_cpp_performance_followup_2026_12.md)执行 YPF-00–03，每节点两轮检视/修复/复测/commit。
+- 基线 `5523b2ed`；先固定原样 profile，再并行优化 Overview 有界准备与可选 C++ 数据面，最后至少5轮连续原公平端到端测量每轮查询p50改善>50%。
+- 远端隔离目录 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_perf_followup_20261212`；保留旧失败/基准，所有原始新结果落该目录；用户未跟踪 QA/frontend 资料不纳入提交。
+
 ## 2026-12-11 Yosys C++ 进程内参考插件
 
 - 用户授权按 [详细计划](yosys_cpp_inprocess_plugin_plan_2026_12.md) 完成 YCP-00–05，并在每个节点做两轮代码检视、修复、复测和本地 commit；不推送。
