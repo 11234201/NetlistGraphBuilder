@@ -9,7 +9,7 @@
 | YPF-00 | 固定源码、原基准与失败证据，分解准备/复制/编码/发送成本 | 新远端隔离副本；原 Overview 50ms 和原公平 benchmark 不变；profile/原始日志可复现 | completed |
 | YPF-01 | 消除低访问预算 Overview 的无关全量准备，保持源图与查询语义 | 原 `hierarchy_overview.test.js` 原50ms断言通过；完整 npm 原阈值通过；排列/预算/原诊断/取消不回归；必要映射/基准/浏览器与发布验证 | planned |
 | YPF-02 | 根据真实1024单元 DTO profile 优化 C++ 数据面重复工作 | 零第三方依赖；DTO/作用域/版本/字节预算/不可变快照/取消与失败日志不变；既有 CTest/sanitizer/真实 Yosys/UI 通过 | completed |
-| YPF-03 | 在同一原公平基准上连续复验并收口 | 至少5轮连续运行，每轮1024单元、16真实保留版、3预热/20交错样本、同阶段完整DTO对照、查询p50改善严格>50%；全部原始结果保留，不挑选成功轮次 | planned |
+| YPF-03 | 在同一原公平基准上连续复验并收口 | 至少5轮连续运行，每轮1024单元、16真实保留版、3预热/20交错样本、同阶段完整DTO对照、查询p50改善严格>50%；全部原始结果保留，不挑选成功轮次 | completed |
 
 每节点完成后两轮检视、修复、复测和本地提交。检视一关注拥有边界/算法/语义/复杂度；检视二关注失败路径/并发/取消/内存/回归。变更确有触发时补原 owning boundary 回归，不为低影响文档或纯镜像逻辑堆测试。
 
@@ -42,4 +42,4 @@
 - 两轮独立代码检视及 root 复核无未解决问题。新增 EncodedQueryTests 验证逐字节/Parse等价、scope隔离、源不变、四预算、淘汰句柄和在途取消；HttpTests 核对原异常及 exactly-once 归属。
 - Release 4/4（3.76s）、ASan/UBSan 4/4（26.28s）、TSan 4/4（79.06s），零编译警告。真实综合/全部RPC/50路混合并发及完整浏览器通过（`run-dCzc0g`：Pin、SVG/Canvas、真busy/stale、Log/JSONL38rows/secret0）。
 - 相同真实 DTO 分段 profile：原 owned Handle/Dump/free 约24.57/32.06/12.42ms；候选 HandleEncoded34.92ms（仍含完整编码），socket完整收包88.02→35.89ms。这些诊断数字不替代原 HTTP→客户端JSONparse的五轮公平验收。
-- 候选已冻结；YPF-03 严格5轮正在运行，必须每轮均>50%才签收，不预写成功。
+- YPF-03 严格5轮退出0，逐轮改善59.65%/61.41%/58.01%/59.02%/66.44%，均>50%；所有原始样本/退出/源码与二进制指纹经独立重算。详细结果和仍等待的Overview项见[收口记录](../progress/yosys_cpp_performance_followup_2026_12.md)。

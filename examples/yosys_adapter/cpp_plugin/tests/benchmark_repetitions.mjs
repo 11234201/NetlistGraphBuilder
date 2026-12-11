@@ -101,6 +101,7 @@ export async function runBenchmarkRepetitions() {
   const baselineSha256 = Object.fromEntries(await Promise.all(baselineSources.map(async path => [relative(root, path), await digest(path)])));
   const fingerprints = { benchmarkSha256: await digest(benchmark), pluginSha256: await digest(plugin), baselineSha256 };
   const verifyInputs = async () => {
+    assert.equal(await realpath(process.env.NGB_YOSYS_PLUGIN), plugin, "Plugin argument changed its resolved target during this batch");
     assert.equal(await digest(benchmark), fingerprints.benchmarkSha256, "Benchmark changed during this batch");
     assert.equal(await digest(plugin), fingerprints.pluginSha256, "Plugin changed during this batch");
     for (const [path, expected] of Object.entries(baselineSha256)) assert.equal(await digest(join(root, path)), expected, "Python baseline changed during this batch");

@@ -19,7 +19,7 @@ ctest --test-dir dc_runs/yosys_cpp_core --output-on-failure
 
 `NGB_PROVIDER_BUILD_TESTS=OFF` 可只生成库。默认 `-Wall -Wextra -Wpedantic`；测试与核心都不依赖第三方 C++ 库。
 
-独立目标为 `ngb_provider_core` 和 `ngb_provider_snapshots`；后者链接前者。默认 CTest 包含 `CoreTests`、`HttpTests`、`SnapshotTests`，普通构建单项超时 30 秒，配置 `NGB_SANITIZER` 后单项为 120 秒。测试超时与取消延迟目标分别计量。
+独立目标为 `ngb_provider_core` 和 `ngb_provider_snapshots`；后者链接前者。默认 CTest 包含 `CoreTests`、`HttpTests`、`EncodedQueryTests`、`SnapshotTests`，普通构建单项超时 30 秒，配置 `NGB_SANITIZER` 后单项为 120 秒。测试超时与取消延迟目标分别计量。
 
 插件必须使用**同一份 Yosys 安装/构建对应的 SDK、编译器和 ABI**。仅有 `yosys` 可执行文件并不代表已安装头文件。示例环境是 Yosys 0.53、GCC 11.4；路径需按实际安装设置：
 
@@ -77,7 +77,7 @@ ngb_provider_stop
 
 | 文件/边界 | 所有权 | 内部仓迁移方式 |
 | --- | --- | --- |
-| `Json.hpp` | 有界 JSON value、UTF-8/UTF-16 预算、解析与编码 | 可独立使用；不能忽略错误 envelope 的额外预算 |
+| `Json.hpp` | 有界 JSON value、UTF-8/UTF-16 预算、解析、受检编码与只读对象字段投影 | 可独立使用；完整 envelope 与投影对象共用值数/文本/深度/字节预算 |
 | `SnapshotModel.hpp` | `Snapshot`、异常与取消 token | `m_modules` 保存 canonical module name → 完整 Module DTO；不是宿主裸指针容器 |
 | `SnapshotCatalog.hpp` | 单设计版本目录、冻结句柄、FIFO 保留与 busy | 直接复用；由唯一主线程发布；保留数与字节预算集中配置 |
 | `Provider.hpp/.cpp` | 七核心 RPC、订阅、参数/作用域校验、请求登记与诊断 | 可接内部命令入口；扩展通过窄 handler 注入，不反向导入宿主 SDK |
@@ -88,6 +88,10 @@ ngb_provider_stop
 | `YosysPluginEntry.cpp` | 四条宿主命令、环境 token、全局生命周期、失败 owner | 替换为内部 Shell/API 注册与工具退出 hook |
 
 `Snapshot` 在主线程构造，`SnapshotCatalog::Publish(Snapshot)` 按值接收；目录只向外返回 `shared_ptr<const Snapshot>`。`Acquire(revision)` 后立即释放目录锁，图遍历、DTO 拷贝、JSON 编码和网络发送在锁外进行。目录不会根据请求修改模块、做 layout 或调用综合 pass。
+
+HTTP 使用 `Provider::HandleEncoded(request)`，直接取得完整 JSON-RPC 响应体。`includeLeafCells=true` 的 `design.getModuleGraph` 在共用的请求校验和作用域解析后，持有该版本的 `shared_ptr<const Snapshot>`，对原模块只读编码，并合并本次请求的 `occurrencePath/rootModuleName`；不为每次查询复制、再释放整份模块树。`Json::DumpWithObjectFieldProjection` 仍执行完整 JSON 编码与 envelope 预算检查。实现没有缓存序列化正文，也没有向 `Json` 引入共享可变值或 copy-on-write。
+
+`Provider::Handle(request)` 继续返回独立的 `Json` 值；摘要过滤、trace 和其他方法保留各自的 owned 结果路径。两个入口共用 `HandleRequest` 的参数校验、请求登记、分发、错误归属和清理。`EncodedQueryTests` 核对两入口逐字节/解析结果一致、不同 occurrence/root 的隔离、四类 JSON 预算、跨淘汰句柄和在途取消。
 
 Yosys 提取器使用 `SigMap` 处理别名，稳定选择端口/命名 wire/内部 wire 的 canonical 来源，保留四态常量、拼接顺序、上下标方向、匿名名字、参数化模块、黑盒与显式空连接。wide bus 的临时位索引仅持有稳定名字的 view，不逐位复制完整标识符；内部仓也应避免“长名字 × 位数”的中间内存放大。
 
@@ -160,6 +164,8 @@ server.PublishRevision(revision);
 | 停止 | `CancelAll()` 阻止迟到登记；读写循环使用 poll；停止会打断慢客户端并 join 全部线程 |
 
 `design.cancelRequest` 只取消对应查询，不能中断综合 pass 或修改设计。遍历循环和 `CopyJsonChecked` 定期检查共享 `atomic<bool>`，受检 DTO 复制每 64 个值检查一次，返回标准 `CANCELLED`；已经完成的 ID 可以返回 `cancelled=false`。取消不是新的错误。大 DTO 拷贝/编码和宿主调度同样影响尾延迟，不能把“每 64 次检查”写成未经测量的 ≤100ms 承诺。开发中保留了接受取消后 292ms 的失败样本；消除不可取消深拷贝后的 Release 回归实测复制/在途取消均为 0ms（毫秒粒度），该样本不代表所有工作负载的上界。
+
+`HandleEncoded` 的取消登记与快照句柄都覆盖整个受检编码过程。编码器每 64 个 JSON 值检查取消；完成候选后再清理登记，并二次检查已接受的取消。被取消的候选正文不会提交。编码超预算时，由请求 owner 保留原始编码异常、请求 ID 与 revision 上下文，记录一次 `provider.response-budget` warning，返回 `BUDGET_EXCEEDED`。
 
 历史目录会在聚合元数据达到响应预算前缩小页并返回实际游标；映射和 trace 的重复 occurrence 引用在构造前预扣文本/值/字节预算。合法长路径不应先展开成巨量引用，再依靠最后的 JSON 编码拒绝。
 
@@ -235,6 +241,8 @@ node examples/yosys_adapter/cpp_plugin/tests/benchmark.mjs
 
 性能实验分别测量**已缓存快照查询**与**重新捕获/发布**，不要把 Python 每次导出的捕获成本算到其缓存查询上。使用同机、同样本、同 pass、同保留数，预热后交错采样 20 次；记录 nearest-rank p50/p95、payload、RSS、实际负载和所有原始样本。RSS 是采样时自有进程树 RSS 求和（Python 包含常驻 Yosys 子进程，共享页可能重复计入），不是进程峰值。≥50% 查询延迟降低是实验目标；未达标按实测记录，不能写成已兑现优势。
 
+`tests/QueryProfile.cpp` 是独立阶段分析工具，读取实际模块 DTO 后区分模块复制、完整编码、析构、`HandleEncoded` 与 HTTP 收完正文的成本；其结果不包含 JavaScript 客户端解析，不能替代公平基准。后续稳定性验收使用 `tests/benchmark_repetitions.mjs` 连续执行五轮原 `benchmark.mjs`，每轮保留完整 20 次交错样本并要求查询 p50 改善严格大于 50%；脚本、插件、Python 基线及输入/payload 守卫与结果路径由批次报告记录。后续数字在[执行计划](../../../docs/plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)与工作日志追加，下面的首轮历史证据保留。
+
 默认产品回归仍由仓库根的 `npm run test:brief`、`npm run test:architecture`、`npm run test:docs` 负责。未修改发布输入时，不通过构建此 Linux 示例改变 Windows 离线包。
 
 ## 9. 迁移交付清单
@@ -243,9 +251,9 @@ node examples/yosys_adapter/cpp_plugin/tests/benchmark.mjs
 
 本目录没有 vendored Yosys 源码或第三方 C++ JSON/HTTP 库。Yosys SDK 与目标宿主的授权、ABI 和发行材料分别按其实际依赖处理；此示例不会改变上游许可。仓库根目前没有统一 `LICENSE` 文件，因此迁移时需要由代码所属仓确认可复用授权范围，不能从“参考实现”字样推导许可。Windows 包内现有 vendored ELK 的许可边界保持原样。
 
-## 10. 本次实测与未达目标
+## 10. 首轮实测与未达目标（历史基线）
 
-完整命令、节点提交、两轮检视与原始日志位置见[执行与验收记录](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md)（2026-12-11–12）。
+以下保留首次交付时的证据；后续优化独立追加验收，不覆盖这些样本。完整命令、节点提交、两轮检视与原始日志位置见[执行与验收记录](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md)（2026-12-11–12）。
 
 | 验收 | 实际结果 |
 | --- | --- |
@@ -257,3 +265,9 @@ node examples/yosys_adapter/cpp_plugin/tests/benchmark.mjs
 | 公平性能 | 1024单元/双方16保留版/20次交错采样；查询p50两轮改善50.72%/48.24%，尚未稳定达到50%目标。最终C++123.28ms/Python238.19ms，发布127.55/474.28ms |
 
 C++ 首轮发布后进程树 RSS 约291MiB，Python+Yosys约128MiB。该表示优先便于审查和迁移，不宣称内存更省；内部仓可在保持 DTO/不可变快照边界后换成紧凑索引/类型化存储。当前保留数、字节预算、在途连接与缓冲峰值必须一起调优。
+
+## 11. 性能例外后续收口（2026-12-12）
+
+`cf1962b7` 的只读投影编码已通过 Release/ASan/UBSan/TSan 各4/4和完整真实工作台验收。随后连续五轮原公平基准的查询p50改善为 **59.65%、61.41%、58.01%、59.02%、66.44%**，每轮均严格超过50%，无重试/筛样；原脚本、插件、Python基线、输入/载荷指纹及每份20个原始样本均核验。
+
+完整命令、p50/p95、RSS、原始日志与Overview独立收口状态见[后续执行记录](../../../docs/progress/yosys_cpp_performance_followup_2026_12.md)。首轮历史失败不覆盖；该性能结论限于原1024单元/16保留版的固定验收样本与记录环境。
