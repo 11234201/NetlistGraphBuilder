@@ -31,7 +31,7 @@
 | 取消 | 旧实测 292ms 未达目标，修复受检复制、隐藏深拷贝和登记清理竞态后，最终复制取消/在途取消均 0ms（毫秒粒度）；不宣称硬实时 | `dc_runs/ycp03-cancel.log`、`ycp03-cancel-final.log` |
 | 长名/宽总线 | 65530 字符名称 × 65536 位，512 MiB 子进程地址空间限制下通过；peak RSS 35388 KiB，579ms；输入 memfd，无导出 | `dc_runs/ycp02-long-signal.log` |
 | 鉴权/日志 | 仅 127.0.0.1，缺/错凭证 401，非法 framing/超限拒绝；原异常通过 exception_ptr 注入，有界日志/sink 故障不遮蔽结果；token 作为 requestId 注入也不泄漏 | HTTP/CoreTests、真实集成 host.log |
-| 默认产品门禁 | 最终架构 552 modules/1524 edges，零跨层/环/未解析；文档 1502 links/0 missing，另含 example README 的23条本地链接手工核对通过。完整 npm 3536 pass/1 fail/1 skip；唯一未改的 Overview 50ms 断言为 111.65ms | `dc_runs/ycp05-architecture-final.log`、`npm-unit.log`、`ycp05-docs-final.log` |
+| 默认产品门禁 | 最终架构 552 modules/1524 edges，零跨层/环/未解析；提交后文档 1503 links/0 missing，另含 example README 的23条本地链接手工核对通过。完整 npm 3536 pass/1 fail/1 skip；唯一未改的 Overview 50ms 断言为 111.65ms | `dc_runs/ycp05-architecture-final.log`、`npm-unit.log`、`ycp05-docs-final.log` |
 | 原门禁例外 | Overview 远端单独复验仍未过；轻量 Windows 单文件直跑 10/10 通过。未调整 fixture/阈值，也未用其替代或改写完整套件失败 | `dc_runs/overview-recheck.log`；本地执行记录见 work-log |
 | 隔离 | `src/native/tools/vendor/package.json` 无本次改动或插件反向引用，默认 npm/离线包不依赖插件。Windows 发布输入未改，不重复构建整包 | Git diff 路径/引用检查 |
 

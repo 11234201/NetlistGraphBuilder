@@ -7,7 +7,7 @@
 - 所有新增实现及可选脚本限制在 `examples/yosys_adapter/cpp_plugin/`，不增加默认运行时依赖。保留用户未跟踪 QA 文档。
 - 使用 project-lifecycle 与 linux-ssh-workspace；编译/测试在 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_plugin_20261211`；YCP-00–05 参考实现与功能验收已完成，各节点两轮检视后提交；门禁与性能例外见[执行记录](../progress/yosys_cpp_plugin_execution_2026_12.md)。
 - YCP-01/02 已独立提交 `16687696` / `7ca853e5`；YCP-03 完成两轮检视及最后增量复核，Release/ASan/UBSan/TSan 各 3/3，通过真实优化快照/Compare/50 路混合并发，取消修复后实测 0ms。进入 YCP-04 浏览器与性能验收；默认 npm 的原 Overview 50ms 失败保留，Windows 单文件轻量复验通过，未改阈值。
-- YCP-03/04 已提交 `e4c88ee1` / `25917014`；实际浏览器 Pin 导航、SVG/Canvas Snapshot Compare、busy/stale 保留视图与 Log/JSONL 通过；性能两轮50.72%/48.24%查询p50改善，未稳定达到50%目标。YCP-05 迁移手册双轮一致性检视、全新无SDK quickstart3/3、最终架构/文档1502 links均通过，完成本轮参考交付，不推送。
+- YCP-03/04 已提交 `e4c88ee1` / `25917014`；实际浏览器 Pin 导航、SVG/Canvas Snapshot Compare、busy/stale 保留视图与 Log/JSONL 通过；性能两轮50.72%/48.24%查询p50改善，未稳定达到50%目标。YCP-05 迁移手册双轮一致性检视、全新无SDK quickstart3/3、最终架构/文档1503 links均通过，完成本轮参考交付，不推送。
 
 ## 2026-12-11 EDA 平台 Phase 4–5 续行
 
