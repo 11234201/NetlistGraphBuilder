@@ -33,7 +33,7 @@
 
 ## 1.2 运行方式
 
-本教程对应源码 `v1.9.0`；以下已发布二进制下载仍为 `v1.8.3`，未包含 Canvas 2D、层次概览、跨层路径和四象限画布等本次新增能力。体验这些功能请使用 `v1.9.0` 源码入口或从该版本源码重新构建，不要只替换旧 Linux 单文件旁边的网页文件。
+本教程对应 `v1.9.1` 源码与 Windows / Linux 离线包，包含 Canvas 2D、层次概览、跨层路径、四象限画布及 FANOUT 连接详情修复。升级 Linux 单文件时请替换整个二进制，不要只替换旁边的网页文件。
 
 仓库提供通用源码单入口（`./ngb` / `.\ngb.cmd`）以及四种底层运行时启动器（Windows 离线版、Linux 单文件 `ngb`、Node.js、Python 3），均共享同一套命令行参数与 184 条远程工作台命令，详见 [8. SSH 远程工作台与 EDA 集成](08-remote-workbench-and-eda.md) 与 [通用源码启动入口](../UNIVERSAL_LAUNCHER.md)。
 
@@ -56,11 +56,11 @@ Windows PowerShell 或 CMD 使用：
 
 ### Windows 离线版
 
-从 [v1.8.3 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.3) 下载 `NetlistGraphBuilder-v1.8.3-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
+从 [v1.9.1 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.9.1) 下载 `NetlistGraphBuilder-v1.9.1-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
 
 ```powershell
-Get-Content .\NetlistGraphBuilder-v1.8.3-win-x64.zip.sha256
-Get-FileHash .\NetlistGraphBuilder-v1.8.3-win-x64.zip -Algorithm SHA256
+Get-Content .\NetlistGraphBuilder-v1.9.1-win-x64.zip.sha256
+Get-FileHash .\NetlistGraphBuilder-v1.9.1-win-x64.zip -Algorithm SHA256
 ```
 
 1. 完整解压 ZIP 到独立目录。
@@ -72,12 +72,12 @@ Get-FileHash .\NetlistGraphBuilder-v1.8.3-win-x64.zip -Algorithm SHA256
 
 ### Linux 单文件启动器
 
-同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.8.3) 提供 `NetlistGraphBuilder-v1.8.3-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
+同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.9.1) 提供 `NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
 
 ```bash
-sha256sum -c NetlistGraphBuilder-v1.8.3-linux-x64.tar.gz.sha256
-tar -xzf NetlistGraphBuilder-v1.8.3-linux-x64.tar.gz
-cd NetlistGraphBuilder-v1.8.3-linux-x64
+sha256sum -c NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz.sha256
+tar -xzf NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz
+cd NetlistGraphBuilder-v1.9.1-linux-x64
 chmod +x ngb
 ./ngb start --port 4173 --no-open
 ```
