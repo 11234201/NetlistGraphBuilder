@@ -1,3 +1,14 @@
+export function readWorkbenchViewportData({ side, compareActive, documentId, documentRevision, unitId }, readSession) {
+  const context = { side, view: side ? "compare" : "single", documentId, documentRevision,
+    sessionId: side ? `compare:${side}` : "single:primary", unitId };
+  const isDisplayed = Boolean(side) === compareActive;
+  // Retained hidden mounts can outlive their document/module. Their observers
+  // and late Canvas callbacks must not create or replace canonical sessions.
+  if (!isDisplayed) return { isDisplayed, context };
+  const session = readSession();
+  return { transform: session.viewport, viewportFrame: session.viewportFrame, isDisplayed, context };
+}
+
 export function readWorkbenchViewContext(state, elements, domainWorkbench) {
   return {
     readViews: () => domainWorkbench.viewport.read() || [

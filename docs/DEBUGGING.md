@@ -121,6 +121,8 @@ node --test tests/unit/import-requests.test.js tests/unit/quick-input-controller
 
 挂载后 `MutationObserver → capture → snapshot` 重复读取容器矩形时，检查 `workspace_presentation.js` 的已提交参考与 `canvas_resize_controller.js` 的 childList 捕获。只有 DOM、Host identity 与 canonical frame 值均匹配才复用尺寸；不要比较 SVG Float32 viewBox 来判断参考有效。首次、legacy/pending Fit、零尺寸或不匹配挂载保留测量，真实 ResizeObserver 与显式 refresh 继续测量。该元数据仅随挂载存活并参与事务回滚，不新增存档字段。读取失败由 `workbench_viewport_bridge.js` 以 `viewport.resize.capture` / `viewport.capture-failed` 保留原异常；去重限于同一 mount、文档版本、view/side/session 的连续失败，成功读取后重新开始，不能吞掉其它文档或侧的诊断。
 
+退出 Compare 后替换设计出现 `View unitId is required`，检查 `workbench_view_context.js` 的 `readWorkbenchViewportData`：隐藏旧挂载仍有观察器与 DOM，必须先判断活动视图，再延迟读取 canonical Session。非活动挂载不创建或替换会话，也不记 capture error；保留三挂载观察及 AIG 自有投影优先级，不能放宽 unitId 校验或吞掉真实活动视图异常。回归见 `workspace_mount_capture.test.js` 与完整跨层路径浏览器用例。
+
 ```sh
 node --test tests/unit/render-generation.test.js tests/unit/workbench-lifecycle.test.js
 node --test tests/unit/wire_scene_compilation.test.js tests/unit/netlist_caption_metrics.test.js

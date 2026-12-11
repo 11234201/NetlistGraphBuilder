@@ -248,6 +248,7 @@ module leaf(input a, output y);
   BUF_X1 gate0(.A(a), .Z(y));
 endmodule`));
   await drawing.locator('[data-node-id="cell:u_child"]').waitFor();
+  assert.deepEqual(errors, [], "Compare to Single design replacement must not read hidden Compare sessions");
   await page.locator("#overviewViewButton").click();
   await page.waitForFunction(() => document.querySelector("#workspaceMode").textContent === "Hierarchy Overview");
   if (!await panel.isVisible()) await page.locator("#showPathButton").click();
@@ -261,6 +262,9 @@ endmodule`));
   await page.waitForFunction(() => !document.querySelector("#pathPanel").hasAttribute("data-enabled") &&
     !document.querySelector("#schematicMount .hierarchy-group") &&
     document.querySelector("#workspaceMode").textContent === "Hierarchy Overview");
+  const finalLogs = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse);
+  assert.deepEqual(finalLogs.filter(row => row.details?.operation === "viewport.resize.capture"), [],
+    "retained hidden mounts must not create capture failures during Single navigation");
   assert.deepEqual(errors, []);
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME });

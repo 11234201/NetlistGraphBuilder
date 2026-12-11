@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createAppState } from "../../src/app/appState.js";
+import { createAppState, resetDesignWorkspace } from "../../src/app/appState.js";
 import { createWorkspacePresentation } from "../../src/app/workspace_presentation.js";
 import { createWorkspaceViewportCommit } from "../../src/app/workspace_viewport_commit.js";
 import { createWorkbenchViewportBridge } from "../../src/app/workbench_viewport_bridge.js";
@@ -11,6 +11,7 @@ import { getViewportHost, registerViewportHost } from "../../src/ui/viewport_hos
 import { createProcessLog } from "../../src/app/processLog.js";
 import { createWorkspaceSvgDom } from "../helpers/workspace_svg_dom.js";
 import { createTestViewBridges } from "../helpers/view_session_bridges.js";
+import { readWorkbenchViewportData, readWorkbenchViewContext } from "../../src/app/workbench_view_context.js";
 
 const bounds = { x: 28.9, y: -48.1, width: 200000.2, height: 1000.2 };
 const nextBounds = { x: -2100.1, y: -1300.7, width: 205000.4, height: 1800.9 };
@@ -57,10 +58,13 @@ function harness(t, ids = ["single"]) {
     readCompareViewSessions: () => bridges.compareViewSessions, sideOf: target => sideOf(target) === "single" ? null : sideOf(target) });
   let failTarget, failure;
   const presentation = createWorkspacePresentation({ readPreference: () => "svg",
-    readViewportData(target) { const session = readSession(sideOf(target)); return {
-      transform: session.viewport, viewportFrame: session.viewportFrame, isDisplayed: true,
-      context: { documentId: state.document.documentId, documentRevision: state.document.sourceRevision }
-    }; },
+    readViewportData(target) {
+      const id = sideOf(target), side = id === "single" ? null : id;
+      return readWorkbenchViewportData({ side, compareActive: state.compare.active,
+        documentId: state.document.documentId, documentRevision: state.document.sourceRevision,
+        unitId: side ? state.compare[`${side}ModuleName`] : state.currentModule?.name
+      }, () => readSession(id));
+    },
     commitViewportData(target, viewport, frame, options) {
       commitViewport(target, viewport, frame, options);
       if (target === failTarget && !options?.restore) throw failure;
@@ -76,16 +80,23 @@ function harness(t, ids = ["single"]) {
     svg.getBoundingClientRect = () => { calls.push(sideOf(target)); return dom.rect; };
     return svg;
   }
+  const initialCompareActive = state.compare.active;
   for (const [id, mount] of mounts) {
+    state.compare.active = id !== "single";
     mount.getBoundingClientRect = () => { calls.push(id); return dom.rect; };
     dispatch(id, { type: "viewport.set", viewport: { x: 10, y: -20, scale: 1.25 }, viewportFrame: null, recordHistory: false });
     draw(mount, bounds);
     presentation.markSvg(mount, graph);
     presentation.prepareViewport(mount, workspace(bounds)).commit();
   }
+  state.compare.active = initialCompareActive;
+  const context = readWorkbenchViewContext(state, {
+    mount: mounts.get("single"), leftMount: mounts.get("left"), rightMount: mounts.get("right"),
+    moduleHierarchyCurrent: { textContent: "" }
+  }, { viewport: { read: () => null }, context: () => ({}) });
   const emit = (level, phase, message, details) => { failures.push(details.error); log.append({ level, phase, message, details }); };
   const bridge = createWorkbenchViewportBridge({ ...observer.options, ...bridges,
-    readViews: () => [...mounts].map(([id, mount]) => ({ id, mount, viewport: readSession(id).viewport })),
+    readViews: context.readViews,
     readCommittedViewportFrame: presentation.readCommittedViewportFrame,
     readContext: () => ({ documentId: state.document.documentId, documentRevision: state.document.sourceRevision }),
     logProcess: emit, applyTransform() {}, applyCompareTransforms() {}
@@ -105,6 +116,57 @@ function harness(t, ids = ["single"]) {
     }
   };
 }
+
+test("retained Compare mounts do not read cleared sessions after returning to Single and replacing the design", t => {
+  const h = harness(t, ["single", "left", "right"]);
+  h.state.compare.active = true;
+  h.install("left"); h.install("right");
+  h.observer.mount(h.mounts.get("left"));
+  const oldRoots = ["left", "right"].map(id => h.mounts.get(id).firstElementChild);
+
+  h.state.compare.active = false;
+  resetDesignWorkspace(h.state, () => h.bridges.singleViewSession.resetNavigation());
+  h.bridges.compareViewSessions.resetState();
+  h.state.document = { documentId: "replacement-document", sourceRevision: 8 };
+  h.state.currentModule = { name: "replacement-unit" };
+  h.install("single");
+  const before = h.readSession("single");
+  h.calls.length = 0;
+  assert.doesNotThrow(() => h.observer.mount(h.mounts.get("single")));
+  assert.deepEqual(h.calls.filter(id => id === "single"), [], "active mount still reuses its committed dimensions");
+  assert.equal(h.readSession("single"), before);
+  for (const [index, id] of ["left", "right"].entries()) {
+    assert.equal(h.mounts.get(id).firstElementChild, oldRoots[index], "hidden DOM remains retained");
+    assert.equal(h.bridges.viewSessions.get(`compare:${id}`), null, "capture must not create a hidden session");
+  }
+  assert.equal(h.log.size, 0, "an inactive view is expected, not a capture failure");
+
+  Object.assign(h.state.compare, { active: true, leftModuleName: "replacement-left", rightModuleName: "replacement-right" });
+  for (const id of ["left", "right"]) h.install(id);
+  h.calls.length = 0;
+  for (const id of ["left", "right"]) h.observer.mount(h.mounts.get(id));
+  assert.deepEqual(h.calls.filter(id => id !== "single"), [], "reopened Compare mounts reuse fresh references");
+  assert.equal(h.bridges.viewSessions.get("compare:left").unitId, "replacement-left");
+  assert.equal(h.bridges.viewSessions.get("compare:right").unitId, "replacement-right");
+  h.state.compare.active = false;
+  assert.doesNotThrow(() => h.observer.mount(h.mounts.get("single")));
+  assert.equal(h.log.size, 0);
+});
+
+test("inactive viewport queries preserve context without reading sessions; active failures still propagate", () => {
+  const error = new Error("active canonical state failed", { cause: new Error("state source failed") });
+  for (const [side, compareActive] of [["left", false], ["right", false], [null, true]]) {
+    const data = readWorkbenchViewportData({ side, compareActive, documentId: "new-document", documentRevision: 3,
+      unitId: null }, () => { throw error; });
+    assert.equal(data.isDisplayed, false);
+    assert.equal(data.context.documentId, "new-document");
+    assert.equal(data.context.sessionId, side ? `compare:${side}` : "single:primary");
+  }
+  assert.throws(() => readWorkbenchViewportData({ side: "left", compareActive: true }, () => { throw error; }), actual => actual === error);
+  const domainViews = [{ id: "aig:test", mount: {}, viewport: { x: 0, y: 0, scale: 1 } }];
+  const context = readWorkbenchViewContext({}, {}, { viewport: { read: () => domainViews } });
+  assert.equal(context.readViews(), domainViews, "domain-owned viewport projection retains priority");
+});
 
 for (const ids of [["single"], ["left", "right"]]) test(`managed ${ids.join("/")} mount capture reuses the atomic frame; real resize still measures and preserves mapping`, t => {
   const h = harness(t, ids);

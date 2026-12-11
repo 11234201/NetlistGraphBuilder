@@ -1,4 +1,5 @@
 import { createSingleViewSessionBridge } from "./single_view_session_bridge.js";
+import { readWorkbenchViewportData } from "./workbench_view_context.js";
 import { createCompareViewSessionBridge } from "./compare_view_session_bridge.js";
 import { buildModuleFullGraph } from "./moduleWorkspace.js";
 import { comparePathSnapshot } from "./sessionState.js";
@@ -77,13 +78,10 @@ export function createWorkbenchControllers({ state, getElements, services, route
   const sideOf = target => target === mountFor("left") ? "left" : target === mountFor("right") ? "right" : null;
   function readViewportData(target) {
     const side = sideOf(target);
-    const session = side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState();
-    return { transform: session.viewport, viewportFrame: session.viewportFrame,
-      isDisplayed: Boolean(side) === state.compare.active, context: {
-      side, view: side ? "compare" : "single", documentId: state.document?.documentId,
-      documentRevision: state.document?.sourceRevision, sessionId: side ? `compare:${side}` : "single:primary",
+    return readWorkbenchViewportData({ side, compareActive: state.compare.active,
+      documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
       unitId: side ? state.compare[`${side}ModuleName`] : state.currentModule?.name
-    } };
+    }, () => side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState());
   }
   function scheduleAdjustedDrag({ target, graph, isCurrent, commit, preview }) {
     const request = services.renderGeneration.current();
