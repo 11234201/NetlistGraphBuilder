@@ -2,7 +2,7 @@
 
 > 所属总计划：[eda_platform_hierarchy_and_canvas_plan_2026_12.md](./eda_platform_hierarchy_and_canvas_plan_2026_12.md) · 开发路线：[eda_platform_development_roadmap_and_methods_2026_12.md](./eda_platform_development_roadmap_and_methods_2026_12.md) · 协议契约：[Provider v1](../design/live_data_provider_contract_v1.md) · [Snapshot 扩展 v1](../design/provider_snapshot_extension_v1.md)
 >
-> 创建日期：2026-12-11 · 状态：实施中（开源参考模板，零核心依赖）。详细步骤及证据以第 7–10 节为准。
+> 创建日期：2026-12-11 · 收口日期：2026-12-12 · 状态：参考实现及功能验收完成，原默认门禁和性能目标例外见第 11 节。零核心依赖；详细步骤与能力口径以第 7–11 节为准。
 
 ---
 
@@ -62,16 +62,17 @@
 
 ## 3. 目录与模块划分（明确标注开源复用层 vs 宿主替换层）
 
-计划新建目录 `examples/yosys_adapter/cpp_plugin/`，共 8 个模块：
+交付目录 `examples/yosys_adapter/cpp_plugin/`，模块如下：
 
 | 文件 | 归属层级 | 职责说明 | 内部 C++ 仓迁移策略 |
 | --- | --- | --- | --- |
-| `SnapshotModel.hpp` | **通用宿主无关层** | 不可变 `Snapshot` / `ModuleSnapshot` / `CellSnapshot` / `NetSnapshot` / `PinConnection` / `SignalSpan` / `RevisionMapping` 结构定义 | **直接复用** |
+| `SnapshotModel.hpp` | **通用宿主无关层** | `Snapshot`、异常/取消 token、受检复制；模块/单元/线网/连接/范围使用完整契约 Json DTO 表示 | **直接复用** |
 | `SnapshotCatalog.hpp` | **通用宿主无关层** | 线程安全 `SnapshotCatalog`（版本递增、按版本 FIFO 淘汰、`STALE_REVISION`、`write_busy` → `PROVIDER_BUSY` 状态管理） | **直接复用** |
 | `Json.hpp / Provider.*` | **通用宿主无关层** | 零外部依赖有界 JSON 解析/序列化器与 `ngb-provider/1.0`（7 方法）+ `ngb-provider-snapshots/1.0`（2 方法）协议分发 | **直接复用** |
 | `LoopbackHttpServer.hpp/.cpp` | **通用宿主无关层** | 仅监听 `127.0.0.1:0`、常量时间 Bearer Token 校验、连接上限 32、请求头 16 KiB / 响应体 32 MiB 上限、`GET /events` SSE + 环形缓冲、`poll()` 可取消循环 | **直接复用** |
 | `SubgraphTracer.hpp/.cpp` | **通用宿主无关层** | 针对不可变 `Snapshot` 的 C++ 内存有界 BFS 逻辑锥、`through` 有序检查点路径追踪与 `cancel_token` 检查 | **直接复用** |
-| `YosysRtlilExtractor.hpp/.cpp` | **Yosys 宿主适配层** | 唯一包含 `kernel/yosys.h` 的提取器：遍历 `RTLIL::Design*`、`SigSpec` chunks、`$paramod`、匿名网、黑盒、空引脚连接，并生成优化前后 `RevisionMapping` | **替换为内部 `DesignDB` 提取器** |
+| `SnapshotExtension.hpp/.cpp` | **通用宿主无关层** | 真实历史目录、代际分页和 canonical/稳定输出位结构映射，独立 library 经 handler 注入 | **直接复用当前能力** |
+| `YosysRtlilExtractor.hpp/.cpp` | **Yosys 宿主适配层** | 主线程遍历 `RTLIL::Design*`、`SigSpec`、`$paramod`、匿名网、黑盒、空连接；与入口一起构成唯一 SDK 依赖层 | **替换为内部 `DesignDB` 提取器** |
 | `YosysPluginEntry.cpp` | **Yosys 宿主适配层** | 注册 4 条 Yosys 命令：`ngb_provider_start`、`ngb_provider_publish`、`ngb_provider_status`、`ngb_provider_stop` | **替换为内部 Shell 命令入口** |
 | `CMakeLists.txt` & `README.md` | **构建与迁移文档** | 独立 CMake 构建脚本（支持 `-DYOSYS_CONFIG=...`）与编译/运行/内部迁移对照指南 | 内部仓按自身构建系统接入 |
 
@@ -155,3 +156,14 @@
 - 本次远端隔离目录：`/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_plugin_20261211`。
 - 实测环境：Yosys 0.53（53c22ab7）、GCC 11.4、Node 24.16；登录 shell PATH 未包含 Yosys，命令需显式配置 `YOSYS_CONFIG` / `NGB_YOSYS_BINARY`。
 - 2026-12-11 开始时远端 load average 117.76/107.88/100.73；性能数据必须附当前负载，无法达到原始产品门禁时保留失败并定位，不擅自放宽阈值。
+
+## 11. 最终签收与后续内部仓参考
+
+详细证据、节点提交和两轮检视修复见[独立执行记录](../progress/yosys_cpp_plugin_execution_2026_12.md)，内部团队从[cpp_plugin/README.md](../../examples/yosys_adapter/cpp_plugin/README.md)开始。
+
+- YCP-00–05 按节点完成计划、实现、两轮检视修复、复验和本地提交。G1–G5 的实际样本功能通过：无 SDK 核心、Yosys 0.53 插件、全部 RPC codec、同阶段 Python DTO 对照、50 路持续混合查询/20 次发布、SSE/busy/stale/cancel、安全诊断、真实 Pin 导航与 SVG/Canvas Snapshot Compare、Log/JSONL。不是对任意设计的无条件保证。
+- Release、ASan/UBSan、TSan 各 3/3 CTest；取消先测得 292ms 未达标，修复后 Release 样本为 0ms（毫秒粒度）。sanitizer harness 独立 120s，普通 CTest 30s；原产品性能阈值不变。
+- G6 部分例外：完整 npm 3536 pass/1 fail/1 skip，唯一未改的 Overview 50ms 断言在远端测得 111.65ms。原失败保留，轻量 Windows 同文件 10/10 通过；架构/文档通过。核心/发布输入无改动，没有伪称完整 npm 全绿。
+- G7 已完成公平实验，50% 目标未稳定达到：两轮查询 p50 改善 50.72%/48.24%；最后一轮 C++/Python 为 123.28/238.19ms，发布为 127.55/474.28ms。C++ 完整 JSON DTO 快照保留占用更多 RSS，不能把延迟优势当成内存优势。
+- 内部移植的两处主要替换边界覆盖同等网表/历史子集。真实 STA 需要单独接入 timing 实现、上下文与能力；有序 through、精确 pin/bit-state 和真正内部跨层 trace 尚未实现，返回明确拒绝/不透明边界，不冒充已支持。Yosys 归一化后无法区分的原始 `[0:0]` 语法不凭空恢复。
+- 本轮不接触内部私有 DB，不承诺固定 80% 复用比例，不推送远端。后续优先项是内部真实 DTO/锁/STA 适配与内存表示压缩，再按相同公平样本复测延迟。

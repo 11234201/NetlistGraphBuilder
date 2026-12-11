@@ -1,0 +1,259 @@
+# Yosys C++ 进程内 Provider 参考
+
+这是独立的 Linux/C++17 示例：宿主主线程直接读取 `RTLIL::Design`，发布不可变 DTO 快照；后台 HTTP 线程只读快照。插件不调用 `write_json`、不导出临时网表、不经 NGB Verilog Parser。内部 C++ 工具接入同等只读网表/历史能力时，主要替换 **DB 提取器**与**宿主命令/生命周期入口**；真实 STA 查询还需要单独接入自己的时序数据和能力声明。
+
+本目录不被 `src/`、`native/`、默认 `npm test`、Linux 单文件程序或 Windows 离线发布包引用。运行时只需要 C++17 标准库、POSIX sockets 和宿主；核心独立构建不需要 Yosys。Node/Python/浏览器仅用于可选验收。
+
+协议来源是 [Provider v1](../../../docs/design/live_data_provider_contract_v1.md)、[Snapshot 扩展](../../../docs/design/provider_snapshot_extension_v1.md) 和现有 JS codec。开发阶段、实测结果与未通过目标记录在[执行计划](../../../docs/plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)及[工作日志](../../../docs/progress/work-log.md)。Python 首档保留在[上级目录](../README.md)。不要将结构映射理解为形式等价，也不要把开源工具示例视为内部工具已接入的证明。
+
+## 1. 独立编译与测试
+
+从仓库根执行，构建目录使用忽略目录 `dc_runs/`。推荐在 `mfs-remote` 的项目副本执行；SDK、构建输出和原始日志留在服务器。
+
+```sh
+cmake -S examples/yosys_adapter/cpp_plugin -B dc_runs/yosys_cpp_core \
+  -DCMAKE_BUILD_TYPE=Debug -DNGB_BUILD_YOSYS_PLUGIN=OFF
+cmake --build dc_runs/yosys_cpp_core -j2
+ctest --test-dir dc_runs/yosys_cpp_core --output-on-failure
+```
+
+`NGB_PROVIDER_BUILD_TESTS=OFF` 可只生成库。默认 `-Wall -Wextra -Wpedantic`；测试与核心都不依赖第三方 C++ 库。
+
+独立目标为 `ngb_provider_core` 和 `ngb_provider_snapshots`；后者链接前者。默认 CTest 包含 `CoreTests`、`HttpTests`、`SnapshotTests`，普通构建单项超时 30 秒，配置 `NGB_SANITIZER` 后单项为 120 秒。测试超时与取消延迟目标分别计量。
+
+插件必须使用**同一份 Yosys 安装/构建对应的 SDK、编译器和 ABI**。仅有 `yosys` 可执行文件并不代表已安装头文件。示例环境是 Yosys 0.53、GCC 11.4；路径需按实际安装设置：
+
+```sh
+cmake -S examples/yosys_adapter/cpp_plugin -B dc_runs/yosys_cpp_build \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNGB_BUILD_YOSYS_PLUGIN=ON \
+  -DYOSYS_CONFIG=/path/to/matching/yosys-config \
+  -DYOSYS_INCLUDE_DIR=/path/to/matching/sdk/root
+cmake --build dc_runs/yosys_cpp_build -j2
+ctest --test-dir dc_runs/yosys_cpp_build --output-on-failure
+/path/to/yosys -Q -T -m "$PWD/dc_runs/yosys_cpp_build/ngb_provider.so" -p 'help ngb_provider_start'
+```
+
+`YOSYS_INCLUDE_DIR` 应直接包含 `kernel/yosys.h`。CMake 从 `yosys-config --cxxflags` 读取宿主配置，移除其优化/警告/语言版本选项，再统一使用 C++17 与本目录警告选项；SDK ABI defines 同时传给核心和使用者，避免 `std::string`/容器跨库 ABI 不一致。核心关闭插件时不会读取 SDK 配置。
+
+## 2. 启动、发布与停止
+
+token 只通过环境变量传递；不要放在 Yosys 命令、URL、启动器参数或浏览器配置里。下面的 shell 变量由 Python 标准库生成，Python 不是插件运行依赖：
+
+```sh
+export NGB_PROVIDER_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+/path/to/yosys -m "$PWD/dc_runs/yosys_cpp_build/ngb_provider.so"
+```
+
+在 Yosys 主线程 shell 中执行：
+
+```text
+read_verilog examples/yosys_adapter/edge_cases.v
+hierarchy -top adapter_top
+proc
+ngb_provider_start -retain 8 -bytes 268435456 -source-pass proc
+ngb_provider_status
+opt
+ngb_provider_publish -source-pass opt
+techmap
+abc
+ngb_provider_publish -source-pass abc
+ngb_provider_stop
+```
+
+`NGB_PROVIDER_READY` 只包含 `127.0.0.1`、随机端口和 revision。四条命令的控制记录均立即 flush，便于 Tcl/进程管道按序读取。NGB 启动器继承同一 token，使用 `--provider http://127.0.0.1:<port>` 接入；浏览器通过既有同源代理访问，不能直接取得上游 token。
+
+| 命令 | 参数与行为 |
+| --- | --- |
+| `ngb_provider_start` | 捕获真实 rev 1 后启动服务；`-retain 1..128` 默认 8，`-bytes 1024..1073741824` 默认 256 MiB，`-source-pass` 为有界来源标签 |
+| `ngb_provider_publish` | 主线程提取当前 DB，成功时产生下一 revision；`-source-pass` 只标记本次真实来源，不执行 pass；`-hold-ms 0..3000` 仅为 owner 诊断 busy 的控制 |
+| `ngb_provider_status` | 输出是否正在监听、端口与已提交 revision；不输出 token 或 DB 内容 |
+| `ngb_provider_stop` | 取消在途查询、关闭连接、join 全部后台线程，再释放目录；重复执行安全；重新 start 会建立新的服务会话 |
+
+插件不替主线程执行 `hierarchy`、`proc` 或 `memory_collect`。存在 RTLIL processes 或未收集 memories 时明确拒绝捕获，并保留 live DB 与既有快照；可在宿主主动完成相应 pass 后重试。没有隐式 `design -push-copy` 派生快照。
+
+**busy 仅覆盖显式发布的提取窗口**，以及 owner 测试用的 hold 窗口。Yosys 主线程执行其他 pass 时，后台可以继续读取之前的不可变版本；插件不会自动跟踪每一个 DB 写操作。内部工具若要求整个优化事务期间 busy，应由其唯一 DB owner 在该事务边界持有 `SnapshotCatalog::WriteGuard`，并在成功提交后发布，不能让 HTTP 线程探测或锁住私有 DB。
+
+## 3. 可复用层与替换层
+
+| 文件/边界 | 所有权 | 内部仓迁移方式 |
+| --- | --- | --- |
+| `Json.hpp` | 有界 JSON value、UTF-8/UTF-16 预算、解析与编码 | 可独立使用；不能忽略错误 envelope 的额外预算 |
+| `SnapshotModel.hpp` | `Snapshot`、异常与取消 token | `m_modules` 保存 canonical module name → 完整 Module DTO；不是宿主裸指针容器 |
+| `SnapshotCatalog.hpp` | 单设计版本目录、冻结句柄、FIFO 保留与 busy | 直接复用；由唯一主线程发布；保留数与字节预算集中配置 |
+| `Provider.hpp/.cpp` | 七核心 RPC、订阅、参数/作用域校验、请求登记与诊断 | 可接内部命令入口；扩展通过窄 handler 注入，不反向导入宿主 SDK |
+| `SubgraphTracer.hpp/.cpp` | module-local、方向感知、有界 cone/path | 可复用当前能力；内部跨层/精确 pin/bit 引擎须另实现并准确协商能力 |
+| `LoopbackHttpServer.hpp/.cpp` | localhost HTTP、鉴权、连接预算、SSE、停止 | 可独立接入宿主；服务线程不调用宿主 logger 或 DB |
+| `SnapshotExtension.hpp/.cpp` | 可选历史目录和结构映射 | 独立扩展层；不向七核心协议混入未协商方法 |
+| `YosysRtlilExtractor.hpp/.cpp` | RTLIL → DTO 提取 | 替换为 `DesignDB` 遍历器；保持 canonical 身份、位序、空连接与参数 |
+| `YosysPluginEntry.cpp` | 四条宿主命令、环境 token、全局生命周期、失败 owner | 替换为内部 Shell/API 注册与工具退出 hook |
+
+`Snapshot` 在主线程构造，`SnapshotCatalog::Publish(Snapshot)` 按值接收；目录只向外返回 `shared_ptr<const Snapshot>`。`Acquire(revision)` 后立即释放目录锁，图遍历、DTO 拷贝、JSON 编码和网络发送在锁外进行。目录不会根据请求修改模块、做 layout 或调用综合 pass。
+
+Yosys 提取器使用 `SigMap` 处理别名，稳定选择端口/命名 wire/内部 wire 的 canonical 来源，保留四态常量、拼接顺序、上下标方向、匿名名字、参数化模块、黑盒与显式空连接。wide bus 的临时位索引仅持有稳定名字的 view，不逐位复制完整标识符；内部仓也应避免“长名字 × 位数”的中间内存放大。
+
+| 内部 DB 信息 | DTO 字段 | 必须保留的含义 |
+| --- | --- | --- |
+| 设计生命周期身份/提交号 | `designId/sourceRevision` | 单会话设计身份稳定；每次成功提交单调递增；失效版本返回 `STALE_REVISION` |
+| 模块定义/实例 occurrence | module `canonicalId`、cell `moduleName/isHinst`、`occurrencePath/rootModuleName` | 模块名与实例路径分开；路径是 canonical 分量数组，不能按 `/` 拆名字 |
+| canonical 标识符/显示拼写 | `canonicalId/displayName/escaped` | 不从 UI 文本倒推身份；保留转义标量名中的方括号 |
+| port/net 声明范围 | `range/signalSpan` | 标量 null；单 bit vector、正反序、非零/负起点按 DB 实际证据处理；不从名字猜范围 |
+| 单元 formal pin 与连接 | `pins`、`connections[].cellId/pinId/signal` | 显式 direction；未知方向合法；空连接用 null；黑盒不伪造内部逻辑 |
+| 压缩连接表达式 | reference/constant/concat/repeat | 位序和四态常量准确；先检查预算，再建立逐位临时索引 |
+| 绑定参数 | `parameterBinding` | 有序且稳定；数值字串须明确字面量语义，避免二进制被当十进制 |
+| STA 数据 | `timing.getOverlay` | 必须同版本、`staRunId/corner/mode/unit`；没有数据不编造 slack |
+
+## 4. 内部宿主嵌入方式
+
+可以使用同一目录的 CMake 目标；纯核心嵌入时关闭 Yosys 插件和独立测试，给相对路径设置专用 binary directory：
+
+```cmake
+set(NGB_BUILD_YOSYS_PLUGIN OFF CACHE BOOL "" FORCE)
+set(NGB_PROVIDER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory(path/to/cpp_plugin "${CMAKE_BINARY_DIR}/ngb_provider")
+target_link_libraries(internal_tool PRIVATE ngb_provider_core)
+# 需要历史目录/结构映射时，再链接 ngb_provider_snapshots 并注入扩展 handler。
+```
+
+`Provider` 的扩展 handler 在构造时注入，之后保持不变；没有 handler 时，核心拒绝两个快照方法并且不声明 `revisionSnapshots/cellMapping`。需要扩展时链接 `ngb_provider_snapshots`，按下列方式构造（相关类型分别来自 `SnapshotCatalog.hpp`、`Provider.hpp`、`SnapshotExtension.hpp`）：
+
+```cpp
+ngb::SnapshotCatalog catalog;
+ngb::Provider provider(catalog,
+    [&catalog](const std::string& method, const ngb::Json& params,
+               const ngb::RequestCancelToken& cancelToken) {
+        return ngb::DispatchSnapshotExtension(catalog, method, params, cancelToken);
+    });
+```
+
+生命周期顺序按 `ProviderRuntime` 实现复用：目录 → Provider → Server；退出时先 `Server.Stop()`，再析构 Provider、目录与宿主 DB。配置诊断 sink 必须先于 `Start()`。不要 detach 线程，不能让命令插件卸载早于线程 join。一个已经停止的 Server/Provider 对象不复用；创建新 runtime 以隔离 SSE IDs、取消状态和新 token。
+
+主线程的最小流程是：
+
+```cpp
+// 在唯一 DB owner 线程；整个提取过程不保存到后台的 DB 裸指针。
+std::uint64_t revision;
+{
+    ngb::SnapshotCatalog::WriteGuard guard(catalog);
+    auto snapshot = ExtractInternalDesign(designDb); // 内部仓实现
+    revision = catalog.Publish(std::move(snapshot));
+}
+// busy 已释放，再广播提交事件。通知失败不能回滚真实已提交 revision。
+server.PublishRevision(revision);
+```
+
+`WriteGuard` 用于单一 writer，不能嵌套或由多个线程并行持有。内部工具的 DB 锁、工具退出 hook、STA job owner 与 ECO 写命令仍归宿主维护；HTTP/RPC 面只读，禁止把 shell 执行能力接进去。通用层的当前图快照不支持跨进程复用宿主 SDK 对象地址。
+
+当前 `Provider.cpp` 仍使用示例 provider 名称，并固定返回 Yosys 的空 timing overlay。内部 STA 接入须替换这部分查询实现，提供真实同版本 `staRunId/corner/mode/unit` 和记录，再声明实际支持的能力；替换 DB 提取器不会自动获得 STA 支持。不要根据示例行数承诺固定的代码复用比例。
+
+## 5. 预算、取消与事件恢复
+
+| 项目 | 当前参考值/语义 |
+| --- | --- |
+| 目录 | 默认 8 个版本、256 MiB 保守估算预算；按 revision FIFO 淘汰，不是 LRU；单个超预算快照拒绝提交 |
+| 在途内存 | 旧 shared_ptr 可以跨淘汰继续有效；其存活、DTO 拷贝、序列化缓冲和宿主 DB **另计峰值**，保留预算不是进程 RSS 上限 |
+| JSON | 32 MiB/次、深度 64、1,000,000 个值、文本 8,388,608 UTF-16 units、单字符串 65,536 units；完整 envelope 也要满足预算 |
+| 查询 | `maxNodes` 最大 50,000，深度最大 64；连接性/映射工作另有固定总预算，不随规模无限重试 |
+| HTTP | 仅 `127.0.0.1:0`；头 16 KiB、请求体 1 MiB、响应 32 MiB；接收和单次发送有 5 秒 deadline |
+| 并发 | 总活动连接最多 32，SSE 最多 8，普通 RPC 计算最多 23，保留计算余量供取消；容量超限明确 HTTP 503；慢请求也占连接预算 |
+| SSE | 保留 128 个 revision events；`Last-Event-ID` 按事件序号恢复；未来 ID 返回 400，已淘汰游标返回 409；流中落后于窗口则关闭，重连后显式告知刷新基线 |
+| 请求身份 | string/numeric RPC ID 类型区分；trace 的 `requestId` 是取消 alias；同 ID 的活跃请求不能覆盖彼此 |
+| 停止 | `CancelAll()` 阻止迟到登记；读写循环使用 poll；停止会打断慢客户端并 join 全部线程 |
+
+`design.cancelRequest` 只取消对应查询，不能中断综合 pass 或修改设计。遍历循环和 `CopyJsonChecked` 定期检查共享 `atomic<bool>`，受检 DTO 复制每 64 个值检查一次，返回标准 `CANCELLED`；已经完成的 ID 可以返回 `cancelled=false`。取消不是新的错误。大 DTO 拷贝/编码和宿主调度同样影响尾延迟，不能把“每 64 次检查”写成未经测量的 ≤100ms 承诺。开发中保留了接受取消后 292ms 的失败样本；消除不可取消深拷贝后的 Release 回归实测复制/在途取消均为 0ms（毫秒粒度），该样本不代表所有工作负载的上界。
+
+历史目录会在聚合元数据达到响应预算前缩小页并返回实际游标；映射和 trace 的重复 occurrence 引用在构造前预扣文本/值/字节预算。合法长路径不应先展开成巨量引用，再依靠最后的 JSON 编码拒绝。
+
+SSE 事件只表示新版本可用，不能直接把旧画布的数据或 timing 覆盖成新 revision。客户端先提示 stale，再由显式刷新/Compare 取得相应快照。SSE 断开、HTTP 503 或 busy 不会使已发布版本失效。
+
+## 6. 当前能力与明确限制
+
+- 支持层次分页、独立模块/occurrence DTO、module-local cone/path、空 timing overlay、revision events，以及协商后的历史目录/结构 mapping。
+- 不执行 STA，不广告数值 timing 能力。`timing.getOverlay` 返回 `yosys-no-sta-rev-*` 的同版本空 overlay；内部 STA 宿主需真实填充所有 run/context/version 字段。
+- 不广告 `traceOrderedPath`。非空 `through` 明确拒绝，不能静默删掉检查点后返回成功。
+- 当前 tracer 使用 cell/port 顶点，不提供精确 pin/bit-state 路径。pin-specific roots、port bit checkpoint 等不能保真的查询明确拒绝。跨层请求只在本模块计算，并给出层次/黑盒不透明边界，不声称完成内部跨层图遍历。Pin 穿墙导航和跨层 UI 导航沿用产品各自边界。
+- Yosys 已在 RTLIL 中归一化的原始语法不能凭空恢复。例如 descending `[0:0]` 与 scalar 在普通 wire 元数据相同的情况下，示例与 Python 首档保持同样的表示；内部 DB 若有明确 vector 标记，应在自己的提取器中保留它。
+- mapping 依据 canonical 名字、类型/参数/声明/连接和稳定网位证据，支持 added/removed/replaced/rewired/restructured 及 1:N/N:M 分组。不比较不同快照的临时数值 bit ID；不确定项保留给保守 fallback，不声称等价或逐单元功能证明。
+- 使用 POSIX/Linux transport；Windows 离线 NGB 无需此插件，也不通过本示例引入 SDK 依赖。
+
+## 7. 失败归属与恢复
+
+所有对外错误文本固定且有界；不 dump 请求体、RTL、完整 DTO、宿主 SDK `what()` 或凭证。通用层 sink 接收安全结构记录与原始 `std::exception_ptr`；后者保留在进程内，内部宿主可在 debugger/可信诊断边界检查，不能直接序列化到浏览器。此实现不虚构 C++ stack trace。
+
+| 场景 | 对外结果 | 记录 owner 与恢复 |
+| --- | --- | --- |
+| 空 DB/缺 hierarchy/process/memory 未降级 | 命令失败，固定诊断 code | 主线程 `yosys.provider.start/publish` 记录原异常类型与位置；DB/已发布版本保留；用户主动完成对应 pass 后重试 |
+| 环境 token 不合法/绑定失败/start 失败 | 命令失败；不输出凭证 | 生命周期入口记录失败；未完成的 runtime 析构并停止，既有 runtime 不被替换 |
+| HTTP Bearer token 缺失或不匹配 | HTTP 401 | 预期鉴权结果不产生 error 噪声，不输出凭证 |
+| 写窗口争用 | JSON-RPC `PROVIDER_BUSY` | request owner 的有界 warning，带 request ID；显式重试 |
+| 版本/目录游标失效 | `STALE_REVISION` | warning；刷新历史目录或选择仍保留版本，不偷换当前数据 |
+| 单快照超额/连接性/编码超限 | `BUDGET_EXCEEDED` 或合法 truncated result | 保留旧版本；编码预算保留原 RPC ID；内部调整预算前先记录峰值与影响 |
+| 对象/scope 不存在 | `OBJECT_NOT_FOUND` | request owner 返回明确失败；禁止猜别名、跨 occurrence 兜底或扩展精确 pin 查询 |
+| JSON/参数/HTTP framing 非法 | 标准 JSON-RPC 错误或 HTTP 400/413/415/431 | 固定安全说明；不把恶意请求全文写入日志 |
+| 慢客户端/容量用尽 | HTTP 408/503 或已开始响应的连接关闭 | 预期传输结果不产生 error 噪声；关闭连接后可显式重试 |
+| 正常空图/无路径/取消 | 合法空结果或 `CANCELLED` | 不产生 error；取消不提交迟到结果 |
+| publish 后通知失败 | revision 继续有效 | 主线程 warning 标记 `snapshotCommitted=true`；不能因 SSE 失败伪装提交回滚 |
+| listener 致命故障 | 状态清为未监听、取消在途工作 | transport owner 保留原异常一次；`Stop()` 仍 join 已退出线程并回收 fd；重新创建 runtime |
+| sink 自身失败 | 保留原操作结果 | sink 调用受保护，不递归报告、不覆盖原异常；浏览器用现有 Process Log sanitizer/JSONL |
+
+宿主主线程可以使用 Yosys logger；后台通过有界单条 stderr write 记录，避免跨线程调用 Yosys logger。请求诊断只附已验证的 `documentRevision/fromRevision/toRevision`，不拿最新 revision 替换失败请求的历史版本。示例还会在记录序列化后遮蔽 credential 的 JSON 拼写，防止请求 ID 故意复制 token 后进入日志。浏览器侧的真实 Log 详情和 JSONL 验证由可选浏览器验收完成，不能只检查 `console.error`。
+
+## 8. 复现验收与性能实验
+
+独立 sanitizer 构建不加载普通 Yosys binary，避免把不匹配的 sanitizer 插件装入未配置的宿主：
+
+```sh
+cmake -S examples/yosys_adapter/cpp_plugin -B dc_runs/yosys_cpp_asan \
+  -DCMAKE_BUILD_TYPE=Debug -DNGB_BUILD_YOSYS_PLUGIN=OFF \
+  -DNGB_SANITIZER=address,undefined
+cmake --build dc_runs/yosys_cpp_asan -j2
+ctest --test-dir dc_runs/yosys_cpp_asan --output-on-failure
+
+cmake -S examples/yosys_adapter/cpp_plugin -B dc_runs/yosys_cpp_tsan \
+  -DCMAKE_BUILD_TYPE=Debug -DNGB_BUILD_YOSYS_PLUGIN=OFF -DNGB_SANITIZER=thread
+cmake --build dc_runs/yosys_cpp_tsan -j2
+ctest --test-dir dc_runs/yosys_cpp_tsan --output-on-failure
+```
+
+真实宿主集成使用现有 JS codecs、DTO→IR、默认 `AnchorLayered`、SVG 与 Compare。
+
+集成和 benchmark 脚本会调用 Yosys 的 `-c` Tcl 模式及 PATH 中的 GNU `stdbuf -oL`，因此宿主需启用 Tcl，测试环境需有 coreutils。它们默认调用 `python3`，可用 `NGB_PYTHON=/path/to/python3` 覆盖；benchmark 还使用 `ps` 统计自有进程树 RSS。插件正常加载与服务不依赖这些验收工具。
+
+```sh
+NGB_YOSYS_BINARY=/path/to/yosys \
+NGB_YOSYS_PLUGIN="$PWD/dc_runs/yosys_cpp_build/ngb_provider.so" \
+node examples/yosys_adapter/cpp_plugin/tests/plugin_e2e.mjs
+
+python3 examples/yosys_adapter/cpp_plugin/tests/long_signal_smoke.py \
+  --yosys /path/to/yosys --plugin "$PWD/dc_runs/yosys_cpp_build/ngb_provider.so"
+
+NGB_YOSYS_BINARY=/path/to/yosys \
+NGB_YOSYS_PLUGIN="$PWD/dc_runs/yosys_cpp_build/ngb_provider.so" \
+node examples/yosys_adapter/cpp_plugin/tests/benchmark.mjs
+```
+
+浏览器分支通过 `NGB_YOSYS_BROWSER=1`、`NGB_PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs`、`NGB_CHROME=/path/to/chrome` 启用。产物位于 `dc_runs/phase4_yosys_cpp_plugin/`，包括验收 JSON、离线 SVG、浏览器截图与导出的日志；不提交这些生成文件。`long_signal_smoke.py` 通过 memfd 生成 65,530 字符标识符 × 65,536 位 bus，只限制普通 Yosys 子进程地址空间为 512 MiB，不能用于 ASan 宿主。
+
+性能实验分别测量**已缓存快照查询**与**重新捕获/发布**，不要把 Python 每次导出的捕获成本算到其缓存查询上。使用同机、同样本、同 pass、同保留数，预热后交错采样 20 次；记录 nearest-rank p50/p95、payload、RSS、实际负载和所有原始样本。RSS 是采样时自有进程树 RSS 求和（Python 包含常驻 Yosys 子进程，共享页可能重复计入），不是进程峰值。≥50% 查询延迟降低是实验目标；未达标按实测记录，不能写成已兑现优势。
+
+默认产品回归仍由仓库根的 `npm run test:brief`、`npm run test:architecture`、`npm run test:docs` 负责。未修改发布输入时，不通过构建此 Linux 示例改变 Windows 离线包。
+
+## 9. 迁移交付清单
+
+内部仓接入应保留：固定的 DB/工具版本与 SDK 来源；DTO 字段映射；单 writer/退出生命周期图；真实样本的 canonical/位序/空连接/黑盒测试；无 STA 等能力声明；busy/stale/cancel/预算/诊断失败矩阵；并发与 sanitizer 证据；同版本 Compare mapping 证据；可复现命令和原始日志位置。
+
+本目录没有 vendored Yosys 源码或第三方 C++ JSON/HTTP 库。Yosys SDK 与目标宿主的授权、ABI 和发行材料分别按其实际依赖处理；此示例不会改变上游许可。仓库根目前没有统一 `LICENSE` 文件，因此迁移时需要由代码所属仓确认可复用授权范围，不能从“参考实现”字样推导许可。Windows 包内现有 vendored ELK 的许可边界保持原样。
+
+## 10. 本次实测与未达目标
+
+完整命令、节点提交、两轮检视与原始日志位置见[执行与验收记录](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md)（2026-12-11–12）。
+
+| 验收 | 实际结果 |
+| --- | --- |
+| 独立与 sanitizer | Release、ASan/UBSan、TSan 各 3/3 CTest；无 SDK 构建独立运行 |
+| 真实宿主 | Yosys 0.53 真实综合 pass；Python 同阶段全 DTO 对照；50 路持续 graph/trace 与 20 次发布；七 RPC/订阅/两快照方法/Compare |
+| 真实工作台 | 层次/Overview、参数化 Pin 双向导航、Snapshots1/5 的 SVG/Canvas、真 busy/stale 保留旧 Compare、实际 Log 详情和 JSONL38 rows；零源文件请求和凭证泄漏 |
+| 取消/长名 | 取消旧样本292ms未达标后修复，Release 复制/在途样本0ms；65,530字符×65,536位在512MiB地址空间内 peak RSS约35MiB |
+| 默认产品门禁 | 架构与文档通过；完整 npm 3536 pass/1 fail/1 skip，唯一未改 Overview 50ms 阈值远端111.65ms，Windows轻量同文件10/10；保留失败，不放宽阈值 |
+| 公平性能 | 1024单元/双方16保留版/20次交错采样；查询p50两轮改善50.72%/48.24%，尚未稳定达到50%目标。最终C++123.28ms/Python238.19ms，发布127.55/474.28ms |
+
+C++ 首轮发布后进程树 RSS 约291MiB，Python+Yosys约128MiB。该表示优先便于审查和迁移，不宣称内存更省；内部仓可在保持 DTO/不可变快照边界后换成紧凑索引/类型化存储。当前保留数、字节预算、在途连接与缓冲峰值必须一起调优。

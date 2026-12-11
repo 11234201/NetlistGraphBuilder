@@ -136,4 +136,7 @@ actual selected-cell count.
   The result expresses structural correspondence, including one-to-many
   regions, and is not formal equivalence. Compare UI acceptance belongs to
   WP-17; this package proves the real-data transport and mapping input.
-- The optional C++ in-process plugin tier is not included.
+- The optional [C++ in-process plugin](cpp_plugin/README.md) directly captures
+  RTLIL on the host thread and serves immutable snapshots without JSON export.
+  Its build, tests, migration guide and recorded limits remain independent of
+  the default runtime and offline packages.

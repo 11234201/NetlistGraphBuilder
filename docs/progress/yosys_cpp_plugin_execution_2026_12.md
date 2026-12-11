@@ -17,21 +17,21 @@
 | YCP-01 | JSON/RPC、版本目录、module-local trace、HTTP/SSE、独立测试；修复异常安全、停止登记、Unicode、HTTP framing/预算、排列确定性 | `16687696` |
 | YCP-02 | 直接 RTLIL 提取和四条命令；修复 SDK/ABI、索引前预检、长名逐位复制、日志 flush/脱敏与发布后通知分类 | `7ca853e5` |
 | YCP-03 | 显式注入快照扩展、真实目录和结构 N:M 映射；修复指纹/歧义/合并复杂度、响应展开、受检复制、取消竞态；完成两轮独立审查及增量复核 | `e4c88ee1` |
-| YCP-04 | 持续混合并发、实际浏览器、生命周期与同样本性能；脚本两轮审查修正作用域同步、微小 pin 点击、Canvas 验收、退出与统计口径；功能签收，性能阈值例外见下表 | 随本节点提交 |
-| YCP-05 | 内部 DB 映射、生命周期、预算、错误矩阵、构建嵌入、真实 STA 额外接入要求；两轮文档/代码一致性检视 | 待最终记录 |
+| YCP-04 | 持续混合并发、实际浏览器、生命周期与同样本性能；脚本两轮审查修正作用域同步、微小 pin 点击、Canvas 验收、退出与统计口径；功能签收，性能阈值例外见下表 | `25917014` |
+| YCP-05 | 内部 DB 映射、生命周期、预算、错误矩阵、构建嵌入、真实 STA 额外接入要求；两轮文档/代码一致性检视；实测及例外落盘 | 随迁移手册节点提交 |
 
 ## 功能、安全与诊断
 
 | 门禁 | 实测结果与边界 | 证据 |
 | --- | --- | --- |
-| 无 SDK/Release 编译 | 通用层无 SDK；最终 Release 零警告，3/3 CTest，2.23s；退出码表改为平凡析构常量后复验 3/3，2.78s | `ycp03-release-*-final.log`、`ycp04-shutdown-*.log`（均在 dc_runs） |
+| 无 SDK/Release 编译 | README 全新无 SDK Debug 配置的两个 SDK 变量均空，零警告、3/3（7.00s）；最终 Release 零警告，3/3（2.23s）；退出码表平凡析构常量后复验 3/3（2.78s） | `dc_runs/ycp05-quickstart-*.log`、`ycp03-release-*-final.log`、`ycp04-shutdown-*.log`（均在 dc_runs） |
 | 内存/数据竞争检查 | ASan/UBSan 3/3，17.75s；TSan 3/3，53.04s。TSan 初版 30s harness 超时保留，sanitizer 单独设 120s，普通测试仍 30s | `dc_runs/ycp03-{asan,tsan}-ctest-final.log` |
 | 真实综合/契约 | 同阶段 Python 全 DTO 对照、4 模块、七 RPC+订阅+两扩展 codec、IR/默认 native-layered/SVG/Compare；真实 proc/opt/techmap/abc，25 revision | `dc_runs/ycp03-integration-final.log`、`dc_runs/phase4_yosys_cpp_plugin/run-8fVUrS/acceptance.json` |
 | 并发/恢复 | 50 路持续交替 graph/trace 与 20 次发布；busy、失效版本、旧句柄、重复 stop/start；32 连接与 503 有界拒绝、SSE 补发/过期、listener 故障注入 | 同上与 CoreTests/HttpTests |
 | 取消 | 旧实测 292ms 未达目标，修复受检复制、隐藏深拷贝和登记清理竞态后，最终复制取消/在途取消均 0ms（毫秒粒度）；不宣称硬实时 | `dc_runs/ycp03-cancel.log`、`ycp03-cancel-final.log` |
 | 长名/宽总线 | 65530 字符名称 × 65536 位，512 MiB 子进程地址空间限制下通过；peak RSS 35388 KiB，579ms；输入 memfd，无导出 | `dc_runs/ycp02-long-signal.log` |
 | 鉴权/日志 | 仅 127.0.0.1，缺/错凭证 401，非法 framing/超限拒绝；原异常通过 exception_ptr 注入，有界日志/sink 故障不遮蔽结果；token 作为 requestId 注入也不泄漏 | HTTP/CoreTests、真实集成 host.log |
-| 默认产品门禁 | 架构 552 modules/1524 edges，零跨层/环/未解析；文档 1498 links/0 missing。完整 npm 3536 pass/1 fail/1 skip；唯一未改的 Overview 50ms 断言为 111.65ms | `dc_runs/architecture.log`、`npm-unit.log`、`ycp05-docs.log` |
+| 默认产品门禁 | 最终架构 552 modules/1524 edges，零跨层/环/未解析；文档 1502 links/0 missing，另含 example README 的23条本地链接手工核对通过。完整 npm 3536 pass/1 fail/1 skip；唯一未改的 Overview 50ms 断言为 111.65ms | `dc_runs/ycp05-architecture-final.log`、`npm-unit.log`、`ycp05-docs-final.log` |
 | 原门禁例外 | Overview 远端单独复验仍未过；轻量 Windows 单文件直跑 10/10 通过。未调整 fixture/阈值，也未用其替代或改写完整套件失败 | `dc_runs/overview-recheck.log`；本地执行记录见 work-log |
 | 隔离 | `src/native/tools/vendor/package.json` 无本次改动或插件反向引用，默认 npm/离线包不依赖插件。Windows 发布输入未改，不重复构建整包 | Git diff 路径/引用检查 |
 
