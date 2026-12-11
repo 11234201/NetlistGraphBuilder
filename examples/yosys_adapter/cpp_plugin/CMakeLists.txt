@@ -40,7 +40,7 @@ if(NGB_BUILD_YOSYS_PLUGIN)
   endif()
   execute_process(COMMAND "${YOSYS_CONFIG}" --cxxflags OUTPUT_VARIABLE yosys_flags
     OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE yosys_config_result)
-  if(NOT yosys_config_result EQUAL 0)
+  if(NOT "${yosys_config_result}" STREQUAL "0")
     message(FATAL_ERROR "yosys-config --cxxflags failed")
   endif()
   if(NOT YOSYS_INCLUDE_DIR)
@@ -55,6 +55,10 @@ if(NGB_BUILD_YOSYS_PLUGIN)
   endif()
   separate_arguments(yosys_flags UNIX_COMMAND "${yosys_flags}")
   list(FILTER yosys_flags EXCLUDE REGEX "^(-std=|-M[DPTQF]|-W|-O|-g)")
+  # std::string/containers cross the host-adapter boundary. Apply the same
+  # SDK ABI defines to the core and its consumers when building the plugin;
+  # a standalone core build still needs no Yosys flags or SDK.
+  target_compile_options(ngb_provider_core PUBLIC ${yosys_flags})
   add_library(ngb_provider MODULE YosysRtlilExtractor.cpp YosysPluginEntry.cpp)
   target_include_directories(ngb_provider SYSTEM PRIVATE "${YOSYS_INCLUDE_DIR}")
   target_compile_options(ngb_provider PRIVATE ${yosys_flags} -Wall -Wextra -Wpedantic)
