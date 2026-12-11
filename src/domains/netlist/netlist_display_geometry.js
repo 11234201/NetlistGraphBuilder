@@ -1,17 +1,18 @@
 import { getLeafDisplayName, getPortDisplayLabel } from "../../layout/nodeGeometry.js";
 import { BUS_ADAPTER_RAIL_INSET } from "./netlist_bus_adapter_geometry.js";
-import { resolveNetlistNodeTimingClass } from "./netlist_presentation_policy.js";
+import { hasHierarchyPinTargets, resolveNetlistNodeTimingClass } from "./netlist_presentation_policy.js";
 
 const RAIL_STROKE_RADIUS = 1.5;
 
 export function createNetlistDisplayNode(node) {
   const { id, x, y, width, height, kind, gateKind, title, label, busWidth, compareState } = node;
   const primary = (kind === "input" || kind === "output") && node.ref?.name;
+  const pinTargets = hasHierarchyPinTargets(node);
   const ports = (node.ports || []).map(port => ({ x: round(x + port.x), y: round(y + port.y),
     offsetX: port.x, offsetY: port.y, pinName: port.rawPin || port.pin,
     terminalId: port.terminalId ?? (port.logicalPins ? port.rawPin : port.pin), direction: port.direction,
     side: port.side, label: getPortDisplayLabel(port), busWidth: port.busWidth, signalSpan: port.signalSpan,
-    hitEnabled: !node.busAdapter && !(primary && port.terminalId) }));
+    hitEnabled: pinTargets }));
   return { id, x, y, width, height, kind, gateKind, title, label, busWidth, compareState, ports,
     displayLabel: getLeafDisplayName(label),
     timingClass: resolveNetlistNodeTimingClass(node),

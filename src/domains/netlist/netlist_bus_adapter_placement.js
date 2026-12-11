@@ -1,6 +1,6 @@
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../layout/providerDefaults.js";
 import { getConnectionPoint, getPort } from "../../layout/nodeGeometry.js";
-import { normalizeNodeOverrides } from "../../layout/nodeOverrides.js";
+import { normalizeNodeOverrides, normalizeNodePosition, normalizeNodePositionOverrides } from "../../layout/nodeOverrides.js";
 import { nodeBox } from "../../layout/orthogonalRouting.js";
 import { applyPositionedOverrides, getNodeOverrideGeometry } from "../../layout/positionedRouting.js";
 import { createNodeSpatialIndex } from "../../layout/spatialIndex.js";
@@ -13,7 +13,7 @@ const MAXIMUM_JOIN_REROUTE_EDGES = 64;
 export function placeNetlistBusJoins(graph, options = {}) {
   if (!graph) return graph;
   const { initial, layoutPolicy } = options;
-  const nodePositions = normalizeNodeOverrides(options.nodePositions);
+  const nodePositions = normalizeNodePositionOverrides(options.nodePositions);
   const nodeSizes = normalizeNodeOverrides(options.nodeSizes);
   const apply = positions => applyPositionedOverrides(graph, { ...options, nodePositions: positions, nodeSizes });
   if ((!initial && !nodePositions.size && !nodeSizes.size) || graph.layoutStatus !== "routed" ||
@@ -44,8 +44,12 @@ export function placeNetlistBusJoins(graph, options = {}) {
     const target = byId.get(trunk?.target);
     if (!target || trunk.source !== join.id || target.id !== join.busAdapter.nodeId) continue;
     const current = byId.get(join.id);
-    const position = candidateJoinPosition(current, target, trunk);
-    if (!position || position.x < 0 || position.y < 0) continue;
+    const candidatePosition = candidateJoinPosition(current, target, trunk);
+    if (!candidatePosition) continue;
+    const position = normalizeNodePosition(candidatePosition);
+    // An automatic artifact restored for a legacy camera retains its Join
+    // decisions during override replay. Explicit positions bypass this list.
+    if (options.legacyJoinPlacement && (position.x < 0 || position.y < 0)) continue;
     const candidate = { ...current, ...position };
     const box = nodeBox(candidate, JOIN_BODY_CLEARANCE);
     if (index.query(box).some(node => node.id !== join.id && intersects(nodeBox(node), box))) continue;
@@ -76,7 +80,7 @@ function candidateJoinPosition(join, target, trunk) {
   const approachGap = port.side === "top" ? end.y - source.y
     : port.side === "bottom" ? source.y - end.y : end.x - source.x;
   if (approachGap > 0 && Math.abs(source.x - end.x) + Math.abs(source.y - end.y) <= dx + Math.abs(dy)) return null;
-  return { x: join.x + end.x - dx - source.x, y: join.y + end.y + dy - source.y };
+  return { x: join.x + (end.x - source.x) - dx, y: join.y + (end.y - source.y) + dy };
 }
 
 function intersects(a, b) {

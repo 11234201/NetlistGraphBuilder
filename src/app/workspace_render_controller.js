@@ -12,6 +12,7 @@ import { createSingleWorkspaceIdentity } from "./workspace_identity.js";
 import { createTimingMatchReporter } from "./timing_match_log.js";
 import { createCellRecognitionReporter } from "./cell_recognition_log.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
+import { legacyJoinPlacementForSession } from "./legacy_join_placement.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -53,6 +54,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     });
     const workspaceOptions = createSingleWorkspaceInput(state, layoutProvider,
       services.singleViewSession.readQuery(), services.readCellLibrary?.());
+    workspaceOptions.legacyJoinPlacement = legacyJoinPlacementForSession(services.singleViewSession.readState());
     workspaceOptions.showPath = Object.hasOwn(options, "pathCandidate") ? options.pathCandidate : state.showPath;
     const workspaceIdentity = createSingleWorkspaceIdentity(state, services.readCellLibrary?.());
     const previousPolicy = workspaceOptions.presentationPolicy;

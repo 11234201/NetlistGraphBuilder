@@ -85,7 +85,7 @@ SVG 和 Canvas 使用同一内容范围，范围可以带负坐标，并包括�
 
 `Adjust` 已收为默认关闭的 Debug 功能。调试时在页面 URL 加入 `?debug=1`（已有查询参数则追加 `&debug=1`）并重新加载，再点击上下文栏的 `Debug: Adjust` 进入或退出编辑。普通页面不显示按钮和 Adjust 页签，不能拖动或修改实例覆盖。该能力不随会话或 Golden 恢复；`AnchorLayered` 和 `ELK` 共用相同编辑门禁。
 
-- **拖拽移动节点**：按住任意单元或端口拖动，过程仅更新轻量级预览并弱化关联导线，支持网格吸附与相邻引脚水平对齐吸附；松开鼠标后仅对受影响的关联导线执行正交避障重布线。自动布局器会在画布顶部预留编辑缓冲区，方便将最顶排节点继续上移。
+- **拖拽移动节点**：按住任意单元或端口拖动，过程仅更新轻量级预览并弱化关联导线，支持网格吸附与相邻引脚水平对齐吸附；松开鼠标后仅对受影响的关联导线执行正交避障重布线。节点可越过 `(0,0)` 向任意方向移动，整幅内容也可以位于负坐标区；其它独立组件保留原坐标，画面不会因内容边界改变而重新 Fit。当前自动布局仍保留默认 `topPadding=160` 的既有坐标偏移，这不构成编辑边界。
 - **调整节点尺寸（`Inspector → Adjust → Size`）**：修改 `Width`（`24–420 px`）与 `Height`（`12–260 px`）后，点击 `Apply size` 或在输入框内按 Enter 提交两项尺寸。`Reset size` 恢复自动计算尺寸。
 - **覆盖单实例显示属性（`Properties`）**：可针对当前选中单个实例临时覆盖 `label`、`title`、`subtitle`、`gateKind`、`inferenceSource`，`Reset properties` 恢复默认值（如需按 `cell type` 批量复用请使用 `Cell Config`）。
 - **覆盖单实例引脚方向（`Pin directions`）**：可将当前选中实例的某个引脚临时指定为 `input` 或 `output`，便于验证局部连接与布线效果；`Reset pin directions` 清除临时覆盖。
@@ -94,6 +94,8 @@ SVG 和 Canvas 使用同一内容范围，范围可以带负坐标，并包括�
 ---
 
 远程 `adjust mode/move/size/property/pin` 及各 reset 命令同样要求页面已显式开启 Debug，否则返回 `DEBUG_REQUIRED`，不会修改工作区；开启 Debug 后还需启用 Adjust。`layout spacing` 仅保留 `--cell`，旧 `--wire` 请求会明确拒绝。
+
+移动位置接受有限正值、负值和 0。null、空串、布尔与非有限值会被拒绝；如数值大到空间索引已无法保持可靠精度，也会保留原图和相机并在 Log 给出原因。自动派生的 bus Join 仍受原碰撞检查与有界重布线预算约束，不能放置时保留有效的原位置。
 
 ## 4.6 导出 SVG、Layout Golden 与状态恢复
 

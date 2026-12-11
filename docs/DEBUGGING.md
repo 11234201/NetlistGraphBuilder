@@ -35,12 +35,19 @@
 
 signed bounds 的基础契约由 `foundation/world_bounds.js` 拥有，显式矩形优先、旧 extent 仍按零原点解释。`layoutValidator.js` 继续检查逻辑与物理路由，不能以负坐标为由关闭 bounds 校验。`getReframedViewportTransform` 经 `workspace_viewport.js` 接入共享挂载边界，非法 frame 抛出有界诊断，由拥有挂载/恢复生命周期的边界记录原异常；零尺寸容器延迟转换。阶段状态及正式启用条件见[自由画布计划](plans/signed_world_coordinates_and_canvas_plan.md)。
 
+Debug 拖动或远程 `adjust move` 跨原点后其它组件变化，先检查 `nodeOverrides.js` 的共享有限位置入口与 `positionedRouting.js` 的局部失效集合：位置允许四象限及 0/-0，不能恢复 UI clamp 或全图 rebase。紧 `graph.bounds` 来自一次实际几何收集，`width/height` 是跨度；旧 camera 的 `legacyViewportBounds/Translation` 不能作为实际节点平移或路由评分输入。`topPadding` 本阶段仍默认 160，显式旧值仍平移实际几何，不能提前按后续默认 0 解释。
+
+极远位置导致异常或卡住时检查 `layout/spatialIndex.js` 的数字几何和 safe bucket key。±1e6 属于有效回归范围；如 ±1e20 已不能安全递增派生 key，应立即抛 `geometry.spatial-index-invalid`，由原 UI/远程拥有边界保留 `details.error`、stack/cause 和工作区上下文并记录一次。不能只捕获错误消息、静默忽略或新增任意坐标 cap；宽范围查询必须保留 occupied-bucket fallback。自动 Join 仍使用碰撞/权威路由校验与 64-edge 预算，候选被正常拒绝不记 error。
+
 内容 bounds 或后端改变时跳动先核对 canonical transform 与 viewportFrame 是否同次读取/提交，不能复制 Compare raw transform。两侧联动使用相同 CSS 平移量、相同倍率比例和归一化指针锚点；到缩放边界时取两侧共同 factor。`viewport_zoom.js` 允许超出手动范围的有效 camera 连续向范围内缩放，不能把 reframe 后的小 raw scale 强行拉回 0.25。LOD 使用实际 CSS 倍率。
+
+旧档挂载后拖动独立组件却改变另一组件的 Join，检查保留自动图的 `legacyJoinPlacement` 标记是否随 Artifact snapshot 复制，以及 `applyWorkspaceOverrides` 在未显式给 flag 时是否继承它。只按挂载后已变有效的 frame 重新判断，或仅用 WeakSet 记原对象 identity，都会丢失同一自动基底的兼容策略。fresh 自动图必须按本次 false 请求清掉 provider 夹带标记；不能添加 Session 字段或钳制用户负覆盖。回归见 `tests/unit/legacy_join_lifetime.test.js`。
 
 旧档有 camera、缺 frame 与坏 frame 必须区分：前者重建旧参考，后者记录 `viewport.frame-invalid` warning 并只 Fit camera。挂载前 pending Fit 的新档同时省略 camera/frame，恢复时直接 Fit；内存历史保留 null 意图，不能误走 legacy。普通手势回到 identity 不等于显式 Fit。Session operation 为 `session.restore`，历史为 `history.restore`，细节保留原始 `details.error`。浏览器专项 `NGB_SIGNED_SECTIONS=gate,session node tests/e2e/signed_coordinates_e2e.mjs` 核对同尺寸/异尺寸恢复、坏档、Log 详情及下载 JSONL；完整阶段矩阵见上述计划。
 
 ```sh
 node --test tests/unit/signed_world_bounds.test.js tests/unit/viewport_reframe.test.js tests/unit/layout-workspace.test.js
+node --test tests/unit/signed_position_overrides.test.js tests/unit/spatial_index_precision.test.js tests/unit/positioned-routing.test.js tests/unit/multibit_bus_adapter_workspace.test.js
 ```
 
 Netlist 现行策略只保留 `spacing.cellSpacing`、`cellPinPitch`、`margin` 与 `topPadding`。旧 Session/Golden 可以继续读取；`layoutPolicy.js` 和 Netlist 会话导入桥忽略退役的 14 项 spacing、11 项 features、8 项 layering 及 `wireLanePitch`，新 Session 不再写出这些无效配置。不要把此白名单施加到公共 ViewSession 或 AIG 策略，也不要据此删除仍在使用的共享测量、Focused 顺序组、自动 Join 放置或局部路由。Golden 格式、覆盖恢复和 `topPadding` 的布局行为保持原有契约。

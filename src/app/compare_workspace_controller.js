@@ -15,6 +15,7 @@ import { createCellRecognitionReporter } from "./cell_recognition_log.js";
 import { comparePresentationPolicy } from "./netlist_presentation_scope.js";
 import { prepareComparePinHierarchy } from "./compare_pin_hierarchy.js";
 import { createCompareRenderLifecycle } from "./compare_render_lifecycle.js";
+import { legacyJoinPlacementForSession } from "./legacy_join_placement.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -182,9 +183,10 @@ export function createCompareWorkspaceController({ state, elements, services, pr
     const requestId = request.id;
     const compareLayoutProvider = options.layoutProviderOverride || services.getCurrentLayoutProvider();
     const sides = ["left", "right"];
+    const sideStates = Object.fromEntries(sides.map(side => [side, services.compareViewSessions.readState(side)]));
     const workspaceIdentity = createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), compareLayoutProvider.id);
     const proposed = prepareComparePresentation({ candidate,
-      currentPolicies: Object.fromEntries(sides.map(side => [side, services.compareViewSessions.readState(side).presentationPolicy])),
+      currentPolicies: Object.fromEntries(sides.map(side => [side, sideStates[side].presentationPolicy])),
       reusableWorkspace: candidate && state.compare.workspaceIdentity === workspaceIdentity ? state.compare : null });
     const jobContexts = {};
     const failedSides = new Map();
@@ -200,6 +202,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
       occurrenceContexts: state.compare.occurrenceContexts,
       layoutProvider: compareLayoutProvider,
       layoutPolicy: state.layoutPolicy,
+      legacyJoinPlacements: Object.fromEntries(sides.map(side => [side, legacyJoinPlacementForSession(sideStates[side])])),
       showPath: overviewStep.showPath,
       outputName: options.focusCandidate ? options.focusCandidate.outputName : state.compare.outputName,
       coneDepth: query.coneDepth,

@@ -34,6 +34,40 @@ test('foreign-net candidate narrowing preserves complete ordered layout diagnost
   assert.ok(overlapCount>0,'differential test must include actual foreign overlaps');
 });
 
+test('nonfinite logical and physical segments keep hard diagnostic order and caps without entering indexes',()=>{
+  const badPoint={x:NaN,y:5};
+  const graph={width:260,height:100,nodes:[
+    {id:'s',kind:'cell',x:0,y:0,width:10,height:10},
+    {id:'t',kind:'cell',x:240,y:0,width:10,height:10}
+  ],edges:[
+    {id:'bad',source:'s',target:'t',net:'bad',points:[badPoint,{x:240,y:5}]},
+    {id:'a',source:'s',target:'t',net:'a',points:[{x:10,y:5},{x:240,y:5}]},
+    {id:'b',source:'s',target:'t',net:'b',points:[{x:10,y:5},{x:240,y:5}]}
+  ],wireRoutes:[{id:'physical-bad',net:'bad',logicalEdgeIds:['bad'],reachableTargetCount:1,
+    segments:[{start:badPoint,end:{x:240,y:5}}]}]};
+  const saved=structuredClone(graph);
+  // The oracle binds its own frozen index; a production precision guard must
+  // not rewrite the historical validator's candidate or diagnostic behavior.
+  for(const maxViolations of [0,1,2,3,8,Infinity])for(const checkObstacles of [false,true]){
+    const options={maxViolations,checkObstacles,checkBounds:true};
+    const actual=validateLayoutGraph(graph,options);
+    assert.deepEqual(actual,baseline(graph,options));
+    assert.deepEqual(actual.slice(0,3).map(item=>[item.edgeId,item.code]),[
+      ['bad','detached-endpoint'],['bad','wrong-port-side'],['bad','out-of-bounds']
+    ]);
+    const finalized=finalizeLayoutGraph(graph,options);
+    assert.deepEqual(finalized,finalizeBaseline(graph,options));
+    assert.equal(finalized.layoutStatus,'unroutable');
+    assert.ok(finalized.layoutDiagnostics.length<=maxViolations);
+    if(maxViolations>=8){
+      assert.ok(actual.some(item=>item.code==='net-overlap'),'valid segments still receive the full overlap audit');
+      assert.ok(actual.some(item=>item.edgeId==='physical-bad'&&item.code==='wire-route-out-of-bounds'));
+    }
+  }
+  assert.deepEqual(graph,saved);
+  assert.equal(Object.isFrozen(badPoint),false);
+});
+
 const routeGraph=(owners,ys)=>({
   nodes:[{id:'s',x:0,y:0,width:10,height:10,ports:ys.map((y,i)=>
     ({id:`s${i}`,side:'EAST',x:10,y,anchor:{x:0,y:0}}))},

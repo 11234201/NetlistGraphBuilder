@@ -228,6 +228,8 @@ set reply [::ngb::Cmd $state --page p1 design add {/work/run/macro cells.v}]
 
 页面默认禁止全部 `adjust` 命令，返回 `DEBUG_REQUIRED`，并在 Process Log 保留命令、请求与文档/Compare 侧及原始异常。需要调试时，在目标页面 URL 显式加入 `debug=1` 并重新加载；随后先执行 `adjust mode on`，再使用移动、尺寸、属性或引脚编辑命令。远程命令不能替页面开启 Debug，旧 Session/Golden 也不会开启它。Golden 恢复、SVG 导出、Route net 与 Reset view overrides 继续可用。
 
+`adjust move <节点> <x> <y>` 使用绝对世界坐标，可提交负值、0 和 -0，不再钳制到第一象限或触发全图重基底。null、空串、布尔和非有限坐标返回 `INVALID_ARGUMENT`；派生空间索引 key 已无法安全表示时返回 `geometry.spatial-index-invalid`（例如 ±1e20），原图/覆盖/相机不提交。±1e6 仍属于有效坐标范围。拒绝记录沿用该条远程命令的 operation/requestId，Log 详情及 JSONL 保留原异常，不由纯索引函数重复记录。
+
 `golden save <输出>` 在普通页面保存恢复所需的精简 Golden。需要导线几何、完整差异、质量比较和 SVG 快照时，使用 `golden save <输出> --diagnostics`；目标页面必须已显式开启 `debug=1`，否则返回 `DEBUG_REQUIRED`，不会生成诊断文件。该选项无需开启 Adjust，也不会改变普通保存的默认行为。两种 Golden 均可由普通页面加载，旧 v1～v5 完整存档继续兼容。
 
 `layout spacing` 仅接受 `--cell <值>`；已移除无实际路由消费者的 `--wire`。

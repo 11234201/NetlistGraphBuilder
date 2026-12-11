@@ -10,7 +10,7 @@ import {
   routeFollowsEndpointSides,
   routePreservesEndpointAccess
 } from "../../../src/layout/orthogonalRouting.js";
-import { createNodeSpatialIndex, RouteSegmentIndex, segmentBox } from "../../../src/layout/spatialIndex.js";
+import { createNodeSpatialIndex, RouteSegmentIndex, segmentBox } from "./spatial_index_before_foreign_groups.js";
 import { getNetGroupKey } from "../../../src/layout/layoutTopology.js";
 
 export function validateLayoutGraph(graph, options = {}) {

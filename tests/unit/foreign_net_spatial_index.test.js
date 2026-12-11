@@ -32,7 +32,9 @@ test('foreign-net groups preserve ordered candidates, duplicates and bounded cou
   const owners=['a','b','a','c',undefined,0,'0',NaN];
   const segments=Array.from({length:96},(_,i)=>line(owners[i%owners.length],(i%6)*3,
     Math.floor(i/6)*16,i%5===0?0:64,i%3===0,i%4!==0));
-  segments.push(segments[0],segments[0],line('a',0,NaN));
+  // Non-finite geometry now fails at the owning index boundary; the precision
+  // suite covers that failure. NaN net-owner identities remain in this matrix.
+  segments.push(segments[0],segments[0]);
   const index=new RouteSegmentIndex(segments,16),baseline=new BaselineIndex(segments,16);
   const queries=[line('q',0,0,240),line('q',9,100,240,true),line('q',-10,-40,64)];
   compareQueries(index,baseline,queries);

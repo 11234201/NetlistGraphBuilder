@@ -3,12 +3,12 @@ import { getNodeVerticalBounds } from "./localRouteCandidates.js";
 import { selectLocalOrthogonalRoute } from "./localOrthogonalRouter.js";
 import {
   buildNodePorts,
-  computeBoundsWithRoutes,
-  computeSafeLayoutExtent,
-  getConnectionPoint,
-  translateLayoutGeometry
+  computeWorldBoundsWithRoutes,
+  computeLegacyViewportReference,
+  getConnectionPoint
 } from "./nodeGeometry.js";
-import { normalizeNodeOverrides } from "./nodeOverrides.js";
+import { normalizeNodeOverrides, normalizeNodePosition, normalizeNodePositionOverrides } from "./nodeOverrides.js";
+import { normalizeLayoutPolicy } from "./layoutPolicy.js";
 import {
   getRouteSegments
 } from "./orthogonalRouting.js";
@@ -36,12 +36,11 @@ export function applyPositionedOverrides(positionedGraph, options = {}) {
       positionedGraph = { ...positionedGraph, bounds, width: bounds.width, height: bounds.height };
     }
   }
-  const nodePositions = normalizeNodeOverrides(options.nodePositions);
+  const nodePositions = normalizeNodePositionOverrides(options.nodePositions);
   const nodeSizes = normalizeNodeOverrides(options.nodeSizes);
   if (nodePositions.size === 0 && nodeSizes.size === 0) return positionedGraph;
 
-  const cellPinPitch = options.layoutPolicy?.spacing?.cellPinPitch;
-  const margin = options.layoutPolicy?.spacing?.margin || 48;
+  const { cellPinPitch, margin } = normalizeLayoutPolicy(options.layoutPolicy).spacing;
   const { nodes, changedNodeIds } = applyNodeOverrides(positionedGraph.nodes, nodePositions, nodeSizes, cellPinPitch,
     positionedGraph.layoutStatus === "routed");
   if (!changedNodeIds.size) return positionedGraph;
@@ -114,38 +113,31 @@ export function applyPositionedOverrides(positionedGraph, options = {}) {
     routedById.set(edge.id, routedEdge);
   }
   const routedEdges = positionedGraph.edges.map((edge) => routedById.get(edge.id) || edge);
-  let edges = placeWireLabelsIncremental(routedEdges, nodes, {
+  const edges = placeWireLabelsIncremental(routedEdges, nodes, {
     compareEdges,
     previousEdges: positionedGraph.edges,
     affectedEdgeIds: rerouteEdgeIds,
     changedNodeGeometries: [...positionedGraph.nodes.filter(node => changedNodeIds.has(node.id)), ...changedNodes]
   });
-  let wireRoutes = updateWireRoutes(
+  const wireRoutes = updateWireRoutes(
     edges,
     positionedGraph.wireRoutes,
     affectedNetGroupKeys,
     { measuredRoutes: positionedGraph.layoutProvider === DEFAULT_LAYOUT_PROVIDER_ID ||
         positionedGraph.layoutProvider === "elk-layered" }
   );
-  const bounds = computeBoundsWithRoutes(nodes, edges, wireRoutes);
-  const translation = { x: Math.max(0, -bounds.left), y: Math.max(0, -bounds.top) };
-  if (translation.x || translation.y) {
-    // Incremental routing can share untouched edges/trees with the provider.
-    // Rebase writable frames before translating or discarding a candidate.
-    edges = edges.map(edge => ({ ...edge }));
-    wireRoutes = wireRoutes.map(route => ({ ...route }));
-    translateLayoutGeometry(nodes, edges, wireRoutes, translation);
-  }
-  const normalizedBounds = computeBoundsWithRoutes(nodes, edges, wireRoutes);
-  const safeExtent = computeSafeLayoutExtent(normalizedBounds, margin);
+  // One strict collection owns both the signed envelope and the legacy camera
+  // reference. An edit never rebases untouched components or scans twice.
+  const bounds = computeWorldBoundsWithRoutes(nodes, edges, wireRoutes);
   const adjustedGraph = {
     ...positionedGraph,
     nodes,
     edges,
     wireRoutes,
-    bounds: { x: 0, y: 0, ...safeExtent },
-    width: safeExtent.width,
-    height: safeExtent.height,
+    bounds,
+    width: bounds.width,
+    height: bounds.height,
+    ...computeLegacyViewportReference(bounds, margin),
     hasPositionOverrides: true
   };
   return canReusePositionedValidation(options, edges, rerouteEdgeIds)
@@ -182,10 +174,11 @@ function applyNodeOverrides(nodes, nodePositions, nodeSizes, cellPinPitch, hasVa
 }
 
 export function getNodeOverrideGeometry(node, position, size, cellPinPitch) {
+  const coordinates = position == null ? null : normalizeNodePosition(position);
   const next = {
     ...node,
-    x: position?.x ?? node.x,
-    y: position?.y ?? node.y,
+    x: coordinates?.x ?? node.x,
+    y: coordinates?.y ?? node.y,
     width: size?.width ?? node.width,
     height: size?.height ?? node.height
   };

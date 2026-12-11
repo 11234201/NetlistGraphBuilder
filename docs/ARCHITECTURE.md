@@ -147,7 +147,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - `src/layout/layoutProvider.js` 维护布局引擎注册表并拒绝显式未知 ID。`providerDefaults.js` 提供默认 ID 与本次请求的单次降级目标。`sessionState.js` 单独迁移持久化的旧首选项。
 - `layout(graph, options)` 支持同步返回 `PositionedGraph` 或异步返回 `Promise`；应用编排层统一通过修订号（revision）校验并仅提交最新请求，过期的异步结果绝不会覆盖当前最新视图状态。
 - `src/app/compareWorkspace.js` 负责组合双模块对比（Compare）的图提取、别名规范化、逻辑锥裁剪、布局调用与统计计算，不直接持有 DOM 或全局应用状态。
-- `src/layout/positionedRouting.js` 在自动布局生成的 `PositionedGraph` 之上叠加手动节点位置与尺寸覆盖（overrides），并重新计算引脚坐标、图边界与带障碍物避让的正交（Manhattan）导线路径；在 Debug Adjust 模式拖拽期间直接复用缓存的自动布局结果，不会重复运行自动布局引擎。
+- `src/layout/positionedRouting.js` 在自动布局生成的 `PositionedGraph` 之上叠加手动节点位置与尺寸覆盖（overrides），并重新计算引脚坐标、图边界与带障碍物避让的正交（Manhattan）导线路径。覆盖使用绝对 signed 世界坐标，不因跨过原点而整体重基底；未受影响组件的节点、导线和标签保持原坐标。Debug Adjust 拖拽直接复用缓存的自动布局结果，不会重复运行自动布局引擎。
 - `src/render/progressiveSvgRenderer.js` 仅负责将渲染计划（render plan）按帧分批提交至 DOM，不参与任何几何布局或图拓扑分析。
 - Netlist 展示边界按实际 provider 解析交叉策略。AnchorLayered/ELK 的完整物理树及连通分量各自完整的实测森林使用连接点。旧图或连接归属不完整、有歧义的几何使用跨线桥。异网导线按连接点半径裁剪可见 stroke，连续点击路径保持可用。`render/junction_point_index.js` 提供二维静态范围查询，`render/wire_junction_display.js` 惰性产生显示路径。Scene 将同一策略传递给同步与渐进 renderer。
 - 保留的 SVG 跨线桥检测使用共享线段空间索引，严禁退化为全图两两扫描。交互预览可省略装饰，完成态按领域策略恢复全部几何路径、连接点/跨线桥、文本标签与点击热区。
@@ -171,8 +171,9 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 #### 布局策略与各子模块职责边界（Layout Policy & Modules）
 
 - `src/layout/layoutPolicy.js`：拥有 Netlist 命名布局策略（如 `schematic-readable-v1`），在入口按白名单归一化 `spacing.cellSpacing`、`cellPinPitch`、`margin` 与 `topPadding`，下游直接消费统一范围和默认值。`topPadding` 仍由工作区保留顶部空间；AnchorLayered 的算法策略由其独立的 `nativeLayered.policy` 边界拥有。已无算法消费者的 14 项旧 spacing、全部 11 项 features 和 8 项 layering，以及已退役的 `wireLanePitch`，在旧 Session/Golden 输入时忽略，不再进入现行 Netlist 策略或新 Session 快照。Netlist 导入桥负责清洗旧会话策略；公共 ViewSession 与 AIG 自有策略不应用这份白名单。共享测量、Focused 顺序组、增量路由与覆盖恢复继续独立使用。
-- `src/layout/nodeGeometry.js`：负责节点尺寸测量、引脚排布、连接点计算与全图外框边界（bounds）计算。`foundation/world_bounds.js` 统一有限的有符号矩形 `{x,y,width,height}`，跨度非负并检查 right/bottom 溢出；显式 `PositionedGraph.bounds` 优先，旧 width/height-only 输入继续解释为零原点 extent。validator 对逻辑边和物理线树使用同一矩形；非法显式 bounds 不能静默退回旧 extent。
-- `src/layout/nodeOverrides.js`：作为手工节点位置与尺寸覆盖（overrides）的唯一归一化入口，负责集合形态转换、数值合法性校验与尺寸上下限约束。
+- `src/layout/nodeGeometry.js`：负责节点尺寸测量、引脚排布、连接点与全图外框边界计算。`foundation/world_bounds.js` 统一有限的有符号矩形 `{x,y,width,height}`，跨度非负并检查 right/bottom 溢出；显式 `PositionedGraph.bounds` 优先，旧 width/height-only 输入继续解释为零原点 extent。自动工作区和覆盖后的图按实际节点、逻辑导线、物理线树及标签收集紧包络，`width/height` 投影为该矩形的跨度，不充当绝对 right/bottom。validator 使用同一矩形；非法显式 bounds 不能静默退回旧 extent。
+- `legacyViewportBounds` 与必要的 `legacyViewportTranslation` 仅描述旧 camera 所见的零原点 extent 与虚拟重基底，不平移当前世界几何，也不参与候选路由评分或排序。显式几何平移 helper 与 provider 自身的坐标规范化继续保留。工作区仍对实际节点/导线应用 `topPadding`，本阶段默认保持 `160`，旧显式值（含 `800`）继续生效；新的默认值和导入迁移在后续阶段单独处理。
+- `src/layout/nodeOverrides.js`：作为手工节点位置与尺寸覆盖（overrides）的唯一归一化入口，负责集合形态转换、数值合法性校验与尺寸上下限约束。位置接受有限正/负值、0 和 -0，保留输入精度；数字字符串只在输入边界转换，null、空串、布尔及非有限值拒绝。UI 与远程入口共享位置 normalizer，算法内部不再增加象限 clamp。
 - `src/layout/layered/focusedTreeBlocks.js`：只构造 Focused fanin 的拓扑成员分组，保留独占分支与共享节点的归属，由 `legacy_measurement.js` 写入测量契约的 `orderGroups`；不分配或修改节点坐标。已无运行时消费者的 balanced placement、membership-block placement、recursive tree placement 及其专属 `nodePlacementShared.js` 辅助模块已删除；共享测量、几何和路由继续由各自边界拥有。
 - `tools/layout_diagnostics/branch_placement_metrics.mjs` 与 `focused_tree_metrics.mjs`：开发工具侧的受控 sink 间距、分支碎片、父子中心误差及层次统计，供 `compare_eq012_layouts.mjs` 和诊断测试使用。统计复用运行时的 Focused 成员分组，保持输入只读，不进入浏览器模块依赖或布局决策。
 - `src/layout/layoutTopology.js`：定义稳定的边排序键与线网分组键；确保分层、布局意图分析与通道规划对输入节点/边数组的排列顺序完全不敏感（Permutation invariant）。
@@ -182,11 +183,16 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 - `src/layout/localOrthogonalRouter.js` 与 `src/layout/localRouteCandidates.js`：负责共享增量局部重布线，同时服务自动 bus Join 放置、旧存档覆盖和 Debug Adjust。按策略顺序惰性生成局部直连、障碍物边缘及外围通道候选，并复用共享打分成本选出最优无冲突正交路径。
 - `src/layout/layoutValidator.js`：负责对最终生成的 `PositionedGraph` 执行权威几何审计，输出稳定的违规代码（violation codes）供测试与 Golden 门禁断言。
 - `src/layout/wireLabelPlacement.js`：唯一的导线文本标签避障与可见性裁决模块；基于显式稳定的边优先级（而非数组原始顺序）执行碰撞检测。
-- `src/layout/spatialIndex.js` 与 `src/layout/routeSegmentIndex.js`：提供动态线段空间索引与静态节点空间索引。空间索引仅用于高效缩小候选集，最终合法性仍由精确几何谓词裁决；`routeSegmentIndex.js` 在入库前附加边归属、线段序号与方向元数据，供渲染器跨线桥、标签避障与增量重布线失效分析共用。
+- `src/layout/spatialIndex.js` 与 `src/layout/routeSegmentIndex.js`：提供动态线段空间索引与静态节点空间索引。索引拥有入口严格检查数字几何与派生 bucket key 的 safe-integer 精度，无法可靠枚举的精度或算术溢出抛带有界诊断的 `RangeError`（`geometry.spatial-index-invalid`）；这不是任意世界坐标上限，±1e6 仍合法。宽范围查询继续扫描已占用 bucket，不遍历巨大空白跨度。索引仅缩小候选集，最终合法性仍由精确几何谓词裁决；`routeSegmentIndex.js` 附加边归属、线段序号与方向元数据，供跨线桥、标签避障与增量重布线失效分析共用。
 - `src/layout/layoutQuality.js`：将软性可读性目标量化为可对比指标（直线率、折点数、总长、绕行率、交叉数、重叠数、外围通道使用率及隐藏标签数）。
 - `src/domains/netlist/layout_golden.js` 管理 Golden v5，普通保存只记录恢复所需的连接模式和投影版本、节点几何、布局策略、覆盖、视图状态与源码指纹。显式 Debug 诊断导出才附带导线几何 `edges`、完整 `diff` 与 `svgSnapshot`；质量统计仅存于 `diff.quality`，基底和当前图各分析一次，不再重复顶层 `quality`，也不再生成旧 `sameLevelOrderChanges` 指标。加载继续兼容 v1～v5 及其旧诊断字段，连线按当前源图重新计算，不回放保存的导线路径。
 - `src/layout/routeScoring.js` 与 `src/layout/routeSearchPolicy.js`：统一管理具名路由打分权重与有界候选搜索上限，禁止在算法内部散落魔法数字或按图规模倍增的重试循环。
 - `src/layout/positionedRouting.js` 与 `src/layout/rerouteInvalidation.js`：编排手工节点覆盖、空间索引失效查询、局部重布线与标签更新。Adjust 重布线优先处理单负载线网并采用稳定拓扑键排序；未受节点移动影响的物理线网组及其已完成标签直接复用缓存。
+- 自动 bus Join 共享上述 signed 位置与路由边界。负候选仍检查碰撞与完整路由校验，单次关联重布线预算保持 64 条边；候选不存在、预算不足或不可合法放置仍是正常未移动结果，不增加重试或放宽硬规则。
+
+- 旧档有 camera、缺 frame（canonical `viewportFrame === undefined`）时，Single/Compare 在请求准备时派生临时 `legacyJoinPlacement`，自动 Join 仅跳过旧算法也会拒绝的负候选。新会话、pending Fit 的 null 和有效 frame 的新自动布局请求使用新的 signed 候选策略；显式负位置覆盖（含 Join）不受兼容候选跳过影响，Golden 的绝对几何继续独立恢复。该私有布尔值的缓存依赖只进入 positioned-auto 的 `autoIdentity` 并贯通自动/覆盖缓存路径，不进入源图或分析缓存键，不增加持久化字段、用户设置或全局状态；frame-only 提交不触发重新布局。旧 camera 的虚拟平移仍仅用于恢复屏幕映射。
+
+派生 autoGraph 同时以可快照复制的 `legacyJoinPlacement:true` 保留其自动 Join 放置策略；frame 提交为有效值后，同一自动基底的后续覆盖仍沿用该策略，避免重放旧 consumer 覆盖时改变独立组件。`layoutWorkspace.js` 在覆盖请求未显式给 flag 时继承该标记；新自动布局按本次请求重建标记，false 请求清除 provider 夹带字段，不修改 provider/source 图。标记不写入 Session/Golden，不取代显式负位置覆盖，也不把 camera 加入缓存身份。
 
 **硬约束与软目标的严格分离**：
 - **硬约束（Hard Constraints）**：线段严格正交、沿引脚声明侧接入、严禁穿越端点或非端点单元本体、不同物理线网严禁共线重叠。硬约束集中实现于共享内核与 `layoutValidator.js` 中，所有仓库内置网表与 47 个综合映射用例均以此作为零容忍门禁。

@@ -238,7 +238,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
     elements: createLegacyPort(getElements, ports.elements),
     services: createLegacyPort(() => services, ports.services),
     ...(owner === "canvas" ? { navigatePin, scheduleAdjustedDrag } : {}),
-    ...(owner === "compare-canvas" ? { scheduleAdjustedDrag, readTerminalCenteringScope: () => compareTerminalCenteringScope(state.compare) } : {}),
+    ...(owner === "compare-canvas" ? { scheduleAdjustedDrag, isCompareActive: () => state.compare.active,
+      readTerminalCenteringScope: () => compareTerminalCenteringScope(state.compare) } : {}),
     ...(owner === "history" ? { refreshCompareSelection: () => actions.refreshCompareSelection(),
       reframeMountedViewports() {
         for (const side of state.compare.active ? ["left", "right"] : [null]) {

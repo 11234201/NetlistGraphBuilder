@@ -109,10 +109,51 @@ test("bus adapter rail, common lead and branch taps retain separate SVG hits", (
     label: "Join", x: 20, y: 20, width: 24, height: 20, busWidth: 4,
     ports: [{ pin: "high", x: 0, y: 3 }, { pin: "low", x: 0, y: 17 }, { pin: "out", x: 24, y: 10 }],
     busAdapter: { commonPin: "out", commonNet: "trunk", taps: [{ pin: "high", net: "hi" }, { pin: "low", net: "lo" }] } }] };
-  const index = getSceneSpatialIndex(getDisplayScene(createNetlistScene(graph)));
+  const display = getDisplayScene(createNetlistScene(graph));
+  assert.ok(display.nodes[0].ports.every(port => port.hitEnabled === false));
+  const index = getSceneSpatialIndex(display);
   assert.deepEqual(index.hitTestPoint(37, 30), { kind: "node", nodeId: "join" });
   assert.equal(index.hitTestPoint(42, 30).kind, "wire");
   assert.equal(index.hitTestPoint(42, 30).netName, "trunk");
   assert.equal(index.hitTestPoint(25, 23).kind, "bus-tap");
   assert.equal(index.hitTestPoint(25, 23).netName, "hi");
+});
+
+test("Display pin targets match the actual SVG capability without inventing port or gate pins", () => {
+  for (const extra of [
+    { kind: "input", gateKind: "input", ref: { name: "data", direction: "input" } },
+    { kind: "output", gateKind: "output", ref: { name: "data", direction: "output" } },
+    { kind: "focus-input", gateKind: "input" },
+    { kind: "focus-output", gateKind: "output" },
+    { kind: "cell", gateKind: "and" },
+    { kind: "cell", gateKind: "module", referencedModuleName: "child" },
+    { kind: "cell", gateKind: "blackbox" }
+  ]) {
+    const node = { id: "n", label: "data", x: -1800, y: -1700, width: 120, height: 80,
+      ports: [{ pin: "A", rawPin: "A", direction: "input", side: "left", x: 0, y: 40 }], ...extra };
+    const graph = { width: 640, height: 420, nodes: [node], edges: [{ id: "wire", net: "data[3:0]",
+      points: [{ x: node.x - 100, y: node.y + 40 }, { x: node.x, y: node.y + 40 }] }] };
+    const scene = createNetlistScene(graph), display = getDisplayScene(scene);
+    const actualSvg = scene.readNodes(0, 1)[0];
+    const targets = [];
+    function visit(item) {
+      if (item.attributes?.["data-pin-name"]) targets.push(item);
+      for (const child of item.children || []) visit(child);
+    }
+    visit(actualSvg);
+    const hasPinTarget = targets.length > 0;
+    assert.equal(display.nodes[0].ports[0].hitEnabled, hasPinTarget, JSON.stringify(extra));
+    assert.equal(hasPinTarget, extra.kind === "cell" && ["module", "blackbox"].includes(extra.gateKind));
+    if (hasPinTarget) {
+      assert.equal(getSceneSpatialIndex(display).hitTestPoint(node.x, node.y + 40, 4).kind, "pin");
+    } else {
+      // The physical routing anchor is not an SVG pin target. A wire point
+      // immediately outside the body must keep its wire semantic at any zoom.
+      for (const distance of [4, 8]) for (const tolerance of [0, 4, 8]) {
+        const hit = getSceneSpatialIndex(display).hitTestPoint(node.x - distance, node.y + 40, tolerance);
+        assert.equal(hit.kind, "wire", JSON.stringify({ extra, distance, tolerance }));
+        assert.equal(hit.netName, "data[3:0]");
+      }
+    }
+  }
 });

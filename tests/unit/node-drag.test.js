@@ -16,14 +16,14 @@ test("node drag applies pointer delta in content coordinates", () => {
   );
 });
 
-test("node drag clamps to the canvas margin and compares stable positions", () => {
+test("node drag crosses the origin and compares stable signed positions", () => {
   const position = getDraggedNodePosition(
     { x: 20, y: 20 },
     { x: 100, y: 100 },
     { x: 0, y: 0 }
   );
-  assert.deepEqual(position, { x: 16, y: 16 });
-  assert.equal(sameNodePosition(position, { x: 16, y: 16 }), true);
-  assert.equal(sameNodePosition(position, { x: 16, y: 17 }), false);
+  assert.deepEqual(position, { x: -80, y: -80 });
+  assert.equal(sameNodePosition(position, { x: -80, y: -80 }), true);
+  assert.equal(sameNodePosition(position, { x: -80, y: -79 }), false);
   assert.equal(sameNodePosition(null, position), false);
 });

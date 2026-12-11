@@ -2,7 +2,7 @@
 
 创建日期：2026-12-10。检视基线：`c2f6d47e78a13977b9d9081368ac2eaa17c7c0e0`（v1.8.3）。
 
-状态：**S0～S3 已通过各自阶段退出条件；下一阶段为 S4 signed 编辑与路由**。全局性能验收仍有未决项，不将阶段提交当作 S6 全功能验收通过。各阶段实际证据记录在第 10 节；未记录通过的阶段与验收项仍为交付要求，不代表已经通过验证。
+状态：**S0～S4 已通过各自阶段退出条件；S5 顶部补偿迁移待实施**。全局性能验收仍有未决项，不将阶段提交当作 S6 全功能验收通过。各阶段实际证据记录在第 10 节；未记录通过的阶段与验收项仍为交付要求，不代表已经通过验证。
 
 ## 1. 目标、检视顺序与范围
 
@@ -325,3 +325,21 @@ NGB_CANVAS_BASELINE=1 NGB_CANVAS_BACKEND_PAIR=1 NGB_INTERACTION_RUNS=5 npm run b
 - `canvas_backend_parity_e2e.log`、`canvas_visual_semantics_e2e.log`、`canvas_lod_and_fallback_e2e.log` 均退出 0：50 点命中与 SVG SHA 一致、调整/撤销/重做、双侧和混合后端 pan/zoom、context-loss 降级、Timing/选区像素、DPR 1/1.25/1.5/2 及 5 次资源释放。普通 SVG 的首幅保持可见渐进，已有有效 Single/Compare 替换采用相同惰性预算的 detached 候选，失败与取消保留旧 graph/DOM/frame/camera 和 inspection 元数据。
 - `review_fixes_mapped.log`：47/47、failed=0、违规 0、全节点、provider=`native-layered`，maxLayout=17013 ms、maxHeap=661 MiB，退出 0。S2/S3 按第 5 节自身出口联合完成；尚未放开编辑坐标、改变 topPadding 默认值或宣称第 6.3 节全部性能通过。后续 S4/S5/S6 仍须完成各自验收和提交。
 - 最终 `review_fixes_architecture.log` 为 511 modules / 1370 edges，unresolved / boundary violations / cycles 均 0；`review_fixes_docs.log` 为 1400 个相对链接、缺失 0，两项退出 0。本地 `git diff --check` 通过，既有三个未跟踪 EDA 计划不进入本次提交。
+
+### S4：signed 编辑、共享路由与 legacy 参考（已通过阶段出口）
+
+- S2/S3 联合提交为 `f697dc3a` 后才应用本阶段。UI/remote 共享有限位置 normalizer，移除两处 16 下限；局部路由不再整体平移未动组件，严格包络只计算一次。自动与覆盖图使用 tight signed bounds，旧零原点 extent/translation 只用于旧相机重建；topPadding 默认仍为 160，旧 p=0/160/800 的实际几何语义保持。
+- 精度审查发现旧空间索引在不可安全递增的 bucket key 上可能不终止；在拥有边界拒绝不可表示的 key，复用已验证 range，保留大查询的 occupied-bucket fallback。显式非法位置或索引精度错误保留原始结构化异常；不引入任意世界坐标上限或调大路由预算。
+- 远程 `legacy_join_camera_probe.log` 真实对照确认：全非负 provider 的 p=0 旧 Join 留在 (200,30)，新负候选为 (391,-18)；若用新候选重建旧参考，extent 从 700×500 误变为 640×420、T=(0,18)，未动 core 屏幕点漂移 (-10.921875,+34.78125) px。p=160/800 的正候选旧/新参考一致，误差小于 1.2e-13。不能仅以 Join 的软几何变化解释旧相机漂移。
+- 对此从 canonical 缺 frame 的 archive 意图派生临时 `legacyJoinPlacement`，仅首次旧相机重建沿用原本跳过负自动候选的决策；共享 signed 路由、显式负覆盖与 Golden 绝对坐标不受限制。只把该布尔值纳入自动产物身份，不持久化、不加入已挂载工作区身份，不因 frame-only 提交主动重算。Single、Compare 每侧及 public workspace wrapper 均须贯通，避免新增第二遍布线或静默 Fit。
+- 远端隔离目录为 `signed-world-20261211-s4`，基底是 S2/S3 提交的 Git archive。首轮 focused 97 项出现 5 个失败：方向查询的负 padding 被错误排序、缺失的窄 DOM test port，以及 optional undefined 字段的 DTO 断言。已保留负 padding 的原端点顺序及严格精度校验，不改原 parity 断言；修复后 `focused_fixes.log` 114/114 通过，包含旧参考的真实 CSS 点/倍率和缓存/混合 Compare 接线。
+- 全量首轮 3051 项、3045 pass、5 fail、1 平台 skip。新 strict headroom 暴露过期 provider 完成前的取消检查顺序，已在拥有完成边界先处理 AbortError；mapped benchmark 的候选框曾错误读取 structural fullGraph 的缺省尺寸，现改读 committed 节点尺寸，保留原 move target。`cancellation_benchmark_focused.log` 22/22，Native/ELK 均通过。非法几何的完整有序 validator 诊断仍在复验，不通过删除坏点或放宽硬规则推进。
+- validator 修复保留原硬违规、顺序及 caps，仅阻止非有限段进入 strict 索引；旧 reference 只绑定同目录冻结旧索引，避免 oracle 被活动实现改变。`validator_focused.log` 13/13，含 40 轮坏点 differential、逻辑/物理 NaN、determinism 与全部仓库 fixture。
+- 真实编辑浏览器已通过四向/鼠标跨原点、20 次往返、Undo/Redo、失败原异常 Log/JSONL、resize、低 raw scale 连续 zoom 与后端切换；SVG 最大漂移 0.000030518 CSS px、相对倍率误差 1.05e-8，Canvas 为 1.61e-13 px / 1.12e-16。错误自动展开 Log 的独立 resize 与 SVGPoint 的一单位差值量化曾导致测试误报，现固定错误检查的视口前提、用较长实际映射线段测倍率；1px / 0.1% 阈值未改。
+- Compare 真正调整路径暴露了旧 nested port 缺少 active 依赖：用注入的窄 active query 修复，不扩张 legacy state 面；新增 active/stale 实际候选单测通过。四种 SVG/Canvas 配对的 CSS pan、归一化 zoom anchor、共同上限和隔离均已通过。signed DPR 的固定 50 点发现 Canvas 虚构 primary port pin 的命中差异，正在拥有 descriptor 边界修复，未过滤冲突点或降低验收门槛。
+- DPR 差异已在共享显示 descriptor 中按真实 SVG 的 `hasHierarchyPinTargets` 能力修复，普通端口不再抢占相邻导线；保留真实层次/blackbox pin 与独立 bus tap。原两样例没有可导航 pin，额外加入已有 `signed_hierarchy`，原点集与阈值不变。`signed_dpr_fixed_hierarchy/report.json` 为 DPR 1/1.25/1.5/2 × 三样例、600/600 固定点一致，node/pin/port/wire/bus-tap 全覆盖；全部负坐标未重基底、SVG SHA 一致、backing buffer 均为 ceil(viewport×DPR)，无 pageerror。新增 8 world-unit 原冲突边界单测与原 4-unit 断言均通过。
+- `unit_review_final.log` 为 3055 项、3054 pass、1 平台 skip、fail 0，退出 0；`architecture_final.log` 为 512 modules / 1376 edges、全部违规与环为 0；`docs_final.log` 为 1400 个相对链接、缺失 0。该快照后仍在补查旧 archive 自动产物存续期间的后续独立组件编辑，最终提交前对新增修复再验证。
+- 后续编辑探针确认：旧合法正坐标 consumer 覆盖 y=32 在 frame 提交后重放，可能把未编辑组件的 Join 从 (200,30) 改为 (391,-16)。已在派生自动产物上保留可快照复制的放置策略，未显式给 flag 的覆盖沿用它；新自动请求重新派生并清除 provider 夹带标记。Single/Compare 的真实编辑处理器与 immutableSnapshot 均纳入专项，不向 Session/Golden 新增字段。原失败/对照日志 `legacy_auto_graph_lifetime_probe*.log` 保留；保留策略的屏幕误差为 2.85e-14 px。
+- 独立审查还确认旧 SVG 与 Canvas 都对零原点 extent 做 ceil；原转换若使用 700.1×500.1 原跨度，会相对旧 701×501 的实际 viewBox 产生约 0.18% 倍率差。现只在缺 frame 的 legacy 分支恢复旧 ceil，当前 signed frame 保留小数；新增宽限/高限/最小尺寸及旧 metadata/fallback 的独立映射测试。
+- `mapped_final.log` 47/47、failed=0、违规 0、全节点、provider=`native-layered`，maxLayout=16858 ms、maxHeap=826 MiB，退出 0。`benchmark_final.log` 为 1024/4096 各 5 轮、两种规模均 routed/违规 0；layout median 260.9/1544.3 ms、SVG 57.6/221.8 ms、pipeline 379.2/1888.4 ms，另完成 5 轮 `interaction-*.log`。这些阶段回归结果不冒充同机交错 A/B 的性能通过；全局性能与 sampled heap 波动仍按 S6 原门槛审查。
+- 最终兼容补强的 `lifetime_ceil_focused.log` 26/26；`unit_accepted.log` 为 3061 项、3060 pass、1 平台 skip、fail 0；`architecture_accepted.log` 512 modules / 1376 edges、unresolved / boundary violations / cycles 均 0；`docs_accepted.log` 1400 个相对链接、缺失 0，全部退出 0。独立只读检视发现的 legacy ceil 已修复并复核，其余指定边界无新增阻断。S4 自身出口通过；S5 与 S6 全局性能/交付继续执行。

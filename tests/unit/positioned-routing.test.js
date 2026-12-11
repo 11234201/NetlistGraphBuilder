@@ -111,7 +111,7 @@ test("positioned routing returns the original graph when no overrides exist", ()
   assert.equal(applyPositionedOverrides(graph), graph);
 });
 
-test("positioned rebasing preserves the provider edges and trees that were shared before translation", () => {
+test("signed positioned overrides preserve the provider and untouched component world geometry", () => {
   const nodes = [
     { id: "a", kind: "input", label: "a", x: 0, y: 20, width: 40, height: 20 },
     { id: "y", kind: "output", label: "y", x: 180, y: 20, width: 40, height: 20 },
@@ -133,9 +133,14 @@ test("positioned rebasing preserves the provider edges and trees that were share
   const candidate = applyPositionedOverrides(graph, { nodePositions, maximumRerouteEdges: 1 });
   assert.equal(candidate.layoutStatus, "routed");
   assert.deepEqual(graph, before);
-  assert.deepEqual(candidate.edges.find(item => item.id === "bz").points, [{ x: 64, y: 230 }, { x: 204, y: 230 }]);
+  assert.equal(candidate.nodes.find(item => item.id === "a").x, -24);
+  const labelState = edge => ({ ...edge, labelAnchor: edge.labelAnchor,
+    showLabel: edge.showLabel, labelPlacementHidden: edge.labelPlacementHidden });
+  assert.deepEqual(labelState(candidate.edges.find(item => item.id === "bz")), labelState(graph.edges.find(item => item.id === "bz")));
+  assert.equal(candidate.nodes.find(item => item.id === "b").x, 0);
   const tree = candidate.wireRoutes.find(item => item.logicalEdgeIds.includes("bz"));
-  assert.deepEqual(tree.segments[0].start, { x: 64, y: 230 });
+  assert.deepEqual(tree, graph.wireRoutes.find(item => item.logicalEdgeIds.includes("bz")));
+  assert.deepEqual(tree.segments[0].start, { x: 40, y: 230 });
 });
 
 test("positioned overrides refresh the shared final routing status", () => {

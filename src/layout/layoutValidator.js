@@ -310,7 +310,7 @@ function findBlockingNode(points, nodeIndex, source, target, padding) {
 }
 
 function queryNodesForSegment(nodeIndex, segment, padding = 0) {
-  if (!nodeIndex || !segment?.start || !segment?.end) return [];
+  if (!nodeIndex || !hasFiniteSegmentGeometry(segment)) return [];
   if (near(segment.start.y, segment.end.y) &&
     typeof nodeIndex.queryHorizontalSegment === "function") {
     return nodeIndex.queryHorizontalSegment(segment, padding);
@@ -332,6 +332,7 @@ function findNetOverlaps(edges, maximumViolations = Infinity) {
       records.push({
         edge,
         segment: Object.freeze({ ...segment, validatorEdgeId: String(edge.id ?? "") }),
+        indexable: hasFiniteSegmentGeometry(segment),
         orientation: horizontal ? "h" : "v",
         coordinate: horizontal ? segment.start.y : segment.start.x,
         minimum: horizontal
@@ -347,13 +348,19 @@ function findNetOverlaps(edges, maximumViolations = Infinity) {
     left.coordinate - right.coordinate || left.minimum - right.minimum ||
     left.maximum - right.maximum ||
     left.segment.validatorEdgeId.localeCompare(right.segment.validatorEdgeId));
-  const index = new RouteSegmentIndex(records.map((record) => record.segment));
+  // Bad points retain their existing hard diagnostics and sort positions, but
+  // must not interrupt that report by entering a strict spatial index. Keep
+  // finite segments on the normal safe-key path, including precision failures.
+  const indexableSegments = [];
+  for (const record of records) if (record.indexable) indexableSegments.push(record.segment);
+  const index = new RouteSegmentIndex(indexableSegments);
   const recordBySegment = new Map(records.map((record) => [record.segment, record]));
   const orderBySegment = new Map(records.map((record, index) => [record.segment, index]));
   const reported = new Set();
   const violations = [];
   for (const left of records) {
     if (violations.length >= maximumViolations) break;
+    if (!left.indexable) continue;
     const candidates = (left.orientation === "h"
       ? index.queryHorizontalForeignSegment(left.segment, MINIMUM_FOREIGN_WIRE_SEPARATION, left.segment.netGroupKey)
       : index.queryVerticalForeignSegment(left.segment, MINIMUM_FOREIGN_WIRE_SEPARATION, left.segment.netGroupKey))
@@ -379,6 +386,11 @@ function findNetOverlaps(edges, maximumViolations = Infinity) {
     }
   }
   return violations;
+}
+
+function hasFiniteSegmentGeometry(segment) {
+  return Number.isFinite(segment?.start?.x) && Number.isFinite(segment?.start?.y) &&
+    Number.isFinite(segment?.end?.x) && Number.isFinite(segment?.end?.y);
 }
 
 function isOrthogonal(points) {

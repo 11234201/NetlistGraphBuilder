@@ -96,7 +96,11 @@ async function runCase(netlist) {
     ...common,
     nodePositions: new Map([[root.id, { x: (root.x || 0) + 36, y: (root.y || 0) + 24 }]])
   };
-  const movedNode = { ...root, x: (root.x || 0) + 36, y: (root.y || 0) + 24 };
+  const positionedRoot = base.value.autoGraph.nodes.find((node) => node.id === root.id);
+  if (!positionedRoot) throw new Error("Mapped cell root has no positioned geometry");
+  // Keep the measured move target; candidate boxes need committed dimensions,
+  // which structural fullGraph nodes deliberately do not carry.
+  const movedNode = { ...positionedRoot, ...movedOptions.nodePositions.get(root.id) };
   const initialRerouteEdgeIds = collectRerouteEdgeIds(
     base.value.autoGraph.edges,
     [movedNode],

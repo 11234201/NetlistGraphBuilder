@@ -86,6 +86,7 @@ export function buildModuleWorkspace(options) {
     artifactCache = null,
     artifactIdentity = null
   } = options;
+  const legacyJoinPlacement = options.legacyJoinPlacement === true;
   const useBusProjection = presentationPolicy?.connectionMode === "bus" && !preserveLegacyProjection;
   const fullGraph = preparedFullGraph || buildModuleFullGraph({
     module,
@@ -141,6 +142,7 @@ export function buildModuleWorkspace(options) {
     useFanoutHubs,
     unroutedNets: graphOverrides?.unroutedNets,
     layoutProvider: layoutProvider?.id || null,
+    legacyJoinPlacement,
     layoutPolicy
   };
   const cachedPipeline = artifactCache && autoIdentity
@@ -149,6 +151,7 @@ export function buildModuleWorkspace(options) {
   const reuseScene = artifactCache && autoIdentity && layoutProvider?.id === DEFAULT_LAYOUT_PROVIDER_ID;
   if (cachedPipeline) {
     const graph = applyWorkspaceOverrides(cachedPipeline.autoGraph, {
+      legacyJoinPlacement,
       layoutPolicy,
       nodePositions,
       nodeSizes,
@@ -198,11 +201,11 @@ export function buildModuleWorkspace(options) {
         focusedOrderGroups: layoutProvider.id === "native-layered", presentationPolicy })
       : measureDiagramGraph(graph, { cellPinPitch: layoutPolicy?.spacing?.cellPinPitch }),
     layout: (graph) => layoutWorkspaceGraphAutomatically(graph, {
-      layoutProvider, layoutPolicy, signal: options.signal, jobId: options.jobId
+      layoutProvider, layoutPolicy, legacyJoinPlacement, signal: options.signal, jobId: options.jobId
     }),
     applyOverrides: (autoGraph) => {
       if (options.signal?.aborted) throw Object.assign(new Error("Workspace request was cancelled"), { name: "AbortError" });
-      return applyWorkspaceOverrides(autoGraph, { layoutPolicy, nodePositions, nodeSizes });
+      return applyWorkspaceOverrides(autoGraph, { layoutPolicy, nodePositions, nodeSizes, legacyJoinPlacement });
     },
     createScene: (graph, request) => workspaceScene(graph, request.presentationPolicy, reuseScene, request.onSceneFailure)
   }, options);

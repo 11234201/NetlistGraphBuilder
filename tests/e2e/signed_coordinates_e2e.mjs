@@ -67,8 +67,10 @@ function samePoint(left, right, tolerance = 1, message = "Screen anchor drift") 
   assert.ok(distance <= tolerance, `${message}: ${distance} CSS px (${JSON.stringify(left)} vs ${JSON.stringify(right)})`);
 }
 function stableCamera(before, after, message = "Reframe") {
-  samePoint(before.points[0], after.points[0], 1, message);
-  close(after.scale / before.scale, 1, 0.001, `${message} CSS magnification`);
+  try {
+    samePoint(before.points[0], after.points[0], 1, message);
+    close(after.scale / before.scale, 1, 0.001, `${message} CSS magnification`);
+  } catch (error) { report.lastCameraCheck = { message, before, after }; throw error; }
 }
 function samePosition(value, expected) {
   // Remote moves retain the public 8-unit grid and <=10-unit pin snap policy.
@@ -193,10 +195,13 @@ async function frame(page, mount, points = [{ x: 0, y: 0 }]) {
   return page.locator(mount).evaluate(async (element, points) => {
     const { getViewportHost } = await import("/src/ui/viewport_host.js");
     const host = getViewportHost(element), rect = host.getViewportRect();
-    const origin = host.sceneToScreen(0, 0), unit = host.sceneToScreen(1, 0);
+    // SVGPoint coordinates have float precision. A one-world-unit difference
+    // becomes too small to measure reliably after a large-frame Fit/reframe.
+    const scaleProbeSpan = 1024;
+    const origin = host.sceneToScreen(0, 0), unit = host.sceneToScreen(scaleProbeSpan, 0);
     return { backend: host.backend, bounds: host.getContentBounds(), transform: host.getTransform(),
       rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
-      scale: Math.hypot(unit.x - origin.x, unit.y - origin.y),
+      scale: Math.hypot(unit.x - origin.x, unit.y - origin.y) / scaleProbeSpan,
       lowDetail: host.backend === "canvas" ? (element.dataset.canvasDetail || element.querySelector("[data-canvas-detail]")?.dataset.canvasDetail) !== "full" :
         element.classList.contains("is-low-detail") || Boolean(element.closest(".compare-side.is-low-detail")),
       points: points.map(point => { const p = host.sceneToScreen(point.x, point.y); return { x: p.x, y: p.y }; }) };
@@ -275,13 +280,26 @@ async function checkEditing(h) {
       }
     }
     assert.deepEqual(componentGeometry(await h.golden(true), "cell:right_driver"), component, "Independent component routes and labels remain stable");
-    const saved = await h.golden(), camera = await frame(h.page, mounts.single, [reference]);
+    const saved = await h.golden();
     for (const value of ["NaN", "Infinity", ""]) {
+      // Errors intentionally reveal Log. Fix the viewport before measuring the
+      // rejected command, rather than treating that independent resize as drift.
+      await h.ok("ui panel", ["log", "open"]);
+      const camera = await frame(h.page, mounts.single, [reference]);
       const receipt = await h.command("adjust move", [movingId, value, -24]);
       assert.equal(receipt.error.code, "INVALID_ARGUMENT");
       assert.deepEqual((await h.golden()).nodes, saved.nodes);
-      stableCamera(camera, await frame(h.page, mounts.single, [reference]), "Rejected move");
+      stableCamera(camera, await frame(h.page, mounts.single, [reference]), `Rejected move ${String(value)}`);
       await assertFailureLog(h, receipt, "INVALID_ARGUMENT", "adjust move");
+    }
+    for (const value of [1e20, -1e20]) {
+      await h.ok("ui panel", ["log", "open"]);
+      const camera = await frame(h.page, mounts.single, [reference]);
+      const receipt = await h.command("adjust move", [movingId, value, -24]);
+      assert.equal(receipt.error.code, "geometry.spatial-index-invalid");
+      assert.deepEqual((await h.golden()).nodes, saved.nodes);
+      stableCamera(camera, await frame(h.page, mounts.single, [reference]), "Unusable index precision is rejected");
+      await assertFailureLog(h, receipt, "geometry.spatial-index-invalid", "adjust move", /spatialIndex\.js/);
     }
     await h.ok("history back");
     samePosition(node(await h.golden(), movingId), { x: -1200, y: -904 });
@@ -578,7 +596,7 @@ async function checkDprs(browser, url) {
   for (const dpr of dprs) results.push(await withPage(browser, url, true, dpr, async h => {
     const kinds = new Set(), cases = [];
     assert.equal(await h.page.evaluate(() => devicePixelRatio), dpr);
-    for (const moduleName of ["signed_components", "signed_bus"]) {
+    for (const moduleName of ["signed_components", "signed_bus", "signed_hierarchy"]) {
       await h.load(moduleName);
       await h.backend("svg");
       if (moduleName === "signed_bus" && await h.page.locator("#netlistConnectionModeSelect").inputValue() !== "bus") {
@@ -701,7 +719,7 @@ async function probeHits(page, probes) {
     });
   }, probes);
 }
-async function assertFailureLog(h, receipt, code, operation) {
+async function assertFailureLog(h, receipt, code, operation, sourcePattern) {
   await h.ok("ui panel", ["log", "open"]);
   const entry = h.page.locator("#processLogList li").filter({ hasText: receipt.id });
   assert.equal(await entry.count(), 1, "One owning error per failed command");
@@ -710,6 +728,7 @@ async function assertFailureLog(h, receipt, code, operation) {
   const details = JSON.parse(await entry.locator("details[open] pre").innerText());
   assert.equal(details.code, code); assert.equal(details.operation, operation);
   assert.equal(details.requestId, receipt.id); assert.ok(details.documentId && details.error.stack);
+  if (sourcePattern) assert.match(details.error.stack, sourcePattern, "Log retains the original geometry error location");
   const rows = await exportedLogRows(h);
   assert.deepEqual(rows.filter(row => row.details?.requestId === receipt.id).map(row => row.details), [details]);
   await h.ok("ui panel", ["log", "close"]);

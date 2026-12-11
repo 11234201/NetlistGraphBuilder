@@ -20,9 +20,10 @@ test("Debug position and size overrides keep a label's full height inside the SV
   const direct = adjust(nodePositions);
   assert.equal(direct.layoutStatus, "routed");
   assert.equal(direct.edges[0].showLabel, true);
-  assert.ok(direct.edges[0].labelPoint.y >= 13, "the wire label needs room above its baseline");
+  assert.equal(direct.nodes.find(node => node.id === "input:ALPHA").y, 0, "A negative label envelope does not move its node");
   assert.deepEqual(direct.wireRoutes[0].labelPoint, direct.edges[0].labelPoint);
-  assert.equal(computeBoundsWithRoutes(direct.nodes, direct.edges, direct.wireRoutes).top, 0);
+  assert.ok(computeBoundsWithRoutes(direct.nodes, direct.edges, direct.wireRoutes).top < 0);
+  assert.equal(direct.bounds.y, computeBoundsWithRoutes(direct.nodes, direct.edges, direct.wireRoutes).top);
   const svg = renderSchematicSvg(direct);
   const [x, y, width, height] = /viewBox="([^"]+)"/.exec(svg)[1].split(/\s+/).map(Number);
   const geometry = computeBoundsWithRoutes(direct.nodes, direct.edges, direct.wireRoutes);
@@ -65,11 +66,12 @@ test("wide wire glyphs fit the viewport while SVG and Canvas use the same placed
   assert.equal(graph.layoutStatus, "routed");
   assert.equal(edge.showLabel, true);
   assert.equal(edge.labelAnchor, "middle");
-  assert.ok(edge.labelPoint.x >= 707, "128 wide glyphs and the halo must stay inside the left viewBox edge");
+  assert.equal(graph.nodes.find(node => node.id === "input:ALPHA").x, 0, "A wide label cannot rebase unrelated world coordinates");
   const canvasWire = display.wireItems.find(wire => wire.label === label);
   assert.deepEqual(canvasWire?.labelPoint, edge.labelPoint);
   assert.deepEqual(display.bounds, scene.bounds);
   const geometry = computeBoundsWithRoutes(graph.nodes, graph.edges, graph.wireRoutes);
+  assert.ok(geometry.left < 0, "Wide labels expand signed bounds to the left");
   assert.ok(display.bounds.x <= geometry.left && display.bounds.y <= geometry.top);
   assert.ok(display.bounds.x + display.bounds.width >= geometry.right && display.bounds.y + display.bounds.height >= geometry.bottom);
   assert.match(renderSchematicSvg(graph), new RegExp(`<text class="wire-label"[^>]* x="${edge.labelPoint.x}"`));

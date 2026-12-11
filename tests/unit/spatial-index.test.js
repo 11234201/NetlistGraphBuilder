@@ -154,6 +154,37 @@ test("horizontal segment queries only return horizontal lane candidates", () => 
   );
 });
 
+test("directional negative-padding queries preserve ordered bucket endpoints across the origin", () => {
+  const horizontal = { start: { x: -64, y: 0 }, end: { x: 64, y: 0 }, netGroupKey: "horizontal" };
+  const vertical = { start: { x: 0, y: -64 }, end: { x: 0, y: 64 }, netGroupKey: "vertical" };
+  const index = new RouteSegmentIndex([horizontal, vertical], 16);
+  // -2 reverses the thin axis from bucket 0 to -1. It must remain an empty
+  // directional traversal; sorting those endpoints changes the candidate set.
+  assert.deepEqual(index.queryHorizontalSegment(horizontal, -2), []);
+  assert.deepEqual(index.queryVerticalSegment(vertical, -2), []);
+  assert.deepEqual(index.queryHorizontalForeignSegment(horizontal, -2, "foreign"), []);
+  assert.deepEqual(index.queryVerticalForeignSegment(vertical, -2, "foreign"), []);
+  // Generic box queries and count APIs intentionally normalize both sides.
+  assert.deepEqual(index.queryBox({ left: -62, right: 62, top: 2, bottom: -2 }), [horizontal, vertical]);
+  assert.equal(index.countHorizontalSegment(horizontal, -2, () => true, 1), 1);
+  assert.equal(index.countVerticalSegment(vertical, -2, () => true, 1), 1);
+  const node = { id: "node", x: -4, y: -4, width: 8, height: 8 };
+  const nodes = createNodeSpatialIndex([node], 16);
+  assert.deepEqual(nodes.queryHorizontalSegment(horizontal, -2), []);
+  assert.deepEqual(nodes.queryVerticalSegment(vertical, -2), []);
+  assert.deepEqual(nodes.query({ left: -62, right: 62, top: 2, bottom: -2 }), [node]);
+});
+
+test("negative padding within one bucket retains directional candidates rather than rejecting the whole box", () => {
+  const horizontal = { start: { x: 4, y: 8 }, end: { x: 60, y: 8 }, netGroupKey: "horizontal" };
+  const vertical = { start: { x: 8, y: 4 }, end: { x: 8, y: 60 }, netGroupKey: "vertical" };
+  const index = new RouteSegmentIndex([horizontal, vertical], 16);
+  assert.deepEqual(index.queryHorizontalSegment(horizontal, -2), [horizontal]);
+  assert.deepEqual(index.queryVerticalSegment(vertical, -2), [vertical]);
+  assert.deepEqual(index.queryHorizontalForeignSegment(horizontal, -2, "foreign"), [horizontal]);
+  assert.deepEqual(index.queryVerticalForeignSegment(vertical, -2, "foreign"), [vertical]);
+});
+
 test("orientation-specific route counts short-circuit without visiting perpendicular segments", () => {
   const vertical = { start: { x: 100, y: 0 }, end: { x: 100, y: 200 }, net: "vertical" };
   const horizontal = { start: { x: 20, y: 80 }, end: { x: 180, y: 80 }, net: "horizontal" };

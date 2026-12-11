@@ -272,6 +272,21 @@ export function computeSafeLayoutExtent(bounds = {}, margin = 0, minimum = {}) {
   };
 }
 
+/** Describe the retired whole-graph rebase without moving any world geometry. */
+export function computeLegacyViewportReference(bounds, margin = 0) {
+  const rectangle = normalizeWorldBounds(bounds);
+  const legacyViewportTranslation = { x: Math.max(0, -rectangle.x), y: Math.max(0, -rectangle.y) };
+  const extent = computeSafeLayoutExtent({
+    right: rectangle.x + rectangle.width + legacyViewportTranslation.x,
+    bottom: rectangle.y + rectangle.height + legacyViewportTranslation.y,
+    width: rectangle.width, height: rectangle.height
+  }, margin);
+  return {
+    legacyViewportBounds: normalizeWorldBounds({ x: 0, y: 0, ...extent }),
+    legacyViewportTranslation
+  };
+}
+
 /** Translate all scene geometry together when a bounded outer lane is negative. */
 export function translateLayoutGeometry(nodes = [], edges = [], wireRoutes = [], delta = {}) {
   const dx = Number(delta.x) || 0;

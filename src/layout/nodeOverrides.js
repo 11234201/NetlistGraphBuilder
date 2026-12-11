@@ -29,6 +29,40 @@ export function normalizeNodeOverrides(value) {
   return new Map(Object.entries(value || {}));
 }
 
+/** Canonical finite world position; numeric strings remain supported at input boundaries. */
+export function normalizeNodePosition(value, { code = "layout.invalid-node-position" } = {}) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalidPosition(code, "position");
+  return { x: positionCoordinate(value.x, code, "x"), y: positionCoordinate(value.y, code, "y") };
+}
+
+/** Preserve already numeric maps; copy only when input values need coercion. */
+export function normalizeNodePositionOverrides(value) {
+  const positions = normalizeNodeOverrides(value);
+  let normalized = null;
+  for (const [nodeId, position] of positions) {
+    const next = normalizeNodePosition(position);
+    if (next.x !== position.x || next.y !== position.y) {
+      normalized ||= new Map(positions);
+      normalized.set(nodeId, next);
+    }
+  }
+  return normalized || positions;
+}
+
+function positionCoordinate(value, code, field) {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) throw invalidPosition(code, field);
+  const coordinate = Number(value);
+  if (!Number.isFinite(coordinate)) throw invalidPosition(code, field);
+  return coordinate;
+}
+
+function invalidPosition(code, field) {
+  const error = new RangeError("Node position requires finite x and y coordinates");
+  error.code = code;
+  error.diagnostic = { field, reason: "invalid-coordinate" };
+  return error;
+}
+
 function getOverride(overrides, nodeId) {
   if (!overrides) return null;
   if (overrides instanceof Map) return overrides.get(nodeId);

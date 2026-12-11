@@ -84,6 +84,18 @@ test("node drag without movement clears preview without committing", () => {
   assert.equal(commits, 0);
 });
 
+test("shared node drag commits a snapped negative position without another minimum clamp", () => {
+  const target = pointerTarget();
+  const graph = { nodes: [{ id: "n1", x: 16, y: 16, width: 20, height: 20 }], edges: [] };
+  const commits = [];
+  assert.equal(startCanvasNodeDrag({ event: { clientX: 10, clientY: 10, pointerId: 3 },
+    target, mount: dragMount("n1"), graph, node: graph.nodes[0], updatePosition() {},
+    onCommit: result => commits.push(result.position) }), true);
+  target.listeners.pointermove({ clientX: -50, clientY: -60 });
+  target.listeners.pointerup({ type: "pointerup" });
+  assert.deepEqual(commits, [{ x: -40, y: -56 }]);
+});
+
 test("cancelled node drag discards its preview without committing overrides", () => {
   const target = pointerTarget();
   const graph = { nodes: [{ id: "n1", x: 16, y: 16, width: 20, height: 20 }], edges: [] };

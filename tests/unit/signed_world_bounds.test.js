@@ -147,15 +147,18 @@ test("strict and legacy collectors agree on finite numeric geometry including vi
   }
 });
 
-test("legacy headroom extends explicit bounds around shifted geometry without mutating its provider", () => {
+test("legacy headroom shifts tight signed bounds and separately retains the old camera extent", () => {
   for (const topPadding of [160, 800]) {
     const graph = signedGraph(), original = structuredClone(graph);
     const result = addWorkspaceHeadroom(graph, { spacing: { topPadding } });
-    assert.deepEqual(result.bounds, { ...graph.bounds, height: graph.bounds.height + topPadding });
+    assert.deepEqual(result.bounds, { ...graph.bounds, y: graph.bounds.y + topPadding });
+    assert.deepEqual(result.legacyViewportBounds, { x: 0, y: 0, width: graph.width, height: graph.height + topPadding });
     assert.equal(result.width, result.bounds.width); assert.equal(result.height, result.bounds.height);
     assert.deepEqual(validateLayoutGraph(result, { checkBounds: true }), []);
     assert.deepEqual(graph, original);
   }
   const graph = signedGraph();
-  assert.equal(addWorkspaceHeadroom(graph, { spacing: { topPadding: 0 } }), graph);
+  const unshifted = addWorkspaceHeadroom(graph, { spacing: { topPadding: 0 } });
+  assert.deepEqual(unshifted.bounds, graph.bounds);
+  assert.deepEqual(unshifted.nodes, graph.nodes);
 });

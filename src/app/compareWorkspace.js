@@ -199,6 +199,7 @@ export function buildCompareSideWorkspace(options = {}) {
       artifactCache,
       artifactIdentity: artifactIdentity && { ...artifactIdentity, sessionId: `compare:${side}`, unitId: module?.name },
       ...workspaceInput,
+      legacyJoinPlacement: options.legacyJoinPlacements?.[side] === true,
       showPath: options.showPath?.[side],
       signal: activeSignal,
       jobId: options.jobId,

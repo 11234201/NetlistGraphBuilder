@@ -22,7 +22,8 @@ import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCompareCanvasController({ state, elements, services, readTerminalCenteringScope, scheduleAdjustedDrag, debugEditing = DISABLED_DEBUG_EDITING }) {
+export function createCompareCanvasController({ state, elements, services, readTerminalCenteringScope, scheduleAdjustedDrag,
+  isCompareActive = () => state.compare.active, debugEditing = DISABLED_DEBUG_EDITING }) {
   const mountFor = side => side === "left" ? elements.leftMount : elements.rightMount;
   const terminalCentering = createCompareTerminalCentering({
     readCanvas: () => elements.canvas, readScope: readTerminalCenteringScope,
@@ -132,7 +133,7 @@ export function createCompareCanvasController({ state, elements, services, readT
       onCommit({ preview }) {
         services.setStatus(`Rerouting ${side} ${node.label}…`);
         scheduleAdjustedDrag({ target: mount, graph, preview,
-          isCurrent: () => state.compare.active && state.compare.graphs[side] === graph,
+          isCurrent: () => isCompareActive() && state.compare.graphs[side] === graph,
           async commit(isCurrent) {
             const result = await renderAdjustedCompareSide(side, { position: draggedPosition, nodeId: node.id, isCurrent });
             if (!result?.cancelled) services.setStatus(`${side} ${node.label}: position adjusted`);
@@ -189,7 +190,7 @@ export function createCompareCanvasController({ state, elements, services, readT
     });
     const mount = mountFor(side);
     const result = await services.renderGraphMount(mount, graph, { ...renderOptions, scene, adjusted: true,
-      isCurrent: () => (!position || canEdit()) && state.compare.active && state.compare.graphs[side] === source && isCurrent?.() !== false,
+      isCurrent: () => (!position || canEdit()) && isCompareActive() && state.compare.graphs[side] === source && isCurrent?.() !== false,
       onMounted() {
         state.compare.graphs[side] = graph;
         state.compare.scenes[side] = scene;

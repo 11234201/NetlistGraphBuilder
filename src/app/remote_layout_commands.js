@@ -1,6 +1,6 @@
 import { listLayoutProviders } from "../layout/layoutProvider.js";
 import { snapNodePosition } from "../layout/snap.js";
-import { normalizePosition } from "../ui/canvas_node_drag_controller.js";
+import { normalizeNodePosition } from "../layout/nodeOverrides.js";
 import { readSpacingInput } from "../ui/spacingControls.js";
 import { invalid, number, reference, resolveNetlistObject } from "./remote_object_queries.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
@@ -85,9 +85,9 @@ export function createLayoutCommands({read,actions,elements,renderCompletion,net
       actions.editNodeOverride(side,node,operation,...values)));
     switch (name) {
       case "adjust move": {
-        const target = {x:number(args[1],"x coordinate"),y:number(args[2],"y coordinate")};
+        const target = normalizeNodePosition({ x: args[1], y: args[2] }, { code: "INVALID_ARGUMENT" });
         const {position} = snapNodePosition(view.graph,node.id,target);
-        const adjustment = { nodeId: node.id, position: normalizePosition(position) };
+        const adjustment = { nodeId: node.id, position: normalizeNodePosition(position, { code: "INVALID_ARGUMENT" }) };
         await run(() => actions.runViewHistoryTransaction({label:"Move node"}, () => side
           ? actions.renderAdjustedCompareSide(side, adjustment) : actions.commitNodeDrag(node.id, adjustment)));
         break;

@@ -1,4 +1,5 @@
 import { snapNodePosition } from "../layout/snap.js";
+import { normalizeNodePosition } from "../layout/nodeOverrides.js";
 import { createLatestFrameScheduler } from "./frameScheduler.js";
 import { getDraggedNodePosition, sameNodePosition } from "./nodeDrag.js";
 import { getViewportHost } from "./viewport_host.js";
@@ -52,7 +53,7 @@ export function startCanvasNodeDrag({
     if (!point) return;
     const candidate = getDraggedNodePosition(startPosition, startPoint, point);
     const snapResult = snapNodePosition(graph, node.id, candidate);
-    const nextPosition = normalizePosition(snapResult.position);
+    const nextPosition = normalizeNodePosition(snapResult.position);
     if (sameNodePosition(getPreviousPosition?.(), nextPosition)) return;
     moved = true;
     latestPosition = nextPosition;
@@ -102,15 +103,4 @@ function clientPoint(event) {
     x: Number.isFinite(x) ? x : 0,
     y: Number.isFinite(y) ? y : 0
   };
-}
-
-export function normalizePosition(position) {
-  return {
-    x: round(Math.max(16, Number(position?.x) || 0)),
-    y: round(Math.max(16, Number(position?.y) || 0))
-  };
-}
-
-function round(value) {
-  return Math.round(value * 1000) / 1000;
 }

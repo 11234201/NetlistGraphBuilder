@@ -78,50 +78,17 @@ export class RouteSegmentIndex {
 
   push(...segments) {
     for (const segment of segments) {
-      this.inactiveSegments.delete(segment);
+      const record = { segment, box: segmentBox(segment) };
+      getCellRange(record.box, this.cellSize);
       const geometryKey = routeSegmentGeometryKey(segment);
       if (this.geometryKeys.has(geometryKey)) this.duplicateInsertions += 1;
-      this.items.push(segment);
-      this.geometryKeys.add(geometryKey);
-      const record = {
-        segment,
-        box: segmentBox(segment)
-      };
-      const dx = Math.abs(segment.end.x - segment.start.x);
-      const dy = Math.abs(segment.end.y - segment.start.y);
-      if (dy < 0.5) {
-        insertAxisBucket(
-          this.horizontalBuckets,
-          Math.floor(segment.start.y / this.cellSize),
-          record
-        );
-      } else if (dx < 0.5) {
-        insertAxisBucket(
-          this.verticalBuckets,
-          Math.floor(segment.start.x / this.cellSize),
-          record
-        );
-      } else {
-        this.otherIndex.insert(record, record.box);
-      }
+      appendRouteRecord(this, record, geometryKey);
     }
     return this.items.length;
   }
 
   pushUnique(...segments) {
-    const accepted = [];
-    const acceptedKeys = new Set();
-    for (const segment of segments) {
-      const key = routeSegmentGeometryKey(segment);
-      if (this.geometryKeys.has(key) || acceptedKeys.has(key)) {
-        this.duplicateInsertions += 1;
-        continue;
-      }
-      acceptedKeys.add(key);
-      accepted.push(segment);
-    }
-    if (accepted.length > 0) this.push(...accepted);
-    return this.items.length;
+    return appendUniqueRouteRecords(this, prepareRouteRecords(segments, this.cellSize));
   }
 
   removeOwner(owner) {
@@ -138,10 +105,12 @@ export class RouteSegmentIndex {
   }
 
   replaceOwner(owner, segments = []) {
+    // Validate the replacement before removing the last valid owner geometry.
+    const prepared = prepareRouteRecords(segments.map(segment => ({ ...segment, physicalOwner: owner })), this.cellSize);
     this.ownerReplacements += 1;
     this.removeOwner(owner);
     if (this.inactiveSegments.size > Math.max(64, this.items.length)) this.compact();
-    this.pushUnique(...segments.map((segment) => ({ ...segment, physicalOwner: owner })));
+    appendUniqueRouteRecords(this, prepared);
     return this.items.length;
   }
 
@@ -161,14 +130,15 @@ export class RouteSegmentIndex {
   }
 
   rebuild(segments = []) {
+    const next = new RouteSegmentIndex(segments, this.cellSize);
     foreignBucketCaches.delete(this);
-    this.items = [];
-    this.inactiveSegments = new Set();
-    this.geometryKeys = new Set();
-    this.horizontalBuckets = new Map();
-    this.verticalBuckets = new Map();
-    this.otherIndex = new SpatialHashIndex(this.cellSize);
-    this.push(...segments);
+    this.items = next.items;
+    this.inactiveSegments = next.inactiveSegments;
+    this.geometryKeys = next.geometryKeys;
+    this.horizontalBuckets = next.horizontalBuckets;
+    this.verticalBuckets = next.verticalBuckets;
+    this.otherIndex = next.otherIndex;
+    this.duplicateInsertions += next.duplicateInsertions;
     return this.items.length;
   }
 
@@ -178,11 +148,12 @@ export class RouteSegmentIndex {
 
   queryVerticalSegment(segment, padding = 0) {
     const box = segmentBox(segment, padding);
+    const range = getCellRange(box, this.cellSize, false);
     const found = new Set();
     queryAxisBuckets(
       this.verticalBuckets,
-      Math.floor(box.left / this.cellSize),
-      Math.floor(box.right / this.cellSize),
+      range.minColumn,
+      range.maxColumn,
       box,
       found
     );
@@ -193,11 +164,12 @@ export class RouteSegmentIndex {
 
   queryHorizontalSegment(segment, padding = 0) {
     const box = segmentBox(segment, padding);
+    const range = getCellRange(box, this.cellSize, false);
     const found = new Set();
     queryAxisBuckets(
       this.horizontalBuckets,
-      Math.floor(box.top / this.cellSize),
-      Math.floor(box.bottom / this.cellSize),
+      range.minRow,
+      range.maxRow,
       box,
       found
     );
@@ -207,18 +179,19 @@ export class RouteSegmentIndex {
   }
 
   queryBox(box) {
+    const range = getCellRange(box, this.cellSize);
     const found = new Set();
     queryAxisBuckets(
       this.horizontalBuckets,
-      Math.floor(Math.min(box.top, box.bottom) / this.cellSize),
-      Math.floor(Math.max(box.top, box.bottom) / this.cellSize),
+      range.minRow,
+      range.maxRow,
       box,
       found
     );
     queryAxisBuckets(
       this.verticalBuckets,
-      Math.floor(Math.min(box.left, box.right) / this.cellSize),
-      Math.floor(Math.max(box.left, box.right) / this.cellSize),
+      range.minColumn,
+      range.maxColumn,
       box,
       found
     );
@@ -231,6 +204,7 @@ export class RouteSegmentIndex {
   }
 
   countBox(box, predicate, maximum = Infinity) {
+    const range = getCellRange(box, this.cellSize);
     let count = 0;
     const visit = (segment) => {
       if (this.inactiveSegments.has(segment)) return false;
@@ -240,15 +214,15 @@ export class RouteSegmentIndex {
     };
     if (someAxisBuckets(
       this.horizontalBuckets,
-      Math.floor(Math.min(box.top, box.bottom) / this.cellSize),
-      Math.floor(Math.max(box.top, box.bottom) / this.cellSize),
+      range.minRow,
+      range.maxRow,
       box,
       visit
     )) return count;
     if (someAxisBuckets(
       this.verticalBuckets,
-      Math.floor(Math.min(box.left, box.right) / this.cellSize),
-      Math.floor(Math.max(box.left, box.right) / this.cellSize),
+      range.minColumn,
+      range.maxColumn,
       box,
       visit
     )) return count;
@@ -271,6 +245,7 @@ export class RouteSegmentIndex {
   // Predicates must be pure; group traversal can differ from record order.
   // Counts, duplicate insertions and maximum/early-stop semantics are retained.
   countForeignBox(box, netGroupKey, predicate, maximum = Infinity) {
+    const range = getCellRange(box, this.cellSize);
     let count = 0;
     const visit = (record) => {
       if (this.inactiveSegments.has(record.segment) || record.segment.netGroupKey === netGroupKey
@@ -279,7 +254,8 @@ export class RouteSegmentIndex {
       return count >= maximum;
     };
     for (const [buckets, axis] of [[this.horizontalBuckets, "y"], [this.verticalBuckets, "x"]]) {
-      const [minimum, maximumBucket] = axisRange(box, axis, this.cellSize);
+      const minimum = axis === "x" ? range.minColumn : range.minRow;
+      const maximumBucket = axis === "x" ? range.maxColumn : range.maxRow;
       if (visitAxisBuckets(buckets, minimum, maximumBucket, (records) =>
         visitForeignRecords(this, records, box, netGroupKey, visit))) return count;
     }
@@ -331,6 +307,9 @@ export class NodeSpatialIndex extends SpatialHashIndex {
   }
 
   insertNode(node) {
+    if (!Number.isFinite(node?.x) || !Number.isFinite(node?.y) || !Number.isFinite(node?.width) || !Number.isFinite(node?.height)) {
+      throw invalidIndexRange("invalid-index-box-or-cell-size");
+    }
     const box = {
       left: node.x,
       right: node.x + node.width,
@@ -374,15 +353,48 @@ export class NodeSpatialIndex extends SpatialHashIndex {
 }
 
 function countAxisMatches(buckets, box, axis, cellSize, inactiveSegments, predicate, maximum) {
+  const range = getCellRange(box, cellSize);
   let count = 0;
-  const minimum = Math.floor((axis === "x" ? Math.min(box.left, box.right) : Math.min(box.top, box.bottom)) / cellSize);
-  const maximumBucket = Math.floor((axis === "x" ? Math.max(box.left, box.right) : Math.max(box.top, box.bottom)) / cellSize);
+  const minimum = axis === "x" ? range.minColumn : range.minRow;
+  const maximumBucket = axis === "x" ? range.maxColumn : range.maxRow;
   someAxisBuckets(buckets, minimum, maximumBucket, box, (segment) => {
     if (inactiveSegments.has(segment) || !predicate(segment)) return false;
     count += 1;
     return count >= maximum;
   });
   return count;
+}
+
+function prepareRouteRecords(segments, cellSize) {
+  const records = [], keys = [];
+  for (const segment of segments) {
+    const record = { segment, box: segmentBox(segment) };
+    getCellRange(record.box, cellSize);
+    records.push(record);
+    keys.push(routeSegmentGeometryKey(segment));
+  }
+  return { records, keys };
+}
+
+function appendUniqueRouteRecords(index, { records, keys }) {
+  for (let position = 0; position < records.length; position++) {
+    const key = keys[position];
+    if (index.geometryKeys.has(key)) { index.duplicateInsertions++; continue; }
+    appendRouteRecord(index, records[position], key);
+  }
+  return index.items.length;
+}
+
+function appendRouteRecord(index, record, geometryKey) {
+  const { segment } = record;
+  index.inactiveSegments.delete(segment);
+  index.items.push(segment);
+  index.geometryKeys.add(geometryKey);
+  const dx = Math.abs(segment.end.x - segment.start.x);
+  const dy = Math.abs(segment.end.y - segment.start.y);
+  if (dy < 0.5) insertAxisBucket(index.horizontalBuckets, Math.floor(segment.start.y / index.cellSize), record);
+  else if (dx < 0.5) insertAxisBucket(index.verticalBuckets, Math.floor(segment.start.x / index.cellSize), record);
+  else index.otherIndex.insert(record, record.box);
 }
 
 function insertAxisBucket(buckets, key, record) {
@@ -415,7 +427,7 @@ function someAxisBuckets(buckets, minimum, maximum, box, predicate) {
 }
 
 function visitAxisBuckets(buckets, minimum, maximum, visit, includeIndeterminate = false) {
-  const span = maximum - minimum + 1;
+  const span = requireIndexRange(minimum, maximum);
   if (span <= buckets.size * 2) {
     for (let key = minimum; key <= maximum; key += 1) {
       if (visit(buckets.get(key))) return true;
@@ -427,12 +439,6 @@ function visitAxisBuckets(buckets, minimum, maximum, visit, includeIndeterminate
       && visit(records)) return true;
   }
   return false;
-}
-
-function axisRange(box, axis, cellSize) {
-  return axis === "x"
-    ? [Math.floor(Math.min(box.left, box.right) / cellSize), Math.floor(Math.max(box.left, box.right) / cellSize)]
-    : [Math.floor(Math.min(box.top, box.bottom) / cellSize), Math.floor(Math.max(box.top, box.bottom) / cellSize)];
 }
 
 function foreignGroups(index, records) {
@@ -488,8 +494,9 @@ function visitForeignRecords(index, records, box, netGroupKey, visit) {
 }
 
 function queryForeignAxis(index, buckets, box, axis, netGroupKey) {
-  const minimum = Math.floor((axis === "x" ? box.left : box.top) / index.cellSize);
-  const maximum = Math.floor((axis === "x" ? box.right : box.bottom) / index.cellSize);
+  const range = getCellRange(box, index.cellSize, false);
+  const minimum = axis === "x" ? range.minColumn : range.minRow;
+  const maximum = axis === "x" ? range.maxColumn : range.maxRow;
   const found = new Set();
   visitAxisBuckets(buckets, minimum, maximum, (records) => {
     if (!records?.length) return false;
@@ -530,14 +537,16 @@ export function createNodeSpatialIndex(nodes, cellSize = 128) {
 }
 
 function insertRecordRange(buckets, minimum, maximum, record) {
+  requireIndexRange(minimum, maximum);
   for (let key = minimum; key <= maximum; key += 1) {
     insertAxisBucket(buckets, key, record);
   }
 }
 
 function queryNodeAxis(buckets, box, axis, cellSize) {
-  const minimum = Math.floor((axis === "x" ? box.left : box.top) / cellSize);
-  const maximum = Math.floor((axis === "x" ? box.right : box.bottom) / cellSize);
+  const range = getCellRange(box, cellSize, false);
+  const minimum = axis === "x" ? range.minColumn : range.minRow;
+  const maximum = axis === "x" ? range.maxColumn : range.maxRow;
   const found = new Set();
   queryAxisBuckets(buckets, minimum, maximum, box, found);
   return [...found].map((record) => record.segment);
@@ -561,23 +570,53 @@ export function computeNodeCollectionBox(nodes, padding = 0) {
 }
 
 export function segmentBox(segment, padding = 0) {
+  const start = segment?.start, end = segment?.end;
+  if (!Number.isFinite(start?.x) || !Number.isFinite(start?.y) || !Number.isFinite(end?.x) || !Number.isFinite(end?.y) ||
+      !Number.isFinite(padding)) throw invalidIndexRange("invalid-index-box-or-cell-size");
   return {
-    left: Math.min(segment.start.x, segment.end.x) - padding,
-    right: Math.max(segment.start.x, segment.end.x) + padding,
-    top: Math.min(segment.start.y, segment.end.y) - padding,
-    bottom: Math.max(segment.start.y, segment.end.y) + padding
+    left: Math.min(start.x, end.x) - padding,
+    right: Math.max(start.x, end.x) + padding,
+    top: Math.min(start.y, end.y) - padding,
+    bottom: Math.max(start.y, end.y) + padding
   };
 }
 
-function getCellRange(box, cellSize) {
-  const left = Math.min(box.left, box.right);
-  const right = Math.max(box.left, box.right);
-  const top = Math.min(box.top, box.bottom);
-  const bottom = Math.max(box.top, box.bottom);
-  return {
+function getCellRange(box, cellSize, normalize = true) {
+  if (!box || !Number.isFinite(cellSize) || cellSize <= 0) throw invalidIndexRange("invalid-index-box-or-cell-size");
+  const { left: firstX, right: lastX, top: firstY, bottom: lastY } = box;
+  if (!Number.isFinite(firstX) || !Number.isFinite(lastX) || !Number.isFinite(firstY) || !Number.isFinite(lastY)) {
+    throw invalidIndexRange("invalid-index-box-or-cell-size");
+  }
+  // Directional queries preserve endpoint order: negative padding may invert
+  // their bucket range, whose empty enumeration is part of the existing API.
+  // Generic box queries and bounded counts explicitly normalize their bounds.
+  const left = normalize ? Math.min(firstX, lastX) : firstX;
+  const right = normalize ? Math.max(firstX, lastX) : lastX;
+  const top = normalize ? Math.min(firstY, lastY) : firstY;
+  const bottom = normalize ? Math.max(firstY, lastY) : lastY;
+  const range = {
     minColumn: Math.floor(left / cellSize),
     maxColumn: Math.floor(right / cellSize),
     minRow: Math.floor(top / cellSize),
     maxRow: Math.floor(bottom / cellSize)
   };
+  requireIndexRange(range.minColumn, range.maxColumn);
+  requireIndexRange(range.minRow, range.maxRow);
+  return range;
+}
+
+function requireIndexRange(minimum, maximum) {
+  if (!Number.isSafeInteger(minimum) || !Number.isSafeInteger(maximum)) throw invalidIndexRange("unsafe-bucket-coordinate");
+  const span = maximum - minimum + 1;
+  if (!Number.isFinite(span)) throw invalidIndexRange("bucket-span-overflow");
+  // Large finite spans deliberately keep the occupied-bucket query fallback.
+  // Requiring the span itself to be a safe integer would reject that path.
+  return span;
+}
+
+function invalidIndexRange(reason) {
+  const error = new RangeError("Spatial index requires safely representable finite bucket coordinates");
+  error.code = "geometry.spatial-index-invalid";
+  error.diagnostic = { field: "bucket-range", reason };
+  return error;
 }

@@ -24,7 +24,7 @@ test("layout workspace keeps automatic and adjusted graphs separate", () => {
   assert.deepEqual({ x: result.graph.nodes[0].x, y: result.graph.nodes[0].y }, { x: 120, y: 80 });
 });
 
-test("layout workspace adds top editing headroom without changing provider output", () => {
+test("layout workspace retains legacy top padding with a separate zero-origin camera extent", () => {
   const providerGraph = {
     ...structuredClone(graph),
     edges: [{
@@ -52,7 +52,9 @@ test("layout workspace adds top editing headroom without changing provider outpu
   });
   assert.deepEqual(adjusted.wireRoutes[0].junctions, [{ x: 60, y: 170 }]);
   assert.deepEqual(adjusted.wireRoutes[0].labelPoint, { x: 60, y: 170 });
-  assert.equal(adjusted.height, 180);
+  assert.deepEqual(adjusted.bounds, { x: 0, y: 160, width: 80, height: 20 });
+  assert.equal(adjusted.height, 20);
+  assert.deepEqual(adjusted.legacyViewportBounds, { x: 0, y: 0, width: 40, height: 180 });
 });
 
 test("layout workspace preserves asynchronous providers", async () => {
@@ -61,6 +63,19 @@ test("layout workspace preserves asynchronous providers", async () => {
   assert.equal(typeof result.then, "function");
   const resolved = await result;
   assert.equal(resolved.graph, resolved.autoGraph);
+});
+
+test("cancelled provider completion stops before inspecting uncommitted geometry", async () => {
+  const controller = new AbortController();
+  let complete;
+  const source = { nodes: [{ id: "unpositioned" }], edges: [] };
+  const before = structuredClone(source);
+  const result = layoutWorkspaceGraph(source, {
+    signal: controller.signal, layoutProvider: { layout: () => new Promise(resolve => { complete = resolve; }) }
+  });
+  controller.abort(); complete(source);
+  await assert.rejects(result, { name: "AbortError" });
+  assert.deepEqual(source, before);
 });
 
 test("layout workspace forwards job cancellation metadata to providers", () => {

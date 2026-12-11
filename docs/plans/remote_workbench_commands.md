@@ -189,7 +189,7 @@ layout provider <ID>                         设置 AnchorLayered / ELK；拒绝
 layout spacing [--cell <值>]   单元间距，滑条与数值框共用
 layout reset-overrides                       Reset view overrides，Compare 同时清除两侧覆盖
 adjust mode <on|off>                         Adjust 按钮
-adjust move <节点> <x> <y>                   按图坐标提交一次拖动，沿用吸附、历史与局部重布线
+adjust move <节点> <x> <y>                   按绝对 signed 图坐标提交一次拖动，沿用吸附、历史与局部重布线
 adjust size <节点> <宽> <高>                 Inspector → Size
 adjust reset-size <节点>                     Reset size
 adjust property <节点> <字段> <值>           label、title、subtitle、gateKind、inferenceSource
