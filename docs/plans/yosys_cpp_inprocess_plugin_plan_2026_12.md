@@ -2,7 +2,7 @@
 
 > 所属总计划：[eda_platform_hierarchy_and_canvas_plan_2026_12.md](./eda_platform_hierarchy_and_canvas_plan_2026_12.md) · 开发路线：[eda_platform_development_roadmap_and_methods_2026_12.md](./eda_platform_development_roadmap_and_methods_2026_12.md) · 协议契约：[Provider v1](../design/live_data_provider_contract_v1.md) · [Snapshot 扩展 v1](../design/provider_snapshot_extension_v1.md)
 >
-> 创建日期：2026-12-11 · 状态：规划待实施（开源参考模板，零核心依赖）
+> 创建日期：2026-12-11 · 状态：实施中（开源参考模板，零核心依赖）。详细步骤及证据以第 7–10 节为准。
 
 ---
 
@@ -14,7 +14,7 @@
 
 1. **真实进程内零落盘直读**：直接遍历 C++ 内存对象 `RTLIL::Design*` / `RTLIL::Module*` / `RTLIL::Cell*` / `RTLIL::Wire*` / `RTLIL::SigSpec`，不写任何临时 `.v` 或 JSON 文件。
 2. **真实多线程锁与不可变快照模型**：验证综合主线程写 DB 与后台只读 HTTP/JSON-RPC 线程并发读取、写锁竞争返回 `PROVIDER_BUSY`、版本淘汰返回 `STALE_REVISION` 以及 `std::atomic<bool>` 协作取消。
-3. **宿主无关骨架与 DB 适配层严格分离**：将协议、HTTP 回环服务、SSE、不可变快照目录和内存子图追踪封装为 **零 Yosys 依赖的纯 C++17 通用层**；公司内部私有仓库迁移时，**80% 代码可直接平移，只需替换 1 个 `DesignDB` 提取器文件与 1 个命令入口文件**。
+3. **宿主无关骨架与 DB 适配层严格分离**：将协议、HTTP 回环服务、SSE、不可变快照目录和内存子图追踪封装为 **零 Yosys 依赖的纯 C++17 通用层**。内部仓替换 DB 提取器及宿主命令入口；实际复用比例必须由内部工具适配验收测得，不预先保证 80%。
 
 ### 严格隔离红线（不可违背）
 
@@ -54,7 +54,7 @@
 ### 关键并发设计要点（供内部 C++ 团队直接借鉴）
 
 1. **绝不在后台线程持有可变 DB 裸指针**：`RTLIL::Design*` 只在主线程的 `ngb_provider_start` / `ngb_provider_publish` 中被读取并拷贝为不可变 `Snapshot`；后台工作线程只读 `std::shared_ptr<const Snapshot>`。
-2. **锁内只做句柄交换，锁外做计算与序列化**：`SnapshotCatalog::Acquire(rev)` 加锁时间 < 10 微秒，释放锁后再执行耗时图遍历与 JSON 编码，彻底杜绝拖慢综合主线程。
+2. **锁内只做句柄交换，锁外做计算与序列化**：`SnapshotCatalog::Acquire(rev)` 仅取得共享句柄，锁外执行图遍历与 JSON 编码。锁耗时 < 10 微秒是测量目标，不能由实现方式直接推定；保留 p50/p95 和环境负载。
 3. **有界内存与版本淘汰**：`SnapshotCatalog` 支持配置最大保留版本数（默认 `maxSnapshots = 8`）与字节预算；淘汰旧版本时仅从 `std::map` 移除引用，已在途查询持有的 `shared_ptr` 仍安全有效，后续再请求已淘汰版本返回 `STALE_REVISION`。
 4. **协作式取消**：`POST /rpc` 为每个请求生成 `RequestCancelToken`（`std::shared_ptr<std::atomic<bool>>`）登记到活跃请求表；收到 `design.cancelRequest` 时立即置 `true`，`SubgraphTracer` 每扩展 64 个状态检查一次并立即抛出 `CANCELLED`。
 
@@ -66,13 +66,13 @@
 
 | 文件 | 归属层级 | 职责说明 | 内部 C++ 仓迁移策略 |
 | --- | --- | --- | --- |
-| `snapshot_model.hpp` | **通用宿主无关层** | 不可变 `Snapshot` / `ModuleSnapshot` / `CellSnapshot` / `NetSnapshot` / `PinConnection` / `SignalSpan` / `RevisionMapping` 结构定义 | **直接复用** |
-| `snapshot_catalog.hpp` | **通用宿主无关层** | 线程安全 `SnapshotCatalog`（版本递增、LRU 淘汰、`STALE_REVISION`、`write_busy` → `PROVIDER_BUSY` 状态管理） | **直接复用** |
-| `json_rpc_codec.hpp` | **通用宿主无关层** | 零外部依赖有界 JSON 解析/序列化器与 `ngb-provider/1.0`（7 方法）+ `ngb-provider-snapshots/1.0`（2 方法）协议分发 | **直接复用** |
-| `loopback_http_server.hpp/.cpp` | **通用宿主无关层** | 仅监听 `127.0.0.1:0`、常量时间 Bearer Token 校验、连接上限 32、请求头 16 KiB / 响应体 32 MiB 上限、`GET /events` SSE + 环形缓冲、`poll()` 可取消循环 | **直接复用** |
-| `subgraph_tracer.hpp/.cpp` | **通用宿主无关层** | 针对不可变 `Snapshot` 的 C++ 内存有界 BFS 逻辑锥、`through` 有序检查点路径追踪与 `cancel_token` 检查 | **直接复用** |
-| `yosys_rtlil_extractor.hpp/.cpp` | **Yosys 宿主适配层** | 唯一包含 `kernel/yosys.h` 的提取器：遍历 `RTLIL::Design*`、`SigSpec` chunks、`$paramod`、匿名网、黑盒、空引脚连接，并生成优化前后 `RevisionMapping` | **替换为内部 `DesignDB` 提取器** |
-| `yosys_plugin_entry.cpp` | **Yosys 宿主适配层** | 注册 4 条 Yosys 命令：`ngb_provider_start`、`ngb_provider_publish`、`ngb_provider_status`、`ngb_provider_stop` | **替换为内部 Shell 命令入口** |
+| `SnapshotModel.hpp` | **通用宿主无关层** | 不可变 `Snapshot` / `ModuleSnapshot` / `CellSnapshot` / `NetSnapshot` / `PinConnection` / `SignalSpan` / `RevisionMapping` 结构定义 | **直接复用** |
+| `SnapshotCatalog.hpp` | **通用宿主无关层** | 线程安全 `SnapshotCatalog`（版本递增、按版本 FIFO 淘汰、`STALE_REVISION`、`write_busy` → `PROVIDER_BUSY` 状态管理） | **直接复用** |
+| `Json.hpp / Provider.*` | **通用宿主无关层** | 零外部依赖有界 JSON 解析/序列化器与 `ngb-provider/1.0`（7 方法）+ `ngb-provider-snapshots/1.0`（2 方法）协议分发 | **直接复用** |
+| `LoopbackHttpServer.hpp/.cpp` | **通用宿主无关层** | 仅监听 `127.0.0.1:0`、常量时间 Bearer Token 校验、连接上限 32、请求头 16 KiB / 响应体 32 MiB 上限、`GET /events` SSE + 环形缓冲、`poll()` 可取消循环 | **直接复用** |
+| `SubgraphTracer.hpp/.cpp` | **通用宿主无关层** | 针对不可变 `Snapshot` 的 C++ 内存有界 BFS 逻辑锥、`through` 有序检查点路径追踪与 `cancel_token` 检查 | **直接复用** |
+| `YosysRtlilExtractor.hpp/.cpp` | **Yosys 宿主适配层** | 唯一包含 `kernel/yosys.h` 的提取器：遍历 `RTLIL::Design*`、`SigSpec` chunks、`$paramod`、匿名网、黑盒、空引脚连接，并生成优化前后 `RevisionMapping` | **替换为内部 `DesignDB` 提取器** |
+| `YosysPluginEntry.cpp` | **Yosys 宿主适配层** | 注册 4 条 Yosys 命令：`ngb_provider_start`、`ngb_provider_publish`、`ngb_provider_status`、`ngb_provider_stop` | **替换为内部 Shell 命令入口** |
 | `CMakeLists.txt` & `README.md` | **构建与迁移文档** | 独立 CMake 构建脚本（支持 `-DYOSYS_CONFIG=...`）与编译/运行/内部迁移对照指南 | 内部仓按自身构建系统接入 |
 
 ---
@@ -81,10 +81,10 @@
 
 | 阶段 | 任务名称 | 核心产出 | 依赖 |
 | --- | --- | --- | --- |
-| **`YCP-01`** | 纯 C++17 通用 Provider 骨架与独立单测 | 完成 `snapshot_model.hpp`、`snapshot_catalog.hpp`、`json_rpc_codec.hpp`、`loopback_http_server.*`、`subgraph_tracer.*`；编写无需 Yosys 即可运行的 C++ 单元测试（覆盖并发 `Acquire`/`Publish`、`STALE_REVISION`、`PROVIDER_BUSY`、`CANCELLED`、鉴权 401、SSE `Last-Event-ID` 补发） | 无 |
-| **`YCP-02`** | Yosys `RTLIL::Design*` 内存提取器与插件入口 | 完成 `yosys_rtlil_extractor.*`、`yosys_plugin_entry.cpp` 与 `CMakeLists.txt`；在 `mfs-remote`（Yosys 0.53）编译产出 `ngb_provider.so` 并验证 `yosys -m ngb_provider.so` 加载与 4 条命令闭环；处理 `process` 存在时的 `design -push-copy` 安全降级或显式诊断 | `YCP-01` |
+| **`YCP-01`** | 纯 C++17 通用 Provider 骨架与独立单测 | 完成 `SnapshotModel.hpp`、`SnapshotCatalog.hpp`、`Json.hpp / Provider.*`、`LoopbackHttpServer.*`、`SubgraphTracer.*`；编写无需 Yosys 即可运行的 C++ 单元测试（覆盖并发 `Acquire`/`Publish`、`STALE_REVISION`、`PROVIDER_BUSY`、`CANCELLED`、鉴权 401、SSE `Last-Event-ID` 补发） | 无 |
+| **`YCP-02`** | Yosys `RTLIL::Design*` 内存提取器与插件入口 | 完成 `YosysRtlilExtractor.*`、`YosysPluginEntry.cpp` 与 `CMakeLists.txt`；在 `mfs-remote`（Yosys 0.53）编译产出 `ngb_provider.so` 并验证 `yosys -m ngb_provider.so` 加载与 4 条命令闭环；处理 `process` 存在时的 `design -push-copy` 安全降级或显式诊断 | `YCP-01` |
 | **`YCP-03`** | 快照映射扩展与优化前后 Compare 打通 | 实现 `design.listRevisions` 与 `design.getRevisionMapping`（基于 Yosys 保留线网/单元名与结构指纹输出 `added/removed/replaced/rewired/restructured`），完整支持 `ngb-provider-snapshots/1.0` | `YCP-02` |
-| **`YCP-04`** | 真实综合全链路验收与并发压力测试 | 新增可选脚本 `tests/e2e/yosys_cpp_plugin_e2e.mjs`：用 `yosys -m ngb_provider.so` 对 [`edge_cases.v`](../../examples/yosys_adapter/edge_cases.v) 依次执行 `read_verilog → hierarchy → proc → ngb_provider_publish → opt → ngb_provider_publish → techmap → abc → ngb_provider_publish`，驱动 NGB `--provider` 浏览器完成层次懒加载、Overview、Pin 穿墙、跨层路径、时序新鲜度、`Snapshots` 前后对比及高并发/ASan 压测 | `YCP-03` |
+| **`YCP-04`** | 真实综合全链路验收与并发压力测试 | 新增可选脚本 `examples/yosys_adapter/cpp_plugin/tests/plugin_e2e.mjs`：用 `yosys -m ngb_provider.so` 对 [`edge_cases.v`](../../examples/yosys_adapter/edge_cases.v) 依次执行 `read_verilog → hierarchy → proc → ngb_provider_publish → opt → ngb_provider_publish → techmap → abc → ngb_provider_publish`，驱动 NGB `--provider` 浏览器完成层次懒加载、Overview、Pin 穿墙、跨层路径、时序新鲜度、`Snapshots` 前后对比及高并发/ASan 压测 | `YCP-03` |
 | **`YCP-05`** | 内部 C++ 团队迁移手册收口 | 在 `examples/yosys_adapter/cpp_plugin/README.md` 补充内部 C++ 综合工具接入清单（接口映射表、内存预算调优、锁模型避坑指南、CMake `add_subdirectory` 嵌入方式） | `YCP-04` |
 
 ---
@@ -93,10 +93,10 @@
 
 | 验收项 | 客观通过标准 | 验证方法 |
 | --- | --- | --- |
-| **`YAC-01` 编译与零核心侵入** | 在 Linux（GCC 11+ / C++17）开启 `-Wall -Wextra -Wpedantic` 零警告编出 `ngb_provider.so`；`npm test`、`npm run test:architecture`、`npm run test:docs` 与 `npm run release:windows` 在未安装 Yosys 环境下 100% 通过，`src/` 与 `native/` 对 `examples/yosys_adapter/cpp_plugin/` 引用数为 `0` | `cmake --build` + `npm run test:brief` + `npm run test:architecture` |
-| **`YAC-02` 协议与语义等价** | 7 个核心 RPC（`ngb-provider/1.0`）与 2 个快照扩展 RPC（`ngb-provider-snapshots/1.0`）全部通过 [`src/contracts/data_provider.js`](../../src/contracts/data_provider.js) 与 [`src/contracts/provider_snapshot_extension.js`](../../src/contracts/provider_snapshot_extension.js) 校验；对 [`edge_cases.v`](../../examples/yosys_adapter/edge_cases.v) 的 `$paramod`、匿名网、混合常量/切片、黑盒、转义标量网 `sig[3:0]` 和空连接，产出与第一档 Python Adapter 等价的 Netlist IR | `tests/e2e/yosys_cpp_plugin_e2e.mjs`（与 Python 版输出做规范化 DTO 对照） |
+| **`YAC-01` 编译与零核心侵入** | 在 Linux（GCC 11+ / C++17）开启 `-Wall -Wextra -Wpedantic` 零警告编出 `ngb_provider.so`；无 SDK 通用构建独立通过；`npm test`、架构、文档门禁通过，`src/` 与 `native/` 对插件引用为 `0`。Windows 发布输入变化时再运行原生发布门禁 | `cmake --build` + `npm run test:brief` + `npm run test:architecture` |
+| **`YAC-02` 协议与语义等价** | 7 个核心 RPC（`ngb-provider/1.0`）与 2 个快照扩展 RPC（`ngb-provider-snapshots/1.0`）全部通过 [`src/contracts/data_provider.js`](../../src/contracts/data_provider.js) 与 [`src/contracts/provider_snapshot_extension.js`](../../src/contracts/provider_snapshot_extension.js) 校验；对 [`edge_cases.v`](../../examples/yosys_adapter/edge_cases.v) 的 `$paramod`、匿名网、混合常量/切片、黑盒、转义标量网 `sig[3:0]` 和空连接，产出与第一档 Python Adapter 等价的 Netlist IR | `examples/yosys_adapter/cpp_plugin/tests/plugin_e2e.mjs`（与 Python 版输出做规范化 DTO 对照） |
 | **`YAC-03` 并发、写锁与取消安全** | 后台持续发起 50 路并发 `getModuleGraph` + `traceSubgraph` 的同时，主线程连续执行 20 次 `ngb_provider_publish`：0 崩溃、0 数据竞争（支持 ASan/TSan 验证）、0 内存泄漏；写锁期间准确返回 `PROVIDER_BUSY`；已淘汰版本返回 `STALE_REVISION`；发送 `design.cancelRequest` 后在途大查询在 100ms 内终止并返回 `CANCELLED` | C++ 独立并发单测 + `yosys_cpp_plugin_e2e.mjs` |
-| **`YAC-04` 零落盘与性能优势** | 整个运行期工作目录零 `.v` / `.json` 临时导出文件产生；相比第一档 `write_json` 管道版，千级单元模块 `design.getModuleGraph` 端到端延迟降低 ≥ 50% | 同机（`mfs-remote` Yosys 0.53）同样本对照计时，结果归档于忽略目录 `dc_runs/phase4_yosys_cpp_plugin/` |
+| **`YAC-04` 零落盘与性能实验** | 插件运行目录不生成 `.v` / `.json` 临时导出文件；同机同 pass 的千级单元样本按 G7 测量捕获/查询成本。延迟降低 ≥50% 为优化目标，未达到时记录实际结果和后续项，不宣称性能达标 | 同机（`mfs-remote` Yosys 0.53）同样本对照计时，结果归档于忽略目录 `dc_runs/phase4_yosys_cpp_plugin/` |
 | **`YAC-05` 安全与脱敏门禁** | 仅绑定 `127.0.0.1`；缺/错 Bearer Token 全部返回 `HTTP 401`；`NGB_PROVIDER_TOKEN` 仅经环境变量读取，不出现在 `ps` 命令行、stdout、stderr 或浏览器 Process Log / JSONL 导出中；异常断连与 `PROVIDER_BUSY` 不破坏浏览器既有画布 | 安全注入测试 + 浏览器 Process Log JSONL 核对 |
 
 ---
@@ -107,3 +107,51 @@
 - Yosys 路径：`/home/wzh/software/yosys_install/yosys`（**Yosys 0.53**）
 - 构建配置：`/home/wzh/software/yosys_install/yosys-config`（已启用 `-std=c++17 -DYOSYS_ENABLE_PLUGINS -DYOSYS_ENABLE_TCL`）
 - 基础工具链：`g++ 11.4`、`cmake`、`tclsh 8.6` 均已就绪。
+
+## 7. 实施口径与节点提交规则（2026-12-11 细化）
+
+本节细化并修正上文草案中冲突的路径及未经测量的承诺：
+
+- C++ 文件采用项目要求的 PascalCase：`Json.hpp`、`SnapshotModel.hpp`、`SnapshotCatalog.hpp`、`Provider.*`、`SubgraphTracer.*`、`LoopbackHttpServer.*`、`YosysRtlilExtractor.*`、`YosysPluginEntry.cpp`。JSON 模型是宿主无关 DTO；仅两个宿主适配编译单元引用 Yosys SDK。
+- 所有新增代码、独立 CMake、可选测试和压力脚本均在 `examples/yosys_adapter/cpp_plugin/`；可选 E2E 放 `cpp_plugin/tests/`，不加入默认 npm 测试发现或发布输入。设计/执行记录放现有 docs 目录。
+- 不自动监听所有 Yosys pass；发布点由主线程显式命令控制。普通综合期间读者可读上次已发布快照。只有捕获/发布事务 busy 时拒绝新读取；已取得快照的查询安全完成。
+- 原始 process 尚未降低时优先显式拒绝，提示先执行 `hierarchy; proc`，不修改设计、不生成伪造 pre-proc 快照。若以后增加 copy-only lowering，必须独立记录 derivation 并验证主设计不变。
+- 本参考层先支持模块内追踪和显式层次/黑盒边界。跨层完整 ROI、Pin 穿墙由 NGB 已有工作台能力验收；不能把模块内追踪冒充跨层引擎。有序 through 必须真正实现或明确拒绝，不能静默忽略。
+- 不提供 STA；时序返回绑定真实 revision 的空 overlay 和明确 no-STA 标识，不编造 slack。
+- 每个节点完成后执行两轮代码检视：第一轮查契约/所有权/失败路径，修复并复测；第二轮查边界条件/并发/安全/回归，修复并复测。两轮结果及未解决项记录后才 stage 明确路径并 commit。用户已授权本地提交；不自动 push。
+- 构建、CTest、默认 npm 门禁、可选真实 Yosys/浏览器、sanitizer 和性能实验在 `mfs-remote` 的独立目录运行；本地仅轻量编辑/检查。完整日志、二进制、临时 RTL 留远端 `dc_runs/`。Windows 原生打包只有发布输入变化时触发，本次以输入隔离检查和已有发布门禁证明为准。
+
+## 8. 逐节点详细开发过程
+
+| 节点 | 开发顺序和具体产物 | 失败与回滚 | 节点验收及两轮审查重点 |
+| --- | --- | --- | --- |
+| YCP-00 计划 | 核对契约/SDK/当前 Git；补齐本节；建立 execution-plan/work-log；记录远端目录 | 不覆盖用户未跟踪 QA 文档；不改运行时 | 两次检查范围和可执行性；文档链接检查；先提交计划 |
+| YCP-01 通用层 | 先实现有界 JSON；再实现冻结快照/版本目录；补 RPC 参数与作用域校验、层次分页、DTO 投影、空 timing、有界 trace/cancel；最后接 HTTP/SSE、独立 core/http tests、无 Yosys 的 CMake 配置 | 快照超预算拒绝且旧版本保留；busy RAII；未知/非法请求固定脱敏错误；停止先取消再 join；日志 sink 失败不遮蔽原异常 | 无 SDK 编译；解析超限/UTF-8/重复键；保留句柄跨淘汰；并发读写；typed refs/方向/切片；401/HTTP framing/连接上限/SSE gap/重启停止 |
+| YCP-02 宿主层 | 核对实际 SDK 路径和 ABI；逐模块提取 wires/ports/parameters/cells/pins/assigns；保留 scalar/vector/escaped/四态常量；注册四条命令；实际加载 `.so` | process/空设计/缺 token/端口绑定/超预算明确失败；失败发布不增 revision、不丢旧快照；start/stop 可重复 | edge_cases 在 hierarchy/proc 后输出合法 DTO；与 Python 同 pass 规范化对照；无 write_json/临时导出；status 不泄密；所有 SDK 引用留宿主层 |
+| YCP-03 快照扩展 | listRevisions 保存每版真实 info/sourcePass；游标绑定目录代际和查询；mapping 使用 canonical 名/参数/连接/稳定网位证据，合并 N:M 重叠证据 | 版本丢失返回 STALE_REVISION；不按快照内数值 bit ID/数组次序匹配；不把结构对应当形式等价；不确定项留给保守 fallback | 两个扩展 RPC 过现有 codec；1:1/1:N/N:M/added/removed/replaced/rewired/restructured；Compare mapping 无非法引用/重复组；取消中断 |
+| YCP-04 真实验收 | 可选 Node 脚本启动 Yosys Tcl 宿主，运行 read/hierarchy/proc/start/opt/publish/techmap/abc/publish；驱动现有代理和真实浏览器；运行并发/停止/取消/失效版本/诊断注入与 sanitizer | 限时失败保留日志；浏览器保留旧画布；原错误归属于原 request/revision；环境不支持的 sanitizer 明确记限制 | 现有 DTO codec→IR→默认 AnchorLayered→SVG；层次/Overview/跨层导航/Compare/旧 timing stale；实际 Log 详情和 JSONL 脱敏；50 查询+20 publish；默认 npm/架构/文档门禁 |
+| YCP-05 迁移手册 | 写真实构建/运行/测试命令、模块依赖、内部 DesignDB 映射、锁/生命周期/字节预算、宿主嵌入方式、已测证据和未实现能力 | 不把内部仓尚未验证的工作写成已完成；保留首档参考入口 | 新目录无 SDK CTest 可独立使用；按 README 重跑 quickstart；文件/命令/错误矩阵与实现一致；两轮文档与代码核对后提交 |
+
+## 9. 验收矩阵与证据格式
+
+每项记录命令、exit code、环境/版本、日志路径、关键数值及状态（通过/失败/未运行/环境受限），不能把 skip 当通过。
+
+| Gate | 必须验证的断言 | 证据 |
+| --- | --- | --- |
+| G1 纯通用层 | 无 Yosys 配置、C++17、Wall/Wextra/Wpedantic；独立 CTest 通过；所有运行时/发布代码零反向引用 | 配置/构建/CTest 日志，引用检查 |
+| G2 协议和实体 | 七核心+订阅+两扩展过现有 JS codec；非法字段/ID/版本/scope 不被默许；空图和 unknown 方向合法；同 pass Python 对照保留语义 | 可选集成验收结果及 DTO 归一化差异摘要 |
+| G3 生命周期 | 50 路请求对 32 活跃连接的有界拒绝可解释；20 次发布不崩溃；淘汰后在途句柄安全；busy/stale/cancel 错误正确；取消耗时记录并目标 ≤100ms | CTest、压力摘要；ASan/UBSan，TSan 支持时运行，不用 ASan 推断无数据竞争 |
+| G4 传输与诊断 | 127.0.0.1 only、缺错 token 401；拒绝畸形 framing/超限；SSE 重连补发且 gap 显式；token 不进入 stdout/stderr/Log/JSONL；sink 故障保留原失败 | HTTP 测试、真实日志详情/JSONL、有界异常注入 |
+| G5 真实综合与视图 | proc 后启动，opt/techmap/abc 真发布，前后 revision 可独立读；IR/SVG/层次/Compare 使用实际数据；无 STA 能力不做数值验收 | 真实 Yosys/浏览器报告与截图/导出留远端 |
+| G6 隔离和回归 | 默认 npm test、architecture、docs；未改变 src/native/package/vendor/release 输入；不新增默认依赖 | 门禁日志和 git diff 路径 |
+| G7 性能实验 | 同机同 pass/同图/同保留数，预热+至少 20 次采样，报告捕获耗时、getModuleGraph p50/p95、RSS、payload；比较 Python 的已经缓存查询与发布分别计时 | 原始计时 JSON 留 dc_runs；≥50% 降延迟是目标，未达标必须如实记录并保留后续优化项，不能因此声称功能失败或伪造通过 |
+
+版本目录预算是保留引用预算；在途 shared_ptr 和 JSON/HTTP 缓冲另计峰值。拒绝单快照超额后保持已发布版本。FIFO 按 revision 淘汰，不声称 LRU。采集 RSS 及峰值时必须区分宿主 DB、目录、在途和传输分配。
+
+## 10. 执行记录入口
+
+- 总执行队列：[execution-plan.md](execution-plan.md)。
+- 工作日志：[work-log.md](../progress/work-log.md)。
+- 本次远端隔离目录：`/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_plugin_20261211`。
+- 实测环境：Yosys 0.53（53c22ab7）、GCC 11.4、Node 24.16；登录 shell PATH 未包含 Yosys，命令需显式配置 `YOSYS_CONFIG` / `NGB_YOSYS_BINARY`。
+- 2026-12-11 开始时远端 load average 117.76/107.88/100.73；性能数据必须附当前负载，无法达到原始产品门禁时保留失败并定位，不擅自放宽阈值。

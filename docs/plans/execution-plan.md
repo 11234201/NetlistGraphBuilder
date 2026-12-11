@@ -1,5 +1,12 @@
 # ELK-inspired Simple layout and routing execution plan
 
+## 2026-12-11 Yosys C++ 进程内参考插件
+
+- 用户授权按 [详细计划](yosys_cpp_inprocess_plugin_plan_2026_12.md) 完成 YCP-00–05，并在每个节点做两轮代码检视、修复、复测和本地 commit；不推送。
+- 顺序：计划细化 → 无宿主 C++17 骨架及 HTTP → RTLIL 提取/命令入口 → 历史快照/映射 → 真实综合、浏览器、并发、安全与性能证据 → 内部迁移手册。
+- 所有新增实现及可选脚本限制在 `examples/yosys_adapter/cpp_plugin/`，不增加默认运行时依赖。保留用户未跟踪 QA 文档。
+- 使用 project-lifecycle 与 linux-ssh-workspace；编译/测试在 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_plugin_20261211`；YCP-00 已通过两轮检视和文档链接验证（1498/0 missing），当前实施 YCP-01。
+
 ## 2026-12-11 EDA 平台 Phase 4–5 续行
 
 - 依据用户指定的三份 `eda_platform_*_2026_12.md` 计划续行；Phase 0–3 已合入，当前从 WP-13 开始。独立分支 `codex/eda-platform-phase4-5`，按 WP 独立验收及提交。

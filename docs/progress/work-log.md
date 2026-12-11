@@ -1584,3 +1584,10 @@ human review question for sop001/eq006/dp002; no overall acceptance or default p
 - 提交范围包括本轮研究源码、测试、9 个 EPFL 原始 BLIF/许可、历轮报告、数值摘要和对比预览；生产 src/vendor/package 与 Simple 不变。四个历史 SVG 压缩图册约 53.13 MB 留远端并记录准确路径/大小/SHA-256，本地已有缓存不删除、精确忽略，不纳入 Git。
 - 原 48 文件源码指纹不变；两个原带 CRLF 的研究文件设置精确字节保留，避免 Git 换行归一化破坏冻结指纹。沿用 P2 的 1951 通过/1 跳过及 18 项保真性能证据；本次仅归档，核对文档链接、源码/语料/图册校验值及暂存范围，不重跑或改写历史计时。
 - Logic 逐例中位数合计为候选 27.941 秒 / dot 11.969 秒（2.33 倍），测量依赖及自研核心成本均作为未解决限制保存。所有旧“下一步”研究安排由当前冻结决定覆盖；只作本地提交及标记，不推送。
+# 2026-12-11 Yosys C++ Plugin 参考实现
+
+- 启动：读取 AGENTS、排障路由、Provider/快照契约及目标计划；工作树只有用户未跟踪 `yosys_ngb_bidirectional_qa_scenario_2026_12.md`，不修改该文档。
+- 计划：补充 YCP-00–05 详细开发顺序、失败/回滚、七类验收门禁、两轮审查后逐节点提交规则。修正文件命名/可选测试路径冲突；性能/复用比例以实测为准。
+- 环境：SSH 可用，Yosys 0.53/GCC11.4/Node24.16；远端隔离目录 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_plugin_20261211`。负载较高，完整日志/构建均留远端。
+- 并行实施：通用模型/RPC、HTTP/SSE、Yosys 提取/入口分开实现，由主 agent 集成并逐节点复验；当前尚未签收实现节点。
+- YCP-00 第一轮检视：统一 PascalCase、可选测试路径、FIFO 与保留字节预算，取消未经测量的复用/延迟保证；第二轮宿主适配审查确认流程可执行，补充 raw memories 拒绝及 Python derivation 诊断对照口径。远端 `npm run test:docs` 退出 0，1498 links/missing 0（`dc_runs/ycp00-docs.log`）；`git diff --check` 通过。计划节点签收，继续 YCP-01。
