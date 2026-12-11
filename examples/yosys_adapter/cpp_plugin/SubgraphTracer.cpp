@@ -3,12 +3,60 @@
 #include <deque>
 #include <numeric>
 #include <set>
+#include <string_view>
 #include <tuple>
 
 namespace ngb {
 namespace {
-using Bit = std::pair<std::string, std::int64_t>;
+// Views point only into declarations_'s std::map keys, populated before any
+// expansion and alive for the entire query. A long name is never copied per bit.
+using Bit = std::pair<std::string_view, std::int64_t>;
+struct BitLess {
+    bool operator()(const Bit& left, const Bit& right) const {
+        // All views come from stable, interned declaration keys. A wide bus
+        // must not compare the same 64 KiB name again for every bit lookup.
+        if (left.first.data() != right.first.data()) {
+            const auto order = left.first.compare(right.first);
+            if (order != 0) return order < 0;
+        }
+        return left.second < right.second;
+    }
+};
 constexpr std::size_t MaxWork = 1000000;
+
+// Whole-object boundary refs repeat the occurrence path. Preflight that
+// expansion before allocating each ref, independently of graph walk work.
+class BoundaryResponseBudget {
+public:
+    explicit BoundaryResponseBudget(RequestCancelToken token) : token_(std::move(token)) {}
+    void Declaration(const Json& declaration, const Json& module) {
+        Reserve(16, 256, 512); // Fixed ref/boundary keys, punctuation and scalars.
+        Charge(declaration.At("canonicalId")); Charge(declaration.At("displayName"));
+        Charge(module.At("canonicalId")); Charge(module.At("occurrencePath"));
+    }
+    void ExistingRef(const Json& ref) { Reserve(16, 256, 512); Charge(ref); }
+    void CompleteResult(const Json& result) { Charge(result); }
+private:
+    RequestCancelToken token_;
+    std::size_t values_ = 0, characters_ = 0, bytes_ = 0;
+    void Reserve(std::size_t values, std::size_t characters, std::size_t bytes) {
+        CheckCancelled(token_);
+        if (values > Json::MaxValues - values_ || characters > Json::MaxText - characters_ || bytes > Json::MaxBytes - bytes_)
+            throw ProviderError("BUDGET_EXCEEDED", "Expanded trace boundary response budget exceeded", "SubgraphTracer");
+        values_ += values; characters_ += characters; bytes_ += bytes;
+    }
+    void Text(const std::string& value) {
+        std::size_t bytes = 2;
+        for (const unsigned char ch : value) bytes += ch < 32 ? 6 : ch == '"' || ch == '\\' ? 2 : 1;
+        Reserve(0, Json::TextLength(value), bytes);
+    }
+    void Charge(const Json& value) {
+        Reserve(1, 0, 16);
+        if (value.IsString()) Text(value.AsString());
+        else if (value.IsArray()) for (const auto& item : value.AsArray()) Charge(item);
+        else if (value.IsObject()) for (const auto& entry : value.AsObject()) { Text(entry.first); Charge(entry.second); }
+    }
+};
 
 class TraceGraph {
 public:
@@ -119,7 +167,7 @@ private:
     RequestCancelToken token_;
     std::size_t work_ = 0;
     std::map<std::string, const Json*> declarations_;
-    std::map<Bit, std::size_t> indices_;
+    std::map<Bit, std::size_t, BitLess> indices_;
     std::vector<std::size_t> parents_, ranks_;
     std::vector<Node> nodes_;
     std::map<std::string, std::size_t> cells_, ports_;
@@ -188,13 +236,18 @@ private:
 };
 
 Json Ref(const Json& declaration, const std::string& kind, const Json& module) {
-    return Json::Object{{"canonicalId", declaration.At("canonicalId")}, {"displayName", declaration.At("displayName")},
-        {"escaped", declaration.At("escaped")}, {"kind", kind}, {"moduleName", module.At("canonicalId")},
-        {"occurrencePath", module.At("occurrencePath")}, {"signalSpan", nullptr}};
+    Json::Object ref;
+    ref.emplace("canonicalId", declaration.At("canonicalId")); ref.emplace("displayName", declaration.At("displayName"));
+    ref.emplace("escaped", declaration.At("escaped")); ref.emplace("kind", kind); ref.emplace("moduleName", module.At("canonicalId"));
+    ref.emplace("occurrencePath", module.At("occurrencePath")); ref.emplace("signalSpan", nullptr);
+    return ref;
 }
 } // namespace
 
-Json SubgraphTracer::Trace(Json module, const Json& params, const RequestCancelToken& token) {
+Json SubgraphTracer::Trace(const Json& module, const Json& params, const RequestCancelToken& token) {
+    return Trace(CopyJsonChecked(module, token), params, token);
+}
+Json SubgraphTracer::Trace(Json&& module, const Json& params, const RequestCancelToken& token) {
     CheckCancelled(token);
     if (params.Contains("through") && !params.At("through").AsArray().empty())
         throw std::invalid_argument("Ordered checkpoints are unsupported");
@@ -202,6 +255,7 @@ Json SubgraphTracer::Trace(Json module, const Json& params, const RequestCancelT
     const auto budget = std::size_t(params.At("maxNodes").AsInt());
     std::set<std::size_t> selected;
     Json::Array boundaries;
+    BoundaryResponseBudget boundaryBudget(token);
     bool truncated = false;
     const auto select = [&](std::size_t node) {
         if (selected.count(node)) return true;
@@ -249,28 +303,48 @@ Json SubgraphTracer::Trace(Json module, const Json& params, const RequestCancelT
         truncated = true;
     }
     CheckCancelled(token);
-    Json::Array cells, ports, nets = module.At("nets").AsArray(), connections;
+    Json::Array cells, ports, nets = std::move(module.At("nets").AsArray()), connections;
     std::set<std::string> keptCells, netNames;
-    for (const auto& net : nets) netNames.insert(net.At("canonicalId").AsString());
+    for (const auto& net : nets) { CheckCancelled(token); netNames.insert(net.At("canonicalId").AsString()); }
     for (auto node : selected) {
         const auto& declaration = graph.Declaration(node);
         if (graph.Kind(node) == "cell") {
-            cells.push_back(declaration); keptCells.insert(declaration.At("canonicalId").AsString());
-            if ((declaration.Contains("blackbox") && declaration.At("blackbox").AsBool()) || declaration.At("isHinst").AsBool())
-                boundaries.emplace_back(Json::Object{{"objectRef", Ref(declaration, "cell", module)}, {"reason", declaration.Contains("blackbox") && declaration.At("blackbox").AsBool() ? "blackbox" : "unsupported"}});
-        } else ports.push_back(declaration);
+            cells.push_back(CopyJsonChecked(declaration, token)); keptCells.insert(declaration.At("canonicalId").AsString());
+            if ((declaration.Contains("blackbox") && declaration.At("blackbox").AsBool()) || declaration.At("isHinst").AsBool()) {
+                boundaryBudget.Declaration(declaration, module);
+                Json::Object boundary;
+                boundary.emplace("objectRef", Ref(declaration, "cell", module));
+                boundary.emplace("reason", declaration.Contains("blackbox") && declaration.At("blackbox").AsBool() ? "blackbox" : "unsupported");
+                boundaries.emplace_back(std::move(boundary));
+            }
+        } else ports.push_back(CopyJsonChecked(declaration, token));
     }
-    for (const auto& port : module.At("ports").AsArray()) if (!netNames.count(port.At("canonicalId").AsString())) {
-        auto net = port.AsObject(); net.erase("direction"); net.erase("sourceRef"); net["declaredKind"] = "port"; nets.emplace_back(net);
+    for (const auto& port : module.At("ports").AsArray()) {
+        CheckCancelled(token);
+        if (!netNames.count(port.At("canonicalId").AsString())) {
+            auto net = CopyJsonChecked(port, token); net.AsObject().erase("direction"); net.AsObject().erase("sourceRef"); net["declaredKind"] = "port"; nets.emplace_back(std::move(net));
+        }
     }
-    for (const auto& connection : module.At("connections").AsArray()) if (keptCells.count(connection.At("cellId").AsString())) connections.push_back(connection);
+    for (const auto& connection : module.At("connections").AsArray()) {
+        CheckCancelled(token);
+        if (keptCells.count(connection.At("cellId").AsString())) connections.push_back(CopyJsonChecked(connection, token));
+    }
     if (truncated) {
         const auto* refs = params.Contains("roots") ? &params.At("roots") : &params.At("starts");
-        if (!refs->AsArray().empty()) boundaries.emplace_back(Json::Object{{"objectRef", refs->AsArray().front()}, {"reason", "budget"}});
+        if (!refs->AsArray().empty()) {
+            boundaryBudget.ExistingRef(refs->AsArray().front());
+            Json::Object boundary;
+            boundary.emplace("objectRef", CopyJsonChecked(refs->AsArray().front(), token)); boundary.emplace("reason", "budget");
+            boundaries.emplace_back(std::move(boundary));
+        }
     }
     module["cells"] = std::move(cells); module["ports"] = std::move(ports); module["nets"] = std::move(nets); module["connections"] = std::move(connections);
-    Json::Object result{{"designId", module.At("designId")}, {"sourceRevision", module.At("sourceRevision")}, {"module", std::move(module)}, {"boundaries", std::move(boundaries)}, {"truncated", truncated}};
+    Json::Object result;
+    result.emplace("designId", module.At("designId")); result.emplace("sourceRevision", module.At("sourceRevision"));
+    result.emplace("module", std::move(module)); result.emplace("boundaries", std::move(boundaries)); result.emplace("truncated", truncated);
     if (params.Contains("rootModuleName")) result["rootModuleName"] = params.At("rootModuleName");
-    return result;
+    Json response(std::move(result));
+    BoundaryResponseBudget completeBudget(token); completeBudget.CompleteResult(response);
+    return response;
 }
 } // namespace ngb

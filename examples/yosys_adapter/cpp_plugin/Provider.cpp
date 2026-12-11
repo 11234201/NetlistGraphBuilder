@@ -128,8 +128,11 @@ Json Hierarchy(const Snapshot& snapshot, const Json& params, const RequestCancel
             if (Json::TextLength(encoded) <= 4096) next = encoded; else budget = true;
         } catch (const std::invalid_argument&) { budget = true; }
     }
-    Json::Array page(nodes.begin() + std::ptrdiff_t(offset), nodes.begin() + std::ptrdiff_t(end));
-    Json::Object result{{"designId", snapshot.m_designId}, {"sourceRevision", snapshot.m_revision}, {"nodes", std::move(page)}, {"truncated", budget || end < nodes.size()}, {"nextCursor", next}};
+    Json::Array page; page.reserve(end - offset);
+    for (auto index = offset; index < end; ++index) page.push_back(CopyJsonChecked(nodes[index], token));
+    Json::Object result;
+    result.emplace("designId", snapshot.m_designId); result.emplace("sourceRevision", snapshot.m_revision);
+    result.emplace("nodes", std::move(page)); result.emplace("truncated", budget || end < nodes.size()); result.emplace("nextCursor", std::move(next));
     if (params.Contains("rootModuleName")) result["rootModuleName"] = root;
     return result;
 }
@@ -158,10 +161,11 @@ void ValidateModuleScope(const Snapshot& snapshot, const Json& params) {
             throw ProviderError("OBJECT_NOT_FOUND", "Module does not match the requested occurrence", "ValidateModuleScope");
     }
 }
-Json ScopedModule(const Snapshot& snapshot, const Json& params) {
+Json ScopedModule(const Snapshot& snapshot, const Json& params, const RequestCancelToken& token) {
+    CheckCancelled(token);
     ValidateModuleScope(snapshot, params);
-    auto module = snapshot.m_modules.at(params.At("moduleName").AsString());
-    module["occurrencePath"] = params.At("occurrencePath");
+    auto module = CopyJsonChecked(snapshot.m_modules.at(params.At("moduleName").AsString()), token);
+    module["occurrencePath"] = CopyJsonChecked(params.At("occurrencePath"), token);
     if (params.Contains("rootModuleName")) module["rootModuleName"] = params.At("rootModuleName");
     return module;
 }
@@ -173,6 +177,7 @@ void Provider::CancelAll() {
 }
 Json Provider::Handle(const Json& request) {
     Json id = nullptr;
+    Json context = Json::Object{};
     std::string method;
     RequestCancelToken token;
     std::vector<std::string> registered;
@@ -190,8 +195,20 @@ Json Provider::Handle(const Json& request) {
             method = request.At("method").AsString();
         } catch (const std::exception&) { return ErrorResponse(id, -32600, "Invalid JSON-RPC request"); }
         const std::set<std::string> known{"provider.getCapabilities", "design.getInfo", "design.getHierarchy", "design.getModuleGraph", "design.traceSubgraph", "timing.getOverlay", "design.cancelRequest", "events.subscribe"};
-        if (!known.count(method)) return ErrorResponse(id, -32601, "Unknown provider method");
+        const bool snapshotMethod = method == "design.listRevisions" || method == "design.getRevisionMapping";
+        if (!known.count(method) && !(snapshotMethod && extension_)) return ErrorResponse(id, -32601, "Unknown provider method");
         const auto& params = request.At("params");
+        // Keep only requested safe integer revisions. Current catalogue state
+        // must never be attached to a failed historical or superseded request.
+        const auto captureRevision = [&](const Json& value, const char* inputKey, const char* outputKey) {
+            if (value.IsObject() && value.Contains(inputKey) && value.At(inputKey).IsInt() && value.At(inputKey).AsInt() >= 1)
+                context[outputKey] = value.At(inputKey);
+        };
+        captureRevision(params, "revision", "documentRevision");
+        if (method == "design.getRevisionMapping") {
+            if (params.Contains("from")) captureRevision(params.At("from"), "sourceRevision", "fromRevision");
+            if (params.Contains("to")) captureRevision(params.At("to"), "sourceRevision", "toRevision");
+        }
         if (method == "design.cancelRequest") {
             Fields(params, {"requestId"}); const auto key = Key(params.At("requestId"));
             std::lock_guard<std::mutex> lock(requestMutex_);
@@ -214,45 +231,57 @@ Json Provider::Handle(const Json& request) {
             for (const auto& key : keys) requests_.emplace(key, token);
         }
         auto result = Dispatch(method, params, token); CheckCancelled(token); cleanup();
-        return Json::Object{{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}};
+        // cleanup shares the cancellation mutex. A cancel accepted before its
+        // erase must win; a later cancel correctly reports no active request.
+        CheckCancelled(token);
+        // std::map's initializer_list copies const elements, even when a value
+        // was spelled std::move. Emplace the large result to avoid an implicit
+        // uncancellable full DTO copy at the RPC envelope boundary.
+        Json::Object response;
+        response.emplace("jsonrpc", "2.0"); response.emplace("id", id); response.emplace("result", std::move(result));
+        return response;
     } catch (const ProviderError& error) {
         const auto original = std::current_exception(); cleanup();
         const int code = ErrorCode(error.m_code);
         const auto symbol = code == -32603 ? std::string() : error.m_code;
-        if (symbol != "CANCELLED") Diagnostic(method, id, symbol.empty() ? "provider.internal-failed" : symbol, error.what(), original, symbol == "PROVIDER_BUSY" || symbol == "STALE_REVISION" || symbol == "BUDGET_EXCEEDED");
+        if (symbol != "CANCELLED") Diagnostic(method, id, context, symbol.empty() ? "provider.internal-failed" : symbol, error.what(), original, symbol == "PROVIDER_BUSY" || symbol == "STALE_REVISION" || symbol == "BUDGET_EXCEEDED");
         // Only fixed implementation messages are ProviderError messages.
         return ErrorResponse(id, code, code == -32603 ? "Provider request failed" : error.what(), symbol);
     } catch (const std::invalid_argument&) {
         const auto original = std::current_exception(); cleanup();
-        Diagnostic(method, id, "provider.invalid-params", "Invalid provider request parameters", original, true);
+        Diagnostic(method, id, context, "provider.invalid-params", "Invalid provider request parameters", original, true);
         return ErrorResponse(id, -32602, "Invalid provider request parameters");
     } catch (...) {
         const auto original = std::current_exception(); cleanup();
-        Diagnostic(method, id, "provider.internal-failed", "Provider request failed", original, false);
+        Diagnostic(method, id, context, "provider.internal-failed", "Provider request failed", original, false);
         return ErrorResponse(id, -32603, "Provider request failed");
     }
 }
-void Provider::Diagnostic(const std::string& method, const Json& id, const std::string& code, const char* message, std::exception_ptr error, bool warning) noexcept {
+void Provider::Diagnostic(const std::string& method, const Json& id, const Json& context, const std::string& code, const char* message, std::exception_ptr error, bool warning) noexcept {
     try {
         DiagnosticSink sink;
         { std::lock_guard<std::mutex> lock(requestMutex_); sink = diagnosticSink_; }
         if (!sink) return;
         // Original exception_ptr stays in-process; public record is bounded and
         // excludes params, response bodies, SDK what() and credentials.
-        sink(Json::Object{{"timestamp", UtcNow()}, {"level", warning ? "warning" : "error"}, {"phase", "provider"}, {"message", message},
-            {"details", Json::Object{{"operation", "provider.request"}, {"code", code}, {"requestId", id}, {"method", method}, {"preservedSnapshot", true},
-                {"error", Json::Object{{"name", "ProviderError"}, {"message", message}, {"code", code}}}}}}, error);
+        Json details = Json::Object{{"operation", "provider.request"}, {"code", code}, {"requestId", id}, {"method", method}, {"preservedSnapshot", true},
+            {"error", Json::Object{{"name", "ProviderError"}, {"message", message}, {"code", code}}}};
+        for (const auto& entry : context.AsObject()) details[entry.first] = entry.second;
+        sink(Json::Object{{"timestamp", UtcNow()}, {"level", warning ? "warning" : "error"}, {"phase", "provider"}, {"message", message}, {"details", details}}, error);
     } catch (...) { /* A diagnostic sink cannot mask the owned failure. */ }
 }
 Json Provider::Dispatch(const std::string& method, const Json& params, const RequestCancelToken& token) {
     CheckCancelled(token);
     if (method == "provider.getCapabilities") {
         Fields(params, {});
+        Json::Array capabilities{"hierarchy", "moduleGraph", "traceCone", "tracePath", "revisionEvents"};
+        if (extension_) { capabilities.emplace_back("revisionSnapshots"); capabilities.emplace_back("cellMapping"); }
         return Json::Object{{"protocol", "ngb-provider/1.0"}, {"protocolVersion", "1.0"}, {"providerName", "Yosys C++ in-process reference"},
-            {"capabilities", Json::Array{"hierarchy", "moduleGraph", "traceCone", "tracePath", "revisionEvents"}}, {"readOnly", true},
+            {"capabilities", std::move(capabilities)}, {"readOnly", true},
             {"limits", Json::Object{{"maxNodes", 50000}, {"maxDepth", 64}, {"maxResponseBytes", std::uint64_t(Json::MaxBytes)}}}};
     }
-    if (method == "design.getInfo") { Fields(params, {}); return SnapshotInfo(*catalog_.Acquire()); }
+    if (extension_ && (method == "design.listRevisions" || method == "design.getRevisionMapping")) return extension_(method, params, token);
+    if (method == "design.getInfo") { Fields(params, {}); return SnapshotInfo(*catalog_.Acquire(), token); }
     if (method == "events.subscribe") {
         Fields(params, {"designId", "sinceRevision"}); Text(params.At("designId")); Integer(params.At("sinceRevision"), 0);
         auto snapshot = catalog_.Acquire();
@@ -285,13 +314,13 @@ Json Provider::Dispatch(const std::string& method, const Json& params, const Req
     const auto snapshot = catalog_.Acquire(std::uint64_t(params.At("revision").AsInt()));
     if (params.At("designId").AsString() != snapshot->m_designId) throw ProviderError("OBJECT_NOT_FOUND", "Unknown design identity", "Provider::Dispatch");
     if (method == "design.getHierarchy") return Hierarchy(*snapshot, params, token);
-    auto module = ScopedModule(*snapshot, params); CheckCancelled(token);
+    auto module = ScopedModule(*snapshot, params, token); CheckCancelled(token);
     if (method == "design.getModuleGraph") {
         if (!params.At("includeLeafCells").AsBool()) {
             std::set<std::string> keep;
             Json::Array cells, connections;
-            for (const auto& cell : module.At("cells").AsArray()) { CheckCancelled(token); if (cell.At("isHinst").AsBool()) { keep.insert(cell.At("canonicalId").AsString()); cells.push_back(cell); } }
-            for (const auto& connection : module.At("connections").AsArray()) { CheckCancelled(token); if (keep.count(connection.At("cellId").AsString())) connections.push_back(connection); }
+            for (const auto& cell : module.At("cells").AsArray()) { CheckCancelled(token); if (cell.At("isHinst").AsBool()) { keep.insert(cell.At("canonicalId").AsString()); cells.push_back(CopyJsonChecked(cell, token)); } }
+            for (const auto& connection : module.At("connections").AsArray()) { CheckCancelled(token); if (keep.count(connection.At("cellId").AsString())) connections.push_back(CopyJsonChecked(connection, token)); }
             module["cells"] = std::move(cells); module["connections"] = std::move(connections);
         }
         return module;

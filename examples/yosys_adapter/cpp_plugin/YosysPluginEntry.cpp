@@ -1,6 +1,7 @@
 #include "YosysRtlilExtractor.hpp"
 #include "SnapshotCatalog.hpp"
 #include "Provider.hpp"
+#include "SnapshotExtension.hpp"
 #include "LoopbackHttpServer.hpp"
 #include "kernel/yosys.h"
 #include <chrono>
@@ -42,7 +43,10 @@ void WriteBackgroundDiagnostic(const Json& record, std::exception_ptr original, 
         const auto line = "NGB_PROVIDER_DIAGNOSTIC " + encoded + "\n";
         // Yosys logging belongs to its main thread. A bounded OS write avoids
         // calling the host's non-thread-safe logger from a transport worker.
-        if (line.size() <= 4096) static_cast<void>(write(STDERR_FILENO, line.data(), line.size()));
+        if (line.size() <= 4096) {
+            const auto written = write(STDERR_FILENO, line.data(), line.size());
+            if (written < 0) return; // A diagnostic sink cannot mask the operation.
+        }
     } catch (...) {}
 }
 
@@ -52,7 +56,10 @@ struct ProviderRuntime {
     LoopbackHttpServer m_server;
 
     ProviderRuntime(std::size_t retained, std::size_t bytes, std::string token)
-        : m_catalog(retained, bytes), m_provider(m_catalog), m_server(m_provider, m_catalog, token) {
+        : m_catalog(retained, bytes), m_provider(m_catalog,
+              [this](const std::string& method, const Json& params, const RequestCancelToken& cancelToken) {
+                  return DispatchSnapshotExtension(m_catalog, method, params, cancelToken);
+              }), m_server(m_provider, m_catalog, token) {
         const auto sink = [credential = std::move(token)](const Json& record, std::exception_ptr original) {
             WriteBackgroundDiagnostic(record, original, credential);
         };

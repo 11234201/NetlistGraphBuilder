@@ -6,6 +6,7 @@
 - 顺序：计划细化 → 无宿主 C++17 骨架及 HTTP → RTLIL 提取/命令入口 → 历史快照/映射 → 真实综合、浏览器、并发、安全与性能证据 → 内部迁移手册。
 - 所有新增实现及可选脚本限制在 `examples/yosys_adapter/cpp_plugin/`，不增加默认运行时依赖。保留用户未跟踪 QA 文档。
 - 使用 project-lifecycle 与 linux-ssh-workspace；编译/测试在 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_plugin_20261211`；YCP-00 已通过两轮检视和文档链接验证（1498/0 missing），当前实施 YCP-01。
+- YCP-01/02 已独立提交 `16687696` / `7ca853e5`；YCP-03 完成两轮检视及最后增量复核，Release/ASan/UBSan/TSan 各 3/3，通过真实优化快照/Compare/50 路混合并发，取消修复后实测 0ms。进入 YCP-04 浏览器与性能验收；默认 npm 的原 Overview 50ms 失败保留，Windows 单文件轻量复验通过，未改阈值。
 
 ## 2026-12-11 EDA 平台 Phase 4–5 续行
 

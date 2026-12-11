@@ -96,6 +96,7 @@ void ProviderTests() {
     Require(stale.At("error").At("data").At("code").AsString() == "STALE_REVISION", "RPC stale");
     Require(records.size() == 1 && captured && records.back().At("details").At("operation").AsString() == "provider.request", "Original exception and operation");
     Require(records.back().At("level").AsString() == "warning", "Stale is warning");
+    Require(records.back().At("details").At("documentRevision").AsInt() == 99 && !records.back().At("details").Contains("currentRevision"), "Failure keeps the requested historical revision");
     bool original = false; try { std::rethrow_exception(captured); } catch (const ProviderError& error) { original = error.m_code == "STALE_REVISION"; } Require(original, "Original provider exception preserved");
     provider.SetDiagnosticSink([](const Json&, std::exception_ptr) { throw std::runtime_error("sink failed"); });
     Require(Call(provider, "design.getModuleGraph", params).Contains("error"), "Sink failure does not mask error");
@@ -147,15 +148,68 @@ void InFlightCancellationTest() {
     auto query = Cone("u2500", 50000); query["faninDepth"] = 64; query["fanoutDepth"] = 64;
     auto future = std::async(std::launch::async, [&] { return Call(provider, "design.traceSubgraph", query, "active"); });
     bool cancelled = false;
+    auto acceptedAt = std::chrono::steady_clock::now();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     while (std::chrono::steady_clock::now() < deadline && future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
         auto response = Call(provider, "design.cancelRequest", Json::Object{{"requestId", "trace"}}, "cancel");
-        if (response.At("result").At("cancelled").AsBool()) { cancelled = true; break; }
+        if (response.At("result").At("cancelled").AsBool()) { cancelled = true; acceptedAt = std::chrono::steady_clock::now(); break; }
         std::this_thread::yield();
     }
-    const auto result = future.get(); Require(cancelled, "Cancelled an actually active query");
+    Require(future.wait_for(std::chrono::seconds(2)) == std::future_status::ready, "Accepted cancellation finishes within the request deadline");
+    const auto result = future.get();
+    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - acceptedAt).count();
+    std::cout << "Cancellation after acceptance: " << milliseconds << " ms (target <=100ms: " << (milliseconds <= 100 ? "met" : "missed") << ")\n";
+    Require(cancelled, "Cancelled an actually active query");
     Require(result.At("error").At("data").At("code").AsString() == "CANCELLED", "Active query returns cancellation");
     Require(!Call(provider, "design.cancelRequest", Json::Object{{"requestId", "active"}}, "cancel").At("result").At("cancelled").AsBool(), "Registry cleaned after cancel");
+}
+void CheckedCopyCancellationTest() {
+    const auto fixture = Fixture(5000);
+    const auto& source = fixture.m_modules.at("top");
+    auto token = std::make_shared<std::atomic<bool>>(false);
+    std::promise<void> entered;
+    auto starting = entered.get_future();
+    auto future = std::async(std::launch::async, [&] {
+        entered.set_value();
+        try { (void)CopyJsonChecked(source, token); return false; }
+        catch (const ProviderError& error) { return error.m_code == "CANCELLED"; }
+    });
+    starting.get();
+    // Let the worker enter real nested allocation, then cancel the copy itself
+    // rather than a later graph walk. The 5k-cell fixture is bounded JSON.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const auto acceptedAt = std::chrono::steady_clock::now(); token->store(true, std::memory_order_relaxed);
+    Require(future.wait_for(std::chrono::seconds(2)) == std::future_status::ready, "DTO copy cancellation meets the request deadline");
+    Require(future.get(), "In-progress DTO copying observes cancellation");
+    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - acceptedAt).count();
+    std::cout << "DTO copy cancellation: " << milliseconds << " ms (target <=100ms: " << (milliseconds <= 100 ? "met" : "missed") << ")\n";
+    Require(source.At("cells").AsArray().size() == 5000 && source.At("connections").AsArray().size() == 10000, "Cancelled copy preserves its immutable source");
+    token->store(false);
+    const auto small = Json::Object{{"nested", Json::Array{1, Json::Object{{"value", "preserved"}}}}};
+    Require(CopyJsonChecked(small, token) == Json(small), "Uncancelled recursive copy preserves JSON structure");
+}
+void WideLongTraceTest() {
+    auto fixture = Fixture(1); auto& module = fixture.m_modules.at("top");
+    const std::string longName(16384, 'n');
+    auto& net = module.At("nets").AsArray().front(); net["canonicalId"] = longName; net["displayName"] = longName; net["range"] = Json::Object{{"msb", 32767}, {"lsb", 0}};
+    auto& signal = module.At("connections").AsArray().front().At("signal"); signal["canonicalId"] = longName; signal["displayName"] = longName;
+    auto token = std::make_shared<std::atomic<bool>>(false);
+    const auto result = SubgraphTracer::Trace(module, Cone("u0"), token);
+    Require(result.At("module").At("cells").AsArray().size() == 1, "Wide long signals use stable views without per-bit name copies");
+}
+void LongScopeBoundaryBudgetTest() {
+    auto fixture = Fixture(64); auto& module = fixture.m_modules.at("top");
+    const std::string occurrence(8192, 'h');
+    Json::Array path;
+    for (unsigned index = 0; index < 32; ++index) path.emplace_back(occurrence);
+    module["occurrencePath"] = path;
+    for (auto& cell : module.At("cells").AsArray()) cell["blackbox"] = true;
+    auto query = Cone("u32", 100); query["occurrencePath"] = path; query["faninDepth"] = 64; query["fanoutDepth"] = 64;
+    query.At("roots").AsArray().front()["occurrencePath"] = path;
+    auto token = std::make_shared<std::atomic<bool>>(false);
+    try { SubgraphTracer::Trace(module, query, token); Require(false, "Repeated boundary paths must be preflighted"); }
+    catch (const ProviderError& error) { Require(error.m_code == "BUDGET_EXCEEDED", "Long scope boundaries return typed response budget failure"); }
+    Require(module.At("cells").AsArray().size() == 64 && module.At("occurrencePath") == Json(path), "Boundary budget failure preserves its source module");
 }
 void PortEndpointTest() {
     auto fixture = Fixture(); auto& module = fixture.m_modules.at("top");
@@ -176,6 +230,6 @@ void PortEndpointTest() {
 }
 } // namespace
 int main() {
-    try { JsonTests(); CatalogTests(); ProviderTests(); HierarchyTests(); TraceTests(); PortEndpointTest(); InFlightCancellationTest(); std::cout << "CoreTests passed\n"; return 0; }
+    try { JsonTests(); CatalogTests(); ProviderTests(); HierarchyTests(); TraceTests(); PortEndpointTest(); WideLongTraceTest(); LongScopeBoundaryBudgetTest(); CheckedCopyCancellationTest(); InFlightCancellationTest(); std::cout << "CoreTests passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << "CoreTests failed: " << error.what() << '\n'; return 1; }
 }
