@@ -1,13 +1,41 @@
 import { createCanvasResizeController } from "../ui/canvas_resize_controller.js";
 import { createViewportFrame } from "../foundation/viewport_frame.js";
 import { getViewportHost } from "../ui/viewport_host.js";
+import { writeProcessLogSafely } from "./processLog.js";
 
 export function createWorkbenchViewportBridge({
   readViews, singleViewSession, compareViewSessions, applyTransform, applyCompareTransforms,
-  windowTarget, requestFrame, cancelFrame, ResizeObserverClass, MutationObserverClass, commitView, previewView
+  windowTarget, requestFrame, cancelFrame, ResizeObserverClass, MutationObserverClass, commitView, previewView,
+  readCommittedViewportFrame, readContext, logProcess
 }) {
+  const reported = new WeakMap();
   return createCanvasResizeController({
     readViews, windowTarget, requestFrame, cancelFrame, ResizeObserverClass, MutationObserverClass, previewViewport: previewView,
+    readCommittedViewportFrame(view, identity) {
+      try {
+        const frame = readCommittedViewportFrame?.(view.mount, identity);
+        reported.delete(view.mount);
+        return frame;
+      }
+      catch (error) {
+        let context;
+        try { context = readContext?.(); } catch { /* Preserve the capture failure. */ }
+        const scope = {
+          documentId: context?.documentId, documentRevision: context?.documentRevision,
+          view: view.id === "single" ? "single" : "compare", side: view.id === "single" ? null : view.id,
+          sessionId: view.id === "single" ? "single:primary" : `compare:${view.id}`
+        };
+        const previous = reported.get(view.mount);
+        if (previous?.error !== error || Object.keys(scope).some(key => previous?.[key] !== scope[key])) {
+          reported.set(view.mount, { ...scope, error });
+          writeProcessLogSafely(logProcess, "error", "render", "Viewport mount capture failed", {
+            operation: "viewport.resize.capture", code: "viewport.capture-failed", error,
+            ...scope, outcome: "retained-viewport"
+          });
+        }
+        throw error;
+      }
+    },
     commit(id, viewport) {
       if (commitView?.(id, viewport)) return;
       // Resizing preserves physical magnification, so it also preserves the

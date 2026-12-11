@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
+import { viewportMapping, expectViewportMapping } from "./viewport_mapping_helpers.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -536,6 +537,7 @@ async function compareSyncControls(browser, url) {
     const mount = (side) => page.locator(`#${side}SchematicMount`);
     const object = (side, id) => mount(side).locator(`[data-node-id="${id}"]`);
     const transform = (side) => mount(side).locator(".schematic-content").getAttribute("transform");
+    const viewport = (side) => viewportMapping(mount(side));
     async function settings(panZoom, selection, roots) {
       for (const [id, checked] of [["syncCompareInput", panZoom], ["syncCompareSelectionInput", selection], ["syncCompareFocusInput", roots]]) {
         const input = page.locator(`#${id}`);
@@ -583,32 +585,33 @@ async function compareSyncControls(browser, url) {
       await page.keyboard.press("f");
       await expectCentered("left", "input:a");
       await expectCentered("right", "input:a");
-      const leftOnInput = await transform("left");
+      const leftOnInput = await viewport("left");
       await wheelRight();
-      assert.equal(await transform("left"), leftOnInput, "Independent wheel leaves the other side in place");
+      expectViewportMapping(await viewport("left"), leftOnInput, "Independent wheel leaves the other side in place");
 
       await click(page, "#fitButton");
-      const leftBeforeUnmatched = await transform("left");
+      const leftBeforeUnmatched = await viewport("left");
       await object("right", "cell:peer_only").locator(".node-shape").first().click();
-      assert.equal(await transform("left"), leftBeforeUnmatched, "An unmatched instance keeps the peer viewport");
+      expectViewportMapping(await viewport("left"), leftBeforeUnmatched, "An unmatched instance keeps the peer viewport");
       assert.equal(await mount("left").locator(".is-compare-counterpart").count(), 0);
 
       await settings(true, false, true);
       await click(page, "#fitButton");
-      const leftBeforeSelection = await transform("left");
+      const leftBeforeSelection = await viewport("left");
+      const leftBeforeSelectionTransform = await transform("left");
       await object("right", "cell:u_first").locator(".node-shape").first().click();
       await expectCentered("right", "cell:u_first");
-      assert.equal(await transform("left"), leftBeforeSelection, "Linked pan/zoom leaves independent selection alone");
+      expectViewportMapping(await viewport("left"), leftBeforeSelection, "Linked pan/zoom leaves independent selection alone");
       assert.equal(await mount("left").locator(".is-compare-counterpart").getAttribute("data-node-id"), "cell:u_first");
       assert.equal(await mount("left").locator(".node.is-selected").getAttribute("data-node-id"), "input:a");
       await wheelRight();
-      const leftAfterWheel = await transform("left");
-      assert.notEqual(leftAfterWheel, leftBeforeSelection, "Linked wheel moves the peer viewport");
+      const leftAfterWheel = await viewport("left");
+      assert.notEqual(await transform("left"), leftBeforeSelectionTransform, "Linked wheel moves the peer viewport");
       const rightBeforeFocus = await transform("right");
       await page.keyboard.press("f");
       assert.notEqual(await transform("right"), rightBeforeFocus, "F zooms the active selection");
       await expectCentered("right", "cell:u_first");
-      assert.equal(await transform("left"), leftAfterWheel, "F keeps the peer viewport when click centering is off");
+      expectViewportMapping(await viewport("left"), leftAfterWheel, "F keeps the peer viewport when click centering is off");
 
       await click(page, "#fitButton");
       const rootOnSide = (side) => mount(side).locator('.focused-root[data-node-id="cell:u_first"]');
@@ -617,14 +620,14 @@ async function compareSyncControls(browser, url) {
       await rootOnSide("left").waitFor();
       await settings(true, false, false);
       await wheelRight();
-      const peerBeforeChip = await transform("left");
+      const peerBeforeChip = await viewport("left");
       await click(page, '[data-focused-root-activate="cell:u_first"]');
-      assert.equal(await transform("left"), peerBeforeChip, "Root activation preserves the peer viewport");
+      expectViewportMapping(await viewport("left"), peerBeforeChip, "Root activation preserves the peer viewport");
       await expectCentered("right", "cell:u_first");
-      const peerBeforeRemove = await transform("left");
+      const peerBeforeRemove = await viewport("left");
       await object("right", "cell:u_first").locator(".node-shape").first().click({ modifiers: ["Shift"] });
       await mount("right").locator('[data-node-id="cell:u_first"]:not(.focused-root)').waitFor();
-      assert.equal(await transform("left"), peerBeforeRemove, "Removing a local root preserves the peer viewport");
+      expectViewportMapping(await viewport("left"), peerBeforeRemove, "Removing a local root preserves the peer viewport");
       assert.equal(await rootOnSide("left").count(), 1, "Removing an independent root keeps the peer root");
       return { checkedObjects: ["input:a", "cell:u_first", "cell:peer_only"] };
     } catch (error) { await captureFailure(page, error); throw error; }

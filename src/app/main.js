@@ -1,5 +1,5 @@
 import { readWorkbenchViewContext } from "./workbench_view_context.js";
-import { createWorkbenchElements, createProcessLogElements } from "../ui/workbench_elements.js";
+import { createWorkbenchElements } from "../ui/workbench_elements.js";
 import { createWorkbenchControllers, createViewSessionBridges } from "./workbench_controllers.js";
 import { DEFAULT_LAYOUT_POLICY } from "../layout/layoutPolicy.js";
 import { createRenderGeneration } from "../render/renderGeneration.js";
@@ -9,7 +9,7 @@ import { createWorkbenchLibraries } from "./workbench_libraries.js";
 import { bindWorkbenchInput, remoteNetlistContext } from "./workbench_input_bindings.js";
 
 import { bindWorkbenchEvents } from "./workbench_event_bindings.js";
-import { createWorkbenchUi } from "./workbench_ui_bootstrap.js";
+import { createWorkbenchUi, createWorkbenchProcessLog } from "./workbench_ui_bootstrap.js";
 import { createDefaultDomainRegistry } from "../bootstrap/default_domains.js";
 import { createCanvasControls } from "./workbench_canvas_controls.js";
 import { buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
@@ -18,7 +18,6 @@ import { createBrowserDownload } from "../platform/browser_download.js";
 import { createAppState, hasLoadedDesignSource } from "./appState.js";
 import { createSessionSnapshot } from "./sessionState.js";
 import { initializeWorkbench } from "./workbench_startup.js";
-import { createProcessLogController } from "../ui/process_log_controller.js";
 import { createWorkspaceServices } from "./workspace_services.js";
 import { createWorkbenchCommandRouter } from "./workbench_command_router.js";
 import { createDomainWorkbench } from "./domain_workbench.js";
@@ -193,6 +192,7 @@ const {
   setCompareTransform,
   applyCompareTransforms,
   getCurrentLayoutProvider,
+  readCommittedViewportFrame,
   setStatus,
   logProcess,
   applySessionPreferences,
@@ -325,13 +325,7 @@ const domainWorkbench = createDomainWorkbench({ document, windowTarget: window, 
   importRequests, canStartAigCollection: () => !state.currentSourceLabel || state.currentSourceLabel === "built-in sample", clearSearch: () => clearSearch(),
   setStatus, logProcess, suspendLegacy: () => workspaceJobs.cancelDocument(state.document?.documentId) });
 domainRouter.connect(domainWorkbench.routeCommand);
-const processLogController = createProcessLogController({
-  elements: createProcessLogElements(elements),
-  windowTarget: window,
-  setStatus,
-  copyText: (text) => navigator.clipboard.writeText(text),
-  downloadText: (text, fileName, type) => browserDownload.text(text, fileName, type)
-});
+const processLogController = createWorkbenchProcessLog({ elements, windowTarget: window, setStatus, browserDownload });
 const { moduleHierarchyController, schematicSelectionController, layoutSpacingController, timingDisplayController, wheelGestureController } = createCanvasControls({
   elements, selectModule, readHierarchy: () => state.design ? buildModuleHierarchy(state.design) : null,
   readCurrentModule: () => state.currentModule?.name, readOccurrence: () => state.occurrenceContext,
@@ -387,6 +381,7 @@ const workbenchUi = createWorkbenchUi({
   applyTransform, applyCompareTransforms, closeLog: () => processLogController.toggle(false),
   subscribe: (listener) => viewSessions.subscribe(listener),
   domainViewport: domainWorkbench.viewport,
+  readCommittedViewportFrame,
   ...readWorkbenchViewContext(state, elements, domainWorkbench),
   logProcess
 });

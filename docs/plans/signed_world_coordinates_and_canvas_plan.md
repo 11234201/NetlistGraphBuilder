@@ -2,7 +2,7 @@
 
 创建日期：2026-12-10。检视基线：`c2f6d47e78a13977b9d9081368ac2eaa17c7c0e0`（v1.8.3）。
 
-状态：**S0～S5 已通过各自阶段退出条件；S6 全局性能复核与交付待完成**。全局性能验收仍有未决项，不将阶段提交当作 S6 全功能验收通过。各阶段实际证据记录在第 10 节；未记录通过的阶段与验收项仍为交付要求，不代表已经通过验证。
+状态：**S0～S5 已通过各自阶段退出条件；S6 已通过用户收缩后的功能出口**：仅修复已确认的挂载重复测量问题，其他性能差异记录未决，不再追加压测、测量方法研究或算法优化。原性能阈值及失败数据保留，不声称已全部通过。`7035...` 的完整正确性结果是源码检查点，最终挂载修复单独记录针对性验证，不能沿用检查点冒称全量复验；实际证据见第 10 节。
 
 ## 1. 目标、检视顺序与范围
 
@@ -148,7 +148,7 @@ frame 缺失走 legacy 适配；frame 字段存在但版本未知或矩形/尺�
 | S3 工作区相机与恢复 | 将共享重投影接入 Single/Compare 挂载、后端切换、bounds 变化与 resize；Session/内存历史/Compare 快照的 frame；Compare 联动、zoom 限制与 LOD 适配 | 几何/frame/camera 原子提交；旧 camera 转换通过；后续缩放连续；LOD 按实际倍率；取消/过期不提交；Fit 与重投影区分清楚 |
 | S4 放开编辑与共享路由 | 移除两处位置下限、统一 UI/remote 坐标归一化、移除覆盖重布线的全图重基底、允许 Join 负候选；保持 Debug 门禁、吸附、有限数/尺寸规则；同步替换负覆盖重基底的旧测试 | 鼠标/远程可跨原点；未动组件世界/屏幕不漂移；路由硬违规 0；旧档负坐标恢复不要求 Debug |
 | S5 退出新顶部补偿 | 先补 Session/Golden legacy topPadding 缺省，再令新默认为 0 并接入非存档恢复、非 append 的新设计入口；区分启动导航提示与存档；新档显式记录真实 p；同步替换默认 160 旧测试，检查 cache、Reset、缺 policy、重复导入 | 新图无顶部补偿，旧档800→新网表为0、append/merge仍沿原p；旧图绝对坐标与基底按矩阵恢复；普通/诊断 Golden 恢复一致，普通保存仍不计算额外诊断 |
-| S6 统一审查与交付 | 复核各阶段已更新的语义测试、跑完整门禁、审查 signed 路由与渲染差异、核对 Log/JSONL、更新正式文档与 Windows 离线包 | 第 6 节验收全有证据；无未解释失败；只提交本任务显式路径；发布包资源与源码一致 |
+| S6 统一审查与交付 | 保留已完成的正确性与性能证据；剩余仅修复已确认的挂载重复测量并作针对性验证；同步文档和提交范围 | 按最新收缩范围收尾；性能 flags 明确未决，不冒称原阈值全过；检查点与最终针对性验证分别标识；只提交显式路径，发布包标明对应源码 |
 
 S1 可先建立接受 signed 数据的基础。S2/S3 是一个完整的可发布切换：S2 可先以兼容输入建立能力和测试，但不能先让正式工作区使用新 Scene frame、再原样套旧 transform；新 frame 在 S3 适配完成后一起启用。S4 必须等待二者。S5 默认变化必须等待 legacy 导入测试先通过。旧断言在拥有阶段同批更新，不留到 S6。阶段不得通过临时关闭 validator、去掉测试或放宽搜索预算来推进。
 
@@ -190,6 +190,8 @@ S1 可先建立接受 signed 数据的基础。S2/S3 是一个完整的可发布
 为同一缺省旧档分别从 p=0 和 p=800 的当前工作区发起导入，结果必须相同。对带 camera 的旧档先验证可重建的同一源/投影路径；只有现有迁移本来已无法对应的输入才允许明确回退，不能用 Fit 掩盖普通兼容失败。
 
 ### 6.3 性能与算法预算
+
+本节保留原始门槛及测量口径。按用户最新决定，本轮不再为消除其余性能 flags 追加压测、方法研究或算法优化；S6 剩余工作仅修复已确认的挂载重复测量，针对性验证结果另记。未决差异不会改写为通过，几何正确性、旧档兼容、Debug 门禁及有界路由等约束继续保持。
 
 - 语料包含 1024/4096 级链、`dp_020`、`sop_015`、稀疏远坐标图，以及全部 47 mapped；默认 provider 来自 `DEFAULT_LAYOUT_PROVIDER_ID`，保留显式活跃 provider 覆盖并记录实际选择。
 - 同机、同浏览器、同 provider、同输入、同呈现模式，预热后正负坐标分别运行 5 轮；记录 median/P95、峰值内存、Scene/index 数量、挂载、命中、手势与恢复耗时。大型测量串行，避免并行争抢制造噪声。
@@ -268,7 +270,7 @@ NGB_CANVAS_BASELINE=1 NGB_CANVAS_BACKEND_PAIR=1 NGB_INTERACTION_RUNS=5 npm run b
 2. 四象限、全负内容、跨原点前后不漂移、Compare 混合后端、SVG/Show Path 导出和旧档恢复的可复核证据。
 3. 对正常空结果、失败、取消、降级、日志详情与 JSONL 的核验；47 mapped 全节点全部通过、硬违规 0，架构零违规/零环。
 4. 同机性能对照及软几何变化说明，不隐瞒 Join 新候选引起的差异，不通过调大预算或缩减样例验收。
-5. 更新后的 Windows 自包含离线包：`npm run release:windows`、启动 smoke、静态资源与源版本一致、vendored ELK 及许可证完整，附 SHA-256。发布产物不进源码提交。
+5. Windows 自包含离线包须标明实际验证的源码检查点及 SHA-256；现有 `c319...` 包属于 `7035...` 检查点，最终源码变更后不得称为最新验收包。若另行交付最终源码的新包，仍须核对启动 smoke、静态资源、vendored ELK 与许可证；不把旧包结果移记到新源码，发布产物不进源码提交。
 6. Git 提交前后检查状态，仅显式暂存本任务相关路径，检视并修复发现的问题；计划/实现/验收状态可追溯。提交与发布在后续实现授权范围内执行，本轮仅编写计划。
 
 ## 9. 本轮计划编制记录
@@ -353,3 +355,32 @@ NGB_CANVAS_BASELINE=1 NGB_CANVAS_BACKEND_PAIR=1 NGB_INTERACTION_RUNS=5 npm run b
 - 独立审查修复两个取消边界：AIG→Netlist 的 `onDesignParsed` 返回后检查相同请求 signal，再退出原领域；启动失败后的内置示例回退也传入同一 signal，窄处理预期取消/过期、保留非取消原异常传播。真实 Input/Single bridge/WorkspaceRenderController/RenderGeneration 测试确认迟到 commit/error/settled 不提交、不增历史和错误；原 transport/render 错误分别由拥有边界记录一次，stack/cause 和 JSONL 保留。`review_focused.log` 43/43、`preference_focused.log` 22/22，全部退出 0。
 - 最终 `unit_accepted.log`：3081 项、3080 pass、1 平台 skip、fail 0；`architecture_accepted.log`：513 modules / 1380 edges，unresolved / boundary violations / cycles 均 0；`docs_accepted.log`：1400 个相对链接、缺失 0，全部退出 0。`mapped.log` 为 47/47、failed=0、违规 0、全节点、provider=`native-layered`，maxLayout=17153 ms、maxHeap=834 MiB，退出 0。
 - 完整 `npm run test:signed-coordinates-browser` 退出 0，报告 `dc_runs/s5/signed_browser/report.json`：默认/Debug 门禁、两后端 20 次跨原点往返、普通/诊断和全负 Golden、±1e6 Fit 与固定 backing buffer、p800→append800→新网表0、Session 同/异尺寸/legacy extent/坏 frame Log/JSONL、Compare 四种后端配对均过。SVG 最大漂移 0.000030518 CSS px、相对倍率误差 1.05e-8，Canvas 为 1.14e-13 px / 1.12e-16；四档 DPR × 三样例 600/600 命中一致，各样例 SVG SHA 跨后端/DPR 一致。README、拥有文档、指南与稳定测试入口已同步，独立检视发现项均修复后复验。S5 自身出口通过，S6 全局性能、其它产品浏览器门禁及 Windows 交付尚未完成。
+
+### S6：统一复核与交付（功能出口通过，性能差异未决）
+
+- 用户最新决定：停止新增性能实验、conditioning 方法研究及 matched hit replay；已完成的证据和 ignored 草案保留，剩余只修复本次坐标修改直接引入、已确认的挂载重复测量。其它性能差异作为未决项交代，不再追加压测或算法优化，也不把本轮收尾写成原性能阈值全部通过。最终挂载修复按下述针对性验证收尾，不要求再运行旧性能矩阵。
+- S5 提交为 `95c5a716`，远端工作目录 `/home/wzh/my_code/netlistGraphBuilder/signed-world-20261211-s6`；独立性能实验位于 `signed-world-20261211-s6-profile`，所有旧基线与阶段证据保持原样。实验 patch 暂存 ignored `dc_runs/s6_draft`，未达到目标的 WeakMap/array、scalar、descriptor、caption proof、packed、collector 和 bounds/scratch 构造器尝试没有进入正式源码。
+- 20 项产品浏览器门禁首轮 `browser_gates_v1` 完整执行，14 pass / 6 fail，保留独立日志和严格汇总。确认的测试前提问题包括：完整精度 camera 序列化的 ulp 差异、overview 保留 primary port 标签、派生图保留阅读 camera 后必须显式 Fit 才点击新分支，以及可选截图辅助额外执行 Fit 改变历史。未放宽路由或视口门槛，也未把 timeout 删除当作通过；修正后的完整重跑与其余历史问题仍在验证。
+- UI 定向诊断证实 root toolbar 从 40px 收起后，SVG rect 从 top=200/height=544 变为 top=160/height=584，中心从 y=472 变为 452，CTM 仅随中心移动 -20px、倍率不变。共享浏览器断言依据 AC-07 比较相对各自视口中心的三点映射，保留 1e-6 CSS px / 1e-12 相对倍率精度；容器不变时校正为 0。原始记录 `ui_rect_diagnostic_20261211_center` 保留。
+- Compare 搜索发现真实候选提交缺陷：挂载阶段先重投影 camera，旧 navigation key 将它误判为查询过期，随后静默跳过 roots 提交；图已变更而 canonical query/history 仍旧。失效键现只跟踪实质查询、选择和不可变 override/policy 引用，保留文档/模块/同步/请求代际保护；安装器在原子安装前检查有效性，获准的同步提交不再二次自失效。`compare_search_frame_focused.log` 26/26 与 `compare_search_frame_e2e.log` 原有 9 个浏览器场景通过，覆盖真实 bridge/execution/provider、Back/Forward、产物身份复用、七类实质变更取消及原异常只记一次。
+- 首轮六项浏览器失败已逐项复验：Show Path、LOD/fallback、Symbol routing 在 `browser_gates_v2` 通过；完整 UI 10 场景、跨层路径、Vector MUX 在 `browser_gates_v3` 通过。LOD 断言读取最终实际绘制 buffer，并用真实 Session camera 恢复对照 SVG；层次点击先显式 Fit，截图辅助不再新增历史，Vector MUX 经真实 wheel 达到 full detail 后点击实际标签。旧失败报告保留，当时的分批通过不冒充完整快照验收；随后 `7035...` 检查点的统一门禁完成记录见下文，最终挂载修复另记针对性验证。
+- 性能 v4 保持普通冻结输入、每样本全新 Scene/Display/index、5 次预热和 5 次测量；增加联合 Scene+Display 与 heap/external/ArrayBuffers 记录，external 已包含 buffers，不双计。chain1024 的 baseline/control Scene median 为 3.764/6.916 ms，联合为 10.158/13.956 ms，尚未通过；packed 降低保留内存但 Scene 6.616、联合 13.484 ms，不能把成本移位或只报 heap。分解诊断把约 3.138 ms 的新增开销定位到完整 paint pass（node 1.230、wire 1.914 ms），不是原布局时间；warm20 与单一 rect 构造器也未解决差额。所有诊断计时与原门禁分开，不替代失败报告；当时待完成的统一矩阵与前端对照结果见后文，本条不新增收尾后的测量要求。
+- 7035 检查点当时选择了 `svgRenderer.js` 的固定 own-field 物理导线临时记录（收缩范围后撤回，最终源码不保留此优化）：局部 v4 的 Scene median/P95 为 5.309/5.449 ms，联合为 12.528/12.775 ms，完整 SVG 为 42.362/45.049 ms；输入及 SVG inner hash 与 control 相同。追加普通 gate 单 caption、去掉中间数组和二者组合的边际收益不稳定，均未纳入正式源码；原生 flatMap/map 的稀疏与长度快照语义继续保留。候选审查发现的非数组 segments 静默成功只出现在未采纳循环版本，最终实现仍抛原 TypeError，专项测试保留这一失败边界。不把局部降低开销写成全局通过；已完成的统一测量以其冻结源码检查点标识，不再为后续收尾追加测量。
+- 正式五轮独立 child 的 `final_layout_override_ab` 已完整完成，双方 DEFAULT provider、显式同一 p160/cell8、canonical layout/automatic/override 几何相同、硬违规 0，但仍有性能复核标记。4096 layout median/P95 为 2066.354/2459.713→2559.916/2645.827 ms，覆盖路由为 480.389/502.166→630.389/645.670 ms，headroom 为 3.949/4.548→11.726/12.404 ms；pipeline median +21.03%，P95 +6.33%。layout 记录的 GC median 仅多 8.214 ms；SVG/headroom/override 的 observer 记录为 0，但部分 phase 内 managed heap 下降，可能存在 observer 交付/并发 sweep 时序，不能据此断言实际没有 GC。覆盖路由双方五轮完全分离，CPU 增量与 wall 相符，不能用单一尾部或主机等待解释。生命周期 RSS 与 retained managed 未超过 10%。这些结果保留原样，差异继续记录未决；按范围收缩决定不再追加归因实验，不能宣布 S6 性能通过。
+- 源码指纹 `7035a3524a9666b100bb6bc2efcba09fd9d84614a1c06f7a211f9d1f86ed5406` 的完整正确性检查点 `final_correctness` 已退出 0：unit 3103 项、3102 pass、1 平台 skip、fail 0；architecture 513 modules / 1380 edges，unresolved / boundary violations / cycles 均 0；docs 1400 个相对链接、缺失 0；47 mapped-hard 全节点、provider=`native-layered`、硬违规 0，maxLayout=17255 ms、maxHeap=883 MiB。完整 20 项产品浏览器门禁及额外 Compare 搜索 9 场景全过，原 v1/v2/v3 失败及修复证据继续保留。这些结果只对应 `7035...`，不代表其后挂载修复源码已重跑相同全量集合。
+- 同一 `7035...` 检查点的完整 signed browser 五部分全过：跨原点 20 次最大漂移 0.000030518 CSS px；Session/Golden、p800→append800→新设计0、原 warning Log/JSONL、Compare 四种后端配对均过；DPR 1/1.25/1.5/2 × 三样例 600/600 命中，SVG SHA 与 backing 预算一致。常规 benchmark 1024/4096 各 5 轮全部 routed/违规 0，layout median 264.8/1371.2 ms、SVG 46.9/182.0 ms；它不替代上述仍有标记的匹配策略 A/B。新增编译/文字度量 12 项 focused 原先有一个 fixture 将 route-wide membership 误写成 segment membership，修正预期后 12/12，未修改运行时规则，原失败日志保留。
+- `final_cold_matrix_r1` 已完成四图 × 正坐标 / 整体 +1e6 / 整体 -1e6 × 八阶段，各自 5 次预热和 5 次测量；hard failures=0，原门槛下 time flags=31，未记作全部性能通过。正坐标几何与 SVG inner hash 均与 S0 相同；平移后逆向几何 hash、Scene/Display 数量、索引 capacity/inserted records 不变，最大跨度误差约 1.75e-10、原点误差约 2.33e-11 world units。进程生命周期 RSS 高水位为 baseline 1915547648、current 1909735424、+1e6 1915977728、-1e6 1916190720 bytes，平移约增加 0.33%，没有按绝对坐标扩大。
+- 四图 Scene+Display 的稳定新增 retained managed 约 0.565/2.252/13.827/12.006 MB，须作为完整 paintBounds 每记录存储的真实新增成本记录。索引 phase 的负 retained 差分混有上一份 Scene/Display 在 action 后才回收的效应，例如 sop_015 的 baseline 五次为 -51.696/+0.796/-51.666/+0.763/-51.698 MB，不能把中位差当成新增 52 MB 索引。该项 raw 数、P95、observed、绝对 heap 与 RSS 均保留，各自不是同一内存口径。pin 能力修正还减少了实际 inserted records，不能把全部索引提速当成等工作量优化。
+- 定向 Inspector 只用于归因：layout 2614.6→2640.1 ms、override 752.5→664.1 ms，没有重现原匹配策略 A/B 的差额；热点仍是候选相交/验证，不能宣称 named guard 本身消耗了原差额。仅删除一次 private visitor 重复检查的独立 5 轮候选没有稳定净收益（4096 layout +1.34%、override +7.33%），allocation-only collector 也不稳定，两者均弃用；该轮测量对应上述 `7035...`。原失败/候选、CPU profile、原始样本和比较结果全部保留，不以诊断替代验收。完整前端 40 样本现已 40/40 正确性 pass，性能 flags 仍未决；这也不是挂载修复后最终源码的全量复验结果。
+- 用户已明确批准 Windows 平台例外：只在本机运行现有 Windows 打包和内置 EXE smoke，重测试继续远程。既有打包命令为 `npm run release:windows -- -SkipTests -PackageSuffix free-canvas-20261211`；首次预检包对应 runtime `95c5a716`，SHA-256 `e9c435368379c217b581caf15d1683c75ef7b8bf03ae0316286e8f2db03abe07`，记录保留在 `dc_runs/s6_windows_release_validation.json`。该 7035 检查点包 SHA-256 为 `c319c961725dd4235fcc925000f01fa81f87eb3126c1ddcb543e9cbf04e0d184`，属于 `7035...` 检查点；522 个 src 文件、HTML/CSS/ELK 及许可证的既有核对记录已保留为 `dc_runs/s6_windows_release_validation_7035.json`。该包不代表后续挂载修复源码，最新交付记录另见下文。
+
+#### 收缩范围后的最终挂载修复
+
+- 正式源码指纹为 `90e8f27a7ef33f9bbfa8e687ca5a00598c3c30422597dc779fa4a00dd2f60b4c`。`workspace_presentation.js` 只在 camera/Host 成功提交后保存挂载参考，事务失败恢复原参考；childList 捕获仅在 DOM、Host identity 与 canonical frame 数值匹配时复用 viewportSize，避免提交后重复读取容器矩形。真实 ResizeObserver、显式 refresh、首幅渐进、legacy/pending Fit、零尺寸及失配路径保留实际测量，不依赖 SVG Float32 viewBox 比较，不新增存档字段。
+- 最终只读检视修复一项日志隔离问题：去重现在只保留每个 mount 的最后失败，区分文档、版本、view/side/session，成功读取后清除；相同 Error 在其它范围仍记录原 stack/cause，日志 sink 故障不遮蔽原异常。新增真实 Single/Compare 桥接测试同时覆盖取消、双侧回滚、旧状态保留、JSONL 与不产生正常 fallback 噪声。Process Log 的完整 UI 装配移入现有 bootstrap，main 的行预算从 401 降至 396。
+- 远程目录仍为 `signed-world-20261211-s6`，最终针对性记录位于 `dc_runs/s6/focused_close/`。13 个边界测试文件共 102/102 通过，含新增 15 项挂载/resize/rollback/诊断回归；断言匹配挂载的额外容器矩形读取数为 0，真实 resize 仍读取并保持 CSS 倍率/中心映射。未以耗时阈值作为本轮通过依据。
+- 最终 `final_signed_browser/report.json` 的 gate/session/compare 三部分通过：普通/Debug 门禁、两后端同/异尺寸 Session、legacy extent、坏 frame 原 warning 详情和 JSONL，以及四种 SVG/Canvas Compare 配对；额外 Compare 搜索 9 场景通过。该集合是本次挂载/装配变更的复验，7035 的全量 unit、47 mapped 与 20 项门禁继续只作为此前检查点，不冒充最终源码的全量重跑。
+- 没有追加压测或采用 validator grid/redundant guard/collector 等算法候选；此前未提交的 WireRenderItem 记录类优化也已撤回，最终导线编译与 S5 相同，保留其原语义回归测试。原性能差异及其服务器负载、GC/VM、采样工作量等归因限制保持未决。功能收尾通过不表示原性能验收全过。
+- 最终静态门禁：architecture 为 513 modules / 1383 edges，unresolved、boundary violations、cycles 全为 0；docs 为 1400 个相对链接、缺失 0。
+- 最终离线包仍为独立后缀 `free-canvas-20261211`，Windows 打包及内置 EXE smoke 退出 0，跳过已远程执行的测试。包内 522 个 src 文件逐一与最终源码 SHA 对齐，HTML/CSS/ELK bundle 和许可证一致；zip SHA-256 为 `4caf91f90cde2d5c076cdb8caa6e8b2040701d8a3fa89408ea9e1d822f35eaa2`，本地核对记录 `dc_runs/s6_windows_release_validation_final.json`。该包对应上述最终源码，不沿用 7035 检查点包的验收身份。
+- 最终源码额外完成仓库要求的远程 `npm run test:brief`：3118 项、3117 pass、1 平台 skip、fail 0，退出 0；记录 `dc_runs/s6/focused_close/final_unit.log`。独立只读检视发现项已修复，新增挂载测试与现有浏览器复验通过，按用户收缩后的功能出口验收；原性能项目继续未决。

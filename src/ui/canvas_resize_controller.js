@@ -4,6 +4,7 @@ import { getResizedViewportTransform } from "./viewport.js";
 
 export function createCanvasResizeController({
   readViews,
+  readCommittedViewportFrame,
   commit,
   previewViewport,
   windowTarget = globalThis.window,
@@ -44,26 +45,30 @@ export function createCanvasResizeController({
     }
     for (const view of views) {
       if (!view.mount || observed.has(view.id)) continue;
-      const mountObserver = MutationObserverClass ? new MutationObserverClass(() => capture()) : null;
+      const mountObserver = MutationObserverClass ? new MutationObserverClass(() => capture(true, true)) : null;
       mountObserver?.observe(view.mount, { childList: true });
       sizeObserver?.observe(view.mount);
       observed.set(view.id, { mount: view.mount, mountObserver, contentObserver: null, content: null });
     }
   }
 
-  function snapshot(view, measureSize = true) {
+  function snapshot(view, measureSize = true, mounted = false) {
     const host = getViewportHost(view.mount);
     const content = host?.getPresentationElement?.();
     const identity = host?.getMountIdentity?.() || content;
     const raw = host?.getContentBounds();
     const viewBox = raw ? { x: raw.x, y: raw.y, width: raw.width, height: raw.height } : null;
     const previous = cached.get(view.id);
+    // The atomic mount owner has already measured this Host for its camera
+    // commit. Reusing that matching reference avoids forcing layout again
+    // from the childList microtask. Actual resize/update/refresh still measure.
+    const mountedSize = mounted && readCommittedViewportFrame?.(view, identity)?.viewportSize;
     // A content transform leaves the viewport box untouched. Reading its
     // box here forces pending layout on every wheel/pan frame. Actual
-    // resize, mount replacement and explicit rebase still measure the box.
-    const bounds = !measureSize && previous?.host === host && previous?.identity === identity &&
+    // resize, unmatched mounts and explicit rebase still measure the box.
+    const bounds = mountedSize || (!measureSize && previous?.host === host && previous?.identity === identity &&
       previous?.content === content && viewBox && sameViewBox(previous.viewBox, viewBox)
-      ? previous.size : host?.getViewportRect();
+      ? previous.size : host?.getViewportRect());
     const viewport = view.viewport;
     if (!content || !viewBox || !(bounds?.width > 0 && bounds.height > 0) ||
         !(viewBox.width > 0 && viewBox.height > 0) ||
@@ -104,10 +109,10 @@ export function createCanvasResizeController({
     entry.contentObserver?.observe(content, { attributes: true, attributeFilter: ["transform"] });
   }
 
-  function capture(measureSize = true) {
+  function capture(measureSize = true, mounted = false) {
     if (disposed) return;
     for (const view of read()) {
-      const current = snapshot(view, measureSize);
+      const current = snapshot(view, measureSize, mounted);
       if (!current) { cached.delete(view.id); continue; }
       ensureEntry(view, current);
       observeContent(view, current.content);

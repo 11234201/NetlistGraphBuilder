@@ -240,7 +240,7 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - `src/ui/frameScheduler.js`：将高频指针移动与滚轮事件合并为每动画帧（`requestAnimationFrame`）最多执行一次轻量更新，并在手势结束时精确刷新最终位置。
 - `src/ui/workbench_shell_controller.js` 与 `workbench_shell_policy.js`：管理 Navigator/Inspector 的停靠与抽屉、页签、面板宽度、菜单/帮助焦点和搜索快捷键。响应式默认值是纯策略，控制器通过窄接口读写界面偏好及通知视口尺寸变化，不读取完整应用状态或调度布局。
 - `src/ui/workbench_context_controller.js`：通过窄 `readContext` 查询刷新模式/对象/作用域摘要、Compare 待应用状态、Focused 控件可见性和诊断入口，不持有业务状态副本。
-- `src/ui/canvas_resize_controller.js`：面板尺寸变化时保持图中心与阅读比例，合并高频尺寸更新；通过注入的视口提交回调供 Single/Compare 共用，不重建图或调用 provider。
+- `src/ui/canvas_resize_controller.js`：面板尺寸变化时保持图中心与阅读比例，合并高频尺寸更新；通过注入的视口提交回调供 Single/Compare 共用，不重建图或调用 provider。挂载 childList 通知只在 presentation 确认当前 DOM、Host 与 canonical frame 均匹配已提交参考时复用 CSS 尺寸，避免提交后重复强制布局；真实 ResizeObserver、显式 refresh、首次或不匹配挂载继续测量。
 - `src/ui/inspector_tabs_controller.js`：在保留的 `#selectionDetails` 容器内管理 Connections/Attributes/Analysis/Timing 页签（Debug Adjust 激活后追加 Adjust）、完整名称复制和选择变更后的滚动；测量摘要高度并用 ResizeObserver 跟随换行/调宽，使固定摘要下方的页签保持正确偏移。更换摘要或释放控制器时解除观察。`objectDetailsPanel.js` 对连接/层次表按 100 行、关联目标按 20 项分页，只限制 DOM 数量，不截断 inspection 模型；HTML 内容继续由共享转义边界处理。
 - `src/ui/timingPanel.js`、`src/ui/adjustPanel.js`、`src/ui/cellDefinitionPanel.js`、`src/ui/objectDetailsPanel.js`、`src/ui/processLogPanel.js`、`src/ui/module_hierarchy_panel.js`：分别负责各功能面板的 HTML 渲染与事件绑定；面板自身不持有全局应用状态，状态变更统一通过注入的窄接口回调或命令触发。
 - `src/ui/html.js`：提供全项目共用的 HTML/SVG 安全字符转义与格式化工具。
@@ -270,7 +270,7 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 `app/workspace_viewport.js` 在挂载前按同次 canonical transform/frame 计算重投影，`workspace_presentation.js` 负责两侧 preflight、安装、camera 提交与失败回滚。旧 Canvas Host 保留到完整事务 finalize，后侧失败可恢复前侧 Host、注册、frame 与 camera。已有有效工作区的 SVG 替换也在 detached 候选中按原预算分批生成，完成安装后才发布产物；首幅没有旧有效图时继续可见渐进，取消可以清除首幅 partial。Single/Compare 请求依据匹配当前 graph 的已完成挂载保留旧状态，过期请求不发布 frame。历史复用已挂载工作区时也经同一重投影入口；Cell Config、spacing 和 Timing 刷新不再另写旧 raw transform。新模块/未来 Scene 的 Fit 意图为内部 null，不能在旧 Host 仍挂载时捕获成旧 frame；显式当前画布 Fit 才直接捕获当前参考。
 
 旧存档有 camera、缺 frame 时，明确的 archive 导入边界保存内部 undefined 意图，待目标几何就绪后按旧零原点 extent 解释；普通运行期 transform 导入不会被误当旧档。异步挂载前的 pending Fit 在内存历史中保留 null；持久化时同时省略对应 camera/frame，两者都缺失的恢复直接 Fit。普通手势即使回到数值 identity 也不改变参考，只有显式 Fit/reset 意图可以更新参考。未知版本或坏 frame 只将 camera 回退 Fit，Session / 历史的拥有边界以 `viewport.frame-invalid` warning 记录原异常，其它有效状态继续恢复。`session_view_restore.js` 与 `history_viewport_restore.js` 分别拥有这些兼容导入；纯 frame/投影函数不写日志。
-- **工作台装配**：`app/workbench_ui_bootstrap.js` 组合 shell、Inspector、上下文展示与视口适配，通过窄查询、订阅及回调接入既有会话；UI 新增状态留在各控制器或界面偏好契约中，不扩大 legacy ports 或将全局 state 传入新控制器。
+- **工作台装配**：`app/workbench_ui_bootstrap.js` 组合 shell、Inspector、Process Log、上下文展示与视口适配，通过窄查询、订阅及回调接入既有会话；UI 新增状态留在各控制器或界面偏好契约中，不扩大 legacy ports 或将全局 state 传入新控制器。
 
 ---
 

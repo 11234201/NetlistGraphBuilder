@@ -3,14 +3,24 @@ import { createWorkbenchViewportBridge } from "./workbench_viewport_bridge.js";
 import { createWorkbenchShell } from "../ui/workbench_shell_controller.js";
 import { createInspectorTabsController } from "../ui/inspector_tabs_controller.js";
 import { createWorkbenchContextController } from "../ui/workbench_context_controller.js";
+import { createProcessLogController } from "../ui/process_log_controller.js";
+import { createProcessLogElements } from "../ui/workbench_elements.js";
+
+export function createWorkbenchProcessLog({ elements, windowTarget, setStatus, browserDownload }) {
+  return createProcessLogController({
+    elements: createProcessLogElements(elements), windowTarget, setStatus,
+    copyText: text => windowTarget.navigator.clipboard.writeText(text),
+    downloadText: (text, fileName, type) => browserDownload.text(text, fileName, type)
+  });
+}
 
 export function createWorkbenchUi({
   document, windowTarget, readViews, readContext, subscribe, singleViewSession,
-  compareViewSessions, applyTransform, applyCompareTransforms, closeLog, logProcess, domainViewport
+  compareViewSessions, applyTransform, applyCompareTransforms, closeLog, logProcess, domainViewport, readCommittedViewportFrame
 }) {
   const viewport = createWorkbenchViewportBridge({
     readViews, singleViewSession, compareViewSessions, applyTransform, applyCompareTransforms, windowTarget,
-    commitView: domainViewport?.commit, previewView: domainViewport?.preview
+    commitView: domainViewport?.commit, previewView: domainViewport?.preview, readCommittedViewportFrame, readContext, logProcess
   });
   const preferences = createUiPreferencesStore({ windowTarget, onError: (error) =>
     logProcess("warning", "persistence", "UI preferences unavailable; using this window only", { error }) });

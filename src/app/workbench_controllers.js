@@ -117,6 +117,7 @@ export function createWorkbenchControllers({ state, getElements, services, route
       readCompareViewSessions: () => services.compareViewSessions, sideOf }),
     onBackendReplacement: refreshMountedBackend
   });
+  actions.readCommittedViewportFrame = presentation.readCommittedViewportFrame;
   const rendererPreference = createRendererPreference({
     readUrl: () => getElements().rendererSelect?.ownerDocument.location.search || "",
     readControl: () => getElements().rendererSelect,

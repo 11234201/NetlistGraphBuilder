@@ -154,8 +154,9 @@ test("Compare candidate failures preserve live state and log the original error 
 test("old Compare searches cannot commit after a newer selection, pair or document", () => {
   for (const change of [
     f => f.bridge.dispatch("left", { type: "selection.set", objectRef: f.bridge.objectRef("left", "cell", "same") }),
-    f => f.bridge.dispatch("left", { type: "viewport.set", viewport: { x: 999, y: 0, scale: 1 } }),
     f => f.bridge.dispatch("left", { type: "focus.add", objectRef: f.bridge.objectRef("left", "cell", "same") }),
+    f => f.bridge.dispatch("left", { type: "view.depths.set", faninDepth: 6, fanoutDepth: 5 }),
+    f => f.bridge.dispatch("left", { type: "overrides.set", overrides: { nodePositions: new Map([["cell:same", { x: 30, y: 40 }]]) } }),
     f => f.bridge.setActiveSide("left"),
     f => { f.state.compare.selectionSynchronized = false; },
     f => { f.state.compare.rightModuleName = "replacement"; },

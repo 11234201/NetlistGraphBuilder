@@ -91,8 +91,10 @@ node --test tests/unit/focused-tree-blocks.test.js tests/unit/anchor_layered_foc
 
 契约：工作区边界，以及 [设计规范](DESIGN_SPEC.md) 的“搜索定位”“Compare 作用域”。失败由导航边界记录 `operation=search.compare.navigate`、`code=search.compare.failed`，带 side/request/document；已挂载后的展示异常归渲染边界。正常无匹配、取消和过期结果不记 error。
 
+Focused 搜索的新图已显示但 Back 无法移除新 root，先核对 canonical roots、history entry 与已挂载 graph 是否一致。候选安装会先提交新的 camera/frame；纯相机或 ResizeObserver 重投影不应使导航过期。导航有效性比较实质 query、depth、focus、path、selection 与不可变 overrides/policy 身份，不能用 raw viewport/revision，也不能把 Map 当普通 JSON 签名。`prepareWorkspaceCandidate.install` 在改动 DOM/camera 前检查 `pathCurrent`，接受后在同一同步提交中发布对应 query；`commitPath` 不能再次静默跳过。门前真正过期正常取消且保留旧图，不记 error。
+
 ```sh
-node --test tests/unit/compare_search_boundaries.test.js tests/unit/compare_search_navigation.test.js
+node --test tests/unit/compare_search_boundaries.test.js tests/unit/compare_search_navigation.test.js tests/unit/compare_search_viewport_commit.test.js
 ```
 
 ### import-lifecycle
@@ -115,8 +117,14 @@ node --test tests/unit/import-requests.test.js tests/unit/quick-input-controller
 
 契约：工作区与 Render 边界、Skill 的状态/产物隔离及渐进渲染。挂载失败由 `reportWorkspaceRenderFailure` 记录 `render.mount`/`render.mount-failed`；provider 失败为 `layout.provider`/`layout.provider-failed`。取消和旧任务回调不挂到新画布，不能为诊断改变降级策略。
 
+冷 Scene 性能检查须分别统计完整 paint bounds、Display、索引与实际 SVG，使用全新 Scene，不能以缓存产物代替首次构建。物理导线编译保持原生 flatMap/map 的稀疏数组、回调顺序和异常传播语义，公开 SVG/Display/snapshot 仍为普通数据记录。相关回归包含 signed 几何、标签/junction、文字度量和回调异常，不能为减少分配跳过完整呈现度量或把坏 segments 变成成功空图；本轮收尾不引入记录类或索引算法优化。
+
+挂载后 `MutationObserver → capture → snapshot` 重复读取容器矩形时，检查 `workspace_presentation.js` 的已提交参考与 `canvas_resize_controller.js` 的 childList 捕获。只有 DOM、Host identity 与 canonical frame 值均匹配才复用尺寸；不要比较 SVG Float32 viewBox 来判断参考有效。首次、legacy/pending Fit、零尺寸或不匹配挂载保留测量，真实 ResizeObserver 与显式 refresh 继续测量。该元数据仅随挂载存活并参与事务回滚，不新增存档字段。读取失败由 `workbench_viewport_bridge.js` 以 `viewport.resize.capture` / `viewport.capture-failed` 保留原异常；去重限于同一 mount、文档版本、view/side/session 的连续失败，成功读取后重新开始，不能吞掉其它文档或侧的诊断。
+
 ```sh
 node --test tests/unit/render-generation.test.js tests/unit/workbench-lifecycle.test.js
+node --test tests/unit/wire_scene_compilation.test.js tests/unit/netlist_caption_metrics.test.js
+node --test tests/unit/workspace_mount_capture.test.js tests/unit/canvas-resize-controller.test.js tests/unit/workbench-viewport-bridge.test.js tests/unit/workspace_viewport_commit.test.js tests/unit/workspace_svg_transaction.test.js
 ```
 
 ### history-restore
@@ -151,7 +159,7 @@ node --test tests/unit/process-log.test.js tests/unit/process-log-controller.tes
 | golden-export | `src/app/golden_controller.js` | `createGoldenController` | `tests/unit/golden_export_controller.test.js`, `tests/unit/config_export_logging.test.js`, `tests/unit/workbench-lifecycle.test.js` |
 | golden-export | `src/app/remote_layout_commands.js` | `createLayoutCommands` | `tests/unit/remote_golden_commands.test.js`, `tests/unit/remote_workbench.test.js` |
 | compare-search | `src/app/workbench_search_scope.js` | `createWorkbenchSearchScope` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js` |
-| compare-search | `src/app/compare_search_navigation.js` | `createCompareSearchNavigation` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js` |
+| compare-search | `src/app/compare_search_navigation.js` | `createCompareSearchNavigation` | `tests/unit/compare_search_boundaries.test.js`, `tests/unit/compare_search_navigation.test.js`, `tests/unit/compare_search_viewport_commit.test.js` |
 | import-lifecycle | `src/application/import_requests.js` | `createImportRequests` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
 | import-lifecycle | `src/app/workbench_input_bindings.js` | `bindWorkbenchInput` | `tests/unit/import-requests.test.js`, `tests/unit/quick-input-controller.test.js` |
 | liberty-stream | `src/domains/netlist/liberty_source.js` | `readLibertySource` | `tests/unit/liberty_stream_import.test.js`, `tests/unit/liberty_input_lifecycle.test.js` |

@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { viewportMapping, expectViewportMapping } from "./viewport_mapping_helpers.mjs";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
@@ -166,10 +167,11 @@ try {
       await test("selection sync independently centers the matching side", async () => {
         await settings(page, { selection: false });
         await click(page, "#fitButton");
-        const left = await page.locator("#leftSchematicMount .schematic-content").getAttribute("transform");
+        const left = await viewportMapping(page.locator("#leftSchematicMount"));
         await search(page, "shared", "right");
         await expectCentered(page, "right", "cell:shared");
-        assert.equal(await page.locator("#leftSchematicMount .schematic-content").getAttribute("transform"), left);
+        expectViewportMapping(await viewportMapping(page.locator("#leftSchematicMount")), left,
+          "Independent search preserves the peer viewport");
         await settings(page, { selection: true });
         await click(page, "#fitButton");
         await search(page, "shared", "right", "instance", true);

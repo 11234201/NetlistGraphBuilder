@@ -87,9 +87,7 @@ async function expectMux(canvas, instance, net, side) {
 
 async function screenshot(page, fileName) {
   if (!screenshotDir) return;
-  const navigator = page.locator("#toggleNavigatorButton");
-  if (await navigator.getAttribute("aria-expanded") === "true") await navigator.click();
-  await page.locator("#fitButton").click();
+  // Optional artifacts capture the current state without adding UI/history operations.
   await page.mouse.move(8, 8);
   await page.screenshot({ path: join(screenshotDir, `${fileName}.png`), animations: "disabled" });
 }

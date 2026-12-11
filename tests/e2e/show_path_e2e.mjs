@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
+import { viewportMapping, expectViewportMapping } from "./viewport_mapping_helpers.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -350,7 +351,7 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.mouse.move(panPoint.x + 65, panPoint.y + 25); await page.mouse.up();
     await page.waitForFunction((transform) => document.querySelector("#leftSchematicMount .schematic-content").getAttribute("transform") !== transform, beforePan);
     const leftBeforeBoundaryLocate = await leftContent.getAttribute("transform");
-    const rightBeforeBoundaryLocate = await page.locator("#rightSchematicMount .schematic-content").getAttribute("transform");
+    const rightBeforeBoundaryLocate = await viewportMapping(page.locator("#rightSchematicMount"));
     const rightSelectionBeforeBoundaryLocate = await page.locator("#rightSchematicMount .node.is-selected").evaluateAll((nodes) => nodes.map((node) => node.dataset.nodeId));
     assert.ok(await page.locator('#leftSchematicMount [data-node-id^="path-input:"]').count(), "The path contains a synthetic side-input boundary");
     await action("tab-boundaries").click();
@@ -361,7 +362,8 @@ await runBrowserTest(async ({ browser, url }) => {
       "Locating a synthetic Compare boundary must actually move the owning viewport");
     assert.deepEqual(await page.locator("#leftSchematicMount .node.is-selected").evaluateAll((nodes) => nodes.map((node) => node.dataset.nodeId)), ["cell:g2"],
       "A synthetic boundary must not replace the real selection with a nonexistent port");
-    assert.equal(await page.locator("#rightSchematicMount .schematic-content").getAttribute("transform"), rightBeforeBoundaryLocate);
+    expectViewportMapping(await viewportMapping(page.locator("#rightSchematicMount")), rightBeforeBoundaryLocate,
+      "Locating a synthetic Compare boundary preserves the peer viewport");
     assert.deepEqual(await page.locator("#rightSchematicMount .node.is-selected").evaluateAll((nodes) => nodes.map((node) => node.dataset.nodeId)), rightSelectionBeforeBoundaryLocate);
     await page.reload(); await page.locator('#rightSchematicMount [data-node-id="cell:g3"]').waitFor();
     assert.equal(await page.locator('#leftSchematicMount [data-node-id="cell:isolated"]').count(), 0);

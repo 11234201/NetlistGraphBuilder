@@ -29,33 +29,101 @@ function waitForBackend(page, backend) {
 }
 
 async function setScale(page, scale, detail) {
-  await page.evaluate(async ({ mount, scale }) => {
+  const previousPaint = await page.evaluate(async ({ mount, scale }) => {
     const { getViewportHost } = await import("/src/ui/viewport_host.js");
     const host = getViewportHost(document.querySelector(mount));
-    const origin = host.sceneToScreen(0, 0), unit = host.sceneToScreen(1, 0);
+    const span = 1024;
+    const origin = host.sceneToScreen(0, 0), unit = host.sceneToScreen(span, 0);
+    const actualScale = Math.hypot(unit.x - origin.x, unit.y - origin.y) / span;
     window.canvasText = [];
-    host.setTransform({ x: 0, y: 0, scale: host.getTransform().scale * scale / (unit.x - origin.x) });
+    const previousPaint = window.canvasPaintSequence;
+    host.setTransform({ x: 0, y: 0, scale: host.getTransform().scale * scale / actualScale });
+    return previousPaint;
   }, { mount, scale });
-  await page.waitForFunction(({ mount, detail }) => {
+  await page.waitForFunction(({ mount, detail, previousPaint }) => {
     const info = document.querySelector(mount).__ngbViewportInspect();
-    return !info.painting && info.detail === detail;
-  }, { mount, detail });
+    return !info.painting && info.detail === detail && window.canvasPaintSequence > previousPaint;
+  }, { mount, detail, previousPaint });
   return page.evaluate(() => window.canvasText);
+}
+
+async function overviewSvgParity(browser, url, canvasPage, canvasLabels, errors) {
+  await canvasPage.waitForFunction(() => JSON.parse(sessionStorage.getItem("netlistGraphBuilder.session.v2"))?.sourceLabel === "canvas_lod.v");
+  const reference = await canvasPage.evaluate(async mount => {
+    const { getViewportHost } = await import("/src/ui/viewport_host.js");
+    const { createViewportFrame } = await import("/src/foundation/viewport_frame.js");
+    const host = getViewportHost(document.querySelector(mount));
+    const origin = host.sceneToScreen(0, 0), unit = host.sceneToScreen(1024, 0);
+    const snapshot = JSON.parse(sessionStorage.getItem("netlistGraphBuilder.session.v2"));
+    return { scale: Math.hypot(unit.x - origin.x, unit.y - origin.y) / 1024,
+      snapshot: { ...snapshot, transform: host.getTransform(), viewportFrame: createViewportFrame(host.getContentBounds(), host.getViewportRect()) } };
+  }, mount);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.25 });
+  page.on("pageerror", error => errors.push(error.message));
+  try {
+    // Restore the camera through the real archive boundary so application LOD
+    // classes are applied; setting the SVG host alone does not update them.
+    await page.addInitScript(snapshot => {
+      if (location.protocol === "http:" || location.protocol === "https:") {
+        sessionStorage.setItem("netlistGraphBuilder.session.v2", JSON.stringify(snapshot));
+      }
+    }, reference.snapshot);
+    const entry = new URL(url);
+    entry.searchParams.set("renderer", "svg");
+    await page.goto(entry.href);
+    await page.locator("#statusBar").filter({ hasText: "Loaded canvas_lod.v" }).waitFor();
+    await waitForBackend(page, "svg");
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const visible = await page.locator(mount).evaluate(element => {
+      const box = element.getBoundingClientRect();
+      const matrix = element.querySelector(".schematic-content").getScreenCTM();
+      const labels = [...element.querySelectorAll("text")].filter(text => {
+        const style = getComputedStyle(text), rect = text.getBoundingClientRect();
+        return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0 && rect.width > 0 && rect.height > 0 &&
+          rect.right > box.left && rect.left < box.right && rect.bottom > box.top && rect.top < box.bottom;
+      }).map(text => text.textContent.trim()).filter(Boolean).sort();
+      return { labels, scale: Math.hypot(matrix.a, matrix.b), overview: element.classList.contains("is-overview"),
+        lowDetail: element.classList.contains("is-low-detail") };
+    });
+    assert.ok(visible.overview && visible.lowDetail, "Restored SVG uses its actual overview CSS policy");
+    assert.ok(Math.abs(visible.scale / reference.scale - 1) <= 1e-6, "SVG and Canvas overview use the same actual CSS magnification");
+    assert.deepEqual(visible.labels, canvasLabels, "SVG and Canvas overview retain the same primary port labels and hide all secondary text");
+    return { labels: visible.labels, canvasScale: reference.scale, svgScale: visible.scale };
+  } finally { await page.close(); }
 }
 
 const report = await runBrowserTest(async ({ browser, url }) => {
   const dprMatrix = [];
+  let overviewParity;
   for (const deviceScaleFactor of [1, 1.25, 1.5, 2]) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor });
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.addInitScript(() => {
       window.canvasText = [];
+      window.canvasPaintSequence = 0;
+      const textByCanvas = new WeakMap();
       const prototype = CanvasRenderingContext2D.prototype;
       const fillText = prototype.fillText;
+      const clearRect = prototype.clearRect;
+      const drawImage = prototype.drawImage;
+      prototype.clearRect = function (x, y, width, height) {
+        if (x === 0 && y === 0 && width >= this.canvas.width && height >= this.canvas.height) textByCanvas.set(this.canvas, []);
+        return clearRect.call(this, x, y, width, height);
+      };
       prototype.fillText = function (text, ...coordinates) {
-        if (window.canvasText.length < 200) window.canvasText.push(String(text));
+        let texts = textByCanvas.get(this.canvas);
+        if (!texts) textByCanvas.set(this.canvas, texts = []);
+        if (texts.length < 200) texts.push(String(text));
         return fillText.call(this, text, ...coordinates);
+      };
+      prototype.drawImage = function (image, ...coordinates) {
+        const result = drawImage.call(this, image, ...coordinates);
+        if (this.canvas.classList.contains("schematic-canvas-base") && image instanceof HTMLCanvasElement) {
+          window.canvasText = [...(textByCanvas.get(image) || [])];
+          window.canvasPaintSequence++;
+        }
+        return result;
       };
     });
     await load(page, url, "canvas");
@@ -74,9 +142,11 @@ const report = await runBrowserTest(async ({ browser, url }) => {
 
     if (deviceScaleFactor === 1.25) {
       const overview = await setScale(page, 0.15, "overview");
+      const overviewLabels = [...overview].sort();
+      assert.deepEqual(overviewLabels, ["a", "b", "other", "y"], "Overview retains exactly the primary port names");
+      overviewParity = await overviewSvgParity(browser, url, page, overviewLabels, errors);
       const middle = await setScale(page, 0.45, "middle");
       const full = await setScale(page, 1, "full");
-      assert.deepEqual(overview, []);
       assert.ok(middle.length > 0 && full.length > middle.length, "full detail must restore secondary labels");
       if (!await page.locator("#navigatorPanel").isVisible()) await page.locator("#toggleNavigatorButton").click();
       await page.locator('[data-nav-tab="hierarchy"]').click();
@@ -140,7 +210,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.ok(failure.error.stack);
   assert.deepEqual(errors, []);
   await page.close();
-  return { dprMatrix, releasedReloads: 5, missingContext: failure.code };
+  return { dprMatrix, overviewParity, releasedReloads: 5, missingContext: failure.code };
 }, { root, chromium, executablePath: process.env.NGB_CHROME });
 
 console.log(JSON.stringify(report));

@@ -7,13 +7,23 @@ import { errorMessage, readErrorField } from "../foundation/log_details.js";
 export function createCompareSearchNavigation({ scope, readBridge, select, clearSelection, rebuild,
   commitFocus, updateControls, setStatus, logProcess, hideResults }) {
   let requestId = 0, pending;
+  const immutableIds = new WeakMap();
+  let nextImmutableId = 1;
+  const identity = value => {
+    if (!value || typeof value !== "object") return value;
+    if (!immutableIds.has(value)) immutableIds.set(value, nextImmutableId++);
+    return immutableIds.get(value);
+  };
   function navigationKey(context) {
     return JSON.stringify([context.version, context.outputName, context.syncRoots,
       context.activeSide, context.syncSelection, context.syncViewport,
       ...["left", "right"].map((side) => {
         const session = readBridge().readState(side);
-        return [session.viewMode, session.focusedRootRefs, session.activeFocusedRootRef,
-          session.showPath, session.selectedObjectRef, session.viewport];
+        // A staged mount reframes the live camera before publishing its roots.
+        // Camera/reference changes are presentation, not a superseding query.
+        return [session.viewMode, session.coneDepth, session.faninDepth, session.fanoutDepth,
+          session.focusedRootRefs, session.activeFocusedRootRef, session.showPath,
+          session.selectedObjectRef, identity(session.overrides), identity(session.layoutPolicy), identity(session.presentationPolicy)];
       })]);
   }
   function handle(result, add = false) {
@@ -87,7 +97,9 @@ export function createCompareSearchNavigation({ scope, readBridge, select, clear
         rebuild(callbacks) {
           rebuild({ ...callbacks, focusCandidate: candidate.focusCandidate, signal: controller.signal,
             pathCurrent: current, commitPath() {
-              if (!current()) return;
+              // The workspace installer checks pathCurrent before its atomic
+              // install. This callback must commit the same accepted candidate;
+              // silently dropping it would publish a graph with the old query.
               candidate.commit(); commitFocus(); committed = true;
               expectedKey = navigationKey(scope.snapshot());
             }, onCommitted: callbacks.onRendered });

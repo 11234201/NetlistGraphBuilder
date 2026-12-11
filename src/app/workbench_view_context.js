@@ -6,6 +6,7 @@ export function readWorkbenchViewContext(state, elements, domainWorkbench) {
       { id: "right", mount: elements.rightMount, viewport: state.compare.transforms.right }
     ],
     readContext: () => ({
+      documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
       compareActive: state.compare.active, selectedSide: state.compare.selectedSide,
       moduleLabel: elements.moduleHierarchyCurrent.textContent || state.currentModule?.displayName || "Workspace",
       sourceLabel: state.currentSourceLabel || "Sample", viewMode: state.graph?.view?.mode || state.viewMode,

@@ -126,8 +126,11 @@ await runBrowserTest(async ({ browser, url }) => {
   await closeReport();
   await verifySvg();
 
+  // Applying a derived graph preserves the reading camera. Fit explicitly
+  // before exercising a pointer target in the newly added right branch.
+  await page.locator("#fitButton").click();
   const rightLeaf = drawing.locator('[data-kind="cell"][data-label="gate0"][data-node-id*="u_right"]');
-  await rightLeaf.locator(".node-shape").click({ force: true });
+  await rightLeaf.locator(".node-shape").click();
   await page.locator('#selectionDetails [data-inspector-action="open-in-module"]').click();
   await page.waitForFunction(() => document.querySelector("#workspaceTitle").textContent.includes("leaf"));
   await drawing.locator('[data-node-id="cell:gate0"].is-selected').waitFor();
@@ -226,10 +229,11 @@ await runBrowserTest(async ({ browser, url }) => {
   await add("top/yr", "ends");
   await apply();
   await closeReport();
+  await page.locator("#fitButton").click();
   const peer = leftCompare.locator('[data-node-id="cell:u_mid"]');
   await peer.waitFor();
   await leftCompare.evaluate(mount => { window.leftBeforePathNavigation = mount.firstElementChild; });
-  await rightCompare.locator('[data-kind="cell"][data-label="gate0"][data-node-id*="u_right"] .node-shape').click({ force: true });
+  await rightCompare.locator('[data-kind="cell"][data-label="gate0"][data-node-id*="u_right"] .node-shape').click();
   await page.locator('#selectionDetails [data-inspector-action="open-in-module"]').click();
   await rightCompare.locator('[data-node-id="cell:gate0"].is-selected').waitFor();
   assert.match(await page.locator("#selectionDetails").innerText(), /u_right.*u_mid.*u_leaf/s);

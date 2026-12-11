@@ -1,4 +1,5 @@
 import { getViewportHost } from "../ui/viewport_host.js";
+import { sameViewportFrames } from "../foundation/viewport_frame.js";
 import { createWorkspaceCanvasBackend } from "./workspace_canvas_backend.js";
 import { prepareSvgWorkspace, prepareWorkspaceCandidate } from "./workspace_candidate_render.js";
 import { prepareWorkspaceViewport } from "./workspace_viewport.js";
@@ -10,6 +11,15 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
   function hasMounted(target) {
     const record = committed.get(target);
     return Boolean(record?.element && target.firstElementChild === record.element);
+  }
+
+  function readCommittedViewportFrame(target, identity) {
+    const record = committed.get(target);
+    if (!hasMounted(target) || !record.viewportFrame) return null;
+    const host = getViewportHost(target);
+    if (record.viewportHost !== host || record.viewportIdentity !== identity || host.getMountIdentity?.() !== identity) return null;
+    const current = readViewportData(target);
+    return current.isDisplayed && sameViewportFrames(record.viewportFrame, current.viewportFrame) ? current.viewportFrame : null;
   }
 
   function preserveViewportMetadata(target) {
@@ -47,7 +57,7 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
     const calculate = () => prepareWorkspaceViewport(readViewportData(target), workspace, target.getBoundingClientRect());
     const initial = calculate();
     if (!initial) return null;
-    let current, previous, changed = false;
+    let current, previous, referenceBefore, referenceAfter, changed = false;
     return { ...initial,
       preflight() {
         previous = readViewportData(target);
@@ -58,11 +68,19 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
         if (!current) return;
         changed = true;
         commitViewportData(target, current.viewport, current.viewportFrame);
-        getViewportHost(target)?.setTransform(current.viewport);
+        const host = getViewportHost(target);
+        host?.setTransform(current.viewport);
+        if (hasMounted(target)) {
+          referenceBefore = committed.get(target);
+          referenceAfter = { ...referenceBefore, viewportHost: host, viewportIdentity: host?.getMountIdentity?.(),
+            viewportFrame: readViewportData(target).viewportFrame };
+          committed.set(target, referenceAfter);
+        }
       },
       rollback() {
         if (!changed) return;
         commitViewportData(target, previous.transform, previous.viewportFrame, { restore: true });
+        if (referenceAfter && committed.get(target) === referenceAfter) committed.set(target, referenceBefore);
         changed = false;
       }
     };
@@ -128,7 +146,7 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
   }
 
   return Object.freeze({
-    stage, markSvg, prepareViewport, release: canvas.release,
+    stage, markSvg, prepareViewport, readCommittedViewportFrame, release: canvas.release,
     shouldStage: (target, workspace, preference) => hasMounted(target) || canvas.hasCanvas(target) || canvas.usesCanvas(workspace, preference),
     needsBackend: ({ target, workspace }, preference) => canvas.hasCanvas(target) !== canvas.usesCanvas(workspace, preference),
     isMounted(target, graph) {

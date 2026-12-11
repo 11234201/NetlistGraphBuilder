@@ -198,11 +198,27 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.locator("#compareButton").click();
   const left = page.locator("#leftSchematicMount");
   const leftSplit = left.locator(`[data-node-id='bus-split:${JSON.stringify(["cell:u5", "Y"])}']`);
-  await leftSplit.getByText("[0]", { exact: true }).waitFor();
+  await leftSplit.locator(".bus-adapter-hit").waitFor();
   await page.locator("#fitButton").click();
   await leftSplit.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 }, timeout: 5000 });
   await checkSplitMapping();
   assert.match(await busInspector.locator(".inspector-object-scope").innerText(), /^A · Compare/);
+  // Split's bit labels are secondary detail. Zoom at the selected adapter
+  // through the real wheel workflow before testing its label hit target.
+  if (await left.evaluate(element => {
+    const matrix = element.querySelector(".schematic-content").getScreenCTM();
+    return Math.hypot(matrix.a, matrix.b) < 0.65;
+  })) {
+    const adapter = await leftSplit.locator(".bus-adapter-hit").boundingBox();
+    assert.ok(adapter);
+    await page.mouse.move(adapter.x + adapter.width / 2, adapter.y + adapter.height / 2);
+    await page.mouse.wheel(0, -600);
+    await page.waitForFunction(() => {
+      const element = document.getElementById("leftSchematicMount");
+      const matrix = element.querySelector(".schematic-content").getScreenCTM();
+      return !element.closest(".compare-side").classList.contains("is-low-detail") && Math.hypot(matrix.a, matrix.b) >= 0.65;
+    });
+  }
   await leftSplit.getByText("[0]", { exact: true }).click({ timeout: 5000 });
   await checkBitSelection(0, /\bq2_reg\b/, /\bu3\b/, left);
   const right = page.locator("#rightSchematicMount");
