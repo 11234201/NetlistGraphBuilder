@@ -31,19 +31,21 @@ const work = join(output, "host_work"); await mkdir(work);
 const child = spawn("stdbuf", ["-oL", binary, "-Q", "-T", "-m", plugin, "-c", join(root, "examples/yosys_adapter/cpp_plugin/tests/host.tcl")], {
   cwd: work, env: { ...process.env, NGB_PROVIDER_TOKEN: secret, TMPDIR: work }, stdio: ["pipe", "pipe", "pipe"]
 });
-let stdout = "", stderr = "", buffer = "", exited = false;
+let stdout = "", stderr = "", buffer = "", exited = false, credentialLeak = false, stdoutTail = "", stderrTail = "";
 const rows = []; let serial = 0;
 child.stdout.on("data", part => {
-  stdout = (stdout + part).slice(-1048576); buffer += part;
+  const text = part.toString(); credentialLeak ||= (stdoutTail + text).includes(secret); stdoutTail = (stdoutTail + text).slice(-(secret.length - 1));
+  stdout = (stdout + text).slice(-1048576); buffer += text;
   let end;
   while ((end = buffer.indexOf("\n")) !== -1) { rows.push(buffer.slice(0, end)); buffer = buffer.slice(end + 1); }
 });
-child.stderr.on("data", part => { stderr = (stderr + part).slice(-1048576); });
+child.stderr.on("data", part => { const text = part.toString(); credentialLeak ||= (stderrTail + text).includes(secret); stderrTail = (stderrTail + text).slice(-(secret.length - 1)); stderr = (stderr + text).slice(-1048576); });
+child.stdin.on("error", error => { stderr = (stderr + error.message).slice(-1048576); });
 child.on("error", error => { stderr += error.message; });
-const closed = new Promise(resolve => child.once("close", () => { exited = true; resolve(); }));
+const closed = new Promise(resolve => child.once("close", (code, signal) => { exited = true; resolve({ code, signal }); }));
 async function until(read, label, timeout = 30000) {
   const end = Date.now() + timeout;
-  while (Date.now() < end) { const result = await read(); if (result) return result; if (exited) throw new Error("Yosys exited: " + label); await sleep(10); }
+  while (Date.now() < end) { if (eventStream?.error) throw eventStream.error; const result = await read(); if (result) return result; if (exited) throw new Error("Yosys exited: " + label); await sleep(10); }
   throw new Error("Timed out: " + label);
 }
 async function command(text, { failed = false, wait = true } = {}) {
@@ -56,7 +58,7 @@ async function command(text, { failed = false, wait = true } = {}) {
   return wait ? finish() : { finish };
 }
 function quoted(value) { assert.ok(!/[\n\r\0]/.test(value)); return '"' + value.replaceAll("\\", "\\\\").replaceAll('"', '\\"') + '"'; }
-let url, eventStream, browserResult;
+let url, eventStream, browserResult, failure;
 const evidence = { environment: { binary, plugin, node: process.version }, stages: [] };
 const scope = (revision, moduleName = "adapter_top") => ({ designId: "yosys-design", revision, rootModuleName: moduleName, moduleName, occurrencePath: [] });
 async function ask(method, params, allowError = false) {
@@ -65,7 +67,7 @@ async function ask(method, params, allowError = false) {
   const id = ++serial;
   const response = await fetch(url + "/rpc", { method: "POST", headers: { authorization: "Bearer " + secret, "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }), signal: AbortSignal.timeout(30000) });
-  assert.equal(response.status, 200);
+  if (response.status !== 200) { const error = new Error("Provider HTTP status " + response.status); error.httpStatus = response.status; throw error; }
   const dto = (extension ? normalizeSnapshotExtensionResponse : normalizeProviderResponse)(method, await response.json());
   assert.equal(dto.id, id);
   if (!allowError) assert.ok(!dto.error, JSON.stringify(dto.error));
@@ -73,19 +75,21 @@ async function ask(method, params, allowError = false) {
 }
 const graph = (revision, moduleName = "adapter_top") => ask("design.getModuleGraph", { ...scope(revision, moduleName), includeLeafCells: true });
 function subscribe(last = "0") {
-  const events = []; let stream, frame = "";
+  const events = []; let stream, frame = "", error;
   const req = request(url + "/events", { headers: { authorization: "Bearer " + secret, "last-event-id": last } });
   const opened = new Promise((resolve, reject) => {
-    req.once("error", reject); req.once("response", response => {
+    req.once("error", failure => { error = failure; reject(failure); }); req.once("response", response => {
+      req.setTimeout(0);
       stream = response; if (response.statusCode !== 200) { response.resume(); reject(new Error("SSE " + response.statusCode)); return; }
-      response.setEncoding("utf8"); response.on("error", () => {});
+      response.setEncoding("utf8"); response.on("error", failure => { error = failure; });
       response.on("data", part => { frame += part; let end; while ((end = frame.indexOf("\n\n")) !== -1) {
         const row = frame.slice(0, end); frame = frame.slice(end + 2); const data = /^data: (.*)$/m.exec(row);
-        if (data) events.push(normalizeProviderEvent(JSON.parse(data[1])));
+        if (data) { try { events.push(normalizeProviderEvent(JSON.parse(data[1]))); } catch (failure) { error = failure; req.destroy(); } }
       }}); resolve();
     }); req.end();
   });
-  return { events, opened, close() { stream?.destroy(); req.destroy(); } };
+  req.setTimeout(15000, () => req.destroy(new Error("Provider SSE opening timed out")));
+  return { events, opened, get error() { return error; }, close() { stream?.destroy(); req.destroy(); } };
 }
 
 try {
@@ -165,19 +169,41 @@ try {
     from: snapScope(1), to: snapScope(5), cellMapping: mapping.mapping });
   assert.deepEqual(compared.mapping.diagnostics, []); assert.equal(compared.mapping.source, "provider");
   assert.deepEqual(await graph(1), top, "Historical immutable graph survives optimization");
-  const pendingConcurrent = Promise.all(Array.from({ length: 50 }, async () => {
-    try { return await ask("design.getModuleGraph", { ...scope(5), includeLeafCells: true }, true); }
-    catch (error) { if (error.cause?.code === "ECONNRESET" || /fetch failed|503/.test(error.message)) return { boundedTransportRejection: true }; throw error; }
+  let publishing = true;
+  const pendingConcurrent = Promise.all(Array.from({ length: 50 }, async (_, worker) => {
+    const summary = { requests: 0, graph: 0, trace: 0, successes: 0, busy: 0, http503: 0, boundedSocketRejection: 0 };
+    const deadline = Date.now() + 60000;
+    while (publishing || summary.requests === 0) {
+      assert.ok(Date.now() < deadline, "Concurrent query worker deadline");
+      const tracing = (worker + summary.requests) % 2 === 1; ++summary.requests; ++summary[tracing ? "trace" : "graph"];
+      try {
+        const dto = tracing ? await ask("design.traceSubgraph", { ...scope(5), queryKind: "cone", roots: [ref("u_left")], faninDepth: 1, fanoutDepth: 1,
+          crossHierarchy: true, maxNodes: 100, requestId: `stress:${worker}:${summary.requests}` }, true) :
+          await ask("design.getModuleGraph", { ...scope(5), includeLeafCells: true }, true);
+        assert.ok(dto.result || dto.error?.data?.code === "PROVIDER_BUSY", JSON.stringify(dto.error));
+        ++summary[dto.result ? "successes" : "busy"];
+      } catch (error) {
+        if (error.httpStatus === 503) ++summary.http503;
+        else if (["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"].includes(error.cause?.code || error.code)) ++summary.boundedSocketRejection;
+        else throw error;
+      }
+      await sleep(5);
+    }
+    return summary;
   }));
-  for (let index = 0; index < 20; index++) await command("ngb_provider_publish -source-pass stress");
+  void pendingConcurrent.catch(() => {}); // Failure may arrive while the owner publication is still awaited.
+  try { for (let index = 0; index < 20; index++) await command("ngb_provider_publish -source-pass stress"); }
+  finally { publishing = false; }
   const concurrent = await pendingConcurrent;
-  for (const dto of concurrent) assert.ok(dto.result || dto.boundedTransportRejection || dto.error?.data?.code === "PROVIDER_BUSY");
+  assert.ok(concurrent.every(summary => summary.requests > 0));
+  assert.ok(concurrent.some(summary => summary.graph > 0) && concurrent.some(summary => summary.trace > 0));
   assert.equal((await ask("design.getInfo", {})).sourceRevision, 25);
   for (const headers of [{}, { authorization: "Bearer incorrect-private-token" }]) assert.equal((await fetch(url + "/rpc", { method: "POST", headers, body: "{}" })).status, 401);
   const malformed = await fetch(url + "/rpc", { method: "POST", headers: { authorization: "Bearer " + secret, "content-type": "application/json" }, body: "{" });
   assert.equal((await malformed.json()).error.code, -32700);
-  assert.deepEqual(await readdir(work), [], "Plugin never exports temporary netlists or JSON");
-  evidence.stages.push({ name: "real passes, immutable snapshots, mapping, SSE and bounded concurrency", revisions: 25, concurrent: concurrent.length, mappingGroups: mapping.mapping.groups.length });
+  assert.deepEqual(await readdir(work), [], "No temporary exports remain in the isolated host directory");
+  evidence.stages.push({ name: "real passes, immutable snapshots, mapping, SSE and bounded concurrency", revisions: 25, workers: concurrent.length,
+    concurrent, mappingGroups: mapping.mapping.groups.length, finalHostDirectoryFiles: 0, zeroExportEvidence: "Main-thread extractor has no writer or Pass invocation; final directory is empty" });
   if (process.env.NGB_YOSYS_BROWSER === "1") {
     const { browserEvidence } = await import("./browser_e2e.mjs");
     browserResult = await browserEvidence({ root, output, url, secret, command, fromRevision: 1, toRevision: 5 }); evidence.browser = browserResult;
@@ -191,17 +217,32 @@ try {
   } else {
     await command("ngb_provider_status"); await command("ngb_provider_stop"); await command("ngb_provider_stop");
   }
-  assert.ok(!stdout.includes(secret) && !stderr.includes(secret), "Owner diagnostics redact caller-controlled token values");
-  assert.ok(!stdout.includes(secret) && !stderr.includes(secret), "Owner diagnostics redact credentials");
+  assert.ok(!credentialLeak, "Owner diagnostics redact credentials, including caller-controlled token IDs and all output chunks");
   evidence.status = "passed";
 } catch (error) {
-  evidence.status = "failed"; evidence.failure = { name: error.name, message: error.message, stack: error.stack }; throw error;
+  failure = error; evidence.status = "failed";
 } finally {
   eventStream?.close();
-  child.stdin.end("quit\n");
-  const timer = setTimeout(() => child.kill("SIGKILL"), 5000); await closed; clearTimeout(timer);
+  if (!exited && !child.stdin.destroyed) child.stdin.end("quit\n");
+  let forced = false, outcome;
+  const timer = setTimeout(() => { forced = true; child.kill("SIGKILL"); }, 10000);
+  try { outcome = await closed; } finally { clearTimeout(timer); }
+  evidence.shutdown = { ...outcome, forced };
+  if (forced || outcome.code !== 0 || outcome.signal !== null) {
+    const cleanupError = new Error("Yosys host did not shut down cleanly");
+    failure = failure ? new AggregateError([failure, cleanupError], "Yosys acceptance and cleanup failed") : cleanupError;
+    evidence.status = "failed";
+  }
+  if (credentialLeak) {
+    const leakError = new Error("Credential appeared in a host output chunk");
+    failure = failure ? new AggregateError([failure, leakError], "Yosys acceptance diagnostic validation failed") : leakError;
+    evidence.status = "failed";
+  }
+  if (failure) evidence.failure = { name: failure.name, message: String(failure.message).replaceAll(secret, "[redacted]"), stack: String(failure.stack).replaceAll(secret, "[redacted]"),
+    ...(failure instanceof AggregateError && { causes: failure.errors.map(error => ({ name: error.name, message: String(error.message).replaceAll(secret, "[redacted]") })) }) };
   // Host source is public fixture, but credential leakage must still fail before persistence.
   await writeFile(join(output, "host.log"), stdout.replaceAll(secret, "[redacted]") + stderr.replaceAll(secret, "[redacted]"));
   await writeFile(join(output, "acceptance.json"), JSON.stringify(evidence, null, 2));
   console.log(JSON.stringify({ event: "yosys-cpp-acceptance", status: evidence.status, output, browser: browserResult }));
 }
+if (failure) throw failure;

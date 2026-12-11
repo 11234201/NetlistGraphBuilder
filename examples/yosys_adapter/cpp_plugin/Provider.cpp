@@ -146,9 +146,12 @@ Json ErrorResponse(const Json& id, int code, const char* message, const std::str
     return Json::Object{{"jsonrpc", "2.0"}, {"id", id}, {"error", error}};
 }
 int ErrorCode(const std::string& symbol) {
-    static const std::map<std::string, int> codes{{"PROVIDER_UNREACHABLE", -32001}, {"PROVIDER_TIMEOUT", -32002}, {"PROVIDER_BUSY", -32003}, {"PROVIDER_UNAUTHORIZED", -32004},
+    // Trivially destructible: a plugin's global runtime may still be joining
+    // request workers during process teardown, after function-local statics.
+    static constexpr std::pair<const char*, int> codes[]{{"PROVIDER_UNREACHABLE", -32001}, {"PROVIDER_TIMEOUT", -32002}, {"PROVIDER_BUSY", -32003}, {"PROVIDER_UNAUTHORIZED", -32004},
         {"STALE_REVISION", -32005}, {"OBJECT_NOT_FOUND", -32006}, {"BUDGET_EXCEEDED", -32007}, {"CANCELLED", -32008}};
-    const auto found = codes.find(symbol); return found == codes.end() ? -32603 : found->second;
+    for (const auto& code : codes) if (symbol == code.first) return code.second;
+    return -32603;
 }
 } // namespace
 
