@@ -95,6 +95,8 @@ HTTP 使用 `Provider::HandleEncoded(request)`，直接取得完整 JSON-RPC 响
 
 Yosys 提取器使用 `SigMap` 处理别名，稳定选择端口/命名 wire/内部 wire 的 canonical 来源，保留四态常量、拼接顺序、上下标方向、匿名名字、参数化模块、黑盒与显式空连接。wide bus 的临时位索引仅持有稳定名字的 view，不逐位复制完整标识符；内部仓也应避免“长名字 × 位数”的中间内存放大。
 
+混合别名保留完整声明，只按 RTLIL offset 顺序输出连续非 identity 片段；自身 canonical 位不生成 `x=x`，避免额外驱动与别名自环。分段产生的重复名称在构造记录/引用前按原 JSON 的值数、UTF-16 文本和编码字节预算精确预扣；完整模块仍在发布边界验证，不引入更小的私有阈值。
+
 | 内部 DB 信息 | DTO 字段 | 必须保留的含义 |
 | --- | --- | --- |
 | 设计生命周期身份/提交号 | `designId/sourceRevision` | 单会话设计身份稳定；每次成功提交单调递增；失效版本返回 `STALE_REVISION` |
@@ -228,6 +230,13 @@ ctest --test-dir dc_runs/yosys_cpp_tsan --output-on-failure
 NGB_YOSYS_BINARY=/path/to/yosys \
 NGB_YOSYS_PLUGIN="$PWD/dc_runs/yosys_cpp_build/ngb_provider.so" \
 node examples/yosys_adapter/cpp_plugin/tests/plugin_e2e.mjs
+
+NGB_YOSYS_BINARY=/path/to/yosys \
+NGB_YOSYS_PLUGIN="$PWD/dc_runs/yosys_cpp_build/ngb_provider.so" \
+node examples/yosys_adapter/cpp_plugin/tests/alias_runs_e2e.mjs
+
+python3 examples/yosys_adapter/cpp_plugin/tests/alias_budget_smoke.py \
+  --yosys /path/to/yosys --plugin "$PWD/dc_runs/yosys_cpp_build/ngb_provider.so"
 
 python3 examples/yosys_adapter/cpp_plugin/tests/long_signal_smoke.py \
   --yosys /path/to/yosys --plugin "$PWD/dc_runs/yosys_cpp_build/ngb_provider.so"

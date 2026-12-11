@@ -2,7 +2,7 @@
 
 > 所属总计划：[eda_platform_hierarchy_and_canvas_plan_2026_12.md](./eda_platform_hierarchy_and_canvas_plan_2026_12.md) · 开发路线：[eda_platform_development_roadmap_and_methods_2026_12.md](./eda_platform_development_roadmap_and_methods_2026_12.md) · 协议契约：[Provider v1](../design/live_data_provider_contract_v1.md) · [Snapshot 扩展 v1](../design/provider_snapshot_extension_v1.md)
 >
-> 创建日期：2026-12-11 · 收口日期：2026-12-12 · 状态：参考实现及功能验收完成，原默认门禁和性能目标例外见第 11 节。零核心依赖；详细步骤与能力口径以第 7–11 节为准。
+> 创建日期：2026-12-11 · 收口日期：2026-12-12 · 状态：参考实现及功能验收完成；首轮门禁与性能例外保留于第 11 节，后续修复和当前验收状态见[两项例外收口记录](../progress/yosys_cpp_performance_followup_2026_12.md)。零核心依赖；详细步骤与能力口径以第 7–11 节为准。
 
 ---
 
@@ -70,7 +70,7 @@
 | `SnapshotCatalog.hpp` | **通用宿主无关层** | 线程安全 `SnapshotCatalog`（版本递增、按版本 FIFO 淘汰、`STALE_REVISION`、`write_busy` → `PROVIDER_BUSY` 状态管理） | **直接复用** |
 | `Json.hpp / Provider.*` | **通用宿主无关层** | 零外部依赖有界 JSON 解析/序列化器与 `ngb-provider/1.0`（7 方法）+ `ngb-provider-snapshots/1.0`（2 方法）协议分发 | **直接复用** |
 | `LoopbackHttpServer.hpp/.cpp` | **通用宿主无关层** | 仅监听 `127.0.0.1:0`、常量时间 Bearer Token 校验、连接上限 32、请求头 16 KiB / 响应体 32 MiB 上限、`GET /events` SSE + 环形缓冲、`poll()` 可取消循环 | **直接复用** |
-| `SubgraphTracer.hpp/.cpp` | **通用宿主无关层** | 针对不可变 `Snapshot` 的 C++ 内存有界 BFS 逻辑锥、`through` 有序检查点路径追踪与 `cancel_token` 检查 | **直接复用** |
+| `SubgraphTracer.hpp/.cpp` | **通用宿主无关层** | 针对不可变 `Snapshot` 的模块内有界 BFS 逻辑锥与取消检查；有序 `through`、精确 pin/bit 与内部跨层追踪明确拒绝或返回不透明边界 | **直接复用当前能力** |
 | `SnapshotExtension.hpp/.cpp` | **通用宿主无关层** | 真实历史目录、代际分页和 canonical/稳定输出位结构映射，独立 library 经 handler 注入 | **直接复用当前能力** |
 | `YosysRtlilExtractor.hpp/.cpp` | **Yosys 宿主适配层** | 主线程遍历 `RTLIL::Design*`、`SigSpec`、`$paramod`、匿名网、黑盒、空连接；与入口一起构成唯一 SDK 依赖层 | **替换为内部 `DesignDB` 提取器** |
 | `YosysPluginEntry.cpp` | **Yosys 宿主适配层** | 注册 4 条 Yosys 命令：`ngb_provider_start`、`ngb_provider_publish`、`ngb_provider_status`、`ngb_provider_stop` | **替换为内部 Shell 命令入口** |
@@ -157,9 +157,11 @@
 - 实测环境：Yosys 0.53（53c22ab7）、GCC 11.4、Node 24.16；登录 shell PATH 未包含 Yosys，命令需显式配置 `YOSYS_CONFIG` / `NGB_YOSYS_BINARY`。
 - 2026-12-11 开始时远端 load average 117.76/107.88/100.73；性能数据必须附当前负载，无法达到原始产品门禁时保留失败并定位，不擅自放宽阈值。
 
-## 11. 最终签收与后续内部仓参考
+## 11. 首轮签收历史与后续内部仓参考
 
 详细证据、节点提交和两轮检视修复见[独立执行记录](../progress/yosys_cpp_plugin_execution_2026_12.md)，内部团队从[cpp_plugin/README.md](../../examples/yosys_adapter/cpp_plugin/README.md)开始。
+
+以下保留首轮签收事实；追加要求的连续五轮严格性能门禁和 Overview 原时限收口见[后续计划](yosys_cpp_performance_followup_2026_12.md)与[执行记录](../progress/yosys_cpp_performance_followup_2026_12.md)，不以历史例外代替当前状态。
 
 - YCP-00–05 按节点完成计划、实现、两轮检视修复、复验和本地提交。G1–G5 的实际样本功能通过：无 SDK 核心、Yosys 0.53 插件、全部 RPC codec、同阶段 Python DTO 对照、50 路持续混合查询/20 次发布、SSE/busy/stale/cancel、安全诊断、真实 Pin 导航与 SVG/Canvas Snapshot Compare、Log/JSONL。不是对任意设计的无条件保证。
 - Release、ASan/UBSan、TSan 各 3/3 CTest；取消先测得 292ms 未达标，修复后 Release 样本为 0ms（毫秒粒度）。sanitizer harness 独立 120s，普通 CTest 30s；原产品性能阈值不变。

@@ -2,6 +2,8 @@
 
 执行日期：2026-12-11–12。范围与门禁见[执行计划](../plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)，内部仓入口为[迁移手册](../../examples/yosys_adapter/cpp_plugin/README.md)。此记录不代表内部私有工具已接入。
 
+本文保留首轮实现和原始失败证据；追加的性能稳定性优化与 Overview 原时限验收见[两项例外收口记录](yosys_cpp_performance_followup_2026_12.md)。
+
 ## 环境与复现
 
 - 远端根目录：`/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_plugin_20261211`。以下日志路径均相对此目录；所有编译、Yosys、sanitizer、完整单测和浏览器产物留在该目录。
