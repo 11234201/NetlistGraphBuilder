@@ -31,7 +31,7 @@ MAX_TRACE_VISITS = 1000000
 ERRORS = dict(PROVIDER_UNREACHABLE=-32001, PROVIDER_TIMEOUT=-32002, PROVIDER_BUSY=-32003,
               PROVIDER_UNAUTHORIZED=-32004, STALE_REVISION=-32005, OBJECT_NOT_FOUND=-32006,
               BUDGET_EXCEEDED=-32007, CANCELLED=-32008)
-PASSES = {"hierarchy", "proc", "opt", "techmap", "abc"}
+PASSES = {"hierarchy", "proc", "opt", "techmap", "abc", "abc_clean"}
 _log_secret = ""
 
 
@@ -107,7 +107,8 @@ class Provider:
         with self.lock:
             if hold_ms:
                 time.sleep(hold_ms / 1000)
-            self.session.run("select -clear; " + ("hierarchy -top " + self.top if name == "hierarchy" else name))
+            command = {"hierarchy": "hierarchy -top " + self.top, "abc_clean": "abc; clean"}.get(name, name)
+            self.session.run("select -clear; " + command)
             self._snapshot(name)
             return self.snapshot_summary(self.snapshots[self.revision])
 

@@ -67,11 +67,15 @@ function openStream(port, token, lastId, topics="selection") {
   });
 }
 
+function eventLogs(dir, adapter) {
+  return process.env.NGB_RELEASE_AUDIT ? join(process.env.NGB_RELEASE_EVIDENCE, "logs-" + adapter) : join(dir, "logs");
+}
+
 async function start(adapter, dir) {
   const command=adapter==="node" ? [process.execPath,join(project,"tools/serve.mjs")] :
     adapter==="python" ? [process.env.PYTHON || (process.platform==="win32"?"python":"python3"),join(project,"tools/serve.py")] : [process.env.NGB_NATIVE_BINARY];
   const child=spawn(command[0],[...command.slice(1),"--port","0","--no-open","--no-interactive"],{
-    cwd:project,env:{...process.env,NGB_LOG_DIR:join(dir,"logs")},stdio:["ignore","pipe","pipe"],windowsHide:true});
+    cwd:project,env:{...process.env,NGB_LOG_DIR:eventLogs(dir, adapter)},stdio:["ignore","pipe","pipe"],windowsHide:true});
   const closed=new Promise(resolve=>child.once("close",resolve));
   let out="",error="";
   child.stdout.on("data",part=>out+=part);
@@ -153,8 +157,8 @@ for(const adapter of ["node","python",...(process.env.NGB_NATIVE_BINARY?["native
     while((await send("events-status")).data.eventsSubscribed&&Date.now()<deadline)await sleep(100);
     assert.equal((await send("events-status")).data.eventsSubscribed,false);
     await host.stop();
-    const names=await readdir(join(dir,"logs"));
-    const logs=(await Promise.all(names.filter(name=>name.endsWith(".jsonl")).map(name=>readFile(join(dir,"logs",name),"utf8")))).join("");
+    const names=await readdir(eventLogs(dir, adapter));
+    const logs=(await Promise.all(names.filter(name=>name.endsWith(".jsonl")).map(name=>readFile(join(eventLogs(dir, adapter),name),"utf8")))).join("");
     assert.ok(!logs.includes(host.token),"terminal diagnostics omit pair credentials");
     assert.match(logs,/workbench\.events/);
     assert.match(logs,/INVALID_ARGUMENT/);

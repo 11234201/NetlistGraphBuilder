@@ -3,6 +3,7 @@ import test from "node:test";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { resolveOperatorProfile } from "../../src/infer/operator_profiles.js";
+import { resolveCellSemantics } from "../../src/infer/cell_semantics.js";
 import { cellRole, createNetlistReconvergenceScope } from "../../src/domains/netlist/reconvergence_scope.js";
 import { createNetlistStructureIndex, analyzeNetlistReconvergence } from "../../src/domains/netlist/reconvergence_analysis.js";
 import { createCellRecognitionReporter } from "../../src/app/cell_recognition_log.js";
@@ -181,6 +182,58 @@ test("verified vector operators expose two reconvergent branches without bit bla
   assert.deepEqual([owned[0].details.documentId, owned[0].details.documentRevision, owned[0].details.side], ["rtlil", 3, "left"]);
   assert.ok(owned[0].details.diagnostics.some(item => item.code === "vector-interface-mismatch" && item.instance === "u"));
   assert.doesNotThrow(() => createCellRecognitionReporter()(() => { throw Error("sink"); }, invalid, context));
+});
+
+test("Yosys scalar mapped gates keep exact dependencies and mux select with provider directions", () => {
+  const overrides = { A: "input", B: "input", S: "input", Y: "output" };
+  for (const type of ["$_ANDNOT_", "$_ORNOT_", "$_MUX_"]) {
+    const mux = type === "$_MUX_", inputs = mux ? ["A", "B", "S"] : ["A", "B"];
+    const pins = [...inputs, "Y"].map(pin => ({ pin, net: pin.toLowerCase() }));
+    const infer = (pins, width) => resolveCellSemantics({ type, instance: "u", pins },
+      { overrides, getPinWidth: pin => pin.pin === "A" ? width : 1 });
+    const matched = infer(pins, 1);
+    assert.deepEqual(matched.diagnostics, []);
+    assert.deepEqual(matched.kind, { kind: mux ? "mux" : "complex", source: "builtin" });
+    assert.deepEqual(matched.builtinCell.outputs.Y, inputs);
+    if (mux) assert.deepEqual(matched.pinDirections.S, { direction: "input", source: "override", role: "select" });
+    for (const invalid of [infer(pins, 2), infer(pins.slice(1), 1)]) {
+      assert.equal(invalid.kind.kind, "blackbox");
+      assert.equal(invalid.diagnostics.length, 1);
+      assert.equal(invalid.diagnostics[0].code, "builtin-interface-mismatch");
+      assert.equal(invalid.diagnostics[0].instance, "u");
+      assert.equal(invalid.diagnostics[0].severity, "warning");
+    }
+    assert.equal(resolveCellSemantics({ type: type + "other", pins }).builtinCell, null);
+  }
+});
+
+test("Yosys DFF validates clock polarity and actual bus widths without assuming reset semantics", () => {
+  const widths = { CLK: 1, D: 4, Q: 4 }, params = { WIDTH: 4, CLK_POLARITY: 1 };
+  const result = resolve("$dff", params, widths);
+  assert.equal(result.interfaceStatus, "verified");
+  assert.equal(result.analysisSemantics, "sequential");
+  assert.equal(result.properties.clockEdge.value, "rising");
+  assert.equal(result.properties.resetKind, undefined);
+  assert.equal(resolve("$dff", params, { ...widths, D: 2 }).interfaceStatus, "mismatch");
+  assert.equal(resolve("$dff", params, { ...widths, CLK: 2 }).interfaceStatus, "mismatch");
+  const absent = resolve("$dff", { WIDTH: 4 }, widths);
+  assert.equal(absent.interfaceStatus, "unknown");
+  assert.ok(absent.diagnostics.some(item => item.reason === "yosys-parameter-unresolved:CLK_POLARITY"));
+});
+
+test("Yosys optimized ADFFE keeps async reset and requires a scalar enable with explicit polarity", () => {
+  const params = { WIDTH: 8, CLK_POLARITY: 1, ARST_POLARITY: 1, ARST_VALUE: 0 };
+  const widths = { CLK: 1, ARST: 1, EN: 1, D: 8, Q: 8 };
+  const enabled = { ...params, EN_POLARITY: 0 };
+  const result = resolve("$adffe", enabled, widths);
+  assert.equal(result.interfaceStatus, "verified");
+  assert.equal(result.analysisSemantics, "sequential");
+  assert.equal(result.properties.enablePolarity.value, "active-low");
+  assert.equal(result.properties.resetKind.value, "async");
+  assert.equal(result.ports.find(pin => pin.name === "EN").role, "enable");
+  assert.equal(resolve("$adffe", enabled, { ...widths, EN: 2 }).interfaceStatus, "mismatch");
+  assert.equal(resolve("$adffe", { ...params, EN_POLARITY: 2 }, widths).interfaceStatus, "mismatch");
+  assert.ok(resolve("$adffe", params, widths).diagnostics.some(item => item.reason === "yosys-parameter-unresolved:EN_POLARITY"));
 });
 
 test("ADFF control evidence stays a sequential boundary; declarations and explicit overrides take priority", () => {

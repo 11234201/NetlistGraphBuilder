@@ -252,6 +252,71 @@ test("AIG capacity and first-layout failures identify the failed file without pu
   assert.deepEqual(collection.list(), []);
 });
 
+test("pagehide cancels both outstanding polls before a single independent keepalive leave", async () => {
+  const handlers = new Map(), pending = [], events = [], logs = [];
+  const response = body => ({ok:true, json:async () => body});
+  const w = {
+    sessionStorage:{getItem:() => null, setItem() {}}, location:{hash:"#ngb=token"},
+    history:{replaceState() {}}, performance:{getEntriesByType:() => []},
+    setTimeout:queueMicrotask, addEventListener:(name, fn) => handlers.set(name, fn),
+    async fetch(_url, {body, signal, keepalive}) {
+      const {op, lane} = JSON.parse(body);
+      if (op === "join") return response({page:"p1", connection:"c", cancelLane:true});
+      if (op === "leave") {
+        events.push([op, keepalive, signal]);
+        return response({});
+      }
+      assert.equal(op, "poll");
+      return new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => { events.push(["abort", lane]); reject(signal.reason); }, {once:true});
+        pending.push(lane);
+      });
+    }
+  };
+  const element = { append(){}, add(){}, setAttribute(){}, addEventListener(){}, querySelector:() => element };
+  const document = { body:element, createElement:() => element, getElementById:() => element };
+  const running = bindRemoteWorkbench({document, windowTarget:w, domainWorkbench:{context:() => ({})},
+    readNetlist:() => ({mode:"Single"}), logProcess:(...args) => logs.push(args)});
+  await untilMicrotask(() => pending.length === 2, "both long polls");
+  handlers.get("pagehide")();
+  handlers.get("pagehide")();
+  await running;
+  assert.deepEqual(events, [["abort", "work"], ["abort", "cancel"], ["leave", true, undefined]]);
+  assert.deepEqual(logs, []);
+});
+
+test("both poll lanes stop on launcher shutdown, while real transport failures retain the original error", async () => {
+  const failure = new Error("transport lost"), logs = [], polls = [], handlers = new Map();
+  let leaves = 0;
+  const response = body => ({ok:true, json:async () => body});
+  const w = {
+    sessionStorage:{getItem:() => null, setItem() {}}, location:{hash:"#ngb=token"},
+    history:{replaceState() {}}, performance:{getEntriesByType:() => []},
+    setTimeout:queueMicrotask, addEventListener:(name, fn) => handlers.set(name, fn),
+    async fetch(_url, options) {
+      const {op, lane} = JSON.parse(options.body);
+      if (op === "join") return response({page:"p1", connection:"c", cancelLane:true});
+      if (op === "leave") { leaves++; return response({}); }
+      assert.equal(op, "poll");
+      polls.push(lane);
+      if (polls.length === 1) throw failure;
+      return response({stopping:true});
+    }
+  };
+  const element = { append(){}, add(){}, setAttribute(){}, addEventListener(){}, querySelector:() => element };
+  const document = { body:element, createElement:() => element, getElementById:() => element };
+  await bindRemoteWorkbench({document, windowTarget:w, domainWorkbench:{context:() => ({})},
+    readNetlist:() => ({mode:"Single"}), logProcess:(...args) => logs.push(args)});
+  handlers.get("pagehide")();
+  assert.equal(leaves, 1);
+  assert.deepEqual(polls.slice(0, 2), ["work", "cancel"]);
+  assert.equal(element.textContent, "p1 · disconnected");
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][3].error, failure);
+  assert.equal(logs[0][3].operation, "workbench.transport");
+  assert.equal(logs[0][3].page, "p1");
+});
+
 for (const [field,before,after] of [
   ["documentId","top","extra"], ["occurrence",["left"],["right"]],
   ["pair",["left","right"],["left","other"]], ["activeSide","A","B"]

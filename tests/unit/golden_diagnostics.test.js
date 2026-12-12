@@ -34,6 +34,17 @@ const options = {
   }
 };
 
+test("Golden round trips fractional automatic boxes without inventing a manual edit", () => {
+  const { base } = graphs();
+  const box = { x: 10.075, y: 30.625, width: 40.625, height: 20.25 };
+  Object.assign(base.nodes[1], box);
+  for (const diagnostics of [false, true]) {
+    const golden = createLayoutGolden(base, { ...options, diagnostics });
+    const recovered = getLayoutGoldenState(JSON.stringify(golden));
+    assert.deepEqual({ ...recovered.nodePositions.get("cell:a"), ...recovered.nodeSizes.get("cell:a") }, box);
+  }
+});
+
 test("ordinary Golden saves recovery data without reading route geometry or rendering diagnostics", () => {
   const { adjusted } = graphs();
   const error = new Error("diagnostics must remain lazy");

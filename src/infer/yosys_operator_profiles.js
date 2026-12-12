@@ -11,16 +11,22 @@ definitions.set("$reduce_xor", { family: "REDUCE_XOR", ports: [port("A", "data")
   widths: { A: "A_WIDTH", Y: "Y_WIDTH" }, signed: ["A_SIGNED"], combinational: true });
 definitions.set("$mux", { family: "MUX", ports: [port("A", "data"), port("B", "data"), port("S", "select"), port("Y", "result", "output")],
   widths: { A: "WIDTH", B: "WIDTH", Y: "WIDTH" }, combinational: true });
-definitions.set("$adff", { family: "DFF", ports: [port("CLK", "clock"), port("ARST", "reset"), port("D", "data"), port("Q", "result", "output")],
+definitions.set("$dff", { family: "DFF", ports: [port("CLK", "clock"), port("D", "data"), port("Q", "result", "output")],
   widths: { D: "WIDTH", Q: "WIDTH" }, combinational: false });
+for (const type of ["$adff", "$adffe"]) {
+  const controls = [port("CLK", "clock"), port("ARST", "reset")];
+  if (type === "$adffe") controls.push(port("EN", "enable"));
+  definitions.set(type, { family: "DFF", ports: [...controls, port("D", "data"), port("Q", "result", "output")],
+    widths: { D: "WIDTH", Q: "WIDTH" }, combinational: false });
+}
 
 export function getYosysOperatorType(type) {
   const definition = definitions.get(type);
   if (!definition) return null;
   return { family: definition.family, source: "known-yosys-type", profile: {
     id: `yosys.${type}.v1`, family: definition.family, source, provenance: "premapped", ports: definition.ports,
-    checks: type === "$mux" ? [{ kind: "constant", pin: "S", width: 1 }] : type === "$adff"
-      ? ["CLK", "ARST"].map(pin => ({ kind: "constant", pin, width: 1 })) : []
+    checks: definition.ports.filter(({ role }) => ["clock", "reset", "enable", "select"].includes(role))
+      .map(({ name }) => ({ kind: "constant", pin: name, width: 1 }))
   } };
 }
 
@@ -45,11 +51,17 @@ export function validateYosysOperator(type, parameters = {}) {
     const flags = definition.signed.map(name => value(name, flag => flag === 0 || flag === 1));
     if (flags.every(flag => flag !== null)) properties.signed = evidence(flags.every(flag => flag === 1));
   }
-  if (type === "$adff") {
+  if (definition.family === "DFF") {
     const clock = value("CLK_POLARITY", flag => flag === 0 || flag === 1);
+    if (clock !== null) properties.clockEdge = evidence(clock ? "rising" : "falling");
+  }
+  if (type === "$adffe") {
+    const enable = value("EN_POLARITY", flag => flag === 0 || flag === 1);
+    if (enable !== null) properties.enablePolarity = evidence(enable ? "active-high" : "active-low");
+  }
+  if (type === "$adff" || type === "$adffe") {
     const reset = value("ARST_POLARITY", flag => flag === 0 || flag === 1);
     const resetValue = value("ARST_VALUE", () => true);
-    if (clock !== null) properties.clockEdge = evidence(clock ? "rising" : "falling");
     if (reset !== null) properties.resetPolarity = evidence(reset ? "active-high" : "active-low");
     if (resetValue !== null) properties.resetValue = evidence(resetValue);
     properties.resetKind = evidence("async");

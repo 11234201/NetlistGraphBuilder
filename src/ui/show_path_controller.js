@@ -273,7 +273,8 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         if (partial || path?.unknownDistanceCount) {
           try { log("warning", "graph", partial ? "Show Path returned partial results" : "Some Show Path distances are unknown", { ...owner.diagnostic,
             operation: cross ? "show-path.cross-hierarchy" : "show-path.apply",
-            code: cross && partial ? "show-path.budget-truncated" : partial ? "show-path.partial" : "show-path.distance-unknown",
+            code: !partial ? "show-path.distance-unknown" :
+              cross && path.code === "show-path.budget-truncated" ? path.code : "show-path.partial",
             reasons: path.reasons, endpointsTruncated: path.endpointsTruncated, unknownDistanceCount: path.unknownDistanceCount,
             startCount: path.startCount, endCount: path.endCount, nodeCount: path.nodeIds.size, wireCount: path.edgeIds.size,
             boundaryDiagnosticCount: path.boundaryDiagnosticCount || 0,

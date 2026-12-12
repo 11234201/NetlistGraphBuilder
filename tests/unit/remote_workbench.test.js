@@ -8,7 +8,7 @@ import {createWorkbenchFiles} from "../../tools/workbench_files.mjs";
 import {privatePathGuard} from "../../tools/workbench_paths.mjs";
 import {linuxListenerInode, workbenchCall} from "../../tools/workbench_ipc.mjs";
 import {makeLauncherState, prepareLauncherState, writeLauncherState} from "../../tools/launcher-state.mjs";
-import {remoteHost} from "../../tools/workbench_terminal.mjs";
+import {executeWorkbenchCommand, remoteHost} from "../../tools/workbench_terminal.mjs";
 import {createAigCollection} from "../../src/app/aig_collection.js";
 import {createAigCollectionStorage} from "../../src/persistence/aig_collection_storage.js";
 
@@ -79,6 +79,26 @@ test("remote host requires a callable shutdown boundary before creating endpoint
   await assert.rejects(remoteHost({}, {}, null), /shutdown callback/);
 });
 
+test("in-process workbench commands poll the original request and preserve failed and asynchronous receipts", async () => {
+  const calls = [], ctx = {cwd:process.cwd()};
+  const failure = {status:"failed", error:{code:"provider.busy"}};
+  const run = async body => {
+    calls.push(body);
+    return body.op === "command" ? {status:"queued", requestId:body.id} : failure;
+  };
+  const args = ["--timeout","15000","focus","replace","u"];
+  assert.equal(await executeWorkbenchCommand(run, args, ctx), failure);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].id);
+  assert.deepEqual(calls[1], {version:1,op:"status",id:calls[0].id});
+  const job = await executeWorkbenchCommand(run, ["--async", ...args], ctx);
+  assert.equal(calls.length, 3);
+  assert.notEqual(job.requestId, calls[0].id);
+  assert.equal(job.status, "queued");
+  await assert.rejects(executeWorkbenchCommand(run, ["--timeout","0","focus","list"], ctx), {code:"INVALID_ARGUMENT"});
+  assert.equal(calls.length, 3);
+});
+
 test("pending picker reads discard late success or failure when their page disconnects", async t => {
   for (const readFails of [false, true]) {
     const logs = [];
@@ -111,6 +131,24 @@ test("control calls require an expected PID and shutdown refuses new jobs", asyn
   const broker = createBroker({files:{roots:[]}, log:{}});
   broker.close();
   await assert.rejects(broker.handle({version:1, op:"command", argv:["pages"]}, true), {code:"SERVER_STOPPING"});
+});
+
+test("launcher shutdown wakes both authenticated lanes, refuses new jobs and waits for page leave", async t => {
+  const broker = createBroker({files:{roots:[]}, log:{}});
+  t.after(broker.close);
+  const page = await broker.handle({version:1, op:"join", token:broker.pair}, false);
+  const send = (op, fields = {}) => broker.handle({version:1, op, ...page, ...fields}, false);
+  const pending = ["cancel", "work"].map(lane => send("poll", {lane, waitMs:5000}));
+  let stopped = false;
+  const closing = broker.stopPolling().then(() => { stopped = true; });
+  assert.deepEqual(await Promise.all(pending), [{stopping:true}, {stopping:true}]);
+  assert.deepEqual(await send("poll"), {stopping:true});
+  await assert.rejects(send("poll", {connection:"expired"}), {code:"PAGE_UNAVAILABLE"});
+  await assert.rejects(broker.handle({version:1, op:"command", argv:["pages"]}, true), {code:"SERVER_STOPPING"});
+  assert.equal(stopped, false);
+  await send("leave");
+  await closing;
+  assert.equal(stopped, true);
 });
 
 test("R02 starting a second service preserves a live session record during a control outage", async t => {

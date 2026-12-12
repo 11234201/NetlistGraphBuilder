@@ -107,6 +107,7 @@ const mimeTypes = new Map([
 const workbench = await remoteHost(options, log, () => shutdown("control"));
 const providerProxy = createProviderProxy({providerUrl:options.providerUrl,providerToken,browserToken:workbench.pair,log});
 const server = createServer(async (request, response) => {
+  if (request.url === "/__ngb/workbench") return workbench.route(request,response);
   if (shuttingDown) {
     response.writeHead(503, { "connection": "close", "cache-control": "no-store" });
     response.end();
@@ -114,7 +115,6 @@ const server = createServer(async (request, response) => {
   }
   if (await providerProxy.route(request,response)) return;
   if (workbench.events(request, response)) return;
-  if (request.url === "/__ngb/workbench") return workbench.route(request,response);
   const requestPath = (request.url || "/").split(/[?#]/, 1)[0];
   let reported = false, operationSettled = false, responseError = null;
   response.once("finish", () => log.request(request.method, requestPath, response.statusCode));
@@ -183,13 +183,13 @@ let launcherState = null;
 let parentCheck = null;
 let shuttingDown = false;
 
-function shutdown(reason = "shutdown") {
+async function shutdown(reason = "shutdown") {
   if (shuttingDown) return;
   shuttingDown = true;
-  providerProxy.close();
-  workbench.stopPolling();
   log.write("info", "server.stopping", "Stopping preview server", { reason });
   if (parentCheck) clearInterval(parentCheck);
+  await workbench.stopPolling();
+  providerProxy.close();
   if (server.listening) {
     server.close();
     server.closeIdleConnections?.();

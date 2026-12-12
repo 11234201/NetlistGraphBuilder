@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createMockDesign, flattenMockHierarchy, traceMockSubgraph, createMockEdaProvider } from "../../tools/mock_eda_provider.mjs";
 import { normalizeProviderParams, normalizeProviderResult, normalizeProviderResponse, normalizeProviderEvent, PROVIDER_ERROR_CODES } from "../../src/contracts/data_provider.js";
 import { providerModuleToIr } from "../../src/domains/netlist/provider_ir_adapter.js";
+import { buildModuleFullGraph } from "../../src/app/moduleWorkspace.js";
 import { createModuleParameterEnvironment } from "../../src/netlist/parameter_occurrence.js";
 import { sanitizeLogDetails } from "../../src/foundation/log_details.js";
 import { timingOverlayToDataset } from "../../src/domains/netlist/provider_timing_adapter.js";
@@ -24,11 +25,29 @@ test("Mock snapshots preserve parameterized repeated instances, concat/slice, es
   assert.equal(top.nets.find(net=>net.canonicalId==="route/net[0]").range,null);
   assert.equal(top.connections.find(item=>item.cellId==="u1"&&item.pinId==="A").signal.kind,"concat");
   assert.ok(top.connections.some(item=>item.signal===null));
-  assert.equal(first.get("child").cells[1].type,"BUF");assert.equal(second.get("child").cells[1].type,"INV");
+  assert.equal(first.get("child").cells[1].type,"OP_BUF");assert.equal(second.get("child").cells[1].type,"OP_NOT");
   assert.ok(Object.isFrozen(top.cells[0]));
   const child=providerModuleToIr(first.get("child")),parent=providerModuleToIr(top);
   const environment=createModuleParameterEnvironment(child,parent.cells[0],createModuleParameterEnvironment(parent));
   assert.deepEqual(environment.diagnostics,[]);assert.equal(environment.resolve("WIDTH").value,8);
+});
+
+test("Mock vector buffers and inverters have verified eight-bit interfaces at both revisions",()=>{
+  for(const revision of [1,2]){
+    const models=createMockDesign(revision,8,{nestedHierarchy:true});
+    const moduleLibrary=[...models.values()].map(providerModuleToIr);
+    for(const module of moduleLibrary.filter(item=>["child","leaf"].includes(item.name))){
+      const graph=buildModuleFullGraph({module,moduleLibrary});
+      assert.deepEqual(graph.diagnostics.filter(row=>row.code==="naming-interface-mismatch"),[]);
+      const gates=graph.nodes.filter(node=>node.kind==="cell"&&!node.ref.isHinst);
+      assert.equal(gates.length,module.name==="child"?3:1);
+      for(const gate of gates){
+        assert.equal(gate.operatorInfo?.interfaceStatus,"verified");
+        assert.equal(gate.operatorInfo.family,revision===2&&gate.ref.instance==="buf1"?"NOT":"BUF");
+        assert.deepEqual(gate.operatorInfo.ports.map(port=>port.actualWidth),[8,8]);
+      }
+    }
+  }
 });
 
 test("Mock large graph exceeds Canvas node threshold without a Verilog or timing file",()=>{
@@ -61,7 +80,9 @@ test("Mock traces derive a real bounded cone/path and preserve source arrays and
   const bounded=traceMockSubgraph(graph,{...path,maxNodes:1});
   assert.equal(bounded.module.cells.length+bounded.module.ports.length,1);assert.equal(bounded.truncated,true);assert.equal(bounded.boundaries[0].reason,"budget");
   const empty=traceMockSubgraph(graph,{...path,starts:[ref("port","Y")],ends:[ref("port","A")]});
-  assert.equal(empty.module.cells.length,0);assert.equal(empty.truncated,false);
+  assert.equal(empty.module.cells.length,0);assert.equal(empty.truncated,false);assert.deepEqual(empty.module.assigns,[]);
+  const alias=traceMockSubgraph(graph,{...path,ends:[{...ref("net","status[3:0]"),escaped:true}]});
+  assert.deepEqual(alias.module.assigns.map(item=>item.canonicalId),["status_alias"]);
   assert.equal(JSON.stringify(graph),before);
   assert.throws(()=>traceMockSubgraph(graph,{...query,roots:[ref("cell","missing")]}),{code:"OBJECT_NOT_FOUND"});
   assert.throws(()=>traceMockSubgraph(graph,{...query,roots:[ref("cell","buf0","child",["u1"])]}),{code:"OBJECT_NOT_FOUND"});
@@ -103,6 +124,7 @@ test("Mock cross-hierarchy trace composes real bit bindings and expands only der
   const bitRef=(name,index)=>({...ref("port",name,"top",[]),signalSpan:{signalId:name,left:index,right:index}});
   const disconnected=traceMockSubgraph(flat.module,{...path,starts:[bitRef("a",7)],ends:[bitRef("y",7)]},flat.aliases);
   assert.equal(disconnected.module.cells.length,0);assert.equal(disconnected.truncated,false,"constant concatenation bit is independent of a[7]");
+  assert.deepEqual(disconnected.module.assigns,[]);
   const connected=traceMockSubgraph(flat.module,{...path,starts:[bitRef("a",0)],ends:[bitRef("y",0)]},flat.aliases);
   assert.equal(connected.module.cells.length,4);assert.equal(connected.truncated,false);
   const coneQuery={designId:"mock-chip",revision:1,moduleName:"top",occurrencePath:[],queryKind:"cone",roots:[{...bitRef("a",7),kind:"net"}],
@@ -218,7 +240,7 @@ test("Mock revision events replay and historical snapshots/timing remain revisio
   assert.equal((await h.rpc("design.getInfo",{})).result.sourceRevision,2);
   const old=(await h.rpc("design.getModuleGraph",{...scope,includeLeafCells:true})).result;
   const next=(await h.rpc("design.getModuleGraph",{...scope,revision:2,includeLeafCells:true})).result;
-  assert.equal(old.cells[1].type,"BUF");assert.equal(next.cells[1].type,"INV");
+  assert.equal(old.cells[1].type,"OP_BUF");assert.equal(next.cells[1].type,"OP_NOT");
   const timing=(await h.rpc("timing.getOverlay",{...scope,scope:"module",corner:"slow",mode:"functional"})).result;
   assert.equal(timing.sourceRevision,1);assert.equal(timing.staRunId,"mock-sta-1");
   assert.equal(timing.paths.length,1);assert.equal(timing.paths[0].start.kind,"port");

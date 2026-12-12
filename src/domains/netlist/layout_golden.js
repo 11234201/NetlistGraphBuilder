@@ -28,10 +28,12 @@ export function createLayoutGolden(graph, options = {}) {
       id: node.id,
       kind: node.kind,
       label: node.label,
-      x: round(node.x),
-      y: round(node.y),
-      width: round(node.width),
-      height: round(node.height),
+      // These values are replayed as overrides. Rounding a validated box
+      // makes an unchanged layout look like a manual edit on import.
+      x: node.x,
+      y: node.y,
+      width: node.width,
+      height: node.height,
       ...(projection && node.operatorInfo?.source?.ambiguousOccurrence ? { stableGeometry: false } : {})
     })).toSorted(compareIds)
   };

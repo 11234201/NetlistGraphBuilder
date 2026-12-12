@@ -1,9 +1,26 @@
 import { builtinCellCatalog, builtinCellConflicts } from "./builtin_cell_catalog_data.js";
 import { inferCellKind } from "./defaultCellRules.js";
 
+// Exact one-bit interfaces from Yosys techlibs/common/simcells.v. An
+// inverted B input cannot be represented by an ordinary AND/OR symbol.
+const negativeInputGate = {
+  kind: "complex", status: "combinational", category: "complex",
+  pins: { A: { direction: "input" }, B: { direction: "input" }, Y: { direction: "output" } },
+  outputs: { Y: ["A", "B"] }, sourceFamilies: ["Yosys simcells"]
+};
+const mappedGates = Object.freeze({
+  "$_ANDNOT_": negativeInputGate,
+  "$_ORNOT_": negativeInputGate,
+  "$_MUX_": {
+    kind: "mux", status: "combinational", category: "gate",
+    pins: { ...negativeInputGate.pins, S: { direction: "input", role: "select" } },
+    outputs: { Y: ["A", "B", "S"] }, sourceFamilies: ["Yosys simcells"]
+  }
+});
+
 // These are interface and dependency facts, not a timing library. Freeze the
 // shared records once; graph nodes may safely retain them without copying.
-for (const entry of Object.values(builtinCellCatalog)) {
+for (const entry of [...Object.values(builtinCellCatalog), ...Object.values(mappedGates)]) {
   for (const pin of Object.values(entry.pins)) Object.freeze(pin);
   for (const pins of Object.values(entry.outputs)) Object.freeze(pins);
   Object.freeze(entry.pins); Object.freeze(entry.outputs);
@@ -19,6 +36,7 @@ const adderKinds = new Set(["fa", "ha"]);
 export function findBuiltinCell(cellType) {
   // The parser already removed the lexical escape. A remaining backslash is
   // part of the canonical identifier and must not alias a different cell.
+  if (Object.hasOwn(mappedGates, cellType)) return mappedGates[cellType];
   if (!Object.hasOwn(builtinCellCatalog, cellType)) return null;
   const definition = builtinCellCatalog[cellType];
   if (definition.kind !== "blackbox" || !descriptiveKinds.has(definition.category)) return definition;
@@ -37,18 +55,21 @@ export function findBuiltinCell(cellType) {
   return classified;
 }
 
-export function matchBuiltinCell(cell) {
+export function matchBuiltinCell(cell, getPinWidth = null) {
   if (conflicts.has(cell.type)) return { definition: null, reason: "builtin-definition-conflict" };
   const definition = findBuiltinCell(cell.type);
   if (!definition) return { definition: null, reason: null };
   const seen = new Set();
   for (const pin of cell.pins || []) {
     const name = pin.pin;
-    if (!Object.hasOwn(definition.pins, name) || seen.has(name) || !hasScalarConnection(pin)) {
+    if (!Object.hasOwn(definition.pins, name) || seen.has(name) || !hasScalarConnection(pin) ||
+        (Object.hasOwn(mappedGates, cell.type) && getPinWidth && getPinWidth(pin) !== 1)) {
       return { definition: null, reason: "builtin-interface-mismatch" };
     }
     seen.add(name);
   }
+  if (Object.hasOwn(mappedGates, cell.type) && seen.size !== Object.keys(definition.pins).length)
+    return { definition: null, reason: "builtin-interface-mismatch" };
   // Unconnected outputs and power pins are legal. Missing dependency inputs
   // are checked per output against the effective ports by cell_connectivity.
   return { definition, reason: null };

@@ -1,3 +1,4 @@
+import { observePage, observeBackend } from "./acceptance_diagnostics.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn, spawnSync } from "node:child_process";
@@ -86,6 +87,7 @@ test("read revision GUI-derived cell rejects in the live owner and preserves its
   const harness = join(out, "audited_owner.py");
   await writeFile(harness, `import json,os,sys\nfrom pathlib import Path\nsys.path.insert(0,os.environ["NGB_TEST_ADAPTER_DIR"])\nimport yosys_provider as adapter\noriginal=adapter.Provider.select\ndef selection(self):\n text=self.session.run("tee -q -o /dev/stdout select -list")\n return sorted(line.strip() for line in text.splitlines() if line.strip() and not line.startswith("yosys") and "NGB_DONE_" not in line)\ndef audited(self,module,key,provenance=None,gui=False):\n row=dict(moduleName=module,canonicalId=key,provenance=provenance,before=selection(self))\n try:\n  result=original(self,module,key,provenance,gui)\n  row["outcome"]="completed"\n  return result\n except Exception as error:\n  row["outcome"]="failed"\n  row["code"]=getattr(error,"code",type(error).__name__)\n  raise\n finally:\n  row["after"]=selection(self)\n  with open(os.environ["NGB_TEST_AUDIT"],"a",encoding="utf8") as output: output.write(json.dumps(row)+"\\n")\nadapter.Provider.select=audited\nadapter.main()\n`);
   provider = spawn(process.env.NGB_PYTHON || "python3", ["-B", harness, "--yosys", binary], { cwd:root, env, stdio:["pipe", "pipe", "pipe"] });
+  observeBackend(provider, "owner");
   const owner = observe(provider), ready = await owner.wait(row => row.event === "ready");
   assert.equal(ready.sourceRevision, 1);
   const wrapper = join(out, "start_provider_gui.sh"), script = join(out, "selection_shell.tcl");
@@ -95,6 +97,7 @@ test("read revision GUI-derived cell rejects in the live owner and preserves its
     NGB_PROVIDER_URL:`http://127.0.0.1:${ready.port}`, NGB_NODE_BINARY:process.execPath, NGB_SERVE_SCRIPT:join(root, "tools/serve.mjs"),
     NGB_TEST_HELPER:join(root, "tools/eda/ngb.tcl"), NGB_TEST_BRIDGE:join(root, "examples/yosys_adapter/selection_bridge.tcl"),
     NGB_TEST_WRAPPER:wrapper, NGB_TEST_STATE:stateFile }, stdio:["pipe", "pipe", "pipe"] });
+  observeBackend(shell, "shell");
   const messages = observe(shell), forwarded = [];
   // This is the ordinary Tcl stdout owner relay, not a synthetic selection.
   shell.stdout.on("data", () => {
@@ -108,6 +111,7 @@ test("read revision GUI-derived cell rejects in the live owner and preserves its
   const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE);
   browser = await chromium.launch({ executablePath:process.env.NGB_CHROME, headless:true, args:["--no-sandbox"] });
   const page = await browser.newPage({ viewport:{ width:1440, height:980 } });
+  await observePage(page, "read");
   page.on("pageerror", error => evidence.pageErrors.push(error.message)); await page.goto(pairUrl);
   const initial = page.locator('#schematicMount [data-node-id="cell:u_left"] .node-shape').first();
   await initial.waitFor({ state:"visible" }); await initial.click();

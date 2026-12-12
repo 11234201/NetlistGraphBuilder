@@ -186,7 +186,7 @@ int main(int argc, char **argv) {
                     auto request = identity;
                     request.update(Json{{"op","poll"},{"version",1},{"lane","work"},{"waitMs",5000}});
                     try { bounded->Handle(request,false); }
-                    catch (const ngb::WorkbenchError &error) { return error.m_code == "PAGE_UNAVAILABLE"; }
+                    catch (const ngb::InterruptedWorkbenchPoll &error) { return error.m_code == "PAGE_UNAVAILABLE"; }
                     return false;
                 }));
             }
@@ -210,6 +210,16 @@ int main(int argc, char **argv) {
             fields.update(Json{{"op",op},{"version",1}});
             return broker->Handle(fields, false);
         };
+        auto stale = join();
+        page(stale,"leave");
+        try {
+            page(stale,"poll");
+            throw std::runtime_error("A stale poll was accepted");
+        } catch (const ngb::InterruptedWorkbenchPoll &) {
+            throw std::runtime_error("A stale poll was misclassified as an interrupted waiter");
+        } catch (const ngb::WorkbenchError &error) {
+            Require(error.m_code == "PAGE_UNAVAILABLE","Wrong stale poll diagnostic");
+        }
         // A subscriber may arrive between browser polls. Remember notifications
         // per lane so the next long poll immediately advertises the change.
         for (const auto &lane : {"work","cancel"}) page(a,"poll",{{"lane",lane}});

@@ -1,3 +1,4 @@
+import { observePage, diagnosticStep } from "./acceptance_diagnostics.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { request } from "node:http";
@@ -12,8 +13,8 @@ const binary = resolve(process.argv[2] || join(root, "build/native/ngb"));
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const output = process.env.NGB_RELEASE_EVIDENCE || join(root, "dc_runs/phase4_live_provider");
 await mkdir(output, { recursive: true });
-const fixture = "module top(input [7:0] a, output [7:0] y); BUF u(.A(a),.Y(y)); endmodule\n" +
-  "module peer(input [7:0] a, output [7:0] y); BUF v(.A(a),.Y(y)); endmodule";
+const fixture = "module top(input [7:0] a, output [7:0] y); OP_BUF u(.A(a),.Y(y)); endmodule\n" +
+  "module peer(input [7:0] a, output [7:0] y); OP_BUF v(.A(a),.Y(y)); endmodule";
 const reports = [];
 function post(address, body) {
   return new Promise((accept, reject) => {
@@ -33,6 +34,7 @@ async function until(read, label, timeout = 10000) {
 }
 function subscribe(ready, token, lastId) {
   const events = [];
+  const receivedAt = new WeakMap();
   let response, buffer = "";
   const req = request(new URL("/api/workbench/events?topics=selection", ready.url), {
     headers: { authorization: "Bearer " + token, ...(lastId === undefined ? {} : { "last-event-id": String(lastId) }) }
@@ -47,12 +49,16 @@ function subscribe(ready, token, lastId) {
         while ((end = buffer.indexOf("\n\n")) >= 0) {
           const frame = buffer.slice(0, end); buffer = buffer.slice(end + 2);
           const data = frame.split("\n").find(line => line.startsWith("data:"));
-          if (data) events.push(JSON.parse(data.slice(5).trim()));
+          if (data) {
+            const event = JSON.parse(data.slice(5).trim());
+            receivedAt.set(event, performance.now());
+            events.push(event);
+          }
         }
       }); accept();
     }); req.end();
   });
-  return { events, opened, close() { response?.destroy(); req.destroy(); } };
+  return { events, receivedAt, opened, close() { response?.destroy(); req.destroy(); } };
 }
 for (const adapter of (process.env.NGB_EVENT_ADAPTERS || "node,python,native").split(",")) {
   const dir = await mkdtemp(join(output, "selection-" + adapter + "-"));
@@ -85,6 +91,7 @@ for (const adapter of (process.env.NGB_EVENT_ADAPTERS || "node,python,native").s
     }
     browser = await chromium.launch({ headless: true, executablePath: process.env.NGB_CHROME, args: ["--no-sandbox"] });
     const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, acceptDownloads: true });
+    await observePage(page, adapter);
     const errors = []; page.on("pageerror", error => errors.push(error.message));
     await page.goto(ready.pairUrl);
     await page.locator("#remotePageLabel").waitFor({ state: "visible" });
@@ -93,14 +100,20 @@ for (const adapter of (process.env.NGB_EVENT_ADAPTERS || "node,python,native").s
     stream = subscribe(ready, token); await stream.opened;
     await sleep(250);
     const cell = page.locator('#schematicMount [data-node-id="cell:u"]');
-    const start = Date.now(); await cell.click();
+    // Measure real input through SSE delivery. Locator resolution and the test's
+    // subsequent polling interval aren't part of the application latency.
+    await cell.click({ trial: true });
+    const box = await cell.boundingBox();
+    assert.ok(box && box.width > 0 && box.height > 0, "cell must have a clickable area");
+    const start = performance.now();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     const selected = await until(() => stream.events.find(event => event.objectRef?.localId === "u"), "cell selection");
-    const latency = Date.now() - start;
-    assert.ok(latency < 200, adapter + " click to SSE: " + latency + "ms");
+    const latency = stream.receivedAt.get(selected) - start;
+    assert.ok(latency >= 0 && latency < 200, adapter + " click to SSE: " + latency + "ms");
     assert.ok(selected.sessionId && selected.pageId); assert.equal(selected.side, null);
     assert.ok(Number.isInteger(selected.documentRevision)); assert.equal(selected.objectRef.kind, "cell");
     const count = stream.events.length;
-    const box = await cell.boundingBox(); await page.mouse.move(box.x + 5, box.y + 5, { steps: 10 });
+    await page.mouse.move(box.x + 5, box.y + 5, { steps: 10 });
     await sleep(150); assert.equal(stream.events.length, count, "hover emits no events");
     await command("selection", "set", "net:a[7:4]");
     const span = await until(() => stream.events.find(event => event.objectRef?.localId === "a[7:4]"), "bus range");
@@ -117,6 +130,7 @@ for (const adapter of (process.env.NGB_EVENT_ADAPTERS || "node,python,native").s
     assert.equal(peer.objectRef.unitId, "peer");
     assert.ok(replay.events.every((event, index, list) => index === 0 || event.eventId > list[index - 1].eventId));
     if (adapter === "node") {
+      diagnosticStep(page, "transport");
       await page.route("**/__ngb/workbench", async route => {
         if (route.request().postDataJSON().op !== "events-publish") return route.continue();
         await route.fulfill({ status: 503, json: { error: { code: "EVENT_TEST_FAILURE", message: "Injected selection transport failure" } } });
@@ -134,6 +148,10 @@ for (const adapter of (process.env.NGB_EVENT_ADAPTERS || "node,python,native").s
       assert.ok(jsonl.split("\n").filter(Boolean).map(JSON.parse).some(row => row.details?.operation === "workbench.events"));
       assert.ok(await page.locator("#compareMount svg").count());
     }
+    // Let pagehide cancel both polls and finish the authenticated leave before
+    // the cleanup helper stops the host. A SIGTERM can otherwise win the race.
+    await page.goto("about:blank");
+    await until(async () => !(await command("pages")).some(row => row.id === selected.pageId), "page disconnect");
     assert.deepEqual(errors, []); reports.push({ adapter, latencyMs: latency, canonicalRange: span.objectRef.localId,
       compareSide: peer.side, replay: "passed", hover: "quiet", logDetailsAndJsonl: adapter === "node" ? "passed" : "shared" });
   } finally {

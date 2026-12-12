@@ -13,6 +13,7 @@
 #include <sstream>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <poll.h>
 
 namespace ngb {
 // The control and event planes share page authentication, but never expose the
@@ -59,6 +60,13 @@ class WorkbenchEvents {
     explicit WorkbenchEvents(std::function<void()> onSubscriptions = {})
         : onSubscriptions_(std::move(onSubscriptions)) {}
     const std::string &SessionId() const { return sessionId_; }
+    // A client can unsubscribe during the blocking Read. Detect a clean FIN
+    // before writing the next heartbeat, without consuming socket errors.
+    static bool SubscriberClosed(int descriptor) {
+        pollfd state{descriptor, POLLRDHUP, 0};
+        return poll(&state, 1, 0) > 0 && (state.revents & POLLRDHUP) &&
+            !(state.revents & (POLLERR | POLLNVAL));
+    }
     static std::map<std::string, std::string> Headers(const std::string &request) {
         std::istringstream input(request);
         std::map<std::string, std::string> result;

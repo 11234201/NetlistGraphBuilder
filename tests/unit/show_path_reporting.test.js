@@ -33,7 +33,7 @@ function controller(path, apply, services = {}) {
   panel.ownerDocument = { getElementById: get, addEventListener() {}, dispatchEvent() {},
     defaultView: { MutationObserver: class { observe() {} } } };
   let state = { scope: "document:1:right", side: "right", query: null, graph: null, path: null, boundaries: [],
-    resolveSelectedKey: services.readSelection, lookup: services.lookup, timingPaths: services.timingPaths,
+    resolveSelectedKey: services.readSelection, lookup: services.lookup, timingPaths: services.timingPaths, hierarchy: services.hierarchy,
     locate: services.locate || (() => {}),
     diagnostic: { documentId: "document:1", sessionId: "view:right", moduleName: "top", side: "right" },
     index: () => ({ endpoints: new Map([
@@ -159,6 +159,22 @@ test("one scoped partial warning preserves diagnostic provenance in details and 
   assert.deepEqual(entry.details.boundaryDiagnostics, [{ ...Object.fromEntries(Object.entries(diagnostic).filter(([key]) => key !== "source")),
     inference: "unknown" }]);
   assert.deepEqual(JSON.parse(f.model.toJsonLines()).details, entry.details);
+});
+
+test("cross-hierarchy endpoint ambiguity keeps a partial warning without claiming budget exhaustion", async () => {
+  for (const [code, reason] of [["show-path.partial", "provider-reachability-unknown"],
+    ["show-path.partial", "unsupported"], ["show-path.budget-truncated", "budget"]]) {
+    const f = controller({ ...result([]), code, reasons: [reason], distancesAvailable: false },
+      undefined, { hierarchy: { label() {}, resolve() {} } });
+    await f.run("path add", ["end", "output:z"]);
+    await f.run("path apply", [], { "cross-hierarchy": true });
+    const [row] = f.model.entries();
+    assert.equal(row.level, "warning");
+    assert.equal(row.details.operation, "show-path.cross-hierarchy");
+    assert.equal(row.details.code, code);
+    assert.deepEqual(row.details.reasons, [reason]);
+    assert.deepEqual(JSON.parse(f.model.toJsonLines()).details, row.details);
+  }
 });
 
 test("diagnostic samples stay bounded and report the omitted count", async () => {

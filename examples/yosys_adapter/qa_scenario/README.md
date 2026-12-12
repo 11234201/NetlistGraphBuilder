@@ -8,7 +8,7 @@
 | --- | --- |
 | [`soc_opt_demo_large.v`](./soc_opt_demo_large.v) | 独立大型档：top=`soc_opt_demo`、u_core=`core_pipe_large`，各 lane 独立输入，防止 XOR 累积被综合化简；用于真实自动 Canvas / Search-first 验收 |
 | [`soc_opt_demo.v`](./soc_opt_demo.v) | 3 层层次化测试电路（含 `$paramod`、重复实例化、死逻辑、CSE、跨边界常量、交叉位序拼接、转义标量网 `\dbg_sig[3:0] `、黑盒、时序 `always` 与可扩展 `LANE_COUNT` 参数） |
-| [`soc_opt_demo_core_local.rpt`](./soc_opt_demo_core_local.rpt) | 优化前配套 STA 时序报告（匹配 WNS = -0.42 ns，受支持的 `@module` 作用域、两个 occurrence 的不同 Slack 及 1 条故意未匹配记录） |
+| [`soc_opt_demo_core_local.rpt`](./soc_opt_demo_core_local.rpt) | 优化前配套 STA 时序报告（匹配 WNS = -0.42 ns，`u_core` 的 `@module` 作用域下各自独立的 ALU 输出 Slack）。动态测试在 `timing-mismatch` 步骤单独注入 `u_intentional_missing_cell/Z`，验证一条未匹配记录 |
 | [`soc_opt_demo_opt_after.rpt`](./soc_opt_demo_opt_after.rpt) | 优化后配套 STA 时序报告（`WNS = +0.08 ns`，用于 Compare 前后 Slack 对照） |
 | [`soc_opt_demo_wns_paths.txt`](./soc_opt_demo_wns_paths.txt) | 模拟 EDA Shell `report_timing -max_paths 5` 输出的 WNS 路径速查表（场景 `D3`） |
 | [`run_qa_commands.tcl`](./run_qa_commands.tcl) | 交互式 Tcl 驱动脚本，提供 Stage 0–5、D1–D4/D9 快捷命令；其余场景按计划操作浏览器 |
@@ -33,7 +33,7 @@ qa_d1_load_timing before ;# D1: 模块中途加载时序
 qa_d3_wns_focus          ;# D3: Shell 推 WNS 瓶颈门到画布
 qa_stage3_opt            ;# rev 4: 测 Snapshots rev 3 vs rev 4 Compare
 qa_stage4_techmap        ;# rev 5
-qa_stage4_abc            ;# rev 6: 测门级映射，自动 Canvas 另用下方大型档
+qa_stage4_abc_clean      ;# rev 6: 测门级映射，自动 Canvas 另用下方大型档
 set busy [qa_stage5_busy_test] ;# 默认 1000ms，异步返回当前 owner ticket
 qa_wait_owner $busy started   ;# 此时从浏览器/另一控制通道测试 PROVIDER_BUSY
 qa_wait_owner $busy           ;# 等待本 ticket 的完成/失败，不会消费选区回执
@@ -58,7 +58,7 @@ qa_stage1_hierarchy
 qa_stage2_proc
 qa_stage3_opt
 qa_stage4_techmap
-qa_stage4_abc
+qa_stage4_abc_clean
 # 浏览器 Refresh 到最新版本，再打开核心：
 qa_open_core
 qa_large_preflight
@@ -66,6 +66,10 @@ qa_large_preflight
 # 浏览器自动化测得实际 Whole 节点数后，再传入该值做联合检查：
 # qa_large_preflight $actualWholeNodeCount
 ```
+
+浏览器验收在第六版用 `abc; clean` 移除映射后不再连接任何单元的中间线。
+大型档回归会核对原始 `abc` 和清理后所有单元、端口、引脚连接及公开别名，并单独验证原始图的位展开预算诊断。
+需要检查未清理的别名时，第六版使用 `qa_stage4_abc`。
 
 持久回归入口（Linux，真实 Yosys；结果在忽略的 `dc_runs/`，不加入默认离线运行依赖）：
 

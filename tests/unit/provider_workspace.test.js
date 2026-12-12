@@ -17,6 +17,7 @@ import { createAppState } from "../../src/app/appState.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { sanitizeLogDetails } from "../../src/foundation/log_details.js";
 import { createProviderClient } from "../../src/platform/provider_client.js";
+import { createMockDesign, flattenMockHierarchy, traceMockSubgraph } from "../../tools/mock_eda_provider.mjs";
 
 const id = canonicalId => ({ canonicalId, displayName: canonicalId, escaped: false });
 function fixture() {
@@ -207,12 +208,74 @@ test("path query consumes ROI and passes independent root/occurrence and exact b
   assert.deepEqual(requests[0].ends[0].occurrencePath, ["u_left", "nested"]);
   assert.deepEqual(result.visibleGraph.nodes.filter(node => node.kind === "cell").map(node => node.id), ["cell:u1"]);
   assert.equal(result.path.status, "partial"); assert.equal(result.path.fromStart("anything").size, 0);
+  assert.deepEqual(result.path.reasons, ["provider-reachability-unknown"]);
+  assert.equal(result.path.code, "show-path.partial");
   assert.equal(result.path.distancesAvailable, false);
   for (const row of [...result.path.starts, ...result.path.ends]) {
     assert.equal(row.distancesAvailable, false);
     assert.equal(row.reachabilityUnknown, true, "provider ROI cannot prove individual connections");
   }
   assert.equal(result.fullGraph, f.fullGraph);
+});
+
+test("a local Provider path reports the actual distances through its returned graph", async t => {
+  const dto = { ...createMockDesign(1, 3).get("large"), rootModuleName: "large" };
+  const module = providerModuleToIr(dto), fullGraph = buildModuleFullGraph({ module });
+  t.after(registerProviderModuleSource(module, { info: { designId: "mock-chip", sourceRevision: 1 },
+    client: { request: async (_, params) => traceMockSubgraph(dto, params) }, documentId: "mock-test", capabilities: ["tracePath"] }));
+  const { path } = await queryProviderWorkspace({ module, fullGraph, options: { moduleLibrary: [module],
+    showPath: { enabled: true, starts: ["input:a"], ends: ["output:y"] } } });
+  assert.equal(path.status, "complete"); assert.deepEqual(path.reasons, []);
+  assert.equal(path.unknownDistanceCount, 0);
+  assert.deepEqual(path.starts[0].toTarget, { min: 3, max: 3 });
+  assert.equal(path.ends[0].reachable, true);
+  assert.equal(path.ends[0].min, 3); assert.equal(path.ends[0].max, 3);
+});
+
+test("the Provider proves one cross-hierarchy pair without inventing levels or hiding incomplete results", async t => {
+  const models = createMockDesign(1, 8, { nestedHierarchy: true });
+  const flat = flattenMockHierarchy({ ...models.get("top"), rootModuleName: "top" }, models);
+  const moduleLibrary = [...models.values()].map(providerModuleToIr), module = moduleLibrary.find(item => item.name === "top");
+  const fullGraph = buildModuleFullGraph({ module, moduleLibrary });
+  const key = name => JSON.stringify(["hierarchy-endpoint", "top", [], "port", name, null]);
+  const through = [JSON.stringify(["hierarchy-endpoint", "top", [], "cell", "u0", "Y"])];
+  const showPath = { enabled: true, acrossHierarchy: true, starts: [key("a")], ends: [key("y")], through };
+  const request = async (_, params) => traceMockSubgraph(flat.module, params, flat.aliases);
+  t.after(registerProviderModuleSource(module, { info: { designId: "mock-chip", sourceRevision: 1 },
+    client: { request }, documentId: "mock-test", capabilities: ["tracePath", "traceOrderedPath"] }));
+  const query = async (path, maximumVisibleNodes = 30) => (await queryProviderWorkspace({ module, fullGraph, options: {
+    moduleLibrary, maximumVisibleNodes, showPath: path, presentationPolicy: { connectionMode: "bus" }
+  } })).path;
+  for (const checkpoints of [[], through]) {
+    const path = await query({ ...showPath, through: checkpoints });
+    assert.equal(path.status, "complete");
+    assert.deepEqual(path.reasons, []);
+    assert.equal(path.distancesAvailable, false);
+    assert.equal(path.unknownDistanceCount, 0);
+    assert.equal(path.levels.size, 0);
+    for (const row of [...path.starts, ...path.ends]) {
+      assert.equal(row.reachable, true); assert.equal(row.reachabilityUnknown, false);
+      assert.equal(row.distancesAvailable, false);
+    }
+  }
+  const partial = await query(showPath, 1);
+  assert.equal(partial.status, "partial"); assert.deepEqual(partial.reasons, ["budget"]);
+  assert.equal(partial.code, "show-path.budget-truncated");
+  assert.equal(partial.starts[0].reachabilityUnknown, true);
+  const reverse = await query({ ...showPath, starts: showPath.ends, ends: showPath.starts, through: [] });
+  assert.equal(reverse.status, "no-path"); assert.equal(reverse.nodeIds.size, 0);
+  assert.equal(reverse.starts[0].reachable, false); assert.equal(reverse.starts[0].reachabilityUnknown, false);
+  const disconnected = async (_, params) => {
+    const trace = structuredClone(await request(_, params));
+    trace.module.connections = trace.module.connections.filter(item => item.cellId !== "u0/buf1" || item.pinId !== "Y");
+    return trace;
+  };
+  t.after(registerProviderModuleSource(module, { info: { designId: "mock-chip", sourceRevision: 1 },
+    client: { request: disconnected }, documentId: "mock-test", capabilities: ["tracePath"] }));
+  const unproven = await query({ ...showPath, through: [] });
+  assert.equal(unproven.status, "partial");
+  assert.deepEqual(unproven.reasons, ["provider-reachability-unknown"]);
+  assert.equal(unproven.starts[0].reachable, false); assert.equal(unproven.starts[0].reachabilityUnknown, true);
 });
 
 test("ordered path checkpoints preserve typed order behind immutable negotiated capabilities", async () => {

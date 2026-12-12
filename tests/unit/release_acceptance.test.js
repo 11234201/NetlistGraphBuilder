@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 import { browserEvidence, selectionEvidence } from "../../tools/release_evidence.mjs";
+import { expectedDiagnostics } from "../../tools/release_diagnostic_policy.mjs";
 import { pythonCounts, releaseEnvironment, requiredChecks, validateCheck, verifyReceipt } from "../../tools/release_policy.mjs";
 import { expectedStageProfileSha256, readStageFixtureNamesSync } from "../../tools/netlist_stage_policy.mjs";
 
@@ -13,6 +14,7 @@ const commit = "a".repeat(40);
 function validReport() {
   const checks = Object.fromEntries(Object.entries(requiredChecks("release")).map(([id, minimum]) =>
     [id, { status: "passed", passed: minimum, skipped: [], durationMs: 100 }]));
+  for (const id of Object.keys(requiredChecks("yosys"))) checks[id].diagnostics = expectedDiagnostics(id);
   Object.assign(checks.yosys_workflow_regressions, {
     lanes: {
       regressions: ["busy", "clock", "golden", "golden-rejected"],
@@ -41,7 +43,7 @@ function validReport() {
     fullNode: true, hardInvariants: true, strictRouting: true, fallbackForbidden: true,
     byStage: Object.fromEntries(["proc", "coarse", "mapped"].map(stage => [stage, { profiles: 94, failed: 0 }])),
     byMode: { bus: { profiles: 141, failed: 0 }, bits: { profiles: 141, failed: 0 } } });
-  return { schema: 2, mode: "release", platform: "linux", commit, version: "1.2.3", status: "passed", checks,
+  return { schema: 3, mode: "release", platform: "linux", commit, version: "1.2.3", status: "passed", checks,
     started: "2026-12-12T02:35:22.077Z", finished: "2026-12-12T02:38:58.569Z",
     tools: { node: "v24", python: "3.10", chrome: "Chromium", yosys: "0.53" },
     inputs: { netlistStages: { manifestPath: "/linux/private/snapshot.json", originalManifestPath: "/linux/pool/manifest.json", sha256: "c".repeat(64) } } };
@@ -73,6 +75,31 @@ test("release mode ignores partial QA selectors, inherited runner filters and re
   for (const key of ["NGB_YOSYS_WORKFLOW_LANE", "NGB_QA_ONLY_CAPTION", "NODE_OPTIONS", "MAPPED_CASE_TIMEOUT_MS", "MAPPED_CASE_ROOT",
     "NGB_LAUNCHER_BIN", "NGB_RUNTIME", "PYTHONOPTIMIZE", "PYTHON", "NETLIST_STAGE_PROVIDER"])
     assert.ok(!Object.hasOwn(env, key), key);
+});
+
+test("release verification rejects old receipts, missing channels, extra, misplaced and repeated diagnostics", () => {
+  assert.throws(() => verify({ ...validReport(), schema: 2 }), { code: "release.incomplete" });
+  const busy = "process/live/busy/warning/provider.busy";
+  for (const mutate of [
+    d => delete d["console/live/info/closed"],
+    d => delete d["backend/launcher/info/terminal"],
+    d => delete d["process/live/info/log.ready"],
+    d => delete d[busy],
+    d => d[busy]++,
+    d => { delete d[busy]; d["process/live/busy/error/provider.busy"] = 1; },
+    d => { delete d[busy]; d["process/live/warning/provider.busy"] = 1; },
+    d => d["backend/launcher/warning/http.403"] = 1,
+    d => d["console/live/error/pageerror"] = 1
+  ]) {
+    const report = validReport();
+    mutate(report.checks.live_provider.diagnostics);
+    assert.throws(() => verify(report), /live_provider diagnostics/);
+  }
+  for (const suite of Object.keys(requiredChecks("yosys"))) {
+    const report = validReport();
+    delete report.checks[suite].diagnostics;
+    assert.throws(() => verify(report), /missing diagnostic evidence/);
+  }
 });
 
 test("release receipts require the complete stage matrix rather than mapped47 or a passing aggregate", () => {

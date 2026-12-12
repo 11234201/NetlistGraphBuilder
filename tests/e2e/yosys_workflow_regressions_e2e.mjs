@@ -1,3 +1,4 @@
+import { observePage, observeBackend, diagnosticStep } from "./acceptance_diagnostics.mjs";
 // Optional real-Yosys workflow checks. Provider writes stay on its owner pipe;
 // browser evaluation reads committed DOM, geometry and exported data, except
 // one explicit failing-host injection used to verify the presentation reporter.
@@ -10,6 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
+import { readLauncherState } from "../../tools/launcher-state.mjs";
+import { workbenchCall } from "../../tools/workbench_ipc.mjs";
+import { executeWorkbenchCommand } from "../../tools/workbench_terminal.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const yosys = process.env.NGB_YOSYS_BINARY || "yosys";
@@ -64,6 +68,7 @@ test("real Yosys QA workflow: " + lane, {
     }
   });
   async function stage(stepId, name, action) {
+    diagnosticStep(page, stepId);
     const start = Date.now();
     try { const result = await action(); evidence.stages.push({ ...result, stepId, name, status:"PASS", durationMs:Date.now() - start }); }
     catch (error) {
@@ -74,7 +79,7 @@ test("real Yosys QA workflow: " + lane, {
     await writeFile(join(out, "acceptance.json"), JSON.stringify(evidence, null, 2));
   }
   const script = join(out, "managed_qa.tcl");
-  const passes = ["qa_stage1_hierarchy", "qa_stage2_proc", "qa_stage3_opt", "qa_stage4_techmap", "qa_stage4_abc"];
+  const passes = ["qa_stage1_hierarchy", "qa_stage2_proc", "qa_stage3_opt", "qa_stage4_techmap", "qa_stage4_abc_clean"];
   const startup = passes.slice(0, lane === "navigation" ? 1 : lane === "search" ? 5 : 2);
   await writeFile(script, `source $::env(NGB_TEST_QA)\nset url [qa_init $::env(NGB_TEST_YOSYS) $::env(NGB_TEST_LAUNCHER) $::env(NGB_TEST_RTL)]\n` +
     startup.join("\n") + `\nputs "QA_READY $url\\t$::qa_state_file"\nflush stdout\n` +
@@ -83,6 +88,7 @@ test("real Yosys QA workflow: " + lane, {
     `set failed [catch {uplevel #0 $command} result];binary scan [encoding convertto utf-8 $result] H* encoded;` +
     `puts "QA_REPLY $id $failed $encoded";flush stdout}\nfileevent stdin readable HandleInput\nvwait ::done\n`);
   shell = spawn(process.env.NGB_TCLSH || "tclsh", [script], { cwd:root, env, stdio:["pipe", "pipe", "pipe"] });
+  observeBackend(shell, lane);
   shell.stderr.on("data", chunk => { shellErrors = (shellErrors + chunk).slice(-10000); });
   shell.stdout.on("data", chunk => {
     shellBuffer += chunk; let end;
@@ -97,6 +103,7 @@ test("real Yosys QA workflow: " + lane, {
   const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
   browser = await chromium.launch({ executablePath:process.env.NGB_CHROME, headless:true, args:["--no-sandbox"] });
   page = await browser.newPage({ viewport:{ width:1600, height:1000 } }); page.setDefaultTimeout(15000);
+  await observePage(page, lane);
   page.on("pageerror", error => evidence.pageErrors.push(error.message)); await page.goto(pairUrl);
   async function settled() {
     await page.waitForFunction(() => { const m = document.getElementById("schematicMount"), info = m?.__ngbViewportInspect?.();
@@ -110,16 +117,74 @@ test("real Yosys QA workflow: " + lane, {
     await settled();
   }
   await ready(startup.length + 1);
+  // Keep the real launcher, control socket, argument parser and receipt polling.
+  // Avoid starting a fresh Node process for every observation of the same session.
+  const state = await readLauncherState(stateFile);
   async function command(...argv) {
-    const child = spawn(process.execPath, [join(root, "tools/serve.mjs"), "cmd", "--state-file", stateFile, "--timeout", "15000", ...argv],
-      { cwd:root, env, stdio:["ignore", "pipe", "pipe"] });
-    let stdout = "", stderr = ""; child.stdout.on("data", chunk => stdout += chunk); child.stderr.on("data", chunk => stderr += chunk);
-    await new Promise(resolve => child.once("close", resolve));
-    try { return JSON.parse(stdout); } catch { throw new Error("Command returned no receipt: " + stderr.slice(-1000)); }
+    return executeWorkbenchCommand(body => workbenchCall(state, body), ["--timeout", "15000", ...argv], { cwd:root });
   }
   async function ok(...argv) {
     if (argv.join(" ") !== "design info") await command("design", "info");
     const reply = await command(...argv); assert.equal(reply.status, "committed", JSON.stringify({ argv, reply })); return reply.result;
+  }
+  async function compareSelection(side, moduleName, select) {
+    // Both sides remain selectable in the GUI. Only the live side may mutate
+    // Yosys selection. Match its asynchronous receipt to this exact operation.
+    const receipt = async () => (await tcl(`
+      set r [::yosys_ngb::LastSelectionReceipt $::qa_state_file]
+      if {$r ne {}} {
+        list [dict get $r id] [dict get $r event] [expr {[dict exists $r code] ? [dict get $r code] : [dict get $r result design num_cells]}]
+      }`)).split(" ");
+    const [before] = await receipt();
+    if (side === "A") diagnosticStep(shell, "history-rejected");
+    try {
+      await select();
+      const [id, event, result] = await until(async () => {
+        const next = await receipt();
+        return next[0] && next[0] !== before && next;
+      }, "Yosys Compare " + side + " selection receipt");
+      assert.match(id, /^shell-selection-\d+-\d+$/);
+      if (side === "B") {
+        assert.deepEqual([event, result], ["control.completed", "1"]);
+        return;
+      }
+      assert.deepEqual([event, result], ["control.failed", "STALE_REVISION"]);
+      const warning = await until(() => shellErrors.split("\n").slice(0, -1)
+        .filter(line => line.startsWith("{") && line.includes(id)).map(JSON.parse)
+        .find(row => row.runtime === "yosys-adapter" && row.details?.requestId === id), "historical selection diagnostic");
+      const d = warning.details;
+      assert.deepEqual([warning.level, d.operation, d.code, d.side, d.documentRevision, d.liveRevision],
+        ["warning", "adapter.control", "STALE_REVISION", "A", 3, 4]);
+      assert.deepEqual([d.rootModuleName, d.occurrencePath, d.moduleName], ["soc_opt_demo", ["u_core"], moduleName]);
+      assert.equal(d.error.name, "ProviderError"); assert.ok(d.error.stack);
+    } finally { diagnosticStep(shell, ""); }
+  }
+  async function verifyPathDiagnostics(coreModule, includeCross) {
+    // At proc, the enabled register holds its old value through a Q -> mux -> D
+    // loop. A level count through that feedback would be misleading.
+    const records = (await ok("log", "list")).filter(row => row.details?.code?.startsWith("show-path.") &&
+      ["warning", "error"].includes(row.level));
+    const feedback = ["warning", "show-path.apply", "show-path.partial", coreModule, ["structural-cycle"]];
+    const boundary = ["warning", "show-path.cross-hierarchy", "show-path.partial", "soc_opt_demo", ["unsupported"]];
+    assert.deepEqual(records.map(({level, details}) =>
+      [level, details.operation, details.code, details.moduleName, details.reasons]),
+      includeCross ? [feedback, boundary, feedback] : [feedback]);
+    for (const {details} of records) {
+      assert.equal(details.documentRevision, 3);
+      if (details.operation === "show-path.apply") {
+        assert.deepEqual(details.occurrencePath, ["u_core"]);
+        assert.equal(details.startCount, 8); assert.equal(details.endCount, 8);
+        assert.ok(details.unknownDistanceCount > 0);
+        assert.equal(details.boundaryDiagnosticCount, 0);
+      } else {
+        // The Python reference adapter reports the child instance as an
+        // unsupported boundary. The flattened live fixture tests full traversal.
+        assert.equal(details.startCount, 1); assert.equal(details.endCount, 1);
+        assert.equal(details.boundaryDiagnosticCount, 1);
+        assert.equal(details.boundaryDiagnostics[0].code, "provider.trace-unsupported");
+      }
+    }
+    return records.map(row => row.details.reasons);
   }
   async function snapshot() {
     return page.evaluate(async () => {
@@ -286,12 +351,16 @@ test("real Yosys QA workflow: " + lane, {
         const right = new Set(ids("right")); return ids("left").find(id => id.startsWith("cell:") && right.has(id));
       });
       assert.ok(common);
-      await page.locator("#leftSchematicMount [data-node-id=" + JSON.stringify(common) + "] .node-shape").first().click();
+      await compareSelection("A", coreName, () =>
+        page.locator("#leftSchematicMount [data-node-id=" + JSON.stringify(common) + "] .node-shape").first().click());
       assert.equal((await ok("--side","A","selection","get")).selection.sourceRevision, 3);
       assert.notDeepEqual((await cameras())[1].transform, displaced);
-      await page.locator('#rightSchematicMount [data-kind="cell"] .node-shape').first().click();
+      await compareSelection("B", coreName, () =>
+        page.locator('#rightSchematicMount [data-kind="cell"] .node-shape').first().click());
       assert.equal((await ok("--side","B","selection","get")).selection.sourceRevision, 4);
       assert.equal((await ok("--side","A","selection","get")).selection.sourceRevision, 3);
+      const recognition = (await ok("log", "list")).filter(row => row.details?.operation === "cell.recognize");
+      assert.deepEqual(recognition.filter(row => row.level !== "info").map(row => row.details), []);
       await page.screenshot({path:join(out, "compare_synced.png")});
       return { id, roots, zoom, common };
     });
@@ -376,7 +445,9 @@ test("real Yosys QA workflow: " + lane, {
         assert.ok(labels[i].includes(gates[i].canonicalId));
         await row.locator("[data-search-actions]").click();
         await row.locator("[data-search-add-index]").click();
-        await page.keyboard.press("Escape");
+        // Add closes the menu itself. Escape after dismissal cancels the
+        // foreground Focused request before its first root can be committed.
+        await page.locator("#searchResults").waitFor({ state: "hidden" });
         const state = await until(async () => {
           const value = await ok("focus", "list");
           return value.roots.length === i + 1 && value;
@@ -413,6 +484,27 @@ test("real Yosys QA workflow: " + lane, {
     console.log(JSON.stringify({ status:"passed", ...evidence })); return;
   }
   await ok("hierarchy", "enter", "u_core"); await settled();
+  async function readOverlays(...ids) {
+    return page.evaluate(async ids => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      // Copy at native resolution. Repeated pixel sampling belongs to the test,
+      // not the renderer's accelerated drawing context.
+      const sample = document.createElement("canvas");
+      const context = sample.getContext("2d", { willReadFrequently:true });
+      return ids.map(id => {
+        const mount = document.getElementById(id), layer = mount.querySelector("canvas.schematic-canvas-overlay");
+        sample.width = layer.width; sample.height = layer.height;
+        context.drawImage(layer, 0, 0);
+        const data = context.getImageData(0, 0, layer.width, layer.height).data;
+        let painted = 0; const colors = { a:0, b:0, shared:0 }, palette = { "23,118,200":"a", "180,90,22":"b", "131,63,164":"shared" };
+        for (let i = 0; i < data.length; i += 4) if (data[i + 3]) {
+          painted++; const role = palette[`${data[i]},${data[i + 1]},${data[i + 2]}`]; if (role) colors[role]++;
+        }
+        return { id, painted, colors, inspect:mount.__ngbViewportInspect?.(),
+          selectedResult:document.querySelector('#netlistAnalysis [data-recon-result][aria-pressed="true"]')?.dataset.reconResult };
+      });
+    }, ids);
+  }
   if (lane === "analysis-compare") {
     await stage("compare-highlight", "B04 real historical Compare Canvas highlights and Locate stay on side A", async () => {
       const core = (await ok("design", "info")).moduleName; await tcl("qa_stage3_opt");
@@ -431,23 +523,14 @@ test("real Yosys QA workflow: " + lane, {
       await ok("--side", "A", "analysis", "run"); const results = await ok("--side", "A", "analysis", "results", "reconvergence");
       assert.ok(results.entries.length > 0); await ok("--side", "A", "analysis", "select", results.entries[0].id);
       await ok("--side", "A", "analysis", "locate");
-      async function overlays() { return page.evaluate(async () => {
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        return ["leftSchematicMount", "rightSchematicMount"].map(id => {
-          const mount = document.getElementById(id), layer = mount.querySelector("canvas.schematic-canvas-overlay");
-          const data = layer.getContext("2d").getImageData(0, 0, layer.width, layer.height).data;
-          let painted = 0; const colors = { a:0, b:0, shared:0 }, palette = { "23,118,200":"a", "180,90,22":"b", "131,63,164":"shared" };
-          for (let i = 0; i < data.length; i += 4) if (data[i + 3]) {
-            painted++; const role = palette[`${data[i]},${data[i + 1]},${data[i + 2]}`]; if (role) colors[role]++;
-          }
-          return { id, painted, colors, inspect:mount.__ngbViewportInspect?.() };
-        });
-      }); }
+      const overlays = () => readOverlays("leftSchematicMount", "rightSchematicMount");
       const highlighted = await overlays();
       assert.ok(highlighted[0].colors.a && highlighted[0].colors.b && highlighted[0].colors.shared);
       assert.equal(highlighted[1].painted, 0, "analysis highlights must not leak to side B");
       await page.screenshot({ path:join(out, "compare_reconvergence_canvas.png") });
-      await ok("--side", "A", "selection", "set", "u_alu_lo"); const selected = await ok("--side", "A", "selection", "get");
+      await compareSelection("A", core, () => ok("--side", "A", "selection", "set", "u_alu_lo"));
+      const selected = await ok("--side", "A", "selection", "get");
+      assert.equal(selected.selection.sourceRevision, 3);
       await ok("--side", "A", "analysis", "clear");
       assert.deepEqual(await ok("--side", "A", "selection", "get"), selected);
       const cleared = await overlays(); assert.ok(cleared[0].painted > 0);
@@ -473,17 +556,10 @@ test("real Yosys QA workflow: " + lane, {
       assert.ok(roles.includes("a") && roles.includes("b")); await ok("analysis", "locate");
       await page.screenshot({ path:join(out, "reconvergence_svg.png") });
       await ok("display", "renderer", "canvas"); await settled();
-      async function overlayPixels() { return page.evaluate(async () => {
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const mount = document.getElementById("schematicMount"), layer = mount.querySelector("canvas.schematic-canvas-overlay");
-        const bytes = layer.getContext("2d").getImageData(0, 0, layer.width, layer.height).data;
-        const colors = { a:0, b:0, shared:0 }, palette = { "23,118,200":"a", "180,90,22":"b", "131,63,164":"shared" };
-        let paintedPixels = 0; for (let i = 0; i < bytes.length; i += 4) if (bytes[i + 3]) {
-          paintedPixels++; const role = palette[`${bytes[i]},${bytes[i + 1]},${bytes[i + 2]}`]; if (role) colors[role]++;
-        }
-        return { inspect:mount.__ngbViewportInspect?.(), paintedPixels, colors,
-          selectedResult:document.querySelector('#netlistAnalysis [data-recon-result][aria-pressed="true"]')?.dataset.reconResult };
-      }); }
+      async function overlayPixels() {
+        const [{ inspect, painted, colors, selectedResult }] = await readOverlays("schematicMount");
+        return { inspect, paintedPixels:painted, colors, selectedResult };
+      }
       const canvas = await overlayPixels();
       const observation = { results, svgRoles:roles, witnessPaths:2, canvas };
       await writeFile(join(out, "reconvergence_canvas_observation.json"), JSON.stringify(observation, null, 2));
@@ -551,20 +627,29 @@ test("real Yosys QA workflow: " + lane, {
       const endpoints = {};
       for (const term of ["a input", "pipe_q output"]) endpoints[term] = await ok("path", "find", term, "--local");
       await writeFile(join(out, "local_endpoint_candidates.json"), JSON.stringify(endpoints, null, 2));
+      diagnosticStep(page, "local-feedback");
       await tcl("qa_d2_show_path 0"); await closeReport();
+      diagnosticStep(page, "timing-path-wns");
       const local = await ok("path", "draft"); assert.ok(local.enabled && local.starts.length && local.ends.length && !local.acrossHierarchy);
       await ok("path", "find", "soc_opt_demo/a", "--cross-hierarchy");
       assert.deepEqual(await ok("path", "draft"), local, "searching another scope must not change the path draft");
-      const before = await snapshot(), rejected = await command("path", "find", "a", "--local", "--cross-hierarchy");
+      const before = await snapshot();
+      diagnosticStep(page, "conflicting-scopes");
+      const rejected = await command("path", "find", "a", "--local", "--cross-hierarchy");
       assert.equal(rejected.error.code, "INVALID_ARGUMENT"); assert.deepEqual(await ok("path", "draft"), local);
       assert.deepEqual((await snapshot()).nodes, before.nodes);
+      diagnosticStep(page, "unsupported-boundary");
       await tcl("qa_d2_show_path 1"); await closeReport(); const cross = await ok("path", "draft"); assert.equal(cross.acrossHierarchy, true);
+      diagnosticStep(page, "restored-feedback");
       await tcl("qa_d2_show_path 0"); await closeReport(); const restored = await ok("path", "draft");
+      diagnosticStep(page, "timing-path-wns");
       assert.equal(Boolean(restored.acrossHierarchy), false); assert.deepEqual(restored.starts, local.starts); assert.deepEqual(restored.ends, local.ends);
-      return { info, roots, timing, occurrenceTimings, local, cross, restored, rejected:rejected.error.code };
+      const pathDiagnostics = await verifyPathDiagnostics(info.moduleName, true);
+      return { info, roots, timing, occurrenceTimings, local, cross, restored, rejected:rejected.error.code, pathDiagnostics };
     });
     async function standalone(file, { nodeId, pin, slack } = {}) {
       const offline = await browser.newPage({ viewport:{ width:1400, height:1000 } });
+      await observePage(offline, "timing-svg", { standalone:true });
       try {
         await offline.goto(pathToFileURL(file).href);
         const result = await offline.evaluate(({ nodeId, pin }) => {
@@ -639,7 +724,23 @@ test("real Yosys QA workflow: " + lane, {
       const exported = await standalone(file, { slack:"-0.420" });
       assert.ok(!exported.badges.some(value => value.includes("+0.080")), "side B timing must not leak into side A SVG");
       assert.deepEqual(await ok("--side", "B", "timing", "show", "y"), b);
-      return { A:a, B:b, sideAEndpoints:{ start, end }, peerDraft, exported };
+      diagnosticStep(page, "timing-mismatch");
+      const missing = "u_intentional_missing_cell/Z";
+      const report = `@module soc_opt_demo\npoint at rt slack delay slew\n${missing} 0.99 0.50 -0.49 0.10 0.04\n`;
+      await ok("--side", "A", "timing", "add", "--text", report, "--name", "qa_mismatch.rpt");
+      const warnings = page.locator("#processLogList li.level-warning").filter({ hasText:"timing.partial-match" });
+      assert.equal(await warnings.count(), 1);
+      if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
+      await warnings.locator("summary").click();
+      const mismatch = JSON.parse(await warnings.locator("details[open] pre").innerText());
+      assert.equal(mismatch.operation, "timing.match"); assert.equal(mismatch.side, "left");
+      assert.equal(mismatch.unmatchedRecordCount, 1); assert.equal(mismatch.ambiguousGroupCount, 0);
+      assert.deepEqual(mismatch.unmatchedExamples.map(row => row.point), [missing]);
+      const log = join(out, "timing_mismatch.jsonl"); await ok("log", "export", "--out", log);
+      const rows = (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
+      assert.deepEqual(rows.filter(row => row.details?.code === "timing.partial-match").map(row => row.details), [mismatch]);
+      assert.deepEqual(await ok("--side", "B", "timing", "show", "y"), b);
+      return { A:a, B:b, sideAEndpoints:{ start, end }, peerDraft, exported, mismatch };
     });
     assert.deepEqual(evidence.pageErrors, []); evidence.artifactDirectory = out;
     console.log(JSON.stringify({ status:evidence.stages.every(row => row.status === "PASS") ? "passed" : "failed", ...evidence }));
@@ -681,12 +782,15 @@ test("real Yosys QA workflow: " + lane, {
   });
   await stage("golden", "G04 Golden v5 restores module occurrence, connection mode and path, then Fits", async () => {
     await page.locator("#netlistConnectionModeSelect").selectOption("bits", { force:true });
+    diagnosticStep(page, "golden-feedback");
     await tcl("qa_d2_show_path 0");
+    diagnosticStep(page, "golden");
     const close = page.locator('#pathReportDialog [data-path-action="close-report"]');
     if (await close.isVisible()) await close.click();
     await page.locator('#schematicMount [data-node-id="output:pipe_q_0_"]').waitFor({ state:"attached" });
     await settled();
     const originalInfo = await ok("design", "info"), originalDraft = await ok("path", "draft");
+    const pathDiagnostics = await verifyPathDiagnostics(originalInfo.moduleName, false);
     assert.ok(originalDraft.enabled && originalDraft.starts.length && originalDraft.ends.length);
     assert.equal(await page.locator("#netlistConnectionModeSelect").inputValue(), "bits");
     await ok("viewport", "pan", "37", "-23"); await ok("viewport", "zoom", "1.2");
@@ -723,11 +827,14 @@ test("real Yosys QA workflow: " + lane, {
     assert.deepEqual(camera(restoredViewport), camera(explicitFit), "Golden load uses the same camera as explicit Fit");
     assert.equal((await ok("selection", "get")).selection, null);
     await page.screenshot({ path:join(out, "golden_v5_restored_path_fit.png") });
-    return { goldenVersion:saved.version, module:saved.moduleName, connectionMode:saved.projection.connectionMode,
+    return { goldenVersion:saved.version, module:saved.moduleName, connectionMode:saved.projection.connectionMode, pathDiagnostics,
       originalInfo, originalDraft, originalViewport, changedInfo, changedViewport, restoredInfo, restoredDraft, restoredViewport, explicitFit,
       viewportContract:"Golden v5 does not save camera; loading restores workspace and Fits", file };
   });
   await stage("golden-rejected", "G04 a changed source fingerprint rejects Golden and retains the current view", async () => {
+    // The following documents are local. End the managed owner's subscription
+    // before replacing its design with one that has no Provider provenance.
+    await tcl("::yosys_ngb::Detach $::qa_state_file");
     const first = "module fingerprint(input a,output y); BUF u(.A(a),.Y(y)); endmodule";
     const second = first.replace("BUF", "INV");
     await ok("design", "open", "--text", first, "--name", "fingerprint.v"); await settled();

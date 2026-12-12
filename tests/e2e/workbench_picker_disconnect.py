@@ -1,6 +1,7 @@
-"""Pause the real Python picker transport at its injected file-read boundary."""
+"""Exercise disconnects during picker reads, long polls and event streaming."""
 import io
 import json
+import socket
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -11,9 +12,63 @@ from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from workbench_protocol import Grammar
+from workbench_protocol import CommandError, Grammar, InterruptedWorkbenchPoll
 from workbench_service import WorkbenchService
-from workbench_transport import handle_post
+from workbench_transport import handle_post, peer_closed
+
+
+def verify_poll_disconnect():
+    log = Mock()
+    service = WorkbenchService(Grammar(str(ROOT)), Mock(), log)
+    server, client = socket.socketpair()
+    try:
+        page = service.handle({"version":1,"op":"join","token":service.pair}, False)
+        request = dict(page, version=1, op="poll", waitMs=1000)
+        payload = json.dumps(request).encode()
+        headers = Message()
+        for key, value in {"Host":"localhost", "Origin":"http://localhost", "Content-Type":"application/json",
+                           "Content-Length":str(len(payload))}.items():
+            headers[key] = value
+        handler = Mock(path="/__ngb/workbench", headers=headers, rfile=io.BytesIO(payload), wfile=io.BytesIO(),
+                       connection=server, server=SimpleNamespace(dispatch=service.handle, log=log))
+        def leave(*_):
+            service.handle(dict(page, version=1, op="leave"), False)
+            client.shutdown(socket.SHUT_WR)
+        service.changed.wait_for = leave
+        assert not peer_closed(server)
+        handle_post(handler)
+        assert peer_closed(server) and handler.close_connection
+        handler.send_response.assert_not_called()
+        log.write.assert_called_once()
+        assert log.write.call_args[0][:2] == ("info", "workbench.poll_cancelled")
+        try:
+            service.handle(request, False)
+            raise AssertionError("a stale poll was accepted")
+        except CommandError as error:
+            assert error.code == "PAGE_UNAVAILABLE" and not isinstance(error, InterruptedWorkbenchPoll)
+    finally:
+        client.close()
+        server.close()
+        service.close()
+
+
+def verify_subscription_error():
+    log = Mock()
+    service = WorkbenchService(Grammar(str(ROOT)), Mock(), log)
+    try:
+        error = ConnectionResetError("test subscriber reset")
+        handler = Mock(path="/api/workbench/events", command="GET", client_address=("127.0.0.1", 1),
+                       headers={"Host":"127.0.0.1", "Authorization":"Bearer " + service.pair})
+        handler.wfile.write.side_effect = error
+        service.events.route(handler)
+        assert not service.events.subscribed()
+        log.write.assert_called_once()
+        assert log.write.call_args[0][:2] == ("warning", "events.disconnected")
+        details = log.write.call_args[1]
+        assert details["operation"] == "workbench.events" and details["error"] is error
+        assert details["sessionId"] == service.events.session_id
+    finally:
+        service.close()
 
 
 def verify(read_fails):
@@ -61,5 +116,7 @@ def verify(read_fails):
 
 
 if __name__ == "__main__":
+    verify_poll_disconnect()
+    verify_subscription_error()
     for read_fails in (False, True):
         verify(read_fails)

@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import select
 import socket
 import socketserver
 import struct
@@ -9,7 +10,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit
 
-from workbench_protocol import CommandError, error_info, token
+from workbench_protocol import CommandError, InterruptedWorkbenchPoll, error_info, token
 from http_responses import RESPONSES
 
 MAX_BODY = 32 * 1024 * 1024
@@ -49,8 +50,16 @@ class BrowserServer(ConcurrentServer, HTTPServer):
     pass
 
 
+def peer_closed(connection):
+    # An orderly FIN is readable with zero bytes. Preserve pending data, and
+    # let resets and other socket errors reach the existing failure handler.
+    readable, _, _ = select.select([connection], [], [], 0)
+    return bool(readable) and connection.recv(1, socket.MSG_PEEK) == b""
+
+
 def handle_post(handler, admin=False):
     message = {}
+    handler._interrupted_poll = False
     try:
         if not admin:
             origin = urlsplit(handler.headers.get("Origin",""))
@@ -66,6 +75,7 @@ def handle_post(handler, admin=False):
         data = handler.server.dispatch(message, admin)
         status = 200
     except Exception as exc:
+        handler._interrupted_poll = isinstance(exc, InterruptedWorkbenchPoll)
         detail = error_info(exc)
         if isinstance(exc, (ValueError,UnicodeError)) and not isinstance(exc,CommandError):
             detail = {"code":"INVALID_ARGUMENT","message":"Invalid JSON request"}
@@ -88,6 +98,13 @@ def handle_post(handler, admin=False):
             handler.server.log.write("error","workbench.request_failed","Invalid workbench request",error=exc,
                                      operation="request",code=detail["code"])
         status = 403 if detail["code"] == "ACCESS_DENIED" else 400
+    if not admin and (handler._interrupted_poll or
+                      (status == 200 and message.get("op") == "poll" and "job" not in data)):
+        if peer_closed(handler.connection):
+            handler.close_connection = True
+            handler.server.log.write("info", "workbench.poll_cancelled", "Page closed during poll",
+                                     operation="poll", page=message.get("page"))
+            return
     handler._response_started = False
     try:
         RESPONSES.send_json(handler, lambda: encode(data), status)

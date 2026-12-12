@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 BINARY = Path(sys.argv.pop(1)).resolve()
@@ -129,6 +130,43 @@ class NativeLauncherTest(unittest.TestCase):
                 response += part
         header, body = response.split(b"\r\n\r\n", 1)
         return int(header.split()[1]), body
+
+    def test_interrupted_poll_writes_only_to_a_connected_client(self):
+        _, ready = self.start("--no-interactive")
+        port = ready["port"]
+        token = parse_qs(urlsplit(ready["pairUrl"]).fragment)["ngb"][0]
+
+        def request(op, **fields):
+            body = json.dumps(dict(fields, version=1, op=op))
+            return ("POST /__ngb/workbench HTTP/1.1\r\nHost: 127.0.0.1:{0}\r\nOrigin: http://127.0.0.1:{0}\r\n"
+                    "Content-Type: application/json\r\nContent-Length: {1}\r\n\r\n{2}").format(port, len(body), body)
+
+        for closed in (True, False):
+            status, body = self.raw(port, request("join", token=token))
+            self.assertEqual(status, 200)
+            identity = {key: json.loads(body)[key] for key in ("connection", "page")}
+            with socket.create_connection(("127.0.0.1", port), timeout=4) as connection:
+                poll = request("poll", waitMs=5000, context={"documentVersion": 7}, **identity)
+                connection.sendall(poll.encode("ascii"))
+                if closed:
+                    # Send FIN but retain a read handle to detect any attempted response.
+                    connection.shutdown(socket.SHUT_WR)
+                deadline = time.monotonic() + 3
+                while True:
+                    pages = self.command("cmd", "--state-file", str(self.state), "--json", "pages")
+                    if any(row.get("documentVersion") == 7 for row in json.loads(pages.stdout)["result"]):
+                        break
+                    self.assertLess(time.monotonic(), deadline, "poll did not reach the broker")
+                    time.sleep(0.01)
+                self.assertEqual(self.raw(port, request("leave", **identity))[0], 200)
+                with connection.makefile("rb") as stream:
+                    response = stream.read()
+                if closed:
+                    self.assertEqual(response, b"")
+                else:
+                    header, body = response.split(b"\r\n\r\n", 1)
+                    self.assertEqual(header.split()[1], b"400")
+                    self.assertEqual(json.loads(body)["error"]["code"], "PAGE_UNAVAILABLE")
 
     def test_duplicate_replace_and_invalid_input_preserve_running_session(self):
         child, ready = self.start()

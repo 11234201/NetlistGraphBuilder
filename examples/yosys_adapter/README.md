@@ -92,8 +92,11 @@ Only the process owner can request synthesis passes through its stdin JSON pipe:
 {"id":"step-4","op":"pass","name":"opt"}
 ```
 
-Allowed pass names are `hierarchy`, `proc`, `opt`, `techmap`, and `abc`. The pipe
-also accepts `trace-delay` (`milliseconds`, 0–3000 ms) and `holdMs` on `pass` (0–1000 ms)
+Allowed pass names are `hierarchy`, `proc`, `opt`, `techmap`, `abc`, and `abc_clean`.
+The last runs the fixed Yosys sequence `abc; clean` as one owner operation for
+the mapped QA views. Plain `abc` retains its original snapshot including unused
+intermediate wires. The pipe also accepts `trace-delay` (`milliseconds`, 0–3000 ms)
+and `holdMs` on `pass` (0–1000 ms)
 for deterministic cancellation/busy tests. They are absent from public RPC.
 Successful passes publish a new immutable revision and a `revision.changed`
 event. A failed operation preserves already published snapshots and emits a

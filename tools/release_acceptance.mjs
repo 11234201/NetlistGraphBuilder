@@ -6,6 +6,7 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProcessLog } from "../src/app/processLog.js";
 import { browserEvidence, selectionEvidence } from "./release_evidence.mjs";
+import { collectDiagnostics } from "./release_diagnostics.mjs";
 import { browserSuites, demand, pythonCounts, pythonSuites, releaseEnvironment,
   requiredChecks, validateCheck, verifyReceipt } from "./release_policy.mjs";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
@@ -135,6 +136,10 @@ async function execute(id) {
   const counts = path + ".counts.json";
   const settings = { ...env, NGB_RELEASE_COUNTS: counts, NGB_RELEASE_EVIDENCE: path,
     NGB_NATIVE_BINARY: join(build(), "native/ngb") };
+  if (Object.hasOwn(requiredChecks("yosys"), id)) {
+    settings.NGB_RELEASE_AUDIT = path + ".diagnostics.jsonl";
+    settings.NGB_LOG_DIR = join(path, "launcher");
+  }
   const run = (cmd, ...args) => runProcess(cmd, args, file, { cwd: root, env: settings });
   const node = (...args) => run(process.execPath, ...args);
   const test = async (...args) => {
@@ -209,14 +214,25 @@ async function runGroup(ids) {
     if (cancelled) return;
     const started = Date.now();
     console.log("Running " + id);
+    let diagnostics, attemptedAudit = false;
     try {
       const result = { status: "passed", skipped: [], ...await execute(id), durationMs: Date.now() - started };
+      if (Object.hasOwn(requiredChecks("yosys"), id)) {
+        attemptedAudit = true;
+        diagnostics = await collectDiagnostics(id, join(directory, id));
+        result.diagnostics = diagnostics;
+      }
       validateCheck(id, result, requiredChecks(mode)[id]);
       receipt.checks[id] = result;
       console.log(`PASS ${id} (${result.passed} checks, ${result.durationMs} ms)`);
     } catch (error) {
       if (cancelled) return;
-      receipt.checks[id] = { status: "failed", durationMs: Date.now() - started };
+      if (!attemptedAudit && Object.hasOwn(requiredChecks("yosys"), id)) {
+        // Retain partial observations without replacing the original test error.
+        try { diagnostics = await collectDiagnostics(id, join(directory, id)); }
+        catch (auditError) { failure(auditError, id); }
+      }
+      receipt.checks[id] = { status: "failed", durationMs: Date.now() - started, diagnostics };
       failure(error, id);
     }
     save();
@@ -229,7 +245,9 @@ async function main() {
     demand(reportPath, "Provide -AcceptanceReport or NGB_RELEASE_REPORT from test:release");
     const commit = head();
     checkCheckout(commit, ["package.json", "tools/release_acceptance.mjs", "tools/release_policy.mjs",
-      "tools/release_evidence.mjs", "tools/netlist_stage_policy.mjs", "tools/test_netlist_stages.mjs",
+      "tools/release_evidence.mjs", "tools/release_diagnostics.mjs", "tools/release_diagnostic_policy.mjs",
+      "tests/e2e/acceptance_diagnostics.mjs", "tests/e2e/acceptance_diagnostics.py",
+      "tools/netlist_stage_policy.mjs", "tools/test_netlist_stages.mjs",
       "tools/build-windows-release.ps1", "tests/fixtures/mapped", "src/layout/providerDefaults.js",
       "src/app/processLog.js", "src/foundation/log_details.js"]);
     console.log(verifyReceipt(read(resolve(reportPath)), commit, version()));
@@ -240,7 +258,7 @@ async function main() {
   mkdirSync(base, { recursive: true });
   directory = mkdtempSync(join(base, mode + "-"));
   console.log("Acceptance report " + join(directory, "report.json"));
-  receipt = { schema: 2, mode, status: "running", platform: process.platform, version: version(),
+  receipt = { schema: 3, mode, status: "running", platform: process.platform, version: version(),
     started: new Date().toISOString(), checks: {} };
   if (mode === "release") receipt.commit = head();
   await preflight();

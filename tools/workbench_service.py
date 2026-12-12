@@ -8,7 +8,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
-from workbench_protocol import CommandError, completed, error_info, token
+from workbench_protocol import CommandError, InterruptedWorkbenchPoll, completed, error_info, token
 from workbench_events import WorkbenchEvents
 
 
@@ -590,7 +590,7 @@ class WorkbenchService:
             finally:
                 self.polling.discard(key)
             if p.connection != b["connection"]:
-                raise CommandError("PAGE_UNAVAILABLE","Page connection expired")
+                raise InterruptedWorkbenchPoll()
             job = next_job()
         generation, subscribed = self.events.snapshot()
         p.event_versions[lane] = generation

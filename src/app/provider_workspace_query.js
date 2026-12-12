@@ -60,6 +60,56 @@ function requestParams(module, source, fullGraph, options) {
   return request;
 }
 
+// Match typed source identities before looking at display IDs. A vector port
+// may have several drawn bits, and a flattened ROI may reuse a leaf name.
+function providerPathEndpoints(graph, params) {
+  const index = new Map(), key = (kind, name, scope) => JSON.stringify([kind, name, scope.moduleName, scope.occurrencePath]);
+  for (const node of graph.nodes) {
+    const port = node.kind === "input" || node.kind === "output";
+    if (!port && node.kind !== "cell") continue;
+    const source = node.providerObjectRef || node.ref?.providerObjectRef;
+    const name = source?.canonicalId ?? (port ? node.ref?.parentName || node.ref?.name : node.ref?.instance);
+    const id = key(port ? "port" : "cell", name, source || params);
+    if (!index.has(id)) index.set(id, []);
+    index.get(id).push(node);
+  }
+  return ref => {
+    const nodes = index.get(key(ref.kind === "pin" ? "cell" : ref.kind, ref.canonicalId, ref)) || [];
+    if (ref.kind === "pin") return nodes.filter(node => node.ref?.pins?.some(pin => pin.pin === ref.terminalId));
+    if (!ref.signalSpan) return nodes;
+    const { left, right } = ref.signalSpan;
+    return nodes.filter(node => Number.isSafeInteger(node.ref.bitIndex) &&
+      node.ref.bitIndex >= Math.min(left, right) && node.ref.bitIndex <= Math.max(left, right));
+  };
+}
+
+// Verify the single provider witness actually links the requested endpoints.
+// Retained interface declarations alone do not prove a connection. Do not
+// reselect members, infer levels or reinterpret the provider's checkpoints.
+function hasProviderWitness(edges, endpoint, start, end) {
+  const starts = endpoint(start), ends = endpoint(end);
+  if (!starts.length || !ends.length) return false;
+  const slots = (ref, nodes) => ref.kind === "pin" ? new Set(nodes.flatMap(node => (node.portDescriptors || [])
+    .filter(port => (port.rawPin || port.pin) === ref.terminalId).map(port => port.pin))) : null;
+  const startSlots = slots(start, starts), endSlots = slots(end, ends);
+  const sources = new Set(starts.map(node => node.id));
+  const targets = new Set(ends.map(node => node.id)), next = new Map();
+  for (const edge of edges) {
+    if (startSlots && sources.has(edge.source) && !startSlots.has(edge.sourcePin)) continue;
+    if (endSlots && targets.has(edge.target) && !endSlots.has(edge.targetPin)) continue;
+    if (!next.has(edge.source)) next.set(edge.source, []);
+    next.get(edge.source).push(edge.target);
+  }
+  const reached = new Set(sources);
+  for (const id of reached) {
+    for (const target of next.get(id) || []) {
+      if (targets.has(target)) return true;
+      reached.add(target);
+    }
+  }
+  return false;
+}
+
 function providerPathReport(graph, dto, params, query) {
   const endKeys = new Set(params.ends.map(ref => JSON.stringify(ref))), throughKeys = (params.through || []).map(ref => JSON.stringify(ref));
   const sameEndpoint = params.starts.some(start => {
@@ -76,23 +126,31 @@ function providerPathReport(graph, dto, params, query) {
     }
   }
   const nodeIds = new Set(noPath ? [] : graph.nodes.map(node => node.id)), edgeIds = new Set(noPath ? [] : graph.edges.map(edge => edge.id));
-  // v1 returns a path ROI, not distances or a per-object cross-occurrence map.
-  // Preserve the returned membership and expose unknown distances explicitly.
+  // v1 returns the matched path ROI. With one pair and both source identities
+  // present it proves that pair, including any ordered checkpoints. A union of
+  // possible pairs cannot establish which individual endpoints are reachable.
   const capabilities = params.crossHierarchy ? { distancesAvailable: false } : {};
+  const endpoint = noPath ? () => [] : providerPathEndpoints(graph, params);
+  const connected = params.crossHierarchy && !noPath && !dto.truncated && !dto.boundaries.length &&
+    params.starts.length === 1 && params.ends.length === 1 &&
+    (sameEndpoint || hasProviderWitness(graph.edges, endpoint, params.starts[0], params.ends[0]));
+  const unknown = !noPath && !connected;
   const rows = (refs, keys) => refs.map((ref, i) => {
-    const node = graph.nodes.find(node => ref.kind === "port" ? node.ref?.name === ref.canonicalId :
-      ["cell", "pin"].includes(ref.kind) && node.ref?.instance === ref.canonicalId);
+    const [node] = endpoint(ref);
     return { ...capabilities, key: keys[i], id: keys[i], label: ref.displayName, name: ref.displayName, objectRef: ref,
-      displayId: noPath ? undefined : node?.id, reachable: false, reachabilityUnknown: !noPath, distanceUnknown: !noPath,
+      displayId: node?.id, reachable: connected, reachabilityUnknown: unknown, distanceUnknown: !params.crossHierarchy && !noPath,
       distanceLabel: "Provider path", min: null, max: null, toTarget: null };
   });
+  const reasons = dto.boundaries.map(boundary => boundary.reason);
+  if (dto.truncated && !reasons.includes("budget")) reasons.push("provider-budget");
+  if (unknown && !reasons.length) reasons.push(params.crossHierarchy ? "provider-reachability-unknown" : "provider-distance-unavailable");
   return { ...capabilities, operation: "provider.trace-path", nodeIds, edgeIds, query,
     starts: rows(params.starts, query.starts), ends: rows(params.ends, query.ends),
     startCount: params.starts.length, endCount: params.ends.length, automaticStarts: false, automaticEnds: false,
-    status: noPath ? "no-path" : "partial",
-    reasons: [...dto.boundaries.map(boundary => boundary.reason), ...(!noPath ? ["provider-distance-unavailable"] : [])],
+    status: noPath ? "no-path" : connected ? "complete" : "partial", reasons,
+    ...(unknown && { code: dto.truncated || reasons.includes("budget") ? "show-path.budget-truncated" : "show-path.partial" }),
     levels: new Map(), fromStart: () => new Map(),
-    endpointsTruncated: false, unknownDistanceCount: nodeIds.size,
+    endpointsTruncated: false, unknownDistanceCount: params.crossHierarchy ? 0 : nodeIds.size,
     boundaryDiagnostics: dto.boundaries.map(boundary => ({ code: "provider.trace-" + boundary.reason, reason: boundary.reason })),
     boundaryDiagnosticCount: dto.boundaries.length, boundaryDiagnosticsTruncated: false,
     truncated: dto.truncated, providerBoundaries: dto.boundaries };

@@ -46,7 +46,7 @@ export function createMockDesign(revision=1,largeNodeCount=2101,{nestedHierarchy
     lhs:reference("route/net[0]",null,true),rhs:reference("a",span("a",0))}]);
   const child=moduleGraph("child",revision,[{...declaration("A",8),direction:"input"},{...declaration("Y",8),direction:"output"}],
     [declaration("A",8),declaration("Y",8),declaration("internal",8),declaration("status[3:0]",1,true)],
-    [cell("buf0","BUF",8),cell("buf1",revision===1?"BUF":"INV",8)],
+    [cell("buf0","OP_BUF",8),cell("buf1",revision===1?"OP_BUF":"OP_NOT",8)],
     [connection("buf0","A",reference("A")),connection("buf0","Y",reference("internal")),
       connection("buf1","A",reference("internal")),connection("buf1","Y",reference("Y"))],
     [{...identity("status_alias"),lhs:reference("status[3:0]",null,true),rhs:reference("A",span("A",0))}],binding(8,1));
@@ -62,11 +62,11 @@ export function createMockDesign(revision=1,largeNodeCount=2101,{nestedHierarchy
   if(nestedHierarchy){
     const nested=cell("nested/u[0]","leaf",8,{...identity("nested/u[0]",true),isHinst:true,moduleName:"leaf"});
     result.set("child",normalizeProviderResult("design.getModuleGraph",{...child,nets:[...child.nets,declaration("tail_out",8)],
-      cells:[...child.cells,cell("tail","BUF",8),nested],
+      cells:[...child.cells,cell("tail","OP_BUF",8),nested],
       connections:[...child.connections,connection("tail","A",reference("internal")),connection("tail","Y",reference("tail_out")),
         connection(nested.canonicalId,"A",reference("A")),connection(nested.canonicalId,"Y",null)]}));
     result.set("leaf",moduleGraph("leaf",revision,[{...declaration("A",8),direction:"input"},{...declaration("Y",8),direction:"output"}],
-      [declaration("A",8),declaration("Y",8)],[cell("leafbuf","BUF",8)],
+      [declaration("A",8),declaration("Y",8)],[cell("leafbuf","OP_BUF",8)],
       [connection("leafbuf","A",reference("A")),connection("leafbuf","Y",reference("Y"))]));
   }
   return result;
@@ -174,7 +174,7 @@ export function traceMockSubgraph(graph,params,aliases=new Map()) {
   const byCell=new Map();for(const item of graph.connections){if(!byCell.has(item.cellId))byCell.set(item.cellId,new Map());byCell.get(item.cellId).set(item.pinId,item.signal);}
   for(const item of graph.cells){
     const connections=byCell.get(item.canonicalId)||new Map(),inputs=signalBits(connections.get("A")),outputs=signalBits(connections.get("Y"));
-    if(!item.isHinst&&["BUF","INV"].includes(item.type)&&inputs.length&&inputs.length===outputs.length){
+    if(!item.isHinst&&["BUF","INV","OP_BUF","OP_NOT"].includes(item.type)&&inputs.length&&inputs.length===outputs.length){
       const keys=inputs.map((_,index)=>"cell-bit:"+JSON.stringify([item.canonicalId,index]));cellKeys.set(item.canonicalId,keys);
       keys.forEach((key,index)=>{visible.set(key,"cell:"+item.canonicalId);link(inputs[index],key);link(key,outputs[index]);});
     }else{
@@ -205,7 +205,7 @@ export function traceMockSubgraph(graph,params,aliases=new Map()) {
     }
     if(cellKeys.has(name))return cellKeys.get(name);throw error("OBJECT_NOT_FOUND","Trace endpoint is unavailable");}
   const selected=new Set(),budget=params.maxNodes,workBudget=Math.min(PROVIDER_LIMITS.maxObjects*4,budget*16+128);
-  let work=0,truncated=false;
+  let work=0,truncated=false,assigns=graph.assigns;
   function add(value){const object=visible.get(value);if(!object||selected.has(object))return true;if(selected.size>=budget){truncated=true;return false;}selected.add(object);return true;}
   function walk(roots,adjacency,depth){const queue=roots.map(value=>[value,0]),seen=new Map();
     for(let cursor=0;cursor<queue.length;cursor++){
@@ -235,8 +235,17 @@ export function traceMockSubgraph(graph,params,aliases=new Map()) {
     }
     const path=[];while(found!==undefined&&found!==null){const current=parent.get(found);path.push(current.vertex);found=current.previous;}
     for(const value of path.reverse())if(!add(value))break;
+    // Unrelated aliases would turn a legitimate empty path into a nonempty ROI.
+    const links=new Set(path.slice(1).map((vertex,index)=>JSON.stringify([path[index],vertex])));
+    assigns=graph.assigns.filter(assign=>{
+      const from=signalBits(assign.rhs),to=signalBits(assign.lhs);
+      for(let index=1;index<=Math.min(from.length,to.length);index++){
+        if(links.has(JSON.stringify([from.at(-index),to.at(-index)])))return true;
+      }
+      return false;
+    });
   }
-  return normalizeProviderResult("design.traceSubgraph",{designId,sourceRevision:graph.sourceRevision,module:selectedGraph(graph,selected),
+  return normalizeProviderResult("design.traceSubgraph",{designId,sourceRevision:graph.sourceRevision,module:selectedGraph({...graph,assigns},selected),
     ...(graph.rootModuleName!==undefined&&{rootModuleName:graph.rootModuleName}),
     boundaries:truncated?[{objectRef:rootRefs[0],reason:"budget"}]:[],truncated});
 }

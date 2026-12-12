@@ -111,7 +111,10 @@ export async function remoteHost(options, log, onStop) {
     socket,
     state,
     pair: broker.pair,
-    stopPolling: broker.close,
+    async stopPolling() {
+      await broker.stopPolling();
+      broker.close();
+    },
     guard,
     route: (req, res) => route(req, res, false),
     events: broker.events.route,
@@ -131,7 +134,7 @@ export async function remoteHost(options, log, onStop) {
   };
 }
 
-async function execute(run, argv, ctx, parsed = parseCommand(argv)) {
+export async function executeWorkbenchCommand(run, argv, ctx, parsed = parseCommand(argv)) {
   const {name, opts} = parsed;
   const command = {version: 1, op: "command", argv, cwd: ctx.cwd, page: ctx.page, id: opts["request-id"] || randomUUID()};
   let response = await run(command);
@@ -255,7 +258,7 @@ export function terminal(host, stop, log) {
         if (args.length) {
           const parsed = parseCommand(args);
           command = parsed.name;
-          const reply = await execute(host.run, args, ctx, parsed);
+          const reply = await executeWorkbenchCommand(host.run, args, ctx, parsed);
           process.stderr.write((json ? JSON.stringify(reply) : formatWorkbenchReply(reply, command)) + "\n");
         }
       } catch (error) {
@@ -348,7 +351,7 @@ export async function cli(argv, log) {
     }
     const parsed = parseCommand(args);
     command = parsed.name;
-    reply = await execute(b => workbenchCall(state, b), args, {cwd: process.cwd()}, parsed);
+    reply = await executeWorkbenchCommand(b => workbenchCall(state, b), args, {cwd: process.cwd()}, parsed);
   } catch (error) {
     reply = {version: 1, status: "failed", error: errorInfo(error)};
     log.error("workbench.client_failed", error, {operation:"cmd", code:reply.error.code});

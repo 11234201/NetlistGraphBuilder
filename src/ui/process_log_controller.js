@@ -8,6 +8,19 @@ export function createProcessLogController({ elements, setStatus, copyText, down
     throw new Error("Process Log controller requires status, copy and download ports");
   }
   const log = createProcessLog({ capacity });
+  let notifying = false;
+  // Observers see classifications only, before a clear, navigation or eviction
+  // can remove a diagnostic. Never publish messages, identifiers or payloads.
+  function notify(level, code) {
+    if (notifying || typeof windowTarget?.CustomEvent !== "function") return;
+    try {
+      notifying = true;
+      windowTarget.dispatchEvent(new windowTarget.CustomEvent("ngb:process-log", {
+        detail: { level, code: typeof code === "string" && /^[\w.-]{1,96}$/.test(code) ? code : "unclassified" }
+      }));
+    } catch { /* An observer must not affect logging or error recovery. */ }
+    finally { notifying = false; }
+  }
   let reportedErrors = new WeakMap();
   const filters = () => ({ level: elements.levelFilter.value, phase: elements.phaseFilter.value });
   const matchingCount = () => log.entries(filters()).length;
@@ -126,6 +139,7 @@ export function createProcessLogController({ elements, setStatus, copyText, down
     const entry = options.progressKey
       ? log.progress({ level, phase, message, details, key: options.progressKey })
       : log.append({ level, phase, message, details });
+    if (level === "warning" || level === "error") notify(entry.level, entry.details?.code);
     if (["warning", "error"].includes(level) && details?.error &&
         (typeof details.error === "object" || typeof details.error === "function")) reportedErrors.set(details.error, entry.sequence);
     if (level === "error" && elements.list.hidden) toggle(true);
@@ -140,6 +154,7 @@ export function createProcessLogController({ elements, setStatus, copyText, down
     }
   });
 
+  notify("info", "log.ready");
   return Object.freeze({
     append,
     dispose,

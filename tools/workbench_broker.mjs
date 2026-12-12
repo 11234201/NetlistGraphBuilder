@@ -74,6 +74,7 @@ export function errorInfo(error) {
 export function createBroker({files, log}) {
   const pair = randomUUID(), pages = new Map(), jobs = new Map(), expired = new Set();
   let serial = 0, waiting = 0, stopping = false, eventsVersion = 0;
+  let onLeave;
   const events = createWorkbenchEvents({token:pair, log, onChange() {
     eventsVersion++;
     for (const page of pages.values()) notifyPage(page);
@@ -117,6 +118,7 @@ export function createBroker({files, log}) {
   function disconnect(p) {
     notifyPage(p);
     p.online = false;
+    onLeave?.(p);
     p.handles?.clear();
     p.paths?.clear();
     for (const job of jobs.values()) {
@@ -455,7 +457,7 @@ export function createBroker({files, log}) {
   async function handle(b, admin) {
     if (b?.version !== 1)
       throw failure("PROTOCOL_VERSION", "Expected protocol version 1");
-    if (stopping)
+    if (stopping && (admin || !["poll", "leave"].includes(b.op)))
       throw failure("SERVER_STOPPING", "Workbench is stopping");
     if (admin) {
       if (b.op === "command") {
@@ -483,6 +485,7 @@ export function createBroker({files, log}) {
       return {page:p.id, connection:p.connection, resume:p.resume, cancelLane:true, eventsSubscribed:events.subscribed()};
     }
     const p = pages.get(b.page);
+    if (stopping && b.op === "poll" && p && p.connection === b.connection) return {stopping:true};
     if (!p || !p.online || p.connection !== b.connection)
       throw failure("PAGE_UNAVAILABLE", "Page connection expired");
     p.seen = Date.now();
@@ -521,6 +524,7 @@ export function createBroker({files, log}) {
         const waitMs = Math.min(8000,Math.max(0,Number(b.waitMs) || 0));
         if (waitMs) {
           await waitForWork(p,lane,waitMs);
+          if (stopping) return {stopping:true};
           if (!p.online || p.connection !== b.connection) throw failure("PAGE_UNAVAILABLE","Page connection expired");
           j = nextJob(p,lane);
         }
@@ -627,7 +631,24 @@ export function createBroker({files, log}) {
         disconnect(p);
   }, 5000);
   sweep.unref();
-  return {pair,handle,events,close() {
+  // Acknowledge intentional shutdown on both poll lanes. A suspended page
+  // must never keep the launcher alive indefinitely.
+  function stopPolling() {
+    stopping = true;
+    const pending = new Set([...pages.values()].filter(active));
+    if (!pending.size) return;
+    return new Promise(resolve => {
+      function finish() {
+        onLeave = null;
+        clearTimeout(deadline);
+        setImmediate(resolve); // Let the final leave response flush.
+      }
+      const deadline = setTimeout(finish, 400);
+      onLeave = page => { if (pending.delete(page) && !pending.size) finish(); };
+      for (const page of pending) notifyPage(page);
+    });
+  }
+  return {pair,handle,events,stopPolling,close() {
     stopping = true;
     events.close();
     clearInterval(sweep);

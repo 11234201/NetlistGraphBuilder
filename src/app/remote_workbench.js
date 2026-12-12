@@ -152,14 +152,20 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     item.onclick = () => picker.open("design add", "", side).catch(error => log(error, "files.browse"));
     document.getElementById(id).querySelector(".toolbar-menu-popover").append(item);
   }
-  w.addEventListener("pagehide", () => {
+  const polling = new AbortController();
+  function disconnect() {
+    if (closing) return;
     closing = true;
+    // Retire both page-owned long polls before leave invalidates the connection.
+    // The keepalive leave and command receipts use independent requests.
+    polling.abort();
     remote.dispose();
     selectionEvents.dispose();
     liveProvider.dispose();
     pickerContinuations.clear();
     void call("leave", {}, true).catch(() => {});
-  });
+  }
+  w.addEventListener("pagehide", disconnect);
   w.addEventListener("pageshow", event => { if (closing && event.persisted) w.location.reload(); });
 
   const runAnalysis = createAnalysisCommands({document,windowTarget:w,domainWorkbench,context,exportCurrentSvg,
@@ -271,7 +277,15 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     while (!closing) {
       try {
         if (!pending) {
-          const polled = await call("poll", {lane, ...(lane !== "cancel" && {context:context()}), waitMs:5000});
+          const polled = await call("poll", {lane, ...(lane !== "cancel" && {context:context()}), waitMs:5000},
+            false, polling.signal);
+          if (closing) break;
+          if (polled.stopping === true) {
+            disconnect();
+            label.title = label.textContent = identity.page + " · disconnected";
+            button.hidden = true;
+            break;
+          }
           if (lane !== "cancel") selectionEvents.setSubscribed(polled.eventsSubscribed);
           label.title = label.textContent = [identity.page, polled.name].filter(Boolean).join(" · ");
           if (polled.job) pending = {job:polled.job};
@@ -333,6 +347,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
         }
         healthy = true;
       } catch (error) {
+        if (closing && isCancellation(error)) break;
         if (pending && ["CANCELLED", "STALE_DOCUMENT", "UNKNOWN_REQUEST", "INVALID_STATE"].includes(error.code)) {
           pending = null;
           healthy = true;

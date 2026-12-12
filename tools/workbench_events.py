@@ -7,6 +7,7 @@ from collections import deque
 from urllib.parse import parse_qs, urlsplit
 
 from workbench_protocol import CommandError, token
+from workbench_transport import peer_closed
 
 
 def normalize_workbench_event(value):
@@ -195,6 +196,8 @@ class WorkbenchEvents:
                         if self.closed:
                             break
                         pending = [event for event in self.ring if event["eventId"] > cursor]
+                if peer_closed(handler.connection):
+                    break
                 for event in pending:
                     cursor = event["eventId"]
                     if event["topic"] in requested:

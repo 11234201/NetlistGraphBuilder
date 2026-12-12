@@ -12,6 +12,11 @@
 #include <thread>
 
 namespace ngb {
+// A previously authenticated long poll interrupted by leave/reload/shutdown.
+// A request arriving with an already stale identity is still an ordinary failure.
+struct InterruptedWorkbenchPoll : WorkbenchError {
+    InterruptedWorkbenchPoll() : WorkbenchError("PAGE_UNAVAILABLE", "Page connection expired") {}
+};
 constexpr size_t defaultWorkbenchIdlePollLimit = 16;
 inline long long WorkbenchNow() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -290,7 +295,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                 while (!job) {
                     const auto wake = changed_.wait_until(lock, deadline);
                     if (!page.m_online || page.m_connection != connection)
-                        throw WorkbenchError("PAGE_UNAVAILABLE", "Page connection expired");
+                        throw InterruptedWorkbenchPoll();
                     job = NextDelivery(page,lane);
                     if (wake == std::cv_status::timeout || subscriptionVersion != events_.SubscriptionVersion())
                         break;

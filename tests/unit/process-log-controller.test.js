@@ -32,6 +32,34 @@ function setupLog(options = {}) {
   return { elements, statuses, controller };
 }
 
+test("Process Log emits bounded classifications across clearing, duplicate reporting and observer failures", () => {
+  const events = [];
+  const windowTarget = {
+    addEventListener() {}, removeEventListener() {},
+    CustomEvent: class { constructor(type, { detail }) { Object.assign(this, { type, detail }); } },
+    dispatchEvent({type, detail}) {
+      assert.equal(type, "ngb:process-log");
+      events.push(detail);
+      if (detail.level === "warning") throw new Error("broken sink");
+    }
+  };
+  const { controller } = setupLog({ windowTarget });
+  const error = new Error("sensitive source data");
+  controller.append("info", "layout", "ordinary message");
+  controller.append("warning", "layout", "partial", { error, code: "layout.partial", documentId: "private" });
+  controller.append("error", "runtime", "same failure", { error }, { onlyIfUnreported: true });
+  assert.equal(controller.model.entries().at(-1).details.error.stack, error.stack);
+  controller.clear();
+  controller.append("error", "runtime", "new", { code: "invalid code with user data" });
+  assert.deepEqual(events, [
+    { level: "info", code: "log.ready" },
+    { level: "warning", code: "layout.partial" },
+    { level: "error", code: "unclassified" }
+  ]);
+  assert.equal(controller.model.entries().length, 1);
+  controller.dispose();
+});
+
 test("JSONL export pins filtered rows while foreground changes, and cancellation skips download", async () => {
   const activity = createWorkbenchActivity({delayMs: 0}), downloads = [];
   const { controller, elements } = setupLog({ exportLog: options => exportProcessLog(activity, options),

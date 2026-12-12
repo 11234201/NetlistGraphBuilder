@@ -1,8 +1,10 @@
+import { observePage, observeBackend } from "./acceptance_diagnostics.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
+import { Agent, get } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
@@ -22,6 +24,7 @@ test("original Tcl QA helpers advance the real large fixture and reject incomple
       NGB_QA_HELPER: join(root, "examples/yosys_adapter/qa_scenario/run_qa_commands.tcl"),
       NGB_QA_RTL: join(root, "examples/yosys_adapter/qa_scenario/soc_opt_demo_large.v"),
       NGB_LOG_DIR: join(output, "logs"), TMPDIR: "/tmp", SSH_CONNECTION: "qa-helper-test" } });
+  observeBackend(shell, "large");
   const closed = new Promise(resolve => shell.once("close", resolve));
   let stderr = ""; shell.stderr.on("data", bytes => stderr = (stderr + bytes).slice(-20000));
   t.signal.addEventListener("abort", () => { shell.kill(); browser?.close().catch(() => {}); }, { once: true });
@@ -41,23 +44,27 @@ test("original Tcl QA helpers advance the real large fixture and reject incomple
   let browser;
   try {
     const url = await evaluate("source $::env(NGB_QA_HELPER)\nqa_init $::env(NGB_QA_YOSYS) $::env(NGB_QA_BINARY) $::env(NGB_QA_RTL)");
-    const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE);
-    browser = await chromium.launch({ headless: true, executablePath: process.env.NGB_CHROME, args: ["--no-sandbox"] });
-    const page = await browser.newPage({ viewport: { width: 1440, height: 980 } });
-    const pageErrors = []; page.on("pageerror", error => pageErrors.push(error.message));
-    await page.goto(url);
-    await page.waitForFunction(() => document.querySelector(".live-provider-status")?.getAttribute("aria-busy") === "false");
+    // Finish the owner writes before the browser opens its live subscription.
+    // Intermediate revisions would otherwise race the next pass with a read.
     const revisions = [];
-    for (const command of ["qa_stage1_hierarchy", "qa_stage2_proc", "qa_stage3_opt", "qa_stage4_techmap", "qa_stage4_abc"]) {
+    for (const command of ["qa_stage1_hierarchy", "qa_stage2_proc", "qa_stage3_opt", "qa_stage4_techmap", "qa_stage4_abc_clean"]) {
       revisions.push(Number(await evaluate(`dict get [${command}] result sourceRevision`)));
     }
     assert.deepEqual(revisions, [2, 3, 4, 5, 6]);
-    await page.reload();
-    await page.waitForFunction(() => document.querySelector(".live-provider-status")?.getAttribute("aria-busy") === "false");
+    const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE);
+    browser = await chromium.launch({ headless: true, executablePath: process.env.NGB_CHROME, args: ["--no-sandbox"] });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 980 } });
+    await observePage(page, "large");
+    const pageErrors = []; page.on("pageerror", error => pageErrors.push(error.message));
+    await page.goto(url);
+    await page.waitForFunction(() => {
+      const bar = document.querySelector(".live-provider-status");
+      return bar?.getAttribute("aria-busy") === "false" && bar.textContent.includes("displayed rev 6");
+    });
     assert.match(await evaluate("dict get [qa_open_core] moduleName"), /core_pipe_large/);
-    const rawCells = Number(await evaluate("dict get [qa_large_preflight] cellCount"));
+    const rawCells = Number(await evaluate("set stats [qa_large_preflight]; dict get $stats cellCount"));
     assert.ok(rawCells > 2000);
-    assert.equal(await evaluate("dict get [qa_large_preflight] uiVerified"), "0");
+    assert.equal(await evaluate("dict get $stats uiVerified"), "0");
     assert.equal(await evaluate("catch {qa_large_preflight 2000} message options\ndict get $options -errorcode"), "NGB QA_GRAPH_TOO_SMALL");
     await evaluate("::ngb::Cmd $::qa_state_file view whole");
     await page.waitForFunction(() => {
@@ -72,8 +79,24 @@ test("original Tcl QA helpers advance the real large fixture and reject incomple
     const stateFile = await evaluate("set ::qa_state_file");
     const ngbPid = JSON.parse(await readFile(stateFile, "utf8")).pid;
     const yosysPids = (await readFile(`/proc/${processIds[0]}/task/${processIds[0]}/children`, "utf8")).trim().split(/\s+/).filter(Boolean).map(Number);
-    // The live page retains provider SSE and polls while normal cleanup runs.
-    await page.evaluate(() => { window.qaKeepalive = setInterval(() => fetch("/api/provider/config", { keepalive: true }).catch(() => {}), 25); });
+    // Keep the live page's SSE and workbench polls open during shutdown.
+    // Provider config needs the page credential and always sends Connection:
+    // close. Hold an actual keepalive socket on the static server as well.
+    assert.ok(await page.evaluate(async () => {
+      const reply = await fetch("/api/provider/config", {
+        headers: { authorization: "Bearer " + sessionStorage.getItem("ngb.remote.token") }, keepalive: true
+      });
+      return reply.ok && (await reply.json()).enabled;
+    }));
+    const idle = new Agent({ keepAlive: true });
+    t.after(() => idle.destroy());
+    const socket = await new Promise((resolve, reject) => {
+      get(new URL("/", url), { agent: idle, method: "HEAD" }, response => {
+        const client = response.socket;
+        response.on("end", () => resolve(client)); response.resume();
+      }).on("error", reject);
+    });
+    assert.ok(!socket.destroyed);
     const evidence = { revisions, rawCells, wholeNodes, uiVerified, lowWholeCountRejected: true,
       fixture: "soc_opt_demo_large.v", entrypoint: "source run_qa_commands.tcl", pageErrors };
     assert.deepEqual(pageErrors, []);
@@ -81,6 +104,8 @@ test("original Tcl QA helpers advance the real large fixture and reject incomple
     await evaluate("qa_cleanup");
     evidence.cleanupMs = Date.now() - cleanupStarted;
     assert.ok(evidence.cleanupMs < 3000, JSON.stringify(evidence));
+    assert.ok(socket.destroyed, "Shutdown must close the keepalive socket");
+    assert.match(await page.locator("#remotePageLabel").textContent(), /disconnected/);
     assert.equal(await evaluate(`file exists {${stateFile}}`), "0");
     assert.equal(await evaluate("llength $::qa_provider_chan"), "0");
     evidence.ownedProcessPids = [...processIds, ngbPid, ...yosysPids];

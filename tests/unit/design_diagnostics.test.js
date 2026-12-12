@@ -13,6 +13,34 @@ function importLog(design) {
   return log;
 }
 
+test("shared provider derivation notes retain their module scope exactly once without a parse warning", () => {
+  const diagnostics = ["child", "top"].map(() => ({ code: "yosys.snapshot-derivation", severity: "info" }));
+  const modules = ["child", "top"].map((name, i) => ({ name, diagnostics: [diagnostics[i]] }));
+  const log = importLog({ modules, diagnostics });
+  const [entry] = log.entries();
+  assert.equal(entry.level, "info");
+  assert.equal(entry.details.code, "netlist.parsed");
+  assert.equal(entry.details.diagnosticCount, 2);
+  assert.deepEqual(entry.details.diagnosticExamples.map(row => row.moduleName), ["child", "top"]);
+  assert.deepEqual(JSON.parse(log.toJsonLines()).details, entry.details);
+});
+
+test("warnings, errors and unclassified diagnostics stay visible ahead of bounded informational samples", () => {
+  const notes = Array.from({ length: 10 }, () => ({ code: "provider.note", severity: "info" }));
+  for (const severity of ["warning", "error", undefined]) {
+    const problem = { code: "parse.issue", severity, line: 42 };
+    const log = importLog({ modules: [{ name: "top", diagnostics: notes }], diagnostics: [...notes, problem] });
+    const [entry] = log.entries();
+    assert.equal(entry.level, "warning");
+    assert.equal(entry.details.code, "netlist.parsed-with-warnings");
+    assert.equal(entry.details.diagnosticCount, 11);
+    assert.equal(entry.details.diagnosticExamples.length, 8);
+    assert.equal(entry.details.diagnosticExamples[0].code, "parse.issue");
+    assert.equal(entry.details.diagnosticExamples[0].line, 42);
+    assert.deepEqual(JSON.parse(log.toJsonLines()).details, entry.details);
+  }
+});
+
 test("a drawn vector mux does not produce an unsupported-assign import warning", () => {
   const design = parseVerilog(`module mux(input [3:0] a,b,input s,output [3:0] y);
     assign y[3:0]=s?a[3:0]:b[3:0]; endmodule`);

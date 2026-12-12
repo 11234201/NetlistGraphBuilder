@@ -12,6 +12,8 @@ import threading
 import time
 import unittest
 
+from acceptance_diagnostics import log_dir, observe_stderr
+
 ROOT = Path(__file__).resolve().parents[2]
 YOSYS = os.environ.get("NGB_YOSYS_BINARY", shutil.which("yosys") or "")
 TCL = os.environ.get("NGB_TCLSH", shutil.which("tclsh"))
@@ -42,7 +44,7 @@ class OriginalQaHelpersTest(unittest.TestCase):
         self.secret = secrets.token_hex(32)
         self.env = dict(os.environ, NGB_PROVIDER_TOKEN=self.secret, NGB_QA_HELPER=str(HELPER),
                         NGB_QA_YOSYS=YOSYS, NGB_QA_BINARY=str(ROOT / "ngb"),
-                        TMPDIR=self.runtime.name, NGB_LOG_DIR=str(self.directory / "logs"), SSH_CONNECTION="qa-test")
+                        TMPDIR=self.runtime.name, NGB_LOG_DIR=log_dir(self._testMethodName, self.directory / "logs"), SSH_CONNECTION="qa-test")
 
     def run_tcl(self, source, success=True, timeout=12):
         script = self.directory / "test.tcl"
@@ -52,6 +54,7 @@ class OriginalQaHelpersTest(unittest.TestCase):
         if success:
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
         self.assertNotIn(self.secret, result.stderr)
+        observe_stderr(self._testMethodName, result.stderr)
         return result
 
     def test_passes_async_selection_failure_and_original_error(self):
@@ -151,8 +154,33 @@ qa_cleanup
         fallback_env = dict(self.env)
         fallback_env.pop("NGB_LAUNCHER_BIN", None)
         fallback = subprocess.run([str(WRAPPER), "--help"], env=fallback_env, text=True, capture_output=True, timeout=5)
+        observe_stderr(self._testMethodName, fallback.stderr)
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertIn("--provider", fallback.stdout)
+
+    def test_path_resolution_rejects_changed_core_scope(self):
+        result = self.run_tcl(r'''
+set calls {}
+proc ::ngb::Cmd {state args} {
+    lappend ::calls $args
+    switch -- $args {
+        {design info} {
+            if {[llength $::calls] == 1} {return {result {moduleName soc_opt_demo sourceRevision 3}}}
+            return {result {moduleName core_pipe sourceRevision 3 occurrence {rootModuleName soc_opt_demo occurrencePath u_other}}}
+        }
+        {hierarchy enter u_core} {return {result {moduleName core_pipe rootModuleName soc_opt_demo occurrencePath u_core}}}
+        default {error "Unexpected command: $args"}
+    }
+}
+if {![catch {qa_d2_show_path 0} message options] || [dict get $options -errorcode] ne {NGB QA_SCOPE_MISMATCH}} {
+    error "A different occurrence of the same core must not supply path endpoints"
+}
+if {$calls ne {{design info} {hierarchy enter u_core} {design info}}} {error "Unexpected scope reads: $calls"}
+''')
+        self.assertEqual(result.stderr.count("ngb.warning"), 1)
+        self.assertIn("operation qa.path.show code qa.path.show.failed", result.stderr)
+        self.assertIn("error {name TclError", result.stderr)
+        self.assertIn("stack", result.stderr)
 
     def test_owner_discards_entire_oversize_records_before_next_command(self):
         tail = json.dumps({"id": "tail", "op": "shutdown"})
@@ -165,6 +193,7 @@ qa_cleanup
         replies = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual([(r["event"], r["id"]) for r in replies if r["event"] != "ready"],
                          [("control.failed", None), ("control.failed", None), ("control.completed", "next")])
+        observe_stderr(self._testMethodName, result.stderr)
         diagnostics = [json.loads(line)["details"] for line in result.stderr.splitlines() if line.startswith("{")]
         self.assertEqual(len(diagnostics), 2)
         for details in diagnostics:
@@ -195,6 +224,7 @@ qa_cleanup
                     self.assertEqual(child.wait(timeout=3), 0)
                     self.assertTrue(all(not alive(int(pid)) for pid in yosys_pids))
                     stderr = child.stderr.read()
+                    observe_stderr(self._testMethodName, stderr)
                     self.assertNotIn(self.secret, stderr)
                     diagnostic = next(json.loads(line) for line in stderr.splitlines() if line.startswith("{"))
                     self.assertEqual(diagnostic["details"]["requestId"], "[redacted]")
@@ -274,7 +304,9 @@ if {[dict size $::yosys_ngb_owner::requests]} {error "Owner requests leaked afte
                 time.sleep(.025)
             self.assertFalse(state.exists())
             self.assertTrue(all(not alive(pid) for pid in pids))
-            self.assertNotIn(self.secret, shell.stderr.read())
+            stderr = shell.stderr.read()
+            observe_stderr(self._testMethodName, stderr)
+            self.assertNotIn(self.secret, stderr)
         finally:
             if shell.poll() is None:
                 shell.kill()

@@ -1,3 +1,4 @@
+import { observePage, observeBackend, diagnosticStep } from "./acceptance_diagnostics.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn, spawnSync } from "node:child_process";
@@ -35,6 +36,7 @@ function lines(child) {
     const line=buffer.slice(0,end);buffer=buffer.slice(end+1);
     try {events.push(JSON.parse(line));if(events.length>128)events.shift();} catch { /* Launcher summaries are not JSON. */ }
   }});
+  observeBackend(child, "adapter");
   child.stderr.on("data",chunk=>{error=(error+chunk).slice(-8000);});
   return {events,error:()=>error,wait:predicate=>until(()=>events.find(predicate),"process record")};
 }
@@ -267,6 +269,7 @@ async function browserEvidence(info,modules,providerUrl,providerToken,providerPr
     const ready=await state.wait(value=>value.event==="ready");
     browser=await chromium.launch({headless:true,executablePath:process.env.NGB_CHROME,args:["--no-sandbox"]});
     const page=await browser.newPage({viewport:{width:1440,height:980}});
+    await observePage(page, "canvas");
     await page.goto(ready.url);
     const result=await page.evaluate(async({info,modules})=>{
       const {providerDesignToDocument,providerModuleGraphOverrides}=await import("/src/domains/netlist/provider_ir_adapter.js");
@@ -327,12 +330,14 @@ async function shellBrowserEvidence(browser,providerUrl,providerToken,providerPr
       catch { /* Non-protocol shell summaries are not owner commands. */ }
     }
   }});
+  observeBackend(shell, identityOnly ? "identity" : "shell");
   shell.stderr.on("data",chunk=>{stderr=(stderr+chunk).slice(-6000);});
   let page,audit;
   try{
     await until(()=>pairUrl,"Tcl managed provider GUI startup");
     page=await browser.newPage({viewport:{width:1440,height:980}});
     const errors=[];page.on("pageerror",error=>errors.push(error.message));
+    await observePage(page, identityOnly ? "identity" : "adapter");
     await page.goto(pairUrl);
     const cell=page.locator('#schematicMount [data-node-id="cell:u_left"]');
     await cell.waitFor({state:"visible",timeout:15000});
@@ -382,6 +387,7 @@ async function shellBrowserEvidence(browser,providerUrl,providerToken,providerPr
     const hit=await blackboxPin.evaluate(element=>({nodeId:element.closest('[data-node-id]').dataset.nodeId,
       tag:element.tagName,pinName:element.dataset.pinName,terminalId:element.dataset.terminalId}));
     const beforeBlackbox=await page.locator('#moduleHierarchyCurrent').innerText();
+    diagnosticStep(page, "blackbox");
     await blackboxPin.dblclick();await sleep(250);
     assert.equal(await page.locator('#moduleHierarchyCurrent').innerText(),beforeBlackbox);
     assert.ok(await page.locator('#schematicMount [data-node-id="cell:u_left"]').count());
@@ -392,6 +398,7 @@ async function shellBrowserEvidence(browser,providerUrl,providerToken,providerPr
     assert.equal(warningDetails.reason,'blackbox');assert.equal(warningDetails.outcome,'previous-workspace-retained');
     assert.equal(warningDetails.documentRevision,3);assert.equal(warningDetails.operation,'hierarchy.step');
     await page.screenshot({path:join(output,'blackbox_pin_retained.png')});
+    diagnosticStep(page, null);
     await page.locator('#closeProcessLogButton').click();
     const connectionMode=page.locator('#netlistConnectionModeSelect');
     for(const menu of await connectionMode.locator('xpath=ancestor::details').all()){

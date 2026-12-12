@@ -13,6 +13,8 @@ import unittest
 from urllib.parse import urlsplit, parse_qs
 from urllib.request import Request, urlopen
 
+from acceptance_diagnostics import log_dir, observe_stderr
+
 ROOT = Path(__file__).resolve().parents[2]
 TCL = os.environ.get("NGB_TCLSH", shutil.which("tclsh"))
 
@@ -69,6 +71,7 @@ class SelectionTclTest(unittest.TestCase):
                                 stderr=subprocess.PIPE, timeout=8)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("test-pair-token", result.stderr)
+        observe_stderr(self._testMethodName, result.stderr)
         return result
 
     def test_nonblocking_callback_reconnect_replay_and_release(self):
@@ -153,7 +156,7 @@ if {$::done ne "1"} {error "Native selection callback timed out"}
 puts NATIVE_PASSED
 ''', encoding="utf-8")
         env = dict(os.environ, NGB_TEST_HELPER=str(ROOT / "tools/eda/ngb.tcl"), NGB_TEST_STATE=str(state),
-                   NGB_LOG_DIR=str(Path(self.temp.name) / "native_logs"))
+                   NGB_LOG_DIR=log_dir(self._testMethodName, Path(self.temp.name) / "native_logs"))
         child = subprocess.Popen([TCL, str(path)], env=env, encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             ready = ""
@@ -194,6 +197,7 @@ puts NATIVE_PASSED
             reader.join(timeout=1)
             output = "".join(list(lines.queue))
             error = child.stderr.read()
+            observe_stderr(self._testMethodName, error)
             self.assertEqual(child.returncode, 0, error)
             self.assertIn("NATIVE_PASSED", output)
             self.assertNotIn(token, error)

@@ -609,8 +609,15 @@ bool sendAll(int descriptor, const char* data, std::size_t size) {
 
 void sendResponse(int descriptor, int status, const std::string& type,
                   const std::string& body, bool headOnly, bool noStore,
-                  const std::string& etag = "", const std::string& encoding = "") {
-    ngb::TerminalLog::Instance().Request(requestMethod, requestPath, status);
+                  const std::string& etag = "", const std::string& encoding = "", bool interruptedPoll = false) {
+    if (interruptedPoll) {
+        ngb::TerminalLog::Instance().Write("info", "workbench.poll_cancelled", "Page left during long poll",
+            ngb::Json{{"operation","poll"},{"code","PAGE_UNAVAILABLE"},{"method",requestMethod},
+                {"path",requestPath},{"status",status}}.dump(),false);
+        // An aborted browser fetch may have sent FIN before leave woke this
+        // waiter. Still deliver PAGE_UNAVAILABLE to any connected client.
+        if (ngb::WorkbenchEvents::SubscriberClosed(descriptor)) return;
+    } else ngb::TerminalLog::Instance().Request(requestMethod, requestPath, status);
     const char* phrase = status == 200 ? "OK" : status == 401 ? "Unauthorized" : status == 403 ? "Forbidden" :
         status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" :
         status == 304 ? "Not Modified" : status == 406 ? "Not Acceptable" :
@@ -684,7 +691,7 @@ void ServeWorkbenchEvents(int descriptor, const std::shared_ptr<ServerContext> &
         "Cache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n: connected\n\n");
     while (connected && !g_stopRequested) {
         const auto batch = events.Read(subscription);
-        if (batch.is_null()) break;
+        if (batch.is_null() || ngb::WorkbenchEvents::SubscriberClosed(descriptor)) break;
         if (batch.empty()) connected = SendEventBytes(descriptor,": keepalive\n\n");
         else for (const auto &event : batch) {
             connected = SendEventBytes(descriptor,ngb::WorkbenchEvents::Frame(event));
@@ -740,12 +747,14 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
     }
     if (admin || target == "/__ngb/workbench") {
         ngb::Json body, message; int status = 200;
+        bool interruptedPoll = false;
         try {
             if (method != "POST") throw ngb::WorkbenchError("ACCESS_DENIED","Invalid method");
             message = ngb::ReadWorkbenchRequest(descriptor,header,admin);
             body = context->workbench->Handle(message,admin);
         } catch (const std::exception& e) {
             body = ngb::WorkbenchFailure(e);
+            interruptedPoll = dynamic_cast<const ngb::InterruptedWorkbenchPoll *>(&e) != nullptr;
             const auto op = ngb::Field(message, "op", "request");
             const auto &error = body.at("error");
             const auto code = ngb::Field(error, "code");
@@ -760,7 +769,8 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
                     "Workbench request failed", details.dump(-1,' ',false,ngb::Json::error_handler_t::replace), false);
             }
         }
-        sendResponse(descriptor,status,"application/json; charset=utf-8",body.dump(-1,' ',false,ngb::Json::error_handler_t::replace),false,true);
+        sendResponse(descriptor,status,"application/json; charset=utf-8",body.dump(-1,' ',false,ngb::Json::error_handler_t::replace),
+                     false,true,"","",interruptedPoll);
         close(descriptor); return;
     }
     const bool headOnly = method == "HEAD";

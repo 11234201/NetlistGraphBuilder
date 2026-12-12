@@ -6,6 +6,8 @@
 
 Node、Linux ELF 和 Python 读取同一份版本化命令目录，Windows EXE 使用随包 Python 实现。目录声明动词、参数数量、选项、适用模式、Compare 侧及输入输出。宿主处理服务生命周期、页选择、服务器文件和请求回执；每个浏览器页面通过自己的连接执行图操作。Tcl 以独立客户端接入，参数和回执使用 UTF-8。[命令契约](../src/contracts/workbench_commands.json)
 
+Node 启动器正常退出时拒绝新命令，通过已认证的两路 `poll` 返回 `stopping: true`，最多等候 400 ms 接收页面的 `leave`。页面先释放活动、选中事件和 Provider 订阅，再确认离开。未收到停止通知的传输异常仍按 `workbench.transport` 记录原错误。
+
 服务器文件选择器默认使用启动服务的用户权限访问文件系统，初始位置和相对导入路径基于启动目录。导航根（POSIX `/`、Windows 盘符或当前 UNC 共享根）与初始目录分别保存；导航列表不构成默认访问白名单。显式传入 `--browse-root` 时才将浏览器访问限制在这些目录内，初始位置为第一个根。真实路径检查、系统权限、私有会话文件及日志保护仍生效；终端命令的调用目录规则不变。
 
 配对时协商独立的取消通道，以便长时间运行的页面命令可以被打断。普通命令依次领取，获准执行前核对文档版本。模块、层次 occurrence、Compare 配对或活动侧、当前 AIG 等上下文的变化会推进版本。成功完成页面操作后发送回执，服务器导出则等宿主写入成功。重试同一请求可读取既有回执。原异常由拥有该操作的边界记录，页面把请求号、页及相应文档作用域关联到同一条日志。[页面执行与回执](../src/app/remote_workbench.js) · [宿主协议测试](../tests/e2e/remote_workbench_protocol.mjs)
@@ -125,6 +127,8 @@ PinConnection
 `operator_profiles.js` 根据显式命名范围、接口证据和可配置 profile 提供算子族、引脚角色及验证状态。精确 GTECH 类型或上游 profile 认证来源，模块定义、用户单元定义、Liberty 和内置库优先。普通 MUX 即使具备与预映射 MUX 相同的端口，也保留门级来源。`expression_semantics.js` 对同一语法树分析 self、evaluation、connection 三种位宽及转换。图构建和层次模板共享 `expression_graph.js` 的降解，仅真正运算产生逻辑节点，cast、resize 和接线保留结构映射。工作区缓存纳入算子规则和表达式语义版本。
 
 `yosys_operator_profiles.js` 提供列举的 RTLIL 精确接口；参数求值留在 Netlist 常量环境，推断只校验纯数据事实。显示接口验证与 `analysisSemantics` 分开：已验证单输出组合子集进入本层重收敛图，顺序单元和未验证接口保持边界；不通过未知类型名称猜测内部依赖。
+
+RTLIL `$dff`、`$adff` 和 `$adffe` 均校验位宽与时钟极性，后两种另需异步复位证据，`$adffe` 还须验证使能引脚及极性。映射后 `$_MUX_`、`$_ANDNOT_` 和 `$_ORNOT_` 由 `builtin_cells.js` 按完整的标量引脚接口识别。MUX 的 S 保留选择角色，两个带反相输入的门使用复合逻辑显示并保留 A、B 到 Y 的依赖。
 
 ---
 
@@ -398,6 +402,8 @@ ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的
 存储边界提供保留原始异常的结果接口，同时保留旧调用方的值/布尔返回接口。`app/workbench_storage.js` 通过窄回调管理启动读取与离开页面前保存，在日志初始化之后报告恢复失败；会话持久化控制器对连续自动保存失败只报告一次，恢复后记录一次成功。Cell Config 的持久化提交与后续刷新分开报告，导出失败归入 `export`，日志仅携带操作上下文而不附带完整快照。
 
 日志元素映射归 `ui/workbench_elements.js`；main 的入口行数上限继续随完整职责抽取收紧，以架构测试中的当前门限为准。
+
+Process Log 控制器在初始化和实际写入 warning 或 error 时向当前窗口派发 `ngb:process-log`。事件只含级别和限长的诊断代码，初始化代码为 `log.ready`。验收监听在页面脚本执行前安装，独立于列表筛选与清空。监听失败不改变原始异常、去重或 JSONL 导出。测试侧按[动态验收规则](release_acceptance.md)另行核对浏览器和后端日志。
 
 终端侧日志由各宿主的独立适配器负责：`tools/terminal_log.mjs`、`terminal_log.py`、`terminal_log.sh`、`native/launcher/TerminalLog.h` 和 `tools/windows-launcher/TerminalLog.cs`。共同使用带时间、级别、进程号与事件的 JSONL 格式，按进程分开运行/错误文件并限容滚动；文件故障降级到 stderr。HTTP 请求记录方法、去掉查询串的路径及状态码，不记录正文。Node 的流读取异常在请求边界处理，原生与 Windows 的工作线程异常在请求边界处理；已捕获异常不作为成功操作报告。交互终端提供可读的启动摘要与命令回执，管道和非交互启动保持 ready 协议，cmd 重定向与显式 --json 保持完整回执，日志不通过页面 API 暴露，Bash 保留 exec 交接语义。进程强杀不保证退出记录；终端日志与浏览器 Process Log 没有隐式汇聚。
 

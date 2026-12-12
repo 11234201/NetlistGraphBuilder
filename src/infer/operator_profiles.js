@@ -3,7 +3,7 @@ import { getYosysOperatorType, validateYosysOperator } from "./yosys_operator_pr
 
 // A pure interface classifier. Callers resolve declarations, expressions and
 // existing library/config semantics before using this optional naming profile.
-export const OPERATOR_PROFILE_VERSION = 3;
+export const OPERATOR_PROFILE_VERSION = 4;
 export const OPERATOR_PROFILE_LIMITS = Object.freeze({ typeLength: 4096, pins: 256, aliases: 256, diagnostics: 32 });
 
 const binary = ["ADD", "SUB", "MUL", "DIV", "MOD", "POW", "AND", "OR", "XOR", "XNOR"];

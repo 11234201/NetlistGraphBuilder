@@ -1,4 +1,5 @@
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
+import { diagnosticMismatch } from "./release_diagnostic_policy.mjs";
 import { expectedStageProfileSha256, NETLIST_STAGES, NETLIST_STAGE_MODES, readStageFixtureNamesSync } from "./netlist_stage_policy.mjs";
 
 // Each entry is mandatory. The same catalogue validates the portable receipt
@@ -13,7 +14,7 @@ export const workflowLanes = {
 export const selectionHosts = ["node", "python", "native"];
 export const pythonSuites = {
   test_dto_aliases: 4, test_identity_selection: 12, test_trace_projection: 15,
-  test_snapshot_extension: 7, yosys_qa_helpers_e2e: 8
+  test_snapshot_extension: 7, yosys_qa_helpers_e2e: 9
 };
 export const browserSuites = {
   yosys_adapter: 2, yosys_qa_scenario: 2, yosys_workflow_regressions: Object.keys(workflowLanes).length,
@@ -37,7 +38,8 @@ export function releaseEnvironment(env) {
     "MAPPED_CASE_ROOT", "EXPECTED_MAPPED_CASES", "MAPPED_CASE_TIMEOUT_MS", "MAX_CASE_VIOLATIONS", "NETLIST_STAGE_PROVIDER",
     "MAX_TOTAL_VIOLATIONS", "BENCHMARK_SIZES", "BENCHMARK_RUNS", "BENCHMARK_PROVIDER",
     "NGB_RUNTIME", "NGB_LAUNCHER_BIN", "NGB_NODE_BINARY", "NGB_SERVE_SCRIPT",
-    "NODE_TEST_CONTEXT", "NODE_OPTIONS", "PYTHON", "PYTHONOPTIMIZE"]) delete result[key];
+    "NODE_TEST_CONTEXT", "NODE_OPTIONS", "PYTHON", "PYTHONOPTIMIZE", "NGB_RELEASE_AUDIT",
+    "NGB_LOG_DIR", "NGB_LOG_MAX_BYTES"]) delete result[key];
   return result;
 }
 
@@ -65,6 +67,10 @@ export function validateCheck(id, result, minimum) {
   const allowed = "Darwin verifies a live Unix listener with the installed Apple lsof";
   demand(Array.isArray(result.skipped) && (!result.skipped.length ||
     (id === "unit" && result.skipped.length === 1 && result.skipped[0] === allowed)), `${id} skipped required tests`);
+  if (Object.hasOwn(dynamicChecks, id)) {
+    const mismatch = diagnosticMismatch(id, result.diagnostics);
+    demand(!mismatch, id + " diagnostics: " + mismatch);
+  }
   if (id === "yosys_workflow_regressions") {
     demand(exactSet(Object.keys(result.lanes ?? {}), Object.keys(workflowLanes)), "Missing or unexpected workflows");
     for (const [lane, steps] of Object.entries(workflowLanes)) {
@@ -106,7 +112,7 @@ export function validateCheck(id, result, minimum) {
 }
 
 export function verifyReceipt(receipt, commit, version) {
-  demand(receipt?.schema === 2 && receipt.mode === "release" && receipt.status === "passed" && clean(receipt) &&
+  demand(receipt?.schema === 3 && receipt.mode === "release" && receipt.status === "passed" && clean(receipt) &&
     receipt.platform === "linux", "A completed Linux test:release report is required");
   const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value)) &&
     new Date(value).toISOString() === value;

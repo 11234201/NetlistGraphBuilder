@@ -69,6 +69,13 @@ void VerifyEvents() {
         "Shutdown must release an idle subscriber");
 }
 void VerifyRequestBoundaries() {
+    int pair[2];
+    Require(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "Cannot open subscriber socket pair");
+    Require(!ngb::WorkbenchEvents::SubscriberClosed(pair[0]), "An idle subscriber is still active");
+    close(pair[1]);
+    Require(ngb::WorkbenchEvents::SubscriberClosed(pair[0]), "Clean unsubscribe must not trigger a heartbeat write");
+    close(pair[0]);
+    Require(!ngb::WorkbenchEvents::SubscriberClosed(pair[0]), "An invalid descriptor is not a clean unsubscribe");
     Require(ngb::WorkbenchEvents::Topics("/api/workbench/events") == std::set<std::string>{"selection"}, "Invalid default topics");
     Require(ngb::WorkbenchEvents::Topics("/api/workbench/events?topics=selection,revision").size() == 2, "Missing topics");
     Invalid([] { ngb::WorkbenchEvents::Topics("/api/workbench/events?topics=hover"); });

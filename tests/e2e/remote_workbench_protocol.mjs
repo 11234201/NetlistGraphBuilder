@@ -50,11 +50,15 @@ function post(address, payload, includeStatus = false) {
   });
 }
 
+function protocolLogs(dir, adapter) {
+  return join(process.env.NGB_RELEASE_AUDIT ? process.env.NGB_RELEASE_EVIDENCE : dir, "logs-" + adapter);
+}
+
 async function start(adapter, dir, roots, defaultState=false, cwd=dir) {
   let stateFile=defaultState ? undefined : join(roots[0] || dir,adapter+".state");
   const app=adapter==="elf" ? [join(dir,"deploy/ngb")] : adapter==="python" ?
     [python,join(project,"tools/serve.py")] : [process.execPath,join(project,"tools/serve.mjs")];
-  const options={cwd,env:{...process.env,NGB_LOG_DIR:join(dir,"logs-"+adapter)}};
+  const options={cwd,env:{...process.env,NGB_LOG_DIR:protocolLogs(dir, adapter)}};
   if (adapter==="elf" || adapter==="python") options.env.PATH="/nonexistent";
   const stateArgs=defaultState ? ["--interactive"] : ["--no-interactive","--state-file",stateFile];
   const child=spawn(python,["-c",limitedExec,String(cap),...app,"start","--no-open",
@@ -142,7 +146,7 @@ async function check(adapter,s,dir,roots,t){
     assert.equal(failed.error.code,"ENOENT");
     assert.equal(failed.side,"B");
     assert.deepEqual(await send(id,...missing),failed);
-    const logs=join(dir,"logs-"+adapter);
+    const logs=protocolLogs(dir, adapter);
     const files=(await readdir(logs)).filter(name=>name.endsWith(".error.jsonl"));
     const rows=(await Promise.all(files.map(file=>readFile(join(logs,file),"utf8"))))
       .flatMap(text=>text.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)))
@@ -177,7 +181,7 @@ async function check(adapter,s,dir,roots,t){
       assert.deepEqual(await s.admin("command",{page:page.page,id,argv}),failed);
       assert.equal((await s.page(page,"poll")).job,undefined);
     }
-    const logs=join(dir,"logs-"+adapter);
+    const logs=protocolLogs(dir, adapter);
     const files=(await readdir(logs)).filter(name=>name.endsWith(".error.jsonl"));
     const entries=(await Promise.all(files.map(name=>readFile(join(logs,name),"utf8"))))
       .flatMap(data=>data.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)));
@@ -256,7 +260,7 @@ async function check(adapter,s,dir,roots,t){
     assert.ok(!names(await available("--page",a.page)).includes("level open"));
     const full=await s.admin("command",{argv:["commands","--page","missing"]});
     assert.equal(full.result.length,185);
-    const logs=join(dir,"logs-"+adapter);
+    const logs=protocolLogs(dir, adapter);
     const files=(await readdir(logs)).filter(name=>name.endsWith(".error.jsonl"));
     const records=(await Promise.all(files.map(name=>readFile(join(logs,name),"utf8"))))
       .flatMap(data=>data.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)));
@@ -340,7 +344,7 @@ async function check(adapter,s,dir,roots,t){
     assert.deepEqual(await rename(),renamed);
     assert.equal((await command("current-label","page","info",a.page)).result.name,"now-free");
 
-    const logs=join(dir,"logs-"+adapter);
+    const logs=protocolLogs(dir, adapter);
     const errorFiles=(await readdir(logs)).filter(name=>name.endsWith(".error.jsonl"));
     const entries=(await Promise.all(errorFiles.map(name=>readFile(join(logs,name),"utf8"))))
       .flatMap(data=>data.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)))
@@ -369,7 +373,7 @@ async function check(adapter,s,dir,roots,t){
     const id = "unavailable-picker-fixture";
     const missingPicker = await s.page(a, "picker-files", {id});
     assert.ok(missingPicker.error.code);
-    const logs = join(dir,"logs-"+adapter);
+    const logs = protocolLogs(dir, adapter);
     const errors = (await Promise.all((await readdir(logs)).filter(name => name.endsWith(".error.jsonl"))
       .map(name => readFile(join(logs,name),"utf8")))).flatMap(lines =>
         lines.trim().split("\n").filter(Boolean).map(line => JSON.parse(line)));
@@ -468,7 +472,7 @@ async function check(adapter,s,dir,roots,t){
     assert.equal((await chunk(0,page,changed.id,changedId)).error.code,"ACCESS_DENIED");
     assert.equal((await s.admin("status",{id:changedId})).status,"executing");
     assert.equal((await s.page(page,"ack",{id:changedId,error:{code:"FILE_CHANGED",message:"Input changed"}})).status,"failed");
-    const logs=join(dir,"logs-"+adapter);
+    const logs=protocolLogs(dir, adapter);
     const records=(await Promise.all((await readdir(logs)).filter(name=>name.endsWith(".error.jsonl"))
       .map(name=>readFile(join(logs,name),"utf8")))).flatMap(text=>text.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)))
       .filter(row=>row.details?.requestId===changedId && row.details?.code==="FILE_CHANGED");
@@ -586,7 +590,7 @@ test("Linux workbench launcher protocol",{timeout:120000},async t=>{
             const id="default-browse-"+adapter+"-"+name;
             const failure=await session.page(page,"list",{id,path});
             assert.equal(failure.error.code,expected);
-            const logDir=join(dir,"logs-"+adapter);
+            const logDir=protocolLogs(dir, adapter);
             const logs=(await readdir(logDir)).filter(name=>name.endsWith(".error.jsonl"));
             const entries=(await Promise.all(logs.map(file=>readFile(join(logDir,file),"utf8"))))
               .flatMap(text=>text.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)));

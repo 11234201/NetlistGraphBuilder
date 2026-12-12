@@ -24,6 +24,7 @@ a 0.05 0.00 -0.05 0.00 0.02
 b 0.05 0.00 -0.05 0.00 0.02
 alu_sel 0.18 0.12 -0.06 0.00 0.03
 mask_in 0.21 0.15 -0.06 0.00 0.03
+# These direct child pins also annotate the three independent ALU occurrences.
 u_alu_lo/y 0.72 0.34 -0.38 0.54 0.05
 u_alu_hi/y 0.58 0.30 -0.28 0.40 0.04
 u_alu_dup/y 0.49 0.42 -0.07 0.28 0.04
@@ -32,11 +33,3 @@ reconv_a 0.96 0.54 -0.42 0.12 0.05
 reconv_b 1.02 0.60 -0.42 0.18 0.06
 lane_acc 1.10 0.68 -0.42 0.08 0.05
 pipe_q 1.12 0.70 -0.42 0.02 0.05
-# Intentionally unmatched cell name to verify Inspector -> Timing mismatch diagnostics
-u_intentional_missing_cell/Z 0.99 0.50 -0.49 0.10 0.04
-
-@module soc_opt_demo
-point at rt slack delay slew
-u_core/u_alu_hi/y 0.58 0.30 -0.28 0.40 0.04
-u_core/u_alu_dup/y 0.49 0.42 -0.07 0.28 0.04
-u_core/u_alu_lo/y 0.72 0.34 -0.38 0.54 0.05

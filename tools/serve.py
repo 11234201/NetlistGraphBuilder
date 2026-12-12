@@ -121,6 +121,10 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         return output, actual
 
     def log_request(self, code="-", size="-"):
+        if code == 400 and getattr(self, "_interrupted_poll", False):
+            LOG.write("info", "workbench.poll_cancelled", "Page connection changed during poll",
+                      operation="poll", status=code)
+            return
         LOG.request(getattr(self, "command", ""), getattr(self, "path", "/"), int(code) if str(code).isdigit() else 0)
 
     def log_message(self, format, *args):

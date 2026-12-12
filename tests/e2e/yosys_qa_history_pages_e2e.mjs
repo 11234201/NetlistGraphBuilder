@@ -1,3 +1,4 @@
+import { observePage, observeBackend } from "./acceptance_diagnostics.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn, spawnSync } from "node:child_process";
@@ -51,6 +52,7 @@ vwait ::qa_test_done
   const closed = new Promise(resolve => shell.once("close", resolve));
   let browser, stderr = "", serial = 0;
   const replies = new Map(), events = [], errors = [], evidence = { checks: {}, events, errors };
+  observeBackend(shell, "history");
   shell.stderr.on("data", bytes => stderr = (stderr + bytes).slice(-20000));
   let buffer = "";
   shell.stdout.on("data", bytes => {
@@ -148,6 +150,7 @@ vwait ::qa_test_done
     browser = await chromium.launch({ headless: true, executablePath: process.env.NGB_CHROME, args: ["--no-sandbox"] });
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
     const page = await context.newPage(); page.on("pageerror", error => errors.push(error.message));
+    await observePage(page, "history");
     await page.goto(pairUrl); await ready(page, 1);
     assert.equal(await page.locator("#remotePageLabel").innerText(), "p1");
     if (captionOnly) {
@@ -197,6 +200,7 @@ vwait ::qa_test_done
     const stableP1 = await snapshot(page), stableSelection = await ok("--page", "p1", "selection", "get");
     const reservation = await ok("page", "new", "--name", "qa-secondary");
     const peer = await context.newPage(); peer.on("pageerror", error => errors.push(error.message));
+    await observePage(peer, "peer");
     const peerUrl = new URL(reservation.href, pairUrl); peerUrl.searchParams.set("provider", "1");
     await peer.goto(peerUrl.href); await ready(peer, 4);
     assert.equal(await peer.evaluate(() => JSON.parse(sessionStorage.getItem("ngb.remote.page")).page), "p2");
@@ -216,7 +220,8 @@ vwait ::qa_test_done
     await page.screenshot({ path: join(output, "p1_final.png") }); await peer.screenshot({ path: join(output, "p2_final.png") });
     }
 
-    await evaluate("qa_stage4_techmap\nqa_stage4_abc"); await refresh(page, 6);
+    // Keep the real mapped gates and drop only dangling pre-ABC signal aliases.
+    await evaluate("qa_stage4_techmap\nqa_stage4_abc_clean"); await refresh(page, 6);
     await ok("--page", "p1", "module", "open", "soc_opt_demo"); await ok("--page", "p1", "hierarchy", "enter", "u_core");
     const mappedInfo = await ok("--page", "p1", "design", "info");
     const mapped = await rpc("design.getModuleGraph", { designId: "yosys-reference", revision: 6, rootModuleName: "soc_opt_demo",
@@ -263,6 +268,9 @@ vwait ::qa_test_done
     assert.ok(Math.abs(restoredCenter.x - geometry.center.x) < 1 && Math.abs(restoredCenter.y - geometry.center.y) < 1);
     evidence.checks.rendererSelectionAndCenter = { selectedName: copied, sourceRevision: 6, svgCenter: geometry.center, canvasCenter, restoredCenter };
     assert.equal(overflowing.length, 0, "The rectangle caption must fit inside the real node body");
+    // Let both clients leave before stopping the service they are polling.
+    // The large-helper suite separately exercises shutdown with live clients.
+    await context.close();
     await evaluate("qa_cleanup");
     assert.deepEqual(await runtimeHashes(), hashes, "The test must run against one frozen runtime");
     assert.deepEqual(errors, [], "Mapped captions and renderer transitions must be free of page errors");

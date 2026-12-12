@@ -1,3 +1,4 @@
+import { observePage, diagnosticStep } from "./acceptance_diagnostics.mjs";
 // AC-16: real Mock HTTP -> authenticated launcher proxy -> product application.
 // Browser evaluate calls below inspect committed DOM/ViewportHost or exported XML;
 // they never replace runtime modules, requests, source data or application state.
@@ -145,6 +146,7 @@ try {
   const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
   browser = await chromium.launch({ executablePath: process.env.NGB_CHROME, headless: true, args: ["--no-sandbox"] });
   page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true });
+  await observePage(page, "live");
   page.setDefaultTimeout(15000);
   page.on("pageerror", error => pageErrors.push(error.message));
   page.on("request", req => { if (/\.(?:v|sv|rpt|sdc)(?:[?#]|$)/i.test(req.url())) sourceFiles.push(req.url()); });
@@ -254,6 +256,16 @@ try {
   });
 
   await stage("cross hierarchy and STA path views", async () => {
+    async function verifyCrossPath() {
+      for (const section of ["starts", "ends"]) {
+        const path = await command("path", "report", section);
+        assert.equal(path.status, "complete", JSON.stringify(path.reasons));
+        assert.equal(path.distancesAvailable, false);
+        assert.deepEqual(path.reasons, []);
+        assert.equal(path.entries.length, 1);
+        assert.equal(path.entries[0].reachable, true);
+      }
+    }
     await page.locator("#showPathButton").click(); await page.locator("#pathAcrossHierarchy").check();
     for (const [label, side] of [["top/a", "starts"], ["top/y", "ends"]]) {
       await page.locator("#pathFind").fill(label);
@@ -261,6 +273,7 @@ try {
     }
     const before = requests("design.traceSubgraph").length;
     await panel.locator('[data-path-action="apply"]').click(); await report.waitFor(); await closeReport(); await settled();
+    await verifyCrossPath();
     const calls = requests("design.traceSubgraph").slice(before);
     assert.ok(calls.some(row => row.queryKind === "path" && row.crossHierarchy === true && row.rootModuleName === "top"));
     const labels = await mount.locator(".hierarchy-group-label").allTextContents();
@@ -304,6 +317,7 @@ try {
     const staBefore = requests("design.traceSubgraph").length;
     await paths.locator(".path-row").filter({ hasText: "critical-path" }).locator('[data-path-action="timing-path"]').click();
     await report.waitFor(); await closeReport(); await settled();
+    await verifyCrossPath();
     assert.ok(requests("design.traceSubgraph").slice(staBefore).some(row => row.queryKind === "path" && row.throughCount === 1),
       "STA uses one real ordered checkpoint through the Provider RPC");
     assert.equal(await leaves.count(), 2, "STA endpoint path uses the real repeated-instance ROI");
@@ -317,6 +331,7 @@ try {
   const faultDetails = [];
   await stage("malformed JSON and busy retain canvas and recover", async () => {
     for (const [mode, code] of [["invalid-json", "provider.invalid-dto"], ["busy", "provider.busy"]]) {
+      diagnosticStep(page, mode);
       await closeLog();
       const before = await snapshot(), element = await mount.locator(":scope > *").first().elementHandle();
       const logStart = (await logRows()).length;
@@ -339,6 +354,7 @@ try {
 
   let staleDetails;
   await stage("revision notice invalidates timing without switching view or camera", async () => {
+    diagnosticStep(page, "stale");
     await command("view", "whole"); await command("viewport", "pan", "37", "-23");
     const before = await snapshot(), moduleReads = requests("design.getModuleGraph").length, timingReads = requests("timing.getOverlay").length;
     await control({ action: "advance-revision" });
@@ -364,6 +380,7 @@ try {
   });
 
   await stage("large Whole selects Canvas and exports complete standalone SVG", async () => {
+    diagnosticStep(page, null);
     await command("display", "renderer", "auto"); await command("module", "open", "large"); await command("view", "whole"); await settled();
     const scene = await snapshot(); assert.equal(scene.module, "large"); assert.equal(scene.backend, "canvas"); assert.equal(scene.painting, false);
     assert.ok(scene.visibleNodeCount > 0); assert.ok(await mount.locator("canvas").count() > 0);
@@ -381,6 +398,7 @@ try {
     assert.equal(new Set(structure.ids).size, 2101); assert.equal(structure.canvas, 0); assert.equal(structure.external, false);
     assert.ok(structure.styles.includes(".node-shape") && structure.styles.includes(".wire"));
     const standalone = await browser.newPage();
+    await observePage(standalone, "live-svg", { standalone:true });
     try {
       await standalone.setContent(svg);
       const appearance = await standalone.locator("svg").evaluate(svg => {
@@ -400,6 +418,7 @@ try {
     await expandedLog("timing.stale-revision");
     const jsonl = await download(page.locator("#exportProcessLogButton"));
     const rows = jsonl.split("\n").filter(Boolean).map(JSON.parse);
+    assert.deepEqual(rows.filter(row => row.level === "warning" && row.phase === "graph").map(row => row.details?.code), []);
     for (const details of [...faultDetails, staleDetails]) assert.ok(rows.some(row => JSON.stringify(row.details) === JSON.stringify(details)), details.code);
     const busy = rows.filter(row => row.details?.code === "provider.busy"); assert.equal(busy.length, 1); assert.equal(busy[0].level, "warning");
     const malformed = rows.filter(row => row.details?.code === "provider.invalid-dto"); assert.equal(malformed.length, 1); assert.equal(malformed[0].level, "error");

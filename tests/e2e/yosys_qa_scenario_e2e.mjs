@@ -1,3 +1,4 @@
+import { observePage, observeBackend } from "./acceptance_diagnostics.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn, spawnSync } from "node:child_process";
@@ -13,6 +14,9 @@ import { queryNetlistView } from "../../src/domains/netlist/netlist_view_query.j
 import { createNetlistReconvergenceScope } from "../../src/domains/netlist/reconvergence_scope.js";
 import { createNetlistStructureIndex, analyzeNetlistReconvergence } from "../../src/domains/netlist/reconvergence_analysis.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
+import { readLauncherState } from "../../tools/launcher-state.mjs";
+import { workbenchCall } from "../../tools/workbench_ipc.mjs";
+import { executeWorkbenchCommand } from "../../tools/workbench_terminal.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const binary = process.env.NGB_YOSYS_BINARY || "yosys";
@@ -35,7 +39,7 @@ function watch(child) {
   child.stderr.on("data", bytes => { stderr = (stderr + bytes).slice(-16000); });
   return { records, stderr: () => stderr, wait: predicate => until(() => records.find(predicate), "process record") };
 }
-async function fixture(t, name) {
+async function fixture(t, name, scope = "provider") {
   const base = process.env.NGB_RELEASE_EVIDENCE || join(root, "dc_runs/yosys_qa_scenario"); await mkdir(base, { recursive: true });
   const output = await mkdtemp(join(base, name + "-")), token = randomBytes(32).toString("hex");
   const env = { ...process.env, NGB_PROVIDER_TOKEN: token, NGB_LOG_DIR: join(output, "logs"), TMPDIR: output };
@@ -43,6 +47,7 @@ async function fixture(t, name) {
     "--yosys", binary, "--rtl", join(root, "examples/yosys_adapter/qa_scenario", name + ".v"), "--top", "soc_opt_demo"],
   { cwd: root, env, stdio: ["pipe", "pipe", "pipe"] });
   const closed = new Promise(resolve => child.once("close", resolve)), host = watch(child);
+  observeBackend(child, scope);
   t.after(async () => {
     child.stdin.end(); await Promise.race([closed, sleep(5000)]);
     if (child.exitCode === null) child.kill(); await closed;
@@ -118,21 +123,46 @@ test("real QA revisions retain valid aliases, vector reconvergence and opt-to-ab
     provider: DEFAULT_LAYOUT_PROVIDER_ID }, null, 2));
 });
 
+async function checkRawAbc(t, mapped) {
+  // Keep the original over-budget case and compare independent owner sessions.
+  // Re-running abc on an already mapped design would change the cell identities.
+  const original = await fixture(t, "soc_opt_demo_large", "raw-abc");
+  for (const name of ["hierarchy", "proc", "opt", "techmap", "abc"]) await original.pass(name);
+  const raw = await original.core(), module = providerModuleToIr(raw);
+  const graph = buildWorkspaceGraph(module, { moduleLibrary: [module] });
+  const budget = graph.diagnostics.filter(item => item.reason === "bit-detail-budget");
+  assert.ok(budget.length && graph.diagnostics.some(item => item.code === "compact-display-source-partial"),
+    "Uncleaned intermediate wires must exercise partial bit expansion");
+  for (const field of ["ports", "cells", "connections"]) {
+    assert.equal(mapped[field].length, raw[field].length, field);
+    assert.ok(raw[field].every((item, index) => JSON.stringify(item) === JSON.stringify(mapped[field][index])),
+      "Cleaning changed " + field);
+  }
+  const publicAliases = dto => dto.assigns.filter(item => !item.lhs.canonicalId.startsWith("$"))
+    .map(({ lhs, rhs }) => [lhs, rhs]);
+  assert.deepEqual(publicAliases(mapped), publicAliases(raw));
+  assert.ok(mapped.assigns.length < raw.assigns.length);
+  return { cells: raw.cells.length, connections: raw.connections.length, ports: raw.ports.length,
+    aliases: raw.assigns.length, mappedAliases: mapped.assigns.length, budgetDiagnostics: budget.length };
+}
+
 test("real abc large fixture exceeds the single Whole graph threshold before Canvas acceptance", { skip, timeout: 300000 }, async t => {
   const f = await fixture(t, "soc_opt_demo_large");
-  for (const name of ["hierarchy", "proc", "opt", "techmap", "abc"]) await f.pass(name);
+  for (const name of ["hierarchy", "proc", "opt", "techmap", "abc_clean"]) await f.pass(name);
   const dto = await f.core(), module = providerModuleToIr(dto), full = buildWorkspaceGraph(module, { moduleLibrary: [module] });
   const { visibleGraph } = queryNetlistView(full, { mode: "whole" });
   const evidence = { revision: dto.sourceRevision, moduleName: dto.canonicalId, occurrencePath: dto.occurrencePath,
     laneCount: 8, rawCells: dto.cells.length, wholeNodes: visibleGraph.nodes.length, wholeSegments: visibleGraph.edges.length,
     layoutProvider: DEFAULT_LAYOUT_PROVIDER_ID, fullNode: true, browser: "not requested" };
   assert.ok(evidence.rawCells > 2000, JSON.stringify(evidence)); assert.ok(evidence.wholeNodes > 2000, JSON.stringify(evidence));
-  if (process.env.NGB_YOSYS_BROWSER === "1") evidence.browser = await largeBrowser(t, f, dto.cells[0].canonicalId,
+  assert.ok(!full.diagnostics.some(item => item.severity !== "info"), "Cleaned ABC must retain full connectivity");
+  evidence.rawAbc = await checkRawAbc(t, dto);
+  if (process.env.NGB_YOSYS_BROWSER === "1") evidence.browser = await largeBrowser(f, dto.cells[0].canonicalId,
     { nets: dto.nets.length, assigns: dto.assigns.length, revision: dto.sourceRevision });
   await writeFile(join(f.output, "acceptance.json"), JSON.stringify(evidence, null, 2)); console.log(JSON.stringify(evidence));
 });
 
-async function largeBrowser(t, f, focusedCell, fullCounts) {
+async function largeBrowser(f, focusedCell, fullCounts) {
   const stateFile = join(f.output, "large.state");
   // Unix socket paths have a kernel length limit; large artifact paths are
   // deliberately separate from the launcher's small, owned IPC directory.
@@ -140,34 +170,30 @@ async function largeBrowser(t, f, focusedCell, fullCounts) {
   const server = spawn(process.execPath, [join(root, "tools/serve.mjs"), "start", "--no-open", "--no-interactive", "--state-file", stateFile,
     "--port", "0", "--provider", f.url], { cwd: root, env, stdio: ["pipe", "pipe", "pipe"] });
   const closed = new Promise(resolve => server.once("close", resolve)), host = watch(server); let browser;
-  t.after(async () => {
-    await browser?.close(); server.kill(); await closed;
-  });
-  const ready = await until(() => {
-    const record = host.records.find(record => record.event === "ready");
-    if (!record && server.exitCode !== null) throw new Error("Browser launcher failed: " + host.stderr());
-    return record;
-  }, "browser launcher");
-  const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
-  browser = await chromium.launch({ headless: true, executablePath: process.env.NGB_CHROME, args: ["--no-sandbox"] });
+  try {
+    const ready = await until(() => {
+      const record = host.records.find(record => record.event === "ready");
+      if (!record && server.exitCode !== null) throw new Error("Browser launcher failed: " + host.stderr());
+      return record;
+    }, "browser launcher");
+    const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
+    browser = await chromium.launch({ headless: true, executablePath: process.env.NGB_CHROME, args: ["--no-sandbox"] });
+    return await exerciseLargeBrowser(browser, ready, stateFile, f.output, focusedCell, fullCounts);
+  } finally {
+    // The browser owns a live SSE subscription. Close it before either
+    // provider's test teardown can terminate the stream.
+    try { await browser?.close(); }
+    finally { server.kill(); await closed; }
+  }
+}
+
+async function exerciseLargeBrowser(browser, ready, stateFile, output, focusedCell, fullCounts) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 980 } }), errors = [], traces = [];
-  page.on("response", async response => {
-    if (!response.url().includes("/api/provider/rpc")) return;
-    try {
-      const request = response.request().postDataJSON();
-      if (request?.method !== "design.traceSubgraph") return;
-      const reply = await response.json();
-      if (reply.result?.module) traces.push({ maxNodes: request.params.maxNodes,
-        cells: reply.result.module.cells.length, ports: reply.result.module.ports.length,
-        nets: reply.result.module.nets.length, assigns: reply.result.module.assigns.length, truncated: reply.result.truncated });
-    } catch { /* Failed or cancelled responses are handled by the app. */ }
-  });
+  await observePage(page, "scenario");
   page.on("pageerror", error => errors.push(error.message)); await page.goto(ready.pairUrl || ready.url);
+  const state = await readLauncherState(stateFile);
   async function command(...args) {
-    const child = spawn(process.execPath, [join(root, "tools/serve.mjs"), "cmd", "--state-file", stateFile, "--timeout", "90000", ...args],
-      { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
-    let output = "", stderr = ""; child.stdout.on("data", bytes => output += bytes); child.stderr.on("data", bytes => stderr += bytes);
-    await new Promise(resolve => child.once("close", resolve)); const receipt = JSON.parse(output || JSON.stringify({ error: stderr }));
+    const receipt = await executeWorkbenchCommand(body => workbenchCall(state, body), ["--timeout", "90000", ...args], { cwd: root });
     assert.ok(!receipt.error && ["committed", "partial"].includes(receipt.status), JSON.stringify(receipt)); return receipt.result;
   }
   await page.waitForFunction(() => document.querySelector(".live-provider-status")?.getAttribute("aria-busy") === "false");
@@ -186,7 +212,7 @@ async function largeBrowser(t, f, focusedCell, fullCounts) {
   const whole = await page.evaluate(() => {
     const mount = document.querySelector("#schematicMount"); return { ...mount.__ngbViewportInspect(), children: mount.childElementCount };
   });
-  assert.ok(whole.children <= 8); await page.screenshot({ path: join(f.output, "large_canvas.png") });
+  assert.ok(whole.children <= 8); await page.screenshot({ path: join(output, "large_canvas.png") });
   await command("selection", "set", focusedCell); await command("selection", "zoom");
   const selection = await command("selection", "get"), lod = [];
   for (const [scale, detail] of [[0.15, "overview"], [0.4, "middle"], [1, "full"]]) {
@@ -202,10 +228,11 @@ async function largeBrowser(t, f, focusedCell, fullCounts) {
     }, detail);
     const state = await page.locator("#schematicMount").evaluate(mount => ({ ...mount.__ngbViewportInspect(), children: mount.childElementCount }));
     assert.ok(state.children <= 8); assert.deepEqual(await command("selection", "get"), selection); lod.push(state);
-    await page.screenshot({ path: join(f.output, "large_" + detail + ".png") });
+    await page.screenshot({ path: join(output, "large_" + detail + ".png") });
   }
-  const exportedFile = join(f.output, "large.svg"); await command("svg", "export", "--out", exportedFile);
+  const exportedFile = join(output, "large.svg"); await command("svg", "export", "--out", exportedFile);
   const svg = await readFile(exportedFile, "utf8"), standalone = await browser.newPage();
+  await observePage(standalone, "scenario-svg", { standalone:true });
   await standalone.setContent(svg);
   const exported = await standalone.evaluate(() => {
     const node = document.querySelector(".node.is-selected");
@@ -229,6 +256,21 @@ async function largeBrowser(t, f, focusedCell, fullCounts) {
   await command("selection", "clear"); await page.mouse.click(point.x, point.y);
   await until(async () => JSON.stringify(await command("selection", "get")) === JSON.stringify(selection), "actual large Canvas hit");
   await command("search", "find", "$abc");
+  // Large exports can evict Chromium's cached response bodies before a
+  // response listener reads them. Record the actual forwarded reply first.
+  await page.route("**/api/provider/rpc", async route => {
+    const request = route.request().postDataJSON();
+    if (request?.method !== "design.traceSubgraph") return route.continue();
+    const response = await route.fetch({ maxRedirects: 0 });
+    try {
+      const { result } = await response.json();
+      assert.ok(response.ok() && result?.module, "Missing Provider Focused module");
+      const { cells, ports, nets, assigns } = result.module;
+      traces.push({ maxNodes: request.params.maxNodes, cells: cells.length, ports: ports.length,
+        nets: nets.length, assigns: assigns.length, truncated: result.truncated });
+      await route.fulfill({ response });
+    } finally { await response.dispose(); }
+  });
   await command("focus", "replace", focusedCell);
   await command("view", "focused");
   await until(() => traces.length > 0, "bounded Provider Focused response");
@@ -266,7 +308,7 @@ async function largeBrowser(t, f, focusedCell, fullCounts) {
     // Assert it on the actual Provider response, and keep display counts
     // separately so a source-node limit is not confused with SVG element count.
     focused.push({ mode, ...state });
-    await writeFile(join(f.output, "focused_observation.json"), JSON.stringify({ focused, traces }, null, 2));
+    await writeFile(join(output, "focused_observation.json"), JSON.stringify({ focused, traces }, null, 2));
     assert.ok(state.nodes > 0 && state.nodes < whole.visibleNodeCount, JSON.stringify({ focused, traces }));
     checkTraceBudget();
   }
@@ -284,6 +326,6 @@ async function largeBrowser(t, f, focusedCell, fullCounts) {
   assert.ok(anonymousCaption.labels.every(label => label.width <= label.available + 2), JSON.stringify(anonymousCaption));
   const beforeSwitch = await command("selection", "get");
   await command("display", "renderer", "canvas"); assert.deepEqual(await command("selection", "get"), beforeSwitch);
-  await page.screenshot({ path: join(f.output, "anonymous_rectangle_canvas.png") });
+  await page.screenshot({ path: join(output, "anonymous_rectangle_canvas.png") });
   assert.deepEqual(errors, []); return { searchFirst: Boolean(searchFirst), whole, lod, exported, focused, traces, anonymousCaption, pageErrors: errors };
 }

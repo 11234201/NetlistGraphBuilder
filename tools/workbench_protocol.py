@@ -17,6 +17,13 @@ class CommandError(Exception):
         self.details = details
 
 
+class InterruptedWorkbenchPoll(CommandError):
+    """A previously authenticated waiter lost its page during the long poll."""
+
+    def __init__(self):
+        super().__init__("PAGE_UNAVAILABLE", "Page connection expired")
+
+
 def error_info(error):
     if isinstance(error, CommandError):
         return dict(error.details, code=error.code, message=str(error))

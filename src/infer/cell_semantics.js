@@ -31,7 +31,7 @@ export function resolveCellSemantics(cell, { moduleDefinition = null, cellConfig
   const configuredKind = configured && configured.gateKind !== "AUTO";
   const libraryCell = moduleDefinition ? null : findLibertyCell(cellLibrary, cell.type);
   const match = builtinCellRecognition && !moduleDefinition && !cellLibrary
-    ? matchBuiltinCell(cell) : { definition: null, reason: null };
+    ? matchBuiltinCell(cell, getPinWidth) : { definition: null, reason: null };
   const builtinCell = match.definition;
   const builtinRejection = configuredKind ? null : match.reason;
   const namingOptions = { preserveLegacyKinds: !builtinCellRecognition };

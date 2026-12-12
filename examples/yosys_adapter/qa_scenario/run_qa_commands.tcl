@@ -107,6 +107,7 @@ proc qa_stage2_proc {}      {return [qa_pass proc]}
 proc qa_stage3_opt {}       {return [qa_pass opt]}
 proc qa_stage4_techmap {}   {return [qa_pass techmap]}
 proc qa_stage4_abc {}       {return [qa_pass abc]}
+proc qa_stage4_abc_clean {} {return [qa_pass abc_clean]}
 
 # Stage 5 fault-injection helpers
 proc qa_stage5_busy_test {{holdMs 1000}} {return [qa_pass opt $holdMs 1]}
@@ -146,7 +147,7 @@ proc qa_open_core {} {
         [dict get $info occurrence occurrencePath] eq {u_core}} {
         return [dict create moduleName [dict get $info moduleName] rootModuleName soc_opt_demo occurrencePath {u_core}]
     }
-    gui_open_module soc_opt_demo
+    if {[dict get $info moduleName] ne "soc_opt_demo"} {gui_open_module soc_opt_demo}
     set opened [::ngb::Cmd $::qa_state_file hierarchy enter u_core]
     return [dict get $opened result]
 }
@@ -175,7 +176,7 @@ proc qa_load_timing {which} {
     return [gui_load_timing $output]
 }
 
-proc qa_path_endpoint {name direction {crossHier 0}} {
+proc qa_path_endpoint {name direction {crossHier 0} {info {}}} {
     set matches {}
     set labels {}
     set page 1
@@ -216,7 +217,7 @@ proc qa_path_endpoint {name direction {crossHier 0}} {
     }
     # A logical vector port may be displayed as individual bit ports. Prove its
     # exact declaration and direction before collecting the real endpoint keys.
-    set info [dict get [::ngb::Cmd $::qa_state_file design info] result]
+    if {$info eq ""} {set info [dict get [::ngb::Cmd $::qa_state_file design info] result]}
     binary scan [encoding convertto utf-8 [dict get $info moduleName]] H* moduleHex
     binary scan [encoding convertto utf-8 $name] H* portHex
     set id "qa-port-[incr ::qa_step_id]"
@@ -260,9 +261,17 @@ proc qa_show_path {crossHier} {
         set end [qa_path_endpoint soc_opt_demo/y output 1]
         return [gui_show_path -from $start -to $end -cross_hier]
     }
-    qa_open_core
-    set start [qa_path_endpoint a input]
-    set end [qa_path_endpoint pipe_q output]
+    set core [qa_open_core]
+    # Bind both typed port queries to the same displayed revision. Do not
+    # reuse endpoint keys across navigation, connection modes or refreshes.
+    set info [dict get [::ngb::Cmd $::qa_state_file design info] result]
+    if {[dict get $info moduleName] ne [dict get $core moduleName] ||
+        [dict get $info occurrence rootModuleName] ne "soc_opt_demo" ||
+        [dict get $info occurrence occurrencePath] ne {u_core}} {
+        return -code error -errorcode {NGB QA_SCOPE_MISMATCH} "The displayed core changed before resolving path endpoints"
+    }
+    set start [qa_path_endpoint a input 0 $info]
+    set end [qa_path_endpoint pipe_q output 0 $info]
     return [gui_show_path -from $start -to $end]
 }
 
