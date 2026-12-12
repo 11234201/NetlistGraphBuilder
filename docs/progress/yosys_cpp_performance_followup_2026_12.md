@@ -4,7 +4,9 @@
 
 节点提交：YPF-00 `1f184666` 固定基线与原门禁；YPF-02 `cf1962b7` 实现投影编码；YPF-03 `6b9b2988` 记录连续五轮严格验收；YPF-04提取器修复 `b00fcaa2`。各节点的两轮检视、修复和复测见下文及[工作日志](work-log.md)。
 
-## C++ 性能目标：连续五轮通过
+当前收口仍未完成：Overview原50ms和完整单测已通过，补跑既有282项三阶段矩阵；最终集成 `b6eb5ab4` 的五轮仅2/5超过50%，性能仍未签收，继续优化编码。以下旧批次通过数字仅为限定历史证据。
+
+## 首个冻结批次：五轮通过（历史候选）
 
 基线 `5523b2ed`，投影编码实现 `cf1962b7`。原 `benchmark.mjs` 未修改，1024单元、16真实保留版、3预热/20次交错样本、完整 DTO 对照、HTTP 至客户端 JSON parse、nearest-rank p50/p95、FIFO 和干净退出均不变。五轮为连续批次，未重试、未筛样、未绑定CPU/改变优先级；每轮要求 `cppP50 < pythonP50 * 0.5`。
 
@@ -83,3 +85,45 @@ YPF-04修正提取器，仅输出连续非identity片段；新旧声明、canoni
 - 完整 `npm run test:brief`：3560 total、3559 PASS、0 FAIL、1 SKIP，74.04s（`dc_runs/overview-integrated-unit.log`），原50ms断言在完整套件通过。架构553 modules/1528 edges，unresolved/boundary/cycles均0；文档1545 links/0 missing（`dc_runs/overview-integrated-{architecture,docs}.log`）。
 - 新Python参考实现的import闭包新增 `yosys_trace_projection.py`。它不进入本次fullgraph查询/发布计时路径，但属于入口源码，故新批次baseline指纹从4文件扩为5文件；原 `benchmark.mjs` SHA保持 `2eac4bf3…df600f`，不改工作负载、样本、阈值或五轮规则。
 - Windows发布复用对方已完成的 `qa-bugfix-20261212` 构建和内置smoke。Root独立比较当前提交的index/styles与整个src目录，共564文件，包内字节差异/缺失均0；ELK许可证SHA与vendor均为 `89591d45…3c1617`。只做轻量本机输入审计，编译/单测/大图仍在远端；未因仅添加可选C++验收脚本而重复构建离线包。
+
+### 最终冻结提交 b6eb5ab4
+
+本chat的回归与指纹守卫已提交 `b6eb5ab41bba7757803d54f5902d15525031321a`，与 `32729e20` 相比只有本文、计划、工作日志和两个验收测试文件变化，产品runtime完全相同。完整npm中使用的Overview测试SHA与提交一致。最终独立目录为 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_integrated_verify_20261212_b6eb5ab4`，以下最终日志相对此目录。
+
+导出使用 `git -c core.autocrlf=false -c core.eol=lf archive`，防止Windows Git默认导出给C++附加CRLF；构建前已核对提取器字节SHA与Git blob完全相同。C++提取器仍为 `55c5c742…162c`、原benchmark仍为 `2eac4bf3…df600f`、Overview测试仍为 `5e8de593…ecc309`；未从并行未提交工作区复制源文件。
+
+| 最终门禁 | 结果 | 日志/产物 |
+| --- | --- | --- |
+| Release SDK构建/CTest | 零warning；4/4，1.23s | `dc_runs/final-build.log`、`final-ctest.log` |
+| 默认已提交Python DTO对照 | 7/7，无临时oracle override；converter SHA `ae2609f1…bbe8` | `dc_runs/final-alias.log`、`alias-runs-PXTnHk` |
+| alias/长信号预算 | 512MiB cap内合法2048run成功；超大展开原异常1条/旧revision1保留；peak168752/35528KiB | `dc_runs/final-budget.log`、`final-long-signal.log` |
+| 真实C++插件浏览器 | 同pass DTO/IR、50混合workers+20publish、Pin双向、Snapshots1/5 SVG+Canvas29/42nodes、真busy/stale保留Compare；原stack/实际JSONL36行、secret0/sourceFileRequests0 | `dc_runs/final-browser.log`、`run-Wb9IMA/browser/` |
+| Overview真实浏览器 | mount/focus原异常stack/cause、Log详情/JSONL exactly1、Single/Compare旧图与history；4.91s、exit0 | `dc_runs/final-overview-browser.log` |
+| 全节点mapped单轮 | 47/47，failed0、violations0/120，原45000ms，max17565ms、maxHeap832MiB；无重试 | `dc_runs/final-mapped.log` |
+| 默认规模benchmark | native-layered，1024/4096/8192各3次取median，全部routed/violations0；layout363.9/1607.8/5027.3ms，pipeline495.2/1989.0/5780.2ms | `dc_runs/final-benchmark.log` |
+
+上述产品门禁均exit0，provider均为默认AnchorLayered（`native-layered`），完整节点、不设active override。Root已查看最终Canvas Compare与Overview截图，确认图形/连线实际完成呈现。所有测试进程退出后再开始最终严格5轮；本节产物不会覆盖旧基线或旧失败。
+
+最终插件SHA `871de42fc4364624236a9178922215a1c973cf54552b7dcceefe372ddf98f864`，与专用alias构建一致。五轮在固定提交与固定5文件Python基线下进行，原始未达标结果记录于下节。
+
+## b6eb5ab4 最终五轮：未达标，保留全部失败
+
+`dc_runs/phase4_yosys_cpp_plugin/repetitions-5JftgO/acceptance.json` 记录完整五轮，批次exit1；所有原始query/publish各20样本、nearest-rank p50/p95、SHA及干净退出由独立reviewer重算一致。没有中断、重试、筛选或改变门槛。
+
+| 轮次 | C++查询p50/p95 ms | Python查询p50/p95 ms | p50改善 | 严格>50% |
+| --- | --- | --- | --- | --- |
+| 1 | 51.68 / 69.93 | 112.24 / 133.09 | 53.96% | PASS |
+| 2 | 53.05 / 70.55 | 111.27 / 147.00 | 52.33% | PASS |
+| 3 | 58.05 / 66.57 | 109.81 / 150.77 | 47.14% | FAIL |
+| 4 | 58.37 / 63.80 | 112.96 / 142.39 | 48.33% | FAIL |
+| 5 | 61.45 / 68.65 | 118.69 / 144.58 | 48.23% | FAIL |
+
+原始目录依次 `benchmark-iOyvme`、`benchmark-ruzsbn`、`benchmark-2bYAfd`、`benchmark-M2Tv47`、`benchmark-JAzGwa`。同一input/payload守卫通过，C++/Python bytes3335031/3335184，canonical3334985；96CPU，1min load总范围2.03–5.06。CPP warm RSS294092–295392KiB，发布后305116–306076KiB；没有内存优势声明。
+
+此结果不能归罪负载或由历史高负载通过代替；旧批次的Python源码/载荷和环境也不同。下一步只优化共享JSON Quote的连续无转义字节写入，保持全部UTF8/UTF16扫描、字节与值数预算、取消和日志owner；先验证等价和实测成本，再重新冻结完整5轮。
+
+## 47设计三阶段完整矩阵（补验进行中）
+
+用户指出本轮遗漏既有扩展门禁后，核对[三阶段报告](../reports/netlist_stage_regression.md)确认：47设计 × `proc/coarse/mapped` = 141阶段输入，分别Bus/Bits共282严格profiles。前文47/47仅属于旧mapped入口，不替代该矩阵。
+
+在冻结b6目录执行原 `npm run test:netlist-stages`，复用2026-12-08固定manifest（SHA `0b80059254ccd2db2aa21e49e57eb3c4d16cbebe952bcbf345e4f79ed3ba2e86`），不重综合、不改输入；runner核对全部输入/RTL/库/工具SHA。默认AnchorLayered、Whole完整图、Bus/Bits、原45000ms、strict路由/源IR不变/完整SVG、禁止fallback，不设 `--cases`。日志 `dc_runs/final-stage-matrix.log`，完整结果写 `dc_runs/final-stage-matrix.json` 与同源失败JSONL；执行期间不启动正式性能五轮。
