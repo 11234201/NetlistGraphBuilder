@@ -50,6 +50,12 @@ if(NGB_PROVIDER_BUILD_TESTS)
   target_compile_options(ngb_SnapshotTests PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME SnapshotTests COMMAND ngb_SnapshotTests)
   set_tests_properties(SnapshotTests PROPERTIES TIMEOUT ${ngb_test_timeout})
+  if(NGB_SANITIZER)
+    # Recoverable UBSan findings can otherwise leave a zero test exit code.
+    get_property(ngb_tests DIRECTORY PROPERTY TESTS)
+    set_tests_properties(${ngb_tests} PROPERTIES FAIL_REGULAR_EXPRESSION
+      "runtime error:;ERROR: AddressSanitizer;ERROR: LeakSanitizer;WARNING: ThreadSanitizer")
+  endif()
 endif()
 
 if(NGB_BUILD_YOSYS_PLUGIN)

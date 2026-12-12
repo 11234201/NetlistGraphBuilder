@@ -3,10 +3,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -145,18 +148,22 @@ void CheckListenerFailure() {
     ngb::SnapshotCatalog catalog;
     catalog.Publish(Fixture());
     ngb::Provider provider(catalog);
-    ngb::LoopbackHttpServer server(provider, catalog, Token);
     std::atomic<int> diagnostics{0};
     std::atomic<bool> diagnosticValid{false};
+    std::exception_ptr listenerFailure;
+    std::promise<void> connectFinished;
+    auto connected = connectFinished.get_future();
+    ngb::LoopbackHttpServer server(provider, catalog, Token);
     server.SetDiagnosticSink([&](const ngb::Json& record, std::exception_ptr error) {
         ++diagnostics;
-        bool originalPresent = false;
-        if (error) {
-            try { std::rethrow_exception(error); }
-            catch (const std::runtime_error& original) { originalPresent = std::string(original.what()) == "Provider connection accept failed"; }
-            catch (...) {}
-        }
-        diagnosticValid.store(originalPresent && record.At("details").At("operation").AsString() == "provider.http.accept" &&
+        // The listener has exhausted the process descriptor table. Preserve
+        // the exception here and inspect it after restoring descriptors and
+        // joining that thread, when sanitizer type checks can read procfs.
+        listenerFailure = error;
+        // Shutdown of a failed listener can reset its pending peer before
+        // connect() returns. Let the client finish entering the backlog first.
+        diagnosticValid.store(connected.wait_for(std::chrono::seconds(2)) == std::future_status::ready &&
+            record.At("details").At("operation").AsString() == "provider.http.accept" &&
             record.At("details").At("code").AsString() == "provider.listener-failed" &&
             record.At("details").At("error").Contains("name") && record.Dump().find(Token) == std::string::npos);
         throw std::runtime_error("Broken diagnostic sink");
@@ -195,13 +202,23 @@ void CheckListenerFailure() {
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     address.sin_port = htons(port);
-    Check(connect(pending, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0, "Fault injection connection must enter the listener backlog");
     const auto deadline = Clock::now() + std::chrono::seconds(2);
+    const auto result = connect(pending, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+    const auto connectionError = errno;
+    connectFinished.set_value();
+    if (result != 0) {
+        resources.Restore();
+        throw std::system_error(connectionError, std::generic_category(), "Fault injection connection must enter the listener backlog");
+    }
     while (server.Port() != 0 && Clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     resources.Restore();
     Check(server.Port() == 0, "Listener failure must clear running status");
     server.Stop();
-    Check(diagnostics.load() == 1 && diagnosticValid.load(), "Listener failure must log the original exception once and survive a failing sink");
+    Check(diagnostics.load() == 1 && diagnosticValid.load() && listenerFailure, "Listener failure must log the original exception once and survive a failing sink");
+    try { std::rethrow_exception(listenerFailure); }
+    catch (const std::runtime_error& original) {
+        Check(std::string(original.what()) == "Provider connection accept failed", "Listener diagnostic preserves the accept exception");
+    }
 }
 
 void Run() {
