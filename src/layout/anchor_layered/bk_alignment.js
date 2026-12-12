@@ -1,44 +1,69 @@
 import { compareIds,PhaseError } from './protocol.js';
 import { getNodeSeparation } from './node_separation.js';
 
-export function buildNeighborhood(graph) {
-  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
-  const ports = new Map(graph.nodes.flatMap((node) => node.ports.map((port) => [port.id, port])));
-  const position = new Map(graph.layers.flatMap((layer) => layer.nodeIds.map((id, order) => [id, order])));
-  const left = new Map(graph.nodes.map((node) => [node.id, []])), right = new Map(graph.nodes.map((node) => [node.id, []]));
-  const incident = new Map(graph.nodes.map((node) => [node.id, []]));
+export function buildNeighborhood(graph, { observe = true } = {}) {
+  const nodes = new Map(), ports = new Map(), incident = new Map();
+  for (const node of graph.nodes) {
+    nodes.set(node.id, node);
+    incident.set(node.id, []);
+    for (const port of node.ports) ports.set(port.id, port);
+  }
+  // Give each P3 position a stable slot once. All four sweeps share the same
+  // neighbourhood, but each candidate owns its alignment and coordinate arrays.
+  const rows = [], byId = new Map();
+  const layers = graph.layers.map((layer) => layer.nodeIds.map((id, position) => {
+    const row = { id, position, index: rows.length, node: nodes.get(id), left: [], right: [] };
+    rows.push(row);
+    byId.set(id, row);
+    return row;
+  }));
+  function nodeValues(values) {
+    // Keep the full ordered Maps for phase observers and direct BK probes.
+    if (observe) return new Map(rows.map(({ id }, i) => [id, values[i]]));
+    return {
+      get(id) { return values[byId.get(id).index]; },
+      set(id, value) { values[byId.get(id).index] = value; }
+    };
+  }
   for (const edge of graph.edges) {
     incident.get(edge.sourceNodeId).push(edge); incident.get(edge.targetNodeId).push(edge);
     if (edge.segmentKind === 'inter_layer') {
-      left.get(edge.targetNodeId).push({ nodeId: edge.sourceNodeId, edge });
-      right.get(edge.sourceNodeId).push({ nodeId: edge.targetNodeId, edge });
+      const source = byId.get(edge.sourceNodeId), target = byId.get(edge.targetNodeId);
+      target.left.push({ other: source, edge });
+      source.right.push({ other: target, edge });
     }
   }
   // ThresholdStrategy consumes the first eligible incoming/outgoing edge in
   // node-port order. Global logical-edge order must not override P3's fixed
   // clockwise ports; canonical edge IDs resolve ties within one owned port.
   for (const [nodeId, entries] of incident) {
+    if (entries.length < 2) continue;
     const ownedPort = (edge) => ports.get(edge.sourceNodeId === nodeId ? edge.sourcePortId : edge.targetPortId);
     entries.sort((a, b) => ownedPort(a).order - ownedPort(b).order || compareIds(a.id, b.id));
   }
-  for (const neighbors of [left, right]) for (const [id, entries] of neighbors) {
-    const maximum = Math.max(0, ...entries.map(({ edge }) => edge.straightnessPriority ?? 0));
-    neighbors.set(id, entries.filter(({ edge }) => (edge.straightnessPriority ?? 0) === maximum)
-      .sort((a,b) => position.get(a.nodeId) - position.get(b.nodeId) || compareIds(a.edge.id,b.edge.id)));
+  for (const side of ['left', 'right']) for (const row of rows) {
+    const entries = row[side];
+    if (!entries.length) continue;
+    let maximum = 0;
+    for (const { edge } of entries) maximum = Math.max(maximum, edge.straightnessPriority ?? 0);
+    let count = 0;
+    for (const entry of entries) if ((entry.edge.straightnessPriority ?? 0) === maximum) entries[count++] = entry;
+    entries.length = count;
+    if (count > 1) entries.sort((a,b) => a.other.position - b.other.position || compareIds(a.edge.id,b.edge.id));
   }
   const marked = new Set();
-  const inner = (id) => nodes.get(id).kind === 'long_edge' && left.get(id).some(({ nodeId }) => nodes.get(nodeId).kind === 'long_edge');
-  for (let layer = 2; layer < graph.layers.length; layer++) {
-    const ids = graph.layers[layer].nodeIds;
+  const inner = (row) => row.node.kind === 'long_edge' && row.left.some(({ other }) => other.node.kind === 'long_edge');
+  for (let layer = 2; layer < layers.length; layer++) {
+    const members = layers[layer];
     let lowerBound = 0, pending = 0;
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i], isInner = inner(id);
-      if (i === ids.length - 1 || isInner) {
-        const upperBound = isInner ? position.get(left.get(id)[0].nodeId) : graph.layers[layer - 1].nodeIds.length - 1;
+    for (let i = 0; i < members.length; i++) {
+      const row = members[i], isInner = inner(row);
+      if (i === members.length - 1 || isInner) {
+        const upperBound = isInner ? row.left[0].other.position : layers[layer - 1].length - 1;
         while (pending <= i) {
-          const candidate = ids[pending++];
-          if (!inner(candidate)) for (const { nodeId, edge } of left.get(candidate)) {
-            const index = position.get(nodeId);
+          const candidate = members[pending++];
+          if (!inner(candidate)) for (const { other, edge } of candidate.left) {
+            const index = other.position;
             if (index < lowerBound || index > upperBound) marked.add(edge.id);
           }
         }
@@ -46,60 +71,71 @@ export function buildNeighborhood(graph) {
       }
     }
   }
-  return { graph, nodes, ports, position, left, right, incident, marked };
+  return { graph, nodes, ports, rows, byId, layers, nodeValues, incident, marked, observe };
 }
 
 export function alignBlocks(context, horizontal, vertical) {
-  const ids = context.graph.layers.flatMap((layer) => layer.nodeIds);
-  const root = new Map(ids.map((id) => [id, id])), align = new Map(root), innerShift = new Map(ids.map((id) => [id, 0]));
-  const alignmentEdges = new Map(), blockSize = new Map(), onlyDummies = new Map(ids.map((id) => [id, true]));
-  const layers = horizontal === 'LEFT' ? [...context.graph.layers].reverse() : context.graph.layers;
+  const { rows, nodeValues } = context;
+  const root = rows.slice(), align = rows.slice(), innerShift = new Float64Array(rows.length);
+  const matched = new Array(rows.length), onlyDummies = new Array(rows.length).fill(true);
+  const alignmentEdges = new Map(), blockSize = new Map();
+  const left = horizontal === 'LEFT', up = vertical === 'UP';
+  const layers = left ? [...context.layers].reverse() : context.layers;
   for (const layer of layers) {
-    let boundary = vertical === 'UP' ? Infinity : -1;
-    const members = vertical === 'UP' ? [...layer.nodeIds].reverse() : layer.nodeIds;
-    for (const id of members) {
-      const neighbors = (horizontal === 'LEFT' ? context.right : context.left).get(id);
-      const low = Math.floor((neighbors.length - 1) / 2), high = Math.ceil((neighbors.length - 1) / 2);
+    let boundary = up ? Infinity : -1;
+    for (let i = 0; i < layer.length; i++) {
+      const row = layer[up ? layer.length - 1 - i : i];
+      const neighbors = left ? row.right : row.left;
       if (!neighbors.length) continue;
-      const medians = vertical === 'UP' ? [high, low] : [low, high];
-      for (const index of [...new Set(medians)]) {
-        const { nodeId, edge } = neighbors[index], position = context.position.get(nodeId);
-        if (align.get(id) === id && !context.marked.has(edge.id)
-          && (vertical === 'UP' ? boundary > position : boundary < position)) {
-          align.set(nodeId, id); root.set(id, root.get(nodeId)); align.set(id, root.get(id));
-          alignmentEdges.set(nodeId, edge);
-          onlyDummies.set(root.get(id), onlyDummies.get(root.get(id)) && context.nodes.get(id).kind === 'long_edge');
-          boundary = position;
+      const low = Math.floor((neighbors.length - 1) / 2), high = Math.ceil((neighbors.length - 1) / 2);
+      for (let offset = 0; offset <= high - low; offset++) {
+        const { other, edge } = neighbors[up ? high - offset : low + offset];
+        if (align[row.index] === row && !context.marked.has(edge.id)
+          && (up ? boundary > other.position : boundary < other.position)) {
+          const block = root[other.index];
+          align[other.index] = row;
+          root[row.index] = align[row.index] = block;
+          matched[other.index] = edge;
+          if (context.observe) alignmentEdges.set(other.id, edge);
+          onlyDummies[block.index] = onlyDummies[block.index] && row.node.kind === 'long_edge';
+          boundary = other.position;
         }
       }
     }
   }
-  const blocks = new Map();
-  for (const id of ids) if (root.get(id) === id) {
-    const members = [id],seen=new Set(members); let next = align.get(id);
-    while (next !== id) {
-      if(!context.nodes.has(next)||seen.has(next)||root.get(next)!==id)
-        throw new PhaseError('p4','invalid-alignment-cycle',[id,next]);
-      seen.add(next);members.push(next);next=align.get(next);
+  const blocks = new Map(), seen = new Uint8Array(rows.length);
+  for (const row of rows) if (root[row.index] === row) {
+    const members = [row];
+    let next = align[row.index];
+    while (next !== row) {
+      if (!next || seen[next.index] || root[next.index] !== row)
+        throw new PhaseError('p4', 'invalid-alignment-cycle', [row.id, next?.id]);
+      seen[next.index] = 1;
+      members.push(next);
+      next = align[next.index];
     }
-    blocks.set(id, members);
-    const node = context.nodes.get(id);
+    const node = row.node;
     let above = node.margins.top, below = node.height + node.margins.bottom;
     for (let i = 1; i < members.length; i++) {
       const previous = members[i - 1], current = members[i];
-      const edge = alignmentEdges.get(previous);
+      const edge = matched[previous.index];
       const source = context.ports.get(edge.sourcePortId), target = context.ports.get(edge.targetPortId);
       const difference = (source.y + source.anchor.y - target.y - target.anchor.y) * (horizontal === 'LEFT' ? -1 : 1);
-      const shift = innerShift.get(previous) + difference;
-      innerShift.set(current, shift);
-      const member = context.nodes.get(current);
+      const shift = innerShift[previous.index] + difference;
+      innerShift[current.index] = shift;
+      const member = current.node;
       above = Math.max(above, member.margins.top - shift);
       below = Math.max(below, shift + member.height + member.margins.bottom);
     }
-    for (const current of members) innerShift.set(current, innerShift.get(current) + above);
-    blockSize.set(id, above + below);
+    for (let i = 0; i < members.length; i++) {
+      innerShift[members[i].index] += above;
+      members[i] = members[i].id;
+    }
+    blocks.set(row.id, members);
+    blockSize.set(row.id, above + below);
   }
-  return { horizontal, vertical, root, align, innerShift, blockSize, blocks, onlyDummies, alignmentEdges };
+  return { horizontal, vertical, root: nodeValues(root.map((row) => row.id)), align: nodeValues(align.map((row) => row.id)),
+    innerShift: nodeValues(innerShift), blockSize, blocks, onlyDummies: nodeValues(onlyDummies), alignmentEdges };
 }
 
 export function verticalSpacing(a, b, options) {

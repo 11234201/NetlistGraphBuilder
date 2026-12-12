@@ -66,6 +66,30 @@ test('elk_native proper validation rejects broken topology and physical lineage'
   assert.throws(() => validateProperGraph(span), /invalid-layer-member/);
 });
 
+test('proper topology checks every submission, including repeated IDs at slot zero', () => {
+  const graph = Object.freeze(structuredClone(run(inputFromSnapshot(corpus[0].snapshots[0]))));
+  assert.equal(validateProperGraph(graph), graph);
+  const rejected = (invariant, id) => assert.throws(() => validateProperGraph(graph), {
+    name: 'AnchorLayeredPhaseError', code: invariant,
+    diagnostic: { phase: 'proper', invariant, entityIds: [id], detail: '' }
+  });
+  const first = graph.nodes[0], layer = graph.layers[first.layer];
+  layer.nodeIds.push(first.id);
+  rejected('invalid-layer-member', first.id);
+  layer.nodeIds.pop();
+  graph.logicalEdges.push(graph.logicalEdges[0]);
+  rejected('duplicate-logical-edge', graph.logicalEdges[0].id);
+  graph.logicalEdges.pop();
+  graph.chains.push(graph.chains[0]);
+  rejected('invalid-chain', graph.chains[0].logicalEdgeId);
+  graph.chains.pop();
+  const segment = graph.edges[0], source = segment.sourceNodeId;
+  segment.sourceNodeId = 'foreign-node';
+  rejected('invalid-endpoint', segment.id);
+  segment.sourceNodeId = source;
+  assert.equal(validateProperGraph(graph), graph);
+});
+
 test('elk_native proper graph carries edge thickness into intermediate port anchors', () => {
   const input = inputFromSnapshot(corpus.find((oracle) => oracle.fixture.caseId === 'reconvergent_long_edge').snapshots[0]);
   for (const edge of input.edges) edge.thickness = 3;

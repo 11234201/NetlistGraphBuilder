@@ -9,6 +9,7 @@ import { countCrossings } from '../../src/layout/anchor_layered/crossing_counter
 import { calculatePortRanks } from '../../src/layout/anchor_layered/port_ranks.js';
 import { crossingContext } from '../../src/layout/anchor_layered/crossing_counter.js';
 import { referenceCrossings } from '../reference/elk_native/crossing_reference.js';
+import { orderLayers as referenceOrder } from '../reference/elk_native/p3_before_h08_performance.js';
 import { resolveOrderConstraints } from '../../src/layout/anchor_layered/order_constraints.js';
 import { loadPhaseOracles, inputFromSnapshot } from '../helpers/elk_phase_inputs.js';
 const corpus = await loadPhaseOracles();
@@ -59,6 +60,58 @@ test('elk_native sweep evidence and fixed ports survive permutations unchanged',
   }
 });
 
+function mixedSweepGraph(cycle = false) {
+  const layers = [['l0','l1','l2','unused0','unused1'], ['r0','r1','r2','proxy','unused2']]
+    .map((nodeIds, index) => ({ index, nodeIds }));
+  const nodes = layers.flatMap(({ index, nodeIds }) => nodeIds.map((id) => ({
+    id, layer: index, ports: [], dummyRole: id === 'proxy' ? 'target_inverted' : null
+  })));
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const edges = [], logicalEdges = [], chains = [];
+  function connect(source, target) {
+    const id = 'edge' + edges.length, sourcePortId = id + '-s', targetPortId = id + '-t';
+    const local = byId.get(source).layer === byId.get(target).layer;
+    byId.get(source).ports.push({ id: sourcePortId, nodeId: source, side: local ? 'WEST' : 'EAST' });
+    byId.get(target).ports.push({ id: targetPortId, nodeId: target, side: 'WEST' });
+    logicalEdges.push({ id, sourcePortId, targetPortId });
+    edges.push({ id, logicalEdgeId: id, sourceNodeId: source, targetNodeId: target, sourcePortId, targetPortId,
+      lineage: [id], segmentKind: local ? 'inverted_port' : 'inter_layer' });
+    chains.push({ logicalEdgeId: id, segmentIds: [id], dummyNodeIds: [] });
+  }
+  // Distinct ports on K3,3 force multiple sweeps. Disconnected nodes exercise
+  // interpolation while the proxy inherits an in-layer barycenter.
+  for (const left of ['l0','l1','l2']) for (const right of ['r0','r1','r2']) connect(left, right);
+  connect('r0', 'proxy');
+  if (cycle) connect('proxy', 'r0');
+  return { layers, nodes, edges, logicalEdges, chains, inputDigest: '00000000',
+    options: { randomSeed: 0, thoroughness: 4 }, orderConstraints: [{ before: 'unused0', after: 'unused1' }] };
+}
+
+test('prepared port and node slots preserve each sweep, random draw order and retained candidate', () => {
+  const graph = mixedSweepGraph();
+  for (const orderingDigest of ['00000000', '00000400']) {
+    const expected = referenceOrder(graph, { orderingDigest });
+    const candidates = expected.phaseData.events.filter((event) => event.event === 'candidate');
+    assert.deepEqual(new Set(candidates.map((event) => event.model)), new Set(['layer_total', 'node_relative']));
+    assert.deepEqual(new Set(candidates.map((event) => event.forward)), new Set([true, false]));
+    assert.deepEqual(orderLayers(graph, { orderingDigest }), expected);
+    assert.deepEqual(orderLayers(graph, { orderingDigest, observe: false }).layers, expected.layers);
+  }
+  for (const oracle of corpus) {
+    const input = proper(inputFromSnapshot(oracle.snapshots[0]));
+    assert.deepEqual(orderLayers(input), referenceOrder(input), oracle.fixture.caseId);
+  }
+});
+
+test('reused sweep state retains cycle diagnostics and cancellation', () => {
+  const cyclic = mixedSweepGraph(true);
+  assert.throws(() => orderLayers(cyclic), {
+    name: 'AnchorLayeredPhaseError', code: 'in-layer-cycle',
+    diagnostic: { phase: 'p3', invariant: 'in-layer-cycle', entityIds: ['r0'], detail: '' }
+  });
+  assert.throws(() => orderLayers(cyclic, { signal: { aborted: true } }), { name: 'AbortError' });
+});
+
 test('elk_native fixed input ranks reverse WEST clockwise order in both models', () => {
   const graph = proper(inputFromSnapshot(corpus.find((entry) => entry.fixture.caseId === 'multi_port_fanout_hyperedge').snapshots[0]));
   const context = crossingContext(graph), node = graph.nodes.find((entry) => entry.id === 'f');
@@ -67,6 +120,18 @@ test('elk_native fixed input ranks reverse WEST clockwise order in both models',
     const clockwise = node.ports.filter((port) => port.side === 'WEST');
     assert.ok(clockwise.every((port, i) => i === 0 || ranks.get(clockwise[i - 1].id) > ranks.get(port.id)));
   }
+});
+
+test('port ranks count isolated nodes only in node-relative mode and skip unused ports', () => {
+  const nodes = new Map([['a', ['p', 'unused', 'q']], ['b', []], ['c', ['r']]]
+    .map(([id, ports]) => [id, { ports: ports.map((id) => ({ id })) }]));
+  const active = new Map([['p', [1]], ['q', [1]], ['r', [1]], ['unused', []]]);
+  const ranks = (forward, model) => [...calculatePortRanks(['a', 'b', 'c'],
+    { nodes, outgoing: active, incoming: active }, forward, model)];
+  assert.deepEqual(ranks(true, 'node_relative'), [['p', 1/3], ['q', 2/3], ['r', 2.5]]);
+  assert.deepEqual(ranks(false, 'node_relative'), [['p', 2/3], ['q', 1/3], ['r', 2.5]]);
+  assert.deepEqual(ranks(true, 'layer_total'), [['p', 1], ['q', 2], ['r', 3]]);
+  assert.deepEqual(ranks(false, 'layer_total'), [['p', 2], ['q', 1], ['r', 3]]);
 });
 
 test('elk_native indexed counter matches independent pair reference for many complete orders', () => {

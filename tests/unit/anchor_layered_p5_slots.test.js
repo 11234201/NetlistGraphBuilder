@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { loadPhaseOracles } from '../helpers/elk_phase_inputs.js';
-import { feedbackDependencies,removeRegularCycles } from '../../src/layout/anchor_layered/routing_cycles.js';
+import { removeRegularCycles } from '../../src/layout/anchor_layered/routing_cycles.js';
+import { referenceFeedback } from '../reference/elk_native/p5_feedback_reference.js';
 import { splitCriticalCycles } from '../../src/layout/anchor_layered/routing_split.js';
-import { assignRoutingSlots } from '../../src/layout/anchor_layered/routing_slots.js';
+import { assignBoundarySlots,assignRoutingSlots } from '../../src/layout/anchor_layered/routing_slots.js';
 const corpus=await loadPhaseOracles();
 const probe=JSON.parse(await readFile(new URL('../fixtures/elk_parity/oracles/p5_critical_split_001.elk.json',import.meta.url),'utf8'));
 
@@ -50,4 +51,67 @@ test('elk_native regular feedback preserves critical arcs and terminates determi
   // numbering, not a second heuristic run, is the authoritative DAG proof.
   const slots=assignRoutingSlots(segments,result.dependencies).slots;
   for(const edge of result.dependencies)assert.ok(slots.get(edge.target)>slots.get(edge.source));
+});
+
+test('P5 slot adjacency preserves parallel arcs, queue order and rightward compaction',()=>{
+  const segments=[...'fdbeac'].map((id)=>({id,incoming:id==='a'?[0]:[]}));
+  const dependencies=['ae','ad','ab','bc','cf','df','ab'].map(([source,target])=>({source,target,type:'REGULAR',weight:1}));
+  const expected={topologicalOrder:[...'abdecf'],rightwardOrder:[...'efcdb'],
+    slots:new Map([['a',0],['b',1],['c',2],['d',1],['e',3],['f',3]])};
+  for(const arcs of [dependencies,[...dependencies].reverse()]){
+    const direct=assignRoutingSlots(segments,arcs);
+    assert.deepEqual(direct,expected);
+    assert.deepEqual([...direct.slots.keys()],segments.map(({id})=>id));
+    const {acyclic,...actual}=assignBoundarySlots(segments,arcs,{observe:false});
+    assert.deepEqual(actual,expected);
+    assert.deepEqual(acyclic.dependencies,[]);
+  }
+});
+
+test('P5 observed and direct slot graphs agree with independently oriented dense weighted dependencies',()=>{
+  const ids=['a','a"','a\\','a\n','a\u0000','a,','a]','中','10','2'].map((name)=>'shared/'.repeat(40)+name);
+  const segments=ids.map((id,index)=>({id,incoming:index%3===0?[0]:[]}));
+  const compare=(a,b)=>a<b?-1:a>b?1:0;
+  for(let trial=0;trial<16;trial++){
+    const dependencies=[];
+    for(let i=0;i<ids.length;i++)for(let j=0;j<ids.length;j++){
+      if(i===j||(i+j+trial)%4===0)continue;
+      dependencies.push({source:ids[i],target:ids[j],weight:(i*i+3*j+trial)%5,type:'REGULAR'});
+    }
+    const before=structuredClone({segments,dependencies});
+    const {order,feedback}=referenceFeedback(segments,dependencies);
+    const selected=new Set(feedback);
+    const oriented=dependencies.filter((edge)=>!selected.has(edge)||edge.weight>0)
+      .map((edge)=>selected.has(edge)?{...edge,source:edge.target,target:edge.source}:edge)
+      .sort((a,b)=>compare(a.source,b.source)||compare(a.target,b.target)||a.weight-b.weight);
+    const decisions=feedback.map((dependency)=>({action:dependency.weight?'reverse':'remove',dependency}));
+    const expected=assignRoutingSlots(segments,oriented);
+    for(const arcs of [dependencies,[...dependencies].reverse()]){
+      for(const observe of [true,false]){
+        const {acyclic,...actual}=assignBoundarySlots(segments,arcs,{observe});
+        assert.deepEqual(actual,expected);
+        assert.deepEqual(acyclic,{order,dependencies:observe?oriented:[],decisions:observe?decisions:[]});
+      }
+      assert.deepEqual(removeRegularCycles(segments,arcs,{observe:false}),{order,dependencies:oriented,decisions:[]});
+    }
+    assert.deepEqual({segments,dependencies},before);
+  }
+});
+
+test('P5 direct slot computation propagates cancellation and structured phase errors',()=>{
+  const segments=['a','b'].map((id)=>({id,incoming:[0]}));
+  const arc=(source,target)=>({source,target,type:'CRITICAL',weight:1});
+  const failure=(code)=>(error)=>error.code===code&&error.diagnostic.phase==='p5'&&error.diagnostic.invariant===code;
+  for(const assign of [assignRoutingSlots,assignBoundarySlots]){
+    const signal=AbortSignal.abort();
+    assert.throws(()=>assign([],[],{signal}),{name:'AbortError'});
+    assert.throws(()=>assign(segments,[arc('a','b'),arc('b','a')],{signal}),{name:'AbortError'});
+  }
+  for(const observe of [true,false]){
+    const run=(dependencies,signal)=>assignBoundarySlots(segments,dependencies,{observe,signal});
+    assert.throws(()=>run([arc('a','c')]),failure('missing-dependency-segment'));
+    assert.throws(()=>run([arc('a','b'),arc('b','a')]),failure('unresolved-critical-cycle'));
+    assert.throws(()=>run([arc('a','a')]),failure('cyclic-slot-constraints'));
+    assert.throws(()=>run([],AbortSignal.abort()),{name:'AbortError'});
+  }
 });

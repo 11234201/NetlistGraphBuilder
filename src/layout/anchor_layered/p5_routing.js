@@ -4,8 +4,7 @@ import { ORTHOGONAL_ROUTING_PROFILE as profile, ROUTE_VALIDATION_TOLERANCE } fro
 import { createRoutingBoundaries } from './routing_segments.js';
 import { buildDependencies } from './routing_dependencies.js';
 import { splitCriticalCycles } from './routing_split.js';
-import { removeRegularCycles } from './routing_cycles.js';
-import { assignRoutingSlots } from './routing_slots.js';
+import { assignBoundarySlots } from './routing_slots.js';
 import { measureLayerAlignment } from './layer_alignment.js';
 
 export function routeEdges(input,{signal,observe=true,physicalAnchors=false}={}) {
@@ -36,20 +35,22 @@ export function routeEdges(input,{signal,observe=true,physicalAnchors=false}={})
     capture('dependencies',boundary.segments,dependencyResult.dependencies);
     const split=splitCriticalCycles(boundary.segments,dependencyResult.dependencies,boundary.criticalThreshold,options.edgeEdgeSpacing,{signal});
     capture('after-critical',split.segments,split.dependencies,{splits:split.splits,decisions:split.decisions});
-    const acyclic=removeRegularCycles(split.segments,split.dependencies,{signal,observe});
+    const slotResult=assignBoundarySlots(split.segments,split.dependencies,{signal,observe});
+    const {acyclic}=slotResult;
     capture('acyclic',split.segments,acyclic.dependencies,{decisions:acyclic.decisions});
-    const slotResult=assignRoutingSlots(split.segments,acyclic.dependencies,{signal});
     for(const segment of split.segments)segment.routingSlot=slotResult.slots.get(segment.id);
     capture('slotted',split.segments,acyclic.dependencies);
-    const segmentById=new Map(split.segments.map((segment)=>[segment.id,segment]));
+    const segmentById=split.splits.length?new Map(split.segments.map((segment)=>[segment.id,segment])):null;
     const junctions=new Set();let slotCount=0;
     const addJunction=(route,segment,point)=> {
-      const coordinate=point.y,key=JSON.stringify(point);
-      if(junctions.has(key))return;
+      const coordinate=point.y;
       const sameBoundary=segment.incoming.length&&segment.outgoing.length
         &&(Math.abs(coordinate-segment.incoming[0])<profile.tolerance&&Math.abs(coordinate-segment.outgoing[0])<profile.tolerance
         ||Math.abs(coordinate-segment.incoming.at(-1))<profile.tolerance&&Math.abs(coordinate-segment.outgoing.at(-1))<profile.tolerance);
-      if(coordinate>segment.start&&coordinate<segment.end||sameBoundary){route.junctionPoints.push({...point});junctions.add(key);}
+      if(coordinate>segment.start&&coordinate<segment.end||sameBoundary){
+        const key=JSON.stringify(point);
+        if(!junctions.has(key)){route.junctionPoints.push({...point});junctions.add(key);}
+      }
     };
     for(const segment of split.segments) {
       if(Math.abs(segment.start-segment.end)<=ROUTE_VALIDATION_TOLERANCE)continue;
@@ -81,7 +82,9 @@ export function routeEdges(input,{signal,observe=true,physicalAnchors=false}={})
   const positionedNodes=input.nodes.map((node)=>({...node,x:positions.get(node.id)}));
   const absolute=(portId)=>{const port=ports.get(portId);return {x:positions.get(port.nodeId)+port.x+port.anchor.x,
     y:nodes.get(port.nodeId).y+port.y+port.anchor.y};};
-  const edges=input.edges.map((edge)=>({...edge,...(routes.get(edge.id)??{bendPoints:[],junctionPoints:[]}),
-    points:[absolute(edge.sourcePortId),...(routes.get(edge.id)?.bendPoints??[]),absolute(edge.targetPortId)]}));
+  const edges=input.edges.map((edge)=>{
+    const route=routes.get(edge.id)??{bendPoints:[],junctionPoints:[]};
+    return {...edge,...route,points:[absolute(edge.sourcePortId),...route.bendPoints,absolute(edge.targetPortId)]};
+  });
   return freezeRecord({...input,phase:'p5',nodes:positionedNodes,edges,width:x,phaseData:{events}});
 }

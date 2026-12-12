@@ -184,7 +184,7 @@ test('elk_native P5 is immutable, permutation-stable and optionally unobserved',
     assert.deepEqual(input,before);
     assert.deepEqual(routeEdges({...input,nodes:[...input.nodes].reverse(),edges:[...input.edges].reverse()}),
       {...result,nodes:[...result.nodes].reverse(),edges:[...result.edges].reverse()});
-    assert.deepEqual(routeEdges(input,{observe:false}).phaseData.events,[]);
+    assert.deepEqual(routeEdges(input,{observe:false}),{...result,phaseData:{events:[]}});
   }
   assert.throws(()=>routeEdges(preparePortGeometry(graphFromP4Oracle(corpus[0])),{signal:AbortSignal.abort()}),/abort/i);
 });

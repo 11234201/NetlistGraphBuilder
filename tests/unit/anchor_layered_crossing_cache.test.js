@@ -35,6 +35,28 @@ function square(frozen=true){
   const edges=[edge('e0','l0','r1'),edge('e1','l1','r0')].map((item)=>frozen?Object.freeze(item):item);
   return {nodes,edges,layers:[{nodeIds:['l0','l1']},{nodeIds:['r0','r1']}],edge};
 }
+test('sweep counters reset both sides of nested and overlapping shared-port groups',()=>{
+  const graph=square(false);
+  for(const [index,side] of ['l','r'].entries()) for(const suffix of [2,3,4]){
+    const id=side+suffix;
+    graph.nodes.push({id,layer:index,ports:[{id:'p'+id,side:index?'WEST':'EAST'}]});
+    graph.layers[index].nodeIds.push(id);
+  }
+  // Two groups span multiple ports on both sides. A singleton sits inside
+  // another interval and a duplicate connection must not extend an interval.
+  graph.edges=[[0,0],[0,3],[4,3],[1,1],[2,2],[2,4],[3,4],[0,3]]
+    .map(([source,target],index)=>graph.edge('e'+index,'l'+source,'r'+target));
+  const context=crossingContext(graph,{cacheMutableQueries:false});
+  const sweep=createSweepCrossingCounter(graph,context);
+  const [left,right]=graph.layers.map(layer=>layer.nodeIds);
+  const rotate=(ids,n)=>ids.slice(n).concat(ids.slice(0,n));
+  assert.equal(sweep([left,right]),4);
+  for(let i=0;i<left.length;i++)for(let j=0;j<right.length;j++){
+    const layers=[rotate(left,i),rotate(right,j).reverse()];
+    assert.equal(sweep(layers),oldCount(graph,layers,context));
+  }
+  assert.equal(sweep([left,right]),4);
+});
 test('crossing topology cache rebuilds for length, array identity and same-length member replacement',()=>{
   const graph=square(),context=crossingContext(graph);
   assert.equal(countCrossings(graph,undefined,context),1);

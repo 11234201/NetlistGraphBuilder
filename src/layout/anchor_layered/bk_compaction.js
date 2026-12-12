@@ -5,16 +5,18 @@ export function compactBlocks(context, layout) {
   const { root, align, innerShift, blocks, horizontal, vertical } = layout;
   const down = vertical === 'DOWN', extrema = down ? Math.max : Math.min, invalid = down ? -Infinity : Infinity;
   const ids = context.graph.layers.flatMap((layer) => layer.nodeIds);
-  const sink = new Map(ids.map((id) => [id, id])), shift = new Map(ids.map((id) => [id, down ? Infinity : -Infinity]));
+  const sink = context.nodeValues(ids.slice()), shift = context.nodeValues(new Float64Array(ids.length).fill(-invalid));
   const y = new Map(), finished = new Set(), used = new Set(), deferred = [], classEdges = [];
   const anchor = (portId) => { const port = context.ports.get(portId); return port.y + port.anchor.y; };
   const pick = (free, isRoot) => {
     const useIncoming = isRoot ? horizontal === 'RIGHT' : horizontal === 'LEFT';
+    const block = root.get(free);
+    if (used.has(block)) return { free, isRoot, edge: null, hasEdges: false };
+    const onlyDummies = layout.onlyDummies.get(block);
     let hasEdges = false;
     for (const edge of context.incident.get(free)) {
       if ((useIncoming ? edge.targetNodeId : edge.sourceNodeId) !== free) continue;
-      if (!layout.onlyDummies.get(root.get(free)) && edge.segmentKind !== 'inter_layer') continue;
-      if (used.has(root.get(free))) continue;
+      if (!onlyDummies && edge.segmentKind !== 'inter_layer') continue;
       hasEdges = true;
       const other = edge.sourceNodeId === free ? edge.targetNodeId : edge.sourceNodeId;
       if (finished.has(root.get(other))) return { free, isRoot, edge, hasEdges };
@@ -41,12 +43,15 @@ export function compactBlocks(context, layout) {
     return result;
   };
   const neighbor = (id, direction) => {
-    const node = context.nodes.get(id), position = context.position.get(id);
+    const { node, position } = context.byId.get(id);
     return context.graph.layers[node.layer].nodeIds[position + direction];
   };
   const orderedLayers = horizontal === 'LEFT' ? [...context.graph.layers].reverse() : context.graph.layers;
-  const roots = orderedLayers.flatMap((layer) => down ? layer.nodeIds : [...layer.nodeIds].reverse())
-    .filter((id) => root.get(id) === id);
+  const roots = [];
+  for (const { nodeIds } of orderedLayers) for (let i = 0; i < nodeIds.length; i++) {
+    const id = nodeIds[down ? i : nodeIds.length - 1 - i];
+    if (root.get(id) === id) roots.push(id);
+  }
   // Explicit dependency stack avoids JS recursion depth depending on graph size.
   for (const block of roots) {
     if (y.has(block)) continue;
@@ -62,9 +67,14 @@ export function compactBlocks(context, layout) {
       }
       frame.threshold = threshold(frame.threshold, frame.block, current);
       if (adjacent !== undefined) {
-        if (sink.get(frame.block) === frame.block) sink.set(frame.block, sink.get(adjacentRoot));
+        const adjacentSink = sink.get(adjacentRoot);
+        let currentSink = sink.get(frame.block);
+        if (currentSink === frame.block) {
+          currentSink = adjacentSink;
+          sink.set(frame.block, currentSink);
+        }
         const node = context.nodes.get(current), other = context.nodes.get(adjacent);
-        if (sink.get(frame.block) === sink.get(adjacentRoot)) {
+        if (currentSink === adjacentSink) {
           const gap = verticalSpacing(node, other, context.graph.options);
           const position = down
             ? y.get(adjacentRoot) + innerShift.get(adjacent) + other.height + other.margins.bottom
@@ -81,7 +91,7 @@ export function compactBlocks(context, layout) {
               - innerShift.get(adjacent) - other.height - other.margins.bottom - gap
             : y.get(frame.block) + innerShift.get(current) + node.height + node.margins.bottom + gap
               - y.get(adjacentRoot) - innerShift.get(adjacent) + other.margins.top;
-          classEdges.push({ source: sink.get(frame.block), target: sink.get(adjacentRoot), separation });
+          classEdges.push({ source: currentSink, target: adjacentSink, separation });
         }
       }
       frame.index++;
@@ -132,15 +142,23 @@ export function compactBlocks(context, layout) {
     if (selected.edge && !moveDeferred(selected)) retry.push(selected);
   }
   for (let i = retry.length - 1; i >= 0; i--) moveDeferred(retry[i]);
-  const nodeY = new Map(ids.map((id) => [id, absolute(id)]));
   let feasible = classFeasible;
-  for (const layer of context.graph.layers) for (let i = 1; i < layer.nodeIds.length; i++) {
-    const above = context.nodes.get(layer.nodeIds[i - 1]), below = context.nodes.get(layer.nodeIds[i]);
-    if (nodeY.get(below.id) - below.margins.top < nodeY.get(above.id) + above.height + above.margins.bottom
+  const positions = new Float64Array(ids.length);
+  for (const layer of context.layers) for (let i = 0; i < layer.length; i++) {
+    const row = layer[i], value = absolute(row.id);
+    positions[row.index] = value;
+    if (!Number.isFinite(value)) feasible = false;
+    if (!i) continue;
+    const above = layer[i - 1].node, below = row.node;
+    if (value - below.margins.top < positions[layer[i - 1].index] + above.height + above.margins.bottom
       + verticalSpacing(above, below, context.graph.options) - 1e-8) feasible = false;
   }
-  if ([...nodeY.values()].some((value) => !Number.isFinite(value))) feasible = false;
-  const minimum = ids.length ? Math.min(...[...blocks.keys()].map((id) => y.get(id))) : 0;
-  const maximum = ids.length ? Math.max(...[...blocks.keys()].map((id) => y.get(id) + layout.blockSize.get(id))) : 0;
+  const nodeY = context.nodeValues(positions);
+  let minimum = ids.length ? Infinity : 0, maximum = ids.length ? -Infinity : 0;
+  for (const id of blocks.keys()) {
+    const value = y.get(id);
+    minimum = Math.min(minimum, value);
+    maximum = Math.max(maximum, value + layout.blockSize.get(id));
+  }
   return { ...layout, sink, shift, y, nodeY, classEdges, classShifts, feasible, size: maximum - minimum };
 }

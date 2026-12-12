@@ -6,7 +6,7 @@ import { validateP4 } from './validate_p4.js';
 
 export function placeNodes(input, { signal, observe = true } = {}) {
   validateProperGraph(input);
-  const context = buildNeighborhood(input), candidates = [];
+  const context = buildNeighborhood(input, { observe }), candidates = [];
   let selected = null;
   const retainCandidates = observe || !input.options.favorStraightEdges;
   for (const horizontal of ['RIGHT', 'LEFT']) for (const vertical of ['DOWN', 'UP']) {
@@ -19,8 +19,15 @@ export function placeNodes(input, { signal, observe = true } = {}) {
   }
   if (!selected) throw new PhaseError('p4', 'no-feasible-bk-candidate');
   if (!input.options.favorStraightEdges && input.nodes.length) {
-    const bounds = candidates.map((candidate) => ({ minimum: Math.min(...candidate.nodeY.values()),
-      maximum: Math.max(...input.nodes.map((node) => candidate.nodeY.get(node.id) + node.height)) }));
+    const bounds = candidates.map(({ nodeY }) => {
+      let minimum = Infinity, maximum = -Infinity;
+      for (const node of input.nodes) {
+        const y = nodeY.get(node.id);
+        minimum = Math.min(minimum, y);
+        maximum = Math.max(maximum, y + node.height);
+      }
+      return { minimum, maximum };
+    });
     const reference = bounds[candidates.indexOf(selected)];
     const nodeY = new Map(input.nodes.map((node) => {
       const positions = candidates.map((candidate, index) => candidate.nodeY.get(node.id)

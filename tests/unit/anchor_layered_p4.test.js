@@ -74,6 +74,32 @@ test('elk_native actual P1-P4 pipeline is feasible and permutation-stable withou
   }
 });
 
+test('P4 compact candidate storage preserves observed geometry, selection and marked edge order', () => {
+  for (const oracle of corpus) {
+    const { graph } = oracleOrder(oracle);
+    for (const favorStraightEdges of [true, false]) {
+      const input = { ...graph, options: { ...graph.options, favorStraightEdges } };
+      const observed = placeNodes(input);
+      const compact = placeNodes(input, { observe: false });
+      assert.deepEqual(compact, { ...observed, phaseData: { ...observed.phaseData, candidates: [] } });
+      assert.ok(Object.isFrozen(compact.nodes));
+    }
+  }
+});
+
+test('P4 compact candidates preserve phase diagnostics and cancellation between directions', () => {
+  const { graph } = oracleOrder(corpus[0]);
+  const invalid = { ...graph, nodes: graph.nodes.map((node) => ({ ...node, margins: { ...node.margins, top: NaN } })) };
+  assert.throws(() => placeNodes(invalid, { observe: false }), {
+    name: 'AnchorLayeredPhaseError', code: 'no-feasible-bk-candidate',
+    diagnostic: { phase: 'p4', invariant: 'no-feasible-bk-candidate', entityIds: [], detail: '' }
+  });
+  let directions = 0;
+  const signal = { get aborted() { return ++directions === 3; } };
+  assert.throws(() => placeNodes(graph, { observe: false, signal }), { name: 'AbortError' });
+  assert.equal(directions, 3);
+});
+
 test('elk_native adjacent shared-net dummies merge with one-to-many immutable chains', () => {
   const nodes = ['a','b','c','d'].map((id) => ({ id, width: 40, height: 30, ports: [
     { id: `${id}:in`, side: 'WEST', x: 0, y: 15 }, { id: `${id}:out`, side: 'EAST', x: 40, y: 15 }] }));

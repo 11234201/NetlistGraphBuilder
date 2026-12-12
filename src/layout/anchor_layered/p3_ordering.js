@@ -1,7 +1,7 @@
 import { compareIds, freezeRecord, checkCancelled, PhaseError } from './protocol.js';
 import { validateProperGraph } from './validate_proper.js';
 import { crossingContext, createSweepCrossingCounter } from './crossing_counter.js';
-import { calculatePortRanks } from './port_ranks.js';
+import { distributePortRanks } from './port_ranks.js';
 import { resolveOrderConstraints } from './order_constraints.js';
 import {cohereBandIds,cohereLayoutUnits} from './group_sweep.js';
 import { applyOrderChains, orderChainsByLayer, orderChainsAreMonotonic } from './order_chains.js';
@@ -18,68 +18,84 @@ function randomStream(digest, seed) {
 function prepareSweep(context, forward) {
   const dependencies = forward ? context.incoming : context.outgoing;
   const ranked = forward ? context.outgoing : context.incoming;
-  const sweep = new Map();
+  const states = new Map(), portIndices = new Map();
   for (const node of context.nodes.values()) {
-    const rankPorts = [], neighbors = [];
-    let hasLocal = false;
+    const rankPorts = [];
+    for (const port of node.ports) if (ranked.get(port.id).length) {
+      rankPorts.push(portIndices.size);
+      portIndices.set(port.id, portIndices.size);
+    }
+    states.set(node.id, { id: node.id, rankPorts, neighbors: [], visiting: false, value: undefined, sum: 0, degree: 0 });
+  }
+  // Keep dependency order (including repeated edges) for identical floating
+  // point sums and random draws. Only in-layer neighbors require recursion.
+  for (const node of context.nodes.values()) {
+    const { neighbors } = states.get(node.id);
     for (const port of node.ports) {
-      if (ranked.get(port.id).length) rankPorts.push(port);
       for (const edge of dependencies.get(port.id)) {
         const other = forward ? edge.sourceNodeId : edge.targetNodeId;
-        const local = context.nodes.get(other).layer === node.layer;
-        neighbors.push({ local, id: local ? other : forward ? edge.sourcePortId : edge.targetPortId });
-        hasLocal ||= local;
+        neighbors.push(context.nodes.get(other).layer === node.layer ? states.get(other)
+          : portIndices.get(forward ? edge.sourcePortId : edge.targetPortId));
       }
     }
-    sweep.set(node.id, { rankPorts, neighbors, hasLocal });
   }
-  return sweep;
+  const ranks = new Float64Array(portIndices.size);
+  const portsFor = (id) => states.get(id).rankPorts;
+  const assign = (index, position) => { ranks[index] = position; };
+  return { states, ranks, rank: (ids, model) => distributePortRanks(ids, forward, model, portsFor, assign) };
 }
 
-function sortFreeLayer(layers, index, forward, first, model, context, sweep, random, constraints, groupContext, layoutUnits, chains) {
-  const ids = layers[index], ranks = calculatePortRanks(layers[index + (forward ? -1 : 1)], context, forward, model, sweep);
-  const states = new Map(), visiting = new Set();
-  const calculate = (id) => {
-    if (states.has(id)) return states.get(id);
-    const { neighbors, hasLocal } = sweep.get(id);
-    if (hasLocal) {
-      if (visiting.has(id)) throw new PhaseError('p3', 'in-layer-cycle', [id]);
-      visiting.add(id);
-    }
-    const state = { sum: 0, degree: 0, value: null };
-    for (const neighbor of neighbors) {
-      if (neighbor.local) {
-        const other = calculate(neighbor.id); state.sum += other.sum; state.degree += other.degree;
+function sortFreeLayer(layers, index, forward, first, model, sweep, random, constraints, groupContext, layoutUnits, chains) {
+  const ids = layers[index], { states, ranks } = sweep;
+  sweep.rank(layers[index + (forward ? -1 : 1)], model);
+  // Reset the whole layer before following any local dependencies. Undefined
+  // means not visited yet, null means visited without any ranked neighbors.
+  const order = ids.map((id) => {
+    const state = states.get(id);
+    state.value = undefined;
+    return state;
+  });
+  const calculate = (state) => {
+    if (state.value !== undefined) return;
+    if (state.visiting) throw new PhaseError('p3', 'in-layer-cycle', [state.id]);
+    state.visiting = true;
+    let sum = 0, degree = 0;
+    for (const neighbor of state.neighbors) {
+      if (typeof neighbor === 'number') {
+        sum += ranks[neighbor]; degree++;
       } else {
-        state.sum += ranks.get(neighbor.id); state.degree++;
+        calculate(neighbor); sum += neighbor.sum; degree += neighbor.degree;
       }
     }
-    if (state.degree) {
-      state.sum += (random() - 0.5) * BARYCENTER_PERTURBATION;
-      state.value = state.sum / state.degree;
-    }
-    if (hasLocal) visiting.delete(id);
-    states.set(id, state); return state;
+    if (degree) sum += (random() - 0.5) * BARYCENTER_PERTURBATION;
+    state.sum = sum; state.degree = degree;
+    state.value = degree ? sum / degree : null;
+    state.visiting = false;
   };
-  for (const id of ids) calculate(id);
+  for (const state of order) calculate(state);
   if (first) {
     let maximum = 0;
-    for (const state of states.values()) maximum = Math.max(maximum, state.value ?? 0);
+    for (const state of order) maximum = Math.max(maximum, state.value ?? 0);
     maximum += 2;
-    for (const id of ids) if (states.get(id).value === null) states.get(id).value = random() * maximum - 1;
+    for (const state of order) if (state.value === null) state.value = random() * maximum - 1;
   } else {
-    // Suffix next-known table preserves ELK's interpolation without quadratic forward scans.
-    const nextValues = new Array(ids.length); let next = null;
-    for (let i = ids.length - 1; i >= 0; i--) { nextValues[i] = next; if (states.get(ids[i]).value !== null) next = states.get(ids[i]).value; }
+    // Interpolate each gap up to the next known value, including a trailing
+    // gap where each successive step uses the updated previous value.
     let previous = -1;
-    for (let i = 0; i < ids.length; i++) {
-      const state = states.get(ids[i]);
-      if (state.value === null) state.value = (previous + (nextValues[i] ?? previous + 1)) / 2;
-      previous = state.value;
+    for (let i = 0; i < order.length;) {
+      let end = i;
+      while (end < order.length && order[end].value === null) end++;
+      const next = order[end]?.value;
+      while (i < end) {
+        previous = (previous + (next ?? previous + 1)) / 2;
+        order[i++].value = previous;
+      }
+      if (i < order.length) previous = order[i++].value;
     }
   }
   // Stable sort preserves the preceding order for equal barycenters.
-  ids.sort((a, b) => states.get(a).value - states.get(b).value);
+  order.sort((a, b) => a.value - b.value);
+  for (let i = 0; i < order.length; i++) ids[i] = order[i].id;
   const grouped=groupContext?(layoutUnits?cohereLayoutUnits:cohereBandIds)(ids,states,groupContext.bandsByRank.get(index)??[]):ids;
   layers[index] = applyOrderChains(resolveOrderConstraints(grouped, states, constraints), chains);
 }
@@ -125,7 +141,7 @@ export function orderLayers(input, { signal, observe = true, orderingDigest, gro
     while (true) {
       checkCancelled(signal);
       for (let index = forward ? 1 : current.length - 2; forward ? index < current.length : index >= 0;
-        index += forward ? 1 : -1) sortFreeLayer(current, index, forward, first, model, context, sweeps[Number(forward)], random, constraints, groupContext, layoutUnits, chainsByLayer.get(index));
+        index += forward ? 1 : -1) sortFreeLayer(current, index, forward, first, model, sweeps[Number(forward)], random, constraints, groupContext, layoutUnits, chainsByLayer.get(index));
       const score = scoreLayers(current);
       const improves = score < retainedScore;
       if (observe) events.push({ event: 'candidate', attempt, model, forward, crossings: score, retained: improves,

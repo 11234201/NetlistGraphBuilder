@@ -9,6 +9,7 @@ const staticEdge=(edge)=>Object.isFrozen(edge)&&['id','sourcePortId','targetPort
 
 class Fenwick {
   constructor(size) { this.tree = new Float64Array(size + 2); this.counts = new Float64Array(size + 1); this.size = 0; }
+  reset() { this.tree.fill(0); this.counts.fill(0); this.size = 0; }
   add(position, count) {
     this.counts[position] += count; this.size += count;
     for (let i = position + 1; i < this.tree.length; i += i & -i) this.tree[i] += count;
@@ -153,23 +154,37 @@ export function createSweepCrossingCounter(graph, context) {
     };
     const leftByNode = portGroups(graph.layers[index], leftGroup, false);
     const rightByNode = portGroups(graph.layers[index + 1], rightGroup, true);
+    // Every active port belongs to exactly one connected group. Distinct
+    // groups therefore never tie at a corner. First visits give the order
+    // of upper corners, last visits close the intervals in scoreBoxes order.
+    const size = topology.groups.length;
+    const leftSizes = Uint32Array.from(topology.groups, (group) => group.left.size);
+    const rightSizes = Uint32Array.from(topology.groups, (group) => group.right.size);
+    const seen = new Uint32Array(size), rightRanks = new Uint32Array(size);
+    const tree = new Fenwick(size);
+    const scan = (ids, byNode, sizes, right) => {
+      seen.fill(0);
+      let open = 0, score = 0, rank = 0;
+      for (const id of ids) for (const ordinal of byNode.get(id)) {
+        const visits = ++seen[ordinal];
+        if (visits === 1) {
+          open++;
+          if (right) rightRanks[ordinal] = rank++;
+          else {
+            const position = rightRanks[ordinal];
+            score += tree.size - tree.below(position + 1);
+            tree.add(position, 1);
+          }
+        }
+        // A singleton opens and closes at the same port, counting every
+        // other interval that already contains that position.
+        if (visits === sizes[ordinal]) score += --open;
+      }
+      return score;
+    };
     return (left, right) => {
-      const boxes = topology.groups.map(({ key }) => ({
-        key, upperLeft: Infinity, lowerLeft: -Infinity, upperRight: Infinity, lowerRight: -Infinity
-      }));
-      let rank = 0;
-      for (const id of left) for (const ordinal of leftByNode.get(id)) {
-        const box = boxes[ordinal];
-        if (box.upperLeft === Infinity) box.upperLeft = rank;
-        box.lowerLeft = rank++;
-      }
-      rank = 0;
-      for (const id of right) for (const ordinal of rightByNode.get(id)) {
-        const box = boxes[ordinal];
-        if (box.upperRight === Infinity) box.upperRight = rank;
-        box.lowerRight = rank++;
-      }
-      return scoreBoxes(boxes, rank);
+      tree.reset();
+      return scan(right, rightByNode, rightSizes, true) + scan(left, leftByNode, leftSizes, false);
     };
   });
   const hasInLayer = graph.edges.some((edge) => edge.segmentKind !== 'inter_layer');
