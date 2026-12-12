@@ -19,7 +19,7 @@ function installDelays() {
   const state = window.activityTest = { hold: false, fail: false, workers: [], frames: new Map() };
   window.Worker = new Proxy(window.Worker, { construct(target, args) {
     const worker = Reflect.construct(target, args);
-    if (!/(native_layout|workspace_compute|elk|graphviz|parse)_worker\.js/.test(String(args[0]))) return worker;
+    if (!/workspace_compute_controller\.js|(native_layout|elk|graphviz|parse)_worker\.js/.test(String(args[0]))) return worker;
     const post = worker.postMessage.bind(worker);
     const terminate = worker.terminate.bind(worker);
     worker.postMessage = (...values) => {

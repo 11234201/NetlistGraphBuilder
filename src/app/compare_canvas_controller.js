@@ -11,18 +11,16 @@ import { getContinuousSteppedZoom } from "../foundation/viewport_zoom.js";
 import { synchronizeViewportGesture } from "../foundation/viewport_gesture.js";
 import { createViewportFrame, createViewportFrameUpdate } from "../foundation/viewport_frame.js";
 import { getViewportDetailLevel } from "../foundation/viewport_detail.js";
-import { buildAdjustedView } from "../application/adjusted_view.js";
-import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
+import { mountAdjustedView } from "./adjusted_canvas.js";
 import { hasHierarchyPinTargets } from "../domains/netlist/netlist_presentation_policy.js";
 import { getLayoutProvider } from "../layout/layoutProvider.js";
-import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
 import { createCompareTerminalCentering } from "./compare_terminal_centering.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createCompareCanvasController({ state, elements, services, readTerminalCenteringScope, scheduleAdjustedDrag, changeFocusedRoots,
-  isCompareActive = () => state.compare.active, debugEditing = DISABLED_DEBUG_EDITING }) {
+  activity, compute, isCompareActive = () => state.compare.active, debugEditing = DISABLED_DEBUG_EDITING }) {
   const mountFor = side => side === "left" ? elements.leftMount : elements.rightMount;
   const terminalCentering = createCompareTerminalCentering({
     readCanvas: () => elements.canvas, readScope: readTerminalCenteringScope,
@@ -105,6 +103,7 @@ export function createCompareCanvasController({ state, elements, services, readT
 
   function startCompareNodeDrag(event, side, node) {
     if (!debugEditing.isActive(state.calibrationMode)) return;
+    debugEditing.cancelPending("superseded");
     const mount = mountFor(side);
     const graph = state.compare.graphs[side];
     services.selectCompareObject(getCompareNodeSelectionKind(node), getCompareNodeName(node), false, side, false);
@@ -122,10 +121,10 @@ export function createCompareCanvasController({ state, elements, services, readT
       },
       onCommit({ preview }) {
         services.setStatus(`Rerouting ${side} ${node.label}…`);
-        scheduleAdjustedDrag({ target: mount, graph, preview,
+        scheduleAdjustedDrag({ target: mount, graph, nodeId: node.id, preview,
           isCurrent: () => isCompareActive() && state.compare.graphs[side] === graph,
-          async commit(isCurrent) {
-            const result = await renderAdjustedCompareSide(side, { position: draggedPosition, nodeId: node.id, isCurrent });
+          async commit(isCurrent, signal) {
+            const result = await renderAdjustedCompareSide(side, { position: draggedPosition, nodeId: node.id, isCurrent, signal });
             if (!result?.cancelled) services.setStatus(`${side} ${node.label}: position adjusted`);
           }
         });
@@ -163,25 +162,20 @@ export function createCompareCanvasController({ state, elements, services, readT
 
   async function renderAdjustedCompareSide(side, { position, nodeId, isCurrent, ...renderOptions } = {}) {
     const canEdit = debugEditing.capture(() => state.calibrationMode);
-    if (position && !canEdit()) return { cancelled: true };
+    if (!canEdit()) return { cancelled: true };
     const autoGraph = state.compare.autoGraphs[side];
     if (!autoGraph) {
       services.renderCompareGraphs();
       return;
     }
     const source = state.compare.graphs[side];
-    const nodePositions = state.compare.nodePositions[side];
-    const { graph, scene } = buildAdjustedView(autoGraph, {
-      nodePositions: position ? new Map(nodePositions).set(nodeId, position) : nodePositions,
-      nodeSizes: state.compare.nodeSizes[side],
-      layoutPolicy: state.layoutPolicy,
-      applyOverrides: applyWorkspaceOverrides,
-      createScene: (graph) => createNetlistScene(graph, { presentationPolicy: services.compareViewSessions.readState(side).presentationPolicy })
-    });
-    const mount = mountFor(side);
-    const result = await services.renderGraphMount(mount, graph, { ...renderOptions, scene, adjusted: true,
-      isCurrent: () => (!position || canEdit()) && isCompareActive() && state.compare.graphs[side] === source && isCurrent?.() !== false,
-      onMounted() {
+    const result = await mountAdjustedView({ activity, compute, target: mountFor(side),
+      side, nodeId, position, autoGraph, editSignal: debugEditing.signal,
+      nodePositions: state.compare.nodePositions[side], nodeSizes: state.compare.nodeSizes[side],
+      layoutPolicy: state.layoutPolicy, presentationPolicy: services.compareViewSessions.readState(side).presentationPolicy,
+      renderGraphMount: services.renderGraphMount, renderOptions,
+      isCurrent: () => canEdit() && isCompareActive() && state.compare.graphs[side] === source && isCurrent?.() !== false,
+      commit({ graph, scene }) {
         state.compare.graphs[side] = graph;
         state.compare.scenes[side] = scene;
         if (position) services.updateCompareOverrides(side, (overrides) => overrides.nodePositions.set(nodeId, position));

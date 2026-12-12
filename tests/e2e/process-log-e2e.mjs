@@ -228,11 +228,11 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.ok(entries.some((entry) => entry.message.startsWith("Liberty import failed") && entry.details.error.stack));
   assert.deepEqual(errors.sort(), ["injected rejection", "injected runtime failure"].sort());
   const workerPage = await browser.newPage();
-  await workerPage.route("**/native_layout_worker.js", async (route) => {
+  await workerPage.route("**/workspace_compute_worker.js", async (route) => {
     const response = await route.fetch();
-    const body = (await response.text()).replace("import { layoutGraph } from \"./anchor_layered/index.js\";",
-      `function layoutGraph() { throw Object.assign(new Error("native fixture failed", {
-        cause: new TypeError("worker fixture cause") }), { code: 42 }); }`);
+    const body = (await response.text()).replace("const result = await (options.compareQuery ? buildSide : build)({",
+      `throw Object.assign(new Error("native fixture failed", {
+        cause: new TypeError("worker fixture cause") }), { code: 42 }); const result = await build({`);
     await route.fulfill({ response, body });
   });
   await workerPage.goto(url);
@@ -242,7 +242,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.equal(failure.operation, "layout.provider");
   assert.equal(failure.code, "layout.provider-failed");
   assert.equal(failure.error.code, 42);
-  assert.match(failure.error.cause.stack, /native_layout_worker/);
+  assert.match(failure.error.cause.stack, /workspace_compute_worker/);
   await assertExportedFailure(workerPage, failure);
   await workerPage.close();
 

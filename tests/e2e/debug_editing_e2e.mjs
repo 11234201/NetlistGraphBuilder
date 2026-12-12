@@ -164,6 +164,34 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.equal((await command("adjust mode", ["on"])).error, undefined);
   assert.deepEqual((await save()).nodes, beforeDrag.nodes);
   await click("#fileMenu > summary");
+  // Hold just this pointer-up calculation. Escape must physically stop the
+  // Worker, clear the preview and retain the original presentation and data.
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    globalThis.adjustProbe = { original: document.querySelector("#schematicMount").firstElementChild };
+    Worker.prototype.postMessage = function(payload, ...rest) {
+      if (payload?.request?.kind !== "adjust") return send.call(this, payload, ...rest);
+      Worker.prototype.postMessage = send;
+      const terminate = this.terminate.bind(this);
+      globalThis.adjustProbe.sent = true;
+      this.terminate = () => { globalThis.adjustProbe.terminated = true; terminate(); };
+    };
+  });
+  const releaseBox = await cell.boundingBox();
+  await page.mouse.move(releaseBox.x + releaseBox.width / 2, releaseBox.y + releaseBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(releaseBox.x + releaseBox.width / 2 + 40, releaseBox.y + releaseBox.height / 2 + 30, { steps: 3 });
+  await page.mouse.up();
+  await page.waitForFunction(() => globalThis.adjustProbe.sent);
+  const adjustActivity = page.locator("#workspaceActivities .workspace-activity-pill:visible")
+    .filter({ hasText: /Rerouting adjusted node/ });
+  await adjustActivity.waitFor();
+  await page.keyboard.press("Escape");
+  await adjustActivity.waitFor({ state: "hidden" });
+  assert.ok(await page.evaluate(() => globalThis.adjustProbe.terminated &&
+    document.querySelector("#schematicMount").firstElementChild === globalThis.adjustProbe.original));
+  assert.deepEqual((await save()).nodes, beforeDrag.nodes);
+  await click("#fileMenu > summary");
   await cell.click();
   await page.locator('[data-inspector-tab="adjust"]').click();
   const shape = cell.locator(".node-shape");

@@ -2,16 +2,24 @@
 export function createDebugEditing(search = "") {
   let enabled;
   let generation = 0;
+  let pending;
   // Composition precedes DOM binding; read configuration once when first used.
   const isEnabled = () => enabled ??= new URLSearchParams(typeof search === "function" ? search() : search).get("debug") === "1";
   const capture = readMode => {
     const currentGeneration = generation;
     return () => isEnabled() && readMode() === true && generation === currentGeneration;
   };
+  const cancelPending = reason => {
+    const previous = pending;
+    pending = null;
+    previous?.abort(reason);
+  };
   return Object.freeze({
     get enabled() { return isEnabled(); },
     isActive: mode => isEnabled() && mode === true,
-    invalidate() { generation++; },
+    get signal() { return (pending ??= new AbortController()).signal; },
+    cancelPending,
+    invalidate() { generation++; cancelPending(); },
     capture,
     guardHandlers(readMode, handlers) {
       const isCurrent = capture(readMode);

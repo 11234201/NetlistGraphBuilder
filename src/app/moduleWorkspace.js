@@ -23,12 +23,14 @@ import { buildCrossHierarchyPathQuery } from "./cross_hierarchy_path_workspace.j
 import { currentProviderWorkspaceRevision, queryProviderWorkspace } from "./provider_workspace_query.js";
 import { getProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
 import { resolveModuleNavigationQuery } from "./module_navigation_query.js";
+import { pinHierarchyQuery } from "./pin_hierarchy_workspace.js";
 
 // A cached positioned graph can outlive its canvas. Retain only a weak reference to the scene.
 const positionedScenes = new WeakMap();
 
-function workspaceScene(graph, presentationPolicy, reusable, onSceneFailure) {
+function workspaceScene(graph, presentationPolicy, reusable, onSceneFailure, sceneFactory) {
   try {
+    if (sceneFactory) return sceneFactory(graph, { presentationPolicy });
     if (!reusable || typeof WeakRef !== "function") return createNetlistScene(graph, { presentationPolicy });
     const policyKey = createWorkspaceArtifactKey(normalizeNetlistPresentationPolicy(presentationPolicy));
     const previous = positionedScenes.get(graph);
@@ -115,10 +117,13 @@ export function buildModuleWorkspace(options) {
     artifactCache,
     artifactIdentity
   });
-  if (options.navigationFocus) {
-    const navigationQuery = resolveModuleNavigationQuery(fullGraph, options);
+  if (options.navigationFocus || options.pinNavigation) {
+    const navigationQuery = options.pinNavigation
+      ? pinHierarchyQuery(fullGraph, module, options.pinNavigation.target, options.pinNavigation.threshold)
+      : resolveModuleNavigationQuery(fullGraph, options);
     if (navigationQuery) {
-      const workspace = buildModuleWorkspace({ ...options, ...navigationQuery, preparedFullGraph: fullGraph, navigationFocus: null });
+      const workspace = buildModuleWorkspace({ ...options, ...navigationQuery, preparedFullGraph: fullGraph,
+        navigationFocus: null, pinNavigation: null });
       const finish = value => ({ ...value, navigationQuery });
       return isPromise(workspace) ? workspace.then(finish) : finish(workspace);
     }
@@ -130,7 +135,7 @@ export function buildModuleWorkspace(options) {
       sourceGraph: emptyGraph,
       autoGraph: emptyGraph,
       graph: emptyGraph,
-      scene: workspaceScene(emptyGraph, presentationPolicy, false, options.onSceneFailure)
+      scene: workspaceScene(emptyGraph, presentationPolicy, false, options.onSceneFailure, options.sceneFactory)
     };
   }
   const autoIdentity = artifactIdentity && {
@@ -186,7 +191,7 @@ export function buildModuleWorkspace(options) {
       sourceGraph: cachedPipeline.sourceGraph,
       autoGraph: cachedPipeline.autoGraph,
       graph,
-      scene: workspaceScene(graph, presentationPolicy, reuseScene, options.onSceneFailure)
+      scene: workspaceScene(graph, presentationPolicy, reuseScene, options.onSceneFailure, options.sceneFactory)
     };
   }
   const pipeline = runViewPipeline({
@@ -220,13 +225,13 @@ export function buildModuleWorkspace(options) {
       : measureDiagramGraph(graph, { cellPinPitch: layoutPolicy?.spacing?.cellPinPitch }),
     layout: (graph) => layoutWorkspaceGraphAutomatically(graph, {
       layoutProvider, layoutPolicy, legacyJoinPlacement, signal: options.signal, jobId: options.jobId,
-      onProgress: options.onProgress
+      onProgress: options.onProgress, nativeLayered: options.nativeLayered
     }),
     applyOverrides: (autoGraph) => {
       if (options.signal?.aborted) throw Object.assign(new Error("Workspace request was cancelled"), { name: "AbortError" });
       return applyWorkspaceOverrides(autoGraph, { layoutPolicy, nodePositions, nodeSizes, legacyJoinPlacement });
     },
-    createScene: (graph, request) => workspaceScene(graph, request.presentationPolicy, reuseScene, request.onSceneFailure)
+    createScene: (graph, request) => workspaceScene(graph, request.presentationPolicy, reuseScene, request.onSceneFailure, request.sceneFactory)
   }, options);
   const finalize = (result) => {
     const cached = {

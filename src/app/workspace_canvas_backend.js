@@ -1,3 +1,4 @@
+import { runCooperativeTask } from "../application/cooperative_task.js";
 import { getDisplayScene } from "../render/display_scene.js";
 import { resolveRenderBackend } from "../render/render_backend_policy.js";
 import { prepareAdjustedSceneSpatialIndex } from "../render/scene_spatial_index.js";
@@ -132,7 +133,21 @@ export function createWorkspaceCanvasBackend({ createHost, readPreference, logPr
     for (const value of signals) value.addEventListener("abort", abort, { once: true });
     try {
       if (cancelled()) return null;
-      const displayScene = getDisplayScene(workspace.scene);
+      let displayScene;
+      if (workspace.scene.prepareDisplayScene) {
+        const snapshots = runCooperativeTask(workspace.scene.prepareDisplayScene(), {
+          signal: { get aborted() { return cancelled(); } },
+          onProgress(progress) {
+            if (cancelled()) return;
+            try { options.onProgress?.({ phase: "render.canvas.prepare", detail: "Preparing Canvas", ...progress }); }
+            catch { /* Progress must not interrupt preparation. */ }
+          }
+        });
+        // Before host creation paint can only settle via abort. Do not wait
+        // for the next timer tick in a throttled or hidden tab to unwind.
+        displayScene = await Promise.race([snapshots, paint]);
+      } else displayScene = getDisplayScene(workspace.scene);
+      if (cancelled()) return null;
       const previousScene = options.adjusted && active.get(target)?.displayScene;
       if (previousScene) prepareAdjustedSceneSpatialIndex(previousScene, displayScene);
       host = createHost({ mountElement: wrapper, viewportElement: target, displayScene,

@@ -55,10 +55,11 @@ import { createCompareSearchNavigation } from "./compare_search_navigation.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { attachPinHierarchyNavigation } from "./pin_hierarchy_workbench.js";
 import { createWorkspacePresentation } from "./workspace_presentation.js";
+import { createWorkspaceComputeRuntime } from "../domains/netlist/workspace_compute_runtime.js";
 import { createRendererPreference } from "./renderer_preference.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { createCanvasViewportHost } from "../render/canvas/canvas_viewport_host.js";
-import { reportWorkspaceRenderFailure } from "./workspace_render_failure.js";
+import { scheduleAdjustedCommit } from "./adjusted_canvas.js";
 import { bindHierarchyOverviewControls } from "../ui/hierarchy_overview_controls.js";
 import { createDebugEditing } from "./debug_editing.js";
 import { createWorkspaceViewportCommit } from "./workspace_viewport_commit.js";
@@ -74,6 +75,8 @@ export function createViewSessionBridges(state, sessions, onDispatch) {
 
 // Declarative composition. Each adapter owns its explicit legacy capabilities.
 export function createWorkbenchControllers({ state, activity, getElements, services, routeAction = (_name, action, args) => action(...args) }) {
+  const compute = createWorkspaceComputeRuntime(typeof Worker === "function"
+    ? () => new Worker(new URL("./workspace_compute_controller.js", import.meta.url), { type: "module" }) : null);
   const actions = Object.create(null);
   const debugEditing = createDebugEditing(() => getElements().canvas?.ownerDocument?.location?.search || "");
   let structure, pathCommand, snapshotCommands;
@@ -97,21 +100,14 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       unitId: side ? state.compare[`${side}ModuleName`] : state.currentModule?.name
     }, () => side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState());
   }
-  function scheduleAdjustedDrag({ target, graph, isCurrent, commit, preview }) {
+  function scheduleAdjustedDrag({ target, graph, nodeId, isCurrent, commit, preview }) {
     const request = services.renderGeneration.current();
     const canEdit = debugEditing.capture(() => state.calibrationMode);
-    const current = () => canEdit() && request.isCurrent() && isCurrent();
-    const context = { ...readViewportData(target).context, moduleName: graph.moduleName,
+    const context = { ...readViewportData(target).context, moduleName: graph.moduleName, nodeId,
       provider: graph.layoutProvider, requestId: request.id, outcome: "retained-workspace" };
-    actions.runAfterNextPaint(async () => {
-      try {
-        if (current()) await commit(current);
-      } catch (error) {
-        if (current()) reportWorkspaceRenderFailure(error, context, services);
-      } finally {
-        preview?.clear();
-      }
-    });
+    scheduleAdjustedCommit({ activity, request, context, editSignal: debugEditing.signal, preview, commit,
+      isCurrent: () => canEdit() && isCurrent(), afterPaint: actions.runAfterNextPaint,
+      logProcess: services.logProcess, setStatus: services.setStatus });
   }
   const refreshMountedBackend = target => {
     onWorkspaceMounted(target);
@@ -255,9 +251,9 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     }),
     elements: createLegacyPort(getElements, ports.elements),
     services: createLegacyPort(() => services, ports.services),
-    ...(owner === "canvas" ? { navigatePin, scheduleAdjustedDrag } : {}),
+    ...(owner === "canvas" ? { navigatePin, scheduleAdjustedDrag, compute, activity } : {}),
     ...(owner === "presentation" ? { syncTiming: () => services.timingDisplayController.sync() } : {}),
-    ...(owner === "compare-canvas" ? { scheduleAdjustedDrag, isCompareActive: () => state.compare.active,
+    ...(owner === "compare-canvas" ? { scheduleAdjustedDrag, compute, activity, isCompareActive: () => state.compare.active,
       changeFocusedRoots: (...args) => actions.changeFocusedRoots(...args),
       readTerminalCenteringScope: () => compareTerminalCenteringScope(state.compare) } : {}),
     ...(owner === "history" ? { refreshCompareSelection: () => actions.refreshCompareSelection(),
@@ -366,8 +362,8 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
         });
       },
       inspectAnalysis: (side, id) => structure?.inspect(side, id) } : {}),
-    ...(owner === "workspace-render" ? { activity, mounted: onWorkspaceMounted, presentation } : {}),
-    ...(owner === "compare-workspace" ? { activity, presentation, readCompareSource: readSource,
+    ...(owner === "workspace-render" ? { activity, compute, mounted: onWorkspaceMounted, presentation } : {}),
+    ...(owner === "compare-workspace" ? { activity, compute, presentation, readCompareSource: readSource,
       analyzeCompare: (...args) => snapshotCommands.analyzeCurrent(...args),
       onCompareCommitted: () => snapshotCommands.refresh(), onExit: () => snapshotCommands.close(),
       readWorkspaceIdentity: providerId => createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), providerId) } : {}),

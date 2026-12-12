@@ -1,5 +1,6 @@
 import { PhaseError } from './anchor_layered/index.js';
 import { executeNativeLayout } from './native_layout_execution.js';
+import { notifyLayoutProgress } from './anchor_layered/progress.js';
 import { getConnectionPoint,computeBoundsWithRoutes,computeSafeLayoutExtent } from './nodeGeometry.js';
 import { materializeMeasuredGraph } from './measured_geometry.js';
 import { createMeasuredNativePorts } from './native_measured_ports.js';
@@ -74,7 +75,11 @@ export class MeasuredAnchorLayoutProvider{
       } else points[points.length - 1] = last;
       return {...edge,points,routeKind:'anchor-layered-orthogonal',routeStatus:'routed'};
     });
-    const edges=placeWireLabels(routed,nodes),wireRoutes=buildWireRoutes(edges, { measuredRoutes: true });
+    notifyLayoutProgress(options.onProgress, { phase: 'layout.labels', detail: 'Placing labels' });
+    const edges=placeWireLabels(routed,nodes);
+    notifyLayoutProgress(options.onProgress, { phase: 'layout.wires', detail: 'Building wire routes' });
+    const wireRoutes=buildWireRoutes(edges, { measuredRoutes: true });
+    notifyLayoutProgress(options.onProgress, { phase: 'layout.validate', detail: 'Validating routes' });
     const bounds=computeBoundsWithRoutes(nodes,edges,wireRoutes),extent=computeSafeLayoutExtent(bounds,margin);
     return finalizeLayoutGraph({...graph,nodes,edges,wireRoutes,width:extent.width,height:extent.height,layoutProvider:this.id,
       providerDiagnostics:result.phaseData.components.filter((component)=>!component.ranking.optimal).map((component)=>

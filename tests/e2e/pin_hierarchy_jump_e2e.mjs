@@ -60,16 +60,17 @@ const result = await runBrowserTest(async ({ browser, url }) => {
 
   await page.locator("#fitButton").click();
   await pin(single, "missing", "A").dblclick();
-  await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("definition is unavailable"));
+  await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("implementation is available for this blackbox pin"));
   await waitContext("top");
   await page.locator("#toggleProcessLogButton").click();
-  const row = page.locator("#processLogList li").filter({ hasText: "Module definition is unavailable for this pin" }).last();
+  const row = page.locator("#processLogList li").filter({ hasText: "No implementation is available for this blackbox pin" }).last();
   await row.locator("summary").click();
   const warning = JSON.parse(await row.locator("details[open] pre").innerText());
   assert.equal(warning.operation, "hierarchy.step");
   assert.equal(warning.code, "hierarchy.pin-unresolved");
   assert.equal(warning.moduleName, "top");
   assert.equal(warning.pinName, "A");
+  assert.equal(warning.reason, "blackbox");
   const download = page.waitForEvent("download");
   await page.locator("#exportProcessLogButton").click();
   let contents = "";

@@ -1,7 +1,9 @@
 import {
+  compileSchematicSceneData,
   createProgressiveSchematicRenderPlan as createGenericProgressivePlan,
   createSchematicRenderPlan as createGenericRenderPlan,
-  createSchematicScene
+  createSchematicScene,
+  restoreSchematicScene
 } from "../../render/svgRenderer.js";
 import { renderSvgScene } from "../../render/svg_scene_renderer.js";
 import { createHierarchyGroupOverlay } from "../../render/hierarchy_group_overlay.js";
@@ -11,9 +13,26 @@ import { getNetlistNodePaintBounds } from "./netlist_paint_bounds.js";
 import { normalizeNetlistPresentationPolicy, resolveNetlistWireCrossingStyle } from "./netlist_presentation_policy.js";
 
 const LEGACY_SYMBOL_POLICY = Object.freeze({ gateSymbolMode: "rectangle" });
+const SCENE_DATA_KIND = "netlist-scene-data.v1";
 
 export function createNetlistScene(graph, options = {}) {
   return createSchematicScene(graph, sceneOptions(graph, options));
+}
+
+export function compileNetlistSceneData(graph, options = {}) {
+  const resolved = sceneOptions(graph, options);
+  return { kind: SCENE_DATA_KIND, presentationPolicy: resolved.presentationPolicy,
+    ...compileSchematicSceneData(graph, resolved) };
+}
+
+export function restoreNetlistScene(data) {
+  if (data?.kind !== SCENE_DATA_KIND || data.domainId !== "netlist" ||
+      !Array.isArray(data.nodes) || !Array.isArray(data.displayNodes) || data.nodes.length !== data.displayNodes.length ||
+      !Array.isArray(data.wireItems) || !(data.spatialGeometry?.grids instanceof Map)) {
+    throw Object.assign(new TypeError("Invalid Netlist scene data"), { code: "render.netlist-scene-data-invalid" });
+  }
+  const policy = normalizeNetlistPresentationPolicy(data.presentationPolicy);
+  return restoreSchematicScene(data, node => createNetlistNodePrimitive(node, policy));
 }
 
 function sceneOptions(graph, options) {
@@ -23,6 +42,7 @@ function sceneOptions(graph, options) {
     ? createOverviewRoutePresentationReader(graph, createWireAppearance) : createSourceBusPresentationReader(graph);
   return {
     ...options,
+    presentationPolicy,
     useWorldBounds: options.useWorldBounds !== false,
     domainId: "netlist",
     ...(graph.view?.mode === "cross-hierarchy-path" && {

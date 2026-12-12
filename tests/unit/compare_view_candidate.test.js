@@ -5,6 +5,7 @@ import { createCompareWorkspaceController } from "../../src/app/compare_workspac
 import { createCompareViewSessionBridge } from "../../src/app/compare_view_session_bridge.js";
 import { createSingleViewSessionBridge } from "../../src/app/single_view_session_bridge.js";
 import { createBrowserActivity } from "../../src/app/workspace_activity.js";
+import { buildWorkerCompareSide } from "../../src/app/compareWorkspace.js";
 import { createViewSessionStore } from "../../src/application/view_session_store.js";
 import { createDocumentStore } from "../../src/application/document_store.js";
 import { createDocumentEnvelope } from "../../src/contracts/document.js";
@@ -16,7 +17,7 @@ import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 
-function fixture() {
+function fixture(compute) {
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
   state.design = parseVerilog(["one", "two", "three"].map(name =>
     `module ${name}(input a,output y,z); wire n;
@@ -53,7 +54,7 @@ function fixture() {
       } };
     }
   };
-  const controller = createCompareWorkspaceController({ state, elements, services, activity, presentation });
+  const controller = createCompareWorkspaceController({ state, elements, services, activity, presentation, compute });
   return { controller, state, activity, presentation, elements, sessions, services, logs };
 }
 
@@ -145,4 +146,87 @@ test("side timing and its badge overrides survive cancelled Compare staging", as
   await controller.clearCompareSideTiming("left");
   assert.equal(state.compare.sideTiming.left, null);
   assert.deepEqual(state.compare.timingBadgeChoices.left, {});
+});
+
+test("Compare sends both jobs to compute, cancels both signals, then resolves a pin while retaining its peer", async () => {
+  const requests = [];
+  let hold = false;
+  const { controller, state, activity, elements, logs } = fixture({
+    supports: ({ layoutProvider }) => layoutProvider === getLayoutProvider(),
+    build(input) {
+      requests.push(input);
+      if (!hold) return buildWorkerCompareSide(input);
+      return new Promise((_, reject) => input.signal.addEventListener("abort", () => reject(input.signal.reason), { once: true }));
+    }
+  });
+  await controller.applyCompareSelection();
+  assert.deepEqual(requests.map(input => [input.compareQuery.side, input.module.name]), [["left", "one"], ["right", "two"]]);
+  assert.ok(requests.every(input => !input.preparedFullGraph && input.jobId && input.onProgress));
+  const previous = state.compare.fullGraphs, right = state.compare.graphs.right;
+  hold = true;
+  elements.compareOutputSelect.value = "y";
+  const pending = controller.handleCompareOutputChange({ target: elements.compareOutputSelect });
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 4);
+  activity.cancelChannel();
+  await pending;
+  assert.ok(requests.slice(2).every(input => input.signal.aborted));
+  assert.equal(state.compare.fullGraphs, previous);
+  assert.equal(state.compare.outputName, null);
+  hold = false;
+  const target = { moduleName: "three", rootModuleName: "three", occurrencePath: [], instance: "upstream" };
+  await controller.renderCompareGraphs({ navigationCandidate: { side: "left", module: state.design.modules[2],
+    target, isCurrent: () => true, commit: apply => apply() } });
+  assert.equal(requests.length, 5);
+  assert.deepEqual(requests[4].compareQuery.pinTarget, target);
+  assert.equal(state.compare.leftModuleName, "three");
+  assert.equal(state.compare.fullGraphs.right, previous.right);
+  assert.equal(state.compare.graphs.right, right);
+  assert.equal(logs.filter(([level]) => level === "error").length, 0);
+});
+
+test("Compare compute scene failure reports the failing side once and preserves the previous pair", async () => {
+  const error = new Error("Scene failed", { cause: new Error("Worker scene cause") });
+  const { controller, state, elements, logs } = fixture({
+    supports: () => true,
+    async build(input) {
+      if (input.module.name !== "three") return buildWorkerCompareSide(input);
+      input.onSceneFailure(error);
+      throw error;
+    }
+  });
+  await controller.applyCompareSelection();
+  const previous = state.compare.fullGraphs;
+  elements.rightModuleSelect.value = "three";
+  await controller.applyCompareSelection();
+  assert.equal(state.compare.fullGraphs, previous);
+  assert.equal(elements.rightModuleSelect.value, "two");
+  const failures = logs.filter(([level]) => level === "error");
+  assert.equal(failures.length, 1);
+  const details = failures[0][3];
+  assert.equal(details.error, error);
+  assert.equal(details.error.cause.message, "Worker scene cause");
+  assert.equal(details.side, "right");
+  assert.equal(details.rightModule, "three");
+  assert.ok(details.jobId && details.activityId);
+});
+
+test("a presentation-only Compare refresh keeps scene compilation in the Worker", async () => {
+  const calls = [];
+  const { controller, state, services } = fixture({
+    supports: () => true,
+    build(input) {
+      calls.push(input.compareQuery.side);
+      return buildWorkerCompareSide(input);
+    }
+  });
+  await controller.applyCompareSelection();
+  await new Promise(setImmediate);
+  assert.ok(state.compare.workspaceIdentity);
+  const policy = services.compareViewSessions.readState("left").presentationPolicy;
+  await controller.renderCompareGraphs({ presentationCandidate: {
+    presentationPolicy: { ...policy, gateSymbolMode: policy.gateSymbolMode === "rectangle" ? "conventional" : "rectangle" },
+    isCurrent: () => true, commit() {}
+  } });
+  assert.deepEqual(calls, ["left", "right", "left", "right"]);
 });

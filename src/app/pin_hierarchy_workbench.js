@@ -1,6 +1,6 @@
 import { chooseOccurrence } from "../ui/occurrence_choice_panel.js";
 import { createPinHierarchyNavigation } from "./pin_hierarchy_navigation.js";
-import { confirmPinHierarchyWorkspace, preparePinHierarchyWorkspaceInput, selectPinHierarchyTarget } from "./pin_hierarchy_workspace.js";
+import { confirmPinHierarchyWorkspace, selectPinHierarchyTarget } from "./pin_hierarchy_workspace.js";
 
 export function attachPinHierarchyNavigation({ readContext, readDestination, readDocumentElement, services, actions }) {
   function openTarget(target, side, isCurrent, label) {
@@ -31,24 +31,21 @@ export function attachPinHierarchyNavigation({ readContext, readDestination, rea
           navigationCandidate: { side, target, module, isCurrent, commit: apply => apply() } });
         return;
       }
-      let input;
       actions.renderCurrentModuleGraph({
         ...callbacks, onRendered: complete,
         prepareWorkspace: value => confirmPinHierarchyWorkspace(value, target),
         navigationCandidate: {
           isCurrent,
-          prepareInput(previous, buildFullGraph) {
-            input = preparePinHierarchyWorkspaceInput({ ...previous, ...workspace, module,
+          prepareInput(previous) {
+            return { ...previous, ...workspace, module,
               occurrenceRootModuleName: target.rootModuleName, occurrencePath: target.occurrencePath,
+              pinNavigation: { target, threshold: services.SEARCH_FIRST_NODE_THRESHOLD },
               artifactIdentity: { ...previous.artifactIdentity, unitId: target.moduleName }
-            }, target, services.SEARCH_FIRST_NODE_THRESHOLD, buildFullGraph);
-            return input;
+            };
           },
-          commit() {
+          commit({ navigationQuery }) {
             actions.selectModule(target.moduleName, { ...target, deferRender: true, historyMode: "restore" });
-            services.singleViewSession.importNavigation({ showPath: null, viewMode: input.viewMode,
-              focusedRootNodeIds: input.focusedRootNodeIds, activeFocusedRootNodeId: input.activeFocusedRootNodeId,
-              ...(input.viewMode === "focused" ? { faninDepth: 1, fanoutDepth: 1 } : {}) });
+            services.singleViewSession.importNavigation(navigationQuery);
           }
         }
       });

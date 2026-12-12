@@ -231,6 +231,66 @@ test("Canvas initialization failure is recoverable, while superseded first paint
   assert.equal(diagnostics.length, 1);
 });
 
+test("Canvas hydration checks cancellation between chunks and logs an active failure only once", async () => {
+  const target = viewport(), diagnostics = [];
+  const backend = createWorkspaceCanvasBackend({
+    createHost: () => assert.fail("Cancelled hydration cannot mount"),
+    readPreference: () => "canvas", logProcess: (...args) => diagnostics.push(args)
+  });
+  const controller = new AbortController();
+  const error = new TypeError("Invalid Canvas record", { cause: new Error("Missing geometry") });
+  let cancel = true, closed = 0;
+  const candidate = { ...workspace, scene: {
+    readDisplayScene: () => assert.fail("Use the progressive reader"),
+    *prepareDisplayScene() {
+      try {
+        if (cancel) controller.abort();
+        yield { completed: 1, total: 2 };
+        throw error;
+      } finally { closed++; }
+    }
+  } };
+  const options = { isCurrent: () => true, context: { documentId: "doc1", side: "left" } };
+  assert.equal(await backend.prepare(target, candidate, { ...options, renderSignal: controller.signal }), null);
+  assert.equal(closed, 1);
+  assert.deepEqual(diagnostics, []);
+  cancel = false;
+  assert.equal(await backend.prepare(target, candidate, options), null);
+  assert.equal(closed, 2);
+  assert.equal(diagnostics.length, 1);
+  const [[level, phase, , details]] = diagnostics;
+  assert.equal(level, "warning");
+  assert.equal(phase, "render");
+  assert.equal(details.code, "render.canvas-prepare-failed");
+  assert.equal(details.documentId, "doc1");
+  assert.equal(details.side, "left");
+  assert.equal(details.error, error);
+  assert.equal(details.fallbackBackend, "svg");
+});
+
+test("aborting Canvas hydration settles even if the first yield is suspended", async () => {
+  const controller = new AbortController(), target = viewport();
+  const f = transactionBackend(target);
+  let started = false, resume, pending;
+  const candidate = { ...workspace, scene: {
+    ...workspace.scene, *prepareDisplayScene() { started = true; }
+  } };
+  const schedule = globalThis.setTimeout;
+  try {
+    globalThis.setTimeout = callback => { resume = callback; };
+    pending = f.backend.prepare(target, candidate, { isCurrent: () => true, signal: controller.signal });
+  } finally { globalThis.setTimeout = schedule; }
+  controller.abort();
+  try {
+    const result = await Promise.race([pending, new Promise(resolve => setImmediate(() => resolve("pending")))]);
+    assert.equal(result, null);
+  } finally { resume?.(); }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(started, false);
+  assert.deepEqual(f.hosts, []);
+  assert.deepEqual(f.diagnostics, []);
+});
+
 test("canceling Adjust keeps the committed Canvas and its spatial buckets usable", async () => {
   const target = viewport(), diagnostics = [], created = [];
   const backend = createWorkspaceCanvasBackend({

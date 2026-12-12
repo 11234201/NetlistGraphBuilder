@@ -2,11 +2,6 @@ import { createObjectRef } from "../contracts/object_ref.js";
 import { findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
 import { shouldUseSearchFirst } from "./graphWorkspace.js";
 
-export function preparePinHierarchyWorkspaceInput(options, target, threshold, buildFullGraph) {
-  const preparedFullGraph = buildFullGraph({ ...options, connectionMode: options.presentationPolicy?.connectionMode });
-  return { ...options, preparedFullGraph, ...pinHierarchyQuery(preparedFullGraph, options.module, target, threshold) };
-}
-
 export function pinHierarchyQuery(graph, module, target, threshold) {
   const nodes = findPinHierarchyNodes(graph, target);
   if (!nodes.length) throw missingTarget(target);

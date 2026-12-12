@@ -4,6 +4,8 @@ import { buildModuleFullGraph, buildModuleWorkspace, canRefreshWorkspaceScene, r
 import { shouldUseSearchFirst } from "./graphWorkspace.js";
 import { workspaceArtifactReference } from "./workspaceArtifactCache.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
+import { pinHierarchyQuery } from "./pin_hierarchy_workspace.js";
+import { findCompareNode } from "../domains/netlist/compare_objects.js";
 
 export function prepareCompareOverview(compare, bridge, { overviewCandidate, focusCandidate, pathCandidate }) {
   const overviewSides = overviewCandidate?.sides || [];
@@ -30,10 +32,10 @@ export function prepareCompareOverview(compare, bridge, { overviewCandidate, foc
   };
 }
 
-export function prepareComparePresentation({ candidate, currentPolicies, reusableWorkspace }) {
+export function prepareComparePresentation({ candidate, currentPolicies, reusableWorkspace, canRefresh = () => true }) {
   const policies = candidate ? Object.fromEntries(Object.entries(currentPolicies).map(([side, current]) => [side,
     candidate.presentationPolicies?.[side] || scopedPresentationPolicy(candidate.presentationPolicy, current)])) : currentPolicies;
-  const reusableSides = reusableWorkspace ? Object.keys(policies).filter(side => canRefreshWorkspaceScene(
+  const reusableSides = reusableWorkspace ? Object.keys(policies).filter(side => canRefresh(side) && canRefreshWorkspaceScene(
     reusableWorkspace.graphs[side], currentPolicies[side], policies[side])) : [];
   return {
     policies,
@@ -49,6 +51,14 @@ export function prepareComparePresentation({ candidate, currentPolicies, reusabl
 
 export function assembleCompareWorkspace({ prepared, results, reusableGraphs, analysis, leftModule, rightModule, analyze = compareModules }) {
   const [left, right] = results.map(result => result.artifact.value);
+  // Only collect results once the pair is ready. A retained peer already
+  // supplies its committed graph and query through the navigation bridge.
+  for (const side of Object.keys(prepared.workerQueries || {})) {
+    if (prepared.fullGraphs[side]) continue;
+    const workspace = side === "left" ? left : right;
+    prepared.fullGraphs[side] = workspace.fullGraph;
+    if (workspace.workspaceInput) prepared.workspaceInputs[side] = workspace.workspaceInput;
+  }
   return {
     fullGraphs: prepared.fullGraphs,
     autoGraphs: { left: left.autoGraph, right: right.autoGraph },
@@ -58,159 +68,106 @@ export function assembleCompareWorkspace({ prepared, results, reusableGraphs, an
   };
 }
 
-export function prepareCompareWorkspace(options = {}) {
-  const {
-    leftModule,
-    rightModule,
-    showAliases = false,
-    timing = null,
-    sideTiming = null,
-    timingDisplayPolicy = null,
-    timingBadgeChoices = {},
-    timingBadgePositions = {},
-    graphOverrides = { left: null, right: null },
-    cellConfig = null,
-    cellLibrary = null,
-    focusedRootNodeIds = { left: [], right: [] },
-    activeFocusedRootNodeId = { left: null, right: null },
-    moduleLibrary = [],
-    searchFirstThreshold = 500,
-    forceWhole = false,
-    artifactCache = null,
-    artifactIdentity = null,
-    signal = null
-  } = options;
-  throwIfAborted(signal);
-  const leftTiming = sideValue(sideTiming, "left", timing, options.independentTiming);
-  const rightTiming = sideValue(sideTiming, "right", timing, options.independentTiming);
-  const fullGraphs = {
-    left: buildModuleFullGraph({
-      module: leftModule,
-      showAliases, timing: leftTiming, timingDisplayPolicy,
-      timingBadgeChoices: timingBadgeChoices.left || timingBadgeChoices,
-      timingBadgePositions: timingBadgePositions.left || timingBadgePositions,
-      graphOverrides: graphOverrides.left,
-      cellConfig,
-      cellLibrary,
-      builtinCellRecognition: options.builtinCellRecognition,
-      preserveLegacyProjection: options.preserveLegacyProjection,
-      connectionMode: (options.presentationPolicies?.left || options.presentationPolicy)?.connectionMode,
-      layoutProvider: options.layoutProvider,
-      moduleLibrary: options.sideModuleLibraries?.left || moduleLibrary,
-      occurrenceRootModuleName: options.occurrenceContexts?.left?.rootModuleName,
-      occurrencePath: options.occurrenceContexts?.left?.occurrencePath,
-      artifactCache,
-      artifactIdentity: artifactIdentity && { ...(options.sideArtifactIdentities?.left || artifactIdentity), sessionId: "compare:left", unitId: leftModule?.name }
-    }),
-    right: buildModuleFullGraph({
-      module: rightModule,
-      showAliases, timing: rightTiming, timingDisplayPolicy,
-      timingBadgeChoices: timingBadgeChoices.right || timingBadgeChoices,
-      timingBadgePositions: timingBadgePositions.right || timingBadgePositions,
-      graphOverrides: graphOverrides.right,
-      cellConfig,
-      cellLibrary,
-      builtinCellRecognition: options.builtinCellRecognition,
-      preserveLegacyProjection: options.preserveLegacyProjection,
-      connectionMode: (options.presentationPolicies?.right || options.presentationPolicy)?.connectionMode,
-      layoutProvider: options.layoutProvider,
-      moduleLibrary: options.sideModuleLibraries?.right || moduleLibrary,
-      occurrenceRootModuleName: options.occurrenceContexts?.right?.rootModuleName,
-      occurrencePath: options.occurrenceContexts?.right?.occurrencePath,
-      artifactCache,
-      artifactIdentity: artifactIdentity && { ...(options.sideArtifactIdentities?.right || artifactIdentity), sessionId: "compare:right", unitId: rightModule?.name }
-    })
+// Only the common port order crosses the side boundary. Source, overrides,
+// presentation and occurrence are all scoped to the side's own document.
+function sideModuleOptions(options, side, module, workspaceInput) {
+  const identity = options.sideArtifactIdentities?.[side] || options.artifactIdentity;
+  return {
+    module,
+    document: options.sideDocuments?.[side] || options.document,
+    moduleLibrary: options.sideModuleLibraries?.[side] || options.moduleLibrary,
+    builtinCellRecognition: options.builtinCellRecognition,
+    preserveLegacyProjection: options.preserveLegacyProjection,
+    graphOverrides: options.graphOverrides?.[side],
+    timing: sideValue(options.sideTiming, side, options.timing, options.independentTiming),
+    timingDisplayPolicy: options.timingDisplayPolicy,
+    timingBadgeChoices: options.timingBadgeChoices?.[side] || options.timingBadgeChoices,
+    timingBadgePositions: options.timingBadgePositions?.[side] || options.timingBadgePositions,
+    showAliases: options.showAliases,
+    cellConfig: options.cellConfig,
+    cellLibrary: options.cellLibrary,
+    occurrenceRootModuleName: options.occurrenceContexts?.[side]?.rootModuleName,
+    occurrencePath: options.occurrenceContexts?.[side]?.occurrencePath,
+    layoutProvider: options.layoutProvider,
+    layoutPolicy: options.layoutPolicy,
+    presentationPolicy: options.presentationPolicies?.[side] || options.presentationPolicy,
+    nodePositions: options.nodePositions?.[side],
+    nodeSizes: options.nodeSizes?.[side],
+    useFanoutHubs: options.useFanoutHubs,
+    artifactCache: options.artifactCache,
+    artifactIdentity: identity && { ...identity, sessionId: `compare:${side}`, unitId: module?.name },
+    ...workspaceInput,
+    legacyJoinPlacement: options.legacyJoinPlacements?.[side] === true,
+    showPath: options.showPath?.[side],
+    signal: options.sideSignal || options.signal,
+    onProgress: options.onProgress,
+    jobId: options.jobId,
+    onSceneFailure: options.onSceneFailure
   };
-  const alignedPorts = alignModulePorts(leftModule, rightModule);
-  for (const side of ["left", "right"]) {
-    const graph = fullGraphs[side];
-    const key = { stage: "compare-port-order", graph: workspaceArtifactReference(graph), ports: alignedPorts.map((port) => port.name) };
-    let aligned = artifactCache?.get(key);
-    if (!aligned) {
-      aligned = { ...graph, nodes: graph.nodes.map((node) => ({ ...node })) };
-      alignPortNodeOrder({ [side]: aligned }, alignedPorts);
-      artifactCache?.put(key, aligned, { documentId: artifactIdentity?.documentId, sessionId: `compare:${side}` });
-    }
-    fullGraphs[side] = aligned;
-  }
-  throwIfAborted(signal);
+}
 
-  const workspaceInputs = resolveCompareWorkspaceInputs({
-    leftModule,
-    rightModule,
-    fullGraphs,
-    outputName: options.outputName,
-    coneDepth: options.coneDepth,
-    faninDepth: options.faninDepth,
-    fanoutDepth: options.fanoutDepth,
-    focusedRootNodeIds,
-    activeFocusedRootNodeId,
-    viewModes: options.viewModes,
-    searchFirstThreshold: options.searchFirstThreshold,
-    forceWhole: options.forceWhole
+function alignedSideGraph(options, ports) {
+  const { artifactIdentity, artifactCache } = options;
+  const graph = buildModuleFullGraph({ ...options, connectionMode: options.presentationPolicy?.connectionMode });
+  const key = { stage: "compare-port-order", graph: workspaceArtifactReference(graph), ports };
+  const cached = artifactCache?.get(key);
+  if (cached) return cached;
+  const aligned = { ...graph, nodes: graph.nodes.map(node => ({ ...node })) };
+  ports.forEach((name, order) => {
+    for (const kind of ["input", "output"]) {
+      const node = findCompareNode(aligned, "port", name, kind);
+      if (node) node.order = order;
+    }
   });
+  artifactCache?.put(key, aligned, { documentId: artifactIdentity?.documentId, sessionId: artifactIdentity?.sessionId });
+  return aligned;
+}
+
+export function prepareCompareWorkspace(options = {}, compute) {
+  throwIfAborted(options.signal);
+  const ports = alignModulePorts(options.leftModule, options.rightModule).map(port => port.name);
+  const prepared = { fullGraphs: {}, workspaceInputs: {} };
   for (const side of ["left", "right"]) {
-    if (options.showPath?.[side]?.enabled && workspaceInputs[side]?.viewMode === "search-first") workspaceInputs[side] = { viewMode: "whole" };
+    const module = options[side + "Module"];
+    const query = sideQuery(options, side);
+    if (compute?.supports({ module, layoutProvider: options.layoutProvider })) {
+      prepared.workerQueries ??= {};
+      prepared.workerQueries[side] = { ...query, ports };
+      continue;
+    }
+    const graph = alignedSideGraph(sideModuleOptions(options, side, module), ports);
+    prepared.fullGraphs[side] = graph;
+    const input = resolveSideInput(module, graph, query);
+    if (input) prepared.workspaceInputs[side] = input;
   }
-  return { fullGraphs, workspaceInputs };
+  throwIfAborted(options.signal);
+  return prepared;
+}
+
+// The Worker holds the source IR and the cache. Resolve port IDs and pin
+// destinations against the same aligned graph that the layout will consume.
+export async function buildWorkerCompareSide(options) {
+  const { compareQuery, module, signal } = options;
+  throwIfAborted(signal);
+  const preparedFullGraph = alignedSideGraph(options, compareQuery.ports);
+  const workspaceInput = resolveSideInput(module, preparedFullGraph, compareQuery);
+  throwIfAborted(signal);
+  const workspace = await buildModuleWorkspace({ ...options, preparedFullGraph, ...workspaceInput });
+  throwIfAborted(signal);
+  return { ...workspace, workspaceInput };
 }
 
 export function buildCompareSideWorkspace(options = {}) {
-  const {
-    side,
-    module,
-    fullGraph,
-    workspaceInput = {},
-    layoutProvider,
-    layoutPolicy,
-    presentationPolicy = null,
-    nodePositions = { left: new Map(), right: new Map() },
-    nodeSizes = { left: new Map(), right: new Map() },
-    useFanoutHubs = true,
-    artifactCache = null,
-    artifactIdentity = null,
-    signal = null,
-    sideSignal = null,
-    onSideStatus = () => {}
-  } = options;
-  const activeSignal = sideSignal || signal;
+  const { side, module, fullGraph, workspaceInput, compareQuery, signal, onSideStatus = () => {} } = options;
+  const input = sideModuleOptions(options, side, module, workspaceInput);
+  const activeSignal = input.signal;
   throwIfAborted(signal);
   throwIfAborted(activeSignal);
   onSideStatus(side, "loading", { moduleName: module?.name || null });
   try {
-    const result = buildModuleWorkspace({
-      module,
-      document: options.sideDocuments?.[side] || options.document,
-      moduleLibrary: options.sideModuleLibraries?.[side] || options.moduleLibrary,
-      preparedFullGraph: fullGraph,
-      builtinCellRecognition: options.builtinCellRecognition,
-      preserveLegacyProjection: options.preserveLegacyProjection,
-      graphOverrides: options.graphOverrides?.[side],
-      timing: sideValue(options.sideTiming, side, options.timing, options.independentTiming),
-      timingDisplayPolicy: options.timingDisplayPolicy,
-      timingBadgeChoices: options.timingBadgeChoices?.[side] || options.timingBadgeChoices,
-      timingBadgePositions: options.timingBadgePositions?.[side] || options.timingBadgePositions,
-      showAliases: options.showAliases,
-      cellConfig: options.cellConfig,
-      cellLibrary: options.cellLibrary,
-      occurrenceRootModuleName: options.occurrenceContexts?.[side]?.rootModuleName,
-      occurrencePath: options.occurrenceContexts?.[side]?.occurrencePath,
-      layoutProvider,
-      layoutPolicy,
-      presentationPolicy: options.presentationPolicies?.[side] || presentationPolicy,
-      nodePositions: nodePositions[side],
-      nodeSizes: nodeSizes[side],
-      useFanoutHubs,
-      artifactCache,
-      artifactIdentity: artifactIdentity && { ...(options.sideArtifactIdentities?.[side] || artifactIdentity), sessionId: `compare:${side}`, unitId: module?.name },
-      ...workspaceInput,
-      legacyJoinPlacement: options.legacyJoinPlacements?.[side] === true,
-      showPath: options.showPath?.[side],
-      signal: activeSignal,
-      onProgress: options.onProgress,
-      jobId: options.jobId,
-      onSceneFailure: options.onSceneFailure
-    });
+    const result = compareQuery
+      ? options.compute.build({ ...input, compareQuery })
+      : buildModuleWorkspace({ ...input, preparedFullGraph: fullGraph });
     const finish = (value) => {
       throwIfAborted(signal);
       throwIfAborted(activeSignal);
@@ -270,55 +227,57 @@ export function buildCompareWorkspace(options = {}) {
     : finalize([leftLayout, rightLayout]);
 }
 
-export function resolveCompareWorkspaceInputs({
-  leftModule,
-  rightModule,
-  fullGraphs,
-  outputName = null,
-  coneDepth = 3,
-  faninDepth = coneDepth,
-  fanoutDepth = coneDepth,
-  focusedRootNodeIds = { left: [], right: [] },
-  activeFocusedRootNodeId = { left: null, right: null },
-  viewModes = {},
-  searchFirstThreshold = 500,
-  forceWhole = false
-}) {
-  const workspaceInputs = {};
-  for (const side of ["left", "right"]) {
-    if (viewModes[side] === "hierarchy-overview") {
-      workspaceInputs[side] = { viewMode: "hierarchy-overview" };
-      continue;
-    }
-    const rootNodeIds = normalizeRootNodeIds(focusedRootNodeIds?.[side]);
-    if (rootNodeIds.length > 0 || viewModes[side] === "focused") {
-      workspaceInputs[side] = {
-        viewMode: "focused",
-        focusedRootNodeIds: rootNodeIds,
-        activeFocusedRootNodeId: activeFocusedRootNodeId?.[side] || rootNodeIds[0],
-        faninDepth,
-        fanoutDepth
-      };
-      continue;
-    }
-    if (outputName) {
-      const outputNodeId = findCompareNode(fullGraphs[side], "port", outputName, "output")?.id;
-      workspaceInputs[side] = {
-        viewMode: "fanin",
-        coneRootNodeId: outputNodeId,
-        coneDepth,
-        faninDepth: coneDepth,
-        fanoutDepth: 0
-      };
-    } else if (!forceWhole && shouldUseSearchFirst(side === "left" ? leftModule : rightModule, searchFirstThreshold)) {
-      workspaceInputs[side] = { viewMode: "search-first" };
-    }
-  }
-  return workspaceInputs;
+function sideQuery(options, side) {
+  return {
+    side,
+    outputName: options.outputName,
+    coneDepth: options.coneDepth,
+    faninDepth: options.faninDepth,
+    fanoutDepth: options.fanoutDepth,
+    focusedRootNodeIds: options.focusedRootNodeIds?.[side],
+    activeFocusedRootNodeId: options.activeFocusedRootNodeId?.[side],
+    viewMode: options.viewModes?.[side],
+    forceWhole: options.forceWhole,
+    searchFirstThreshold: options.searchFirstThreshold,
+    pathEnabled: Boolean(options.showPath?.[side]?.enabled)
+  };
 }
 
-function normalizeRootNodeIds(value) {
-  return normalizeFocusedRootNodeIds(value);
+function resolveSideInput(module, graph, query) {
+  const { pinTarget, viewMode, outputName, coneDepth = 3, faninDepth = coneDepth, fanoutDepth = coneDepth } = query;
+  if (pinTarget) return pinHierarchyQuery(graph, module, pinTarget);
+  if (viewMode === "hierarchy-overview") return { viewMode };
+  const rootNodeIds = normalizeFocusedRootNodeIds(query.focusedRootNodeIds);
+  if (rootNodeIds.length || viewMode === "focused") {
+    return {
+      viewMode: "focused",
+      focusedRootNodeIds: rootNodeIds,
+      activeFocusedRootNodeId: query.activeFocusedRootNodeId || rootNodeIds[0],
+      faninDepth,
+      fanoutDepth
+    };
+  }
+  if (outputName) {
+    return {
+      viewMode: "fanin",
+      coneRootNodeId: findCompareNode(graph, "port", outputName, "output")?.id,
+      coneDepth,
+      faninDepth: coneDepth,
+      fanoutDepth: 0
+    };
+  }
+  if (!query.forceWhole && shouldUseSearchFirst(module, query.searchFirstThreshold)) {
+    return { viewMode: query.pathEnabled ? "whole" : "search-first" };
+  }
+}
+
+export function resolveCompareWorkspaceInputs(options) {
+  const workspaceInputs = {};
+  for (const side of ["left", "right"]) {
+    const input = resolveSideInput(options[side + "Module"], options.fullGraphs?.[side], sideQuery(options, side));
+    if (input) workspaceInputs[side] = input;
+  }
+  return workspaceInputs;
 }
 
 function isPromise(value) {
@@ -333,20 +292,6 @@ function throwIfAborted(signal) {
 }
 
 export { findCompareNode, getCompareNodeName } from "../domains/netlist/compare_objects.js";
-
-function alignPortNodeOrder(graphs, alignedPorts) {
-  alignedPorts.forEach((port, order) => {
-    for (const graph of Object.values(graphs)) {
-      for (const kind of ["input", "output"]) {
-        const node = findCompareNode(graph, "port", port.name, kind);
-        if (node) {
-          node.order = order;
-        }
-      }
-    }
-  });
-}
-import { findCompareNode } from "../domains/netlist/compare_objects.js";
 
 function sideValue(values, side, fallback, independent = false) {
   return independent && values && Object.hasOwn(values, side) ? values[side] : values?.[side] || fallback;

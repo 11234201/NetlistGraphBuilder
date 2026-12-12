@@ -16,6 +16,16 @@ export function getSceneSpatialIndex(scene) {
 }
 
 export function createSceneSpatialIndex(scene) {
+  return makeSceneIndex(scene, compileSceneSpatialGeometry(scene));
+}
+
+// Workers send only the sparse grid and packed records. Query methods close
+// over the immutable DisplayScene in the receiving realm.
+export function restoreSceneSpatialIndex(scene, geometry) {
+  indexByScene.set(scene, makeSceneIndex(scene, geometry));
+}
+
+export function compileSceneSpatialGeometry(scene) {
   const ordinaryLevel = createLevel(CELL_SIZE, CELL_SIZE);
   const grids = new Map([[CELL_SIZE, new Map([[CELL_SIZE, ordinaryLevel]])]]);
   let sceneLeft = Infinity, sceneTop = Infinity, sceneRight = -Infinity, sceneBottom = -Infinity;
@@ -63,7 +73,7 @@ export function createSceneSpatialIndex(scene) {
   for (let index = 0; index < scene.nodes.length; index++) visitNodeRecords(scene.nodes[index], index, insert);
   for (let index = 0; index < scene.wireItems.length; index++) visitWireRecords(scene.wireItems[index], index, insert);
   const sceneBox = { left: sceneLeft, right: sceneRight, top: sceneTop, bottom: sceneBottom };
-  return makeSceneIndex(scene, { grids, sceneBox, base });
+  return { grids, sceneBox, base };
 }
 
 function geometryPlan(scene) {
@@ -74,7 +84,9 @@ function geometryPlan(scene) {
   }
   for (const wire of scene.wireItems) {
     slotStride = Math.max(slotStride, wire.points.length);
-    capacity += wire.points.length - 1;
+    // An unroutable legacy edge can reach the Worker before DisplayScene
+    // validation. It contributes no segments and must not shrink the buffer.
+    capacity += Math.max(0, wire.points.length - 1);
   }
   return { slotStride, capacity };
 }

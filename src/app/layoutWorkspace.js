@@ -4,6 +4,7 @@ import { MEASURED_GRAPH_CONTRACT } from "../contracts/measured_graph.js";
 import { placeNetlistBusJoins } from "../domains/netlist/netlist_bus_adapter_placement.js";
 import { getGraphBounds, normalizeWorldBounds } from "../foundation/world_bounds.js";
 import { computeWorldBoundsWithRoutes } from "../layout/nodeGeometry.js";
+import { notifyLayoutProgress } from "../layout/anchor_layered/progress.js";
 
 export function layoutWorkspaceGraph(graph, options) {
   const layoutResult = layoutWorkspaceGraphAutomatically(graph, options);
@@ -27,10 +28,12 @@ export function layoutWorkspaceGraphAutomatically(graph, options) {
     layoutPolicy: options.layoutPolicy,
     signal: options.signal,
     onProgress: options.onProgress,
+    nativeLayered: options.nativeLayered,
     jobId: options.jobId
   });
   const finalize = (providerGraph) => {
     if (options.signal?.aborted) throw Object.assign(new Error("Workspace request was cancelled"), { name: "AbortError" });
+    notifyLayoutProgress(options.onProgress, { phase: "layout.joins", detail: "Placing bus joins" });
     const positioned = addWorkspaceHeadroom(providerGraph, options.layoutPolicy);
     if (!positioned) return positioned;
     // Keep the derived automatic artifact's strategy across later frame commits.

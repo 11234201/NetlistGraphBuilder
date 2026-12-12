@@ -88,8 +88,9 @@ export function createLayoutCommands({read,actions,elements,renderCompletion,net
         const target = normalizeNodePosition({ x: args[1], y: args[2] }, { code: "INVALID_ARGUMENT" });
         const {position} = snapNodePosition(view.graph,node.id,target);
         const adjustment = { nodeId: node.id, position: normalizeNodePosition(position, { code: "INVALID_ARGUMENT" }) };
-        await run(() => actions.runViewHistoryTransaction({label:"Move node"}, () => side
+        const result = await run(() => actions.runViewHistoryTransaction({label:"Move node"}, () => side
           ? actions.renderAdjustedCompareSide(side, adjustment) : actions.commitNodeDrag(node.id, adjustment)));
+        if (result?.cancelled) throw new DOMException("Node adjustment cancelled", "AbortError");
         break;
       }
       case "adjust size":

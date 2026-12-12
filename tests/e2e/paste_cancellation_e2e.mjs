@@ -21,7 +21,7 @@ await runBrowserTest(async ({ browser, url }) => {
     const NativeWorker = window.Worker;
     window.Worker = new Proxy(NativeWorker, { construct(target, args) {
       const worker = Reflect.construct(target, args);
-      if (String(args[0]).includes("native_layout_worker.js")) {
+      if (String(args[0]).includes("workspace_compute_controller.js")) {
         const send = worker.postMessage.bind(worker), terminate = worker.terminate.bind(worker);
         worker.terminate = () => { window.__cancelTest.terminated++; return terminate(); };
         worker.postMessage = (...values) => {

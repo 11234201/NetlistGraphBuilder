@@ -63,7 +63,7 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.equal(details.error.name, "AnchorLayeredPhaseError");
   assert.equal(details.error.code, "foreign-wire-overlap");
   assert.match(details.error.stack, /validateRoutes/);
-  assert.match(details.error.stack, /native_layout_worker/);
+  assert.match(details.error.stack, /workspace_compute_worker|measured_anchor_layout|anchor_layered/);
   assert.equal(details.error.diagnostic.entityIds.length, 2);
   assert.match(details.error.diagnostic.detail, /^sharedPort=source;segments=/);
   const pending = failing.waitForEvent("download");

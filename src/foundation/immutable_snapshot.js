@@ -2,6 +2,68 @@ import { readonlyCollection } from "./readonly_collection.js";
 
 const snapshots = new WeakSet();
 
+// Only for exclusively owned structured-clone replies. Freeze records in
+// place, replace collections with read-only views, and yield between batches.
+// No partially protected value is published to the artifact store.
+export async function adoptWorkerSnapshot(value, { signal, yieldControl = yieldToHost, allowFunctions = false } = {}) {
+  const seen = new WeakMap();
+  const pending = [];
+  function visit(item) {
+    if (item === null || typeof item !== "object") {
+      if (typeof item === "function") {
+        if (!allowFunctions) throw new TypeError("Unexpected function in Worker reply");
+        Object.freeze(item);
+      }
+      return item;
+    }
+    if (seen.has(item)) return seen.get(item);
+    const map = item instanceof Map;
+    const set = item instanceof Set;
+    if (!map && !set && !Array.isArray(item) && ![null, Object.prototype].includes(Object.getPrototypeOf(item))) {
+      throw new TypeError("Unsupported Worker snapshot value");
+    }
+    const target = map ? new Map() : set ? new Set() : item;
+    const result = map || set ? readonlyCollection(target) : target;
+    seen.set(item, result);
+    pending.push({ item, target, result, map, set });
+    return result;
+  }
+  const root = visit(value);
+  let deadline = performance.now() + 7;
+  let work = 0;
+  function check() {
+    if (signal?.aborted) throw Object.assign(new Error("Snapshot cancelled"), { name: "AbortError" });
+  }
+  check();
+  while (pending.length) {
+    const { item, target, map, set } = pending.pop();
+    for (const key of map || set ? item : Object.keys(item)) {
+      if (map) {
+        if (key[0] !== null && typeof key[0] === "object") throw new TypeError("Snapshot keys must be primitive");
+        target.set(key[0], visit(key[1]));
+      } else if (set) target.add(visit(key));
+      else target[key] = visit(item[key]);
+      if (++work % 512 === 0 && performance.now() >= deadline) {
+        await yieldControl();
+        check();
+        deadline = performance.now() + 7;
+      }
+    }
+    if (!map && !set) Object.freeze(target);
+  }
+  // Mark the roots reused by the artifact store only after all descendants
+  // have been protected, including shared records and cycles.
+  if (root && typeof root === "object") {
+    snapshots.add(root);
+    for (const item of Object.values(root)) if (item && typeof item === "object") snapshots.add(item);
+  }
+  return root;
+}
+
+function yieldToHost() {
+  return globalThis.scheduler?.yield?.() || new Promise(resolve => setTimeout(resolve, 0));
+}
+
 // Snapshot supported session data, including collections whose native mutators
 // are not disabled by Object.freeze. Never expose a collection's backing target.
 export function immutableSnapshot(value, options = {}, seen = new WeakMap()) {

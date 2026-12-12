@@ -9,7 +9,7 @@ export function serializeWorkerError(reason) {
 
 export function restoreWorkerError(snapshot) {
   const error = new Error(snapshot.message);
-  for (const key of ["name", "stack", "cause", "code", "diagnostic", "diagnostics", "span", "line", "column", "errors"]) {
+  for (const key of ["name", "stack", "cause", "code", "diagnostic", "diagnostics", "span", "line", "column", "errors", "pathContext"]) {
     if (!Object.hasOwn(snapshot, key)) continue;
     const value = snapshot[key];
     error[key] = key === "cause" && value && typeof value.stack === "string" && typeof value.message === "string"

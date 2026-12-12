@@ -8,16 +8,33 @@ const indexesByScene = new WeakMap();
 const primitiveReaders = new WeakMap();
 const primitiveValues = new WeakMap();
 const identity = item => item;
+const SNAPSHOT_BATCH_SIZE = 64;
 
 export function getDisplayScene(scene) {
   return scene?.kind === DISPLAY_SCENE_KIND ? scene : scene?.readDisplayScene?.() ?? null;
 }
 
-export function createDisplayScene({ bounds, ariaLabel, domainId, layoutProvider, wireCrossingStyle, nodes, wireItems, background,
-  describeNode = identity, describeWire = identity } = {}) {
+export function createDisplayScene(input) {
+  return prepareDisplayScene(input, false).next().value;
+}
+
+// Keep partial snapshots local to an iterator. A cancelled Canvas mount cannot
+// publish incomplete hit geometry to readers or another concurrent mount.
+export function* prepareDisplayScene({ bounds, ariaLabel, domainId, layoutProvider, wireCrossingStyle, nodes, wireItems, background,
+  describeNode = identity, describeWire = identity } = {}, progressive = true) {
   if (!Array.isArray(nodes) || !Array.isArray(wireItems)) throw sceneError("node and wire arrays are required");
   const fieldSnapshots = new WeakMap();
   const edgeIdLists = new WeakMap();
+  const total = nodes.length + wireItems.length;
+  function* snapshot(items, offset, convert) {
+    if (!progressive) return Object.freeze(items.map(convert));
+    const result = new Array(items.length);
+    for (let i = 0; i < result.length; i++) {
+      if (i in items) result[i] = convert(items[i], i);
+      if ((i + 1) % SNAPSHOT_BATCH_SIZE === 0) yield { completed: offset + i + 1, total };
+    }
+    return Object.freeze(result);
+  }
   const scene = {
     kind: DISPLAY_SCENE_KIND,
     bounds: Object.freeze(displayBounds(bounds)),
@@ -26,8 +43,8 @@ export function createDisplayScene({ bounds, ariaLabel, domainId, layoutProvider
     layoutProvider: layoutProvider || null,
     wireCrossingStyle: wireCrossingStyle === "junctions" ? "junctions" : "bridges",
     ...(background?.length && { background: immutableSnapshot(background) }),
-    nodes: Object.freeze(nodes.map(node => createDisplayNode(describeNode(node), fieldSnapshots))),
-    wireItems: Object.freeze(wireItems.map(wire => createDisplayWire(describeWire(wire), fieldSnapshots, edgeIdLists)))
+    nodes: yield* snapshot(nodes, 0, (node, i) => createDisplayNode(describeNode(node, i), fieldSnapshots)),
+    wireItems: yield* snapshot(wireItems, nodes.length, wire => createDisplayWire(describeWire(wire), fieldSnapshots, edgeIdLists))
   };
   Object.defineProperty(scene, "indexes", { get: () => getDisplaySceneIndexes(scene) });
   return Object.freeze(scene);

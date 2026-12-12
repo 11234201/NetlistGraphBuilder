@@ -3,7 +3,9 @@ import { getEdgeRouteSegments } from "../layout/routeSegmentIndex.js";
 import { RouteSegmentIndex } from "../layout/spatialIndex.js";
 import { createJunctionPathReader, getWireJunctionRadius, WIRE_JUNCTION_RADIUS } from "./wire_junction_display.js";
 import { getWireElbowExtensions } from "./wire_elbow_display.js";
-import { createDisplayScene } from "./display_scene.js";
+import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
+import { createDisplayScene, prepareDisplayScene } from "./display_scene.js";
+import { compileSceneSpatialGeometry, restoreSceneSpatialIndex } from "./scene_spatial_index.js";
 import { getScenePresentationBounds, getSchematicPaintBounds, getWirePaintBounds } from "./scene_bounds.js";
 import {
   createProgressiveSvgSceneRenderPlan,
@@ -36,6 +38,74 @@ export function createProgressiveSchematicRenderPlan(graph, options = {}) {
 }
 
 export function createSchematicScene(graph, options = {}) {
+  const { data, crossingByEdge, readJunctionPath, getJunctionRadius, readNodePaintBounds, readWirePaintBounds }
+    = prepareSchematicScene(graph, options);
+  const edgePrimitive = edge => createEdgePrimitive(edge, crossingByEdge.get(edge.id) || [], readJunctionPath?.(edge), getJunctionRadius);
+  return bindSchematicScene(data, {
+    edgePrimitive, nodePrimitive: options.createNodePrimitive,
+    describeNode: options.createDisplayNode && (node => ({
+      ...options.createDisplayNode(node),
+      ...(readNodePaintBounds && { paintBounds: readNodePaintBounds(node) }),
+      readSymbolSpec: () => options.createNodePrimitive(node)
+    })),
+    describeWire: edge => {
+      const wire = displayWire(edge, crossingByEdge.get(edge.id), edgePrimitive);
+      if (readWirePaintBounds) wire.paintBounds = readWirePaintBounds(edge);
+      return wire;
+    }
+  });
+}
+
+// Keep the graph's node, point and membership references intact so one
+// postMessage(graph + scene) only clones them once. Compile geometry and
+// crossing decisions here. SVG element trees remain lazy in both realms.
+export function compileSchematicSceneData(graph, options) {
+  const { data, crossingByEdge, readJunctionPath, getJunctionRadius, readNodePaintBounds, readWirePaintBounds }
+    = prepareSchematicScene(graph, options);
+  const displayNodes = data.nodes.map(node => ({
+    ...options.createDisplayNode(node),
+    ...(readNodePaintBounds && { paintBounds: readNodePaintBounds(node) })
+  }));
+  const wireItems = data.wireItems.map(wire => {
+    const junctionPath = readJunctionPath?.(wire);
+    const bridgeArcs = crossingByEdge.get(wire.id);
+    // Raw legacy edges may carry unrelated layout, debug or imported fields.
+    // Only the presentation's decisions can supply crossing paths and radii.
+    return {
+      id: wire.id, net: wire.net, points: wire.points, logicalEdgeIds: wire.logicalEdgeIds,
+      primaryEdgeId: wire.primaryEdgeId, routeId: wire.routeId,
+      label: wire.label, labelPoint: wire.labelPoint, labelAnchor: wire.labelAnchor, showLabel: wire.showLabel,
+      ...(wire.paintPoints && { paintPoints: wire.paintPoints }),
+      ...(wire.appearance && { appearance: wire.appearance }),
+      ...(wire.arrowPoints && { arrowPoints: wire.arrowPoints }),
+      ...(wire.labelHit && { labelHit: wire.labelHit }),
+      ...(wire.signalSpan !== undefined && { signalSpan: wire.signalSpan }),
+      ...(wire.selectionNet !== undefined && { selectionNet: wire.selectionNet }),
+      ...(wire.routeSelectionNet !== undefined && { routeSelectionNet: wire.routeSelectionNet }),
+      ...(wire.routeEdgeIds && { routeEdgeIds: wire.routeEdgeIds }),
+      ...(wire.sharedEdgeIds && { sharedEdgeIds: wire.sharedEdgeIds }),
+      ...(readWirePaintBounds && { paintBounds: readWirePaintBounds(wire) }),
+      ...(bridgeArcs && { bridgeArcs }),
+      ...(junctionPath != null && { junctionPath }),
+      ...(wire.junctions?.length && { junctions: wire.junctions,
+        junctionRadii: wire.junctions.map(point => getJunctionRadius(wire, point)) })
+    };
+  });
+  const spatialGeometry = compileSceneSpatialGeometry({ nodes: displayNodes, wireItems });
+  return { ...data, wireItems, displayNodes, spatialGeometry };
+}
+
+export function restoreSchematicScene(data, nodePrimitive) {
+  const edgePrimitive = edge => createEdgePrimitive(edge, edge.bridgeArcs || [], edge.junctionPath,
+    (wire, point, index) => wire.junctionRadii[index]);
+  return bindSchematicScene({ ...data, background: immutableSnapshot(data.background) }, {
+    edgePrimitive, nodePrimitive,
+    describeNode: (node, index) => ({ ...data.displayNodes[index], readSymbolSpec: () => nodePrimitive(node) }),
+    describeWire: edge => ({ ...displayWire(edge, edge.bridgeArcs, edgePrimitive), paintBounds: edge.paintBounds })
+  });
+}
+
+function prepareSchematicScene(graph, options) {
   if (typeof options.createNodePrimitive !== "function") {
     throw new Error("Schematic scene requires a node presentation");
   }
@@ -45,7 +115,6 @@ export function createSchematicScene(graph, options = {}) {
   const getJunctionRadius = readJunctionPath?.radiusFor ||
     (showJunctions && !readJunctionPath ? () => WIRE_JUNCTION_RADIUS : getWireJunctionRadius);
   const crossingByEdge = options.wireBridges === false || readJunctionPath ? new Map() : findWireCrossings(wireItems);
-  const edgePrimitive = (edge) => createEdgePrimitive(edge, crossingByEdge.get(edge.id) || [], readJunctionPath?.(edge), getJunctionRadius);
   const worldBounds = options.useWorldBounds === true;
   const nodeBounds = worldBounds && options.getNodePaintBounds ? new WeakMap() : null;
   const wireBounds = worldBounds ? new WeakMap() : null;
@@ -63,31 +132,37 @@ export function createSchematicScene(graph, options = {}) {
     ? getSchematicPaintBounds(graph, wireItems, { ...options, getNodePaintBounds: readNodePaintBounds || undefined, readWirePaintBounds })
     : getScenePresentationBounds({ width: graph.width || 640, height: graph.height || 420 });
   const ariaLabel = `${String(graph.moduleDisplayName || "Diagram")} schematic`;
-  const background = options.background;
-  const describeNode = readNodePaintBounds
-    ? node => ({ ...options.createDisplayNode(node), paintBounds: readNodePaintBounds(node), readSymbolSpec: () => options.createNodePrimitive(node) })
-    : node => ({ ...options.createDisplayNode(node), readSymbolSpec: () => options.createNodePrimitive(node) });
-  const describeWire = readWirePaintBounds ? edge => {
-    const wire = displayWire(edge, crossingByEdge.get(edge.id), edgePrimitive);
-    wire.paintBounds = readWirePaintBounds(edge);
-    return wire;
-  } : edge => displayWire(edge, crossingByEdge.get(edge.id), edgePrimitive);
+  const data = { bounds, ariaLabel, domainId: options.domainId, layoutProvider: graph.layoutProvider,
+    background: options.background, wireCrossingStyle: options.wireCrossingStyle, nodes: graph.nodes, wireItems };
+  return { data, crossingByEdge, readJunctionPath, getJunctionRadius, readNodePaintBounds, readWirePaintBounds };
+}
+
+function bindSchematicScene(data, { nodePrimitive, edgePrimitive, describeNode, describeWire }) {
+  const { bounds, ariaLabel, background, layoutProvider, nodes, wireItems, spatialGeometry } = data;
+  let display = describeNode && { ...data, describeWire, describeNode };
   let displayScene;
-  const readDisplayScene = options.createDisplayNode && (() => displayScene ??= createDisplayScene({
-    bounds, ariaLabel, domainId: options.domainId, layoutProvider: graph.layoutProvider, background,
-    wireCrossingStyle: options.wireCrossingStyle,
-    nodes: graph.nodes, wireItems,
-    describeNode, describeWire
-  }));
+  function install(scene) {
+    if (displayScene) return displayScene;
+    if (spatialGeometry) restoreSceneSpatialIndex(scene, spatialGeometry);
+    displayScene = scene;
+    // Drop the input descriptors once the frozen records own their fields.
+    display = null;
+    return scene;
+  }
+  function* prepareDisplay() {
+    if (displayScene) return displayScene;
+    return install(yield* prepareDisplayScene(display));
+  }
   return createSvgScene({
     kind: SVG_SCENE_CONTRACT,
     bounds, ariaLabel, ...(background?.length && { background }),
-    compositedOverview: graph.layoutProvider === "native-layered",
+    compositedOverview: layoutProvider === "native-layered",
     edgeCount: wireItems.length,
-    nodeCount: graph.nodes.length,
+    nodeCount: nodes.length,
     readEdges: (start, end) => renderRange(wireItems, start, end, edgePrimitive),
-    readNodes: (start, end) => renderRange(graph.nodes, start, end, options.createNodePrimitive),
-    ...(readDisplayScene && { readDisplayScene })
+    readNodes: (start, end) => renderRange(nodes, start, end, nodePrimitive),
+    ...(display && { readDisplayScene: () => displayScene ?? install(createDisplayScene(display)) }),
+    ...(spatialGeometry && { prepareDisplayScene: prepareDisplay })
   });
 }
 
@@ -160,8 +235,8 @@ function createEdgePrimitive(edge, crossings, junctionPath, getJunctionRadius) {
     svgElement("path", { class: "wire-hit-area", d: path, "pointer-events": "stroke" }),
     svgElement("path", { class: "wire", d: paintPath, ...(edge.paintPoints ? { "pointer-events": "none" } : {}) }),
     ...crossings.flatMap(createWireBridgePrimitives),
-    ...(edge.junctions || []).map((point) => svgElement("circle", {
-      class: "wire-junction", cx: round(point.x), cy: round(point.y), r: getJunctionRadius(edge, point),
+    ...(edge.junctions || []).map((point, index) => svgElement("circle", {
+      class: "wire-junction", cx: round(point.x), cy: round(point.y), r: getJunctionRadius(edge, point, index),
       "data-wire-hit-net": edge.routeSelectionNet
     }))
   ];

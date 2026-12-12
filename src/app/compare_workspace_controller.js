@@ -22,7 +22,7 @@ import { createViewTransition } from "../application/view_transition.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCompareWorkspaceController({ state, elements, services, activity, presentation: workspacePresentation,
+export function createCompareWorkspaceController({ state, elements, services, activity, compute, presentation: workspacePresentation,
   readCompareSource = () => ({ document: state.document, modules: state.design?.modules || [], sourceIdentity: state.sourceIdentity }),
   analyzeCompare, onCompareCommitted = () => {}, onExit = () => {},
   readWorkspaceIdentity = providerId => createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), providerId) }) {
@@ -158,6 +158,7 @@ export function createCompareWorkspaceController({ state, elements, services, ac
       : services.compareViewSessions.readState(side)]));
     const workspaceIdentity = readWorkspaceIdentity(compareLayoutProvider.id);
     const proposed = prepareComparePresentation({ candidate,
+      canRefresh: side => !compute?.supports({ module: side === "left" ? leftModule : rightModule, layoutProvider: compareLayoutProvider }),
       currentPolicies: Object.fromEntries(sides.map(side => [side, sideStates[side].presentationPolicy])),
       reusableWorkspace: candidate && state.compare.workspaceIdentity === workspaceIdentity ? state.compare : null });
     const jobContexts = {};
@@ -228,13 +229,13 @@ export function createCompareWorkspaceController({ state, elements, services, ac
       const failures = { ...renderOptions, side, jobContext: jobContexts[side] };
       if (!isCurrent() || readErrorField(error, "name") === "AbortError") options.onCancelled();
       else if (options.commitPath || navigation || overview) options.onFailed(error);
-      else if (stage === "render" || (candidate || view) && scene) {
+      else if (stage === "render" || scene) {
         reportWorkspaceRenderFailure(error, { ...presentationFailureContext(failures, state, compareLayoutProvider.id),
           view: "compare", leftModule: leftModule.name, rightModule: rightModule.name }, services, options.onFailed);
       } else services.handleLayoutFailure(error, failures);
     }
     try {
-      const prepared = proposed.fullGraphs ? { fullGraphs: proposed.fullGraphs } : prepareCompareWorkspace(workspaceOptions);
+      const prepared = proposed.fullGraphs ? { fullGraphs: proposed.fullGraphs } : prepareCompareWorkspace(workspaceOptions, compute);
       pinStep?.prepare(prepared, state.compare, services.compareViewSessions);
       overviewStep.prepare(prepared);
       const projectInputs = () => {
@@ -243,10 +244,13 @@ export function createCompareWorkspaceController({ state, elements, services, ac
         services.compareViewSessions.importQuery(view ? workspaceOptions : query, prepared.workspaceInputs);
         for (const side of ["left", "right"]) services.compareViewSessions.refreshNavigation(side);
       };
-      if (!staged && !workspacePresentation) projectInputs();
+      const deferInputs = staged || workspacePresentation || prepared.workerQueries;
+      if (!deferInputs) projectInputs();
       const buildSide = (side, context) => buildCompareSideWorkspace({
         ...workspaceOptions,
         side,
+        compute,
+        compareQuery: prepared.workerQueries?.[side],
         module: side === "left" ? leftModule : rightModule,
         fullGraph: prepared.fullGraphs[side],
         workspaceInput: prepared.workspaceInputs[side],
@@ -277,7 +281,7 @@ export function createCompareWorkspaceController({ state, elements, services, ac
         });
         navigationCommitted = Boolean(pinStep);
         overview?.commit();
-        if (staged || workspacePresentation) { options.commitPath?.(); candidate?.commit(); projectInputs(); }
+        if (deferInputs) { options.commitPath?.(); candidate?.commit(); projectInputs(); }
         commitCompareWorkspace(value, leftModule, rightModule, { ...renderOptions, alreadyMounted: Boolean(presentation?.install) });
       };
       return services.workspaceExecution.execute({

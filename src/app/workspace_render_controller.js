@@ -3,7 +3,7 @@ import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { prepareWorkspaceCandidate, renderSearchFirstPlaceholder } from "./workspace_candidate_render.js";
 import { createSingleWorkspaceInput } from "./workspace_inputs.js";
-import { buildModuleFullGraph, buildModuleWorkspace, refreshWorkspaceScene } from "./moduleWorkspace.js";
+import { buildModuleWorkspace, refreshWorkspaceScene } from "./moduleWorkspace.js";
 import { cancelSchematicRender, renderSvgSceneIntoMount } from "../render/progressiveSvgRenderer.js";
 import { listLayoutProviders, getLayoutProvider } from "../layout/layoutProvider.js";
 import { escapeAttr, escapeHtml } from "../ui/html.js";
@@ -20,7 +20,7 @@ import { fitViewport } from "./view_query_candidate.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createWorkspaceRenderController({ state, elements, services, mounted, presentation, activity }) {
+export function createWorkspaceRenderController({ state, elements, services, mounted, presentation, activity, compute }) {
   const reportTiming = createTimingMatchReporter();
   const reportCells = createCellRecognitionReporter();
   const log = (...entry) => writeProcessLogSafely(services.logProcess, ...entry);
@@ -72,7 +72,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       ? { fullGraph: state.fullGraph, autoGraph: state.autoGraph, graph: state.graph } : null;
     const sceneFailures = new Set();
     if (candidate) workspaceOptions.presentationPolicy = candidate.presentationPolicy;
-    if (candidate || view) workspaceOptions.onSceneFailure = error => sceneFailures.add(error);
+    workspaceOptions.onSceneFailure = error => sceneFailures.add(error);
     let navigationCommitted = false;
     let camera, committed = false;
     const transition = view && createViewTransition({ signal: options.signal, isCurrent: view.isCurrent,
@@ -102,11 +102,12 @@ export function createWorkspaceRenderController({ state, elements, services, mou
         kind: "single-workspace",
         run: (context, previousArtifact) => {
           jobContext = context;
-          const refreshed = reusable && refreshWorkspaceScene({ ...previousArtifact, ...reusable }, previousPolicy,
+          const refreshed = reusable && !compute?.supports(workspaceOptions) && refreshWorkspaceScene({ ...previousArtifact, ...reusable }, previousPolicy,
             candidate.presentationPolicy, workspaceOptions.onSceneFailure);
           if (refreshed) return refreshed;
-          const input = navigation ? navigation.prepareInput(workspaceOptions, buildModuleFullGraph) : workspaceOptions;
-          const workspace = buildModuleWorkspace({ ...input, signal: context.signal, jobId: context.jobId, onProgress: context.reportProgress });
+          const input = navigation ? navigation.prepareInput(workspaceOptions) : workspaceOptions;
+          const run = compute?.supports(input) ? compute.build : buildModuleWorkspace;
+          const workspace = run({ ...input, signal: context.signal, jobId: context.jobId, onProgress: context.reportProgress });
           if (!options.prepareWorkspace) return workspace;
           const prepare = value => options.prepareWorkspace(value, workspaceOptions.presentationPolicy);
           return isPromise(workspace) ? workspace.then(prepare) : prepare(workspace);
@@ -194,10 +195,44 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     services.persistSession();
   }
 
-  async function renderGraphMount(mount, graph, renderOptions = {}) {
-    if (renderOptions.adjusted) renderOptions = services.bindViewHistoryCallbacks(renderOptions, "onMounted");
+  function renderGraphMount(mount, graph, renderOptions = {}) {
     const request = services.renderGeneration.current();
+    if (renderOptions.adjusted) return mountAdjustedGraph(mount, graph, renderOptions, request);
+    return mountPreparedGraph(mount, graph, renderOptions, request);
+  }
+
+  async function mountAdjustedGraph(mount, graph, renderOptions, request) {
+    // Bind before dispatching compute. The command receipt and history scope
+    // would otherwise be lost across the first Worker await.
+    renderOptions = services.bindViewHistoryCallbacks(renderOptions, "onMounted");
     const isCurrent = () => request.isCurrent() && !renderOptions.signal?.aborted && renderOptions.isCurrent?.() !== false;
+    let publishing = false;
+    const cancelled = () => {
+      renderOptions.onCancelled?.();
+      return { cancelled: true };
+    };
+    try {
+      if (!isCurrent()) return cancelled();
+      if (renderOptions.prepareAdjusted) {
+        const adjusted = await renderOptions.prepareAdjusted(request.signal);
+        if (!isCurrent()) return cancelled();
+        graph = adjusted.graph;
+        renderOptions = { ...renderOptions, scene: adjusted.scene };
+      }
+      const result = await mountPreparedGraph(mount, graph, { ...renderOptions, onMounted() {
+        publishing = true;
+        renderOptions.onMounted?.();
+      } }, request, isCurrent);
+      return result?.cancelled ? cancelled() : result;
+    } catch (error) {
+      if (!publishing && (!isCurrent() || readErrorField(error, "name") === "AbortError")) return cancelled();
+      renderOptions.onFailed?.(error);
+      throw error;
+    }
+  }
+
+  async function mountPreparedGraph(mount, graph, renderOptions, request,
+    isCurrent = () => request.isCurrent() && !renderOptions.signal?.aborted && renderOptions.isCurrent?.() !== false) {
     const staged = presentation && (renderOptions.adjusted || presentation.shouldStage(mount, { graph, scene: renderOptions.scene }));
     const camera = !renderOptions.alreadyMounted && !staged
       ? presentation?.prepareViewport?.(mount, { graph, scene: renderOptions.scene }) : null;

@@ -107,15 +107,24 @@ export function createStateCommandsController({ state, elements, services }) {
     services.recordViewHistory();
   }
 
-  function updateSingleOverrides(update) {
-    const current = services.singleViewSession.readState().overrides;
+  function editOverrides(current, update, publish) {
     const overrides = {
       nodePositions: new Map(current?.nodePositions || []),
       nodeSizes: new Map(current?.nodeSizes || []),
       graphOverrides: cloneGraphOverrides(current?.graphOverrides)
     };
-    update(overrides);
-    setSingleOverrides(overrides);
+    // Inspector edits require a fresh layout. Keep the new overrides private
+    // until its candidate is installed, just like positioned drag updates.
+    if (typeof update === "function") {
+      update(overrides);
+      return publish(overrides);
+    }
+    update.edit(overrides);
+    return update.stage(overrides, () => publish(overrides));
+  }
+
+  function updateSingleOverrides(update) {
+    return editOverrides(services.singleViewSession.readState().overrides, update, setSingleOverrides);
   }
 
   function setCompareOverrides(side, overrides) {
@@ -129,14 +138,8 @@ export function createStateCommandsController({ state, elements, services }) {
   }
 
   function updateCompareOverrides(side, update) {
-    const current = services.compareViewSessions.readState(side).overrides;
-    const overrides = {
-      nodePositions: new Map(current?.nodePositions || []),
-      nodeSizes: new Map(current?.nodeSizes || []),
-      graphOverrides: cloneGraphOverrides(current?.graphOverrides)
-    };
-    update(overrides);
-    setCompareOverrides(side, overrides);
+    return editOverrides(services.compareViewSessions.readState(side).overrides, update,
+      overrides => setCompareOverrides(side, overrides));
   }
 
   return Object.freeze({ applyTransform, setSingleTransform, setSingleLayoutPolicy, setSingleViewMode, setSingleFocusedDepths, replaceSingleFocusedRoots, setSingleOverrides, updateSingleOverrides, setCompareOverrides, updateCompareOverrides });

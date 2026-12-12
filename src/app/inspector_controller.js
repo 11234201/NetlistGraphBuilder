@@ -324,10 +324,17 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function rerenderPreservingView(selectedNodeId, options = {}) {
+    const select = () => {
+      services.setSelectedNode(selectedNodeId, undefined, retainedSingleNodeSelection(
+        services.singleViewSession, state.fullGraph, state.graph, selectedNodeId));
+      services.applyTransform();
+    };
+    if (options.viewCandidate) return services.renderCurrentModuleGraph({ ...options, onRendered(graph) {
+      select();
+      options.onRendered?.(graph);
+    } });
     services.renderCurrentModuleGraph(options);
-    services.setSelectedNode(selectedNodeId, undefined, retainedSingleNodeSelection(
-      services.singleViewSession, state.fullGraph, state.graph, selectedNodeId));
-    services.applyTransform();
+    select();
   }
 
   return Object.freeze({ ...adjustActions, renderStats, signed, formatGateKinds, applyCompareHighlights, refreshCompareSelection, selectCompareObject, clearCompareSelection, compareObjectExists, renderCompareSelection, bindCompareSelectionControls, focusCompareSelection, renderSelection, renderNetSelection, currentHierarchyInspectionContext, renderDiagnostics, bindSelectionControls, updateTimingBadgePosition, updateTimingBadgeChoice, rerenderPreservingView });

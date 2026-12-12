@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  assembleCompareWorkspace,
   buildCompareSideWorkspace,
   buildCompareWorkspace,
+  buildWorkerCompareSide,
   prepareCompareWorkspace
 } from "../../src/app/compareWorkspace.js";
+import { createWorkspaceArtifactCache } from "../../src/app/workspaceArtifactCache.js";
 import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { parseTimingLog } from "../../src/timing/timingParser.js";
@@ -180,4 +183,56 @@ test("compare sides expose independent prepared workspace boundaries", async () 
   assert.ok(left.graph.nodes.length > 0);
   assert.ok(right.graph.nodes.length > 0);
   assert.deepEqual(statuses, ["left:loading", "left:ready", "right:loading", "right:ready"]);
+});
+
+test("Compare Worker queries preserve aligned ports, document caches, side timing and in-process results", async () => {
+  const [leftModule] = parseVerilog("module top(input z,output y);wire n;BUF l(.A(z),.Y(n));BUF m(.A(n),.Y(y));endmodule").modules;
+  const [rightModule] = parseVerilog("module top(input a,output y);INV r(.A(a),.Y(y));endmodule").modules;
+  const left = { documentId: "A", sourceRevision: 7 }, right = { documentId: "B", sourceRevision: 8 };
+  const shared = parseTimingLog("@module top\npoint at rt slack\ny 1 2 1");
+  const cache = createWorkspaceArtifactCache(), requests = [];
+  const options = {
+    leftModule, rightModule, layoutProvider: getLayoutProvider(), sideDocuments: { left, right },
+    sideModuleLibraries: { left: [leftModule], right: [rightModule] },
+    artifactIdentity: { documentId: "single", sourceRevision: 1 }, sideArtifactIdentities: { left, right },
+    timing: shared, independentTiming: true, sideTiming: { left: null, right: shared },
+    occurrenceContexts: { left: { rootModuleName: "root", occurrencePath: ["u0"] } },
+    nodeSizes: { right: new Map([["cell:r", { width: 210, height: 90 }]]) },
+    outputName: "y", coneDepth: 2
+  };
+  const compute = {
+    supports: () => true,
+    build(input) {
+      requests.push(input);
+      return buildWorkerCompareSide({ ...input, compareQuery: structuredClone(input.compareQuery), artifactCache: cache });
+    }
+  };
+  const run = async options => {
+    const prepared = prepareCompareWorkspace(options, compute);
+    assert.deepEqual(prepared.fullGraphs, {});
+    const results = await Promise.all(["left", "right"].map(async side => ({ artifact: { value: await buildCompareSideWorkspace({
+      ...options, side, module: options[side + "Module"], compute, compareQuery: prepared.workerQueries[side]
+    }) } })));
+    const workspace = assembleCompareWorkspace({ prepared, results, leftModule, rightModule });
+    assert.deepEqual(prepared.workspaceInputs, prepareCompareWorkspace(options).workspaceInputs);
+    return workspace;
+  };
+  const value = await run(options), baseline = await buildCompareWorkspace(options);
+  assert.deepEqual(value.graphs, baseline.graphs);
+  assert.deepEqual(value.analysis, baseline.analysis);
+  assert.deepEqual(requests.map(input => input.document.documentId), ["A", "B"]);
+  assert.deepEqual(requests.map(input => input.artifactIdentity.sessionId), ["compare:left", "compare:right"]);
+  assert.deepEqual(requests[0].compareQuery.ports, ["a", "z", "y"]);
+  assert.equal(requests[0].moduleLibrary[0], leftModule);
+  assert.equal(requests[0].timing, null);
+  assert.equal(requests[1].timing, shared);
+  assert.deepEqual(requests[0].occurrencePath, ["u0"]);
+  assert.equal(cache.clearDocument("single"), 0);
+  assert.ok(cache.clearDocument("A") >= 2);
+  const repeated = await run({ ...options, outputName: null, searchFirstThreshold: 1 });
+  assert.notEqual(repeated.fullGraphs.left, value.fullGraphs.left);
+  assert.equal(repeated.fullGraphs.right, value.fullGraphs.right);
+  assert.equal(repeated.graphs.left.view.mode, "search-first");
+  const focused = await run({ ...options, focusedRootNodeIds: { left: ["cell:l"] } });
+  assert.equal(focused.graphs.left.view.rootNodeId, "cell:l");
 });

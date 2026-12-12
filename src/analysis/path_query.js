@@ -1,5 +1,30 @@
 import { normalizeShowPath, pathError, SHOW_PATH_POLICY } from "../contracts/show_path.js";
 
+const distanceInputs = new WeakMap();
+
+export function createStartDistanceReader(input) {
+  const read = id => input?.members.has(id)
+    ? distancesFromStarts(input.nodes, input.order, input.members, [id]) : new Map();
+  distanceInputs.set(read, input);
+  return read;
+}
+
+// Keep only the selected vertices and arcs. Encoding this once preserves
+// lazy per-source reports without transferring closures or a distance matrix.
+export function pathDistanceData(read) {
+  const input = distanceInputs.get(read);
+  if (!input) return null;
+  const { members, order } = input;
+  const nodes = new Map();
+  for (const id of members) {
+    const node = input.nodes.get(id);
+    nodes.set(id, { cost: node.cost,
+      outgoing: node.outgoing.filter(arc => members.has(arc.target)).map(({ target }) => ({ target })),
+      incoming: node.incoming.filter(arc => members.has(arc.source)).map(({ source }) => ({ source })) });
+  }
+  return { nodes, order, members };
+}
+
 // Both adapters expose pin-accurate vertices and real wires. Internal gate
 // arcs have no wire ID. Exactly one vertex on a gate traversal carries cost.
 export function createPathIndex(vertices, arcs, endpoints, cuts = [], { cycleReason = "combinational-cycle" } = {}) {
@@ -162,10 +187,7 @@ export function createPathIndex(vertices, arcs, endpoints, cuts = [], { cycleRea
       levels: new Map(orderedIds.filter((id) => members.has(id) && nodes.get(id).displayId).map((id) => [id, row({ id }, relative)])),
       // One source at a time, including automatically discovered sources.
       // Never materialize a sources-by-nodes distance matrix.
-      fromStart(id) {
-        if (!members.has(id)) return new Map();
-        return distancesFromStarts(nodes, order, members, [id]);
-      }
+      fromStart: createStartDistanceReader({ nodes, order, members })
     };
   }
 }

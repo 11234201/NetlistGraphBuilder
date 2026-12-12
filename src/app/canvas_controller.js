@@ -4,15 +4,14 @@ import { findReferencedModule } from "./moduleNavigation.js";
 import { findModuleOccurrences, buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { startCanvasNodeDrag } from "../ui/canvas_node_drag_controller.js";
 import { getViewportHost } from "../ui/viewport_host.js";
-import { buildAdjustedView } from "../application/adjusted_view.js";
-import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
+import { mountAdjustedView } from "./adjusted_canvas.js";
 import { hasHierarchyPinTargets, hasHierarchyImplementation } from "../domains/netlist/netlist_presentation_policy.js";
-import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCanvasController({ state, elements, services, navigatePin, scheduleAdjustedDrag, debugEditing = DISABLED_DEBUG_EDITING }) {
+export function createCanvasController({ state, elements, services, navigatePin, scheduleAdjustedDrag, activity, compute,
+  debugEditing = DISABLED_DEBUG_EDITING }) {
   function handleWheel(event) {
     if (state.compare.active) {
       services.handleCompareWheel(event);
@@ -143,6 +142,7 @@ export function createCanvasController({ state, elements, services, navigatePin,
       return;
     }
 
+    debugEditing.cancelPending("superseded");
     services.setSelectedNode(nodeId, false);
     let draggedPosition = state.nodePositions.get(nodeId);
     startCanvasNodeDrag({
@@ -165,15 +165,15 @@ export function createCanvasController({ state, elements, services, navigatePin,
       },
       onCommit({ preview }) {
         services.setStatus(`Rerouting ${node.label}…`);
-        scheduleAdjustedDrag({ target: elements.mount, graph, preview,
+        scheduleAdjustedDrag({ target: elements.mount, graph, nodeId, preview,
           isCurrent: () => state.graph === graph && !state.compare.active,
-          commit: isCurrent => commitNodeDrag(nodeId, { position: draggedPosition, isCurrent })
+          commit: (isCurrent, signal) => commitNodeDrag(nodeId, { position: draggedPosition, isCurrent, signal })
         });
       }
     });
   }
 
-  async function commitNodeDrag(nodeId, { position, isCurrent } = {}) {
+  async function commitNodeDrag(nodeId, { position, isCurrent, ...renderOptions } = {}) {
     const canEdit = debugEditing.capture(() => state.calibrationMode);
     if (!canEdit()) return { cancelled: true };
     if (!state.autoGraph) {
@@ -181,18 +181,14 @@ export function createCanvasController({ state, elements, services, navigatePin,
       return;
     }
     const source = state.graph;
-    const adjusted = buildAdjustedView(state.autoGraph, {
-      nodePositions: position ? new Map(state.nodePositions).set(nodeId, position) : state.nodePositions,
-      nodeSizes: state.nodeSizes,
-      layoutPolicy: state.layoutPolicy,
-      applyOverrides: applyWorkspaceOverrides,
-      createScene: (graph) => createNetlistScene(graph, { presentationPolicy: state.presentationPolicy })
-    });
-    const result = await services.renderGraphMount(elements.mount, adjusted.graph, { scene: adjusted.scene, adjusted: true,
+    const result = await mountAdjustedView({ activity, compute, target: elements.mount,
+      nodeId, position, autoGraph: state.autoGraph, editSignal: debugEditing.signal,
+      nodePositions: state.nodePositions, nodeSizes: state.nodeSizes, layoutPolicy: state.layoutPolicy,
+      presentationPolicy: state.presentationPolicy, renderGraphMount: services.renderGraphMount, renderOptions,
       isCurrent: () => canEdit() && !state.compare.active && state.graph === source && isCurrent?.() !== false,
-      onMounted() {
-        state.graph = adjusted.graph;
-        state.scene = adjusted.scene;
+      commit({ graph, scene }) {
+        state.graph = graph;
+        state.scene = scene;
         if (position) services.updateSingleOverrides((overrides) => overrides.nodePositions.set(nodeId, position));
       }
     });

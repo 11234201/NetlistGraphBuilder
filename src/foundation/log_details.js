@@ -2,7 +2,7 @@
 // carries cyclic objects, hostile getters, BigInts or a large provider report.
 export const LOG_DETAIL_LIMITS = Object.freeze({ depth: 6, items: 32, nodes: 256, text: 4096, characters: 16384 });
 const SENSITIVE_KEY = /(?:token|secret|password|source|netlist|timingText|rawText|configText)/i;
-const ERROR_FIELDS = ["name", "message", "stack", "code", "diagnostic", "diagnostics", "cause", "errors", "span", "line", "column"];
+const ERROR_FIELDS = ["name", "message", "stack", "code", "diagnostic", "diagnostics", "cause", "errors", "span", "line", "column", "pathContext"];
 const diagnosticSnapshots = new WeakMap();
 
 // Transport parsers can retain an original exception whose native message quotes
