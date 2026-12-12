@@ -7,6 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { closeBrowserTestResources, withBrowserTestTimeout } from "../../../../tests/e2e/browser_test_session.mjs";
+import { createBrowserRpcObserver, isSuccessfulRpcObservation } from "./browser_rpc_observer.mjs";
 
 async function until(read, label, timeout = 30000) {
   const deadline = Date.now() + timeout;
@@ -61,7 +62,25 @@ export async function browserEvidence({ root, output, url, secret, command, from
   });
   void started.catch(() => {});
   const evidence = { stages: [], timingAvailable: false, crossHierarchyTrace: "explicit opaque boundaries; no internal host traversal" };
-  const rpc = [], sourceFiles = [], pageErrors = [];
+  const observer = createBrowserRpcObserver({ sanitize });
+  const rpc = observer.rows, sourceFiles = [], pageErrors = [], successfulScopes = [];
+  let responseListener, requestFailedListener;
+  function stopObserving() { if (responseListener) page?.off("response", responseListener); observer.stop(); }
+  async function finishObserving() {
+    stopObserving();
+    try { await withBrowserTestTimeout(() => observer.drain(), 10000, "Provider RPC observation drain"); }
+    catch (error) { observer.reportFailure(error, {}, "provider.observer-drain"); throw error; }
+  }
+  async function observeSuccessfulScope(current, label) {
+    const source = current.providerScope;
+    assert.ok(source && typeof source.designId === "string");
+    assert.equal(source.sourceRevision, current.sourceRevision); assert.equal(source.moduleName, current.moduleName);
+    // The loader preloads definition graphs at occurrencePath=[]; the current
+    // UI occurrence is checked separately instead of inventing a scoped RPC.
+    const scope = { method: "design.getModuleGraph", designId: source.designId, moduleName: source.moduleName, revision: source.sourceRevision };
+    await until(() => observer.hasSuccessful(scope), label);
+    successfulScopes.push(scope);
+  }
   try {
     const ready = await withBrowserTestTimeout(() => started, 30000, "Provider browser startup");
     pair = new URLSearchParams(new URL(ready.pairUrl).hash.slice(1)).get("ngb");
@@ -85,17 +104,10 @@ export async function browserEvidence({ root, output, url, secret, command, from
     page.setDefaultTimeout(20000);
     page.on("pageerror", error => pageErrors.push(error.message));
     page.on("request", req => { if (/\.(?:v|sv|rpt|sdc)(?:[?#]|$)/i.test(req.url())) sourceFiles.push(new URL(req.url()).pathname); });
-    page.on("response", response => {
-      if (!new URL(response.url()).pathname.endsWith("/api/provider/rpc")) return;
-      void (async () => {
-        try {
-          const dto = await response.json(), sent = response.request().postDataJSON();
-          rpc.push({ method: sent.method, revision: sent.params?.revision, moduleName: sent.params?.moduleName,
-            parentOccurrencePath: sent.params?.parentOccurrencePath, code: dto.error?.data?.code,
-            rpcCode: dto.error?.code, httpStatus: response.status() });
-        } catch { /* A cancelled transport is verified through the UI outcome. */ }
-      })();
-    });
+    responseListener = response => { void observer.observe(response); };
+    requestFailedListener = request => observer.observeRequestFailed(request);
+    page.on("response", responseListener);
+    page.on("requestfailed", requestFailedListener);
     async function settled(ids = ["schematicMount"]) {
       await page.waitForFunction(ids => ids.every(id => {
         const info = document.getElementById(id)?.__ngbViewportInspect?.();
@@ -169,18 +181,27 @@ export async function browserEvidence({ root, output, url, secret, command, from
     const displayed = await uiCommand("design", "info");
     await uiCommand("display", "renderer", "svg"); await settled();
     assert.equal(displayed.moduleName, "adapter_top");
+    await page.waitForFunction(() => /^Ready\b/.test(document.querySelector("#statusBar")?.textContent.trim()));
+    await observeSuccessfulScope(displayed, "Actual current root module graph");
+    assert.equal(displayed.providerScope.rootModuleName, "adapter_top"); assert.deepEqual(displayed.providerScope.occurrencePath, []);
     assert.ok(await page.locator('input[type="file"]').evaluateAll(inputs => inputs.every(input => !input.files?.length)));
     assert.equal(rpc.filter(row => row.method === "design.getHierarchy").length, 0, "Provider hierarchy is lazy before expansion");
     await page.locator("#hierarchyTab").click();
     if (!await page.locator("#moduleHierarchyMenu").evaluate(menu => menu.open)) await page.locator("#moduleHierarchySummary").click();
     await page.getByRole("button", { name: "Expand adapter_top", exact: true }).click();
-    await until(() => rpc.some(row => row.method === "design.getHierarchy" && row.parentOccurrencePath?.length === 0), "Actual hierarchy RPC");
+    await until(() => rpc.some(row => isSuccessfulRpcObservation(row, { method: "design.getHierarchy", designId: displayed.providerScope.designId, revision: displayed.sourceRevision }) &&
+      row.parentOccurrencePath?.length === 0), "Actual hierarchy RPC");
     await page.locator('[data-module-hierarchy-path="u_left"]').waitFor();
     // Load the parameter-specialized definition through the normal lazy tree
     // before exercising pin navigation against its real formal port metadata.
     await page.locator('[data-module-hierarchy-path="u_left"]').click();
     await page.waitForFunction(() => /@ u_left$/.test(document.querySelector("#moduleHierarchyCurrent")?.textContent.trim())); await settled();
-    await until(() => rpc.some(row => row.method === "design.getModuleGraph" && row.moduleName?.startsWith("$paramod\\")), "Lazy specialized module graph");
+    await page.waitForFunction(() => /^Ready\b/.test(document.querySelector("#statusBar")?.textContent.trim()));
+    const specialized = await uiCommand("design", "info");
+    assert.ok(specialized.moduleName.startsWith("$paramod\\"));
+    assert.equal(specialized.sourceRevision, displayed.sourceRevision);
+    await observeSuccessfulScope(specialized, "Lazy specialized module graph");
+    assert.equal(specialized.providerScope.rootModuleName, "adapter_top"); assert.deepEqual(specialized.providerScope.occurrencePath, ["u_left"]);
     if (!await page.locator("#moduleHierarchyMenu").evaluate(menu => menu.open)) await page.locator("#moduleHierarchySummary").click();
     await page.locator('[data-module-hierarchy-path=""]').click();
     await page.waitForFunction(() => document.querySelector("#moduleHierarchyCurrent")?.textContent.trim() === "adapter_top"); await settled();
@@ -259,7 +280,8 @@ export async function browserEvidence({ root, output, url, secret, command, from
     }, "Real host write-busy window");
     const busyRpcStart = rpc.length;
     await dialog.locator("[data-snapshot-reload]").click();
-    await until(() => rpc.slice(busyRpcStart).some(row => row.method === "design.listRevisions" && row.code === "PROVIDER_BUSY"), "UI busy response");
+    await until(() => rpc.slice(busyRpcStart).some(row => row.bodyStatus === "decoded" && row.hasRpcError &&
+      row.httpStatus === 200 && row.method === "design.listRevisions" && row.code === "PROVIDER_BUSY"), "UI busy response");
     await ticket.finish(); await closeSnapshots(); await settled(["leftSchematicMount", "rightSchematicMount"]);
     assert.deepEqual(await mounts(), previous, "Busy catalogue read preserves the current Compare pair and camera");
     const busyDetails = await logDetails("provider.busy", busyLogStart);
@@ -273,7 +295,8 @@ export async function browserEvidence({ root, output, url, secret, command, from
     for (let index = 0; index < 9; ++index) await command("ngb_provider_publish -source-pass browser-retention");
     const staleRpcStart = rpc.length, staleLogStart = await page.locator("#processLogList li").count();
     await dialog.locator("[data-snapshot-compare]").click();
-    await until(() => rpc.slice(staleRpcStart).some(row => row.method === "design.getModuleGraph" && row.revision === fromRevision && row.code === "STALE_REVISION"), "Actual evicted historical RPC");
+    await until(() => rpc.slice(staleRpcStart).some(row => row.bodyStatus === "decoded" && row.hasRpcError && row.httpStatus === 200 &&
+      row.method === "design.getModuleGraph" && row.revision === fromRevision && row.code === "STALE_REVISION"), "Actual evicted historical RPC");
     await page.waitForFunction(() => document.querySelector('[aria-label="Live Snapshot Compare"]')?.getAttribute("aria-busy") === "false");
     assert.match(await dialog.locator("[data-snapshot-status]").innerText(), /failed.*[Pp]revious view retained/);
     await closeSnapshots(); await settled(["leftSchematicMount", "rightSchematicMount"]);
@@ -292,6 +315,9 @@ export async function browserEvidence({ root, output, url, secret, command, from
     await writeFile(join(directory, "process-log.jsonl"), jsonl);
     await page.screenshot({ path: join(directory, "failure_log_details.png") });
     evidence.stages.push({ name: "real busy and retention failures retain Compare and export original diagnostics", busy: true, stale: true, originalStacks: true, jsonlRows: logRows.length, secrets: 0 });
+    await finishObserving();
+    for (const scope of successfulScopes) assert.ok(observer.hasSuccessful(scope), "Settled graph evidence retains the exact successful scope");
+    evidence.successfulGraphScopes = successfulScopes;
     assert.deepEqual(pageErrors, []); assert.deepEqual(sourceFiles, []); assert.ok(!serverError.includes(secret));
     evidence.rpc = rpc; evidence.sourceFileRequests = 0; evidence.status = "passed";
   } catch (error) {
@@ -306,9 +332,19 @@ export async function browserEvidence({ root, output, url, secret, command, from
     evidence.failure = { name: error.name, message: sanitize(error.message), stack: sanitize(error.stack) };
     try { await page?.screenshot({ path: join(directory, "failure.png") }); } catch {}
   }
+  stopObserving();
   try { await closeBrowserTestResources({ browser, server }, 10000); }
   catch (error) { failure = failure ? new AggregateError([failure, error], "Browser acceptance and cleanup failed") : error; evidence.status = "failed"; }
-  await writeFile(join(directory, "acceptance.json"), JSON.stringify(evidence, null, 2));
+  observer.cancelPending(); await observer.drain();
+  if (requestFailedListener) page?.off("requestfailed", requestFailedListener);
+  try { await writeFile(join(directory, "observer-log.jsonl"), observer.toJsonLines()); }
+  catch (error) {
+    observer.reportFailure(error, {}, "provider.observer-log-export");
+    if (!failure) failure = error;
+    evidence.status = "failed";
+  }
+  evidence.observerLog = "observer-log.jsonl";
+  await writeFile(join(directory, "acceptance.json"), sanitize(JSON.stringify(evidence, null, 2)));
   if (failure) {
     // Keep the original exception as cause in memory, while the parent report
     // receives the same bounded, credential-free browser diagnostic.
