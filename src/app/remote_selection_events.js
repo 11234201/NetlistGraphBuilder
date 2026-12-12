@@ -9,19 +9,18 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
   const latest = new Map();
   const clear = () => { if (timer !== null) clock.clearTimeout(timer); timer = null; pending = null; ready = false; };
   const signature = session => JSON.stringify([session?.documentId, session?.unitId, session?.selectedObjectRef || null]);
-  const sourceKey = scope => JSON.stringify([scope.documentId, scope.sourceRevision, scope.providerScope]);
+  const sourceKey = scope => JSON.stringify([scope.documentId, scope.sourceRevision, scope.providerScope, scope.occurrence]);
   const scopeKey = scope => JSON.stringify([scope.documentId, scope.sourceRevision, scope.documentVersion, scope.activeSide,
     scope.sessionId, scope.moduleName, scope.occurrence, scope.pair, scope.providerScope]);
-  function report(error, scope, expectedKey = scopeKey(scope)) {
-    if (disposed || error?.name === "AbortError" || error?.code === "CANCELLED") return;
+  function report(error, scope, code, expectedKey = scopeKey(scope)) {
+    if (!enabled || disposed || error?.name === "AbortError" || error?.code === "CANCELLED") return;
     try { if (scope.documentId && scopeKey(context()) !== expectedKey) return; }
     catch { /* A failing context query must not mask its original exception. */ }
-    const key = expectedKey;
-    if (failedScope === key) return;
-    failedScope = key;
+    if (failedScope?.key === expectedKey && failedScope.code === code) return;
+    failedScope = { key: expectedKey, code };
     try { logProcess?.("warning", "navigation", errorMessage(error), {
-      operation: "workbench.events", code: "events.disconnected",
-      documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page, error
+      operation: "workbench.events", code,
+      documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page, side: scope.activeSide, error
     }); } catch { /* Diagnostics cannot interrupt selection. */ }
   }
   async function flush() {
@@ -35,8 +34,10 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
         try {
           if (scopeKey(context()) !== item.key) continue;
           await publish(item.event);
-          if (failedScope === item.key) failedScope = null;
-        } catch (error) { report(error, item.scope, item.key); }
+          if (latest.get(item.sessionId) === item.session && failedScope?.key === item.key) failedScope = null;
+        } catch (error) {
+          if (latest.get(item.sessionId) === item.session) report(error, item.scope, "events.disconnected", item.key);
+        }
       }
     } finally { inFlight = false; }
   }
@@ -47,11 +48,17 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
       return;
     }
     if (!enabled || disposed || signature(next) === signature(previous)) return;
+    // Supersede this session even if resolving the new source fails. A hidden
+    // session must not cancel the active side's pending publication.
+    if (pending?.sessionId === next.sessionId) clear();
     latest.set(next.sessionId, next);
     const sourceSide = next.sessionId === "compare:left" ? "left" : next.sessionId === "compare:right" ? "right" : null;
-    let committedSource, reference;
-    try { committedSource = sourceKey(context(sourceSide)); reference = readSelectionSource?.(next); }
-    catch (error) { report(error, {}); return; }
+    let origin, committedSource, reference, sourceFailure;
+    try {
+      origin = context(sourceSide);
+      committedSource = sourceKey(origin);
+      reference = readSelectionSource?.(next);
+    } catch (error) { sourceFailure = { error }; }
     // Legacy bridges finish projecting the same synchronous commit before the
     // active view is queried. No work occurs in a pointer/wheel handler.
     Promise.resolve().then(() => {
@@ -60,7 +67,7 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
       // Capture the source synchronously with the session notification. A
       // later legacy projection may finish selection state, but may never
       // relabel an old selection with a different root/snapshot identity.
-      if (sourceKey(scope) !== committedSource) return;
+      if (committedSource && sourceKey(scope) !== committedSource) return;
       if (next.documentId !== scope.documentId) return;
       const side = next.sessionId === "compare:left" ? "A" : next.sessionId === "compare:right" ? "B" : null;
       if (scope.mode === "Compare" ? !side || side !== scope.activeSide : Boolean(side)) return;
@@ -69,8 +76,12 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
       const unitId = scope.mode === "AIG" ? scope.unitId :
         scope.mode === "Compare" ? scope.pair?.[side === "A" ? 0 : 1] : scope.moduleName;
       if (unitId && next.unitId !== unitId) return;
+      if (sourceFailure) {
+        report(sourceFailure.error, scope, "events.selection-source-failed");
+        return;
+      }
       clear();
-      pending = { scope, key: scopeKey(scope), sessionId: next.sessionId, event: { topic: "selection",
+      pending = { scope, key: scopeKey(scope), session: next, sessionId: next.sessionId, event: { topic: "selection",
         side, documentRevision: scope.sourceRevision, objectRef: next.selectedObjectRef || null,
         occurrencePath: next.selectedObjectRef?.occurrencePath || scope.providerScope?.occurrencePath || next.occurrencePath || [],
         ...(scope.providerScope && { sourceScope: { ...scope.providerScope, documentId: scope.documentId,
@@ -78,10 +89,17 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
           occurrencePath: [...(next.selectedObjectRef?.occurrencePath || scope.providerScope.occurrencePath)],
           ...(readSelectionSource && next.selectedObjectRef ? { reference: reference || null } : {}) } }) } };
       timer = clock.setTimeout(() => { void flush(); }, 80);
-    }).catch(error => report(error, {}));
+    }).catch(error => {
+      if (latest.get(next.sessionId) === next) {
+        report(sourceFailure ? sourceFailure.error : error, origin || { documentId: next.documentId }, "events.selection-source-failed");
+      }
+    });
   });
   return Object.freeze({
-    setSubscribed(value) { enabled = value === true; if (!enabled) clear(); },
+    setSubscribed(value) {
+      enabled = value === true;
+      if (!enabled) { clear(); latest.clear(); failedScope = null; }
+    },
     dispose() { disposed = true; enabled = false; clear(); latest.clear(); unsubscribe?.(); }
   });
 }

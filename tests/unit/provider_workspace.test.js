@@ -68,6 +68,13 @@ test("qualified scalar source facts do not strip a real canonical backslash or r
   const scalar = providerFocusedObjectRef(module, graph, { kind: "net", localId: "\\\\a[3:0]" });
   assert.equal(scalar.canonicalId, "a[3:0]"); assert.equal(scalar.signalSpan, null); assert.equal(scalar.escaped, true);
   assert.equal(providerFocusedObjectRef(module, graph, { kind: "net", localId: "\\a[3:0]" }).canonicalId, "\\a[3:0]");
+  for (const key of [{ kind: "net", localId: "a[3:0]" }, "net:a[3:0]"]) {
+    const vector = providerFocusedObjectRef(module, graph, key);
+    assert.equal(vector.canonicalId, "a");
+    assert.deepEqual(vector.signalSpan, { signalId: "a", left: 3, right: 0 });
+  }
+  const declared = providerFocusedObjectRef(module, graph, { kind: "net", canonicalId: "a[3:0]" });
+  assert.equal(declared.canonicalId, "a[3:0]"); assert.equal(declared.signalSpan, null);
   assert.deepEqual(providerFocusedObjectRef(module, graph, { kind: "net", localId: "a", signalSpan: { signalId: "a", left: 3, right: 0 } }).signalSpan,
     { signalId: "a", left: 3, right: 0 });
   assert.throws(() => providerFocusedObjectRef(module, graph, { kind: "net", localId: "\\unknown[3:0]" }), { code: "provider.invalid-endpoint" });

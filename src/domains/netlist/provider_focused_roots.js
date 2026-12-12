@@ -54,9 +54,11 @@ export function createProviderSourceLookup(moduleLibrary = [], module) {
 // net, formal pin or escaped identifier, including names ending in [n:m].
 export function providerFocusedObjectRef(module, graph, value, scope = {}) {
   let kind, name, terminalId, span, path = scope.occurrencePath || [], target = module;
+  let graphKey = false;
   if (value && typeof value === "object") {
     const ref = value.ref || value;
     kind = ref.kind; name = ref.canonicalId ?? ref.localId; terminalId = ref.terminalId;
+    graphKey = ref.canonicalId == null;
     span = value.signalSpan ?? ref.signalSpan; path = ref.occurrencePath ?? path;
     const unit = ref.moduleName ?? ref.unitId ?? module.name;
     target = unit === module.name ? module : (scope.moduleLibrary || []).find(item => item.name === unit);
@@ -65,7 +67,7 @@ export function providerFocusedObjectRef(module, graph, value, scope = {}) {
     if (value.startsWith("[")) {
       let parts; try { parts = JSON.parse(value); } catch { throw invalid(); }
       if (parts[0] === "hierarchy-endpoint") return providerFocusedObjectRef(module, graph, {
-        unitId: parts[1], occurrencePath: parts[2], kind: parts[3], localId: parts[4], terminalId: parts[5],
+        unitId: parts[1], occurrencePath: parts[2], kind: parts[3], canonicalId: parts[4], terminalId: parts[5],
         ...(parts[6] && { signalSpan: { signalId: parts[4], left: parts[6][0], right: parts[6][1] } })
       }, scope);
       if (parts[0] === "pin") { kind = "pin"; terminalId = parts[2]; value = parts[1]; }
@@ -76,7 +78,7 @@ export function providerFocusedObjectRef(module, graph, value, scope = {}) {
       else throw invalid();
     }
     if (!name) {
-      if (value.startsWith("net:")) { kind = "net"; name = value.slice(4); }
+      if (value.startsWith("net:")) { kind = "net"; name = value.slice(4); graphKey = true; }
       else {
         const node = findGraphNodeById(graph, value);
         const providerRef = node?.providerObjectRef || node?.ref?.providerObjectRef;
@@ -100,11 +102,16 @@ export function providerFocusedObjectRef(module, graph, value, scope = {}) {
   if (["input", "output"].includes(kind)) kind = "port";
   if (terminalId && kind === "cell") kind = "pin";
   const entries = index(target);
-  // Exact declaration first: an escaped scalar called sig[3:0] is not a slice.
-  if (kind === "net" && !entries.net.has(name) && target === module && !span) {
+  // A scalar named a[3:0] can coexist with the vector a. Only the graph's
+  // explicit qualification proves that the bare UI key means a slice.
+  const ids = graph?.signalConnections?.signalIds || {};
+  const qualified = graphKey && Object.hasOwn(ids, name) && ids[name] !== name;
+  if (kind === "net" && (!entries.net.has(name) || qualified) && target === module && !span) {
+    if (!graph) throw invalid();
     const range = resolveGraphSignalRange(graph, name);
-    const sourceName = Object.entries(graph.signalConnections?.signalIds || {}).find(([, id]) => id === name || id === range?.signalId)?.[0];
+    const sourceName = Object.entries(ids).find(([, id]) => id === name || id === range?.signalId)?.[0];
     if (sourceName) { name = sourceName; span = range ? { signalId: name, left: range.left, right: range.right } : null; }
+    else if (qualified) throw invalid();
   }
   if (kind === "port" && !entries.port.has(name) && target === module && !span) {
     const node = graph.nodes.find(node => ["input", "output"].includes(node.kind) && node.ref?.name === name);

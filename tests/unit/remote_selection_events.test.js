@@ -6,14 +6,14 @@ import { createProcessLog } from "../../src/app/processLog.js";
 
 const ref = name => ({ documentId: "design", unitId: "top", kind: "net", localId: name,
   occurrencePath: ["u[0]"] });
-function harness(publish, contextForSide) {
+function harness(publish, contextForSide, readSelectionSource) {
   const sessions = createViewSessionStore();
   const session = sessions.create({ sessionId: "single:primary", domainId: "netlist",
     documentId: "design", unitId: "top", viewMode: "whole" });
   const scope = { documentId: "design", sourceRevision: 1, documentVersion: 1, mode: "Single", page: "page:1" };
   const callbacks = new Map(), events = [], logs = [];
   let id = 0;
-  const owner = createRemoteSelectionEvents({ subscribe: listener => sessions.subscribe(listener),
+  const owner = createRemoteSelectionEvents({ subscribe: listener => sessions.subscribe(listener), readSelectionSource,
     context: side => contextForSide ? contextForSide(side, scope) : ({ ...scope }),
     publish: publish || (async event => { events.push(event); }), logProcess: (...args) => logs.push(args),
     windowTarget: { setTimeout(fn, delay) { assert.equal(delay, 80); callbacks.set(++id, fn); return id; },
@@ -91,6 +91,69 @@ test("document replacement, unsubscribe and page disposal discard pending select
   }
 });
 
+test("resubscribing does not revive selections or failures from the previous subscription", async () => {
+  let reject;
+  const sent = [];
+  const h = harness(event => {
+    sent.push(event.objectRef.localId);
+    if (sent.length === 1) return new Promise((resolve, fail) => { reject = fail; });
+  });
+  h.owner.setSubscribed(true); h.select("in-flight"); await h.tick();
+  h.select("queued"); h.owner.setSubscribed(false); h.owner.setSubscribed(true);
+  reject(new Error("old transport failed")); await h.tick();
+  h.select("current"); await h.tick();
+  assert.deepEqual(sent, ["in-flight", "current"]);
+  assert.deepEqual(h.logs, []);
+  h.owner.dispose();
+});
+
+test("source resolution failure supersedes a pending selection and preserves diagnostic scope", async () => {
+  const failure = new Error("Cannot resolve selection", { cause: new Error("invalid source map") });
+  const h = harness(null, null, session => {
+    if (session.selectedObjectRef?.localId.startsWith("bad")) throw failure;
+  });
+  h.owner.setSubscribed(true);
+  h.select("old"); await Promise.resolve();
+  h.select("bad"); await h.tick();
+  assert.deepEqual(h.events, []);
+  h.select("bad-again"); await h.tick();
+  assert.equal(h.logs.length, 1);
+  h.scope.sourceRevision++;
+  h.select("bad-new-source"); await h.tick();
+  assert.equal(h.logs.length, 2);
+  const [level, phase, message, details] = h.logs[1];
+  assert.equal(level, "warning"); assert.equal(details.error, failure);
+  assert.equal(details.code, "events.selection-source-failed");
+  assert.equal(details.documentId, "design"); assert.equal(details.documentRevision, 2);
+  const log = createProcessLog(); log.append({ level, phase, message, details });
+  assert.match(log.toJsonLines(), /invalid source map/);
+  h.select("ok"); await h.tick();
+  assert.deepEqual(h.events.map(event => event.objectRef.localId), ["ok"]);
+  h.owner.dispose();
+});
+
+test("selection source diagnostics keep the original context error and ignore superseded or cancelled reads", async () => {
+  const failure = new Error("context unavailable");
+  const h = harness(null, (side, scope) => {
+    if (side === null) throw failure;
+    return { ...scope };
+  });
+  h.owner.setSubscribed(true);
+  h.select("unavailable"); await h.tick();
+  assert.equal(h.logs.length, 1); assert.equal(h.logs[0][3].error, failure);
+  assert.equal(h.logs[0][3].documentId, "design");
+  assert.deepEqual(h.events, []); h.owner.dispose();
+
+  const cancelled = harness(null, null, next => {
+    if (next.selectedObjectRef.localId === "cancel") throw Object.assign(new Error("cancel"), { code: "CANCELLED" });
+    throw failure;
+  });
+  cancelled.owner.setSubscribed(true);
+  cancelled.select("superseded"); cancelled.select("cancel"); await cancelled.tick();
+  assert.deepEqual(cancelled.logs, []); assert.deepEqual(cancelled.events, []);
+  cancelled.owner.dispose();
+});
+
 test("failed publication retains original exception, deduplicates until recovery and exports bounded JSONL", async () => {
   const cause = new Error("connection reset"); const failure = new Error("Event stream unavailable", { cause });
   let broken = true;
@@ -151,6 +214,8 @@ test("same-name snapshot side sessions publish only their own active document/re
 
 test("an in-place occurrence context change cannot rewrite the captured scope of a queued or failed publication", async () => {
   const h = harness(); h.owner.setSubscribed(true); h.scope.occurrence = { rootModuleName: "top", occurrencePath: ["old/path"] };
+  h.select("synchronous"); h.scope.occurrence.occurrencePath[0] = "next/path";
+  await h.tick(); assert.deepEqual(h.events, []);
   h.select("queued"); await Promise.resolve(); h.scope.occurrence.occurrencePath[0] = "new/path";
   await h.tick(); assert.deepEqual(h.events, []); assert.deepEqual(h.logs, []); h.owner.dispose();
   let reject; const failed = harness(() => new Promise((resolve, fail) => { reject = fail; }));
