@@ -7,6 +7,23 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { collectDiagnostics } from "../../tools/release_diagnostics.mjs";
 import { diagnosticMismatch, expectedDiagnostics } from "../../tools/release_diagnostic_policy.mjs";
+import { readAdapterRequestFailures } from "../e2e/acceptance_diagnostics.mjs";
+
+test("adapter waits for both complete request records and exposes extras to the strict count", () => {
+  const record = (operation, message) => JSON.stringify({ level: "error", details: {
+    operation, code: "adapter.failed", error: { name: "ValueError", message, stack: "trace" }
+  } }) + "\n";
+  const first = record("provider.request", "ordered path") + record("provider.other", "unrelated");
+  const second = record("provider.request", "cursor");
+  for (let n = 0; n < second.length; n++) {
+    assert.equal(readAdapterRequestFailures(first + second.slice(0, n), 2), null);
+  }
+  const failures = readAdapterRequestFailures(first + second, 2);
+  assert.deepEqual(failures.map(row => row.details.error.message), ["ordered path", "cursor"]);
+  assert.equal(readAdapterRequestFailures(first + second + second, 2).length, 3);
+  assert.throws(() => readAdapterRequestFailures(first + "PRIVATE_NETLIST_SENTINEL\n", 2),
+    error => error.code === "malformed-json" && !error.message.includes("PRIVATE_NETLIST_SENTINEL"));
+});
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "ngb-release-"));

@@ -1,4 +1,4 @@
-import { observePage, observeBackend, diagnosticStep } from "./acceptance_diagnostics.mjs";
+import { observePage, observeBackend, diagnosticStep, readAdapterRequestFailures } from "./acceptance_diagnostics.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn, spawnSync } from "node:child_process";
@@ -199,8 +199,7 @@ test("optional Yosys adapter preserves real RTLIL, revisions, tracing and struct
   assert.equal((await graph(1)).sourceRevision,1,"Old snapshots remain independently readable after optimization");
   const invalid=await ask("design.getHierarchy",{...hierarchyParams,revision:6,cursor:"PRIVATE_NETLIST_SENTINEL"+secret},true);
   assert.equal(invalid.error.code,-32602);
-  await until(()=>host.error().includes('"operation": "provider.request"'),"structured adapter failure diagnostic");
-  const failures=host.error().trim().split("\n").map(line=>JSON.parse(line)).filter(item=>item.details?.operation==="provider.request");
+  const failures=await until(()=>readAdapterRequestFailures(host.error(),2),"both structured adapter failure diagnostics");
   assert.equal(failures.length,2);assert.ok(failures.every(item=>item.details.error.name==="ValueError"));
   assert.ok(failures.some(item=>item.details.error.message==="Ordered path checkpoints are not supported by this adapter"));
   assert.ok(failures.some(item=>item.details.error.message==="Invalid hierarchy cursor"));

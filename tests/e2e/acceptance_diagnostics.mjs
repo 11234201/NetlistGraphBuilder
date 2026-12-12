@@ -35,6 +35,23 @@ function scopeOf(target, name) {
   return steps.has(target) ? name + "/" + steps.get(target) : name;
 }
 
+// The RPC reply and stderr are independent streams. Wait for complete JSONL
+// records, returning every match so the caller can reject excess diagnostics.
+export function readAdapterRequestFailures(stderr, expectedCount) {
+  if (!stderr.endsWith("\n")) return null;
+  const failures = [];
+  for (const line of stderr.trimEnd().split("\n")) {
+    let row;
+    try { row = JSON.parse(line); }
+    catch {
+      // JSON.parse error messages can include fragments of the private input.
+      throw Object.assign(new Error("Malformed Yosys adapter diagnostic"), { code: "malformed-json" });
+    }
+    if (row.details?.operation === "provider.request") failures.push(row);
+  }
+  return failures.length >= expectedCount ? failures : null;
+}
+
 export async function observePage(page, name, { standalone = false } = {}) {
   if (!audit) return;
   const scope = () => scopeOf(page, name);
