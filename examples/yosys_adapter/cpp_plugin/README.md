@@ -252,7 +252,7 @@ node examples/yosys_adapter/cpp_plugin/tests/benchmark.mjs
 
 `tests/QueryProfile.cpp` 是独立阶段分析工具，读取实际模块 DTO 后区分模块复制、完整编码、析构、`HandleEncoded` 与 HTTP 收完正文的成本；其结果不包含 JavaScript 客户端解析，不能替代公平基准。后续稳定性验收使用 `tests/benchmark_repetitions.mjs` 连续执行五轮原 `benchmark.mjs`，每轮保留完整 20 次交错样本并要求查询 p50 改善严格大于 50%；脚本、插件、Python 基线及输入/payload 守卫与结果路径由批次报告记录。后续数字在[执行计划](../../../docs/plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)与工作日志追加，下面的首轮历史证据保留。
 
-默认产品回归仍由仓库根的 `npm run test:brief`、`npm run test:architecture`、`npm run test:docs` 负责。未修改发布输入时，不通过构建此 Linux 示例改变 Windows 离线包。
+默认产品回归由仓库根的 `npm run test:brief`、`npm run test:architecture`、`npm run test:docs` 负责。综合网表回归还须分别执行 `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 和 `npm run test:netlist-stages -- --manifest=/path/to/generated/manifest.json --report=dc_runs/stage-matrix.json`：前者47份mapped输入，后者47设计的proc/coarse/mapped共141输入、Bus/Bits共282项，不能互相替代。完整矩阵固定manifest与输入校验方式见[三阶段报告](../../../docs/reports/netlist_stage_regression.md)。未修改发布输入时，不通过构建此 Linux 示例改变 Windows 离线包。
 
 ## 9. 迁移交付清单
 
@@ -281,4 +281,4 @@ C++ 首轮发布后进程树 RSS 约291MiB，Python+Yosys约128MiB。该表示�
 
 完整命令、p50/p95、RSS、原始日志与Overview独立收口状态见[后续执行记录](../../../docs/progress/yosys_cpp_performance_followup_2026_12.md)。首轮历史失败不覆盖；该性能结论限于原1024单元/16保留版的固定验收样本与记录环境。
 
-后续集成提交 `b6eb5ab4` 在更新的Python/DTO及低负载环境下，完整五轮改善为53.96%/52.33%/47.14%/48.33%/48.23%，仅2/5达标，性能仍未最终签收。正在继续优化共享编码器；不能用上面的历史五轮或平均值代替本批失败。Overview原50ms/完整单测已通过，既有47设计三阶段Bus/Bits共282项矩阵另行补验。
+后续集成提交 `b6eb5ab4` 在更新的Python/DTO及低负载环境下，完整五轮改善为53.96%/52.33%/47.14%/48.33%/48.23%，仅2/5达标，性能仍未最终签收。正在继续优化共享编码器；不能用上面的历史五轮或平均值代替本批失败。Overview原50ms断言及完整单测已通过，完整三阶段矩阵在 `b6eb5ab4` 和产品源码 `2ae59310` 各通过282/282，全部通过原45s、完整路由/SVG、源IR不变及禁止fallback断言；最新产品单测3574 PASS/0 FAIL/1平台SKIP。后续并行frontend变更不包含在这两个冻结验收点内。

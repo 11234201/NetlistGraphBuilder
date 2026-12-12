@@ -7,12 +7,13 @@
 | 节点 | 行动/假设 | 必须满足的条件 | 状态 |
 | --- | --- | --- | --- |
 | YPF-00 | 固定源码、原基准与失败证据，分解准备/复制/编码/发送成本 | 新远端隔离副本；原 Overview 50ms 和原公平 benchmark 不变；profile/原始日志可复现 | completed |
-| YPF-01 | 消除低访问预算 Overview 的无关全量准备，保持源图与查询语义 | 原 `hierarchy_overview.test.js` 原50ms断言通过；完整 npm 原阈值通过；排列/预算/原诊断/取消不回归；必要映射/三阶段矩阵/基准/浏览器与发布验证 | in_progress |
+| YPF-01 | 消除低访问预算 Overview 的无关全量准备，保持源图与查询语义 | 原 `hierarchy_overview.test.js` 原50ms断言通过；完整 npm 原阈值通过；排列/预算/原诊断/取消不回归；必要映射/三阶段矩阵/基准/浏览器与发布验证 | completed |
 | YPF-02 | 根据真实1024单元 DTO profile 优化 C++ 数据面重复工作 | 零第三方依赖；DTO/作用域/版本/字节预算/不可变快照/取消与失败日志不变；既有 CTest/sanitizer/真实 Yosys/UI 通过 | completed |
 | YPF-03 | 在同一原公平基准上连续复验并收口 | 至少5轮连续运行，每轮1024单元、16真实保留版、3预热/20交错样本、同阶段完整DTO对照、查询p50改善严格>50%；全部原始结果保留，不挑选成功轮次 | completed |
 | YPF-04 | 同工作区外部提交改变 Python 参考实现后核对最终集成 | 修正实际复现的混合自指alias差异，非assign DTO严格不变；新旧反例/真实集成通过；在最终提交版本重新冻结连续5轮，保持原基准及>50%门禁 | in_progress |
-| YPF-05 | 补齐用户指出的既有三阶段完整矩阵 | 固定47设计、proc/coarse/mapped共141输入，Bus/Bits共282严格profiles；同阶段JSON语义对照、全图路由/SVG/源IR不变、原45s、禁止fallback、无过滤/重试 | in_progress |
+| YPF-05 | 补齐用户指出的既有三阶段完整矩阵 | 固定47设计、proc/coarse/mapped共141输入，Bus/Bits共282严格profiles；同阶段JSON语义对照、全图路由/SVG/源IR不变、原45s、禁止fallback、无过滤/重试 | completed |
 | YPF-06 | 根据最终低负载批次失败继续优化共享JSON编码 | 不变字节语义/Unicode/所有预算/取消/原异常owner；无正文缓存/COW；新代码双轮检视、focused/sanitizer/实际插件验证后重新冻结5轮，每轮严格>50% | in_progress |
+| YPF-07 | 修正真实浏览器RPC观测的异步数据丢失 | 请求scope/HTTP状态先记录，实际body错误码另行等待；UIReady与精确revision/module验证；取消隔离/有界原异常/JSONL/收尾；不放宽时限及原正反向断言 | in_progress |
 
 每节点完成后两轮检视、修复、复测和本地提交。检视一关注拥有边界/算法/语义/复杂度；检视二关注失败路径/并发/取消/内存/回归。变更确有触发时补原 owning boundary 回归，不为低影响文档或纯镜像逻辑堆测试。
 
@@ -60,3 +61,5 @@
 - `b6eb5ab4`完整五轮 `repetitions-5JftgO` 已结束：p50改善53.96%/52.33%/47.14%/48.33%/48.23%，仅2/5达到严格门槛，批次exit1。原始20样本/退出/负载均独立重算；不能用旧高负载批次或平均值签收。继续YPF-06优化逐字符Quote的重复写入成本，保留完整共享校验，不改原基准。
 - 用户指出此前已增加三阶段门禁。本轮只执行了旧47份mapped入口，遗漏了既有[完整三阶段矩阵](../reports/netlist_stage_regression.md)，现以YPF-05补齐并独立报告282项，不能以47/47代替。
 - 复用已固定的141份真实输入，manifest为 `/home/wzh/my_code/netlistGraphBuilder/netlist_stages_20261208/dc_runs/generated/manifest.json`，SHA `0b80059254ccd2db2aa21e49e57eb3c4d16cbebe952bcbf345e4f79ed3ba2e86`。runner继续校验RTL/Verilog/JSON/Liberty/Yosys全部SHA，在冻结b6源码运行原45s完整矩阵；原始结果留新目录，不覆盖旧证据。
+- b6补验完整282/282通过，之后并行chat提交了6个网表/渲染运行时修复，故在最新已提交JS `2ae59310` 再跑一整轮：282/282、各阶段94/94、Bus/Bits141/141、0违规、原45s、无过滤/重试/fallback。第二轮完整单测3574 PASS/0 FAIL/1平台SKIP，Overview19/19与真实错误日志/旧图保护、架构/文档均通过。此JS与C++提交 `6fe90843` 的产品runtime完全相同。
+- 新C++候选 `6fe90843`：只做bulk Quote及host-free core的内联隐藏，SDK target不变，302个SDK导出/RTTI/vtable集合不变；不改UTF8校验/预算/缓存/协议。双轮检视、Release/ASan/UBSan/TSan各4/4、默认Python oracle7/7与实际宿主通过。真实浏览器首跑在RPC观测处超时而UI已进入目标并Ready，保留失败并以YPF07修正collector后再做最终完整5轮。

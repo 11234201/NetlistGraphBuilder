@@ -4,7 +4,7 @@
 
 节点提交：YPF-00 `1f184666` 固定基线与原门禁；YPF-02 `cf1962b7` 实现投影编码；YPF-03 `6b9b2988` 记录连续五轮严格验收；YPF-04提取器修复 `b00fcaa2`。各节点的两轮检视、修复和复测见下文及[工作日志](work-log.md)。
 
-当前收口仍未完成：Overview原50ms和完整单测已通过，补跑既有282项三阶段矩阵；最终集成 `b6eb5ab4` 的五轮仅2/5超过50%，性能仍未签收，继续优化编码。以下旧批次通过数字仅为限定历史证据。
+当前收口仍未完成：Overview原50ms、完整单测和两轮282项三阶段矩阵已通过；最终集成 `b6eb5ab4` 的五轮仅2/5超过50%，性能仍未签收。新编码候选已提交 `6fe90843`，正在修正浏览器观测脚本并准备重新冻结5轮。以下旧批次通过数字仅为限定历史证据。
 
 ## 首个冻结批次：五轮通过（历史候选）
 
@@ -122,8 +122,28 @@ YPF-04修正提取器，仅输出连续非identity片段；新旧声明、canoni
 
 此结果不能归罪负载或由历史高负载通过代替；旧批次的Python源码/载荷和环境也不同。下一步只优化共享JSON Quote的连续无转义字节写入，保持全部UTF8/UTF16扫描、字节与值数预算、取消和日志owner；先验证等价和实测成本，再重新冻结完整5轮。
 
-## 47设计三阶段完整矩阵（补验进行中）
+## 47设计三阶段完整矩阵：两轮282/282通过
 
 用户指出本轮遗漏既有扩展门禁后，核对[三阶段报告](../reports/netlist_stage_regression.md)确认：47设计 × `proc/coarse/mapped` = 141阶段输入，分别Bus/Bits共282严格profiles。前文47/47仅属于旧mapped入口，不替代该矩阵。
 
 在冻结b6目录执行原 `npm run test:netlist-stages`，复用2026-12-08固定manifest（SHA `0b80059254ccd2db2aa21e49e57eb3c4d16cbebe952bcbf345e4f79ed3ba2e86`），不重综合、不改输入；runner核对全部输入/RTL/库/工具SHA。默认AnchorLayered、Whole完整图、Bus/Bits、原45000ms、strict路由/源IR不变/完整SVG、禁止fallback，不设 `--cases`。日志 `dc_runs/final-stage-matrix.log`，完整结果写 `dc_runs/final-stage-matrix.json` 与同源失败JSONL；执行期间不启动正式性能五轮。
+
+| 冻结产品源码 | 设计/输入/唯一profiles | 阶段与模式 | 严格结果 | 最大profile / 总耗时 |
+| --- | --- | --- | --- | --- |
+| `b6eb5ab4` | 47 / 141 / 282 | proc/coarse/mapped各94，Bus/Bits各141 | 282/282，全部routed，violations0，失败JSONL0bytes | 21548ms / 663.29s |
+| `2ae59310` | 47 / 141 / 282 | proc/coarse/mapped各94，Bus/Bits各141 | 282/282，全部routed，violations0，失败JSONL0bytes | 23247ms / 681.74s |
+
+第二轮是因为期间另一个chat提交了6处网表/渲染运行时变化。独立新目录为 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_product_verify_20261212_2ae59310`，结果为 `dc_runs/latest-stage-matrix.{log,json,jsonl,exitcode}`。Root逐行复核两份原始JSON的282个唯一组合、worker退出码/超时标记/模式/阶段/路由与零违规，全部一致；两轮都无过滤、重试或fallback，manifest结束前后SHA不变。
+
+同新目录完整单测3574 PASS/0 FAIL/1平台SKIP（75.41s），Overview三文件19/19（1.67s）；架构554 modules/1529 edges、缺失/跨层/环均0，文档1555 links/0 missing。真实Overview浏览器4.92s通过原异常stack/cause、Log详情与JSONL exactly1、Single/Compare保图/history。产物 `dc_runs/latest-{unit,overview,architecture,docs,overview-browser}.*`。全部自有进程退出后才允许正式性能测量。`6fe90843` 相比此提交仅改变4个隔离C++文件，所以产品runtime与完整矩阵来源相同。
+
+## 继续编码优化与候选 6fe90843
+
+- 真实同3335031-byte DTO的短profile表明standalone bulk Quote只改善约3%，不能直接代替实际.so。实际宿主fetch分段包含约15ms的V8 JSON.parse，raw首字节等待主要在响应前；未见明显40ms TCP尾部停顿，未据此改HTTP/TCP参数。
+- objdump发现原.so的Json::Encode七个递归调用均走PLT，standalone直连。仅在host-free core设置 `VISIBILITY_INLINES_HIDDEN` 后，七处均本地绑定；全部302个SDK/host符号及RTTI/vtable集合保持不变，SDK target编译属性未改。短ABBA方向有改善，但各分段有噪声，不据此宣称已稳定达标。
+- 正式组合只包含连续无转义字节bulk append和core内联隐藏；不改原UTF8/UTF16扫描、escaping字节、任何预算、取消检查或原异常owner，不增加响应正文缓存/COW。新增32个control固定输出、Unicode极值/非法UTF8、65536 ASCII与32768 emoji精确UTF16上界的值/key/投影回归。
+- 两轮独立源码/导出审查、Release4/4（1.22s）、ASan/UBSan4/4（10.80s）、TSan4/4（30.00s）与Root独立Release4/4（1.32s）通过，零warning；普通30/sanitizer120设置未改。全部证据在b6目录 `dc_runs/encoder-final-*` 与 `encoder-final-verification.json`。
+
+候选源码已提交 `6fe908438fa6741eb91b6f96f49d90912200c63a`，新干净副本 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_integrated_verify_20261212_6fe90843`。CMake SHA `13d7aeed…19add`，Json SHA `d507a01d…6aa02`，插件SHA `86a9ba6f888b3665504203f78f3591eed02a385989c33372aaf88981f5a3a5c4`。
+
+新副本Release零warning、CTest4/4（1.34s，原复制/完成后取消样本均0ms）、默认已提交Python oracle7/7、两预算smoke与原生宿主阶段通过。完整浏览器首次 `run-A0hzxB` 在 `Lazy specialized module graph` 的RPC观测门超时，原日志/截图/异常和clean host退出保留于 `dc_runs/new-final-verification.json`。现场UI已位于正确特化模块、Ready且有布局完成日志；原collector在response.json成功后才保存scope，并吞掉所有观测异常，因此先修测试观测而非放宽时限或改产品。修正将保留真实当前revision/module/HTTP200与UIReady、真实busy/stale错误码、取消隔离和原异常JSONL，完成后再正式五轮签收。
