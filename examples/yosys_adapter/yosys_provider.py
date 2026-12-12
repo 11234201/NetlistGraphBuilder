@@ -26,6 +26,7 @@ from snapshot_extension import catalogue, historical_info, prepare_mapping, revi
 PROTOCOL = "ngb-provider/1.0"
 MAX_BYTES = 32 * 1024 * 1024
 MAX_SNAPSHOTS = 16
+MAX_CONCURRENT_READS = 8
 MAX_NODES = 50000
 MAX_TRACE_VISITS = 1000000
 ERRORS = dict(PROVIDER_UNREACHABLE=-32001, PROVIDER_TIMEOUT=-32002, PROVIDER_BUSY=-32003,
@@ -74,6 +75,7 @@ class Provider:
         self.changed = threading.Condition()
         self.requests = {}
         self.request_lock = threading.Lock()
+        self.graph_reads = threading.BoundedSemaphore(MAX_CONCURRENT_READS)
         self.trace_delay_ms = 0
         self.closed = False
         try:
@@ -146,60 +148,63 @@ class Provider:
                 scopes, snapshots = prepare_mapping(params, self.design_id, self.get_snapshot, ProviderError)
                 key, cancelled = str(request_id), threading.Event()
                 with self.request_lock:
-                    if key in self.requests or len(self.requests) >= 8:
+                    if key in self.requests or len(self.requests) >= MAX_CONCURRENT_READS:
                         raise ProviderError("PROVIDER_BUSY", "Snapshot mapping request capacity reached")
                     self.requests[key] = cancelled
-                self.lock.release()
-                try:
-                    return revision_mapping(scopes, snapshots, cancelled, ProviderError)
-                finally:
-                    with self.request_lock:
-                        self.requests.pop(key, None)
-                    self.lock.acquire()
-            if params.get("designId") != self.design_id:
-                raise ProviderError("OBJECT_NOT_FOUND", "Unknown design identity")
-            if method == "events.subscribe":
-                return dict(subscribed=True, designId=self.design_id, sourceRevision=self.revision)
-            snapshot = self.get_snapshot(params.get("revision"))
-            if method == "design.getHierarchy":
-                return self.hierarchy(snapshot, params)
-            name, occurrence = params.get("moduleName"), params.get("occurrencePath", [])
-            root = params.get("rootModuleName", self.top)
-            if root not in snapshot["raw"]["modules"]:
-                raise ProviderError("OBJECT_NOT_FOUND", "Unknown hierarchy root")
-            if name not in snapshot["raw"]["modules"] or not isinstance(occurrence, list) or len(occurrence) > 64:
-                raise ProviderError("OBJECT_NOT_FOUND", "Unknown module or occurrence")
-            if (occurrence or "rootModuleName" in params) and resolve_occurrence(snapshot, root, occurrence)[0] != name:
-                raise ProviderError("OBJECT_NOT_FOUND", "Module does not match the requested occurrence")
-            if method == "design.getModuleGraph":
-                dto = module_dto(snapshot, name, occurrence)
-                if "rootModuleName" in params:
-                    dto["rootModuleName"] = root
-                if params.get("includeLeafCells") is False:
-                    keep = {cell["canonicalId"] for cell in dto["cells"] if cell["isHinst"]}
-                    dto["cells"] = [cell for cell in dto["cells"] if cell["canonicalId"] in keep]
-                    dto["connections"] = [item for item in dto["connections"] if item["cellId"] in keep]
-                return dto
-            if method == "design.traceSubgraph":
-                # Snapshots are immutable. Release the live-tool write lock for
-                # bounded tracing so a separate cancellation RPC can interrupt it.
-                self.lock.release()
-                try:
-                    return self.trace(snapshot, params)
-                finally:
-                    self.lock.acquire()
-            if method == "timing.getOverlay":
-                # Yosys performs no STA. Report an empty, versioned overlay and
-                # never invent Slack values for a real synthesized design.
-                result = dict(designId=self.design_id, sourceRevision=snapshot["revision"], moduleName=name, occurrencePath=occurrence,
-                            staRunId="yosys-no-sta-rev-" + str(snapshot["revision"]), corner=params["corner"], mode=params["mode"],
-                            unit="ns", records=[], paths=[])
-                if "rootModuleName" in params:
-                    result["rootModuleName"] = root
-                return result
-            raise ValueError("Unknown provider method")
+            else:
+                if params.get("designId") != self.design_id:
+                    raise ProviderError("OBJECT_NOT_FOUND", "Unknown design identity")
+                if method == "events.subscribe":
+                    return dict(subscribed=True, designId=self.design_id, sourceRevision=self.revision)
+                snapshot = self.get_snapshot(params.get("revision"))
+                if method != "design.getHierarchy":
+                    name, occurrence = params.get("moduleName"), params.get("occurrencePath", [])
+                    root = params.get("rootModuleName", self.top)
+                    if root not in snapshot["raw"]["modules"]:
+                        raise ProviderError("OBJECT_NOT_FOUND", "Unknown hierarchy root")
+                    if name not in snapshot["raw"]["modules"] or not isinstance(occurrence, list) or len(occurrence) > 64:
+                        raise ProviderError("OBJECT_NOT_FOUND", "Unknown module or occurrence")
+                    if (occurrence or "rootModuleName" in params) and resolve_occurrence(snapshot, root, occurrence)[0] != name:
+                        raise ProviderError("OBJECT_NOT_FOUND", "Module does not match the requested occurrence")
         finally:
             self.lock.release()
+
+        # Published snapshots are immutable. Local references survive eviction,
+        # so Compare can project both sides without holding the Yosys write lock
+        # or waiting for a later pass to finish before returning a result.
+        if method == "design.getRevisionMapping":
+            try:
+                result = revision_mapping(scopes, snapshots, cancelled, ProviderError)
+            finally:
+                with self.request_lock:
+                    self.requests.pop(key, None)
+            # Honor a cancellation accepted while assembling the final group.
+            if cancelled.is_set():
+                raise ProviderError("CANCELLED", "Snapshot mapping request cancelled")
+            return result
+        if method == "design.getHierarchy":
+            return self.hierarchy(snapshot, params)
+        if method == "design.getModuleGraph":
+            dto = module_dto(snapshot, name, occurrence)
+            if "rootModuleName" in params:
+                dto["rootModuleName"] = root
+            if params.get("includeLeafCells") is False:
+                keep = {cell["canonicalId"] for cell in dto["cells"] if cell["isHinst"]}
+                dto["cells"] = [cell for cell in dto["cells"] if cell["canonicalId"] in keep]
+                dto["connections"] = [item for item in dto["connections"] if item["cellId"] in keep]
+            return dto
+        if method == "design.traceSubgraph":
+            return self.trace(snapshot, params)
+        if method == "timing.getOverlay":
+            # Yosys performs no STA. Report an empty, versioned overlay and
+            # never invent Slack values for a real synthesized design.
+            result = dict(designId=self.design_id, sourceRevision=snapshot["revision"], moduleName=name, occurrencePath=occurrence,
+                          staRunId="yosys-no-sta-rev-" + str(snapshot["revision"]), corner=params["corner"], mode=params["mode"],
+                          unit="ns", records=[], paths=[])
+            if "rootModuleName" in params:
+                result["rootModuleName"] = root
+            return result
+        raise ValueError("Unknown provider method")
 
     def hierarchy(self, snapshot, params):
         parent = params.get("parentOccurrencePath", [])
@@ -253,7 +258,7 @@ class Provider:
         with self.request_lock:
             if request_id in self.requests:
                 raise ValueError("Trace request identity is already active")
-            if len(self.requests) >= 8:
+            if len(self.requests) >= MAX_CONCURRENT_READS:
                 raise ProviderError("PROVIDER_BUSY", "Trace request capacity reached")
             self.requests[request_id] = cancelled
         try:
@@ -594,8 +599,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length))
             if not isinstance(request, dict) or request.get("jsonrpc") != "2.0" or type(request.get("id")) not in (str, int):
                 raise ValueError("Invalid JSON-RPC envelope")
-            result = self.server.provider.rpc(request["method"], request.get("params", {}), request["id"])
-            self.respond(200, dict(jsonrpc="2.0", id=request["id"], result=result))
+            provider = self.server.provider
+            # Keep each large DTO and its serialized response under one permit.
+            # Leave metadata and cancellation available when the pool is full.
+            slots = provider.graph_reads if request["method"] in ("design.getModuleGraph", "design.getHierarchy") else None
+            if slots and not slots.acquire(blocking=False):
+                raise ProviderError("PROVIDER_BUSY", "Snapshot read capacity reached")
+            try:
+                result = provider.rpc(request["method"], request.get("params", {}), request["id"])
+                self.respond(200, dict(jsonrpc="2.0", id=request["id"], result=result))
+            finally:
+                if slots:
+                    slots.release()
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as error:

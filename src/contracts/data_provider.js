@@ -29,7 +29,8 @@ const text = (maxLength = PROVIDER_LIMITS.maxStringLength, minLength = 1) => ({ 
 const integer = (minimum = 0, maximum = Number.MAX_SAFE_INTEGER) => ({ type: "integer", minimum, maximum });
 const boolean = { type: "boolean" }, real = { type: "number" };
 const enumeration = (...values) => ({ enum: values });
-const nullable = schema => ({ anyOf: [schema, { type: "null" }] });
+const nullType = { type: "null" };
+const nullable = schema => ({ anyOf: [schema, nullType] });
 const array = (items, maxItems = PROVIDER_LIMITS.maxObjects, minItems = 0) => ({ type: "array", items, minItems, maxItems });
 const object = (properties, required = Object.keys(properties)) => ({ type: "object", properties, required, additionalProperties: false });
 const rootedObject = (properties, required = Object.keys(properties)) => object({ ...properties, rootModuleName: text() }, required);
@@ -145,14 +146,22 @@ export function normalizeProviderParams(method, value) {
   return normalize(methodSchema(params, method), value, "$.params");
 }
 
+// The client and the IR adapter both defend their input boundaries. Reuse
+// only our own deeply frozen, fully checked module, never a caller's frozen
+// record, a clone, or a match by module name/revision.
+const checkedModules = new WeakSet();
 export function normalizeProviderResult(method, value) {
+  if (method === "design.getModuleGraph" && checkedModules.has(value)) return value;
   const result = normalize(methodSchema(results, method), value, "$.result");
   validateResultSemantics(method, result);
   return result;
 }
 
 function validateResultSemantics(method, result) {
-  if (method === "design.getModuleGraph") validateModule(result, "$.result");
+  if (method === "design.getModuleGraph") {
+    validateModule(result, "$.result");
+    checkedModules.add(result);
+  }
   if (method === "design.traceSubgraph") {
     validateModule(result.module, "$.result.module");
     if (result.module.designId !== result.designId) fail("$.result.module.designId", "must match the trace design");
@@ -258,6 +267,9 @@ function validate(inputSchema, value, fieldPath) {
   if (schema.type && (schema.type === "integer" ? !Number.isSafeInteger(value) : schema.type !== kind))
     fail(fieldPath, `expected ${schema.type}`);
   if (schema.anyOf) {
+    // Scalar pins, nets and leaf cells normally have null ranges or names.
+    // Avoid throwing and catching a validation error per absent value.
+    if (value === null && schema.anyOf.includes(nullType)) return;
     let best;
     const variants = schema.anyOf.map(resolve);
     const discriminator = Object.keys(variants[0].properties || {}).find(key =>

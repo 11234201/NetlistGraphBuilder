@@ -1,10 +1,16 @@
 """Optional focused tests: python3 -B examples/yosys_adapter/test_snapshot_extension.py."""
 import copy
+import http.server
+import json
 import threading
 import unittest
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from snapshot_extension import catalogue, prepare_mapping, revision_mapping
-from yosys_dto import MappingBudgetError
+from yosys_dto import MappingBudgetError, module_dto
+from yosys_provider import Handler, MAX_CONCURRENT_READS, Provider, ProviderError
 
 
 class Fault(RuntimeError):
@@ -25,6 +31,126 @@ def snapshot(revision, names, bit=2):
     module = dict(cells={name: cell(bit) for name in names}, ports={"y": dict(bits=[bit], direction="output")}, netnames={})
     return dict(designId="chip", revision=revision, raw=dict(modules={"top": module}),
                 updatedAt="2026-12-11T00:00:0%dZ" % revision, rawProcessCount=3 - revision, **{"pass": "read" if revision == 1 else "opt"})
+
+
+class SnapshotReadTests(unittest.TestCase):
+    def setUp(self):
+        with patch("yosys_provider.YosysSession") as session:
+            session.return_value.snapshot.side_effect = [(snapshot(i, [name])["raw"], {})
+                                                        for i, name in enumerate(("old", "new", "latest"), 1)]
+            self.provider = Provider("yosys", "fixture.v", "top")
+        self.addCleanup(self.provider.close)
+        self.provider.run_pass("opt")
+
+    def graph(self, revision):
+        return self.provider.rpc("design.getModuleGraph", dict(designId=self.provider.design_id,
+                                 revision=revision, moduleName="top", rootModuleName="top", occurrencePath=[]))
+
+    def test_compare_reads_overlap_and_finish_while_a_later_writer_holds_the_lock(self):
+        entered, resume = threading.Event(), threading.Event()
+
+        def project(value, *args):
+            if value["revision"] == 1:
+                entered.set()
+                self.assertTrue(resume.wait(15))
+            return module_dto(value, *args)
+
+        with patch("yosys_provider.module_dto", project), ThreadPoolExecutor(max_workers=2) as pool:
+            left = pool.submit(self.graph, 1)
+            try:
+                self.assertTrue(entered.wait(5))
+                right = pool.submit(self.graph, 2).result(timeout=5)
+                self.assertEqual((right["sourceRevision"], right["cells"][0]["canonicalId"]), (2, "new"))
+                # Eviction must not invalidate the admitted request. A new read
+                # during a write must still fail immediately with PROVIDER_BUSY.
+                with patch("yosys_provider.MAX_SNAPSHOTS", 2):
+                    pool.submit(self.provider.run_pass, "opt").result(timeout=5)
+                self.assertNotIn(1, self.provider.snapshots)
+                with self.provider.lock:
+                    with self.assertRaises(ProviderError) as busy:
+                        pool.submit(self.graph, 3).result(timeout=5)
+                    self.assertEqual(busy.exception.code, "PROVIDER_BUSY")
+                    resume.set()
+                    result = left.result(timeout=5)
+                    self.assertEqual((result["sourceRevision"], result["cells"][0]["canonicalId"]), (1, "old"))
+            finally:
+                resume.set()
+        with self.assertRaises(ProviderError) as stale:
+            self.graph(1)
+        self.assertEqual(stale.exception.code, "STALE_REVISION")
+
+    def test_projection_and_mapping_failures_preserve_errors_and_release_resources(self):
+        failure = RuntimeError("projection failed")
+        with patch("yosys_provider.module_dto", side_effect=failure), self.assertRaises(RuntimeError) as caught:
+            self.graph(2)
+        self.assertIs(caught.exception, failure)
+        scopes = {key: dict(make_scope(i), designId=self.provider.design_id) for i, key in enumerate(("from", "to"), 1)}
+        with patch("yosys_provider.revision_mapping", side_effect=failure), self.assertRaises(RuntimeError) as caught:
+            self.provider.rpc("design.getRevisionMapping", scopes, "mapping")
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(self.provider.requests, {})
+
+        def cancel_at_return(*args):
+            result = revision_mapping(*args)
+            self.assertTrue(self.provider.rpc("design.cancelRequest", {"requestId": "mapping"})["cancelled"])
+            return result
+
+        with patch("yosys_provider.revision_mapping", cancel_at_return), self.assertRaises(ProviderError) as caught:
+            self.provider.rpc("design.getRevisionMapping", scopes, "mapping")
+        self.assertEqual(caught.exception.code, "CANCELLED")
+        self.assertEqual(self.provider.requests, {})
+        self.assertFalse(self.provider.rpc("design.cancelRequest", {"requestId": "mapping"})["cancelled"])
+        self.assertEqual(self.graph(2)["sourceRevision"], 2)
+
+    def test_http_graph_capacity_covers_response_and_recovers_after_failure(self):
+        writing, resume, finished = threading.Event(), threading.Event(), threading.Event()
+
+        class PausedWriter(Handler):
+            def respond(self, status, value):
+                self.holding = value.get("id") == "hold"
+                if self.holding:
+                    writing.set()
+                    resume.wait(10)
+                super().respond(status, value)
+
+            def do_POST(self):
+                super().do_POST()
+                if self.holding:
+                    finished.set()
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), PausedWriter)
+        server.provider, server.token = self.provider, "test"
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def post(method, ticket, revision=2):
+            params = dict(designId=self.provider.design_id, revision=revision, moduleName="top")
+            request = urllib.request.Request("http://127.0.0.1:%d/rpc" % server.server_port,
+                data=json.dumps(dict(jsonrpc="2.0", id=ticket, method=method, params=params)).encode(),
+                headers={"Authorization": "Bearer test", "Content-Type": "application/json"})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        # Reserve all but one permit to hit the real capacity without spawning
+        # eight threads just to wait on the same response barrier.
+        for _ in range(MAX_CONCURRENT_READS - 1):
+            self.assertTrue(self.provider.graph_reads.acquire(blocking=False))
+            self.addCleanup(self.provider.graph_reads.release)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(post, "design.getModuleGraph", "hold")
+            try:
+                self.assertTrue(writing.wait(5))
+                for method in ("design.getHierarchy", "design.getModuleGraph"):
+                    self.assertEqual(post(method, "busy")["error"]["data"], dict(code="PROVIDER_BUSY", retryAfterMs=100))
+                self.assertEqual(post("design.getInfo", "info")["result"]["sourceRevision"], 2)
+            finally:
+                resume.set()
+            self.assertEqual(first.result()["result"]["sourceRevision"], 2)
+            self.assertTrue(finished.wait(5))
+        self.assertEqual(post("design.getHierarchy", "stale", 0)["error"]["data"]["code"], "STALE_REVISION")
+        self.assertEqual(post("design.getHierarchy", "retry")["result"]["sourceRevision"], 2)
 
 
 class SnapshotExtensionTests(unittest.TestCase):

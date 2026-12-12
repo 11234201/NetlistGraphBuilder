@@ -108,6 +108,22 @@ test("normalization detaches and freezes data while preserving canonical names, 
   assert.equal(result.cells[0].pins[0].displayName, "A");
 });
 
+test("the IR boundary can reuse only a fully validated, detached module result", () => {
+  const method = "design.getModuleGraph", raw = moduleGraph();
+  const { result } = normalizeProviderResponse(method, { jsonrpc: "2.0", id: 1, result: raw });
+  assert.equal(normalizeProviderResult(method, result), result);
+  assert.ok(Object.isFrozen(result.cells[0].pins[1]));
+  assert.notEqual(normalizeProviderResult(method, raw), result);
+  const clone = Object.freeze(structuredClone(result));
+  assert.notEqual(normalizeProviderResult(method, clone), clone);
+  clone.cells[0].moduleName = null;
+  invalid(() => normalizeProviderResult(method, clone), "$.result.cells[0].moduleName");
+  invalid(() => normalizeProviderResult("design.getInfo", result));
+  raw.cells[0].pins[1].range = { msb: 1, lsb: null };
+  invalid(() => normalizeProviderResult(method, raw), "$.result.cells[0].pins[1].range.lsb");
+  assert.equal(result.cells[0].pins[1].range, null);
+});
+
 test("Provider range order, negative indices and escaped brackets remain structural", () => {
   const graph = moduleGraph();
   graph.ports[0].range = { lsb: 7, msb: -2 };
