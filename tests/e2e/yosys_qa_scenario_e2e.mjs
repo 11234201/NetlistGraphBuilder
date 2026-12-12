@@ -95,7 +95,7 @@ test("real abc large fixture exceeds the single Whole graph threshold before Can
     layoutProvider: DEFAULT_LAYOUT_PROVIDER_ID, fullNode: true, browser: "not requested" };
   assert.ok(evidence.rawCells > 2000, JSON.stringify(evidence)); assert.ok(evidence.wholeNodes > 2000, JSON.stringify(evidence));
   if (process.env.NGB_YOSYS_BROWSER === "1") evidence.browser = await largeBrowser(t, f, dto.cells[0].canonicalId,
-    { nets: dto.nets.length, assigns: dto.assigns.length });
+    { nets: dto.nets.length, assigns: dto.assigns.length, revision: dto.sourceRevision });
   await writeFile(join(f.output, "acceptance.json"), JSON.stringify(evidence, null, 2)); console.log(JSON.stringify(evidence));
 });
 
@@ -138,6 +138,10 @@ async function largeBrowser(t, f, focusedCell, fullCounts) {
     assert.ok(!receipt.error && ["committed", "partial"].includes(receipt.status), JSON.stringify(receipt)); return receipt.result;
   }
   await page.waitForFunction(() => document.querySelector(".live-provider-status")?.getAttribute("aria-busy") === "false");
+  // The provider can finish while the broker still has a pre-import long
+  // poll. Synchronize its target with a read before issuing a mutating job.
+  const active = await command("design", "info");
+  assert.equal(active.providerScope?.sourceRevision, fullCounts.revision);
   await command("module", "open", "soc_opt_demo"); await command("hierarchy", "enter", "u_core");
   const searchFirst = await page.locator("#schematicMount .search-first-empty").count();
   assert.equal(searchFirst, 1, "A real large module starts indexed, before explicit Whole layout");
