@@ -243,12 +243,14 @@ try {
   });
 
   await stage("focused uses actual provider cone RPC", async () => {
+    assert.deepEqual(await command("display", "renderer", "auto"), { preference: "auto", backend: "svg" });
     const before = requests("design.traceSubgraph").length;
     await command("focus", "replace", "cell:u0");
     await page.locator("#focusedViewButton").click();
     await until(() => requests("design.traceSubgraph").slice(before).find(row => row.queryKind === "cone"), "Provider Focused cone request");
     await page.waitForFunction(() => /^Focused/.test(document.querySelector("#workspaceMode").textContent.trim()));
     await settled(); await mount.locator('[data-node-id="cell:u0"]').waitFor();
+    assert.equal((await snapshot()).backend, "svg");
     const calls = requests("design.traceSubgraph").slice(before);
     assert.ok(calls.some(row => row.queryKind === "cone" && row.rootModuleName === "top" && row.revision === 1));
     await page.locator("#wholeViewButton").click(); await settled();
@@ -257,6 +259,8 @@ try {
 
   await stage("cross hierarchy and STA path views", async () => {
     async function verifyCrossPath() {
+      assert.equal(await page.locator("#rendererSelect").inputValue(), "auto");
+      assert.equal((await snapshot()).backend, "svg");
       for (const section of ["starts", "ends"]) {
         const path = await command("path", "report", section);
         assert.equal(path.status, "complete", JSON.stringify(path.reasons));
@@ -381,7 +385,8 @@ try {
 
   await stage("large Whole selects Canvas and exports complete standalone SVG", async () => {
     diagnosticStep(page, null);
-    await command("display", "renderer", "auto"); await command("module", "open", "large"); await command("view", "whole"); await settled();
+    await command("module", "open", "large"); await command("view", "whole"); await settled();
+    assert.equal(await page.locator("#rendererSelect").inputValue(), "auto");
     const scene = await snapshot(); assert.equal(scene.module, "large"); assert.equal(scene.backend, "canvas"); assert.equal(scene.painting, false);
     assert.ok(scene.visibleNodeCount > 0); assert.ok(await mount.locator("canvas").count() > 0);
     assert.ok(requests("design.getModuleGraph").some(row => row.moduleName === "large" && row.revision === 2));
@@ -412,6 +417,26 @@ try {
     assert.equal((await snapshot()).backend, "canvas", "Export must preserve Canvas viewport");
     await writeFile(join(dir, "large-provider.svg"), svg);
     return { backend: "canvas", exportedCells: structure.cells, standalone: true };
+  });
+
+  await stage("Auto follows a local Provider path and its restored Whole view", async () => {
+    const before = requests("design.traceSubgraph").length;
+    await command("path", "add", "start", "input:a");
+    await command("path", "add", "end", "cell:buf8");
+    assert.equal((await command("path", "apply", "--local")).status, "complete");
+    await closeReport(); await settled();
+    assert.ok(requests("design.traceSubgraph").slice(before).some(row =>
+      row.queryKind === "path" && row.crossHierarchy === false && row.moduleName === "large" && row.revision === 2));
+    assert.equal(await page.locator("#rendererSelect").inputValue(), "auto");
+    assert.equal((await snapshot()).backend, "svg");
+    assert.equal(await mount.locator('[data-node-id="cell:buf8"]').count(), 1);
+    assert.equal(await mount.locator('[data-node-id="cell:buf9"]').count(), 0);
+    const ends = await command("path", "report", "ends");
+    assert.equal(ends.entries.length, 1);
+    assert.equal(ends.entries[0].reachable, true);
+    await clearPath(); await settled();
+    assert.equal((await snapshot()).backend, "canvas");
+    return { module: "large", pathBackend: "svg", restoredBackend: "canvas" };
   });
 
   await stage("real Process Log details and JSONL preserve scope without secrets", async () => {

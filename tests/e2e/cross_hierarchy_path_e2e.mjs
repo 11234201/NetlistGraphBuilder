@@ -44,7 +44,7 @@ await runBrowserTest(async ({ browser, url }) => {
     };
   });
   const entry = new URL(url);
-  entry.searchParams.set("renderer", "svg");
+  entry.searchParams.set("renderer", "auto");
   await page.goto(entry.href);
   await page.locator("#fileInput").setInputFiles(file("cross-hierarchy.v", source));
   const drawing = page.locator("#schematicMount");
@@ -110,6 +110,8 @@ await runBrowserTest(async ({ browser, url }) => {
   await add("top/a", "starts");
   await add("top/yl", "ends");
   await apply();
+  assert.equal(await page.locator("#rendererSelect").inputValue(), "auto");
+  assert.equal(await drawing.getAttribute("data-render-backend"), "svg");
   assert.match(await report.locator(".path-report-summary").innerText(), /Complete.*9 nodes.*8 wires/);
   for (const [section, label] of [["starts", "top/a"], ["ends", "top/yl"]]) {
     await report.locator('[data-path-action="tab-' + section + '"]').click();
@@ -191,6 +193,11 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.locator("#fitButton").click();
   const rightLeaf = drawing.locator('[data-kind="cell"][data-label="gate0"][data-node-id*="u_right"]');
   await rightLeaf.locator(".node-shape").click();
+  const inspector = page.locator("#inspectorPanel [data-inspector-summary]");
+  const identity = await inspector.getAttribute("data-selection-identity");
+  const scope = inspector.locator(".inspector-object-scope"), occurrence = await scope.innerText();
+  assert.equal(identity, "cell:gate0");
+  assert.match(occurrence, /u_right.*u_mid.*u_leaf/s);
   await page.locator('#selectionDetails [data-inspector-action="open-in-module"]').click();
   await page.waitForFunction(() => document.querySelector("#workspaceTitle").textContent.includes("leaf"));
   await drawing.locator('[data-node-id="cell:gate0"].is-selected').waitFor();
@@ -199,11 +206,19 @@ await runBrowserTest(async ({ browser, url }) => {
   await drawing.locator(".hierarchy-group-label").first().waitFor();
   await verifySvg();
 
+  // Two occurrences share a leaf name. Start on its sibling so an ignored
+  // Canvas click cannot pass by retaining the previous Inspector selection.
+  await drawing.locator('[data-kind="cell"][data-label="gate0"][data-node-id*="u_left"] .node-shape').click();
+  assert.match(await scope.innerText(), /u_left.*u_mid.*u_leaf/s);
+  const target = await rightLeaf.locator(".node-shape").boundingBox();
   await page.locator("#rendererSelect").selectOption("canvas", { force: true });
   await page.locator("#schematicMount[data-render-backend=canvas]").waitFor();
   await page.waitForFunction(({ leftPath, rightPath }) => window.pathCanvasPaints.dashed >= 2 &&
     window.pathCanvasPaints.labels.has("top/" + leftPath) && window.pathCanvasPaints.labels.has("top/" + rightPath),
   { leftPath, rightPath });
+  await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
+  assert.equal(await inspector.getAttribute("data-selection-identity"), identity);
+  assert.equal(await scope.innerText(), occurrence);
   const exported = await download("#exportSvgButton");
   assert.match(exported, /class="hierarchy-group-outline"[^>]+stroke-dasharray="5 4"/);
   assert.ok(exported.includes("top/" + leftPath) && exported.includes("top/" + rightPath));

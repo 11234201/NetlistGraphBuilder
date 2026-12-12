@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { measureDisplaySceneHits } from "./display_scene_hit_probes.mjs";
+import { focusFanout, showOutputPath, withTestPolicy } from "./renderer_auto_cases.mjs";
 
 // Measure the real workspace boundaries without adding production hooks or
 // counting layout, import, or the test runner's polling delay as render time.
-export async function installCanvasBaselineObserver(page) {
+export async function installCanvasBaselineObserver(page, policy) {
   let failure;
   async function observeModule(path, edit) {
     await page.context().route(`**/src/${path}`, async (route) => {
@@ -16,18 +17,57 @@ export async function installCanvasBaselineObserver(page) {
       }
     });
   }
+  if (policy) await observeModule("render/render_backend_policy.js", body => withTestPolicy(body, policy));
+  await observeModule("app/workspace_canvas_backend.js", body => {
+    const marker = 'report("warning", code, "Canvas unavailable; switching to SVG", error);';
+    requireLandmark(body, marker);
+    return body.replace(marker, `
+      if (window.__canvasBaseline) window.__canvasBaseline.fallbackCode = code;
+      ${marker}`);
+  });
+  // Measure synchronous and asynchronous stages on their own clock. Carry
+  // timings with this scene's spatial grid, never with a global "last job".
+  await observeModule("application/view_pipeline.js", body => {
+    const marker = "export function runViewPipeline(stages, request) {";
+    requireLandmark(body, marker);
+    return body.replace(marker, `${marker}
+      const measurements = {};
+      const original = stages;
+      stages = { ...original };
+      for (const key of ["query", "project", "measure", "layout", "applyOverrides", "createScene"]) {
+        stages[key] = (...args) => {
+          const start = performance.now();
+          return chain(original[key](...args), value => {
+            measurements[key] = performance.now() - start;
+            if (key === "createScene" && value?.spatialGeometry) value.spatialGeometry.stageMs = measurements;
+            return value;
+          });
+        };
+      }`);
+  });
+  await observeModule("domains/netlist/netlist_scene.js", body => {
+    const marker = "export function restoreNetlistScene(data) {";
+    requireLandmark(body, marker);
+    return body.replace(marker, `${marker}
+      const probe = globalThis.__canvasBaseline;
+      if (probe && data.nodes?.length) probe.stageMs = data.spatialGeometry?.stageMs;`);
+  });
   await observeModule("app/workspace_render_controller.js", (body) => {
     const start = "function commitCurrentGraph(autoGraph, graph, options = {}) {";
     const finish = "onRendered?.(graph);";
     for (const landmark of [start, finish]) requireLandmark(body, landmark);
     return body.replace(start, `${start}
-      const mountProbe = state.viewMode === 'whole' ? window.__canvasBaseline : null;
+      const mountProbe = graph.view?.mode !== 'search-first' ? window.__canvasBaseline : null;
       if (mountProbe) {
         mountProbe.started = performance.now();
         mountProbe.provider = graph.layoutProvider;
         mountProbe.nodeCount = graph.nodes.length;
         mountProbe.edgeCount = graph.edges.length;
-        mountProbe.viewMode = state.viewMode;
+        mountProbe.viewMode = graph.view?.mode ?? "whole";
+        mountProbe.query = state.showPath?.enabled ? state.showPath : null;
+        mountProbe.roots = state.focusedRootRefs;
+        mountProbe.moduleName = state.currentModule?.name;
+        mountProbe.commitCount = (mountProbe.commitCount || 0) + 1;
         mountProbe.readGraph = () => graph;
         mountProbe.readDisplayScene = () => options.scene?.readDisplayScene?.();
       }`).replace(finish, `
@@ -41,7 +81,7 @@ export async function installCanvasBaselineObserver(page) {
     requireLandmark(body, start);
     return body.replace(start, `${start}
       if (sides[0]?.target.id === 'schematicMount' && window.__canvasBaseline &&
-          (sides[0].workspace.graph.view?.mode || 'whole') === 'whole') {
+          sides[0].workspace.graph.view?.mode !== 'search-first') {
         window.__canvasBaseline.presentationStarted = performance.now();
       }`);
   });
@@ -78,9 +118,10 @@ function requireLandmark(body, landmark) {
   assert.equal(body.split(landmark).length, 2, `Canvas benchmark requires a unique render boundary: ${landmark}`);
 }
 
-async function canvasMountSample(page) {
-  return page.evaluate(() => {
-    const { started, completed, presentationStarted, provider, nodeCount, edgeCount, viewMode,
+export async function canvasMountSample(page) {
+  return page.evaluate(async () => {
+    const { getViewportHost } = await import("/src/ui/viewport_host.js");
+    const { started, completed, presentationStarted, provider, nodeCount, edgeCount, viewMode, moduleName, query, roots,
       readGraph, sceneIndexMs } = window.__canvasBaseline;
     const mount = document.querySelector("#schematicMount");
     const canvas = document.querySelector("#canvas");
@@ -89,7 +130,14 @@ async function canvasMountSample(page) {
       ? graph.wireRoutes.reduce((sum, route) => sum + (route.segments?.length || 0), 0)
       : graph.edges.reduce((sum, edge) => sum + Math.max(0, (edge.points?.length || 0) - 1), 0);
     const backend = mount.__ngbViewportInspect?.().backend ?? (mount.querySelector("svg") ? "svg" : null);
-    return { provider, nodeCount, edgeCount, viewMode, wireSegments, backend, sceneIndexMs,
+    return { provider, nodeCount, edgeCount, viewMode, wireSegments, backend, sceneIndexMs, moduleName, query, roots,
+      preference: document.querySelector("#rendererSelect").value,
+      fallbackCode: window.__canvasBaseline.fallbackCode ?? null,
+      mountedBackend: mount.dataset.renderBackend || (mount.querySelector("svg") ? "svg" : null),
+      path: Boolean(graph.path), truncated: Boolean(graph.view?.truncated),
+      camera: getViewportHost(mount).getTransform(), stageMs: window.__canvasBaseline.stageMs,
+      prepareMs: (presentationStarted ?? started) - window.__canvasBaseline.actionTime,
+      applyToReportMs: window.__canvasBaseline.applyToReportMs,
       mountMs: completed - Math.min(presentationStarted ?? started, started),
       domElements: mount.querySelectorAll("*").length,
       viewport: { width: innerWidth, height: innerHeight, devicePixelRatio },
@@ -114,16 +162,45 @@ export async function measureCanvasHitIndex(page) {
   });
 }
 
-export async function measureWholeMount(page, input) {
-  await page.evaluate(() => { window.__canvasBaseline = {}; });
+export async function measureWorkspaceMount(page, input) {
+  await page.evaluate(() => {
+    const probe = window.__canvasBaseline = { actionTime: performance.now() };
+    document.addEventListener("click", event => {
+      const action = event.target.closest('#wholeViewButton,#pathPanel [data-path-action="apply"],#pathPanel [data-path-action="clear"],[data-search-index],[data-search-add-index]');
+      if (!action) return;
+      probe.actionTime = performance.now();
+      probe.waitingForReport = action.dataset.pathAction === "apply";
+      probe.applyToReportMs = undefined;
+    }, true);
+    document.querySelector("#pathReportDialog").addEventListener("beforetoggle", event => {
+      if (event.newState !== "open" || !probe.waitingForReport) return;
+      probe.applyToReportMs = performance.now() - probe.actionTime;
+      probe.waitingForReport = false;
+    });
+  });
   await page.locator("#fileInput").setInputFiles({ name: input.name, mimeType: "text/plain", buffer: Buffer.from(input.text) });
   await page.waitForFunction((name) => document.querySelector("#statusBar").textContent.includes(`Loaded ${name}`), input.name, { timeout: 60000 });
-  if (!await page.evaluate(() => Number.isFinite(window.__canvasBaseline.started))) await page.locator("#wholeViewButton").click();
+  let pathReport;
+  if (input.path) {
+    await page.locator("#schematicMount .search-first-empty").waitFor();
+    pathReport = await showOutputPath(page);
+  } else if (input.focused) await focusFanout(page, input.rootNet);
+  else if (!await page.evaluate(() => Number.isFinite(window.__canvasBaseline.started))) await page.locator("#wholeViewButton").click();
   await page.waitForFunction(() => Number.isFinite(window.__canvasBaseline.completed), null, { timeout: 90000 });
-  return canvasMountSample(page);
+  const sample = await canvasMountSample(page);
+  assert.equal(sample.viewMode, input.focused ? "focused" : "whole");
+  assert.equal(sample.path, Boolean(input.path));
+  if (input.path) {
+    assert.equal(sample.moduleName, "tc");
+    assert.deepEqual(sample.query.starts, []);
+    assert.deepEqual(sample.query.ends, [JSON.stringify(["port", "output", "y_out", null])]);
+    assert.ok(sample.applyToReportMs > 0);
+    sample.pathReport = pathReport;
+  }
+  return sample;
 }
 
-export async function focusWholeCanvasTarget(page, input, kind, backend) {
+export async function focusCanvasTarget(page, input, kind, backend) {
   const label = kind === "node" ? input.label || await benchmarkCellLabel(page, backend)
     : input.fanoutNet || await mostConnectedNet(page, backend);
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -161,7 +238,7 @@ export async function focusWholeCanvasTarget(page, input, kind, backend) {
     }
     return null;
   }, { kind, label });
-  assert.ok(target, `Whole canvas has no hittable ${kind} target for ${label}`);
+  assert.ok(target, `Displayed view has no hittable ${kind} target for ${label}`);
   if (kind === "net") assert.ok(target.segments > 1, `Expected a multi-segment net: ${label}`);
   return target;
 }
@@ -190,7 +267,7 @@ function mostConnectedNet(page, backend) {
     }
     const [net] = [...nets].filter(([, entry]) => entry.segments > 1)
       .sort(([a, x], [b, y]) => y.logical.size - x.logical.size || a.localeCompare(b))[0] || [];
-    if (!net) throw new Error("Whole canvas does not contain a multi-segment net");
+    if (!net) throw new Error("Displayed view does not contain a multi-segment net");
     return net;
   }, backend);
 }

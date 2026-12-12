@@ -8,7 +8,8 @@ export function installInteractionObserver() {
     state.samples = [];
     const host = window.__canvasBaseline?.readViewportHost?.();
     active = { kind, started: performance.now(), frames: [], longTasks: [], firstInput: null, lastInput: null,
-      saves: [], inputTimes: [], recoveries: [], workerCalls: 0, svgReplacements: 0, transformChanges: 0,
+      saves: [], inputTimes: [], recoveries: [], workerCalls: 0, svgReplacements: 0, themeProbes: 0, transformChanges: 0,
+      mountedRoot: document.querySelector("#schematicMount > :is(svg,.schematic-canvas-host)"),
       canvasHost: host?.backend === "canvas" ? host : null, lastTransform: host?.getTransform() };
   }, end() {
     const result = active; active = null;
@@ -21,7 +22,8 @@ export function installInteractionObserver() {
       recoveries: result.recoveries,
       inputCount: result.inputTimes.length,
       maximumInputGapMs: Math.max(0, ...result.inputTimes.slice(1).map((time, i) => time - result.inputTimes[i])),
-      workerCalls: result.workerCalls, svgReplacements: result.svgReplacements, transformChanges: result.transformChanges,
+      workerCalls: result.workerCalls, svgReplacements: result.svgReplacements, themeProbes: result.themeProbes,
+      transformChanges: result.transformChanges,
       activeMs: result.lastInput - result.firstInput };
   } };
   function frame(time) {
@@ -59,7 +61,17 @@ export function installInteractionObserver() {
     new MutationObserver((records) => {
       if (!active) return;
       for (const record of records) {
-        if (record.target === mount && record.type === "childList") active.svgReplacements++;
+        if (record.target === mount && record.type === "childList") {
+          // A newly visible detail level may ask canvas_theme_tokens for a
+          // previously unused CSS style. Count those transient probes separately
+          // while still detecting removal and reinsertion of the same host.
+          const nodes = [...record.addedNodes, ...record.removedNodes];
+          if (nodes.every(node => node !== active.mountedRoot &&
+              node.matches?.('svg.schematic-svg[aria-hidden="true"]') &&
+              node.style.width === "0px" && node.style.height === "0px" && !node.isConnected)) {
+            active.themeProbes += record.addedNodes.length;
+          } else active.svgReplacements++;
+        }
         if (record.target.classList?.contains("schematic-content") && record.attributeName === "transform") active.transformChanges++;
       }
     }).observe(mount, { childList: true, subtree: true, attributes: true, attributeFilter: ["transform"] });

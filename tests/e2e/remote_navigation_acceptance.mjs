@@ -38,6 +38,10 @@ export async function verifyRemoteNavigation({command,page,project,scratch}) {
   await ok("path","add","start","input:a","--side","B");
   await ok("path","add","end","output:y","--side","B");
   assert.equal((await ok("path","apply","--side","B")).status,"complete");
+  assert.deepEqual(await ok("display","renderer","auto"), { preference:"auto", backends:{ A:"svg", B:"svg" } });
+  for (const side of ["left","right"]) {
+    assert.equal(await page.locator("#" + side + "SchematicMount").getAttribute("data-render-backend"), "svg");
+  }
   await fails("INVALID_ARGUMENT","path","apply","--side","B","--cross-hierarchy","--local");
   assert.equal((await ok("path","report","--side","B")).status,"complete");
   assert.equal((await ok("path","draft","--side","A")).enabled,false);
@@ -144,6 +148,9 @@ export async function verifyRemoteNavigation({command,page,project,scratch}) {
   assert.deepEqual(await ok("display","renderer","canvas"), { preference: "canvas", backend: "canvas" });
   await page.locator("#schematicMount[data-render-backend=canvas]").waitFor();
   await fails("INVALID_ARGUMENT", "display", "renderer", "invalid");
+  assert.deepEqual(await ok("display","renderer","auto"), { preference: "auto", backend: "svg" });
+  assert.equal(await page.locator("#rendererSelect").inputValue(), "auto");
+  assert.equal(await page.locator("#schematicMount").getAttribute("data-render-backend"), "svg");
   assert.deepEqual(await ok("display","renderer","svg"), { preference: "svg", backend: "svg" });
   await fails("INVALID_ARGUMENT","layout","spacing","--wire","32");
   assert.deepEqual(await ok("layout","spacing","--cell","32"), {cell:32});
