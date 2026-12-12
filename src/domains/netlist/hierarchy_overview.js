@@ -47,7 +47,7 @@ export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limi
   const source = sourceIndex(fullGraph);
   const outgoing = new Map(), ports = new Map(), glueNodes = new Set();
   const summaries = new Map(), blackboxes = new Set(), unresolved = new Set();
-  const readSignals = createOverviewSignalReader(fullGraph);
+  const readSignals = createOverviewSignalReader(fullGraph, source.nodes);
   for (const anchor of anchors) {
     const levels = [[{ node: anchor, previous: null, first: null, drive: null, narrowest: null }]];
     for (let depth = 0; depth < levels.length && !exceeded; depth++) {
@@ -271,10 +271,10 @@ function edgeWidth(edge) {
   return Number.isSafeInteger(width) && width > 0 ? width : 1;
 }
 
-function createOverviewSignalReader(graph) {
+function createOverviewSignalReader(graph, nodes) {
   const facts = graph.signalConnections;
   const aliases = new Map((graph.aliases || []).map(({ lhs, rhs }) => [lhs, rhs]));
-  const scalarNames = new Map(), ranges = new Map();
+  const scalarNames = new Map(), ranges = new Map(), sourceSlots = new Map();
   let query, origins, labels;
   function displayLabel(id) {
     if (!labels) {
@@ -305,6 +305,27 @@ function createOverviewSignalReader(graph) {
     const scalar = facts?.signalIds && Object.hasOwn(facts.signalIds, last.net)
       ? { signalId: facts.signalIds[last.net], left: 0, right: 0 } : null;
     const range = span || scalar;
+    // A fully selected physical output slot already proves the source bits,
+    // including folded aliases. Do not build every signal's interval index to
+    // rediscover this fact for a bounded Overview traversal.
+    if (!sourceSlots.has(drive.source)) {
+      const slots = new Map();
+      for (const endpoint of nodes.get(drive.source)?.pinEndpoints || []) {
+        slots.set(endpoint.pin, slots.has(endpoint.pin) ? null : endpoint);
+      }
+      sourceSlots.set(drive.source, slots);
+    }
+    const slot = sourceSlots.get(drive.source).get(drive.sourcePin);
+    const left = slot?.bitIndex ?? slot?.left, right = slot?.bitIndex ?? slot?.right;
+    const signalId = slot?.rootName && Object.hasOwn(facts?.signalIds || {}, slot.rootName) ? facts.signalIds[slot.rootName] : null;
+    if (typeof signalId === "string" && slot.rawPin === rawPin && !slot.unresolved && !slot.connectionRepetitions?.length &&
+        Number.isSafeInteger(left) && Number.isSafeInteger(right) &&
+        Math.abs(left - right) + 1 === slot.width && slot.width === edgeWidth(drive) && slot.width === edgeWidth(narrowest)) {
+      return [{ id: signalId, label: displayLabel(signalId), left, right }];
+    }
+    if (drive === last && !drive.collapsedAliasNodeIds?.length && range) {
+      return [{ id: range.signalId, label: displayLabel(range.signalId), left: range.left, right: range.right }];
+    }
     if (range && facts) {
       if (!query) {
         query = getSignalConnectionQuery(graph);

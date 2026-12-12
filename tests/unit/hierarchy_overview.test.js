@@ -168,6 +168,25 @@ test("bounded visits, summary count, and cancellation retain structured outcomes
   assert.throws(() => overview(fullGraph, design, { signal }), error => error === reason);
 });
 
+test("physical output slots keep alias source intervals when repeated lanes narrow a nonzero vector", () => {
+  const source = `module producer(output [11:4] Q); endmodule
+    module consumer(input [0:7] D); endmodule
+    module top;
+      wire [11:4] original;
+      wire [0:7] repeated;
+      producer u_source(.Q(original));
+      assign repeated = {original[7:4], original[7:4]};
+      consumer u_sink(.D(repeated));
+    endmodule`;
+  for (const options of [{}, { maximumMaterializedBits:1 }]) {
+    const { design, fullGraph } = graphFrom(source, options), before = JSON.stringify(fullGraph);
+    const result = overview(fullGraph, design), summary = connection(result, "cell:u_source", "cell:u_sink", "direct").overviewSummary;
+    assert.equal(summary.bitWidth, 4, "repeated positions must not count the physical source twice");
+    assert.deepEqual(summary.signals, [{ id:"original", label:"original", bitWidth:4 }]);
+    assert.equal(JSON.stringify(fullGraph), before, "reading physical source slots cannot alter source geometry or facts");
+  }
+});
+
 test("the glue depth boundary reports a partial result and retains shallower and later anchor summaries", () => {
   const { design, fullGraph } = graphFrom(`
     module producer(output Y); endmodule
