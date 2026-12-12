@@ -1,3 +1,5 @@
+import { fixedYosysOutput, splitYosysDependencies } from "./yosys_reconvergence.js";
+
 // Focused commits an induced subgraph. Recover its logical connections from
 // the source adjacency so routing exclusions and fanout hubs stay geometric.
 const sourceIndexes = new WeakMap();
@@ -18,6 +20,7 @@ export function preserveAliasDriverAmbiguity(normalized, raw) {
 }
 
 export const fixedOutput = (node, pin) => node?.kind === "constant" || node?.libraryInfo?.logicStatus === "constant" ||
+  (node?.kind === "cell" && fixedYosysOutput(node, pin)) ||
   /^[01]$/.test(node?.libraryInfo?.functions?.[pin]?.trim?.() || "") ||
   (node?.inferenceSource === "builtin" && !node.hasExplicitGateKind && node.builtinInfo?.status === "combinational" &&
     node.builtinInfo.outputs?.[String(pin).replace(/^\\/, "")]?.length === 0);
@@ -96,6 +99,13 @@ export function createNetlistReconvergenceScope(fullGraph, graph) {
   const source = sourceIndex(fullGraph);
   const nodes = [], edges = [], reasons = new Set();
   const displayNodes = new Map(), displayEdges = new Map();
+  const dependencies = new Map(), links = new Set();
+  function link(source, target) {
+    const id = "dependency:" + JSON.stringify([source, target]);
+    if (links.has(id)) return;
+    links.add(id);
+    edges.push({ id, source, target });
+  }
   const included = new Set(graph.nodes.map((node) => node.id).filter((id) => source.nodes.has(id)));
   for (const id of [...included].sort()) {
     const node = source.nodes.get(id);
@@ -104,8 +114,10 @@ export function createNetlistReconvergenceScope(fullGraph, graph) {
     const alias = source.aliasDrivers.get(id);
     if (role === "assign" && (!alias || alias.issue)) role = "boundary";
     if (alias?.fixed) role = "constant";
-    nodes.push({ id, role });
     displayNodes.set(id, { id, label: node.label || id });
+    const split = role === "gate" && splitYosysDependencies(node, { nodes, displayNodes, reasons, link });
+    if (split) dependencies.set(id, split);
+    else nodes.push({ id, role });
   }
   const outputs = new Set(), mergeInputs = new Map();
   let visibleEdgeCount = 0;
@@ -124,9 +136,14 @@ export function createNetlistReconvergenceScope(fullGraph, graph) {
         driver = "driver:" + JSON.stringify([id, edge.sourcePin]);
         if (!outputs.has(driver)) {
           outputs.add(driver);
-          nodes.push({ id: driver, role: fixedOutput(node, edge.sourcePin) ? "constant" : "driver" });
+          const split = dependencies.get(id);
+          const fixed = fixedOutput(node, edge.sourcePin);
+          nodes.push({ id: driver, role: fixed ? "constant" : "driver" });
           displayNodes.set(driver, { id, label: (node.label || id) + "." + edge.sourcePin });
-          if (role === "gate" && !fixedOutput(node, edge.sourcePin)) edges.push({ id: "within:" + driver, source: id, target: driver });
+          if (role === "gate" && !fixed && !split?.unresolved) {
+            if (split) for (const gate of split.outputs.get(edge.sourcePin) || []) link(gate, driver);
+            else edges.push({ id: "within:" + driver, source: id, target: driver });
+          }
         }
       }
       // Boundaries can start a new signal at an output. Incoming wires stop
@@ -135,13 +152,21 @@ export function createNetlistReconvergenceScope(fullGraph, graph) {
       if (displayEdges.has(key)) continue;
       const arc = { id: key, source: driver, target: edge.target };
       edges.push(arc);
-      if (source.aliasDrivers.size && cellRole(target) === "gate") {
+      const split = dependencies.get(edge.target);
+      if (split || source.aliasDrivers.size && cellRole(target) === "gate") {
         // Transparent aliases of one physical driver feeding several input
         // pins are a single branch. Join them before the candidate gate.
         const physical = source.aliasDrivers.get(id)?.key || JSON.stringify([id, edge.sourcePin]);
         const terminal = "input-pin:" + JSON.stringify([edge.target, physical]);
         const first = mergeInputs.get(terminal);
-        if (!first) mergeInputs.set(terminal, arc);
+        if (split) {
+          if (!displayNodes.has(terminal)) {
+            nodes.push({ id: terminal, role: "terminal" });
+            displayNodes.set(terminal, displayNodes.get(edge.target));
+          }
+          arc.target = terminal;
+          for (const gate of split.inputs.get(edge.targetPin) || []) link(terminal, gate);
+        } else if (!first) mergeInputs.set(terminal, arc);
         else {
           if (!displayNodes.has(terminal)) {
             nodes.push({ id: terminal, role: "terminal" });

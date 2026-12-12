@@ -14,13 +14,119 @@ function resolve(type, parameters, widths = { A: 8, B: 4, Y: 8 }) {
     pins: Object.entries(widths).map(([name, actualWidth]) => ({ name, actualWidth,
       direction: ["Y", "Q"].includes(name) ? "output" : "input", directionSource: "upstream-interface" })) });
 }
-function graph(source) {
+function graph(source, connectionMode) {
   const design = parseVerilog(source), before = JSON.stringify(design);
-  const result = buildWorkspaceGraph(design.modules[0], { moduleLibrary: design.modules });
+  const result = buildWorkspaceGraph(design.modules[0], { moduleLibrary: design.modules, connectionMode });
   assert.equal(JSON.stringify(design), before);
   return result;
 }
 const parameters = "#(.A_WIDTH(8),.B_WIDTH(8),.Y_WIDTH(8),.A_SIGNED(0),.B_SIGNED(0))";
+
+function splitCircuit(type, bit, mode, reverse = true) {
+  const binary = "#(.A_WIDTH(2),.B_WIDTH(2),.Y_WIDTH(2),.A_SIGNED(0),.B_SIGNED(0))";
+  const cell = type === "$mux" ? "\\$mux #(.WIDTH(2))" : "\\" + type + " " + binary;
+  const select = type === "$mux" ? ".S(s)," : "";
+  return graph(`module top(input a,b,c,d,s, output y); wire [1:0] p,q;
+    ${cell} left(.A({a,b}),.B({c,d}),${select}.Y(p));
+    ${cell} right(.A(${reverse ? "{b,a}" : "{a,b}"}),.B(${reverse ? "{d,c}" : "{c,d}"}),${select}.Y(q));
+    \\$or #(.A_WIDTH(1),.B_WIDTH(1),.Y_WIDTH(1),.A_SIGNED(0),.B_SIGNED(0)) merge(.A(p[${bit}]),.B(q[${bit}]),.Y(y));
+    endmodule`, mode);
+}
+
+function mergeStems(full) {
+  const scope = createNetlistReconvergenceScope(full, full);
+  const result = analyzeNetlistReconvergence(createNetlistStructureIndex(scope.model));
+  assert.equal(result.status, "complete");
+  return result.reconvergence.results.filter(item => item.mergeId === "cell:merge").map(item => item.stemId).sort();
+}
+
+test("RTLIL bitwise and mux paths use their actual data lanes, with shared select in both views", () => {
+  for (const mode of ["buses", "bits"]) {
+    for (const type of ["$xor", "$and", "$or", "$mux"]) {
+      const select = type === "$mux" ? ["input:s"] : [];
+      assert.deepEqual(mergeStems(splitCircuit(type, 0, mode)), select);
+      const full = splitCircuit(type, 1, mode, false);
+      const expected = ["input:a", "input:c", ...select];
+      assert.deepEqual(mergeStems(full), expected);
+      assert.deepEqual(mergeStems({ ...full, nodes: [...full.nodes].reverse(), edges: [...full.edges].reverse() }), expected);
+    }
+  }
+});
+
+test("RTLIL addition carries lower bits into higher outputs only", () => {
+  for (const mode of ["buses", "bits"]) {
+    assert.deepEqual(mergeStems(splitCircuit("$add", 0, mode)), []);
+    assert.deepEqual(mergeStems(splitCircuit("$add", 1, mode)), ["input:a", "input:b", "input:c", "input:d"]);
+  }
+});
+
+test("split RTLIL sign extension and reduction distinguish upper output bits", () => {
+  const design = (operator, bit, inputs = ".A(a),.B(b)") => graph(`module top(input a,b, output y); wire [1:0] p,q;
+    ${operator} left(${inputs},.Y(p));
+    ${operator} right(${inputs},.Y(q));
+    \\$or #(.A_WIDTH(1),.B_WIDTH(1),.Y_WIDTH(1),.A_SIGNED(0),.B_SIGNED(0)) merge(.A(p[${bit}]),.B(q[${bit}]),.Y(y));
+    endmodule`, "bits");
+  const extend = "\\$xor #(.A_WIDTH(1),.B_WIDTH(1),.Y_WIDTH(2),.A_SIGNED(1),.B_SIGNED(1))";
+  assert.deepEqual(mergeStems(design(extend, 1)), ["input:a", "input:b"]);
+  assert.deepEqual(mergeStems(design(extend.replace("B_SIGNED(1)", "B_SIGNED(0)"), 1)), []);
+  const reduce = "\\$reduce_xor #(.A_WIDTH(1),.Y_WIDTH(2),.A_SIGNED(0))";
+  assert.deepEqual(mergeStems(design(reduce, 0, ".A(a)")), ["input:a"]);
+  assert.deepEqual(mergeStems(design(reduce, 1, ".A(a)")), []);
+});
+
+test("split operator structure is bounded by slots and uncertain repeated slots stop with a partial result", () => {
+  const full = splitCircuit("$add", 1, "bits");
+  const scope = createNetlistReconvergenceScope(full, full);
+  const projected = scope.model.nodes.filter(node => node.id.startsWith("operator:"));
+  assert.equal(projected.length, 6, "two 2-bit adders use two intervals and one shared carry apiece");
+  for (const { id } of projected) assert.ok(["cell:left", "cell:right"].includes(scope.displayNodes.get(id).id));
+  const incomplete = { ...full, nodes: full.nodes.map(node => node.id !== "cell:left" ? node : {
+    ...node, pinEndpoints: node.pinEndpoints.map((pin, index) => index ? pin : {
+      ...pin, connectionRepetitions: [{ count: 1000000, width: 1 }] })
+  }) };
+  const partial = createNetlistReconvergenceScope(incomplete, incomplete);
+  const result = analyzeNetlistReconvergence(createNetlistStructureIndex(partial.model));
+  assert.equal(result.status, "partial");
+  assert.deepEqual(result.reconvergence.reasons, ["compact-display-boundary"]);
+  assert.deepEqual(result.reconvergence.results, []);
+});
+
+test("zero-extended RTLIL operands cannot create paths through constant result bits", () => {
+  const stems = (type, bit, mode) => {
+    const op = "\\" + type + " #(.A_WIDTH(1),.B_WIDTH(2),.Y_WIDTH(4),.A_SIGNED(0),.B_SIGNED(0))";
+    return mergeStems(graph(`module top(input a,b,c, output y); wire [3:0] p,q;
+      ${op} left(.A(a),.B({b,c}),.Y(p));
+      ${op} right(.A(a),.B({b,c}),.Y(q));
+      \\$or #(.A_WIDTH(1),.B_WIDTH(1),.Y_WIDTH(1),.A_SIGNED(0),.B_SIGNED(0)) merge(.A(p[${bit}]),.B(q[${bit}]),.Y(y));
+      endmodule`, mode));
+  };
+  for (const mode of ["buses", "bits"]) {
+    assert.deepEqual(stems("$and", 1, mode), []);
+    assert.deepEqual(stems("$or", 1, mode), ["input:b"]);
+    assert.deepEqual(stems("$add", 2, mode), ["input:a", "input:b", "input:c"]);
+    assert.deepEqual(stems("$add", 3, mode), []);
+  }
+});
+
+test("an explicit alias cannot revive a constant high output as a reconvergence stem", () => {
+  for (const connectionMode of ["buses", "bits"]) {
+    for (const type of ["$reduce_xor", "$or", "$xor", "$add"]) {
+      const binary = type !== "$reduce_xor";
+      const circuit = bit => {
+        const { modules } = parseVerilog(`module top(input a,b,c,d, output y);
+          wire [2:0] p; wire aliasp,x,z;
+          \\${type} #(.A_WIDTH(1),.Y_WIDTH(3),.A_SIGNED(0)${binary ? ",.B_WIDTH(1),.B_SIGNED(0)" : ""})
+            op(.A(a),${binary ? ".B(b)," : ""}.Y(p));
+          assign aliasp=p[${bit}];
+          OR2 u(.A(aliasp),.B(c),.Y(x)); AND2 v(.A(aliasp),.B(d),.Y(z));
+          XOR2 merge(.A(x),.B(z),.Y(y)); endmodule`);
+        return buildWorkspaceGraph(modules[0], { moduleLibrary: modules, connectionMode, showAliases: true });
+      };
+      assert.deepEqual(mergeStems(circuit(2)), []);
+      assert.equal(mergeStems(circuit(0)).length, 1);
+    }
+  }
+});
 
 test("exact RTLIL profiles validate parameters, actual widths and signedness independently", () => {
   for (const type of ["$add", "$and", "$or", "$xor"]) {
