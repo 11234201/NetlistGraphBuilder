@@ -1,4 +1,5 @@
 #include "Provider.hpp"
+#include "CancellationDeadline.hpp"
 #include <chrono>
 #include <future>
 #include <iostream>
@@ -119,14 +120,16 @@ void InFlightCancellationTest() {
     SnapshotCatalog catalog; catalog.Publish(Fixture(5000)); Provider provider(catalog);
     auto future = std::async(std::launch::async, [&] { return provider.HandleEncoded(Request(Scope())); });
     bool accepted = false;
+    test::CancelClock::time_point sentAt;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     while (std::chrono::steady_clock::now() < deadline && future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+        sentAt = test::CancelClock::now();
         const auto result = provider.Handle(Request(Json::Object{{"requestId", "encoded"}}, "cancel", "design.cancelRequest"));
         if (result.At("result").At("cancelled").AsBool()) { accepted = true; break; }
         std::this_thread::yield();
     }
-    Require(accepted && future.wait_for(std::chrono::seconds(2)) == std::future_status::ready, "Borrowed encoded query accepts and finishes cancellation within the request deadline");
-    const auto response = Json::Parse(future.get());
+    Require(accepted, "Borrowed encoded query accepts cancellation");
+    const auto response = Json::Parse(test::AwaitCancellation(future, sentAt, "encoded"));
     Require(response.At("id").AsString() == "encoded" && response.At("error").At("data").At("code").AsString() == "CANCELLED", "An accepted cancellation cannot commit a partial/success encoded body");
     Require(catalog.CurrentRevision() == 1, "Encoding cancellation preserves snapshots");
     Require(!provider.Handle(Request(Json::Object{{"requestId", "encoded"}}, "cancel", "design.cancelRequest")).At("result").At("cancelled").AsBool(), "Cancelled encoded request leaves no active registration");

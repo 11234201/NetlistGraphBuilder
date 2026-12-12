@@ -1,4 +1,5 @@
 #include "Provider.hpp"
+#include "CancellationDeadline.hpp"
 #include "SubgraphTracer.hpp"
 #include <chrono>
 #include <future>
@@ -178,18 +179,16 @@ void InFlightCancellationTest() {
     auto query = Cone("u2500", 50000); query["faninDepth"] = 64; query["fanoutDepth"] = 64;
     auto future = std::async(std::launch::async, [&] { return Call(provider, "design.traceSubgraph", query, "active"); });
     bool cancelled = false;
-    auto acceptedAt = std::chrono::steady_clock::now();
+    test::CancelClock::time_point sentAt;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     while (std::chrono::steady_clock::now() < deadline && future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+        sentAt = test::CancelClock::now();
         auto response = Call(provider, "design.cancelRequest", Json::Object{{"requestId", "trace"}}, "cancel");
-        if (response.At("result").At("cancelled").AsBool()) { cancelled = true; acceptedAt = std::chrono::steady_clock::now(); break; }
+        if (response.At("result").At("cancelled").AsBool()) { cancelled = true; break; }
         std::this_thread::yield();
     }
-    Require(future.wait_for(std::chrono::seconds(2)) == std::future_status::ready, "Accepted cancellation finishes within the request deadline");
-    const auto result = future.get();
-    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - acceptedAt).count();
-    std::cout << "Cancellation after acceptance: " << milliseconds << " ms (target <=100ms: " << (milliseconds <= 100 ? "met" : "missed") << ")\n";
     Require(cancelled, "Cancelled an actually active query");
+    const auto result = test::AwaitCancellation(future, sentAt, "trace");
     Require(result.At("error").At("data").At("code").AsString() == "CANCELLED", "Active query returns cancellation");
     Require(!Call(provider, "design.cancelRequest", Json::Object{{"requestId", "active"}}, "cancel").At("result").At("cancelled").AsBool(), "Registry cleaned after cancel");
 }
@@ -208,11 +207,8 @@ void CheckedCopyCancellationTest() {
     // Let the worker enter real nested allocation, then cancel the copy itself
     // rather than a later graph walk. The 5k-cell fixture is bounded JSON.
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    const auto acceptedAt = std::chrono::steady_clock::now(); token->store(true, std::memory_order_relaxed);
-    Require(future.wait_for(std::chrono::seconds(2)) == std::future_status::ready, "DTO copy cancellation meets the request deadline");
-    Require(future.get(), "In-progress DTO copying observes cancellation");
-    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - acceptedAt).count();
-    std::cout << "DTO copy cancellation: " << milliseconds << " ms (target <=100ms: " << (milliseconds <= 100 ? "met" : "missed") << ")\n";
+    const auto sentAt = test::CancelClock::now(); token->store(true, std::memory_order_relaxed);
+    Require(test::AwaitCancellation(future, sentAt, "copy"), "In-progress DTO copying observes cancellation");
     Require(source.At("cells").AsArray().size() == 5000 && source.At("connections").AsArray().size() == 10000, "Cancelled copy preserves its immutable source");
     token->store(false);
     const auto small = Json::Object{{"nested", Json::Array{1, Json::Object{{"value", "preserved"}}}}};
