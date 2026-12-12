@@ -1,0 +1,36 @@
+# Simulated EDA Shell `report_timing -max_paths 5` summary for QA Scenario D3.
+# Use these endpoints/cells from the Tcl Shell to jump into NGB via
+# `gui_open_module`, `gui_focus`, `gui_show_path`, and `selection zoom`.
+# Names below are RTL labels. Resolve the real parameterized module through
+# qa_core_occurrence/qa_open_core and use path find keys (qa_d2_show_path).
+# This is a simulated summary, not Provider STA or an ordered-path proof.
+
+Path 1 (WNS = -0.42 ns, VIOLATED)
+  Startpoint : a (soc_opt_demo)
+  Through    : u_core/u_alu_lo -> swapped -> reconv_b -> lane_acc
+  Endpoint   : y (soc_opt_demo)
+  Module view: core_pipe (bottleneck: u_alu_lo)
+
+Path 2 (Slack = -0.32 ns, VIOLATED)
+  Startpoint : a (soc_opt_demo)
+  Through    : u_core/u_alu_hi -> swapped -> \dbg_sig[3:0]
+  Endpoint   : dbg_out (soc_opt_demo)
+  Module view: soc_opt_demo (hinst: u_core)
+
+Path 3 (Slack = -0.28 ns, VIOLATED)
+  Startpoint : alu_sel (core_pipe)
+  Through    : u_alu_hi/y -> swapped -> reconv_a
+  Endpoint   : pipe_q (core_pipe)
+  Module view: core_pipe (hinst: u_alu_hi)
+
+Path 4 (Slack = -0.07 ns, VIOLATED)
+  Startpoint : mask_in (core_pipe)
+  Through    : u_alu_dup/y -> swapped
+  Endpoint   : pipe_q (core_pipe)
+  Module view: core_pipe (hinst: u_alu_dup)
+
+Path 5 (Slack = +0.05 ns, MET)
+  Startpoint : mode (soc_opt_demo)
+  Through    : u_ctl/mask_out -> u_sram/rdata
+  Endpoint   : y (soc_opt_demo)
+  Module view: soc_opt_demo (blackbox: u_sram)

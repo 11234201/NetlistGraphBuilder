@@ -1,0 +1,40 @@
+# Synthetic demonstration STA report for soc_opt_demo (post-opt / post-abc).
+# Demonstrates WNS recovery from -0.42 ns to +0.08 ns for Compare (D7) and
+# Stale Revision timing freshness checks (Stage 4).
+@stage post_map
+@unit ns
+
+@module soc_opt_demo
+point at rt slack delay slew
+a 0.05 0.13 0.08 0.00 0.02
+b 0.05 0.13 0.08 0.00 0.02
+u_ctl/alu_sel 0.14 0.24 0.10 0.09 0.02
+u_ctl/mask_out 0.16 0.26 0.10 0.11 0.02
+u_core/swapped 0.56 0.66 0.10 0.16 0.03
+u_core/pipe_q 0.62 0.70 0.08 0.14 0.03
+u_sram/rdata 0.42 0.55 0.13 0.20 0.03
+\dbg_sig[3:0] 0.60 0.70 0.10 0.04 0.03
+y 0.74 0.82 0.08 0.08 0.04
+dbg_out 0.62 0.70 0.08 0.02 0.03
+
+# QA_CORE_SCOPE: bind the next module directive to the u_core occurrence.
+@module $paramod\core_pipe\LANE_COUNT=s32'00000000000000000000000000000001
+point at rt slack delay slew
+a 0.05 0.13 0.08 0.00 0.02
+b 0.05 0.13 0.08 0.00 0.02
+alu_sel 0.14 0.24 0.10 0.00 0.02
+mask_in 0.16 0.26 0.10 0.00 0.02
+u_alu_lo/y 0.46 0.54 0.08 0.32 0.03
+u_alu_hi/y 0.38 0.50 0.12 0.24 0.03
+u_alu_dup/y 0.35 0.52 0.17 0.19 0.03
+swapped 0.52 0.60 0.08 0.06 0.03
+reconv_a 0.56 0.64 0.08 0.04 0.03
+reconv_b 0.58 0.66 0.08 0.06 0.03
+lane_acc 0.61 0.69 0.08 0.03 0.03
+pipe_q 0.62 0.70 0.08 0.02 0.03
+
+@module soc_opt_demo
+point at rt slack delay slew
+u_core/u_alu_hi/y 0.38 0.50 0.12 0.24 0.03
+u_core/u_alu_dup/y 0.35 0.52 0.17 0.19 0.03
+u_core/u_alu_lo/y 0.46 0.54 0.08 0.32 0.03

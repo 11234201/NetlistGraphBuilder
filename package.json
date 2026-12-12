@@ -16,6 +16,8 @@
     "test:provider-browser": "node tests/e2e/provider_client_browser_e2e.mjs",
     "test:live-provider": "node tests/e2e/live_provider_e2e.mjs",
     "test:yosys-adapter": "node tests/e2e/yosys_adapter_e2e.mjs",
+    "test:yosys-qa-scenario": "node --test tests/e2e/yosys_qa_scenario_e2e.mjs",
+    "test:yosys-workflows": "node tests/e2e/yosys_workflow_regressions_e2e.mjs",
     "test:mapping-compare": "node tests/e2e/mapping_compare_e2e.mjs",
     "test:remote-workbench": "node tests/e2e/remote_workbench_acceptance.mjs",
     "test:workbench": "node tests/e2e/workbench-e2e.mjs",
