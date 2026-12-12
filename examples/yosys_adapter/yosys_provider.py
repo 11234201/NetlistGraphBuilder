@@ -94,10 +94,10 @@ class Provider:
         snapshot = dict(raw=raw, rawStats=stats, rawProcessCount=process_count, revision=revision, pass_name=pass_name,
                         designId=self.design_id, updatedAt=datetime.datetime.now(datetime.timezone.utc).isoformat())
         snapshot["pass"] = pass_name
-        self.snapshots[revision] = snapshot
-        while len(self.snapshots) > MAX_SNAPSHOTS:
-            self.snapshots.popitem(last=False)
         with self.changed:
+            self.snapshots[revision] = snapshot
+            while len(self.snapshots) > MAX_SNAPSHOTS:
+                self.snapshots.popitem(last=False)
             self.revision = revision
             self.events.append(dict(type="revision.changed", eventId=revision, designId=self.design_id,
                                     newRevision=revision, changeSummary="Yosys pass " + pass_name, cellMappingAvailable=revision > 1))
@@ -119,10 +119,11 @@ class Provider:
                     rawProcessCount=snapshot["rawProcessCount"], derivation=["hierarchy", "proc"],
                     moduleNames=sorted(snapshot["raw"]["modules"]), updatedAt=snapshot["updatedAt"])
 
-    def get_snapshot(self, revision):
-        if type(revision) is not int or revision not in self.snapshots:
+    def get_snapshot(self, revision, retained=None):
+        snapshots = self.snapshots if retained is None else retained
+        if type(revision) is not int or revision not in snapshots:
             raise ProviderError("STALE_REVISION", "Requested Yosys snapshot is unavailable")
-        return self.snapshots[revision]
+        return snapshots[revision]
 
     def rpc(self, method, params, request_id=None):
         if not isinstance(params, dict):
@@ -137,43 +138,31 @@ class Provider:
                 if event:
                     event.set()
             return dict(cancelled=event is not None)
-        if not self.lock.acquire(False):
-            raise ProviderError("PROVIDER_BUSY", "Yosys is executing a pass; retry the read-only request")
-        try:
-            if method == "design.getInfo":
-                return historical_info(self.snapshots[self.revision], self.top)
-            if method == "design.listRevisions":
-                return catalogue(params, self.design_id, self.top, self.revision, self.snapshots, ProviderError)
-            if method == "design.getRevisionMapping":
-                scopes, snapshots = prepare_mapping(params, self.design_id, self.get_snapshot, ProviderError)
-                key, cancelled = str(request_id), threading.Event()
-                with self.request_lock:
-                    if key in self.requests or len(self.requests) >= MAX_CONCURRENT_READS:
-                        raise ProviderError("PROVIDER_BUSY", "Snapshot mapping request capacity reached")
-                    self.requests[key] = cancelled
-            else:
-                if params.get("designId") != self.design_id:
-                    raise ProviderError("OBJECT_NOT_FOUND", "Unknown design identity")
-                if method == "events.subscribe":
-                    return dict(subscribed=True, designId=self.design_id, sourceRevision=self.revision)
-                snapshot = self.get_snapshot(params.get("revision"))
-                if method != "design.getHierarchy":
-                    name, occurrence = params.get("moduleName"), params.get("occurrencePath", [])
-                    root = params.get("rootModuleName", self.top)
-                    if root not in snapshot["raw"]["modules"]:
-                        raise ProviderError("OBJECT_NOT_FOUND", "Unknown hierarchy root")
-                    if name not in snapshot["raw"]["modules"] or not isinstance(occurrence, list) or len(occurrence) > 64:
-                        raise ProviderError("OBJECT_NOT_FOUND", "Unknown module or occurrence")
-                    if (occurrence or "rootModuleName" in params) and resolve_occurrence(snapshot, root, occurrence)[0] != name:
-                        raise ProviderError("OBJECT_NOT_FOUND", "Module does not match the requested occurrence")
-        finally:
-            self.lock.release()
-
-        # Published snapshots are immutable. Local references survive eviction,
-        # so Compare can project both sides without holding the Yosys write lock
-        # or waiting for a later pass to finish before returning a result.
+        # Admission and publication share a short critical section. A reader
+        # never takes the live Yosys lock. A later write cannot publish before
+        # we pin the revision and the matching (bounded) catalogue of references.
+        with self.changed:
+            if self.closed:
+                raise ProviderError("CANCELLED", "Provider is shutting down")
+            if self.lock.locked():
+                raise ProviderError("PROVIDER_BUSY", "Yosys is executing a pass; retry the read-only request")
+            current, retained = self.revision, self.snapshots.copy()
+        if method == "design.getInfo":
+            return historical_info(retained[current], self.top)
+        if method == "design.listRevisions":
+            return catalogue(params, self.design_id, self.top, current, retained, ProviderError)
         if method == "design.getRevisionMapping":
+            key, cancelled = str(request_id), threading.Event()
+            with self.request_lock:
+                if self.closed:
+                    raise ProviderError("CANCELLED", "Provider is shutting down")
+                if key in self.requests or len(self.requests) >= MAX_CONCURRENT_READS:
+                    raise ProviderError("PROVIDER_BUSY", "Snapshot mapping request capacity reached")
+                self.requests[key] = cancelled
             try:
+                scopes, snapshots = prepare_mapping(params, self.design_id,
+                    lambda rev: self.get_snapshot(rev, retained), ProviderError)
+                del retained
                 result = revision_mapping(scopes, snapshots, cancelled, ProviderError)
             finally:
                 with self.request_lock:
@@ -182,8 +171,22 @@ class Provider:
             if cancelled.is_set():
                 raise ProviderError("CANCELLED", "Snapshot mapping request cancelled")
             return result
+        if params.get("designId") != self.design_id:
+            raise ProviderError("OBJECT_NOT_FOUND", "Unknown design identity")
+        if method == "events.subscribe":
+            return dict(subscribed=True, designId=self.design_id, sourceRevision=current)
+        snapshot = self.get_snapshot(params.get("revision"), retained)
+        del retained
         if method == "design.getHierarchy":
             return self.hierarchy(snapshot, params)
+        name, occurrence = params.get("moduleName"), params.get("occurrencePath", [])
+        root = params.get("rootModuleName", self.top)
+        if root not in snapshot["raw"]["modules"]:
+            raise ProviderError("OBJECT_NOT_FOUND", "Unknown hierarchy root")
+        if name not in snapshot["raw"]["modules"] or not isinstance(occurrence, list) or len(occurrence) > 64:
+            raise ProviderError("OBJECT_NOT_FOUND", "Unknown module or occurrence")
+        if (occurrence or "rootModuleName" in params) and resolve_occurrence(snapshot, root, occurrence)[0] != name:
+            raise ProviderError("OBJECT_NOT_FOUND", "Module does not match the requested occurrence")
         if method == "design.getModuleGraph":
             dto = module_dto(snapshot, name, occurrence)
             if "rootModuleName" in params:
@@ -256,6 +259,8 @@ class Provider:
         request_id = str(params["requestId"])
         cancelled = threading.Event()
         with self.request_lock:
+            if self.closed:
+                raise ProviderError("CANCELLED", "Provider is shutting down")
             if request_id in self.requests:
                 raise ValueError("Trace request identity is already active")
             if len(self.requests) >= MAX_CONCURRENT_READS:
@@ -647,15 +652,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         provider = self.server.provider
         parsed = urlsplit(self.path)
         if parsed.path == "/snapshots":
-            with provider.lock:
-                self.respond(200, dict(designId=provider.design_id, snapshots=[provider.snapshot_summary(item) for item in provider.snapshots.values()]))
+            with provider.changed:
+                snapshots = tuple(provider.snapshots.values())
+            self.respond(200, dict(designId=provider.design_id, snapshots=[provider.snapshot_summary(item) for item in snapshots]))
         elif parsed.path == "/mapping":
             try:
                 query = parse_qs(parsed.query)
                 if set(query) != {"from", "to"} or any(len(query[key]) != 1 or not re.fullmatch(r"[1-9][0-9]{0,15}", query[key][0]) for key in query):
                     raise ValueError("Invalid mapping revision range")
-                with provider.lock:
-                    self.respond(200, mapping(provider.get_snapshot(int(query["from"][0])), provider.get_snapshot(int(query["to"][0]))))
+                if not provider.graph_reads.acquire(blocking=False):
+                    self.respond(503, dict(code="PROVIDER_BUSY", error="Snapshot read capacity reached"))
+                    return
+                try:
+                    with provider.changed:
+                        left, right = (provider.get_snapshot(int(query[side][0])) for side in ("from", "to"))
+                    self.respond(200, mapping(left, right))
+                finally:
+                    provider.graph_reads.release()
             except (KeyError, ValueError, ProviderError):
                 self.respond(400, dict(error="Invalid mapping revision range"))
         elif parsed.path == "/events":
@@ -814,23 +827,23 @@ def main():
                     result = dict(delayMs=delay)
                 elif command["op"] == "module-stats":
                     module = bytes.fromhex(command["moduleHex"]).decode("utf8")
-                    with provider.lock:
+                    with provider.changed:
                         snapshot = provider.get_snapshot(command["revision"])
-                        raw = snapshot["raw"]["modules"].get(module)
-                        if raw is None:
-                            raise ProviderError("OBJECT_NOT_FOUND", "Unknown statistics module")
-                        result = dict(sourceRevision=snapshot["revision"], moduleName=module, cellCount=len(raw.get("cells", {})))
+                    raw = snapshot["raw"]["modules"].get(module)
+                    if raw is None:
+                        raise ProviderError("OBJECT_NOT_FOUND", "Unknown statistics module")
+                    result = dict(sourceRevision=snapshot["revision"], moduleName=module, cellCount=len(raw.get("cells", {})))
                 elif command["op"] == "port-info":
                     module = bytes.fromhex(command["moduleHex"]).decode("utf8")
                     port_name = bytes.fromhex(command["portHex"]).decode("utf8")
-                    with provider.lock:
+                    with provider.changed:
                         snapshot = provider.get_snapshot(command["revision"])
-                        raw = snapshot["raw"]["modules"].get(module)
-                        port = raw.get("ports", {}).get(port_name) if raw else None
-                        if port is None:
-                            raise ProviderError("OBJECT_NOT_FOUND", "Unknown source port")
-                        result = dict(sourceRevision=snapshot["revision"], moduleName=module, canonicalId=port_name,
-                                      direction=port["direction"], range=packed_range(port), bitCount=len(port["bits"]))
+                    raw = snapshot["raw"]["modules"].get(module)
+                    port = raw.get("ports", {}).get(port_name) if raw else None
+                    if port is None:
+                        raise ProviderError("OBJECT_NOT_FOUND", "Unknown source port")
+                    result = dict(sourceRevision=snapshot["revision"], moduleName=module, canonicalId=port_name,
+                                  direction=port["direction"], range=packed_range(port), bitCount=len(port["bits"]))
                 else:
                     raise ValueError("Unknown owner control operation")
                 if stopping.is_set():

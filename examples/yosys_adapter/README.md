@@ -84,14 +84,17 @@ N:M group, with bounded work and cancellation. These are structural relationship
 without a formal equivalence claim. `/snapshots` and `/mapping?from=N&to=M` remain
 authenticated compatibility endpoints.
 
-Snapshot reads pin the requested immutable revision during admission. Two
-Compare panes can then project different revisions concurrently. An admitted
+Snapshot reads pin a consistent catalogue of immutable revisions at admission.
+The two Compare panes can validate occurrences and project different revisions
+concurrently. Compatibility GETs read the last published catalogue and release
+the publication lock before computing or sending a response. An admitted
 read can finish after eviction, while a new request for that evicted revision
 fails. A running synthesis write still rejects new snapshot reads with
 `PROVIDER_BUSY`. The HTTP handler shares eight slots across
-`design.getModuleGraph` and `design.getHierarchy` through response writing.
-Excess requests receive `PROVIDER_BUSY` immediately. Metadata and cancellation
-do not consume these slots.
+`design.getModuleGraph`, `design.getHierarchy` and the compatibility mapping
+endpoint through response writing. Excess graph RPCs receive `PROVIDER_BUSY`
+immediately. The compatibility mapping endpoint returns HTTP 503 with the same
+code. Metadata and cancellation do not consume these slots.
 
 Only the process owner can request synthesis passes through its stdin JSON pipe:
 

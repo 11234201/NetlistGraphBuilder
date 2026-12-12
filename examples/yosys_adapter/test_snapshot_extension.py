@@ -1,15 +1,17 @@
 """Optional focused tests: python3 -B examples/yosys_adapter/test_snapshot_extension.py."""
 import copy
+import http.client
 import http.server
 import json
 import threading
 import unittest
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from snapshot_extension import catalogue, prepare_mapping, revision_mapping
-from yosys_dto import MappingBudgetError, module_dto
+from yosys_dto import MappingBudgetError, module_dto, resolve_occurrence
 from yosys_provider import Handler, MAX_CONCURRENT_READS, Provider, ProviderError
 
 
@@ -47,15 +49,21 @@ class SnapshotReadTests(unittest.TestCase):
                                  revision=revision, moduleName="top", rootModuleName="top", occurrencePath=[]))
 
     def test_compare_reads_overlap_and_finish_while_a_later_writer_holds_the_lock(self):
+        self.check_read_overlap(module_dto)
+
+    def test_occurrence_validation_does_not_block_another_read_or_publication(self):
+        self.check_read_overlap(resolve_occurrence)
+
+    def check_read_overlap(self, operation):
         entered, resume = threading.Event(), threading.Event()
 
-        def project(value, *args):
+        def pause(value, *args):
             if value["revision"] == 1:
                 entered.set()
                 self.assertTrue(resume.wait(15))
-            return module_dto(value, *args)
+            return operation(value, *args)
 
-        with patch("yosys_provider.module_dto", project), ThreadPoolExecutor(max_workers=2) as pool:
+        with patch("yosys_provider." + operation.__name__, pause), ThreadPoolExecutor(max_workers=2) as pool:
             left = pool.submit(self.graph, 1)
             try:
                 self.assertTrue(entered.wait(5))
@@ -78,6 +86,43 @@ class SnapshotReadTests(unittest.TestCase):
         with self.assertRaises(ProviderError) as stale:
             self.graph(1)
         self.assertEqual(stale.exception.code, "STALE_REVISION")
+
+    def test_close_cancels_trace_paused_before_registration(self):
+        entered, resume = threading.Event(), threading.Event()
+        trace = self.provider.trace
+
+        def pause(*args):
+            entered.set()
+            self.assertTrue(resume.wait(10))
+            return trace(*args)
+
+        params = dict(designId=self.provider.design_id, revision=2, moduleName="top", occurrencePath=[],
+                      queryKind="cone", requestId="late", maxNodes=10, faninDepth=1, fanoutDepth=1,
+                      roots=[dict(kind="cell", canonicalId="new", moduleName="top", occurrencePath=[])])
+        with patch.object(self.provider, "trace", pause), ThreadPoolExecutor(max_workers=2) as pool:
+            pending = pool.submit(self.provider.rpc, "design.traceSubgraph", params)
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(self.provider.requests, {})
+                pool.submit(self.provider.close).result(timeout=5)
+            finally:
+                resume.set()
+            with self.assertRaises(ProviderError) as caught:
+                pending.result(timeout=5)
+            self.assertEqual(caught.exception.code, "CANCELLED")
+            self.assertEqual(self.provider.requests, {})
+
+    def test_compatibility_responses_do_not_hold_the_live_lock(self):
+        for path in ("/snapshots", "/mapping?from=1&to=2"):
+            with self.subTest(path=path), ThreadPoolExecutor(max_workers=1) as pool:
+                handler = Mock(path=path)
+                handler.server.provider = self.provider
+                handler.authorized.return_value = True
+                # Issue another read while the GET response is still in flight.
+                handler.respond.side_effect = lambda *_: pool.submit(self.graph, 2).result(timeout=5)
+                Handler.do_GET(handler)
+                handler.respond.assert_called_once()
+                self.assertEqual(handler.respond.call_args.args[0], 200)
 
     def test_projection_and_mapping_failures_preserve_errors_and_release_resources(self):
         failure = RuntimeError("projection failed")
@@ -108,6 +153,9 @@ class SnapshotReadTests(unittest.TestCase):
         class PausedWriter(Handler):
             def respond(self, status, value):
                 self.holding = value.get("id") == "hold"
+                if value.get("id") == "disconnect" and "result" in value:
+                    self.close_connection = True
+                    raise BrokenPipeError()
                 if self.holding:
                     writing.set()
                     resume.wait(10)
@@ -133,8 +181,11 @@ class SnapshotReadTests(unittest.TestCase):
             with urllib.request.urlopen(request, timeout=5) as response:
                 return json.load(response)
 
+        mapping_request = urllib.request.Request("http://127.0.0.1:%d/mapping?from=1&to=2" % server.server_port,
+                                                  headers={"Authorization": "Bearer test"})
         # Reserve all but one permit to hit the real capacity without spawning
         # eight threads just to wait on the same response barrier.
+        self.assertEqual(MAX_CONCURRENT_READS, 8)
         for _ in range(MAX_CONCURRENT_READS - 1):
             self.assertTrue(self.provider.graph_reads.acquire(blocking=False))
             self.addCleanup(self.provider.graph_reads.release)
@@ -144,12 +195,24 @@ class SnapshotReadTests(unittest.TestCase):
                 self.assertTrue(writing.wait(5))
                 for method in ("design.getHierarchy", "design.getModuleGraph"):
                     self.assertEqual(post(method, "busy")["error"]["data"], dict(code="PROVIDER_BUSY", retryAfterMs=100))
+                with self.assertRaises(urllib.error.HTTPError) as busy:
+                    urllib.request.urlopen(mapping_request, timeout=5)
+                with busy.exception as response:
+                    self.assertEqual(response.code, 503)
+                    self.assertEqual(json.load(response)["code"], "PROVIDER_BUSY")
                 self.assertEqual(post("design.getInfo", "info")["result"]["sourceRevision"], 2)
             finally:
                 resume.set()
             self.assertEqual(first.result()["result"]["sourceRevision"], 2)
             self.assertTrue(finished.wait(5))
         self.assertEqual(post("design.getHierarchy", "stale", 0)["error"]["data"]["code"], "STALE_REVISION")
+        with self.assertRaises(http.client.RemoteDisconnected):
+            post("design.getModuleGraph", "disconnect")
+        with urllib.request.urlopen(mapping_request, timeout=5) as response:
+            self.assertIn("records", json.load(response))
+        # A client can receive the final bytes before the server's finally runs.
+        self.assertTrue(self.provider.graph_reads.acquire(timeout=5))
+        self.provider.graph_reads.release()
         self.assertEqual(post("design.getHierarchy", "retry")["result"]["sourceRevision"], 2)
 
 
