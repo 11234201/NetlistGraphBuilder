@@ -1,5 +1,5 @@
-import { hasOpenDesign } from "./appState.js";
-import { createViewHistoryTransaction } from "./viewHistoryTransaction.js";
+import { hasOpenDesign, createCompareState, restoreCompareWorkspace } from "./appState.js";
+import { createViewHistoryTransaction, bindRenderCallbacks, viewCommandLabel } from "./viewHistoryTransaction.js";
 import { isEditableInputTarget } from "../ui/quick_input_controller.js";
 import {
   replaceCurrentViewHistory,
@@ -18,16 +18,18 @@ import { findGraphNetEdges, findGraphNodeById } from "../domains/netlist/graph_o
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { activePresentationPolicy, comparePresentationPolicies, comparePresentationPolicy, scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 import { createHistoryViewportRestore } from "./history_viewport_restore.js";
+import { changedPresentationSetting, compareHistoryCandidate, sameHistoryComputation, singleHistoryCandidate } from "./history_view_candidate.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createHistoryController({ state, elements, services, refreshCompareSelection = services.applyCompareHighlights,
+export function createHistoryController({ state, elements, services, activity, refreshCompareSelection = services.applyCompareHighlights,
   reframeMountedViewports = () => {}, readSnapshotScopes = () => null, restoreSnapshotPair = () => {},
   readCompareSource = () => ({ document: state.document, modules: state.document?.model?.modules || state.design?.modules || [] }),
   readCompareIdentity = () => createCompareWorkspaceIdentity(state, services.readCellLibrary?.()) }) {
   let nextViewTransactionId = 1;
   let nextRestoreId = 1;
   let activeRestoreId = 0;
+  let pendingHistory = null;
   let pendingRestoreReceipt = null;
   let unchangedContinuation = null;
   const restoreCameraFrames = createHistoryViewportRestore({ readDocumentContext: () => ({ documentId: state.document?.documentId,
@@ -44,9 +46,13 @@ export function createHistoryController({ state, elements, services, refreshComp
 
   function checkpointViewHistory() {
     if (state.restoringViewHistory || !state.currentModule) return;
+    state.viewHistory = checkpointedHistory();
+  }
+
+  function checkpointedHistory() {
     const current = state.viewHistory.entries[state.viewHistory.index];
-    if (current) state.viewHistory = replaceCurrentViewHistory(state.viewHistory,
-      createViewHistoryEntry(state, current, services.singleViewSession?.readState?.()?.selectedObjectRef, readSnapshotScopes()));
+    return current ? replaceCurrentViewHistory(state.viewHistory,
+      createViewHistoryEntry(state, current, services.singleViewSession?.readState?.()?.selectedObjectRef, readSnapshotScopes())) : state.viewHistory;
   }
 
   function logRestoreFailure(error, view, code, moduleName = state.currentModule?.name) {
@@ -88,8 +94,7 @@ export function createHistoryController({ state, elements, services, refreshComp
 
   function navigateViewHistory(delta) {
     if (!state.currentModule) return;
-    checkpointViewHistory();
-    const result = stepViewHistory(state.viewHistory, delta);
+    const result = stepViewHistory(pendingHistory || checkpointedHistory(), delta);
     if (!result.entry) {
       updateViewHistoryControls();
       return;
@@ -123,30 +128,64 @@ export function createHistoryController({ state, elements, services, refreshComp
     entry = restoreCameraFrames(entry, view, { archive });
     const previousHistory = state.viewHistory;
     const restoreDocument = state.document;
-    if (nextHistory) state.viewHistory = nextHistory;
+    const deferred = Boolean(activity && modules);
+    if (nextHistory && !deferred) state.viewHistory = nextHistory;
     unchangedContinuation = null;
     transactions.invalidate();
     const restoreId = nextRestoreId++;
     pendingRestoreReceipt?.({ cancelled: true });
     pendingRestoreReceipt = onFinished;
+    pendingHistory = deferred ? nextHistory : null;
     activeRestoreId = restoreId;
-    state.restoringViewHistory = true;
+    state.restoringViewHistory = !deferred;
     const endRestore = (outcome = {}) => {
-      if (activeRestoreId !== restoreId) { onFinished?.({ cancelled: true }); return; }
+      if (activeRestoreId !== restoreId) return;
+      const succeeded = !outcome?.cancelled && !Object.hasOwn(outcome || {}, "error");
+      if (deferred && nextHistory && succeeded && state.document === restoreDocument) {
+        state.viewHistory = nextHistory;
+      }
       activeRestoreId = 0;
+      pendingHistory = null;
       state.restoringViewHistory = false;
       if (pendingRestoreReceipt === onFinished) pendingRestoreReceipt = null;
-      try { updateViewHistoryControls(); services.persistSession(); }
+      try { updateViewHistoryControls(); if (succeeded) services.persistSession(); }
       catch (error) { onFinished?.({ error }); throw error; }
       onFinished?.(outcome);
     };
-    const isCurrent = () => activeRestoreId === restoreId;
+    const isCurrent = () => activeRestoreId === restoreId && state.document === restoreDocument;
     const cancelRestore = () => {
-      if (!isCurrent()) return;
-      if (nextHistory && state.document === restoreDocument) state.viewHistory = previousHistory;
+      if (activeRestoreId !== restoreId) return;
+      if (!deferred && nextHistory && state.document === restoreDocument) state.viewHistory = previousHistory;
       endRestore({ cancelled: true });
     };
     try {
+      if (deferred) {
+        const paired = view === "compare";
+        const ready = paired ? state.compare.active && state.compare.graphs.left && state.compare.graphs.right &&
+          state.compare.workspaceIdentity === createCompareWorkspaceHistoryIdentity()
+          : !state.compare.active && !state.compare.singleWorkspaceInvalidated && state.graph &&
+            state.singleWorkspaceIdentity === createSingleWorkspaceHistoryIdentity();
+        if (!ready || !sameHistoryComputation(createViewHistoryEntry(state), entry)) {
+          const target = paired ? compareHistoryCandidate(state, entry, readCompareSource,
+            { createCompareState, restoreCompareWorkspace }) : singleHistoryCandidate(state, entry);
+          if (!paired && state.compare.active) target.viewportRect = elements.compareMount.getBoundingClientRect?.();
+          let complete;
+          const render = paired ? services.renderCompareGraphs : services.renderCurrentModuleGraph;
+          return render({
+            activityOptions: { operation: "history.restore", title: "Restoring " + (entry.label || view + " view") },
+            viewCandidate: { ...target, isCurrent, commit() {
+              state.restoringViewHistory = true;
+              const restore = paired ? restoreCompareViewHistoryEntry : restoreSingleViewHistoryEntry;
+              complete = restore(entry, endRestore, isCurrent, cancelRestore, true);
+            } },
+            [paired ? "onCommitted" : "onRendered"]: () => complete?.(),
+            onCancelled: cancelRestore,
+            onFailed: error => endRestore({ error })
+          });
+        }
+        activity.cancelChannel();
+        state.restoringViewHistory = true;
+      }
       if (view === "compare") restoreCompareViewHistoryEntry(entry, endRestore, isCurrent, cancelRestore);
       else restoreSingleViewHistoryEntry(entry, endRestore, isCurrent, cancelRestore);
     } catch (error) {
@@ -154,6 +193,7 @@ export function createHistoryController({ state, elements, services, refreshComp
         logRestoreFailure(error, view, "history.restore-failed", entry.moduleName);
         if (nextHistory) state.viewHistory = previousHistory;
         activeRestoreId = 0;
+        pendingHistory = null;
         state.restoringViewHistory = false;
         updateViewHistoryControls();
       }
@@ -163,7 +203,7 @@ export function createHistoryController({ state, elements, services, refreshComp
     }
   }
 
-  function restoreSingleViewHistoryEntry({ presentationPolicy, ...entry }, endRestore, isCurrent, cancelRestore) {
+  function restoreSingleViewHistoryEntry({ presentationPolicy, ...entry }, endRestore, isCurrent, cancelRestore, installed = false) {
     if (state.compare.active) services.exitCompareView({ deferSingleRender: true });
     const previousPolicy = state.presentationPolicy;
     const restoredPolicy = presentationPolicy ? normalizeNetlistPresentationPolicy(presentationPolicy) : previousPolicy;
@@ -202,6 +242,7 @@ export function createHistoryController({ state, elements, services, refreshComp
         if (presentationPolicy) services.singleViewSession.importState({ presentationPolicy: restoredPolicy });
         restoreConnectionModeControl();
       };
+      if (installed) { applyPresentation(); return finishRestore; }
       const setting = changedPresentationSetting(previousPolicy, restoredPolicy);
       if (state.document?.documentId && workspaceMatches() && setting) {
         services.renderCurrentModuleGraph({ presentationCandidate: { setting, presentationPolicy: restoredPolicy, isCurrent, commit: applyPresentation },
@@ -237,14 +278,14 @@ export function createHistoryController({ state, elements, services, refreshComp
       // Restore the destination before rendering to avoid committing its stale Focused graph.
       services.selectModule(entry.moduleName, { historyMode: "restore", deferRender: true });
     }
-    finish(state.graph);
+    return finish(state.graph);
   }
 
   function createSingleWorkspaceHistoryIdentity() {
     return createSingleWorkspaceIdentity(state, services.readCellLibrary?.());
   }
 
-  function restoreCompareViewHistoryEntry(entry, endRestore, isCurrentRestore = () => true, cancelRestore = endRestore) {
+  function restoreCompareViewHistoryEntry(entry, endRestore, isCurrentRestore = () => true, cancelRestore = endRestore, installed = false) {
     const compare = entry.compare;
     const previousWorkspaceIdentity = createCompareWorkspaceHistoryIdentity();
     const previousPolicies = comparePresentationPolicies(state);
@@ -256,7 +297,7 @@ export function createHistoryController({ state, elements, services, refreshComp
       || state.compare.rightModuleName !== compare.rightModuleName;
     const setting = ["left", "right"].some(side => previousPolicies[side].connectionMode !== restoredPolicies[side].connectionMode)
       ? "connectionMode" : changedPresentationSetting(previousPolicy, restoredPolicy);
-    const stagePresentation = state.document?.documentId && state.compare.active && !pairChanged && setting;
+    const stagePresentation = !installed && state.document?.documentId && state.compare.active && !pairChanged && setting;
     if (!state.compare.active || pairChanged) {
       elements.leftModuleSelect.value = compare.leftModuleName || "";
       elements.rightModuleSelect.value = compare.rightModuleName || "";
@@ -289,7 +330,7 @@ export function createHistoryController({ state, elements, services, refreshComp
     });
     restoreConnectionModeControl();
     const query = services.singleViewSession.readQuery();
-    services.compareViewSessions.importQuery(query, resolveCompareWorkspaceInputs({
+    if (!installed) services.compareViewSessions.importQuery(query, resolveCompareWorkspaceInputs({
       ...query, leftModule: services.getCompareModule("left"), rightModule: services.getCompareModule("right"),
       fullGraphs: state.compare.fullGraphs, outputName: state.compare.outputName,
       viewModes: state.compare.viewModes,
@@ -316,6 +357,7 @@ export function createHistoryController({ state, elements, services, refreshComp
       services.applyCompareTransforms();
       endRestore();
     };
+    if (installed) return finishRestore;
     if (stagePresentation && canReuseWorkspace) {
       services.renderCompareGraphs({ presentationCandidate: { setting, presentationPolicy: restoredPolicies.left,
         presentationPolicies: restoredPolicies,
@@ -375,22 +417,7 @@ export function createHistoryController({ state, elements, services, refreshComp
     services.persistSession();
   }
 
-  function bindViewHistoryCallbacks(options = {}, successKey = "onRendered") {
-    const callbacks = { ...options, [successKey]: transactions.bind(options[successKey] || (() => {}), () => options.onCancelled?.()) };
-    if (options.isCurrent) {
-      const historyCurrent = transactions.bindCurrent();
-      callbacks.isCurrent = () => historyCurrent() && options.isCurrent();
-    }
-    for (const key of ["presentationCandidate", "navigationCandidate", "overviewCandidate"]) {
-      const candidate = options[key];
-      if (candidate) {
-        const historyCurrent = transactions.bindCurrent();
-        callbacks[key] = { ...candidate, isCurrent: () => historyCurrent() && candidate.isCurrent(),
-          ...(candidate.commit && { commit: transactions.bind(candidate.commit) }) };
-      }
-    }
-    return callbacks;
-  }
+  const bindViewHistoryCallbacks = (options, key) => bindRenderCallbacks(transactions, options, key);
 
   function recordViewHistory(metadata = {}) {
     const currentTransactionId = state.viewHistory.entries[state.viewHistory.index]?.transactionId;
@@ -444,28 +471,6 @@ export function createHistoryController({ state, elements, services, refreshComp
     };
   }
 
-  function viewCommandLabel(type) {
-    return {
-      "selection.set": "Select object",
-      "selection.clear": "Clear selection",
-      "selection.reveal": "Reveal search target",
-      "focus.add": "Add Focused root",
-      "focus.set": "Set Focused root",
-      "focus.replace": "Replace Focused roots",
-      "focus.remove": "Remove Focused root",
-      "focus.clear": "Clear Focused roots",
-      "focus.activate": "Activate Focused root",
-      "view.mode.set": "Change view mode",
-      "view.depths.set": "Change Focused depth",
-      "view.coneDepth.set": "Change output depth",
-      "viewport.set": "Change viewport",
-      "layout.policy.set": "Change layout policy",
-      "presentation.policy.set": "Change presentation",
-      "overrides.set": "Change layout override",
-      "unit.set": "Navigate module"
-    }[type] || "View command";
-  }
-
   function runViewHistoryTransaction(metadata, operation) {
     if (state.restoringViewHistory) return operation();
     return transactions.run(metadata, operation);
@@ -509,8 +514,3 @@ export const historyPorts = Object.freeze({
     "persistSession", "singleViewSession", "compareViewSessions"
   ]
 });
-
-function changedPresentationSetting(previous, next) {
-  return previous?.connectionMode !== next?.connectionMode ? "connectionMode"
-    : previous?.gateSymbolMode !== next?.gateSymbolMode ? "gateSymbolMode" : null;
-}

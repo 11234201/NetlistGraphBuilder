@@ -22,6 +22,7 @@ import { ALWAYS_SEMANTICS_VERSION } from "../netlist/always_graph.js";
 import { buildCrossHierarchyPathQuery } from "./cross_hierarchy_path_workspace.js";
 import { currentProviderWorkspaceRevision, queryProviderWorkspace } from "./provider_workspace_query.js";
 import { getProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
+import { resolveModuleNavigationQuery } from "./module_navigation_query.js";
 
 // A cached positioned graph can outlive its canvas. Retain only a weak reference to the scene.
 const positionedScenes = new WeakMap();
@@ -114,6 +115,14 @@ export function buildModuleWorkspace(options) {
     artifactCache,
     artifactIdentity
   });
+  if (options.navigationFocus) {
+    const navigationQuery = resolveModuleNavigationQuery(fullGraph, options);
+    if (navigationQuery) {
+      const workspace = buildModuleWorkspace({ ...options, ...navigationQuery, preparedFullGraph: fullGraph, navigationFocus: null });
+      const finish = value => ({ ...value, navigationQuery });
+      return isPromise(workspace) ? workspace.then(finish) : finish(workspace);
+    }
+  }
   if (viewMode === "search-first" && !options.showPath?.enabled) {
     const { visibleGraph: emptyGraph } = queryNetlistView(fullGraph, { mode: "search-first" });
     return {

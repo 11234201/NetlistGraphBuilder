@@ -5,10 +5,12 @@ export function createCompareRemotePort({ state, elements, services, enterCompar
   return createCompareCommands({
     modules: () => (state.design?.modules || []).map(module => module.name),
     controls: () => elements,
-    enter: enterCompareView, apply: applyCompareSelection, exit: exitCompareView,
-    clearTiming: clearCompareSideTiming, changeOutput: handleCompareOutputChange,
+    enter: enterCompareView, apply: applyCompareSelection,
+    exit: () => services.runViewHistoryTransaction({ label: "Exit Compare" }, () => exitCompareView()),
+    clearTiming: clearCompareSideTiming,
+    changeOutput: (event, depth) => services.runViewHistoryTransaction({ label: "Compare output" },
+      () => handleCompareOutputChange(event, depth)),
     setSide: side => services.compareViewSessions.setActiveSide(side),
-    setDepth: depth => services.singleViewSession.dispatch({ type: "view.coneDepth.set", coneDepth: depth }),
     summary: () => state.compare.analysis,
     read: () => ({
       active: state.compare.active, applied: { A: state.compare.leftModuleName, B: state.compare.rightModuleName },
@@ -22,7 +24,7 @@ export function createCompareRemotePort({ state, elements, services, enterCompar
   });
 }
 
-export function assignCompareModules({ options, elements, findModule, renderModuleOptions, applySelection, renderGraphs, setStatus }) {
+export function assignCompareModules({ options, elements, findModule, renderModuleOptions, applySelection, setStatus }) {
   renderModuleOptions();
   if (options.leftModuleName) elements.leftModuleSelect.value = options.leftModuleName;
   if (options.rightModuleName) elements.rightModuleSelect.value = options.rightModuleName;
@@ -34,7 +36,5 @@ export function assignCompareModules({ options, elements, findModule, renderModu
     options.onFailed?.(error);
     return;
   }
-  applySelection({ historyMode: "restore", deferRender: true });
-  renderGraphs({ signal: options.signal, onCommitted: options.onCommitted,
-    onFailed: options.onFailed, onCancelled: options.onCancelled });
+  return applySelection(options);
 }

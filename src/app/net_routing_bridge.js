@@ -9,12 +9,16 @@ export function createNetRoutingBridge({ readContext, updateOverrides, rebuild }
       return !resolveUnroutedNets(fullGraph, graphOverrides?.unroutedNets).has(netName);
     },
     setEnabled(netName, enabled, side = null) {
-      const { fullGraph } = readContext(side);
+      const { fullGraph, graphOverrides, sideOverrides } = readContext(side);
       if (!netName || !fullGraph) return;
-      updateOverrides(side, (overrides) => {
-        overrides.graphOverrides = setNetRoutingEnabled(overrides.graphOverrides, fullGraph, netName, enabled);
+      const next = setNetRoutingEnabled(graphOverrides, fullGraph, netName, enabled);
+      return rebuild(side, {
+        activityOptions: { operation: "view.route-net", title: "Updating net routing" },
+        viewCandidate: {
+          [side ? "compare" : "single"]: { graphOverrides: side ? { ...sideOverrides, [side]: next } : next },
+          commit: () => updateOverrides(side, overrides => { overrides.graphOverrides = next; })
+        }
       });
-      rebuild(side);
     }
   });
 }

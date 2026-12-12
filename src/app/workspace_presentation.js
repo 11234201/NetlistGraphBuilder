@@ -52,7 +52,7 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
     });
   }
 
-  function prepareViewport(target, workspace, { viewportData, viewportRect } = {}) {
+  function prepareViewport(target, workspace, { viewportData, viewportRect, onViewport } = {}) {
     if (!commitViewportData) return null;
     const calculate = () => prepareWorkspaceViewport(viewportData || readViewportData(target), workspace,
       viewportRect || target.getBoundingClientRect());
@@ -68,19 +68,20 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
         if (!previous) { previous = readViewportData(target); current = calculate(); }
         if (!current) return;
         changed = true;
-        commitViewportData(target, current.viewport, current.viewportFrame);
+        if (onViewport) onViewport(current.viewport, current.viewportFrame);
+        else commitViewportData(target, current.viewport, current.viewportFrame);
         const host = getViewportHost(target);
         host?.setTransform(current.viewport);
         if (hasMounted(target)) {
           referenceBefore = committed.get(target);
           referenceAfter = { ...referenceBefore, viewportHost: host, viewportIdentity: host?.getMountIdentity?.(),
-            viewportFrame: readViewportData(target).viewportFrame };
+            viewportFrame: onViewport ? current.viewportFrame : readViewportData(target).viewportFrame };
           committed.set(target, referenceAfter);
         }
       },
       rollback() {
         if (!changed) return;
-        if (previous.transform) commitViewportData(target, previous.transform, previous.viewportFrame, { restore: true });
+        if (!onViewport && previous.transform) commitViewportData(target, previous.transform, previous.viewportFrame, { restore: true });
         if (referenceAfter && committed.get(target) === referenceAfter) committed.set(target, referenceBefore);
         changed = false;
       }

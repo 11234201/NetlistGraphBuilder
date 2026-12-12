@@ -1,12 +1,13 @@
 import { getCompareNodeName, getCompareNodeSelectionKind } from "../domains/netlist/compare_objects.js";
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
+import { navigateFocusedView } from "./navigation_focus.js";
 import { executeViewEffects } from "../application/view_effects.js";
 import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName, findGraphPinSelection } from "../domains/netlist/graph_object_refs.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createSelectionNavigationController({ state, elements, services }) {
+export function createSelectionNavigationController({ state, elements, services, activity }) {
   function handleSingleNodeSelection(nodeId, selection = {}) {
     const node = state.graph?.nodes.find((item) => item.id === nodeId)
       || state.fullGraph?.nodes.find((item) => item.id === nodeId)
@@ -77,6 +78,7 @@ export function createSelectionNavigationController({ state, elements, services 
   function navigateSingleSelectionTarget(target) {
     if (selectionTargetChangesHierarchyContext(target)) {
       return services.runViewHistoryTransaction({ label: "Open hierarchy connection" }, () => {
+        if (activity) return replaceFocusWithSelectionTarget(target, true);
         if (target.kind === "net") {
           services.selectModule(target.moduleName, {
             rootModuleName: target.rootModuleName,
@@ -112,7 +114,7 @@ export function createSelectionNavigationController({ state, elements, services 
       return;
     }
 
-    return runFocusedViewCommand({
+    return navigateFocusedView(activity, services, state.fullGraph, {
       command: {
         type: "selection.reveal",
         objectRef: services.singleViewSession.objectRefForNode(fullNode),
@@ -155,7 +157,7 @@ export function createSelectionNavigationController({ state, elements, services 
       !services.sameOccurrencePath(currentOccurrencePath, targetOccurrencePath);
   }
 
-  function replaceFocusWithSelectionTarget(target) {
+  function replaceFocusWithSelectionTarget(target, switchModule = false) {
     let requestContext = null;
     const report = (level, message, code, outcome, error = null, nodeId = null) => {
       const session = services.singleViewSession.readState();
@@ -167,6 +169,14 @@ export function createSelectionNavigationController({ state, elements, services 
         ...(nodeId ? { nodeId } : {}), ...(error ? { error } : {})
       });
     };
+    if (switchModule) {
+      return services.selectModule(target.moduleName, {
+        rootModuleName: target.rootModuleName, occurrencePath: target.occurrencePath,
+        navigationFocus: { target, replace: true },
+        onWorkspaceCommit: (_workspace, context) => { requestContext = context; },
+        onRendered: finish
+      });
+    }
     const node = target.kind === "node"
       ? state.fullGraph?.nodes.find((item) => item.id === target.id)
       : null;
@@ -190,38 +200,40 @@ export function createSelectionNavigationController({ state, elements, services 
           options.onWorkspaceCommit?.(workspace, context);
         }
       }),
-      onRendered: (graph) => {
-        let status = `Focused connected object in ${state.currentModule.displayName}`;
-        if (target.kind === "net") {
-          const edge = findGraphNetEdges(graph, target.name)[0];
-          const endpoint = graph.nodes.find((item) => item.kind === "cell" && item.isFocusedNetEndpoint)
-            || graph.nodes.find((item) => item.isFocusedNetEndpoint);
-          if (edge || graph.unroutedNets?.includes(target.name)) setSelectedNet(target.name, false);
-          else if (endpoint) {
-            setSelectedNode(endpoint.id, false);
-            const endpointType = endpoint.kind === "cell" ? "instance" : "endpoint";
-            status = `Focused parent ${endpointType} ${endpoint.label}; ${target.name} has no drawn connection`;
-            report("warning", "Parent net has no drawable segment; focused its connected endpoint",
-              "hierarchy.parent-net-without-edge", `parent-${endpointType}-focused`, null, endpoint.id);
-          } else {
-            setSelectedNode(null, false);
-            const error = new Error("Parent connection has no available endpoint");
-            report("error", error.message, "hierarchy.parent-target-unavailable", "target-unavailable", error);
-            services.setStatus(error.message);
-            return;
-          }
-          if (edge) services.centerGraphPoint(services.getEdgeCenter(edge));
-          else if (endpoint) services.centerGraphPoint({
-            x: endpoint.x + endpoint.width / 2, y: endpoint.y + endpoint.height / 2
-          }, endpoint.width);
-        } else {
-          const positioned = findGraphNodeById(graph, target.id);
-          setSelectedNode(positioned ? target.id : null, false);
-          if (positioned) services.centerGraphPoint({ x: positioned.x + positioned.width / 2, y: positioned.y + positioned.height / 2 }, positioned.width);
-        }
-        services.setStatus(status);
-      }
+      onRendered: finish
     });
+
+    function finish(graph) {
+      let status = `Focused connected object in ${state.currentModule.displayName}`;
+      if (target.kind === "net") {
+        const edge = findGraphNetEdges(graph, target.name)[0];
+        const endpoint = graph.nodes.find((item) => item.kind === "cell" && item.isFocusedNetEndpoint)
+          || graph.nodes.find((item) => item.isFocusedNetEndpoint);
+        if (edge || graph.unroutedNets?.includes(target.name)) setSelectedNet(target.name, false);
+        else if (endpoint) {
+          setSelectedNode(endpoint.id, false);
+          const endpointType = endpoint.kind === "cell" ? "instance" : "endpoint";
+          status = `Focused parent ${endpointType} ${endpoint.label}; ${target.name} has no drawn connection`;
+          report("warning", "Parent net has no drawable segment; focused its connected endpoint",
+            "hierarchy.parent-net-without-edge", `parent-${endpointType}-focused`, null, endpoint.id);
+        } else {
+          setSelectedNode(null, false);
+          const error = new Error("Parent connection has no available endpoint");
+          report("error", error.message, "hierarchy.parent-target-unavailable", "target-unavailable", error);
+          services.setStatus(error.message);
+          return;
+        }
+        if (edge) services.centerGraphPoint(services.getEdgeCenter(edge));
+        else if (endpoint) services.centerGraphPoint({
+          x: endpoint.x + endpoint.width / 2, y: endpoint.y + endpoint.height / 2
+        }, endpoint.width);
+      } else {
+        const positioned = findGraphNodeById(graph, target.id);
+        setSelectedNode(positioned ? target.id : null, false);
+        if (positioned) services.centerGraphPoint({ x: positioned.x + positioned.width / 2, y: positioned.y + positioned.height / 2 }, positioned.width);
+      }
+      services.setStatus(status);
+    }
   }
 
   function focusSingleSelectionTarget(target) {

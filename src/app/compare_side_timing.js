@@ -1,5 +1,14 @@
 import { mergeImportedTiming } from "../domains/netlist/timing_import.js";
 
+export function prepareCompareTimingImport(compare, actions, side, timing, label, append) {
+  const result = actions?.setCompareSideTiming
+    ? actions.setCompareSideTiming(side, timing, label, { append, candidate: Boolean(compare.active) })
+    : assignCompareSideTiming(compare, side, timing, label, append);
+  return compare.active && result?.commit
+    ? { viewCandidate: result, sideTiming: result.compare.sideTiming[side] }
+    : { sideTiming: result };
+}
+
 export function createCompareSideTiming({ readCompare, elements, readTiming, renderCompareGraphs, renderStats, setStatus,
   readSource = () => ({ pinned: false }) }) {
   function updateCompareSideStatus(side, module, status) {
@@ -38,34 +47,39 @@ export function createCompareSideTiming({ readCompare, elements, readTiming, ren
     }
   }
 
-  function setCompareSideTiming(side, timing, label, { append = false } = {}) {
+  function setCompareSideTiming(side, timing, label, { append = false, candidate = false } = {}) {
     const compare = readCompare();
     if (side !== "left" && side !== "right") return null;
-    const next = assignCompareSideTiming(compare, side, timing, label, append);
-    compare.timingBadgeChoices[side] = {};
-    compare.timingBadgePositions[side] = {};
-    updateCompareSideTimingControls();
-    return next;
+    const next = {
+      sideTiming: { ...compare.sideTiming }, sideTimingLabels: { ...compare.sideTimingLabels },
+      timingBadgeChoices: { ...compare.timingBadgeChoices, [side]: {} },
+      timingBadgePositions: { ...compare.timingBadgePositions, [side]: {} }
+    };
+    const dataset = assignCompareSideTiming(next, side, timing, label, append);
+    const commit = () => {
+      Object.assign(compare, next);
+      updateCompareSideTimingControls();
+    };
+    if (candidate) return { compare: next, commit };
+    commit();
+    return dataset;
   }
 
   function clearCompareSideTiming(side, { render = true, onCommitted = null } = {}) {
     const compare = readCompare();
     if (side !== "left" && side !== "right") return;
     if (!compare.sideTiming?.[side]) return;
-    compare.sideTiming[side] = null;
-    compare.sideTimingLabels[side] = null;
-    compare.timingBadgeChoices[side] = {};
-    compare.timingBadgePositions[side] = {};
-    updateCompareSideTimingControls();
-    if (render && compare.active) {
-      renderCompareGraphs({
-        onCommitted: () => {
-          renderStats();
-          setStatus(`Cleared ${side === "left" ? "A" : "B"} timing override`);
-          onCommitted?.();
-        }
-      });
-    }
+    const viewCandidate = setCompareSideTiming(side, null, null, { candidate: true });
+    if (!render || !compare.active) return viewCandidate.commit();
+    return renderCompareGraphs({
+      activityOptions: { operation: "compare.timing.clear", title: "Clearing timing override" },
+      viewCandidate,
+      onCommitted: () => {
+        renderStats();
+        setStatus(`Cleared ${side === "left" ? "A" : "B"} timing override`);
+        onCommitted?.();
+      }
+    });
   }
 
   return { updateCompareSideStatus, updateCompareSideTimingControls, setCompareSideTiming, clearCompareSideTiming };

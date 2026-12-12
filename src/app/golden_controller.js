@@ -76,34 +76,18 @@ export function createGoldenController({ state, elements, services, exportScene 
   }
 
   function resetLayoutOverridesImpl() {
-    if (state.compare.active) {
-      for (const side of ["left", "right"]) {
-        services.setCompareOverrides(side, {
-          nodePositions: new Map(),
-          nodeSizes: new Map(),
-          graphOverrides: createEmptyGraphOverrides()
-        });
-      }
-      services.renderCompareGraphs();
-      updateCalibrationControls();
-      services.setStatus("Compare view overrides cleared");
-      return;
-    }
-    if (state.nodePositions.size === 0 && state.nodeSizes.size === 0 && services.countGraphOverrides() === 0) {
-      return;
-    }
-
-    const selectedNode = state.selectedNodeId;
-    services.setSingleOverrides({
-      nodePositions: new Map(),
-      nodeSizes: new Map(),
-      graphOverrides: createEmptyGraphOverrides()
+    const compare = state.compare.active;
+    if (!compare && !state.nodePositions.size && !state.nodeSizes.size && !services.countGraphOverrides()) return;
+    const empty = () => ({ nodePositions: new Map(), nodeSizes: new Map(), graphOverrides: createEmptyGraphOverrides() });
+    const left = empty(), right = empty();
+    const render = compare ? services.renderCompareGraphs : services.renderCurrentModuleGraph;
+    return render({
+      activityOptions: { operation: "view.reset", title: "Resetting view overrides", targetId: "resetLayoutButton" },
+      viewCandidate: compare ? {
+        compare: Object.fromEntries(Object.keys(left).map(key => [key, { left: left[key], right: right[key] }])),
+        commit() { services.setCompareOverrides("left", left); services.setCompareOverrides("right", right); }
+      } : { single: left, commit: () => services.setSingleOverrides(left) }
     });
-    services.renderCurrentModuleGraph();
-    services.setSelectedNode(selectedNode, undefined, retainedSingleNodeSelection(
-      services.singleViewSession, state.fullGraph, state.graph, selectedNode));
-    services.applyTransform();
-    services.setStatus("View overrides cleared");
   }
 
   function loadLayoutGolden(imported, label) {

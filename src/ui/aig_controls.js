@@ -4,7 +4,7 @@ const levelLabel = (depth) => depth === 1 ? "1 level" : `${depth} levels`;
 export const aigControls = Object.freeze({
   domainId: "aig",
   toolbar: `<span class="context-note">Graphviz · AIG</span>
-    <label>View <select data-domain-policy="viewStyle" aria-label="AIG view style"><option value="abc">Logic View</option><option value="standard">Standard</option></select></label>
+    <label>View <select id="aigViewStyle" data-domain-policy="viewStyle" aria-label="AIG view style"><option value="abc">Logic View</option><option value="standard">Standard</option></select></label>
     <span class="aig-connection-control" title="Inputs trace downstream, outputs trace upstream, and AND gates trace both ways. Each connection counts as one level in its direction.">
       <label for="aigConnectionHighlight">Highlight connections</label>
       <select id="aigConnectionHighlight">

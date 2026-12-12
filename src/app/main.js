@@ -311,7 +311,7 @@ const browserDownload = createBrowserDownload();
 const { singleViewSession, compareViewSessions } = createViewSessionBridges(state, viewSessions, noteViewCommandDispatch);
 
 const elements = createWorkbenchElements(document);
-const domainWorkbench = createDomainWorkbench({ document, windowTarget: window, registry: domainRegistry,
+const domainWorkbench = createDomainWorkbench({ document, windowTarget: window, activity, registry: domainRegistry,
   documents, sessions: viewSessions, jobs: workspaceJobs, download: browserDownload,
   netlistSearchGraph: readSearchGraph,
   importRequests, canStartAigCollection: () => !state.currentSourceLabel || state.currentSourceLabel === "built-in sample", clearSearch: () => clearSearch(),

@@ -127,7 +127,7 @@ test("Compare Whole explicitly bypasses Search-first and Focused accepts a selec
     runViewHistoryTransaction: (_metadata, operation) => operation(),
     getFocusedRootContext: () => ({ side: "left", roots: state.compare.focusedRootNodeIds.left, fullGraph: state.compare.fullGraphs.left }),
     setCompareFocusedRootNodeIds: (side, roots) => bridges.compareViewSessions.replaceRoots(side, roots),
-    renderCompareGraphs: ({ onCommitted }) => { calls.push("render"); onCommitted?.(); }
+    renderCompareGraphs: ({ onCommitted, viewCandidate }) => { calls.push("render"); viewCandidate?.commit(); onCommitted?.(); }
   }, { get: (target, key) => key in target ? target[key] : noOp });
   const control = { classList: { toggle: noOp } };
   const elements = new Proxy({}, { get: (target, key) => target[key] ||= control });
@@ -164,7 +164,7 @@ test("Compare headers keep A and B identities in Split and Stack and all statuse
   }
 });
 
-test("entering Compare cancels Single computation before starting Compare work", () => {
+test("entering Compare preserves Single until accepting the prepared pair", () => {
   const left = { name: "left", displayName: "Left" };
   const right = { name: "right", displayName: "Right" };
   const state = createAppState(DEFAULT_LAYOUT_POLICY);
@@ -182,10 +182,13 @@ test("entering Compare cancels Single computation before starting Compare work",
     ...createTestViewBridges(state),
     workspaceJobs: { cancelSession: (id) => cancelled.push(id) },
     runViewHistoryTransaction: (_options, action) => action(),
-    renderGeneration: { begin: () => { throw new Error("stop after view transition"); } }
+    renderGeneration: { begin: () => { throw new Error("stop before preparing the pair"); } }
   }, { get: (target, key) => key in target ? target[key] : noOp });
   const controller = createCompareWorkspaceController({ state, elements, services });
-  assert.throws(() => controller.applyCompareSelectionImpl(), /stop after view transition/);
+  assert.throws(() => controller.applyCompareSelectionImpl(), /stop before preparing the pair/);
+  assert.deepEqual(cancelled, []);
+  assert.equal(state.compare.active, false);
+  controller.applyCompareSelectionImpl({ deferRender: true });
   assert.deepEqual(cancelled, ["single:primary"]);
   assert.equal(state.compare.active, true);
   assert.equal(elements.compareButton.title, "Return to Single");
@@ -430,7 +433,7 @@ test("exiting Compare rebuilds a Single workspace that was cancelled on entry", 
   state.currentModule = { name: "top", displayName: "Top" };
   state.compare.active = true;
   state.compare.singleWorkspaceInvalidated = true;
-  let renders = 0;
+  const renders = [];
   const noOp = () => {};
   const elements = {
     comparePanel: {}, compareMount: {}, mount: {},
@@ -439,10 +442,13 @@ test("exiting Compare rebuilds a Single workspace that was cancelled on entry", 
   const services = new Proxy({
     ...createTestViewBridges(state),
     workspaceJobs: { cancelSession: noOp }, renderGeneration: { begin: noOp },
-    renderCurrentModuleGraph: () => renders++
+    renderCurrentModuleGraph: options => renders.push(options)
   }, { get: (target, key) => key in target ? target[key] : noOp });
   createCompareWorkspaceController({ state, elements, services }).exitCompareView();
-  assert.equal(renders, 1);
+  assert.equal(renders.length, 1);
+  assert.equal(state.compare.active, true);
+  renders[0].viewCandidate.commit();
+  assert.equal(state.compare.active, false);
   assert.equal(state.compare.singleWorkspaceInvalidated, true);
   assert.equal(elements.compareButton.title, "Compare two modules");
 });

@@ -1,13 +1,19 @@
 import { getViewportHost } from "../ui/viewport_host.js";
 import { resolveSearchTargetAction, findSearchTargetNode, isSearchTargetInPath } from "./searchLocatePolicy.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
-import { runFocusedViewCommand } from "../application/focused_view_command.js";
+import { navigateFocusedView } from "./navigation_focus.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { findGraphNetEdges, findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createSearchNavigationController({ state, elements, services, compareSearch, acceptExpressionResult = () => true }) {
+export function createSearchNavigationController({ state, elements, services, activity, compareSearch, acceptExpressionResult = () => true }) {
+  function supersedeNavigation() {
+    const pending = activity?.snapshot().foreground;
+    if (pending?.operation === "navigation.module" || pending?.operation === "navigation.focus") {
+      activity.cancel(pending.activityId);
+    }
+  }
 
   function outsidePath(result) {
     const path = state.graph?.moduleName === result?.moduleName && state.graph?.path;
@@ -33,10 +39,11 @@ export function createSearchNavigationController({ state, elements, services, co
       return;
     }
     if (state.currentModule?.name !== result.moduleName) {
-      services.selectModule(result.moduleName, { onRendered: () => activateSearchResult(result) });
+      services.selectModule(result.moduleName, { navigationFocus: { target: result.target }, onRendered: () => activateSearchResult(result) });
       return;
     }
 
+    supersedeNavigation();
     elements.searchResults.hidden = true;
     const target = result.target;
     if (target.kind === "module") {
@@ -116,7 +123,7 @@ export function createSearchNavigationController({ state, elements, services, co
   }
 
   function revealSearchTarget(objectRef, onRendered) {
-    return runFocusedViewCommand({
+    return navigateFocusedView(activity, services, state.fullGraph, {
       command: { type: "selection.reveal", objectRef,
         visibleObjectKeys: services.singleViewSession.visibleObjectKeys() },
       dispatch: (command) => services.singleViewSession.dispatch(command),
@@ -135,7 +142,8 @@ export function createSearchNavigationController({ state, elements, services, co
     if (outsidePath(result)) { services.setStatus("Outside Show Path · Add as start or end to edit the query."); return; }
     if (!result || !["cell", "expression", "net"].includes(result.target?.kind)) return;
     if (state.currentModule?.name !== result.moduleName) {
-      services.selectModule(result.moduleName, { onRendered: () => addSearchResultToFocus(result) });
+      services.selectModule(result.moduleName, { navigationFocus: { target: result.target, add: true },
+        onRendered: () => addSearchResultToFocus(result) });
       return;
     }
     const fullNode = ["cell", "expression"].includes(result.target.kind)
@@ -145,8 +153,9 @@ export function createSearchNavigationController({ state, elements, services, co
       ? findGraphNetEdges(state.fullGraph, result.target.signalRange || result.target.name)[0]
       : null;
     if (!fullNode && !fullEdge) return;
+    supersedeNavigation();
     elements.searchResults.hidden = true;
-    return runFocusedViewCommand({
+    return navigateFocusedView(activity, services, state.fullGraph, {
       command: { type: "focus.add", objectRef: result.objectRef || (fullNode
         ? services.singleViewSession.objectRefForNode(fullNode)
         : services.singleViewSession.objectRefForNet(result.target.name)) },

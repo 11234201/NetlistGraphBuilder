@@ -21,7 +21,8 @@ export function createDomainWorkspace({ documents, sessions, jobs, registry, lay
     close(candidate);
     candidate = null;
   }
-  async function open(domainId, input, restore = null, onFailure, previousDocument = null) {
+  async function open(domainId, input, restore = null, onFailure, previousDocument = null, progress = {}) {
+    if (progress.signal?.aborted) return null;
     if (previousDocument && previousDocument !== active?.document) return null;
     cancel();
     const ticket = generation;
@@ -31,27 +32,32 @@ export function createDomainWorkspace({ documents, sessions, jobs, registry, lay
     try {
       feature = registry.require(domainId);
       if (typeof feature.createWorkspaceStages !== "function") throw new Error("Domain has no workspace contribution");
-      document = await feature.importSource(input, { documentId, sourceRevision, ...(previousDocument ? { previousDocument } : {}) });
-      if (ticket !== generation) return null;
+      report(progress, { phase: "parse", detail: "Parsing" }, { documentId, sourceRevision });
+      if (ticket !== generation || progress.signal?.aborted) return null;
+      document = await feature.importSource(input, { documentId, sourceRevision,
+        signal: progress.signal, onProgress: progress.update, ...(previousDocument ? { previousDocument } : {}) });
+      if (ticket !== generation || progress.signal?.aborted) return null;
       documents.open(document);
     } catch (error) {
-      if (ticket !== generation) return null;
-      notifyFailure(onFailure, { domainId, documentId, documentRevision: sourceRevision });
+      if (ticket !== generation || progress.signal?.aborted) return null;
+      notifyFailure(onFailure, { domainId, documentId, documentRevision: sourceRevision }, progress);
       throw error;
     }
-    return prepare(document, feature, restore, ticket, onFailure);
+    return prepare(document, feature, restore, ticket, onFailure, progress);
   }
-  async function relayout(restore, onFailure) {
-    if (!active) return null;
+  async function relayout(restore, onFailure, progress = {}) {
+    if (!active || progress.signal?.aborted) return null;
     const { document, feature } = active;
     cancel();
-    return prepare(document, feature, restore, generation, onFailure);
+    return prepare(document, feature, restore, generation, onFailure, progress);
   }
-  async function prepare(document, feature, restore, ticket, onFailure) {
+  async function prepare(document, feature, restore, ticket, onFailure, progress) {
     const pending = { document, sessionId: `${document.documentId}:single:${ticket}`, feature };
     candidate = pending;
     const diagnostics = { domainId: document.domainId, documentId: document.documentId,
       documentRevision: document.sourceRevision, sessionId: pending.sessionId, provider: layout?.version };
+    const abort = () => { if (ticket === generation) cancel(); };
+    progress.signal?.addEventListener("abort", abort, { once: true });
     try {
       if (feature.restoreView) restore = feature.restoreView(document, restore);
       const unitId = feature.listUnits(document)[0].id;
@@ -61,11 +67,16 @@ export function createDomainWorkspace({ documents, sessions, jobs, registry, lay
         presentationPolicy: feature.normalizePresentation(restore?.presentationPolicy) });
       diagnostics.viewMode = session.viewMode;
       const job = jobs.start({ sessionId: session.sessionId, kind: "domain-workspace",
-        run: async ({ signal, jobId }) => {
+        onProgress: (step, context) => report(progress, step, context),
+        run: async ({ signal, jobId, reportProgress }) => {
           diagnostics.jobId = jobId;
+          reportProgress({ phase: "layout", detail: "Layout" });
+          if (signal.aborted) return null;
           const stages = feature.createWorkspaceStages({ layout, reportScope: (summary) => Object.assign(diagnostics, summary) });
           const pipeline = await runViewPipeline(stages,
             { document, session, signal, presentationPolicy: session.presentationPolicy });
+          reportProgress({ phase: "index", detail: "Indexing" });
+          if (signal.aborted) return null;
           return feature.describeWorkspace(document, pipeline);
         } });
       const result = await job.promise;
@@ -74,7 +85,9 @@ export function createDomainWorkspace({ documents, sessions, jobs, registry, lay
       const value = { ...pending, ...result.artifact.value };
       const previous = active;
       // Presentation mounts into a detached candidate; an old view remains usable until ready.
-      const committed = await onCommit(value, restore, () => ticket === generation);
+      report(progress, { phase: "render", detail: "Rendering" });
+      if (ticket !== generation) return null;
+      const committed = await onCommit(value, restore, () => ticket === generation, progress);
       if (ticket !== generation || committed === false) {
         close(pending);
         if (ticket === generation) candidate = null;
@@ -88,14 +101,23 @@ export function createDomainWorkspace({ documents, sessions, jobs, registry, lay
       close(pending);
       if (ticket !== generation) return null;
       candidate = null;
-      notifyFailure(onFailure, diagnostics);
+      notifyFailure(onFailure, diagnostics, progress);
       throw error;
+    } finally {
+      progress.signal?.removeEventListener("abort", abort);
     }
   }
   return Object.freeze({ open, relayout, cancel, read: () => active,
     leave() { cancel(); close(active); active = null; } });
 }
 
-function notifyFailure(report, context) {
-  try { report?.(context); } catch { /* Preserve the original exception if a diagnostic callback fails. */ }
+function report(progress, step, context) {
+  try { progress.update?.(step, context); } catch { /* Progress is advisory. */ }
+}
+
+function notifyFailure(report, context, progress) {
+  try {
+    report?.(progress.activityId ? { ...context, activityId: progress.activityId,
+      phase: progress.read?.().phase, recovery: "retained-previous-view" } : context);
+  } catch { /* Preserve the original exception if a diagnostic callback fails. */ }
 }

@@ -2,10 +2,12 @@ import { renderOccurrenceChoices } from "../ui/occurrence_choice_panel.js";
 import { findModuleOccurrences, buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { shouldUseSearchFirst } from "./graphWorkspace.js";
 import { saveModuleWorkspace, restoreModuleWorkspace } from "./appState.js";
+import { fitViewport } from "./view_query_candidate.js";
+import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createModuleNavigationController({ state, elements, services }) {
+export function createModuleNavigationController({ state, elements, services, activity }) {
   function renderModuleOptions() {
     elements.moduleHierarchyFilter.value = "";
     renderOccurrenceChoicePanel([], "");
@@ -59,71 +61,106 @@ export function createModuleNavigationController({ state, elements, services }) 
     if (!module) {
       return;
     }
-    // A deferred switch keeps the old SVG mounted until its caller renders.
-    // Its workspace must not satisfy a no-op focus command in the new context.
-    if (options.deferRender) state.singleWorkspaceIdentity = null;
     const hasExplicitOccurrencePath = Array.isArray(options.occurrencePath);
     const ambiguousOccurrences = !hasExplicitOccurrencePath
       ? findModuleOccurrences(buildModuleHierarchy(state.design), module.name)
       : [];
     const switchingModule = state.currentModule?.name !== module.name;
     const defaultViewMode = shouldUseSearchFirst(module, services.SEARCH_FIRST_NODE_THRESHOLD) ? "search-first" : "whole";
-    if (state.currentModule && switchingModule) {
-      saveModuleWorkspace(state, state.currentModule.name);
-      services.singleViewSession.dispatch({
-        type: "unit.set",
-        unitId: module.name,
-        viewMode: defaultViewMode
-      });
-    }
-    state.currentModule = module;
-    if (switchingModule && !hasExplicitOccurrencePath) state.occurrenceContext = null;
-    if (switchingModule) services.logProcess("info", "navigation", `Opened module ${module.displayName}`, { moduleName: module.name });
-    const restoredWorkspace = switchingModule && restoreModuleWorkspace(state, module.name, (value) => services.singleViewSession.importNavigation(value));
-    const previousOccurrence = state.occurrenceContext?.occurrencePath || [];
-    if (hasExplicitOccurrencePath) {
-      state.occurrenceContext = options.occurrencePath.length
-        ? {
-          rootModuleName: options.rootModuleName || state.occurrenceContext?.rootModuleName || module.name,
-          occurrencePath: [...options.occurrencePath]
-        }
-        : null;
-    }
-    if (hasExplicitOccurrencePath) {
-      services.singleViewSession.importNavigation({
-        ...(JSON.stringify(previousOccurrence) !== JSON.stringify(options.occurrencePath) ? { showPath: null } : {}),
-        focusedRootNodeIds: state.focusedRootNodeIds, activeFocusedRootNodeId: state.activeFocusedRootNodeId
-      });
-    }
-    renderOccurrenceChoicePanel(
-      !state.occurrenceContext ? ambiguousOccurrences : [],
-      module.name
-    );
-    updateModuleHierarchyPicker();
-    renderModuleHierarchy();
-    if (switchingModule && !restoredWorkspace) services.singleViewSession.importQuery({ viewMode: defaultViewMode });
-    services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
-    const requestedOnRendered = options.onRendered;
-    if (!options.deferRender) {
-      services.renderCurrentModuleGraph({
-        ...options,
-        onRendered: (graph) => {
-          requestedOnRendered?.(graph);
-          if (ambiguousOccurrences.length > 1 && !state.occurrenceContext) {
-            services.setStatus(`${module.displayName} has ${ambiguousOccurrences.length} hierarchy occurrences; choose one from Module hierarchy`);
+    const onRendered = graph => {
+      options.onRendered?.(graph);
+      if (ambiguousOccurrences.length > 1 && !state.occurrenceContext) {
+        services.setStatus(`${module.displayName} has ${ambiguousOccurrences.length} hierarchy occurrences; choose one from Module hierarchy`);
+      }
+    };
+    if (activity && !options.deferRender && state.currentModule) {
+      const design = state.design;
+      const single = moduleViewInput(state, module, options, defaultViewMode);
+      return services.renderCurrentModuleGraph({
+        ...options, onRendered,
+        activityOptions: { operation: "navigation.module", title: `Opening ${module.displayName}`, targetId: "moduleHierarchySummary" },
+        viewCandidate: { single, viewportData: fitViewport,
+          isCurrent: () => state.design === design,
+          commit(workspace) {
+            applyDestination({ deferRender: true, historyMode: "restore" });
+            if (workspace.navigationQuery) services.singleViewSession.importNavigation(workspace.navigationQuery);
           }
         }
       });
     }
-    if (!options.deferRender) services.renderStats();
-    services.renderDiagnostics();
-    services.renderSelection(null);
-    services.updateViewControls();
-    services.applyTransform();
-    if (options.historyMode !== "restore") services.recordViewHistory();
+    return applyDestination(options);
+
+    function applyDestination({ deferRender, historyMode }) {
+      if (deferRender) state.singleWorkspaceIdentity = null;
+      if (state.currentModule && switchingModule) {
+        saveModuleWorkspace(state, state.currentModule.name);
+        services.singleViewSession.dispatch({
+          type: "unit.set",
+          unitId: module.name,
+          viewMode: defaultViewMode
+        });
+      }
+      state.currentModule = module;
+      if (switchingModule && !hasExplicitOccurrencePath) state.occurrenceContext = null;
+      if (switchingModule) writeProcessLogSafely(services.logProcess, "info", "navigation", `Opened module ${module.displayName}`, { moduleName: module.name });
+      const restoredWorkspace = switchingModule && restoreModuleWorkspace(state, module.name, (value) => services.singleViewSession.importNavigation(value));
+      const previousOccurrence = state.occurrenceContext?.occurrencePath || [];
+      if (hasExplicitOccurrencePath) {
+        state.occurrenceContext = options.occurrencePath.length
+          ? {
+            rootModuleName: options.rootModuleName || state.occurrenceContext?.rootModuleName || module.name,
+            occurrencePath: [...options.occurrencePath]
+          }
+          : null;
+      }
+      if (hasExplicitOccurrencePath) {
+        services.singleViewSession.importNavigation({
+          ...(JSON.stringify(previousOccurrence) !== JSON.stringify(options.occurrencePath) ? { showPath: null } : {}),
+          focusedRootNodeIds: state.focusedRootNodeIds, activeFocusedRootNodeId: state.activeFocusedRootNodeId
+        });
+      }
+      renderOccurrenceChoicePanel(
+        !state.occurrenceContext ? ambiguousOccurrences : [],
+        module.name
+      );
+      updateModuleHierarchyPicker();
+      renderModuleHierarchy();
+      if (switchingModule && !restoredWorkspace) services.singleViewSession.importQuery({ viewMode: defaultViewMode });
+      services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
+      if (!deferRender) {
+        services.renderCurrentModuleGraph({ ...options, onRendered });
+      }
+      if (!deferRender) services.renderStats();
+      services.renderDiagnostics();
+      services.renderSelection(null);
+      services.updateViewControls();
+      services.applyTransform();
+      if (historyMode !== "restore") services.recordViewHistory();
+    }
   }
 
   return Object.freeze({ renderModuleOptions, renderModuleHierarchy, renderOccurrenceChoicePanel, handleOccurrenceChoiceClick, updateModuleHierarchyPicker, selectModule });
+}
+
+// Decode the remembered module in isolation. Its overrides, occurrence and
+// roots cannot be borrowed from the module still visible in the old canvas.
+function moduleViewInput(state, module, options, defaultViewMode) {
+  const { occurrencePath, rootModuleName, navigationFocus } = options;
+  const changed = module.name !== state.currentModule.name;
+  const draft = { moduleWorkspaces: state.moduleWorkspaces, faninDepth: state.faninDepth, fanoutDepth: state.fanoutDepth };
+  if (changed && !restoreModuleWorkspace(draft, module.name)) draft.viewMode = defaultViewMode;
+  const { occurrenceContext, ...restored } = draft;
+  delete restored.moduleWorkspaces;
+  const previous = changed ? occurrenceContext : state.occurrenceContext;
+  const next = Array.isArray(occurrencePath)
+    ? occurrencePath.length ? { occurrencePath, rootModuleName: rootModuleName || previous?.rootModuleName || module.name } : null
+    : previous;
+  const moved = JSON.stringify(previous?.occurrencePath || []) !== JSON.stringify(next?.occurrencePath || []);
+  return {
+    module, ...restored, occurrenceRootModuleName: next?.rootModuleName || null,
+    occurrencePath: next?.occurrencePath || null, legacyJoinPlacement: false,
+    ...(moved && { showPath: null }), navigationFocus
+  };
 }
 
 export const moduleNavigationPorts = Object.freeze({

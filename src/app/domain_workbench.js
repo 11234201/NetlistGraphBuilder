@@ -1,6 +1,6 @@
 import { defaultPanels, normalizePanels } from "./aig_panel_state.js";
 import { createDomainViewCommands } from "./domain_view_commands.js";
-import { createAigSourceActions, createAigCollectionFileInput, forwardInputFailure } from "./aig_source_actions.js";
+import { createAigSourceActions, createAigFileInput, createAigCollectionFileInput, forwardInputFailure } from "./aig_source_actions.js";
 import { createAigWorkbenchShell } from "../ui/aig_workbench_shell.js";
 import { createDomainWorkspace } from "../application/domain_workspace.js";
 import { createAigCollectionStorage } from "../persistence/aig_collection_storage.js";
@@ -18,12 +18,13 @@ import { createAigInspectionCommands } from "./aig_inspection_commands.js";
 import { createAigFocusedController } from "../ui/aig_focused_controller.js";
 import { resolveFocusedRootAction } from "./focusedSelection.js";
 import { createDomainWorkspaceDiagnostics } from "./domain_workspace_diagnostics.js";
+import { aigViewActivity, trackDomainActivity } from "./domain_activity.js";
 
 const presentations = new Map([[aigControls.domainId, { ...aigControls,
   navigator: renderAigNavigator, inspector: renderAigInspector }]]);
 
 
-export function createDomainWorkbench({ document, windowTarget, registry, documents, sessions, jobs, download,
+export function createDomainWorkbench({ document, windowTarget, registry, documents, sessions, jobs, download, activity,
   setStatus, logProcess, suspendLegacy, clearSearch, importRequests, netlistSearchGraph, canStartAigCollection }) {
   const get = (id) => document.getElementById(id);
   const mount = get("schematicMount");
@@ -49,6 +50,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   let inputGeneration = 0;
   let selectionRevision = 0;
   let importRequest = null;
+  let task;
   const session = () => workspace ? sessions.require(workspace.sessionId) : null;
   const policy = () => session()?.presentationPolicy || {};
   const selectedId = () => session()?.selectedObjectRef?.localId || null;
@@ -124,12 +126,13 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     renderPanels();
   }
   const useCase = createDomainWorkspace({ documents, sessions, jobs, registry, layout: runtime,
-    async onCommit(next, restore, isCurrent) {
+    async onCommit(next, restore, isCurrent, progress) {
       const candidateMount = document.createElement("div");
       if (next.searchFirst) {
         candidateMount.innerHTML = '<div class="search-first-empty"><strong>Search-first</strong><span>Search for a signal to open its Focused neighborhood, or use Show Path to choose endpoints. Choose Whole to lay out the full graph.</span></div>';
       } else {
-        const result = await renderSvgSceneIntoMount(candidateMount, next.scene, { isCurrent });
+        const result = await renderSvgSceneIntoMount(candidateMount, next.scene, { isCurrent, signal: progress.signal,
+          onProgress: ({ rendered, total }) => progress.update?.({ phase: "render.svg", detail: "Rendering SVG", completed: rendered, total }) });
         if (result.cancelled) return false;
       }
       if (!isCurrent()) return false;
@@ -178,16 +181,17 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       inspectorHost.scrollTop = inspectorScroll;
       return true;
     } });
-  function beginImport(request = importRequests.begin()) {
-    if (!request.isCurrent()) return request;
+  function beginImport(request = importRequests.begin(), options) {
+    if (!request.isCurrent() || request === importRequest) return request;
     importRequest = request;
+    get("cancelDomainImportButton").hidden = false;
     request.signal.addEventListener("abort", abortImport, { once: true });
+    task = trackDomainActivity(activity, request, { context: diagnostics.context(), ...options });
     return request;
   }
   function abortImport() {
     importRequest = null;
     inputGeneration += 1;
-    useCase.cancel();
     switchingStyle = false;
     syncPolicyControls();
     get("cancelDomainImportButton").hidden = true;
@@ -197,6 +201,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     request.signal.removeEventListener("abort", abortImport);
     importRequest = null;
     get("cancelDomainImportButton").hidden = true;
+    task.finish();
   }
   function budgetNotice(result, operation, previousScope) {
     if (!result.truncated) return "";
@@ -210,14 +215,13 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     const ticket = ++inputGeneration;
     let candidateContext = { domainId };
     setStatus(`Opening ${input.name}…`);
-    get("cancelDomainImportButton").hidden = false;
     try {
       if (!restore?.source && !restore?.focus && get("aigSearchFirstInput").checked) {
         restore = { ...restore, focus: { viewMode: "search-first" } };
       }
       if (restore?.levelUpdate) collection.checkReplacement(input);
       const result = await useCase.open(domainId, input, restore, (value) => { candidateContext = value; },
-        restore?.levelUpdate ? workspace.document : null);
+        restore?.levelUpdate ? workspace.document : null, task);
       if (!result || ticket !== inputGeneration) return null;
       source = { ...input, format:result.document.model.format };
       collection.commit(source, restore?.graphId, request);
@@ -317,23 +321,22 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   }
 
   async function replaceView(options, operation) {
-    const request = beginImport();
-    const ticket = ++inputGeneration;
     const savedSource = source;
     const previousPartialScope = workspace.truncated ? workspace.analysisScopeLabel : null;
     let candidateContext = {};
     const restore = { ...options, panels, restoreSelection: options.selectedId !== undefined || Boolean(options.history),
       presentationPolicy: workspace.feature.normalizePresentation(options.presentationPolicy || policy()) };
     const viewStyle = restore.presentationPolicy.viewStyle;
+    const label = operation === "aig.style.layout" ? (viewStyle === "abc" ? "Logic View" : "Standard") : aigScopeLabel(restore.focus);
+    const request = beginImport(undefined, aigViewActivity(operation, label));
+    if (!request.isCurrent()) return null;
+    const ticket = ++inputGeneration;
     switchingStyle = true;
     syncPolicyControls();
     shell.setPendingStyle(viewStyle);
-    get("cancelDomainImportButton").hidden = false;
-    const scope = aigScopeLabel(restore.focus);
-    const label = operation === "aig.style.layout" ? (viewStyle === "abc" ? "Logic View" : "Standard") : scope;
     setStatus(`Switching AIG view to ${label}…`);
     try {
-      const result = await useCase.relayout(restore, (value) => { candidateContext = value; });
+      const result = await useCase.relayout(restore, (value) => { candidateContext = value; }, task);
       if (!result || !request.isCurrent() || ticket !== inputGeneration) return null;
       source = savedSource;
       if (!restore.viewport) { canvas.fit(); if (restore.selectedId && selectedId()) focusSelection(); }
@@ -358,41 +361,36 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       }
     }
   }
-  get("aigFileInput").addEventListener("change", async (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    const request = beginImport();
-    const readGeneration = ++inputGeneration;
-    useCase.cancel();
-    get("cancelDomainImportButton").hidden = false;
-    try {
-      const text = await file.text();
-      if (readGeneration !== inputGeneration) return;
-      await open(event.target.dataset.domainId, { text, name: file.name }, null, request);
-    } catch (error) {
-      if (readGeneration === inputGeneration) {
-        finishImport(request);
-        diagnostics.failure(error, "import", "aig.file.read", { fileName: file.name, retainedPreviousView: Boolean(workspace) }, "error", { domainId: "aig" });
-      }
-    }
-  });
+  get("aigFileInput").addEventListener("change", createAigFileInput({
+    beginImport, finishImport, open, diagnostics, hasWorkspace: () => Boolean(workspace)
+  }));
   async function addGraphs(inputs, request = importRequests.begin()) {
     if (!workspace && canStartAigCollection && !canStartAigCollection()) throw Object.assign(new Error("Open an AIG before appending to this netlist page"),{code:"DOMAIN_MISMATCH"});
-    const result = await collection.add(inputs, request);
-    persist();
-    setStatus("AIG graphs: " + result.graphCount);
-    return result;
+    beginImport(request, { operation: "aig.collection.add", title: "Adding AIG graphs" });
+    try {
+      request.signal.throwIfAborted();
+      task.update?.({ phase: "parse", detail: "Validating AIG graphs" });
+      const result = await collection.add(inputs, request);
+      if (request.isCurrent()) {
+        persist();
+        setStatus("AIG graphs: " + result.graphCount);
+      }
+      return result;
+    } finally { finishImport(request); }
   }
   graphSelect.addEventListener("change", async () => {
-    try { await collection.switchTo(graphSelect.value, importRequests.begin()); }
+    const graphId = graphSelect.value;
+    graphSelect.value = collection.active() || "";
+    const request = importRequests.begin();
+    try { await collection.switchTo(graphId, request); }
     catch (error) {
-      graphSelect.value = collection.list().find((entry) => entry.active)?.id || "";
+      if (!request.isLatest()) return;
       if (error.name !== "AbortError") diagnostics.failure(error, "navigation", "aig.collection.select");
     }
   });
   get("addAigInput").addEventListener("change", createAigCollectionFileInput({
-    beginImport: importRequests.begin, addGraphs, diagnostics, hasWorkspace: () => Boolean(workspace)
+    beginImport: () => beginImport(undefined, { operation: "aig.collection.add", title: "Adding AIG graphs" }),
+    finishImport, addGraphs, diagnostics, hasWorkspace: () => Boolean(workspace)
   }));
   function cancelImport() {
     const active = !get("cancelDomainImportButton").hidden;

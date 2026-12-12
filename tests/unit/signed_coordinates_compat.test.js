@@ -112,7 +112,7 @@ function importHarness(topPadding) {
       state.currentModule = state.design.modules.find(module => module.name === name);
       singleViewSession.dispatch({ type: "unit.set", unitId: name });
     },
-    renderCurrentModuleGraph(options = {}) { options.onRendered?.({ nodes: [], edges: [] }); },
+    renderCurrentModuleGraph(options = {}) { options.viewCandidate?.commit(); options.onRendered?.({ nodes: [], edges: [] }); },
     logProcess(level, phase, message, details) { logs.push({ level, phase, message, details }); }
   }, { get: (target, key) => key in target ? target[key] : noop });
   const elements = Object.fromEntries(["searchInput", "coneDepthInput", "faninDepthInput", "fanoutDepthInput"].map(key => [key, { value: "" }]));

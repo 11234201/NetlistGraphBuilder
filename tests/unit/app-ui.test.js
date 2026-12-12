@@ -352,7 +352,9 @@ test("ambiguous module occurrences expose an explicit chooser wired to selectMod
 test("compound view actions commit one history transaction", async () => {
   const source = await readWorkbenchSource();
   assert.match(source, /createViewHistoryTransaction\(\{[\s\S]*commit: \(metadata\) => commitViewHistory\(metadata\)/);
-  assert.match(source, /function applyCompareSelection\(options = \{\}\) \{[\s\S]*runViewHistoryTransaction\(\{ label: "Compare selection" \}/);
+  const compare = await readFile(new URL("../../src/app/compare_view_candidate.js", import.meta.url), "utf8");
+  assert.match(source, /runHistory: \(\.\.\.args\) => services\.runViewHistoryTransaction\(\.\.\.args\)/);
+  assert.match(compare, /function applyCompareSelection\(options = \{\}\) \{[\s\S]*runHistory\(\{ label: "Compare selection" \}/);
   assert.match(source, /function setViewMode\(mode, side\) \{[\s\S]*runViewHistoryTransaction\(\{ label: `View mode: \$\{mode\}` \}/);
   assert.match(source, /function setCompareViewMode\(mode\) \{[\s\S]*runViewHistoryTransaction\(\{ label: `Compare view mode: \$\{mode\}` \}/);
   assert.match(source, /function resetLayoutOverrides\(\) \{[\s\S]*runViewHistoryTransaction\(\{ label: "Reset layout overrides" \}/);

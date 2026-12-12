@@ -15,6 +15,8 @@ import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { legacyJoinPlacementForSession } from "./legacy_join_placement.js";
 import { reportProviderWorkspaceFailure } from "./provider_workspace_failure.js";
 import { trackWorkspace } from "./workspace_activity.js";
+import { createViewTransition } from "../application/view_transition.js";
+import { fitViewport } from "./view_query_candidate.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -29,7 +31,8 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     options = trackWorkspace(activity, options, state);
     const candidate = options.presentationCandidate;
     const navigation = options.navigationCandidate;
-    const staged = candidate || options.commitPath || navigation || presentation?.isMounted?.(elements.mount, state.graph);
+    const view = options.viewCandidate;
+    const staged = view || candidate || options.commitPath || navigation || presentation?.isMounted?.(elements.mount, state.graph);
     const previousIdentity = state.singleWorkspaceIdentity;
     const request = services.renderGeneration.begin();
     const onCancelled = options.onCancelled;
@@ -50,7 +53,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     } };
     if (!staged) state.singleWorkspaceIdentity = null;
     const requestId = request.id;
-    const layoutProvider = options.layoutProviderOverride || services.getCurrentLayoutProvider();
+    const layoutProvider = options.layoutProviderOverride || view?.single?.layoutProvider || services.getCurrentLayoutProvider();
     log("debug", "graph", `Building ${state.currentModule?.displayName || "module"} graph`, {
       viewMode: state.viewMode,
       provider: layoutProvider.id
@@ -59,24 +62,38 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       services.singleViewSession.readQuery(), services.readCellLibrary?.());
     workspaceOptions.legacyJoinPlacement = legacyJoinPlacementForSession(services.singleViewSession.readState());
     workspaceOptions.showPath = Object.hasOwn(options, "pathCandidate") ? options.pathCandidate : state.showPath;
+    if (view) {
+      Object.assign(workspaceOptions, view.single, { layoutProvider });
+      workspaceOptions.artifactIdentity = { ...workspaceOptions.artifactIdentity, unitId: workspaceOptions.module?.name };
+    }
     const workspaceIdentity = createSingleWorkspaceIdentity(state, services.readCellLibrary?.());
     const previousPolicy = workspaceOptions.presentationPolicy;
     const reusable = candidate && !options.layoutProviderOverride && state.singleWorkspaceIdentity === workspaceIdentity
       ? { fullGraph: state.fullGraph, autoGraph: state.autoGraph, graph: state.graph } : null;
     const sceneFailures = new Set();
-    if (candidate) Object.assign(workspaceOptions, { presentationPolicy: candidate.presentationPolicy,
-      onSceneFailure: error => sceneFailures.add(error) });
+    if (candidate) workspaceOptions.presentationPolicy = candidate.presentationPolicy;
+    if (candidate || view) workspaceOptions.onSceneFailure = error => sceneFailures.add(error);
     let navigationCommitted = false;
-    const isCurrentSingleRequest = () => request.isCurrent() && !state.compare.active &&
+    let camera, committed = false;
+    const transition = view && createViewTransition({ signal: options.signal, isCurrent: view.isCurrent,
+      commit(value) {
+        view.commit(value);
+        if (camera) services.singleViewSession.dispatch({ type: "viewport.set", ...camera, recordHistory: false });
+        committed = true;
+      } });
+    const isCurrentSingleRequest = () => request.isCurrent() &&
+      (view && !committed ? transition.isCurrent() : !state.compare.active) &&
       !options.signal?.aborted && (!candidate || candidate.isCurrent()) &&
       (!navigation || navigationCommitted || navigation.isCurrent());
     let jobContext;
-    services.workspaceExecution.execute({
+    return services.workspaceExecution.execute({
       provider: layoutProvider,
       onProgress: options.onProgress,
       signal: options.signal,
       preparePresentation: (staged || presentation) && (([result]) => (presentation?.stage || prepareWorkspaceCandidate)(
-        [{ target: elements.mount, workspace: result.artifact.value }],
+        [{ target: elements.mount, workspace: result.artifact.value,
+          ...(view && { viewportData: view.viewportData, viewportRect: view.viewportRect,
+            onViewport: (viewport, viewportFrame) => { camera = { viewport, viewportFrame }; } }) }],
         () => isCurrentSingleRequest() && (!options.commitPath || options.pathCurrent()), undefined,
         { signal: options.signal, renderSignal: request.signal, allowProgressiveSvg: !staged, onProgress: options.onProgress,
           context: { requestId, jobId: jobContext?.jobId } })),
@@ -102,6 +119,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       onCommit: ([result], presentation) => {
         if (!isCurrentSingleRequest()) return;
         const value = result.artifact.value;
+        if (transition && !transition.publish(value)) { options.onCancelled?.(); return; }
         options.commitLayoutFallback?.();
         options.commitPath?.();
         candidate?.commit();
@@ -121,7 +139,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
         if (!isCurrentSingleRequest() || readErrorField(error, "name") === "AbortError") { options.onCancelled?.(); return; }
         if (options.commitPath || navigation) { options.onFailed(error); return; }
         const failures = { ...options, requestId, jobContext };
-        if (stage === "render" || candidate && sceneFailures.has(error)) {
+        if (stage === "render" || sceneFailures.has(error)) {
           if (!staged) state.singleWorkspaceIdentity = previousIdentity;
           reportWorkspaceRenderFailure(error, presentationFailureContext(failures, state, layoutProvider.id), services, options.onFailed);
         } else handleLayoutFailure(error, failures);
@@ -268,21 +286,32 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       elements.layoutProviderSelect.value = state.layoutProviderId;
       throw error;
     }
-    state.layoutFallbackFromProviderId = null;
-    state.layoutProviderId = provider.id;
-    services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
-    if (state.compare.active) services.renderCompareGraphs();
-    else renderCurrentModuleGraph();
-    services.persistSession();
+    const restore = () => { elements.layoutProviderSelect.value = state.layoutProviderId; };
+    const commit = () => {
+      state.layoutFallbackFromProviderId = null;
+      state.layoutProviderId = provider.id;
+      restore();
+    };
+    if (!state.currentModule) { commit(); services.persistSession(); return; }
+    const compare = state.compare.active;
+    const render = compare ? services.renderCompareGraphs : renderCurrentModuleGraph;
+    render({ layoutProviderOverride: provider,
+      activityOptions: { operation: "layout.provider.select", title: "Switching to " + provider.label, targetId: "layoutProviderSelect" },
+      viewCandidate: { [compare ? "compare" : "single"]: {}, commit,
+        viewportData: compare ? { left: fitViewport, right: fitViewport } : fitViewport },
+      onCancelled: restore, onFailed: restore });
   }
 
   function handleLayoutFailure(error, options = {}) {
     if (options.signal?.aborted || readErrorField(error, "name") === "AbortError") { options.onCancelled?.(); return; }
     const reason = errorMessage(error);
     const code = readErrorField(error, "code");
-    const context = state.compare.active
-      ? { view: "compare", leftModule: state.compare.leftModuleName, rightModule: state.compare.rightModuleName }
-      : { view: "single", moduleName: state.currentModule?.name };
+    const proposed = options.viewCandidate;
+    const compare = proposed ? Boolean(proposed.compare) : state.compare.active;
+    const context = compare
+      ? { view: "compare", leftModule: proposed?.compare?.leftModule?.name || state.compare.leftModuleName,
+        rightModule: proposed?.compare?.rightModule?.name || state.compare.rightModuleName }
+      : { view: "single", moduleName: proposed?.single?.module?.name || state.currentModule?.name };
     if (reportProviderWorkspaceFailure(error, context, services, options.onFailed)) return;
     if (typeof code === "string" && code.startsWith("show-path.")) {
       const message = `Show Path query failed: ${reason}`;
@@ -295,13 +324,13 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     const failedProvider = options.layoutProviderOverride || listLayoutProviders().find(provider => provider.id === state.layoutProviderId) ||
       { id: state.layoutProviderId, label: "Layout provider" };
     const nextProviderId = getNextLayoutProviderId(failedProvider.id);
-    const candidate = options.presentationCandidate;
+    const candidate = options.presentationCandidate || proposed;
     const details = { error, operation: "layout.provider", code: "layout.provider-failed",
       provider: failedProvider.id, fallbackProvider: nextProviderId,
       ...context, requestId: options.requestId,
       documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
       outcome: nextProviderId ? "fallback" : "failed",
-      ...((candidate || options.workspaceActivity) && presentationFailureContext(options, state, failedProvider.id)) };
+      ...((candidate || options.workspaceActivity) && presentationFailureContext(options, state, failedProvider.id)), ...context };
     if (nextProviderId) details.outcome = "fallback";
     if (!nextProviderId) {
       log("error", "layout", `${failedProvider.label} failed; no fallback remains: ${reason}`, details);
@@ -319,7 +348,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     if (!candidate) commitLayoutFallback();
     services.setStatus(`Layout failed; trying ${nextProvider.label}: ${reason}`);
     const retry = candidate ? { ...options, layoutProviderOverride: nextProvider, commitLayoutFallback } : options;
-    if (state.compare.active) services.renderCompareGraphs(retry);
+    if (compare) services.renderCompareGraphs(retry);
     else renderCurrentModuleGraph(retry);
   }
 

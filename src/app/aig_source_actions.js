@@ -5,19 +5,37 @@ export function forwardInputFailure(report, details) {
   try { report?.(details); } catch { /* Preserve the original failure when the diagnostic sink fails. */ }
 }
 
-export function createAigCollectionFileInput({ beginImport, addGraphs, diagnostics, hasWorkspace }) {
+export function createAigFileInput({ beginImport, finishImport, open, diagnostics, hasWorkspace }) {
+  return async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const request = beginImport();
+    try {
+      const text = await file.text();
+      if (request.isCurrent()) await open(event.target.dataset.domainId, { text, name: file.name }, null, request);
+    } catch (error) {
+      if (!request.isCurrent() || error?.name === "AbortError") return;
+      diagnostics.failure(error, "import", "aig.file.read", {
+        fileName: file.name, retainedPreviousView: hasWorkspace()
+      }, "error", { domainId: "aig" });
+    } finally { finishImport(request); }
+  };
+}
+
+export function createAigCollectionFileInput({ beginImport, finishImport, addGraphs, diagnostics, hasWorkspace }) {
   let serial = 0;
   return async (event) => {
-    const request = beginImport();
     const files = [...event.target.files];
     event.target.value = "";
+    if (!files.length) return;
+    const request = beginImport();
     const owner = diagnostics.context();
     const context = { requestId: `aig-collection-input:${++serial}`, fileCount: files.length,
       fileNames: files.slice(0, 8).map((file) => String(file.name).slice(0, 300)),
       retainedPreviousView: hasWorkspace() };
     let readFailureFile;
     try {
-      if (!files.length) return;
       const inputs = await Promise.all(files.map(async (file) => {
         try { return { name: file.name, text: await file.text() }; }
         catch (error) { readFailureFile ??= file.name; throw error; }
@@ -30,7 +48,7 @@ export function createAigCollectionFileInput({ beginImport, addGraphs, diagnosti
       diagnostics.failure(error, "import", "aig.collection.add", {
         ...context, ...(fileName === undefined ? {} : { fileName: String(fileName).slice(0, 300) })
       }, "error", owner);
-    }
+    } finally { finishImport?.(request); }
   };
 }
 
@@ -41,8 +59,8 @@ export function createAigSourceActions({ windowTarget, storage, collection, open
       try {
         const saved = !windowTarget.location.search ? storage.load() : null;
         if (saved) {
-          const request = beginImport();
           const entry = collection.restore(saved);
+          const request = beginImport();
           const restored = await open("aig", entry.source, { ...entry.view, source: entry.source, graphId: entry.id }, request);
           if (restored || !request.isLatest()) return;
         }

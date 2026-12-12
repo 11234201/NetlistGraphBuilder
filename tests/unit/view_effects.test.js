@@ -122,12 +122,14 @@ function controllerHarness(compare = false, source = `module top(input a, output
     renderCurrentModuleGraph: (callbacks) => {
       state.singleWorkspaceIdentity = null;
       renders.push(callbacks); events.push("single");
+      callbacks.viewCandidate?.commit();
       state.singleWorkspaceIdentity = "committed";
       callbacks.onRendered?.(state.graph);
     },
     renderCompareGraphs: (callbacks) => {
       state.compare.workspaceIdentity = null;
       renders.push(callbacks); events.push("compare");
+      callbacks.viewCandidate?.commit();
       state.compare.workspaceIdentity = "committed";
       callbacks.onCommitted?.();
     },
@@ -328,12 +330,16 @@ test("repeated mode and depth requests replace pending work instead of reusing t
     mode();
     mode();
     assert.equal(requests.length, 2);
+    assert.equal(h.state.viewMode, "whole");
+    requests[1].viewCandidate.commit();
     if (compare) h.state.compare.workspaceIdentity = "committed";
     else h.state.singleWorkspaceIdentity = "committed";
     h.elements.faninDepthInput.value = "7";
     h.controls.handleFocusedDepthChange();
     h.controls.handleFocusedDepthChange();
     assert.equal(requests.length, 4);
+    assert.notEqual(h.state.faninDepth, 7);
+    requests[3].viewCandidate.commit();
     if (compare) h.state.compare.workspaceIdentity = "committed";
     else h.state.singleWorkspaceIdentity = "committed";
     h.controls.handleFocusedDepthChange();

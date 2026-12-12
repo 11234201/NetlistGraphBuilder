@@ -1,9 +1,9 @@
-import { resetCompareRootViewport } from "./compare_sync_settings.js";
+import { stageCompareRoots, stageDepth } from "./focused_transition.js";
+import { createSingleQueryCandidate, fitViewport } from "./view_query_candidate.js";
 import { normalizeSingleViewMode } from "./singleViewMode.js";
 import { normalizeFocusedRootNodeIds } from "./appState.js";
 import { findCompareNode } from "./compareWorkspace.js";
-import { resolveFocusedRootTarget, focusedNetRootId } from "./focusedSelection.js";
-import { executeViewEffects, mergeViewEffects } from "../application/view_effects.js";
+import { resolveFocusedRootTarget, focusedNetRootId, focusedNetName } from "./focusedSelection.js";
 import { findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
 import { selectedFocusedRootNet } from "./focused_root_context.js";
 import { createHierarchyOverviewTransition, HIERARCHY_OVERVIEW_MODE } from "./hierarchy_overview_transition.js";
@@ -12,7 +12,7 @@ import { renderHierarchyOverviewControls } from "../ui/hierarchy_overview_contro
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createViewControlsController({ state, elements, services }) {
+export function createViewControlsController({ state, elements, services, activity }) {
   let focusedDepthChangeTimer = null;
   const overviewCount = side => {
     const graph = side ? state.compare.fullGraphs[side] : state.fullGraph;
@@ -63,38 +63,32 @@ export function createViewControlsController({ state, elements, services }) {
     if (state.compare.active) {
       return setCompareViewMode(mode);
     }
-    let rootsResult;
-    if (mode === "focused") {
-      const existingRootNodeIds = normalizeFocusedRootNodeIds(
-        state.focusedRootNodeIds,
-        state.coneRootNodeId
-      );
-      const selectedRoot = existingRootNodeIds.length === 0 && selectedSingleViewRoot();
-      const rootNodeIds = selectedRoot ? [selectedRoot] : existingRootNodeIds;
-      if (rootNodeIds.length === 0) {
-        services.setStatus("Select a cell before opening Focused view");
-        return;
-      }
-      rootsResult = services.replaceSingleFocusedRoots(rootNodeIds);
-      if (rootsResult?.rejected) return;
+    const commands = [];
+    const bridge = services.singleViewSession;
+    if (mode === "focused" && !normalizeFocusedRootNodeIds(state.focusedRootNodeIds, state.coneRootNodeId).length) {
+      const root = selectedSingleViewRoot();
+      const net = focusedNetName(root);
+      const ref = net ? bridge.objectRefForNet(net) : root && bridge.objectRefForNode(findGraphNodeById(state.fullGraph, root));
+      if (!ref) { services.setStatus("Select a cell before opening Focused view"); return; }
+      commands.push({ type: "focus.set", objectRef: ref });
     }
-    const modeResult = services.setSingleViewMode(mode);
-    if (modeResult?.rejected) return;
-    const message = mode === "whole"
-      ? "Whole module overview"
-      : mode === "focused"
-        ? `Focused neighborhood: fanin ${state.faninDepth}, fanout ${state.fanoutDepth}`
-        : "Search-first mode";
-    services.setStatus(message);
-    return executeViewEffects({ ...modeResult, effects: mergeViewEffects(rootsResult?.effects, modeResult?.effects) }, {
-      requireReady: true, isReady: () => services.singleViewSession.isWorkspaceReady(),
-      beforeCompute: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true }),
-      compute: (options) => services.renderCurrentModuleGraph(options),
-      onCommitted: () => {
+    commands.push({ type: "view.mode.set", viewMode: mode });
+    const candidate = createSingleQueryCandidate(bridge, state.fullGraph, commands);
+    if (candidate.result.rejected) return;
+    if (!candidate.results.some(r => r.effects.layout) && bridge.isWorkspaceReady()) {
+      activity?.cancelChannel();
+      return candidate.result;
+    }
+    services.renderCurrentModuleGraph({
+      activityOptions: { operation: "view.mode." + mode, title: "Switching to " + (mode === "whole" ? "Whole" : mode === "focused" ? "Focused" : "Search-first"),
+        targetId: mode + "ViewButton" },
+      viewCandidate: { ...candidate, viewportData: fitViewport },
+      onRendered() {
         if (mode === "focused" && !state.selectedNodeId && state.coneRootNodeId) services.setSelectedNode(state.coneRootNodeId);
         services.applyTransform();
       }
     });
+    return candidate.result;
   }
 
   function setCompareViewMode(mode) {
@@ -104,116 +98,49 @@ export function createViewControlsController({ state, elements, services }) {
   function setCompareViewModeImpl(mode) {
     const context = services.getFocusedRootContext(state.compare.activeSide);
     if (mode === "focused") {
-      let result;
-      if (context.roots.length === 0) {
+      let roots = context.roots;
+      if (!roots.length) {
         const ref = services.compareViewSessions.readState(context.side).selectedObjectRef;
         const selected = ref?.kind === "net" ? focusedNetRootId(selectedFocusedRootNet(context.graph, ref.localId))
           : ["cell", "expression"].includes(ref?.kind) ? findCompareNode(context.fullGraph, ref.kind, ref.localId)?.id : null;
-        if (!selected) {
-          services.setStatus("Select a compare cell before opening Focused view");
-          return;
-        }
-        result = services.setCompareFocusedRootNodeIds(context.side, [selected], selected);
+        if (!selected) { services.setStatus("Select a compare cell before opening Focused view"); return; }
+        roots = [selected];
       }
-      if (state.compare.viewModes?.[context.side] === HIERARCHY_OVERVIEW_MODE) {
-        result = services.compareViewSessions.dispatch(context.side, { type: "view.mode.set", viewMode: "focused" });
-      }
-      services.setStatus(`Compare ${context.side} Focused: fanin ${state.faninDepth}, fanout ${state.fanoutDepth}`);
-      return executeViewEffects(result, {
-        requireReady: true, isReady: () => services.compareViewSessions.isWorkspaceReady(),
-        beforeCompute: () => resetCompareRootViewport(state.compare, context.side, services.setCompareTransform),
-        compute: ({ onRendered, ...callbacks }) => services.renderCompareGraphs({ ...callbacks, onCommitted: onRendered }),
-        render: updateViewControls
-      });
+      return stageCompareRoots(state.compare, services, context.side, [{
+        side: context.side, rootNodeIds: roots, activeRootNodeId: context.activeRootNodeId || roots[0]
+      }], mode);
     }
-    if (mode === "whole") {
-      const changedQuery = !state.compare.wholeRequested || Boolean(state.compare.outputName) ||
-        Object.values(state.compare.viewModes || {}).includes(HIERARCHY_OVERVIEW_MODE);
-      const results = [];
-      for (const side of ["left", "right"]) {
-        if (state.compare.viewModes?.[side] === HIERARCHY_OVERVIEW_MODE) {
-          results.push(services.compareViewSessions.dispatch(side, { type: "view.mode.set", viewMode: "whole" }));
-        }
-        results.push(services.setCompareFocusedRootNodeIds(side, []));
-      }
-      state.compare.outputName = null;
-      state.compare.wholeRequested = true;
-      const effects = mergeViewEffects(...results.map((result) => result?.effects),
-        changedQuery ? { query: true, layout: true, render: true, persist: true } : null);
-      services.setStatus("Whole compare modules");
-      return executeViewEffects({ effects }, {
-        requireReady: true, isReady: () => services.compareViewSessions.isWorkspaceReady(),
-      beforeCompute: () => { for (const side of ["left", "right"]) services.setCompareTransform(side, { x: 0, y: 0, scale: 1 }, false, { fitNext: true }); },
-        compute: ({ onRendered, ...callbacks }) => services.renderCompareGraphs({ ...callbacks, onCommitted: onRendered }),
-        render: updateViewControls
-      });
-    }
+    if (mode === "whole") return stageCompareRoots(state.compare, services, context.side,
+      ["left", "right"].map(side => ({ side, rootNodeIds: [], activeRootNodeId: null })), mode);
   }
 
   function handleConeDepthChange(event) {
-    const result = services.singleViewSession.dispatch({ type: "view.coneDepth.set", coneDepth: Number(event.target.value) || 1 });
-    elements.coneDepthInput.value = String(state.coneDepth);
-    const shouldCompute = Boolean(state.compare.active && state.compare.outputName && result.effects?.layout);
-    if (shouldCompute) services.setStatus(`Compare fanin cone depth ${state.coneDepth}`);
-    return executeViewEffects(result, {
-      shouldCompute,
-      requireReady: Boolean(state.compare.active && state.compare.outputName),
-      isReady: () => services.compareViewSessions.isWorkspaceReady(),
-      compute: ({ onRendered, ...callbacks }) => services.renderCompareGraphs({ ...callbacks, onCommitted: onRendered }),
-      onCommitted: () => {
-        if (shouldCompute) services.renderStats();
-      },
-      persist: () => services.persistSession()
-    });
+    return stageDepth({ state, elements, services, cone: true, target: event.target });
   }
 
-  function handleFocusedDepthChange() {
-    const result = services.setSingleFocusedDepths(
-      services.clamp(Math.floor(Number(elements.faninDepthInput.value) || 0), 0, 99),
-      services.clamp(Math.floor(Number(elements.fanoutDepthInput.value) || 0), 0, 99)
-    );
-    elements.faninDepthInput.value = String(state.faninDepth);
-    elements.fanoutDepthInput.value = String(state.fanoutDepth);
-    const focused = state.compare.active
-      ? state.compare.focusedRootNodeIds.left.length > 0 || state.compare.focusedRootNodeIds.right.length > 0
-      : state.viewMode === "focused";
-    return executeViewEffects(result, {
-      shouldCompute: Boolean(focused && result?.effects?.layout),
-      requireReady: focused,
-      isReady: () => state.compare.active ? services.compareViewSessions.isWorkspaceReady() : services.singleViewSession.isWorkspaceReady(),
-      beforeCompute: () => { if (!state.compare.active) services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true }); },
-      compute: (options) => {
-        if (!state.compare.active) services.renderCurrentModuleGraph(options);
-        else { const { onRendered, ...callbacks } = options; services.renderCompareGraphs({ ...callbacks, onCommitted: onRendered }); }
-      },
-      onCommitted: () => { if (state.compare.active && focused) services.renderStats(); },
-      persist: () => services.persistSession()
-    });
+  function handleFocusedDepthChange(event) {
+    return stageDepth({ state, elements, services, target: event?.target });
   }
 
-  function scheduleFocusedDepthChange() {
+  function scheduleFocusedDepthChange(event) {
     clearTimeout(focusedDepthChangeTimer);
     focusedDepthChangeTimer = setTimeout(() => services.runViewHistoryTransaction(
-      { label: "Change Focused depth" }, handleFocusedDepthChange), 120);
+      { label: "Change Focused depth" }, () => handleFocusedDepthChange(event)), 120);
   }
 
   function handleAliasVisibilityChange(event) {
-    const selectedNode = state.graph?.nodes.find((node) => node.id === state.selectedNodeId);
-    state.showAliases = event.target.checked;
-    if (state.compare.active) {
-      services.renderCompareGraphs();
-      services.renderStats();
-      services.setStatus(state.showAliases ? "Compare aliases shown" : "Compare aliases collapsed");
-      return;
-    }
-    const selectedNodeId = state.selectedNodeId;
-    if (!state.showAliases && selectedNode?.kind === "assign") {
-      services.singleViewSession.dispatch({ type: "focus.clear" });
-    }
-    services.renderCurrentModuleGraph();
-    services.setSelectedNode(state.graph.nodes.some((node) => node.id === selectedNodeId) ? selectedNodeId : null);
-    services.applyTransform();
-    services.setStatus(state.showAliases ? "Alias nodes shown" : `Collapsed ${state.fullGraph.aliases?.length || 0} alias node(s)`);
+    const showAliases = event.target.checked;
+    const compare = state.compare.active;
+    const clear = !compare && !showAliases && findGraphNodeById(state.graph, state.selectedNodeId)?.kind === "assign";
+    const proposal = clear && createSingleQueryCandidate(services.singleViewSession, state.fullGraph, [{ type: "focus.clear" }]);
+    const sync = () => { elements.showAliasesInput.checked = state.showAliases; };
+    const render = compare ? services.renderCompareGraphs : services.renderCurrentModuleGraph;
+    render({
+      activityOptions: { operation: "view.aliases", title: "Updating aliases", targetId: "showAliasesInput" },
+      viewCandidate: { [compare ? "compare" : "single"]: { ...proposal?.single, showAliases },
+        commit() { state.showAliases = showAliases; if (clear) proposal.commit(); sync(); } },
+      onFailed: sync, onCancelled: sync
+    });
   }
 
   function updateViewControls() {

@@ -183,7 +183,7 @@ test("routing commands survive Single/Compare bridges, unrelated overrides and m
   const routing = createNetRoutingBridge({
     readContext: (side) => ({ fullGraph: state.fullGraph, graphOverrides: side ? state.compare.graphOverrides[side] : state.graphOverrides }),
     updateOverrides: (side, update) => side ? commands.updateCompareOverrides(side, update) : commands.updateSingleOverrides(update),
-    rebuild: (side) => rebuilds.push(side)
+    rebuild: (side, { viewCandidate }) => { rebuilds.push(side); viewCandidate.commit(); }
   });
   routing.setEnabled("clk", false);
   assert.equal(routing.isEnabled("clock_alias"), false);

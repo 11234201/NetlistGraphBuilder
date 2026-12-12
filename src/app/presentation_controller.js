@@ -1,51 +1,47 @@
 import { normalizeLayoutPolicy } from "../layout/layoutPolicy.js";
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
-import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { activePresentationPolicy } from "./netlist_presentation_scope.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createPresentationController({ state, elements, services }) {
+export function createPresentationController({ state, elements, services, syncTiming = () => {} }) {
   let pendingPresentation = null;
+  function stageSetting(input, commit, sync, activityOptions) {
+    const apply = () => { commit(); sync(); };
+    if (!state.currentModule) { apply(); services.persistSession(); return; }
+    return rerenderActiveGraph({
+      activityOptions, viewCandidate: { [state.compare.active ? "compare" : "single"]: input, commit: apply },
+      onCancelled: sync, onFailed: sync
+    });
+  }
+
   function handleGraphSimplificationChange() {
-    state.useFanoutHubs = elements.fanoutHubsInput.checked;
-    rerenderActiveGraph();
+    const useFanoutHubs = elements.fanoutHubsInput.checked;
+    return stageSetting({ useFanoutHubs }, () => { state.useFanoutHubs = useFanoutHubs; },
+      () => { elements.fanoutHubsInput.checked = state.useFanoutHubs; },
+      { operation: "view.hubs", title: "Updating fanout hubs", targetId: "fanoutHubsInput" });
   }
 
   function rerenderActiveGraph(options) {
-    if (state.compare.active) services.renderCompareGraphs(options);
-    else services.renderCurrentModuleGraph(options);
+    return state.compare.active ? services.renderCompareGraphs(options) : services.renderCurrentModuleGraph(options);
   }
 
   function commitLayoutSpacing(key, value) {
     if (key !== "cellSpacing") throw Object.assign(new Error("Only cell spacing is supported"), { code: "INVALID_ARGUMENT" });
-    services.setSingleLayoutPolicy(normalizeLayoutPolicy({
+    const layoutPolicy = normalizeLayoutPolicy({
       ...state.layoutPolicy,
       spacing: { ...state.layoutPolicy.spacing, [key]: value }
-    }));
-    services.syncLayoutSpacingControls();
-    services.persistSession();
-    if (!state.currentModule) return;
-
-    const selectedNodeId = state.selectedNodeId;
-    rerenderActiveGraph();
-    if (!state.compare.active) {
-      services.setSelectedNode(selectedNodeId, undefined, retainedSingleNodeSelection(
-        services.singleViewSession, state.fullGraph, state.graph, selectedNodeId));
-      services.applyTransform();
-    }
-    services.setStatus(`Cell spacing: ${value}px`);
+    });
+    return stageSetting({ layoutPolicy }, () => services.setSingleLayoutPolicy(layoutPolicy),
+      () => services.syncLayoutSpacingControls(),
+      { operation: "layout.spacing", title: "Changing cell spacing to " + value + "px", targetId: "cellSpacingInput" });
   }
 
   function commitTimingDisplayPolicy(policy) {
-    state.timingDisplayPolicy = policy;
-    services.persistSession();
-    if (state.timing && state.currentModule) rerenderActiveGraph();
-    const metric = policy.metrics.length === 0
-      ? "none"
-      : (policy.metrics.length >= 3 ? "all" : (policy.metrics[0] === "slack" ? "worst slack" : policy.metrics[0]));
-    const thresholdText = Number.isFinite(policy.threshold) ? ` (threshold ${policy.threshold})` : "";
-    services.setStatus(`Timing: ${metric}${thresholdText}`);
+    const commit = () => { state.timingDisplayPolicy = policy; };
+    if (!state.timing && !state.compare.active) { commit(); services.persistSession(); return; }
+    return stageSetting({ timingDisplayPolicy: policy }, commit, syncTiming,
+      { operation: "view.timing", title: "Updating timing badges", targetId: "timingMetricSelect" });
   }
 
   function commitGateSymbolMode(mode, setting = "gateSymbolMode") {
@@ -81,6 +77,7 @@ export function createPresentationController({ state, elements, services }) {
     };
     rerenderActiveGraph({
       signal: request.signal,
+      activityOptions: { operation: "view.symbols", title: "Updating gate symbols", targetId: "gateSymbolModeSelect" },
       presentationCandidate: {
         presentationPolicy,
         isCurrent: () => pendingPresentation === request && !request.signal.aborted,
@@ -125,6 +122,7 @@ export function createPresentationController({ state, elements, services }) {
     };
     rerenderActiveGraph({
       signal: request.signal,
+      activityOptions: { operation: "view.connections", title: "Updating connections", targetId: "netlistConnectionModeSelect" },
       presentationCandidate: {
         setting: "connectionMode", presentationPolicy: proposed[0][1],
         ...(state.compare.active ? { presentationPolicies: Object.fromEntries(proposed) } : {}),

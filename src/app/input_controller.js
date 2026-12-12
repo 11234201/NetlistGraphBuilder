@@ -1,6 +1,6 @@
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
-import { assignCompareSideTiming } from "./compare_side_timing.js";
+import { prepareCompareTimingImport } from "./compare_side_timing.js";
 import { normalizeCompareSyncSettings } from "./compare_sync_settings.js";
 import { prepareDesignSources, sourcePayloadForIdentity, snapshotModuleIdentity, findModuleByName, remapModule, pickAddedCompareModule } from "./design_source_identity.js";
 import { fetchStartupManifest, executeStartupManifest } from "./startupController.js";
@@ -144,14 +144,15 @@ export function createInputController({ state, elements, services, restoreCompar
       `Parsed ${recordCount} timing record(s) in ${scopeCount} scope(s) from ${label}${pathCount ? ` · ${pathCount} critical path(s)` : ""}`,
       { ...context, code: diagnosticCount ? "timing.parsed-with-warnings" : "timing.parsed", ...imported.summary });
     if (compareSide === "left" || compareSide === "right") {
-      const sideTiming = compareSideActions?.setCompareSideTiming
-        ? compareSideActions.setCompareSideTiming(compareSide, imported.timing, label, { append })
-        : assignCompareSideTiming(state.compare, compareSide, imported.timing, label, append);
+      const { viewCandidate, sideTiming } = prepareCompareTimingImport(
+        state.compare, compareSideActions, compareSide, imported.timing, label, append);
       const sideLabel = compareSide === "left" ? "A" : "B";
       const count = formatImportedTimingCount(sideTiming || imported.summary);
       if (state.compare.active) {
         return new Promise((resolve, reject) => services.renderCompareGraphs({
           signal,
+          viewCandidate,
+          activityOptions: { operation: "compare.timing.import", title: `Loading ${sideLabel} timing` },
           onCommitted: (graphs) => {
             services.renderStats();
             compareSideActions?.refreshCompareSelection?.();

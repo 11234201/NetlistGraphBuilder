@@ -1,4 +1,3 @@
-import { resetCompareRootViewport } from "./compare_sync_settings.js";
 import { getCompareNodeName, getCompareNodeSelectionKind } from "../domains/netlist/compare_objects.js";
 import { startCanvasPan } from "../ui/canvas_pan_controller.js";
 import {
@@ -22,7 +21,7 @@ import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCompareCanvasController({ state, elements, services, readTerminalCenteringScope, scheduleAdjustedDrag,
+export function createCompareCanvasController({ state, elements, services, readTerminalCenteringScope, scheduleAdjustedDrag, changeFocusedRoots,
   isCompareActive = () => state.compare.active, debugEditing = DISABLED_DEBUG_EDITING }) {
   const mountFor = side => side === "left" ? elements.leftMount : elements.rightMount;
   const terminalCentering = createCompareTerminalCentering({
@@ -101,16 +100,7 @@ export function createCompareCanvasController({ state, elements, services, readT
   function toggleCompareFocusedRoot(side, nodeId) {
     const roots = normalizeFocusedSelectionRoots(state.compare.focusedRootNodeIds?.[side]);
     const nextRoots = toggleFocusedRootNodeId(roots, nodeId);
-    services.setCompareFocusedRootNodeIds(side, nextRoots, nextRoots.includes(nodeId) ? nodeId : null);
-    const matchedNode = services.syncCompareFocusedRootNode(side, nodeId, nextRoots.includes(nodeId) ? "add" : "remove");
-    resetCompareRootViewport(state.compare, side, setCompareTransform);
-    services.updateViewControls();
-    services.renderCompareGraphs();
-    const node = state.compare.fullGraphs?.[side]?.nodes.find((item) => item.id === nodeId);
-    const missingMatch = state.compare.focusedRootsSynchronized !== false && nextRoots.includes(nodeId) && !matchedNode;
-    services.setStatus(nextRoots.includes(nodeId)
-      ? `Added Compare ${side} Focused root: ${node?.label || nodeId}${missingMatch ? " (no matching cell on other side)" : ""}`
-      : `Removed Compare ${side} Focused root: ${node?.label || nodeId}`);
+    return changeFocusedRoots(nextRoots.includes(nodeId) ? "add" : "remove", [nodeId], side);
   }
 
   function startCompareNodeDrag(event, side, node) {

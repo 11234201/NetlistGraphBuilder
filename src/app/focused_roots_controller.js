@@ -1,4 +1,4 @@
-import { resetCompareRootViewport } from "./compare_sync_settings.js";
+import { stageSingleFocus, stageCompareRoots } from "./focused_transition.js";
 import { createFocusedRootList } from "../ui/focused_root_list.js";
 import { canZoomNetlistSelection, resolveFocusedRootContext, selectedCompareRootCell, selectedFocusedRootNet } from "./focused_root_context.js";
 import {
@@ -11,10 +11,8 @@ import {
   resolveFocusedRootAction
 } from "./focusedSelection.js";
 import { findCompareNode, getCompareNodeName } from "./compareWorkspace.js";
-import { shouldUseSearchFirst } from "./graphWorkspace.js";
 import { handleFocusShortcut } from "../ui/focus_shortcut.js";
-import { runFocusedViewCommand } from "../application/focused_view_command.js";
-import { executeViewEffects, mergeViewEffects } from "../application/view_effects.js";
+import { executeViewEffects } from "../application/view_effects.js";
 import { isExpressionNode } from "../domains/netlist/expression_objects.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
@@ -28,24 +26,7 @@ export function createFocusedRootsController({ state, elements, services }) {
   });
 
   function runSingleFocusedCommand(command, options = {}) {
-    return runFocusedViewCommand({
-      command,
-      dispatch: (value) => {
-        const result = services.singleViewSession.dispatch(value);
-        if (!result.rejected && ["focus.remove", "focus.clear"].includes(value.type) && !state.focusedRootNodeIds.length) {
-          const mode = services.setSingleViewMode(shouldUseSearchFirst(state.currentModule, services.SEARCH_FIRST_NODE_THRESHOLD)
-            ? "search-first" : "whole");
-          return { ...result, effects: mergeViewEffects(result.effects, mode?.effects) };
-        }
-        return result;
-      },
-      readGraph: () => state.graph,
-      isReady: () => services.singleViewSession.isWorkspaceReady(),
-      resetViewport: () => services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true }),
-      rebuild: (callbacks) => services.renderCurrentModuleGraph(callbacks),
-      ...options,
-      onAccepted: (result) => { services.updateViewControls(); options.onAccepted?.(result); }
-    });
+    return stageSingleFocus({ state, services, command, options });
   }
 
   function getSelectedSingleCell() {
@@ -56,20 +37,11 @@ export function createFocusedRootsController({ state, elements, services }) {
 
   function setCompareFocusedRootNodeIds(side, value, activeRootNodeId = null) {
     const resolved = resolveFocusedRootState(value, activeRootNodeId, state.compare.activeFocusedRootNodeId[side]);
-    const mirrored = services.compareViewSessions.replaceRoots(side, resolved.rootNodeIds, resolved.activeRootNodeId);
-    const outputChanged = Boolean(state.compare.outputName);
-    state.compare.outputName = null;
-    return { ...mirrored, effects: mergeViewEffects(mirrored.effects,
-      outputChanged ? { query: true, layout: true, render: true, persist: true } : null) };
+    return { side, ...resolved };
   }
 
   function applyCompareFocusedEffects(side, results) {
-    return executeViewEffects({ effects: mergeViewEffects(...results.map((result) => result?.effects)) }, {
-      requireReady: true, isReady: () => services.compareViewSessions.isWorkspaceReady(),
-      beforeCompute: () => resetCompareRootViewport(state.compare, side, services.setCompareTransform),
-      compute: ({ onRendered, ...callbacks }) => services.renderCompareGraphs({ ...callbacks, onCommitted: onRendered }),
-      render: () => services.updateViewControls()
-    });
+    return stageCompareRoots(state.compare, services, side, results);
   }
 
   function syncCompareFocusedRootNode(side, nodeId, operation, results = []) {
@@ -83,7 +55,7 @@ export function createFocusedRootsController({ state, elements, services }) {
     const oppositeGraph = state.compare.fullGraphs?.[oppositeSide] || state.compare.graphs?.[oppositeSide];
     const oppositeNode = findCompareNode(oppositeGraph, isExpressionNode(sourceNode) ? "expression" : "cell", getCompareNodeName(sourceNode));
     if (!oppositeNode) return null;
-    const currentRoots = normalizeFocusedSelectionRoots(state.compare.focusedRootNodeIds?.[oppositeSide]);
+    const currentRoots = normalizeFocusedSelectionRoots(results.findLast(item => item.side === oppositeSide)?.rootNodeIds || state.compare.focusedRootNodeIds?.[oppositeSide]);
     if (operation === "replace") {
       results.push(setCompareFocusedRootNodeIds(oppositeSide, [oppositeNode.id], oppositeNode.id));
     } else if (operation === "remove") {

@@ -1,7 +1,7 @@
 import { getViewportHost } from "../ui/viewport_host.js";
 import { findCompareNode } from "./compareWorkspace.js";
 import { getFocusedObjectTransform, getAdaptiveMaxScale } from "../ui/viewport.js";
-import { runFocusedViewCommand } from "../application/focused_view_command.js";
+import { navigateFocusedView } from "./navigation_focus.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { findModuleByName } from "./design_source_identity.js";
 import { findExpressionNode } from "../domains/netlist/expression_objects.js";
@@ -10,7 +10,7 @@ import { findGraphNetEdges } from "../domains/netlist/graph_object_refs.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createFocusNavigationController({ state, elements, services }) {
+export function createFocusNavigationController({ state, elements, services, activity }) {
   function focusSelectedCell() {
     if (state.compare.active) {
       zoomToCompareSelection();
@@ -39,7 +39,7 @@ export function createFocusNavigationController({ state, elements, services }) {
     if (!fullNode) return;
 
     const requestId = ++state.selectionFocusRequestId;
-    return runFocusedViewCommand({
+    return navigateFocusedView(activity, services, state.fullGraph, {
       command: { type: "focus.set", objectRef: services.singleViewSession.objectRefForNode(fullNode) },
       dispatch: (command) => services.singleViewSession.dispatch(command),
       readGraph: () => state.graph,
@@ -111,7 +111,7 @@ export function createFocusNavigationController({ state, elements, services }) {
     const activeObjectRef = objectRefs[0] || null;
     const firstNodeId = nodes[0]?.id || null;
     return new Promise((resolve, reject) => {
-      runFocusedViewCommand({
+      navigateFocusedView(activity, services, state.fullGraph, {
         command: { type: "focus.replace", objectRefs, activeObjectRef },
         dispatch: (command) => services.singleViewSession.dispatch(command),
         readGraph: () => state.graph,

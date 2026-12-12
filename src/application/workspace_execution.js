@@ -24,7 +24,10 @@ export function createWorkspaceExecution({ jobs, artifacts }) {
       const commit = (results, presentation) => {
         if (!active) return;
         signal?.removeEventListener("abort", abort);
-        if (results.every((result) => result.status === "committed")) onCommit(results, presentation);
+        if (results.every((result) => result.status === "committed")) {
+          try { onCommit(results, presentation); }
+          catch (error) { fail(error, "render"); return; }
+        }
         onSettled(results);
       };
       const finish = preparePresentation ? async (results) => {

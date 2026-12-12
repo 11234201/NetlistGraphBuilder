@@ -131,6 +131,9 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
   });
   actions.readCommittedViewportFrame = presentation.readCommittedViewportFrame;
   const rendererPreference = createRendererPreference({
+    activity, logProcess: (...args) => services.logProcess(...args),
+    readContext: () => ({ documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
+      view: state.compare.active ? "compare" : "single" }),
     readUrl: () => getElements().rendererSelect?.ownerDocument.location.search || "",
     readControl: () => getElements().rendererSelect,
     needsBackend: presentation.needsBackend,
@@ -141,15 +144,10 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
         const graph = side ? state.compare.graphs[side] : state.graph;
         const scene = side ? state.compare.scenes[side] : state.scene;
         if (!scene || !presentation.isMounted(target, graph)) return [];
-        return [{ target, workspace: { graph, scene }, isCurrent: request.isCurrent, renderSignal: request.signal }];
+        return [{ side, target, workspace: { graph, scene }, isCurrent: request.isCurrent, renderSignal: request.signal }];
       });
     },
-    stage: (views, isCurrent, options) => presentation.stage(views, isCurrent, error => {
-      if (isCurrent()) writeProcessLogSafely(services.logProcess, "error", "render", "Renderer change failed", {
-        operation: "render.backend.select", code: "render.backend-select-failed", error,
-        documentId: state.document?.documentId, preference: options.preference
-      });
-    }, options),
+    stage: (views, isCurrent, options) => presentation.stage(views, isCurrent, options.onError, options),
     refresh: refreshMountedBackend,
     setStatus: (...args) => services.setStatus(...args)
   });
@@ -207,11 +205,13 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
   const netRouting = createNetRoutingBridge({
     readContext: (side) => ({
       fullGraph: side ? state.compare.fullGraphs[side] : state.fullGraph,
+      sideOverrides: state.compare.graphOverrides,
       graphOverrides: side ? state.compare.graphOverrides[side] : state.graphOverrides
     }),
     updateOverrides: (side, update) => side
       ? actions.updateCompareOverrides(side, update) : actions.updateSingleOverrides(update),
-    rebuild: (side) => side ? actions.renderCompareGraphs() : actions.renderCurrentModuleGraph({
+    rebuild: (side, options) => side ? actions.renderCompareGraphs(options) : actions.renderCurrentModuleGraph({
+      ...options,
       onRendered: () => state.selectedNet
         ? actions.setSelectedNet(state.selectedNet, false)
         : actions.setSelectedNode(state.selectedNodeId, false, retainedSingleNodeSelection(
@@ -245,6 +245,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     structure?.refresh(mount);
   }
   const wire = (owner, factory, ports) => factory({
+    ...(["module-navigation", "search-navigation", "selection-navigation", "focus-navigation", "history", "view-controls", "focused-roots", "presentation", "golden"].includes(owner) ? { activity } : {}),
     ...(["canvas", "compare-canvas", "inspector", "golden"].includes(owner) ? { debugEditing } : {}),
     state: createLegacyPort(() => state, ports.state, {
       writable: true,
@@ -255,7 +256,9 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     elements: createLegacyPort(getElements, ports.elements),
     services: createLegacyPort(() => services, ports.services),
     ...(owner === "canvas" ? { navigatePin, scheduleAdjustedDrag } : {}),
+    ...(owner === "presentation" ? { syncTiming: () => services.timingDisplayController.sync() } : {}),
     ...(owner === "compare-canvas" ? { scheduleAdjustedDrag, isCompareActive: () => state.compare.active,
+      changeFocusedRoots: (...args) => actions.changeFocusedRoots(...args),
       readTerminalCenteringScope: () => compareTerminalCenteringScope(state.compare) } : {}),
     ...(owner === "history" ? { refreshCompareSelection: () => actions.refreshCompareSelection(),
       readSnapshotScopes: () => snapshotCommands.currentScopes(), readCompareSource: readSource,

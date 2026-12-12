@@ -99,3 +99,54 @@ export function createViewHistoryTransaction({ commit, before = null }) {
 
   return Object.freeze({ run, capture, bind, bindCurrent, invalidate, isActive: () => isCurrent(active) });
 }
+
+export function bindRenderCallbacks(transactions, options = {}, successKey = "onRendered") {
+  const callbacks = { ...options, [successKey]: transactions.bind(options[successKey] || (() => {}), () => options.onCancelled?.()) };
+  if (options.viewCandidate && transactions.isActive()) {
+    // Pan, zoom or selection on the retained canvas may already own the
+    // latest history entry. Commit after it, without replacing that entry.
+    const candidate = options.viewCandidate;
+    let finish = callbacks[successKey];
+    callbacks[successKey] = (...args) => finish(...args);
+    callbacks.viewCandidate = { ...candidate, commit: transactions.bind(candidate.commit, value =>
+      transactions.run({ label: options.activityOptions?.title || "View change" }, () => {
+        finish = transactions.bind(options[successKey] || (() => {}), options.onCancelled);
+        return candidate.commit(value);
+      })) };
+  }
+  if (options.isCurrent) {
+    const historyCurrent = transactions.bindCurrent();
+    callbacks.isCurrent = () => historyCurrent() && options.isCurrent();
+  }
+  for (const key of ["presentationCandidate", "navigationCandidate", "overviewCandidate"]) {
+    const candidate = options[key];
+    if (candidate) {
+      const historyCurrent = transactions.bindCurrent();
+      callbacks[key] = { ...candidate, isCurrent: () => historyCurrent() && candidate.isCurrent(),
+        ...(candidate.commit && { commit: transactions.bind(candidate.commit) }) };
+    }
+  }
+  return callbacks;
+}
+
+export function viewCommandLabel(type) {
+  return {
+    "selection.set": "Select object",
+    "selection.clear": "Clear selection",
+    "selection.reveal": "Reveal search target",
+    "focus.add": "Add Focused root",
+    "focus.set": "Set Focused root",
+    "focus.replace": "Replace Focused roots",
+    "focus.remove": "Remove Focused root",
+    "focus.clear": "Clear Focused roots",
+    "focus.activate": "Activate Focused root",
+    "view.mode.set": "Change view mode",
+    "view.depths.set": "Change Focused depth",
+    "view.coneDepth.set": "Change output depth",
+    "viewport.set": "Change viewport",
+    "layout.policy.set": "Change layout policy",
+    "presentation.policy.set": "Change presentation",
+    "overrides.set": "Change layout override",
+    "unit.set": "Navigate module"
+  }[type] || "View command";
+}
