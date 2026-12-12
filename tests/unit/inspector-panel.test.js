@@ -62,6 +62,33 @@ test("Split pin net links use bounded pages and keep every alias branch reachabl
   assert.equal(targets.length, 25);
 });
 
+test("Split mapping pages include non-interactive outside ranges and unused pins among live links", () => {
+  const rows = [
+    { pin: "in", direction: "input", bits: "[104:0]" },
+    ...Array.from({ length: INSPECTION_ROW_PAGE_SIZE - 1 }, (_, index) =>
+      ({ pin: null, direction: "output", bits: `[${104 - index}]`, status: "outside-view" })),
+    { pin: null, direction: "output", bits: "[5:2]<test>", status: "outside-view" },
+    { pin: "1", direction: "output", bits: "[1]", status: "unused" },
+    { pin: "2", direction: "output", bits: "[0]", netTarget: { kind: "net", name: "a[0]" },
+      peerTarget: { kind: "node", id: "cell:v", label: "v.A" } }
+  ];
+  const inspection = { kind: "wiring", summary: [["Label", "Split"]], busMapping: { kind: "split", rows } };
+  const first = renderObjectDetails(inspection);
+  assert.match(first, /data-inspection-page-group="bus-mapping" data-inspection-page="1"/);
+  assert.doesNotMatch(first, /data-selection-target-|Unused/);
+  const next = renderObjectDetails(inspection, { pages: { "bus-mapping": 1 } });
+  assert.match(next, /101–103 of 103/);
+  assert.match(next, /\[5:2\]&lt;test&gt;/);
+  assert.doesNotMatch(next, /<test>|data-bus-mapping-pin=""/);
+  const [outside, unused, connected] = next.match(/<tbody>([\s\S]*?)<\/tbody>/)[1].split("</tr>");
+  assert.match(outside, /Outside view/);
+  assert.doesNotMatch(outside, /data-bus-mapping-pin|<button/);
+  assert.match(unused, /data-bus-mapping-pin="1"[\s\S]*Unused/);
+  assert.doesNotMatch(unused, /<button/);
+  assert.match(connected, /data-selection-target-name="a\[0\]"/);
+  assert.match(connected, /data-selection-target-id="cell:v"/);
+});
+
 test("inspector exposes full escaped display and canonical names with selection scope", () => {
   const canonicalName = 'top/instance/<img src=x onerror="bad">';
   const html = renderObjectDetails({ kind: "cell", summary: [["Label", "Shown name"], ["Inference", "library"]], connections: [] }, {

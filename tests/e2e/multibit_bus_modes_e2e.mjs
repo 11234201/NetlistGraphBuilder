@@ -184,6 +184,53 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.locator("#compareMount").waitFor();
   await page.locator('#leftModuleSelect option[value="appended"]').waitFor({ state: "attached" });
   assert.equal(await mode.inputValue(), "bits");
+
+  await page.locator("#compareButton").click();
+  await page.locator("#compareMount").waitFor({ state: "hidden" });
+  await page.locator("#fileInput").setInputFiles(fileURLToPath(new URL("../fixtures/multibit/11_split_bit_fanout.v", import.meta.url)));
+  const inputSplit = canvas.locator('.node.bus-adapter.split:has([data-bus-tap-net="a[0]"])');
+  const captions = () => inputSplit.locator(".bus-tap-label").allTextContents();
+  await inputSplit.waitFor();
+  assert.deepEqual(await captions(), ["[3]", "[2]", "[1]", "[0]"]);
+  await canvas.locator('.edge[data-net="y1"]').first().dispatchEvent("pointerdown", { button: 0 });
+  await page.locator("#setFocusedRootButton").click();
+  await page.locator("#workspaceMode").filter({ hasText: "Focused" }).waitFor();
+  await page.locator("#fitButton").click();
+  assert.deepEqual(await captions(), ["[3]", "[1]", "[0]"], "Only a[2] feeds logic exclusively outside y1's cone");
+  await inputSplit.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 } });
+  const rows = page.locator('#inspectorPanel [data-bus-mapping="split"] tbody tr');
+  await rows.first().waitFor();
+  assert.deepEqual(await rows.locator("td:first-of-type").allTextContents(), ["[3:0]", "[3]", "[2]", "[1]", "[0]"]);
+  assert.match(await rows.nth(1).innerText(), /Unused/);
+  assert.match(await rows.nth(2).innerText(), /Outside view/);
+  assert.match(await rows.nth(3).innerText(), /Unused/);
+  assert.match(await rows.nth(4).innerText(), /a\[0\]/);
+  await page.locator("#wholeViewButton").click();
+  await inputSplit.locator('[data-bus-tap-net="a[2]"]').waitFor({ state: "attached" });
+  assert.deepEqual(await captions(), ["[3]", "[2]", "[1]", "[0]"]);
+
+  // Folding a multiply driven alias cannot prove which output supplies w[1].
+  await page.locator("#fileInput").setInputFiles({ name: "ambiguous_split.v", mimeType: "text/plain",
+    buffer: Buffer.from(`module ambiguous_split(input [3:0] a,b,output y,z);
+      wire [3:0] w; OP_BUF u(.A(a),.Y(w)); OP_BUF v(.A(b),.Y(w));
+      OP_BUF h(.A(w[0]),.Y(y)); assign z=w[1]; endmodule`) });
+  const y = canvas.locator('.edge[data-net="y"]').first();
+  await y.waitFor();
+  await y.dispatchEvent("pointerdown", { button: 0 });
+  await page.locator("#setFocusedRootButton").click();
+  await page.locator("#workspaceMode").filter({ hasText: "Focused" }).waitFor();
+  if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
+  const warning = page.locator("#processLogList li").filter({ hasText: "bus display warning" });
+  await warning.locator("summary").click();
+  const details = JSON.parse(await warning.locator("pre").textContent());
+  assert.equal(details.code, "netlist.bus-projection-partial");
+  assert.equal(details.moduleName, "ambiguous_split");
+  assert.deepEqual(details.diagnostics, [{ code: "bus-split-unresolved",
+    reason: "unverified-source-positions", omittedSplitAdapters: 2 }]);
+  const logDownload = page.waitForEvent("download");
+  await page.locator("#exportProcessLogButton").click();
+  const log = (await readFile(await (await logDownload).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
+  assert.deepEqual(log.filter(row => row.details?.code === details.code).map(row => row.details), [details]);
   assert.deepEqual(errors, []);
   await page.close();
 
@@ -238,4 +285,4 @@ await runBrowserTest(async ({ browser, url }) => {
   }
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 
-console.log("Bus and bit layouts passed in Single and Compare, including scope isolation, refresh/re-entry, history, append, Golden restore, and reordered-alias Split captions/Inspector/SVG export.");
+console.log("Bus and bit layouts passed in Single and Compare, including scope isolation, refresh/re-entry, history, append, Golden restore, Focused Split visibility and reordered-alias Split captions/Inspector/SVG export.");

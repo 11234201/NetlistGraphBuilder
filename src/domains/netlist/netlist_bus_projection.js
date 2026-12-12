@@ -2,10 +2,11 @@ import { isPreferredTimingRecord } from "../../timing/timing_records.js";
 import { getNetGroupKey } from "../../layout/layoutTopology.js";
 import { DEFAULT_MAXIMUM_MATERIALIZED_BITS, getConnectionSourceReferences, getPinConnectionStructure } from "../../netlist/connection_resolver.js";
 import { createSignalIntervalIndex } from "../../netlist/signal_interval_index.js";
+import { createSplitLoadReader, planSplitGaps } from "./netlist_split_slots.js";
 
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 10;
+export const NETLIST_BUS_PROJECTION_VERSION = 11;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection && !graph.nodes.some(node => node.kind === "constant" && node.logicalNodeIds?.length)) return path;
@@ -84,8 +85,10 @@ export function projectNetlistBuses(graph, fullGraph = graph) {
   }
   const overlapProjection = expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDisplayId, fullGraph);
   edges = overlapProjection.edges;
-  const adapterDiagnostic = addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, overlapProjection.remainingBits);
-  const projectionDiagnostics = [...overlapProjection.diagnostics, adapterDiagnostic].filter(Boolean);
+  const adapterDiagnostics = addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, {
+    focused: graph.view?.mode === "focused", unroutedNets: graph.unroutedNets, remainingSplitBits: overlapProjection.remainingBits
+  });
+  const projectionDiagnostics = [...overlapProjection.diagnostics, ...adapterDiagnostics];
   const displayEdgeIds = new Map();
   for (const edge of edges) {
     for (const id of edge.logicalEdgeIds || [edge.id]) {
@@ -416,10 +419,10 @@ function expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDisplayId, f
   }
 }
 
-function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainingSplitBits = DEFAULT_MAXIMUM_MATERIALIZED_BITS) {
+function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focused, unroutedNets, remainingSplitBits }) {
   const byInput = new Map(), byOutput = new Map();
-  let resolveTrunkNet, readOutputSpan;
-  let omittedSplitAdapters = 0;
+  let resolveTrunkNet, readOutputSpan, readSplitLoads;
+  let omittedSplitAdapters = 0, unverifiedSplits = 0;
   const widths = new Map();
   for (const [id, node] of nodesByDisplayId) {
     widths.set(id, new Map((node.portDescriptors || []).map((port) => [port.pin, terminalDescriptorWidth(port)])));
@@ -467,9 +470,13 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
     const width = terminalWidth(nodeId, pin);
     if (width > 1 && list.length > 1) insertAdapter("join", nodeId, pin, width, list);
   }
-  return omittedSplitAdapters ? { code: "vector-width-limit", operation: "netlist.bus-projection",
+  const diagnostics = [];
+  if (omittedSplitAdapters) diagnostics.push({ code: "vector-width-limit", operation: "netlist.bus-projection",
     severity: "warning", partial: true, reason: "bit-detail-budget",
-    maximumMaterializedBits: DEFAULT_MAXIMUM_MATERIALIZED_BITS, omittedSplitAdapters } : null;
+    maximumMaterializedBits: DEFAULT_MAXIMUM_MATERIALIZED_BITS, omittedSplitAdapters });
+  if (unverifiedSplits) diagnostics.push({ code: "bus-split-unresolved", operation: "netlist.bus-projection",
+    severity: "warning", partial: true, reason: "unverified-source-positions", omittedSplitAdapters: unverifiedSplits });
+  return diagnostics;
 
   function collect(groups, edge, nodeField, pinField) {
     const key = terminalKey(edge[nodeField], edge[pinField]);
@@ -483,17 +490,18 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
   }
   function insertAdapter(kind, nodeId, pin, width, list, carrier, inputSourceSpan) {
     const split = kind === "split";
-    // The slice-only adapter has different measured geometry from the legacy
-    // full fanout rail. Its identity keeps old Golden overrides off the new box.
-    const id = `bus-${kind}:${terminalKey(nodeId, pin)}${carrier ? ":taps" : ""}`;
     const commonPin = split ? "in" : "out";
     const descriptors = [{ pin: commonPin, direction: split ? "input" : "output", side: split ? "left" : "right", busWidth: width }];
     const taps = [];
+    let gaps;
     const position = split ? "sourceSequencePosition" : "targetSequencePosition";
     const sorted = [...list].sort((a, b) => (a[position] ?? 0) - (b[position] ?? 0) ||
       (b.signalSpan?.left ?? 0) - (a.signalSpan?.left ?? 0) || compare(a.id, b.id));
     const sourceNode = nodesByDisplayId.get(nodeId);
-    const sourceBitAt = split ? splitSourceBitAt(sourceNode, pin, width, sorted, fullGraph, inputSourceSpan) : null;
+    const sourcePort = split && sourceNode?.portDescriptors?.find(port => port.pin === pin);
+    const endpoints = split && sourceNode?.pinEndpoints
+      ? sourceNode.pinEndpoints.filter(endpoint => endpoint.rawPin === (sourcePort?.rawPin || pin)) : [];
+    const labelRange = split ? splitRangeLabeler(sourceNode, sourcePort, endpoints, width, sorted, fullGraph) : null;
     const hasSourcePosition = edge => split && Number.isSafeInteger(edge.sourceSequencePosition) &&
       edge.sourceSequencePosition >= 0 && edge.sourceSequencePosition + (edge.busWidth || 1) <= width;
     const groupByPosition = split && sorted.every(hasSourcePosition);
@@ -507,21 +515,34 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
       width: branches[0].busWidth || 1, branches }));
     if (groupByPosition) {
       slots.sort((a, b) => a.position - b.position || b.width - a.width || compare(a.branches[0]?.id, b.branches[0]?.id));
-      const unused = unusedSourcePositions(slots, width, remainingSplitBits);
-      if (unused) {
-        remainingSplitBits -= unused.length;
-        for (const sourcePosition of unused) slots.push({ position: sourcePosition, width: 1, branches: [] });
-        slots.sort((a, b) => a.position - b.position || b.width - a.width || compare(a.branches[0]?.id, b.branches[0]?.id));
+      // A direct whole-bus carrier bypasses this slice-only Split. Its other
+      // positions are neither unused nor outside the view.
+      gaps = planSplitGaps(slots, width, {
+        limit: remainingSplitBits, focused, labelRange,
+        readLoads() {
+          if (carrier) return null;
+          readSplitLoads ||= createSplitLoadReader(fullGraph, nodesByDisplayId, unroutedNets);
+          const loads = readSplitLoads(sourceNode, endpoints, width);
+          if (focused && !loads) unverifiedSplits++;
+          return loads;
+        }
+      });
+      if (gaps) {
+        remainingSplitBits -= gaps.empty.length + gaps.hidden.length;
+        slots.push(...gaps.empty);
+        if (gaps.empty.length) slots.sort((a, b) => a.position - b.position);
       } else omittedSplitAdapters++;
     }
+    // Keep stale rail dimensions from old Golden / Session overrides off
+    // adapters whose visible pin count changed. Real node IDs stay intact.
+    const id = `bus-${kind}:${terminalKey(nodeId, pin)}${carrier ? ":taps" : ""}${gaps?.compact ? ":compact" : ""}`;
     for (const slot of slots) {
       const branchPin = String(taps.length + 1);
       const edge = slot.branches[0];
       descriptors.push({ pin: branchPin, direction: split ? "output" : "input", side: split ? "right" : "left", busWidth: slot.width });
       if (!edge) {
-        const bit = sourceBitAt?.(slot.position);
-        taps.push({ pin: branchPin, net: null, signalLabel: null,
-          rangeLabel: Number.isSafeInteger(bit) ? `[${bit}]` : `slot ${slot.position}`, sourceSequencePosition: slot.position });
+        taps.push({ pin: branchPin, net: null, signalLabel: null, rangeLabel: slot.rangeLabel,
+          sourceSequencePosition: slot.position, ...(slot.status ? { status: slot.status } : {}) });
         continue;
       }
       const { signalSpan: span } = edge;
@@ -532,8 +553,7 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
       }
       // Alias projection may name the outgoing edge after a reordered
       // destination. A source-port tap still describes the input's own bits.
-      const sourceRangeLabel = split && hasSourcePosition(edge) && sourceBitAt
-        ? sourcePositionRangeLabel(sourceBitAt, slot.position, slot.width) : null;
+      const sourceRangeLabel = hasSourcePosition(edge) ? labelRange(slot.position, slot.width) : null;
       const rangeLabel = split ? sourceRangeLabel || formatTapRange(edge.sourceSignalSpan) || signalRangeLabel : signalRangeLabel;
       const branchRoutingNet = split && slot.branches.length > 1
         ? (resolveTrunkNet ||= createBusTrunkNameResolver(fullGraph))(`${id}:branch:${branchPin}`) : null;
@@ -565,7 +585,7 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
     nodes.push({
       id, kind: "wiring", gateKind: kind, title: split ? "Split" : "Join",
       label: split ? "Split" : "Join", portDescriptors: descriptors, busWidth: width,
-      busAdapter: { nodeId, pin, commonPin, commonNet, taps },
+      busAdapter: { nodeId, pin, commonPin, commonNet, taps, ...(gaps?.hidden.length ? { hiddenTaps: gaps.hidden } : {}) },
       ref: { name: id, displayName: split ? "Split" : "Join", ...(occurrencePath?.length ? { occurrencePath } : {}) }
     });
     const logicalEdgeIds = sorted.flatMap((edge) => edge.logicalEdgeIds || [edge.id]);
@@ -580,19 +600,6 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, remainin
   }
 }
 
-function unusedSourcePositions(slots, width, limit) {
-  const unused = [];
-  let covered = 0;
-  for (const slot of slots) {
-    if (slot.position - covered > limit - unused.length) return null;
-    for (let position = covered; position < slot.position; position++) unused.push(position);
-    covered = Math.max(covered, slot.position + slot.width);
-  }
-  if (width - covered > limit - unused.length) return null;
-  for (let position = covered; position < width; position++) unused.push(position);
-  return unused;
-}
-
 function terminalDescriptorWidth(port) {
   for (const width of [port.busWidth, port.actualWidth, port.formalWidth]) {
     if (Number.isSafeInteger(width) && width > 0) return width;
@@ -600,32 +607,39 @@ function terminalDescriptorWidth(port) {
   return 1;
 }
 
-function splitSourceBitAt(node, pin, width, edges, fullGraph, inputSourceSpan) {
+function splitRangeLabeler(node, port, endpoints, width, edges, fullGraph) {
   const valid = range => range && Number.isSafeInteger(range.msb) && Number.isSafeInteger(range.lsb) &&
     Math.abs(range.msb - range.lsb) + 1 === width;
-  const fromRange = range => position => range.msb + Math.sign(range.lsb - range.msb) * position;
-  if (valid(inputSourceSpan && { msb: inputSourceSpan.left, lsb: inputSourceSpan.right })) {
-    return fromRange({ msb: inputSourceSpan.left, lsb: inputSourceSpan.right });
-  }
-  const rawPin = node?.portDescriptors?.find(port => port.pin === pin)?.rawPin || pin;
-  const endpoints = (node?.pinEndpoints || []).filter(endpoint => endpoint.rawPin === rawPin);
+  const fromRange = range => (position, count) => {
+    const step = Math.sign(range.lsb - range.msb);
+    const left = range.msb + step * position;
+    return formatTapRange({ left, right: left + step * (count - 1) });
+  };
+  const unknown = () => null;
+  if (node?.kind === "input" && valid(node.ref?.range)) return fromRange(node.ref.range);
   if (endpoints.length === 1 && endpoints[0].rootName && endpoints[0].width === width && endpoints[0].sequenceIndex === 0 &&
       valid({ msb: endpoints[0].left, lsb: endpoints[0].right })) {
     return fromRange({ msb: endpoints[0].left, lsb: endpoints[0].right });
   }
+  const formal = port?.formalRange;
+  const mixed = endpoints.some(endpoint => endpoint.rootName !== endpoints[0].rootName);
+  if (mixed && valid(formal)) return fromRange(formal);
   if (endpoints.length === width && endpoints.every(endpoint => endpoint.width === 1 &&
-      Number.isSafeInteger(endpoint.sequenceIndex) && endpoint.sequenceIndex >= 0 && endpoint.sequenceIndex < width &&
-      Number.isSafeInteger(endpoint.bitIndex) && endpoint.rootName === endpoints[0].rootName)) {
-    const bits = new Map(endpoints.map(endpoint => [endpoint.sequenceIndex, endpoint.bitIndex]));
-    if (bits.size === width) return position => bits.get(position);
+      Number.isSafeInteger(endpoint.sequenceIndex) && endpoint.sequenceIndex >= 0 && endpoint.sequenceIndex < width)) {
+    const lanes = new Map(endpoints.map(endpoint => [endpoint.sequenceIndex, endpoint]));
+    if (lanes.size === width && endpoints.some(endpoint => Number.isSafeInteger(endpoint.bitIndex))) {
+      return (start, count) => sourcePositionRangeLabel(lanes, start, count);
+    }
   }
-  const formal = node?.portDescriptors?.find(port => port.pin === pin)?.formalRange;
   if (valid(formal)) return fromRange(formal);
+  // A single visible slice cannot establish the range of other signals
+  // concatenated on this output.
+  if (mixed) return unknown;
   const first = edges[0]?.sourceSignalSpan ?? edges[0]?.signalSpan;
   const sameSignal = first?.signalId && edges.every(edge =>
     (edge.sourceSignalSpan ?? edge.signalSpan)?.signalId === first.signalId);
   const declared = sameSignal ? fullGraph.signalConnections?.signalRanges?.[first.signalId] : null;
-  if (!valid(declared)) return null;
+  if (!valid(declared)) return unknown;
   // A concatenated output can reverse the order of an otherwise complete
   // declared signal. Only label unused slots with signal bits when observed
   // connections prove the same terminal-position mapping.
@@ -636,16 +650,20 @@ function splitSourceBitAt(node, pin, width, edges, fullGraph, inputSourceSpan) {
     return Number.isSafeInteger(start) && start >= 0 && start + count <= width &&
       span?.width === count && span.left === declared.msb + step * start &&
       span.right === declared.msb + step * (start + count - 1);
-  }) ? fromRange(declared) : null;
+  }) ? fromRange(declared) : unknown;
 }
 
-function sourcePositionRangeLabel(bitAt, start, width) {
+function sourcePositionRangeLabel(lanes, start, width) {
   if (width > DEFAULT_MAXIMUM_MATERIALIZED_BITS) return null;
-  const first = bitAt(start), last = bitAt(start + width - 1);
+  const { rootName, bitIndex: first } = lanes.get(start);
+  const last = lanes.get(start + width - 1).bitIndex;
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return null;
   const step = Math.sign(last - first);
   if (width > 1 && Math.abs(last - first) !== width - 1) return null;
-  for (let index = 1; index < width; index++) if (bitAt(start + index) !== first + step * index) return null;
+  for (let index = 1; index < width; index++) {
+    const lane = lanes.get(start + index);
+    if (lane.rootName !== rootName || lane.bitIndex !== first + step * index) return null;
+  }
   return first === last ? `[${first}]` : `[${first}:${last}]`;
 }
 

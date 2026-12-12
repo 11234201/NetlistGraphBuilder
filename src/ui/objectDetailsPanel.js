@@ -114,19 +114,23 @@ function renderConnectionBitDetails(details, index, pages) {
   </table>${renderPager(details.length, group, page, INSPECTION_ROW_PAGE_SIZE)}`;
 }
 
+const busConnectionStatus = new Map([
+  ["outside-view", "Outside view"], ["unused", "Unused"], ["unrouted", "Not routed"]
+]);
+
 function renderBusMapping(mapping, pages = {}) {
   if (!mapping?.rows.length) return "";
   const { page, items } = getPage(mapping.rows, "bus-mapping", pages, INSPECTION_ROW_PAGE_SIZE);
   const title = mapping.kind === "split" ? "Bus Split" : "Bus Join";
-  const rows = items.map(row => `<tr data-bus-mapping-pin="${escapeAttr(row.pin)}">
-    <th scope="row"><code>${escapeHtml(row.pin)}</code><br>${escapeHtml(row.direction)}</th>
+  const rows = items.map(row => `<tr${row.pin == null ? "" : ` data-bus-mapping-pin="${escapeAttr(row.pin)}"`}>
+    <th scope="row"><code>${escapeHtml(row.pin ?? "—")}</code><br>${escapeHtml(row.direction)}</th>
     <td><code>${escapeHtml(row.bits || "—")}</code></td>
     <td>${row.netTargets?.length > 1
       ? `<div data-inspection-list="bus-nets:${escapeAttr(row.pin)}">${renderTargets(row.netTargets, row.net, `bus-nets:${row.pin}`, pages)}</div>`
       : renderTarget(row.netTarget, row.net)}</td>
     <td>${row.peerTargets?.length > 1
       ? `<div data-inspection-list="bus-peers:${escapeAttr(row.pin)}">${renderTargets(row.peerTargets, "-", `bus-peers:${row.pin}`, pages)}</div>`
-      : renderTarget(row.peerTarget)}</td>
+      : renderTarget(row.peerTarget, busConnectionStatus.get(row.status) ?? "-")}</td>
   </tr>`).join("");
   return `<section class="connection-section" data-bus-mapping="${escapeAttr(mapping.kind)}">
     <h3>${title} <span class="connection-scope-label">Bit mapping</span></h3>

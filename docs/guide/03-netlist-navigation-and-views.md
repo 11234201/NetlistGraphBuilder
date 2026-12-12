@@ -94,6 +94,9 @@ endmodule
    | `a[3:0]` | `swapped[7:4]` |
 
 3. 点击 Split 节点的空白命中区，在 `Inspector → Connections → Bus Split / Bit mapping` 核对 `Bus bits`、`Signal` 和 `Connected`。点击抽头位号或分支导线则选中对应信号范围，可继续追踪其驱动与负载。
+
+   Focused 保留输入总线的原始位宽。标为 `Outside view` 的位只连接到视图外的负载，画布省略这些抽头，切回 Whole 可查看连接。`Not routed` 表示该连接已关闭布线，可用 `Route net` 恢复。标为 `Unused` 的位在整个模块中没有负载，画布保留空抽头。连续 8 位及以上的空闲位在位序明确时合并显示。
+
 4. 点击 `joined` 前的 Join。`Bus Join / Bit mapping` 中的 `Bus bits` 按 **目标端** 排列：`joined[11:4]` 来自 `a[7:0]`，`joined[3:0]` 来自 `b[3:0]`。表中的 `Signal` 可能沿用 alias 后的目的名称，用 `Connected` 一起核对真实端点。
 5. 切换 `Bits` 对照逐位连接，再切回 `Buses`。Split / Join 是显示接线对象，支持选中和 `Zoom to selection`，不能当作真实单元加入 Focused roots。导出的 SVG 使用同一套位号和连接展示，导出步骤见 [4.6](04-layout-routing-and-adjust.md#46-导出-svglayout-golden-与状态恢复)。
 

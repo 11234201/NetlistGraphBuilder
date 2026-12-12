@@ -11,7 +11,9 @@ import { getCompareNodeSelectionKind } from "../../src/domains/netlist/compare_o
 import { findGraphNetEdges } from "../../src/domains/netlist/graph_object_refs.js";
 import { inspectNetlistBusAdapter } from "../../src/domains/netlist/netlist_bus_adapter_inspection.js";
 import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
-import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
+import {
+  applyWorkspaceGraphTransforms, buildWorkspaceGraph, selectWorkspaceGraphView
+} from "../../src/domains/netlist/netlist_graph_projection.js";
 import { DEFAULT_LAYOUT_POLICY } from "../../src/layout/layoutPolicy.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
@@ -123,6 +125,62 @@ test("Split Inspector lists every load of a shared bit and marks unused pins emp
   assert.match(html, /data-bus-mapping-pin="4"/);
   assert.match(html, /y\.A/);
   assert.match(html, /z\.A/);
+});
+
+test("Focused Split Inspector distinguishes hidden loads from unused bits in source order", () => {
+  const module = parseVerilog(`module t(input [0:4] a, output y,z,w);
+    OP_BUF v(.A(a[3]),.Y(y)); OP_BUF x(.A(a[1]),.Y(z)); OP_BUF p(.A(a[4]),.Y(w)); endmodule`).modules[0];
+  const full = buildWorkspaceGraph(module, { connectionMode: "bus" });
+  const focused = selectWorkspaceGraphView(full, {
+    viewMode: "focused", rootNodeId: "output:y", faninDepth: 2, fanoutDepth: 0
+  });
+  const visible = applyWorkspaceGraphTransforms(focused, { fullGraph: full, useFanoutHubs: false });
+  const displayed = projectNetlistBuses(visible, full);
+  const split = displayed.nodes.find(node => node.gateKind === "split");
+  const before = structuredClone(displayed);
+  const inspection = inspectNetlistBusAdapter(displayed, split);
+  const { rows } = inspection.busMapping;
+  assert.deepEqual(rows.map(row => [row.bits, row.status]), [
+    ["[0:4]", undefined], ["[0]", "unused"], ["[1]", "outside-view"],
+    ["[2]", "unused"], ["[3]", undefined], ["[4]", "outside-view"]
+  ]);
+  assert.deepEqual(rows.filter(row => row.status === "outside-view").map(row => row.pin), [null, null]);
+  assert.ok(rows.filter(row => row.status === "unused").every(row => row.pin));
+  assert.ok(rows.filter(row => row.status).every(row => !row.netTarget && !row.peerTarget));
+  assert.equal(rows[4].netTarget.name, "a[3]");
+  assert.equal(rows[4].peerTarget.id, "cell:v");
+  const html = renderObjectDetails(inspection);
+  assert.equal(html.match(/Outside view/g)?.length, 2);
+  assert.equal(html.match(/Unused/g)?.length, 2);
+  assert.match(html, /data-selection-target-id="cell:v"/);
+  assert.doesNotMatch(html, /data-selection-target-id="cell:[xp]"/);
+  assert.deepEqual(displayed, before);
+});
+
+test("Route net exclusions stay distinct from out-of-view loads and unused pins", () => {
+  const module = parseVerilog(`module t(input [3:0] a,output y,z);
+    OP_AND u(.A(a[1]),.B(a[0]),.Y(y)); OP_BUF v(.A(a[2]),.Y(z)); endmodule`).modules[0];
+  const full = buildWorkspaceGraph(module, { connectionMode: "bus" });
+  for (const viewMode of ["focused", "whole"]) {
+    const query = selectWorkspaceGraphView(full, { viewMode, rootNodeId: "output:y", faninDepth: 2, fanoutDepth: 0 });
+    const view = applyWorkspaceGraphTransforms(query, { fullGraph: full, unroutedNets: ["a[1]"] });
+    const displayed = projectNetlistBuses(view, full);
+    const inspection = inspectNetlistBusAdapter(displayed, displayed.nodes.find(node => node.gateKind === "split"));
+    assert.deepEqual(inspection.busMapping.rows.map(row => row.status), [
+      undefined, "unused", viewMode === "focused" ? "outside-view" : undefined, "unrouted", undefined
+    ]);
+    assert.match(renderObjectDetails(inspection), /Not routed/);
+  }
+});
+
+test("whole-bus fanout does not mark bits that bypass the Split as unused", async () => {
+  const source = await readFile(new URL("../fixtures/multibit/04_concat_replicate.v", import.meta.url), "utf8");
+  const full = buildWorkspaceGraph(parseVerilog(source).modules[0]);
+  const displayed = projectNetlistBuses(applyWorkspaceGraphTransforms(full), full);
+  const split = displayed.nodes.find(node => node.gateKind === "split" && node.busAdapter.nodeId === 'bus-port:["input","a"]');
+  const inspection = inspectNetlistBusAdapter(displayed, split);
+  assert.deepEqual(inspection.busMapping.rows.map(row => row.bits), ["[7:0]", "[7:4]", "[3]", "[2]", "[1]", "[0]"]);
+  assert.doesNotMatch(renderObjectDetails(inspection), /Unused|Outside view/);
 });
 
 test("Split Inspector links every distinct net on a shared bit pin", () => {

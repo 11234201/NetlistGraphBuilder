@@ -25,9 +25,17 @@ export function inspectNetlistBusAdapter(graph, node) {
   const commonBits = scalar
     ? scalarBits.length > 0 && scalarBits.every(bits => bits && bits === scalarBits[0]) ? scalarBits[0] : null
     : range.width === node.busWidth ? formatRange(range.msb, range.lsb) : null;
+  // Hidden intervals have a position on the source bus but no pin on the displayed Split.
+  const taps = split && adapter.hiddenTaps?.length
+    ? [...adapter.taps, ...adapter.hiddenTaps].sort((a, b) => a.sourceSequencePosition - b.sourceSequencePosition)
+    : adapter.taps;
   const rows = [
     makeRow(adapter.commonPin, commonBits, edgeByPin.get(adapter.commonPin), byId, split),
-    ...adapter.taps.map((tap, index) => {
+    ...taps.map((tap, index) => {
+      if (split && tap.status) {
+        return { pin: tap.pin ?? null, bits: tap.rangeLabel, direction: "output",
+          status: tap.status, netTarget: null, peerTarget: null };
+      }
       const edges = edgeByPin.get(tap.pin);
       return makeRow(tap.pin, scalar ? scalarBits[index] : split ? tap.rangeLabel || getTapBits(edges?.[0], range, split)
         : getTapBits(edges?.[0], range, split) || tap.rangeLabel,
