@@ -3,6 +3,12 @@
 // ordinary gesture takeover can still flush its final frame explicitly.
 const activeGestures = new WeakMap();
 
+// A retained Canvas preview may already be sharp while a wheel transaction
+// still owns the viewport. An older queued save must wait for that owner.
+export function canPersistCanvasView(canvas) {
+  return !activeGestures.has(canvas) && !canvas?.matches?.(".is-panning,.is-node-dragging,.is-view-interacting");
+}
+
 export function registerCanvasGesture(canvas, cancel) {
   let gestures = activeGestures.get(canvas);
   if (!gestures) activeGestures.set(canvas, gestures = new Set());

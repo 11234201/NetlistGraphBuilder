@@ -3,6 +3,8 @@ import test from "node:test";
 import { createWheelGestureController } from "../../src/ui/wheel_gesture_controller.js";
 import { createLatestFrameScheduler } from "../../src/ui/frameScheduler.js";
 import { registerViewportHost } from "../../src/ui/viewport_host.js";
+import { canPersistCanvasView } from "../../src/ui/canvas_gesture_lifecycle.js";
+import { createDebouncedPersistence } from "../../src/application/debounced_persistence.js";
 
 function fixture({ onApply = () => {}, composited = false, canvasViewport = false, hidden = false, mixed = false } = {}) {
   const frames = new Map(), timers = new Map(), applied = [], events = [], classes = new Set(), delays = [];
@@ -11,11 +13,12 @@ function fixture({ onApply = () => {}, composited = false, canvasViewport = fals
   if (mixed) children.push({ ...mount });
   if (canvasViewport) registerViewportHost(mount, { backend: "canvas", setGesturePreview() {}, isCompositedViewport: () => true });
   let next = 0;
-  const controller = createWheelGestureController({
-    canvas: { querySelector: () => composited, children, classList: {
+  const canvas = { querySelector: () => composited, children, classList: {
       add(name) { classes.add(name); events.push("start"); },
       remove(name) { classes.delete(name); events.push("end"); }
-    } },
+    } };
+  const controller = createWheelGestureController({
+    canvas,
     apply(sample) { onApply(sample); applied.push({ ...sample }); events.push("apply"); },
     onSettled() { events.push("persist"); },
     schedulerFactory: (callback) => createLatestFrameScheduler(callback, {
@@ -25,7 +28,7 @@ function fixture({ onApply = () => {}, composited = false, canvasViewport = fals
     timers: { setTimeout(task, delay) { delays.push(delay); timers.set(++next, task); return next; },
       clearTimeout(id) { timers.delete(id); } }
   });
-  return { controller, frames, timers, applied, events, classes, delays,
+  return { canvas, controller, frames, timers, applied, events, classes, delays,
     queue(value = {}) { controller.queue({ mode: "single", clientX: 1, clientY: 2, deltaY: -1, ...value }); },
     frame() { const ready = [...frames.entries()]; for (const [id, task] of ready) if (frames.delete(id)) task(); },
     idle() { const ready = [...timers.entries()]; for (const [id, task] of ready) if (timers.delete(id)) task(); }
@@ -40,6 +43,30 @@ test("a visible Canvas viewport uses its quiet interval without changing SVG or 
     assert.deepEqual(f.delays, expected);
     f.controller.cancel();
   }
+});
+
+test("a previous pending save waits for the wheel owner even after the Canvas preview ends", () => {
+  const f = fixture({ canvasViewport: true });
+  let delayed, reads = 0, writes = 0;
+  const storage = createDebouncedPersistence({
+    canFlush: () => canPersistCanvasView(f.canvas),
+    schedule(callback) { delayed = callback; return 1; },
+    cancel() { delayed = null; },
+    readSnapshot() { return ++reads; },
+    save() { writes++; return { ok: true }; }
+  });
+  storage.request();
+  f.queue(); f.frame(); f.frame();
+  const [settle, preview] = f.timers.values();
+  preview();
+  assert.equal(f.classes.size, 0);
+  delayed();
+  assert.deepEqual([reads, writes], [0, 0]);
+  settle(); f.frame(); f.frame();
+  delayed();
+  assert.deepEqual([reads, writes], [1, 1]);
+  f.queue(); f.controller.cancel();
+  assert.equal(canPersistCanvasView(f.canvas), true);
 });
 
 test("Canvas can restore pixels between bursts without saving or settling superseded wheel input", () => {

@@ -5,6 +5,7 @@ import { buildModuleFullGraph } from "./moduleWorkspace.js";
 import { comparePathSnapshot } from "./sessionState.js";
 import { copyBrowserText } from "../platform/browser_clipboard.js";
 import { paintSchematicSelection } from "../ui/schematic_selection_controller.js";
+import { canPersistCanvasView } from "../ui/canvas_gesture_lifecycle.js";
 import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName, findGraphPinSelection } from "../domains/netlist/graph_object_refs.js";
 import { withSchematicExportHighlights } from "../ui/schematic_export_highlights.js";
 import { bindShowPath } from "../ui/show_path_controller.js";
@@ -310,7 +311,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       return actions.restoreViewHistoryEntry({ ...entry, compare: { ...compare, showPath } }, undefined, { archive: true });
     } } : {}),
     ...(owner === "session-persistence" ? { readComparePath: () => comparePathSnapshot(state),
-      canPersist: () => !getElements().canvas?.matches?.(".is-panning,.is-node-dragging,.is-view-interacting")
+      canPersist: () => canPersistCanvasView(getElements().canvas)
     } : {}),
     ...(owner === "inspector" ? { netRouting, refreshAnalysis: () => structure?.refresh(),
       readCompareSource: readSource, readProviderInspectionModules: side => readSource(side).modules,
