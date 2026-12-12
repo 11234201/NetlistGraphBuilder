@@ -241,6 +241,45 @@ void LongScopeBoundaryBudgetTest() {
     catch (const ProviderError& error) { Require(error.m_code == "BUDGET_EXCEEDED", "Long scope boundaries return typed response budget failure"); }
     Require(module.At("cells").AsArray().size() == 64 && module.At("occurrencePath") == Json(path), "Boundary budget failure preserves its source module");
 }
+void PathAssignmentTest() {
+    auto fixture = Fixture(2);
+    auto& module = fixture.m_modules.at("top");
+    const auto assign = [](const std::string& id, const std::string& lhs, Json rhs) {
+        auto item = Identity(id); item["lhs"] = Signal(lhs); item["rhs"] = std::move(rhs); return item;
+    };
+    auto unused = Identity("unused"); unused["range"] = nullptr; unused["signalSpan"] = nullptr;
+    module["nets"].AsArray().push_back(unused);
+    const auto constant = assign("zero", "unused", Json::Object{{"kind", "constant"}, {"bits", "0"}});
+    module["assigns"] = Json::Array{constant};
+    auto query = Scope(); query["queryKind"] = "path"; query["requestId"] = "alias";
+    query["maxNodes"] = 10; query["crossHierarchy"] = false;
+    query["starts"] = Json::Array{Object("u1")}; query["ends"] = Json::Array{Object("u0")};
+    const auto token = std::make_shared<std::atomic<bool>>(false);
+    const auto trace = [&] { return SubgraphTracer::Trace(module, query, token); };
+    auto result = trace();
+    Require(!result.At("truncated").AsBool() && result.At("boundaries").AsArray().empty(), "No path is a complete empty result");
+    for (auto key : {"assigns", "nets", "ports", "cells", "connections"})
+        Require(result.At("module").At(key).AsArray().empty(), "No unrelated path evidence");
+    query["starts"] = Json::Array{Object("u0")}; query["ends"] = Json::Array{Object("u1")};
+    Require(trace().At("module").At("assigns").AsArray().empty(), "An unrelated constant is not on the selected path");
+    module["cells"] = Json::Array{}; module["connections"] = Json::Array{};
+    for (const auto& name : {"n0", "n2"}) {
+        auto port = Identity(name); port["direction"] = std::string(name) == "n0" ? "input" : "output";
+        port["range"] = nullptr; port["signalSpan"] = nullptr; module["ports"].AsArray().push_back(port);
+    }
+    const auto first = assign("a", "n1", Signal("n0")), last = assign("b", "n2", Signal("n1"));
+    module["assigns"] = Json::Array{last, constant, first};
+    const auto original = module;
+    query["starts"] = Json::Array{Object("n0", "port")}; query["ends"] = Json::Array{Object("n2", "port")};
+    result = trace();
+    Require(result.At("module").At("assigns") == Json(Json::Array{last, first}) &&
+        result.At("module").At("ports").AsArray().size() == 2, "A ports-only alias chain must survive projection");
+    query["maxNodes"] = 1;
+    result = trace();
+    Require(result.At("truncated").AsBool() && result.At("module").At("assigns").AsArray().empty() &&
+        result.At("boundaries").AsArray().front().At("reason").AsString() == "budget", "Truncation never exposes an assignment-only path");
+    Require(module == original, "Projecting assignments must not mutate the source");
+}
 void PortEndpointTest() {
     auto fixture = Fixture(); auto& module = fixture.m_modules.at("top");
     Json::Array ports;
@@ -260,6 +299,6 @@ void PortEndpointTest() {
 }
 } // namespace
 int main() {
-    try { JsonTests(); JsonStringEncodingTests(); CatalogTests(); ProviderTests(); HierarchyTests(); TraceTests(); PortEndpointTest(); WideLongTraceTest(); LongScopeBoundaryBudgetTest(); CheckedCopyCancellationTest(); InFlightCancellationTest(); std::cout << "CoreTests passed\n"; return 0; }
+    try { JsonTests(); JsonStringEncodingTests(); CatalogTests(); ProviderTests(); HierarchyTests(); TraceTests(); PortEndpointTest(); PathAssignmentTest(); WideLongTraceTest(); LongScopeBoundaryBudgetTest(); CheckedCopyCancellationTest(); InFlightCancellationTest(); std::cout << "CoreTests passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << "CoreTests failed: " << error.what() << '\n'; return 1; }
 }

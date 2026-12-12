@@ -60,12 +60,21 @@ private:
 
 class TraceGraph {
 public:
-    TraceGraph(const Json& module, const RequestCancelToken& token) : module_(module), token_(token) {
+    TraceGraph(const Json& module, const RequestCancelToken& token, bool pathQuery) : module_(module), token_(token) {
         for (const auto* key : {"nets", "ports"}) for (const auto& decl : module.At(key).AsArray()) {
             Spend(); declarations_[decl.At("canonicalId").AsString()] = &decl;
         }
         for (const auto& assign : module.At("assigns").AsArray()) {
             auto lhs = Bits(assign.At("lhs")), rhs = Bits(assign.At("rhs"));
+            if (pathQuery) {
+                // Reuse the expanded bits, never the spelling of a long name.
+                // A retained packed assignment must keep all of its drivers.
+                auto& bits = assignmentBits_.emplace_back();
+                for (const auto* side : {&lhs, &rhs}) for (const auto& bit : *side) {
+                    CheckCancelled(token_);
+                    if (!bit.first.empty()) bits.push_back(Index(bit));
+                }
+            }
             const auto width = std::min(lhs.size(), rhs.size());
             // Match least-significant bits when source widths differ.
             for (std::size_t i = 0; i < width; ++i) {
@@ -154,6 +163,44 @@ public:
         result.erase(node); return result;
     }
     std::size_t Size() const { return nodes_.size(); }
+    Json::Array PathAssignments(const std::set<std::size_t>& selected) {
+        Json::Array assignments;
+        if (selected.empty() || assignmentBits_.empty()) return assignments;
+        // Project after the walk. A packed record links its dependencies for
+        // retention only, never for reachability between different bit lanes.
+        std::map<std::size_t, std::vector<std::size_t>> records;
+        for (std::size_t i = 0; i < assignmentBits_.size(); ++i) {
+            for (auto& bit : assignmentBits_[i]) {
+                Spend(); bit = Root(bit);
+                records[bit].push_back(i);
+            }
+        }
+        std::vector<std::size_t> pending;
+        for (const auto node : selected) {
+            const auto& item = nodes_[node];
+            for (const auto* side : {&item.m_inputs, &item.m_outputs})
+                for (const auto bit : *side) { Spend(); pending.push_back(bit); }
+        }
+        std::vector<bool> keep(assignmentBits_.size());
+        while (!pending.empty()) {
+            Spend();
+            auto bucket = records.find(pending.back()); pending.pop_back();
+            if (bucket == records.end()) continue;
+            for (auto index : bucket->second) {
+                Spend();
+                if (keep[index]) continue;
+                keep[index] = true;
+                const auto& bits = assignmentBits_[index];
+                pending.insert(pending.end(), bits.begin(), bits.end());
+            }
+            records.erase(bucket);
+        }
+        for (std::size_t i = 0; i < keep.size(); ++i) {
+            CheckCancelled(token_);
+            if (keep[i]) assignments.push_back(CopyJsonChecked(module_.At("assigns").AsArray()[i], token_));
+        }
+        return assignments;
+    }
     const Json& Declaration(std::size_t node) const { return *nodes_[node].m_declaration; }
     const std::string& Kind(std::size_t node) const { return nodes_[node].m_kind; }
     void Spend(std::size_t count = 1) {
@@ -169,6 +216,7 @@ private:
     std::map<std::string, const Json*> declarations_;
     std::map<Bit, std::size_t, BitLess> indices_;
     std::vector<std::size_t> parents_, ranks_;
+    std::vector<std::vector<std::size_t>> assignmentBits_;
     std::vector<Node> nodes_;
     std::map<std::string, std::size_t> cells_, ports_;
     std::map<std::string, std::map<std::string, std::string>> pinDirections_;
@@ -251,7 +299,8 @@ Json SubgraphTracer::Trace(Json&& module, const Json& params, const RequestCance
     CheckCancelled(token);
     if (params.Contains("through") && !params.At("through").AsArray().empty())
         throw std::invalid_argument("Ordered checkpoints are unsupported");
-    TraceGraph graph(module, token);
+    const bool pathQuery = params.At("queryKind").AsString() == "path";
+    TraceGraph graph(module, token, pathQuery);
     const auto budget = std::size_t(params.At("maxNodes").AsInt());
     std::set<std::size_t> selected;
     Json::Array boundaries;
@@ -263,7 +312,7 @@ Json SubgraphTracer::Trace(Json&& module, const Json& params, const RequestCance
         selected.insert(node); return true;
     };
     try {
-        if (params.At("queryKind").AsString() == "cone") {
+        if (!pathQuery) {
             auto roots = graph.Resolve(params.At("roots"), true, true);
             for (auto node : roots) select(node);
             for (bool downstream : {false, true}) {
@@ -303,7 +352,10 @@ Json SubgraphTracer::Trace(Json&& module, const Json& params, const RequestCance
         truncated = true;
     }
     CheckCancelled(token);
-    Json::Array cells, ports, nets = std::move(module.At("nets").AsArray()), connections;
+    if (pathQuery) module["assigns"] = graph.PathAssignments(selected);
+    const bool emptyPath = pathQuery && selected.empty();
+    Json::Array cells, ports, nets, connections;
+    if (!emptyPath) nets = std::move(module.At("nets").AsArray());
     std::set<std::string> keptCells, netNames;
     for (const auto& net : nets) { CheckCancelled(token); netNames.insert(net.At("canonicalId").AsString()); }
     for (auto node : selected) {
@@ -319,13 +371,13 @@ Json SubgraphTracer::Trace(Json&& module, const Json& params, const RequestCance
             }
         } else ports.push_back(CopyJsonChecked(declaration, token));
     }
-    for (const auto& port : module.At("ports").AsArray()) {
+    if (!emptyPath) for (const auto& port : module.At("ports").AsArray()) {
         CheckCancelled(token);
         if (!netNames.count(port.At("canonicalId").AsString())) {
             auto net = CopyJsonChecked(port, token); net.AsObject().erase("direction"); net.AsObject().erase("sourceRef"); net["declaredKind"] = "port"; nets.emplace_back(std::move(net));
         }
     }
-    for (const auto& connection : module.At("connections").AsArray()) {
+    if (!keptCells.empty()) for (const auto& connection : module.At("connections").AsArray()) {
         CheckCancelled(token);
         if (keptCells.count(connection.At("cellId").AsString())) connections.push_back(CopyJsonChecked(connection, token));
     }
