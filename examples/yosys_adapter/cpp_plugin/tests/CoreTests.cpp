@@ -93,7 +93,80 @@ void JsonStringEncodingTests() {
     }
     Rejects([] { Json(std::string(65537, 'a')).Dump(); });
 }
+void SharedSnapshotTests() {
+    SnapshotCatalog catalog(16);
+    auto sample = Fixture();
+    sample.m_modules.at("top")["diagnostics"] = Json::Array{Json::Object{{"value", -0.0}}};
+    catalog.Publish(sample);
+    auto pinned = catalog.Acquire();
+    std::weak_ptr<const Snapshot> retired = pinned;
+    const auto& original = pinned->m_modules.at("top");
+    const auto encoded = original.Dump();
+    const auto& plain = sample.m_modules.at("top");
+    Require(original == plain && plain == original, "Frozen and owned arrays compare by value");
+    auto total = pinned->m_estimatedBytes;
+    for (unsigned revision = 2; revision <= 16; ++revision) {
+        sample.m_sourcePass = "pass-" + std::to_string(revision);
+        catalog.Publish(sample);
+        const auto current = catalog.Acquire(revision);
+        const auto& module = current->m_modules.at("top");
+        Require(current->m_sourcePass == sample.m_sourcePass && module.At("sourceRevision").AsInt() == revision,
+            "Each publication keeps its own source and revision");
+        for (const auto* key : {"nets", "cells", "connections", "diagnostics"})
+            Require(&module.At(key).AsArray() == &original.At(key).AsArray(), "Unchanged payload is shared");
+        total += current->m_estimatedBytes;
+    }
+    Require(catalog.List().size() == 16 && catalog.RetainedBytes() == total && total >= 16 * original.EstimatedBytes(),
+        "Every retained revision pays for its full logical payload");
+
+    // Mutate a nested field through a copied snapshot, then keep the mutable
+    // reference across another copy to exercise both copy directions.
+    auto edited = *catalog.Acquire(16);
+    auto& module = edited.m_modules.at("top");
+    auto& pin = module.At("cells").AsArray().front().At("pins").AsArray().front();
+    const auto independent = module;
+    pin["escaped"] = true;
+    Require(independent.At("cells") == original.At("cells") && module.At("cells") != original.At("cells"),
+        "Editing a copied module detaches and never aliases a subsequent copy");
+    auto& nets = sample.m_modules.at("top").At("nets").AsArray();
+    std::swap(nets[0], nets[1]);
+    module["nets"] = sample.m_modules.at("top").At("nets");
+    module["diagnostics"] = Json::Array{Json::Object{{"value", 0.0}}};
+    catalog.Publish(edited);
+    const auto latest = catalog.Acquire();
+    const auto& changed = latest->m_modules.at("top");
+    Require(changed.At("sourceRevision").AsInt() == 17 && changed.At("cells") == module.At("cells") &&
+        changed.At("nets") == module.At("nets") && !std::signbit(changed.At("diagnostics").AsArray()[0].At("value").AsNumber()),
+        "Republished changes include nested flags, permutation and signed zero");
+    Require(&changed.At("connections").AsArray() == &original.At("connections").AsArray() &&
+        original.Dump() == encoded && catalog.Acquire(16)->m_modules.at("top") == independent,
+        "Unchanged fields stay shared and pinned history stays immutable");
+    Rejects([&] { (void)catalog.Acquire(1); });
+    pinned.reset();
+    Require(retired.expired(), "Shared payload owners never pin an evicted snapshot");
+
+    // Equal text can have different allocations. Charge the retained owner,
+    // even if a freshly extracted equivalent would have smaller capacity.
+    auto large = Fixture();
+    auto& cells = large.m_modules.at("top").At("cells").AsArray();
+    std::string reserved = "u0";
+    reserved.reserve(65536);
+    cells.front()["displayName"] = std::move(reserved);
+    SnapshotCatalog measured;
+    measured.Publish(std::move(large));
+    const auto charged = measured.RetainedBytes();
+    measured.Publish(Fixture());
+    Require(measured.RetainedBytes() == 2 * charged, "Repeated content is charged at the actual owner's capacity");
+    SnapshotCatalog tooSmall(16, charged - 1);
+    try { tooSmall.Publish(*measured.Acquire()); Require(false, "Reject an oversized shared payload"); }
+    catch (const ProviderError& error) {
+        Require(error.m_code == "BUDGET_EXCEEDED" && error.m_location == "SnapshotCatalog::Publish",
+            "Oversize shared payloads retain the publication diagnostic");
+    }
+    Require(tooSmall.CurrentRevision() == 0 && tooSmall.RetainedBytes() == 0, "Failed shared publish has no side effects");
+}
 void CatalogTests() {
+    SharedSnapshotTests();
     SnapshotCatalog catalog(2, 1024 * 1024);
     Rejects([&] { (void)catalog.Acquire(); });
     Require(catalog.Publish(Fixture()) == 1, "First revision");
@@ -184,6 +257,15 @@ void TraceTests() {
     auto invalidRoot = Cone(); invalidRoot["roots"].AsArray()[0]["moduleName"] = "other"; Require(Call(provider, "design.traceSubgraph", invalidRoot).Contains("error"), "Root scope isolation");
     auto token = std::make_shared<std::atomic<bool>>(true);
     try { SubgraphTracer::Trace(catalog.Acquire()->m_modules.at("top"), Cone(), token); Require(false, "Cancel must terminate"); } catch (const ProviderError& error) { Require(error.m_code == "CANCELLED", "Cooperative cancel"); }
+    const auto snapshot = catalog.Acquire();
+    const auto& original = snapshot->m_modules.at("top");
+    auto borrowed = original;
+    Require(borrowed.At("nets").IsFrozenArray(), "A copied module can still own frozen nets");
+    try { SubgraphTracer::Trace(std::move(borrowed), Cone(), token); Require(false, "Cancel frozen trace"); }
+    catch (const ProviderError& error) { Require(error.m_code == "CANCELLED" && error.m_location == "CheckCancelled", "Frozen trace cancellation"); }
+    token->store(false);
+    Require(SubgraphTracer::Trace(std::move(borrowed), Cone(), token) == cone && original == Fixture().m_modules.at("top"),
+        "Direct frozen trace matches checked provider trace without changing its source");
 }
 void InFlightCancellationTest() {
     SnapshotCatalog catalog(2, 256 * 1024 * 1024); catalog.Publish(Fixture(5000)); Provider provider(catalog);
@@ -203,9 +285,7 @@ void InFlightCancellationTest() {
     Require(result.At("error").At("data").At("code").AsString() == "CANCELLED", "Active query returns cancellation");
     Require(!Call(provider, "design.cancelRequest", Json::Object{{"requestId", "active"}}, "cancel").At("result").At("cancelled").AsBool(), "Registry cleaned after cancel");
 }
-void CheckedCopyCancellationTest() {
-    const auto fixture = Fixture(5000);
-    const auto& source = fixture.m_modules.at("top");
+void CheckCopyCancellation(const Json& source, const char* operation) {
     auto token = std::make_shared<std::atomic<bool>>(false);
     std::promise<void> entered;
     auto starting = entered.get_future();
@@ -219,11 +299,21 @@ void CheckedCopyCancellationTest() {
     // rather than a later graph walk. The 5k-cell fixture is bounded JSON.
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
     const auto sentAt = test::CancelClock::now(); token->store(true, std::memory_order_relaxed);
-    Require(test::AwaitCancellation(future, sentAt, "copy"), "In-progress DTO copying observes cancellation");
+    Require(test::AwaitCancellation(future, sentAt, operation), "In-progress DTO copying observes cancellation");
     Require(source.At("cells").AsArray().size() == 5000 && source.At("connections").AsArray().size() == 10000, "Cancelled copy preserves its immutable source");
     token->store(false);
     const auto small = Json::Object{{"nested", Json::Array{1, Json::Object{{"value", "preserved"}}}}};
     Require(CopyJsonChecked(small, token) == Json(small), "Uncancelled recursive copy preserves JSON structure");
+}
+void CheckedCopyCancellationTest() {
+    auto fixture = Fixture(5000);
+    CheckCopyCancellation(fixture.m_modules.at("top"), "copy");
+    SnapshotCatalog catalog;
+    catalog.Publish(std::move(fixture));
+    const auto snapshot = catalog.Acquire();
+    const auto& source = snapshot->m_modules.at("top");
+    Require(source.At("cells").IsFrozenArray(), "Checked copy exercises the published representation");
+    CheckCopyCancellation(source, "frozen copy");
 }
 void WideLongTraceTest() {
     auto fixture = Fixture(1); auto& module = fixture.m_modules.at("top");

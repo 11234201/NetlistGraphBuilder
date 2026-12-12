@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -7,6 +8,7 @@
 #include <iomanip>
 #include <limits>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -43,21 +45,37 @@ public:
     bool IsInt() const { return std::holds_alternative<std::int64_t>(value_); }
     bool IsNumber() const { return IsInt() || std::holds_alternative<double>(value_); }
     bool IsString() const { return std::holds_alternative<std::string>(value_); }
-    bool IsArray() const { return std::holds_alternative<Array>(value_); }
+    bool IsFrozenArray() const { return std::holds_alternative<FrozenArray>(value_); }
+    bool IsArray() const { return std::holds_alternative<Array>(value_) || IsFrozenArray(); }
     bool IsObject() const { return std::holds_alternative<Object>(value_); }
     bool AsBool() const { return std::get<bool>(value_); }
     std::int64_t AsInt() const { return std::get<std::int64_t>(value_); }
     double AsNumber() const { return IsInt() ? double(AsInt()) : std::get<double>(value_); }
     const std::string& AsString() const { return std::get<std::string>(value_); }
-    const Array& AsArray() const { return std::get<Array>(value_); }
-    Array& AsArray() { return std::get<Array>(value_); }
+    const Array& AsArray() const {
+        if (const auto* frozen = std::get_if<FrozenArray>(&value_)) {
+            static const Array empty; // A moved-from owner has no elements.
+            return *frozen ? **frozen : empty;
+        }
+        return std::get<Array>(value_);
+    }
+    Array& AsArray() {
+        // A caller can copy an acquired module and edit it. Never grant a
+        // mutable reference to a published vector, even for its last owner.
+        if (const auto* frozen = std::get_if<FrozenArray>(&value_))
+            value_ = *frozen ? Array(**frozen) : Array{};
+        return std::get<Array>(value_);
+    }
     const Object& AsObject() const { return std::get<Object>(value_); }
     Object& AsObject() { return std::get<Object>(value_); }
     const Json& At(const std::string& key) const { return AsObject().at(key); }
     Json& At(const std::string& key) { return AsObject().at(key); }
     Json& operator[](const std::string& key) { return AsObject()[key]; }
     bool Contains(const std::string& key) const { return IsObject() && AsObject().count(key); }
-    bool operator==(const Json& other) const { return value_ == other.value_; }
+    bool operator==(const Json& other) const {
+        if (IsArray() && other.IsArray()) return AsArray() == other.AsArray();
+        return value_ == other.value_;
+    }
     bool operator!=(const Json& other) const { return !(*this == other); }
     static std::size_t TextLength(const std::string& value) { return Utf16Length(value); }
 
@@ -108,13 +126,56 @@ public:
     std::size_t EstimatedBytes() const {
         std::size_t bytes = sizeof(Json) + 32;
         if (IsString()) return bytes + AsString().capacity();
-        if (IsArray()) { for (const auto& item : AsArray()) bytes += item.EstimatedBytes(); }
+        if (IsArray()) {
+            if (IsFrozenArray()) bytes += sizeof(Array) + 4 * sizeof(void*);
+            for (const auto& item : AsArray()) bytes += item.EstimatedBytes();
+        }
         if (IsObject()) { for (const auto& entry : AsObject()) bytes += 96 + entry.first.capacity() + entry.second.EstimatedBytes(); }
         return bytes;
     }
 
 private:
-    std::variant<std::nullptr_t, bool, std::int64_t, double, std::string, Object, Array> value_;
+    friend class SnapshotCatalog;
+    using FrozenArray = std::shared_ptr<const Array>;
+    std::variant<std::nullptr_t, bool, std::int64_t, double, std::string, Object, Array, FrozenArray> value_;
+
+    // Sharing requires exact contents, including order and the sign of a
+    // floating-point zero, which ordinary JSON equality need not distinguish.
+    static bool SamePayload(const Json& left, const Json& right) {
+        if (left.IsArray()) {
+            if (!right.IsArray()) return false;
+            const auto& a = left.AsArray();
+            const auto& b = right.AsArray();
+            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), SamePayload);
+        }
+        if (left.IsObject()) {
+            if (!right.IsObject()) return false;
+            const auto& a = left.AsObject();
+            const auto& b = right.AsObject();
+            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const auto& x, const auto& y) {
+                return x.first == y.first && SamePayload(x.second, y.second);
+            });
+        }
+        if (left.value_ != right.value_) return false;
+        return !std::holds_alternative<double>(left.value_) || std::signbit(left.AsNumber()) == std::signbit(right.AsNumber());
+    }
+    // Only the catalog freezes validated module fields. Parser arrays and
+    // ordinary mutable JSON copies keep their original value semantics.
+    void FreezeArrays(const Json* previous) {
+        for (auto& field : AsObject()) {
+            auto& current = field.second;
+            auto* values = std::get_if<Array>(&current.value_);
+            if (!values || values->empty()) continue;
+            if (previous && previous->Contains(field.first)) {
+                const auto& prior = previous->At(field.first);
+                if (prior.IsFrozenArray() && SamePayload(current, prior)) {
+                    current.value_ = std::get<FrozenArray>(prior.value_);
+                    continue;
+                }
+            }
+            current.value_ = std::make_shared<const Array>(std::move(*values));
+        }
+    }
     [[noreturn]] static void Fail() { throw std::invalid_argument("Invalid or oversized JSON"); }
     static bool Forbidden(const std::string& key) { return key == "__proto__" || key == "constructor" || key == "prototype"; }
     static std::size_t Utf16Length(const std::string& text) {

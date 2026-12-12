@@ -355,7 +355,14 @@ Json SubgraphTracer::Trace(Json&& module, const Json& params, const RequestCance
     if (pathQuery) module["assigns"] = graph.PathAssignments(selected);
     const bool emptyPath = pathQuery && selected.empty();
     Json::Array cells, ports, nets, connections;
-    if (!emptyPath) nets = std::move(module.At("nets").AsArray());
+    // The rvalue overload may receive a copy of an acquired module. Only
+    // nets need writable storage here; detaching them must stay cancellable.
+    const Json& source = module;
+    if (!emptyPath) {
+        auto& declarations = module.At("nets");
+        if (declarations.IsFrozenArray()) declarations = CopyJsonChecked(declarations, token);
+        nets = std::move(declarations.AsArray());
+    }
     std::set<std::string> keptCells, netNames;
     for (const auto& net : nets) { CheckCancelled(token); netNames.insert(net.At("canonicalId").AsString()); }
     for (auto node : selected) {
@@ -371,13 +378,13 @@ Json SubgraphTracer::Trace(Json&& module, const Json& params, const RequestCance
             }
         } else ports.push_back(CopyJsonChecked(declaration, token));
     }
-    if (!emptyPath) for (const auto& port : module.At("ports").AsArray()) {
+    if (!emptyPath) for (const auto& port : source.At("ports").AsArray()) {
         CheckCancelled(token);
         if (!netNames.count(port.At("canonicalId").AsString())) {
             auto net = CopyJsonChecked(port, token); net.AsObject().erase("direction"); net.AsObject().erase("sourceRef"); net["declaredKind"] = "port"; nets.emplace_back(std::move(net));
         }
     }
-    if (!keptCells.empty()) for (const auto& connection : module.At("connections").AsArray()) {
+    if (!keptCells.empty()) for (const auto& connection : source.At("connections").AsArray()) {
         CheckCancelled(token);
         if (keptCells.count(connection.At("cellId").AsString())) connections.push_back(CopyJsonChecked(connection, token));
     }
