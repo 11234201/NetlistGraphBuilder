@@ -12,7 +12,10 @@ add_library(ngb_provider_core STATIC Provider.cpp SubgraphTracer.cpp LoopbackHtt
 target_compile_features(ngb_provider_core PUBLIC cxx_std_17)
 target_include_directories(ngb_provider_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ngb_provider_core PUBLIC Threads::Threads)
-set_target_properties(ngb_provider_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# The core is linked into the host module. Bind its inline implementation
+# helpers locally while leaving the separate SDK entry target unchanged.
+set_target_properties(ngb_provider_core PROPERTIES
+  POSITION_INDEPENDENT_CODE ON VISIBILITY_INLINES_HIDDEN YES)
 target_compile_options(ngb_provider_core PRIVATE -Wall -Wextra -Wpedantic)
 if(NGB_SANITIZER)
   if(NOT NGB_SANITIZER MATCHES "^(address,undefined|thread)$")

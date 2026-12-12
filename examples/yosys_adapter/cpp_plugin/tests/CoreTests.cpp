@@ -62,6 +62,36 @@ void JsonTests() {
     Rejects([] { Json::Parse(std::string(66, '[') + "0" + std::string(66, ']')); });
     Require(Json::Parse("\"constructor\"").AsString() == "constructor", "Forbidden keys remain legal values");
 }
+void JsonStringEncodingTests() {
+    const char* controls[] = {
+        "\\u0000", "\\u0001", "\\u0002", "\\u0003", "\\u0004", "\\u0005", "\\u0006", "\\u0007",
+        "\\u0008", "\\u0009", "\\u000a", "\\u000b", "\\u000c", "\\u000d", "\\u000e", "\\u000f",
+        "\\u0010", "\\u0011", "\\u0012", "\\u0013", "\\u0014", "\\u0015", "\\u0016", "\\u0017",
+        "\\u0018", "\\u0019", "\\u001a", "\\u001b", "\\u001c", "\\u001d", "\\u001e", "\\u001f"
+    };
+    const std::string unicode = "\xc2\x80\xdf\xbf\xe0\xa0\x80\xef\xbf\xbf\xf0\x90\x80\x80\xf4\x8f\xbf\xbf";
+    for (unsigned value = 0; value < 32; ++value) {
+        const auto text = std::string("plain/") + unicode + char(value) + "tail\\\"";
+        const auto expected = std::string("\"plain/") + unicode + controls[value] + "tail\\\\\\\"\"";
+        Require(Json(text).Dump() == expected, "Every control retains the original lowercase u00xx encoding");
+        Require(Json::Parse(expected).AsString() == text, "Mixed Unicode/control spans round trip");
+    }
+    for (const auto& text : {std::string(), std::string("/plain/ASCII~"), std::string("\"\\\""), unicode, std::string(65536, 'a')}) {
+        const auto encoded = Json(text).Dump();
+        Require(Json::Parse(encoded).AsString() == text, "Empty, edge escapes, Unicode and maximum ASCII strings round trip");
+        if (text.size() == 65536) Require(encoded == "\"" + text + "\"", "Long no-escape span is byte-for-byte unchanged");
+    }
+    std::string supplementary;
+    supplementary.reserve(4 * 32768);
+    for (unsigned index = 0; index < 32768; ++index) supplementary += "\xf0\x9f\x98\x80";
+    Require(Json(supplementary).Dump() == "\"" + supplementary + "\"", "Supplementary Unicode accepts exactly 65536 UTF-16 units");
+    Rejects([&] { Json(supplementary + "a").Dump(); });
+    for (const auto& invalid : {std::string("\x80"), std::string("\xc0\xaf"), std::string("\xe0\x80\xaf"), std::string("\xf0\x80\x80\xaf"),
+             std::string("\xc2"), std::string("\xe1\x80"), std::string("\xed\xa0\x80"), std::string("\xf4\x90\x80\x80"), std::string("\xf5\x80\x80\x80")}) {
+        Rejects([&] { Json(invalid).Dump(); });
+    }
+    Rejects([] { Json(std::string(65537, 'a')).Dump(); });
+}
 void CatalogTests() {
     SnapshotCatalog catalog(2, 1024 * 1024);
     Require(catalog.Publish(Fixture()) == 1, "First revision");
@@ -230,6 +260,6 @@ void PortEndpointTest() {
 }
 } // namespace
 int main() {
-    try { JsonTests(); CatalogTests(); ProviderTests(); HierarchyTests(); TraceTests(); PortEndpointTest(); WideLongTraceTest(); LongScopeBoundaryBudgetTest(); CheckedCopyCancellationTest(); InFlightCancellationTest(); std::cout << "CoreTests passed\n"; return 0; }
+    try { JsonTests(); JsonStringEncodingTests(); CatalogTests(); ProviderTests(); HierarchyTests(); TraceTests(); PortEndpointTest(); WideLongTraceTest(); LongScopeBoundaryBudgetTest(); CheckedCopyCancellationTest(); InFlightCancellationTest(); std::cout << "CoreTests passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << "CoreTests failed: " << error.what() << '\n'; return 1; }
 }

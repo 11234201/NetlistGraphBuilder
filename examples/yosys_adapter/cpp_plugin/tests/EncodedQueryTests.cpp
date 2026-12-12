@@ -52,6 +52,16 @@ void EncoderTests() {
     const auto base = Json::Object{{"a", 1}, {"nested", Json::Array{"\xe4\xb8\xad\xe6\x96\x87", "\xf0\x9f\x98\x80", "line\nquote\""}}, {"occurrencePath", Json::Array{}}, {"z", false}};
     EquivalentProjection(base, {});
     EquivalentProjection(base, Json::Object{{"a", 2}, {"occurrencePath", Json::Array{"h0"}}, {"rootModuleName", "root"}, {"newKey", nullptr}});
+    std::string controls;
+    for (unsigned value = 0; value < 32; ++value) controls += char(value);
+    const auto spelling = controls + "\"\\/" + std::string("\xe4\xb8\xad\xf0\x9f\x98\x80");
+    const auto escapedBase = Json::Object{{spelling, spelling}, {"occurrencePath", Json::Array{}}, {"longAscii", std::string(65536, 'a')}};
+    EquivalentProjection(escapedBase, Json::Object{{"occurrencePath", Json::Array{spelling}}, {"rootModuleName", spelling}});
+    std::string supplementary;
+    supplementary.reserve(4 * 32768);
+    for (unsigned index = 0; index < 32768; ++index) supplementary += "\xf0\x9f\x98\x80";
+    EquivalentProjection(base, Json::Object{{"rootModuleName", supplementary}});
+    BothReject(base, Json::Object{{"rootModuleName", supplementary + "a"}});
     BothReject(base, Json::Object{{"constructor", false}});
     BothReject(base, Json::Object{{"badUtf8", std::string("\xc0\xaf")}});
     Json deep = nullptr;

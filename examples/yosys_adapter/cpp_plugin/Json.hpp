@@ -148,11 +148,19 @@ private:
     static void Quote(const std::string& text, std::string& output) {
         output += '"';
         constexpr char hex[] = "0123456789abcdef";
-        for (unsigned char ch : text) {
+        std::size_t runStart = 0;
+        for (std::size_t index = 0; index < text.size(); ++index) {
+            const auto ch = static_cast<unsigned char>(text[index]);
+            // CheckText already validated UTF-8/UTF-16 before Quote. All bytes
+            // outside JSON's escape set can be copied together, including the
+            // unchanged bytes of a validated multibyte character.
+            if (ch >= 32 && ch != '"' && ch != '\\') continue;
+            if (runStart < index) output.append(text.data() + runStart, index - runStart);
             if (ch == '"' || ch == '\\') { output += '\\'; output += char(ch); }
-            else if (ch < 32) { output += "\\u00"; output += hex[ch >> 4]; output += hex[ch & 15]; }
-            else output += char(ch);
+            else { output += "\\u00"; output += hex[ch >> 4]; output += hex[ch & 15]; }
+            runStart = index + 1;
         }
+        if (runStart < text.size()) output.append(text.data() + runStart, text.size() - runStart);
         output += '"';
     }
     static void EncodeKey(const std::string& key, std::string& output, std::size_t& text) {
