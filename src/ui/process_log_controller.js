@@ -72,10 +72,9 @@ export function createProcessLogController({ elements, setStatus, copyText, down
     const entry = options.progressKey
       ? log.progress({ level, phase, message, details, key: options.progressKey })
       : log.append({ level, phase, message, details });
-    if (level === "error") {
-      if (details?.error && (typeof details.error === "object" || typeof details.error === "function")) reportedErrors.set(details.error, entry.sequence);
-      toggle(true);
-    }
+    if (["warning", "error"].includes(level) && details?.error &&
+        (typeof details.error === "object" || typeof details.error === "function")) reportedErrors.set(details.error, entry.sequence);
+    if (level === "error") toggle(true);
     render();
   }
   const dispose = installRuntimeErrorHandlers({

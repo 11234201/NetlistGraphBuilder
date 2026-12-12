@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createProcessLogController } from "../../src/ui/process_log_controller.js";
+import { createProviderClient } from "../../src/platform/provider_client.js";
 
 function control(value = "") {
   const listeners = {};
@@ -44,6 +45,61 @@ test("remote receipts enrich the owner error in place and preserve the original 
   assert.equal(details.requestId,"r1");
   assert.equal(details.page,"p1");
   assert.equal(details.error.cause.message,"worker failed");
+});
+
+test("a real Provider busy warning retains ownership when the remote command reports the same failure", async () => {
+  const downloads = [], { controller, elements } = setupLog({ downloadText: (...args) => downloads.push(args) });
+  const client = createProviderClient({
+    fetch: async (_url, init) => new Response(JSON.stringify({ jsonrpc:"2.0", id:JSON.parse(init.body).id,
+      error:{ code:-32003, message:"busy", data:{ code:"PROVIDER_BUSY" } } }), { headers:{ "content-type":"application/json" } }),
+    logProcess: (...args) => controller.append(...args)
+  });
+  let original;
+  try {
+    await assert.rejects(client.request("design.getInfo", {}, { context:{ documentId:"doc", documentRevision:3,
+      moduleName:"core", occurrencePath:["u_core"], side:"A" } }), error => { original = error; return error.code === "provider.busy"; });
+    const owner = controller.model.entries()[0];
+    controller.append("error", "navigation", original.message, { error:original, operation:"focus replace", code:original.code,
+      requestId:"shell-command-1", documentId:"doc", page:"p1", side:"A", token:"DO_NOT_EXPORT" }, { onlyIfUnreported:true });
+    controller.append("error", "navigation", original.message, { error:original, operation:"focus replace",
+      requestId:"shell-command-2" }, { onlyIfUnreported:true });
+    assert.equal(controller.model.size, 1);
+    const [saved] = controller.model.entries();
+    assert.equal(saved.level, "warning"); assert.equal(saved.phase, "import");
+    assert.equal(saved.details.operation, "provider.request"); assert.equal(saved.details.code, "provider.busy");
+    assert.equal(saved.details.requestId, owner.details.requestId);
+    assert.equal(saved.details.command, "focus replace"); assert.equal(saved.details.commandRequestId, "shell-command-1");
+    assert.equal(saved.details.documentRevision, 3); assert.equal(saved.details.moduleName, "core");
+    assert.equal(saved.details.side, "A"); assert.equal(saved.details.page, "p1");
+    assert.equal(saved.details.error.stack, owner.details.error.stack);
+    assert.deepEqual(saved.details.error.cause, owner.details.error.cause);
+    assert.equal(original.cause.data.code, "PROVIDER_BUSY", "correlation must not modify the propagated original failure");
+    assert.equal(elements.list.hidden, true, "correlating a warning must not open the error panel");
+    controller.export(); assert.equal(downloads.length, 1);
+    const [exported] = downloads[0][0].trim().split("\n").map(JSON.parse);
+    assert.deepEqual(exported, saved); assert.doesNotMatch(downloads[0][0], /DO_NOT_EXPORT/);
+  } finally { client.close(); controller.dispose(); }
+});
+
+test("warning correlation expires with its entry and does not merge independent scoped failures", () => {
+  const { controller, elements } = setupLog({ capacity:2 });
+  const error = new Error("busy", { cause:new Error("write lock") });
+  const append = (failure, documentId, requestId) => controller.append("warning", "import", "Provider request failed",
+    { error:failure, operation:"provider.request", code:"provider.busy", documentId, requestId });
+  const receipt = (failure, requestId) => controller.append("error", "navigation", "busy",
+    { error:failure, operation:"focus replace", requestId }, { onlyIfUnreported:true });
+  append(error, "doc-A", "rpc-A");
+  const peer = new Error("busy", { cause:new Error("write lock") }); append(peer, "doc-B", "rpc-B");
+  receipt(error, "command-A"); receipt(peer, "command-B");
+  assert.deepEqual(controller.model.entries().map(row => [row.level, row.details.documentId, row.details.commandRequestId]),
+    [["warning", "doc-A", "command-A"], ["warning", "doc-B", "command-B"]]);
+  controller.append("info", "render", "progress");
+  receipt(error, "command-A-after-eviction");
+  assert.equal(controller.model.entries().at(-1).level, "error", "an evicted warning cannot suppress a later report");
+  elements.clearButton.fire("click"); append(error, "doc-A", "rpc-A-again"); receipt(error, "command-A-again");
+  assert.equal(controller.model.size, 1); assert.equal(controller.model.entries()[0].level, "warning");
+  assert.equal(controller.model.entries()[0].details.requestId, "rpc-A-again");
+  controller.dispose();
 });
 
 function eventTarget() {
