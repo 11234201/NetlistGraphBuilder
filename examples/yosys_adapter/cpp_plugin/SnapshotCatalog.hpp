@@ -2,6 +2,7 @@
 
 #include "SnapshotModel.hpp"
 #include <algorithm>
+#include <deque>
 #include <mutex>
 #include <set>
 
@@ -53,13 +54,13 @@ public:
         retired.reserve(maxSnapshots_ + 1);
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (!snapshots_.empty() && snapshots_.rbegin()->second->m_designId != published->m_designId)
+            if (!snapshots_.empty() && snapshots_.back()->m_designId != published->m_designId)
                 throw ProviderError("OBJECT_NOT_FOUND", "Snapshot design identity cannot change", "SnapshotCatalog::Publish");
-            snapshots_.emplace(published->m_revision, published); bytes_ += published->m_estimatedBytes;
+            snapshots_.push_back(published); bytes_ += published->m_estimatedBytes;
             currentRevision_ = published->m_revision;
             while (snapshots_.size() > maxSnapshots_ || bytes_ > maxBytes_) {
-                auto oldest = snapshots_.begin(); bytes_ -= oldest->second->m_estimatedBytes;
-                retired.push_back(std::move(oldest->second)); snapshots_.erase(oldest);
+                bytes_ -= snapshots_.front()->m_estimatedBytes;
+                retired.push_back(std::move(snapshots_.front())); snapshots_.pop_front();
             }
         }
         // Potentially large snapshot destruction occurs after releasing the catalogue lock.
@@ -68,16 +69,18 @@ public:
     std::shared_ptr<const Snapshot> Acquire(std::uint64_t revision = 0) const {
         std::lock_guard<std::mutex> lock(mutex_);
         if (busy_) throw ProviderError("PROVIDER_BUSY", "Host is publishing a snapshot; retry the read-only request", "SnapshotCatalog::Acquire");
-        const auto found = snapshots_.find(revision ? revision : currentRevision_);
-        if (found == snapshots_.end()) throw ProviderError("STALE_REVISION", "Requested snapshot is unavailable", "SnapshotCatalog::Acquire");
-        return found->second;
+        // Only successful commits consume a revision and only the oldest
+        // handles retire, so retained revisions form a contiguous suffix.
+        if (revision == 0) revision = currentRevision_;
+        if (revision > currentRevision_ || currentRevision_ - revision >= snapshots_.size())
+            throw ProviderError("STALE_REVISION", "Requested snapshot is unavailable", "SnapshotCatalog::Acquire");
+        if (revision == currentRevision_) return snapshots_.back();
+        return snapshots_[snapshots_.size() - 1 - (currentRevision_ - revision)];
     }
     std::vector<std::shared_ptr<const Snapshot>> List() const {
         std::lock_guard<std::mutex> lock(mutex_);
         if (busy_) throw ProviderError("PROVIDER_BUSY", "Host is publishing a snapshot; retry the read-only request", "SnapshotCatalog::List");
-        std::vector<std::shared_ptr<const Snapshot>> result;
-        for (const auto& entry : snapshots_) result.push_back(entry.second);
-        return result;
+        return {snapshots_.begin(), snapshots_.end()};
     }
     std::uint64_t CurrentRevision() const { std::lock_guard<std::mutex> lock(mutex_); return currentRevision_; }
     void SetBusy(bool busy) { std::lock_guard<std::mutex> lock(mutex_); busy_ = busy; }
@@ -97,7 +100,7 @@ private:
     const std::size_t maxSnapshots_, maxBytes_;
     mutable std::mutex mutex_;
     std::mutex publishMutex_;
-    std::map<std::uint64_t, std::shared_ptr<const Snapshot>> snapshots_;
+    std::deque<std::shared_ptr<const Snapshot>> snapshots_;
     std::uint64_t currentRevision_ = 0;
     std::size_t bytes_ = 0;
     bool busy_ = false;

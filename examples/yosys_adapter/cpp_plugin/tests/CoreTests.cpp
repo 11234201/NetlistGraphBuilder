@@ -95,6 +95,7 @@ void JsonStringEncodingTests() {
 }
 void CatalogTests() {
     SnapshotCatalog catalog(2, 1024 * 1024);
+    Rejects([&] { (void)catalog.Acquire(); });
     Require(catalog.Publish(Fixture()) == 1, "First revision");
     const auto pinned = catalog.Acquire(1); catalog.Publish(Fixture()); catalog.Publish(Fixture());
     Require(pinned->m_revision == 1 && pinned->m_modules.at("top").At("sourceRevision").AsInt() == 1, "Pinned revision immutable");
@@ -106,6 +107,16 @@ void CatalogTests() {
     const auto old = catalog.CurrentRevision(); auto invalid = Fixture(); invalid.m_modules.clear(); Rejects([&] { catalog.Publish(invalid); }); Require(catalog.CurrentRevision() == old, "Failed publish preserves current revision");
     auto oversized = Fixture(); oversized.m_modules.at("top")["diagnostics"] = Json::Array{std::string(65537, 'x')}; Rejects([&] { catalog.Publish(oversized); }); Require(catalog.CurrentRevision() == old, "Budget failure preserves revision");
     auto wrongDesign = Fixture(); wrongDesign.m_designId = "other"; Rejects([&] { catalog.Publish(wrongDesign); }); Require(catalog.CurrentRevision() == old, "Cross-design publish rejected atomically");
+    Require(catalog.Publish(Fixture()) == old + 1, "Failed publications do not consume revision numbers");
+    const auto retained = catalog.List();
+    Require(retained.size() == 2 && retained.front() == catalog.Acquire(old) && retained.back() == catalog.Acquire(old + 1) &&
+        retained.back() == catalog.Acquire(), "FIFO order and historical lookups agree after failures");
+    Rejects([&] { (void)catalog.Acquire(old + 2); });
+    SnapshotCatalog byBytes(16, 2 * pinned->m_estimatedBytes);
+    for (unsigned index = 0; index < 5; ++index) byBytes.Publish(Fixture());
+    Require(byBytes.List().size() == 2 && byBytes.Acquire(4)->m_revision == 4 && byBytes.Acquire()->m_revision == 5,
+        "Byte-based eviction also preserves contiguous retained revisions");
+    Rejects([&] { (void)byBytes.Acquire(3); });
     std::atomic<bool> stop{false};
     auto reader = std::async(std::launch::async, [&] { while (!stop.load()) { auto current = catalog.Acquire(); Require(current->m_modules.at("top").At("sourceRevision").AsInt() == std::int64_t(current->m_revision), "Atomic publication"); } });
     for (unsigned i = 0; i < 50; ++i) catalog.Publish(Fixture());
