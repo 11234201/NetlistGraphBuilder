@@ -4,6 +4,7 @@ import { workbenchCall } from "./workbench_ipc.mjs";
 import { cleanForcedSession, forceNodeSession } from "./workbench_force_stop.mjs";
 import { dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 export function resolveStateFile(value, cwd = process.cwd()) {
   return resolve(cwd, value);
@@ -50,8 +51,20 @@ export function makeLauncherState({ port, url, stateFile }) {
 export function isProcessAlive(pid) {
   try {
     process.kill(pid, 0);
+    if (process.platform === "linux") {
+      // Tcl may still own the exited launcher's unreaped pipeline. A zombie
+      // cannot serve requests and must not keep an otherwise completed stop busy.
+      try {
+        const state = readFileSync(`/proc/${pid}/stat`, "utf8");
+        if (state.slice(state.lastIndexOf(")") + 2).startsWith("Z ")) return false;
+      } catch (error) {
+        if (error.code === "ENOENT") return false;
+        // An unreadable /proc entry is not evidence that a live PID exited.
+      }
+    }
     return true;
   } catch (error) {
+    if (error.code === "ENOENT") return false;
     return error.code === "EPERM";
   }
 }

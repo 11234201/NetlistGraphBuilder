@@ -147,16 +147,37 @@ class YosysSession:
         self.reader.join(timeout=1)
         os.close(self.selection_fd)
 
-    def select(self, module, name):
+    def select(self, module, name, validate=None):
         # -read consumes resolved identifiers, not a selection wildcard or Tcl.
         if any(character in module + name for character in "\r\n\0"):
             raise ValueError("Invalid Yosys selection identity")
         with self.lock:
-            os.ftruncate(self.selection_fd, 0)
-            os.lseek(self.selection_fd, 0, os.SEEK_SET)
-            os.write(self.selection_fd, (module + "/" + name + "\n").encode("utf8"))
-            self._run("select -clear; select -read /dev/fd/" + str(self.selection_fd))
-            return self._stats()
+            saved = "ngb_selection_" + uuid.uuid4().hex
+            self._run("select -set " + saved + " %")
+            try:
+                os.ftruncate(self.selection_fd, 0)
+                os.lseek(self.selection_fd, 0, os.SEEK_SET)
+                os.write(self.selection_fd, (module + "/" + name + "\n").encode("utf8"))
+                # -read replaces the selection without changing active-module
+                # scope. Both an empty derived object and a failed stat must
+                # restore the previous selection before releasing this lock.
+                self._run("select -read /dev/fd/" + str(self.selection_fd))
+                result = self._stats()
+                if validate is not None:
+                    validate(result)
+                self._run("select -unset " + saved)
+            except Exception as error:
+                try:
+                    self._run("select @" + saved)
+                except Exception as rollback_error:
+                    error.rollback_error = rollback_error
+                try:
+                    self._run("select -unset " + saved)
+                except Exception as cleanup_error:
+                    if not hasattr(error, "rollback_error"):
+                        error.rollback_error = cleanup_error
+                raise
+            return result
 
 
 def Quote(value):

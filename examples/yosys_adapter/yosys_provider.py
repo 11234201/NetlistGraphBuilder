@@ -7,6 +7,7 @@ import hmac
 import http.server
 import json
 import os
+import queue
 import re
 from pathlib import Path
 import signal
@@ -47,6 +48,10 @@ def diagnostic(operation, error, level="error", **context):
                     stack=safe("".join(traceback.format_exception(type(error), error, error.__traceback__)), 4096))
     if error.__cause__:
         original["cause"] = dict(name=type(error.__cause__).__name__, message=safe(str(error.__cause__), 2048))
+    rollback_error = getattr(error, "rollback_error", None)
+    if rollback_error is not None:
+        original["rollbackError"] = dict(name=type(rollback_error).__name__,
+                                        message=safe(str(rollback_error), 1024))
     details = dict(operation=operation, code=original["code"], error=original, **context)
     try:
         print(json.dumps(dict(time=datetime.datetime.now(datetime.timezone.utc).isoformat(), level=level,
@@ -421,8 +426,37 @@ class Provider:
             with self.request_lock:
                 self.requests.pop(request_id, None)
 
-    def select(self, module, key):
+    def select(self, module, key, provenance=None, gui=False):
         with self.lock:
+            valid_id = lambda value: isinstance(value, str) and 0 < len(value) <= 65536 and not any(char in value for char in "\r\n\0")
+            if not valid_id(module) or not valid_id(key):
+                raise ValueError("Invalid Yosys selection identity")
+            if gui or provenance is not None:
+                required = {"designId", "documentRevision", "rootModuleName", "occurrencePath", "moduleName", "kind",
+                            "documentId", "referenceDocumentId", "side", "pageId"}
+                if not isinstance(provenance, dict) or not required.issubset(provenance) or set(provenance) - required - {"terminalId", "signalSpan", "uiLocalId", "uiKind"}:
+                    raise ValueError("GUI selection requires complete source provenance")
+                if any(not valid_id(provenance[field]) for field in ("designId", "rootModuleName", "moduleName", "kind", "documentId", "referenceDocumentId", "pageId")) or \
+                        provenance["side"] not in (None, "A", "B") or not re.fullmatch(r"p[1-9][0-9]*", provenance["pageId"]):
+                    raise ValueError("Invalid GUI selection source provenance")
+                revision = provenance["documentRevision"]
+                if type(revision) is not int or not 1 <= revision <= 9007199254740991:
+                    raise ValueError("GUI selection requires a valid source revision")
+                if provenance["designId"] != self.design_id or provenance["documentId"] != provenance["referenceDocumentId"]:
+                    raise ProviderError("OBJECT_NOT_FOUND", "Selected object belongs to another design document")
+                if revision != self.revision:
+                    raise ProviderError("STALE_REVISION", "GUI selection does not belong to the live Yosys revision")
+                occurrence = provenance["occurrencePath"]
+                if not isinstance(occurrence, list) or len(occurrence) > 64 or not all(valid_id(part) for part in occurrence):
+                    raise ValueError("Invalid GUI selection occurrence")
+                if module != provenance["moduleName"]:
+                    raise ProviderError("OBJECT_NOT_FOUND", "Selected object belongs to another module")
+                try:
+                    resolved = resolve_occurrence(self.snapshots[self.revision], provenance["rootModuleName"], occurrence)[0]
+                except KeyError as error:
+                    raise ProviderError("OBJECT_NOT_FOUND", "Selected occurrence is not present") from error
+                if resolved != module:
+                    raise ProviderError("OBJECT_NOT_FOUND", "Selected module does not match its occurrence")
             raw = self.snapshots[self.revision]["raw"]["modules"].get(module)
             if raw is None:
                 raise ProviderError("OBJECT_NOT_FOUND", "Selected module is not present")
@@ -434,9 +468,40 @@ class Provider:
                         break
             if key not in names:
                 raise ProviderError("OBJECT_NOT_FOUND", "Selected object is not present")
-            result = self.session.select(module, key)
-            if not sum(item.get("num_cells", 0) + item.get("num_wires", 0) + item.get("num_processes", 0) for item in result["modules"].values()):
-                raise ProviderError("OBJECT_NOT_FOUND", "Object exists only in the derived snapshot, not the live source stage")
+            if provenance is not None:
+                kind = provenance["kind"]
+                if any(not valid_id(provenance[field]) for field in ("uiLocalId", "uiKind") if field in provenance):
+                    raise ValueError("Invalid UI selection identity")
+                if kind in ("cell", "pin"):
+                    cell = raw.get("cells", {}).get(key)
+                    if cell is None:
+                        raise ProviderError("OBJECT_NOT_FOUND", "Selected cell is not present")
+                    terminal = provenance.get("terminalId")
+                    if kind == "pin" and terminal is None or terminal is not None and (not valid_id(terminal) or terminal not in cell.get("connections", {})):
+                        raise ProviderError("OBJECT_NOT_FOUND", "Selected cell terminal is not present")
+                elif kind == "net":
+                    if key not in raw.get("netnames", {}) or "terminalId" in provenance:
+                        raise ProviderError("OBJECT_NOT_FOUND", "Selected net is not present")
+                elif kind in ("port", "input", "output"):
+                    port = raw.get("ports", {}).get(key)
+                    if port is None or kind != "port" and port.get("direction") != kind or "terminalId" in provenance:
+                        raise ProviderError("OBJECT_NOT_FOUND", "Selected port is not present")
+                else:
+                    raise ProviderError("OBJECT_NOT_FOUND", "Selection is a display object without a Yosys source object")
+                selected_span = provenance.get("signalSpan")
+                if selected_span is not None:
+                    wire = raw.get("netnames", {}).get(key) or raw.get("ports", {}).get(key)
+                    bounds = packed_range(wire) if wire is not None else None
+                    if kind not in ("net", "port", "input", "output") or not isinstance(selected_span, dict) or set(selected_span) != {"signalId", "left", "right"} or \
+                            selected_span["signalId"] != key or bounds is None or any(type(selected_span[index]) is not int or
+                            not min(bounds.values()) <= selected_span[index] <= max(bounds.values()) for index in ("left", "right")):
+                        raise ProviderError("OBJECT_NOT_FOUND", "Selected signal interval is not present")
+            def validate(result):
+                if not sum(item.get("num_cells", 0) + item.get("num_wires", 0) + item.get("num_processes", 0) for item in result["modules"].values()):
+                    raise ProviderError("OBJECT_NOT_FOUND", "Object exists only in the derived snapshot, not the live source stage")
+            result = self.session.select(module, key, validate=validate)
+            if provenance is not None and provenance.get("signalSpan") is not None:
+                result["requestedSignalSpan"] = dict(provenance["signalSpan"])
             return result
 
     def close(self):
@@ -611,46 +676,152 @@ def main():
     if not 1 <= len(token) <= 4096 or any(ord(char) < 33 or ord(char) > 126 for char in token):
         raise ValueError("Set a bounded NGB_PROVIDER_TOKEN; plaintext token flags are unsupported")
     provider = Provider(args.yosys, args.rtl, args.top)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    try:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    except Exception:
+        provider.close()
+        raise
     server.daemon_threads = True
     server.provider, server.token = provider, token
     server.event_slots = threading.BoundedSemaphore(8)
     output_lock = threading.Lock()
+    stopping = threading.Event()
+    owner_commands = queue.Queue(maxsize=8)
     def emit(value):
         with output_lock:
-            print(json.dumps(value, separators=(",", ":")), flush=True)
-    def control():
-        for line in sys.stdin:
-            if len(line) > 16384:
-                diagnostic("adapter.control", ValueError("Owner control message exceeds budget")); continue
             try:
-                command = json.loads(line)
-                ticket = command.get("id")
+                print(json.dumps(value, separators=(",", ":")), flush=True)
+            except (BrokenPipeError, OSError):
+                stop()
+    def original(error):
+        def safe(value, limit):
+            return value.replace(token, "[redacted]")[:limit]
+        result = dict(name=type(error).__name__, message=safe(str(error), 2048),
+                      stack=safe("".join(traceback.format_exception(type(error), error, error.__traceback__)), 4096))
+        if error.__cause__:
+            result["cause"] = dict(name=type(error.__cause__).__name__, message=safe(str(error.__cause__), 2048))
+        return result
+    def failed(ticket, error, command=None):
+        code = getattr(error, "code", "adapter.control-failed")
+        if not stopping.is_set() and code != "CANCELLED":
+            context = dict(requestId=str(ticket).replace(token, "[redacted]")[:128] if ticket is not None else None,
+                           documentRevision=provider.revision)
+            provenance = command.get("provenance") if isinstance(command, dict) else None
+            if isinstance(provenance, dict):
+                context["liveRevision"] = provider.revision
+                if type(provenance.get("documentRevision")) is int:
+                    context["documentRevision"] = provenance["documentRevision"]
+                for field in ("moduleName", "rootModuleName", "side", "pageId", "documentId"):
+                    if isinstance(provenance.get(field), str):
+                        context[field] = provenance[field].replace(token, "[redacted]")[:256]
+                if "moduleName" not in context and isinstance(command.get("moduleHex"), str):
+                    try:
+                        context["moduleName"] = bytes.fromhex(command["moduleHex"]).decode("utf8").replace(token, "[redacted]")[:256]
+                    except (ValueError, UnicodeDecodeError):
+                        pass
+                path = provenance.get("occurrencePath")
+                if isinstance(path, list) and all(isinstance(part, str) for part in path):
+                    context["occurrencePath"] = [part.replace(token, "[redacted]")[:256] for part in path[:64]]
+            recoverable_selection = isinstance(command, dict) and command.get("source") == "gui" and code in {"STALE_REVISION", "OBJECT_NOT_FOUND"}
+            warning = (code == "PROVIDER_BUSY" or recoverable_selection) and not getattr(error, "rollback_error", None)
+            diagnostic("adapter.control", error, level="warning" if warning else "error", **context)
+        emit(dict(event="control.failed", id=ticket, code=code, error=original(error)))
+    def stop(*_):
+        if stopping.is_set():
+            return
+        stopping.set()
+        provider.closed = True
+        with provider.request_lock:
+            for cancelled in provider.requests.values():
+                cancelled.set()
+        with provider.changed:
+            provider.changed.notify_all()
+        # Interrupt an owned Yosys command before close waits for its lock. This
+        # also bounds shutdown when EOF arrives during a synthesis operation.
+        if provider.session.process.poll() is None:
+            try:
+                provider.session.process.terminate()
+            except ProcessLookupError:
+                pass
+        threading.Thread(target=server.shutdown, daemon=True).start()
+    def work():
+        while not stopping.is_set():
+            try:
+                command = owner_commands.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            ticket = command.get("id")
+            try:
                 if command["op"] == "pass":
                     emit(dict(event="control.started", id=ticket))
                     result = provider.run_pass(command["name"], command.get("holdMs", 0))
                 elif command["op"] == "select":
                     module = bytes.fromhex(command["moduleHex"]).decode("utf8")
                     key = bytes.fromhex(command["objectHex"]).decode("utf8")
-                    result = provider.select(module, key)
+                    result = provider.select(module, key, command.get("provenance"), gui=command.get("source") == "gui")
                 elif command["op"] == "trace-delay":
                     delay = command["milliseconds"]
                     if type(delay) is not int or not 0 <= delay <= 3000:
                         raise ValueError("Invalid trace delay budget")
                     provider.trace_delay_ms = delay
                     result = dict(delayMs=delay)
+                elif command["op"] == "module-stats":
+                    module = bytes.fromhex(command["moduleHex"]).decode("utf8")
+                    with provider.lock:
+                        snapshot = provider.get_snapshot(command["revision"])
+                        raw = snapshot["raw"]["modules"].get(module)
+                        if raw is None:
+                            raise ProviderError("OBJECT_NOT_FOUND", "Unknown statistics module")
+                        result = dict(sourceRevision=snapshot["revision"], moduleName=module, cellCount=len(raw.get("cells", {})))
+                elif command["op"] == "port-info":
+                    module = bytes.fromhex(command["moduleHex"]).decode("utf8")
+                    port_name = bytes.fromhex(command["portHex"]).decode("utf8")
+                    with provider.lock:
+                        snapshot = provider.get_snapshot(command["revision"])
+                        raw = snapshot["raw"]["modules"].get(module)
+                        port = raw.get("ports", {}).get(port_name) if raw else None
+                        if port is None:
+                            raise ProviderError("OBJECT_NOT_FOUND", "Unknown source port")
+                        result = dict(sourceRevision=snapshot["revision"], moduleName=module, canonicalId=port_name,
+                                      direction=port["direction"], range=packed_range(port), bitCount=len(port["bits"]))
                 else:
                     raise ValueError("Unknown owner control operation")
+                if stopping.is_set():
+                    raise ProviderError("CANCELLED", "Owner operation cancelled by shutdown")
                 emit(dict(event="control.completed", id=ticket, result=result))
             except Exception as error:
-                diagnostic("adapter.control", error, documentRevision=provider.revision)
-                emit(dict(event="control.failed", id=ticket if 'ticket' in locals() else None, code=getattr(error, "code", "adapter.control-failed")))
+                if stopping.is_set():
+                    error = ProviderError("CANCELLED", "Owner operation cancelled by shutdown")
+                failed(ticket, error, command)
+    def control():
+        try:
+            while not stopping.is_set():
+                line = sys.stdin.readline(16385)
+                if not line:
+                    break
+                ticket = None
+                try:
+                    if len(line) > 16384 or not line.endswith("\n"):
+                        raise ValueError("Owner control message exceeds budget or is incomplete")
+                    command = json.loads(line)
+                    if not isinstance(command, dict):
+                        raise ValueError("Owner control message must be an object")
+                    ticket = command.get("id")
+                    if not isinstance(ticket, (str, int)) or isinstance(ticket, bool) or len(str(ticket)) > 128:
+                        raise ValueError("Owner control identity is required and bounded")
+                    if command.get("op") == "shutdown":
+                        emit(dict(event="control.completed", id=ticket, result=dict(stopping=True)))
+                        break
+                    try:
+                        owner_commands.put_nowait(command)
+                    except queue.Full as error:
+                        raise ProviderError("PROVIDER_BUSY", "Owner control capacity reached") from error
+                except Exception as error:
+                    failed(ticket, error)
+        finally:
+            stop()
+    threading.Thread(target=work, daemon=True).start()
     threading.Thread(target=control, daemon=True).start()
-    def stop(*_):
-        provider.closed = True
-        with provider.changed:
-            provider.changed.notify_all()
-        threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     emit(dict(event="ready", host="127.0.0.1", port=server.server_port, designId=provider.design_id, sourceRevision=provider.revision))

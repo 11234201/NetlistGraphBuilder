@@ -38,7 +38,7 @@ function lines(child) {
   child.stderr.on("data",chunk=>{error=(error+chunk).slice(-8000);});
   return {events,error:()=>error,wait:predicate=>until(()=>events.find(predicate),"process record")};
 }
-function subscribe(url,token,lastId=0) {
+function subscribe(url,token,lastId=0,normalize=normalizeProviderEvent) {
   const events=[]; let stream,buffer="";
   const req=request(url,{headers:{authorization:"Bearer "+token,"last-event-id":String(lastId)}});
   const opened=new Promise((resolve,reject)=>{
@@ -48,7 +48,7 @@ function subscribe(url,token,lastId=0) {
       response.setEncoding("utf8");response.on("error",()=>{});
       response.on("data",chunk=>{buffer+=chunk;let end;while((end=buffer.indexOf("\n\n"))>=0){
         const frame=buffer.slice(0,end);buffer=buffer.slice(end+2);const data=/^data: (.*)$/m.exec(frame);
-        if(data)events.push(normalizeProviderEvent(JSON.parse(data[1])));
+        if(data)events.push(normalize(JSON.parse(data[1])));
       }});resolve();
     });req.end();
   });
@@ -219,6 +219,42 @@ test("optional Yosys adapter preserves real RTLIL, revisions, tracing and struct
   console.log(JSON.stringify({status:"passed",...evidence}));
 });
 
+test("optional pre-opt scalar and bus taps preserve source identity through Tcl and Yosys", {
+  skip: process.env.NGB_YOSYS_BROWSER!=="1"||!available||available.error||available.status!==0,
+  timeout:60000
+}, async t=>{
+  await mkdir(outputBase,{recursive:true});output=await mkdtemp(join(outputBase,"identity-"));
+  const child=spawn(process.env.NGB_PYTHON||"python3",["-B",join(root,"examples/yosys_adapter/yosys_provider.py"),"--yosys",binary],
+    {cwd:output,env:{...process.env,NGB_PROVIDER_TOKEN:secret},stdio:["pipe","pipe","pipe"]});
+  const closed=new Promise(resolve=>child.once("close",resolve)),host=lines(child);
+  t.after(async()=>{child.kill();await closed;});
+  const ready=await host.wait(record=>record.event==='ready');
+  for(const name of ['hierarchy','proc']){
+    child.stdin.write(JSON.stringify({op:'pass',id:name,name})+'\n');
+    const reply=await host.wait(record=>record.id===name&&['control.completed','control.failed'].includes(record.event));
+    assert.equal(reply.event,'control.completed');
+  }
+  const {chromium}=await import(process.env.NGB_PLAYWRIGHT_MODULE||'playwright');
+  const browser=await chromium.launch({headless:true,executablePath:process.env.NGB_CHROME,args:['--no-sandbox']});
+  try{
+    const raw=spawnSync(process.env.NGB_PYTHON||'python3',['-B','-c',
+      'import json,sys; from pathlib import Path; sys.path.insert(0,str(Path(sys.argv[2]).parent)); from yosys_provider import Provider; '+
+      'p=Provider(sys.argv[1],sys.argv[2],"adapter_top"); '+
+      '\ntry:\n p.run_pass("hierarchy"); p.run_pass("proc"); m=p.snapshots[3]["raw"]["modules"]["adapter_top"]; '+
+      'hi=m["netnames"]["hi"]["bits"]; lo=m["netnames"]["lo"]["bits"]; '+
+      'c=next(c for c in m["cells"].values() if c["type"]=="$xor" and c["connections"]["A"]==lo+hi); '+
+      'print(json.dumps(dict(sourceHiBits=hi,sourceLoBits=lo,targetABits=c["connections"]["A"],targetRange=[7,4])))'+
+      '\nfinally:\n p.close()\n',binary,join(root,'examples/yosys_adapter/edge_cases.v')],{cwd:root,encoding:'utf8'});
+    assert.equal(raw.status,0,raw.stderr);const rawBitOrder=JSON.parse(raw.stdout);
+    assert.deepEqual(rawBitOrder.targetABits.slice(4,8),rawBitOrder.sourceHiBits);
+    assert.deepEqual(rawBitOrder.targetABits.slice(0,4),rawBitOrder.sourceLoBits);
+    const evidence=await shellBrowserEvidence(browser,`http://127.0.0.1:${ready.port}`,secret,child,host,true);
+    evidence.crossTap.rawBitOrder=rawBitOrder;
+    await writeFile(join(output,'acceptance.json'),JSON.stringify(evidence,null,2));
+    console.log(JSON.stringify({status:'passed',escapedScalar:evidence,artifactDirectory:output}));
+  }finally{await browser.close();}
+});
+
 async function browserEvidence(info,modules,providerUrl,providerToken,providerProcess,providerRecords){
   // Filled by the optional browser lane below; the standard test remains free
   // of browser packages, and never invokes the Verilog parser for provider data.
@@ -264,30 +300,35 @@ async function browserEvidence(info,modules,providerUrl,providerToken,providerPr
   }finally{await browser?.close();server.kill();await serverClosed;}
 }
 
-async function shellBrowserEvidence(browser,providerUrl,providerToken,providerProcess,providerRecords){
+async function shellBrowserEvidence(browser,providerUrl,providerToken,providerProcess,providerRecords,identityOnly=false){
   const wrapper=join(output,"start_provider_gui.sh"),script=join(output,"selection_shell.tcl"),stateFile=join(output,"selection_shell.state");
   await writeFile(wrapper,await readFile(join(root,"examples/yosys_adapter/start_provider_gui.sh"),"utf8"),{mode:0o700});
   await writeFile(script,`source $::env(NGB_TEST_HELPER)\nsource $::env(NGB_TEST_SELECTION_BRIDGE)\n`+
     `set url [::ngb::StartGui -binary $::env(NGB_TEST_WRAPPER) -state $::env(NGB_TEST_STATE) -headless 1]\n`+
     `::yosys_ngb::Attach $::env(NGB_TEST_STATE) stdout\nputs "SHELL_READY $url"\nflush stdout\n`+
-    `proc finish {} {set ::done 1}\nfileevent stdin readable {if {[gets stdin line] >= 0 && $line eq "stop"} {finish}}\n`+
+    `proc observe {state event} {::yosys_ngb::Forward $state $event; puts "CALLBACK [dict get $event eventId]"; flush stdout}\n`+
+    `::ngb::OnSelection $::env(NGB_TEST_STATE) [list observe $::env(NGB_TEST_STATE)]\n`+
+    `proc finish {} {set ::done 1}\nfileevent stdin readable {if {[gets stdin line] >= 0} {switch -- $line {stop {finish} disconnect {::ngb::SelectionFailure $::env(NGB_TEST_STATE) {Injected transport loss} {} 0; puts STREAM_DISCONNECTED; flush stdout} reconnect {::ngb::OpenSelection $::env(NGB_TEST_STATE); puts STREAM_RECONNECTED; flush stdout}}}}\n`+
     `set deadline [after 30000 finish]\nvwait ::done\nafter cancel $deadline\n::yosys_ngb::Detach $::env(NGB_TEST_STATE)\n::ngb::gui_stop\n`);
   const shell=spawn(process.env.NGB_TCLSH||"tclsh",[script],{cwd:root,env:{...process.env,NGB_PROVIDER_TOKEN:providerToken,
     NGB_PROVIDER_URL:providerUrl,NGB_NODE_BINARY:process.execPath,NGB_SERVE_SCRIPT:join(root,"tools/serve.mjs"),
     NGB_TEST_WRAPPER:wrapper,NGB_TEST_STATE:stateFile,NGB_TEST_HELPER:join(root,"tools/eda/ngb.tcl"),
     NGB_TEST_SELECTION_BRIDGE:join(root,"examples/yosys_adapter/selection_bridge.tcl"),NGB_LOG_DIR:join(output,"shell_logs")},stdio:["pipe","pipe","pipe"]});
   const closed=new Promise(resolve=>shell.once("close",resolve));let buffer="",pairUrl="",stderr="",forwarded=0;
+  const forwardedMessages=[],callbackIds=[],streamNotices=[];
   shell.stdin.on("error",()=>{});
   shell.stdout.on("data",chunk=>{buffer+=chunk;let end;while((end=buffer.indexOf("\n"))>=0){
     const line=buffer.slice(0,end);buffer=buffer.slice(end+1);
     if(line.startsWith("SHELL_READY "))pairUrl=line.slice(12).trim();
+    if(line.startsWith("CALLBACK "))callbackIds.push(Number(line.slice(9)));
+    if(line.startsWith("STREAM_"))streamNotices.push(line);
     if(line.startsWith("{")){
-      try {const value=JSON.parse(line);if(value.op==="select"){providerProcess.stdin.write(line+"\n");forwarded++;}}
+      try {const value=JSON.parse(line);if(value.op==="select"){providerProcess.stdin.write(line+"\n");forwardedMessages.push(value);forwarded++;}}
       catch { /* Non-protocol shell summaries are not owner commands. */ }
     }
   }});
   shell.stderr.on("data",chunk=>{stderr=(stderr+chunk).slice(-6000);});
-  let page;
+  let page,audit;
   try{
     await until(()=>pairUrl,"Tcl managed provider GUI startup");
     page=await browser.newPage({viewport:{width:1440,height:980}});
@@ -298,6 +339,111 @@ async function shellBrowserEvidence(browser,providerUrl,providerToken,providerPr
     await sleep(250);await cell.click();
     const selected=await providerRecords.wait(record=>record.event==="control.completed"&&String(record.id).startsWith("shell-selection-"));
     assert.ok(forwarded>0);assert.equal(selected.result.design.num_cells,1);
+    if(identityOnly){
+    const scalarPoint=await page.evaluate(netName=>{
+      for(const path of document.querySelectorAll('#schematicMount .edge .wire-hit-area')){
+        if(path.closest('.edge')?.dataset.net!==netName)continue;
+        const matrix=path.getScreenCTM();
+        if(!matrix)continue;
+        for(let i=1;i<20;i++){
+          const point=path.getPointAtLength(path.getTotalLength()*i/20),screen=new DOMPoint(point.x,point.y).matrixTransform(matrix);
+          if(document.elementFromPoint(screen.x,screen.y)?.closest('.edge')?.dataset.net===netName)return {x:screen.x,y:screen.y};
+        }
+      }
+      return null;
+    },'\\sig[3:0]');
+    if(!scalarPoint){
+      await writeFile(join(output,'escaped_wire_diagnostic.json'),JSON.stringify(await page.evaluate(()=>({
+        nets:[...new Set([...document.querySelectorAll('#schematicMount .edge')].map(e=>e.dataset.net))],
+        pathCount:document.querySelectorAll('#schematicMount .wire-hit-area').length,
+        module:document.querySelector('#moduleHierarchyCurrent')?.textContent
+      })),null,2));
+      await page.screenshot({path:join(output,'escaped_wire_missing.png')});
+    }
+    assert.ok(scalarPoint,"Independent escaped scalar has a selectable physical wire");
+    await page.mouse.click(scalarPoint.x,scalarPoint.y);
+    const scalarTicket=await until(()=>forwardedMessages.find(value=>Buffer.from(value.objectHex,'hex').toString()==='sig[3:0]'),'escaped scalar GUI owner');
+    const scalar=await providerRecords.wait(record=>record.id===scalarTicket.id&&record.event==='control.completed');
+    assert.equal(scalar.result.design.num_wires,1);
+    assert.equal(scalarTicket.provenance.kind,'net');
+    assert.equal(scalarTicket.provenance.uiLocalId,'\\sig[3:0]');
+    await page.screenshot({path:join(output,'escaped_scalar_gui.png')});
+    const graphAt=async(moduleName,occurrencePath)=>{
+      const response=await fetch(providerUrl+'/rpc',{method:'POST',headers:{authorization:'Bearer '+providerToken,'content-type':'application/json'},
+        body:JSON.stringify({jsonrpc:'2.0',id:'blackbox-facts',method:'design.getModuleGraph',params:{designId:'yosys-reference',revision:3,
+          rootModuleName:'adapter_top',moduleName,occurrencePath,includeLeafCells:true}})});
+      const value=normalizeProviderResponse('design.getModuleGraph',await response.json());assert.ok(!value.error);return value.result;
+    };
+    const topFacts=await graphAt('adapter_top',[]),blackboxFacts=topFacts.cells.find(cell=>cell.canonicalId==='u_blackbox');
+    assert.equal(blackboxFacts.blackbox,true);assert.equal(blackboxFacts.isHinst,true);
+    const blackboxInterface=await graphAt(blackboxFacts.moduleName,['u_blackbox']);assert.equal(blackboxInterface.cells.length,0);
+    assert.deepEqual(blackboxFacts.pins.find(pin=>pin.canonicalId==='D').range,{msb:4,lsb:0});
+    const blackboxPin=page.locator('#schematicMount [data-node-id="cell:u_blackbox"] circle[data-pin-name="D"]').first();
+    const hit=await blackboxPin.evaluate(element=>({nodeId:element.closest('[data-node-id]').dataset.nodeId,
+      tag:element.tagName,pinName:element.dataset.pinName,terminalId:element.dataset.terminalId}));
+    const beforeBlackbox=await page.locator('#moduleHierarchyCurrent').innerText();
+    await blackboxPin.dblclick();await sleep(250);
+    assert.equal(await page.locator('#moduleHierarchyCurrent').innerText(),beforeBlackbox);
+    assert.ok(await page.locator('#schematicMount [data-node-id="cell:u_left"]').count());
+    if(!await page.locator('#processLogList').isVisible())await page.locator('#toggleProcessLogButton').click();
+    const warning=page.locator('#processLogList li').filter({hasText:'hierarchy.pin-unresolved'}).last();
+    await warning.locator('summary').click();
+    const warningDetails=JSON.parse(await warning.locator('pre').textContent());
+    assert.equal(warningDetails.reason,'blackbox');assert.equal(warningDetails.outcome,'previous-workspace-retained');
+    assert.equal(warningDetails.documentRevision,3);assert.equal(warningDetails.operation,'hierarchy.step');
+    await page.screenshot({path:join(output,'blackbox_pin_retained.png')});
+    await page.locator('#closeProcessLogButton').click();
+    const connectionMode=page.locator('#netlistConnectionModeSelect');
+    for(const menu of await connectionMode.locator('xpath=ancestor::details').all()){
+      if(!await menu.evaluate(element=>element.open))await menu.locator(':scope > summary').click();
+    }
+    await connectionMode.selectOption('bus');
+    await page.locator('#schematicMount [data-node-id^="bus-port:"]').first().waitFor();
+    const managedUrl=new URL(pairUrl),pairToken=new URLSearchParams(managedUrl.hash.slice(1)).get('ngb');
+    audit=subscribe(managedUrl.origin+'/api/workbench/events?topics=selection',pairToken,0,value=>value);await audit.opened;
+    const taps=[];
+    for(const [net,canonicalId,left,right] of [['a[7:4]','a',7,4],['hi[3:0]','hi',3,0]]){
+      const tap=page.locator('#schematicMount [data-bus-tap-net='+JSON.stringify(net)+']').first();
+      assert.equal(await tap.getAttribute('data-tap-range'),'['+left+':'+right+']');
+      const before=forwardedMessages.length;
+      await tap.locator('.bus-adapter-junction').click();
+      const ticket=await until(()=>forwardedMessages.slice(before).find(value=>
+        Buffer.from(value.objectHex,'hex').toString()===canonicalId),'bus tap GUI owner '+net);
+      const selectedTap=await providerRecords.wait(record=>record.id===ticket.id&&record.event==='control.completed');
+      const expectedSpan={signalId:canonicalId,left,right};
+      assert.deepEqual(ticket.provenance.signalSpan,expectedSpan);
+      assert.deepEqual(selectedTap.result.requestedSignalSpan,expectedSpan);
+      assert.equal(selectedTap.result.design.num_wires,1);
+      const event=await until(()=>audit.events.find(value=>value.sourceScope?.reference?.canonicalId===canonicalId&&
+        value.sourceScope.reference.signalSpan?.left===left),'bus tap selection SSE '+net);
+      assert.deepEqual(event.sourceScope.reference.signalSpan,expectedSpan);
+      taps.push({clickedNet:net,tapLabel:'['+left+':'+right+']',
+        uiObjectRef:event.objectRef,providerReference:event.sourceScope.reference,
+        selectedWires:selectedTap.result.design.num_wires,requestedSignalSpan:selectedTap.result.requestedSignalSpan});
+    }
+    await page.screenshot({path:join(output,'cross_tap_gui.png')});
+    assert.deepEqual(errors,[]);
+    return {sourceRevision:scalarTicket.provenance.documentRevision,escapedScalarGuiSelectedWires:scalar.result.design.num_wires,
+      uiObjectRef:{kind:scalarTicket.provenance.uiKind,localId:scalarTicket.provenance.uiLocalId},
+      providerReference:{kind:scalarTicket.provenance.kind,canonicalId:Buffer.from(scalarTicket.objectHex,'hex').toString()},
+      blackboxPin:{hit,blackbox:true,moduleName:blackboxFacts.moduleName,implementationCells:0,formalRange:{msb:4,lsb:0},warningDetails},
+      busInterval:taps[0],crossTap:{...taps[1],sourceRange:[3,0],targetPin:'A',targetRange:[7,4]}};
+    }
+    const managedUrl=new URL(pairUrl),pairToken=new URLSearchParams(managedUrl.hash.slice(1)).get('ngb');
+    audit=subscribe(managedUrl.origin+'/api/workbench/events?topics=selection',pairToken,0,value=>value);await audit.opened;
+    shell.stdin.write('disconnect\n');await until(()=>streamNotices.includes('STREAM_DISCONNECTED'),'Tcl stream disconnect');
+    const callbackCount=callbackIds.length,previousEvent=audit.events.at(-1)?.eventId||0,replayIds=[];
+    for(const name of ['u_repeat','u_small']){
+      await page.locator('#schematicMount [data-node-id="cell:'+name+'"] .node-shape').first().click();
+      const event=await until(()=>audit.events.find(value=>value.eventId>previousEvent&&value.objectRef?.localId===name),'disconnected actual click '+name);
+      replayIds.push(event.eventId);
+    }
+    assert.equal(callbackIds.length,callbackCount,'Disconnected Tcl receives no live callbacks');
+    shell.stdin.write('reconnect\n');
+    await until(()=>replayIds.every(id=>callbackIds.includes(id)),'Tcl Last-Event-ID replay of actual clicks');
+    await sleep(200);
+    assert.ok(replayIds.every(id=>callbackIds.filter(value=>value===id).length===1),'Replayed real clicks invoke Tcl once each');
+    audit.close();audit=null;
     await page.getByRole("button",{name:"Snapshots",exact:true}).click();
     const dialog=page.getByRole("dialog",{name:"Live Snapshot Compare"});
     await dialog.locator('[data-snapshot-revision="right"] option[value="6"]').waitFor({state:"attached"});
@@ -313,12 +459,45 @@ async function shellBrowserEvidence(browser,providerUrl,providerToken,providerPr
     const restructured=page.locator('[data-mapping-kind="restructured"] [data-mapping-group]');
     const restructuredGroups=await restructured.count();assert.ok(restructuredGroups>0);
     assert.equal(await page.locator("[data-slack-delta]").count(),0,"Yosys does not invent an STA comparison");
+    const recordsBefore=providerRecords.events.length;
+    await page.locator('#leftSchematicMount [data-node-id="cell:u_left"] .node-shape').first().click();
+    const stale=await providerRecords.wait(record=>record.event==="control.failed"&&String(record.id).startsWith("shell-selection-")&&
+      providerRecords.events.indexOf(record)>=recordsBefore);
+    assert.equal(stale.code,"STALE_REVISION","Actual historical Compare clicks cannot select a live same-name object");
+    const rightBefore=providerRecords.events.length;
+    await page.locator('#rightSchematicMount [data-node-id="cell:u_left"] .node-shape').first().click();
+    const current=await providerRecords.wait(record=>record.event==="control.completed"&&String(record.id).startsWith("shell-selection-")&&
+      providerRecords.events.indexOf(record)>=rightBefore);
+    assert.equal(current.result.design.num_cells,1,"The current Compare side retains its actual source identity");
     await page.screenshot({path:join(output,"snapshot_compare_proc_abc.png")});
+    audit=subscribe(managedUrl.origin+'/api/workbench/events?topics=selection',pairToken,0,value=>value);await audit.opened;
+    const exited=spawn(process.execPath,[join(root,'tools/serve.mjs'),'cmd','--state-file',stateFile,'compare','exit'],
+      {cwd:root,env:{...process.env,NGB_LOG_DIR:join(output,'shell_logs')},stdio:['ignore','pipe','pipe']});
+    let exitOutput='',exitError='';
+    exited.stdout.on('data',bytes=>exitOutput+=bytes);exited.stderr.on('data',bytes=>exitError+=bytes);
+    await new Promise(resolve=>exited.once('close',resolve));
+    const exitReceipt=JSON.parse(exitOutput||exitError);assert.equal(exitReceipt.status,'committed');
+    const singleCell=page.locator('#schematicMount [data-node-id="cell:u_left"] .node-shape').first();
+    await singleCell.waitFor({state:'visible'});
+    const singleBefore=forwardedMessages.length;
+    await singleCell.click();
+    const singleEvent=await until(()=>audit.events.find(value=>value.objectRef?.localId==='u_left'&&value.side===null),
+      'actual Single selection after Compare exit');
+    const singleTicket=await until(()=>forwardedMessages.slice(singleBefore).find(value=>
+      Buffer.from(value.objectHex,'hex').toString()==='u_left'),'Single source forwarding after Compare exit');
+    assert.equal(singleEvent.side,null);assert.equal(singleTicket.provenance.side,null);
+    assert.equal(singleTicket.provenance.documentRevision,singleEvent.documentRevision);
+    assert.equal(singleEvent.sourceScope.sourceRevision,singleEvent.documentRevision);
+    await page.screenshot({path:join(output,'compare_exit_single_selection.png')});
     assert.deepEqual(errors,[]);assert.ok(!stderr.includes(providerToken));
-    return {tclSelection:true,yosysSelectedCells:selected.result.design.num_cells,liveProviderGui:true,
-      snapshotCompare:{fromRevision:3,toRevision:6,source:"provider",restructuredGroups,timingAvailable:false}};
+    return {tclSelection:true,yosysSelectedCells:selected.result.design.num_cells,
+      actualClickReplay:{eventIds:replayIds,duplicates:0,collectionKeptAliveByAuditSubscriber:true},liveProviderGui:true,
+      snapshotCompare:{fromRevision:3,toRevision:6,source:"provider",restructuredGroups,timingAvailable:false,
+        historicalSelectionRejected:stale.code,currentSideSelectedCells:current.result.design.num_cells},
+      compareExitSingle:{side:singleEvent.side,documentRevision:singleEvent.documentRevision,objectRef:singleEvent.objectRef,
+        sourceScope:singleEvent.sourceScope,forwardedSide:singleTicket.provenance.side}};
   }finally{
-    await page?.close();if(shell.exitCode===null&&!shell.stdin.destroyed)shell.stdin.end("stop\n");
+    audit?.close();await page?.close();if(shell.exitCode===null&&!shell.stdin.destroyed)shell.stdin.end("stop\n");
     await Promise.race([closed,sleep(5000).then(()=>shell.kill())]);
     await closed;
   }

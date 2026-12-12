@@ -202,6 +202,11 @@ proc HandleSelection {event} {
 
 事件中的 `objectRef` 是工作台 UI ObjectRef，字段为 `localId/unitId`；Provider DTO 使用 `canonicalId/moduleName`。两者需要经过已有身份桥接。宿主定位时同时核对事件版本、托管会话的 root/snapshot 和 occurrence，不能仅按 localId 在当前可变数据库中搜索，或把旧版本选区应用到新设计。
 
+Provider 事件的 `sourceScope` 保存同次选区提交的真实 `designId/documentId/sourceRevision/moduleName/rootModuleName/occurrencePath`。
+其 `reference` 通过原 IR 与图的 signalIds/位区间事实映射为 Provider ObjectRef，不能靠去反斜杠猜测源名；原 UI ObjectRef 不变。
+参考桥将显式源引用传入 owner；缺来源、版本不等于 live DB 或 occurrence 不匹配都拒绝。明确没有宿主对象的展示接点使用 `reference=null` 并正常跳过。
+版本/作用域校验与实际 `select/stat` 共用写锁，选择或统计失败恢复旧选区。手工 owner 的无版本选择接口不作为 GUI 事件的兼容入口。
+
 Adapter 的宿主绑定、第三方库、构建依赖和示例设计放在独立、显式选择的包或私有仓库。默认 Windows 离线包与浏览器运行时继续不依赖它们；Linux 单文件启动器的 glibc/Tcl 验证也不能替代宿主 SDK 自身的 ABI 验证。
 
 交付时保留同一快照下的核心 Schema、可选扩展、取消/忙状态、历史保留、映射降级、日志详情与 JSONL、真实 SVG/Canvas 和独立 SVG 导出证据。可复用 [Mock 聚焦测试](../../tests/unit/mock_eda_provider.test.js) 与 [真实 Live Provider 浏览器验收](../../tests/e2e/live_provider_e2e.mjs)，再补宿主专有转换的测试；本仓库的合成用例不能替代外部 Adapter 的独立签收。

@@ -107,6 +107,11 @@ const mimeTypes = new Map([
 const workbench = await remoteHost(options, log, () => shutdown("control"));
 const providerProxy = createProviderProxy({providerUrl:options.providerUrl,providerToken,browserToken:workbench.pair,log});
 const server = createServer(async (request, response) => {
+  if (shuttingDown) {
+    response.writeHead(503, { "connection": "close", "cache-control": "no-store" });
+    response.end();
+    return;
+  }
   if (await providerProxy.route(request,response)) return;
   if (workbench.events(request, response)) return;
   if (request.url === "/__ngb/workbench") return workbench.route(request,response);
@@ -185,7 +190,13 @@ function shutdown(reason = "shutdown") {
   workbench.stopPolling();
   log.write("info", "server.stopping", "Stopping preview server", { reason });
   if (parentCheck) clearInterval(parentCheck);
-  if (server.listening) { server.close(); server.closeIdleConnections?.(); }
+  if (server.listening) {
+    server.close();
+    server.closeIdleConnections?.();
+    // The provider streams and workbench jobs were cancelled above. Active
+    // keepalive clients must not extend an explicitly requested shutdown.
+    server.closeAllConnections?.();
+  }
 }
 
 async function cleanupState() {
