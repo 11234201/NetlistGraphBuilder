@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { loadavg } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { observeBackend, observePage } from "./acceptance_diagnostics.mjs";
+import { drive } from "./yosys_online_driver.mjs";
+import { sanitizeLogDetails } from "../../src/foundation/log_details.js";
 import { createMeasurements, interact, ready } from "./yosys_online_measure.mjs";
 import { verifyShellPath } from "./yosys_online_path.mjs";
 import { finishScenario } from "./yosys_online_switch.mjs";
@@ -22,40 +23,6 @@ async function until(read, description) {
   const end = now() + 10000;
   while (now() < end) { const result = read(); if (result) return result; await sleep(5); }
   throw new Error("Missing " + description);
-}
-
-function drive(shell, samples) {
-  const events = [], owners = new Map(), pending = new Map();
-  let serial = 0;
-  createInterface({ input: shell.stdout }).on("line", line => {
-    const [type, ...fields] = line.split(" ");
-    if (type === "QA_CLEAR") events.push({ cleared: true });
-    if (type === "QA_EVENT") {
-      const [requestId, pageId, side, rev, root, path, moduleName, kind, gate, localId] =
-        fields.map(value => Buffer.from(value, "hex").toString());
-      events.push({ requestId, pageId, side: side || "single", revision: Number(rev), root, path, moduleName, kind, gate, localId, at: now() });
-    }
-    if (type === "QA_OWNER") owners.set(fields[0], { receiptId: fields[0], cells: Number(fields[1]), at: now() });
-    if (type === "QA_REPLY") {
-      const [id, status, hex] = fields;
-      const reply = pending.get(id);
-      pending.delete(id);
-      reply?.(status, Buffer.from(hex, "hex").toString());
-    }
-  });
-  shell.once("close", () => { for (const fail of pending.values()) fail("1", "Tcl exited before receipt"); });
-  function evaluate(script, label = "query") {
-    const id = String(++serial), start = now();
-    return new Promise((resolve, reject) => {
-      pending.set(id, (status, value) => {
-        samples.push({ id, label, start, ms: now() - start });
-        if (status === "0") resolve(value);
-        else reject(new Error("Tcl command " + id + " (" + label + "): " + value));
-      });
-      shell.stdin.write(id + " " + Buffer.from(script).toString("hex") + "\n");
-    });
-  }
-  return { evaluate, events, owners };
 }
 
 async function clickGates({ page, evaluate, events, owners, secret, moduleName }) {
@@ -98,11 +65,12 @@ async function clickGates({ page, evaluate, events, owners, secret, moduleName }
       ["p1", 6, "single", "soc_opt_demo", "u_core", moduleName, "cell", gate, gate]);
     const receipt = await until(() => owners.get(requestId), "correlated Yosys stat");
     assert.equal(receipt.cells, 1);
+    assert.equal(receipt.selected, moduleName + "/" + gate, "Wrong cell in live Yosys select -list");
     const selected = await evaluate("dict get [result selection get] selection name");
     assert.equal(selected, gate);
     assert.ok(await page.locator("#schematicMount").evaluate((m, id) => m.__ngbViewportInspect().selection.nodeIds.includes(id), point.id));
     assert.equal(events.length, index + 1);
-    clicks.push({ gate, selected, requestId, receiptId: receipt.receiptId, pageId, revision, side, cells: receipt.cells,
+    clicks.push({ gate, selected, ownerSelected: receipt.selected, requestId, receiptId: receipt.receiptId, pageId, revision, side, cells: receipt.cells,
       tclMs: event.at - start, ownerMs: receipt.at - start, hoverQuiet: true });
   }
   return clicks;
@@ -116,8 +84,13 @@ test("online Yosys large Canvas remains interactive across Shell, views and snap
   await mkdir(base, { recursive: true });
   const output = await mkdtemp(join(base, "run-")), secret = randomBytes(32).toString("hex");
   const qa = join(root, "examples/yosys_adapter/qa_scenario");
+  const adapter = join(root, "examples/yosys_adapter"), audited = join(output, "examples/yosys_adapter");
+  await mkdir(audited, { recursive: true });
+  await symlink(join(root, "tests/e2e/yosys_online_owner.py"), join(audited, "yosys_provider.py"));
+  await symlink(join(adapter, "start_provider_gui.sh"), join(audited, "start_provider_gui.sh"));
   const shell = spawn(process.env.NGB_TCLSH || "tclsh", ["tests/e2e/yosys_online_shell.tcl"], { cwd: root,
     env: { ...process.env, NGB_PROVIDER_TOKEN: secret, NGB_QA_HELPER: join(qa, "run_qa_commands.tcl"),
+      NGB_TEST_ROOT: output, NGB_TEST_ADAPTER_DIR: adapter,
       NGB_QA_YOSYS: yosys.includes("/") ? yosys : spawnSync("which", [yosys], { encoding: "utf8" }).stdout.trim(),
       NGB_QA_BINARY: join(root, "ngb"), NGB_QA_RTL: join(qa, "soc_opt_demo_large.v"), TMPDIR: "/tmp",
       NGB_LOG_DIR: join(output, "logs"), SSH_CONNECTION: "online-qa" } });
@@ -125,10 +98,16 @@ test("online Yosys large Canvas remains interactive across Shell, views and snap
   let stderr = "", browser, page;
   shell.stderr.on("data", bytes => { stderr = (stderr + bytes).slice(-20000); });
   const closed = new Promise(resolve => shell.once("close", resolve));
-  t.signal.addEventListener("abort", () => { shell.stdin.end(); browser?.close().catch(() => {}); }, { once: true });
+  async function stopShell() {
+    if (!shell.stdin.writableEnded) shell.stdin.end();
+    if (await Promise.race([closed, sleep(5000, undefined, { ref: false })]) === undefined) shell.kill("SIGKILL");
+    await closed;
+  }
+  const abort = () => { void stopShell(); browser?.close().catch(() => {}); };
+  t.signal.addEventListener("abort", abort, { once: true });
   const evidence = { pageErrors: [] }, samples = { shell: [], views: [], load: loadavg(), yosys: version.stdout.trim(),
     node: process.version, commit: spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim() };
-  const driver = drive(shell, samples.shell), { evaluate } = driver;
+  const driver = drive(shell, samples.shell, t.signal), { evaluate } = driver;
   try {
     const url = await evaluate("qa_init $::env(NGB_QA_YOSYS) $::env(NGB_QA_BINARY) $::env(NGB_QA_RTL)", "init");
     await evaluate("::ngb::OnSelection $::qa_state_file [list RecordEvent $::qa_state_file]\n" +
@@ -149,7 +128,8 @@ test("online Yosys large Canvas remains interactive across Shell, views and snap
     const measure = await createMeasurements(page, samples);
     const displayed = rev => page.waitForFunction(rev => {
       const bar = document.querySelector(".live-provider-status");
-      return bar?.getAttribute("aria-busy") === "false" && bar.textContent.includes("displayed rev " + rev);
+      return bar?.getAttribute("aria-busy") === "false" &&
+        bar.querySelector(".live-provider-revision")?.textContent.match(/displayed rev (\d+)\b/)?.[1] === String(rev);
     }, rev);
     const available = rev => page.waitForFunction(rev => document.querySelector(".live-provider-status")?.textContent.includes("revision " + rev + " available"), rev);
     const refresh = async () => {
@@ -164,9 +144,14 @@ test("online Yosys large Canvas remains interactive across Shell, views and snap
     assert.equal(samples.layout, DEFAULT_LAYOUT_PROVIDER_ID);
     evidence.start = { connected: true, displayed: 1 };
 
-    const revisions = [];
+    const revisions = [], passes = [];
     for (const command of ["qa_stage1_hierarchy", "qa_stage2_proc", "qa_stage3_opt", "qa_stage4_techmap", "qa_stage4_abc_clean"]) {
-      const rev = Number(await evaluate("dict get [" + command + "] result sourceRevision", command));
+      const [design, revision, pass] = (await evaluate("set summary [dict get [" + command + "] result]; " +
+        "list [dict get $summary designId] [dict get $summary sourceRevision] [dict get $summary sourcePass]", command)).split(" ");
+      assert.equal(design, "yosys-reference");
+      assert.equal(pass, command.replace(/^qa_stage\d_/, ""));
+      passes.push(pass);
+      const rev = Number(revision);
       assert.equal(rev, revisions.length + 2);
       await available(rev);
       revisions.push(rev);
@@ -181,7 +166,7 @@ test("online Yosys large Canvas remains interactive across Shell, views and snap
     });
     const rawCells = Number(await evaluate("dict get [qa_large_preflight " + wholeNodes + "] cellCount"));
     assert.ok(rawCells > 2000 && wholeNodes > 2000);
-    evidence.synthesis = { revisions, available: 6, displayed: 6, rawCells, wholeNodes, searchFirst: true, backend: "canvas" };
+    evidence.synthesis = { revisions, passes, moduleName, available: 6, displayed: 6, rawCells, wholeNodes, searchFirst: true, backend: "canvas" };
     const gestures = await measure("canvas", () => interact(page, () => sleep(1500)));
     assert.ok(gestures.panMs && gestures.zoomMs, "The initial Whole must support pan and zoom");
     evidence.clicks = await clickGates({ ...driver, page, secret, moduleName });
@@ -189,34 +174,42 @@ test("online Yosys large Canvas remains interactive across Shell, views and snap
     const gate = evidence.clicks[0].gate;
     evidence.path = await verifyShellPath({ page, evaluate, measure, gate });
     await finishScenario({ page, evaluate, measure, gate, evidence, refresh, displayed, available, shell,
-      events: driver.events, stderr: () => stderr });
+      events: driver.events, owners: driver.owners, until, stderr: () => stderr });
     assert.equal(await children(), child);
     await page.close();
     await evaluate("trace remove variable ::yosys_ngb::receipts write RecordReceipt");
     await evaluate("qa_cleanup", "cleanup");
     shell.stdin.end();
     assert.equal(await Promise.race([closed, sleep(5000, undefined, { ref: false })]), 0, "Tcl did not exit cleanly");
+    driver.assertHealthy();
     await assert.rejects(readFile(stateFile), { code: "ENOENT" });
     for (const pid of pids) await assert.rejects(readFile("/proc/" + pid + "/stat"), { code: "ENOENT" });
     evidence.refresh.cleaned = true;
     assert.deepEqual(evidence.pageErrors, []);
-    evidence.metrics = { shellMs: Math.max(...samples.shell.filter(s => s.label !== "wait").map(s => s.ms)),
-      selectionMs: Math.max(...evidence.clicks.map(c => c.ownerMs)), viewMs: Math.max(...samples.views.map(v => v.ms)),
+    const shellMax = label => Math.max(...samples.shell.filter(s => label ? s.label === label : s.label !== "wait").map(s => s.ms));
+    const transitions = samples.views.filter(v => !["canvas", "path-find", "opt-7"].includes(v.label));
+    evidence.metrics = { shellMs: shellMax(), wholeTicketMs: shellMax("whole-ticket"), passTicketMs: shellMax("pass-ticket"),
+      localClockMs: shellMax("local-clock"), selectionMs: Math.max(...evidence.clicks.map(c => c.ownerMs)),
+      viewMs: Math.max(...transitions.map(v => v.ms)),
       frameGapMs: Math.max(...samples.views.map(v => v.frameGapMs)) };
     await writeFile(join(output, "acceptance.json"), JSON.stringify(evidence, null, 2));
     console.log({ output, metrics: evidence.metrics });
   } catch (error) {
-    samples.failure = { operation: "yosys.online", code: "qa.online-failed", error: { name: error.name, message: error.message, stack: error.stack } };
+    samples.failure = sanitizeLogDetails({ operation: error.operation || "yosys.online", code: error.code || "qa.online-failed", error });
     console.log("Failed", output, await page?.locator(".live-provider-status").textContent({timeout: 1000}).catch(() => ""));
     throw error;
   } finally {
-    await browser?.close();
-    if (!shell.stdin.writableEnded) shell.stdin.end();
-    if (shell.exitCode === null && await Promise.race([closed, sleep(5000, undefined, { ref: false })]) === undefined)
-      shell.kill("SIGKILL");
-    await closed;
-    await writeFile(join(output, "samples.json"), JSON.stringify(samples, null, 2).replaceAll(secret, "[redacted]"));
-    await writeFile(join(output, "tcl_stderr.txt"), stderr.replaceAll(secret, "[redacted]"));
-    assert.ok(!stderr.includes(secret), "Shell credential leak");
+    t.signal.removeEventListener("abort", abort);
+    const cleanup = await Promise.allSettled([stopShell(), browser?.close()]);
+    const failed = cleanup.find(result => result.status === "rejected");
+    if (failed) samples.cleanup = sanitizeLogDetails({ operation: "yosys.online.cleanup", code: "qa.cleanup-failed", error: failed.reason });
+    try {
+      await writeFile(join(output, "samples.json"), JSON.stringify(samples, null, 2).replaceAll(secret, "[redacted]"));
+      await writeFile(join(output, "tcl_stderr.txt"), stderr.replaceAll(secret, "[redacted]"));
+      assert.ok(!stderr.includes(secret), "Shell credential leak");
+    } catch (error) {
+      if (!samples.failure && !failed) throw error;
+    }
+    if (!samples.failure && failed) throw failed.reason;
   }
 });

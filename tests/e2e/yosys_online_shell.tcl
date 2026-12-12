@@ -1,5 +1,8 @@
 # Keep the Tcl event loop alive between commands, as in an interactive shell.
 source $::env(NGB_QA_HELPER)
+# Use the test-only audited owner and the real GUI launcher. All Tcl helpers,
+# selection forwarding, transport and synthesis still use the shipped code.
+set ::qa_repo_root $::env(NGB_TEST_ROOT)
 proc Input {} {
     if {[gets stdin line] < 0} {set ::done 1; return}
     lassign $line id hex
@@ -35,7 +38,8 @@ proc RecordEvent {state event} {
 proc RecordReceipt {args} {
     set reply [::yosys_ngb::LastSelectionReceipt $::qa_state_file]
     if {[dict exists $reply result design num_cells]} {
-        puts "QA_OWNER [dict get $reply id] [dict get $reply result design num_cells]"
+        binary scan [encoding convertto utf-8 [dict get $reply result observedSelection]] H* selected
+        puts "QA_OWNER [dict get $reply id] [dict get $reply result design num_cells] $selected"
         flush stdout
     }
 }

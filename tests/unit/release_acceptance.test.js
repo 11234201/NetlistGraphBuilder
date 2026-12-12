@@ -13,20 +13,24 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const commit = "a".repeat(40);
 
 function onlineRun() {
-  const gate = "gate1";
+  const gate = "gate1", moduleName = "core_pipe_large";
   return {
     start: { connected: true, displayed: 1 },
-    synthesis: { revisions: [2, 3, 4, 5, 6], available: 6, displayed: 6, rawCells: 3407, wholeNodes: 3547,
+    synthesis: { revisions: [2, 3, 4, 5, 6], passes: ["hierarchy", "proc", "opt", "techmap", "abc_clean"],
+      moduleName, available: 6, displayed: 6, rawCells: 3407, wholeNodes: 3547,
       searchFirst: true, backend: "canvas" },
-    clicks: [1, 2, 3].map(i => ({ gate: "gate" + i, selected: "gate" + i, requestId: "click" + i, receiptId: "click" + i,
+    clicks: [1, 2, 3].map(i => ({ gate: "gate" + i, selected: "gate" + i, ownerSelected: moduleName + "/gate" + i,
+      requestId: "click" + i, receiptId: "click" + i,
       revision: 6, side: "single", pageId: "p1", cells: 1, tclMs: 120, ownerMs: 130 + i, hoverQuiet: true })),
     path: { gate, root: gate, from: gate, to: "z", length: 3, revision: 6 },
     switches: [1, 2].map(i => ({ views: ["focused", "bits", "buses", "whole"], revision: 6, root: gate,
       requestId: "view" + i, receiptId: "view" + i, clockBeforeCommit: true, overlap: { panMs: 20, zoomMs: i === 1 ? 40 : null, endMs: 500 } })),
     refresh: { before: 6, available: 7, displayed: 7, notificationMs: 45, cleaned: true,
+      pass: { sourcePass: "opt", requestId: "opt-7", receiptId: "opt-7" }, selectionCleared: true,
       overlap: { panMs: 11, zoomMs: 32, endMs: 40 }, refreshInput: { panMs: 80, zoomMs: 100, endMs: 4000 },
-      compare: { moduleName: "core_pipe_large", sideA: 6, sideB: 7, single: 7, staleRejected: true } },
-    metrics: { shellMs: 10, selectionMs: 133, viewMs: 54000, frameGapMs: 2300 }, pageErrors: []
+      compare: { moduleName, sideA: 6, sideB: 7, single: 7, staleRejected: true, rejectedGate: gate } },
+    metrics: { shellMs: 10, wholeTicketMs: 10, passTicketMs: 3, localClockMs: 0.5,
+      selectionMs: 133, viewMs: 54000, frameGapMs: 2300 }, pageErrors: []
   };
 }
 
@@ -79,27 +83,41 @@ test("daily commands stay independent of the two opt-in release entry points", (
   assert.ok(!scripts.pretest && !scripts.posttest);
 });
 
-test("online large checks require six steps, fresh owner receipts, overlapping input and all four measurements", () => {
+test("online large checks require six steps, fresh owner receipts, overlapping input and consistent measurements", () => {
   const id = "yosys_qa_online_large";
   for (const mode of ["yosys", "release"]) assert.equal(requiredChecks(mode)[id], 1);
   assert.deepEqual(browserEvidence(id, [{ ...onlineRun(), localTrace: "private" }]), onlineRun());
+  const edge = validReport();
+  const online = edge.checks[id];
+  online.metrics.viewMs = online.refresh.refreshInput.endMs;
+  // Synthesis is timed separately. The notification and end samples may differ by 1 ms.
+  online.refresh.overlap.endMs = online.metrics.viewMs + 50;
+  online.refresh.notificationMs = online.refresh.overlap.endMs - 1;
+  assert.equal(verify(edge), commit);
   const stale = "backend/online/history-rejected/warning/STALE_REVISION";
   const report = validReport();
   assert.equal(report.checks[id].diagnostics[stale], 1);
   delete report.checks[id].diagnostics[stale];
   assert.throws(() => verify(report), /yosys_qa_online_large diagnostics/);
   for (const mutate of [
+    ...["error", "failure", "failed", "signal", "cancelled", "todo"].map(key => run => run[key] = true),
     ...["start", "synthesis", "clicks", "path", "switches", "refresh"].map(key => run => delete run[key]),
     ...Object.keys(onlineRun().metrics).map(key => run => delete run.metrics[key]),
     run => run.start.displayed = 6,
     run => run.synthesis.revisions[2] = 3,
+    run => run.synthesis.passes[4] = "abc",
+    run => run.synthesis.passes.reverse(),
+    run => delete run.synthesis.moduleName,
     run => run.synthesis.rawCells = 2000,
     run => run.synthesis.wholeNodes = 2000,
     run => run.synthesis.backend = "svg",
     run => run.clicks[1].receiptId = run.clicks[0].requestId,
     run => run.clicks[1].requestId = run.clicks[1].receiptId = run.clicks[0].requestId,
-    run => run.clicks[1].gate = run.clicks[1].selected = run.clicks[0].gate,
+    run => Object.assign(run.clicks[1], { gate: "gate1", selected: "gate1", ownerSelected: run.clicks[0].ownerSelected }),
     run => run.clicks[1].selected = "wrongGate",
+    run => run.clicks[1].ownerSelected = run.clicks[0].ownerSelected,
+    run => run.clicks[1].ownerSelected = "another_core/gate2",
+    run => delete run.clicks[1].ownerSelected,
     run => run.clicks[1].revision = 5,
     run => run.clicks[1].pageId = "p2",
     run => run.clicks[1].side = "A",
@@ -109,23 +127,48 @@ test("online large checks require six steps, fresh owner receipts, overlapping i
     run => run.path.from = "unrelated",
     run => run.path.gate = run.path.root = "other",
     run => run.switches.pop(),
+    run => delete run.switches[0],
     run => run.switches[0].views.reverse(),
     run => run.switches[0].overlap.panMs = null,
     run => run.switches[1].overlap.panMs = 501,
     run => run.switches[1].receiptId = "view1",
     run => run.switches[1].clockBeforeCommit = false,
     run => run.refresh.before = 7,
+    run => run.refresh.pass.sourcePass = "proc",
+    run => run.refresh.pass.receiptId = "other",
+    run => run.refresh.pass.requestId = run.refresh.pass.receiptId = "",
+    run => run.refresh.selectionCleared = false,
+    run => run.refresh.notificationMs = run.refresh.overlap.endMs - 2,
     run => run.refresh.overlap.zoomMs = 40,
     run => delete run.refresh.refreshInput,
+    run => run.refresh.compare.moduleName = "other/core_pipe_large",
+    run => run.refresh.compare.rejectedGate = run.clicks[1].gate,
     run => run.refresh.compare.sideA = 7,
     run => run.refresh.compare.single = 6,
     run => run.refresh.compare.staleRejected = false,
     run => run.refresh.cleaned = false,
     run => run.metrics.viewMs = "0",
     run => run.metrics.viewMs = 0,
+    run => run.metrics.viewMs = run.refresh.refreshInput.endMs - 1,
+    run => run.switches[1].overlap.endMs = run.metrics.viewMs + 1,
+    ...["wholeTicketMs", "passTicketMs", "localClockMs"].flatMap(key => [
+      run => run.metrics[key] = 0,
+      run => run.metrics[key] = run.metrics.shellMs + 1
+    ]),
     run => run.metrics.frameGapMs = -1,
     run => run.metrics.shellMs = Infinity,
     run => run.metrics.selectionMs = 132,
+    run => run.start.error = "late error",
+    run => run.synthesis.localTrace = "private",
+    run => run.clicks[1].leak = true,
+    run => run.path.error = "unexpected",
+    run => run.switches[0].failure = "late failure",
+    run => run.switches[1].overlap.extra = 1,
+    run => run.refresh.failure = "refresh",
+    run => run.refresh.pass.private = "raw reply",
+    run => run.refresh.compare.signal = "SIGTERM",
+    run => run.refresh.refreshInput.debug = "private",
+    run => run.metrics.extra = 100,
     run => run.pageErrors.push("late browser error")
   ]) {
     const changed = validReport();

@@ -23,7 +23,7 @@ export async function verifyShellPath({ page, evaluate, measure, gate }) {
     return nodeId;
   });
 
-  const root = await measure("focus", async () => {
+  await measure("focus", async () => {
     const active = await evaluate(`
       set pathFocus [dict get [gui_focus $pathGate] result]
       if {[dict get $pathFocus mode] ne "focused" || [dict get $pathFocus roots] ne [list $pathId]} {
@@ -32,13 +32,13 @@ export async function verifyShellPath({ page, evaluate, measure, gate }) {
       dict get $pathFocus active`, "focus");
     assert.equal(active, id);
     await ready(page);
-    return evaluate(`
-      set pathRoot [dict get [result inspect show $pathId --tab source] object]
-      if {[dict get $pathRoot sourceRevision] != 6 || [dict get $pathRoot occurrencePath] ne "u_core"} {
-          error "Wrong Focused root source"
-      }
-      dict get $pathRoot name`, "focus-inspect");
   });
+  const root = await evaluate(`
+    set pathRoot [dict get [result inspect show $pathId --tab source] object]
+    if {[dict get $pathRoot sourceRevision] != 6 || [dict get $pathRoot occurrencePath] ne "u_core"} {
+        error "Wrong Focused root source"
+    }
+    dict get $pathRoot name`, "focus-inspect");
   assert.equal(root, gate);
 
   // Select a real adjacent cell from this revision's connectivity. Resolve both
@@ -74,23 +74,23 @@ export async function verifyShellPath({ page, evaluate, measure, gate }) {
     }
     join $pathLabels "\n"`, "path-find")).split("\n"));
   assert.ok(from !== to && [from, to].includes(gate));
-  const length = await measure("path-apply", async () => {
+  await measure("path-apply", async () => {
     const status = await evaluate(`
       set applied [gui_show_path -from [lrange $pair 0 0] -to [lrange $pair 1 1]]
       list [dict get $applied status] [dict get $applied result status]`, "path-apply");
     assert.equal(status, "committed complete");
     await page.locator("#pathReportDialog").waitFor({ state: "visible" });
-    const levels = await evaluate(`
-      foreach section {starts ends} key $pair label $pathLabels {
-          set rows [dict get [result path report $section] entries]
-          set row [lindex $rows 0]
-          if {[llength $rows] != 1 || [dict get $row key] ne $key || [dict get $row name] ne $label ||
-              ![dict get $row reachable] || ![dict get $row visible]} {error "Incorrect path $section"}
-      }
-      dict get $row max`, "path-report");
-    assert.ok(Number.isSafeInteger(Number(levels)) && Number(levels) > 0);
-    return Number(levels);
+    await ready(page);
   });
+  const length = Number(await evaluate(`
+    foreach section {starts ends} key $pair label $pathLabels {
+        set rows [dict get [result path report $section] entries]
+        set row [lindex $rows 0]
+        if {[llength $rows] != 1 || [dict get $row key] ne $key || [dict get $row name] ne $label ||
+            ![dict get $row reachable] || ![dict get $row visible]} {error "Incorrect path $section"}
+    }
+    dict get $row max`, "path-report"));
+  assert.ok(Number.isSafeInteger(length) && length > 0);
 
   await measure("path-clear", async () => {
     await page.locator('#pathReportDialog [data-path-action="close-report"]').click();

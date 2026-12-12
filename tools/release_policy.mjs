@@ -14,7 +14,7 @@ export const workflowLanes = {
 export const selectionHosts = ["node", "python", "native"];
 export const pythonSuites = {
   test_dto_aliases: 4, test_identity_selection: 12, test_trace_projection: 15,
-  test_snapshot_extension: 10, yosys_qa_helpers_e2e: 9
+  test_snapshot_extension: 13, yosys_qa_helpers_e2e: 9
 };
 export const browserSuites = {
   yosys_adapter: 2, yosys_qa_scenario: 2, yosys_workflow_regressions: Object.keys(workflowLanes).length,
@@ -62,42 +62,70 @@ const clean = result => ["error", "failure", "signal", "failed", "cancelled", "t
 
 // Keep the same six observations in the Linux result and the portable receipt.
 // Validate correlation and ordering again on the packaging host.
-export function validateOnlineLarge({ start, synthesis, clicks, path, switches, refresh, metrics, pageErrors }) {
+export function validateOnlineLarge(result) {
+  // Reject terminal failures before browserEvidence projects the portable fields.
+  demand(result && clean(result), "Failed or cancelled online observation");
+  const { start, synthesis, clicks, path, switches, refresh, metrics, pageErrors } = result;
+  // Only these nested fields travel in the portable report. Keep private
+  // traces and raw diagnostics out of every observation, including timings.
+  const fields = (value, keys) => value !== null && typeof value === "object" && !Array.isArray(value) &&
+    exactSet(Object.keys(value), keys);
+  const list = (values, length) => Array.isArray(values) && values.length === length &&
+    Object.keys(values).length === length && !values.includes(undefined);
   const identifier = value => typeof value === "string" && value.trim().length > 0 && value.length <= 1024;
   const elapsed = value => Number.isFinite(value) && value > 0;
-  const sampled = input => elapsed(input?.endMs) && [input.panMs, input.zoomMs].every(ms =>
-    ms === null || elapsed(ms) && ms < input.endMs);
+  const sampled = input => fields(input, ["panMs", "zoomMs", "endMs"]) && elapsed(input.endMs) &&
+    [input.panMs, input.zoomMs].every(ms => ms === null || elapsed(ms) && ms < input.endMs);
   const both = input => sampled(input) && elapsed(input.panMs) && elapsed(input.zoomMs);
-  const sequence = (values, expected) => Array.isArray(values) && values.length === expected.length &&
+  const sequence = (values, expected) => list(values, expected.length) &&
     expected.every((value, i) => value === values[i]);
   const correlated = item => identifier(item.requestId) && item.receiptId === item.requestId;
-  demand(sequence(pageErrors, []) && start?.connected === true && start.displayed === 1,
+  demand(sequence(pageErrors, []) && fields(start, ["connected", "displayed"]) &&
+    start.connected === true && start.displayed === 1,
     "Missing online startup at rev 1 or unexpected page errors");
-  demand(sequence(synthesis?.revisions, [2, 3, 4, 5, 6]) && synthesis.available === 6 && synthesis.displayed === 6 &&
+  demand(fields(synthesis, ["revisions", "passes", "moduleName", "available", "displayed",
+      "rawCells", "wholeNodes", "searchFirst", "backend"]) &&
+    sequence(synthesis.passes, ["hierarchy", "proc", "opt", "techmap", "abc_clean"]) &&
+    sequence(synthesis.revisions, [2, 3, 4, 5, 6]) && synthesis.available === 6 && synthesis.displayed === 6 &&
+    identifier(synthesis.moduleName) && /\bcore_pipe_large\b/.test(synthesis.moduleName) &&
     large(synthesis.rawCells) && large(synthesis.wholeNodes) && synthesis.searchFirst === true && synthesis.backend === "canvas",
     "Incomplete online synthesis or large Canvas render");
-  demand(Array.isArray(clicks) && clicks.length === 3 && clicks.every(click =>
-    identifier(click?.gate) && click.selected === click.gate && click.revision === 6 && click.side === "single" &&
+  demand(list(clicks, 3) && clicks.every(click =>
+    fields(click, ["gate", "selected", "ownerSelected", "requestId", "receiptId", "revision", "side",
+      "pageId", "cells", "tclMs", "ownerMs", "hoverQuiet"]) &&
+    identifier(click.gate) && click.selected === click.gate && click.ownerSelected === synthesis.moduleName + "/" + click.gate &&
+    click.revision === 6 && click.side === "single" &&
     click.pageId === "p1" && click.cells === 1 && click.hoverQuiet === true &&
     correlated(click) && elapsed(click.tclMs) && elapsed(click.ownerMs) && click.tclMs <= click.ownerMs) &&
     new Set(clicks.map(click => click.gate)).size === 3 && new Set(clicks.map(click => click.requestId)).size === 3,
     "Missing, stale or mismatched online selection receipts");
-  demand(path?.revision === 6 && path.gate === path.root && clicks.some(click => click.gate === path.gate) &&
+  demand(fields(path, ["revision", "gate", "root", "from", "to", "length"]) &&
+    path.revision === 6 && path.gate === path.root && clicks.some(click => click.gate === path.gate) &&
     identifier(path.from) && identifier(path.to) && path.from !== path.to && [path.from, path.to].includes(path.gate) &&
     Number.isSafeInteger(path.length) && path.length > 0,
     "Missing Shell focus or path for a clicked gate");
-  demand(Array.isArray(switches) && switches.length === 2 && switches.every(turn => turn?.revision === 6 &&
-    turn.root === path.root && sequence(turn.views, ["focused", "bits", "buses", "whole"]) && correlated(turn) &&
+  demand(list(switches, 2) && switches.every(turn =>
+    fields(turn, ["revision", "views", "root", "requestId", "receiptId", "clockBeforeCommit", "overlap"]) &&
+    turn.revision === 6 && turn.root === path.root && sequence(turn.views, ["focused", "bits", "buses", "whole"]) && correlated(turn) &&
     turn.clockBeforeCommit === true && sampled(turn.overlap)) &&
     switches[0].requestId !== switches[1].requestId && switches.some(turn => both(turn.overlap)),
     "Incomplete online view switches, request correlation or input overlap");
-  const compare = refresh?.compare;
-  demand(refresh?.before === 6 && refresh.available === 7 && refresh.displayed === 7 && both(refresh.overlap) &&
-    sampled(refresh.refreshInput) && (elapsed(refresh.refreshInput.panMs) || elapsed(refresh.refreshInput.zoomMs)) &&
-    elapsed(refresh.notificationMs) && identifier(compare?.moduleName) && /\bcore_pipe_large\b/.test(compare.moduleName) &&
+  const { pass, compare } = refresh ?? {};
+  demand(fields(refresh, ["before", "available", "displayed", "pass", "selectionCleared", "overlap",
+      "refreshInput", "notificationMs", "compare", "cleaned"]) &&
+    fields(pass, ["sourcePass", "requestId", "receiptId"]) && pass.sourcePass === "opt" && correlated(pass) &&
+    refresh.before === 6 && refresh.available === 7 && refresh.displayed === 7 && refresh.selectionCleared === true &&
+    both(refresh.overlap) && elapsed(refresh.notificationMs) && refresh.notificationMs + 1 >= refresh.overlap.endMs &&
+    sampled(refresh.refreshInput) && (elapsed(refresh.refreshInput.panMs) || elapsed(refresh.refreshInput.zoomMs)),
+    "Missing online opt receipt, refresh or interaction overlap");
+  demand(fields(compare, ["moduleName", "sideA", "sideB", "single", "staleRejected", "rejectedGate"]) &&
+    compare.moduleName === synthesis.moduleName && compare.rejectedGate === path.gate &&
     compare.sideA === 6 && compare.sideB === 7 && compare.single === 7 && compare.staleRejected === true && refresh.cleaned === true,
-    "Incomplete online optimization overlap, refresh, Compare or cleanup");
-  demand(["shellMs", "selectionMs", "viewMs", "frameGapMs"].every(key => elapsed(metrics?.[key])) &&
+    "Incomplete online Compare or cleanup");
+  const shellTimings = ["wholeTicketMs", "passTicketMs", "localClockMs"];
+  demand(fields(metrics, ["shellMs", "selectionMs", "viewMs", "frameGapMs", ...shellTimings]) &&
+    Object.values(metrics).every(elapsed) && shellTimings.every(key => metrics[key] <= metrics.shellMs) &&
+    switches.every(turn => turn.overlap.endMs <= metrics.viewMs) && refresh.refreshInput.endMs <= metrics.viewMs &&
     metrics.selectionMs === Math.max(...clicks.map(click => click.ownerMs)), "Incomplete or inconsistent online timing metrics");
 }
 

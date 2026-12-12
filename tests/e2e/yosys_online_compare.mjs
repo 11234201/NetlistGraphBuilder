@@ -23,10 +23,11 @@ async function readScope(evaluate, side, revision) {
   return { documentId, moduleName, revision: Number(sourceRevision) };
 }
 
-async function rejectHistoricalSelection({ evaluate, gate, shell, stderr, events }, historical) {
+async function rejectHistoricalSelection({ evaluate, gate, shell, stderr, events, refreshIndex }, historical) {
   diagnosticStep(shell, "history-rejected");
   try {
     const index = events.length;
+    assert.ok(events.slice(refreshIndex).every(e => e.cleared), "Unexpected selection during refresh or Compare startup");
     const selection = await evaluate(String.raw`
       set gate [encoding convertfrom utf-8 [binary format H* ${Buffer.from(gate).toString("hex")}]]
       set obj [dict get [result --side A selection set $gate] selection]
@@ -38,6 +39,8 @@ async function rejectHistoricalSelection({ evaluate, gate, shell, stderr, events
       const event = events.slice(index).find(e => e.side === "A" && e.pageId === "p1" && e.gate === gate && e.revision === 6);
       if (!event) { await sleep(30); continue; }
       const { requestId } = event;
+      assert.deepEqual([event.root, event.path, event.moduleName, event.kind, event.localId],
+        ["soc_opt_demo", "u_core", historical.moduleName, "cell", gate]);
       assert.match(requestId, /^shell-selection-\d+-\d+$/);
       const receipt = await evaluate(`
         set r [::yosys_ngb::LastSelectionReceipt $::qa_state_file]
@@ -57,7 +60,7 @@ async function rejectHistoricalSelection({ evaluate, gate, shell, stderr, events
             [historical.documentId, historical.moduleName, "soc_opt_demo", ["u_core"]]);
           assert.equal(d.error.name, "ProviderError");
           assert.ok(d.error.stack);
-          return;
+          return event;
         }
       }
       await sleep(30);
@@ -94,7 +97,7 @@ export async function verifySnapshotCompare(options) {
   assert.equal(a.moduleName, live.moduleName);
   assert.equal(b.moduleName, live.moduleName);
   assert.equal(new Set([a.documentId, b.documentId, live.documentId]).size, 3);
-  await rejectHistoricalSelection(options, a);
+  const rejected = await rejectHistoricalSelection(options, a);
   assert.equal(await evaluate("dict get [result --side B selection get] selection"), "");
   await measure("single", async () => {
     await page.locator('#compareButton[aria-pressed="true"]').click();
@@ -107,5 +110,8 @@ export async function verifySnapshotCompare(options) {
   const single = await readScope(evaluate, "", 7);
   assert.deepEqual(single, live);
   assert.equal(await liveSelection(), before, "Side A selection must not replace the live Single selection");
-  return { moduleName: live.moduleName, sideA: a.revision, sideB: b.revision, single: single.revision, staleRejected: true };
+  assert.deepEqual(options.events.slice(options.refreshIndex).filter(e => !e.cleared), [rejected],
+    "Only the deliberately rejected historical selection may be forwarded");
+  return { moduleName: live.moduleName, sideA: a.revision, sideB: b.revision, single: single.revision,
+    staleRejected: true, rejectedGate: rejected.gate };
 }

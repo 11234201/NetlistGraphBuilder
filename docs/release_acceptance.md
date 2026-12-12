@@ -66,7 +66,9 @@ npm run test:mapped-cases
 
 大图在线场景要求单个模块原始单元和 Whole 可见节点均超过 2,000。两次切回 Whole 都要在任务提交前从同一个 Tcl 解释器拿到本地命令结果。综合期间和至少一轮回切期间，旧画布必须各自响应平移和缩放，刷新期间也要观测到旧图响应。Compare 中故意点选 A 侧历史版本，后端必须且只能出现一次对应的 `STALE_REVISION` 警告，B 侧与返回的 Single 均须保持新版。
 
-查看 `report.json` 的 `checks.yosys_qa_online_large`。六步证据分别为 `start`、`synthesis`、`clicks`、`path`、`switches`、`refresh`。`metrics` 记录 Shell 命令、点选到 Yosys 回执、画面操作和帧间隔的最大毫秒数。首轮不设机器相关的性能红线，缺测、超时、回执错配、无交互重叠或未清理仍会失败。同目录 `yosys_qa_online_large/run-*/samples.json` 可按操作区分异步票据、显式等待、RPC、Worker 和主线程长任务，`acceptance.json` 保存本次成功场景的断言结果。
+查看 `report.json` 的 `checks.yosys_qa_online_large`。六步证据分别为 `start`、`synthesis`、`clicks`、`path`、`switches`、`refresh`。逐版核对 Yosys 实际执行的 pass。每次点选都用测试专用的只读 `select -list` 核对运行中 Yosys 实际选中的模块和门。刷新前等待本次选区回执，刷新后核对 Shell 与画布都已清空旧选区，随后只允许转发一次用于验证拒绝的 A 侧历史选区。
+
+`metrics` 记录 Shell 命令、点选到 Yosys 回执、画面切换和帧间隔的最大毫秒数。另列异步 Whole、综合票据与本地命令的 `wholeTicketMs`、`passTicketMs`、`localClockMs`。切换耗时不计入手势采样等待、路径查询或综合时间。首轮不设机器相关的性能红线，缺测、超时、回执错配、无交互重叠或未清理仍会失败。同目录 `yosys_qa_online_large/run-*/samples.json` 可按操作区分异步票据、显式等待、RPC、Worker 和主线程长任务，`acceptance.json` 保存本次成功场景的断言结果。
 
 时序数据来自[测试夹具](../examples/yosys_adapter/qa_scenario/README.md)，比较优化前 −0.42 ns 与优化后 +0.08 ns。Yosys 负责真实综合，WNS 使用预制报告。`live_provider` 另用可控的 Provider 验证旧时序失效和显式刷新。
 
