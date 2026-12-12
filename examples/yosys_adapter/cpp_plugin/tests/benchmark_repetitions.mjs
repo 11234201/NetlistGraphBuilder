@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../../../..", import.meta.url));
@@ -23,7 +23,80 @@ async function digest(path) {
 }
 const nearestRank = (values, percentile) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * percentile) - 1];
 
-export function validateBenchmarkReport(report) {
+function validateProcessTree(sample, lane, stage, coordinatorPid) {
+  const label = `${stage}.${lane}`;
+  assert.ok(sample && Array.isArray(sample.processes) && sample.processes.length > 0, `${label} requires raw process samples`);
+  assert.ok(Number.isSafeInteger(sample.totalRssKiB) && sample.totalRssKiB > 0, `${label} total RSS must be a positive safe integer`);
+  const processes = new Map();
+  let total = 0;
+  for (const process of sample.processes) {
+    assert.ok(process && typeof process === "object" && !Array.isArray(process), `${label} process row is invalid`);
+    assert.ok(Number.isSafeInteger(process.pid) && process.pid > 0, `${label} process PID is invalid`);
+    assert.ok(Number.isSafeInteger(process.parentPid) && process.parentPid >= 0 && process.parentPid !== process.pid,
+      `${label} process parent PID is invalid`);
+    assert.ok(!processes.has(process.pid), `${label} repeats a process PID`);
+    assert.ok(typeof process.command === "string" && process.command.trim().length > 0, `${label} process command is missing`);
+    assert.ok(Number.isSafeInteger(process.rssKiB) && process.rssKiB >= 0, `${label} process RSS is invalid`);
+    processes.set(process.pid, process);
+    total += process.rssKiB;
+    assert.ok(Number.isSafeInteger(total), `${label} process RSS sum exceeds safe integer bounds`);
+  }
+  assert.equal(sample.totalRssKiB, total, `${label} total RSS must equal the complete raw process sum`);
+  const roots = [...processes.values()].filter(process => !processes.has(process.parentPid));
+  assert.equal(roots.length, 1, `${label} must contain one complete owned process tree`);
+  const rootProcess = roots[0];
+  assert.ok(rootProcess.parentPid > 0 && rootProcess.rssKiB > 0, `${label} provider root must be live and owned`);
+  if (coordinatorPid !== undefined) assert.equal(rootProcess.parentPid, coordinatorPid, `${label} root does not belong to this benchmark process`);
+  const children = new Map();
+  for (const process of processes.values()) {
+    if (!children.has(process.parentPid)) children.set(process.parentPid, []);
+    children.get(process.parentPid).push(process.pid);
+  }
+  const reached = new Set(), pending = [rootProcess.pid];
+  while (pending.length) {
+    const pid = pending.pop();
+    assert.ok(!reached.has(pid), `${label} process tree contains a cycle`);
+    reached.add(pid);
+    pending.push(...(children.get(pid) || []));
+  }
+  assert.equal(reached.size, processes.size, `${label} process samples contain disconnected or cyclic members`);
+  return { processes, rootProcess, total };
+}
+
+// ps comm truncates Linux executable names to TASK_COMM_LEN - 1 bytes.
+const commandName = path => Buffer.from(basename(path)).subarray(0, 15).toString("utf8");
+
+function validateMemorySamples(report, coordinatorPid, pythonBinary) {
+  if (coordinatorPid !== undefined) assert.ok(Number.isSafeInteger(coordinatorPid) && coordinatorPid > 0, "Benchmark coordinator PID is invalid");
+  assert.ok(typeof report.binary === "string" && report.binary.length > 0, "The sampled Yosys binary is missing");
+  const yosysCommand = commandName(report.binary);
+  let previous;
+  const rssTargets = {};
+  for (const stage of ["rssAfterWarmup", "rssAfterPublication"]) {
+    const cpp = validateProcessTree(report[stage]?.cpp, "cpp", stage, coordinatorPid);
+    const python = validateProcessTree(report[stage]?.python, "python", stage, coordinatorPid);
+    assert.equal(cpp.rootProcess.command, yosysCommand, `${stage} C++ tree must contain the actual Yosys host root`);
+    assert.equal(python.rootProcess.command, commandName(pythonBinary), `${stage} Python tree must contain the actual interpreter root`);
+    assert.equal(cpp.rootProcess.parentPid, python.rootProcess.parentPid, `${stage} providers must belong to the same benchmark process`);
+    assert.ok([...python.processes.keys()].every(pid => !cpp.processes.has(pid)), `${stage} provider process trees must not overlap`);
+    const yosysChildren = [...python.processes.values()].filter(process => process.parentPid === python.rootProcess.pid &&
+      process.command === yosysCommand && process.rssKiB > 0);
+    assert.equal(yosysChildren.length, 1, `${stage} Python RSS must include its live persistent Yosys child`);
+    const identity = { cppPid: cpp.rootProcess.pid, pythonPid: python.rootProcess.pid, yosysPid: yosysChildren[0].pid,
+      coordinatorPid: cpp.rootProcess.parentPid };
+    if (previous) assert.deepEqual(identity, previous, "Both RSS samples must retain the same provider roots and persistent Yosys child");
+    previous = identity;
+    rssTargets[stage] = { cppTotalRssKiB: cpp.total, pythonTotalRssKiB: python.total, meetsStrictTarget: cpp.total < python.total };
+  }
+  return { rssTargets, meetsRssTarget: Object.values(rssTargets).every(sample => sample.meetsStrictTarget) };
+}
+
+export function isBenchmarkBatchSuccessful(rounds) {
+  return Array.isArray(rounds) && rounds.length === requiredRounds && Array.from(rounds).every((row, index) =>
+    row && row.round === index + 1 && row.meetsStrictTarget === true && row.meetsRssTarget === true);
+}
+
+export function validateBenchmarkReport(report, { coordinatorPid, pythonBinary = "python3" } = {}) {
   assert.equal(report.status, "measured", "The original benchmark must finish successfully");
   assert.equal(report.count, 1024); assert.equal(report.iterations, 20);
   assert.equal(report.percentileMethod, "nearest-rank");
@@ -31,27 +104,32 @@ export function validateBenchmarkReport(report) {
   assert.equal(report.retention.cpp, 16); assert.equal(report.retention.python, 16);
   assert.equal(report.retention.cppByteBudget, 1073741824);
   assert.ok(Number.isSafeInteger(report.canonicalPayloadBytes) && report.canonicalPayloadBytes > 0);
+  assert.ok(Array.isArray(report.shutdown) && report.shutdown.length === 2, "Both providers must report exactly one shutdown");
   for (const lane of ["cpp", "python"]) {
     for (const category of ["queryMs", "publishMs"]) {
       const samples = report.samples[lane][category];
-      assert.equal(samples.length, 20, "Every raw sample is retained");
-      assert.ok(samples.every(value => Number.isFinite(value) && value > 0));
+      assert.ok(Array.isArray(samples) && samples.length === 20, "Every raw sample is retained");
+      for (const value of samples) assert.ok(Number.isFinite(value) && value > 0);
       assert.equal(report.metrics[lane][category].p50, nearestRank(samples, .5));
       assert.equal(report.metrics[lane][category].p95, nearestRank(samples, .95));
     }
     assert.ok(Number.isSafeInteger(report.metrics[lane].payloadBytes) && report.metrics[lane].payloadBytes > 0);
-    const shutdown = report.shutdown.find(row => row.lane === lane);
+    const shutdown = report.shutdown.find(row => row?.lane === lane);
+    assert.ok(shutdown, `Missing ${lane} shutdown`);
     assert.equal(shutdown.status, "fulfilled"); assert.equal(shutdown.code, 0); assert.equal(shutdown.signal, null);
-    assert.ok(report.rssAfterWarmup[lane].totalRssKiB > 0 && report.rssAfterPublication[lane].totalRssKiB > 0);
   }
-  assert.ok(report.rssAfterWarmup.python.processes.length >= 2, "Python RSS includes its persistent Yosys child");
-  assert.ok(report.loadSamples.length >= 4 && report.loadSamples.every(row => row.loadAverage.length === 3));
+  const memory = validateMemorySamples(report, coordinatorPid, pythonBinary);
+  assert.ok(Array.isArray(report.loadSamples) && report.loadSamples.length >= 4);
+  for (const row of report.loadSamples) {
+    assert.ok(Array.isArray(row?.loadAverage) && row.loadAverage.length === 3);
+    for (const value of row.loadAverage) assert.ok(Number.isFinite(value) && value >= 0);
+  }
   const cpp = report.metrics.cpp.queryMs.p50, python = report.metrics.python.queryMs.p50;
   const reduction = 1 - cpp / python;
   assert.equal(report.queryLatencyReduction, reduction);
   // The user's follow-up requires strictly greater than 50% in every round.
   // Do not average rounds or use the benchmark's rounded display to pass.
-  return { cppP50Ms: cpp, pythonP50Ms: python, reduction, meetsStrictTarget: cpp < python * .5 };
+  return { cppP50Ms: cpp, pythonP50Ms: python, reduction, meetsStrictTarget: cpp < python * .5, ...memory };
 }
 
 function executeRound(directory, round) {
@@ -87,7 +165,7 @@ function executeRound(directory, round) {
         await writeFile(join(directory, `round-${round}.stdout.log`), redact(stdout));
         await writeFile(join(directory, `round-${round}.stderr.log`), redact(stderr));
       } catch (error) { failure ||= error; }
-      resolve({ code, signal, forced, stdout, failure });
+      resolve({ code, signal, forced, stdout, failure, coordinatorPid: child.pid });
     });
   });
 }
@@ -107,8 +185,9 @@ export async function runBenchmarkRepetitions() {
     for (const [path, expected] of Object.entries(baselineSha256)) assert.equal(await digest(join(root, path)), expected, "Python baseline changed during this batch");
   };
   const report = { status: "running", startedAt: new Date().toISOString(), requiredRounds,
-    criterion: "All five consecutive complete rounds must have C++ query p50 < Python query p50 * 0.5; no retry or filtered sample",
-    command: [process.execPath, benchmark], binary: process.env.NGB_YOSYS_BINARY || "yosys", plugin, ...fingerprints, rounds: [] };
+    criterion: "All five consecutive complete rounds must have C++ query p50 < Python query p50 * 0.5 and process-tree total RSS strictly C++ < Python after both warmup and publication; no retry or filtered sample",
+    command: [process.execPath, benchmark], binary: process.env.NGB_YOSYS_BINARY || "yosys",
+    pythonBinary: process.env.NGB_PYTHON || "python3", plugin, ...fingerprints, rounds: [] };
   const save = () => writeFile(join(directory, "acceptance.json"), JSON.stringify(report, null, 2));
   let failure;
   try {
@@ -120,7 +199,8 @@ export async function runBenchmarkRepetitions() {
       await verifyInputs();
       const execution = await executeRound(directory, round);
       const row = { round: index, startedAt, finishedAt: new Date().toISOString(), exitCode: execution.code,
-        signal: execution.signal, forced: execution.forced, stdoutLog: `round-${round}.stdout.log`, stderrLog: `round-${round}.stderr.log` };
+        signal: execution.signal, forced: execution.forced, coordinatorPid: execution.coordinatorPid,
+        stdoutLog: `round-${round}.stdout.log`, stderrLog: `round-${round}.stderr.log` };
       report.rounds.push(row);
       if (execution.failure) throw execution.failure;
       const records = execution.stdout.split("\n").flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } })
@@ -131,19 +211,26 @@ export async function runBenchmarkRepetitions() {
       assert.ok(inside && !inside.startsWith("..") && !isAbsolute(inside), "Benchmark evidence must stay inside the project output directory");
       const artifact = join(resultDirectory, "benchmark.json");
       assert.ok((await stat(artifact)).size <= 2 * 1024 * 1024, "Benchmark report exceeds its read budget");
+      // Keep the original artifact identity even if JSON/schema/RSS validation
+      // rejects it. A failed gate must retain the evidence that caused failure.
+      Object.assign(row, { originalReport: artifact, originalReportSha256: await digest(artifact) });
       const original = JSON.parse(await readFile(artifact, "utf8"));
-      Object.assign(row, validateBenchmarkReport(original), { originalReport: artifact, originalReportSha256: await digest(artifact),
+      Object.assign(row, {
         inputSha256: await digest(join(resultDirectory, "input.v")), canonicalPayloadBytes: original.canonicalPayloadBytes,
         metrics: original.metrics, loadSamples: original.loadSamples, rssAfterWarmup: original.rssAfterWarmup, rssAfterPublication: original.rssAfterPublication });
+      assert.equal(original.binary, report.binary, "Unexpected Yosys binary in the original benchmark");
+      assert.equal(await realpath(original.plugin), plugin, "Unexpected plugin in the original benchmark");
+      Object.assign(row, validateBenchmarkReport(original, { coordinatorPid: execution.coordinatorPid, pythonBinary: report.pythonBinary }));
       const payload = JSON.stringify([row.inputSha256, row.canonicalPayloadBytes, row.metrics.cpp.payloadBytes, row.metrics.python.payloadBytes]);
       if (fixedPayload === undefined) fixedPayload = payload; else assert.equal(payload, fixedPayload, "Input or payload size changed between consecutive rounds");
       await verifyInputs();
       await save();
       console.log(JSON.stringify({ event: "benchmark-round-completed", round: index, cppP50Ms: row.cppP50Ms,
-        pythonP50Ms: row.pythonP50Ms, reduction: row.reduction, meetsStrictTarget: row.meetsStrictTarget }));
+        pythonP50Ms: row.pythonP50Ms, reduction: row.reduction, meetsStrictTarget: row.meetsStrictTarget,
+        rssTargets: row.rssTargets, meetsRssTarget: row.meetsRssTarget }));
     }
-    report.status = report.rounds.every(row => row.meetsStrictTarget) ? "passed" : "failed";
-    if (report.status !== "passed") failure = new Error("At least one of the five consecutive rounds did not exceed 50% query p50 reduction");
+    report.status = isBenchmarkBatchSuccessful(report.rounds) ? "passed" : "failed";
+    if (report.status !== "passed") failure = new Error("At least one of the five consecutive rounds failed the strict query p50 or warmup/publication RSS target");
   } catch (error) {
     failure = error; report.status = "failed";
   } finally {
@@ -152,7 +239,8 @@ export async function runBenchmarkRepetitions() {
       error: { name: failure.name, message: redact(failure.message), stack: redact(failure.stack) } };
     await save();
     console.log(JSON.stringify({ event: "benchmark-five-round-acceptance", status: report.status, directory,
-      reductions: report.rounds.map(row => row.reduction), completedRounds: report.rounds.filter(row => row.originalReport).length }));
+      reductions: report.rounds.map(row => row.reduction), rssTargets: report.rounds.map(row => row.rssTargets),
+      completedRounds: report.rounds.filter(row => row.meetsStrictTarget !== undefined && row.meetsRssTarget !== undefined).length }));
   }
   if (failure) throw failure;
   return report;
