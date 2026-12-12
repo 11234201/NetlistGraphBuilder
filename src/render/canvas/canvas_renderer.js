@@ -2,7 +2,7 @@ import { getSceneSpatialIndex } from "../scene_spatial_index.js";
 import { getCanvasDetailLevel } from "./canvas_scene_painter.js";
 
 const LARGE_PAINT_THRESHOLD = 6000;
-const FRAME_BUDGET_MS = 10;
+const FRAME_BUDGET_MS = 8;
 const OVERVIEW_CHUNK_SIZE = 256;
 const DETAIL_CHUNK_SIZE = 24;
 const VIEWPORT_MARGIN_PIXELS = 32;
@@ -24,10 +24,25 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
     let nextNode = 0;
     let nextWire = 0;
 
+    function current() {
+      if (epoch !== paintEpoch) return false;
+      if (view.isCurrent()) return true;
+      view.onPaintCancelled?.();
+      return false;
+    }
+
+    function report() {
+      if (!view.onProgress) return;
+      try {
+        view.onProgress({ phase: "render.canvas", detail: "Rendering Canvas",
+          completed: nextWire + nextNode, total: nodeCount + wireCount });
+      } catch { /* Progress must not interrupt a scheduled paint. */ }
+    }
+
     function schedule(callback) {
       pendingFrame = requestFrame(() => {
         pendingFrame = null;
-        if (epoch !== paintEpoch || !view.isCurrent()) return;
+        if (!current()) return;
         try { callback(); } catch (error) { onError(error); }
       });
     }
@@ -44,6 +59,8 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
       wireIndexes = visible.wireIndexes;
       nodeCount = nodeIndexes?.length ?? scene.nodes.length;
       wireCount = wireIndexes?.length ?? scene.wireItems.length;
+      report();
+      if (!current()) return;
       detail = getCanvasDetailLevel(projection.scale);
       applySceneTransform(context, view);
       if (scene.background?.length) painter.drawBackground(context, scene.background);
@@ -51,7 +68,7 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
     }
 
     function batch() {
-      const sliced = nodeCount + wireCount > LARGE_PAINT_THRESHOLD;
+      const sliced = view.initial || nodeCount + wireCount > LARGE_PAINT_THRESHOLD;
       const deadline = now() + FRAME_BUDGET_MS;
       const chunk = detail === "overview" ? OVERVIEW_CHUNK_SIZE : DETAIL_CHUNK_SIZE;
       const compare = view.compare;
@@ -66,7 +83,7 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
           }
         }
         nextWire = end;
-        if (sliced && now() >= deadline) { schedule(batch); return; }
+        if (sliced && now() >= deadline && nextWire + nextNode < wireCount + nodeCount) return yieldPaint();
       }
       while (nextNode < nodeCount) {
         const end = Math.min(nextNode + chunk, nodeCount);
@@ -75,9 +92,15 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
           const kind = compare?.unmatchedNodeIds.has(node.id) ? "unmatched" : compare?.matchedNodeIds.has(node.id) ? "matched" : null;
           painter.drawNode(context, node, detail, kind, compare?.mappingKinds?.get(node.id));
         }
-        if (sliced && now() >= deadline) { schedule(batch); return; }
+        if (sliced && now() >= deadline && nextNode < nodeCount) return yieldPaint();
       }
-      onPaint(view, nodeCount, wireCount, detail);
+      report();
+      if (current()) onPaint(view, nodeCount, wireCount, detail);
+    }
+
+    function yieldPaint() {
+      report();
+      if (current()) schedule(batch);
     }
 
     schedule(start);

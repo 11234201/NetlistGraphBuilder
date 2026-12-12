@@ -1,29 +1,27 @@
 import { readWorkbenchViewContext } from "./workbench_view_context.js";
 import { createWorkbenchElements } from "../ui/workbench_elements.js";
 import { createWorkbenchControllers, createViewSessionBridges } from "./workbench_controllers.js";
-import { DEFAULT_LAYOUT_POLICY } from "../layout/layoutPolicy.js";
-import { createRenderGeneration } from "../render/renderGeneration.js";
-
-
+import { SEARCH_FIRST_NODE_THRESHOLD } from "../domains/netlist/netlist_graph_projection.js";
+import { createBrowserWorkspace } from "./browser_workspace.js";
 import { createWorkbenchLibraries } from "./workbench_libraries.js";
 import { bindWorkbenchInput } from "./workbench_input_bindings.js";
 import { createRemoteNetlistContext } from "./remote_netlist_context.js";
 
 import { bindWorkbenchEvents } from "./workbench_event_bindings.js";
 import { createWorkbenchUi, createWorkbenchProcessLog } from "./workbench_ui_bootstrap.js";
-import { createDefaultDomainRegistry } from "../bootstrap/default_domains.js";
 import { createCanvasControls } from "./workbench_canvas_controls.js";
 
 import { createBrowserDownload } from "../platform/browser_download.js";
 import { createAppState, hasLoadedDesignSource } from "./appState.js";
+import { DEFAULT_LAYOUT_POLICY } from "../layout/layoutPolicy.js";
 import { createSessionSnapshot } from "./sessionState.js";
 import { initializeWorkbench } from "./workbench_startup.js";
-import { createWorkspaceServices } from "./workspace_services.js";
-import { createWorkbenchCommandRouter } from "./workbench_command_router.js";
 import { createDomainWorkbench } from "./domain_workbench.js";
 
-const domainRouter = createWorkbenchCommandRouter();
 const state = createAppState(DEFAULT_LAYOUT_POLICY);
+const { domainRouter, domainRegistry, netlistFeature, activity, renderGeneration,
+  documents, viewSessions, workspaceJobs, workspaceExecution, importRequests
+} = createBrowserWorkspace((...args) => logProcess(...args));
 const {
   initializeApplication,
   createRemoteNavigation, runPathCommand, runNetlistAnalysisCommand, runRemoteDesign, compareSettings,
@@ -210,7 +208,7 @@ const {
   cssEscape,
   clamp,
   round
-} = createWorkbenchControllers({ state, getElements: () => elements, routeAction: domainRouter.route, services: {
+} = createWorkbenchControllers({ state, activity, getElements: () => elements, routeAction: domainRouter.route, services: {
   refreshWorkbenchContext: () => workbenchUi.refresh(),
   get SEARCH_FIRST_NODE_THRESHOLD() { return SEARCH_FIRST_NODE_THRESHOLD; },
   get applyCompareHighlights() { return applyCompareHighlights; },
@@ -310,12 +308,7 @@ const {
 } });
 
 const browserDownload = createBrowserDownload();
-const domainRegistry = createDefaultDomainRegistry();
-const netlistFeature = domainRegistry.require("netlist");
-const { documents, viewSessions, workspaceJobs, workspaceExecution, importRequests } = createWorkspaceServices();
-const renderGeneration = createRenderGeneration();
 const { singleViewSession, compareViewSessions } = createViewSessionBridges(state, viewSessions, noteViewCommandDispatch);
-const SEARCH_FIRST_NODE_THRESHOLD = 500;
 
 const elements = createWorkbenchElements(document);
 const domainWorkbench = createDomainWorkbench({ document, windowTarget: window, registry: domainRegistry,
@@ -374,7 +367,7 @@ const { handleSearchInput, clearSearch } = bindWorkbenchEvents({
     onChange: (search) => { state.searchQuery = search.searchQuery; } }
 });
 const workbenchUi = createWorkbenchUi({
-  document, windowTarget: window, singleViewSession, compareViewSessions,
+  document, windowTarget: window, activity, singleViewSession, compareViewSessions,
   applyTransform, applyCompareTransforms, closeLog: () => processLogController.toggle(false),
   subscribe: (listener) => viewSessions.subscribe(listener),
   domainViewport: domainWorkbench.viewport,

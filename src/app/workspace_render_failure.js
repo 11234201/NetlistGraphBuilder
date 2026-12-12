@@ -5,6 +5,8 @@ export function presentationFailureContext(options, state, provider) {
   const { jobContext, jobContexts, requestId, side, presentationCandidate } = options;
   return {
     provider, requestId, side,
+    ...(options.workspaceActivity && { activityId: options.workspaceActivity.activityId,
+      phase: options.workspaceActivity.read().phase, recovery: "retained-previous-view" }),
     view: state.compare.active ? "compare" : "single",
     ...(state.compare.active ? { leftModule: state.compare.leftModuleName, rightModule: state.compare.rightModuleName }
       : { moduleName: state.currentModule?.name }),

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Worker as NodeWorker } from "node:worker_threads";
 import { executeNativeLayout } from "../../src/layout/native_layout_execution.js";
+import { createLayoutProgress } from "../../src/layout/anchor_layered/progress.js";
 
 function workerStub() {
   return { terminated: false, postMessage(value) { this.request = value; }, terminate() { this.terminated = true; } };
@@ -16,6 +17,68 @@ test("native worker cancellation terminates computation without accepting a late
   await assert.rejects(pending, { name: "AbortError" });
   assert.equal(worker.terminated, true);
   assert.equal(worker.onmessage, null);
+});
+
+test("native progress contains component counts and throttles repeated stages across many small components", () => {
+  const updates = [];
+  let time = 0;
+  const report = createLayoutProgress((event) => updates.push(event), 200, { now: () => time });
+  for (; time < 101; time++) {
+    for (let stage = 0; stage <= 5; stage++) report(stage, time);
+  }
+  assert.equal(updates.length, 12);
+  assert.deepEqual(updates.at(-1), {
+    phase: "layout.routing", stage: "P5", componentIndex: 101, componentCount: 200,
+    completed: 100, total: 200, detail: "Routing · 101 / 200 components"
+  });
+});
+
+test("in-process cancellation from progress interrupts before the next research checkpoint", async () => {
+  const controller = new AbortController();
+  const checkpoints = [];
+  const input = { nodes: [{ id: "a", width: 20, height: 20, ports: [] }], edges: [] };
+  await assert.rejects(executeNativeLayout(input, {
+    signal: controller.signal,
+    onPhase: graph => checkpoints.push(graph.phase),
+    onProgress: ({ stage }) => { if (stage === "P1") controller.abort(); }
+  }), { name: "AbortError" });
+  assert.deepEqual(checkpoints, ["p0"]);
+});
+
+test("progress callbacks see only summaries after the P0 snapshot and preserve onPhase observations", async () => {
+  const input = { nodes: ["x", "y"].map(id => ({ id, width: 20, height: 20, ports: [] })), edges: [] };
+  const expected = [], actual = [];
+  const baseline = await executeNativeLayout(input, { onPhase: (graph, id) => expected.push([graph.phase, id]) });
+  const result = await executeNativeLayout(input, {
+    onPhase: (graph, id) => actual.push([graph.phase, id]),
+    onProgress: () => { input.nodes.length = 0; }
+  });
+  assert.equal(input.nodes.length, 0);
+  assert.deepEqual(actual, expected);
+  assert.deepEqual(result, baseline);
+});
+
+test("native progress cannot settle the job, escape cancellation or obscure a worker failure", async () => {
+  for (const cancel of [true, false]) {
+    const worker = workerStub();
+    const controller = new AbortController();
+    let updates = 0;
+    const pending = executeNativeLayout({}, { signal: controller.signal, onProgress() {
+      updates++;
+      throw new Error("broken progress sink");
+    } }, () => worker);
+    assert.equal(worker.request.options.onProgress, undefined);
+    const receive = worker.onmessage;
+    const progress = { data: { progress: { phase: "layout.placement" } } };
+    receive(progress);
+    assert.equal(worker.terminated, false);
+    if (cancel) controller.abort();
+    else receive({ data: { error: { name: "Error", message: "failed", stack: "original-stack" } } });
+    await assert.rejects(pending, cancel ? { name: "AbortError" } : { stack: "original-stack" });
+    receive(progress);
+    assert.equal(updates, 1);
+    assert.equal(worker.terminated, true);
+  }
 });
 
 test("native workers release resources on success, phase errors and transport failure", async () => {
@@ -68,6 +131,16 @@ test("offline worker entry returns the same AnchorLayered geometry across the st
   ], edges: [{ id: "e", sourcePortId: "out", targetPortId: "in", physicalNetId: "n" }] };
   const expected = await executeNativeLayout(input, { profile: "anchor" }, null);
   assert.deepEqual(await executeNativeLayout(input, { profile: "anchor" }, factory), expected);
+  for (const backend of [factory, null]) {
+    const events = [];
+    const result = await executeNativeLayout(input, { profile: "anchor", onProgress(progress) {
+      events.push(progress);
+      return Promise.reject(new Error("broken asynchronous observer"));
+    } }, backend);
+    assert.deepEqual(result, expected);
+    assert.deepEqual(events.map(event => event.stage), ["P0", "P1", "P2", "P3", "P4", "P5"]);
+    assert.ok(events.every(event => event.componentCount === 1 && event.componentIndex === 1 && !event.nodes));
+  }
   await assert.rejects(executeNativeLayout({ nodes: [], edges: input.edges }, { profile: "anchor" }, factory),
     (error) => error.name === "AnchorLayeredPhaseError" && !!error.diagnostic && /anchor_layered\//.test(error.stack));
 });
@@ -90,7 +163,7 @@ test("worker failure transport retains error chains and bounds arbitrary thrown 
       return true;
     });
   }
-  for (const data of [undefined, null, {}, { error: null }]) {
+  for (const data of [undefined, null, {}, { error: null }, { progress: { phase: null } }]) {
     const worker = workerStub();
     const pending = executeNativeLayout({}, {}, () => worker);
     worker.onmessage({ data });

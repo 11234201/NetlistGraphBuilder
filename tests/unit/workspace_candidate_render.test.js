@@ -1,6 +1,69 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { prepareWorkspaceCandidate } from "../../src/app/workspace_candidate_render.js";
+import { createWorkspacePresentation } from "../../src/app/workspace_presentation.js";
+import { createWorkspaceSvgDom } from "../helpers/workspace_svg_dom.js";
+
+function detachedPanes(t) {
+  const callbacks = new Map(), dom = createWorkspaceSvgDom(), progress = [], errors = [];
+  let nextId = 0;
+  const previous = { requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame };
+  globalThis.requestAnimationFrame = callback => { callbacks.set(++nextId, callback); return nextId; };
+  globalThis.cancelAnimationFrame = id => callbacks.delete(id);
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  });
+  const sides = ["left", "right"].map(side => {
+    const target = dom.createMount();
+    target.replaceChildren({ side });
+    const scene = { kind: "svg-scene.v1", bounds: dom.rect, edgeCount: 0, nodeCount: 400,
+      readEdges: () => [], readNodes: () => [] };
+    return { target, workspace: { graph: { nodes: [], edges: [] }, scene } };
+  });
+  const presentation = createWorkspacePresentation({ readPreference: () => "svg",
+    readViewportData: () => ({ context: {} }) });
+  return { sides, callbacks, progress, errors, start: options =>
+    presentation.stage(sides, () => true, (error, index) => errors.push({ error, index }),
+      { onProgress(value) { progress.push(value); throw new Error("Broken progress listener"); }, ...options }),
+    flush() {
+      for (const [id, callback] of [...callbacks]) {
+        callbacks.delete(id);
+        callback();
+      }
+    } };
+}
+
+for (const key of ["signal", "renderSignal"]) test(`paired detached SVG reports progress and wakes both pending frames on ${key}`, async t => {
+  const h = detachedPanes(t), controller = new AbortController();
+  const pending = h.start({ [key]: controller.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.callbacks.size, 2);
+  h.flush();
+  assert.deepEqual(h.progress.map(p => [p.side, p.phase, p.completed, p.total]),
+    [["left", "render.svg", 0, 400], ["right", "render.svg", 0, 400],
+      ["left", "render.svg", 120, 400], ["right", "render.svg", 120, 400]]);
+  controller.abort();
+  assert.equal(h.callbacks.size, 0);
+  assert.equal(await pending, null);
+  assert.deepEqual(h.errors, []);
+  assert.deepEqual(h.sides.map(s => s.target.firstElementChild.side), ["left", "right"]);
+});
+
+test("failure in a detached SVG cancels a paused sibling and preserves the failing side and exception", async t => {
+  const h = detachedPanes(t);
+  const failure = new Error("Invalid symbol", { cause: new Error("Missing geometry") });
+  h.sides[1].workspace.scene.readNodes = () => { throw failure; };
+  const pending = h.start({});
+  await new Promise(resolve => setImmediate(resolve));
+  h.flush();
+  await assert.rejects(pending, error => error === failure);
+  assert.equal(h.callbacks.size, 0);
+  assert.deepEqual(h.errors, [{ error: failure, index: 1 }]);
+  assert.deepEqual(h.sides.map(s => s.target.firstElementChild.side), ["left", "right"]);
+});
 
 function fixture({ failureAt = null } = {}) {
   const events = [], errors = [], cameras = ["old-left", "old-right"];

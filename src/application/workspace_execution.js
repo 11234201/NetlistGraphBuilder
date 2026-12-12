@@ -2,7 +2,7 @@
 // and presentation callbacks; this boundary owns sync/async and stale commits.
 export function createWorkspaceExecution({ jobs, artifacts }) {
   return Object.freeze({
-    execute({ provider, tasks, signal, preparePresentation, onStarted = () => {}, onCommit, onError, onSettled = () => {} }) {
+    execute({ provider, tasks, signal, preparePresentation, onProgress, onStarted = () => {}, onCommit, onError, onSettled = () => {} }) {
       const executions = [];
       let active = true;
       const cancel = () => {
@@ -53,6 +53,11 @@ export function createWorkspaceExecution({ jobs, artifacts }) {
           const session = task.beginComputation();
           const previousArtifact = preparePresentation ? artifacts?.get(session.sessionId, task.kind)?.value : null;
           const request = { sessionId: session.sessionId, kind: task.kind,
+            onProgress(value, context) {
+              if (!active || signal?.aborted) return;
+              try { onProgress?.(task.side ? { ...value, side: task.side } : value, context); }
+              catch { /* A progress observer cannot fail a layout. */ }
+            },
             run: (context) => task.run(context, previousArtifact), prepareOnly: Boolean(preparePresentation) };
           const execution = asynchronous ? jobs.start(request) : jobs.runSync(request);
           executions.push(execution);

@@ -14,10 +14,11 @@ import { createCellRecognitionReporter } from "./cell_recognition_log.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { legacyJoinPlacementForSession } from "./legacy_join_placement.js";
 import { reportProviderWorkspaceFailure } from "./provider_workspace_failure.js";
+import { trackWorkspace } from "./workspace_activity.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createWorkspaceRenderController({ state, elements, services, mounted, presentation }) {
+export function createWorkspaceRenderController({ state, elements, services, mounted, presentation, activity }) {
   const reportTiming = createTimingMatchReporter();
   const reportCells = createCellRecognitionReporter();
   const log = (...entry) => writeProcessLogSafely(services.logProcess, ...entry);
@@ -25,6 +26,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     if (options.signal?.aborted) { options.onCancelled?.(); return; }
     cancelCanvasGestures(elements.mount);
     options = services.bindViewHistoryCallbacks(options);
+    options = trackWorkspace(activity, options, state);
     const candidate = options.presentationCandidate;
     const navigation = options.navigationCandidate;
     const staged = candidate || options.commitPath || navigation || presentation?.isMounted?.(elements.mount, state.graph);
@@ -71,11 +73,12 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     let jobContext;
     services.workspaceExecution.execute({
       provider: layoutProvider,
+      onProgress: options.onProgress,
       signal: options.signal,
       preparePresentation: (staged || presentation) && (([result]) => (presentation?.stage || prepareWorkspaceCandidate)(
         [{ target: elements.mount, workspace: result.artifact.value }],
         () => isCurrentSingleRequest() && (!options.commitPath || options.pathCurrent()), undefined,
-        { signal: options.signal, renderSignal: request.signal, allowProgressiveSvg: !staged,
+        { signal: options.signal, renderSignal: request.signal, allowProgressiveSvg: !staged, onProgress: options.onProgress,
           context: { requestId, jobId: jobContext?.jobId } })),
       tasks: [{
         beginComputation: () => services.singleViewSession.beginComputation(),
@@ -86,7 +89,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
             candidate.presentationPolicy, workspaceOptions.onSceneFailure);
           if (refreshed) return refreshed;
           const input = navigation ? navigation.prepareInput(workspaceOptions, buildModuleFullGraph) : workspaceOptions;
-          const workspace = buildModuleWorkspace({ ...input, signal: context.signal, jobId: context.jobId });
+          const workspace = buildModuleWorkspace({ ...input, signal: context.signal, jobId: context.jobId, onProgress: context.reportProgress });
           if (!options.prepareWorkspace) return workspace;
           const prepare = value => options.prepareWorkspace(value, workspaceOptions.presentationPolicy);
           return isPromise(workspace) ? workspace.then(prepare) : prepare(workspace);
@@ -146,7 +149,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
     services.renderStats();
     services.renderDiagnostics();
     const renderRequest = services.renderGeneration.current();
-    renderGraphMount(elements.mount, graph, { scene, alreadyMounted: options.alreadyMounted, signal: options.signal }).then((result) => {
+    renderGraphMount(elements.mount, graph, { scene, alreadyMounted: options.alreadyMounted, signal: options.signal, onProgress: options.onProgress }).then((result) => {
       if (result?.cancelled || options.signal?.aborted || !renderRequest.isCurrent() || state.compare.active) {
         options.onCancelled?.(); return;
       }
@@ -222,7 +225,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
           services.setStatus(`Rendering ${rendered}/${total}…`);
           log("debug", "render", `Rendering ${rendered}/${total}`, { rendered, total }, { progressKey: "svg-batch" });
         }
-        renderOptions.onProgress?.(progress);
+        renderOptions.onProgress?.({ ...progress, detail: "Rendering SVG", completed: rendered });
       }
     }).then((result) => {
       if (!isCurrent()) return { ...result, cancelled: true };
@@ -298,8 +301,8 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       ...context, requestId: options.requestId,
       documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
       outcome: nextProviderId ? "fallback" : "failed",
-      ...(candidate && presentationFailureContext(options, state, failedProvider.id)) };
-    if (candidate && nextProviderId) details.outcome = "fallback";
+      ...((candidate || options.workspaceActivity) && presentationFailureContext(options, state, failedProvider.id)) };
+    if (nextProviderId) details.outcome = "fallback";
     if (!nextProviderId) {
       log("error", "layout", `${failedProvider.label} failed; no fallback remains: ${reason}`, details);
       services.setStatus(`Layout failed: ${reason}`);

@@ -13,7 +13,7 @@ function fixture() {
     readViewportData: target => ({ transform: { x: 25, y: -7, scale: 1.25 }, isDisplayed: true,
       context: { documentId: "doc", documentRevision: 1, unitId: "top", sessionId: "compare:" + target.side } }),
     createCanvasHost(options) {
-      const host = { backend: "canvas", disposed: false, inspect: () => ({}), hitTest: () => null,
+      const host = { backend: "canvas", disposed: false, inspect: () => ({}), hitTest: () => null, lose: options.onContextLost,
         dispose() { this.disposed = true; } }; h.hosts.push(host); options.onPaintComplete(); return host;
     }, logProcess() {}, onBackendReplacement() {}
   });
@@ -21,6 +21,21 @@ function fixture() {
     scene: { readDisplayScene: () => ({ kind: "display-scene.v1" }) } } }));
   return h;
 }
+
+test("Canvas context loss after detached paint still aborts the pair before replacement", async () => {
+  const h = fixture(), old = h.sides();
+  const initial = await h.presentation.stage(old, () => true);
+  assert.equal(initial.install(), true);
+  const elements = h.targets.map(target => target.firstElementChild);
+  const failure = new Error("Context lost before commit");
+  const candidate = await h.presentation.stage(h.sides(), () => true, (error, index) => h.errors.push({ error, index }));
+  h.hosts[2].lose(failure);
+  assert.throws(() => candidate.install(), error => error === failure);
+  assert.deepEqual(h.errors, [{ error: failure, index: 0 }]);
+  assert.deepEqual(h.hosts.map(host => host.disposed), [false, false, true, true]);
+  assert.deepEqual(h.targets.map(target => target.firstElementChild), elements);
+  for (const target of h.targets) h.presentation.release(target);
+});
 
 test("a failed second state commit rolls both panes back with their original hosts, DOM, metadata and graph identities", async () => {
   const h = fixture(), old = h.sides();

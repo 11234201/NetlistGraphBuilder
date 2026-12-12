@@ -9,26 +9,49 @@ export function renderSearchFirstPlaceholder(mount, graph) {
 
 // Keep the original DOM nodes (and their listeners) until every side has
 // transferred successfully. An interrupted Compare never exposes a mixed pair.
-export async function prepareWorkspaceCandidate(sides, isCurrent, onMountError = () => {}, { prepare = prepareSvgWorkspace } = {}) {
-  const results = await Promise.allSettled(sides.map(async (side, index) => {
-    try {
-      const presentation = await prepare(side, isCurrent);
-      return presentation && { target: side.target, presentation, index };
-    } catch (error) {
-      onMountError(error, index);
-      throw error;
-    }
-  }));
+export async function prepareWorkspaceCandidate(sides, isCurrent, onMountError = () => {},
+  { prepare = prepareSvgWorkspace, signal, renderSignal, onProgress } = {}) {
+  // Stop the other pane immediately if either detached render fails. It may
+  // be waiting for a frame in a background tab with no running animation clock.
+  const pending = new AbortController();
+  const inputs = new Set([signal, renderSignal].filter(Boolean));
+  const current = () => !pending.signal.aborted && !signal?.aborted && !renderSignal?.aborted && isCurrent();
+  const abort = () => pending.abort();
+  if (!current()) return null;
+  for (const input of inputs) input.addEventListener("abort", abort, { once: true });
+  let results;
+  try {
+    results = await Promise.allSettled(sides.map(async (side, index) => {
+      if (!current()) return null;
+      const sideId = side.side || side.context?.side || (sides.length === 2 ? ["left", "right"][index] : undefined);
+      const report = progress => {
+        if (!onProgress || !current()) return;
+        try { onProgress(sideId ? { ...progress, side: sideId } : progress); } catch { /* Advisory only. */ }
+      };
+      try {
+        const presentation = await prepare(side, current, { signal: pending.signal, onProgress: report });
+        if (!presentation) abort();
+        return presentation && { target: side.target, presentation, index };
+      } catch (error) {
+        if (!current()) return null;
+        abort();
+        try { onMountError(error, index); } catch { /* Preserve the original render failure. */ }
+        throw error;
+      }
+    }));
+  } finally {
+    for (const input of inputs) input.removeEventListener("abort", abort);
+  }
   const mounts = results.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
   const discard = () => { for (const { presentation } of mounts) presentation.discard?.(); };
   const failed = results.find(result => result.status === "rejected");
-  if (failed || !isCurrent() || mounts.length < sides.length) {
+  if (failed || !current() || mounts.length < sides.length) {
     discard();
     if (failed) throw failed.reason;
     return null;
   }
   return { discard, install() {
-    if (!isCurrent()) { discard(); return false; }
+    if (!current()) { discard(); return false; }
     const installed = [];
     let activeIndex;
     try {
@@ -50,17 +73,19 @@ export async function prepareWorkspaceCandidate(sides, isCurrent, onMountError =
       }
       for (const { target, previous } of installed.reverse()) target.replaceChildren(...previous);
       discard();
-      onMountError(error, activeIndex);
+      try { onMountError(error, activeIndex); } catch { /* Preserve the original mount failure. */ }
       throw error;
     }
   } };
 }
 
-export async function prepareSvgWorkspace({ target, workspace }, isCurrent) {
+export async function prepareSvgWorkspace({ target, workspace }, isCurrent, { signal, onProgress } = {}) {
   const prepared = target.ownerDocument.createElement("div");
   if (workspace.graph?.view?.mode === "search-first") renderSearchFirstPlaceholder(prepared, workspace.graph);
   else {
-    const result = await renderSvgSceneIntoMount(prepared, workspace.scene, { isCurrent });
+    const result = await renderSvgSceneIntoMount(prepared, workspace.scene, { isCurrent, signal,
+      onProgress: ({ rendered, total }) => onProgress?.({ phase: "render.svg", detail: "Rendering SVG", completed: rendered, total })
+    });
     if (result.cancelled) return null;
   }
   return { nodes: [...prepared.childNodes] };

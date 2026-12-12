@@ -1,5 +1,6 @@
 import { layoutGraph } from "./anchor_layered/index.js";
 import { checkCancelled } from "./anchor_layered/protocol.js";
+import { notifyLayoutProgress } from "./anchor_layered/progress.js";
 
 import { restoreWorkerError } from "../foundation/worker_error.js";
 
@@ -36,8 +37,10 @@ export function executeNativeLayout(input, options = {}, workerFactory = default
       options.signal?.addEventListener("abort", abort, { once: true });
       if (options.signal?.aborted) { abort(); return; }
       worker.onmessage = ({ data }) => {
+        if (settled) return;
         if (data?.error && typeof data.error.message === "string") finish(reject, restoreWorkerError(data.error));
         else if (data?.result && typeof data.result === "object") finish(resolve, data.result);
+        else if (typeof data?.progress?.phase === "string") notifyLayoutProgress(options.onProgress, data.progress);
         else finish(reject, new Error("Invalid native layout worker response"));
       };
       worker.onerror = (event) => {
@@ -46,8 +49,8 @@ export function executeNativeLayout(input, options = {}, workerFactory = default
         finish(reject, error);
       };
       worker.onmessageerror = () => finish(reject, new Error("Invalid native layout worker response"));
-      const { signal, onPhase, yieldControl, ...parameters } = options;
-      worker.postMessage({ input, options: parameters });
+      const { signal, onPhase, onProgress, yieldControl, ...parameters } = options;
+      worker.postMessage({ input, options: parameters, reportProgress: typeof onProgress === "function" });
     } catch (error) { finish(reject, error); }
   });
 }

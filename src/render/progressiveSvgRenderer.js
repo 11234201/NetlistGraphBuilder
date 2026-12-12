@@ -6,20 +6,29 @@ const TARGET_SLICE_MS = 8;
 const MAX_BATCH_SIZE = 1024;
 const VISIBLE_BATCH_INTERVAL_MS = 200;
 const MAX_BUFFERED_ITEMS = MAX_BATCH_SIZE * 4;
-const activeRenderIds = new WeakMap();
+const activeRenders = new WeakMap();
 
 export function cancelSchematicRender(mount) {
-  activeRenderIds.delete(mount);
+  activeRenders.get(mount)?.cancel?.();
+  activeRenders.delete(mount);
 }
 
 export function renderSvgSceneIntoMount(mount, scene, options = {}) {
-  const renderId = Symbol("schematic-render");
-  if (options.isCurrent?.() === false) {
+  const render = {};
+  const { signal } = options;
+  if (signal?.aborted || options.isCurrent?.() === false) {
     return Promise.resolve({ progressive: false, cancelled: true });
   }
-  activeRenderIds.set(mount, renderId);
-  const isCurrent = () => activeRenderIds.get(mount) === renderId && options.isCurrent?.() !== false;
-  const release = () => { if (activeRenderIds.get(mount) === renderId) activeRenderIds.delete(mount); };
+  cancelSchematicRender(mount);
+  activeRenders.set(mount, render);
+  const isCurrent = () => activeRenders.get(mount) === render && !signal?.aborted && options.isCurrent?.() !== false;
+  const release = () => {
+    if (render.cancel) signal?.removeEventListener("abort", render.cancel);
+    if (activeRenders.get(mount) === render) activeRenders.delete(mount);
+  };
+  const report = (phase, rendered) => {
+    try { options.onProgress?.({ phase, rendered, total }); } catch { /* Progress is advisory. */ }
+  };
   let plan;
   try {
     plan = createProgressiveSvgSceneRenderPlan(scene);
@@ -36,7 +45,7 @@ export function renderSvgSceneIntoMount(mount, scene, options = {}) {
       return Promise.resolve({ progressive: false, cancelled: true });
     }
     mount.innerHTML = html;
-    options.onProgress?.({ phase: "complete", rendered: total, total });
+    report("complete", total);
     return Promise.resolve().then(() => {
       const cancelled = !isCurrent();
       release();
@@ -55,8 +64,14 @@ export function renderSvgSceneIntoMount(mount, scene, options = {}) {
   const visibleStride = Math.max(DEFAULT_BATCH_SIZE, Math.min(MAX_BATCH_SIZE * 2, Math.ceil(total / 16)));
   const edgeWriter = createBatchWriter(edgeGroup, adaptive);
   const nodeWriter = createBatchWriter(nodeGroup, adaptive);
-  options.onProgress?.({ phase: "render", rendered: 0, total });
   return new Promise((resolve, reject) => {
+    let cancelFrame;
+    render.cancel = () => {
+      release();
+      cancelFrame?.();
+      resolve({ progressive: true, cancelled: true });
+    };
+    signal?.addEventListener("abort", render.cancel, { once: true });
     let edgeIndex = 0;
     let nodeIndex = 0;
     let nextCommitTime = 0;
@@ -92,11 +107,12 @@ export function renderSvgSceneIntoMount(mount, scene, options = {}) {
             (started >= nextCommitTime && pendingCount >= visibleStride)) {
           edgeWriter.commit();
           nodeWriter.commit();
-          options.onProgress?.({ phase: "render", rendered, total });
+          report("render", rendered);
           nextCommitTime = performance.now() + VISIBLE_BATCH_INTERVAL_MS;
           lastVisibleCount = rendered;
         }
         if (rendered < total) {
+          if (!isCurrent()) return render.cancel();
           // Cap both scripting time and the number of new SVG items. Avoid a
           // paint after every tiny slice when materializing tens of thousands.
           if (adaptive) {
@@ -105,8 +121,7 @@ export function renderSvgSceneIntoMount(mount, scene, options = {}) {
           }
           // Decode the next slice as a separate task. Only a visible commit
           // dirties the existing SVG, so paint can reuse the previous frame.
-          if (edgeWriter.buffered) setTimeout(renderBatch, 0);
-          else scheduleFrame(renderBatch);
+          cancelFrame = scheduleFrame(renderBatch, edgeWriter.buffered);
         } else {
           const cancelled = !isCurrent();
           release();
@@ -117,7 +132,14 @@ export function renderSvgSceneIntoMount(mount, scene, options = {}) {
         reject(error);
       }
     };
-    scheduleFrame(renderBatch);
+    try {
+      report("render", 0);
+      if (!isCurrent()) return render.cancel();
+      cancelFrame = scheduleFrame(renderBatch);
+    } catch (error) {
+      release();
+      reject(error);
+    }
   });
 }
 
@@ -136,9 +158,13 @@ function createBatchWriter(group, buffer) {
   };
 }
 
-function scheduleFrame(callback) {
-  if (typeof requestAnimationFrame === "function") requestAnimationFrame(callback);
-  else setTimeout(callback, 0);
+function scheduleFrame(callback, separateTask = false) {
+  if (!separateTask && typeof requestAnimationFrame === "function") {
+    const handle = requestAnimationFrame(callback);
+    return () => globalThis.cancelAnimationFrame?.(handle);
+  }
+  const handle = setTimeout(callback, 0);
+  return () => clearTimeout(handle);
 }
 
 function normalizePositiveInteger(value, fallback) {

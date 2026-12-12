@@ -1,5 +1,13 @@
 import { cancelSchematicRender } from "../render/progressiveSvgRenderer.js";
 
+export function mountCompareGraphs(elements, compare, renderGraphMount, options) {
+  return Promise.all(["left", "right"].map(side =>
+    renderGraphMount(side === "left" ? elements.leftMount : elements.rightMount, compare.graphs[side], {
+      scene: compare.scenes[side], alreadyMounted: options.alreadyMounted, signal: options.signal,
+      onProgress: progress => options.onProgress?.({ ...progress, side })
+    })));
+}
+
 // Request-local cancellation owns resource release and whether an incomplete
 // first drawing can be cleared. A committed pair remains visible until install.
 export function createCompareRenderLifecycle({ staged, signal, request, layoutController,

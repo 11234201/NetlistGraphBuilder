@@ -22,6 +22,12 @@ export function createWorkbenchContextController({ document, windowTarget, readC
     get("workspaceTitle").title = title;
     const mode = (view, path) => modeName(view) + (path ? " · Show Path" : "");
     text("workspaceMode", compare ? `A: ${mode(context.leftMode, context.leftPath)} · B: ${mode(context.rightMode, context.rightPath)}` : mode(context.viewMode, context.pathEnabled));
+    const whole = get("wholeViewButton");
+    const label = wholeViewLabel(context);
+    if (whole.title !== label) {
+      whole.title = label;
+      whole.setAttribute("aria-label", label);
+    }
     const focused = get("focusedViewButton").classList.contains("is-active");
     if (!focused && get("focusedToolbar").contains(document.activeElement)) get("wholeViewButton").focus();
     get("focusedToolbar").hidden = !focused;
@@ -108,4 +114,11 @@ export function createWorkbenchContextController({ document, windowTarget, readC
       for (const remove of removers) remove();
     }
   });
+}
+
+export function wholeViewLabel({ wholeNodeCount, wholeNodeThreshold, compareActive }) {
+  const title = compareActive ? "Whole modules" : "Whole module";
+  if (!(wholeNodeCount > wholeNodeThreshold)) return title;
+  const count = wholeNodeCount < 1000 ? wholeNodeCount : `${Number((wholeNodeCount / 1000).toFixed(1))}k`;
+  return `${title} (~${count} nodes)`;
 }

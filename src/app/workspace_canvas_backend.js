@@ -140,7 +140,7 @@ export function createWorkspaceCanvasBackend({ createHost, readPreference, logPr
         onContextLost: error => onCanvasFailure(error, "render.canvas-context-lost"),
         onError: error => onCanvasFailure(error, "render.canvas-paint-failed"),
         initialTransform: options.transform, isCurrent,
-        onPaintComplete: ready,
+        onPaintComplete: ready, onPaintCancelled: abort, onProgress: options.onProgress,
         onWarning(error, details) {
           if (primitiveWarned || !isMountCurrent()) return;
           primitiveWarned = true;
@@ -163,6 +163,9 @@ export function createWorkspaceCanvasBackend({ createHost, readPreference, logPr
       }
       return {
         nodes: [wrapper],
+        // A faster pane can lose its context while its peer is still drawing.
+        // Reject the pair before changing either live mount.
+        preflight() { if (lost) throw lost; },
         activate() {
           if (state !== "prepared") return;
           previous = suspend(target);

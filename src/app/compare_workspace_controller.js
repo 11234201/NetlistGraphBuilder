@@ -14,13 +14,14 @@ import { createTimingMatchReporter } from "./timing_match_log.js";
 import { createCellRecognitionReporter } from "./cell_recognition_log.js";
 import { comparePresentationPolicy } from "./netlist_presentation_scope.js";
 import { prepareComparePinHierarchy } from "./compare_pin_hierarchy.js";
-import { createCompareRenderLifecycle } from "./compare_render_lifecycle.js";
+import { createCompareRenderLifecycle, mountCompareGraphs } from "./compare_render_lifecycle.js";
 import { legacyJoinPlacementForSession } from "./legacy_join_placement.js";
 import { createCompareWorkspaceSources } from "./compare_workspace_sources.js";
+import { trackWorkspace } from "./workspace_activity.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCompareWorkspaceController({ state, elements, services, presentation: workspacePresentation,
+export function createCompareWorkspaceController({ state, elements, services, activity, presentation: workspacePresentation,
   readCompareSource = () => ({ document: state.document, modules: state.design?.modules || [], sourceIdentity: state.sourceIdentity }),
   analyzeCompare, onCompareCommitted = () => {}, onExit = () => {},
   readWorkspaceIdentity = providerId => createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), providerId) }) {
@@ -162,6 +163,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
     const leftModule = navigation?.side === "left" ? navigation.module : getCompareModule("left");
     const rightModule = navigation?.side === "right" ? navigation.module : getCompareModule("right");
     if (!leftModule || !rightModule) { options.onCancelled?.(); return; }
+    options = trackWorkspace(activity, options, state, true);
     cancelCanvasGestures(elements.mount);
     state.compare.layoutAbortController?.abort();
     const layoutController = new AbortController();
@@ -280,6 +282,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
         workspaceInput: prepared.workspaceInputs[side],
         signal: layoutController.signal,
         sideSignal: context.signal,
+        onProgress: context.reportProgress,
         jobId: context.jobId,
         onSceneFailure: error => recordSceneFailure(side, error)
       });
@@ -299,20 +302,21 @@ export function createCompareWorkspaceController({ state, elements, services, pr
       };
       services.workspaceExecution.execute({
         provider: compareLayoutProvider,
+        onProgress: options.onProgress,
         signal: options.signal,
         preparePresentation: (staged || workspacePresentation) && ((results) => {
           pinStep?.confirm(results);
           return (workspacePresentation?.stage || prepareWorkspaceCandidate)(
             sides.flatMap((side, index) => (pinStep && side !== pinStep.side) || overviewStep.retained.has(side) ? [] : [
-              { target: side === "left" ? elements.leftMount : elements.rightMount, workspace: results[index].artifact.value,
+              { side, target: side === "left" ? elements.leftMount : elements.rightMount, workspace: results[index].artifact.value,
                 context: { jobId: jobContexts[side]?.jobId } }]),
             () => isCurrent() && (!options.commitPath || options.pathCurrent()),
             (error, index) => failedSides.set(error, { side: pinStep?.side || overview?.sides[index] || sides[index] }),
-            { signal: options.signal, renderSignal: request.signal, allowProgressiveSvg: !staged, context: { requestId } });
+            { signal: options.signal, renderSignal: request.signal, allowProgressiveSvg: !staged, onProgress: options.onProgress, context: { requestId } });
         }),
         tasks: sides.map((side) => ({
           beginComputation: () => services.compareViewSessions.beginComputation(side),
-          kind: `compare-${side}-workspace`,
+          side, kind: `compare-${side}-workspace`,
           run: (context, previousArtifact) => {
             jobContexts[side] = context;
             return pinStep?.retain(side, state.compare) || overviewStep.retained.get(side) ||
@@ -356,10 +360,7 @@ export function createCompareWorkspaceController({ state, elements, services, pr
     updateCompareSideStatus("left", leftModule, "ready");
     updateCompareSideStatus("right", rightModule, "ready");
     renderCompareOutputOptions(leftModule, rightModule);
-    Promise.all([
-      services.renderGraphMount(elements.leftMount, state.compare.graphs.left, { scene: state.compare.scenes.left, alreadyMounted: options.alreadyMounted, signal: options.signal }),
-      services.renderGraphMount(elements.rightMount, state.compare.graphs.right, { scene: state.compare.scenes.right, alreadyMounted: options.alreadyMounted, signal: options.signal })
-    ]).then((results) => {
+    mountCompareGraphs(elements, state.compare, services.renderGraphMount, options).then((results) => {
       if (options.signal?.aborted || !renderRequest.isCurrent() || (options.workspaceIdentity && !state.compare.active)) {
         options.onCancelled?.(); return;
       }

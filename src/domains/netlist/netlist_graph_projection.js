@@ -131,13 +131,15 @@ function terminalKey(nodeId, pin) {
   return JSON.stringify([nodeId, pin]);
 }
 
-export function shouldUseSearchFirst(value, threshold = 500) {
+export const SEARCH_FIRST_NODE_THRESHOLD = 500;
+
+export function shouldUseSearchFirst(value, threshold = SEARCH_FIRST_NODE_THRESHOLD) {
   const count = Array.isArray(value?.nodes) ? value.nodes.length : Array.isArray(value?.cells) ? value.cells.length : 0;
-  const limit = Number.isFinite(Number(threshold)) ? Math.max(1, Math.floor(Number(threshold))) : 500;
+  const limit = Number.isFinite(Number(threshold)) ? Math.max(1, Math.floor(Number(threshold))) : SEARCH_FIRST_NODE_THRESHOLD;
   return count > limit;
 }
 
-export function resolveCellConfigRefreshView({ module, fullGraph, selectedNodeId, viewMode, focusedRootNodeIds, coneRootNodeId }, threshold = 500) {
+export function resolveCellConfigRefreshView({ module, fullGraph, selectedNodeId, viewMode, focusedRootNodeIds, coneRootNodeId }, threshold = SEARCH_FIRST_NODE_THRESHOLD) {
   if (!shouldUseSearchFirst(module, threshold)) return { viewMode: normalizeViewMode(viewMode), coneRootNodeId: null };
   const selected = fullGraph?.nodes?.find((node) => node.id === selectedNodeId);
   if (selected?.kind === "cell") {

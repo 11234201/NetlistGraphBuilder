@@ -207,6 +207,7 @@ export function buildCompareSideWorkspace(options = {}) {
       legacyJoinPlacement: options.legacyJoinPlacements?.[side] === true,
       showPath: options.showPath?.[side],
       signal: activeSignal,
+      onProgress: options.onProgress,
       jobId: options.jobId,
       onSceneFailure: options.onSceneFailure
     });

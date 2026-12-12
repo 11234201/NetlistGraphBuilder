@@ -153,6 +153,41 @@ test("Canvas uses SVG coordinates, three DPR-scaled layers, and restores a dragg
   assert.ok(env.canvases.every(canvas => canvas.width === 0 && canvas.height === 0));
 });
 
+test("only initial Canvas paint reports visible-item progress, even with a faulty subscriber", () => {
+  const env = browser(), progress = [], failures = [];
+  const host = createCanvasViewportHost({ ...env, displayScene: displayScene(7000),
+    onProgress(value) { progress.push(value); throw new Error("Broken subscriber"); },
+    onError: error => failures.push(error) });
+  env.flushOne();
+  assert.deepEqual(progress[0], { phase: "render.canvas", detail: "Rendering Canvas", completed: 0, total: 7000 });
+  assert.ok(progress.at(-1).completed > 0 && progress.at(-1).completed < 7000);
+  env.flush();
+  assert.equal(progress.at(-1).completed, 7000);
+  assert.ok(progress.every((item, index) => !index || item.completed > progress[index - 1].completed));
+  const count = progress.length;
+  host.setTransform({ x: -5, y: 0, scale: 1 });
+  env.flush();
+  assert.equal(progress.length, count);
+  assert.deepEqual(failures, []);
+  host.dispose();
+});
+
+test("a stale first Canvas paint settles without scheduling more frames", () => {
+  const env = browser(), progress = [];
+  let current = true, cancelled = 0, complete = 0;
+  const host = createCanvasViewportHost({ ...env, displayScene: displayScene(7000),
+    isCurrent: () => current, onProgress: item => progress.push(item),
+    onPaintCancelled() { cancelled++; }, onPaintComplete() { complete++; } });
+  env.flushOne();
+  current = false;
+  const count = progress.length;
+  env.flush();
+  assert.equal(progress.length, count);
+  assert.equal(cancelled, 1);
+  assert.equal(complete, 0);
+  host.dispose();
+});
+
 test("large Canvas paints cancel obsolete slices and retain the prior bitmap during a gesture", () => {
   const env = browser();
   const complete = [];

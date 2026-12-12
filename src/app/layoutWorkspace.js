@@ -26,6 +26,7 @@ export function layoutWorkspaceGraphAutomatically(graph, options) {
   const layoutResult = layout(graph, {
     layoutPolicy: options.layoutPolicy,
     signal: options.signal,
+    onProgress: options.onProgress,
     jobId: options.jobId
   });
   const finalize = (providerGraph) => {

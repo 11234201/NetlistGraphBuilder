@@ -87,8 +87,8 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
     };
   }
 
-  async function prepareSvg(side, isCurrent, camera = prepareViewport(side.target, side.workspace)) {
-    const presentation = await prepareSvgWorkspace(side, isCurrent);
+  async function prepareSvg(side, isCurrent, render, camera = prepareViewport(side.target, side.workspace)) {
+    const presentation = await prepareSvgWorkspace(side, isCurrent, render);
     let suspended, previous, restoreMetadata, activated = false;
     return presentation && { ...presentation, preflight: () => camera?.preflight(),
       commit: () => camera?.commit(),
@@ -113,7 +113,7 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
   function stage(sides, isCurrent, onError, options = {}) {
     if (!options.commitState && options.allowProgressiveSvg && sides.every(({ target, workspace }) =>
       !hasMounted(target) && !canvas.hasCanvas(target) && !canvas.usesCanvas(workspace, options.preference))) return {};
-    return prepareWorkspaceCandidate(sides, isCurrent, onError, { prepare: async (side, isCurrent) => {
+    return prepareWorkspaceCandidate(sides, isCurrent, onError, { ...options, prepare: async (side, isCurrent, render) => {
       const transactional = prepared => {
         if (!prepared || !options.commitState) return prepared;
         let rollbackState;
@@ -132,7 +132,7 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
         const presentation = await prepareWorkspaceCandidate([side], stillMounted, undefined, { prepare: prepareSvg });
         if (presentation?.install()) onBackendReplacement(target);
       };
-      const prepared = await canvas.prepare(target, workspace, { ...options, isCurrent, fallback,
+      const prepared = await canvas.prepare(target, workspace, { ...options, ...render, isCurrent, fallback,
         viewportRect: side.viewportRect,
         isMountCurrent() {
           const current = readViewportData(target);
@@ -140,10 +140,10 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
             .every(key => current.context[key] === context[key]);
         },
         transform: camera?.viewport || side.transform || transform, context: { ...context, ...options.context, ...side.context } });
-      if (!prepared) return isCurrent() ? transactional(await prepareSvg(side, isCurrent, camera)) : null;
+      if (!prepared) return isCurrent() ? transactional(await prepareSvg(side, isCurrent, render, camera)) : null;
       const previous = committed.get(target);
       let restoreMetadata;
-      return transactional({ ...prepared, preflight: () => camera?.preflight(),
+      return transactional({ ...prepared, preflight() { prepared.preflight?.(); camera?.preflight(); },
         commit: () => camera?.commit(), rollback() {
           camera?.rollback();
           prepared.rollback?.();

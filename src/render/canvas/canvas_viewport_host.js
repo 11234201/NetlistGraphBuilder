@@ -17,7 +17,7 @@ const LAYER_STYLE = Object.freeze({ display: "block", position: "absolute", inse
 
 export function createCanvasViewportHost({ mountElement, viewportElement = mountElement, displayScene,
   initialTransform = INITIAL_TRANSFORM, readViewportRect = () => viewportElement.getBoundingClientRect(),
-  isCurrent = () => true, onContextLost, onError, onWarning, onPaintComplete }) {
+  isCurrent = () => true, onContextLost, onError, onWarning, onPaintComplete, onPaintCancelled, onProgress }) {
   const document = mountElement.ownerDocument;
   const window = document.defaultView;
   const requestFrame = window.requestAnimationFrame.bind(window);
@@ -100,14 +100,17 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
   }
 
   function paint() {
-    if (!paintIsCurrent()) return;
+    if (!paintIsCurrent()) {
+      if (!paintedView && !disposed && !failed) onPaintCancelled?.();
+      return;
+    }
     const rect = getViewportRect();
     const width = Math.max(0, rect.width), height = Math.max(0, rect.height);
     const dpr = deviceScale(window.devicePixelRatio, width, height);
     resizeCanvas(buffer, width, height, dpr);
     painting = true;
     renderer.paint({ width, height, dpr, rect, projection: createViewportProjection(rect, bounds, transform), compare,
-      isCurrent: paintIsCurrent });
+      isCurrent: paintIsCurrent, initial: !paintedView, onPaintCancelled, onProgress: paintedView ? null : onProgress });
   }
 
   function finishPaint(view, nodes, wires, nextDetail) {

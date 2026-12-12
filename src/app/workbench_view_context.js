@@ -1,3 +1,5 @@
+import { SEARCH_FIRST_NODE_THRESHOLD } from "../domains/netlist/netlist_graph_projection.js";
+
 export function readWorkbenchViewportData({ side, compareActive, documentId, documentRevision, unitId }, readSession) {
   const context = { side, view: side ? "compare" : "single", documentId, documentRevision,
     sessionId: side ? `compare:${side}` : "single:primary", unitId };
@@ -19,6 +21,10 @@ export function readWorkbenchViewContext(state, elements, domainWorkbench) {
     readContext: () => ({
       documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
       compareActive: state.compare.active, selectedSide: state.compare.selectedSide,
+      wholeNodeThreshold: SEARCH_FIRST_NODE_THRESHOLD,
+      wholeNodeCount: state.compare.active
+        ? (state.compare.fullGraphs?.left?.nodes?.length || 0) + (state.compare.fullGraphs?.right?.nodes?.length || 0)
+        : state.fullGraph?.nodes?.length ?? state.currentModule?.cells?.length ?? 0,
       moduleLabel: elements.moduleHierarchyCurrent.textContent || state.currentModule?.displayName || "Workspace",
       sourceLabel: state.currentSourceLabel || "Sample", viewMode: state.graph?.view?.mode || state.viewMode,
       leftModuleName: state.compare.leftModuleName, rightModuleName: state.compare.rightModuleName,

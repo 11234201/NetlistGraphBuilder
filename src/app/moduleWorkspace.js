@@ -210,7 +210,8 @@ export function buildModuleWorkspace(options) {
         focusedOrderGroups: layoutProvider.id === "native-layered", presentationPolicy })
       : measureDiagramGraph(graph, { cellPinPitch: layoutPolicy?.spacing?.cellPinPitch }),
     layout: (graph) => layoutWorkspaceGraphAutomatically(graph, {
-      layoutProvider, layoutPolicy, legacyJoinPlacement, signal: options.signal, jobId: options.jobId
+      layoutProvider, layoutPolicy, legacyJoinPlacement, signal: options.signal, jobId: options.jobId,
+      onProgress: options.onProgress
     }),
     applyOverrides: (autoGraph) => {
       if (options.signal?.aborted) throw Object.assign(new Error("Workspace request was cancelled"), { name: "AbortError" });

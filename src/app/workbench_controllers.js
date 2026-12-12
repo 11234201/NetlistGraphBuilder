@@ -73,7 +73,7 @@ export function createViewSessionBridges(state, sessions, onDispatch) {
 }
 
 // Declarative composition. Each adapter owns its explicit legacy capabilities.
-export function createWorkbenchControllers({ state, getElements, services, routeAction = (_name, action, args) => action(...args) }) {
+export function createWorkbenchControllers({ state, activity, getElements, services, routeAction = (_name, action, args) => action(...args) }) {
   const actions = Object.create(null);
   const debugEditing = createDebugEditing(() => getElements().canvas?.ownerDocument?.location?.search || "");
   let structure, pathCommand, snapshotCommands;
@@ -363,8 +363,8 @@ export function createWorkbenchControllers({ state, getElements, services, route
         });
       },
       inspectAnalysis: (side, id) => structure?.inspect(side, id) } : {}),
-    ...(owner === "workspace-render" ? { mounted: onWorkspaceMounted, presentation } : {}),
-    ...(owner === "compare-workspace" ? { presentation, readCompareSource: readSource,
+    ...(owner === "workspace-render" ? { activity, mounted: onWorkspaceMounted, presentation } : {}),
+    ...(owner === "compare-workspace" ? { activity, presentation, readCompareSource: readSource,
       analyzeCompare: (...args) => snapshotCommands.analyzeCurrent(...args),
       onCompareCommitted: () => snapshotCommands.refresh(), onExit: () => snapshotCommands.close(),
       readWorkspaceIdentity: providerId => createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), providerId) } : {}),

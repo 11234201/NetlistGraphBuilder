@@ -50,7 +50,7 @@ export class MeasuredAnchorLayoutProvider{
     })};
     const result=await executeNativeLayout(input,{profile:this.profile,
       orderGroups:isAnchorProfile(this.profile)?measuredGraph.measurements.orderGroups:[],
-      policy,signal:options.signal,onPhase:options.nativeLayered?.onPhase,
+      policy,signal:options.signal,onPhase:options.nativeLayered?.onPhase,onProgress:options.onProgress,
       yieldControl:options.nativeLayered?.yieldControl});
     const nodePositions=new Map(result.nodes.map((node)=>[node.id,node])),edgeRoutes=new Map(result.edges.map((edge)=>[edge.id,edge]));
     const margin=spacing.margin??32;
