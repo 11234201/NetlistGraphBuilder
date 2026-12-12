@@ -39,7 +39,9 @@ SVG 和 Canvas 使用同一内容范围，范围可以带负坐标，并包括�
 
 ### `Settings → Display`
 
-- **`Renderer`**：选择 `Auto`（默认）、`SVG` 或 `Canvas 2D`，只改变绘制后端，不改变布局引擎。`Auto` 在 Whole 视图超过 2000 个节点或 15000 条走线段时选择 Canvas，其余使用 SVG；Focused、Hierarchy Overview 和 Show Path 在 Auto 下仍使用 SVG，可手动指定 Canvas。Single 与 Compare 共用本页选择，Auto 可按 A/B 各自规模选择不同后端。
+- **`Renderer`** 可选 `Auto`（默认）、`SVG` 或 `Canvas 2D`，布局引擎保持不变。Whole、Focused 和 Show Path（含跨层、Live）按最终显示图判断。节点数 **超过 1,000** 或物理线段数 **超过 8,000** 时，Auto 选择 Canvas 2D。两个数都在阈值以内时使用 SVG。Compare 的 A、B 两侧各自判断。
+  - 显示图包含边界和总线连接节点，规模可能与路径报告不同。清除路径、修改根或切换 Buses/Bits 后会重新判断，缩放和平移不会切换后端。Auto 下独立的 Hierarchy Overview 使用 SVG，Search-first 保留索引页。
+  - Canvas 总览会简化形状，放大后恢复细节并支持点击线网标签。需要逐对象悬停提示时可手动选 SVG。旧 Simple 图使用 SVG。Canvas 出错时会尝试切回 SVG，失败详情可在 Process Log 中查看。
 - **`Show aliases`**：默认关闭，系统自动折叠纯 `assign` 连续赋值别名链以减少冗余节点；勾选后显式展示 `assign` 别名结构（显式例化的物理 `BUF` 单元始终作为真实单元保留，不会被当作别名折叠）。
 - **`Fanout hubs`**：默认开启；对扇出负载数 `≥ 8` 的同源线网自动插入共享中继节点（hub），大幅减少长距离平行干线；取消勾选则逐一展开原始分支。
 - **`Connections`**：默认 `Buses` 将连续多位连接合并为总线，保留切片、拼接和复制的位序，并按需显示抽头和汇合点；`Bits` 显示逐位连接，受连接细节预算限制。大宽度连接优先使用 `Buses`，预算或不完整连接提示可在 `Log` 查看。

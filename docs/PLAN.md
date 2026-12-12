@@ -54,6 +54,7 @@ Structural Verilog
 
 - **缺陷修复上下文成本**：[P0–P3 工程交付与验证](plans/context_efficiency_plan.md)已完成，包括阅读路由、排障地图和只读查询工具；试点返回文本减少，但检索次数增加，整体 token 收益待验证。P4 未实施。普通修复从[排障入口](DEBUGGING.md)按责任边界读取。
 - **有符号世界坐标与自由画布（待实施）**：已完成跨层边界检视，按显式几何边界、共享视口重投影、SVG/Canvas、局部路由与旧档兼容逐阶段实施；新工作区退出顶部补偿，旧档保留绝对坐标与 legacy 偏移。范围、风险和验收门禁见[执行计划](plans/signed_world_coordinates_and_canvas_plan.md)。
+- **Netlist Renderer Auto（已实施）**。Whole、Focused 和 Show Path 按最终显示图选择后端。节点数超过 1,000 或物理线段数超过 8,000 时使用 Canvas。详见[阈值评估和 `dp_020` 实测](plans/renderer_auto_thresholds_2026_12.md)。
 
 ## 5. 需求拆解与完成状态
 

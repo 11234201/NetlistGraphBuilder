@@ -127,7 +127,7 @@
   1. **命中等价**：在 `svg` 与 `canvas` 两种后端下，对同一样例的 50 个坐标点（含节点、Pin、导线、Split/Join 抽头、空白处）执行真实鼠标点击与双击，得到的选中对象 `ObjectRef`、Inspector 详情与穿墙行为 **100% 一致**。
   2. **Adjust 拖拽闭环**：在 Canvas 2D 后端下拖动节点，手势期间仅 Layer 3 移动（主线程 0 布局、0 全图重绘、0 保存）；松手后触发增量重布线，空间索引更新，再次点击新位置节点与新布导线均精准命中，Undo/Redo 正常恢复。
   3. **Compare 双画布**：两侧均超阈值（双 Canvas）、一大一小（一侧 SVG + 一侧 Canvas）两种组合下，同步平移/缩放、跨侧点击居中、Focused root 同步、Split 横竖切换均 100% 正常。
-  4. **自动阈值与显式覆写**：`auto` 模式下 `<= 2000` 节点（及所有 Simple 图）走 `svg`，`> 2000` 节点的 `Whole` 图自动切 `canvas`；支持 `display renderer <auto|svg|canvas>` 远程命令与 UI 设置项覆写。
+  4. **自动阈值与显式覆写**（2026-12-12 更新）。Netlist Whole、Focused 和 Show Path（含跨层、Live）按每侧最终显示图的节点数 `> 1000` 或物理线段数 `> 8000` 切到 Canvas。两者均未超过时使用 SVG。独立 Overview、旧 Simple、无 DisplayScene 和 Search-first 的处理及旧 Whole 基线见[阈值评估记录](renderer_auto_thresholds_2026_12.md)。验证 `display renderer <auto|svg|canvas>` 和 UI 设置项、真实挂载与故障回退。
   5. **硬性能门槛（对照 `AC-01` 同机 5 轮中位数/P95）**：
      - `sop_015`（44,248 对象）Canvas 2D 初次挂载完成耗时 **`< 1,500 ms`**（对比 SVG ~30,000 ms，提速 ≥ 20×）。
      - Windows Chrome 4K `Whole` 图：单击节点/线网选区反馈 P95 **`< 25 ms`**（对比 122.7 ms）；持续平移/缩放帧间隔 P95 **`< 20 ms`**；松手恢复 **`< 50 ms`**；`Fit view` 下连续平移 3 秒阻塞时间 **`< 20 ms`**。

@@ -63,7 +63,7 @@ Live Provider 打开或刷新设计时区分连接、获取模块、准备数据
 - Layout 仅提供有效的 `Cell spacing` 调节；已退役的 `Wire spacing` 无界面与远程选项，旧配置字段在归一化边界忽略。
 - 支持切换 `AnchorLayered` 和 `ELK`。默认采用 `AnchorLayered`，布局失败时可尝试一次 `ELK`。显式选择的 ELK 失败时直接结束。取消不会触发备用布局。
 - 大规模模块通过完整图（Whole）、搜索优先（Search-first）或局部聚焦（Focused）管理加载与可见范围。估算规模超过 500 个节点时，悬停 Whole 可查看约略规模，Compare 使用双侧合计。此提示不阻止打开完整图。
-- Settings 中的 Renderer 可选择 Auto、SVG 或 Canvas 2D。Auto 在 Whole 视图超过 2,000 个节点或 15,000 个物理线段时使用 Canvas 2D，两侧 Compare 按各自规模选择。Canvas 不可用时自动回退 SVG。两种后端使用同一份原理图几何导出 SVG。
+- Settings 中的 Renderer 可选择 Auto、SVG 或 Canvas 2D。Netlist 的 Whole、Focused、Show Path（含跨层和 Live）按每侧最终显示图独立判断。Auto 在节点数超过 1,000 或物理线段数超过 8,000 时使用 Canvas 2D。边界、Hub 和 Join 计入节点，物理线段优先使用走线树，缺少走线树时按边折线累计。平移、缩放、选择、容器尺寸变化不重新选后端。Hierarchy Overview 保持 SVG，Search-first 保留索引占位。旧 Simple 图和缺少 DisplayScene 支持的图使用 SVG。Canvas 不可用时尝试回退 SVG。两种后端使用同一份原理图几何导出 SVG。
 - 当实际 CSS px / 世界单位倍率低于 `0.65` 时，输入、输出及 Focused 边界端口名称保持可见；引脚名称、线网/抽头标签、单元实例名、元信息与时序文字隐藏，放大后恢复。低于 `0.25` 的 overview 同时隐藏 cell 标题，保留端口主名。Single、Compare 与两后端使用同一规则，手势期间仍允许临时简化文字。
 - `Adjust` 及节点拖拽、尺寸、实例显示属性与引脚方向编辑仅供 Debug。URL 显式加入 `?debug=1` 并重新打开页面后，显示 `Debug: Adjust`；默认页面隐藏并禁止编辑。开关不写入 Session/Golden，旧档覆盖仍可恢复与重置。UI、控制器和远程 `adjust` 命令使用同一能力门禁；远程默认返回 `DEBUG_REQUIRED`。
 - `AnchorLayered` 与 `ELK` 下的手工校准均采用“自动布局基底 + 手动覆盖（override）”混合机制：未移动的节点保持原自动布局坐标，被移动节点的关联导线自动执行正交避障重布线。`Layout > Reset view overrides` 清除位置、尺寸、实例属性、引脚方向与不布线 net 覆盖；Compare 中同时作用于 A/B。
