@@ -7,6 +7,7 @@ import { request } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { PATH_LEVELS_UNAVAILABLE } from "../../../../src/contracts/show_path.js";
 import { closeBrowserTestResources, withBrowserTestTimeout } from "../../../../tests/e2e/browser_test_session.mjs";
 import { createBrowserRpcObserver, isCompleteRpcConsumption } from "./browser_rpc_observer.mjs";
 import { installBrowserFetchObserver } from "./browser_fetch_observer.mjs";
@@ -320,7 +321,13 @@ export async function browserEvidence({ root, output, url, secret, command, from
     assert.deepEqual(pathRequest.ends, [{ canonicalId: "u_blackbox", kind: "cell", occurrencePath: [] }]);
     assert.equal(await pathReport.locator('.path-status[data-status="partial"]').count(), 1);
     const pathNotes = await pathReport.locator(".path-report-notes").innerText();
-    assert.match(pathNotes, /blackbox/); assert.match(pathNotes, /provider-distance-unavailable/);
+    // Missing levels are a cross-hierarchy capability, not a budget cut.
+    assert.equal(pathNotes, PATH_LEVELS_UNAVAILABLE + " · blackbox");
+    assert.equal(await pathReport.locator('[data-path-action="tab-levels"]').count(), 0);
+    const levelValues = pathReport.locator(".path-report-row .path-level-values");
+    assert.equal(await levelValues.count(), 1, "The single endpoint still has a report row");
+    assert.equal(await levelValues.locator("[data-path-min]").innerText(), "—");
+    assert.equal(await levelValues.locator("[data-path-max]").innerText(), "—");
     const pathBoundaries = pathReport.locator(".path-logic-boundaries");
     if (!await pathBoundaries.evaluate(details => details.open)) await pathBoundaries.locator("summary").click();
     assert.match(await pathBoundaries.innerText(), /blackbox/);
@@ -337,9 +344,13 @@ export async function browserEvidence({ root, output, url, secret, command, from
     evidence.stages.push({ name: "real UI cross-hierarchy path renders explicit opaque blackbox boundary",
       requestId: pathRequest.requestId, sourceRevision: displayed.sourceRevision, partial: true, opaqueBoundary: "blackbox" });
     await pathReport.locator('[data-path-action="close-report"]').click();
-    const opaqueDetails = await logDetails("show-path.budget-truncated", pathLogStart);
+    const opaqueDetails = await logDetails("show-path.partial", pathLogStart);
     assert.equal(opaqueDetails.operation, "show-path.cross-hierarchy");
-    assert.ok(opaqueDetails.reasons?.includes("blackbox"));
+    assert.deepEqual(opaqueDetails.reasons, ["blackbox"]);
+    assert.equal(opaqueDetails.endpointsTruncated, false);
+    assert.equal(opaqueDetails.unknownDistanceCount, 0, "Unavailable levels must not be reported as unknown distances");
+    assert.equal(opaqueDetails.boundaryDiagnosticCount, 1);
+    assert.equal(opaqueDetails.boundaryDiagnosticsTruncated, false);
     assert.ok(opaqueDetails.boundaryDiagnostics?.some(item => item.code === "provider.trace-blackbox" && item.reason === "blackbox"));
     assert.equal(opaqueDetails.startCount, 1); assert.equal(opaqueDetails.endCount, 1);
     assert.ok(opaqueDetails.nodeCount > 0 && opaqueDetails.wireCount > 0); await closeLog();
@@ -443,7 +454,7 @@ export async function browserEvidence({ root, output, url, secret, command, from
     assert.ok(!jsonl.includes('"parameterBinding"') && !jsonl.includes('"connections"'), "Process Log JSONL excludes source graph payloads");
     const logRows = jsonl.split("\n").filter(Boolean).map(JSON.parse);
     for (const details of [opaqueDetails, busyDetails, staleDetails, disconnectedDetails, eventDetails]) assert.ok(logRows.some(row => JSON.stringify(row.details) === JSON.stringify(details)));
-    assert.ok(logRows.filter(row => ["show-path.budget-truncated", "provider.busy", "provider.stale-revision", "provider.events-disconnected"].includes(row.details?.code)).every(row => row.level === "warning"));
+    assert.ok(logRows.filter(row => ["show-path.partial", "show-path.budget-truncated", "provider.busy", "provider.stale-revision", "provider.events-disconnected"].includes(row.details?.code)).every(row => row.level === "warning"));
     assert.ok(!logRows.some(row => row.level === "error" && row.details?.code === "CANCELLED"));
     await writeFile(join(directory, "process-log.jsonl"), jsonl);
     await page.screenshot({ path: join(directory, "failure_log_details.png") });
