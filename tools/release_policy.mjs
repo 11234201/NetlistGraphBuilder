@@ -14,11 +14,11 @@ export const workflowLanes = {
 export const selectionHosts = ["node", "python", "native"];
 export const pythonSuites = {
   test_dto_aliases: 4, test_identity_selection: 12, test_trace_projection: 15,
-  test_snapshot_extension: 7, yosys_qa_helpers_e2e: 9
+  test_snapshot_extension: 10, yosys_qa_helpers_e2e: 9
 };
 export const browserSuites = {
   yosys_adapter: 2, yosys_qa_scenario: 2, yosys_workflow_regressions: Object.keys(workflowLanes).length,
-  yosys_qa_helpers_large: 1, yosys_qa_history_pages: 1, yosys_qa_read_selection: 1
+  yosys_qa_helpers_large: 1, yosys_qa_history_pages: 1, yosys_qa_read_selection: 1, yosys_qa_online_large: 1
 };
 const dynamicChecks = {
   ...pythonSuites, ...browserSuites, live_provider: 9, native_events: 1, selection_events: 3,
@@ -60,6 +60,47 @@ function exactSet(actual, expected) {
 const large = value => Number.isSafeInteger(value) && value > 2000;
 const clean = result => ["error", "failure", "signal", "failed", "cancelled", "todo"].every(key => !Object.hasOwn(result, key));
 
+// Keep the same six observations in the Linux result and the portable receipt.
+// Validate correlation and ordering again on the packaging host.
+export function validateOnlineLarge({ start, synthesis, clicks, path, switches, refresh, metrics, pageErrors }) {
+  const identifier = value => typeof value === "string" && value.trim().length > 0 && value.length <= 1024;
+  const elapsed = value => Number.isFinite(value) && value > 0;
+  const sampled = input => elapsed(input?.endMs) && [input.panMs, input.zoomMs].every(ms =>
+    ms === null || elapsed(ms) && ms < input.endMs);
+  const both = input => sampled(input) && elapsed(input.panMs) && elapsed(input.zoomMs);
+  const sequence = (values, expected) => Array.isArray(values) && values.length === expected.length &&
+    expected.every((value, i) => value === values[i]);
+  const correlated = item => identifier(item.requestId) && item.receiptId === item.requestId;
+  demand(sequence(pageErrors, []) && start?.connected === true && start.displayed === 1,
+    "Missing online startup at rev 1 or unexpected page errors");
+  demand(sequence(synthesis?.revisions, [2, 3, 4, 5, 6]) && synthesis.available === 6 && synthesis.displayed === 6 &&
+    large(synthesis.rawCells) && large(synthesis.wholeNodes) && synthesis.searchFirst === true && synthesis.backend === "canvas",
+    "Incomplete online synthesis or large Canvas render");
+  demand(Array.isArray(clicks) && clicks.length === 3 && clicks.every(click =>
+    identifier(click?.gate) && click.selected === click.gate && click.revision === 6 && click.side === "single" &&
+    click.pageId === "p1" && click.cells === 1 && click.hoverQuiet === true &&
+    correlated(click) && elapsed(click.tclMs) && elapsed(click.ownerMs) && click.tclMs <= click.ownerMs) &&
+    new Set(clicks.map(click => click.gate)).size === 3 && new Set(clicks.map(click => click.requestId)).size === 3,
+    "Missing, stale or mismatched online selection receipts");
+  demand(path?.revision === 6 && path.gate === path.root && clicks.some(click => click.gate === path.gate) &&
+    identifier(path.from) && identifier(path.to) && path.from !== path.to && [path.from, path.to].includes(path.gate) &&
+    Number.isSafeInteger(path.length) && path.length > 0,
+    "Missing Shell focus or path for a clicked gate");
+  demand(Array.isArray(switches) && switches.length === 2 && switches.every(turn => turn?.revision === 6 &&
+    turn.root === path.root && sequence(turn.views, ["focused", "bits", "buses", "whole"]) && correlated(turn) &&
+    turn.clockBeforeCommit === true && sampled(turn.overlap)) &&
+    switches[0].requestId !== switches[1].requestId && switches.some(turn => both(turn.overlap)),
+    "Incomplete online view switches, request correlation or input overlap");
+  const compare = refresh?.compare;
+  demand(refresh?.before === 6 && refresh.available === 7 && refresh.displayed === 7 && both(refresh.overlap) &&
+    sampled(refresh.refreshInput) && (elapsed(refresh.refreshInput.panMs) || elapsed(refresh.refreshInput.zoomMs)) &&
+    elapsed(refresh.notificationMs) && identifier(compare?.moduleName) && /\bcore_pipe_large\b/.test(compare.moduleName) &&
+    compare.sideA === 6 && compare.sideB === 7 && compare.single === 7 && compare.staleRejected === true && refresh.cleaned === true,
+    "Incomplete online optimization overlap, refresh, Compare or cleanup");
+  demand(["shellMs", "selectionMs", "viewMs", "frameGapMs"].every(key => elapsed(metrics?.[key])) &&
+    metrics.selectionMs === Math.max(...clicks.map(click => click.ownerMs)), "Incomplete or inconsistent online timing metrics");
+}
+
 export function validateCheck(id, result, minimum) {
   demand(result?.status === "passed" && clean(result) && Number.isSafeInteger(result.durationMs) && result.durationMs >= 0 &&
     Number.isSafeInteger(result.passed) && result.passed >= minimum,
@@ -84,6 +125,7 @@ export function validateCheck(id, result, minimum) {
   }
   if (id === "yosys_adapter") demand(result.gui === true && result.identity === true, "Missing Yosys GUI, identity or Tcl round trip");
   if (id === "yosys_qa_helpers_large") demand(large(result.verifiedNodes), "Missing measured Tcl Canvas check");
+  if (id === "yosys_qa_online_large") validateOnlineLarge(result);
   if (id === "yosys_qa_read_selection") demand(result.recovered === true, "Missing read selection failure and recovery");
   if (id === "yosys_qa_history_pages") demand(result.pages === true, "Missing history or second page");
   if (id === "live_provider") demand(result.staleTiming === true, "Missing stale timing verification");

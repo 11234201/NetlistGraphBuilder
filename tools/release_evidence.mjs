@@ -1,4 +1,4 @@
-import { browserSuites, demand } from "./release_policy.mjs";
+import { browserSuites, demand, validateOnlineLarge } from "./release_policy.mjs";
 
 const empty = value => Array.isArray(value) && value.length === 0;
 const positive = value => Number.isSafeInteger(value) && value > 0;
@@ -51,6 +51,11 @@ export function browserEvidence(id, records) {
     return { lanes };
   }
   const [row] = records;
+  if (id === "yosys_qa_online_large") {
+    validateOnlineLarge(row);
+    const { start, synthesis, clicks, path, switches, refresh, metrics, pageErrors } = row;
+    return { start, synthesis, clicks, path, switches, refresh, metrics, pageErrors };
+  }
   if (id === "yosys_qa_history_pages") {
     const { oldRevisionPreserved, refreshClearedSelectionAndHistory: refresh, pageIsolation: pages,
       rectangleAnonymousName, rendererSelectionAndCenter } = row.checks ?? {};

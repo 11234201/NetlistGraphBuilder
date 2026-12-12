@@ -11,6 +11,25 @@ import { expectedStageProfileSha256, readStageFixtureNamesSync } from "../../too
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const commit = "a".repeat(40);
+
+function onlineRun() {
+  const gate = "gate1";
+  return {
+    start: { connected: true, displayed: 1 },
+    synthesis: { revisions: [2, 3, 4, 5, 6], available: 6, displayed: 6, rawCells: 3407, wholeNodes: 3547,
+      searchFirst: true, backend: "canvas" },
+    clicks: [1, 2, 3].map(i => ({ gate: "gate" + i, selected: "gate" + i, requestId: "click" + i, receiptId: "click" + i,
+      revision: 6, side: "single", pageId: "p1", cells: 1, tclMs: 120, ownerMs: 130 + i, hoverQuiet: true })),
+    path: { gate, root: gate, from: gate, to: "z", length: 3, revision: 6 },
+    switches: [1, 2].map(i => ({ views: ["focused", "bits", "buses", "whole"], revision: 6, root: gate,
+      requestId: "view" + i, receiptId: "view" + i, clockBeforeCommit: true, overlap: { panMs: 20, zoomMs: i === 1 ? 40 : null, endMs: 500 } })),
+    refresh: { before: 6, available: 7, displayed: 7, notificationMs: 45, cleaned: true,
+      overlap: { panMs: 11, zoomMs: 32, endMs: 40 }, refreshInput: { panMs: 80, zoomMs: 100, endMs: 4000 },
+      compare: { moduleName: "core_pipe_large", sideA: 6, sideB: 7, single: 7, staleRejected: true } },
+    metrics: { shellMs: 10, selectionMs: 133, viewMs: 54000, frameGapMs: 2300 }, pageErrors: []
+  };
+}
+
 function validReport() {
   const checks = Object.fromEntries(Object.entries(requiredChecks("release")).map(([id, minimum]) =>
     [id, { status: "passed", passed: minimum, skipped: [], durationMs: 100 }]));
@@ -29,6 +48,7 @@ function validReport() {
   checks.yosys_adapter.gui = true;
   checks.yosys_adapter.identity = true;
   checks.yosys_qa_helpers_large.verifiedNodes = 6881;
+  Object.assign(checks.yosys_qa_online_large, onlineRun());
   checks.yosys_qa_read_selection.recovered = true;
   checks.selection_browser.hosts = ["node", "python", "native"];
   checks.unit.testFiles = 465;
@@ -57,6 +77,62 @@ test("daily commands stay independent of the two opt-in release entry points", (
   assert.equal(scripts["test:yosys-release"], "node tools/release_acceptance.mjs yosys");
   assert.equal(scripts["test:release"], "node tools/release_acceptance.mjs release");
   assert.ok(!scripts.pretest && !scripts.posttest);
+});
+
+test("online large checks require six steps, fresh owner receipts, overlapping input and all four measurements", () => {
+  const id = "yosys_qa_online_large";
+  for (const mode of ["yosys", "release"]) assert.equal(requiredChecks(mode)[id], 1);
+  assert.deepEqual(browserEvidence(id, [{ ...onlineRun(), localTrace: "private" }]), onlineRun());
+  const stale = "backend/online/history-rejected/warning/STALE_REVISION";
+  const report = validReport();
+  assert.equal(report.checks[id].diagnostics[stale], 1);
+  delete report.checks[id].diagnostics[stale];
+  assert.throws(() => verify(report), /yosys_qa_online_large diagnostics/);
+  for (const mutate of [
+    ...["start", "synthesis", "clicks", "path", "switches", "refresh"].map(key => run => delete run[key]),
+    ...Object.keys(onlineRun().metrics).map(key => run => delete run.metrics[key]),
+    run => run.start.displayed = 6,
+    run => run.synthesis.revisions[2] = 3,
+    run => run.synthesis.rawCells = 2000,
+    run => run.synthesis.wholeNodes = 2000,
+    run => run.synthesis.backend = "svg",
+    run => run.clicks[1].receiptId = run.clicks[0].requestId,
+    run => run.clicks[1].requestId = run.clicks[1].receiptId = run.clicks[0].requestId,
+    run => run.clicks[1].gate = run.clicks[1].selected = run.clicks[0].gate,
+    run => run.clicks[1].selected = "wrongGate",
+    run => run.clicks[1].revision = 5,
+    run => run.clicks[1].pageId = "p2",
+    run => run.clicks[1].side = "A",
+    run => run.clicks[1].hoverQuiet = false,
+    run => run.clicks[1].tclMs = 140,
+    run => run.path.length = 0,
+    run => run.path.from = "unrelated",
+    run => run.path.gate = run.path.root = "other",
+    run => run.switches.pop(),
+    run => run.switches[0].views.reverse(),
+    run => run.switches[0].overlap.panMs = null,
+    run => run.switches[1].overlap.panMs = 501,
+    run => run.switches[1].receiptId = "view1",
+    run => run.switches[1].clockBeforeCommit = false,
+    run => run.refresh.before = 7,
+    run => run.refresh.overlap.zoomMs = 40,
+    run => delete run.refresh.refreshInput,
+    run => run.refresh.compare.sideA = 7,
+    run => run.refresh.compare.single = 6,
+    run => run.refresh.compare.staleRejected = false,
+    run => run.refresh.cleaned = false,
+    run => run.metrics.viewMs = "0",
+    run => run.metrics.viewMs = 0,
+    run => run.metrics.frameGapMs = -1,
+    run => run.metrics.shellMs = Infinity,
+    run => run.metrics.selectionMs = 132,
+    run => run.pageErrors.push("late browser error")
+  ]) {
+    const changed = validReport();
+    mutate(changed.checks[id]);
+    assert.throws(() => browserEvidence(id, [changed.checks[id]]), { code: "release.incomplete" });
+    assert.throws(() => verify(changed), { code: "release.incomplete" });
+  }
 });
 
 test("release mode ignores partial QA selectors, inherited runner filters and relaxed budgets", () => {

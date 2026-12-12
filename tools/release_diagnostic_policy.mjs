@@ -23,6 +23,7 @@ const pages = {
   yosys_qa_scenario: ["scenario", "scenario-svg"],
   yosys_qa_history_pages: ["history", "peer"],
   yosys_qa_helpers_large: ["large"],
+  yosys_qa_online_large: ["online"],
   yosys_qa_read_selection: ["read"],
   yosys_workflow_regressions: [...workflows, "timing-svg", "timing-svg"],
   live_provider: ["live", "live-svg"],
@@ -34,6 +35,7 @@ const tclStreams = {
   yosys_qa_scenario: ["provider", "provider", "raw-abc"],
   yosys_qa_history_pages: ["history"],
   yosys_qa_helpers_large: ["large"],
+  yosys_qa_online_large: ["online"],
   yosys_qa_read_selection: ["owner", "shell"],
   yosys_workflow_regressions: workflows,
   yosys_qa_helpers_e2e: [
@@ -69,6 +71,7 @@ const expected = {
     "process/identity/blackbox/warning/hierarchy.pin-unresolved": 1
   },
   yosys_qa_helpers_large: { "backend/large/warning/qa.large.preflight.failed": 1 },
+  yosys_qa_online_large: { "backend/online/history-rejected/warning/STALE_REVISION": 1 },
   yosys_qa_read_selection: { "backend/owner/warning/OBJECT_NOT_FOUND": 1 },
   yosys_workflow_regressions: {
     "process/regressions/busy/warning/provider.busy": 1,
