@@ -63,9 +63,10 @@ export async function browserEvidence({ root, output, url, secret, command, from
     server.once("exit", code => reject(new Error("Provider browser launcher exited " + code)));
   });
   void started.catch(() => {});
-  const evidence = { stages: [], timingAvailable: false, crossHierarchyTrace: "explicit opaque boundaries; no internal host traversal" };
+  const evidence = { stages: [], timingAvailable: false };
   const observer = createBrowserRpcObserver({ sanitize });
-  const rpc = observer.rows, consumer = [], sourceFiles = [], pageErrors = [], publishedScopes = [];
+  const rpc = observer.rows, consumer = [], sourceFiles = [], pageErrors = [], publishedScopes = [], traceRequests = [], eventResponses = [];
+  evidence.traceRequests = traceRequests; evidence.eventResponses = eventResponses;
   let responseListener, requestFailedListener, fetchObserver;
   function hasConsumed(scope, code, requestId) {
     return consumer.some(row => (requestId === undefined || row.requestId === requestId) &&
@@ -119,8 +120,22 @@ export async function browserEvidence({ root, output, url, secret, command, from
       if (row.kind === "observer-warning") observer.reportFailure(row.error, row, "provider.observer-consumer-warning");
     } });
     page.on("pageerror", error => pageErrors.push(error.message));
-    page.on("request", req => { if (/\.(?:v|sv|rpt|sdc)(?:[?#]|$)/i.test(req.url())) sourceFiles.push(new URL(req.url()).pathname); });
-    responseListener = response => { void observer.observe(response); };
+    page.on("request", req => {
+      if (/\.(?:v|sv|rpt|sdc)(?:[?#]|$)/i.test(req.url())) sourceFiles.push(new URL(req.url()).pathname);
+      if (new URL(req.url()).pathname !== "/api/provider/rpc" || req.method() !== "POST") return;
+      try {
+        const sent = req.postDataJSON(), params = sent.params;
+        if (sent.method === "design.traceSubgraph") traceRequests.push({ requestId: sent.id, method: sent.method,
+          designId: params.designId, revision: params.revision, moduleName: params.moduleName, rootModuleName: params.rootModuleName,
+          occurrencePath: params.occurrencePath, queryKind: params.queryKind, crossHierarchy: params.crossHierarchy,
+          starts: params.starts?.map(ref => ({ canonicalId: ref.canonicalId, kind: ref.kind, occurrencePath: ref.occurrencePath })),
+          ends: params.ends?.map(ref => ({ canonicalId: ref.canonicalId, kind: ref.kind, occurrencePath: ref.occurrencePath })) });
+      } catch (error) { observer.reportFailure(error, {}, "provider.observer-path-request"); }
+    });
+    responseListener = response => {
+      if (new URL(response.url()).pathname === "/api/provider/events") eventResponses.push({ httpStatus: response.status() });
+      void observer.observe(response);
+    };
     requestFailedListener = request => observer.observeRequestFailed(request);
     page.on("response", responseListener);
     page.on("requestfailed", requestFailedListener);
@@ -172,6 +187,8 @@ export async function browserEvidence({ root, output, url, secret, command, from
       await dialog.locator('[data-snapshot-revision="right"]').selectOption(String(toRevision));
       await dialog.locator("[data-snapshot-module]").fill("adapter_top");
       await dialog.locator("[data-snapshot-root]").fill("adapter_top");
+      const advanced = dialog.locator("[data-snapshot-advanced]:not([open]) summary");
+      if (await advanced.isVisible()) await advanced.click();
       await dialog.locator("[data-snapshot-occurrence]").fill("[]");
     }
     async function closeSnapshots() {
@@ -181,13 +198,18 @@ export async function browserEvidence({ root, output, url, secret, command, from
       if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await page.locator("#toggleProcessLogButton").click();
       const row = await until(async () => {
         const rows = await page.locator("#processLogList li").evaluateAll(rows => rows.map((row, index) => {
-          try { return { index, details: JSON.parse(row.querySelector("pre")?.textContent || "null") }; } catch { return { index }; }
+          try { return { index, sequence: row.dataset.logSequence, details: JSON.parse(row.querySelector("pre")?.textContent || "null") }; } catch { return { index }; }
         }));
         return rows.filter(row => row.index >= start && row.details?.code === code).at(-1);
       }, "Process Log details " + code);
-      const entry = page.locator("#processLogList li").nth(row.index);
-      if (!await entry.locator("details").evaluate(details => details.open)) await entry.locator("summary").click();
-      return JSON.parse(await entry.locator("details[open] pre").innerText());
+      // SSE reconnect diagnostics can scroll the list during a pointer click.
+      // Address the original sequence and activate its native summary by keyboard.
+      assert.match(row.sequence, /^\d+$/);
+      const entry = page.locator(`#processLogList li[data-log-sequence="${row.sequence}"]`);
+      if (!await entry.locator("details").evaluate(details => details.open)) await entry.locator("summary").press("Enter");
+      const opened = JSON.parse(await entry.locator("details[open] pre").innerText());
+      assert.deepEqual(opened, row.details);
+      return opened;
     }
     await page.goto(ready.pairUrl);
     await live.waitFor(); await mount.locator('[data-node-id="cell:u_left"]').waitFor(); await settled();
@@ -268,12 +290,65 @@ export async function browserEvidence({ root, output, url, secret, command, from
     await mount.locator('[data-node-id="cell:u_left"] circle[data-pin-name="a"].is-selected').first().waitFor(); await settled();
     evidence.stages.push({ name: "Overview and actual pin wall navigation", descend: ["u_left"], selectedParentTerminal: "u_left/a" });
 
+    const pathPanel = page.locator("#pathPanel"), pathReport = page.locator("#pathReportDialog");
+    await page.locator("#showPathButton").click(); await page.locator("#pathAcrossHierarchy").check();
+    for (const [label, side] of [["adapter_top/sel", "starts"], ["adapter_top/u_blackbox", "ends"]]) {
+      await page.locator("#pathFind").fill(label);
+      const candidate = pathPanel.locator("#pathCandidates .path-row").filter({ hasText: label });
+      await candidate.waitFor(); assert.equal(await candidate.count(), 1, "Canonical path endpoint resolves unambiguously");
+      await candidate.locator(`[data-path-action="${side}"]`).click();
+    }
+    const pathRequestStart = traceRequests.length, pathLogStart = await page.locator("#processLogList li").count();
+    await pathPanel.locator('[data-path-action="apply"]').click(); await pathReport.waitFor(); await settled();
+    const traceScope = { method: "design.traceSubgraph", designId: displayed.providerScope.designId,
+      revision: displayed.sourceRevision, moduleName: "adapter_top", rootModuleName: "adapter_top", occurrencePath: [] };
+    const pathRequest = await until(() => traceRequests.slice(pathRequestStart).find(row => row.queryKind === "path" &&
+      row.crossHierarchy === true && row.starts?.length === 1 && row.starts[0].canonicalId === "sel" &&
+      row.ends?.length === 1 && row.ends[0].canonicalId === "u_blackbox" && hasConsumed(traceScope, undefined, row.requestId)),
+    "UI cross-hierarchy path RPC and matching actual consumer EOF");
+    assert.deepEqual(pathRequest.starts, [{ canonicalId: "sel", kind: "port", occurrencePath: [] }]);
+    assert.deepEqual(pathRequest.ends, [{ canonicalId: "u_blackbox", kind: "cell", occurrencePath: [] }]);
+    assert.equal(await pathReport.locator('.path-status[data-status="partial"]').count(), 1);
+    const pathNotes = await pathReport.locator(".path-report-notes").innerText();
+    assert.match(pathNotes, /blackbox/); assert.match(pathNotes, /provider-distance-unavailable/);
+    const pathBoundaries = pathReport.locator(".path-logic-boundaries");
+    if (!await pathBoundaries.evaluate(details => details.open)) await pathBoundaries.locator("summary").click();
+    assert.match(await pathBoundaries.innerText(), /blackbox/);
+    assert.match(await pathReport.locator(".path-query-summary").innerText(), /adapter_top\/sel.*adapter_top\/u_blackbox/);
+    assert.ok(await mount.locator('[data-node-id="cell:u_blackbox"]').count());
+    assert.ok(await mount.locator('[data-port-name="sel"]').count());
+    assert.ok(await mount.locator("[data-edge-id]").count(), "The returned opaque-boundary path has rendered wire geometry");
+    assert.equal(await mount.locator('[data-node-id="cell:u_left"]').count(), 0, "Unselected hierarchy internals are outside this path ROI");
+    const pathView = (await mounts(["schematicMount"]))[0];
+    assert.equal(pathView.backend, "svg"); assert.equal(pathView.painting, false); assert.ok(pathView.visibleNodeCount > 0);
+    await page.screenshot({ path: join(directory, "cross_hierarchy_opaque_path.png") });
+    evidence.crossHierarchyTrace = { request: pathRequest, renderedNodes: pathView.nodes,
+      opaqueBoundary: "blackbox", distancesAvailable: false, internalHostTraversal: false };
+    evidence.stages.push({ name: "real UI cross-hierarchy path renders explicit opaque blackbox boundary",
+      requestId: pathRequest.requestId, sourceRevision: displayed.sourceRevision, partial: true, opaqueBoundary: "blackbox" });
+    await pathReport.locator('[data-path-action="close-report"]').click();
+    const opaqueDetails = await logDetails("show-path.budget-truncated", pathLogStart);
+    assert.equal(opaqueDetails.operation, "show-path.cross-hierarchy");
+    assert.ok(opaqueDetails.reasons?.includes("blackbox"));
+    assert.ok(opaqueDetails.boundaryDiagnostics?.some(item => item.code === "provider.trace-blackbox" && item.reason === "blackbox"));
+    assert.equal(opaqueDetails.startCount, 1); assert.equal(opaqueDetails.endCount, 1);
+    assert.ok(opaqueDetails.nodeCount > 0 && opaqueDetails.wireCount > 0); await closeLog();
+    await pathPanel.locator('[data-path-action="clear"]').click();
+    await page.waitForFunction(() => !document.querySelector("#pathPanel").hasAttribute("data-enabled")); await settled();
+    await mount.locator('[data-node-id="cell:u_left"]').waitFor();
+
     await openSnapshots(); await selectPair(); await dialog.locator("[data-snapshot-compare]").click();
     await page.waitForFunction(() => document.querySelector("[data-snapshot-status]")?.textContent.startsWith("Snapshot pair ready"), null, { timeout: 60000 });
-    await mapping.waitFor(); await settled(["leftSchematicMount", "rightSchematicMount"]); await closeSnapshots();
+    await closeSnapshots();
+    if (!await mapping.isVisible()) await page.locator("#toggleMappingButton").click();
+    await mapping.waitFor(); await settled(["leftSchematicMount", "rightSchematicMount"]);
     assert.match(await mapping.locator("[data-mapping-pair]").innerText(), new RegExp("A rev " + fromRevision + " / B rev " + toRevision));
     assert.match(await mapping.locator("[data-mapping-source]").innerText(), /Provider Mapping/);
     assert.equal(await page.locator("[data-slack-delta]").count(), 0, "Yosys must not invent STA deltas");
+    if (await page.locator("#closeMappingButton").isVisible()) {
+      await page.locator("#closeMappingButton").click();
+      await settled(["leftSchematicMount", "rightSchematicMount"]);
+    }
     assert.ok((await mounts()).every(value => value.backend === "svg" && value.nodes.length > 0));
     const headers = await page.locator("#compareMount .compare-side > header").allTextContents();
     assert.match(headers[0], new RegExp("adapter_top.*rev " + fromRevision));
@@ -327,17 +402,41 @@ export async function browserEvidence({ root, output, url, secret, command, from
     const staleDetails = await logDetails("provider.stale-revision", staleLogStart);
     assert.equal(staleDetails.operation, "provider.request"); assert.equal(staleDetails.providerMethod, "design.getModuleGraph");
     assert.equal(staleDetails.documentRevision, fromRevision); assert.ok(staleDetails.requestId && staleDetails.error?.stack);
+    await closeLog();
+    const disconnectedPrevious = await mounts();
+    await openSnapshots();
+    const disconnectRpcStart = rpc.length, disconnectLogStart = await page.locator("#processLogList li").count();
+    assert.ok(eventResponses.some(row => row.httpStatus === 200), "The browser had a real Provider SSE subscription before disconnect");
+    await command("ngb_provider_stop");
+    await dialog.locator("[data-snapshot-reload]").click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Live Snapshot Compare"]')?.getAttribute("aria-busy") === "false");
+    assert.match(await dialog.locator("[data-snapshot-status]").innerText(), /failed/i);
+    await closeSnapshots(); await settled(["leftSchematicMount", "rightSchematicMount"]);
+    assert.deepEqual(await mounts(), disconnectedPrevious, "Real Provider shutdown preserves the valid Compare pair and camera");
+    const disconnectedDetails = await logDetails("provider.unreachable", disconnectLogStart);
+    assert.equal(disconnectedDetails.operation, "provider.request"); assert.equal(disconnectedDetails.providerMethod, "design.listRevisions");
+    assert.ok(disconnectedDetails.requestId && disconnectedDetails.error?.stack && disconnectedDetails.error?.cause);
+    await until(() => rpc.slice(disconnectRpcStart).some(row => row.requestId === disconnectedDetails.requestId &&
+      row.method === "design.listRevisions" && row.httpStatus === 502), "Actual stopped-host catalogue request HTTP 502");
+    const eventDetails = await logDetails("provider.events-disconnected", disconnectLogStart);
+    assert.equal(eventDetails.operation, "provider.events"); assert.ok(eventDetails.error?.stack);
+    assert.ok(["transport", "protocol"].includes(eventDetails.category));
+    assert.deepEqual(await mounts(), disconnectedPrevious, "Opening actual disconnect diagnostics retains Compare geometry");
     const pendingDownload = page.waitForEvent("download"); await page.locator("#exportProcessLogButton").click();
     const stream = await (await pendingDownload).createReadStream(); assert.ok(stream);
     let jsonl = ""; for await (const part of stream) jsonl += part.toString("utf8");
     for (const sensitive of [secret, pair, "Bearer "]) if (sensitive) assert.ok(!jsonl.includes(sensitive), "Process Log JSONL redacts credentials");
+    assert.ok(!jsonl.includes('"parameterBinding"') && !jsonl.includes('"connections"'), "Process Log JSONL excludes source graph payloads");
     const logRows = jsonl.split("\n").filter(Boolean).map(JSON.parse);
-    for (const details of [busyDetails, staleDetails]) assert.ok(logRows.some(row => JSON.stringify(row.details) === JSON.stringify(details)));
-    assert.ok(logRows.filter(row => ["provider.busy", "provider.stale-revision"].includes(row.details?.code)).every(row => row.level === "warning"));
+    for (const details of [opaqueDetails, busyDetails, staleDetails, disconnectedDetails, eventDetails]) assert.ok(logRows.some(row => JSON.stringify(row.details) === JSON.stringify(details)));
+    assert.ok(logRows.filter(row => ["show-path.budget-truncated", "provider.busy", "provider.stale-revision", "provider.events-disconnected"].includes(row.details?.code)).every(row => row.level === "warning"));
     assert.ok(!logRows.some(row => row.level === "error" && row.details?.code === "CANCELLED"));
     await writeFile(join(directory, "process-log.jsonl"), jsonl);
     await page.screenshot({ path: join(directory, "failure_log_details.png") });
     evidence.stages.push({ name: "real busy and retention failures retain Compare and export original diagnostics", busy: true, stale: true, originalStacks: true, jsonlRows: logRows.length, secrets: 0 });
+    evidence.stages.push({ name: "real host shutdown preserves Compare and exports correlated RPC and SSE disconnect diagnostics",
+      stoppedHost: true, rpcHttpStatus: 502, requestId: disconnectedDetails.requestId,
+      originalStacks: true, originalCause: true, sseDisconnected: true, retainedCompare: true, jsonlRows: logRows.length });
     await finishObserving();
     for (const scope of publishedScopes) assert.ok(hasConsumed(scope), "Published graph retains same-request consumer EOF and exact scope evidence");
     evidence.publishedUiScopes = publishedScopes; evidence.consumer = consumer;

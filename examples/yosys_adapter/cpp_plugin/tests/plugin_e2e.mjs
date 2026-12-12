@@ -18,6 +18,9 @@ import { renderSvgScene } from "../../../../src/render/svg_scene_renderer.js";
 import { createStandaloneSvg } from "../../../../src/render/svgExport.js";
 import { compareMappedModules } from "../../../../src/domains/netlist/mapping_compare.js";
 import { buildWorkspaceGraph } from "../../../../src/domains/netlist/netlist_graph_projection.js";
+import { timingOverlayToDataset } from "../../../../src/domains/netlist/provider_timing_adapter.js";
+import { deriveTimingDataset } from "../../../../src/timing/timing_freshness.js";
+import { verifyConcurrency } from "./concurrency_gate.mjs";
 
 const root = fileURLToPath(new URL("../../../..", import.meta.url));
 const binary = process.env.NGB_YOSYS_BINARY || "yosys";
@@ -60,6 +63,26 @@ async function command(text, { failed = false, wait = true } = {}) {
 function quoted(value) { assert.ok(!/[\n\r\0]/.test(value)); return '"' + value.replaceAll("\\", "\\\\").replaceAll('"', '\\"') + '"'; }
 let url, eventStream, browserResult, failure;
 const evidence = { environment: { binary, plugin, node: process.version }, stages: [] };
+async function hostProbe(name, script) {
+  const stage = { name };
+  evidence.stages.push(stage);
+  try {
+    const { stdout } = await promisify(execFile)(process.env.NGB_PYTHON || "python3", ["-B",
+      join(root, "examples/yosys_adapter/cpp_plugin/tests", script), "--yosys", binary, "--plugin", plugin],
+      { cwd: work, timeout: 60000, maxBuffer: 1024 * 1024 });
+    stage.measurement = JSON.parse(stdout);
+    assert.equal(stage.measurement.status, "passed");
+    return stage.measurement;
+  } catch (error) {
+    // The probe owns sanitization of its child diagnostics. Never persist raw
+    // stderr or turn a nonzero process exit into a successful measurement.
+    try {
+      const report = JSON.parse(error.stdout);
+      if (report.status === "failed") stage.measurement = report;
+    } catch { /* No complete structured report. Preserve the original failure. */ }
+    throw error;
+  }
+}
 const scope = (revision, moduleName = "adapter_top") => ({ designId: "yosys-design", revision, rootModuleName: moduleName, moduleName, occurrencePath: [] });
 async function ask(method, params, allowError = false) {
   const extension = PROVIDER_SNAPSHOT_EXTENSION_METHODS.includes(method);
@@ -67,7 +90,10 @@ async function ask(method, params, allowError = false) {
   const id = ++serial;
   const response = await fetch(url + "/rpc", { method: "POST", headers: { authorization: "Bearer " + secret, "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }), signal: AbortSignal.timeout(30000) });
-  if (response.status !== 200) { const error = new Error("Provider HTTP status " + response.status); error.httpStatus = response.status; throw error; }
+  if (response.status !== 200) {
+    await response.arrayBuffer();
+    const error = new Error("Provider HTTP status " + response.status); error.httpStatus = response.status; throw error;
+  }
   const dto = (extension ? normalizeSnapshotExtensionResponse : normalizeProviderResponse)(method, await response.json());
   assert.equal(dto.id, id);
   if (!allowError) assert.ok(!dto.error, JSON.stringify(dto.error));
@@ -133,8 +159,15 @@ try {
   const trace = await ask("design.traceSubgraph", { ...scope(1), queryKind: "cone", roots: [ref("u_left")], faninDepth: 1, fanoutDepth: 1,
     crossHierarchy: true, maxNodes: 100, requestId: "trace-real" });
   assert.ok(trace.module.cells.length); assert.ok(trace.boundaries.length);
+  const absent = await ask("design.traceSubgraph", { ...scope(1), queryKind: "path", starts: [ref("u_left")], ends: [ref("u_repeat")],
+    crossHierarchy: false, maxNodes: 100, requestId: "no-path" });
+  assert.ok(top.assigns.length > 0 && !absent.truncated);
+  assert.deepEqual(absent.boundaries, []);
+  for (const key of ["cells", "ports", "assigns", "nets", "connections"]) assert.deepEqual(absent.module[key], []);
   const timing = await ask("timing.getOverlay", { ...scope(1), scope: "module", corner: "none", mode: "no-sta" });
   assert.deepEqual(timing.records, []); assert.match(timing.staRunId, /no-sta/);
+  const procTiming = timingOverlayToDataset(timing, { current: info });
+  assert.equal(procTiming.freshness.status, "fresh");
   await command("design -push");
   await command("ngb_provider_publish", { failed: true });
   assert.equal((await ask("design.getInfo", {})).sourceRevision, 1, "Failed extraction preserves the published revision and clears busy");
@@ -155,6 +188,19 @@ try {
   }
   await until(() => eventStream.events.some(event => event.newRevision === 5), "SSE pass revisions");
   assert.deepEqual(eventStream.events.map(event => event.newRevision), [1, 2, 3, 4, 5]);
+  const revisionEvent = eventStream.events.at(-1);
+  const current = { designId: revisionEvent.designId, sourceRevision: revisionEvent.newRevision };
+  const stale = deriveTimingDataset(procTiming, current);
+  assert.equal(stale.freshness.status, "stale");
+  assert.equal(stale.allowCriticalHighlight, false);
+  assert.equal(stale.freshness.diagnostic.code, "timing.stale-revision");
+  assert.equal(stale.freshness.diagnostic.timingRevision, 1);
+  assert.equal(stale.freshness.diagnostic.documentRevision, 5);
+  const abcOverlay = await ask("timing.getOverlay", { ...scope(5), scope: "module", corner: "none", mode: "no-sta" });
+  assert.equal(timingOverlayToDataset(abcOverlay, { current }).freshness.status, "fresh");
+  assert.equal(procTiming.freshness.status, "fresh");
+  evidence.stages.push({ name: "no-STA overlay invalidation on revision event", diagnostic: stale.freshness.diagnostic,
+    highlight: stale.allowCriticalHighlight, refreshedRevision: abcOverlay.sourceRevision });
   eventStream.close(); eventStream = subscribe("3"); await eventStream.opened;
   await until(() => eventStream.events.length === 2, "SSE replay"); assert.deepEqual(eventStream.events.map(event => event.newRevision), [4, 5]); eventStream.close(); eventStream = null;
   if (!coreOnly) {
@@ -171,7 +217,7 @@ try {
   assert.deepEqual(await graph(1), top, "Historical immutable graph survives optimization");
   let publishing = true;
   const pendingConcurrent = Promise.all(Array.from({ length: 50 }, async (_, worker) => {
-    const summary = { requests: 0, graph: 0, trace: 0, successes: 0, busy: 0, http503: 0, boundedSocketRejection: 0 };
+    const summary = { requests: 0, graph: 0, trace: 0, successes: 0, graphDuringPublish: 0, traceDuringPublish: 0, busy: 0, http503: 0 };
     const deadline = Date.now() + 60000;
     while (publishing || summary.requests === 0) {
       assert.ok(Date.now() < deadline, "Concurrent query worker deadline");
@@ -181,10 +227,19 @@ try {
           crossHierarchy: true, maxNodes: 100, requestId: `stress:${worker}:${summary.requests}` }, true) :
           await ask("design.getModuleGraph", { ...scope(5), includeLeafCells: true }, true);
         assert.ok(dto.result || dto.error?.data?.code === "PROVIDER_BUSY", JSON.stringify(dto.error));
-        ++summary[dto.result ? "successes" : "busy"];
+        if (dto.result) {
+          const module = tracing ? dto.result.module : dto.result;
+          assert.equal(module.designId, info.designId);
+          assert.equal(module.sourceRevision, 5);
+          assert.ok(module.cells.some(cell => cell.canonicalId === "u_left"));
+          ++summary.successes;
+          if (publishing) ++summary[tracing ? "traceDuringPublish" : "graphDuringPublish"];
+        } else {
+          assert.equal(dto.error.code, -32003);
+          ++summary.busy;
+        }
       } catch (error) {
         if (error.httpStatus === 503) ++summary.http503;
-        else if (["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"].includes(error.cause?.code || error.code)) ++summary.boundedSocketRejection;
         else throw error;
       }
       await sleep(5);
@@ -195,15 +250,15 @@ try {
   try { for (let index = 0; index < 20; index++) await command("ngb_provider_publish -source-pass stress"); }
   finally { publishing = false; }
   const concurrent = await pendingConcurrent;
-  assert.ok(concurrent.every(summary => summary.requests > 0));
-  assert.ok(concurrent.some(summary => summary.graph > 0) && concurrent.some(summary => summary.trace > 0));
+  evidence.stages.push({ name: "real passes, immutable snapshots, mapping, SSE and bounded concurrency", revisions: 25, workers: concurrent.length, concurrent });
+  const totals = verifyConcurrency(concurrent);
   assert.equal((await ask("design.getInfo", {})).sourceRevision, 25);
   for (const headers of [{}, { authorization: "Bearer incorrect-private-token" }]) assert.equal((await fetch(url + "/rpc", { method: "POST", headers, body: "{}" })).status, 401);
   const malformed = await fetch(url + "/rpc", { method: "POST", headers: { authorization: "Bearer " + secret, "content-type": "application/json" }, body: "{" });
   assert.equal((await malformed.json()).error.code, -32700);
   assert.deepEqual(await readdir(work), [], "No temporary exports remain in the isolated host directory");
-  evidence.stages.push({ name: "real passes, immutable snapshots, mapping, SSE and bounded concurrency", revisions: 25, workers: concurrent.length,
-    concurrent, mappingGroups: mapping.mapping.groups.length, finalHostDirectoryFiles: 0, zeroExportEvidence: "Main-thread extractor has no writer or Pass invocation; final directory is empty" });
+  Object.assign(evidence.stages.at(-1), { totals, mappingGroups: mapping.mapping.groups.length, finalHostDirectoryFiles: 0,
+    zeroExportEvidence: "Main-thread extractor has no writer or Pass invocation; final directory is empty" });
   if (process.env.NGB_YOSYS_BROWSER === "1") {
     const { browserEvidence } = await import("./browser_e2e.mjs");
     browserResult = await browserEvidence({ root, output, url, secret, command, fromRevision: 1, toRevision: 5 }); evidence.browser = browserResult;
@@ -218,6 +273,12 @@ try {
     await command("ngb_provider_status"); await command("ngb_provider_stop"); await command("ngb_provider_stop");
   }
   assert.ok(!credentialLeak, "Owner diagnostics redact credentials, including caller-controlled token IDs and all output chunks");
+  const measurement = await hostProbe("active graph cancellation over HTTP", "cancel_smoke.py");
+  assert.equal(measurement.queryResponse.code, "CANCELLED");
+  assert.ok(Number.isFinite(measurement.cancelToCompleteResponseMs) && measurement.cancelToCompleteResponseMs <= 100);
+  await hostProbe("full and closed diagnostic destinations", "diagnostic_pipe_smoke.py");
+  await hostProbe("connection expansion under a 512 MiB address space limit", "connection_budget_smoke.py");
+  assert.deepEqual(await readdir(work), [], "Host probes leave no exports");
   evidence.status = "passed";
 } catch (error) {
   failure = error; evidence.status = "failed";
