@@ -98,12 +98,22 @@ def module_dto(snapshot, name, occurrence=()):
                           parameterBinding=parameters(cell.get("parameters", {})), pins=pins, blackbox=blackbox))
     assigns = []
     for key in sorted(wires):
-        rhs = signal(wires[key].get("bits", []))
-        if rhs is None or rhs == reference(key):
-            continue
-        # A scalar reference built from a bit has null span, equal to a full
-        # scalar. Vector full spans compare equally without renaming aliases.
-        assigns.append(dict(identity("$alias$" + str(len(assigns))), lhs=reference(key), rhs=rhs))
+        bits, bounds = wires[key].get("bits", []), declarations[key]
+        def index_at(offset):
+            return 0 if bounds is None else bounds["lsb"] + (offset if bounds["msb"] >= bounds["lsb"] else -offset)
+        # A mixed alias can contain its own canonical bits. Emitting those
+        # lanes as x=x invents a second physical driver and an alias cycle.
+        # Keep the declaration, and emit only contiguous non-identity runs.
+        start = None
+        for offset in range(len(bits) + 1):
+            changed = offset < len(bits) and not (type(bits[offset]) is int and
+                        bit_names[bits[offset]] == (key, index_at(offset)))
+            if changed and start is None:
+                start = offset
+            if not changed and start is not None:
+                assigns.append(dict(identity("$alias$" + str(len(assigns))),
+                    lhs=reference(key, index_at(offset - 1), index_at(start)), rhs=signal(bits[start:offset])))
+                start = None
     diagnostic = dict(severity="info", code="yosys.snapshot-derivation",
                       message="Source pass %s; hierarchy/proc projected from a design copy; raw processes=%d" %
                               (snapshot["pass"], snapshot["rawProcessCount"]))
