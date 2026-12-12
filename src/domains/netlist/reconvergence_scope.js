@@ -85,6 +85,9 @@ export function sourceIndex(graph) {
 export function cellRole(node) {
   if (node.signalJoin) return "boundary";
   if (node.kind !== "cell") return node.kind;
+  if (!node.referencedModuleName && !node.hasExplicitGateKind && node.operatorInfo?.match?.source === "known-yosys-type") {
+    return node.operatorInfo.interfaceStatus === "verified" && node.operatorInfo.analysisSemantics === "combinational" ? "gate" : "boundary";
+  }
   return !node.referencedModuleName && ["and", "nand", "or", "nor", "inv", "buf", "xor", "xnor", "mux"].includes(node.gateKind)
     ? "gate" : "boundary";
 }

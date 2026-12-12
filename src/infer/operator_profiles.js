@@ -1,8 +1,9 @@
 import { isMuxSelectPinName } from "./defaultCellRules.js";
+import { getYosysOperatorType, validateYosysOperator } from "./yosys_operator_profiles.js";
 
 // A pure interface classifier. Callers resolve declarations, expressions and
 // existing library/config semantics before using this optional naming profile.
-export const OPERATOR_PROFILE_VERSION = 2;
+export const OPERATOR_PROFILE_VERSION = 3;
 export const OPERATOR_PROFILE_LIMITS = Object.freeze({ typeLength: 4096, pins: 256, aliases: 256, diagnostics: 32 });
 
 const binary = ["ADD", "SUB", "MUL", "DIV", "MOD", "POW", "AND", "OR", "XOR", "XNOR"];
@@ -58,7 +59,7 @@ export function getExactOperatorType(cellType, options) {
   if (aliases.length) return { family: aliases[0].family, profile: definition ?? aliases[0].profile, source: "type-alias" };
   if (definition) return { family: definition.family, profile: definition, source: "type-definition" };
   const known = knownGtechTypes.get(cellType);
-  return known ? { family: known.family, profile: known, source: "known-gtech-type", properties: known.properties } : null;
+  return known ? { family: known.family, profile: known, source: "known-gtech-type", properties: known.properties } : getYosysOperatorType(cellType);
 }
 
 export function getExactOperatorPortDefinitions(cellType, options) {
@@ -184,7 +185,9 @@ export function resolveOperatorProfile(input, options = {}) {
     if (interfaceWidth(port) === null) widthUnknown("pin-width-unknown", port.name);
   }
   if (!ports.length) widthUnknown("interface-widths-unavailable");
-  const properties = readProperties({ ...exactType?.properties, ...input.properties });
+  const yosys = exactType?.source === "known-yosys-type" ? validateYosysOperator(originalType, input.parameters) : null;
+  for (const issue of yosys?.issues || []) (issue.mismatch ? mismatch : unknown)(issue.reason);
+  const properties = readProperties({ ...exactType?.properties, ...yosys?.properties, ...input.properties });
   let profile = explicitProfile ?? defaultProfile(family, ports);
   if (!validProfile(profile, family)) {
     unknown(explicitProfile ? "invalid-profile-definition" : "profile-evidence-required");
@@ -205,6 +208,7 @@ export function resolveOperatorProfile(input, options = {}) {
       else if (port.direction !== definition.direction) mismatch("pin-direction-conflict", port.name, { expected: definition.direction, actual: port.direction });
     }
     for (const check of profile.checks || []) checkWidths(check);
+    for (const check of yosys?.checks || []) checkWidths(check);
     const required = new Set(profile.requiredProperties || []);
     if (family === "PMUX" || family === "SELECTOR") {
       required.add("selectEncoding");
@@ -231,6 +235,7 @@ export function resolveOperatorProfile(input, options = {}) {
     semanticProfileId: profile?.id || null, profileSource: profile?.source || null, interfaceStatus,
     widthStatus: state.widthConflict ? "conflict" : state.widthUnknown ? "unknown" : "known",
     semanticConfidence: interfaceStatus === "verified" ? "interface-verified" : "unverified",
+    ...(yosys && interfaceStatus === "verified" ? { analysisSemantics: yosys.combinational ? "combinational" : "sequential" } : {}),
     signed: Object.hasOwn(properties, "signed") ? properties.signed.value : null,
     properties, ports, diagnostics };
 

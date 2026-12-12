@@ -11,7 +11,9 @@ export function resolveGraphOperator(cell, cellKind, directions, resolver, profi
   }
   const properties = Object.hasOwn(profiles?.properties || {}, cell.type) ? profiles.properties[cell.type] : undefined;
   const pins = describeOperatorPins(cell, cellKind, directions, resolver);
-  const result = resolveOperatorProfile({ cellType: cell.type, instance: cell.instance, span: cell.span, pins, properties }, profiles);
+  const parameters = getExactOperatorType(cell.type, profiles)?.source === "known-yosys-type"
+    ? readParameterFacts(cell, resolver) : undefined;
+  const result = resolveOperatorProfile({ cellType: cell.type, instance: cell.instance, span: cell.span, pins, properties, parameters }, profiles);
   if (!result.applicable && !result.diagnostics?.length) {
     return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
   }
@@ -20,6 +22,19 @@ export function resolveGraphOperator(cell, cellKind, directions, resolver, profi
   if (result.ports?.length && result.ports.every(({ actualWidth }) => actualWidth === 1) &&
     ["and", "or", "xor", "xnor", "buf", "not"].includes(cellKind.kind) && !getExactOperatorType(cell.type, profiles)?.profile) return null;
   return { ...result, origin: "instance", semanticSource: cellKind.source };
+}
+
+function readParameterFacts(cell, resolver) {
+  const entries = cell.parameterOverrides?.kind === "named" ? cell.parameterOverrides.entries : [];
+  if (entries.length > OPERATOR_PROFILE_LIMITS.pins) return {};
+  const facts = Object.create(null), duplicate = new Set();
+  for (const entry of entries) {
+    if (Object.hasOwn(facts, entry.name)) duplicate.add(entry.name);
+    const result = resolver.parameterEnvironment.evaluate(entry.expression);
+    facts[entry.name] = result.status === "known" ? result.value : null;
+  }
+  for (const name of duplicate) facts[name] = null;
+  return facts;
 }
 
 function resolveGateMux(cell, cellKind, directions, resolver) {
