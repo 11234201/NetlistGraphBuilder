@@ -3,6 +3,8 @@
 > 所属总计划：[eda_platform_hierarchy_and_canvas_plan_2026_12.md](./eda_platform_hierarchy_and_canvas_plan_2026_12.md) · 开发路线：[eda_platform_development_roadmap_and_methods_2026_12.md](./eda_platform_development_roadmap_and_methods_2026_12.md) · 协议契约：[Provider v1](../design/live_data_provider_contract_v1.md) · [Snapshot 扩展 v1](../design/provider_snapshot_extension_v1.md)
 >
 > 创建日期：2026-12-11 · 收口日期：2026-12-12 · 状态：参考实现及功能验收完成；首轮门禁与性能例外保留于第 11 节，初次优化见[两项例外收口记录](../progress/yosys_cpp_performance_followup_2026_12.md)。核心和发布包对插件保持零依赖。详细步骤与能力口径以第 7–11 节为准。迁移前发现的五项问题与补验结果见[修复记录](../progress/yosys_cpp_plugin_execution_2026_12.md#迁移前修复与复验)。
+>
+> 2026-12-12 追加 G7 进程树内存验收。最终插件连续两批共十轮通过，查询 p50 降低 64.86%–69.46%，两个采样点 RSS 逐轮均低于 Python。详见[逐轮测量与复验环境](../progress/yosys_cpp_plugin_execution_2026_12.md#快照共享与内存验收)。
 
 ---
 
@@ -97,7 +99,7 @@
 | **`YAC-01` 编译与零核心侵入** | 在 Linux（GCC 11+ / C++17）开启 `-Wall -Wextra -Wpedantic` 零警告编出 `ngb_provider.so`；无 SDK 通用构建独立通过；`npm test`、架构、文档门禁通过，`src/` 与 `native/` 对插件引用为 `0`。Windows 发布输入变化时再运行原生发布门禁 | `cmake --build` + `npm run test:brief` + `npm run test:architecture` |
 | **`YAC-02` 协议与语义等价** | 7 个核心 RPC（`ngb-provider/1.0`）与 2 个快照扩展 RPC（`ngb-provider-snapshots/1.0`）全部通过 [`src/contracts/data_provider.js`](../../src/contracts/data_provider.js) 与 [`src/contracts/provider_snapshot_extension.js`](../../src/contracts/provider_snapshot_extension.js) 校验；对 [`edge_cases.v`](../../examples/yosys_adapter/edge_cases.v) 的 `$paramod`、匿名网、混合常量/切片、黑盒、转义标量网 `sig[3:0]` 和空连接，产出与第一档 Python Adapter 等价的 Netlist IR | `examples/yosys_adapter/cpp_plugin/tests/plugin_e2e.mjs`（与 Python 版输出做规范化 DTO 对照） |
 | **`YAC-03` 并发、写锁与取消安全** | 后台持续发起 50 路并发 `getModuleGraph` + `traceSubgraph` 的同时，主线程连续执行 20 次 `ngb_provider_publish`：0 崩溃、0 数据竞争（支持 ASan/TSan 验证）、0 内存泄漏；写锁期间准确返回 `PROVIDER_BUSY`；已淘汰版本返回 `STALE_REVISION`；发送 `design.cancelRequest` 后在途大查询在 100ms 内终止并返回 `CANCELLED` | C++ 独立并发单测 + [`tests/plugin_e2e.mjs`](../../examples/yosys_adapter/cpp_plugin/tests/plugin_e2e.mjs)（含真实 HTTP 取消） |
-| **`YAC-04` 零落盘与性能实验** | 插件运行目录不生成 `.v` / `.json` 临时导出文件；同机同 pass 的千级单元样本按 G7 测量捕获/查询成本。保留原始 ≥50% 目标，稳定性验收要求连续五轮各自严格 >50%。未达到时记录实际结果和后续项，不宣称性能达标 | 同机（`mfs-remote` Yosys 0.53）同样本对照计时，结果归档于忽略目录 `dc_runs/phase4_yosys_cpp_plugin/` |
+| **`YAC-04` 零落盘与性能实验** | 插件运行目录不生成 `.v` / `.json` 临时导出文件。同机同 pass 的千级单元样本按 G7 分开测量捕获和查询。连续五轮各自要求查询 p50 降幅严格 >50%，且预热后和发布后 C++ 进程树 RSS 都严格低于同轮 Python | 同机（`mfs-remote` Yosys 0.53）同样本对照计时，结果归档于忽略目录 `dc_runs/phase4_yosys_cpp_plugin/` |
 | **`YAC-05` 安全与脱敏门禁** | 仅绑定 `127.0.0.1`；缺/错 Bearer Token 全部返回 `HTTP 401`；`NGB_PROVIDER_TOKEN` 仅经环境变量读取，不出现在 `ps` 命令行、stdout、stderr 或浏览器 Process Log / JSONL 导出中；异常断连与 `PROVIDER_BUSY` 不破坏浏览器既有画布 | 安全注入测试 + 浏览器 Process Log JSONL 核对 |
 
 ---
@@ -145,9 +147,15 @@
 | G4 传输与诊断 | 127.0.0.1 only、缺错 token 401；拒绝畸形 framing/超限；SSE 重连补发且 gap 显式；token 不进入 stdout/stderr/Log/JSONL；sink 故障保留原失败 | HTTP 测试、真实日志详情/JSONL、有界异常注入 |
 | G5 真实综合与视图 | proc 后启动，opt/techmap/abc 真发布，前后 revision 可独立读。检查 IR、SVG、层次、Pin、跨层查询的黑盒边界、真实事件触发旧 timing 失效、断连保留 Compare 和 JSONL。无 STA 的插件不做数值验收 | 真实 Yosys/浏览器报告与截图/导出留远端 |
 | G6 隔离和回归 | 默认 npm test、architecture、docs；未改变 src/native/package/vendor/release 输入；不新增默认依赖 | 门禁日志和 git diff 路径 |
-| G7 性能实验 | 同机同 pass/同图/同保留数，预热+至少 20 次采样，报告捕获耗时、getModuleGraph p50/p95、RSS、payload；比较 Python 的已经缓存查询与发布分别计时 | 原始计时 JSON 留 dc_runs；后续稳定性门槛为原始基准连续五轮查询 p50 降幅逐轮严格 >50%，不平均、不筛样、不替换失败轮次 |
+| G7 性能实验 | 同机同 pass、同图、同保留数。原 1,024 单元样本填满双方 16 版，C++ 上限 1 GiB。每轮分别交错测量 20 次已发布图查询和 20 次重新发布，报告 p50/p95、RSS 和载荷。逐轮要求 C++ 查询 p50 < Python 的一半，且预热后、发布后两次 C++ 进程树总 RSS 均 < Python 加常驻 Yosys 进程树总 RSS | `tests/benchmark_repetitions.mjs` 连续五轮全部通过。原始计时、两次逐 PID 读数、汇总和输入指纹留在 dc_runs。缺证、持平、任一轮失败均不通过，禁止平均、筛样或替换失败轮次 |
 
-版本目录预算是保留引用预算；在途 shared_ptr 和 JSON/HTTP 缓冲另计峰值。拒绝单快照超额后保持已发布版本。FIFO 按 revision 淘汰，不声称 LRU。采集 RSS 及峰值时必须区分宿主 DB、目录、在途和传输分配。
+版本目录按每版完整逻辑数据计费，同一只读数组跨版本共享也不抵扣预算。按 revision FIFO 淘汰，单快照超额时保留已发布版本。宿主 DB、在途 shared_ptr 和 JSON/HTTP 缓冲另计峰值。G7 度量两个固定时点的进程树 RSS 总和，共享页可能重复计入。峰值需单独测量。
+
+### 追加内存优化节点（2026-12-12）
+
+1. 在发布阶段完成最终 DTO 校验，再比较相邻两版同一模块、同名数组的完整内容。读锁内只固定前版句柄和提交新版本。验证变化字段、顺序、历史读、修改副本、失败原子性、淘汰释放及取消。保留 G1–G6 的时限和资源上限。
+2. 在五轮验收器内用原始进程树重算两个 RSS 采样点，验证父子关系和两次采样的宿主身份。用优化前的真实报告及缺样、等值、子进程丢失等反例验证拒绝路径。对冻结二进制跑两批完整 G7，独立复算样本和指纹。
+3. 复核真实浏览器黑盒路径、诊断和导出，按第 7 节完成两轮检视、修复和复测。证据与适用范围见[执行记录](../progress/yosys_cpp_plugin_execution_2026_12.md#快照共享与内存验收)。
 
 ## 10. 执行记录入口
 

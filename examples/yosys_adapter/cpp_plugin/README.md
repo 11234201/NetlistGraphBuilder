@@ -155,6 +155,12 @@ server.PublishRevision(revision);
 
 ## 5. 预算、取消与事件恢复
 
+迁移快照共享实现时，请用同一版本的 `Json.hpp` 重编通用层、宿主适配和所有直接使用该类型的 C++ 模块。`Json` 的存储类型已变，旧对象文件不能混用。HTTP/JSON-RPC 的格式和语义保持不变。
+
+发布时，`SnapshotCatalog` 先给模块写入本版标识并校验 JSON，再与上一版同一模块的同名非空数组逐值比较。只有键、顺序、值类型、嵌套内容和浮点零符号都一致时才共享只读数组。变化的字段独立存储。数组不持有旧快照，淘汰后仅有在途读者能继续持有旧版本。比较、冻结和旧版析构均在读者使用的互斥锁外完成。
+
+宿主交出右值后应放弃原容器的可写引用。读取已发布数据请通过 `const Json&` 访问。修改副本时，非 const 的 `AsArray()` 会创建私有副本。带取消令牌的大数组复制应使用 `CopyJsonChecked`，避免无检查的深拷贝。各版仍按完整逻辑数据计费，估算包含只读数组的管理开销。接近字节上限时可能更早触发 FIFO。相邻版本若频繁改写整个数组，内存收益会变小。
+
 | 项目 | 当前参考值/语义 |
 | --- | --- |
 | 目录 | 默认 8 个版本、256 MiB 保守估算预算；按 revision FIFO 淘汰，不是 LRU；单个超预算快照拒绝提交 |
@@ -270,7 +276,15 @@ node examples/yosys_adapter/cpp_plugin/tests/benchmark_repetitions.mjs
 
 性能实验分别测量**已缓存快照查询**与**重新捕获/发布**，不要把 Python 每次导出的捕获成本算到其缓存查询上。使用同机、同样本、同 pass、同保留数，预热后交错采样 20 次；记录 nearest-rank p50/p95、payload、RSS、实际负载和所有原始样本。RSS 是采样时自有进程树 RSS 求和（Python 包含常驻 Yosys 子进程，共享页可能重复计入），不是进程峰值。≥50% 查询延迟降低是实验目标；未达标按实测记录，不能写成已兑现优势。
 
-`tests/QueryProfile.cpp` 是独立阶段分析工具，读取实际模块 DTO 后区分模块复制、完整编码、析构、`HandleEncoded` 与 HTTP 收完正文的成本；其结果不包含 JavaScript 客户端解析，不能替代公平基准。后续稳定性验收使用 `tests/benchmark_repetitions.mjs` 连续执行五轮原 `benchmark.mjs`，每轮保留完整 20 次交错样本并要求查询 p50 改善严格大于 50%；脚本、插件、Python 基线及输入/payload 守卫与结果路径由批次报告记录。后续数字在[执行计划](../../../docs/plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)与工作日志追加，下面的首轮历史证据保留。
+正式验收用 `tests/benchmark_repetitions.mjs` 连续执行五轮原 `benchmark.mjs`。每轮保持 1,024 个单元、双方 16 版、C++ 1 GiB 预算以及 20 次交错查询和 20 次交错发布。每轮必须同时满足以下条件。
+
+- 完整 HTTP 查询到客户端 JSON 解析结束的 C++ p50 严格低于 Python p50 的一半。
+- 预热后和发布后，C++ 进程树 RSS 都严格低于同轮 Python 与常驻 Yosys 子进程在内的进程树 RSS。
+- 两次采样的宿主和常驻子进程身份一致，逐 PID 数值之和等于原始总数。缺样、身份不符、退出异常和任一比较持平都会导致失败。请直接指定实际解释器和 Yosys 可执行文件，脚本按 Linux `ps comm` 检查名称。
+
+检查 `dc_runs/phase4_yosys_cpp_plugin/repetitions-*/acceptance.json` 中的 `status`、逐轮 `meetsStrictTarget`、`meetsRssTarget` 和 `rssTargets`。报告保留原始进程树、每轮报告路径、脚本、插件、Python 源码及输入指纹。单次实验中的 `target50PercentMet` 只描述查询目标。详见[内存与性能复验](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md#快照共享与内存验收)。
+
+`tests/QueryProfile.cpp` 是独立阶段分析工具，读取实际模块 DTO 后区分模块复制、完整编码、析构、`HandleEncoded` 与 HTTP 收完正文的成本。其结果不包含 JavaScript 客户端解析，不能替代公平基准。
 
 默认产品回归在仓库根运行 `npm run test:brief`、`npm run test:architecture`、`npm run test:docs`。综合网表按[发布验收说明](../../../docs/release_acceptance.md)注册一次 manifest，之后只需运行 `npm run test:mapped-cases`。它先跑 47 个严格 mapped 用例，再自动跑 47 个设计的 proc、coarse、mapped 共 141 份网表，Bus 和 Bits 共 282 项。验收时分别核对 47/47 和 282/282。缺失输入会使验证失败。
 
