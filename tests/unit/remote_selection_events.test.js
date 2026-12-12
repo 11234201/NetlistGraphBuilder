@@ -6,14 +6,15 @@ import { createProcessLog } from "../../src/app/processLog.js";
 
 const ref = name => ({ documentId: "design", unitId: "top", kind: "net", localId: name,
   occurrencePath: ["u[0]"] });
-function harness(publish) {
+function harness(publish, contextForSide) {
   const sessions = createViewSessionStore();
   const session = sessions.create({ sessionId: "single:primary", domainId: "netlist",
     documentId: "design", unitId: "top", viewMode: "whole" });
   const scope = { documentId: "design", sourceRevision: 1, documentVersion: 1, mode: "Single", page: "page:1" };
   const callbacks = new Map(), events = [], logs = [];
   let id = 0;
-  const owner = createRemoteSelectionEvents({ subscribe: listener => sessions.subscribe(listener), context: () => ({ ...scope }),
+  const owner = createRemoteSelectionEvents({ subscribe: listener => sessions.subscribe(listener),
+    context: side => contextForSide ? contextForSide(side, scope) : ({ ...scope }),
     publish: publish || (async event => { events.push(event); }), logProcess: (...args) => logs.push(args),
     windowTarget: { setTimeout(fn, delay) { assert.equal(delay, 80); callbacks.set(++id, fn); return id; },
       clearTimeout(key) { callbacks.delete(key); } } });
@@ -47,6 +48,38 @@ test("Compare emits the committed active side and isolates hidden Single and AIG
   h.select("hidden"); await h.tick();
   assert.equal(h.events.length, 1); assert.equal(h.events[0].side, "B");
   assert.equal(h.events[0].objectRef.localId, "compare:right");
+  h.owner.dispose();
+});
+
+test("Provider selection carries its committed root and source identity, and a later root invalidates the queued event", async () => {
+  const h = harness(); h.owner.setSubscribed(true);
+  h.scope.moduleName = "top";
+  h.scope.providerScope = { designId: "chip", sourceRevision: 1, moduleName: "top", rootModuleName: "root", occurrencePath: ["u[0]"] };
+  h.select("a"); await h.tick();
+  assert.deepEqual(h.events[0].sourceScope, { ...h.scope.providerScope, documentId: "design" });
+  h.select("b"); await Promise.resolve();
+  h.scope.providerScope = { ...h.scope.providerScope, rootModuleName: "other-root" };
+  await h.tick(); assert.equal(h.events.length, 1);
+  h.select("before-microtask");
+  h.scope.providerScope = { ...h.scope.providerScope, rootModuleName: "third-root" };
+  await h.tick(); assert.equal(h.events.length, 1, "same document/unit/path cannot relabel a synchronous old-root selection");
+  h.owner.dispose();
+});
+
+test("synchronous Compare origin reads the selected session side before active-side projection finishes", async () => {
+  const providerScope = { designId: "chip", sourceRevision: 2, moduleName: "top", rootModuleName: "root-B", occurrencePath: [] };
+  const rightSource = { documentId: "snapshot:B", sourceRevision: 2, providerScope };
+  const h = harness(null, (side, scope) => ({ ...scope, ...(side === "right" ? rightSource : {}) }));
+  Object.assign(h.scope, { mode: "Compare", activeSide: "A", documentId: "snapshot:A", pair: ["top", "top"] });
+  h.owner.setSubscribed(true);
+  h.sessions.create({ sessionId: "compare:right", domainId: "netlist", documentId: "snapshot:B", unitId: "top",
+    selectedObjectRef: { documentId: "snapshot:B", unitId: "top", kind: "cell", localId: "same" } });
+  Object.assign(h.scope, rightSource, { activeSide: "B" });
+  await h.tick();
+  assert.equal(h.events.length, 1);
+  assert.equal(h.events[0].side, "B");
+  assert.equal(h.events[0].sourceScope.rootModuleName, "root-B");
+  assert.equal(h.events[0].documentRevision, 2);
   h.owner.dispose();
 });
 

@@ -249,7 +249,7 @@ compare summary                              结构提示、差异汇总和匹�
 
 ```text
 path open [--side A|B]                       打开 Navigator → Path，也可选报告侧
-path find <文本> [--cross-hierarchy] [--page-number <N>]  查可用端点，含 net、cell、pin、port、AIG 信号
+path find <文本> [--cross-hierarchy|--local] [--page-number <N>]  查可用端点，含 net、cell、pin、port、AIG 信号
 path draft                                   返回尚未 Apply 的 Starts / Ends
 path add <start|end> <端点…>                 搜索结果、Inspector 或路径面板加入端点
 path remove <start|end> <端点…>              删除草稿端点
@@ -277,6 +277,8 @@ analysis clear                               Clear highlight
 Netlist 的 Reconvergence 可按 Compare 侧查看。详情分组含独立的两条见证路径、路径并集与相关结果。AIG 另有 Blocks，类型为 XOR2、XNOR2、MUX2，详情含根函数、引脚映射、根输出用途和内部信号外部用途。AIG 的路径并集失败可重选结果重试。各域报告实际支持的重试、筛选、关联数量及分页能力。Show Path 草稿、已提交查询与报告里的距离观察点分别保留。
 
 Netlist 跨层端点可用 `path find <文本> --cross-hierarchy` 查找。使用结果的 key 或完整实例路径（例如 `top/u_cpu/u_gate/Z`）执行 `path add start` 或 `path add end`，再用 `path apply --cross-hierarchy` 应用。同一查询也可由 Tcl 的 `gui_show_path -from … -to … -cross_hier` 提交。
+
+`path find` 的 `--cross-hierarchy` / `--local` 只选择本次端点搜索范围，不改写当前草稿；两种选项不能同时使用。选定端点后由 `path apply` 提交查询范围。
 
 显式传入 `--cross-hierarchy` 时，查询使用当前工作区的根，并应用草稿的开始和结束端点。直接执行 `path apply` 或点击界面中的 Apply 会保留 STA 草稿的根和有序途经点。
 

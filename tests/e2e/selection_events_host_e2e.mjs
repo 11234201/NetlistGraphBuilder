@@ -115,7 +115,10 @@ for(const adapter of ["node","python",...(process.env.NGB_NATIVE_BINARY?["native
     assert.equal((await send("poll",{waitMs:5000,lane:"cancel"})).data.eventsSubscribed,true);
     assert.ok(Date.now()-gapStarted<200,"subscription change survives a gap between polls");
     const started=Date.now();
-    const receipt=await send("events-publish",{event:event({side:"B"})});
+    const sourceScope={documentId:"snapshot:B",designId:"real-host-id",sourceRevision:3,moduleName:"child",rootModuleName:"top",occurrencePath:["u_child"],
+      reference:{canonicalId:"a",displayName:"a",escaped:false,kind:"net",moduleName:"child",occurrencePath:["u_child"],signalSpan:{signalId:"a",left:7,right:4}}};
+    const receipt=await send("events-publish",{event:event({side:"B",sourceScope,
+      objectRef:{documentId:"snapshot:B",unitId:"child",kind:"net",localId:"net:a[7:4]",occurrencePath:["u_child"]}})});
     const selected=await stream.next();
     assert.ok(Date.now()-started<200,"committed selection arrives within 200ms");
     assert.equal(selected.eventId,receipt.data.eventId);
@@ -124,6 +127,12 @@ for(const adapter of ["node","python",...(process.env.NGB_NATIVE_BINARY?["native
     assert.equal(selected.documentRevision,3);
     assert.deepEqual(selected.occurrencePath,["u_child"]);
     assert.equal(selected.objectRef.localId,"net:a[7:4]");
+    assert.deepEqual(selected.sourceScope,sourceScope);
+    const rejected=await send("events-publish",{event:event({sourceScope:{...sourceScope,sourceRevision:2}})});
+    assert.equal(rejected.status,400);
+    const badReference=await send("events-publish",{event:event({side:"B",sourceScope:{...sourceScope,reference:{...sourceScope.reference,kind:"cell"}},
+      objectRef:{documentId:"snapshot:B",unitId:"child",kind:"net",localId:"net:a[7:4]",occurrencePath:["u_child"]}})});
+    assert.equal(badReference.status,400);
     assert.notEqual(selected.sessionId,host.token,"session identity never exposes bearer token");
     for(let i=0;i<130;i++)await send("events-publish",{event:event()});
     const replay=await openStream(port,host.token,0);

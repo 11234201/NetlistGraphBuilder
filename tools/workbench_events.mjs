@@ -6,6 +6,33 @@ const maxBytes = 16 * 1024;
 const topics = new Set(["selection", "revision"]);
 const loopback = address => ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(address);
 
+function checkSourceScope(event) {
+  if (!Object.hasOwn(event, "sourceScope")) return;
+  const scope = event.sourceScope, keys = ["documentId", "designId", "sourceRevision", "moduleName", "rootModuleName", "occurrencePath"];
+  if (!scope || Array.isArray(scope) || Object.keys(scope).some(key => ![...keys, "reference"].includes(key)) || keys.some(key => !Object.hasOwn(scope, key)) ||
+      ["documentId", "designId", "moduleName", "rootModuleName"].some(key => typeof scope[key] !== "string" || !scope[key]) ||
+      !Number.isSafeInteger(scope.sourceRevision) || scope.sourceRevision < 1 || scope.sourceRevision !== event.documentRevision ||
+      JSON.stringify(scope.occurrencePath) !== JSON.stringify(event.occurrencePath) || event.objectRef &&
+      (event.objectRef.documentId !== scope.documentId || event.objectRef.unitId !== scope.moduleName ||
+        JSON.stringify(event.objectRef.occurrencePath || []) !== JSON.stringify(scope.occurrencePath)))
+    throw failure("INVALID_ARGUMENT", "Invalid workbench event source scope");
+  if (Object.hasOwn(scope, "reference") && scope.reference !== null) {
+    const ref = scope.reference, required = ["canonicalId", "displayName", "escaped", "kind", "moduleName", "occurrencePath", "signalSpan"];
+    const uiKind = event.objectRef?.terminalId && event.objectRef.kind === "cell" ? "pin" :
+      ["input", "output"].includes(event.objectRef?.kind) ? "port" : event.objectRef?.kind;
+    if (!ref || Array.isArray(ref) || required.some(key => !Object.hasOwn(ref, key)) || Object.keys(ref).some(key => ![...required, "terminalId"].includes(key)) ||
+        ["canonicalId", "displayName"].some(key => typeof ref[key] !== "string" || !ref[key]) || typeof ref.escaped !== "boolean" ||
+        !["cell", "port", "net", "pin"].includes(ref.kind) || ref.kind !== uiKind || ref.moduleName !== scope.moduleName ||
+        JSON.stringify(ref.occurrencePath) !== JSON.stringify(scope.occurrencePath) ||
+        (ref.kind === "pin" ? typeof ref.terminalId !== "string" || !ref.terminalId : Object.hasOwn(ref, "terminalId")))
+      throw failure("INVALID_ARGUMENT", "Invalid workbench event source reference");
+    const span = ref.signalSpan;
+    if (span !== null && (!span || !["net", "port"].includes(ref.kind) || Object.keys(span).length !== 3 || span.signalId !== ref.canonicalId ||
+        !Number.isSafeInteger(span.left) || !Number.isSafeInteger(span.right) || Math.abs(span.left - span.right) >= 65536))
+      throw failure("INVALID_ARGUMENT", "Invalid workbench event source interval");
+  }
+}
+
 // Copy only bounded JSON data. Event streams never retain graph/session snapshots.
 export function normalizeWorkbenchEvent(value) {
   let count = 0;
@@ -33,11 +60,13 @@ export function normalizeWorkbenchEvent(value) {
       event.objectRef !== null && (!event.objectRef || typeof event.objectRef !== "object" || Array.isArray(event.objectRef)) ||
       !Array.isArray(event.occurrencePath) || event.occurrencePath.length > 64 ||
       event.occurrencePath.some(part => typeof part !== "string" || Buffer.byteLength(part) > 1024) ||
-      Object.keys(event).some(key => !["topic", "side", "documentRevision", "objectRef", "occurrencePath"].includes(key)))
+      Object.keys(event).some(key => !["topic", "side", "documentRevision", "objectRef", "occurrencePath", "sourceScope"].includes(key)))
     throw failure("INVALID_ARGUMENT", "Invalid workbench event envelope");
+  checkSourceScope(event);
   if (Buffer.byteLength(JSON.stringify(event)) > maxBytes) throw failure("REQUEST_LIMIT", "Event data is too large");
   return { topic:event.topic, side:event.side || null, documentRevision:event.documentRevision,
-    objectRef:event.objectRef, occurrencePath:event.occurrencePath };
+    objectRef:event.objectRef, occurrencePath:event.occurrencePath,
+    ...(event.sourceScope && { sourceScope: event.sourceScope }) };
 }
 
 export function createWorkbenchEvents({ token, log, onChange = () => {}, sessionId = randomUUID(), heartbeatMs = 1000 }) {

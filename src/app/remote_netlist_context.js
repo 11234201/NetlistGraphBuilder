@@ -1,6 +1,7 @@
 import { buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { wasProviderRequestReported } from "../platform/provider_client.js";
 import { readNetlistViewSource } from "./compare_source_scope.js";
+import { createProviderSourceLookup, providerFocusedObjectRef } from "../domains/netlist/provider_focused_roots.js";
 
 // Legacy state projection for the remote input boundary. Consumers receive
 // narrow queries and a committed-session subscription rather than app state.
@@ -8,6 +9,7 @@ export function createRemoteNetlistContext(state, sessions, { search, applyTimin
   readCompareSource = side => readNetlistViewSource(state, side) } = {}) {
   let source = null;
   const snapshotHierarchies = new WeakMap();
+  const selectionLookups = new WeakMap();
   function snapshotHierarchy(modules) {
     if (!snapshotHierarchies.has(modules)) snapshotHierarchies.set(modules, buildModuleHierarchy({ modules }));
     return snapshotHierarchies.get(modules);
@@ -38,6 +40,17 @@ export function createRemoteNetlistContext(state, sessions, { search, applyTimin
   const providerPort = Object.freeze({
     readSource: () => state.document,
     readView: () => view(),
+    readSelectionSource(session) {
+      const side = session.sessionId === "compare:left" ? "left" : session.sessionId === "compare:right" ? "right" : null;
+      const source = readCompareSource(side), ref = session.selectedObjectRef;
+      if (!ref || !source.scope.designId || source.document?.documentId !== session.documentId || source.scope.moduleName !== session.unitId) return null;
+      const module = source.modules.find(module => module.name === source.scope.moduleName);
+      const graph = side ? state.compare.fullGraphs[side] : state.fullGraph;
+      if (!selectionLookups.has(source.modules)) selectionLookups.set(source.modules, createProviderSourceLookup(source.modules));
+      try { return providerFocusedObjectRef(module, graph, ref, { ...source.scope, crossHierarchy: true,
+        moduleLibrary: source.modules, sourceLookup: selectionLookups.get(source.modules) }); }
+      catch (error) { if (error?.code === "provider.invalid-endpoint") return null; throw error; }
+    },
     readTimingViews: () => [
       { ...view(null), dataset: state.timing },
       ...["left", "right"].filter(side => state.compare[side + "ModuleName"] && !readCompareSource(side).pinned).map(side =>
@@ -78,8 +91,8 @@ export function createRemoteNetlistContext(state, sessions, { search, applyTimin
     reportHierarchyFailure: report,
     modules: (side = activeSide()) => { const current = readCompareSource(side);
       return current.modules.map(module => ({ id: module.name, name: module.name, active: module.name === current.scope.moduleName })); },
-    readNetlist: () => remoteNetlistContext(state.currentSourceLabel, state.currentModule,
-      state.occurrenceContext, state.compare, state.document, readCompareSource(activeSide())),
+    readNetlist: (side = activeSide()) => remoteNetlistContext(state.currentSourceLabel, state.currentModule,
+      state.occurrenceContext, state.compare, state.document, readCompareSource(side), side),
     timing: (point, side = activeSide()) => (timingFor(side)?.records || [])
       .filter(record => record.point === point && (!record.module || record.module ===
         (side ? state.compare.graphs[side]?.moduleName : state.currentModule?.name))),
@@ -87,12 +100,17 @@ export function createRemoteNetlistContext(state, sessions, { search, applyTimin
   };
 }
 
-export function remoteNetlistContext(source, module, occurrence, compare, document, viewSource = null) {
+export function remoteNetlistContext(source, module, occurrence, compare, document, viewSource = null, side = null) {
   const current = compare.active ? viewSource : null;
+  const providerDocument = current?.document || document;
+  const scope = viewSource?.scope, provider = providerDocument?.model?.provider;
+  const providerScope = provider && scope?.designId === provider.designId && scope.sourceRevision === providerDocument.sourceRevision
+    ? { designId: provider.designId, sourceRevision: providerDocument.sourceRevision,
+      moduleName: scope.moduleName, rootModuleName: scope.rootModuleName, occurrencePath: [...scope.occurrencePath] } : null;
   return {source:current?.pinned ? current.document.source?.name || "Live snapshot" : source,
     mode:compare.active ? "Compare" : "Single", moduleName:current?.scope.moduleName || module?.name,
     occurrence:current ? { rootModuleName: current.scope.rootModuleName, occurrencePath: current.scope.occurrencePath } : occurrence,
     pair:compare.active ? [compare.leftModuleName,compare.rightModuleName] : undefined,
-    activeSide:compare.active ? ({left:"A",right:"B"})[compare.activeSide] : undefined,
-    documentId:(current?.document || document)?.documentId, sourceRevision:(current?.document || document)?.sourceRevision};
+    activeSide:compare.active ? ({left:"A",right:"B"})[side || compare.activeSide] : undefined,
+    documentId:providerDocument?.documentId, sourceRevision:providerDocument?.sourceRevision, providerScope};
 }

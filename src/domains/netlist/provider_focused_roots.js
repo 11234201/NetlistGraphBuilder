@@ -103,8 +103,14 @@ export function providerFocusedObjectRef(module, graph, value, scope = {}) {
   // Exact declaration first: an escaped scalar called sig[3:0] is not a slice.
   if (kind === "net" && !entries.net.has(name) && target === module && !span) {
     const range = resolveGraphSignalRange(graph, name);
-    const sourceName = Object.entries(graph.signalConnections?.signalIds || {}).find(([, id]) => id === range?.signalId)?.[0];
-    if (sourceName) { name = sourceName; span = { signalId: name, left: range.left, right: range.right }; }
+    const sourceName = Object.entries(graph.signalConnections?.signalIds || {}).find(([, id]) => id === name || id === range?.signalId)?.[0];
+    if (sourceName) { name = sourceName; span = range ? { signalId: name, left: range.left, right: range.right } : null; }
+  }
+  if (kind === "port" && !entries.port.has(name) && target === module && !span) {
+    const node = graph.nodes.find(node => ["input", "output"].includes(node.kind) && node.ref?.name === name);
+    if (node?.ref?.parentName && Number.isSafeInteger(node.ref.bitIndex)) {
+      name = node.ref.parentName; span = { signalId: name, left: node.ref.bitIndex, right: node.ref.bitIndex };
+    }
   }
   const declaration = entries[kind === "pin" ? "cell" : kind]?.get(name);
   if (!declaration || kind === "pin" && !pins(declaration).has(terminalId)) throw invalid();

@@ -45,8 +45,35 @@ def normalize_workbench_event(value):
             "objectRef" not in event or event["objectRef"] is not None and not isinstance(event["objectRef"], dict) or
             not isinstance(event.get("occurrencePath"), list) or len(event["occurrencePath"]) > 64 or
             any(not isinstance(part, str) or byte_length(part) > 1024 for part in event["occurrencePath"]) or
-            any(key not in ("topic", "side", "documentRevision", "objectRef", "occurrencePath") for key in event)):
+            any(key not in ("topic", "side", "documentRevision", "objectRef", "occurrencePath", "sourceScope") for key in event)):
         raise CommandError("INVALID_ARGUMENT", "Invalid workbench event envelope")
+    if "sourceScope" in event:
+        scope, ref = event["sourceScope"], event["objectRef"]
+        keys = {"documentId", "designId", "sourceRevision", "moduleName", "rootModuleName", "occurrencePath"}
+        if (not isinstance(scope, dict) or not keys.issubset(scope) or set(scope) - keys - {"reference"} or
+                any(not isinstance(scope[key], str) or not scope[key] for key in ("documentId", "designId", "moduleName", "rootModuleName")) or
+                type(scope["sourceRevision"]) is not int or not 1 <= scope["sourceRevision"] <= 9007199254740991 or
+                scope["sourceRevision"] != event["documentRevision"] or scope["occurrencePath"] != event["occurrencePath"] or
+                ref is not None and (ref.get("documentId") != scope["documentId"] or ref.get("unitId") != scope["moduleName"] or
+                                     ref.get("occurrencePath", []) != scope["occurrencePath"])):
+            raise CommandError("INVALID_ARGUMENT", "Invalid workbench event source scope")
+        if "reference" in scope and scope["reference"] is not None:
+            source_ref = scope["reference"]
+            required = {"canonicalId", "displayName", "escaped", "kind", "moduleName", "occurrencePath", "signalSpan"}
+            ui_kind = "pin" if ref and ref.get("kind") == "cell" and ref.get("terminalId") else "port" if ref and ref.get("kind") in ("input", "output") else (ref or {}).get("kind")
+            if (not isinstance(source_ref, dict) or not required.issubset(source_ref) or set(source_ref) - required - {"terminalId"} or
+                    any(not isinstance(source_ref[key], str) or not source_ref[key] for key in ("canonicalId", "displayName")) or
+                    type(source_ref["escaped"]) is not bool or source_ref["kind"] not in ("cell", "port", "net", "pin") or
+                    source_ref["kind"] != ui_kind or source_ref["moduleName"] != scope["moduleName"] or
+                    source_ref["occurrencePath"] != scope["occurrencePath"] or
+                    (not isinstance(source_ref.get("terminalId"), str) or not source_ref["terminalId"] if source_ref["kind"] == "pin" else "terminalId" in source_ref)):
+                raise CommandError("INVALID_ARGUMENT", "Invalid workbench event source reference")
+            span = source_ref["signalSpan"]
+            if span is not None and (not isinstance(span, dict) or set(span) != {"signalId", "left", "right"} or
+                    source_ref["kind"] not in ("net", "port") or span["signalId"] != source_ref["canonicalId"] or
+                    any(type(span[key]) is not int or abs(span[key]) > 9007199254740991 for key in ("left", "right")) or
+                    abs(span["left"] - span["right"]) >= 65536):
+                raise CommandError("INVALID_ARGUMENT", "Invalid workbench event source interval")
     if len(json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf8")) > 16 * 1024:
         raise CommandError("REQUEST_LIMIT", "Event data is too large")
     return dict(event, side=event.get("side"))

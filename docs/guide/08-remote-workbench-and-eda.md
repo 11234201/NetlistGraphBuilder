@@ -138,6 +138,8 @@ path apply --cross-hierarchy
 path report boundaries
 ```
 
+`path find --cross-hierarchy` 与 `path find --local` 只选择本次端点搜索范围，均保留当前草稿；两种选项不能同时使用。选定端点后，由 `path apply` 的范围选项提交实际查询。
+
 `path find` 返回可用的层次端点；实际设计应使用它返回的端点键，保留完整 occurrence 路径以区分重复实例。`path draft` 查看当前草稿；已有端点时先用 `path remove start <端点>` / `path remove end <端点>` 移除，再添加新端点。`path apply --local` 切回当前模块范围，两种 scope 选项不能同时使用。Compare 的 `path` 命令可加 `--side A` / `--side B`。路径状态为 `no-path` 时表示没有符合查询的路径；部分结果、取消和真实失败应结合回执与 [Process Log](09-logging-workflows-and-faq.md) 区分，不能把任何非完整结果都当作成功。
 
 ### Liberty 大库加载与取消
@@ -344,6 +346,11 @@ proc selection_changed {event} {
 事件含 `eventId`、`type=selection.changed`、启动器 `sessionId`、`pageId`、`side`（空值/A/B）、
 `documentRevision`、canonical `objectRef` 和 `occurrencePath`。选区清空时 `objectRef` 为 null；
 Tcl JSON 解码将 null 表示为空字符串。总线区间保留在 ObjectRef 的 `localId` 中。
+Live Provider 选区另带可选 `sourceScope`：`documentId/designId/sourceRevision/moduleName/rootModuleName/occurrencePath`。
+实际源对象另放在 `sourceScope.reference`（Provider ObjectRef）；原 UI ObjectRef 保持不变。
+显式 `reference=null` 表示展示接点没有宿主对象，宿主桥正常跳过；缺字段表示没有提供来源证明，不能当兼容入口放行。
+它从该次提交的源上下文捕获；Node、Python 与 native 启动器校验其版本、模块和路径与选区一致后原样透传。
+普通文件事件可省略它；宿主 Provider 选区桥必须拒绝缺失的来源，不能稍后读取当前活动侧替代历史事件的来源。
 80ms 内连续提交合并为最后一个选区；hover、平移和缩放不发选区事件。
 
 底层端点为 `GET /api/workbench/events?topics=selection,revision`，必须来自回环地址，

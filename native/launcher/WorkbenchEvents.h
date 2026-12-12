@@ -147,7 +147,7 @@ class WorkbenchEvents {
         size_t count = 0;
         CheckValue(input, 0, count);
         for (auto item = input.begin(); item != input.end(); ++item)
-            if (!std::set<std::string>{"topic","side","documentRevision","objectRef","occurrencePath"}.count(item.key()))
+            if (!std::set<std::string>{"topic","side","documentRevision","objectRef","occurrencePath","sourceScope"}.count(item.key()))
                 throw WorkbenchError("INVALID_ARGUMENT", "Invalid event envelope field");
         const auto topicValue = input.find("topic"), revision = input.find("documentRevision");
         if (topicValue == input.end() || !topicValue->is_string() ||
@@ -165,6 +165,50 @@ class WorkbenchEvents {
             throw WorkbenchError("INVALID_ARGUMENT", "Invalid event occurrence path");
         for (const auto &part : path) if (!part.is_string() || part.get_ref<const std::string &>().size() > 1024)
             throw WorkbenchError("INVALID_ARGUMENT", "Invalid event occurrence path component");
+        if (input.contains("sourceScope")) {
+            const auto &scope = input.at("sourceScope");
+            if (!scope.is_object() || scope.size() < 6 || scope.size() > 7 || !scope.contains("sourceRevision") || !scope.contains("occurrencePath"))
+                throw WorkbenchError("INVALID_ARGUMENT", "Invalid workbench event source scope");
+            for (auto item = scope.begin(); item != scope.end(); ++item)
+                if (!std::set<std::string>{"documentId","designId","sourceRevision","moduleName","rootModuleName","occurrencePath","reference"}.count(item.key()))
+                    throw WorkbenchError("INVALID_ARGUMENT", "Invalid event source scope field");
+            for (const auto &key : {"documentId","designId","moduleName","rootModuleName"})
+                if (!scope.contains(key) || !scope.at(key).is_string() || scope.at(key).get_ref<const std::string &>().empty())
+                    throw WorkbenchError("INVALID_ARGUMENT", "Invalid workbench event source identity");
+            if (!Revision(scope.at("sourceRevision")) || scope.at("sourceRevision") == 0 || scope.at("sourceRevision") != *revision ||
+                scope.at("occurrencePath") != path || (!objectRef.is_null() &&
+                (objectRef.value("documentId", Json()) != scope.at("documentId") || objectRef.value("unitId", Json()) != scope.at("moduleName") ||
+                 objectRef.value("occurrencePath", Json::array()) != path)))
+                throw WorkbenchError("INVALID_ARGUMENT", "Inconsistent workbench event source scope");
+            if (scope.contains("reference") && !scope.at("reference").is_null()) {
+                const auto &reference = scope.at("reference");
+                const std::set<std::string> required{"canonicalId","displayName","escaped","kind","moduleName","occurrencePath","signalSpan"};
+                if (!reference.is_object() || reference.size() < 7 || reference.size() > 8)
+                    throw WorkbenchError("INVALID_ARGUMENT", "Invalid event source reference");
+                for (const auto &key : required) if (!reference.contains(key))
+                    throw WorkbenchError("INVALID_ARGUMENT", "Missing event source reference field");
+                for (auto item = reference.begin(); item != reference.end(); ++item)
+                    if (!required.count(item.key()) && item.key() != "terminalId")
+                        throw WorkbenchError("INVALID_ARGUMENT", "Unknown event source reference field");
+                auto uiKind = objectRef.is_object() ? objectRef.value("kind", Json()) : Json();
+                if (uiKind == "input" || uiKind == "output") uiKind = "port";
+                if (uiKind == "cell" && objectRef.contains("terminalId")) uiKind = "pin";
+                const auto &kind = reference.at("kind");
+                if (!reference.at("canonicalId").is_string() || reference.at("canonicalId").get_ref<const std::string &>().empty() ||
+                    !reference.at("displayName").is_string() || reference.at("displayName").get_ref<const std::string &>().empty() ||
+                    !reference.at("escaped").is_boolean() || (kind != "cell" && kind != "port" && kind != "net" && kind != "pin") ||
+                    kind != uiKind || reference.at("moduleName") != scope.at("moduleName") || reference.at("occurrencePath") != path ||
+                    (kind == "pin" ? !reference.contains("terminalId") || !reference.at("terminalId").is_string() ||
+                        reference.at("terminalId").get_ref<const std::string &>().empty() : reference.contains("terminalId")))
+                    throw WorkbenchError("INVALID_ARGUMENT", "Inconsistent event source reference");
+                const auto &span = reference.at("signalSpan");
+                const auto index = [](const Json &value) { return value.is_number_integer() && std::abs(value.get<double>()) <= 9007199254740991.0; };
+                if (!span.is_null() && (!span.is_object() || span.size() != 3 || !span.contains("signalId") || !span.contains("left") || !span.contains("right") ||
+                    (kind != "net" && kind != "port") || span.at("signalId") != reference.at("canonicalId") ||
+                    !index(span.at("left")) || !index(span.at("right")) || std::abs(span.at("left").get<long long>() - span.at("right").get<long long>()) >= 65536))
+                    throw WorkbenchError("INVALID_ARGUMENT", "Invalid event source interval");
+            }
+        }
         std::lock_guard<std::mutex> lock(mutex_);
         if (subscriptions_.empty() || closed_) return {{"eventsSubscribed",false}};
         if (serial_ >= 9007199254740991ULL) throw WorkbenchError("SERVER_STOPPING", "Event stream is unavailable");
@@ -172,6 +216,7 @@ class WorkbenchEvents {
         const auto type = topic + ".changed";
         events_.push_back({{"eventId",++serial_}, {"topic",topic}, {"type",type}, {"sessionId",sessionId_},
             {"pageId",pageId}, {"side",side}, {"documentRevision",*revision}, {"objectRef",objectRef}, {"occurrencePath",path}});
+        if (input.contains("sourceScope")) events_.back()["sourceScope"] = input.at("sourceScope");
         while (events_.size() > 128) events_.pop_front();
         changed_.notify_all();
         return {{"eventId",serial_},{"eventsSubscribed",true}};

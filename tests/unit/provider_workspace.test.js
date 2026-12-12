@@ -58,6 +58,21 @@ test("shared workspace consumes remote ROI and retains full source for Inspector
   release();
 });
 
+test("qualified scalar source facts do not strip a real canonical backslash or reinterpret the vector interval", () => {
+  const f = fixture();
+  const module = { ...f.module, nets: [...f.module.nets,
+    { name: "a[3:0]", displayName: "\\a[3:0] ", escaped: true },
+    { name: "\\a[3:0]", displayName: "\\\\a[3:0] ", escaped: true }] };
+  const graph = { ...f.fullGraph, signalConnections: { ...f.fullGraph.signalConnections,
+    signalIds: { a: "a", "a[3:0]": "\\\\a[3:0]", "\\a[3:0]": "\\a[3:0]" } } };
+  const scalar = providerFocusedObjectRef(module, graph, { kind: "net", localId: "\\\\a[3:0]" });
+  assert.equal(scalar.canonicalId, "a[3:0]"); assert.equal(scalar.signalSpan, null); assert.equal(scalar.escaped, true);
+  assert.equal(providerFocusedObjectRef(module, graph, { kind: "net", localId: "\\a[3:0]" }).canonicalId, "\\a[3:0]");
+  assert.deepEqual(providerFocusedObjectRef(module, graph, { kind: "net", localId: "a", signalSpan: { signalId: "a", left: 3, right: 0 } }).signalSpan,
+    { signalId: "a", left: 3, right: 0 });
+  assert.throws(() => providerFocusedObjectRef(module, graph, { kind: "net", localId: "\\unknown[3:0]" }), { code: "provider.invalid-endpoint" });
+});
+
 test("typed roots preserve source net slices, formal pins and escaped scalar names", () => {
   const f = fixture(), scope = { occurrencePath: ["u_left"] };
   assert.deepEqual(providerFocusedObjectRef(f.module, f.fullGraph, '["signal","a",2,1]', scope).signalSpan,

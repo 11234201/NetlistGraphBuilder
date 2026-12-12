@@ -2,15 +2,16 @@ import { errorMessage } from "../foundation/log_details.js";
 
 // Observe committed sessions, never DOM hover or pointer previews. The caller
 // owns page identity and the authenticated transport.
-export function createRemoteSelectionEvents({ subscribe, context, publish, logProcess,
+export function createRemoteSelectionEvents({ subscribe, context, publish, logProcess, readSelectionSource,
   windowTarget: clock = globalThis }) {
   let enabled = false, disposed = false, timer = null, pending = null, failedScope = null;
   let inFlight = false, ready = false;
   const latest = new Map();
   const clear = () => { if (timer !== null) clock.clearTimeout(timer); timer = null; pending = null; ready = false; };
   const signature = session => JSON.stringify([session?.documentId, session?.unitId, session?.selectedObjectRef || null]);
+  const sourceKey = scope => JSON.stringify([scope.documentId, scope.sourceRevision, scope.providerScope]);
   const scopeKey = scope => JSON.stringify([scope.documentId, scope.sourceRevision, scope.documentVersion, scope.activeSide,
-    scope.sessionId, scope.moduleName, scope.occurrence, scope.pair]);
+    scope.sessionId, scope.moduleName, scope.occurrence, scope.pair, scope.providerScope]);
   function report(error, scope, expectedKey = scopeKey(scope)) {
     if (disposed || error?.name === "AbortError" || error?.code === "CANCELLED") return;
     try { if (scope.documentId && scopeKey(context()) !== expectedKey) return; }
@@ -47,11 +48,19 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
     }
     if (!enabled || disposed || signature(next) === signature(previous)) return;
     latest.set(next.sessionId, next);
+    const sourceSide = next.sessionId === "compare:left" ? "left" : next.sessionId === "compare:right" ? "right" : null;
+    let committedSource, reference;
+    try { committedSource = sourceKey(context(sourceSide)); reference = readSelectionSource?.(next); }
+    catch (error) { report(error, {}); return; }
     // Legacy bridges finish projecting the same synchronous commit before the
     // active view is queried. No work occurs in a pointer/wheel handler.
     Promise.resolve().then(() => {
       if (!enabled || disposed || latest.get(next.sessionId) !== next) return;
       const scope = context();
+      // Capture the source synchronously with the session notification. A
+      // later legacy projection may finish selection state, but may never
+      // relabel an old selection with a different root/snapshot identity.
+      if (sourceKey(scope) !== committedSource) return;
       if (next.documentId !== scope.documentId) return;
       const side = next.sessionId === "compare:left" ? "A" : next.sessionId === "compare:right" ? "B" : null;
       if (scope.mode === "Compare" ? !side || side !== scope.activeSide : Boolean(side)) return;
@@ -63,7 +72,11 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
       clear();
       pending = { scope, key: scopeKey(scope), sessionId: next.sessionId, event: { topic: "selection",
         side, documentRevision: scope.sourceRevision, objectRef: next.selectedObjectRef || null,
-        occurrencePath: next.selectedObjectRef?.occurrencePath || next.occurrencePath || [] } };
+        occurrencePath: next.selectedObjectRef?.occurrencePath || scope.providerScope?.occurrencePath || next.occurrencePath || [],
+        ...(scope.providerScope && { sourceScope: { ...scope.providerScope, documentId: scope.documentId,
+          moduleName: next.selectedObjectRef?.unitId || scope.providerScope.moduleName,
+          occurrencePath: [...(next.selectedObjectRef?.occurrencePath || scope.providerScope.occurrencePath)],
+          ...(readSelectionSource && next.selectedObjectRef ? { reference: reference || null } : {}) } }) } };
       timer = clock.setTimeout(() => { void flush(); }, 80);
     }).catch(error => report(error, {}));
   });

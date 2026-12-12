@@ -80,3 +80,26 @@ test("snapshot attachment passes only its explicit arguments and preserves an or
   assert.throws(() => h.port.attachSnapshots(inputs), value => value === error);
   assert.deepEqual(calls, [[inputs]]); assert.deepEqual(h.logs, []);
 });
+
+test("managed Provider source scope is exact for an explicitly queried inactive Compare side", () => {
+  const f = snapshotFixture();
+  const context = createRemoteNetlistContext(f.state, { subscribe() {} });
+  f.state.compare.activeSide = "right";
+  const left = context.readNetlist("left"), right = context.readNetlist("right");
+  assert.equal(left.activeSide, "A"); assert.equal(right.activeSide, "B");
+  assert.deepEqual(left.providerScope, { designId: "chip", sourceRevision: 1,
+    moduleName: "top", rootModuleName: "top", occurrencePath: [] });
+  assert.equal(left.documentId, "snapshot:left");
+  assert.equal(right.providerScope.sourceRevision, 2);
+  const selectedObjectRef = { documentId: "snapshot:left", unitId: "top", kind: "cell", localId: f.left.module.cells[0].instance };
+  const session = { sessionId: "compare:left", documentId: "snapshot:left", unitId: "top", selectedObjectRef };
+  const reference = context.providerPort.readSelectionSource(session);
+  assert.equal(reference.canonicalId, selectedObjectRef.localId);
+  assert.equal(reference.kind, "cell");
+  assert.equal(context.providerPort.readSelectionSource({ ...session, selectedObjectRef: { ...selectedObjectRef, kind: "wiring" } }), null);
+  left.providerScope.occurrencePath.push("foreign");
+  assert.deepEqual(context.readNetlist("left").providerScope.occurrencePath, []);
+  const ordinary = fixture();
+  assert.equal(ordinary.context.readNetlist().providerScope, null, "documentId spelling is never used as Provider proof");
+  f.dispose();
+});

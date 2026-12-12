@@ -37,6 +37,28 @@ test("event envelopes preserve canonical multi-bit selections, copy inputs and r
   }
 });
 
+test("optional Provider event source scope survives transport only when it matches the committed reference", () => {
+  const sourceScope = { documentId: "doc", designId: "chip", sourceRevision: 1, moduleName: "child",
+    rootModuleName: "top", occurrencePath: ["u0"] };
+  const source = event({ objectRef: { documentId: "doc", unitId: "child", kind: "net", localId: "escaped[3:0]", occurrencePath: ["u0"] }, sourceScope });
+  const normalized = normalizeWorkbenchEvent(source);
+  assert.deepEqual(normalized.sourceScope, sourceScope);
+  normalized.sourceScope.occurrencePath.push("mutation");
+  assert.deepEqual(sourceScope.occurrencePath, ["u0"]);
+  const reference = { canonicalId: "escaped[3:0]", displayName: "\\escaped[3:0] ", escaped: true, kind: "net",
+    moduleName: "child", occurrencePath: ["u0"], signalSpan: null };
+  assert.deepEqual(normalizeWorkbenchEvent({ ...source, sourceScope: { ...sourceScope, reference } }).sourceScope.reference, reference);
+  assert.equal(normalizeWorkbenchEvent({ ...source, sourceScope: { ...sourceScope, reference: null } }).sourceScope.reference, null);
+  for (const patch of [{ kind: "cell" }, { moduleName: "other" }, { occurrencePath: [] }, { canonicalId: "" },
+    { signalSpan: { signalId: "other", left: 3, right: 0 } }, { extra: true }]) {
+    assert.throws(() => normalizeWorkbenchEvent({ ...source, sourceScope: { ...sourceScope, reference: { ...reference, ...patch } } }), { code: "INVALID_ARGUMENT" });
+  }
+  for (const patch of [{ sourceRevision: 2 }, { sourceRevision: true }, { rootModuleName: "" }, { documentId: "other" },
+    { moduleName: "wrong" }, { occurrencePath: [] }, { unexpected: 1 }]) {
+    assert.throws(() => normalizeWorkbenchEvent({ ...source, sourceScope: { ...sourceScope, ...patch } }), { code: "INVALID_ARGUMENT" });
+  }
+});
+
 test("SSE requires bearer pairing, same origin and loopback; diagnostics retain errors without credentials", t => {
   const logs = [];
   const hub = createWorkbenchEvents({token:"test-pair",log:{error:(...args) => logs.push(args)}});

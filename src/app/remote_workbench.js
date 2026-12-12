@@ -37,15 +37,15 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   if (!token) return;
   const sleep = ms => new Promise(resolve => w.setTimeout(resolve, ms));
   let identity, picker, closing = false, documentVersion = 0, lastDocument;
-  function context() {
+  function context(selectionSide) {
     const domain = domainWorkbench.context();
     const active = domain.sourceLabel ? {
       source: domain.sourceLabel, mode: "AIG", documentId:domain.documentId,
       sourceRevision:domain.sourceRevision, graphId:domain.graphId,
       sessionId:domain.sessionId, unitId:domain.unitId
-    } : readNetlist();
+    } : readNetlist(selectionSide);
     const documentKey = JSON.stringify([active.documentId, active.sourceRevision, active.graphId, active.mode, active.moduleName, active.occurrence, active.pair, active.activeSide]);
-    if (documentKey !== lastDocument) { lastDocument = documentKey; documentVersion++; }
+    if (selectionSide === undefined && documentKey !== lastDocument) { lastDocument = documentKey; documentVersion++; }
     return { ...active, page:identity?.page, documentVersion, pickerState:picker?.state() || "closed" };
   }
   function log(error, operation, requestId, details = {}) {
@@ -77,7 +77,8 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   } catch { /* The page is paired in memory for its lifetime. */ }
   if (hash.has("ngb")) w.history.replaceState(null, "", w.location.pathname + w.location.search);
   const selectionEvents = createRemoteSelectionEvents({ subscribe: subscribeSelections, context,
-    publish: event => call("events-publish", {event}), logProcess, windowTarget: w });
+    publish: event => call("events-publish", {event}), readSelectionSource: providerPort?.readSelectionSource,
+    logProcess, windowTarget: w });
   const liveProvider = createLiveProviderInput({ windowTarget: w, document, providerPort, token, importRequests, context, loadText, setStatus, logProcess });
   const label = document.getElementById("remotePageLabel");
   const button = document.getElementById("serverFiles");
@@ -224,6 +225,10 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
       }
       case "design info": {
         const info = context();
+        if (opts.side) {
+          if (mode !== "Compare") throw commandFailure("INVALID_SIDE", "Only a Compare page accepts a side");
+          return { ...info, ...readNetlist(compareSideFor(mode, opts.side, true)) };
+        }
         return mode === "AIG" ? { ...info, graphCount:graphs.list().length, resources:domainWorkbench.resourceUsage?.() } : info;
       }
       case "search find": {

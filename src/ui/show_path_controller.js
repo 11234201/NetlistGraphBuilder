@@ -132,18 +132,18 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       const revision = dialogRevision;
       return (error, operation, owner) => reportFailure(error, operation, owner, undefined, revision);
     } });
-  function findCandidates(term, pageIndex) {
+  function findCandidates(term, pageIndex, acrossHierarchy = draft?.acrossHierarchy) {
     const found = [];
     if (!current || !term.trim()) return found;
     const terms = term.toLowerCase().trim().split(/\s+/);
     const skip = pageSize * pageIndex;
     let count = 0;
     const hierarchy = current.hierarchy, root = draft?.rootModuleName;
-    if (draft?.acrossHierarchy && hierarchy) {
+    if (acrossHierarchy && hierarchy) {
       const exact = hierarchy.resolve(term.trim(), root);
       if (exact) return pageIndex === 0 ? [{ key: exact, label: hierarchy.label(exact, root), kind: "endpoint" }] : [];
     }
-    const entries = draft?.acrossHierarchy && hierarchy ? hierarchy.entries(root) : current.index().endpoints.values();
+    const entries = acrossHierarchy && hierarchy ? hierarchy.entries(root) : current.index().endpoints.values();
     for (const entry of entries) {
       const text = (entry.label + " " + entry.kind + " " + entry.key).toLowerCase();
       if (!terms.every((term) => text.includes(term))) continue;
@@ -408,9 +408,9 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       boundaryDiagnosticsTruncated:Boolean(path.boundaryDiagnosticsTruncated),
       ends:path.endCount, from:sourceLevels?.label || null, entries};
   }
-  function searchAt(term, targetPage) {
+  function searchAt(term, targetPage, acrossHierarchy) {
     requireValue(Number.isSafeInteger(targetPage) && targetPage > 0,"INVALID_ARGUMENT","Expected a positive page number");
-    const found = findCandidates(term,targetPage - 1);
+    const found = findCandidates(term,targetPage - 1,acrossHierarchy);
     requireValue(targetPage === 1 || found.length,"PAGE_OUT_OF_RANGE","Endpoint page is out of range");
     search.value = term; searchPage = targetPage - 1; candidates(found);
     return {page:targetPage, more:found.length > pageSize,
@@ -448,8 +448,9 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       case "path open":
       case "path draft": return snapshot();
       case "path find":
-        if (opts["cross-hierarchy"]) setAcrossHierarchy(true);
-        return searchAt(args[0],Number(opts["page-number"] || 1));
+        requireValue(!opts.local || !opts["cross-hierarchy"], "INVALID_ARGUMENT", "Choose either --local or --cross-hierarchy");
+        if (opts["cross-hierarchy"]) requireValue(current.hierarchy, "DOMAIN_MISMATCH", "Cross-hierarchy paths require a Netlist design");
+        return searchAt(args[0],Number(opts["page-number"] || 1),opts.local ? false : opts["cross-hierarchy"] ? true : undefined);
       case "path add":
       case "path remove": {
         const key = {start:"starts", end:"ends"}[args[0]];
