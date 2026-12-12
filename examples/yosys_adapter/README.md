@@ -93,12 +93,20 @@ Only the process owner can request synthesis passes through its stdin JSON pipe:
 ```
 
 Allowed pass names are `hierarchy`, `proc`, `opt`, `techmap`, and `abc`. The pipe
-also accepts `trace-delay` (bounded to 3000 ms) and a bounded `holdMs` on `pass`
+also accepts `trace-delay` (`milliseconds`, 0–3000 ms) and `holdMs` on `pass` (0–1000 ms)
 for deterministic cancellation/busy tests. They are absent from public RPC.
 Successful passes publish a new immutable revision and a `revision.changed`
 event. A failed operation preserves already published snapshots and emits a
 bounded structured diagnostic with the original exception; RTL, JSON snapshots
 and bearer credentials are excluded from diagnostics.
+
+`shutdown`, owner-pipe EOF, SIGINT and SIGTERM share the same bounded cleanup
+path and reap the owned Yosys process. Read-only owner queries `module-stats`
+and `port-info` take an explicit revision plus hex module/port identities; they
+return counts or the exact port declaration, without exporting a graph or RTL.
+`owner_client.tcl` provides one nonblocking, bounded JSON reader with request-ID
+dispatch for the [original QA helpers](qa_scenario/README.md), so pass progress,
+terminal replies and asynchronous selection receipts cannot consume one another.
 
 Source `tools/eda/ngb.tcl`, then `selection_bridge.tcl`, and attach the managed GUI
 state to the provider's writable owner pipe:
@@ -117,6 +125,15 @@ derived pre-proc snapshot report `OBJECT_NOT_FOUND` when absent from the live
 source stage. The optional browser test includes a pipe relay and verifies the
 actual selected-cell count.
 
+GUI selections require the committed `sourceScope` and its explicit Provider
+`reference`. UI signal keys and upstream canonical names remain separate: an
+escaped scalar qualified to avoid a vector-name collision is mapped using IR
+signal facts, never by stripping a backslash. UI-only Join/Split objects with
+`reference: null` are skipped. Historical selections are rejected before any
+live selection change; failed select/stat operations restore the old selection.
+Yosys selects a whole wire object for a valid interval request and reports that
+interval separately as `requestedSignalSpan`; it does not invent a bit-object count.
+
 ## Bounds and current scope
 
 - Top-module CLI names must be ordinary Verilog identifiers. Nested canonical
@@ -127,6 +144,12 @@ actual selected-cell count.
 - Module-local cone/path traces are supported. Requested cross-hierarchy traces
   return explicit hierarchy/blackbox boundaries; this example does not pretend
   to implement an in-process cross-design engine.
+  `yosys_trace_projection.py` retains only selected connections, explicit signal
+  roots and their alias dependencies, plus the complete declared interface.
+  It preserves real drivers, constants and missing-driver facts without carrying
+  unrelated internal aliases into the ROI. Zero-cell wire paths require a real
+  shared RTLIL bit and valid endpoint direction; equal constant values are not
+  connectivity evidence. The source snapshot is never modified.
   It does not advertise `traceOrderedPath`; direct RPC requests with nonempty
   `through` checkpoints fail with JSON-RPC `-32602` and preserve the snapshot.
 - Yosys does not run STA. `timing.getOverlay` returns a versioned empty overlay

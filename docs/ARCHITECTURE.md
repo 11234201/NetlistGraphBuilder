@@ -120,6 +120,8 @@ PinConnection
 
 `operator_profiles.js` 根据显式命名范围、接口证据和可配置 profile 提供算子族、引脚角色及验证状态。精确 GTECH 类型或上游 profile 认证来源，模块定义、用户单元定义、Liberty 和内置库优先。普通 MUX 即使具备与预映射 MUX 相同的端口，也保留门级来源。`expression_semantics.js` 对同一语法树分析 self、evaluation、connection 三种位宽及转换。图构建和层次模板共享 `expression_graph.js` 的降解，仅真正运算产生逻辑节点，cast、resize 和接线保留结构映射。工作区缓存纳入算子规则和表达式语义版本。
 
+`yosys_operator_profiles.js` 提供列举的 RTLIL 精确接口；参数求值留在 Netlist 常量环境，推断只校验纯数据事实。显示接口验证与 `analysisSemantics` 分开：已验证单输出组合子集进入本层重收敛图，顺序单元和未验证接口保持边界；不通过未知类型名称猜测内部依赖。
+
 ---
 
 ### 4. `src/layout/`
@@ -235,6 +237,7 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 
 - `src/foundation/viewport.js`：统一 SVG 与 Canvas 2D 使用的 `xMidYMid meet` 投影、缩放、平移及屏幕与场景坐标换算。`getReframedViewportTransform` 在旧/新 viewBox、容器和 CSS client 锚点之间重述相机，保持世界锚点和实际 CSS 倍率，不钳制有效 raw scale；默认锚点为各自容器中心。零尺寸容器由调用者延迟处理，非法 frame 抛 `viewport.frame-invalid`，纯函数不自行写过程日志。原 UI 导入入口 `src/ui/viewport.js` 继续转发这些纯函数。自由画布的生产接入与验收状态见[执行计划](plans/signed_world_coordinates_and_canvas_plan.md)。
 - `src/ui/viewport_host.js`：按画布容器提供同一套视口、选择、高亮、命中和拖拽预览接口。提交 Canvas 候选时注册新 Host，SVG 适配器保留原有渐进节点、引脚命中区域和合成预览。Single 与 Compare 通过同一接口更新视口，两侧可使用不同后端。
+  `setHighlights({groups:[{groupClass,nodeIds,wireIds}]})` 接收领域已投影的物理对象与主题 CSS 类；Canvas 只查 scene 索引和绘制通用 primitive，不解释重收敛/领域语义。分组覆盖、path/counterpart 与普通 selection 独立保存，选区最后叠加；共享物理段的语义归属由领域展示层裁决。展示失败由拥有 bridge 记录原异常并保留分析与工作区。
 - `src/ui/nodeDrag.js`：提供与具体布局引擎无关的节点拖拽位移、边界保护与坐标相等性计算，由 Single 与 Compare 画布共用。
 - `src/ui/pointerSession.js`：统一管理指针捕获（pointer capture）及 `move` / `up` / `cancel` 生命周期清理，供侧栏拖拽调宽、画布平移与节点拖拽共用。
 - `src/ui/frameScheduler.js`：将高频指针移动与滚轮事件合并为每动画帧（`requestAnimationFrame`）最多执行一次轻量更新，并在手势结束时精确刷新最终位置。
@@ -256,6 +259,7 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - **统一视图命令与流水线（`view_commands.js` & `view_pipeline.js`）**：`view_commands.js` 统一处理模块切换、视图模式、查询深度、Focused roots、选中项、视口、布局策略与手工覆盖，并显式返回 `query` / `layout` / `render` / `viewport` / `persist` 副作用标记（纯视口变换或幂等相同值提交不会错误推进计算修订号）。`view_pipeline.js` 固定执行 `query -> project -> measure -> layout -> overrides -> scene` 流水线，Netlist 与测试用内存 AIG 均经由此公共路径完成渲染，公共层不含任何按领域 ID 分支的硬编码。
 - **作业协调与渲染代际隔离（`JobCoordinator` & `renderGeneration.js`）**：`JobCoordinator` 基于文档与会话修订号管理同步/异步工作区计算身份，在结果提交前自动丢弃已过期的成功、失败或进度回调；`src/render/renderGeneration.js` 则作为渐进式 DOM 批次提交的独立单调守卫，当新一次画布渲染启动时立即终止上一轮未完成的 DOM 批次挂载。
 - **单模块与双模块工作区（`moduleWorkspace.js` & `compareWorkspace.js`）**：Single 画布始终仅投影当前打开的模块定义（Focused 扇入/扇出追踪到达模块端口或子模块实例边界即停止，不将相邻层级的实例混入当前层布局图）；跨层次导航通过 Inspector > Connections 中的 `Hierarchy / Parent occurrence` 或双击子模块实例（`hinst`）触发。Compare 工作区先执行一次共享的全图提取与对比统计准备，再为两侧分别以独立任务作用域（`compare-left-workspace` / `compare-right-workspace`）提交布局、覆盖与场景构建，单侧取消或过期绝不会干扰另一侧。界面使用稳定的 A/B 身份，内部 left/right 字段与已有序列化保持兼容。
+  显式 `blackbox` 仍保留模块接口、形式引脚范围和源身份；共享 `hasHierarchyImplementation` 阻止 pin、本体和远程下钻进入不存在的实现，并保留当前工作区。普通空模块不按黑盒处理，显式 `module open` 的接口检查能力不受此门禁影响。
 - **阶段缓存与提交产物**：`workspaceArtifactCache.js` 采用带容量权重上限的 LRU 缓存复用不可变的全图与自动布局产物；缓存键包含文档、源码指纹、会话、模块、查询、布局引擎及布局策略依赖（排除视口与选中状态）。`ArtifactStore` 则按 session/kind 保存经修订校验后提交的不可变产物，随会话/文档清理；它不是第二个 LRU 阶段缓存。
 - **符号切换**：Single 和 Compare 共用 `Gate symbols` 偏好，`Connections` 按工作区保留。工作区将生效符号几何纳入布局和历史恢复的身份。几何保持一致时复用布局，换边时按现有 provider 调度测量和路由。新的图、Scene 与设置在候选画布准备好后共同发布，Compare 的两侧一同挂载。
 - **共享领域查询与纯数据快照**：`domains/netlist/netlist_view_query.js` 同时服务 `netlistFeature.queryView` 与生产 `moduleWorkspace`，统一 whole/Focused/Search-first 的选择与显示变换；工作区保留缓存、测量、布局与 Scene 编排。`graph_overrides.js` 拥有领域覆盖快照，`contracts/object_ref.js` 拥有引用列表复制；Cell Config 统计和推断在 `cell_definition_query.js`，UI 仅渲染和读取表单。
@@ -329,6 +333,8 @@ ViewSessionStore 的 `setSelectionRefValidator` 是进程内窄策略：只允�
 正向 proof 只按精确 source/graph/library/context 身份缓存，wheel/viewport 更新不扫描 ROI 或重建源图。
 
 Pin 穿墙从 occurrence 的连接模板解析实际端口位映射。Single 与 Compare 先用目标参数环境构建候选画布，再提交模块、occurrence、选区和视口。Compare 两侧各自保存 occurrence，导航保留另一侧画布和隐藏的 Single 工作区。目标未验证或候选失败时保留当前模块，导航边界负责结构化日志。
+
+Provider 显式 `blackbox=true` 的实例保留模块接口、形式引脚范围和 typed pin 身份供检查，但不提供进入实现的导航目标。Pin 穿墙返回 `hierarchy.pin-unresolved` warning，携带 `reason=blackbox` 与保留旧工作区的 outcome；普通空模块不因没有内部 cell 被当成黑盒，显式 `module open` 仍可查看接口。
 
 ### Net 布线排除覆盖
 
