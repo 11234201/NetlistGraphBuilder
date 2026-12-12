@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL("../../../..", import.meta.url));
 const benchmark = join(root, "examples/yosys_adapter/cpp_plugin/tests/benchmark.mjs");
 const base = join(root, "dc_runs/phase4_yosys_cpp_plugin");
 const requiredRounds = 5, maxRoundMs = 10 * 60 * 1000;
-const baselineSources = ["yosys_provider.py", "yosys_dto.py", "yosys_session.py", "snapshot_extension.py"]
+const baselineSources = ["yosys_provider.py", "yosys_dto.py", "yosys_session.py", "snapshot_extension.py", "yosys_trace_projection.py"]
   .map(name => join(root, "examples/yosys_adapter", name));
 const redact = value => String(value).replace(/benchmark-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "[redacted]");
 

@@ -178,13 +178,39 @@ test("physical output slots keep alias source intervals when repeated lanes narr
       assign repeated = {original[7:4], original[7:4]};
       consumer u_sink(.D(repeated));
     endmodule`;
-  for (const options of [{}, { maximumMaterializedBits:1 }]) {
-    const { design, fullGraph } = graphFrom(source, options), before = JSON.stringify(fullGraph);
-    const result = overview(fullGraph, design), summary = connection(result, "cell:u_source", "cell:u_sink", "direct").overviewSummary;
-    assert.equal(summary.bitWidth, 4, "repeated positions must not count the physical source twice");
-    assert.deepEqual(summary.signals, [{ id:"original", label:"original", bitWidth:4 }]);
-    assert.equal(JSON.stringify(fullGraph), before, "reading physical source slots cannot alter source geometry or facts");
-  }
+  const { design, fullGraph } = graphFrom(source), before = JSON.stringify(fullGraph);
+  const result = overview(fullGraph, design), summary = connection(result, "cell:u_source", "cell:u_sink", "direct").overviewSummary;
+  assert.equal(summary.bitWidth, 4, "repeated positions must not count the physical source twice");
+  assert.deepEqual(summary.signals, [{ id: "original", label: "original", bitWidth: 4 }]);
+  assert.equal(JSON.stringify(fullGraph), before, "reading physical source slots cannot alter source geometry or facts");
+});
+
+test("compact repeated pin lanes retain one nonzero physical source interval", () => {
+  const { design, fullGraph } = graphFrom(`
+    module producer(output [4101:4] Q); endmodule
+    module consumer(input [0:4097] D); endmodule
+    module top;
+      wire [4101:4] original;
+      producer u_source(.Q(original));
+      consumer u_sink(.D({original[2052:4], original[2052:4]}));
+    endmodule`);
+  const slots = fullGraph.nodes.find(node => node.id === "cell:u_sink").pinEndpoints
+    .filter(endpoint => endpoint.rawPin === "D");
+  assert.equal(slots.length, 2, "the real graph must retain two compact segments, not expanded bit endpoints");
+  assert.ok(slots.every(endpoint => endpoint.materializationLimited === true && endpoint.compactConnection === true &&
+    !endpoint.unresolved && endpoint.width === 2049));
+  assert.deepEqual(slots.map(endpoint => endpoint.sequenceIndex).toSorted((a, b) => a - b), [0, 2049]);
+  assert.ok(fullGraph.nodes.some(node => node.signalFragment), "the source slice must remain a compact graph fragment");
+  const before = JSON.stringify({ design, fullGraph });
+  freeze(design);
+  freeze(fullGraph);
+  const result = overview(fullGraph, design);
+  const edge = connection(result, "cell:u_source", "cell:u_sink", "direct");
+  assert.ok(edge);
+  assert.equal(edge.overviewSummary.bitWidth, 2049, "repeated positions must not double-count the source interval");
+  assert.deepEqual(edge.overviewSummary.signals, [{ id: "original", label: "original", bitWidth: 2049 }]);
+  assert.equal(result.view.truncated, false);
+  assert.equal(JSON.stringify({ design, fullGraph }), before);
 });
 
 test("the glue depth boundary reports a partial result and retains shallower and later anchor summaries", () => {
