@@ -2,7 +2,14 @@ import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
 
 // Each entry is mandatory. The same catalogue validates the portable receipt
 // on the packaging machine, where the Linux evidence directories aren't present.
-export const workflowLanes = { regressions: 4, timing: 4, "analysis-compare": 1, navigation: 6, search: 1 };
+export const workflowLanes = {
+  regressions: ["busy", "clock", "golden", "golden-rejected"],
+  timing: ["reconvergence", "timing-path-wns", "path-svg", "compare-timing"],
+  "analysis-compare": ["compare-highlight"],
+  navigation: ["pin", "blackbox", "parent", "cancel", "compare-sync", "eviction"],
+  search: ["three-roots"]
+};
+export const selectionHosts = ["node", "python", "native"];
 export const pythonSuites = {
   test_dto_aliases: 4, test_identity_selection: 12, test_trace_projection: 15,
   test_snapshot_extension: 7, yosys_qa_helpers_e2e: 8
@@ -12,20 +19,24 @@ export const browserSuites = {
   yosys_qa_helpers_large: 1, yosys_qa_history_pages: 1, yosys_qa_read_selection: 1
 };
 const dynamicChecks = {
-  ...pythonSuites, ...browserSuites, live_provider: 9, native_events: 1, selection_events: 3, remote_protocol: 60
+  ...pythonSuites, ...browserSuites, live_provider: 9, native_events: 1, selection_events: 3,
+  selection_events_tcl_e2e: 4, selection_browser: 3, remote_protocol: 60
 };
-const standardChecks = { unit: 1, architecture: 1, mapped: 47, benchmark: 3 };
+// The last fully verified Linux baseline. Check the discovered files as well
+// so additions to one file cannot compensate for a missing suite.
+const standardChecks = { unit: 3574, architecture: 1, mapped: 47, benchmark: 3 };
 export const requiredChecks = mode => mode === "release" ? { ...dynamicChecks, ...standardChecks } : { ...dynamicChecks };
 
 export function releaseEnvironment(env) {
   const result = { ...env, NGB_YOSYS_BROWSER: "1", NGB_PROVIDER_ADAPTER: "node",
-    NGB_PROTOCOL_ADAPTERS: "npm,elf,python", MAPPED_CASE_NO_COLLAPSE: "1",
+    NGB_EVENT_ADAPTERS: selectionHosts.join(","), NGB_PROTOCOL_ADAPTERS: "npm,elf,python", MAPPED_CASE_NO_COLLAPSE: "1",
     MAPPED_CASE_PROVIDER: DEFAULT_LAYOUT_PROVIDER_ID, PYTHONDONTWRITEBYTECODE: "1" };
   // Developer filters or custom budgets must never shrink a release run.
   for (const key of ["NGB_YOSYS_WORKFLOW_LANE", "NGB_QA_ONLY_CAPTION", "NGB_RELEASE_EVIDENCE",
     "MAPPED_CASE_ROOT", "EXPECTED_MAPPED_CASES", "MAPPED_CASE_TIMEOUT_MS", "MAX_CASE_VIOLATIONS",
     "MAX_TOTAL_VIOLATIONS", "BENCHMARK_SIZES", "BENCHMARK_RUNS", "BENCHMARK_PROVIDER",
-    "NODE_TEST_CONTEXT", "NODE_OPTIONS"]) delete result[key];
+    "NGB_RUNTIME", "NGB_LAUNCHER_BIN", "NGB_NODE_BINARY", "NGB_SERVE_SCRIPT",
+    "NODE_TEST_CONTEXT", "NODE_OPTIONS", "PYTHON", "PYTHONOPTIMIZE"]) delete result[key];
   return result;
 }
 
@@ -39,33 +50,57 @@ export function pythonCounts(output) {
   return { passed: Number(match[1]), skipped: [] };
 }
 
+function exactSet(actual, expected) {
+  return Array.isArray(actual) && actual.length === expected.length && expected.every(item => actual.includes(item));
+}
+
+const large = value => Number.isSafeInteger(value) && value > 2000;
+const clean = result => ["error", "failure", "signal", "failed", "cancelled", "todo"].every(key => !Object.hasOwn(result, key));
+
 export function validateCheck(id, result, minimum) {
-  demand(result?.status === "passed" && Number.isSafeInteger(result.passed) && result.passed >= minimum,
+  demand(result?.status === "passed" && clean(result) && Number.isSafeInteger(result.durationMs) && result.durationMs >= 0 &&
+    Number.isSafeInteger(result.passed) && result.passed >= minimum,
     `${id} did not pass at least ${minimum} required checks`);
   const allowed = "Darwin verifies a live Unix listener with the installed Apple lsof";
   demand(Array.isArray(result.skipped) && (!result.skipped.length ||
     (id === "unit" && result.skipped.length === 1 && result.skipped[0] === allowed)), `${id} skipped required tests`);
   if (id === "yosys_workflow_regressions") {
+    demand(exactSet(Object.keys(result.lanes ?? {}), Object.keys(workflowLanes)), "Missing or unexpected workflows");
     for (const [lane, steps] of Object.entries(workflowLanes)) {
-      demand(Number.isSafeInteger(result.lanes?.[lane]) && result.lanes[lane] >= steps, `Missing workflow evidence for ${lane}`);
+      demand(exactSet(result.lanes[lane], steps), `Missing or duplicated workflow steps for ${lane}`);
     }
   }
   if (id === "yosys_qa_scenario") {
-    demand(result.canvasNodes > 2000 && result.lod === 3 && result.exportedNodes > 2000, "Missing large Canvas or SVG evidence");
+    demand(large(result.canvasNodes) && large(result.exportedNodes) && exactSet(result.lod, ["overview", "middle", "full"]) &&
+      exactSet(result.focusedModes, ["bits", "bus"]) && result.reconvergence === true && result.oneToMany === true,
+      "Missing QA graph, opt-to-abc mapping, Canvas or SVG evidence");
   }
-  if (id === "yosys_adapter") demand(result.gui === true, "Missing Yosys GUI and Tcl round trip");
+  if (id === "yosys_adapter") demand(result.gui === true && result.identity === true, "Missing Yosys GUI, identity or Tcl round trip");
+  if (id === "yosys_qa_helpers_large") demand(large(result.verifiedNodes), "Missing measured Tcl Canvas check");
+  if (id === "yosys_qa_read_selection") demand(result.recovered === true, "Missing read selection failure and recovery");
   if (id === "yosys_qa_history_pages") demand(result.pages === true, "Missing history or second page");
   if (id === "live_provider") demand(result.staleTiming === true, "Missing stale timing verification");
+  if (id === "selection_browser") demand(exactSet(result.hosts, selectionHosts), "Missing browser selection host");
+  if (id === "unit") demand(Number.isSafeInteger(result.testFiles) && result.testFiles >= 465 &&
+    result.testFiles <= result.passed, "Missing unit test files");
   if (id === "mapped") demand(result.hardInvariants === true, "Missing strict mapped invariants");
   if (id === "mapped" || id === "benchmark") demand(result.provider === DEFAULT_LAYOUT_PROVIDER_ID && result.fullNode === true,
     `${id} must use the default provider and full graphs`);
 }
 
 export function verifyReceipt(receipt, commit, version) {
-  demand(receipt?.schema === 1 && receipt.mode === "release" && receipt.status === "passed" &&
+  demand(receipt?.schema === 2 && receipt.mode === "release" && receipt.status === "passed" && clean(receipt) &&
     receipt.platform === "linux", "A completed Linux test:release report is required");
+  const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value;
+  demand(timestamp(receipt.started) && timestamp(receipt.finished) && receipt.started < receipt.finished,
+    "Missing or invalid release interval");
+  demand(["node", "yosys", "python", "chrome"].every(key => typeof receipt.tools?.[key] === "string" &&
+    receipt.tools[key].trim().length > 0), "Missing tool versions");
   demand(/^[0-9a-f]{40}$/.test(commit) && receipt.commit === commit && receipt.version === version,
     "Release report does not match the current commit and version");
-  for (const [id, minimum] of Object.entries(requiredChecks("release"))) validateCheck(id, receipt.checks?.[id], minimum);
+  const required = requiredChecks("release");
+  demand(exactSet(Object.keys(receipt.checks ?? {}), Object.keys(required)), "Missing or unexpected release checks");
+  for (const [id, minimum] of Object.entries(required)) validateCheck(id, receipt.checks[id], minimum);
   return commit;
 }

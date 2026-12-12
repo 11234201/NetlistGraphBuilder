@@ -242,7 +242,10 @@ vwait ::qa_test_done
     const inspection = await ok("--page", "p1", "inspect", "show", anonymous.canonicalId);
     const copied = await ok("--page", "p1", "inspect", "copy", anonymous.canonicalId);
     assert.equal(copied, anonymous.canonicalId); assert.equal(inspection.object.name, anonymous.canonicalId);
-    const overflowing = geometry.labels.filter(label => label.width > geometry.shape.width + 1);
+    assert.ok(geometry.labels.some(label => label.text.includes("$abc$") && label.width > 0),
+      "The rectangle must display its anonymous name, not only the gate kind");
+    const overflowing = geometry.labels.filter(label => label.x < geometry.shape.x - 1 ||
+      label.x + label.width > geometry.shape.x + geometry.shape.width + 1);
     evidence.checks.rectangleAnonymousName = { status: overflowing.length ? "FAIL" : "PASS", sourceName: copied, ...geometry, overflowing };
     await page.screenshot({ path: join(output, "rectangle_anonymous_name.png") });
     await ok("--page", "p1", "display", "renderer", "canvas");
@@ -262,6 +265,7 @@ vwait ::qa_test_done
     assert.equal(overflowing.length, 0, "The rectangle caption must fit inside the real node body");
     await evaluate("qa_cleanup");
     assert.deepEqual(await runtimeHashes(), hashes, "The test must run against one frozen runtime");
+    assert.deepEqual(errors, [], "Mapped captions and renderer transitions must be free of page errors");
     evidence.runtimeHashes = hashes;
     await writeFile(join(output, "acceptance.json"), JSON.stringify(evidence, null, 2));
     console.log(JSON.stringify({ output, checks: evidence.checks, pageErrors: errors }));

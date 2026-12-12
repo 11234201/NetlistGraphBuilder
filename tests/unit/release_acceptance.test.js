@@ -4,23 +4,38 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
+import { browserEvidence, selectionEvidence } from "../../tools/release_evidence.mjs";
 import { pythonCounts, releaseEnvironment, requiredChecks, validateCheck, verifyReceipt } from "../../tools/release_policy.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const commit = "a".repeat(40);
 function validReport() {
   const checks = Object.fromEntries(Object.entries(requiredChecks("release")).map(([id, minimum]) =>
-    [id, { status: "passed", passed: minimum, skipped: [] }]));
+    [id, { status: "passed", passed: minimum, skipped: [], durationMs: 100 }]));
   Object.assign(checks.yosys_workflow_regressions, {
-    lanes: { regressions: 4, timing: 4, "analysis-compare": 1, navigation: 6, search: 1 }
+    lanes: {
+      regressions: ["busy", "clock", "golden", "golden-rejected"],
+      timing: ["reconvergence", "timing-path-wns", "path-svg", "compare-timing"],
+      "analysis-compare": ["compare-highlight"],
+      navigation: ["pin", "blackbox", "parent", "cancel", "compare-sync", "eviction"],
+      search: ["three-roots"]
+    }
   });
-  Object.assign(checks.yosys_qa_scenario, { canvasNodes: 7005, exportedNodes: 7005, lod: 3 });
+  Object.assign(checks.yosys_qa_scenario, { canvasNodes: 7005, exportedNodes: 6881, lod: ["overview", "middle", "full"],
+    focusedModes: ["bits", "bus"], reconvergence: true, oneToMany: true });
   checks.yosys_adapter.gui = true;
+  checks.yosys_adapter.identity = true;
+  checks.yosys_qa_helpers_large.verifiedNodes = 6881;
+  checks.yosys_qa_read_selection.recovered = true;
+  checks.selection_browser.hosts = ["node", "python", "native"];
+  checks.unit.testFiles = 465;
   checks.yosys_qa_history_pages.pages = true;
   checks.live_provider.staleTiming = true;
   checks.mapped.hardInvariants = true;
   for (const id of ["mapped", "benchmark"]) Object.assign(checks[id], { fullNode: true, provider: DEFAULT_LAYOUT_PROVIDER_ID });
-  return { schema: 1, mode: "release", platform: "linux", commit, version: "1.2.3", status: "passed", checks };
+  return { schema: 2, mode: "release", platform: "linux", commit, version: "1.2.3", status: "passed", checks,
+    started: "2026-12-12T02:35:22.077Z", finished: "2026-12-12T02:38:58.569Z",
+    tools: { node: "v24", python: "3.10", chrome: "Chromium", yosys: "0.53" } };
 }
 const verify = report => verifyReceipt(report, commit, "1.2.3");
 
@@ -36,27 +51,32 @@ test("daily commands stay independent of the two opt-in release entry points", (
 test("release mode ignores partial QA selectors, inherited runner filters and relaxed budgets", () => {
   const original = { NGB_YOSYS_BROWSER: "0", NGB_YOSYS_WORKFLOW_LANE: "timing", NGB_QA_ONLY_CAPTION: "1",
     NGB_PROTOCOL_ADAPTERS: "npm", MAPPED_CASE_TIMEOUT_MS: "999999", MAPPED_CASE_ROOT: "other",
-    NODE_OPTIONS: "--test-name-pattern=only", NGB_CHROME: "/path/to/chrome" };
+    NGB_LAUNCHER_BIN: "/other/launcher", NGB_RUNTIME: "python", PYTHONOPTIMIZE: "1", PYTHON: "/other/python",
+    NGB_EVENT_ADAPTERS: "node", NODE_OPTIONS: "--test-name-pattern=only", NGB_CHROME: "/path/to/chrome" };
   const env = releaseEnvironment(original);
   assert.equal(original.NGB_YOSYS_BROWSER, "0");
   assert.equal(env.NGB_YOSYS_BROWSER, "1"); assert.equal(env.NGB_CHROME, original.NGB_CHROME);
   assert.equal(env.NGB_PROTOCOL_ADAPTERS, "npm,elf,python");
+  assert.equal(env.NGB_EVENT_ADAPTERS, "node,python,native");
   assert.equal(env.MAPPED_CASE_NO_COLLAPSE, "1");
-  for (const key of ["NGB_YOSYS_WORKFLOW_LANE", "NGB_QA_ONLY_CAPTION", "NODE_OPTIONS", "MAPPED_CASE_TIMEOUT_MS", "MAPPED_CASE_ROOT"])
+  for (const key of ["NGB_YOSYS_WORKFLOW_LANE", "NGB_QA_ONLY_CAPTION", "NODE_OPTIONS", "MAPPED_CASE_TIMEOUT_MS", "MAPPED_CASE_ROOT",
+    "NGB_LAUNCHER_BIN", "NGB_RUNTIME", "PYTHONOPTIMIZE", "PYTHON"])
     assert.ok(!Object.hasOwn(env, key), key);
 });
 
 test("only complete reports from the same commit, package version and formal release mode pass", () => {
   assert.equal(verify(validReport()), commit);
   for (const change of [{ mode: "yosys" }, { platform: "win32" }, { schema: 0 }, { commit: "b".repeat(40) },
-    { version: "1.2.4" }, { status: "running" }, { status: "failed" }]) {
+    { version: "1.2.4" }, { status: "running" }, { status: "failed" }, { schema: 1 }, { signal: "SIGTERM" },
+    { tools: {} }, { started: undefined }, { finished: undefined }, { finished: "2000-01-01T00:00:00.000Z" }]) {
     assert.throws(() => verify({ ...validReport(), ...change }), { code: "release.incomplete" });
   }
   for (const id of Object.keys(requiredChecks("release"))) {
     const report = validReport();
     delete report.checks[id];
     assert.throws(() => verify(report), { code: "release.incomplete" }, id);
-    for (const invalid of [{ status: "failed" }, { passed: 0 }, { skipped: ["dependency missing"] }]) {
+    for (const invalid of [{ status: "failed" }, { passed: 0 }, { skipped: ["dependency missing"] },
+      { durationMs: -1 }, { durationMs: undefined }, { failed: 1 }, { cancelled: 1 }]) {
       assert.throws(() => verify({ ...report, checks: { ...report.checks, [id]: { ...validReport().checks[id], ...invalid } } }),
         { code: "release.incomplete" }, id);
     }
@@ -65,11 +85,24 @@ test("only complete reports from the same commit, package version and formal rel
 
 test("passing process exit codes cannot mask missing workflows, Canvas, stale timing, or partial host coverage", () => {
   for (const mutate of [
+    checks => { checks.unexpected = { status: "failed" }; },
+    checks => { checks.unit.passed = 1; },
+    checks => { checks.unit.testFiles = 1; },
+    checks => { checks.selection_events_tcl_e2e.passed = 3; },
+    checks => { checks.selection_browser.hosts[2] = "node"; },
     checks => { delete checks.yosys_workflow_regressions.lanes.search; },
-    checks => { checks.yosys_workflow_regressions.lanes.navigation--; },
+    checks => { checks.yosys_workflow_regressions.lanes.navigation.pop(); },
+    checks => { checks.yosys_workflow_regressions.lanes.navigation[5] = "pin"; },
     checks => { checks.yosys_qa_scenario.lod = 2; },
+    checks => { checks.yosys_qa_scenario.lod[2] = "middle"; },
+    checks => { checks.yosys_qa_scenario.focusedModes[1] = "bits"; },
+    checks => { checks.yosys_qa_scenario.oneToMany = false; },
+    checks => { checks.yosys_qa_scenario.canvasNodes = "Infinity"; },
     checks => { checks.yosys_qa_scenario.canvasNodes = 2000; },
     checks => { checks.yosys_adapter.gui = false; },
+    checks => { checks.yosys_adapter.identity = false; },
+    checks => { delete checks.yosys_qa_helpers_large.verifiedNodes; },
+    checks => { checks.yosys_qa_read_selection.recovered = false; },
     checks => { checks.yosys_qa_history_pages.pages = false; },
     checks => { checks.live_provider.staleTiming = false; },
     checks => { checks.remote_protocol.passed = 1; },
@@ -81,13 +114,35 @@ test("passing process exit codes cannot mask missing workflows, Canvas, stale ti
     assert.throws(() => verify(report), { code: "release.incomplete" });
   }
   const darwin = ["Darwin verifies a live Unix listener with the installed Apple lsof"];
-  const result = { status: "passed", passed: 200, skipped: darwin };
+  const result = { ...validReport().checks.unit, skipped: darwin };
   assert.doesNotThrow(() => validateCheck("unit", result, 1));
   assert.throws(() => validateCheck("selection_events", result, 3));
   assert.equal(pythonCounts("Ran 8 tests in 0.029s\n\nOK\n").passed, 8);
   for (const output of ["", "OK", "Ran 8 tests in 1.2s\n\nOK (skipped=1)", "Ran 8 tests in 1.2s\nFAILED"]) {
     assert.throws(() => pythonCounts(output), { code: "release.incomplete" });
   }
+});
+
+test("release evidence catches browser errors, missing replay diagnostics and incomplete cleanup", () => {
+  const reports = ["node", "python", "native"].map(adapter => ({ adapter, replay: "passed", hover: "quiet",
+    compareSide: "B", canonicalRange: "a[7:4]", logDetailsAndJsonl: adapter === "node" ? "passed" : "shared" }));
+  assert.deepEqual(selectionEvidence(reports), { passed: 3, hosts: ["node", "python", "native"] });
+  assert.throws(() => selectionEvidence([{ ...reports[0], logDetailsAndJsonl: "shared" }]), /Incomplete selection/);
+  assert.throws(() => selectionEvidence([{ ...reports[1], replay: "failed" }]), /Incomplete selection/);
+  const helper = { revisions: [2, 3, 4, 5, 6], pageErrors: [], uiVerified: true, wholeNodes: 6881,
+    lowWholeCountRejected: true, cleanupMs: 500 };
+  for (const change of [{ uiVerified: false }, { revisions: [2, 4, 5, 6] }, { cleanupMs: 3100 },
+    { pageErrors: ["late error"] }, { failure: { message: "injected" } }]) {
+    assert.throws(() => browserEvidence("yosys_qa_helpers_large", [{ ...helper, ...change }]), { code: "release.incomplete" });
+  }
+  const read = { status: "PASS", sourceRevision: 1, pageErrors: [], recoveredSelectedCells: 1,
+    ownerFailure: { code: "OBJECT_NOT_FOUND" }, cleanup: { stateRemains: false } };
+  assert.equal(browserEvidence("yosys_qa_read_selection", [read]).recovered, true);
+  assert.equal(browserEvidence("yosys_qa_read_selection", [{ ...read, cleanup: { stateRemains: true } }]).recovered, false);
+  const lanes = Object.entries(validReport().checks.yosys_workflow_regressions.lanes).map(([lane, steps]) =>
+    ({ lane, pageErrors: [], stages: steps.map(stepId => ({ stepId, status: "PASS" })) }));
+  lanes[0].pageErrors.push("late browser error");
+  assert.throws(() => browserEvidence("yosys_workflow_regressions", lanes), /Failed or duplicated/);
 });
 
 test("missing formal report fails closed with one bounded diagnostic and no commit on stdout", () => {

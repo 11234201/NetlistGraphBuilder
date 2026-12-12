@@ -26,7 +26,13 @@ async function stop(child) {
   await closed;
 }
 
-for (const lane of ["regressions", "timing", "analysis-compare", "navigation", "search"].filter(value => !process.env.NGB_YOSYS_WORKFLOW_LANE || process.env.NGB_YOSYS_WORKFLOW_LANE === value)) {
+// Preserve the original interactive run. The two release entries explicitly
+// opt into the additional navigation, eviction and large search scenarios.
+const interactive = ["regressions", "timing", "analysis-compare"];
+const all = [...interactive, "navigation", "search"];
+const requested = process.env.NGB_YOSYS_WORKFLOW_LANE;
+if (requested && requested !== "all") assert.ok(all.includes(requested), "Unknown Yosys workflow lane");
+for (const lane of requested === "all" ? all : requested ? [requested] : interactive) {
 test("real Yosys QA workflow: " + lane, {
   skip:!available || available.error || available.status !== 0 ? "Yosys is unavailable; optional workflow lane" : false,
   timeout:150000
@@ -57,11 +63,11 @@ test("real Yosys QA workflow: " + lane, {
       await writeFile(join(out, "acceptance.json"), JSON.stringify(evidence, null, 2));
     }
   });
-  async function stage(name, action) {
+  async function stage(stepId, name, action) {
     const start = Date.now();
-    try { const result = await action(); evidence.stages.push({ name, status:"PASS", durationMs:Date.now() - start, ...result }); }
+    try { const result = await action(); evidence.stages.push({ ...result, stepId, name, status:"PASS", durationMs:Date.now() - start }); }
     catch (error) {
-      evidence.stages.push({ name, status:"FAIL", error:{ name:error.name, message:error.message, stack:error.stack } });
+      evidence.stages.push({ stepId, name, status:"FAIL", error:{ name:error.name, message:error.message, stack:error.stack } });
       await writeFile(join(out, "acceptance.json"), JSON.stringify(evidence, null, 2));
       await page?.screenshot({ path:join(out, "failure.png") }).catch(() => {}); throw error;
     }
@@ -132,7 +138,7 @@ test("real Yosys QA workflow: " + lane, {
       await settled();
       return ok("design", "info");
     };
-    await stage("Stage 1 parameterized pin descent and ascent preserve the physical occurrence", async () => {
+    await stage("pin", "Stage 1 parameterized pin descent and ascent preserve the physical occurrence", async () => {
       await ok("module", "open", "soc_opt_demo"); await ok("view", "whole");
       await mount.locator('[data-node-id="cell:u_core"] circle[data-pin-name="a"]').first().dblclick();
       const core = await occurrence("u_core");
@@ -149,7 +155,7 @@ test("real Yosys QA workflow: " + lane, {
       coreName = core.moduleName; aluName = alu.moduleName;
       return { core:coreName, alu:aluName, occurrence:alu.occurrence };
     });
-    await stage("B06 blackbox body and pin keep the prior workspace", async () => {
+    await stage("blackbox", "B06 blackbox body and pin keep the prior workspace", async () => {
       await ok("module", "open", "soc_opt_demo"); await settled();
       const before = await snapshot(), sram = mount.locator('[data-node-id="cell:u_sram"]');
       await sram.locator(".node-shape").first().dblclick();
@@ -167,7 +173,7 @@ test("real Yosys QA workflow: " + lane, {
     await page.waitForFunction(() => document.querySelector(".live-provider-status")?.textContent.includes("revision 3 available"));
     await page.locator(".live-provider-status").getByRole("button", { name:"Refresh design", exact:true }).click();
     await ready(3);
-    await stage("Stage 2 parent chooser distinguishes identical specialized ALU instances", async () => {
+    await stage("parent", "Stage 2 parent chooser distinguishes identical specialized ALU instances", async () => {
       await ok("module", "open", aluName);
       assert.deepEqual((await ok("design", "info")).occurrence?.occurrencePath || [], []);
       await mount.locator('[data-port-name="a"] .node-shape').first().dblclick();
@@ -183,7 +189,7 @@ test("real Yosys QA workflow: " + lane, {
       assert.equal((await ok("selection", "get")).selection.name, "u_alu_dup");
       return { paths, parent:parent.moduleName };
     });
-    await stage("Stage 5 changing modules cancels the in-flight provider trace and keeps the new graph", async () => {
+    await stage("cancel", "Stage 5 changing modules cancels the in-flight provider trace and keeps the new graph", async () => {
       await ok("view", "whole"); await page.locator("#hierarchyTab").click();
       if (!await page.locator("#moduleHierarchyMenu").evaluate(menu => menu.open)) await page.locator("#moduleHierarchySummary").click();
       const top = page.locator('[data-module-hierarchy-name="soc_opt_demo"]').first();
@@ -212,7 +218,7 @@ test("real Yosys QA workflow: " + lane, {
         return { requests, module:topView.module };
       } finally { page.off("request", capture); await tcl("qa_stage5_trace_delay 0"); }
     });
-    await stage("Stage 3 snapshot mapping focuses both sides and synchronizes cameras", async () => {
+    await stage("compare-sync", "Stage 3 snapshot mapping focuses both sides and synchronizes cameras", async () => {
       await tcl("qa_stage3_opt");
       await page.getByRole("button", { name:"Snapshots", exact:true }).click();
       const dialog = page.getByRole("dialog", { name:"Live Snapshot Compare" });
@@ -282,7 +288,7 @@ test("real Yosys QA workflow: " + lane, {
       await page.screenshot({path:join(out, "compare_synced.png")});
       return { id, roots, zoom, common };
     });
-    await stage("Stage 5 evicted revision 1 warns and preserves the previous drawing", async () => {
+    await stage("eviction", "Stage 5 evicted revision 1 warns and preserves the previous drawing", async () => {
       await ok("compare", "exit"); await settled();
       const before = await snapshot();
       assert.equal(before.module, "soc_opt_demo"); assert.ok(before.nodes.length && before.paths.length);
@@ -318,7 +324,7 @@ test("real Yosys QA workflow: " + lane, {
     console.log(JSON.stringify({ status:"passed", ...evidence })); return;
   }
   if (lane === "search") {
-    await stage("D6 Search-first adds three gates with global search and isolates other modules", async () => {
+    await stage("three-roots", "D6 Search-first adds three gates with global search and isolates other modules", async () => {
       await ok("module", "open", "soc_opt_demo");
       await ok("hierarchy", "enter", "u_core");
       await page.locator("#schematicMount .search-first-empty").waitFor();
@@ -395,7 +401,7 @@ test("real Yosys QA workflow: " + lane, {
   }
   await ok("hierarchy", "enter", "u_core"); await settled();
   if (lane === "analysis-compare") {
-    await stage("B04 real historical Compare Canvas highlights and Locate stay on side A", async () => {
+    await stage("compare-highlight", "B04 real historical Compare Canvas highlights and Locate stay on side A", async () => {
       const core = (await ok("design", "info")).moduleName; await tcl("qa_stage3_opt");
       await page.getByRole("button", { name:"Snapshots", exact:true }).click();
       const dialog = page.getByRole("dialog", { name:"Live Snapshot Compare" });
@@ -443,7 +449,7 @@ test("real Yosys QA workflow: " + lane, {
       const close = page.locator('#pathReportDialog [data-path-action="close-report"]');
       if (await close.isVisible()) await close.click();
     }
-    try { await stage("D5 real two-branch reconvergence highlights survive SVG and Canvas", async () => {
+    try { await stage("reconvergence", "D5 real two-branch reconvergence highlights survive SVG and Canvas", async () => {
       await tcl("qa_open_core"); await ok("view", "whole"); await ok("analysis", "run");
       const results = await ok("analysis", "results", "reconvergence");
       const entry = page.locator("#netlistAnalysis [data-recon-result]").first(); await entry.click();
@@ -503,7 +509,7 @@ test("real Yosys QA workflow: " + lane, {
       return observation;
     }); } catch { /* Continue independent timing checks; the failed stage remains part of the final result. */ }
     await ok("display", "renderer", "svg"); await ok("analysis", "clear");
-    await stage("original D1-D3 helpers use canonical scope and local/cross/local endpoints", async () => {
+    await stage("timing-path-wns", "original D1-D3 helpers use canonical scope and local/cross/local endpoints", async () => {
       await tcl("qa_d3_wns_focus");
       const info = await ok("design", "info"), roots = await ok("focus", "list");
       assert.deepEqual(info.occurrence.occurrencePath, ["u_core"]);
@@ -565,7 +571,7 @@ test("real Yosys QA workflow: " + lane, {
         await offline.screenshot({ path:file.replace(/\.svg$/, ".png") }); return result;
       } finally { await offline.close(); }
     }
-    await stage("G03 a matched pin remains on the actual path and in standalone SVG", async () => {
+    await stage("path-svg", "G03 a matched pin remains on the actual path and in standalone SVG", async () => {
       const info = await ok("design", "info"), draft = await ok("path", "draft");
       const target = await page.locator('#schematicMount [data-kind="cell"]').evaluateAll(nodes => {
         for (const node of nodes) {
@@ -589,7 +595,7 @@ test("real Yosys QA workflow: " + lane, {
       const exported = await standalone(file, { ...target, slack:"-0.400" });
       return { scope:info.moduleName, fixture:"additional dynamically generated pin report; not claimed as static report coverage", target, matched, exported };
     });
-    await stage("D7 and G03 historical Compare has independent timing and side A path SVG", async () => {
+    await stage("compare-timing", "D7 and G03 historical Compare has independent timing and side A path SVG", async () => {
       await tcl("qa_stage3_opt"); await ok("module", "open", "soc_opt_demo");
       await page.getByRole("button", { name:"Snapshots", exact:true }).click();
       const dialog = page.getByRole("dialog", { name:"Live Snapshot Compare" });
@@ -624,7 +630,7 @@ test("real Yosys QA workflow: " + lane, {
     console.log(JSON.stringify({ status:evidence.stages.every(row => row.status === "PASS") ? "passed" : "failed", ...evidence }));
     assert.ok(evidence.stages.every(row => row.status === "PASS"), "all recorded workflow stages must pass"); return;
   }
-  await stage("B03 real busy is one recoverable warning with owner and command identities", async () => {
+  await stage("busy", "B03 real busy is one recoverable warning with owner and command identities", async () => {
     const before = await snapshot(); await tcl("set ::busy [qa_stage5_busy_test]; qa_wait_owner $::busy started");
     const failed = await command("focus", "replace", "u_alu_lo"); assert.equal(failed.status, "failed"); assert.equal(failed.error.code, "provider.busy");
     await tcl("qa_wait_owner $::busy");
@@ -645,7 +651,7 @@ test("real Yosys QA workflow: " + lane, {
     await ok("focus", "replace", "u_alu_lo"); await ok("view", "whole"); await settled();
     return { details, retainedDrawing:true, retrySucceeded:true };
   });
-  await stage("G07 clock geometry disappears and Ctrl+Z restores it without changing connectivity", async () => {
+  await stage("clock", "G07 clock geometry disappears and Ctrl+Z restores it without changing connectivity", async () => {
     const before = await snapshot(), clock = before.paths.filter(([net]) => net === "clk");
     assert.ok(clock.length > 0 && clock.every(([, , length]) => length > 0));
     const inspection = await ok("inspect", "show", "net:clk"); await ok("net", "route", "clk", "off"); await settled();
@@ -658,7 +664,7 @@ test("real Yosys QA workflow: " + lane, {
     await page.screenshot({ path:join(out, "clock_restored.png") });
     return { beforeClockPaths:clock.length, hiddenClockPaths:0, restoredClockPaths:clock.length, connectivityUnchanged:true };
   });
-  await stage("G04 Golden v5 restores module occurrence, connection mode and path, then Fits", async () => {
+  await stage("golden", "G04 Golden v5 restores module occurrence, connection mode and path, then Fits", async () => {
     await page.locator("#netlistConnectionModeSelect").selectOption("bits", { force:true });
     await tcl("qa_d2_show_path 0");
     const close = page.locator('#pathReportDialog [data-path-action="close-report"]');
@@ -706,7 +712,7 @@ test("real Yosys QA workflow: " + lane, {
       originalInfo, originalDraft, originalViewport, changedInfo, changedViewport, restoredInfo, restoredDraft, restoredViewport, explicitFit,
       viewportContract:"Golden v5 does not save camera; loading restores workspace and Fits", file };
   });
-  await stage("G04 a changed source fingerprint rejects Golden and retains the current view", async () => {
+  await stage("golden-rejected", "G04 a changed source fingerprint rejects Golden and retains the current view", async () => {
     const first = "module fingerprint(input a,output y); BUF u(.A(a),.Y(y)); endmodule";
     const second = first.replace("BUF", "INV");
     await ok("design", "open", "--text", first, "--name", "fingerprint.v"); await settled();

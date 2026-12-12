@@ -10,7 +10,7 @@ import { closeBrowserTestResources, withBrowserTestTimeout } from "./browser_tes
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const binary = resolve(process.argv[2] || join(root, "build/native/ngb"));
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
-const output = join(root, "dc_runs/phase4_live_provider");
+const output = process.env.NGB_RELEASE_EVIDENCE || join(root, "dc_runs/phase4_live_provider");
 await mkdir(output, { recursive: true });
 const fixture = "module top(input [7:0] a, output [7:0] y); BUF u(.A(a),.Y(y)); endmodule\n" +
   "module peer(input [7:0] a, output [7:0] y); BUF v(.A(a),.Y(y)); endmodule";

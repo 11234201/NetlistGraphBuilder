@@ -23,7 +23,7 @@ git rev-parse HEAD
 npm run test:release
 ```
 
-验收器在开始和结束时核对工作区。正式入口包含完整单测、架构检查、47 个 mapped 全图严格用例（默认布局引擎、单例 45 秒、硬违规为零）、大图基准及下表的双向测试。既有各平台的启动、离线资源、许可证和 ABI 检查仍需执行。
+验收器在开始和结束时核对仓库根目录、提交号与工作区。请使用完整检出，避免在父仓库的忽略目录中直接运行源码副本，或用 `assume-unchanged`、`skip-worktree` 隐藏改动。正式入口包含完整单测、架构检查、47 个 mapped 全图严格用例（默认布局引擎、单例 45 秒、硬违规为零）、大图基准及下表的双向测试。既有各平台的启动、离线资源、许可证和 ABI 检查仍需执行。
 
 ## 动态覆盖
 
@@ -33,12 +33,14 @@ npm run test:release
 | --- | --- | --- |
 | Stage 0–2 | 真实 Tcl 和 Yosys 读入、层次特化、参数化实例、黑盒、引脚穿越、转义名、proc、GUI 与 Shell 双向选区和派生对象拒绝 | 1、2、7 |
 | Stage 3 | opt 前后 Compare、双侧联动、旧版本选区拒绝、回到 Single、Refresh 与历史 | 3、4、8 |
-| Stage 4、D6 | techmap 和 abc 后的大图、Canvas 2D 细节层级、SVG 切换与导出、长名称、Buses/Bits 预算、搜索追加三根聚焦 | 5、9、10 |
-| Stage 5 | 写锁恢复、追踪取消、快照淘汰、过期请求保留现场、退出清理 | 6 |
+| Stage 4、D6 | rev4→6 的 1:N 组合逻辑映射、abc 后大图的 Tcl 与 Canvas 实测、三级细节、SVG 切换与导出、长名称、Buses/Bits 切换后的聚焦根与预算、搜索追加三根聚焦 | 5、9、10 |
+| Stage 5 | 写锁恢复、追踪取消、快照淘汰、过期请求保留现场、Tcl 断线重连、事件去重和退出清理 | 6 |
 | D1–D3、D7 | 本地与跨层路径、时序叠加、WNS 定位、双侧独立时序和过期状态 | 11、12、13 |
 | D4、D5、D8、D9 | 隐藏时钟与撤销、重收敛、Golden 恢复与拒绝、SVG、双页命令与 SSE 隔离 | 14 |
 
-浏览器工作流要求 `regressions`、`timing`、`analysis-compare`、`navigation`、`search` 五组均有逐步通过记录。另运行适配器、原始 QA 助手、大图、历史双页、读入选区、Python 投影与快照测试、原生事件测试，以及 Node、Linux ELF 和 Python 三个宿主的选区与远程协议测试。
+发布入口要求 `regressions`、`timing`、`analysis-compare`、`navigation`、`search` 五组共 16 个步骤按标识逐项通过。独立的 `npm run test:yosys-workflows` 保持原来的前三组，开发时可用 `NGB_YOSYS_WORKFLOW_LANE=navigation` 或 `search` 单选新增组。
+
+另运行适配器、原始 QA 助手、大图、历史双页、读入选区、Python 投影与快照测试及原生事件测试。Node、Linux ELF、Python 三个宿主都验证远程协议、浏览器实际点击、SSE 回放、悬停静默和 Compare 侧别。Node 宿主额外注入传输失败并核对 Log 详情和 JSONL。Tcl 套件覆盖断线续传、回调失败和原生托管会话。
 
 时序数据来自[测试夹具](../examples/yosys_adapter/qa_scenario/README.md)，比较优化前 −0.42 ns 与优化后 +0.08 ns。Yosys 负责真实综合，WNS 使用预制报告。`live_provider` 另用可控的 Provider 验证旧时序失效和显式刷新。
 
@@ -46,7 +48,7 @@ npm run test:release
 
 以命令退出码为零且末行输出 `PASSED` 和本次报告路径为通过条件。每次独立写入 `dc_runs/release_acceptance/release-*/` 或 `yosys-*/`。查看 `report.json` 中的模式、提交、工具版本、各组计数和耗时。失败时先看 `failures.jsonl` 的阶段和原始异常，再查同目录的 `<阶段>.log` 和浏览器子目录中的 `acceptance.json`。
 
-缺依赖、未执行必测项、部分工作流、失败、取消或缺少关键证据都不能放行。仅允许 Linux 单测跳过专属于 macOS 的 Apple lsof 用例。两个动态入口都强制浏览器执行，清除单组过滤、只测标题等开发选项。排障可单独复跑，修正后必须重新完整验收。保留原始失败记录和后续复测结果。
+正式验收报告使用 `schema: 2`，包含 17 组动态测试和 4 组基础检查。旧报告、缺失工具版本或起止时间、未知组、遗漏或重复步骤、失败、取消和证据不全都会阻断发布。单测按实际注册用例的文件检查覆盖，并对照 Linux 通过数基线。仅允许跳过 macOS 专属的 Apple lsof 用例。两个动态入口都强制浏览器执行，清除单组过滤、只测标题、外部启动器及 Python 优化等开发选项。排障可单独复跑，修正后必须重新完整验收。保留原始失败记录和后续复测结果。
 
 只从可信验收机取回本次 `report.json`，大型日志和截图留在验收机。报告是内部构建记录，未做数字签名。打包机可以先独立运行 `node tools/release_acceptance.mjs verify ./report.json`，成功时仅输出核准的提交号。
 

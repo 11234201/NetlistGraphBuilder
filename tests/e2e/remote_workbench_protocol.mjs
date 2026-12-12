@@ -15,7 +15,7 @@ import { gzipSync } from "node:zlib";
 const run = promisify(execFile);
 const project = fileURLToPath(new URL("../..",import.meta.url));
 const binary = resolve(process.argv[2] || join(project,"build/native/ngb"));
-const python = "/usr/bin/python3";
+const python = process.argv[3] || "/usr/bin/python3";
 const cap = 128 * 1024;
 
 // The kernel accepts the first 128 KiB of a large export, then rejects its next

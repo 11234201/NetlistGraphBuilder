@@ -42,7 +42,7 @@ if (-not $PackageSuffix -or $PSBoundParameters.ContainsKey("AcceptanceReport")) 
   New-Item -ItemType Directory -Path $staging | Out-Null
   $snapshotRoot = $staging
   $archive = Join-Path $snapshotRoot "source.zip"
-  & git -C $repoRoot archive --format=zip "--output=$archive" $releaseCommit
+  & git --no-replace-objects -c core.autocrlf=false -c core.eol=lf -C $repoRoot archive --format=zip "--output=$archive" $releaseCommit
   if ($LASTEXITCODE -ne 0) { throw "Failed to archive accepted commit $releaseCommit." }
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $repoRoot = Join-Path $snapshotRoot "source"

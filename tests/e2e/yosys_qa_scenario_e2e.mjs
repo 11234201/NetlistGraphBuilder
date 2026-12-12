@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
 import { providerModuleToIr } from "../../src/domains/netlist/provider_ir_adapter.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
+import { compareMappedModules } from "../../src/domains/netlist/mapping_compare.js";
 import { queryNetlistView } from "../../src/domains/netlist/netlist_view_query.js";
 import { createNetlistReconvergenceScope } from "../../src/domains/netlist/reconvergence_scope.js";
 import { createNetlistStructureIndex, analyzeNetlistReconvergence } from "../../src/domains/netlist/reconvergence_analysis.js";
@@ -68,7 +69,34 @@ async function fixture(t, name) {
   return { ask, pass, core, output, env, url };
 }
 
-test("real QA revisions retain valid aliases and verified vector reconvergence", { skip, timeout: 120000 }, async t => {
+async function checkOptToAbcMapping(f, opt, abc, rightModule, rightGraph) {
+  const scope = dto => ({ designId: dto.designId, sourceRevision: dto.sourceRevision, moduleName: dto.canonicalId,
+    rootModuleName: dto.rootModuleName, occurrencePath: dto.occurrencePath });
+  const from = scope(opt), to = scope(abc);
+  const { mapping } = await f.ask("design.getRevisionMapping", { from, to });
+  const leftModule = providerModuleToIr(opt);
+  const compared = compareMappedModules({ from, to, cellMapping: mapping, leftModule, rightModule, rightGraph,
+    leftGraph: buildWorkspaceGraph(leftModule, { moduleLibrary: [leftModule] }) });
+  assert.equal(compared.mapping.source, "provider");
+  assert.deepEqual(compared.mapping.diagnostics, []);
+  const operators = new Map(opt.cells.map(cell => [cell.canonicalId, cell.type]));
+  const gates = new Map(abc.cells.map(cell => [cell.canonicalId, cell.type]));
+  const oneToMany = [];
+  for (const group of compared.mapping.changes.restructured) {
+    if (group.from.length !== 1 || group.to.length < 2) continue;
+    assert.equal(group.source, "provider");
+    assert.equal(group.leftNodeIds.length, 1);
+    assert.equal(group.rightNodeIds.length, group.to.length);
+    assert.ok(group.to.every(ref => gates.get(ref.canonicalId)?.startsWith("$_")), "Expected mapped gate primitives");
+    oneToMany.push({ inputType: operators.get(group.from[0].canonicalId), outputs: group.to.length });
+  }
+  // The actual vector XOR in u_core must expand. A register split alone
+  // would miss a regression in the combinational mapping.
+  assert.ok(oneToMany.some(group => group.inputType === "$xor"), JSON.stringify(oneToMany));
+  return { fromRevision: from.sourceRevision, toRevision: to.sourceRevision, groups: mapping.groups.length, oneToMany };
+}
+
+test("real QA revisions retain valid aliases, vector reconvergence and opt-to-abc mapping", { skip, timeout: 120000 }, async t => {
   const f = await fixture(t, "soc_opt_demo"); await f.pass("hierarchy"); await f.pass("proc");
   const before = await f.core(), module = providerModuleToIr(before), graph = buildWorkspaceGraph(module, { moduleLibrary: [module] });
   const scope = createNetlistReconvergenceScope(graph, graph);
@@ -77,12 +105,17 @@ test("real QA revisions retain valid aliases and verified vector reconvergence",
   assert.ok(result.results.length > 0, "The actual core must expose two supported vector branches");
   assert.ok(graph.nodes.some(node => node.operatorInfo?.originalType === "$add" && node.operatorInfo.interfaceStatus === "verified"));
   assert.ok(graph.nodes.filter(node => node.operatorInfo?.family === "DFF").every(node => node.operatorInfo.analysisSemantics !== "combinational"));
-  await f.pass("opt"); await f.pass("techmap"); await f.pass("abc");
+  await f.pass("opt");
+  const opt = await f.core();
+  await f.pass("techmap"); await f.pass("abc");
   const after = await f.core(), mapped = providerModuleToIr(after), mappedGraph = buildWorkspaceGraph(mapped, { moduleLibrary: [mapped] });
   const mappedScope = createNetlistReconvergenceScope(mappedGraph, mappedGraph);
   assert.ok(!mappedScope.model.reasons.includes("multiple-drivers"));
-  await writeFile(join(f.output, "acceptance.json"), JSON.stringify({ revision: 3, reconvergence: result.results.length,
-    reasons: result.reasons, mappedRevision: 6, mappedReasons: mappedScope.model.reasons, provider: DEFAULT_LAYOUT_PROVIDER_ID }, null, 2));
+  assert.deepEqual([before.sourceRevision, opt.sourceRevision, after.sourceRevision], [3, 4, 6]);
+  const optToAbc = await checkOptToAbcMapping(f, opt, after, mapped, mappedGraph);
+  await writeFile(join(f.output, "acceptance.json"), JSON.stringify({ revision: before.sourceRevision, reconvergence: result.results.length,
+    reasons: result.reasons, mappedRevision: after.sourceRevision, mappedReasons: mappedScope.model.reasons, optToAbc,
+    provider: DEFAULT_LAYOUT_PROVIDER_ID }, null, 2));
 });
 
 test("real abc large fixture exceeds the single Whole graph threshold before Canvas acceptance", { skip, timeout: 300000 }, async t => {
@@ -146,7 +179,10 @@ async function largeBrowser(t, f, focusedCell, fullCounts) {
   const searchFirst = await page.locator("#schematicMount .search-first-empty").count();
   assert.equal(searchFirst, 1, "A real large module starts indexed, before explicit Whole layout");
   await command("display", "renderer", "auto"); await command("view", "whole");
-  await page.waitForFunction(() => document.querySelector("#schematicMount")?.__ngbViewportInspect?.()?.backend === "canvas", null, { timeout: 90000 });
+  await page.waitForFunction(() => {
+    const state = document.querySelector("#schematicMount")?.__ngbViewportInspect?.();
+    return state?.backend === "canvas" && !state.painting && state.visibleNodeCount > 2000;
+  }, null, { timeout: 90000 });
   const whole = await page.evaluate(() => {
     const mount = document.querySelector("#schematicMount"); return { ...mount.__ngbViewportInspect(), children: mount.childElementCount };
   });
@@ -196,9 +232,15 @@ async function largeBrowser(t, f, focusedCell, fullCounts) {
   await command("focus", "replace", focusedCell);
   await command("view", "focused");
   await until(() => traces.length > 0, "bounded Provider Focused response");
-  assert.ok(traces.every(trace => trace.cells + trace.ports <= trace.maxNodes));
-  assert.ok(traces.every(trace => trace.nets < fullCounts.nets && trace.assigns < fullCounts.assigns),
-    "A small ROI must not carry the full module's unrelated signal aliases");
+  function checkTraceBudget() {
+    for (const trace of traces) {
+      assert.ok(trace.maxNodes <= 512 && trace.cells > 0 && trace.cells + trace.ports <= trace.maxNodes,
+        "Expected a nonempty Focused response within the source budget: " + JSON.stringify(trace));
+      assert.ok(trace.nets < fullCounts.nets && trace.assigns < fullCounts.assigns,
+        "A small ROI must not carry the full module's unrelated signal aliases");
+    }
+  }
+  checkTraceBudget();
   const focused = [];
   for (const mode of ["bits", "bus"]) {
     const previousRoot = await page.locator("#schematicMount > :first-child").elementHandle();
@@ -211,15 +253,24 @@ async function largeBrowser(t, f, focusedCell, fullCounts) {
       const mount = document.querySelector("#schematicMount"), state = mount?.__ngbViewportInspect?.();
       return mount && (state ? !state.painting : Boolean(mount.querySelector("svg")));
     });
-    const state = await page.locator("#schematicMount").evaluate(mount => ({ backend: mount.__ngbViewportInspect?.()?.backend || "svg",
-      nodes: mount.querySelectorAll(".node").length, children: mount.childElementCount }));
+    const focus = await command("focus", "list");
+    assert.equal(focus.mode, "focused");
+    assert.deepEqual(focus.roots, [selection.selection.id]);
+    assert.equal(await page.locator("#netlistConnectionModeSelect").inputValue(), mode);
+    const state = await page.locator("#schematicMount").evaluate(mount => {
+      const { backend, visibleNodeCount } = mount.__ngbViewportInspect();
+      const nodes = backend === "canvas" ? visibleNodeCount : mount.querySelectorAll(".node").length;
+      return { backend, nodes, children: mount.childElementCount };
+    });
     // The source budget excludes derived port lanes, aliases and adapters.
     // Assert it on the actual Provider response, and keep display counts
     // separately so a source-node limit is not confused with SVG element count.
     focused.push({ mode, ...state });
     await writeFile(join(f.output, "focused_observation.json"), JSON.stringify({ focused, traces }, null, 2));
-    assert.ok(state.nodes < whole.visibleNodeCount || state.backend === "canvas", JSON.stringify({ focused, traces }));
+    assert.ok(state.nodes > 0 && state.nodes < whole.visibleNodeCount, JSON.stringify({ focused, traces }));
+    checkTraceBudget();
   }
+  assert.ok(focused[0].nodes > focused[1].nodes, "Bits must expose more lanes than Buses for the large vector fixture");
   await command("display", "symbols", "rectangle"); await command("display", "renderer", "svg");
   await command("selection", "set", focusedCell); await command("selection", "zoom");
   const anonymousCaption = await page.locator("#schematicMount .node.is-selected").evaluate(node => {

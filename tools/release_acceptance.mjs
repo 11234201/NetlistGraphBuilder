@@ -1,9 +1,10 @@
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import * as os from "node:os";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProcessLog } from "../src/app/processLog.js";
+import { browserEvidence, selectionEvidence } from "./release_evidence.mjs";
 import { browserSuites, demand, pythonCounts, pythonSuites, releaseEnvironment,
   requiredChecks, validateCheck, verifyReceipt } from "./release_policy.mjs";
 
@@ -14,7 +15,14 @@ const env = releaseEnvironment(process.env);
 const probe = (cmd, ...args) => execFileSync(cmd, args, {
   cwd: root, env, timeout: 15000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]
 }).trim();
-const head = () => probe("git", "rev-parse", "--verify", "HEAD");
+const git = (...args) => probe("git", "--no-replace-objects", ...args);
+function head() {
+  // An extracted tree under dist/ or dc_runs/ must never inherit its parent's HEAD.
+  demand(existsSync(join(root, ".git")) &&
+    relative(realpathSync(root), realpathSync(git("rev-parse", "--show-toplevel"))) === "",
+    "Release verification requires the checkout root");
+  return git("rev-parse", "--verify", "HEAD");
+}
 const version = () => read(join(root, "package.json")).version;
 const log = createProcessLog();
 let directory, receipt;
@@ -45,19 +53,23 @@ function save() {
   if (log.size) writeFileSync(join(directory, "failures.jsonl"), log.toJsonLines());
 }
 
-function checkCheckout() {
-  demand(head() === receipt.commit && !probe("git", "status", "--porcelain", "--untracked-files=normal"),
-    "Run test:release in a clean checkout of one commit");
+function checkCheckout(commit, paths = []) {
+  // Skip-worktree and assume-unchanged entries can hide edits from status.
+  const index = git("ls-files", "-v", "--error-unmatch", "--", ...paths);
+  demand(!/^[a-zS] /m.test(index) &&
+    !git("status", "--porcelain", "--untracked-files=normal", "--", ...paths) && head() === commit,
+    paths.length ? "Release scripts must match HEAD" : "Run test:release in a clean checkout of one commit");
 }
 
 async function preflight() {
   demand(process.platform === "linux", "Release acceptance requires Linux");
-  if (mode === "release") checkCheckout();
+  if (mode === "release") checkCheckout(receipt.commit);
   for (const name of ["ngb", "examples/yosys_adapter/start_provider_gui.sh"]) probe("test", "-x", name);
   const which = name => resolve(root, probe("which", "--", name));
   env.NGB_YOSYS_BINARY = which(env.NGB_YOSYS_BINARY || "yosys");
   env.NGB_TCLSH = which(env.NGB_TCLSH || "tclsh");
   env.NGB_PYTHON = which(env.NGB_PYTHON || "python3");
+  env.PYTHON = env.NGB_PYTHON;
   // Several of the original Tcl/Python helpers also use PATH directly.
   for (const name of ["python3", "tclsh", "cmake", "ctest", "gzip"]) which(name);
   env.NGB_PLAYWRIGHT_MODULE ||= "playwright";
@@ -69,26 +81,9 @@ async function preflight() {
 
 // Each suite has a private evidence directory. Keep large logs, SVGs and
 // screenshots there. Only the small report crosses to the packaging host.
-function browserEvidence(id, path) {
-  const records = readdirSync(path, { withFileTypes: true }).filter(item => item.isDirectory())
+function readBrowserRecords(path) {
+  return readdirSync(path, { withFileTypes: true }).filter(item => item.isDirectory())
     .map(item => join(path, item.name, "acceptance.json")).filter(existsSync).map(read);
-  demand(records.length >= browserSuites[id], "Missing browser acceptance records for " + id);
-  if (id === "yosys_adapter") return { gui: records.some(row => row.browser?.tclSelection && row.browser.liveProviderGui) };
-  if (id === "yosys_qa_scenario") {
-    const large = records.find(row => row.browser?.whole?.backend === "canvas");
-    return { canvasNodes: large?.wholeNodes, lod: large?.browser.lod.length, exportedNodes: large?.browser.exported.nodes };
-  }
-  if (id === "yosys_workflow_regressions") {
-    const lanes = {};
-    for (const row of records) {
-      demand(row.stages.every(stage => stage.status === "PASS") && !row.pageErrors.length, "Failed workflow " + row.lane);
-      lanes[row.lane] = row.stages.length;
-    }
-    return { lanes };
-  }
-  if (id === "yosys_qa_history_pages") return { pages: records.some(row =>
-    row.checks?.refreshClearedSelectionAndHistory && row.checks?.pageIsolation?.p2UnchangedOnP1Click === true) };
-  return {};
 }
 
 function runProcess(cmd, args, file, options) {
@@ -100,12 +95,17 @@ function runProcess(cmd, args, file, options) {
     finally { closeSync(fd); }
     // Include descendants in the deadline (Chrome, Tcl, provider and Yosys).
     if (child.pid) activeGroups.add(child.pid);
-    const timeout = setTimeout(() => stopGroup(child.pid), 30 * 60 * 1000);
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      stopGroup(child.pid);
+    }, 30 * 60 * 1000);
     child.once("error", reject);
     child.once("close", (code, signal) => {
       clearTimeout(timeout);
       activeGroups.delete(child.pid);
-      if (code === 0) accept();
+      if (timedOut) reject(Object.assign(new Error(`${cmd} timed out, see ${relative(root, file)}`), { code: "release.timeout" }));
+      else if (code === 0) accept();
       else reject(Object.assign(new Error(`${cmd} exited with ${signal || code}, see ${relative(root, file)}`),
         { code: "release.child-failed", exitCode: code, signal }));
     });
@@ -125,20 +125,23 @@ async function execute(id) {
     return read(counts);
   };
   const output = () => readFileSync(file, "utf8");
-  if (id in pythonSuites) {
-    const folder = id === "yosys_qa_helpers_e2e" ? "tests/e2e" : "examples/yosys_adapter";
+  if (id in pythonSuites || id === "selection_events_tcl_e2e") {
+    const folder = id.endsWith("_e2e") ? "tests/e2e" : "examples/yosys_adapter";
     // Keep diagnostic stdout in order with unittest's stderr summary.
     await run(env.NGB_PYTHON, "-u", "-B", folder + "/" + id + ".py", "-v");
     return pythonCounts(output());
   }
   if (id in browserSuites) {
+    if (id === "yosys_workflow_regressions") settings.NGB_YOSYS_WORKFLOW_LANE = "all";
     const result = await test("tests/e2e/" + id + "_e2e.mjs");
-    return { ...result, ...browserEvidence(id, path) };
+    return { ...result, ...browserEvidence(id, readBrowserRecords(path)) };
   }
   if (id === "live_provider") {
     await node("tests/e2e/live_provider_e2e.mjs");
-    const { stages } = read(join(path, "live_provider_node.json"));
-    return { passed: stages.length, staleTiming: stages.some(stage => stage.staleMetrics === 0 && stage.explicitRefresh === 2) };
+    const { adapter, stages } = read(join(path, "live_provider_node.json"));
+    demand(adapter === "node" && new Set(stages.map(stage => stage.name)).size === stages.length, "Incomplete live provider run");
+    return { passed: stages.length, staleTiming: stages.some(stage => stage.staleMetrics === 0 &&
+      stage.displayedBeforeRefresh === 1 && stage.availableRevision === 2 && stage.explicitRefresh === 2 && stage.cameraPreserved) };
   }
   if (id === "native_events") {
     await run("cmake", "-S", ".", "-B", build(), "-DCMAKE_BUILD_TYPE=Release", "-DNGB_BUILD_TESTS=ON");
@@ -148,7 +151,11 @@ async function execute(id) {
     return { passed: 1 };
   }
   if (id === "selection_events") return test("tests/e2e/selection_events_host_e2e.mjs");
-  if (id === "remote_protocol") return test("tests/e2e/remote_workbench_protocol.mjs", settings.NGB_NATIVE_BINARY);
+  if (id === "selection_browser") {
+    await node("tests/e2e/selection_events_e2e.mjs", settings.NGB_NATIVE_BINARY);
+    return selectionEvidence(read(join(path, "selection_events_browser.json")));
+  }
+  if (id === "remote_protocol") return test("tests/e2e/remote_workbench_protocol.mjs", settings.NGB_NATIVE_BINARY, env.NGB_PYTHON);
   if (id === "unit") return test("tools/run-unit-tests.mjs");
   if (id === "architecture") {
     await node("tools/check_architecture.mjs");
@@ -194,8 +201,9 @@ async function main() {
   if (mode === "verify") {
     demand(reportPath, "Provide -AcceptanceReport or NGB_RELEASE_REPORT from test:release");
     const commit = head();
-    demand(!probe("git", "status", "--porcelain", "--", "package.json", "tools/release_acceptance.mjs",
-      "tools/release_policy.mjs", "tools/build-windows-release.ps1"), "Release scripts must match HEAD");
+    checkCheckout(commit, ["package.json", "tools/release_acceptance.mjs", "tools/release_policy.mjs",
+      "tools/release_evidence.mjs", "tools/build-windows-release.ps1", "src/layout/providerDefaults.js",
+      "src/app/processLog.js", "src/foundation/log_details.js"]);
     console.log(verifyReceipt(read(resolve(reportPath)), commit, version()));
     return;
   }
@@ -204,7 +212,7 @@ async function main() {
   mkdirSync(base, { recursive: true });
   directory = mkdtempSync(join(base, mode + "-"));
   console.log("Acceptance report " + join(directory, "report.json"));
-  receipt = { schema: 1, mode, status: "running", platform: process.platform, version: version(),
+  receipt = { schema: 2, mode, status: "running", platform: process.platform, version: version(),
     started: new Date().toISOString(), checks: {} };
   if (mode === "release") receipt.commit = head();
   await preflight();
@@ -214,13 +222,13 @@ async function main() {
   const groups = [
     ["yosys_workflow_regressions", ...Object.keys(pythonSuites)],
     [...Object.keys(browserSuites).filter(id => id !== "yosys_workflow_regressions"), "live_provider"],
-    ["native_events", "selection_events", "remote_protocol"]
+    ["native_events", "selection_events", "selection_events_tcl_e2e", "selection_browser", "remote_protocol"]
   ];
   if (mode === "release") {
     groups[2].push("unit", "architecture");
     groups.push(["mapped", "benchmark"]);
   }
-  if (availableParallelism() >= 8) await Promise.all(groups.map(runGroup));
+  if (os.availableParallelism?.() >= 8) await Promise.all(groups.map(runGroup));
   else for (const group of groups) await runGroup(group);
   if (cancelled) {
     receipt.status = "cancelled";
@@ -231,7 +239,7 @@ async function main() {
     console.error("CANCELLED " + join(directory, "report.json"));
     return;
   }
-  if (mode === "release") checkCheckout();
+  if (mode === "release") checkCheckout(receipt.commit);
   const complete = Object.keys(requiredChecks(mode)).every(id => receipt.checks[id]?.status === "passed");
   receipt.status = complete ? "passed" : "failed";
   receipt.finished = new Date().toISOString();

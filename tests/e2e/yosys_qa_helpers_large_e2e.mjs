@@ -59,13 +59,22 @@ test("original Tcl QA helpers advance the real large fixture and reject incomple
     assert.ok(rawCells > 2000);
     assert.equal(await evaluate("dict get [qa_large_preflight] uiVerified"), "0");
     assert.equal(await evaluate("catch {qa_large_preflight 2000} message options\ndict get $options -errorcode"), "NGB QA_GRAPH_TOO_SMALL");
+    await evaluate("::ngb::Cmd $::qa_state_file view whole");
+    await page.waitForFunction(() => {
+      const state = document.querySelector("#schematicMount")?.__ngbViewportInspect?.();
+      return state?.backend === "canvas" && !state.painting && state.visibleNodeCount > 2000;
+    });
+    const wholeNodes = await page.evaluate(() => document.querySelector("#schematicMount").__ngbViewportInspect().visibleNodeCount);
+    assert.ok(Number.isSafeInteger(wholeNodes) && wholeNodes > 2000);
+    const uiVerified = await evaluate(`dict get [qa_large_preflight ${wholeNodes}] uiVerified`) === "1";
+    assert.ok(uiVerified);
     const processIds = (await evaluate("pid $::qa_provider_chan")).split(/\s+/).map(Number);
     const stateFile = await evaluate("set ::qa_state_file");
     const ngbPid = JSON.parse(await readFile(stateFile, "utf8")).pid;
     const yosysPids = (await readFile(`/proc/${processIds[0]}/task/${processIds[0]}/children`, "utf8")).trim().split(/\s+/).filter(Boolean).map(Number);
     // The live page retains provider SSE and polls while normal cleanup runs.
     await page.evaluate(() => { window.qaKeepalive = setInterval(() => fetch("/api/provider/config", { keepalive: true }).catch(() => {}), 25); });
-    const evidence = { revisions, rawCells, uiVerified: false, lowWholeCountRejected: true,
+    const evidence = { revisions, rawCells, wholeNodes, uiVerified, lowWholeCountRejected: true,
       fixture: "soc_opt_demo_large.v", entrypoint: "source run_qa_commands.tcl", pageErrors };
     assert.deepEqual(pageErrors, []);
     const cleanupStarted = Date.now();
