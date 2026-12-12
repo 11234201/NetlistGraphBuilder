@@ -24,14 +24,16 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     importRequest = null;
     latestFileRequest += 1;
   };
-  const beginRequest = () => {
-    cancelPendingLoad();
-    importRequest = importRequests.begin();
+  const beginRequest = kind => {
+    latestFileRequest += 1;
+    importRequest = importRequests.begin(kind ? {
+      operation: "import." + kind, title: kind === "files" ? "Opening files" : "Opening " + kind
+    } : undefined);
     return latestFileRequest;
   };
   const isCurrent = (requestId) => requestId === latestFileRequest && importRequest?.isCurrent();
   function requestOptions(kind, details) {
-    if (kind === "liberty") return { signal: importRequest?.signal };
+    if (kind === "liberty") return { signal: importRequest?.signal, onProgress: importRequest?.update };
     if (kind === "aig" || kind === "level") return { request: importRequest, onFailureContext: (context) => Object.assign(details, context) };
     return { request: importRequest };
   }
@@ -90,7 +92,12 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     elements.dropOverlay?.setAttribute("aria-hidden", "false");
   };
   const loadFiles = async (files, batchOptions = {}) => {
-    const requestId = beginRequest();
+    const requestId = beginRequest(batchOptions.preferredKind || "files");
+    const ticket = importRequest;
+    try { await readBatch(requestId, files, batchOptions); }
+    finally { ticket.finish?.(); }
+  };
+  const readBatch = async (requestId, files, batchOptions) => {
     const entries = [];
     let classificationFailed = false;
     for (const file of files) {
@@ -216,7 +223,7 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     if (pendingSubmission) {
       const kind = pendingSubmission.kind;
       pendingSubmission.request.cancel();
-      setStatus(kind === "aig" || kind === "level" ? "Paste cancelled" : "Drawing cancelled; parsed input remains loaded.");
+      setStatus(kind === "aig" || kind === "level" ? "Paste cancelled" : "Drawing cancelled. Previous view retained.");
     }
     showTextStatus();
     if (elements.textDialog?.open) elements.textDialog.close();
@@ -302,7 +309,7 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
       elements.textInput.focus();
       return;
     }
-    const requestId = beginRequest();
+    const requestId = beginRequest(textKind);
     const submittedDialogSession = dialogSession;
     const kind = textKind;
     const details = { kind, operation: "paste-text" };
@@ -349,6 +356,7 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
         throw error;
       }
     } finally {
+      submission.request.finish?.();
       finish();
     }
   }
@@ -395,13 +403,14 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     let kind;
     try { kind = detectQuickInputKind(text); } catch { return; }
     event.preventDefault();
-    const requestId = beginRequest();
+    const requestId = beginRequest(kind);
+    const ticket = importRequest;
     const label = pastedLabel(kind);
     const details = { kind, operation: "paste-text" };
     try { await loadText(text, { kind, label, ...requestOptions(kind, details) }); }
     catch (error) {
       if (isCurrent(requestId)) reportFailure(error, `Paste failed: ${errorMessage(error)}`, details);
-    }
+    } finally { ticket.finish?.(); }
   });
 
   function draftCommand({name,args,opts}) {

@@ -1,6 +1,6 @@
 import { adoptWorkerSnapshot } from "../../foundation/immutable_snapshot.js";
 import { requestWorker, workerAbortError } from "../../foundation/worker_request.js";
-import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../layout/providerDefaults.js";
+import { isLayoutProviderId } from "../../layout/providerDefaults.js";
 import { getProviderModuleSource } from "./provider_source_registry.js";
 import { restoreNetlistScene } from "./netlist_scene.js";
 import { createStartDistanceReader } from "../../analysis/path_query.js";
@@ -12,7 +12,7 @@ export function createWorkspaceComputeRuntime(createWorker) {
   const lanes = new Map();
   function supports({ module, layoutProvider }) {
     return module && !getProviderModuleSource(module) && layoutProvider?.executionMode === "async" &&
-      layoutProvider.id === DEFAULT_LAYOUT_PROVIDER_ID;
+      isLayoutProviderId(layoutProvider.id);
   }
   async function run(key, input, makeRequest) {
     if (input.signal?.aborted) throw workerAbortError();

@@ -33,6 +33,7 @@ await runBrowserTest(async ({ browser, url }) => {
       module ranges(input [3:0] a,output [3:0] y);
         BUF u (.A(a), .Y(y));
       endmodule`));
+    await page.locator("#statusBar").filter({ hasText: "Loaded ranges.v" }).waitFor();
     await page.locator('#schematicMount [data-node-id="cell:u"]').waitFor();
     await page.locator("#timingInput").setInputFiles(file("ranges.txt", "@module ranges\npoint slack kind\ny[3:0] -0.5 net"));
     const matched = await detailsFor("timing.matched", "ranges.txt");
@@ -42,6 +43,7 @@ await runBrowserTest(async ({ browser, url }) => {
 
     await page.locator("#fileInput").setInputFiles(file("conflict.v", `module conflict(input [8191:0] a,b,output [8191:0] y);
       BUF u (.A(a), .Y(y)); BUF v (.A(b), .Y(y)); endmodule`));
+    await page.locator("#statusBar").filter({ hasText: "Loaded conflict.v" }).waitFor();
     await page.locator('#schematicMount [data-node-id="cell:v"]').waitFor();
     await page.locator("#timingInput").setInputFiles(file("conflict.txt", "@module conflict\npoint slack kind\ny[8191:0] -0.5 net"));
     const conflict = await detailsFor("timing.partial-match", "conflict.txt");
@@ -54,6 +56,7 @@ await runBrowserTest(async ({ browser, url }) => {
 
     await page.locator("#fileInput").setInputFiles(file("ports.v", `module ports(input [3:0] a,output [3:0] y);
       BUF u (.A(a),.Y(y)); endmodule`));
+    await page.locator("#statusBar").filter({ hasText: "Loaded ports.v" }).waitFor();
     await page.locator('#schematicMount [data-node-id="cell:u"]').waitFor();
     await page.locator("#timingInput").setInputFiles(file("ports.txt",
       "@module ports\npoint slack kind\na -0.2 port\ny[2:1] -0.7 port\na[4:3] -99 port"));
@@ -104,6 +107,7 @@ await runBrowserTest(async ({ browser, url }) => {
 
     await page.locator("#fileInput").setInputFiles(file("rotation.v", `module rotation(input [3:0] a,output [3:0] y);
       assign y={a[2:0],a[3]}; endmodule`));
+    await page.locator("#statusBar").filter({ hasText: "Loaded rotation.v" }).waitFor();
     await page.locator('#schematicMount [data-kind="input"][data-label="a [3:0]"]').waitFor();
     await page.locator("#timingInput").setInputFiles(file("rotation.txt",
       "@module rotation\npoint slack kind\na[0] -0.1 port\na[3] -0.9 port"));

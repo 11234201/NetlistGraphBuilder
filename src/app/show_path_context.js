@@ -1,13 +1,14 @@
 import { findSearchTargetNode } from "./searchLocatePolicy.js";
 import { netPathKey } from "../domains/netlist/show_path.js";
 import { normalizeShowPath } from "../contracts/show_path.js";
+import { pathLookupFor } from "./show_path_lookup.js";
 import { createCrossHierarchyEndpointPicker, crossHierarchyEndpointKey, readCrossHierarchyPathQuery } from "./cross_hierarchy_path_workspace.js";
 
 export function createSavedPathValidator(readOptions, readPathIndex, buildFullGraph) {
-  return (value, module, occurrence, graphOverrides, connectionMode) => {
+  return (value, module, occurrence, graphOverrides, connectionMode, document) => {
     const query = normalizeShowPath(value);
     if (!query) return;
-    const { documentId, ...options } = readOptions();
+    const { documentId, ...options } = readOptions(document);
     const full = buildFullGraph({ ...options, module,
       graphOverrides: graphOverrides === undefined ? options.graphOverrides : graphOverrides, connectionMode,
       occurrenceRootModuleName: occurrence?.rootModuleName, occurrencePath: occurrence?.occurrencePath });
@@ -42,14 +43,18 @@ export function netlistPathContext({ document, design, session, side, graph, ful
     occurrencePath: occurrence, sessionId: session.sessionId, side, viewMode: session.viewMode };
   const scope = JSON.stringify([document.documentId, document.sourceRevision, session.sessionId, session.unitId, rootModuleName, occurrence]);
   const hierarchy = design && createCrossHierarchyEndpointPicker(design, document.documentId, rootModuleName || session.unitId);
+  const lookup = pathLookupFor({ full, design, scope, path: graph.path, documentId: document.documentId,
+    rootModuleName: rootModuleName || session.unitId });
   return { scope, diagnostic, graph, side, selectedKey, query: session.showPath, path: graph.path, label: session.unitId,
-    hierarchy, timingPaths,
+    hierarchy, timingPaths, lookup,
     resolveSelectedKey() {
       if (session.selectedObjectRef?.kind === "cross-path") {
         const node = visibleNodes(graph).get(session.selectedObjectRef.localId);
         return node?.objectRef ? crossHierarchyEndpointKey(node.objectRef) : null;
       }
-      return session.selectedObjectRef ? feature.pathIndex(full).resolveEndpoint?.(session.selectedObjectRef) || null : selectedKey;
+      if (!session.selectedObjectRef) return selectedKey;
+      if (lookup) return lookup({ kind: "ref", ref: session.selectedObjectRef });
+      return feature.pathIndex(full).resolveEndpoint?.(session.selectedObjectRef) || null;
     },
     index: () => feature.pathIndex(full), locate,
     get boundaries() { return pathDisplayBoundaries(graph); },
@@ -58,6 +63,7 @@ export function netlistPathContext({ document, design, session, side, graph, ful
       if (graph.view?.mode === "cross-hierarchy-path") return [];
       const roots = session.focusedRootRefs.filter((ref) => {
         if (ref.kind === "net") {
+          if (graph.path.nets?.has(ref.localId)) return false;
           const index = feature.pathIndex(full), key = index.resolveEndpoint?.(ref) || netPathKey(ref.localId);
           return !index.endpoints.get(key)?.starts.some((id) => graph.path.levels.has(id));
         }
@@ -71,7 +77,9 @@ export function netlistPathContext({ document, design, session, side, graph, ful
     },
     searchKey(result) {
       if (result.moduleName !== session.unitId) return null;
-      const target = result.target, index = feature.pathIndex(full);
+      const target = result.target;
+      if (lookup) return lookup({ kind: "ref", ref: { ...target, localId: target?.name } });
+      const index = feature.pathIndex(full);
       if (index.resolveEndpoint) return index.resolveEndpoint({ ...target, localId: target?.name });
       return result.target?.kind === "net" ? netPathKey(result.target.name) : findSearchTargetNode(result.target, full)?.id;
     },
@@ -88,7 +96,7 @@ export function netlistPathContext({ document, design, session, side, graph, ful
 export function aigPathContext(ws, session, select, apply) {
   const model = ws.document.model.model;
   const selected = session.selectedObjectRef?.localId;
-  return { scope: ws.document.documentId, label: ws.document.model.name, query: session.showPath,
+  return { scope: ws.document.documentId, label: ws.document.model.name, query: session.showPath, ownsPathActivity: true,
     graph: ws.displayModel, path: ws.path, selectedKey: ws.query.nodeById.has(selected) ? selected : null,
     notes: [...(ws.outsideRoots.length ? ["Roots outside Show Path: " + ws.outsideRoots.join(", ")] : []),
       ...(ws.truncated ? ["Focused budget reached"] : [])],

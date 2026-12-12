@@ -17,6 +17,14 @@ export const NETLIST_DOMAIN_ID = "netlist";
 export const NETLIST_LEGACY_DIAGRAM_CONTRACT = "netlist-schematic-graph.v1";
 
 const connectivityTemplateCache = new WeakMap();
+const importedIndexes = new WeakMap();
+
+// A Compare pane can reuse the index prepared during import. Its identity
+// includes the exact immutable document, even across equal module names.
+export function retainNetlistSearchIndex(document, index) {
+  if (Object.isFrozen(document) && Object.isFrozen(index)) importedIndexes.set(document, index);
+  return index;
+}
 
 export const netlistFeature = defineDomainFeature({
   id: NETLIST_DOMAIN_ID,
@@ -71,6 +79,7 @@ export const netlistFeature = defineDomainFeature({
 
   buildSearchIndex(document) {
     assertNetlistDocument(document);
+    if (importedIndexes.has(document)) return importedIndexes.get(document);
     return buildDesignSearchIndex(document.model).map((entry) => Object.freeze({
       ...entry,
       objectRef: searchEntryObjectRef(document.documentId, entry)

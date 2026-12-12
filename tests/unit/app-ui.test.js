@@ -358,7 +358,7 @@ test("compound view actions commit one history transaction", async () => {
   assert.match(source, /function setViewMode\(mode, side\) \{[\s\S]*runViewHistoryTransaction\(\{ label: `View mode: \$\{mode\}` \}/);
   assert.match(source, /function setCompareViewMode\(mode\) \{[\s\S]*runViewHistoryTransaction\(\{ label: `Compare view mode: \$\{mode\}` \}/);
   assert.match(source, /function resetLayoutOverrides\(\) \{[\s\S]*runViewHistoryTransaction\(\{ label: "Reset layout overrides" \}/);
-  assert.match(source, /function loadLayoutGolden\(imported, label\) \{[\s\S]*runViewHistoryTransaction\(\{ label: `Load Golden: \$\{label\}` \}/);
+  assert.match(source, /function loadLayoutGolden\(imported, label, options = \{\}\) \{[\s\S]*runViewHistoryTransaction\(\{ label: `Load Golden: \$\{label\}` \}/);
 });
 
 test("screen rendering and exports consume prepared scenes", async () => {

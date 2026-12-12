@@ -23,7 +23,7 @@ function installDelays() {
     const post = worker.postMessage.bind(worker);
     const terminate = worker.terminate.bind(worker);
     worker.postMessage = (...values) => {
-      if (!state.hold) return post(...values);
+      if (!state.hold || (state.passParse && /parse_worker/.test(String(args[0])))) return post(...values);
       state.workers.push(worker);
     };
     worker.terminate = () => { state.workers = state.workers.filter(item => item !== worker); terminate(); };
@@ -109,6 +109,16 @@ await runBrowserTest(async ({ browser, url }) => {
     await locator('#schematicMount [data-node-id="cell:top_gate0"]').waitFor({ state: "attached" });
     await status.filter({ hasText: /Ready|Loaded/ }).waitFor();
     await focus();
+    const chooseReplacement = () => locator("#fileInput").setInputFiles({
+      name: "replacement.v", mimeType: "text/plain", buffer: Buffer.from(makeModule("replacement", 5))
+    });
+    const goldenDownload = page.waitForEvent("download");
+    await locator("#saveGoldenButton").evaluate(button => button.click());
+    const goldenPath = await (await goldenDownload).path();
+    await cancel(/Opening/, chooseReplacement, { escape: true });
+    await page.evaluate(() => { window.activityTest.passParse = true; });
+    await cancel(/Opening/, chooseReplacement);
+    await cancel(/Opening/, () => locator("#goldenInput").setInputFiles(goldenPath), { escape: true });
     await cancel(/Restoring/, () => click("#moduleBackButton"), { escape: true });
     assert.equal(await locator("#moduleForwardButton").isDisabled(), true);
     const originalSpacing = await locator("#cellSpacingNumberInput").inputValue();
@@ -143,7 +153,13 @@ await runBrowserTest(async ({ browser, url }) => {
     await status.filter({ hasText: "Compare ready" }).waitFor();
     const right = locator("#rightModuleSelect");
     const originalRight = await right.inputValue();
+    await cancel(/Opening/, () => locator("#compareRightNetlistInput").setInputFiles({
+      name: "extra.v", mimeType: "text/plain", buffer: Buffer.from(makeModule("appended", 5))
+    }), { mounts: pair, escape: true });
+    assert.equal(await right.inputValue(), originalRight);
+    assert.equal(await right.locator('option[value="appended"]').count(), 0);
     await right.selectOption(originalRight === "peer" ? "other" : "peer");
+    await cancel(/Opening/, () => locator("#goldenInput").setInputFiles(goldenPath), { mounts: pair });
     await cancel(/Applying Compare/, () => click("#applyCompareButton"), { mounts: pair, escape: true });
     assert.equal(await right.inputValue(), originalRight);
     await focus();
@@ -181,6 +197,8 @@ await runBrowserTest(async ({ browser, url }) => {
     await cancel(/Switching AIG to Standard/, () => style.selectOption("standard"));
     assert.equal(await style.inputValue(), "abc");
     assert.ok(await locator("#cancelDomainImportButton").evaluate(button => button.hidden));
+    await cancel(/Opening/, chooseReplacement, { escape: true });
+    assert.ok(await locator("#domainToolbar").isVisible());
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error({ status: await status.textContent(), mode: await mode.textContent(), errors });

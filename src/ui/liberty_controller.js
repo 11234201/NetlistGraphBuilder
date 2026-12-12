@@ -31,7 +31,7 @@ export function createLibertyController({ elements, read, importText, clear, can
       render();
       try { logProcess?.("info", "import", `Loaded Liberty ${library.sourceName}`, { cells: library.cellCount, diagnostics: library.diagnostics.length }); }
       catch { /* Logging cannot turn a committed library into an import failure. */ }
-      try { await refresh(); }
+      try { await refresh(options.signal); }
       catch (error) {
         if (isCurrent()) reportFailure(error, "render", `Liberty ${library.sourceName} loaded; view refresh ${error?.name === "AbortError" ? "cancelled" : "failed: " + errorMessage(error)}`, library.sourceName, options);
         return "liberty";

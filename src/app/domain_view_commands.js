@@ -6,7 +6,7 @@ import { searchDesignIndex } from "../search/designSearch.js";
 import { sanitizeDownloadFileName } from "../platform/browser_download.js";
 import { isSearchTargetInPath } from "./searchLocatePolicy.js";
 
-const passthrough = new Set(["setStatus", "logProcess", "cssEscape", "clamp", "round", "signed", "isPromise"]);
+const passthrough = new Set(["setStatus", "logProcess", "cssEscape", "clamp", "round", "signed", "isPromise", "getCurrentLayoutProvider"]);
 
 export function createDomainViewCommands({ readWorkspace, readRequest, readAnalysisSelection, netlistSearchGraph,
   canvas, mount, sessions, session, persist, collection, leave, focused, select, focusSelection,
@@ -55,7 +55,8 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
         } };
         return action(...routed);
       }
-      if (!workspace || passthrough.has(name)) return action(...args);
+      if (!workspace || passthrough.has(name) ||
+          name === "renderCurrentModuleGraph" && args[0]?.viewCandidate?.importSession) return action(...args);
       const commands = {
         ...focused.commands,
         readShowPath: () => aigPathContext(workspace, session(), select, (candidate, signal) => {

@@ -86,7 +86,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       !options.signal?.aborted && (!candidate || candidate.isCurrent()) &&
       (!navigation || navigationCommitted || navigation.isCurrent());
     let jobContext;
-    return services.workspaceExecution.execute({
+    return (view?.workspaceExecution || services.workspaceExecution).execute({
       provider: layoutProvider,
       onProgress: options.onProgress,
       signal: options.signal,
@@ -98,7 +98,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
         { signal: options.signal, renderSignal: request.signal, allowProgressiveSvg: !staged, onProgress: options.onProgress,
           context: { requestId, jobId: jobContext?.jobId } })),
       tasks: [{
-        beginComputation: () => services.singleViewSession.beginComputation(),
+        beginComputation: () => view?.importSession?.("single") || services.singleViewSession.beginComputation(),
         kind: "single-workspace",
         run: (context, previousArtifact) => {
           jobContext = context;
@@ -364,9 +364,8 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       provider: failedProvider.id, fallbackProvider: nextProviderId,
       ...context, requestId: options.requestId,
       documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
-      outcome: nextProviderId ? "fallback" : "failed",
-      ...((candidate || options.workspaceActivity) && presentationFailureContext(options, state, failedProvider.id)), ...context };
-    if (nextProviderId) details.outcome = "fallback";
+      ...((candidate || options.workspaceActivity) && presentationFailureContext(options, state, failedProvider.id)), ...context,
+      outcome: nextProviderId ? "fallback" : options.presentationCandidate ? "retained-workspace" : "failed" };
     if (!nextProviderId) {
       log("error", "layout", `${failedProvider.label} failed; no fallback remains: ${reason}`, details);
       services.setStatus(`Layout failed: ${reason}`);
@@ -374,7 +373,8 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       return;
     }
     const nextProvider = getLayoutProvider(nextProviderId);
-    log(candidate ? "warning" : "error", "layout", `${failedProvider.label} failed; falling back to ${nextProvider.label}: ${reason}`, details);
+    const retained = candidate && (!proposed?.importSession || state.document);
+    log(retained ? "warning" : "error", "layout", `${failedProvider.label} failed; falling back to ${nextProvider.label}: ${reason}`, details);
     const commitLayoutFallback = () => {
       state.layoutFallbackFromProviderId ||= state.layoutProviderId;
       state.layoutProviderId = nextProviderId;

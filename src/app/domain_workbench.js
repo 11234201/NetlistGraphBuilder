@@ -32,7 +32,9 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   const storage = createAigCollectionStorage(() => windowTarget.sessionStorage);
   const graphSelect = get("aigGraphSelect");
   const collection = createAigCollection({
-    validate: (input) => registry.require("aig").importSource(input).model.format,
+    validate: (input, request) => registry.require("aig").validateSource(input, {
+      signal: request.signal, onProgress: task?.update
+    }),
     activate: async (input, restore, request) => {
       const result = await open("aig", input, restore, beginImport(request), () => {});
       if (!result) throw new DOMException("AIG import superseded", "AbortError");

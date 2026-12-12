@@ -1,13 +1,13 @@
 // A narrow adapter for the existing workspace lifecycle, with no owned UI state.
 export function createLibraryWorkspaceRefresh({ readContext, cancelJobs, renderSingle, renderCompare }) {
-  return () => {
+  return signal => {
     const context = readContext();
     cancelJobs();
     if (context.compareActive) return new Promise((resolve, reject) => renderCompare({
-      onCommitted: resolve, onFailed: reject, onCancelled: () => reject(cancelled())
+      signal, onCommitted: resolve, onFailed: reject, onCancelled: () => reject(cancelled())
     }));
     if (context.hasModule) return new Promise((resolve, reject) => renderSingle(context.selectedNodeId, {
-      onRendered: resolve, onFailed: reject, onCancelled: () => reject(cancelled())
+      signal, onRendered: resolve, onFailed: reject, onCancelled: () => reject(cancelled())
     }));
     return Promise.resolve();
   };

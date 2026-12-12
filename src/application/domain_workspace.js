@@ -4,6 +4,7 @@ import { runViewPipeline } from "./view_pipeline.js";
 // Failure/cancellation never discards the last usable workspace.
 export function createDomainWorkspace({ documents, sessions, jobs, registry, layout, onCommit }) {
   let generation = 0;
+  let parsing = null;
   let candidate = null;
   let active = null;
   function close(value) {
@@ -18,6 +19,8 @@ export function createDomainWorkspace({ documents, sessions, jobs, registry, lay
   }
   function cancel() {
     generation += 1;
+    parsing?.abort();
+    parsing = null;
     close(candidate);
     candidate = null;
   }
@@ -28,20 +31,29 @@ export function createDomainWorkspace({ documents, sessions, jobs, registry, lay
     const ticket = generation;
     const documentId = `document:workspace:${ticket}`;
     const sourceRevision = previousDocument ? previousDocument.sourceRevision + 1 : 1;
+    // A parse Worker starts before a candidate session can own a job.
+    // Explicit cancellation and a newer open must both terminate it.
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    parsing = controller;
+    progress.signal?.addEventListener("abort", abort, { once: true });
     let document, feature;
     try {
       feature = registry.require(domainId);
       if (typeof feature.createWorkspaceStages !== "function") throw new Error("Domain has no workspace contribution");
       report(progress, { phase: "parse", detail: "Parsing" }, { documentId, sourceRevision });
       if (ticket !== generation || progress.signal?.aborted) return null;
-      document = await feature.importSource(input, { documentId, sourceRevision,
-        signal: progress.signal, onProgress: progress.update, ...(previousDocument ? { previousDocument } : {}) });
+      document = await feature.importSource(input, { documentId, sourceRevision, restore,
+        signal: controller.signal, onProgress: progress.update, ...(previousDocument ? { previousDocument } : {}) });
       if (ticket !== generation || progress.signal?.aborted) return null;
       documents.open(document);
     } catch (error) {
       if (ticket !== generation || progress.signal?.aborted) return null;
       notifyFailure(onFailure, { domainId, documentId, documentRevision: sourceRevision }, progress);
       throw error;
+    } finally {
+      if (parsing === controller) parsing = null;
+      progress.signal?.removeEventListener("abort", abort);
     }
     return prepare(document, feature, restore, ticket, onFailure, progress);
   }

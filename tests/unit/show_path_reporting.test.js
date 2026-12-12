@@ -4,6 +4,7 @@ import { pathBoundaryReportLines, SHOW_PATH_POLICY } from "../../src/contracts/s
 import { createStandaloneSvg } from "../../src/render/svgExport.js";
 import { bindShowPath } from "../../src/ui/show_path_controller.js";
 import { createProcessLog } from "../../src/app/processLog.js";
+import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
 
 const diagnostic = { code: "unverified-cell-pins", nodeId: "cell:U<1>", label: "U<1>.Z", cellType: "CUSTOM<2>",
   pin: "Z", source: "unknown", reason: "The input pin is unconnected." };
@@ -32,7 +33,7 @@ function controller(path, apply, services = {}) {
   panel.ownerDocument = { getElementById: get, addEventListener() {}, dispatchEvent() {},
     defaultView: { MutationObserver: class { observe() {} } } };
   let state = { scope: "document:1:right", side: "right", query: null, graph: null, path: null, boundaries: [],
-    resolveSelectedKey: services.readSelection,
+    resolveSelectedKey: services.readSelection, lookup: services.lookup, timingPaths: services.timingPaths,
     locate: services.locate || (() => {}),
     diagnostic: { documentId: "document:1", sessionId: "view:right", moduleName: "top", side: "right" },
     index: () => ({ endpoints: new Map([
@@ -45,7 +46,7 @@ function controller(path, apply, services = {}) {
       state = { ...state, query, graph: {}, path };
       return true;
     } };
-  const run = bindShowPath(panel, { read: () => state, subscribe() {},
+  const run = bindShowPath(panel, { read: () => state, subscribe() {}, activity: services.activity,
     copyText: services.copyText || (async () => {}),
     exportSvg: services.exportSvg || (async () => {}),
     log(level, phase, message, details) {
@@ -156,6 +157,70 @@ test("cancelled and superseded applies do not attach partial warnings to another
     await assert.rejects(applying, { name: "AbortError" });
     assert.deepEqual(f.model.entries(), []);
   }
+});
+
+test("Show Path shares one foreground signal with panel, remote and activity cancellation", async () => {
+  for (const via of ["panel", "activity", "remote"]) {
+    const activity = createWorkbenchActivity({ delayMs: 0 });
+    let request, rejectTask;
+    const f = controller(result(), signal => new Promise((_, reject) => { request = signal; rejectTask = reject; }), { activity });
+    await f.run("path add", ["end", "output:z"]);
+    const applying = f.run("path apply");
+    const task = activity.snapshot().foreground;
+    assert.equal(task.operation, "show-path.apply");
+    assert.equal(task.activityId, activity.forSignal(request).activityId);
+    assert.equal(f.get('[data-path-action="cancel"]').hidden, false);
+    if (via === "panel") await f.click("cancel");
+    else if (via === "activity") activity.cancel(task.activityId);
+    else assert.equal((await f.run("path cancel")).cancelled, true);
+    assert.equal(request.aborted, true);
+    assert.equal(activity.snapshot().foreground, null);
+    assert.equal(f.get('[data-path-action="cancel"]').hidden, true);
+    assert.equal(f.get("pathMessage").textContent, "Cancelled");
+    rejectTask(new Error("late failure after cancel"));
+    await assert.rejects(applying, { name: "AbortError" });
+    assert.deepEqual(f.model.entries(), []);
+  }
+});
+
+test("Show Path preserves a failed Worker's cause, activity ID and phase in JSONL", async () => {
+  const activity = createWorkbenchActivity({ delayMs: 0 });
+  const error = new Error("Trace failed", { cause: new Error("Worker source") });
+  const f = controller(result(), signal => {
+    activity.forSignal(signal).update({ phase: "query", detail: "Tracing" });
+    throw error;
+  }, { activity });
+  await f.run("path add", ["end", "output:z"]);
+  await f.click("apply");
+  assert.equal(activity.snapshot().foreground, null);
+  assert.equal(f.emitted.length, 1);
+  const { details } = JSON.parse(f.model.toJsonLines());
+  assert.equal(details.phase, "query");
+  assert.ok(details.activityId);
+  assert.equal(details.error.cause.message, "Worker source");
+  assert.equal(details.side, "right");
+});
+
+test("a timing path can be cancelled during hierarchy endpoint lookup before layout starts", async () => {
+  const activity = createWorkbenchActivity({ delayMs: 0 });
+  let release, signal, applied = 0;
+  const f = controller(result(), () => { applied++; return true; }, {
+    activity, timingPaths: [{ starts: ["top/a"], ends: ["top/z"] }],
+    lookup(query, options) {
+      assert.equal(query.kind, "timing");
+      signal = options.signal;
+      return new Promise(resolve => { release = resolve; });
+    }
+  });
+  const applying = f.click("timing-path");
+  assert.equal(activity.snapshot().foreground.operation, "show-path.cross-hierarchy");
+  await f.click("cancel");
+  assert.ok(signal.aborted);
+  release({ starts: ["input:a"], ends: ["output:z"], acrossHierarchy: true });
+  await applying;
+  assert.equal(applied, 0);
+  assert.equal(f.model.entries().length, 0);
+  assert.equal(activity.snapshot().foreground, null);
 });
 
 function completeResult() {

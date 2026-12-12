@@ -1,5 +1,6 @@
 import { debugEditingUrl } from "./debug_editing_helpers.mjs";
 import assert from "node:assert/strict";
+import { injectElkFailure } from "./elk_failure_injection.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +56,7 @@ async function importNetlist(page, name, source, config) {
     await page.locator("#statusBar").filter({ hasText: /Imported Cell Config cell-config.json/ }).waitFor();
   }
   await page.locator("#fileInput").setInputFiles(file(name, source));
+  await page.locator("#statusBar").filter({ hasText: "Loaded " + name }).waitFor();
 }
 
 async function expectMux(canvas, instance, net, side) {
@@ -100,30 +102,16 @@ async function download(page, selector) {
 }
 
 async function checkFailureAndCancellation(page, canvas) {
-  await page.evaluate(() => {
-    const Elk = window.ELK;
-    window.symbolLayoutInjection = { next: "delay", release: null };
-    window.ELK = class TestElk extends Elk {
-      async layout(...args) {
-        const injection = window.symbolLayoutInjection;
-        if (injection.next === "pass") return super.layout(...args);
-        if (injection.next === "delay") {
-          injection.next = "pass";
-          await new Promise((resolve) => { injection.release = resolve; });
-        }
-        throw Object.assign(new Error("Injected symbol layout failure", { cause: new Error("Original ELK error") }),
-          { code: "TEST_SYMBOL_LAYOUT_FAILURE" });
-      }
-    };
-  });
+  await injectElkFailure(page, { message: "Injected symbol layout failure", cause: "Original ELK error",
+    code: "TEST_SYMBOL_LAYOUT_FAILURE" });
 
   await select(page, "#gateSymbolModeSelect", "conventional");
-  await page.waitForFunction(() => typeof window.symbolLayoutInjection.release === "function");
+  await page.waitForFunction(() => window.elkInjection.releases.length > 0);
   await expectMux(canvas, "gate_mux", "sel", "left");
   await select(page, "#gateSymbolModeSelect", "rectangle");
   await page.evaluate(() => {
-    window.symbolLayoutInjection.release();
-    window.symbolLayoutInjection.next = "fail";
+    window.elkInjection.releases.shift()();
+    window.elkInjection.next = "fail";
   });
 
   await select(page, "#gateSymbolModeSelect", "conventional");
@@ -157,14 +145,15 @@ async function checkFailureAndCancellation(page, canvas) {
     await page.screenshot({ path: join(screenshotDir, "symbol-layout-failure.png") });
   }
 
-  await page.evaluate(() => { window.symbolLayoutInjection = { next: "delay", release: null }; });
+  await page.evaluate(() => { window.elkInjection.next = "delay"; });
   await select(page, "#gateSymbolModeSelect", "conventional");
-  await page.waitForFunction(() => typeof window.symbolLayoutInjection.release === "function");
+  await page.waitForFunction(() => window.elkInjection.releases.length > 0);
+  await page.evaluate(() => { window.elkInjection.next = "pass"; });
   await importNetlist(page, "replacement.v", "module replacement(input a, output y); assign y = a; endmodule");
   await page.locator("#workspaceTitle").filter({ hasText: "replacement" }).waitFor();
   await canvas.locator('[data-node-id="cell:gate_mux"]').waitFor({ state: "detached" });
   await canvas.locator('[data-node-id="output:y"]').waitFor();
-  await page.evaluate(() => window.symbolLayoutInjection.release());
+  await page.evaluate(() => window.elkInjection.releases.shift()());
   assert.equal(await canvas.locator('[data-node-id="cell:gate_mux"]').count(), 0);
   assert.equal(await page.locator("#gateSymbolModeSelect").inputValue(), "rectangle");
   assert.equal(await row.count(), 1, "a late rejection belongs to the superseded document");
@@ -259,11 +248,13 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 38, box.y + box.height / 2 + 22, { steps: 4 });
     await page.mouse.up();
+    await page.locator("#resetLayoutButton:enabled").waitFor({ state: "attached" });
     await expectMux(canvas, "gate_mux", "sel", "top");
     await page.locator("#adjustLayoutButton").click();
     const reset = page.locator("#resetLayoutButton");
     await reveal(reset);
     await reset.click();
+    await page.locator("#resetLayoutButton:disabled").waitFor({ state: "attached" });
     if (await page.locator("#settingsMenu").evaluate((element) => element.open)) await page.locator("#settingsMenu > summary").click();
     await expectMux(canvas, "gate_mux", "sel", "top");
 

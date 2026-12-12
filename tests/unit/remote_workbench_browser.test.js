@@ -186,7 +186,7 @@ test("superseding a remote Liberty batch cancels its read and preserves the newe
   ]});
   const newer = lifetimes.begin();
   release();
-  await assert.rejects(pending, {name:"AbortError"});
+  await assert.rejects(pending, {name:"AbortError", code:"CANCELLED"});
   assert.equal(receivedSignal.aborted, true);
   assert.equal(newer.isCurrent(), true);
   assert.deepEqual(requests.map(({name}) => name), ["cells.lib"]);

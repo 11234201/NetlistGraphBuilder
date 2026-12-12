@@ -57,11 +57,13 @@ export function createAigCollection({ validate, activate, render }) {
     for (const [index, input] of inputs.entries()) {
       try {
         request.signal.throwIfAborted();
-        const format = validate(input);
+        const validation = validate(input, request);
+        const format = typeof validation?.then === "function" ? await validation : validation;
+        request.signal.throwIfAborted();
         validated.push(typeof format === "string" ? { ...input, format } : input);
       }
       catch (error) {
-        error.files = fileResults(index);
+        if (!request.signal.aborted && error.name !== "AbortError") error.files = fileResults(index);
         throw error;
       }
     }

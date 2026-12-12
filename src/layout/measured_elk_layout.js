@@ -14,6 +14,7 @@ import { placeWireLabels } from "./wireLabelPlacement.js";
 import { buildWireRoutes } from "./wireRoutes.js";
 import { finalizeLayoutGraph } from "./layoutValidator.js";
 import { normalizeLayoutPolicy } from "./layoutPolicy.js";
+import { notifyLayoutProgress } from "./anchor_layered/progress.js";
 
 export const ELK_LAYOUT_PROVIDER_ID = "elk-layered";
 
@@ -50,7 +51,8 @@ export class MeasuredElkLayoutProvider {
       children: measuredNodes.map((node) => toElkNode(node, portIds)),
       edges: graph.edges.map((edge) => toElkEdge(edge, measuredNodeById, portIds))
     };
-    const elk = await this.elkFactory({ signal: options.signal });
+    notifyLayoutProgress(options.onProgress, { phase: "layout.elk.load", detail: "Loading ELK" });
+    const elk = await this.elkFactory({ signal: options.signal, onProgress: options.onProgress });
     const result = await elk.layout(elkGraph);
     const childById = new Map((result.children || []).map((child) => [child.id, child]));
     const positionedNodes = measuredNodes.map((node) => {
@@ -93,6 +95,7 @@ export class MeasuredElkLayoutProvider {
         routeStatus: "routed"
       };
     });
+    notifyLayoutProgress(options.onProgress, { phase: "layout.labels", detail: "Placing labels" });
     const positionedEdges = placeWireLabels(routedEdges, positionedNodes, {
       order: "longest",
       minimumPadding: (edge) => edge.busWidth > 1 ? ELK_BUS_WIRE_LABEL_MINIMUM_PADDING : ELK_WIRE_LABEL_MINIMUM_PADDING,
@@ -100,6 +103,7 @@ export class MeasuredElkLayoutProvider {
       checkCollisions: false,
       includeEmpty: true
     });
+    notifyLayoutProgress(options.onProgress, { phase: "layout.wires", detail: "Building wire routes" });
     const wireRoutes = buildWireRoutes(positionedEdges, { measuredRoutes: true });
     const bounds = computeBoundsWithRoutes(positionedNodes, positionedEdges, wireRoutes);
     translateLayoutGeometry(positionedNodes, positionedEdges, wireRoutes, {
@@ -120,6 +124,7 @@ export class MeasuredElkLayoutProvider {
       height: safeExtent.height,
       layoutProvider: this.id
     };
+    notifyLayoutProgress(options.onProgress, { phase: "layout.validate", detail: "Validating routes" });
     return finalizeLayoutGraph(applyPositionedOverrides(positionedGraph, {
       ...options,
       validate: false

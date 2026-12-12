@@ -15,11 +15,12 @@ import { NETLIST_CONNECTION_MODES, normalizeNetlistPresentationPolicy } from "..
 import { createSourceIdentity } from "../persistence/source_identity.js";
 import { findCompareNode } from "./compareWorkspace.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
+import { fitViewport } from "./view_query_candidate.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createGoldenController({ state, elements, services, exportScene = (scene) => scene, markExport = (markup) => markup, validateSavedPath, debugEditing = DISABLED_DEBUG_EDITING }) {
+export function createGoldenController({ state, elements, services, activity, exportScene = (scene) => scene, markExport = (markup) => markup, validateSavedPath, debugEditing = DISABLED_DEBUG_EDITING }) {
   function exportCurrentSvg(requestedSide, capture = false) {
     const side = state.compare.active && ["left", "right"].includes(requestedSide) ? requestedSide : null;
     if (!side && (state.compare.active || state.compare.singleWorkspaceInvalidated)) {
@@ -90,44 +91,56 @@ export function createGoldenController({ state, elements, services, exportScene 
     });
   }
 
-  function loadLayoutGolden(imported, label) {
-    return services.runViewHistoryTransaction({ label: `Load Golden: ${label}` }, () => loadLayoutGoldenImpl(imported, label));
+  function loadLayoutGolden(imported, label, options = {}) {
+    return services.runViewHistoryTransaction({ label: `Load Golden: ${label}` }, () => loadLayoutGoldenImpl(imported, label, options));
   }
 
-  function loadLayoutGoldenImpl(imported, label) {
+  function loadLayoutGoldenImpl(imported, label, { signal } = {}) {
     const module = resolveLayoutGoldenModule(state.design, imported, currentPersistenceIdentity());
     let geometryReset = false;
 
     if (imported.display.showPath) validateSavedPath?.(imported.display.showPath, module, imported.display.occurrenceContext,
       imported.graphOverrides, imported.projection?.connectionMode);
-    if (state.compare.active) services.exitCompareView({ deferSingleRender: true });
-    const occurrence = imported.display.occurrenceContext;
-    if (state.currentModule?.name !== module.name || imported.display.showPath || occurrence) {
-      services.selectModule(module.name, { deferRender: true, ...(imported.display.showPath || occurrence
-        ? { occurrencePath: occurrence?.occurrencePath || [], rootModuleName: occurrence?.rootModuleName } : {}) });
-    }
-    warnLegacyCollapse(imported.display, services.logProcess, "golden.restore");
-    applyLayoutGoldenState(state, imported, (value) => services.singleViewSession.importNavigation(value));
     const savedProjection = imported.projection;
     const hasKnownProjection = Number.isInteger(savedProjection?.version) && savedProjection.version >= 1 &&
       savedProjection.version <= NETLIST_BUS_PROJECTION_VERSION &&
       NETLIST_CONNECTION_MODES.includes(savedProjection.connectionMode);
-    if (hasKnownProjection) {
-      services.singleViewSession.importState({ presentationPolicy: normalizeNetlistPresentationPolicy({
-        ...state.presentationPolicy, ...imported.display.presentationPolicy, connectionMode: savedProjection.connectionMode
-      }) });
-      if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = savedProjection.connectionMode;
-      if (elements.gateSymbolModeSelect) elements.gateSymbolModeSelect.value = state.presentationPolicy.gateSymbolMode;
-    }
-    elements.coneDepthInput.value = String(state.coneDepth);
-    elements.faninDepthInput.value = String(state.faninDepth);
-    elements.fanoutDepthInput.value = String(state.fanoutDepth);
-    services.syncLayoutSpacingControls();
-    services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
-    services.setSelectedNode(null);
-    services.updateViewControls();
+    const occurrence = imported.display.occurrenceContext;
+    const single = applyLayoutGoldenState({ module, legacyJoinPlacement: false,
+      occurrenceRootModuleName: occurrence?.rootModuleName || null,
+      occurrencePath: occurrence?.occurrencePath || null }, imported);
+    if (hasKnownProjection) single.presentationPolicy = normalizeNetlistPresentationPolicy({
+      ...state.presentationPolicy, ...imported.display.presentationPolicy, connectionMode: savedProjection.connectionMode
+    });
+    const commit = () => {
+      if (state.compare.active) services.exitCompareView({ deferSingleRender: true });
+      if (state.currentModule?.name !== module.name || imported.display.showPath || occurrence) {
+        services.selectModule(module.name, { deferRender: true, ...(imported.display.showPath || occurrence
+          ? { occurrencePath: occurrence?.occurrencePath || [], rootModuleName: occurrence?.rootModuleName } : {}) });
+      }
+      warnLegacyCollapse(imported.display, services.logProcess, "golden.restore");
+      applyLayoutGoldenState(state, imported, (value) => services.singleViewSession.importNavigation(value));
+      if (hasKnownProjection) {
+        services.singleViewSession.importState({ presentationPolicy: single.presentationPolicy });
+        if (elements.netlistConnectionModeSelect) elements.netlistConnectionModeSelect.value = savedProjection.connectionMode;
+        if (elements.gateSymbolModeSelect) elements.gateSymbolModeSelect.value = state.presentationPolicy.gateSymbolMode;
+      }
+      elements.coneDepthInput.value = String(state.coneDepth);
+      elements.faninDepthInput.value = String(state.faninDepth);
+      elements.fanoutDepthInput.value = String(state.fanoutDepth);
+      services.syncLayoutSpacingControls();
+      services.setSingleTransform({ x: 0, y: 0, scale: 1 }, { fitNext: true });
+      services.setSelectedNode(null);
+      services.updateViewControls();
+      services.renderStats();
+      services.renderDiagnostics();
+      updateCalibrationControls();
+    };
+    const viewCandidate = activity && { single, viewportData: fitViewport, commit };
+    if (!viewCandidate) commit();
     const completion = new Promise((resolve, reject) => services.renderCurrentModuleGraph({
-      readyMessage: `Loaded Golden ${label}: ${state.nodePositions.size} node position(s)`,
+      signal, viewCandidate, activityOptions: { operation: "import.golden", title: "Opening Golden" },
+      readyMessage: `Loaded Golden ${label}: ${single.nodePositions.size} node position(s)`,
       prepareWorkspace: prepareGoldenWorkspace,
       onWorkspaceCommit: (workspace, context) => {
         if (imported.skippedAmbiguousGeometry) writeProcessLogSafely(services.logProcess, "warning", "import", "Skipped ambiguous expression positions in Golden", {
@@ -174,9 +187,6 @@ export function createGoldenController({ state, elements, services, exportScene 
       onFailed: reject,
       onCancelled: () => reject(createImportCancellationError("Golden render was cancelled"))
     }));
-    services.renderStats();
-    services.renderDiagnostics();
-    updateCalibrationControls();
     return completion;
   }
 

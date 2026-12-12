@@ -284,7 +284,7 @@ export function createCompareWorkspaceController({ state, elements, services, ac
         if (deferInputs) { options.commitPath?.(); candidate?.commit(); projectInputs(); }
         commitCompareWorkspace(value, leftModule, rightModule, { ...renderOptions, alreadyMounted: Boolean(presentation?.install) });
       };
-      return services.workspaceExecution.execute({
+      return (view?.workspaceExecution || services.workspaceExecution).execute({
         provider: compareLayoutProvider,
         onProgress: options.onProgress,
         signal: options.signal,
@@ -309,8 +309,8 @@ export function createCompareWorkspaceController({ state, elements, services, ac
         tasks: sides.map((side) => ({
           // Both jobs may share the existing Single session while entering.
           // They use distinct kinds and must not invalidate one another.
-          beginComputation: () => entering ? services.singleViewSession.readState()
-            : view ? sideStates[side] : services.compareViewSessions.beginComputation(side),
+          beginComputation: () => view?.importSession?.(side) || (entering ? services.singleViewSession.readState()
+            : view ? sideStates[side] : services.compareViewSessions.beginComputation(side)),
           side, kind: `compare-${side}-workspace`,
           run: (context, previousArtifact) => {
             jobContexts[side] = context;

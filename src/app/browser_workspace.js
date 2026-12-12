@@ -6,10 +6,11 @@ import { createWorkbenchCommandRouter } from "./workbench_command_router.js";
 
 export function createBrowserWorkspace(logProcess) {
   const domainRegistry = createDefaultDomainRegistry();
+  const activity = createBrowserActivity(logProcess);
   return {
-    ...createWorkspaceServices(),
+    ...createWorkspaceServices(activity),
     renderGeneration: createRenderGeneration(),
-    activity: createBrowserActivity(logProcess),
+    activity,
     domainRegistry,
     netlistFeature: domainRegistry.require("netlist"),
     domainRouter: createWorkbenchCommandRouter()

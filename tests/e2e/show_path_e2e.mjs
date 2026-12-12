@@ -380,6 +380,8 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator('#leftSchematicMount [data-node-id="cell:spareGate"]').waitFor();
     await page.locator("#schematicMount svg").evaluate((svg) => svg.dataset.beforeReturn = "true");
     await page.locator("#compareButton").click();
+    // The applied Compare search scope stays current until Single installs.
+    await page.locator('#compareButton[aria-pressed="false"]').waitFor();
     await page.locator("#searchInput").fill("isolated");
     const singleHit = page.locator(".search-result").filter({ hasText: "isolated" }).first();
     await singleHit.locator("[data-search-actions]").click();

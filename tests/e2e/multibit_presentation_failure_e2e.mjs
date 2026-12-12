@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createOfflineReleaseTestServer, runBrowserTest } from "./browser_test_session.mjs";
+import { injectElkFailure } from "./elk_failure_injection.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -36,24 +37,15 @@ await runBrowserTest(async ({ browser, url }) => {
     const mountIds = compare ? ["leftSchematicMount", "rightSchematicMount"] : ["schematicMount"];
     await page.evaluate(mountIds => {
       window.previousProjectionDom = mountIds.map(id => document.getElementById(id).querySelector("svg"));
-      const Elk = window.ELK;
-      window.projectionInjection = { next: "delay", releases: [] };
-      window.ELK = class TestElk extends Elk {
-        async layout(...args) {
-          const injection = window.projectionInjection;
-          if (injection.next === "pass") return super.layout(...args);
-          if (injection.next === "delay") await new Promise(resolve => injection.releases.push(resolve));
-          throw Object.assign(new Error("Injected connection layout failure", { cause: new Error("Original projection route error") }),
-            { code: "TEST_CONNECTION_LAYOUT_FAILURE" });
-        }
-      };
     }, mountIds);
+    await injectElkFailure(page, { message: "Injected connection layout failure", cause: "Original projection route error",
+      code: "TEST_CONNECTION_LAYOUT_FAILURE" });
     await select(page, "#netlistConnectionModeSelect", "bits");
-    await page.waitForFunction(() => window.projectionInjection.releases.length > 0);
+    await page.waitForFunction(() => window.elkInjection.releases.length > 0);
     await select(page, "#netlistConnectionModeSelect", "bus");
     await page.evaluate(() => {
-      for (const release of window.projectionInjection.releases) release();
-      window.projectionInjection.next = "fail";
+      for (const release of window.elkInjection.releases.splice(0)) release();
+      window.elkInjection.next = "fail";
     });
     await select(page, "#netlistConnectionModeSelect", "bits");
     await page.locator("#statusBar").filter({ hasText: "Layout failed: Injected connection layout failure" }).waitFor();
@@ -82,7 +74,7 @@ await runBrowserTest(async ({ browser, url }) => {
     const log = (await readFile(await (await pending).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
     assert.deepEqual(log.find(entry => entry.details?.error?.code === "TEST_CONNECTION_LAYOUT_FAILURE")?.details, details);
     await page.locator("#toggleProcessLogButton").click();
-    await page.evaluate(() => { window.projectionInjection.next = "pass"; });
+    await page.evaluate(() => { window.elkInjection.next = "pass"; });
     await select(page, "#netlistConnectionModeSelect", "bits");
     for (const id of mountIds) await page.waitForFunction(id => document.querySelectorAll(`#${id} .node`).length === 8, id);
     await page.locator("#moduleBackButton").click();

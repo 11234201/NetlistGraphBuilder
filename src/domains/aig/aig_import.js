@@ -12,6 +12,7 @@ export function importAigSource(text, options = {}) {
   const format = options.format === "dot" ? "abc-dot" : options.format || (/\.blif$/i.test(options.name || "") || /^\s*(?:#[^\n]*\n\s*)*\.model\b/.test(text) ? "blif" : "abc-dot");
   requireAig(["abc-dot", "blif"].includes(format), "Supported formats are ABC AIG DOT and flat two-input BLIF", options);
   const source = format === "abc-dot" ? parseDotSource(text, options) : parseBlifSource(text, options);
+  options.onNormalize?.();
   const raw = format === "abc-dot" ? adaptAbcDot(source, options) : adaptAndNotBlif(source, options);
   const named = bindBlifNames(normalizeAig(raw, options), source.mappingCandidates);
   const model = format === "blif" ? applyBlifDisplayNames(named) : named;

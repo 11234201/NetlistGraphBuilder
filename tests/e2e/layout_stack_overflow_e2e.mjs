@@ -20,7 +20,15 @@ await runBrowserTest(async ({ browser, url }) => {
   };
   // Inject invalid geometry at the shared index boundary, leaving both real
   // providers, their fallback lifecycle and Process Log unchanged.
-  await page.route("**/src/layout/routeSegmentIndex.js", async route => {
+  await page.context().route("**/src/domains/netlist/workspace_compute_worker.js", async route => {
+    const response = await route.fetch();
+    const body = await response.text();
+    const marker = "const sceneFactory = ";
+    assert.ok(body.includes(marker));
+    await route.fulfill({ response, body: body.replace(marker,
+      'globalThis.failRouteIndexForTest = request.moduleName === "stack_failure";\n    ' + marker) });
+  });
+  await page.context().route("**/src/layout/routeSegmentIndex.js", async route => {
     const response = await route.fetch();
     const body = await response.text();
     const original = "return new RouteSegmentIndex(edges.flatMap(getEdgeRouteSegments));";
@@ -102,7 +110,6 @@ await runBrowserTest(async ({ browser, url }) => {
   await selectProvider("native-layered");
   await waitForStatus(/Ready.*AnchorLayered/);
   await page.locator("#clearProcessLogButton").click();
-  await page.evaluate(() => { globalThis.failRouteIndexForTest = true; });
   // A new document prevents an already successful automatic graph from being
   // served by the workspace cache instead of reaching the injected boundary.
   await page.locator("#fileInput").setInputFiles({ name: "stack_failure.v", mimeType: "text/plain",
@@ -143,7 +150,6 @@ await runBrowserTest(async ({ browser, url }) => {
     .filter(entry => entry.details?.error?.code === "geometry.spatial-index-invalid").map(entry => entry.details);
   assert.deepEqual(exported, displayed);
   await page.locator("#toggleProcessLogButton").click();
-  await page.evaluate(() => { globalThis.failRouteIndexForTest = false; });
   await selectProvider("native-layered");
   await waitForStatus(/Ready.*AnchorLayered/);
   assert.deepEqual(errors, []);

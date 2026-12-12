@@ -9,7 +9,7 @@ export function presentationFailureContext(options, state, provider) {
       phase: options.workspaceActivity.read().phase, recovery: "retained-previous-view" }),
     view: state.compare.active ? "compare" : "single",
     ...(state.compare.active ? { leftModule: state.compare.leftModuleName, rightModule: state.compare.rightModuleName }
-      : { moduleName: state.currentModule?.name }),
+      : { moduleName: options.viewCandidate?.single?.module?.name || state.currentModule?.name }),
     documentId: jobContext?.documentId ?? state.document?.documentId,
     documentRevision: jobContext?.sourceRevision ?? state.document?.sourceRevision,
     jobId: jobContext?.jobId,

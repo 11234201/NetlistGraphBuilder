@@ -25,14 +25,18 @@ await runBrowserTest(async ({ browser, url }) => {
         const send = worker.postMessage.bind(worker), terminate = worker.terminate.bind(worker);
         worker.terminate = () => { window.__cancelTest.terminated++; return terminate(); };
         worker.postMessage = (...values) => {
-          if (window.__cancelTest.hold) { window.__cancelTest.held.push(() => send(...values)); return; }
+          if (window.__cancelTest.hold) {
+            const payload = structuredClone(values);
+            window.__cancelTest.held.push(() => send(...payload));
+            return;
+          }
           return send(...values);
         };
       }
       return worker;
     } });
     const requestFrame = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = (callback) => window.__cancelTest.holdFrames && document.querySelector("#statusBar")?.textContent.startsWith("Rendering ")
+    window.requestAnimationFrame = (callback) => window.__cancelTest.holdFrames && callback.name === "renderBatch"
       ? window.__cancelTest.frames.push(callback) : requestFrame(callback);
   });
   const form = page.locator("#netlistTextForm"), dialog = page.locator("#netlistTextDialog");
@@ -43,6 +47,7 @@ await runBrowserTest(async ({ browser, url }) => {
   };
   const cancelLayout = async (kind, source, expectedJobs, selectors) => {
     await open(kind, source);
+    await page.evaluate(ids => { window.__cancelTest.previous = ids.map(id => document.querySelector(id).firstElementChild); }, selectors);
     const before = await page.evaluate(() => { window.__cancelTest.hold = true; window.__cancelTest.held = []; return window.__cancelTest.terminated; });
     await submit.click();
     await page.waitForFunction((count) => window.__cancelTest.held.length === count, expectedJobs);
@@ -50,7 +55,8 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await dialog.isVisible(), false);
     assert.equal(await page.evaluate(() => window.__cancelTest.terminated), before + expectedJobs);
     assert.match(await page.locator("#statusBar").textContent(), /Drawing cancelled/);
-    for (const selector of selectors) assert.equal(await page.locator(`${selector} svg`).count(), 0);
+    assert.ok(await page.evaluate(ids => ids.every((id, i) =>
+      document.querySelector(id).firstElementChild === window.__cancelTest.previous[i]), selectors));
     await page.evaluate(() => { window.__cancelTest.hold = false; window.__cancelTest.held.forEach((release) => release()); });
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.match(await page.locator("#statusBar").textContent(), /Drawing cancelled/);
@@ -79,21 +85,22 @@ await runBrowserTest(async ({ browser, url }) => {
     const large = `module progressive(input a, output ${outputs.join(",")});\n${outputs.map((name, i) => `BUF b${i}(.A(a), .Y(${name}));`).join("\n")}\nendmodule`;
     await open("netlist", large);
     await page.evaluate(() => { window.__cancelTest.holdFrames = true; document.querySelector("#netlistTextForm").requestSubmit(); });
-    await page.waitForFunction(() => document.querySelector("#statusBar").textContent.startsWith("Rendering 0/"), null, { polling: 50 });
+    await page.waitForFunction(() => window.__cancelTest.frames.length > 0, null, { polling: 50 });
     await page.evaluate(() => document.querySelector("#cancelNetlistTextButton").click());
-    await page.waitForFunction(() => document.querySelectorAll("#schematicMount svg").length === 0, null, { polling: 50, timeout: 2000 });
-    assert.equal(await page.locator("#exportSvgButton").isDisabled(), true);
+    const retained = () => page.evaluate(() => ["left", "right"].every(side =>
+      document.querySelector("#" + side + "SchematicMount svg")) && !document.querySelector("#compareMount").hidden);
+    assert.ok(await retained());
     await page.evaluate(() => {
       window.__cancelTest.holdFrames = false;
       window.__cancelTest.frames.splice(0).forEach((callback) => callback(performance.now()));
     });
-    await page.waitForFunction(() => document.querySelectorAll("#schematicMount svg").length === 0);
+    assert.ok(await retained());
     assert.match(await page.locator("#statusBar").textContent(), /Drawing cancelled/);
     await open("netlist", large);
     await submit.click();
     await page.waitForFunction(() => !document.querySelector("#netlistTextDialog").open);
     assert.ok(await page.locator("#schematicMount .node").count() > 180);
-    cases.push("progressive SVG cancellation clears the partial view without waiting for animation frames and permits retry");
+    cases.push("progressive SVG cancellation retains both previous Compare panes without waiting for animation frames and permits retry");
     assert.deepEqual(errors, []);
     await writeFile(join(artifacts, "report.json"), JSON.stringify({ cases, errors }, null, 2));
     console.log(JSON.stringify({ cases, errors }));

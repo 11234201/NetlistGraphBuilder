@@ -29,7 +29,9 @@ export function installWorkspaceComputeWorker(port, { build, buildSide, adjust, 
     for (const key of ["timing", "cellLibrary"]) {
       if (Object.hasOwn(options, key)) resident.sources[key] = options[key];
     }
-    onProgress({ phase: "query", detail: "Preparing netlist" });
+    onProgress(resident.sources.timing
+      ? { phase: "timing", detail: "Matching timing" }
+      : { phase: "query", detail: "Preparing netlist" });
     const result = await (options.compareQuery ? buildSide : build)({
       ...resident.sources, ...options, module: resident.modules.get(moduleName),
       artifactCache: resident.artifactCache, layoutProvider: getLayoutProvider(provider),

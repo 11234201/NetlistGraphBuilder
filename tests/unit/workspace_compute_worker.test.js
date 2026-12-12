@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Worker } from "node:worker_threads";
+import { createModuleWorker } from "../helpers/module_worker.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
@@ -11,18 +11,7 @@ import { requestWorker } from "../../src/foundation/worker_request.js";
 
 const entry = new URL("../../src/app/workspace_compute_controller.js", import.meta.url);
 function createNodeWorker(messages) {
-  const script = `import { parentPort } from "node:worker_threads";
-    globalThis.self = { postMessage: value => parentPort.postMessage(value) };
-    await import(${JSON.stringify(entry.href)});
-    parentPort.on("message", data => self.onmessage({ data }));`;
-  const worker = new Worker(new URL("data:text/javascript," + encodeURIComponent(script)));
-  const adapter = {
-    postMessage(data) { worker.postMessage(data); messages.push(data.request); },
-    terminate() { worker.terminate(); }
-  };
-  worker.on("message", data => adapter.onmessage?.({ data }));
-  worker.on("error", error => adapter.onerror?.({ message: error.message, error }));
-  return adapter;
+  return createModuleWorker(entry, messages);
 }
 
 function input() {

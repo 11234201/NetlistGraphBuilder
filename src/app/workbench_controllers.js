@@ -65,7 +65,8 @@ import { createDebugEditing } from "./debug_editing.js";
 import { createWorkspaceViewportCommit } from "./workspace_viewport_commit.js";
 import { readNetlistViewSource } from "./compare_source_scope.js";
 import { createProviderSnapshotCommands } from "./provider_snapshot_commands.js";
-import { createCompareState, saveCompareWorkspace } from "./appState.js";
+import { createCompareState, saveCompareWorkspace, restoreCompareWorkspace } from "./appState.js";
+import { preparePairCandidate } from "./compare_view_candidate.js";
 import { prepareCompareWorkspace, buildCompareSideWorkspace, assembleCompareWorkspace } from "./compareWorkspace.js";
 
 export function createViewSessionBridges(state, sessions, onDispatch) {
@@ -219,8 +220,9 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       actions.refreshCompareSelection();
     }
   };
-  const validateSavedPath = createSavedPathValidator(() => ({
-    documentId: state.document?.documentId, moduleLibrary: state.design.modules, graphOverrides: state.graphOverrides,
+  const validateSavedPath = createSavedPathValidator(document => ({
+    documentId: (document || state.document)?.documentId, moduleLibrary: (document?.model || state.design).modules,
+    graphOverrides: document ? null : state.graphOverrides,
     cellConfig: state.cellConfig, cellLibrary: services.readCellLibrary?.(), showAliases: state.showAliases,
     layoutProvider: services.getCurrentLayoutProvider()
   }), graph => services.netlistFeature.pathIndex(graph), buildModuleFullGraph);
@@ -275,7 +277,8 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
         return withSchematicExportHighlights(scene, side === "left" ? elements.leftMount : side === "right" ? elements.rightMount : elements.mount);
       },
       markExport: (markup, side) => structure?.markExport(markup, side) ?? markup } : {}),
-    ...(owner === "input" ? { validateSavedPath,
+    ...(owner === "input" ? { validateSavedPath, activity,
+      readPair: (left, right) => preparePairCandidate(state, left, right, { createCompareState, restoreCompareWorkspace }),
       compareSideActions: {
         setCompareSideTiming: (side, timing, label, opts) => actions.setCompareSideTiming(side, timing, label, opts),
         updateCompareSideTimingControls: () => actions.updateCompareSideTimingControls(),
@@ -402,6 +405,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     elementTarget.compareLeftClearTimingButton?.addEventListener("click", () => actions.clearCompareSideTiming("left", { onCommitted: refreshCompareSelection }));
     elementTarget.compareRightClearTimingButton?.addEventListener("click", () => actions.clearCompareSideTiming("right", { onCommitted: refreshCompareSelection }));
     if (elementTarget.pathPanel) pathCommand = bindShowPath(elementTarget.pathPanel, {
+      activity,
       copyText: (text) => copyBrowserText(text, elementTarget.pathPanel.ownerDocument.defaultView.navigator.clipboard),
       navigateResult: (result, preferred) => navigateShowPathSearchResult(result, preferred, {
         accept: searchScope.accepts, read: () => ({ currentModule: state.currentModule?.name,

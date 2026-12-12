@@ -1,11 +1,8 @@
 import { aigPathIndex } from "./show_path.js";
 import { defineDomainFeature } from "../../contracts/domain_feature.js";
-import { createDocumentEnvelope } from "../../contracts/document.js";
-import { importAigSource } from "./aig_import.js";
-import { applyAigLevelFile } from "./aig_level.js";
+import { importAigDocument, readAigSearchIndex, restoreImportedAigView, validateAigSource } from "./parse_runtime.js";
 import { queryAigView, restoreAigFocus } from "./aig_view_query.js";
-import { restoreAigView } from "./aig_restore_view.js";
-import { buildAigSearchIndex, searchAigIndex, createAigQuery } from "./aig_query.js";
+import { searchAigIndex, createAigQuery } from "./aig_query.js";
 import { projectAigDot, AIG_DISPLAY_VERSION, AIG_FONT } from "./aig_projection.js";
 import { createAigScene } from "./aig_scene.js";
 import { normalizeAigPresentation, aigNodeStyle, aigEdgeStyle } from "./aig_presentation.js";
@@ -28,20 +25,15 @@ export const aigFeature = defineDomainFeature({
     geometry: "curves", exportSvg: true, whole: true },
   panels: [{ id: "aig-navigator" }, { id: "aig-inspector" }],
   layoutProfiles: [{ id: "graphviz", label: "Graphviz", geometry: "curves" }],
-  importSource(input, context = {}) {
-    const imported = context.previousDocument && input.levelFile
-      ? applyAigLevelFile(context.previousDocument.model, input.levelFile)
-      : importAigSource(input.text, { name: input.name, format: input.format, levelFile: input.levelFile });
-    return createDocumentEnvelope({ domainId: "aig", documentId: context.documentId || "document:aig",
-      sourceRevision: context.sourceRevision || 1, source: { name: input.name, kind: "text", size: input.text.length }, model: imported });
-  },
+  importSource: importAigDocument,
+  validateSource: validateAigSource,
   listUnits: (document) => [{ id: "whole", label: document.model.name }],
-  buildSearchIndex: (document) => buildAigSearchIndex(document.model.model),
+  buildSearchIndex: readAigSearchIndex,
   search: searchAigIndex,
   queryView: queryAigView,
   pathIndex: aigPathIndex,
   restoreFocus: restoreAigFocus,
-  restoreView: restoreAigView,
+  restoreView: restoreImportedAigView,
   projectDiagram: projectAigDiagram,
   normalizePresentation: normalizeAigPresentation,
   createWorkspaceStages({ layout, reportScope }) {
@@ -78,7 +70,7 @@ export const aigFeature = defineDomainFeature({
     };
   },
   describeWorkspace(document, pipeline) {
-    const index = buildAigSearchIndex(document.model.model);
+    const index = readAigSearchIndex(document);
     const query = createAigQuery(document.model.model, document.model.analysis);
     const view = pipeline.queryResult;
     const displayQuery = createAigQuery(view.model, view.analysis);

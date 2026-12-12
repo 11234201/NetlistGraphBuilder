@@ -231,8 +231,8 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   await workerPage.route("**/workspace_compute_worker.js", async (route) => {
     const response = await route.fetch();
     const body = (await response.text()).replace("const result = await (options.compareQuery ? buildSide : build)({",
-      `throw Object.assign(new Error("native fixture failed", {
-        cause: new TypeError("worker fixture cause") }), { code: 42 }); const result = await build({`);
+      `if (provider === "native-layered") throw Object.assign(new Error("native fixture failed", {
+        cause: new TypeError("worker fixture cause") }), { code: 42 }); const result = await (options.compareQuery ? buildSide : build)({`);
     await route.fulfill({ response, body });
   });
   await workerPage.goto(url);
@@ -250,7 +250,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   await renderPage.addInitScript(() => {
     const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
     Object.defineProperty(Element.prototype, "innerHTML", { ...descriptor, set(markup) {
-      if (this.id === "schematicMount" && String(markup).includes('<svg class="schematic-svg"')) {
+      if (!this.isConnected && String(markup).includes('<svg class="schematic-svg"')) {
         throw new Error("fixture mount failed", { cause: new TypeError("SVG write rejected") });
       }
       descriptor.set.call(this, markup);

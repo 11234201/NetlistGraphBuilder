@@ -14,6 +14,7 @@ export function createStartDistanceReader(input) {
 export function pathDistanceData(read) {
   const input = distanceInputs.get(read);
   if (!input) return null;
+  if (input.compact) return input;
   const { members, order } = input;
   const nodes = new Map();
   for (const id of members) {
@@ -22,7 +23,7 @@ export function pathDistanceData(read) {
       outgoing: node.outgoing.filter(arc => members.has(arc.target)).map(({ target }) => ({ target })),
       incoming: node.incoming.filter(arc => members.has(arc.source)).map(({ source }) => ({ source })) });
   }
-  return { nodes, order, members };
+  return { nodes, order, members, compact: true };
 }
 
 // Both adapters expose pin-accurate vertices and real wires. Internal gate

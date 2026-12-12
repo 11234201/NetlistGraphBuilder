@@ -64,7 +64,7 @@ export function parseLayoutGolden(value) {
     try {
       golden = JSON.parse(value);
     } catch (error) {
-      throw new Error(`Invalid Golden JSON: ${error.message}`);
+      throw new Error(`Invalid Golden JSON: ${error.message}`, { cause: error });
     }
   }
 

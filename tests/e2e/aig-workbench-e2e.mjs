@@ -127,8 +127,10 @@ async function openPage(browser, url) {
     const original = await response.text();
     const signature = "export function parseVerilog(source) {";
     assert.ok(original.includes(signature));
-    await route.fulfill({ response, body: original.replace(signature,
-      signature + " globalThis.__parseVerilogCalls = (globalThis.__parseVerilogCalls || 0) + 1;") });
+    await route.fulfill({ response, body: original.replace(signature, signature + `
+      if (typeof document === "undefined") self.postMessage("aig-test:parseVerilog");
+      else window.__aigObservations.mainParses++;
+    `) });
   });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
@@ -136,7 +138,7 @@ async function openPage(browser, url) {
   page.on("requestfailed", (request) => report.failedRequests.push({ case: currentCase, url: request.url(), error: request.failure()?.errorText }));
   // Observe real Worker requests without substituting parsing, layout, or results.
   await page.addInitScript(() => {
-    window.__aigObservations = { workers: 0, requests: [], fileReads: {} };
+    window.__aigObservations = { workers: 0, requests: [], fileReads: {}, workerParses: 0, mainParses: 0 };
     const readFileText = File.prototype.text;
     File.prototype.text = async function (...args) {
       const text = await readFileText.apply(this, args);
@@ -153,6 +155,13 @@ async function openPage(browser, url) {
     const NativeWorker = window.Worker;
     window.Worker = new Proxy(NativeWorker, { construct(target, args) {
       const worker = Reflect.construct(target, args);
+      // The parser marker precedes its result on the same channel. Consume
+      // only this test event before the production protocol sees it.
+      worker.addEventListener("message", event => {
+        if (event.data !== "aig-test:parseVerilog") return;
+        event.stopImmediatePropagation();
+        window.__aigObservations.workerParses++;
+      });
       if (String(args[0]).includes("graphviz_worker.js")) {
         window.__aigObservations.workers += 1;
         const original = worker.postMessage.bind(worker);
@@ -542,10 +551,14 @@ try {
         await page.waitForFunction(() => document.querySelector("#processLogList").textContent.includes("Design parse failed"));
         assert.deepEqual(await storage(page), saved);
         assert.equal(await page.locator("#domainToolbar").isVisible(), true);
-        const parseCount = await page.evaluate(() => globalThis.__parseVerilogCalls);
+        const parseCounts = () => page.evaluate(() => {
+          const { workerParses, mainParses } = window.__aigObservations;
+          return { workerParses, mainParses };
+        });
+        const { workerParses, mainParses } = await parseCounts();
         await page.locator("#fileInput").setInputFiles(file("after.v", netlist));
         await page.locator('#schematicMount [data-node-id="cell:u_and"]').waitFor();
-        assert.equal(await page.evaluate(() => globalThis.__parseVerilogCalls), parseCount + 1);
+        assert.deepEqual(await parseCounts(), { workerParses: workerParses + 1, mainParses });
         assert.equal(await page.locator("#domainToolbar").isVisible(), false);
         assert.equal(await page.locator("#compareButton").isVisible(), true);
         await page.locator("#settingsMenu > summary").click();

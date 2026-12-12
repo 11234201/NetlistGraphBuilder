@@ -31,7 +31,11 @@ async function createProbe(browser, url, body) {
     }), true);
     installRuntimeErrorHandlers({ target: window, report: (message, details) =>
       probe.observed.push({ message, eventType: details.eventType, errorName: details.error?.name }) });
-    probe.factory = createBrowserElkFactory(window, { timeoutMs: 150 });
+    // Exercise the no-Worker compatibility path and its late script ownership.
+    const Worker = window.Worker;
+    window.Worker = undefined;
+    try { probe.factory = createBrowserElkFactory(window, { timeoutMs: 150 }); }
+    finally { window.Worker = Worker; }
     probe.settle = promise => promise.then(() => ({ ok: true }), error => ({ code: error.code }));
     probe.first = probe.settle(probe.factory());
     probe.firstScript = document.querySelector('script[src*="elk.bundled.js"]');

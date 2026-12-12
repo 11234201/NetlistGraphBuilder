@@ -113,70 +113,84 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
     const hasNetlist = entries.some(e => e.kind === "netlist");
     const unidentifiedInput = entries.length !== files.length;
     let designReady = adding || seen.has("netlist");
-    const request = entries.length ? importRequests.begin() : null;
-    for (const entry of entries) {
-      syncRetainedKinds();
-      const {index, file, kind} = entry;
-      if (attachedLevels.has(entry)) continue;
-      const level = levelForAig.get(entry);
-      if (level && (results[index] || results[level.index])) {
-        const other = results[index] ? level : entry;
-        results[other.index] ??= {name:other.name, kind:other.kind, status:"skipped", reason:"Could not read paired file"};
-        continue;
-      }
-      if (results[index]) continue;
-      request.signal.throwIfAborted();
-      const requiresDesign = hasNetlist || (unidentifiedInput && kind === "timing");
-      if (mixed && requiresDesign && !designReady && !["aig", "netlist", "liberty"].includes(kind)) {
-        results[index] = { name: file.name, kind, status: "skipped", reason: "No netlist in this batch loaded successfully" };
-        continue;
-      }
-      const details = {};
-      try {
-        if (kind === "level" && context().mode !== "AIG") {
-          throw commandFailure("DOMAIN_MISMATCH", "Open an AIG before loading its Level file");
+    const request = entries.length ? importRequests.begin({ operation: "import.remote", title: "Remote: Opening files",
+      context: { requestId: id } }) : null;
+    try {
+      await applyEntries();
+    } finally {
+      request?.finish?.();
+    }
+    function cancelled() {
+      return commandFailure("CANCELLED", "Import cancelled or superseded", {
+        name: "AbortError", files: receipt(), ...(seen.size || continuation ? recovery() : {})
+      });
+    }
+    async function applyEntries() {
+      for (const entry of entries) {
+        syncRetainedKinds();
+        const {index, file, kind} = entry;
+        if (attachedLevels.has(entry)) continue;
+        const level = levelForAig.get(entry);
+        if (level && (results[index] || results[level.index])) {
+          const other = results[index] ? level : entry;
+          results[other.index] ??= {name:other.name, kind:other.kind, status:"skipped", reason:"Could not read paired file"};
+          continue;
         }
-        if (context().mode === "AIG" && !["netlist", "aig", "level"].includes(kind)) {
-          throw commandFailure("DOMAIN_MISMATCH", "Open a netlist before loading this input");
+        if (results[index]) continue;
+        if (request.signal.aborted) throw cancelled();
+        const requiresDesign = hasNetlist || (unidentifiedInput && kind === "timing");
+        if (mixed && requiresDesign && !designReady && !["aig", "netlist", "liberty"].includes(kind)) {
+          results[index] = { name: file.name, kind, status: "skipped", reason: "No netlist in this batch loaded successfully" };
+          continue;
         }
-        if (kind === "cell-config") {
-          await loadCellConfig(file, opts);
-        } else {
-          const appendable = kind === "netlist" || kind === "timing" || kind === "aig";
-          const append = appendable && (adding || seen.has(kind));
-          const view = opts.view;
-          const options = { kind, label:file.name, request, append, compareSide };
-          if (level) options.levelFile = level.file;
-          if (level || kind === "level") options.onFailureContext = context => Object.assign(details, context);
-          if (kind === "liberty") {
-            options.signal = request.signal;
-            options.requestId = id;
-            const target = context();
-            options.diagnosticContext = { page:target.page, documentId:target.documentId,
-              documentVersion:target.documentVersion, view:target.mode, moduleName:target.moduleName };
-            if (file.source) options.source = createRemoteInputSource(file, id, readChunk);
+        const details = {};
+        try {
+          if (kind === "level" && context().mode !== "AIG") {
+            throw commandFailure("DOMAIN_MISMATCH", "Open an AIG before loading its Level file");
           }
-          if (view) {
-            options.deferLayout = view === "search-first";
-            options.presentationPolicy = { viewStyle:view === "standard" ? "standard" : "abc" };
+          if (context().mode === "AIG" && !["netlist", "aig", "level"].includes(kind)) {
+            throw commandFailure("DOMAIN_MISMATCH", "Open a netlist before loading this input");
           }
-          const result = await loadText(file.text, options);
-          if (!result) throw commandFailure("CANCELLED", "Import cancelled or superseded");
+          if (kind === "cell-config") {
+            await loadCellConfig(file, opts);
+          } else {
+            const appendable = kind === "netlist" || kind === "timing" || kind === "aig";
+            const append = appendable && (adding || seen.has(kind));
+            const view = opts.view;
+            const options = { kind, label:file.name, request, append, compareSide };
+            if (level) options.levelFile = level.file;
+            if (level || kind === "level") options.onFailureContext = context => Object.assign(details, context);
+            if (kind === "liberty") {
+              options.signal = request.signal;
+              options.onProgress = request.update;
+              options.requestId = id;
+              const target = context();
+              options.diagnosticContext = { page:target.page, documentId:target.documentId,
+                documentVersion:target.documentVersion, view:target.mode, moduleName:target.moduleName };
+              if (file.source) options.source = createRemoteInputSource(file, id, readChunk);
+            }
+            if (view) {
+              options.deferLayout = view === "search-first";
+              options.presentationPolicy = { viewStyle:view === "standard" ? "standard" : "abc" };
+            }
+            const result = await loadText(file.text, options);
+            if (!result) throw cancelled();
+          }
+          if (request.signal.aborted) throw cancelled();
+          seen.add(kind);
+          if (kind === "netlist") designReady = true;
+          results[index] = { name:file.name, kind, status:"committed" };
+          if (level) results[level.index] = {name:level.name, kind:"level", status:"committed"};
+        } catch (error) {
+          if (request.signal.aborted) throw cancelled();
+          if (error.name === "AbortError" || error.code === "CANCELLED") throw error;
+          const target = level && (details.operation === "aig.level.import" || String(error.code || "").startsWith("aig.level")) ? level : entry;
+          if (level) {
+            const other = target === level ? entry : level;
+            results[other.index] = {name:other.name, kind:other.kind, status:"uncommitted"};
+          }
+          failed(target.file, target.index, error, target.kind, details);
         }
-        request.signal.throwIfAborted();
-        seen.add(kind);
-        if (kind === "netlist") designReady = true;
-        results[index] = { name:file.name, kind, status:"committed" };
-        if (level) results[level.index] = {name:level.name, kind:"level", status:"committed"};
-      } catch (error) {
-        request.signal.throwIfAborted();
-        if (error.name === "AbortError" || error.code === "CANCELLED") throw error;
-        const target = level && (details.operation === "aig.level.import" || String(error.code || "").startsWith("aig.level")) ? level : entry;
-        if (level) {
-          const other = target === level ? entry : level;
-          results[other.index] = {name:other.name, kind:other.kind, status:"uncommitted"};
-        }
-        failed(target.file, target.index, error, target.kind, details);
       }
     }
     const partial = results.some(item => item.status !== "committed");

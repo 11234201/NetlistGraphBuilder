@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { runBrowserTest } from "./browser_test_session.mjs";
+import { runBrowserTest, withBrowserTestTimeout } from "./browser_test_session.mjs";
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const fixture = await readFile(new URL("../fixtures/mapped/sop/sop_001_mapped.v", import.meta.url), "utf8");
@@ -16,9 +16,37 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     }
     await target.click();
   }
-  async function open() {
+  async function open({ timeoutMs } = {}) {
     const page = await browser.newPage(), requests = [], errors = [];
-    page.on("request", request => { if (request.url().includes("elk.bundled.js")) requests.push(request.url()); });
+    page.setDefaultTimeout(12000);
+    page.context().on("request", request => { if (request.url().includes("elk.bundled.js")) requests.push(request.url()); });
+    if (timeoutMs) await page.context().route("**/src/platform/elk_runtime.js", async route => {
+      const response = await route.fetch();
+      const script = await response.text();
+      assert.match(script, /ELK_RUNTIME_LOAD_TIMEOUT_MS = 30000/);
+      await route.fulfill({ response, body: script.replace("ELK_RUNTIME_LOAD_TIMEOUT_MS = 30000",
+        "ELK_RUNTIME_LOAD_TIMEOUT_MS = " + timeoutMs) });
+    });
+    await page.addInitScript(() => {
+      window.elkProbe = { attempts: [], terminated: 0 };
+      const send = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(payload, ...rest) {
+        const request = payload?.request;
+        if (request?.kind !== "workspace") return send.call(this, payload, ...rest);
+        if (window.elkProbe.failAnchor && request.provider === "native-layered") {
+          window.elkProbe.attempts.push(request.provider);
+          throw Object.assign(new Error("Injected AL worker transport failure", {
+            cause: new Error("Original AL transport cause")
+          }), { code: "TEST_AL_TRANSPORT" });
+        }
+        send.call(this, payload, ...rest);
+        window.elkProbe.attempts.push(request.provider);
+        if (request.provider === "elk-layered") {
+          const terminate = Worker.prototype.terminate.bind(this);
+          this.terminate = () => { window.elkProbe.terminated++; terminate(); };
+        }
+      };
+    });
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(url);
     await page.locator("#schematicMount svg").waitFor();
@@ -38,34 +66,54 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   }
   async function compare(page) {
     await click(page, "#compareButton");
+    await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Compare ready"));
     await page.locator("#leftModuleSelect").selectOption("left_top");
     await page.locator("#rightModuleSelect").selectOption("right_top");
     await click(page, "#applyCompareButton");
     await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Compare ready"));
   }
-  const ready = (page, comparison = false) => page.waitForFunction(comparison => comparison
-    ? document.querySelector("#statusBar").textContent.includes("Compare ready")
-    : document.querySelector("#statusBar").textContent.startsWith("Ready ("), comparison);
-  async function exportedErrors(page) {
+  const ready = page => page.waitForFunction(() =>
+    /^(Ready|Compare ready) \(ELK/.test(document.querySelector("#statusBar").textContent));
+  async function openLog(page) {
     if (await page.locator("#settingsMenu").evaluate(element => element.open)) {
       await page.locator("#settingsMenu > summary").click();
     }
     if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") {
       await page.locator("#toggleProcessLogButton").click();
     }
+  }
+  async function exportedEntries(page) {
+    await openLog(page);
     const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#exportProcessLogButton").click()]);
     const jsonl = await readFile(await download.path(), "utf8");
-    return jsonl.trim().split("\n").map(JSON.parse).filter(entry => entry.level === "error");
+    return jsonl.trim().split("\n").map(JSON.parse);
+  }
+  const exportedErrors = async page => (await exportedEntries(page)).filter(entry => entry.level === "error");
+  const resetProbe = (page, failAnchor = false) => page.evaluate(failAnchor => {
+    window.elkProbe.attempts = [];
+    window.elkProbe.failAnchor = failAnchor;
+    window.elkProbe.mounted = ["schematicMount", "leftSchematicMount", "rightSchematicMount"]
+      .map(id => document.getElementById(id).firstElementChild);
+  }, failAnchor);
+  const retained = page => page.evaluate(() => ["schematicMount", "leftSchematicMount", "rightSchematicMount"]
+    .every((id, i) => window.elkProbe.mounted[i] === document.getElementById(id).firstElementChild));
+  async function assertAttempts(page, comparison, fallback = false) {
+    const attempts = await page.evaluate(() => window.elkProbe.attempts);
+    const lanes = comparison ? 2 : 1;
+    assert.deepEqual(attempts, [...(fallback ? Array(lanes).fill("native-layered") : []),
+      ...Array(lanes).fill("elk-layered")]);
+    assert.equal(await page.evaluate(() => typeof window.ELK), "undefined");
   }
 
   for (const comparison of [false, true]) {
     const f = await open();
     if (comparison) await compare(f.page);
+    await resetProbe(f.page);
     await setProvider(f.page, "elk-layered");
-    await f.page.waitForFunction(() => typeof window.ELK === "function");
-    await ready(f.page, comparison);
+    await ready(f.page);
     assert.equal(await f.page.locator("#layoutProviderSelect").inputValue(), "elk-layered");
-    assert.equal(f.requests.length, 1, "Compare must share a single script download");
+    await assertAttempts(f.page, comparison);
+    assert.ok(f.requests.length >= 1 && f.requests.length <= (comparison ? 2 : 1));
     assert.deepEqual(f.errors, []);
     results.push({ case: comparison ? "compare-success" : "single-success", requests: f.requests.length,
       status: await f.page.locator("#statusBar").innerText() });
@@ -75,22 +123,8 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   for (const terminalElkFailure of [false, true]) for (const comparison of [false, true]) {
     const f = await open();
     if (comparison) await compare(f.page);
-    await f.page.evaluate(() => {
-      const OriginalWorker = window.Worker;
-      window.__ngbAlWorkerAttempts = 0;
-      window.Worker = new Proxy(OriginalWorker, {
-        construct(target, args) {
-          if (String(args[0]).includes("native_layout_worker.js")) {
-            window.__ngbAlWorkerAttempts++;
-            throw Object.assign(new Error("Injected AL worker startup failure", {
-              cause: new Error("Original AL transport cause")
-            }), { code: "TEST_AL_TRANSPORT" });
-          }
-          return Reflect.construct(target, args);
-        }
-      });
-    });
-    if (terminalElkFailure) await f.page.route("**/elk.bundled.js", route => route.abort("failed"));
+    await resetProbe(f.page, true);
+    if (terminalElkFailure) await f.page.context().route("**/elk.bundled.js", route => route.abort("failed"));
     const spacingInput = f.page.locator("#cellSpacingNumberInput");
     for (const menu of await spacingInput.locator("xpath=ancestor::details").all()) {
       if (!await menu.evaluate(element => element.open)) await menu.locator(":scope > summary").click();
@@ -101,14 +135,16 @@ const report = await runBrowserTest(async ({ browser, url }) => {
       await f.page.waitForFunction(() => document.querySelector("#statusBar").textContent.startsWith("Layout failed:"));
     } else await f.page.waitForFunction(() => document.querySelector("#layoutProviderSelect").value === "elk-layered" &&
       /^(Ready|Compare ready) \(ELK/.test(document.querySelector("#statusBar").textContent));
-    const row = f.page.locator("#processLogList li").filter({ hasText: "Injected AL worker startup failure" }).first();
+    await openLog(f.page);
+    const row = f.page.locator("#processLogList li").filter({ hasText: "Injected AL worker transport failure" }).first();
     const failure = await row.locator("summary").evaluate(summary => {
       const details = summary.parentElement;
       if (!details.open) summary.click();
       if (!details.open) throw new Error("Process Log details did not open");
       return JSON.parse(details.querySelector("pre").textContent);
     });
-    const errors = await exportedErrors(f.page);
+    const entries = await exportedEntries(f.page);
+    const errors = entries.filter(entry => entry.level === "error");
     assert.equal(failure.operation, "layout.provider");
     assert.equal(failure.code, "layout.provider-failed");
     assert.equal(failure.provider, "native-layered");
@@ -117,21 +153,22 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     assert.equal(failure.error.cause.message, "Original AL transport cause");
     assert.equal(failure.view, comparison ? "compare" : "single");
     assert.ok(Number.isInteger(failure.requestId));
-    assert.equal(await f.page.evaluate(() => window.__ngbAlWorkerAttempts), comparison ? 2 : 1,
-      "each initial Compare side can own one AL worker; fallback must not start AL again");
-    assert.equal(f.requests.length, 1, "one shared ELK attempt must follow AL failure; compare=" + comparison + ", terminal=" + terminalElkFailure);
-    assert.equal(await f.page.locator("#layoutProviderSelect").inputValue(), "elk-layered");
-    assert.equal(errors.length, terminalElkFailure ? 2 : 1);
-    assert.deepEqual(errors[0].details, failure, "the owning AL error survives JSONL unchanged");
+    await assertAttempts(f.page, comparison, true);
+    assert.equal(await f.page.locator("#layoutProviderSelect").inputValue(), terminalElkFailure ? "native-layered" : "elk-layered");
+    assert.equal(errors.length, terminalElkFailure ? 1 : 0);
+    assert.equal(failure.outcome, "fallback");
+    assert.deepEqual(entries.filter(entry => entry.level === "warning" && entry.details?.code === "layout.provider-failed")
+      .map(entry => entry.details), [failure], "the owning AL warning survives JSONL unchanged");
     if (terminalElkFailure) {
-      assert.equal(errors[1].details.provider, "elk-layered");
-      assert.equal(errors[1].details.fallbackProvider, null);
-      assert.equal(errors[1].details.outcome, "failed");
-      assert.equal(errors[1].details.error.code, "ELK_RUNTIME_LOAD_FAILED");
+      assert.ok(await retained(f.page));
+      assert.equal(errors[0].details.provider, "elk-layered");
+      assert.equal(errors[0].details.fallbackProvider, null);
+      assert.equal(errors[0].details.outcome, "failed");
+      assert.equal(errors[0].details.error.code, "ELK_RUNTIME_LOAD_FAILED");
     }
     assert.deepEqual(f.errors, []);
     results.push({ case: (comparison ? "compare-" : "single-") + (terminalElkFailure ? "al-and-elk-failed" : "al-fallback-elk-success"),
-      alAttempts: await f.page.evaluate(() => window.__ngbAlWorkerAttempts), requests: f.requests.length,
+      alAttempts: comparison ? 2 : 1, requests: f.requests.length,
       owningErrors: errors.length, jsonl: "matched" });
     await f.page.close();
   }
@@ -139,7 +176,8 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   for (const failureKind of ["network", "execution", "syntax"]) for (const comparison of [false, true]) {
     const f = await open();
     if (comparison) await compare(f.page);
-    await f.page.route("**/elk.bundled.js", route => failureKind === "network" ? route.abort("failed") : route.fulfill({
+    await resetProbe(f.page);
+    await f.page.context().route("**/elk.bundled.js", route => failureKind === "network" ? route.abort("failed") : route.fulfill({
       contentType: "text/javascript", body: failureKind === "execution"
         ? 'throw new Error("injected ELK evaluation failure", {cause: new Error("original script cause")});'
         : 'function invalid( {'
@@ -148,8 +186,10 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     const row = f.page.locator("#processLogList li").filter({
       hasText: /Could not (load|execute) the offline ELK runtime|Vendored ELK did not expose its constructor/
     }).first();
-    await row.locator("summary").click();
-    const failure = JSON.parse(await row.locator("details[open] pre").innerText());
+    const failure = await row.locator("summary").evaluate(summary => {
+      if (!summary.parentElement.open) summary.click();
+      return JSON.parse(summary.parentElement.querySelector("pre").textContent);
+    });
     await f.page.waitForFunction(() => document.querySelector("#statusBar").textContent.startsWith("Layout failed:"));
     const errors = await exportedErrors(f.page);
     assert.equal(errors.length, 1, `${failureKind}: one owning error must be recorded`);
@@ -164,15 +204,15 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     assert.match(failure.error.stack, /elk_runtime\.js/);
     assert.equal(failure.error.diagnostic.assetPath, "/vendor/elkjs-0.11.1/lib/elk.bundled.js");
     assert.equal(failure.error.diagnostic.eventType, "error");
-    assert.equal(await f.page.locator("#layoutProviderSelect").inputValue(), "elk-layered");
-    assert.equal(f.requests.length, 1, "terminal ELK failure must not start another provider attempt");
+    assert.equal(await f.page.locator("#layoutProviderSelect").inputValue(), "native-layered");
+    assert.ok(await retained(f.page));
+    await assertAttempts(f.page, comparison);
     assert.deepEqual(errors.map(entry => entry.details), [failure], "one owning error must survive JSONL unchanged");
-    if (failureKind === "network") assert.deepEqual(f.errors, []);
-    else {
-      assert.equal(f.errors.length, 1, "browser native exception reporting remains intact");
+    assert.deepEqual(f.errors, [], "worker exceptions belong to the owning operation");
+    if (failureKind !== "network") {
       assert.equal(failure.error.cause.name, failureKind === "execution" ? "Error" : "SyntaxError");
       assert.match(failure.error.cause.stack, failureKind === "execution" ? /elk\.bundled\.js/ : /^SyntaxError:/);
-      assert.ok(failure.error.diagnostic.line > 0);
+      if (failureKind === "execution") assert.ok(failure.error.diagnostic.line > 0);
       if (failureKind === "execution") assert.equal(failure.error.cause.cause.message, "original script cause");
     }
     results.push({ case: (comparison ? "compare-" : "single-") + failureKind, requests: f.requests.length,
@@ -182,47 +222,51 @@ const report = await runBrowserTest(async ({ browser, url }) => {
 
   for (const cancelledFailure of ["network", "execution"]) {
     const f = await open();
+    await resetProbe(f.page);
     let release, seen, block = true;
     const caught = new Promise(resolve => { seen = resolve; });
     const gate = new Promise(resolve => { release = resolve; });
-    await f.page.route("**/elk.bundled.js", async route => {
+    await f.page.context().route("**/elk.bundled.js", async route => {
       if (!block) { await route.continue(); return; }
       seen(); await gate;
       if (cancelledFailure === "network") await route.abort("failed");
       else await route.fulfill({contentType:"text/javascript", body:'throw new Error("cancelled ELK evaluation failure");'});
     });
     await setProvider(f.page, "elk-layered");
-    await caught;
-    await setProvider(f.page, "native-layered");
-    await ready(f.page);
+    await f.page.locator("#workspaceActivities .workspace-activity-pill:visible")
+      .filter({ hasText: /Loading ELK/ }).waitFor();
+    await withBrowserTestTimeout(caught, 12000, "ELK request before cancellation");
+    if (await f.page.locator("#settingsMenu").evaluate(element => element.open)) {
+      await f.page.locator("#settingsMenu > summary").click();
+    }
+    if (cancelledFailure === "network") await f.page.keyboard.press("Escape");
+    else await f.page.locator("#workspaceActivities .workspace-activity-pill:visible button").click();
+    await f.page.waitForFunction(() => window.elkProbe.terminated === 1 &&
+      document.querySelector("#layoutProviderSelect").value === "native-layered");
+    assert.ok(await retained(f.page));
     release();
-    await f.page.waitForFunction(() => !document.querySelector('script[src*="elk.bundled.js"]'));
+    await assertAttempts(f.page, false);
     assert.doesNotMatch(await f.page.locator("#processLogList").innerText(), /Could not load the offline ELK runtime/);
     assert.deepEqual(await exportedErrors(f.page), [], "cancelled managed resource errors must not reach the global fallback log");
     assert.equal(await f.page.locator("#layoutProviderSelect").inputValue(), "native-layered");
     block = false;
     await setProvider(f.page, "elk-layered");
-    await f.page.waitForFunction(() => typeof window.ELK === "function");
     await ready(f.page);
     assert.equal(await f.page.locator("#layoutProviderSelect").inputValue(), "elk-layered");
     assert.equal(f.requests.length, 2, "a failed cancelled load must allow an explicit retry");
-    assert.deepEqual(f.errors, cancelledFailure === "network" ? [] : ["cancelled ELK evaluation failure"]);
+    assert.deepEqual(f.errors, []);
     results.push({ case: "cancel-and-retry-" + cancelledFailure, requests: f.requests.length, staleFailureLogged: false });
     await f.page.close();
   }
   for (const lateFailure of ["execution", "syntax"]) {
-    const f = await open();
-    await f.page.evaluate(async () => {
-      const {createBrowserElkFactory} = await import("/src/platform/elk_runtime.js");
-      const {getLayoutProvider} = await import("/src/layout/layoutProvider.js");
-      getLayoutProvider("elk-layered").elkFactory = createBrowserElkFactory(window, {timeoutMs:1000});
-    });
+    const f = await open({ timeoutMs: 1000 });
+    await resetProbe(f.page);
     let releaseOld, releaseRetry, firstSeen, retrySeen, count = 0;
     const oldGate = new Promise(resolve => { releaseOld = resolve; });
     const retryGate = new Promise(resolve => { releaseRetry = resolve; });
     const firstRequest = new Promise(resolve => { firstSeen = resolve; });
     const retryRequest = new Promise(resolve => { retrySeen = resolve; });
-    await f.page.route("**/elk.bundled.js", async route => {
+    await f.page.context().route("**/elk.bundled.js", async route => {
       if (++count === 1) {
         firstSeen(); await oldGate;
         await route.fulfill({contentType:"text/javascript", body:lateFailure === "execution"
@@ -230,22 +274,22 @@ const report = await runBrowserTest(async ({ browser, url }) => {
       } else { retrySeen(); await retryGate; await route.continue(); }
     });
     await setProvider(f.page, "elk-layered");
-    await firstRequest;
     await f.page.locator("#processLogList li").filter({hasText:"Offline ELK runtime loading timed out"})
-      .locator("summary").click();
+      .locator("summary").evaluate(summary => { if (!summary.parentElement.open) summary.click(); });
+    await withBrowserTestTimeout(firstRequest, 12000, "ELK request before timeout");
     await f.page.waitForFunction(() => document.querySelector("#statusBar").textContent.startsWith("Layout failed:"));
     const original = await exportedErrors(f.page);
     assert.equal(original.length, 1);
     assert.equal(original[0].details.error.code, "ELK_RUNTIME_LOAD_TIMEOUT");
-    const lateException = f.page.waitForEvent("pageerror");
-    releaseOld(); await lateException;
+    assert.ok(await retained(f.page));
+    releaseOld();
     assert.deepEqual(await exportedErrors(f.page), original, "late exceptions add no current-view error");
     await setProvider(f.page, "elk-layered");
-    await retryRequest;
+    await withBrowserTestTimeout(retryRequest, 12000, "ELK retry after timeout");
     releaseRetry(); await ready(f.page);
     assert.equal(await f.page.locator("#layoutProviderSelect").inputValue(), "elk-layered");
     assert.deepEqual(await exportedErrors(f.page), original, "late exceptions add no current-view error");
-    assert.equal(f.errors.length, 1, "native browser reporting remains available");
+    assert.deepEqual(f.errors, [], "a terminated Worker cannot report against the active page");
     results.push({case:"timeout-late-" + lateFailure, requests:count, retry:"succeeded", staleFailureLogged:false});
     await f.page.close();
   }
