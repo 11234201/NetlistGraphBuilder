@@ -1,5 +1,6 @@
 // Optional real browser lane. All source acquisition uses the authenticated
-// product proxy and ordinary UI actions; evaluate() only inspects the rendered UI.
+// product proxy and ordinary UI actions. Instrumentation observes existing reads
+// and rendered UI; it never acquires an extra source or response stream.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { request } from "node:http";
@@ -7,7 +8,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { closeBrowserTestResources, withBrowserTestTimeout } from "../../../../tests/e2e/browser_test_session.mjs";
-import { createBrowserRpcObserver, isSuccessfulRpcObservation } from "./browser_rpc_observer.mjs";
+import { createBrowserRpcObserver, isCompleteRpcConsumption } from "./browser_rpc_observer.mjs";
+import { installBrowserFetchObserver } from "./browser_fetch_observer.mjs";
 
 async function until(read, label, timeout = 30000) {
   const deadline = Date.now() + timeout;
@@ -63,23 +65,33 @@ export async function browserEvidence({ root, output, url, secret, command, from
   void started.catch(() => {});
   const evidence = { stages: [], timingAvailable: false, crossHierarchyTrace: "explicit opaque boundaries; no internal host traversal" };
   const observer = createBrowserRpcObserver({ sanitize });
-  const rpc = observer.rows, sourceFiles = [], pageErrors = [], successfulScopes = [];
-  let responseListener, requestFailedListener;
+  const rpc = observer.rows, consumer = [], sourceFiles = [], pageErrors = [], publishedScopes = [];
+  let responseListener, requestFailedListener, fetchObserver;
+  function hasConsumed(scope, code, requestId) {
+    return consumer.some(row => (requestId === undefined || row.requestId === requestId) &&
+      rpc.some(request => isCompleteRpcConsumption(row, request, scope, code)));
+  }
   function stopObserving() { if (responseListener) page?.off("response", responseListener); observer.stop(); }
   async function finishObserving() {
     stopObserving();
-    try { await withBrowserTestTimeout(() => observer.drain(), 10000, "Provider RPC observation drain"); }
+    try { await withBrowserTestTimeout(async () => {
+      await fetchObserver?.seal(); await fetchObserver?.drain();
+      evidence.cdpBeforeConsumerSeal = rpc.map(row => ({ ...row }));
+      observer.stopConsumed(consumer.filter(row => row.kind === "consumer-eof" && row.metadataStatus === "decoded" &&
+        (typeof row.requestId === "string" && row.requestId.length > 0 || Number.isSafeInteger(row.requestId))).map(row => row.requestId));
+      await observer.drain();
+    }, 10000, "Provider RPC observation drain"); }
     catch (error) { observer.reportFailure(error, {}, "provider.observer-drain"); throw error; }
   }
-  async function observeSuccessfulScope(current, label) {
+  async function observePublishedScope(current, label) {
     const source = current.providerScope;
     assert.ok(source && typeof source.designId === "string");
     assert.equal(source.sourceRevision, current.sourceRevision); assert.equal(source.moduleName, current.moduleName);
     // The loader preloads definition graphs at occurrencePath=[]; the current
     // UI occurrence is checked separately instead of inventing a scoped RPC.
     const scope = { method: "design.getModuleGraph", designId: source.designId, moduleName: source.moduleName, revision: source.sourceRevision };
-    await until(() => observer.hasSuccessful(scope), label);
-    successfulScopes.push(scope);
+    await until(() => hasConsumed(scope), label);
+    publishedScopes.push(scope);
   }
   try {
     const ready = await withBrowserTestTimeout(() => started, 30000, "Provider browser startup");
@@ -102,6 +114,10 @@ export async function browserEvidence({ root, output, url, secret, command, from
     browser = await chromium.launch({ executablePath: process.env.NGB_CHROME, headless: true, args: ["--no-sandbox"], timeout: 30000 });
     page = await browser.newPage({ viewport: { width: 1700, height: 1100 }, acceptDownloads: true });
     page.setDefaultTimeout(20000);
+    fetchObserver = await installBrowserFetchObserver(page, { onObservation: row => {
+      consumer.push(row);
+      if (row.kind === "observer-warning") observer.reportFailure(row.error, row, "provider.observer-consumer-warning");
+    } });
     page.on("pageerror", error => pageErrors.push(error.message));
     page.on("request", req => { if (/\.(?:v|sv|rpt|sdc)(?:[?#]|$)/i.test(req.url())) sourceFiles.push(new URL(req.url()).pathname); });
     responseListener = response => { void observer.observe(response); };
@@ -181,16 +197,19 @@ export async function browserEvidence({ root, output, url, secret, command, from
     const displayed = await uiCommand("design", "info");
     await uiCommand("display", "renderer", "svg"); await settled();
     assert.equal(displayed.moduleName, "adapter_top");
-    await page.waitForFunction(() => /^Ready\b/.test(document.querySelector("#statusBar")?.textContent.trim()));
-    await observeSuccessfulScope(displayed, "Actual current root module graph");
+    const rootView = (await mounts(["schematicMount"]))[0];
+    assert.equal(rootView.painting, false); assert.ok(rootView.visibleNodeCount > 0);
+    assert.ok(rootView.nodes.includes("cell:u_left"));
+    await observePublishedScope(displayed, "Actual current root module graph consumption");
     assert.equal(displayed.providerScope.rootModuleName, "adapter_top"); assert.deepEqual(displayed.providerScope.occurrencePath, []);
     assert.ok(await page.locator('input[type="file"]').evaluateAll(inputs => inputs.every(input => !input.files?.length)));
     assert.equal(rpc.filter(row => row.method === "design.getHierarchy").length, 0, "Provider hierarchy is lazy before expansion");
     await page.locator("#hierarchyTab").click();
     if (!await page.locator("#moduleHierarchyMenu").evaluate(menu => menu.open)) await page.locator("#moduleHierarchySummary").click();
     await page.getByRole("button", { name: "Expand adapter_top", exact: true }).click();
-    await until(() => rpc.some(row => isSuccessfulRpcObservation(row, { method: "design.getHierarchy", designId: displayed.providerScope.designId, revision: displayed.sourceRevision }) &&
-      row.parentOccurrencePath?.length === 0), "Actual hierarchy RPC");
+    const hierarchyScope = { method: "design.getHierarchy", designId: displayed.providerScope.designId,
+      revision: displayed.sourceRevision, parentOccurrencePath: [] };
+    await until(() => hasConsumed(hierarchyScope), "Actual hierarchy RPC");
     await page.locator('[data-module-hierarchy-path="u_left"]').waitFor();
     // Load the parameter-specialized definition through the normal lazy tree
     // before exercising pin navigation against its real formal port metadata.
@@ -200,7 +219,7 @@ export async function browserEvidence({ root, output, url, secret, command, from
     const specialized = await uiCommand("design", "info");
     assert.ok(specialized.moduleName.startsWith("$paramod\\"));
     assert.equal(specialized.sourceRevision, displayed.sourceRevision);
-    await observeSuccessfulScope(specialized, "Lazy specialized module graph");
+    await observePublishedScope(specialized, "Lazy specialized module graph consumption");
     assert.equal(specialized.providerScope.rootModuleName, "adapter_top"); assert.deepEqual(specialized.providerScope.occurrencePath, ["u_left"]);
     if (!await page.locator("#moduleHierarchyMenu").evaluate(menu => menu.open)) await page.locator("#moduleHierarchySummary").click();
     await page.locator('[data-module-hierarchy-path=""]').click();
@@ -281,7 +300,9 @@ export async function browserEvidence({ root, output, url, secret, command, from
     const busyRpcStart = rpc.length;
     await dialog.locator("[data-snapshot-reload]").click();
     await until(() => rpc.slice(busyRpcStart).some(row => row.bodyStatus === "decoded" && row.hasRpcError &&
-      row.httpStatus === 200 && row.method === "design.listRevisions" && row.code === "PROVIDER_BUSY"), "UI busy response");
+      row.httpStatus === 200 && row.method === "design.listRevisions" && row.code === "PROVIDER_BUSY") ||
+      rpc.slice(busyRpcStart).some(row => hasConsumed({ method: row.method, revision: row.revision, designId: row.designId }, "PROVIDER_BUSY", row.requestId) &&
+        row.method === "design.listRevisions"), "UI busy response");
     await ticket.finish(); await closeSnapshots(); await settled(["leftSchematicMount", "rightSchematicMount"]);
     assert.deepEqual(await mounts(), previous, "Busy catalogue read preserves the current Compare pair and camera");
     const busyDetails = await logDetails("provider.busy", busyLogStart);
@@ -296,7 +317,9 @@ export async function browserEvidence({ root, output, url, secret, command, from
     const staleRpcStart = rpc.length, staleLogStart = await page.locator("#processLogList li").count();
     await dialog.locator("[data-snapshot-compare]").click();
     await until(() => rpc.slice(staleRpcStart).some(row => row.bodyStatus === "decoded" && row.hasRpcError && row.httpStatus === 200 &&
-      row.method === "design.getModuleGraph" && row.revision === fromRevision && row.code === "STALE_REVISION"), "Actual evicted historical RPC");
+      row.method === "design.getModuleGraph" && row.revision === fromRevision && row.code === "STALE_REVISION") ||
+      rpc.slice(staleRpcStart).some(row => row.method === "design.getModuleGraph" && row.revision === fromRevision &&
+        hasConsumed({ method: row.method, revision: fromRevision, designId: row.designId, moduleName: row.moduleName }, "STALE_REVISION", row.requestId)), "Actual evicted historical RPC");
     await page.waitForFunction(() => document.querySelector('[aria-label="Live Snapshot Compare"]')?.getAttribute("aria-busy") === "false");
     assert.match(await dialog.locator("[data-snapshot-status]").innerText(), /failed.*[Pp]revious view retained/);
     await closeSnapshots(); await settled(["leftSchematicMount", "rightSchematicMount"]);
@@ -316,12 +339,14 @@ export async function browserEvidence({ root, output, url, secret, command, from
     await page.screenshot({ path: join(directory, "failure_log_details.png") });
     evidence.stages.push({ name: "real busy and retention failures retain Compare and export original diagnostics", busy: true, stale: true, originalStacks: true, jsonlRows: logRows.length, secrets: 0 });
     await finishObserving();
-    for (const scope of successfulScopes) assert.ok(observer.hasSuccessful(scope), "Settled graph evidence retains the exact successful scope");
-    evidence.successfulGraphScopes = successfulScopes;
+    for (const scope of publishedScopes) assert.ok(hasConsumed(scope), "Published graph retains same-request consumer EOF and exact scope evidence");
+    evidence.publishedUiScopes = publishedScopes; evidence.consumer = consumer;
     assert.deepEqual(pageErrors, []); assert.deepEqual(sourceFiles, []); assert.ok(!serverError.includes(secret));
     evidence.rpc = rpc; evidence.sourceFileRequests = 0; evidence.status = "passed";
   } catch (error) {
     failure = error; evidence.status = "failed";
+    evidence.observerAtFailure = rpc.map(row => ({ ...row }));
+    evidence.consumerAtFailure = consumer.map(row => ({ ...row }));
     evidence.rpc = rpc;
     try { if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await page.locator("#toggleProcessLogButton").click(); } catch {}
     try { evidence.lastUi = JSON.parse(sanitize(JSON.stringify(await page.evaluate(() => ({ module: document.querySelector("#moduleHierarchyCurrent")?.textContent,
@@ -333,6 +358,8 @@ export async function browserEvidence({ root, output, url, secret, command, from
     try { await page?.screenshot({ path: join(directory, "failure.png") }); } catch {}
   }
   stopObserving();
+  try { await withBrowserTestTimeout(() => fetchObserver?.stop(), 10000, "Provider consumer observation stop"); }
+  catch (error) { observer.reportFailure(error, {}, "provider.observer-consumer-stop"); failure ||= error; evidence.status = "failed"; }
   try { await closeBrowserTestResources({ browser, server }, 10000); }
   catch (error) { failure = failure ? new AggregateError([failure, error], "Browser acceptance and cleanup failed") : error; evidence.status = "failed"; }
   observer.cancelPending(); await observer.drain();

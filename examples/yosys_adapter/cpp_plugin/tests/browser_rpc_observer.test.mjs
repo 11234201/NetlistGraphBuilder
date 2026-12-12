@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createProcessLog } from "../../../../src/app/processLog.js";
-import { createBrowserRpcObserver, isSuccessfulRpcObservation } from "./browser_rpc_observer.mjs";
+import { createBrowserRpcObserver, isSuccessfulRpcObservation, isCompleteRpcConsumption } from "./browser_rpc_observer.mjs";
 
 const scope = { method: "design.getModuleGraph", revision: 25, moduleName: "$paramod\\child" };
 function response({ id = 1, method = scope.method, revision = scope.revision, moduleName = scope.moduleName,
@@ -22,6 +22,33 @@ function deferred() {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
+
+test("consumer proof requires a real typed ID, same request, envelope, HTTP status and exact scope", () => {
+  const request = { ...scope, requestId: "actual-id", designId: "design", httpStatus: 200, cancelled: true, transportStatus: "failed" };
+  const row = { ...request, kind: "consumer-eof", consumerComplete: true, metadataStatus: "decoded", summaryStatus: "decoded",
+    envelope: { id: "actual-id", jsonrpc: "2.0", hasResult: true, hasError: false } };
+  assert.equal(isCompleteRpcConsumption(row, request, scope), true, "Actual consumer EOF is a separate fact from CDP transport");
+  assert.equal(isSuccessfulRpcObservation(request, scope), false, "CDP cancellation remains ineligible as RPC success");
+  for (const change of [{ kind: "consumer-error" }, { requestId: undefined, envelope: { ...row.envelope, id: undefined } },
+    { requestId: "", envelope: { ...row.envelope, id: "" } }, { metadataStatus: "unavailable" }, { summaryStatus: "invalid-json" },
+    { httpStatus: 503 }, { revision: 24 }, { moduleName: "another" }, { envelope: { ...row.envelope, id: "wrong" } },
+    { envelope: { ...row.envelope, jsonrpc: "wrong" } }, { envelope: { ...row.envelope, hasError: true } }])
+    assert.equal(isCompleteRpcConsumption({ ...row, ...change }, request, scope), false);
+  assert.equal(isCompleteRpcConsumption(row, { ...request, requestId: "another" }, scope), false);
+  assert.equal(isCompleteRpcConsumption(row, { ...request, httpStatus: 503 }, scope), false);
+  assert.equal(isCompleteRpcConsumption(row, request, { ...scope, designId: "other-design" }), false);
+});
+
+test("consumer error evidence uses the matching ID's actual envelope code, including RPC zero", () => {
+  const request = { ...scope, requestId: 0, httpStatus: 200 };
+  const row = { ...request, kind: "consumer-eof", consumerComplete: true, metadataStatus: "decoded", summaryStatus: "decoded",
+    envelope: { id: 0, jsonrpc: "2.0", hasResult: false, hasError: true, rpcCode: 0, code: "PROVIDER_BUSY" } };
+  assert.equal(isCompleteRpcConsumption(row, request, scope), false);
+  assert.equal(isCompleteRpcConsumption(row, request, scope, "PROVIDER_BUSY"), true);
+  assert.equal(isCompleteRpcConsumption(row, request, scope, "STALE_REVISION"), false);
+  assert.equal(isCompleteRpcConsumption(row, { ...request, requestId: "0" }, scope, "PROVIDER_BUSY"), false);
+  assert.equal(isCompleteRpcConsumption({ ...row, envelope: { ...row.envelope, hasResult: true } }, request, scope, "PROVIDER_BUSY"), false);
+});
 
 test("body observation failure retains metadata, original exception/cause and bounded redacted JSONL", async () => {
   const secret = "private-observer-secret", pair = "private-pair";
@@ -222,6 +249,25 @@ test("bounded cleanup settles pending observations and consumes late CDP rejecti
   body.reject(new Error("late CDP close")); terminal.reject(new Error("late terminal close"));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(observer.toJsonLines(), "", "A stopped observation does not attach a late error to another scope");
+});
+
+test("consumer EOF can stop only its own pending CDP observation without fabricating RPC success", async () => {
+  const firstBody = deferred(), firstTerminal = deferred(), otherBody = deferred();
+  const observer = createBrowserRpcObserver();
+  const first = observer.observe(response({ id: 1, read: () => firstBody.promise, finish: () => firstTerminal.promise }));
+  const other = observer.observe(response({ id: 2, read: () => otherBody.promise }));
+  const cancelled = await observer.observe(response({ id: 3, failure: { errorText: "net::ERR_ABORTED" } }));
+  observer.stopConsumed([1, 3]); await first;
+  assert.equal(observer.rows[0].bodyStatus, "stopped");
+  assert.equal(observer.rows[0].observationStoppedReason, "consumer-eof-observed");
+  assert.equal(observer.rows[1].bodyStatus, "pending", "Another request ID remains independent");
+  assert.equal(cancelled.cancelled, true); assert.equal(cancelled.transportStatus, "failed");
+  assert.equal(observer.hasSuccessful(scope), false, "Consumer proof never changes CDP evidence into RPC success");
+  firstBody.reject(new Error("late stopped body")); firstTerminal.reject(new Error("late stopped terminal"));
+  otherBody.resolve({ jsonrpc: "2.0", id: 2, result: {} }); await other;
+  await observer.drain(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(observer.rows[0].transportStatus, "stopped"); assert.equal(observer.rows[1].transportStatus, "finished");
+  assert.equal(observer.toJsonLines(), "");
 });
 
 test("broken diagnostic sinks cannot mask the original body outcome", async () => {

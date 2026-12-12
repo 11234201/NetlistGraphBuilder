@@ -12,13 +12,28 @@ function cancellation(error, request, terminalError) {
   } catch (probeError) { return { cancelled: false, failed: true, probeError }; }
 }
 
-export function isSuccessfulRpcObservation(row, scope) {
+export function matchesRpcObservationScope(row, scope) {
   const samePath = key => scope[key] === undefined || Array.isArray(scope[key]) && Array.isArray(row[key]) &&
     scope[key].length === row[key].length && scope[key].every((part, index) => part === row[key][index]);
-  return row.httpStatus === 200 && ["decoded", "unavailable"].includes(row.bodyStatus) &&
-    row.transportStatus === "finished" && !row.cancelled && !row.hasRpcError && row.method === scope.method && row.revision === scope.revision &&
+  return row.method === scope.method && row.revision === scope.revision &&
     ["designId", "moduleName", "rootModuleName"].every(key => scope[key] === undefined || row[key] === scope[key]) &&
     samePath("occurrencePath") && samePath("parentOccurrencePath");
+}
+
+export function isSuccessfulRpcObservation(row, scope) {
+  return row.httpStatus === 200 && ["decoded", "unavailable"].includes(row.bodyStatus) &&
+    row.transportStatus === "finished" && !row.cancelled && !row.hasRpcError && matchesRpcObservationScope(row, scope);
+}
+
+export function isCompleteRpcConsumption(row, request, scope, code) {
+  const envelope = row.envelope;
+  return row.kind === "consumer-eof" && row.consumerComplete === true && row.metadataStatus === "decoded" && row.summaryStatus === "decoded" &&
+    (typeof row.requestId === "string" && row.requestId.length > 0 || Number.isSafeInteger(row.requestId)) &&
+    request.requestId === row.requestId && row.httpStatus === 200 && request.httpStatus === 200 &&
+    envelope?.jsonrpc === "2.0" && envelope.id === row.requestId &&
+    (code === undefined ? envelope.hasResult === true && envelope.hasError === false :
+      envelope.hasError === true && envelope.hasResult === false && envelope.code === code) &&
+    matchesRpcObservationScope(row, scope) && matchesRpcObservationScope(request, scope);
 }
 
 export function createBrowserRpcObserver({ sanitize = text => text, log = createProcessLog({ capacity: 128 }) } = {}) {
@@ -53,7 +68,7 @@ export function createBrowserRpcObserver({ sanitize = text => text, log = create
       return Promise.resolve(null);
     }
     let cancel;
-    const stopped = new Promise(resolve => { cancel = () => resolve({ stopped: true }); });
+    const stopped = new Promise(resolve => { cancel = reason => resolve({ stopped: true, reason }); });
     const failed = new Promise(resolve => { requestFailures.set(request, resolve); });
     // Both handlers remain attached even if cleanup stops observing first.
     // A late CDP rejection therefore cannot become an unhandled rejection.
@@ -65,7 +80,10 @@ export function createBrowserRpcObserver({ sanitize = text => text, log = create
     const finished = Promise.resolve().then(() => response.finished()).then(error => ({ terminalError: error }), terminalError => ({ terminalError }));
     const complete = Promise.all([body, finished]).then(([content, terminal]) => ({ ...content, ...terminal }));
     const task = Promise.race([complete, failed, stopped]).then(outcome => {
-      if (outcome.stopped) { row.bodyStatus = "stopped"; row.transportStatus = "stopped"; return row; }
+      if (outcome.stopped) {
+        row.bodyStatus = "stopped"; row.transportStatus = "stopped"; row.observationStoppedReason = outcome.reason;
+        return row;
+      }
       const transport = cancellation(outcome.error, request, outcome.terminalError);
       row.cancelled = transport.cancelled;
       row.transportStatus = outcome.terminalError == null && !outcome.failedEvent && !transport.failed ? "finished" : "failed";
@@ -108,7 +126,7 @@ export function createBrowserRpcObserver({ sanitize = text => text, log = create
       reportFailure(error, row);
       return row;
     });
-    pending.set(task, cancel);
+    pending.set(task, { cancel, row });
     void task.then(() => { pending.delete(task); requestFailures.delete(request); }, () => { pending.delete(task); requestFailures.delete(request); });
     return task;
   }
@@ -116,7 +134,11 @@ export function createBrowserRpcObserver({ sanitize = text => text, log = create
     rows, observe, reportFailure,
     observeRequestFailed(request) { requestFailures.get(request)?.({ failedEvent: true }); },
     stop() { accepting = false; },
-    cancelPending() { for (const cancel of pending.values()) cancel(); },
+    stopConsumed(requestIds) {
+      const consumed = new Set(requestIds);
+      for (const { cancel, row } of pending.values()) if (consumed.has(row.requestId)) cancel("consumer-eof-observed");
+    },
+    cancelPending() { for (const { cancel } of pending.values()) cancel("observer-cleanup"); },
     async drain() { await Promise.all([...pending.keys()]); },
     hasSuccessful(scope) { return rows.some(row => isSuccessfulRpcObservation(row, scope)); },
     toJsonLines() {
