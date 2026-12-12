@@ -1,4 +1,5 @@
 import { pathDistanceData } from "../analysis/path_query.js";
+import { requirePathLevels } from "../contracts/show_path.js";
 import { SEARCH_FIRST_NODE_THRESHOLD } from "../domains/netlist/netlist_graph_projection.js";
 import { requestWorker, workerAbortError } from "../foundation/worker_request.js";
 
@@ -15,10 +16,10 @@ export function createPathLookupRuntime(createWorker, idleMs = 30000) {
   async function run(owner, query, { signal, onProgress, isCurrent }) {
     if (signal?.aborted || isCurrent?.() === false) throw workerAbortError();
     const source = {};
+    if (query.kind === "distances") requirePathLevels(owner.path);
     if (query.kind === "distances" && lane?.reader !== owner.path.fromStart) {
       source.distances = pathDistanceData(owner.path.fromStart);
-      // Cross-hierarchy and some live provider results have no distances.
-      // They must never reuse a previous local reader.
+      // An unregistered reader must never reuse a previous local reader.
       if (!source.distances) return owner.path.fromStart(query.id);
     }
     clearTimeout(timer);

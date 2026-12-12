@@ -24,7 +24,7 @@ test("Whole no-path endpoints are excluded by the query, not by Focused", () => 
   const result = report(["input:a"], ["output:z"]);
   assert.equal(result.path.status, "no-path");
   assert.deepEqual(result.badges, ["not in path", "not in path"]);
-  assert.equal((result.html.match(/class="path-reachability">unreachable/g) || []).length, 2);
+  assert.equal((result.html.match(/class="path-reachability" data-connected="false">unreachable/g) || []).length, 2);
 });
 
 test("Whole mixed endpoints distinguish visible path members from excluded endpoints", () => {
@@ -43,5 +43,5 @@ test("Focused clipping remains separate from query membership", () => {
 test("distance from one start does not change the visibility of another path branch", () => {
   const result = report(["input:a", "input:b"], ["output:y", "output:z"], {}, "input:a");
   assert.deepEqual(result.badges, ["visible", "visible", "visible", "visible"]);
-  assert.equal((result.html.match(/class="path-reachability">unreachable/g) || []).length, 2);
+  assert.equal((result.html.match(/class="path-reachability" data-connected="false">unreachable/g) || []).length, 2);
 });

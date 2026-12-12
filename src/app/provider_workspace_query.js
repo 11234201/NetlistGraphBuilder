@@ -78,14 +78,15 @@ function providerPathReport(graph, dto, params, query) {
   const nodeIds = new Set(noPath ? [] : graph.nodes.map(node => node.id)), edgeIds = new Set(noPath ? [] : graph.edges.map(edge => edge.id));
   // v1 returns a path ROI, not distances or a per-object cross-occurrence map.
   // Preserve the returned membership and expose unknown distances explicitly.
+  const capabilities = params.crossHierarchy ? { distancesAvailable: false } : {};
   const rows = (refs, keys) => refs.map((ref, i) => {
     const node = graph.nodes.find(node => ref.kind === "port" ? node.ref?.name === ref.canonicalId :
       ["cell", "pin"].includes(ref.kind) && node.ref?.instance === ref.canonicalId);
-    return { key: keys[i], id: keys[i], label: ref.displayName, name: ref.displayName, objectRef: ref,
+    return { ...capabilities, key: keys[i], id: keys[i], label: ref.displayName, name: ref.displayName, objectRef: ref,
       displayId: noPath ? undefined : node?.id, reachable: false, reachabilityUnknown: !noPath, distanceUnknown: !noPath,
       distanceLabel: "Provider path", min: null, max: null, toTarget: null };
   });
-  return { operation: "provider.trace-path", nodeIds, edgeIds, query,
+  return { ...capabilities, operation: "provider.trace-path", nodeIds, edgeIds, query,
     starts: rows(params.starts, query.starts), ends: rows(params.ends, query.ends),
     startCount: params.starts.length, endCount: params.ends.length, automaticStarts: false, automaticEnds: false,
     status: noPath ? "no-path" : "partial",

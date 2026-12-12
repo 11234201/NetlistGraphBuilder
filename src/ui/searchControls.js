@@ -89,7 +89,8 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
 
     elements.searchResults.hidden = false;
     if (state.searchResults.length === 0) {
-      elements.searchResults.innerHTML = `<div class="search-empty">No matches in the current search scope. Search by module, cell, cell type, net or port name.</div>`;
+      const hint = elements.searchInput.dataset?.searchHint || "Search by module, cell, cell type, net or port name.";
+      elements.searchResults.innerHTML = `<div class="search-empty">No matches in the current search scope. ${escapeHtml(hint)}</div>`;
       return;
     }
 

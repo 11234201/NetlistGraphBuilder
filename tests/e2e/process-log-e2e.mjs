@@ -28,6 +28,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   await waitForLog("Stored session could not be restored");
   await waitForLog("Stored Cell Config could not be loaded");
   const restoreRow = page.locator("#processLogList li").filter({ hasText: "Stored session could not be restored" });
+  await page.locator("#processLogAutoScroll").uncheck();
   await restoreRow.locator("summary").click();
   const restoreDetails = JSON.parse(await restoreRow.locator("details[open] pre").innerText());
   assert.equal(restoreDetails.code, "session.invalid-files");
@@ -35,8 +36,18 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.equal(restoreDetails.fileCount, 2);
   assert.ok(restoreDetails.error.stack);
 
+  const position = await restoreRow.evaluate(row => row.getBoundingClientRect().top);
   await page.locator("#libertyInput").setInputFiles({ name: "broken.lib", mimeType: "text/plain", buffer: Buffer.from("invalid liberty") });
   await waitForLog("Liberty import failed");
+  assert.equal(await restoreRow.locator("details[open]").count(), 1);
+  assert.equal(await restoreRow.locator("summary").evaluate(el => el === document.activeElement), true);
+  assert.ok(Math.abs(await restoreRow.evaluate(row => row.getBoundingClientRect().top) - position) < 2);
+  const level = await restoreRow.locator(".process-log-level").innerText();
+  await page.locator("#processLogLevelFilter").selectOption(level.toLowerCase());
+  assert.deepEqual(JSON.parse(await restoreRow.locator("details[open] pre").innerText()), restoreDetails);
+  await page.locator("#processLogLevelFilter").selectOption("");
+  assert.equal(await restoreRow.locator("details[open]").count(), 1);
+  await page.locator("#processLogAutoScroll").check();
   assert.equal(await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded"), "true");
   await page.evaluate(() => {
     setTimeout(() => {

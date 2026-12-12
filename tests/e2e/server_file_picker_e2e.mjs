@@ -107,7 +107,7 @@ try {
   report.large = await assertFits("picker_1920");
   await page.keyboard.press("Escape");
   await picker().waitFor({state:"hidden"});
-  assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest("dialog"))),false);
+  assert.equal(await page.locator("#fileMenu > summary").evaluate(el => el === document.activeElement),true);
   await openMain();
   await control("entries").getByLabel("good.v",{exact:true}).check();
   report.checks.push("desktop geometry, default auto-detect, Single target, selection summary");

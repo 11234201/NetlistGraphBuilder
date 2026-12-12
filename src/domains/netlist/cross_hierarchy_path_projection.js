@@ -4,6 +4,19 @@ const scopedId = (kind, root, path, localId, terminal) => `cross-path-${kind}:` 
   JSON.stringify([root, path, localId, terminal]);
 const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
+// A cell and its individual pins can share one drawn node. Keep the requested
+// terminal and range even when resolution fails or the drawing is clipped.
+function endpointLabel({ ref, signalSpan }, state, rootModuleName) {
+  const signal = signalSpan ? state?.reference?.rootDisplayName || state?.reference?.rootName
+    : state?.endpoint?.displayName || state?.reference?.displayName;
+  const parts = [rootModuleName, ...(ref.occurrencePath || []), state?.cell?.displayName || signal || ref.localId];
+  if (ref.terminalId) parts.push(ref.terminalId);
+  const label = parts.join("/");
+  if (!signalSpan) return label;
+  const { left, right } = signalSpan;
+  return label + (left === right ? `[${left}]` : `[${left}:${right}]`);
+}
+
 export function describeCrossHierarchyState(state, documentId, rootModuleName) {
   const { context, kind, cell, localId, descriptor, endpoint, reference } = state;
   const hierarchyPath = [...context.occurrencePath];
@@ -23,7 +36,7 @@ export function describeCrossHierarchyState(state, documentId, rootModuleName) {
 }
 
 export function projectCrossHierarchyPath({
-  documentId, rootModuleName, members, arcs, ordered, proof, startRecords, endRecords, endPhase, maximumVisibleNodes
+  documentId, rootModuleName, members, arcs, ordered, proof, startRecords, endRecords, connected, searchIncomplete, maximumVisibleNodes
 }) {
   const nodes = new Map(), endpoints = new Map(), projectionMap = new Map();
   const explicit = new Set([...startRecords, ...endRecords].flatMap(record => [...record.states.keys()]));
@@ -70,27 +83,24 @@ export function projectCrossHierarchyPath({
     node.portDescriptors?.sort((a, b) => compareText(a.pin, b.pin));
     node.ref.pins?.sort((a, b) => compareText(a.pinDisplayName, b.pinDisplayName));
   }
-  // A terminal can occur in the proven schematic as an intermediate point
-  // without serving as a start or end after respecting the ordered checkpoints.
-  const displaysByStart = new Map(), displaysByEnd = new Map();
+  // An endpoint can be drawn only as an intermediate terminal, or a
+  // proven connection can be clipped by the display budget.
+  const displays = new Map();
   for (const [key, visible] of endpoints) {
-    if (!visible) continue;
-    const { state, phase } = members.get(key);
-    if (phase === 0) displaysByStart.set(state.id, visible.id);
-    if (phase === endPhase) displaysByEnd.set(state.id, visible.id);
+    if (visible) displays.set(members.get(key).state.id, visible.id);
   }
-  const rows = (records, end) => records.map(({ endpoint, key, states }) => {
-    const displayIdByState = end ? displaysByEnd : displaysByStart;
-    const display = [...states.values()].find(state => displayIdByState.has(state.id));
-    const name = display ? path(display).label : [rootModuleName, ...(endpoint.ref.occurrencePath || []),
-      endpoint.ref.localId].join("/");
+  const rows = (records, proven) => records.map(({ endpoint, key, states }) => {
+    const candidates = [...states.values()];
+    const reachable = candidates.some(state => proven.has(state.id));
+    const display = candidates.find(state => displays.has(state.id));
+    const name = endpointLabel(endpoint, display || candidates[0], rootModuleName);
     return {
       id: key, key, name, label: name, objectRef: endpoint.ref,
-      displayId: display && displayIdByState.get(display.id), reachable: Boolean(display),
-      distanceLabel: end ? "To selected end" : "From selected start", min: null, max: null, toTarget: null
+      displayId: display && displays.get(display.id), reachable, reachabilityUnknown: !reachable && searchIncomplete,
+      distancesAvailable: false, distanceLabel: "To end", min: null, max: null, toTarget: null
     };
   });
-  const starts = rows(startRecords, false), ends = rows(endRecords, true);
+  const starts = rows(startRecords, connected.starts), ends = rows(endRecords, connected.ends);
   const cells = nodesSorted.filter(node => node.kind === "cell").length;
   const ports = nodesSorted.filter(node => node.objectRef.kind === "port").length;
   return {
@@ -102,7 +112,7 @@ export function projectCrossHierarchyPath({
     projectionMap, truncated,
     path: {
       starts, ends, automaticStarts: !startRecords.length, automaticEnds: !endRecords.length,
-      levels: new Map(), fromStart: () => new Map(), endpointsTruncated: false, unknownDistanceCount: 0,
+      levels: new Map(), distancesAvailable: false, endpointsTruncated: false, unknownDistanceCount: 0,
       nodeIds: new Set(nodesSorted.map(node => node.id)), edgeIds: new Set(edges.map(edge => edge.id))
     }
   };

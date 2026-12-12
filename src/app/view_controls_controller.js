@@ -95,14 +95,20 @@ export function createViewControlsController({ state, elements, services, activi
     return services.runViewHistoryTransaction({ label: `Compare view mode: ${mode}` }, () => setCompareViewModeImpl(mode));
   }
 
-  function setCompareViewModeImpl(mode) {
+  function compareFocusedTarget() {
     const context = services.getFocusedRootContext(state.compare.activeSide);
+    const ref = services.compareViewSessions.readState(context.side).selectedObjectRef;
+    const selected = ref?.kind === "net" ? focusedNetRootId(selectedFocusedRootNet(context.graph, ref.localId))
+      : ["cell", "expression"].includes(ref?.kind) ? findCompareNode(context.fullGraph, ref.kind, ref.localId)?.id : null;
+    return { ...context, selected };
+  }
+
+  function setCompareViewModeImpl(mode) {
+    const context = compareFocusedTarget();
     if (mode === "focused") {
       let roots = context.roots;
       if (!roots.length) {
-        const ref = services.compareViewSessions.readState(context.side).selectedObjectRef;
-        const selected = ref?.kind === "net" ? focusedNetRootId(selectedFocusedRootNet(context.graph, ref.localId))
-          : ["cell", "expression"].includes(ref?.kind) ? findCompareNode(context.fullGraph, ref.kind, ref.localId)?.id : null;
+        const { selected } = context;
         if (!selected) { services.setStatus("Select a compare cell before opening Focused view"); return; }
         roots = [selected];
       }
@@ -144,12 +150,9 @@ export function createViewControlsController({ state, elements, services, activi
   }
 
   function updateViewControls() {
-    const focusedContext = services.getFocusedRootContext();
-    const selectedCompareCell = state.compare.active && ["cell", "expression"].includes(state.compare.selectedKind);
-    const selectedCompareNet = state.compare.active && state.compare.selectedKind === "net" &&
-      selectedFocusedRootNet(focusedContext.graph, state.compare.selectedName);
+    const focusedContext = state.compare.active ? compareFocusedTarget() : services.getFocusedRootContext();
     const hasRoot = state.compare.active
-      ? focusedContext.roots.length > 0 || selectedCompareCell || selectedCompareNet
+      ? focusedContext.roots.length > 0 || Boolean(focusedContext.selected)
       : Boolean(selectedSingleViewRoot() || state.focusedRootNodeIds.length || state.coneRootNodeId);
     const activeCompareOverview = state.compare.viewModes?.[focusedContext.side] === HIERARCHY_OVERVIEW_MODE;
     const isFocused = state.compare.active
@@ -158,6 +161,8 @@ export function createViewControlsController({ state, elements, services, activi
     elements.wholeViewButton.classList.toggle("is-active", state.compare.active ? !isFocused && !activeCompareOverview : state.viewMode === "whole");
     elements.focusedViewButton.classList.toggle("is-active", isFocused);
     elements.focusedViewButton.disabled = !hasRoot;
+    const scope = state.compare.active ? (focusedContext.side === "right" ? " in B" : " in A") : "";
+    elements.focusedViewButton.title = hasRoot ? "Open Focused view" + scope : "Select a cell or net" + scope + " to open Focused view";
     renderHierarchyOverviewControls(elements.overviewViewButton, elements.overviewTargetSelect, {
       compare: state.compare.active,
       count: overviewCount,

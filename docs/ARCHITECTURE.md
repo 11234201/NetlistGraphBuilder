@@ -231,6 +231,8 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - `src/timing/timingParser.js`：仅负责将标准列式时序文本（空格/Tab/CSV）或 JSON 时序对象规范化解析为无环纯对象时序中间记录（`TimingDataset` IR，支持多 `@module` 作用域及 `slack = rt - at` 自动推导），绝不读取图结构或 DOM。
 - `src/timing/timingAnnotation.js`：负责结合当前模块图实体对 `point` 执行 Cell Pin（最长层次后缀匹配）、Port（支持含 `/` 转义名）及 Net（沿 `assign` 链回溯至 Source 驱动端）的三步校验消歧，计算最差裕量并生成节点徽标（badge）。
 
+全页阈值使用 ns，标注时根据有效数据集单位换算一次。时序策略的空指标数组代表 None。旧 Session 若缺失非零阈值的单位且无法确认，保留原值并提示用户，暂用 0 ns。对于已缓存的静态网表，只有时序显示策略、手选徽标或位置变化时，Single 与 Compare 可以复用定位结果。新标注应用到派生图，原始自动图保持不变。报告、作用域、端口顺序和布局依赖仍参与缓存隔离。`domains/netlist/netlist_timing_badge.js` 为 SVG、Canvas 和绘制边界提供相同的文字尺寸和位置。
+
 作用域兜底在 `timing_scopes.js` 中以已加载模块建立大小写敏感索引，只放宽报告侧有分隔符的前后缀包装；精确身份和真实实例链优先。候选与路径深度有固定预算，多个实际目标不按数组顺序任选。源文件/occurrence 与 Compare 左右侧归属保持独立；规范模块名和带转义 `/` 的身份不被去包装改写。歧义及候选预算停止由既有 Timing reporter 聚合为可导出的 warning，正常无匹配不是 error。Compare 模块推荐同样先找唯一原始精确身份，再找唯一带分隔符包装的实际模块，不再维护工程后缀词表。
 
 ---
@@ -448,6 +450,8 @@ BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完�
 ### Show Path 查询边界
 
 Netlist 工作区 Worker 执行当前层和跨层 Show Path 查询。端点检索与按起点读取距离使用 [Show Path Worker](../src/app/show_path_worker.js)，保留按需查询语义。面板取消和前景取消共享同一操作生命周期。
+
+本地跨层查询在 `cross_hierarchy_path.js` 中按双向搜索相遇点和有序途经点阶段确认端点连接，再由 `cross_hierarchy_path_projection.js` 分配画布身份。端点的 `reachable` 与 `reachabilityUnknown` 仅依赖搜索证据，`displayId` 则取决于实际绘出的对象。跨层结果与端点行标记 `distancesAvailable: false`，工作区 Worker 不为它们构造逐起点距离读取器。报告、复制、SVG 和远程命令按相同能力标记处理缺失级数。
 
 `analysis/path_query.js` 在领域适配器提供的有向连通图上做多源正向、反向可达和拓扑动态规划。Netlist 保留 pin 身份，每穿过一个当前层级实例或表达式运算计一级，接线转换计零级。AIG 的反相属性及名称绑定保留在领域投影中。源图身份限定索引的生命周期，显式端点限定一次结果复用。每次查询从所选 Ends 或解析出的 Auto ends 反向计算各点到本次终点的最短和最长级数。查询提取路径成员并正向计算从起点到各点的级数，两种距离都先于 Focused 生成。布局使用真实可见成员与显示边界，结构分析仅使用可见的真实连接。
 

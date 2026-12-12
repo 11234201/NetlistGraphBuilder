@@ -157,7 +157,7 @@ await runBrowserTest(async ({ browser, url }) => {
       assert.ok(bounds.dialog.width >= 1000, describe("Report opens at a useful width by default"));
       assert.ok(bounds.content.width >= 170, describe("Row text keeps its readable width"));
       assert.equal(bounds.row.height, 36, describe("Report rows use the dense fixed height"));
-      assert.ok(bounds.report.height >= 500, describe("The independent report provides useful vertical space"));
+      assert.ok(bounds.row.bottom <= bounds.report.bottom, describe("Short reports contain the entire row"));
       assert.ok(bounds.reportScrollWidth <= bounds.reportClientWidth + 1, describe("No horizontal report overflow"));
     }
     await page.setViewportSize({ width: 1366, height: 768 });

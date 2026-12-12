@@ -227,15 +227,22 @@ test("real Yosys QA workflow: " + lane, {
       await dialog.locator('[data-snapshot-revision="right"]').selectOption("4");
       await dialog.locator("[data-snapshot-module]").fill(coreName);
       await dialog.locator("[data-snapshot-root]").fill("soc_opt_demo");
+      await dialog.locator("[data-snapshot-advanced] summary").click();
       await dialog.locator("[data-snapshot-occurrence]").fill('["u_core"]');
       await dialog.locator("[data-snapshot-compare]").click();
       await page.waitForFunction(() => document.querySelector("[data-snapshot-status]")?.textContent === "Snapshot pair ready");
+      await page.locator("#toggleMappingButton").click();
       const source = await page.locator("[data-mapping-source]").innerText();
       assert.match(source, /Provider Mapping/); assert.match(source, /非形式化等价证明/);
       const group = page.locator('[data-mapping-group]:not([data-mapping-from-count="0"]):not([data-mapping-to-count="0"])').first();
       const id = await group.getAttribute("data-mapping-group");
       await group.click();
       await until(async () => !await group.isDisabled(), "paired mapping focus");
+      await page.locator("#closeMappingButton").click();
+      await page.waitForFunction(() => ["left", "right"].every(side => {
+        const info = document.getElementById(side + "SchematicMount")?.__ngbViewportInspect?.();
+        return info && !info.painting;
+      }));
       const roots = [];
       for (const side of ["A","B"]) {
         const focus = await ok("--side", side, "focus", "list");
@@ -295,7 +302,7 @@ test("real Yosys QA workflow: " + lane, {
       await page.getByRole("button", { name:"Snapshots", exact:true }).click();
       const dialog = page.getByRole("dialog", { name:"Live Snapshot Compare" });
       const status = dialog.locator("[data-snapshot-status]");
-      await status.filter({ hasText:"4 retained revision(s)" }).waitFor();
+      await status.filter({ hasText:"4 retained revisions" }).waitFor();
       // Leave this catalogue open while genuine owner passes evict revision 1.
       for (let revision = 5; revision <= 17; revision++) await tcl("qa_stage3_opt");
       const left = dialog.locator('[data-snapshot-revision="left"]');
@@ -303,6 +310,10 @@ test("real Yosys QA workflow: " + lane, {
       await dialog.locator('[data-snapshot-revision="right"]').selectOption("4");
       await dialog.locator("[data-snapshot-compare]").click();
       await status.filter({ hasText:"Snapshot comparison failed. Previous view retained" }).waitFor();
+      assert.match(await status.innerText(), /A rev 1 unavailable/);
+      assert.equal(await left.inputValue(), "");
+      assert.equal(await dialog.locator('[data-snapshot-revision="right"]').inputValue(), "4");
+      assert.equal(await dialog.locator("[data-snapshot-compare]").isDisabled(), true);
       const stale = (await ok("log", "list")).filter(row => row.details?.code === "provider.stale-revision");
       assert.equal(stale.length, 1);
       const { level, details } = stale[0];
@@ -313,8 +324,10 @@ test("real Yosys QA workflow: " + lane, {
       assert.equal(details.error.cause.data.code, "STALE_REVISION");
       await page.screenshot({path:join(out, "evicted_snapshot.png")});
       await dialog.locator("[data-snapshot-reload]").click();
-      await status.filter({ hasText:"16 retained revision(s)" }).waitFor();
-      const retained = await left.locator("option").evaluateAll(rows => rows.map(row => Number(row.value)).sort((a,b) => a-b));
+      await status.filter({ hasText:"16 retained revisions" }).waitFor();
+      assert.match(await status.innerText(), /A rev 1 unavailable/);
+      assert.equal(await left.inputValue(), "");
+      const retained = await left.locator('option:not([value=""])').evaluateAll(rows => rows.map(row => Number(row.value)).sort((a,b) => a-b));
       assert.deepEqual(retained, Array.from({ length:16 }, (_, i) => i + 2));
       await dialog.getByRole("button", { name:"Close snapshots" }).click();
       await settled(); assert.deepEqual(await snapshot(), before);
@@ -408,6 +421,7 @@ test("real Yosys QA workflow: " + lane, {
       await dialog.locator('[data-snapshot-revision="right"] option[value="4"]').waitFor({ state:"attached" });
       await dialog.locator('[data-snapshot-revision="left"]').selectOption("3"); await dialog.locator('[data-snapshot-revision="right"]').selectOption("4");
       await dialog.locator("[data-snapshot-module]").fill(core); await dialog.locator("[data-snapshot-root]").fill("soc_opt_demo");
+      await dialog.locator("[data-snapshot-advanced] summary").click();
       await dialog.locator("[data-snapshot-occurrence]").fill('["u_core"]'); await dialog.locator("[data-snapshot-compare]").click();
       await page.waitForFunction(() => document.querySelector("[data-snapshot-status]")?.textContent === "Snapshot pair ready");
       await ok("display", "renderer", "canvas");
@@ -602,6 +616,7 @@ test("real Yosys QA workflow: " + lane, {
       await dialog.locator('[data-snapshot-revision="right"] option[value="4"]').waitFor({ state:"attached" });
       await dialog.locator('[data-snapshot-revision="left"]').selectOption("3"); await dialog.locator('[data-snapshot-revision="right"]').selectOption("4");
       await dialog.locator("[data-snapshot-module]").fill("soc_opt_demo"); await dialog.locator("[data-snapshot-root]").fill("soc_opt_demo");
+      await dialog.locator("[data-snapshot-advanced] summary").click();
       await dialog.locator("[data-snapshot-occurrence]").fill("[]"); await dialog.locator("[data-snapshot-compare]").click();
       await page.waitForFunction(() => document.querySelector("[data-snapshot-status]")?.textContent === "Snapshot pair ready");
       await ok("--side", "A", "timing", "add", join(root, "examples/yosys_adapter/qa_scenario/soc_opt_demo_core_local.rpt"));

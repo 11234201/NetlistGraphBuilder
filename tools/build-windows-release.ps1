@@ -167,21 +167,24 @@ foreach ($relative in (@("docs\USER_GUIDE.md", "docs\LINUX_SINGLE_FILE_LAUNCHER.
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
   Copy-Item -LiteralPath (Join-Path $repoRoot $relative) -Destination $destination
 }
-$guide = [IO.File]::ReadAllText((Join-Path $packageRoot "docs\USER_GUIDE.md"))
-$guide = $guide.Replace("](../examples/", "](examples/").Replace("](design/", "](docs/design/").Replace("](guide/", "](docs/guide/").Replace("](LINUX_SINGLE_FILE_LAUNCHER.md", "](docs/LINUX_SINGLE_FILE_LAUNCHER.md").Replace("](UNIVERSAL_LAUNCHER.md", "](docs/UNIVERSAL_LAUNCHER.md")
-[IO.File]::WriteAllText((Join-Path $packageRoot "USER_GUIDE.md"), $guide)
 # Development references outside the offline package point to this release's source.
-foreach ($relative in (@("README.md", "docs\LINUX_SINGLE_FILE_LAUNCHER.md") + $guideChapters)) {
+$sourceRef = if ($releaseCommit) { $releaseCommit } else { "v$version" }
+foreach ($relative in (@("README.md", "docs\USER_GUIDE.md", "docs\LINUX_SINGLE_FILE_LAUNCHER.md") + $guideChapters)) {
   $page = Join-Path $packageRoot $relative
-  $content = [regex]::Replace([IO.File]::ReadAllText($page), '(?<=\]\()([\w./-]+\.md)(?=[)#])', {
+  $content = [regex]::Replace([IO.File]::ReadAllText($page), '(?<=\]\()([\w./-]+\.(?:md|py|tcl))(?=[)#])', {
     param($link)
     $target = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $page) $link.Value))
     if (Test-Path -LiteralPath $target) { return $link.Value }
     $repoPath = $target.Substring($packageRoot.Length + 1).Replace('\', '/')
-    return "https://github.com/11234201/NetlistGraphBuilder/blob/v$version/$repoPath"
+    if ($repoPath -eq "tools/eda/ngb.tcl") { return ("../" * ($relative.Split('\').Length - 1)) + "ngb.tcl" }
+    return "https://github.com/11234201/NetlistGraphBuilder/blob/$sourceRef/$repoPath"
   })
   [IO.File]::WriteAllText($page, $content)
 }
+# Relocate the guide only after resolving development references relative to docs/.
+$guide = [IO.File]::ReadAllText((Join-Path $packageRoot "docs\USER_GUIDE.md"))
+$guide = $guide.Replace("](../examples/", "](examples/").Replace("](design/", "](docs/design/").Replace("](guide/", "](docs/guide/").Replace("](LINUX_SINGLE_FILE_LAUNCHER.md", "](docs/LINUX_SINGLE_FILE_LAUNCHER.md").Replace("](UNIVERSAL_LAUNCHER.md", "](docs/UNIVERSAL_LAUNCHER.md")
+[IO.File]::WriteAllText((Join-Path $packageRoot "USER_GUIDE.md"), $guide)
 Copy-Item -LiteralPath (Join-Path $repoRoot "vendor\elkjs-0.11.1\LICENSE.md") -Destination (Join-Path $packageRoot "ELKJS-LICENSE.md")
 foreach ($notice in @("VIZ-LICENSE.txt", "GRAPHVIZ-LICENSE.txt", "EXPAT-LICENSE.txt")) {
   Copy-Item -LiteralPath (Join-Path $graphvizTarget $notice) -Destination $packageRoot

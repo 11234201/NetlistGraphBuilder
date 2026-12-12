@@ -12,6 +12,10 @@ import { findSearchTargetNode, resolveSearchTargetAction } from "../../src/app/s
 import { createSearchNavigationController } from "../../src/app/search_navigation_controller.js";
 import { createSelectionNavigationController } from "../../src/app/selection_navigation_controller.js";
 import { createFocusNavigationController } from "../../src/app/focus_navigation_controller.js";
+import { canZoomNetlistSelection, selectedCompareRootCell } from "../../src/app/focused_root_context.js";
+import { resolveFocusedRootTarget } from "../../src/app/focusedSelection.js";
+import { registerViewportHost } from "../../src/ui/viewport_host.js";
+import { createProcessLog } from "../../src/app/processLog.js";
 import { createHistoryController } from "../../src/app/history_controller.js";
 import { createCompareSearchNavigation } from "../../src/app/compare_search_navigation.js";
 import { renderCompareSelectionHighlights } from "../../src/app/compare_selection_highlights.js";
@@ -195,6 +199,71 @@ test("Compare counterpart highlighting separates projected Join outputs from mat
   render();
   assert.deepEqual(right.edges.filter(edge => edge.classes.has("is-selected")).map(edge => edge.dataset.edgeId), ["source"]);
   assert.equal(left.edges.some(edge => edge.classes.has("is-compare-counterpart")), false);
+});
+
+test("Split and Join are zoomable only while drawn and never become Single or Compare roots", () => {
+  for (const kind of ["join", "split"]) {
+    const adapter = { id: "bus-" + kind, kind: "wiring", gateKind: kind, label: kind, busAdapter: { nodeId: "cell:u" },
+      x: 100, y: 120, width: 40, height: 80 };
+    const graph = { moduleName: "bus_walk", nodes: [adapter], edges: [] }, fullGraph = { nodes: [], edges: [] };
+    const state = createAppState(DEFAULT_LAYOUT_POLICY);
+    Object.assign(state, { fullGraph, graph, selectedNodeId: adapter.id });
+    const changes = [], mount = {};
+    registerViewportHost(mount, { getContentBounds: () => ({ x: 0, y: 0, width: 640, height: 420 }),
+      getViewportRect: () => ({ width: 640, height: 420 }) });
+    const focus = createFocusNavigationController({ state, elements: { mount, leftMount: mount, rightMount: mount }, services: {
+      setSingleTransform: transform => changes.push([null, transform]),
+      setCompareTransform: (side, transform) => changes.push([side, transform]),
+      applyTransform() {}, applyCompareTransforms() {}, recordViewHistory() {}, setStatus() {}
+    } });
+    assert.equal(resolveFocusedRootTarget(fullGraph, adapter.id, [], "whole"), null);
+    assert.equal(canZoomNetlistSelection(state), true);
+    focus.focusSelectedCell();
+    const transform = changes[0][1];
+    assert.equal(transform.x + 120 * transform.scale, 320);
+    assert.equal(transform.y + 160 * transform.scale, 210);
+    state.graph = fullGraph;
+    assert.equal(canZoomNetlistSelection(state), false);
+    focus.focusSelectedCell();
+    Object.assign(state.compare, { active: true, selectedKind: "wiring", selectedName: adapter.id, selectedSide: "right",
+      graphs: { left: graph, right: graph }, selectionSynchronized: false });
+    assert.equal(selectedCompareRootCell(graph, state.compare), null);
+    assert.equal(canZoomNetlistSelection(state), true);
+    focus.focusSelectedCell();
+    state.compare.selectionSynchronized = true;
+    focus.focusSelectedCell();
+    state.compare.graphs.right = fullGraph;
+    assert.equal(canZoomNetlistSelection(state), false);
+    focus.focusSelectedCell();
+    assert.deepEqual(changes, [[null, transform], ["right", transform], ["left", transform], ["right", transform]]);
+  }
+});
+
+test("adapter zoom failure retains the original error and the selected side even when logging fails", () => {
+  const state = createAppState(DEFAULT_LAYOUT_POLICY), mount = {}, log = createProcessLog();
+  const error = new Error("Cannot read viewport", { cause: new Error("Detached adapter") });
+  const node = { id: "bus-join", kind: "wiring", gateKind: "join", busAdapter: { nodeId: "cell:u" } };
+  const graph = { moduleName: "bus_walk", nodes: [node], edges: [] };
+  Object.assign(state.compare, { active: true, selectedKind: "wiring", selectedName: node.id, selectedSide: "right",
+    graphs: { left: graph, right: graph }, selectionSynchronized: false });
+  registerViewportHost(mount, { getContentBounds() { throw error; } });
+  const focus = createFocusNavigationController({ state, elements: { rightMount: mount }, services: {},
+    logSelectionZoomFailure(details) {
+      assert.equal(details.error, error);
+      log.append({ level: "error", phase: "navigation", message: "Failed to zoom", details });
+      throw new Error("Sink failure");
+    } });
+  assert.throws(() => focus.focusSelectedCell(), caught => caught === error);
+  const { details } = JSON.parse(log.toJsonLines());
+  assert.equal(details.operation, "navigation.zoom-selection");
+  assert.equal(details.code, "navigation.zoom-failed");
+  assert.equal(details.nodeId, node.id);
+  assert.equal(details.moduleName, "bus_walk");
+  assert.equal(details.side, "right");
+  assert.equal(details.sessionId, "compare:right");
+  assert.match(details.error.stack, /Cannot read viewport/);
+  assert.equal(details.error.cause.message, "Detached adapter");
+  assert.equal(state.compare.selectedName, node.id);
 });
 
 test("Single zoom and history restore resolve the logical range behind a selected bus carrier", async () => {

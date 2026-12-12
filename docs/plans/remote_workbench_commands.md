@@ -201,7 +201,7 @@ adjust pin <实例> <引脚> <input|output>      单实例的引脚方向覆盖
 adjust reset-pins <实例>                      Reset pin directions
 net route <net> <on|off>                     Route net，按现有别名及侧别规则生效
 timing metric <slack|at|rt|delay|slew|all|none>   Settings → Timing，全页显示策略
-timing threshold <数值>                      全页违例阈值
+timing threshold <数值>                      全页 Slack 违例阈值，单位 ns，与 Settings → Timing 相同
 timing show <对象或引脚>                     匹配记录、最差引脚或缺失原因
 timing log-details <cell>                    Inspector → Log cell timing details（该动作可用时）
 timing badge <对象> <引脚> <指标> <on|off>   单独勾选 AT、RT、Slack、Delay 或 Slew
@@ -282,6 +282,8 @@ Netlist 跨层端点可用 `path find <文本> --cross-hierarchy` 查找。使�
 `path find` 的 `--cross-hierarchy` / `--local` 只选择本次端点搜索范围，不改写当前草稿；两种选项不能同时使用。选定端点后由 `path apply` 提交查询范围。
 
 显式传入 `--cross-hierarchy` 时，查询使用当前工作区的根，并应用草稿的开始和结束端点。直接执行 `path apply` 或点击界面中的 Apply 会保留 STA 草稿的根和有序途经点。
+
+本地跨层报告以 `reachable`、`reachabilityUnknown` 和 `visible` 分别表示连通、连通性未定和画布可见状态。返回 `distancesAvailable: false` 时，`distanceNote` 说明级数限制。`path distances` 和 `path report levels` 在该报告上返回 `DISTANCES_UNAVAILABLE`，保留原报告页。
 
 ### 3.7 AIG 对象、名称与高亮
 

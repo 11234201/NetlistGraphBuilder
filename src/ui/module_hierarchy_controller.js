@@ -2,7 +2,7 @@ import {
   filterModuleHierarchy,
   getModuleHierarchyTarget,
   renderModuleHierarchyPanel,
-  readProviderHierarchyIdentity
+  readHierarchyIdentity
 } from "./module_hierarchy_panel.js";
 
 export function createModuleHierarchyController({
@@ -59,7 +59,7 @@ export function createModuleHierarchyController({
     try {
       const source=hierarchySource;
       if(getHierarchy()!==source){render();return true;}
-      identity=readProviderHierarchyIdentity(button.dataset,"providerHierarchy");
+      identity=readHierarchyIdentity(button.dataset,"providerHierarchy");
       requests ||= new AbortController();const ticket=generation;
       const pending=source.loadChildren(identity.rootModuleName,identity.occurrencePath,{more:action==="more",signal:requests.signal});
       if(!disposed&&source===hierarchySource&&(!panel||panel.open))renderFilteredHierarchy();
@@ -76,20 +76,21 @@ export function createModuleHierarchyController({
     const moduleName = getModuleHierarchyTarget(event);
     if (!moduleName) return false;
     const link = event.target.closest?.("[data-module-hierarchy-name]");
-    const hasCanonicalPath = link?.dataset && "moduleHierarchyPath" in link.dataset;
     let navigation;
-    if(link?.dataset&&"moduleHierarchyPathJson" in link.dataset){
-      try {if(!hierarchySource||getHierarchy()!==hierarchySource){render();return false;}navigation=readProviderHierarchyIdentity(link.dataset);}
-      catch(error){report(error);return false;}
-    }else{
-    const occurrencePath = hasCanonicalPath
-      ? link.dataset.moduleHierarchyPath.split("/").filter(Boolean)
-      : link?.dataset?.moduleHierarchyId
-        ? link.dataset.moduleHierarchyId.split("/")
-      : undefined;
-    navigation = occurrencePath
-      ? { occurrencePath, rootModuleName: link?.dataset?.moduleHierarchyRoot || undefined }
-      : undefined;
+    if (link?.dataset && ("moduleHierarchyLocal" in link.dataset || "moduleHierarchyPathJson" in link.dataset)) {
+      const local = "moduleHierarchyLocal" in link.dataset;
+      try {
+        if (link.isConnected === false) return false;
+        if (local ? hierarchySource : !hierarchySource || getHierarchy() !== hierarchySource) {
+          render();
+          return false;
+        }
+        navigation = readHierarchyIdentity(link.dataset);
+      } catch (error) {
+        report(error, local ? { operation: "navigation.hierarchy", code: "hierarchy.invalid-identity",
+          targetModuleName: moduleName, retainedPreviousView: true } : {});
+        return false;
+      }
     }
     if (filterInput) filterInput.value = "";
     if (panel) panel.open = false;

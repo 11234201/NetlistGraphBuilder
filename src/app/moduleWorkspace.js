@@ -28,6 +28,36 @@ import { pinHierarchyQuery } from "./pin_hierarchy_workspace.js";
 // A cached positioned graph can outlive its canvas. Retain only a weak reference to the scene.
 const positionedScenes = new WeakMap();
 
+// Scope geometry reuse to immutable full graphs built here. An arbitrary
+// prepared graph supplied by callers still keys by its own identity.
+const timingGeometry = new WeakMap();
+
+export function registerAlignedTimingGeometry(graph, aligned, ports) {
+  const source = timingGeometry.get(graph);
+  if (source) timingGeometry.set(aligned, { source, ports });
+}
+
+function refreshCachedTiming(cached, fullGraph) {
+  if (!cached.fullGraphRef || cached.fullGraphRef === workspaceArtifactReference(fullGraph)) return cached;
+  const byId = new Map(fullGraph.nodes.filter(node => node.timing).map(node => [node.id, node.timing]));
+  const project = graph => {
+    if (!graph) return graph;
+    return { ...graph, ...(graph.timingSummary && { timingSummary: fullGraph.timingSummary }),
+      nodes: graph.nodes.map(node => {
+        if (!node.timing) return node;
+        let timing = byId.get(node.id);
+        // A projected bus displays the same worst bit as before. Its
+        // measured ID names the bus, while the annotation names that bit.
+        if (!timing && node.logicalNodeIds) {
+          const bit = node.logicalNodeIds.find(id => byId.get(id)?.instance === node.timing.instance);
+          timing = byId.get(bit);
+        }
+        return timing ? { ...node, timing } : node;
+      }) };
+  };
+  return { sourceGraph: project(cached.sourceGraph), autoGraph: project(cached.autoGraph) };
+}
+
 function workspaceScene(graph, presentationPolicy, reusable, onSceneFailure, sceneFactory) {
   try {
     if (sceneFactory) return sceneFactory(graph, { presentationPolicy });
@@ -143,7 +173,7 @@ export function buildModuleWorkspace(options) {
     ...artifactIdentity,
     stage: "positioned-auto",
     showPath: options.showPath?.enabled ? options.showPath : null,
-    fullGraph: workspaceArtifactReference(fullGraph),
+    fullGraph: timingGeometry.get(fullGraph) ?? workspaceArtifactReference(fullGraph),
     providerInstance: workspaceArtifactReference(layoutProvider),
     sourceCapability: options.providerSource?.leaseId ?? workspaceArtifactReference(getProviderModuleSource(module)),
     currentProviderRevision,
@@ -167,11 +197,12 @@ export function buildModuleWorkspace(options) {
     legacyJoinPlacement,
     layoutPolicy
   };
-  const cachedPipeline = artifactCache && autoIdentity
+  const cachedGeometry = artifactCache && autoIdentity
     ? artifactCache.get(createWorkspaceArtifactKey(autoIdentity))
     : null;
   const reuseScene = artifactCache && autoIdentity && layoutProvider?.id === DEFAULT_LAYOUT_PROVIDER_ID;
-  if (cachedPipeline) {
+  if (cachedGeometry) {
+    const cachedPipeline = refreshCachedTiming(cachedGeometry, fullGraph);
     const graph = applyWorkspaceOverrides(cachedPipeline.autoGraph, {
       legacyJoinPlacement,
       layoutPolicy,
@@ -240,6 +271,7 @@ export function buildModuleWorkspace(options) {
   }, options);
   const finalize = (result) => {
     const cached = {
+      ...(timingGeometry.has(fullGraph) && { fullGraphRef: workspaceArtifactReference(fullGraph) }),
       sourceGraph: result.diagram,
       autoGraph: withPath(result.autoGraph, result.queryResult.path)
     };
@@ -322,6 +354,14 @@ export function buildModuleFullGraph(options = {}) {
     occurrenceRootModuleName,
     occurrencePath
   });
+  if (artifactCache && identity && timing && !options.providerSource && !getProviderModuleSource(module)) {
+    // Keep every structural, scope and report dependency. Only the three
+    // display inputs are independent of measurement, placement and routing.
+    const { timingDisplayPolicy, timingBadgeChoices, timingBadgePositions, ...source } = identity;
+    timingGeometry.set(graph, createWorkspaceArtifactKey({
+      ...source, stage: "timed-geometry", timing: workspaceArtifactReference(timing)
+    }));
+  }
   if (artifactCache && key) artifactCache.put(key, graph, {
     reuseWhileReferenced, documentId: artifactIdentity.documentId,
     sessionId: artifactIdentity.sessionId

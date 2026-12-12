@@ -24,6 +24,7 @@
     "test:remote-workbench": "node tests/e2e/remote_workbench_acceptance.mjs",
     "test:workbench": "node tests/e2e/workbench-e2e.mjs",
     "test:ui-workbench": "node tests/e2e/ui-workbench-e2e.mjs",
+    "test:frontend-display": "node tests/e2e/workbench_readability_e2e.mjs && node tests/e2e/timing_display_e2e.mjs",
     "test:debug-editing-browser": "node tests/e2e/debug_editing_e2e.mjs",
     "test:signed-coordinates-browser": "node tests/e2e/signed_coordinates_e2e.mjs",
     "test:process-log": "node tests/e2e/process-log-e2e.mjs",

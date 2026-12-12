@@ -15,6 +15,18 @@ await runBrowserTest(async ({ browser, url }) => {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(() => {
+    globalThis.fanoutInspectionGraphs = new Map();
+    globalThis.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        if (String(args[0]).includes("workspace_compute_controller.js")) this.addEventListener("message", ({ data }) => {
+          const graph = data?.result?.graph;
+          if (graph) globalThis.fanoutInspectionGraphs.set(graph.moduleName, graph);
+        });
+      }
+    };
+  });
   await page.route("**/src/domains/netlist/netlist_scene.js", async route => {
     const response = await route.fetch();
     const body = (await response.text()).replace("export function createNetlistScene(", "function buildScene(");
@@ -27,8 +39,7 @@ await runBrowserTest(async ({ browser, url }) => {
   });
   await page.route("**/src/analysis/graphInspector.js", async route => {
     const response = await route.fetch();
-    const body = (await response.text()).replace("function getHubConnections(graph, node) {", `
-      function getHubConnections(graph, node) {
+    const body = (await response.text()).replace(/function getHubConnections\([^)]*\) \{/, `$&
         if (globalThis.failFanoutInspection) {
           const error = new Error("Injected fanout inspection failure", { cause: new Error("Original fanout cause") });
           error.code = "TEST_FANOUT_INSPECTION";
@@ -110,13 +121,36 @@ await runBrowserTest(async ({ browser, url }) => {
         const connections = page.locator('#selectionDetails [data-object-connections]');
         await connections.locator('[data-selection-target-id="input:s"]').waitFor();
         const peers = connections.locator('[data-inspection-list="peers:1"]');
-        assert.equal(await peers.locator('[data-selection-target-id^="bus-join:"]').count(), 20);
+        const links = peers.locator('[data-selection-target-id^="bus-join:"]');
+        const firstPage = await links.allTextContents();
+        assert.equal(firstPage.length, 20);
+        assert.equal(new Set(firstPage).size, 20);
         await peers.locator('[data-inspection-page="1"]').click();
-        assert.equal(await peers.locator('[data-selection-target-id^="bus-join:"]').count(), 5);
-        await peers.locator('[data-selection-target-id^="bus-join:"]').last().click();
-        await page.locator('#selectionDetails [data-bus-mapping="join"]').waitFor();
-        await clickHub(mountId, moduleName);
-        await assertHubSelection(mountId, moduleName);
+        const lastPage = await links.allTextContents();
+        assert.equal(lastPage.length, 5);
+        const labels = [...firstPage, ...lastPage];
+        assert.equal(new Set(labels.map(label => label.split(" · ")[0])).size, 25);
+        const labelsToCheck = !compare && backend === "svg" ? labels : [lastPage.at(-1)];
+        for (const label of labelsToCheck) {
+          assert.match(label, /^u\d+\.A · Join\./);
+          const pageIndex = firstPage.includes(label) ? 0 : 1;
+          const pageButton = peers.locator('[data-inspection-page="' + pageIndex + '"]');
+          if (await pageButton.count()) await pageButton.click();
+          const link = links.filter({ hasText: label });
+          const joinId = await link.getAttribute("data-selection-target-id");
+          await link.click();
+          const mapping = page.locator('#selectionDetails [data-bus-mapping="join"]');
+          await mapping.waitFor();
+          const receiver = mapping.locator('[data-selection-target-id^="cell:"]');
+          assert.equal(await receiver.innerText(), label.split(" · ")[0]);
+          await page.waitForFunction(({ mountId, joinId }) => {
+            const mount = document.getElementById(mountId), state = mount.__ngbViewportInspect?.();
+            return state?.backend === "canvas" ? state.selection?.nodeIds?.includes(joinId) :
+              mount.querySelector(".node.is-selected")?.dataset.nodeId === joinId;
+          }, { mountId, joinId });
+          await clickHub(mountId, moduleName);
+          await assertHubSelection(mountId, moduleName);
+        }
       }
       await setBackend(mountId, "svg");
       await assertHubSelection(mountId, moduleName);

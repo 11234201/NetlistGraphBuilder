@@ -31,7 +31,9 @@
 2. 把对象加入 Starts 和 Ends，点击 **Apply**。画布只绘制已经证实的有向路径并集，虚线分组标出实例路径。SVG 导出保留这些分组。
 3. 选中图中的叶子单元，在 Inspector 点击 **Open in module**，即可打开它所属的实例并定位该单元。按 **Alt+Left** 返回跨层路径。
 
-时序 JSON 的 `paths` 列表可在 Path 面板的 **STA critical paths** 下开启路径图。**Open path schematic** 沿报告的有序途经点约束查询。格式见 [Timing Log 规范](../design/timing_format_spec.md)。跨层报告显示连接状态与未解析边界，距离范围留空。遇到方向不明的黑盒或查询预算时，结果标记为 **Partial**，Process Log 记录 `show-path.cross-hierarchy`。路径确实不连通时显示 **No path**。
+时序 JSON 的 `paths` 列表可在 Path 面板的 **STA critical paths** 下开启路径图。**Open path schematic** 沿报告的有序途经点约束查询。格式见 [Timing Log 规范](../design/timing_format_spec.md)。遇到方向不明的黑盒或查询预算时，结果标记为 **Partial**，Process Log 记录 `show-path.cross-hierarchy`。路径确实不连通时显示 **No path**。
+
+**Starts** 和 **Ends** 分别标出符合全部途经点约束的连接。显式选择的引脚和位范围保留在端点名称中，可在详情、复制列表和导出图中区分同一实例的不同引脚。已证实的端点为 **reachable**，完整搜索排除连接后为 **unreachable**，搜索受限且无法判断时为 **unknown connection**。绘图数量受限时，已证实的连接仍可显示为 **reachable · not drawn**。跨层追踪不计算级数，报告、复制列表和导出图中的 **—** 表示无级数数据。可按名称排序，无法使用 **From this start** 或 **Object levels**。远程报告返回 `distancesAvailable: false`，级数请求返回 `DISTANCES_UNAVAILABLE`。
 
 跨层查询使用完整实例路径区分重复模块，按已证实的端口映射进入模块内部；当前模块查询则把子模块实例作为一个结构节点。两种查询的范围与级数含义不同，不能把跨层报告中的空距离当作 0 级。查询失败保留原画布；取消或被后续操作替代的查询不会提交迟到结果。
 

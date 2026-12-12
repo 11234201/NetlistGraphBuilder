@@ -26,6 +26,11 @@ export function annotateGraphTiming(graph, timing, options = {}) {
   const badgeChoices = options.badgeChoices || {};
   const badgePositions = options.badgePositions || {};
   const unit = timing.unit || "ns";
+  // Settings always use ns. The effective dataset already accounts for
+  // merged files and provider normalization, unlike the source binding.
+  const badgePolicy = unit === "ps"
+    ? { ...policy, threshold: Number((policy.threshold * 1000).toPrecision(15)) }
+    : policy;
   const stage = timing.stage || "post_map";
 
   const targetModuleName = graph.timingModuleName || graph.moduleName;
@@ -106,7 +111,7 @@ export function annotateGraphTiming(graph, timing, options = {}) {
         netTopology,
         netTiming,
         cellPinGroups,
-        portTimingByNodeId, diagnostics
+        portTimingByNodeId, diagnostics, unit
       );
       if (match) recordMatch(match, record);
       else diagnostics.unmatched(record, candidates);
@@ -135,7 +140,7 @@ export function annotateGraphTiming(graph, timing, options = {}) {
       netTopology,
       netTiming,
       cellPinGroups,
-      portTimingByNodeId, diagnostics
+      portTimingByNodeId, diagnostics, unit
     );
     if (netMatch) {
       recordMatch(netMatch, record);
@@ -184,7 +189,7 @@ export function annotateGraphTiming(graph, timing, options = {}) {
           Object.hasOwn(badgeChoices, instance) ? badgeChoices[instance] : undefined,
           Object.hasOwn(badgePositions, instance) ? badgePositions[instance] : undefined,
           node,
-          policy
+          badgePolicy
         )
       };
     }
@@ -201,7 +206,7 @@ export function annotateGraphTiming(graph, timing, options = {}) {
           Object.hasOwn(badgeChoices, instance) ? badgeChoices[instance] : undefined,
           Object.hasOwn(badgePositions, instance) ? badgePositions[instance] : undefined,
           node,
-          policy
+          badgePolicy
         )
       };
     }

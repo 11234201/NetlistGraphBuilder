@@ -451,14 +451,17 @@ async function shellBrowserEvidence(browser,providerUrl,providerToken,providerPr
     await dialog.locator('[data-snapshot-revision="right"]').selectOption("6");
     await dialog.locator("[data-snapshot-module]").fill("adapter_top");
     await dialog.locator("[data-snapshot-root]").fill("adapter_top");
+    await dialog.locator("[data-snapshot-advanced] summary").click();
     await dialog.locator("[data-snapshot-occurrence]").fill("[]");
     await dialog.locator("[data-snapshot-compare]").click();
     await page.waitForFunction(()=>document.querySelector("[data-snapshot-status]")?.textContent==="Snapshot pair ready",{},{timeout:20000});
+    await page.locator("#toggleMappingButton").click();
     const source=page.locator("[data-mapping-source]");await source.waitFor({state:"visible"});
     assert.match(await source.textContent(),/Provider Mapping/);
     const restructured=page.locator('[data-mapping-kind="restructured"] [data-mapping-group]');
     const restructuredGroups=await restructured.count();assert.ok(restructuredGroups>0);
     assert.equal(await page.locator("[data-slack-delta]").count(),0,"Yosys does not invent an STA comparison");
+    await page.locator("#closeMappingButton").click();
     const recordsBefore=providerRecords.events.length;
     await page.locator('#leftSchematicMount [data-node-id="cell:u_left"] .node-shape').first().click();
     const stale=await providerRecords.wait(record=>record.event==="control.failed"&&String(record.id).startsWith("shell-selection-")&&

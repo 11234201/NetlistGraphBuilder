@@ -72,6 +72,25 @@ test("explicit pins, one-sided queries and ordered checkpoints have directional 
   })).path.status, "no-path");
 });
 
+test("cross-hierarchy reports retain explicit terminals even when several end at one displayed cell", async () => {
+  const design = parseVerilog(source);
+  const ends = ["A", "Z", "missing", undefined].map(terminal => pin("gate0", terminal, "leaf", right));
+  const { path } = await query(design, [port("a")], ends);
+  const rows = new Map(path.ends.map(row => [row.objectRef.terminalId, row]));
+  const cell = "top/u_right/u_mid/u_leaf/gate0";
+  assert.equal(rows.size, 4);
+  assert.equal(rows.get("A").displayId, rows.get("Z").displayId);
+  assert.ok(rows.get("A").displayId);
+  for (const terminal of ["A", "Z", "missing"]) {
+    assert.equal(rows.get(terminal).name, cell + "/" + terminal);
+    assert.equal(rows.get(terminal).label, cell + "/" + terminal);
+  }
+  assert.equal(rows.get(undefined).label, cell);
+  assert.equal(rows.get("missing").reachabilityUnknown, true);
+  const clipped = await query(design, [port("a")], ends.slice(0, 2), { limits: { maximumVisibleNodes: 1 } });
+  assert.deepEqual(clipped.path.ends.map(row => row.label).sort(), [cell + "/A", cell + "/Z"]);
+});
+
 test("the ordered report counts endpoints only on the correct side of all checkpoints", async () => {
   const design = parseVerilog(`module top(input a, output y);
     wire n1,n2;
@@ -86,6 +105,10 @@ test("the ordered report counts endpoints only on the correct side of all checkp
   const rows = side => Object.fromEntries(result.path[side].map(row => [row.objectRef.localId, row.reachable]));
   assert.deepEqual(rows("starts"), { a: true, last: false });
   assert.deepEqual(rows("ends"), { first: false, y: true });
+  for (const row of [...result.path.starts, ...result.path.ends]) {
+    assert.ok(result.path.nodeIds.has(row.displayId), "the endpoint is drawn even when only visited mid-path");
+    assert.equal(row.reachabilityUnknown, false);
+  }
 });
 
 test("ascending formal indices and concatenated actual slices match only their positional lanes", async () => {
@@ -102,6 +125,8 @@ endmodule`);
   const select = (localId, bit) => ({ ref: port(localId), signalSpan: { signalId: facts.getSignalId(localId), left: bit, right: bit } });
   const result = await query(design, [select("a", 0)], [select("y", 1)], { templates });
   assert.equal(result.path.status, "complete");
+  assert.equal(result.path.starts[0].label, "top/a[0]");
+  assert.equal(result.path.ends[0].label, "top/y[1]");
   assert.deepEqual(leaves(result).map(node => node.objectRef.localId), ["hi"]);
   const wrongBit = await query(design, [select("a", 0)], [select("y", 0)], { templates });
   assert.equal(wrongBit.path.status, "no-path");
@@ -117,9 +142,11 @@ test("a terminal's explicit signal range can select a resolved lane without warn
   const select = (left, right) => ({ ref: pin("u_lane", "a", "top"),
     signalSpan: { signalId: facts.getSignalId("a"), left, right } });
   const result = await query(design, [select(0, 0)], [port("y[0]")], { templates });
+  assert.equal(result.path.starts[0].label, "top/u_lane/a[0]");
   assert.equal(result.path.status, "complete", JSON.stringify(result.path.boundaryDiagnostics));
   assert.equal(result.path.boundaryDiagnosticCount, 0);
   const partial = await query(design, [select(2, 0)], [port("y[0]")], { templates });
+  assert.equal(partial.path.starts[0].label, "top/u_lane/a[2:0]");
   assert.equal(partial.path.status, "partial");
   assert.ok(partial.path.reasons.includes("unresolved-signal-range"));
 });
@@ -147,6 +174,11 @@ test("unrelated inputs return a clean no-path and budget warnings are bounded", 
   const noPath = await query(design, [pin("gate0", "Z", "leaf", right)], [port("yl")], { templates });
   assert.equal(noPath.path.status, "no-path");
   assert.deepEqual(noPath.path.reasons, []);
+  assert.equal(noPath.path.distancesAvailable, false);
+  for (const row of [...noPath.path.starts, ...noPath.path.ends]) {
+    assert.equal(row.reachable, false);
+    assert.equal(row.reachabilityUnknown, false);
+  }
   const depth = await query(design, [port("a")], [port("yr")], { templates, limits: { maximumCrossedLevels: 5 } });
   assert.equal(depth.path.status, "partial");
   assert.deepEqual(depth.visibleGraph.edges, []);
@@ -154,9 +186,33 @@ test("unrelated inputs return a clean no-path and budget warnings are bounded", 
   const nodeLimit = await query(design, [port("a")], [port("yr")], { templates, limits: { maximumVisibleNodes: 3 } });
   assert.equal(nodeLimit.visibleGraph.nodes.length, 3);
   assert.ok(nodeLimit.path.reasons.includes("visible-node-limit"));
+  const clipped = await query(design, [port("a"), pin("gate0", "Z", "leaf", right)], [port("yl")],
+    { templates, limits: { maximumVisibleNodes: 1 } });
+  assert.equal(clipped.path.status, "partial");
+  assert.equal(clipped.path.ends[0].displayId, undefined);
+  assert.equal(clipped.path.ends[0].reachable, true);
+  for (const row of clipped.path.starts) {
+    assert.equal(row.distancesAvailable, false);
+    assert.equal(row.reachable, row.objectRef.localId === "a");
+    assert.equal(row.reachabilityUnknown, false, "display limits do not invalidate search evidence");
+  }
   const stateLimit = await query(design, [port("a")], [port("yr")], { templates, limits: { maximumVisitedStates: 6 } });
   assert.equal(stateLimit.path.work.visitedStates, 6);
   assert.ok(stateLimit.path.reasons.includes("visited-state-limit"));
+  for (const { path } of [depth, stateLimit]) {
+    for (const row of [...path.starts, ...path.ends]) {
+      assert.equal(row.reachable, false);
+      assert.equal(row.reachabilityUnknown, true);
+    }
+  }
+  // The walks have met, but neither has reached the opposite endpoint.
+  const meeting = await query(design, [port("a")], [port("yl")], { templates, limits: { maximumVisitedStates: 33 } });
+  assert.deepEqual(meeting.path.reasons, ["visited-state-limit"]);
+  for (const row of [...meeting.path.starts, ...meeting.path.ends]) {
+    assert.equal(row.displayId, undefined);
+    assert.equal(row.reachable, true);
+    assert.equal(row.reachabilityUnknown, false);
+  }
   for (const result of [depth, nodeLimit, stateLimit]) {
     assert.equal(result.path.code, "show-path.budget-truncated");
     assert.equal(result.path.operation, "show-path.cross-hierarchy");
@@ -186,6 +242,7 @@ test("blackboxes, unverified port connections and directed cycles never invent p
     endmodule`);
   const cyclic = await query(loop, [port("a")], [port("y")]);
   assert.equal(cyclic.path.status, "partial");
+  assert.ok(cyclic.path.starts[0].reachable && cyclic.path.ends[0].reachable);
   assert.ok(cyclic.path.reasons.includes("combinational-cycle"), JSON.stringify(cyclic.path.boundaryDiagnostics));
   assert.equal(leaves(cyclic).length, 2);
 });

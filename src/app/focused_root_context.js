@@ -10,15 +10,30 @@ export function selectedFocusedRootNet(graph, name) {
   return name && !findGraphSyntheticBusTrunk(graph, name) ? name : null;
 }
 
-export function canZoomNetlistSelection({ compare, fullGraph, graph, selectedNet, selectedNodeId }) {
-  if (compare.active) {
-    return Boolean(compare.selectedName) && ["cell", "expression", "net", "port", "cross-path"].includes(compare.selectedKind);
+// A projected wiring node has geometry but no entry in the source graph.
+// Its zoom capability expires together with the projection.
+export function isBusAdapter(node) {
+  return node?.kind === "wiring" && Boolean(node.busAdapter);
+}
+
+export function canZoomCompareSelection(compare) {
+  if (!compare.selectedName) return false;
+  if (compare.selectedKind === "wiring") {
+    const graph = compare.graphs?.[compare.selectedSide || "left"];
+    return isBusAdapter(findCompareNode(graph, "wiring", compare.selectedName));
   }
+  return ["cell", "expression", "net", "port", "cross-path"].includes(compare.selectedKind);
+}
+
+export function canZoomNetlistSelection({ compare, fullGraph, graph, selectedNet, selectedNodeId }) {
+  if (compare.active) return canZoomCompareSelection(compare);
   if (selectedNet) return true;
+  if (!selectedNodeId) return false;
   if (graph?.view?.mode === "cross-hierarchy-path") {
     return graph.nodes.some(node => node.id === selectedNodeId && node.objectRef);
   }
-  return Boolean(fullGraph?.nodes.some(node => node.id === selectedNodeId && node.kind === "cell"));
+  return Boolean(fullGraph?.nodes.some(node => node.id === selectedNodeId && node.kind === "cell") ||
+    graph?.nodes.some(node => node.id === selectedNodeId && isBusAdapter(node)));
 }
 
 export function resolveFocusedRootContext(state, requestedSide) {

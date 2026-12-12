@@ -44,6 +44,10 @@ test("Show Path Worker resolves current and cross-hierarchy endpoints and reuses
   assert.deepEqual(messages.at(-1).source, {});
   const noDistance = { ...owner, path: { fromStart: () => new Map() } };
   assert.deepEqual(await runtime.request(noDistance, { kind: "distances", id }), new Map());
+  const unavailable = { ...owner, path: { distancesAvailable: false } };
+  const count = messages.length;
+  await assert.rejects(runtime.request(unavailable, { kind: "distances", id }), { code: "DISTANCES_UNAVAILABLE" });
+  assert.equal(messages.length, count, "never reuse a local reader for a cross-hierarchy report");
   await assert.rejects(query({ kind: "resolve", names: ["missing"] }), error => {
     assert.equal(error.code, "ENDPOINT_NOT_FOUND");
     assert.match(error.stack, /resolvePathEndpoint/);

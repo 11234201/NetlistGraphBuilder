@@ -27,7 +27,7 @@ export function renderAigInspector(workspace, options = {}) {
   const selected = context?.query.getObject(options.selectedId);
   const tab = ["analysis", "source"].includes(options.tab) ? options.tab : "connections";
   const tabs = renderTabs("inspector", [["connections", "Connections"], ["analysis", "Analysis"], ["source", "Source"]], tab);
-  if (!selected) return `${tabs}<p class="details-empty">Select an object in the canvas or Navigator.</p>`;
+  if (!selected) return `${tabs}<p class="details-empty">Select an object, or press / to search by ID or mapped name.</p>`;
   const isEdge = context.query.edgeById.has(selected.id);
   const name = isEdge ? edgeLabel(selected, context) : selected.label;
   const type = isEdge ? "Logical edge" : kindLabel(selected.kind);
@@ -39,12 +39,11 @@ export function renderAigInspector(workspace, options = {}) {
       ...(mapping ? [[mapping.conflict ? "Conflicting mapped name" : selected.primaryNameMapping ? "Mapped name" : "Mapped alias", mapping.name],
         ["BLIF signal", mapping.signalId], ["Mapping polarity", mapping.inverted ? "Inverted" : "Positive"]] : []),
       ...(generatedFor ? [["Generated for .names", generatedFor]] : [])])}</dl>
-    <button type="button" class="mini-button" data-aig-zoom="${escapeAttr(selected.id)}">Zoom to selection</button>
   </header>`;
   const content = tab === "analysis" ? renderAnalysis(workspace, selected, isEdge, options)
     : tab === "source" ? renderSource(selected, isEdge, options)
       : renderConnections(workspace, selected, isEdge, options);
-  return `${header}${tabs}<section data-aig-inspector-content="${tab}">${content}</section>`;
+  return `<div class="aig-inspector-context">${header}${tabs}</div><section data-aig-inspector-content="${tab}">${content}</section>`;
 }
 
 export function revealAigNavigatorSelection(workspace, options, selectedId, fanoutThreshold = options?.fanoutThreshold) {
@@ -197,12 +196,12 @@ function renderConnections(workspace, object, isEdge, options) {
   for (let index = start; index < end; index += 1) {
     const isIncoming = index < incoming.length;
     const edge = query.edgeById.get(isIncoming ? incoming[index] : outgoing[index - incoming.length]);
-    rows += `<tr><td>${isIncoming ? "Fanin" : "Fanout"}</td><td>${nodeButton(query.nodeById.get(edge.source), query)} → ${nodeButton(query.nodeById.get(edge.target), query)}${outsideScope(workspace.visibleEdgeIds, edge.id, workspace.path?.edgeIds)}</td>
-      <td><button type="button" class="selection-link" data-aig-select="${escapeAttr(edge.id)}">Slot ${escapeHtml(edge.slot)}</button></td>
-      <td>${edge.inverted ? "Inverted" : "Positive"}</td><td>${query.criticalEdges.has(edge.id) ? "Critical" : "—"}</td></tr>`;
+    rows += `<tr><td>${isIncoming ? "Fanin" : "Fanout"}</td><td>${nodeButton(query.nodeById.get(edge.source), query)} → ${nodeButton(query.nodeById.get(edge.target), query)}${outsideScope(workspace.visibleEdgeIds, edge.id, workspace.path?.edgeIds)}
+      <div class="aig-connection-meta"><button type="button" class="selection-link" data-aig-select="${escapeAttr(edge.id)}">Slot ${escapeHtml(edge.slot)}</button>
+      <span>${edge.inverted ? "Inverted" : "Positive"}</span>${query.criticalEdges.has(edge.id) ? "<strong>Critical</strong>" : ""}</div></td></tr>`;
   }
   return `<p>${incoming.length} fanin references · ${outgoing.length} fanout references</p>${count
-    ? `<div class="connection-table-wrap" tabindex="0" role="region" aria-label="AIG connections"><table class="connection-table"><thead><tr><th>Direction</th><th>Endpoints</th><th>Input slot</th><th>Polarity</th><th>Path</th></tr></thead><tbody>${rows}</tbody></table></div>${renderPager(count, page, "inspector")}`
+    ? `<div class="connection-table-wrap" tabindex="0" role="region" aria-label="AIG connections"><table class="connection-table aig-connections"><thead><tr><th>Direction</th><th>Endpoints</th></tr></thead><tbody>${rows}</tbody></table></div>${renderPager(count, page, "inspector")}`
     : '<p class="details-empty">No connections.</p>'}`;
 }
 

@@ -187,7 +187,7 @@ export function createPathReportView({ host, report, button, onFailure, onLocate
         }
         const previousScroll = list?.scrollTop || 0;
         if (changedScope || changedPath || changedSection) {
-          filter = ""; sort = defaultPathReportSort(next.section); selectedId = null;
+          filter = ""; sort = defaultPathReportSort(next.section, next.current.path); selectedId = null;
         }
         cancelFrame(); state = next;
         // Cache the collection independently of DOM repaint and workspace selection.

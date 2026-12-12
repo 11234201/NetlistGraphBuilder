@@ -36,8 +36,8 @@ function containsPrimitivePaint(bounds, primitive) {
       : String(a.class).includes("node-label") ? 11 : String(a.class).includes("pin-label") ||
         String(a.class).includes("timing-badge") || String(a.class).includes("bus-tap-label") ? 9 : 8;
     const font = Number(a.style?.match(/font-size:\s*([\d.]+)px/)?.[1] ?? a["font-size"] ?? nominal);
-    const text = (value, x, y) => {
-      const width = a.textLength ?? String(value).length * font;
+    const text = (value, x, y, textLength = a.textLength) => {
+      const width = textLength ?? String(value).length * font;
       const left = a["text-anchor"] === "end" ? x - width : a["text-anchor"] === "middle" ? x - width / 2 : x;
       const central = a["dominant-baseline"] === "central";
       contains(bounds, { x: left - 1.5, y: y - font * (central ? 0.85 : 1.3) - 1.5,
@@ -47,7 +47,7 @@ function containsPrimitivePaint(bounds, primitive) {
     for (const child of primitive.children) {
       if (child.tag === "tspan") {
         baseline += Number(child.attributes.dy || 0);
-        text(child.children.map(item => item.value || "").join(""), Number(child.attributes.x ?? a.x), baseline);
+        text(child.children.map(item => item.value || "").join(""), Number(child.attributes.x ?? a.x), baseline, child.attributes.textLength);
       } else if (child.type === "text") text(child.value, Number(a.x), baseline);
     }
     return;

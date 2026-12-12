@@ -3,7 +3,43 @@ import test from "node:test";
 import { createModuleHierarchyController } from "../../src/ui/module_hierarchy_controller.js";
 import { buildModuleHierarchy } from "../../src/domains/netlist/module_hierarchy.js";
 import { createProviderHierarchy } from "../../src/application/provider_hierarchy.js";
-import { renderModuleHierarchyPanel, readProviderHierarchyIdentity } from "../../src/ui/module_hierarchy_panel.js";
+import { renderModuleHierarchyPanel, readHierarchyIdentity } from "../../src/ui/module_hierarchy_panel.js";
+
+function localIdentity(path) {
+  return { moduleHierarchyLocal: "", moduleHierarchyPathJson: JSON.stringify(path), moduleHierarchyRootJson: '"top"' };
+}
+
+test("local occurrences distinguish one escaped slash segment from two nested segments", () => {
+  const design = { modules: [
+    { name: "top", cells: [{ instance: "u/0", type: "leaf" }, { instance: "u", type: "mid" }] },
+    { name: "mid", cells: [{ instance: "0", type: "leaf" }] }, { name: "leaf", cells: [] }
+  ] };
+  const navigated = [], errors = [], container = { innerHTML: "", addEventListener() {} };
+  let context = { rootModuleName: "top", occurrencePath: ["u/0"] };
+  const controller = createModuleHierarchyController({
+    container, getHierarchy: () => buildModuleHierarchy(design), getCurrentModuleName: () => "leaf",
+    getCurrentOccurrenceContext: () => context, navigate: (name, next) => { context = next; navigated.push([name, next]); },
+    reportFailure(error, details) { errors.push({ error, details }); }
+  });
+  const click = identity => controller.handleClick({ target: { closest: () => ({ dataset: {
+    moduleHierarchyName: "leaf", moduleHierarchyPath: "u/0", ...identity
+  } }) } });
+  controller.render();
+  assert.match(container.innerHTML, /data-module-hierarchy-path-json="\[&quot;u\/0&quot;\]"[^>]*aria-current="page"/);
+  assert.match(container.innerHTML, /data-module-hierarchy-path-json="\[&quot;u&quot;,&quot;0&quot;\]"/);
+  assert.equal(click(localIdentity(["u/0"])), false);
+  assert.equal(click(localIdentity(["u", "0"])), true);
+  assert.equal(click(localIdentity(["u/0"])), true);
+  assert.deepEqual(navigated.map(([, next]) => next.occurrencePath), [["u", "0"], ["u/0"]]);
+  assert.equal(click({ ...localIdentity([]), moduleHierarchyPathJson: "broken" }), false);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].details.operation, "navigation.hierarchy");
+  assert.equal(errors[0].details.code, "hierarchy.invalid-identity");
+  assert.equal(errors[0].details.targetModuleName, "leaf");
+  assert.equal(errors[0].details.retainedPreviousView, true);
+  assert.ok(errors[0].error instanceof SyntaxError);
+  assert.equal(navigated.length, 2);
+});
 
 test("module hierarchy controller renders and navigates through restricted ports", () => {
   let clickHandler;
@@ -142,8 +178,7 @@ test("module hierarchy navigation forwards canonical occurrence context", () => 
   assert.equal(clickHandler({ target: {
     closest: () => ({ dataset: {
       moduleHierarchyName: "child",
-      moduleHierarchyPath: "u_child/u_leaf",
-      moduleHierarchyRoot: "top"
+      ...localIdentity(["u_child", "u_leaf"])
     } })
   } }), true);
   assert.deepEqual(navigated, [["child", {
@@ -172,8 +207,7 @@ test("module hierarchy root navigation preserves an explicit empty occurrence pa
     closest: () => ({ dataset: {
       moduleHierarchyName: "top",
       moduleHierarchyId: "top",
-      moduleHierarchyPath: "",
-      moduleHierarchyRoot: "top"
+      ...localIdentity([])
     } })
   } }), true);
   assert.deepEqual(navigated, [["top", { occurrencePath: [], rootModuleName: "top" }]]);
@@ -199,8 +233,7 @@ test("module hierarchy root click is a no-op when that root is already current",
     closest: () => ({ dataset: {
       moduleHierarchyName: "top",
       moduleHierarchyId: "top",
-      moduleHierarchyPath: "",
-      moduleHierarchyRoot: "top"
+      ...localIdentity([])
     } })
   } }), false);
   assert.deepEqual(navigated, []);
@@ -225,8 +258,7 @@ test("module hierarchy can choose another occurrence of the current module", () 
   assert.equal(clickHandler({ target: {
     closest: () => ({ dataset: {
       moduleHierarchyName: "child",
-      moduleHierarchyPath: "u1",
-      moduleHierarchyRoot: "top"
+      ...localIdentity(["u1"])
     } })
   } }), true);
   assert.deepEqual(navigated, [["child", {
@@ -316,6 +348,6 @@ test("Provider hierarchy renderer escapes labels and uses JSON identity data for
     modules:[],client:{request(){throw Error("not requested");}}});
   const html=renderModuleHierarchyPanel(source.read(),null);
   assert.match(html,/data-provider-hierarchy-root-json=/);assert.match(html,/&lt;/);assert.match(html,/&quot;/);assert.doesNotMatch(html,/<script/);
-  const path=['u/<"/x'];assert.deepEqual(readProviderHierarchyIdentity({providerHierarchyRootJson:JSON.stringify('top<"/'),providerHierarchyPathJson:JSON.stringify(path)},"providerHierarchy"),
+  const path=['u/<"/x'];assert.deepEqual(readHierarchyIdentity({providerHierarchyRootJson:JSON.stringify('top<"/'),providerHierarchyPathJson:JSON.stringify(path)},"providerHierarchy"),
     {rootModuleName:'top<"/',occurrencePath:path});source.dispose();
 });

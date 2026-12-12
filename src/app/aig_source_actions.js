@@ -72,12 +72,20 @@ export function createAigSourceActions({ windowTarget, storage, collection, open
       levelTarget: () => isActive() ? collection.active() : null,
       openAigText(text, { label, request, append, presentationPolicy, deferLayout, levelFile, onFailureContext = () => {} }) {
         const input = { text, name: label, ...(levelFile ? { levelFile } : {}) };
-        if (append) return addGraphs([input], request).catch((error) => {
-          if (levelFile && error.name !== "AbortError") forwardInputFailure(onFailureContext, aigLevelFailureDetails(input, error));
-          throw error;
-        });
         const focus = deferLayout === undefined ? undefined : { viewMode: deferLayout ? "search-first" : "whole" };
-        return open("aig", input, { presentationPolicy, focus }, beginImport(request), onFailureContext);
+        const view = { presentationPolicy, focus };
+        if (append) {
+          const graphId = collection.active();
+          return addGraphs([input], request, view).catch((error) => {
+            if (error?.name !== "AbortError" && request?.isCurrent?.() !== false) {
+              forwardInputFailure(onFailureContext, levelFile ? aigLevelFailureDetails(input, error)
+                : { operation: "aig.collection.add", domainId: "aig", graphId,
+                    fileName: label, viewMode: focus?.viewMode, retainedPreviousView: isActive() });
+            }
+            throw error;
+          });
+        }
+        return open("aig", input, view, beginImport(request), onFailureContext);
       },
       async loadLevelText(text, { label, request, levelTarget, onFailureContext = () => {} }) {
         const graphId = isActive() && readSource() ? collection.active() : null;

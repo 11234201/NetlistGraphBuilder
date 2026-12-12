@@ -53,14 +53,14 @@ export async function queryCrossHierarchyPath(design, {
     const records = [];
     for (const endpoint of group) {
       const record = { endpoint, key: endpointKey(endpoint), states: new Map() };
+      records.push(record);
+      if (budget.exhausted) continue;
       for (const candidate of connection.endpointStates(endpoint, side)) {
         await checkpoint();
         if (candidate.issue) diagnostics.add(candidate.issue, candidate.state, endpoint.ref);
         else record.states.set(candidate.state.id, candidate.state);
         if (budget.exhausted) break;
       }
-      records.push(record);
-      if (budget.exhausted) break;
     }
     return records;
   };
@@ -85,11 +85,12 @@ export async function queryCrossHierarchyPath(design, {
   }
   signal?.throwIfAborted();
   if (budget.exhausted) diagnostics.add(budget.exhausted);
-  const { members, arcs, ordered, proof } = intersectWalks(
-    starts.length ? forward : null, ends.length ? backward : null, limits.maximumCrossedLevels);
+  const { members, arcs, ordered, proof, connected } = intersectWalks(
+    starts.length ? forward : null, ends.length ? backward : null, limits.maximumCrossedLevels, through.length);
+  const searchIncomplete = diagnostics.hasBoundary;
   if (hasCycle(members, arcs)) diagnostics.add("combinational-cycle");
   const projected = projectCrossHierarchyPath({ documentId, rootModuleName, members, arcs, ordered, proof,
-    startRecords, endRecords, endPhase: through.length, maximumVisibleNodes: limits.maximumVisibleNodes });
+    startRecords, endRecords, connected, searchIncomplete, maximumVisibleNodes: limits.maximumVisibleNodes });
   if (projected.truncated) diagnostics.add("visible-node-limit");
   const report = diagnostics.finish();
   const path = {
@@ -172,7 +173,8 @@ function createWalk(records, forward, phaseCount, checkpoints, connection, budge
   const keyOf = (state, phase) => JSON.stringify([state.id, phase]);
   function admit(state, phase, crossings, hops, previous) {
     const key = keyOf(state, phase);
-    const entry = { key, state, phase, crossings, hops, previous };
+    const entry = { key, state, phase, crossings, hops, previous,
+      endpointId: previous ? reached.get(previous).endpointId : state.id };
     const existing = reached.get(key);
     if (existing && orderSearch(entry, existing) >= 0) return existing;
     if (!existing && !budget.visit()) return null;
@@ -219,12 +221,20 @@ function createWalk(records, forward, phaseCount, checkpoints, connection, budge
   return { reached, arcs, walk };
 }
 
-function intersectWalks(forward, backward, maximumCrossedLevels) {
+function intersectWalks(forward, backward, maximumCrossedLevels, endPhase) {
   const primary = forward || backward, members = new Map(), arcs = new Map();
+  const connected = { starts: new Set(), ends: new Set() };
   for (const [key, entry] of primary.reached) {
     const reverse = forward && backward && backward.reached.get(key);
     if (forward && backward && (!reverse || entry.crossings + reverse.crossings > maximumCrossedLevels)) continue;
     members.set(key, entry);
+    // At a budget stop the two walks may have met without reaching the
+    // opposite seeds. Each meeting proves both origins. Other endpoints
+    // qualify only on the correct side of the ordered checkpoints.
+    if (forward) connected.starts.add(entry.endpointId);
+    if (backward) connected.ends.add((reverse || entry).endpointId);
+    if (entry.phase === 0) connected.starts.add(entry.state.id);
+    if (entry.phase === endPhase) connected.ends.add(entry.state.id);
   }
   for (const walk of [forward, backward]) for (const [key, arc] of walk?.arcs || []) {
     if (!members.has(arc.source) || !members.has(arc.target)) continue;
@@ -244,7 +254,7 @@ function intersectWalks(forward, backward, maximumCrossedLevels) {
       for (let entry = walk.reached.get(meeting); entry; entry = walk.reached.get(entry.previous)) proof.add(entry.key);
     }
   }
-  return { members, arcs, ordered, proof };
+  return { members, arcs, ordered, proof, connected };
 }
 
 function hasCycle(members, arcs) {
@@ -290,6 +300,7 @@ const reasons = {
 function createDiagnostics(documentId, rootModuleName) {
   const codes = new Set(), seen = new Set(), boundaryDiagnostics = [];
   return {
+    get hasBoundary() { return codes.size > 0; },
     add(code, state, origin) {
       codes.add(code);
       const detail = state ? describeCrossHierarchyState(state, documentId, rootModuleName) : { objectRef: origin };

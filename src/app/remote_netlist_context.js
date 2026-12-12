@@ -20,7 +20,8 @@ export function createRemoteNetlistContext(state, sessions, { search, applyTimin
     if (error?.name === "AbortError" || error?.code === "CANCELLED" || wasProviderRequestReported(error)) return;
     let scope = { documentId: state.document?.documentId, sourceRevision: state.document?.sourceRevision };
     try { scope = view(); } catch { /* Preserve the original hierarchy failure even if its context query fails. */ }
-    try { logProcess?.("error", "navigation", "Could not update live hierarchy", {
+    const message = details.operation === "navigation.hierarchy" ? "Could not open hierarchy occurrence" : "Could not update live hierarchy";
+    try { logProcess?.("error", "navigation", message, {
       operation: "provider.hierarchy.ui", code: "provider.hierarchy-ui-failed", ...scope, documentRevision: scope.sourceRevision, ...details, error }, { onlyIfUnreported: true }); }
     catch { /* Diagnostics cannot interrupt navigation. */ }
   }

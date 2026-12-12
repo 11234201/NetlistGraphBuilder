@@ -10,7 +10,10 @@ export function createCompareRemotePort({ state, elements, services, enterCompar
     clearTiming: clearCompareSideTiming,
     changeOutput: (event, depth) => services.runViewHistoryTransaction({ label: "Compare output" },
       () => handleCompareOutputChange(event, depth)),
-    setSide: side => services.compareViewSessions.setActiveSide(side),
+    setSide(side) {
+      services.compareViewSessions.setActiveSide(side);
+      services.updateViewControls();
+    },
     summary: () => state.compare.analysis,
     read: () => ({
       active: state.compare.active, applied: { A: state.compare.leftModuleName, B: state.compare.rightModuleName },

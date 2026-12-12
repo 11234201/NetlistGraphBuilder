@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createAigCollectionFileInput } from "../../src/app/aig_source_actions.js";
+import { createAigCollectionFileInput, createAigSourceActions } from "../../src/app/aig_source_actions.js";
+import { createAigCollection } from "../../src/app/aig_collection.js";
 import { createImportRequests } from "../../src/application/import_requests.js";
 import { createDomainWorkspaceDiagnostics } from "../../src/app/domain_workspace_diagnostics.js";
 import { createProcessLog } from "../../src/app/processLog.js";
@@ -27,6 +28,52 @@ function fixture({ addGraphs, logProcess } = {}) {
   return { handle, requests, log, statuses, originals, added,
     replaceWorkspace: id => { active = workspace(id); }, cancel: () => lastRequest.cancel() };
 }
+
+test("pasted AIGs retain their own initial view when activated immediately or later", async () => {
+  const requests = createImportRequests(), activated = [];
+  const collection = createAigCollection({
+    validate: () => "blif", render() {},
+    activate(source, view, request) {
+      activated.push(view);
+      collection.commit(source, view.graphId, request);
+    }
+  });
+  const { imports } = createAigSourceActions({ collection, addGraphs: collection.add });
+  const append = (label, deferLayout, presentationPolicy) => imports.openAigText("sample", {
+    label, append: true, request: requests.begin(), deferLayout, presentationPolicy
+  });
+  await append("first.blif", true);
+  const policy = { viewStyle: "standard" };
+  await append("next.blif", false, policy);
+  assert.equal(activated.length, 1);
+  assert.equal(activated[0].focus.viewMode, "search-first");
+  await collection.switchTo("next.blif", requests.begin());
+  assert.equal(activated[1].focus.viewMode, "whole");
+  assert.deepEqual(activated[1].presentationPolicy, policy);
+  await collection.switchTo("first.blif", requests.begin());
+  assert.equal(activated[2].focus.viewMode, "search-first");
+});
+
+test("failed AIG paste describes the owning graph once and ignores cancelled or superseded failures", async () => {
+  const requests = createImportRequests(), contexts = [];
+  const error = new Error("invalid BLIF");
+  const collection = createAigCollection({ validate() { throw error; }, render() {} });
+  collection.commit({ name: "original.blif", text: "original" });
+  const graphId = collection.active();
+  const { imports } = createAigSourceActions({ collection, addGraphs: collection.add, isActive: () => true });
+  for (const stage of ["current", "cancelled", "superseded"]) {
+    const request = requests.begin();
+    const pending = imports.openAigText("invalid", { label: "bad.blif", append: true, request,
+      deferLayout: true, onFailureContext: context => { contexts.push(context); throw new Error("diagnostic failed"); } });
+    if (stage === "cancelled") request.cancel();
+    if (stage === "superseded") requests.begin();
+    await assert.rejects(pending, caught => caught === error);
+    assert.equal(collection.active(), graphId);
+    assert.equal(collection.list().length, 1);
+  }
+  assert.deepEqual(contexts, [{ operation: "aig.collection.add", domainId: "aig", graphId,
+    fileName: "bad.blif", viewMode: "search-first", retainedPreviousView: true }]);
+});
 
 test("obsolete or cancelled Add AIG read failures do not replace the current status or log ownership", async () => {
   for (const cancel of [false, true]) {

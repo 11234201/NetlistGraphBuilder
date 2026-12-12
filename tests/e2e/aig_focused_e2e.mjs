@@ -75,11 +75,18 @@ await runBrowserTest(async ({ browser, url }) => {
     await waitRoots(2);
     assert.ok((await archive()).focus.focusedRootNodeIds.includes(firstRoot), "rapid roots additions compose");
     await page.locator("#searchInput").fill("");
-    await page.evaluate(() => {
-      document.querySelector("#faninDepthInput").value = "0";
-      const output = document.querySelector("#fanoutDepthInput");
-      output.value = "0"; output.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await page.locator("#helpButton").click();
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Escape");
+    for (const direction of ["fanin", "fanout"]) {
+      const field = page.locator("#" + direction + "DepthInput");
+      assert.equal(await field.isEnabled(), true);
+      await field.fill("0");
+      await field.press("Tab");
+      await page.waitForFunction(([key, depth]) => JSON.parse(sessionStorage.getItem(key)).focus[depth] === 0,
+        [key, direction + "Depth"]);
+      assert.equal((await archive()).focus.focusedRootNodeIds.length, 2);
+    }
     await page.waitForFunction((key) => JSON.parse(sessionStorage.getItem(key)).focus.fanoutDepth === 0, key);
     const zeros = await nodeIds();
     assert.deepEqual(zeros.filter((id) => !id.startsWith("cut:")), (await archive()).focus.focusedRootNodeIds);

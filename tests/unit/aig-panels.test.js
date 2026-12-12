@@ -132,8 +132,8 @@ test("AIG inspector preserves each duplicate slot and independent polarity/criti
   const html = renderAigInspector(workspace, { selectedId: "and:0" });
   assert.match(html, /data-aig-select="edge:0">Slot 0/);
   assert.match(html, /data-aig-select="edge:1">Slot 1/);
-  assert.match(html, /Inverted<\/td><td>—/);
-  assert.match(html, /Positive<\/td><td>Critical/);
+  assert.match(html, /Slot 1<\/button>\s+<span>Inverted<\/span><\/div>/);
+  assert.match(html, /Slot 0<\/button>\s+<span>Positive<\/span><strong>Critical/);
   assert.match(html, /data-aig-select="edge:2"/);
   const edge = renderAigInspector(workspace, { selectedId: "edge:1" });
   assert.match(edge, /data-aig-inspected-id="edge:1"/);

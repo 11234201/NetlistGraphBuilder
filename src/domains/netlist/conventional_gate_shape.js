@@ -44,4 +44,14 @@ export function createConventionalGateShape({ gateKind, face, width, left, outer
   return svgElement("g", {}, [shape, svgElement("path", { class: "gate-extra-shape", d: extraD })]);
 }
 
+// Invert the same triangle, ellipse or quadratic used by the outline. Both
+// the output leads and the badge clearance calculation need this intersection.
+export function gateRightEdge({ face, width, left, right, top, bottom, mid, shoulder }, y) {
+  const fraction = Math.min(1, Math.abs(y - mid) / ((bottom - top) / 2));
+  if (face === "triangle") return right - width * fraction;
+  if (face === "ellipse") return shoulder + (right - shoulder) * Math.sqrt(1 - fraction * fraction);
+  const t = Math.sqrt(1 - fraction);
+  return left + t * (2 * (shoulder - left) * (1 - t) + width * t);
+}
+
 function round(value) { return Math.round(value * 10) / 10; }

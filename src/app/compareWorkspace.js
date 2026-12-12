@@ -1,6 +1,7 @@
 import { alignModulePorts, compareModules } from "../analysis/moduleCompare.js";
 import { normalizeFocusedRootNodeIds } from "./focusedViewPolicy.js";
-import { buildModuleFullGraph, buildModuleWorkspace, canRefreshWorkspaceScene, refreshWorkspaceScene } from "./moduleWorkspace.js";
+import { buildModuleFullGraph, buildModuleWorkspace, canRefreshWorkspaceScene, refreshWorkspaceScene,
+  registerAlignedTimingGeometry } from "./moduleWorkspace.js";
 import { shouldUseSearchFirst } from "./graphWorkspace.js";
 import { workspaceArtifactReference } from "./workspaceArtifactCache.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
@@ -113,6 +114,7 @@ function alignedSideGraph(options, ports) {
   const cached = artifactCache?.get(key);
   if (cached) return cached;
   const aligned = { ...graph, nodes: graph.nodes.map(node => ({ ...node })) };
+  registerAlignedTimingGeometry(graph, aligned, ports);
   ports.forEach((name, order) => {
     for (const kind of ["input", "output"]) {
       const node = findCompareNode(aligned, "port", name, kind);

@@ -132,6 +132,15 @@ await runBrowserTest(async ({ browser, url }) => {
       await page.keyboard.press("Escape");
       await locator("#settingsMenu:not([open])").waitFor();
       assert.equal(await pill.count(), 1, "the menu owns the first Escape");
+      for (const id of ["ProcessLog", "Diagnostics"]) {
+        const toggle = locator("#toggle" + id + "Button");
+        await toggle.click();
+        assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+        await page.keyboard.press("Escape");
+        assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+        assert.equal(await toggle.evaluate(el => document.activeElement === el), true);
+        assert.equal(await pill.count(), 1, "closing a drawer leaves the pending layout intact");
+      }
     } });
     assert.equal(await locator("#cellSpacingNumberInput").inputValue(), originalSpacing);
     await cancel(/Opening peer/, () => click('[data-module-hierarchy-name="peer"]'));

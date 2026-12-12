@@ -50,6 +50,27 @@ test("unknown connection is grouped with unknowns without inventing from-start l
   assert.equal(result.unreachableCount, 1);
 });
 
+test("unavailable levels do not imply an unknown or unreachable connection", () => {
+  const endpoint = (id, reachable, reachabilityUnknown = false) => row(id, null, null,
+    { distancesAvailable: false, toTarget: null, reachable, reachabilityUnknown });
+  const entries = [endpoint("u2", true), endpoint("no", false), endpoint("maybe", false, true), endpoint("u10", true)];
+  const staleSource = { values: new Map() };
+  for (const section of ["starts", "ends"]) {
+    const result = projectPathReport({ entries, section, sourceLevels: staleSource, sort: "name-desc" });
+    assert.equal(result.unknownCount, 1);
+    assert.equal(result.unreachableCount, 1);
+    assert.deepEqual(ids(result), ["u10", "u2", "maybe", "no"]);
+    const ranges = pathRowDistances(entries[0], staleSource, section);
+    assert.equal(ranges.reachable, true);
+    assert.equal(ranges.to.status, "unavailable");
+    assert.equal(ranges.from.status, "unavailable");
+    const text = copyPathReport({ rows: result.rows, section });
+    assert.match(text, /u2\tu2\t—\t—\t—\t—\treachable/);
+    assert.match(text, /no\tno\t—\t—\t—\t—\tunreachable/);
+    assert.match(text, /maybe\tmaybe\t—\t—\t—\t—\tunknown connection/);
+  }
+});
+
 test("selected start updates from-start values and ordering while preserving remaining distances", () => {
   const entries = [row("a", 1, 9), row("b", 3, 5), row("c", 2), row("d", 4)];
   const sourceLevels = { label: "start2", values: new Map([["a", { min: 0, max: 1 }], ["b", { min: 1, max: 4 }], ["c", null]]) };

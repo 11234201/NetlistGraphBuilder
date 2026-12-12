@@ -20,7 +20,7 @@ export function readWorkbenchViewContext(state, elements, domainWorkbench) {
     ],
     readContext: () => ({
       documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
-      compareActive: state.compare.active, selectedSide: state.compare.selectedSide,
+      compareActive: state.compare.active, selectedSide: state.compare.selectedSide, activeSide: state.compare.activeSide,
       wholeNodeThreshold: SEARCH_FIRST_NODE_THRESHOLD,
       wholeNodeCount: state.compare.active
         ? (state.compare.fullGraphs?.left?.nodes?.length || 0) + (state.compare.fullGraphs?.right?.nodes?.length || 0)

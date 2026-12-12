@@ -192,13 +192,31 @@ export function createWorkbenchShell({
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     if (document.querySelector("dialog[open]")) return;
     if (event.key === "Escape") {
+      if (event.repeat) return;
       if (popovers.closeTop()) { event.preventDefault(); return; }
+      const results = document.querySelector("#searchResults");
+      if (results && !results.hidden) {
+        // The input's focus listener refreshes suggestions synchronously.
+        document.querySelector("#searchInput")?.focus();
+        results.hidden = true;
+        event.preventDefault();
+        return;
+      }
       if (drawerPanel) {
         const closed = drawerPanel;
         drawerPanel = null;
         render();
         elements[closed].toggle?.focus();
         event.preventDefault();
+        return;
+      }
+      for (const panel of ["Mapping", "Diagnostics", "ProcessLog"]) {
+        const toggle = document.querySelector(`#toggle${panel}Button`);
+        if (toggle?.getAttribute("aria-expanded") !== "true" || toggle.hidden) continue;
+        document.querySelector(`#close${panel}Button`).click();
+        toggle.focus();
+        event.preventDefault();
+        return;
       }
     } else if (event.key === "/" && !isEditableWorkbenchTarget(event.target)) {
       const input = document.querySelector("#searchInput");

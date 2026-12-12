@@ -23,21 +23,22 @@ export function renderTimingPanel(node, choices, missingDetails = null) {
   const hasDelay = pinList.some((pin) => Number.isFinite(pin.delay));
   const hasSlew = pinList.some((pin) => Number.isFinite(pin.slew));
   const hasEdge = pinList.some((pin) => Boolean(pin.edge));
+  const unit = node.timing.unit === "ps" ? "ps" : "ns";
 
   const headerCols = [
     "<th>Pin</th>",
-    "<th>AT</th>",
-    "<th>RT</th>",
-    "<th>Slack</th>",
-    hasDelay ? "<th>Delay</th>" : "",
-    hasSlew ? "<th>Slew</th>" : "",
+    `<th>AT (${unit})</th>`,
+    `<th>RT (${unit})</th>`,
+    `<th>Slack (${unit})</th>`,
+    hasDelay ? `<th>Delay (${unit})</th>` : "",
+    hasSlew ? `<th>Slew (${unit})</th>` : "",
     hasEdge ? "<th>Edge</th>" : ""
   ].join("");
 
   const rows = pinList
     .map((pin) => {
       const cells = [
-        `<td>${escapeHtml(pin.pin)}</td>`,
+        `<td><span class="timing-pin-name" title="${escapeAttr(pin.pin)}">${escapeHtml(pin.pin)}</span></td>`,
         renderTimingChoiceCell(pin, "at", choices),
         renderTimingChoiceCell(pin, "rt", choices),
         renderTimingChoiceCell(pin, "slack", choices),
@@ -51,8 +52,9 @@ export function renderTimingPanel(node, choices, missingDetails = null) {
 
   const summaryRows = [
     ["Worst pin", node.timing.worstPin || "-"],
-    ["Worst slack", formatNumber(node.timing.worstSlack)],
-    ["Badges", node.timing.badges?.map((badge) => badge.label).join("; ") || "-"]
+    ["Worst slack", Number.isFinite(node.timing.worstSlack)
+      ? `${node.timing.isCritical ? "! " : ""}${formatNumber(node.timing.worstSlack)} ${unit}` : "-"],
+    [`Badges (${unit})`, node.timing.badges?.map((badge) => badge.label).join("; ") || "-"]
   ];
   if (node.timing.sourceKind === "net" && node.timing.sourceNet) {
     summaryRows.push(["Source net", node.timing.sourceNet]);
@@ -104,6 +106,7 @@ export function renderNetTimingPanel(netTiming) {
   }
   const rows = [
     ["Timing source", netTiming.driverPin || "Net root"],
+    ["Unit", netTiming.unit || "ns"],
     ["AT", formatNumber(netTiming.at)],
     ["RT", formatNumber(netTiming.rt)],
     ["Slack", formatNumber(netTiming.slack)]
@@ -181,12 +184,13 @@ export function getNormalizedNodePins(node) {
 }
 
 function renderTimingChoiceCell(pin, metric, choices) {
+  const critical = metric === "slack" && pin.isCritical;
   const checked = choices.some((choice) => choice.pin === pin.pin && choice.metric === metric)
     ? " checked"
     : "";
   return `<td><label class="timing-choice">
     <input type="checkbox" data-timing-pin="${escapeAttr(pin.pin)}" data-timing-metric="${metric}"${checked} aria-label="Show ${escapeAttr(pin.pin)} ${metric.toUpperCase()} badge">
-    <span>${formatNumber(pin[metric])}</span>
+    <span${critical ? ' class="timing-violation"' : ""}>${critical ? "! " : ""}${formatNumber(pin[metric])}</span>
   </label></td>`;
 }
 

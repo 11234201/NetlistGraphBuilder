@@ -207,6 +207,11 @@ test("path query consumes ROI and passes independent root/occurrence and exact b
   assert.deepEqual(requests[0].ends[0].occurrencePath, ["u_left", "nested"]);
   assert.deepEqual(result.visibleGraph.nodes.filter(node => node.kind === "cell").map(node => node.id), ["cell:u1"]);
   assert.equal(result.path.status, "partial"); assert.equal(result.path.fromStart("anything").size, 0);
+  assert.equal(result.path.distancesAvailable, false);
+  for (const row of [...result.path.starts, ...result.path.ends]) {
+    assert.equal(row.distancesAvailable, false);
+    assert.equal(row.reachabilityUnknown, true, "provider ROI cannot prove individual connections");
+  }
   assert.equal(result.fullGraph, f.fullGraph);
 });
 

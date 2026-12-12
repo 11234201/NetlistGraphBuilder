@@ -1035,7 +1035,10 @@ u0/A2 0.401234 0.110101 -0.291133
   assert.match(renderSchematicSvg(defaults), /A2 at 0\.401/);
   assert.match(renderSchematicSvg(defaults), /ZN at 0\.424 slack -0\.334/);
   assert.equal(defaults.nodes[0].timing.badgePosition, "bottom-right");
-  assert.match(renderSchematicSvg(defaults), /timing-badge-bottom-right[^>]*y="82"[^>]*text-anchor="end"/);
+  assert.match(renderSchematicSvg(defaults), /timing-badge-bottom-right[^>]*text-anchor="end"/);
+  // The compact rectangle leaves one row below the instance caption.
+  const rectangle = { presentationPolicy: { gateSymbolMode: "rectangle" } };
+  assert.match(renderSchematicSvg(defaults, rectangle), /timing-badge-bottom-right[^>]*y="104"[^>]*text-anchor="end"/);
   assert.match(renderSchematicSvg(selected), /A1 at 0\.453/);
   assert.match(renderSchematicSvg(selected), /ZN slack -0\.334/);
   assert.doesNotMatch(renderSchematicSvg(hidden), /timing-badge/);
@@ -1074,8 +1077,12 @@ u0/ZN 0.423782 0.090101 -0.333681
     badgePositions: { u0: "bottom-left" }
   });
 
-  assert.match(renderSchematicSvg(topLeft), /timing-badge-top-left[^>]*x="46"[^>]*y="54"[^>]*text-anchor="start"/);
-  assert.match(renderSchematicSvg(bottomLeft), /timing-badge-bottom-left[^>]*x="46"[^>]*y="104"[^>]*text-anchor="start"/);
+  const rectangle = { presentationPolicy: { gateSymbolMode: "rectangle" } };
+  assert.match(renderSchematicSvg(topLeft, rectangle), /timing-badge-top-left[^>]*x="46"[^>]*y="54"[^>]*text-anchor="start"/);
+  assert.match(renderSchematicSvg(bottomLeft, rectangle), /timing-badge-bottom-left[^>]*x="46"[^>]*y="104"[^>]*text-anchor="start"/);
+  // Conventional gates fit to the silhouette while preserving top/bottom preference.
+  assert.match(renderSchematicSvg(topLeft), /timing-badge-top-left[^>]*y="52"[^>]*text-anchor="start"/);
+  assert.match(renderSchematicSvg(bottomLeft), /timing-badge-bottom-left[^>]*y="106"[^>]*text-anchor="start"/);
 });
 
 test("svg marks cells and pins with critical timing", () => {

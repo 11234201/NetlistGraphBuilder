@@ -1,4 +1,4 @@
-const focusFields = ["aigFilter", "aigNavTab", "aigInspectorTab", "aigSelect", "aigZoom", "aigCopy", "aigShowSelection",
+const focusFields = ["aigFilter", "aigNavTab", "aigInspectorTab", "aigSelect", "aigCopy", "aigShowSelection",
   "aigAnalysisSelect", "aigAnalysisCategory", "aigAnalysisPage", "aigAnalysisDetailPage", "aigAnalysisAction"];
 
 export function createAigPanelInteractions({ document, navigatorHost, inspectorHost, onAction, onFilter }) {

@@ -272,6 +272,12 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
         }
       } } : {}),
     ...(owner === "search-navigation" ? { compareSearch, acceptExpressionResult: searchScope.acceptsSingleExpression } : {}),
+    ...(owner === "focus-navigation" ? { logSelectionZoomFailure(details) {
+      const { document } = readSource(details.side);
+      writeProcessLogSafely(services.logProcess, "error", "navigation", "Could not zoom to selection", {
+        ...details, documentId: document?.documentId, documentRevision: document?.sourceRevision
+      }, { onlyIfUnreported: true });
+    } } : {}),
     ...(owner === "golden" ? { validateSavedPath, readCompareSource: readSource,
       isNetlistActive: () => !getElements().canvas?.ownerDocument?.body?.classList?.contains("has-domain-workspace"),
       exportScene(scene, side) {
@@ -399,7 +405,11 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     bindHierarchyOverviewControls(elementTarget, side => actions.setViewMode("hierarchy-overview", side),
       () => actions.updateViewControls(), message => actions.setStatus(message));
     for (const [side, mount] of [["left",elementTarget.leftMount],["right",elementTarget.rightMount]])
-      mount?.addEventListener("pointerdown", () => services.compareViewSessions.setActiveSide(side));
+      mount?.addEventListener("pointerdown", () => {
+        if (state.compare.activeSide === side) return;
+        services.compareViewSessions.setActiveSide(side);
+        actions.updateViewControls();
+      });
     for (const [owner, , ports] of controllers) {
       for (const key of ports.elements) if (!(key in elementTarget)) throw new Error(`Missing element dependency ${key} for ${owner}`);
       for (const key of ports.services) validateWorkbenchServiceDependency(services, key, owner);

@@ -108,6 +108,36 @@ test("unresolved connections have the same bounded text in the panel and SVG", a
   assert.deepEqual(pathBoundaryReportLines({}), []);
 });
 
+test("remote commands expose the distance limitation and keep the last valid report", async () => {
+  const endpoint = { id: "input:a", label: "a", reachable: true, distancesAvailable: false, toTarget: null };
+  const path = { ...result([]), status: "complete", reasons: [], distancesAvailable: false, startCount: 1, starts: [endpoint] };
+  const f = controller(path);
+  await f.run("path add", ["start", endpoint.id]);
+  const report = await f.run("path apply");
+  assert.equal(report.distancesAvailable, false);
+  assert.equal(report.entries[0].reachable, true);
+  assert.match(report.distanceNote, /levels are unavailable/i);
+  for (const [command, arg] of [["path distances", "a"], ["path report", "levels"]]) {
+    await assert.rejects(f.run(command, [arg]), { code: "DISTANCES_UNAVAILABLE" });
+  }
+  assert.equal((await f.run("path report")).section, "starts");
+  const svg = createStandaloneSvg('<svg viewBox="0 0 320 200"></svg>', path, "top", { visible: new Set() });
+  assert.match(svg, /a · reachable · not drawn/);
+  assert.doesNotMatch(svg, /unreachable|outside Focused/);
+  assert.equal(f.emitted.length, 0);
+});
+
+test("clipping only the drawing is separate from an unresolved connection", async () => {
+  const clipped = { ...result([{ code: "visible-node-limit", reason: "Visible node limit reached." }]),
+    reasons: ["visible-node-limit"], distancesAvailable: false };
+  const f = controller(clipped);
+  await f.run("path add", ["end", "output:z"]);
+  await f.run("path apply");
+  assert.match(f.get("pathMessage").textContent, /drawing limit/i);
+  assert.doesNotMatch(f.get("pathReportBody").innerHTML, /Unresolved logic boundaries/);
+  assert.match(pathBoundaryReportLines(clipped)[0], /drawing limit/i);
+});
+
 test("one scoped partial warning preserves diagnostic provenance in details and JSONL", async () => {
   const f = controller(result());
   await f.run("path add", ["end", "output:z"]);
@@ -280,7 +310,7 @@ test("unknown logic distances remain distinct from unreachable endpoints and fro
   assert.match(html, /class="path-detail-name"[^>]*>z<.*?<dt>To selected end<\/dt><dd>0 levels<\/dd>.*?<dt>From start<\/dt><dd>unknown<\/dd>/);
   assert.match(html, /data-distance-status="unknown".*?class="path-object-name"[^>]*>z<.*?class="path-visibility">visible</);
   const unreachableRow = html.slice(html.indexOf('data-distance-status="unreachable"'));
-  assert.match(unreachableRow, /class="path-reachability">unreachable</);
+  assert.match(unreachableRow, /class="path-reachability" data-connected="false">unreachable</);
   assert.match(unreachableRow, /class="path-visibility">visible</, "Reachability and visibility describe different facts");
   await f.click("select-row", 1);
   const detail = f.get(".path-report-detail").innerHTML;

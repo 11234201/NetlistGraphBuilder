@@ -103,9 +103,15 @@ export function summarizePins(pins) {
 }
 
 export function annotateTimingBadges(timing, choices, position, node, policy) {
-  const requestedChoices = choices === undefined
+  const metrics = policy?.metrics ?? DEFAULT_TIMING_DISPLAY_POLICY.metrics;
+  const worstSlackMode = metrics.length === 1 && metrics[0] === "slack";
+  const allBasic = ["at", "rt", "slack"].every(metric => metrics.includes(metric));
+  // Keep the user's explicit choices intact. The global mode only filters
+  // the derived list, including the AT + Slack combination in Worst Slack.
+  const requestedChoices = !metrics.length ? [] : choices === undefined
     ? getDefaultBadgeChoices(timing, node, policy)
-    : normalizeBadgeChoices(choices);
+    : normalizeBadgeChoices(choices).filter(choice =>
+      allBasic || metrics.includes(choice?.metric) || (worstSlackMode && choice?.metric === "at"));
   const badges = requestedChoices
     .map((choice) => resolveBadgeChoice(timing, choice))
     .filter(Boolean);
@@ -145,7 +151,7 @@ function getDefaultBadgeChoices(timing, node, policy) {
       for (const metric of policyMetrics) {
         choices.push({ pin, metric });
       }
-      for (const extra of ["delay", "slew"]) {
+      for (const extra of isCustomPolicy ? [] : ["delay", "slew"]) {
         if (Number.isFinite(timing.pins[pin]?.[extra]) && !policyMetrics.includes(extra)) {
           choices.push({ pin, metric: extra });
         }
@@ -181,17 +187,7 @@ function getDefaultBadgeChoices(timing, node, policy) {
     );
   }
 
-  const choices = findInputTimingPins(timing, node).map((pin) => ({
-    pin,
-    metric: "at"
-  }));
-  const outputPin = findOutputTimingPin(timing, node);
-  if (outputPin) {
-    choices.push(
-      { pin: outputPin, metric: "at" },
-      { pin: outputPin, metric: "slack" }
-    );
-  }
+  const choices = defaultCellChoices(timing, node);
   if (choices.length > 0) {
     return choices;
   }
@@ -216,35 +212,33 @@ function getOrderedTimingPins(timing, node) {
   return [...ordered];
 }
 
-function findInputTimingPins(timing, node) {
-  const pins = [];
+function defaultCellChoices(timing, node) {
+  const choices = [];
+  const outputs = [];
+  let outputWithArrival = null;
   for (const pin of node?.ref?.pins || []) {
     const displayName = pin.pinDisplayName || pin.pin;
     const direction = node.pinDirections?.[displayName]?.direction || node.pinDirections?.[pin.pin]?.direction;
-    if (direction !== "input") {
-      continue;
-    }
-    const timingPin = findTimingPin(timing, pin);
-    if (timingPin) {
-      pins.push(timingPin);
-    }
-  }
-  return pins;
-}
-
-function findOutputTimingPin(timing, node) {
-  for (const pin of node?.ref?.pins || []) {
-    const displayName = pin.pinDisplayName || pin.pin;
-    const direction = node.pinDirections?.[displayName]?.direction || node.pinDirections?.[pin.pin]?.direction;
-    if (direction !== "output") {
-      continue;
-    }
-    const timingPin = findTimingPin(timing, pin);
-    if (timingPin) {
-      return timingPin;
+    const key = findTimingPin(timing, pin);
+    if (!key) continue;
+    const record = timing.pins[key];
+    if (direction === "input" && Number.isFinite(record.at)) {
+      choices.push({ pin: key, metric: "at" });
+    } else if (direction === "output") {
+      outputs.push(record);
+      if (Number.isFinite(record.at) && (!outputWithArrival || key.localeCompare(outputWithArrival) < 0)) {
+        outputWithArrival = key;
+      }
     }
   }
-  return null;
+  // Use the same tie-break as the Inspector, restricted to outputs. Keep
+  // AT and Slack on the same pin even when a report omits some metrics.
+  const output = summarizePins(outputs).worstPin || outputWithArrival;
+  if (output) {
+    if (Number.isFinite(timing.pins[output].at)) choices.push({ pin: output, metric: "at" });
+    if (Number.isFinite(timing.pins[output].slack)) choices.push({ pin: output, metric: "slack" });
+  }
+  return choices;
 }
 
 function findTimingPin(timing, pin) {

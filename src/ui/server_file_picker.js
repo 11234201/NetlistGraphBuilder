@@ -1,4 +1,5 @@
 import { errorMessage } from "../foundation/log_details.js";
+import { captureDialogFocus } from "./dialog_focus.js";
 import { createServerFilePickerView } from "./server_file_picker_view.js";
 
 const actions = [
@@ -273,7 +274,8 @@ export function createServerFilePicker({ document, list, submit, context, report
   function close() {
     ++serial; stopFilter();
     dialog.close();
-    opener?.focus();
+    opener?.();
+    opener = null;
   }
   async function open(action = "design open", dir = "", side = "", requestId) {
     if (busy) throw new Error("An import is still running");
@@ -293,7 +295,7 @@ export function createServerFilePicker({ document, list, submit, context, report
     el("action").value = action; el("side").value = side;
     listReady = false; syncAction(); syncSelection();
     if (!dialog.open) {
-      opener = document.activeElement;
+      opener = captureDialogFocus(document);
       dialog.showModal(); el("filter").focus();
     }
     if (!await refresh(dir, 1, requestId)) throw superseded();

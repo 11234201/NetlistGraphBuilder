@@ -6,6 +6,7 @@ import {
 } from "./focusedSelection.js";
 import { startCanvasNodeDrag } from "../ui/canvas_node_drag_controller.js";
 import { getViewportHost } from "../ui/viewport_host.js";
+import { createCompareReadability } from "../ui/compare_readability.js";
 import { createViewportProjection } from "../ui/viewport.js";
 import { getContinuousSteppedZoom } from "../foundation/viewport_zoom.js";
 import { synchronizeViewportGesture } from "../foundation/viewport_gesture.js";
@@ -216,7 +217,9 @@ export function createCompareCanvasController({ state, elements, services, readT
     applyCompareTransforms();
   }
 
+  const updateReadability = createCompareReadability();
   function applyCompareTransforms() {
+    const frames = {};
     for (const side of ["left", "right"]) {
       const mount = mountFor(side);
       const host = getViewportHost(mount);
@@ -230,11 +233,17 @@ export function createCompareCanvasController({ state, elements, services, readT
       }
       const scale = frame ? createViewportProjection(frame.viewportSize, frame.viewBox, state.compare.transforms[side]).scale : state.compare.transforms[side].scale;
       host.setTransform(state.compare.transforms[side]);
-      const classes = mount.closest(".compare-side")?.classList;
+      frames[side] = frame;
+      const pane = mount.closest(".compare-side");
+      const classes = pane?.classList;
+      const meter = pane?.querySelector?.(".compare-scale");
+      const percent = scale < .01 ? "<1%" : Math.round(scale * 100) + "%";
+      if (meter && meter.textContent !== percent) meter.textContent = percent;
       const detail = getViewportDetailLevel(scale);
       classes?.toggle("is-low-detail", detail !== "full");
       classes?.toggle("is-overview", detail === "overview");
     }
+    updateReadability(mountFor("left"), frames);
   }
 
   function getCurrentLayoutProvider() {

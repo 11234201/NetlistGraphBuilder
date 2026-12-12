@@ -12,11 +12,57 @@ export function createProcessLogController({ elements, setStatus, copyText, down
   const filters = () => ({ level: elements.levelFilter.value, phase: elements.phaseFilter.value });
   const matchingCount = () => log.entries(filters()).length;
 
-  function render() {
+  function render(changedSequence) {
     elements.count.textContent = String(log.size);
-    if (elements.list.hidden) return;
-    elements.list.innerHTML = renderProcessLogEntries(log.entries(filters()));
-    if (elements.autoScroll.checked) elements.list.scrollTop = elements.list.scrollHeight;
+    const list = elements.list;
+    if (list.hidden) return;
+    const entries = log.entries(filters());
+    if (!entries.length || !list.firstElementChild?.hasAttribute("data-log-sequence")) {
+      list.innerHTML = renderProcessLogEntries(entries);
+    } else {
+      // Normal append/progress updates retain the live DOM (including the
+      // user's text selection in a stack trace). Reconcile on a filter change.
+      const current = new Map(Array.from(list.children, row => [Number(row.dataset.logSequence), row]));
+      const keep = new Set(entries.map(entry => entry.sequence));
+      const rebuild = !Number.isInteger(changedSequence);
+      // Rows and list need not share an offset parent. Save the first surviving
+      // visible line before eviction or a filter change, in viewport coordinates.
+      let anchor;
+      if (!elements.autoScroll.checked && (rebuild || !keep.has(current.keys().next().value))) {
+        const viewport = list.getBoundingClientRect();
+        for (const [sequence, row] of current) {
+          if (!keep.has(sequence)) continue;
+          const box = row.getBoundingClientRect();
+          if (box.top >= viewport.bottom) break;
+          if (box.bottom > viewport.top) { anchor = { sequence, top: box.top }; break; }
+        }
+      }
+      for (const [sequence, row] of current) if (!keep.has(sequence)) row.remove();
+      let before = list.firstElementChild;
+      for (const entry of entries) {
+        const row = current.get(entry.sequence);
+        if (!row) {
+          if (before) before.insertAdjacentHTML("beforebegin", renderProcessLogEntries([entry]));
+          else list.insertAdjacentHTML("beforeend", renderProcessLogEntries([entry]));
+          continue;
+        }
+        before = row.nextElementSibling;
+        if (!rebuild && entry.sequence !== changedSequence) continue;
+        const expanded = row.querySelector("details[open]");
+        const focused = row.contains(list.ownerDocument.activeElement);
+        row.insertAdjacentHTML("afterend", renderProcessLogEntries([entry]));
+        const replacement = row.nextElementSibling;
+        row.remove();
+        const details = replacement.querySelector("details");
+        if (expanded && details) details.open = true;
+        if (focused) replacement.querySelector("summary")?.focus({ preventScroll: true });
+      }
+      if (anchor) {
+        const row = list.querySelector(`[data-log-sequence="${anchor.sequence}"]`);
+        list.scrollTop += row.getBoundingClientRect().top - anchor.top;
+      }
+    }
+    if (elements.autoScroll.checked) list.scrollTop = list.scrollHeight;
   }
 
   function toggle(forceOpen = null) {
@@ -33,7 +79,7 @@ export function createProcessLogController({ elements, setStatus, copyText, down
       setStatus(`Copied ${matchingCount()} log entry(s)`);
     } catch (error) {
       const message = `Copy log failed: ${errorMessage(error)}`;
-      append("error", "export", message, { error, operation: "copy-log" });
+      append("error", "export", message, { error, operation: "copy-log", code: "export.copy-log-failed", recovery: "retained-log" });
       setStatus(message);
     }
   }
@@ -74,7 +120,7 @@ export function createProcessLogController({ elements, setStatus, copyText, down
 
   function append(level, phase, message, details, options = {}) {
     if (options.onlyIfUnreported && details?.error && log.correlate(reportedErrors.get(details.error),details)) {
-      render();
+      render(reportedErrors.get(details.error));
       return;
     }
     const entry = options.progressKey
@@ -82,8 +128,8 @@ export function createProcessLogController({ elements, setStatus, copyText, down
       : log.append({ level, phase, message, details });
     if (["warning", "error"].includes(level) && details?.error &&
         (typeof details.error === "object" || typeof details.error === "function")) reportedErrors.set(details.error, entry.sequence);
-    if (level === "error") toggle(true);
-    render();
+    if (level === "error" && elements.list.hidden) toggle(true);
+    else render(entry.sequence);
   }
   const dispose = installRuntimeErrorHandlers({
     target: windowTarget,

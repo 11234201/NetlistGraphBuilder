@@ -1,5 +1,5 @@
 import { warnLegacyCollapse } from "./legacy_display_options.js";
-import { getSessionLayoutProviderId, getSessionLayoutProviderMigration } from "./sessionState.js";
+import { getSessionLayoutProviderId, getSessionLayoutProviderMigration, getSessionTimingDisplayPolicy } from "./sessionState.js";
 import { normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
@@ -9,6 +9,7 @@ import { normalizeLegacyNetlistLayoutPolicy } from "../layout/layoutPolicy.js";
 // by the composition root; peer actions are explicit, late-bound services.
 export function createPreferencesController({ state, elements, services }) {
   const migratedSessions = new WeakSet();
+  const warnedTimingSessions = new WeakSet();
   function applySessionPreferences(session) {
     if (session) {
       services.singleViewSession.importQuery({
@@ -35,12 +36,16 @@ export function createPreferencesController({ state, elements, services }) {
         presentationPolicy: scopedPresentationPolicy(state.presentationPolicy, session.comparePresentationPolicies?.[side] || session.presentationPolicy)
       });
       services.setSingleLayoutPolicy(normalizeLegacyNetlistLayoutPolicy(session.layoutPolicy));
-      const metrics = session.timingDisplayPolicy?.metrics;
-      const rawThreshold = session.timingDisplayPolicy?.threshold;
-      state.timingDisplayPolicy = {
-        metrics: Array.isArray(metrics) && metrics.length ? metrics : ["slack"],
-        threshold: Number.isFinite(Number(rawThreshold)) ? Number(rawThreshold) : 0.0
-      };
+      state.timingDisplayPolicy = getSessionTimingDisplayPolicy(session);
+      if (Number.isFinite(state.timingDisplayPolicy.pendingThreshold) && !warnedTimingSessions.has(session)) {
+        warnedTimingSessions.add(session);
+        writeProcessLogSafely(services.logProcess, "warning", "persistence",
+          "Unknown unit for saved timing threshold. Using 0 ns until confirmed in Settings → Timing.", {
+            operation: "session.restore", code: "timing.threshold-unit-unconfirmed",
+            moduleName: session.moduleName, documentId: session.documentId,
+            pendingThreshold: state.timingDisplayPolicy.pendingThreshold, thresholdNs: 0
+          });
+      }
     }
     elements.coneDepthInput.value = String(state.coneDepth);
     elements.faninDepthInput.value = String(state.faninDepth);

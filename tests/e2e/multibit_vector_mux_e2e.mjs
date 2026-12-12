@@ -110,6 +110,24 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await page.locator("#focusSelectedButton").isEnabled(), true);
   }
 
+  async function checkAdapterZoom(mount, adapter) {
+    const body = adapter.locator(".bus-adapter-hit");
+    const focus = page.locator("#focusSelectedButton");
+    for (const command of ["keyboard", "button"]) {
+      await page.locator("#fitButton").click();
+      await body.click({ position: { x: 2, y: 2 } });
+      await checkDisplayOnlySelection();
+      if (command === "keyboard") await page.keyboard.press("f");
+      else await focus.click();
+      const box = await body.boundingBox(), viewport = await mount.boundingBox();
+      const dx = box.x + box.width / 2 - viewport.x - viewport.width / 2;
+      const dy = box.y + box.height / 2 - viewport.y - viewport.height / 2;
+      assert.ok(Math.hypot(dx, dy) < 3, JSON.stringify({ command, box, viewport, dx, dy }));
+      await checkDisplayOnlySelection();
+    }
+    await page.locator("#fitButton").click();
+  }
+
   async function setConnectionMode(mode) {
     const select = page.locator("#netlistConnectionModeSelect");
     for (const menu of await select.locator("xpath=ancestor::details").all()) {
@@ -129,6 +147,8 @@ await runBrowserTest(async ({ browser, url }) => {
     await checkJoinMapping();
   }
 
+  await checkAdapterZoom(canvas, split);
+  await checkAdapterZoom(canvas, join);
   await joinBox.click();
   await checkJoinMapping();
   await split.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 }, timeout: 5000 });
@@ -199,6 +219,7 @@ await runBrowserTest(async ({ browser, url }) => {
   const left = page.locator("#leftSchematicMount");
   const leftSplit = left.locator(`[data-node-id='bus-split:${JSON.stringify(["cell:u5", "Y"])}']`);
   await leftSplit.locator(".bus-adapter-hit").waitFor();
+  await checkAdapterZoom(left, leftSplit);
   await page.locator("#fitButton").click();
   await leftSplit.locator(".bus-adapter-hit").click({ position: { x: 2, y: 2 }, timeout: 5000 });
   await checkSplitMapping();
@@ -224,6 +245,7 @@ await runBrowserTest(async ({ browser, url }) => {
   const right = page.locator("#rightSchematicMount");
   const rightJoin = right.locator(`[data-node-id='bus-join:${JSON.stringify(["cell:u3", "B"])}']`);
   await rightJoin.locator(".bus-adapter-hit").waitFor();
+  await checkAdapterZoom(right, rightJoin);
   await page.locator("#fitButton").click();
   await rightJoin.locator(".bus-adapter-hit").click({ timeout: 5000 });
   await checkJoinMapping();
@@ -283,8 +305,57 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.locator("#exportProcessLogButton").click();
   const records = (await readFile(await (await downloaded).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
   assert.deepEqual(records.filter((entry) => entry.details?.code === "netlist.connections-partial").map((entry) => entry.details), [detail]);
+  await page.locator("#closeProcessLogButton").click();
+  await upload("bus_walk.v", `module bus_walk(input [7:0] a, input [3:0] b,
+    output [7:0] swapped, output [11:0] joined);
+    assign swapped = {a[3:0], a[7:4]};
+    assign joined = {a, b};
+    endmodule`);
+  const walkSplit = canvas.locator(".node.bus-adapter.split").first();
+  const walkJoin = canvas.locator(".node.bus-adapter.join").first();
+  await walkSplit.waitFor();
+  await checkAdapterZoom(canvas, walkSplit);
+  await checkAdapterZoom(canvas, walkJoin);
+  await checkZoomFailure(page);
+  await page.locator("#focusSelectedButton").click();
+  await setConnectionMode("bits");
+  await walkJoin.waitFor({ state: "detached" });
+  assert.ok(await page.locator("#focusSelectedButton").isDisabled());
   assert.deepEqual(errors, []);
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
 
 console.log("Vector MUX taps, Join output connections, Single/Compare bit mappings, Show Path and connection warning JSONL passed.");
+
+async function checkZoomFailure(page) {
+  await page.evaluate(async () => {
+    const { getViewportHost, registerViewportHost } = await import("/src/ui/viewport_host.js");
+    const mount = document.getElementById("schematicMount"), host = getViewportHost(mount);
+    const error = new Error("Injected adapter viewport failure", { cause: new Error("Missing viewport frame") });
+    const onError = event => { if (event.error === error) event.preventDefault(); };
+    window.addEventListener("error", onError, true);
+    registerViewportHost(mount, { ...host, getContentBounds() { throw error; } });
+    try { document.getElementById("focusSelectedButton").click(); }
+    finally {
+      registerViewportHost(mount, host);
+      window.removeEventListener("error", onError, true);
+    }
+  });
+  if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
+  const log = page.locator("#processLogList li").filter({ hasText: "Could not zoom to selection" });
+  await log.locator("summary").click();
+  const failure = JSON.parse(await log.locator("details[open] pre").innerText());
+  assert.equal(failure.operation, "navigation.zoom-selection");
+  assert.equal(failure.code, "navigation.zoom-failed");
+  assert.equal(failure.moduleName, "bus_walk");
+  assert.equal(failure.sessionId, "single:primary");
+  assert.ok(failure.documentId);
+  assert.match(failure.nodeId, /^bus-join:/);
+  assert.match(failure.error.stack, /Injected adapter viewport failure/);
+  assert.equal(failure.error.cause.message, "Missing viewport frame");
+  const downloaded = page.waitForEvent("download");
+  await page.locator("#exportProcessLogButton").click();
+  const records = (await readFile(await (await downloaded).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
+  assert.deepEqual(records.filter(row => row.details?.error?.message === failure.error.message).map(row => row.details), [failure]);
+  await page.locator("#closeProcessLogButton").click();
+}

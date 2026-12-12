@@ -43,6 +43,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       graphSelect.replaceChildren(...list.map((item) => new Option(item.name + " (" + item.id + ")", item.id)));
       graphSelect.hidden = list.length < 2;
       graphSelect.value = active || "";
+      graphSelect.title = graphSelect.selectedOptions[0]?.textContent || "";
     }
   });
   let workspace = null;
@@ -101,6 +102,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   function focusSelection(id = selectedId()) {
     if (!workspace) return;
     if (id === selectedId() && structure.locate()) return;
+    if (id && !workspace.positionedNodes.has(id) && workspace.query.getObject(id) && focused.reveal(id)) return;
     const node = workspace.positionedNodes.get(id);
     const edge = workspace.query.edgeById.get(id);
     if (node) canvas.focus(node);
@@ -298,7 +300,6 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     if (data.aigAnalysisSelect) panels.navigator.tab = "analysis";
     if (structure.action(data)) { refreshSelectionHighlights(); return; }
     if (data.aigSelect) select(data.aigSelect);
-    else if (data.aigZoom) { if (!focused.reveal(data.aigZoom)) focusSelection(data.aigZoom); }
     else if (data.aigCopy !== undefined) copySourceText(data.aigCopy);
     else if (data.aigNavTab) panels.navigator.tab = data.aigNavTab;
     else if (data.aigInspectorTab) panels.inspector.tab = data.aigInspectorTab;
@@ -366,13 +367,13 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   get("aigFileInput").addEventListener("change", createAigFileInput({
     beginImport, finishImport, open, diagnostics, hasWorkspace: () => Boolean(workspace)
   }));
-  async function addGraphs(inputs, request = importRequests.begin()) {
+  async function addGraphs(inputs, request = importRequests.begin(), initialView) {
     if (!workspace && canStartAigCollection && !canStartAigCollection()) throw Object.assign(new Error("Open an AIG before appending to this netlist page"),{code:"DOMAIN_MISMATCH"});
     beginImport(request, { operation: "aig.collection.add", title: "Adding AIG graphs" });
     try {
       request.signal.throwIfAborted();
       task.update?.({ phase: "parse", detail: "Validating AIG graphs" });
-      const result = await collection.add(inputs, request);
+      const result = await collection.add(inputs, request, initialView);
       if (request.isCurrent()) {
         persist();
         setStatus("AIG graphs: " + result.graphCount);

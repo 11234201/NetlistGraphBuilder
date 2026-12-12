@@ -2,7 +2,7 @@ import { normalizeViewDepth } from "../contracts/view_query.js";
 import { createViewHistory, createHistoryOperations } from "../foundation/view_history.js";
 import { escapeAttr, escapeHtml } from "./html.js";
 import { captureFocusedRootsFocus } from "./focused_roots_focus.js";
-import { isEditableInputTarget } from "./quick_input_controller.js";
+import { isCanvasShortcutBlocked } from "./focus_shortcut.js";
 
 const { pushViewHistory, replaceCurrentViewHistory, stepViewHistory } = createHistoryOperations(
   (entry) => ({ ...entry }), (left, right) => JSON.stringify(left) === JSON.stringify(right));
@@ -37,8 +37,11 @@ export function createAigFocusedController({ get, readWorkspace, readSession, re
     get("wholeViewButton").classList.toggle("is-active", state.viewMode === "whole");
     get("focusedViewButton").classList.toggle("is-active", focused);
     get("focusedViewButton").disabled = !focused && !ws.query.nodeById.has(selection);
+    get("focusedViewButton").title = get("focusedViewButton").disabled ? "Select an AIG node to open Focused view" : "Open Focused view";
     get("wholeViewButton").disabled = false;
     get("focusedToolbar").hidden = !focused;
+    get("faninDepthInput").disabled = !focused;
+    get("fanoutDepthInput").disabled = !focused;
     get("faninDepthInput").value = pending?.focus.faninDepth ?? state.faninDepth;
     get("fanoutDepthInput").value = pending?.focus.fanoutDepth ?? state.fanoutDepth;
     get("focusedRootCount").textContent = String(roots.length);
@@ -142,7 +145,7 @@ export function createAigFocusedController({ get, readWorkspace, readSession, re
       presentationPolicy: { ...requested, viewStyle } }, "aig.style.layout");
   }
   function shortcut(event) {
-    if (isEditableInputTarget(event.target)) return;
+    if (isCanvasShortcutBlocked(event)) return;
     const key = event.key.toLowerCase();
     const direction = event.altKey && !event.ctrlKey && !event.metaKey
       ? ({ arrowleft: -1, arrowright: 1 })[key]

@@ -98,9 +98,99 @@ const result = await runBrowserTest(async ({ browser, url }) => {
   assert.equal((await page.locator("#moduleHierarchyCurrent").textContent()).trim(), "top");
   assert.match(await page.locator("#selectionDetails").textContent(), /\bn\b/);
   assert.equal(await page.locator("#processLogList li").filter({ hasText: "Parent net has no drawable segment" }).count(), 2);
+  if (await page.locator("#closeProcessLogButton").isVisible()) await page.locator("#closeProcessLogButton").click();
+  await checkEscapedInstances(page);
   assert.deepEqual(errors, []);
   return { workflow: "Inspector Parent link focuses a drawable endpoint and history restores the child",
     warningCode: warning.code, connectedNet: "n", browserErrors: errors.length };
 }, { root, chromium, executablePath: process.env.NGB_CHROME });
 
 console.log(JSON.stringify(result));
+
+async function checkEscapedInstances(page) {
+  const design = [
+    "module slash_top(input a, output y); wire n;",
+    "  slash_leaf \\u/0 (.D(a), .Q(n)); slash_parent u(.D(n), .Q(y)); endmodule",
+    "module slash_parent(input D, output Q); slash_leaf \\0 (.D(D), .Q(Q)); endmodule",
+    "module slash_leaf(input D, output Q); BUF gate0(.A(D), .Y(Q)); endmodule"
+  ].join("\n");
+  await page.locator("#fileInput").setInputFiles({
+    name: "escaped_instances.v", mimeType: "text/plain", buffer: Buffer.from(design)
+  });
+  const cell = '[data-node-id="cell:u_0"]';
+  const body = page.locator("#schematicMount " + cell + " .node-shape");
+  const tree = page.locator("#moduleHierarchyTree");
+  const open = async () => {
+    if (!await page.locator("#navigatorPanel").isVisible()) await page.locator("#toggleNavigatorButton").click();
+    await page.locator('[data-nav-tab="hierarchy"]').click();
+    if (!await page.locator("#moduleHierarchyMenu").evaluate(element => element.open)) {
+      await page.locator("#moduleHierarchySummary").click();
+    }
+    await tree.locator('[data-module-hierarchy-name="slash_top"]').waitFor();
+  };
+  const checkCurrent = async path => {
+    await page.waitForFunction(label => document.querySelector("#moduleHierarchyCurrent").textContent === label,
+      "slash_leaf @ " + path.join(" / "));
+    await open();
+    const active = tree.locator('[aria-current="page"]');
+    assert.equal(await active.count(), 1);
+    assert.deepEqual(JSON.parse(await active.getAttribute("data-module-hierarchy-path-json")), path);
+  };
+  await body.waitFor();
+  await open();
+  const escaped = tree.locator('[title="slash_top / u/0"]');
+  const nested = tree.locator('[title="slash_top / u / 0"]');
+  await escaped.click();
+  await checkCurrent(["u/0"]);
+  await nested.click();
+  await checkCurrent(["u", "0"]);
+  await tree.locator('[data-module-hierarchy-name="slash_top"]').click();
+  await body.dblclick();
+  await checkCurrent(["u/0"]);
+  await page.locator("#moduleBackButton").click();
+  await body.waitFor();
+  await open();
+  await escaped.evaluate(button => {
+    const original = button.dataset.moduleHierarchyPathJson;
+    button.dataset.moduleHierarchyPathJson = "broken";
+    button.click();
+    button.dataset.moduleHierarchyPathJson = original;
+  });
+  assert.ok(await body.isVisible());
+  if (!await page.locator("#closeProcessLogButton").isVisible()) await page.locator("#toggleProcessLogButton").click();
+  const row = page.locator("#processLogList li").filter({ hasText: "Could not open hierarchy occurrence" });
+  await row.locator("summary").click();
+  const failure = JSON.parse(await row.locator("details[open] pre").innerText());
+  assert.equal(failure.operation, "navigation.hierarchy");
+  assert.equal(failure.code, "hierarchy.invalid-identity");
+  assert.equal(failure.moduleName, "slash_top");
+  assert.equal(failure.targetModuleName, "slash_leaf");
+  assert.equal(failure.sessionId, "single:primary");
+  assert.equal(failure.retainedPreviousView, true);
+  assert.match(failure.error.stack, /SyntaxError/);
+  const downloaded = page.waitForEvent("download");
+  await page.locator("#exportProcessLogButton").click();
+  let jsonl = "";
+  for await (const chunk of await (await downloaded).createReadStream()) jsonl += chunk.toString("utf8");
+  assert.deepEqual(jsonl.trim().split("\n").map(JSON.parse).filter(entry => entry.details?.code === failure.code)
+    .map(entry => entry.details), [failure]);
+  await page.locator("#closeProcessLogButton").click();
+  await open();
+  await escaped.click();
+  await checkCurrent(["u/0"]);
+  await page.locator("#compareButton").click();
+  await page.locator("#leftModuleSelect").selectOption("slash_top");
+  await page.locator("#rightModuleSelect").selectOption("slash_parent");
+  await page.locator("#applyCompareButton").click();
+  const left = page.locator("#leftSchematicMount");
+  await left.locator(cell).waitFor();
+  await page.locator('#rightSchematicMount [data-node-id="cell:0"]').waitFor();
+  const other = await page.locator("#rightSchematicMount svg").elementHandle();
+  const pin = left.locator(cell + ' circle[data-pin-name="D"]');
+  await pin.first().dblclick();
+  await left.locator('[data-port-name="D"].is-selected .node-shape').dblclick();
+  await left.locator(cell + ' circle[data-pin-name="D"].is-selected').waitFor();
+  assert.equal(await page.locator("#leftModuleSelect").inputValue(), "slash_top");
+  assert.equal(await page.locator("#rightModuleSelect").inputValue(), "slash_parent");
+  assert.ok(await other.evaluate(svg => svg.isConnected));
+}

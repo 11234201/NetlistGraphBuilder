@@ -49,6 +49,7 @@ test("mapping panel renders all five change classes, safe source/pair labels and
   const panel = createMappingComparePanel({ parent, onFocus: id => focused.push(id) });
   assert.equal(panel.element.hidden, true);
   panel.render({ mapping: model, pairLabel: '<script>rev 1 → rev 2</script>' });
+  assert.equal(panel.toggle.hidden, false); await panel.toggle.click();
   assert.equal(panel.element.hidden, false); assert.equal(read(panel.element, "data-mapping-pair").textContent, '<script>rev 1 → rev 2</script>');
   assert.match(read(panel.element, "data-mapping-source").textContent, /Provider Mapping.*非形式化等价证明/);
   assert.equal(attribute(panel.element, "data-mapping-kind").length, 5);
@@ -94,6 +95,30 @@ test("large mappings page bounded rows without changing groups or losing exact c
   assert.equal(attribute(panel.element, "data-mapping-group").length, 21);
   await attribute(panel.element, "data-mapping-group").at(-1).click(); assert.deepEqual(calls, ["group/120"]);
   assert.equal(model.groups.length, 121); panel.dispose();
+});
+
+test("mapping drawer keeps a visible direction, filters, and paging independently from comparison and focus", async () => {
+  const parent = fixture(), shell = parent.ownerDocument.createElement("main");
+  parent.closest = () => shell;
+  const focused = [], panel = createMappingComparePanel({ parent, onFocus: id => focused.push(id) });
+  const model = mapping();
+  for (let i = 0; i < 50; i++) model.groups.push({ id: "another-" + i, change: "added" });
+  panel.render({ mapping: model, direction: "A 2 → B 1", pairLabel: "chip" });
+  assert.equal(panel.element.parentElement, shell);
+  assert.equal(panel.element.hidden, true); assert.match(parent.textContent, /A 2 → B 1/);
+  await panel.toggle.click(); assert.equal(panel.toggle.getAttribute("aria-expanded"), "true");
+  const filter = read(panel.element, "data-mapping-filter");
+  filter.value = "added"; await filter.emit("change");
+  assert.equal(attribute(panel.element, "data-mapping-kind").length, 1);
+  await attribute(panel.element, "data-mapping-page", "added:next")[0].click();
+  await panel.toggle.click(); await panel.toggle.click();
+  assert.equal(attribute(panel.element, "data-mapping-group")[0].getAttribute("data-mapping-group"), "another-49");
+  assert.deepEqual(focused, []);
+  panel.render({ mapping: model, direction: "A 1 → B 2", pairLabel: "new pair" });
+  assert.equal(attribute(panel.element, "data-mapping-kind").length, 5);
+  assert.match(parent.textContent, /A 1 → B 2/);
+  panel.render({}); assert.equal(panel.toggle.hidden, true); assert.equal(panel.element.hidden, true);
+  panel.dispose(); assert.deepEqual(shell.children, []);
 });
 
 test("mapping file import owns only bounded fatal UTF-8 decoding; selection cancellation is quiet", async () => {

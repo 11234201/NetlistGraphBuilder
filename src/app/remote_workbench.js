@@ -86,6 +86,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   const button = document.getElementById("serverFiles");
   label.hidden = button.hidden = false;
   label.textContent = identity.page;
+  label.title = identity.page;
   const runFileImport = createRemoteFileImport({
     context, graphs:domainWorkbench.graphs, loadText, importRequests, loadCellConfig, priority, logFile:log,
     readChunk:(fields, signal) => call("input-chunk", fields, false, signal)
@@ -272,7 +273,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
         if (!pending) {
           const polled = await call("poll", {lane, ...(lane !== "cancel" && {context:context()}), waitMs:5000});
           if (lane !== "cancel") selectionEvents.setSubscribed(polled.eventsSubscribed);
-          label.textContent = [identity.page, polled.name].filter(Boolean).join(" · ");
+          label.title = label.textContent = [identity.page, polled.name].filter(Boolean).join(" · ");
           if (polled.job) pending = {job:polled.job};
         }
         if (pending && !pending.ack) {
@@ -339,7 +340,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
         }
         if (!closing && healthy) log(error, "workbench.transport", pending?.job.id);
         if (error.code === "PAGE_UNAVAILABLE") {
-          label.textContent = identity.page + " · disconnected";
+          label.title = label.textContent = identity.page + " · disconnected";
           button.hidden = true;
           break;
         }

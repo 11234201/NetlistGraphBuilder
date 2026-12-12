@@ -1,4 +1,4 @@
-import { normalizeShowPath, SHOW_PATH_POLICY } from "../contracts/show_path.js";
+import { normalizeShowPath, PATH_LEVELS_UNAVAILABLE, pathDrawingLimitedOnly, requirePathLevels, SHOW_PATH_POLICY } from "../contracts/show_path.js";
 import { escapeHtml } from "./html.js";
 import { hasPathDraftChanges } from "./show_path_report.js";
 import { createPathReportView } from "./show_path_report_view.js";
@@ -120,6 +120,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     if (changed || changedQuery || lastPath !== current?.path) {
       distances.cancel();
       sourceLevels = null; page = 0; lastPath = current?.path;
+      if (section === "levels" && lastPath?.distancesAvailable === false) section = "starts";
     }
     lastGraph = current?.graph;
     if ((panel.hidden && !reportDialog?.open) || !(changed || changedQuery || graphChanged || force)) return;
@@ -264,7 +265,8 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       if (result) {
         saved = undefined; sync(true);
         const path = current?.path;
-        message.textContent = path?.status === "no-path" ? "No path between these endpoints." : path?.boundaryDiagnosticCount
+        message.textContent = path?.status === "no-path" ? "No path between these endpoints."
+          : pathDrawingLimitedOnly(path) ? "Partial path: drawing limit reached. See Path information." : path?.boundaryDiagnosticCount
           ? "Partial path: unresolved logic boundaries. See Path information." : "Query applied.";
         const cross = candidate?.acrossHierarchy;
         const partial = path?.status === "partial" || path?.reasons?.length || path?.endpointsTruncated;
@@ -325,7 +327,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       const row = reportView.rows[i];
       if (type === "copy") return await copyText(row.copyName || row.label);
       if (type === "locate") return await locateReportRow(row, current);
-      if (type === "from") await distancesFrom(owner, row);
+      if (type === "from") { requirePathLevels(owner.path); await distancesFrom(owner, row); }
       if (type === "all") { distances.cancel(); sourceLevels = null; }
       drawReport();
     } catch (error) { if (error?.name !== "AbortError") reportFailure(error, "show-path." + type, owner, ownerDraft, reportRevision); }
@@ -403,6 +405,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         ...(sourceLevels && section !== "boundaries" ? {reachable:sourceLevels.values.has(row.id), min:range?.min, max:range?.max} : {})};
     });
     return {section, page:page + 1, status:path.status, partial:path.status === "partial" || Boolean(path.endpointsTruncated),
+      ...(path.distancesAvailable === false && { distancesAvailable: false, distanceNote: PATH_LEVELS_UNAVAILABLE }),
       reasons:path.reasons, starts:path.startCount,
       boundaryDiagnostics:path.boundaryDiagnostics || [], boundaryDiagnosticCount:path.boundaryDiagnosticCount || 0,
       boundaryDiagnosticsTruncated:Boolean(path.boundaryDiagnosticsTruncated),
@@ -411,6 +414,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
   const { searchAt } = lookup;
   function reportAt(targetSection, targetPage) {
     const path = requireValue(current.path, "NO_PATH_REPORT", "Apply a path query first");
+    if (targetSection === "levels") requirePathLevels(path);
     requireValue(Number.isSafeInteger(targetPage) && targetPage > 0,"INVALID_ARGUMENT","Expected a positive page number");
     const count = targetSection === section ? reportView.rows.length : targetSection === "levels" ? path.levels.size
       : targetSection === "boundaries" ? current.boundaries.length : path[targetSection].length;
@@ -480,6 +484,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       }
       case "path distances": {
         const path = requireValue(current.path, "NO_PATH_REPORT", "Apply a path query first");
+        requirePathLevels(path);
         if (opts.all) { distances.cancel(); sourceLevels = null; }
         else {
           const start = requireValue(path.starts.find(row => [row.key,row.id,row.label,row.name].includes(args[0])),

@@ -41,7 +41,7 @@ export function createAigCollection({ validate, activate, render }) {
     if (entry.id !== activeId) await activate(entry.source, { ...entry.view, graphId: entry.id }, request);
     return list().find((item) => item.id === entry.id);
   }
-  async function add(inputs, request) {
+  async function add(inputs, request, initialView) {
     request.signal.throwIfAborted();
     if (!inputs.length) throw new Error("Choose at least one AIG");
     const fileResults = failedIndex => inputs.map((source, index) => ({
@@ -69,14 +69,14 @@ export function createAigCollection({ validate, activate, render }) {
     }
     const oldLength = entries.length;
     request.signal.throwIfAborted();
-    const stagedEntries = validated.map(make);
+    const stagedEntries = validated.map(source => ({ ...make(source), view: { ...initialView } }));
     if (!oldLength) {
       // Opening the first graph also installs the rest of its validated batch.
       // The renderer and persistence never observe an intermediate collection.
       const batch = { first:validated[0], entries:stagedEntries, request };
       pendingBatch = batch;
       try {
-        await activate(batch.first, null, request);
+        await activate(batch.first, initialView ?? null, request);
         if (!batch.result) throw new DOMException("AIG import superseded", "AbortError");
         return batch.result;
       } catch (error) {

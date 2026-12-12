@@ -11,7 +11,7 @@ function renderAnalysisSection(traversal, pages) {
 }
 
 export function renderEmptySelection() {
-  return `<section data-inspector-section="connections" class="details-empty">Select a cell, net or port to inspect its connections.</section>
+  return `<section data-inspector-section="connections" class="details-empty">Select a cell, net or port, or press / to search.</section>
     ${renderAnalysisSection()}`;
 }
 
@@ -176,7 +176,8 @@ function renderTarget(target, fallback = "-") {
   const valueAttribute = target.kind === "net"
     ? `data-selection-target-name="${escapeAttr(target.name)}"`
     : `data-selection-target-id="${escapeAttr(target.id)}"`;
-  const label = target.label || target.name || target.id || fallback;
+  const name = target.label || target.name || target.id || fallback;
+  const label = target.terminalLabel ? `${target.terminalLabel} · ${name}` : name;
   const hierarchyAttributes = target.moduleName
     ? ` data-selection-target-module="${escapeAttr(target.moduleName)}" data-selection-target-root-module="${escapeAttr(target.rootModuleName || target.moduleName)}" data-selection-target-occurrence="${escapeAttr(JSON.stringify(target.occurrencePath || []))}"`
     : "";

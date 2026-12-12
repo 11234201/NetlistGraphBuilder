@@ -1,6 +1,7 @@
 import { getLeafDisplayName, getPortDisplayLabel } from "../../layout/nodeGeometry.js";
 import { createPaintEnvelope } from "../../render/scene_bounds.js";
-import { getTimingBadgeLines, getTimingBadgeLayout } from "./netlist_scene_presentation.js";
+import { getTimingBadgeLayout } from "./netlist_timing_badge.js";
+import { conventionalGateOutline } from "./conventional_gate_shape.js";
 import { getNetlistCellCaptions, getNetlistCaptionTextLength, getNetlistWiringCaption } from "./netlist_caption.js";
 import { resolvePositionedNetlistNodeSymbol } from "./netlist_symbol_strategy.js";
 import { getOperatorSymbolPresentation, getOperatorPresentationLabels } from "./operator_symbol_primitives.js";
@@ -42,12 +43,13 @@ export function getNetlistNodePaintBounds(node, presentationPolicy) {
     envelope.point(x + width / 2, y + height / 2, 5 + BODY_PAINT_RADIUS);
     return envelope.bounds();
   }
-  const badges = node.timing ? getTimingBadgeLines(node) : EMPTY_ITEMS;
+  const outline = node.timing && symbol?.shape === "gate" ? conventionalGateOutline(node, symbol.gateKind) : null;
+  const badge = getTimingBadgeLayout(node, { outline, operator });
   if (!busAdapter) {
     // Ports/simple boxes do not constrain their label with SVG textLength.
     if (simple || node.kind === "wiring") {
       const labelX = port ? x + (width + (inputPort ? -7 : 7)) / 2 : x + width / 2;
-      const labelY = port && badges.length ? y + height / 2 - 2 : simple ? y + height / 2 + 4 : y + 42;
+      const labelY = port && badge ? y + height / 2 - 2 : simple ? y + height / 2 + 4 : y + 42;
       envelope.text(getLeafDisplayName(node.label), labelX, labelY, 11, "middle");
     }
     if (node.kind === "wiring") {
@@ -120,7 +122,6 @@ export function getNetlistNodePaintBounds(node, presentationPolicy) {
       font, vertical ? "middle" : side === "right" ? "end" : "start", textWidth);
   }
   if (operator) {
-    const badge = getTimingBadgeLayout(node, badges);
     for (const label of getOperatorPresentationLabels(operator, node, badge)) {
       const a = label.attributes;
       const nominal = a.class.includes("operator-notation") ? 19 : a.class.startsWith("gate-kind") ? 12
@@ -132,19 +133,9 @@ export function getNetlistNodePaintBounds(node, presentationPolicy) {
       }
     }
   }
-  if (port && badges.length) {
-    envelope.text(badges[0], x + (width + (inputPort ? -7 : 7)) / 2, y + height / 2 + 8, 9, "middle");
-  } else if (badges.length) {
-    const position = node.timing?.badgePosition || "bottom-right";
-    const left = position.endsWith("left"), bottom = position.startsWith("bottom");
-    // All badge baselines lie within the body; reserve the full nominal font
-    // and halo at both body edges to cover compact and multi-line variants.
-    let longest = "", maximumLength = 0;
-    for (const line of badges) {
-      const length = String(line ?? "").length;
-      if (length > maximumLength) { longest = line; maximumLength = length; }
-    }
-    envelope.text(longest, left ? x + 6 : x + width - 6, bottom ? y + height : y, 9, left ? "start" : "end");
+  if (badge) {
+    badge.lines.forEach((line, index) => envelope.text(line, badge.x, badge.y + index * badge.linePitch,
+      badge.fontSize, badge.anchor, badge.widths[index]));
   }
   if (busAdapter) {
     // Tap labels start above their pin. Rail and lead/junction strokes can

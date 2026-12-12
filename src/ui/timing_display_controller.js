@@ -1,5 +1,6 @@
+import { normalizeTimingDisplayPolicy as normalizePolicy } from "../timing/timing_badges.js";
+
 const ALL_BASIC_METRICS = Object.freeze(["at", "rt", "slack"]);
-const METRICS = new Set(["at", "rt", "slack", "delay", "slew"]);
 
 export function createTimingDisplayController({ elements, getPolicy, onCommit }) {
   if (typeof getPolicy !== "function" || typeof onCommit !== "function") {
@@ -7,15 +8,15 @@ export function createTimingDisplayController({ elements, getPolicy, onCommit })
   }
   function read() {
     const val = elements.metricSelect?.value || "slack";
-    const rawThreshold = elements.thresholdInput ? Number(elements.thresholdInput.value) : undefined;
-    const threshold = Number.isFinite(rawThreshold) ? rawThreshold : (getPolicy()?.threshold ?? 0.0);
-    if (val === "none") {
-      return normalizeTimingDisplayPolicy({ metrics: [], threshold });
-    }
-    return normalizeTimingDisplayPolicy({
-      metrics: val === "all" ? [...ALL_BASIC_METRICS] : [val],
-      threshold
+    const raw = elements.thresholdInput?.value;
+    const current = getPolicy();
+    const confirm = raw !== undefined && raw !== "" && Number.isFinite(Number(raw));
+    const policy = normalizeTimingDisplayPolicy({
+      metrics: val === "all" ? ALL_BASIC_METRICS : [val],
+      threshold: confirm ? Number(raw) : current?.threshold
     });
+    return !confirm && Number.isFinite(current?.pendingThreshold)
+      ? Object.freeze({ ...policy, pendingThreshold: current.pendingThreshold }) : policy;
   }
   function commit() {
     const policy = read();
@@ -35,7 +36,15 @@ export function createTimingDisplayController({ elements, getPolicy, onCommit })
       }
     }
     if (elements.thresholdInput) {
-      elements.thresholdInput.value = Number.isFinite(policy.threshold) ? String(policy.threshold) : "0.0";
+      const pending = Number.isFinite(value?.pendingThreshold);
+      elements.thresholdInput.value = pending ? "" : String(policy.threshold);
+      elements.thresholdInput.placeholder = pending ? "0" : "";
+      const note = elements.thresholdInput.ownerDocument?.getElementById("timingThresholdNotice");
+      if (note) {
+        note.hidden = !pending;
+        note.textContent = pending
+          ? `Old threshold ${value.pendingThreshold} has no confirmed unit. Using 0 ns. Enter a value in ns to confirm.` : "";
+      }
     }
   }
   elements.metricSelect?.addEventListener("change", commit);
@@ -44,20 +53,6 @@ export function createTimingDisplayController({ elements, getPolicy, onCommit })
 }
 
 export function normalizeTimingDisplayPolicy(value = {}) {
-  const rawMetrics = Array.isArray(value?.metrics)
-    ? value.metrics
-    : (value?.metrics ? [value.metrics] : []);
-  const rawThreshold = value?.threshold !== undefined ? Number(value.threshold) : 0.0;
-  const threshold = Number.isFinite(rawThreshold) ? rawThreshold : 0.0;
-  if (Array.isArray(value?.metrics) && value.metrics.length === 0) {
-    return Object.freeze({ metrics: Object.freeze([]), threshold });
-  }
-  if (rawMetrics.includes("none")) {
-    return Object.freeze({ metrics: Object.freeze([]), threshold });
-  }
-  const metrics = [...new Set(rawMetrics.filter((metric) => METRICS.has(metric)))];
-  return Object.freeze({
-    metrics: Object.freeze(metrics.length ? metrics : ["slack"]),
-    threshold
-  });
+  const { metrics, threshold } = normalizePolicy(value);
+  return Object.freeze({ metrics: Object.freeze(metrics), threshold });
 }

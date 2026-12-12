@@ -45,7 +45,9 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     if (pathSection) pathSection.hidden = panels.navigator.tab !== "path";
     const object = workspace.query.getObject(selectedId());
     const result = options.structure.query?.get(options.structure.selectedId);
-    get("selectionSummaryButton").textContent = result ? result.category === "block" ? `${result.kind.toUpperCase()} block` : "Reconvergence paths" : object?.label || object?.id || "No selection";
+    const summary = get("selectionSummaryButton");
+    summary.textContent = result ? result.category === "block" ? `${result.kind.toUpperCase()} block` : "Reconvergence paths" : object?.label || object?.id || "No selection";
+    summary.title = summary.textContent;
     get("focusSelectedButton").disabled = !object && !result;
     syncFocus();
   }
@@ -74,6 +76,7 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
       connectionControl = bindAigConnectionHighlight(toolbar, { read: () => policy().connectionHighlight,
         commit: (value) => changePresentation("connectionHighlight", value), preview: refreshSelectionHighlights });
       get("searchInput").placeholder = present().searchPlaceholder;
+      get("searchInput").dataset.searchHint = "Search by node ID, signal or mapped name.";
       get("exportSvgButton").disabled = false;
       get("wholeViewButton").classList.add("is-active");
       get("focusedViewButton").classList.remove("is-active");
@@ -84,6 +87,7 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
       for (const [element, hidden] of savedVisibility) element.hidden = hidden;
       savedVisibility.clear();
       get("searchInput").placeholder = "Find cell, net, port…";
+      delete get("searchInput").dataset.searchHint;
     }
     for (const host of [navigatorHost, inspectorHost, toolbar, overlays]) host.hidden = !active;
     document.body.classList.toggle("has-domain-workspace", active);

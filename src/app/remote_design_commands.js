@@ -1,4 +1,4 @@
-import {resolveNetlistObject, invalid} from "./remote_object_queries.js";
+import {resolveNetlistObject, invalid, number} from "./remote_object_queries.js";
 import {getTimingBadgeChoices, getNormalizedNodePins, isTimingBadgePosition, updateTimingBadgeChoices} from "../ui/timingPanel.js";
 import {missingCellTimingDetails} from "../timing/timing_diagnostics.js";
 
@@ -41,8 +41,9 @@ export function createRemoteDesignCommands({readTimingView, updateBadges, settin
       const el = getElements();
       if (name === "timing metric") el.timingMetricSelect.value = args[0];
       else {
-        if (!Number.isFinite(Number(args[0])) || !args[0].trim()) throw invalid("INVALID_ARGUMENT","Expected a finite timing threshold");
-        el.timingSlackThresholdInput.value = args[0];
+        // A number input clears raw values with a leading '+' or whitespace.
+        const threshold = number(args[0]?.trim(), "timing threshold");
+        el.timingSlackThresholdInput.value = String(threshold);
       }
       return settings().timing.commit();
     }

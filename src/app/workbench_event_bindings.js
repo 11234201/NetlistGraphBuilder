@@ -46,7 +46,10 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
   elements.searchInput.addEventListener("input", handleSearchInput);
   elements.searchInput.addEventListener("keydown", handleSearchKeydown);
   elements.searchInput.addEventListener("focus", handleSearchInput);
-  elements.searchClearButton.addEventListener("click", clearSearch);
+  elements.searchClearButton.addEventListener("click", () => {
+    clearSearch();
+    elements.searchInput.focus();
+  });
   elements.searchResults.addEventListener("click", handleSearchResultClick);
   const searchBox = elements.searchInput.closest(".topbar-search");
   searchBox.addEventListener("focusout", (event) => {
@@ -80,7 +83,7 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
   elements.clearFocusedRootsButton.addEventListener("click", clearFocusedRoots);
   elements.focusedRootsList.addEventListener("click", handleFocusedRootListClick);
   elements.focusedRootsList.ownerDocument.querySelector("#focusedRootsFilter").addEventListener("input", handleFocusedRootsFilter);
-  elements.focusSelectedButton.addEventListener("click", focusSelectedCell);
+  elements.focusSelectedButton.addEventListener("click", () => focusSelectedCell());
   elements.editCellDefinitionButton.addEventListener("click", openSelectedCellDefinition);
   elements.cellConfigInput.addEventListener("change", handleCellConfigImport);
   elements.exportCellConfigButton.addEventListener("click", exportCellConfig);

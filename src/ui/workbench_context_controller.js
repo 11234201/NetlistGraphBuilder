@@ -39,7 +39,7 @@ export function createWorkbenchContextController({ document, windowTarget, readC
     text("providerStatus", context.providerLabel || get("layoutProviderSelect").selectedOptions[0]?.textContent || "");
     get("compareNavigationNote").hidden = !compare;
     text("inspectorScope", compare ? (context.selectedSide === "right" ? "B" : context.selectedSide === "left" ? "A" : "Choose a side") : "Single");
-    for (const side of document.querySelectorAll("[data-compare-side]")) side.classList.toggle("is-active-side", compare && side.dataset.compareSide === context.selectedSide);
+    for (const side of document.querySelectorAll("[data-compare-side]")) side.classList.toggle("is-active-side", compare && side.dataset.compareSide === (context.activeSide || context.selectedSide || "left"));
     const draft = compare && (get("leftModuleSelect").value !== context.leftModuleName || get("rightModuleSelect").value !== context.rightModuleName);
     text("compareDraftStatus", draft ? "Not applied" : "");
     const linked = [];

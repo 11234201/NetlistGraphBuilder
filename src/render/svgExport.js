@@ -1,9 +1,9 @@
 import { svgElement, svgText, serializeSvgPrimitive } from "./svg_scene_renderer.js";
-import { levelText, pathBoundaryReportLines } from "../contracts/show_path.js";
+import { PATH_LEVELS_UNAVAILABLE, levelText, pathBoundaryReportLines } from "../contracts/show_path.js";
 import { normalizeWorldBounds } from "../foundation/world_bounds.js";
 
 const EXPORT_CSS = `
-:root { --wire: #64748b; --selected: #c2410c; }
+:root { --wire: #64748b; --selected: #7c3aed; }
 .schematic-svg { background: #f4f6f8; font-family: "Segoe UI", Arial, sans-serif; }
 .wire, .wire-bridge { fill: none; stroke: var(--wire); stroke-width: var(--wire-width, 1.6px); }
 .wire-hit-area { fill: none; stroke: transparent; stroke-width: 14; }
@@ -15,10 +15,10 @@ const EXPORT_CSS = `
 .gate-extra-shape { fill: none; stroke: #334155; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .gate-port-lead { stroke: #334155; stroke-width: 1.4; }
 .pin-clock-triangle { fill: none; stroke: #334155; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
-.node.is-compare-match .node-shape { stroke: #0f766e; stroke-width: 2.2; }
-.node.is-compare-unmatched .node-shape { stroke: #dc2626; stroke-width: 2.2; stroke-dasharray: 5 3; }
-.edge.is-compare-match .wire { stroke: #0f766e; stroke-width: max(2.2px, var(--wire-width, 1.6px)); }
-.edge.is-compare-unmatched .wire { stroke: #dc2626; stroke-width: max(2.2px, var(--wire-width, 1.6px)); stroke-dasharray: 5 3; }
+.node.is-compare-match .node-shape { stroke: #476577; stroke-width: 2.2; }
+.node.is-compare-unmatched .node-shape { stroke: #a45009; stroke-width: 2.2; stroke-dasharray: 5 3; }
+.edge.is-compare-match .wire { stroke: #476577; stroke-width: max(2.2px, var(--wire-width, 1.6px)); }
+.edge.is-compare-unmatched .wire { stroke: #a45009; stroke-width: max(2.2px, var(--wire-width, 1.6px)); stroke-dasharray: 5 3; }
 .node.input .node-shape { fill: #e7f3f4; stroke: #1f7a8c; }
 .node.output .node-shape { fill: #fff7e6; stroke: #b7791f; }
 .node.focus-input .node-shape, .node.focus-output .node-shape { fill: #f5f3ff; stroke: #7c3aed; stroke-dasharray: 5 3; }
@@ -35,7 +35,8 @@ const EXPORT_CSS = `
 .pin-bubble { fill: #fff; stroke: #111827; stroke-width: 1.3; }
 .pin-dot.pin-timing, .pin-bubble.pin-timing { stroke: #2563eb; }
 .pin-dot.pin-critical, .pin-bubble.pin-critical { fill: #fee2e2; stroke: #b91c1c; }
-.timing-badge { font-size: 9px; font-weight: 700; fill: #b91c1c; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+.timing-badge { font-size: 9px; font-weight: 700; fill: #34495c; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+.node.timing-critical .timing-badge { fill: #b91c1c; }
 .node.constant .node-shape, .node.implicit .node-shape { fill: #f1f5f9; stroke: #64748b; stroke-dasharray: 4 3; }
 .node.blackbox .node-shape { fill: #f8fafc; stroke: #475569; stroke-dasharray: 6 3; }
 .node.timing-annotated .node-shape { stroke: #2563eb; }
@@ -47,10 +48,11 @@ const EXPORT_CSS = `
 .node.group .node-shape { fill: #f3e8ff; stroke: #7e22ce; stroke-width: 2; stroke-dasharray: 7 3; }
 .node.is-mapping-added .node-shape { stroke: #15803d; stroke-width: 3.2; stroke-dasharray: none; }
 .node.is-mapping-removed .node-shape { stroke: #b91c1c; stroke-width: 3.2; stroke-dasharray: 6 3; }
-.node.is-mapping-replaced .node-shape { stroke: #7e22ce; stroke-width: 3.2; stroke-dasharray: none; }
+.node.is-mapping-replaced .node-shape { stroke: #7e22ce; stroke-width: 3.2; stroke-dasharray: 12 4; }
 .node.is-mapping-rewired .node-shape { stroke: #b45309; stroke-width: 3.2; stroke-dasharray: 3 2; }
 .node.is-mapping-restructured .node-shape { stroke: #1d4ed8; stroke-width: 3.2; stroke-dasharray: 8 3 2 3; }
 .node:is(.is-selected,.is-compare-counterpart) .node-shape { stroke-opacity: 0; }
+.node[class*="is-mapping-"]:is(.is-selected,.is-compare-counterpart) .node-shape { stroke-opacity: 1; stroke-width: 6; }
 .node:is(.is-selected,.is-compare-counterpart) .node-selection-outline { visibility: visible; }
 .node.is-compare-unmatched .node-selection-outline { stroke-dasharray: 5 3; }
 .node.gate-conventional .node-selection-outline { stroke-linejoin: round; }
@@ -85,12 +87,14 @@ function appendPathReport(markup, path, scope, display) {
     path.nodeIds.size + " nodes", path.edgeIds.size + " wires"].join(" · ")];
   if (display.boundaries) lines.push("Display boundaries: " + display.boundaries.length);
   if (display.truncated) lines.push("Focused budget reached");
+  if (path.distancesAvailable === false) lines.push(PATH_LEVELS_UNAVAILABLE);
   lines.push(...pathBoundaryReportLines(path));
   for (const [title, rows, count, automatic] of [["Starts", path.starts, path.startCount, path.automaticStarts],
     ["Ends", path.ends, path.endCount, path.automaticEnds]]) {
     lines.push(title + " (" + count + (automatic ? ", automatic)" : ")"));
     for (const row of rows) lines.push((row.name && row.name !== row.label ? row.name + " → " : "") +
-      row.label + " · " + levelText(row) + (!row.reachable && !row.reachabilityUnknown ? " · unreachable" : display.visible && !display.visible.has(row.displayId) ? " · outside Focused" : ""));
+      row.label + " · " + levelText(row) + (row.distancesAvailable === false ? "" :
+        !row.reachable && !row.reachabilityUnknown ? " · unreachable" : display.visible && !display.visible.has(row.displayId) ? " · outside Focused" : ""));
     if (rows.length < count) lines.push("Endpoint list truncated at " + rows.length);
   }
   const width = lines.reduce((w, line) => Math.max(w, 32 + 14 * line.length), bounds.width);

@@ -1,9 +1,11 @@
+import { PATH_LEVELS_UNAVAILABLE, pathConnectionText } from "../contracts/show_path.js";
+
 const nameOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 const sorts = new Set(["longest-desc", "longest-asc", "shortest-desc", "shortest-asc", "name-asc", "name-desc"]);
 const statusOrder = { known: 0, unknown: 1, unreachable: 2 };
 
-export function defaultPathReportSort(section) {
-  return section === "boundaries" ? "name-asc" : section === "levels" ? "longest-asc" : "longest-desc";
+export function defaultPathReportSort(section, path) {
+  return section === "boundaries" || path?.distancesAvailable === false ? "name-asc" : section === "levels" ? "longest-asc" : "longest-desc";
 }
 
 function distance(value, status) {
@@ -17,6 +19,10 @@ function distance(value, status) {
 // separate facts. In particular, changing the distance source does not alter
 // the query's remaining distances or membership.
 export function pathRowDistances(row, sourceLevels = null, section = "levels") {
+  if (row.distancesAvailable === false) {
+    return { from: distance(null, "unavailable"), to: distance(null, "unavailable"),
+      reachable: Boolean(row.reachable), reachabilityUnknown: Boolean(row.reachabilityUnknown) };
+  }
   const fromOneStart = sourceLevels && section !== "boundaries";
   const reachable = fromOneStart ? sourceLevels.values.has(row.id) : Boolean(row.reachable);
   const level = fromOneStart ? sourceLevels.values.get(row.id) : row;
@@ -33,6 +39,7 @@ function rowName(row) { return String(row.name || row.copyName || row.label || r
 function lexical(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
 function rowStatus(distances, section) {
   if (distances.reachabilityUnknown) return "unknown";
+  if (distances.from.status === "unavailable") return distances.reachable ? "known" : "unreachable";
   return (section === "starts" ? distances.to : distances.from).status;
 }
 
@@ -75,6 +82,7 @@ export function projectPathReport({ entries, section, sourceLevels = null, sort 
 
 function tsvCell(value) { return String(value ?? "").replace(/[\t\r\n]+/g, " "); }
 function distanceCell(value, metric, from = false) {
+  if (value.status === "unavailable") return "—";
   return value.status === "known" ? value[metric] : value.status === "unreachable" && from ? "—" : value.status;
 }
 
@@ -83,6 +91,7 @@ export function copyPathReport({ rows, section, sourceLevels = null, truncated =
     `# Section: ${tsvCell(section)}; from: ${tsvCell(sourceLevels?.label || "All starts")}`,
     `# Matching objects: ${rows.length} of ${total} reported objects.`];
   if (truncated) lines.push("# Endpoint list truncated. Sorting and filtering cover reported objects only.");
+  if (rows[0]?.distancesAvailable === false) lines.push("# " + PATH_LEVELS_UNAVAILABLE);
   if (section === "boundaries") {
     lines.push("Object\tCanonical ID\tDescription");
     for (const row of rows) lines.push([rowName(row), row.id || row.key || row.displayId, row.description].map(tsvCell).join("\t"));
@@ -92,7 +101,7 @@ export function copyPathReport({ rows, section, sourceLevels = null, truncated =
       const { from, to, reachable, reachabilityUnknown } = pathRowDistances(row, sourceLevels, section);
       lines.push([rowName(row), row.id || row.key || row.displayId, distanceCell(to, "min"), distanceCell(to, "max"),
         distanceCell(from, "min", true), distanceCell(from, "max", true),
-        reachabilityUnknown ? "unknown connection" : reachable ? "reachable" : "unreachable"].map(tsvCell).join("\t"));
+        pathConnectionText({ reachable, reachabilityUnknown })].map(tsvCell).join("\t"));
     }
   }
   return lines.join("\n");

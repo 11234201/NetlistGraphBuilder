@@ -344,6 +344,7 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
       const {revision:requestRevision,moduleName,rootModuleName,occurrencePath,parentOccurrencePath,depth,limit,cursor,queryKind,crossHierarchy,corner,mode:timingMode}=request.params;
       const clip=value=>value.slice(0,256),clipPath=value=>Object.freeze(value.map(part=>part.slice(0,64)));
       requests.push(Object.freeze({method,...(requestRevision!==undefined&&{revision:requestRevision}),
+        ...(method==="design.getRevisionMapping"&&{fromRevision:request.params.from.sourceRevision,toRevision:request.params.to.sourceRevision}),
         ...(moduleName!==undefined&&{moduleName:clip(moduleName)}),...(rootModuleName!==undefined&&{rootModuleName:clip(rootModuleName)}),
         ...(occurrencePath!==undefined&&{occurrencePath:clipPath(occurrencePath)}),
         ...(parentOccurrencePath!==undefined&&{parentOccurrencePath:clipPath(parentOccurrencePath)}),

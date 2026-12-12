@@ -1,6 +1,7 @@
 import { LIBERTY_LIMITS } from "../contracts/liberty.js";
 import { completeQuickInputHeader, detectQuickInputKind, getQuickInputPriority, isIncompleteInputHeader, planAigLevelBatch, sortQuickInputBatch } from "../app/quickInput.js";
 import { createBulkTextInput } from "./bulk_text_input.js";
+import { captureDialogFocus } from "./dialog_focus.js";
 import { errorMessage, readErrorField } from "../foundation/log_details.js";
 
 export function createQuickInputController({ elements, windowTarget, loadText, setStatus, logProcess,
@@ -217,6 +218,7 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
       input.value = "";
     }
   };
+  let restoreDialogFocus;
   const closeDialog = () => {
     dialogSession += 1;
     textOptions = { append: false, compareSide: null };
@@ -227,6 +229,8 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
     }
     showTextStatus();
     if (elements.textDialog?.open) elements.textDialog.close();
+    restoreDialogFocus?.();
+    restoreDialogFocus = undefined;
   };
   const openDialog = (kind, extraOptions = {}) => {
     beginRequest();
@@ -249,8 +253,11 @@ export function createQuickInputController({ elements, windowTarget, loadText, s
       aig: "Paste ABC AIG DOT or two-input combinational BLIF (.model / .names). For large graphs, choose Search-first to find signals before layout.",
       netlist: "Paste structural Verilog to draw its schematic."
     }[textKind];
-    if (!elements.textDialog.open) elements.textDialog.showModal();
-    schedule(() => elements.textInput.focus());
+    if (!elements.textDialog.open) {
+      restoreDialogFocus = captureDialogFocus(elements.textDialog.ownerDocument);
+      elements.textDialog.showModal();
+    }
+    schedule(() => { if (elements.textDialog.open) elements.textInput.focus(); });
   };
 
   elements.libertyInput?.addEventListener("change", (event) => loadInputFile(event, "liberty"));

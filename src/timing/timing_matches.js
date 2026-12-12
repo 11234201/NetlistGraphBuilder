@@ -476,7 +476,7 @@ export function tryAnnotatePort(record, candidates, portIndex, portTimingByNodeI
   return null;
 }
 
-export function tryAnnotateNet(record, candidates, netTopology, netTiming, cellPinGroups, portTimingByNodeId, diagnostics) {
+export function tryAnnotateNet(record, candidates, netTopology, netTiming, cellPinGroups, portTimingByNodeId, diagnostics, unit) {
   let rangeAttempt = record.signalRange ? { range: record.signalRange, text: record.point, occurrenceKey: "" } : null;
   if (!rangeAttempt) for (const candidate of candidates) {
     const range = netTopology.resolveSignalRange?.(candidate.text);
@@ -512,7 +512,7 @@ export function tryAnnotateNet(record, candidates, netTopology, netTiming, cellP
         }
       }
       const driver = physicalDrivers.size === 1 ? physicalDrivers.values().next().value : null;
-      const netEntry = { net: text, point: record.point, rootNet: range.signalId,
+      const netEntry = { net: text, point: record.point, rootNet: range.signalId, unit,
         signalRange: { ...range }, slack: record.slack, at: record.at, rt: record.rt,
         slackDerived: Boolean(record.slackDerived), delay: record.delay ?? null, slew: record.slew ?? null, edge: record.edge ?? null,
         driverNodeId: driver?.nodeId || null, driverPin: driver?.pin || null,
@@ -549,6 +549,7 @@ export function tryAnnotateNet(record, candidates, netTopology, netTiming, cellP
     const driver = netTopology.directDriversByNet.get(rootNormNet) || netTopology.directDriversByNet.get(lookupKey) || null;
 
     const netEntry = {
+      unit,
       net: canonicalNet,
       point: record.point,
       rootNet: rootCanonicalNet,

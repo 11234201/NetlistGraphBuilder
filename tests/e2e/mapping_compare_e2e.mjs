@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createMockEdaProvider } from "../../tools/mock_eda_provider.mjs";
 import { createMockCellMapping } from "../../tools/mock_provider_mapping_fixture.mjs";
+import { workbenchCall } from "../../tools/workbench_ipc.mjs";
 import { closeBrowserTestResources, withBrowserTestTimeout } from "./browser_test_session.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -64,10 +65,11 @@ async function control(body) {
     authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
   assert.equal(response.status, 200); return response.json();
 }
-function post(address, body) {
+function post(state, body) {
+  if (process.platform === "win32") return workbenchCall(state, { version: 1, ...body });
   return new Promise((resolve, reject) => {
     const text = JSON.stringify({ version: 1, ...body });
-    const req = request({ ...address, method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(text) } }, res => {
+    const req = request({ socketPath: state.control, path: "/", method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(text) } }, res => {
       let data = ""; res.setEncoding("utf8"); res.on("data", part => { data += part; }); res.on("error", reject);
       res.on("end", () => { try { resolve(JSON.parse(data)); } catch (error) { reject(error); } });
     });
@@ -126,10 +128,10 @@ try {
   let serial = 0;
   async function command(...argv) {
     const id = "ac17:" + ++serial;
-    let receipt = await post({ socketPath: state.control, path: "/" }, { op: "command", id, argv, cwd: root });
+    let receipt = await post(state, { op: "command", id, argv, cwd: root });
     receipt = await until(async () => {
       if (["committed", "failed", "cancelled"].includes(receipt.status)) return receipt;
-      receipt = await post({ socketPath: state.control, path: "/" }, { op: "status", id }); return false;
+      receipt = await post(state, { op: "status", id }); return false;
     }, argv.join(" "), 60000);
     assert.equal(receipt.status, "committed", JSON.stringify({ argv, status: receipt.status, error: receipt.error })); return receipt.result;
   }
@@ -141,6 +143,22 @@ try {
   await page.goto(ready.pairUrl);
   const live = page.locator(".live-provider-status"), dialog = page.locator('dialog[aria-label="Live Snapshot Compare"]');
   const mapping = page.getByRole("region", { name: "Mapping Compare", exact: true });
+  const mappingButton = page.locator("#toggleMappingButton");
+  async function showMapping() {
+    if (!await mapping.isVisible()) await mappingButton.click();
+    await mapping.waitFor();
+  }
+  async function expectHit(target) {
+    await target.scrollIntoViewIfNeeded();
+    const result = await target.evaluate(element => {
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+      return { label: element.getAttribute("aria-label") || element.id || element.innerText, left, right, top, bottom,
+        visible: left >= -1 && right <= innerWidth + 1 && top >= -1 && bottom <= innerHeight + 1,
+        accessible: element.contains(hit), hit: hit?.id || hit?.tagName };
+    });
+    assert.ok(result.visible && result.accessible, JSON.stringify(result));
+  }
   let single, singleSelection, singleCamera, mappingColors;
   async function snapshotDialog() {
     await live.getByRole("button", { name: "Snapshots", exact: true }).click(); await dialog.waitFor();
@@ -151,14 +169,32 @@ try {
     await dialog.locator('[data-snapshot-revision="right"]').selectOption(right);
     await dialog.locator("[data-snapshot-module]").fill("mapping_top");
     await dialog.locator("[data-snapshot-root]").fill("mapping_top");
+    await dialog.locator("[data-snapshot-advanced] summary").click();
     await dialog.locator("[data-snapshot-occurrence]").fill("[]");
+    await dialog.locator("[data-snapshot-advanced] summary").click();
   }
   async function closeDialog() { if (await dialog.isVisible()) await dialog.getByRole("button", { name: "Close snapshots", exact: true }).click(); }
   async function openPair(left = "1", right = "2") {
+    const before = requests("design.getRevisionMapping").length;
     await snapshotDialog(); await selectPair(left, right);
+    if (left === "2") {
+      const start = requests("design.listRevisions").length;
+      await dialog.locator("[data-snapshot-reload]").click();
+      await until(() => requests("design.listRevisions").length > start, "Real refreshed catalogue");
+      await dialog.locator("[data-snapshot-compare]:enabled").waitFor();
+      assert.equal(await dialog.locator('[data-snapshot-revision="left"]').inputValue(), left);
+      assert.equal(await dialog.locator('[data-snapshot-revision="right"]').inputValue(), right);
+      await closeDialog(); await snapshotDialog();
+      assert.equal(await dialog.locator('[data-snapshot-revision="left"]').inputValue(), left);
+      assert.equal(await dialog.locator('[data-snapshot-revision="right"]').inputValue(), right);
+      await dialog.locator("[data-snapshot-module]").fill("mapping_top");
+      await dialog.locator("[data-snapshot-root]").fill("mapping_top");
+    }
     await dialog.locator("[data-snapshot-compare]").click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Live Snapshot Compare"] [data-snapshot-status]')?.textContent.includes("Snapshot pair ready"), null, { timeout: 60000 });
-    await mapping.waitFor(); await settled(); await closeDialog();
+    await closeDialog(); await showMapping(); await settled();
+    const mappingRequests = requests("design.getRevisionMapping").slice(before);
+    assert.ok(mappingRequests.some(req => req.fromRevision === Number(left) && req.toRevision === Number(right)), JSON.stringify(mappingRequests));
     // Let the real IPC host receive the new Compare scope before scoped queries.
     await command("design", "info");
   }
@@ -211,6 +247,72 @@ try {
     assert.ok(requests("design.listRevisions").length > 0 && requests("design.getRevisionMapping").length > 0);
     assert.ok([1, 2].every(revision => requests("design.getModuleGraph").some(row => row.revision === revision && row.moduleName === "mapping_top")));
     return { groups, fromCells: 6, toCells: 7, headers, slackDeltaNs: 0.16, historicalHttp: true };
+  });
+
+  await stage("snapshot segments and mapping drawer fit desktop windows and retain focus", async () => {
+    const sizes = [[1366, 768], [1920, 1080], [1024, 768], [760, 768], [1700, 1100]];
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      await page.locator("#closeMappingButton").click();
+      assert.equal(await page.evaluate(() => document.activeElement.id), "toggleMappingButton");
+      await snapshotDialog(); await selectPair();
+      await dialog.locator("[data-snapshot-add]").click();
+      const segment = dialog.getByRole("textbox", { name: "Instance 1" });
+      await segment.fill("u/0");
+      await dialog.locator("[data-snapshot-advanced] summary").click();
+      assert.equal(await dialog.locator("[data-snapshot-occurrence]").inputValue(), '["u/0"]');
+      await dialog.locator("[data-snapshot-occurrence]").fill('["u","0"]');
+      await dialog.locator("[data-snapshot-advanced] summary").click();
+      assert.equal(await dialog.locator("[data-snapshot-occurrence]").isVisible(), false);
+      assert.equal(await segment.inputValue(), "u");
+      assert.equal(await dialog.getByRole("textbox", { name: "Instance 2" }).inputValue(), "0");
+      await expectHit(dialog.locator("[data-snapshot-compare]"));
+      await page.screenshot({ path: join(dir, `snapshots-${width}x${height}.png`) });
+      await page.keyboard.press("Escape"); await dialog.waitFor({ state: "hidden" });
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), "Snapshots");
+      for (const id of ["leftModuleSelect", "rightModuleSelect", "applyCompareButton", "compareLayoutSelect", "toggleMappingButton"])
+        await expectHit(page.locator("#" + id));
+      await page.waitForTimeout(200); await settled();
+      const before = await inspectMounts();
+      await showMapping();
+      const filter = mapping.locator("[data-mapping-filter]");
+      assert.equal(await filter.evaluate(element => element === document.activeElement), true);
+      await expectHit(filter); await expectHit(mapping.locator("[data-mapping-import]"));
+      for (const kind of kinds) await expectHit(mapping.locator(`[data-mapping-kind="${kind}"] [data-mapping-group]`));
+      await filter.selectOption("restructured");
+      assert.equal(await mapping.locator("[data-mapping-group]").count(), 1);
+      assert.match(await mapping.locator("[data-mapping-group]").innerText(), /split0.*merge0/);
+      await filter.selectOption("all");
+      const bounds = await page.evaluate(() => {
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        return { config: rect("#comparePanel").height, contentEnd: rect("#compareMount").bottom,
+          drawer: rect("#mappingDrawer").top, overflow: document.documentElement.scrollWidth - innerWidth };
+      });
+      assert.equal(bounds.config, 44);
+      if (width >= 1366) assert.ok(await mapping.evaluate(node => node.clientHeight <= 140), "One group per type fits a compact drawer");
+      assert.ok(bounds.contentEnd <= bounds.drawer + 1 && bounds.overflow <= 2, JSON.stringify(bounds));
+      await page.keyboard.press("Escape"); await mapping.waitFor({ state: "hidden" });
+      assert.equal(await page.evaluate(() => document.activeElement.id), "toggleMappingButton");
+      await page.waitForTimeout(200); await settled();
+      const after = await inspectMounts();
+      for (const [index, mount] of after.entries()) {
+        assert.deepEqual(mount.nodes, before[index].nodes);
+        for (const key of ["x", "y", "scale"]) assert.ok(Math.abs(mount.transform[key] - before[index].transform[key]) < 0.001,
+          "Closing mapping must restore the camera: " + JSON.stringify([mount.transform, before[index].transform]));
+      }
+      await showMapping();
+      await page.locator("#toggleDiagnosticsButton").click();
+      await mapping.waitFor({ state: "hidden" }); await showMapping();
+      assert.equal(await page.locator("#diagnosticsDrawer").isVisible(), false);
+      await page.locator("#toggleProcessLogButton").click();
+      await mapping.waitFor({ state: "hidden" }); await showMapping();
+      assert.equal(await page.locator("#processLogList").isVisible(), false);
+      // Take documentation screenshots after the explicit Fit, separately from
+      // the open/close camera preservation assertions above.
+      await page.waitForTimeout(200); await page.locator("#fitButton").click(); await settled();
+      await page.screenshot({ path: join(dir, `mapping-${width}x${height}.png`) });
+    }
+    return { sizes, direction: "1 → 2", screenshots: 2 * sizes.length };
   });
 
   if (process.env.NGB_MAPPING_EXPORT_ONLY === "1") {
@@ -315,6 +417,9 @@ try {
       // catalogue. A reversed pair makes the next back require real source
       // acquisition, rather than mislabelling that healthy cache as a failure.
       await openPair("2", "1");
+      assert.match(await mapping.locator("[data-mapping-pair]").innerText(), /A rev 2 \/ B rev 1/);
+      assert.equal(await mapping.locator('[data-mapping-kind="added"] [data-mapping-group]').getAttribute("data-mapping-group"), "provider:removed");
+      assert.equal(await mapping.locator('[data-mapping-kind="removed"] [data-mapping-group]').getAttribute("data-mapping-group"), "provider:added");
       const previous = (await inspectMounts()).map(mount => mount.nodes.map(node => node.id)), after = (await logRows()).length;
       const before = requests("design.listRevisions").length;
       await control({ action: "mode", mode: "http-500", method: "design.listRevisions" });
@@ -323,7 +428,7 @@ try {
       await page.waitForFunction(() => document.getElementById("statusBar")?.textContent.includes("Historical snapshots are unavailable; previous view retained"));
       const details = await expandedLog("provider.unreachable", after);
       assert.equal(details.providerMethod, "design.listRevisions"); assert.ok(details.error?.stack);
-      await control({ action: "mode", mode: "normal" }); await closeLog(); await settled();
+      await control({ action: "mode", mode: "normal" }); await closeLog(); await showMapping(); await settled();
       assert.deepEqual((await inspectMounts()).map(mount => mount.nodes.map(node => node.id)), previous);
       headers = await page.locator("#compareMount .compare-side > header").allTextContents();
       assert.match(headers[0], /mapping_top.*rev 2/); assert.match(headers[1], /mapping_top.*rev 1/);
@@ -369,23 +474,55 @@ try {
       const previous = (await inspectMounts()).map(mount => mount.nodes.map(node => node.id));
       const input = mapping.locator("[data-mapping-import]"), diagnostics = [];
       async function importJson(value) {
+        await showMapping();
         await input.setInputFiles({ name: "mapping.json", mimeType: "application/json", buffer: Buffer.from(typeof value === "string" ? value : JSON.stringify(value)) });
         await page.waitForFunction(() => document.querySelector("[data-mapping-import]")?.disabled === false);
       }
-      await importJson(originalMapping);
+      // Exercise all three visual channels on the same real timing record.
+      // Only the imported mapping changes. Both provider snapshots stay intact.
+      const overlap = structuredClone(originalMapping);
+      const keep = overlap.groups.find(group => group.id === "stable-keep");
+      const replaced = overlap.groups.find(group => group.id === "replaced");
+      // Map A's timed BUF to B's INV. An unchanged BUF pair is not a replacement.
+      [keep.from, replaced.from] = [replaced.from, keep.from];
+      await importJson(overlap);
       await until(async () => (await mapping.locator("[data-mapping-source]").innerText()).includes("JSON Mapping（"), "JSON mapping provenance");
+      await command("selection", "set", "cell:keep", "--side", "A");
+      await page.locator("#fitButton").click(); await settled();
+      const scale = (await inspectMounts())[0].projectionScale;
+      if (scale < 0.8) await command("viewport", "zoom", String(0.8 / scale), "--side", "A");
+      await settled();
+      const active = page.locator('#leftSchematicMount [data-node-id="cell:keep"].is-selected.is-mapping-replaced.timing-critical');
+      await active.waitFor();
+      const overlay = await active.evaluate(node => {
+        const shape = getComputedStyle(node.querySelector(".node-shape"));
+        const outline = getComputedStyle(node.querySelector(".node-selection-outline"));
+        const badge = node.querySelector(".timing-badge");
+        return { dash: shape.strokeDasharray, mappingWidth: parseFloat(shape.strokeWidth),
+          selectionWidth: parseFloat(outline.strokeWidth), selection: outline.visibility,
+          badge: badge?.getBoundingClientRect().width > 0 ? badge.textContent : "" };
+      });
+      assert.notEqual(overlay.dash, "none");
+      assert.equal(overlay.selection, "visible");
+      assert.ok(overlay.mappingWidth > overlay.selectionWidth, "Change pattern stays visible behind selection");
+      assert.match(overlay.badge, /!.*-0\.120 ns/);
+      await page.screenshot({ path: join(dir, "mapping-selected-timing.png") });
+      await importJson(originalMapping);
+      await page.locator('#leftSchematicMount [data-node-id="cell:keep"].is-mapping-replaced').waitFor({ state: "detached" });
       const invalid = structuredClone(originalMapping), missing = invalid.groups.find(group => group.id === "rewired");
       missing.to[0].canonicalId = "missing-source-cell";
       let after = (await logRows()).length; await importJson(invalid);
       const partial = await expandedLog("compare.mapping-partial", after); diagnostics.push(partial);
       assert.equal(partial.operation, "compare.mapping"); assert.equal(partial.reason, "invalid-or-overlapping-groups");
       assert.equal(partial.fromRevision, 1); assert.equal(partial.toRevision, 2); assert.equal(partial.invalidGroupCount, 1);
-      assert.match(await mapping.locator("[data-mapping-source]").innerText(), /JSON Mapping \+ Structural heuristics/); await closeLog();
+      await closeLog(); await showMapping();
+      assert.match(await mapping.locator("[data-mapping-source]").innerText(), /JSON Mapping \+ Structural heuristics/);
       const stale = structuredClone(originalMapping); stale.from.sourceRevision = 99;
       after = (await logRows()).length; await importJson(stale);
       const staleDetails = await expandedLog("compare.mapping-partial", after); diagnostics.push(staleDetails);
       assert.equal(staleDetails.reason, "snapshot-scope-mismatch");
-      assert.match(await mapping.locator("[data-mapping-source]").innerText(), /JSON Mapping unavailable; Structural heuristics/); await closeLog();
+      await closeLog(); await showMapping();
+      assert.match(await mapping.locator("[data-mapping-source]").innerText(), /JSON Mapping unavailable; Structural heuristics/);
       after = (await logRows()).length; await importJson({ ...originalMapping, version: 2 });
       const version = await expandedLog("compare.mapping-partial", after); diagnostics.push(version);
       assert.equal(version.operation, "compare.mapping.import"); assert.equal(version.error.name, "ProviderSnapshotError");

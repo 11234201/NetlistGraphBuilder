@@ -15,6 +15,7 @@
 - **打开主图**：通过 `File → Open design…`、`File → AIG + Level → Open AIG…`、拖放或全局粘贴导入 **ABC `write_dot` 生成的 AIG `.dot`** 或 **平坦两输入组合 `.blif`**；也可使用 `File → AIG + Level → Paste AIG…` 粘贴文本并直接选择 `Logic View`、`Search-first` 或 `Standard` 视图提交（失败时保留输入与上一张图）。
 - **同页多份 AIG**：通过 `File → AIG + Level → Add AIG file(s)…`、`Append pasted AIG…`、一次拖入多份 AIG 或远程命令 `aig add` 可在同一浏览器页面保留多份独立的 AIG（上限 **64 张图、总源码 32 MiB 字符**）。
   - 通过全局栏的图选择器（`Active AIG graph`）或远程命令 `module open <gN>` 即时切换。
+  - `Append pasted AIG…` 中的视图选择只作用于本次追加的图。选 `Search-first` 后，首次切到该图可直接搜索，打开 `Whole` 后才执行整图布局。已有图保持原来的显示方式。
   - 每张图各自独立保存其 **Level 附件、视图模式、Focused roots、选中对象与视口**。
 - **取消导入**：导入或布局进行期间可点击 `File → AIG + Level → Cancel AIG import` 安全中止并保留原视图。
 

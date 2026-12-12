@@ -42,7 +42,7 @@ export function createWorkspaceComputeRuntime(createWorker, { buildLiveWorkspace
       // The private paint index contains typed buffers. It belongs to the
       // restored scene closure, never to the public immutable graph snapshot.
       const { scene, distanceData, ...workspace } = result;
-      if (workspace.graph.path) {
+      if (workspace.graph.path && workspace.graph.path.distancesAvailable !== false) {
         const read = input.autoGraph?.path?.fromStart || input.graph?.path?.fromStart || createStartDistanceReader(distanceData);
         for (const graph of [workspace.graph, workspace.autoGraph, workspace.sourceGraph]) {
           if (graph?.path) graph.path.fromStart = read;

@@ -38,7 +38,12 @@ export function createPresentationController({ state, elements, services, syncTi
   }
 
   function commitTimingDisplayPolicy(policy) {
-    const commit = () => { state.timingDisplayPolicy = policy; };
+    const commit = () => {
+      state.timingDisplayPolicy = policy;
+      // Single persists on graph commit. Compare also updates this global
+      // preference, even when both reports are side-specific.
+      if (state.compare.active && state.currentModule) services.persistSession();
+    };
     if (!state.timing && !state.compare.active) { commit(); services.persistSession(); return; }
     return stageSetting({ timingDisplayPolicy: policy }, commit, syncTiming,
       { operation: "view.timing", title: "Updating timing badges", targetId: "timingMetricSelect" });

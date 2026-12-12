@@ -28,9 +28,8 @@ function renderNode(node, currentModuleName, currentOccurrenceContext) {
   const canonicalPath = node.canonicalOccurrencePath?.join("/") || "";
   const rootModuleName = node.rootModuleName || node.moduleName;
   const pathLabel = [rootModuleName, ...node.canonicalOccurrencePath || []].join(" / ");
-  const identity = node.providerChildren
-    ? ` data-module-hierarchy-path-json="${escapeAttr(JSON.stringify(node.canonicalOccurrencePath || []))}" data-module-hierarchy-root-json="${escapeAttr(JSON.stringify(rootModuleName))}"`
-    : "";
+  const identity = (node.providerChildren ? "" : " data-module-hierarchy-local") +
+    ` data-module-hierarchy-path-json="${escapeAttr(JSON.stringify(node.canonicalOccurrencePath || []))}" data-module-hierarchy-root-json="${escapeAttr(JSON.stringify(rootModuleName))}"`;
   const button = `<button type="button" class="module-hierarchy-link${current ? " is-current" : ""}" data-module-hierarchy-name="${escapeAttr(node.moduleName)}" data-module-hierarchy-id="${escapeAttr(node.id)}" data-module-hierarchy-path="${escapeAttr(canonicalPath)}" data-module-hierarchy-root="${escapeAttr(rootModuleName)}"${identity} title="${escapeAttr(pathLabel)}"${current ? ' aria-current="page"' : ""}>${escapeHtml(label)}${node.cycle ? ' <span class="module-hierarchy-cycle">cycle</span>' : ""}</button>`;
   const state=node.providerChildren;
   const action = state && (state.canLoad || state.hasMore || state.loading)
@@ -45,11 +44,15 @@ function renderNode(node, currentModuleName, currentOccurrenceContext) {
   return `<li>${action}${button}${children}${truncated}</li>`;
 }
 
-export function readProviderHierarchyIdentity(dataset, prefix="moduleHierarchy") {
-  const root=JSON.parse(dataset[`${prefix}RootJson`]),path=JSON.parse(dataset[`${prefix}PathJson`]);
-  if(typeof root!=="string"||!root||!Array.isArray(path)||path.length>64||path.some(part=>typeof part!=="string"||!part))
-    throw Object.assign(new Error("Invalid Provider hierarchy identity"),{code:"provider.hierarchy-invalid-identity"});
-  return {rootModuleName:root,occurrencePath:path};
+export function readHierarchyIdentity(dataset, prefix = "moduleHierarchy") {
+  const root = JSON.parse(dataset[`${prefix}RootJson`]), path = JSON.parse(dataset[`${prefix}PathJson`]);
+  if (typeof root !== "string" || !root || !Array.isArray(path) || path.length > 64 ||
+      path.some(part => typeof part !== "string" || !part)) {
+    throw Object.assign(new Error("Invalid hierarchy identity"), {
+      code: "moduleHierarchyLocal" in dataset ? "hierarchy.invalid-identity" : "provider.hierarchy-invalid-identity"
+    });
+  }
+  return { rootModuleName: root, occurrencePath: path };
 }
 
 function matchesOccurrence(node, context) {

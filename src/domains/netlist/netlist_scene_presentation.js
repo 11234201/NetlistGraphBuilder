@@ -3,7 +3,8 @@ import { svgElement, svgText } from "../../render/svg_scene_renderer.js";
 import { createOperatorSymbolPrimitives, createOperatorLabelPrimitive, getOperatorPresentationLabels } from "./operator_symbol_primitives.js";
 import { resolvePositionedNetlistNodeSymbol } from "./netlist_symbol_strategy.js";
 import { createBusAdapterPrimitive } from "./netlist_bus_adapter_scene.js";
-import { conventionalGateOutline, createConventionalGateShape } from "./conventional_gate_shape.js";
+import { conventionalGateOutline, createConventionalGateShape, gateRightEdge } from "./conventional_gate_shape.js";
+import { getTimingBadgeLayout } from "./netlist_timing_badge.js";
 import { hasHierarchyPinTargets, resolveNetlistNodeTimingClass } from "./netlist_presentation_policy.js";
 import { getNetlistCellCaptions, getNetlistCaptionTextLength, getNetlistWiringCaption } from "./netlist_caption.js";
 import { getNetlistPinPresentation, getNetlistPortSlotSuffix } from "./netlist_pin_presentation.js";
@@ -96,12 +97,11 @@ function createPortPrimitive(node, portKind) {
       .filter(([, value]) => Number.isFinite(value))
       .map(([name, value]) => `${name} ${formatTimingValue(value)}`).join(", ");
     const edgeSuffix = node.timing?.edge ? ` (${node.timing.edge === "r" ? "rise" : "fall"})` : "";
-    if (values) children.push(title(`${node.label}: ${values}${edgeSuffix}`));
+    if (values) children.unshift(title(`${node.label}: ${values} ${node.timing.unit || "ns"}${edgeSuffix}`));
   }
-  const badgeLines = getTimingBadgeLines(node);
-  const hasBadge = badgeLines.length > 0;
+  const badge = getTimingBadgeLayout(node);
+  const hasBadge = Boolean(badge);
   const labelY = hasBadge ? round(y + height / 2 - 2) : round(y + height / 2 + 4);
-  const badgeY = round(y + height / 2 + 8);
   const textX = round(isInput ? x + (width - 7) / 2 : x + (width + 7) / 2);
 
   children.push(
@@ -111,14 +111,7 @@ function createPortPrimitive(node, portKind) {
       x: textX, y: labelY, "text-anchor": "middle"
     }, [svgText(getLeafDisplayName(node.label))])
   );
-  if (hasBadge) {
-    children.push(svgElement("text", {
-      class: "timing-badge timing-badge-port",
-      x: textX,
-      y: badgeY,
-      "text-anchor": "middle"
-    }, [svgText(badgeLines[0])]));
-  }
+  if (hasBadge) children.push(createTimingBadge(badge));
   const timingClass = getTimingClass(node);
   const attributes = nodeAttributes(node, `node ${portKind}${timingClass}`);
   if ((portKind === "input" || portKind === "output") && node.ref?.name) {
@@ -173,7 +166,7 @@ function createCellPrimitive(node, presentationPolicy) {
   const sourceTooltip = node.subtitle
     ? [`${node.subtitle}: ${node.label}`, node.metadataText, navigationHint].filter(Boolean).join("; ") : "";
   if (operator) {
-    const timingBadge = getTimingBadgeLayout(node);
+    const timingBadge = getTimingBadgeLayout(node, { outline: operator.outline, operator });
     children.push(title([operator.accessibleLabel, node.metadataText, navigationHint].filter(Boolean).join("; ")), operator.body,
       ...createPortPrimitives(node, { outline: operator.outline, operatorShape: operator.shape,
         portLabels: operator.pinLabels, pinDecorations: operator.pinDecorations }),
@@ -194,7 +187,7 @@ function createCellPrimitive(node, presentationPolicy) {
   const outline = useConventionalSymbol ? conventionalGateOutline(node) : null;
   children.push(outline ? createConventionalGateShape(outline) : svgElement("rect", { class: "node-shape", x, y, width, height }));
   children.push(...createPortPrimitives(node, { outline }));
-  const timingBadge = getTimingBadgeLayout(node);
+  const timingBadge = getTimingBadgeLayout(node, { outline });
   if (timingBadge) children.push(createTimingBadge(timingBadge));
   const fittedWidth = getNetlistCaptionTextLength(displayedTitle, width - 18);
   const textFit = fittedWidth === undefined ? {} : { textLength: fittedWidth, lengthAdjust: "spacingAndGlyphs" };
@@ -225,7 +218,7 @@ function createCellPrimitive(node, presentationPolicy) {
       }, [svgText(label)]));
     }
   }
-  if (!useConventionalSymbol && !compactRectangle && node.kind === "cell" && node.metadataText && getTimingBadgeLines(node).length === 0) {
+  if (!useConventionalSymbol && !compactRectangle && node.kind === "cell" && node.metadataText && !timingBadge) {
     children.push(svgElement("text", {
       class: "node-meta", x: x + width / 2, y: y + height - 6, "text-anchor": "middle"
     }, [svgText(truncateText(node.metadataText, 34))]));
@@ -268,13 +261,7 @@ function createConventionalInputLead(outline, side, x, y) {
   } else {
     if (y < top || y > bottom) return null;
     if (side === "right") {
-      const relativeHeight = Math.abs(y - mid) / halfHeight;
-      if (face === "triangle") endX = right - width * relativeHeight;
-      else if (face === "ellipse") endX = shoulder + (right - shoulder) * Math.sqrt(Math.max(0, 1 - relativeHeight * relativeHeight));
-      else {
-        const t = Math.sqrt(Math.max(0, 1 - relativeHeight));
-        endX = left + t * (2 * (shoulder - left) * (1 - t) + width * t);
-      }
+      endX = gateRightEdge(outline, y);
       if (endX >= x) return null;
     } else {
       const t = (y - top) / (bottom - top);
@@ -360,7 +347,8 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
     const timingClass = timing ? (isCritical ? " pin-critical" : " pin-timing") : "";
     const widthText = port.busWidth > 1 ? `${displayLabel}; ${port.busWidth}-bit port`
       : operatorShape || outline || hideLabel ? displayLabel : "";
-    const markerChildren = [...(widthText ? [title(widthText)] : []), ...(timing ? [title(formatPinTimingTooltip(pinLabel, timing))] : [])];
+    const markerChildren = [...(timing ? [title(formatPinTimingTooltip(pinLabel, timing, node.timing.unit))] : []),
+      ...(widthText ? [title(widthText)] : [])];
     const markerAttributes = { ...(operatorShape ? { "data-pin": port.pin, "data-pin-side": port.side } : {}),
       ...(hideLabel ? { "aria-label": displayLabel } : {}) };
     const hierarchyAttributes = hasHierarchyPinTargets(node)
@@ -418,46 +406,16 @@ function createClockTriangle(x, y, inward, offset, scale) {
   return svgElement("polyline", { class: "pin-clock-triangle", points: `${point(offset, -5 * scale)} ${point(offset + 8 * scale, 0)} ${point(offset, 5 * scale)}` });
 }
 
-export function getTimingBadgeLayout(node, lines = getTimingBadgeLines(node)) {
-  if (lines.length === 0) return null;
-  const x = round(node.x), y = round(node.y), width = round(node.width), height = round(node.height);
-  const position = node.timing?.badgePosition || "bottom-right";
-  const isLeft = position.endsWith("left");
-  const isBottom = position.startsWith("bottom");
-  const sequential = node.operatorInfo?.family === "DFF";
-  const padding = Math.min(8, height / (sequential ? 12 : 4));
-  const linePitch = sequential ? Math.min(11, Math.max(0.01, (height - Math.min(32, height * 0.4)) / (lines.length + 2)))
-    : Math.min(11, (height - padding) / lines.length);
-  const badgeX = round(isLeft ? x + 6 : x + width - 6);
-  const compactBadge = sequential || linePitch < 11;
-  const badgeY = round(isBottom ? y + height - padding - (lines.length - 1) * linePitch : y + (compactBadge ? padding + linePitch * 0.8 : 14));
-  return { lines, position, x: badgeX, y: badgeY, linePitch,
-    fontSize: linePitch < 11 ? round(linePitch * 0.8) : 9,
-    anchor: isLeft ? "start" : "end", compact: linePitch < 11 };
-}
-
 function createTimingBadge(badge) {
-  const { lines, position, x, y, linePitch, anchor, fontSize, compact } = badge;
+  const { lines, widths, position, x, y, linePitch, anchor, fontSize, description } = badge;
   return svgElement("text", {
     class: `timing-badge timing-badge-${position}`,
     x, y, "text-anchor": anchor,
-    ...(compact ? { style: `font-size: ${fontSize}px` } : {})
-  }, lines.map((line, index) => svgElement("tspan", { x, dy: index ? linePitch : 0 }, [svgText(line)])));
-}
-
-export function getTimingBadgeLines(node) {
-  if (Array.isArray(node.timing?.badges)) {
-    const isPort = node.kind === "input" || node.kind === "focus-input" || node.kind === "output" || node.kind === "focus-output";
-    const byPin = new Map();
-    for (const badge of node.timing.badges) {
-      if (!byPin.has(badge.pin)) byPin.set(badge.pin, []);
-      byPin.get(badge.pin).push(`${badge.metric} ${formatTimingValue(badge.value)}`);
-    }
-    return [...byPin].map(([pin, values]) => (isPort || pin === node.label ? values.join(" ") : `${pin} ${values.join(" ")}`));
-  }
-  if (node.timing?.badge) return [node.timing.badge.label];
-  if (Number.isFinite(node.timing?.worstSlack)) return [formatTimingValue(node.timing.worstSlack)];
-  return [];
+    ...(description ? { "aria-label": description } : {}),
+    ...(fontSize === 9 ? {} : { style: `font-size: ${fontSize}px` })
+  }, lines.map((line, index) => svgElement("tspan", {
+    x, dy: index ? linePitch : 0, textLength: widths[index], lengthAdjust: "spacingAndGlyphs"
+  }, [...(!index && description ? [title(description)] : []), svgText(line)])));
 }
 
 function getTimingClass(node) {
@@ -465,7 +423,7 @@ function getTimingClass(node) {
   return timingClass ? ` ${timingClass}` : "";
 }
 
-function formatPinTimingTooltip(pinName, timing) {
+function formatPinTimingTooltip(pinName, timing, unit = "ns") {
   const parts = [
     `at ${formatTimingValue(timing.at)}`,
     `rt ${formatTimingValue(timing.rt)}`,
@@ -474,7 +432,7 @@ function formatPinTimingTooltip(pinName, timing) {
   if (Number.isFinite(timing.delay)) parts.push(`delay ${formatTimingValue(timing.delay)}`);
   if (Number.isFinite(timing.slew)) parts.push(`slew ${formatTimingValue(timing.slew)}`);
   const edgeSuffix = timing.edge ? ` (${timing.edge === "r" ? "rise" : "fall"})` : "";
-  return `${pinName}: ${parts.join(", ")}${edgeSuffix}`;
+  return `${pinName}: ${parts.join(", ")} ${unit}${edgeSuffix}`;
 }
 
 function nodeAttributes(node, className) {

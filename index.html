@@ -70,7 +70,9 @@
             <details id="timingMenu" name="workbench-settings" class="settings-section">
               <summary>Timing</summary><div class="settings-section-body settings-popover timing-policy-panel">
                 <label><span>Metric</span><select id="timingMetricSelect"><option value="slack">Worst Slack</option><option value="at">AT</option><option value="rt">RT</option><option value="delay">Delay</option><option value="slew">Slew</option><option value="all">All</option><option value="none">None</option></select></label>
-                <label><span>Threshold</span><input id="timingSlackThresholdInput" type="number" step="0.01" value="0.0" title="Slack below this threshold is critical"></label><p class="help-text">Applies to Single, both Compare views and SVG export. Per-object badges are in Inspector → Timing.</p>
+                <label><span>Threshold (ns)</span><input id="timingSlackThresholdInput" type="number" step="any" value="0.0" title="Slack below this threshold in ns is critical" aria-describedby="timingThresholdNotice"></label>
+                <p id="timingThresholdNotice" class="help-text" role="status" hidden></p>
+                <p class="help-text">Applies to Single, both Compare views and SVG export. Per-object badges are in Inspector → Timing.</p>
               </div>
             </details>
             <details id="libertyMenu" name="workbench-settings" class="settings-section liberty-menu">
@@ -146,6 +148,7 @@
         </div></details>
         <button id="applyCompareButton" class="mini-button primary-action" type="button">Apply</button><span id="compareDraftStatus" class="help-text" role="status"></span>
         <label class="compare-orientation"><span>Split</span><select id="compareLayoutSelect"><option value="horizontal">Left / Right</option><option value="vertical">Top / Bottom</option></select></label>
+        <span id="compareFitHint" class="context-note" hidden></span>
         <details id="compareOptionsMenu" class="toolbar-menu compact-menu"><summary>Sync & cone</summary><div class="toolbar-menu-popover settings-popover">
           <label class="alias-toggle" title="Pan and zoom both canvases together"><input id="syncCompareInput" type="checkbox" checked>Sync pan / zoom</label>
           <label class="alias-toggle" title="Center the matching object in the other canvas when you select a port, cell or net"><input id="syncCompareSelectionInput" type="checkbox" checked>Center match on click</label>
@@ -204,7 +207,19 @@
               </div>
             </div>
           </div>
-          <section id="canvas" class="canvas" aria-label="schematic canvas"><div id="schematicMount" class="schematic-mount"></div><div id="compareMount" class="compare-mount" hidden><section class="compare-side" data-compare-side="left"><header>A · Left</header><div id="leftSchematicMount" class="schematic-mount"></div></section><section class="compare-side" data-compare-side="right"><header>B · Right</header><div id="rightSchematicMount" class="schematic-mount"></div></section></div></section>
+          <section id="canvas" class="canvas" aria-label="schematic canvas">
+            <div id="schematicMount" class="schematic-mount"></div>
+            <div id="compareMount" class="compare-mount" hidden>
+              <section class="compare-side" data-compare-side="left">
+                <header>A · Left</header><span class="compare-scale" title="A · Display scale at current zoom"></span>
+                <div id="leftSchematicMount" class="schematic-mount"></div>
+              </section>
+              <section class="compare-side" data-compare-side="right">
+                <header>B · Right</header><span class="compare-scale" title="B · Display scale at current zoom"></span>
+                <div id="rightSchematicMount" class="schematic-mount"></div>
+              </section>
+            </div>
+          </section>
         </section>
         <div id="inspectorResizeHandle" class="panel-resize-handle" role="separator" aria-label="Resize inspector" aria-orientation="vertical" tabindex="0"></div>
         <aside id="inspectorPanel" class="inspector-panel" aria-label="Inspector">
@@ -212,7 +227,7 @@
           <div class="inspector-actions"><button id="focusSelectedButton" class="mini-button" type="button" title="Center the selection; a hidden cell opens its neighborhood (F)" disabled>Zoom to selection</button><button id="addFocusedRootButton" class="mini-button" type="button" title="Append the selected cell or net to Focused" disabled>Add to Focused</button><button id="setFocusedRootButton" class="mini-button" type="button" title="Replace all Focused roots with the selection" disabled>Replace roots</button></div>
           <div id="pathSelection" class="path-selection" hidden><span>Show Path</span><button type="button" data-path-selection="starts">Add as start</button><button type="button" data-path-selection="ends">Add as end</button></div>
           <div id="selectionDetails" class="details-empty">
-            <section data-inspector-section="connections">Select a cell, net or port to inspect its connections.</section>
+            <section data-inspector-section="connections">Select a cell, net or port, or press / to search.</section>
             <section data-inspector-section="analysis" hidden><div id="netlistAnalysisDetail" aria-label="Reconvergence details"></div><p class="recon-selection-hint">Select a result in Navigator → Analysis to inspect its paths.</p></section>
           </div>
           <footer class="inspector-footer"><button id="editCellDefinitionButton" class="mini-button" type="button" title="Edit the saved rule for every instance of this cell type" disabled>Edit cell type…</button><span class="help-text">Type-level definitions</span></footer>
@@ -226,7 +241,7 @@
       <footer class="status-bar"><span id="statusBar" role="status">Ready</span><span id="activityStatus" hidden></span><span id="providerStatus" class="context-note"></span><button id="toggleDiagnosticsButton" type="button" aria-controls="diagnosticsDrawer" aria-expanded="false">Diagnostics <span id="diagnosticsCount">0</span></button><button id="toggleProcessLogButton" type="button" aria-controls="processLogDrawer" aria-expanded="false">Log <span id="processLogCount">0</span></button></footer>
     </main>
     <p id="narrowWindowNotice" hidden>Widen this window for the full workbench.</p>
-    <dialog id="helpDialog" class="text-input-dialog help-dialog" aria-labelledby="helpTitle"><header class="panel-title"><h2 id="helpTitle">Read, trace, compare</h2><button id="closeHelpButton" class="square-button" type="button" aria-label="Close help">×</button></header><div class="help-content"><p>Open or paste Verilog or AIG (ABC DOT / two-input BLIF) from File. Drag files onto the workbench, or paste outside a text field. A Verilog design can include a Timing report. An AIG can include a Level file. Select the design alone or together with its report.</p><dl><dt>/</dt><dd>Search cells, nets, ports and modules</dd><dt>F</dt><dd>Zoom to selection; a cell outside the current graph opens a Focused neighborhood</dd><dt>Ctrl+Z / Alt+Left</dt><dd>Previous view operation</dd><dt>Ctrl+Shift+Z / Ctrl+Y / Alt+Right</dt><dd>Next view operation</dd><dt>Escape</dt><dd>Close the active menu or dialog, then cancel a pending view change or export</dd></dl><p><strong>Add to Focused</strong> keeps existing roots. <strong>Replace roots</strong> starts a neighborhood around the selection. Fanin/Fanout depth 0 disables that direction.</p><p>Drag empty canvas to pan; use the wheel to zoom. Double-click a module instance to enter it. Connections can cross to an explicitly identified parent occurrence.</p><p>Compare uses A/B identities in either split direction. Whole and Reset affect both views; depths are shared. Use the Show Path report to export one Compare side. Save Golden records the Single view. Loading Golden returns to Single.</p><p class="help-text">All processing runs locally. Cell Config definitions persist; Liberty must be reloaded after refresh.</p></div></dialog>
+    <dialog id="helpDialog" class="text-input-dialog help-dialog" aria-labelledby="helpTitle"><header class="panel-title"><h2 id="helpTitle">Read, trace, compare</h2><button id="closeHelpButton" class="square-button" type="button" aria-label="Close help">×</button></header><div class="help-content"><p>Open or paste Verilog or AIG (ABC DOT / two-input BLIF) from File. Drag files onto the workbench, or paste outside a text field. A Verilog design can include a Timing report. An AIG can include a Level file. Select the design alone or together with its report.</p><dl><dt>/</dt><dd>Search cells, nets, ports and modules</dd><dt>F</dt><dd>Zoom to selection; a cell outside the current graph opens a Focused neighborhood</dd><dt>Ctrl+Z / Alt+Left</dt><dd>Previous view operation</dd><dt>Ctrl+Shift+Z / Ctrl+Y / Alt+Right</dt><dd>Next view operation</dd><dt>Escape</dt><dd>Close one dialog, menu, search result list or drawer at a time. With none open, cancel the pending view change or export</dd></dl><p><strong>Add to Focused</strong> keeps existing roots. <strong>Replace roots</strong> starts a neighborhood around the selection. Fanin/Fanout depth 0 disables that direction.</p><p>Drag empty canvas to pan; use the wheel to zoom. Double-click a module instance to enter it. Connections can cross to an explicitly identified parent occurrence.</p><p>Compare uses A/B identities in either split direction. Whole and Reset affect both views; depths are shared. Use the Show Path report to export one Compare side. Save Golden records the Single view. Loading Golden returns to Single.</p><p class="help-text">All processing runs locally. Cell Config definitions persist; Liberty must be reloaded after refresh.</p></div></dialog>
     <dialog id="netlistTextDialog" class="text-input-dialog" aria-labelledby="netlistTextTitle">
       <form id="netlistTextForm" class="text-input-form">
         <header>

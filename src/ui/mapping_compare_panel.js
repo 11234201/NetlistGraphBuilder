@@ -4,9 +4,15 @@ import { readErrorField } from "../foundation/log_details.js";
 export const MAPPING_IMPORT_MAX_BYTES = 32 * 1024 * 1024;
 const pageSize = 50;
 const labels = Object.freeze({ added: "Added", removed: "Removed", replaced: "Replaced", rewired: "Rewired", restructured: "Restructured" });
+const symbols = Object.freeze({ added: "+", removed: "−", replaced: "⇄", rewired: "↝", restructured: "⤨" });
 const cancelled = error => readErrorField(error, "name") === "AbortError" || readErrorField(error, "code") === "CANCELLED";
 const clip = (value, limit = 256) => typeof value === "string" ? value.slice(0, limit) : "";
 const failure = (message, code, cause) => Object.assign(new Error(message, cause === undefined ? undefined : { cause }), { code });
+function groupLabel(refs) {
+  if (!refs?.length) return "—";
+  const first = refs[0], name = clip(first.displayName || first.canonicalId);
+  return refs.length === 1 ? name : name + " +" + (refs.length - 1);
+}
 
 // Presentation and file decoding only. The application validates mapping JSON,
 // owns snapshot/Focused scheduling, and reports original failures to Process Log.
@@ -22,12 +28,50 @@ export function createMappingComparePanel({ parent, onFocus, onImport, onFailure
   element.className = "mapping-compare-panel"; element.hidden = true; element.setAttribute("aria-label", "Mapping Compare");
   heading.textContent = "Mapping Compare"; pair.setAttribute("data-mapping-pair", ""); source.setAttribute("data-mapping-source", "");
   slack.setAttribute("data-mapping-slack", ""); groups.className = "mapping-compare-groups";
-  importLabel.textContent = "Import JSON mapping "; input.type = "file"; input.accept = ".json,application/json";
+  importLabel.textContent = "Import JSON mapping…"; input.type = "file"; input.accept = ".json,application/json";
   input.setAttribute("data-mapping-import", ""); input.setAttribute("aria-label", "Import JSON mapping"); input.disabled = !onImport;
   status.setAttribute("data-mapping-status", ""); status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
-  importLabel.append(input); element.append(heading, pair, source, slack, groups, importLabel, status); parent.append(element);
+  const toggle = document.createElement("button"), summary = document.createElement("span"), label = document.createElement("span");
+  toggle.type = "button"; toggle.className = "mini-button mapping-toggle"; toggle.id = "toggleMappingButton"; toggle.hidden = true;
+  toggle.setAttribute("aria-controls", "mappingDrawer"); toggle.setAttribute("aria-expanded", "false");
+  label.textContent = "Mapping Compare"; toggle.append(label, summary); parent.append(toggle);
+  const header = document.createElement("header"), close = document.createElement("button"), filter = document.createElement("select");
+  filter.setAttribute("data-mapping-filter", ""); filter.setAttribute("aria-label", "Filter mapping changes");
+  for (const kind of ["all", ...CELL_MAPPING_CHANGES]) {
+    const option = document.createElement("option"); option.value = kind; option.textContent = labels[kind] || "All changes";
+    filter.append(option);
+  }
+  filter.value = "all";
+  close.id = "closeMappingButton"; close.type = "button"; close.className = "square-button";
+  close.textContent = "×"; close.setAttribute("aria-label", "Close mapping details");
+  importLabel.append(input); header.append(heading, pair, source, filter, importLabel, close);
+  const body = document.createElement("div");
+  body.className = "mapping-body"; body.append(status, slack, groups);
+  element.id = "mappingDrawer"; element.append(header, body);
+  (parent.closest?.(".app-shell") || parent).append(element);
   let disposed = false, generation = 0, importTicket = 0, focusTicket = 0;
-  let buckets = new Map(), pages = new Map(), removers = [];
+  let buckets = new Map(), pages = new Map(), removers = [], pairIdentity;
+  const log = document.getElementById?.("processLogList"), diagnostics = document.getElementById?.("diagnosticsDrawer");
+  const otherDrawers = [log, diagnostics].filter(Boolean);
+  const observer = document.defaultView?.MutationObserver && new document.defaultView.MutationObserver(() => {
+    if (otherDrawers.some(drawer => !drawer.hidden)) hide();
+  });
+  function hide() {
+    observer?.disconnect(); element.hidden = true; toggle.setAttribute("aria-expanded", "false");
+  }
+  function closeDetails() {
+    hide(); toggle.focus?.();
+  }
+  function toggleDetails() {
+    if (!element.hidden) { closeDetails(); return; }
+    if (log && !log.hidden) document.getElementById("closeProcessLogButton")?.click();
+    if (diagnostics && !diagnostics.hidden) document.getElementById("closeDiagnosticsButton")?.click();
+    for (const drawer of otherDrawers) observer?.observe(drawer, { attributes: true, attributeFilter: ["hidden"] });
+    element.hidden = false; toggle.setAttribute("aria-expanded", "true"); filter.focus?.();
+  }
+  function applyFilter() { body.scrollTop = 0; drawGroups(); }
+  toggle.addEventListener("click", toggleDetails); close.addEventListener("click", closeDetails);
+  filter.addEventListener("change", applyFilter);
 
   function report(error, operation, details = {}) {
     if (cancelled(error)) return;
@@ -50,11 +94,12 @@ export function createMappingComparePanel({ parent, onFocus, onImport, onFailure
       }
     } finally { if (!disposed && generation === revision) button.disabled = false; }
   }
-  function drawGroups() {
+  function drawGroups(focusKind) {
     for (const remove of removers) remove(); removers = []; groups.replaceChildren();
     for (const kind of CELL_MAPPING_CHANGES) {
+      if (filter.value !== "all" && filter.value !== kind) continue;
       const rows = buckets.get(kind) || [], section = document.createElement("section"), title = document.createElement("h4");
-      section.setAttribute("data-mapping-kind", kind); title.textContent = `${labels[kind]} (${rows.length})`; section.append(title);
+      section.setAttribute("data-mapping-kind", kind); title.textContent = `${symbols[kind]} ${labels[kind]} (${rows.length})`; section.append(title);
       const page = Math.min(pages.get(kind) || 0, Math.max(0, Math.ceil(rows.length / pageSize) - 1)); pages.set(kind, page);
       const list = document.createElement("ul");
       for (const group of rows.slice(page * pageSize, (page + 1) * pageSize)) {
@@ -62,7 +107,11 @@ export function createMappingComparePanel({ parent, onFocus, onImport, onFailure
         const fromCount = group.from?.length || 0, toCount = group.to?.length || 0;
         button.type = "button"; button.setAttribute("data-mapping-group", group.id);
         button.setAttribute("data-mapping-from-count", String(fromCount)); button.setAttribute("data-mapping-to-count", String(toCount));
-        button.textContent = `${clip(group.id)} · ${fromCount} → ${toCount} cells`;
+        const names = document.createElement("span"), counts = document.createElement("small");
+        names.textContent = `${groupLabel(group.from)} → ${groupLabel(group.to)}`;
+        counts.textContent = `${fromCount} → ${toCount} cells`;
+        button.title = `Focus ${clip(group.id)} · ${names.textContent} · ${counts.textContent}`;
+        button.append(names, counts);
         button.disabled = !onFocus; bind(button, "click", () => focus(group.id, button)); row.append(button); list.append(row);
       }
       if (!rows.length) { const empty = document.createElement("li"); empty.textContent = "No changes"; list.append(empty); }
@@ -74,10 +123,11 @@ export function createMappingComparePanel({ parent, onFocus, onImport, onFailure
           const button = document.createElement("button"); button.type = "button"; button.textContent = direction;
           button.setAttribute("data-mapping-page", kind + ":" + direction.toLowerCase());
           button.disabled = page + offset < 0 || (page + offset) * pageSize >= rows.length;
-          bind(button, "click", () => { if (!disposed && !button.disabled) { pages.set(kind, page + offset); drawGroups(); } }); section.append(button);
+          bind(button, "click", () => { if (!disposed && !button.disabled) { pages.set(kind, page + offset); drawGroups(kind); } }); section.append(button);
         }
       }
       groups.append(section);
+      if (kind === focusKind) list.querySelector?.("button")?.focus();
     }
   }
   function sourceLabel(mapping) {
@@ -127,26 +177,35 @@ export function createMappingComparePanel({ parent, onFocus, onImport, onFailure
     } finally { if (current()) input.disabled = false; }
   }
   input.addEventListener("change", importFile);
-  return Object.freeze({ element,
-    render({ mapping, slackComparison, pairLabel = "" } = {}) {
+  return Object.freeze({ element, toggle,
+    render({ mapping, slackComparison, pairLabel = "", direction = "" } = {}) {
       if (disposed) return;
       generation++; focusTicket++; importTicket++;
-      element.hidden = !mapping;
+      toggle.hidden = !mapping;
       if (!mapping) {
+        hide(); pairIdentity = undefined; summary.textContent = ""; toggle.title = "";
         input.disabled = true; status.textContent = ""; pair.textContent = source.textContent = slack.textContent = "";
         slack.removeAttribute("data-slack-delta");
         for (const remove of removers) remove(); removers = []; groups.replaceChildren(); buckets.clear(); pages.clear(); return;
       }
-      input.disabled = !onImport; status.textContent = ""; pair.textContent = clip(pairLabel, 1024);
+      input.disabled = !onImport; status.textContent = ""; pair.title = pair.textContent = clip(pairLabel, 1024);
       source.textContent = `结构映射来源：${sourceLabel(mapping)}（非形式化等价证明）`;
-      buckets = new Map(CELL_MAPPING_CHANGES.map(kind => [kind, []])); pages = new Map();
+      summary.textContent = [direction, sourceLabel(mapping)].filter(Boolean).join(" · ");
+      toggle.title = pair.textContent + " · " + source.textContent;
+      if (pairIdentity !== pairLabel) {
+        pairIdentity = pairLabel; filter.value = "all"; pages.clear(); body.scrollTop = 0;
+      }
+      buckets = new Map(CELL_MAPPING_CHANGES.map(kind => [kind, []]));
       for (const group of mapping?.groups || []) if (buckets.has(group.change)) buckets.get(group.change).push(group);
+      element.setAttribute("data-compact", String([...buckets.values()].every(rows => rows.length <= 1)));
       drawSlack(slackComparison); drawGroups();
     },
     dispose() {
       if (disposed) return;
       disposed = true; generation++; importTicket++; focusTicket++;
       input.removeEventListener("change", importFile); for (const remove of removers) remove();
+      hide(); toggle.removeEventListener("click", toggleDetails); close.removeEventListener("click", closeDetails);
+      filter.removeEventListener("change", applyFilter); toggle.remove();
       removers = []; buckets.clear(); pages.clear(); element.remove();
     }
   });

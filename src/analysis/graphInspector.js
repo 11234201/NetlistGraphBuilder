@@ -487,7 +487,13 @@ function getHubConnections(graph, node, nodes) {
     const key = JSON.stringify([direction, pin, edge.net]);
     if (!groups.has(key)) groups.set(key, { pin, direction, net: edge.label || edge.net,
       netTarget: createNetTarget(edge.net, edge.label || edge.net), peerTargets: [] });
-    const peer = createNodeTarget(nodes.get(incoming ? edge.source : edge.target), incoming ? edge.sourcePin : edge.targetPin);
+    const neighbor = nodes.get(incoming ? edge.source : edge.target);
+    const peer = createNodeTarget(neighbor, incoming ? edge.sourcePin : edge.targetPin);
+    // Keep the tap as the navigation target and qualify its generic label
+    // with the actual terminal already recorded by the bus projection.
+    const adapter = neighbor?.busAdapter;
+    const terminal = adapter && nodes.get(adapter.nodeId);
+    if (terminal) peer.terminalLabel = describeEndpoint(terminal, adapter.pin);
     if (peer) groups.get(key).peerTargets.push(peer);
   }
   const compare = (left, right) => left < right ? -1 : left > right ? 1 : 0;

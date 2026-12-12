@@ -187,6 +187,13 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   const adjustActivity = page.locator("#workspaceActivities .workspace-activity-pill:visible")
     .filter({ hasText: /Rerouting adjusted node/ });
   await adjustActivity.waitFor();
+  // The rejected adjust command above can leave the log drawer on top.
+  const logToggle = page.locator("#toggleProcessLogButton");
+  if (await logToggle.getAttribute("aria-expanded") === "true") {
+    await page.keyboard.press("Escape");
+    assert.equal(await logToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await page.evaluate(() => Boolean(globalThis.adjustProbe.terminated)), false);
+  }
   await page.keyboard.press("Escape");
   await adjustActivity.waitFor({ state: "hidden" });
   assert.ok(await page.evaluate(() => globalThis.adjustProbe.terminated &&

@@ -53,11 +53,21 @@ test("fanout hubs retain the driver and every Join target with bounded target pa
   const joins = display.edges.filter(edge => edge.source === hub.id).map(edge => edge.target);
   assert.equal(joins.length, 25);
   assert.deepEqual(new Set(output.peerTargets.map(target => target.id)), new Set(joins));
+  const targets = new Map(display.nodes.map(node => [node.id, node]));
+  for (const target of output.peerTargets) {
+    const adapter = targets.get(target.id).busAdapter;
+    assert.equal(target.terminalLabel, targets.get(adapter.nodeId).label + "." + adapter.pin);
+  }
+  assert.equal(new Set(output.peerTargets.map(target => target.terminalLabel)).size, 25);
   const html = renderObjectDetails(inspection).split('<section data-inspector-section="analysis"')[0];
   assert.equal((html.match(/data-selection-target-id="bus-join:/g) || []).length, INSPECTION_TARGET_PAGE_SIZE);
   assert.match(html, /data-inspection-page-group="peers:1" data-inspection-page="1"/);
   const last = renderObjectDetails(inspection, { pages: { "peers:1": 1 } }).split('<section data-inspector-section="analysis"')[0];
   assert.equal((last.match(/data-selection-target-id="bus-join:/g) || []).length, 5);
+  for (const [index, target] of output.peerTargets.entries()) {
+    const page = index < INSPECTION_TARGET_PAGE_SIZE ? html : last;
+    assert.ok(page.includes("<code>" + target.terminalLabel + " · " + target.label + "</code>"));
+  }
   assert.deepEqual({ full, display }, before);
   assert.deepEqual(inspectGraphNode({ ...display, nodes: [...display.nodes].reverse(), edges: [...display.edges].reverse() }, hub).connections,
     inspection.connections);
@@ -69,8 +79,26 @@ test("alias fanout hubs keep each outgoing net and its exact Join pin", () => {
   assert.equal(inspection.connections.length, 13);
   for (const edge of display.edges.filter(edge => edge.source === hub.id)) {
     const row = inspection.connections.find(row => row.direction === "output" && row.netTarget.name === edge.net);
-    assert.deepEqual(row.peerTargets, [{ kind: "node", id: edge.target, label: `Join.${edge.targetPin}` }]);
+    const { busAdapter } = display.nodes.find(node => node.id === edge.target);
+    const receiver = display.nodes.find(node => node.id === busAdapter.nodeId);
+    assert.deepEqual(row.peerTargets, [{ kind: "node", id: edge.target, label: `Join.${edge.targetPin}`,
+      terminalLabel: receiver.label + "." + busAdapter.pin }]);
   }
+});
+
+test("escaped receiver names are safe and a missing terminal preserves the projected Join link", () => {
+  const { display, hub } = fixture(12);
+  const firstTap = display.edges.find(edge => edge.source === hub.id);
+  const join = display.nodes.find(node => node.id === firstTap.target);
+  const rename = { ...display, nodes: display.nodes.map(node => node.id === join.busAdapter.nodeId
+    ? { ...node, label: '<receiver & "load">' } : node) };
+  const html = renderObjectDetails(inspectGraphNode(rename, hub));
+  assert.match(html, /&lt;receiver &amp; &quot;load&quot;&gt;/);
+  assert.doesNotMatch(html, /<receiver/);
+  const missing = { ...display, nodes: display.nodes.map(node => node.id === join.id
+    ? { ...node, busAdapter: { ...node.busAdapter, nodeId: "missing" } } : node) };
+  const peers = inspectGraphNode(missing, hub).connections[1].peerTargets;
+  assert.equal(peers.find(peer => peer.id === join.id).terminalLabel, undefined);
 });
 
 test("Single and both Compare sides inspect the displayed hub instead of the source graph", () => {

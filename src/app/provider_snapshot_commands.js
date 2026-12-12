@@ -1,4 +1,6 @@
 import { createProviderSnapshotCompare } from "../application/provider_snapshot_compare.js";
+import { resolveSnapshotCatalogue } from "../application/provider_snapshot_catalogue.js";
+import { PROVIDER_SNAPSHOT_EXTENSION_LIMITS } from "../contracts/provider_snapshot_extension.js";
 import { loadProviderSnapshot } from "../application/provider_snapshot_loader.js";
 import { providerDesignToDocument } from "../domains/netlist/provider_ir_adapter.js";
 import { registerProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
@@ -22,7 +24,7 @@ const abort = () => Object.assign(new Error("Snapshot operation was cancelled"),
 // belong to the application session, never IR, history, Session or artifacts.
 export function createProviderSnapshotCommands({ state, getElements, services, actions, presentation, workspace, activity, compute }) {
   const identity = workspace.identity;
-  const specifications = new Map();
+  const specifications = new Map(), selections = new Map();
   let configuration, activePair, panel, opening = null, listing = null;
   function report(error, details = {}, level = "warning") {
     if (error?.name === "AbortError" || error?.code === "CANCELLED") return;
@@ -87,6 +89,9 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
         }
         return { document, scope: loaded.scope, timing, release };
       } catch (error) {
+        if (error?.code === "provider.stale-revision" || error?.providerCode === "STALE_REVISION") {
+          specification.unavailableRevision = scope.sourceRevision;
+        }
         try { release(); } catch (cleanupError) { report(cleanupError, { ...context,
           operation: "compare.snapshot.release", code: "compare.snapshot-release-failed" }); }
         throw error;
@@ -131,6 +136,7 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
         reason: diagnostic.reason, invalidGroupCount: diagnostic.invalidGroupCount });
     }
     panel?.render({ mapping: mapping && { ...mapping, origin: activePair.origin },
+      direction: `A ${source("left").scope.sourceRevision} → B ${source("right").scope.sourceRevision}`,
       pairLabel: `${source("left").scope.designId} · A rev ${source("left").scope.sourceRevision} / B rev ${source("right").scope.sourceRevision}`,
       slackComparison: compareSnapshotPathSlack(state.compare.sideTiming.left, state.compare.sideTiming.right, source("left").scope, source("right").scope) });
   }
@@ -165,8 +171,6 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
     const config = configuration;
     if (!config) throw Object.assign(new Error("Live snapshots are unavailable"), { code: "compare.snapshot-unavailable" });
     if (signal?.aborted) throw abort();
-    if (!catalogue) catalogue = await list(signal);
-    if (signal?.aborted || config !== configuration) throw abort();
     const requestId = `provider-snapshot:${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)}:${++sequence}`;
     const previousDocument = state.document;
     const previousCompare = state.compare;
@@ -175,11 +179,17 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
     const current = () => configuration === config && state.document === previousDocument && state.compare.active === compareActive &&
       previousIdentity === (compareActive ? identity.compare() : identity.single()) &&
       isCurrent?.() !== false;
-    specifications.set(requestId, { configuration: config, catalogue });
+    if (!catalogue) catalogue = await list(signal, null, { from, to, isCurrent: current });
+    else listing?.abort();
+    if (signal?.aborted || !current()) throw abort();
+    const specification = { configuration: config, catalogue };
+    specifications.set(requestId, specification);
     opening = requestId;
     try {
       const result = await operation.open({ from, to, signal, onProgress, isCurrent: current,
         context: { requestId, documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision } });
+      if (result.status === "failed" && specification.unavailableRevision)
+        return { ...result, unavailableRevision: specification.unavailableRevision };
       if (result.status === "committed") {
         try {
           if (previousCompare.active && !previousCompare.sourceBindings) workspace.saveState?.(previousCompare);
@@ -193,13 +203,16 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
       return result;
     } finally { specifications.delete(requestId); if (opening === requestId) opening = null; }
   }
-  async function list(signal) {
+  async function list(signal, cursor = null, history = null) {
     const config = configuration;
     if (!config) throw new Error("No live snapshot source is configured");
     listing?.abort();
     const controller = new AbortController(); listing = controller;
-    const client = config.createClient({ isCurrent: () => configuration === config && !controller.signal.aborted });
-    const context = { documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision };
+    const current = () => configuration === config && !controller.signal.aborted && history?.isCurrent() !== false;
+    const client = config.createClient({ isCurrent: current });
+    const context = { documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision,
+      ...(history && { fromRevision: history.from.sourceRevision, toRevision: history.to.sourceRevision }),
+      designId: config.info.designId, requestId: "snapshot-list:" + ++sequence };
     const parent = activity?.forSignal(signal);
     const task = parent || activity?.begin({ operation: "compare.snapshot.list", title: "Listing revisions", signal, context });
     task?.update({ phase: "fetching", detail: "Fetching revisions from provider" });
@@ -209,11 +222,16 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
     let primary;
     try {
       if (activeSignal?.aborted) throw abort();
-      const result = await client.request("design.listRevisions", { designId: config.info.designId, limit: 128, cursor: null },
+      const readPage = async pageCursor => {
+        const result = await client.request("design.listRevisions", { designId: config.info.designId,
+          limit: PROVIDER_SNAPSHOT_EXTENSION_LIMITS.maximumSnapshotsPerPage, cursor: pageCursor },
         { signal: controller.signal, context });
-      if (controller.signal.aborted || config !== configuration) throw abort();
-      return { revisions: result.snapshots, truncated: result.truncated, currentRevision: result.currentRevision };
-    } catch (error) { primary = error; throw error; }
+        if (!current()) throw abort();
+        return { revisions: result.snapshots, truncated: result.truncated, nextCursor: result.nextCursor, currentRevision: result.currentRevision };
+      };
+      if (!history) return await readPage(cursor);
+      return await resolveSnapshotCatalogue({ ...history, designId: config.info.designId, readPage, signal: controller.signal });
+    } catch (error) { primary = current() ? error : abort(); throw primary; }
     finally {
       activeSignal?.removeEventListener("abort", cancel);
       if (!parent) task?.finish();
@@ -262,8 +280,11 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
     const scopes = entry.compare?.snapshotScopes;
     if (!scopes) return;
     try {
-      const result = await open({ from: scopes.left, to: scopes.right, recordHistory: false });
-      if (result.status !== "committed") return;
+      const result = await open({ from: scopes.left, to: scopes.right, recordHistory: false, signal: options.signal });
+      if (result.status !== "committed") {
+        if (result.status === "failed") actions.setStatus("Historical snapshots are unavailable; previous view retained");
+        return result;
+      }
       const refs = (values, side) => (values || []).map(ref => ({ ...ref, documentId: source(side).document.documentId }));
       const compare = { ...entry.compare,
         focusedRootRefs: Object.fromEntries(sides.map(side => [side, refs(entry.compare.focusedRootRefs?.[side], side)])),
@@ -275,8 +296,13 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
         } }));
     } catch (error) {
       if (error?.name === "AbortError" || error?.code === "CANCELLED") return { status: "cancelled" };
-      if (!wasProviderRequestReported(error)) report(error, { operation: "history.restore", code: "history.snapshot-unavailable" });
+      if (!wasProviderRequestReported(error)) report(error, {
+        operation: "history.restore", code: error?.code || "history.snapshot-unavailable",
+        designId: scopes.left.designId, documentId: state.document?.documentId,
+        fromRevision: scopes.left.sourceRevision, toRevision: scopes.right.sourceRevision
+      });
       actions.setStatus("Historical snapshots are unavailable; previous view retained");
+      return { status: "failed", error };
     }
   }
   return Object.freeze({ open, list, refresh, analyzeCurrent, currentScopes,
@@ -286,8 +312,8 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
       if (configuration && configuration !== options) { listing?.abort(); if (opening) void operation.cancel(); }
       configuration = options; ensurePanel();
       const current = () => configuration === options;
-      const control = createProviderSnapshotPanel({ parent: options.parent,
-        onList: () => current() ? list() : Promise.reject(abort()),
+      const control = createProviderSnapshotPanel({ parent: options.parent, selections,
+        onList: cursor => current() ? list(undefined, cursor) : Promise.reject(abort()),
         onCompare: input => current() ? open(input) : Promise.reject(abort()),
         onCancel: () => { if (current()) { listing?.abort(); if (opening) void operation.cancel(); } },
         onFailure: (error, details) => { if (current() && !wasProviderRequestReported(error)) report(error, details, "error"); } });
@@ -297,6 +323,7 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
       return () => { control.dispose(); if (configuration === options) configuration = null; };
     },
     close() {
+      listing?.abort();
       activePair = null;
       if (state.compare.sourceBindings) {
         const previous = state.compare;

@@ -11,7 +11,7 @@
 ### 选择模块与层次树（`Navigator → Hierarchy`）
 
 - 点击顶部 `Navigator` 打开左侧面板，在 `Hierarchy` 页签可按模块名或实例名筛选并点击切换模块（也可通过全局 `Search` 检索模块）。
-- 层次树展示从顶层模块向下的实例路径：普通项格式为 `instance : module`，顶层根节点仅显示模块名。当前激活节点高亮，上下文栏与树标题显示 `module @ instance/path`，标明当前所在的实例上下文（Occurrence context）。
+- 层次树普通项显示 `instance : module`，顶层根节点仅显示模块名。当前激活节点高亮，上下文栏与树标题按 `module @ instance / child` 显示实例路径。转义实例名中的斜线属于名称本身，例如 `leaf @ u/0` 表示一个实例，`leaf @ u / 0` 表示两层实例。
 - **有界展开保护**：为防止递归例化或超大规模层次耗尽内存，层次树最多展开 **2000 个节点、最大嵌套深度 64 层**；达到上限时显示 `More instances omitted`，遇到递归引用时标记 `cycle`（仅为显示保护，不代表解析出错）。
 - 层次树中的 `cycle` 表示 module 的递归例化；实例间线网形成的信号反馈环按 [Whole/Focused 视图](#35-wholefocused-与大图-search-first-视图) 浏览，不属于这一层次标记。
 - 当某子模块被多处例化且仅按模块定义名打开时，系统不会盲目猜测父实例，而是在 `Hierarchy` 中提供显式实例选择器（Occurrence chooser）供用户指定实例路径。
@@ -98,7 +98,7 @@ endmodule
    Focused 保留输入总线的原始位宽。标为 `Outside view` 的位只连接到视图外的负载，画布省略这些抽头，切回 Whole 可查看连接。`Not routed` 表示该连接已关闭布线，可用 `Route net` 恢复。标为 `Unused` 的位在整个模块中没有负载，画布保留空抽头。连续 8 位及以上的空闲位在位序明确时合并显示。
 
 4. 点击 `joined` 前的 Join。`Bus Join / Bit mapping` 中的 `Bus bits` 按 **目标端** 排列：`joined[11:4]` 来自 `a[7:0]`，`joined[3:0]` 来自 `b[3:0]`。表中的 `Signal` 可能沿用 alias 后的目的名称，用 `Connected` 一起核对真实端点。
-5. 切换 `Bits` 对照逐位连接，再切回 `Buses`。Split / Join 是显示接线对象，支持选中和 `Zoom to selection`，不能当作真实单元加入 Focused roots。导出的 SVG 使用同一套位号和连接展示，导出步骤见 [4.6](04-layout-routing-and-adjust.md#46-导出-svglayout-golden-与状态恢复)。
+5. 选中 Split 或 Join 本体，按 **F** 或点击 **Zoom to selection** 将它居中。Single 和 Compare 都支持定位，接线对象不能加入 Focused roots。切换 `Bits` 对照逐位连接，原接线对象消失时会清空其选区。导出的 SVG 使用同一套位号和连接展示，导出步骤见 [4.6](04-layout-routing-and-adjust.md#46-导出-svglayout-golden-与状态恢复)。
 
 ### Gate symbols：外形与实际引脚侧向一起切换
 
@@ -128,6 +128,7 @@ endmodule
    - **Port**：列出端口方向、内部连接线网及相邻单元。
    - **Net**：列出驱动源（driver）、负载（loads）与路径端点；真实可布线 net 提供 `Net routing` 开关，派生范围和合成接线主干不提供该开关（详见 [4.4 指定 Net 不布线](04-layout-routing-and-adjust.md#44-指定-net-不布线net-routing)）。
    - **Split / Join**：列出接线对象的 `Bit mapping`，按源端或目标端位序逐项对照信号及相邻端点。
+   - **FANOUT**：多个负载经过 Join 时，链接在抽头名前列出接收实例和引脚。点击链接定位到对应的 Join，再从 `Bit mapping` 查看位段或跳到接收端。超过 20 个目标时可用 **Next** 翻页。
 2. **`Attributes`**：展示 Verilog 结构化注释属性（`Instance attributes` / `Port attributes` / `Net attributes`，折叠 `assign` 别名链时自动合并别名属性）；选中 `hinst` 时并列展示所引用模块的 `Module attributes`；在 `Definition & inference` 列出单元类型、推断的 `gate kind`、`inference source` 及 Liberty 原始布尔 `function`。
 3. **`Analysis`**：通过 `Traversal` 表格列出直接扇入/扇出目标、传递可达节点数与最大深度；对象参与当前可见子图的重收敛路径时展示 `Related reconvergence`。
 4. **`Timing`**：展示对象引脚时序、徽标方位定制与缺时序漏配诊断（详见 [5. Timing 时序标注与 Compare 双模块对比](05-timing-and-compare.md)）。

@@ -35,7 +35,7 @@ Compare 配置行仅在对比时显示，位于画布上方；Focused roots 与 
 | SVG、Golden、过程日志导出 | 独立的导出活动条 | 可以与导航并行。再次导出会取代尚未完成的导出 |
 | 自动结构分析、层次加载和自动时序刷新 | 底部状态栏在空闲时显示后台进度。结构分析另有面板内的取消和重试操作 | 各自跟随对应的文档、视图或版本，不抢占前景活动条 |
 
-点击对应活动条的 `Cancel` 可选择要中止的任务。按 `Esc` 时，搜索结果、已展开的菜单和模态窗口先处理按键。工作台收到尚未被处理的 `Esc` 后优先取消前景操作，其次取消导出。活动条尚未显示时也可按键取消。输入法组合期间、按住 Ctrl、Alt 或 Meta 时，以及长按产生的重复按键均不触发全局取消。
+点击对应活动条的 `Cancel` 可选择要中止的任务。每次 `Esc` 只处理一层。先由模态窗口或菜单处理，再依次关闭搜索结果、临时侧栏、底部抽屉（Mapping、Diagnostics 或 Log），将焦点还给对应入口。没有这些临时界面时先取消前景操作，其次取消导出。弹窗或文本编辑期间不触发底图的定位和历史快捷键。活动条尚未显示时也可按键取消。输入法组合期间、按住 Ctrl、Alt 或 Meta 时，以及长按产生的重复按键均不触发全局取消。
 
 切换视图期间，活动条之外的旧画布仍可平移、缩放和检查对象。新视图准备好后，界面一次更新画布、模式及关联状态。提交前取消或失败时保留原视图，不为候选视图增加历史条目。取消历史回退或前进时，历史位置也保持不变。已在旧图上完成的独立操作继续有效。取消后可直接重试。
 
@@ -106,7 +106,7 @@ Single 支持跨模块搜索以下五类对象；Compare 的搜索范围为已 `
 
 ### 4. Compare 作用域
 
-- A/B 为稳定身份，A 对应上方或左侧，B 对应下方或右侧。`Split` 只改变分屏方向。选择模块只更新草稿，点击 `Apply` 并成功提交后才替换配对。进入、重新配对、切换输出锥及返回 Single 都先保留当前画布。需要双侧绘制时两侧一起生效。Inspector 标明实际选中对象所属侧与模块。
+- A/B 为稳定身份，A 对应上方或左侧，B 对应下方或右侧。切换 `Split` 后两侧分别 Fit。侧标题显示实际缩放百分比。空间足够时，在另一种分屏能提高两侧中较低的 Fit 倍率时提示预计收益。仅开关面板不触发 Fit。选择模块只更新草稿，点击 `Apply` 并成功提交后才替换配对。进入、重新配对、切换输出锥及返回 Single 都先保留当前画布。需要双侧绘制时两侧一起生效。Inspector 标明实际选中对象所属侧与模块。在另一侧空白处按下指针可切换活动侧，保留原选中对象的来源。`Overview` 的范围由旁边的 A/B/Both 选择器指定。
 - 两侧分别保存 roots、选择、视口和实例覆盖。`Sync pan / zoom` 联动相同 CSS 平移增量和相同实际倍率变化比例，指针锚点按容器归一化位置对应；工具栏无指针时各用中心。任一侧到缩放边界时两侧共同停止该方向，Fit 分别适配各侧内容。`Center match on click` 在选择对象时居中对侧当前图中的同名对象，`Sync Focus roots` 联动匹配 cell 的根操作。三个开关各自生效。
 - `Focused` 以活动侧为起点，Fanin/Fanout 深度为两侧共享设置；`Whole` 清除两侧 roots 和 Output cone，`Fit view` 适配两侧，`Reset view overrides` 清除两侧覆盖。
 
@@ -175,19 +175,21 @@ File → Open design 同时接受 Verilog 与 AIG 文件；Open AIG 及 Open des
 
 File 下方按 Netlist + Timing 和 AIG + Level 分组。AIG 可与一份可选 Level 同时打开，也可在当前图补载或替换。输入 AT 改变下游逻辑层级和逻辑关键路径，节点与边的身份保持稳定。各点的报告指标在 Inspector 中查询。BLIF 可导入首列为 `ci`、包含唯一 `newCiLv` 的多列表格；`ci` 不限前缀并按完整原始输入名匹配，只有 `newCiLv` 设初始层级，其他列在 Inspector → Analysis 按原值分页展示。Level 附件随所属图恢复，新旧格式成功后互相替换。[Level 文件规范](design/aig_level_format_spec.md)
 
-Paste AIG 绘图前可选择 Standard / Logic View，初始默认 Logic View。粘贴窗口内显示处理进度与失败信息；处理期间禁用重复提交和源文本编辑，Cancel、关闭及 Escape 取消待完成的导入。Standard 布局超时后保留文本并提示选择 Logic View 重试；不自动更换视图样式或延长布局超时。
+Paste AIG 与 Append pasted AIG 均可显式选择 Logic View、Search-first 或 Standard。追加时只将选择保存给新图，首次激活或恢复也使用该图自己的配置。Search-first 先建立索引，跳过整图布局。粘贴窗口内显示处理进度与失败信息；处理期间禁用重复提交和源文本编辑，Cancel、关闭及 Escape 取消待完成的导入。Standard 布局超时后保留文本并提示选择 Logic View 重试；不自动更换视图样式或延长布局超时。
 
 只带 `?debug=1` 的页面刷新时仍可恢复此前保存的 AIG 图、Level 附件与选区。Debug 能力始终由当前页面的 URL 决定。显式启动清单或 Live Provider 入口优先于 AIG 自动恢复。
 
-Navigator 提供 Design、Objects 和 Analysis，有 BLIF 映射时可从 Names 查看设计名、原始 ID、极性和用途。Inspector 的普通对象使用 Connections、Analysis 和 Source。全局搜索可以按原始 ID 或映射名定位节点。AIG 导入可选择 Search-first 先建索引，在选定邻域或路径后才调用 Graphviz。AIG Single 支持 Whole 和多根 Focused，两种样式与 SVG 导出共用当前显示范围，重收敛只使用范围内的真实逻辑。新文件或新的 Focused 布局准备成功后替换画布，失败或取消保留原视图。Compare、Timing、Liberty、Cell Config、Adjust、Golden 仍属于 Netlist 工作区。
+Navigator 提供 Design、Objects 和 Analysis，有 BLIF 映射时可从 Names 查看设计名、原始 ID、极性和用途。窄面板页签可换行。查看长列表时，Inspector 的对象摘要和页签保留在顶部。Inspector 的普通对象使用 Connections、Analysis 和 Source。全局搜索可以按原始 ID 或映射名定位节点。AIG 导入可选择 Search-first 先建索引，在选定邻域或路径后才调用 Graphviz。AIG Single 支持 Whole 和多根 Focused，两种样式与 SVG 导出共用当前显示范围，重收敛只使用范围内的真实逻辑。新文件或新的 Focused 布局准备成功后替换画布，失败或取消保留原视图。Compare、Timing、Liberty、Cell Config、Adjust、Golden 仍属于 Netlist 工作区。
 
 Analysis 分为 Reconvergence 与 Blocks。前者列出拥有两条内部节点不相交路径的分叉/汇合对，点选后两条证明路径分别为蓝、橙，分叉与汇合外框为青色；详情按需计算相关路径并集。后者识别 XOR2/XNOR2/MUX2 的全部有限函数变体，列出根节点、边界输入、引脚映射、极性与外部用途；块成员及输入边界为紫色外框。保留原始 AIG，不折叠或替换节点。XOR/XNOR 按正相根函数命名；MUX 采用确定性的引脚/极性规范表示，出边取反不会重复计数。
 
 Netlist Single、Compare 两侧及 AIG Single 均支持独立的 Show Path。双端查询保留所有合法连接，单端查询自动列出另一端的实际连接端点。Netlist 在当前层级按每个实例的输入→输出追踪，每穿过一个实例计一级，包含 BUF/INV、寄存器、黑盒和 module 实例；已知多输出单元也采用全部有效输入→输出的结构连接，不按内部功能依赖筛选，不递归展开子模块。结果不表示内部布尔可激活路径、内部逻辑深度、时钟周期或时延。AIG 保持 AND 节点加一级、反相边不加级的口径。报告按端点展示到本次所选终点（或 Auto ends）的剩余级数，以及从查询起点到该点的级数（From start）。两者都给出最短和最长值。Focused 和画法只改变可见范围，导出 SVG 附带当前查询和端点摘要。方向歧义、多驱动、实际未连接及预算超限仍报告 partial；环涉及的距离显示 unknown，无连接时报告不可达。
 
-Show Path 的查询编辑保留在 Navigator。应用当前模块或跨层查询时，可使用面板或活动条上的 `Cancel`。取消后保留已有画布和已应用的报告，新草稿不替代已应用查询。Path information 使用挂载到 `body` 的独立原生宽对话框。成功应用查询后默认打开报告，以 36px 行高的密集列展示 Object、Min levels、Max levels 和 State，通过连续虚拟列表浏览。报告正文只有一个纵向滚动区，说明、诊断和列表共用该区域。筛选、排序、选中项详情和页脚固定可达。在 1366×768 桌面窗口中，默认报告至少展示 10 行且没有水平溢出，查询编辑区不占用报告阅读空间。
+Show Path 的查询编辑保留在 Navigator。应用当前模块或跨层查询时，可使用面板或活动条上的 `Cancel`。取消后保留已有画布和已应用的报告，新草稿不替代已应用查询。Path information 使用挂载到 `body` 的独立原生宽对话框。成功应用查询后默认打开报告，以 36px 行高的密集列展示 Object、Min levels、Max levels 和 State，通过连续虚拟列表浏览。报告正文只有一个纵向滚动区，说明、诊断和列表共用该区域。筛选、排序、选中项详情和页脚固定可达。结果较少时弹窗按内容定高，详情紧跟列表。结果足够时，在 1366×768 桌面窗口中默认报告至少展示 10 个完整行且没有水平溢出，查询编辑区不占用报告阅读空间。
 
-Starts 默认按到终点的最长级数降序，Ends 按从起点的最长级数降序，Object levels 按从起点的最长级数升序；支持最短/最长及自然名称排序，同值以规范身份稳定排序。未知和不可达分别排列在数值结果后，可见性独立标注。筛选、排序和复制列表覆盖全部已报告对象，计数与截断说明明确区分已报告和分析总数，不能将截断集合的排序解释为全图排名。
+跨层查询独立显示连通性和可见性。完整搜索可区分可达与不可达。搜索证据不足时标为未知。跨层级数显示 `—`，仅按名称排序，隐藏 `From this start`。复制与 SVG 导出沿用同一结论。
+
+有级数信息时，Starts 默认按到终点的最长级数降序，Ends 按从起点的最长级数降序，Object levels 按从起点的最长级数升序；支持最短/最长及自然名称排序，同值以规范身份稳定排序。未知和不可达分别排列在数值结果后，可见性独立标注。筛选、排序和复制列表覆盖全部已报告对象，计数与截断说明明确区分已报告和分析总数，不能将截断集合的排序解释为全图排名。
 
 报告标明已应用查询及所属模块或 Compare 侧，选中项详情提供两种距离和操作；长名称可通过悬停查看或复制。Close 或 Escape 关闭报告并返回画布；Locate 或 Enter 成功定位时选中对应画布对象并关闭报告，定位失败时保留报告并显示错误。通过 Show Path、Open Path 或 Path 面板的 Open path information 重开同一报告时，保留筛选、排序、选中项和滚动位置。`Edit query` 关闭报告并回到 Navigator 编辑端点，关闭本身不清除查询。列表支持方向键、Home/End、PageUp/PageDown 选择；纯列表浏览不改变路径、布局或会话。空白端点侧明确表示自动追踪；修改草稿后显示尚未应用提示，旧报告继续对应上次已应用查询。`From this start` 切换指定起点的距离观察；`Display boundaries` 仅表示 Focused 显示裁剪，与 `Unresolved logic boundaries` 中未解析的实际连接问题分开。未知单元功能本身不构成 Show Path 停止原因。对象排序描述路径并集中的级数分布，不表示一条连续路径或时延排名。
 

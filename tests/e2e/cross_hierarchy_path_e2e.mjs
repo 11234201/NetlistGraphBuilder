@@ -89,6 +89,16 @@ await runBrowserTest(async ({ browser, url }) => {
     for await (const chunk of await (await pending).createReadStream()) text += chunk.toString("utf8");
     return text;
   }
+  async function copyReportText(action) {
+    await page.evaluate(() => {
+      window.copiedPath = null;
+      const write = navigator.clipboard.writeText;
+      navigator.clipboard.writeText = async text => { window.copiedPath = text; navigator.clipboard.writeText = write; };
+    });
+    await report.locator(`[data-path-action="${action}"]`).click();
+    await page.waitForFunction(() => window.copiedPath);
+    return page.evaluate(() => window.copiedPath);
+  }
   const outlines = drawing.locator('.hierarchy-group rect[stroke-dasharray="5 4"]');
   async function verifySvg() {
     const ids = await leaves.evaluateAll(nodes => nodes.map(node => node.dataset.nodeId));
@@ -97,6 +107,56 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.ok(labels.includes("top/" + leftPath) && labels.includes("top/" + rightPath), JSON.stringify(labels));
     assert.ok(await outlines.count() >= 2);
   }
+  await add("top/a", "starts");
+  await add("top/yl", "ends");
+  await apply();
+  assert.match(await report.locator(".path-report-summary").innerText(), /Complete.*9 nodes.*8 wires/);
+  for (const [section, label] of [["starts", "top/a"], ["ends", "top/yl"]]) {
+    await report.locator('[data-path-action="tab-' + section + '"]').click();
+    assert.deepEqual(await report.locator("[data-path-sort] option").evaluateAll(options => options.map(o => o.value)),
+      ["name-asc", "name-desc"]);
+    assert.equal(await report.locator('[data-path-action="from"]').count(), 0);
+    assert.match(await report.locator(".path-report-notes").innerText(), /levels are unavailable/i);
+    const geometry = await report.evaluate(dialog => {
+      const box = selector => dialog.querySelector(selector).getBoundingClientRect();
+      return { row: box(".path-report-row").bottom, detail: box(".path-report-detail").top,
+        unused: dialog.getBoundingClientRect().bottom - box(".path-report-footer").bottom };
+    });
+    assert.ok(geometry.detail >= geometry.row && geometry.detail - geometry.row <= 3,
+      "A single result fits in full between the notes and its detail");
+    assert.ok(geometry.unused <= 16, "Short reports end just below the action bar");
+    assert.doesNotMatch(await report.locator("[data-path-count]").innerText(), /unreachable|unknown/);
+    assert.equal(await report.locator('.path-reachability[data-connected="true"]').innerText(), "reachable");
+    for (const selector of [".path-report-row", ".path-report-detail"]) {
+      const text = await report.locator(selector).innerText();
+      assert.ok(text.includes(label) && text.includes("—") && text.includes("reachable"), text);
+      assert.doesNotMatch(text, /unreachable|unknown/);
+    }
+    const text = await copyReportText("copy-report");
+    assert.ok(text.includes(label));
+    assert.match(text, /\t—\t—\t—\t—\treachable$/);
+    assert.doesNotMatch(text, /unreachable/);
+  }
+  const singlePath = await download('#pathReportDialog [data-path-action="export"]');
+  assert.match(singlePath, /top\/a · reachable.*top\/yl · reachable/s);
+  assert.doesNotMatch(singlePath, /unreachable/);
+  await resetDraft();
+  await add("top/a", "starts");
+  const pinNames = ["A", "Z"].map(pin => `top/${rightPath}/gate0/${pin}`);
+  for (const name of pinNames) await add(name, "ends");
+  await apply();
+  await report.locator('[data-path-action="tab-ends"]').click();
+  assert.deepEqual(await report.locator(".path-report-row .path-object-name").allTextContents(), pinNames);
+  const pinList = await copyReportText("copy-report");
+  const pinSvg = await download('#pathReportDialog [data-path-action="export"]');
+  for (const [index, name] of pinNames.entries()) {
+    await report.locator(".path-report-row").nth(index).click();
+    assert.equal(await report.locator(".path-detail-name").textContent(), name);
+    assert.equal(await copyReportText("copy"), name);
+    assert.ok(pinList.includes(name));
+    assert.ok(pinSvg.includes(name + " · reachable"));
+  }
+  await resetDraft();
   await add("top/a", "starts");
   await add("top/yl", "ends");
   await add("top/yr", "ends");
@@ -155,6 +215,7 @@ await runBrowserTest(async ({ browser, url }) => {
   await add("top/yl", "ends");
   await apply();
   assert.match(await page.locator("#pathMessage").innerText(), /No path between these endpoints/);
+  assert.match(await report.locator(".path-report-detail").innerText(), /unreachable/);
   assert.equal(await leaves.count(), 0);
 
   await resetDraft();
@@ -176,6 +237,8 @@ await runBrowserTest(async ({ browser, url }) => {
   await add("top/opaque_y", "ends");
   await apply();
   assert.match(await page.locator("#pathMessage").innerText(), /Partial path/);
+  assert.match(await report.locator(".path-report-detail").innerText(), /unknown connection/);
+  assert.doesNotMatch(await report.locator(".path-report-detail").innerText(), /unreachable/);
   assert.equal(await leaves.count(), 0);
   await closeReport();
   const logs = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse);

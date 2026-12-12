@@ -10,6 +10,25 @@ import { cloneNetRoutingOverrides } from "../domains/netlist/net_routing.js";
 import { NETLIST_BUS_PROJECTION_VERSION } from "../domains/netlist/netlist_bus_projection.js";
 import { comparePresentationPolicies } from "./netlist_presentation_scope.js";
 import { normalizeViewportFrame } from "../foundation/viewport_frame.js";
+import { normalizeTimingDisplayPolicy } from "../timing/timing_badges.js";
+
+export function getSessionTimingDisplayPolicy(session) {
+  const stored = session?.timingDisplayPolicy;
+  const policy = normalizeTimingDisplayPolicy(stored);
+  if (Number.isFinite(stored?.pendingThreshold)) {
+    return { ...policy, threshold: 0, pendingThreshold: stored.pendingThreshold };
+  }
+  if (policy.threshold === 0) return policy;
+  // Older saves used the displayed dataset unit. Never guess from a newly
+  // loaded report or from a provider's pre-normalization binding.
+  const sideTiming = session?.compare?.sideTiming;
+  const units = new Set([stored?.unit, session?.timingUnit, session?.timing?.unit,
+    sideTiming?.left?.unit, sideTiming?.right?.unit].filter(Boolean));
+  const unit = stored?.thresholdUnit ?? (units.size === 1 ? [...units][0] : null);
+  if (unit === "ns") return policy;
+  if (unit === "ps") return { ...policy, threshold: policy.threshold / 1000 };
+  return { ...policy, threshold: 0, pendingThreshold: policy.threshold };
+}
 
 export function getSessionLayoutProviderId(session) {
   const providerId = session?.layoutProviderId;
@@ -73,6 +92,9 @@ export function createSessionSnapshot(state, compareEntry = comparePathSnapshot(
     connectionProjectionVersion: NETLIST_BUS_PROJECTION_VERSION,
     timingDisplayPolicy: {
       metrics: [...(state.timingDisplayPolicy?.metrics || ["slack"])],
+      thresholdUnit: "ns",
+      ...(Number.isFinite(state.timingDisplayPolicy?.pendingThreshold)
+        ? { pendingThreshold: state.timingDisplayPolicy.pendingThreshold } : {}),
       threshold: Number.isFinite(Number(state.timingDisplayPolicy?.threshold))
         ? Number(state.timingDisplayPolicy.threshold)
         : 0.0

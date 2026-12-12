@@ -1,4 +1,4 @@
-import { pathBoundaryReportLines } from "../contracts/show_path.js";
+import { PATH_LEVELS_UNAVAILABLE, pathBoundaryReportLines, pathConnectionText } from "../contracts/show_path.js";
 import { escapeHtml } from "./html.js";
 import { defaultPathReportSort, pathRowDistances } from "./show_path_report_model.js";
 
@@ -16,6 +16,7 @@ export function hasPathDraftChanges(draft, query) {
 }
 
 function levelRange(range, blankUnreachable = false) {
+  if (range.status === "unavailable") return "—";
   if (range.status !== "known") return range.status === "unreachable" && blankUnreachable ? "—" : range.status;
   const { min, max } = range;
   return (min === max ? String(min) : `${min}…${max}`) + (min === 1 && max === 1 ? " level" : " levels");
@@ -36,6 +37,7 @@ export function pathReportRowKey(row) {
 }
 
 function visibility(current, row) {
+  if (row.distancesAvailable === false && !row.displayId) return "not drawn";
   return current.visible(row.displayId) ? "visible" : current.path.nodeIds.has(row.displayId) ? "outside Focused" : "not in path";
 }
 
@@ -44,7 +46,7 @@ export function renderPathReportRows({ current, section, rows, sourceLevels, off
     const name = objectName(row), distances = pathRowDistances(row, sourceLevels, section);
     const primary = section === "starts" ? distances.to : distances.from;
     const key = pathReportRowKey(row);
-    const reachability = !distances.reachable ? distances.reachabilityUnknown ? "unknown connection" : "unreachable" : "";
+    const reachability = !distances.reachable || primary.status === "unavailable" ? pathConnectionText(distances) : "";
     const state = distances.reachabilityUnknown ? "unknown" : primary.status;
     const value = (part) => primary.status === "known" ? primary[part] : "—";
     const metric = section === "boundaries"
@@ -55,7 +57,7 @@ export function renderPathReportRows({ current, section, rows, sourceLevels, off
       ` aria-selected="${String(key === selectedId)}" aria-posinset="${offset + i + 1}" aria-setsize="${total}"` +
       ` data-path-action="select-row" data-index="${offset + i}" data-path-section="${escapeHtml(section)}" data-distance-status="${escapeHtml(state)}">` +
       `<div class="path-row-content"><strong class="path-object-name" title="${escapeHtml(name)}">${escapeHtml(name)}</strong>${metric}` +
-      `<div class="path-row-meta" title="${escapeHtml([reachability || (primary.status === "unknown" && section !== "boundaries" ? "unknown distance" : ""), visibility(current, row)].filter(Boolean).join(" · "))}">${reachability ? `<span class="path-reachability">${reachability}</span>` :
+      `<div class="path-row-meta" title="${escapeHtml([reachability || (primary.status === "unknown" && section !== "boundaries" ? "unknown distance" : ""), visibility(current, row)].filter(Boolean).join(" · "))}">${reachability ? `<span class="path-reachability" data-connected="${distances.reachable}">${reachability}</span>` :
         section !== "boundaries" && primary.status === "unknown" ? '<span class="path-reachability">unknown distance</span>' : ""}` +
       `<span class="path-visibility">${visibility(current, row)}</span></div></div></div>`;
   }).join("");
@@ -70,10 +72,10 @@ export function renderPathReportDetail({ current, section, row, sourceLevels, bu
   return `<div class="path-detail-main"><strong class="path-detail-name" title="${escapeHtml(objectName(row))}">${escapeHtml(objectName(row))}</strong>` +
     `<div class="path-row-actions">${button("Copy", "copy", index)}` +
     `${current.visible(row.displayId) ? button("Locate", "locate", index) : ""}` +
-    `${section === "starts" && row.reachable ? button("From this start", "from", index) : ""}</div></div>` +
+    `${section === "starts" && row.reachable && row.distancesAvailable !== false ? button("From this start", "from", index) : ""}</div></div>` +
     `<div class="path-detail-facts">${detail}` +
     `<div class="path-detail-meta">${row.boundary ? `<span>${escapeHtml(row.boundary)}</span> · ` : ""}` +
-    `${!distances.reachable ? `${distances.reachabilityUnknown ? "unknown connection" : "unreachable"} · ` : ""}` +
+    `${!distances.reachable || row.distancesAvailable === false ? pathConnectionText(distances) + " · " : ""}` +
     `${visibility(current, row)}</div></div>`;
 }
 
@@ -86,10 +88,11 @@ export function renderPathReportHeader({ section, distanceLabel = "To end" }) {
 }
 
 export function renderPathReport({ current, section, rows, sourceLevels, button, count = rows.length, total = count,
-  sort = defaultPathReportSort(section), filter = "", offset = 0, selectedId = rows[0] ? pathReportRowKey(rows[0]) : null,
+  sort = defaultPathReportSort(section, current.path), filter = "", offset = 0, selectedId = rows[0] ? pathReportRowKey(rows[0]) : null,
   selectedRow = rows.find((row) => pathReportRowKey(row) === selectedId), selectedIndex,
   unknownCount = 0, unreachableCount = 0 }) {
   const { path } = current;
+  const namesOnly = section === "boundaries" || path.distancesAvailable === false;
   const endpoints = current.index().endpoints;
   const query = current.query;
   const labelFor = key => current.hierarchy?.label(key, query?.rootModuleName) || endpoints.get(key)?.label || key;
@@ -98,15 +101,17 @@ export function renderPathReport({ current, section, rows, sourceLevels, button,
     through + querySide(query?.ends, labelFor, "Auto ends", path.endCount);
   const status = path.status === "no-path" ? "No path" : path.status === "complete" ? "Complete" : "Partial";
   const notes = [...path.reasons, path.endpointsTruncated ? "Endpoint list truncated; sorting covers reported objects only." : "", ...(current.notes || [])].filter(Boolean);
+  if (path.distancesAvailable === false) notes.unshift(PATH_LEVELS_UNAVAILABLE);
   const boundaryReport = pathBoundaryReportLines(path);
   const tabs = [
     ["starts", (path.automaticStarts ? "Auto starts" : "Starts") + ` (${path.startCount})`],
     ["ends", (path.automaticEnds ? "Auto ends" : "Ends") + ` (${path.endCount})`],
     ["levels", "Object levels"], ["boundaries", `Display boundaries (${current.boundaries.length})`]
-  ].map(([value, label]) => `<button type="button" data-path-action="tab-${value}" data-index="0"` +
+  ].filter(([value]) => value !== "levels" || path.distancesAvailable !== false)
+    .map(([value, label]) => `<button type="button" data-path-action="tab-${value}" data-index="0"` +
     ` aria-pressed="${section === value}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">` +
     `${escapeHtml(label)}</button>`);
-  const options = section === "boundaries" ? [["name-asc", "Name A–Z"], ["name-desc", "Name Z–A"]] : [
+  const options = namesOnly ? [["name-asc", "Name A–Z"], ["name-desc", "Name Z–A"]] : [
     ["longest-desc", "Longest ↓"], ["longest-asc", "Longest ↑"],
     ["shortest-asc", "Shortest ↑"], ["shortest-desc", "Shortest ↓"],
     ["name-asc", "Name A–Z"], ["name-desc", "Name Z–A"]];
@@ -132,7 +137,7 @@ export function renderPathReport({ current, section, rows, sourceLevels, button,
     (sourceLevels ? `<p class="path-distance-source"><span title="${escapeHtml(sourceLevels.label)}">From ${escapeHtml(sourceLevels.label)}</span> ${button("All starts", "all", 0)}</p>` : "") + '</div>' +
     `<div class="path-report-toolbar"><div class="path-tabs" role="group" aria-label="Path report sections">${tabs.join("")}</div>` +
     `<div class="path-report-tools"><input type="search" data-path-filter aria-label="Filter reported objects" placeholder="Filter reported objects" value="${escapeHtml(filter)}">` +
-    `<select data-path-sort aria-label="Sort reported objects" title="Sort by ${escapeHtml(section === "starts" ? "levels to end" : section === "boundaries" ? "name" : "levels from start")}">${options.map(([value, label]) =>
+    `<select data-path-sort aria-label="Sort reported objects" title="Sort by ${escapeHtml(namesOnly ? "name" : section === "starts" ? "levels to end" : "levels from start")}">${options.map(([value, label]) =>
       `<option value="${value}"${value === sort ? " selected" : ""}>${label}</option>`).join("")}</select></div></div>` +
     `<p class="path-report-count" data-path-count role="status">${count} of ${total} reported` +
     `${unknownCount ? ` · ${unknownCount} unknown` : ""}${unreachableCount ? ` · ${unreachableCount} unreachable` : ""}</p>` +

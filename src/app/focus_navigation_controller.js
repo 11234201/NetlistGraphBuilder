@@ -7,10 +7,11 @@ import { findModuleByName } from "./design_source_identity.js";
 import { findExpressionNode } from "../domains/netlist/expression_objects.js";
 import { getCompareNetCounterpartName } from "../domains/netlist/compare_objects.js";
 import { findGraphNetEdges } from "../domains/netlist/graph_object_refs.js";
+import { canZoomCompareSelection, isBusAdapter } from "./focused_root_context.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createFocusNavigationController({ state, elements, services, activity }) {
+export function createFocusNavigationController({ state, elements, services, activity, logSelectionZoomFailure }) {
   function focusSelectedCell() {
     if (state.compare.active) {
       zoomToCompareSelection();
@@ -29,8 +30,8 @@ export function createFocusNavigationController({ state, elements, services, act
     const selectedNodeId = state.selectedNodeId;
     const positioned = state.graph?.nodes.find((node) => node.id === selectedNodeId);
     const fullNode = state.fullGraph?.nodes.find((node) => node.id === selectedNodeId && node.kind === "cell");
-    if (positioned && (fullNode || positioned.objectRef && state.graph.view?.mode === "cross-hierarchy-path")) {
-      focusPositionedCell(positioned, elements.mount, state.transform, services.setSingleTransform);
+    if (positioned && (fullNode || isBusAdapter(positioned) || positioned.objectRef && state.graph.view?.mode === "cross-hierarchy-path")) {
+      zoomSelectedNode(positioned, null, elements.mount, state.transform, services.setSingleTransform);
       services.applyTransform();
       services.setStatus(`Focused ${fullNode?.label || positioned.label}`);
       services.recordViewHistory();
@@ -173,7 +174,7 @@ export function createFocusNavigationController({ state, elements, services, act
 
   function zoomToCompareSelection() {
     const { selectedKind, selectedName } = state.compare;
-    if (!["cell", "expression", "net", "port", "cross-path"].includes(selectedKind) || !selectedName) return;
+    if (!canZoomCompareSelection(state.compare)) return;
     const activeSide = state.compare.selectedSide || "left";
     const activeGraph = state.compare.graphs[activeSide];
     const sides = state.compare.selectionSynchronized && selectedKind !== "cross-path" ? ["left", "right"] : [activeSide];
@@ -191,7 +192,7 @@ export function createFocusNavigationController({ state, elements, services, act
         if (edge) focusPositionedEdge(edge, mount, state.compare.transforms[side], commit);
       } else {
         const node = findCompareNode(graph, selectedKind, selectedName);
-        if (node) focusPositionedCell(node, mount, state.compare.transforms[side], commit);
+        if (node) zoomSelectedNode(node, side, mount, state.compare.transforms[side], commit);
       }
     }
     if (!located) {
@@ -201,6 +202,22 @@ export function createFocusNavigationController({ state, elements, services, act
     services.applyCompareTransforms();
     services.recordViewHistory();
     services.setStatus(`Focused compare ${selectedKind} ${selectedName}`);
+  }
+
+  function zoomSelectedNode(node, side, mount, transform, commit) {
+    try { focusPositionedCell(node, mount, transform, commit); }
+    catch (error) {
+      if (error?.name !== "AbortError" && error?.code !== "CANCELLED") {
+        const graph = side ? state.compare.graphs[side] : state.graph;
+        try {
+          logSelectionZoomFailure?.({ operation: "navigation.zoom-selection", code: "navigation.zoom-failed",
+            nodeId: node.id, moduleName: graph?.moduleName, viewMode: graph?.view?.mode,
+            side, view: side ? "compare" : "single", sessionId: side ? "compare:" + side : "single:primary",
+            retainedSelection: true, error });
+        } catch { /* Preserve the original viewport failure. */ }
+      }
+      throw error;
+    }
   }
 
   function focusPositionedCell(node, mount, currentTransform, commit) {

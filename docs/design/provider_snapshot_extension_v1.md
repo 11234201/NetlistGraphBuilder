@@ -39,6 +39,15 @@ document ID belongs to the UI and is not a canonical module name. Compare sides
 may therefore hold different revisions of the same canonical module without
 renaming the source module or replacing the current Single document.
 
+The browser remembers A (from) and B (to) independently for each design during
+the current workbench session. It suggests a pair once, on the first nonempty
+catalogue. Reloading or reopening preserves the requested direction. A missing
+revision on an incomplete page can be fetched with **Load more revisions**.
+When the catalogue is exhausted, an unavailable selection must be replaced
+explicitly. An empty catalogue, failed reload or missing side disables Compare.
+The occurrence editor preserves each canonical instance as one segment. Its
+advanced JSON view uses the same array of strings and the same scope limits.
+
 ## Canonical mapping
 
 `design.getRevisionMapping` params are `{from:SnapshotScope,to:SnapshotScope}`.
@@ -78,6 +87,12 @@ or overlapping groups are quarantined while valid groups survive. The domain doe
 not log. The owning client/use case reports the original exception once with
 document, side, revision and request context, and preserves the current canvas.
 Cancelled or superseded requests cannot commit or produce a failure entry.
+
+The Compare configuration row exposes the mapping direction, provenance and
+**Mapping Compare** control. Its drawer shares the bottom area with Log and
+Diagnostics. Filtering by change type, paging through at most 50 groups per
+type and closing the drawer preserve the committed pair and camera. Selecting
+a group focuses the corresponding roots on both sides.
 
 ## Reference implementations and validation
 

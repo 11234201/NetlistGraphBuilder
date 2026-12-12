@@ -228,7 +228,12 @@ test("copy and export failures are recorded with stacks and persistence filterin
   await controller.copy();
   controller.export();
   assert.equal(controller.model.entries({ phase: "export", level: "error" }).length, 2);
-  assert.equal(controller.model.entries()[0].details.error.stack, error.stack);
+  const [copy, download] = controller.model.toJsonLines().split("\n").map(JSON.parse);
+  assert.equal(copy.details.error.stack, error.stack);
+  assert.equal(copy.details.operation, "copy-log");
+  assert.equal(copy.details.code, "export.copy-log-failed");
+  assert.equal(copy.details.recovery, "retained-log");
+  assert.equal(download.details.code, "export.log-failed");
   controller.append("error", "persistence", "save failed", { operation: "save-session" });
   elements.phaseFilter.value = "persistence";
   controller.render();

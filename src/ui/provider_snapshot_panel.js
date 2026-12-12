@@ -1,71 +1,209 @@
-import { createSnapshotContractReader } from "../contracts/provider_snapshot.js";
+import { createSnapshotContractReader, normalizeSnapshotScope, PROVIDER_SNAPSHOT_LIMITS } from "../contracts/provider_snapshot.js";
 
-// Native DOM only. The application owns Provider requests, cancellation,
-// source installation and diagnostics; user-controlled labels stay text nodes.
-export function createProviderSnapshotPanel({ parent, onList, onCompare, onCancel, onFailure }) {
+const cancelled = error => error?.name === "AbortError" || error?.code === "CANCELLED";
+const cancellation = "Cancelled; previous view retained";
+
+// Keep segments separate even when a canonical name contains a literal slash.
+function createPathEditor(document, get) {
+  const host = get("segments"), add = get("add"), raw = get("occurrence"), advanced = get("advanced");
+  let parts = [];
+  function parse() {
+    const reader = createSnapshotContractReader();
+    return reader.list(reader.parseJson(raw.value, "snapshot"), "$.occurrencePath", reader.limits.maxOccurrenceDepth, reader.text);
+  }
+  function sync() {
+    raw.value = JSON.stringify(parts);
+    raw.removeAttribute("aria-invalid");
+  }
+  function render(values, focusIndex, fromRaw = false) {
+    parts = [...values];
+    host.replaceChildren();
+    add.disabled = parts.length >= PROVIDER_SNAPSHOT_LIMITS.maxOccurrenceDepth;
+    const inputs = parts.map((value, index) => {
+      const row = document.createElement("div"), input = document.createElement("input"), remove = document.createElement("button");
+      input.value = value; input.autocomplete = "off";
+      input.setAttribute("aria-label", "Instance " + (index + 1));
+      input.placeholder = "Instance name";
+      input.addEventListener("input", () => { parts[index] = input.value; sync(); });
+      remove.type = "button"; remove.className = "mini-button"; remove.textContent = "Remove";
+      remove.setAttribute("aria-label", "Remove instance " + (index + 1));
+      remove.addEventListener("click", () => { parts.splice(index, 1); render(parts, index); });
+      row.append(input, remove); host.append(row);
+      return input;
+    });
+    if (!fromRaw) sync();
+    if (focusIndex !== undefined) (inputs[focusIndex] || add).focus();
+  }
+  add.addEventListener("click", () => render([...parts, ""], parts.length));
+  // Updating only on blur would move the disclosure while it is being clicked.
+  raw.addEventListener("input", () => {
+    try { render(parse(), undefined, true); raw.removeAttribute("aria-invalid"); }
+    catch { raw.setAttribute("aria-invalid", "true"); } // A draft is only submitted and logged on Compare.
+  });
+  return { render, read() {
+    try { return parse(); }
+    catch (error) {
+      advanced.open = true; raw.setAttribute("aria-invalid", "true"); raw.focus();
+      throw error;
+    }
+  } };
+}
+
+export function createProviderSnapshotPanel({ parent, onList, onCompare, onCancel, onFailure, selections = new Map() }) {
   const document = parent.ownerDocument, button = document.createElement("button"), panel = document.createElement("dialog");
   button.type = "button"; button.className = "mini-button"; button.textContent = "Snapshots";
   panel.className = "provider-snapshot-panel"; panel.setAttribute("aria-label", "Live Snapshot Compare");
-  panel.innerHTML = `<form method="dialog"><strong>Live Snapshot Compare</strong><button value="close" aria-label="Close snapshots">×</button></form>
-    <p>Compare retained revisions of the same design.</p>
-    <div class="snapshot-revisions"><label>A revision <select data-snapshot-revision="left"></select></label><label>B revision <select data-snapshot-revision="right"></select></label></div>
-    <label>Module <input data-snapshot-module autocomplete="off"></label>
-    <label>Root module <input data-snapshot-root autocomplete="off"></label>
-    <label>Occurrence path (JSON array) <input data-snapshot-occurrence autocomplete="off"></label>
-    <p data-snapshot-status role="status" aria-live="polite"></p>
-    <div><button type="button" data-snapshot-reload>Reload revisions</button> <button type="button" data-snapshot-compare>Compare snapshots</button> <button type="button" data-snapshot-cancel>Cancel</button></div>`;
+  panel.innerHTML = `<header><div><h2>Live Snapshot Compare</h2><p>Compare revisions of the same design, from A to B.</p></div>
+    <button type="button" class="dialog-close" data-snapshot-close aria-label="Close snapshots">×</button></header>
+    <div class="snapshot-body">
+      <fieldset data-snapshot-fields>
+        <div class="snapshot-revisions">
+          <label>A · From<select data-snapshot-revision="left" aria-label="A revision"></select></label>
+          <label>B · To<select data-snapshot-revision="right" aria-label="B revision"></select></label>
+        </div>
+        <div class="snapshot-list-actions"><button type="button" class="mini-button" data-snapshot-reload>Reload revisions</button>
+          <button type="button" class="mini-button" data-snapshot-more hidden>Load more revisions</button></div>
+        <div class="snapshot-revisions">
+          <label>Module<input data-snapshot-module autocomplete="off"></label>
+          <label>Root module<input data-snapshot-root autocomplete="off"></label>
+        </div>
+        <h3>Occurrence path</h3><p>Leave empty for the root. Enter one instance per row, including any literal slashes.</p>
+        <div class="snapshot-segments" data-snapshot-segments></div>
+        <button type="button" class="mini-button" data-snapshot-add>Add instance</button>
+        <details data-snapshot-advanced><summary>Advanced</summary>
+          <label>Occurrence path (JSON array)<textarea rows="3" data-snapshot-occurrence spellcheck="false"></textarea></label>
+        </details>
+      </fieldset>
+    </div>
+    <footer><p data-snapshot-status role="status" aria-live="polite"></p>
+      <button type="button" class="dialog-button" data-snapshot-cancel disabled>Cancel</button>
+      <button type="button" class="dialog-button primary" data-snapshot-compare disabled>Compare snapshots</button></footer>`;
   parent.append(button); document.body.append(panel);
-  const left = panel.querySelector('[data-snapshot-revision="left"]'), right = panel.querySelector('[data-snapshot-revision="right"]');
-  const moduleInput = panel.querySelector("[data-snapshot-module]"), rootInput = panel.querySelector("[data-snapshot-root]");
-  const pathInput = panel.querySelector("[data-snapshot-occurrence]"), status = panel.querySelector("[data-snapshot-status]");
-  const compare = panel.querySelector("[data-snapshot-compare]"), reload = panel.querySelector("[data-snapshot-reload]");
-  let disposed = false, catalogue, designId, initialScope;
-  function busy(value) {
-    compare.disabled = Boolean(value) || !catalogue?.revisions?.length; reload.disabled = Boolean(value);
-    panel.setAttribute("aria-busy", String(Boolean(value)));
+  const get = name => panel.querySelector("[data-snapshot-" + name + "]");
+  const selectors = [...panel.querySelectorAll("select")], path = createPathEditor(document, get);
+  const compare = get("compare"), status = get("status"), fields = get("fields"), cancel = get("cancel"), more = get("more");
+  let disposed = false, catalogue, designId, initialScope, pending = null;
+
+  function controls() {
+    fields.disabled = Boolean(pending); cancel.disabled = !pending;
+    for (const select of selectors) select.disabled = !catalogue?.revisions.length;
+    compare.disabled = Boolean(pending) || !catalogue || selectors.some(select => !select.value);
+    panel.setAttribute("aria-busy", String(Boolean(pending)));
   }
-  async function run(action) {
-    busy(true); status.textContent = "Loading…";
-    try { await action(); }
-    catch (error) { if (!disposed && error?.name !== "AbortError" && error?.code !== "CANCELLED") { status.textContent = "Snapshot operation failed. See Process Log."; onFailure?.(error); } }
-    finally { if (!disposed) busy(false); }
+  function describe() {
+    const messages = [];
+    selectors.forEach((select, index) => {
+      const saved = selections.get(designId)?.[index];
+      const missing = Boolean(saved && !select.value);
+      select.setAttribute("aria-invalid", String(missing));
+      if (missing) messages.push((index ? "B" : "A") + " rev " + saved + (catalogue.truncated ? " not listed" : " unavailable"));
+    });
+    const count = catalogue.revisions.length;
+    const total = catalogue.truncated ? count + " revisions shown. More available."
+      : count ? count + (count === 1 ? " retained revision" : " retained revisions") : "No retained revisions.";
+    status.textContent = messages.length ? messages.join(", ") +
+      (catalogue.truncated ? ". Load more or select again. " : ". Select again. ") + total : total;
+    controls();
   }
-  async function list() {
-    catalogue = await onList();
-    if (disposed) return;
-    for (const select of [left, right]) {
-      const current = select.value; select.replaceChildren();
-      for (const row of catalogue.revisions) {
-        const option = document.createElement("option"); option.value = String(row.info.sourceRevision);
-        option.textContent = `rev ${row.info.sourceRevision}${row.sourcePass ? " · " + row.sourcePass : ""}`; select.append(option);
+  function showCatalogue(value) {
+    catalogue = value;
+    const rows = catalogue.revisions;
+    more.hidden = !catalogue.truncated || !catalogue.nextCursor;
+    if (rows.length && !selections.has(designId)) {
+      const revisions = rows.map(row => row.info.sourceRevision).sort((a, b) => a - b);
+      selections.set(designId, [String(revisions.at(-2) ?? revisions[0]), String(revisions.at(-1))]);
+    }
+    selectors.forEach((select, index) => {
+      const saved = selections.get(designId)?.[index];
+      select.replaceChildren();
+      function option(value, text) {
+        const node = document.createElement("option"); node.value = value; node.textContent = text; select.append(node);
+        return node;
       }
-      if ([...select.options].some(option => option.value === current)) select.value = current;
-    }
-    const revisions = catalogue.revisions.map(row => row.info.sourceRevision).sort((a, b) => a - b);
-    left.value = String(revisions[Math.max(0, revisions.length - 2)] ?? ""); right.value = String(revisions.at(-1) ?? "");
-    status.textContent = `${revisions.length} retained revision(s)`; compare.disabled = !revisions.length;
+      const found = rows.some(row => String(row.info.sourceRevision) === saved);
+      if (!found) option("", rows.length ? "Select revision…" : "No revisions").disabled = true;
+      for (const row of rows) {
+        const revision = String(row.info.sourceRevision);
+        option(revision, "rev " + revision + (row.sourcePass ? " · " + row.sourcePass : ""));
+      }
+      select.value = found ? saved : "";
+    });
+    describe();
   }
+  function cancelPending() {
+    if (!pending) return;
+    pending = null; onCancel?.(); status.textContent = cancellation; controls();
+  }
+  async function run(operation, action) {
+    if (disposed || pending) return;
+    const ticket = {}, current = () => !disposed && pending === ticket && panel.open;
+    pending = ticket; controls(); status.textContent = "Loading…";
+    try { await action(current); }
+    catch (error) {
+      if (!current()) return;
+      if (cancelled(error)) { status.textContent = cancellation; return; }
+      const invalid = operation === "compare.snapshot.scope";
+      status.textContent = invalid ? "Check module names and enter a nonempty name for each instance." : "Snapshot operation failed. See Process Log.";
+      const [fromRevision, toRevision] = selections.get(designId)?.map(Number) || [];
+      onFailure?.(error, { operation, designId, fromRevision, toRevision,
+        code: invalid ? "compare.snapshot-scope-invalid" : error?.code || operation + "-failed" });
+    } finally { if (pending === ticket) { pending = null; controls(); } }
+  }
+  function list(append = false) {
+    return run("compare.snapshot.list", async current => {
+      const previous = append ? catalogue : null;
+      catalogue = null; more.hidden = true;
+      const result = await onList(previous?.nextCursor ?? null);
+      if (!current()) return;
+      showCatalogue(previous ? { ...result, revisions: [...previous.revisions, ...result.revisions] } : result);
+    });
+  }
+  selectors.forEach((select, index) => select.addEventListener("change", () => {
+    if (!pending && catalogue && select.value) { selections.get(designId)[index] = select.value; describe(); }
+  }));
   button.addEventListener("click", () => {
-    moduleInput.value = initialScope.moduleName; rootInput.value = initialScope.rootModuleName;
-    pathInput.value = JSON.stringify(initialScope.occurrencePath || []);
-    if (!panel.open) panel.showModal(); void run(list);
+    get("module").value = initialScope.moduleName; get("root").value = initialScope.rootModuleName;
+    path.render(initialScope.occurrencePath || []); get("advanced").open = false;
+    if (!panel.open) panel.showModal();
+    void list();
   });
-  reload.addEventListener("click", () => { void run(list); });
-  compare.addEventListener("click", () => { void run(async () => {
-    let occurrencePath;
-    try { occurrencePath = createSnapshotContractReader().parseJson(pathInput.value); }
-    catch (cause) { throw Object.assign(new Error("Occurrence path must be a JSON array of canonical instance names", { cause }), { code: "compare.snapshot-scope-invalid" }); }
-    const scope = revision => ({ designId, sourceRevision: Number(revision), moduleName: moduleInput.value,
-      rootModuleName: rootInput.value, occurrencePath });
-    const result = await onCompare({ from: scope(left.value), to: scope(right.value), catalogue });
-    if (!disposed) {
+  get("reload").addEventListener("click", () => { void list(); });
+  more.addEventListener("click", () => { void list(true); });
+  compare.addEventListener("click", () => {
+    if (compare.disabled) return;
+    let from, to;
+    try {
+      const occurrencePath = path.read();
+      const scope = select => normalizeSnapshotScope({ designId, sourceRevision: Number(select.value),
+        moduleName: get("module").value, rootModuleName: get("root").value, occurrencePath });
+      [from, to] = selectors.map(scope);
+    } catch (error) { void run("compare.snapshot.scope", () => { throw error; }); return; }
+    void run("compare.snapshot.open", async current => {
+      const result = await onCompare({ from, to, catalogue });
+      if (!current()) return;
+      if (result?.status === "failed" && result.unavailableRevision) {
+        showCatalogue({ ...catalogue, revisions: catalogue.revisions.filter(row => row.info.sourceRevision !== result.unavailableRevision) });
+        status.textContent = "Snapshot comparison failed. Previous view retained. " + status.textContent;
+        return;
+      }
       status.textContent = result?.status === "committed" ? result.partial ? "Snapshot pair ready; presentation needs refresh" : "Snapshot pair ready"
-        : result?.status === "failed" ? "Snapshot comparison failed. Previous view retained; see Process Log." : "Cancelled; previous view retained";
-      if (result?.status === "committed" && panel.open) panel.close();
+        : result?.status === "failed" ? "Snapshot comparison failed. Previous view retained; see Process Log." : cancellation;
+      if (result?.status === "committed") { pending = null; controls(); panel.close(); }
+    });
+  });
+  cancel.addEventListener("click", cancelPending);
+  get("close").addEventListener("click", () => { cancelPending(); panel.close(); });
+  panel.addEventListener("cancel", cancelPending);
+  panel.addEventListener("close", () => { if (!panel.open) { cancelPending(); if (!disposed) button.focus(); } });
+  return Object.freeze({
+    setSource(value) {
+      cancelPending();
+      if (panel.open) panel.close();
+      designId = value.designId; initialScope = value.scope; catalogue = null;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true; cancelPending(); button.remove(); panel.remove();
     }
-  }); });
-  panel.querySelector("[data-snapshot-cancel]").addEventListener("click", () => { onCancel?.(); status.textContent = "Cancelled; previous view retained"; });
-  panel.addEventListener("close", () => onCancel?.());
-  return Object.freeze({ setSource(value) { designId = value.designId; initialScope = value.scope; },
-    dispose() { if (disposed) return; disposed = true; onCancel?.(); button.remove(); panel.remove(); } });
+  });
 }

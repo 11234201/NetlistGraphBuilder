@@ -157,6 +157,21 @@ function controllerHarness(compare = false, source = `module top(input a, output
   return { state, sessions, services, servicePort, elements, events, renders, roots, controls };
 }
 
+test("Compare Focused follows the active pane while Inspector keeps its selection", () => {
+  const { controls, elements, state, services: { compareViewSessions } } = controllerHarness(true);
+  controls.updateViewControls();
+  assert.equal(elements.focusedViewButton.disabled, false);
+  compareViewSessions.setActiveSide("right");
+  controls.updateViewControls();
+  assert.equal(elements.focusedViewButton.disabled, true);
+  assert.match(elements.focusedViewButton.title, /in B/);
+  assert.equal(state.compare.selectedSide, "left");
+  compareViewSessions.setActiveSide("left");
+  controls.updateViewControls();
+  assert.equal(elements.focusedViewButton.disabled, false);
+  assert.match(elements.focusedViewButton.title, /in A/);
+});
+
 test("Single roots consume real command effects and repeated Set does not rebuild", () => {
   const h = controllerHarness();
   h.roots.setSelectedAsFocusedRoot();

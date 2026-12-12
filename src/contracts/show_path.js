@@ -3,6 +3,22 @@ export const SHOW_PATH_POLICY = Object.freeze({
   maximumBoundaryDiagnostics: 32
 });
 
+export const PATH_LEVELS_UNAVAILABLE = "Cross-hierarchy paths show connections only. Levels are unavailable (—).";
+
+export function pathDrawingLimitedOnly(path) {
+  return path?.reasons?.length === 1 && path.reasons[0] === "visible-node-limit";
+}
+
+export function requirePathLevels(path) {
+  if (path.distancesAvailable === false) {
+    throw Object.assign(new Error(PATH_LEVELS_UNAVAILABLE), { code: "DISTANCES_UNAVAILABLE" });
+  }
+}
+
+export function pathConnectionText(row) {
+  return row.reachable ? "reachable" : row.reachabilityUnknown ? "unknown connection" : "unreachable";
+}
+
 export function pathError(code, message) {
   return Object.assign(new Error(message), { code: "show-path." + code });
 }
@@ -46,6 +62,9 @@ export function normalizeShowPath(value) {
 }
 
 export function levelText(row) {
+  if (row.distancesAvailable === false) {
+    return pathConnectionText(row) + (row.displayId ? "" : " · not drawn") + " · Levels —";
+  }
   const range = (min, max) => min === max ? String(min) : min + "…" + max;
   const remaining = row.distanceUnknown ? "unknown" : row.toTarget ? range(row.toTarget.min, row.toTarget.max) : "unreachable";
   const fromStart = row.min == null ? "—" : range(row.min, row.max);
@@ -59,7 +78,7 @@ export function pathBoundaryReportLines(path) {
   const diagnostics = (path.boundaryDiagnostics || []).slice(0, SHOW_PATH_POLICY.maximumBoundaryDiagnostics);
   const count = path.boundaryDiagnosticCount ?? diagnostics.length;
   if (!count) return [];
-  const lines = [`Unresolved logic boundaries (${count})`];
+  const lines = [pathDrawingLimitedOnly(path) ? "Drawing limit reached" : `Unresolved logic boundaries (${count})`];
   for (const diagnostic of diagnostics) {
     lines.push([diagnostic.label || diagnostic.nodeId, diagnostic.cellType,
       diagnostic.pin && `pin ${diagnostic.pin}`, diagnostic.reason || diagnostic.code,
