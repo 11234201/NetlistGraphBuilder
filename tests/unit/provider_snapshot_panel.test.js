@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { createProviderSnapshotPanel } from "../../src/ui/provider_snapshot_panel.js";
 import { deferred, eventOf, makePickerDocument, settle } from "../helpers/server_picker_dom.js";
 
-const page = (designId, revisions, nextCursor = null) => ({
+const page = (designId, revisions, nextCursor = null, currentRevision = 10) => ({
   revisions: revisions.map(sourceRevision => ({ info: { designId, sourceRevision } })),
-  truncated: Boolean(nextCursor), nextCursor
+  truncated: Boolean(nextCursor), nextCursor, currentRevision
 });
 
 function harness(compareResult = { status: "cancelled" }) {
@@ -61,6 +61,67 @@ test("empty, incomplete and expired catalogues never silently replace a chosen r
   h.choose(h.left, 3); await h.click(h.get("compare"));
   assert.equal(h.comparisons[0].from.sourceRevision, 3);
   await h.reload(page("chip", [])); assert.equal(h.get("compare").disabled, true);
+});
+
+test("Reload keeps B on a later page and overlapping pages expose each revision once", async () => {
+  const h = harness();
+  await h.open(page("chip", [2, 1]));
+  h.choose(h.left, 2); h.choose(h.right, 1);
+  await h.reload(page("chip", [3, 2], "older"));
+  assert.equal(h.right.value, "");
+  assert.match(h.get("status").textContent, /B rev 1 not listed/);
+  assert.equal(h.get("compare").disabled, true);
+  h.catalogues.push(page("chip", [2, 1]));
+  await h.click(h.get("more"));
+  assert.equal(h.right.children.length, 3);
+  await h.click(h.get("compare"));
+  const { from, to, catalogue } = h.comparisons[0];
+  assert.deepEqual([from.sourceRevision, to.sourceRevision], [2, 1]);
+  assert.deepEqual(catalogue.revisions.map(row => row.info.sourceRevision), [3, 2, 1]);
+  assert.deepEqual(h.errors, []);
+});
+
+test("mixed generations, foreign designs and cursor cycles disable comparison until a fresh reload", async () => {
+  for (const [invalid, code] of [
+    [page("chip", [2, 1], "new", 11), "compare.snapshot-catalogue-changed"],
+    [page("other", [1]), "compare.snapshot-catalogue-design"],
+    [page("chip", [1], "private-first"), "compare.snapshot-catalogue-cycle"]
+  ]) {
+    const h = harness();
+    await h.open(page("chip", [1, 2]));
+    h.choose(h.left, 2); h.choose(h.right, 1);
+    await h.reload(page("chip", [4, 3], "private-first"));
+    h.catalogues.push(page("chip", [2], "private-second"), invalid);
+    await h.click(h.get("more")); await h.click(h.get("more"));
+    assert.equal(h.get("compare").disabled, true);
+    assert.equal(h.get("more").hidden, true);
+    assert.match(h.get("status").textContent, /Reload revisions/);
+    await h.click(h.get("compare"));
+    assert.equal(h.comparisons.length, 0);
+    assert.equal(h.errors.length, 1);
+    assert.ok(h.errors[0].error instanceof Error);
+    assert.deepEqual(h.errors[0].details, { code, operation: "compare.snapshot.list", designId: "chip", fromRevision: 2, toRevision: 1 });
+    assert.doesNotMatch(JSON.stringify(h.errors), /private-/);
+    await h.reload(page("chip", [3, 2], "private-first", 11));
+    h.catalogues.push(page("chip", [1], null, 11)); await h.click(h.get("more"));
+    assert.deepEqual([h.left.value, h.right.value, h.get("compare").disabled], ["2", "1", false]);
+  }
+});
+
+test("cancelling Load more retains its retry cursor and ignores the superseded page", async () => {
+  const h = harness(), late = deferred();
+  await h.open(page("chip", [3, 2], "older"));
+  h.catalogues.push(late.promise, page("chip", [1]));
+  await h.click(h.get("more")); await h.click(h.get("cancel"));
+  assert.equal(h.get("more").hidden, false);
+  assert.equal(h.cancelled(), 1);
+  await h.click(h.get("more"));
+  late.resolve(page("chip", [1], "older", 11)); await settle();
+  assert.deepEqual(h.requests, [null, "older", "older"]);
+  assert.deepEqual(h.errors, []);
+  assert.equal(h.get("more").hidden, true);
+  assert.equal(h.get("compare").disabled, false);
+  assert.equal(h.left.children.length, 3);
 });
 
 test("a late response after cancellation or source replacement cannot alter a newer catalogue or report an error", async () => {

@@ -28,14 +28,14 @@
 ### 跨层路径（Across hierarchy）
 
 1. 在 Netlist 的 Path 面板勾选 **Across hierarchy**。搜索端口、线网、单元或引脚，例如 `top/u_cpu/u_alu/u_gate/Z`。重复使用同一模块定义时，可按完整实例路径区分两个对象。
-2. 把对象加入 Starts 和 Ends，点击 **Apply**。画布只绘制已经证实的有向路径并集，虚线分组标出实例路径。SVG 导出保留这些分组。
+2. 把对象加入 Starts 或 Ends，点击 **Apply**。两侧都选时，只显示符合条件的有向路径。只选起点时，在 **Auto ends** 查看向前追踪得到的终点。只选终点时，在 **Auto starts** 查看向后追踪得到的起点。虚线分组标出实例路径，SVG 导出保留这些分组。
 3. 选中图中的叶子单元，在 Inspector 点击 **Open in module**，即可打开它所属的实例并定位该单元。按 **Alt+Left** 返回跨层路径。
 
 时序 JSON 的 `paths` 列表可在 Path 面板的 **STA critical paths** 下开启路径图。**Open path schematic** 沿报告的有序途经点约束查询。格式见 [Timing Log 规范](../design/timing_format_spec.md)。遇到方向不明的黑盒或查询预算时，结果标记为 **Partial**，Process Log 记录 `show-path.cross-hierarchy`。路径确实不连通时显示 **No path**。
 
 **Starts** 和 **Ends** 分别标出符合全部途经点约束的连接。显式选择的引脚和位范围保留在端点名称中，可在详情、复制列表和导出图中区分同一实例的不同引脚。已证实的端点为 **reachable**，完整搜索排除连接后为 **unreachable**，搜索受限且无法判断时为 **unknown connection**。绘图数量受限时，已证实的连接仍可显示为 **reachable · not drawn**。跨层追踪不计算级数，报告、复制列表和导出图中的 **—** 表示无级数数据。可按名称排序，无法使用 **From this start** 或 **Object levels**。远程报告返回 `distancesAvailable: false`，级数请求返回 `DISTANCES_UNAVAILABLE`。
 
-跨层查询使用完整实例路径区分重复模块，按已证实的端口映射进入模块内部；当前模块查询则把子模块实例作为一个结构节点。两种查询的范围与级数含义不同，不能把跨层报告中的空距离当作 0 级。查询失败保留原画布；取消或被后续操作替代的查询不会提交迟到结果。
+跨层查询按已证实的端口映射穿过子模块，遇到寄存器时停在对应引脚。黑盒内部的未知连接和因预算不足而尚未检查的对象都不会列为自动端点。按顺序经过指定对象的路径需要同时指定起点和终点。查询失败保留原画布。取消或被后续操作替代的查询不会提交迟到结果。
 
 ### 当前模块与 AIG 路径
 

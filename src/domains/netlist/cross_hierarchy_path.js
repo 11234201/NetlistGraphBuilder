@@ -89,15 +89,22 @@ export async function queryCrossHierarchyPath(design, {
     starts.length ? forward : null, ends.length ? backward : null, limits.maximumCrossedLevels, through.length);
   const searchIncomplete = diagnostics.hasBoundary;
   if (hasCycle(members, arcs)) diagnostics.add("combinational-cycle");
+  // A one-sided walk has one entry per physical state. Use its stable order
+  // before limiting the report, independently of the drawing budget.
+  const terminals = starts.length && ends.length ? [] : ordered.filter(entry => entry.terminal);
+  const automaticRecords = terminals.slice(0, SHOW_PATH_POLICY.maximumReportedEndpoints).map(({ state }) => {
+    const endpoint = { ref: describeCrossHierarchyState(state, documentId, rootModuleName).objectRef };
+    return { endpoint, key: endpointKey(endpoint), states: new Map([[state.id, state]]) };
+  });
   const projected = projectCrossHierarchyPath({ documentId, rootModuleName, members, arcs, ordered, proof,
-    startRecords, endRecords, connected, searchIncomplete, maximumVisibleNodes: limits.maximumVisibleNodes });
+    startRecords, endRecords, automaticRecords, connected, searchIncomplete, maximumVisibleNodes: limits.maximumVisibleNodes });
   if (projected.truncated) diagnostics.add("visible-node-limit");
   const report = diagnostics.finish();
   const path = {
     ...projected.path, ...report, operation: CROSS_HIERARCHY_PATH_OPERATION,
     status: report.reasons.length ? "partial" : members.size ? "complete" : "no-path",
-    startCount: starts.length, endCount: ends.length,
-    endpointsTruncated: startRecords.length < starts.length || endRecords.length < ends.length,
+    startCount: starts.length || terminals.length, endCount: ends.length || terminals.length,
+    endpointsTruncated: automaticRecords.length < terminals.length,
     limits, work: { ...budget.work }
   };
   const graph = { ...projected.graph, diagnostics: report.boundaryDiagnostics, path, pathEdgeIds: path.edgeIds };
@@ -195,12 +202,17 @@ function createWalk(records, forward, phaseCount, checkpoints, connection, budge
       const { state, phase } = entry;
       const checkpoint = checkpoints[forward ? phase : phase - 1];
       if (checkpoint?.has(state.id) && !connect({ state, relation: "through", crossings: 0 }, phase + (forward ? 1 : -1))) return;
+      // Only a fully explored state without links or unresolved boundaries
+      // proves a terminal. A queued state at a budget stop is not evidence.
+      let terminal = true;
       for (const link of connection.neighbors(state, forward, entry.crossings < limits.maximumCrossedLevels)) {
+        terminal = false;
         if (!budget.scan(1)) return;
         if (link.issue) diagnostics.add(link.issue, link.state || state);
         else if (!connect(link, phase)) return;
         yield;
       }
+      if (terminal && !budget.exhausted) entry.terminal = true;
       yield;
 
       function connect(link, nextPhase) {

@@ -3,6 +3,25 @@ import { createSnapshotContractReader, normalizeSnapshotScope, PROVIDER_SNAPSHOT
 const cancelled = error => error?.name === "AbortError" || error?.code === "CANCELLED";
 const cancellation = "Cancelled; previous view retained";
 
+// The provider validates each page separately. Check continuity before a
+// second page can make a previously missing selection available for Compare.
+function mergeRevisionPage(designId, previous, page, cursors) {
+  if (previous && page.currentRevision !== previous.currentRevision) {
+    throw Object.assign(new Error("Snapshot catalogue changed during pagination"), { code: "compare.snapshot-catalogue-changed" });
+  }
+  if (page.truncated && (!page.nextCursor || cursors.has(page.nextCursor))) {
+    throw Object.assign(new Error("Snapshot catalogue cursor did not advance"), { code: "compare.snapshot-catalogue-cycle" });
+  }
+  const rows = new Map((previous?.revisions || []).map(row => [row.info.sourceRevision, row]));
+  for (const row of page.revisions) {
+    if (row.info.designId !== designId) {
+      throw Object.assign(new Error("Snapshot catalogue belongs to a different design"), { code: "compare.snapshot-catalogue-design" });
+    }
+    if (!rows.has(row.info.sourceRevision)) rows.set(row.info.sourceRevision, row);
+  }
+  return { ...page, revisions: [...rows.values()] };
+}
+
 // Keep segments separate even when a canonical name contains a literal slash.
 function createPathEditor(document, get) {
   const host = get("segments"), add = get("add"), raw = get("occurrence"), advanced = get("advanced");
@@ -82,6 +101,7 @@ export function createProviderSnapshotPanel({ parent, onList, onCompare, onCance
   const get = name => panel.querySelector("[data-snapshot-" + name + "]");
   const selectors = [...panel.querySelectorAll("select")], path = createPathEditor(document, get);
   const compare = get("compare"), status = get("status"), fields = get("fields"), cancel = get("cancel"), more = get("more");
+  const cursors = new Set();
   let disposed = false, catalogue, designId, initialScope, pending = null;
 
   function controls() {
@@ -143,19 +163,28 @@ export function createProviderSnapshotPanel({ parent, onList, onCompare, onCance
       if (!current()) return;
       if (cancelled(error)) { status.textContent = cancellation; return; }
       const invalid = operation === "compare.snapshot.scope";
-      status.textContent = invalid ? "Check module names and enter a nonempty name for each instance." : "Snapshot operation failed. See Process Log.";
+      if (operation === "compare.snapshot.list") {
+        catalogue = null; more.hidden = true; cursors.clear();
+        status.textContent = "Could not load snapshots. Use Reload revisions to retry. See Process Log.";
+      } else {
+        status.textContent = invalid ? "Check module names and enter a nonempty name for each instance." : "Snapshot operation failed. See Process Log.";
+      }
       const [fromRevision, toRevision] = selections.get(designId)?.map(Number) || [];
       onFailure?.(error, { operation, designId, fromRevision, toRevision,
         code: invalid ? "compare.snapshot-scope-invalid" : error?.code || operation + "-failed" });
     } finally { if (pending === ticket) { pending = null; controls(); } }
   }
   function list(append = false) {
+    if (append && !catalogue?.nextCursor) return;
     return run("compare.snapshot.list", async current => {
       const previous = append ? catalogue : null;
-      catalogue = null; more.hidden = true;
+      // An interrupted append can be retried from the same committed cursor.
+      if (!append) { catalogue = null; more.hidden = true; cursors.clear(); }
       const result = await onList(previous?.nextCursor ?? null);
       if (!current()) return;
-      showCatalogue(previous ? { ...result, revisions: [...previous.revisions, ...result.revisions] } : result);
+      const merged = mergeRevisionPage(designId, previous, result, cursors);
+      if (merged.nextCursor) cursors.add(merged.nextCursor);
+      showCatalogue(merged);
     });
   }
   selectors.forEach((select, index) => select.addEventListener("change", () => {

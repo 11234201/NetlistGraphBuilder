@@ -4,6 +4,7 @@ import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { parseLiberty } from "../../src/parser/liberty_parser.js";
 import { buildLibertyModel } from "../../src/infer/liberty_model.js";
 import { queryCrossHierarchyPath } from "../../src/domains/netlist/cross_hierarchy_path.js";
+import { SHOW_PATH_POLICY } from "../../src/contracts/show_path.js";
 import { buildModuleConnectivityTemplates, getHierarchyTemplatePathFacts } from "../../src/domains/netlist/hierarchy_connectivity.js";
 
 const source = `
@@ -72,6 +73,72 @@ test("explicit pins, one-sided queries and ordered checkpoints have directional 
   })).path.status, "no-path");
 });
 
+test("one-sided reports list proven endpoints once in either direction, independently of drawing limits", async () => {
+  const design = parseVerilog(source), templates = buildModuleConnectivityTemplates(design);
+  const { path } = await query(design, [port("a")], [], { templates });
+  assert.deepEqual([path.automaticStarts, path.startCount, path.automaticEnds, path.endCount], [false, 1, true, 2]);
+  assert.deepEqual(path.ends.map(row => row.label), ["top/yl", "top/yr"]);
+  for (const row of path.ends) {
+    assert.ok(row.reachable && path.nodeIds.has(row.displayId));
+    assert.equal(row.distancesAvailable, false);
+    assert.equal(row.objectRef.unitId, "top");
+  }
+  const reverse = await query(design, [], [port("yr"), port("yl")], { templates });
+  assert.deepEqual([reverse.path.automaticStarts, reverse.path.startCount, reverse.path.automaticEnds,
+    reverse.path.endCount], [true, 1, false, 2]);
+  assert.deepEqual(reverse.path.starts.map(row => row.label), ["top/a"]);
+  const limited = await query(design, [port("a")], [], { templates, limits: { maximumVisibleNodes: 1 } });
+  assert.deepEqual(limited.path.reasons, ["visible-node-limit"]);
+  assert.deepEqual(limited.path.ends.map(row => row.id), path.ends.map(row => row.id));
+  assert.ok(limited.path.ends.every(row => row.reachable && !row.displayId));
+  assert.equal(limited.path.endpointsTruncated, false);
+});
+
+test("incomplete searches never turn the search frontier or black boxes into automatic endpoints", async () => {
+  const design = parseVerilog(source);
+  for (const [limits, reason] of [[{ maximumVisitedStates: 2 }, "visited-state-limit"],
+    [{ maximumCrossedLevels: 1 }, "crossed-level-limit"]]) {
+    const { path } = await query(design, [port("a")], [], { limits });
+    assert.ok(path.reasons.includes(reason));
+    assert.equal(path.endCount, 0);
+    assert.deepEqual(path.ends, []);
+  }
+  const mixed = parseVerilog("module top(input a, output y,z); Mystery u(.A(a), .Z(y)); assign z=a; endmodule");
+  const { path } = await query(mixed, [port("a")], [], {
+    graphOverrides: { cellPinDirections: { u: { A: "input", Z: "output" } } }
+  });
+  assert.equal(path.status, "partial");
+  assert.ok(path.reasons.includes("blackbox-boundary"));
+  assert.deepEqual(path.ends.map(row => row.label), ["top/z"]);
+  assert.equal(path.ends[0].reachable, true);
+});
+
+test("verified sequential boundaries report the exact pin in each direction", async () => {
+  const design = parseVerilog("module top(input d,clk, output q); DFF state(.D(d),.CK(clk),.Q(q)); endmodule");
+  const forward = await query(design, [port("d"), port("clk")], []);
+  assert.deepEqual(forward.path.ends.map(row => row.label).sort(), ["top/state/CK", "top/state/D"]);
+  assert.equal(new Set(forward.path.ends.map(row => row.id)).size, 2);
+  assert.equal(new Set(forward.path.ends.map(row => row.displayId)).size, 1);
+  const reverse = await query(design, [], [port("q")]);
+  assert.deepEqual(reverse.path.starts.map(row => row.label), ["top/state/Q"]);
+});
+
+test("the automatic endpoint count survives the report cap and a clipped drawing", async () => {
+  const limit = SHOW_PATH_POLICY.maximumReportedEndpoints;
+  const outputs = Array.from({ length: limit + 1 }, (_, i) => "y" + String(i).padStart(4, "0")).reverse();
+  const design = parseVerilog(`module top(input a, output ${outputs.join(",")});
+    ${outputs.map(name => "assign " + name + "=a;").join("\n")}
+    endmodule`);
+  const { path } = await query(design, [port("a")], [], {
+    limits: { maximumVisitedStates: 2 * outputs.length + 2, maximumVisibleNodes: 1 }, yieldControl: async () => {}
+  });
+  assert.deepEqual(path.reasons, ["visible-node-limit"]);
+  assert.equal(path.endCount, limit + 1);
+  assert.equal(path.ends.length, limit);
+  assert.equal(path.endpointsTruncated, true);
+  assert.deepEqual(path.ends.map(row => row.objectRef.localId), outputs.reverse().slice(0, limit));
+});
+
 test("cross-hierarchy reports retain explicit terminals even when several end at one displayed cell", async () => {
   const design = parseVerilog(source);
   const ends = ["A", "Z", "missing", undefined].map(terminal => pin("gate0", terminal, "leaf", right));
@@ -127,6 +194,10 @@ endmodule`);
   assert.equal(result.path.status, "complete");
   assert.equal(result.path.starts[0].label, "top/a[0]");
   assert.equal(result.path.ends[0].label, "top/y[1]");
+  const automatic = await query(design, [select("a", 0)], [], { templates });
+  assert.deepEqual(automatic.path.ends.map(row => row.label), ["top/y[1]"]);
+  const reverse = await query(design, [], [select("y", 1)], { templates });
+  assert.deepEqual(reverse.path.starts.map(row => row.label), ["top/a[0]"]);
   assert.deepEqual(leaves(result).map(node => node.objectRef.localId), ["hi"]);
   const wrongBit = await query(design, [select("a", 0)], [select("y", 0)], { templates });
   assert.equal(wrongBit.path.status, "no-path");

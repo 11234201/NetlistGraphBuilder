@@ -470,6 +470,34 @@ try {
       return { retainedPair: true, realPendingHttp: true };
     });
 
+    await stage("mixed revision pages block Compare and leave the selected pair available for reload", async () => {
+      const previous = await inspectMounts();
+      const compare = dialog.locator("[data-snapshot-compare]");
+      await control({ action: "mode", mode: "changed-catalogue", method: "design.listRevisions" });
+      await snapshotDialog();
+      assert.equal(await compare.isDisabled(), true);
+      await dialog.locator("[data-snapshot-more]").click();
+      await dialog.locator("[data-snapshot-status]").filter({ hasText: "Reload revisions" }).waitFor();
+      assert.equal(await compare.isDisabled(), true);
+      assert.equal(await dialog.locator("[data-snapshot-more]").isVisible(), false);
+      await control({ action: "mode", mode: "normal" });
+      await dialog.locator("[data-snapshot-reload]").click();
+      await dialog.locator("[data-snapshot-compare]:enabled").waitFor();
+      assert.deepEqual(await dialog.locator("select").evaluateAll(nodes => nodes.map(node => node.value)), ["1", "2"]);
+      await closeDialog();
+      const code = "compare.snapshot-catalogue-changed", details = await expandedLog(code);
+      assert.equal(details.operation, "compare.snapshot.list");
+      assert.deepEqual([details.designId, details.fromRevision, details.toRevision], ["mock-chip", 1, 2]);
+      assert.equal(details.error.code, code);
+      assert.ok(details.error.stack);
+      const jsonl = await download(page.locator("#exportProcessLogButton"));
+      const matching = jsonl.trim().split(/\r?\n/).map(JSON.parse).filter(row => row.details?.code === code);
+      assert.deepEqual(matching.map(row => row.details), [details]);
+      await closeLog(); await showMapping(); await settled();
+      assert.deepEqual(await inspectMounts(), previous);
+      return { changedCatalogue: true, selectionsRecovered: true, originalFailure: true };
+    });
+
     await stage("JSON mapping validation warns and falls back without replacing either source", async () => {
       const previous = (await inspectMounts()).map(mount => mount.nodes.map(node => node.id));
       const input = mapping.locator("[data-mapping-import]"), diagnostics = [];

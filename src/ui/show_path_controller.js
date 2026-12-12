@@ -175,7 +175,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
         ? draft?.ends.length ? "Automatic starts: trace back from the ends." : "Automatic starts: choose an end to trace back."
         : draft?.starts.length ? "Automatic ends: trace forward from the starts." : "Automatic ends: choose a start to trace forward.";
       return `<section><h4>${{ starts: "Starts", through: "Through", ends: "Ends" }[side]} (${keys.length})</h4>${rows.join("") ||
-        `<p class="path-query-hint">${draft?.acrossHierarchy ? "Choose an endpoint in this hierarchy." : automatic}</p>`}</section>`;
+        `<p class="path-query-hint">${draft?.through?.length ? "Ordered paths require both a start and an end." : automatic}</p>`}</section>`;
     }).join("");
     const dirty = hasPathDraftChanges(draft, current?.query);
     const status = get("pathDraftStatus");

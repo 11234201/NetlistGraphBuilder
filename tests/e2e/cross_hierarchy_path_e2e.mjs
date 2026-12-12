@@ -262,6 +262,31 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.locator("#closeProcessLogButton").click();
 
   await resetDraft();
+  await add("top/a", "starts");
+  assert.match(await panel.locator(".path-query-hint").innerText(), /Automatic ends/);
+  await apply();
+  assert.match(await report.locator(".path-query-summary").innerText(), /top\/a → Auto ends \(2\)/);
+  const autoEnds = report.locator('[data-path-action="tab-ends"]');
+  assert.equal(await autoEnds.innerText(), "Auto ends (2)");
+  await autoEnds.click();
+  const outputs = ["top/yl", "top/yr"];
+  assert.deepEqual(await report.locator(".path-report-row .path-object-name").allTextContents(), outputs);
+  assert.deepEqual(await report.locator(".path-report-row .path-reachability").allTextContents(), ["reachable", "reachable"]);
+  const copiedEnds = (await copyReportText("copy-report")).split(/\r?\n/).filter(line => line.startsWith("top/"));
+  assert.deepEqual(copiedEnds.map(line => line.split("\t")[0]), outputs);
+  const automaticSvg = await download('#pathReportDialog [data-path-action="export"]');
+  assert.match(automaticSvg, /Ends \(2, automatic\).*top\/yl · reachable.*top\/yr · reachable/s);
+
+  await resetDraft();
+  for (const name of outputs) await add(name, "ends");
+  assert.match(await panel.locator(".path-query-hint").innerText(), /Automatic starts/);
+  await apply();
+  const autoStarts = report.locator('[data-path-action="tab-starts"]');
+  assert.equal(await autoStarts.innerText(), "Auto starts (1)");
+  await autoStarts.click();
+  assert.deepEqual(await report.locator(".path-report-row .path-object-name").allTextContents(), ["top/a"]);
+
+  await resetDraft();
   await page.locator("#timingInput").setInputFiles(file("critical-path.json", JSON.stringify({
     module: "top", paths: [{ id: "cp-right", label: "Critical right data path", starts: ["top/a"],
       through: [`top/${rightPath}/gate0/A`, `top/${rightPath}/gate0/Z`], ends: ["top/yr"], slack: -0.15 }]

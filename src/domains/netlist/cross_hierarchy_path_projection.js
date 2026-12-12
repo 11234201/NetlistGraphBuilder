@@ -36,7 +36,8 @@ export function describeCrossHierarchyState(state, documentId, rootModuleName) {
 }
 
 export function projectCrossHierarchyPath({
-  documentId, rootModuleName, members, arcs, ordered, proof, startRecords, endRecords, connected, searchIncomplete, maximumVisibleNodes
+  documentId, rootModuleName, members, arcs, ordered, proof, startRecords, endRecords, automaticRecords,
+  connected, searchIncomplete, maximumVisibleNodes
 }) {
   const nodes = new Map(), endpoints = new Map(), projectionMap = new Map();
   const explicit = new Set([...startRecords, ...endRecords].flatMap(record => [...record.states.keys()]));
@@ -100,7 +101,8 @@ export function projectCrossHierarchyPath({
       distancesAvailable: false, distanceLabel: "To end", min: null, max: null, toTarget: null
     };
   });
-  const starts = rows(startRecords, connected.starts), ends = rows(endRecords, connected.ends);
+  const starts = rows(startRecords.length ? startRecords : automaticRecords, connected.starts);
+  const ends = rows(endRecords.length ? endRecords : automaticRecords, connected.ends);
   const cells = nodesSorted.filter(node => node.kind === "cell").length;
   const ports = nodesSorted.filter(node => node.objectRef.kind === "port").length;
   return {
@@ -112,7 +114,7 @@ export function projectCrossHierarchyPath({
     projectionMap, truncated,
     path: {
       starts, ends, automaticStarts: !startRecords.length, automaticEnds: !endRecords.length,
-      levels: new Map(), distancesAvailable: false, endpointsTruncated: false, unknownDistanceCount: 0,
+      levels: new Map(), distancesAvailable: false, unknownDistanceCount: 0,
       nodeIds: new Set(nodesSorted.map(node => node.id)), edgeIds: new Set(edges.map(edge => edge.id))
     }
   };

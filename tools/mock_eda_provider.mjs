@@ -271,6 +271,10 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
     if(method==="design.cancelRequest"){const active=jobs.get(JSON.stringify(params.requestId));active?.abort();return {cancelled:Boolean(active)};}
     if(modeMethod===null||modeMethod===method){
       if(mode==="busy")throw error("PROVIDER_BUSY","Mock synthesis pass holds a write lock");
+      if(mode==="changed-catalogue"&&method==="design.listRevisions"){
+        const page=snapshotExtension.dispatch(method,{...params,limit:1});
+        return params.cursor===null?page:{...page,currentRevision:page.currentRevision+1};
+      }
       if(mode==="slow")await new Promise((resolve,reject)=>{const timer=setTimeout(done,delayMs);
         function done(){signal?.removeEventListener("abort",stop);resolve();}function stop(){clearTimeout(timer);reject(error("CANCELLED","Mock request cancelled"));}
         if(signal?.aborted)stop();else signal?.addEventListener("abort",stop,{once:true});});
@@ -333,7 +337,7 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
       if(req.method==="POST"&&req.url==="/test/control"&&testControls){
         const control=await read(req);
         if(control.action==="advance-revision")advance();
-        else if(control.action==="mode"&&["normal","busy","slow","http-500","invalid-json"].includes(control.mode)){
+        else if(control.action==="mode"&&["normal","busy","slow","http-500","invalid-json","changed-catalogue"].includes(control.mode)){
           mode=control.mode;modeMethod=typeof control.method==="string"?control.method:null;
           if(control.delayMs!==undefined){if(!Number.isInteger(control.delayMs)||control.delayMs<1||control.delayMs>30000)throw error("BUDGET_EXCEEDED","Invalid mock delay");delayMs=control.delayMs;}
         }else throw error("OBJECT_NOT_FOUND","Unknown mock test control");
