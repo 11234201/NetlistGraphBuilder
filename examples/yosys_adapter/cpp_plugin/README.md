@@ -6,6 +6,8 @@
 
 协议来源是 [Provider v1](../../../docs/design/live_data_provider_contract_v1.md)、[Snapshot 扩展](../../../docs/design/provider_snapshot_extension_v1.md) 和现有 JS codec。开发阶段、实测结果与未通过目标记录在[执行计划](../../../docs/plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)及[工作日志](../../../docs/progress/work-log.md)。Python 首档保留在[上级目录](../README.md)。不要将结构映射理解为形式等价，也不要把开源工具示例视为内部工具已接入的证明。
 
+迁移前先读[五项修复与最新验收](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md#迁移前修复与复验)。独立、插件、ASan/UBSan 和 TSan 配置各需通过 6 个 CTest。历史测量保留原始版本和样本量，不能用早期成功结果替代当前门禁。
+
 ## 1. 独立编译与测试
 
 从仓库根执行，构建目录使用忽略目录 `dc_runs/`。推荐在 `mfs-remote` 的项目副本执行；SDK、构建输出和原始日志留在服务器。
@@ -169,7 +171,13 @@ server.PublishRevision(revision);
 
 `HandleEncoded` 的取消登记与快照句柄都覆盖整个受检编码过程。编码器每 64 个 JSON 值检查取消；完成候选后再清理登记，并二次检查已接受的取消。被取消的候选正文不会提交。编码超预算时，由请求 owner 保留原始编码异常、请求 ID 与 revision 上下文，记录一次 `provider.response-budget` warning，返回 `BUDGET_EXCEEDED`。
 
-历史目录会在聚合元数据达到响应预算前缩小页并返回实际游标；映射和 trace 的重复 occurrence 引用在构造前预扣文本/值/字节预算。合法长路径不应先展开成巨量引用，再依靠最后的 JSON 编码拒绝。
+目录只在发布成功后递增版本号，按顺序淘汰最早的版本。`Acquire` 利用保留版本连续这一条件直接定位共享句柄。移植到允许跳号或任意删除历史版本的宿主时，应保留独立的连续发布序号，或改用显式索引。不要把宿主提供的稀疏 ID 直接当下标。
+
+层次查询按稳定的广度优先顺序重放游标，队列借用不可变定义并共享路径前缀。只复制本页节点，复制前计算完整响应预算，包括 JSON-RPC ID、路径、绑定和转义后的字节。游标收发都以 4,096 个 UTF-16 单元为限，HTTP 仍按字节限流。若 `truncated=true` 且 `nextCursor=null`，应提示结果不完整，避免从头重复请求。单个节点无法返回时会收到 `BUDGET_EXCEEDED`。
+
+提取器在构造连接、引用、拼接和别名之前累计检查两组数组的开销，完整模块还要通过目录校验。超额发布保留上个版本。路径查询先按位确定可达性，再保留相关赋值及其依赖。不连通的完整结果不携带无关赋值，合法的纯赋值路径仍可见。
+
+Linux 宿主的后台诊断对管道和终端使用独立非阻塞描述符，对 socket 使用单次非阻塞写。日志接收端阻塞或关闭时允许丢弃该条诊断，不能阻塞停止或更改原 RPC 结果。普通文件沿用宿主的偏移与追加语义，磁盘 I/O 没有硬实时保证。
 
 SSE 事件只表示新版本可用，不能直接把旧画布的数据或 timing 覆盖成新 revision。客户端先提示 stale，再由显式刷新/Compare 取得相应快照。SSE 断开、HTTP 503 或 busy 不会使已发布版本失效。
 
@@ -227,11 +235,11 @@ ctest --test-dir dc_runs/yosys_cpp_tsan --output-on-failure
 集成和 benchmark 脚本会调用 Yosys 的 `-c` Tcl 模式及 PATH 中的 GNU `stdbuf -oL`，因此宿主需启用 Tcl，测试环境需有 coreutils。它们默认调用 `python3`，可用 `NGB_PYTHON=/path/to/python3` 覆盖；benchmark 还使用 `ps` 统计自有进程树 RSS。插件正常加载与服务不依赖这些验收工具。
 
 ```sh
-node --test examples/yosys_adapter/cpp_plugin/tests/browser_rpc_observer.test.mjs \
-  examples/yosys_adapter/cpp_plugin/tests/browser_fetch_observer.test.mjs
+node --test examples/yosys_adapter/cpp_plugin/tests/*.test.mjs
 
 NGB_YOSYS_BINARY=/path/to/yosys \
 NGB_YOSYS_PLUGIN="$PWD/dc_runs/yosys_cpp_build/ngb_provider.so" \
+NGB_YOSYS_BROWSER=1 NGB_PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs NGB_CHROME=/path/to/chrome \
 node examples/yosys_adapter/cpp_plugin/tests/plugin_e2e.mjs
 
 NGB_YOSYS_BINARY=/path/to/yosys \
@@ -246,8 +254,17 @@ python3 examples/yosys_adapter/cpp_plugin/tests/long_signal_smoke.py \
 
 NGB_YOSYS_BINARY=/path/to/yosys \
 NGB_YOSYS_PLUGIN="$PWD/dc_runs/yosys_cpp_build/ngb_provider.so" \
-node examples/yosys_adapter/cpp_plugin/tests/benchmark.mjs
+node examples/yosys_adapter/cpp_plugin/tests/benchmark_repetitions.mjs
 ```
+
+完整验收使用 Linux 的普通 Release 宿主及可读的 `/proc`。上面的 `plugin_e2e.mjs` 自动调用 `cancel_smoke.py`、`diagnostic_pipe_smoke.py` 和 `connection_budget_smoke.py`。它们分别验证在途 HTTP 查询取消、日志出口阻塞和关闭、512 MiB 地址空间内的重复标识符与信号展开。单独复现时可使用与 `long_signal_smoke.py` 相同的两个命令行参数。对故障排查用的单独样本，仍应保留每次退出码和诊断。
+
+验收时应检查以下结果。
+
+- CTest 的 trace、复制、编码和层次查询从发出取消开始计时。真实 HTTP 测试只发送一个大查询，从首次被接受的取消发送前计时，直到原查询完整响应解析结束，要求 `CANCELLED` 且不超过 100 ms。内存检测和线程检测的 CTest 日志出现 sanitizer 错误也会判失败。
+- `CatalogLockTests` 让读者与发布者并行，记录 100,000 次完整 `Acquire` 的 p50、p95、最大值和系统负载。计时包括等待、查找及释放锁，p95 必须低于 10 µs。它是读者持锁时间的保守上界，不能推断每一次调度延迟。
+- 50 路读取与 20 次发布重叠时，graph 和 trace 各自必须成功返回正确版本的真实节点。只有明确的 busy 或 HTTP 503 进入相应计数，无法归因的连接错误直接失败。真实 revision 事件触发旧 overlay 的新鲜度检查。数值 STA 用独立的 `npm run test:live-provider` 覆盖。
+- 浏览器必须通过 Show Path 发起跨层请求、显示不透明黑盒边界，并在真实宿主停止后保留 Compare 画布及视角。在 Process Log 和导出的 JSONL 中核对原始请求、断连诊断和脱敏。未启用浏览器的运行不满足这项验收。
 
 浏览器分支通过 `NGB_YOSYS_BROWSER=1`、`NGB_PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs`、`NGB_CHROME=/path/to/chrome` 启用。产物位于 `dc_runs/phase4_yosys_cpp_plugin/`，包括验收 JSON、离线 SVG、浏览器截图与导出的日志；不提交这些生成文件。`long_signal_smoke.py` 通过 memfd 生成 65,530 字符标识符 × 65,536 位 bus，只限制普通 Yosys 子进程地址空间为 512 MiB，不能用于 ASan 宿主。
 

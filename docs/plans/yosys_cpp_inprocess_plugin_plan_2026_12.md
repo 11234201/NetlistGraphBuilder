@@ -2,7 +2,7 @@
 
 > 所属总计划：[eda_platform_hierarchy_and_canvas_plan_2026_12.md](./eda_platform_hierarchy_and_canvas_plan_2026_12.md) · 开发路线：[eda_platform_development_roadmap_and_methods_2026_12.md](./eda_platform_development_roadmap_and_methods_2026_12.md) · 协议契约：[Provider v1](../design/live_data_provider_contract_v1.md) · [Snapshot 扩展 v1](../design/provider_snapshot_extension_v1.md)
 >
-> 创建日期：2026-12-11 · 收口日期：2026-12-12 · 状态：参考实现及功能验收完成；首轮门禁与性能例外保留于第 11 节，后续修复和当前验收状态见[两项例外收口记录](../progress/yosys_cpp_performance_followup_2026_12.md)。零核心依赖；详细步骤与能力口径以第 7–11 节为准。
+> 创建日期：2026-12-11 · 收口日期：2026-12-12 · 状态：参考实现及功能验收完成；首轮门禁与性能例外保留于第 11 节，初次优化见[两项例外收口记录](../progress/yosys_cpp_performance_followup_2026_12.md)。核心和发布包对插件保持零依赖。详细步骤与能力口径以第 7–11 节为准。迁移前发现的五项问题与补验结果见[修复记录](../progress/yosys_cpp_plugin_execution_2026_12.md#迁移前修复与复验)。
 
 ---
 
@@ -96,8 +96,8 @@
 | --- | --- | --- |
 | **`YAC-01` 编译与零核心侵入** | 在 Linux（GCC 11+ / C++17）开启 `-Wall -Wextra -Wpedantic` 零警告编出 `ngb_provider.so`；无 SDK 通用构建独立通过；`npm test`、架构、文档门禁通过，`src/` 与 `native/` 对插件引用为 `0`。Windows 发布输入变化时再运行原生发布门禁 | `cmake --build` + `npm run test:brief` + `npm run test:architecture` |
 | **`YAC-02` 协议与语义等价** | 7 个核心 RPC（`ngb-provider/1.0`）与 2 个快照扩展 RPC（`ngb-provider-snapshots/1.0`）全部通过 [`src/contracts/data_provider.js`](../../src/contracts/data_provider.js) 与 [`src/contracts/provider_snapshot_extension.js`](../../src/contracts/provider_snapshot_extension.js) 校验；对 [`edge_cases.v`](../../examples/yosys_adapter/edge_cases.v) 的 `$paramod`、匿名网、混合常量/切片、黑盒、转义标量网 `sig[3:0]` 和空连接，产出与第一档 Python Adapter 等价的 Netlist IR | `examples/yosys_adapter/cpp_plugin/tests/plugin_e2e.mjs`（与 Python 版输出做规范化 DTO 对照） |
-| **`YAC-03` 并发、写锁与取消安全** | 后台持续发起 50 路并发 `getModuleGraph` + `traceSubgraph` 的同时，主线程连续执行 20 次 `ngb_provider_publish`：0 崩溃、0 数据竞争（支持 ASan/TSan 验证）、0 内存泄漏；写锁期间准确返回 `PROVIDER_BUSY`；已淘汰版本返回 `STALE_REVISION`；发送 `design.cancelRequest` 后在途大查询在 100ms 内终止并返回 `CANCELLED` | C++ 独立并发单测 + `yosys_cpp_plugin_e2e.mjs` |
-| **`YAC-04` 零落盘与性能实验** | 插件运行目录不生成 `.v` / `.json` 临时导出文件；同机同 pass 的千级单元样本按 G7 测量捕获/查询成本。延迟降低 ≥50% 为优化目标，未达到时记录实际结果和后续项，不宣称性能达标 | 同机（`mfs-remote` Yosys 0.53）同样本对照计时，结果归档于忽略目录 `dc_runs/phase4_yosys_cpp_plugin/` |
+| **`YAC-03` 并发、写锁与取消安全** | 后台持续发起 50 路并发 `getModuleGraph` + `traceSubgraph` 的同时，主线程连续执行 20 次 `ngb_provider_publish`：0 崩溃、0 数据竞争（支持 ASan/TSan 验证）、0 内存泄漏；写锁期间准确返回 `PROVIDER_BUSY`；已淘汰版本返回 `STALE_REVISION`；发送 `design.cancelRequest` 后在途大查询在 100ms 内终止并返回 `CANCELLED` | C++ 独立并发单测 + [`tests/plugin_e2e.mjs`](../../examples/yosys_adapter/cpp_plugin/tests/plugin_e2e.mjs)（含真实 HTTP 取消） |
+| **`YAC-04` 零落盘与性能实验** | 插件运行目录不生成 `.v` / `.json` 临时导出文件；同机同 pass 的千级单元样本按 G7 测量捕获/查询成本。保留原始 ≥50% 目标，稳定性验收要求连续五轮各自严格 >50%。未达到时记录实际结果和后续项，不宣称性能达标 | 同机（`mfs-remote` Yosys 0.53）同样本对照计时，结果归档于忽略目录 `dc_runs/phase4_yosys_cpp_plugin/` |
 | **`YAC-05` 安全与脱敏门禁** | 仅绑定 `127.0.0.1`；缺/错 Bearer Token 全部返回 `HTTP 401`；`NGB_PROVIDER_TOKEN` 仅经环境变量读取，不出现在 `ps` 命令行、stdout、stderr 或浏览器 Process Log / JSONL 导出中；异常断连与 `PROVIDER_BUSY` 不破坏浏览器既有画布 | 安全注入测试 + 浏览器 Process Log JSONL 核对 |
 
 ---
@@ -141,11 +141,11 @@
 | --- | --- | --- |
 | G1 纯通用层 | 无 Yosys 配置、C++17、Wall/Wextra/Wpedantic；独立 CTest 通过；所有运行时/发布代码零反向引用 | 配置/构建/CTest 日志，引用检查 |
 | G2 协议和实体 | 七核心+订阅+两扩展过现有 JS codec；非法字段/ID/版本/scope 不被默许；空图和 unknown 方向合法；同 pass Python 对照保留语义 | 可选集成验收结果及 DTO 归一化差异摘要 |
-| G3 生命周期 | 50 路请求对 32 活跃连接的有界拒绝可解释；20 次发布不崩溃；淘汰后在途句柄安全；busy/stale/cancel 错误正确；取消耗时记录并目标 ≤100ms | CTest、压力摘要；ASan/UBSan，TSan 支持时运行，不用 ASan 推断无数据竞争 |
+| G3 生命周期 | 50 路读取与 20 次发布并行，两类查询在发布期间均须成功，容量拒绝须有明确 HTTP 503，其他连接异常失败。保留 32 连接限制及 busy/stale/cancel 语义，淘汰不影响在途句柄。真实取消从发送到完整响应 ≤100 ms，完整 Acquire p95 <10 µs | CTest、压力摘要；ASan/UBSan，TSan 支持时运行，不用 ASan 推断无数据竞争 |
 | G4 传输与诊断 | 127.0.0.1 only、缺错 token 401；拒绝畸形 framing/超限；SSE 重连补发且 gap 显式；token 不进入 stdout/stderr/Log/JSONL；sink 故障保留原失败 | HTTP 测试、真实日志详情/JSONL、有界异常注入 |
-| G5 真实综合与视图 | proc 后启动，opt/techmap/abc 真发布，前后 revision 可独立读；IR/SVG/层次/Compare 使用实际数据；无 STA 能力不做数值验收 | 真实 Yosys/浏览器报告与截图/导出留远端 |
+| G5 真实综合与视图 | proc 后启动，opt/techmap/abc 真发布，前后 revision 可独立读。检查 IR、SVG、层次、Pin、跨层查询的黑盒边界、真实事件触发旧 timing 失效、断连保留 Compare 和 JSONL。无 STA 的插件不做数值验收 | 真实 Yosys/浏览器报告与截图/导出留远端 |
 | G6 隔离和回归 | 默认 npm test、architecture、docs；未改变 src/native/package/vendor/release 输入；不新增默认依赖 | 门禁日志和 git diff 路径 |
-| G7 性能实验 | 同机同 pass/同图/同保留数，预热+至少 20 次采样，报告捕获耗时、getModuleGraph p50/p95、RSS、payload；比较 Python 的已经缓存查询与发布分别计时 | 原始计时 JSON 留 dc_runs；≥50% 降延迟是目标，未达标必须如实记录并保留后续优化项，不能因此声称功能失败或伪造通过 |
+| G7 性能实验 | 同机同 pass/同图/同保留数，预热+至少 20 次采样，报告捕获耗时、getModuleGraph p50/p95、RSS、payload；比较 Python 的已经缓存查询与发布分别计时 | 原始计时 JSON 留 dc_runs；后续稳定性门槛为原始基准连续五轮查询 p50 降幅逐轮严格 >50%，不平均、不筛样、不替换失败轮次 |
 
 版本目录预算是保留引用预算；在途 shared_ptr 和 JSON/HTTP 缓冲另计峰值。拒绝单快照超额后保持已发布版本。FIFO 按 revision 淘汰，不声称 LRU。采集 RSS 及峰值时必须区分宿主 DB、目录、在途和传输分配。
 
