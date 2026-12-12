@@ -323,6 +323,6 @@ node tools/context_query.mjs --symbol createCompareSearchNavigation --limit 20
 
 CLI 返回 JSON，默认每组最多 20 条（`--limit` 为 1–100），长字段明确截断。`partial` 表示歧义、截断或未知端口；失败返回非零退出码及结构化诊断，正常无引用方保持成功。符号查询仅覆盖模块级命名声明，测试候选仅覆盖顶层单测的直接 AST 引用及上表人工映射。
 
-调试先跑上述聚焦测试，完成仍遵守 [AGENTS.md 验证要求](../AGENTS.md#verification-and-fixture-policy)：普通代码改动跑 `npm test`，条件触发时跑 determinism/fixtures、full-node mapped、benchmark 或 Windows release。查询结果不自动决定可省略哪些测试。现有 runner 只发现顶层 `.test.js`，不要直接把测试搬入子目录。
+调试先跑上述聚焦测试，完成仍遵守 [AGENTS.md 验证要求](../AGENTS.md#verification-and-fixture-policy)：普通代码改动跑 `npm test`，条件触发时跑 determinism/fixtures、`npm run test:mapped-cases`、benchmark 或 Windows release。mapped 命令串行执行原47项严格回归及47设计×三阶段×Bus/Bits的282项完整矩阵；47/47或过滤子集不能替代282/282。三阶段数据按[标准验证配置](release_acceptance.md#三阶段数据一次配置)注册一次，后续对话和隔离检出自动复用，缺失直接失败。查询结果不自动决定可省略哪些测试。现有 runner 只发现顶层 `.test.js`，不要直接把测试搬入子目录。
 
 新增文档/规则跑 `npm run test:docs`；开发工具改动跑聚焦测试、`npm test`、架构与文档检查。大规模构建、测试和日志留在 `mfs-remote`，失败摘要、命令、退出码和完整日志路径带回即可；涉及用户工作流的错误验证还需实际检查 Log 详情与 JSONL。

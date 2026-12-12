@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
-import { NETLIST_STAGES, isStageWorkerSuccess, runStageWorker, stageFailure, validateStageManifest } from "../../tools/test_netlist_stages.mjs";
+import { NETLIST_STAGES, isStageWorkerSuccess, runStageWorker, stageFailure, stageWorkerResult, validateStageManifest } from "../../tools/test_netlist_stages.mjs";
+import { snapshotStageManifest } from "../../tools/netlist_stage_policy.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const tool = fileURLToPath(new URL("../../tools/test_netlist_stages.mjs", import.meta.url));
@@ -116,7 +117,7 @@ test("worker result acceptance rejects stale scope, incomplete routing and malfo
     { ...metrics, layoutStatus: "partial" }, { ...metrics, violations: 1 }, { ...metrics, violations: "0" }]) {
     assert.equal(isStageWorkerSuccess(execution, broken, context), false);
   }
-  for (const altered of [{ code: 1 }, { timedOut: true }, { outputLimited: true }]) {
+  for (const altered of [{ code: 1 }, { signal: "SIGTERM" }, { timedOut: true }, { outputLimited: true }]) {
     assert.equal(isStageWorkerSuccess({ ...execution, ...altered }, metrics, context), false);
   }
   for (const value of [-1, NaN, Infinity, 0.5, Number.MAX_SAFE_INTEGER + 1, "2", undefined]) {
@@ -147,6 +148,12 @@ test("stage runner follows the product provider, honors explicit overrides and m
     assert.equal(report.summary.passed, 6);
     assert.equal(report.summary.failed, 0);
     assert.equal(report.summary.completeFixtureSet, false);
+    assert.equal(report.fullGate, false);
+    assert.equal(report.originalManifestPath, f.manifestPath);
+    assert.notEqual(report.manifestPath, f.manifestPath);
+    assert.equal(report.manifestSha256, sha(await readFile(f.manifestPath)));
+    assert.equal(sha(await readFile(report.manifestPath)), report.manifestSha256);
+    assert.deepEqual(report.summary.byMode, { bus: { profiles: 3, failed: 0 }, bits: { profiles: 3, failed: 0 } });
     assert.deepEqual(report.results.map(row => row.mode), ["bus", "bits", "bus", "bits", "bus", "bits"]);
     for (const row of report.results) {
       assert.equal(row.provider, expected);
@@ -230,11 +237,46 @@ test("worker hash failures retain stage scope and original error exactly once in
     assert.equal(details.stage, "coarse");
     assert.equal(details.mode, row.mode);
     assert.equal(details.provider, DEFAULT_LAYOUT_PROVIDER_ID);
-    assert.equal(details.fileName, f.manifestPath);
+    assert.equal(details.fileName, report.manifestPath);
     assert.match(details.error.message, /Verilog hash changed/);
     assert.match(details.error.stack, /checkedFile/);
     assert.ok(details.jobId);
   }
+});
+
+test("full gate cannot bypass the matrix with help, a subset, changed limits or the worker entry", async t => {
+  const f = await fixture(t);
+  for (const args of [["--full", "--help"], ["--full", "--cases=tiny"], ["--full"], ["--full", "--timeout-ms=1"]]) {
+    const result = f.run(args);
+    assert.equal(result.status, 1); assert.doesNotMatch(result.stdout, /PASS|FAIL tiny/);
+    const report = JSON.parse(await readFile(f.report, "utf8"));
+    assert.equal(report.summary.profiles, 0); assert.equal(report.failure.details.fileName, f.manifestPath);
+    assert.match(report.failure.details.error.stack, /--full/);
+  }
+  const bypass = spawnSync(process.execPath, [tool, "--worker", f.manifestPath, "0", "bus", DEFAULT_LAYOUT_PROVIDER_ID, "--full"],
+    { cwd: root, encoding: "utf8", timeout: 5000, windowsHide: true });
+  assert.equal(bypass.status, 1); assert.equal(JSON.parse(bypass.stderr).details.fileName, f.manifestPath);
+  assert.match(JSON.parse(bypass.stderr).details.error.stack, /Invalid worker arguments/);
+});
+
+test("missing explicit data logs the original file and ENOENT cause without fallback or workers", async t => {
+  const f = await fixture(t); await rm(f.manifestPath);
+  const result = f.run(); assert.equal(result.status, 1); assert.doesNotMatch(result.stdout, /PASS|FAIL tiny/);
+  const report = JSON.parse(await readFile(f.report, "utf8")), details = report.failure.details;
+  assert.equal(details.fileName, f.manifestPath); assert.equal(details.error.code, "NETLIST_STAGE_MANIFEST_MISSING");
+  assert.equal(details.error.cause.code, "ENOENT"); assert.match(details.error.cause.stack, /ENOENT/);
+  assert.equal(details.operation, "netlist-stages.verify");
+  assert.deepEqual(JSON.parse((await readFile(f.report.replace(/\.json$/, ".jsonl"), "utf8")).trim()), report.failure);
+});
+
+test("workers use the pinned small manifest after the original is changed", async t => {
+  const f = await fixture(t), bytes = await readFile(f.manifestPath);
+  const snapshot = await snapshotStageManifest(bytes, { reportPath: f.report });
+  await writeFile(f.manifestPath, "changed original manifest");
+  assert.equal(snapshot.manifestSha256, sha(bytes)); assert.deepEqual(await readFile(snapshot.manifestPath), bytes);
+  const execution = await runStageWorker([snapshot.manifestPath, "0", "bus", DEFAULT_LAYOUT_PROVIDER_ID], { timeoutMs: 45000, cwd: root });
+  const metrics = JSON.parse(execution.stdout);
+  assert.equal(execution.code, 0); assert.equal(metrics.passed, true); assert.equal(metrics.fileName, snapshot.manifestPath);
 });
 
 test("Process Log stage failures preserve causes, sanitize content and isolate job context", () => {
@@ -253,6 +295,21 @@ test("Process Log stage failures preserve causes, sanitize content and isolate j
   assert.doesNotMatch(JSON.stringify(first), /private RTL|secret-value/);
   error.message = "changed after logging";
   assert.equal(first.details.error.message, "layout rejected the stage");
+});
+
+test("malformed or stale worker output preserves original causes under the requested manifest/job scope", () => {
+  const context = { caseName: "current", stage: "proc", mode: "bus", provider: DEFAULT_LAYOUT_PROVIDER_ID,
+    fileName: "/private/pinned/manifest.json", moduleName: "tc", jobId: "0:bus" };
+  const execution = { code: 0, signal: null, timedOut: false, outputLimited: false, elapsedMs: 1, stderr: "", stdout: "invalid JSON" };
+  const invalid = stageWorkerResult(execution, context);
+  assert.equal(invalid.passed, false); assert.equal(invalid.failure.details.fileName, context.fileName);
+  assert.equal(invalid.failure.details.jobId, context.jobId); assert.equal(invalid.failure.details.error.cause.name, "SyntaxError");
+  assert.match(invalid.failure.details.error.cause.stack, /JSON.parse|stageWorkerResult/);
+  const old = stageFailure(new Error("old scope error", { cause: new Error("original nested cause") }), { ...context, caseName: "old", jobId: "old:bits" });
+  const stale = stageWorkerResult({ ...execution, stdout: JSON.stringify({ ...context, caseName: "old", passed: false, failure: old }) }, context);
+  assert.equal(stale.failure.details.caseName, "current"); assert.equal(stale.failure.details.jobId, "0:bus");
+  assert.match(stale.failure.details.error.cause.stack, /old scope error/);
+  assert.equal(stale.failure.details.error.cause.cause.message, "original nested cause");
 });
 
 test("stage workers have a bounded timeout without accepting incomplete metrics", async t => {

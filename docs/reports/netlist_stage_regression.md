@@ -25,6 +25,10 @@ runner 在拥有进程生命周期的边界记录有界 Process Log（operation/
 无效 JSON、错误 provider、未完成布线及几何违规均失败；不允许部分矩阵声称全量通过。
 本任务不改变浏览器操作流程，日志详情及 JSONL 在 CLI 边界验证。
 
+## 常规验证入口（2026-12-12接入）
+
+`npm run test:mapped-cases` 现在串行执行原47项严格mapped与本矩阵的完整282项，不再需要每次对话单独补命令。`npm run test:release` 同样要求完整矩阵证据，缺少stage项的旧验收报告不再有效。数据按[一次配置说明](../release_acceptance.md#三阶段数据一次配置)注册后，可在后续隔离检出直接复用；没有数据、只跑子集或改变原45秒时限不能签收。下面保留原生成命令和历史实测。
+
 ## 结果
 
 远端工作目录：`mfs-remote:/home/wzh/my_code/netlistGraphBuilder/netlist_stages_20261208`。

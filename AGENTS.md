@@ -78,7 +78,12 @@ ordinary local fixes do not require every stage plan. All constraints below rema
   inside `src/`; opaque requests, cross-layer violations and dependency cycles fail with concrete paths.
 - For layout/routing changes, run determinism and fixture invariant tests as well as the focused test.
 - For parser, inference, graph, layout, or renderer changes that can affect synthesized designs, run
-  `npm run test:mapped-cases`. Use `MAPPED_CASE_NO_COLLAPSE=1` for full-node regressions.
+  `npm run test:mapped-cases`: it runs both the 47 strict mapped cases and the complete 47-design
+  proc/coarse/mapped × Bus/Bits matrix (141 inputs, 282 profiles). Keep full graphs, the original
+  45000ms per-profile limit, zero hard violations and the no-fallback assertions. A 47/47 result,
+  selected cases or one stage cannot replace 282/282. Configure the stage manifest once as described
+  in `docs/release_acceptance.md`; missing data is a failed gate, never a skip. The same complete
+  matrix is mandatory in `npm run test:release` and its portable acceptance report.
 - Use `npm run benchmark` when changing complexity-sensitive graph, layout, routing, or rendering code.
   Treat benchmark changes as evidence, not as a replacement for correctness tests.
 - Checked-in mapped fixtures live under `tests/fixtures/mapped/`. Commit only mapped Verilog and its

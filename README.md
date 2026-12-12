@@ -350,8 +350,8 @@ npm run test:mapped-cases
 - `npm run test:docs`：校验核心文档与教程中的所有相对路径链接有效性。
 - `npm run test:launcher`：验证 Node.js 与 Python 启动器的 CLI 参数、状态文件及 HTTP 协议。
 - `npm run test:signed-coordinates-browser`：验证四象限移动、未动组件与相机稳定、SVG/Canvas 命中与导出、DPR、旧 Session/Golden、Debug 门禁及日志详情/JSONL；需要已配置的浏览器测试环境。
-- `npm run test:mapped-cases`：在 47 个真实综合映射网表（`tests/fixtures/mapped/`）上回归，默认跟随产品引擎（当前为 AnchorLayered / `native-layered`），可通过 `MAPPED_CASE_PROVIDER` 显式选择对照引擎。发布验收设置 `MAPPED_CASE_NO_COLLAPSE=1` 并执行 `npm run test:mapped-hard`，保留 45 秒与零硬违规门禁。
-- `npm run test:netlist-stages -- --manifest=<manifest.json> --report=<report.json>`：同一批 47 个设计的 `proc/coarse/mapped` 三阶段回归，逐位对照 Yosys JSON，并验证 Bus/Bits 下的严格布局及 SVG。生成方法和固定接口配置见[三阶段回归验收](docs/reports/netlist_stage_regression.md)。现有 `test:multibit-fixtures` 和 `test:multibit-browser` 继续覆盖专项边界。
+- `npm run test:mapped-cases`：常规综合网表验证入口，自动串行执行原47个mapped严格用例，再执行47设计的 `proc/coarse/mapped` × Bus/Bits完整282项，保留全图、单项45秒、零硬违规与禁止fallback断言。默认跟随产品引擎，可用 `MAPPED_CASE_PROVIDER` 显式比较活动引擎。`test:mapped-hard` 仅复现旧47项，不能代替完整验证。
+- `npm run test:netlist-stages -- --full`：单独执行完整282项；数据按[一次配置说明](docs/release_acceptance.md#三阶段数据一次配置)注册后，不再需要每次填写manifest。CLI `--manifest=` 及 `NGB_NETLIST_STAGE_MANIFEST` 可显式覆盖。排障可使用原 `--cases=`，但子集不会成为正式验收证据。生成方法与固定接口配置见[三阶段回归验收](docs/reports/netlist_stage_regression.md)。`test:release` 同样强制完整矩阵；缺数据、缺profile或只有47项的报告都会阻断发布。现有多 bit专项继续覆盖各自边界。
 - 正式 `benchmark` 默认使用产品引擎并等待异步布局完成。可用 `BENCHMARK_PROVIDER` 显式选择活动引擎，mapped benchmark 优先读取 `MAPPED_BENCHMARK_PROVIDER`。
 - Linux 单文件启动器的 CMake、HTTP 生命周期、远程工作台任务与 Tcl 集成测试通过 `ctest --test-dir build/linux --output-on-failure` 独立运行。
 

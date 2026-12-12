@@ -1622,3 +1622,9 @@ human review question for sop001/eq006/dp002; no overall acceptance or default p
 - YPF-04/06正式新五轮repetitions-wHpFjE完成5/5 PASS/exit0：50.243733/53.974782/55.123847/54.161251/51.632706%，最小裕量0.243733个百分点（0.258228ms）。每轮双方query/pub各20原样本、1024cells/16真实版、nearest-rank、全部输入/源码/二进制指纹和clean退出经两位reviewer及root独立重算；96CPU/load2.02–3.06。CPP RSS无优势，不覆盖旧失败，不宣称任意设计/环境保证。
 - YPF-07两轮审查/修复/复测/提交：36e0f3cc先固定CDP scope/终态/原异常15focused；实际UI暴露literal Ready误判与清理前CDP取消事实，run-X4ECB2/uXjU38/wdGC8h全部保留。613275d7增加同一原reader自然EOF和真实envelope小摘要，不clone/tee/额外read/RPC，不把CDP取消改成功；修5000字符ID日志截断、恶意getter/cycle预算、cancel伪done、same-ID scope/错误码0隔离。原生14项两遍、联合32项两遍通过；完整真实browser HNfuFa/ry7aL7（提交后）均exit0，Pin/Compare29-42nodes/busy-stale旧图/JSONL39/secret0/source0/hostclean通过。Root查看最终Canvas/Overview并与独立reviewer核对原始证据，5测试文件sha匹配613提交；旧VM mock13/14失败也保留。两项例外按原门槛签收，产品门禁冻结2ae，后续并行frontend由其任务单独验收。
 - 最终第二遍文档审计：完整docs1556 links/missing0，示例README独立9 links/missing0，git diff--check通过；原benchmark/5Py/86a9插件/613五测试文件前后指纹未变，原始JSON的同ID/EOF/errorcode及取消状态再次由root独立核对。远端dc_runs/final-closeout-audit.json汇总冻结点与结果，全部生成物/原日志不纳入Git；仅本任务明确路径提交，无推送。
+
+# 2026-12-12 将三阶段矩阵纳入永久验证流程
+
+- 用户要求无需每次对话提醒282项。常规`test:mapped-cases`自动串行47严格mapped及完整`--full`矩阵；正式`test:release`新增必需netlist_stages，普通npm test继续无需外部数据。AGENTS/排障路由/README/发布说明同步门禁与缺数据失败规则。
+- 统一manifest定位CLI→env→检出默认→用户项目资产池；mfs-remote已一次注册既有0b800592…3ba2e86数据。每轮pin原始manifest小快照，全部workers使用同一份；不复制大数据、不自动重综合/下载、不过滤case或改变原45s。完整证据逐282唯一tuple/141索引/真实47 IDs、byStage/byMode及worker scope/退出/零违规验证后生成portable摘要。
+- 两轮只读检视修复自报47假名+自算digest、receipt inputs SHA未关联两漏洞，并补原worker JSON异常cause/当前pinned scope日志。stage focused最终18/18、release policy7/7通过；远端冻结0d3c0c3e运行时代码加本任务流程工具，完整单测3714 PASS/0 FAIL/1平台SKIP(82.41s)。首次组合门禁在`verification_stage_gate_20261212`执行中，结果另记；未纳入活跃的bus/inspector WIP。

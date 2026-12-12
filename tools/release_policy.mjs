@@ -1,4 +1,5 @@
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
+import { expectedStageProfileSha256, NETLIST_STAGES, NETLIST_STAGE_MODES, readStageFixtureNamesSync } from "./netlist_stage_policy.mjs";
 
 // Each entry is mandatory. The same catalogue validates the portable receipt
 // on the packaging machine, where the Linux evidence directories aren't present.
@@ -24,7 +25,7 @@ const dynamicChecks = {
 };
 // The last fully verified Linux baseline. Check the discovered files as well
 // so additions to one file cannot compensate for a missing suite.
-const standardChecks = { unit: 3574, architecture: 1, mapped: 47, benchmark: 3 };
+const standardChecks = { unit: 3574, architecture: 1, mapped: 47, benchmark: 3, netlist_stages: 282 };
 export const requiredChecks = mode => mode === "release" ? { ...dynamicChecks, ...standardChecks } : { ...dynamicChecks };
 
 export function releaseEnvironment(env) {
@@ -33,7 +34,7 @@ export function releaseEnvironment(env) {
     MAPPED_CASE_PROVIDER: DEFAULT_LAYOUT_PROVIDER_ID, PYTHONDONTWRITEBYTECODE: "1" };
   // Developer filters or custom budgets must never shrink a release run.
   for (const key of ["NGB_YOSYS_WORKFLOW_LANE", "NGB_QA_ONLY_CAPTION", "NGB_RELEASE_EVIDENCE",
-    "MAPPED_CASE_ROOT", "EXPECTED_MAPPED_CASES", "MAPPED_CASE_TIMEOUT_MS", "MAX_CASE_VIOLATIONS",
+    "MAPPED_CASE_ROOT", "EXPECTED_MAPPED_CASES", "MAPPED_CASE_TIMEOUT_MS", "MAX_CASE_VIOLATIONS", "NETLIST_STAGE_PROVIDER",
     "MAX_TOTAL_VIOLATIONS", "BENCHMARK_SIZES", "BENCHMARK_RUNS", "BENCHMARK_PROVIDER",
     "NGB_RUNTIME", "NGB_LAUNCHER_BIN", "NGB_NODE_BINARY", "NGB_SERVE_SCRIPT",
     "NODE_TEST_CONTEXT", "NODE_OPTIONS", "PYTHON", "PYTHONOPTIMIZE"]) delete result[key];
@@ -86,6 +87,22 @@ export function validateCheck(id, result, minimum) {
   if (id === "mapped") demand(result.hardInvariants === true, "Missing strict mapped invariants");
   if (id === "mapped" || id === "benchmark") demand(result.provider === DEFAULT_LAYOUT_PROVIDER_ID && result.fullNode === true,
     `${id} must use the default provider and full graphs`);
+  if (id === "netlist_stages") {
+    demand(result.passed === 282 && result.designs === 47 && result.stageInputs === 141 && result.profiles === 282 &&
+      result.timeoutMs === 45000 && result.provider === DEFAULT_LAYOUT_PROVIDER_ID &&
+      ["completeFixtureSet", "fullGate", "fullNode", "hardInvariants", "strictRouting", "fallbackForbidden"].every(key => result[key] === true),
+      "Missing complete 47-design, three-stage Bus/Bits strict matrix");
+    const names = result.caseNames;
+    demand(Array.isArray(names) && names.length === 47 && new Set(names).size === 47 &&
+      names.every(name => typeof name === "string" && /^[a-zA-Z0-9_]+$/.test(name)) &&
+      JSON.stringify(names) === JSON.stringify([...names].sort()), "Missing unique stage fixture identities");
+    demand(typeof result.manifestSha256 === "string" && /^[a-f0-9]{64}$/.test(result.manifestSha256) &&
+      result.profileSha256 === expectedStageProfileSha256(names), "Missing stage manifest or complete profile identity");
+    for (const [field, keys, profiles] of [["byStage", NETLIST_STAGES, 94], ["byMode", NETLIST_STAGE_MODES, 141]]) {
+      demand(exactSet(Object.keys(result[field] ?? {}), keys) && keys.every(key =>
+        result[field][key]?.profiles === profiles && result[field][key]?.failed === 0), "Incomplete stage or mode coverage");
+    }
+  }
 }
 
 export function verifyReceipt(receipt, commit, version) {
@@ -102,5 +119,10 @@ export function verifyReceipt(receipt, commit, version) {
   const required = requiredChecks("release");
   demand(exactSet(Object.keys(receipt.checks ?? {}), Object.keys(required)), "Missing or unexpected release checks");
   for (const [id, minimum] of Object.entries(required)) validateCheck(id, receipt.checks[id], minimum);
+  demand(exactSet(receipt.checks.netlist_stages.caseNames, readStageFixtureNamesSync()), "Stage receipt differs from the checkout's actual fixture IDs");
+  const input = receipt.inputs?.netlistStages;
+  demand(input && ["manifestPath", "originalManifestPath"].every(key => typeof input[key] === "string" && input[key].trim().length > 0) &&
+    typeof input.sha256 === "string" && /^[a-f0-9]{64}$/.test(input.sha256) &&
+    input.sha256 === receipt.checks.netlist_stages.manifestSha256, "Stage receipt does not match the preflight manifest identity");
   return commit;
 }

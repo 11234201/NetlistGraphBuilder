@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -7,6 +8,8 @@ import { createProcessLog } from "../src/app/processLog.js";
 import { browserEvidence, selectionEvidence } from "./release_evidence.mjs";
 import { browserSuites, demand, pythonCounts, pythonSuites, releaseEnvironment,
   requiredChecks, validateCheck, verifyReceipt } from "./release_policy.mjs";
+import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
+import { readStageFixtureNames, resolveStageManifest, stageMatrixEvidence, validateStageManifest } from "./netlist_stage_policy.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const [mode, reportPath, ...extra] = process.argv.slice(2);
@@ -41,7 +44,7 @@ function cancel(signal) {
 function failure(error, stage) {
   const entry = { level: "error", phase: "launcher", message: "Release acceptance failed",
     details: { operation: mode === "release" ? "release.acceptance" : "release." + mode,
-      code: error.code || "release.failed", stage, commit: receipt?.commit, error } };
+      code: error.code || "release.failed", stage, commit: receipt?.commit, fileName: error.fileName, error } };
   try { log.append(entry); console.error(JSON.stringify(log.entries().at(-1))); }
   catch { console.error("Release acceptance failed at " + stage); }
 }
@@ -63,7 +66,21 @@ function checkCheckout(commit, paths = []) {
 
 async function preflight() {
   demand(process.platform === "linux", "Release acceptance requires Linux");
-  if (mode === "release") checkCheckout(receipt.commit);
+  if (mode === "release") {
+    checkCheckout(receipt.commit);
+    const originalManifestPath = await resolveStageManifest({ cwd: root, env });
+    let bytes;
+    try {
+      bytes = readFileSync(originalManifestPath);
+      validateStageManifest(JSON.parse(bytes.toString("utf8")), { knownCases: await readStageFixtureNames() });
+    } catch (error) { error.fileName = originalManifestPath; throw error; }
+    // Pin one small manifest before parallel suites start. Large, hash-checked
+    // RTL/Verilog/JSON/Liberty inputs stay in the shared fixture pool.
+    const manifestPath = join(directory, "netlist-stage-manifest.json");
+    writeFileSync(manifestPath, bytes, { flag: "wx" });
+    receipt.inputs = { netlistStages: { originalManifestPath, manifestPath,
+      sha256: createHash("sha256").update(bytes).digest("hex") } };
+  }
   for (const name of ["ngb", "examples/yosys_adapter/start_provider_gui.sh"]) probe("test", "-x", name);
   const which = name => resolve(root, probe("which", "--", name));
   env.NGB_YOSYS_BINARY = which(env.NGB_YOSYS_BINARY || "yosys");
@@ -168,6 +185,16 @@ async function execute(id) {
     demand(match, "Missing strict full-node mapped results");
     return { passed: Number(match[1]), provider: match[2], fullNode: true, hardInvariants: true };
   }
+  if (id === "netlist_stages") {
+    const report = join(directory, "netlist-stages.json");
+    try {
+      await node("tools/test_netlist_stages.mjs", "--full", `--manifest=${receipt.inputs.netlistStages.manifestPath}`,
+        `--report=${report}`, `--provider=${DEFAULT_LAYOUT_PROVIDER_ID}`);
+      const matrix = read(report);
+      demand(matrix.manifestSha256 === receipt.inputs.netlistStages.sha256, "Stage manifest changed during release verification");
+      return stageMatrixEvidence(matrix, { knownCases: await readStageFixtureNames() });
+    } catch (error) { error.fileName = report; throw error; }
+  }
   if (id === "benchmark") {
     await node("tools/benchmark-large.mjs");
     const metrics = JSON.parse(output().trim().split("\n").at(-1));
@@ -202,7 +229,8 @@ async function main() {
     demand(reportPath, "Provide -AcceptanceReport or NGB_RELEASE_REPORT from test:release");
     const commit = head();
     checkCheckout(commit, ["package.json", "tools/release_acceptance.mjs", "tools/release_policy.mjs",
-      "tools/release_evidence.mjs", "tools/build-windows-release.ps1", "src/layout/providerDefaults.js",
+      "tools/release_evidence.mjs", "tools/netlist_stage_policy.mjs", "tools/test_netlist_stages.mjs",
+      "tools/build-windows-release.ps1", "tests/fixtures/mapped", "src/layout/providerDefaults.js",
       "src/app/processLog.js", "src/foundation/log_details.js"]);
     console.log(verifyReceipt(read(resolve(reportPath)), commit, version()));
     return;
@@ -230,6 +258,9 @@ async function main() {
   }
   if (os.availableParallelism?.() >= 8) await Promise.all(groups.map(runGroup));
   else for (const group of groups) await runGroup(group);
+  // Keep the 45s/profile matrix separate from our own Chrome, Yosys, unit and
+  // benchmark load. Its existing per-check 30-minute outer deadline still applies.
+  if (mode === "release" && !cancelled) await runGroup(["netlist_stages"]);
   if (cancelled) {
     receipt.status = "cancelled";
     receipt.signal = cancelled;

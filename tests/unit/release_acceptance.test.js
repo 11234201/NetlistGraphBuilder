@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 import { browserEvidence, selectionEvidence } from "../../tools/release_evidence.mjs";
 import { pythonCounts, releaseEnvironment, requiredChecks, validateCheck, verifyReceipt } from "../../tools/release_policy.mjs";
+import { expectedStageProfileSha256, readStageFixtureNamesSync } from "../../tools/netlist_stage_policy.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const commit = "a".repeat(40);
@@ -33,9 +34,17 @@ function validReport() {
   checks.live_provider.staleTiming = true;
   checks.mapped.hardInvariants = true;
   for (const id of ["mapped", "benchmark"]) Object.assign(checks[id], { fullNode: true, provider: DEFAULT_LAYOUT_PROVIDER_ID });
+  const caseNames = readStageFixtureNamesSync();
+  Object.assign(checks.netlist_stages, { designs: 47, stageInputs: 141, profiles: 282, caseNames,
+    manifestSha256: "c".repeat(64), profileSha256: expectedStageProfileSha256(caseNames),
+    provider: DEFAULT_LAYOUT_PROVIDER_ID, timeoutMs: 45000, completeFixtureSet: true, fullGate: true,
+    fullNode: true, hardInvariants: true, strictRouting: true, fallbackForbidden: true,
+    byStage: Object.fromEntries(["proc", "coarse", "mapped"].map(stage => [stage, { profiles: 94, failed: 0 }])),
+    byMode: { bus: { profiles: 141, failed: 0 }, bits: { profiles: 141, failed: 0 } } });
   return { schema: 2, mode: "release", platform: "linux", commit, version: "1.2.3", status: "passed", checks,
     started: "2026-12-12T02:35:22.077Z", finished: "2026-12-12T02:38:58.569Z",
-    tools: { node: "v24", python: "3.10", chrome: "Chromium", yosys: "0.53" } };
+    tools: { node: "v24", python: "3.10", chrome: "Chromium", yosys: "0.53" },
+    inputs: { netlistStages: { manifestPath: "/linux/private/snapshot.json", originalManifestPath: "/linux/pool/manifest.json", sha256: "c".repeat(64) } } };
 }
 const verify = report => verifyReceipt(report, commit, "1.2.3");
 
@@ -52,6 +61,7 @@ test("release mode ignores partial QA selectors, inherited runner filters and re
   const original = { NGB_YOSYS_BROWSER: "0", NGB_YOSYS_WORKFLOW_LANE: "timing", NGB_QA_ONLY_CAPTION: "1",
     NGB_PROTOCOL_ADAPTERS: "npm", MAPPED_CASE_TIMEOUT_MS: "999999", MAPPED_CASE_ROOT: "other",
     NGB_LAUNCHER_BIN: "/other/launcher", NGB_RUNTIME: "python", PYTHONOPTIMIZE: "1", PYTHON: "/other/python",
+    NETLIST_STAGE_PROVIDER: "elk", NGB_NETLIST_STAGE_MANIFEST: "/fixtures/manifest.json",
     NGB_EVENT_ADAPTERS: "node", NODE_OPTIONS: "--test-name-pattern=only", NGB_CHROME: "/path/to/chrome" };
   const env = releaseEnvironment(original);
   assert.equal(original.NGB_YOSYS_BROWSER, "0");
@@ -59,9 +69,38 @@ test("release mode ignores partial QA selectors, inherited runner filters and re
   assert.equal(env.NGB_PROTOCOL_ADAPTERS, "npm,elf,python");
   assert.equal(env.NGB_EVENT_ADAPTERS, "node,python,native");
   assert.equal(env.MAPPED_CASE_NO_COLLAPSE, "1");
+  assert.equal(env.NGB_NETLIST_STAGE_MANIFEST, original.NGB_NETLIST_STAGE_MANIFEST);
   for (const key of ["NGB_YOSYS_WORKFLOW_LANE", "NGB_QA_ONLY_CAPTION", "NODE_OPTIONS", "MAPPED_CASE_TIMEOUT_MS", "MAPPED_CASE_ROOT",
-    "NGB_LAUNCHER_BIN", "NGB_RUNTIME", "PYTHONOPTIMIZE", "PYTHON"])
+    "NGB_LAUNCHER_BIN", "NGB_RUNTIME", "PYTHONOPTIMIZE", "PYTHON", "NETLIST_STAGE_PROVIDER"])
     assert.ok(!Object.hasOwn(env, key), key);
+});
+
+test("release receipts require the complete stage matrix rather than mapped47 or a passing aggregate", () => {
+  const baseline = validReport();
+  assert.equal(requiredChecks("release").netlist_stages, 282);
+  assert.equal(requiredChecks("yosys").netlist_stages, undefined, "Standalone QA does not silently acquire the external matrix");
+  for (const change of [{ passed: 47 }, { passed: 283 }, { profiles: 281 }, { designs: 46 }, { stageInputs: 140 },
+    { completeFixtureSet: false }, { fullGate: false }, { fullNode: false }, { strictRouting: false },
+    { fallbackForbidden: false }, { hardInvariants: false }, { provider: "elk" }, { timeoutMs: 45001 },
+    { manifestSha256: undefined }, { profileSha256: "0".repeat(64) },
+    { caseNames: [...baseline.checks.netlist_stages.caseNames.slice(1), baseline.checks.netlist_stages.caseNames[1]] },
+    { byStage: { ...baseline.checks.netlist_stages.byStage, proc: { profiles: 93, failed: 0 } } },
+    { byMode: { bus: { profiles: 282, failed: 0 } } },
+    { byMode: { bus: { profiles: 141, failed: 0 }, bits: { profiles: 141, failed: 1 } } }]) {
+    const report = validReport(); Object.assign(report.checks.netlist_stages, change);
+    assert.throws(() => verify(report), { code: "release.incomplete" });
+  }
+  delete baseline.checks.netlist_stages;
+  assert.throws(() => verify(baseline), { code: "release.incomplete" }, "An older release receipt cannot omit the new gate");
+  const fake = validReport();
+  fake.checks.netlist_stages.caseNames = Array.from({ length: 47 }, (_, index) => "fake_" + String(index).padStart(2, "0"));
+  fake.checks.netlist_stages.profileSha256 = expectedStageProfileSha256(fake.checks.netlist_stages.caseNames);
+  assert.throws(() => verify(fake), { code: "release.incomplete" }, "Self-consistent arbitrary fixture names do not prove the real 47 inputs");
+  for (const input of [undefined, {}, { netlistStages: {} }, { netlistStages: { ...validReport().inputs.netlistStages, sha256: "b".repeat(64) } },
+    { netlistStages: { ...validReport().inputs.netlistStages, manifestPath: "" } }]) {
+    const report = validReport(); report.inputs = input;
+    assert.throws(() => verify(report), { code: "release.incomplete" });
+  }
 });
 
 test("only complete reports from the same commit, package version and formal release mode pass", () => {

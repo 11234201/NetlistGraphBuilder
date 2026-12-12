@@ -5,6 +5,7 @@
 | 用途 | 命令 | 能否用于正式打包 |
 | --- | --- | --- |
 | 日常单测 | `npm test` 或 `npm run test:brief` | 否，无需 Yosys 和浏览器 |
+| 综合网表常规验证 | `npm run test:mapped-cases` | 否；自动串行执行47严格mapped及完整282三阶段profiles |
 | 单独复现完整双向场景 | `npm run test:yosys-release` | 否，允许在有修改的工作区排障 |
 | 正式发布验收 | `npm run test:release` | 是，要求报告全部通过且提交和版本一致 |
 
@@ -23,7 +24,27 @@ git rev-parse HEAD
 npm run test:release
 ```
 
-验收器在开始和结束时核对仓库根目录、提交号与工作区。请使用完整检出，避免在父仓库的忽略目录中直接运行源码副本，或用 `assume-unchanged`、`skip-worktree` 隐藏改动。正式入口包含完整单测、架构检查、47 个 mapped 全图严格用例（默认布局引擎、单例 45 秒、硬违规为零）、大图基准及下表的双向测试。既有各平台的启动、离线资源、许可证和 ABI 检查仍需执行。
+验收器在开始和结束时核对仓库根目录、提交号与工作区。请使用完整检出，避免在父仓库的忽略目录中直接运行源码副本，或用 `assume-unchanged`、`skip-worktree` 隐藏改动。正式入口包含完整单测、架构检查、原47个mapped严格用例、47设计×三阶段×Bus/Bits的完整282项、大图基准及下表的双向测试。两套网表门禁均保持全图、默认布局引擎、每项45秒与零硬违规；三阶段禁止fallback。矩阵在其它验收组结束后独立执行，沿用每check 30分钟外层deadline。既有各平台的启动、离线资源、许可证和 ABI 检查仍需执行。
+
+## 三阶段数据一次配置
+
+重用已生成的141份阶段输入及同阶段JSON，不按对话重新综合或联网下载。manifest固定RTL、Verilog、JSON、Liberty与Yosys的SHA；输入变化、文件缺失或hash不符均失败。生成方法见[三阶段报告](reports/netlist_stage_regression.md)。
+
+manifest按以下顺序定位：显式 `--manifest=`、`NGB_NETLIST_STAGE_MANIFEST`、当前检出的ignored `dc_runs/netlist_stages/manifest.json`、用户项目资产池 `$HOME/my_code/netlistGraphBuilder/dc_runs/netlist_stages/manifest.json`。明确指定的路径错误时直接失败，不回退至另一份旧数据，也不自动搜索“最新成功”报告。
+
+在Linux验收机为已有manifest注册一次资产池链接，后续对话及该用户的隔离检出都会自动复用：
+
+```bash
+mkdir -p "$HOME/my_code/netlistGraphBuilder/dc_runs/netlist_stages"
+ln -s /absolute/path/to/generated/manifest.json "$HOME/my_code/netlistGraphBuilder/dc_runs/netlist_stages/manifest.json"
+npm run test:mapped-cases
+```
+
+也可在当前检出的默认位置放manifest，或设置 `NGB_NETLIST_STAGE_MANIFEST`。manifest中的大输入保持原位，不提交生成产物。`mfs-remote` 的资产池已链接到既有2026-12-08数据；其manifest SHA为 `0b80059254ccd2db2aa21e49e57eb3c4d16cbebe952bcbf345e4f79ed3ba2e86`。
+
+`--full`固定47设计、141输入、282唯一profile和45000ms，拒绝 `--cases`、缩减设计数或改变时限。普通对照可保留显式provider覆盖，正式release强制默认provider并清除继承的覆盖。正式入口在预检时固定manifest小文件的私有快照；runner的所有workers消费同一快照，并继续核对每份输入身份，避免并行生成混批。
+
+缺数据是失败，不能skip或以47/47签收。`test:netlist-stages`的子集排障不产生正式完整门禁；`npm test`和`test:brief`继续不依赖外部网表数据。
 
 ## 动态覆盖
 
@@ -48,7 +69,7 @@ npm run test:release
 
 以命令退出码为零且末行输出 `PASSED` 和本次报告路径为通过条件。每次独立写入 `dc_runs/release_acceptance/release-*/` 或 `yosys-*/`。查看 `report.json` 中的模式、提交、工具版本、各组计数和耗时。失败时先看 `failures.jsonl` 的阶段和原始异常，再查同目录的 `<阶段>.log` 和浏览器子目录中的 `acceptance.json`。
 
-正式验收报告使用 `schema: 2`，包含 17 组动态测试和 4 组基础检查。旧报告、缺失工具版本或起止时间、未知组、遗漏或重复步骤、失败、取消和证据不全都会阻断发布。单测按实际注册用例的文件检查覆盖，并对照 Linux 通过数基线。仅允许跳过 macOS 专属的 Apple lsof 用例。两个动态入口都强制浏览器执行，清除单组过滤、只测标题、外部启动器及 Python 优化等开发选项。排障可单独复跑，修正后必须重新完整验收。保留原始失败记录和后续复测结果。
+正式验收报告使用 `schema: 2`，包含17组动态测试和5组基础检查。新增必需 `netlist_stages` 记录47设计/141输入/282profiles、阶段与模式计数、manifest SHA及完整profile身份摘要；不能只凭 `passed:282` 或进程退出0签收。旧报告缺少此项时同样阻断发布。缺失工具版本或起止时间、未知组、遗漏或重复步骤、失败、取消和证据不全都会阻断发布。单测按实际注册用例的文件检查覆盖，并对照 Linux 通过数基线。仅允许跳过 macOS 专属的 Apple lsof 用例。两个动态入口都强制浏览器执行，清除单组过滤、只测标题、外部启动器及 Python 优化等开发选项。排障可单独复跑，修正后必须重新完整验收。保留原始失败记录和后续复测结果。
 
 只从可信验收机取回本次 `report.json`，大型日志和截图留在验收机。报告是内部构建记录，未做数字签名。打包机可以先独立运行 `node tools/release_acceptance.mjs verify ./report.json`，成功时仅输出核准的提交号。
 
