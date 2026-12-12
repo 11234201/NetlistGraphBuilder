@@ -2264,12 +2264,12 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .recon-path small { color: var(--ui-muted); font-size: 11px; font-weight: 400; }
 .recon-wire { padding: 3px 0; font: 12px/1.45 Consolas, monospace; }
 .recon-wire + .recon-wire { border-top: 1px solid var(--ui-border); }
-[data-recon-role="a"] { --recon-color: #1776c8; }
-[data-recon-role="b"] { --recon-color: #b45a16; }
-[data-recon-role="shared"] { --recon-color: #833fa4; }
-[data-recon-role="region"] { --recon-color: #368577; }
-.node[data-recon-role] .node-shape { stroke: var(--recon-color); stroke-width: 3.2; }
-.edge[data-recon-role] .wire { stroke: var(--recon-color); stroke-width: max(3.2px, var(--wire-width, 1.6px)); }
+[data-recon-role="a"], .recon-path-a { --recon-color: #1776c8; }
+[data-recon-role="b"], .recon-path-b { --recon-color: #b45a16; }
+[data-recon-role="shared"], .recon-path-shared { --recon-color: #833fa4; }
+[data-recon-role="region"], .recon-path-region { --recon-color: #368577; }
+.node[data-recon-role] .node-shape, .node[class*="recon-path-"] .node-shape { stroke: var(--recon-color); stroke-width: 3.2; }
+.edge[data-recon-role] .wire, .edge[class*="recon-path-"] .wire { stroke: var(--recon-color); stroke-width: max(3.2px, var(--wire-width, 1.6px)); }
 .aig-analysis-legend { font-size: 12px; }
 .compare-side-menu summary { padding: 3px 7px; font-size: 11px; }
 .compare-side-timing-status { margin: 2px 8px 4px; overflow-wrap: anywhere; }

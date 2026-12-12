@@ -70,12 +70,13 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
     drawStraightWires(context, wires, first, last, 1 / scale, colors.wire, indexes);
   }
 
-  function drawNodeHighlight(context, node, detail, { kind = "selected", pins, outline = true } = {}) {
+  function drawNodeHighlight(context, node, detail, { kind = "selected", pins, outline = true, groupClass } = {}) {
     colors ??= theme.readOverview();
     if (detail === "overview" || failedItems.has(node)) {
       if (!outline) return;
-      context.strokeStyle = colors[kind] || colors.selected;
-      context.lineWidth = 2.6;
+      const style = groupClass && theme.read("rect", { class: "node-shape" }, "node " + groupClass);
+      context.strokeStyle = style?.stroke || colors[kind] || colors.selected;
+      context.lineWidth = style?.width || 2.6;
       context.setLineDash(kind === "unmatched" ? [5, 3] : []);
       context.strokeRect(node.x, node.y, node.width, node.height);
       return;
@@ -83,10 +84,10 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
     const compareClass = COMPARE_CLASS[kind];
     try {
       primitives.paint(context, node.symbolSpec, {
-        groupClass: compareClass || "is-selected",
+        groupClass: groupClass || compareClass || "is-selected",
         accept(attributes) {
-          if (outline && compareClass && attributes.class === "node-shape") return "outline";
-          if (outline && !compareClass && attributes.class === "node-selection-outline") return "outline";
+          if (outline && (groupClass || compareClass) && attributes.class === "node-shape") return "outline";
+          if (outline && !groupClass && !compareClass && attributes.class === "node-selection-outline") return "outline";
           return PIN_MARKER.test(attributes.class) && pickPin(pins, attributes) ? "pin" : false;
         }
       });
@@ -95,23 +96,26 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
     }
   }
 
-  function drawWireHighlight(context, wire, detail, scale, kind = "selected") {
+  function drawWireHighlight(context, wire, detail, scale, kind = "selected", groupClass) {
     colors ??= theme.readOverview();
     if (detail === "overview" || failedItems.has(wire)) {
-      drawStraightWires(context, [wire], 0, 1, Math.max(wire.strokeWidth || 1.6, 2 / scale), colors[kind] || colors.selected);
+      const style = groupClass && theme.read("path", { class: "wire" }, "edge " + groupClass, wire.strokeWidth);
+      drawStraightWires(context, [wire], 0, 1, Math.max(style?.width || wire.strokeWidth || 1.6, 2 / scale),
+        style?.stroke || colors[kind] || colors.selected);
       return;
     }
     try {
-      primitives.paint(context, wire.paintSpec, { groupClass: COMPARE_CLASS[kind] || "is-selected", wireWidth: wire.strokeWidth,
+      primitives.paint(context, wire.paintSpec, { groupClass: groupClass || COMPARE_CLASS[kind] || "is-selected", wireWidth: wire.strokeWidth,
         accept: attributes => attributes.class === "wire" && "outline" });
     } catch (error) {
       warn(wire, error, "wire");
     }
   }
 
-  function drawOverviewHighlights(context, wires, scale) {
+  function drawOverviewHighlights(context, wires, scale, groupClass) {
     colors ??= theme.readOverview();
-    drawStraightWires(context, wires, 0, wires.length, 2 / scale, colors.selected);
+    const style = groupClass && theme.read("path", { class: "wire" }, "edge " + groupClass);
+    drawStraightWires(context, wires, 0, wires.length, Math.max(style?.width || 0, 2 / scale), style?.stroke || colors.selected);
   }
 
   function warn(item, error, primitiveType) {

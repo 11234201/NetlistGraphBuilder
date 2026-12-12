@@ -215,10 +215,15 @@ function createCellPrimitive(node, presentationPolicy) {
       "text-anchor": "middle", ...textFit,
       ...(compactRectangle ? { style: `font-size: ${round(compactFont)}px` } : {})
     }, [svgText(displayedTitle)]));
-    if (!compactSingleLine) children.push(svgElement("text", {
-      class: "node-label", x: x + width / 2, y: round(y + (compactRectangle ? height * 2 / 3 : 42)), "text-anchor": "middle",
-      ...(compactRectangle ? { style: `font-size: ${round(compactFont)}px` } : {})
-    }, [svgText(getLeafDisplayName(node.label))]));
+    if (!compactSingleLine) {
+      const label = getLeafDisplayName(node.label);
+      const labelWidth = getNetlistCaptionTextLength(label, width - 18);
+      children.push(svgElement("text", {
+        class: "node-label", x: x + width / 2, y: round(y + (compactRectangle ? height * 2 / 3 : 42)), "text-anchor": "middle",
+        ...(labelWidth === undefined ? {} : { textLength: labelWidth, lengthAdjust: "spacingAndGlyphs" }),
+        ...(compactRectangle ? { style: `font-size: ${round(compactFont)}px` } : {})
+      }, [svgText(label)]));
+    }
   }
   if (!useConventionalSymbol && !compactRectangle && node.kind === "cell" && node.metadataText && getTimingBadgeLines(node).length === 0) {
     children.push(svgElement("text", {

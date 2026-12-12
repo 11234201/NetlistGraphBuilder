@@ -11,6 +11,26 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
     const record = records.get(selectedSide());
     renderNetlistReconvergence(hosts, record, inCompare(), selectedSide());
   };
+  function present(record, mount = record.context.mount) {
+    try {
+      highlightNetlistReconvergence(mount, record);
+      record.presentationFailure = null;
+      record.highlighted = Boolean(record.selected);
+    } catch (error) {
+      // Analysis remains valid when a presentation host fails. Repeated refreshes
+      // of the same failed result must not flood the log or relabel it as a job failure.
+      if (record.presentationFailure?.mount === mount && record.presentationFailure.selected === record.selected) return;
+      record.presentationFailure = { mount, selected: record.selected };
+      const { context } = record;
+      try { logProcess("error", "graph", "Could not highlight reconvergence paths", {
+        error, operation: "reconvergence.present", code: "reconvergence.presentation.failed",
+        domainId: "netlist", side: record.side, sessionId: context.sessionId,
+        documentId: context.document.documentId, documentRevision: context.document.sourceRevision,
+        unitId: context.unitId, viewScopeId: record.analysisScopeId, resultId: record.selected,
+        recovery: "keep-workspace"
+      }); } catch { /* Diagnostics cannot interrupt the committed view. */ }
+    }
+  }
   function update(record) {
     const data = record.manager.read().data;
     if (data !== record.data) {
@@ -25,8 +45,7 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
       }
     }
     if (record.selected || record.highlighted) {
-      highlightNetlistReconvergence(record.context.mount, record);
-      record.highlighted = Boolean(record.selected);
+      present(record);
     }
     if (record.side === selectedSide()) paint();
   }
@@ -53,7 +72,7 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
       const previous = record.context;
       if (previous?.document === context.document && previous.graph === context.graph &&
           previous.fullGraph === context.fullGraph && previous.unitKey === context.unitKey) {
-        if (mounted === context.mount && record.selected) highlightNetlistReconvergence(mounted, record);
+        if (mounted === context.mount && record.selected) present(record, mounted);
         continue;
       }
       record.context = context;
@@ -62,7 +81,7 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
         const same = sameNetlistReconvergenceScope(record.scope, scope) && previous?.document === context.document &&
           previous.unitKey === context.unitKey && previous.graph.view?.mode === context.graph.view?.mode;
         record.scope = scope; record.scopeError = null;
-        if (same) { if (record.selected) highlightNetlistReconvergence(context.mount, record); continue; }
+        if (same) { if (record.selected) present(record); continue; }
         Object.assign(record, { selected: null, nodeId: context.selectedNode(), pageIndex: 0,
           detailPage: 0, relatedPage: 0, pathPage: [0, 0], data: null, related: null });
         const analysisScopeId = id + ":" + ++revision;
@@ -82,7 +101,10 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
     paint();
   }
   function reset() {
-    for (const record of records.values()) record.manager.dispose();
+    for (const record of records.values()) {
+      if (record.highlighted) { record.selected = null; present(record); }
+      record.manager.dispose();
+    }
     records.clear(); active = false; detail.replaceChildren();
   }
   function perform(data) {

@@ -1,4 +1,5 @@
 import { escapeHtml as h } from "./html.js";
+import { getViewportHost } from "./viewport_host.js";
 
 const pageSize = 12;
 const button = (action, label, disabled = false) =>
@@ -68,11 +69,12 @@ function wireRow(scope, id) {
 
 export function highlightNetlistReconvergence(mount, record) {
   for (const element of mount.querySelectorAll("[data-recon-role]")) element.removeAttribute("data-recon-role");
+  const publish = groups => getViewportHost(mount)?.setHighlights({ groups });
   const { manager, scope, selected, context } = record;
   const state = manager.read();
-  if (!["complete", "partial"].includes(state.status)) return;
+  if (!["complete", "partial"].includes(state.status)) { publish([]); return; }
   const result = state.data?.reconvergence.results.find((item) => item.id === selected);
-  if (!result) return;
+  if (!result) { publish([]); return; }
   const nodes = new Map(), edges = new Map();
   function mark(map, id, role) {
     const previous = map.get(id);
@@ -87,6 +89,27 @@ export function highlightNetlistReconvergence(mount, record) {
   };
   if (state.detail) collect(state.detail, "region");
   result.paths.forEach((path, i) => collect(path, i ? "b" : "a"));
+  const groups = new Map(["region", "a", "b", "shared"].map(role => [role,
+    { groupClass: "recon-path-" + role, nodeIds: [], wireIds: [] }]));
+  for (const [id, role] of nodes) groups.get(role).nodeIds.push(id);
+  function edgeRole(ids) {
+    const roles = new Set(ids.map(id => edges.get(id)).filter(Boolean));
+    if (roles.has("a") && roles.has("b")) roles.add("shared");
+    return ["shared", "a", "b", "region"].find(role => roles.has(role));
+  }
+  // Physical segments can carry both witnesses. Resolve that domain meaning
+  // once, so Canvas receives presentation groups without interpreting paths.
+  if (context.graph.wireRoutes?.length) {
+    for (const route of context.graph.wireRoutes) for (const [index, segment] of route.segments.entries()) {
+      const role = edgeRole(segment.logicalEdgeIds || route.logicalEdgeIds || []);
+      if (role) groups.get(role).wireIds.push(segment.id || `${route.id}:${index}`);
+    }
+  } else {
+    for (const edge of context.graph.edges || []) {
+      const role = edgeRole(edge.logicalEdgeIds || [edge.id]);
+      if (role) groups.get(role).wireIds.push(edge.id);
+    }
+  }
   for (const element of mount.querySelectorAll("[data-node-id]")) {
     const role = nodes.get(element.dataset.nodeId);
     if (role) element.dataset.reconRole = role;
@@ -96,8 +119,8 @@ export function highlightNetlistReconvergence(mount, record) {
   for (const element of mount.querySelectorAll(".edge")) {
     const group = routes.get(element.dataset.wireRouteId);
     const ids = group?.route.segments[group.next++]?.logicalEdgeIds || [element.dataset.edgeId];
-    const roles = new Set(ids.map((id) => edges.get(id)).filter(Boolean));
-    if (roles.has("a") && roles.has("b")) roles.add("shared");
-    for (const role of ["shared", "a", "b", "region"]) if (roles.has(role)) { element.dataset.reconRole = role; break; }
+    const role = edgeRole(ids);
+    if (role) element.dataset.reconRole = role;
   }
+  publish([...groups.values()]);
 }

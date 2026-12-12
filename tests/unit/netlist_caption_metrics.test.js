@@ -3,11 +3,33 @@ import test from "node:test";
 import { getNetlistCellCaptions } from "../../src/domains/netlist/netlist_caption.js";
 import { getNetlistNodePaintBounds } from "../../src/domains/netlist/netlist_paint_bounds.js";
 import { createNetlistNodePrimitive } from "../../src/domains/netlist/netlist_scene_presentation.js";
+import { serializeSvgPrimitive } from "../../src/render/svg_scene_renderer.js";
 
 const cell = () => ({ id: "cell", kind: "cell", gateKind: "and", title: "Library title", label: "hierarchy/u",
   x: -1000000.25, y: 1000000.5, width: 128, height: 72,
   ports: [{ pin: "A", direction: "input", side: "left", x: 0, y: 36 }] });
 const captionOf = primitive => primitive.children.find(item => item.tag === "text" && item.attributes.class === "gate-kind");
+
+test("ordinary rectangle instance labels fit only long leaf names and preserve full source identity", () => {
+  for (const leaf of ["long_name_".repeat(10), String.raw`\escaped[3:0]_${"W".repeat(50)}`,
+    '<svg onload="bad">&' + 'W'.repeat(50), "short"]) {
+    const node = { ...cell(), width: 220, label: "root/" + leaf, subtitle: "BUF", ref: { instance: "canonical/" + leaf } };
+    const before = structuredClone(node), primitive = createNetlistNodePrimitive(node, { gateSymbolMode: "rectangle" });
+    const label = primitive.children.find(item => item.tag === "text" && item.attributes.class === "node-label");
+    assert.equal(label.children[0].value, leaf);
+    if (leaf === "short") {
+      assert.equal(label.attributes.textLength, undefined); assert.equal(label.attributes.lengthAdjust, undefined);
+    } else {
+      assert.equal(label.attributes.textLength, 202); assert.equal(label.attributes.lengthAdjust, "spacingAndGlyphs");
+    }
+    const tooltip = primitive.children.find(item => item.tag === "title");
+    assert.ok(tooltip.children[0].value.includes(node.label));
+    const markup = serializeSvgPrimitive(primitive);
+    assert.ok(!markup.includes('<svg onload="bad">'));
+    if (leaf.startsWith('<')) assert.ok(markup.includes('&lt;svg onload="bad"&gt;&amp;'));
+    assert.deepEqual(node, before);
+  }
+});
 
 test("caption choice remains shared with actual rectangle and conventional SVG", () => {
   const cases = [

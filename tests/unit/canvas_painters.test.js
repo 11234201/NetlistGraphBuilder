@@ -37,6 +37,23 @@ function fixture() {
   return { ctx, painter, painted, calls, warnings };
 }
 
+test("Canvas opaque highlight classes use the shared theme for full symbols and overview outlines", () => {
+  const { ctx, painter, calls, painted } = fixture();
+  const node = { id: "cell", x: 0, y: 0, width: 20, height: 20, symbolSpec: svgElement("g", { class: "node" }, [
+    svgElement("rect", { class: "node-shape", x: 0, y: 0, width: 20, height: 20 })]) };
+  const wire = { id: "wire", points: [{ x: 0, y: 0 }, { x: 20, y: 20 }], paintSpec: svgElement("g", { class: "edge" }, [
+    svgElement("path", { class: "wire", d: "M 0 0 L 20 20" })]) };
+  Object.assign(ctx, { beginPath() {}, moveTo() {}, lineTo() {} });
+  for (const detail of ["full", "overview"]) {
+    painter.drawNodeHighlight(ctx, node, detail, { groupClass: "domain-branch-a" });
+    painter.drawWireHighlight(ctx, wire, detail, 1, "selected", "domain-branch-a");
+    assert.ok(calls.slice(-2).every(call => call[2].endsWith("domain-branch-a")));
+    assert.equal(ctx.strokeStyle, style.stroke);
+  }
+  assert.ok(painted.some(([kind]) => kind === "stroke"));
+  assert.ok(painted.some(([kind]) => kind === "fallback"));
+});
+
 test("Canvas draws SVG gate, pin, operator caption and timing badge primitives at their existing geometry", () => {
   const { ctx, painter, painted, calls } = fixture();
   const symbolSpec = svgElement("g", { class: "node timing-critical" }, [
@@ -222,6 +239,24 @@ test("actual Canvas long cell captions fit the same signed paint envelope as SVG
       assert.ok(item.left >= bounds.x && item.right <= bounds.x + bounds.width);
       assert.ok(item.baseline - 12 * 1.3 >= bounds.y && item.baseline + 12 * 0.4 <= bounds.y + bounds.height);
     }
+  }
+});
+
+test("ordinary Canvas instance labels consume the shared SVG fitting primitive", () => {
+  for (const label of ["W".repeat(100), "界".repeat(100), "short"]) {
+    const node = { id: "long-instance", kind: "cell", gateKind: "and", label, title: "AND",
+      x: -1000, y: -700, width: 220, height: 80, ports: [] };
+    const before = structuredClone(node), primitive = createNetlistNodePrimitive(node, { gateSymbolMode: "rectangle" });
+    const text = primitive.children.find(item => item.tag === "text" && item.attributes.class === "node-label");
+    const ctx = textContext(); createCanvasPrimitivePainter({ read: () => style }).paint(ctx, text);
+    if (label === "short") {
+      assert.equal(text.attributes.textLength, undefined); assert.equal(ctx.measurements, 0);
+    } else for (const item of ctx.painted) {
+      assert.equal(text.attributes.textLength, 202);
+      assert.ok(Math.abs(item.right - item.left - 202) < 1e-8);
+      assert.ok(item.left >= node.x + 9 && item.right <= node.x + node.width - 9);
+    }
+    assert.deepEqual(node, before);
   }
 });
 
