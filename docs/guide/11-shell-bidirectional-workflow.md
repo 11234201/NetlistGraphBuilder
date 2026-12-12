@@ -231,6 +231,40 @@ set nets  [gui_get_selection -type net]
 3. 加载 [`selection_bridge.tcl`](../../examples/yosys_adapter/selection_bridge.tcl) 并执行 `::yosys_ngb::Attach $stateFile $providerChannel`：浏览器点选任意门后，事件经 SSE → Tcl → Hex 编码管道安全回传给 Yosys 执行 `select` / `stat`，全程零 Shell 字符串拼接。
 4. 在 Provider 推进综合步骤（`opt` / `abc`）后，前端收到 `revision.changed`，旧时序自动标 `Stale`，顶部 **Snapshots** 面板直接对比 `rev N` 与 `rev N+1`。
 
+#### 大图上怎样避免两边互等
+
+在仓库根目录按上面的方式设置 `NGB_PROVIDER_TOKEN`，打开一个新的交互式 `tclsh`，逐段执行下列示例。这里的 [QA 助手](../../examples/yosys_adapter/qa_scenario/README.md) 已把启动 Provider、启动 NGB 和订阅选区合在 `qa_init` 里，整个会话只调用一次。
+
+```tcl
+source examples/yosys_adapter/qa_scenario/run_qa_commands.tcl
+qa_init /path/to/yosys [file normalize ./ngb] examples/yosys_adapter/qa_scenario/soc_opt_demo_large.v
+# 用返回的配对链接打开页面。Shell 端可独立推进综合。
+qa_stage1_hierarchy
+qa_stage2_proc
+qa_stage3_opt
+qa_stage4_techmap
+qa_stage4_abc_clean
+
+# 页面提示 rev 6 可用后，点 Refresh design。显示 rev 6 后再发画布命令。
+qa_open_core
+set job [dict get [::ngb::Cmd $::qa_state_file --timeout 90000 --async view whole] requestId]
+clock milliseconds
+# 可以继续做独立工作。需要 Whole 结果时再等这个请求。
+::ngb::Cmd $::qa_state_file --timeout 90000 job wait $job
+
+# 异步继续综合。在浏览器中仍可平移、缩放 rev 6。
+set ticket [qa_pass opt 0 1]
+clock milliseconds
+qa_wait_owner $ticket
+# 看新版时再点 Refresh design。核对 displayed rev 7 后操作新版对象。
+# 会话结束时执行
+qa_cleanup
+```
+
+三个时刻各有用途。拿到请求号表示可以继续输入，收到综合回执表示该次操作已结束，页面显示目标版本才可以依赖这版图。若 `job wait` 返回非 `committed` 状态，先检查该请求的诊断。只查局部逻辑时可直接搜索并聚焦，省去 Whole 的等待。
+
+画布点选经 SSE 主动回传。自定义 Tcl 驱动需让事件循环持续处理 `fileevent`，例如使用 [在线测试驱动](../../tests/e2e/yosys_online_shell.tcl) 的 `vwait`。回调只校验来源并转发，避免在里面等待 GUI。需要 Yosys 结果时按本次请求号核对回执，不能直接使用上次的 `LastSelectionReceipt`。遇到清空、版本或页面变化时重新选取，历史侧选区不能写入当前设计。
+
 ---
 
 ## 11.6 安全边界与常见故障排查

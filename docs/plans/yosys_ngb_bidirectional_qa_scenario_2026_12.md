@@ -5,6 +5,8 @@
 > 配套夹具目录：[examples/yosys_adapter/qa_scenario/README.md](../../examples/yosys_adapter/qa_scenario/README.md)（含 [`soc_opt_demo.v`](../../examples/yosys_adapter/qa_scenario/soc_opt_demo.v)、[`soc_opt_demo_core_local.rpt`](../../examples/yosys_adapter/qa_scenario/soc_opt_demo_core_local.rpt)、[`soc_opt_demo_opt_after.rpt`](../../examples/yosys_adapter/qa_scenario/soc_opt_demo_opt_after.rpt)、[`soc_opt_demo_wns_paths.txt`](../../examples/yosys_adapter/qa_scenario/soc_opt_demo_wns_paths.txt)、[`run_qa_commands.tcl`](../../examples/yosys_adapter/qa_scenario/run_qa_commands.tcl)）
 >
 > 关联实现与指南：[10. Live Snapshot Adapter 接入](../guide/10-live-snapshot-adapter.md) · [11. Shell ↔ NGB 双向联动指南](../guide/11-shell-bidirectional-workflow.md) · [Yosys 参考 Adapter](../../examples/yosys_adapter/README.md) · [Provider v1 契约](../design/live_data_provider_contract_v1.md)
+>
+> [大图在线交互测试计划](yosys_ngb_large_graph_interaction_plan_2026_12.md)补充浏览器保持在线时的连续综合、双向选区和视图切换验收。
 
 ---
 

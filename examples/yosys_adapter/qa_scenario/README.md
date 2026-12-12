@@ -71,6 +71,8 @@ qa_large_preflight
 大型档回归会核对原始 `abc` 和清理后所有单元、端口、引脚连接及公开别名，并单独验证原始图的位展开预算诊断。
 需要检查未清理的别名时，第六版使用 `qa_stage4_abc`。
 
+[大图在线场景](../../../docs/plans/yosys_ngb_large_graph_interaction_plan_2026_12.md)从 rev 1 就连接浏览器。手动操作见 [Shell 启动与异步回执](../../../docs/guide/11-shell-bidirectional-workflow.md)。在下方相同的 Yosys、Playwright 和 Chrome 环境下运行 `node tests/e2e/yosys_qa_online_large_e2e.mjs` 可单独采样，结果写入 `dc_runs/yosys_qa_online_large/run-*/`。用 `npm run test:yosys-release` 同时复核诊断和证据，正式发布仍运行 [完整验收](../../../docs/release_acceptance.md)。
+
 持久回归入口（Linux，真实 Yosys；结果在忽略的 `dc_runs/`，不加入默认离线运行依赖）：
 
 ```bash
