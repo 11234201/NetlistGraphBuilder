@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from yosys_dto import identity, mapping, module_dto, object_ref, packed_range, parameters, resolve_occurrence
 from yosys_session import Quote, YosysSession, YosysSessionError
+from yosys_trace_projection import project_trace_module
 from snapshot_extension import catalogue, historical_info, prepare_mapping, revision_mapping
 
 PROTOCOL = "ngb-provider/1.0"
@@ -282,6 +283,23 @@ class Provider:
                         result.update(candidates)
                 return result
 
+            def signal_bits(ref):
+                key = ref["canonicalId"]
+                wire = raw.get("ports", {}).get(key) if ref["kind"] == "port" else raw.get("netnames", {}).get(key) or raw.get("ports", {}).get(key)
+                if not wire:
+                    raise ProviderError("OBJECT_NOT_FOUND", "Trace root was not found")
+                bits = wire["bits"]
+                chosen = ref.get("signalSpan")
+                if chosen:
+                    bounds = packed_range(wire)
+                    left, right = chosen.get("left"), chosen.get("right")
+                    if (not bounds or chosen.get("signalId") != key or type(left) is not int or type(right) is not int or
+                        min(left, right) < min(bounds.values()) or max(left, right) > max(bounds.values())):
+                        raise ProviderError("OBJECT_NOT_FOUND", "Trace signal span is not present")
+                    bits = [bit for position, bit in enumerate(bits) if
+                            min(left, right) <= bounds["lsb"] + (position if bounds["msb"] >= bounds["lsb"] else -position) <= max(left, right)]
+                return bits
+
             def roots(refs, role="both"):
                 result = set()
                 for ref in refs:
@@ -300,20 +318,7 @@ class Provider:
                     else:
                         if ref["kind"] not in ("net", "port"):
                             raise ProviderError("OBJECT_NOT_FOUND", "Unsupported trace root kind")
-                        wire = raw.get("ports", {}).get(key) if ref["kind"] == "port" else raw.get("netnames", {}).get(key) or raw.get("ports", {}).get(key)
-                        if not wire:
-                            raise ProviderError("OBJECT_NOT_FOUND", "Trace root was not found")
-                        selected_bits = wire["bits"]
-                        chosen = ref.get("signalSpan")
-                        if chosen:
-                            bounds = packed_range(wire)
-                            left, right = chosen.get("left"), chosen.get("right")
-                            if (not bounds or chosen.get("signalId") != key or type(left) is not int or type(right) is not int or
-                                min(left, right) < min(bounds.values()) or max(left, right) > max(bounds.values())):
-                                raise ProviderError("OBJECT_NOT_FOUND", "Trace signal span is not present")
-                            selected_bits = [bit for position, bit in enumerate(wire["bits"]) if
-                                             min(left, right) <= bounds["lsb"] + (position if bounds["msb"] >= bounds["lsb"] else -position) <= max(left, right)]
-                        for bit in selected_bits:
+                        for bit in signal_bits(ref):
                             if role in ("both", "end"):
                                 result.update(drivers.get(bit, ()))
                             if role in ("both", "start"):
@@ -368,8 +373,39 @@ class Provider:
                 raise ProviderError("BUDGET_EXCEEDED", "Trace budget cannot include the module interface")
             if len(selected) + port_budget > budget:
                 selected = set(sorted(selected)[:budget - port_budget]); truncated = True
-            dto["cells"] = [item for item in dto["cells"] if item["canonicalId"] in selected]
-            dto["connections"] = [item for item in dto["connections"] if item["cellId"] in selected]
+            def projection_checkpoint():
+                if cancelled.is_set():
+                    raise ProviderError("CANCELLED", "Trace request cancelled")
+                visits[0] += 1
+                if visits[0] > MAX_TRACE_VISITS:
+                    raise ProviderError("BUDGET_EXCEEDED", "Trace connectivity work budget exceeded")
+
+            def direct_wire_path():
+                start_bits = set()
+                for refs, is_start in ((params["starts"], True), (params["ends"], False)):
+                    for ref in refs:
+                        if ref["kind"] not in ("net", "port"):
+                            continue
+                        if ref["kind"] == "port":
+                            direction = raw["ports"][ref["canonicalId"]]["direction"]
+                            if direction != ("input" if is_start else "output"):
+                                continue
+                        for bit in signal_bits(ref):
+                            projection_checkpoint()
+                            # Equal literal values on independent nets do not
+                            # establish a physical connection.
+                            if type(bit) is int:
+                                if is_start:
+                                    start_bits.add(bit)
+                                elif bit in start_bits:
+                                    return True
+                return False
+
+            # Empty searches cannot use arbitrary aliases as path evidence.
+            # A real zero-cell wire path still retains its endpoint aliases.
+            signal_roots = params["roots"] if params["queryKind"] == "cone" else (
+                params["starts"] + params["ends"] if selected or direct_wire_path() else [])
+            dto = project_trace_module(dto, selected, signal_roots, projection_checkpoint)
             boundaries = [dict(objectRef=object_ref(item["canonicalId"], "cell", module_name, occurrence),
                                reason="blackbox" if item.get("blackbox") else "unsupported")
                           for item in dto["cells"] if item["isHinst"] and params.get("crossHierarchy")]
@@ -474,7 +510,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 failure = dict(code=-32602 if isinstance(error, (KeyError, ValueError)) else -32603, message="Provider request could not be completed")
             if code not in ("CANCELLED", "PROVIDER_BUSY", "OBJECT_NOT_FOUND", "STALE_REVISION"):
-                diagnostic("provider.request", error)
+                context = {}
+                params = request.get("params") if isinstance(request, dict) else None
+                if isinstance(params, dict) and request.get("method") == "design.traceSubgraph":
+                    def bounded(value, limit):
+                        return value.replace(_log_secret, "[redacted]")[:limit] if _log_secret else value[:limit]
+                    context["method"] = "design.traceSubgraph"
+                    for field in ("requestId", "designId", "moduleName", "rootModuleName"):
+                        value = params.get(field)
+                        if type(value) in (str, int):
+                            context[field] = bounded(str(value), 256 if field.endswith("Name") else 128)
+                    if type(params.get("revision")) is int and 0 < params["revision"] <= 9007199254740991:
+                        context["documentRevision"] = params["revision"]
+                    path = params.get("occurrencePath")
+                    if isinstance(path, list):
+                        context["occurrencePath"] = [bounded(value, 128) for value in path[:16] if isinstance(value, str)]
+                        context["occurrenceDepth"] = min(len(path), 64)
+                diagnostic("provider.request", error, **context)
             self.respond(200, dict(jsonrpc="2.0", id=request.get("id") if isinstance(request, dict) else None, error=failure))
 
     def do_GET(self):
