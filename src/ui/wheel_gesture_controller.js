@@ -1,19 +1,22 @@
 import { createLatestFrameScheduler } from "./frameScheduler.js";
-import { hasCanvasViewport, hasCompositedViewport, setViewportGesturePreview } from "./viewport_host.js";
+import { hasCanvasViewport, hasCompositedViewport, hasOnlyCanvasViewports, setViewportGesturePreview } from "./viewport_host.js";
 import { finishCanvasPan } from "./canvas_pan_controller.js";
 import { registerCanvasGesture } from "./canvas_gesture_lifecycle.js";
 
 const CANVAS_QUIET_INTERVAL_MS = 96;
+const CANVAS_PREVIEW_IDLE_MS = 24;
 
 export function createWheelGestureController({ canvas, apply, onSettled, settleDelay = 140, schedulerFactory = createLatestFrameScheduler, timers = globalThis }) {
   if (!canvas || typeof apply !== "function") throw new Error("Wheel gesture controller requires canvas and apply port");
   let pending = null;
   let settleTimer = null;
+  let previewTimer = null;
   let generation = 0;
   let interacting = false;
   let releaseGesture = null;
   function settle(token) {
     if (token !== generation || pending) return;
+    cancelPreviewTimer();
     frames.flush();
     setInteracting(false);
     releaseOwnership();
@@ -39,6 +42,16 @@ export function createWheelGestureController({ canvas, apply, onSettled, settleD
       if (hasCompositedViewport(canvas)) confirmPaint.schedule({ token, presented: false });
       else settle(token);
     }, quietInterval);
+    // Refresh a retained bitmap promptly, keeping wheel ownership, history
+    // and persistence on the longer debounce. SVG detail is expensive to
+    // restore, so a mixed Compare keeps its single shared settlement.
+    if (quietInterval > CANVAS_PREVIEW_IDLE_MS && hasOnlyCanvasViewports(canvas)) {
+      previewTimer = timers.setTimeout(() => {
+        if (token !== generation || pending) return;
+        previewTimer = null;
+        setInteracting(false);
+      }, CANVAS_PREVIEW_IDLE_MS);
+    }
   });
   const frames = schedulerFactory((sample) => {
     if (pending === sample) pending = null;
@@ -54,8 +67,14 @@ export function createWheelGestureController({ canvas, apply, onSettled, settleD
     canvas.classList[value ? "add" : "remove"]("is-view-interacting");
   }
 
+  function cancelPreviewTimer() {
+    timers.clearTimeout(previewTimer);
+    previewTimer = null;
+  }
+
   function cancelSettlement() {
     generation += 1;
+    cancelPreviewTimer();
     timers.clearTimeout(settleTimer);
     settleTimer = null;
     afterPaint.cancel();

@@ -4,13 +4,15 @@ import { createWheelGestureController } from "../../src/ui/wheel_gesture_control
 import { createLatestFrameScheduler } from "../../src/ui/frameScheduler.js";
 import { registerViewportHost } from "../../src/ui/viewport_host.js";
 
-function fixture({ onApply = () => {}, composited = false, canvasViewport = false, hidden = false } = {}) {
+function fixture({ onApply = () => {}, composited = false, canvasViewport = false, hidden = false, mixed = false } = {}) {
   const frames = new Map(), timers = new Map(), applied = [], events = [], classes = new Set(), delays = [];
   const mount = { classList: { contains: name => name === "schematic-mount" }, closest: () => hidden ? {} : null };
+  const children = canvasViewport ? [mount] : [];
+  if (mixed) children.push({ ...mount });
   if (canvasViewport) registerViewportHost(mount, { backend: "canvas", setGesturePreview() {}, isCompositedViewport: () => true });
   let next = 0;
   const controller = createWheelGestureController({
-    canvas: { querySelector: () => composited, children: canvasViewport ? [mount] : [], classList: {
+    canvas: { querySelector: () => composited, children, classList: {
       add(name) { classes.add(name); events.push("start"); },
       remove(name) { classes.delete(name); events.push("end"); }
     } },
@@ -31,12 +33,32 @@ function fixture({ onApply = () => {}, composited = false, canvasViewport = fals
 }
 
 test("a visible Canvas viewport uses its quiet interval without changing SVG or hidden views", () => {
-  for (const [options, expected] of [[{}, 140], [{ canvasViewport: true }, 96], [{ canvasViewport: true, hidden: true }, 140]]) {
+  for (const [options, expected] of [[{}, [140]], [{ canvasViewport: true }, [96, 24]],
+    [{ canvasViewport: true, mixed: true }, [96]], [{ canvasViewport: true, hidden: true }, [140]]]) {
     const f = fixture(options);
     f.queue(); f.frame(); f.frame();
-    assert.deepEqual(f.delays, [expected]);
+    assert.deepEqual(f.delays, expected);
     f.controller.cancel();
   }
+});
+
+test("Canvas can restore pixels between bursts without saving or settling superseded wheel input", () => {
+  const f = fixture({ canvasViewport: true });
+  f.queue(); f.frame(); f.frame();
+  const [oldSettle, oldPreview] = f.timers.values();
+  f.queue(); oldPreview(); oldSettle();
+  assert.deepEqual(f.events, ["start", "apply"]);
+  f.frame(); f.frame();
+  const preview = [...f.timers.values()].at(-1);
+  preview();
+  assert.deepEqual(f.events, ["start", "apply", "apply", "end"]);
+  f.queue(); f.frame(); f.frame(); f.idle(); f.frame(); f.frame();
+  assert.deepEqual(f.events.slice(4), ["start", "apply", "end", "persist"]);
+  f.queue(); f.frame(); f.frame();
+  const late = [...f.timers.values()];
+  f.controller.cancel();
+  late.forEach(callback => callback());
+  assert.equal(f.events.filter(value => value === "persist").length, 1);
 });
 
 test("wheel controller coalesces one target and flushes before switching canvases", () => {

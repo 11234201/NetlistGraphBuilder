@@ -44,6 +44,11 @@ export function hasCanvasViewport(canvas) {
   return viewportMounts(canvas).some(mount => registeredHosts.get(mount)?.backend === "canvas" && !mount.closest?.("[hidden]"));
 }
 
+export function hasOnlyCanvasViewports(canvas) {
+  const visible = viewportMounts(canvas).filter(mount => !mount.closest?.("[hidden]"));
+  return visible.length > 0 && visible.every(mount => registeredHosts.get(mount)?.backend === "canvas");
+}
+
 // Pan and wheel use the workbench's outer Single/Compare shells. A descendant
 // selector on the canvas would also walk every element in the schematic.
 function viewportMounts(canvas) {
