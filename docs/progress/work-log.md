@@ -1628,3 +1628,8 @@ human review question for sop001/eq006/dp002; no overall acceptance or default p
 - 用户要求无需每次对话提醒282项。常规`test:mapped-cases`自动串行47严格mapped及完整`--full`矩阵；正式`test:release`新增必需netlist_stages，普通npm test继续无需外部数据。AGENTS/排障路由/README/发布说明同步门禁与缺数据失败规则。
 - 统一manifest定位CLI→env→检出默认→用户项目资产池；mfs-remote已一次注册既有0b800592…3ba2e86数据。每轮pin原始manifest小快照，全部workers使用同一份；不复制大数据、不自动重综合/下载、不过滤case或改变原45s。完整证据逐282唯一tuple/141索引/真实47 IDs、byStage/byMode及worker scope/退出/零违规验证后生成portable摘要。
 - 两轮只读检视修复自报47假名+自算digest、receipt inputs SHA未关联两漏洞，并补原worker JSON异常cause/当前pinned scope日志。stage focused最终18/18、release policy7/7通过；远端冻结0d3c0c3e运行时代码加本任务流程工具，完整单测3714 PASS/0 FAIL/1平台SKIP(82.41s)。首次组合门禁在`verification_stage_gate_20261212`执行中，结果另记；未纳入活跃的bus/inspector WIP。
+- `82f89938` 提交后核对了组合命令和发布要求。远端 `verification_stage_gate_20261212/dc_runs/combined-gate-1.log` 已见 47/47、零违规和自动进入三阶段矩阵，最后读到 `sop_004/mapped bus`。之后 SSH 连接超时，尚未核实该轮最终退出码及 282 项报告。单独复验 6 项入口和报告校验通过，两个历史完整报告均被新发布规则拒绝，未用旧结果代替本轮验收。
+
+## 2026-12-12 复核 Yosys 进程内插件
+
+- 复核 `82f89938` 的计划、实现和验收证据，详见[迁移前复核](yosys_cpp_plugin_execution_2026_12.md#迁移前复核)。首遍核对分层、接口及错误路径，在独立目录构建并跑真实宿主和浏览器，复现 stderr 管道阻塞停止。第二遍核对内存、分页、无路径投影及自动验收判据，复算历史性能和三阶段报告。修正迁移手册中重复执行矩阵的旧命令，未修改产品代码、插件或验收阈值。

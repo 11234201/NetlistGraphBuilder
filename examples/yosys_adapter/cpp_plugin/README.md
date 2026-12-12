@@ -255,9 +255,13 @@ node examples/yosys_adapter/cpp_plugin/tests/benchmark.mjs
 
 `tests/QueryProfile.cpp` 是独立阶段分析工具，读取实际模块 DTO 后区分模块复制、完整编码、析构、`HandleEncoded` 与 HTTP 收完正文的成本；其结果不包含 JavaScript 客户端解析，不能替代公平基准。后续稳定性验收使用 `tests/benchmark_repetitions.mjs` 连续执行五轮原 `benchmark.mjs`，每轮保留完整 20 次交错样本并要求查询 p50 改善严格大于 50%；脚本、插件、Python 基线及输入/payload 守卫与结果路径由批次报告记录。后续数字在[执行计划](../../../docs/plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)与工作日志追加，下面的首轮历史证据保留。
 
-默认产品回归由仓库根的 `npm run test:brief`、`npm run test:architecture`、`npm run test:docs` 负责。综合网表回归还须分别执行 `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 和 `npm run test:netlist-stages -- --manifest=/path/to/generated/manifest.json --report=dc_runs/stage-matrix.json`：前者47份mapped输入，后者47设计的proc/coarse/mapped共141输入、Bus/Bits共282项，不能互相替代。完整矩阵固定manifest与输入校验方式见[三阶段报告](../../../docs/reports/netlist_stage_regression.md)。未修改发布输入时，不通过构建此 Linux 示例改变 Windows 离线包。
+默认产品回归在仓库根运行 `npm run test:brief`、`npm run test:architecture`、`npm run test:docs`。综合网表按[发布验收说明](../../../docs/release_acceptance.md)注册一次 manifest，之后只需运行 `npm run test:mapped-cases`。它先跑 47 个严格 mapped 用例，再自动跑 47 个设计的 proc、coarse、mapped 共 141 份网表，Bus 和 Bits 共 282 项。验收时分别核对 47/47 和 282/282。缺失输入会使验证失败。
+
+单独排障时，`npm run test:mapped-hard` 只跑前 47 项，`npm run test:netlist-stages -- --full` 只跑完整三阶段矩阵。完整矩阵保持全图、每项 45 秒、零硬违规和禁止布局回退，详见[三阶段报告](../../../docs/reports/netlist_stage_regression.md)。正式 `npm run test:release` 也要求这两组网表证据。可选的 C++ 插件及其宿主、浏览器测试仍独立运行。
 
 ## 9. 迁移交付清单
+
+移植前先看[计划与实现复核](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md#迁移前复核)。重点核对层次分页的临时内存、诊断管道阻塞时的停止行为、无路径结果和 Unicode 游标。原样本通过的范围及待补测试均记录在该节。
 
 内部仓接入应保留：固定的 DB/工具版本与 SDK 来源；DTO 字段映射；单 writer/退出生命周期图；真实样本的 canonical/位序/空连接/黑盒测试；无 STA 等能力声明；busy/stale/cancel/预算/诊断失败矩阵；并发与 sanitizer 证据；同版本 Compare mapping 证据；可复现命令和原始日志位置。
 

@@ -4,6 +4,31 @@
 
 本文保留首轮实现和原始失败证据；追加的性能稳定性优化与 Overview 原时限验收见[两项例外收口记录](yosys_cpp_performance_followup_2026_12.md)。
 
+## 迁移前复核
+
+2026-12-12 复核提交 `82f89938`。以[计划](../plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)第 7–11 节为验收口径。主线程提取、只读快照、HTTP 与宿主分层可作为内部仓参考。下列问题仍在该提交中，移植前应先补齐对应回归。复核未改变插件、运行时或时限。
+
+### 实现问题与复验条件
+
+| 优先级 | 触发条件与影响 | 修复后如何验收 |
+| --- | --- | --- |
+| P1 层次分页内存 | [Provider.cpp](../../examples/yosys_adapter/cpp_plugin/Provider.cpp) 的 `Hierarchy` 在 100–107 行为每个节点复制完整祖先路径和参数，继续下钻时还会把路径保留在队列中。第 123 行才按 limit 取页。即使 limit=1，单个 65,530 字节祖先名在 10,000 个子实例的路径中也会重复约 625 MiB。此为代码推算，未执行耗尽内存实验。 | 遍历前校验游标，限制队列、路径和返回数据，按页构造 DTO。以长路径、宽层次和小页测峰值，验证稳定顺序、续页、取消及预算不足的明确结果。 |
+| P1 提取连接时的内存 | [YosysRtlilExtractor.cpp](../../examples/yosys_adapter/cpp_plugin/YosysRtlilExtractor.cpp) 第 282 行对每个引脚调用 `Signal(signal)`，第 339 行的展开预算默认空，只有第 319 行的别名分支传入预算。大量引脚连到同一条长名称网时，每条引用都会重复 canonicalId 和 displayName。[目录](../../examples/yosys_adapter/cpp_plugin/SnapshotCatalog.hpp) 第 46 行在整个模块构造后才检查 JSON 限额。这是静态确认的分配风险，尚无峰值实测。 | 在连接构造前计入重复字符串的累计开销。对长名高扇出网做有内存上限的宿主测试，验证超额发布明确失败、旧版本可读，合法样本与 Python 仍一致。 |
+| P1 停止阻塞 | [宿主诊断](../../examples/yosys_adapter/cpp_plugin/YosysPluginEntry.cpp) 第 47 行在 RPC 线程同步写 stderr。真实宿主启动后将 stderr 管道填满，查询已失效版本，再执行 stop。关闭 socket 后 RPC 断开，等 1.2 秒仍未收到停止确认。排空管道后立即收到 `NGB_PROVIDER_STOPPED`，宿主退出 0。[服务端](../../examples/yosys_adapter/cpp_plugin/LoopbackHttpServer.cpp) 第 171、538 行的 join 仍依赖该写操作完成。 | 使用有界且不会阻塞工作线程的诊断出口，保持宿主共享描述符的原有行为。覆盖管道满、恢复消费和正常日志，等待期间也应能停止并回收全部线程。 |
+| P2 无路径误报 | [SubgraphTracer.cpp](../../examples/yosys_adapter/cpp_plugin/SubgraphTracer.cpp) 第 341 行保留原模块全部 assigns。两个不连通单元、无边界且未截断时，独立的 `n=a` 也会被[工作区](../../src/app/provider_workspace_query.js)第 68 行视为路径证据。用该输出形态实测 JS 投影为 `partial`，去掉无关赋值后为 `no-path`。 | 在 trace 输出边界只保留查询相关赋值。测试不连通单元、无关常量和别名，并确认合法的纯 assign 通路仍可见。 |
+| P2 游标单位不一致 | [Provider.cpp](../../examples/yosys_adapter/cpp_plugin/Provider.cpp) 第 128 行生成游标按 UTF-16 长度计，第 116 行接收时按 UTF-8 字节计。父路径含 1,500 个汉字时，按生成格式构造的游标为 1,543 个 UTF-16 单元、4,543 字节。JS 响应及续页参数校验均接受，C++ 输入条件会拒绝。 | 收发两端按契约使用相同长度单位，另保留 HTTP 字节上限。覆盖多字节续页、错作用域和超限输入。 |
+
+### 验收证据与缺口
+
+- G1、G2、G5 在 `mfs-remote` 的 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_audit_20261212_82f89938` 重新构建并验证。Release 插件和无 SDK Debug 各 4/4 CTest，观察器 32/32，Python 别名对照 7/7。真实 Yosys 0.53 和 Chrome 的 `run-mT5Ci8` 验证了层次、Overview、Pin 双向导航、历史 SVG/Canvas Compare、busy/stale 保图及 39 条 JSONL，宿主正常退出。日志在 `dc_runs/` 下的 `build*.log`、`ctest*.log`、`observer.log`、`alias.log`、`browser.log` 和 `diag-pipe-audit.log`。
+- G3 的真实 50 路、20 次发布共发出 985 次请求，967 次成功、18 次 HTTP 503。当前 [plugin_e2e.mjs](../../examples/yosys_adapter/cpp_plugin/tests/plugin_e2e.mjs) 第 178–199 行只要求两类请求均发出，全部被拒也可能通过。应分别断言 graph 和 trace 有成功结果，并把无法归因的连接错误与明确容量拒绝分开。
+- YAC-03 的 100 ms 门槛尚无自动拦截。[CoreTests.cpp](../../examples/yosys_adapter/cpp_plugin/tests/CoreTests.cpp) 第 188–215 行对两种取消只打印是否达标，实际等待上限为 2 秒。[EncodedQueryTests.cpp](../../examples/yosys_adapter/cpp_plugin/tests/EncodedQueryTests.cpp) 的取消等待上限也是 2 秒。此次 Release 两项打印均为 0 ms。计划表的 `yosys_cpp_plugin_e2e.mjs` 实际对应 `tests/plugin_e2e.mjs`。脚本显式取消的是一个未登记的 ID，只断言 `cancelled=false`。还应覆盖在途请求从发出取消到收到 `CANCELLED` 的时延，并验证超 100 ms 时验收失败。
+- G6 已核对 `src/`、`native/`、`tools/` 和默认 npm 入口没有反向引用示例。重新检查历史 `b6eb5ab4`、`2ae59310` 的原始矩阵，均覆盖 282 个唯一组合，全部完成布线、零违规、无超时，最长分别为 21,548 和 23,247 ms。两个旧报告均缺新发布检查所需的证据字段，已确认当前校验器会拒绝它们。
+- 计划第 2 节的目录锁耗时目标仍缺实测 p50/p95。YAC-05 要求的异常断连保图、YCP-04 所列的旧 timing 失效及跨层路径，不能由 busy/stale、无 STA 的空 overlay 或 Pin 导航证明。产品级独立测试和插件级证据应分开列示。真实 STA、有序 through、精确 pin/bit 与宿主内部跨层追踪仍按第 7 节限定能力。
+- G7 重编插件 SHA-256 为 `86a9ba6f888b3665504203f78f3591eed02a385989c33372aaf88981f5a3a5c4`，与 `repetitions-wHpFjE` 相同。核对原脚本、5 个 Python 文件和 5 份报告指纹，从每轮 20 个原始样本重算查询、发布 p50/p95。查询 p50 降幅依次为 50.243733%、53.974782%、55.123847%、54.161251%、51.632706%。本次复算历史数据，没有新增性能批次。
+
+以下各节保留首次交付时的版本和结果。
+
 ## 环境与复现
 
 - 远端根目录：`/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_plugin_20261211`。以下日志路径均相对此目录；所有编译、Yosys、sanitizer、完整单测和浏览器产物留在该目录。
@@ -20,7 +45,7 @@
 | YCP-02 | 直接 RTLIL 提取和四条命令；修复 SDK/ABI、索引前预检、长名逐位复制、日志 flush/脱敏与发布后通知分类 | `7ca853e5` |
 | YCP-03 | 显式注入快照扩展、真实目录和结构 N:M 映射；修复指纹/歧义/合并复杂度、响应展开、受检复制、取消竞态；完成两轮独立审查及增量复核 | `e4c88ee1` |
 | YCP-04 | 持续混合并发、实际浏览器、生命周期与同样本性能；脚本两轮审查修正作用域同步、微小 pin 点击、Canvas 验收、退出与统计口径；功能签收，性能阈值例外见下表 | `25917014` |
-| YCP-05 | 内部 DB 映射、生命周期、预算、错误矩阵、构建嵌入、真实 STA 额外接入要求；两轮文档/代码一致性检视；实测及例外落盘 | 随迁移手册节点提交 |
+| YCP-05 | 内部 DB 映射、生命周期、预算、错误矩阵、构建嵌入、真实 STA 额外接入要求；两轮文档/代码一致性检视；实测及例外落盘 | `61c1fbfc` |
 
 ## 功能、安全与诊断
 
