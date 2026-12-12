@@ -91,15 +91,7 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
         toTimingDataset: timingOverlayToDataset, deriveTimingDataset,
         renderStatus: model => { statusModel = model; status?.render(model); },
         logProcess, wasReported: wasProviderRequestReported });
-      for (const module of sourceDocument.model.modules) releases.push(registerProviderModuleSource(module,
-        { client, info: result.info, documentId: sourceDocument.documentId, isCurrent: sourceCurrent,
-          signal: controller.signal, capabilities: result.capabilities.capabilities, lazy,
-          availableRevision: () => session.availableRevision() }));
-      // Reusing a directory leaves the active deep module outside its first page.
-      // Move that derived module onto the new lease before retiring the old one.
       const currentModule = sameSource && lazy && providerPort.readProviderModule?.();
-      if (currentModule && !sourceDocument.model.modules.includes(currentModule))
-        shareProviderModuleSource(currentModule, getProviderModuleSource(sourceDocument.model.modules[0]));
       const detachSnapshots = status && providerPort.attachSnapshots?.({ parent: status.element,
         info: result.info, capabilities: result.capabilities, readView: () => providerPort.readView(),
         createClient: overrides => createProviderClient({ fetch: w.fetch.bind(w), headers,
@@ -112,8 +104,18 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
           },
           ...overrides, codecs: [PROVIDER_SNAPSHOT_EXTENSION_CODEC] }) });
       if (detachSnapshots) releases.push(detachSnapshots);
-      const previous = active; active = candidate; installed = true;
+      // Registering a module retires its previous lease immediately. Do not
+      // touch the displayed revision until the host accepts this candidate.
+      const previous = active;
       removeSource = providerPort.installSource(candidate);
+      active = candidate; installed = true;
+      for (const module of sourceDocument.model.modules) releases.push(registerProviderModuleSource(module,
+        { client, info: result.info, documentId: sourceDocument.documentId, isCurrent: sourceCurrent,
+          signal: controller.signal, capabilities: result.capabilities.capabilities, lazy,
+          availableRevision: () => session.availableRevision() }));
+      // The active deep module can be outside the first directory page.
+      if (currentModule && !sourceDocument.model.modules.includes(currentModule))
+        shareProviderModuleSource(currentModule, getProviderModuleSource(sourceDocument.model.modules[0]));
       if (previous !== candidate) previous?.dispose();
       ticket.finish?.();
       // The lazy document is already navigable. Neither the SSE handshake

@@ -302,13 +302,15 @@ class Shell:
                                 http_status=response.status, require_id=True)
         except (ValueError, RecursionError, http.client.HTTPException) as error:
             raise ShellError("shell.fast-cmd", "INVALID_RECEIPT", "Invalid workbench reply") from error
+        except socket.timeout as error:
+            raise ShellError("shell.fast-cmd", "WAIT_TIMEOUT", "Workbench reply timed out") from error
         except OSError as error:
             raise ShellError("shell.fast-cmd", "TRANSPORT_ERROR", "Could not reach workbench") from error
         finally:
             connection.close()
 
     def wait_job(self, request_id, timeout_ms=60000):
-        if not isinstance(timeout_ms, int) or timeout_ms <= 0:
+        if type(timeout_ms) is not int or timeout_ms <= 0:
             raise ValueError("Expected positive timeout_ms")
         if not getattr(self, "_url", None):
             return self._cmd("--timeout", str(timeout_ms), "job", "wait", request_id)
@@ -320,7 +322,7 @@ class Shell:
             receipt = self._request({"op": "status", "id": request_id}, min(5, remaining))
             if receipt["status"] not in _PENDING:
                 return receipt
-            time.sleep(min(remaining, 0.025))
+            time.sleep(max(0, min(deadline - time.monotonic(), 0.025)))
 
     def fast_cmd(self, *args):
         if not getattr(self, "_url", None):
@@ -342,7 +344,10 @@ class Shell:
         receipt = self.fast_cmd(*args)
         if async_mode:
             return receipt["requestId"]
-        return self.wait_job(receipt["requestId"]) if deferred else receipt
+        # A state-file launcher can already have waited for a deferred job.
+        if deferred and receipt["status"] in _PENDING:
+            return self.wait_job(receipt["requestId"])
+        return receipt
 
     def gui_open_module(self, name, *, async_mode=None, supersede=None, deferred=False):
         return self._navigate(["module", "open", _literal(name)], async_mode, supersede, deferred)
@@ -375,6 +380,7 @@ class Shell:
             raise ShellError("workbench.events", "EVENT_SESSION_REQUIRED", "Expected a managed session and callback")
         self._callbacks[topic] = callback
         if not self._reader or not self._reader.is_alive():
+            self.event_error = None
             self._stop = threading.Event()
             self._reader = threading.Thread(target=self._events, args=(self._stop,), daemon=True)
             self._reader.start()
@@ -470,11 +476,17 @@ class Shell:
                                   event.get("pageId") == self._cached.get("pageId")):
                                 self._cached = None
                             last = event["eventId"]
-                            callback = self._callbacks.get(event["topic"])
+                            topic = event["topic"]
+                            callback = self._callbacks.get(topic)
                             if callback:
                                 try:
                                     callback(event)
                                 except Exception as error:
+                                    # A callback may close and replace the reader or its own subscription.
+                                    if stop.is_set():
+                                        return
+                                    if self._callbacks.get(topic) is not callback:
+                                        continue
                                     self.event_error = ShellError("workbench.events", "events.callback-failed",
                                                                   "Event callback failed")
                                     self.event_error.__cause__ = error
@@ -506,9 +518,16 @@ class Shell:
             source = (event.get("sourceScope") or {}).get("reference") or {}
             return [source.get("canonicalId", ref.get("localId"))]
         receipt = self.fast_cmd("selection", "get", "--json")
+        try:
+            selection = receipt["result"]["selection"]
+            if selection is not None and (not isinstance(selection, dict) or
+                                          not all(isinstance(selection.get(key), str) for key in ("kind", "name"))):
+                raise ValueError("Malformed selection")
+        except (KeyError, TypeError, ValueError) as error:
+            operation = "shell.fast-cmd" if getattr(self, "_url", None) else "shell.cmd"
+            raise ShellError(operation, "INVALID_RECEIPT", "Invalid selection receipt") from error
         if raw:
             return receipt
-        selection = receipt["result"]["selection"]
         if not selection or (type is not None and selection["kind"] not in kinds[type]):
             return []
         return [selection["name"]]

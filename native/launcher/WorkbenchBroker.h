@@ -166,7 +166,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         std::string m_id, m_page, m_selector, m_key, m_phase, m_output;
         bool m_interrupt = false, m_finished = false, m_overwrite = false, m_preparing = false;
         bool m_navigation = false, m_shell = false, m_internal = false;
-        std::string m_supersededBy;
+        std::string m_supersededBy, m_interruptId;
         long long m_documentVersion = 0;
         long long m_at = 0;
         Json m_payload, m_inputs, m_side, m_result, m_error, m_scope = Json::object();
@@ -232,7 +232,14 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
     }
     void Finish(Job &j, std::string phase, Json result = nullptr, Json error = nullptr) {
         if (pendingIntent_ == j.m_id) pendingIntent_.clear();
-        if (j.m_phase == "executing")
+        // A superseded request may finish before the browser grants its interrupt.
+        if (!j.m_interruptId.empty()) {
+            auto it = jobs_.find(j.m_interruptId);
+            if (it != jobs_.end() && it->second.m_internal &&
+                (it->second.m_phase == "queued" || it->second.m_phase == "delivered"))
+                Finish(it->second, "cancelled", nullptr, {{"code","CANCELLED"},{"message","Navigation already finished"}});
+        }
+        if (j.m_phase == "executing" && phase != "unknown")
             j.m_documentVersion = pages_.at(j.m_page).m_context.value("documentVersion", 0LL);
         j.m_phase = std::move(phase);
         j.m_result = std::move(result);
@@ -267,6 +274,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             return;
         }
         const auto id = WorkbenchToken();
+        job.m_interruptId = id;
         auto &interrupt = jobs_[id];
         interrupt.m_id = id;
         interrupt.m_page = job.m_page;
@@ -278,10 +286,14 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         order_.push_back(id);
         changed_.notify_all();
     }
-    void RefreshContext(Page &page, const Json &message) {
+    void RefreshContext(Page &page, const Json &message, bool requireVersion = false) {
         auto it = message.find("context");
-        if (it == message.end() || !it->is_object())
-            return;
+        if (it == message.end() && !requireVersion) return;
+        if (it == message.end() || !it->is_object() || (requireVersion && !it->contains("documentVersion")))
+            throw WorkbenchError("INVALID_ARGUMENT", "Expected a document context");
+        auto version = it->find("documentVersion");
+        if (version != it->end() && (!version->is_number_integer() || *version < 0 || *version > 9007199254740991LL))
+            throw WorkbenchError("INVALID_ARGUMENT", "Expected a document version");
         if (it->value("documentVersion", 0LL) < page.m_context.value("documentVersion", 0LL))
             return;
         auto previous = std::move(page.m_context);
@@ -291,8 +303,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                 page.m_context[field] = it->at(field);
         const auto picker = Field(*it, "pickerState");
         page.m_context["pickerState"] = picker == "open" || picker == "selected" || picker == "busy" ? picker : "closed";
-        if (it->contains("documentVersion") && it->at("documentVersion").is_number_integer())
-            page.m_context["documentVersion"] = it->at("documentVersion");
+        if (version != it->end()) page.m_context["documentVersion"] = *version;
         for (const auto *key : {"documentVersion","mode","moduleName","activeSide"})
             if (previous.value(key,Json()) != page.m_context.value(key,Json())) {
                 EmitPage(page, "context");
@@ -998,12 +1009,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         if (op == "pulse")
             return Json::object();
         if (op == "context-update") {
-            const auto &context = b.value("context", Json());
-            if (!context.is_object() || !context.contains("documentVersion") ||
-                 !context.at("documentVersion").is_number_integer() || context.at("documentVersion") < 0 ||
-                 context.at("documentVersion") > 9007199254740991LL)
-                throw WorkbenchError("INVALID_ARGUMENT", "Expected a document version");
-            RefreshContext(p, b);
+            RefreshContext(p, b, true);
             return Json::object();
         }
         if (op == "events-status") return {{"eventsSubscribed",events_.Subscribed()}};
@@ -1067,9 +1073,11 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             return Receipt(Lookup(id));
         }
         if (op == "ack" && j.m_phase == "executing") {
+            if (b.contains("error") && Field(b.at("error"), "code").empty())
+                throw WorkbenchError("INVALID_ARGUMENT", "Expected a command error code");
+            RefreshContext(p, b);
             const auto operation = Field(j.m_payload, "name");
             try {
-                RefreshContext(p, b);
                 if (b.contains("error"))
                     Finish(j, Field(b.at("error"),"code") == "CANCELLED" ? "cancelled" : "failed", nullptr, b.at("error"));
                 else {

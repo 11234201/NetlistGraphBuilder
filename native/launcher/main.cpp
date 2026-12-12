@@ -762,14 +762,18 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
             status = code == "ACCESS_DENIED" ? 403 : 400;
             const bool files = op == "list" || op == "picker-files";
             const bool events = op == "events-publish" || op == "events-status";
-            if (code != "CANCELLED" && (shellCommand || op == "context-update" || files || events || message.is_null() || code == "ACCESS_DENIED")) {
+            const bool invalidMessage = code == "INVALID_ARGUMENT" && (op == "poll" || op == "grant" || op == "ack");
+            if (code != "CANCELLED" && (shellCommand || op == "context-update" || invalidMessage ||
+                                        files || events || message.is_null() || code == "ACCESS_DENIED")) {
                 const auto operation = shellCommand ? "shell.fast-cmd" : op == "context-update" ? "workbench.context" :
                     events ? "workbench.events" : op.substr(0,80);
                 const ngb::Json details = {{"operation",operation}, {"code",error.at("code")},
                     {"requestId",ngb::Field(message,"id").substr(0,120)}, {"page",ngb::Field(message,"page").substr(0,80)},
                     {"error",{{"code",code},{"message",ngb::Field(error,"message").substr(0,2048)}}}};
-                ngb::TerminalLog::Instance().Write("error", files ? "workbench.files_failed" : "workbench.request_failed",
-                    "Workbench request failed", details.dump(-1,' ',false,ngb::Json::error_handler_t::replace), false);
+                try {
+                    ngb::TerminalLog::Instance().Write("error", files ? "workbench.files_failed" : "workbench.request_failed",
+                        "Workbench request failed", details.dump(-1,' ',false,ngb::Json::error_handler_t::replace), false);
+                } catch (...) { /* Preserve the original HTTP failure. */ }
             }
         }
         sendResponse(descriptor,status,"application/json; charset=utf-8",body.dump(-1,' ',false,ngb::Json::error_handler_t::replace),

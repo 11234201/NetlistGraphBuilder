@@ -18,8 +18,8 @@ export function createProviderSearch({ source, rootModuleName, isCurrent, wasRep
     const context = { operation: "provider.search", requestId, designId, documentId,
       documentRevision: sourceRevision, rootModuleName };
     function report(level, code, error) {
-      try { logProcess?.(level, "navigation", "Provider search " + (level === "warning" ? "was truncated" : "failed"),
-        { ...context, code, error, outcome: "retained-workspace" }, { onlyIfUnreported: true }); }
+      try { Promise.resolve(logProcess?.(level, "navigation", "Provider search " + (level === "warning" ? "was truncated" : "failed"),
+        { ...context, code, error, outcome: "retained-workspace" }, { onlyIfUnreported: true })).catch(() => {}); }
       catch { /* Logging may not replace search results or errors. */ }
     }
     source.signal.addEventListener("abort", abort, { once: true });
@@ -47,8 +47,12 @@ export function createProviderSearch({ source, rootModuleName, isCurrent, wasRep
         report("warning", "provider.search-truncated", new ProviderDtoError("$.result.items", "search returned a partial page"));
       return { items, nextCursor: page.nextCursor, truncated: page.truncated };
     } catch (error) {
-      if (!current() || error?.name === "AbortError" || error?.code === "CANCELLED") throw cancelled();
-      if (!wasReported(error)) report("error", error?.code || "provider.search-failed", error);
+      if (error?.name === "AbortError" || error?.code === "CANCELLED") throw cancelled();
+      let active = true, reported = false;
+      try { active = current(); } catch { /* Preserve the first failure if the scope lookup also failed. */ }
+      if (!active) throw cancelled();
+      try { reported = wasReported(error); } catch { /* Diagnostics cannot replace the original search failure. */ }
+      if (!reported) report("error", error?.code || "provider.search-failed", error);
       throw error;
     } finally {
       source.signal.removeEventListener("abort", abort);

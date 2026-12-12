@@ -111,8 +111,9 @@ export function createWorkbenchEvents({ token, log, onChange = () => {}, session
     if (!retainControl || closed || serial >= Number.MAX_SAFE_INTEGER) return;
     const data = {topic};
     for (const [key, value] of Object.entries(fields)) {
-      if (key === "error" && typeof value?.code === "string")
-        data.error = {code:value.code.slice(0,128)};
+      if (key === "error")
+        data.error = {code:typeof value?.code === "string" && /^[A-Za-z0-9_.-]{1,128}$/.test(value.code)
+          ? value.code : "COMMAND_FAILED"};
       else if (value === null || Number.isSafeInteger(value) ||
           typeof value === "string" && Buffer.byteLength(value) <= 1024) data[key] = value;
     }

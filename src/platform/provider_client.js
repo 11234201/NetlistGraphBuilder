@@ -57,7 +57,7 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
   // HTTP cancellation is shared by the upstream service, including other tabs.
   // A module-local counter alone would restart at 1 in every browser realm.
   const prefix = `ngb-provider-${requestNamespace()}-${++clientSequence}`, pending = new Map();
-  let serial = 0, closed = false;
+  let serial = 0, closed = false, responseBudget = PROVIDER_LIMITS.maxResponseBytes;
   const nextId = () => {
     let id;
     do { id = `${prefix}-${++serial}`; } while (pending.has(id));
@@ -126,7 +126,8 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
           throw new ProviderRequestError(providerCode,
             "Provider HTTP request failed", { cause: Object.assign(new Error("Provider HTTP status was unsuccessful"), { status: response.status }) });
         }
-        const value = await readJson(response, controller.signal);
+        const value = await readJson(response, controller.signal,
+          method === "provider.getCapabilities" ? PROVIDER_LIMITS.maxResponseBytes : responseBudget);
         return protocols.has(method) ? protocols.get(method).normalizeResponse(method, value) : normalizeProviderResponse(method, value);
       })();
       const response = await Promise.race([transport, stopped]);
@@ -143,6 +144,7 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
       }
       validateScope(method, params, response.result);
       protocols.get(method)?.validateScope(method, params, response.result);
+      if (method === "provider.getCapabilities") responseBudget = response.result.limits.maxResponseBytes;
       return response.result;
     } catch (original) {
       let extensionError = false;
@@ -173,7 +175,7 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
         ? "provider.budget-exceeded" : error.code;
       logProcess(protocols.get(method)?.recoverable || ["PROVIDER_BUSY", "STALE_REVISION", "BUDGET_EXCEEDED"].includes(error.providerCode) ? "warning" : "error",
         "import", "Provider request failed", { operation: code === "OBJECT_NOT_FOUND" ? "workbench.intent" :
-          code === "provider.budget-exceeded" && context.providerOperation || "provider.request", code,
+          (code === "provider.budget-exceeded" || error instanceof ProviderDtoError) && context.providerOperation || "provider.request", code,
           ...(error.retryAfterMs !== undefined && { retryAfterMs: error.retryAfterMs }),
           requestId: id, providerMethod: method, ...context, error }, { onlyIfUnreported: true });
     } catch { /* A diagnostic sink cannot mask the original request failure. */ }
@@ -230,9 +232,9 @@ function captureContext(context = {}) {
   return Object.freeze(result);
 }
 
-async function readJson(response, signal) {
+async function readJson(response, signal, maximumBytes) {
   const size = response.headers?.get?.("content-length");
-  if (size !== null && size !== undefined && Number(size) > PROVIDER_LIMITS.maxResponseBytes) {
+  if (size !== null && size !== undefined && Number(size) > maximumBytes) {
     void response.body?.cancel?.().catch?.(() => {});
     throw new ProviderDtoError("$", "response byte budget exceeded");
   }
@@ -254,7 +256,7 @@ async function readJson(response, signal) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > PROVIDER_LIMITS.maxResponseBytes) throw new ProviderDtoError("$", "response byte budget exceeded");
+      if (bytes > maximumBytes) throw new ProviderDtoError("$", "response byte budget exceeded");
       chunks.push(decode(value, { stream: true }));
     }
     chunks.push(decode());
@@ -331,9 +333,13 @@ function validateScope(method, params, result) {
     throw new ProviderDtoError("$.result.module", "response exceeds the requested trace node budget");
   if (method === "design.getHierarchy" && result.nodes.length > params.limit)
     throw new ProviderDtoError("$.result.nodes", "response exceeds the requested hierarchy page budget");
-  if (method === "design.searchObjects" && (result.items.length > params.limit ||
-      result.nextCursor !== null && result.nextCursor === params.cursor ||
-      result.items.some(item => params.kinds && !params.kinds.includes(item.kind) ||
-        params.occurrencePath?.some((part, i) => part !== item.occurrencePath[i]))))
-    throw new ProviderDtoError("$.result.items", "search page exceeds the requested scope or budget");
+  if (method === "design.searchObjects") {
+    if (result.items.length > params.limit)
+      throw new ProviderDtoError("$.result.items", "response exceeds the requested search page budget");
+    if (result.nextCursor !== null && result.nextCursor === params.cursor)
+      throw new ProviderDtoError("$.result.nextCursor", "search cursor did not advance");
+    if (result.items.some(item => params.kinds && !params.kinds.includes(item.kind) ||
+        params.occurrencePath?.some((part, i) => part !== item.occurrencePath[i])))
+      throw new ProviderDtoError("$.result.items", "search results belong to a different query scope");
+  }
 }

@@ -13,6 +13,11 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
     stop();
     elements.searchResults.hidden = true;
     state.activeSearchResult = -1;
+    if (state.searchResults.some(result => result.providerObjectRef)) {
+      state.searchResults = [];
+      elements.searchResults.innerHTML = "";
+      onChange(state);
+    }
   }
   function readPage(query, cursor, index = getIndex()) {
     stop();
@@ -81,6 +86,7 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
     if (event.target.closest("[data-search-next]")?.dataset.searchNext !== undefined && nextPage) {
       state.searchResults = readPage(nextPage.query, nextPage.cursor, nextPage.index);
       state.activeSearchResult = -1;
+      onChange(state);
       renderSearchResults();
       return;
     }
@@ -115,7 +121,8 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
 
   function activateResult(result) {
     if (!result) return;
-    elements.searchResults.hidden = true;
+    if (result.providerObjectRef) closeSearch();
+    else elements.searchResults.hidden = true;
     onActivate(result);
   }
 

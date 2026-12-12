@@ -135,6 +135,9 @@ export function createLiveProviderSession({ client, info, capabilities, document
       if (!hasTiming) { status(); return { status: "unsupported" }; }
       if (!scope) { status(); return { status: "inactive" }; }
       if (available !== displayed) { status(); return { status: "stale" }; }
+      // An explicit refresh can run before the queued view notification.
+      // That notification must not replace a request for the same scope.
+      previousView = key(scope);
       const requestController = new AbortController();
       job = { controller: requestController }; timingJob = job;
       task = activity?.begin({ operation: "provider.timing.refresh", title: "Refreshing live timing",
@@ -197,7 +200,7 @@ export function createLiveProviderSession({ client, info, capabilities, document
   async function invalidateTiming({ updateStatus = true } = {}) {
     abortInvalidation();
     const job = { controller: new AbortController(), revision: available }; invalidationJob = job;
-    let activeRow, task, outcome = "committed";
+    let activeRow, task, firstFailure, outcome = "committed";
     try {
       task = activity?.begin({ operation: "provider.timing.invalidate", title: "Updating stale timing", cancellable: false,
         phase: "timing", detail: "Updating stale timing", channel: "background", signal: job.controller.signal, context: context() });
@@ -209,11 +212,22 @@ export function createLiveProviderSession({ client, info, capabilities, document
           readTimingViews().some(other => key(other.scope) === key(scope));
         activeRow = active;
         if (!active()) continue;
-        const derived = deriveTimingDataset(dataset, { designId, sourceRevision: available }, expected(scope));
-        const result = await apply(derived, scope, active, task?.signal || job.controller.signal, task?.update);
-        if (normalStop.has(result.status)) outcome = result.status;
-        if (success.has(result.status) && current() && invalidationJob === job && available === job.revision) warnStale(derived, scope);
+        try {
+          const derived = deriveTimingDataset(dataset, { designId, sourceRevision: available }, expected(scope));
+          const result = await apply(derived, scope, active, task?.signal || job.controller.signal, task?.update);
+          if (normalStop.has(result.status)) outcome = result.status;
+          if (success.has(result.status) && current() && invalidationJob === job && available === job.revision) warnStale(derived, scope);
+        } catch (error) {
+          // A failed presentation on one side must not prevent the remaining
+          // live views from retiring their stale metrics.
+          let same = true;
+          try { same = active(); } catch { /* Preserve the original failure. */ }
+          if (!same || cancelled(error)) { outcome = "cancelled"; continue; }
+          report(error, scope, { operation: "provider.timing.invalidate" });
+          firstFailure ??= { error, active };
+        }
       }
+      if (firstFailure) { activeRow = firstFailure.active; throw firstFailure.error; }
       return { status: current() && invalidationJob === job ? outcome : "cancelled" };
     } catch (error) {
       if (cancelled(error) || !aliveAfterFailure() || invalidationJob !== job || job.controller.signal.aborted) return { status: "cancelled" };

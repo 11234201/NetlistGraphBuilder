@@ -168,10 +168,16 @@ class WorkbenchEvents {
                       {"sessionId", sessionId_}, {"pageId", pageId.empty() ? Json(nullptr) : Json(pageId)}};
         for (auto it = fields.begin(); it != fields.end(); ++it) {
             const auto &value = it.value();
-            if (it.key() == "error" && value.is_object() && value.contains("code") && value.at("code").is_string() &&
-                value.at("code").get_ref<const std::string &>().size() <= 128)
-                event["error"] = {{"code", value.at("code")}};
-            else if (value.is_null() || Revision(value) ||
+            if (it.key() == "error") {
+                static constexpr auto allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-";
+                std::string code = "COMMAND_FAILED";
+                if (value.contains("code") && value.at("code").is_string()) {
+                    const auto &candidate = value.at("code").get_ref<const std::string &>();
+                    if (!candidate.empty() && candidate.size() <= 128 && candidate.find_first_not_of(allowed) == std::string::npos)
+                        code = candidate;
+                }
+                event["error"] = {{"code",code}};
+            } else if (value.is_null() || Revision(value) ||
                      (value.is_string() && value.get_ref<const std::string &>().size() <= 1024))
                 event[it.key()] = value;
         }

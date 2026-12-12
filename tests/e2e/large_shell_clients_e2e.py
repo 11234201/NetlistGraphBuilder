@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -45,7 +46,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.commands.append((self.path, req))
         response = dict(version=1, requestId="req1", status="committed" if req["op"] == "status" else "queued")
-        if req.get("id") in ("cancelled", "other-job"):
+        if req.get("id") == "stalled":
+            self.server.release.wait(3)
+        elif req.get("argv", [])[:2] == ["selection", "get"]:
+            self.reply(json.dumps(dict(response, status="committed", result=dict(selection={"kind": "cell"}))).encode())
+        elif req.get("id") in ("cancelled", "other-job"):
             self.reply(json.dumps(dict(version=1, status="cancelled", requestId="cancelled",
                                        error=dict(code="CANCELLED", message="Superseded"))).encode())
         elif "broken" in req.get("argv", []):
@@ -115,6 +120,29 @@ class ShellClients(unittest.TestCase):
             self.assertEqual(len(self.server.commands), 6)
             self.assertTrue(all(path == "/api/workbench/command" for path, _ in self.server.commands))
 
+    def test_status_timeout_is_not_reported_as_transport_failure(self):
+        with self.assertRaises(ShellError) as failure:
+            self.shell.wait_job("stalled", timeout_ms=150)
+        self.assertEqual((failure.exception.operation, failure.exception.code), ("shell.fast-cmd", "WAIT_TIMEOUT"))
+        self.assertIsInstance(failure.exception.__cause__, socket.timeout)
+        self.assertEqual(self.shell.wait_job("req1")["status"], "committed")
+        self.assertEqual([body["id"] for _, body in self.server.commands], ["stalled", "req1"])
+
+    def test_malformed_selection_is_a_structured_failure(self):
+        with self.assertRaises(ShellError) as failure:
+            self.shell.gui_get_selection()
+        self.assertEqual((failure.exception.operation, failure.exception.code), ("shell.fast-cmd", "INVALID_RECEIPT"))
+        self.assertIsNotNone(failure.exception.__cause__)
+        self.assertEqual(len(self.server.commands), 1)
+
+    def test_synchronous_deferred_preserves_already_terminal_receipt(self):
+        shell = Shell(binary=sys.executable, state="fixture.state")
+        receipt = dict(version=1, requestId="job1", status="partial", result={"reason": "limit"})
+        reply = subprocess.CompletedProcess([], 0, json.dumps(receipt), "")
+        with patch.object(shell, "_invoke", return_value=reply) as invoke:
+            self.assertEqual(shell.gui_focus("reg", deferred=True, async_mode=False), receipt)
+            invoke.assert_called_once()
+
     def test_python_sse_replay_and_selection_copy(self):
         events, delivered = [], threading.Event()
 
@@ -150,13 +178,61 @@ class ShellClients(unittest.TestCase):
         self.assertEqual(self.shell.gui_get_selection(cached=True), [])
         self.assertFalse(self.server.commands)
 
-    def test_tcl_fast_receipt_and_rejection(self):
+    def test_python_callback_cannot_poison_replacement_reader(self):
+        delivered = threading.Event()
+
+        def rejoin(_):
+            self.shell.close_events()
+            self.shell.on_selection(lambda _: delivered.set())
+            raise RuntimeError("retired reader")
+
+        self.shell.on_page(rejoin)
+        first = self.shell._reader
+        self.server.ready.set()
+        self.assertTrue(delivered.wait(5))
+        first.join(timeout=2)
+        self.assertFalse(first.is_alive())
+        self.assertIsNone(self.shell.event_error)
+        self.assertEqual(self.server.replays, [None, None])
+        self.assertEqual(self.shell.gui_get_selection(cached=True), ["x[0]/leaf"])
+
+    def run_tcl(self, body):
         with tempfile.TemporaryDirectory() as folder:
             script = Path(folder) / "check.tcl"
             script.write_text(r'''
 source tools/eda/ngb.tcl
 set st [file normalize fixture.state]
+set ::ngb::defaultState $st
 dict set ::ngb::sessions $st pairUrl "http://127.0.0.1:$::env(NGB_TEST_PORT)/#ngb=fixture-session"
+''' + body, encoding="utf-8")
+            run = subprocess.run([os.environ.get("NGB_TCLSH", "tclsh"), str(script)], cwd=ROOT, timeout=10,
+                                 env=dict(os.environ, NGB_TEST_PORT=str(self.server.server_port)), capture_output=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertNotIn(b"fixture-session", run.stdout + run.stderr)
+            return run
+
+    def test_tcl_callback_cannot_disconnect_replacement_reader(self):
+        self.server.ready.set()
+        run = self.run_tcl(r'''
+proc selected {event} {set ::done selected}
+proc rejoin {event} {
+    ::ngb::OffPage $::st
+    ::ngb::OnSelection $::st selected
+    error "retired reader"
+}
+::ngb::OnPage $st rejoin
+after 4000 {set ::done timeout}
+vwait ::done
+if {$::done ne "selected" || [lindex [::ngb::gui_get_selection -cached] 0] ne {x[0]/leaf}} {
+    error "Lost replacement selection"
+}
+::ngb::CloseEvents $st
+''')
+        self.assertNotIn(b"ngb.warning", run.stderr)
+        self.assertEqual(self.server.replays, [None, None])
+
+    def test_tcl_fast_receipt_and_rejection(self):
+        self.run_tcl(r'''
 set reply [::ngb::FastCmd $st focus replace {x[0]} --async --supersede]
 if {[dict get $reply requestId] ne "req1"} {error "No request id"}
 if {[dict get [::ngb::WaitJob req1 3000 $st] status] ne "committed"} {error "No final receipt"}
@@ -170,13 +246,8 @@ foreach name {broken redirect} {
         [dict get $options -errorcode] ne {NGB INVALID_RECEIPT} ||
         [dict get $options -ngbdetails operation] ne "shell.fast-cmd"} {error "Rejected response accepted"}
 }
-''', encoding="utf-8")
-            env = dict(os.environ, NGB_TEST_PORT=str(self.server.server_port))
-            run = subprocess.run([os.environ.get("NGB_TCLSH", "tclsh"), str(script)], env=env, cwd=ROOT,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
-            self.assertEqual(run.returncode, 0, run.stderr)
-            self.assertNotIn(b"fixture-session", run.stdout + run.stderr)
-            self.assertEqual(len(self.server.commands), 6)
+''')
+        self.assertEqual(len(self.server.commands), 6)
 
     def test_state_only_invalid_receipt(self):
         shell = Shell(binary=sys.executable, state="fixture.state")
@@ -187,6 +258,24 @@ foreach name {broken redirect} {
                 with self.assertRaises(ShellError) as failure:
                     shell.gui_focus("x", async_mode=True)
             self.assertEqual((failure.exception.operation, failure.exception.code), ("shell.cmd", "INVALID_RECEIPT"))
+
+    def test_tcl_relative_state_wait_selection_and_sync_deferred(self):
+        self.run_tcl(r'''
+if {[dict get [::ngb::WaitJob req1 3000 fixture.state] status] ne "committed"} {error "Wrong receipt"}
+if {![catch {::ngb::gui_get_selection} message options] ||
+    [dict get $options -errorcode] ne {NGB INVALID_RECEIPT} ||
+    [dict get $options -ngbdetails operation] ne "shell.fast-cmd"} {error "Untyped invalid selection"}
+if {![catch {::ngb::WaitJob stalled 150 $st} message options] ||
+    [dict get $options -errorcode] ne {NGB WAIT_TIMEOUT} ||
+    [array size ::ngb::pending] || [array size ::ngb::replies]} {error "Unclean wait timeout"}
+dict unset ::ngb::sessions $st
+rename ::ngb::Cmd ::ngb::savedCmd
+set calls 0
+proc ::ngb::Cmd {state args} {incr ::calls; return {version 1 requestId job1 status partial}}
+set reply [::ngb::gui_focus reg -wait -deferred]
+if {[dict get $reply status] ne "partial" || $calls != 1} {error "Terminal receipt was fetched again"}
+''')
+        self.assertEqual(len(self.server.commands), 3)
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Managed Python launcher runs on Linux")

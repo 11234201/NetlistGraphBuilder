@@ -1,6 +1,7 @@
 """Bounded, loopback-only read-only selection/revision SSE transport."""
 import hmac
 import json
+import re
 import threading
 import time
 from collections import deque
@@ -110,8 +111,11 @@ class WorkbenchEvents:
             event = dict(topic=topic, type=topic + "." + action, pageId=page_id,
                          eventId=self.serial, sessionId=self.session_id)
             for key, value in fields.items():
-                if key == "error" and isinstance(value, dict) and isinstance(value.get("code"), str):
-                    event[key] = {"code":value["code"][:128]}
+                if key == "error" and value is not None:
+                    code = value.get("code") if isinstance(value, dict) else None
+                    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", code):
+                        code = "COMMAND_FAILED"
+                    event[key] = {"code":code}
                 elif (value is None and key in ("side", "activeSide") or
                       type(value) is int and 0 <= value <= 9007199254740991 or
                       isinstance(value, str) and len(value.encode("utf8", "replace")) <= 1024):

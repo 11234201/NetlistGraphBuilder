@@ -40,6 +40,32 @@ test("live paging keeps the original query scope and cannot disclose a cursor to
   assert.equal(elements.searchResults.hidden, true);
 });
 
+test("closing completed live results or fetching the next page retires the previous keyboard targets", async () => {
+  const elements = { searchInput: { value: "reg" }, searchClearButton: {},
+    searchResults: { innerHTML: "", hidden: true, querySelector() {}, insertAdjacentHTML(_, text) { this.innerHTML += text; } } };
+  let published, activations = 0;
+  const controls = createSearchControls({ elements, getIndex: () => ({}), onChange(state) { published = state.searchResults; },
+    onActivate() { activations++; }, async search(_index, _query, { cursor }) {
+      if (cursor) throw new Error("offline");
+      return { items: [{ label: "reg", kind: "cell", providerObjectRef: {} }], nextCursor: "next" };
+    } });
+  controls.handleSearchInput();
+  await Promise.resolve();
+  assert.equal(published.length, 1);
+  controls.closeSearch();
+  for (const key of ["ArrowDown", "Enter"]) controls.handleSearchKeydown({ key, preventDefault() {} });
+  assert.equal(activations, 0);
+  assert.equal(published.length, 0);
+  assert.equal(elements.searchInput.value, "reg");
+  controls.handleSearchInput();
+  await Promise.resolve();
+  controls.handleSearchResultClick({ target: { closest: () => ({ dataset: { searchNext: "" } }) } });
+  assert.equal(published.length, 0);
+  await Promise.resolve();
+  assert.match(elements.searchResults.innerHTML, /unavailable/);
+  assert.equal(published.length, 0);
+});
+
 test("search controls dispatch Enter and explicit Add and clear persisted query", () => {
   const index = buildDesignSearchIndex(parseVerilog("module top(a,y); input a; output y; BUF unique_cell (.A(a),.Z(y)); endmodule"));
   const elements = {

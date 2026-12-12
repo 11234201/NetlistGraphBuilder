@@ -120,12 +120,14 @@ async function check(adapter,s,dir,roots,t){
     const focus = ["--deferred","focus","replace","门1","--fanin","2","--fanout","3","--occurrence",'["cpu"]'];
     const submit = (id, argv) => s.shell({op:"command", id, argv}).then(reply=>reply.data);
     const status = id => s.shell({op:"status", id}).then(reply=>reply.data);
+    const observed = [];
     const take = async (type, id) => {
       const event = await stream.next();
       assert.equal(event.type,type);
       if (id) assert.equal(event.requestId,id);
       assert.ok(event.sessionId);
       s.assertRedacted(JSON.stringify(event));
+      observed.push(event);
       return event;
     };
     for (const headers of [{authorization:"Bearer wrong"},{host:"example.test"},{origin:"http://example.test"},
@@ -149,7 +151,8 @@ async function check(adapter,s,dir,roots,t){
     assert.equal((await status(first.requestId)).error.code,"CANCELLED");
     const accepted = await take("job.accepted","intent");
     const page = await s.register();
-    scope.after(()=>s.page(page,"leave"));
+    let left = false;
+    scope.after(()=>left ? undefined : s.page(page,"leave"));
     assert.equal((await take("page.connected")).pageId,page.page);
     const send = (op,fields={})=>s.page(page,op,fields);
     const context = version=>({documentVersion:version,mode:"Single",moduleName:"cpu",source:"sensitive source text"});
@@ -204,8 +207,8 @@ async function check(adapter,s,dir,roots,t){
     assert.deepEqual((await take("job.failed","missing")).error,{code:"OBJECT_NOT_FOUND"});
     const replay = await s.stream(accepted.eventId);
     scope.after(()=>replay.close());
-    assert.equal((await replay.next()).type,"page.connected");
-    assert.deepEqual(await replay.next(),changed);
+    for (const event of observed.slice(observed.indexOf(accepted) + 1)) assert.deepEqual(await replay.next(),event);
+    const liveFrom = observed.length;
     const other = await s.register();
     await take("page.connected");
     const otherCommand = await submit("other",["module","open","cpu","--page",other.page]);
@@ -237,10 +240,55 @@ async function check(adapter,s,dir,roots,t){
       assert.equal((await send("poll",{lane:"work"})).job,undefined);
       assert.equal((await take("job.failed",id)).error.code,"STALE_DOCUMENT");
     }
+    for (const delivered of [false,true]) {
+      const id = "race-"+delivered, next = id+"-next";
+      await submit(id,focus);
+      await take("job.accepted",id);
+      assert.equal((await send("poll",{lane:"work"})).job.id,id);
+      assert.equal((await send("grant",{id})).granted,true);
+      await submit(next,path);
+      await take("job.accepted",next);
+      const stale = delivered && (await send("poll",{lane:"cancel"})).job;
+      if (delivered) assert.deepEqual(stale.args,[id]);
+      await send("ack",{id,result:{}});
+      await take("job.completed",id);
+      if (delivered) assert.equal((await send("grant",{id:stale.id})).granted,false);
+      assert.equal((await send("poll",{lane:"cancel"})).job,undefined,"Completed navigation must retire unused interrupts");
+      await s.admin("command",{argv:["job","cancel",next]});
+      await take("job.cancelled",next);
+    }
+    await submit("bad-ack",focus);
+    await take("job.accepted","bad-ack");
+    const invalidPoll = await send("poll",{lane:"cancel",context:context("bad")});
+    assert.equal((await send("poll",{lane:"work"})).job.id,"bad-ack");
+    const invalidGrant = await send("grant",{id:"bad-ack",context:context(true)});
+    assert.equal((await send("grant",{id:"bad-ack"})).granted,true);
+    const invalidAck = await send("ack",{id:"bad-ack",context:context(99),error:"private error text"});
+    const receipt = await status("bad-ack");
+    assert.deepEqual([invalidPoll.error?.code, invalidGrant.error?.code, invalidAck.error?.code, receipt.status, receipt.documentVersion],
+      ["INVALID_ARGUMENT","INVALID_ARGUMENT","INVALID_ARGUMENT","executing",9],
+      "Malformed browser messages must leave the page scope and the pending receipt intact");
+    await send("ack",{id:"bad-ack",error:{code:"private error text",message:"private details"}});
+    const rejected = await take("job.failed","bad-ack");
+    assert.deepEqual(rejected.error,{code:"COMMAND_FAILED"});
+    assert.equal(rejected.documentVersion,9);
+    // Both readers must consume the last frame before closing the sockets.
+    // Otherwise leave can race an unread disconnect event and reset the stream.
+    await send("leave");
+    left = true;
+    assert.equal((await take("page.disconnected")).pageId,page.page);
+    for (const event of observed.slice(liveFrom)) assert.deepEqual(await replay.next(),event);
     const logs=protocolLogs(dir,adapter);
     const rows=(await Promise.all((await readdir(logs)).filter(name=>name.endsWith(".jsonl"))
       .map(name=>readFile(join(logs,name),"utf8")))).join("");
     s.assertRedacted(rows);
+    assert.ok(!rows.includes("private error text"));
+    const diagnostics = rows.trim().split(/\r?\n/).map(line=>JSON.parse(line).details);
+    for (const operation of ["poll","grant","ack"]) {
+      assert.ok(diagnostics.some(d=>d?.operation === operation && d.code === "INVALID_ARGUMENT" &&
+        d.page === page.page && d.error?.message && (operation === "poll" || d.requestId === "bad-ack")),
+        "Missing rejected browser message diagnostic for "+operation);
+    }
     assert.match(rows,/shell\.fast-cmd/);assert.match(rows,/workbench\.context/);
   });
   const a=await s.register();
@@ -450,9 +498,13 @@ async function check(adapter,s,dir,roots,t){
     assert.equal((await command("once","module","open","top")).error.code,"REQUEST_CONFLICT");
     assert.equal((await s.page(b,"status",{id:"once"})).error.code,"ACCESS_DENIED");
     // Lost acknowledgement after the commit gate: the original request cannot be replayed on b.
+    await s.page(b,"context-update",{context:{documentVersion:70}});
     await s.admin("command",{id:"lost",argv:["module","list"],page:b.page});
-    await s.page(b,"poll"); await s.page(b,"grant",{id:"lost"}); await s.page(b,"leave");
+    await s.page(b,"poll"); await s.page(b,"grant",{id:"lost"});
+    await s.page(b,"context-update",{context:{documentVersion:71}});
+    await s.page(b,"leave");
     await receipt("lost","unknown");
+    assert.equal((await s.admin("status",{id:"lost"})).documentVersion,70,"Disconnect preserves the execution scope");
     assert.equal((await poll()).job,undefined);
   });
   await t.test(adapter+" R04 retries of page reservations and renames preserve the original receipt",async()=>{

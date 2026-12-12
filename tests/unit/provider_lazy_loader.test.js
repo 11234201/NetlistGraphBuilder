@@ -310,6 +310,27 @@ test("global Provider search uses the active top and rejects old continuations a
   assert.doesNotMatch(JSON.stringify(details), /private-query|old-page/);
 });
 
+test("a scope lookup or diagnostics callback failure cannot replace the original search error", async () => {
+  for (const broken of ["scope", "reported"]) {
+    const logs = [], original = new Error("search index unavailable");
+    let active = true;
+    const source = { signal: new AbortController().signal, documentId: "doc", info: { designId: "chip", sourceRevision: 7 },
+      client: { async request() { active = false; throw original; } } };
+    const search = createProviderSearch({ source, rootModuleName: "top",
+      isCurrent() { if (!active && broken === "scope") throw new Error("scope unavailable"); return true; },
+      wasReported() { if (broken === "reported") throw new Error("diagnostic lookup unavailable"); return false; },
+      logProcess(...args) { logs.push(args); } });
+    await assert.rejects(search("private"), error => error === original);
+    assert.equal(logs.length, 1);
+    const details = logs[0][3];
+    assert.equal(details.error, original);
+    assert.equal(details.operation, "provider.search");
+    assert.equal(details.documentRevision, 7);
+    assert.ok(details.requestId);
+    assert.doesNotMatch(JSON.stringify(details), /private/);
+  }
+});
+
 test("oversized search retains its original DTO error and reports the owning budget operation exactly once", async () => {
   const logs = [];
   const client = createProviderClient({ fetch: () => new Response("private", { headers: { "content-length": 33 * 1024 * 1024 } }),

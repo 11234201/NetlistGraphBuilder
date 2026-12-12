@@ -98,9 +98,11 @@ export async function remoteHost(options, log, onStop) {
       const id = typeof message?.id === "string" ? message.id : undefined;
       const page = typeof message?.page === "string" ? message.page : undefined;
       data = {version: 1, status: "failed", requestId: id, page, error: errorInfo(error)};
-      if (shell || message?.op === "context-update") {
+      const invalidMessage = error.code === "INVALID_ARGUMENT" && ["poll","grant","ack"].includes(message?.op);
+      if (shell || message?.op === "context-update" || invalidMessage) {
+        const operation = shell ? "shell.fast-cmd" : invalidMessage ? message.op : "workbench.context";
         try { log.error("workbench.request_failed", error, {
-          operation:shell ? "shell.fast-cmd" : "workbench.context", code:error.code, requestId:id, page}); }
+          operation, code:error.code, requestId:id, page}); }
         catch { /* A diagnostic sink cannot mask a rejected request. */ }
       } else if (["events-publish", "events-status"].includes(message?.op))
         log.error("workbench.events_failed", error, {operation:"workbench.events", code:error.code, page});

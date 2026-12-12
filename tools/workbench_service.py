@@ -58,6 +58,7 @@ class Job:
         self.interrupt = False
         self.navigation = self.shell = self.internal = False
         self.superseded_by = None
+        self.interrupt_id = None
         self.connection = page.connection if page else None
         self.sources = {}
 
@@ -120,6 +121,9 @@ class WorkbenchService:
     def finish(self, job, phase, result=None, error=None):
         if self.pending_intent is job:
             self.pending_intent = None
+        interrupt = self.jobs.get(job.interrupt_id)
+        if interrupt and interrupt.internal and interrupt.phase in ("queued", "delivered"):
+            self.finish(interrupt, "cancelled", error={"code":"CANCELLED", "message":"Navigation already finished"})
         self.close_sources(job)
         job.phase = phase
         job.result, job.error = result, error
@@ -135,6 +139,7 @@ class WorkbenchService:
             self.finish(job, "cancelled", error={"code":"CANCELLED", "message":"Navigation superseded"})
             return
         interrupt = Job(token(), job.page, None, job.page.id, None)
+        job.interrupt_id = interrupt.id
         interrupt.internal = interrupt.interrupt = True
         interrupt.phase = "queued"
         interrupt.payload = self.payload(interrupt, "activity cancel", [job.id], {"supersededBy":replacement.id}, [])
@@ -536,11 +541,7 @@ class WorkbenchService:
             if op == "pulse":
                 return {}
             if op == "context-update":
-                context = b.get("context")
-                if (not isinstance(context, dict) or type(context.get("documentVersion")) is not int or
-                        not 0 <= context["documentVersion"] <= 9007199254740991):
-                    raise CommandError("INVALID_ARGUMENT", "Expected a document version")
-                self.update_context(b,p)
+                self.update_context(b,p,require_version=True)
                 return {}
             if op == "events-status":
                 return {"eventsSubscribed":self.events.subscribed()}
@@ -645,25 +646,32 @@ class WorkbenchService:
                 if job.finished:
                     return job.receipt()
                 if job.phase == "executing":
+                    if "error" in b and (not isinstance(b["error"], dict) or
+                                         not isinstance(b["error"].get("code"), str) or not b["error"]["code"]):
+                        raise CommandError("INVALID_ARGUMENT","Expected a command error code")
                     self.update_context(b,p)
                     return self.ack(job,b,p)
             raise CommandError("INVALID_STATE","Unexpected page operation")
 
-    def update_context(self,body,page):
+    def update_context(self,body,page,require_version=False):
+        if "context" not in body and not require_version:
+            return
         context = body.get("context")
-        if isinstance(context,dict):
-            previous = page.context.get("documentVersion",0)
-            version = context.get("documentVersion",0)
-            if not isinstance(version,int) or version < previous:
-                return
-            fields = ("mode", "source", "documentVersion", "moduleName", "occurrence", "pair",
-                      "activeSide", "graphId", "documentId")
-            old = page.context
-            page.context = {key:context[key] for key in fields if key in context}
-            picker = context.get("pickerState")
-            page.context["pickerState"] = picker if picker in ("open", "selected", "busy") else "closed"
-            if any(old.get(key) != page.context.get(key) for key in ("documentVersion","mode","moduleName","activeSide")):
-                self.emit_page(page, "context")
+        if not isinstance(context,dict) or (require_version and "documentVersion" not in context):
+            raise CommandError("INVALID_ARGUMENT","Expected a document context")
+        version = context.get("documentVersion",0)
+        if type(version) is not int or not 0 <= version <= 9007199254740991:
+            raise CommandError("INVALID_ARGUMENT","Expected a document version")
+        old = page.context
+        if version < old.get("documentVersion",0):
+            return
+        fields = ("mode", "source", "documentVersion", "moduleName", "occurrence", "pair",
+                  "activeSide", "graphId", "documentId")
+        page.context = {key:context[key] for key in fields if key in context}
+        picker = context.get("pickerState")
+        page.context["pickerState"] = picker if picker in ("open", "selected", "busy") else "closed"
+        if any(old.get(key) != page.context.get(key) for key in ("documentVersion","mode","moduleName","activeSide")):
+            self.emit_page(page, "context")
 
     def poll(self,b,p):
         lane = b.get("lane")

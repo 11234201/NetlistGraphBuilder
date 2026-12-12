@@ -348,6 +348,7 @@ proc ::ngb::SelectionFailure {stateFile message options {reconnect 1}} {
         catch {fileevent $channel readable {}}
         catch {close $channel}
         dict unset stream channel
+        dict unset stream reader
     }
     if {$reconnect} {dict set stream timer [after 1000 [list ::ngb::OpenSelection $stateFile]]}
     dict set selectionStreams $stateFile $stream
@@ -355,6 +356,7 @@ proc ::ngb::SelectionFailure {stateFile message options {reconnect 1}} {
 
 proc ::ngb::OpenSelection {stateFile} {
     variable selectionStreams
+    variable serial
     if {![dict exists $selectionStreams $stateFile]} {return}
     set stream [dict get $selectionStreams $stateFile]
     if {[dict exists $stream timer]} {dict unset stream timer}
@@ -363,6 +365,7 @@ proc ::ngb::OpenSelection {stateFile} {
         set channel [socket -async 127.0.0.1 [dict get $stream port]]
         fconfigure $channel -blocking 0 -buffering line -encoding utf-8 -translation {auto crlf}
         dict set stream channel $channel
+        dict set stream reader [incr serial]
         dict set stream headers 1
         dict set stream headerBytes 0
         dict set stream httpStatus {}
@@ -371,7 +374,7 @@ proc ::ngb::OpenSelection {stateFile} {
         dict set stream event {}
         dict set stream id {}
         dict set selectionStreams $stateFile $stream
-        fileevent $channel readable [list ::ngb::ReadSelection $stateFile $channel]
+        fileevent $channel readable [list ::ngb::ReadSelection $stateFile $channel [dict get $stream reader]]
         puts $channel "GET /api/workbench/events?topics=selection,revision,page,job HTTP/1.1"
         puts $channel "Host: 127.0.0.1:[dict get $stream port]"
         puts $channel "Authorization: Bearer [dict get $stream token]"
@@ -383,10 +386,16 @@ proc ::ngb::OpenSelection {stateFile} {
     } message options]} {SelectionFailure $stateFile "Could not connect to selection event stream" $options}
 }
 
-proc ::ngb::ReadSelection {stateFile channel} {
+proc ::ngb::SelectionReaderCurrent {stateFile reader} {
+    variable selectionStreams
+    return [expr {[dict exists $selectionStreams $stateFile reader] &&
+                  [dict get $selectionStreams $stateFile reader] eq $reader}]
+}
+
+proc ::ngb::ReadSelection {stateFile channel reader} {
     variable selectionStreams
     variable selectionErrors
-    if {![dict exists $selectionStreams $stateFile channel] || [dict get $selectionStreams $stateFile channel] ne $channel} {return}
+    if {![SelectionReaderCurrent $stateFile $reader]} {return}
     if {[catch {
         for {set lineCount 0} {$lineCount < 64 && [gets $channel line] >= 0} {incr lineCount} {
             if {[string bytelength $line] > 32768} {error "Event stream line exceeds budget"}
@@ -438,10 +447,16 @@ proc ::ngb::ReadSelection {stateFile channel} {
                 }
                 dict set selectionStreams $stateFile lastId $eventId
                 if {[dict exists $stream callbacks $topic]} {
-                    if {[catch {uplevel #0 [linsert [dict get $stream callbacks $topic] end $event]} callbackMessage callbackOptions]} {
+                    set callback [dict get $stream callbacks $topic]
+                    set failed [catch {uplevel #0 [linsert $callback end $event]} callbackMessage callbackOptions]
+                    # The callback may have closed and replaced this subscription.
+                    # A retired reader must never diagnose or close the new one.
+                    if {![SelectionReaderCurrent $stateFile $reader]} {return}
+                    if {![dict exists $selectionStreams $stateFile callbacks $topic] ||
+                        [dict get $selectionStreams $stateFile callbacks $topic] ne $callback} {continue}
+                    if {$failed} {
                         SelectionDiagnostic $stateFile events.callback-failed $callbackMessage $callbackOptions
                     } elseif {[dict exists $selectionErrors $stateFile]} {dict unset selectionErrors $stateFile}
-                    if {![dict exists $selectionStreams $stateFile channel] || [dict get $selectionStreams $stateFile channel] ne $channel} {return}
                 }
             } elseif {[string match {data:*} $line]} {
                 set data [string range $line 5 end]
@@ -456,7 +471,9 @@ proc ::ngb::ReadSelection {stateFile channel} {
             }
         }
         if {[eof $channel]} {error "Selection event stream disconnected"}
-    } message options]} {SelectionFailure $stateFile $message $options}
+    } message options] && [SelectionReaderCurrent $stateFile $reader]} {
+        SelectionFailure $stateFile $message $options
+    }
 }
 
 proc ::ngb::OnSelection {stateFile callback} {return [Subscribe $stateFile selection $callback]}
@@ -679,6 +696,7 @@ proc ::ngb::WaitJob {requestId {timeoutMs 60000} {stateFile {}}} {
     variable serial
     variable pending
     if {$stateFile eq ""} {set stateFile [CurrentState]}
+    set stateFile [file normalize $stateFile]
     if {![string is integer -strict $timeoutMs] || $timeoutMs < 1} {FastError INVALID_ARGUMENT "Expected positive timeout"}
     if {![dict exists $sessions $stateFile]} {return [Cmd $stateFile --timeout $timeoutMs job wait $requestId]}
     set deadline [expr {[clock milliseconds]+$timeoutMs}]
@@ -686,6 +704,8 @@ proc ::ngb::WaitJob {requestId {timeoutMs 60000} {stateFile {}}} {
     while {[set left [expr {$deadline-[clock milliseconds]}]] > 0} {
         set receipt [FastRequest $stateFile $query [expr {min($left,5000)}] $requestId]
         if {[dict get $receipt status] in {committed partial}} {return $receipt}
+        set left [expr {$deadline-[clock milliseconds]}]
+        if {$left <= 0} {break}
         set ticket [incr serial]
         after [expr {min($left,25)}] [list set ::ngb::pending($ticket) 1]
         vwait ::ngb::pending($ticket)
@@ -718,7 +738,9 @@ proc ::ngb::Navigate {command args} {
     if {$deferred} {lappend command --deferred}
     set receipt [FastCmd [CurrentState] {*}$command]
     if {!$wait} {return [dict get $receipt requestId]}
-    if {$deferred} {return [WaitJob [dict get $receipt requestId]]}
+    if {$deferred && [dict get $receipt status] ni {committed partial}} {
+        return [WaitJob [dict get $receipt requestId]]
+    }
     return $receipt
 }
 
@@ -802,9 +824,21 @@ proc ::ngb::gui_get_selection {args} {
             }
         }
     } else {
-        set reply [FastCmd [CurrentState] selection get --json]
+        variable sessions
+        set state [CurrentState]
+        set reply [FastCmd $state selection get --json]
+        if {[catch {
+            set selection [dict get $reply result selection]
+            if {$selection ne ""} {
+                dict get $selection kind
+                dict get $selection name
+            }
+        }]} {
+            set operation [expr {[dict exists $sessions $state] ? "shell.fast-cmd" : "shell.cmd"}]
+            return -code error -errorcode {NGB INVALID_RECEIPT} -ngbdetails [dict create operation $operation \
+                code INVALID_RECEIPT error [dict create message "Invalid selection receipt"]] "Invalid selection receipt"
+        }
         if {$raw} {return $reply}
-        set selection [dict get $reply result selection]
     }
     if {$selection eq ""} {return {}}
     set kind [dict get $selection kind]

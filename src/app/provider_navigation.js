@@ -58,9 +58,12 @@ export async function resolveProviderNavigation(module, options) {
   if (!occurrencePath || options.moduleName || target?.moduleName || target?.unitId ||
       samePath(occurrencePath, options.currentOccurrence || [])) return providerNavigation(module, options);
   const rootModuleName = options.rootModuleName || source.lazy.root;
-  const owner = occurrencePath.length ? await resolveProviderOccurrence({ source, rootModuleName, occurrencePath,
-    signal, context: { commandRequestId, deferred }, wasReported: wasProviderRequestReported }) : rootModuleName;
-  return providerNavigation(module, { ...options, owner });
+  const lookup = occurrencePath.length ? options.beginLookup?.() : null;
+  try {
+    const owner = occurrencePath.length ? await resolveProviderOccurrence({ source, rootModuleName, occurrencePath,
+      signal, context: { commandRequestId, deferred }, wasReported: wasProviderRequestReported }) : rootModuleName;
+    return providerNavigation(module, { ...options, owner });
+  } finally { lookup?.finish(); }
 }
 
 export function providerNavigation(module, options) {

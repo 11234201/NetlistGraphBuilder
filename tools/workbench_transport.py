@@ -94,10 +94,12 @@ def handle_post(handler, admin=False):
         if isinstance(message,dict):
             data["requestId"] = message.get("id")
             data["page"] = message.get("page")
-            if shell or message.get("op") == "context-update":
+            invalid_message = detail["code"] == "INVALID_ARGUMENT" and message.get("op") in ("poll","grant","ack")
+            if shell or message.get("op") == "context-update" or invalid_message:
+                operation = "shell.fast-cmd" if shell else message["op"] if invalid_message else "workbench.context"
                 try:
                     handler.server.log.write("error","workbench.request_failed","Workbench request failed",error=exc,
-                                             operation="shell.fast-cmd" if shell else "workbench.context",
+                                             operation=operation,
                                              code=detail["code"],page=message.get("page"),requestId=message.get("id"))
                 except Exception:
                     pass  # Keep the original error.

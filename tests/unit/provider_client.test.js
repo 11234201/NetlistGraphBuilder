@@ -336,6 +336,45 @@ test("declared and streamed response byte budgets cancel the body without alloca
   }
 });
 
+test("the negotiated response budget limits declared and streamed bytes independently per client", async () => {
+  for (const declared of [true, false]) {
+    const h = harness(request => {
+      if (request.method === "provider.getCapabilities") return response(request, {
+        protocol: "ngb-provider/1.0", protocolVersion: "1.0", providerName: "bounded", capabilities: ["moduleGraph"],
+        readOnly: true, limits: { maxDepth: 64, maxNodes: 10, maxResponseBytes: 512 }
+      });
+      const body = response(request, { ...emptyModule(), displayName: "电".repeat(200) });
+      if (declared) body.headers.set("content-length", "1024");
+      return body;
+    });
+    const params = { designId: "chip", revision: 7, moduleName: "top", occurrencePath: [], includeLeafCells: true };
+    await h.client.request("provider.getCapabilities", {});
+    await assert.rejects(h.client.request("design.getModuleGraph", params, { context: { operation: "provider.hydrate" } }),
+      error => error instanceof ProviderDtoError && error === h.logs[0].details.error);
+    assert.equal(h.logs.length, 1);
+    assert.equal(h.logs[0].details.code, "provider.budget-exceeded");
+    assert.equal(h.logs[0].details.operation, "provider.hydrate");
+    assert.doesNotMatch(h.model.toJsonLines(), /电/);
+    const other = harness(request => response(request, { ...emptyModule(), displayName: "电".repeat(200) }));
+    assert.equal((await other.client.request("design.getModuleGraph", params)).displayName.length, 200);
+  }
+});
+
+test("wrong search scope or a stalled cursor is a contract error, not a budget overrun", async () => {
+  const hit = { canonicalId: "u", displayName: "u", escaped: false, kind: "cell", signalSpan: null,
+    moduleName: "child", occurrencePath: ["u0"] };
+  for (const params of [{ kinds: ["net"] }, { occurrencePath: ["other"] }, { cursor: "again" }]) {
+    const h = harness(request => response(request, { designId: "chip", sourceRevision: 7, items: [hit],
+      truncated: true, nextCursor: "again" }));
+    await assert.rejects(h.client.request("design.searchObjects", { designId: "chip", revision: 7, query: "private",
+      requestId: "s1", limit: 1, cursor: null, ...params }, { context: { operation: "provider.search" } }), ProviderDtoError);
+    assert.equal(h.logs.length, 1);
+    assert.equal(h.logs[0].details.code, "provider.invalid-dto");
+    assert.equal(h.logs[0].details.operation, "provider.search");
+    assert.doesNotMatch(h.model.toJsonLines(), /private|again/);
+  }
+});
+
 test("a failed diagnostic sink never masks the original request failure", async () => {
   const original = new Error("offline");
   const h = harness(() => { throw original; }, { logProcess() { throw new Error("Log sink unavailable"); } });

@@ -159,6 +159,9 @@ export function createBroker({files, log}) {
   }
   function finish(j, status, result, error, context = j.scope) {
     if (pendingIntent === j) pendingIntent = null;
+    const interrupt = j.interruptId && jobs.get(j.interruptId);
+    if (interrupt?.internal && ["queued","delivered"].includes(interrupt.phase))
+      finish(interrupt, "cancelled", null, {code:"CANCELLED", message:"Navigation already finished"});
     closeSources(j);
     j.phase = status;
     notifyPage(j.page);
@@ -187,11 +190,17 @@ export function createBroker({files, log}) {
     // Executing work owns its terminal receipt. Send exactly one normal interrupt,
     // even if more replacements arrive before that work acknowledges cancellation.
     const id = randomUUID();
+    job.interruptId = id;
     jobs.set(id, {id, page:job.page, phase:"queued", internal:true, interrupt:true, documentVersion:0,
       payload:payload(id, "activity cancel", [job.id], {supersededBy:replacement.id}, [])});
     notifyPage(job.page);
   }
-  function updateContext(p, value) {
+  function updateContext(p, value, requireVersion = false) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw failure("INVALID_ARGUMENT", "Expected a document context");
+    if ((requireVersion || Object.hasOwn(value,"documentVersion")) &&
+        (!Number.isSafeInteger(value.documentVersion) || value.documentVersion < 0))
+      throw failure("INVALID_ARGUMENT", "Expected a document version");
     const previous = p.context;
     p.context = pageContext(value, previous);
     if (["documentVersion","mode","moduleName","activeSide"].some(field => previous[field] !== p.context[field]))
@@ -575,9 +584,7 @@ export function createBroker({files, log}) {
     if (b.op === "pulse")
       return {};
     if (b.op === "context-update") {
-      if (!Number.isSafeInteger(b.context?.documentVersion) || b.context.documentVersion < 0)
-        throw failure("INVALID_ARGUMENT", "Expected a document version");
-      updateContext(p, b.context);
+      updateContext(p, b.context, true);
       return {};
     }
     if (b.op === "events-status") return {eventsSubscribed:events.subscribed()};
@@ -600,7 +607,7 @@ export function createBroker({files, log}) {
       return command(b, p);
     }
     if (b.op === "poll") {
-      if (b.context) updateContext(p, b.context);
+      if (b.context !== undefined) updateContext(p, b.context);
       const lane = b.lane || "";
       if (!["","work","cancel"].includes(lane)) throw failure("INVALID_ARGUMENT","Invalid poll lane");
       const eventsChanged = (p.eventVersions.get(lane) || 0) !== eventsVersion;
@@ -674,7 +681,7 @@ export function createBroker({files, log}) {
     }
     if (b.op === "grant") {
       if (j.phase !== "delivered") return {granted:j.phase === "executing"};
-      if (b.context) updateContext(p, b.context);
+      if (b.context !== undefined) updateContext(p, b.context);
       if (!checkDocument(j, p.context)) return {granted:false};
       if (j.payload.currentContext) {
         j.scope = p.context;
@@ -688,7 +695,9 @@ export function createBroker({files, log}) {
     if (b.op === "ack" && j.phase === "writing")
       return j.write;
     if (b.op === "ack" && j.phase === "executing") {
-      if (b.context) updateContext(p, b.context);
+      if (Object.hasOwn(b,"error") && (typeof b.error?.code !== "string" || !b.error.code))
+        throw failure("INVALID_ARGUMENT", "Expected a command error code");
+      if (b.context !== undefined) updateContext(p, b.context);
       const context = p.context;
       if (!b.error && j.output) {
         j.phase = "writing";

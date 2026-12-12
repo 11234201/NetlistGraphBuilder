@@ -96,3 +96,28 @@ Linux 真实 Yosys 测试 `large_yosys_final.log` 在 2 秒持锁期间只记一
 - 为定位帧延迟，在独立进程中用 Chrome CPU Profiler 仅采样真实 Yosys 测试的手势区间。2,208 毫秒内观察到 12 次平移、7 次缩放。按样本间隔累计，Canvas 绘制回调约 278 毫秒，包含视口查询约 114 毫秒、概览布线约 107 毫秒。记录只保留按函数聚合的采样结果，见 `yosys_profile.log`。此次带采样开销的运行帧间隔 P95 为 66 毫秒，仍未达标。采样无法区分浏览器内部、合成和操作系统调度开销，不能直接把每帧耗时归给其中一个函数。
 - 发布检查要求 Python 投影套件至少通过 16 项，补测缺少两秒持锁边界检查的旧报告会被拒绝。`release_counts.log` 记录了 16/16 项 Python 实测和 9/9 项发布检查单测。
 - `npm test` 在 `unit_final.log` 中仅有时序标注计时失败（1,000 单元、5,000 时序点，518 毫秒，要求低于 500 毫秒）。按原门槛全量重跑，`unit_confirm.log` 中 3,851 通过、0 失败，仅跳过 1 项 Darwin 专用的 lsof 检查。两次记录均保留。
+
+## 2026-12-13 对 3e1197ce 的两轮复检
+
+本节只记录该提交之后的改动。下文日志位于 mfs-remote 的 `/home/wzh/my_code/netlistGraphBuilder/large_shell_1m_1212/integrated/dc_runs/check/review_3e1197ce/`。浏览器测试仍使用原门槛。
+
+### 首轮复现与修复
+
+- 目录查询在渲染前即可由对应的远程活动取消。查询返回时重新核对活动文档、版本、模块与实例路径，保留转义名，拒绝来源冲突的引用。新增四例在 `nav_before.log` 全部失败，修复后 `nav_after.log` 的 78 项全部通过。
+- 实时来源按握手约定限制响应字节数。安装同版本快照失败时保留旧连接。搜索返回其他种类或实例路径时记录作用域错误，并区分超出预算的情况。
+- Node、Python 和 Native 在原命令完成后清理尚未批准的内部取消命令。Native 断连回执保留命令执行版本。修复 Python 超时误分类、异常选区回执和重复等待，以及 Tcl 相对路径误用命令行的问题。
+
+### 第二轮竞态与错误处理
+
+- 浏览器等待执行授权期间即可收到取代请求。延迟回包和丢包重试都只执行最新导航。两例在 `grant_before.log` 均失败，修复后 `grant_after.log` 记录 157 项单测、11 项客户端测试通过。
+- 关闭搜索或翻页时清空旧键盘目标。保护原始搜索异常，避免排队中的视图通知取消同范围的显式时序刷新。Compare 一侧标记时序过期失败时仍处理另一侧。Tcl 和 Python 的旧事件订阅回调不能干扰新连接。
+- 三端在修改页面或回执前拒绝无效消息并记录一次原始错误，事件摘要过滤不合法的错误码。`integrated_audit.log` 的 63 项断言通过，但 `counts.log` 多出一次 Native 断连警告。测试收尾现等到两个订阅均收到页面离开事件才关闭，并逐条核对重放与实时事件。保留断连诊断，未放宽计数。
+
+### 集成结果
+
+- `release_live.log` 和 `client_browser.log` 覆盖 Live Provider 的 10 个浏览器阶段、日志详情与 JSONL、客户端核心 API 和工作台回归。`build_protocol.log` 中 Tcl 事件 4/4、三端选区 3/3 及 Tcl 浏览器流程通过。另在同级独立副本 `broker/dc_runs/round4_ctest.log` 验证 Native 两项测试。
+- Windows 离线验证包使用 `-SkipTests -PackageSuffix shell-review4-final` 单独打包，含 ELK 许可证，SHA-256 为 `5b4d0cf2f6bf02280c6d7785e37ee63f6635fec70f2237351272fa7eb3aba431`。四组动态场景通过。10,006 节点画布提交最慢 4.17 毫秒，局部首帧 P95 为 159.77 毫秒，手势帧间隔 P95 为 6.30 毫秒，阻塞 0 毫秒，选区回传 P95 为 89.95 毫秒。记录见 `windows/dc_runs/win_check/review4-final_suite.log`。
+- `final_rebuilt.log` 确认重新编译了 Native 入口，6 项索引测试与两份真实网表均通过。bp_quad（57KSTn）和 netcard（IJT3eh）配对至局部锥为 643.23 和 923.10 毫秒，最慢提交为 27.78 和 15.28 毫秒。
+- Linux 真实 Yosys 测试 `yosys.log`（jbzTG0）仍未通过。3,547 节点画布保留，忙态只报告一次，版本 6 可刷新到 7。手势帧间隔 P95 为 91 毫秒，超过 20 毫秒，总阻塞 286 毫秒。S4 尚未验收。本次未调整静态图布局和路由，未重跑 mapped 矩阵或整套发布验收。
+- 收尾修复后，`replay_audit_1.log` 和 `replay_audit_2.log` 连续两轮三端协议 63/63，分别用发布检查的 `collectDiagnostics` 和 `diagnosticMismatch` 复查，两个 `_counts.log` 各 56 项完全匹配。架构扫描 607 个模块、1,729 条依赖，无未解析引用、越层或循环。
+- 首遍 `npm test` 仅时序标注计时超限，1,000 单元和 5,000 时序点耗时 514 毫秒，目标低于 500 毫秒（`unit.log`）。原门槛全量重跑 3,864 通过、0 失败，跳过 1 项 Darwin 专用检查（`unit_confirm.log`）。

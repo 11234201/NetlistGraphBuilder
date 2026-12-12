@@ -109,9 +109,10 @@ function hostFailures(id, scope, add) {
   const protocol = id === "remote_protocol";
   const errors = protocol ? {
     // The shell lane additionally rejects 4 bad clients, 4 non-shell commands,
-    // 2 private receipt reads, 3 invalid combinations, a forged event and a bad context.
+    // 2 private receipt reads, 3 invalid combinations, a forged event, a bad
+    // context update, and malformed poll, grant and ack messages.
     ACCESS_DENIED:20, EACCES:2, EEXIST:1, EFBIG:1, ENOENT:1, FILE_CHANGED:2, FILE_LIMIT:2,
-    INVALID_ARGUMENT:6, INVALID_SIDE:1, NAME_CONFLICT:1, PAGE_REQUIRED:1, PAGE_UNAVAILABLE:1,
+    INVALID_ARGUMENT:9, INVALID_SIDE:1, NAME_CONFLICT:1, PAGE_REQUIRED:1, PAGE_UNAVAILABLE:1,
     STALE_DOCUMENT:6, UNKNOWN_REQUEST:1, REQUEST_LIMIT:1, PAGE_NOT_CONNECTED:1
   } : { ACCESS_DENIED:1, UNAUTHORIZED:2, INVALID_ARGUMENT:3 };
   for (const [code, count] of Object.entries(errors)) {
@@ -119,7 +120,7 @@ function hostFailures(id, scope, add) {
     add("backend", scope, warning ? "warning" : "error", code, count);
   }
   if (scope === "node" || scope === "npm") return;
-  const responses = protocol ? {400:scope === "elf" ? 33 : 22, 403:19} : {400:3, 401:2, 403:1};
+  const responses = protocol ? {400:scope === "elf" ? 36 : 25, 403:19} : {400:3, 401:2, 403:1};
   for (const [status, count] of Object.entries(responses)) add("backend", scope, "warning", "http." + status, count);
 }
 

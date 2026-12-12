@@ -106,7 +106,7 @@ test("superseded configuration response and page disposal cannot install or diag
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
-function sourceHarness() {
+function sourceHarness({ installSource } = {}) {
   const listeners = new Set(), requests = createImportRequests();
   const previous = { name: "ordinary", cells: [], ports: [], nets: [], assigns: [] };
   const state = { document: { documentId: "ordinary-file", sourceRevision: 1, model: { modules: [previous] } },
@@ -131,7 +131,8 @@ function sourceHarness() {
     return Response.json({ jsonrpc: "2.0", id: body.id, result });
   } };
   h.input = createLiveProviderInput({ windowTarget: w, token: "browser-pair", importRequests: requests,
-    providerPort: h.facade.providerPort, context: h.facade.readNetlist,
+    providerPort: installSource ? { ...h.facade.providerPort, installSource: value =>
+      installSource(value, h.facade.providerPort.installSource) } : h.facade.providerPort, context: h.facade.readNetlist,
     async loadText(text, options) {
       h.installed.push({ text, options });
       state.document = options.preparedDocument; state.design = state.document.model;
@@ -213,6 +214,34 @@ test("same-revision live refresh reuses installed IR and old disposers cannot er
   assert.deepEqual(await source.client.request("design.getInfo", {}), info);
   await assert.rejects(oldSource.client.request("design.getInfo", {}), { code: "CANCELLED" });
   assert.deepEqual(h.logs, []);
+});
+
+test("a rejected same-revision source installation leaves the previous module lease usable and allows retry", async t => {
+  let reject = false;
+  const original = new Error("mount unavailable");
+  const h = sourceHarness({ installSource(value, install) {
+    if (reject) throw original;
+    return install(value);
+  } });
+  t.after(() => h.input.dispose());
+  await h.input.start();
+  const module = h.state.currentModule, previous = getProviderModuleSource(module), tree = h.facade.readHierarchy();
+  reject = true;
+  await h.input.start(true);
+  assert.equal(h.logs.length, 1);
+  assert.equal(h.logs[0][3].error, original);
+  assert.equal(h.logs[0][3].operation, "provider.import");
+  assert.equal(previous.signal.aborted, false);
+  assert.equal(previous.isCurrent(), true);
+  assert.equal(h.facade.readHierarchy(), tree);
+  assert.equal(getProviderModuleSource(module), previous);
+  assert.deepEqual(await previous.client.request("design.getInfo", {}), info);
+  assert.equal(h.listenerCount(), 2);
+  reject = false;
+  await h.input.start(true);
+  assert.equal(previous.signal.aborted, true);
+  assert.ok(getProviderModuleSource(module).isCurrent());
+  assert.equal(h.listenerCount(), 2);
 });
 
 test("ordinary source replacement and whole input disposal cancel active and late refresh queries without reinstalling old IR", async t => {

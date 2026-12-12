@@ -320,6 +320,66 @@ test("expired page retires both lanes and subscriptions once without leaving a r
   assert.ok(details.error.stack);
 });
 
+for (const lost of [false, true]) test("supersede can overtake a " + (lost ? "lost" : "delayed") + " grant without running old navigation", async () => {
+  const calls = [], receipts = [], logs = [];
+  let started, complete, grants = 0, delivered = false;
+  const granting = new Promise(resolve => { started = resolve; });
+  const interrupted = new Promise(resolve => { complete = resolve; });
+  const response = body => ({ ok: true, json: async () => body });
+  const work = ["first", "replacement"].map(id => ({
+    id, name: "focus replace", args: [id], opts: { supersede: true }, currentContext: true
+  }));
+  const windowTarget = {
+    sessionStorage: { getItem: () => null, setItem() {} }, location: { hash: "#ngb=token" },
+    history: { replaceState() {} }, performance: { getEntriesByType: () => [] },
+    setTimeout: queueMicrotask, setInterval: () => 0, clearInterval() {}, addEventListener() {},
+    async fetch(_url, { body, signal }) {
+      const row = JSON.parse(body);
+      if (row.op === "join") return response({ page: "p1", connection: "c", cancelLane: true });
+      if (row.op === "leave") return response({});
+      if (row.op === "poll") {
+        if (row.lane === "work") return response(work.length ? { job: work.shift() } : { stopping: true });
+        if (delivered) return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+        await granting;
+        delivered = true;
+        return response({ job: { id: "stop", name: "activity cancel", args: ["first"], opts: { supersededBy: "replacement" } } });
+      }
+      if (row.op === "grant") {
+        if (row.id === "first" && ++grants === 1) {
+          started();
+          await interrupted;
+          if (lost) throw Error("grant response lost");
+        }
+        return response({ granted: true });
+      }
+      if (row.op === "ack") {
+        receipts.push(row);
+        if (row.id === "stop") complete();
+        return response({});
+      }
+      throw Error("Unexpected request " + row.op);
+    }
+  };
+  const element = { append() {}, setAttribute() {}, addEventListener() {}, querySelector: () => element };
+  const document = { body: element, createElement: () => element, getElementById: () => element };
+  await bindRemoteWorkbench({ document, windowTarget, domainWorkbench: { context: () => ({}) },
+    readNetlist: () => ({ mode: "Single", documentId: "doc1", moduleName: "top" }),
+    navigation(job) { calls.push(job.id); return job.id; },
+    logProcess(...args) { logs.push(args); if (args[0] === "debug") throw Error("log sink"); }, setStatus() {} });
+  assert.deepEqual(calls, ["replacement"]);
+  assert.equal(grants, lost ? 2 : 1);
+  assert.deepEqual(receipts.map(row => row.id), ["stop", "first", "replacement"]);
+  assert.deepEqual(receipts[0].result, { requestId: "first", cancelled: true });
+  assert.equal(receipts[1].error.code, "CANCELLED");
+  assert.equal(receipts[1].error.details.supersededBy, "replacement");
+  assert.equal(receipts[2].result, "replacement");
+  assert.deepEqual(logs.filter(([level]) => level === "debug").map(row => [row[3].requestId, row[3].supersededBy]),
+    [["first", "replacement"]]);
+  assert.equal(logs.filter(([level]) => level === "error").length, lost ? 1 : 0);
+});
+
 test("both poll lanes stop on launcher shutdown, while real transport failures retain the original error", async () => {
   const failure = new Error("transport lost"), logs = [], polls = [], handlers = new Map();
   let leaves = 0;
