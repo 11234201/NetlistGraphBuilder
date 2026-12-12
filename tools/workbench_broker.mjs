@@ -10,6 +10,8 @@ const definitions = new Map(catalogue.commands.map(row => [row.name, row]));
 const inputCommands = new Set(catalogue.commands.filter(row => row.inputStart !== undefined).map(row => row.name));
 export const optionValueCount = arg => arg.startsWith("--") && Object.hasOwn(catalogue.optionArity,arg.slice(2)) ? catalogue.optionArity[arg.slice(2)] : 0;
 const globalOptions = new Set(["page","side","request-id","timeout","async","json"]);
+const navigation = (row, opts) => row.supersedeable &&
+    (row.name !== "path apply" || Boolean(opts.from || opts.to || opts.through));
 
 export function parseCommand(argv) {
   if (!Array.isArray(argv) || argv.length > 150 || argv.some(value => typeof value !== "string"))
@@ -41,8 +43,15 @@ export function parseCommand(argv) {
   if (opts.side && !def.compareSide && !(name === "commands" && opts.available))
     throw failure("INVALID_SIDE", "This command does not target a Compare side");
   const invalid = () => { throw failure("INVALID_ARGUMENT", def.syntax); };
+  if (name === "path apply" && opts.local && opts["cross-hierarchy"]) invalid();
+  if (opts.deferred || opts.supersede) {
+    if (!navigation(def, opts)) invalid();
+    if (argv.reduce((size, arg) => size + Buffer.byteLength(arg), 0) > catalogue.navigation.maxBytes)
+      throw failure("REQUEST_LIMIT", "Navigation request too large");
+    if (opts.deferred) opts.async = true;
+  }
   for (const key of Object.keys(opts))
-    if (!globalOptions.has(key) && !def.options?.includes(key)) invalid();
+    if (!globalOptions.has(key) && !["supersede","deferred"].includes(key) && !def.options?.includes(key)) invalid();
   if (opts.timeout && !/^[1-9]\d{0,7}$/.test(opts.timeout) ||
       opts["page-number"] && !/^[1-9]\d{0,6}$/.test(opts["page-number"])) invalid();
   if (opts.view && !["logic","standard","search-first"].includes(opts.view) ||
@@ -74,7 +83,7 @@ export function errorInfo(error) {
 export function createBroker({files, log}) {
   const pair = randomUUID(), pages = new Map(), jobs = new Map(), expired = new Set();
   let serial = 0, waiting = 0, stopping = false, eventsVersion = 0;
-  let onLeave;
+  let onLeave, pendingIntent;
   const events = createWorkbenchEvents({token:pair, log, onChange() {
     eventsVersion++;
     for (const page of pages.values()) notifyPage(page);
@@ -103,7 +112,7 @@ export function createBroker({files, log}) {
     }
   }
   function notifyPage(page) {
-    for (const wake of page.waiters?.values() || []) wake();
+    for (const wake of page?.waiters?.values() || []) wake();
   }
   function waitForWork(page, lane, ms) {
     page.waiters ??= new Map();
@@ -116,6 +125,7 @@ export function createBroker({files, log}) {
     });
   }
   function disconnect(p) {
+    if (p.online) emitPage(p, "disconnected");
     notifyPage(p);
     p.online = false;
     onLeave?.(p);
@@ -136,7 +146,19 @@ export function createBroker({files, log}) {
     }
     j.sources?.clear();
   }
-  function finish(j, status, result, error, context = j.page.context) {
+  function emitPage(p, action) {
+    const {documentVersion = 0, mode, moduleName, activeSide} = p.context;
+    events.control("page", action, p.id, {documentVersion, mode, moduleName, activeSide});
+  }
+  function emitJob(j, action) {
+    if (j.internal) return;
+    events.control("job", action, j.page?.id ?? null, {
+      requestId:j.id, documentVersion:j.documentVersion, side:j.side || null, status:j.phase,
+      ...(j.error && {error:{code:j.error.code}}), ...(j.supersededBy && {supersededBy:j.supersededBy})
+    });
+  }
+  function finish(j, status, result, error, context = j.scope) {
+    if (pendingIntent === j) pendingIntent = null;
     closeSources(j);
     j.phase = status;
     notifyPage(j.page);
@@ -146,9 +168,37 @@ export function createBroker({files, log}) {
     j.payload = null;
     j.documentVersion = context?.documentVersion ?? j.documentVersion;
     j.at = Date.now();
+    emitJob(j, status === "cancelled" ? "cancelled" : error ? "failed" : "completed");
+  }
+  function expireIntent() {
+    if (!pendingIntent || Date.now() - pendingIntent.at < catalogue.navigation.intentTtlMs) return;
+    const error = failure("STALE_DOCUMENT", "Deferred navigation expired");
+    try { log.write("warning", "workbench.intent_expired", error.message, {
+      error, operation:"workbench.intent", code:error.code, requestId:pendingIntent.id
+    }); } catch { /* Expiration must not depend on diagnostic delivery. */ }
+    finish(pendingIntent, "failed", null, errorInfo(error));
+  }
+  function supersede(job, replacement) {
+    job.supersededBy = replacement.id;
+    if (job.phase !== "executing") {
+      finish(job, "cancelled", null, {code:"CANCELLED", message:"Navigation superseded"});
+      return;
+    }
+    // Executing work owns its terminal receipt. Send exactly one normal interrupt,
+    // even if more replacements arrive before that work acknowledges cancellation.
+    const id = randomUUID();
+    jobs.set(id, {id, page:job.page, phase:"queued", internal:true, interrupt:true, documentVersion:0,
+      payload:payload(id, "activity cancel", [job.id], {supersededBy:replacement.id}, [])});
+    notifyPage(job.page);
+  }
+  function updateContext(p, value) {
+    const previous = p.context;
+    p.context = pageContext(value, previous);
+    if (["documentVersion","mode","moduleName","activeSide"].some(field => previous[field] !== p.context[field]))
+      emitPage(p, "context");
   }
   function pageContext(context, previous) {
-    if (previous?.documentVersion > context.documentVersion) return previous;
+    if (previous?.documentVersion > (context.documentVersion ?? 0)) return previous;
     const {source,mode,documentVersion,moduleName,occurrence,pair,graphId,activeSide,documentId} = context;
     return {source,mode,documentVersion,moduleName,occurrence,pair,graphId,activeSide,documentId,
       pickerState:["open","selected","busy"].includes(context.pickerState) ? context.pickerState : "closed"};
@@ -157,10 +207,11 @@ export function createBroker({files, log}) {
     if (!context?.documentVersion || !job.documentVersion || context.documentVersion === job.documentVersion)
       return true;
     const name = job.payload.name;
-    if (["design info", "module list", "search find", "timing show"].includes(name))
+    if (job.payload.currentContext)
       return true;
     const error = failure("STALE_DOCUMENT", "Target document changed before execution");
-    log.error("workbench.stale_document", error, failureScope(job,name,error));
+    try { log.error("workbench.stale_document", error, failureScope(job,name,error)); }
+    catch { /* A logging failure must not leave the stale job deliverable. */ }
     finish(job, "failed", null, errorInfo(error), job.scope);
     return false;
   }
@@ -277,7 +328,8 @@ export function createBroker({files, log}) {
     const options = {...opts};
     delete options.text;
     const row = definitions.get(name);
-    return {id, name, args, side:commandSide(row,args,opts), opts:options, files:inputs, output:!!row.output, modes:row.modes};
+    return {id, name, args, side:commandSide(row,args,opts), opts:options, files:inputs, output:!!row.output, modes:row.modes,
+      ...(row.currentContext || navigation(row,opts) ? {currentContext:true} : {})};
   }
   function changePage(name, args, opts) {
     if (name === "page rename") {
@@ -321,8 +373,10 @@ export function createBroker({files, log}) {
     jobs.set(id, job);
     return receipt(job);
   }
-  async function command(b, browserPage) {
+  async function command(b, browserPage, shell = false) {
     const {name, args, opts} = parseCommand(b.argv);
+    const row = definitions.get(name);
+    if (shell && !row.shell) throw failure("ACCESS_DENIED", "Command unavailable over HTTP");
     const cwd = browserPage ? files.defaultPath : resolve(b.cwd || ".");
     if (name === "commands" && opts.available) {
       const key = opts.page || b.page;
@@ -365,6 +419,7 @@ export function createBroker({files, log}) {
     }
     if (name.startsWith("job ")) {
       const j = lookup(args[0]);
+      if (shell && !j.shell) throw failure("ACCESS_DENIED", "Receipt unavailable over HTTP");
       if (name === "job cancel" && !j.finished) {
         if (["executing", "writing"].includes(j.phase))
           throw failure("ALREADY_EXECUTING", "Page has begun applying this command");
@@ -389,43 +444,57 @@ export function createBroker({files, log}) {
       return done(await files.list(path, opts.filter || "", Number(opts["page-number"] || 1), !!browserPage));
     }
     const id = opts["request-id"] || b.id || randomUUID();
+    if (typeof id !== "string" || Buffer.byteLength(id) > 1024)
+      throw failure("INVALID_ARGUMENT", "Invalid request ID");
     prune();
     if (expired.has(id))
       throw failure("REQUEST_EXPIRED", "The receipt retention period has ended");
     const previous = jobs.get(id);
     const selector = browserPage?.id || opts.page || b.page || "";
+    const untargeted = opts.deferred && !selector && !opts.side;
+    const buffer = untargeted && ![...pages.values()].some(active);
     // A retry refers to the originally resolved page, even after it goes offline or is renamed.
-    if (previous && (!previous.page || (selector !== previous.selector && selector !== previous.page.id &&
-        (!selector || selector !== previous.page.name))))
+    if (previous && ((shell && !previous.shell) || (selector !== previous.selector && selector !== previous.page?.id &&
+        (!selector || selector !== previous.page?.name))))
       throw failure("REQUEST_CONFLICT", "Request ID already used for another target");
-    const p = previous?.page || browserPage || pageFor(selector);
+    const p = previous ? previous.page : buffer ? null : browserPage || pageFor(selector);
     const semanticOptions =
         Object.entries(opts)
             .filter(([key]) => !["request-id", "timeout", "async", "json", "page"].includes(key))
             .sort(([a], [b]) => a.localeCompare(b));
     const fingerprint =
-        createHash("sha256").update(JSON.stringify([p.id, cwd, name, args, semanticOptions])).digest("hex");
+        createHash("sha256").update(JSON.stringify([untargeted ? null : p?.id, cwd, name, args, semanticOptions])).digest("hex");
     if (previous) {
       if (previous.key !== fingerprint)
         throw failure("REQUEST_CONFLICT", "Request ID already used with different arguments");
       return receipt(previous);
     }
-    if (jobs.size >= 2048 || [...jobs.values()].filter(j => !j.finished).length >= 64)
+    const replaced = buffer ? (pendingIntent ? [pendingIntent] : []) : !opts.supersede ? [] :
+      [...jobs.values()].filter(job => job.page === p && job.navigation && !job.finished &&
+        !job.supersededBy && job.side === opts.side);
+    const reserved = replaced.some(job => job.phase === "executing") ? 1 : 0;
+    if (jobs.size + reserved >= 2048 ||
+        [...jobs.values()].filter(j => !j.finished).length - replaced.length + 2 * reserved >= 64)
       throw failure("QUEUE_FULL", "Workbench queue is full");
     const j = {
       id,
       key: fingerprint,
       page: p,
-      connection: p.connection,
+      connection: p?.connection,
       selector,
-      scope:p.context,
+      scope:p?.context,
+      navigation:navigation(row, opts),
+      shell:row.shell,
       side: commandSide(definitions.get(name),args,opts),
       interrupt:definitions.get(name).interrupt,
       phase: "reading",
       at: Date.now(),
-      documentVersion: p.context.documentVersion || 0
+      documentVersion: p?.context.documentVersion || 0
     };
     jobs.set(id, j);
+    for (const old of replaced) supersede(old, j);
+    if (buffer) pendingIntent = j;
+    emitJob(j, "accepted");
     async function prepare() {
       try {
         const inputs =
@@ -454,18 +523,22 @@ export function createBroker({files, log}) {
       await prepare();
     return receipt(j);
   }
-  async function handle(b, admin) {
+  async function handle(b, admin, shell = false) {
     if (b?.version !== 1)
       throw failure("PROTOCOL_VERSION", "Expected protocol version 1");
-    if (stopping && (admin || !["poll", "leave"].includes(b.op)))
+    if (stopping && (admin || shell || !["poll", "leave"].includes(b.op)))
       throw failure("SERVER_STOPPING", "Workbench is stopping");
-    if (admin) {
+    expireIntent();
+    if (admin || shell) {
       if (b.op === "command") {
-        const response = await command(b);
+        const response = await command(b, null, shell);
         return {requestId: b.id || randomUUID(), side: null, documentVersion: 0, ...response};
       }
-      if (b.op === "status")
-        return receipt(lookup(b.id));
+      if (b.op === "status") {
+        const job = lookup(b.id);
+        if (shell && !job.shell) throw failure("ACCESS_DENIED", "Receipt unavailable over HTTP");
+        return receipt(job);
+      }
       throw failure("INVALID_ARGUMENT", "Unknown control operation");
     }
     if (b.op === "join") {
@@ -482,10 +555,16 @@ export function createBroker({files, log}) {
       Object.assign(
           p,
           {online: true, context:{}, connection: randomUUID(), seen: Date.now(), handles: new Map(), paths: new Map(), eventVersions:new Map()});
+      if (pendingIntent) {
+        Object.assign(pendingIntent, {page:p, connection:p.connection, scope:p.context});
+        pendingIntent = null;
+      }
+      emitPage(p, "connected");
       return {page:p.id, connection:p.connection, resume:p.resume, cancelLane:true, eventsSubscribed:events.subscribed()};
     }
     const p = pages.get(b.page);
     if (stopping && b.op === "poll" && p && p.connection === b.connection) return {stopping:true};
+    if (p?.online && !active(p)) disconnect(p);
     if (!p || !p.online || p.connection !== b.connection)
       throw failure("PAGE_UNAVAILABLE", "Page connection expired");
     p.seen = Date.now();
@@ -495,6 +574,12 @@ export function createBroker({files, log}) {
     }
     if (b.op === "pulse")
       return {};
+    if (b.op === "context-update") {
+      if (!Number.isSafeInteger(b.context?.documentVersion) || b.context.documentVersion < 0)
+        throw failure("INVALID_ARGUMENT", "Expected a document version");
+      updateContext(p, b.context);
+      return {};
+    }
     if (b.op === "events-status") return {eventsSubscribed:events.subscribed()};
     if (b.op === "events-publish") return events.publish(b.event, p.id);
     if (b.op === "list") {
@@ -515,7 +600,7 @@ export function createBroker({files, log}) {
       return command(b, p);
     }
     if (b.op === "poll") {
-      if (b.context) p.context = pageContext(b.context, p.context);
+      if (b.context) updateContext(p, b.context);
       const lane = b.lane || "";
       if (!["","work","cancel"].includes(lane)) throw failure("INVALID_ARGUMENT","Invalid poll lane");
       const eventsChanged = (p.eventVersions.get(lane) || 0) !== eventsVersion;
@@ -588,12 +673,13 @@ export function createBroker({files, log}) {
       return payload(j.id, c.name, c.args, c.opts, inputs);
     }
     if (b.op === "grant") {
-      if (j.phase === "executing")
-        return {granted: true};
-      if (b.context)
-        p.context = pageContext(b.context, p.context);
-      if (j.phase !== "delivered" || !checkDocument(j, p.context))
-        return {granted: false};
+      if (j.phase !== "delivered") return {granted:j.phase === "executing"};
+      if (b.context) updateContext(p, b.context);
+      if (!checkDocument(j, p.context)) return {granted:false};
+      if (j.payload.currentContext) {
+        j.scope = p.context;
+        j.documentVersion = p.context.documentVersion ?? 0;
+      }
       j.phase = "executing";
       return {granted: true};
     }
@@ -602,8 +688,7 @@ export function createBroker({files, log}) {
     if (b.op === "ack" && j.phase === "writing")
       return j.write;
     if (b.op === "ack" && j.phase === "executing") {
-      if (b.context)
-        p.context = pageContext(b.context, p.context);
+      if (b.context) updateContext(p, b.context);
       const context = p.context;
       if (!b.error && j.output) {
         j.phase = "writing";
@@ -626,6 +711,7 @@ export function createBroker({files, log}) {
     throw failure("INVALID_STATE", "Unexpected page operation");
   }
   const sweep = setInterval(() => {
+    expireIntent();
     for (const p of pages.values())
       if (p.online && !active(p))
         disconnect(p);

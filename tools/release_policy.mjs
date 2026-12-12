@@ -13,7 +13,7 @@ export const workflowLanes = {
 };
 export const selectionHosts = ["node", "python", "native"];
 export const pythonSuites = {
-  test_dto_aliases: 4, test_identity_selection: 12, test_trace_projection: 15,
+  test_dto_aliases: 4, test_identity_selection: 12, test_trace_projection: 16,
   test_snapshot_extension: 10, yosys_qa_helpers_e2e: 9
 };
 export const browserSuites = {
@@ -22,7 +22,7 @@ export const browserSuites = {
 };
 const dynamicChecks = {
   ...pythonSuites, ...browserSuites, live_provider: 9, native_events: 1, selection_events: 3,
-  selection_events_tcl_e2e: 4, selection_browser: 3, remote_protocol: 60
+  selection_events_tcl_e2e: 4, selection_browser: 3, remote_protocol: 63
 };
 // The last fully verified Linux baseline. Check the discovered files as well
 // so additions to one file cannot compensate for a missing suite.

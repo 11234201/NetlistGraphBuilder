@@ -247,7 +247,9 @@ test("passing process exit codes cannot mask missing workflows, Canvas, stale ti
     checks => { checks.yosys_qa_read_selection.recovered = false; },
     checks => { checks.yosys_qa_history_pages.pages = false; },
     checks => { checks.live_provider.staleTiming = false; },
-    checks => { checks.remote_protocol.passed = 1; },
+    checks => { checks.test_trace_projection.passed = 15; }, // Missing the owner pass hold budget check.
+    checks => { checks.remote_protocol.passed = 60; }, // Missing all three deferred-navigation scenarios.
+    checks => { delete checks.remote_protocol.diagnostics["backend/elf/error/PAGE_NOT_CONNECTED"]; },
     checks => { checks.mapped.hardInvariants = false; },
     checks => { checks.mapped.fullNode = false; }
   ]) {

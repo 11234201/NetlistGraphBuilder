@@ -98,9 +98,9 @@ export function createWorkbenchActivity({
     else notify();
     return handle;
   }
-  function cancel(activityId) {
+  function cancel(activityId, supersededBy) {
     const entry = active.get(activityId);
-    return entry?.value.cancellable ? end(entry, "cancelled") : false;
+    return entry?.value.cancellable ? end(entry, supersededBy ? "superseded" : "cancelled", supersededBy) : false;
   }
   return Object.freeze({
     begin, update, snapshot, cancel, withOrigin, forSignal: signal => bySignal.get(signal),

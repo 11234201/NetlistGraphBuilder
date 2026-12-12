@@ -19,12 +19,13 @@ export function createLiveProviderStatus({ statusBar, onRefresh, onTiming } = {}
   const updateTiming = () => { if (!disposed && !refreshTiming.disabled) return onTiming?.(); };
   refresh.addEventListener("click", refreshDesign); refreshTiming.addEventListener("click", updateTiming);
   return Object.freeze({ element: section,
-    render({ designId, displayedRevision, availableRevision, timingText = "", loading = false, error = "", hasTiming = true, canRefreshTiming = true } = {}) {
+    render({ designId, displayedRevision, availableRevision, timingText = "", loading = false, error = "", hasTiming = true, canRefreshTiming = true, busy } = {}) {
       if (disposed) return;
       const design = displayText(designId, 256), displayed = revisionText(displayedRevision), available = revisionText(availableRevision);
       const lines = [design ? `Live ${design}` : "Live design"];
       if (displayed) lines.push(`displayed rev ${displayed}`);
       if (available && availableRevision !== displayedRevision) lines.push(`revision ${available} available`);
+      if (busy) lines.push(`EDA busy${busy.operation ? " (" + displayText(busy.operation, 128) + ")" : ""} · Try again after the pass`);
       if (loading) lines.push("Loading…");
       caption.textContent = lines.join(" · ");
       timing.textContent = displayText(timingText); timing.hidden = !timing.textContent;

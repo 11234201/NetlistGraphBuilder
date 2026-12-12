@@ -22,6 +22,9 @@ const unknownCell = node => node.kind === "cell" && !node.referencedModuleName &
 
 // The full-graph builder records only the effective, resolved module name.
 export function hierarchyOverviewSubmoduleCount(fullGraph) {
+  // A directory and a direct ROI may omit every child instance. Keep the
+  // hierarchy entry point available from the Provider's own directory page.
+  if (fullGraph.providerChildCount !== undefined) return fullGraph.providerChildCount;
   if (!childCounts.has(fullGraph)) {
     childCounts.set(fullGraph, fullGraph.nodes.reduce((count, node) => count + Number(Boolean(cellAnchor(node))), 0));
   }

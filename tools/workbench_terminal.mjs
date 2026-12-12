@@ -1,4 +1,4 @@
-import {randomUUID} from "node:crypto";
+import {randomUUID, timingSafeEqual} from "node:crypto";
 import {mkdtemp, rm, chmod} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {basename, join} from "node:path";
@@ -37,6 +37,7 @@ export async function remoteHost(options, log, onStop) {
     throw error;
   }
   async function route(req, res, admin) {
+    const shell = !admin && req.url === "/api/workbench/command";
     let status = 200, data, message;
     let responseReported = false;
     const reportResponse = error => {
@@ -52,7 +53,17 @@ export async function remoteHost(options, log, onStop) {
     };
     res.on("error", reportResponse);
     try {
-      if (req.method !== "POST" ||
+      if (shell) {
+        const supplied = Buffer.from(req.headers.authorization || "");
+        const expected = Buffer.from("Bearer " + broker.pair);
+        if (req.method !== "POST" || req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined ||
+            req.headers["content-type"]?.split(";")[0] !== "application/json" ||
+            !["127.0.0.1","::1","::ffff:127.0.0.1"].includes(req.socket.remoteAddress) ||
+            !/^(?:127\.0\.0\.1|\[::1\]):\d{1,5}$/.test(req.headers.host || "") ||
+            req.headersDistinct.authorization?.length !== 1 ||
+            supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
+          throw failure("ACCESS_DENIED", "Shell command requires a local authenticated client");
+      } else if (req.method !== "POST" ||
           (!admin &&
            (req.headers["content-type"]?.split(";")[0] !== "application/json" || !req.headers.origin ||
             new URL(req.headers.origin).host !== req.headers.host)))
@@ -61,7 +72,7 @@ export async function remoteHost(options, log, onStop) {
       let size = 0;
       for await (const part of req) {
         size += part.length;
-        if (size > 32 * 1024 * 1024)
+        if (size > (shell ? 128 * 1024 : 32 * 1024 * 1024))
           throw failure("REQUEST_LIMIT", "Request too large");
         parts.push(part);
       }
@@ -81,13 +92,17 @@ export async function remoteHost(options, log, onStop) {
         res.once("finish", onStop);
       }
       else
-        data = await broker.handle(body, admin);
+        data = await broker.handle(body, admin, shell);
     } catch (error) {
       status = error.code === "ACCESS_DENIED" ? 403 : 400;
       const id = typeof message?.id === "string" ? message.id : undefined;
       const page = typeof message?.page === "string" ? message.page : undefined;
       data = {version: 1, status: "failed", requestId: id, page, error: errorInfo(error)};
-      if (["events-publish", "events-status"].includes(message?.op))
+      if (shell || message?.op === "context-update") {
+        try { log.error("workbench.request_failed", error, {
+          operation:shell ? "shell.fast-cmd" : "workbench.context", code:error.code, requestId:id, page}); }
+        catch { /* A diagnostic sink cannot mask a rejected request. */ }
+      } else if (["events-publish", "events-status"].includes(message?.op))
         log.error("workbench.events_failed", error, {operation:"workbench.events", code:error.code, page});
       else if (["list", "picker-files"].includes(message?.op) && error.code !== "CANCELLED")
         log.error(

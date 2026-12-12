@@ -4,6 +4,42 @@ import { createSearchControls } from "../../src/ui/searchControls.js";
 import { buildDesignSearchIndex } from "../../src/search/designSearch.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 
+test("closing the live popup aborts its read and prevents a delayed Enter activation", async () => {
+  const elements = { searchInput: { value: "reg" }, searchClearButton: {}, searchResults: { innerHTML: "", hidden: true } };
+  let signal, finish, activations = 0;
+  const controls = createSearchControls({ elements, getIndex: () => ({}), onChange() {}, onActivate() { activations++; },
+    search(_index, _query, options) { signal = options.signal; return new Promise(resolve => { finish = resolve; }); } });
+  controls.handleSearchInput();
+  controls.closeSearch();
+  assert.ok(signal.aborted);
+  finish({ items: [{ label: "reg", kind: "cell" }], nextCursor: null });
+  await Promise.resolve();
+  controls.handleSearchKeydown({ key: "Enter", preventDefault() {} });
+  assert.equal(activations, 0);
+  assert.equal(elements.searchResults.hidden, true);
+  assert.equal(elements.searchInput.value, "reg");
+});
+
+test("live paging keeps the original query scope and cannot disclose a cursor to a replacement provider", async () => {
+  const elements = { searchInput: { value: "reg" }, searchClearButton: {},
+    searchResults: { innerHTML: "", hidden: true, insertAdjacentHTML(_, text) { this.innerHTML += text; } } };
+  const calls = [];
+  let active = "first";
+  const controls = createSearchControls({ elements, getIndex: () => active, onChange() {},
+    async search(index, query, { cursor }) {
+      calls.push([index, query, cursor]);
+      if (index !== active) throw new DOMException("Source replaced", "AbortError");
+      return { items: [{ label: "reg", kind: "cell" }], nextCursor: "private-page" };
+    } });
+  controls.handleSearchInput();
+  await Promise.resolve();
+  active = "second";
+  controls.handleSearchResultClick({ target: { closest: () => ({ dataset: { searchNext: "" } }) } });
+  await Promise.resolve();
+  assert.deepEqual(calls, [["first", "reg", null], ["first", "reg", "private-page"]]);
+  assert.equal(elements.searchResults.hidden, true);
+});
+
 test("search controls dispatch Enter and explicit Add and clear persisted query", () => {
   const index = buildDesignSearchIndex(parseVerilog("module top(a,y); input a; output y; BUF unique_cell (.A(a),.Z(y)); endmodule"));
   const elements = {

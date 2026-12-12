@@ -170,7 +170,7 @@ test("Golden command forwards its signal and preserves the exact asynchronous fa
 
 test("the two browser lanes retry a lost cancelled receipt without replaying or downloading a late SVG", async () => {
   const { activity, events } = fixture();
-  let started, complete, captures = 0, downloads = 0;
+  let started, complete, captures = 0, downloads = 0, idleCancelled = 0;
   const exporting = new Promise(resolve => { started = resolve; });
   const receipts = [], errors = [];
   const queue = {
@@ -193,6 +193,14 @@ test("the two browser lanes retry a lost cancelled receipt without replaying or 
       if (body.op === "poll") {
         if (body.lane === "cancel") await exporting;
         const job = queue[body.lane].shift();
+        // An empty interrupt lane stays online while the work lane retries
+        // its acknowledgement. PAGE_UNAVAILABLE retires the whole connection.
+        if (!job && body.lane === "cancel") return new Promise((_, reject) => {
+          options.signal.addEventListener("abort", () => {
+            idleCancelled++;
+            reject(options.signal.reason);
+          }, { once: true });
+        });
         return job ? response({ job }) : response({ error: { code: "PAGE_UNAVAILABLE", message: "Closed" } }, false);
       }
       if (body.op === "grant") return response({ granted: true });
@@ -231,6 +239,9 @@ test("the two browser lanes retry a lost cancelled receipt without replaying or 
   assert.equal(retries[0].error.details.activityId, events[0].activityId);
   assert.equal(events[0].requestId, "svg");
   assert.equal(errors.some(item => item.operation === "svg export"), false);
+  assert.equal(idleCancelled, 1);
+  assert.equal(errors.filter(item => item.code === "PAGE_UNAVAILABLE").length, 1);
+  assert.equal(errors.filter(item => item.error?.message === "Lost acknowledgement").length, 1);
   assert.equal(captures, 1);
   assert.equal(downloads, 0);
   assert.deepEqual(receipts.at(-1).result, [{ name: "top" }]);

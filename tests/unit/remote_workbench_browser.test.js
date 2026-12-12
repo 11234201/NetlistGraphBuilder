@@ -285,6 +285,41 @@ test("pagehide cancels both outstanding polls before a single independent keepal
   assert.deepEqual(logs, []);
 });
 
+test("expired page retires both lanes and subscriptions once without leaving a replacement connection", async () => {
+  const handlers = new Map(), subscriptions = new Set(), logs = [], polls = [];
+  let leaves = 0;
+  const w = {
+    sessionStorage:{getItem:() => null, setItem() {}}, location:{hash:"#ngb=token"},
+    history:{replaceState() {}}, performance:{getEntriesByType:() => []},
+    setTimeout, clearTimeout, addEventListener:(name, fn) => handlers.set(name, fn),
+    async fetch(_url, { body, signal }) {
+      const { op, lane } = JSON.parse(body);
+      if (op === "join") return { ok:true, json:async () => ({page:"p1", connection:"expired", cancelLane:true}) };
+      if (op === "leave") { leaves++; return { ok:true, json:async () => ({}) }; }
+      assert.equal(op, "poll");
+      polls.push({ lane, signal });
+      return { ok:false, json:async () => ({error:{ code:"PAGE_UNAVAILABLE", message:"Page connection expired" }}) };
+    }
+  };
+  const element = { append(){}, add(){}, setAttribute(){}, addEventListener(){}, querySelector:() => element };
+  const document = { body:element, createElement:() => element, getElementById:() => element };
+  await bindRemoteWorkbench({document, windowTarget:w, domainWorkbench:{context:() => ({})},
+    subscribeSelections(listener) { subscriptions.add(listener); return () => subscriptions.delete(listener); },
+    readNetlist:() => ({mode:"Single"}), logProcess:(...args) => logs.push(args)});
+  assert.deepEqual(polls.map(item => item.lane), ["work", "cancel"]);
+  assert.ok(polls.every(item => item.signal.aborted));
+  assert.equal(subscriptions.size, 0);
+  handlers.get("pagehide")();
+  assert.equal(leaves, 0);
+  assert.equal(logs.length, 1);
+  const details = logs[0][3];
+  assert.equal(details.page, "p1");
+  assert.equal(details.operation, "workbench.transport");
+  assert.equal(details.code, "PAGE_UNAVAILABLE");
+  assert.equal(details.error.message, "Page connection expired");
+  assert.ok(details.error.stack);
+});
+
 test("both poll lanes stop on launcher shutdown, while real transport failures retain the original error", async () => {
   const failure = new Error("transport lost"), logs = [], polls = [], handlers = new Map();
   let leaves = 0;

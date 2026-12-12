@@ -82,3 +82,14 @@ EPFL概览显示明显的尺度问题：adder的Logic View跨约26101×24611坐�
 - 预览由CairoSVG2.9.1/Pillow12.3.0生成；远端`fc-match Arial`解析为Liberation Sans Regular。字体替换与真实浏览器差异需后续单列验证。完整SVG与曲线坐标保留为权威参考，不以缩略图无异常声称任意图可读。局部检查中ctrl和bar的通道非常密集，这是参考结果的一部分，并非已经证明每条线可轻松追踪。
 
 后续路线见 [研究路线](../plans/roadmap.md)；需补真实大图留出集、独立曲线评价、阶段剖析后才开始受控优化。
+
+## 2026-12-12 大图 Shell 协作基线
+
+在 mfs-remote 的 /home/wzh/my_code/netlistGraphBuilder/large_shell_1m_1212/base 上以 e9315415 加入探针，保持运行时代码不变。使用 Node 24.16、Chrome、Tcl、AnchorLayered。端到端时间从 Node 写 Tcl 到收到 onRendered 后第二个动画帧的通知，含 CDP 通知成本。下表单位为毫秒。每个数据集执行一次，服务器同时有其他负载。
+
+| 设计 | Whole 节点 | Whole | 首次聚焦 | 深度更新 | 同步返回 | 五任务队尾 | 帧间隔 P95 | TBT | 选区回传 P95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10K 合成 | 10,100 | 18,910.7 | 5,120.0 | 8,157.0 | 8,230.4 | 11,383.2 | 71.9 | 553 | 397.7 |
+| soc_opt_demo_large | 3,547 | 33,897.2 | 4,354.7 | 7,092.1 | 7,218.8 | 14,954.9 | 109.9 | 592 | 299.0 |
+
+原始报告在上述目录 dc_runs/large_shell_baseline 下的 interaction-synthetic-e8SEKP/report.json 和 interaction-yosys-aM7GRH/report.json。复测用 npm run benchmark:large-shell-baseline。改造后代理与基线的设计、ROI 大小和并发负载不同，不据此直接推断加速比。

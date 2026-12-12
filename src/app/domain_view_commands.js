@@ -11,8 +11,12 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
   canvas, mount, sessions, session, persist, collection, leave, focused, select, focusSelection,
   selectionPolicy, selectedId, structure, download, diagnostics, activity }) {
   return {
-    search(index, query) {
+    search(index, query, page) {
       const workspace = readWorkspace();
+      if (!workspace && index?.providerSearch && query.trim()) {
+        const result = index.providerSearch(query.trim(), page);
+        return page ? result : result.then(({ items }) => items);
+      }
       if (!workspace) return searchDesignIndex(index, query).map((hit) => {
         const path = netlistSearchGraph?.(hit.moduleName)?.path;
         if (!path || isSearchTargetInPath(hit.target, { path })) return hit;

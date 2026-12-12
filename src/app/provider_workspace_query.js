@@ -1,7 +1,9 @@
-import { getProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
+import { getProviderModuleSource, rememberProviderProjection } from "../domains/netlist/provider_source_registry.js";
+import { hydrateProviderModule } from "../application/provider_lazy_loader.js";
+import { directProviderParams } from "./provider_navigation.js";
 import { PROVIDER_LIMITS, ProviderDtoError } from "../contracts/data_provider.js";
-import { providerFocusedObjectRef, validateProviderTraceSourceRefs, projectProviderTraceNetRefs, createProviderSourceLookup } from "../domains/netlist/provider_focused_roots.js";
-import { providerModuleToIr } from "../domains/netlist/provider_ir_adapter.js";
+import { providerFocusedObjectRef, validateProviderTraceSourceRefs, validateDirectTrace, projectProviderTraceNetRefs, createProviderSourceLookup } from "../domains/netlist/provider_focused_roots.js";
+import { providerModuleToIr, providerModuleStub } from "../domains/netlist/provider_ir_adapter.js";
 import { buildWorkspaceGraph, applyWorkspaceGraphTransforms } from "../domains/netlist/netlist_graph_projection.js";
 import { queryProviderWorkspaceRequest, captureProviderWorkspaceFailure } from "../application/provider_workspace.js";
 import { netlistPathIndex } from "../domains/netlist/show_path.js";
@@ -110,12 +112,12 @@ function hasProviderWitness(edges, endpoint, start, end) {
   return false;
 }
 
-function providerPathReport(graph, dto, params, query) {
+function providerPathReport(graph, dto, params, query, roi) {
   const endKeys = new Set(params.ends.map(ref => JSON.stringify(ref))), throughKeys = (params.through || []).map(ref => JSON.stringify(ref));
   const sameEndpoint = params.starts.some(start => {
     const key = JSON.stringify(start); return endKeys.has(key) && throughKeys.every(through => through === key);
   });
-  const evidence = dto.module.cells.length > 0 || dto.module.assigns.length > 0 || sameEndpoint;
+  const evidence = roi.cells.length > 0 || roi.assigns.length > 0 || sameEndpoint;
   const noPath = !dto.truncated && !dto.boundaries.length && !evidence;
   if (!params.crossHierarchy && !noPath) {
     const index = netlistPathIndex(graph);
@@ -163,6 +165,8 @@ function needsTrace(options) {
 
 function requestContext(module, source, options) {
   return { operation: options.showPath?.enabled ? "provider.workspace.path" : "provider.workspace.focused",
+    ...(options.commandRequestId && { commandRequestId: options.commandRequestId }),
+    ...(options.deferred && { deferred: true }),
     designId: source.info.designId, documentRevision: source.info.sourceRevision,
     documentId: source.documentId || options.artifactIdentity?.documentId,
     moduleName: module.name, rootModuleName: options.showPath?.rootModuleName || options.occurrenceRootModuleName || module.providerRootModuleName || module.name,
@@ -184,6 +188,21 @@ export function prepareProviderTraceRequest({ module, fullGraph, options }) {
 
 const leases = new WeakMap();
 let nextLease = 0;
+const libraries = new WeakMap();
+function withProjection(options, module) {
+  const previous = libraries.get(module);
+  if (!previous || previous.base !== options.moduleLibrary) {
+    const modules = new Map((options.moduleLibrary || []).map(item => [item.name, item]));
+    modules.set(module.name, module);
+    // A paged directory may not contain the next level yet. The overview
+    // still needs those module names to resolve the direct hierarchy cells.
+    for (const cell of module.cells) if (cell.isHinst && !modules.has(cell.type))
+      modules.set(cell.type, providerModuleStub(module.providerBinding, cell.type));
+    libraries.set(module, { base: options.moduleLibrary, library: [...modules.values()] });
+  }
+  return { ...options, module, moduleLibrary: libraries.get(module).library, preparedFullGraph: null };
+}
+
 export async function buildLiveWorkspace(input, source, build, controller) {
   const { module } = input;
   const abort = () => controller.abort();
@@ -191,7 +210,7 @@ export async function buildLiveWorkspace(input, source, build, controller) {
   if (!leases.has(source)) leases.set(source, ++nextLease);
   const providerSource = { info: source.info, capabilities: source.capabilities, documentId: source.documentId,
     leaseId: leases.get(source), availableRevision: currentProviderWorkspaceRevision(module) };
-  const options = { ...input, signal: controller.signal, providerSource };
+  let options = { ...input, signal: controller.signal, providerSource };
   const context = requestContext(module, source, options);
   const checkRevision = () => {
     check(source, controller.signal);
@@ -200,6 +219,37 @@ export async function buildLiveWorkspace(input, source, build, controller) {
   source.signal.addEventListener("abort", abort, { once: true });
   input.signal?.addEventListener("abort", abort, { once: true });
   try {
+    if (source.lazy && needsTrace(options) && !options.navigationFocus && !options.pinNavigation) {
+      progress(options, "fetching", "Fetching provider region");
+      const scope = requestScope(module, source, options);
+      const result = await queryProviderWorkspaceRequest({ source, context, signal: controller.signal,
+        makeParams: () => directProviderParams(scope, options, source, `workspace:${prefix}:${++sequence}`),
+        ownsProjectionFailure: error => error instanceof ProviderDtoError || error?.code?.startsWith("provider."),
+        async toResult(dto, params) {
+          checkRevision();
+          validateDirectTrace(dto.module, params);
+          const projection = providerModuleToIr(dto.module, { hydrated: false, childCount: module.providerChildCount });
+          // The IR already crosses the Worker boundary as the active source.
+          // Retain only trace metadata here to avoid a second payload copy.
+          const { boundaries, truncated } = dto;
+          const result = await build({ ...withProjection(options, projection),
+            providerTrace: { dto: { boundaries, truncated }, params, direct: true } });
+          checkRevision();
+          rememberProviderProjection(result.fullGraph, projection);
+          rememberProviderProjection(result.graph, projection);
+          return result;
+        } });
+      checkRevision();
+      return result;
+    }
+    if (source.lazy && (options.viewMode !== "search-first" || options.providerVerifyModule || options.navigationFocus || options.pinNavigation)) {
+      const includeLeafCells = options.viewMode !== "hierarchy-overview" && !options.providerVerifyModule;
+      progress(options, "fetching", includeLeafCells ? "Fetching module from provider" : "Fetching hierarchy overview");
+      const projection = await hydrateProviderModule({ source, scope: requestScope(module, source, options),
+        signal: controller.signal, context, includeLeafCells, toModule: dto => providerModuleToIr(dto, { hydrated: includeLeafCells }) });
+      checkRevision();
+      options = withProjection(options, projection);
+    }
     let result = await build(options);
     checkRevision();
     if (result.providerRequest) {
@@ -214,6 +264,7 @@ export async function buildLiveWorkspace(input, source, build, controller) {
         } });
       checkRevision();
     }
+    if (source.lazy && options.module !== module) rememberProviderProjection(result.fullGraph, options.module);
     return result;
   } catch (error) {
     checkRevision();
@@ -243,16 +294,17 @@ export function queryProviderWorkspace({ module, fullGraph, options }) {
 }
 
 function projectTrace({ module, fullGraph, options, context, dto, params }) {
-  validateProviderTraceSourceRefs(dto, { module, moduleLibrary: options.moduleLibrary,
+  const direct = options.providerTrace?.direct === true;
+  if (!direct) validateProviderTraceSourceRefs(dto, { module, moduleLibrary: options.moduleLibrary,
     rootModuleName: params.rootModuleName, occurrencePath: params.occurrencePath, crossHierarchy: params.crossHierarchy });
-  const roi = providerModuleToIr(dto.module), currentProviderRevision = options.providerSource?.availableRevision ?? currentProviderWorkspaceRevision(module);
+  const roi = direct ? module : providerModuleToIr(dto.module), currentProviderRevision = options.providerSource?.availableRevision ?? currentProviderWorkspaceRevision(module);
   const moduleLibrary = (options.moduleLibrary || []).filter(item => item.name !== roi.name).concat(roi);
-  const graph = projectProviderTraceNetRefs(buildWorkspaceGraph(roi, { ...options, moduleLibrary, currentProviderRevision,
+  const graph = projectProviderTraceNetRefs(direct ? fullGraph : buildWorkspaceGraph(roi, { ...options, moduleLibrary, currentProviderRevision,
     connectionMode: options.preserveLegacyProjection ? undefined : options.presentationPolicy?.connectionMode }), roi);
   const transforms = { unroutedNets: options.graphOverrides?.unroutedNets, useFanoutHubs: options.useFanoutHubs !== false };
   // The remote query owns ROI membership. A second local cone/path query
   // could discard remote boundary objects or reinterpret hierarchical IDs.
-  const path = params.queryKind === "path" ? providerPathReport(graph, dto, params, options.showPath) : null;
+  const path = params.queryKind === "path" ? providerPathReport(graph, dto, params, options.showPath, roi) : null;
   const membership = path?.status === "no-path" ? { ...graph, nodes: [], edges: [] } : graph;
   const result = { fullGraph, path, visibleGraph: applyWorkspaceGraphTransforms(membership,
     { ...transforms, fullGraph, preserveLegacyProjection: options.preserveLegacyProjection }) };

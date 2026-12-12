@@ -1,5 +1,18 @@
 // Runtime capabilities stay outside immutable IR and serialized documents.
 const sources = new WeakMap();
+const displayed = new WeakMap();
+
+// Derived lazy modules use the same lease as the directory. Keep only a
+// weak link from the committed graph to its actual immutable declarations.
+export function shareProviderModuleSource(module, source) {
+  if (module.providerBinding?.designId !== source.info.designId ||
+      module.providerBinding?.sourceRevision !== source.info.sourceRevision || !Object.isFrozen(module))
+    throw new TypeError("Derived Provider module belongs to another snapshot");
+  sources.set(module, source);
+  return module;
+}
+export function rememberProviderProjection(graph, module) { displayed.set(graph, module); }
+export function providerProjectionForGraph(graph) { return displayed.get(graph); }
 
 export function registerProviderModuleSource(module, source) {
   if (!module || !Object.isFrozen(module) || typeof source?.client?.request !== "function" ||
@@ -30,6 +43,7 @@ export function registerProviderModuleSource(module, source) {
     if (sources.get(module) === record) sources.delete(module);
   };
   const record = Object.freeze({ client: source.client,
+    ...(source.lazy && { lazy: source.lazy }),
     capabilities: Object.freeze([...new Set(capabilityNames)]),
     info: Object.freeze({ designId: source.info.designId, sourceRevision: source.info.sourceRevision }),
     documentId: source.documentId, isCurrent: source.isCurrent,
@@ -40,4 +54,7 @@ export function registerProviderModuleSource(module, source) {
   return dispose;
 }
 
-export function getProviderModuleSource(module) { return sources.get(module) || null; }
+export function getProviderModuleSource(module) {
+  const source = sources.get(module);
+  return source?.signal.aborted ? null : source || null;
+}

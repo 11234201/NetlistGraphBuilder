@@ -495,6 +495,7 @@ def main(argv=None):
             return service.handle(body,admin)
         endpoint = ControlEndpoint(temporary.name,dispatch,LOG)
         server.dispatch, server.log, server.events = dispatch, LOG, service.events
+        server.shell_command = lambda body: service.handle(body, False, shell=True)
         state["control"] = endpoint.path
         write_state(state)
         ready["stateFile"] = state["stateFile"]
@@ -539,6 +540,7 @@ def main(argv=None):
     try:
         while RUNNING and not stop_event.is_set():
             server.handle_request()
+            service.expire_inactive()
             if args.parent_death and (os.getppid() != parent_pid or not process_exists(parent_pid) or
                                       caller_pid == 0 or not process_exists(caller_pid)):
                 RUNNING = False

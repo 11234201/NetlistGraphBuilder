@@ -99,6 +99,56 @@ test("in-process workbench commands poll the original request and preserve faile
   assert.equal(calls.length, 3);
 });
 
+test("deferred navigation expires once and still returns its receipt if logging fails", async t => {
+  const rows = [];
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const broker = createBroker({files:{},log:{write(...args) { rows.push(args); throw new Error("sink failed"); }}});
+  t.after(broker.close);
+  const command = {version:1,op:"command",id:"expires",argv:["--deferred","view","whole"]};
+  assert.equal((await broker.handle(command,true)).status,"queued");
+  now += catalogue.navigation.intentTtlMs;
+  const expired = await broker.handle(command,true);
+  assert.equal(expired.status,"failed"); assert.equal(expired.error.code,"STALE_DOCUMENT");
+  const page = await broker.handle({version:1,op:"join",token:broker.pair},false);
+  assert.equal((await broker.handle({...page,version:1,op:"poll"},false)).job,undefined);
+  assert.deepEqual(await broker.handle(command,true),expired);
+  assert.equal(rows.length,1); assert.equal(rows[0][0],"warning");
+  const details = rows[0][3];
+  assert.ok(details.error.stack); assert.equal(details.code,"STALE_DOCUMENT");
+  assert.equal(details.operation,"workbench.intent"); assert.equal(details.requestId,"expires");
+});
+
+test("expiration rejects an old pulse between sweeps and cannot steal a deferred intent", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const broker = createBroker({files:{},log:{}});
+  t.after(broker.close);
+  const join = () => broker.handle({version:1,op:"join",token:broker.pair},false);
+  const old = await join();
+  now += 45000;
+  await broker.handle({version:1,op:"command",id:"next",argv:["--deferred","view","whole"]},true);
+  await assert.rejects(broker.handle({...old,version:1,op:"pulse"},false), {code:"PAGE_UNAVAILABLE"});
+  const page = await join();
+  assert.equal((await broker.handle({...page,version:1,op:"poll"},false)).job.id,"next");
+});
+
+test("a failing diagnostic sink cannot make stale incremental work deliverable", async t => {
+  const logs = [];
+  const broker = createBroker({files:{},log:{error(...args) { logs.push(args); throw new Error("sink failed"); }}});
+  t.after(broker.close);
+  const page = await broker.handle({version:1,op:"join",token:broker.pair},false);
+  const send = (op, documentVersion) => broker.handle({...page,version:1,op,context:{documentVersion}},false);
+  await send("context-update",1);
+  await broker.handle({version:1,op:"command",id:"stale",argv:["focus","add","u"]},true);
+  assert.equal((await send("poll",2)).job,undefined);
+  assert.equal((await broker.handle({version:1,op:"status",id:"stale"},true)).error.code,"STALE_DOCUMENT");
+  assert.equal((await send("poll",2)).job,undefined);
+  assert.equal(logs.length,1);
+  assert.equal(logs[0][1].code,"STALE_DOCUMENT");
+  assert.equal(logs[0][2].documentVersion,1);
+});
+
 test("pending picker reads discard late success or failure when their page disconnects", async t => {
   for (const readFails of [false, true]) {
     const logs = [];

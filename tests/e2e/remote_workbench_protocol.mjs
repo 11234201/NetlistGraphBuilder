@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {verifyWorkbenchClients} from "./remote_workbench_clients.mjs";
+import {openStream} from "./workbench_event_stream.mjs";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { request } from "node:http";
@@ -31,7 +32,8 @@ function post(address, payload, includeStatus = false) {
   const body = JSON.stringify(payload);
   return new Promise((resolvePost,reject) => {
     const headers = {"Content-Type":"application/json","Content-Length":Buffer.byteLength(body)};
-    if (address.port) headers.origin = "http://127.0.0.1:" + address.port;
+    if (address.port && !address.headers) headers.origin = "http://127.0.0.1:" + address.port;
+    Object.assign(headers, address.headers);
     const req = request({...address,method:"POST",headers,agent:false}, res => {
       const parts = [];
       res.on("data",chunk=>parts.push(chunk));
@@ -92,7 +94,13 @@ async function start(adapter, dir, roots, defaultState=false, cwd=dir) {
     }
     const status=()=>run(app[0],[...app.slice(1),"status","--state-file",stateFile],options);
     const cleanup=async()=>{if(child.exitCode===null && child.signalCode===null){child.kill();await done;}};
-    return {admin,page,register,browserResponse,stop,stateFile,status,cleanup};
+    const stream = lastId => openStream(ready.port,token,lastId,"page,job");
+    const shell = (fields, extra = {}) => post({hostname:"127.0.0.1",port:ready.port,path:"/api/workbench/command",
+      headers:{authorization:"Bearer "+token, ...extra}}, {version:1,...fields}, true);
+    const cli = argv => run(app[0],[...app.slice(1),"cmd","--state-file",stateFile,...argv],{...options,timeout:5000})
+      .then(reply => JSON.parse(reply.stdout));
+    return {admin,page,register,browserResponse,stop,stateFile,status,cleanup,shell,stream,cli,
+      assertRedacted:text=>assert.ok(!text.includes(token),"Pairing credential leaked")};
   }catch(e){child.kill();await done;throw e;}
 }
 
@@ -105,6 +113,135 @@ async function check(adapter,s,dir,roots,t){
     assert.ok(names(reply).includes("page new"));
     assert.ok(reply.result.every(row=>row.target!=="page" && row.capability==="v1"));
     assert.equal((await available("--page","missing")).error.code,"PAGE_UNAVAILABLE");
+  });
+  await t.test(adapter+" LS-03/04/05 authenticated shell, deferred replacement, context and SSE replay", async scope=>{
+    const stream = await s.stream();
+    scope.after(()=>stream.close());
+    const focus = ["--deferred","focus","replace","门1","--fanin","2","--fanout","3","--occurrence",'["cpu"]'];
+    const submit = (id, argv) => s.shell({op:"command", id, argv}).then(reply=>reply.data);
+    const status = id => s.shell({op:"status", id}).then(reply=>reply.data);
+    const take = async (type, id) => {
+      const event = await stream.next();
+      assert.equal(event.type,type);
+      if (id) assert.equal(event.requestId,id);
+      assert.ok(event.sessionId);
+      s.assertRedacted(JSON.stringify(event));
+      return event;
+    };
+    for (const headers of [{authorization:"Bearer wrong"},{host:"example.test"},{origin:"http://example.test"},
+                           {"sec-fetch-site":"cross-site"}]) {
+      assert.equal((await s.shell({op:"command",argv:focus},headers)).status,403);
+    }
+    for (const argv of [["fs","pwd"],["design","open","private.v"],["page","new"],["adjust","mode","on"]])
+      assert.equal((await submit("forbidden",argv)).error.code,"ACCESS_DENIED");
+    for (const argv of [["--deferred","selection","set","a"],["--supersede","path","apply"],
+                        ["path","apply","--local","--cross-hierarchy"]])
+      assert.equal((await submit("invalid",argv)).error.code,"INVALID_ARGUMENT");
+    assert.equal((await submit("oversized",["--deferred","module","open","x".repeat(65536)])).error.code,"REQUEST_LIMIT");
+    assert.equal((await submit("early",["module","open","top"])).error.code,"PAGE_NOT_CONNECTED");
+    const first = await s.cli(["--deferred","module","open","top"]);
+    assert.equal(first.status,"queued"); assert.equal(first.page,null);
+    assert.equal((await take("job.accepted",first.requestId)).pageId,null);
+    const pending = await submit("intent",focus);
+    assert.equal(pending.status,"queued");
+    assert.deepEqual(await submit("intent",focus),pending);
+    assert.equal((await take("job.cancelled",first.requestId)).supersededBy,"intent");
+    assert.equal((await status(first.requestId)).error.code,"CANCELLED");
+    const accepted = await take("job.accepted","intent");
+    const page = await s.register();
+    scope.after(()=>s.page(page,"leave"));
+    assert.equal((await take("page.connected")).pageId,page.page);
+    const send = (op,fields={})=>s.page(page,op,fields);
+    const context = version=>({documentVersion:version,mode:"Single",moduleName:"cpu",source:"sensitive source text"});
+    await send("context-update",{context:context(4)});
+    const changed = await take("page.context");
+    assert.equal(changed.documentVersion,4); assert.equal(changed.moduleName,"cpu");
+    assert.ok(!JSON.stringify(changed).includes("sensitive source"));
+    await send("context-update",{context:context(3)});
+    assert.equal((await send("context-update",{context:context("bad")})).error.code,"INVALID_ARGUMENT");
+    assert.equal((await submit("intent",focus)).page,page.page);
+    assert.equal((await send("poll",{lane:"cancel"})).job,undefined);
+    const active = (await send("poll",{lane:"work"})).job;
+    assert.equal(active.currentContext,true);
+    assert.equal(active.id,"intent"); assert.equal(active.opts.deferred,true); assert.equal(active.opts.async,true);
+    assert.deepEqual([active.opts.occurrence,active.opts.fanin,active.opts.fanout],['["cpu"]',"2","3"]);
+    assert.equal((await send("grant",{id:active.id})).granted,true);
+    assert.equal((await status(active.id)).documentVersion,4,"Deferred work binds to its execution scope");
+    assert.equal((await send("grant",{id:active.id,context:context(99)})).granted,true);
+    const path = ["--supersede","--async","path","apply","--from",'["a"]',"--to","z","--through","u","--cross-hierarchy"];
+    assert.equal((await submit("second",path)).documentVersion,4);
+    await take("job.accepted","second");
+    const interrupt = (await send("poll",{lane:"cancel"})).job;
+    assert.equal(interrupt.name,"activity cancel"); assert.deepEqual(interrupt.args,["intent"]);
+    assert.equal(interrupt.currentContext,true);
+    assert.equal(interrupt.opts.supersededBy,"second");
+    await send("grant",{id:interrupt.id});
+    await send("ack",{id:interrupt.id,result:{cancelled:true}});
+    await submit("final",path);
+    assert.equal((await take("job.cancelled","second")).supersededBy,"final");
+    await take("job.accepted","final");
+    assert.equal((await send("poll",{lane:"cancel"})).job,undefined);
+    await send("ack",{id:"intent",error:{code:"CANCELLED",message:"private error"}});
+    const cancelled = await take("job.cancelled","intent");
+    assert.deepEqual(cancelled.error,{code:"CANCELLED"});
+    await send("context-update",{context:context(5)});
+    await take("page.context");
+    const delivery = (await send("poll",{lane:"work"})).job;
+    assert.equal(delivery.id,"final"); assert.equal(delivery.opts.from,'["a"]');
+    assert.equal(delivery.currentContext,true);
+    assert.equal(delivery.opts["cross-hierarchy"],true);
+    await send("grant",{id:"final"});
+    assert.equal((await status("final")).documentVersion,5,"Navigation adopts the current document at grant");
+    await send("ack",{id:"final",result:{text:"private result"}});
+    const completed = await take("job.completed","final");
+    assert.equal(completed.status,"committed"); assert.ok(!("result" in completed));
+    assert.equal((await status("final")).documentVersion,5);
+    assert.equal((await send("events-publish",{event:{topic:"job",type:"job.failed"}})).error.code,"INVALID_ARGUMENT");
+    await submit("missing",focus);
+    await take("job.accepted","missing");
+    await send("poll",{lane:"work"}); await send("grant",{id:"missing"});
+    await send("ack",{id:"missing",error:{code:"OBJECT_NOT_FOUND",message:"private details"}});
+    assert.deepEqual((await take("job.failed","missing")).error,{code:"OBJECT_NOT_FOUND"});
+    const replay = await s.stream(accepted.eventId);
+    scope.after(()=>replay.close());
+    assert.equal((await replay.next()).type,"page.connected");
+    assert.deepEqual(await replay.next(),changed);
+    const other = await s.register();
+    await take("page.connected");
+    const otherCommand = await submit("other",["module","open","cpu","--page",other.page]);
+    assert.equal(otherCommand.page,other.page);
+    await take("job.accepted","other");
+    await submit("current",["--supersede","view","whole","--page",page.page]);
+    await take("job.accepted","current");
+    assert.equal((await status("other")).status,"queued");
+    assert.equal((await send("poll",{lane:"work"})).job.id,"current");
+    await send("context-update",{context:context(6)});
+    await take("page.context");
+    await s.admin("command",{argv:["job","cancel","current"]});
+    assert.equal((await take("job.cancelled","current")).documentVersion,5,"Cancelled delivery keeps its original scope");
+    assert.equal((await send("grant",{id:"current",context:context(100)})).granted,false);
+    const listed = (await s.admin("command",{argv:["page","list"]})).result;
+    assert.equal(listed.find(p=>p.id === page.page).documentVersion,6,"Delayed grant may not replace active context");
+    await s.page(other,"leave");
+    assert.equal((await take("page.disconnected")).pageId,other.page);
+    await take("job.cancelled","other");
+    await s.admin("command",{argv:["--request-id","private-job","page","new"]});
+    assert.equal((await status("private-job")).error.code,"ACCESS_DENIED");
+    assert.equal((await submit("forbidden",["job","status","private-job"])).error.code,"ACCESS_DENIED");
+    for (const [index, argv] of [["path","add","start","a"],["path","apply"],["adjust","mode","on"]].entries()) {
+      const id = "incremental-"+index;
+      await s.admin("command",{id,argv,page:page.page});
+      await take("job.accepted",id);
+      await send("context-update",{context:context(7+index)});
+      await take("page.context");
+      assert.equal((await send("poll",{lane:"work"})).job,undefined);
+      assert.equal((await take("job.failed",id)).error.code,"STALE_DOCUMENT");
+    }
+    const logs=protocolLogs(dir,adapter);
+    const rows=(await Promise.all((await readdir(logs)).filter(name=>name.endsWith(".jsonl"))
+      .map(name=>readFile(join(logs,name),"utf8")))).join("");
+    s.assertRedacted(rows);
+    assert.match(rows,/shell\.fast-cmd/);assert.match(rows,/workbench\.context/);
   });
   const a=await s.register();
   await t.test(adapter+" rejects non-object requests and uses HTTP 403 for denied pairing",async()=>{

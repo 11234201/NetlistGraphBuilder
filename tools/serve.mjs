@@ -107,7 +107,8 @@ const mimeTypes = new Map([
 const workbench = await remoteHost(options, log, () => shutdown("control"));
 const providerProxy = createProviderProxy({providerUrl:options.providerUrl,providerToken,browserToken:workbench.pair,log});
 const server = createServer(async (request, response) => {
-  if (request.url === "/__ngb/workbench") return workbench.route(request,response);
+  if (request.url === "/__ngb/workbench" || request.url === "/api/workbench/command")
+    return workbench.route(request,response);
   if (shuttingDown) {
     response.writeHead(503, { "connection": "close", "cache-control": "no-store" });
     response.end();

@@ -163,7 +163,7 @@ view focused                                 Focused，沿用当前选择和根�
 view mode hierarchy-overview [--side A|B]    层次总览，Compare 默认同时切换两侧
 focus list [--filter <文本>]                 Roots 菜单及筛选
 focus add <对象…>                            Add to Focused，允许使用搜索结果
-focus replace <对象…>                        Replace roots
+focus replace <对象…> [--fanin N] [--fanout N] [--occurrence <JSON>]    原子替换根和深度
 focus activate <根>                          点击根标签，激活并定位
 focus remove <根…>                           删除指定根或选中根
 focus clear                                  清空根，按当前域与设计大小恢复视图
@@ -254,7 +254,7 @@ path find <文本> [--cross-hierarchy|--local] [--page-number <N>]  查可用端
 path draft                                   返回尚未 Apply 的 Starts / Ends
 path add <start|end> <端点…>                 搜索结果、Inspector 或路径面板加入端点
 path remove <start|end> <端点…>              删除草稿端点
-path apply [--cross-hierarchy|--local]       从当前草稿计算路径，可指定跨层或当前模块
+path apply [--from <列表>] [--to <列表>] [--through <列表>] [--cross-hierarchy|--local]    原子替换端点，省略所有端点时使用草稿
 path enable <on|off>                         Turn on / off，保留端点
 path clear                                   清除查询及草稿
 path cancel                                  取消在途 Apply
@@ -278,6 +278,8 @@ analysis clear                               Clear highlight
 Netlist 的 Reconvergence 可按 Compare 侧查看。详情分组含独立的两条见证路径、路径并集与相关结果。AIG 另有 Blocks，类型为 XOR2、XNOR2、MUX2，详情含根函数、引脚映射、根输出用途和内部信号外部用途。AIG 的路径并集失败可重选结果重试。各域报告实际支持的重试、筛选、关联数量及分页能力。Show Path 草稿、已提交查询与报告里的距离观察点分别保留。
 
 Netlist 跨层端点可用 `path find <文本> --cross-hierarchy` 查找。使用结果的 key 或完整实例路径（例如 `top/u_cpu/u_gate/Z`）执行 `path add start` 或 `path add end`，再用 `path apply --cross-hierarchy` 应用。同一查询也可由 Tcl 的 `gui_show_path -from … -to … -cross_hier` 提交。
+
+`module open`、`hierarchy open`、`view whole`、`view mode`、`focus replace` 和显式给出端点的 `path apply` 可加 `--supersede`，取代同一页、同一侧尚未完成的导航。执行中的导航经取消通道中止，最终状态由页面确认。增量编辑和基于草稿的命令仍校验版本。`--deferred` 隐含 `--async`，无在线页且未指定页或侧别时只保留最新一条，最长 120 秒，参数总计上限 64 KiB。首个配对页面完成初始化后领取。
 
 `path find` 的 `--cross-hierarchy` / `--local` 只选择本次端点搜索范围，不改写当前草稿；两种选项不能同时使用。选定端点后由 `path apply` 提交查询范围。
 

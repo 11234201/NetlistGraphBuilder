@@ -46,7 +46,7 @@ proc ::ngb::DrainLauncher {channel} {
 }
 
 proc ::ngb::CloseChannel {stateFile} {
-    OffSelection $stateFile
+    CloseEvents $stateFile
     variable channels
     if {[dict exists $channels $stateFile]} {
         set channel [dict get $channels $stateFile]
@@ -77,10 +77,13 @@ proc ::ngb::StartSession {binary stateFile replace headless args} {
     if {$headless} {lappend command --no-open}
     if {[llength $args] % 2} { error "Start expects option/value pairs" }
     foreach {option value} $args {
-        if {$option ni {--netlist --timing --cell-config --browse-root --module --focus --fanin-depth --fanout-depth}} {
+        if {$option ni {--netlist --timing --cell-config --browse-root --module --focus --fanin-depth --fanout-depth --provider}} {
             error "Unsupported ngb option: $option"
         }
         CheckPipelineArgument $value
+        if {$option eq "--provider" && ![regexp {^http://(127\.0\.0\.1|\[::1\]):[0-9]+/?$} $value]} {
+            FastError UNSAFE_ARGUMENT "Expected a loopback provider without credentials"
+        }
         if {$option in {--netlist --timing --cell-config --browse-root}} {
             set value [file normalize $value]
         }
@@ -139,7 +142,7 @@ proc ::ngb::Connect {launcherArgv stateFile} {
     set stateFile [file normalize $stateFile]
     if {![llength $launcherArgv]} {error "Missing launcher"}
     foreach arg $launcherArgv {
-        if {[regexp {^(2?>|[<|&])} $arg]} {error "Invalid launcher argument"}
+        CheckPipelineArgument $arg
     }
     set reply [RunCommand $launcherArgv $stateFile pages]
     dict set launchers $stateFile $launcherArgv
@@ -172,6 +175,17 @@ proc ::ngb::RunCommand {launcher stateFile args} {
     }
     close $channel
     set reply [string trimright $reply "\r\n"]
+    if {[catch {
+        set valid [expr {[dict get $reply version] eq "1" &&
+            ([dict exists $reply error] ? ([dict get $reply status] in {failed cancelled unknown} &&
+              [dict get $reply error code] ne "" && [dict exists $reply error message]) :
+              ([dict get $reply status] in {queued reading delivered executing writing committed partial waiting} &&
+               (("--async" ni $args && "--deferred" ni $args && [dict get $reply status] in {committed partial waiting}) ||
+                ([dict get $reply status] ne "waiting" && [dict get $reply requestId] ne ""))))}]
+    }] || !$valid} {
+        return -code error -errorcode {NGB INVALID_RECEIPT} -ngbdetails [dict create operation shell.cmd \
+            code INVALID_RECEIPT error [dict create message "Invalid command receipt"]] "Invalid command receipt"
+    }
     if {[dict exists $reply error]} {
         return -code error -errorcode [list NGB [dict get $reply error code]] -ngbreceipt $reply [dict get $reply error message]
     }
@@ -292,7 +306,7 @@ proc ::ngb::DecodeEventJson {text} {
     return $result
 }
 
-proc ::ngb::OffSelection {stateFile} {
+proc ::ngb::CloseEvents {stateFile} {
     variable selectionStreams
     set stateFile [file normalize $stateFile]
     if {![dict exists $selectionStreams $stateFile]} {return}
@@ -328,6 +342,7 @@ proc ::ngb::SelectionFailure {stateFile message options {reconnect 1}} {
     if {![dict exists $selectionStreams $stateFile]} {return}
     SelectionDiagnostic $stateFile events.disconnected $message $options
     set stream [dict get $selectionStreams $stateFile]
+    dict unset stream cached
     if {[dict exists $stream channel]} {
         set channel [dict get $stream channel]
         catch {fileevent $channel readable {}}
@@ -351,12 +366,13 @@ proc ::ngb::OpenSelection {stateFile} {
         dict set stream headers 1
         dict set stream headerBytes 0
         dict set stream httpStatus {}
+        dict set stream eventContent 0
         dict set stream data {}
         dict set stream event {}
         dict set stream id {}
         dict set selectionStreams $stateFile $stream
         fileevent $channel readable [list ::ngb::ReadSelection $stateFile $channel]
-        puts $channel "GET /api/workbench/events?topics=selection HTTP/1.1"
+        puts $channel "GET /api/workbench/events?topics=selection,revision,page,job HTTP/1.1"
         puts $channel "Host: 127.0.0.1:[dict get $stream port]"
         puts $channel "Authorization: Bearer [dict get $stream token]"
         puts $channel "Accept: text/event-stream"
@@ -381,23 +397,48 @@ proc ::ngb::ReadSelection {stateFile channel} {
                 if {[dict get $stream httpStatus] eq ""} {
                     if {![regexp {^HTTP/1\.[01] ([0-9]{3}) } $line -> status] || $status ne "200"} {error "Event stream request rejected"}
                     dict set stream httpStatus $status
-                } elseif {$line eq ""} {dict set stream headers 0}
+                } elseif {$line eq ""} {
+                    if {![dict get $stream eventContent]} {error "Missing event stream content type"}
+                    dict set stream headers 0
+                } elseif {[regexp -nocase {^location:} $line]} {
+                    error "Rejected event stream redirect"
+                } elseif {[regexp -nocase {^content-type: *text/event-stream([; ]|$)} $line]} {
+                    dict set stream eventContent 1
+                }
                 dict set selectionStreams $stateFile $stream
                 continue
             }
             if {$line eq ""} {
                 set data [dict get $stream data]
-                dict set stream data {}
-                dict set selectionStreams $stateFile $stream
+                dict set selectionStreams $stateFile data {}
+                dict set selectionStreams $stateFile event {}
+                dict set selectionStreams $stateFile id {}
                 if {$data eq ""} {continue}
                 set event [DecodeEventJson $data]
                 if {![dict exists $event eventId] || ![string is wideinteger -strict [dict get $event eventId]] ||
-                    [dict get $event eventId] < 1} {error "Invalid event identity"}
+                    [dict get $event eventId] < 1 || [dict get $event eventId] > 9007199254740991 ||
+                    ([dict get $stream id] ne "" && [dict get $stream id] ne [dict get $event eventId])} {
+                    error "Invalid event identity"
+                }
                 set eventId [dict get $event eventId]
                 if {[dict get $stream lastId] ne "" && $eventId <= [dict get $stream lastId]} {continue}
+                set topic [dict get $event topic]
+                if {[dict get $stream event] ne [dict get $event type] || $topic ni {selection revision job page} ||
+                    ![string match "$topic.*" [dict get $event type]]} {error "Inconsistent event topic"}
+                if {$topic eq "selection"} {
+                    set ref [dict get $event objectRef]
+                    if {[dict get $event type] ne "selection.changed" || [dict get $event pageId] eq "" ||
+                        ($ref ne "" && (![dict exists $ref kind] || ![dict exists $ref localId]))} {
+                        error "Invalid selection reference"
+                    }
+                    dict set selectionStreams $stateFile cached $event
+                } elseif {$topic in {page revision} && [dict exists $stream cached] &&
+                          [dict get $stream cached pageId] eq [dict get $event pageId]} {
+                    dict unset selectionStreams $stateFile cached
+                }
                 dict set selectionStreams $stateFile lastId $eventId
-                if {[dict get $stream event] eq "selection.changed"} {
-                    if {[catch {uplevel #0 [linsert [dict get $stream callback] end $event]} callbackMessage callbackOptions]} {
+                if {[dict exists $stream callbacks $topic]} {
+                    if {[catch {uplevel #0 [linsert [dict get $stream callbacks $topic] end $event]} callbackMessage callbackOptions]} {
                         SelectionDiagnostic $stateFile events.callback-failed $callbackMessage $callbackOptions
                     } elseif {[dict exists $selectionErrors $stateFile]} {dict unset selectionErrors $stateFile}
                     if {![dict exists $selectionStreams $stateFile channel] || [dict get $selectionStreams $stateFile channel] ne $channel} {return}
@@ -408,6 +449,8 @@ proc ::ngb::ReadSelection {stateFile channel} {
                 dict append stream data $data
                 if {[string bytelength [dict get $stream data]] > 32768} {error "Event frame exceeds budget"}
                 dict set selectionStreams $stateFile $stream
+            } elseif {[string match {id:*} $line]} {
+                dict set selectionStreams $stateFile id [string trim [string range $line 3 end]]
             } elseif {[string match {event:*} $line]} {
                 dict set selectionStreams $stateFile event [string trim [string range $line 6 end]]
             }
@@ -416,7 +459,23 @@ proc ::ngb::ReadSelection {stateFile channel} {
     } message options]} {SelectionFailure $stateFile $message $options}
 }
 
-proc ::ngb::OnSelection {stateFile callback} {
+proc ::ngb::OnSelection {stateFile callback} {return [Subscribe $stateFile selection $callback]}
+proc ::ngb::OnPage {stateFile callback} {return [Subscribe $stateFile page $callback]}
+proc ::ngb::OnJob {stateFile callback} {return [Subscribe $stateFile job $callback]}
+proc ::ngb::OffSelection {stateFile} {Unsubscribe $stateFile selection}
+proc ::ngb::OffPage {stateFile} {Unsubscribe $stateFile page}
+proc ::ngb::OffJob {stateFile} {Unsubscribe $stateFile job}
+
+proc ::ngb::Unsubscribe {stateFile topic} {
+    variable selectionStreams
+    set stateFile [file normalize $stateFile]
+    if {![dict exists $selectionStreams $stateFile]} {return}
+    dict unset selectionStreams $stateFile callbacks $topic
+    if {$topic eq "selection"} {dict unset selectionStreams $stateFile cached}
+    if {![dict size [dict get $selectionStreams $stateFile callbacks]]} {CloseEvents $stateFile}
+}
+
+proc ::ngb::Subscribe {stateFile topic callback} {
     variable sessions
     variable selectionStreams
     variable selectionErrors
@@ -426,9 +485,12 @@ proc ::ngb::OnSelection {stateFile callback} {
         ![regexp {^http://127\.0\.0\.1:([0-9]+)/[^#]*#ngb=([a-zA-Z0-9-]+)(?:&|$)} [dict get $sessions $stateFile pairUrl] -> port token]} {
         return -code error -errorcode {NGB EVENT_SESSION_REQUIRED} "OnSelection requires a session managed by StartGui"
     }
-    OffSelection $stateFile
+    if {[dict exists $selectionStreams $stateFile]} {
+        dict set selectionStreams $stateFile callbacks $topic $callback
+        return $stateFile
+    }
     if {[dict exists $selectionErrors $stateFile]} {dict unset selectionErrors $stateFile}
-    dict set selectionStreams $stateFile [dict create port $port token $token callback $callback lastId {}]
+    dict set selectionStreams $stateFile [dict create port $port token $token callbacks [dict create $topic $callback] lastId {}]
     OpenSelection $stateFile
     return $stateFile
 }
@@ -463,7 +525,7 @@ proc ::ngb::StartGui {args} {
         CheckPipelineArgument $value
         switch -- $option {
             -binary - -state - -replace - -headless {dict set settings $option $value}
-            -netlist - -timing - -module {lappend startup -$option $value}
+            -netlist - -timing - -module - -provider - -focus {lappend startup -$option $value}
             default {error "Unsupported StartGui option: $option"}
         }
     }
@@ -518,78 +580,190 @@ proc ::ngb::gui_stop {} {
     Stop $defaultBinary [CurrentState]
     set defaultState {}
 }
-proc ::ngb::gui_open_module {moduleName} {return [Cmd [CurrentState] module open $moduleName]}
-
-proc ::ngb::gui_focus {name args} {
-    if {[llength $args] % 2} {error "gui_focus expects option/value pairs"}
-    set depths {}
-    foreach {option value} $args {
-        if {$option ni {-fanin -fanout} || ![regexp {^[0-9]+$} $value]} {
-            error "Use -fanin and -fanout with non-negative integer depths"
-        }
-        dict set depths -$option $value
-    }
-    set stateFile [CurrentState]
-    set result [Cmd $stateFile focus replace $name]
-    if {[dict size $depths]} {
-        set result [Cmd $stateFile --page [dict get $result page] focus depth {*}$depths]
-    }
-    return $result
+# No external JSON package or shell interpolation. The broker owns argument
+# parsing, including the distinction between literals and command options.
+proc ::ngb::JsonString {value} {
+    set text [string map [list \\ \\\\ \" \\\" \n \\n \r \\r \t \\t \b \\b \f \\f] $value]
+    if {[regexp {[\x00-\x1f]} $text]} {return -code error -errorcode {NGB UNSAFE_ARGUMENT} "Control character in argument"}
+    return "\"$text\""
 }
 
-proc ::ngb::SetPathDraft {stateFile target old starts ends} {
-    foreach {field role values} [list starts start $starts ends end $ends] {
-        set prior [dict get $old $field]
-        if {[llength $prior]} {Cmd $stateFile {*}$target path remove $role {*}$prior}
-        if {[llength $values]} {Cmd $stateFile {*}$target path add $role {*}$values}
+proc ::ngb::JsonList {values} {
+    set encoded {}
+    foreach value $values {lappend encoded [JsonString $value]}
+    return "\[[join $encoded ,]\]"
+}
+
+proc ::ngb::FastError {code message {receipt {}}} {
+    return -code error -errorcode [list NGB $code] -ngbreceipt $receipt \
+        -ngbdetails [dict create operation shell.fast-cmd code $code error [dict create message $message]] $message
+}
+
+proc ::ngb::ReceiveReply {ticket socket} {
+    variable replies
+    variable pending
+    if {[catch {
+        append replies($ticket) [read $socket 65536]
+        if {[string length $replies($ticket)] > 1064960} {error "Reply too large"}
+        if {[eof $socket]} {fileevent $socket readable {}; set pending($ticket) ready}
+    }]} {
+        fileevent $socket readable {}
+        set pending($ticket) failed
     }
+}
+
+proc ::ngb::DecodeReply {bytes {expected {}}} {
+    set split [string first "\r\n\r\n" $bytes]
+    if {$split < 0 || $split > 16384} {error "Missing HTTP response headers"}
+    set headers [string range $bytes 0 [expr {$split-1}]]
+    set body [string range $bytes [expr {$split+4}] end]
+    if {![regexp {^HTTP/1\.[01] (200|400|403) } $headers -> status] ||
+        ![regexp -nocase -line {^content-type: *application/json([; \r]|$)} $headers] ||
+        [regexp -nocase -line {^(location|transfer-encoding):} $headers] ||
+        [regexp -nocase -line -all {^content-length:} $headers] != 1 ||
+        ![regexp -nocase -line {^content-length: *([0-9]+)\r?$} $headers -> length] ||
+        $length > 1048576 || $length != [string length $body]} {error "Invalid HTTP response"}
+    set text [encoding convertfrom utf-8 $body]
+    if {[encoding convertto utf-8 $text] ne $body || [string index [string trimleft $text] 0] ne "\{"} {error "Invalid encoding"}
+    set count 0
+    set index 0
+    set reply [EventJsonValue text index count]
+    if {[string trim [string range $text $index end]] ne "" || [dict get $reply version] != 1} {error "Invalid version"}
+    if {$expected ne "" && ($status == 200 || [dict exists $reply requestId]) && [dict get $reply requestId] ne $expected} {
+        error "Mismatched job receipt"
+    }
+    if {[dict exists $reply error]} {
+        if {[dict get $reply status] ni {failed cancelled unknown} || [dict get $reply error code] eq "" ||
+            ![dict exists $reply error message]} {error "Invalid failure"}
+    } elseif {$status != 200 || [dict get $reply status] ni {queued reading delivered executing writing committed partial} ||
+        [dict get $reply requestId] eq ""} {error "Invalid receipt"}
+    return $reply
+}
+
+proc ::ngb::FastRequest {stateFile json {timeoutMs 5000} {expected {}}} {
+    variable sessions
+    variable serial
+    variable pending
+    variable replies
+    if {![regexp {^http://127\.0\.0\.1:([0-9]+)/[^#]*#ngb=([a-zA-Z0-9-]+)(?:&|$)} \
+        [dict get $sessions $stateFile pairUrl] -> port token] || $port < 1 || $port > 65535} {
+        FastError UNSAFE_ARGUMENT "Expected a managed loopback session"
+    }
+    set body [encoding convertto utf-8 $json]
+    if {[string length $body] > 131072} {FastError REQUEST_LIMIT "Command exceeds 128 KiB"}
+    set ticket [incr serial]
+    set replies($ticket) {}
+    set timer [after $timeoutMs [list set ::ngb::pending($ticket) timeout]]
+    set failed [catch {
+        set channel [socket -async 127.0.0.1 $port]
+        fconfigure $channel -blocking 0 -translation binary -buffering none
+        fileevent $channel readable [list ::ngb::ReceiveReply $ticket $channel]
+        set head "POST /api/workbench/command HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer $token\r\n"
+        append head "Content-Type: application/json\r\nConnection: close\r\nContent-Length: [string length $body]\r\n\r\n"
+        puts -nonewline $channel $head$body
+        vwait ::ngb::pending($ticket)
+    }]
+    after cancel $timer
+    if {[info exists channel]} {catch {fileevent $channel readable {}}; catch {close $channel}}
+    set bytes $replies($ticket)
+    set result [expr {$failed ? "failed" : $pending($ticket)}]
+    unset -nocomplain replies($ticket) pending($ticket)
+    if {$result eq "timeout"} {FastError WAIT_TIMEOUT "Workbench reply timed out"}
+    if {$result ne "ready" || [catch {DecodeReply $bytes $expected} reply]} {FastError INVALID_RECEIPT "Invalid workbench reply"}
+    if {[dict exists $reply error]} {FastError [dict get $reply error code] [dict get $reply error message] $reply}
+    return $reply
+}
+
+proc ::ngb::WaitJob {requestId {timeoutMs 60000} {stateFile {}}} {
+    variable sessions
+    variable serial
+    variable pending
+    if {$stateFile eq ""} {set stateFile [CurrentState]}
+    if {![string is integer -strict $timeoutMs] || $timeoutMs < 1} {FastError INVALID_ARGUMENT "Expected positive timeout"}
+    if {![dict exists $sessions $stateFile]} {return [Cmd $stateFile --timeout $timeoutMs job wait $requestId]}
+    set deadline [expr {[clock milliseconds]+$timeoutMs}]
+    set query "{\"version\":1,\"op\":\"status\",\"id\":[JsonString $requestId]}"
+    while {[set left [expr {$deadline-[clock milliseconds]}]] > 0} {
+        set receipt [FastRequest $stateFile $query [expr {min($left,5000)}] $requestId]
+        if {[dict get $receipt status] in {committed partial}} {return $receipt}
+        set ticket [incr serial]
+        after [expr {min($left,25)}] [list set ::ngb::pending($ticket) 1]
+        vwait ::ngb::pending($ticket)
+        unset pending($ticket)
+    }
+    FastError WAIT_TIMEOUT "Job did not finish in time"
+}
+
+proc ::ngb::FastCmd {stateFile args} {
+    variable sessions
+    set stateFile [file normalize $stateFile]
+    if {![dict exists $sessions $stateFile]} {return [Cmd $stateFile {*}$args]}
+    set receipt [FastRequest $stateFile "{\"version\":1,\"op\":\"command\",\"argv\":[JsonList $args]}"]
+    if {"--async" in $args || "--deferred" in $args || [dict get $receipt status] in {committed partial}} {return $receipt}
+    return [WaitJob [dict get $receipt requestId] 60000 $stateFile]
+}
+
+proc ::ngb::Navigate {command args} {
+    set wait [expr {[info exists ::env(NGB_SHELL_WAIT)] && $::env(NGB_SHELL_WAIT) eq "1"}]
+    set deferred 0
+    foreach option $args {
+        switch -- $option {
+            -wait {set wait 1}
+            -async {set wait 0}
+            -deferred {set deferred 1}
+            default {FastError INVALID_ARGUMENT "Unknown navigation option"}
+        }
+    }
+    if {!$wait} {lappend command --async --supersede}
+    if {$deferred} {lappend command --deferred}
+    set receipt [FastCmd [CurrentState] {*}$command]
+    if {!$wait} {return [dict get $receipt requestId]}
+    if {$deferred} {return [WaitJob [dict get $receipt requestId]]}
+    return $receipt
+}
+
+proc ::ngb::gui_open_module {moduleName args} {
+    CheckPipelineArgument $moduleName
+    return [Navigate [list module open $moduleName] {*}$args]
+}
+
+proc ::ngb::gui_focus {name args} {
+    CheckPipelineArgument $name
+    set command [list focus replace $name]
+    set flags {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set option [lindex $args $i]
+        if {$option in {-fanin -fanout -occurrence}} {
+            if {[incr i] >= [llength $args]} {FastError INVALID_ARGUMENT "Missing focus option value"}
+            set value [lindex $args $i]
+            if {$option eq "-occurrence"} {
+                set value [JsonList $value]
+            } elseif {![regexp {^[0-9]+$} $value]} {FastError INVALID_ARGUMENT "Invalid depth"}
+            lappend command -$option $value
+        } else {lappend flags $option}
+    }
+    return [Navigate $command {*}$flags]
 }
 
 proc ::ngb::gui_show_path {args} {
-    set endpoints [dict create -from {} -to {}]
-    set crossHierarchy 0
-    for {set index 0} {$index < [llength $args]} {incr index} {
-        set option [lindex $args $index]
-        if {$option eq "-cross_hier"} {
-            set crossHierarchy 1
-        } elseif {[dict exists $endpoints $option] && $index+1 < [llength $args]} {
-            dict set endpoints $option [lindex $args [incr index]]
-        } else {
-            error "gui_show_path expects -from <list> -to <list> ?-cross_hier?"
-        }
+    set command {path apply}
+    set flags {}
+    set cross 0
+    set endpoints {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set option [lindex $args $i]
+        if {$option in {-from -to -through}} {
+            set values [lindex $args [incr i]]
+            if {[llength $values] < 1 || [llength $values] > 32} {FastError INVALID_ARGUMENT "Expected 1 to 32 endpoints"}
+            foreach value $values {CheckPipelineArgument $value}
+            dict set endpoints $option [JsonList $values]
+            if {$option eq "-through"} {set cross 1}
+        } elseif {$option eq "-cross_hier"} {set cross 1} else {lappend flags $option}
     }
-    set starts [dict get $endpoints -from]
-    set ends [dict get $endpoints -to]
-    if {![llength $starts] || ![llength $ends] || [llength $starts] > 63 || [llength $ends] > 63} {
-        error "Specify 1 to 63 endpoints for both -from and -to"
-    }
-    set stateFile [CurrentState]
-    set draft [Cmd $stateFile path draft]
-    set old [dict get $draft result]
-    set target [list --page [dict get $draft page]]
-    if {[dict exists $old side] && [dict get $old side] in {left right}} {
-        lappend target --side [dict get {left A right B} [dict get $old side]]
-    }
-    set scope {}
-    if {$crossHierarchy} {
-        set scope {--cross-hierarchy}
-    } elseif {[dict exists $old acrossHierarchy] && [dict get $old acrossHierarchy]} {
-        set scope {--local}
-    }
-    if {[catch {
-        SetPathDraft $stateFile $target $old $starts $ends
-        Cmd $stateFile {*}$target path apply {*}$scope
-    } result options]} {
-        if {[dict get $options -errorcode] ni {{NGB WAIT_TIMEOUT} {NGB CANCELLED} {NGB STALE_DOCUMENT} {NGB PAGE_UNAVAILABLE}} &&
-            [catch {
-                set current [dict get [Cmd $stateFile {*}$target path draft] result]
-                SetPathDraft $stateFile $target $current [dict get $old starts] [dict get $old ends]
-            } rollback]} {
-            dict set options -ngbrollbackerror $rollback
-        }
-        return -options $options $result
-    }
-    return $result
+    if {![dict exists $endpoints -from] || ![dict exists $endpoints -to]} {FastError INVALID_ARGUMENT "Expected -from and -to"}
+    dict for {key values} $endpoints {lappend command -$key $values}
+    lappend command [expr {$cross ? "--cross-hierarchy" : "--local"}]
+    return [Navigate $command {*}$flags]
 }
 
 proc ::ngb::gui_load_timing {path} {
@@ -600,9 +774,12 @@ proc ::ngb::gui_load_timing {path} {
 proc ::ngb::gui_get_selection {args} {
     set type {}
     set raw 0
+    set cached 0
     for {set index 0} {$index < [llength $args]} {incr index} {
         set option [lindex $args $index]
-        if {$option eq "-raw"} {
+        if {$option eq "-cached"} {
+            set cached 1
+        } elseif {$option eq "-raw"} {
             set raw 1
         } elseif {$option eq "-type" && $index+1 < [llength $args]} {
             set type [lindex $args [incr index]]
@@ -611,10 +788,24 @@ proc ::ngb::gui_get_selection {args} {
             error "gui_get_selection expects ?-type instance|net|port? ?-raw?"
         }
     }
-    # The workbench JSON receipt has a lossless, typed Tcl transport.
-    set reply [Cmd [CurrentState] selection get --json]
-    if {$raw} {return $reply}
-    set selection [dict get $reply result selection]
+    if {$cached} {
+        variable selectionStreams
+        set state [CurrentState]
+        if {![dict exists $selectionStreams $state cached]} {return {}}
+        set event [dict get $selectionStreams $state cached]
+        if {$raw} {return $event}
+        set selection [dict get $event objectRef]
+        if {$selection ne ""} {
+            dict set selection name [dict get $selection localId]
+            if {[dict exists $event sourceScope reference canonicalId]} {
+                dict set selection name [dict get $event sourceScope reference canonicalId]
+            }
+        }
+    } else {
+        set reply [FastCmd [CurrentState] selection get --json]
+        if {$raw} {return $reply}
+        set selection [dict get $reply result selection]
+    }
     if {$selection eq ""} {return {}}
     set kind [dict get $selection kind]
     if {$type ne "" && $kind ni [dict get {instance {cell instance} net net port {input output port}} $type]} {

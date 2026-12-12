@@ -25,7 +25,7 @@ export async function verifyShellPath({ page, evaluate, measure, gate }) {
 
   const root = await measure("focus", async () => {
     const active = await evaluate(`
-      set pathFocus [dict get [gui_focus $pathGate] result]
+      set pathFocus [dict get [gui_focus $pathGate -wait] result]
       if {[dict get $pathFocus mode] ne "focused" || [dict get $pathFocus roots] ne [list $pathId]} {
           error "Wrong Focused roots"
       }
@@ -76,7 +76,7 @@ export async function verifyShellPath({ page, evaluate, measure, gate }) {
   assert.ok(from !== to && [from, to].includes(gate));
   const length = await measure("path-apply", async () => {
     const status = await evaluate(`
-      set applied [gui_show_path -from [lrange $pair 0 0] -to [lrange $pair 1 1]]
+      set applied [gui_show_path -from [lrange $pair 0 0] -to [lrange $pair 1 1] -wait]
       list [dict get $applied status] [dict get $applied result status]`, "path-apply");
     assert.equal(status, "committed complete");
     await page.locator("#pathReportDialog").waitFor({ state: "visible" });

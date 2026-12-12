@@ -20,15 +20,16 @@ export function createLiveProviderSession({ client, info, capabilities, document
   const advertised = new Set(capabilities?.capabilities || []), hasTiming = advertised.has("timing");
   if (hasTiming && typeof toTimingDataset !== "function") throw new TypeError("Live Provider session requires a timing adapter");
   if (hasTiming && typeof deriveTimingDataset !== "function") throw new TypeError("Live Provider session requires a timing freshness policy");
-  if (advertised.has("revisionEvents") && typeof makeEvents !== "function") throw new TypeError("Live Provider session requires an event stream factory");
+  const hasEvents = advertised.has("revisionEvents") || advertised.has("providerStateEvents");
+  if (hasEvents && typeof makeEvents !== "function") throw new TypeError("Live Provider session requires an event stream factory");
   const selected = capabilities?.timingContexts?.[0];
   const analysis = Object.freeze({ corner: selected?.corner || "default", mode: selected?.mode || "default",
     ...(selected?.unit ? { unit: selected.unit } : {}) });
   const designId = info.designId, displayed = info.sourceRevision, controller = new AbortController();
   const reported = new WeakSet(), staleWarnings = new Set();
   let disposed = false, started = false, startPromise, unsubscribe, stream, hierarchy;
-  let available = displayed, timingJob, invalidationJob, queued = false, previousView;
-  let loading = false, statusError = "";
+  let available = displayed, timingJob, invalidationJob, queued = false, previousView, timingGeneration = 0;
+  let loading = false, statusError = "", busy;
 
   function current() { return !disposed && !controller.signal.aborted && isCurrent() === true; }
   function aliveAfterFailure() {
@@ -84,7 +85,7 @@ export function createLiveProviderSession({ client, info, capabilities, document
       { designId, sourceRevision: available }, expected(scope)).freshness : null;
     renderStatus({ designId, displayedRevision: displayed, availableRevision: available,
       timingText: freshness?.text || "", hasTiming, canRefreshTiming: hasTiming && Boolean(scope) && available === displayed,
-      loading: loading || Boolean(invalidationJob), error: statusError });
+      loading: loading || Boolean(invalidationJob), error: statusError, ...(busy && { busy }) });
   }
   function abortTiming() { timingJob?.controller.abort(); timingJob = null; loading = false; }
   function abortInvalidation() { invalidationJob?.controller.abort(); invalidationJob = null; }
@@ -92,13 +93,16 @@ export function createLiveProviderSession({ client, info, capabilities, document
   // middle of a foreground view change. Recheck the view once it settles.
   function waitForForeground(signal) {
     return new Promise(resolve => {
-      let unsubscribe;
+      let unsubscribe, finished = false;
       const finish = () => {
+        if (finished) return;
+        finished = true;
         signal.removeEventListener("abort", finish);
         unsubscribe?.();
         resolve();
       };
       unsubscribe = activity.subscribe(({ foreground }) => { if (!foreground) finish(); });
+      if (finished) { unsubscribe(); return; }
       signal.addEventListener("abort", finish, { once: true });
       if (signal.aborted || !activity.snapshot().foreground) finish();
     });
@@ -126,6 +130,7 @@ export function createLiveProviderSession({ client, info, capabilities, document
     try {
       if (!current()) return { status: "cancelled" };
       scope = readView();
+      timingGeneration++;
       abortTiming();
       if (!hasTiming) { status(); return { status: "unsupported" }; }
       if (!scope) { status(); return { status: "inactive" }; }
@@ -237,6 +242,12 @@ export function createLiveProviderSession({ client, info, capabilities, document
     if (!current()) return;
     try {
       const event = normalizeProviderEvent(value);
+      if (event.type === "provider.state") {
+        if (event.designId !== designId || !advertised.has("providerStateEvents")) return { status: "unchanged" };
+        busy = event.state === "busy" ? event : undefined;
+        status();
+        return { status: "committed" };
+      }
       return event.designId === designId ? await advanceRevision(event.newRevision) : { status: "unchanged" };
     } catch (error) {
       if (!aliveAfterFailure() || cancelled(error)) return;
@@ -293,11 +304,12 @@ export function createLiveProviderSession({ client, info, capabilities, document
     startPromise = (async () => {
       try {
         if (!current()) return { status: "cancelled" };
+        const initialGeneration = timingGeneration;
         previousView = key(readView());
         unsubscribe = port.subscribeView(viewChanged);
         if (typeof unsubscribe !== "function") throw new TypeError("Provider view subscription must return its disposer");
         status();
-        if (advertised.has("revisionEvents")) {
+        if (hasEvents) {
           const result = normalizeProviderResult("events.subscribe", await client.request("events.subscribe", {
             designId, sinceRevision: displayed }, { signal: controller.signal, isCurrent: current, context: context() }));
           if (!current()) return { status: "cancelled" };
@@ -307,6 +319,9 @@ export function createLiveProviderSession({ client, info, capabilities, document
           stream = makeEvents({ onEvent, onFailure, isCurrent: current });
           stream.start();
         }
+        // Lazy startup can finish its subscription after a foreground timing
+        // refresh or a view change. The newer request owns that presentation.
+        if (initialGeneration !== timingGeneration) return { status: "started" };
         const result = await refreshTiming();
         return normalStop.has(result.status) ? result : { status: "started",
           ...(result.partial ? { partial: true, error: result.error, reported: result.reported } : {}) };

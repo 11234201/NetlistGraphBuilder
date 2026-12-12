@@ -1,6 +1,5 @@
 import { normalizeProviderParams, normalizeProviderResult, ProviderDtoError } from "../contracts/data_provider.js";
 import { readErrorField } from "../foundation/log_details.js";
-import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
 
 const caches = new WeakMap(), failures = new WeakMap();
 const cancelled = () => Object.assign(new Error("Provider workspace request was cancelled"), { name: "AbortError" });
@@ -39,8 +38,9 @@ export async function queryProviderWorkspaceRequest({ source, context, signal, m
     cache = caches.get(source.client); if (!cache) { cache = new Map(); caches.set(source.client, cache); }
     let dto = cache.get(key);
     if (!dto) {
-      dto = immutableSnapshot(normalizeProviderResult("design.traceSubgraph", await source.client.request("design.traceSubgraph", params,
-        { signal: controller.signal, isCurrent: () => !controller.signal.aborted && !source.signal.aborted && (!source.isCurrent || source.isCurrent() === true), context })));
+      // The core DTO normalizer already owns a recursively frozen copy.
+      dto = normalizeProviderResult("design.traceSubgraph", await source.client.request("design.traceSubgraph", params,
+        { signal: controller.signal, isCurrent: () => !controller.signal.aborted && !source.signal.aborted && (!source.isCurrent || source.isCurrent() === true), context }));
       check(source, signal); validateScope(dto, params);
     }
     check(source, signal);

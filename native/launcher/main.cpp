@@ -745,13 +745,14 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
         ServeWorkbenchEvents(descriptor,context,method,target,header);
         return;
     }
-    if (admin || target == "/__ngb/workbench") {
+    const bool shellCommand = !admin && target == "/api/workbench/command";
+    if (admin || shellCommand || target == "/__ngb/workbench") {
         ngb::Json body, message; int status = 200;
         bool interruptedPoll = false;
         try {
             if (method != "POST") throw ngb::WorkbenchError("ACCESS_DENIED","Invalid method");
-            message = ngb::ReadWorkbenchRequest(descriptor,header,admin);
-            body = context->workbench->Handle(message,admin);
+            message = ngb::ReadWorkbenchRequest(descriptor,header,admin,shellCommand ? &context->workbench->m_pair : nullptr);
+            body = context->workbench->Handle(message,admin,shellCommand);
         } catch (const std::exception& e) {
             body = ngb::WorkbenchFailure(e);
             interruptedPoll = dynamic_cast<const ngb::InterruptedWorkbenchPoll *>(&e) != nullptr;
@@ -761,8 +762,10 @@ void handleClient(int descriptor, const std::shared_ptr<ServerContext>& context,
             status = code == "ACCESS_DENIED" ? 403 : 400;
             const bool files = op == "list" || op == "picker-files";
             const bool events = op == "events-publish" || op == "events-status";
-            if (code != "CANCELLED" && (files || events || message.is_null() || code == "ACCESS_DENIED")) {
-                const ngb::Json details = {{"operation",events ? "workbench.events" : op.substr(0,80)}, {"code",error.at("code")},
+            if (code != "CANCELLED" && (shellCommand || op == "context-update" || files || events || message.is_null() || code == "ACCESS_DENIED")) {
+                const auto operation = shellCommand ? "shell.fast-cmd" : op == "context-update" ? "workbench.context" :
+                    events ? "workbench.events" : op.substr(0,80);
+                const ngb::Json details = {{"operation",operation}, {"code",error.at("code")},
                     {"requestId",ngb::Field(message,"id").substr(0,120)}, {"page",ngb::Field(message,"page").substr(0,80)},
                     {"error",{{"code",code},{"message",ngb::Field(error,"message").substr(0,2048)}}}};
                 ngb::TerminalLog::Instance().Write("error", files ? "workbench.files_failed" : "workbench.request_failed",
@@ -1140,6 +1143,7 @@ int runStart(const StartOptions& options) {
                 browserPid = -1;
             }
         }
+        broker->ExpireInactive();
         pollfd ready[] = {{listener,POLLIN,0},{endpoint.Descriptor(),POLLIN,0}};
         const int readyCount = poll(ready, 2, 250);
         if (readyCount <= 0) {

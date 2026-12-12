@@ -7,6 +7,7 @@ import { loadProviderDocument, PROVIDER_IMPORT_POLICY } from "../../src/applicat
 import { createProcessLog } from "../../src/app/processLog.js";
 import { createRemoteNetlistContext } from "../../src/app/remote_netlist_context.js";
 import { getProviderModuleSource } from "../../src/domains/netlist/provider_source_registry.js";
+import { providerNavigationModule } from "../../src/app/provider_navigation.js";
 
 const identity = canonicalId => ({ canonicalId, displayName: canonicalId, escaped: false });
 const graph = { ...identity("top"), designId: "chip", sourceRevision: 7, occurrencePath: [], parameterBinding: [],
@@ -163,6 +164,38 @@ test("live source installation registers a real client; failed refresh preserves
   assert.equal(h.logs.length, 1); const details = h.logs[0][3];
   assert.equal(details.operation, "provider.request"); assert.equal(details.code, "provider.unreachable");
   assert.equal(details.error.cause, failure); assert.equal(details.documentId, h.state.document.documentId); assert.equal(details.documentRevision, 7);
+});
+
+test("refreshing an unchanged lazy revision keeps the current deep occurrence live until disposal", async t => {
+  const h = sourceHarness();
+  t.after(() => h.input.dispose());
+  h.query = ({ method, id }) => {
+    const result = {
+      "provider.getCapabilities": { ...capabilities, capabilities: ["moduleGraph", "hierarchy", "lazyModuleGraph"] },
+      "design.getInfo": { ...info, moduleCount: 500 },
+      "design.getHierarchy": { designId: "chip", sourceRevision: 7, rootModuleName: "top",
+        nodes: [], truncated: false, nextCursor: null }
+    }[method];
+    if (result) return Response.json({ jsonrpc: "2.0", id, result });
+  };
+  await h.input.start();
+  const top = h.state.currentModule;
+  const deep = providerNavigationModule(top, "leaf");
+  assert.ok(deep);
+  h.state.currentModule = deep;
+  h.state.occurrenceContext = { rootModuleName: "top", occurrencePath: ["cpu", "alu"] };
+  const before = getProviderModuleSource(deep);
+  await h.input.start(true);
+  assert.equal(h.installed.length, 1);
+  assert.ok(before.signal.aborted);
+  const current = getProviderModuleSource(deep);
+  assert.ok(current?.isCurrent(), "a deep module must not become an offline stub");
+  assert.equal(current.client, getProviderModuleSource(top).client);
+  assert.equal((await current.client.request("design.getInfo", {})).sourceRevision, 7);
+  assert.ok(!h.state.design.modules.includes(deep));
+  assert.deepEqual(h.logs, []);
+  h.input.dispose();
+  assert.equal(getProviderModuleSource(deep), null);
 });
 
 test("same-revision live refresh reuses installed IR and old disposers cannot erase the new registry/source", async t => {

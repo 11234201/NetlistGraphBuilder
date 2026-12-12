@@ -20,7 +20,7 @@ import { EXPRESSION_GRAPH_VERSION } from "../netlist/expression_graph.js";
 import { OPERATOR_PROFILE_VERSION } from "../infer/operator_profiles.js";
 import { ALWAYS_SEMANTICS_VERSION } from "../netlist/always_graph.js";
 import { buildCrossHierarchyPathQuery } from "./cross_hierarchy_path_workspace.js";
-import { currentProviderWorkspaceRevision, queryProviderWorkspace, prepareProviderTraceRequest } from "./provider_workspace_query.js";
+import { buildLiveWorkspace, currentProviderWorkspaceRevision, queryProviderWorkspace, prepareProviderTraceRequest } from "./provider_workspace_query.js";
 import { getProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
 import { resolveModuleNavigationQuery } from "./module_navigation_query.js";
 import { pinHierarchyQuery } from "./pin_hierarchy_workspace.js";
@@ -87,6 +87,10 @@ export function canRefreshWorkspaceScene(graph, previousPolicy, presentationPoli
 }
 
 export function buildModuleWorkspace(options) {
+  // Hosts without module Workers still use the same bounded live query. The
+  // callback receives providerSource and cannot re-enter this branch.
+  const live = !options.providerSource && getProviderModuleSource(options.module);
+  if (live?.lazy) return buildLiveWorkspace(options, live, buildModuleWorkspace, new AbortController());
   const {
     module,
     moduleLibrary = [],

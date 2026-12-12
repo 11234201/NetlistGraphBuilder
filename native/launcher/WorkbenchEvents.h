@@ -24,7 +24,12 @@ class WorkbenchEvents {
     std::deque<Json> events_;
     std::map<unsigned long long, std::set<std::string>> subscriptions_;
     unsigned long long serial_ = 0, subscriberSerial_ = 0, subscriptionVersion_ = 0;
-    bool closed_ = false;
+    bool closed_ = false, retainControl_ = false;
+    bool HasPagePublishers() const {
+        return std::any_of(subscriptions_.begin(), subscriptions_.end(), [](const auto &entry) {
+            return entry.second.count("selection") || entry.second.count("revision");
+        });
+    }
     std::function<void()> onSubscriptions_;
     const std::string sessionId_ = WorkbenchToken();
     std::chrono::steady_clock::time_point lastDisconnect_{};
@@ -101,7 +106,7 @@ class WorkbenchEvents {
         std::istringstream input(target.substr(query + 8));
         std::string topic;
         while (std::getline(input, topic, ',')) {
-            if (topic != "selection" && topic != "revision")
+            if (topic != "selection" && topic != "revision" && topic != "page" && topic != "job")
                 throw WorkbenchError("INVALID_ARGUMENT", "Unknown event topic");
             topics.insert(topic);
         }
@@ -110,7 +115,7 @@ class WorkbenchEvents {
     }
     bool Subscribed() {
         std::lock_guard<std::mutex> lock(mutex_);
-        return !subscriptions_.empty();
+        return HasPagePublishers();
     }
     unsigned long long SubscriptionVersion() {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -118,10 +123,11 @@ class WorkbenchEvents {
     }
     Status Snapshot() {
         std::lock_guard<std::mutex> lock(mutex_);
-        return {subscriptionVersion_,!subscriptions_.empty()};
+        return {subscriptionVersion_,HasPagePublishers()};
     }
     Subscription Open(const std::set<std::string> &topics, const std::string &lastId = "") {
         Subscription result;
+        const bool needsPublisher = topics.count("selection") || topics.count("revision");
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (closed_) throw WorkbenchError("SERVER_STOPPING", "Event service is stopping");
@@ -135,19 +141,43 @@ class WorkbenchEvents {
             }
             result.m_id = ++subscriberSerial_;
             subscriptions_.emplace(result.m_id, topics);
-            ++subscriptionVersion_;
+            if (topics.count("page") || topics.count("job")) retainControl_ = true;
+            if (needsPublisher) ++subscriptionVersion_;
         }
-        if (onSubscriptions_) onSubscriptions_();
+        if (needsPublisher && onSubscriptions_) onSubscriptions_();
         return result;
     }
     void Release(const Subscription &subscription) {
-        bool removed;
+        bool notify;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            removed = subscriptions_.erase(subscription.m_id) != 0;
-            if (removed) ++subscriptionVersion_;
+            const auto found = subscriptions_.find(subscription.m_id);
+            if (found == subscriptions_.end()) return;
+            notify = found->second.count("selection") || found->second.count("revision");
+            subscriptions_.erase(found);
+            if (notify) ++subscriptionVersion_;
         }
-        if (removed && onSubscriptions_) onSubscriptions_();
+        if (notify && onSubscriptions_) onSubscriptions_();
+    }
+    // Only the broker publishes control summaries. Browser publication below
+    // still accepts just the two document topics and validates the whole DTO.
+    void Control(const std::string &topic, const std::string &action, const std::string &pageId, const Json &fields) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!retainControl_ || closed_ || serial_ >= 9007199254740991ULL) return;
+        Json event = {{"eventId", ++serial_}, {"topic", topic}, {"type", topic + "." + action},
+                      {"sessionId", sessionId_}, {"pageId", pageId.empty() ? Json(nullptr) : Json(pageId)}};
+        for (auto it = fields.begin(); it != fields.end(); ++it) {
+            const auto &value = it.value();
+            if (it.key() == "error" && value.is_object() && value.contains("code") && value.at("code").is_string() &&
+                value.at("code").get_ref<const std::string &>().size() <= 128)
+                event["error"] = {{"code", value.at("code")}};
+            else if (value.is_null() || Revision(value) ||
+                     (value.is_string() && value.get_ref<const std::string &>().size() <= 1024))
+                event[it.key()] = value;
+        }
+        events_.push_back(std::move(event));
+        if (events_.size() > 128) events_.pop_front();
+        changed_.notify_all();
     }
     Json Publish(const std::string &pageId, const Json &input) {
         if (!input.is_object()) throw WorkbenchError("INVALID_ARGUMENT", "Event must be an object");
@@ -218,7 +248,7 @@ class WorkbenchEvents {
             }
         }
         std::lock_guard<std::mutex> lock(mutex_);
-        if (subscriptions_.empty() || closed_) return {{"eventsSubscribed",false}};
+        if (!HasPagePublishers() || closed_) return {{"eventsSubscribed",false}};
         if (serial_ >= 9007199254740991ULL) throw WorkbenchError("SERVER_STOPPING", "Event stream is unavailable");
         const auto topic = topicValue->get<std::string>();
         const auto type = topic + ".changed";

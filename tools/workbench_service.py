@@ -8,7 +8,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
-from workbench_protocol import CommandError, InterruptedWorkbenchPoll, completed, error_info, token
+from workbench_protocol import CommandError, InterruptedWorkbenchPoll, completed, error_info, navigation, token
 from workbench_events import WorkbenchEvents
 
 
@@ -46,10 +46,7 @@ class Job:
         self.key = fingerprint
         self.selector = selector
         self.side = side
-        context = page.context if page else {}
-        self.version = context.get("documentVersion", 0)
-        self.scope = {key: context[key] for key in ("documentId", "graphId", "documentVersion")
-                      if context.get(key) is not None}
+        self.bind_scope(page)
         self.phase = "reading"
         self.finished = False
         self.at = time.monotonic()
@@ -59,8 +56,16 @@ class Job:
         self.output = None
         self.preparing = False
         self.interrupt = False
+        self.navigation = self.shell = self.internal = False
+        self.superseded_by = None
         self.connection = page.connection if page else None
         self.sources = {}
+
+    def bind_scope(self, page):
+        context = page.context if page else {}
+        self.version = context.get("documentVersion", 0)
+        self.scope = {key: context[key] for key in ("documentId", "graphId", "documentVersion")
+                      if context.get(key) is not None}
 
     def receipt(self):
         page = self.page.id if self.page else None
@@ -88,6 +93,7 @@ class WorkbenchService:
         self.readers = ThreadPoolExecutor(max_workers=4)
         self.stopping = False
         self.events = WorkbenchEvents(self.pair, log, self.events_changed)
+        self.pending_intent = None
 
     def events_changed(self):
         with self.changed:
@@ -101,16 +107,59 @@ class WorkbenchService:
                 pass  # Cleanup cannot replace an operation failure.
         job.sources.clear()
 
+    def emit_page(self, page, action):
+        fields = {key:page.context[key] for key in ("mode","moduleName","activeSide") if key in page.context}
+        self.events.control("page", action, page.id, documentVersion=page.context.get("documentVersion",0), **fields)
+
+    def emit_job(self, job, action):
+        if not job.internal:
+            self.events.control("job", action, job.page.id if job.page else None, requestId=job.id,
+                                status=job.phase, side=job.side, documentVersion=job.version,
+                                error=job.error, supersededBy=job.superseded_by)
+
     def finish(self, job, phase, result=None, error=None):
+        if self.pending_intent is job:
+            self.pending_intent = None
         self.close_sources(job)
         job.phase = phase
         job.result, job.error = result, error
         job.payload = None
         job.finished = True
         job.at = time.monotonic()
+        self.emit_job(job, "cancelled" if phase == "cancelled" else "failed" if error else "completed")
         self.changed.notify_all()
 
+    def supersede(self, job, replacement):
+        job.superseded_by = replacement.id
+        if job.phase != "executing":
+            self.finish(job, "cancelled", error={"code":"CANCELLED", "message":"Navigation superseded"})
+            return
+        interrupt = Job(token(), job.page, None, job.page.id, None)
+        interrupt.internal = interrupt.interrupt = True
+        interrupt.phase = "queued"
+        interrupt.payload = self.payload(interrupt, "activity cancel", [job.id], {"supersededBy":replacement.id}, [])
+        self.jobs[interrupt.id] = interrupt
+        self.changed.notify_all()
+
+    def expire_inactive(self):
+        with self.changed:
+            now = time.monotonic()
+            for page in self.pages.values():
+                if page.connection and now - page.seen >= 45:
+                    self.disconnect(page)
+            job = self.pending_intent
+            if job and (now - job.at) * 1000 >= self.grammar.catalogue["navigation"]["intentTtlMs"]:
+                error = CommandError("STALE_DOCUMENT","Deferred navigation expired")
+                try:
+                    self.log.write("warning","workbench.intent_expired",str(error),error=error,
+                                   operation="workbench.intent",code=error.code,requestId=job.id)
+                except Exception:
+                    pass  # Keep the expiration receipt even when logging fails.
+                self.finish(job, "failed", error=error_info(error))
+
     def disconnect(self, page):
+        if page.connection:
+            self.emit_page(page, "disconnected")
         page.connection = None
         page.handles.clear()
         page.paths.clear()
@@ -129,10 +178,8 @@ class WorkbenchService:
         self.readers.shutdown(wait=True)
 
     def sweep(self):
+        self.expire_inactive()
         now = time.monotonic()
-        for page in self.pages.values():
-            if page.connection and now - page.seen > 45:
-                self.disconnect(page)
         for rid, job in list(self.jobs.items()):
             if job.finished and not job.preparing and now - job.at > 600:
                 del self.jobs[rid]
@@ -224,12 +271,16 @@ class WorkbenchService:
             self.changed.acquire()
         return completed({"path": listing["path"]} if name == "fs cd" else listing)
 
-    def job_capacity(self):
-        if len(self.jobs) >= 2048 or sum(j.preparing or not j.finished for j in self.jobs.values()) >= 64:
+    def job_capacity(self, replaced=()):
+        reserved = sum(job.phase == "executing" for job in replaced)
+        active = sum(j.preparing or not j.finished for j in self.jobs.values())
+        if len(self.jobs) + reserved >= 2048 or active - len(replaced) + 2 * reserved >= 64:
             raise CommandError("QUEUE_FULL", "Workbench queue is full")
 
-    def command(self, message, browser=None):
+    def command(self, message, browser=None, shell=False):
         name, args, opts, row = self.grammar.parse(message.get("argv"))
+        if shell and not row.get("shell"):
+            raise CommandError("ACCESS_DENIED", "Command unavailable over HTTP")
         selector = browser.id if browser else opts.get("page") or message.get("page") or ""
         cwd = self.files.default_path if browser else os.path.abspath(message.get("cwd") or os.getcwd())
         if name == "commands" and opts.get("available"):
@@ -249,7 +300,7 @@ class WorkbenchService:
         if name == "page list":
             return completed([p.describe() for p in self.pages.values() if p.connection])
         rid = opts.get("request-id") or message.get("id") or token()
-        if not isinstance(rid,str) or not rid:
+        if not isinstance(rid,str) or not rid or len(rid.encode("utf8")) > 1024:
             raise CommandError("INVALID_ARGUMENT","Invalid request ID")
         if name in ("page new","page rename"):
             if "request-id" not in opts:
@@ -262,6 +313,7 @@ class WorkbenchService:
                 return previous.receipt()
             self.job_capacity()
             job = self.jobs[rid] = Job(rid, None, key, "", None)
+            job.internal = True  # Service-only page mutations do not enter the browser job stream.
             try:
                 response = self.session_change(name,args,opts)
                 job.page = self.pages[response["page"]]
@@ -279,6 +331,8 @@ class WorkbenchService:
             return completed(p.describe(), p.id)
         if name.startswith("job "):
             job = self.lookup(args[0])
+            if shell and not job.shell:
+                raise CommandError("ACCESS_DENIED", "Receipt unavailable over HTTP")
             if name == "job cancel" and not job.finished:
                 if job.phase in ("executing","writing"):
                     raise CommandError("ALREADY_EXECUTING","Page has begun applying this command")
@@ -289,27 +343,46 @@ class WorkbenchService:
         if rid in self.expired:
             self.lookup(rid)
         previous = self.jobs.get(rid)
+        untargeted = opts.get("deferred") and not selector and not opts.get("side")
+        buffer = untargeted and not any(page.connection for page in self.pages.values())
         if previous:
             p = previous.page
-            if not p or (selector != previous.selector and selector != p.id and (not selector or selector != p.name)):
+            if (shell and not previous.shell or
+                    selector != previous.selector and (not p or selector != p.id and (not selector or selector != p.name))):
                 raise CommandError("REQUEST_CONFLICT","Request ID already used for another target")
         else:
-            p = browser or self.page_for(selector)
+            p = None if buffer else browser or self.page_for(selector)
         semantic = {k:v for k,v in opts.items() if k not in ("request-id","page","async","timeout","json")}
-        key = digest([p.id,cwd,name,args,semantic])
+        key = digest([None if untargeted or not p else p.id,cwd,name,args,semantic])
         if previous:
             if previous.key != key:
                 raise CommandError("REQUEST_CONFLICT","Request ID already used with different arguments")
             return previous.receipt()
-        self.job_capacity()
+        replaced = []
+        if buffer:
+            if self.pending_intent:
+                replaced.append(self.pending_intent)
+        elif opts.get("supersede"):
+            replaced = [job for job in self.jobs.values() if job.page is p and job.navigation and
+                        not job.finished and not job.superseded_by and job.side == opts.get("side")]
+        self.job_capacity(replaced)
         job = Job(rid, p, key, selector, command_side(row,args,opts))
         job.interrupt = bool(row.get("interrupt"))
+        job.navigation = navigation(row, opts)
+        job.shell = bool(row.get("shell"))
         if row.get("output") and not opts.get("download") and (opts.get("out") or args[-1] != "download"):
             if browser:
                 raise CommandError("ACCESS_DENIED","Use the terminal for server output")
             job.output = os.path.abspath(os.path.join(cwd,args[-1])), bool(opts.get("overwrite"))
         self.jobs[rid] = job
-        if opts.get("async") and "inputStart" in row:
+        for old in replaced:
+            self.supersede(old, job)
+        if buffer:
+            self.pending_intent = job
+        self.emit_job(job, "accepted")
+        if "inputStart" not in row:
+            self.prepare(job, row, name, args, opts, cwd, browser)
+        elif opts.get("async"):
             job.preparing = True
             self.readers.submit(self.prepare, job, row, name, args, opts, cwd, browser)
         else:
@@ -351,6 +424,8 @@ class WorkbenchService:
             data["side"] = side
         if "modes" in row:
             data["modes"] = row["modes"]
+        if row.get("currentContext") or navigation(row, opts):
+            data["currentContext"] = True
         return data
 
     def inputs(self, job, row, name, args, opts, cwd, browser):
@@ -403,14 +478,17 @@ class WorkbenchService:
         if not version or not job.version or job.version == version:
             return True
         name = job.payload["name"]
-        if name in ("design info","module list","search find","timing show"):
+        if job.payload.get("currentContext"):
             return True
         error = CommandError("STALE_DOCUMENT","Target document changed before execution")
-        self.record(job, name, error, "workbench.stale_document")
+        try:
+            self.record(job, name, error, "workbench.stale_document")
+        except Exception:
+            pass  # A logging failure must not leave the stale job deliverable.
         self.finish(job,"failed",error=error_info(error))
         return False
 
-    def handle(self, b, admin):
+    def handle(self, b, admin, shell=False):
         if not isinstance(b,dict) or b.get("version") != 1:
             raise CommandError("PROTOCOL_VERSION","Expected protocol version 1")
         with self.changed:
@@ -418,13 +496,16 @@ class WorkbenchService:
             op = b.get("op")
             if self.stopping:
                 raise CommandError("SERVER_STOPPING","Service is stopping")
-            if admin:
+            if admin or shell:
                 if op == "command":
-                    result = self.command(b)
+                    result = self.command(b, shell=shell)
                     result.setdefault("requestId",b.get("id") or token())
                     return result
                 if op == "status":
-                    return self.lookup(b.get("id")).receipt()
+                    job = self.lookup(b.get("id"))
+                    if shell and not job.shell:
+                        raise CommandError("ACCESS_DENIED", "Receipt unavailable over HTTP")
+                    return job.receipt()
                 raise CommandError("INVALID_ARGUMENT","Unknown control operation")
             if op == "join":
                 if b.get("token") != self.pair:
@@ -438,6 +519,11 @@ class WorkbenchService:
                 p.event_versions.clear()
                 p.connection = token()
                 p.seen = time.monotonic()
+                if self.pending_intent:
+                    self.pending_intent.page = p
+                    self.pending_intent.connection = p.connection
+                    self.pending_intent = None
+                self.emit_page(p, "connected")
                 return {"page":p.id, "connection":p.connection, "resume":p.resume, "cancelLane":True,
                         "eventsSubscribed":self.events.subscribed()}
             p = self.pages.get(b.get("page"))
@@ -448,6 +534,13 @@ class WorkbenchService:
                 self.disconnect(p)
                 return {}
             if op == "pulse":
+                return {}
+            if op == "context-update":
+                context = b.get("context")
+                if (not isinstance(context, dict) or type(context.get("documentVersion")) is not int or
+                        not 0 <= context["documentVersion"] <= 9007199254740991):
+                    raise CommandError("INVALID_ARGUMENT", "Expected a document version")
+                self.update_context(b,p)
                 return {}
             if op == "events-status":
                 return {"eventsSubscribed":self.events.subscribed()}
@@ -516,12 +609,15 @@ class WorkbenchService:
                     raise error
                 return result
             if op == "grant":
-                if job.phase != "executing":
-                    self.update_context(b,p)
-                granted = job.phase == "executing" or (job.phase == "delivered" and self.check_document(job,p))
-                if granted:
-                    job.phase = "executing"
-                return {"granted":granted}
+                if job.phase != "delivered":
+                    return {"granted":job.phase == "executing"}
+                self.update_context(b,p)
+                if not self.check_document(job,p):
+                    return {"granted":False}
+                if job.payload.get("currentContext"):
+                    job.bind_scope(p)
+                job.phase = "executing"
+                return {"granted":True}
             if op == "picker-files" and job.phase == "executing" and job.payload["name"] == "files submit":
                 if job.preparing:
                     raise CommandError("ACCESS_DENIED","Picker input preparation is already active")
@@ -553,8 +649,7 @@ class WorkbenchService:
                     return self.ack(job,b,p)
             raise CommandError("INVALID_STATE","Unexpected page operation")
 
-    @staticmethod
-    def update_context(body,page):
+    def update_context(self,body,page):
         context = body.get("context")
         if isinstance(context,dict):
             previous = page.context.get("documentVersion",0)
@@ -563,9 +658,12 @@ class WorkbenchService:
                 return
             fields = ("mode", "source", "documentVersion", "moduleName", "occurrence", "pair",
                       "activeSide", "graphId", "documentId")
+            old = page.context
             page.context = {key:context[key] for key in fields if key in context}
             picker = context.get("pickerState")
             page.context["pickerState"] = picker if picker in ("open", "selected", "busy") else "closed"
+            if any(old.get(key) != page.context.get(key) for key in ("documentVersion","mode","moduleName","activeSide")):
+                self.emit_page(page, "context")
 
     def poll(self,b,p):
         lane = b.get("lane")

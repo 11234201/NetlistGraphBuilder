@@ -67,6 +67,43 @@ function harness(options = {}) {
   return h;
 }
 
+test("an advertised busy event keeps the current timing until the revision event invalidates it", async t => {
+  const h = harness({ session: { capabilities: { ...capabilities, capabilities: [...capabilities.capabilities, "providerStateEvents"] } } });
+  t.after(() => h.session.dispose());
+  await h.session.start();
+  const before = h.views[0].dataset;
+  const busy = { type: "provider.state", designId: "chip", eventId: 1, state: "busy", operation: "opt", retryAfterMs: 2000 };
+  await h.events.onEvent(busy);
+  assert.deepEqual(h.statuses.at(-1).busy, busy);
+  assert.equal(h.views[0].dataset, before);
+  await h.events.onEvent(event(2));
+  assert.match(h.statuses.at(-1).timingText, /Stale timing/);
+  await h.events.onEvent({ type: "provider.state", designId: "chip", eventId: 3, state: "idle" });
+  assert.equal(h.statuses.at(-1).busy, undefined);
+  assert.equal(h.statuses.at(-1).availableRevision, 2);
+  assert.equal(h.statuses.at(-1).displayedRevision, 1);
+});
+
+test("a delayed subscription cannot supersede explicit timing issued during lazy startup", async t => {
+  const subscribed = deferred(), timing = deferred(), activity = createWorkbenchActivity({ delayMs: 0 });
+  const h = harness({ session: { activity }, request: method =>
+    method === "events.subscribe" ? subscribed.promise : timing.promise });
+  t.after(() => h.session.dispose());
+  const starting = h.session.start();
+  const foreground = h.session.refreshTiming({ foreground: true });
+  const { signal } = h.requests.at(-1).options;
+  subscribed.resolve({ subscribed: true, designId: "chip", sourceRevision: 1 });
+  await flush();
+  assert.equal(signal.aborted, false);
+  assert.equal(h.requests.length, 2);
+  assert.equal(activity.snapshot().foreground.operation, "provider.timing.refresh");
+  timing.resolve(overlay());
+  assert.equal((await foreground).status, "committed");
+  assert.equal((await starting).status, "started");
+  assert.equal(h.applies.length, 1);
+  assert.deepEqual(h.logs, []);
+});
+
 test("automatic timing is background work and explicit refresh cancels presentation with the fetch signal", async t => {
   const activity = createWorkbenchActivity({ delayMs: 0 }), phases = [];
   const h = harness({ session: { activity } });

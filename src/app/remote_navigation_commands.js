@@ -7,6 +7,7 @@ import { checkScope, hierarchyRows, invalid, number, objectRecord, reference, re
   resolveNetlistSelection } from "./remote_object_queries.js";
 import { readRemoteInspection } from "./remote_netlist_inspection.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
+import { parseFocusDepths, parseOccurrence } from "../contracts/remote_navigation.js";
 
 const scoped = new Set(["hierarchy enter","search open","selection set","selection get","selection clear","selection zoom",
   "inspect show","inspect connections","inspect follow","inspect tooltip","inspect copy","focus list","focus add","focus replace",
@@ -51,7 +52,7 @@ export function createNavigationCommands(services) {
     if (view.compare && scoped.has(name) && !side && !view.selectedSide)
       throw invalid("SIDE_REQUIRED","Choose side A or B",{candidates:["A","B"]});
     if (name === "search find") {
-      searches = services.search(args[0]).map(hit => ({...hit,
+      searches = (await services.search(args[0])).map(hit => ({...hit,
         documentId:view.compare ? hit.documentId || hit.objectRef?.documentId || view.documentId : view.documentId,
         sourceRevision:view.compare ? hit.sourceRevision ?? view.sourceRevision : view.sourceRevision,
         ...(hit.side ? {side:({left:"A",right:"B"})[hit.side] || hit.side} : {}),
@@ -154,6 +155,10 @@ export function createNavigationCommands(services) {
         }
       } else if (action === "clear") await run(() => a.clearFocusedRoots(view.side));
       else {
+        const occurrence = parseOccurrence(opts.occurrence);
+        if (occurrence && JSON.stringify(occurrence) !== JSON.stringify(view.occurrence?.occurrencePath || []))
+          throw invalid("STALE_REFERENCE","Focused target belongs to another occurrence");
+        const depths = parseFocusDepths(opts, view);
         const ids = args.map(value => {
           const hit = searches.find(result => result.id === value);
           const item = resolveNetlistObject(view,hit || value);
@@ -161,7 +166,7 @@ export function createNavigationCommands(services) {
           if (["remove","activate"].includes(action) && !view.roots.includes(item.id)) throw invalid("ROOT_NOT_FOUND","Unknown Focused root");
           return item.id;
         });
-        await run(() => a.runViewHistoryTransaction({label:name},() => a.changeFocusedRoots(action,ids,view.side)));
+        await run(() => a.runViewHistoryTransaction({label:name},() => a.changeFocusedRoots(action,ids,view.side,depths)));
       }
       return roots(read(side));
     }

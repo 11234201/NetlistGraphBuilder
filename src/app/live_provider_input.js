@@ -7,7 +7,8 @@ import { providerDesignToDocument } from "../domains/netlist/provider_ir_adapter
 import { timingOverlayToDataset } from "../domains/netlist/provider_timing_adapter.js";
 import { deriveTimingDataset } from "../timing/timing_freshness.js";
 import { createLiveProviderStatus } from "../ui/live_provider_status.js";
-import { registerProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
+import { getProviderModuleSource, registerProviderModuleSource, shareProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
+import { createProviderModuleCache } from "../domains/netlist/provider_module_cache.js";
 import { errorMessage } from "../foundation/log_details.js";
 import { PROVIDER_SNAPSHOT_EXTENSION_CODEC } from "../contracts/provider_snapshot_extension.js";
 
@@ -31,6 +32,7 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
     request = ticket;
     const current = () => !disposed && request === ticket && ticket.isCurrent();
     let scope = {}, candidate, client, installed = false;
+    const pending = new AbortController();
     try {
       scope = context();
       active?.setLoading(true);
@@ -44,7 +46,8 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
       client = createProviderClient({ fetch: w.fetch.bind(w), headers, logProcess, isCurrent: sourceCurrent });
       loadingClient = client;
       setStatus("Loading live design…");
-      const result = await loadProviderDocument({ client, toDocument: providerDesignToDocument, signal: ticket.signal,
+      const refreshView = refresh ? providerPort?.readRefreshView() : undefined;
+      const result = await loadProviderDocument({ client, toDocument: providerDesignToDocument, signal: ticket.signal, refreshView,
         onProgress: ticket.update,
         context: { documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page,
           sessionId: scope.sessionId || "single:primary", moduleName: scope.moduleName, side: scope.activeSide }, isCurrent: current });
@@ -53,8 +56,15 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
       if (refresh && active && result.info.designId === active.designId && result.info.sourceRevision < active.session.availableRevision())
         throw Object.assign(new Error("The Provider has not made the announced revision available"), { code: "provider.stale-revision" });
       const sameSource = previousDocument?.documentId === result.document.documentId && previousDocument.sourceRevision === result.document.sourceRevision;
+      const lazy = result.skeleton && { root: result.info.topModules[0], limits: result.capabilities.limits,
+        cache: createProviderModuleCache(), currentModule: providerPort?.readProviderProjection, logProcess };
+      // A refresh computes its candidate before the new source is installed.
+      // Give only that unpublished document a temporary, cancellable lease.
+      if (lazy && !sameSource) for (const module of result.document.model.modules)
+        registerProviderModuleSource(module, { client, info: result.info, documentId: result.document.documentId,
+          isCurrent: current, signal: pending.signal, capabilities: result.capabilities.capabilities, lazy });
       if (!sameSource) await loadText(null, { kind: "netlist", label: result.label, request: ticket, preparedDocument: result.document,
-        preparedView: refresh ? providerPort?.readRefreshView() : undefined });
+        preparedView: refreshView });
       if (!current() || !providerPort) return;
       const sourceDocument = providerPort.readSource();
       if (sourceDocument?.documentId !== result.document.documentId || sourceDocument.sourceRevision !== result.document.sourceRevision)
@@ -66,7 +76,7 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
         setLoading(loading) { status?.render({ ...statusModel, loading }); },
         dispose() {
           if (stopped) return;
-          stopped = true; controller.abort(); session?.dispose(); client.close();
+          stopped = true; controller.abort(); session?.dispose(); client.close(); lazy?.cache.clear();
           for (const release of releases) release();
           status?.dispose(); removeSource?.();
           if (active === candidate) active = null;
@@ -76,15 +86,20 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
         onRefresh: () => start(true), onTiming: () => session.refreshTiming({ foreground: true }).catch(() => {}) }) : null;
       session = createLiveProviderSession({ client, activity, info: result.info, capabilities: result.capabilities,
         documentId: sourceDocument.documentId, modules: sourceDocument.model.modules, signal: controller.signal,
-        isCurrent: sourceCurrent, port: providerPort, makeHierarchy: options => createProviderHierarchy({ ...options, activity }),
+        isCurrent: sourceCurrent, port: providerPort, makeHierarchy: options => createProviderHierarchy({ ...options, activity, skeleton: result.skeleton }),
         makeEvents: options => createProviderEventStream({ ...options, fetch: w.fetch.bind(w), headers }),
         toTimingDataset: timingOverlayToDataset, deriveTimingDataset,
         renderStatus: model => { statusModel = model; status?.render(model); },
         logProcess, wasReported: wasProviderRequestReported });
       for (const module of sourceDocument.model.modules) releases.push(registerProviderModuleSource(module,
         { client, info: result.info, documentId: sourceDocument.documentId, isCurrent: sourceCurrent,
-          signal: controller.signal, capabilities: result.capabilities.capabilities,
+          signal: controller.signal, capabilities: result.capabilities.capabilities, lazy,
           availableRevision: () => session.availableRevision() }));
+      // Reusing a directory leaves the active deep module outside its first page.
+      // Move that derived module onto the new lease before retiring the old one.
+      const currentModule = sameSource && lazy && providerPort.readProviderModule?.();
+      if (currentModule && !sourceDocument.model.modules.includes(currentModule))
+        shareProviderModuleSource(currentModule, getProviderModuleSource(sourceDocument.model.modules[0]));
       const detachSnapshots = status && providerPort.attachSnapshots?.({ parent: status.element,
         info: result.info, capabilities: result.capabilities, readView: () => providerPort.readView(),
         createClient: overrides => createProviderClient({ fetch: w.fetch.bind(w), headers,
@@ -101,12 +116,17 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
       removeSource = providerPort.installSource(candidate);
       if (previous !== candidate) previous?.dispose();
       ticket.finish?.();
-      await session.start();
+      // The lazy document is already navigable. Neither the SSE handshake
+      // nor background timing should delay a queued first focus or path.
+      // The session owns subscription/timing diagnostics on either path.
+      if (lazy) void session.start().catch(() => {});
+      else await session.start();
     } catch (error) {
       if (!current()) return;
       report(error, scope);
       if (error?.name !== "AbortError" && error?.code !== "CANCELLED") setStatus(errorMessage(error));
     } finally {
+      pending.abort();
       ticket.finish?.();
       if (!installed) { candidate?.dispose(); client?.close(); }
       if (loadingClient === client) loadingClient = null;

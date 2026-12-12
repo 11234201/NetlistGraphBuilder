@@ -4,6 +4,7 @@ import { shouldUseSearchFirst } from "./graphWorkspace.js";
 import { saveModuleWorkspace, restoreModuleWorkspace } from "./appState.js";
 import { fitViewport } from "./view_query_candidate.js";
 import { writeProcessLogSafely } from "./processLog.js";
+import { providerNavigationModule } from "./provider_navigation.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -57,8 +58,10 @@ export function createModuleNavigationController({ state, elements, services, ac
   }
 
   function selectModule(moduleName, options = {}) {
-    const module = state.design.modules.find((item) => item.name === moduleName);
+    const module = state.design.modules.find((item) => item.name === moduleName) ||
+      providerNavigationModule(state.currentModule, moduleName);
     if (!module) {
+      options.onFailed?.(Object.assign(new Error("Module is unavailable"), { code: "MODULE_NOT_FOUND" }));
       return;
     }
     const hasExplicitOccurrencePath = Array.isArray(options.occurrencePath);
@@ -83,7 +86,10 @@ export function createModuleNavigationController({ state, elements, services, ac
           isCurrent: () => state.design === design,
           commit(workspace) {
             applyDestination({ deferRender: true, historyMode: "restore" });
-            if (workspace.navigationQuery) services.singleViewSession.importNavigation(workspace.navigationQuery);
+            if (options.providerView) {
+              state.fullGraph = workspace.fullGraph;
+              services.singleViewSession.importNavigation(options.providerView);
+            } else if (workspace.navigationQuery) services.singleViewSession.importNavigation(workspace.navigationQuery);
           }
         }
       });
@@ -159,7 +165,8 @@ function moduleViewInput(state, module, options, defaultViewMode) {
   return {
     module, ...restored, occurrenceRootModuleName: next?.rootModuleName || null,
     occurrencePath: next?.occurrencePath || null, legacyJoinPlacement: false,
-    ...(moved && { showPath: null }), navigationFocus
+    ...(moved && { showPath: null }), navigationFocus,
+    ...(options.providerView && { ...options.providerView, commandRequestId: options.commandRequestId, deferred: options.deferred })
   };
 }
 

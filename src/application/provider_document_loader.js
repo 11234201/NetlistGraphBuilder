@@ -1,4 +1,5 @@
 import { PROVIDER_LIMITS, ProviderDtoError } from "../contracts/data_provider.js";
+import { loadProviderSkeleton, useLazyProvider } from "./provider_lazy_loader.js";
 
 export const PROVIDER_IMPORT_POLICY = Object.freeze({ maximumModules: 256, maximumObjects: PROVIDER_LIMITS.maxObjects,
   maximumValues: PROVIDER_LIMITS.maxValues, maximumCharacters: PROVIDER_LIMITS.maxTotalCharacters });
@@ -20,7 +21,7 @@ function accountSnapshot(value, budget) {
 
 // Transport and domain conversion are injected. This initial bounded snapshot
 // loader never installs partial results or changes the displayed document.
-export async function loadProviderDocument({ client, toDocument, signal, context, isCurrent = () => true, onProgress }) {
+export async function loadProviderDocument({ client, toDocument, signal, context, isCurrent = () => true, onProgress, refreshView }) {
   const options = { signal, context, isCurrent };
   const check = () => {
     if (signal?.aborted || !isCurrent()) throw Object.assign(new Error("Provider import cancelled"), { name: "AbortError", code: "CANCELLED" });
@@ -35,6 +36,11 @@ export async function loadProviderDocument({ client, toDocument, signal, context
   progress({ phase: "fetching", detail: "Fetching design information from provider" });
   const info = await client.request("design.getInfo", {}, options);
   check();
+  const label = `${capabilities.providerName} · ${info.designId} · rev ${info.sourceRevision}`;
+  if (useLazyProvider(info, capabilities)) {
+    progress({ phase: "fetching", detail: "Fetching top-level provider directory" });
+    return loadProviderSkeleton({ client, info, capabilities, toDocument, label, options, refreshView });
+  }
   const maximumModules = Math.min(info.moduleCount, PROVIDER_IMPORT_POLICY.maximumModules);
   if (info.topModules.length > maximumModules) throw new ProviderDtoError("$.modules", "initial Provider module budget exceeded");
   const queue = [...info.topModules].sort(), queued = new Set(queue), seen = new Set(), modules = [];
@@ -59,6 +65,5 @@ export async function loadProviderDocument({ client, toDocument, signal, context
     }
   }
   progress({ phase: "preparing", detail: "Preparing live design" });
-  const label = `${capabilities.providerName} · ${info.designId} · rev ${info.sourceRevision}`;
   return { document: toDocument(info, modules, { name: label }), label, capabilities, info };
 }

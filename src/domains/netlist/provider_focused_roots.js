@@ -176,6 +176,27 @@ export function validateProviderTraceSourceRefs(dto, { module, moduleLibrary = [
   }
 }
 
+// A direct ROI has no local implementation to compare against. It must still
+// prove the requested roots and preserve local/descendant occurrence scope.
+export function validateDirectTrace(module, params) {
+  const identities = new Set();
+  const key = ref => JSON.stringify([ref.kind, ref.moduleName, ref.occurrencePath, ref.canonicalId]);
+  function reject() {
+    throw Object.assign(new Error("Provider region does not match the requested source identities"), { code: "provider.invalid-source-ref" });
+  }
+  for (const [kind, declarations] of [["cell", module.cells], ["port", module.ports], ["net", module.nets]]) {
+    for (const row of declarations) {
+      const ref = row.sourceRef || { kind, canonicalId: row.canonicalId, moduleName: params.moduleName, occurrencePath: params.occurrencePath };
+      if (ref.kind !== kind || ref.signalSpan || identities.has(key(ref)) ||
+          params.occurrencePath.some((part, i) => part !== ref.occurrencePath[i]) ||
+          ref.occurrencePath.length === params.occurrencePath.length && ref.moduleName !== params.moduleName ||
+          !params.crossHierarchy && ref.occurrencePath.length !== params.occurrencePath.length) reject();
+      identities.add(key(ref));
+    }
+  }
+  if (params.roots?.some(ref => !identities.has(key(ref)))) reject();
+}
+
 export function projectProviderTraceNetRefs(graph, module) {
   let hasSourceRefs = false;
   for (const node of graph.nodes) if (node.providerObjectRef || node.ref?.providerObjectRef) {

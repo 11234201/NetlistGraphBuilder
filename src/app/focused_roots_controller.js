@@ -364,7 +364,7 @@ export function createFocusedRootsController({ state, elements, services }) {
     handleFocusShortcut(event, services.focusSelectedCell, !elements.focusSelectedButton.disabled);
   }
 
-  function changeFocusedRoots(operation, ids, side) {
+  function changeFocusedRoots(operation, ids, side, depths = {}) {
     const old = side ? state.compare.focusedRootNodeIds[side] : state.focusedRootNodeIds;
     if (operation === "activate") return side ? activateCompareFocusedRoot({side, roots:old,
       fullGraph:state.compare.fullGraphs[side]},ids[0]) : activateSingleFocusedRoot(ids[0]);
@@ -378,13 +378,13 @@ export function createFocusedRootsController({ state, elements, services }) {
       if (operation === "replace") syncCompareFocusedRootNode(side, null, "clear", results);
       for (const id of ids)
         if (!focusedNetName(id)) syncCompareFocusedRootNode(side, id, operation === "remove" ? "remove" : "add", results);
-      return applyCompareFocusedEffects(side, results);
+      return stageCompareRoots(state.compare, services, side, results, undefined, depths);
     }
     if (!roots.length) return runSingleFocusedCommand({type:"focus.clear"});
     const refs = roots.map(id => focusedNetName(id) ? services.singleViewSession.objectRefForNet(focusedNetName(id)) :
       services.singleViewSession.objectRefForNode(state.fullGraph?.nodes.find(node => node.id === id)));
     if (refs.some(ref => !ref)) throw Object.assign(new Error("Focused object no longer exists"), {code:"OBJECT_NOT_FOUND"});
-    return runSingleFocusedCommand({ type:"focus.replace", objectRefs:refs, activeObjectRef:refs[roots.indexOf(active)] });
+    return runSingleFocusedCommand({ type:"focus.replace", objectRefs:refs, activeObjectRef:refs[roots.indexOf(active)], ...depths });
   }
 
   return Object.freeze({ changeFocusedRoots, getSelectedSingleCell, getFocusedRootContext, setCompareFocusedRootNodeIds, syncCompareFocusedRootNode, setSelectedAsFocusedRoot, setSelectedCompareAsFocusedRoot, addSelectedAsFocusedRoot, addSelectedCompareAsFocusedRoot, removeSelectedFromFocusedRoots, removeSelectedCompareFocusedRoot, clearFocusedRoots, handleFocusedRootListClick, handleCompareFocusedRootListClick, handleFocusedRootsFilter, renderFocusedRootList, updateFocusSelectedControl, handleFocusSelectedShortcut });

@@ -2,6 +2,9 @@ import { createObjectRef } from "../contracts/object_ref.js";
 import { findExpressionNode, getExpressionSearchContribution } from "../domains/netlist/expression_objects.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { readErrorField } from "../foundation/log_details.js";
+import { getProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
+import { createProviderSearch } from "../application/provider_search.js";
+import { wasProviderRequestReported } from "../platform/provider_client.js";
 
 // Search uses the applied pair, never the uncommitted module picker values.
 export function createWorkbenchSearchScope({ readContext, readSideIndex, subscribe = () => {}, logProcess }) {
@@ -19,7 +22,7 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
     const context = readContext();
     const key = JSON.stringify([context.active, context.active ? ["left", "right"].map(side =>
       [documentKey(documentFor(context, side), Object.hasOwn(context.documents || {}, side)), context.modules[side], occurrenceFor(context, side)]) :
-      [documentKey(context.document), context.singleModuleName]]);
+      [documentKey(context.document), context.singleModuleName, context.singleRootModuleName]]);
     if (key !== previousKey) { previousKey = key; version++; }
     return { ...context, version };
   }
@@ -30,6 +33,14 @@ export function createWorkbenchSearchScope({ readContext, readSideIndex, subscri
   function scopeSearchIndex(index) {
     const context = snapshot();
     if (!context.active) {
+      const source = getProviderModuleSource(context.document?.model?.modules?.[0]);
+      if (source?.capabilities.includes("searchObjects")) {
+        const roots = context.document.model.provider.topModules;
+        const root = context.singleRootModuleName ?? context.singleModuleName;
+        return { providerSearch: createProviderSearch({ source, logProcess,
+          rootModuleName: roots.includes(root) ? root : roots[0],
+          isCurrent: () => snapshot().version === context.version, wasReported: wasProviderRequestReported }) };
+      }
       const graph = context.singleFullGraph || context.singleGraph;
       if (context.singleModuleName && graph?.moduleName !== context.singleModuleName) return index;
       const expressions = expressionEntries(graph, context).map(entry => ({ ...entry, expressionScope: context.version }));

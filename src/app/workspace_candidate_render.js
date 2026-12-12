@@ -4,7 +4,9 @@ export function renderSearchFirstPlaceholder(mount, graph) {
   const count = Number(graph.view.submoduleCount) || 0;
   const overviewAction = count > 0
     ? `<button type="button" data-open-hierarchy-overview>Open Hierarchy Overview (${count} ${count === 1 ? "submodule" : "submodules"})</button>` : "";
-  mount.innerHTML = `<div class="search-first-empty"><strong>Search-first mode</strong><span>${Number(graph.view.totalNodes) || 0} nodes are indexed. Search for a cell or net to open its Focused neighborhood. Add more roots to trace nearby logic, or choose Whole for an explicit overview.</span>${overviewAction}</div>`;
+  const hint = graph.view.providerDirectory ? "Browse the live hierarchy or search for a cell or net to open its Focused neighborhood."
+    : `${Number(graph.view.totalNodes) || 0} nodes are indexed. Search for a cell or net to open its Focused neighborhood. Add more roots to trace nearby logic, or choose Whole for an explicit overview.`;
+  mount.innerHTML = `<div class="search-first-empty"><strong>Search-first mode</strong><span>${hint}</span>${overviewAction}</div>`;
 }
 
 // Keep the original DOM nodes (and their listeners) until every side has

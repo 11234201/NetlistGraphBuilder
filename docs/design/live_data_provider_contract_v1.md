@@ -1,6 +1,7 @@
 # Live Data Provider Contract v1
 
 本规范是 Phase 4 `WP-14` 的开源数据面契约。协议名为 `ngb-provider/1.0`，协商版本为 `1.0`。
+v1.1 的按需加载、搜索与忙态是同一线协议上的可选能力，沿用原握手和只读约束。
 Provider 只读访问设计数据库；取消请求仅停止查询。网表 DTO 不经过 Verilog 文本生成或 Parser。
 本文定义接口与校验边界；启动器代理、ProviderClient、DTO→IR、Mock 和时序刷新由各自拥有边界实现。
 
@@ -31,6 +32,7 @@ JSON-RPC 2.0 数据面使用 UTF-8 JSON；浏览器调用同源 `/api/provider/r
 | `#/results/<method>` | 成功结果 |
 | `#/responses/<method>` | 完整成功或错误响应，严格二选一 |
 | `#/events/revision.changed` | 可选 SSE 的 JSON data |
+| `#/events/provider.state` | 可选 SSE 的忙态或空闲状态 |
 
 例如独立 Adapter 的标准 Schema 工具可选取完整请求入口（JSON Pointer 中 `/` 按通常规则编码）：
 
@@ -53,12 +55,14 @@ Schema 表达结构校验；下文跨字段的位宽、声明引用、唯一身�
 | `normalizeProviderResult(method, value)` | 校验成功结果及图语义，返回冻结快照 |
 | `normalizeProviderRequest(value)` | 校验完整请求及其方法对应参数 |
 | `normalizeProviderResponse(method, value)` | 校验完整响应、对应结果语义或 Provider 错误码配对 |
-| `normalizeProviderEvent(value)` | 校验 `revision.changed` 事件 |
+| `normalizeProviderEvent(value)` | 校验 `revision.changed` 或 `provider.state` 事件 |
 | `ProviderDtoError` | `name`、`code="provider.invalid-dto"`、精确 `path`、有界 `diagnostic`、原始 `stack` |
 | `PROVIDER_METHODS`、`PROVIDER_LIMITS`、`PROVIDER_ERROR_CODES` | 冻结的方法列表、预算和错误码表 |
 
 “归一化”只创建安全、不可变的 JSON 副本，不进行字符串/数字/布尔强制转换，不丢弃未知字段，
 不补造 canonical 身份，不排序或展开位连接。输入对象本身不会被冻结或改写。
+下游再次请求校验同一方法时可复用本校验器已验证并递归冻结的结果，包括 trace 内的模块图。
+外部冻结对象、结构化克隆和其他方法的结果均须重新校验。
 输入可以是普通对象或 null-prototype 记录；函数、undefined、BigInt、Symbol、非有限数、类实例、
 accessor、非枚举字段、稀疏数组与循环均拒绝。任意深度的属性键 `__proto__`、`constructor`、`prototype`
 均拒绝；同名字符串作为 **canonicalId 的值**仍是合法标识符。
@@ -143,7 +147,7 @@ Provider 错误：    {code:<下表数字>,message:string≤4096,
 数字与符号码必须一一匹配。错误消息是可公开的有界说明，不能夹带凭证、设计原文、完整对象或私有 SDK 堆栈。
 本地传输异常由拥有请求的边界保留原始 exception/cause；不得用上游公开 error.message 替换本地原异常。
 
-## 5. 七个核心方法与可选订阅
+## 5. 七个核心方法与可选订阅、搜索
 
 以下字段表与 `PROVIDER_SCHEMAS.params/results` 一一对应。读方法返回正常空结果不视为错误。
 
@@ -157,7 +161,13 @@ maxDepth:positiveInteger≤64,maxResponseBytes:positiveInteger≤33554432}}`。
 可选 `timingContexts:[{corner:Id,mode:Id,unit:s|ns|ps|fs}]` 最多 64 项，顺序由 Provider 指定。
 客户端初次使用首项；旧 Provider 未声明时使用命名的 `default/default`，不会从数值猜测单位或分析角。
 capabilities 最多 64 项且不得重复；例如 `hierarchy,moduleGraph,traceCone,tracePath,timing,revisionEvents`。
-`revisionSnapshots,cellMapping` 是后续 v1.1 语义能力预留，本 v1.0 不开放对应 RPC 方法。
+历史快照能力见第 7 节。以下能力名分别协商，旧 Provider 可以全部省略。
+
+| 能力 | 行为 |
+| --- | --- |
+| `lazyModuleGraph` | 支持按 occurrence 查询层次和单模块图，首次只读取顶层目录 |
+| `searchObjects` | 支持第 5.9 节的服务端搜索与取消 |
+| `providerStateEvents` | 在订阅流中发送第 5.8 节的忙态和空闲事件 |
 
 层级、模块图、trace 和时序请求/结果均可携带 `rootModuleName:Id`。它是独立的 canonical 根定义名，
 不能从 occurrence path 的分隔符推断。新客户端在 occurrence 查询时显式提供，Provider 必须原样回应；
@@ -185,10 +195,18 @@ canonicalPath 是从当前设计根开始的完整 occurrence，返回页内唯�
 truncated=false 时 nextCursor 必须为 null；预算截断且不可续页可返回 truncated=true,nextCursor=null。
 客户端只请求展开的节点，不能为了绘制树先取全图。
 
+声明 `lazyModuleGraph`，或声明 `hierarchy` 且 `moduleCount > 64` 时，客户端在握手和读取设计信息后
+只请求首个顶层模块的 `depth=1`、`limit=100` 首屏目录。不可变文档保存顶层与已知子模块的
+`hydrated:false` 占位项，不能把空 cells 解释成已知空模块。订阅和自动时序在安装后独立运行。
+小型旧 Provider 保留原先有界的整批加载路径。树视图最多保留 2,000 个节点，后续页使用原始游标。
+
 ### 5.4 `design.getModuleGraph`
 
 参数 `{designId:Id,revision:Revision,moduleName:Id,occurrencePath:OccurrencePath,includeLeafCells:boolean}`。
 includeLeafCells=false 用于层次摘要，只省略 leaf cells 及与被省略 cell 关联的连接，不制造悬空 cellId/pinId。
+显式打开 Whole 时才为该模块请求 `includeLeafCells=true`。按需模块缓存用 designId、revision、
+rootModuleName、moduleName、occurrencePath 和 includeLeafCells 作为键，最多保留 16 项或
+100,000 个声明、pin、赋值对象。按最近访问顺序淘汰非当前模块。单个超预算模块可以展示一次，缓存不收录。
 
 结果为 `$defs/moduleGraph`：
 
@@ -272,6 +290,12 @@ starts:objectRef[1..64],ends:objectRef[1..64],through?:objectRef[0..32],crossHie
 校验器强制硬上限，ProviderClient 另核对本次请求较小的 maxNodes、query 作用域和版本。
 无路径/无根可达对象允许合法空图；crossHierarchy 的对象身份仍保留各自 moduleName/occurrencePath。
 
+懒加载文档中的规范 Focused 根与 Show Path 端点直接提交给 `design.traceSubgraph`。
+完整引用包含模块和 occurrence，无需请求整模块或先在 Worker 中解析一次全图。
+仅有实例路径与局部名称时，可通过父节点的有界目录页解析模块名。局部返回身份必须属于请求 scope，
+跨层引用必须位于请求 occurrence 下方，cone 必须包含请求的根。查询成功后才在 Worker 处理局部 IR，
+切换视图前保留当前画布。刷新设计时用同一查询在新 revision 重新取数，不复用旧图冒充新版本。
+
 ### 5.6 `timing.getOverlay`
 
 参数 `{designId:Id,revision:Revision,moduleName:Id,occurrencePath:OccurrencePath,
@@ -297,7 +321,7 @@ revision 不匹配的旧 overlay 不能静默显示为当前时序：后续 fres
 
 参数 `{designId:Id,sinceRevision:nonnegativeSafeInteger}`；0 表示从当前可用基线开始。
 结果 `{subscribed:true,designId:Id,sourceRevision:Revision}`，表示建立订阅上下文，随后由 SSE 传送事件。
-能力 `revisionEvents` 缺失时客户端不用此接口，继续显式刷新。
+仅在声明 `revisionEvents` 或 `providerStateEvents` 时使用此接口。两者均缺失时继续显式刷新。
 
 SSE `event: revision.changed` 的完整 JSON data：
 
@@ -310,7 +334,37 @@ SSE `id` 与 eventId 相同；设计变更时 newRevision 单调递增，eventId
 接收边界负责 Last-Event-ID 恢复、去重、缺口提示与会话隔离；单条 DTO 校验不持有这些状态。
 changeSummary 只允许有界计数/类别说明，不能含网表原文或完整 mapping。
 旧版本事件不能直接替换当前画布；先标记新 revision 可用与旧时序 stale，再由用户刷新或发起 Compare。
-历史快照与 `design.getRevisionMapping` 属于后续版本，v1.0 不将它们伪装成已支持方法。
+
+声明 `providerStateEvents` 后，SSE `event: provider.state` 的 JSON data 为
+
+```text
+{type:"provider.state",eventId:positiveSafeInteger,designId:Id,state:"busy"|"idle",
+ operation?:string(1..128),retryAfterMs?:integer(0..60000)}
+```
+
+两类事件共用单调递增的 eventId。状态事件不改变版本，不能清除已见 revision。
+忙态提示只写状态栏。写锁期间无法查询时立即返回 `PROVIDER_BUSY`，保留原画布、时序与选区。
+支持旧快照读取的来源仍可交付请求版本。提交新版本时单独发送 `revision.changed`，结束后发送 `idle`。
+
+### 5.9 `design.searchObjects`（可选）
+
+仅在声明 `searchObjects` 后调用。查询按 revision 绑定，游标为不透明字符串。首次请求传 `cursor:null`。
+
+```text
+参数 {designId:Id,revision:Revision,rootModuleName?:Id,occurrencePath?:OccurrencePath,
+      query:string(1..256),kinds?:SearchKind[1..4],limit:integer(1..200),cursor:string≤4096|null,requestId:RequestId}
+结果 {designId:Id,sourceRevision:Revision,rootModuleName?:Id,items:searchHit[0..200],
+      truncated:boolean,nextCursor:string≤4096|null}
+SearchKind = "module" | "cell" | "port" | "net"
+searchHit = Identity + {kind:SearchKind,moduleName:Id,occurrencePath:OccurrencePath,signalSpan:signalSpan|null,
+                       cellType?:Id,childCount?:count}
+```
+
+kinds 不得重复。每页条目不超过 limit，同一模块、路径、类型、canonicalId 与位段的组合不可重复。
+若响应包含根名，必须和所请求的根名相符。返回项应匹配请求类型与 occurrence 前缀。
+非空 nextCursor 只允许用于有记录、可继续的部分页，且必须推进。合法截断但无法续页时返回
+`truncated=true,nextCursor=null`。浏览器按页展示，选择命中时使用规范身份，不能解析显示名猜测路径。
+新查询、关闭搜索或切换来源会使旧结果失效。取消消息中的 requestId 必须与对应搜索请求完全相同。
 
 ## 6. 失败记录与验证
 
@@ -321,17 +375,22 @@ changeSummary 只允许有界计数/类别说明，不能含网表原文或完�
 包含 `operation="provider.request"`、request/document/revision/view 作用域与保留旧画布的结果。
 日志继续经过既有 sanitizer，不能给日志附加原始请求、结果、token 或整个 graph。
 busy/stale/合法部分结果是 warning，正常空图/主动取消/过期响应不产生 error；日志接收失败不得遮蔽原异常。
+忙态使用 `provider.request` 与 `provider.busy`，可记录 retryAfterMs 和关联的 commandRequestId。
+水合或搜索超预算分别归入 `provider.hydrate`、`provider.search`，诊断码为 `provider.budget-exceeded`。
+合法但无法继续的搜索页记录 `provider.search-truncated`。暂存意图中的失效目标归入
+`workbench.intent` 和 `OBJECT_NOT_FOUND`，不改动当前视图。
 
 聚焦验证命令：
 
 ```sh
-node --test tests/unit/data_provider_contract.test.js
+node --test tests/unit/data_provider_contract.test.js tests/unit/provider_lazy_loader.test.js tests/unit/mock_1m_provider.test.js
 ```
 
 单测覆盖全部方法的 params/result/完整 JSON-RPC、不可变副本、版本协商、escaped 标量与 vector、
 切片/拼接/重复/四态常量、参数、多实例局部身份、合法空图、非法引用与重复身份、位宽和 JSON 预算、
 accessor/原型污染/循环/稀疏数组、timing 必填元数据、事件与标准错误码，以及原始异常在既有日志 sanitizer 中的字段和 stack。
-完整阶段仍按仓库规则运行单测、架构和文档门禁；`WP-15/16` 再补代理、取消、真实 Log/JSONL 与无 `.v` 浏览器工作流验收。
+按需路径另覆盖 533 个模块定义的目录启动、单模块缓存、跨层路径、转义命中、取消、忙态和错误日志隔离。
+完整阶段仍按仓库规则运行单测、架构、文档及浏览器门禁。
 
 ## 7. 可选历史快照扩展
 

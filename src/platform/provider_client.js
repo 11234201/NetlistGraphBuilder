@@ -93,7 +93,7 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
     let params, id = nextId();
     try {
       params = protocols.has(method) ? protocols.get(method).normalizeParams(method, value) : normalizeProviderParams(method, value);
-      if (method === "design.traceSubgraph") id = params.requestId;
+      if (["design.traceSubgraph", "design.searchObjects"].includes(method)) id = params.requestId;
       if (pending.has(id)) throw new ProviderDtoError("$.params.requestId", "request identity is already in flight");
     } catch (error) { report(error, method, id, context, current); throw error; }
     const controller = new AbortController();
@@ -135,6 +135,7 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
       if (response.error) {
         const error = new ProviderRequestError(response.error.data?.code || "PROVIDER_UNREACHABLE", "Provider returned a query error", {
           cause: response.error, retryAfterMs: response.error.data?.retryAfterMs });
+        if (context.deferred && error.providerCode === "OBJECT_NOT_FOUND") error.code = "OBJECT_NOT_FOUND";
         rpcFailureSnapshots.set(error, { name: "ProviderRpcError", message: "Provider query was rejected (message omitted)",
           code: response.error.code, ...(response.error.data && { data: { code: response.error.data.code,
             ...(response.error.data.retryAfterMs !== undefined && { retryAfterMs: response.error.data.retryAfterMs }) } }) });
@@ -168,8 +169,12 @@ export function createProviderClient({ fetch: fetchRequest = globalThis.fetch?.b
       if (snapshot.cause && error.cause && typeof error.cause === "object") registerDiagnosticErrorSnapshot(error.cause, snapshot.cause);
     }
     try {
+      const code = context.providerOperation && error instanceof ProviderDtoError && error.diagnostic.reason.includes("budget")
+        ? "provider.budget-exceeded" : error.code;
       logProcess(protocols.get(method)?.recoverable || ["PROVIDER_BUSY", "STALE_REVISION", "BUDGET_EXCEEDED"].includes(error.providerCode) ? "warning" : "error",
-        "import", "Provider request failed", { operation: "provider.request", code: error.code,
+        "import", "Provider request failed", { operation: code === "OBJECT_NOT_FOUND" ? "workbench.intent" :
+          code === "provider.budget-exceeded" && context.providerOperation || "provider.request", code,
+          ...(error.retryAfterMs !== undefined && { retryAfterMs: error.retryAfterMs }),
           requestId: id, providerMethod: method, ...context, error }, { onlyIfUnreported: true });
     } catch { /* A diagnostic sink cannot mask the original request failure. */ }
   }
@@ -213,7 +218,9 @@ function cancelled(cause) { return new ProviderRequestError("CANCELLED", "Provid
 
 function captureContext(context = {}) {
   const result = {};
-  for (const key of ["documentId", "documentRevision", "sessionId", "viewScopeId", "side", "moduleName", "pageId", "page"]) {
+  if (context.deferred === true) result.deferred = true;
+  if (["provider.hydrate", "provider.search"].includes(context.operation)) result.providerOperation = context.operation;
+  for (const key of ["documentId", "documentRevision", "designId", "commandRequestId", "sessionId", "viewScopeId", "side", "moduleName", "pageId", "page"]) {
     const value = context[key];
     if (typeof value === "string" || typeof value === "number" && Number.isFinite(value)) result[key] = value;
   }
@@ -305,7 +312,8 @@ function safeDiagnosticPath(path) {
 }
 
 function validateScope(method, params, result) {
-  if (params.rootModuleName !== undefined && result.rootModuleName !== params.rootModuleName)
+  if (params.rootModuleName !== undefined && result.rootModuleName !== params.rootModuleName &&
+      !(method === "design.searchObjects" && result.rootModuleName === undefined))
     throw new ProviderDtoError("$.result.rootModuleName", "response belongs to another hierarchy root");
   if (params.designId !== undefined && result.designId !== undefined && result.designId !== params.designId)
     throw new ProviderDtoError("$.result.designId", "response belongs to another design");
@@ -323,4 +331,9 @@ function validateScope(method, params, result) {
     throw new ProviderDtoError("$.result.module", "response exceeds the requested trace node budget");
   if (method === "design.getHierarchy" && result.nodes.length > params.limit)
     throw new ProviderDtoError("$.result.nodes", "response exceeds the requested hierarchy page budget");
+  if (method === "design.searchObjects" && (result.items.length > params.limit ||
+      result.nextCursor !== null && result.nextCursor === params.cursor ||
+      result.items.some(item => params.kinds && !params.kinds.includes(item.kind) ||
+        params.occurrencePath?.some((part, i) => part !== item.occurrencePath[i]))))
+    throw new ProviderDtoError("$.result.items", "search page exceeds the requested scope or budget");
 }

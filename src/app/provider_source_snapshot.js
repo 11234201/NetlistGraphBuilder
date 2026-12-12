@@ -1,6 +1,6 @@
 import { createObjectRef, objectRefKey } from "../contracts/object_ref.js";
 import { createProviderSourceLookup } from "../domains/netlist/provider_focused_roots.js";
-import { getProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
+import { getProviderModuleSource, providerProjectionForGraph } from "../domains/netlist/provider_source_registry.js";
 import { buildWorkspaceGraph } from "../domains/netlist/netlist_graph_projection.js";
 import { findGraphNodeByName } from "../domains/netlist/graph_object_refs.js";
 
@@ -45,7 +45,8 @@ export function createProviderSourceSnapshotQuery({ readModules, readScope, read
     let cache = caches.get(modules);
     if (!cache) { cache = { lookup: createProviderSourceLookup(modules), graphs: new Map() }; caches.set(modules, cache); }
     const root = scope.rootModuleName || scope.unitId;
-    const currentModule = cache.lookup(root, scope.occurrencePath || []), source = getProviderModuleSource(currentModule);
+    const projection = providerProjectionForGraph(graph);
+    const source = getProviderModuleSource(projection ? modules[0] : cache.lookup(root, scope.occurrencePath || []));
     const binding = graph.view.providerSourceScope;
     if (!source || source.signal.aborted || source.documentId && source.documentId !== scope.documentId ||
         scope.sourceRevision && scope.sourceRevision !== source.info.sourceRevision ||
@@ -53,7 +54,7 @@ export function createProviderSourceSnapshotQuery({ readModules, readScope, read
         binding.moduleName !== scope.unitId || binding.rootModuleName !== root || !samePath(binding.occurrencePath, scope.occurrencePath) ||
         binding.documentId !== undefined && (binding.documentId !== scope.documentId || binding.documentId !== source.documentId) ||
         source.isCurrent && source.isCurrent() !== true) return null;
-    return { source, scope, root, cache, modules, displayed: graph,
+    return { source, scope, root, cache, modules, displayed: graph, projection,
       scopeKey: JSON.stringify([scope.documentId, scope.sourceRevision, scope.unitId, root, scope.occurrencePath || [], side]) };
   }
   function resolve(ref, side, env = environment(side)) {
@@ -61,6 +62,15 @@ export function createProviderSourceSnapshotQuery({ readModules, readScope, read
         (env.scope.occurrencePath || []).some((part, index) => ref.occurrencePath?.[index] !== part) ||
         !findProviderSelectionNode(env.displayed, ref)) return null;
     const { cache, root, source } = env;
+    if (env.projection && source.lazy) {
+      // A checked direct ROI proves the identity of a displayed descendant.
+      // Only a separately hydrated module can prove all its off-screen peers.
+      const displayed = findProviderSelectionNode(env.displayed, ref);
+      if (ref.terminalId && !displayed.ref?.pins?.some(pin => pin.pin === ref.terminalId)) return null;
+      const module = source.lazy.cache.get({ designId: source.info.designId, revision: source.info.sourceRevision,
+        rootModuleName: root, occurrencePath: ref.occurrencePath || [], moduleName: ref.unitId, includeLeafCells: true });
+      return { ...env, ref, module };
+    }
     const selected = cache.lookup.object(root, ref.occurrencePath || [], ref.kind, ref.localId, ref.terminalId);
     if (selected.module.name !== ref.unitId || selected.module.providerBinding?.designId !== source.info.designId ||
         selected.module.providerBinding?.sourceRevision !== source.info.sourceRevision) return null;
@@ -91,7 +101,7 @@ export function createProviderSourceSnapshotQuery({ readModules, readScope, read
       ...(original.terminalId && { terminalId: original.terminalId }) });
     let result;
     try { result = resolve(ref, side); } catch (cause) { throw unavailable(cause); }
-    if (!result || !(original.kind === "net" ? result.displayed.edges : result.displayed.nodes).includes(node)) return null;
+    if (!result?.module || !(original.kind === "net" ? result.displayed.edges : result.displayed.nodes).includes(node)) return null;
     const { cache, root, module, modules } = result, key = JSON.stringify([root, ref.occurrencePath || []]);
     let graph = cache.graphs.get(key);
     if (!graph) {

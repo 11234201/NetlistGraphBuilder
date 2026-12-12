@@ -1,7 +1,9 @@
 """Bounded browser HTTP and an independent current-user control endpoint."""
 import http.client
+import hmac
 import json
 import os
+import re
 import select
 import socket
 import socketserver
@@ -60,19 +62,28 @@ def peer_closed(connection):
 def handle_post(handler, admin=False):
     message = {}
     handler._interrupted_poll = False
+    shell = not admin and handler.path == "/api/workbench/command"
     try:
-        if not admin:
+        if shell:
+            headers = handler.headers
+            if (handler.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1") or
+                    not re.fullmatch(r"(?:127\.0\.0\.1|\[::1\]):[0-9]{1,5}", headers.get("Host", "")) or
+                    "Origin" in headers or "Sec-Fetch-Site" in headers or headers.get_content_type() != "application/json" or
+                    any(len(headers.get_all(key, [])) != 1 for key in ("Host","Authorization","Content-Length")) or
+                    not hmac.compare_digest(headers["Authorization"].encode(), ("Bearer " + handler.server.events.secret).encode())):
+                raise CommandError("ACCESS_DENIED", "Shell command requires a local authenticated client")
+        elif not admin:
             origin = urlsplit(handler.headers.get("Origin",""))
             if (handler.path != "/__ngb/workbench" or handler.headers.get_content_type() != "application/json"
                     or origin.scheme != "http" or origin.netloc != handler.headers.get("Host")):
                 raise CommandError("ACCESS_DENIED","Invalid request origin or method")
         size = int(handler.headers.get("Content-Length","0"))
-        if size <= 0 or size > MAX_BODY or handler.headers.get("Transfer-Encoding"):
+        if size <= 0 or size > (128 * 1024 if shell else MAX_BODY) or handler.headers.get("Transfer-Encoding"):
             raise CommandError("REQUEST_LIMIT","Expected a bounded JSON request")
         message = json.loads(handler.rfile.read(size).decode("utf8"))
         if not isinstance(message,dict):
             raise CommandError("INVALID_ARGUMENT","Expected a JSON object")
-        data = handler.server.dispatch(message, admin)
+        data = handler.server.shell_command(message) if shell else handler.server.dispatch(message, admin)
         status = 200
     except Exception as exc:
         handler._interrupted_poll = isinstance(exc, InterruptedWorkbenchPoll)
@@ -83,7 +94,14 @@ def handle_post(handler, admin=False):
         if isinstance(message,dict):
             data["requestId"] = message.get("id")
             data["page"] = message.get("page")
-            if message.get("op") in ("events-publish", "events-status"):
+            if shell or message.get("op") == "context-update":
+                try:
+                    handler.server.log.write("error","workbench.request_failed","Workbench request failed",error=exc,
+                                             operation="shell.fast-cmd" if shell else "workbench.context",
+                                             code=detail["code"],page=message.get("page"),requestId=message.get("id"))
+                except Exception:
+                    pass  # Keep the original error.
+            elif message.get("op") in ("events-publish", "events-status"):
                 handler.server.log.write("error", "workbench.events_failed", "Event publication failed",error=exc,
                                          operation="workbench.events",code=detail["code"],page=message.get("page"))
             elif message.get("op") in ("list", "picker-files") and detail["code"] != "CANCELLED":

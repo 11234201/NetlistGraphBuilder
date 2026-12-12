@@ -87,23 +87,42 @@ class WorkbenchEvents:
         self.changed = threading.Condition()
         self.ring = deque(maxlen=128)
         self.serial = 0
-        self.clients = set()
+        self.clients = {}
+        self.retain_control = False
         self.closed = False
         self.generation = 0
         self.last_disconnected = float("-inf")
 
     def subscribed(self):
         with self.changed:
-            return bool(self.clients)
+            return any(topics & {"selection", "revision"} for topics in self.clients.values())
 
     def snapshot(self):
         with self.changed:
-            return self.generation, bool(self.clients)
+            return self.generation, self.subscribed()
+
+    def control(self, topic, action, page_id, **fields):
+        # Host-only summaries. Never copy a receipt result or an error message.
+        with self.changed:
+            if not self.retain_control or self.closed or self.serial >= 9007199254740991:
+                return
+            self.serial += 1
+            event = dict(topic=topic, type=topic + "." + action, pageId=page_id,
+                         eventId=self.serial, sessionId=self.session_id)
+            for key, value in fields.items():
+                if key == "error" and isinstance(value, dict) and isinstance(value.get("code"), str):
+                    event[key] = {"code":value["code"][:128]}
+                elif (value is None and key in ("side", "activeSide") or
+                      type(value) is int and 0 <= value <= 9007199254740991 or
+                      isinstance(value, str) and len(value.encode("utf8", "replace")) <= 1024):
+                    event[key] = value
+            self.ring.append(event)
+            self.changed.notify_all()
 
     def publish(self, value, page_id):
         data = normalize_workbench_event(value)
         with self.changed:
-            if not self.clients:
+            if not self.subscribed():
                 return {"eventsSubscribed":False}
             if self.closed or self.serial >= 9007199254740991:
                 raise CommandError("SERVER_STOPPING", "Event stream is unavailable")
@@ -155,9 +174,10 @@ class WorkbenchEvents:
             query = parse_qs(parsed.query, keep_blank_values=True)
             requested = query.get("topics", ["selection"])
             if (len(requested) != 1 or any(key != "topics" for key in query) or
-                    any(topic not in ("selection", "revision") for topic in requested[0].split(","))):
+                    any(topic not in ("selection", "revision", "page", "job") for topic in requested[0].split(","))):
                 raise CommandError("INVALID_ARGUMENT", "Invalid event topics")
             requested = set(requested[0].split(","))
+            needs_publisher = bool(requested & {"selection", "revision"})
             raw_last = handler.headers.get("Last-Event-ID")
             if raw_last is not None and (not raw_last or any(char not in "0123456789" for char in raw_last) or len(raw_last) > 16):
                 raise CommandError("INVALID_ARGUMENT", "Invalid Last-Event-ID")
@@ -174,9 +194,13 @@ class WorkbenchEvents:
                     error.status = 429
                     raise error
                 client = object()
-                self.clients.add(client)
-                self.generation += 1
-            self.on_change()
+                self.clients[client] = requested
+                if requested & {"page", "job"}:
+                    self.retain_control = True
+                if needs_publisher:
+                    self.generation += 1
+            if needs_publisher:
+                self.on_change()
             handler.close_connection = True
             handler.send_response(200)
             handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -228,9 +252,11 @@ class WorkbenchEvents:
         finally:
             if client is not None:
                 with self.changed:
-                    self.clients.discard(client)
-                    self.generation += 1
-                self.on_change()
+                    self.clients.pop(client, None)
+                    if needs_publisher:
+                        self.generation += 1
+                if needs_publisher:
+                    self.on_change()
         return True
 
     def close(self):

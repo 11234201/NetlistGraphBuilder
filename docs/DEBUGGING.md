@@ -88,7 +88,8 @@ npm run test:mapping-compare
 1. 用 `job status <ID>` 区分执行阶段。未开始执行的作业可用 `job cancel <ID>`。开始执行后向原页面发 `activity cancel <requestId>`，或点击带 `Remote:` 的活动条上的 `Cancel`。此处请求 ID 来自命令回执，与浏览器内部 `activityId` 分开。
 2. 取消命令本身的 `result.cancelled` 表示是否找到并中止可取消的活动。用 `job wait <ID>` 核对原命令的 `status=cancelled`、`error.code=CANCELLED`。再执行 `module list` 检查队列可继续工作。真实浏览器用例还核对原图、Worker 终止、Log 详情及 JSONL。
 3. 队列阻塞时检查 `remote_workbench.js` 的 work/cancel 两路轮询和清单的 `interrupt` 标记。`remote_activity.js` 仅在同步启动调用期间设置来源，异步续步必须显式重新进入该请求。等待期间发起的本地操作不属于远程命令。丢失确认时只重发已保存的回执，不能再次执行导入或下载。
-4. `STALE_DOCUMENT` 表示目标版本已变化。手动切换模块或恢复历史后，可先用 `design info` 确认当前模式和文档，让服务收到最新上下文，再发起依赖该版本的新操作。不要绕过版本检查或盲目重放写入。
+4. `STALE_DOCUMENT` 表示目标版本已变化。检查 `remote_context_sync.js` 在提交后约 50 ms 发出的 `context-update`、`page.context` 和原请求版本。对增量写入先核对当前目标，避免盲目重放。连续断连只记一次 `workbench.context`，恢复后重新计数。
+5. 冷启动未显示目标时检查 `job.accepted`、配对、首次 work 轮询和最终任务事件。按需 Provider 首屏只读一层目录，直接聚焦检查 `design.traceSubgraph` 的 revision 与 occurrence，概览只查 `includeLeafCells=false`。异常查看 `workbench.intent`、`provider.hydrate` 和 `provider.search`。参见[大图验证](../tools/prepare_1m_benchmarks.md)。
 
 ```sh
 node --test tests/unit/remote_activity.test.js tests/unit/remote_workspace_ownership.test.js tests/unit/remote_workbench_browser.test.js

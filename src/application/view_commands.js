@@ -100,12 +100,18 @@ export function createViewCommandHandlers({
       const nextViewMode = unique.length > 0
         ? "focused"
         : session.viewMode === "focused" ? "whole" : session.viewMode;
-      const changed = !sameRefs(session.focusedRootRefs, unique) ||
+      const depths = {};
+      for (const key of ["faninDepth", "fanoutDepth"]) {
+        if (command[key] !== undefined) depths[key] = requireDepth(command[key], key);
+      }
+      const changed = Object.keys(depths).some(key => depths[key] !== session[key]) ||
+        !sameRefs(session.focusedRootRefs, unique) ||
         objectRefKeyOrNull(active) !== objectRefKeyOrNull(session.activeFocusedRootRef) ||
         nextViewMode !== session.viewMode;
       if (!changed) return { effects: NO_EFFECTS };
       return {
         patch: {
+          ...depths,
           focusedRootRefs: unique,
           activeFocusedRootRef: active,
           viewMode: nextViewMode

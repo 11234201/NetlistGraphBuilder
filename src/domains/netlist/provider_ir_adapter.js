@@ -4,12 +4,35 @@ import { immutableSnapshot } from "../../foundation/immutable_snapshot.js";
 import { createModule } from "../../netlist/model.js";
 
 // Source facts only: no parsing, inference, graph transforms or UI state.
-export function providerModuleToIr(value) {
-  return immutableSnapshot(moduleFromDto(normalizeProviderResult("design.getModuleGraph", value)));
+export function providerModuleToIr(value, { hydrated, childCount } = {}) {
+  const module = moduleFromDto(normalizeProviderResult("design.getModuleGraph", value));
+  if (hydrated !== undefined) module.hydrated = hydrated;
+  if (childCount !== undefined) module.providerChildCount = childCount;
+  return immutableSnapshot(module);
+}
+
+export function providerModuleStub(info, name, childCount) {
+  if (typeof name !== "string" || !name || name.length > PROVIDER_LIMITS.maxStringLength)
+    throw new ProviderDtoError("$.moduleName", "expected a bounded canonical module identity");
+  return immutableSnapshot({ ...createModule(name, name), hydrated: false,
+    ...(childCount !== undefined && { providerChildCount: childCount }),
+    providerBinding: { designId: info.designId, sourceRevision: info.sourceRevision } });
 }
 
 export function providerDesignToDocument(infoValue, moduleValues, options = {}) {
   const info = normalizeProviderResult("design.getInfo", infoValue);
+  if (options.skeleton) {
+    const page = options.skeleton;
+    const names = new Set([...info.topModules, ...page.nodes.map(node => node.moduleName)]);
+    const children = new Map(page.nodes.map(node => [node.moduleName, node.childCount]));
+    children.set(page.rootModuleName, page.nodes.length);
+    if (options.refreshModule) names.add(options.refreshModule);
+    return createDocumentEnvelope({ documentId: options.documentId ?? `provider:${info.designId}`, domainId: "netlist",
+      sourceRevision: info.sourceRevision,
+      source: { name: options.name ?? "Live EDA", kind: "text", mediaType: "application/vnd.ngb.provider+json", size: 0 },
+      model: { modules: [...names].map(name => providerModuleStub(info, name, children.get(name))),
+        provider: info, diagnostics: [], lazy: true } });
+  }
   if (!Array.isArray(moduleValues) || !moduleValues.length || moduleValues.length > PROVIDER_LIMITS.maxObjects)
     throw new ProviderDtoError("$.modules", "expected a bounded, nonempty list of loaded module DTOs");
   const seen = new Set(), modules = [];
