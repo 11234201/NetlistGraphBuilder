@@ -100,6 +100,7 @@ export function createWorkspaceCanvasBackend({ createHost, readPreference, logPr
     const abort = () => rejectPaint(new DOMException("Canvas render superseded", "AbortError"));
     const signals = [...new Set([signal, renderSignal].filter(Boolean))];
     const cancelled = () => !isCurrent() || signals.some(value => value.aborted);
+    const ownsMount = () => Boolean(record && active.get(target) === record && target.contains(wrapper) && isMountCurrent());
     function report(level, code, message, error, details = {}) {
       writeProcessLogSafely(logProcess, level, "render", message, {
         ...context, operation: "render.canvas", code, provider: workspace.graph.layoutProvider,
@@ -114,14 +115,18 @@ export function createWorkspaceCanvasBackend({ createHost, readPreference, logPr
     };
     let failedCode;
     const onCanvasFailure = (error, code) => {
-      if (active.get(target) === record && record && isMountCurrent() && target.contains(wrapper)) {
+      if (ownsMount()) {
         if (lost) return;
         lost = error;
+        // A failed SVG replacement leaves this host installed but inactive.
+        // Re-selecting Canvas must be able to create a fresh context.
+        record.failed = true;
         reportFallback(error, code);
-        Promise.resolve().then(() => fallback(workspace, () => isMountCurrent() && active.get(target) === record))
+        Promise.resolve().then(() => ownsMount() && fallback(workspace, ownsMount))
           .catch(failure => {
-            if (isMountCurrent() && active.get(target) === record && failure?.name !== "AbortError") {
-              report("error", "render.canvas-fallback-failed", "SVG fallback could not be mounted", failure);
+            if (failure?.name !== "AbortError" && ownsMount()) {
+              report("error", "render.canvas-fallback-failed", "SVG fallback could not be mounted", failure,
+                { recovery: "renderer-unavailable", fallbackBackend: "svg" });
             }
           });
       } else {
@@ -157,9 +162,12 @@ export function createWorkspaceCanvasBackend({ createHost, readPreference, logPr
         initialTransform: options.transform, isCurrent,
         onPaintComplete: ready, onPaintCancelled: abort, onProgress: options.onProgress,
         onWarning(error, details) {
-          if (primitiveWarned || !isMountCurrent()) return;
+          if (primitiveWarned || lost || (record ? !ownsMount() : cancelled())) return;
           primitiveWarned = true;
-          report("warning", "render.canvas-primitive-degraded", "Canvas omitted an invalid shape", error, details);
+          const label = details?.primitiveType === "wire-label";
+          report("warning", "render.canvas-primitive-degraded",
+            label ? "Canvas could not measure a wire label" : "Canvas omitted an invalid shape",
+            error, label ? { ...details, recovery: "wire-hit-retained" } : details);
         } });
       await paint;
       if (lost) throw lost;
@@ -215,5 +223,6 @@ export function createWorkspaceCanvasBackend({ createHost, readPreference, logPr
     }
   }
 
-  return Object.freeze({ usesCanvas, prepare, release, suspend, hasCanvas: target => active.has(target) });
+  return Object.freeze({ usesCanvas, prepare, release, suspend, hasCanvas: target => active.has(target),
+    hasFailed: target => active.get(target)?.failed === true });
 }

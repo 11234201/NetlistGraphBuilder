@@ -107,6 +107,16 @@ test("snapshot view installs same-canonical modules with independent real docume
   assert.equal(h.state.compare,h.initialCompare);assert.equal(h.sessions.get("compare:left"),null);
   assert.equal(h.renderer.displays.left,"old-left");assert.equal(h.renderer.displays.right,"old-right");
   assert.equal(h.controls.inputs.length,2);
+  for (const [index, row] of h.renderer.stages[0].rows.entries()) {
+    const side = sides[index], input = h.controls.inputs[index];
+    assert.equal(row.side, side);
+    assert.equal(row.context.sessionId, `compare:${side}`);
+    assert.equal(row.context.documentId, input.sideDocuments[side].documentId);
+    assert.equal(row.context.documentRevision, input.sideDocuments[side].sourceRevision);
+    assert.equal(row.context.unitId, input.module.name);
+    assert.ok(row.context.requestId && row.context.jobId);
+    assert.equal(row.context.jobId, input.jobId);
+  }
   assert.deepEqual(h.controls.inputs.map(row=>[row.side,row.sideDocuments[row.side].sourceRevision,row.sideArtifactIdentities[row.side].sourceRevision]),[["left",1,1],["right",2,2]]);
   gate.resolve();const result=await pending;assert.equal(result.status,"committed",result.error?.stack);
   const [left,right]=sides.map(side=>readNetlistViewSource(h.state,side));

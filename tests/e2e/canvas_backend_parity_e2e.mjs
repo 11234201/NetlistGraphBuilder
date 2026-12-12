@@ -229,7 +229,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     await page.mouse.move(initialGeometry.buffer.x, initialGeometry.buffer.y, { steps: 4 });
     await page.locator("#canvas.is-node-dragging").waitFor();
     await page.mouse.up();
-    await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Render failed: Injected SVG fallback failure"));
+    await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Could not move node: Injected SVG fallback failure"));
     assert.equal(await retainedCanvas.evaluate(canvas => canvas.isConnected), true);
     await waitBackend(single, "canvas");
   } finally { await restoreRendererFaults(); }
@@ -254,22 +254,32 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.equal(fallback.code, "render.canvas-context-lost");
   assert.equal(fallback.fallbackBackend, "svg");
   assert.equal(fallback.moduleName, "top");
+  assert.equal(fallback.unitId, "top");
+  assert.equal(fallback.sessionId, "single:primary");
+  assert.ok(fallback.documentId && Number.isInteger(fallback.documentRevision));
+  assert.ok(fallback.requestId && fallback.provider && fallback.jobId);
   assert.ok(fallback.error.stack);
-  const log = page.waitForEvent("download");
-  await page.locator("#exportProcessLogButton").click();
-  let contents = "";
-  for await (const chunk of await (await log).createReadStream()) contents += chunk.toString("utf8");
-  const entries = contents.trim().split("\n").map(JSON.parse);
+  async function readLog() {
+    const log = page.waitForEvent("download");
+    await page.locator("#exportProcessLogButton").click();
+    let contents = "";
+    for await (const chunk of await (await log).createReadStream()) contents += chunk.toString("utf8");
+    assert.ok(!contents.includes(source));
+    return contents.trim().split("\n").map(JSON.parse);
+  }
+  const entries = await readLog();
   const recorded = entries.findLast(entry => entry.details?.code === fallback.code);
   assert.deepEqual(recorded.details, fallback);
   const failed = entries.filter(entry => entry.details?.code === "render.backend-select-failed");
   assert.equal(failed.length, 1);
   assert.match(failed[0].details.error.stack, /Injected SVG fallback failure/);
-  const adjustFailed = entries.filter(entry => entry.details?.code === "render.mount-failed");
+  assert.equal(entries.filter(entry => entry.details?.code === "render.mount-failed").length, 0);
+  const adjustFailed = entries.filter(entry => entry.details?.code === "adjust.move-failed");
   assert.equal(adjustFailed.length, 1);
+  assert.equal(adjustFailed[0].details.operation, "adjust.move");
+  assert.equal(adjustFailed[0].details.recovery, "retained-previous-view");
   assert.equal(adjustFailed[0].details.outcome, "retained-workspace");
   assert.match(adjustFailed[0].details.error.stack, /Injected SVG fallback failure/);
-  assert.ok(!contents.includes(source));
   await page.locator("#toggleProcessLogButton").click();
   await page.locator("#compareButton").click();
   await page.locator("#leftModuleSelect").selectOption("top");
@@ -318,9 +328,11 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   await page.mouse.up();
   await waitForSyncedViewport(beforeDualPan, false);
   await checkDualSplit("vertical");
+  const retainedLeft = await page.locator("#leftSchematicMount .schematic-canvas-base").elementHandle();
   await page.locator("#rightSchematicMount .schematic-canvas-base").evaluate(canvas =>
     canvas.dispatchEvent(new Event("contextlost", { cancelable: true })));
   await waitBackend("#rightSchematicMount", "svg");
+  assert.equal(await retainedLeft.evaluate(canvas => canvas.isConnected), true);
   await page.locator("#syncCompareInput").check();
   const rightContent = page.locator("#rightSchematicMount .schematic-content");
   const before = await rightContent.getAttribute("transform");
@@ -330,6 +342,18 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   await page.waitForFunction(before =>
     document.querySelector("#rightSchematicMount .schematic-content")?.getAttribute("transform") !== before, before);
   await waitBackend("#leftSchematicMount", "canvas");
+  if (await logToggle.getAttribute("aria-expanded") !== "true") await logToggle.click();
+  assert.equal(await warningRows.count(), 4);
+  await row.locator("summary").click();
+  const compareLoss = JSON.parse(await row.locator("details[open] pre").innerText());
+  assert.equal(compareLoss.code, "render.canvas-context-lost");
+  assert.equal(compareLoss.view, "compare");
+  assert.equal(compareLoss.side, "right");
+  assert.equal(compareLoss.sessionId, "compare:right");
+  assert.equal(compareLoss.unitId, "comparison");
+  assert.ok(compareLoss.documentId && Number.isInteger(compareLoss.documentRevision));
+  assert.ok(compareLoss.requestId && compareLoss.jobId && compareLoss.provider && compareLoss.error.stack);
+  assert.deepEqual((await readLog()).findLast(entry => entry.details?.code === compareLoss.code).details, compareLoss);
   assert.deepEqual(errors, []);
   return { svgExportSha256: svgHash, layers: layerStats, selection: canvasHit.nodeId,
     matchingHits: probes.length, fallback: fallback.code, fallbackFailureRetainsSvg: true,

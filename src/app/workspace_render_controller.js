@@ -85,13 +85,17 @@ export function createWorkspaceRenderController({ state, elements, services, mou
       (view && !committed ? transition.isCurrent() : !state.compare.active) &&
       !options.signal?.aborted && (!candidate || candidate.isCurrent()) &&
       (!navigation || navigationCommitted || navigation.isCurrent());
-    let jobContext;
+    let jobContext, unitId = workspaceOptions.module?.name;
     return (view?.workspaceExecution || services.workspaceExecution).execute({
       provider: layoutProvider,
       onProgress: options.onProgress,
       signal: options.signal,
       preparePresentation: (staged || presentation) && (([result]) => (presentation?.stage || prepareWorkspaceCandidate)(
         [{ target: elements.mount, workspace: result.artifact.value,
+          // A Fit or restored camera has no document identity. Use the job's
+          // target session and the module actually queried, even across a pin.
+          context: { view: "single", unitId, sessionId: result.context?.sessionId,
+            documentId: result.context?.documentId, documentRevision: result.context?.sourceRevision },
           ...(view && { viewportData: view.viewportData, viewportRect: view.viewportRect,
             onViewport: (viewport, viewportFrame) => { camera = { viewport, viewportFrame }; } }) }],
         () => isCurrentSingleRequest() && (!options.commitPath || options.pathCurrent()), undefined,
@@ -106,6 +110,7 @@ export function createWorkspaceRenderController({ state, elements, services, mou
             candidate.presentationPolicy, workspaceOptions.onSceneFailure);
           if (refreshed) return refreshed;
           const input = navigation ? navigation.prepareInput(workspaceOptions) : workspaceOptions;
+          unitId = input.module?.name;
           const run = compute?.supports(input) ? compute.build : buildModuleWorkspace;
           const workspace = run({ ...input, signal: context.signal, jobId: context.jobId, onProgress: context.reportProgress });
           if (!options.prepareWorkspace) return workspace;

@@ -109,10 +109,11 @@ export function createProviderSnapshotView({ state, getElements, services, actio
       height: next.layout === "horizontal" ? rect.height : rect.height / 2 };
     request.onProgress?.({ phase: "render", detail: "Rendering snapshots" });
     check();
-    const staged = await presentation.stage(sides.map(side => ({ target: elements[side + "Mount"],
+    const staged = await presentation.stage(sides.map((side, index) => ({ side, target: elements[side + "Mount"],
       workspace: { graph: workspace.graphs[side], scene: workspace.scenes[side] }, viewportRect,
       viewportData: { transform: { x: 0, y: 0, scale: 1 }, viewportFrame: null },
-      context: { documentId: pair[side].document.documentId, documentRevision: pair[side].scope.sourceRevision,
+      context: { requestId: request.requestId, jobId: results[index].context?.jobId,
+        documentId: pair[side].document.documentId, documentRevision: pair[side].scope.sourceRevision,
         sessionId: `compare:${side}`, unitId: selected[side].name } })), current, undefined,
       { signal: request.signal, onProgress: request.onProgress, commitBeforeViewport: true, commitState });
     if (!staged) throw abort();

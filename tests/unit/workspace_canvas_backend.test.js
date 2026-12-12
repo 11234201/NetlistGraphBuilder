@@ -206,6 +206,64 @@ test("Canvas registers only on installation; live context loss falls back once a
   assert.equal(details.fallbackBackend, "svg");
 });
 
+test("a replacement on the same document rejects late warnings and a queued fallback from the old host", async () => {
+  const target = viewport(), diagnostics = [];
+  let callbacks, fallbacks = 0;
+  const backend = createWorkspaceCanvasBackend({ readPreference: () => "canvas",
+    createHost(options) {
+      callbacks = options;
+      options.onPaintComplete();
+      return { backend: "canvas", dispose() {} };
+    }, logProcess: (...args) => diagnostics.push(args) });
+  const options = { isCurrent: () => true, fallback() { fallbacks++; } };
+  const first = await backend.prepare(target, workspace, options);
+  target.children = first.nodes;
+  first.activate();
+  const old = callbacks;
+  const next = await backend.prepare(target, workspace, options);
+  old.onContextLost(new Error("Was current when the event arrived"));
+  target.children = next.nodes;
+  next.activate();
+  next.finalize();
+  old.onError(new Error("Late error"));
+  old.onWarning(new Error("Late warning"), { primitiveType: "wire-label" });
+  await Promise.resolve();
+  assert.equal(fallbacks, 0);
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0][3].code, "render.canvas-context-lost");
+  assert.equal(backend.hasFailed(target), false);
+  backend.release(target);
+});
+
+test("Canvas measurement warnings keep the wire interactive and do not trigger renderer fallback", async () => {
+  const target = viewport(), diagnostics = [];
+  let warn;
+  const backend = createWorkspaceCanvasBackend({
+    createHost(options) {
+      warn = options.onWarning;
+      options.onPaintComplete();
+      return { backend: "canvas", dispose() {} };
+    },
+    readPreference: () => "canvas", logProcess: (...args) => diagnostics.push(args)
+  });
+  const presentation = await backend.prepare(target, workspace, { isCurrent: () => true });
+  target.children = presentation.nodes;
+  presentation.activate();
+  const error = new Error("Cannot measure label");
+  for (let i = 0; i < 2; i++) warn(error, { primitiveType: "wire-label" });
+  assert.equal(diagnostics.length, 1);
+  const [[level, phase, message, details]] = diagnostics;
+  assert.equal(level, "warning");
+  assert.equal(phase, "render");
+  assert.equal(message, "Canvas could not measure a wire label");
+  assert.equal(details.code, "render.canvas-primitive-degraded");
+  assert.equal(details.recovery, "wire-hit-retained");
+  assert.equal(details.fallbackBackend, undefined);
+  assert.equal(details.error, error);
+  assert.equal(backend.hasFailed(target), false);
+  backend.release(target);
+});
+
 test("Canvas initialization failure is recoverable, while superseded first paint is silent", async () => {
   const target = viewport(), diagnostics = [];
   const failure = Object.assign(new Error("Canvas 2D context is unavailable"), { code: "render.canvas-context-lost" });

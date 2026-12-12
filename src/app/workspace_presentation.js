@@ -126,8 +126,9 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
           rollback() { try { rollbackState?.(); } finally { prepared.rollback?.(); } } };
       };
       const { target, workspace } = side;
-      const { transform, context: previousContext } = side.viewportData || readViewportData(target);
-      const context = { ...previousContext, ...side.context };
+      const { transform, context: mountedContext } = side.viewportData || readViewportData(target);
+      // Reusing a live camera must never lend its identity to a candidate.
+      const context = side.context ? { ...(side.side && { view: "compare", side: side.side }), ...side.context } : mountedContext;
       const camera = prepareViewport(target, workspace, side);
       const fallback = async (_workspace, stillMounted) => {
         const presentation = await prepareWorkspaceCandidate([side], stillMounted, undefined, { prepare: prepareSvg });
@@ -140,7 +141,7 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
           return target.isConnected && current.isDisplayed && ["documentId", "documentRevision", "sessionId", "unitId"]
             .every(key => current.context[key] === context[key]);
         },
-        transform: camera?.viewport || side.transform || transform, context: { ...context, ...options.context, ...side.context } });
+        transform: camera?.viewport || side.transform || transform, context: { ...options.context, ...context } });
       if (!prepared) return isCurrent() ? transactional(await prepareSvg(side, isCurrent, render, camera)) : null;
       const previous = committed.get(target);
       let restoreMetadata;
@@ -162,7 +163,8 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
   return Object.freeze({
     stage, markSvg, prepareViewport, readCommittedViewportFrame, release: canvas.release,
     shouldStage: (target, workspace, preference) => hasMounted(target) || canvas.hasCanvas(target) || canvas.usesCanvas(workspace, preference),
-    needsBackend: ({ target, workspace }, preference) => canvas.hasCanvas(target) !== canvas.usesCanvas(workspace, preference),
+    needsBackend: ({ target, workspace }, preference) =>
+      canvas.hasFailed(target) || canvas.hasCanvas(target) !== canvas.usesCanvas(workspace, preference),
     isMounted(target, graph) {
       const record = committed.get(target);
       return Boolean(record?.graph === graph && hasMounted(target));
