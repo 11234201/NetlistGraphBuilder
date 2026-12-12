@@ -3,6 +3,7 @@ import test from "node:test";
 import { getNetlistCellCaptions } from "../../src/domains/netlist/netlist_caption.js";
 import { getNetlistNodePaintBounds } from "../../src/domains/netlist/netlist_paint_bounds.js";
 import { createNetlistNodePrimitive } from "../../src/domains/netlist/netlist_scene_presentation.js";
+import { createNetlistScene } from "../../src/domains/netlist/netlist_scene.js";
 import { serializeSvgPrimitive } from "../../src/render/svg_scene_renderer.js";
 
 const cell = () => ({ id: "cell", kind: "cell", gateKind: "and", title: "Library title", label: "hierarchy/u",
@@ -28,6 +29,18 @@ test("ordinary rectangle instance labels fit only long leaf names and preserve f
     assert.ok(!markup.includes('<svg onload="bad">'));
     if (leaf.startsWith('<')) assert.ok(markup.includes('&lt;svg onload="bad"&gt;&amp;'));
     assert.deepEqual(node, before);
+  }
+});
+
+test("fitted and hidden rectangle names do not inflate the viewport or paint bounds", () => {
+  const policy = { gateSymbolMode: "rectangle" };
+  for (const height of [72, 32, 16]) {
+    const node = { ...cell(), width: 220, height, ports: [], label: "root/" + "W".repeat(300) };
+    const short = { ...node, label: "root/u" };
+    const bounds = value => createNetlistScene({ nodes: [value], edges: [] }, { presentationPolicy: policy }).bounds;
+    assert.deepEqual(bounds(node), bounds(short));
+    assert.deepEqual(getNetlistNodePaintBounds(node, policy), getNetlistNodePaintBounds(short, policy));
+    assert.ok(getNetlistNodePaintBounds(node, policy).height < height + 10);
   }
 });
 

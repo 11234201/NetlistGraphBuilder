@@ -80,7 +80,7 @@ test("highlight host failure is logged once with original error and scope, and k
   const report = analyzeNetlistReconvergence(index), result = report.reconvergence.results[0];
   const hostMount = mount(), cause = new Error("original theme failure"), failure = new Error("host highlight failed", { cause });
   const writes = [], logs = [], log = createProcessLog(); let fail = true;
-  registerViewportHost(hostMount, { setHighlights(value) { if (fail) throw failure; writes.push(value); } });
+  registerViewportHost(hostMount, { setHighlights(value) { writes.push(value); if (fail) throw failure; } });
   const context = { mount: hostMount, graph, fullGraph: graph, unitId: "top", unitKey: "top", sessionId: "single", sessionReady: true,
     document: { documentId: "doc", sourceRevision: 7 }, selectedNode: () => null };
   const panel = { ownerDocument: { body: { classList: { contains: () => false } } }, hidden: false, addEventListener() {}, dispatchEvent() {} };
@@ -104,9 +104,18 @@ test("highlight host failure is logged once with original error and scope, and k
   assert.ok(exported.viewScopeId && exported.resultId === result.id && exported.error.stack);
   assert.equal(exported.error.cause.message, cause.message);
   assert.equal((await controller.command({ name: "analysis status", args: [], opts: {} })).status, "complete");
-  fail = false; controller.refresh(hostMount);
+  assert.ok(writes.at(-1).groups.some(group => group.nodeIds.length));
+  fail = false;
+  await controller.command({ name: "analysis clear", args: [], opts: {} });
+  assert.deepEqual(writes.at(-1), { groups: [] }, "Clear must undo groups applied before a failed repaint");
+  await controller.command({ name: "analysis select", args: [result.id], opts: {} });
+  controller.refresh(hostMount);
   assert.ok(writes.at(-1).groups.some(group => group.nodeIds.length));
   await controller.command({ name: "analysis clear", args: [], opts: {} });
   assert.deepEqual(writes.at(-1), { groups: [] });
+  await controller.command({ name: "analysis select", args: [result.id], opts: {} });
+  context.sessionReady = false;
+  controller.refresh();
+  assert.deepEqual(writes.at(-1), { groups: [] }, "A retired scope must clear its viewport");
   assert.equal(JSON.stringify(graph), original);
 });

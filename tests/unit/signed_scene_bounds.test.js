@@ -73,7 +73,9 @@ test("Netlist envelope includes wide labels, displaced pins, bubbles and timing 
   const bounds = getNetlistNodePaintBounds(node);
   assert.ok(contains(bounds, { x: -2083.1, y: -973.1, width: 6.2, height: 6.2 }));
   assert.ok(bounds.x + bounds.width >= node.x + 190 + 10.7);
-  assert.ok(bounds.x <= node.x + node.width / 2 - 150 * 11 / 2);
+  assert.deepEqual(bounds, getNetlistNodePaintBounds({ ...node, label: "u" }));
+  const port = { ...node, kind: "input", ports: [], outputBubble: false, timing: null };
+  assert.ok(getNetlistNodePaintBounds(port).x <= port.x + port.width / 2 - 150 * 11 / 2);
   assert.ok(bounds.y < node.y - 10);
   assert.ok(bounds.x + bounds.width >= node.x + 6 + 186 * 9);
   const graph = { nodes: [node], edges: [], width: 300, height: 200 };

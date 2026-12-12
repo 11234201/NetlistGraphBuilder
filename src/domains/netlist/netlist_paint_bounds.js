@@ -45,8 +45,7 @@ export function getNetlistNodePaintBounds(node, presentationPolicy) {
   const badges = node.timing ? getTimingBadgeLines(node) : EMPTY_ITEMS;
   if (!busAdapter) {
     // Ports/simple boxes do not constrain their label with SVG textLength.
-    // Cell instance names likewise remain unabridged in rectangle mode.
-    if (!conventional && !operator) {
+    if (simple || node.kind === "wiring") {
       const labelX = port ? x + (width + (inputPort ? -7 : 7)) / 2 : x + width / 2;
       const labelY = port && badges.length ? y + height / 2 - 2 : simple ? y + height / 2 + 4 : y + 42;
       envelope.text(getLeafDisplayName(node.label), labelX, labelY, 11, "middle");
@@ -61,6 +60,11 @@ export function getNetlistNodePaintBounds(node, presentationPolicy) {
         const fontSize = compact ? single ? Math.min(9, height * 0.6) : Math.min(11, height / 4) : 12;
         envelope.text(text.rectangle, x + width / 2, y + (single ? height * 0.68 : compact ? height / 3 : 22), fontSize,
           "middle", getNetlistCaptionTextLength(text.rectangle, width - 18));
+        if (!single) {
+          const label = getLeafDisplayName(node.label);
+          envelope.text(label, x + width / 2, y + (compact ? height * 2 / 3 : 42), compact ? fontSize : 11,
+            "middle", getNetlistCaptionTextLength(label, width - 18));
+        }
       }
       if (conventional || !knownMode && resolvePositionedNetlistNodeSymbol(node, "conventional").shape === "gate") {
         const triangle = node.gateKind === "buf" || node.gateKind === "inv";

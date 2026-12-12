@@ -11,7 +11,10 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
     const record = records.get(selectedSide());
     renderNetlistReconvergence(hosts, record, inCompare(), selectedSide());
   };
-  function present(record, mount = record.context.mount) {
+  function present(record, mount = record.context?.mount) {
+    // A host can fail after accepting groups or applying SVG roles. Keep
+    // clearing those marks until the host acknowledges an empty selection.
+    if (!record.selected && !record.highlighted && !record.presentationFailure) return;
     try {
       highlightNetlistReconvergence(mount, record);
       record.presentationFailure = null;
@@ -44,10 +47,13 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
         }
       }
     }
-    if (record.selected || record.highlighted) {
-      present(record);
-    }
+    present(record);
     if (record.side === selectedSide()) paint();
+  }
+  function dispose(record) {
+    record.selected = null;
+    present(record);
+    record.manager.dispose();
   }
   function refresh(mounted = null) {
     if (panel.ownerDocument.body.classList.contains("has-domain-workspace")) { reset(); return; }
@@ -55,13 +61,13 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
     if (!active) return;
     const sides = inCompare() ? ["left", "right"] : ["single"];
     for (const [id, record] of records) if (!sides.includes(id)) {
-      record.manager.dispose(); records.delete(id);
+      dispose(record); records.delete(id);
     }
     for (const id of sides) {
       const context = readContext(id);
       let record = records.get(id);
       if (!context?.graph?.nodes.length || !context.fullGraph || !context.document || !context.sessionReady) {
-        if (record) { record.manager.dispose(); records.delete(id); }
+        if (record) { dispose(record); records.delete(id); }
         continue;
       }
       if (!record) {
@@ -72,7 +78,7 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
       const previous = record.context;
       if (previous?.document === context.document && previous.graph === context.graph &&
           previous.fullGraph === context.fullGraph && previous.unitKey === context.unitKey) {
-        if (mounted === context.mount && record.selected) present(record, mounted);
+        if (mounted === context.mount) present(record, mounted);
         continue;
       }
       record.context = context;
@@ -81,7 +87,7 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
         const same = sameNetlistReconvergenceScope(record.scope, scope) && previous?.document === context.document &&
           previous.unitKey === context.unitKey && previous.graph.view?.mode === context.graph.view?.mode;
         record.scope = scope; record.scopeError = null;
-        if (same) { if (record.selected) present(record); continue; }
+        if (same) { present(record); continue; }
         Object.assign(record, { selected: null, nodeId: context.selectedNode(), pageIndex: 0,
           detailPage: 0, relatedPage: 0, pathPage: [0, 0], data: null, related: null });
         const analysisScopeId = id + ":" + ++revision;
@@ -90,7 +96,7 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
           side: id, analysisScopeId, analysisModel: scope.model, analysisNodeCount: scope.visibleCount,
           analysisEdgeCount: scope.visibleEdgeCount, feature });
       } catch (error) {
-        record.manager.dispose(); record.scope = null;
+        dispose(record); record.scope = null;
         try { logProcess("error", "graph", "Could not prepare visible logic for reconvergence", {
           error, operation: "reconvergence.scope", code: "reconvergence.scope.failed", side: id,
           sessionId: context.sessionId, documentId: context.document.documentId, unitId: context.unitId
@@ -101,10 +107,7 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
     paint();
   }
   function reset() {
-    for (const record of records.values()) {
-      if (record.highlighted) { record.selected = null; present(record); }
-      record.manager.dispose();
-    }
+    for (const record of records.values()) dispose(record);
     records.clear(); active = false; detail.replaceChildren();
   }
   function perform(data) {

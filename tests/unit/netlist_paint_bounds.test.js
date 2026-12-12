@@ -233,7 +233,9 @@ test("port, bus-adapter, hierarchy labels and small hubs retain their emitted pa
 
 test("full metrics retain small boxes, long labels, nonstandard pins, bubbles and timing exceptions", () => {
   const label = { ...cell(), label: "界".repeat(150) };
-  assert.ok(getNetlistNodePaintBounds(label).width > label.width + 6.2);
+  closeBounds(getNetlistNodePaintBounds(label), getNetlistNodePaintBounds(cell()));
+  const port = { ...label, kind: "input", ports: [] };
+  assert.ok(getNetlistNodePaintBounds(port).width > port.width + 6.2);
   const outside = { ...cell(), ports: [{ pin: "A", x: -80, y: -40, side: "top", direction: "input" }] };
   contains(getNetlistNodePaintBounds(outside), { x: outside.x - 83.1, y: outside.y - 43.1, width: 6.2, height: 6.2 });
   const bubble = { ...cell(), outputBubble: true };
