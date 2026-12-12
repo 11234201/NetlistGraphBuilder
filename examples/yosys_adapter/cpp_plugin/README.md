@@ -227,6 +227,9 @@ ctest --test-dir dc_runs/yosys_cpp_tsan --output-on-failure
 集成和 benchmark 脚本会调用 Yosys 的 `-c` Tcl 模式及 PATH 中的 GNU `stdbuf -oL`，因此宿主需启用 Tcl，测试环境需有 coreutils。它们默认调用 `python3`，可用 `NGB_PYTHON=/path/to/python3` 覆盖；benchmark 还使用 `ps` 统计自有进程树 RSS。插件正常加载与服务不依赖这些验收工具。
 
 ```sh
+node --test examples/yosys_adapter/cpp_plugin/tests/browser_rpc_observer.test.mjs \
+  examples/yosys_adapter/cpp_plugin/tests/browser_fetch_observer.test.mjs
+
 NGB_YOSYS_BINARY=/path/to/yosys \
 NGB_YOSYS_PLUGIN="$PWD/dc_runs/yosys_cpp_build/ngb_provider.so" \
 node examples/yosys_adapter/cpp_plugin/tests/plugin_e2e.mjs
@@ -281,4 +284,8 @@ C++ 首轮发布后进程树 RSS 约291MiB，Python+Yosys约128MiB。该表示�
 
 完整命令、p50/p95、RSS、原始日志与Overview独立收口状态见[后续执行记录](../../../docs/progress/yosys_cpp_performance_followup_2026_12.md)。首轮历史失败不覆盖；该性能结论限于原1024单元/16保留版的固定验收样本与记录环境。
 
-后续集成提交 `b6eb5ab4` 在更新的Python/DTO及低负载环境下，完整五轮改善为53.96%/52.33%/47.14%/48.33%/48.23%，仅2/5达标，性能仍未最终签收。正在继续优化共享编码器；不能用上面的历史五轮或平均值代替本批失败。Overview原50ms断言及完整单测已通过，完整三阶段矩阵在 `b6eb5ab4` 和产品源码 `2ae59310` 各通过282/282，全部通过原45s、完整路由/SVG、源IR不变及禁止fallback断言；最新产品单测3574 PASS/0 FAIL/1平台SKIP。后续并行frontend变更不包含在这两个冻结验收点内。
+后续集成提交 `b6eb5ab4` 在更新的Python/DTO及低负载环境下，完整五轮改善为53.96%/52.33%/47.14%/48.33%/48.23%，仅2/5达标，该批性能未签收，随后继续优化共享编码器；不能用上面的历史五轮或平均值代替本批失败。Overview原50ms断言及完整单测已通过，完整三阶段矩阵在 `b6eb5ab4` 和产品源码 `2ae59310` 各通过282/282，全部通过原45s、完整路由/SVG、源IR不变及禁止fallback断言；最新产品单测3574 PASS/0 FAIL/1平台SKIP。后续并行frontend变更不包含在这两个冻结验收点内。
+
+最终C++ `6fe90843` 在保留全部校验/预算/取消的基础上追加bulk Quote和仅core的内联隐藏；Release、ASan/UBSan、TSan各4/4，302个SDK导出保持不变。正式新批次 `repetitions-wHpFjE` 的五轮查询p50改善为 **50.243733%、53.974782%、55.123847%、54.161251%、51.632706%**，全部严格>50%，原20样本和SHA由独立reviewer重算。最小裕量仅0.243733个百分点，结论限于既定样本/环境；不替代内部实际样本复测。
+
+观测修复 `613275d7` 已完成两轮审查、32/32 focused及两轮完整真实浏览器复验（含提交后复测），均使用同一插件。以原reader的真实消费EOF/envelope及精确UI提交scope证明图已加载，CDP取消事实保持原样；没有额外读取或RPC。Pin双向、Snapshots1/5 SVG/Canvas、真busy/stale保图、原异常Log/JSONL39条/secret0/source0和clean退出均通过，旧失败不覆盖。两项例外按原门槛收口，源码组合、命令、原始日志与三阶段两轮282结果见上述后续记录；产品回归冻结2ae59310，后续并行frontend变更单独验收。

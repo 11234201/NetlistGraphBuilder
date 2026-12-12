@@ -1,10 +1,10 @@
 # C++ Provider 性能与 Overview 两项例外收口记录
 
-日期：2026-12-12。执行步骤见[计划](../plans/yosys_cpp_performance_followup_2026_12.md)；[首轮历史例外](yosys_cpp_plugin_execution_2026_12.md)原样保留。远端根目录为 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_perf_followup_20261212`，以下产物路径均相对此目录。
+日期：2026-12-12。执行步骤见[计划](../plans/yosys_cpp_performance_followup_2026_12.md)；[首轮历史例外](yosys_cpp_plugin_execution_2026_12.md)原样保留。首批远端目录为 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_perf_followup_20261212`；后续b6/2ae/6fe批次各节注明独立冻结目录，产物路径按所在批次解析。
 
 节点提交：YPF-00 `1f184666` 固定基线与原门禁；YPF-02 `cf1962b7` 实现投影编码；YPF-03 `6b9b2988` 记录连续五轮严格验收；YPF-04提取器修复 `b00fcaa2`。各节点的两轮检视、修复和复测见下文及[工作日志](work-log.md)。
 
-当前收口仍未完成：Overview原50ms、完整单测和两轮282项三阶段矩阵已通过；最终集成 `b6eb5ab4` 的五轮仅2/5超过50%，性能仍未签收。新编码候选已提交 `6fe90843`，正在修正浏览器观测脚本并准备重新冻结5轮。以下旧批次通过数字仅为限定历史证据。
+两项例外按原门槛完成收口：Overview原50ms、完整单测和两轮282项三阶段矩阵通过；最终C++ `6fe90843` 的新完整五轮全部严格超过50%，最小改善50.243733%、裕量较小；观测器 `613275d7` 完成32项focused和两轮完整真实浏览器（含提交后复测），两位reviewer及root核验原始证据。旧 `b6eb5ab4` 五轮2/5失败完整保留。产品回归冻结 `2ae59310`（与6fe产品runtime相同），不把并行chat后续frontend变更算入这些证据。以下旧批次数字仅为限定历史证据。
 
 ## 首个冻结批次：五轮通过（历史候选）
 
@@ -76,7 +76,7 @@ YPF-04修正提取器，仅输出连续非identity片段；新旧声明、canoni
 
 以上是外部候选的集成诊断，原批次及插件指纹保留；新提交版本的结果见下文。
 
-## 已提交版本的集成验收（进行中）
+## 已提交版本的集成验收（32729e20/b6历史批次）
 
 用户明确继续等对方提交，不接手其未提交改动。对方最终完成11批提交：Overview `75f26328`、Python alias `dfd1d50c`，集成基线 `32729e20c9348b07173b99e68cca42cad86ffbab`。只从该提交归档到新目录 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_integrated_verify_20261212_32729e20`，本节日志路径相对此新目录；原冻结五轮目录不动。
 
@@ -146,4 +146,49 @@ YPF-04修正提取器，仅输出连续非identity片段；新旧声明、canoni
 
 候选源码已提交 `6fe908438fa6741eb91b6f96f49d90912200c63a`，新干净副本 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_integrated_verify_20261212_6fe90843`。CMake SHA `13d7aeed…19add`，Json SHA `d507a01d…6aa02`，插件SHA `86a9ba6f888b3665504203f78f3591eed02a385989c33372aaf88981f5a3a5c4`。
 
-新副本Release零warning、CTest4/4（1.34s，原复制/完成后取消样本均0ms）、默认已提交Python oracle7/7、两预算smoke与原生宿主阶段通过。完整浏览器首次 `run-A0hzxB` 在 `Lazy specialized module graph` 的RPC观测门超时，原日志/截图/异常和clean host退出保留于 `dc_runs/new-final-verification.json`。现场UI已位于正确特化模块、Ready且有布局完成日志；原collector在response.json成功后才保存scope，并吞掉所有观测异常，因此先修测试观测而非放宽时限或改产品。修正将保留真实当前revision/module/HTTP200与UIReady、真实busy/stale错误码、取消隔离和原异常JSONL，完成后再正式五轮签收。
+新副本Release零warning、CTest4/4（1.34s，原复制/完成后取消样本均0ms）、默认已提交Python oracle7/7、两预算smoke与原生宿主阶段通过。完整浏览器首次 `run-A0hzxB` 在 `Lazy specialized module graph` 的RPC观测门超时，原日志/截图/异常和clean host退出保留于 `dc_runs/new-final-verification.json`。现场UI已位于正确特化模块、Ready且有布局完成日志；原collector在response.json成功后才保存scope，并吞掉所有观测异常，因此修测试观测而非放宽时限或改产品。正式五轮在其它远端进程退出后独立测量，见下节；观测修正继续保留真实当前revision/module/HTTP200与已完成UI、真实busy/stale错误码、取消隔离和原异常JSONL，单独复验。
+
+## 6fe90843 正式连续五轮：5/5严格通过
+
+所有自有远端构建、矩阵和浏览器进程退出后，在上节干净目录固定原脚本、插件和五份Python源码执行新批次，未重试、筛样或绑定CPU/改变优先级。开始/结束为2026-12-12 03:24:48–03:27:00 UTC，批次exit0。查询仍包含完整HTTP→客户端JSON parse，不用分段profile代替。
+
+| 轮次/原始目录 | C++查询p50/p95 ms | Python查询p50/p95 ms | 查询p50改善 | C++/Python发布p50 ms |
+| --- | --- | --- | --- | --- |
+| 1 `benchmark-KeHlFs` | 52.715 / 64.452 | 105.947 / 146.654 | 50.243733% | 69.177 / 535.679 |
+| 2 `benchmark-4VrXRQ` | 52.824 / 69.074 | 114.771 / 141.169 | 53.974782% | 66.808 / 543.513 |
+| 3 `benchmark-c56ljx` | 48.040 / 62.885 | 107.051 / 142.315 | 55.123847% | 70.900 / 532.676 |
+| 4 `benchmark-xT4Fdj` | 49.657 / 59.900 | 108.329 / 130.265 | 54.161251% | 71.392 / 532.276 |
+| 5 `benchmark-K9QUa4` | 51.132 / 65.733 | 105.715 / 139.256 | 51.632706% | 66.846 / 528.017 |
+
+- 汇总为 `dc_runs/phase4_yosys_cpp_plugin/repetitions-wHpFjE/acceptance.json`，命令输出 `dc_runs/encoder-official-five.log`。每轮原始query/publish双方各20样本（每轮80数值）和完整退出结果均保留；两位reviewer及root独立从第10/19排序样本重算p50/p95，原始JSON的SHA与汇总逐项相同。
+- 原脚本仍为 `2eac4bf3…df600f`，实际插件仍为 `86a9ba6f…a5c4`；5份Python实际SHA均匹配守卫，DTO仍为 `ae2609f1…bbe8`。双方1024cells/16真实保留版/3预热/20次交错、C++1GiB目录预算、完整DTO对照/FIFO不变；input SHA均为 `c503a073…a3b80`，canonical3334985bytes、C++3335031/Python3335184bytes。
+- 96逻辑CPU，1min load总范围2.02–3.06。CPP warm RSS302272–302480KiB、发布后319168–319376KiB；Python进程树warm139904–142360KiB、发布后134312–139460KiB。无正文缓存，也不宣称内存降低。
+- 最小裕量为第一轮0.243733个百分点，等价C++低于Python一半约0.258228ms。按预先固定的“五轮每轮严格>50%”门禁通过，不能推导未来任意负载/设计都保持此幅度；内部仓仍须在自己的真实样本上复测。旧首轮和b6未达标批次均不覆盖。
+
+性能批次结束后才恢复浏览器collector的focused和真实UI复验；这部分验收脚本改动不进入原benchmark，也未重编或替换上述插件。
+
+## 浏览器观测修复：双轮审查、复测与提交
+
+首个修正 `36e0f3cc` 同步保存request scope/HTTP状态，再等待CDP body和真实transport终态；精确取消/错误/ID隔离、原异常stack/cause/安全JSONL和sink失败的15项focused两遍通过。真实集成继续暴露了两个测试假设错误，全部失败保留：
+
+- `run-X4ECB2`、`run-uXjU38` 的literal Ready等待失败。正常导入最终文案为`Loaded …4 module(s)`，renderer命令则显示`Renderer preference: svg`；字面Ready不代表导入完成契约。最终使用原fixture节点、已完成绘制、可见几何、live busy=false和formal design info的精确providerScope；子模块导航仍保留原Ready验证，不放宽任何时限。
+- `run-wdGC8h` 新增的清理前快照证明，部分CDP请求在测试收尾前已显示取消，但真实产品已读取完整DTO、通过codec/scope并发布正确图。不能把这些行改成RPC成功，也不能随机重跑直到CDP可读。新增测试侧被动tap，只观察产品原fetch及原reader.read的自然EOF、字节数和真实JSON-RPC小摘要，不clone/tee、不发额外RPC、不额外读取流，不将正文/DTO/headers写入记录。
+
+最终修正 `613275d7` 把事实分开：图的消费证明要求同一typed request ID、实际HTTP200、自然EOF、有效JSON-RPC结果envelope及精确design/revision/module，再与已提交UI几何/作用域核对；definition预加载的RPC path=[]和UI u_left路径分别核对。busy/stale只从同请求的真实消费envelope或实际CDP body读取错误码，含code0反例；取消或未知正文不能充当成功。CDP取消行保持原状态。
+
+第一轮检视修复literal状态假设、请求scope漏记和终态竞态；第二轮独立检视修复原CDP异常/cause丢失、公共65536字符ID与4096日志截断混用、恶意getter/function/cycle诊断预算、消费者取消制造done，以及跨请求旧错误码混入。seal阻止新观测，既有reader和binding有界drain；同ID自然EOF可以停止未结束的CDP观测并标`stopped/consumer-eof-observed`，不改实际请求或宣称RPC成功，迟到拒绝仍被消费。两轮现场没有触发此stop分支，其行为由focused反例覆盖。
+
+| 验收 | 第一轮 | 第二轮/提交后 |
+| --- | --- | --- |
+| 原生Response/ReadableStream tap | 14/14，139.11ms | 14/14，148.99ms |
+| 联合focused：RPC18+原生14 | 32/32，140.87ms | 32/32，142.35ms |
+| 完整真实插件/浏览器 | `run-HNfuFa`，exit0 | `run-ry7aL7`，exit0 |
+| 页面与原诊断 | Pin u_left/a双向、Snapshots1/5 SVG/Canvas29/42nodes、真busy/stale保图、JSONL39/secret0/source0 | 全部同样通过；host code0/signal=null/forced=false |
+
+以上日志相对6fe目录：`dc_runs/fetch-observer-focused-{2,3}.log`、`observer-combined-root-focused.log`、`observer-postcommit-focused.log`、`observer-consumer-browser-{1,2}.log`；浏览器完整产物在各run的`browser/`。两轮各24headers/22自然EOF，原真实AbortError和cancelRequest消费取消均未用于正向证明；pending0、observer-warning0。根/特化模块分别40294/72609bytes，两轮busy=-32003/PROVIDER_BUSY、stale=-32005/STALE_REVISION，实际CDP可读body与消费摘要完全相符。Root查看最终Canvas Compare/Overview截图并逐项核对原始JSON，两位reviewer独立复核完成。
+
+首次原生focused `fetch-observer-focused-1.log` 的13/14失败也保留：VM mock错误返回Node-realm fetch promise，改为真实page-realm模型后序列化安装/绑定drain通过，未修改tap算法以绕过问题。初版15项、后续16/18项及原浏览器失败均留档，不把最终通过写成所有历史尝试都通过。
+
+复现源码组合为：从 `6fe90843` 导出完整源码，仅将 `cpp_plugin/tests/browser_e2e.mjs` 与 `browser_{rpc,fetch}_observer{,.test}.mjs` 这五份验收文件替换为 `613275d7` 的Git blob；不把整个613提交的并行frontend runtime当成已验证的2ae版本。五文件SHA保存在 `dc_runs/observer-613275d7.sha256`，提交后逐项`sha256sum -c`通过；原benchmark、五份Python源码和插件仍与正式五轮的指纹一致。所有原始构建、日志和大产物留服务器，可选C++验收代码不进入默认发布输入，未推送。
+
+最终文档检查1556 links/0 missing，示例README另查9个相对链接/0 missing（工具不验证外部URL与anchors）；日志 `dc_runs/closeout-{docs-check,readme-links}.log`。Root对两轮原始消费ID/结果/errorcode、取消不变与宿主退出的汇总为 `dc_runs/final-closeout-audit.json`，它不替代各原始报告。最终仅本任务文档与可选示例提交，工作区其它活跃frontend改动保留。

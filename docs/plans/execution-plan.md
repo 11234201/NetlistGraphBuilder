@@ -2,9 +2,10 @@
 
 ## 2026-12-12 Yosys 性能与 Overview 两项例外收口
 
-- 用户要求继续真正解决两项例外，原阈值不变；按[受控优化计划](yosys_cpp_performance_followup_2026_12.md)执行 YPF-00–03，每节点两轮检视/修复/复测/commit。
+- 用户要求继续真正解决两项例外，原阈值不变；按[受控优化计划](yosys_cpp_performance_followup_2026_12.md)执行 YPF-00–07，每节点两轮检视/修复/复测/commit。
 - 基线 `5523b2ed`；先固定原样 profile，再并行优化 Overview 有界准备与可选 C++ 数据面，最后至少5轮连续原公平端到端测量每轮查询p50改善>50%。
-- 远端隔离目录 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_perf_followup_20261212`；保留旧失败/基准，所有原始新结果落该目录；用户未跟踪 QA/frontend 资料不纳入提交。
+- 起始远端隔离目录 `/home/wzh/my_code/netlistGraphBuilder/yosys_cpp_perf_followup_20261212`；后续b6/2ae/6fe冻结目录及各批原始证据路径见收口记录，旧失败/基准保留；用户未跟踪 QA/frontend 资料不纳入提交。
+- 已按原门槛收口：C++6fe90843完整五轮查询p50改善50.243733–55.123847%，每轮严格>50%；Overview原50ms与完整单测通过；47设计三阶段141输入/Bus-Bits282项在b6和2ae各整轮通过。613275d7观测修复完成32项focused和两轮真实浏览器（含提交后），同一插件/原阈值/旧失败保留，最小性能裕量与冻结源码组合详见[收口记录](../progress/yosys_cpp_performance_followup_2026_12.md)。后续并行frontend不纳入这些验收点，未推送。
 
 ## 2026-12-11 Yosys C++ 进程内参考插件
 

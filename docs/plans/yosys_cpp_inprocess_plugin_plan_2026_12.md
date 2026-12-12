@@ -163,6 +163,8 @@
 
 以下保留首轮签收事实；追加要求的连续五轮严格性能门禁和 Overview 原时限收口见[后续计划](yosys_cpp_performance_followup_2026_12.md)与[执行记录](../progress/yosys_cpp_performance_followup_2026_12.md)，不以历史例外代替当前状态。
 
+2026-12-12追加收口已完成：最终C++6fe90843原公平五轮每轮严格>50%（最小50.243733%，裕量较小），Overview原50ms/完整单测及两轮282项三阶段矩阵通过；验收观测修复613275d7通过32项focused与两轮真实浏览器。详细源码冻结点、两轮审查/提交及所有历史失败见上述执行记录，不能把并行frontend工作混为同一验收版本。
+
 - YCP-00–05 按节点完成计划、实现、两轮检视修复、复验和本地提交。G1–G5 的实际样本功能通过：无 SDK 核心、Yosys 0.53 插件、全部 RPC codec、同阶段 Python DTO 对照、50 路持续混合查询/20 次发布、SSE/busy/stale/cancel、安全诊断、真实 Pin 导航与 SVG/Canvas Snapshot Compare、Log/JSONL。不是对任意设计的无条件保证。
 - Release、ASan/UBSan、TSan 各 3/3 CTest；取消先测得 292ms 未达标，修复后 Release 样本为 0ms（毫秒粒度）。sanitizer harness 独立 120s，普通 CTest 30s；原产品性能阈值不变。
 - G6 部分例外：完整 npm 3536 pass/1 fail/1 skip，唯一未改的 Overview 50ms 断言在远端测得 111.65ms。原失败保留，轻量 Windows 同文件 10/10 通过；架构/文档通过。核心/发布输入无改动，没有伪称完整 npm 全绿。
