@@ -6,11 +6,22 @@ import { bindRemoteWorkbench } from "./remote_workbench.js";
 export { remoteNetlistContext } from "./remote_netlist_context.js";
 
 export function bindWorkbenchInput({ elements, document, windowTarget, importRequests,
-  imports, loadNetlistText, loadLibertyText, setStatus, logProcess, ...actions }) {
+  domainWorkbench, createRemoteNavigation, clearSearch, browserDownload,
+  loadNetlistText, loadLibertyText, setStatus, logProcess, ...actions }) {
+  const { imports } = domainWorkbench;
   const readers = { aig: imports.openAigText, level: imports.loadLevelText, liberty: loadLibertyText };
   const loadText = (text, options) => imports.route(options.kind, () =>
     (readers[options.kind] || loadNetlistText)(text, options));
   const quickInput = createQuickInputController({elements:createQuickInputElements(elements,document.body),
     windowTarget,importRequests,getInputPriority:imports.priority,getLevelTarget:imports.levelTarget,readLevelFile:readAigLevelFile,loadText,setStatus,logProcess});
-  return () => bindRemoteWorkbench({document,windowTarget,importRequests,loadText,priority:imports.priority,setStatus,logProcess,quickInput,...actions});
+  const navigation = createRemoteNavigation({
+    domainWorkbench, search: actions.search, clearSearch, document, download: browserDownload
+  });
+  return () => bindRemoteWorkbench({
+    document, windowTarget, importRequests, loadText, priority: imports.priority,
+    setStatus, logProcess, quickInput, domainWorkbench, navigation,
+    downloadText: (text, name, mime) => browserDownload.text(text, name, mime),
+    downloadSvg: ({ text, name }) => browserDownload.text(text, name, "image/svg+xml"),
+    ...actions
+  });
 }

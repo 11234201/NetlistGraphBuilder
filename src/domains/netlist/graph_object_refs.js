@@ -1,4 +1,5 @@
 import { createObjectRef } from "../../contracts/object_ref.js";
+import { isImmutableSnapshot } from "../../foundation/immutable_snapshot.js";
 import { expressionNodeToObjectRef, findExpressionNode, isExpressionNode } from "./expression_objects.js";
 
 export function graphNodeToObjectRef(node, { documentId, unitId }) {
@@ -69,8 +70,29 @@ export function findGraphPinSelection(graph, nodeId, terminalId) {
     port.terminalId ?? (port.logicalPins ? port.rawPin : port.pin))])] };
 }
 
+// Restoring the active root, selection and Inspector often resolves the
+// same name several times in one commit. Keep just the last lookup per
+// immutable graph. A missing provider path differs from an empty root path.
+const lastLookup = new WeakMap();
 export function findGraphNodesByName(graph, kind, name, occurrencePath) {
   if (!graph || !name) return [];
+  if (!isImmutableSnapshot(graph)) return lookupNodes(graph, kind, name, occurrencePath);
+  const previous = lastLookup.get(graph);
+  if (previous && previous.kind === kind && previous.name === name && samePath(previous.path, occurrencePath)) {
+    return previous.nodes.slice();
+  }
+  const nodes = lookupNodes(graph, kind, name, occurrencePath);
+  const path = Array.isArray(occurrencePath) ? [...occurrencePath] : occurrencePath;
+  lastLookup.set(graph, { kind, name, path, nodes });
+  return nodes.slice();
+}
+
+function samePath(left, right) {
+  return left === right || (Array.isArray(left) && Array.isArray(right) &&
+    left.length === right.length && left.every((part, i) => part === right[i]));
+}
+
+function lookupNodes(graph, kind, name, occurrencePath) {
   if (graph.providerSourceRefs === true || graph.view?.providerTrace === true) {
     const providerMatches = graph.nodes.filter(node => providerNodeMatches(node, kind, name, occurrencePath));
     if (providerMatches.length) return providerMatches;

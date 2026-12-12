@@ -2,6 +2,11 @@ import { readonlyCollection } from "./readonly_collection.js";
 
 const snapshots = new WeakSet();
 
+// A frozen wrapper alone cannot vouch for mutable nested graph records.
+export function isImmutableSnapshot(value) {
+  return snapshots.has(value);
+}
+
 // Only for exclusively owned structured-clone replies. Freeze records in
 // place, replace collections with read-only views, and yield between batches.
 // No partially protected value is published to the artifact store.

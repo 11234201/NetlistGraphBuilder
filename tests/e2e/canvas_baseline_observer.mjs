@@ -6,7 +6,7 @@ import { measureDisplaySceneHits } from "./display_scene_hit_probes.mjs";
 export async function installCanvasBaselineObserver(page) {
   let failure;
   async function observeModule(path, edit) {
-    await page.route(`**/src/${path}`, async (route) => {
+    await page.context().route(`**/src/${path}`, async (route) => {
       try {
         const response = await route.fetch();
         await route.fulfill({ response, body: edit(await response.text()) });
@@ -34,26 +34,41 @@ export async function installCanvasBaselineObserver(page) {
       if (mountProbe?.started && window.__canvasBaseline === mountProbe) mountProbe.completed = performance.now();
       ${finish}`);
   });
-  // Canvas draws a detached candidate before committing it to the viewport.
-  // Include preparation to keep mount time comparable with progressive SVG.
-  await observeModule("app/workspace_canvas_backend.js", (body) => {
-    const start = "async function prepare(target, workspace, options) {";
+  // Both renderers now prepare detached candidates. The graph commit
+  // callback alone would omit the entire progressive draw on both sides.
+  await observeModule("app/workspace_presentation.js", (body) => {
+    const start = "function stage(sides, isCurrent, onError, options = {}) {";
     requireLandmark(body, start);
     return body.replace(start, `${start}
-      if (target.id === 'schematicMount' && window.__canvasBaseline &&
-          (workspace.graph.view?.mode || 'whole') === 'whole') {
+      if (sides[0]?.target.id === 'schematicMount' && window.__canvasBaseline &&
+          (sides[0].workspace.graph.view?.mode || 'whole') === 'whole') {
         window.__canvasBaseline.presentationStarted = performance.now();
       }`);
   });
   await observeModule("render/scene_spatial_index.js", body => {
     const fill = "if (!indexByScene.has(scene)) indexByScene.set(scene, createSceneSpatialIndex(scene));";
-    requireLandmark(body, fill);
+    const compile = "export function compileSceneSpatialGeometry(scene) {";
+    const geometry = "return { grids, sceneBox, base };";
+    const bind = "indexByScene.set(scene, makeSceneIndex(scene, geometry));";
+    for (const landmark of [fill, compile, geometry, bind]) requireLandmark(body, landmark);
+    // The grid now crosses the Worker boundary by value. Pass a duration
+    // with that exact grid to avoid mixing clocks or counting message delay.
     const patched = body.replace(fill, `if (!indexByScene.has(scene)) {
       const started = performance.now();
       indexByScene.set(scene, createSceneSpatialIndex(scene));
       const probe = globalThis.__canvasBaseline;
       if (probe && !Number.isFinite(probe.sceneIndexMs)) probe.sceneIndexMs = performance.now() - started;
-    }`);
+    }`).replace(compile, compile + " const benchmarkStarted = performance.now();")
+      .replace(geometry, "return { grids, sceneBox, base, compileMs: performance.now() - benchmarkStarted };")
+      .replace(bind, `
+      const started = performance.now();
+      ${bind}
+      const probe = globalThis.__canvasBaseline;
+      if (probe && scene.nodes.length) {
+        probe.sceneIndexBindMs = performance.now() - started;
+        probe.sceneIndexCompileMs = geometry.compileMs;
+        probe.sceneIndexMs = probe.sceneIndexBindMs + probe.sceneIndexCompileMs;
+      }`);
     return `${patched}\nexport const measureSceneHitsForBenchmark = ${measureDisplaySceneHits.toString()};\n`;
   });
   return () => failure;
@@ -94,7 +109,8 @@ export async function measureCanvasHitIndex(page) {
     const { getSceneSpatialIndex, measureSceneHitsForBenchmark } = await import("/src/render/scene_spatial_index.js");
     const probe = window.__canvasBaseline, scene = probe.readDisplayScene();
     const sceneHitAudit = measureSceneHitsForBenchmark(scene, getSceneSpatialIndex(scene));
-    return { sceneIndexMs: probe.sceneIndexMs, sceneHitAudit };
+    return { sceneIndexMs: probe.sceneIndexMs, sceneHitAudit,
+      sceneIndexCompileMs: probe.sceneIndexCompileMs, sceneIndexBindMs: probe.sceneIndexBindMs };
   });
 }
 

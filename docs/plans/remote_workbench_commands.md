@@ -125,7 +125,7 @@ liberty cancel                               取消正在进行的库导入
 liberty unload                               卸载当前库
 golden save <输出> [--diagnostics]           保存当前 Single 工作区；额外诊断仅限 Debug
 golden load <文件>                           校验指纹并恢复 Single，必要时退出 Compare
-svg export <输出>                            导出当前 Netlist Single 或 AIG 视图
+svg export <输出>                            导出当前视图，Compare 需指定 --side A 或 --side B
 ```
 
 支持五个简写。`pages` = `page list`，`use` = `page use`，`open` = `design open`，`add` = `design add`，`add-timing` = `timing add`。三个入口都接受相同简写。网页的服务器文件选择器也支持 Liberty、Cell Config、Golden、AIG 和 Compare 侧所允许的文件类型。批量包含多个网表或时序时沿用现有批次次序和追加决策，逐文件返回成功、失败、跳过及原因。

@@ -10,6 +10,8 @@ Node、Linux ELF 和 Python 读取同一份版本化命令目录，Windows EXE �
 
 配对时协商独立的取消通道，以便长时间运行的页面命令可以被打断。普通命令依次领取，获准执行前核对文档版本。模块、层次 occurrence、Compare 配对或活动侧、当前 AIG 等上下文的变化会推进版本。成功完成页面操作后发送回执，服务器导出则等宿主写入成功。重试同一请求可读取既有回执。原异常由拥有该操作的边界记录，页面把请求号、页及相应文档作用域关联到同一条日志。[页面执行与回执](../src/app/remote_workbench.js) · [宿主协议测试](../tests/e2e/remote_workbench_protocol.mjs)
 
+[远程活动](../src/app/remote_activity.js)按页面和请求号登记命令启动的活动。跨异步边界的后续步骤显式恢复命令归属，避免把用户随后发起的操作算进同一请求。页面的 `Remote:` 活动条和中断通道的 `activity cancel <requestId>` 共用活动的中止信号。中断回执说明是否命中，命中后原命令以 `cancelled` 结算，随后队列可继续执行。
+
 Liberty 文件使用同一已认证通道的 `input-chunk` 分块协议。`inputs` 只交付绑定 job/page/connection 的随机源 ID、字节数和块上限；获准执行后每次最多读取 1 MiB，源文件上限由命令目录的 `inputTransfer` 统一定义为 16 GiB。宿主仅提供字节读取，固定已验证的文件描述符并在块读取前后核对文件身份/尺寸/时间；任务结束、失败、取消或断页释放源。读取期间不持有宿主全局调度锁。普通整文本输入的 16 MiB/批次 24 MiB 限制不变，宿主不实现 Liberty 解析或函数推断。
 
 ## 产品范围决策（2026-09-14）
@@ -38,6 +40,8 @@ parser -> netlist IR -> inference -> graph extraction -> layout -> render -> UI
 ## 模块边界与静态依赖门禁
 
 开发门禁通过 `tools/module_graph.mjs` 扫描 `src/` 下全部嵌套目录以构建完整的运行时模块依赖图，并借助离线 Acorn AST 精确识别静态 `import`、重导出（re-export）、字面量动态 `import()` 以及 `Worker` / 模块 URL。每条依赖边均记录来源文件、行号与引用类型；所有相对路径引用必须精确解析到真实源码模块，任何无法静态解析的不透明请求都会直接报错。
+
+页面和 Worker 由同一离线静态服务提供，浏览器直接加载源码，无需构建或外部 CDN。Worker 入口必须是 `src/` 内的静态路径，模块相对入口使用 `new URL("./…", import.meta.url)`。Graphviz 由 `platform/graphviz_vendor.js` 导入固定 ES 模块，ELK 由 `platform/elk_worker.js` 在经典 Worker 中通过 `importScripts` 加载固定的本地 UMD 文件。静态门禁逐项核对调用文件、导入形式及路径，校验 ELK 文件存在且非空，将其作为叶节点记录，不解析大型脚本正文。两份资源及许可随包分发。
 
 `npm run test:architecture` 与常规单元测试会按各层允许的依赖白名单校验全部依赖边，并对完整模块图执行深度优先搜索（DFS）环路检测，一旦发现违规或循环依赖即输出具体的引用路径链（代码注释、普通字符串或正则表达式中的伪 import 不会产生误报）。Acorn 解析器仅作为开发期门禁工具依赖，不进入运行时或离线发布包（其来源、许可证与说明见 `tools/vendor/acorn/README.md`）。
 
@@ -135,7 +139,7 @@ LayoutProvider
 
 **布局引擎体系**：
 - **`AnchorLayered`（默认主力）**：基于 `src/layout/anchor_layered/` 的纯静态 ES 模块分层布局与边界超边正交布线引擎。基于物理锚点分层布局（AnchorLayered，原称 H08），实现逻辑端点独立与物理锚点共享。
-- **`ElkLayoutProvider`（内置离线备选）**：封装 `vendor/elkjs-0.11.1/lib/elk.bundled.js`，将内部图转换为 ELK Layered 格式并规范化回 `PositionedGraph`。浏览器由 `platform/elk_runtime.js` 在首次实际选择或降级到 ELK 时加载本地资源，同一页面并发请求共享加载；取消只终止当前等待者，加载失败/超时交给既有布局边界记录。CLI 同步 factory 继续兼容。
+- **`ElkLayoutProvider`（内置离线备选）** 将内部图转换为 ELK Layered 格式，再规范化为 `PositionedGraph`。显式选择或降级到 ELK 时，[浏览器运行时](../src/platform/elk_runtime.js)为每次布局创建独立 Worker，按需加载 `vendor/elkjs-0.11.1/lib/elk.bundled.js`。30 秒超时仅限制加载与初始化，开始布局后撤销计时器。完成、失败或取消均释放该 Worker。只有无 Worker 支持的页面共享旧版脚本加载，CLI 保留同步 factory。
 
 **生产测量边界**：`contracts/measured_graph.js` 校验并保护完整尺寸、端口 ID、侧、局部坐标、源/目标连接偏移、端口 resize 策略和顺序组。方向可为 input/output/inout/unknown，未知方向保留源语义，仍必须有有限坐标及明确物理侧。`domains/netlist/measure_graph.js` 在布局前解析展示几何。AnchorLayered 和 ELK 的 `layoutMeasured` 消费该测量结果。公开 `layout(rawGraph)` 通过 `legacy_measurement.js` 适配离线调用。Anchor 通过 `native_port_ids.js` 检查真实/虚拟端口的组合 ID；冲突或多角色端口使用内部元组编码，inout/unknown 的 source/target 角色分别编码以保留连接偏移。该编码对输入顺序稳定，公开节点和端口身份仍由调用方提供。几何角色不证明逻辑驱动方向；显式 unknown pin 取其真实锚点，不能落到其它正常输入/输出引脚上。
 
@@ -159,7 +163,7 @@ Netlist 测量以既有规范化 `cellSpacing` 为 input/output 声明可选的 
 #### AnchorLayered 产品路径（2026-10-15）
 
 - **默认注册与自动降级**：`native-layered` 使用 `anchor_layout_provider.js` 的 `AnchorLayered` 配置。新会话、无参数注册表查询和 EDA 启动均默认采用 AnchorLayered。失败时本次操作最多尝试一次 ELK，随后提交结果或最终错误。取消使操作立即结束，降级引擎仅用于当次操作。持久化首选项 v2 将旧 Simple 和非法值迁移到 AnchorLayered，显式请求通过注册表校验。历史 Simple 证据保存在[冻结记录](plans/simple_layout_freeze_baseline.md)。
-- **静态离线入口与异步 Worker 隔离**：离线直接调用入口为 `src/layout/anchor_layered/anchor.js`（兼容入口 `h08.js`；`index.js` 基础 profile 仅用于受控相位对比测试）。Provider 通过 `executionMode: "async"` 显式声明异步执行特性，供 Single 与 Compare 工作区统一消费。在浏览器环境中，AnchorLayered 相位计算运行在独立的离线 ES Module Worker（`native_layout_worker.js`）中：每次请求独占一个 Worker，一旦取消即刻执行 `worker.terminate()` 强制中断并释放资源，任务成功或失败后亦立即销毁 Worker；在 CLI 或带相位观察回调的测试调用中则使用进程内执行，并在相位检查点按时间预算让出事件循环。
+- **AnchorLayered 执行位置** 由 [native_layout_execution.js](../src/layout/native_layout_execution.js)选择。工作区 Worker 内直接执行布局并转发阶段和连通分量进度。浏览器单独调用异步 Provider 时，每个请求独占 `native_layout_worker.js`，结束或取消即销毁。无 Worker、指定 `yieldControl` 或使用相位钩子的调用在进程内执行。离线直接入口为 `src/layout/anchor_layered/anchor.js`，保留 `h08.js` 兼容入口。
 - **旧版代码归档隔离**：原 `src/layout/native_layered/` 下的 22 个早期文件及专属测试已从工作树清理，历史版本见 [追溯说明](../tests/reference/retired_native_layered/README.md)。旧实现不进入生产依赖或 Windows 发布包，统一架构测试继续禁止其重新进入运行时。AnchorLayered 的版本化 profile、支持范围与适配契约详见 [静态包说明](design/elk_anchor_package.md)。
 
 #### Native Layered 早期规划基线（历史背景留存，2026-09-20）
@@ -254,24 +258,29 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 
 ### 8. `src/application/` 与 `src/app/`
 
-- **入口收敛与职责归属**：`src/app/main.js` 仅作为浏览器端依赖组装与顶层事件绑定入口，遵守 `tests/unit/architecture-boundaries.test.js` 中持续收紧的入口与单职责模块行数上限，详见 [入口收敛计划](plans/main_entry_modularization.md)。共享的同步/异步任务调度与过期结果隔离由 `src/application/workspace_execution.js` 统一掌管，Single 与 Compare 工作区通过注入任务与渲染回调共用同一套执行机制；可选的导入 `signal` 取消该批任务并以取消状态结算，取消不进入布局降级，展示边界继续检查同一信号以阻止分批绘制的迟到提交。`src/app/workspace_inputs.js` 组合旧字段投影与显式会话查询，形成工作区请求。
+- **入口与执行** `src/app/main.js` 负责浏览器依赖组装与顶层事件绑定，入口和单职责模块的行数受[架构测试](../tests/unit/architecture-boundaries.test.js)约束。`app/workspace_inputs.js` 组合会话查询与兼容投影，Single 与 Compare 通过 [WorkspaceExecution](../src/application/workspace_execution.js) 调用共享作业调度和展示回调。
+- **活动与取消** [Workbench Activity](../src/application/workbench_activity.js) 管理活动身份、进度和取消信号。前景与导出各自只保留最新操作，两者可以并行。后台分析与层级分页按作用域并行。导入、布局重试及展示可按信号复用上层活动，由创建者结束。Compare 按 A/B 聚合阶段，已结束活动忽略迟到进度。
+- **进度展示** [活动指示器](../src/ui/activity_indicator_controller.js)在活动持续 180 ms 后显示前景或导出浮条，两者可同时显示。无确定总数时显示当前阶段。后台工作仅在状态栏提示，不参与全局取消。对话框、菜单、搜索结果等先处理 Escape，其余情况下优先取消前景，其次取消导出。
+- **候选提交** [ViewTransition](../src/application/view_transition.js) 管理待提交操作。查询预演复用会话命令，不通知会话监听器。视图切换、模块导航、历史恢复和重计算设置在候选图与展示就绪后发布。安装前复核信号、会话修订和请求身份，取消或准备失败时丢弃候选。用户可继续操作已提交画布，历史指针在恢复成功后移动。
+- **解析与计算** Netlist 和 AIG 各有独立解析 Worker，处理 Verilog、Timing、Golden 或 DOT、BLIF、Level 输入，按需构建搜索索引。[工作区运行时](../src/domains/netlist/workspace_compute_runtime.js)为 Single、Compare A/B 分开复用 Worker。各自按文档和源修订复用 IR 与有界缓存，完成图提取、投影、测量、布局、路由与 Scene 数据编译。取消在途计算或发生错误会释放对应 Worker。主线程分批保护返回的快照，恢复 Scene 接口并负责 DOM 与交互。
+- **导出** [导出任务](../src/application/export_tasks.js)读取发起时的快照，按边和节点分批序列化 SVG。Process Log JSONL 按条目分批生成，Golden Worker 接收精简的图数据，诊断模式另计算布局质量。下载或交付响应前再检查活动是否有效。`cooperative_task.js` 在迭代步骤间检查取消，以 8 ms 为单批让出预算。
 - **文档与视图会话存储（`DocumentStore` & `ViewSessionStore`）**：拥有文档、会话记录及其修订号（revision）。Single/Compare 的 roots、active root、选区以及模式/深度由会话命令或显式 `importNavigation` / `importQuery` 写入，旧控制器字段为只读投影，普通命令与计算不再反向读取这些字段。历史、模块工作区、Session 与 Golden 使用同一导入边界；仅有图 ID 的旧快照由 `view_navigation_import.js` 暂存不可变意图，待目标模块/occurrence 图就绪后解析引用，不额外推进计算修订号。Compare 的两侧选区独立，非选中侧的视口更新不切换 Inspector 所选侧。Single 的模式及三种深度由 `readQuery()` 提供，Compare 显式接收共享深度并记录两侧实际查询；查询模式/深度不再从旧字段回读。viewport、layoutPolicy、presentationPolicy 和 overrides 也由会话拥有，`importState` / `view_state_import.js` 只在启动及恢复边界解码旧字段；普通命令和计算不回读旧投影。投影直接复用不可变 viewport、策略与覆盖 Map，视口更新不复制整个覆盖层。产品共享策略由 canonical Single 会话同步到 Compare，两侧 viewport 命令不反向覆盖全局策略。
 - **统一视图命令与流水线（`view_commands.js` & `view_pipeline.js`）**：`view_commands.js` 统一处理模块切换、视图模式、查询深度、Focused roots、选中项、视口、布局策略与手工覆盖，并显式返回 `query` / `layout` / `render` / `viewport` / `persist` 副作用标记（纯视口变换或幂等相同值提交不会错误推进计算修订号）。`view_pipeline.js` 固定执行 `query -> project -> measure -> layout -> overrides -> scene` 流水线，Netlist 与测试用内存 AIG 均经由此公共路径完成渲染，公共层不含任何按领域 ID 分支的硬编码。
 - **作业协调与渲染代际隔离（`JobCoordinator` & `renderGeneration.js`）**：`JobCoordinator` 基于文档与会话修订号管理同步/异步工作区计算身份，在结果提交前自动丢弃已过期的成功、失败或进度回调；`src/render/renderGeneration.js` 则作为渐进式 DOM 批次提交的独立单调守卫，当新一次画布渲染启动时立即终止上一轮未完成的 DOM 批次挂载。
-- **单模块与双模块工作区（`moduleWorkspace.js` & `compareWorkspace.js`）**：Single 画布始终仅投影当前打开的模块定义（Focused 扇入/扇出追踪到达模块端口或子模块实例边界即停止，不将相邻层级的实例混入当前层布局图）；跨层次导航通过 Inspector > Connections 中的 `Hierarchy / Parent occurrence` 或双击子模块实例（`hinst`）触发。Compare 工作区先执行一次共享的全图提取与对比统计准备，再为两侧分别以独立任务作用域（`compare-left-workspace` / `compare-right-workspace`）提交布局、覆盖与场景构建，单侧取消或过期绝不会干扰另一侧。界面使用稳定的 A/B 身份，内部 left/right 字段与已有序列化保持兼容。
+- **Single 与 Compare** 普通模块视图的 Focused 遍历止于模块端口或子模块实例，跨层导航由 Inspector 的 Hierarchy、Pin 穿墙或双击子模块触发。Compare 先对齐端口顺序，再分别运行 `compare-left-workspace` 与 `compare-right-workspace`，使用就绪的全图计算对比结果。双侧替换由同一操作安装，任一侧准备失败或取消都保留原配对。单侧导航可复用另一侧已提交的图。界面显示 A/B，内部保持 left/right 身份。
   显式 `blackbox` 仍保留模块接口、形式引脚范围和源身份；共享 `hasHierarchyImplementation` 阻止 pin、本体和远程下钻进入不存在的实现，并保留当前工作区。普通空模块不按黑盒处理，显式 `module open` 的接口检查能力不受此门禁影响。
 - **阶段缓存与提交产物**：`workspaceArtifactCache.js` 采用带容量权重上限的 LRU 缓存复用不可变的全图与自动布局产物；缓存键包含文档、源码指纹、会话、模块、查询、布局引擎及布局策略依赖（排除视口与选中状态）。`ArtifactStore` 则按 session/kind 保存经修订校验后提交的不可变产物，随会话/文档清理；它不是第二个 LRU 阶段缓存。
 - **符号切换**：Single 和 Compare 共用 `Gate symbols` 偏好，`Connections` 按工作区保留。工作区将生效符号几何纳入布局和历史恢复的身份。几何保持一致时复用布局，换边时按现有 provider 调度测量和路由。新的图、Scene 与设置在候选画布准备好后共同发布，Compare 的两侧一同挂载。
 - **共享领域查询与纯数据快照**：`domains/netlist/netlist_view_query.js` 同时服务 `netlistFeature.queryView` 与生产 `moduleWorkspace`，统一 whole/Focused/Search-first 的选择与显示变换；工作区保留缓存、测量、布局与 Scene 编排。`graph_overrides.js` 拥有领域覆盖快照，`contracts/object_ref.js` 拥有引用列表复制；Cell Config 统计和推断在 `cell_definition_query.js`，UI 仅渲染和读取表单。
 - **Debug 能力**：`app/debug_editing.js` 从页面 URL 的显式 `debug=1` 一次性读取能力，默认关闭且不持久化。`workbench_controllers.js` 为 Golden 控件、Single/Compare 拖拽、Inspector 编辑和远程导航注入同一窄能力对象。Golden 诊断导出由 UI 与远程入口检查这份能力，无需开启 Adjust；普通 Golden 存取和独立 SVG 导出继续可用。切换 Adjust 会推进编辑代际并取消画布手势；已排队/挂载中的拖拽及旧 Inspector 回调不会在关闭或重新开启后提交。共享路由与 Session/Golden 已有覆盖恢复不受 Debug 开关影响。远程拒绝保持原异常，由 `remote_workbench.js` 拥有命令日志并记录一次 `DEBUG_REQUIRED`。
-- **应用用例与兼容入口**：`application/adjusted_view.js` 供 Single/Compare 共用自动产物到 Adjust 图与 Scene 的过程，不调用 provider；`view_effects.js` 统一合并命令 effects、拒绝/无变化短路及计算、轻量 UI/viewport、成功后保存的顺序；`focused_view_command.js` 和导航控制器通过该边界贯通 Single/Compare roots、模式/深度、搜索与连接 reveal。无变化请求仍检查产物就绪；在途 Focused 等操作重新绑定当前工作，避免过早使用旧图。手势预览的保存仍延迟到提交边界，Adjust/timing 等领域用例保持各自计算职责。`session_persistence_controller.js` 组合快照 codec 与 `debounced_persistence.js`，只负责保存及失败/恢复通知；`persistSession()` 不修改历史。控制器以 `historyActions` 声明用户操作，事务按同步段捕获嵌套命令，显式绑定的异步回调更新本操作历史项；若同步阶段无变化，首次异步有效变化才追加，保留撤销基线；新操作或历史导航使旧回调失效并走取消收尾。pan/wheel/drag 在手势完成时显式提交，布局完成和选区投影不追加条目。历史恢复同时校验恢复前的请求身份，避免复用过期的 Adjust 图。实施证据见 [架构收敛计划](plans/architecture_refactoring_2026_11.md)。
+- **应用用例与兼容入口**：Single/Compare 的 Debug 节点拖动与尺寸调整仅更新预览，松手后由工作区 Worker 基于自动图和手动覆盖重算路由与 Scene，不调用布局 Provider。无 Worker 时保留 `application/adjusted_view.js` 同步路径。`view_effects.js` 统一合并命令 effects、拒绝/无变化短路及计算、轻量 UI/viewport、成功后保存的顺序；`focused_view_command.js` 和导航控制器通过该边界贯通 Single/Compare roots、模式/深度、搜索与连接 reveal。无变化请求仍检查产物就绪；在途 Focused 等操作重新绑定当前工作，避免过早使用旧图。手势预览的保存仍延迟到提交边界，Adjust/timing 等领域用例保持各自计算职责。`session_persistence_controller.js` 组合快照 codec 与 `debounced_persistence.js`，只负责保存及失败/恢复通知；`persistSession()` 不修改历史。控制器以 `historyActions` 声明用户操作，事务按同步段捕获嵌套命令，显式绑定的异步回调更新本操作历史项；若同步阶段无变化，首次异步有效变化才追加，保留撤销基线；新操作或历史导航使旧回调失效并走取消收尾。pan/wheel/drag 在手势完成时显式提交，布局完成和选区投影不追加条目。历史恢复同时校验恢复前的请求身份，避免复用过期的 Adjust 图。实施证据见 [架构收敛计划](plans/architecture_refactoring_2026_11.md)。
 - **不可变会话快照與事务化视图历史（`viewHistoryTransaction.js`）**：`ViewSession` 中的策略与手工覆盖均为深冻结的不可变快照（含嵌套 `Map` / `Set`），任何状态修改必须经过 store 命令更新。复合视图操作通过 `viewHistoryTransaction` 在最外层操作完成时一次性提交单条历史快照。
 - **启动协议与持久化边界（`startupController.js` & `src/persistence/`）**：`startupController.js` 通过注入的处理器按序执行 `Cell Config`、网表、时序、目标模块与初始聚焦动作，相关的编解码器统一收敛于 `src/persistence/`。Node.js、Python 与 Windows 启动器仅提供本地回环（`127.0.0.1`）静态资源服务、参数校验与 `/__ngb_startup__.json` 清单传输，绝不在服务端复制前端业务算法。
 - **工作台界面偏好与视口桥接**：`contracts/workbench_ui_preferences.js` 定义面板开关、宽度与页签的规范化契约；`persistence/ui_preferences_codec.js` 处理版本化编解码，`platform/ui_preferences_storage.js` 封装 `localStorage`，`app/ui_preferences.js` 负责默认值与失败报告。该存储与网表 session、Cell Config、Golden、ViewHistory 分离，不保存网表或新增领域状态。`app/workbench_viewport_bridge.js` 将 shell 尺寸调整桥接到既有 Single/Compare 会话的 `viewport.set`，不记录视图历史、不重新布局。
 
 `viewportFrame` v1 是 camera transform 的参考元数据：`{version:1,viewBox:{x,y,width,height},viewportSize:{width,height}}`，size 为 CSS px，不含 DPR/client 偏移。transform/frame 经同一 `viewport.set` 原子更新；frame-only 更新不推进 computationRevision、不进入布局缓存或新增用户历史。Session、内存历史、已有 Compare 快照和配对记忆保存有效 frame；模块工作区仍不记 camera，普通 Golden 加载仍 Fit。
 
-`app/workspace_viewport.js` 在挂载前按同次 canonical transform/frame 计算重投影，`workspace_presentation.js` 负责两侧 preflight、安装、camera 提交与失败回滚。旧 Canvas Host 保留到完整事务 finalize，后侧失败可恢复前侧 Host、注册、frame 与 camera。已有有效工作区的 SVG 替换也在 detached 候选中按原预算分批生成，完成安装后才发布产物；首幅没有旧有效图时继续可见渐进，取消可以清除首幅 partial。Single/Compare 请求依据匹配当前 graph 的已完成挂载保留旧状态，过期请求不发布 frame。历史复用已挂载工作区时也经同一重投影入口；Cell Config、spacing 和 Timing 刷新不再另写旧 raw transform。新模块/未来 Scene 的 Fit 意图为内部 null，不能在旧 Host 仍挂载时捕获成旧 frame；显式当前画布 Fit 才直接捕获当前参考。
+`app/workspace_viewport.js` 在挂载前按同次 canonical transform/frame 计算重投影，`workspace_presentation.js` 负责两侧 preflight、安装、camera 提交与失败回滚。旧 Canvas Host 保留到完整事务 finalize，后侧失败可恢复前侧 Host、注册、frame 与 camera。已有有效工作区的 SVG 替换也在 detached 候选中按原预算分批生成，完成安装后才发布产物；未要求离屏准备、且没有旧画布可保留的首幅 SVG 允许可见渐进渲染，取消时可清除未完成部分。Single/Compare 请求依据匹配当前 graph 的已完成挂载保留旧状态，过期请求不发布 frame。历史复用已挂载工作区时也经同一重投影入口；Cell Config、spacing 和 Timing 刷新不再另写旧 raw transform。新模块/未来 Scene 的 Fit 意图为内部 null，不能在旧 Host 仍挂载时捕获成旧 frame；显式当前画布 Fit 才直接捕获当前参考。
 
 旧存档有 camera、缺 frame 时，明确的 archive 导入边界保存内部 undefined 意图，待目标几何就绪后按旧零原点 extent 解释；普通运行期 transform 导入不会被误当旧档。异步挂载前的 pending Fit 在内存历史中保留 null；持久化时同时省略对应 camera/frame，两者都缺失的恢复直接 Fit。普通手势即使回到数值 identity 也不改变参考，只有显式 Fit/reset 意图可以更新参考。未知版本或坏 frame 只将 camera 回退 Fit，Session / 历史的拥有边界以 `viewport.frame-invalid` warning 记录原异常，其它有效状态继续恢复。`session_view_restore.js` 与 `history_viewport_restore.js` 分别拥有这些兼容导入；纯 frame/投影函数不写日志。
 - **工作台装配**：`app/workbench_ui_bootstrap.js` 组合 shell、Inspector、Process Log、上下文展示与视口适配，通过窄查询、订阅及回调接入既有会话；UI 新增状态留在各控制器或界面偏好契约中，不扩大 legacy ports 或将全局 state 传入新控制器。
@@ -310,7 +319,7 @@ Node/Python/C++ 仅按固定 `/rpc`、`/events` 做回环鉴权字节代理，�
 原生启用 Provider 时预留控制容量，将空闲 page poll 配额从 16 调为 8，普通模式保持原配额。
 
 `application/provider_document_loader.js` 管理初始有界快照，领域 Adapter 直接生成 Module/DocumentEnvelope。
-`live_provider_input.js` 使用同一 ImportRequest，成功后经显式 `preparedDocument` 能力进入既有导入边界；
+[实时输入](../src/app/live_provider_input.js)将连接、模块获取和首图准备归入同一 ImportRequest，成功后经显式 `preparedDocument` 能力进入既有导入边界。
 文件/文本/Session 路径无法借此反序列化任意内存文档。Provider 文档没有伪造的源文本，导航历史与
 源文件持久化分别判断；普通文件的混合来源追加明确失败。新文档接受后释放旧文档及其会话。
 
@@ -319,12 +328,14 @@ Node/Python/C++ 仅按固定 `/rpc`、`/events` 做回环鉴权字节代理，�
 完整规范和聚焦验证见[Live Provider Contract v1](design/live_data_provider_contract_v1.md)。
 
 `application/live_provider_session.js` 拥有快照期内的 revision/SSE、STA 生命周期和跨 Single/Compare 新鲜度失效；
-`provider_hierarchy.js` 只按展开 occurrence 分页，UI 控制器独立取消关闭面板的请求。
+层级树按展开的 occurrence 在后台分页，关闭面板会中断请求。手动刷新 STA 走前景活动，自动刷新在后台获取数据，等待已有前景视图操作结束后再尝试展示。时序匹配与 Scene 重建使用独立的 Worker 任务，同一取消信号贯穿网络和展示。
 `remote_netlist_context.js` 提供窄来源/视图/提交端口，业务用例不读取全局 state。
 runtime 来源能力通过 immutable Module 的 WeakMap 注册，不进入 IR、Session 或序列化文档。
 可用 revision 与已显示 sourceRevision 分离；事件不会替换源或布局。时序投影保留 sourceTiming，
 清除不匹配的有效指标，再经共享 presentation 事务提交图、Scene、state 和 Host；不调用布局 Provider。
 失效数据在候选展示前就停止参与后续计算，DOM/state 提交失败可回滚，取消和过期工作不记错误。
+
+[实时工作区查询](../src/app/provider_workspace_query.js)在 Worker 中解析 Focused 或 Show Path 的源引用，主线程持有客户端并发起 RPC。Worker 复用已准备的全图，验证返回的引用后继续 ROI 投影与布局。网络等待和本地计算分别报告进度。取消请求或释放来源会中断正在执行的 RPC 或 Worker，提交前复核来源与可用修订。
 
 跨层 ROI 的 sourceRef 保留真实 source module/occurrence 与图内唯一连接 ID。共享 source snapshot 查询
 先验证当前图 provenance 和 live capability，再取真实源模块的完整连接用于 Inspector，不把 ROI 当成完整源图。
@@ -380,7 +391,7 @@ ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的
 
 `app/processLog.js` 保存有容量上限的页面内存日志，`foundation/log_details.js` 负责可序列化、递归脱敏且有深度/节点/文本预算的诊断快照。错误边界以 `details.error` 传入原异常，并只附带必要操作上下文；日志不修改异常或源数据，不保存完整输入。`persistence` 与 `runtime` 是独立阶段。
 
-`ui/process_log_controller.js` 管理过滤、复制、JSONL 导出和错误展开，并通过注入的 window target 安装 `runtime_error_controller.js`。全局监听观察 error（含捕获阶段资源错误）和 unhandledrejection，不阻止浏览器默认报告；仍在缓冲区内的同一异常对象避免被全局监听重复记录（淘汰或清空后可再次记录），主动取消不作为错误。监听可释放，日志接收端故障有重入保护。日志初始化之前的脚本故障仍由浏览器报告。Native Worker 只补传错误调用栈，不改变布局结果或降级策略。
+`ui/process_log_controller.js` 管理过滤、复制、JSONL 导出和错误展开，并通过注入的 window target 安装 `runtime_error_controller.js`。全局监听观察 error（含捕获阶段资源错误）和 unhandledrejection，不阻止浏览器默认报告；仍在缓冲区内的同一异常对象避免被全局监听重复记录（淘汰或清空后可再次记录），主动取消不作为错误。监听可释放，日志接收端故障有重入保护。日志初始化之前的脚本故障仍由浏览器报告。Worker 通过有界诊断快照传递原始错误栈与 cause。已取消和被替代的活动由 `app/workspace_activity.js` 记录 debug 事件，包含操作名、阶段、活动 ID 和耗时。
 
 存储边界提供保留原始异常的结果接口，同时保留旧调用方的值/布尔返回接口。`app/workbench_storage.js` 通过窄回调管理启动读取与离开页面前保存，在日志初始化之后报告恢复失败；会话持久化控制器对连续自动保存失败只报告一次，恢复后记录一次成功。Cell Config 的持久化提交与后续刷新分开报告，导出失败归入 `export`，日志仅携带操作上下文而不附带完整快照。
 
@@ -400,7 +411,7 @@ Cell Config 的 `AUTO` 保留门类别的自动推断来源和逐输出依赖，
 
 `builtinCellRecognition` 在 full graph 构造前选择，纳入 full graph 和层次模板缓存身份。Single、Compare 和领域查询默认启用内置识别，`preserveLegacyProjection` 兼容投影禁用内置识别。命名策略版本进入全图、层次模板及领域查询缓存。`cell_recognition_log.js` 在有效工作区成功挂载后按 Single/Compare 侧聚合一次识别警告，保留文档、模块、请求、数量与有界样本；接口拒绝、命名歧义及预算停止区分 code，正常未知类型不报错，取消或过期工作不记录新图的警告。实际异常仍由原工作区/Show Path 操作边界以 `details.error` 记录。
 
-`domains/netlist/liberty_import.js` 独立拥有页面生命周期内的不可变附件。prepare 完整成功后原子提交，generation 和 AbortSignal 拒绝过期结果；解析失败保留快照。通用 `application/cooperative_task.js` 只驱动 iterator，UI 通过窄命令/查询导入、取消、卸载。main 只组合依赖，元素绑定归 `ui/workbench_elements.js`；Liberty 实施阶段曾将入口行数门限从 611 降为 530，工作台界面改造后当前门限进一步收紧为 470。
+[Liberty 导入](../src/domains/netlist/liberty_import.js)拥有页面生命周期内的不可变附件，通过 generation 和 AbortSignal 拒绝过期结果。解析失败保留旧附件。通用 `application/cooperative_task.js` 驱动迭代，UI 通过窄命令和查询导入、取消或卸载。元素绑定归 `ui/workbench_elements.js`。
 
 `domains/netlist/liberty_source.js` 在同一附件导入生命周期内消费原生 File 或远程源的有界字节流，支持 gzip 解压、协作让出和取消。大文件/压缩文件复用 `parser/liberty_interface_extractor.js`，与开发期提取工具共用词法状态机；只有不超过 64 MiB 的接口文本进入既有 parser/model。源和解压后各限 16 GiB，保留的 function 不改写。小型未压缩文件保持原解析语义及源位置；提取模型带不可变 `sourceProjection` 与 `[interface]` 来源标记，明确解析 span 属于提取文本。失败由导入/命令拥有者保留原异常、请求及文档上下文，取消不记 error，旧附件仅在完整成功后替换。
 
@@ -423,7 +434,7 @@ BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完�
 - `bootstrap/default_domains.js` 静态注册 Netlist 与 AIG。AIG 的 `createWorkspaceStages` 贡献通过公共 `runViewPipeline` 执行；应用公共层没有领域 ID 分支。AIG 曲线使用 `curve-geometry.v1` 的中心/边界、三次样条路径、箭头及文字坐标，不进入 `edge.points`、wireRoutes、正交 validator 或 Adjust。
 - `application/domain_workspace.js` 在独立候选 Document/ViewSession 中运行 JobCoordinator，首个 Scene 成功后由装配层在分离 DOM 中渐进挂载并原子提交。展示重新布局使用独立候选 ViewSession，共享当前不可变 Document，并将候选 presentationPolicy 传入流水线；释放旧会话不关闭仍被使用的文档。失败、取消、过期成功或错误不会替换当前视图；候选和旧文档的 jobs、sessions、artifacts 随生命周期释放。
 - `application/import_requests.js` 统一文档输入的请求生命周期，由 `workspace_services` 创建并显式注入 AIG、quick-input 与启动清单控制器。文件选择、拖放和粘贴在读取前使旧请求失效；启动 fetch、后续各导入阶段及错误回退均受同一请求保护，取消候选不清除已提交工作区。`app/workbench_input_bindings.js` 负责 quick-input 接线，通过注入的导入路由与批次优先级，在 AIG 中先成功载入 Netlist 再应用其附件，Netlist 内保留库文件优先策略；`app/workbench_startup.js` 组合存储恢复与领域启动。
-- `platform/graphviz_runtime.js` 按需启动静态 module Worker，固定 Viz.js 3.31.0 / Graphviz 16.1.0。WASM 内含于 `vendor/graphviz/viz.js`；同步计算通过终止 Worker 取消，20 秒硬超时，同一实例可重建。只有 `platform/graphviz_vendor.js` 到该确切资源的导入获准越过 src 边界，资源哈希/许可证清单与递归依赖检查仍生效。
+- `platform/graphviz_runtime.js` 按需启动静态 module Worker，固定 Viz.js 3.31.0 / Graphviz 16.1.0。WASM 内含于 `vendor/graphviz/viz.js`，资源哈希和许可由离线清单校验。终止 Worker 可中断同步计算，20 秒硬超时，之后按需重建。
 - `app/domain_workbench.js` 是领域装配与 legacy 工作台适配器，不传递完整全局 state。命令路由在活跃领域能力边界拦截旧操作；Netlist 控制器保留现有职责。异步 Cell Config 的全局配置保存与界面更新分离，后者通过窄 `present` 回调重新经过领域路由。`ui/domain_canvas_controller.js` 复用 viewport、pan、pointerSession 和帧调度，手势中仅变换 DOM，结束才保存会话；跨文档手势由代际保护隔离。领域通过 `viewport.read/preview/commit` 与共享 resize 边界交接当前可见视口，预览通知不持久化；未采用该接口的工作区保持原有行为。
 - 通用文件、拖放、全局粘贴及 Paste AIG 对话框通过 `quickInput` 分类，`workbench_input_bindings` 将 AIG 文本和当前 import request 交给 `domain_workbench.imports.openAigText`。该入口沿用同一个请求，不自行取消发起者；失败回传给对话框保留输入，旧 Scene 只在新工作区提交成功后替换。专用 Open AIG 按源内容/文件名推断 DOT 或 BLIF，不把 `.txt` 强制当作 DOT。
 - AIG Navigator / Inspector 的纯呈现器消费索引与查询回调，列表每页最多 100 项。`ui/aig_panel_interactions.js` 拥有组合输入与重绘后的键盘焦点，使用窄操作/筛选回调接入。选择复用缓存筛选与对象索引；高亮仅改受控图元属性，不解析、分析或布局。样条有独立透明命中路径，反相槽位从不合并。
@@ -435,6 +446,8 @@ BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完�
 - Logic View（旧存档标识 `abc`）让输入输出自由就近分层，不固定输出行；通过独立 `AIG_ABC_GRAPHVIZ_POLICY` 将 Graphviz crossing-minimization multiplier 设为 0.25，约束深度重汇聚图的交叉优化成本；沿用 network-simplex 上限与 20 秒 Worker 超时。Standard 投影按规范化节点与输入槽编号生成 DOT，使几何与模型数组的排列顺序无关。
 
 ### Show Path 查询边界
+
+Netlist 工作区 Worker 执行当前层和跨层 Show Path 查询。端点检索与按起点读取距离使用 [Show Path Worker](../src/app/show_path_worker.js)，保留按需查询语义。面板取消和前景取消共享同一操作生命周期。
 
 `analysis/path_query.js` 在领域适配器提供的有向连通图上做多源正向、反向可达和拓扑动态规划。Netlist 保留 pin 身份，每穿过一个当前层级实例或表达式运算计一级，接线转换计零级。AIG 的反相属性及名称绑定保留在领域投影中。源图身份限定索引的生命周期，显式端点限定一次结果复用。每次查询从所选 Ends 或解析出的 Auto ends 反向计算各点到本次终点的最短和最长级数。查询提取路径成员并正向计算从起点到各点的级数，两种距离都先于 Focused 生成。布局使用真实可见成员与显示边界，结构分析仅使用可见的真实连接。
 
@@ -457,7 +470,7 @@ Netlist 默认以总线显示连接。`netlist_bus_projection.js` 在查询后�
 ### 当前展示逻辑的结构分析
 
 - `analysis/reconvergence`、`structure_index` 与 `structure_paths` 负责稳定邻接索引、有界候选筛选和两条内部节点不相交的见证路径。AIG 单独处理 XOR/XNOR/MUX 识别。Netlist 将活动模块或 Compare 一侧的可见真实节点投影为按输出 pin 区分的信号图，保留组合边界。隐藏分支不能构成见证，布线隐藏和 fanout hub 属于几何展示。预算、组合环和歧义会在受影响的结果中标为 `partial`。
-- 各领域的 module Worker 持有该次作用域的索引，按需查询一对已找到端点的路径并集。`application/workspace_analysis` 将运行和详情任务绑定到文档、会话与当前逻辑范围，详情缓存最多 8 项。改变可见拓扑会取消旧请求，等价范围的布局与视口操作可以复用结果。Worker 以有界结构传回异常和原因，操作拥有者将任务、作用域及恢复状态写入 Process Log。
+- 各领域的 module Worker 持有该次作用域的索引，按需查询一对已找到端点的路径并集。`application/workspace_analysis.js` 将运行和详情任务绑定到文档、会话与当前逻辑范围，详情缓存最多 8 项。面板分析走后台通道，远程命令显式请求的分析走前景通道。改变可见拓扑会取消旧请求，等价范围的布局与视口操作可以复用结果。Worker 以有界结构传回异常和原因，操作拥有者将任务、作用域及恢复状态写入 Process Log。
 - `app/aig_structure_bridge` 通过窄读写回调连接可选 DomainFeature 分析贡献、面板状态与 DOM 覆盖层；应用公共层不读取 AIG 模型。`structure_query / structure_presentation` 提供结果索引和展示描述；`ui/aig_structure_panels / aig_structure_canvas` 负责列表及增量高亮。标签分批挂载，点选只更新旧、新成员集合与根级淡化属性，开关标签不重建 SVG 或重新布局。
 - Session 存档仅保存类别、筛选、分页、选中结果 ID、标签和淡化偏好。分析结果含版本、文档/源修订、策略指纹与覆盖诊断，只作为运行时 Artifact；恢复时重新分析后校验结果 ID。SVG 导出与画布使用同一领域展示描述，保留反相虚线。
 
@@ -466,7 +479,7 @@ Netlist 默认以总线显示连接。`netlist_bus_projection.js` 在查询后�
 历史扩展契约见 [provider_snapshot_extension_v1.md](design/provider_snapshot_extension_v1.md)。
 `ProviderClient` 通过注入 codec 协商可选只读方法，核心七方法不导入扩展。`provider_snapshot_loader`
 仅消费真实历史 metadata 和指定 revision 的模块闭包；源 IR 不经文本生成或 Parser。
-`provider_snapshot_compare` 拥有并发查询、取消、候选租约和失败日志；`provider_snapshot_workspace`
+历史双侧获取与映射、布局和展示合并为一次前景活动。`provider_snapshot_compare` 拥有并发查询、取消、候选租约和失败日志。`provider_snapshot_workspace`
 复用 WorkspaceExecution，在临时 canonical session 发布纯产物后释放临时 session/artifact。
 安装前的失败保留原画布，安装后的展示/清理异常明确返回 committed partial，不释放已安装的新来源。
 

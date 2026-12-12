@@ -1,13 +1,29 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join, posix, relative, sep } from "node:path";
 import acorn from "./vendor/acorn/acorn.cjs";
 
-// Pinned, dependency-free distribution. No other importer or vendor path is allowed.
+// Pinned, dependency-free ES module. No other module may import this distribution.
 // readModuleSources includes its real source; the unit suite also verifies its manifest hash.
 const GRAPHVIZ_VENDOR_IMPORT = Object.freeze({
   importer: "platform/graphviz_vendor.js", target: "../vendor/graphviz/viz.js",
   specifier: "../../vendor/graphviz/viz.js", kind: "ImportDeclaration"
 });
+
+// ELK is a pinned classic UMD script, not an ES module. Treat it as a leaf
+// after checking the exact local asset, without loading its body into Acorn.
+export const ELK_WORKER_SCRIPT = Object.freeze({
+  importer: "platform/elk_worker.js", target: "../vendor/elkjs-0.11.1/lib/elk.bundled.js",
+  specifier: "../../vendor/elkjs-0.11.1/lib/elk.bundled.js", kind: "importScripts"
+});
+
+export function registerElkWorkerScript(sources, root) {
+  if (!sources.has(ELK_WORKER_SCRIPT.importer)) return;
+  const file = join(realpathSync(root), ELK_WORKER_SCRIPT.target);
+  if (realpathSync(file) !== file) throw new Error(`ELK worker script must resolve to the pinned file: ${file}`);
+  const stat = statSync(file);
+  if (!stat.isFile() || !stat.size) throw new Error(`Missing ELK worker script: ${file}`);
+  sources.set(ELK_WORKER_SCRIPT.target, "");
+}
 
 export function readModuleSources(root) {
   const sources = new Map();
@@ -24,6 +40,7 @@ export function readModuleSources(root) {
   if (sources.has(GRAPHVIZ_VENDOR_IMPORT.importer)) {
     sources.set(GRAPHVIZ_VENDOR_IMPORT.target, readFileSync(join(root, GRAPHVIZ_VENDOR_IMPORT.target), "utf8"));
   }
+  registerElkWorkerScript(sources, root);
   return sources;
 }
 
@@ -31,10 +48,11 @@ export function buildModuleGraph(sources) {
   const graph = new Map([...sources.keys()].sort().map((name) => [name, []]));
   const diagnostics = [];
   for (const [name, source] of sources) {
+    if (name === ELK_WORKER_SCRIPT.target) continue;
     let ast;
     try { ast = acorn.parse(source, { ecmaVersion: "latest", sourceType: "module", locations: true }); }
     catch (error) { diagnostics.push(`${name}: ${error.message}`); continue; }
-    const workerConstructors = findWorkerConstructors(ast);
+    const { constructors, scriptCalls, indirectScripts } = findWorkerRequests(ast);
     function dependency(node, expression, kind) {
       const specifier = literalString(expression);
       if (specifier === null) {
@@ -52,6 +70,11 @@ export function buildModuleGraph(sources) {
         target = rooted ? posix.normalize(path.slice(5)) : posix.normalize(posix.join(posix.dirname(name), path));
       }
       catch { diagnostics.push(`${name}:${node.loc.start.line}: invalid module URL ${specifier}`); return; }
+      if ((target === ELK_WORKER_SCRIPT.target || kind === ELK_WORKER_SCRIPT.kind) &&
+          !isElkWorkerScript(name, { target, specifier, kind })) {
+        diagnostics.push(`${name}:${node.loc.start.line}: forbidden ${kind} dependency ${specifier}`);
+        return;
+      }
       if (isGraphvizVendorImport(name, { target, specifier, kind })) {
         if (!graph.has(target)) graph.set(target, []);
       } else if (!graph.has(target)) {
@@ -65,8 +88,12 @@ export function buildModuleGraph(sources) {
         dependency(node, node.source, node.type);
       } else if (node.type === "ImportExpression") {
         dependency(node, node.source, "dynamic import");
-      } else if (node.type === "NewExpression" &&
-          workerConstructors.has(node)) {
+      } else if (indirectScripts.has(node)) {
+        diagnostics.push(`${name}:${node.loc.start.line}: importScripts must be called directly`);
+      } else if (scriptCalls.has(node)) {
+        if (node.arguments.length !== 1) diagnostics.push(`${name}:${node.loc.start.line}: importScripts requires one fixed script`);
+        else dependency(node, node.arguments[0], ELK_WORKER_SCRIPT.kind);
+      } else if (node.type === "NewExpression" && constructors.has(node)) {
         const entry = node.arguments[0];
         if (entry?.type === "NewExpression" && entry.callee.name === "URL") {
           if (!isImportMetaUrl(entry.arguments[1])) diagnostics.push(`${name}:${node.loc.start.line}: worker URL must be relative to import.meta.url`);
@@ -126,7 +153,7 @@ export function findBoundaryViolations(graph) {
   for (const [source, edges] of graph) {
     const owner = source.split("/")[0];
     for (const edge of edges) {
-      if (isGraphvizVendorImport(source, edge)) continue;
+      if (isGraphvizVendorImport(source, edge) || isElkWorkerScript(source, edge)) continue;
       const layer = edge.target.split("/")[0];
       let forbidden = edge.target === "app/main.js";
       // Domain presentation produces scene data; mounting is a UI boundary.
@@ -152,6 +179,11 @@ function isGraphvizVendorImport(source, edge) {
     edge.specifier === GRAPHVIZ_VENDOR_IMPORT.specifier && edge.kind === GRAPHVIZ_VENDOR_IMPORT.kind;
 }
 
+export function isElkWorkerScript(source, edge) {
+  return source === ELK_WORKER_SCRIPT.importer && edge.target === ELK_WORKER_SCRIPT.target &&
+    edge.specifier === ELK_WORKER_SCRIPT.specifier && edge.kind === ELK_WORKER_SCRIPT.kind;
+}
+
 function appModuleRank(name) {
   if (["app/main.js", "app/workbench_controllers.js"].includes(name)) return 3;
   if (/_controller\.js$/.test(name)) return 2;
@@ -164,20 +196,22 @@ function appModuleRank(name) {
   return 0;
 }
 
-function findWorkerConstructors(ast) {
-  const constructors = new WeakSet();
+function findWorkerRequests(ast) {
+  const constructors = new WeakSet(), scriptCalls = new WeakSet(), indirectScripts = new WeakSet();
   const GLOBAL_OBJECT = Symbol("global-object");
+  const SCRIPT_LOADER = Symbol("importScripts");
   const root = {
     parent: null,
     functionScope: null,
     bindings: new Map([
       ["Worker", true], ["SharedWorker", true],
-      ["window", GLOBAL_OBJECT], ["globalThis", GLOBAL_OBJECT]
+      ["window", GLOBAL_OBJECT], ["globalThis", GLOBAL_OBJECT], ["self", GLOBAL_OBJECT],
+      ["importScripts", SCRIPT_LOADER]
     ])
   };
   root.functionScope = root;
   visit(ast, root);
-  return constructors;
+  return { constructors, scriptCalls, indirectScripts };
 
   function visit(node, scope, conditional = false) {
     if (!node || typeof node !== "object") return;
@@ -199,6 +233,7 @@ function findWorkerConstructors(ast) {
       functionScope.functionScope = functionScope;
       if (node.type === "FunctionExpression" && node.id) declarePattern(node.id, functionScope, false);
       node.params.forEach((parameter) => declarePattern(parameter, functionScope, false));
+      node.params.forEach((parameter) => assignPattern(parameter, functionScope, false, false));
       collectVarDeclarations(node.body, functionScope);
       visit(node.body, functionScope, false);
       return;
@@ -211,14 +246,14 @@ function findWorkerConstructors(ast) {
       for (const declaration of node.declarations) {
         visit(declaration.init, scope, conditional);
         const declarationScope = node.kind === "var" ? scope.functionScope : scope;
-        assignPattern(declaration.id, declarationScope, resolvesWorker(declaration.init, scope), conditional);
+        assignPattern(declaration.id, declarationScope, bindingValue(declaration.init, scope), conditional, scope);
       }
       return;
     }
     if (node.type === "AssignmentExpression") {
       visit(node.right, scope, conditional);
-      if (node.operator === "=" && node.left.type === "Identifier") {
-        assignBinding(node.left.name, resolvesWorker(node.right, scope), scope, conditional);
+      if (node.operator === "=" && ["Identifier", "ArrayPattern", "ObjectPattern"].includes(node.left.type)) {
+        assignPattern(node.left, scope, bindingValue(node.right, scope), conditional);
       } else visit(node.left, scope, conditional);
       return;
     }
@@ -243,20 +278,49 @@ function findWorkerConstructors(ast) {
     if (node.type === "CatchClause") {
       const catchScope = { parent: scope, functionScope: scope.functionScope, bindings: new Map() };
       declarePattern(node.param, catchScope, false);
+      assignPattern(node.param, catchScope, false, false);
       visit(node.body, catchScope, conditional);
       return;
     }
+    if (node.type === "CallExpression" && resolvesScript(node.callee, scope)) {
+      scriptCalls.add(node);
+      visit(node.arguments, scope, conditional);
+      return;
+    }
+    if (node.type === "CallExpression" && node.callee.computed && isGlobal(node.callee.object, scope) &&
+        literalString(node.callee.property) === null) indirectScripts.add(node);
+    if (resolvesScript(node, scope)) indirectScripts.add(node);
     if (node.type === "NewExpression" && resolvesWorker(node.callee, scope)) constructors.add(node);
     for (const [key, value] of Object.entries(node)) {
       if (["type", "start", "end", "loc"].includes(key)) continue;
+      if (!node.computed && ((node.type === "MemberExpression" && key === "property") ||
+          (node.type === "Property" && key === "key"))) continue;
       const childConditional = conditional || ["WhileStatement", "DoWhileStatement", "ForStatement", "ForInStatement", "ForOfStatement"].includes(node.type);
       visit(value, scope, childConditional);
     }
   }
 
+  function bindingValue(node, scope) {
+    if (isGlobal(node, scope)) return GLOBAL_OBJECT;
+    return resolvesWorker(node, scope);
+  }
+
+  function isGlobal(node, scope) {
+    if (node?.type === "Identifier") return resolveBinding(node.name, scope) === GLOBAL_OBJECT;
+    if (node?.type !== "MemberExpression") return false;
+    const key = node.computed ? literalString(node.property) : node.property?.name;
+    return ["self", "window", "globalThis"].includes(key) && isGlobal(node.object, scope);
+  }
+
+  function resolvesScript(node, scope) {
+    if (node?.type === "Identifier") return resolveBinding(node.name, scope) === SCRIPT_LOADER;
+    if (node?.type !== "MemberExpression" || !isGlobal(node.object, scope)) return false;
+    return (node.computed ? literalString(node.property) : node.property?.name) === "importScripts";
+  }
+
   function resolvesWorker(node, scope) {
     if (node?.type === "Identifier") return resolveBinding(node.name, scope) === true;
-    if (node?.type !== "MemberExpression" || resolveBinding(node.object?.name, scope) !== GLOBAL_OBJECT) return false;
+    if (node?.type !== "MemberExpression" || !isGlobal(node.object, scope)) return false;
     const property = node.computed ? literalString(node.property) : node.property?.name;
     return ["Worker", "SharedWorker"].includes(property);
   }
@@ -278,14 +342,27 @@ function findWorkerConstructors(ast) {
     scope.bindings.set(name, conditional ? value === true : value);
   }
 
-  function assignPattern(pattern, scope, value, conditional) {
+  // Defaults and computed keys are executable expressions. A var declaration
+  // binds in its function but evaluates them in the surrounding lexical scope.
+  function assignPattern(pattern, scope, value, conditional, evaluation = scope) {
     if (!pattern) return;
+    const assign = (target, next = false) => assignPattern(target, scope, next, conditional, evaluation);
     if (pattern.type === "Identifier") { assignBinding(pattern.name, value, scope, conditional); return; }
-    if (pattern.type === "RestElement") { assignPattern(pattern.argument, scope, false, conditional); return; }
-    if (pattern.type === "AssignmentPattern") { assignPattern(pattern.left, scope, false, conditional); return; }
-    if (pattern.type === "ArrayPattern") pattern.elements.forEach((item) => assignPattern(item, scope, false, conditional));
-    if (pattern.type === "ObjectPattern") pattern.properties.forEach((property) =>
-      assignPattern(property.type === "RestElement" ? property.argument : property.value, scope, false, conditional));
+    if (pattern.type === "RestElement") { assign(pattern.argument); return; }
+    if (pattern.type === "AssignmentPattern") {
+      visit(pattern.right, evaluation, true);
+      assign(pattern.left, value || bindingValue(pattern.right, evaluation));
+      return;
+    }
+    if (pattern.type === "ArrayPattern") pattern.elements.forEach(item => assign(item));
+    if (pattern.type === "ObjectPattern") for (const property of pattern.properties) {
+      if (property.type === "RestElement") { assign(property.argument); continue; }
+      if (property.computed) visit(property.key, evaluation, conditional);
+      const key = property.computed ? literalString(property.key) : property.key.name || property.key.value;
+      if (value === GLOBAL_OBJECT && key === "importScripts") indirectScripts.add(property);
+      assign(property.value, value === GLOBAL_OBJECT && ["Worker", "SharedWorker"].includes(key));
+    }
+    if (pattern.type === "MemberExpression") visit(pattern, evaluation, conditional);
   }
 
   function declarePattern(pattern, scope, value) {

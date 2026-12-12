@@ -11,7 +11,8 @@ export function inspectGraphNode(graph, node, options = {}) {
     return null;
   }
   const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext);
-  const connections = getNodeConnections(graph, node);
+  const nodeById = new Map((graph?.nodes || []).map(item => [item.id, item]));
+  const connections = getNodeConnections(graph, node, nodeById);
   const attributes = Array.isArray(node.ref?.attributes) ? node.ref.attributes : [];
   const referencedModuleName = node.referencedModuleName || null;
   const moduleAttributes = referencedModuleName
@@ -68,7 +69,7 @@ export function inspectGraphNode(graph, node, options = {}) {
     definitionPresentation,
     connections,
     hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext),
-    traversal: inspectTraversal(graph, node)
+    traversal: inspectTraversal(graph, node, nodeById)
   };
 }
 
@@ -107,6 +108,12 @@ function createHierarchyInspectionContext(context) {
   if (!context?.design?.modules || !context.currentModule) return null;
   const occurrencePath = [...(context.occurrencePath || [])];
   const moduleByName = new Map(context.design.modules.map((module) => [module.name, module]));
+  const parent = occurrencePath.length
+    ? resolveParentOccurrence(moduleByName, context.rootModuleName || context.currentModule.name, occurrencePath, context.design.modules)
+    : null;
+  // A root inspection still needs child module attributes, but has no
+  // parent pins. Skip resolving every connection in the current module.
+  if (!parent) return { moduleByName };
   const resolver = createModuleConnectionResolver(context.currentModule);
   const boundaryPorts = new Map();
   for (const port of context.currentModule.ports || []) {
@@ -114,16 +121,13 @@ function createHierarchyInspectionContext(context) {
       if (!reference.unresolved) boundaryPorts.set(reference.name, { port, sequenceIndex: reference.sequenceIndex, width: reference.width });
     }
   }
-  const parent = occurrencePath.length
-    ? resolveParentOccurrence(moduleByName, context.rootModuleName || context.currentModule.name, occurrencePath, context.design.modules)
-    : null;
   return {
     moduleByName,
     currentModule: context.currentModule,
     rootModuleName: context.rootModuleName || context.currentModule.name,
     occurrencePath,
     parent,
-    parentResolver: parent ? createModuleConnectionResolver(parent.module) : null,
+    parentResolver: createModuleConnectionResolver(parent.module),
     boundaryPorts,
     portByName: new Map((context.currentModule.ports || []).map((port) => [port.name, port]))
   };
@@ -209,8 +213,7 @@ function resolveParentOccurrence(moduleByName, rootModuleName, occurrencePath, m
   return null;
 }
 
-function inspectTraversal(graph, node) {
-  const nodeById = new Map(graph?.nodes.map((item) => [item.id, item]) || []);
+function inspectTraversal(graph, node, nodeById) {
   const fanin = analyzeGraphCone(graph, node.id, { direction: "fanin" });
   const fanout = analyzeGraphCone(graph, node.id, { direction: "fanout" });
   return [
@@ -412,8 +415,25 @@ function uniqueNetEndpoints(endpoints) {
   return unique;
 }
 
-function getNodeConnections(graph, node) {
-  if (node.kind === "hub") return getHubConnections(graph, node);
+function getNodeConnections(graph, node, nodeById) {
+  if (node.kind === "hub") return getHubConnections(graph, node, nodeById);
+
+  // Index only the selected node's incident pins. Keep edge order and both
+  // directions of a self-loop, including multiple nets on the same pin.
+  const inputs = new Map(), outputs = new Map();
+  function add(index, pin, edge) {
+    if (!index.has(pin)) index.set(pin, []);
+    index.get(pin).push(edge);
+  }
+  for (const edge of graph?.edges || []) {
+    if (edge.source === node.id) add(outputs, edge.sourcePin, edge);
+    if (edge.target === node.id) add(inputs, edge.targetPin, edge);
+  }
+  function inspectPin(pinName, netLabel, netName, direction) {
+    const matches = (direction === "output" ? outputs : inputs).get(pinName) || [];
+    const edges = netName ? matches.filter(edge => edge.net === netName) : matches;
+    return describePin(nodeById, edges, pinName, netLabel, netName, direction);
+  }
 
   if (node.kind === "cell") {
     const endpoints = new Map();
@@ -425,40 +445,39 @@ function getNodeConnections(graph, node) {
       const pinName = pin.pinDisplayName || pin.pin;
       const direction = node.pinDirections?.[pinName]?.direction ||
         node.pinDirections?.[pin.pin]?.direction ||
-        inferDirectionFromEdges(graph, node.id, pinName);
+        (outputs.has(pinName) ? "output" : "input");
       const references = node.pinEndpoints === undefined ? getPinConnectionEndpoints(pin) : endpoints.get(pin.pin) || [];
-      if (references.length === 0) return [inspectPin(graph, node, pinName, pin.netDisplayName || pin.net, pin.net, direction)];
-      return references.map((reference) => inspectPin(graph, node, reference.pin,
+      if (references.length === 0) return [inspectPin(pinName, pin.netDisplayName || pin.net, pin.net, direction)];
+      return references.map((reference) => inspectPin(reference.pin,
         reference.displayName, reference.name, direction));
     });
   }
 
   if (node.kind === "assign") {
     if (node.assignConnections !== undefined) return node.assignConnections.flatMap(({ lhs, rhs, inputPin, outputPin }) => [
-      inspectPin(graph, node, inputPin, rhs?.displayName, rhs?.name, "input"),
-      inspectPin(graph, node, outputPin, lhs?.displayName, lhs?.name, "output")
+      inspectPin(inputPin, rhs?.displayName, rhs?.name, "input"),
+      inspectPin(outputPin, lhs?.displayName, lhs?.name, "output")
     ]);
     return [
-      inspectPin(graph, node, "I", node.ref?.rhsDisplayName || node.ref?.rhs, node.ref?.rhs, "input"),
-      inspectPin(graph, node, "Z", node.ref?.lhsDisplayName || node.ref?.lhs, node.ref?.lhs, "output")
+      inspectPin("I", node.ref?.rhsDisplayName || node.ref?.rhs, node.ref?.rhs, "input"),
+      inspectPin("Z", node.ref?.lhsDisplayName || node.ref?.lhs, node.ref?.lhs, "output")
     ];
   }
 
   if (node.kind === "input" || node.kind === "focus-input" || node.kind === "implicit" || node.kind === "constant") {
     const netName = node.ref?.name || node.ports?.[0]?.pin || node.label;
-    return [inspectPin(graph, node, node.label, node.label, netName, "output")];
+    return [inspectPin(node.label, node.label, netName, "output")];
   }
 
   if (node.kind === "output" || node.kind === "focus-output") {
     const netName = node.ref?.name || node.ports?.[0]?.pin || node.label;
-    return [inspectPin(graph, node, node.label, node.label, netName, "input")];
+    return [inspectPin(node.label, node.label, netName, "input")];
   }
 
   return [];
 }
 
-function getHubConnections(graph, node) {
-  const nodes = new Map((graph?.nodes || []).map(candidate => [candidate.id, candidate]));
+function getHubConnections(graph, node, nodes) {
   const groups = new Map();
   for (const edge of graph?.edges || []) {
     const incoming = edge.target === node.id;
@@ -479,14 +498,7 @@ function getHubConnections(graph, node) {
   });
 }
 
-function inspectPin(graph, node, pinName, netLabel, netName, direction) {
-  const nodeById = new Map(graph?.nodes.map((item) => [item.id, item]) || []);
-  const edges = graph?.edges.filter((edge) => {
-    if (direction === "output") {
-      return edge.source === node.id && edge.sourcePin === pinName && (!netName || edge.net === netName);
-    }
-    return edge.target === node.id && edge.targetPin === pinName && (!netName || edge.net === netName);
-  }) || [];
+function describePin(nodeById, edges, pinName, netLabel, netName, direction) {
   const peers = direction === "output"
     ? edges.map((edge) => createNodeTarget(nodeById.get(edge.target), edge.targetPin))
     : edges.map((edge) => createNodeTarget(nodeById.get(edge.source), edge.sourcePin));
@@ -501,13 +513,6 @@ function inspectPin(graph, node, pinName, netLabel, netName, direction) {
     peers: peerTargets.map((target) => target.label).join(", ") || "-",
     peerTargets
   };
-}
-
-function inferDirectionFromEdges(graph, nodeId, pinName) {
-  if (graph?.edges.some((edge) => edge.source === nodeId && edge.sourcePin === pinName)) {
-    return "output";
-  }
-  return "input";
 }
 
 function describeEndpoint(node, pin) {

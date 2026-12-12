@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import acorn from "./vendor/acorn/acorn.cjs";
-import { buildModuleGraph } from "./module_graph.mjs";
+import { buildModuleGraph, ELK_WORKER_SCRIPT, isElkWorkerScript, registerElkWorkerScript } from "./module_graph.mjs";
 import { createProcessLog, writeProcessLogSafely } from "../src/app/processLog.js";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -224,11 +224,18 @@ export function queryContext(options, { root = repositoryRoot, readText = readFi
     modules.set(file, parse(text, file));
     sources.set(file.slice(4), text);
   }
-  // Preserve the shared resolver's single, explicitly allowed vendor import.
+  // Graphviz is an ES module. ELK is an opaque classic script and must
+  // pass the same exact-path check without reading the bundle.
   if (sources.has("platform/graphviz_vendor.js")) {
     const text = reader.read(vendorEntry, vendorEntry, true);
     parse(text, vendorEntry);
     sources.set("../vendor/graphviz/viz.js", text);
+  }
+  if (sources.has(ELK_WORKER_SCRIPT.importer)) {
+    const script = posix.normalize(`src/${ELK_WORKER_SCRIPT.target}`);
+    reader.checked(script, script, true);
+    try { registerElkWorkerScript(sources, resolve(root, "src")); }
+    catch (error) { annotate(error, "context.read-failed", script); }
   }
   const { graph, diagnostics } = buildModuleGraph(sources);
   // Resolution can find an already indexed vendor node through other specifiers.
@@ -238,7 +245,7 @@ export function queryContext(options, { root = repositoryRoot, readText = readFi
       const allowedVendor = file === "platform/graphviz_vendor.js" &&
         edge.target === "../vendor/graphviz/viz.js" &&
         edge.specifier === "../../vendor/graphviz/viz.js" && edge.kind === "ImportDeclaration";
-      if ((!modules.has(`src/${file}`) || !modules.has(`src/${edge.target}`)) && !allowedVendor) {
+      if ((!modules.has(`src/${file}`) || !modules.has(`src/${edge.target}`)) && !allowedVendor && !isElkWorkerScript(file, edge)) {
         diagnostics.push(`${file}:${edge.line}: external module edge is outside the allowed vendor exception`);
       }
     }

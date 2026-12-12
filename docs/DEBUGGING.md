@@ -19,6 +19,7 @@
 | Layout、routing、测量 | [架构](ARCHITECTURE.md) 的 `src/layout/`、策略与子模块职责；[AnchorLayered 入口](../src/layout/anchor_layered/README.md) | Skill 的 Layout；[设计规范](DESIGN_SPEC.md) 的画布操作与原理图绘制；[Simple 移除验收](plans/multibit_netlist_implementation.md#p1d1-移除-simple) |
 | Render、canvas、UI | [架构](ARCHITECTURE.md) 的 `src/render/`、`src/ui/`；[设计规范](DESIGN_SPEC.md) 的对应交互及可访问性要求 | Skill 的 Render；若改变提交/取消，还读下面工作区边界 |
 | 工作区、导航、导入、历史 | [架构](ARCHITECTURE.md) 的 `src/application/` 与 `src/app/`；Skill 的状态/产物隔离 | [设计规范](DESIGN_SPEC.md) 的搜索定位、Compare 或导入相关章节；领域输入/输出契约 |
+| 进度、取消、卡顿、任务被取代 | [任务进度与取消](DESIGN_SPEC.md#任务进度与取消)、[工作区活动](#workbench-activity)与[计算 Worker](#workspace-worker) | 结合[导入](#import-lifecycle)、[绘制](#render-generation)、[导出](#golden-export)、[实时数据](#live-provider)或[命令回执](#remote-activity)核对具体拥有者 |
 | AIG | [架构](ARCHITECTURE.md) 的 AIG Single、Show Path 或结构分析相关章节；[设计规范](DESIGN_SPEC.md) 的 AIG 图形与工作台 | 研究内容先读 [AIG 冻结](plans/aig_fast_layout_freeze.md)；读取研究不授权恢复研究 |
 | 日志、诊断、存储 | [过程日志架构](ARCHITECTURE.md#过程日志与错误诊断)、[日志开发与验收](SKILLS_AND_RULES.md#7-错误日志开发与验收要求) | [日志使用/导出](guide/09-logging-workflows-and-faq.md)；若改恢复时序，还读工作区边界 |
 | 开发工具、Agent 规则 | [静态依赖门禁](ARCHITECTURE.md#模块边界与静态依赖门禁)、[文档和技能维护](SKILLS_AND_RULES.md) 第 1–4、6 节 | 修改工具的失败边界仍适用日志要求；修改技能按 `skill-creator`；不扩展运行时依赖 |
@@ -26,6 +27,74 @@
 ## 常见问题
 
 以下是已经核对的定位起点，不表示当前存在这些缺陷，也不保证枚举了全部影响面。表中的源码与测试路径相对仓库根；聚焦命令在仓库根执行。
+
+### workbench-activity
+
+先确认操作是否仍在执行。默认 180 ms 内结束的任务不显示活动条。打开 `Log`，清除级别和阶段过滤，在详情中按 `activityId` 查找本次操作。任务因取消或被取代结束时，`createBrowserActivity` 在 `runtime` 阶段记录 Debug 事件。检查 `operation`、`phase`、`elapsedMs`、`recovery` 和可用的 `supersededBy`。取消与被取代的代码分别以 `.cancelled` 和 `.superseded` 结尾。
+
+| 症状 | 核对位置 |
+| --- | --- |
+| 旧活动的进度跳到新操作，或取消影响了别的任务 | `src/application/workbench_activity.js` 按活动 ID 更新与结束。前景和导出各保留一个当前任务，后台任务可并存。检查旧回调是否仍引用自己的句柄，订阅是否已释放 |
+| 一次操作刚开始就取消自己 | `src/app/workspace_activity.js` 的 `trackWorkspace` 用 `forSignal` 查找父任务。导入、备用布局和嵌套刷新须转发原信号，只有创建者调用 `finish()`。远程 Cell Config 特别检查 `remote_file_import.js → remote_cell_config.js → library_workspace_refresh.js` |
+| 看不到进度或 Esc 无效 | `src/ui/activity_indicator_controller.js` 管理 `#workspaceActivities` 和 `#activityStatus`。后台操作仅在状态栏提示。先关闭正在处理按键的菜单、搜索结果或对话框。工作台优先取消前景，其次取消导出。Compare 按 `left/right` 区分 A/B，双侧或未知总量采用不定进度 |
+| 取消后菜单值、历史位置或原图改变 | 检查 `createViewTransition` 发布前的信号、请求身份和候选状态，再查[绘制提交](#render-generation)与[历史恢复](#history-restore)。拖动、缩放与选择继续作用于已提交视图，不应提交待处理的候选 |
+| 重收敛或 AIG 结构分析抢占了前景操作 | `src/application/workspace_analysis.js` 对自动分析与面板操作使用后台活动，远程显式运行或请求详情使用前景活动。核对文档、会话与分析范围，区分取消、`reconvergence.run.partial` 预算截断和真实失败 |
+
+```sh
+node --test tests/unit/workbench_activity.test.js tests/unit/activity_indicator_controller.test.js tests/unit/view_transition.test.js tests/unit/domain_activity.test.js tests/unit/remote_workspace_ownership.test.js
+node --test tests/unit/aig_structure_runtime.test.js
+node tests/e2e/workbench_activity_e2e.mjs
+```
+
+### workspace-worker
+
+先区分卡在数据准备、布局、Scene 编译还是挂载。检查最新阶段及 `jobId`、`sessionId`、文档版本、模块和侧别。浏览器中 `src/app/workspace_compute_controller.js` 装配计算 Worker。`src/domains/netlist/workspace_compute_runtime.js` 为 Single、Compare 左右侧分别管理 Worker。成功后可复用同一文档的数据，切换来源须核对文档版本与模块库身份。取消或失败后检查旧 Worker 已终止、迟到消息未进入新请求。无 Worker 的同步调用不能用作浏览器响应性的证据。
+
+- 视图只在 Compare 一侧出错时，从 `buildWorkerCompareSide` 核对该侧的模块、层次、引脚、Timing、覆盖和布局策略。双侧替换时两侧计算可独立结束，最终必须同时安装。单侧导航可复用另一侧已提交的图。
+- Netlist 当前层或跨层 Show Path 的端点、时序引用或距离异常时，检查 `show_path_lookup.js` 选择的来源和查询范围。小型单模块查询可直接执行。较大查询由 `show_path_worker.js` 按序处理。计算结果跨 Worker 返回后需要恢复 `path.fromStart` 查询能力。Apply、面板取消和活动条使用同一请求。切侧使旧请求失效，计算期间编辑的草稿应在上次查询提交后保留。
+- ELK 入口在 `src/platform/elk_runtime.js`。支持 Worker 时每次布局使用独立的 `elk_worker.js`。默认 30 秒的加载超时只约束进入 `layout.elk` 前的启动阶段。检查 `ELK_RUNTIME_LOAD_FAILED`、`ELK_RUNTIME_LOAD_TIMEOUT` 或 `ELK_RUNTIME_EXECUTION_FAILED` 及原始 cause。AnchorLayered 布局失败最多尝试一次 ELK，检查 `layout.provider-failed` 中的 `outcome=fallback` 和 `fallbackProvider`。显式 ELK 失败或中止时结束。Scene 或挂载失败走渲染错误路径。
+- Worker 的请求匹配、终止与异常恢复查 `src/foundation/worker_request.js` 和 `worker_error.js`。跨线程异常使用有界快照，核对原 `name`、`message`、`stack`、`cause`、`code` 及可用的行列和诊断。实际操作边界用 `details.error` 记录一次，不能将已取消任务的迟到异常记到当前视图。
+
+```sh
+node --test tests/unit/workspace_compute_worker.test.js tests/unit/elk_worker.test.js tests/unit/show_path_worker.test.js tests/unit/show_path_reporting.test.js tests/unit/adjusted_canvas.test.js
+node --test tests/unit/compare-workspace.test.js tests/unit/compare_view_candidate.test.js tests/unit/legacy_join_placement.test.js
+node tests/e2e/browser_elk_runtime_e2e.mjs
+node tests/e2e/browser_elk_timeout_e2e.mjs
+npm run test:show-path-browser
+node tests/e2e/cross_hierarchy_path_e2e.mjs
+node tests/e2e/multibit_show_path_e2e.mjs
+```
+
+**计算期间拖动或缩放仍卡顿**时，使用 `node tests/e2e/workspace_transition_performance.mjs` 测量首次从 Focused 切换到 Whole。设置 `NGB_TRANSITION_ROOT` 可对照另一份检出目录。保持浏览器、布局器与样本一致，比较总阻塞时间、最长任务、帧间隔和输入延迟，同时核对旧图上的平移与缩放次数。分别检查 `postMessage`、首次读取回包及独立的结构化克隆测量，不能把等待布局的全部时间当成主线程阻塞。已挂载后的手势另跑 `npm run benchmark:frontend`。
+
+**开发环境可用但离线包失败**时，先跑 `npm run test:architecture`，核对 Worker 入口和经典脚本对本地 ELK 的引用。用 `npm run release:windows` 生成发布包，解压后执行 `node tests/e2e/offline_worker_smoke.mjs <解压目录>`，检查入口文件、脚本响应类型、ELK 许可和外部网络请求。Linux 可用包内 HTTP 服务验证浏览器资源。验证 Windows 启动器时另设 `NGB_RELEASE_EXE` 指向该包的可执行文件。
+
+### live-provider
+
+打开或刷新实时设计时，从 `live_provider_input.js` 的导入请求追踪连接、获取设计信息和模块、准备文档、索引与绘制。Focused 或 Show Path 在 `buildLiveWorkspace` 中可分两次进入 Worker，先从完整图解析引用，再由客户端取回追踪结果交给 Worker 投影。两次消息之间也要响应取消。核对来源、已显示版本和可用版本，检查 `provider_client.js` 是否为已发出的请求发送相应的 `design.cancelRequest`。
+
+手动刷新实时 Timing 使用前景活动。自动刷新可在后台获取数据，展示前由 `live_provider_session.js` 等待前景操作结束并核对当前视图。层次子项请求也在后台运行。快照列表和双侧比较分别查 `compare.snapshot.list` 与 `compare.snapshot.open`，提交前取消时保留原配对。检查 Provider 请求已有的 `provider.request` 记录，区分真实失败、可恢复的缺失映射或时序告警，以及正常取消。日志中不得附加访问令牌或完整设计数据。
+
+```sh
+node --test tests/unit/live_provider_input.test.js tests/unit/live_provider_session.test.js tests/unit/provider_workspace.test.js tests/unit/provider_hierarchy.test.js tests/unit/provider_snapshot_view.test.js tests/unit/provider_snapshot_compare.test.js
+npm run test:live-provider
+npm run test:mapping-compare
+```
+
+### remote-activity
+
+[公开目录](plans/remote_workbench_commands.md#3-命令目录)含 185 条命令和 5 个简写，机器可读契约在 `src/contracts/workbench_commands.json`。先用 `pages` 核对目标页，带 `--async` 发起操作后保存原 `requestId`。
+
+1. 用 `job status <ID>` 区分执行阶段。未开始执行的作业可用 `job cancel <ID>`。开始执行后向原页面发 `activity cancel <requestId>`，或点击带 `Remote:` 的活动条上的 `Cancel`。此处请求 ID 来自命令回执，与浏览器内部 `activityId` 分开。
+2. 取消命令本身的 `result.cancelled` 表示是否找到并中止可取消的活动。用 `job wait <ID>` 核对原命令的 `status=cancelled`、`error.code=CANCELLED`。再执行 `module list` 检查队列可继续工作。真实浏览器用例还核对原图、Worker 终止、Log 详情及 JSONL。
+3. 队列阻塞时检查 `remote_workbench.js` 的 work/cancel 两路轮询和清单的 `interrupt` 标记。`remote_activity.js` 仅在同步启动调用期间设置来源，异步续步必须显式重新进入该请求。等待期间发起的本地操作不属于远程命令。丢失确认时只重发已保存的回执，不能再次执行导入或下载。
+4. `STALE_DOCUMENT` 表示目标版本已变化。手动切换模块或恢复历史后，可先用 `design info` 确认当前模式和文档，让服务收到最新上下文，再发起依赖该版本的新操作。不要绕过版本检查或盲目重放写入。
+
+```sh
+node --test tests/unit/remote_activity.test.js tests/unit/remote_workspace_ownership.test.js tests/unit/remote_workbench_browser.test.js
+npm run test:remote-protocol
+NGB_TEST_GROUPS=activity npm run test:remote-full
+```
 
 ### debug-editing
 
@@ -69,10 +138,14 @@ node --test tests/unit/signed_coordinates_compat.test.js tests/unit/multi-source
 
 在显式 `?debug=1` 页面通过 `File → Save Golden diagnostics` 或远程 `golden save <输出> --diagnostics` 才导出完整证据，无需开启 Adjust。质量只计算基底和当前图各一次并保存在 `diff.quality`，不再重复顶层 `quality`，也不再生成依赖旧 `node.level` 的 `sameLevelOrderChanges`。普通保存不为状态提示执行完整比较或生成 SVG；独立 `Export SVG` 继续可用。
 
-导出入口由 `app/golden_controller.js` 拥有，UI 失败以 `operation=export-golden`、`code=golden.export-failed` 记录原始异常；未授权的诊断请求保留 `DEBUG_REQUIRED`。远程拒绝或导出失败由 `remote_workbench.js` 按原命令 operation、requestId 和工作区上下文记录一次，不由 capture 路径重复记录。验收核对普通与诊断文件恢复一致、旧完整存档、默认页面拒绝，以及 Log 详情和 JSONL 中的异常上下文。
+导出被取消、下载空文件或内容与启动时视图不符时，检查 `src/application/export_tasks.js` 的 `runExportTask`。SVG 按边和节点分批序列化。Netlist 从已提交的 Scene 取得几何，AIG 按当前工作区和选区准备 Scene。Golden 由 `golden_export_runtime.js` 投递给 Worker，诊断版额外检查 SVG 快照和 `quality` 阶段。SVG、Golden 和[过程日志](#process-log)共用独立的导出通道，导航不会取代导出。再次导出会中止旧任务，只有当前任务可触发下载或返回捕获结果。
+
+Netlist UI 导出失败在 `app/golden_controller.js` 记录 `export-golden` / `golden.export-failed` 或 `export-svg` / `svg.export-failed`。AIG SVG 检查 `aig.svg.export`。未授权的诊断请求保留 `DEBUG_REQUIRED`。远程捕获失败由 `remote_workbench.js` 按原命令、请求 ID 和工作区上下文记录一次。验收核对普通与诊断文件恢复一致、旧完整存档、默认页面拒绝、取消后无下载，以及 Log 详情和 JSONL 中的原始异常。
 
 ```sh
 node --test tests/unit/golden_diagnostics.test.js tests/unit/golden_export_controller.test.js tests/unit/remote_golden_commands.test.js tests/unit/layout-golden-import.test.js tests/unit/config_export_logging.test.js tests/unit/remote_navigation_commands.test.js
+node --test tests/unit/export_tasks.test.js
+node tests/e2e/export_activity_e2e.mjs
 ```
 
 ### focused-order-groups
@@ -99,21 +172,35 @@ node --test tests/unit/compare_search_boundaries.test.js tests/unit/compare_sear
 
 ### import-lifecycle
 
-症状：快速导入时旧文件覆盖新工作区、取消后迟到提交。`createImportRequests.begin` 拥有当前请求并中止旧 signal；`createQuickInputController` 在读取/分类/加载后检查当前性，`bindWorkbenchInput` 把同一请求交给领域导入。解析后的 Netlist 数据由 `createInputController.loadDesign` 与既有 session/import 边界应用；不能把“保留已解析数据”和“保留旧画布”混为一项策略。
+快速导入导致旧文件覆盖新工作区时，从 `createImportRequests.begin` 检查旧信号是否已中止。`createQuickInputController` 在读取、分类和加载后检查当前性，`bindWorkbenchInput` 把同一请求交给领域导入。浏览器中 `domains/netlist/parse_runtime.js` 处理 Verilog 解析、合并、索引、Timing 和 Golden 解析，`domains/aig/parse_runtime.js` 处理 AIG 及 Level。核对 Worker 回包中的文档身份、修订号和索引，以及采纳快照期间的中止检查。
+
+浏览器的 `loadDesign` 通过 `import_candidate.js` 准备候选。新文档、模块与视图应在画布准备好后共同提交。Timing 查 `timing_input_controller.js`，Golden 查 `golden_controller.js`。提交前取消或失败保留旧文档和原画布。多文件批次按项提交，核对已成功和未提交项。不要在解析成功时提前清空画布或持久化候选状态。
 
 AIG 切换到 Netlist 时，`domain_view_commands.js` 在原 `onDesignParsed` 回调之后再次检查同一 signal（含 quick-input 的 request.signal），再离开当前领域。回调中取消保留原 AIG 与后台 Netlist 文档/策略，不记 error；回调抛错沿原导入边界记录一次原异常，正常导入才继续切域。`signed_coordinates_compat.test.js` 覆盖直接导入、文本导入与 Log/JSONL。
 
 `initializeApplication` 的常规启动、manifest loader 与失败后的内置示例回退共享同一 request.signal。回退进行中的取消或过期在启动拥有边界正常结束，不把 AbortError 变成额外 startup error 或未处理的拒绝；非取消回退失败仍保留原异常传播。`startup-input-lifecycle.test.js` 通过真实渲染控制器验证信号传递、取消后迟到结果不提交，以及各失败拥有边界的日志。
 
+刷新后 AIG 意外变成内置示例时，检查 `aig_source_actions.js` 和 `startup_parameters.js`。单独的 `debug` 参数不阻止 AIG 恢复，显式启动清单或 Provider 等其他查询参数仍优先。恢复过程不能从存档获得 Debug 能力。
+
 契约：工作区边界、[架构 AIG 接入](ARCHITECTURE.md) 的导入请求说明，以及 [设计规范](DESIGN_SPEC.md) 的导入/取消约定。请求管理器自身不记日志；quick-input 边界用 `import-file`/`import-batch` 等 operation，code 优先保留异常 code，否则为 `operation + ".failed"`；Netlist 加载可见 `import.netlist`/`netlist.load-failed`。失败和取消行为按所属领域核对。
 
 ```sh
-node --test tests/unit/import-requests.test.js tests/unit/quick-input-controller.test.js
+node --test tests/unit/import-requests.test.js tests/unit/quick-input-controller.test.js tests/unit/parse_worker.test.js tests/unit/import_transition.test.js tests/unit/startup-controller.test.js
+node tests/e2e/paste_cancellation_e2e.mjs
+node tests/e2e/aig-import-batch-e2e.mjs
 ```
+
+### liberty-stream
+
+大库读取或取消异常时，先查 `readLibertySource` 的分块读取、解压和接口提取，再核对 `remote_input_source.js` 中每个块的请求 ID、偏移和长度。扫描阶段取消保留旧库。库已装载后，`liberty_controller.js` 将原信号交给 `library_workspace_refresh.js` 刷新画布，刷新失败需与读取失败区分。浏览器回归运行 `npm run test:liberty-stream-browser`。
+
+### rtl-always
+
+解析 Worker 返回的过程块不完整时，从 `parseAlwaysBlock` 核对词法位置、语句范围和错误恢复。语法完整但图形缺失时，检查 `lowerAlwaysBlocks` 的驱动、语义分析、预算与诊断，再核对 `createCellRecognitionReporter` 的记录。解析器保留结构，派生单元和连接在网表层生成。聚焦用例见下方人工映射。
 
 ### render-generation
 
-症状：切换模块后旧计算或 DOM 批次仍提交。`createJobCoordinator` 负责 document/session revision，`createWorkspaceExecution` 协调任务和提交；`createRenderGeneration` 仅守卫 DOM 代际。`createWorkspaceRenderController` 在当前请求下更新 graph/scene 和挂载；Compare 还需检查对应侧的工作区控制器。不能用 DOM token 代替计算身份校验。
+切换模块后旧计算或绘制批次仍提交时，先查 `createJobCoordinator` 的文档和会话版本，再查 `createWorkspaceExecution` 的任务与提交检查。`createRenderGeneration` 只守卫绘制代际，不能替代计算身份校验。Single 与 Compare 经 `createWorkspacePresentation` 和 `prepareWorkspaceCandidate` 准备候选挂载。检查脱离当前文档的 SVG 批次、Canvas 宿主和中止信号，确认某侧失败能及时停止另一侧，安装失败能还原旧节点与监听器。切换 Renderer 时另查 `renderer_preference.js` 是否在安装成功后才接受新偏好。
 
 契约：工作区与 Render 边界、Skill 的状态/产物隔离及渐进渲染。挂载失败由 `reportWorkspaceRenderFailure` 记录 `render.mount`/`render.mount-failed`；provider 失败为 `layout.provider`/`layout.provider-failed`。取消和旧任务回调不挂到新画布，不能为诊断改变降级策略。
 
@@ -125,18 +212,19 @@ node --test tests/unit/import-requests.test.js tests/unit/quick-input-controller
 
 ```sh
 node --test tests/unit/render-generation.test.js tests/unit/workbench-lifecycle.test.js
+node --test tests/unit/workspace_candidate_render.test.js tests/unit/workspace_canvas_backend.test.js tests/unit/renderer_preference.test.js tests/unit/compare_view_candidate.test.js
 node --test tests/unit/wire_scene_compilation.test.js tests/unit/netlist_caption_metrics.test.js
 node --test tests/unit/workspace_mount_capture.test.js tests/unit/canvas-resize-controller.test.js tests/unit/workbench-viewport-bridge.test.js tests/unit/workspace_viewport_commit.test.js tests/unit/workspace_svg_transaction.test.js
 ```
 
 ### history-restore
 
-症状：恢复触发重复历史、重复保存或使用旧产物。`createHistoryController` 拥有恢复代际、事务和 `viewHistory`；`createStateCommandsController` 经 Single/Compare session bridge 写 canonical 状态。`bindViewHistoryCallbacks` 将异步成功绑定到原事务；`createSessionPersistenceController.persistSession` 只保存，不能隐式记录历史。
+恢复触发重复历史、重复保存或使用旧产物时，检查 `createHistoryController` 的恢复代际、事务和 `viewHistory`。`history_view_candidate.js` 比较目标状态与当前计算，`createStateCommandsController` 经 Single/Compare session bridge 写入正式状态。`bindViewHistoryCallbacks` 将异步成功绑定到原事务。取消不移动历史位置，`createSessionPersistenceController.persistSession` 只保存，不能隐式记录历史。
 
 契约：工作区边界的命令 effects、兼容入口、不可变快照和事务化历史。恢复失败为 `history.restore`，code 有 `history.module-unavailable`、`history.restore-failed`、`history.render-failed`；保存失败由持久化边界记录 `save-session`/`session.save-failed`。恢复中的状态写入与普通命令路径分别核对。
 
 ```sh
-node --test tests/unit/history_commit_migration.test.js
+node --test tests/unit/history_commit_migration.test.js tests/unit/navigation_candidates.test.js tests/unit/view-history-transaction.test.js
 ```
 
 ### fanout-inspection
@@ -154,12 +242,13 @@ node tests/e2e/fanout_hub_inspection_e2e.mjs
 
 ### process-log
 
-症状：详情/JSONL 丢异常上下文、重复记录或日志故障遮蔽原异常。拥有操作的边界传 `details.error`；`createProcessLog` 与 `sanitizeLogDetails` 拥有有界快照，`createProcessLogController` 拥有过滤、复制、导出和同一异常对象去重。`toJsonLines` 导出模型的同一脱敏内容；日志控制器不拥有业务状态。
+详情和 JSONL 不一致或异常重复时，核对操作边界传入的 `details.error`、`createProcessLog` 与 `sanitizeLogDetails` 的有界快照，以及 `createProcessLogController` 对同一异常对象的去重。浏览器下载经 `exportProcessLog` 和 `jsonLineReader` 按导出开始时的筛选结果分批序列化。导出期间新增日志、改变过滤条件或清空列表不应改变该次快照。
 
-契约：[过程日志架构](ARCHITECTURE.md#过程日志与错误诊断)、日志开发与验收及 [导出说明](guide/09-logging-workflows-and-faq.md)。复制/导出失败分别为 `copy-log`/`export-log`，这两个入口当前没有固定 code；业务异常的 operation/code 必须回查原拥有者，不能在地图中虚构。
+在 `Log` 展开实际故障的详情，再导出同一筛选条件下的 JSONL，按 `sequence` 对照异常、任务、来源与阶段。UI 复制失败使用 `copy-log`，导出失败为 `export-log` / `export.log-failed`。远程命令另查请求 ID 与回执。日志写入失败不能遮蔽原始异常。参阅[过程日志架构](ARCHITECTURE.md#过程日志与错误诊断)、[日志开发与验收](SKILLS_AND_RULES.md#7-错误日志开发与验收要求)及[导出说明](guide/09-logging-workflows-and-faq.md)。
 
 ```sh
 node --test tests/unit/process-log.test.js tests/unit/process-log-controller.test.js
+npm run test:process-log
 ```
 
 ## 人工核对的源码与测试映射
@@ -169,6 +258,35 @@ node --test tests/unit/process-log.test.js tests/unit/process-log-controller.tes
 <!-- context-routes:start -->
 | route | file | symbol | tests |
 | --- | --- | --- | --- |
+| workbench-activity | `src/application/workbench_activity.js` | `createWorkbenchActivity` | `tests/unit/workbench_activity.test.js`, `tests/unit/remote_activity.test.js` |
+| workbench-activity | `src/ui/activity_indicator_controller.js` | `createActivityIndicatorController` | `tests/unit/activity_indicator_controller.test.js` |
+| workbench-activity | `src/app/workspace_activity.js` | `trackWorkspace` | `tests/unit/workbench_activity.test.js`, `tests/unit/remote_workspace_ownership.test.js` |
+| workbench-activity | `src/application/view_transition.js` | `createViewTransition` | `tests/unit/view_transition.test.js`, `tests/unit/navigation_candidates.test.js` |
+| workbench-activity | `src/application/workspace_analysis.js` | `createWorkspaceAnalysis` | `tests/unit/aig_structure_runtime.test.js` |
+| workspace-worker | `src/domains/netlist/workspace_compute_runtime.js` | `createWorkspaceComputeRuntime` | `tests/unit/workspace_compute_worker.test.js` |
+| workspace-worker | `src/domains/netlist/workspace_compute_worker.js` | `installWorkspaceComputeWorker` | `tests/unit/workspace_compute_worker.test.js` |
+| workspace-worker | `src/foundation/worker_request.js` | `requestWorker` | `tests/unit/parse_worker.test.js`, `tests/unit/elk_worker.test.js`, `tests/unit/workspace_compute_worker.test.js` |
+| workspace-worker | `src/foundation/worker_error.js` | `restoreWorkerError` | `tests/unit/parse_worker.test.js`, `tests/unit/elk_worker.test.js` |
+| workspace-worker | `src/app/compareWorkspace.js` | `buildWorkerCompareSide` | `tests/unit/compare-workspace.test.js`, `tests/unit/compare_view_candidate.test.js`, `tests/unit/legacy_join_placement.test.js` |
+| workspace-worker | `src/ui/show_path_controller.js` | `bindShowPath` | `tests/unit/show_path_reporting.test.js` |
+| workspace-worker | `src/app/show_path_lookup.js` | `createPathLookupRuntime` | `tests/unit/show_path_worker.test.js`, `tests/unit/show_path_reporting.test.js` |
+| workspace-worker | `src/platform/elk_runtime.js` | `createBrowserElkFactory` | `tests/unit/elk_worker.test.js`, `tests/unit/browser_elk_runtime.test.js` |
+| live-provider | `src/app/live_provider_input.js` | `createLiveProviderInput` | `tests/unit/live_provider_input.test.js`, `tests/unit/live_provider_session.test.js` |
+| live-provider | `src/app/provider_workspace_query.js` | `buildLiveWorkspace` | `tests/unit/provider_workspace.test.js` |
+| live-provider | `src/application/provider_hierarchy.js` | `createProviderHierarchy` | `tests/unit/provider_hierarchy.test.js` |
+| live-provider | `src/application/live_provider_session.js` | `createLiveProviderSession` | `tests/unit/live_provider_session.test.js` |
+| live-provider | `src/application/provider_snapshot_compare.js` | `createProviderSnapshotCompare` | `tests/unit/provider_snapshot_compare.test.js`, `tests/unit/provider_snapshot_view.test.js` |
+| remote-activity | `src/app/remote_activity.js` | `createRemoteActivity` | `tests/unit/remote_activity.test.js`, `tests/unit/remote_workspace_ownership.test.js` |
+| remote-activity | `src/app/remote_workbench.js` | `bindRemoteWorkbench` | `tests/unit/remote_workbench_browser.test.js`, `tests/unit/remote_activity.test.js` |
+| remote-activity | `src/app/remote_design_commands.js` | `createRemoteDesignCommands` | `tests/unit/remote_workspace_ownership.test.js` |
+| golden-export | `src/application/export_tasks.js` | `runExportTask` | `tests/unit/export_tasks.test.js` |
+| golden-export | `src/domains/netlist/golden_export_runtime.js` | `serializeGolden` | `tests/unit/export_tasks.test.js` |
+| import-lifecycle | `src/domains/netlist/parse_runtime.js` | `importNetlistSources` | `tests/unit/parse_worker.test.js`, `tests/unit/import_transition.test.js` |
+| import-lifecycle | `src/domains/aig/parse_runtime.js` | `importAigDocument` | `tests/unit/parse_worker.test.js` |
+| import-lifecycle | `src/app/import_candidate.js` | `prepareDesignCandidate` | `tests/unit/import_transition.test.js` |
+| render-generation | `src/app/workspace_candidate_render.js` | `prepareWorkspaceCandidate` | `tests/unit/workspace_candidate_render.test.js`, `tests/unit/workspace_canvas_backend.test.js` |
+| render-generation | `src/app/renderer_preference.js` | `createRendererPreference` | `tests/unit/renderer_preference.test.js` |
+| process-log | `src/application/log_export.js` | `exportProcessLog` | `tests/unit/process-log-controller.test.js` |
 | debug-editing | `src/app/debug_editing.js` | `createDebugEditing` | `tests/unit/debug_editing.test.js`, `tests/unit/debug_editing_cancellation.test.js`, `tests/unit/remote_navigation_commands.test.js` |
 | golden-export | `src/domains/netlist/layout_golden.js` | `createLayoutGolden` | `tests/unit/golden_diagnostics.test.js`, `tests/unit/layout-golden-import.test.js` |
 | golden-export | `src/app/golden_controller.js` | `createGoldenController` | `tests/unit/golden_export_controller.test.js`, `tests/unit/config_export_logging.test.js`, `tests/unit/workbench-lifecycle.test.js` |

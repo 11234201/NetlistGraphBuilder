@@ -39,11 +39,12 @@ const defaultCases = canvasBaseline
 const cases = (process.env.NGB_INTERACTION_CASES || defaultCases).split(",");
 const report = { measurementVersion: 2, browser: null, provider, runs, clicks, gestureMs, trace, detailMode, baseline, diagnosticCss, samples: [], errors: [], baselineViolations: [],
   measurement: "Real pointer/wheel input. Selection feedback/details measured at the second animation frame after pointerdown (presentation proxy, not exact pixel latency). Gesture frames exclude preparation and settlement. No CPU profiler attached." };
-if (canvasBaseline) Object.assign(report, { measurementVersion: 4, canvasBaseline, paired, renderers, cases,
+if (canvasBaseline) Object.assign(report, { measurementVersion: 5, canvasBaseline, paired, renderers, cases,
   os: { platform: platform(), release: release(), arch: arch() },
   loadAverageAtStart: loadavg(),
   warmupRuns: 1, viewMode: "whole", noCollapse: true,
-  mountMeasurement: "Whole workspace render entry (including detached Canvas preparation) to completed render callback; a fresh browser context for each backend and round.",
+  mountMeasurement: "Detached Whole presentation stage to completed render callback, in a fresh browser context per backend and round.",
+  sceneIndexMeasurement: "Grid compilation plus binding on the UI. The Worker reports compilation time separately from mount time.",
   heapMeasurement: "Peak observed renderer JS heap sampled on animation frames; post-GC DOM and JS heap independently recorded." });
 await mkdir(artifacts, { recursive: true });
 
@@ -64,7 +65,12 @@ try {
       const cdp = await context.newCDPSession(page);
       await cdp.send("Performance.enable");
       try {
-        await page.goto(url);
+        // This legacy gesture probe samples actual SVG paths and transforms.
+        // Auto uses Canvas on larger Whole graphs. The Canvas/paired sampler
+        // above selects and verifies each requested backend independently.
+        const sampleUrl = new URL(url);
+        sampleUrl.searchParams.set("renderer", "svg");
+        await page.goto(sampleUrl.href);
         await page.waitForFunction(() => document.querySelector("#schematicMount svg") && !/^(Layout|Rendering)/.test(document.querySelector("#statusBar").textContent));
         await load(page, input);
         if (diagnosticCss) await page.addStyleTag({ content: diagnosticCss });
@@ -72,6 +78,7 @@ try {
           `.canvas:is(.is-panning,.is-view-interacting) .aig-node:not(.is-selected):not(:focus) .aig-node-label { display: ${detailMode === "display" ? "none" : "inline"} !important; visibility: ${detailMode === "visibility" ? "hidden" : "visible"} !important; }` });
         const geometry = await geometrySignature(page);
         const metadata = await page.evaluate(() => ({
+          backend: "svg",
           nodes: document.querySelectorAll("#schematicMount .node, #schematicMount [data-aig-node]").length,
           edges: document.querySelectorAll("#schematicMount .edge, #schematicMount [data-aig-edge]").length,
           domElements: document.querySelectorAll("#schematicMount *").length,
