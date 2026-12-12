@@ -16,14 +16,14 @@ export function createPinHierarchyNavigation({ readContext, chooseOccurrence, op
       const current = readContext(hit.side);
       return current?.graph === context.graph && current.document === context.document;
     };
-    const report = (level, code, message, error) => {
+    const report = (level, code, message, error, reason) => {
       writeProcessLogSafely(logProcess, level, "navigation", message, {
         operation: "hierarchy.step", code, requestId, side: hit.side,
         view: hit.side ? "compare" : "single", sessionId: context.sessionId,
         sessionRevision: context.sessionRevision, span: node.ref?.span,
         documentId: context.document.documentId, documentRevision: context.document.sourceRevision,
         moduleName: context.moduleName, occurrencePath: context.occurrencePath || [],
-        pinName: hit.pinName || hit.portName, outcome: "previous-workspace-retained", ...(error && { error })
+        pinName: hit.pinName || hit.portName, outcome: "previous-workspace-retained", ...(reason && { reason }), ...(error && { error })
       });
     };
     try {
@@ -45,11 +45,11 @@ export function createPinHierarchyNavigation({ readContext, chooseOccurrence, op
         return;
       }
       if (!target.ok) {
-        const message = target.reason === "blackbox" ? "Module definition is unavailable for this pin"
+        const message = target.reason === "blackbox" ? "No implementation is available for this blackbox pin"
           : target.reason === "occurrence-limit" ? "Parent occurrence could not be resolved within the hierarchy limit"
             : "No verified connection across this module pin";
         setStatus(message);
-        report("warning", "hierarchy.pin-unresolved", message);
+        report("warning", "hierarchy.pin-unresolved", message, null, target.reason);
         return;
       }
       await openTarget(target, hit.side, isCurrent);

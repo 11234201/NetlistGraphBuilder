@@ -31,6 +31,10 @@ export function hasHierarchyPinTargets(node) {
   return node?.kind === "cell" && Boolean(node.referencedModuleName || node.gateKind === "blackbox");
 }
 
+export function hasHierarchyImplementation(node) {
+  return Boolean(node?.referencedModuleName) && node.ref?.blackbox !== true;
+}
+
 // Use the provider that produced this graph, including automatic fallback.
 // Every measured forest component already has its own connected geometry.
 // Older stored geometry without complete physical routes retains its display.

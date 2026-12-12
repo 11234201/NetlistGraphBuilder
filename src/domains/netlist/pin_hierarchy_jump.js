@@ -6,7 +6,7 @@ export function resolveStepIntoPinTarget(templates, context, instance, pinName, 
   const parentPath = context.occurrencePath || [];
   const parent = getOccurrenceConnectivityTemplate(templates, rootModuleName, parentPath);
   const cell = parent?.moduleName === context.moduleName && parent.cellByInstance.get(instance);
-  if (!cell?.childModuleName) return { ok: false, reason: cell ? "blackbox" : "unresolved-pin" };
+  if (!cell?.childModuleName || cell.blackbox === true) return { ok: false, reason: cell ? "blackbox" : "unresolved-pin" };
   const occurrencePath = [...parentPath, instance];
   const child = getOccurrenceConnectivityTemplate(templates, rootModuleName, occurrencePath);
   const pins = cell.pins.filter(pin => pin.childPortName === pinName &&

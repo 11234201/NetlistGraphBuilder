@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
-import { buildModuleConnectivityTemplates } from "../../src/domains/netlist/hierarchy_connectivity.js";
+import { buildModuleConnectivityTemplates, getOccurrenceConnectivityTemplate } from "../../src/domains/netlist/hierarchy_connectivity.js";
 import { buildModuleHierarchy } from "../../src/domains/netlist/module_hierarchy.js";
 import { resolveStepIntoPinTarget, resolveStepOutPortTarget } from "../../src/domains/netlist/pin_hierarchy_jump.js";
 import { createPinHierarchyNavigation } from "../../src/app/pin_hierarchy_navigation.js";
 import { netlistFeature } from "../../src/domains/netlist/netlist_feature.js";
 import { createProcessLog } from "../../src/app/processLog.js";
+import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
+import { providerFocusedObjectRef } from "../../src/domains/netlist/provider_focused_roots.js";
 
 const source = String.raw`
 module top(input [7:0] a, input [3:0] b, input [15:0] wide);
@@ -21,6 +23,55 @@ module leaf #(parameter WIDTH=8) (input [WIDTH-1:0] \D/P );
 endmodule
 `;
 const mid = { moduleName: "mid", rootModuleName: "top", occurrencePath: ["u_mid"] };
+
+function blackboxFixture() {
+  const design = parseVerilog(`module top(input [3:0] a); iface macro(.D(a)); iface ordinary(.D(a)); endmodule
+    module iface(input [3:0] D); endmodule`);
+  // Provider source explicitly marks the instance. An empty module alone is
+  // not proof of a blackbox and remains a valid navigation target.
+  design.modules[0].cells.find(cell => cell.instance === "macro").blackbox = true;
+  const module = design.modules[0], before = structuredClone(design);
+  return { design, module, before, graph: buildWorkspaceGraph(module, { moduleLibrary: design.modules }),
+    templates: buildModuleConnectivityTemplates(design) };
+}
+
+test("an explicit blackbox retains formal pin facts without an implementation navigation target", () => {
+  const { design, module, before, graph, templates } = blackboxFixture();
+  const context = { moduleName: "top", rootModuleName: "top", occurrencePath: [] };
+  assert.deepEqual(resolveStepIntoPinTarget(templates, context, "macro", "D"), { ok: false, reason: "blackbox" });
+  assert.equal(resolveStepIntoPinTarget(templates, context, "ordinary", "D").ok, true);
+  const macro = getOccurrenceConnectivityTemplate(templates, "top", []).cellByInstance.get("macro");
+  assert.equal(macro.childModuleName, "iface");
+  assert.equal(macro.pins[0].formalWidth, 4);
+  assert.ok(macro.pins.every(pin => pin.childPortName === "D"));
+  const node = graph.nodes.find(node => node.ref?.instance === "macro");
+  assert.equal(node.navigationTarget, null);
+  assert.equal(node.referencedModuleName, "iface");
+  assert.deepEqual(graph.nodes.find(node => node.ref?.instance === "ordinary").navigationTarget, { kind: "unit", id: "iface" });
+  const ref = providerFocusedObjectRef(module, graph, { kind: "pin", localId: "macro", terminalId: "D" });
+  assert.deepEqual([ref.kind, ref.canonicalId, ref.terminalId], ["pin", "macro", "D"]);
+  assert.deepEqual(design, before);
+});
+
+test("blackbox pin navigation warns once and keeps Single and Compare workspaces intact", async () => {
+  for (const side of [null, "left", "right"]) {
+    const { design, graph } = blackboxFixture();
+    const document = { documentId: "provider:blackbox", sourceRevision: 2, domainId: "netlist", model: design };
+    const context = { document, graph, moduleName: "top", rootModuleName: "top", occurrencePath: [],
+      sessionId: side ? `compare:${side}` : "single", sessionRevision: 3 };
+    const log = createProcessLog(), status = []; let opened = 0;
+    const navigate = createPinHierarchyNavigation({ readContext: () => context, setStatus: text => status.push(text),
+      logProcess: (level, phase, message, details) => log.append({ level, phase, message, details }),
+      openTarget: async () => { opened++; } });
+    await navigate({ side, kind: "pin", nodeId: "cell:macro", pinName: "D" });
+    assert.equal(opened, 0); assert.equal(context.graph, graph); assert.equal(status.length, 1);
+    const [entry] = log.entries(); assert.equal(log.size, 1); assert.equal(entry.level, "warning");
+    assert.equal(entry.details.operation, "hierarchy.step"); assert.equal(entry.details.code, "hierarchy.pin-unresolved");
+    assert.equal(entry.details.reason, "blackbox"); assert.equal(entry.details.outcome, "previous-workspace-retained");
+    assert.deepEqual([entry.details.documentId, entry.details.documentRevision, entry.details.side], ["provider:blackbox", 2, side]);
+    const exported = JSON.parse(log.toJsonLines()); assert.equal(exported.details.reason, "blackbox");
+  }
+});
 
 test("steps through effective formal bits, keeping canonical escaped instance and port names", () => {
   const design = parseVerilog(source);

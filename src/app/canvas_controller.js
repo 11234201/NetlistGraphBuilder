@@ -6,7 +6,7 @@ import { startCanvasNodeDrag } from "../ui/canvas_node_drag_controller.js";
 import { getViewportHost } from "../ui/viewport_host.js";
 import { buildAdjustedView } from "../application/adjusted_view.js";
 import { createNetlistScene } from "../domains/netlist/netlist_scene.js";
-import { hasHierarchyPinTargets } from "../domains/netlist/netlist_presentation_policy.js";
+import { hasHierarchyPinTargets, hasHierarchyImplementation } from "../domains/netlist/netlist_presentation_policy.js";
 import { applyWorkspaceOverrides } from "./layoutWorkspace.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 
@@ -101,7 +101,7 @@ export function createCanvasController({ state, elements, services, navigatePin,
       return navigatePin({ ...hit, side: side || hit.side });
     }
     const sourceModule = side ? services.getCompareModule(side) : state.currentModule;
-    if (!node?.referencedModuleName) return;
+    if (!hasHierarchyImplementation(node)) return;
 
     const referencedModule = findReferencedModule(state.design, node);
     if (!referencedModule) {

@@ -1,4 +1,5 @@
 import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
+import { hasHierarchyImplementation } from "../domains/netlist/netlist_presentation_policy.js";
 import { createLayoutCommands } from "./remote_layout_commands.js";
 import { runViewportCommand } from "./remote_viewport_commands.js";
 import { createRemoteAigNavigation } from "./remote_aig_navigation.js";
@@ -94,6 +95,7 @@ export function createNavigationCommands(services) {
       else if (action === "enter") {
         const {node} = resolveNetlistObject(view,args[0]);
         if (!node?.referencedModuleName) throw invalid("NOT_SUBMODULE","The selected object is not a module instance");
+        if (!hasHierarchyImplementation(node)) throw invalid("NOT_SUBMODULE","No implementation is available for this blackbox instance");
         const instance = getCompareNodeName(node);
         const parents = rows.filter(row => row.moduleName === view.moduleName &&
           (!view.occurrence || row.rootModuleName === view.occurrence.rootModuleName &&

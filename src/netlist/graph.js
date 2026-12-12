@@ -290,7 +290,7 @@ export function buildSchematicGraph(module, options = {}) {
       referencedModuleName: referencedModule?.name || null,
       referencedModuleDisplayName: referencedModule?.displayName || referencedModule?.name || null,
       ...(referencedModule?.attributes?.length ? { referencedModuleAttributes: referencedModule.attributes } : {}),
-      navigationTarget: referencedModule ? { kind: "unit", id: referencedModule.name } : null,
+      navigationTarget: referencedModule && cell.blackbox !== true ? { kind: "unit", id: referencedModule.name } : null,
       ref: cell
     });
     if (childEnvironment) {

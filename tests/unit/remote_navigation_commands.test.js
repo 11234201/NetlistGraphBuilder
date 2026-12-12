@@ -13,6 +13,15 @@ import { createLayoutCommands } from "../../src/app/remote_layout_commands.js";
 
 const busSource = "module top(input [7:0] a, output [3:0] hi,lo); assign hi=a[7:4]; assign lo=a[3:0]; endmodule";
 
+test("remote hierarchy enter rejects an explicit blackbox implementation before navigation", async () => {
+  const node = { id: "cell:macro", kind: "cell", referencedModuleName: "iface", ref: { instance: "macro", blackbox: true } };
+  const full = { nodes: [node], edges: [] }, view = { full, graph: full, moduleName: "top" }; let opened = 0;
+  const execute = createNavigationCommands({ read: () => view, hierarchy: () => [],
+    domainWorkbench: { navigation: { read: () => null } }, actions: { selectModule() { opened++; } } });
+  await assert.rejects(execute({ name: "hierarchy enter", args: ["macro"], opts: {} }), { code: "NOT_SUBMODULE" });
+  assert.equal(opened, 0); assert.equal(view.full, full);
+});
+
 test("remote signal intervals resolve source identities and inspect only their actual loads", () => {
   const full = buildSchematicGraph(parseVerilog(busSource).modules[0]);
   const before = structuredClone(full);

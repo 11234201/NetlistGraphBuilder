@@ -379,6 +379,7 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
       displayName: cell.instanceDisplayName || cell.instance,
       type: cell.type,
       childModuleName: childModule?.name || null,
+      ...(cell.blackbox === true ? { blackbox: true } : {}),
       semantics: Object.freeze({ ...semantics.kind, ...(semantics.builtinCell && semantics.kind.source === "builtin"
         ? { category: semantics.builtinCell.category, title: builtinCellTitle(semantics.builtinCell) } : {}) }),
       ...(operatorInfo ? { operatorInfo } : {}),
