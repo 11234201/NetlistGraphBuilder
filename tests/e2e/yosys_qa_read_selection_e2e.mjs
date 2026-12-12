@@ -61,7 +61,7 @@ test("read revision GUI-derived cell rejects in the live owner and preserves its
   skip:!available || available.error || available.status !== 0 || !process.env.NGB_PLAYWRIGHT_MODULE ? "Optional Linux Yosys/Tcl/Playwright environment required" : false,
   timeout:90000
 }, async t => {
-  const base = join(root, "dc_runs/yosys_qa_read_selection"); await mkdir(base, { recursive:true });
+  const base = process.env.NGB_RELEASE_EVIDENCE || join(root, "dc_runs/yosys_qa_read_selection"); await mkdir(base, { recursive:true });
   const out = await mkdtemp(join(base, "run-")), stateDir = await mkdtemp(join(tmpdir(), "ngb-read-"));
   const token = randomBytes(32).toString("hex"), auditFile = join(out, "live_selection_audit.jsonl"), stateFile = join(stateDir, "workbench.state");
   const env = { ...process.env, NGB_PROVIDER_TOKEN:token, TMPDIR:stateDir, NGB_LOG_DIR:join(out, "logs"),

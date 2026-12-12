@@ -13,7 +13,7 @@ import { createMockEdaProvider, MOCK_INVALID_JSON_SENTINEL } from "../../tools/m
 import { closeBrowserTestResources, withBrowserTestTimeout } from "./browser_test_session.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const output = join(root, "dc_runs/phase4_live_provider");
+const output = process.env.NGB_RELEASE_EVIDENCE || join(root, "dc_runs/phase4_live_provider");
 await mkdir(output, { recursive: true });
 const adapter = process.env.NGB_PROVIDER_ADAPTER || "node";
 assert.ok(["node", "python", "native"].includes(adapter), "Unknown Provider test launcher");

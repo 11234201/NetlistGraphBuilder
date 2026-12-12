@@ -20,7 +20,7 @@ import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_pro
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const binary = process.env.NGB_YOSYS_BINARY || "yosys";
 const available = process.platform === "linux" && spawnSync(binary,["-V"],{encoding:"utf8"});
-const outputBase = join(root,"dc_runs/phase4_yosys_adapter");
+const outputBase = process.env.NGB_RELEASE_EVIDENCE || join(root,"dc_runs/phase4_yosys_adapter");
 let output = outputBase;
 const secret = "yosys-reference-test-private";
 

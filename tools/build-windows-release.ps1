@@ -1,26 +1,12 @@
 param(
   [switch]$SkipTests,
-  [string]$PackageSuffix = ""
+  [string]$PackageSuffix = "",
+  [string]$AcceptanceReport = $env:NGB_RELEASE_REPORT
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
-$packageJson = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "package.json") | ConvertFrom-Json
-$version = [string]$packageJson.version
-if ($version -notmatch '^\d+\.\d+\.\d+$') {
-  throw "package.json contains an invalid release version: $version"
-}
-
 $distRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot "dist"))
-$packageName = "NetlistGraphBuilder-v$version-win-x64"
-if ($PackageSuffix) {
-  if ($PackageSuffix -notmatch '^[a-z0-9-]+$') { throw "PackageSuffix must use lowercase letters, digits and hyphens." }
-  $packageName += "-$PackageSuffix"
-}
-$packageRoot = [System.IO.Path]::GetFullPath((Join-Path $distRoot $packageName))
-$buildRoot = [System.IO.Path]::GetFullPath((Join-Path $distRoot ".build-$packageName"))
-$zipPath = Join-Path $distRoot "$packageName.zip"
-$checksumPath = "$zipPath.sha256"
 
 function Assert-BuildPath([string]$Path) {
   $resolved = [System.IO.Path]::GetFullPath($Path)
@@ -36,6 +22,56 @@ function Reset-BuildPath([string]$Path) {
     Remove-Item -LiteralPath $Path -Recurse -Force
   }
 }
+
+$releaseCommit = $null
+$snapshotRoot = $null
+# A suffix alone still builds a local validation package. Supplying a report
+# explicitly with a suffix rehearses the official flow without replacing it.
+if (-not $PackageSuffix -or $PSBoundParameters.ContainsKey("AcceptanceReport")) {
+  $releaseCommit = & node (Join-Path $PSScriptRoot "release_acceptance.mjs") verify $AcceptanceReport
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  if ($releaseCommit -isnot [string] -or $releaseCommit -cnotmatch '\A[0-9a-f]{40}\z') {
+    throw "Release verification did not return a single commit ID."
+  }
+
+  # Freeze every build input before reading the version or deleting an older
+  # package. A concurrent checkout or untracked file must not affect the ZIP.
+  New-Item -ItemType Directory -Force -Path $distRoot | Out-Null
+  $staging = Join-Path $distRoot (".source-" + [System.IO.Path]::GetRandomFileName())
+  Assert-BuildPath $staging
+  New-Item -ItemType Directory -Path $staging | Out-Null
+  $snapshotRoot = $staging
+  $archive = Join-Path $snapshotRoot "source.zip"
+  & git -C $repoRoot archive --format=zip "--output=$archive" $releaseCommit
+  if ($LASTEXITCODE -ne 0) { throw "Failed to archive accepted commit $releaseCommit." }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $repoRoot = Join-Path $snapshotRoot "source"
+  [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $repoRoot)
+}
+
+# Keep a failed archive or build from retaining its temporary source tree.
+trap {
+  if ($snapshotRoot) {
+    try { Reset-BuildPath $snapshotRoot } catch { Write-Warning "Could not remove the temporary release snapshot." }
+  }
+  break
+}
+
+$packageJson = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "package.json") | ConvertFrom-Json
+$version = [string]$packageJson.version
+if ($version -notmatch '^\d+\.\d+\.\d+$') {
+  throw "package.json contains an invalid release version: $version"
+}
+
+$packageName = "NetlistGraphBuilder-v$version-win-x64"
+if ($PackageSuffix) {
+  if ($PackageSuffix -notmatch '^[a-z0-9-]+$') { throw "PackageSuffix must use lowercase letters, digits and hyphens." }
+  $packageName += "-$PackageSuffix"
+}
+$packageRoot = [System.IO.Path]::GetFullPath((Join-Path $distRoot $packageName))
+$buildRoot = [System.IO.Path]::GetFullPath((Join-Path $distRoot ".build-$packageName"))
+$zipPath = Join-Path $distRoot "$packageName.zip"
+$checksumPath = "$zipPath.sha256"
 
 function Get-AssetHash([string]$Path) {
   $algorithm = [System.Security.Cryptography.SHA256]::Create()
@@ -60,12 +96,17 @@ function Start-DrainedProcess([System.Diagnostics.ProcessStartInfo]$Info) {
 }
 
 if (-not $SkipTests) {
-  $testFiles = Get-ChildItem (Join-Path $repoRoot "tests\unit\*.test.js")
-  foreach ($testFile in $testFiles) {
-    & node $testFile.FullName
-    if ($LASTEXITCODE -ne 0) {
-      throw "Unit test failed: $($testFile.Name)"
+  Push-Location -LiteralPath $repoRoot
+  try {
+    $testFiles = Get-ChildItem (Join-Path $repoRoot "tests\unit\*.test.js")
+    foreach ($testFile in $testFiles) {
+      & node $testFile.FullName
+      if ($LASTEXITCODE -ne 0) {
+        throw "Unit test failed: $($testFile.Name)"
+      }
     }
+  } finally {
+    Pop-Location
   }
 }
 
@@ -146,6 +187,9 @@ foreach ($notice in @("VIZ-LICENSE.txt", "GRAPHVIZ-LICENSE.txt", "EXPAT-LICENSE.
   Copy-Item -LiteralPath (Join-Path $graphvizTarget $notice) -Destination $packageRoot
 }
 Set-Content -LiteralPath (Join-Path $packageRoot "VERSION") -Encoding ASCII -Value $version
+if ($releaseCommit) {
+  Set-Content -LiteralPath (Join-Path $packageRoot "RELEASE-COMMIT") -Encoding ASCII -Value $releaseCommit
+}
 
 $assemblyInfoPath = Join-Path $buildRoot "AssemblyInfo.cs"
 $assemblyVersion = "$version.0"
@@ -174,6 +218,10 @@ $exePath = Join-Path $packageRoot "NetlistGraphBuilder.exe"
   (Join-Path $repoRoot "tools\windows-launcher\Program.cs") (Join-Path $repoRoot "tools\windows-launcher\TerminalLog.cs") $assemblyInfoPath
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exePath)) {
   throw "Failed to compile NetlistGraphBuilder.exe"
+}
+if ($snapshotRoot) {
+  Reset-BuildPath $snapshotRoot
+  $snapshotRoot = $null
 }
 
 $portProbe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)

@@ -1,6 +1,6 @@
 # Yosys 综合优化 × NGB 双向联动动态测试夹具
 
-本目录存放 [Yosys 综合优化 × NGB 双向联动动态测试场景](../../../docs/plans/yosys_ngb_bidirectional_qa_scenario_2026_12.md) 对应的完整输入夹具与交互式 Tcl 驱动脚本。本目录为可选参考示例，不进入默认单元测试与离线发布包。
+本目录存放 [Yosys 综合优化 × NGB 双向联动动态测试场景](../../../docs/plans/yosys_ngb_bidirectional_qa_scenario_2026_12.md) 对应的输入夹具与交互式 Tcl 驱动脚本。在仓库根目录执行 `npm run test:yosys-release` 可单独复现完整动态回归。正式发布时由 `npm run test:release` 强制执行，环境和验收报告见[标准发布验收](../../../docs/release_acceptance.md)。日常单元测试与离线包均不依赖这套工具链。
 
 ## 文件清单
 

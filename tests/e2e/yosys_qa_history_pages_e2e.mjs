@@ -23,7 +23,7 @@ test(captionOnly ? "real anonymous Rectangle captions fit and SVG/Canvas preserv
   skip: !available || available.error || available.status !== 0 || !process.env.NGB_PLAYWRIGHT_MODULE ? "Optional Linux Yosys/Tcl/Playwright environment required" : false,
   timeout: 180000
 }, async t => {
-  const base = join(root, "dc_runs/yosys_qa_history_pages"); await mkdir(base, { recursive: true });
+  const base = process.env.NGB_RELEASE_EVIDENCE || join(root, "dc_runs/yosys_qa_history_pages"); await mkdir(base, { recursive: true });
   const output = await mkdtemp(join(base, "run-")), secret = randomBytes(32).toString("hex");
   async function runtimeHashes() {
     const files = ["examples/yosys_adapter/yosys_provider.py", "src/domains/netlist/netlist_scene_presentation.js",

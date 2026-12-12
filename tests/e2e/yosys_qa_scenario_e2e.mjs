@@ -35,7 +35,7 @@ function watch(child) {
   return { records, stderr: () => stderr, wait: predicate => until(() => records.find(predicate), "process record") };
 }
 async function fixture(t, name) {
-  const base = join(root, "dc_runs/yosys_qa_scenario"); await mkdir(base, { recursive: true });
+  const base = process.env.NGB_RELEASE_EVIDENCE || join(root, "dc_runs/yosys_qa_scenario"); await mkdir(base, { recursive: true });
   const output = await mkdtemp(join(base, name + "-")), token = randomBytes(32).toString("hex");
   const env = { ...process.env, NGB_PROVIDER_TOKEN: token, NGB_LOG_DIR: join(output, "logs"), TMPDIR: output };
   const child = spawn(process.env.NGB_PYTHON || "python3", ["-B", join(root, "examples/yosys_adapter/yosys_provider.py"),

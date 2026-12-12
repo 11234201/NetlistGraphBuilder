@@ -26,19 +26,22 @@ async function stop(child) {
   await closed;
 }
 
-for (const lane of ["regressions", "timing", "analysis-compare"].filter(value => !process.env.NGB_YOSYS_WORKFLOW_LANE || process.env.NGB_YOSYS_WORKFLOW_LANE === value)) {
+for (const lane of ["regressions", "timing", "analysis-compare", "navigation", "search"].filter(value => !process.env.NGB_YOSYS_WORKFLOW_LANE || process.env.NGB_YOSYS_WORKFLOW_LANE === value)) {
 test("real Yosys QA workflow: " + lane, {
   skip:!available || available.error || available.status !== 0 ? "Yosys is unavailable; optional workflow lane" : false,
   timeout:150000
 }, async t => {
-  const base = join(root, "dc_runs/yosys_workflow_regressions"); await mkdir(base, { recursive:true });
+  const base = process.env.NGB_RELEASE_EVIDENCE || join(root, "dc_runs/yosys_workflow_regressions");
+  await mkdir(base, { recursive:true });
   const out = await mkdtemp(join(base, lane + "-")), stateDir = await mkdtemp(join(tmpdir(), "ngb-qa-"));
   let stateFile;
   const token = randomBytes(32).toString("hex");
   const env = { ...process.env, NGB_PROVIDER_TOKEN:token, NGB_LOG_DIR:join(out, "logs"), TMPDIR:stateDir,
     NGB_TEST_QA:join(root, "examples/yosys_adapter/qa_scenario/run_qa_commands.tcl"), NGB_TEST_LAUNCHER:join(root, "ngb"),
     NGB_TEST_YOSYS:yosys.includes("/") ? yosys : spawnSync("which", [yosys], { encoding:"utf8" }).stdout.trim() };
-  const evidence = { fixture:"soc_opt_demo.v", lane, stages:[], pageErrors:[] };
+  const fixture = lane === "search" ? "soc_opt_demo_large.v" : "soc_opt_demo.v";
+  env.NGB_TEST_RTL = join(root, "examples/yosys_adapter/qa_scenario", fixture);
+  const evidence = { fixture, lane, stages:[], pageErrors:[] };
   let shell, browser, page, serial = 0, pairUrl, shellErrors = "", shellBuffer = "";
   const replies = new Map();
   async function tcl(command) {
@@ -65,8 +68,10 @@ test("real Yosys QA workflow: " + lane, {
     await writeFile(join(out, "acceptance.json"), JSON.stringify(evidence, null, 2));
   }
   const script = join(out, "managed_qa.tcl");
-  await writeFile(script, `source $::env(NGB_TEST_QA)\nset url [qa_init $::env(NGB_TEST_YOSYS) $::env(NGB_TEST_LAUNCHER)]\n` +
-    `qa_stage1_hierarchy\nqa_stage2_proc\nputs "QA_READY $url\\t$::qa_state_file"\nflush stdout\n` +
+  const passes = ["qa_stage1_hierarchy", "qa_stage2_proc", "qa_stage3_opt", "qa_stage4_techmap", "qa_stage4_abc"];
+  const startup = passes.slice(0, lane === "navigation" ? 1 : lane === "search" ? 5 : 2);
+  await writeFile(script, `source $::env(NGB_TEST_QA)\nset url [qa_init $::env(NGB_TEST_YOSYS) $::env(NGB_TEST_LAUNCHER) $::env(NGB_TEST_RTL)]\n` +
+    startup.join("\n") + `\nputs "QA_READY $url\\t$::qa_state_file"\nflush stdout\n` +
     `proc HandleInput {} {if {[gets stdin line] < 0} {set ::done 1;return}; if {$line eq "STOP"} {set ::done 1;return}; ` +
     `lassign $line id hex; set command [encoding convertfrom utf-8 [binary format H* $hex]]; ` +
     `set failed [catch {uplevel #0 $command} result];binary scan [encoding convertto utf-8 $result] H* encoded;` +
@@ -82,7 +87,7 @@ test("real Yosys QA workflow: " + lane, {
       if (match) replies.set(match[1], { failed:match[2] === "1", value:Buffer.from(match[3] || "", "hex").toString("utf8") });
     }
   });
-  await until(() => pairUrl, "managed QA startup: " + shellErrors);
+  await until(() => pairUrl, "managed QA startup: " + shellErrors, lane === "search" ? 40000 : 15000);
   const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
   browser = await chromium.launch({ executablePath:process.env.NGB_CHROME, headless:true, args:["--no-sandbox"] });
   page = await browser.newPage({ viewport:{ width:1600, height:1000 } }); page.setDefaultTimeout(15000);
@@ -91,7 +96,14 @@ test("real Yosys QA workflow: " + lane, {
     await page.waitForFunction(() => { const m = document.getElementById("schematicMount"), info = m?.__ngbViewportInspect?.();
       return info && !info.painting; });
   }
-  await settled();
+  async function ready(revision) {
+    await page.waitForFunction(expected => {
+      const bar = document.querySelector(".live-provider-status");
+      return bar?.getAttribute("aria-busy") === "false" && bar.textContent.includes("displayed rev " + expected);
+    }, revision);
+    await settled();
+  }
+  await ready(startup.length + 1);
   async function command(...argv) {
     const child = spawn(process.execPath, [join(root, "tools/serve.mjs"), "cmd", "--state-file", stateFile, "--timeout", "15000", ...argv],
       { cwd:root, env, stdio:["ignore", "pipe", "pipe"] });
@@ -110,6 +122,276 @@ test("real Yosys QA workflow: " + lane, {
         nodes:[...mount.querySelectorAll("[data-node-id]")].map(node => [node.dataset.nodeId, node.getAttribute("transform")]),
         paths:[...mount.querySelectorAll(".edge[data-net] path.wire")].map(path => [path.closest(".edge").dataset.net, path.getAttribute("d"), path.getTotalLength()]) };
     });
+  }
+  if (lane === "navigation") {
+    let coreName, aluName;
+    const mount = page.locator("#schematicMount");
+    const moduleLabel = page.locator("#moduleHierarchyCurrent");
+    const occurrence = async path => {
+      await until(async () => (await moduleLabel.innerText()).endsWith(path), "selected occurrence " + path);
+      await settled();
+      return ok("design", "info");
+    };
+    await stage("Stage 1 parameterized pin descent and ascent preserve the physical occurrence", async () => {
+      await ok("module", "open", "soc_opt_demo"); await ok("view", "whole");
+      await mount.locator('[data-node-id="cell:u_core"] circle[data-pin-name="a"]').first().dblclick();
+      const core = await occurrence("u_core");
+      assert.deepEqual(core.occurrence.occurrencePath, ["u_core"]);
+      await mount.locator('[data-node-id="cell:u_alu_hi"] circle[data-pin-name="a"]').first().dblclick();
+      const alu = await occurrence("u_alu_hi");
+      assert.deepEqual(alu.occurrence.occurrencePath, ["u_core", "u_alu_hi"]);
+      assert.match(alu.moduleName, /alu_slice.*00000100$/);
+      assert.match((await ok("selection", "get")).selection.name, /^a(?:\[\d+\])?$/);
+      await mount.locator('[data-port-name="a"] .node-shape').first().dblclick();
+      const parent = await occurrence("u_core");
+      assert.equal(parent.moduleName, core.moduleName);
+      assert.equal((await ok("selection", "get")).selection.name, "u_alu_hi");
+      coreName = core.moduleName; aluName = alu.moduleName;
+      return { core:coreName, alu:aluName, occurrence:alu.occurrence };
+    });
+    await stage("B06 blackbox body and pin keep the prior workspace", async () => {
+      await ok("module", "open", "soc_opt_demo"); await settled();
+      const before = await snapshot(), sram = mount.locator('[data-node-id="cell:u_sram"]');
+      await sram.locator(".node-shape").first().dblclick();
+      assert.equal((await ok("design", "info")).moduleName, "soc_opt_demo");
+      await sram.locator('circle[data-pin-name="addr"]').first().dblclick();
+      const warnings = (await ok("log", "list")).filter(row => row.details?.code === "hierarchy.pin-unresolved" &&
+        row.details.reason === "blackbox");
+      assert.equal(warnings.length, 1); assert.equal(warnings[0].level, "warning");
+      assert.equal(warnings[0].details.outcome, "previous-workspace-retained");
+      assert.equal(warnings[0].details.documentRevision, 2);
+      assert.deepEqual(await snapshot(), before);
+      return { warnings };
+    });
+    await tcl("qa_stage2_proc");
+    await page.waitForFunction(() => document.querySelector(".live-provider-status")?.textContent.includes("revision 3 available"));
+    await page.locator(".live-provider-status").getByRole("button", { name:"Refresh design", exact:true }).click();
+    await ready(3);
+    await stage("Stage 2 parent chooser distinguishes identical specialized ALU instances", async () => {
+      await ok("module", "open", aluName);
+      assert.deepEqual((await ok("design", "info")).occurrence?.occurrencePath || [], []);
+      await mount.locator('[data-port-name="a"] .node-shape').first().dblclick();
+      const dialog = page.getByRole("dialog", { name:"Choose a parent occurrence" });
+      await dialog.waitFor();
+      const choices = dialog.locator('[data-occurrence-root="soc_opt_demo"][data-occurrence-path]');
+      const paths = await choices.evaluateAll(rows => rows.map(row => JSON.parse(row.dataset.occurrencePath).join("/")));
+      assert.ok(paths.includes("u_core/u_alu_hi") && paths.includes("u_core/u_alu_dup"));
+      await page.screenshot({path:join(out, "occurrence_chooser.png")});
+      await choices.filter({ hasText:"soc_opt_demo / u_core / u_alu_dup" }).click();
+      const parent = await occurrence("u_core");
+      assert.deepEqual(parent.occurrence.occurrencePath, ["u_core"]);
+      assert.equal((await ok("selection", "get")).selection.name, "u_alu_dup");
+      return { paths, parent:parent.moduleName };
+    });
+    await stage("Stage 5 changing modules cancels the in-flight provider trace and keeps the new graph", async () => {
+      await ok("view", "whole"); await page.locator("#hierarchyTab").click();
+      if (!await page.locator("#moduleHierarchyMenu").evaluate(menu => menu.open)) await page.locator("#moduleHierarchySummary").click();
+      const top = page.locator('[data-module-hierarchy-name="soc_opt_demo"]').first();
+      await top.waitFor();
+      const errors = async () => (await ok("log", "list")).filter(row => row.level === "error").map(row => row.sequence);
+      const before = await errors();
+      const requests = [];
+      const capture = request => {
+        if (!request.url().endsWith("/api/provider/rpc")) return;
+        const { method, params } = request.postDataJSON();
+        if (method === "design.traceSubgraph" || method === "design.cancelRequest")
+          requests.push({ method, requestId:params.requestId });
+      };
+      page.on("request", capture);
+      try {
+        await tcl("qa_stage5_trace_delay 2500");
+        const job = await command("--async", "focus", "replace", "u_alu_dup");
+        assert.ok(!job.error && job.requestId);
+        const trace = await until(() => requests.find(row => row.method === "design.traceSubgraph"), "delayed trace");
+        assert.ok(trace.requestId); await top.click({ force:true });
+        await until(() => requests.find(row => row.method === "design.cancelRequest" && row.requestId === trace.requestId), "matching cancellation");
+        await occurrence("soc_opt_demo");
+        const topView = await snapshot();
+        await sleep(2600); // Keep observing across the configured late-response window.
+        assert.deepEqual(await snapshot(), topView); assert.deepEqual(await errors(), before);
+        return { requests, module:topView.module };
+      } finally { page.off("request", capture); await tcl("qa_stage5_trace_delay 0"); }
+    });
+    await stage("Stage 3 snapshot mapping focuses both sides and synchronizes cameras", async () => {
+      await tcl("qa_stage3_opt");
+      await page.getByRole("button", { name:"Snapshots", exact:true }).click();
+      const dialog = page.getByRole("dialog", { name:"Live Snapshot Compare" });
+      await dialog.locator('[data-snapshot-revision="right"] option[value="4"]').waitFor({ state:"attached" });
+      await dialog.locator('[data-snapshot-revision="left"]').selectOption("3");
+      await dialog.locator('[data-snapshot-revision="right"]').selectOption("4");
+      await dialog.locator("[data-snapshot-module]").fill(coreName);
+      await dialog.locator("[data-snapshot-root]").fill("soc_opt_demo");
+      await dialog.locator("[data-snapshot-occurrence]").fill('["u_core"]');
+      await dialog.locator("[data-snapshot-compare]").click();
+      await page.waitForFunction(() => document.querySelector("[data-snapshot-status]")?.textContent === "Snapshot pair ready");
+      const source = await page.locator("[data-mapping-source]").innerText();
+      assert.match(source, /Provider Mapping/); assert.match(source, /非形式化等价证明/);
+      const group = page.locator('[data-mapping-group]:not([data-mapping-from-count="0"]):not([data-mapping-to-count="0"])').first();
+      const id = await group.getAttribute("data-mapping-group");
+      await group.click();
+      await until(async () => !await group.isDisabled(), "paired mapping focus");
+      const roots = [];
+      for (const side of ["A","B"]) {
+        const focus = await ok("--side", side, "focus", "list");
+        assert.ok(focus.roots.some(root => root.startsWith("cell:")));
+        roots.push(focus.roots);
+      }
+      const cameras = () => page.evaluate(async () => {
+        const { getViewportHost } = await import("/src/ui/viewport_host.js");
+        return ["leftSchematicMount", "rightSchematicMount"].map(id => {
+          const mount = document.getElementById(id);
+          const anchor = mount.querySelector("[data-node-id]").getBoundingClientRect();
+          return { x:anchor.x, y:anchor.y, transform:getViewportHost(mount).getTransform() };
+        });
+      });
+      await ok("compare","sync-viewport","on"); await ok("compare","sync-selection","on");
+      const before = await cameras();
+      const point = await page.evaluate(async () => {
+        const { getViewportHost } = await import("/src/ui/viewport_host.js");
+        const host = getViewportHost(document.getElementById("leftSchematicMount")), rect = host.getViewportRect();
+        for (let iy = 1; iy < 9; iy++) for (let ix = 1; ix < 9; ix++) {
+          const x = rect.x + rect.width * ix / 10, y = rect.y + rect.height * iy / 10, hit = document.elementFromPoint(x,y);
+          if (hit?.closest("[data-compare-side]")?.dataset.compareSide === "left" && !host.hitTest(x, y, hit)) return { x, y };
+        }
+        throw new Error("Missing blank pan point on side A");
+      });
+      await page.mouse.move(point.x,point.y); await page.mouse.down();
+      await page.mouse.move(point.x + 37, point.y + 23, { steps:5 }); await page.mouse.up();
+      const panned = await until(async () => {
+        const current = await cameras();
+        return current.every((view, i) => Math.abs(view.x - before[i].x - 37) < 2 && Math.abs(view.y - before[i].y - 23) < 2) && current;
+      }, "both cameras pan by the requested screen delta");
+      await page.mouse.wheel(0,-120);
+      const zoom = await until(async () => {
+        const factors = (await cameras()).map((view, i) => view.transform.scale / panned[i].transform.scale);
+        return factors.every(factor => factor > 1) && Math.abs(factors[0] - factors[1]) < 1e-6 && factors;
+      }, "matching synchronized zoom");
+      await ok("compare","sync-viewport","off"); await ok("--side","B","viewport","pan","180","110");
+      const displaced = (await cameras())[1].transform;
+      const common = await page.evaluate(() => {
+        const ids = side => [...document.querySelectorAll("#" + side + "SchematicMount [data-node-id]")].map(node => node.dataset.nodeId);
+        const right = new Set(ids("right")); return ids("left").find(id => id.startsWith("cell:") && right.has(id));
+      });
+      assert.ok(common);
+      await page.locator("#leftSchematicMount [data-node-id=" + JSON.stringify(common) + "] .node-shape").first().click();
+      assert.equal((await ok("--side","A","selection","get")).selection.sourceRevision, 3);
+      assert.notDeepEqual((await cameras())[1].transform, displaced);
+      await page.locator('#rightSchematicMount [data-kind="cell"] .node-shape').first().click();
+      assert.equal((await ok("--side","B","selection","get")).selection.sourceRevision, 4);
+      assert.equal((await ok("--side","A","selection","get")).selection.sourceRevision, 3);
+      await page.screenshot({path:join(out, "compare_synced.png")});
+      return { id, roots, zoom, common };
+    });
+    await stage("Stage 5 evicted revision 1 warns and preserves the previous drawing", async () => {
+      await ok("compare", "exit"); await settled();
+      const before = await snapshot();
+      assert.equal(before.module, "soc_opt_demo"); assert.ok(before.nodes.length && before.paths.length);
+      await page.getByRole("button", { name:"Snapshots", exact:true }).click();
+      const dialog = page.getByRole("dialog", { name:"Live Snapshot Compare" });
+      const status = dialog.locator("[data-snapshot-status]");
+      await status.filter({ hasText:"4 retained revision(s)" }).waitFor();
+      // Leave this catalogue open while genuine owner passes evict revision 1.
+      for (let revision = 5; revision <= 17; revision++) await tcl("qa_stage3_opt");
+      const left = dialog.locator('[data-snapshot-revision="left"]');
+      await left.selectOption("1");
+      await dialog.locator('[data-snapshot-revision="right"]').selectOption("4");
+      await dialog.locator("[data-snapshot-compare]").click();
+      await status.filter({ hasText:"Snapshot comparison failed. Previous view retained" }).waitFor();
+      const stale = (await ok("log", "list")).filter(row => row.details?.code === "provider.stale-revision");
+      assert.equal(stale.length, 1);
+      const { level, details } = stale[0];
+      assert.equal(level, "warning"); assert.equal(details.operation, "provider.request");
+      assert.equal(details.providerMethod, "design.getModuleGraph");
+      assert.equal(details.documentRevision, 1); assert.equal(details.side, "left");
+      assert.ok(details.requestId && details.error.stack);
+      assert.equal(details.error.cause.data.code, "STALE_REVISION");
+      await page.screenshot({path:join(out, "evicted_snapshot.png")});
+      await dialog.locator("[data-snapshot-reload]").click();
+      await status.filter({ hasText:"16 retained revision(s)" }).waitFor();
+      const retained = await left.locator("option").evaluateAll(rows => rows.map(row => Number(row.value)).sort((a,b) => a-b));
+      assert.deepEqual(retained, Array.from({ length:16 }, (_, i) => i + 2));
+      await dialog.getByRole("button", { name:"Close snapshots" }).click();
+      await settled(); assert.deepEqual(await snapshot(), before);
+      return { details, retained, retainedDrawing:true };
+    });
+    assert.deepEqual(evidence.pageErrors, []); evidence.artifactDirectory = out;
+    console.log(JSON.stringify({ status:"passed", ...evidence })); return;
+  }
+  if (lane === "search") {
+    await stage("D6 Search-first adds three gates with global search and isolates other modules", async () => {
+      await ok("module", "open", "soc_opt_demo");
+      await ok("hierarchy", "enter", "u_core");
+      await page.locator("#schematicMount .search-first-empty").waitFor();
+      const current = await ok("design", "info");
+      assert.equal(current.sourceRevision, 6);
+      const count = Number(await tcl("dict get [qa_large_preflight] cellCount"));
+      assert.ok(count > 2000);
+      // Net names can occupy all of the first page of a broad "$abc" search.
+      // Resolve three exact instance names from this actual mapped revision.
+      const provider = await tcl("set ::env(NGB_PROVIDER_URL)");
+      const response = await fetch(provider + "/rpc", { method:"POST",
+        headers:{ authorization:"Bearer " + token, "content-type":"application/json" },
+        body:JSON.stringify({ jsonrpc:"2.0", id:"search-cells", method:"design.getModuleGraph", params:{
+          designId:current.providerScope.designId, revision:current.sourceRevision, moduleName:current.moduleName,
+          ...current.occurrence, includeLeafCells:true } }) });
+      assert.equal(response.status, 200);
+      const { result, error } = await response.json(); assert.ok(!error, error?.code);
+      const gates = result.cells.filter(cell => cell.canonicalId.startsWith("$abc")).slice(0, 3);
+      assert.equal(gates.length, 3);
+      const search = page.locator("#searchInput");
+      async function findInstances(query) {
+        await page.keyboard.press("/");
+        await page.waitForFunction(() => document.activeElement?.id === "searchInput");
+        await search.fill(query);
+        const rows = page.locator("#searchResults .search-result").filter({
+          has:page.locator(".search-result-kind", { hasText:"instance" }) });
+        await rows.first().waitFor();
+        return rows;
+      }
+      const roots = [], labels = [];
+      for (let i = 0; i < 3; i++) {
+        const rows = (await findInstances(gates[i].canonicalId)).filter({
+          has:page.locator(".search-result-context", { hasText:current.moduleName }) });
+        const row = rows.first();
+        labels.push(await row.locator(".search-result-label").innerText());
+        assert.ok(labels[i].includes(gates[i].canonicalId));
+        await row.locator("[data-search-actions]").click();
+        await row.locator("[data-search-add-index]").click();
+        await page.keyboard.press("Escape");
+        const state = await until(async () => {
+          const value = await ok("focus", "list");
+          return value.roots.length === i + 1 && value;
+        }, "focused root " + (i + 1));
+        assert.equal(state.mode, "focused");
+        assert.ok(roots.every(id => state.roots.includes(id)));
+        assert.ok(state.roots.includes(state.active) && !roots.includes(state.active));
+        roots.push(state.active);
+        await settled();
+      }
+      assert.equal(new Set(labels).size, 3);
+      const selected = await ok("selection", "set", gates[0].canonicalId);
+      assert.equal(selected.selection.id, roots[0]);
+      await ok("viewport", "pan", "180", "110");
+      const displaced = (await snapshot()).transform;
+      await page.keyboard.press("f");
+      await settled();
+      const focused = (await snapshot()).transform;
+      assert.notDeepEqual(focused, displaced);
+      const deeper = await ok("focus", "depth", "--fanin", "4", "--fanout", "4");
+      assert.equal(deeper.fanin, 4); assert.equal(deeper.fanout, 4);
+      assert.deepEqual(new Set(deeper.roots), new Set(roots));
+      await page.screenshot({path:join(out, "search_three_roots.png")});
+      const top = await findInstances("u_ctl");
+      await top.locator(".search-result-main").first().click();
+      await until(async () => (await snapshot()).module === "soc_opt_demo", "search moved to top");
+      await settled();
+      const selection = await ok("selection", "get"), next = await ok("focus", "list");
+      assert.equal(selection.selection.name, "u_ctl");
+      assert.ok(next.roots.every(id => !roots.includes(id)));
+      return { count, labels, roots, displaced, focused, deeper, selection, next };
+    });
+    assert.deepEqual(evidence.pageErrors, []); evidence.artifactDirectory = out;
+    console.log(JSON.stringify({ status:"passed", ...evidence })); return;
   }
   await ok("hierarchy", "enter", "u_core"); await settled();
   if (lane === "analysis-compare") {

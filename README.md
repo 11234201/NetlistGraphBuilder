@@ -115,10 +115,14 @@ Windows 当前离线发布包为 `NetlistGraphBuilder-v1.9.1-win-x64.zip`，完�
 
 完整解压后保留 `app/`、`runtime/` 与 EXE 同级。EXE 在自己的进程中加载包内 CPython 和工作台资源，使用当前 Windows 用户的命名管道处理 `cmd`、`status` 和 `stop`。包内提供示例、使用指南、`ngb.tcl` 及 Python、ELK 和 Graphviz 的许可证。若默认端口 `4173` 已被占用，启动器会自动顺延寻找空闲端口。
 
-维护者在安装了 x64 CPython 3.10+、Node 和 .NET Framework 编译器的 Windows 构建机上执行下列命令。可用 `NGB_BUILD_PYTHON` 指定构建解释器。产物与 SHA-256 校验文件输出至 `dist/`。
+维护者在安装了 x64 CPython 3.10+、Node 和 .NET Framework 编译器的 Windows 构建机上打包。可用 `NGB_BUILD_PYTHON` 指定构建解释器。产物与 SHA-256 校验文件输出至 `dist/`。正式包需要同一 Git 提交在 Linux 上通过[标准发布验收](docs/release_acceptance.md)后生成的报告。
 
 ```powershell
-npm run release:windows
+# 正式包，从已验收的提交构建
+npm run release:windows -- -AcceptanceReport .\report.json
+
+# 日常验证包，直接使用当前工作区
+npm run release:windows -- -PackageSuffix local
 ```
 
 ### Linux 单文件启动器与 CMake 构建
@@ -317,6 +321,8 @@ Compare View 采用**基于名称、方向与门类型的启发式结构对比**
 - **统计指标说明**：`logic depth` 根据当前图中最长单元路径做启发式估算；`max fanout` 按单个图节点的最大出边数计算。因此，红色虚线代表“值得关注的潜在结构差异点”，并不代表两侧电路功能不等价；绿色实线也不代表两侧在逻辑或拓扑上完全等价。
 
 ## 测试与验证
+
+正式发布前在 Linux 执行 `npm run test:release`，其中包含完整的 Yosys 双向动态测试。开发时可以用 `npm run test:yosys-release` 单独复现该流程。`npm test` 和 `npm run test:brief` 不启动 Yosys 或浏览器。环境、验收范围与报告交接见[标准发布验收](docs/release_acceptance.md)。
 
 日常开发可通过以下命令运行验证套件：
 

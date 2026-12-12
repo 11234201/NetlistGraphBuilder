@@ -15,7 +15,7 @@ test("original Tcl QA helpers advance the real large fixture and reject incomple
   skip: !available || available.error || available.status !== 0 || !process.env.NGB_PLAYWRIGHT_MODULE ? "Optional Linux Yosys/Tcl/Playwright environment required" : false,
   timeout: 90000
 }, async t => {
-  const base = join(root, "dc_runs/yosys_qa_helpers_large"); await mkdir(base, { recursive: true });
+  const base = process.env.NGB_RELEASE_EVIDENCE || join(root, "dc_runs/yosys_qa_helpers_large"); await mkdir(base, { recursive: true });
   const output = await mkdtemp(join(base, "run-")), secret = randomBytes(32).toString("hex");
   const shell = spawn(process.env.NGB_TCLSH || "tclsh", [], { cwd: root, stdio: ["pipe", "pipe", "pipe"],
     env: { ...process.env, NGB_PROVIDER_TOKEN: secret, NGB_QA_YOSYS: binary, NGB_QA_BINARY: join(root, "ngb"),
