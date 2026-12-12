@@ -68,72 +68,268 @@ std::string Resolve(const Snapshot& snapshot, const std::string& root, const Jso
     }
     return current->first;
 }
-Json Hierarchy(const Snapshot& snapshot, const Json& params, const RequestCancelToken& token) {
-    const auto root = params.Contains("rootModuleName") ? params.At("rootModuleName").AsString() : snapshot.m_topModules.front();
-    std::vector<std::string> ancestors;
-    const auto moduleName = Resolve(snapshot, root, params.At("parentOccurrencePath"), &ancestors);
-    struct Pending { std::string m_module; Json::Array m_path; std::vector<std::string> m_chain; std::int64_t m_level; };
-    std::deque<Pending> queue;
-    queue.push_back(Pending{moduleName, params.At("parentOccurrencePath").AsArray(), ancestors, 0});
-    Json::Array nodes;
-    bool budget = false;
-    std::size_t work = 0;
-    while (!queue.empty() && !budget) {
-        auto item = std::move(queue.front()); queue.pop_front();
-        // Extraction uses stable canonical ordering, but sort here for other hosts.
-        std::vector<const Json*> cells;
-        for (const auto& cell : snapshot.m_modules.at(item.m_module).At("cells").AsArray()) cells.push_back(&cell);
-        std::sort(cells.begin(), cells.end(), [](const Json* left, const Json* right) { return left->At("canonicalId").AsString() < right->At("canonicalId").AsString(); });
-        for (const auto* cell : cells) {
-            if ((++work & 63) == 0) CheckCancelled(token);
-            if (work > 1000000 || nodes.size() >= 100000) { budget = true; break; }
-            if (!cell->At("isHinst").AsBool() || cell->At("moduleName").IsNull()) continue;
-            if (item.m_path.size() >= 64) { budget = true; break; }
-            const auto target = snapshot.m_modules.find(cell->At("moduleName").AsString()); if (target == snapshot.m_modules.end()) continue;
-            std::size_t children = 0, leaves = 0;
-            for (const auto& nested : target->second.At("cells").AsArray()) {
-                if ((++work & 63) == 0) CheckCancelled(token);
-                if (work > 1000000) { budget = true; break; }
-                if (nested.At("isHinst").AsBool()) ++children; else ++leaves;
+// Only hierarchy reads use these helpers. The module-graph projection keeps its
+// existing hot path and the snapshot/request own every borrowed pointer below.
+struct HierarchyLimit {};
+[[noreturn]] void HierarchyBudgetExceeded() {
+    throw ProviderError("BUDGET_EXCEEDED", "Hierarchy response exceeds the read budget", "Hierarchy");
+}
+struct HierarchyPath {
+    const Json* m_component;
+    const Json* m_module;
+    std::shared_ptr<const HierarchyPath> m_parent;
+    std::size_t m_size;
+};
+struct HierarchyDefinition {
+    const std::string* m_name;
+    const Json* m_module;
+    std::vector<const Json*> m_cells;
+    std::size_t m_children = 0, m_leaves = 0;
+    bool m_sorted = false, m_hasAvailableChildren = false;
+};
+struct HierarchyRow {
+    const Json* m_cell = nullptr;
+    const HierarchyDefinition* m_target = nullptr;
+    std::shared_ptr<const HierarchyPath> m_path;
+    bool m_cycle = false;
+};
+class HierarchyWalk {
+public:
+    HierarchyWalk(const Snapshot& snapshot, const std::string& root, const Json& parent, std::int64_t depth,
+        const RequestCancelToken& token) : snapshot_(snapshot), token_(token), depth_(depth) {
+        auto* definition = &Definition(root);
+        auto path = std::make_shared<const HierarchyPath>(HierarchyPath{nullptr, definition->m_module, {}, 0});
+        for (const auto& part : parent.AsArray()) {
+            Sort(*definition);
+            const auto found = std::lower_bound(definition->m_cells.begin(), definition->m_cells.end(), part.AsString(),
+                [](const Json* cell, const std::string& id) { return cell->At("canonicalId").AsString() < id; });
+            if (found == definition->m_cells.end() || (*found)->At("canonicalId") != part)
+                throw ProviderError("OBJECT_NOT_FOUND", "Unknown hierarchical occurrence", "ResolveOccurrence");
+            definition = &Definition((*found)->At("moduleName").AsString());
+            path = std::make_shared<const HierarchyPath>(HierarchyPath{&part, definition->m_module, path, path->m_size + 1});
+        }
+        queue_.push_back(Pending{definition, std::move(path), 0, 0});
+    }
+    bool Next(HierarchyRow& row) {
+        while (!queue_.empty()) {
+            auto& current = queue_.front();
+            Sort(*current.m_definition);
+            if (current.m_index == current.m_definition->m_cells.size()) { queue_.pop_front(); continue; }
+            Spend();
+            const auto* cell = current.m_definition->m_cells[current.m_index++];
+            if (current.m_path->m_size >= 64 || emitted_ >= 100000) throw HierarchyLimit{};
+            const auto found = snapshot_.m_modules.find(cell->At("moduleName").AsString());
+            if (found == snapshot_.m_modules.end()) continue;
+            auto& target = Definition(found->first);
+            bool cycle = false;
+            for (auto ancestor = current.m_path; ancestor; ancestor = ancestor->m_parent)
+                if (ancestor->m_module == target.m_module) { cycle = true; break; }
+            auto path = std::make_shared<const HierarchyPath>(HierarchyPath{&cell->At("canonicalId"), target.m_module, current.m_path, current.m_path->m_size + 1});
+            row = HierarchyRow{cell, &target, path, cycle};
+            const auto level = current.m_level + 1;
+            if (level < depth_ && !cycle) {
+                if (path->m_size < 64) queue_.push_back(Pending{&target, std::move(path), 0, level});
+                else if (target.m_hasAvailableChildren) depthLimited_ = true;
             }
-            if (budget) break;
-            auto path = item.m_path; path.push_back(cell->At("canonicalId"));
-            const bool cycle = std::find(item.m_chain.begin(), item.m_chain.end(), target->first) != item.m_chain.end();
-            nodes.emplace_back(Json::Object{{"canonicalId", cell->At("canonicalId")}, {"displayName", cell->At("displayName")}, {"escaped", cell->At("escaped")},
-                {"moduleName", target->first}, {"canonicalPath", path}, {"childCount", std::uint64_t(children)}, {"leafCount", std::uint64_t(leaves)},
-                {"isCycle", cycle}, {"parameterBinding", cell->At("parameterBinding")}});
-            if (item.m_level + 1 < params.At("depth").AsInt() && !cycle && path.size() < 64) {
-                auto chain = item.m_chain; chain.push_back(target->first);
-                queue.push_back(Pending{target->first, std::move(path), std::move(chain), item.m_level + 1});
-            }
+            ++emitted_;
+            return true;
+        }
+        if (depthLimited_) throw HierarchyLimit{};
+        return false;
+    }
+private:
+    struct Pending {
+        HierarchyDefinition* m_definition;
+        std::shared_ptr<const HierarchyPath> m_path;
+        std::size_t m_index;
+        std::int64_t m_level;
+    };
+    const Snapshot& snapshot_;
+    const RequestCancelToken& token_;
+    std::int64_t depth_;
+    std::map<const Json*, HierarchyDefinition> definitions_;
+    std::deque<Pending> queue_;
+    std::size_t work_ = 0, emitted_ = 0, comparisons_ = 0;
+    bool depthLimited_ = false;
+    void Spend() {
+        if ((++work_ & 63) == 0) CheckCancelled(token_);
+        if (work_ > 1000000) throw HierarchyLimit{};
+    }
+    HierarchyDefinition& Definition(const std::string& name) {
+        const auto source = snapshot_.m_modules.find(name);
+        if (source == snapshot_.m_modules.end()) throw ProviderError("OBJECT_NOT_FOUND", "Occurrence module is unavailable", "ResolveOccurrence");
+        const auto known = definitions_.find(&source->second);
+        if (known != definitions_.end()) return known->second;
+        HierarchyDefinition definition{&source->first, &source->second, {}};
+        for (const auto& cell : source->second.At("cells").AsArray()) {
+            Spend();
+            if (cell.At("isHinst").AsBool()) {
+                ++definition.m_children;
+                if (!cell.At("moduleName").IsNull()) {
+                    definition.m_cells.push_back(&cell);
+                    if (snapshot_.m_modules.count(cell.At("moduleName").AsString())) definition.m_hasAvailableChildren = true;
+                }
+            } else ++definition.m_leaves;
+        }
+        return definitions_.emplace(&source->second, std::move(definition)).first->second;
+    }
+    void Sort(HierarchyDefinition& definition) {
+        if (definition.m_sorted) return;
+        std::sort(definition.m_cells.begin(), definition.m_cells.end(), [&](const Json* left, const Json* right) {
+            if ((++comparisons_ & 63) == 0) CheckCancelled(token_);
+            return left->At("canonicalId").AsString() < right->At("canonicalId").AsString();
+        });
+        definition.m_sorted = true;
+    }
+};
+// Count the same JSON spelling, UTF-16 text, values and depth as Json::Encode,
+// before any selected node/path/binding is copied. Include the actual JSON-RPC
+// envelope so a long request id cannot invalidate an otherwise resumable page.
+class HierarchySize {
+public:
+    explicit HierarchySize(const RequestCancelToken& token) : token_(token) {}
+    void Add(const HierarchySize& other) { Bytes(other.bytes_); AddCount(text_, other.text_, Json::MaxText); AddCount(values_, other.values_, Json::MaxValues); }
+    void Bytes(std::size_t count) { AddCount(bytes_, count, Json::MaxBytes); }
+    void Container(unsigned depth, std::size_t size) { ValueStart(depth); Bytes(2 + (size ? size - 1 : 0)); }
+    void Key(const std::string& key) {
+        if (key == "__proto__" || key == "constructor" || key == "prototype") throw HierarchyLimit{};
+        StringText(key); Bytes(1);
+    }
+    void String(const std::string& value, unsigned depth) { ValueStart(depth); StringText(value); }
+    void Value(const Json& value, unsigned depth) {
+        if (value.IsString()) { String(value.AsString(), depth); return; }
+        if (value.IsArray()) {
+            if (value.AsArray().size() > 200000) throw HierarchyLimit{};
+            Container(depth, value.AsArray().size());
+            for (const auto& item : value.AsArray()) Value(item, depth + 1);
+        } else if (value.IsObject()) {
+            Container(depth, value.AsObject().size());
+            for (const auto& entry : value.AsObject()) { Key(entry.first); Value(entry.second, depth + 1); }
+        } else { ValueStart(depth); Bytes(value.Dump().size()); }
+    }
+    void Node(const HierarchyRow& row) {
+        Container(3, 9);
+        for (const auto* key : {"canonicalId", "displayName", "escaped"}) { Key(key); Value(row.m_cell->At(key), 4); }
+        Key("moduleName"); String(*row.m_target->m_name, 4);
+        Key("canonicalPath"); Container(4, row.m_path->m_size);
+        for (auto part = row.m_path; part->m_component; part = part->m_parent) Value(*part->m_component, 5);
+        Key("childCount"); Value(Json(std::uint64_t(row.m_target->m_children)), 4);
+        Key("leafCount"); Value(Json(std::uint64_t(row.m_target->m_leaves)), 4);
+        Key("isCycle"); Value(Json(row.m_cycle), 4);
+        Key("parameterBinding"); Value(row.m_cell->At("parameterBinding"), 4);
+    }
+private:
+    RequestCancelToken token_;
+    std::size_t bytes_ = 0, text_ = 0, values_ = 0;
+    static void AddCount(std::size_t& total, std::size_t count, std::size_t maximum) {
+        if (count > maximum - total) throw HierarchyLimit{};
+        total += count;
+    }
+    void ValueStart(unsigned depth) {
+        if (depth > 64) throw HierarchyLimit{};
+        AddCount(values_, 1, Json::MaxValues);
+        if ((values_ & 63) == 0) CheckCancelled(token_);
+    }
+    void StringText(const std::string& value) {
+        const auto length = Json::TextLength(value);
+        if (length > 65536) throw HierarchyLimit{};
+        AddCount(text_, length, Json::MaxText);
+        Bytes(2);
+        for (const auto ch : value) {
+            const auto byte = static_cast<unsigned char>(ch);
+            Bytes(byte < 32 ? 6 : (ch == '"' || ch == '\\' ? 2 : 1));
         }
     }
+};
+Json HierarchyNode(const HierarchyRow& row, const RequestCancelToken& token) {
+    Json::Array path(row.m_path->m_size);
+    for (auto part = row.m_path; part->m_component; part = part->m_parent) path[part->m_size - 1] = CopyJsonChecked(*part->m_component, token);
+    Json::Object node;
+    for (const auto* key : {"canonicalId", "displayName", "escaped", "parameterBinding"}) node.emplace(key, CopyJsonChecked(row.m_cell->At(key), token));
+    node.emplace("moduleName", *row.m_target->m_name); node.emplace("canonicalPath", std::move(path));
+    node.emplace("childCount", std::uint64_t(row.m_target->m_children)); node.emplace("leafCount", std::uint64_t(row.m_target->m_leaves));
+    node.emplace("isCycle", row.m_cycle);
+    return node;
+}
+Json Hierarchy(const Snapshot& snapshot, const Json& params, const Json& id, const RequestCancelToken& token) {
+    CheckCancelled(token);
+    const auto& root = params.Contains("rootModuleName") ? params.At("rootModuleName").AsString() : snapshot.m_topModules.front();
+    // Keep the existing opaque scope format, with UTF-16 units at both ends.
+    Json::Array scopeParts;
+    scopeParts.emplace_back(snapshot.m_revision); scopeParts.emplace_back(root);
+    scopeParts.push_back(CopyJsonChecked(params.At("parentOccurrencePath"), token)); scopeParts.push_back(params.At("depth"));
+    const auto cursorScope = Json(std::move(scopeParts)).Dump([&] { CheckCancelled(token); });
+    const auto resumableScope = Json::TextLength(cursorScope) <= 4096;
     std::size_t offset = 0;
-    // Bind cursors to immutable revision, root, parent and depth. Tokens are
-    // opaque exact JSON envelopes; altered scope or stale revision is rejected.
-    const auto cursorScope = Json(Json::Array{snapshot.m_revision, root, params.At("parentOccurrencePath"), params.At("depth")}).Dump();
     if (!params.At("cursor").IsNull()) {
-        if (!params.At("cursor").IsString() || params.At("cursor").AsString().size() > 4096) Invalid();
+        Text(params.At("cursor"), 4096);
         const auto cursor = Json::Parse(params.At("cursor").AsString());
-        Fields(cursor, {"scope", "offset"}); Text(cursor.At("scope"), 4096); Integer(cursor.At("offset"), 0);
+        Fields(cursor, {"scope", "offset"}); Text(cursor.At("scope"), 4096); Integer(cursor.At("offset"), 0, 100000);
         if (cursor.At("scope").AsString() != cursorScope) Invalid();
         offset = std::size_t(cursor.At("offset").AsInt());
     }
-    if (offset > nodes.size()) Invalid();
-    const auto end = std::min(nodes.size(), offset + std::size_t(params.At("limit").AsInt()));
+    const auto continuation = [&](std::size_t end) -> Json {
+        // An oversized scope is a legitimate, non-resumable budget boundary.
+        if (!resumableScope) return nullptr;
+        Json::Object cursor; cursor.emplace("scope", cursorScope); cursor.emplace("offset", std::uint64_t(end));
+        const auto encoded = Json(std::move(cursor)).Dump();
+        return Json::TextLength(encoded) <= 4096 ? Json(encoded) : Json(nullptr);
+    };
+    const auto headerSize = [&](const Json& next, bool truncated, std::size_t count) {
+        HierarchySize size(token);
+        size.Container(0, 3);
+        size.Key("jsonrpc"); size.String("2.0", 1);
+        size.Key("id"); size.Value(id, 1);
+        size.Key("result");
+        size.Container(1, params.Contains("rootModuleName") ? 6 : 5);
+        size.Key("designId"); size.String(snapshot.m_designId, 2);
+        size.Key("sourceRevision"); size.Value(Json(snapshot.m_revision), 2);
+        size.Key("nodes"); size.Container(2, count);
+        size.Key("truncated"); size.Value(Json(truncated), 2);
+        size.Key("nextCursor"); size.Value(next, 2);
+        if (params.Contains("rootModuleName")) { size.Key("rootModuleName"); size.String(root, 2); }
+        return size;
+    };
+    Json::Array page;
     Json next = nullptr;
-    if (end < nodes.size()) {
-        try {
-            const auto encoded = Json(Json::Object{{"scope", cursorScope}, {"offset", std::uint64_t(end)}}).Dump();
-            if (Json::TextLength(encoded) <= 4096) next = encoded; else budget = true;
-        } catch (const std::invalid_argument&) { budget = true; }
-    }
-    Json::Array page; page.reserve(end - offset);
-    for (auto index = offset; index < end; ++index) page.push_back(CopyJsonChecked(nodes[index], token));
+    bool truncated = false, limited = false;
+    HierarchySize nodesSize(token);
+    try {
+        HierarchyWalk walk(snapshot, root, params.At("parentOccurrencePath"), params.At("depth").AsInt(), token);
+        const auto read = [&](HierarchyRow& row) {
+            try { return walk.Next(row); } catch (const HierarchyLimit&) { limited = true; return false; }
+        };
+        HierarchyRow row;
+        for (std::size_t index = 0; index < offset; ++index) {
+            if (!read(row)) { if (limited) HierarchyBudgetExceeded(); Invalid(); }
+        }
+        bool available = read(row);
+        const auto limit = std::size_t(params.At("limit").AsInt());
+        while (available && page.size() < limit) {
+            HierarchyRow lookahead;
+            const auto more = read(lookahead);
+            auto candidateNext = more ? continuation(offset + page.size() + 1) : Json(nullptr);
+            auto candidateSize = nodesSize;
+            try {
+                candidateSize.Node(row);
+                auto total = headerSize(candidateNext, more || limited, page.size() + 1); total.Add(candidateSize);
+            } catch (const HierarchyLimit&) {
+                if (page.empty()) HierarchyBudgetExceeded();
+                // The previously accepted prefix already has its exact cursor.
+                break;
+            }
+            page.push_back(HierarchyNode(row, token));
+            nodesSize = candidateSize; next = std::move(candidateNext); truncated = more || limited;
+            row = std::move(lookahead); available = more;
+        }
+        truncated = truncated || limited;
+    } catch (const HierarchyLimit&) { if (offset) HierarchyBudgetExceeded(); truncated = true; }
+    try { (void)headerSize(next, truncated, page.size()); } catch (const HierarchyLimit&) { HierarchyBudgetExceeded(); }
+    CheckCancelled(token);
     Json::Object result;
     result.emplace("designId", snapshot.m_designId); result.emplace("sourceRevision", snapshot.m_revision);
-    result.emplace("nodes", std::move(page)); result.emplace("truncated", budget || end < nodes.size()); result.emplace("nextCursor", std::move(next));
-    if (params.Contains("rootModuleName")) result["rootModuleName"] = root;
+    result.emplace("nodes", std::move(page)); result.emplace("truncated", truncated); result.emplace("nextCursor", std::move(next));
+    if (params.Contains("rootModuleName")) result.emplace("rootModuleName", root);
     return result;
 }
 Json ErrorResponse(const Json& id, int code, const char* message, const std::string& symbol = {}) {
@@ -245,7 +441,7 @@ Json Provider::HandleRequest(const Json& request, std::string* encoded) {
             for (const auto& key : keys) requests_.emplace(key, token);
         }
         ModuleProjection projection;
-        auto result = Dispatch(method, params, token, encoded ? &projection : nullptr); CheckCancelled(token);
+        auto result = Dispatch(method, params, id, token, encoded ? &projection : nullptr); CheckCancelled(token);
         // std::map's initializer_list copies const elements, even when a value
         // was spelled std::move. Emplace the large result to avoid an implicit
         // uncancellable full DTO copy at the RPC envelope boundary.
@@ -305,7 +501,7 @@ void Provider::Diagnostic(const std::string& method, const Json& id, const Json&
         sink(Json::Object{{"timestamp", UtcNow()}, {"level", warning ? "warning" : "error"}, {"phase", "provider"}, {"message", message}, {"details", details}}, error);
     } catch (...) { /* A diagnostic sink cannot mask the owned failure. */ }
 }
-Json Provider::Dispatch(const std::string& method, const Json& params, const RequestCancelToken& token, ModuleProjection* projection) {
+Json Provider::Dispatch(const std::string& method, const Json& params, const Json& id, const RequestCancelToken& token, ModuleProjection* projection) {
     CheckCancelled(token);
     if (method == "provider.getCapabilities") {
         Fields(params, {});
@@ -348,7 +544,7 @@ Json Provider::Dispatch(const std::string& method, const Json& params, const Req
     }
     const auto snapshot = catalog_.Acquire(std::uint64_t(params.At("revision").AsInt()));
     if (params.At("designId").AsString() != snapshot->m_designId) throw ProviderError("OBJECT_NOT_FOUND", "Unknown design identity", "Provider::Dispatch");
-    if (method == "design.getHierarchy") return Hierarchy(*snapshot, params, token);
+    if (method == "design.getHierarchy") return Hierarchy(*snapshot, params, id, token);
     if (projection && method == "design.getModuleGraph" && params.At("includeLeafCells").AsBool()) {
         ValidateModuleScope(*snapshot, params); CheckCancelled(token);
         // Pin the exact immutable revision through the full encoding. Only

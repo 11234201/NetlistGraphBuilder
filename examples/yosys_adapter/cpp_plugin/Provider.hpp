@@ -28,7 +28,7 @@ private:
         Json::Object m_scopeOverrides;
     };
     Json HandleRequest(const Json& request, std::string* encoded);
-    Json Dispatch(const std::string& method, const Json& params, const RequestCancelToken& token, ModuleProjection* projection);
+    Json Dispatch(const std::string& method, const Json& params, const Json& id, const RequestCancelToken& token, ModuleProjection* projection);
     void Diagnostic(const std::string& method, const Json& id, const Json& context, const std::string& code, const char* message, std::exception_ptr error, bool warning) noexcept;
 };
 
