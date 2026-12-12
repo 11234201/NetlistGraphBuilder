@@ -420,7 +420,11 @@ export async function browserEvidence({ root, output, url, secret, command, from
     await command("ngb_provider_stop");
     await dialog.locator("[data-snapshot-reload]").click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Live Snapshot Compare"]')?.getAttribute("aria-busy") === "false");
-    assert.match(await dialog.locator("[data-snapshot-status]").innerText(), /failed/i);
+    assert.equal(await dialog.locator("[data-snapshot-status]").innerText(),
+      "Could not load snapshots. Use Reload revisions to retry. See Process Log.");
+    assert.ok(await dialog.locator("[data-snapshot-reload]").isEnabled(), "A disconnected catalogue remains retryable");
+    assert.ok(await dialog.locator("[data-snapshot-compare]").isDisabled(), "Stale catalogue entries cannot start another Compare");
+    for (const side of ["left", "right"]) assert.ok(await dialog.locator(`[data-snapshot-revision="${side}"]`).isDisabled());
     await closeSnapshots(); await settled(["leftSchematicMount", "rightSchematicMount"]);
     assert.deepEqual(await mounts(), disconnectedPrevious, "Real Provider shutdown preserves the valid Compare pair and camera");
     const disconnectedDetails = await logDetails("provider.unreachable", disconnectLogStart);
