@@ -4,7 +4,7 @@ import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { request } from "node:http";
-import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -124,6 +124,9 @@ try {
   assert.ok(stdout.includes("YOSYS_HIERARCHY_REQUIRED") || stdout.includes("YOSYS_PROCESSES_UNSUPPORTED"));
   await command("hierarchy -top adapter_top; proc");
   const readyRows = await command("ngb_provider_start -retain 32 -source-pass proc");
+  const commandLine = await readFile(`/proc/${child.pid}/cmdline`);
+  assert.ok(commandLine.length > 0 && !commandLine.includes(secret), "The live Yosys command line excludes the provider token");
+  evidence.hostCommandLineChecked = true;
   const ready = JSON.parse(readyRows.find(row => row.startsWith("NGB_PROVIDER_READY ")).slice("NGB_PROVIDER_READY ".length));
   assert.equal(ready.host, "127.0.0.1"); url = `http://127.0.0.1:${ready.port}`;
   const caps = await ask("provider.getCapabilities", {}); assert.equal(caps.readOnly, true);

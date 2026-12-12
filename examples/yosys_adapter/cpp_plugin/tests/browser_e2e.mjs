@@ -46,12 +46,19 @@ export async function browserEvidence({ root, output, url, secret, command, from
   const server = spawn(process.execPath, ["tools/serve.mjs", "start", "--no-open", "--no-interactive", "--port", "0",
     "--state-file", stateFile, "--provider", url], { cwd: root, windowsHide: true,
     env: { ...process.env, NGB_PROVIDER_TOKEN: secret, NGB_LOG_DIR: join(directory, "launcher_logs") }, stdio: ["ignore", "pipe", "pipe"] });
-  let serverError = "", browser, page, failure, pair;
+  let browser, page, failure, pair, credentialLeak = false;
+  let stdoutTail = "", stderrTail = "";
   const sanitize = text => String(text).replaceAll(secret, "[redacted]").replaceAll(pair || "\0", "[redacted]");
-  server.stderr.on("data", part => { serverError = (serverError + part).slice(-6000); });
+  server.stderr.on("data", part => {
+    const text = stderrTail + part;
+    credentialLeak ||= text.includes(secret);
+    stderrTail = text.slice(-(secret.length - 1));
+  });
   const started = new Promise((resolve, reject) => {
     let text = "";
     server.stdout.on("data", part => {
+      credentialLeak ||= (stdoutTail + part).includes(secret);
+      stdoutTail = (stdoutTail + part).slice(-(secret.length - 1));
       text += part;
       let end;
       while ((end = text.indexOf("\n")) !== -1) {
@@ -99,6 +106,9 @@ export async function browserEvidence({ root, output, url, secret, command, from
     pair = new URLSearchParams(new URL(ready.pairUrl).hash.slice(1)).get("ngb");
     const stateText = await readFile(stateFile, "utf8"), state = JSON.parse(stateText);
     assert.ok(!stateText.includes(secret));
+    const commandLine = await readFile(`/proc/${server.pid}/cmdline`);
+    assert.ok(commandLine.length > 0 && !commandLine.includes(secret), "The live proxy command line excludes the provider token");
+    evidence.proxyCommandLineChecked = true;
     let serial = 0;
     async function uiCommand(...argv) {
       const id = "cpp-browser:" + ++serial;
@@ -440,7 +450,7 @@ export async function browserEvidence({ root, output, url, secret, command, from
     await finishObserving();
     for (const scope of publishedScopes) assert.ok(hasConsumed(scope), "Published graph retains same-request consumer EOF and exact scope evidence");
     evidence.publishedUiScopes = publishedScopes; evidence.consumer = consumer;
-    assert.deepEqual(pageErrors, []); assert.deepEqual(sourceFiles, []); assert.ok(!serverError.includes(secret));
+    assert.deepEqual(pageErrors, []); assert.deepEqual(sourceFiles, []); assert.ok(!credentialLeak);
     evidence.rpc = rpc; evidence.sourceFileRequests = 0; evidence.status = "passed";
   } catch (error) {
     failure = error; evidence.status = "failed";
@@ -459,7 +469,10 @@ export async function browserEvidence({ root, output, url, secret, command, from
   stopObserving();
   try { await withBrowserTestTimeout(() => fetchObserver?.stop(), 10000, "Provider consumer observation stop"); }
   catch (error) { observer.reportFailure(error, {}, "provider.observer-consumer-stop"); failure ||= error; evidence.status = "failed"; }
-  try { await closeBrowserTestResources({ browser, server }, 10000); }
+  try {
+    await closeBrowserTestResources({ browser, server }, 10000);
+    assert.ok(!credentialLeak, "Proxy output excludes credentials through shutdown");
+  }
   catch (error) { failure = failure ? new AggregateError([failure, error], "Browser acceptance and cleanup failed") : error; evidence.status = "failed"; }
   observer.cancelPending(); await observer.drain();
   if (requestFailedListener) page?.off("requestfailed", requestFailedListener);
