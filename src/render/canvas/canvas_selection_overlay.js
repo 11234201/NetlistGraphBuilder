@@ -51,6 +51,7 @@ export function createCanvasSelectionOverlay(scene, painter, context) {
   return Object.freeze({
     draw,
     getSelection: () => selection,
+    getCounterpart: () => counterpart,
     setSelection(value) { selection = normalizeSelection(value); },
     setHighlights(value) {
       // Domain presentation classes are opaque here. Resolve identifiers once;

@@ -9,7 +9,7 @@ const mappingKinds = new Set(CELL_MAPPING_CHANGES);
 // come from the visible side, so pan, zoom and live gesture styles stay local.
 export function withSchematicExportHighlights(scene, mount) {
   const host = getViewportHost(mount);
-  if (host?.backend === "canvas") return withCanvasHighlights(scene, host.getSelection(), host.getMappingHighlights?.());
+  if (host?.backend === "canvas") return withCanvasHighlights(scene, host);
   const nodes = new Map();
   const nets = new Map();
   const selector = highlightClasses.map(name => "." + name).join(",");
@@ -29,6 +29,54 @@ export function withSchematicExportHighlights(scene, mount) {
       if (nets.has(net)) segments.set(segmentKey(net, edgeId, sharedEdgeIds), readHighlightClasses(item));
     }
   }
+  return withHighlights(scene,
+    attributes => nodes.get(attributes["data-node-id"]),
+    attributes => {
+      const net = attributes["data-net"];
+      const fallback = nets.get(net);
+      if (!fallback) return undefined;
+      const key = segmentKey(net, attributes["data-edge-id"], attributes["data-shared-edge-ids"]);
+      return segments.get(key) ?? fallback;
+    });
+}
+
+function withCanvasHighlights(scene, host) {
+  const selection = indexSelection(host.getSelection());
+  const counterpart = indexSelection(host.getCounterpart?.());
+  const compare = host.getCompareHighlights?.();
+  const mapping = new Map();
+  for (const [id, kind] of host.getMappingHighlights?.() || []) {
+    if (typeof id === "string" && mappingKinds.has(kind)) mapping.set(id, kind);
+  }
+  if (!selection && !counterpart && !compare && !mapping.size) return scene;
+  return withHighlights(scene,
+    attributes => {
+      const id = attributes["data-node-id"];
+      return classesFor(selection?.nodeIds.has(id), counterpart?.nodeIds.has(id),
+        compare?.matchesNode(id), compare?.isUnmatchedNode(id), mapping.get(id));
+    },
+    attributes => {
+      const { "data-net": net, "data-edge-id": edgeId, "data-shared-edge-ids": shared } = attributes;
+      let sharedIds;
+      const selected = spec => spec && (spec.netName === net || spec.edgeIds.has(edgeId) ||
+        (spec.edgeIds.size && shared && (sharedIds ??= JSON.parse(shared)).some(id => spec.edgeIds.has(id))));
+      const matched = compare?.matchesNet(net);
+      return classesFor(selected(selection), selected(counterpart), matched, compare && !matched);
+    });
+}
+
+function indexSelection(value) {
+  const nodeIds = new Set(value?.nodeIds), edgeIds = new Set(value?.edgeIds), netName = value?.netName ?? null;
+  return nodeIds.size || edgeIds.size || netName ? { nodeIds, edgeIds, netName } : null;
+}
+
+function classesFor(selected, counterpart, matched, unmatched, mapping) {
+  // Keep the same canonical order as the SVG class whitelist.
+  return [selected && "is-selected", counterpart && "is-compare-counterpart", matched && "is-compare-match",
+    unmatched && "is-compare-unmatched", mapping && "is-mapping-" + mapping].filter(Boolean).join(" ");
+}
+
+function withHighlights(scene, nodeClasses, edgeClasses) {
   function decorate(primitives, readClasses) {
     return primitives.map(primitive => {
       const attributes = primitive.attributes;
@@ -38,38 +86,8 @@ export function withSchematicExportHighlights(scene, mount) {
     });
   }
   return { ...scene,
-    readNodes: (start, end) => decorate(scene.readNodes(start, end), attributes => nodes.get(attributes["data-node-id"])),
-    readEdges: (start, end) => decorate(scene.readEdges(start, end), attributes => {
-      const net = attributes["data-net"];
-      const fallback = nets.get(net);
-      if (!fallback) return undefined;
-      const key = segmentKey(net, attributes["data-edge-id"], attributes["data-shared-edge-ids"]);
-      return segments.get(key) ?? fallback;
-    })
-  };
-}
-
-function withCanvasHighlights(scene, selection, suppliedMapping) {
-  const nodeIds = new Set(selection?.nodeIds || []);
-  const edgeIds = new Set(selection?.edgeIds || []);
-  const netName = selection?.netName;
-  const mapping = new Map([...suppliedMapping || []].filter(([id, kind]) => typeof id === "string" && mappingKinds.has(kind)));
-  if (!nodeIds.size && !edgeIds.size && !netName && !mapping.size) return scene;
-  const selected = primitive => ({
-    ...primitive, attributes: { ...primitive.attributes, class: primitive.attributes.class + " is-selected" }
-  });
-  return { ...scene,
-    readNodes: (start, end) => scene.readNodes(start, end).map(primitive => {
-      const id = primitive.attributes["data-node-id"], kind = mapping.get(id);
-      if (!kind) return nodeIds.has(id) ? selected(primitive) : primitive;
-      const classes = (nodeIds.has(id) ? "is-selected " : "") + "is-mapping-" + kind;
-      return { ...primitive, attributes: { ...primitive.attributes, class: primitive.attributes.class + " " + classes } };
-    }),
-    readEdges: (start, end) => scene.readEdges(start, end).map(primitive => {
-      const { "data-net": net, "data-edge-id": edgeId, "data-shared-edge-ids": shared } = primitive.attributes;
-      return (netName && net === netName) || edgeIds.has(edgeId) || (shared && JSON.parse(shared).some(id => edgeIds.has(id)))
-        ? selected(primitive) : primitive;
-    })
+    readNodes: (start, end) => decorate(scene.readNodes(start, end), nodeClasses),
+    readEdges: (start, end) => decorate(scene.readEdges(start, end), edgeClasses)
   };
 }
 

@@ -11,6 +11,8 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
   const primitives = createCanvasPrimitivePainter(theme, Path);
   let colors = null;
   const failedItems = new WeakSet();
+  const failedLabelHits = new WeakSet();
+  let wireLabels = new WeakMap();
 
   function drawBackground(context, items) {
     for (const item of items) {
@@ -46,11 +48,31 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
       return;
     }
     try {
-      primitives.paint(context, wire.paintSpec, { wireWidth: wire.strokeWidth, secondaryText: detail === "full",
+      const label = primitives.paint(context, wire.paintSpec, { wireWidth: wire.strokeWidth, secondaryText: detail === "full",
         groupClass: COMPARE_CLASS[compareKind] });
+      if (label) wireLabels.set(wire, label);
+      else if (wire.label) wireLabels.delete(wire);
     } catch (error) {
       warn(wire, error, "wire");
       drawStraightWires(context, [wire], 0, 1, wire.strokeWidth || 1.6, colors.wire);
+    }
+  }
+
+  function hitWireLabel(context, wire, x, y) {
+    const label = wireLabels.get(wire);
+    if (!label || failedItems.has(wire)) return null;
+    try {
+      const { attributes, style } = label;
+      const metrics = measureWireLabel(context, wire.label, style.font);
+      const left = attributes.x - (style.align === "right" ? metrics.width : style.align === "center" ? metrics.width / 2 : 0);
+      if (x < left || x > left + metrics.width || y < attributes.y - metrics.ascent || y > attributes.y + metrics.descent) return null;
+      const netName = attributes["data-wire-hit-net"] ?? wire.selectionNet ?? wire.net;
+      const edgeId = attributes["data-wire-hit-edge-id"] ?? wire.primaryEdgeId ?? wire.logicalEdgeIds[0] ?? wire.id;
+      return netName ? { kind: "wire", wireId: wire.id, netName, edgeId } : null;
+    } catch (error) {
+      // The line and its own hit area remain valid if measuring text fails.
+      warn(wire, error, "wire-label", failedLabelHits);
+      return null;
     }
   }
 
@@ -118,20 +140,36 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
     drawStraightWires(context, wires, 0, wires.length, Math.max(style?.width || 0, 2 / scale), style?.stroke || colors.selected);
   }
 
-  function warn(item, error, primitiveType) {
-    if (failedItems.has(item)) return;
-    failedItems.add(item);
+  function warn(item, error, primitiveType, failures = failedItems) {
+    if (failures.has(item)) return;
+    failures.add(item);
     try { onWarning?.(error, { primitiveType, itemId: item.id }); } catch { /* The owning reporter must not interrupt paint. */ }
   }
 
   function refreshTheme() {
     theme.clear();
     primitives.resetStyles();
+    wireLabels = new WeakMap();
     colors = null;
   }
 
-  return Object.freeze({ drawNode, drawWire, drawOverviewWires, drawNodeHighlight, drawWireHighlight, drawBackground,
+  return Object.freeze({ drawNode, drawWire, hitWireLabel, drawOverviewWires, drawNodeHighlight, drawWireHighlight, drawBackground,
     drawOverviewHighlights, refreshTheme });
+}
+
+function measureWireLabel(context, text, font) {
+  context.save();
+  try {
+    context.font = font;
+    context.textBaseline = "alphabetic";
+    const metrics = context.measureText(text);
+    const ascent = metrics.fontBoundingBoxAscent ?? metrics.actualBoundingBoxAscent;
+    const descent = metrics.fontBoundingBoxDescent ?? metrics.actualBoundingBoxDescent;
+    if (![metrics.width, ascent, descent].every(Number.isFinite) || metrics.width < 0) {
+      throw new RangeError("Invalid Canvas wire label measurement");
+    }
+    return { width: metrics.width, ascent, descent };
+  } finally { context.restore(); }
 }
 
 export function traceWirePoints(context, points) {

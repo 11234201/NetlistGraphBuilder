@@ -30,11 +30,16 @@ export function getSchematicPaintBounds(graph, wires, { getNodePaintBounds, read
   return getScenePresentationBounds(envelope.bounds(PRESENTATION_MARGIN));
 }
 
+export function getWireLabelPaintBox(wire) {
+  if (wire.showLabel === false || !wire.label || !wire.labelPoint) return null;
+  return getWireLabelBox(wire.labelPoint, estimateWireLabelViewportWidth(wire.label), wire.labelAnchor || "start");
+}
+
 export function getWirePaintBounds(wire) {
   const radius = Math.max(6, (wire.appearance?.strokeWidth || 1.6) * 4 / 3 + 0.1);
   const points = wire.paintPoints || wire.points || EMPTY_ITEMS;
-  const visibleLabel = wire.showLabel !== false && wire.label && wire.labelPoint;
-  if (points.length === 2 && !visibleLabel &&
+  const labelBox = getWireLabelPaintBox(wire);
+  if (points.length === 2 && !labelBox &&
       (!wire.junctions || Array.isArray(wire.junctions) && wire.junctions.length === 0) &&
       (!wire.arrowPoints || Array.isArray(wire.arrowPoints) && wire.arrowPoints.length === 0)) {
     const a = points[0], b = points[1];
@@ -56,8 +61,8 @@ export function getWirePaintBounds(wire) {
       right = Math.max(right, pointRight); bottom = Math.max(bottom, pointBottom);
     }
   }
-  if (visibleLabel) {
-    const box = getWireLabelBox(wire.labelPoint, estimateWireLabelViewportWidth(wire.label), wire.labelAnchor || "start");
+  if (labelBox) {
+    const box = labelBox;
     if (!Number.isFinite(box.left) || !Number.isFinite(box.top) || !Number.isFinite(box.right) || !Number.isFinite(box.bottom) ||
         !Number.isFinite(box.right - box.left) || !Number.isFinite(box.bottom - box.top)) invalidBounds();
     left = Math.min(left, box.left); top = Math.min(top, box.top);

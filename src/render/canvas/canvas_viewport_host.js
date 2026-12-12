@@ -3,7 +3,7 @@ import { getSceneSpatialIndex } from "../scene_spatial_index.js";
 import { CELL_MAPPING_CHANGES } from "../../contracts/provider_snapshot.js";
 import { createCanvasDragOverlay } from "./canvas_drag_overlay.js";
 import { clearCanvas, createCanvasRenderer } from "./canvas_renderer.js";
-import { createCanvasScenePainter } from "./canvas_scene_painter.js";
+import { createCanvasScenePainter, getCanvasDetailLevel } from "./canvas_scene_painter.js";
 import { createCanvasSelectionOverlay } from "./canvas_selection_overlay.js";
 import { createCanvasThemeTokens } from "./canvas_theme_tokens.js";
 
@@ -183,6 +183,19 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
     } else scheduleSelection();
   }
 
+  function getCompareHighlights() {
+    if (disposed || !compare) return null;
+    // Lazy export readers must keep this revision without copying the entire diff.
+    const { matchedNodeIds, unmatchedNodeIds, matchedNetNames } = compare;
+    return Object.freeze({
+      matchesNode: id => matchedNodeIds.has(id),
+      isUnmatchedNode: id => unmatchedNodeIds.has(id),
+      matchesNet: name => matchedNetNames.has(name)
+    });
+  }
+
+  const hitWireLabel = (wire, x, y) => painter.hitWireLabel(baseContext, wire, x, y);
+
   function hitTest(clientX, clientY) {
     if (!paintIsCurrent() || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
     const rect = getViewportRect();
@@ -190,7 +203,8 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
     const projection = createViewportProjection(rect, bounds, transform);
     const point = projection.screenToScene(clientX, clientY);
     const tolerance = HIT_SCREEN_PIXELS / Math.max(projection.scale, MIN_HIT_SCALE);
-    return getSceneSpatialIndex(displayScene).hitTestPoint(point.x, point.y, tolerance);
+    const showLabels = detail === "full" && getCanvasDetailLevel(projection.scale) === "full";
+    return getSceneSpatialIndex(displayScene).hitTestPoint(point.x, point.y, tolerance, showLabels ? hitWireLabel : undefined);
   }
 
   function beginNodeDragPreview(nodeId, edgeIds) {
@@ -264,6 +278,7 @@ export function createCanvasViewportHost({ mountElement, viewportElement = mount
 
   return Object.freeze({
     backend: "canvas", mountElement, getViewportRect, getTransform: () => transform, matchesTransform, getSelection: selection.getSelection,
+    getCounterpart: () => disposed ? null : selection.getCounterpart(), getCompareHighlights,
     getMappingHighlights: () => new Map(disposed ? [] : compare?.mappingKinds),
     getContentBounds: () => disposed ? null : bounds, getMountIdentity: () => disposed ? null : mountElement,
     getPresentationElement: () => disposed ? null : mountElement, needsResizeRepaint: () => !disposed,

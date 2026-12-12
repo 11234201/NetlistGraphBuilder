@@ -117,6 +117,33 @@ test("Canvas Compare snapshots mapping roles and rejects unknown paint classes w
   assert.deepEqual(host.getMappingHighlights(),new Map());
 });
 
+test("Canvas export keeps the committed Compare diff and counterpart after a highlight change", () => {
+  const env = browser();
+  const host = createCanvasViewportHost({ ...env, displayScene: displayScene(2) });
+  env.flush();
+  assert.equal(host.getCompareHighlights(), null);
+  const matchedNodeIds = new Set(["u0"]), nodeIds = ["u1"];
+  host.setHighlights({ compare: { matchedNodeIds, unmatchedNodeIds: ["u1"], matchedNetNames: ["net"] },
+    counterpart: { nodeIds, edgeIds: ["e0"] } });
+  const compare = host.getCompareHighlights(), counterpart = host.getCounterpart();
+  matchedNodeIds.clear();
+  nodeIds.pop();
+  host.setHighlights({ compare: null, counterpart: null });
+  env.flush();
+  assert.equal(host.getCompareHighlights(), null);
+  assert.equal(host.getCounterpart().nodeIds.length, 0);
+  assert.deepEqual(counterpart.nodeIds, ["u1"]);
+  assert.throws(() => counterpart.edgeIds.push("e1"), TypeError);
+  assert.equal(compare.matchesNode("u0"), true);
+  assert.equal(compare.isUnmatchedNode("u1"), true);
+  assert.equal(compare.matchesNet("net"), true);
+  assert.equal(compare.matchesNet("other"), false);
+  host.setHighlights({ compare: {}, counterpart: { netName: "other" } });
+  host.dispose();
+  assert.equal(host.getCompareHighlights(), null);
+  assert.equal(host.getCounterpart(), null);
+});
+
 test("Canvas uses SVG coordinates, three DPR-scaled layers, and restores a dragged node's base pixels", () => {
   const env = browser({ dpr: 1.25 });
   const painted = [];

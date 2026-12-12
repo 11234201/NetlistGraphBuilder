@@ -1,3 +1,5 @@
+import { getWireLabelPaintBox } from "./scene_bounds.js";
+
 const CELL_SIZE = 256;
 const PIN_HIT_RADIUS = 8;
 const BUS_TAP = 0, PIN = 1, PORT = 2, NODE = 3, WIRE = 4;
@@ -165,7 +167,8 @@ function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
           const slot = packed ? Math.floor(record / KIND_STRIDE) % base.slotStride : record.slot;
           if (kind === WIRE) {
             const wire = scene.wireItems[index], points = wire.points, start = points[slot - 1], end = points[slot];
-            if (slot === 1 && wire.paintBounds && boxBoundsOverlap(wire.paintBounds, box) ||
+            const paint = slot === 1 && wirePaintBounds(wire);
+            if (paint && boxBoundsOverlap(paint, box) ||
                 segmentBoundsOverlap(start, end, box) && segmentIntersectsBox(start, end, box)) wires.add(index);
           } else if (nodeBoundsOverlap(scene.nodes[index], kind, slot, box)) nodes.add(index);
         }
@@ -174,13 +177,13 @@ function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
     return { nodeIndexes: [...nodes].sort(numeric), wireIndexes: [...wires].sort(numeric) };
   }
 
-  function hitTestPoint(x, y, tolerance = 0) {
+  function hitTestPoint(x, y, tolerance = 0, hitWireLabel) {
     const radius = Math.max(0, tolerance);
     const box = pointBox(x, y, radius);
     if (!validBox(box)) return null;
     // Bus leads use node geometry priority even when their semantic hit is a wire.
     const best = findHit(NODE_GEOMETRY) || findHit(WIRE_GEOMETRY);
-    return best ? semanticHit(scene, HIT_KIND[best.kind], best.slot, best.index) : null;
+    return best?.labelHit || (best ? semanticHit(scene, HIT_KIND[best.kind], best.slot, best.index) : null);
 
     function findHit(category) {
       let best = null;
@@ -195,7 +198,18 @@ function makeSceneIndex(scene, geometry, positions, updatedBucketCount) {
           const slot = packed ? Math.floor(record / KIND_STRIDE) % base.slotStride : record.slot;
           let distance = 0;
           if (kind === WIRE) {
-            const points = scene.wireItems[index].points, start = points[slot - 1], end = points[slot];
+            const wire = scene.wireItems[index];
+            // The first segment's indexed paint bounds include the label. Only
+            // a click inside its conservative text box needs a font measurement.
+            if (slot === 1 && hitWireLabel && (!best?.labelHit || index > best.index)) {
+              const label = getWireLabelPaintBox(wire);
+              if (label && x >= label.left && x <= label.right && y >= label.top && y <= label.bottom) {
+                const labelHit = hitWireLabel(wire, x, y);
+                if (labelHit) best = { index, priority, labelHit };
+              }
+            }
+            if (best?.labelHit) continue;
+            const points = wire.points, start = points[slot - 1], end = points[slot];
             if (!segmentBoundsOverlap(start, end, box)) continue;
             distance = distanceToSegment(x, y, start, end);
             if (distance > radius) continue;
@@ -258,10 +272,17 @@ function visitNodeRecords(node, index, visit) {
   }
 }
 
+// Legacy scenes without committed paint bounds can still display wire labels.
+function wirePaintBounds(wire) {
+  if (wire.paintBounds) return wire.paintBounds;
+  const box = getWireLabelPaintBox(wire);
+  return box && { x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top };
+}
+
 function visitWireRecords(wire, index, visit) {
   for (let slot = 1; slot < wire.points.length; slot++) {
     const start = wire.points[slot - 1], end = wire.points[slot];
-    const paint = slot === 1 ? wire.paintBounds : null;
+    const paint = slot === 1 ? wirePaintBounds(wire) : null;
     visit(index, WIRE, slot, Math.min(start.x, end.x, paint?.x ?? Infinity), Math.max(start.x, end.x, paint ? paint.x + paint.width : -Infinity),
       Math.min(start.y, end.y, paint?.y ?? Infinity), Math.max(start.y, end.y, paint ? paint.y + paint.height : -Infinity));
   }
@@ -304,7 +325,7 @@ function sameNodeGeometry(left, right) {
 }
 
 function sameWireGeometry(left, right) {
-  return samePaintBounds(left.paintBounds, right.paintBounds) && sameList(left.points, right.points, samePoint);
+  return samePaintBounds(wirePaintBounds(left), wirePaintBounds(right)) && sameList(left.points, right.points, samePoint);
 }
 
 function samePaintBounds(left, right) { return left === right || Boolean(left && right && sameBox(left, right)); }

@@ -16,6 +16,7 @@ export function createCanvasPrimitivePainter(theme, Path = globalThis.Path2D) {
     if (root?.type !== "element") throw new TypeError("Missing Canvas render primitive");
     const rootClass = combineClasses(root.attributes?.class, options.groupClass);
     const wireWidth = options.wireWidth;
+    let wireLabel;
 
     function visit(primitive, parentClass) {
       const { tag, attributes = {}, children = [] } = primitive;
@@ -32,11 +33,14 @@ export function createCanvasPrimitivePainter(theme, Path = globalThis.Path2D) {
       if (!options.groupClass && role === "base" && attributes.class === "node-selection-outline") return;
       const style = readStyle(primitive, parentClass, wireWidth, role, options.groupClass);
       if (!style.visible) return;
-      if (tag === "text") paintText(context, attributes, children, style, lowDetail && PORT_LABEL_WITH_BADGE.test(attributes.class) ? 6 : 0);
-      else paintShape(context, readPath(primitive), style, role === "outline");
+      if (tag === "text") {
+        paintText(context, attributes, children, style, lowDetail && PORT_LABEL_WITH_BADGE.test(attributes.class) ? 6 : 0);
+        if (attributes.class === "wire-label") wireLabel = { attributes, style };
+      } else paintShape(context, readPath(primitive), style, role === "outline");
     }
 
     visit(root, rootClass);
+    return wireLabel;
   }
 
   function readStyle(primitive, parentClass, wireWidth, role, groupClass) {
