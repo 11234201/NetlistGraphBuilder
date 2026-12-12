@@ -125,17 +125,25 @@ struct BitName {
     bool m_isVector;
 };
 
-// Segmenting a wire can repeat a long identity many times. Limit the expanded
-// alias DTO before constructing each record/group; work visits alone cannot
-// bound that text amplification. Other module fields still pass Catalog's
-// complete-module JSON budget validation before publication.
-class AliasOutputBudget {
+// Both fanout connections and segmented aliases can repeat a long identity
+// many times. Charge their combined expanded DTO before constructing each
+// record/group; work visits alone cannot bound that text amplification. Other
+// module fields still pass Catalog's complete-module validation before publish.
+class ExpandedOutputBudget {
 public:
-    void Record(const std::string& name) {
-        if (recordCount_++) Reserve(0, 0, 1); // assigns array separator.
+    void Connection(const std::string& cellId, const std::string& pinId) {
+        alias_ = false;
+        if (connectionCount_++) Reserve(0, 0, 1); // connections array separator.
+        ObjectFields({"cellId", "pinId", "signal"});
+        String(cellId); String(pinId);
+    }
+    void Alias(const std::string& name) {
+        alias_ = true;
+        if (aliasCount_++) Reserve(0, 0, 1); // assigns array separator.
         ObjectFields({"canonicalId", "displayName", "escaped", "lhs", "rhs"});
         NamedIdentity(name);
     }
+    void Null() { Reserve(1, 0, 4); }
     void Reference(const std::string& name, bool vector, std::int64_t left = 0, std::int64_t right = 0) {
         ObjectFields({"canonicalId", "displayName", "escaped", "kind", "signalSpan"});
         NamedIdentity(name); String("reference");
@@ -151,10 +159,14 @@ public:
         ObjectFields({"kind", "items"}); String("concat"); Reserve(1, 0, 2 + (count ? count - 1 : 0));
     }
 private:
-    // Exact JSON costs of the assigns array and its contents, not a smaller
-    // private limit. If this subset exceeds a limit, full Module Dump must too.
-    std::size_t values_ = 1, text_ = 0, bytes_ = 2, recordCount_ = 0;
-    [[noreturn]] static void Fail() { throw ExtractionError("YOSYS_EXTRACTION_BUDGET", "Expanded alias output exceeds JSON budgets"); }
+    // Exact costs of both arrays and their contents, not a smaller private
+    // limit. If this subset exceeds a limit, full Module Dump must too.
+    std::size_t values_ = 2, text_ = 0, bytes_ = 4, connectionCount_ = 0, aliasCount_ = 0;
+    bool alias_ = false;
+    [[noreturn]] void Fail() const {
+        throw ExtractionError("YOSYS_EXTRACTION_BUDGET", alias_ ? "Expanded alias output exceeds JSON budgets" :
+            "Expanded connection output exceeds JSON budgets");
+    }
     void Reserve(std::size_t values, std::size_t text, std::size_t bytes) {
         if (values > Json::MaxValues - values_ || text > Json::MaxText - text_ || bytes > Json::MaxBytes - bytes_) Fail();
         values_ += values; text_ += text; bytes_ += bytes;
@@ -262,6 +274,7 @@ public:
             Array pins;
             for (const auto& pinEntry : pinIds) {
                 budget_.Spend();
+                outputBudget_.Connection(entry.first, pinEntry.first);
                 auto pinId = pinEntry.second;
                 auto formal = target ? target->wire(pinId) : nullptr;
                 auto pin = Identity(pinEntry.first);
@@ -279,7 +292,9 @@ public:
                 pin.emplace("direction", direction);
                 pin.emplace("range", range);
                 pins.emplace_back(std::move(pin));
-                connections.emplace_back(Object{{"cellId", entry.first}, {"pinId", pinEntry.first}, {"signal", Signal(signal)}});
+                auto connection = Object{{"cellId", entry.first}, {"pinId", pinEntry.first}};
+                connection.emplace("signal", Signal(signal));
+                connections.emplace_back(std::move(connection));
             }
             item.emplace("pins", std::move(pins));
             cells.emplace_back(std::move(item));
@@ -310,13 +325,13 @@ public:
                     // non-identity lanes. A mixed full-wire x=x segment would
                     // otherwise create an artificial driver and alias cycle.
                     const auto aliasName = "$alias$" + std::to_string(assigns.size());
-                    aliasBudget_.Record(aliasName);
-                    aliasBudget_.Reference(entry.first, !range.IsNull(), indexAt(offset - 1), indexAt(start));
+                    outputBudget_.Alias(aliasName);
+                    outputBudget_.Reference(entry.first, !range.IsNull(), indexAt(offset - 1), indexAt(start));
                     const auto selected = range.IsNull() ? Json(nullptr) : Json(Object{{"signalId", entry.first},
                         {"left", indexAt(offset - 1)}, {"right", indexAt(start)}});
                     auto item = Identity(aliasName);
                     item.emplace("lhs", Reference(entry.first, selected));
-                    item.emplace("rhs", Signal(source.extract(start, offset - start), &aliasBudget_));
+                    item.emplace("rhs", Signal(source.extract(start, offset - start)));
                     assigns.emplace_back(std::move(item));
                     start = -1;
                 }
@@ -336,8 +351,8 @@ public:
     }
 
 private:
-    Json Signal(const RTLIL::SigSpec& source, AliasOutputBudget* aliasBudget = nullptr) {
-        if (source.empty()) return nullptr;
+    Json Signal(const RTLIL::SigSpec& source) {
+        if (source.empty()) { outputBudget_.Null(); return nullptr; }
         if (source.size() > MaxWidth)
             throw ExtractionError("YOSYS_VECTOR_BUDGET", "RTLIL connection width exceeds the Provider budget");
         budget_.Spend(static_cast<std::size_t>(source.size()) + 1);
@@ -351,7 +366,7 @@ private:
                 std::string bits;
                 do { bits += StateCharacter(signal[position].data); --position; }
                 while (position >= 0 && signal[position].wire == nullptr);
-                if (aliasBudget) aliasBudget->Constant(bits.size());
+                outputBudget_.Constant(bits.size());
                 groups.emplace_back(Object{{"kind", "constant"}, {"bits", std::move(bits)}});
                 continue;
             }
@@ -373,15 +388,17 @@ private:
                 --position;
             }
             const auto name = std::string(first->second.m_name);
-            if (aliasBudget) aliasBudget->Reference(name, first->second.m_isVector, left, right);
+            outputBudget_.Reference(name, first->second.m_isVector, left, right);
             Json selected = first->second.m_isVector ? Json(Object{{"signalId", name}, {"left", left}, {"right", right}}) : Json(nullptr);
             groups.emplace_back(Reference(name, selected));
         }
-        if (groups.size() == 1) return groups.front();
+        if (groups.size() == 1) return std::move(groups.front());
         if (groups.size() > 4096)
             throw ExtractionError("YOSYS_CONCAT_BUDGET", "RTLIL concatenation exceeds the Provider budget");
-        if (aliasBudget) aliasBudget->Concat(groups.size());
-        return Object{{"kind", "concat"}, {"items", std::move(groups)}};
+        outputBudget_.Concat(groups.size());
+        Object concat{{"kind", "concat"}};
+        concat.emplace("items", std::move(groups));
+        return concat;
     }
 
     RTLIL::Module* module_;
@@ -390,7 +407,7 @@ private:
     SigMap sigmap_;
     std::map<std::string, RTLIL::Wire*> wires_;
     std::map<RTLIL::SigBit, BitName> bitNames_;
-    AliasOutputBudget aliasBudget_;
+    ExpandedOutputBudget outputBudget_;
 };
 
 } // namespace
