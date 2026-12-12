@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 // Independent expected results. Overrides replace only the policy argument in a
 // fresh test context. With no override the browser loads unmodified product code.
-export const expectedProductPolicy = "A";
+export const expectedProductPolicy = "B";
 export const policies = {
   A: { includeScopedViews: false, nodeLimit: 2000, segmentLimit: 15000 },
   B: { includeScopedViews: true, nodeLimit: 2000, segmentLimit: 15000 },

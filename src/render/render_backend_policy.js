@@ -1,6 +1,6 @@
 export const RENDERER_PREFERENCES = Object.freeze(["auto", "svg", "canvas"]);
 
-const autoPolicy = Object.freeze({ includeScopedViews: false, nodeLimit: 2000, segmentLimit: 15000 });
+const autoPolicy = Object.freeze({ includeScopedViews: true, nodeLimit: 2000, segmentLimit: 15000 });
 const scopedViews = new Set(["focused", "cross-hierarchy-path", "provider-path"]);
 
 export function resolveRenderBackend(graph, preference = "auto", canvasSupported = true) {
