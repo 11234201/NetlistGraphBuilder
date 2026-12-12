@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createProcessLog } from "../../src/app/processLog.js";
 import { createWorkspacePresentation } from "../../src/app/workspace_presentation.js";
 import { createWorkspaceRenderController } from "../../src/app/workspace_render_controller.js";
 import { createRenderGeneration } from "../../src/render/renderGeneration.js";
@@ -74,6 +75,65 @@ function compareSides() {
     const target = dom.createMount();
     target.innerHTML = "<svg></svg>";
     return { side, target, workspace, viewportData: camera, context: { unitId: "top", sessionId: "compare:" + side } };
+  });
+}
+
+for (const outcome of ["failed", "cancelled", "replaced", "new revision"]) {
+  test(`SVG fallback refresh after Compare context loss scopes its diagnostic when ${outcome}`, async () => {
+    const side = compareSides()[1], { target } = side;
+    const context = { ...side.context, documentId: "doc:right", documentRevision: 7, jobId: "job:2" };
+    side.context = context;
+    const current = { ...context }, log = createProcessLog(), originals = [];
+    const failure = new Error("Cannot refresh highlights", { cause: new Error("Cannot read selection") });
+    let callbacks, installed, refreshes = 0;
+    const presentation = createWorkspacePresentation({ readPreference: () => "canvas",
+      readViewportData: () => ({ ...camera, isDisplayed: true, context: current }),
+      createCanvasHost(options) {
+        callbacks = options;
+        options.onPaintComplete();
+        return { backend: "canvas", dispose() {} };
+      },
+      logProcess(level, phase, message, details) {
+        originals.push(details.error);
+        log.append({ level, phase, message, details });
+        throw new Error("Log sink unavailable");
+      },
+      onBackendReplacement(mount) {
+        refreshes++;
+        installed = mount.firstElementChild;
+        if (outcome === "failed") throw failure;
+        if (outcome === "cancelled") throw new DOMException("Refresh cancelled", "AbortError");
+        if (outcome === "replaced") target.innerHTML = "<svg></svg>";
+        if (outcome === "new revision") current.documentRevision++;
+        return Promise.reject(failure);
+      }
+    });
+    const candidate = await presentation.stage([side], () => true, undefined, { context: { requestId: "render:8" } });
+    assert.equal(candidate.install(), true);
+    const loss = new Error("Graphics context lost");
+    callbacks.onContextLost(loss);
+    callbacks.onError(new Error("Duplicate failure"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(refreshes, 1);
+    assert.equal(installed.localName, "svg");
+    assert.equal(presentation.backend(target), "svg");
+    assert.equal(log.size, outcome === "failed" ? 2 : 1);
+    const entries = log.entries();
+    assert.deepEqual(log.toJsonLines().split("\n").map(JSON.parse), entries);
+    assert.equal(entries[0].details.code, "render.canvas-context-lost");
+    assert.equal(originals[0], loss);
+    if (outcome !== "failed") return;
+    assert.equal(target.firstElementChild, installed);
+    assert.ok(presentation.isMounted(target, workspace.graph));
+    assert.equal(originals[1], failure);
+    const { level, phase, details } = entries[1];
+    assert.equal(level, "warning");
+    assert.equal(phase, "render");
+    for (const [key, value] of Object.entries({ ...context, requestId: "render:8", view: "compare", side: "right",
+      operation: "render.canvas", code: "render.canvas-fallback-refresh-failed", provider: workspace.graph.layoutProvider,
+      moduleName: "root", viewMode: "whole", fallbackBackend: "svg", recovery: "svg-mounted" })) assert.equal(details[key], value, key);
+    assert.match(details.error.stack, /Cannot refresh highlights/);
+    assert.equal(details.error.cause.message, failure.cause.message);
   });
 }
 

@@ -1,5 +1,7 @@
 import { getViewportHost } from "../ui/viewport_host.js";
+import { readErrorField } from "../foundation/log_details.js";
 import { sameViewportFrames } from "../foundation/viewport_frame.js";
+import { writeProcessLogSafely } from "./processLog.js";
 import { createWorkspaceCanvasBackend } from "./workspace_canvas_backend.js";
 import { prepareSvgWorkspace, prepareWorkspaceCandidate } from "./workspace_candidate_render.js";
 import { prepareWorkspaceViewport } from "./workspace_viewport.js";
@@ -129,19 +131,32 @@ export function createWorkspacePresentation({ createCanvasHost, readPreference, 
       const { transform, context: mountedContext } = side.viewportData || readViewportData(target);
       // Reusing a live camera must never lend its identity to a candidate.
       const context = side.context ? { ...(side.side && { view: "compare", side: side.side }), ...side.context } : mountedContext;
+      const renderContext = { ...options.context, ...context };
+      function isMountCurrent() {
+        const current = readViewportData(target);
+        return target.isConnected && current.isDisplayed && ["documentId", "documentRevision", "sessionId", "unitId"]
+          .every(key => current.context[key] === context[key]);
+      }
       const camera = prepareViewport(target, workspace, side);
       const fallback = async (_workspace, stillMounted) => {
         const presentation = await prepareWorkspaceCandidate([side], stillMounted, undefined, { prepare: prepareSvg });
-        if (presentation?.install()) onBackendReplacement(target);
+        if (!presentation?.install()) return;
+        // The SVG now owns the mount. The released Canvas can no longer
+        // distinguish a failed refresh from a stale callback.
+        const svg = target.firstElementChild;
+        try { await onBackendReplacement(target); }
+        catch (error) {
+          if (readErrorField(error, "name") === "AbortError" || target.firstElementChild !== svg || !isMountCurrent()) return;
+          writeProcessLogSafely(logProcess, "warning", "render", "SVG fallback mounted, but refreshing the view failed", {
+            ...renderContext, operation: "render.canvas", code: "render.canvas-fallback-refresh-failed",
+            provider: workspace.graph.layoutProvider, moduleName: workspace.graph.moduleName,
+            viewMode: workspace.graph.view?.mode || "whole", fallbackBackend: "svg", recovery: "svg-mounted", error
+          });
+        }
       };
       const prepared = await canvas.prepare(target, workspace, { ...options, ...render, isCurrent, fallback,
-        viewportRect: side.viewportRect,
-        isMountCurrent() {
-          const current = readViewportData(target);
-          return target.isConnected && current.isDisplayed && ["documentId", "documentRevision", "sessionId", "unitId"]
-            .every(key => current.context[key] === context[key]);
-        },
-        transform: camera?.viewport || side.transform || transform, context: { ...options.context, ...context } });
+        viewportRect: side.viewportRect, isMountCurrent,
+        transform: camera?.viewport || side.transform || transform, context: renderContext });
       if (!prepared) return isCurrent() ? transactional(await prepareSvg(side, isCurrent, render, camera)) : null;
       const previous = committed.get(target);
       let restoreMetadata;
