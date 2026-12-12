@@ -107,6 +107,9 @@ return counts or the exact port declaration, without exporting a graph or RTL.
 `owner_client.tcl` provides one nonblocking, bounded JSON reader with request-ID
 dispatch for the [original QA helpers](qa_scenario/README.md), so pass progress,
 terminal replies and asynchronous selection receipts cannot consume one another.
+Each request fits on one UTF-8 line of at most 16 KiB including the final LF.
+The reader discards an oversized line through its next LF and reports one
+failure. The client reserves one extra slot for shutdown at capacity.
 
 Source `tools/eda/ngb.tcl`, then `selection_bridge.tcl`, and attach the managed GUI
 state to the provider's writable owner pipe:
@@ -144,8 +147,11 @@ interval separately as `requestedSignalSpan`; it does not invent a bit-object co
 - Module-local cone/path traces are supported. Requested cross-hierarchy traces
   return explicit hierarchy/blackbox boundaries; this example does not pretend
   to implement an in-process cross-design engine.
-  `yosys_trace_projection.py` retains only selected connections, explicit signal
-  roots and their alias dependencies, plus the complete declared interface.
+  Cone traversal starts both directions at the original roots and reserves their
+  slots before admitting neighbors. `yosys_trace_projection.py` keeps the full
+  declared interface and follows aliases that overlap selected signal intervals.
+  A path retains the connected portions of its endpoints, so an unmatched
+  alternative in a multi-endpoint request cannot pull in a separate branch.
   It preserves real drivers, constants and missing-driver facts without carrying
   unrelated internal aliases into the ROI. Zero-cell wire paths require a real
   shared RTLIL bit and valid endpoint direction; equal constant values are not

@@ -5,6 +5,7 @@ import collections
 import datetime
 import hmac
 import http.server
+import itertools
 import json
 import os
 import queue
@@ -274,6 +275,13 @@ class Provider:
                             if direction in ("input", "inout"):
                                 loads.setdefault(bit, set()).add(key)
             visits = [0]
+            def projection_checkpoint(cost=1):
+                if cancelled.is_set():
+                    raise ProviderError("CANCELLED", "Trace request cancelled")
+                visits[0] += cost
+                if visits[0] > MAX_TRACE_VISITS:
+                    raise ProviderError("BUDGET_EXCEEDED", "Trace connectivity work budget exceeded")
+
             def neighbors(key, downstream):
                 result = set()
                 for pin, bits in cells[key].get("connections", {}).items():
@@ -282,28 +290,30 @@ class Provider:
                         continue
                     for bit in bits:
                         candidates = (loads if downstream else drivers).get(bit, ())
-                        visits[0] += len(candidates)
-                        if visits[0] > MAX_TRACE_VISITS:
-                            raise ProviderError("BUDGET_EXCEEDED", "Trace connectivity work budget exceeded")
+                        projection_checkpoint(len(candidates))
                         result.update(candidates)
                 return result
 
-            def signal_bits(ref):
+            def signal_lanes(ref):
                 key = ref["canonicalId"]
                 wire = raw.get("ports", {}).get(key) if ref["kind"] == "port" else raw.get("netnames", {}).get(key) or raw.get("ports", {}).get(key)
                 if not wire:
                     raise ProviderError("OBJECT_NOT_FOUND", "Trace root was not found")
                 bits = wire["bits"]
+                bounds = packed_range(wire)
+                start, stop = 0, len(bits)
                 chosen = ref.get("signalSpan")
                 if chosen:
-                    bounds = packed_range(wire)
                     left, right = chosen.get("left"), chosen.get("right")
                     if (not bounds or chosen.get("signalId") != key or type(left) is not int or type(right) is not int or
                         min(left, right) < min(bounds.values()) or max(left, right) > max(bounds.values())):
                         raise ProviderError("OBJECT_NOT_FOUND", "Trace signal span is not present")
-                    bits = [bit for position, bit in enumerate(bits) if
-                            min(left, right) <= bounds["lsb"] + (position if bounds["msb"] >= bounds["lsb"] else -position) <= max(left, right)]
-                return bits
+                    start, last = sorted((abs(left - bounds["lsb"]), abs(right - bounds["lsb"])))
+                    stop = last + 1
+                step = -1 if bounds and bounds["msb"] < bounds["lsb"] else 1
+                for position in range(start, stop):
+                    projection_checkpoint()
+                    yield bits[position], bounds["lsb"] + step * position if bounds else None
 
             def roots(refs, role="both"):
                 result = set()
@@ -323,13 +333,18 @@ class Provider:
                     else:
                         if ref["kind"] not in ("net", "port"):
                             raise ProviderError("OBJECT_NOT_FOUND", "Unsupported trace root kind")
-                        for bit in signal_bits(ref):
+                        for bit, _ in signal_lanes(ref):
                             if role in ("both", "end"):
+                                projection_checkpoint(len(drivers.get(bit, ())))
                                 result.update(drivers.get(bit, ()))
                             if role in ("both", "start"):
+                                projection_checkpoint(len(loads.get(bit, ())))
                                 result.update(loads.get(bit, ()))
                 return result
 
+            cell_budget = budget - len(raw.get("ports", {}))
+            if cell_budget < 0:
+                raise ProviderError("BUDGET_EXCEEDED", "Trace budget cannot include the module interface")
             selected, truncated = set(), False
             if params["queryKind"] == "path":
                 starts, ends = roots(params["starts"], "start"), roots(params["ends"], "end")
@@ -348,68 +363,80 @@ class Provider:
                                 break
                             previous[next_key] = current
                             queue.append(next_key)
+                path_end = found
                 while found is not None:
+                    path_start = found
                     selected.add(found)
                     found = previous[found]
                 truncated |= bool(queue and not selected)
             else:
                 role = "end" if params["faninDepth"] > 0 and not params["fanoutDepth"] else "start" if params["fanoutDepth"] > 0 and not params["faninDepth"] else "both"
-                selected = roots(params["roots"], role)
+                seeds = roots(params["roots"], role)
+                # Ports count toward the response limit. Reserve space for
+                # roots before admitting neighbors in either direction.
+                selected = set(sorted(seeds)[:cell_budget])
+                truncated = len(selected) < len(seeds)
+                origin = set(selected)
                 for downstream, depth in ((False, params["faninDepth"]), (True, params["fanoutDepth"])):
                     if type(depth) is not int or not 0 <= depth <= 64:
                         raise ValueError("Invalid trace depth budget")
-                    frontier = set(selected)
-                    visited = set(selected)
+                    frontier = set(origin)
+                    visited = set(origin)
                     for _ in range(depth):
                         if cancelled.is_set():
                             raise ProviderError("CANCELLED", "Trace request cancelled")
                         candidates = {item for key in frontier for item in neighbors(key, downstream)} - visited
-                        room = max(0, budget - len(selected))
-                        accepted = set(sorted(candidates)[:room])
-                        truncated |= len(accepted) < len(candidates)
-                        selected.update(accepted); visited.update(accepted); frontier = accepted
+                        fresh = candidates - selected
+                        accepted = set(sorted(fresh)[:cell_budget - len(selected)])
+                        truncated |= len(accepted) < len(fresh)
+                        selected.update(accepted)
+                        # A cell reached in both directions occupies one slot.
+                        frontier = candidates & selected
+                        visited.update(frontier)
                         if not frontier:
                             break
             dto = module_dto(snapshot, module_name, occurrence)
             if "rootModuleName" in params:
                 dto["rootModuleName"] = params["rootModuleName"]
-            port_budget = len(dto["ports"])
-            if port_budget > budget:
-                raise ProviderError("BUDGET_EXCEEDED", "Trace budget cannot include the module interface")
-            if len(selected) + port_budget > budget:
-                selected = set(sorted(selected)[:budget - port_budget]); truncated = True
-            def projection_checkpoint():
-                if cancelled.is_set():
-                    raise ProviderError("CANCELLED", "Trace request cancelled")
-                visits[0] += 1
-                if visits[0] > MAX_TRACE_VISITS:
-                    raise ProviderError("BUDGET_EXCEEDED", "Trace connectivity work budget exceeded")
+            if len(selected) > cell_budget:
+                selected = set(sorted(selected)[:cell_budget]); truncated = True
 
-            def direct_wire_path():
-                start_bits = set()
-                for refs, is_start in ((params["starts"], True), (params["ends"], False)):
-                    for ref in refs:
-                        if ref["kind"] not in ("net", "port"):
-                            continue
-                        if ref["kind"] == "port":
-                            direction = raw["ports"][ref["canonicalId"]]["direction"]
-                            if direction != ("input" if is_start else "output"):
-                                continue
-                        for bit in signal_bits(ref):
-                            projection_checkpoint()
-                            # Equal literal values on independent nets do not
-                            # establish a physical connection.
-                            if type(bit) is int:
-                                if is_start:
-                                    start_bits.add(bit)
-                                elif bit in start_bits:
-                                    return True
-                return False
+            def matched_roots(refs, matches):
+                # Emit only connected runs, in the declaration's original
+                # direction. A scalar retains its exact unqualified identity.
+                for ref in refs:
+                    if ref["kind"] not in ("port", "net"):
+                        continue
+                    right = None
+                    for bit, index in itertools.chain(signal_lanes(ref), [(None, None)]):
+                        if type(bit) is int and matches(bit):
+                            if index is None:
+                                yield ref
+                                break
+                            if right is None:
+                                right = index
+                            left = index
+                        elif right is not None:
+                            yield dict(ref, signalSpan=dict(signalId=ref["canonicalId"], left=left, right=right))
+                            right = None
 
-            # Empty searches cannot use arbitrary aliases as path evidence.
-            # A real zero-cell wire path still retains its endpoint aliases.
-            signal_roots = params["roots"] if params["queryKind"] == "cone" else (
-                params["starts"] + params["ends"] if selected or direct_wire_path() else [])
+            def path_roots():
+                if selected:
+                    yield from matched_roots(params["starts"], lambda bit: path_start in loads.get(bit, ()))
+                    yield from matched_roots(params["ends"], lambda bit: path_end in drivers.get(bit, ()))
+                    return
+                # Zero-cell paths need a shared physical bit. Equal constants
+                # and unrelated alternative endpoints cannot prove a path.
+                def wires(refs, direction):
+                    return [ref for ref in refs if ref["kind"] == "net" or (
+                        ref["kind"] == "port" and raw["ports"][ref["canonicalId"]]["direction"] == direction)]
+                starts, ends = wires(params["starts"], "input"), wires(params["ends"], "output")
+                shared = {bit for ref in starts for bit, _ in signal_lanes(ref) if type(bit) is int}
+                shared.intersection_update(bit for ref in ends for bit, _ in signal_lanes(ref))
+                if shared:
+                    yield from matched_roots(starts + ends, shared.__contains__)
+
+            signal_roots = params["roots"] if params["queryKind"] == "cone" else path_roots()
             dto = project_trace_module(dto, selected, signal_roots, projection_checkpoint)
             boundaries = [dict(objectRef=object_ref(item["canonicalId"], "cell", module_name, occurrence),
                                reason="blackbox" if item.get("blackbox") else "unsupported")
@@ -421,10 +448,14 @@ class Provider:
                           boundaries=boundaries, truncated=truncated)
             if "rootModuleName" in params:
                 result["rootModuleName"] = params["rootModuleName"]
-            return result
         finally:
             with self.request_lock:
                 self.requests.pop(request_id, None)
+        # Close the cancellation window before publishing a successful DTO.
+        # An original failure still propagates unchanged through the finally.
+        if cancelled.is_set():
+            raise ProviderError("CANCELLED", "Trace request cancelled")
+        return result
 
     def select(self, module, key, provenance=None, gui=False):
         with self.lock:
@@ -794,16 +825,28 @@ def main():
                     error = ProviderError("CANCELLED", "Owner operation cancelled by shutdown")
                 failed(ticket, error, command)
     def control():
+        line_budget = 16 * 1024  # UTF-8 bytes including the terminating LF
+        discarding = False
+        stream = None
         try:
+            # A SIGTERM can end the interpreter during a blocking read on this
+            # daemon thread. Do not retain the standard stream's buffer lock.
+            stream = os.fdopen(sys.stdin.fileno(), "rb", closefd=False)
             while not stopping.is_set():
-                line = sys.stdin.readline(16385)
+                line = stream.readline(line_budget + 1)
                 if not line:
                     break
+                complete = line.endswith(b"\n")
+                if discarding:
+                    # The remainder of a rejected record is never another command.
+                    discarding = not complete
+                    continue
                 ticket = None
                 try:
-                    if len(line) > 16384 or not line.endswith("\n"):
+                    if len(line) > line_budget or not complete:
+                        discarding = not complete
                         raise ValueError("Owner control message exceeds budget or is incomplete")
-                    command = json.loads(line)
+                    command = json.loads(line.decode("utf8"))
                     if not isinstance(command, dict):
                         raise ValueError("Owner control message must be an object")
                     ticket = command.get("id")
@@ -818,8 +861,12 @@ def main():
                         raise ProviderError("PROVIDER_BUSY", "Owner control capacity reached") from error
                 except Exception as error:
                     failed(ticket, error)
+        except OSError as error:
+            failed(None, error)
         finally:
             stop()
+            if stream is not None:
+                stream.close()
     threading.Thread(target=work, daemon=True).start()
     threading.Thread(target=control, daemon=True).start()
     signal.signal(signal.SIGTERM, stop)

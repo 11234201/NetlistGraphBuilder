@@ -105,13 +105,17 @@ puts PASSED
         start = time.monotonic()
         result = self.run_tcl(r'''
 qa_init $::env(NGB_QA_YOSYS) $::env(NGB_QA_BINARY)
-set providerPids [pid $::qa_provider_chan]
+set channel $::qa_provider_chan
+set providerPids [pid $channel]
+set ::yosys_ngb_owner::maxPending 1
 set job [qa_stage5_busy_test]
 qa_wait_owner $job started
+if {![catch {qa_stage5_trace_delay 0} message options] || [dict get $options -errorcode] ne {NGB PROVIDER_BUSY}} {error "Owner capacity was not enforced"}
 set state $::qa_state_file
 set started [clock milliseconds]
 qa_cleanup
 if {[clock milliseconds] - $started > 3000 || [file exists $state]} {error "Busy shutdown exceeded its budget"}
+if {[::yosys_ngb_owner::Managed $channel] || [dict size $::yosys_ngb_owner::requests]} {error "Pending owner requests leaked"}
 puts "OWNED_PIDS $providerPids"
 ''')
         self.assertLess(time.monotonic() - start, 6)
@@ -149,6 +153,25 @@ qa_cleanup
         fallback = subprocess.run([str(WRAPPER), "--help"], env=fallback_env, text=True, capture_output=True, timeout=5)
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertIn("--provider", fallback.stdout)
+
+    def test_owner_discards_entire_oversize_records_before_next_command(self):
+        tail = json.dumps({"id": "tail", "op": "shutdown"})
+        oversized = json.dumps({"id": "wide", "op": "shutdown", "padding": "界" * 6000}, ensure_ascii=False)
+        shutdown = json.dumps({"id": "next", "op": "shutdown"})
+        result = subprocess.run(["python3", "-B", str(PROVIDER), "--yosys", YOSYS], cwd=ROOT, env=self.env,
+                                input=" " * 16385 + tail + "\n" + oversized + "\n" + shutdown + "\n",
+                                encoding="utf-8", capture_output=True, timeout=6)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        replies = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual([(r["event"], r["id"]) for r in replies if r["event"] != "ready"],
+                         [("control.failed", None), ("control.failed", None), ("control.completed", "next")])
+        diagnostics = [json.loads(line)["details"] for line in result.stderr.splitlines() if line.startswith("{")]
+        self.assertEqual(len(diagnostics), 2)
+        for details in diagnostics:
+            self.assertEqual(details["operation"], "adapter.control")
+            self.assertEqual(details["error"]["name"], "ValueError")
+            self.assertTrue(details["error"]["stack"])
+        self.assertNotIn(self.secret, result.stderr)
 
     def test_owner_eof_and_sigterm_reap_yosys(self):
         for shutdown in ("eof", "sigterm"):
@@ -199,7 +222,13 @@ qa_cleanup
 set channel [open [list | python3 -B $::env(NGB_QA_STUB) 2>@ stderr] r+]
 ::yosys_ngb_owner::Attach $channel
 ::yosys_ngb_owner::WaitReady $channel
-::yosys_ngb_owner::Send $channel {{"id":"one","op":"test"}}
+set command {{"id":"one","op":"test","label":"🚀"}}
+set padding [expr {16383 - [string length [encoding convertto utf-8 $command]]}]
+set full "$command[string repeat { } $padding]"
+foreach invalid [list "$full " "$command\n"] {
+    if {![catch {::yosys_ngb_owner::Send $channel $invalid}]} {error "Invalid owner frame accepted"}
+}
+::yosys_ngb_owner::Send $channel $full
 if {[dict get [::yosys_ngb_owner::Wait $channel one] result answer] != 1} {error "Duplicate reply replaced the real receipt"}
 ::yosys_ngb_owner::Send $channel {{"id":"two","op":"test"}}
 if {![catch {::yosys_ngb_owner::Wait $channel two} message options] || [dict get $options -errorcode] ne {NGB OWNER_EOF}} {error "EOF did not wake its pending request"}

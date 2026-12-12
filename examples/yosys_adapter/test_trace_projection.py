@@ -10,6 +10,7 @@ import shutil
 import threading
 import tempfile
 import unittest
+from unittest.mock import patch
 import urllib.request
 
 from yosys_dto import identity, module_dto, object_ref
@@ -104,6 +105,25 @@ class ProjectionTests(unittest.TestCase):
         result["assigns"][0]["rhs"]["canonicalId"] = "changed"
         self.assertEqual(value, original)
 
+    def test_sparse_overlapping_lane_bindings_are_order_independent_and_bounded(self):
+        value = fixture()
+        limit = 10000000
+        value["nets"].append(dict(identity("bus"), range=dict(msb=limit, lsb=-limit)))
+        value["assigns"] = [alias(name, reference("bus", left, right), reference("a"))
+                            for name, left, right in [("low", -limit, -limit), ("negative", -2, -3),
+                                                      ("middle", 1, -1), ("high", limit, limit)]]
+        roots = [dict(object_ref("bus", "net", "top", []), signalSpan=dict(signalId="bus", left=left, right=right))
+                 for left, right in [(-2, -1), (limit, limit)]]
+        visits = 0
+        def checkpoint():
+            nonlocal visits
+            visits += 1
+            self.assertLess(visits, 100)
+        result = project_trace_module(value, set(), roots, checkpoint)
+        self.assertEqual([a["canonicalId"] for a in result["assigns"]], ["high", "middle", "negative"])
+        value["assigns"].reverse()
+        self.assertEqual(project_trace_module(value, set(), roots[::-1], checkpoint), result)
+
     def test_checkpoint_failure_keeps_original_exception_and_source(self):
         value = fixture()
         original = copy.deepcopy(value)
@@ -124,6 +144,109 @@ BINARY = os.environ.get("NGB_YOSYS_BINARY", "yosys")
 
 @unittest.skipUnless(shutil.which(BINARY), "Yosys is unavailable")
 class RealTraceTests(unittest.TestCase):
+    def test_sliced_roots_and_direct_path_alternatives_exclude_unrelated_bindings(self):
+        with tempfile.TemporaryDirectory(prefix="ngb-trace-interval-") as directory:
+            path = Path(directory) / "slices.v"
+            path.write_text("module slices(input [4:5] a,input b,output y,z,x,q);"
+                            "assign y=a[4];assign z=a[5];assign x=b;assign q=~a[4];endmodule", encoding="utf8")
+            provider = Provider(BINARY, str(path), "slices")
+            try:
+                snapshot = provider.get_snapshot(provider.revision)
+                original = copy.deepcopy(snapshot)
+                base = dict(designId=provider.design_id, revision=provider.revision, moduleName="slices",
+                            rootModuleName="slices", occurrencePath=[], crossHierarchy=False,
+                            maxNodes=100, requestId="slices")
+                def port(name):
+                    return object_ref(name, "port", "slices", [])
+                lane = dict(port("a"), signalSpan=dict(signalId="a", left=4, right=4))
+                for query in [dict(queryKind="cone", roots=[lane], faninDepth=0, fanoutDepth=0),
+                              dict(queryKind="path", starts=[lane], ends=[port("y")]),
+                              dict(queryKind="path", starts=[port("a")], ends=[port("y")]),
+                              dict(queryKind="path", starts=[lane], ends=[port("x"), port("y")]),
+                              dict(queryKind="path", starts=[lane], ends=[port("x"), port("q")]),
+                              dict(queryKind="path", starts=[port("b"), lane], ends=[port("q")]),
+                              dict(queryKind="path", starts=[port("b"), lane], ends=[port("y")])]:
+                    with self.subTest(query=query):
+                        roi = provider.trace(snapshot, dict(base, **query))["module"]
+                        self.assertEqual({a["lhs"]["canonicalId"] for a in roi["assigns"]}, {"y"})
+                        self.assertEqual(len(roi["ports"]), 6)
+                        if port("q") in query.get("ends", []):
+                            self.assertEqual(len(roi["cells"]), 1)
+                both = provider.trace(snapshot, dict(base, queryKind="path", starts=[port("a"), port("b")],
+                                                     ends=[port("x"), port("y")]))["module"]
+                self.assertEqual({a["lhs"]["canonicalId"] for a in both["assigns"]}, {"x", "y"})
+                self.assertEqual(snapshot, original)
+            finally:
+                provider.close()
+
+    def test_cancellation_during_final_projection_does_not_publish_a_success(self):
+        provider = Provider(BINARY, str(Path(__file__).with_name("edge_cases.v")), "adapter_top")
+        try:
+            snapshot = provider.get_snapshot(provider.revision)
+            params = dict(moduleName="adapter_top", occurrencePath=[], queryKind="cone", maxNodes=100,
+                          requestId="late-cancel", roots=[object_ref("u_left", "cell", "adapter_top", [])],
+                          faninDepth=0, fanoutDepth=0)
+            def cancel_projection(*args):
+                result = project_trace_module(*args)
+                self.assertEqual(provider.rpc("design.cancelRequest", dict(requestId="late-cancel")), dict(cancelled=True))
+                return result
+            with patch.object(yosys_provider, "project_trace_module", cancel_projection), self.assertRaises(ProviderError) as caught:
+                provider.trace(snapshot, params)
+            self.assertEqual(caught.exception.code, "CANCELLED")
+            self.assertEqual(provider.requests, {})
+            self.assertEqual(provider.rpc("design.cancelRequest", dict(requestId="late-cancel")), dict(cancelled=False))
+        finally:
+            provider.close()
+
+    def test_sliced_roots_visit_requested_lanes_and_charge_the_connectivity_budget(self):
+        class IndexedBits(list):
+            def __iter__(self):
+                raise AssertionError("A single lane request must not scan the whole port")
+
+        with tempfile.TemporaryDirectory(prefix="ngb-trace-wide-") as directory:
+            path = Path(directory) / "wide.v"
+            path.write_text("module wide(input [8191:0] a);endmodule", encoding="utf8")
+            provider = Provider(BINARY, str(path), "wide")
+            try:
+                snapshot = provider.get_snapshot(provider.revision)
+                port = snapshot["raw"]["modules"]["wide"]["ports"]["a"]
+                ref = object_ref("a", "port", "wide", [])
+                lane = dict(ref, signalSpan=dict(signalId="a", left=2, right=2))
+                params = dict(moduleName="wide", occurrencePath=[], queryKind="cone", maxNodes=100,
+                              requestId="wide", faninDepth=0, fanoutDepth=0)
+                with patch.object(yosys_provider, "MAX_TRACE_VISITS", 64):
+                    with patch.dict(port, bits=IndexedBits(port["bits"])):
+                        self.assertFalse(provider.trace(snapshot, dict(params, roots=[lane]))["truncated"])
+                    with self.assertRaises(ProviderError) as caught:
+                        provider.trace(snapshot, dict(params, roots=[ref]))
+                    self.assertEqual(caught.exception.code, "BUDGET_EXCEEDED")
+                    self.assertEqual(provider.requests, {})
+            finally:
+                provider.close()
+
+    def test_cone_directions_start_at_roots_and_reserve_the_interface_budget(self):
+        with tempfile.TemporaryDirectory(prefix="ngb-trace-cone-") as directory:
+            path = Path(directory) / "fork.v"
+            path.write_text("module g(input A,output Y);assign Y=~A;endmodule "
+                            "module fork_top(input a,output y,z);wire x;"
+                            "g a_up(a,x);g b_sibling(x,y);g z_root(x,z);endmodule", encoding="utf8")
+            provider = Provider(BINARY, str(path), "fork_top")
+            try:
+                snapshot = provider.get_snapshot(provider.revision)
+                base = dict(designId=provider.design_id, revision=provider.revision, moduleName="fork_top",
+                            rootModuleName="fork_top", occurrencePath=[], crossHierarchy=False, queryKind="cone",
+                            roots=[object_ref("z_root", "cell", "fork_top", [])], faninDepth=1,
+                            fanoutDepth=1, requestId="cone")
+                for budget, expected, truncated in [(100, {"z_root", "a_up"}, False),
+                                                    (5, {"z_root", "a_up"}, False), (4, {"z_root"}, True)]:
+                    with self.subTest(budget=budget):
+                        result = provider.trace(snapshot, dict(base, maxNodes=budget))
+                        self.assertEqual({c["canonicalId"] for c in result["module"]["cells"]}, expected)
+                        self.assertEqual(result["truncated"], truncated)
+                        self.assertLessEqual(len(result["module"]["cells"]) + len(result["module"]["ports"]), budget)
+            finally:
+                provider.close()
+
     def test_zero_cell_wire_alias_paths_keep_exact_bits_and_port_direction(self):
         with tempfile.TemporaryDirectory(prefix="ngb-trace-zero-") as temporary:
             path = Path(temporary) / "zero.v"

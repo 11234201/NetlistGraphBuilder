@@ -111,13 +111,19 @@ proc ::yosys_ngb_owner::Send {channel jsonLine {callback {}}} {
     if {![Managed $channel] || [dict get $clients $channel closed]} {
         return -code error -errorcode {NGB OWNER_EOF} "Yosys owner pipe is not connected"
     }
-    if {[string bytelength $jsonLine] > 16384} {error "Owner request exceeds 16 KiB"}
+    # puts adds the LF included in the provider's 16 KiB record budget.
+    if {[string length $jsonLine] >= 16384 || [string length [encoding convertto utf-8 $jsonLine]] >= 16384} {
+        error "Owner request exceeds 16 KiB"
+    }
+    if {[string first "\n" $jsonLine] >= 0} {error "Owner request must be a single line"}
     set command [::ngb::DecodeEventJson $jsonLine]
     if {![dict exists $command id] || [dict get $command id] eq ""} {error "Owner request identity is required"}
     set ticket [dict get $command id]
     set key [list $channel $ticket]
     if {[dict exists $requests $key]} {error "Duplicate owner request identity"}
-    if {[dict size $requests] >= $maxPending} {
+    # Keep one bounded slot for shutdown even when all regular requests are busy.
+    set shutdown [expr {[dict exists $command op] && [dict get $command op] eq "shutdown"}]
+    if {[dict size $requests] >= $maxPending + $shutdown} {
         return -code error -errorcode {NGB PROVIDER_BUSY} "Owner request capacity reached"
     }
     dict set requests $key [dict create callback $callback]
