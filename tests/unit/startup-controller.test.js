@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createImportRequests } from "../../src/application/import_requests.js";
+import { createAigSourceActions } from "../../src/app/aig_source_actions.js";
 import {
   executeStartupManifest,
   fetchStartupManifest,
@@ -76,6 +77,25 @@ test("startup manifest fetch is opt-in and uses the same-origin endpoint", async
   assert.equal(requested.url, "./__ngb_startup__.json");
   assert.equal(requested.options.cache, "no-store");
   assert.equal(manifest.target.focus, "u0");
+});
+
+test("AIG reload ignores the page's Debug option while explicit startup and provider URLs still take precedence", async () => {
+  const saved = { id: "g1", source: { name: "test.blif" }, view: { selectedId: "cell" } };
+  for (const [search, restore] of [["", true], ["?debug=1", true], ["?debug=0", true],
+    ["?startup=1&debug=1", false], ["?debug=1&provider=1", false], ["?renderer=svg", false]]) {
+    const calls = [];
+    const actions = createAigSourceActions({
+      windowTarget: { location: { search } },
+      storage: { load() { calls.push("load"); return saved; } },
+      collection: { restore: value => value }, beginImport: createImportRequests().begin,
+      open(domain, source, view) { calls.push(domain, source.name, view.selectedId); return true; },
+      diagnostics: { failure: error => { throw error; } }
+    });
+    await actions.initialize(() => calls.push("fallback"));
+    assert.deepEqual(calls, restore ? ["load", "aig", "test.blif", "cell"] : ["fallback"], search);
+  }
+  const manifest = await fetchStartupManifest("?debug=1&startup=1", async () => ({ ok: true, json: async () => MANIFEST }));
+  assert.equal(manifest.target.module, "top");
 });
 
 test("startup focus accepts a stable array and dispatches it as one multi-root action", async () => {

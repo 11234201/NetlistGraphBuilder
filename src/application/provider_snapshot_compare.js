@@ -92,13 +92,19 @@ export function createProviderSnapshotCompare({ loadSnapshot, loadMapping, port,
   }
   function request(job, scope, side) {
     return Object.freeze({ signal: job.controller.signal, isCurrent: () => current(job), requestId: job.requestId,
+      onProgress(value, context) {
+        if (job !== pending || job.controller.signal.aborted) return;
+        try { job.onProgress?.(side ? { ...value, side } : value, context); } catch { /* Observer only. */ }
+      },
       context: Object.freeze({ ...job.context, operation: "compare.snapshot.open", requestId: job.requestId,
         ...(side && { side }), ...(scope && { designId: scope.designId, documentRevision: scope.sourceRevision,
           moduleName: scope.moduleName, rootModuleName: scope.rootModuleName, occurrencePath: scope.occurrencePath }) }) });
   }
   async function acquire(job, scope, side) {
+    const options = request(job, scope, side);
+    options.onProgress({ phase: "fetching", detail: "Fetching snapshot from provider" });
     check(job);
-    const value = await loadSnapshot(scope, request(job, scope, side));
+    const value = await loadSnapshot(scope, options);
     const lease = { value, release: value?.release, released: false };
     if (typeof lease.release !== "function") throw invalid("Snapshot loading must return a release callback", `$.${side}.release`);
     job.leases.push(lease);
@@ -146,6 +152,7 @@ export function createProviderSnapshotCompare({ loadSnapshot, loadMapping, port,
         requestId: `snapshot-compare:${++sequence}`, abandoned: false, installed: false, stage: "scope" };
       pending = job;
       try {
+        job.onProgress = options.onProgress;
         if (options.isCurrent !== undefined && typeof options.isCurrent !== "function") throw invalid("Snapshot comparison requires an isCurrent callback", "$.isCurrent");
         job.isCurrent = options.isCurrent || job.isCurrent;
         for (const key of ["documentId", "page", "requestId", "side", "sessionId"]) {
@@ -171,6 +178,8 @@ export function createProviderSnapshotCompare({ loadSnapshot, loadMapping, port,
         let cellMapping = null;
         if (loadMapping) {
           job.stage = "mapping";
+          request(job).onProgress({ phase: "fetching", detail: "Fetching revision mapping from provider" });
+          check(job);
           try {
             cellMapping = await wait(job, loadMapping({ from: job.from, to: job.to }, request(job)));
             check(job);
@@ -183,6 +192,8 @@ export function createProviderSnapshotCompare({ loadSnapshot, loadMapping, port,
           }
         }
         check(job); job.stage = "prepare";
+        request(job).onProgress({ phase: "layout", detail: "Preparing snapshot layouts" });
+        check(job);
         const transaction = await wait(job, prepare(job, { left, right, from: job.from, to: job.to, cellMapping }));
         check(job); job.stage = "install";
         let committed;
@@ -228,6 +239,7 @@ export function createProviderSnapshotCompare({ loadSnapshot, loadMapping, port,
         const didReport = report(error, job, { stage, ...(errors.length && { cleanupErrorCount: errors.length }) }, "pending-failure");
         return { status: "failed", error, reported: didReport };
       } finally {
+        job.onProgress = null;
         try { job.removeSignal?.(); } catch { /* Cleanup must not mask the operation result. */ }
         if (pending === job) pending = null;
       }

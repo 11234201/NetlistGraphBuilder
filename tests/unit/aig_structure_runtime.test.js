@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createAigStructureRuntime } from "../../src/domains/aig/structure_runtime.js";
+import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
 import { createWorkspaceAnalysis } from "../../src/application/workspace_analysis.js";
 import { createDocumentStore } from "../../src/application/document_store.js";
 import { createViewSessionStore } from "../../src/application/view_session_store.js";
@@ -75,7 +76,7 @@ test("analysis jobs survive same-document relayout, reject stale sources and kee
   manager.dispose(); assert.equal(disposed, 2);
 });
 
-function analysisHarness(overrides = {}, logProcess) {
+function analysisHarness(overrides = {}, logProcess, activity) {
   const documents = createDocumentStore(), sessions = createViewSessionStore(), artifacts = createArtifactStore();
   const jobs = createJobCoordinator({ documents, sessions, artifacts }), scheduled = [];
   const document = documents.open(createDocumentEnvelope({ domainId: "fixture", documentId: "analysis", sourceRevision: 1, source: { name: "analysis", kind: "text" }, model: {} }));
@@ -84,11 +85,78 @@ function analysisHarness(overrides = {}, logProcess) {
     detail: async ({ id }) => { if (id === "failed") throw new Error("detail failed"); return { id, status: "complete" }; }, dispose() {}, ...overrides };
   const feature = { createAnalysisService: () => service };
   const workspace = () => ({ document, feature, sessionId: sessions.create({ sessionId: `view:${++serial}`, documentId: document.documentId, domainId: "fixture", unitId: "whole" }).sessionId });
-  const manager = createWorkspaceAnalysis({ jobs, logProcess, schedule: (callback) => scheduled.push(callback) });
+  const manager = createWorkspaceAnalysis({ activity, jobs, logProcess, schedule: (callback) => scheduled.push(callback) });
   manager.bind(workspace());
   return { manager, workspace, runs: () => runs,
     async flush() { for (const callback of scheduled.splice(0)) callback(); await new Promise((resolve) => setImmediate(resolve)); } };
 }
+
+test("analysis uses the background slot and never promotes an obsolete error to the current view", async () => {
+  const cancellations = [], logs = [], pending = [];
+  const activity = createWorkbenchActivity({delayMs: 0, onCancelled: item => cancellations.push(item)});
+  activity.subscribe(() => { throw new Error("broken status observer"); });
+  const primary = activity.begin({operation: "view.mode.whole"});
+  const h = analysisHarness({
+    run({signal, onProgress}) {
+      onProgress({stage: "blocks"});
+      return new Promise((resolve, reject) => pending.push({signal, resolve, reject}));
+    }
+  }, (...entry) => logs.push(entry), activity);
+  await h.flush();
+  assert.equal(activity.snapshot().foreground.activityId, primary.activityId);
+  assert.equal(activity.snapshot().background.phase, "blocks");
+  activity.cancelChannel();
+  assert.equal(pending[0].signal.aborted, false);
+  h.manager.bind(h.workspace());
+  await h.flush();
+  const next = activity.snapshot().background;
+  assert.equal(pending[0].signal.aborted, true);
+  assert.equal(cancellations.at(-1).operation, "reconvergence.run");
+  assert.equal(cancellations.at(-1).documentId, "analysis");
+  assert.equal(cancellations.at(-1).jobId, "job:1");
+  pending[0].reject(new Error("obsolete analysis"));
+  await h.flush();
+  assert.equal(activity.snapshot().background.activityId, next.activityId);
+  pending[1].resolve({status: "complete"});
+  await h.flush();
+  assert.equal(activity.snapshot().background, null);
+  const remote = h.manager.run(true);
+  await h.flush();
+  assert.equal(activity.snapshot().foreground.operation, "reconvergence.run");
+  activity.cancelChannel();
+  assert.equal(pending[2].signal.aborted, true);
+  pending[2].reject(new Error("cancelled remote job"));
+  await remote;
+  assert.equal(h.manager.read().status, "cancelled");
+  assert.deepEqual(logs, []);
+  h.manager.dispose();
+});
+
+test("analysis error and detail cancellation release only the matching activity", async () => {
+  const activity = createWorkbenchActivity({delayMs: 0});
+  const logs = [], failure = new Error("structure worker");
+  let release, failed = false;
+  const h = analysisHarness({
+    run() { if (failed) throw failure; return {status: "complete"}; },
+    detail: () => new Promise(resolve => { release = resolve; })
+  }, (...entry) => logs.push(entry), activity);
+  await h.flush();
+  const detail = h.manager.detail({id: "pair"});
+  await h.flush();
+  assert.equal(activity.snapshot().background.operation, "reconvergence.detail");
+  h.manager.cancel();
+  assert.equal(activity.snapshot().background, null);
+  release({status: "partial"});
+  await detail;
+  failed = true;
+  await h.manager.run();
+  assert.equal(activity.snapshot().background, null);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][3].error, failure);
+  assert.equal(logs[0][3].operation, "reconvergence.run");
+  assert.equal(logs[0][3].sessionId, "view:1");
+  h.manager.dispose();
+});
 
 test("cancelling a detail preserves completed analysis and its ability to retry", async () => {
   let finish, attempts = 0;

@@ -9,6 +9,16 @@ export function createWorkbenchActivity({
   const bySignal = new WeakMap();
   let nextId = 0;
   let disposed = false;
+  let origin;
+
+  // Capture only work started by this call. Async continuations must re-enter
+  // explicitly so a user action during an await never inherits command ownership.
+  function withOrigin(source, operation) {
+    const previous = origin;
+    origin = source;
+    try { return operation(); }
+    finally { origin = previous; }
+  }
 
   function snapshot() {
     const channels = { foreground: null, background: null, export: null };
@@ -18,7 +28,11 @@ export function createWorkbenchActivity({
     return Object.freeze(channels);
   }
   function notify() {
-    for (const listener of subscribers) safely(() => listener(snapshot()));
+    // Work started by subscribers has its own owner, even when notification
+    // happens inside the synchronous part of a remote command.
+    withOrigin(null, () => {
+      for (const listener of subscribers) safely(() => listener(snapshot()));
+    });
   }
   function end(entry, reason, supersededBy) {
     if (!active.delete(entry.value.activityId)) return false;
@@ -57,7 +71,9 @@ export function createWorkbenchActivity({
     if (disposed || !["foreground", "background", "export"].includes(channel)) throw new Error("Invalid activity scope");
     const activityId = "act:" + ++nextId;
     const controller = new AbortController();
-    const entry = { controller, parent: signal, context: { ...context },
+    const source = channel === "background" ? null : origin;
+    if (source?.prefix && !title?.startsWith(source.prefix)) title = source.prefix + (title || operation);
+    const entry = { controller, parent: signal, context: { ...context, ...source?.context },
       value: Object.freeze({ activityId, channel, operation, title, targetId, phase, detail, cancellable,
         startedAt: now(), visible: delayMs <= 0, indeterminate: true, sides: null }) };
     const handle = Object.freeze({
@@ -77,6 +93,7 @@ export function createWorkbenchActivity({
       entry.value = Object.freeze({ ...entry.value, visible: true });
       notify();
     }, delayMs);
+    if (source?.onBegin) safely(() => source.onBegin(handle));
     if (previous) end(previous, "superseded", activityId);
     else notify();
     return handle;
@@ -86,7 +103,7 @@ export function createWorkbenchActivity({
     return entry?.value.cancellable ? end(entry, "cancelled") : false;
   }
   return Object.freeze({
-    begin, update, snapshot, cancel, forSignal: signal => bySignal.get(signal),
+    begin, update, snapshot, cancel, withOrigin, forSignal: signal => bySignal.get(signal),
     cancelChannel(channel = "foreground") {
       let cancelled = false;
       for (const { value } of [...active.values()]) {

@@ -2,7 +2,7 @@ import { errorMessage, readErrorField } from "../foundation/log_details.js";
 
 // Optional domain contribution: job scheduling and lifetime are shared, while
 // result meaning and algorithms remain in the domain feature.
-export function createWorkspaceAnalysis({ jobs, onChange = () => {}, logProcess, schedule = (callback) => setTimeout(callback, 0) }) {
+export function createWorkspaceAnalysis({ activity, jobs, onChange = () => {}, logProcess, schedule = (callback) => setTimeout(callback, 0) }) {
   let workspace = null, service = null, job = null, detailJob = null, generation = 0;
   let state = { status: "idle", data: null, detail: null, detailStatus: "idle" };
   const detailCache = new Map();
@@ -49,19 +49,49 @@ export function createWorkspaceAnalysis({ jobs, onChange = () => {}, logProcess,
       witnessItems: result.reconvergence?.witnessItems, blockWork: result.blocks?.work
     });
   }
+  function track(request, target, fromCommand, detail = false) {
+    if (!activity) return;
+    const { signal, documentId, sourceRevision, jobId, sessionId } = request.context;
+    const task = activity.begin({
+      channel: fromCommand ? "foreground" : "background",
+      operation: detail ? "reconvergence.detail" : "reconvergence.run",
+      title: target.document.domainId === "aig" ? "AIG structure" : "Reconvergence",
+      phase: detail ? "detail" : "analysis", detail: detail ? "Loading details" : "Analyzing",
+      context: { documentId, documentRevision: sourceRevision, jobId, sessionId, side: target.side }, signal
+    });
+    const cancel = () => { if (!signal.aborted) request.cancel(); };
+    if (task.signal.aborted) cancel();
+    else task.signal.addEventListener("abort", cancel, { once: true });
+    return {
+      progress({ stage, completed, total }) {
+        const label = stage === "blocks" ? "Finding blocks" : "Checking reconvergence";
+        task.update({ phase: stage || "analysis", detail: label, completed, total });
+      },
+      finish() {
+        task.signal.removeEventListener("abort", cancel);
+        task.finish();
+      }
+    };
+  }
   async function run(fromCommand = false) {
     if (!workspace?.feature.createAnalysisService) return;
     cancelWork();
     const target = workspace, ticket = generation, startedAt = performance.now();
     detailCache.clear();
     publish({ status: "running", data: null, error: null, progress: null, detail: null, detailStatus: "idle", detailError: null });
+    let tracking;
     try {
       service ||= target.feature.createAnalysisService(target.document, target);
       job = jobs.start({ sessionId: target.sessionId, kind: "structure-analysis",
         isScopeCurrent: target.analysisScopeId ? () => ticket === generation : undefined,
         run: async (context) => ({ ...await service.run({ signal: context.signal, onProgress: context.reportProgress }),
           documentId: context.documentId, sourceRevision: context.sourceRevision }),
-        onProgress(progress) { if (ticket === generation) publish({ progress }); } });
+        onProgress(progress) {
+          if (ticket !== generation) return;
+          tracking?.progress(progress);
+          publish({ progress });
+        } });
+      tracking = track(job, target, fromCommand);
       const result = await job.promise;
       if (ticket !== generation || workspace !== target) return;
       if (result.status !== "committed") { job = null; publish({ status: "cancelled", progress: null }); return; }
@@ -76,7 +106,7 @@ export function createWorkspaceAnalysis({ jobs, onChange = () => {}, logProcess,
       job = null;
       publish({ status: cancelled ? "cancelled" : "error", error: cancelled ? null : errorMessage(error), progress: null });
       if (fromCommand) throw error;
-    }
+    } finally { tracking?.finish(); }
   }
   async function detail(result, fromCommand = false) {
     detailJob?.cancel(); detailJob = null;
@@ -84,12 +114,13 @@ export function createWorkspaceAnalysis({ jobs, onChange = () => {}, logProcess,
     if (detailCache.has(result.id)) { publish({ detail: detailCache.get(result.id), detailStatus: detailCache.get(result.id).status, detailError: null }); return true; }
     const target = workspace, ticket = generation, startedAt = performance.now();
     publish({ detail: null, detailStatus: "running", detailError: null });
-    let request = null;
+    let request = null, tracking;
     try {
       request = jobs.start({ sessionId: target.sessionId, kind: "structure-detail",
         isScopeCurrent: target.analysisScopeId ? () => ticket === generation : undefined,
         run: ({ signal }) => service.detail(result, { signal }) });
       detailJob = request;
+      tracking = track(request, target, fromCommand, true);
       const value = await request.promise;
       if (ticket !== generation || workspace !== target || detailJob !== request) return;
       detailJob = null;
@@ -108,7 +139,7 @@ export function createWorkspaceAnalysis({ jobs, onChange = () => {}, logProcess,
       });
       publish({ detailStatus: cancelled ? "cancelled" : "error", detailError: cancelled ? null : errorMessage(error) });
       if (fromCommand) throw error;
-    }
+    } finally { tracking?.finish(); }
   }
   return Object.freeze({ bind, run, detail, read: () => state,
     cancel() {

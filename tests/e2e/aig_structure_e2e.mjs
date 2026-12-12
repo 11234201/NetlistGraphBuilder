@@ -61,7 +61,8 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await page.locator("#domainNavigator [data-aig-analysis-select]").count(), 1);
     await page.locator("#domainNavigator [data-aig-analysis-select]").click();
     const rootFormula = await page.locator(".aig-analysis-formula").textContent();
-    const [, d1, d0] = rootFormula.match(/ = s \? ¬(\d+) : ¬(\d+)$/);
+    const d1 = "x", d0 = "q";
+    assert.equal(rootFormula, "y = s ? ¬x : ¬q");
     assert.equal(await page.locator(".aig-source-list code").textContent(), `MUX2 · s ? ${d1} : ${d0}`);
     assert.match(await page.locator(".aig-source-list li").textContent(), /y · output port · inverted edge/);
     assert.equal(await page.locator('.aig-pin-list li').count(), 3);
@@ -108,7 +109,14 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.locator('[data-aig-analysis-action="clear"]').click();
     await page.evaluate(() => { window.__structureTest.hold = true; });
     await page.locator('[data-aig-analysis-action="run"]').click(); await page.locator('[data-aig-analysis-status="running"]').waitFor();
+    const background = page.locator("#activityStatus.is-background");
+    await background.waitFor();
+    assert.match(await background.textContent(), /AIG structure/);
+    assert.equal(await page.locator("#workspaceActivities").isVisible(), false);
+    await page.keyboard.press("Escape");
+    assert.equal(await background.isVisible(), true);
     await page.locator('[data-aig-analysis-action="cancel"]').click(); await page.locator('[data-aig-analysis-status="cancelled"]').waitFor();
+    await background.waitFor({state:"hidden"});
     assert.equal(await page.locator("#domainNavigator [data-aig-analysis-select]").count(), 0);
     assert.equal(await page.getByText("No results in the current analysis.").count(), 0);
     await page.evaluate(() => { window.__structureTest.hold = false; });

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createProcessLogController } from "../../src/ui/process_log_controller.js";
+import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
+import { exportProcessLog } from "../../src/application/log_export.js";
 import { createProviderClient } from "../../src/platform/provider_client.js";
 
 function control(value = "") {
@@ -29,6 +31,50 @@ function setupLog(options = {}) {
     copyText: async () => {}, downloadText() {}, ...options });
   return { elements, statuses, controller };
 }
+
+test("JSONL export pins filtered rows while foreground changes, and cancellation skips download", async () => {
+  const activity = createWorkbenchActivity({delayMs: 0}), downloads = [];
+  const { controller, elements } = setupLog({ exportLog: options => exportProcessLog(activity, options),
+    downloadText: (...args) => downloads.push(args) });
+  const primary = activity.begin({ operation: "view.single" });
+  elements.levelFilter.value = "warning";
+  const issue = new Error("prior failure");
+  controller.append("warning", "layout", "kept", {error:issue});
+  controller.append("info", "layout", "filtered out");
+  const pending = controller.export();
+  assert.equal(activity.snapshot().export.operation, "export.log");
+  activity.cancelChannel("export");
+  await pending;
+  assert.equal(downloads.length, 0);
+  assert.equal(primary.isCurrent(), true);
+  assert.equal(controller.model.entries({ level:"error" }).length, 0);
+  const retry = controller.export();
+  controller.append("error", "runtime", "remote", {error:issue,requestId:"later"}, { onlyIfUnreported:true });
+  controller.clear();
+  await retry;
+  assert.equal(downloads.length, 1);
+  const row = JSON.parse(downloads[0][0]);
+  assert.equal(row.message, "kept");
+  assert.equal(row.details.error.stack, issue.stack);
+  assert.equal(row.details.requestId, undefined);
+  assert.equal(activity.snapshot().export, null);
+  primary.finish();
+});
+
+test("JSONL failures retain the original download error and the export activity context", async () => {
+  const activity = createWorkbenchActivity({delayMs: 0});
+  const failure = new Error("cannot download", {cause:new Error("denied")});
+  const { controller } = setupLog({ exportLog: options => exportProcessLog(activity, options),
+    downloadText() { throw failure; } });
+  await controller.export();
+  const [entry] = controller.model.entries();
+  assert.equal(entry.details.code, "export.log-failed");
+  assert.equal(entry.details.phase, "save");
+  assert.equal(entry.details.error.stack, failure.stack);
+  const result = await controller.export({ capture:true });
+  assert.equal(JSON.parse(result.text).details.error.cause.message, "denied");
+  assert.equal(activity.snapshot().export, null);
+});
 
 test("remote receipts enrich the owner error in place and preserve the original cause", () => {
   const {controller} = setupLog();

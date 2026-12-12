@@ -18,7 +18,7 @@ function createLogCommands({document,processLogController:log}) {
     }
     return Object.fromEntries(Object.entries(values).map(([key,value]) => [key,value || "all"]));
   }
-  return ({name,args,opts}) => {
+  return ({name,args,opts,signal}) => {
     switch (name) {
       case "log list": return log.model.entries(filters(opts));
       case "log filter": return filters(opts,true);
@@ -42,7 +42,11 @@ function createLogCommands({document,processLogController:log}) {
         return {enabled:get("processLogAutoScroll").checked};
       }
       case "log copy":
-      case "log export": return {text:log.model.toJsonLines(filters(opts)),name:"netlist-process-log.jsonl",mime:"application/x-ndjson"};
+      case "log export": {
+        const selection = filters(opts);
+        if (log.export) return log.export({ capture:true, selection, signal });
+        return {text:log.model.toJsonLines(selection),name:"netlist-process-log.jsonl",mime:"application/x-ndjson"};
+      }
       case "log clear": log.clear(); return {count:log.model.size};
     }
   };
@@ -58,7 +62,9 @@ export function createAnalysisCommands(services) {
     if (job.name.startsWith("path ")) {
       const result = await runPathCommand(job);
       if (job.name === "path export") {
-        const svg = demand(exportCurrentSvg(result.side,true),"SVG_UNAVAILABLE","No SVG for the selected side");
+        const capture = () => exportCurrentSvg(result.side, true, { signal: job.signal });
+        const svg = demand(await (job.runActivity ? job.runActivity(capture) : capture()),
+          "SVG_UNAVAILABLE","No SVG for the selected side");
         return {...svg,mime:"image/svg+xml"};
       }
       return result;

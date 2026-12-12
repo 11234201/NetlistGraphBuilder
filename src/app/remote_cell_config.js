@@ -6,7 +6,8 @@ export function createRemoteCellConfigImport({ useCases, read, write, refresh })
     if (prepared.conflicts.length && options["on-conflict"] !== "replace") {
       throw commandFailure("CELL_CONFIG_CONFLICT", "Cell definitions already exist", { candidates:prepared.conflicts });
     }
+    options.signal?.throwIfAborted();
     write(useCases.commitImport(prepared));
-    await refresh();
+    await refresh(options.signal);
   };
 }

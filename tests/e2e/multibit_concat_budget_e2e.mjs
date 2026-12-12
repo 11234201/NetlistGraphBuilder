@@ -37,11 +37,18 @@ await runBrowserTest(async ({ browser, url }) => {
   };
   try {
     await page.goto(url);
+    await canvas.locator('svg').waitFor();
     const aliases = page.locator("#showAliasesInput");
     for (const menu of await aliases.locator("xpath=ancestor::details").all()) {
       if (!await menu.evaluate(element => element.open)) await menu.locator(":scope > summary").click();
     }
-    await aliases.check();
+    if (!await aliases.isChecked()) {
+      const initial = await canvas.locator("svg").elementHandle();
+      await aliases.click();
+      await page.waitForFunction(old => !old.isConnected, initial);
+      await initial.dispose();
+      assert.equal(await aliases.isChecked(), true);
+    }
     await page.locator("#fileInput").setInputFiles(file("compact_lane.v", source("compact_lane", false)));
     for (const net of ["a", "x", "b", "y"]) await edge(net).first().waitFor();
     assert.match(await path("a", "x"), /^complete/);

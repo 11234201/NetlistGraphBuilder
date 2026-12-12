@@ -9,7 +9,7 @@ const abort = () => Object.assign(new Error("Snapshot presentation was supersede
 // Explicit legacy state commands for one atomic pair. Each source keeps its own
 // document/module library; temporary computation sessions cannot replace live
 // Compare sessions before all pure artifacts and both presentations are ready.
-export function createProviderSnapshotView({ state, getElements, services, actions, presentation, analyze, workspace: { createState, prepare, buildSide, assemble, identity } }) {
+export function createProviderSnapshotView({ state, getElements, services, actions, presentation, analyze, compute, workspace: { createState, prepare, buildSide, assemble, identity } }) {
   return async function preparePair(pair, request) {
     const elements = getElements(), provider = services.getCurrentLayoutProvider();
     const previousCompare = state.compare, previousDocument = state.document;
@@ -33,15 +33,16 @@ export function createProviderSnapshotView({ state, getElements, services, actio
       layoutProvider: provider, layoutPolicy: state.layoutPolicy, showAliases: state.showAliases,
       cellConfig: state.cellConfig, cellLibrary: services.readCellLibrary?.(), timingDisplayPolicy: state.timingDisplayPolicy,
       useFanoutHubs: state.useFanoutHubs, forceWhole: false, signal: request.signal };
-    const prepared = prepare(options), temporary = sides.map(side => `snapshot-candidate:${++sequence}:${side}`);
+    const prepared = prepare(options, compute), temporary = sides.map(side => `snapshot-candidate:${++sequence}:${side}`);
     let results;
     try {
       results = await prepareProviderSnapshotWorkspace({ execution: services.workspaceExecution, provider, signal: request.signal, isCurrent: current,
-        tasks: sides.map((side, index) => ({ kind: "snapshot-workspace", beginComputation() {
+        onProgress: request.onProgress, tasks: sides.map((side, index) => ({ kind: "snapshot-workspace", side, beginComputation() {
           return services.viewSessions.create({ sessionId: temporary[index], documentId: pair[side].document.documentId,
             domainId: "netlist", unitId: selected[side].name, layoutPolicy: options.layoutPolicy,
             presentationPolicy: options.presentationPolicies[side] });
         }, run: context => buildSide({ ...options, side, module: selected[side], fullGraph: prepared.fullGraphs[side],
+          compute, compareQuery: prepared.workerQueries?.[side], onProgress: context.reportProgress,
           workspaceInput: prepared.workspaceInputs[side], sideSignal: context.signal, jobId: context.jobId }) })) });
     } finally {
       for (const id of temporary) { services.workspaceJobs.cancelSession(id); services.viewSessions.close(id); }
@@ -106,12 +107,14 @@ export function createProviderSnapshotView({ state, getElements, services, actio
     const viewportRect = { x: rect.x, y: rect.y, left: rect.left, top: rect.top,
       width: next.layout === "horizontal" ? rect.width / 2 : rect.width,
       height: next.layout === "horizontal" ? rect.height : rect.height / 2 };
+    request.onProgress?.({ phase: "render", detail: "Rendering snapshots" });
+    check();
     const staged = await presentation.stage(sides.map(side => ({ target: elements[side + "Mount"],
       workspace: { graph: workspace.graphs[side], scene: workspace.scenes[side] }, viewportRect,
       viewportData: { transform: { x: 0, y: 0, scale: 1 }, viewportFrame: null },
       context: { documentId: pair[side].document.documentId, documentRevision: pair[side].scope.sourceRevision,
         sessionId: `compare:${side}`, unitId: selected[side].name } })), current, undefined,
-      { signal: request.signal, commitBeforeViewport: true, commitState });
+      { signal: request.signal, onProgress: request.onProgress, commitBeforeViewport: true, commitState });
     if (!staged) throw abort();
     let warning;
     return { workspace, get warning() { return warning; }, discard: () => staged.discard(), install() {

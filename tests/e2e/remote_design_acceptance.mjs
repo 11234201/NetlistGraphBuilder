@@ -106,10 +106,13 @@ export async function verifyDesignCommands({run,page,dir}) {
   await page.keyboard.press("Control+z");
   await page.waitForFunction(name => document.querySelector("#rightModuleSelect").value === name &&
     document.querySelector("#statusBar").textContent.includes("Compare ready"), `${other} [dual.v]`);
+  // Keyboard history changes the page version outside the host command queue.
+  assert.equal((await ok("design","info")).mode, "Compare");
   assert.deepEqual((await ok("compare","status")).applied, { A: before.A, B: `${other} [dual.v]` });
   await page.keyboard.press("Control+Shift+z");
   await page.waitForFunction(name => document.querySelector("#rightModuleSelect").value === name &&
     document.querySelector("#statusBar").textContent.includes("Compare ready"), mergedPair.B);
+  assert.equal((await ok("design","info")).mode, "Compare");
   assert.deepEqual((await ok("compare","status")).applied, mergedPair);
   await ok("compare","split","horizontal");
   await ok("compare","split","vertical");

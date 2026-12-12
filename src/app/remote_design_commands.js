@@ -33,7 +33,7 @@ export function createRemoteDesignCommands({readTimingView, updateBadges, settin
     if (view.side) actions.renderCompareGraphs(); else actions.rerenderPreservingView(view.selected);
     return {id:node.id, choices:getTimingBadgeChoices(node,view.badges,key), position:view.positions[key] || node.timing?.badgePosition};
   }
-  return job => completed(() => {
+  function run(job) {
     const {name,args} = job;
     if (name === "display renderer") return actions.setRendererPreference(args[0]);
     if (name.startsWith("cell-config ") && name !== "cell-config import") return actions.runCellConfigCommand(job);
@@ -58,12 +58,17 @@ export function createRemoteDesignCommands({readTimingView, updateBadges, settin
         const n = Number(args[0]);
         if (!Number.isInteger(n) || n < 1 || n > 99) throw invalid("INVALID_ARGUMENT","Depth must be between 1 and 99");
         el.coneDepthInput.value = String(n);
-        actions.handleConeDepthChange({target:el.coneDepthInput});
+        return actions.handleConeDepthChange({target:el.coneDepthInput});
       } else {
         settings()[syncSetting](args[0] === "on");
       }
       return actions.runCompareCommand({...job,name:"compare status"});
     }
     return actions.runCompareCommand(job);
-  });
+  }
+  return async job => {
+    const result = await completed(() => run(job));
+    // The depth belongs to a staged view until both canvases have committed.
+    return job.name === "compare cone-depth" ? actions.runCompareCommand({...job,name:"compare status"}) : result;
+  };
 }

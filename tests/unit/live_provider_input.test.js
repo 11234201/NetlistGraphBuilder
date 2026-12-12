@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createLiveProviderInput } from "../../src/app/live_provider_input.js";
 import { createImportRequests } from "../../src/application/import_requests.js";
+import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
 import { loadProviderDocument, PROVIDER_IMPORT_POLICY } from "../../src/application/provider_document_loader.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 import { createRemoteNetlistContext } from "../../src/app/remote_netlist_context.js";
@@ -15,8 +16,8 @@ const info = { designId: "chip", sourceRevision: 7, topModules: ["top"], moduleC
 const capabilities = { protocol: "ngb-provider/1.0", protocolVersion: "1.0", providerName: "Memory EDA", readOnly: true,
   capabilities: ["moduleGraph"], limits: { maxNodes: 50000, maxDepth: 64, maxResponseBytes: 32 * 1024 * 1024 } };
 
-function harness({ query, search = "?provider=1", config, context } = {}) {
-  const requests = createImportRequests(), installed = [], calls = [], logs = [], status = [];
+function harness({ query, search = "?provider=1", config, context, activity } = {}) {
+  const requests = createImportRequests(activity), installed = [], calls = [], logs = [], status = [];
   const w = { location: { search }, async fetch(url, options) {
     calls.push({ url, options });
     assert.equal(new Headers(options.headers).get("authorization"), "Bearer browser-pair");
@@ -27,11 +28,34 @@ function harness({ query, search = "?provider=1", config, context } = {}) {
       "design.getModuleGraph": graph, "design.cancelRequest": { cancelled: true } }[body.method];
     return Response.json({ jsonrpc: "2.0", id: body.id, result });
   } };
-  const input = createLiveProviderInput({ windowTarget: w, token: "browser-pair", importRequests: requests,
+  const input = createLiveProviderInput({ windowTarget: w, token: "browser-pair", importRequests: requests, activity,
     context: context || (() => ({ documentId: "previous", sourceRevision: 3, moduleName: "old", page: "p1" })),
     loadText: async (...args) => { installed.push(args); }, setStatus: value => status.push(value), logProcess: (...args) => logs.push(args) });
   return { input, installed, calls, logs, status, requests };
 }
+
+test("provider import reports connection, module fetch and conversion on one cancellable activity", async () => {
+  const activity = createWorkbenchActivity({ delayMs: 0 }), phases = [];
+  let cancel = false;
+  activity.subscribe(({ foreground }) => {
+    if (!foreground) return;
+    phases.push(foreground);
+    if (cancel && foreground.phase === "fetching") activity.cancelChannel();
+  });
+  const h = harness({ activity });
+  await h.input.start();
+  assert.deepEqual([...new Set(phases.map(p => p.phase))], ["connecting", "fetching", "preparing"]);
+  assert.equal(new Set(phases.map(p => p.activityId)).size, 1);
+  assert.ok(phases.some(p => p.total === 1 && p.completed === 0));
+  assert.equal(activity.snapshot().foreground, null);
+  cancel = true;
+  await h.input.start(true);
+  assert.equal(h.installed.length, 1);
+  assert.equal(h.calls.filter(call => call.url.endsWith("/config")).at(-1).options.signal.aborted, true);
+  assert.equal(JSON.parse(h.calls.at(-1).options.body).method, "provider.getCapabilities");
+  assert.deepEqual(h.logs, []);
+  assert.equal(activity.snapshot().foreground, null);
+});
 
 test("provider startup imports immutable IR directly, without generating or persisting source text", async () => {
   const h = harness(); await h.input.start();

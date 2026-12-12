@@ -77,9 +77,12 @@ await runBrowserTest(async ({ browser, url }) => {
 
   const cellSpacing = page.locator("#cellSpacingNumberInput");
   await reveal(cellSpacing);
+  const beforeSpacing = await canvas.locator("svg").elementHandle();
   await cellSpacing.fill("12");
   await cellSpacing.press("Tab");
-  await page.locator("#statusBar").filter({ hasText: "Cell spacing: 12px" }).waitFor();
+  await page.waitForFunction(old => !old.isConnected, beforeSpacing);
+  await beforeSpacing.dispose();
+  assert.equal(await cellSpacing.inputValue(), "12");
   await expectWholePortSelection("Cell spacing");
   assert.equal(await page.locator("#wireSpacingNumberInput").count(), 0);
   await page.locator("#statusBar").filter({ hasText: /^Ready/ }).waitFor();

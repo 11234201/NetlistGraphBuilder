@@ -4,7 +4,9 @@ import { providerModuleToIr } from "../../src/domains/netlist/provider_ir_adapte
 import { registerProviderModuleSource, getProviderModuleSource } from "../../src/domains/netlist/provider_source_registry.js";
 import { providerFocusedObjectRef, validateProviderTraceSourceRefs, createProviderSourceLookup } from "../../src/domains/netlist/provider_focused_roots.js";
 import { graphNodeToObjectRef, objectRefToNodeId } from "../../src/domains/netlist/graph_object_refs.js";
-import { queryProviderWorkspace, currentProviderWorkspaceRevision } from "../../src/app/provider_workspace_query.js";
+import { queryProviderWorkspace, currentProviderWorkspaceRevision, buildLiveWorkspace } from "../../src/app/provider_workspace_query.js";
+import { createWorkspaceComputeRuntime } from "../../src/domains/netlist/workspace_compute_runtime.js";
+import { createModuleWorker } from "../helpers/module_worker.js";
 import { readProviderWorkspaceFailure, queryProviderWorkspaceRequest } from "../../src/application/provider_workspace.js";
 import { buildModuleFullGraph, buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
 import { buildCompareSideWorkspace } from "../../src/app/compareWorkspace.js";
@@ -40,6 +42,84 @@ function source(f, request, extra = {}) {
   return registerProviderModuleSource(f.module, { info: { designId: "chip", sourceRevision: 1 },
     client: { request }, documentId: "doc", ...extra });
 }
+
+function workerRuntime(t, messages = []) {
+  const entry = new URL("../../src/app/workspace_compute_controller.js", import.meta.url);
+  const compute = createWorkspaceComputeRuntime(() => createModuleWorker(entry, messages), { buildLiveWorkspace });
+  t.after(() => compute.dispose());
+  return compute;
+}
+
+test("live workspace resolves canonical references in a Worker and resumes there with the validated ROI", async t => {
+  const f = fixture(), messages = [], phases = [], requests = [];
+  const compute = workerRuntime(t, messages);
+  t.after(source(f, async (method, params) => { requests.push([method, params]); return f.result(); }));
+  const options = { ...f.options, layoutProvider: getLayoutProvider(), onProgress: p => phases.push(p.phase) };
+  assert.equal(compute.supports(options), true);
+  const value = await compute.build(options);
+  assert.deepEqual(value.sourceGraph.nodes.filter(n => n.kind === "cell").map(n => n.id), ["cell:u1"]);
+  assert.equal(value.sourceGraph.view.providerTrace, true);
+  assert.equal(value.sourceGraph.view.providerSourceScope.documentId, "doc");
+  assert.equal(requests[0][1].roots[0].canonicalId, "u1");
+  assert.deepEqual(phases.filter(p => p === "fetching" || p.startsWith("provider.")),
+    ["provider.references", "fetching", "provider.projection"]);
+  assert.ok(phases.indexOf("layout.wires") > phases.indexOf("fetching"));
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].options.providerSource.client, undefined);
+  assert.equal(messages[1].sources, undefined);
+  const projected = await compute.timing({ graph: value.graph, fullGraph: value.fullGraph, autoGraph: value.autoGraph,
+    timingOptions: { current: f.module.providerBinding, moduleLibrary: options.moduleLibrary }, dataset: null,
+    onProgress: p => phases.push(p.phase) });
+  assert.deepEqual(phases.slice(-2), ["timing", "scene"]);
+  assert.equal(projected.graph.nodes[0].x, value.graph.nodes[0].x);
+  assert.equal(projected.graph.view.providerTrace, true);
+  await assert.rejects(compute.build({ ...options, focusedRootNodeIds: ["cell:missing"] }), error => {
+    assert.equal(error.code, "provider.invalid-endpoint");
+    assert.equal(readProviderWorkspaceFailure(error).documentId, "doc");
+    assert.match(error.stack, /provider_focused_roots/);
+    return true;
+  });
+  assert.equal(requests.length, 1);
+});
+
+test("cancelling live work stops both trace fetch and resumed Worker, including when a source lease ends", async t => {
+  const f = fixture(), messages = [], compute = workerRuntime(t, messages);
+  const options = { ...f.options, layoutProvider: getLayoutProvider() };
+  const controller = new AbortController();
+  const release = source(f, async (_method, _params, { signal }) => {
+    controller.abort();
+    assert.equal(signal.aborted, true);
+    return f.result();
+  });
+  await assert.rejects(compute.build({ ...options, signal: controller.signal }), { name: "AbortError" });
+  assert.equal(messages.length, 1);
+  release();
+  const stop = source(f, async () => f.result());
+  await assert.rejects(compute.build({ ...options, onProgress: p => {
+    if (p.phase === "provider.projection") stop();
+  } }), { name: "AbortError" });
+  assert.equal(messages.length, 3);
+  assert.equal(getProviderModuleSource(f.module), null);
+});
+
+test("a replacement workspace aborts a live RPC even while the layout Worker is idle", async t => {
+  const f = fixture(), messages = [], compute = workerRuntime(t, messages);
+  const options = { ...f.options, layoutProvider: getLayoutProvider() };
+  let resolve;
+  const started = new Promise(yes => { resolve = yes; });
+  t.after(source(f, async (_method, _params, { signal }) => {
+    resolve(signal);
+    await new Promise(yes => signal.addEventListener("abort", yes, { once: true }));
+    return f.result();
+  }));
+  const first = compute.build(options);
+  const signal = await started;
+  const second = compute.build({ ...options, viewMode: "whole" });
+  assert.equal(signal.aborted, true);
+  await assert.rejects(first, { name: "AbortError" });
+  assert.ok((await second).graph.nodes.some(node => node.id === "cell:u2"));
+  assert.equal(messages.length, 2);
+});
 
 test("shared workspace consumes remote ROI and retains full source for Inspector", async () => {
   const f = fixture(), requests = [], before = JSON.stringify(f.module);
@@ -337,10 +417,12 @@ test("wrong scope and budget fail before projection and do not warm cache", asyn
   assert.equal(queryProviderWorkspace({ module: f.module, fullGraph: f.fullGraph, options: { ...f.options, viewMode: "whole" } }), null);
 });
 
-test("a semantically invalid trace is evicted so fixing the Provider recovers the identical query", async () => {
+for (const worker of [false, true]) test("a semantically invalid trace is evicted so the identical query recovers, Worker=" + worker, async t => {
   const f = fixture(); let damaged = true, calls = 0;
-  source(f, async () => { calls++; const dto = f.result(); if (damaged) dto.module.cells[0].pins[0].direction = "output"; return dto; });
-  const query = () => queryProviderWorkspace({ module: f.module, fullGraph: f.fullGraph, options: f.options });
+  t.after(source(f, async () => { calls++; const dto = f.result(); if (damaged) dto.module.cells[0].pins[0].direction = "output"; return dto; }));
+  const compute = worker && workerRuntime(t);
+  const query = () => worker ? compute.build({ ...f.options, layoutProvider: getLayoutProvider() })
+    .then(({ sourceGraph }) => ({ visibleGraph: sourceGraph })) : queryProviderWorkspace({ module: f.module, fullGraph: f.fullGraph, options: f.options });
   await assert.rejects(query(), { code: "provider.invalid-source-ref" });
   damaged = false;
   const recovered = await query();

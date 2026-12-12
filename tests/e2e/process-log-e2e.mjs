@@ -90,13 +90,20 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     (document.querySelector("#processLogList").textContent.match(/Layout completed:/g)?.length || 0) > previous, completedLayouts);
   await page.waitForFunction(() => !document.querySelector("#exportSvgButton").disabled);
   await page.evaluate(() => {
-    const original = HTMLAnchorElement.prototype.click;
+    window.originalDownload = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function() { throw new Error("injected download failure"); };
-    try {
-      for (const id of ["exportSvgButton", "saveGoldenButton", "exportCellConfigButton"]) document.getElementById(id).click();
-    } finally { HTMLAnchorElement.prototype.click = original; }
   });
-  for (const label of ["SVG", "Layout Golden", "Cell Config"]) await waitForLog(`${label} export failed`);
+  try {
+    for (const [id, label] of [["exportSvgButton", "SVG"], ["saveGoldenButton", "Layout Golden"], ["exportCellConfigButton", "Cell Config"]]) {
+      await page.locator("#" + id).evaluate(button => button.click());
+      await waitForLog(label + " export failed");
+    }
+  } finally {
+    await page.evaluate(() => {
+      HTMLAnchorElement.prototype.click = window.originalDownload;
+      delete window.originalDownload;
+    });
+  }
   await page.locator("#processLogPhaseFilter").selectOption("persistence");
   const persistence = await page.locator("#processLogList").textContent();
   assert.match(persistence, /Session could not be saved/);

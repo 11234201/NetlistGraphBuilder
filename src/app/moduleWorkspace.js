@@ -20,7 +20,7 @@ import { EXPRESSION_GRAPH_VERSION } from "../netlist/expression_graph.js";
 import { OPERATOR_PROFILE_VERSION } from "../infer/operator_profiles.js";
 import { ALWAYS_SEMANTICS_VERSION } from "../netlist/always_graph.js";
 import { buildCrossHierarchyPathQuery } from "./cross_hierarchy_path_workspace.js";
-import { currentProviderWorkspaceRevision, queryProviderWorkspace } from "./provider_workspace_query.js";
+import { currentProviderWorkspaceRevision, queryProviderWorkspace, prepareProviderTraceRequest } from "./provider_workspace_query.js";
 import { getProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
 import { resolveModuleNavigationQuery } from "./module_navigation_query.js";
 import { pinHierarchyQuery } from "./pin_hierarchy_workspace.js";
@@ -91,13 +91,14 @@ export function buildModuleWorkspace(options) {
     artifactCache = null,
     artifactIdentity = null
   } = options;
-  const currentProviderRevision = currentProviderWorkspaceRevision(module);
+  const currentProviderRevision = options.providerSource?.availableRevision ?? currentProviderWorkspaceRevision(module);
   if (getProviderModuleSource(module) && options.signal?.aborted)
     throw Object.assign(new Error("Provider workspace request was cancelled"), { name: "AbortError" });
   const legacyJoinPlacement = options.legacyJoinPlacement === true;
   const useBusProjection = presentationPolicy?.connectionMode === "bus" && !preserveLegacyProjection;
   const fullGraph = preparedFullGraph || buildModuleFullGraph({
     module,
+    providerSource: options.providerSource,
     moduleLibrary,
     graphOverrides,
     cellConfig,
@@ -144,7 +145,7 @@ export function buildModuleWorkspace(options) {
     showPath: options.showPath?.enabled ? options.showPath : null,
     fullGraph: workspaceArtifactReference(fullGraph),
     providerInstance: workspaceArtifactReference(layoutProvider),
-    sourceCapability: workspaceArtifactReference(getProviderModuleSource(module)),
+    sourceCapability: options.providerSource?.leaseId ?? workspaceArtifactReference(getProviderModuleSource(module)),
     currentProviderRevision,
     moduleName: module?.name || null,
     preserveLegacyProjection,
@@ -193,6 +194,10 @@ export function buildModuleWorkspace(options) {
       graph,
       scene: workspaceScene(graph, presentationPolicy, reuseScene, options.onSceneFailure, options.sceneFactory)
     };
+  }
+  if (options.providerSource && !options.providerTrace) {
+    const providerRequest = prepareProviderTraceRequest({ module, fullGraph, options });
+    if (providerRequest) return { providerRequest };
   }
   const pipeline = runViewPipeline({
     query: () => queryProviderWorkspace({ module, fullGraph, options }) ||
@@ -274,7 +279,7 @@ export function buildModuleFullGraph(options = {}) {
   } = options;
   const builtinCellRecognition = options.builtinCellRecognition !== false &&
     options.preserveLegacyProjection !== true;
-  const currentProviderRevision = currentProviderWorkspaceRevision(module);
+  const currentProviderRevision = options.providerSource?.availableRevision ?? currentProviderWorkspaceRevision(module);
   const identity = artifactIdentity && {
     ...artifactIdentity,
     stage: "full-graph",

@@ -317,7 +317,7 @@ const domainWorkbench = createDomainWorkbench({ document, windowTarget: window, 
   importRequests, canStartAigCollection: () => !state.currentSourceLabel || state.currentSourceLabel === "built-in sample", clearSearch: () => clearSearch(),
   setStatus, logProcess, suspendLegacy: () => workspaceJobs.cancelDocument(state.document?.documentId) });
 domainRouter.connect(domainWorkbench.routeCommand);
-const processLogController = createWorkbenchProcessLog({ elements, windowTarget: window, setStatus, browserDownload });
+const processLogController = createWorkbenchProcessLog({ activity, elements, windowTarget: window, setStatus, browserDownload });
 const remoteContext = createRemoteNetlistContext(state, viewSessions, { ...providerCommands, logProcess,
   refreshHierarchy: () => renderModuleHierarchy(), search: query => domainWorkbench.search(scopeSearchIndex(state.searchIndex), query) });
 const { moduleHierarchyController, schematicSelectionController, layoutSpacingController, timingDisplayController, wheelGestureController } = createCanvasControls({
@@ -334,7 +334,7 @@ const {cellConfigUseCases,libertyService,libertyController,loadCellConfig} = cre
   setStatus, logProcess
 });
 const remoteInput = bindWorkbenchInput({
-  elements, document, windowTarget: window, importRequests, imports: domainWorkbench.imports,
+  elements, document, windowTarget: window, activity, importRequests, imports: domainWorkbench.imports,
   loadNetlistText: loadQuickInputText, loadLibertyText: libertyController.load, domainWorkbench,
   ...remoteContext, exportCurrentSvg, selectModule,
   navigation:createRemoteNavigation({domainWorkbench,search:remoteContext.search,clearSearch:() => clearSearch(),document,download:browserDownload}),

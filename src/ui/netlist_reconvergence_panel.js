@@ -67,14 +67,12 @@ function wireRow(scope, id) {
   return `<div class="recon-wire">${h(wire.label)}${scope.unrouted.has(wire.net) ? " (not routed)" : ""}</div>`;
 }
 
-export function highlightNetlistReconvergence(mount, record) {
-  for (const element of mount.querySelectorAll("[data-recon-role]")) element.removeAttribute("data-recon-role");
-  const publish = groups => getViewportHost(mount)?.setHighlights({ groups });
-  const { manager, scope, selected, context } = record;
+function reconvergenceRoles(record) {
+  const { manager, scope, selected } = record;
   const state = manager.read();
-  if (!["complete", "partial"].includes(state.status)) { publish([]); return; }
+  if (!["complete", "partial"].includes(state.status)) return null;
   const result = state.data?.reconvergence.results.find((item) => item.id === selected);
-  if (!result) { publish([]); return; }
+  if (!result) return null;
   const nodes = new Map(), edges = new Map();
   function mark(map, id, role) {
     const previous = map.get(id);
@@ -89,14 +87,48 @@ export function highlightNetlistReconvergence(mount, record) {
   };
   if (state.detail) collect(state.detail, "region");
   result.paths.forEach((path, i) => collect(path, i ? "b" : "a"));
-  const groups = new Map(["region", "a", "b", "shared"].map(role => [role,
-    { groupClass: "recon-path-" + role, nodeIds: [], wireIds: [] }]));
-  for (const [id, role] of nodes) groups.get(role).nodeIds.push(id);
   function edgeRole(ids) {
     const roles = new Set(ids.map(id => edges.get(id)).filter(Boolean));
     if (roles.has("a") && roles.has("b")) roles.add("shared");
     return ["shared", "a", "b", "region"].find(role => roles.has(role));
   }
+  return { nodes, edgeRole };
+}
+
+// Capture the highlight once. Decorate each SVG primitive as it is serialized
+// instead of parsing a second complete SVG tree into the live document.
+export function withReconvergenceExport(scene, record) {
+  const roles = reconvergenceRoles(record);
+  if (!roles) return scene;
+  const routes = new Map();
+  let offset = 0;
+  for (const route of record.context.graph.wireRoutes || []) {
+    routes.set(route.id, { offset, segments: route.segments });
+    offset += route.segments.length;
+  }
+  const mark = (item, role) => role
+    ? { ...item, attributes: { ...item.attributes, "data-recon-role": role } } : item;
+  return { ...scene,
+    readNodes: (start, end) => scene.readNodes(start, end).map(node =>
+      mark(node, roles.nodes.get(node.attributes["data-node-id"]))),
+    readEdges: (start, end) => scene.readEdges(start, end).map((edge, index) => {
+      const route = routes.get(edge.attributes["data-wire-route-id"]);
+      const ids = route?.segments[start + index - route.offset]?.logicalEdgeIds || [edge.attributes["data-edge-id"]];
+      return mark(edge, roles.edgeRole(ids));
+    })
+  };
+}
+
+export function highlightNetlistReconvergence(mount, record) {
+  for (const element of mount.querySelectorAll("[data-recon-role]")) element.removeAttribute("data-recon-role");
+  const publish = groups => getViewportHost(mount)?.setHighlights({ groups });
+  const roles = reconvergenceRoles(record);
+  if (!roles) { publish([]); return; }
+  const { context } = record;
+  const { nodes, edgeRole } = roles;
+  const groups = new Map(["region", "a", "b", "shared"].map(role => [role,
+    { groupClass: "recon-path-" + role, nodeIds: [], wireIds: [] }]));
+  for (const [id, role] of nodes) groups.get(role).nodeIds.push(id);
   // Physical segments can carry both witnesses. Resolve that domain meaning
   // once, so Canvas receives presentation groups without interpreting paths.
   if (context.graph.wireRoutes?.length) {

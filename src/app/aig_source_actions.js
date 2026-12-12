@@ -1,5 +1,6 @@
 import { aigLevelFailureDetails, requireAigLevelTarget } from "./aig_level_input.js";
 import { getQuickInputPriority } from "./quickInput.js";
+import { startupParameters } from "./startup_parameters.js";
 
 export function forwardInputFailure(report, details) {
   try { report?.(details); } catch { /* Preserve the original failure when the diagnostic sink fails. */ }
@@ -57,7 +58,7 @@ export function createAigSourceActions({ windowTarget, storage, collection, open
   return {
     async initialize(fallback) {
       try {
-        const saved = !windowTarget.location.search ? storage.load() : null;
+        const saved = startupParameters(windowTarget.location.search).size ? null : storage.load();
         if (saved) {
           const entry = collection.restore(saved);
           const request = beginImport();

@@ -58,6 +58,12 @@ export function createProcessLog(options = {}) {
     hasEntry(sequence) {
       return entries.some((entry) => entry.sequence === sequence);
     },
+    jsonLineReader(filters = {}) {
+      // Correlation and progress replace details/entries. A shallow row snapshot
+      // pins this export without cloning or exposing the private diagnostics.
+      const rows = matchingEntries(entries, filters).map(entry => ({ ...entry }));
+      return { total: rows.length, read: index => JSON.stringify(rows[index]) };
+    },
     toJsonLines(filters = {}) {
       return this.entries(filters).map((entry) => JSON.stringify(entry)).join("\n");
     },
@@ -68,11 +74,15 @@ export function createProcessLog(options = {}) {
 }
 
 export function filterProcessLogEntries(entries, filters = {}) {
+  return matchingEntries(entries, filters).map(entry => ({ ...entry, details: cloneDetails(entry.details) }));
+}
+
+function matchingEntries(entries, filters) {
   const level = LEVEL_SET.has(filters.level) ? filters.level : null;
   const phase = PHASE_SET.has(filters.phase) ? filters.phase : null;
   return (entries || []).filter((entry) =>
     (!level || entry.level === level) && (!phase || entry.phase === phase)
-  ).map((entry) => ({ ...entry, details: cloneDetails(entry.details) }));
+  );
 }
 
 function normalizeEntry(input, sequence, date) {

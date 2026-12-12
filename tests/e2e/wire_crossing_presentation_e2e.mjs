@@ -11,10 +11,14 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  // Inject at the new lazy display reader, after successful scene preparation.
-  await page.route("**/wire_junction_display.js", async route => {
+  // Inject at the lazy primitive reader. Junction paths can have been
+  // compiled already by a separate layout Worker.
+  await page.route("**/svgRenderer.js", async route => {
     const response = await route.fetch();
-    const body = (await response.text()).replace("const readPath = (wire) => {", `const readPath = (wire) => {
+    const signature = "function createEdgePrimitive(edge, crossings, junctionPath, getJunctionRadius) {";
+    const source = await response.text();
+    assert.ok(source.includes(signature));
+    const body = source.replace(signature, signature + `
       if (globalThis.__failJunctionRead) throw new Error("fixture junction read failed", { cause: new Error("fixture geometry cause") });`);
     await route.fulfill({ response, body });
   });
@@ -49,7 +53,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   assert.equal(failure.operation, "export-svg");
   assert.equal(failure.code, "svg.export-failed");
   assert.equal(failure.moduleName, "left_top");
-  assert.match(failure.error.stack, /wire_junction_display/);
+  assert.match(failure.error.stack, /svgRenderer/);
   assert.match(failure.error.cause.stack, /fixture geometry cause/);
   const logDownload = page.waitForEvent("download");
   await page.locator("#exportProcessLogButton").click();

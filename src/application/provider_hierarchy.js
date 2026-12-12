@@ -7,7 +7,7 @@ const keyFor=(revision,root,path)=>JSON.stringify([revision,root,path]);
 
 // Derived tree state only. The client owns transport; the source manager owns
 // this lifetime, while each panel can independently cancel its pending expansion.
-export function createProviderHierarchy({client,info,modules=[],signal,isCurrent=()=>true,reportFailure=()=>{},context={}}) {
+export function createProviderHierarchy({activity,client,info,modules=[],signal,isCurrent=()=>true,reportFailure=()=>{},context={}}) {
   const designId=info.designId,revision=info.sourceRevision;
   const ownerContext=Object.freeze(Object.fromEntries(["documentId","sessionId","page","pageId","side","moduleName","viewScopeId"]
     .filter(key=>typeof context[key]==="string").map(key=>[key,context[key]])));
@@ -63,8 +63,14 @@ export function createProviderHierarchy({client,info,modules=[],signal,isCurrent
       const job={controller,promise:null},cursor=page.loaded&&options.more?page.nextCursor:null,limit=Math.min(PROVIDER_HIERARCHY_POLICY.pageSize,remaining);
       page.job=job;pages.set(key,page);
       const valid=()=>current()&&!controller.signal.aborted&&page.job===job;
+      const task=activity?.begin({
+        channel:"background",operation:"provider.hierarchy",title:"Hierarchy",phase:"fetching",detail:"Fetching children",
+        signal:controller.signal,context:{...ownerContext,documentRevision:revision,rootModuleName:root}
+      });
+      task?.signal.addEventListener("abort",abort,{once:true});
       job.promise=(async()=>{
         try {
+          if(controller.signal.aborted||task?.signal.aborted)return {status:"cancelled"};
           const result=normalizeProviderResult("design.getHierarchy",await client.request("design.getHierarchy",{
             designId,revision,rootModuleName:root,parentOccurrencePath:[...path],depth:1,limit,cursor
           },{signal:controller.signal,isCurrent:valid,context:{...ownerContext,documentRevision:revision,rootModuleName:root,occurrencePath:[...path]}}));
@@ -102,6 +108,8 @@ export function createProviderHierarchy({client,info,modules=[],signal,isCurrent
           if(!active||cancelled(error))return {status:"cancelled"};
           page.failed=true;report(error,root,path);return {status:"failed",error};
         }finally{
+          task?.signal.removeEventListener("abort",abort);
+          task?.finish();
           if(page.job===job)page.job=null;
           for(const source of external)source.removeEventListener("abort",abort);
         }

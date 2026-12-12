@@ -25,9 +25,10 @@ function validateScope(dto, params) {
 
 // Composition supplies source identity conversion and graph policy. This use
 // case owns only request lifetimes, validated scope, bounded DTO reuse and errors.
-export async function queryProviderWorkspaceRequest({ source, context, signal, makeParams, toResult }) {
+export async function queryProviderWorkspaceRequest({ source, context, signal, makeParams, toResult,
+  ownsProjectionFailure = () => true }) {
   const controller = new AbortController(), abort = () => controller.abort();
-  let cache, key;
+  let cache, key, projecting = false;
   source.signal.addEventListener("abort", abort, { once: true });
   signal?.addEventListener("abort", abort, { once: true });
   try {
@@ -43,7 +44,9 @@ export async function queryProviderWorkspaceRequest({ source, context, signal, m
       check(source, signal); validateScope(dto, params);
     }
     check(source, signal);
+    projecting = true;
     const result = await toResult(dto, params);
+    projecting = false;
     check(source, signal);
     if (!cache.has(key)) {
       if (cache.size >= 8) cache.delete(cache.keys().next().value);
@@ -52,6 +55,7 @@ export async function queryProviderWorkspaceRequest({ source, context, signal, m
     return result;
   } catch (error) {
     if (source.signal.aborted || signal?.aborted) throw cancelled();
+    if (projecting && !ownsProjectionFailure(error)) throw error;
     if (readErrorField(error, "name") !== "AbortError") cache?.delete(key);
     throw captureProviderWorkspaceFailure(error, context);
   } finally {

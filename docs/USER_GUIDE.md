@@ -25,7 +25,7 @@
 | [5. Timing 时序标注与 Compare 双模块对比](guide/05-timing-and-compare.md) | NGB Timing Format v1.0、总线/切片 Timing 练习、最差记录汇总及冲突诊断、全局显示策略、层级隔离、Compare 配对与同步、连接模式的作用范围和差异高亮 |
 | [6. Show Path 路径追踪与逻辑级数](guide/06-show-path.md) | Netlist（Single/Compare）与 AIG 多端点路径抽取、`Across hierarchy` 跨层跟做与边界、最短/最长逻辑级数报告、与 `Focused` 联动、Golden v5 保存、带摘要与 Compare 单侧导出 SVG |
 | [7. AIG 工作区完整指南](guide/07-aig-workspace.md) | DOT/BLIF 导入与同页多份 AIG 切换、Search-first 预筛选、`.level` 层级与裕量报告、图元与 BLIF 名称映射（`Names`）、`Logic View` / `Standard` 与连接/叠加层高亮、AIG `Focused`、重收敛与 XOR/XNOR/MUX 逻辑块识别、点相关查询、容量边界与动手练习 |
-| [8. SSH 远程工作台、命令行启动器与 EDA/Tcl 集成](guide/08-remote-workbench-and-eda.md) | SSH 配对与服务器文件、终端 REPL、184 条命令与 5 个简写、总线区间与跨层路径练习、跨进程 `cmd` 与异步任务、启动/停止、`ready` 协议及 `ngb.tcl` 快捷接口 |
+| [8. SSH 远程工作台、命令行启动器与 EDA/Tcl 集成](guide/08-remote-workbench-and-eda.md) | SSH 配对与服务器文件、终端 REPL、185 条命令与 5 个简写、总线区间与跨层路径练习、跨进程 `cmd` 与异步任务、启动/停止、`ready` 协议及 `ngb.tcl` 快捷接口 |
 | [9. Process Log、终端日志、推荐工作流与常见问题](guide/09-logging-workflows-and-faq.md) | 浏览器 `Process Log` 与 `Diagnostics`（11 Phase、脱敏、JSONL 导出）、终端磁盘日志（轮转与 14 天清理）、六套典型工程推荐工作流、网表/Timing/Compare/Golden/界面/AIG 完整常见问题排查 |
 | [10. Live Snapshot Compare 与公开 Adapter 接入](guide/10-live-snapshot-adapter.md) | 历史 revision 选择、五类结构映射、双侧 Focused 与 Slack、可选 JSON 映射、Yosys 参考实现及虚构 EDA 接入示例 |
 | [11. Tcl / Python Shell ↔ NGB 双向联动完整指南](guide/11-shell-bidirectional-workflow.md) | `ngb.tcl` / `ngb_shell.py` 一键启动、SSH 自动无头模式、7 条 DC 风格快捷命令、`gui_get_selection` 主动拉取、`::ngb::OnSelection` SSE 实时选区推送与 Live Provider 端到端闭环 |

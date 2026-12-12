@@ -88,7 +88,14 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.waitForFunction(() => /Connections between endpoints\s*complete/.test(document.querySelector("#netlistAnalysisDetail").textContent));
     await page.evaluate(() => { window.reconTest.hold = true; });
     await button("run").click(); await status("running");
+    const background = page.locator("#activityStatus.is-background");
+    await background.waitFor();
+    assert.match(await background.textContent(), /Reconvergence/);
+    assert.equal(await page.locator("#workspaceActivities").isVisible(), false);
+    await page.keyboard.press("Escape");
+    assert.equal(await background.isVisible(), true);
     await button("cancel").click(); await status("cancelled");
+    await background.waitFor({state:"hidden"});
     assert.equal(await detail.locator("[data-recon-result]").count(), 0);
     await page.evaluate(() => { window.reconTest.hold = false; });
 

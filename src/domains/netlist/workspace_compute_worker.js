@@ -2,6 +2,7 @@ import { serveWorker } from "../../foundation/worker_request.js";
 import { getLayoutProvider } from "../../layout/layoutProvider.js";
 import { compileNetlistSceneData } from "./netlist_scene.js";
 import { pathDistanceData } from "../../analysis/path_query.js";
+import { projectProviderTiming } from "./provider_timing_projection.js";
 
 // The app bootstrap supplies the same pipeline used by Node and the browser.
 // Each lane retains only its current document and a bounded derived cache.
@@ -17,6 +18,12 @@ export function installWorkspaceComputeWorker(port, { build, buildSide, adjust, 
       onProgress({ phase: "adjust", detail: "Updating routes" });
       const graph = adjust(autoGraph, options);
       return { graph, scene: sceneFactory(graph, { presentationPolicy: options.presentationPolicy }) };
+    }
+    if (request.kind === "timing") {
+      const { dataset, timingOptions, presentationPolicy, ...graphs } = request.options;
+      onProgress({ phase: "timing", detail: "Matching live timing" });
+      const result = projectProviderTiming(graphs, dataset, timingOptions);
+      return { ...result, scene: sceneFactory(result.graph, { presentationPolicy }) };
     }
     const { scope, sources, moduleName, provider, options } = request;
     if (sources) {
@@ -37,7 +44,7 @@ export function installWorkspaceComputeWorker(port, { build, buildSide, adjust, 
       artifactCache: resident.artifactCache, layoutProvider: getLayoutProvider(provider),
       nativeLayered: { yieldControl: () => {} }, onProgress, sceneFactory
     });
-    if (!result.graph.path) return result;
+    if (result.providerRequest || !result.graph.path) return result;
     const distanceData = pathDistanceData(result.graph.path.fromStart);
     const transferable = graph => {
       if (!graph?.path) return graph;

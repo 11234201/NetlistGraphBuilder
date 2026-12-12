@@ -8,7 +8,7 @@ const normalStop = new Set(["cancelled", "superseded"]);
 
 // One immutable source snapshot owns one session. Ports own installation and
 // presentation; this use case never changes the source, viewport or layout.
-export function createLiveProviderSession({ client, info, capabilities, documentId, modules = [], signal,
+export function createLiveProviderSession({ client, info, capabilities, documentId, modules = [], signal, activity,
   isCurrent = () => true, port, makeHierarchy, makeEvents, toTimingDataset, renderStatus = () => {},
   deriveTimingDataset, logProcess = () => {}, wasReported = () => false } = {}) {
   if (!client || typeof client.request !== "function" || !validName(info?.designId) ||
@@ -84,13 +84,28 @@ export function createLiveProviderSession({ client, info, capabilities, document
       { designId, sourceRevision: available }, expected(scope)).freshness : null;
     renderStatus({ designId, displayedRevision: displayed, availableRevision: available,
       timingText: freshness?.text || "", hasTiming, canRefreshTiming: hasTiming && Boolean(scope) && available === displayed,
-      loading, error: statusError });
+      loading: loading || Boolean(invalidationJob), error: statusError });
   }
   function abortTiming() { timingJob?.controller.abort(); timingJob = null; loading = false; }
   function abortInvalidation() { invalidationJob?.controller.abort(); invalidationJob = null; }
-  async function apply(dataset, scope, active, operationSignal) {
+  // Automatic timing must not start a new presentation generation in the
+  // middle of a foreground view change. Recheck the view once it settles.
+  function waitForForeground(signal) {
+    return new Promise(resolve => {
+      let unsubscribe;
+      const finish = () => {
+        signal.removeEventListener("abort", finish);
+        unsubscribe?.();
+        resolve();
+      };
+      unsubscribe = activity.subscribe(({ foreground }) => { if (!foreground) finish(); });
+      signal.addEventListener("abort", finish, { once: true });
+      if (signal.aborted || !activity.snapshot().foreground) finish();
+    });
+  }
+  async function apply(dataset, scope, active, operationSignal, onProgress) {
     if (!active()) return { status: "cancelled" };
-    const result = await port.applyTiming(dataset, Object.freeze({ ...scope, signal: operationSignal, isCurrent: active }));
+    const result = await port.applyTiming(dataset, Object.freeze({ ...scope, signal: operationSignal, isCurrent: active, onProgress }));
     if (!active()) return { status: "cancelled" };
     if (normalStop.has(result?.status)) return result;
     if (success.has(result?.status)) {
@@ -106,8 +121,8 @@ export function createLiveProviderSession({ client, info, capabilities, document
     throw new TypeError("Provider timing presentation must return its status and original failure");
   }
 
-  async function refreshTiming() {
-    let scope, job;
+  async function refreshTiming({ foreground = false } = {}) {
+    let scope, job, task;
     try {
       if (!current()) return { status: "cancelled" };
       scope = readView();
@@ -117,17 +132,24 @@ export function createLiveProviderSession({ client, info, capabilities, document
       if (available !== displayed) { status(); return { status: "stale" }; }
       const requestController = new AbortController();
       job = { controller: requestController }; timingJob = job;
-      const active = () => timingJob === job && !requestController.signal.aborted && available === displayed && viewCurrent(scope);
+      task = activity?.begin({ operation: "provider.timing.refresh", title: "Refreshing live timing",
+        phase: "fetching", detail: "Fetching timing from provider", channel: foreground ? "foreground" : "background",
+        signal: requestController.signal, context: context(scope) });
+      const requestSignal = task?.signal || requestController.signal;
+      const active = () => timingJob === job && !requestSignal.aborted && available === displayed && viewCurrent(scope);
+      if (!active()) return { status: "cancelled" };
       loading = true; statusError = ""; status();
       const overlay = await client.request("timing.getOverlay", { designId, revision: displayed,
         moduleName: scope.moduleName, rootModuleName: scope.rootModuleName, occurrencePath: [...scope.occurrencePath],
         scope: scope.occurrencePath.length ? "occurrence" : "module", corner: analysis.corner, mode: analysis.mode },
-      { signal: requestController.signal, isCurrent: active, context: context(scope) });
+      { signal: requestSignal, isCurrent: active, context: context(scope) });
       if (!active()) return { status: "cancelled" };
+      task?.update({ phase: "timing", detail: "Preparing timing data" });
       const dataset = toTimingDataset(overlay, { current: { designId, sourceRevision: displayed },
         expected: expected(scope), rootModuleName: scope.rootModuleName });
+      if (!foreground && activity?.snapshot().foreground) await waitForForeground(requestSignal);
       if (!active()) return { status: "cancelled" };
-      const result = await apply(dataset, scope, active, requestController.signal);
+      const result = await apply(dataset, scope, active, requestSignal, task?.update);
       if (active() && success.has(result.status)) {
         loading = false;
         if (result.partial) statusError = "Timing updated; presentation refresh incomplete";
@@ -135,7 +157,7 @@ export function createLiveProviderSession({ client, info, capabilities, document
       } else if (active()) { loading = false; status(); }
       return result;
     } catch (error) {
-      if (cancelled(error) || !aliveAfterFailure() || job && timingJob !== job) return { status: "cancelled" };
+      if (task?.signal.aborted || cancelled(error) || !aliveAfterFailure() || job && timingJob !== job) return { status: "cancelled" };
       // Recheck the view without allowing a second query failure to replace the first.
       let same = true; try { same = !scope || key(readView()) === key(scope); } catch {}
       if (!same) return { status: "cancelled" };
@@ -143,7 +165,16 @@ export function createLiveProviderSession({ client, info, capabilities, document
       report(error, scope, { operation: "provider.timing.refresh" });
       try { status(); } catch (statusFailure) { report(statusFailure, scope, { operation: "provider.status" }); }
       throw error;
-    } finally { if (timingJob === job) { timingJob = null; loading = false; } }
+    } finally {
+      task?.finish();
+      if (timingJob === job) {
+        timingJob = null;
+        if (loading) {
+          loading = false;
+          try { status(); } catch (error) { report(error, scope, { operation: "provider.status" }); }
+        }
+      }
+    }
   }
 
   function warnStale(dataset, scope) {
@@ -161,8 +192,11 @@ export function createLiveProviderSession({ client, info, capabilities, document
   async function invalidateTiming({ updateStatus = true } = {}) {
     abortInvalidation();
     const job = { controller: new AbortController(), revision: available }; invalidationJob = job;
-    let activeRow, outcome = "committed";
+    let activeRow, task, outcome = "committed";
     try {
+      task = activity?.begin({ operation: "provider.timing.invalidate", title: "Updating stale timing", cancellable: false,
+        phase: "timing", detail: "Updating stale timing", channel: "background", signal: job.controller.signal, context: context() });
+      if (updateStatus) try { status(); } catch (error) { report(error, undefined, { operation: "provider.status" }); }
       for (const row of readTimingViews()) {
         const { scope, dataset } = row, binding = (dataset?.sourceTiming || dataset)?.providerBinding;
         if (!binding || binding.designId !== designId) continue;
@@ -171,18 +205,23 @@ export function createLiveProviderSession({ client, info, capabilities, document
         activeRow = active;
         if (!active()) continue;
         const derived = deriveTimingDataset(dataset, { designId, sourceRevision: available }, expected(scope));
-        const result = await apply(derived, scope, active, job.controller.signal);
+        const result = await apply(derived, scope, active, task?.signal || job.controller.signal, task?.update);
         if (normalStop.has(result.status)) outcome = result.status;
         if (success.has(result.status) && current() && invalidationJob === job && available === job.revision) warnStale(derived, scope);
       }
-      if (updateStatus && current() && invalidationJob === job) status();
       return { status: current() && invalidationJob === job ? outcome : "cancelled" };
     } catch (error) {
       if (cancelled(error) || !aliveAfterFailure() || invalidationJob !== job || job.controller.signal.aborted) return { status: "cancelled" };
       let same = true; try { same = activeRow?.() ?? true; } catch { /* Preserve the original callback exception. */ }
       if (!same) return { status: "cancelled" };
       throw error;
-    } finally { if (invalidationJob === job) invalidationJob = null; }
+    } finally {
+      task?.finish();
+      if (invalidationJob === job) {
+        invalidationJob = null;
+        if (updateStatus) try { status(); } catch (error) { report(error, undefined, { operation: "provider.status" }); }
+      }
+    }
   }
   async function advanceRevision(revision) {
     if (!current() || revision <= available) return { status: "unchanged" };

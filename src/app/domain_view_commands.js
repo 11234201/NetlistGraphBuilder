@@ -1,6 +1,5 @@
 import { aigPathContext, pathDisplayBoundaries } from "./show_path_context.js";
-import { createStandaloneSvg } from "../render/svgExport.js";
-import { renderSvgScene } from "../render/svg_scene_renderer.js";
+import { exportSvg } from "../application/export_tasks.js";
 import { handleFocusShortcut } from "../ui/focus_shortcut.js";
 import { searchDesignIndex } from "../search/designSearch.js";
 import { sanitizeDownloadFileName } from "../platform/browser_download.js";
@@ -10,7 +9,7 @@ const passthrough = new Set(["setStatus", "logProcess", "cssEscape", "clamp", "r
 
 export function createDomainViewCommands({ readWorkspace, readRequest, readAnalysisSelection, netlistSearchGraph,
   canvas, mount, sessions, session, persist, collection, leave, focused, select, focusSelection,
-  selectionPolicy, selectedId, structure, download, diagnostics }) {
+  selectionPolicy, selectedId, structure, download, diagnostics, activity }) {
   return {
     search(index, query) {
       const workspace = readWorkspace();
@@ -69,15 +68,26 @@ export function createDomainViewCommands({ readWorkspace, readRequest, readAnaly
         handleWheel: canvas.wheel, handlePointerDown: canvas.pointerDown, fitToView: canvas.fit,
         focusSelectedCell: focusSelection, activateSearchResult: (result) => select(result.id),
         persistSession: persist,
-        exportCurrentSvg(side, capture = false) {
+        exportCurrentSvg(side, capture = false, { signal } = {}) {
           const fileName = `${sanitizeDownloadFileName(workspace.document.source.name)}.svg`;
-          try { const text = createStandaloneSvg(renderSvgScene(workspace.feature.scene(workspace, selectionPolicy(), selectedId(), structure.view())), workspace.path, workspace.analysisScopeLabel, workspace.path ? { boundaries: pathDisplayBoundaries(workspace.displayModel), visible: workspace.positionedNodes, truncated: workspace.truncated } : {});
-            if (capture) return {name:fileName,text};
-            download.text(text,fileName,"image/svg+xml"); }
-          catch (error) {
-            diagnostics.failure(error, "export", "aig.svg.export", { format: "svg", fileName });
-            if (capture) throw error;
-          }
+          return exportSvg({ activity, capture, signal, context: diagnostics.context(),
+            prepare: () => ({
+              scene: workspace.feature.scene(workspace, selectionPolicy(), selectedId(), structure.view()),
+              path: workspace.path, scope: workspace.analysisScopeLabel,
+              display: workspace.path ? { boundaries: pathDisplayBoundaries(workspace.displayModel),
+                visible: workspace.positionedNodes, truncated: workspace.truncated } : {}
+            }),
+            commit(text) {
+              if (capture) return { name: fileName, text };
+              download.text(text, fileName, "image/svg+xml");
+            },
+            fail(error, scope) {
+              const details = { format: "svg", fileName, recovery: "retained-previous-view" };
+              if (readWorkspace() === workspace) diagnostics.failure(error, "export", "aig.svg.export", details, "error", scope);
+              else diagnostics.emit("error", "export", "AIG SVG export failed", { ...scope, ...details,
+                operation: "aig.svg.export", code: "aig.svg.export.failed", error });
+            }
+          });
         },
         handleFocusSelectedShortcut: (event) => handleFocusShortcut(event, focusSelection, Boolean(selectedId() || readAnalysisSelection()))
       };

@@ -1,9 +1,9 @@
 import { createWorkspaceAnalysis } from "../application/workspace_analysis.js";
 import { createNetlistReconvergenceScope, sameNetlistReconvergenceScope } from "../domains/netlist/reconvergence_scope.js";
-import { renderNetlistReconvergence, highlightNetlistReconvergence } from "../ui/netlist_reconvergence_panel.js";
+import { renderNetlistReconvergence, highlightNetlistReconvergence, withReconvergenceExport } from "../ui/netlist_reconvergence_panel.js";
 import { demand, analysisStatus, resultPage, resultSummary } from "./structure_command_results.js";
 
-export function createNetlistStructureBridge({ panel, detail, readContext, inCompare, jobs, feature, logProcess, locate }) {
+export function createNetlistStructureBridge({ activity, panel, detail, readContext, inCompare, jobs, feature, logProcess, locate }) {
   const records = new Map(), hosts = { panel, detail };
   let side = "left", revision = 0, active = false;
   const selectedSide = () => inCompare() ? side : "single";
@@ -72,7 +72,7 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
       }
       if (!record) {
         record = { side: id, selected: null, nodeId: null, data: null };
-        record.manager = createWorkspaceAnalysis({ jobs, logProcess, onChange: () => update(record) });
+        record.manager = createWorkspaceAnalysis({ activity, jobs, logProcess, onChange: () => update(record) });
         records.set(id, record);
       }
       const previous = record.context;
@@ -259,13 +259,9 @@ export function createNetlistStructureBridge({ panel, detail, readContext, inCom
   // the visible domain, even when the Navigator was already on another tab.
   observer.observe(panel.ownerDocument.body, { attributes: true, attributeFilter: ["class"] });
   refresh();
-  return { refresh, command, markExport(markup, id) {
+  return { refresh, command, exportScene(scene, id) {
     const record = records.get(id || "single");
-    if (!active || !record?.selected) return markup;
-    const copy = panel.ownerDocument.createElement("div");
-    copy.innerHTML = markup;
-    highlightNetlistReconvergence(copy, record);
-    return copy.innerHTML;
+    return active && record?.selected ? withReconvergenceExport(scene, record) : scene;
   }, inspect(id, nodeId) {
     if (!active) return;
     const previousSide = selectedSide();

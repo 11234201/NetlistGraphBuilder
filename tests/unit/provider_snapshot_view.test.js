@@ -99,7 +99,11 @@ function harness(t) {
 
 test("snapshot view installs same-canonical modules with independent real documents, jobs and bridge scopes",async t=>{
   const h=harness(t),gate=deferred();h.renderer.gate=gate;
-  const pending=h.open();await turn();
+  const progress=[];
+  const pending=h.open({onProgress:value=>progress.push(value)});await turn();
+  assert.deepEqual(progress.slice(0,2).map(p=>p.side),["left","right"]);
+  assert.ok(progress.some(p=>p.phase==="layout"));
+  assert.equal(progress.at(-1).phase,"render");
   assert.equal(h.state.compare,h.initialCompare);assert.equal(h.sessions.get("compare:left"),null);
   assert.equal(h.renderer.displays.left,"old-left");assert.equal(h.renderer.displays.right,"old-right");
   assert.equal(h.controls.inputs.length,2);

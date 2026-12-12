@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { highlightNetlistReconvergence } from "../../src/ui/netlist_reconvergence_panel.js";
+import { highlightNetlistReconvergence, withReconvergenceExport } from "../../src/ui/netlist_reconvergence_panel.js";
 import { registerViewportHost } from "../../src/ui/viewport_host.js";
 import { createCanvasSelectionOverlay } from "../../src/render/canvas/canvas_selection_overlay.js";
 import { createDisplayScene } from "../../src/render/display_scene.js";
@@ -36,10 +36,21 @@ test("netlist witnesses publish independent physical-segment roles to each host 
   assert.deepEqual(groups.find(group => group.groupClass === "recon-path-b"), { groupClass: "recon-path-b", nodeIds: ["display:b"], wireIds: ["right"] });
   assert.deepEqual(groups.find(group => group.groupClass === "recon-path-shared"), { groupClass: "recon-path-shared", nodeIds: ["display:s", "display:t"], wireIds: ["trunk"] });
   assert.deepEqual(published.right, []);
+  const scene = {
+    readNodes: () => [{ attributes: { "data-node-id": "display:a" } }],
+    readEdges: (start, end) => graph.wireRoutes[0].segments.slice(start, end)
+      .map(() => ({ attributes: { "data-wire-route-id": "physical" } }))
+  };
+  const snapshot = withReconvergenceExport(scene, record);
   highlightNetlistReconvergence(right, { ...record, selected: null });
   assert.deepEqual(published.right, [{ groups: [] }]);
   record.selected = null; highlightNetlistReconvergence(left, record);
   assert.deepEqual(published.left.at(-1), { groups: [] });
+  assert.equal(withReconvergenceExport(scene, record), scene);
+  const roles = items => items.map(item => item.attributes["data-recon-role"]);
+  assert.deepEqual(roles(snapshot.readEdges(1, 3)), ["a", "b"]);
+  assert.deepEqual(roles(snapshot.readEdges(0, 1)), ["shared"]);
+  assert.deepEqual(roles(snapshot.readNodes(0, 1)), ["a"]);
   assert.equal(JSON.stringify({ graph, result }), before);
 });
 

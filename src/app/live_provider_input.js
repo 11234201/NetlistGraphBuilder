@@ -14,7 +14,7 @@ import { PROVIDER_SNAPSHOT_EXTENSION_CODEC } from "../contracts/provider_snapsho
 // Browser composition for a source lifetime. The application session owns
 // revisions/timing, while the port alone installs source and presentation state.
 export function createLiveProviderInput({ windowTarget: w, document, providerPort, token, importRequests,
-  context, loadText, setStatus, logProcess }) {
+  context, loadText, setStatus, logProcess, activity }) {
   let request, active, loadingClient, disposed = false;
   const headers = () => ({ authorization: "Bearer " + token });
   function report(error, scope) {
@@ -26,7 +26,9 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
   }
   async function start(refresh = false) {
     if (disposed || new URLSearchParams(w.location.search).get("provider") !== "1") return;
-    const ticket = importRequests.begin(); request = ticket;
+    const ticket = importRequests.begin({ operation: refresh ? "provider.refresh" : "provider.import",
+      title: refresh ? "Refreshing live design" : "Opening live design", phase: "connecting", detail: "Connecting to provider" });
+    request = ticket;
     const current = () => !disposed && request === ticket && ticket.isCurrent();
     let scope = {}, candidate, client, installed = false;
     try {
@@ -43,6 +45,7 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
       loadingClient = client;
       setStatus("Loading live design…");
       const result = await loadProviderDocument({ client, toDocument: providerDesignToDocument, signal: ticket.signal,
+        onProgress: ticket.update,
         context: { documentId: scope.documentId, documentRevision: scope.sourceRevision, page: scope.page,
           sessionId: scope.sessionId || "single:primary", moduleName: scope.moduleName, side: scope.activeSide }, isCurrent: current });
       if (!current()) return;
@@ -70,10 +73,10 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
         }
       };
       status = document?.getElementById("statusBar") ? createLiveProviderStatus({ statusBar: document.getElementById("statusBar"),
-        onRefresh: () => start(true), onTiming: () => session.refreshTiming().catch(() => {}) }) : null;
-      session = createLiveProviderSession({ client, info: result.info, capabilities: result.capabilities,
+        onRefresh: () => start(true), onTiming: () => session.refreshTiming({ foreground: true }).catch(() => {}) }) : null;
+      session = createLiveProviderSession({ client, activity, info: result.info, capabilities: result.capabilities,
         documentId: sourceDocument.documentId, modules: sourceDocument.model.modules, signal: controller.signal,
-        isCurrent: sourceCurrent, port: providerPort, makeHierarchy: createProviderHierarchy,
+        isCurrent: sourceCurrent, port: providerPort, makeHierarchy: options => createProviderHierarchy({ ...options, activity }),
         makeEvents: options => createProviderEventStream({ ...options, fetch: w.fetch.bind(w), headers }),
         toTimingDataset: timingOverlayToDataset, deriveTimingDataset,
         renderStatus: model => { statusModel = model; status?.render(model); },
@@ -97,12 +100,14 @@ export function createLiveProviderInput({ windowTarget: w, document, providerPor
       const previous = active; active = candidate; installed = true;
       removeSource = providerPort.installSource(candidate);
       if (previous !== candidate) previous?.dispose();
+      ticket.finish?.();
       await session.start();
     } catch (error) {
       if (!current()) return;
       report(error, scope);
       if (error?.name !== "AbortError" && error?.code !== "CANCELLED") setStatus(errorMessage(error));
     } finally {
+      ticket.finish?.();
       if (!installed) { candidate?.dispose(); client?.close(); }
       if (loadingClient === client) loadingClient = null;
       if (request === ticket) active?.setLoading(false);

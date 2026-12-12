@@ -115,7 +115,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   const canvas = createDomainCanvas({ canvas: get("canvas"), mount,
     readViewport: () => session()?.viewport || { x: 0, y: 0, scale: 1 },
     writeViewport: (value) => { if (workspace) sessions.updateViewport(workspace.sessionId, value); }, select, save: persist });
-  const structure = createAigStructureBridge({ jobs, logProcess, mount, readWorkspace: () => workspace,
+  const structure = createAigStructureBridge({ activity, jobs, logProcess, mount, readWorkspace: () => workspace,
     readPanelState: () => panels.analysis, readPolicy: policy, renderPanels, persist,
     isAnalysisVisible: () => panels.navigator.tab === "analysis" || Boolean(panels.analysis.selectedId) || panels.inspector.tab === "analysis",
     focus: (bounds) => canvas.focus(bounds), onSelectionChange: () => refreshSelectionHighlights() });
@@ -429,7 +429,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     ...createDomainViewCommands({ readWorkspace: () => workspace, readRequest: () => importRequest,
       readAnalysisSelection: () => panels.analysis.selectedId, netlistSearchGraph, canvas, mount, sessions,
       session, persist, collection, leave, focused, select, focusSelection, selectionPolicy, selectedId,
-      structure, download, diagnostics })
+      structure, download, diagnostics, activity })
   });
 }
 

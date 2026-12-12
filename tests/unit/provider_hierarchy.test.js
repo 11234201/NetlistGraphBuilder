@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
 import { createProviderHierarchy, PROVIDER_HIERARCHY_POLICY } from "../../src/application/provider_hierarchy.js";
 import { createProcessLog } from "../../src/app/processLog.js";
 
@@ -12,6 +13,39 @@ function result(root,path=[],nodes=[row("u/slash[0]",path)],nextCursor=null){ret
 function harness(query,extra={}){const calls=[],logs=[];const source=createProviderHierarchy({info,modules,...extra,
   client:{request(method,params,options){calls.push({method,params,options});return query?query(params,options):Promise.resolve(result(params.rootModuleName,params.parentOccurrencePath));}},
   reportFailure:(error,details)=>logs.push({error,details})});return {source,calls,logs};}
+
+test("independent hierarchy requests share status without replacing a foreground job or each other", async () => {
+  const events = [], pending = [];
+  const activity = createWorkbenchActivity({delayMs:0, onCancelled:item => events.push(item)});
+  const foreground = activity.begin({operation:"provider.load"});
+  const h = harness(() => new Promise((resolve,reject) => pending.push({resolve,reject})),
+    {activity,context:{documentId:"doc",sessionId:"tree"}});
+  const first = h.source.loadChildren("top",[]);
+  const initial = activity.snapshot().background.activityId;
+  assert.equal(h.source.loadChildren("top",[]),first);
+  const other = h.source.loadChildren("second",[]);
+  const background = activity.snapshot().background;
+  assert.equal(background.phase,"fetching");
+  assert.notEqual(background.activityId,initial);
+  activity.cancel(background.activityId);
+  assert.equal(h.calls[1].options.signal.aborted,true);
+  assert.equal(activity.snapshot().background.activityId,initial);
+  assert.equal(events[0].documentRevision,4);
+  assert.equal(events[0].rootModuleName,"second");
+  assert.equal(events[0].documentId,"doc");
+  assert.equal(h.calls[0].options.signal.aborted,false);
+  pending[1].reject(new Error("late error"));
+  assert.equal((await other).status,"cancelled");
+  const error = new Error("network");
+  pending[0].reject(error);
+  assert.equal((await first).status,"failed");
+  assert.equal(h.logs.length,1);
+  assert.equal(h.logs[0].error,error);
+  assert.equal(activity.snapshot().background,null);
+  assert.equal(foreground.isCurrent(),true);
+  foreground.finish();
+  h.source.dispose();
+});
 
 test("Provider hierarchy begins with immutable roots, fetches only expanded occurrences and preserves source DTOs",async()=>{
   const before=JSON.stringify({info,modules}),h=harness();

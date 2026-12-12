@@ -5,6 +5,7 @@ import { copyBrowserText } from "../platform/browser_clipboard.js";
 import { createServerFilePicker } from "../ui/server_file_picker.js";
 import { createRemoteSelectionEvents } from "./remote_selection_events.js";
 import { createLiveProviderInput } from "./live_provider_input.js";
+import { createRemoteActivity } from "./remote_activity.js";
 
 const pendingStates = new Set(["reading", "queued", "delivered", "executing"]);
 const maxPendingPickerRetries = 64;
@@ -26,7 +27,7 @@ function commandPhase(operation) {
 export async function bindRemoteWorkbench({ document, windowTarget: w, domainWorkbench, loadText,
   importRequests, modules, readNetlist, selectModule, search, timing, priority, loadCellConfig,
   exportCurrentSvg, downloadSvg, logProcess, setStatus, navigation, runRemoteDesign, libertyController,
-  subscribeSelections, providerPort, ...extras }) {
+  subscribeSelections, providerPort, activity, ...extras }) {
   const hash = new URLSearchParams(w.location.hash.slice(1));
   let storage, previous, token = hash.get("ngb");
   try {
@@ -79,7 +80,8 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   const selectionEvents = createRemoteSelectionEvents({ subscribe: subscribeSelections, context,
     publish: event => call("events-publish", {event}), readSelectionSource: providerPort?.readSelectionSource,
     logProcess, windowTarget: w });
-  const liveProvider = createLiveProviderInput({ windowTarget: w, document, providerPort, token, importRequests, context, loadText, setStatus, logProcess });
+  const remote = createRemoteActivity(activity, identity.page);
+  const liveProvider = createLiveProviderInput({ windowTarget: w, document, activity, providerPort, token, importRequests, context, loadText, setStatus, logProcess });
   const label = document.getElementById("remotePageLabel");
   const button = document.getElementById("serverFiles");
   label.hidden = button.hidden = false;
@@ -103,7 +105,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
       if (closing || target !== context().documentVersion) {
         throw commandFailure(closing ? "CANCELLED" : "STALE_DOCUMENT", "The file picker's target is no longer active");
       }
-      return importFiles({...job, id:parentId, continuation});
+      return remote.resume(parentId, () => importFiles({...job, id:parentId, continuation}));
     }
     if (continuation && pickerContinuations.size >= maxPendingPickerRetries)
       throw commandFailure("PICKER_RETRY_LIMIT", "Too many unconfirmed import retries. Reconnect this page before retrying.");
@@ -151,6 +153,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   }
   w.addEventListener("pagehide", () => {
     closing = true;
+    remote.dispose();
     selectionEvents.dispose();
     liveProvider.dispose();
     pickerContinuations.clear();
@@ -162,6 +165,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     setStatus,logProcess,...extras});
   async function execute(job) {
     const result = await dispatch(job);
+    job.signal.throwIfAborted();
     if (job.output && (job.opts.download || !job.opts.out && job.args[0] === "download")) {
       if (!result || typeof result.text !== "string") throw commandFailure("EXPORT_FAILED","Missing export content");
       extras.downloadText(result.text,result.name,result.mime || "text/plain");
@@ -180,17 +184,21 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     return result;
   }
   async function dispatch(job) {
-    const {name, args, opts} = job;
+    const {opts, runActivity} = job;
     const {mode} = context();
-    const graphs = domainWorkbench.graphs;
     if (job.modes && !job.modes.includes(mode)) throw commandFailure("DOMAIN_MISMATCH","Command unavailable in this workspace");
     if (opts.side && mode !== "Compare") throw commandFailure("INVALID_SIDE","Only Compare has sides A and B");
-    const navigated = await navigation?.(job);
+    const navigated = await runActivity(() => navigation?.(job));
     if (navigated !== undefined) return navigated;
-    const analysis = await runAnalysis(job);
+    const analysis = await runActivity(() => runAnalysis(job));
     if (analysis !== undefined) return analysis;
-    const design = await runRemoteDesign?.(job);
+    const design = await runActivity(() => runRemoteDesign?.(job));
     if (design !== undefined) return design;
+    return runActivity(() => dispatchWorkspace(job, mode));
+  }
+  async function dispatchWorkspace(job, mode) {
+    const {name, args, opts, signal} = job;
+    const graphs = domainWorkbench.graphs;
     switch (name) {
       case "liberty status": return libertyController.status();
       case "liberty cancel": return libertyController.cancel();
@@ -244,7 +252,8 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
       }
       case "svg export": {
         if (mode === "Compare" && !opts.side) throw commandFailure("SIDE_REQUIRED", "Choose side A or B", {candidates:["A","B"]});
-        const result = exportCurrentSvg(compareSideFor(mode, opts.side, true), true);
+        const result = await exportCurrentSvg(compareSideFor(mode, opts.side, true), true, {signal});
+        signal.throwIfAborted();
         if (!result) throw commandFailure("SVG_UNAVAILABLE", "SVG unavailable for the current view");
         if (job.output || opts.out || args[0] !== "download" && !opts.download) return {...result,mime:"image/svg+xml"};
         downloadSvg(result);
@@ -280,6 +289,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
           const grant = await call("grant", {id:job.id, context:current});
           if (grant.granted && !closing) {
             let pulseInFlight = false;
+            const activityDetails = {};
             const timer = w.setInterval(async () => {
               if (pulseInFlight) return;
               pulseInFlight = true;
@@ -290,11 +300,11 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
             try {
               if (pending.target.documentVersion !== context().documentVersion)
                 throw commandFailure("STALE_DOCUMENT", "Target document changed while awaiting command execution");
-              pending.ack = {result:await execute(job)};
+              pending.ack = {result:await remote.execute(job, execute, activityDetails)};
             }
             catch (error) {
               const target = pending.target;
-              const scope = {side:job.side || job.opts.side, graphId:target.graphId,
+              const scope = {...activityDetails, side:job.side || job.opts.side, graphId:target.graphId,
                 moduleName:target.moduleName, documentId:target.documentId, documentVersion:target.documentVersion};
               // A failed batch already logged each file. Correlate the command
               // with its original error and keep the batch summary in the receipt.

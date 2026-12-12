@@ -23,6 +23,7 @@ export function createLayoutCommands({read,actions,elements,renderCompletion,net
           throw invalid("INVALID_ARGUMENT","--diagnostics is a flag");
         if (opts.diagnostics === true) debugEditing.requireEnabled();
         if (view.compare) throw invalid("DOMAIN_MISMATCH","Open Single view to save a Golden");
+        if (job.signal) return actions.saveLayoutGolden(true, { diagnostics: opts.diagnostics === true, signal: job.signal });
         return opts.diagnostics === true
           ? actions.saveLayoutGolden(true, { diagnostics: true }) : actions.saveLayoutGolden(true);
       case "display aliases":

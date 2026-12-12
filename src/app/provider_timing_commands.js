@@ -8,7 +8,7 @@ import { readNetlistViewSource } from "./compare_source_scope.js";
 
 // Purpose-named legacy projection and state-command bridge. Scheduling lives in
 // application/, while this adapter owns only existing state and host fields.
-export function createProviderTimingCommands({ state, getElements, services, actions, presentation, identity, mounted = () => {},
+export function createProviderTimingCommands({ state, getElements, services, actions, presentation, identity, compute, mounted = () => {},
   readCompareSource = side => readNetlistViewSource(state, side) }) {
   const scopeKey = side => { const source = readCompareSource(side);
     return JSON.stringify([source.document?.documentId, source.document?.sourceRevision, source.scope.moduleName,
@@ -63,7 +63,7 @@ export function createProviderTimingCommands({ state, getElements, services, act
       return restore;
     } catch (error) { restore(); throw error; }
   }
-  return createProviderTimingPresentation({ read,
+  return createProviderTimingPresentation({ read, asynchronous: Boolean(compute?.timing),
     isCurrent: capture => readCompareSource(capture.side).document === capture.document && scopeKey(capture.side) === capture.key && (capture.side ? state.compare.graphs[capture.side] : state.graph) ===
       (capture.installedGraph || capture.graph),
     begin: capture => {
@@ -71,17 +71,24 @@ export function createProviderTimingCommands({ state, getElements, services, act
       return capture.side ? services.compareViewSessions.beginComputation(capture.side) : services.singleViewSession.beginComputation();
     },
     cancelSession: id => services.workspaceJobs.cancelSession(id), execute: options => services.workspaceExecution.execute(options),
-    project(capture, dataset) {
-      const workspace = projectProviderTiming({ fullGraph: capture.fullGraph, autoGraph: capture.autoGraph, graph: capture.graph }, dataset,
-        { current: capture.document.model.provider,
+    project(capture, dataset, signal, onProgress) {
+      const { fullGraph, autoGraph, graph, presentationPolicy, side } = capture;
+      const timingOptions = { current: capture.document.model.provider,
         moduleLibrary: capture.modules, occurrenceRootModuleName: capture.occurrence?.rootModuleName,
         occurrencePath: capture.occurrence?.occurrencePath || [], displayPolicy: state.timingDisplayPolicy,
         badgeChoices: capture.side ? state.compare.timingBadgeChoices[capture.side] : state.timingBadgeChoices,
-        badgePositions: capture.side ? state.compare.timingBadgePositions[capture.side] : state.timingBadgePositions });
-      return { ...workspace, scene: createNetlistScene(workspace.graph, { presentationPolicy: capture.presentationPolicy }) };
+        badgePositions: capture.side ? state.compare.timingBadgePositions[capture.side] : state.timingBadgePositions };
+      if (compute?.timing) return compute.timing({ fullGraph, autoGraph, graph, dataset, timingOptions, presentationPolicy,
+        side, signal, onProgress });
+      onProgress?.({ phase: "timing", detail: "Matching live timing" });
+      const workspace = projectProviderTiming({ fullGraph, autoGraph, graph }, dataset, timingOptions);
+      return { ...workspace, scene: createNetlistScene(workspace.graph, { presentationPolicy }) };
     },
-    prepare: (capture, workspace, current, signal, commit) => presentation.stage([{ target: capture.target, workspace }], current, undefined,
-      { signal, renderSignal: capture.renderRequest?.signal, commitState: commit, context: { operation: "provider.timing.present" } }),
+    prepare: (capture, workspace, current, signal, commit, onProgress) => {
+      onProgress?.({ phase: "render", detail: "Rendering live timing" });
+      return presentation.stage([{ target: capture.target, workspace }], current, undefined,
+        { signal, onProgress, renderSignal: capture.renderRequest?.signal, commitState: commit, context: { operation: "provider.timing.present" } });
+    },
     commitState, commitDataOnly: commitData,
     afterCommit(capture) {
       mounted(capture.target);

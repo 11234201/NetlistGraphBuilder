@@ -26,7 +26,8 @@ async function select(page, selector, value) {
 
 await runBrowserTest(async ({ browser, url }) => {
   for (const compare of [false, true]) {
-    const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true });
+    // Keep both fitted Compare panes above the threshold for displaying wire labels.
+    const page = await browser.newPage({ viewport: { width: 2520, height: 1550 }, acceptDownloads: true });
     page.setDefaultTimeout(15000);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));

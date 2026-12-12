@@ -123,10 +123,16 @@ export async function verifyRemoteNavigation({command,page,project,scratch}) {
   assert.ok(panned.x !== start.x && panned.y !== start.y);
   const zoom = await ok("viewport","zoom","1.2","--at","13","15");
   assert.ok(zoom.scale > panned.scale);
+  // SVG matrices use single-precision components. Restoring a saved frame
+  // through the browser may introduce a sub-pixel rounding difference.
+  const checkScale = async expected => {
+    const { scale } = await ok("viewport","get");
+    assert.ok(Math.abs(scale / expected - 1) < 1e-7, `restored scale ${scale} differs from ${expected}`);
+  };
   await ok("history","back");
-  assert.equal((await ok("viewport","get")).scale,panned.scale);
+  await checkScale(panned.scale);
   await ok("history","forward");
-  assert.equal((await ok("viewport","get")).scale,zoom.scale);
+  await checkScale(zoom.scale);
   assert.ok((await page.locator("#schematicMount svg").count()) > 0);
   await fails("INVALID_ARGUMENT","viewport","zoom","0");
   const providers = await ok("layout","providers");
@@ -263,6 +269,7 @@ endmodule`;
   const projectedId = (await gates.evaluateAll(nodes => nodes.map(node => node.dataset.nodeId)))
     .find(id => id.includes('"u_right"'));
   assert.ok(projectedId);
+  await ok("viewport","fit");
   await page.locator(`#schematicMount [data-node-id=${JSON.stringify(projectedId)}] .node-shape`).first().click();
   const projected = (await ok("selection","get")).selection;
   assert.deepEqual([projected.id,projected.name,projected.moduleName,projected.occurrencePath],

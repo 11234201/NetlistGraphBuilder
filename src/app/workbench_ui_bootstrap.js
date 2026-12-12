@@ -1,3 +1,4 @@
+import { exportProcessLog } from "../application/log_export.js";
 import { createUiPreferencesStore } from "./ui_preferences.js";
 import { createWorkbenchViewportBridge } from "./workbench_viewport_bridge.js";
 import { createWorkbenchShell } from "../ui/workbench_shell_controller.js";
@@ -7,9 +8,10 @@ import { createActivityIndicatorController } from "../ui/activity_indicator_cont
 import { createProcessLogController } from "../ui/process_log_controller.js";
 import { createProcessLogElements } from "../ui/workbench_elements.js";
 
-export function createWorkbenchProcessLog({ elements, windowTarget, setStatus, browserDownload }) {
+export function createWorkbenchProcessLog({ activity, elements, windowTarget, setStatus, browserDownload }) {
   return createProcessLogController({
     elements: createProcessLogElements(elements), windowTarget, setStatus,
+    exportLog: activity && (options => exportProcessLog(activity, options)),
     copyText: text => windowTarget.navigator.clipboard.writeText(text),
     downloadText: (text, fileName, type) => browserDownload.text(text, fileName, type)
   });

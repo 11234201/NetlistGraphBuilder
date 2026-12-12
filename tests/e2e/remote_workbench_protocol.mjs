@@ -219,6 +219,13 @@ async function check(adapter,s,dir,roots,t){
     assert.equal((await nextCancel).job.id,"interrupt");
     assert.equal((await grant("interrupt")).granted,true);
     await ack("interrupt",{cancelled:true});
+    const activityCancel=s.page(a,"poll",{lane:"cancel", waitMs:4000});
+    await command("cancel-active","activity","cancel","running-work");
+    const {job:caller}=await activityCancel;
+    assert.equal(caller.id,"cancel-active");
+    assert.deepEqual(caller.args,["running-work"]);
+    assert.equal((await grant(caller.id)).granted,true);
+    await ack(caller.id,{cancelled:true,requestId:"running-work"});
     const cancelled=await s.page(a,"ack",{id:"running-work",error:{code:"CANCELLED",message:"Cancelled"}});
     assert.equal(cancelled.status,"cancelled");
     assert.equal(cancelled.page,a.page);
@@ -248,7 +255,7 @@ async function check(adapter,s,dir,roots,t){
     await s.page(a,"poll",{context:{mode:"Single",pickerState:"closed"}});
     assert.ok(!names(await available("--page",a.page)).includes("level open"));
     const full=await s.admin("command",{argv:["commands","--page","missing"]});
-    assert.equal(full.result.length,184);
+    assert.equal(full.result.length,185);
     const logs=join(dir,"logs-"+adapter);
     const files=(await readdir(logs)).filter(name=>name.endsWith(".error.jsonl"));
     const records=(await Promise.all(files.map(name=>readFile(join(logs,name),"utf8"))))
@@ -276,7 +283,7 @@ async function check(adapter,s,dir,roots,t){
     await readFile(sentinel);
     assert.ok((await stat(sentinel)).atimeMs>0,"fixture filesystem must record a real read");
     const rows=(await command("catalogue","commands")).result;
-    assert.equal(new Set(rows.map(row=>row.name)).size,184);
+    assert.equal(new Set(rows.map(row=>row.name)).size,185);
     assert.ok(rows.every(row=>row.syntax && row.capability && row.target && row.completion));
   });
   await t.test(adapter+" R03/R04 queue, cancellation at receive and commit gate, deduplication and unknown outcome",async()=>{

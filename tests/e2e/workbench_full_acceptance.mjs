@@ -12,6 +12,7 @@ import {verifyRemoteNavigation} from "./remote_navigation_acceptance.mjs";
 import {verifyTimingPresentation} from "./workbench_timing_acceptance.mjs";
 import {verifyDesignCommands} from "./remote_design_acceptance.mjs";
 import {verifyAnalysisAcceptance} from "./remote_analysis_acceptance.mjs";
+import {verifyRemoteActivity} from "./remote_activity_acceptance.mjs";
 
 import {verifyCommandDiagnostics} from "./workbench_diagnostics_acceptance.mjs";
 import {verifyPickerAndClipboard} from "./workbench_picker_clipboard_acceptance.mjs";
@@ -106,6 +107,7 @@ try {
     await ok("svg","export","--out",join(dir,"host.svg"));
     assert.match(await readFile(join(dir,"host.svg"),"utf8"),/<svg/);
   }
+  if (groups.includes("host") || groups.includes("activity")) report.activity = await verifyRemoteActivity({ok,run,page,dir,target});
   if (groups.includes("host") || groups.includes("picker")) report.pickerClipboard = await verifyPickerAndClipboard({run,page,project});
   if(groups.includes("host")) report.diagnostics = await verifyCommandDiagnostics({run,page,dir,project,target});
   if(groups.includes("design")) report.design=await verifyDesignCommands({run,page,dir});

@@ -20,17 +20,28 @@ function accountSnapshot(value, budget) {
 
 // Transport and domain conversion are injected. This initial bounded snapshot
 // loader never installs partial results or changes the displayed document.
-export async function loadProviderDocument({ client, toDocument, signal, context, isCurrent = () => true }) {
+export async function loadProviderDocument({ client, toDocument, signal, context, isCurrent = () => true, onProgress }) {
   const options = { signal, context, isCurrent };
+  const check = () => {
+    if (signal?.aborted || !isCurrent()) throw Object.assign(new Error("Provider import cancelled"), { name: "AbortError", code: "CANCELLED" });
+  };
+  const progress = value => {
+    check();
+    try { onProgress?.(value); } catch { /* Observers cannot change a provider request. */ }
+    check();
+  };
+  progress({ phase: "connecting", detail: "Connecting to provider" });
   const capabilities = await client.request("provider.getCapabilities", {}, options);
+  progress({ phase: "fetching", detail: "Fetching design information from provider" });
   const info = await client.request("design.getInfo", {}, options);
+  check();
   const maximumModules = Math.min(info.moduleCount, PROVIDER_IMPORT_POLICY.maximumModules);
   if (info.topModules.length > maximumModules) throw new ProviderDtoError("$.modules", "initial Provider module budget exceeded");
   const queue = [...info.topModules].sort(), queued = new Set(queue), seen = new Set(), modules = [];
   const budget = { objects: 0, values: 0, characters: 0 };
   let cursor = 0;
   while (cursor < queue.length) {
-    if (signal?.aborted || !isCurrent()) throw Object.assign(new Error("Provider import cancelled"), { name: "AbortError", code: "CANCELLED" });
+    progress({ phase: "fetching", detail: "Fetching modules from provider", completed: modules.length, total: maximumModules });
     const moduleName = queue[cursor++];
     if (seen.has(moduleName)) continue;
     if (seen.size >= maximumModules)
@@ -38,6 +49,7 @@ export async function loadProviderDocument({ client, toDocument, signal, context
     seen.add(moduleName);
     const dto = await client.request("design.getModuleGraph", { designId: info.designId, revision: info.sourceRevision,
       moduleName, occurrencePath: [], includeLeafCells: true }, options);
+    check();
     accountSnapshot(dto, budget);
     modules.push(dto);
     const children = dto.cells.filter(cell => cell.isHinst).map(cell => cell.moduleName).sort();
@@ -46,7 +58,7 @@ export async function loadProviderDocument({ client, toDocument, signal, context
       queued.add(child); queue.push(child);
     }
   }
-  if (signal?.aborted || !isCurrent()) throw Object.assign(new Error("Provider import cancelled"), { name: "AbortError", code: "CANCELLED" });
+  progress({ phase: "preparing", detail: "Preparing live design" });
   const label = `${capabilities.providerName} · ${info.designId} · rev ${info.sourceRevision}`;
   return { document: toDocument(info, modules, { name: label }), label, capabilities, info };
 }

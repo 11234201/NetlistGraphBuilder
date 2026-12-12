@@ -124,7 +124,11 @@ async function upload(page, inputId, value) {
   const chooser = page.waitForEvent("filechooser");
   await input.locator("xpath=ancestor::label[1]").click();
   await (await chooser).setFiles(value);
-  await page.keyboard.press("Escape");
+  // A file choice may close its disclosure automatically. An unclaimed
+  // Escape would now cancel the pending import.
+  if (await input.evaluate(element => Boolean(element.closest("details[open]")))) {
+    await page.keyboard.press("Escape");
+  }
 }
 
 async function importDesign(page, source, name = "ui-workflow.v", expectedNode = "u_first") {

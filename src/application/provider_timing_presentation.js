@@ -1,10 +1,10 @@
-const policy = Object.freeze({ id: "provider-timing-presentation", executionMode: "sync" });
 const cancelled = error => error?.name === "AbortError" || error?.code === "CANCELLED";
 
 // Scheduling belongs here; domain projection and transactional host/state ports
 // are shared by Single and Compare. A failed operation retains its original error.
 export function createProviderTimingPresentation({ read, isCurrent, project, execute, begin, cancelSession,
-  prepare, commitState, commitDataOnly, afterCommit, reportFailure }) {
+  prepare, commitState, commitDataOnly, afterCommit, reportFailure, asynchronous = false }) {
+  const policy = Object.freeze({ id: "provider-timing-presentation", executionMode: asynchronous ? "async" : "sync" });
   const pending = new Map();
   let disposed = false;
   function report(error, capture, details) {
@@ -53,10 +53,11 @@ export function createProviderTimingPresentation({ read, isCurrent, project, exe
           };
           controller.signal.addEventListener("abort", stopped, { once: true });
           try {
-            const completion = execute({ provider: policy, signal: controller.signal,
-              tasks: [{ kind: "provider-timing", beginComputation: () => begin(capture), run: () => project(capture, dataset) }],
+            const completion = execute({ provider: policy, signal: controller.signal, onProgress: scope.onProgress,
+              tasks: [{ kind: "provider-timing", beginComputation: () => begin(capture),
+                run: context => project(capture, dataset, context?.signal || controller.signal, context?.reportProgress || scope.onProgress) }],
               preparePresentation: ([result]) => prepare(capture, result.artifact.value, current, controller.signal,
-                () => commitState(capture, result.artifact.value, dataset)),
+                () => commitState(capture, result.artifact.value, dataset), scope.onProgress),
               onCommit() {
                 try {
                   if (!current()) { settle({ status: "cancelled" }); return; }

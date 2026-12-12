@@ -14,6 +14,7 @@
 {"name":"job status","syntax":"job status <job或request的ID>","target":"service","capability":"v1","completion":"service-result","arguments":[1,1]},
 {"name":"job wait","syntax":"job wait <ID> [--timeout <毫秒>]","target":"service","capability":"v1","completion":"service-result","arguments":[1,1]},
 {"name":"job cancel","syntax":"job cancel <ID>","target":"service","capability":"v1","completion":"service-result","arguments":[1,1]},
+{"name":"activity cancel","syntax":"activity cancel <requestId>","target":"page","capability":"v1","completion":"workspace-result","arguments":[1,1],"interrupt":true},
 {"name":"quit","syntax":"quit","target":"launcher","capability":"v1","completion":"lifecycle-result","arguments":[0,0]},
 {"name":"fs roots","syntax":"fs roots","target":"service","capability":"v1","completion":"service-result","arguments":[0,0]},
 {"name":"fs pwd","syntax":"fs pwd","target":"service","capability":"v1","completion":"service-result","arguments":[0,0]},

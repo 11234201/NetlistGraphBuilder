@@ -57,7 +57,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 | **Live Data Provider、双向选区流与快照对比** | `--provider`、`Snapshots`、`ngb.tcl`、`ngb_shell.py` | 通过本地回环安全代理直连外部只读 `ngb-provider/1.0` 内存网表与时序（不落盘、带 `sourceRevision` 新鲜度告警），支持 `rev N` vs `rev N+1` 快照结构映射对比；`ngb.tcl` 提供 7 条 DC 风格快捷命令与 `::ngb::OnSelection` SSE 实时选区推送。提供可选开源 [Yosys 参考 Adapter](examples/yosys_adapter/README.md) 及 [C++ 进程内插件规划](docs/plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)。[Adapter 接入](docs/guide/10-live-snapshot-adapter.md) · [Shell 双向联动](docs/guide/11-shell-bidirectional-workflow.md) |
 | **SVG / Canvas 2D 与四象限画布** | `Settings → Display → Renderer`、`Fit view` | `Auto` 按当前图选择后端；两种后端共享选择、缩放与连接语义，SVG 导出保持可用。新工作区无顶部留白，旧 Session/Golden 保留兼容偏移。[渲染与恢复](docs/guide/04-layout-routing-and-adjust.md) |
 | **层次概览与跨层追踪** | `Overview`、实例引脚/模块端口双击、`Show Path → Across hierarchy` | 查看直接子模块边界连接，沿已验证端口进入/返回对应 occurrence，按明确端点抽取跨层路径；递归、黑盒与预算边界保留诊断。[层次浏览](docs/guide/03-netlist-navigation-and-views.md) · [路径教程](docs/guide/06-show-path.md) |
-| **SSH 工作台与多页/多 AIG** | `File → Open from server…`、启动终端、`cmd`、`ngb.tcl`、顶栏图选择器 | 四种启动器共用 184 条命令与 5 个简写；单个后端可配对多个浏览器页（`pages` / `use`），单页可通过 `aig add` / `Add AIG file(s)…` 保留并切换多份 AIG。 |
+| **SSH 工作台与多页/多 AIG** | `File → Open from server…`、启动终端、`cmd`、`ngb.tcl`、顶栏图选择器 | 四种启动器共用 185 条命令与 5 个简写；单个后端可配对多个浏览器页（`pages` / `use`），单页可通过 `aig add` / `Add AIG file(s)…` 保留并切换多份 AIG。 |
 | **AIG Level 层级与裕量报告** | `File → AIG + Level → Open levels…` / `Paste levels…`、`level open` | 支持主输入初始 `at_level` 偏移向下游传播拓扑层级与关键路径，以及逐点 AT / RT / Slack 报告（`Inspector → Analysis`）；Level 附件按所属 AIG 绑定并在切图与刷新后恢复。[格式规范](docs/design/aig_level_format_spec.md) |
 | **多文件合并、注释属性与 Compare 侧文件** | `File → Netlist + Timing`、Compare `A files` / `B files`、`Inspector → Attributes` | 支持 `Add design/timing file(s)…` 叠加导入（同名模块按 `[filename]` 消歧）、Compare 两侧独立加载网表与时序，以及结构化 Verilog 注释属性（`module`/`port`/`net`/`instance`）解析。 |
 | **Show Path 路径级数** | 上下文栏 `Show Path` / `Navigator → Path → Apply → Path information` | 在 Starts 查看每个输入到所选 Ends 的最短和最长级数。仅指定起点时，使用报告中的 Auto ends。在 Ends 查看从查询起点到指定终点的级数（From start）。[教程与 BLIF 示例](docs/guide/06-show-path.md) |
@@ -105,7 +105,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 - **便捷多格式输入**：`File` 菜单顶部提供 `Open design…`（可单选主文件，也可将 Verilog + Timing 或 AIG + Level 一同选中导入），下方按 `Netlist + Timing` 与 `AIG + Level` 分组提供追加文件（`Add design/timing/AIG file(s)…`）与专用粘贴对话框（`Paste netlist / timing / AIG / levels…`）。页面同时支持任意位置拖放与非输入框 `Ctrl+V` 全局粘贴，自动识别 Liberty 库、Verilog 网表、ABC AIG DOT / 两输入组合 BLIF、AIG `.level`、Layout Golden 与时序日志。
 - **自定义单元配置（Cell Config）**：支持在界面内编辑、浏览器本地持久化及 JSON 导入/导出未知单元类型的逻辑门种类与引脚方向。
 - **过程日志与终端日志（Process & Terminal Log）**：底部可折叠 `Log` 面板支持按阶段（Phase）和级别（Level）过滤、一键复制与脱敏导出 JSONL；各平台终端启动器自动按约 2 MiB 轮转运行/错误 JSONL 日志，并在启动时清理超过 14 天的已退出进程旧日志。
-- **跨平台 EDA 启动、Shell 双向联动与 Live Provider**：Node.js、Python、Windows 离线版与 Linux 单文件启动器共享统一的启动参数、状态文件生命周期与 184 条远程工作台命令（含 `cmd` 子命令与交互式终端 REPL）；配套 [`tools/eda/ngb.tcl`](tools/eda/ngb.tcl) 与 [`tools/eda/ngb_shell.py`](tools/eda/ngb_shell.py) 提供 `gui_start/stop/open_module/focus/show_path/load_timing/get_selection` 及 `::ngb::OnSelection` 实时 SSE 选区推送；同时支持 `--provider` 回环代理接入公开 `ngb-provider/1.0` 与 `ngb-provider-snapshots/1.0` 只读内存数据源（附可选 [Yosys 参考 Adapter](examples/yosys_adapter/README.md)）。详见 [Shell 双向联动指南](docs/guide/11-shell-bidirectional-workflow.md) 与 [Live Adapter 指南](docs/guide/10-live-snapshot-adapter.md)。
+- **跨平台 EDA 启动、Shell 双向联动与 Live Provider**：Node.js、Python、Windows 离线版与 Linux 单文件启动器共享统一的启动参数、状态文件生命周期与 185 条远程工作台命令（含 `cmd` 子命令与交互式终端 REPL）；配套 [`tools/eda/ngb.tcl`](tools/eda/ngb.tcl) 与 [`tools/eda/ngb_shell.py`](tools/eda/ngb_shell.py) 提供 `gui_start/stop/open_module/focus/show_path/load_timing/get_selection` 及 `::ngb::OnSelection` 实时 SSE 选区推送；同时支持 `--provider` 回环代理接入公开 `ngb-provider/1.0` 与 `ngb-provider-snapshots/1.0` 只读内存数据源（附可选 [Yosys 参考 Adapter](examples/yosys_adapter/README.md)）。详见 [Shell 双向联动指南](docs/guide/11-shell-bidirectional-workflow.md) 与 [Live Adapter 指南](docs/guide/10-live-snapshot-adapter.md)。
 
 ## 运行方式
 
@@ -235,7 +235,7 @@ node tools/serve.mjs stop --state-file ./results/ngb-session.json
 
 ## SSH 工作台
 
-通过 SSH 转发打开 `ready.pairUrl`，本地网页的 **File → Open from server…** 可选择服务器文件（既可单选主文件，也可同时勾选 Verilog + Timing 或 AIG + Level 配对导入，或选 `level open` 为当前 AIG 补载 Level）。一个后端可配对多个页面。在启动终端输入 `pages` 查看页号，`use p1` 指定页面，随后用 `add`、`timing add`、`aig add`、`level open` 或 `files import` 增量加载。页内图选择器和 `module open` 均可切换该页保留的 AIG（每张图各自保留其 Level 附件、选区与视口）。npm、Linux ELF、Python 和 Windows 离线包共用 184 条命令与 5 个简写。`commands --available` 列出当前页适用的命令，`help <命令>` 显示参数。[启动、转发和 Tcl 示例](docs/LINUX_SINGLE_FILE_LAUNCHER.md#6-在-ssh-转发的页面中追加文件) · [Shell 双向联动指南](docs/guide/11-shell-bidirectional-workflow.md) · [完整命令表](docs/plans/remote_workbench_commands.md)
+通过 SSH 转发打开 `ready.pairUrl`，本地网页的 **File → Open from server…** 可选择服务器文件（既可单选主文件，也可同时勾选 Verilog + Timing 或 AIG + Level 配对导入，或选 `level open` 为当前 AIG 补载 Level）。一个后端可配对多个页面。在启动终端输入 `pages` 查看页号，`use p1` 指定页面，随后用 `add`、`timing add`、`aig add`、`level open` 或 `files import` 增量加载。页内图选择器和 `module open` 均可切换该页保留的 AIG（每张图各自保留其 Level 附件、选区与视口）。npm、Linux ELF、Python 和 Windows 离线包共用 185 条命令与 5 个简写。`commands --available` 列出当前页适用的命令，`help <命令>` 显示参数。[启动、转发和 Tcl 示例](docs/LINUX_SINGLE_FILE_LAUNCHER.md#6-在-ssh-转发的页面中追加文件) · [Shell 双向联动指南](docs/guide/11-shell-bidirectional-workflow.md) · [完整命令表](docs/plans/remote_workbench_commands.md)
 
 ## 快速上手指南
 
@@ -344,7 +344,7 @@ npm run test:mapped-cases
 - `npm run test:multibit-fixtures`：检查 10 个固定多比特样例在 `Buses` / `Bits`、AnchorLayered / ELK 下的 40 项组合；`npm run test:multibit-browser` 验证模式切换、算子、选区、Timing、Golden、SVG 与失败日志的浏览器流程。
 - `npm run test:liberty-stream-browser`：验证大库及 gzip 的真实命令行到浏览器导入、取消、旧库保护、Log/JSONL 和 Focused 自环。`npm run benchmark:liberty-stream` 测量实体大文件读取与解析；`benchmark:liberty-stream-browser` 通过 `NGB_LIBERTY_STREAM_SOURCE` 复用已有文件测完整导入，实测条件见 [大库教程](docs/guide/02-import-and-libraries.md#gb-级库的加载与耗时)。
 - `npm run test:aig-browser` / `npm run test:aig-structure` / `npm run test:aig-views`：在已配置浏览器驱动的测试环境中运行 AIG 工作台与 Level 导入、结构分析、Standard / Logic View 切换的真实浏览器回归；测试依赖不属于离线运行时。
-- `npm run test:remote-protocol` / `npm run test:remote-workbench` / `npm run test:remote-full`：验证 SSH 远程工作台控制协议、多页/多 AIG 会话与 184 条远程命令的端到端行为。
+- `npm run test:remote-protocol` / `npm run test:remote-workbench` / `npm run test:remote-full`：验证 SSH 远程工作台控制协议、多页/多 AIG 会话与 185 条远程命令的端到端行为。
 - `npm run benchmark:aig-structure`：测量深链、高扇出、重汇聚、奇偶链和 MUX 链的分析耗时及截断状态，不包含 Graphviz 布局时间。
 - `npm run test:architecture`：基于离线 Acorn AST 校验全仓模块依赖方向、跨层边界与无环约束。
 - `npm run test:docs`：校验核心文档与教程中的所有相对路径链接有效性。
@@ -367,7 +367,7 @@ src/analysis/         逻辑锥（cone）、别名规范化、对象连接查询
 src/app/              浏览器入口组装、领域工作台桥接、多 AIG 集合与远程命令执行器
 src/application/      Document/ViewSession 状态存储、命令总线、任务协调与领域会话
 src/bootstrap/        静态领域注册（Netlist / AIG）与工作台依赖组装
-src/contracts/        ObjectRef、领域接口、查询、视图与 184 条工作台命令契约定义
+src/contracts/        ObjectRef、领域接口、查询、视图与 185 条工作台命令契约定义
 src/diagram/          领域中性的显示图模型、共享视图流水线与几何测量契约
 src/domains/aig/      AIG 领域特性：DOT / BLIF 导入、Level 层级传播与报告、重汇聚/逻辑块分析与场景投影
 src/domains/netlist/  Netlist 领域特性、多文件合并、图投影、时序/单元配置/Golden 业务用例

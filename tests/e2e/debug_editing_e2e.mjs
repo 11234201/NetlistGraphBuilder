@@ -131,10 +131,11 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   await page.evaluate(() => {
     const original = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function() {
+      if (!this.download.endsWith("-diagnostics.json")) return original.call(this);
+      HTMLAnchorElement.prototype.click = original;
       throw new Error("Injected Golden diagnostics download failure", { cause: new Error("original download cause") });
     };
-    try { document.querySelector("#saveGoldenDiagnosticsButton").click(); }
-    finally { HTMLAnchorElement.prototype.click = original; }
+    document.querySelector("#saveGoldenDiagnosticsButton").click();
   });
   if (await page.locator("#toggleProcessLogButton").getAttribute("aria-expanded") !== "true") await click("#toggleProcessLogButton");
   const diagnosticFailure = page.locator("#processLogList li").filter({ hasText: "Injected Golden diagnostics download failure" }).last();

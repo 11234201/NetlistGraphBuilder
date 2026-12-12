@@ -47,6 +47,7 @@ import { createNetlistStructureBridge } from "./netlist_structure_bridge.js";
 import { objectRefToNodeId } from "../domains/netlist/graph_object_refs.js";
 import { createRemoteRenderCompletion } from "./remote_render_completion.js";
 import { createProviderTimingCommands } from "./provider_timing_commands.js";
+import { buildLiveWorkspace } from "./provider_workspace_query.js";
 import { createSingleWorkspaceIdentity, createCompareWorkspaceIdentity } from "./workspace_identity.js";
 import { createRemoteDesignCommands } from "./remote_design_commands.js";
 import { createNavigationPort } from "./remote_navigation_port.js";
@@ -77,7 +78,7 @@ export function createViewSessionBridges(state, sessions, onDispatch) {
 // Declarative composition. Each adapter owns its explicit legacy capabilities.
 export function createWorkbenchControllers({ state, activity, getElements, services, routeAction = (_name, action, args) => action(...args) }) {
   const compute = createWorkspaceComputeRuntime(typeof Worker === "function"
-    ? () => new Worker(new URL("./workspace_compute_controller.js", import.meta.url), { type: "module" }) : null);
+    ? () => new Worker(new URL("./workspace_compute_controller.js", import.meta.url), { type: "module" }) : null, { buildLiveWorkspace });
   const actions = Object.create(null);
   const debugEditing = createDebugEditing(() => getElements().canvas?.ownerDocument?.location?.search || "");
   let structure, pathCommand, snapshotCommands;
@@ -271,12 +272,13 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
         }
       } } : {}),
     ...(owner === "search-navigation" ? { compareSearch, acceptExpressionResult: searchScope.acceptsSingleExpression } : {}),
-    ...(owner === "golden" ? { validateSavedPath,
+    ...(owner === "golden" ? { validateSavedPath, readCompareSource: readSource,
+      isNetlistActive: () => !getElements().canvas?.ownerDocument?.body?.classList?.contains("has-domain-workspace"),
       exportScene(scene, side) {
         const elements = getElements();
-        return withSchematicExportHighlights(scene, side === "left" ? elements.leftMount : side === "right" ? elements.rightMount : elements.mount);
-      },
-      markExport: (markup, side) => structure?.markExport(markup, side) ?? markup } : {}),
+        const marked = withSchematicExportHighlights(scene, side === "left" ? elements.leftMount : side === "right" ? elements.rightMount : elements.mount);
+        return structure?.exportScene(marked, side) ?? marked;
+      } } : {}),
     ...(owner === "input" ? { validateSavedPath, activity,
       readPair: (left, right) => preparePairCandidate(state, left, right, { createCompareState, restoreCompareWorkspace }),
       compareSideActions: {
@@ -449,7 +451,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     const panel = elementTarget.netlistAnalysis, detail = elementTarget.netlistAnalysisDetail;
     if (panel && detail) {
       const mountFor = (id) => id === "single" ? elementTarget.mount : id === "left" ? elementTarget.leftMount : elementTarget.rightMount;
-      structure = createNetlistStructureBridge({ panel, detail, jobs: services.workspaceJobs,
+      structure = createNetlistStructureBridge({ activity, panel, detail, jobs: services.workspaceJobs,
         feature: services.netlistFeature, logProcess: services.logProcess, inCompare: () => state.compare.active,
         readContext(id) {
           const single = id === "single", sessionId = single ? "single:primary" : "compare:" + id;
@@ -536,12 +538,12 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
   });
   actions.createRemoteNavigation = extra => createNavigationPort({ state, getElements, actions, netRouting, renderCompletion, debugEditing,
     readSelection:side => services.compareViewSessions.readState(side).selectedObjectRef, ...extra });
-  snapshotCommands = createProviderSnapshotCommands({ state, getElements, services, actions, presentation, workspace: {
+  snapshotCommands = createProviderSnapshotCommands({ state, getElements, services, actions, presentation, activity, compute, workspace: {
     createState: createCompareState, prepare: prepareCompareWorkspace, buildSide: buildCompareSideWorkspace, assemble: assembleCompareWorkspace,
     saveState: compare => saveCompareWorkspace({ compare, compareWorkspaces: state.compareWorkspaces }),
     identity: { compare: providerId => createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), providerId),
       single: () => createSingleWorkspaceIdentity(state, services.readCellLibrary?.()) } } });
-  const providerTiming = createProviderTimingCommands({ state, getElements, readCompareSource: readSource, services: {
+  const providerTiming = createProviderTimingCommands({ state, getElements, compute, readCompareSource: readSource, services: {
     get singleViewSession() { return services.singleViewSession; }, get compareViewSessions() { return services.compareViewSessions; },
     get renderGeneration() { return services.renderGeneration; }, get workspaceJobs() { return services.workspaceJobs; },
     get workspaceExecution() { return services.workspaceExecution; }, logProcess: (...args) => services.logProcess(...args)

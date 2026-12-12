@@ -3,7 +3,7 @@ import { renderProcessLogEntries } from "./processLogPanel.js";
 import { installRuntimeErrorHandlers } from "./runtime_error_controller.js";
 import { errorMessage } from "../foundation/log_details.js";
 
-export function createProcessLogController({ elements, setStatus, copyText, downloadText, windowTarget, capacity = 500 }) {
+export function createProcessLogController({ elements, setStatus, copyText, downloadText, exportLog, windowTarget, capacity = 500 }) {
   if (typeof setStatus !== "function" || typeof copyText !== "function" || typeof downloadText !== "function") {
     throw new Error("Process Log controller requires status, copy and download ports");
   }
@@ -38,15 +38,23 @@ export function createProcessLogController({ elements, setStatus, copyText, down
     }
   }
 
-  function exportEntries() {
-    try {
-      const text = log.toJsonLines(filters());
-      downloadText(`${text}${text ? "\n" : ""}`, "netlist-process-log.jsonl", "application/x-ndjson");
-      setStatus(`Exported ${matchingCount()} log entry(s)`);
-    } catch (error) {
+  function exportEntries({ capture = false, signal, selection = filters() } = {}) {
+    function commit(text, count) {
+      const name = "netlist-process-log.jsonl", mime = "application/x-ndjson";
+      if (capture) return { text, name, mime };
+      downloadText(text + (text ? "\n" : ""), name, mime);
+      setStatus(`Exported ${count} log entry(s)`);
+    }
+    function fail(error, context) {
       const message = `Export log failed: ${errorMessage(error)}`;
-      append("error", "export", message, { error, operation: "export-log" });
+      append("error", "export", message, { ...context, error, operation: "export-log", code: "export.log-failed" });
       setStatus(message);
+    }
+    if (exportLog) return exportLog({ log, filters: selection, capture, signal, commit, fail });
+    try { return commit(log.toJsonLines(selection), log.entries(selection).length); }
+    catch (error) {
+      if (capture) throw error;
+      fail(error);
     }
   }
 
@@ -61,7 +69,7 @@ export function createProcessLogController({ elements, setStatus, copyText, down
   elements.levelFilter.addEventListener("change", render);
   elements.phaseFilter.addEventListener("change", render);
   elements.copyButton.addEventListener("click", copy);
-  elements.exportButton.addEventListener("click", exportEntries);
+  elements.exportButton.addEventListener("click", () => exportEntries());
   elements.clearButton.addEventListener("click", clear);
 
   function append(level, phase, message, details, options = {}) {

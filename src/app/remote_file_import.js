@@ -152,7 +152,7 @@ export function createRemoteFileImport({ context, graphs, importRequests, loadTe
             throw commandFailure("DOMAIN_MISMATCH", "Open a netlist before loading this input");
           }
           if (kind === "cell-config") {
-            await loadCellConfig(file, opts);
+            await loadCellConfig(file, { ...opts, signal: request.signal });
           } else {
             const appendable = kind === "netlist" || kind === "timing" || kind === "aig";
             const append = appendable && (adding || seen.has(kind));

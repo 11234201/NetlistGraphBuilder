@@ -426,6 +426,10 @@ try {
       for (const view of previousViews) await view.dispose(); await settled();
       assert.equal(await page.locator(".mapping-compare-panel").isVisible(), false);
       assert.equal(await page.locator("#applyCompareButton").isVisible(), true);
+      // Wait for the broker to observe the new page context before sending a version-bound command.
+      const ordinary = await command("design", "info");
+      assert.equal(ordinary.mode, "Compare");
+      assert.equal(ordinary.documentId, single.documentId);
       const status = await command("compare", "status"); assert.equal(status.active, true); assert.notEqual(status.applied.A, status.applied.B);
       assert.deepEqual(status.timing, { A: null, B: null }, "Pinned historical timing must not leak into ordinary Compare");
       assert.equal(await page.locator("#compareMount [data-mapping-change]").count(), 0);

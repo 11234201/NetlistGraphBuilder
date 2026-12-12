@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createLiveProviderSession } from "../../src/application/live_provider_session.js";
+import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
 import { timingOverlayToDataset } from "../../src/domains/netlist/provider_timing_adapter.js";
 import { deriveTimingDataset } from "../../src/timing/timing_freshness.js";
 import { createProcessLog } from "../../src/app/processLog.js";
@@ -65,6 +66,47 @@ function harness(options = {}) {
   };
   return h;
 }
+
+test("automatic timing is background work and explicit refresh cancels presentation with the fetch signal", async t => {
+  const activity = createWorkbenchActivity({ delayMs: 0 }), phases = [];
+  const h = harness({ session: { activity } });
+  t.after(() => h.session.dispose());
+  activity.subscribe(({ background }) => { if (background) phases.push(background.phase); });
+  await h.session.start();
+  assert.deepEqual(phases, ["fetching", "timing"]);
+  assert.equal(activity.snapshot().background, null);
+  const started = deferred(), gate = deferred();
+  h.port.applyTiming = async (_dataset, scope) => {
+    scope.onProgress({ phase: "render", detail: "Rendering timing" });
+    started.resolve(scope);
+    return gate.promise;
+  };
+  const pending = h.session.refreshTiming({ foreground: true });
+  const scope = await started.promise;
+  assert.equal(activity.snapshot().foreground.phase, "render");
+  assert.equal(scope.signal, h.requests.at(-1).options.signal);
+  activity.cancelChannel();
+  assert.equal(scope.signal.aborted, true);
+  gate.reject(new Error("late projection failure"));
+  assert.deepEqual(await pending, { status: "cancelled" });
+  assert.equal(h.statuses.at(-1).loading, false);
+  assert.deepEqual(h.logs, []);
+});
+
+test("automatic timing waits for an active foreground view without cancelling it", async t => {
+  const activity = createWorkbenchActivity({ delayMs: 0 });
+  const h = harness({ session: { activity } });
+  t.after(() => h.session.dispose());
+  const view = activity.begin({ operation: "view.single", title: "Switching view" });
+  const pending = h.session.refreshTiming();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.applies.length, 0);
+  assert.equal(view.isCurrent(), true);
+  view.finish();
+  assert.equal((await pending).status, "committed");
+  assert.equal(h.applies.length, 1);
+  assert.equal(activity.snapshot().background, null);
+});
 
 test("one source session subscribes once before SSE and auto-loads timing through the shared presentation port", async () => {
   const before = JSON.stringify({ info, capabilities }), h = harness();

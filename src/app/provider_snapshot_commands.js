@@ -20,7 +20,7 @@ const abort = () => Object.assign(new Error("Snapshot operation was cancelled"),
 
 // Composition and explicit legacy state commands. Long-lived clients/leases
 // belong to the application session, never IR, history, Session or artifacts.
-export function createProviderSnapshotCommands({ state, getElements, services, actions, presentation, workspace }) {
+export function createProviderSnapshotCommands({ state, getElements, services, actions, presentation, workspace, activity, compute }) {
   const identity = workspace.identity;
   const specifications = new Map();
   let configuration, activePair, panel, opening = null, listing = null;
@@ -39,7 +39,7 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
   }
   const analyze = ({ cellMapping, from, to, ...options }) => compareMappedModules({ ...options, from, to,
     cellMapping: cellMapping ?? { version: 1, from, to, groups: [] } });
-  const prepareView = createProviderSnapshotView({ state, getElements, services, actions, presentation, analyze, workspace });
+  const prepareView = createProviderSnapshotView({ state, getElements, services, actions, presentation, analyze, workspace, compute });
   const operation = createProviderSnapshotCompare({ logProcess: (...args) => services.logProcess(...args), wasReported: wasProviderRequestReported,
     async loadSnapshot(scope, request) {
       const specification = specifications.get(request.requestId), config = specification.configuration;
@@ -72,6 +72,8 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
           availableRevision: () => scope.sourceRevision }));
         let timing = null;
         if (config.capabilities.capabilities.includes("timing")) {
+          request.onProgress({ phase: "fetching", detail: "Fetching timing from provider" });
+          if (request.signal.aborted || !request.isCurrent()) throw abort();
           const analysis = config.capabilities.timingContexts?.[0] || { corner: "default", mode: "default", unit: "ns" };
           try {
             const overlay = await client.request("timing.getOverlay", { designId: scope.designId, revision: scope.sourceRevision,
@@ -147,10 +149,24 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
     refresh(); if (recordHistory) actions.recordViewHistory({ label: "Compare snapshots" });
     actions.setStatus("Live Snapshot Compare ready");
   }
-  async function open({ from, to, catalogue, signal, isCurrent, recordHistory = true } = {}) {
+  async function open(options = {}) {
+    const parent = activity?.forSignal(options.signal);
+    const task = parent || activity?.begin({ operation: "compare.snapshot.open", title: "Comparing live snapshots",
+      signal: options.signal, phase: "connecting", detail: "Connecting to provider",
+      context: { documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision } });
+    try {
+      return await openPair({ ...options, signal: task?.signal || options.signal, onProgress: task?.update });
+    } catch (error) {
+      if (task?.signal.aborted || error?.name === "AbortError" || error?.code === "CANCELLED") return { status: "cancelled" };
+      throw error;
+    } finally { if (!parent) task?.finish(); }
+  }
+  async function openPair({ from, to, catalogue, signal, onProgress, isCurrent, recordHistory = true }) {
     const config = configuration;
     if (!config) throw Object.assign(new Error("Live snapshots are unavailable"), { code: "compare.snapshot-unavailable" });
-    if (!catalogue) catalogue = await list();
+    if (signal?.aborted) throw abort();
+    if (!catalogue) catalogue = await list(signal);
+    if (signal?.aborted || config !== configuration) throw abort();
     const requestId = `provider-snapshot:${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)}:${++sequence}`;
     const previousDocument = state.document;
     const previousCompare = state.compare;
@@ -162,7 +178,7 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
     specifications.set(requestId, { configuration: config, catalogue });
     opening = requestId;
     try {
-      const result = await operation.open({ from, to, signal, isCurrent: current,
+      const result = await operation.open({ from, to, signal, onProgress, isCurrent: current,
         context: { requestId, documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision } });
       if (result.status === "committed") {
         try {
@@ -177,20 +193,33 @@ export function createProviderSnapshotCommands({ state, getElements, services, a
       return result;
     } finally { specifications.delete(requestId); if (opening === requestId) opening = null; }
   }
-  async function list() {
+  async function list(signal) {
     const config = configuration;
     if (!config) throw new Error("No live snapshot source is configured");
     listing?.abort();
     const controller = new AbortController(); listing = controller;
     const client = config.createClient({ isCurrent: () => configuration === config && !controller.signal.aborted });
     const context = { documentId: state.document?.documentId, documentRevision: state.document?.sourceRevision };
+    const parent = activity?.forSignal(signal);
+    const task = parent || activity?.begin({ operation: "compare.snapshot.list", title: "Listing revisions", signal, context });
+    task?.update({ phase: "fetching", detail: "Fetching revisions from provider" });
+    const cancel = () => controller.abort();
+    const activeSignal = task?.signal || signal;
+    activeSignal?.addEventListener("abort", cancel, { once: true });
     let primary;
     try {
+      if (activeSignal?.aborted) throw abort();
       const result = await client.request("design.listRevisions", { designId: config.info.designId, limit: 128, cursor: null },
         { signal: controller.signal, context });
+      if (controller.signal.aborted || config !== configuration) throw abort();
       return { revisions: result.snapshots, truncated: result.truncated, currentRevision: result.currentRevision };
     } catch (error) { primary = error; throw error; }
-    finally { if (listing === controller) listing = null; closeClient(client, primary, context); }
+    finally {
+      activeSignal?.removeEventListener("abort", cancel);
+      if (!parent) task?.finish();
+      if (listing === controller) listing = null;
+      closeClient(client, primary, context);
+    }
   }
   function ensurePanel() {
     if (panel) return;

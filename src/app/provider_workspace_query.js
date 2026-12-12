@@ -97,46 +97,115 @@ function providerPathReport(graph, dto, params, query) {
     truncated: dto.truncated, providerBoundaries: dto.boundaries };
 }
 
-// Null preserves the synchronous offline path. Each live request has its own
-// cancellation signal; only completed normalized DTOs share a bounded cache.
-export function queryProviderWorkspace({ module, fullGraph, options }) {
-  const source = getProviderModuleSource(module);
-  if (!source || options.viewMode !== "focused" && !options.showPath?.enabled) return null;
-  if (!options.showPath?.enabled && !(options.focusedRootNodeIds?.length || options.coneRootNodeId || options.focusedRootNetIds?.length)) return null;
-  const context = { operation: options.showPath?.enabled ? "provider.workspace.path" : "provider.workspace.focused",
+function needsTrace(options) {
+  return options.showPath?.enabled || options.viewMode === "focused" &&
+    (options.focusedRootNodeIds?.length || options.coneRootNodeId || options.focusedRootNetIds?.length);
+}
+
+function requestContext(module, source, options) {
+  return { operation: options.showPath?.enabled ? "provider.workspace.path" : "provider.workspace.focused",
     designId: source.info.designId, documentRevision: source.info.sourceRevision,
     documentId: source.documentId || options.artifactIdentity?.documentId,
     moduleName: module.name, rootModuleName: options.showPath?.rootModuleName || options.occurrenceRootModuleName || module.providerRootModuleName || module.name,
     occurrencePath: [...(options.occurrencePath || module.occurrencePath || [])], jobId: options.jobId,
     sessionId: options.artifactIdentity?.sessionId };
-  return queryProviderWorkspaceRequest({ source, context, signal: options.signal,
-    makeParams: () => requestParams(module, source, fullGraph, options),
-    toResult: (dto, params) => {
-      validateProviderTraceSourceRefs(dto, { module, moduleLibrary: options.moduleLibrary,
-        rootModuleName: params.rootModuleName, occurrencePath: params.occurrencePath, crossHierarchy: params.crossHierarchy });
-      const roi = providerModuleToIr(dto.module), currentProviderRevision = currentProviderWorkspaceRevision(module);
-      const moduleLibrary = (options.moduleLibrary || []).filter(item => item.name !== roi.name).concat(roi);
-      const graph = projectProviderTraceNetRefs(buildWorkspaceGraph(roi, { ...options, moduleLibrary, currentProviderRevision,
-        connectionMode: options.preserveLegacyProjection ? undefined : options.presentationPolicy?.connectionMode }), roi);
-      const transforms = { unroutedNets: options.graphOverrides?.unroutedNets, useFanoutHubs: options.useFanoutHubs !== false };
-      // The remote query owns ROI membership. A second local cone/path query
-      // could discard remote boundary objects or reinterpret hierarchical IDs.
-      const path = params.queryKind === "path" ? providerPathReport(graph, dto, params, options.showPath) : null;
-      const membership = path?.status === "no-path" ? { ...graph, nodes: [], edges: [] } : graph;
-      const result = { fullGraph, path, visibleGraph: applyWorkspaceGraphTransforms(membership,
-        { ...transforms, fullGraph, preserveLegacyProjection: options.preserveLegacyProjection }) };
-      const visibleGraph = params.queryKind === "path" && params.crossHierarchy
-        ? projectProviderPathPresentation(result.visibleGraph, params) : result.visibleGraph;
-      check(source, options.signal);
-      return { ...result, fullGraph, visibleGraph: { ...visibleGraph,
-        view: { ...visibleGraph.view, mode: params.queryKind === "path" ? params.crossHierarchy ? "cross-hierarchy-path" : "provider-path" : "focused",
-          rootNodeIds: options.focusedRootNodeIds || [], rootNetIds: options.focusedRootNetIds || [],
-          providerTrace: true, providerQueryKind: params.queryKind,
-          providerSourceScope: Object.freeze({ designId: params.designId, sourceRevision: params.revision,
-            moduleName: params.moduleName, rootModuleName: params.rootModuleName,
-            occurrencePath: Object.freeze([...params.occurrencePath]),
-            ...(context.documentId && { documentId: context.documentId }) }),
-          providerBoundaries: dto.boundaries, truncated: dto.truncated || result.visibleGraph.view?.truncated === true } } };
+}
+
+function progress(options, phase, detail) {
+  try { options.onProgress?.({ phase, detail }); } catch { /* Progress is advisory. */ }
+}
+
+// Only source metadata crosses the Worker boundary. Resolving a navigation
+// target and canonical pin references requires the Worker's actual full graph.
+export function prepareProviderTraceRequest({ module, fullGraph, options }) {
+  if (!needsTrace(options)) return null;
+  progress(options, "provider.references", "Resolving provider references");
+  return requestParams(module, options.providerSource, fullGraph, options);
+}
+
+const leases = new WeakMap();
+let nextLease = 0;
+export async function buildLiveWorkspace(input, source, build, controller) {
+  const { module } = input;
+  const abort = () => controller.abort();
+  check(source, input.signal);
+  if (!leases.has(source)) leases.set(source, ++nextLease);
+  const providerSource = { info: source.info, capabilities: source.capabilities, documentId: source.documentId,
+    leaseId: leases.get(source), availableRevision: currentProviderWorkspaceRevision(module) };
+  const options = { ...input, signal: controller.signal, providerSource };
+  const context = requestContext(module, source, options);
+  const checkRevision = () => {
+    check(source, controller.signal);
+    if (currentProviderWorkspaceRevision(module) !== providerSource.availableRevision) throw cancelled();
+  };
+  source.signal.addEventListener("abort", abort, { once: true });
+  input.signal?.addEventListener("abort", abort, { once: true });
+  try {
+    let result = await build(options);
+    checkRevision();
+    if (result.providerRequest) {
+      progress(options, "fetching", "Fetching trace from provider");
+      // Cache the DTO only after the Worker's canonical source validation.
+      // Downstream layout and rendering errors keep their own diagnostics.
+      result = await queryProviderWorkspaceRequest({ source, context, signal: controller.signal,
+        makeParams: () => result.providerRequest, ownsProjectionFailure: error => error?.workerPhase === "provider.projection",
+        toResult(dto, params) {
+          checkRevision();
+          return build({ ...options, providerTrace: { dto, params } });
+        } });
+      checkRevision();
     }
-  });
+    return result;
+  } catch (error) {
+    checkRevision();
+    if (error?.workerPhase === "provider.references")
+      throw captureProviderWorkspaceFailure(error, context);
+    throw error;
+  } finally {
+    source.signal.removeEventListener("abort", abort);
+    input.signal?.removeEventListener("abort", abort);
+  }
+}
+
+// Null preserves the synchronous offline path. Each live request has its own
+// cancellation signal; only completed normalized DTOs share a bounded cache.
+export function queryProviderWorkspace({ module, fullGraph, options }) {
+  const source = options.providerSource || getProviderModuleSource(module);
+  if (!source || !needsTrace(options)) return null;
+  const context = requestContext(module, source, options);
+  const project = (dto, params) => {
+    progress(options, "provider.projection", "Preparing provider trace");
+    return projectTrace({ module, fullGraph, options, context, dto, params });
+  };
+  if (options.providerTrace) return project(options.providerTrace.dto, options.providerTrace.params);
+  progress(options, "fetching", "Fetching trace from provider");
+  return queryProviderWorkspaceRequest({ source, context, signal: options.signal,
+    makeParams: () => requestParams(module, source, fullGraph, options), toResult: project });
+}
+
+function projectTrace({ module, fullGraph, options, context, dto, params }) {
+  validateProviderTraceSourceRefs(dto, { module, moduleLibrary: options.moduleLibrary,
+    rootModuleName: params.rootModuleName, occurrencePath: params.occurrencePath, crossHierarchy: params.crossHierarchy });
+  const roi = providerModuleToIr(dto.module), currentProviderRevision = options.providerSource?.availableRevision ?? currentProviderWorkspaceRevision(module);
+  const moduleLibrary = (options.moduleLibrary || []).filter(item => item.name !== roi.name).concat(roi);
+  const graph = projectProviderTraceNetRefs(buildWorkspaceGraph(roi, { ...options, moduleLibrary, currentProviderRevision,
+    connectionMode: options.preserveLegacyProjection ? undefined : options.presentationPolicy?.connectionMode }), roi);
+  const transforms = { unroutedNets: options.graphOverrides?.unroutedNets, useFanoutHubs: options.useFanoutHubs !== false };
+  // The remote query owns ROI membership. A second local cone/path query
+  // could discard remote boundary objects or reinterpret hierarchical IDs.
+  const path = params.queryKind === "path" ? providerPathReport(graph, dto, params, options.showPath) : null;
+  const membership = path?.status === "no-path" ? { ...graph, nodes: [], edges: [] } : graph;
+  const result = { fullGraph, path, visibleGraph: applyWorkspaceGraphTransforms(membership,
+    { ...transforms, fullGraph, preserveLegacyProjection: options.preserveLegacyProjection }) };
+  const visibleGraph = params.queryKind === "path" && params.crossHierarchy
+    ? projectProviderPathPresentation(result.visibleGraph, params) : result.visibleGraph;
+  return { ...result, fullGraph, visibleGraph: { ...visibleGraph,
+    view: { ...visibleGraph.view, mode: params.queryKind === "path" ? params.crossHierarchy ? "cross-hierarchy-path" : "provider-path" : "focused",
+      rootNodeIds: options.focusedRootNodeIds || [], rootNetIds: options.focusedRootNetIds || [],
+      providerTrace: true, providerQueryKind: params.queryKind,
+      providerSourceScope: Object.freeze({ designId: params.designId, sourceRevision: params.revision,
+        moduleName: params.moduleName, rootModuleName: params.rootModuleName,
+        occurrencePath: Object.freeze([...params.occurrencePath]),
+        ...(context.documentId && { documentId: context.documentId }) }),
+      providerBoundaries: dto.boundaries, truncated: dto.truncated || result.visibleGraph.view?.truncated === true } } };
 }

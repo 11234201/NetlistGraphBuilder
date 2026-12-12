@@ -4,11 +4,13 @@ import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { warnLegacyCollapse } from "./legacy_display_options.js";
 import { pathDisplayBoundaries } from "./show_path_context.js";
 import { sanitizeDownloadFileName } from "../platform/browser_download.js";
-import { createStandaloneSvg } from "../render/svgExport.js";
+import { exportSvg, runExportTask, serializeSvgParts } from "../application/export_tasks.js";
 import { renderSvgScene } from "../render/svg_scene_renderer.js";
 import { createEmptyGraphOverrides } from "./appState.js";
 import { resolveLayoutGoldenModule, applyLayoutGoldenState } from "./layoutGoldenImport.js";
 import { createLayoutGolden } from "../domains/netlist/layout_golden.js";
+import { serializeGolden } from "../domains/netlist/golden_export_runtime.js";
+import { cloneGraphOverrides } from "../domains/netlist/graph_overrides.js";
 import { prepareGoldenWorkspace } from "../domains/netlist/golden_geometry.js";
 import { NETLIST_BUS_PROJECTION_VERSION } from "../domains/netlist/netlist_bus_projection.js";
 import { NETLIST_CONNECTION_MODES, normalizeNetlistPresentationPolicy } from "../domains/netlist/netlist_presentation_policy.js";
@@ -20,8 +22,9 @@ import { retainedSingleNodeSelection } from "./selection_restore.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createGoldenController({ state, elements, services, activity, exportScene = (scene) => scene, markExport = (markup) => markup, validateSavedPath, debugEditing = DISABLED_DEBUG_EDITING }) {
-  function exportCurrentSvg(requestedSide, capture = false) {
+export function createGoldenController({ state, elements, services, activity, exportScene = (scene) => scene,
+  readCompareSource, isNetlistActive = () => true, validateSavedPath, debugEditing = DISABLED_DEBUG_EDITING }) {
+  function exportCurrentSvg(requestedSide, capture = false, { signal } = {}) {
     const side = state.compare.active && ["left", "right"].includes(requestedSide) ? requestedSide : null;
     if (!side && (state.compare.active || state.compare.singleWorkspaceInvalidated)) {
       if (capture) throw Object.assign(new Error("Choose a committed Compare side to export"),{code:"WORKSPACE_UNAVAILABLE"});
@@ -38,21 +41,26 @@ export function createGoldenController({ state, elements, services, activity, ex
     const mode = side ? graph.view?.mode || "whole" : state.viewMode;
     const viewSuffix = side ? side + "-" + mode : mode === "whole" ? "whole" : mode + "-depth-" + state.coneDepth;
     const fileName = `${sanitizeDownloadFileName(unit)}-${viewSuffix}.svg`;
-    try {
-      const scene = renderSvgScene(exportScene(side ? state.compare.scenes[side] : state.scene, side));
-      const display = graph.path ? { boundaries: pathDisplayBoundaries(graph), visible: new Set(graph.nodes.map((n) => n.id)), truncated: graph.view?.truncated } : {};
-      const svg = createStandaloneSvg(markExport(scene, side), graph.path, [unit, side, mode].filter(Boolean).join(" · "), display);
-      if (capture) return {name:fileName,text:svg,mime:"image/svg+xml"};
-      services.browserDownload.text(svg, fileName, "image/svg+xml");
-    } catch (error) {
-      if (capture) throw error;
-      reportExportFailure(error, "export-svg", fileName, { side, moduleName: unit, view: mode });
-      return;
-    }
-    services.logProcess("info", "export", `Exported SVG: ${fileName}`, {
-      nodeCount: graph.nodes.length, edgeCount: graph.edges.length, side
+    const context = exportContext(graph, unit, mode, side);
+    const current = () => isNetlistActive() && (side ? state.compare.active && graph === state.compare.graphs[side]
+      : !state.compare.active && graph === state.graph);
+    return exportSvg({ activity, capture, signal, context,
+      prepare() {
+        const scene = exportScene(side ? state.compare.scenes[side] : state.scene, side);
+        const display = graph.path ? { boundaries: pathDisplayBoundaries(graph),
+          visible: new Set(graph.nodes.map(n => n.id)), truncated: graph.view?.truncated } : {};
+        return { scene, path: graph.path, scope: [unit, side, mode].filter(Boolean).join(" · "), display };
+      },
+      commit(text) {
+        if (capture) return { name: fileName, text, mime: "image/svg+xml" };
+        services.browserDownload.text(text, fileName, "image/svg+xml");
+        writeProcessLogSafely(services.logProcess, "info", "export", `Exported SVG: ${fileName}`, {
+          ...context, nodeCount: graph.nodes.length, edgeCount: graph.edges.length
+        });
+        if (current()) services.setStatus(`Exported SVG: ${fileName}`);
+      },
+      fail: (error, scope) => reportExportFailure(error, "export-svg", fileName, scope, current())
     });
-    services.setStatus(`Exported SVG: ${fileName}`);
   }
 
   function toggleCalibrationMode() {
@@ -190,7 +198,7 @@ export function createGoldenController({ state, elements, services, activity, ex
     return completion;
   }
 
-  function saveLayoutGolden(capture = false, { diagnostics = false } = {}) {
+  function saveLayoutGolden(capture = false, { diagnostics = false, signal } = {}) {
     if (!state.graph || !state.currentModule || !state.singleWorkspaceIdentity || state.compare.active || state.compare.singleWorkspaceInvalidated) {
       if (capture === true) throw Object.assign(new Error("Single workspace is not ready"), {code:"WORKSPACE_UNAVAILABLE"});
       services.setStatus("Wait for the current Single workspace before saving a Golden");
@@ -198,23 +206,40 @@ export function createGoldenController({ state, elements, services, activity, ex
     }
 
     const fileName = `layout-golden-${sanitizeDownloadFileName(state.currentModule.name)}${diagnostics ? "-diagnostics" : ""}.json`;
-    try {
-      if (diagnostics) debugEditing.requireEnabled();
-      return exportLayoutGolden(fileName, capture === true, diagnostics === true);
-    } catch (error) {
-      if (capture === true) throw error;
-      reportExportFailure(error, "export-golden", fileName, { diagnostics: diagnostics === true });
-    }
+    const { graph, currentModule } = state;
+    const current = () => isNetlistActive() && !state.compare.active && graph === state.graph;
+    const context = { ...exportContext(graph, currentModule.name, state.viewMode), diagnostics: diagnostics === true };
+    return runExportTask({ activity, signal, context, capture: capture === true, operation: "export.golden",
+      title: diagnostics ? "Saving Golden diagnostics" : "Saving Golden",
+      targetId: diagnostics ? "saveGoldenDiagnosticsButton" : "saveGoldenButton",
+      build(task) {
+        if (diagnostics) debugEditing.requireEnabled();
+        const options = goldenOptions(diagnostics === true);
+        if (!task) return createLayoutGolden(graph, { ...options,
+          ...(options.diagnostics && { svgSnapshot: renderSvgScene(state.scene) }) });
+        const serialize = svgParts => serializeGolden(graph, options,
+          { signal: task.signal, onProgress: task.update, svgParts });
+        return options.diagnostics ? serializeSvgParts(state.scene, task).then(serialize) : serialize();
+      },
+      commit(value) {
+        if (capture === true) return { text: activity ? value : JSON.stringify(value, null, 2), name: fileName, mime: "application/json" };
+        if (activity) services.browserDownload.text(value + "\n", fileName, "application/json");
+        else services.browserDownload.json(value, fileName);
+        writeProcessLogSafely(services.logProcess, "info", "export", `Exported layout Golden for ${currentModule.displayName}`, context);
+        if (current()) services.setStatus(`Saved layout Golden${diagnostics ? " with diagnostics" : ""}: ${fileName}`);
+      },
+      fail: (error, scope) => reportExportFailure(error, "export-golden", fileName, scope, current())
+    });
   }
 
-  function exportLayoutGolden(fileName, capture, diagnostics) {
-    const golden = createLayoutGolden(state.graph, {
+  function goldenOptions(diagnostics) {
+    return {
       identity: currentPersistenceIdentity(),
       layoutOptions: {
         layoutPolicy: state.layoutPolicy,
-        graphOverrides: state.graphOverrides,
-        timingBadgeChoices: state.timingBadgeChoices,
-        timingBadgePositions: state.timingBadgePositions,
+        graphOverrides: cloneGraphOverrides(state.graphOverrides),
+        timingBadgeChoices: { ...state.timingBadgeChoices },
+        timingBadgePositions: { ...state.timingBadgePositions },
         display: {
           ...(state.showPath || state.occurrenceContext ? { showPath: state.showPath, occurrenceContext: state.occurrenceContext } : {}), viewMode: state.viewMode,
           coneRootNodeId: state.coneRootNodeId,
@@ -228,22 +253,23 @@ export function createGoldenController({ state, elements, services, activity, ex
           presentationPolicy: normalizeNetlistPresentationPolicy(state.presentationPolicy),
         }
       },
-      ...(diagnostics ? { diagnostics: true, baseGraph: state.autoGraph, svgSnapshot: renderSvgScene(state.scene) } : {})
-    });
-    if (capture) return {text:JSON.stringify(golden, null, 2), name:fileName, mime:"application/json"};
-    services.browserDownload.json(golden, fileName);
-    services.logProcess("info", "export", `Exported layout Golden for ${state.currentModule.displayName}`, {
-      diagnostics
-    });
-    services.setStatus(`Saved layout Golden${diagnostics ? " with diagnostics" : ""}: ${fileName}`);
+      ...(diagnostics && { diagnostics: true, baseGraph: state.autoGraph })
+    };
   }
 
-  function reportExportFailure(error, operation, fileName, scope = {}) {
+  function exportContext(graph, moduleName, view, side = null) {
+    const document = (side && readCompareSource?.(side)?.document) || state.document;
+    return { documentId: document?.documentId, documentRevision: document?.sourceRevision,
+      sessionId: side ? "compare:" + side : "single:primary", moduleName, view, side, provider: graph.layoutProvider };
+  }
+
+  function reportExportFailure(error, operation, fileName, scope, current) {
     const message = `${operation === "export-svg" ? "SVG" : "Layout Golden"} export failed: ${errorMessage(error)}`;
     writeProcessLogSafely(services.logProcess, "error", "export", message, {
-      error, operation, code: readErrorField(error, "code") === "DEBUG_REQUIRED" ? "DEBUG_REQUIRED" : operation === "export-svg" ? "svg.export-failed" : "golden.export-failed", fileName, documentId: state.document?.documentId, moduleName: state.currentModule?.name, view: state.viewMode, ...scope
+      error, operation, code: readErrorField(error, "code") === "DEBUG_REQUIRED" ? "DEBUG_REQUIRED" : operation === "export-svg" ? "svg.export-failed" : "golden.export-failed",
+      fileName, ...scope, recovery: "retained-previous-view"
     });
-    services.setStatus(message);
+    if (current) services.setStatus(message);
   }
 
   function currentPersistenceIdentity() {
