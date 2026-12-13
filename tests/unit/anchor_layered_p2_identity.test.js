@@ -51,3 +51,129 @@ test('interned simplex preserves peeled trees and public failure diagnostics',()
     assert.deepEqual(capture(optimizeRanks),capture(baseline));
   }
 });
+
+function arc(id, sourceNodeId, targetNodeId, weight = 1, minimumLength = 1) {
+  return Object.freeze({ id, sourceNodeId, targetNodeId, weight, minimumLength });
+}
+
+function compareRebuild(ids, edges, options = { thoroughness: 1 }) {
+  const profile = Object.freeze([1, 0, 3]);
+  const expected = indexedStateBaseline(ids, edges, options, profile);
+  for (const [nodes, links] of [[ids, edges], [ids.toReversed(), edges.toReversed()]]) {
+    const actual = optimizeRanks(Object.freeze(nodes), Object.freeze(links), options, profile);
+    assert.deepEqual(actual, expected);
+    assert.deepEqual([...actual.ranks], [...expected.ranks]);
+  }
+  return expected.evidence;
+}
+
+test('simplex preserves cuts one ulp either side of the strict tolerance and signed zero after a pivot', () => {
+  const epsilon = 1e-10, ulp = 2 ** -85; // spacing at 2e-10
+  for (const delta of [-ulp, 0, ulp]) {
+    const outgoing = 2 * epsilon + delta;
+    const evidence = compareRebuild([...'abcd'], [
+      arc('ab', 'a', 'b'), arc('bd', 'b', 'd', 1, 3),
+      arc('in', 'a', 'c', epsilon), arc('out', 'c', 'd', outgoing)
+    ]);
+    assert.equal(evidence.pivotCount, delta > 0 ? 1 : 0);
+    const cut = evidence.pivots[0] ?? evidence.cutValues.find(item => item.edgeId === 'in');
+    assert.equal(cut.cutValue, epsilon - outgoing);
+  }
+  // The zero-shift exchange dc -> be reverses the parent of d. Its zero
+  // divergence is then read against the direction of de.
+  const evidence = compareRebuild([...'abcde'], [
+    arc('0', 'a', 'b'), arc('1', 'b', 'c'), arc('2', 'd', 'c'),
+    arc('3', 'd', 'e'), arc('4', 'b', 'e'), arc('5', 'a', 'd', 2)
+  ]);
+  assert.deepEqual(evidence.pivots, [{ leaveEdgeId: '2', enterEdgeId: '4', cutValue: -2, shift: 0 }]);
+  assert.ok(Object.is(evidence.cutValues.find(item => item.edgeId === '3').cutValue, -0));
+});
+
+test('simplex retains postorder rounding when individual or accumulated weights exceed safe integers', () => {
+  for (const weights of [[2 ** 53], [2 ** 52, 2 ** 52]]) {
+    // The old b subtree rounds to 2^53. Applying only the change in c's
+    // divergence would leave a cut of 1, whereas the new postorder gives 2.
+    const evidence = compareRebuild([...'abcd'], [
+      arc('ab', 'a', 'b', 2), arc('bd', 'b', 'd', 1, 3), arc('in', 'a', 'c'),
+      ...weights.map((weight, i) => arc('out' + i, 'c', 'd', weight))
+    ]);
+    assert.equal(evidence.pivotCount, 1);
+    assert.equal(evidence.cutValues.find(item => item.edgeId === 'ab').cutValue, 2);
+  }
+  // Four individually safe terms round -(2^54 + 6) to -(2^54 + 8).
+  // The original final sum at b is -1. No edge goes back across this cut.
+  const ids = [...'abcdefgh'], outer = '0/outer-edge';
+  const edges = [arc(outer, 'a', 'b'), arc('c', 'b', 'c', 2), arc('d', 'b', 'd', 5),
+    ...[...'efgh'].map(id => arc(id, 'b', id, 2 ** 52))];
+  for (const run of [indexedStateBaseline, optimizeRanks]) {
+    assert.throws(() => run(ids.toReversed(), edges.toReversed(), { thoroughness: 1 }), {
+      code: 'negative-cut-without-entering-edge',
+      diagnostic: { phase: 'p2', invariant: 'negative-cut-without-entering-edge', entityIds: [outer], detail: '' }
+    });
+  }
+});
+
+// Each block has exactly one improving exchange. Peeling removes a node
+// and an edge inside each block's ordinal range before any exchanges.
+function parallelBlocks(count) {
+  let seed = 919;
+  const random = n => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 8) % n;
+  };
+  const ids = ['a'], edges = [];
+  let zero = 0;
+  for (let i = 0; i < count; i++) {
+    const prefix = 'block/' + i + '/';
+    const [b, c, d, leaf] = ['b', 'c', 'd', 'c/leaf'].map(id => prefix + id);
+    const weight = 1 + random(11), tight = random(2) === 0;
+    ids.push(b, c, d, leaf);
+    edges.push(arc(prefix + '0', 'a', b, weight), arc(prefix + '1/leaf', c, leaf));
+    if (tight) {
+      zero++;
+      edges.push(arc(prefix + '1', c, b, weight), arc(prefix + '2', c, d, weight));
+    } else {
+      edges.push(arc(prefix + '1', b, d, weight, 2 + random(5)), arc(prefix + '2', 'a', c, weight));
+    }
+    const parallel = 2 + random(5);
+    for (let j = 0; j < parallel; j++) {
+      edges.push(arc(prefix + '3/' + j, tight ? 'a' : c, d, weight + random(7)));
+    }
+  }
+  return { ids, edges, zero };
+}
+
+test('simplex repeatedly chooses the first tied parallel edge with sparse ordinals in both input orders', () => {
+  const { ids, edges, zero } = parallelBlocks(72);
+  const evidence = compareRebuild(ids, edges, { thoroughness: 2, balanceLayers: true });
+  assert.equal(evidence.peeledNodeIds.length, 72);
+  assert.equal(evidence.pivotCount, 72);
+  assert.ok(zero > 0 && zero < 72);
+  assert.equal(evidence.zeroShiftCount, zero);
+  assert.ok(evidence.pivots.every(pivot => pivot.enterEdgeId.endsWith('/3/0')));
+});
+
+test('a two-node cut can reroot a long alternating tight path', () => {
+  const ids = Array.from({ length: 512 }, (_, i) => String(i).padStart(3, '0'));
+  const edges = ids.slice(1).map((next, i) => i % 2
+    ? arc(ids[i], next, ids[i]) : arc(ids[i], ids[i], next));
+  edges.push(arc('chord', ids[0], ids.at(-1), 2));
+  const result = compareRebuild(ids, edges);
+  assert.deepEqual(result.pivots, [{ leaveEdgeId: '001', enterEdgeId: 'chord', cutValue: -1, shift: 0 }]);
+  assert.equal(result.negativeCutCount, 0);
+});
+
+test('simplex still checks cancellation between exchanges and before the final cut scan', () => {
+  const { ids, edges } = parallelBlocks(16);
+  function run(algorithm, cancelAt = Infinity) {
+    let checks = 0;
+    const signal = { get aborted() { return ++checks >= cancelAt; } };
+    const execute = () => algorithm(ids, edges, { thoroughness: 2 }, [], { signal });
+    if (cancelAt === Infinity) assert.equal(execute().evidence.pivotCount, 16);
+    else assert.throws(execute, { name: 'AbortError', message: 'Layout cancelled' });
+    return checks;
+  }
+  const last = run(indexedStateBaseline);
+  for (const cancelAt of [last - 8, last]) assert.equal(run(optimizeRanks, cancelAt), cancelAt);
+  assert.equal(run(optimizeRanks), last);
+});

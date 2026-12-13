@@ -171,7 +171,7 @@ function pivotTrace(row, componentIndex) {
   const group = () => ({ count: 0, head: 0, root: 0, joint: {}, extremes: {}, metrics: {} });
   const zero = group(), nonzero = group(), hash = createHash("sha256");
   const bytes = Buffer.alloc(6 * 8);
-  let pending, previousChecks = 0;
+  let pending, previousChecks = 0, expectedUpdates = 0, expectedMarks = 0;
   // Only the two old ancestor paths can change. Include the ancestors
   // above the LCA because regrouping floating-point sums can propagate.
   const path = [];
@@ -226,6 +226,8 @@ function pivotTrace(row, componentIndex) {
       throw new Error("Inconsistent P2 pivot measurement");
     }
     const group = minimum === 0 ? zero : nonzero;
+    expectedUpdates += row.incremental ? pending.D : row.coreNodes;
+    if (row.incremental) expectedMarks += pending.S;
     recordPivot(group, row, pending, zero.count + nonzero.count + 1);
     pending = undefined;
     row.equivalentScans += row.coreEdges;
@@ -235,7 +237,8 @@ function pivotTrace(row, componentIndex) {
     if (pending || completed !== zero.count + nonzero.count || !Number.isSafeInteger(row.equivalentScans) ||
         !Number.isSafeInteger(row.treeUpdates) || !Number.isSafeInteger(row.leavingScans) || previousChecks > row.leavingScans ||
         row.equivalentScans !== completed * row.coreEdges || row.enteringScans !== row.equivalentScans ||
-        row.treeUpdates !== completed * row.coreNodes) throw new Error("Incomplete P2 pivot trace");
+        row.treeUpdates !== expectedUpdates || row.markedNodes !== expectedMarks ||
+        row.fallbacks !== (row.incremental ? 0 : completed)) throw new Error("Incomplete P2 pivot trace");
     return { componentIndex, decisionSha: hash.copy().digest("hex"),
       distribution: { zero: summarizeGroup(zero), nonzero: summarizeGroup(nonzero) } };
   } };
@@ -264,7 +267,7 @@ export function instrumentDetails(path, source) {
         const __rank = { nodes: ids.length, edges: edges.length, coreNodes: reduced.ids.length,
           coreEdges: reduced.edges.length, tightRounds: 0, extensions: 0, tightScans: 0, dfsVisits: 0,
           leavingScans: 0, enteringScans: 0, equivalentScans: 0, adjacencyVisits: 0, extraHeadChecks: 0,
-          treeUpdates: 0, treeResets: 0, treeNeighborReads: 0, treeReductions: 0,
+          treeUpdates: 0, treeResets: 0, treeNeighborReads: 0, treeReductions: 0, markedNodes: 0, markMs: 0,
           fallbacks: 0, fallbackMs: 0, probeMs: 0, leavingMs: 0, enteringMs: 0, shiftMs: 0, rebuildMs: 0 };
         const __trace = __details.pivots(__rank);
         let __start;`);
@@ -279,7 +282,13 @@ export function instrumentDetails(path, source) {
         __start = performance.now();
         const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal, __rank);
         __rank.tightMs = performance.now() - __start;`);
-      after("return { cutValue, rebuild,", "parent, size, divergence, childByEdge, order,");
+      before("function markCut(leaving)", "const __work = { updates: 0, neighbors: 0 };");
+      after("for (let arc = links.first[id]; arc !== -1; arc = links.next[arc]) {", "__work.neighbors++;");
+      after("while (from !== to) {", "__work.updates++;");
+      before("const oldParent = parent[id], oldEdge", "__work.updates++;");
+      after("return { incremental, markCut,", "parent, size, divergence, childByEdge, order, __work,");
+      after("const state = createTreeState(reduced.ids, baseDivergence, tree, edges, exact);",
+        "__rank.incremental = Number(state.incremental);");
       after("const iterationLimit = options.thoroughness * 4 * Math.floor(Math.sqrt(ids.length));",
         "__rank.iterationLimit = iterationLimit;");
       before("let leaving;", `
@@ -287,6 +296,13 @@ export function instrumentDetails(path, source) {
         __start = performance.now();`);
       before("if (state.cutValue(edge) < NEGATIVE_CUT_TOLERANCE)", "__rank.leavingScans++;");
       before("if (!leaving) break;", "__rank.leavingMs += performance.now() - __start;");
+      before("state.markCut(leaving);", "__start = performance.now();");
+      after("state.markCut(leaving);", `
+        __rank.markMs += performance.now() - __start;
+        if (state.incremental) {
+          __rank.markedNodes += state.order.length;
+          __rank.treeNeighborReads = state.__work.neighbors;
+        }`);
       replace("for (const edge of reduced.edges) if (state.inHead(edge.sourceNodeId, leaving) && !state.inHead(edge.targetNodeId, leaving)) {", `
         let __headDegree = 0, __crossing = 0, __eligible = 0, __reads = 0, __writes = 0, __extra = 0;
         __start = performance.now();
@@ -310,13 +326,18 @@ export function instrumentDetails(path, source) {
       before("pivots.push({ leaveEdgeId:", "__rank.shiftMs += performance.now() - __start;");
       before("state.rebuild(leaving, entering);", "__start = performance.now();");
       after("state.rebuild(leaving, entering);", `
-        __rank.rebuildMs += performance.now() - __start;
-        __rank.treeUpdates += state.order.length;
-        // Full rebuild resets three capacity-sized buffers, traverses
-        // each tree edge at both ends and reduces each non-root once.
-        __rank.treeResets += state.parent.length + state.size.length + state.divergence.length;
-        __rank.treeNeighborReads += 2 * tree.size;
-        __rank.treeReductions += state.order.length - 1;
+        const __updateMs = performance.now() - __start;
+        __rank.rebuildMs += __updateMs;
+        if (state.incremental) {
+          __rank.treeUpdates = state.__work.updates;
+        } else {
+          __rank.fallbacks++;
+          __rank.fallbackMs += __updateMs;
+          __rank.treeUpdates += state.order.length;
+          __rank.treeResets += state.parent.length + state.size.length + state.divergence.length;
+          __rank.treeNeighborReads += 2 * tree.size;
+          __rank.treeReductions += state.order.length - 1;
+        }
         __trace.after(state, minimum, __writes);`);
       before("const balancingOrder = [...reduced.ids];", `
         __details.rankProgress(__rank, "finished", pivots.length, tree.size, __trace);`);

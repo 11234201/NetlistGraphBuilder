@@ -248,3 +248,12 @@ MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases
 - 第二轮修复小分量定向重放漏记中间采样点的问题。拆开重建覆盖、容量重置、树邻接和汇总计数，另列探针额外的成员查询。原版求解器返回的外部 ID 按规范序独立编码，核对 BHT 三阶段共 46 个采样点。定向主动停止只计未完成。
 - `node --test tests/unit/anchor_1m_{details,graph,profile,supervisor}.test.js` 通过 25/25。`npm test` 通过 3,983 项，macOS 专属跳过 1 项。`npm run test:architecture` 通过，615 个模块、1,759 条依赖边。证据位于[报告](../reports/anchor_layered_1m_p2_execution_2026_12.md)所列 `p2_0_review/dc_runs/` 下的 `focus_final.log`、`unit_final.log`、`arch.log` 和 `decision_checks.log`。
 - `npm run test:docs` 通过。按原配额串行采样，mapped / netcard / coarse 的最后完整前缀为 1,024 / 1,024 / 2,048 次，三者在 P2 超时。proc 在投影分配失败，另用受控诊断取得 128 次。依据[四图数据](../reports/anchor_layered_1m_p2_execution_2026_12.md#四图前缀与方案选择)，下一节点验证父链更新并保留原入树全扫。
+
+### P2-1　维护换基后的树状态
+
+- 以 `05f60ee8` 为准，检验小侧标记加父链更新是否比全树重建便宜。保留全扫和原移秩。小图逐轮复算有序邻接、父边、成员、大小、净流与全部割值，BHT 三阶段和三张大图用相同前缀核对决策、工作量和内存，出现首个分歧即停止。
+- 第一轮发现首次换基旧邻接与新链表同时存活，精确分支还留有不再使用的流量副本。改为分配前释放旧邻接并仅在原后序路径备份。补上误选同侧边时的成环和断树诊断，核对旧版错误与外部标识。覆盖负零、阈值相邻浮点、超安全累计、代际回绕、取消和剥叶后的稀疏序号。
+- 第二轮补入 512 点交替路径，小侧只有 2 点却需更新 511 点。正反序均与旧实现一致。另在 `p2_1_review/dc_runs/stress.mjs` 用 4,096 张随机图直接与起点核对，56,852 次换基含 14,469 次零位移，192 例用尽预算，秩顺序和全部证据相同。
+- 证据在[同前缀记录](../reports/anchor_layered_1m_p2_execution_2026_12.md#树更新及同前缀核对)及 `p2_1_review/dc_runs/`。上表列出的 P2、统计测试加 `anchor_layered_simplex_tree.test.js` 通过 48/48，`npm test` 通过 3,989 项，macOS 专属跳过 1 项，`npm run test:architecture` 通过 615 模块 / 1,759 依赖。确定性和夹具 5/5，`npm run benchmark` 三种规模布局中位 262 / 1,418.4 / 4,152.9 ms，全部 routed、零违规。
+- `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 通过 47/47 和 282/282，`native-layered`，全图，单项 45,000 ms，零硬违规、无回退。 47 图各四组指纹与上轮一致。Windows 用 `npm run release:windows -- -SkipTests -PackageSuffix p2-1-kdqh` 单独打包，测试在 Linux 完成。启动冒烟、ELK 许可及 ZIP 资源通过，包 SHA-256 为 `401f3c785b67a33ce5c5c3602923c46391e401564ba921c86e604de2a72e1531`。
+- `npm run test:docs` 通过。BHT 和三张全图共 83 个采样点相同，五对无探针 BHT 求解器对照均有收益。保留此实现，下一步处理入树全扫。

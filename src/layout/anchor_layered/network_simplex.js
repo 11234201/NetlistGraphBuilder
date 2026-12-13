@@ -108,16 +108,54 @@ function growTightTree(ids, edges, ranks, signal) {
 
 function initialDivergence(ids, edges) {
   const divergence = new Map(ids.map((id) => [id, 0]));
+  // Every partial sum is the divergence of a set of vertices. Each
+  // positive edge contributes at most once, with sign + or -.
+  let total = 0, exact = true;
   for (const edge of edges) {
+    total += edge.weight;
+    if (!Number.isSafeInteger(edge.weight) || edge.weight <= 0 || !Number.isSafeInteger(total)) exact = false;
     divergence.set(edge.sourceNodeId, divergence.get(edge.sourceNodeId) - edge.weight);
     divergence.set(edge.targetNodeId, divergence.get(edge.targetNodeId) + edge.weight);
   }
-  return divergence;
+  return { baseDivergence: divergence, exact };
 }
 
-function createTreeState(ids, baseDivergence, tree, edgeCount) {
+// One slot per endpoint of the original edge ordinal, including holes
+// from peeling. Append in Map order and detach both ends in constant time.
+function createTreeLinks(capacity, edgeCount, tree) {
+  const first = new Int32Array(capacity).fill(-1), last = new Int32Array(capacity).fill(-1);
+  const next = new Int32Array(2 * edgeCount), prev = new Int32Array(2 * edgeCount);
+  function append(id, arc) {
+    const tail = last[id];
+    if (tail === -1) first[id] = arc;
+    else next[tail] = arc;
+    prev[arc] = tail;
+    next[arc] = -1;
+    last[id] = arc;
+  }
+  function detach(id, arc) {
+    const left = prev[arc], right = next[arc];
+    if (left === -1) first[id] = right;
+    else next[left] = right;
+    if (right === -1) last[id] = left;
+    else prev[right] = left;
+  }
+  function attach(edge) {
+    append(edge.sourceNodeId, 2 * edge.id);
+    append(edge.targetNodeId, 2 * edge.id + 1);
+  }
+  for (const edge of tree.values()) attach(edge);
+  return { first, next, replace(leaving, entering) {
+    detach(leaving.sourceNodeId, 2 * leaving.id);
+    detach(leaving.targetNodeId, 2 * leaving.id + 1);
+    attach(entering);
+  } };
+}
+
+function createTreeState(ids, baseDivergence, tree, edges, exact) {
   const capacity = ids.at(-1) + 1;
-  const incident = [];
+  const incremental = exact && edges.length * 2 <= 0x80000000;
+  let incident = [];
   for (const id of ids) incident[id] = [];
   const connect = (edge) => {
     incident[edge.sourceNodeId].push(edge);
@@ -126,11 +164,14 @@ function createTreeState(ids, baseDivergence, tree, edgeCount) {
   for (const edge of tree.values()) connect(edge);
   const parent = new Int32Array(capacity), parentEdge = new Array(capacity);
   const index = new Int32Array(capacity), size = new Int32Array(capacity);
-  const initial = new Float64Array(capacity), divergence = new Float64Array(capacity);
-  for (const [id, value] of baseDivergence) initial[id] = value;
-  const childByEdge = new Int32Array(edgeCount);
+  const divergence = new Float64Array(capacity);
+  for (const [id, value] of baseDivergence) divergence[id] = value;
+  const initial = incremental ? null : divergence.slice();
+  const childByEdge = new Int32Array(edges.length);
   const stack = [], order = [];
+  let links, markedCut, smallHead, stamp = 0;
   function rebuild(leaving, entering) {
+    if (leaving && incremental) return exchange(leaving, entering);
     if (leaving) {
       for (const id of [leaving.sourceNodeId, leaving.targetNodeId]) {
         incident[id].splice(incident[id].indexOf(leaving), 1);
@@ -155,7 +196,7 @@ function createTreeState(ids, baseDivergence, tree, edgeCount) {
       }
     }
     if (order.length !== ids.length) throw new PhaseError('p2', 'tree-not-spanning');
-    divergence.set(initial);
+    if (initial) divergence.set(initial);
     size.fill(1);
     for (let i = order.length - 1; i > 0; i--) {
       const id = order[i], edge = parentEdge[id], p = parent[id];
@@ -172,11 +213,96 @@ function createTreeState(ids, baseDivergence, tree, edgeCount) {
     const child = childByEdge[edge.id];
     return edge.targetNodeId === child ? divergence[child] : -divergence[child];
   }
-  return { cutValue, rebuild, inHead(id, edge) {
+  function markCut(leaving) {
+    if (!incremental) return;
+    if (!links) {
+      incident = null;
+      links = createTreeLinks(capacity, edges.length, tree);
+    }
+    // Reuse the DFS buffers. Negative stamps never alias the initial
+    // nonnegative indices. No old interval is valid after an exchange.
+    if (stamp === -0x80000000) { index.fill(0); stamp = 0; }
+    stamp--;
+    const child = childByEdge[leaving.id];
+    const subtree = size[child] * 2 <= ids.length;
+    smallHead = (leaving.targetNodeId === child) === subtree;
+    const start = subtree ? child : parent[child];
+    order.length = 0;
+    order.push(start);
+    index[start] = stamp;
+    for (let cursor = 0; cursor < order.length; cursor++) {
+      const id = order[cursor];
+      for (let arc = links.first[id]; arc !== -1; arc = links.next[arc]) {
+        const edge = edges[arc >>> 1];
+        if (edge === leaving) continue;
+        const other = otherEnd(edge, id);
+        if (index[other] === stamp) continue;
+        index[other] = stamp;
+        order.push(other);
+      }
+    }
+    if (order.length !== (subtree ? size[child] : ids.length - size[child])) {
+      throw new PhaseError('p2', 'tree-not-spanning');
+    }
+    markedCut = leaving;
+  }
+  function inHead(id, edge) {
+    if (incremental) {
+      if (edge !== markedCut) throw new PhaseError('p2', 'stale-tree-cut', [edge.id]);
+      return (index[id] === stamp) === smallHead;
+    }
     const child = childByEdge[edge.id];
     const inSubtree = index[id] >= index[child] && index[id] < index[child] + size[child];
     return edge.targetNodeId === child ? inSubtree : !inSubtree;
-  } };
+  }
+  function exchange(leaving, entering) {
+    const child = childByEdge[leaving.id];
+    const movedSize = size[child], movedFlow = divergence[child];
+    const childInHead = leaving.targetNodeId === child;
+    const sourceMoves = inHead(entering.sourceNodeId, leaving) === childInHead;
+    const targetMoves = inHead(entering.targetNodeId, leaving) === childInHead;
+    // The full DFS would see a cycle in the root component, or fail
+    // to span the detached component if both endpoints are inside it.
+    if (sourceMoves === targetMoves) {
+      throw new PhaseError('p2', sourceMoves ? 'tree-not-spanning' : 'tree-cycle');
+    }
+    const tip = sourceMoves ? entering.sourceNodeId : entering.targetNodeId;
+    const target = otherEnd(entering, tip);
+    // Transfer the detached subtree between the two root-side paths.
+    // A strict ancestor is larger, so the first meeting point is the LCA.
+    let from = parent[child], to = target;
+    while (from !== to) {
+      if (size[from] <= size[to]) {
+        size[from] -= movedSize;
+        divergence[from] -= movedFlow;
+        from = parent[from];
+      } else {
+        size[to] += movedSize;
+        divergence[to] += movedFlow;
+        to = parent[to];
+      }
+    }
+    // Reverse the detached path. Each new subtree is the entire moved
+    // side minus the preceding vertex's *old* subtree.
+    let id = tip, newParent = target, newEdge = entering, excludedSize = 0, excludedFlow = 0;
+    for (;;) {
+      const oldParent = parent[id], oldEdge = parentEdge[id], oldSize = size[id], oldFlow = divergence[id];
+      parent[id] = newParent;
+      parentEdge[id] = newEdge;
+      childByEdge[newEdge.id] = id;
+      size[id] = movedSize - excludedSize;
+      divergence[id] = movedFlow - excludedFlow;
+      if (id === child) break;
+      excludedSize = oldSize;
+      excludedFlow = oldFlow;
+      newParent = id;
+      newEdge = oldEdge;
+      id = oldParent;
+    }
+    links.replace(leaving, entering);
+    markedCut = undefined;
+  }
+  return { incremental, markCut, inHead, cutValue, rebuild };
 }
 
 function balance(ids, edges, ranks, previousProfile) {
@@ -212,8 +338,8 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
   const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal);
   const iterationLimit = options.thoroughness * 4 * Math.floor(Math.sqrt(ids.length));
   const pivots = [];
-  const baseDivergence = initialDivergence(reduced.ids, reduced.edges);
-  const state = createTreeState(reduced.ids, baseDivergence, tree, edges.length);
+  const { baseDivergence, exact } = initialDivergence(reduced.ids, reduced.edges);
+  const state = createTreeState(reduced.ids, baseDivergence, tree, edges, exact);
   while (true) {
     checkCancelled(signal);
     let leaving;
@@ -224,6 +350,7 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
     // Like the pinned upstream bounded loop, retain the feasible tight-tree
     // solution at the budget. Do not claim optimality while negative cuts remain.
     if (pivots.length >= iterationLimit) break;
+    state.markCut(leaving);
     let entering = null, minimum = Infinity;
     // Only the leaving tree edge crosses this cut, and it points into the head.
     // Every edge going from head to tail is already outside the tree.

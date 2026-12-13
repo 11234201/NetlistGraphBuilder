@@ -196,10 +196,12 @@ async function exercisePivots() {
       assert.equal(row.enteringScans, arcs.length);
       assert.equal(row.equivalentScans, arcs.length);
       assert.equal(row.adjacencyVisits, 0);
-      assert.equal(row.treeUpdates, nodes.length);
-      assert.equal(row.treeResets, 3 * ids.length);
-      assert.equal(row.treeNeighborReads, 2 * (nodes.length - 1));
-      assert.equal(row.treeReductions, nodes.length - 1);
+      assert.equal(row.treeUpdates, metrics.D);
+      assert.equal(row.treeResets, 0);
+      assert.equal(row.treeNeighborReads, 2 * metrics.S - 1);
+      assert.equal(row.treeReductions, 0);
+      assert.equal(row.markedNodes, metrics.S);
+      assert.equal(row.fallbacks, 0);
       assert.ok(row.extraHeadChecks > 0 && row.extraHeadChecks < arcs.length);
       assert.equal(row.leavingScans, metrics.leavingChecks + nodes.length - 1);
       assert.equal(row.decisionSha, sha);
@@ -223,6 +225,17 @@ async function exercisePivots() {
           assert.equal(group[key][field], expectedValue, nodes + "." + key + "." + field);
         }
       }
+      details.reset();
+      const fractional = inputEdges.map(edge => ({ ...edge, weight: edge.weight / 2 }));
+      assert.deepEqual(probed.optimizeRanks(inputIds, fractional, options), plain.optimizeRanks(inputIds, fractional, options));
+      const fallback = details.latest("p2");
+      assert.equal(fallback.treeUpdates, nodes.length);
+      assert.equal(fallback.treeResets, 3 * ids.length);
+      assert.equal(fallback.treeNeighborReads, 2 * (nodes.length - 1));
+      assert.equal(fallback.treeReductions, nodes.length - 1);
+      assert.equal(fallback.markedNodes, 0);
+      assert.equal(fallback.fallbacks, 1);
+      assert.equal(fallback.fallbackMs, fallback.rebuildMs);
     }
   }
   // Old tree ab,bd,ac. The small head is c. Only b and d gain its flow.
@@ -254,7 +267,7 @@ test("1M simplex decisions and old-tree work agree with hand-counted cuts in bot
 test("P2 rejects missing work, duplicate hooks and invalid ancestry and hashes signed zero", () => {
   function measure(shift, damaged = false) {
     const row = { coreNodes: 4, coreEdges: 4, leavingScans: 3, enteringScans: 4,
-      equivalentScans: 0, treeUpdates: 4, probeMs: 0 };
+      equivalentScans: 0, treeUpdates: 4, probeMs: 0, markedNodes: 0, fallbacks: 1, incremental: 0 };
     const trace = createDetails().pivots(row);
     const state = { parent: [-2, 0, damaged ? 2 : 0, 1], size: [4, 2, 1, 1],
       divergence: [0, 9, -7, 9], childByEdge: [1, 3, 2], cutValue: () => -7 };
