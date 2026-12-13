@@ -129,71 +129,141 @@ function scoreBoxes(boxes, targetCount) {
   return score;
 }
 
-// orderLayers owns this context throughout all of its synchronous sweeps. Only
-// layer order changes: ports and connected groups can therefore be indexed once.
-export function createSweepCrossingCounter(graph, context) {
-  const counters = context.boundaries.map((edges, index) => {
-    if (!edges.length) return () => 0;
-    const topology = boundaryGroupCache.get(context)?.get(edges)?.groups ?? buildBoundaryGroups(edges);
-    const leftGroup = new Map(), rightGroup = new Map();
-    topology.groups.forEach((group, ordinal) => {
-      for (const id of group.left) leftGroup.set(id, ordinal);
-      for (const id of group.right) rightGroup.set(id, ordinal);
-    });
-    const portGroups = (layer, groups, reverse) => {
-      const byNode = new Map();
-      for (const id of layer.nodeIds) {
-        const ordinals = [];
-        for (const port of context.nodes.get(id).ports) {
-          const ordinal = groups.get(port.id);
-          if (ordinal !== undefined) ordinals.push(ordinal);
-        }
-        byNode.set(id, reverse ? ordinals.reverse() : ordinals);
-      }
-      return byNode;
-    };
-    const leftByNode = portGroups(graph.layers[index], leftGroup, false);
-    const rightByNode = portGroups(graph.layers[index + 1], rightGroup, true);
-    // Every active port belongs to exactly one connected group. Distinct
-    // groups therefore never tie at a corner. First visits give the order
-    // of upper corners, last visits close the intervals in scoreBoxes order.
-    const size = topology.groups.length;
-    const leftSizes = Uint32Array.from(topology.groups, (group) => group.left.size);
-    const rightSizes = Uint32Array.from(topology.groups, (group) => group.right.size);
-    const seen = new Uint32Array(size), rightRanks = new Uint32Array(size);
-    const tree = new Fenwick(size);
-    const scan = (ids, byNode, sizes, right) => {
-      seen.fill(0);
-      let open = 0, score = 0, rank = 0;
-      for (const id of ids) for (const ordinal of byNode.get(id)) {
-        const visits = ++seen[ordinal];
+// A connected set of boundary ports contributes one upper corner per side.
+// Union the segment indices at each port once. A source port and a target
+// port on the same node are independent (they belong to different cuts).
+function indexedGroups(graph, index) {
+  const { owner, source, target } = index;
+  const left = new Uint32Array(owner.length), right = new Uint32Array(owner.length);
+  const parent = new Uint32Array(graph.edges.length + 1);
+  function root(i) {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  }
+  const local = new Map(), activeLayers = new Set();
+  function link(port, other) {
+    if (!local.has(port)) local.set(port, []);
+    local.get(port).push(other);
+  }
+  for (let i = 0; i < graph.edges.length; i++) {
+    const a = source[i], b = target[i];
+    if (graph.edges[i].segmentKind !== 'inter_layer') {
+      link(a, b);
+      link(b, a);
+      activeLayers.add(index.nodes[owner[a]].layer);
+      continue;
+    }
+    const token = i + 1;
+    parent[token] = token;
+    const x = left[a] ? root(left[a]) : token;
+    const y = right[b] ? root(right[b]) : token;
+    parent[y] = x;
+    left[a] = right[b] = x;
+  }
+  const sizes = groups => {
+    const counts = new Uint32Array(parent.length);
+    for (let i = 0; i < groups.length; i++) if (groups[i]) {
+      groups[i] = root(groups[i]);
+      counts[groups[i]]++;
+    }
+    return counts;
+  };
+  return { left, right, leftSizes: sizes(left), rightSizes: sizes(right), local, activeLayers };
+}
+
+export function indexedSweepCounter(graph, index) {
+  const { start, nodes, owner, incoming, outgoing } = index;
+  const { left, right, leftSizes, rightSizes, local, activeLayers } = indexedGroups(graph, index);
+  const seen = new Uint32Array(leftSizes.length), ranks = new Uint32Array(leftSizes.length);
+  const positions = activeLayers.size ? new Uint32Array(owner.length) : null;
+  const trees = graph.layers.map(layer => {
+    let count = 0;
+    for (const id of layer.nodeIds) count += nodes[index.byId.get(id)].ports.length;
+    return new Fenwick(count);
+  });
+  function scan(ids, groups, sizes, reverse, tree) {
+    let open = 0, score = 0, rank = 0;
+    for (const id of ids) {
+      const first = start[id], end = start[id + 1];
+      for (let j = first; j < end; j++) {
+        const group = groups[reverse ? end - 1 - (j - first) : j];
+        if (!group) continue;
+        const visits = ++seen[group];
         if (visits === 1) {
           open++;
-          if (right) rightRanks[ordinal] = rank++;
+          if (reverse) ranks[group] = rank++;
           else {
-            const position = rightRanks[ordinal];
+            const position = ranks[group];
             score += tree.size - tree.below(position + 1);
             tree.add(position, 1);
           }
         }
-        // A singleton opens and closes at the same port, counting every
-        // other interval that already contains that position.
-        if (visits === sizes[ordinal]) score += --open;
+        // Each active port occurs exactly once. Reset the group when it
+        // closes, before the next side, boundary or invocation can use it.
+        if (visits === sizes[group]) {
+          score += --open;
+          seen[group] = 0;
+        }
       }
-      return score;
-    };
-    return (left, right) => {
-      tree.reset();
-      return scan(right, rightByNode, rightSizes, true) + scan(left, leftByNode, leftSizes, false);
-    };
-  });
-  const hasInLayer = graph.edges.some((edge) => edge.segmentKind !== 'inter_layer');
-  return (layers) => {
+    }
+    return score;
+  }
+
+  const ordered = [], ends = [];
+  function inLayer(ids, side, tree) {
+    ordered.length = 0;
+    tree.reset();
+    for (const id of ids) {
+      const ports = nodes[id].ports;
+      for (let i = 0; i < ports.length; i++) {
+        const j = side === 'WEST' ? ports.length - 1 - i : i;
+        if (ports[j].side !== side) continue;
+        const p = start[id] + j;
+        positions[p] = ordered.length;
+        ordered.push(p);
+      }
+    }
     let score = 0;
-    for (let i = 0; i < counters.length; i++) score += counters[i](layers[i], layers[i + 1]);
-    if (hasInLayer) for (const layer of layers) for (const side of ['WEST', 'EAST']) score += inLayerScore(layer, side, context);
+    for (let i = 0; i < ordered.length; i++) {
+      const p = ordered[i];
+      tree.clearAt(i);
+      const neighbors = local.get(p);
+      ends.length = 0;
+      if (neighbors) for (const other of neighbors) {
+        const node = owner[other], end = positions[other];
+        if (nodes[node].ports[other - start[node]].side === side && end > i) {
+          score += tree.below(end);
+          ends.push(end);
+        }
+      }
+      const incident = incoming.offset[p + 1] - incoming.offset[p] + outgoing.offset[p + 1] - outgoing.offset[p];
+      score += tree.size * (incident - (neighbors?.length ?? 0));
+      for (const end of ends) tree.add(end, 1);
+    }
+    return score;
+  }
+  return layers => {
+    let score = 0;
+    for (let i = 1; i < layers.length; i++) {
+      const tree = trees[i];
+      tree.reset();
+      score += scan(layers[i], right, rightSizes, true, tree) + scan(layers[i - 1], left, leftSizes, false, tree);
+    }
+    for (const i of activeLayers) {
+      score += inLayer(layers[i], 'WEST', trees[i]);
+      score += inLayer(layers[i], 'EAST', trees[i]);
+    }
     return score;
   };
+}
+
+// Standalone callers can supply a mutable string-keyed context, including
+// edited boundaries. Only orderLayers owns a fixed ordinal topology.
+export function createSweepCrossingCounter(graph, context = crossingContext(graph)) {
+  return layers => countCrossings(graph, layers, context);
 }
 
 function inLayerScore(layer, side, context) {

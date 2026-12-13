@@ -12,8 +12,9 @@ export async function randomModuleUrl({sourceRng=false,graphModel=false}={}){
     assert.ok(start>=0&&end>start);
     source=source.slice(0,start)+'function randomStream(digest,seed){return createSourceRandom(seed);}\n'+source.slice(end);
     replace('let forward = random() < 0.5;','let forward = random.boolean();');
-    replace('const values = new Map(current[firstIndex].map((id) => [id, random()]));',
-      'const values = new Map(current[firstIndex].map((id) => [id, random.double()]));');
+    // Only first-layer initialization uses NextDouble. The shared sweep
+    // receives the callable NextFloat stream for perturbations and gaps.
+    replace('values[slot] = random();','values[slot] = random.double();');
     replace('perturbationKey: `${orderingDigest ?? input.inputDigest}:${input.options.randomSeed}`','perturbationKey: random.researchKey');
   }
   if(graphModel){
