@@ -468,7 +468,15 @@ function queryAxisBuckets(buckets, minimum, maximum, box, found) {
 function someAxisBuckets(buckets, minimum, maximum, box, predicate) {
   const visit = (records) => {
     for (const record of records || []) {
-      if (boxesIntersect(record.box, box) && predicate(record.segment)) return true;
+      // Keep this high-frequency count loop specialized to segment records.
+      // boxesIntersect also sees tree and group bounds. Preserve its inclusive
+      // tests and read the current query after every caller-owned predicate.
+      const bounds = record.box;
+      if (bounds.right >= Math.min(box.left, box.right) &&
+          bounds.left <= Math.max(box.left, box.right) &&
+          bounds.bottom >= Math.min(box.top, box.bottom) &&
+          bounds.top <= Math.max(box.top, box.bottom) &&
+          predicate(record.segment)) return true;
     }
     return false;
   };

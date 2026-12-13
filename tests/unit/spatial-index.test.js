@@ -185,6 +185,42 @@ test("negative padding within one bucket retains directional candidates rather t
   assert.deepEqual(index.queryVerticalForeignSegment(vertical, -2, "foreign"), [vertical]);
 });
 
+test("bounded counts retain query order, duplicate hits, owner removal and inclusive bounds", () => {
+  const horizontal = { start: { x: -40, y: -3 }, end: { x: 13, y: -3 }, net: "h" };
+  const vertical = { start: { x: 13, y: -3 }, end: { x: 13, y: 30 }, net: "v" };
+  const removed = { ...horizontal, net: "removed" };
+  const other = { start: { x: 12, y: -4 }, end: { x: 14, y: -2 }, net: "other" };
+  const index = new RouteSegmentIndex([horizontal, removed, vertical, horizontal, other], 16);
+  index.removeOwner("removed");
+  for (const box of [
+    { left: 13, right: 13, top: -3, bottom: -3 },
+    { left: 40, right: -40, top: 16, bottom: -16 },
+    { left: 13.01, right: 15, top: -4, bottom: -2 },
+    { left: -1e12, right: 1e12, top: -1e12, bottom: 1e12 }
+  ]) {
+    const hits = index.queryBox(box);
+    for (const maximum of [1, 2, Infinity]) {
+      const visited = [], expected = [];
+      let accepted = 0;
+      for (const segment of hits) {
+        expected.push(segment);
+        if (segment !== vertical && ++accepted >= maximum) break;
+      }
+      assert.equal(index.countBox(box, segment => {
+        visited.push(segment);
+        return segment !== vertical;
+      }, maximum), accepted);
+      assert.deepEqual(visited, expected);
+    }
+  }
+  // The axis bucket range is fixed, but a predicate can move the exact query.
+  const live = { left: -40, right: 13, top: -3, bottom: -3 };
+  assert.equal(index.countBox(live, () => {
+    live.left = live.right = 14;
+    return true;
+  }), 2);
+});
+
 test("orientation-specific route counts short-circuit without visiting perpendicular segments", () => {
   const vertical = { start: { x: 100, y: 0 }, end: { x: 100, y: 200 }, net: "vertical" };
   const horizontal = { start: { x: 20, y: 80 }, end: { x: 180, y: 80 }, net: "horizontal" };
