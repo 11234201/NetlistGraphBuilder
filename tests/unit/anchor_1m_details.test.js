@@ -155,10 +155,13 @@ async function exercisePivots() {
   const details = globalThis.__anchor1mDetails = createDetails(sample => progress.push(sample));
   const hooks = registerHooks({ load(url, context, next) {
     const module = next(url, context);
-    if (!url.endsWith("/network_simplex.js?probe")) return module;
-    return { ...module, source: instrumentDetails("network_simplex.js", String(module.source)) };
+    if (!url.includes("/network_simplex.js?probe")) return module;
+    const source = instrumentDetails("network_simplex.js", String(module.source));
+    if (url.endsWith("?probe-missing")) return { ...module, source: source.replace("__rank.indexReads++;", "") };
+    return { ...module, source };
   } });
   const probed = await import(path + "?probe");
+  const missing = await import(path + "?probe-missing");
   hooks.deregister();
 
   function digest(values) {
@@ -166,7 +169,7 @@ async function exercisePivots() {
     values.forEach((value, i) => bytes.setFloat64(8 * i, value, false));
     return createHash("sha256").update(bytes).digest("hex");
   }
-  function check(nodes, arcs, { leaves = 0, leave, enter, shift, head, root, metrics }) {
+  function check(nodes, arcs, { leaves = 0, leave, enter, shift, head, root, metrics, indexed = false }) {
     const ids = [...nodes];
     const edges = arcs.map(([[sourceNodeId, targetNodeId], minimumLength = 1, weight = 1], i) =>
       ({ id: String(i), sourceNodeId, targetNodeId, minimumLength, weight }));
@@ -176,11 +179,14 @@ async function exercisePivots() {
     }
     const options = { thoroughness: 1, balanceLayers: false };
     const expected = plain.optimizeRanks(ids, edges, options);
+    details.reset();
+    assert.throws(() => missing.optimizeRanks(ids, edges, options), /Incomplete P2 pivot trace/);
     assert.deepEqual(expected.evidence.pivots, [{
       leaveEdgeId: String(leave), enterEdgeId: String(enter), cutValue: -7, shift
     }]);
-    // The peeled edges occupy ordinals 1..36 between the first two core edges.
-    const sha = digest([0, 1, leave + leaves, enter + leaves, -7, shift]);
+    // Ordinals precede peeling and follow lexical ID order (including "10" before "2").
+    const sorted = edges.map(edge => edge.id).sort();
+    const sha = digest([0, 1, sorted.indexOf(String(leave)), sorted.indexOf(String(enter)), -7, shift]);
     for (const [inputIds, inputEdges] of [[ids, edges], [[...ids].reverse(), [...edges].reverse()]]) {
       progress.length = 0;
       details.reset();
@@ -193,9 +199,15 @@ async function exercisePivots() {
       assert.equal(row.coreNodes, nodes.length);
       assert.equal(row.coreEdges, arcs.length);
       assert.equal(row.iterationLimit, 4 * Math.floor(Math.sqrt(ids.length)));
-      assert.equal(row.enteringScans, arcs.length);
+      assert.equal(row.enteringScans, indexed ? 0 : arcs.length);
       assert.equal(row.equivalentScans, arcs.length);
-      assert.equal(row.adjacencyVisits, 0);
+      assert.equal(row.adjacencyVisits, indexed ? metrics.degree : 0);
+      assert.equal(row.sequentialSearches, Number(!indexed));
+      assert.equal(row.adjacencySearches, Number(indexed));
+      assert.equal(row.enteringMs, indexed ? row.adjacencyMs : row.sequentialMs);
+      assert.equal(row.indexBytes, 4 * (ids.length + 1 + 2 * arcs.length));
+      assert.equal(row.indexReads, 2 * arcs.length);
+      assert.ok(row.indexPeakRssKiB > 0);
       assert.equal(row.treeUpdates, metrics.D);
       assert.equal(row.treeResets, 0);
       assert.equal(row.treeNeighborReads, 2 * metrics.S - 1);
@@ -203,6 +215,7 @@ async function exercisePivots() {
       assert.equal(row.markedNodes, metrics.S);
       assert.equal(row.fallbacks, 0);
       assert.ok(row.extraHeadChecks > 0 && row.extraHeadChecks < arcs.length);
+      if (indexed && !head) assert.equal(row.extraHeadChecks, 2);
       assert.equal(row.leavingScans, metrics.leavingChecks + nodes.length - 1);
       assert.equal(row.decisionSha, sha);
       const prefix = progress.filter(sample => sample.step === "pivot");
@@ -225,6 +238,12 @@ async function exercisePivots() {
           assert.equal(group[key][field], expectedValue, nodes + "." + key + "." + field);
         }
       }
+      probed.optimizeRanks(inputIds, inputEdges, options);
+      const { p2 } = details.snapshot();
+      assert.equal(p2.indexBuilds, 2);
+      assert.equal(p2.indexBytes, 2 * row.indexBytes);
+      assert.equal(p2.peakIndexBytes, row.indexBytes);
+      assert.equal(p2.indexPeakRssKiB, Math.max(row.indexPeakRssKiB, p2.last.indexPeakRssKiB));
       details.reset();
       const fractional = inputEdges.map(edge => ({ ...edge, weight: edge.weight / 2 }));
       assert.deepEqual(probed.optimizeRanks(inputIds, fractional, options), plain.optimizeRanks(inputIds, fractional, options));
@@ -234,6 +253,9 @@ async function exercisePivots() {
       assert.equal(fallback.treeNeighborReads, 2 * (nodes.length - 1));
       assert.equal(fallback.treeReductions, nodes.length - 1);
       assert.equal(fallback.markedNodes, 0);
+      assert.equal(fallback.indexBytes, 0);
+      assert.equal(fallback.sequentialSearches, 1);
+      assert.equal(fallback.enteringScans, arcs.length);
       assert.equal(fallback.fallbacks, 1);
       assert.equal(fallback.fallbackMs, fallback.rebuildMs);
     }
@@ -244,7 +266,21 @@ async function exercisePivots() {
     metrics: { S: 1, A: 4, D: 3, degree: 2, incident: 2, crossing: 2, eligible: 1,
       parentChanges: 1, sizeChanges: 2, flowChanges: 2, leavingChecks: 3, rankWrites: 1 }
   });
-  // Equal sides choose the child subtree c,d (tail). The first parallel ad wins.
+  // Two incidences at c. Exact equality with the scan threshold stays sequential.
+  for (const extra of [2, 3]) {
+    check("abcd", [["ab"], ["bd", 3], ["ac"], ["cd", 1, 8], ...Array(extra).fill(["ab"])], {
+      leave: 2, enter: 3, shift: 2, head: 1, root: 1, indexed: extra === 3,
+      metrics: { S: 1, A: 4, D: 3, degree: 2, incident: 2, crossing: 2, eligible: 1,
+        parentChanges: 1, sizeChanges: 2, flowChanges: 2, leavingChecks: 3, rankWrites: 1 }
+    });
+  }
+  // Equal sides choose the child subtree c,d (tail). The internal cd is read twice.
+  check("abcd", [["ab"], ["cb"], ["cd"], ["ad", 1, 8], ...Array(9).fill(["ab"])], {
+    leave: 1, enter: 3, shift: 0, head: 0, root: 1, indexed: true,
+    metrics: { S: 2, A: 4, D: 3, degree: 4, incident: 3, crossing: 2, eligible: 1,
+      parentChanges: 2, sizeChanges: 3, flowChanges: 3, leavingChecks: 2, rankWrites: 0 }
+  });
+  // The first parallel ad wins.
   check("abcd", [["ab"], ["cb"], ["cd"], ["ad", 1, 4], ["ad", 1, 4]], {
     leaves: 36, leave: 1, enter: 3, shift: 0, head: 0, root: 1,
     metrics: { S: 2, A: 4, D: 3, degree: 5, incident: 4, crossing: 3, eligible: 2,
@@ -267,7 +303,8 @@ test("1M simplex decisions and old-tree work agree with hand-counted cuts in bot
 test("P2 rejects missing work, duplicate hooks and invalid ancestry and hashes signed zero", () => {
   function measure(shift, damaged = false) {
     const row = { coreNodes: 4, coreEdges: 4, leavingScans: 3, enteringScans: 4,
-      equivalentScans: 0, treeUpdates: 4, probeMs: 0, markedNodes: 0, fallbacks: 1, incremental: 0 };
+      equivalentScans: 0, treeUpdates: 4, probeMs: 0, markedNodes: 0, fallbacks: 1, incremental: 0,
+      adjacencyVisits: 0, sequentialSearches: 1, adjacencySearches: 0, indexBuilds: 0, indexReads: 0, indexBytes: 0 };
     const trace = createDetails().pivots(row);
     const state = { parent: [-2, 0, damaged ? 2 : 0, 1], size: [4, 2, 1, 1],
       divergence: [0, 9, -7, 9], childByEdge: [1, 3, 2], cutValue: () => -7 };
@@ -282,6 +319,12 @@ test("P2 rejects missing work, duplicate hooks and invalid ancestry and hashes s
     state.divergence = [0, 2, -7, 2];
     trace.after(state, shift, 0);
     const { decisionSha } = trace.snapshot(1);
+    row.indexBuilds++;
+    assert.throws(() => trace.snapshot(1), /Incomplete P2 pivot/);
+    row.indexBuilds--;
+    row.adjacencyVisits++;
+    assert.throws(() => trace.snapshot(1), /Incomplete P2 pivot/);
+    row.adjacencyVisits--;
     row.enteringScans--;
     assert.throws(() => trace.snapshot(1), /Incomplete P2 pivot/);
     return decisionSha;

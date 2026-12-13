@@ -172,16 +172,18 @@ function pivotTrace(row, componentIndex) {
   const zero = group(), nonzero = group(), hash = createHash("sha256");
   const bytes = Buffer.alloc(6 * 8);
   let pending, previousChecks = 0, expectedUpdates = 0, expectedMarks = 0;
+  let expectedVisits = 0, indexed = 0;
   // Only the two old ancestor paths can change. Include the ancestors
   // above the LCA because regrouping floating-point sums can propagate.
   const path = [];
-  function before(state, leaving, entering, minimum, headDegree, crossing, eligible) {
+  function before(state, leaving, entering, minimum, headDegree, crossing, eligible, adjacent = false) {
     const started = performance.now();
     if (pending) throw new Error("Duplicate P2 pivot measurement");
     const { parent, size, divergence, childByEdge } = state;
     const child = childByEdge[leaving.id], subtree = size[child];
     const head = (leaving.targetNodeId === child) === (subtree * 2 <= row.coreNodes);
     const degree = head ? headDegree : 2 * row.coreEdges - headDegree;
+    if (adjacent) { expectedVisits += degree; indexed++; }
     const remember = id => {
       if (!Number.isSafeInteger(id) || !(size[id] > 0) || path.length / 4 >= row.coreNodes) {
         throw new Error("Invalid P2 ancestor path");
@@ -234,9 +236,16 @@ function pivotTrace(row, componentIndex) {
     row.probeMs += performance.now() - started;
   }
   return { before, after, snapshot(completed) {
+    const builds = Number(completed > 0 && row.incremental === 1);
     if (pending || completed !== zero.count + nonzero.count || !Number.isSafeInteger(row.equivalentScans) ||
         !Number.isSafeInteger(row.treeUpdates) || !Number.isSafeInteger(row.leavingScans) || previousChecks > row.leavingScans ||
-        row.equivalentScans !== completed * row.coreEdges || row.enteringScans !== row.equivalentScans ||
+        row.equivalentScans !== completed * row.coreEdges || row.enteringScans !== (completed - indexed) * row.coreEdges ||
+        row.adjacencySearches !== indexed || row.sequentialSearches !== completed - indexed ||
+        row.adjacencyVisits !== expectedVisits || !Number.isSafeInteger(expectedVisits) ||
+        row.indexBuilds !== builds || row.indexReads !== builds * 2 * row.coreEdges ||
+        row.indexBytes !== (builds ? 4 * (row.nodes + 1 + 2 * row.coreEdges) : 0) ||
+        (builds && (!Number.isSafeInteger(row.indexPeakRssKiB) || row.indexPeakRssKiB <= 0 ||
+          !Number.isFinite(row.indexMs) || row.indexMs < 0)) ||
         row.treeUpdates !== expectedUpdates || row.markedNodes !== expectedMarks ||
         row.fallbacks !== (row.incremental ? 0 : completed)) throw new Error("Incomplete P2 pivot trace");
     return { componentIndex, decisionSha: hash.copy().digest("hex"),
@@ -267,6 +276,8 @@ export function instrumentDetails(path, source) {
         const __rank = { nodes: ids.length, edges: edges.length, coreNodes: reduced.ids.length,
           coreEdges: reduced.edges.length, tightRounds: 0, extensions: 0, tightScans: 0, dfsVisits: 0,
           leavingScans: 0, enteringScans: 0, equivalentScans: 0, adjacencyVisits: 0, extraHeadChecks: 0,
+          adjacencySearches: 0, sequentialSearches: 0, adjacencyMs: 0, sequentialMs: 0,
+          indexBuilds: 0, indexBytes: 0, indexReads: 0, indexMs: 0,
           treeUpdates: 0, treeResets: 0, treeNeighborReads: 0, treeReductions: 0, markedNodes: 0, markMs: 0,
           fallbacks: 0, fallbackMs: 0, probeMs: 0, leavingMs: 0, enteringMs: 0, shiftMs: 0, rebuildMs: 0 };
         const __trace = __details.pivots(__rank);
@@ -303,23 +314,58 @@ export function instrumentDetails(path, source) {
           __rank.markedNodes += state.order.length;
           __rank.treeNeighborReads = state.__work.neighbors;
         }`);
-      replace("for (const edge of reduced.edges) if (state.inHead(edge.sourceNodeId, leaving) && !state.inHead(edge.targetNodeId, leaving)) {", `
-        let __headDegree = 0, __crossing = 0, __eligible = 0, __reads = 0, __writes = 0, __extra = 0;
+      replace("function coreAdjacency(capacity, coreEdges)", "function coreAdjacency(capacity, coreEdges, __rank)");
+      before("offsets[edge.sourceNodeId]++;", "__rank.indexReads++;");
+      after("const edge = coreEdges[i];", "__rank.indexReads++;");
+      replace("if (state.incremental && !index) index = coreAdjacency(ids.length, reduced.edges);", `
+        if (state.incremental && !index) {
+          __start = performance.now();
+          index = coreAdjacency(ids.length, reduced.edges, __rank);
+          __rank.indexBuilds++;
+          __rank.indexMs = performance.now() - __start;
+          __rank.indexBytes = index.offsets.byteLength + index.ordinals.byteLength;
+          __rank.indexPeakRssKiB = process.resourceUsage().maxRSS;
+        }`);
+      replace("function findEntering(state, leaving, ranks, edges, coreEdges, index)",
+        "function findEntering(state, leaving, ranks, edges, coreEdges, index, __scan)");
+      after("if (shouldUseAdjacency(degree, coreEdges.length)) {", `
+        __scan.adjacent = true;
+        __scan.headDegree = head ? degree : 2 * coreEdges.length - degree;`);
+      after("const edge = edges[ordinals[i]];", `
+        __scan.reads++;
+        if ((edge.sourceNodeId === id) !== head) __scan.extra++;
+        if (state.inHead(otherEnd(edge, id), leaving) === head) continue;
+        __scan.crossing++;`);
+      replace("if ((edge.sourceNodeId === id) !== head || state.inHead(otherEnd(edge, id), leaving) === head) continue;",
+        "if ((edge.sourceNodeId === id) !== head) continue; __scan.eligible++;");
+      replace("if (!state.inHead(edge.sourceNodeId, leaving) || state.inHead(edge.targetNodeId, leaving)) continue;", `
+        __scan.reads++;
+        const __source = state.inHead(edge.sourceNodeId, leaving);
+        const __target = state.inHead(edge.targetNodeId, leaving);
+        if (!__source) __scan.extra++;
+        __scan.headDegree += Number(__source) + Number(__target);
+        if (__source !== __target) __scan.crossing++;
+        if (!__source || __target) continue;
+        __scan.eligible++;`);
+      replace("const { entering, minimum } = findEntering(state, leaving, ranks, edges, reduced.edges, index);", `
+        const __scan = { adjacent: false, headDegree: 0, crossing: 0, eligible: 0, reads: 0, extra: 0 };
+        let __writes = 0;
         __start = performance.now();
-        for (const edge of reduced.edges) {
-          __reads++;
-          const __source = state.inHead(edge.sourceNodeId, leaving);
-          const __target = state.inHead(edge.targetNodeId, leaving);
-          if (!__source) __extra++;
-          __headDegree += Number(__source) + Number(__target);
-          if (__source !== __target) __crossing++;
-          if (!__source || __target) continue;
-          __eligible++;`);
-      before("if (!entering) throw new PhaseError('p2', 'negative-cut", `
-        __rank.enteringMs += performance.now() - __start;
-        __rank.enteringScans += __reads;
-        __rank.extraHeadChecks += __extra;
-        if (entering) __trace.before(state, leaving, entering, minimum, __headDegree, __crossing, __eligible);
+        const { entering, minimum } = findEntering(state, leaving, ranks, edges, reduced.edges, index, __scan);
+        const __elapsed = performance.now() - __start;
+        __rank.enteringMs += __elapsed;
+        if (__scan.adjacent) {
+          __rank.adjacencySearches++;
+          __rank.adjacencyVisits += __scan.reads;
+          __rank.adjacencyMs += __elapsed;
+        } else {
+          __rank.sequentialSearches++;
+          __rank.enteringScans += __scan.reads;
+          __rank.sequentialMs += __elapsed;
+        }
+        __rank.extraHeadChecks += __scan.extra;
+        if (entering) __trace.before(state, leaving, entering, minimum,
+          __scan.headDegree, __scan.crossing, __scan.eligible, __scan.adjacent);
         __start = performance.now();`);
       replace("if (state.inHead(id, leaving)) ranks.set(id, ranks.get(id) + minimum);",
         "if (state.inHead(id, leaving)) { __writes++; ranks.set(id, ranks.get(id) + minimum); }");
@@ -462,13 +508,18 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
       row.dag = dagEvidence(ids, edges, metadata);
       row.probeMs += performance.now() - start;
       const { pivotCount, iterationLimit, zeroShiftCount, negativeCutCount, termination } = evidence;
-      const { initialCore, dag, postPivot, balanced, distribution, decisionSha, componentIndex, ...counts } = row;
+      const { initialCore, dag, postPivot, balanced, distribution, decisionSha, componentIndex,
+        indexPeakRssKiB, ...counts } = row;
       if (!decisionSha || distribution?.zero.count !== zeroShiftCount ||
           distribution.nonzero.count + zeroShiftCount !== pivotCount ||
           componentIndex !== (data.p2?.components ?? 0)) throw new Error("Incomplete P2 decision evidence");
       Object.assign(row, { pivotCount, iterationLimit, zeroShiftCount, negativeCutCount, termination });
       component(data, "p2", row, { ...counts, pivotCount, zeroShiftCount, negativeCutCount,
         limited: Number(termination === "iteration-limit") });
+      data.p2.peakIndexBytes = Math.max(data.p2.peakIndexBytes ?? 0, row.indexBytes);
+      if (indexPeakRssKiB !== undefined) {
+        data.p2.indexPeakRssKiB = Math.max(data.p2.indexPeakRssKiB ?? 0, indexPeakRssKiB);
+      }
     },
     proper(row, nodes, edges) {
       let ordinary = 0, inverted = 0;

@@ -257,3 +257,12 @@ MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases
 - 证据在[同前缀记录](../reports/anchor_layered_1m_p2_execution_2026_12.md#树更新及同前缀核对)及 `p2_1_review/dc_runs/`。上表列出的 P2、统计测试加 `anchor_layered_simplex_tree.test.js` 通过 48/48，`npm test` 通过 3,989 项，macOS 专属跳过 1 项，`npm run test:architecture` 通过 615 模块 / 1,759 依赖。确定性和夹具 5/5，`npm run benchmark` 三种规模布局中位 262 / 1,418.4 / 4,152.9 ms，全部 routed、零违规。
 - `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 通过 47/47 和 282/282，`native-layered`，全图，单项 45,000 ms，零硬违规、无回退。 47 图各四组指纹与上轮一致。Windows 用 `npm run release:windows -- -SkipTests -PackageSuffix p2-1-kdqh` 单独打包，测试在 Linux 完成。启动冒烟、ELK 许可及 ZIP 资源通过，包 SHA-256 为 `401f3c785b67a33ce5c5c3602923c46391e401564ba921c86e604de2a72e1531`。
 - `npm run test:docs` 通过。BHT 和三张全图共 83 个采样点相同，五对无探针 BHT 求解器对照均有收益。保留此实现，下一步处理入树全扫。
+
+### P2-2a　限制入树搜索范围
+
+- 以 `a484e474` 为准，检验小侧关联量低时只读双端邻接能否减少入树成本。高扇出或大割保留顺扫。强制对照两条路径的逐次入树边和 slack，核对 BHT 三阶段及大图相同前缀的真实访边、建表、峰值和时间。首次决策或指纹分歧时停止，收益不足时撤回。
+- 第一轮修复建表时进程峰值在不同分量间相加的问题，分开记录索引总分配与单分量峰值。补测尾侧有内部边、顺扫阈值取等和两分量连续运行。双路径测试逐边核对两个端点的次序和访问量，覆盖稀疏等分、首个零 slack 没有最小原序号、单点扇出占 33/41、无入树边和取消。
+- 第二轮把建表读取量从按遍数推算改为在两处读边循环实际计数，另用两倍核心边数校验。故意移除一处计数必须拒绝该份统计。正反序、两种强制选择及自动选择一致，4,096 例随机差分无漂移。
+- `p2_2a_review/dc_runs/` 下 `review2.log` 聚焦 48/48，`npm test` 通过 3,989 项、跳过 macOS 专属 1 项，`npm run test:architecture` 通过 615 模块 / 1,759 依赖。运行时与 `p2_2a/` 一致。后者确定性与夹具 5/5，`npm run benchmark` 布局中位 299.7 / 1,495.5 / 4,831 ms，均 routed、零违规。因首轮并发负载偏高，另在复核目录交错复跑五对，三种规模相对中位 +0.21% / +0.93% / +1.61%，范围分别为 −7.85% 至 +13.49%、−3.51% 至 +3.09%、−11.68% 至 +5.12%，未确定稳定变化。
+- `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 通过 47/47 和 282/282，`native-layered`，全图，单项 45,000 ms，零硬违规、无回退。47 图各四组指纹与上轮一致。Windows 用 `npm run release:windows -- -SkipTests -PackageSuffix p2-2a-kdqh` 单独打包，测试在 Linux 完成。启动冒烟、ELK 许可及 ZIP 资源通过，包 SHA-256 为 `be7f9bdeca5366bee866d12cd2a1b5952597d2899a5c48b5ab152a512289aae9`。
+- `npm run test:docs` 通过。[入树访边](../reports/anchor_layered_1m_p2_execution_2026_12.md#真实读边和建表成本)覆盖 83 个采样点，所有决策和换基分布一致。保留双路径，下一节点验证秩的平移范围。

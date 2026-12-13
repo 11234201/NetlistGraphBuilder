@@ -302,7 +302,68 @@ function createTreeState(ids, baseDivergence, tree, edges, exact) {
     links.replace(leaving, entering);
     markedCut = undefined;
   }
-  return { incremental, markCut, inHead, cutValue, rebuild };
+  function smallSide() {
+    return { ids: order, head: smallHead };
+  }
+  return { incremental, markCut, inHead, cutValue, rebuild, smallSide };
+}
+
+// Keep original ordinals even when peeling leaves holes. Fill backwards
+// using the exclusive ends as cursors, leaving each range in edge order.
+function coreAdjacency(capacity, coreEdges) {
+  const offsets = new Uint32Array(capacity + 1);
+  const ordinals = new Uint32Array(2 * coreEdges.length);
+  for (const edge of coreEdges) {
+    offsets[edge.sourceNodeId]++;
+    offsets[edge.targetNodeId]++;
+  }
+  for (let id = 1; id <= capacity; id++) offsets[id] += offsets[id - 1];
+  for (let i = coreEdges.length - 1; i >= 0; i--) {
+    const edge = coreEdges[i];
+    ordinals[--offsets[edge.sourceNodeId]] = edge.id;
+    ordinals[--offsets[edge.targetNodeId]] = edge.id;
+  }
+  return { offsets, ordinals };
+}
+
+function shouldUseAdjacency(degree, edgeCount) {
+  // BHT dual-path measurements put indexed reads near three sequential
+  // reads on the costlier cuts. Decide before visiting any incident edges.
+  const indexedReadCost = 3;
+  return degree * indexedReadCost < edgeCount;
+}
+
+function findEntering(state, leaving, ranks, edges, coreEdges, index) {
+  let entering = null, minimum = Infinity;
+  // Only the leaving tree edge crosses this cut, and it points into the
+  // head. Every edge going from head to tail is already outside the tree.
+  if (index) {
+    const { ids, head } = state.smallSide();
+    const { offsets, ordinals } = index;
+    let degree = 0;
+    for (const id of ids) degree += offsets[id + 1] - offsets[id];
+    if (shouldUseAdjacency(degree, coreEdges.length)) {
+      for (const id of ids) {
+        for (let i = offsets[id]; i < offsets[id + 1]; i++) {
+          const edge = edges[ordinals[i]];
+          if ((edge.sourceNodeId === id) !== head || state.inHead(otherEnd(edge, id), leaving) === head) continue;
+          const value = slack(edge, ranks);
+          // A later vertex may own an earlier edge, even at zero slack.
+          if (value < minimum || (value === minimum && entering && edge.id < entering.id)) {
+            entering = edge;
+            minimum = value;
+          }
+        }
+      }
+      return { entering, minimum };
+    }
+  }
+  for (const edge of coreEdges) {
+    if (!state.inHead(edge.sourceNodeId, leaving) || state.inHead(edge.targetNodeId, leaving)) continue;
+    const value = slack(edge, ranks);
+    if (value < minimum) { entering = edge; minimum = value; }
+  }
+  return { entering, minimum };
 }
 
 function balance(ids, edges, ranks, previousProfile) {
@@ -340,6 +401,7 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
   const pivots = [];
   const { baseDivergence, exact } = initialDivergence(reduced.ids, reduced.edges);
   const state = createTreeState(reduced.ids, baseDivergence, tree, edges, exact);
+  let index;
   while (true) {
     checkCancelled(signal);
     let leaving;
@@ -351,13 +413,10 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
     // solution at the budget. Do not claim optimality while negative cuts remain.
     if (pivots.length >= iterationLimit) break;
     state.markCut(leaving);
-    let entering = null, minimum = Infinity;
-    // Only the leaving tree edge crosses this cut, and it points into the head.
-    // Every edge going from head to tail is already outside the tree.
-    for (const edge of reduced.edges) if (state.inHead(edge.sourceNodeId, leaving) && !state.inHead(edge.targetNodeId, leaving)) {
-      const value = slack(edge, ranks);
-      if (value < minimum) { entering = edge; minimum = value; }
-    }
+    // The incremental tree already requires 2 * original edge count to
+    // fit with a signed sentinel. Both endpoint offsets and IDs fit here.
+    if (state.incremental && !index) index = coreAdjacency(ids.length, reduced.edges);
+    const { entering, minimum } = findEntering(state, leaving, ranks, edges, reduced.edges, index);
     if (!entering) throw new PhaseError('p2', 'negative-cut-without-entering-edge', [leaving.id]);
     if (minimum !== 0) for (const id of reduced.ids) {
       if (state.inHead(id, leaving)) ranks.set(id, ranks.get(id) + minimum);
