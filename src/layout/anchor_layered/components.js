@@ -1,3 +1,4 @@
+import { IdMap } from './id_map.js';
 import { compareIds } from './protocol.js';
 
 // ELK processes the largest component first. Break ties by canonical ID.
@@ -13,7 +14,7 @@ function rootOf(parent, index) {
 
 export function connectedComponents(nodes, edges) {
   // Ordinals follow first occurrence, independently of union order.
-  const ordinals = new Map();
+  const ordinals = new IdMap();
   let ordered = true, previous;
   for (const { id } of nodes) {
     if (ordinals.has(id)) continue;

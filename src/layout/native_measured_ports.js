@@ -1,10 +1,11 @@
+import { IdMap } from './anchor_layered/id_map.js';
 import { PhaseError, compareIds } from "./anchor_layered/protocol.js";
 import { createNativePortIdEncoder } from "./native_port_ids.js";
 import { getPort } from "./nodeGeometry.js";
 
 export function createMeasuredNativePorts(nodes, policy) {
   const encode = createNativePortIdEncoder(nodes);
-  const byId = new Map();
+  const byId = new IdMap();
   const portsByNode = new Map();
   for (const node of nodes) {
     const ports = [];

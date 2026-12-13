@@ -1,13 +1,19 @@
 import { compareIds } from './protocol.js';
+import { IdMap, isLongId } from './id_map.js';
+
+function addSlot(slots, id, ordinal) {
+  if (isLongId(id) && slots instanceof Map) slots = IdMap.takeShortMap(slots);
+  return slots.set(id, ordinal);
+}
 
 // An index is just an ordered ID sequence. It never contains a node, an
 // endpoint or a previous validation result. A new phase may reuse each slot
 // only after observing that ID at exactly the same position again.
 function buildProperIndex(previous, count) {
-  const slots = new Map();
+  let slots = new Map();
   if (previous) for (const [id, ordinal] of previous) {
     if (ordinal === count) break;
-    slots.set(id, ordinal);
+    slots = addSlot(slots, id, ordinal);
   }
   return slots;
 }
@@ -35,7 +41,7 @@ export class ProperIndex {
       this.slots = buildProperIndex(this.slots, this.count);
       this.keys = undefined;
     }
-    if (!this.keys) this.slots.set(id, this.count);
+    if (!this.keys) this.slots = addSlot(this.slots, id, this.count);
     this.count++;
   }
 
@@ -43,6 +49,8 @@ export class ProperIndex {
     // Drop a removed tail before looking up any references to these IDs.
     const slots = this.count === this.slots.size ? this.slots : buildProperIndex(this.slots, this.count);
     if (!orderedKeys.has(slots)) orderedKeys.set(slots, [...slots.keys()]);
+    // Any later append must detach before converting a published short map.
+    if (slots === this.slots) this.keys = orderedKeys.get(slots);
     return slots;
   }
 }
@@ -50,8 +58,11 @@ export class ProperIndex {
 const sharedLineages = new WeakMap();
 
 export function mergeDummyLineage(parts) {
-  const members = new Set(parts.flat());
-  const lineage = Object.freeze([...members].sort(compareIds));
+  const ids = parts.flat();
+  if (ids.length === 1 && typeof ids[0] === 'string') return Object.freeze(ids);
+  const members = ids.some(isLongId) ? new IdMap() : new Set(ids);
+  if (members instanceof IdMap) for (const id of ids) members.set(id, true);
+  const lineage = Object.freeze([...members.keys()].sort(compareIds));
   if (members.size > 1) sharedLineages.set(lineage, members);
   return lineage;
 }

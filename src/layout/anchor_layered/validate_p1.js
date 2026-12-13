@@ -1,10 +1,14 @@
+import { IdMap } from './id_map.js';
 import { PhaseError } from './protocol.js';
 import { validateP0 } from './validate_p0.js';
 
 export function validateP1(graph) {
   validateP0(graph);
-  const indegree = new Map(graph.nodes.map((node) => [node.id, 0]));
-  const outgoing = new Map(graph.nodes.map((node) => [node.id, []]));
+  const indegree = new IdMap(), outgoing = new IdMap();
+  for (const node of graph.nodes) {
+    indegree.set(node.id, 0);
+    outgoing.set(node.id, []);
+  }
   for (const edge of graph.edges) {
     indegree.set(edge.targetNodeId, indegree.get(edge.targetNodeId) + 1);
     outgoing.get(edge.sourceNodeId).push(edge.targetNodeId);
@@ -14,7 +18,8 @@ export function validateP1(graph) {
       throw new PhaseError('p1', 'reversal-lineage-mismatch', [edge.id]);
     }
   }
-  const queue = [...indegree].filter(([, degree]) => degree === 0).map(([id]) => id);
+  const queue = [];
+  for (const [id, degree] of indegree) if (degree === 0) queue.push(id);
   let visited = 0;
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const id = queue[cursor];

@@ -1,3 +1,4 @@
+import { IdMap } from './id_map.js';
 import { PhaseError } from './protocol.js';
 
 const endpoints = [['source', 'sourcePortId'], ['target', 'targetPortId']];
@@ -6,7 +7,7 @@ const endpoints = [['source', 'sourcePortId'], ['target', 'targetPortId']];
 // never a virtual ID just generated for a preceding logical edge.
 export function splitImplicitEndpoints(input) {
   const sourceNodes = input.nodes;
-  const owner = new Map(), destinations = new Map();
+  const owner = new IdMap(), destinations = new IdMap();
   let nodes = sourceNodes;
   for (let index = 0; index < sourceNodes.length; index++) {
     const node = sourceNodes[index];

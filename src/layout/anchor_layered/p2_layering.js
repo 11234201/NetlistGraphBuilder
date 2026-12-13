@@ -1,3 +1,4 @@
+import { IdMap } from './id_map.js';
 import { freezeRecord, checkCancelled } from './protocol.js';
 import { validateP1 } from './validate_p1.js';
 import { validateP2 } from './validate_p2.js';
@@ -6,9 +7,10 @@ import { optimizeRanks } from './network_simplex.js';
 
 export function assignLayers(input, { signal } = {}) {
   validateP1(input);
-  const ranks = new Map(), evidence = [], previousProfile = [];
+  const ranks = new IdMap(), evidence = [], previousProfile = [];
   const components = connectedComponents(input.nodes, input.edges);
-  const componentByNode = new Map(components.flatMap((ids, index) => ids.map((id) => [id, index])));
+  const componentByNode = new IdMap();
+  for (const [index, ids] of components.entries()) for (const id of ids) componentByNode.set(id, index);
   const edgesByComponent = components.map(() => []);
   for (const edge of input.edges) edgesByComponent[componentByNode.get(edge.sourceNodeId)].push(edge);
   for (const [index, component] of components.entries()) {

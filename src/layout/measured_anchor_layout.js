@@ -1,3 +1,4 @@
+import { IdMap } from './anchor_layered/id_map.js';
 import { PhaseError } from './anchor_layered/index.js';
 import { executeNativeLayout } from './native_layout_execution.js';
 import { notifyLayoutProgress } from './anchor_layered/progress.js';
@@ -34,7 +35,7 @@ export class MeasuredAnchorLayoutProvider{
     const spacing=options.layoutPolicy?.spacing??{};
     const cellSpacing=normalizeLayoutPolicy(options.layoutPolicy??{}).spacing.cellSpacing;
     const measured=graph.nodes;
-    const nodeById=new Map(measured.map((node)=>[node.id,node]));
+    const nodeById=new IdMap(measured.map((node)=>[node.id,node]));
     const policy = normalizePolicy({ nodeNodeSpacing:40+cellSpacing,nodeNodeBetweenLayers:72+cellSpacing,
       ...options.nativeLayered?.policy });
     const { portsByNode, endpoint } = createMeasuredNativePorts(measured, policy);

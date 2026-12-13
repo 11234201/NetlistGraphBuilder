@@ -1,8 +1,9 @@
+import { IdMap } from './id_map.js';
 import { PhaseError } from './protocol.js';
 
 export function validateP0(graph) {
   const ids = new Set();
-  const ports = new Map();
+  const ports = new IdMap();
   for (const node of graph.nodes) {
     if (!node.id || ids.has(node.id)) throw new PhaseError('p0', 'duplicate-node-id', [node.id]);
     ids.add(node.id);

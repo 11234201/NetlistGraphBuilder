@@ -1,3 +1,4 @@
+import { IdMap } from './id_map.js';
 import { compareIds, freezeRecord, checkCancelled, PhaseError } from './protocol.js';
 import { validateP0 } from './validate_p0.js';
 import { validateP1 } from './validate_p1.js';
@@ -118,7 +119,7 @@ function buildIncidence(ids, edges) {
   const source = new Uint32Array(m), target = new Uint32Array(m);
   const weights = new Float64Array(m);
   const incoming = new Float64Array(n), outgoing = new Float64Array(n);
-  const ordinals = new Map();
+  const ordinals = new IdMap();
   for (let i = 0; i < n; i++) ordinals.set(ids[i], i);
   for (let i = 0; i < m; i++) {
     const edge = edges[i], weight = Math.max(0, edge.directionPriority) + 1;

@@ -1,3 +1,4 @@
+import { IdMap } from './id_map.js';
 import { checkCancelled, compareIds, freezeRecord } from './protocol.js';
 import { validateP0 } from './validate_p0.js';
 import { jsonDigest } from './json_digest.js';
@@ -5,7 +6,7 @@ import { jsonDigest } from './json_digest.js';
 // Partition a validated, frozen P0 snapshot once, before any async yield.
 // Node, port, edge and lineage records are already canonical and immutable.
 export function componentInputs(canonical, members) {
-  const owners = new Map();
+  const owners = new IdMap();
   const groups = members.map(ids => {
     const group = { nodes: [], edges: [], selfLoops: [], orderChains: [] };
     for (const id of ids) owners.set(id, group);
@@ -29,7 +30,7 @@ export function componentInputs(canonical, members) {
 // Physical net IDs can span disconnected components. Interleave both sorted
 // streams to reproduce the original pre-split order of each local edge list.
 function localNets(edges, loops) {
-  const byNet = new Map(), nets = [];
+  const byNet = new IdMap(), nets = [];
   let i = 0, j = 0;
   while (i < edges.length || j < loops.length) {
     const edge = j === loops.length || (i < edges.length && edges[i].id < loops[j].id)

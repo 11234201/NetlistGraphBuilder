@@ -1,9 +1,11 @@
+import { IdMap } from './id_map.js';
 import { PhaseError } from './protocol.js';
 import { validateP1 } from './validate_p1.js';
 
 export function validateP2(graph) {
   validateP1(graph);
-  const ranks = new Map(graph.nodes.map((node) => [node.id, node.layer]));
+  const ranks = new IdMap();
+  for (const node of graph.nodes) ranks.set(node.id, node.layer);
   for (const [id, rank] of ranks) if (!Number.isSafeInteger(rank) || rank < 0) {
     throw new PhaseError('p2', 'invalid-rank', [id]);
   }

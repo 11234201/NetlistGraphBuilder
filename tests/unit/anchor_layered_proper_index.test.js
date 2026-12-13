@@ -5,7 +5,8 @@ import { orientGraph } from '../../src/layout/anchor_layered/p1_orientation.js';
 import { assignLayers } from '../../src/layout/anchor_layered/p2_layering.js';
 import { buildProperGraph } from '../../src/layout/anchor_layered/proper_graph.js';
 import { mergeHyperedgeDummies } from '../../src/layout/anchor_layered/hyperedge_merge.js';
-import { ProperIndex } from '../../src/layout/anchor_layered/proper_index.js';
+import { IdMap } from '../../src/layout/anchor_layered/id_map.js';
+import { ProperIndex, mergeDummyLineage, hasDummyLineage } from '../../src/layout/anchor_layered/proper_index.js';
 import { validateProperGraph } from '../../src/layout/anchor_layered/validate_proper.js';
 
 function fanout(count = 4) {
@@ -27,6 +28,95 @@ function rejected(graph, invariant, ...entityIds) {
     diagnostic: { phase: 'proper', invariant, entityIds, detail: '' }
   });
 }
+
+test('long ID hints preserve Map identity, collision handling, deletion and insertion order', () => {
+  const suffix = 'z'.repeat(96), prefix = 'x'.repeat(21952);
+  const [a, b, c, missing] = ['a', 'b', 'c', 'd'].map(name => prefix + name + suffix);
+  const entries = [[suffix, 4], [a, 0], ['short', 1], [b, undefined], [undefined, 7], [c, 2]];
+  const expected = new Map(entries), actual = new IdMap(entries);
+  function check() {
+    assert.equal(actual.size, expected.size);
+    assert.deepEqual([...actual], [...expected]);
+    assert.deepEqual([...actual.keys()], [...expected.keys()]);
+    assert.deepEqual([...actual.values()], [...expected.values()]);
+    for (const id of [a, b, c, missing, suffix, 'short', undefined]) {
+      assert.equal(actual.has(id), expected.has(id));
+      assert.equal(actual.get(id), expected.get(id));
+    }
+  }
+  check();
+  for (const id of [missing, a, b, a, c, suffix]) {
+    assert.equal(actual.delete(id), expected.delete(id));
+    check();
+  }
+  for (const map of [expected, actual]) map.set(b, 10).set(a, 20).set(b, 30);
+  check();
+  for (const map of [expected, actual]) {
+    map.clear();
+    map.set(c, 9);
+  }
+  check();
+  const opaque = new Proxy({}, { getPrototypeOf() { throw new Error('key inspected'); } });
+  actual.set(opaque, false);
+  assert.equal([...actual.keys()].at(-1), opaque);
+  assert.equal([...actual.entries()].at(-1)[0], opaque);
+  assert.ok(actual.delete(opaque));
+});
+
+test('long proper slots and lineage preserve complete IDs through reuse, reordering and truncation', () => {
+  const prefix = 'x'.repeat(33472), suffix = 'y'.repeat(80);
+  const a = prefix + 'a' + suffix, b = prefix + 'b' + suffix, c = prefix + 'c' + suffix;
+  const ids = ['short', a, b, prefix + 'd'];
+  const fresh = new ProperIndex();
+  fresh.append(ids[0]);
+  const published = fresh.finish();
+  for (const id of ids.slice(1)) fresh.append(id);
+  assert.deepEqual([...published], [['short', 0]]);
+  const slots = fresh.finish();
+  for (const next of [ids, ['short'], ['short', a], ['short', a, c, b], [a, 'short', b]]) {
+    const index = new ProperIndex(slots);
+    for (const id of next) {
+      assert.equal(index.has(id), false);
+      index.append(id);
+      assert.equal(index.has(id), true);
+    }
+    const result = index.finish();
+    if (next === ids) assert.equal(result, slots);
+    assert.deepEqual([...result], next.map((id, i) => [id, i]));
+    assert.deepEqual([...slots.keys()], ids);
+  }
+  const input = [[b, a], [b], ['short']];
+  const lineage = mergeDummyLineage(input);
+  assert.deepEqual(lineage, [...new Set(input.flat())].sort());
+  assert.ok(Object.isFrozen(lineage));
+  assert.ok(hasDummyLineage(lineage, a));
+  assert.equal(hasDummyLineage(lineage, c), false);
+});
+
+test('long hierarchical names stay public across namespaces and retain JSON lexical ordering', () => {
+  const root = '\\chip/path.' + 'x'.repeat(16400);
+  const source = root + '"', target = root + 'A';
+  const nodes = [source, target].map(id => ({
+    id, width: 40, height: 20,
+    ports: [{ id, side: id === source ? 'EAST' : 'WEST', x: id === source ? 40 : 0, y: 10 }]
+  }));
+  const edges = [source, target].map(id => ({ id, sourcePortId: source, targetPortId: target,
+    minimumLength: 11, physicalNetId: id }));
+  const run = input => buildProperGraph(assignLayers(orientGraph(createCanonicalGraph(input))));
+  const before = structuredClone({ nodes, edges });
+  const graph = run({ nodes, edges });
+  assert.deepEqual(run({ nodes: [...nodes].reverse(), edges: [...edges].reverse() }), graph);
+  assert.deepEqual({ nodes, edges }, before);
+  const segment = (id, index) => 'segment:' + JSON.stringify([id, index]);
+  const strings = graph.edges.map(edge => edge.id);
+  assert.deepEqual(strings, edges.flatMap(({ id }) => Array.from({ length: 11 }, (_, i) => segment(id, i))).sort());
+  assert.ok(strings.indexOf(segment(target, 10)) < strings.indexOf(segment(target, 2)));
+  assert.ok(strings.indexOf(segment(target, 2)) < strings.indexOf(segment(source, 2)));
+  const broken = structuredClone(graph);
+  broken.edges[1].id = broken.edges[0].id;
+  rejected(broken, 'duplicate-segment', broken.edges[0].id);
+  assert.equal(validateProperGraph(graph), graph);
+});
 
 test('proper ID slots share an exact sequence and detach on the first change or removed tail', () => {
   const build = (ids, previous) => {

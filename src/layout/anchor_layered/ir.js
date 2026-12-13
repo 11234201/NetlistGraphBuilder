@@ -1,3 +1,4 @@
+import { IdMap } from './id_map.js';
 import { CONTRACT_VERSION, PhaseError, compareIds, freezeRecord, checkCancelled } from './protocol.js';
 import { jsonDigest } from './json_digest.js';
 import { normalizePolicy } from './policy.js';
@@ -10,7 +11,7 @@ const coordinate = (port) => ['WEST', 'SOUTH'].includes(port.side)
 // The endpoint index belongs only to conversion. Release it before grouping
 // physical nets and building the independent validation indexes.
 function canonicalEdges(nodes, edges) {
-  const ports = new Map();
+  const ports = new IdMap();
   for (const node of nodes) for (const port of node.ports) ports.set(port.id, port);
   return edges.map((edge) => ({ id: edge.id, logicalEdgeId: edge.id,
     physicalNetId: edge.physicalNetId, sourcePortId: edge.sourcePortId, targetPortId: edge.targetPortId,
@@ -69,7 +70,7 @@ export function createCanonicalGraph(input, policy = {}, { signal } = {}) {
     }).sort((a, b) => compareIds(a[0], b[0]));
   }
   const edges = canonicalEdges(nodes, input.edges).sort((a, b) => compareIds(a.id, b.id));
-  const selfLoops = [], physicalNets = [], byNet = new Map();
+  const selfLoops = [], physicalNets = [], byNet = new IdMap();
   // Keep the combined ID order for net membership while compacting the
   // private sorted array. The write cursor never passes the read cursor.
   let count = 0;
