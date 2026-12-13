@@ -1,6 +1,6 @@
 # AnchorLayered 百万门布局布线第二轮执行路线
 
-2026-12-13 · 待实施 · 代码基线 `838b2dfd` · [上一轮实测](../reports/anchor_layered_1m_execution_2026_12.md) · [上一轮实施记录](anchor_layered_1m_execution_2026_12.md) · [总计划](../PLAN.md)
+2026-12-13 · 执行中 · 代码基线 `838b2dfd` · [本轮实测](../reports/anchor_layered_1m_p2_execution_2026_12.md) · [上一轮实测](../reports/anchor_layered_1m_execution_2026_12.md) · [上一轮实施记录](anchor_layered_1m_execution_2026_12.md) · [总计划](../PLAN.md)
 
 **第一项交付是 P2-0 的换基分布和决策对照表。** 先回答每次换基实际影响多少节点和边，再选树更新与入树搜索方案。第一批结束立即按原 1,200 s 配额串行重跑四张全图。目标是让 coarse、mapped、netcard 的最大分量通过 P2，测出展开、排序、放置和布线实际到达的阶段。全图能否完成，以产品入口返回和复验为准。
 
@@ -238,3 +238,13 @@ MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases
 ```
 
 按[发布验收说明](../release_acceptance.md)保留严格 47/47 和 141 个输入 × Bus/Bits 282/282，全图、每项 45,000 ms、零硬违规、无回退，数据缺失即失败。另查 47 图节点、边、线树和元数据四组指纹。若发布输入变化，运行 `npm run release:windows` 并核对离线资源及 ELK 许可证。专项通过不等于已完成正式发布验收。
+
+## 本轮执行记录
+
+### P2-0　旧树换基分布
+
+- 假设为基本环路径和小侧关联量远小于整树及全部核心边。以 `838b2dfd` 的求解器为准，先用小图和 BHT 三阶段核对旧树成员、父链变化、实际访问和有序决策，再采四张全图。摘要或几何首处分歧即停止等价验收，限时只取已写出的完整前缀。
+- 第一轮修复早期进度共享后续极值的问题，限制异常父链的遍历上界，补计跨度和 DAG 诊断耗时。三个手算用例核对反序、子树等分、稀疏序号、平行边及非根公共祖先。用半条 JSON 后超时的工作进程验证最后完整前缀仍可读。
+- 第二轮修复小分量定向重放漏记中间采样点的问题。拆开重建覆盖、容量重置、树邻接和汇总计数，另列探针额外的成员查询。原版求解器返回的外部 ID 按规范序独立编码，核对 BHT 三阶段共 46 个采样点。定向主动停止只计未完成。
+- `node --test tests/unit/anchor_1m_{details,graph,profile,supervisor}.test.js` 通过 25/25。`npm test` 通过 3,983 项，macOS 专属跳过 1 项。`npm run test:architecture` 通过，615 个模块、1,759 条依赖边。证据位于[报告](../reports/anchor_layered_1m_p2_execution_2026_12.md)所列 `p2_0_review/dc_runs/` 下的 `focus_final.log`、`unit_final.log`、`arch.log` 和 `decision_checks.log`。
+- `npm run test:docs` 通过。按原配额串行采样，mapped / netcard / coarse 的最后完整前缀为 1,024 / 1,024 / 2,048 次，三者在 P2 超时。proc 在投影分配失败，另用受控诊断取得 128 次。依据[四图数据](../reports/anchor_layered_1m_p2_execution_2026_12.md#四图前缀与方案选择)，下一节点验证父链更新并保留原入树全扫。

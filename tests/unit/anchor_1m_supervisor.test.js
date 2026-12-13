@@ -63,6 +63,19 @@ test("supervisor enforces separate process, case and Linux memory limits", async
   await assert.rejects(run(wait, { rssMiB: 0 }), RangeError);
 });
 
+test("case timeout preserves the last complete simplex prefix and discards a partial next line", async () => {
+  const received = [];
+  const sample = { event: "phase", state: "sample", phase: "assignLayers", component: 0,
+    progress: { step: "pivot", completed: 128, decisionSha: "a".repeat(64), equivalentScans: 128 * 37 } };
+  const result = await run(start + `
+    console.log(JSON.stringify(${JSON.stringify(sample)}));
+    process.stdout.write('{"event":"phase","progress":{"completed":256');
+  ` + wait, { caseTimeoutMs: 200, onEvent: row => received.push(row) });
+  assert.equal(result.failure, "case-timeout");
+  assert.equal(result.activeName, "alpha");
+  assert.deepEqual(received, [{ event: "start", name: "alpha" }, sample]);
+});
+
 test("supervisor distinguishes missing protocol records, exit, signal and failed spawn", async () => {
   assert.equal((await run("send('ready')")).failure, "missing-done");
   assert.equal((await run(start + "send('done')")).failure, "missing-result");

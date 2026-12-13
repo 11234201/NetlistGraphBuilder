@@ -1,5 +1,7 @@
 // Offline, synchronous observations only. The caller owns the module load hook
 // and resets the collector between samples. No graph or phase snapshot escapes.
+import { createHash } from "node:crypto";
+
 const SAMPLE_LIMIT = 8;
 
 function sum(target, increments) {
@@ -116,6 +118,129 @@ function boundary(index, initial) {
     arcs: initial.dependencies.length, rebuiltArcs: 0, forcedArcs: 0 };
 }
 
+// Exact through 31, then 16 equal-width bins per power of two. Return the
+// inclusive interval, never a point estimate masquerading as a measurement.
+function addObservation(group, key, value) {
+  const metric = group.metrics[key] ??= { sum: 0, max: 0, bins: new Map() };
+  if (!Number.isSafeInteger(value) || value < 0 || !Number.isSafeInteger(metric.sum + value)) {
+    throw new Error("Invalid P2 observation: " + key);
+  }
+  metric.sum += value;
+  metric.max = Math.max(metric.max, value);
+  const width = 2 ** Math.max(0, Math.floor(Math.log2(value || 1)) - 4);
+  const low = Math.floor(value / width) * width;
+  metric.bins.set(low, (metric.bins.get(low) ?? 0) + 1);
+}
+
+function summarizeGroup({ metrics, ...group }) {
+  for (const [key, { bins, sum, max }] of Object.entries(metrics)) {
+    const ordered = [...bins].sort(([a], [b]) => a - b);
+    function percentile(fraction) {
+      let left = Math.ceil(group.count * fraction);
+      for (const [low, count] of ordered) {
+        left -= count;
+        if (left > 0) continue;
+        if (low < 32) return low;
+        return [low, Math.min(max, low + 2 ** (Math.floor(Math.log2(low)) - 4) - 1)];
+      }
+      throw new Error("Incomplete P2 histogram: " + key);
+    }
+    group[key] = { sum, max, p50: percentile(0.5), p95: percentile(0.95) };
+  }
+  return group;
+}
+
+function recordPivot(group, row, sample, pivot) {
+  const { head, root, ...metrics } = sample;
+  group.count++;
+  group.head += Number(head);
+  group.root += Number(root);
+  for (const [key, value] of Object.entries(metrics)) addObservation(group, key, value);
+  // At most 3^7 joint buckets. Exact ratios, including degree/E > 1, can
+  // also be read from the marginal sums and the fixed core denominators.
+  const band = (value, total) => value * 100 <= total ? "0" : value * 4 <= total ? "1" : "2";
+  const key = ["S", "A", "D"].map(k => band(sample[k], row.coreNodes)).join("")
+    + ["degree", "incident", "crossing", "eligible"].map(k => band(sample[k], row.coreEdges)).join("");
+  group.joint[key] = (group.joint[key] ?? 0) + 1;
+  for (const k of ["S", "A", "D", "degree", "crossing"]) {
+    if (!group.extremes[k] || sample[k] > group.extremes[k][k]) group.extremes[k] = { pivot, ...sample };
+  }
+}
+
+function pivotTrace(row, componentIndex) {
+  const group = () => ({ count: 0, head: 0, root: 0, joint: {}, extremes: {}, metrics: {} });
+  const zero = group(), nonzero = group(), hash = createHash("sha256");
+  const bytes = Buffer.alloc(6 * 8);
+  let pending, previousChecks = 0;
+  // Only the two old ancestor paths can change. Include the ancestors
+  // above the LCA because regrouping floating-point sums can propagate.
+  const path = [];
+  function before(state, leaving, entering, minimum, headDegree, crossing, eligible) {
+    const started = performance.now();
+    if (pending) throw new Error("Duplicate P2 pivot measurement");
+    const { parent, size, divergence, childByEdge } = state;
+    const child = childByEdge[leaving.id], subtree = size[child];
+    const head = (leaving.targetNodeId === child) === (subtree * 2 <= row.coreNodes);
+    const degree = head ? headDegree : 2 * row.coreEdges - headDegree;
+    const remember = id => {
+      if (!Number.isSafeInteger(id) || !(size[id] > 0) || path.length / 4 >= row.coreNodes) {
+        throw new Error("Invalid P2 ancestor path");
+      }
+      path.push(id, parent[id], size[id], divergence[id]);
+      return parent[id];
+    };
+    let a = entering.sourceNodeId, b = entering.targetNodeId;
+    // A strict ancestor always has a larger subtree.
+    while (a !== b) {
+      if (size[a] <= size[b]) a = remember(a);
+      else b = remember(b);
+    }
+    const D = path.length / 4;
+    let ancestor = a;
+    while (ancestor >= 0) ancestor = remember(ancestor);
+    if (ancestor !== -2) throw new Error("Invalid P2 root");
+    pending = { head, root: parent[a] < 0, S: Math.min(subtree, row.coreNodes - subtree), D, A: size[a],
+      degree, incident: (degree + crossing) / 2, crossing, eligible, leavingChecks: row.leavingScans - previousChecks,
+      rankWrites: 0, parentChanges: 0, sizeChanges: 0, flowChanges: 0 };
+    previousChecks = row.leavingScans;
+    const fields = [componentIndex, zero.count + nonzero.count + 1, leaving.id, entering.id,
+      state.cutValue(leaving), minimum];
+    fields.forEach((value, i) => bytes.writeDoubleBE(value, i * 8));
+    hash.update(bytes);
+    row.probeMs += performance.now() - started;
+  }
+  function after({ parent, size, divergence }, minimum, writes) {
+    const started = performance.now();
+    if (!pending) throw new Error("Missing P2 pivot measurement");
+    for (let i = 0; i < path.length; i += 4) {
+      const id = path[i];
+      if (parent[id] !== path[i + 1]) pending.parentChanges++;
+      if (size[id] !== path[i + 2]) pending.sizeChanges++;
+      if (!Object.is(divergence[id], path[i + 3])) pending.flowChanges++;
+    }
+    path.length = 0;
+    pending.rankWrites = writes;
+    if (!pending.parentChanges || !pending.leavingChecks || !pending.eligible ||
+        pending.eligible >= pending.crossing || pending.incident > row.coreEdges ||
+        writes !== (minimum === 0 ? 0 : pending.head ? pending.S : row.coreNodes - pending.S)) {
+      throw new Error("Inconsistent P2 pivot measurement");
+    }
+    const group = minimum === 0 ? zero : nonzero;
+    recordPivot(group, row, pending, zero.count + nonzero.count + 1);
+    pending = undefined;
+    row.equivalentScans += row.coreEdges;
+    row.probeMs += performance.now() - started;
+  }
+  return { before, after, snapshot(completed) {
+    if (pending || completed !== zero.count + nonzero.count || !Number.isSafeInteger(row.equivalentScans) ||
+        !Number.isSafeInteger(row.treeUpdates) || !Number.isSafeInteger(row.leavingScans) || previousChecks > row.leavingScans ||
+        row.equivalentScans !== completed * row.coreEdges || row.enteringScans !== row.equivalentScans ||
+        row.treeUpdates !== completed * row.coreNodes) throw new Error("Incomplete P2 pivot trace");
+    return { componentIndex, decisionSha: hash.copy().digest("hex"),
+      distribution: { zero: summarizeGroup(zero), nonzero: summarizeGroup(nonzero) } };
+  } };
+}
+
 // Each insertion must have exactly one site. Abort on source drift rather than
 // silently returning a zero for a measurement that was never made.
 export function instrumentDetails(path, source) {
@@ -138,7 +263,10 @@ export function instrumentDetails(path, source) {
       after("const reduced = peelSubtrees(ids, edges);", `
         const __rank = { nodes: ids.length, edges: edges.length, coreNodes: reduced.ids.length,
           coreEdges: reduced.edges.length, tightRounds: 0, extensions: 0, tightScans: 0, dfsVisits: 0,
-          leavingScans: 0, enteringScans: 0, leavingMs: 0, enteringMs: 0, shiftMs: 0, rebuildMs: 0 };
+          leavingScans: 0, enteringScans: 0, equivalentScans: 0, adjacencyVisits: 0, extraHeadChecks: 0,
+          treeUpdates: 0, treeResets: 0, treeNeighborReads: 0, treeReductions: 0,
+          fallbacks: 0, fallbackMs: 0, probeMs: 0, leavingMs: 0, enteringMs: 0, shiftMs: 0, rebuildMs: 0 };
+        const __trace = __details.pivots(__rank);
         let __start;`);
       replace("function growTightTree(ids, edges, ranks, signal)", "function growTightTree(ids, edges, ranks, signal, __rank)");
       before("tree.clear();", `
@@ -147,30 +275,57 @@ export function instrumentDetails(path, source) {
       before("const edge = connected[frame.next++]", "__rank.dfsVisits++;");
       before("for (const edge of edges) if ((reached", "__rank.extensions++; __rank.tightScans += edges.length;");
       replace("const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal);", `
-        __rank.initialCore = __details.spans(reduced.ids, reduced.edges, ranks);
+        __rank.initialCore = __details.spans(__rank, reduced.ids, reduced.edges, ranks);
         __start = performance.now();
         const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal, __rank);
         __rank.tightMs = performance.now() - __start;`);
+      after("return { cutValue, rebuild,", "parent, size, divergence, childByEdge, order,");
+      after("const iterationLimit = options.thoroughness * 4 * Math.floor(Math.sqrt(ids.length));",
+        "__rank.iterationLimit = iterationLimit;");
       before("let leaving;", `
-        __details.rankProgress(__rank, "pivot", pivots.length, tree.size);
+        __details.rankProgress(__rank, "pivot", pivots.length, tree.size, __trace);
         __start = performance.now();`);
       before("if (state.cutValue(edge) < NEGATIVE_CUT_TOLERANCE)", "__rank.leavingScans++;");
       before("if (!leaving) break;", "__rank.leavingMs += performance.now() - __start;");
-      before("for (const edge of reduced.edges) if (state.inHead", `
-        __rank.enteringScans += reduced.edges.length;
-        __start = performance.now();`);
+      replace("for (const edge of reduced.edges) if (state.inHead(edge.sourceNodeId, leaving) && !state.inHead(edge.targetNodeId, leaving)) {", `
+        let __headDegree = 0, __crossing = 0, __eligible = 0, __reads = 0, __writes = 0, __extra = 0;
+        __start = performance.now();
+        for (const edge of reduced.edges) {
+          __reads++;
+          const __source = state.inHead(edge.sourceNodeId, leaving);
+          const __target = state.inHead(edge.targetNodeId, leaving);
+          if (!__source) __extra++;
+          __headDegree += Number(__source) + Number(__target);
+          if (__source !== __target) __crossing++;
+          if (!__source || __target) continue;
+          __eligible++;`);
       before("if (!entering) throw new PhaseError('p2', 'negative-cut", `
         __rank.enteringMs += performance.now() - __start;
+        __rank.enteringScans += __reads;
+        __rank.extraHeadChecks += __extra;
+        if (entering) __trace.before(state, leaving, entering, minimum, __headDegree, __crossing, __eligible);
         __start = performance.now();`);
+      replace("if (state.inHead(id, leaving)) ranks.set(id, ranks.get(id) + minimum);",
+        "if (state.inHead(id, leaving)) { __writes++; ranks.set(id, ranks.get(id) + minimum); }");
       before("pivots.push({ leaveEdgeId:", "__rank.shiftMs += performance.now() - __start;");
       before("state.rebuild(leaving, entering);", "__start = performance.now();");
-      after("state.rebuild(leaving, entering);", "__rank.rebuildMs += performance.now() - __start;");
+      after("state.rebuild(leaving, entering);", `
+        __rank.rebuildMs += performance.now() - __start;
+        __rank.treeUpdates += state.order.length;
+        // Full rebuild resets three capacity-sized buffers, traverses
+        // each tree edge at both ends and reduces each non-root once.
+        __rank.treeResets += state.parent.length + state.size.length + state.divergence.length;
+        __rank.treeNeighborReads += 2 * tree.size;
+        __rank.treeReductions += state.order.length - 1;
+        __trace.after(state, minimum, __writes);`);
+      before("const balancingOrder = [...reduced.ids];", `
+        __details.rankProgress(__rank, "finished", pivots.length, tree.size, __trace);`);
       before("const balancing = options.balanceLayers", `
-        __rank.postPivot = __details.spans(ids, edges, ranks);
+        __rank.postPivot = __details.spans(__rank, ids, edges, ranks);
         __start = performance.now();`);
       before("const objectiveWeightedSpan = edges.reduce", `
         __rank.balanceMs = performance.now() - __start;
-        __rank.balanced = __details.spans(ids, edges, ranks);`);
+        __rank.balanced = __details.spans(__rank, ids, edges, ranks);`);
       replace("return { ranks, evidence: { nodeIds: ids,", "return { ranks, __rank, evidence: { nodeIds: ids,");
       after("const evidence=result.evidence;", "__details.ranks(ids, indexedEdges, result.__rank, evidence);");
       break;
@@ -239,7 +394,7 @@ function __placeJoins(graph, options = {}) {`);
   return "const __details = globalThis.__anchor1mDetails;\n" + source;
 }
 
-export function createDetails(onProgress) {
+export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
   let data = {}, metadata, joinActive = false;
   return {
     reset() { data = {}; metadata = undefined; joinActive = false; },
@@ -261,17 +416,35 @@ export function createDetails(onProgress) {
         else if (node.gateKind === "mux") metadata.set(id, "mux");
       }
     },
-    spans, expansion, boundary,
+    expansion, boundary,
+    spans(row, ids, edges, ranks) {
+      const start = performance.now();
+      const result = spans(ids, edges, ranks);
+      row.probeMs += performance.now() - start;
+      return result;
+    },
+    pivots(row) { return pivotTrace(row, data.p2?.components ?? 0); },
     // Sample completed iterations before the next scan. Keep partial
     // measurements separate from the evidence for a completed component.
-    rankProgress(row, step, completed, treeEdges) {
-      if (!onProgress || (completed && (completed & (completed - 1)))) return;
-      onProgress({ ...row, step, completed, treeEdges });
+    rankProgress(row, step, completed, treeEdges, trace) {
+      const final = step === "finished";
+      if (!final && (!onProgress || (completed && !Number.isInteger(Math.log2(completed))
+          && completed !== pivotAt && completed !== stopAfterPivots))) return;
+      const start = performance.now();
+      const extra = trace?.snapshot(completed);
+      if (final) Object.assign(row, extra);
+      onProgress?.(structuredClone({ ...row, ...extra, step, completed, treeEdges }));
+      if (trace) row.probeMs += performance.now() - start;
     },
     ranks(ids, edges, row, evidence) {
+      const start = performance.now();
       row.dag = dagEvidence(ids, edges, metadata);
+      row.probeMs += performance.now() - start;
       const { pivotCount, iterationLimit, zeroShiftCount, negativeCutCount, termination } = evidence;
-      const { initialCore, dag, postPivot, balanced, ...counts } = row;
+      const { initialCore, dag, postPivot, balanced, distribution, decisionSha, componentIndex, ...counts } = row;
+      if (!decisionSha || distribution?.zero.count !== zeroShiftCount ||
+          distribution.nonzero.count + zeroShiftCount !== pivotCount ||
+          componentIndex !== (data.p2?.components ?? 0)) throw new Error("Incomplete P2 decision evidence");
       Object.assign(row, { pivotCount, iterationLimit, zeroShiftCount, negativeCutCount, termination });
       component(data, "p2", row, { ...counts, pivotCount, zeroShiftCount, negativeCutCount,
         limited: Number(termination === "iteration-limit") });

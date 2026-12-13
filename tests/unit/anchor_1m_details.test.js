@@ -143,6 +143,140 @@ test("1M details preserve product, weighted simplex, split, ownership and Join o
   assert.equal(expansion.proper.last.maxFanout.maxSpan, 5);
 });
 
+// Compare the hooked module to a clean import in the same disposable process.
+async function exercisePivots() {
+  const { default: assert } = await import("node:assert/strict");
+  const { createHash } = await import("node:crypto");
+  const { registerHooks } = await import("node:module");
+  const { createDetails, instrumentDetails } = await import("./tools/anchor_1m_details.mjs");
+  const path = "./src/layout/anchor_layered/network_simplex.js";
+  const plain = await import(path);
+  const progress = [];
+  const details = globalThis.__anchor1mDetails = createDetails(sample => progress.push(sample));
+  const hooks = registerHooks({ load(url, context, next) {
+    const module = next(url, context);
+    if (!url.endsWith("/network_simplex.js?probe")) return module;
+    return { ...module, source: instrumentDetails("network_simplex.js", String(module.source)) };
+  } });
+  const probed = await import(path + "?probe");
+  hooks.deregister();
+
+  function digest(values) {
+    const bytes = new DataView(new ArrayBuffer(values.length * 8));
+    values.forEach((value, i) => bytes.setFloat64(8 * i, value, false));
+    return createHash("sha256").update(bytes).digest("hex");
+  }
+  function check(nodes, arcs, { leaves = 0, leave, enter, shift, head, root, metrics }) {
+    const ids = [...nodes];
+    const edges = arcs.map(([[sourceNodeId, targetNodeId], minimumLength = 1, weight = 1], i) =>
+      ({ id: String(i), sourceNodeId, targetNodeId, minimumLength, weight }));
+    for (let i = 0; i < leaves; i++) {
+      ids.push("b" + i);
+      edges.push({ id: "0x" + i, sourceNodeId: "a", targetNodeId: ids.at(-1), minimumLength: 1, weight: 1 });
+    }
+    const options = { thoroughness: 1, balanceLayers: false };
+    const expected = plain.optimizeRanks(ids, edges, options);
+    assert.deepEqual(expected.evidence.pivots, [{
+      leaveEdgeId: String(leave), enterEdgeId: String(enter), cutValue: -7, shift
+    }]);
+    // The peeled edges occupy ordinals 1..36 between the first two core edges.
+    const sha = digest([0, 1, leave + leaves, enter + leaves, -7, shift]);
+    for (const [inputIds, inputEdges] of [[ids, edges], [[...ids].reverse(), [...edges].reverse()]]) {
+      progress.length = 0;
+      details.reset();
+      const input = structuredClone([inputIds, inputEdges]);
+      const result = probed.optimizeRanks(inputIds, inputEdges, options);
+      assert.deepEqual([inputIds, inputEdges], input);
+      assert.deepEqual(result, expected);
+      assert.deepEqual([...result.ranks], [...expected.ranks]);
+      const row = details.latest("p2");
+      assert.equal(row.coreNodes, nodes.length);
+      assert.equal(row.coreEdges, arcs.length);
+      assert.equal(row.iterationLimit, 4 * Math.floor(Math.sqrt(ids.length)));
+      assert.equal(row.enteringScans, arcs.length);
+      assert.equal(row.equivalentScans, arcs.length);
+      assert.equal(row.adjacencyVisits, 0);
+      assert.equal(row.treeUpdates, nodes.length);
+      assert.equal(row.treeResets, 3 * ids.length);
+      assert.equal(row.treeNeighborReads, 2 * (nodes.length - 1));
+      assert.equal(row.treeReductions, nodes.length - 1);
+      assert.ok(row.extraHeadChecks > 0 && row.extraHeadChecks < arcs.length);
+      assert.equal(row.leavingScans, metrics.leavingChecks + nodes.length - 1);
+      assert.equal(row.decisionSha, sha);
+      const prefix = progress.filter(sample => sample.step === "pivot");
+      assert.equal(prefix.find(sample => sample.completed === 0).decisionSha, digest([]));
+      assert.deepEqual(prefix[0].distribution.zero.extremes, {});
+      assert.deepEqual(prefix[0].distribution.nonzero.extremes, {});
+      const pivot = prefix.find(sample => sample.completed === 1);
+      assert.equal(pivot.decisionSha, sha);
+      assert.equal(pivot.leavingScans, metrics.leavingChecks);
+      const { zero, nonzero } = row.distribution;
+      const group = shift === 0 ? zero : nonzero;
+      assert.equal((shift === 0 ? nonzero : zero).count, 0);
+      assert.equal(group.count, 1);
+      assert.equal(group.head, head);
+      assert.equal(group.root, root);
+      assert.equal(group.extremes.S.pivot, 1);
+      assert.equal(Object.values(group.joint).reduce((a, b) => a + b, 0), 1);
+      for (const [key, expectedValue] of Object.entries(metrics)) {
+        for (const field of ["sum", "max", "p50", "p95"]) {
+          assert.equal(group[key][field], expectedValue, nodes + "." + key + "." + field);
+        }
+      }
+    }
+  }
+  // Old tree ab,bd,ac. The small head is c. Only b and d gain its flow.
+  check("abcd", [["ab"], ["bd", 3], ["ac"], ["cd", 1, 8]], {
+    leave: 2, enter: 3, shift: 2, head: 1, root: 1,
+    metrics: { S: 1, A: 4, D: 3, degree: 2, incident: 2, crossing: 2, eligible: 1,
+      parentChanges: 1, sizeChanges: 2, flowChanges: 2, leavingChecks: 3, rankWrites: 1 }
+  });
+  // Equal sides choose the child subtree c,d (tail). The first parallel ad wins.
+  check("abcd", [["ab"], ["cb"], ["cd"], ["ad", 1, 4], ["ad", 1, 4]], {
+    leaves: 36, leave: 1, enter: 3, shift: 0, head: 0, root: 1,
+    metrics: { S: 2, A: 4, D: 3, degree: 5, incident: 4, crossing: 3, eligible: 2,
+      parentChanges: 2, sizeChanges: 3, flowChanges: 3, leavingChecks: 2, rankWrites: 0 }
+  });
+  // LCA b excludes a. The smaller side is the complement of e's subtree.
+  check("abcdefghi", [["ab"], ["bc"], ["cd", 3], ["be"], ["ed", 1, 8], ["ef"], ["eg"], ["eh"], ["ei"]], {
+    leave: 3, enter: 4, shift: 2, head: 0, root: 0,
+    metrics: { S: 4, A: 8, D: 3, degree: 8, incident: 5, crossing: 2, eligible: 1,
+      parentChanges: 1, sizeChanges: 2, flowChanges: 2, leavingChecks: 4, rankWrites: 5 }
+  });
+}
+
+test("1M simplex decisions and old-tree work agree with hand-counted cuts in both input orders", () => {
+  const child = spawnSync(process.execPath, ["--input-type=module", "--eval", "await (" + exercisePivots + ")()"],
+    { encoding: "utf8", timeout: 30000 });
+  assert.equal(child.status, 0, child.stderr || child.error?.message);
+});
+
+test("P2 rejects missing work, duplicate hooks and invalid ancestry and hashes signed zero", () => {
+  function measure(shift, damaged = false) {
+    const row = { coreNodes: 4, coreEdges: 4, leavingScans: 3, enteringScans: 4,
+      equivalentScans: 0, treeUpdates: 4, probeMs: 0 };
+    const trace = createDetails().pivots(row);
+    const state = { parent: [-2, 0, damaged ? 2 : 0, 1], size: [4, 2, 1, 1],
+      divergence: [0, 9, -7, 9], childByEdge: [1, 3, 2], cutValue: () => -7 };
+    const before = () => trace.before(state, { id: 2, targetNodeId: 2 },
+      { id: 3, sourceNodeId: 2, targetNodeId: 3 }, shift, 2, 2, 1);
+    assert.throws(() => trace.after(state, shift, 0), /Missing P2 pivot/);
+    before();
+    assert.throws(before, /Duplicate P2 pivot/);
+    assert.throws(() => trace.snapshot(1), /Incomplete P2 pivot/);
+    state.parent[2] = 3;
+    state.size = [4, 3, 1, 2];
+    state.divergence = [0, 2, -7, 2];
+    trace.after(state, shift, 0);
+    const { decisionSha } = trace.snapshot(1);
+    row.enteringScans--;
+    assert.throws(() => trace.snapshot(1), /Incomplete P2 pivot/);
+    return decisionSha;
+  }
+  assert.throws(() => measure(0, true), /Invalid P2 ancestor path/);
+  assert.notEqual(measure(-0), measure(0));
+});
+
 test("detail collection bounds retained samples and rejects missing or ambiguous instrumentation", () => {
   const progress = [];
   const partial = createDetails(sample => progress.push(sample.completed));

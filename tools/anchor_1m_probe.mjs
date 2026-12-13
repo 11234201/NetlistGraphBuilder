@@ -15,11 +15,22 @@ export function memorySample() {
 }
 
 export function installMillionProbe(emit) {
+  // The worker owns argv[2]. Only read the dedicated diagnostic arguments.
+  const { pivotAt, stopAfterPivots } = process.argv[3] === "--anchor-1m-pivots" ? JSON.parse(process.argv[4]) : {};
   const details = globalThis.__anchor1mDetails = createDetails(progress => {
-    if (progress.nodes >= 100000) {
+    const pivot = progress.step === "pivot";
+    const stop = pivot && stopAfterPivots !== undefined && progress.completed === stopAfterPivots;
+    // Keep every checkpoint of a targeted replay, even on tiny components.
+    const replay = pivotAt !== undefined || stopAfterPivots !== undefined;
+    if (progress.nodes >= 10000 || (replay && (pivot || progress.step === "finished"))) {
       phase("sample", "assignLayers", { progress, elapsedMs: performance.now() - start });
     }
-  });
+    if (stop) {
+      const error = new Error("P2 diagnostic stopped after " + progress.completed + " pivots");
+      error.code = "DIAGNOSTIC_STOP";
+      throw error;
+    }
+  }, { pivotAt, stopAfterPivots });
   let stats, choices, ordinals, component, counts, current, previous, start, largest;
   function reset() {
     stats = probe.reset();

@@ -33,14 +33,14 @@ export async function readSpec(manifest, key) {
   return spec;
 }
 
-async function runShard(spec, names, providerId, plain, log) {
+async function runShard(spec, names, providerId, plain, probeArgs, log) {
   const rows = [], pending = new Set(names);
   let failedProcesses = 0;
   while (pending.size) {
     let lastPhase, ready = false;
     const job = { spec, names: [...pending], providerId, plain };
     const outcome = await supervise({
-      command: process.execPath, args: ["--max-old-space-size=" + spec.heapMiB, worker, JSON.stringify(job)],
+      command: process.execPath, args: ["--max-old-space-size=" + spec.heapMiB, worker, JSON.stringify(job), ...probeArgs],
       timeoutMs: spec.timeoutMs, rssMiB: spec.rssMiB, caseTimeoutMs: spec.caseTimeoutMs,
       onEvent(event) {
         log(event);
@@ -74,10 +74,26 @@ async function runShard(spec, names, providerId, plain, log) {
   return { rows, failedProcesses };
 }
 
+function pivotNumber(name, value, minimum) {
+  if (value === undefined) return undefined;
+  if ((typeof value !== "string" && typeof value !== "number") || !/^(0|[1-9]\d*)$/.test(value)
+      || !Number.isSafeInteger(Number(value)) || Number(value) < minimum) {
+    throw new RangeError("Invalid --" + name);
+  }
+  return Number(value);
+}
+
 export async function profile({ manifest, key, output, plain = false, provider = DEFAULT_LAYOUT_PROVIDER_ID,
-  only, timeoutMs }) {
+  only, timeoutMs, pivotAt, stopAfterPivots }) {
+  pivotAt = pivotNumber("pivotAt", pivotAt, 0);
+  stopAfterPivots = pivotNumber("stopAfterPivots", stopAfterPivots, 1);
+  const diagnostics = pivotAt !== undefined || stopAfterPivots !== undefined;
+  if (diagnostics && plain) throw new Error("Pivot diagnostics cannot use --plain");
   const spec = await readSpec(manifest, key);
   if (!plain && provider !== "native-layered") throw new Error("Use --plain for other providers");
+  if (stopAfterPivots !== undefined && spec.kind !== "full" && only === undefined) {
+    throw new Error("--stopAfterPivots requires a full input or --only");
+  }
   if (only !== undefined) {
     if (!spec.names.includes(only)) throw new Error("Unknown case");
     spec.shards = 1;
@@ -88,11 +104,12 @@ export async function profile({ manifest, key, output, plain = false, provider =
     }
   } else if (timeoutMs !== undefined) throw new Error("Extended retries require --only");
   const names = only === undefined ? spec.names : [only];
-  writeFileSync(output, JSON.stringify({ event: "config", key, spec, provider, plain, only,
+  const probeArgs = diagnostics ? ["--anchor-1m-pivots", JSON.stringify({ pivotAt, stopAfterPivots })] : [];
+  writeFileSync(output, JSON.stringify({ event: "config", key, spec, provider, plain, only, pivotAt, stopAfterPivots,
     node: process.version, mapLimit: Number(readFileSync("/proc/sys/vm/max_map_count", "utf8")) }) + "\n", { flag: "wx" });
   const shards = Array.from({ length: spec.shards }, () => []);
   names.forEach((name, i) => shards[i % shards.length].push(name));
-  const results = await Promise.all(shards.map((subset, shard) => runShard(spec, subset, provider, plain,
+  const results = await Promise.all(shards.map((subset, shard) => runShard(spec, subset, provider, plain, probeArgs,
     event => appendFileSync(output, JSON.stringify({ shard, ...event }) + "\n"))));
   const summary = summarize(names, results.flatMap(result => result.rows), provider);
   summary.failedProcesses = results.reduce((sum, item) => sum + item.failedProcesses, 0);
@@ -104,6 +121,7 @@ async function main() {
   const { values } = parseArgs({ options: {
     manifest: { type: "string" }, key: { type: "string" }, output: { type: "string" },
     only: { type: "string" }, timeoutMs: { type: "string" }, plain: { type: "boolean" },
+    pivotAt: { type: "string" }, stopAfterPivots: { type: "string" },
     provider: { type: "string", default: process.env.BENCHMARK_PROVIDER || DEFAULT_LAYOUT_PROVIDER_ID }
   } });
   const summary = await profile(values);
