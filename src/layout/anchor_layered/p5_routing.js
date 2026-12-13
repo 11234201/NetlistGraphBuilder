@@ -31,7 +31,8 @@ export function routeEdges(input,{signal,observe=true,physicalAnchors=false}={})
         startPosition:start,edgeSpacing:options.edgeEdgeSpacing,segments:segments.map((segment)=>({...segment,
           incoming:[...segment.incoming],outgoing:[...segment.outgoing]})),dependencies:dependencies.map((edge)=>({...edge})),...extra});
     };
-    const dependencyResult=buildDependencies(boundary.segments,boundary.criticalThreshold,options.edgeEdgeSpacing,{signal});
+    const dependencyResult=buildDependencies(boundary.segments,boundary.criticalThreshold,options.edgeEdgeSpacing,
+      {signal,compact:!observe});
     capture('dependencies',boundary.segments,dependencyResult.dependencies);
     const split=splitCriticalCycles(boundary.segments,dependencyResult.dependencies,boundary.criticalThreshold,options.edgeEdgeSpacing,{signal});
     capture('after-critical',split.segments,split.dependencies,{splits:split.splits,decisions:split.decisions});

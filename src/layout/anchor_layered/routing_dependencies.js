@@ -1,5 +1,6 @@
 import { PhaseError, compareIds, checkCancelled } from './protocol.js';
 import { ORTHOGONAL_ROUTING_PROFILE as profile } from './policy.js';
+import { RoutingArcs } from './routing_arcs.js';
 
 export function lowerBound(values, value, strict = false) {
   let low=0, high=values.length;
@@ -23,22 +24,26 @@ function connectionConflicts(a,b,criticalThreshold,conflictThreshold) {
   }
 }
 export function pairDependencies(a,b,criticalThreshold,edgeSpacing) {
-  if (Math.abs(a.start-a.end)<profile.tolerance || Math.abs(b.start-b.end)<profile.tolerance) return [];
+  const result=[];
+  emitPair(a,b,criticalThreshold,edgeSpacing,a,b,
+    (source,target,type,weight)=>result.push({source:source.id,target:target.id,type,weight}));
+  return result;
+}
+
+function emitPair(a,b,criticalThreshold,edgeSpacing,left,right,add) {
+  if (Math.abs(a.start-a.end)<profile.tolerance || Math.abs(b.start-b.end)<profile.tolerance) return;
   const first=connectionConflicts(a.outgoing,b.incoming,criticalThreshold,edgeSpacing*profile.conflictThresholdFactor);
   const second=connectionConflicts(b.outgoing,a.incoming,criticalThreshold,edgeSpacing*profile.conflictThresholdFactor);
-  const result=[];
-  const add=(source,target,type,weight)=>result.push({ source:source.id,target:target.id,type,weight });
   if (first===-1 || second===-1) {
-    if (first===-1) add(b,a,'CRITICAL',profile.criticalWeight);
-    if (second===-1) add(a,b,'CRITICAL',profile.criticalWeight);
+    if (first===-1) add(right,left,'CRITICAL',profile.criticalWeight);
+    if (second===-1) add(left,right,'CRITICAL',profile.criticalWeight);
   } else {
     const one=first*profile.conflictPenalty+profile.crossingPenalty*(connectionCrossings(a.outgoing,b)+connectionCrossings(b.incoming,a));
     const two=second*profile.conflictPenalty+profile.crossingPenalty*(connectionCrossings(b.outgoing,a)+connectionCrossings(a.incoming,b));
-    if (one<two) add(a,b,'REGULAR',two-one);
-    else if (one>two) add(b,a,'REGULAR',one-two);
-    else if (one>0) { add(a,b,'REGULAR',0); add(b,a,'REGULAR',0); }
+    if (one<two) add(left,right,'REGULAR',two-one);
+    else if (one>two) add(right,left,'REGULAR',one-two);
+    else if (one>0) { add(left,right,'REGULAR',0); add(right,left,'REGULAR',0); }
   }
-  return result;
 }
 
 // Balanced static interval index for crossing candidates; maxEnd prunes disjoint subtrees.
@@ -62,7 +67,7 @@ export function createIntervalQuery(segments) {
   };
 }
 
-export function buildDependencies(segments,criticalThreshold,edgeSpacing,{signal,focusIds}={}) {
+export function buildDependencies(segments,criticalThreshold,edgeSpacing,{signal,focusIds,compact=false}={}) {
   if(!Number.isFinite(criticalThreshold)||criticalThreshold<0||!Number.isFinite(edgeSpacing)||edgeSpacing<0) {
     throw new PhaseError('p5','invalid-dependency-policy');
   }
@@ -92,7 +97,10 @@ export function buildDependencies(segments,criticalThreshold,edgeSpacing,{signal
   const incoming = endpoints('incoming'), outgoing = endpoints('outgoing');
   const incomingValues = incoming.map((point) => point.value), outgoingValues = outgoing.map((point) => point.value);
   const padding = Math.max(criticalThreshold, edgeSpacing * profile.conflictThresholdFactor);
-  const dependencies = [];
+  const dependencies = compact ? new RoutingArcs(active) : [];
+  const add = compact
+    ? (source,target,type,weight) => dependencies.append(source,target,type,weight)
+    : (source,target,type,weight) => dependencies.push({source:active[source].id,target:active[target].id,type,weight});
   let candidatePairCount = 0;
   // Emit each canonical pair immediately. Only the current segment's hits need
   // deduplication, even when the interval index discovers a dense boundary.
@@ -114,7 +122,7 @@ export function buildDependencies(segments,criticalThreshold,edgeSpacing,{signal
     collectNearby(segment.outgoing, incomingValues, incoming);
     candidatePairCount += hits.size;
     for (const second of [...hits].sort((a, b) => serializedRank[a] - serializedRank[b])) {
-      dependencies.push(...pairDependencies(segment, active[second], criticalThreshold, edgeSpacing));
+      emitPair(segment, active[second], criticalThreshold, edgeSpacing, first, second, add);
     }
   }
   return { dependencies, candidatePairCount, segmentCount: segments.length };

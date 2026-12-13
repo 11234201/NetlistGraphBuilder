@@ -4,33 +4,34 @@ import { orientRoutingDependencies } from './routing_cycles.js';
 function slotGraph(segments) {
   const nodes=segments.map((segment)=>({id:segment.id,canMove:!segment.incoming.length,
     incoming:[],outgoing:[],count:0,remaining:0,slot:0}));
-  const byId=new Map(nodes.map((node)=>[node.id,node]));
-  const connect=(sourceId,targetId)=>{
-    const source=byId.get(sourceId),target=byId.get(targetId);
-    if(!source||!target)throw new PhaseError('p5','missing-dependency-segment');
-    source.outgoing.push(target);
-  };
-  return {nodes,connect};
+  const sorted=[...nodes].sort((a,b)=>compareIds(a.id,b.id));
+  return {nodes,sorted};
 }
 
 export function assignRoutingSlots(segments,dependencies,{signal}={}) {
   checkCancelled(signal);
-  const {nodes,connect}=slotGraph(segments);
-  for(const edge of dependencies)connect(edge.source,edge.target);
-  return assignSlots(nodes,signal);
+  const {nodes,sorted}=slotGraph(segments);
+  const byId=new Map(nodes.map((node)=>[node.id,node]));
+  for(const edge of dependencies) {
+    const source=byId.get(edge.source),target=byId.get(edge.target);
+    if(!source||!target)throw new PhaseError('p5','missing-dependency-segment');
+    source.outgoing.push(target);
+  }
+  return assignSlots(nodes,sorted,signal);
 }
 
 export function assignBoundarySlots(segments,dependencies,{signal,observe=true}={}) {
   checkCancelled(signal);
-  const {nodes,connect}=slotGraph(segments);
-  const acyclic=orientRoutingDependencies(segments,dependencies,{signal,connect,collect:observe,observe});
-  return {...assignSlots(nodes,signal),acyclic};
+  const {nodes,sorted}=slotGraph(segments);
+  // Feedback ranks use the same raw-ID order, including straight segments.
+  const connectRanks=(from,to)=>sorted[from].outgoing.push(sorted[to]);
+  const acyclic=orientRoutingDependencies(segments,dependencies,{signal,connectRanks,collect:observe,observe});
+  return {...assignSlots(nodes,sorted,signal),acyclic};
 }
 
-function assignSlots(nodes,signal) {
+function assignSlots(nodes,sorted,signal) {
   // Two transposes in ID order give the same adjacency order as sorting
   // every incoming and outgoing list separately. Keep parallel arcs.
-  const sorted=[...nodes].sort((a,b)=>compareIds(a.id,b.id));
   for(const source of sorted) {
     for(const target of source.outgoing)target.incoming.push(source);
     source.remaining=source.outgoing.length;

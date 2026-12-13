@@ -1,8 +1,45 @@
 import { compareIds, PhaseError, checkCancelled } from './protocol.js';
 import { PriorityQueue } from './priority_queue.js';
+import { RoutingArcs } from './routing_arcs.js';
 
 const dependencyOrder=(a,b)=>compareIds(a.source,b.source)||compareIds(a.target,b.target)
   ||compareIds(a.type,b.type)||a.weight-b.weight;
+
+// Compact ordinals only cover active segments. Bind by ID once so straight
+// segments, permutations and the rank used for feedback ties stay independent.
+function bindArcs(dependencies, state, criticalOnly) {
+  if (dependencies instanceof RoutingArcs) {
+    const nodes = dependencies.ids.map(id => state.get(id));
+    return {
+      visit: callback => dependencies.visit(nodes, callback),
+      adjacent: (handles, outgoing, callback) => dependencies.visitAdjacent(nodes, handles, outgoing, callback)
+    };
+  }
+  return {
+    visit(callback) {
+      for (const edge of dependencies) {
+        const source = state.get(edge.source), target = state.get(edge.target);
+        // Check endpoints before reading fields of caller-owned records.
+        if (!source || !target) throw new PhaseError('p5','missing-dependency-segment');
+        if (criticalOnly && edge.type !== 'CRITICAL') continue;
+        const weight = edge.weight;
+        callback(source, target, edge.type, weight, edge);
+      }
+    },
+    adjacent(edges, outgoing, callback) {
+      for (const edge of edges) {
+        const peer = state.get(outgoing ? edge.target : edge.source);
+        if (!peer.active) continue;
+        const weight = edge.weight;
+        callback(peer, edge.type === 'CRITICAL', weight);
+      }
+    }
+  };
+}
+
+function arcRecord(source, target, type, weight, handle) {
+  return typeof handle === 'number' ? {source:source.id, target:target.id, type, weight} : handle;
+}
 
 // Weighted Eades feedback ordering with mandatory critical-edge precedence. Indexed
 // lazy heaps replace the source's full remaining-set max-outflow scans, preserving stable ties.
@@ -14,19 +51,19 @@ function feedbackOrder(segments,dependencies,criticalOnly,signal) {
     queuedSink:false,queuedSource:false,queuedCritical:false,inEdges:[],outEdges:[],position:-1
   }));
   const state=new Map(nodes.map((node)=>[node.id,node]));
+  const arcs=bindArcs(dependencies,state,criticalOnly);
   let hasCritical=false;
-  for(const edge of dependencies) {
-    const source=state.get(edge.source),target=state.get(edge.target);
+  arcs.visit((source,target,type,weight,handle)=>{
     if(!source||!target)throw new PhaseError('p5','missing-dependency-segment');
-    if(criticalOnly&&edge.type!=='CRITICAL')continue;
+    if(criticalOnly&&type!=='CRITICAL')return;
     // Zero-weight preferences only participate in the final orientation.
-    if(edge.weight>0){target.inEdges.push(edge);source.outEdges.push(edge);}
-    source.outgoing+=edge.weight;target.incoming+=edge.weight;
-    if(edge.type==='CRITICAL') {hasCritical=true;source.criticalOutgoing+=edge.weight;target.criticalIncoming+=edge.weight;}
-  }
+    if(weight>0){target.inEdges.push(handle);source.outEdges.push(handle);}
+    source.outgoing+=weight;target.incoming+=weight;
+    if(type==='CRITICAL') {hasCritical=true;source.criticalOutgoing+=weight;target.criticalIncoming+=weight;}
+  });
   if(criticalOnly&&!hasCritical) {
     // All nodes are sinks, removed by ascending ID and then reversed.
-    return {order:nodes.map((node)=>node.id).reverse(),state,hasCritical};
+    return {order:nodes.map((node)=>node.id).reverse(),arcs,hasCritical};
   }
   const byId=(a,b)=>a.rank-b.rank;
   const sources=new PriorityQueue(byId),sinks=new PriorityQueue(byId),critical=new PriorityQueue(byId);
@@ -62,16 +99,25 @@ function feedbackOrder(segments,dependencies,criticalOnly,signal) {
   };
   const first=[],last=[];
   let remaining=segments.length;
+  const removeIncoming=(target,isCritical,weight)=>{
+    if(!target.active)return;
+    target.incoming-=weight;
+    if(isCritical)target.criticalIncoming-=weight;
+    refresh(target);
+  };
+  const removeOutgoing=(source,isCritical,weight)=>{
+    if(!source.active)return;
+    source.outgoing-=weight;
+    if(isCritical)source.criticalOutgoing-=weight;
+    refresh(source);
+  };
   const remove=(node,right)=> {
     node.active=false;activeNodes.delete(node);remaining--;(right?last:first).push(node.id);
-    for(const edge of node.outEdges) {
-      const target=state.get(edge.target);
-      if(target.active) {target.incoming-=edge.weight;if(edge.type==='CRITICAL')target.criticalIncoming-=edge.weight;refresh(target);}
-    }
-    for(const edge of node.inEdges) {
-      const source=state.get(edge.source);
-      if(source.active) {source.outgoing-=edge.weight;if(edge.type==='CRITICAL')source.criticalOutgoing-=edge.weight;refresh(source);}
-    }
+    arcs.adjacent(node.outEdges,true,removeIncoming);
+    arcs.adjacent(node.inEdges,false,removeOutgoing);
+    // The slot pass needs positions only. Release adjacency before it starts.
+    node.outEdges.length=0;
+    node.inEdges.length=0;
   };
   while(remaining) {
     checkCancelled(signal);
@@ -89,36 +135,42 @@ function feedbackOrder(segments,dependencies,criticalOnly,signal) {
   }
   const order=[...first,...last.reverse()];
   order.forEach((id,index)=>{state.get(id).position=index;});
-  return {order,state,hasCritical};
+  return {order,arcs,hasCritical};
 }
 
 export function feedbackDependencies(segments,dependencies,criticalOnly=false,{signal}={}) {
-  const {order,state,hasCritical}=feedbackOrder(segments,dependencies,criticalOnly,signal);
+  const {order,arcs,hasCritical}=feedbackOrder(segments,dependencies,criticalOnly,signal);
   if(criticalOnly&&!hasCritical)return {order,feedback:[]};
-  const feedback=dependencies.filter((edge)=>(!criticalOnly||edge.type==='CRITICAL')&&state.get(edge.source).position>state.get(edge.target).position)
-    .sort(dependencyOrder);
+  const feedback=[];
+  arcs.visit((source,target,type,weight,handle)=>{
+    if((!criticalOnly||type==='CRITICAL')&&source.position>target.position) {
+      feedback.push(arcRecord(source,target,type,weight,handle));
+    }
+  });
+  feedback.sort(dependencyOrder);
   if(!criticalOnly&&feedback.some((edge)=>edge.type==='CRITICAL'))throw new PhaseError('p5','unresolved-critical-cycle');
   return {order,feedback};
 }
 
 // Feed the slot graph directly. Only phase observers and stand-alone callers
 // need a materialized, canonically sorted copy of every oriented dependency.
-export function orientRoutingDependencies(segments,dependencies,{signal,connect,collect=true,observe=true}={}) {
-  const {order,state}=feedbackOrder(segments,dependencies,false,signal);
+export function orientRoutingDependencies(segments,dependencies,{signal,connect,connectRanks,collect=true,observe=true}={}) {
+  const {order,arcs}=feedbackOrder(segments,dependencies,false,signal);
   const feedback=[],oriented=[];
-  for(const edge of dependencies) {
-    const source=state.get(edge.source),target=state.get(edge.target);
+  arcs.visit((source,target,type,weight,handle)=>{
     if(source.position>target.position) {
-      if(edge.type==='CRITICAL')throw new PhaseError('p5','unresolved-critical-cycle');
-      if(observe)feedback.push(edge);
-      if(edge.weight<=0)continue;
+      if(type==='CRITICAL')throw new PhaseError('p5','unresolved-critical-cycle');
+      if(observe)feedback.push(arcRecord(source,target,type,weight,handle));
+      if(weight<=0)return;
+      connectRanks?.(target.rank,source.rank);
       connect?.(target.id,source.id);
-      if(collect)oriented.push({...edge,source:edge.target,target:edge.source});
+      if(collect)oriented.push({...arcRecord(source,target,type,weight,handle),source:target.id,target:source.id});
     } else {
+      connectRanks?.(source.rank,target.rank);
       connect?.(source.id,target.id);
-      if(collect)oriented.push(edge);
+      if(collect)oriented.push(arcRecord(source,target,type,weight,handle));
     }
-  }
+  });
   const decisions=feedback.sort(dependencyOrder).map((edge)=>({action:edge.weight===0?'remove':'reverse',dependency:{...edge}}));
   return {order,decisions,dependencies:oriented.sort(dependencyOrder)};
 }

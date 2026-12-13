@@ -2,6 +2,7 @@ import { compareIds, checkCancelled, PhaseError } from './protocol.js';
 import { ORTHOGONAL_ROUTING_PROFILE as profile } from './policy.js';
 import { createIntervalQuery, pairDependencies, connectionCrossings, lowerBound } from './routing_dependencies.js';
 import { feedbackDependencies } from './routing_cycles.js';
+import { RoutingArcs } from './routing_arcs.js';
 
 const extent=(incoming,outgoing)=>({incoming,outgoing,start:Math.min(...incoming,...outgoing),end:Math.max(...incoming,...outgoing)});
 const crossings=(left,right)=>connectionCrossings(left.outgoing,right)+connectionCrossings(right.incoming,left);
@@ -12,6 +13,7 @@ export function splitCriticalCycles(sourceSegments,sourceDependencies,criticalTh
   const byId=new Map(segments.map((segment)=>[segment.id,segment]));
   const {feedback}=feedbackDependencies(segments,dependencies,true,{signal});
   if(!feedback.length)return {segments,dependencies,decisions:[],splits:[]};
+  if(dependencies instanceof RoutingArcs)dependencies=dependencies.takeRecords();
   const decisions=feedback.map((dependency)=>({action:'critical-cycle',dependency:{...dependency}}));
   const positions=segments.flatMap((segment)=>[...segment.incoming,...segment.outgoing]).sort((a,b)=>a-b);
   let areas=[];
