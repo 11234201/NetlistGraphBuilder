@@ -30,8 +30,15 @@ export function installMillionProbe(emit) {
       error.code = "DIAGNOSTIC_STOP";
       throw error;
     }
-  }, { pivotAt, stopAfterPivots });
-  let stats, choices, ordinals, component, counts, current, previous, start, largest;
+  }, { pivotAt, stopAfterPivots, onStage(name, progress) {
+    if (name !== current) return;
+    // A small later component can still expand beyond the sampling threshold.
+    if (progress.step === "expected" && large(progress)) sampleStage = true;
+    if (!sampleStage) return;
+    if (name === "orderAnchorLayers") progress = { ...progress, completed: stats.sweeps - sweepStart };
+    phase("sample", name, { progress, elapsedMs: performance.now() - start });
+  } });
+  let stats, choices, ordinals, component, counts, current, previous, start, largest, sweepStart, sampleStage;
   function reset() {
     stats = probe.reset();
     details.reset();
@@ -45,6 +52,9 @@ export function installMillionProbe(emit) {
 
   function phase(state, phase, data) {
     emit({ state, phase, component, ...data, memory: memorySample() });
+  }
+  function large({ nodes, edges }) {
+    return nodes >= 10000 || edges >= 10000;
   }
   globalThis.__anchor1mP1 = {
     enter(name) { phase("enter", name); this.time = performance.now(); },
@@ -93,7 +103,11 @@ export function installMillionProbe(emit) {
     enter(name, [input]) {
       current = name;
       if (name === "componentView" || (name === "withStructuralOrdering" && stats.components === 1)) component++;
+      if (name === "packComponents") component = -1;
+      // Avoid extra writes for thousands of small disconnected components.
+      sampleStage = component < 2 || large({ nodes: input?.nodes?.length, edges: input?.edges?.length });
       if (name === "orientGraph") choices = { count: 0, hash: hash() };
+      if (name === "orderAnchorLayers") sweepStart = stats.sweeps;
       phase("enter", name, { nodes: input?.nodes?.length, edges: input?.edges?.length });
       start = performance.now();
     },
@@ -119,7 +133,11 @@ export function installMillionProbe(emit) {
       }
       if (name === "normalizeAnchorProfile") data.digest = result.digest;
       if (name === "orientGraph") data.p1 = { ...counts };
-      if (name === "orderAnchorLayers") data.sweeps = stats.sweeps;
+      if (name === "orderAnchorLayers") {
+        data.sweeps = stats.sweeps - sweepStart;
+        data.crossings = result.phaseData.crossings;
+      }
+      if (name === "mergeHyperedgeDummies") data.merged = result.phaseData.mergedDummyCount;
       if (detailKeys[name]) data.details = details.latest(detailKeys[name]);
       if (component === 0 && !stats.calls.packComponents) largest[name] = ms;
       phase("leave", name, data);

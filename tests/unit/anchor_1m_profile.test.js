@@ -23,6 +23,13 @@ function fixture(t, source = createBufferChain(8)) {
   return { spec, root, manifest, save };
 }
 
+async function replayCase({ root, manifest }, tag, plain) {
+  const output = join(root, tag);
+  const summary = await profile({ manifest, key: "small", output, plain });
+  const data = readFileSync(output, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  return { summary, data, result: data.find(row => row.event === "result") };
+}
+
 test("1M input inventory rejects changed sources, quotas, missing and duplicate definitions", async t => {
   const { spec, manifest, save } = fixture(t);
   await assert.rejects(readSpec(manifest, "absent"), /Invalid input/);
@@ -99,13 +106,16 @@ test("1M diagnostic CLI persists a non-power-of-two prefix before an incomplete 
     assert.deepEqual(prefix.map(row => row.progress.decisionSha),
       samples(replay).slice(0, -1).map(row => row.progress.decisionSha));
     assert.equal(prefix.at(-1).progress.decisionSha, sample.progress.decisionSha);
-    assert.equal(rows.some(row => row.phase === "buildProperGraph"), false);
+    assert.equal(rows.some(row => row.phase === "assignLayers" && row.state === "leave"), false);
+    const subsequent = ["validateP2", "buildProperGraph", "packComponents", "verifyProduct"];
+    assert.equal(rows.some(row => subsequent.includes(row.phase)), false);
     const results = rows.filter(row => row.event === "result");
     assert.equal(results.length, 1);
     const [result] = results;
     assert.equal(result.ok, false);
     assert.equal(result.sha, undefined);
     assert.equal(result.stats.current, "assignLayers");
+    assert.equal(result.stats.details.p2?.validatedComponents ?? 0, 0);
     assert.equal(result.details.operation, "benchmark.anchor-1m");
     assert.equal(result.details.moduleName, spec.top);
     assert.equal(result.details.phase, "layout");
@@ -116,33 +126,135 @@ test("1M diagnostic CLI persists a non-power-of-two prefix before an incomplete 
     assert.equal(rows.at(-1).failedProcesses, 0);
   });
 
+test("1M progress separates expansion estimates, completed components, packing and product verification",
+  { skip: process.platform !== "linux" }, async t => {
+    // The branch from a to the AND bypasses two buffers. The other component has no long edges.
+    const input = fixture(t, `
+      module separate(input a, b, output y, z);
+      wire n, p;
+      BUF_X1 first (.A(a), .Z(n));
+      BUF_X1 second (.A(n), .Z(p));
+      AND2_X1 gate (.A1(p), .A2(a), .ZN(y));
+      BUF_X1 other (.A(b), .Z(z));
+      endmodule`);
+    const { data, summary, result } = await replayCase(input, "trace", false);
+    assert.equal(summary.passed, 1, JSON.stringify(data.slice(-3)));
+    assert.equal(summary.failedProcesses, 0);
+    const phases = data.filter(row => row.event === "phase");
+    const { elapsedMs } = data.find(row => row.event === "process");
+    let previous = 0;
+    for (const { processMs } of phases) {
+      assert.ok(Number.isFinite(processMs) && previous <= processMs && processMs <= elapsedMs);
+      previous = processMs;
+    }
+    const componentPhases = ["assignLayers", "buildProperGraph", "orderAnchorLayers", "restoreLogicalEdges"];
+    const milestones = phases.filter(row => row.phase === "verifyProduct" ||
+      (row.state === "leave" && (componentPhases.includes(row.phase) || row.phase === "packComponents")));
+    assert.deepEqual(milestones.map(row => componentPhases.includes(row.phase)
+      ? [row.component, row.phase] : [row.phase, row.state]), [
+      ...[0, 1].flatMap(index => componentPhases.map(phase => [index, phase])),
+      ["packComponents", "leave"], ["verifyProduct", "enter"], ["verifyProduct", "leave"]
+    ]);
+    assert.equal(result.stats.components, 2);
+    assert.equal(result.stats.details.p2.validatedComponents, 2);
+    for (const phase of ["packComponents", "buildWireRoutes"]) {
+      const records = phases.filter(row => row.phase === phase);
+      assert.ok(records.length >= 2 && records.every(row => row.component === -1));
+    }
+    const verified = milestones.at(-1);
+    assert.ok(Number.isFinite(verified.ms) && verified.ms >= 0);
+    assert.equal(verified.nodes, result.nodes);
+    assert.equal(verified.edges, result.edges);
+    assert.ok(verified.wires > 0);
+    let sweeps = 0;
+    for (const component of [0, 1]) {
+      const [layered, expanded, ordered] = milestones.filter(row => row.component === component);
+      assert.ok(Number.isSafeInteger(ordered.sweeps) && ordered.sweeps > 0);
+      assert.ok(Number.isSafeInteger(ordered.crossings) && ordered.crossings >= 0);
+      sweeps += ordered.sweeps;
+      const ordering = phases.filter(row => row.component === component && row.phase === "orderAnchorLayers"
+        && row.state === "sample").map(row => row.progress);
+      assert.equal(ordering[0].pass, "baseline");
+      assert.equal(ordering[0].completed, 0);
+      assert.equal(ordering[1].completed, 1);
+      assert.ok(ordering.at(-1).completed <= ordered.sweeps);
+      const directions = phases.filter(row => row.component === component && row.phase === "placeNodes"
+        && row.state === "sample").map(row => row.progress.direction);
+      assert.deepEqual(directions, ["RIGHTDOWN", "RIGHTUP", "LEFTDOWN", "LEFTUP"]);
+      const samples = phases.filter(row => row.component === component && row.phase === "buildProperGraph"
+        && row.state === "sample" && ["expected", "built", "validated"].includes(row.progress.step));
+      assert.deepEqual(samples.map(row => row.progress.step), ["expected", "built", "validated"]);
+      assert.ok(phases.indexOf(layered) < phases.indexOf(samples[0]));
+      assert.ok(phases.indexOf(samples.at(-1)) < phases.indexOf(expanded));
+      const dummies = component === 0 ? 2 : 0;
+      for (const { progress } of samples) {
+        assert.equal(progress.nodes, layered.nodes + dummies);
+        assert.equal(progress.edges, layered.edges + dummies);
+        assert.equal(progress.chains, layered.edges);
+      }
+      assert.equal(expanded.nodes, layered.nodes + dummies);
+      assert.equal(expanded.edges, layered.edges + dummies);
+    }
+    assert.equal(result.stats.sweeps, sweeps);
+    const plain = await replayCase(input, "plain", true);
+    assert.equal(plain.summary.passed, 1);
+    assert.equal(plain.summary.failedProcesses, 0);
+    assert.equal(plain.data.some(row => row.event === "phase"), false);
+    assert.equal(plain.result.sha, result.sha);
+  });
+
+test("1M failed verification retains the original cause and never publishes geometry or a completed phase", async t => {
+  const { manifest } = fixture(t);
+  const spec = await readSpec(manifest, "small");
+  const job = { spec, names: spec.names, plain: false, providerId: DEFAULT_LAYOUT_PROVIDER_ID };
+  const child = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+    import { registerHooks } from "node:module";
+    registerHooks({ load(url, context, next) {
+      const file = next(url, context);
+      if (!url.endsWith("/tools/anchor_1m_graph.mjs")) return file;
+      const source = String(file.source).replace("return fingerprint(layout);",
+        'if (++checked === 2) throw new Error("verification failed", { cause: new Error("ownership mismatch") }); return fingerprint(layout);');
+      return { ...file, source: "let checked = 0;" + source };
+    } });
+    await import("./tools/anchor_1m_worker.mjs");
+  `, "worker", JSON.stringify(job)], { encoding: "utf8", timeout: 30000 });
+  assert.equal(child.status, 0, child.stderr || child.error?.message);
+  const events = child.stdout.trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.filter(x => x.phase === "verifyProduct").map(x => x.state), ["enter"]);
+  const results = events.filter(x => x.event === "result");
+  assert.equal(results.length, 1);
+  const [failed] = results;
+  assert.equal(failed.ok, false);
+  assert.equal(failed.sha, undefined);
+  assert.equal(failed.details.operation, "benchmark.anchor-1m");
+  assert.equal(failed.details.phase, "verify");
+  assert.equal(failed.details.moduleName, spec.top);
+  assert.match(failed.details.error.stack, /verifyProduct/);
+  assert.equal(failed.details.error.cause.message, "ownership mismatch");
+});
+
 test("1M supervised product replay excludes warmup and agrees with plain geometry and diagnostics", async t => {
-  const { spec, root, manifest, save } = fixture(t);
+  const input = fixture(t);
+  const { spec, manifest, save } = input;
   if (process.platform !== "linux") {
     assert.equal((await readSpec(manifest, "small")).names.length, 1);
     return;
   }
-  async function run(tag, plain) {
-    const output = join(root, tag);
-    const summary = await profile({ manifest, key: "small", output, plain });
-    const data = readFileSync(output, "utf8").trim().split("\n").map(line => JSON.parse(line));
-    return { summary, data, result: data.find(row => row.event === "result") };
-  }
-  const measured = await run("trace", false);
+  const measured = await replayCase(input, "trace", false);
   assert.equal(measured.summary.passed, 1, JSON.stringify(measured.data.slice(-3)));
   assert.equal(measured.summary.failedProcesses, 0);
   assert.equal(measured.data.filter(row => row.event === "start").length, 1);
   assert.ok(measured.data.some(row => row.phase === "orientGraph" && row.state === "leave" && row.memory.heapUsed));
   assert.equal(measured.result.stats.details.p4.candidates, 4);
   assert.ok(measured.result.stats.digestBytes.createCanonicalGraph > 0);
-  const plain = await run("plain", true);
+  const plain = await replayCase(input, "plain", true);
   assert.equal(plain.summary.joinMs.count, 0);
   assert.equal(plain.result.sha, measured.result.sha);
   assert.equal(plain.data.some(row => row.event === "phase"), false);
-  await assert.rejects(run("trace", true), { code: "EEXIST" });
+  await assert.rejects(replayCase(input, "trace", true), { code: "EEXIST" });
   Object.assign(spec, { names: [...spec.names, "missing"], kind: "modules", caseTimeoutMs: 10000 });
   save();
-  const bad = await run("bad", true);
+  const bad = await replayCase(input, "bad", true);
   assert.equal(bad.summary.failedProcesses, 1);
   assert.equal(bad.summary.failed, 2);
   assert.match(bad.data.find(row => row.event === "process").stderr, /Module inventory mismatch/);

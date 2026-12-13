@@ -160,7 +160,8 @@ export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, cas
     // The last reported worker high-water mark can fall between polls.
     // Preserve the phase record even if it is what trips the RSS limit.
     const peak = kind === "phase" ? event.memory?.processPeakRssKiB : null;
-    try { onEvent?.(event); }
+    // Parent receipt time and worker phase durations use separate clocks.
+    try { onEvent?.(event, performance.now() - started); }
     catch (error) { return fail("event-error", error); }
     if (Number.isSafeInteger(peak) && peak > 0) observePeak(peak);
     if (kind === "result") result.activeName = null;

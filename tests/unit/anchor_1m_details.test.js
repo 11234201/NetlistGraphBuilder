@@ -451,6 +451,57 @@ test("P2 rejects missing work, duplicate hooks and invalid ancestry and hashes s
   assert.notEqual(measure(-0), measure(0));
 });
 
+test("1M ordering samples keep pass and component counts distinct across grouped sweeps", () => {
+  const child = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+    import { installMillionProbe } from "./tools/anchor_1m_probe.mjs";
+    const records = [];
+    const probe = installMillionProbe(record => {
+      if (record.phase === "orderAnchorLayers" && record.state !== "enter") records.push(record);
+    });
+    const { layoutGraph } = await import("./src/layout/anchor_layered/index.js");
+    probe.hooks.deregister();
+    const nodes = ["a", "b"].map((id, i) => ({ id, width: 10, height: 10, ports: [
+      { id, x: i ? 0 : 10, y: 5, side: i ? "WEST" : "EAST" }] }));
+    const edges = [{ id: "ab", sourcePortId: "a", targetPortId: "b", physicalNetId: "n" }];
+    await layoutGraph({ nodes, edges }, { profile: "anchor",
+      orderGroups: nodes.map(({ id }) => ({ nodeId: id, membershipKey: "group" })) });
+    console.log(JSON.stringify(records));
+  `], { encoding: "utf8", timeout: 30000 });
+  assert.equal(child.status, 0, child.stderr || child.error?.message);
+  const records = JSON.parse(child.stdout);
+  const last = records.pop();
+  assert.equal(last.sweeps, 2);
+  assert.deepEqual(records.map(({ progress: p }) => [p.pass, p.passSweeps, p.completed]), [
+    ["baseline", 0, 0], ["baseline", 1, 1], ["unit-sweep", 0, 1], ["unit-sweep", 1, 2]
+  ]);
+});
+
+test("expansion counts check all segments before publication and partial boundaries stay separate", () => {
+  const stages = [];
+  const details = createDetails(undefined, { onStage: (name, progress) => stages.push({ name, ...progress }) });
+  const expansion = { nodes: 1, chains: 2, expectedSpan: 1, expectedInverted: 0 };
+  const nodes = [{}, { dummyRole: "span" }];
+  for (const [edges, chains] of [[2, 2], [3, 1]]) {
+    assert.throws(() => details.proper(expansion, nodes, { length: edges }, { length: chains }), /counts disagree/);
+  }
+  assert.deepEqual(details.snapshot(), {});
+  const row = { sample: [] };
+  for (let i = 1; i <= 100; i++) {
+    const item = details.boundary(i, { segmentCount: 2, candidatePairCount: 1, dependencies: { length: i } });
+    details.routed(row, item, { dependencies: { length: 2 * i }, splits: [] }, i);
+    details.wire([{}], [{ logicalEdgeIds: ["id"] }], false, false);
+  }
+  for (const name of ["routeEdges", "buildWireRoutes"]) {
+    assert.deepEqual(stages.filter(x => x.name === name).map(x => x.completed), [1, 2, 4, 8, 16, 32, 64]);
+  }
+  assert.equal(stages.at(-2).peakArcs, 64);
+  assert.equal(stages.at(-2).peakAfterSplitArcs, 128);
+  assert.equal(stages.at(-1).owners, 64);
+  assert.equal(details.snapshot().p5, undefined);
+  details.routing(row);
+  assert.equal(details.snapshot().p5.boundaries, 100);
+});
+
 test("detail collection bounds retained samples and rejects missing or ambiguous instrumentation", () => {
   const progress = [];
   const partial = createDetails(sample => progress.push(sample.completed));

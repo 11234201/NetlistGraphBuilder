@@ -36,9 +36,13 @@ async function worker({ spec, names, providerId, plain }) {
     let phase = "prepare";
     try {
       const prep = performance.now();
-      const { graph, rawNodes, rawEdges } = input.build(name, plain ? null : (phase, state, graph) =>
-        send("phase", { phase, state, nodes: graph?.nodes.length, edges: graph?.edges.length,
-          memory: instrumentation.memorySample() }));
+      let stepStart;
+      const { graph, rawNodes, rawEdges } = input.build(name, plain ? null : (phase, state, graph) => {
+        const ms = state === "leave" ? performance.now() - stepStart : undefined;
+        send("phase", { phase, state, ms, nodes: graph?.nodes.length, edges: graph?.edges.length,
+          memory: instrumentation.memorySample() });
+        if (state === "enter") stepStart = performance.now();
+      });
       Object.assign(row, { prepMs: performance.now() - prep, rawNodes, rawEdges,
         nodes: graph.nodes.length, edges: graph.edges.length });
       phase = "layout";
@@ -53,9 +57,14 @@ async function worker({ spec, names, providerId, plain }) {
         if (!components) throw new Error("Missing component evidence");
         row.stats = probe.snapshot(components);
         row.joinMs = row.stats.phasesMs.placeNetlistBusJoins;
+        send("phase", { phase: "verifyProduct", state: "enter", memory: instrumentation.memorySample() });
+        stepStart = performance.now();
       }
       row.sha = verifyProduct(graph, layout, provider);
       row.verifyMs = performance.now() - verification;
+      if (probe) send("phase", { phase: "verifyProduct", state: "leave", ms: performance.now() - stepStart,
+        nodes: layout.nodes.length, edges: layout.edges.length, wires: layout.wireRoutes.length,
+        memory: instrumentation.memorySample() });
       row.ok = true;
     } catch (error) {
       row.ok = false;

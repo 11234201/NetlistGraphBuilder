@@ -293,3 +293,11 @@ MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases
 - `p2_3b_final/dc_runs/round2.log` 在 P2、统计专项外加 P1、堆、换基树、紧树和观察测试，71/71。随机差分 4,096 例和 83 个采样点一致。`npm test` 通过 3,998 项，macOS 专属跳过 1 项，`npm run test:architecture` 通过 615 模块 / 1,760 依赖。确定性与夹具 5/5，`npm run benchmark` 布局中位 274 / 1,362.9 / 4,249.2 ms，均 routed、零违规。
 - `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 通过 47/47 和 282/282，`native-layered`，全图，单项 45,000 ms，零硬违规、无回退。47 图各四组指纹与上轮一致。Windows 用 `npm run release:windows -- -SkipTests -PackageSuffix p2-3b-kdqh` 单独打包，测试在 Linux 完成。启动冒烟、ELK 许可及 ZIP 资源通过，包 SHA-256 为 `d39aded9f623efe983bece76f11cda795a54e79bcb2c5cf0c18b8349139a8891`。
 - `npm run test:docs` 通过。[分项比较](../reports/anchor_layered_1m_p2_execution_2026_12.md#隔离求解器比较)显示三个大分量返回时堆采样均下降，未见一致的峰值 RSS 或耗时下降。保留证据裁剪，进入 P2-G 验证产品入口。
+
+### P2-G　四图与模块集成
+
+- 以 `2b31fec3` 的产品入口为准，检验三张目标图最大分量能否在原配额下完成 P2 校验。离线补充展开、排序、放置、布线、复验进度，按实际返回次数计 P2 和恢复。四图先带探针再无探针，各自串行。另核对三阶段各 495 个定义及六组独立加时。旧指纹或决策首处分歧即停止等价验收，缺失和未返回单列。
+- 第一轮发现分组排序的第二遍扫层从零计数，打包及线树还沿用最后一个分量序号。改为分开记录每遍和分量累计，打包起归入全图。补测双分量各自完成 P2、展开、排序、恢复及最终打包、复验的先后次序。大分量按段数递增采样，小分量若预计展开超出阈值也保留进度。
+- 第二轮用分组输入验证两遍扫层的分量累计依次为 0、1、1、2。向预热后的复验注入带 cause 的异常，只有进入记录，没有返回或成功指纹，原始 stack、cause、模块及阶段均保留。另核对超时半行、P2 主动停止和展开段数、链数不符时未计完成。失败、被信号终止和超时分别留在进程记录中。
+- `p2_g/dc_runs/round2.log` 的 `node --test tests/unit/anchor_1m_{details,graph,profile,supervisor}.test.js` 通过 29/29，`npm test` 通过 4,002 项、macOS 专属跳过 1 项，`npm run test:architecture` 通过 615 模块 / 1,760 依赖。仅离线诊断变化，产品等同 `2b31fec3`。按复测手册执行 `suite.py full` 的四图双模式，各自串行。37 个决策前缀及三组终值相同。[实测](../reports/anchor_layered_1m_p2_execution_2026_12.md#带探针四图)确认三个目标最大分量都通过 P2，mapped、coarse 在展开时分配失败，netcard 在合并时超时，proc 未进入布局。无探针完整成功 0/4。
+- `suite.py sweep retry` 首轮带探针 1,481、无探针 1,480，加时各 17/18，合并后两侧均为 1,484/1,485，旧成功项指纹全同。[慢例表](../reports/anchor_layered_1m_p2_execution_2026_12.md#模块首轮和独立加时)中 BHT proc 在带探针运行的 472.98 s 进入 P4，620 s 时仍未返回。无探针也超时，下一步按 H0 拆分成本。`npm run test:docs` 通过。

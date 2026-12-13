@@ -85,7 +85,7 @@ function expansion(input, nodes, ports, invertedPorts) {
     next[i] = heads.get(net) ?? -1;
     heads.set(net, i);
   }
-  const row = { nodes: input.nodes.length, groups: 0, expectedSpan: 0, expectedInverted: 0 };
+  const row = { nodes: input.nodes.length, chains: input.edges.length, groups: 0, expectedSpan: 0, expectedInverted: 0 };
   for (const first of heads.values()) {
     const groups = new Map();
     for (let i = first; i !== -1; i = next[i]) {
@@ -379,7 +379,7 @@ export function instrumentDetails(path, source) {
       after("const state = createTreeState(reduced.ids, baseDivergence, tree, edges, exact);",
         "__rank.incremental = Number(state.incremental);");
       after("const translate = state.incremental && canTranslateRanks(coreLength + reduced.peeledLength, iterationLimit);",
-        "__rank.translate = Number(translate);");
+        "__rank.translate = Number(translate); const __pivotStart = performance.now();");
       after("const iterationLimit = options.thoroughness * 4 * Math.floor(Math.sqrt(ids.length));",
         "__rank.iterationLimit = iterationLimit;");
       before("let leaving;", `
@@ -474,6 +474,7 @@ export function instrumentDetails(path, source) {
         }
         __trace.after(state, minimum, __rank.rankWrites - __previousWrites);`);
       before("const balancingOrder = [...reduced.ids];", `
+        __rank.pivotLoopMs = performance.now() - __pivotStart;
         __details.rankProgress(__rank, "finished", pivotCount, tree.size, __trace);
         __start = performance.now();`);
       before("const balancing = options.balanceLayers", `
@@ -513,8 +514,37 @@ export function instrumentDetails(path, source) {
         return __output;`);
       break;
     case "proper_graph.js":
-      before("const makeDummy =", "const __expansion = __details.expansion(input, nodeById, portById, invertedPorts);");
-      before("nodes.sort((a, b)", "__details.proper(__expansion, nodes, edges);");
+      before("const makeDummy =", `
+        const __expansion = __details.expansion(input, nodeById, portById, invertedPorts);
+        const __dummies = __expansion.expectedSpan + __expansion.expectedInverted;
+        const __mark = step => __details.stage("buildProperGraph", {
+          step, nodes: nodes.length, edges: edges.length, chains: chains.length });
+        __details.stage("buildProperGraph", { step: "expected", nodes: nodes.length + __dummies,
+          edges: input.edges.length + __dummies, chains: input.edges.length,
+          ordinary: __expansion.expectedSpan, inverted: __expansion.expectedInverted });
+        let __next = 65536;`);
+      before("segmentIds[index] = id;", `
+        if (edges.length === __next) {
+          __mark("segments");
+          __next += Math.floor(__next / 4);
+        }`);
+      before("nodes.sort((a, b)", `
+        __details.proper(__expansion, nodes, edges, chains);
+        __mark("built");`);
+      before("validateProperGraph(result);", '__mark("sorted");');
+      after("validateProperGraph(result);", '__mark("validated");');
+      break;
+    case "p3_ordering.js":
+      after("let best = copyLayers(current), bestScore = scoreLayers(current);", `
+        let __sweeps = 0;
+        const __pass = layoutUnits ? "unit-sweep" : "baseline";
+        __details.stage("orderAnchorLayers", { step: "initial", pass: __pass, passSweeps: 0, crossings: bestScore });`);
+      after("const improves = score < retainedScore;", `
+        __sweeps++;
+        if ((__sweeps & (__sweeps - 1)) === 0) {
+          __details.stage("orderAnchorLayers", { step: "sweep", pass: __pass, passSweeps: __sweeps,
+            attempt, model, forward, crossings: score, retained: improves });
+        }`);
       break;
     case "p4_placement.js":
       before("let selected = null;", "const __placement = { nodes: input.nodes.length, directions: [] };");
@@ -522,7 +552,9 @@ export function instrumentDetails(path, source) {
         const __start = performance.now(), __aligned = alignBlocks(context, horizontal, vertical);
         const __compact = performance.now(), candidate = compactBlocks(context, __aligned);
         __placement.directions.push({ direction: horizontal + vertical, feasible: candidate.feasible,
-          size: candidate.size, alignMs: __compact - __start, compactMs: performance.now() - __compact });`);
+          size: candidate.size, alignMs: __compact - __start, compactMs: performance.now() - __compact });
+        __details.stage("placeNodes", { step: "direction", completed: __placement.directions.length,
+          ...__placement.directions.at(-1) });`);
       after("validateP4(result);", "__details.placement(__placement, result.phaseData.selected);");
       break;
     case "p5_routing.js":
@@ -577,7 +609,7 @@ function __placeJoins(graph, options = {}) {`);
   return "const __details = globalThis.__anchor1mDetails;\n" + source;
 }
 
-export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
+export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } = {}) {
   let data = {}, metadata, joinActive = false;
   return {
     reset() { data = {}; metadata = undefined; joinActive = false; },
@@ -600,6 +632,7 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
       }
     },
     expansion, boundary,
+    stage: onStage ?? (() => {}),
     spans(row, ids, edges, ranks) {
       const start = performance.now();
       const result = spans(ids, edges, ranks);
@@ -656,13 +689,14 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
       sum(data.p2, { ...timings, validatedComponents: componentCount });
       if (componentCount === 1) Object.assign(data.p2.last, timings);
     },
-    proper(row, nodes, edges) {
+    proper(row, nodes, edges, chains) {
       let ordinary = 0, inverted = 0;
       for (let i = row.nodes; i < nodes.length; i++) {
         if (nodes[i].dummyRole === "span") ordinary++;
         else inverted++;
       }
-      if (ordinary !== row.expectedSpan || inverted !== row.expectedInverted) {
+      if (ordinary !== row.expectedSpan || inverted !== row.expectedInverted ||
+          chains.length !== row.chains || edges.length !== row.chains + ordinary + inverted) {
         throw new Error("P2 span and expanded dummy counts disagree");
       }
       Object.assign(row, { ordinary, inverted, segments: edges.length });
@@ -685,6 +719,10 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
       row.peakSlots = Math.max(row.peakSlots ?? 0, slots);
       row.peakAfterSplitArcs = Math.max(row.peakAfterSplitArcs ?? 0, item.afterSplitArcs);
       if (row.sample.length < SAMPLE_LIMIT) row.sample.push(item);
+      if (!(row.boundaries & (row.boundaries - 1))) {
+        onStage?.("routeEdges", { step: "boundary", completed: row.boundaries, pairs: row.pairs,
+          peakArcs: row.peak.arcs, peakAfterSplitArcs: row.peakAfterSplitArcs, peakSlots: row.peakSlots });
+      }
     },
     routing(row) {
       const { nodes, sample, peak, peakSlots, peakAfterSplitArcs, ...counts } = row;
@@ -722,6 +760,9 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
       row.peakOwners = Math.max(row.peakOwners, owners);
       row.peakFanout = Math.max(row.peakFanout, edges.length);
       row.peakSegments = Math.max(row.peakSegments ?? 0, count);
+      if (!joinActive && !(row.nets & (row.nets - 1))) {
+        onStage?.("buildWireRoutes", { step: "nets", completed: row.nets, segments: row.segments, owners: row.owners });
+      }
       // Sample at powers of two and record-breaking nets, not a process peak.
       if (!(row.nets & (row.nets - 1)) || row.largest === item) {
         row.sampledMaxRssBytes = Math.max(row.sampledMaxRssBytes ?? 0, process.memoryUsage.rss());

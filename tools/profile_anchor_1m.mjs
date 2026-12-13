@@ -42,7 +42,8 @@ async function runShard(spec, names, providerId, plain, probeArgs, log) {
     const outcome = await supervise({
       command: process.execPath, args: ["--max-old-space-size=" + spec.heapMiB, worker, JSON.stringify(job), ...probeArgs],
       timeoutMs: spec.timeoutMs, rssMiB: spec.rssMiB, caseTimeoutMs: spec.caseTimeoutMs,
-      onEvent(event) {
+      onEvent(event, processMs) {
+        if (event.event === "phase") event = { ...event, processMs };
         log(event);
         if (event.event === "ready") {
           if (event.provider !== providerId || event.modules !== spec.names.length) throw new Error("Bad inventory");
