@@ -1,6 +1,8 @@
 // Offline, synchronous observations only. The caller owns the module load hook
 // and resets the collector between samples. No graph or phase snapshot escapes.
 import { checkPlacement, instrumentPlacement, placementTimer } from "./anchor_1m_placement.mjs";
+import { checkJoin, instrumentLocalRoute, localRouteProbe, newJoinCounts } from "./anchor_1m_local_route.mjs";
+import { instrumentRouteGeometry } from "./anchor_1m_route_geometry.mjs";
 import { createHash } from "node:crypto";
 import { beginMerge, checkMerge, instrumentMerge } from "./anchor_1m_merge.mjs";
 
@@ -574,6 +576,16 @@ export function instrumentDetails(path, source) {
           __boundary.rebuiltArcs += allEdges.size - __remaining - __forced;
         }`);
       break;
+    case "localOrthogonalRouter.js":
+    case "localRouteCandidates.js":
+    case "routeLaneCandidates.js":
+      instrumentLocalRoute(file, { before, after, replace });
+      break;
+    case "routeCandidateValidation.js":
+    case "routeScoring.js":
+    case "orthogonalRouting.js":
+      instrumentRouteGeometry(file, { before, after, replace });
+      break;
     case "netlist_bus_adapter_placement.js":
       replace("export function placeNetlistBusJoins(graph, options = {}) {", `
 export function placeNetlistBusJoins(...args) { return __details.join(__placeJoins, args); }
@@ -581,17 +593,34 @@ function __placeJoins(graph, options = {}) {`);
       before("if (ordered.length === 0)", "__details.count('candidates', ordered.length);");
       replace("const index = createNodeSpatialIndex(nodes);", "const index = __details.time('candidateIndexMs', () => createNodeSpatialIndex(nodes));");
       before("candidatePositions.set(join.id, position);", "__details.count('selected');");
+      replace("if (incidentEdgeCount + incidentEdges > MAXIMUM_JOIN_REROUTE_EDGES) continue;",
+        "if (incidentEdgeCount + incidentEdges > MAXIMUM_JOIN_REROUTE_EDGES) { __details.count('incidentRejected'); continue; }");
+      before("const candidate = applyPositionedOverrides(", "const __prior = __details.routeCount();");
       replace('if (candidate?.layoutStatus !== "routed") return apply(nodePositions);',
-        'if (candidate?.layoutStatus !== "routed") { __details.count("fallback"); return apply(nodePositions); }');
+        `if (candidate?.layoutStatus !== "routed") {
+          __details.count("fallback");
+          __details.count("discardedCalls", __details.routeCount() - __prior);
+          return apply(nodePositions);
+        }
+        __details.count("adopted");`);
       break;
     case "positionedRouting.js":
       source = source.replaceAll("\r\n", "\n");
+      after("export function applyPositionedOverrides(positionedGraph, options = {}) {", "__details.count('positioned');");
       before("if (rerouteEdgeIds.size >", "__details.count('invalidated', rerouteEdgeIds.size);");
+      replace("if (rerouteEdgeIds.size > (options.maximumRerouteEdges ?? Infinity)) return null;", `
+        if (rerouteEdgeIds.size > (options.maximumRerouteEdges ?? Infinity)) {
+          __details.count("budgetRejected");
+          __details.count("declinedEdges", rerouteEdgeIds.size);
+          return null;
+        }`);
+      replace("if (!rerouteEdgeIds.has(edge.id)) {", "let __edgeId; if (!rerouteEdgeIds.has(__edgeId = edge.id)) {");
+      after("if (!source || !target) {", "__details.count('missingEndpoints');");
       replace("const nodeIndex = createNodeSpatialIndex(nodes);", "const nodeIndex = __details.time('nodeIndexMs', () => createNodeSpatialIndex(nodes));");
       replace("const reservedSegments = new RouteSegmentIndex(", "const reservedSegments = __details.time('reservedIndexMs', () => new RouteSegmentIndex(");
       replace(".flatMap((edge) => getOwnedRouteSegments(edge)));", ".flatMap((edge) => getOwnedRouteSegments(edge))));");
-      replace("const route = selectLocalOrthogonalRoute({", "const route = __details.time('routeMs', () => selectLocalOrthogonalRoute({");
-      replace("reservedSegments\n    });", "reservedSegments\n    }));");
+      replace("const route = selectLocalOrthogonalRoute({", "const __routeOptions = {");
+      replace("reservedSegments\n    });", "reservedSegments\n    }; const route = __details.routeEdge(__edgeId, () => selectLocalOrthogonalRoute(__routeOptions));");
       replace("const edges = placeWireLabelsIncremental(", "const edges = __details.time('labelsMs', () => placeWireLabelsIncremental(");
       replace("...changedNodes]\n  });", "...changedNodes]\n  }));");
       replace("const wireRoutes = updateWireRoutes(", "const wireRoutes = __details.time('wiresMs', () => updateWireRoutes(");
@@ -611,8 +640,10 @@ function __placeJoins(graph, options = {}) {`);
 
 export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } = {}) {
   let data = {}, metadata, joinActive = false;
+  const local = localRouteProbe();
   return {
-    reset() { data = {}; metadata = undefined; joinActive = false; },
+    local,
+    reset() { data = {}; metadata = undefined; joinActive = false; local.reset(); },
     snapshot() { return structuredClone(data); },
     latest(key) { return structuredClone(data[key]?.last ?? data[key]); },
     assertComplete(components) {
@@ -621,6 +652,7 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
       }
       if (data.p2.validatedComponents !== components || data.p4.candidates !== 4 * components || data.join?.calls !== 1 ||
           (data.proper.segments && !data.wires?.nets)) throw new Error("Incomplete 1M layout details");
+      checkJoin(data.join);
     },
     metadata(nodes) {
       // Avoid retaining adapter node records and their source references
@@ -741,7 +773,7 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
       data.p5.peakSlots = Math.max(data.p5.peakSlots ?? 0, peakSlots ?? 0);
     },
     join(fn, args) {
-      const counters = data.join ??= { calls: 0, candidates: 0, selected: 0, invalidated: 0, fallback: 0, unchanged: 0 };
+      const counters = data.join ??= newJoinCounts();
       counters.calls++;
       joinActive = true;
       try {
@@ -751,6 +783,11 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
       } finally { joinActive = false; }
     },
     count(name, value = 1) { if (joinActive) sum(data.join, { [name]: value }); },
+    routeCount() { return data.join?.routeCalls ?? 0; },
+    routeEdge(id, fn) {
+      if (!joinActive) return fn();
+      return local.route(data.join, id, () => this.time("routeMs", fn));
+    },
     time(name, fn) {
       if (!joinActive) return fn();
       const start = performance.now();
