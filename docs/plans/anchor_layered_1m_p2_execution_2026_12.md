@@ -301,3 +301,10 @@ MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases
 - 第二轮用分组输入验证两遍扫层的分量累计依次为 0、1、1、2。向预热后的复验注入带 cause 的异常，只有进入记录，没有返回或成功指纹，原始 stack、cause、模块及阶段均保留。另核对超时半行、P2 主动停止和展开段数、链数不符时未计完成。失败、被信号终止和超时分别留在进程记录中。
 - `p2_g/dc_runs/round2.log` 的 `node --test tests/unit/anchor_1m_{details,graph,profile,supervisor}.test.js` 通过 29/29，`npm test` 通过 4,002 项、macOS 专属跳过 1 项，`npm run test:architecture` 通过 615 模块 / 1,760 依赖。仅离线诊断变化，产品等同 `2b31fec3`。按复测手册执行 `suite.py full` 的四图双模式，各自串行。37 个决策前缀及三组终值相同。[实测](../reports/anchor_layered_1m_p2_execution_2026_12.md#带探针四图)确认三个目标最大分量都通过 P2，mapped、coarse 在展开时分配失败，netcard 在合并时超时，proc 未进入布局。无探针完整成功 0/4。
 - `suite.py sweep retry` 首轮带探针 1,481、无探针 1,480，加时各 17/18，合并后两侧均为 1,484/1,485，旧成功项指纹全同。[慢例表](../reports/anchor_layered_1m_p2_execution_2026_12.md#模块首轮和独立加时)中 BHT proc 在带探针运行的 472.98 s 进入 P4，620 s 时仍未返回。无探针也超时，下一步按 H0 拆分成本。`npm run test:docs` 通过。
+
+### H0　分解 BHT 合并与内存
+
+- 对照 `f823ed88`，验证 BHT proc 在 P2 提速后合并中的索引、复制和归属判断各占多少。记录三阶段合并前后校验、候选、实际合并、连通集、改写、冻结、内存及端口几何与 P4 入口的共享身份。按原 620 s 配额重跑独立进程，上一节点无探针为产品对照。任一已知指纹、交叉、层数、等价关系或归属发生差异时停止检查。
+- 第一轮在原循环统计实际复制和改写。补查双端同时替换只计一条边、连续吞并、不同网、断开端口、末个反向归属。修复计数缺失、负数、非有限值未拒绝的问题，按顺序对候选和等价表分别取摘要。
+- 第二轮修复展开前后分量大小次序颠倒时最大分量选错的问题，恢复端口、链和边访问器的读取次序。交叉检查合并数与实际改写，核对取消、损坏链、失败统计不发布、重置及两个分量的共享身份。
+- `h0_review/dc_runs/` 下 `round2b.log` 的 1M、合并、proper、索引、内存、P4、P5 专项通过 72/72，`npm test` 通过 4,003 项、macOS 专属跳过 1 项，`npm run test:architecture` 通过 615 模块 / 1,760 依赖，`npm run test:docs` 通过。`nine.py run` 9/9，`probe_compare.py` 核对 BHT 三阶段。仅改离线工具。[H0 实测](../reports/anchor_layered_1m_p2_execution_2026_12.md#合并成本和复制量)中 proc 在 P4 超时，coarse、mapped 完整指纹相同。下一节点检验紧凑端口索引。

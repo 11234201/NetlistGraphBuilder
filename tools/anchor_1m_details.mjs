@@ -1,6 +1,7 @@
 // Offline, synchronous observations only. The caller owns the module load hook
 // and resets the collector between samples. No graph or phase snapshot escapes.
 import { createHash } from "node:crypto";
+import { beginMerge, checkMerge, instrumentMerge } from "./anchor_1m_merge.mjs";
 
 const SAMPLE_LIMIT = 8;
 
@@ -18,7 +19,8 @@ function component(data, key, row, increments) {
   }
   sum(phase, { components: 1, ...increments });
   phase.last = row;
-  if (!phase.largest || row.nodes > phase.largest.nodes) phase.largest = row;
+  const size = record => record.originalNodes ?? record.nodes;
+  if (!phase.largest || size(row) > size(phase.largest)) phase.largest = row;
 }
 
 function spans(ids, edges, ranks) {
@@ -546,6 +548,9 @@ export function instrumentDetails(path, source) {
             attempt, model, forward, crossings: score, retained: improves });
         }`);
       break;
+    case "hyperedge_merge.js":
+      instrumentMerge({ before, after, replace });
+      break;
     case "p4_placement.js":
       before("let selected = null;", "const __placement = { nodes: input.nodes.length, directions: [] };");
       replace("const candidate = compactBlocks(context, alignBlocks(context, horizontal, vertical));", `
@@ -616,7 +621,7 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
     snapshot() { return structuredClone(data); },
     latest(key) { return structuredClone(data[key]?.last ?? data[key]); },
     assertComplete(components) {
-      for (const key of ["p2", "proper", "p4", "p5"]) {
+      for (const key of ["p2", "proper", "merge", "p4", "p5"]) {
         if (data[key]?.components !== components) throw new Error("Missing component details for " + key);
       }
       if (data.p2.validatedComponents !== components || data.p4.candidates !== 4 * components || data.join?.calls !== 1 ||
@@ -701,6 +706,13 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
       }
       Object.assign(row, { ordinary, inverted, segments: edges.length });
       component(data, "proper", row, { ordinary, inverted, segments: edges.length, groups: row.groups });
+    },
+    beginMerge() { return beginMerge(onStage); },
+    merged(row, result) {
+      checkMerge(row, result);
+      row.originalNodes = data.proper?.last.nodes ?? row.nodes;
+      const { candidateSha, equivalenceSha, ...counts } = row;
+      component(data, "merge", row, counts);
     },
     placement(row, selected) {
       row.selected = selected;

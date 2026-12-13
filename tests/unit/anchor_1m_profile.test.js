@@ -169,6 +169,17 @@ test("1M progress separates expansion estimates, completed components, packing a
     let sweeps = 0;
     for (const component of [0, 1]) {
       const [layered, expanded, ordered] = milestones.filter(row => row.component === component);
+      const sharedAt = phase => phases.find(row => row.component === component
+        && row.phase === phase && row.state === "enter").shared;
+      const original = sharedAt("preparePortGeometry");
+      assert.equal(original.nodes, original.samples);
+      assert.equal(original.ports, original.sampledPorts);
+      assert.ok(original.arrays.includes("nodes"));
+      for (const phase of ["prepareSelfLoops", "placeNodes"]) {
+        const shared = sharedAt(phase);
+        assert.deepEqual(shared.arrays, ["edges", "layers", "chains", "logicalEdges", "mergeEquivalences"]);
+        assert.equal(shared.nodes + shared.ports + shared.portArrays, 0);
+      }
       assert.ok(Number.isSafeInteger(ordered.sweeps) && ordered.sweeps > 0);
       assert.ok(Number.isSafeInteger(ordered.crossings) && ordered.crossings >= 0);
       sweeps += ordered.sweeps;

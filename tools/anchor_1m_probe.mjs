@@ -2,11 +2,12 @@
 import { createHash } from "node:crypto";
 import * as probe from "./anchor_layout_probe.mjs";
 import { createDetails, instrumentDetails } from "./anchor_1m_details.mjs";
+import { markMerge, sharedMerge } from "./anchor_1m_merge.mjs";
 
 const hash = () => createHash("sha256");
 const extra = new Set(["componentInputs", "componentView", "connectedComponents", "splitImplicitEndpoints", "materializeMeasuredGraph",
   "createMeasuredNativePorts", "validateP0", "validateP1"]);
-const detailKeys = { assignLayers: "p2", buildProperGraph: "proper", placeNodes: "p4",
+const detailKeys = { assignLayers: "p2", buildProperGraph: "proper", mergeHyperedgeDummies: "merge", placeNodes: "p4",
   routeEdges: "p5", placeNetlistBusJoins: "join", buildWireRoutes: "wires" };
 
 export function memorySample() {
@@ -38,7 +39,7 @@ export function installMillionProbe(emit) {
     if (name === "orderAnchorLayers") progress = { ...progress, completed: stats.sweeps - sweepStart };
     phase("sample", name, { progress, elapsedMs: performance.now() - start });
   } });
-  let stats, choices, ordinals, component, counts, current, previous, start, largest, sweepStart, sampleStage;
+  let stats, choices, ordinals, component, counts, current, previous, start, largest, sweepStart, sampleStage, merge;
   function reset() {
     stats = probe.reset();
     details.reset();
@@ -46,6 +47,7 @@ export function installMillionProbe(emit) {
     component = -1;
     largest = {};
     current = previous = null;
+    merge = null;
     counts = { scans: 0, selections: 0, updates: 0, comparisons: 0, repairs: 0, builds: 0, peak: 0, initialScan: 0 };
   }
   reset();
@@ -108,7 +110,11 @@ export function installMillionProbe(emit) {
       sampleStage = component < 2 || large({ nodes: input?.nodes?.length, edges: input?.edges?.length });
       if (name === "orientGraph") choices = { count: 0, hash: hash() };
       if (name === "orderAnchorLayers") sweepStart = stats.sweeps;
-      phase("enter", name, { nodes: input?.nodes?.length, edges: input?.edges?.length });
+      if (name === "mergeHyperedgeDummies") merge = null;
+      const shared = merge && ["preparePortGeometry", "prepareSelfLoops", "placeNodes"].includes(name)
+        ? sharedMerge(merge, input) : undefined;
+      if (name === "placeNodes") merge = null;
+      phase("enter", name, { nodes: input?.nodes?.length, edges: input?.edges?.length, shared });
       start = performance.now();
     },
     leave(name, result, [input]) {
@@ -137,7 +143,10 @@ export function installMillionProbe(emit) {
         data.sweeps = stats.sweeps - sweepStart;
         data.crossings = result.phaseData.crossings;
       }
-      if (name === "mergeHyperedgeDummies") data.merged = result.phaseData.mergedDummyCount;
+      if (name === "mergeHyperedgeDummies") {
+        data.merged = result.phaseData.mergedDummyCount;
+        merge = markMerge(result);
+      }
       if (detailKeys[name]) data.details = details.latest(detailKeys[name]);
       if (component === 0 && !stats.calls.packComponents) largest[name] = ms;
       phase("leave", name, data);
