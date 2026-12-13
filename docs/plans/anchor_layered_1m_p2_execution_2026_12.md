@@ -284,3 +284,12 @@ MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases
 - `p2_3a_review/dc_runs/review2.log` 聚焦 51/51，`npm test` 通过 3,992 项，macOS 专属跳过 1 项，`npm run test:architecture` 通过 615 模块 / 1,759 依赖。相同运行时的 `p2_3a/dc_runs/` 确定性与夹具 5/5，`npm run benchmark` 布局中位 292.7 / 1,498 / 4,412.7 ms，均 routed、零违规。
 - `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 通过 47/47 和 282/282，`native-layered`，全图，单项 45,000 ms，零硬违规、无回退。47 图各四组指纹与上轮一致。Windows 用 `npm run release:windows -- -SkipTests -PackageSuffix p2-3a-kdqh` 单独打包，测试在 Linux 完成。启动冒烟、ELK 许可及 ZIP 资源通过，包 SHA-256 为 `56b8a8cb656709d51b4642af879a46e80c3d66e8c9ea48419e5a5350057c3a74`。
 - `npm run test:docs` 通过。[紧树五对复测](../reports/anchor_layered_1m_p2_execution_2026_12.md#紧树的五对独立复测)在三张大分量上均有收益。保留该实现，下一节点核对观察开关和证据裁剪。
+
+### P2-3b　未观察时省去中间证据
+
+- 以 `82262329` 为准，检验只在 `observe === false` 时省去证据数组、外部 ID 回填和 P2 递归冻结能否降低收尾时间与内存。对照默认调用、显式关闭和相位观察的秩、层、分量、进度、终止、错误与最终几何，保留原预算及末次割检查。首处分歧即停止。
+- 第一轮修复下游展开时冻结 P2 输入节点的问题。创建节点时直接浅冻新记录，单列节点创建成本。探针校对七组数组、条目数、加权跨度、预算和终止，补测缺少初始秩及篡改跨度时拒绝记录。聚焦 56/56。
+- 第二轮补测直接传入可变和浅冻结的 P1 副本。只对 P1 原相位复用其不可变子记录，单独回放的副本先隔离，修改原端口和边 lineage 不影响展开图。把 P2 校验通过数与求解器完成数分开，多分量耗时不再计入最后一例。补查最后一步恰好最优和仍剩负割、进度一致、完整证据序列化顺序、取消及外部 ID 诊断。
+- `p2_3b_final/dc_runs/round2.log` 在 P2、统计专项外加 P1、堆、换基树、紧树和观察测试，71/71。随机差分 4,096 例和 83 个采样点一致。`npm test` 通过 3,998 项，macOS 专属跳过 1 项，`npm run test:architecture` 通过 615 模块 / 1,760 依赖。确定性与夹具 5/5，`npm run benchmark` 布局中位 274 / 1,362.9 / 4,249.2 ms，均 routed、零违规。
+- `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 通过 47/47 和 282/282，`native-layered`，全图，单项 45,000 ms，零硬违规、无回退。47 图各四组指纹与上轮一致。Windows 用 `npm run release:windows -- -SkipTests -PackageSuffix p2-3b-kdqh` 单独打包，测试在 Linux 完成。启动冒烟、ELK 许可及 ZIP 资源通过，包 SHA-256 为 `d39aded9f623efe983bece76f11cda795a54e79bcb2c5cf0c18b8349139a8891`。
+- `npm run test:docs` 通过。[分项比较](../reports/anchor_layered_1m_p2_execution_2026_12.md#隔离求解器比较)显示三个大分量返回时堆采样均下降，未见一致的峰值 RSS 或耗时下降。保留证据裁剪，进入 P2-G 验证产品入口。

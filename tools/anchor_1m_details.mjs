@@ -287,11 +287,14 @@ export function instrumentDetails(path, source) {
           leavingScans: 0, enteringScans: 0, equivalentScans: 0, adjacencyVisits: 0, extraHeadChecks: 0,
           adjacencySearches: 0, sequentialSearches: 0, adjacencyMs: 0, sequentialMs: 0,
           indexBuilds: 0, indexBytes: 0, indexReads: 0, indexMs: 0,
-          rankWrites: 0,
+          rankWrites: 0, pivotEvidenceMs: 0,
           treeUpdates: 0, treeResets: 0, treeNeighborReads: 0, treeReductions: 0, markedNodes: 0, markMs: 0,
           fallbacks: 0, fallbackMs: 0, probeMs: 0, leavingMs: 0, enteringMs: 0, shiftMs: 0, rebuildMs: 0 };
         const __trace = __details.pivots(__rank);
         let __start;`);
+      after("const observed = observe !== false;", "__rank.observed = Number(observed); __start = performance.now();");
+      after("const initial = observed ? [...ranks].map(([nodeId, rank]) => ({ nodeId, rank })) : undefined;",
+        "__rank.initialEvidenceMs = observed ? performance.now() - __start : 0;");
       replace("function growTightTree(ids, edges, ranks, signal, coreLength) {", `
         function growTightTree(ids, edges, ranks, signal, coreLength, __rank) {
           let __selectionReads = 0, __boundaryReads = 0, __expectedWrites = 0;
@@ -380,7 +383,7 @@ export function instrumentDetails(path, source) {
       after("const iterationLimit = options.thoroughness * 4 * Math.floor(Math.sqrt(ids.length));",
         "__rank.iterationLimit = iterationLimit;");
       before("let leaving;", `
-        __details.rankProgress(__rank, "pivot", pivots.length, tree.size, __trace);
+        __details.rankProgress(__rank, "pivot", pivotCount, tree.size, __trace);
         __start = performance.now();`);
       before("if (state.cutValue(edge) < NEGATIVE_CUT_TOLERANCE)", "__rank.leavingScans++;");
       before("if (!leaving) break;", "__rank.leavingMs += performance.now() - __start;");
@@ -452,7 +455,9 @@ export function instrumentDetails(path, source) {
         "for (const id of side.ids) { __rank.rankWrites++; ranks.set(id, ranks.get(id) + delta); }");
       replace("if (state.inHead(id, leaving)) ranks.set(id, ranks.get(id) + minimum);",
         "if (state.inHead(id, leaving)) { __rank.rankWrites++; ranks.set(id, ranks.get(id) + minimum); }");
-      before("pivots.push({ leaveEdgeId:", "__rank.shiftMs += performance.now() - __start;");
+      before("pivotCount++;", "__rank.shiftMs += performance.now() - __start;");
+      before("pivots.push({ leaveEdgeId:", "__start = performance.now();");
+      after("cutValue: state.cutValue(leaving), shift: minimum });", "__rank.pivotEvidenceMs += performance.now() - __start;");
       before("state.rebuild(leaving, entering);", "__start = performance.now();");
       after("state.rebuild(leaving, entering);", `
         const __updateMs = performance.now() - __start;
@@ -469,15 +474,43 @@ export function instrumentDetails(path, source) {
         }
         __trace.after(state, minimum, __rank.rankWrites - __previousWrites);`);
       before("const balancingOrder = [...reduced.ids];", `
-        __details.rankProgress(__rank, "finished", pivots.length, tree.size, __trace);`);
+        __details.rankProgress(__rank, "finished", pivotCount, tree.size, __trace);
+        __start = performance.now();`);
       before("const balancing = options.balanceLayers", `
+        __rank.restoreMs = performance.now() - __start;
         __rank.postPivot = __details.spans(__rank, ids, edges, ranks);
         __start = performance.now();`);
       before("const objectiveWeightedSpan = edges.reduce", `
         __rank.balanceMs = performance.now() - __start;
-        __rank.balanced = __details.spans(__rank, ids, edges, ranks);`);
-      replace("return { ranks, evidence: { nodeIds: ids,", "return { ranks, __rank, evidence: { nodeIds: ids,");
-      after("const evidence=result.evidence;", "__details.ranks(ids, indexedEdges, result.__rank, evidence);");
+        __rank.balanced = __details.spans(__rank, ids, edges, ranks);
+        __start = performance.now();`);
+      before("const cutValues = observed ? [] : undefined;", `
+        __rank.objectiveMs = performance.now() - __start;
+        __start = performance.now();`);
+      before("const optimal = negativeCutCount === 0;", `
+        __rank.finalCutsMs = performance.now() - __start;
+        __start = performance.now();`);
+      replace("return { ranks, evidence };", `
+        __rank.summaryMs = performance.now() - __start;
+        return { ranks, evidence, __rank };`);
+      before("const ranks = new Map([...result.ranks]", "const __rankStart = performance.now();");
+      after("const evidence = result.evidence;", `
+        result.__rank.externalRanksMs = performance.now() - __rankStart;
+        const __convert = performance.now();`);
+      before("return { ranks, evidence: converted };", `
+        result.__rank.externalEvidenceMs = observe === false ? 0 : performance.now() - __convert;
+        __details.ranks(ids, indexedEdges, result.__rank, converted);`);
+      break;
+    case "p2_layering.js":
+      before("const nodes = input.nodes.map", "const __nodes = performance.now();");
+      before("let layerCount = 0;", "const __nodeRecordsMs = performance.now() - __nodes;");
+      before("validateP2(result);", "const __validate = performance.now();");
+      replace("return observe === false ? result : freezeRecord(result);", `
+        const __freeze = performance.now();
+        const __output = observe === false ? result : freezeRecord(result);
+        if (components.length) __details.layered(components.length, __nodeRecordsMs, __freeze - __validate,
+          observe === false ? 0 : performance.now() - __freeze);
+        return __output;`);
       break;
     case "proper_graph.js":
       before("const makeDummy =", "const __expansion = __details.expansion(input, nodeById, portById, invertedPorts);");
@@ -554,7 +587,7 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
       for (const key of ["p2", "proper", "p4", "p5"]) {
         if (data[key]?.components !== components) throw new Error("Missing component details for " + key);
       }
-      if (data.p4.candidates !== 4 * components || data.join?.calls !== 1 ||
+      if (data.p2.validatedComponents !== components || data.p4.candidates !== 4 * components || data.join?.calls !== 1 ||
           (data.proper.segments && !data.wires?.nets)) throw new Error("Incomplete 1M layout details");
     },
     metadata(nodes) {
@@ -591,6 +624,18 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
       row.dag = dagEvidence(ids, edges, metadata);
       row.probeMs += performance.now() - start;
       const { pivotCount, iterationLimit, zeroShiftCount, negativeCutCount, termination } = evidence;
+      const arrays = ["nodeIds", "initialRanks", "treeEdges", "cutValues", "pivots", "peeledNodeIds", "balancing"];
+      if (row.observed !== 0 && row.observed !== 1 ||
+          row.iterationLimit !== iterationLimit || row.balanced.weightedSpan !== evidence.objectiveWeightedSpan ||
+          !Number.isSafeInteger(negativeCutCount) || negativeCutCount < 0 || negativeCutCount >= row.coreNodes ||
+          evidence.optimal !== (negativeCutCount === 0) || termination !== (evidence.optimal ? "optimal" : "iteration-limit") ||
+          arrays.some(key => row.observed ? !Array.isArray(evidence[key]) : Object.hasOwn(evidence, key)) ||
+          (row.observed && (evidence.nodeIds.length !== row.nodes || evidence.initialRanks.length !== row.coreNodes ||
+            evidence.treeEdges.length !== row.coreNodes - 1 || evidence.cutValues.length !== row.coreNodes - 1 ||
+            evidence.peeledNodeIds.length !== row.nodes - row.coreNodes || evidence.pivots.length !== pivotCount))) {
+        throw new Error("Incomplete P2 observation");
+      }
+      row.evidenceEntries = row.observed ? arrays.reduce((n, key) => n + evidence[key].length, 0) : 0;
       const { initialCore, dag, postPivot, balanced, distribution, decisionSha, componentIndex,
         indexPeakRssKiB, tightBoundaryPeak, tightSlotsPeak, ...counts } = row;
       if (!decisionSha || distribution?.zero.count !== zeroShiftCount ||
@@ -605,6 +650,11 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
       if (indexPeakRssKiB !== undefined) {
         data.p2.indexPeakRssKiB = Math.max(data.p2.indexPeakRssKiB ?? 0, indexPeakRssKiB);
       }
+    },
+    layered(componentCount, nodeRecordsMs, validationMs, freezeMs) {
+      const timings = { nodeRecordsMs, validationMs, freezeMs };
+      sum(data.p2, { ...timings, validatedComponents: componentCount });
+      if (componentCount === 1) Object.assign(data.p2.last, timings);
     },
     proper(row, nodes, edges) {
       let ordinary = 0, inverted = 0;

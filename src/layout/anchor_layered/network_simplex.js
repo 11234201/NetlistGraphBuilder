@@ -463,11 +463,11 @@ function shiftRanks(state, leaving, ranks, ids, minimum, translate) {
   }
 }
 
-function balance(ids, edges, ranks, previousProfile) {
+function balance(ids, edges, ranks, previousProfile, observed) {
   const incident = adjacency(ids, edges), count = [];
   for (const rank of ranks.values()) count[rank] = (count[rank] ?? 0) + 1;
   for (let i = 0; i < count.length; i++) count[i] = (count[i] ?? 0) + (previousProfile[i] ?? 0);
-  const shifts = [];
+  const shifts = observed ? [] : undefined;
   for (const id of ids) {
     const incoming = incident[id].filter((edge) => edge.targetNodeId === id);
     const outgoing = incident[id].filter((edge) => edge.sourceNodeId === id);
@@ -480,22 +480,24 @@ function balance(ids, edges, ranks, previousProfile) {
     const from = ranks.get(id);
     let to = from;
     for (let rank = lower; rank <= upper; rank++) if (count[rank] < count[to]) to = rank;
-    if (to !== from) { count[from]--; count[to]++; ranks.set(id, to); shifts.push({ nodeId: id, from, to }); }
+    if (to !== from) { count[from]--; count[to]++; ranks.set(id, to); shifts?.push({ nodeId: id, from, to }); }
   }
   return shifts;
 }
 
 // Independent tight-tree simplex formulation, following the pinned ELK objective and
 // first-negative / first-minimum policies. Cut values use subtree divergence sums.
-function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile = [], { signal } = {}) {
+function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile = [], { signal, observe } = {}) {
   const ids = [...nodeIds].sort(compareIds), edges = [...componentEdges].sort((a, b) => compareIds(a.id, b.id));
   checkCancelled(signal);
   const reduced = peelSubtrees(ids, edges);
   const { ranks, coreLength } = initialRanks(reduced.ids, reduced.edges, ids.length);
-  const initial = [...ranks].map(([nodeId, rank]) => ({ nodeId, rank }));
+  const observed = observe !== false;
+  const initial = observed ? [...ranks].map(([nodeId, rank]) => ({ nodeId, rank })) : undefined;
   const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal, coreLength);
   const iterationLimit = options.thoroughness * 4 * Math.floor(Math.sqrt(ids.length));
-  const pivots = [];
+  const pivots = observed ? [] : undefined;
+  let pivotCount = 0, zeroShiftCount = 0;
   const { baseDivergence, exact } = initialDivergence(reduced.ids, reduced.edges);
   const state = createTreeState(reduced.ids, baseDivergence, tree, edges, exact);
   const translate = state.incremental && canTranslateRanks(coreLength + reduced.peeledLength, iterationLimit);
@@ -509,7 +511,7 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
     if (!leaving) break;
     // Like the pinned upstream bounded loop, retain the feasible tight-tree
     // solution at the budget. Do not claim optimality while negative cuts remain.
-    if (pivots.length >= iterationLimit) break;
+    if (pivotCount >= iterationLimit) break;
     state.markCut(leaving);
     // The incremental tree already requires 2 * original edge count to
     // fit with a signed sentinel. Both endpoint offsets and IDs fit here.
@@ -517,8 +519,12 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
     const { entering, minimum } = findEntering(state, leaving, ranks, edges, reduced.edges, index);
     if (!entering) throw new PhaseError('p2', 'negative-cut-without-entering-edge', [leaving.id]);
     shiftRanks(state, leaving, ranks, reduced.ids, minimum, translate);
-    pivots.push({ leaveEdgeId: leaving.id, enterEdgeId: entering.id,
-      cutValue: state.cutValue(leaving), shift: minimum });
+    pivotCount++;
+    if (minimum === 0) zeroShiftCount++;
+    if (pivots) {
+      pivots.push({ leaveEdgeId: leaving.id, enterEdgeId: entering.id,
+        cutValue: state.cutValue(leaving), shift: minimum });
+    }
     tree.delete(leaving.id); tree.set(entering.id, entering);
     state.rebuild(leaving, entering);
   }
@@ -530,21 +536,29 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
   let minimumRank = Infinity;
   for (const rank of ranks.values()) minimumRank = Math.min(minimumRank, rank);
   for (const [id, rank] of ranks) ranks.set(id, rank - minimumRank);
-  const balancing = options.balanceLayers ? balance(balancingOrder, edges, ranks, previousProfile) : [];
+  const balancing = options.balanceLayers ? balance(balancingOrder, edges, ranks, previousProfile, observed) : [];
   const objectiveWeightedSpan = edges.reduce((sum, edge) => sum + edge.weight
     * (ranks.get(edge.targetNodeId) - ranks.get(edge.sourceNodeId)), 0);
-  const cutValues = [...tree.values()].map(edge => ({ edgeId: edge.id, cutValue: state.cutValue(edge) }));
-  const negativeCutCount = cutValues.filter(entry => entry.cutValue < NEGATIVE_CUT_TOLERANCE).length;
-  return { ranks, evidence: { nodeIds: ids, initialRanks: initial, objectiveWeightedSpan, iterationLimit,
-    optimal:negativeCutCount===0,termination:negativeCutCount===0?'optimal':'iteration-limit',
-    pivotCount:pivots.length,zeroShiftCount:pivots.filter((pivot)=>pivot.shift===0).length,negativeCutCount,
-    treeEdges: [...tree.keys()], cutValues,
-    pivots, peeledNodeIds: reduced.peeled.map((item) => item.nodeId), balancing } };
+  // The last permitted exchange may remove the final negative cut.
+  // Always inspect the resulting tree, including on the unobserved path.
+  const cutValues = observed ? [] : undefined;
+  let negativeCutCount = 0;
+  for (const edge of tree.values()) {
+    const cutValue = state.cutValue(edge);
+    if (cutValue < NEGATIVE_CUT_TOLERANCE) negativeCutCount++;
+    cutValues?.push({ edgeId: edge.id, cutValue });
+  }
+  const optimal = negativeCutCount === 0;
+  const summary = { objectiveWeightedSpan, iterationLimit, optimal, termination: optimal ? 'optimal' : 'iteration-limit',
+    pivotCount, zeroShiftCount, negativeCutCount };
+  const evidence = observed ? { nodeIds: ids, initialRanks: initial, ...summary, treeEdges: [...tree.keys()],
+    cutValues, pivots, peeledNodeIds: reduced.peeled.map((item) => item.nodeId), balancing } : summary;
+  return { ranks, evidence };
 }
 
 // Canonical ordering is established before interning. Integer identities only
 // replace repeated hashing of external IDs; all simplex choices remain intact.
-export function optimizeRanks(nodeIds, componentEdges, options, previousProfile = [], { signal } = {}) {
+export function optimizeRanks(nodeIds, componentEdges, options, previousProfile = [], { signal, observe } = {}) {
   checkCancelled(signal);
   const ids=[...nodeIds].sort(compareIds);
   const edges=[...componentEdges].sort((a,b)=>compareIds(a.id,b.id));
@@ -553,7 +567,7 @@ export function optimizeRanks(nodeIds, componentEdges, options, previousProfile 
     sourceNodeId:nodeIndex.get(edge.sourceNodeId),targetNodeId:nodeIndex.get(edge.targetNodeId)}));
   let result;
   try {
-    result=optimizeIndexedRanks(ids.map((_,index)=>index),indexedEdges,options,previousProfile,{signal});
+    result=optimizeIndexedRanks(ids.map((_,index)=>index),indexedEdges,options,previousProfile,{signal,observe});
   } catch(error) {
     if(error instanceof PhaseError && error.diagnostic.entityIds.length) {
       throw new PhaseError(error.diagnostic.phase,error.diagnostic.invariant,
@@ -561,8 +575,9 @@ export function optimizeRanks(nodeIds, componentEdges, options, previousProfile 
     }
     throw error;
   }
-  const evidence=result.evidence;
-  return {ranks:new Map([...result.ranks].map(([index,rank])=>[ids[index],rank])),evidence:{...evidence,
+  const ranks = new Map([...result.ranks].map(([index, rank]) => [ids[index], rank]));
+  const evidence = result.evidence;
+  const converted = observe === false ? evidence : { ...evidence,
     nodeIds:evidence.nodeIds.map((index)=>ids[index]),
     initialRanks:evidence.initialRanks.map((entry)=>({...entry,nodeId:ids[entry.nodeId]})),
     treeEdges:evidence.treeEdges.map((index)=>edges[index].id),
@@ -570,5 +585,6 @@ export function optimizeRanks(nodeIds, componentEdges, options, previousProfile 
     pivots:evidence.pivots.map((entry)=>({...entry,leaveEdgeId:edges[entry.leaveEdgeId].id,
       enterEdgeId:edges[entry.enterEdgeId].id})),
     peeledNodeIds:evidence.peeledNodeIds.map((index)=>ids[index]),
-    balancing:evidence.balancing.map((entry)=>({...entry,nodeId:ids[entry.nodeId]}))}};
+    balancing:evidence.balancing.map((entry)=>({...entry,nodeId:ids[entry.nodeId]})) };
+  return { ranks, evidence: converted };
 }

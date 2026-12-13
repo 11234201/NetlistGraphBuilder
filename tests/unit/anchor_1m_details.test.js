@@ -76,8 +76,13 @@ async function exercise(enabled) {
       sourcePortId: "aW", targetPortId, minimumLength: 3 + 2 * i }))
   };
   const expanded = buildProperGraph(assignLayers(orientGraph(createCanonicalGraph(input))));
-  const output = createHash("sha256").update(JSON.stringify([result, evidence, split, wires, joined, fallback, expanded])).digest("hex");
-  console.log(JSON.stringify({ output, chain, extra, item, join, failedJoin, progress, expansion: details.snapshot(),
+  const expansion = details.snapshot();
+  details.reset();
+  const disconnected = { ...input, nodes: [...input.nodes, { id: "x", width: 10, height: 10, ports: [] }] };
+  const compact = assignLayers(orientGraph(createCanonicalGraph(disconnected)), { observe: false });
+  const output = createHash("sha256").update(JSON.stringify(
+    [result, evidence, split, wires, joined, fallback, expanded, compact])).digest("hex");
+  console.log(JSON.stringify({ output, chain, extra, item, join, failedJoin, progress, expansion, multi: details.snapshot(),
     same: fallback === overBudget, status: result.layoutStatus }));
 }
 
@@ -89,7 +94,7 @@ function run(enabled) {
 }
 
 test("1M details preserve product, weighted simplex, split, ownership and Join outputs", () => {
-  const { output, chain, extra, item, join, failedJoin, expansion, same, status, progress } = run(true);
+  const { output, chain, extra, item, join, failedJoin, expansion, multi, same, status, progress } = run(true);
   const pivot = progress.find(x => x.step === "pivot" && x.completed === 1 && x.nodes === 4);
   assert.equal(pivot.enteringScans, 4);
   assert.equal(pivot.treeEdges, 3);
@@ -103,6 +108,24 @@ test("1M details preserve product, weighted simplex, split, ownership and Join o
   assert.equal(chain.p2.last.extensions, 0);
   assert.equal(chain.p2.last.dag.layers, 50);
   assert.equal(chain.p2.last.balanced.weightedSpan, 49);
+  assert.equal(chain.p2.last.observed, 0);
+  assert.equal(chain.p2.validatedComponents, 1);
+  assert.equal(extra.p2.validatedComponents, undefined);
+  assert.equal(chain.p2.evidenceEntries, 0);
+  assert.equal(expansion.p2.last.observed, 1);
+  assert.equal(extra.p2.evidenceEntries, 4 + 4 + 3 + 3 + 1);
+  for (const key of ["initialEvidenceMs", "pivotEvidenceMs", "externalEvidenceMs", "freezeMs"]) {
+    assert.equal(chain.p2.last[key], 0);
+    assert.ok(expansion.p2.last[key] >= 0);
+  }
+  for (const key of ["summaryMs", "objectiveMs", "finalCutsMs", "externalRanksMs", "nodeRecordsMs", "validationMs"]) {
+    assert.ok(chain.p2.last[key] >= 0 && expansion.p2.last[key] >= 0, key);
+  }
+  assert.equal(multi.p2.components, 2);
+  assert.equal(multi.p2.validatedComponents, 2);
+  assert.equal(multi.p2.evidenceEntries, 0);
+  assert.ok(multi.p2.validationMs >= 0);
+  assert.equal(multi.p2.last.validationMs, undefined);
   assert.equal(chain.proper.ordinary, 0);
   assert.equal(chain.p4.candidates, 4);
   assert.ok(chain.p4.last.directions.every(x => x.alignMs >= 0 && x.compactMs >= 0));
@@ -160,12 +183,18 @@ async function exercisePivots() {
     if (url.endsWith("?probe-missing")) return { ...module, source: source.replace("__rank.indexReads++;", "") };
     if (url.endsWith("?probe-incomplete")) return { ...module, source: source.replace("__rank.seedReads++;", "") };
     if (url.endsWith("?probe-dfs")) return { ...module, source: source.replace("__rank.dfsVisits++;", "") };
+    if (url.endsWith("?probe-short")) return { ...module, source: source.replace(
+      "__details.ranks(", "converted.initialRanks.pop(); __details.ranks(") };
+    if (url.endsWith("?probe-summary")) return { ...module, source: source.replace(
+      "__details.ranks(", "converted.objectiveWeightedSpan++; __details.ranks(") };
     return { ...module, source };
   } });
   const probed = await import(path + "?probe");
   const missing = await import(path + "?probe-missing");
   const incomplete = await import(path + "?probe-incomplete");
   const noDfs = await import(path + "?probe-dfs");
+  const short = await import(path + "?probe-short");
+  const wrong = await import(path + "?probe-summary");
   hooks.deregister();
 
   // a alone moves +2 to c, reaching b. Then a,b,c move -2 to d.
@@ -193,6 +222,15 @@ async function exercisePivots() {
   assert.ok(tight.tightShiftMs >= 0 && tight.selectMs >= 0 && tight.growthMs >= 0);
   details.reset();
   assert.throws(() => incomplete.optimizeRanks(...args), /Incomplete tight-tree work/);
+  details.reset();
+  assert.throws(() => short.optimizeRanks(...args), /Incomplete P2 observation/);
+  details.reset();
+  assert.throws(() => wrong.optimizeRanks(...args, [], { observe: false }), /Incomplete P2 observation/);
+  details.reset();
+  const compact = [...args, [], { observe: false }];
+  assert.deepEqual(probed.optimizeRanks(...compact), plain.optimizeRanks(...compact));
+  assert.equal(details.latest("p2").decisionSha, tight.decisionSha);
+  assert.equal(details.latest("p2").evidenceEntries, 0);
   details.reset();
   const wide = [[..."abc"], [
     { id: "ab", sourceNodeId: "a", targetNodeId: "b", minimumLength: 2 ** 52, weight: 1 },

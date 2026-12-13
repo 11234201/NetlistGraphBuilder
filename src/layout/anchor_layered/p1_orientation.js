@@ -141,6 +141,14 @@ function buildIncidence(ids, edges) {
   return { offsets, incident, source, target, weights, incoming, outgoing };
 }
 
+// P2 can share the immutable children of a P1 snapshot. A shallowly
+// frozen copy supplied by a standalone caller does not have this identity.
+const orientations = new WeakSet();
+
+export function isOrientationSnapshot(graph) {
+  return orientations.has(graph);
+}
+
 // Behavioral source: ELK p1cycles/GreedyCycleBreaker at pinned 28e5173.
 // Adaptation: canonical ID ties replace incidental FIFO/RNG ties. Weighted degree
 // counts parallel logical edges, including branches sharing a physical source port.
@@ -149,7 +157,9 @@ export function orientGraph(input, { signal } = {}) {
   checkCancelled(signal);
   const output = orientPending(input, signal);
   validateP1(output);
-  return freezeRecord(output);
+  freezeRecord(output);
+  orientations.add(output);
+  return output;
 }
 
 // Keep the incidence arrays local to the search. Independent P1 validation
