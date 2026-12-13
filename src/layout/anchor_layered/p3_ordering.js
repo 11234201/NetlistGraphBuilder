@@ -42,19 +42,22 @@ function prepareSweep(context, forward) {
   const ranks = new Float64Array(portIndices.size);
   const portsFor = (id) => states.get(id).rankPorts;
   const assign = (index, position) => { ranks[index] = position; };
-  return { states, ranks, rank: (ids, model) => distributePortRanks(ids, forward, model, portsFor, assign) };
+  return { states, ranks, order: [], rank: (ids, model) => distributePortRanks(ids, forward, model, portsFor, assign) };
 }
 
 function sortFreeLayer(layers, index, forward, first, model, sweep, random, constraints, groupContext, layoutUnits, chains) {
-  const ids = layers[index], { states, ranks } = sweep;
+  const ids = layers[index], { states, ranks, order } = sweep;
   sweep.rank(layers[index + (forward ? -1 : 1)], model);
   // Reset the whole layer before following any local dependencies. Undefined
   // means not visited yet, null means visited without any ranked neighbors.
-  const order = ids.map((id) => {
-    const state = states.get(id);
+  // Only IDs escape this synchronous sort. Refill the scratch list in
+  // current layer order so stable ties never depend on the previous layer.
+  order.length = ids.length;
+  for (let i = 0; i < ids.length; i++) {
+    const state = states.get(ids[i]);
     state.value = undefined;
-    return state;
-  });
+    order[i] = state;
+  }
   const calculate = (state) => {
     if (state.value !== undefined) return;
     if (state.visiting) throw new PhaseError('p3', 'in-layer-cycle', [state.id]);
@@ -118,9 +121,13 @@ export function orderLayers(input, { signal, observe = true, orderingDigest, gro
     }
   }
   let current = input.layers.map((layer) => [...layer.nodeIds]);
-  current = current.map((ids, index) => applyOrderChains(resolveOrderConstraints(ids,
-    new Map(ids.map((id, position) => [id, { sum: position, degree: 1, value: position }])), constraints),
-    chainsByLayer.get(index)));
+  if (constraints.length || chainsByLayer.size) {
+    current = current.map((ids, index) => {
+      const ordered = constraints.length ? resolveOrderConstraints(ids,
+        new Map(ids.map((id, position) => [id, { sum: position, degree: 1, value: position }])), constraints) : ids;
+      return applyOrderChains(ordered, chainsByLayer.get(index));
+    });
+  }
   let best = copyLayers(current), bestScore = scoreLayers(current);
   const events = [];
   if (current.length > 1) for (let attempt = 0; attempt < input.options.thoroughness; attempt++) {
@@ -132,9 +139,11 @@ export function orderLayers(input, { signal, observe = true, orderingDigest, gro
     current[firstIndex].sort((a, b) => values.get(a) - values.get(b) || compareIds(a, b));
     if(groupContext)current[firstIndex]=(layoutUnits?cohereLayoutUnits:cohereBandIds)(current[firstIndex],
       new Map([...values].map(([id,value])=>[id,{value,degree:1}])),groupContext.bandsByRank.get(firstIndex)??[]);
-    current[firstIndex] = applyOrderChains(resolveOrderConstraints(current[firstIndex],
-      new Map([...values].map(([id, value]) => [id, { sum: value, degree: 1, value }])), constraints),
-      chainsByLayer.get(firstIndex));
+    if (constraints.length) {
+      current[firstIndex] = resolveOrderConstraints(current[firstIndex],
+        new Map([...values].map(([id, value]) => [id, { sum: value, degree: 1, value }])), constraints);
+    }
+    current[firstIndex] = applyOrderChains(current[firstIndex], chainsByLayer.get(firstIndex));
     let retained = null, retainedScore = Infinity;
     let first = true;
     // Only strictly decreasing complete sweeps continue: integer crossing score supplies a termination proof.

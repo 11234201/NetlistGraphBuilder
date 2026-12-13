@@ -117,7 +117,8 @@ function initialDivergence(ids, edges) {
 
 function createTreeState(ids, baseDivergence, tree, edgeCount) {
   const capacity = ids.at(-1) + 1;
-  const incident = Array.from({ length: capacity }, () => []);
+  const incident = [];
+  for (const id of ids) incident[id] = [];
   const connect = (edge) => {
     incident[edge.sourceNodeId].push(edge);
     incident[edge.targetNodeId].push(edge);
@@ -127,7 +128,7 @@ function createTreeState(ids, baseDivergence, tree, edgeCount) {
   const index = new Int32Array(capacity), size = new Int32Array(capacity);
   const initial = new Float64Array(capacity), divergence = new Float64Array(capacity);
   for (const [id, value] of baseDivergence) initial[id] = value;
-  const childByEdge = new Int32Array(edgeCount), cuts = new Map();
+  const childByEdge = new Int32Array(edgeCount);
   const stack = [], order = [];
   function rebuild(leaving, entering) {
     if (leaving) {
@@ -135,7 +136,6 @@ function createTreeState(ids, baseDivergence, tree, edgeCount) {
         incident[id].splice(incident[id].indexOf(leaving), 1);
       }
       connect(entering);
-      cuts.delete(leaving.id);
     }
     parent.fill(-1);
     parent[ids[0]] = -2;
@@ -159,14 +159,20 @@ function createTreeState(ids, baseDivergence, tree, edgeCount) {
     size.fill(1);
     for (let i = order.length - 1; i > 0; i--) {
       const id = order[i], edge = parentEdge[id], p = parent[id];
-      cuts.set(edge.id, edge.targetNodeId === id ? divergence[id] : -divergence[id]);
       childByEdge[edge.id] = id;
       size[p] += size[id];
       divergence[p] += divergence[id];
     }
   }
   rebuild();
-  return { cuts, rebuild, inHead(id, edge) {
+  // Postorder leaves each child's complete subtree sum in divergence.
+  // Only current tree edges have a live child slot. Preserve the edge's
+  // orientation when reading the signed cut, including negative zero.
+  function cutValue(edge) {
+    const child = childByEdge[edge.id];
+    return edge.targetNodeId === child ? divergence[child] : -divergence[child];
+  }
+  return { cutValue, rebuild, inHead(id, edge) {
     const child = childByEdge[edge.id];
     const inSubtree = index[id] >= index[child] && index[id] < index[child] + size[child];
     return edge.targetNodeId === child ? inSubtree : !inSubtree;
@@ -212,7 +218,7 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
     checkCancelled(signal);
     let leaving;
     for (const edge of tree.values()) {
-      if (state.cuts.get(edge.id) < NEGATIVE_CUT_TOLERANCE) { leaving = edge; break; }
+      if (state.cutValue(edge) < NEGATIVE_CUT_TOLERANCE) { leaving = edge; break; }
     }
     if (!leaving) break;
     // Like the pinned upstream bounded loop, retain the feasible tight-tree
@@ -230,7 +236,7 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
       if (state.inHead(id, leaving)) ranks.set(id, ranks.get(id) + minimum);
     }
     pivots.push({ leaveEdgeId: leaving.id, enterEdgeId: entering.id,
-      cutValue: state.cuts.get(leaving.id), shift: minimum });
+      cutValue: state.cutValue(leaving), shift: minimum });
     tree.delete(leaving.id); tree.set(entering.id, entering);
     state.rebuild(leaving, entering);
   }
@@ -245,11 +251,12 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
   const balancing = options.balanceLayers ? balance(balancingOrder, edges, ranks, previousProfile) : [];
   const objectiveWeightedSpan = edges.reduce((sum, edge) => sum + edge.weight
     * (ranks.get(edge.targetNodeId) - ranks.get(edge.sourceNodeId)), 0);
-  const negativeCutCount=[...state.cuts.values()].filter((cut)=>cut<NEGATIVE_CUT_TOLERANCE).length;
+  const cutValues = [...tree.values()].map(edge => ({ edgeId: edge.id, cutValue: state.cutValue(edge) }));
+  const negativeCutCount = cutValues.filter(entry => entry.cutValue < NEGATIVE_CUT_TOLERANCE).length;
   return { ranks, evidence: { nodeIds: ids, initialRanks: initial, objectiveWeightedSpan, iterationLimit,
     optimal:negativeCutCount===0,termination:negativeCutCount===0?'optimal':'iteration-limit',
     pivotCount:pivots.length,zeroShiftCount:pivots.filter((pivot)=>pivot.shift===0).length,negativeCutCount,
-    treeEdges: [...tree.keys()], cutValues: [...tree].map(([edgeId]) => ({ edgeId, cutValue: state.cuts.get(edgeId) })),
+    treeEdges: [...tree.keys()], cutValues,
     pivots, peeledNodeIds: reduced.peeled.map((item) => item.nodeId), balancing } };
 }
 
