@@ -1,5 +1,6 @@
 import {requireOrderGroup,requireEqualOrderGroup,ORDER_GROUP_POLICY} from './order_group_contract.js';
-import {freezeRecord} from './protocol.js';
+import {compareIds,freezeRecord} from './protocol.js';
+import {compareJson} from './json_stream.js';
 import {countCrossings} from './crossing_counter.js';
 import {forecastOrderGroupBands} from './order_group_bands.js';
 import {scoreOrderGroups} from './order_group_score.js';
@@ -33,16 +34,90 @@ export function buildOrderGroupCandidates(graph,entries,bands){
     return {policy,graph:{...graph,nodes,layers}};
   });
 }
+
+const unproven = Symbol();
+
+// The boundary can be shallowly frozen. For plain layout records, a frozen
+// object is a safe witness only when every serialized field is immutable too.
+// Share such subtrees; snapshot mutable paths and accessor values before the
+// candidates run. No giant JSON string or duplicate of a deep-frozen graph.
+// An early proof must not invoke getters ahead of candidate diagnostics.
+function snapshotFields(value, proofOnly = false, ancestors = new Set()) {
+  if (value === null || typeof value !== 'object') return value;
+  const frozen = Object.isFrozen(value);
+  if (proofOnly && (!frozen || ancestors.has(value))) return unproven;
+  if (ancestors.has(value)) throw new TypeError('Converting circular structure to JSON');
+  ancestors.add(value);
+  const keys = Array.isArray(value) ? null : Object.keys(value);
+  const length = keys ? keys.length : value.length;
+  const allocate = () => keys ? Object.create(null) : new Array(length);
+  let saved = frozen ? value : allocate();
+  for (let i = 0; i < length; i++) {
+    const key = keys ? keys[i] : i;
+    const property = Object.getOwnPropertyDescriptor(value, key);
+    const data = property && 'value' in property;
+    if (proofOnly && !data) return unproven;
+    const current = data ? property.value : value[key];
+    const snapshot = snapshotFields(current, proofOnly, ancestors);
+    if (snapshot === unproven) return unproven;
+    if (saved === value && (!data || !Object.is(snapshot, current))) {
+      saved = allocate();
+      for (let j = 0; j < i; j++) {
+        const previous = keys ? keys[j] : j;
+        saved[previous] = value[previous];
+      }
+    }
+    if (saved !== value) saved[key] = snapshot;
+  }
+  ancestors.delete(value);
+  return saved;
+}
+
+function orderedNodes(nodes) {
+  for (let i = 1; i < nodes.length; i++) {
+    if (nodes[i - 1].id > nodes[i].id) return nodes.toSorted((a, b) => compareIds(a.id, b.id));
+  }
+  return nodes;
+}
+
+// Sorting by canonical ID allows array permutations. Ignore only the node's
+// own order field: port order and object key order remain significant.
+function sameMeasurements(candidate, original, immutable) {
+  if (candidate.length !== original.length) return false;
+  const left = orderedNodes(candidate), right = orderedNodes(original);
+  const measured = ({ order, ...node }) => node;
+  for (let i = 0; i < left.length; i++) {
+    const a = measured(left[i]), b = measured(right[i]);
+    // Both sweeps normally share all nested records (ports, margins, etc.).
+    if (immutable) {
+      const keys = Object.keys(a), expected = Object.keys(b);
+      if (keys.length === expected.length &&
+          keys.every((key, j) => key === expected[j] && Object.is(a[key], b[key]))) continue;
+    }
+    if (compareJson(a, b) !== 0) return false;
+  }
+  return true;
+}
+
+function precedes(tuple, best, layers, bestLayers) {
+  for (let i = 0; i < tuple.length; i++) {
+    if (tuple[i] !== best[i]) return tuple[i] < best[i];
+  }
+  return compareJson(layers, bestLayers) < 0;
+}
+
 export function selectOrderGroupCandidate(graph,entries,{extraCandidates=[]}={}){
   validateProperGraph(graph);requireOrderGroup(Object.isFrozen(graph),'P3 boundary must be immutable');
   requireOrderGroup(extraCandidates.length<=ORDER_GROUP_POLICY.extraCandidateLimit,'fixed candidate budget exceeded');
+  let immutable=false;
   for(const candidate of extraCandidates){validateProperGraph(candidate.graph);
-    requireEqualOrderGroup(JSON.stringify(candidate.graph.edges),JSON.stringify(graph.edges),'candidate changed topology');
+    immutable=snapshotFields(graph,true)===graph;
+    const proposed=candidate.graph.edges, original=graph.edges;
+    requireOrderGroup((immutable&&proposed===original)||compareJson(proposed,original)===0,'candidate changed topology');
     requireEqualOrderGroup(candidate.graph.inputDigest,graph.inputDigest);
-    const semantic=nodes=>JSON.stringify(nodes.map(({order,...node})=>node).toSorted((a,b)=>a.id<b.id?-1:a.id>b.id?1:0));
-    requireEqualOrderGroup(semantic(candidate.graph.nodes),semantic(graph.nodes),'candidate changed measured node or ports');
+    requireOrderGroup(sameMeasurements(candidate.graph.nodes,graph.nodes,immutable),'candidate changed measured node or ports');
   }
-  const before=JSON.stringify(graph),forecast=forecastOrderGroupBands(graph,entries);
+  const before=immutable?graph:snapshotFields(graph),forecast=forecastOrderGroupBands(graph,entries);
   const baselineCrossings=countCrossings(graph),evidence=[];
   requireEqualOrderGroup(baselineCrossings,graph.phaseData.crossings);
   let selected=null,selectedTuple=null;
@@ -54,13 +129,15 @@ export function selectOrderGroupCandidate(graph,entries,{extraCandidates=[]}={})
     const crossings=countCrossings(candidate.graph),orderedBands=forecast.bands.map(band=>({...band,
       nodeIds:band.nodeIds.toSorted((a,b)=>positions.get(a)-positions.get(b))}));
     const score=scoreOrderGroups(orderedBands,entries),admissible=valid&&crossings<=baselineCrossings;
-    const tuple=[score.fragmentedGroupCount,score.extraIntervals,crossings,JSON.stringify(candidate.graph.layers)];
+    const tuple=[score.fragmentedGroupCount,score.extraIntervals,crossings];
     evidence.push({policy:candidate.policy,valid,crossings,admissible,score,layers:candidate.graph.layers});
-    const less=(a,b)=>{for(let i=0;i<a.length;i++){if(a[i]<b[i])return true;if(a[i]>b[i])return false;}return false;};
-    if(admissible&&(!selected||less(tuple,selectedTuple))){selected=candidate;selectedTuple=tuple;}
+    if(admissible&&(!selected||precedes(tuple,selectedTuple,candidate.graph.layers,selected.graph.layers))){
+      selected=candidate;selectedTuple=tuple;
+    }
   }
-  requireOrderGroup(selected,'no admissible original candidate');requireEqualOrderGroup(JSON.stringify(graph),before);
+  requireOrderGroup(selected,'no admissible original candidate');
+  if(before!==graph)requireEqualOrderGroup(compareJson(graph,before),0);
   const result={...selected.graph,phaseData:{...selected.graph.phaseData,crossings:selectedTuple[2],
-    researchCohesion:{policy:selected.policy,scoreTuple:selectedTuple.slice(0,3),baselineCrossings,candidates:evidence}}};
+    researchCohesion:{policy:selected.policy,scoreTuple:selectedTuple,baselineCrossings,candidates:evidence}}};
   validateProperGraph(result);return freezeRecord(result);
 }

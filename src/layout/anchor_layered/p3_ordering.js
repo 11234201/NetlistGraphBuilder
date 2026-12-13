@@ -5,10 +5,25 @@ import { distributePortRanks } from './port_ranks.js';
 import { resolveOrderConstraints } from './order_constraints.js';
 import {cohereBandIds,cohereLayoutUnits} from './group_sweep.js';
 import { applyOrderChains, orderChainsByLayer, orderChainsAreMonotonic } from './order_chains.js';
+import { compareJson } from './json_stream.js';
 
 // Source-visible 0.07 perturbation, named here rather than mixed into arbitrary costs.
 const BARYCENTER_PERTURBATION = 0.07;
 const copyLayers = (layers) => layers.map((ids) => [...ids]);
+
+// Each attempt permutes the same strings within each layer. The punctuation
+// and all equal IDs have identical encodings. At the first differing ID the
+// quoted JSON strings determine the result, even for a prefix or escape.
+function earlierOrder(candidate, best) {
+  for (let layer = 0; layer < candidate.length; layer++) {
+    const left = candidate[layer], right = best[layer];
+    for (let i = 0; i < left.length; i++) {
+      if (left[i] !== right[i]) return compareJson(left[i], right[i]) < 0;
+    }
+  }
+  return false;
+}
+
 function randomStream(digest, seed) {
   let state = (Number.parseInt(digest.slice(-8), 16) ^ seed) >>> 0;
   return () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 4294967296; };
@@ -161,7 +176,7 @@ export function orderLayers(input, { signal, observe = true, orderingDigest, gro
       forward = !forward; first = false;
     }
     const improves = retainedScore < bestScore || retainedScore === bestScore
-      && compareIds(JSON.stringify(retained), JSON.stringify(best)) < 0;
+      && earlierOrder(retained, best);
     if (observe) events.push({ event: 'attempt', attempt, model, crossings: retainedScore, retained: improves });
     if (improves) { best = copyLayers(retained); bestScore = retainedScore; }
     current = copyLayers(retained);
