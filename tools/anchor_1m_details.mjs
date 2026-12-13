@@ -1,5 +1,6 @@
 // Offline, synchronous observations only. The caller owns the module load hook
 // and resets the collector between samples. No graph or phase snapshot escapes.
+import { checkPlacement, instrumentPlacement, placementTimer } from "./anchor_1m_placement.mjs";
 import { createHash } from "node:crypto";
 import { beginMerge, checkMerge, instrumentMerge } from "./anchor_1m_merge.mjs";
 
@@ -551,16 +552,10 @@ export function instrumentDetails(path, source) {
     case "hyperedge_merge.js":
       instrumentMerge({ before, after, replace });
       break;
+    case "bk_alignment.js":
+    case "bk_compaction.js":
     case "p4_placement.js":
-      before("let selected = null;", "const __placement = { nodes: input.nodes.length, directions: [] };");
-      replace("const candidate = compactBlocks(context, alignBlocks(context, horizontal, vertical));", `
-        const __start = performance.now(), __aligned = alignBlocks(context, horizontal, vertical);
-        const __compact = performance.now(), candidate = compactBlocks(context, __aligned);
-        __placement.directions.push({ direction: horizontal + vertical, feasible: candidate.feasible,
-          size: candidate.size, alignMs: __compact - __start, compactMs: performance.now() - __compact });
-        __details.stage("placeNodes", { step: "direction", completed: __placement.directions.length,
-          ...__placement.directions.at(-1) });`);
-      after("validateP4(result);", "__details.placement(__placement, result.phaseData.selected);");
+      instrumentPlacement(file, { before, after, replace });
       break;
     case "p5_routing.js":
       before("for(const boundary of boundaries)", "const __routing = { nodes: input.nodes.length, sample: [] };");
@@ -638,6 +633,7 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
     },
     expansion, boundary,
     stage: onStage ?? (() => {}),
+    placementTimer: placementTimer(onStage),
     spans(row, ids, edges, ranks) {
       const start = performance.now();
       const result = spans(ids, edges, ranks);
@@ -715,8 +711,9 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
       component(data, "merge", row, counts);
     },
     placement(row, selected) {
+      const times = checkPlacement(row, selected);
       row.selected = selected;
-      component(data, "p4", row, { candidates: row.directions.length });
+      component(data, "p4", row, { ...times, candidates: row.directions.length });
       const totals = data.p4.directions ??= {};
       for (const { direction, alignMs, compactMs, feasible } of row.directions) {
         sum(totals[direction] ??= {}, { alignMs, compactMs, feasible: Number(feasible) });

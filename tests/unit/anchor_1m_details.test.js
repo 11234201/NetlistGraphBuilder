@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createDetails, instrumentDetails } from "../../tools/anchor_1m_details.mjs";
+import { placementTimer } from "../../tools/anchor_1m_placement.mjs";
 
 // Keep instrumented modules out of the shared unit runner's module cache.
 async function exercise(enabled) {
@@ -128,6 +129,10 @@ test("1M details preserve product, weighted simplex, split, ownership and Join o
   assert.equal(multi.p2.last.validationMs, undefined);
   assert.equal(chain.proper.ordinary, 0);
   assert.equal(chain.p4.candidates, 4);
+  for (const key of ["preValidateMs", "neighborhoodMs", "balanceMs", "writeMs", "postValidateMs", "freezeMs"]) {
+    assert.ok(Number.isFinite(chain.p4[key]) && chain.p4[key] >= 0);
+    assert.equal(chain.p4[key], chain.p4.last[key]);
+  }
   assert.ok(chain.p4.last.directions.every(x => x.alignMs >= 0 && x.compactMs >= 0));
   assert.equal(chain.p4.selections[chain.p4.last.selected], 1);
   assert.equal(chain.p5.boundaries, 51);
@@ -500,6 +505,56 @@ test("expansion counts check all segments before publication and partial boundar
   assert.equal(details.snapshot().p5, undefined);
   details.routing(row);
   assert.equal(details.snapshot().p5.boundaries, 100);
+});
+
+test("BK phase timers isolate synchronous sampling and preserve the original failure", () => {
+  let time = 0;
+  const failure = new Error("recording failed", { cause: new Error("closed") });
+  const clock = placementTimer((name, row) => {
+    assert.equal(name, "placeNodes");
+    time += 40;
+    if (row.fail) throw failure;
+  }, () => time);
+  const start = clock.start();
+  time += 3;
+  clock.sample({});
+  time += 7;
+  assert.throws(() => clock.sample({ fail: true }), error => error === failure);
+  assert.equal(clock.now() - start, 10);
+  assert.equal(clock.sampleMs, 80);
+  assert.equal(clock.start(), 90);
+  assert.equal(clock.sampleMs, 0);
+});
+
+test("BK placement details reject partial, misordered and rejected candidates before publication", () => {
+  const details = createDetails();
+  const directions = ["RIGHTDOWN", "RIGHTUP", "LEFTDOWN", "LEFTUP"].map((direction, i) =>
+    ({ direction, feasible: i !== 0, size: 20, alignMs: 1, compactMs: 2 }));
+  const row = { directions, nodes: 42, reference: "RIGHTUP", triedBalance: false,
+    preValidateMs: 1, neighborhoodMs: 2, balanceMs: 3,
+    writeMs: 4, postValidateMs: 5, freezeMs: 6, sampleMs: 0 };
+  for (const changes of [{ directions: directions.toReversed() }, { directions: directions.slice(1) },
+    { directions: directions.with(1, { ...directions[1], alignMs: -1 }) },
+    { neighborhoodMs: NaN }, { postValidateMs: undefined }, { nodes: -1 }]) {
+    assert.throws(() => details.placement({ ...row, ...changes }, "RIGHTUP"), /Incomplete BK/);
+  }
+  assert.throws(() => details.placement(row, "RIGHTDOWN"), /Incomplete BK/);
+  assert.throws(() => details.placement(row, "LEFTDOWN"), /Incomplete BK/);
+  assert.throws(() => details.placement(row, "BALANCEDBALANCED"), /Incomplete BK/);
+  assert.throws(() => details.placement({ ...row, triedBalance: true, reference: "LEFTDOWN" },
+    "BALANCEDBALANCED"), /Incomplete BK/);
+  assert.throws(() => details.placement({ ...row, directions: directions.with(2,
+    { ...directions[2], size: Infinity }) }, "RIGHTUP"), /Incomplete BK/);
+  assert.equal(details.latest("p4"), undefined);
+  details.placement({ ...row }, "RIGHTUP");
+  assert.equal(details.snapshot().p4.components, 1);
+  details.reset();
+  assert.equal(details.latest("p4"), undefined);
+  details.placement({ ...row, triedBalance: true }, "BALANCEDBALANCED");
+  assert.equal(details.snapshot().p4.selections.BALANCEDBALANCED, 1);
+  for (const file of ["bk_alignment.js", "bk_compaction.js"]) {
+    assert.throws(() => instrumentDetails(file, ""), /Missing or ambiguous 1M detail probe/);
+  }
 });
 
 test("detail collection bounds retained samples and rejects missing or ambiguous instrumentation", () => {

@@ -189,9 +189,25 @@ test("1M progress separates expansion estimates, completed components, packing a
       assert.equal(ordering[0].completed, 0);
       assert.equal(ordering[1].completed, 1);
       assert.ok(ordering.at(-1).completed <= ordered.sweeps);
-      const directions = phases.filter(row => row.component === component && row.phase === "placeNodes"
-        && row.state === "sample").map(row => row.progress.direction);
+      const placement = phases.filter(row => row.component === component && row.phase === "placeNodes"
+        && row.state === "sample").map(row => row.progress);
+      const directions = placement.filter(row => row.step === "direction").map(row => row.direction);
       assert.deepEqual(directions, ["RIGHTDOWN", "RIGHTUP", "LEFTDOWN", "LEFTUP"]);
+      assert.deepEqual(placement.map(row => row.step), [
+        "preValidateMs", "endpoints", "rows", "incident", "portOrder", "neighbors", "neighborhoodMs",
+        ...directions.flatMap(() => ["matched", "aligned", "roots", "blocks", "classShifts", "deferred", "direction"]),
+        "balanceMs", "writeMs", "postValidateMs", "freezeMs"
+      ]);
+      const endpoints = placement.find(row => row.step === "endpoints");
+      assert.equal(placement.find(row => row.step === "incident").completed, expanded.edges);
+      assert.equal(endpoints.longNodes + endpoints.longPorts, 0);
+      assert.ok(endpoints.longest > 0);
+      for (const direction of directions) {
+        const steps = placement.filter(row => row.direction === direction);
+        assert.equal(steps[1].completed, steps[2].completed);
+        assert.equal(steps[2].completed, steps[3].completed);
+        assert.equal(steps[1].ms, steps.at(-1).alignMs);
+      }
       const samples = phases.filter(row => row.component === component && row.phase === "buildProperGraph"
         && row.state === "sample" && ["expected", "built", "validated"].includes(row.progress.step));
       assert.deepEqual(samples.map(row => row.progress.step), ["expected", "built", "validated"]);
