@@ -23,11 +23,11 @@ async function exercise(enabled) {
   const target = { id: "t", x: 200, y: 40, width: 100, height: 60 };
   const start = { x: 80, y: 54 }, end = { x: 200, y: 54 };
   const results = [];
-  function run(segments, extras = [], reuseCandidateScores = true) {
+  function run(segments, extras = [], reuseCandidateScores = true, reuseDetourColumns = false) {
     const nodes = [source, target, ...extras];
     const context = { start, end, source, target, nodes, margin: 16, net: "net",
       nodeIndex: createNodeSpatialIndex(nodes), reservedSegments: new RouteSegmentIndex(segments),
-      reuseCandidateScores };
+      reuseCandidateScores, reuseDetourColumns };
     const route = () => selectLocalOrthogonalRoute(context);
     const id = "edge" + results.length;
     const result = enabled ? details.join(() => details.routeEdge(id, route), []) : route();
@@ -59,6 +59,20 @@ async function exercise(enabled) {
   const before = details.snapshot().join?.local.byKind.direct.scores;
   assert.deepEqual(retained, run(fence, [], false));
   if (enabled) assert.ok(details.snapshot().join.local.byKind.direct.scores > before + 1);
+  const outside = [{ id: "extents", x: 900, y: -300, width: 10, height: 900 }];
+  const crossings = [...fence, ...[-15, -20, -35].map(y =>
+    ({ start: { x: 130, y }, end: { x: 150, y }, net: "foreign" }))];
+  const reference = run(crossings, outside);
+  assert.deepEqual(run(crossings, outside, true, true), reference);
+  if (enabled) {
+    const row = details.snapshot().join.local.byKind["local-detour"];
+    assert.ok(row.columnQueries > 0 && row.columnBuilds > 0 && row.columnBuilds <= 2);
+    // The left side of the fence is outside the detour query box.
+    assert.equal(row.columnVisits, row.columnBuilds * (crossings.length - 1));
+    assert.equal(row.columnConflicts, row.columnVisits);
+    assert.ok(row.columnConflicts > row.columnCollinear && row.columnCollinear >= row.columnParallel);
+    assert.ok(row.columnParallel > 0 && row.columnEntries > 0);
+  }
   const blocked = run([], [{ id: "blocked", x: 70, y: 10, width: 60, height: 90 }]);
   assert.equal(blocked.status, "unroutable");
   assert.equal(blocked.diagnostics[0].code, "local-route-unroutable");

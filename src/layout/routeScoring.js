@@ -17,7 +17,8 @@ export function scoreRouteCandidate(candidate, context = {}) {
     context.reservedSegments || [],
     context.net,
     context.maximumCrossings ?? Infinity,
-    context.netGroupKey
+    context.netGroupKey,
+    context.detourColumns && candidate.kind === "local-detour" ? context.detourColumns : undefined
   );
   const bends = Math.max(0, points.length - 2);
   const length = getRouteLength(points);

@@ -1,7 +1,8 @@
 import { iterateLocalRouteCandidates } from "./localRouteCandidates.js";
 import { routeCandidateIsUsable } from "./routeCandidateValidation.js";
 import { compareRouteScores, compareRouteCandidates, scoreRouteCandidate } from "./routeScoring.js";
-import { createNodeSpatialIndex } from "./spatialIndex.js";
+import { createNodeSpatialIndex, RouteSegmentIndex } from "./spatialIndex.js";
+import { DetourColumnScores } from "./detour_column_scores.js";
 
 export function routeLocalOrthogonalEdge(context) {
   return selectLocalOrthogonalRoute(context).points;
@@ -9,7 +10,7 @@ export function routeLocalOrthogonalEdge(context) {
 
 export function selectLocalOrthogonalRoute(context) {
   const nodeIndex = context.nodeIndex || createNodeSpatialIndex(context.nodes);
-  const routeContext = { ...context, nodeIndex };
+  const routeContext = { ...context, nodeIndex, detourColumns: undefined };
   let bestUsableCandidate = null;
   let bestScore = null;
   let candidateCount = 0;
@@ -19,6 +20,13 @@ export function selectLocalOrthogonalRoute(context) {
     netGroupKey: context.netGroupKey,
     edgeIntent: context.edgeIntent
   };
+  // Opt in only with a private, stable index whose queryBox and countBox
+  // see the same records. The positioned router updates it between edges.
+  if (routeContext.reuseDetourColumns && routeContext.reservedSegments instanceof RouteSegmentIndex &&
+      routeContext.reservedSegments === scoreContext.reservedSegments &&
+      routeContext.net === scoreContext.net && routeContext.netGroupKey === scoreContext.netGroupKey) {
+    routeContext.detourColumns = scoreContext.detourColumns = new DetourColumnScores();
+  }
   for (const candidate of iterateLocalRouteCandidates(routeContext)) {
     candidateCount += 1;
     const usable = routeCandidateIsUsable(candidate.points, {

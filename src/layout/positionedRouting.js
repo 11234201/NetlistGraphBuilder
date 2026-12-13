@@ -84,8 +84,10 @@ export function applyPositionedOverrides(positionedGraph, options = {}) {
     }
     const start = getConnectionPoint(source, edge.sourcePin, "source");
     const end = getConnectionPoint(target, edge.targetPin, "target");
+    const reuseScores = positionedGraph.layoutProvider === DEFAULT_LAYOUT_PROVIDER_ID;
     const route = selectLocalOrthogonalRoute({
-      reuseCandidateScores: positionedGraph.layoutProvider === DEFAULT_LAYOUT_PROVIDER_ID,
+      reuseCandidateScores: reuseScores,
+      reuseDetourColumns: reuseScores,
       source,
       target,
       start,

@@ -64,7 +64,8 @@ export function* iterateLocalRouteCandidates(context) {
     nodeIndex,
     reservedSegments,
     net,
-    netGroupKey
+    netGroupKey,
+    context.detourColumns
   );
   yield* iterateOuterLanes(start, routeEnd, end, source, target, verticalBounds, margin);
 }
@@ -78,7 +79,8 @@ function* iterateLocalDetours(
   nodeIndex,
   reservedSegments,
   net,
-  netGroupKey
+  netGroupKey,
+  detourColumns
 ) {
   const padding = 8;
   const forward = start.x < end.x;
@@ -96,12 +98,13 @@ function* iterateLocalDetours(
     top: minNodeY - padding,
     bottom: maxNodeY + padding
   });
-  const relevantSegments = queryReservedSegments(reservedSegments, {
+  const box = {
     left: minRouteX - padding,
     right: maxRouteX + padding,
     top: minNodeY - padding,
     bottom: maxNodeY + padding
-  }, net, netGroupKey);
+  };
+  const relevantSegments = queryReservedSegments(reservedSegments, box, net, netGroupKey);
   const laneYs = collectLocalLaneYs({
     sourceY: start.y,
     targetY: end.y,
@@ -110,6 +113,7 @@ function* iterateLocalDetours(
     padding
   });
 
+  detourColumns?.prepare(box, relevantSegments, sourceLaneX, targetLaneX);
   for (const laneY of laneYs) {
     const visibleLaneY = ensureVisibleTargetCornerLaneY(
       laneY,

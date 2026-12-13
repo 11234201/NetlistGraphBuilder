@@ -582,6 +582,7 @@ export function instrumentDetails(path, source) {
       instrumentLocalRoute(file, { before, after, replace });
       break;
     case "routeCandidateValidation.js":
+    case "detour_column_scores.js":
     case "routeScoring.js":
     case "orthogonalRouting.js":
       instrumentRouteGeometry(file, { before, after, replace });

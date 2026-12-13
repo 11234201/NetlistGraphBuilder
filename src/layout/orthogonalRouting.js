@@ -113,10 +113,18 @@ export function countRouteConflicts(
   reservedSegments,
   net,
   maximum = Infinity,
-  netGroupKey = undefined
+  netGroupKey = undefined,
+  detourColumns = undefined
 ) {
   let conflicts = 0;
   for (const segment of getRouteSegments(points, net, netGroupKey)) {
+    if (detourColumns && maximum === Infinity) {
+      const count = detourColumns.count(segment);
+      if (count !== undefined) {
+        conflicts += count;
+        continue;
+      }
+    }
     if (typeof reservedSegments.countBox === "function") {
       conflicts += reservedSegments.countBox(
         segmentBounds(segment, MINIMUM_FOREIGN_WIRE_SEPARATION),

@@ -7,7 +7,9 @@ export const geometryCounters = [
   "endpointTests", "validationQueries", "validationQueryMs", "validationHits", "validationVisits",
   "validationSameNet", "validationCollinear", "validationParallel",
   "scores", "scoreMs", "scoreQueries", "scoreQueryMs", "scoreHits", "scoreVisits", "scoreSameNet",
-  "scoreConflicts", "scoreCollinear", "scoreParallel"
+  "scoreConflicts", "scoreCollinear", "scoreParallel",
+  "columnBuilds", "columnBuildMs", "columnVisits", "columnEntries", "columnQueries",
+  "columnConflicts", "columnCollinear", "columnParallel"
 ];
 
 const active = "const __m = __details.local.current;";
@@ -160,6 +162,21 @@ function instrumentConflicts({ before, after, replace }) {
 
 export function instrumentRouteGeometry(file, hooks) {
   if (file === "routeCandidateValidation.js") instrumentValidation(hooks);
-  else if (file === "routeScoring.js") instrumentScoring(hooks);
+  else if (file === "detour_column_scores.js") {
+    hooks.before("return preceding(column.starts", active + " if (__m) __m.columnQueries++;");
+    hooks.after("function summarize(segments, span) {", active + `
+      const __start = __m && performance.now();
+      if (__m) __m.columnBuilds++;
+      try {`);
+    hooks.after("for (const segment of segments) {", "if (__m) __m.columnVisits++;");
+    for (const [predicate, key] of [["segmentsConflict", "Conflicts"],
+      ["collinearSegmentsOverlap", "Collinear"], ["parallelSegmentsOverlap", "Parallel"]]) {
+      const call = predicate + "(span, segment)";
+      hooks.replace(call, `(__m && __m.column${key}++, ${call})`);
+    }
+    hooks.after("return { starts, ends };", `
+      } finally { if (__m) __m.columnBuildMs += performance.now() - __start; }`);
+    hooks.before("starts.push(Math.min", "if (__m) __m.columnEntries++;");
+  } else if (file === "routeScoring.js") instrumentScoring(hooks);
   else if (file === "orthogonalRouting.js") instrumentConflicts(hooks);
 }
