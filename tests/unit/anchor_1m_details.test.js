@@ -158,11 +158,60 @@ async function exercisePivots() {
     if (!url.includes("/network_simplex.js?probe")) return module;
     const source = instrumentDetails("network_simplex.js", String(module.source));
     if (url.endsWith("?probe-missing")) return { ...module, source: source.replace("__rank.indexReads++;", "") };
+    if (url.endsWith("?probe-incomplete")) return { ...module, source: source.replace("__rank.seedReads++;", "") };
+    if (url.endsWith("?probe-dfs")) return { ...module, source: source.replace("__rank.dfsVisits++;", "") };
     return { ...module, source };
   } });
   const probed = await import(path + "?probe");
   const missing = await import(path + "?probe-missing");
+  const incomplete = await import(path + "?probe-incomplete");
+  const noDfs = await import(path + "?probe-dfs");
   hooks.deregister();
+
+  // a alone moves +2 to c, reaching b. Then a,b,c move -2 to d.
+  // The old cut is compacted after the new crossing dc has been added.
+  const fork = [["a", 1], ["b", 3], ["d", 1]].map(([sourceNodeId, minimumLength], i) =>
+    ({ id: String(i), sourceNodeId, targetNodeId: "c", minimumLength, weight: 1 }));
+  const args = [[..."abcd"], fork, { thoroughness: 1 }];
+  assert.deepEqual(probed.optimizeRanks(...args), plain.optimizeRanks(...args));
+  const tight = details.latest("p2");
+  assert.equal(tight.tightRounds, 3);
+  assert.equal(tight.tightDfsCount, 2);
+  assert.equal(tight.dfsVisits, 7);
+  assert.equal(tight.growthVisits, 5);
+  assert.equal(tight.seedReads, 2);
+  assert.equal(tight.tightIn, 1);
+  assert.equal(tight.tightOut, 1);
+  assert.equal(tight.tightScans, 5);
+  assert.equal(tight.tightWrites, 4);
+  assert.equal(tight.tightBoundaryPeak, 1);
+  assert.equal(tight.tightSlotsPeak, 2);
+  const rounds = progress.filter(x => x.step === "tight-tree");
+  assert.deepEqual(rounds.map(x => [x.completed, x.tightBoundaryPeak, x.tightSlotsPeak, x.finalDfsMs]),
+    [[0, 0, 0, 0], [1, 1, 1, 0], [2, 1, 2, 0]]);
+  assert.ok(tight.tightDfsMs >= tight.finalDfsMs && tight.finalDfsMs >= 0);
+  assert.ok(tight.tightShiftMs >= 0 && tight.selectMs >= 0 && tight.growthMs >= 0);
+  details.reset();
+  assert.throws(() => incomplete.optimizeRanks(...args), /Incomplete tight-tree work/);
+  details.reset();
+  const wide = [[..."abc"], [
+    { id: "ab", sourceNodeId: "a", targetNodeId: "b", minimumLength: 2 ** 52, weight: 1 },
+    { id: "cb", sourceNodeId: "c", targetNodeId: "b", minimumLength: 1, weight: 1 }
+  ], { thoroughness: 1 }];
+  assert.deepEqual(probed.optimizeRanks(...wide), plain.optimizeRanks(...wide));
+  const conservative = details.latest("p2");
+  assert.equal(conservative.tightIncremental, 0);
+  assert.equal(conservative.tightBoundaryPeak, 1);
+  assert.equal(conservative.tightSlotsPeak, 0);
+  assert.equal(conservative.tightDfsCount, 2);
+  assert.equal(conservative.dfsVisits, 7);
+  assert.equal(conservative.tightScans, 2);
+  assert.equal(conservative.tightWrites, 2);
+  assert.equal(conservative.seedReads, 0);
+  assert.equal(conservative.growthVisits, 0);
+  details.reset();
+  assert.throws(() => noDfs.optimizeRanks(...wide), /Incomplete tight-tree work/);
+  details.reset();
 
   function digest(values) {
     const bytes = new DataView(new ArrayBuffer(values.length * 8));

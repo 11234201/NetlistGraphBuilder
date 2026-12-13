@@ -84,31 +84,94 @@ function initialRanks(ids, edges, capacity) {
   return { ranks, coreLength };
 }
 
-function growTightTree(ids, edges, ranks, signal) {
+function tightDfs(root, incident, ranks, reached, discoveryOrder, tree) {
+  tree.clear();
+  reached.fill(0);
+  reached[root] = 1;
+  discoveryOrder.length = 0;
+  discoveryOrder.push(root);
+  const stack = [{ id: root, next: 0 }];
+  while (stack.length) {
+    const frame = stack.at(-1), connected = incident[frame.id];
+    if (frame.next === connected.length) { stack.pop(); continue; }
+    const edge = connected[frame.next++], other = otherEnd(edge, frame.id);
+    if (reached[other] === 1 || slack(edge, ranks) !== 0) continue;
+    reached[other] = 1;
+    discoveryOrder.push(other);
+    tree.set(edge.id, edge);
+    stack.push({ id: other, next: 0 });
+  }
+}
+
+function extendTightReach(incident, ranks, reached, discoveryOrder, boundary) {
+  const start = discoveryOrder.length;
+  // A uniform shift leaves all internal edges unchanged. Seed every
+  // newly tight crossing, then flood tight edges outside the old cut.
+  for (const edge of boundary) {
+    const a = edge.sourceNodeId, b = edge.targetNodeId;
+    if (reached[a] === reached[b] || slack(edge, ranks) !== 0) continue;
+    const other = reached[a] ? b : a;
+    reached[other] = 1;
+    discoveryOrder.push(other);
+  }
+  if (discoveryOrder.length === start) throw new PhaseError('p2', 'tight-tree-progress');
+  for (let cursor = start; cursor < discoveryOrder.length; cursor++) {
+    const id = discoveryOrder[cursor];
+    for (const edge of incident[id]) {
+      const other = otherEnd(edge, id);
+      if (reached[other]) continue;
+      if (slack(edge, ranks) === 0) {
+        reached[other] = 1;
+        discoveryOrder.push(other);
+      } else {
+        // Only the first endpoint to join can append this edge. It
+        // may become internal later in this flood, before compaction.
+        boundary.push(edge);
+      }
+    }
+  }
+}
+
+function growTightTree(ids, edges, ranks, signal, coreLength) {
   const incident = adjacency(ids, edges), tree = new Map();
   const reached = new Uint8Array(ids.at(-1) + 1);
+  const discoveryOrder = [];
+  // During growth the reached tree stays within one simple path of an
+  // unchanged rank in [0,L]. Only exact shifts preserve its tight edges.
+  const incremental = Number.isSafeInteger(3 * coreLength);
+  let boundary;
   // Each extension adds at least one node, so this is bounded by component size.
   for (let extension = 0; extension < ids.length; extension++) {
     checkCancelled(signal);
-    // Rebuild the DFS tree of the current tight subgraph. Newly tight chords
-    // can displace an old DFS edge; retaining that unvisited edge creates a cycle.
-    tree.clear();
-    reached.fill(0); reached[ids[0]] = 1;
-    const discoveryOrder = [ids[0]];
-    const stack = [{ id: ids[0], next: 0 }];
-    while (stack.length) {
-      const frame = stack.at(-1), connected = incident[frame.id];
-      if (frame.next === connected.length) { stack.pop(); continue; }
-      const edge = connected[frame.next++], other = otherEnd(edge, frame.id);
-      if (reached[other] === 1 || slack(edge, ranks) !== 0) continue;
-      reached[other] = 1; discoveryOrder.push(other); tree.set(edge.id, edge); stack.push({ id: other, next: 0 });
+    if (!boundary) {
+      tightDfs(ids[0], incident, ranks, reached, discoveryOrder, tree);
+      if (discoveryOrder.length === ids.length) return tree;
+      tree.clear();
+    } else {
+      extendTightReach(incident, ranks, reached, discoveryOrder, boundary);
+      if (discoveryOrder.length === ids.length) {
+        // New chords can displace earlier DFS edges. Recover the exact
+        // original tree and insertion order, independent of flood order.
+        boundary.length = 0;
+        tightDfs(ids[0], incident, ranks, reached, discoveryOrder, tree);
+        if (discoveryOrder.length !== ids.length) throw new PhaseError('p2', 'tight-tree-progress');
+        return tree;
+      }
     }
-    if (discoveryOrder.length === ids.length) return tree;
+    const candidates = boundary ?? edges;
+    if (incremental) boundary ??= [];
+    let live = 0;
     let entering = null, minimum = Infinity;
-    for (const edge of edges) if ((reached[edge.sourceNodeId] === 1) !== (reached[edge.targetNodeId] === 1)) {
+    for (const edge of candidates) {
+      if (reached[edge.sourceNodeId] === reached[edge.targetNodeId]) continue;
+      if (boundary) boundary[live++] = edge;
       const value = slack(edge, ranks);
-      if (value < minimum) { minimum = value; entering = edge; }
+      if (value < minimum || (value === minimum && entering && edge.id < entering.id)) {
+        minimum = value;
+        entering = edge;
+      }
     }
+    if (boundary) boundary.length = live;
     if (!entering) throw new PhaseError('p2', 'disconnected-tight-tree');
     const shift = reached[entering.sourceNodeId] === 1 ? minimum : -minimum;
     for (const id of discoveryOrder) ranks.set(id, ranks.get(id) + shift);
@@ -430,7 +493,7 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
   const reduced = peelSubtrees(ids, edges);
   const { ranks, coreLength } = initialRanks(reduced.ids, reduced.edges, ids.length);
   const initial = [...ranks].map(([nodeId, rank]) => ({ nodeId, rank }));
-  const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal);
+  const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal, coreLength);
   const iterationLimit = options.thoroughness * 4 * Math.floor(Math.sqrt(ids.length));
   const pivots = [];
   const { baseDivergence, exact } = initialDivergence(reduced.ids, reduced.edges);

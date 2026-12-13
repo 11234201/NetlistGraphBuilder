@@ -281,6 +281,9 @@ export function instrumentDetails(path, source) {
       after("const reduced = peelSubtrees(ids, edges);", `
         const __rank = { nodes: ids.length, edges: edges.length, coreNodes: reduced.ids.length,
           coreEdges: reduced.edges.length, tightRounds: 0, extensions: 0, tightScans: 0, dfsVisits: 0,
+          tightDfsCount: 0, tightDfsMs: 0, finalDfsMs: 0, tightShiftMs: 0, tightWrites: 0,
+          seedReads: 0, growthVisits: 0, tightBoundaryPeak: 0, tightSlotsPeak: 0,
+          tightOut: 0, tightIn: 0, growthMs: 0, selectMs: 0,
           leavingScans: 0, enteringScans: 0, equivalentScans: 0, adjacencyVisits: 0, extraHeadChecks: 0,
           adjacencySearches: 0, sequentialSearches: 0, adjacencyMs: 0, sequentialMs: 0,
           indexBuilds: 0, indexBytes: 0, indexReads: 0, indexMs: 0,
@@ -289,17 +292,82 @@ export function instrumentDetails(path, source) {
           fallbacks: 0, fallbackMs: 0, probeMs: 0, leavingMs: 0, enteringMs: 0, shiftMs: 0, rebuildMs: 0 };
         const __trace = __details.pivots(__rank);
         let __start;`);
-      replace("function growTightTree(ids, edges, ranks, signal)", "function growTightTree(ids, edges, ranks, signal, __rank)");
-      before("tree.clear();", `
-        __details.rankProgress(__rank, "tight-tree", __rank.extensions, tree.size);
+      replace("function growTightTree(ids, edges, ranks, signal, coreLength) {", `
+        function growTightTree(ids, edges, ranks, signal, coreLength, __rank) {
+          let __selectionReads = 0, __boundaryReads = 0, __expectedWrites = 0;
+          const __degree = { sum: 0 };
+          function __checkTightWork() {
+            if (!Number.isSafeInteger(__selectionReads) || !Number.isSafeInteger(__boundaryReads) ||
+                !Number.isSafeInteger(__degree.sum) || __degree.sum !== __rank.dfsVisits ||
+                __rank.tightIncremental !== Number(incremental) ||
+                (!incremental && (__rank.seedReads || __rank.growthVisits || __rank.tightSlotsPeak)) ||
+                !Number.isSafeInteger(__expectedWrites) || __selectionReads !== __rank.tightScans ||
+                __boundaryReads !== __rank.seedReads || __expectedWrites !== __rank.tightWrites ||
+                __rank.tightBoundaryPeak > edges.length || __rank.tightSlotsPeak > edges.length ||
+                (incremental && __rank.tightBoundaryPeak > __rank.tightSlotsPeak)) {
+              throw new Error("Incomplete tight-tree work");
+            }
+          }
+          function tightDfs(...args) {
+            const start = performance.now();
+            __rank.tightDfsCount++;
+            __visitTight(__rank, __degree, ...args);
+            const elapsed = performance.now() - start;
+            __rank.tightDfsMs += elapsed;
+            if (discoveryOrder.length === ids.length) {
+              __rank.finalDfsMs = elapsed;
+              __checkTightWork();
+            }
+          }`);
+      after("const incremental = Number.isSafeInteger(3 * coreLength);", "__rank.tightIncremental = Number(incremental);");
+      before("if (!boundary) {", `
+        __checkTightWork();
+        // Preserve the last completed reach's spanning count even when
+        // the transient DFS Map has already been released.
+        __details.rankProgress(__rank, "tight-tree", __rank.extensions, Math.max(0, discoveryOrder.length - 1));
         __rank.tightRounds++;`);
+      replace("function tightDfs(root, incident, ranks, reached, discoveryOrder, tree)",
+        "function __visitTight(__rank, __degree, root, incident, ranks, reached, discoveryOrder, tree)");
+      after("const frame = stack.at(-1), connected = incident[frame.id];",
+        "if (frame.next === 0) __degree.sum += connected.length;");
       before("const edge = connected[frame.next++]", "__rank.dfsVisits++;");
-      before("for (const edge of edges) if ((reached", "__rank.extensions++; __rank.tightScans += edges.length;");
-      replace("const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal);", `
+      replace("function extendTightReach(incident, ranks, reached, discoveryOrder, boundary)",
+        "function extendTightReach(incident, ranks, reached, discoveryOrder, boundary, __rank)");
+      after("for (const edge of boundary) {", "__rank.seedReads++;");
+      before("if (reached[other]) continue;", "__rank.growthVisits++;");
+      replace("extendTightReach(incident, ranks, reached, discoveryOrder, boundary);", `
+        __boundaryReads += boundary.length;
+        const __grow = performance.now();
+        extendTightReach(incident, ranks, reached, discoveryOrder, boundary, __rank);
+        __rank.growthMs += performance.now() - __grow;
+        __rank.tightSlotsPeak = Math.max(__rank.tightSlotsPeak, boundary.length);`);
+      before("const candidates = boundary ?? edges;", "const __select = performance.now(); __rank.extensions++;");
+      after("const candidates = boundary ?? edges;", "__selectionReads += candidates.length; let __crossings = 0;");
+      after("for (const edge of candidates) {", "__rank.tightScans++;");
+      before("if (boundary) boundary[live++] = edge;", "__crossings++;");
+      after("if (boundary) boundary.length = live;", `
+        if (incremental && live !== __crossings) throw new Error("Incomplete tight-tree boundary");
+        __rank.tightSlotsPeak = Math.max(__rank.tightSlotsPeak, live);
+        __rank.tightBoundaryPeak = Math.max(__rank.tightBoundaryPeak, __crossings);
+        __rank.selectMs += performance.now() - __select;`);
+      replace("for (const id of discoveryOrder) ranks.set(id, ranks.get(id) + shift);", `
+        if (reached[entering.sourceNodeId]) __rank.tightOut++;
+        else __rank.tightIn++;
+        __expectedWrites += discoveryOrder.length;
+        const __move = performance.now();
+        for (const id of discoveryOrder) { __rank.tightWrites++; ranks.set(id, ranks.get(id) + shift); }
+        __rank.tightShiftMs += performance.now() - __move;`);
+      replace("const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal, coreLength);", `
         __rank.initialCore = __details.spans(__rank, reduced.ids, reduced.edges, ranks);
         __start = performance.now();
-        const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal, __rank);
-        __rank.tightMs = performance.now() - __start;`);
+        const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal, coreLength, __rank);
+        __rank.tightMs = performance.now() - __start;
+        const __dfs = __rank.tightIncremental ? Math.min(2, __rank.tightRounds) : __rank.tightRounds;
+        if (__rank.tightRounds !== __rank.extensions + 1 || __rank.tightDfsCount !== __dfs ||
+            __rank.tightOut + __rank.tightIn !== __rank.extensions ||
+            (__rank.tightIncremental && __rank.dfsVisits + __rank.growthVisits !== 2 * __dfs * __rank.coreEdges)) {
+          throw new Error("Incomplete tight-tree measurements");
+        }`);
       before("function markCut(leaving)", "const __work = { updates: 0, neighbors: 0 };");
       after("for (let arc = links.first[id]; arc !== -1; arc = links.next[arc]) {", "__work.neighbors++;");
       after("while (from !== to) {", "__work.updates++;");
@@ -524,7 +592,7 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
       row.probeMs += performance.now() - start;
       const { pivotCount, iterationLimit, zeroShiftCount, negativeCutCount, termination } = evidence;
       const { initialCore, dag, postPivot, balanced, distribution, decisionSha, componentIndex,
-        indexPeakRssKiB, ...counts } = row;
+        indexPeakRssKiB, tightBoundaryPeak, tightSlotsPeak, ...counts } = row;
       if (!decisionSha || distribution?.zero.count !== zeroShiftCount ||
           distribution.nonzero.count + zeroShiftCount !== pivotCount ||
           componentIndex !== (data.p2?.components ?? 0)) throw new Error("Incomplete P2 decision evidence");
@@ -532,6 +600,8 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots } = {}) {
       component(data, "p2", row, { ...counts, pivotCount, zeroShiftCount, negativeCutCount,
         limited: Number(termination === "iteration-limit") });
       data.p2.peakIndexBytes = Math.max(data.p2.peakIndexBytes ?? 0, row.indexBytes);
+      data.p2.tightBoundaryPeak = Math.max(data.p2.tightBoundaryPeak ?? 0, tightBoundaryPeak);
+      data.p2.tightSlotsPeak = Math.max(data.p2.tightSlotsPeak ?? 0, tightSlotsPeak);
       if (indexPeakRssKiB !== undefined) {
         data.p2.indexPeakRssKiB = Math.max(data.p2.indexPeakRssKiB ?? 0, indexPeakRssKiB);
       }

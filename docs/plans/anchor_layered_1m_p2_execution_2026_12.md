@@ -275,3 +275,12 @@ MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases
 - `p2_2b_review/dc_runs/review2.log` 聚焦 50/50，`npm test` 通过 3,991 项，macOS 专属跳过 1 项，`npm run test:architecture` 通过 615 模块 / 1,759 依赖。相同运行时的 `p2_2b/dc_runs/` 确定性与夹具 5/5，`npm run benchmark` 布局中位 257.2 / 1,470 / 4,455.6 ms，均 routed、零违规。
 - `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 通过 47/47 和 282/282，`native-layered`，全图，单项 45,000 ms，零硬违规、无回退。47 图各四组指纹与上轮一致。Windows 用 `npm run release:windows -- -SkipTests -PackageSuffix p2-2b-kdqh` 单独打包，测试在 Linux 完成。启动冒烟、ELK 许可及 ZIP 资源通过，包 SHA-256 为 `9bb3945555359cae363fbe0f04c6d6840b7e5fd70b14129cf5f71561f2c93000`。
 - `npm run test:docs` 通过。保留小侧移秩。另在复核快照 `dc_runs/tree_digest.mjs` 固化每轮可达集和末次 DFS 顺序，供下一节点独立对照。
+
+### P2-3a　增量维护紧边可达集
+
+- 以 `e0f8ec03` 为准，检验维护跨割边和可达集是否比每次扩展重跑紧边 DFS 更省。每轮核对可达集、选边及位移，末次另对照初始树顺序和全部核心秩。记录双向边界、访边、移秩、完整 DFS 和进程峰值。发生首个差异立即停止，维护开销抵消节省则撤回。
+- 第一轮修复中途采样提前写入末次 DFS 耗时、有效边界已增加但槽位峰值尚未更新的问题。分别对照选边、接入、移秩的实际遍历和预期次数。补测双向扩展、同分后到、小序号紧弦替换、原退路及取消，移除接入计数必须报错。
+- 第二轮给原精度退路也补了 DFS 按点度数交叉核对。超长边例手算访问 7 次、跨割峰值 1、实际维护槽位 0，故意漏记读取触发失败。独立摘要核对 89 / 23 / 113 次扩展和最终树，4,096 例随机差分及 83 个换基采样点通过。
+- `p2_3a_review/dc_runs/review2.log` 聚焦 51/51，`npm test` 通过 3,992 项，macOS 专属跳过 1 项，`npm run test:architecture` 通过 615 模块 / 1,759 依赖。相同运行时的 `p2_3a/dc_runs/` 确定性与夹具 5/5，`npm run benchmark` 布局中位 292.7 / 1,498 / 4,412.7 ms，均 routed、零违规。
+- `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 通过 47/47 和 282/282，`native-layered`，全图，单项 45,000 ms，零硬违规、无回退。47 图各四组指纹与上轮一致。Windows 用 `npm run release:windows -- -SkipTests -PackageSuffix p2-3a-kdqh` 单独打包，测试在 Linux 完成。启动冒烟、ELK 许可及 ZIP 资源通过，包 SHA-256 为 `56b8a8cb656709d51b4642af879a46e80c3d66e8c9ea48419e5a5350057c3a74`。
+- `npm run test:docs` 通过。[紧树五对复测](../reports/anchor_layered_1m_p2_execution_2026_12.md#紧树的五对独立复测)在三张大分量上均有收益。保留该实现，下一节点核对观察开关和证据裁剪。
