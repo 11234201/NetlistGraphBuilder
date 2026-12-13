@@ -34,12 +34,18 @@ function adjacency(ids, edges) {
   return result;
 }
 
+function addLength(sum, edge) {
+  const length = edge.minimumLength;
+  return Number.isSafeInteger(length) && length > 0 ? sum + length : Infinity;
+}
+
 function peelSubtrees(ids, edges) {
-  if (ids.length < SUBTREE_PEEL_NODE_THRESHOLD) return { ids, edges, peeled: [] };
+  if (ids.length < SUBTREE_PEEL_NODE_THRESHOLD) return { ids, edges, peeled: [], peeledLength: 0 };
   const incident = adjacency(ids, edges);
   const active = new Set(edges.map((edge) => edge.id));
   const remaining = new Set(ids), degree = new Map(ids.map((id) => [id, incident[id].length]));
   const queue = ids.filter((id) => degree.get(id) === 1), peeled = [];
+  let peeledLength = 0;
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const id = queue[cursor];
     if (!remaining.has(id) || degree.get(id) === 0) continue;
@@ -49,15 +55,19 @@ function peelSubtrees(ids, edges) {
     degree.set(neighbor, degree.get(neighbor) - 1);
     if (degree.get(neighbor) === 1) queue.push(neighbor);
     peeled.push({ nodeId: id, neighborId: neighbor, edge });
+    peeledLength = addLength(peeledLength, edge);
   }
-  return { ids: ids.filter((id) => remaining.has(id)), edges: edges.filter((edge) => active.has(edge.id)), peeled };
+  return { ids: ids.filter((id) => remaining.has(id)), edges: edges.filter((edge) => active.has(edge.id)),
+    peeled, peeledLength };
 }
 
 function initialRanks(ids, edges, capacity) {
   const ranks = new IndexedRanks(ids, capacity);
+  let coreLength = 0;
   const incoming = new Array(capacity).fill(0), outgoing = [];
   for (const id of ids) outgoing[id] = [];
   for (const edge of edges) {
+    coreLength = addLength(coreLength, edge);
     incoming[edge.targetNodeId]++;
     outgoing[edge.sourceNodeId].push(edge);
   }
@@ -71,7 +81,7 @@ function initialRanks(ids, edges, capacity) {
     }
   }
   if (queue.length !== ids.length) throw new PhaseError('p2', 'input-cycle');
-  return ranks;
+  return { ranks, coreLength };
 }
 
 function growTightTree(ids, edges, ranks, signal) {
@@ -366,6 +376,30 @@ function findEntering(state, leaving, ranks, edges, coreEdges, index) {
   return { entering, minimum };
 }
 
+// L bounds every simple path, including peeled branches. During tight-tree
+// growth each shift connects the reached side to an unshifted rank in [0,L],
+// so all ranks stay in [-L,2L]. On a spanning tight tree slack is at most L.
+// Allow L per pivot and another L for restoring leaves before normalization.
+function canTranslateRanks(length, iterationLimit) {
+  return Number.isSafeInteger(iterationLimit) && iterationLimit >= 0
+    && Number.isSafeInteger((iterationLimit + 3) * length);
+}
+
+function shiftRanks(state, leaving, ranks, ids, minimum, translate) {
+  if (minimum === 0) return;
+  if (translate) {
+    // Subtracting the shift from the tail differs from adding it to
+    // the head only by a global translation, removed before balancing.
+    const side = state.smallSide();
+    const delta = side.head ? minimum : -minimum;
+    for (const id of side.ids) ranks.set(id, ranks.get(id) + delta);
+  } else {
+    for (const id of ids) {
+      if (state.inHead(id, leaving)) ranks.set(id, ranks.get(id) + minimum);
+    }
+  }
+}
+
 function balance(ids, edges, ranks, previousProfile) {
   const incident = adjacency(ids, edges), count = [];
   for (const rank of ranks.values()) count[rank] = (count[rank] ?? 0) + 1;
@@ -394,13 +428,14 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
   const ids = [...nodeIds].sort(compareIds), edges = [...componentEdges].sort((a, b) => compareIds(a.id, b.id));
   checkCancelled(signal);
   const reduced = peelSubtrees(ids, edges);
-  const ranks = initialRanks(reduced.ids, reduced.edges, ids.length);
+  const { ranks, coreLength } = initialRanks(reduced.ids, reduced.edges, ids.length);
   const initial = [...ranks].map(([nodeId, rank]) => ({ nodeId, rank }));
   const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal);
   const iterationLimit = options.thoroughness * 4 * Math.floor(Math.sqrt(ids.length));
   const pivots = [];
   const { baseDivergence, exact } = initialDivergence(reduced.ids, reduced.edges);
   const state = createTreeState(reduced.ids, baseDivergence, tree, edges, exact);
+  const translate = state.incremental && canTranslateRanks(coreLength + reduced.peeledLength, iterationLimit);
   let index;
   while (true) {
     checkCancelled(signal);
@@ -418,9 +453,7 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
     if (state.incremental && !index) index = coreAdjacency(ids.length, reduced.edges);
     const { entering, minimum } = findEntering(state, leaving, ranks, edges, reduced.edges, index);
     if (!entering) throw new PhaseError('p2', 'negative-cut-without-entering-edge', [leaving.id]);
-    if (minimum !== 0) for (const id of reduced.ids) {
-      if (state.inHead(id, leaving)) ranks.set(id, ranks.get(id) + minimum);
-    }
+    shiftRanks(state, leaving, ranks, reduced.ids, minimum, translate);
     pivots.push({ leaveEdgeId: leaving.id, enterEdgeId: entering.id,
       cutValue: state.cutValue(leaving), shift: minimum });
     tree.delete(leaving.id); tree.set(entering.id, entering);

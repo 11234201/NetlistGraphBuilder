@@ -163,6 +163,38 @@ test('a two-node cut can reroot a long alternating tight path', () => {
   assert.equal(result.negativeCutCount, 0);
 });
 
+test('a negative tail shift restores both leaf orientations before profile balancing', () => {
+  const leaves = Array.from({ length: 34 }, (_, i) => 'z' + i);
+  const ids = [...'abcdfxugh', ...leaves];
+  // Removing ub leaves three tail vertices c,d,u opposite a,b,g,h.
+  const edges = [arc('0', 'a', 'b'), arc('1', 'c', 'b'), arc('2', 'c', 'd', 1, 3),
+    arc('3', 'a', 'd', 8), arc('4', 'b', 'f', 1, 3), arc('5', 'x', 'c'),
+    arc('6', 'c', 'u'), arc('7', 'u', 'b'), arc('8', 'b', 'g'), arc('9', 'g', 'h'),
+    arc('a', 'b', 'h', 1, 2), ...leaves.map(id => arc(id, 'a', id))];
+  const evidence = compareRebuild(ids, edges, { thoroughness: 1, balanceLayers: true });
+  assert.equal(evidence.peeledNodeIds.length, 36);
+  assert.deepEqual(evidence.pivots, [{ leaveEdgeId: '7', enterEdgeId: '3', cutValue: -6, shift: 1 }]);
+  assert.deepEqual(evidence.balancing, [{ nodeId: 'u', from: 2, to: 3 }]);
+  assert.equal(evidence.objectiveWeightedSpan, 60);
+});
+
+test('a peeled branch can make a core translation unsafe before normalization', () => {
+  const leaves = Array.from({ length: 34 }, (_, i) => 'z' + i);
+  const ids = [...'abcdfx', ...leaves];
+  const edges = [arc('0', 'a', 'b'), arc('1', 'c', 'b'), arc('2', 'c', 'd', 1, 3),
+    arc('3', 'a', 'd', 8), arc('4', 'b', 'f', 1, Number.MAX_SAFE_INTEGER - 1), arc('5', 'x', 'c'),
+    ...leaves.map(id => arc(id, 'a', id))];
+  const options = { thoroughness: 1, balanceLayers: false };
+  const evidence = compareRebuild(ids, edges, options);
+  assert.equal(evidence.peeledNodeIds.length, 36);
+  assert.deepEqual(evidence.pivots, [{ leaveEdgeId: '1', enterEdgeId: '3', cutValue: -7, shift: 2 }]);
+  // The old head shift rounds f to 2^53 before subtracting -1. Translating
+  // only the core tail would restore f at MAX_SAFE_INTEGER and subtract -3.
+  const { ranks } = optimizeRanks(ids, edges, options);
+  assert.equal(ranks.get('f'), 2 ** 53);
+  assert.equal(ranks.get('x'), 0);
+});
+
 test('simplex still checks cancellation between exchanges and before the final cut scan', () => {
   const { ids, edges } = parallelBlocks(16);
   function run(algorithm, cancelAt = Infinity) {

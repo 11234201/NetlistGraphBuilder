@@ -173,6 +173,7 @@ function pivotTrace(row, componentIndex) {
   const bytes = Buffer.alloc(6 * 8);
   let pending, previousChecks = 0, expectedUpdates = 0, expectedMarks = 0;
   let expectedVisits = 0, indexed = 0;
+  let actualWrites = 0, headWrites = 0;
   // Only the two old ancestor paths can change. Include the ancestors
   // above the LCA because regrouping floating-point sums can propagate.
   const path = [];
@@ -222,9 +223,12 @@ function pivotTrace(row, componentIndex) {
     }
     path.length = 0;
     pending.rankWrites = writes;
+    const original = minimum === 0 ? 0 : pending.head ? pending.S : row.coreNodes - pending.S;
+    headWrites += original;
+    actualWrites += writes;
     if (!pending.parentChanges || !pending.leavingChecks || !pending.eligible ||
         pending.eligible >= pending.crossing || pending.incident > row.coreEdges ||
-        writes !== (minimum === 0 ? 0 : pending.head ? pending.S : row.coreNodes - pending.S)) {
+        writes !== (row.translate && minimum !== 0 ? pending.S : original)) {
       throw new Error("Inconsistent P2 pivot measurement");
     }
     const group = minimum === 0 ? zero : nonzero;
@@ -242,13 +246,15 @@ function pivotTrace(row, componentIndex) {
         row.equivalentScans !== completed * row.coreEdges || row.enteringScans !== (completed - indexed) * row.coreEdges ||
         row.adjacencySearches !== indexed || row.sequentialSearches !== completed - indexed ||
         row.adjacencyVisits !== expectedVisits || !Number.isSafeInteger(expectedVisits) ||
+        !(row.translate === 0 || (row.translate === 1 && row.incremental === 1)) ||
+        row.rankWrites !== actualWrites || !Number.isSafeInteger(headWrites) ||
         row.indexBuilds !== builds || row.indexReads !== builds * 2 * row.coreEdges ||
         row.indexBytes !== (builds ? 4 * (row.nodes + 1 + 2 * row.coreEdges) : 0) ||
         (builds && (!Number.isSafeInteger(row.indexPeakRssKiB) || row.indexPeakRssKiB <= 0 ||
           !Number.isFinite(row.indexMs) || row.indexMs < 0)) ||
         row.treeUpdates !== expectedUpdates || row.markedNodes !== expectedMarks ||
         row.fallbacks !== (row.incremental ? 0 : completed)) throw new Error("Incomplete P2 pivot trace");
-    return { componentIndex, decisionSha: hash.copy().digest("hex"),
+    return { componentIndex, headWrites, decisionSha: hash.copy().digest("hex"),
       distribution: { zero: summarizeGroup(zero), nonzero: summarizeGroup(nonzero) } };
   } };
 }
@@ -278,6 +284,7 @@ export function instrumentDetails(path, source) {
           leavingScans: 0, enteringScans: 0, equivalentScans: 0, adjacencyVisits: 0, extraHeadChecks: 0,
           adjacencySearches: 0, sequentialSearches: 0, adjacencyMs: 0, sequentialMs: 0,
           indexBuilds: 0, indexBytes: 0, indexReads: 0, indexMs: 0,
+          rankWrites: 0,
           treeUpdates: 0, treeResets: 0, treeNeighborReads: 0, treeReductions: 0, markedNodes: 0, markMs: 0,
           fallbacks: 0, fallbackMs: 0, probeMs: 0, leavingMs: 0, enteringMs: 0, shiftMs: 0, rebuildMs: 0 };
         const __trace = __details.pivots(__rank);
@@ -300,6 +307,8 @@ export function instrumentDetails(path, source) {
       after("return { incremental, markCut,", "parent, size, divergence, childByEdge, order, __work,");
       after("const state = createTreeState(reduced.ids, baseDivergence, tree, edges, exact);",
         "__rank.incremental = Number(state.incremental);");
+      after("const translate = state.incremental && canTranslateRanks(coreLength + reduced.peeledLength, iterationLimit);",
+        "__rank.translate = Number(translate);");
       after("const iterationLimit = options.thoroughness * 4 * Math.floor(Math.sqrt(ids.length));",
         "__rank.iterationLimit = iterationLimit;");
       before("let leaving;", `
@@ -349,7 +358,7 @@ export function instrumentDetails(path, source) {
         __scan.eligible++;`);
       replace("const { entering, minimum } = findEntering(state, leaving, ranks, edges, reduced.edges, index);", `
         const __scan = { adjacent: false, headDegree: 0, crossing: 0, eligible: 0, reads: 0, extra: 0 };
-        let __writes = 0;
+        const __previousWrites = __rank.rankWrites;
         __start = performance.now();
         const { entering, minimum } = findEntering(state, leaving, ranks, edges, reduced.edges, index, __scan);
         const __elapsed = performance.now() - __start;
@@ -367,8 +376,14 @@ export function instrumentDetails(path, source) {
         if (entering) __trace.before(state, leaving, entering, minimum,
           __scan.headDegree, __scan.crossing, __scan.eligible, __scan.adjacent);
         __start = performance.now();`);
+      replace("function shiftRanks(state, leaving, ranks, ids, minimum, translate)",
+        "function shiftRanks(state, leaving, ranks, ids, minimum, translate, __rank)");
+      replace("shiftRanks(state, leaving, ranks, reduced.ids, minimum, translate);",
+        "shiftRanks(state, leaving, ranks, reduced.ids, minimum, translate, __rank);");
+      replace("for (const id of side.ids) ranks.set(id, ranks.get(id) + delta);",
+        "for (const id of side.ids) { __rank.rankWrites++; ranks.set(id, ranks.get(id) + delta); }");
       replace("if (state.inHead(id, leaving)) ranks.set(id, ranks.get(id) + minimum);",
-        "if (state.inHead(id, leaving)) { __writes++; ranks.set(id, ranks.get(id) + minimum); }");
+        "if (state.inHead(id, leaving)) { __rank.rankWrites++; ranks.set(id, ranks.get(id) + minimum); }");
       before("pivots.push({ leaveEdgeId:", "__rank.shiftMs += performance.now() - __start;");
       before("state.rebuild(leaving, entering);", "__start = performance.now();");
       after("state.rebuild(leaving, entering);", `
@@ -384,7 +399,7 @@ export function instrumentDetails(path, source) {
           __rank.treeNeighborReads += 2 * tree.size;
           __rank.treeReductions += state.order.length - 1;
         }
-        __trace.after(state, minimum, __writes);`);
+        __trace.after(state, minimum, __rank.rankWrites - __previousWrites);`);
       before("const balancingOrder = [...reduced.ids];", `
         __details.rankProgress(__rank, "finished", pivots.length, tree.size, __trace);`);
       before("const balancing = options.balanceLayers", `

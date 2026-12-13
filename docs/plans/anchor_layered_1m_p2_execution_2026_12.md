@@ -266,3 +266,12 @@ MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases
 - `p2_2a_review/dc_runs/` 下 `review2.log` 聚焦 48/48，`npm test` 通过 3,989 项、跳过 macOS 专属 1 项，`npm run test:architecture` 通过 615 模块 / 1,759 依赖。运行时与 `p2_2a/` 一致。后者确定性与夹具 5/5，`npm run benchmark` 布局中位 299.7 / 1,495.5 / 4,831 ms，均 routed、零违规。因首轮并发负载偏高，另在复核目录交错复跑五对，三种规模相对中位 +0.21% / +0.93% / +1.61%，范围分别为 −7.85% 至 +13.49%、−3.51% 至 +3.09%、−11.68% 至 +5.12%，未确定稳定变化。
 - `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 通过 47/47 和 282/282，`native-layered`，全图，单项 45,000 ms，零硬违规、无回退。47 图各四组指纹与上轮一致。Windows 用 `npm run release:windows -- -SkipTests -PackageSuffix p2-2a-kdqh` 单独打包，测试在 Linux 完成。启动冒烟、ELK 许可及 ZIP 资源通过，包 SHA-256 为 `be7f9bdeca5366bee866d12cd2a1b5952597d2899a5c48b5ab152a512289aae9`。
 - `npm run test:docs` 通过。[入树访边](../reports/anchor_layered_1m_p2_execution_2026_12.md#真实读边和建表成本)覆盖 83 个采样点，所有决策和换基分布一致。保留双路径，下一节点验证秩的平移范围。
+
+### P2-2b　只移动较小侧
+
+- 对照 `f712a202`，验证安全整数范围内将大侧正移等价改成小侧负移能否降低实际写入量。每轮对照归一化秩、slack、写入集合及换基，末尾核对剥叶恢复、平衡、加权跨度和完整证据。在 BHT 三阶段和三个大分量的共同前缀核对计数。首处差异即停，节省未能覆盖开销则撤回。
+- 第一轮补查精度分界。两个长度和单独都安全，乘以预算与恢复余量后只有一个安全。后者走小侧，另一例走完整 head。探针缺少平移开关或错误标记原后序时均拒绝记录。另一剥叶样例若只检查核心长度，末次归一化会相差 2。
+- 第二轮逐次拦截秩写入，独立按旧 head 重建归一化秩与所有 slack，零移必须没有写入。补测小侧负移后同时恢复两种方向的叶节点，再按前序负载执行平衡，核对最终移动及跨度。4,096 例随机差分一致。[前缀对照](../reports/anchor_layered_1m_p2_execution_2026_12.md#共同前缀的真实写入)全部一致，外部求解器计时波动大，隔离后内部求解器在 BHT proc 和 coarse 均有可重复收益。
+- `p2_2b_review/dc_runs/review2.log` 聚焦 50/50，`npm test` 通过 3,991 项，macOS 专属跳过 1 项，`npm run test:architecture` 通过 615 模块 / 1,759 依赖。相同运行时的 `p2_2b/dc_runs/` 确定性与夹具 5/5，`npm run benchmark` 布局中位 257.2 / 1,470 / 4,455.6 ms，均 routed、零违规。
+- `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 通过 47/47 和 282/282，`native-layered`，全图，单项 45,000 ms，零硬违规、无回退。47 图各四组指纹与上轮一致。Windows 用 `npm run release:windows -- -SkipTests -PackageSuffix p2-2b-kdqh` 单独打包，测试在 Linux 完成。启动冒烟、ELK 许可及 ZIP 资源通过，包 SHA-256 为 `9bb3945555359cae363fbe0f04c6d6840b7e5fd70b14129cf5f71561f2c93000`。
+- `npm run test:docs` 通过。保留小侧移秩。另在复核快照 `dc_runs/tree_digest.mjs` 固化每轮可达集和末次 DFS 顺序，供下一节点独立对照。

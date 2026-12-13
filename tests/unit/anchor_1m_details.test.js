@@ -198,6 +198,10 @@ async function exercisePivots() {
       const row = details.latest("p2");
       assert.equal(row.coreNodes, nodes.length);
       assert.equal(row.coreEdges, arcs.length);
+      assert.equal(row.translate, 1);
+      const headWrites = shift === 0 ? 0 : head ? metrics.S : nodes.length - metrics.S;
+      assert.equal(row.headWrites, headWrites);
+      assert.equal(row.rankWrites, metrics.rankWrites);
       assert.equal(row.iterationLimit, 4 * Math.floor(Math.sqrt(ids.length)));
       assert.equal(row.enteringScans, indexed ? 0 : arcs.length);
       assert.equal(row.equivalentScans, arcs.length);
@@ -253,6 +257,9 @@ async function exercisePivots() {
       assert.equal(fallback.treeNeighborReads, 2 * (nodes.length - 1));
       assert.equal(fallback.treeReductions, nodes.length - 1);
       assert.equal(fallback.markedNodes, 0);
+      assert.equal(fallback.translate, 0);
+      assert.equal(fallback.rankWrites, headWrites);
+      assert.equal(fallback.headWrites, headWrites);
       assert.equal(fallback.indexBytes, 0);
       assert.equal(fallback.sequentialSearches, 1);
       assert.equal(fallback.enteringScans, arcs.length);
@@ -290,8 +297,25 @@ async function exercisePivots() {
   check("abcdefghi", [["ab"], ["bc"], ["cd", 3], ["be"], ["ed", 1, 8], ["ef"], ["eg"], ["eh"], ["ei"]], {
     leave: 3, enter: 4, shift: 2, head: 0, root: 0,
     metrics: { S: 4, A: 8, D: 3, degree: 8, incident: 5, crossing: 2, eligible: 1,
-      parentChanges: 1, sizeChanges: 2, flowChanges: 2, leavingChecks: 4, rankWrites: 5 }
+      parentChanges: 1, sizeChanges: 2, flowChanges: 2, leavingChecks: 4, rankWrites: 4 }
   });
+  // Both length sums fit individually. Only the smaller one remains safe
+  // after allowing for the original eight pivots plus growth and recovery.
+  for (const extra of [0, 1]) {
+    const length = Math.floor(Number.MAX_SAFE_INTEGER / 11) - 6 + extra;
+    const links = [["ab"], ["cb"], ["cd", 3], ["ad", 1, 8], ["be", length]];
+    const edges = links.map(([[sourceNodeId, targetNodeId], minimumLength = 1, weight = 1], i) =>
+      ({ id: String(i), sourceNodeId, targetNodeId, minimumLength, weight }));
+    const args = [[..."abcde"], edges, { thoroughness: 1, balanceLayers: false }];
+    details.reset();
+    assert.deepEqual(probed.optimizeRanks(...args), plain.optimizeRanks(...args));
+    const row = details.latest("p2");
+    assert.equal(row.iterationLimit, 8);
+    assert.equal(row.incremental, 1);
+    assert.equal(row.translate, 1 - extra);
+    assert.equal(row.headWrites, 3);
+    assert.equal(row.rankWrites, 2 + extra);
+  }
 }
 
 test("1M simplex decisions and old-tree work agree with hand-counted cuts in both input orders", () => {
@@ -302,7 +326,7 @@ test("1M simplex decisions and old-tree work agree with hand-counted cuts in bot
 
 test("P2 rejects missing work, duplicate hooks and invalid ancestry and hashes signed zero", () => {
   function measure(shift, damaged = false) {
-    const row = { coreNodes: 4, coreEdges: 4, leavingScans: 3, enteringScans: 4,
+    const row = { coreNodes: 4, coreEdges: 4, leavingScans: 3, enteringScans: 4, rankWrites: 0, translate: 0,
       equivalentScans: 0, treeUpdates: 4, probeMs: 0, markedNodes: 0, fallbacks: 1, incremental: 0,
       adjacencyVisits: 0, sequentialSearches: 1, adjacencySearches: 0, indexBuilds: 0, indexReads: 0, indexBytes: 0 };
     const trace = createDetails().pivots(row);
@@ -319,6 +343,13 @@ test("P2 rejects missing work, duplicate hooks and invalid ancestry and hashes s
     state.divergence = [0, 2, -7, 2];
     trace.after(state, shift, 0);
     const { decisionSha } = trace.snapshot(1);
+    for (row.translate of [undefined, 1, 2]) {
+      assert.throws(() => trace.snapshot(1), /Incomplete P2 pivot/);
+    }
+    row.translate = 0;
+    row.rankWrites++;
+    assert.throws(() => trace.snapshot(1), /Incomplete P2 pivot/);
+    row.rankWrites--;
     row.indexBuilds++;
     assert.throws(() => trace.snapshot(1), /Incomplete P2 pivot/);
     row.indexBuilds--;

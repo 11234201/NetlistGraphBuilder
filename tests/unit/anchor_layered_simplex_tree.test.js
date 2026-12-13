@@ -28,6 +28,10 @@ async function exerciseTree() {
     replace(scan, "globalThis.reads.scan.push(edge.id); " + scan);
     const result = "if (!entering) throw new PhaseError('p2', 'negative-cut";
     replace(result, "globalThis.checkEntering(reduced.edges, leaving, ranks, entering, minimum); " + result);
+    const shift = "shiftRanks(state, leaving, ranks, reduced.ids, minimum, translate);";
+    replace(shift, "globalThis.trackShift(ranks, () => { " + shift + " });");
+    const pivot = "pivots.push({ leaveEdgeId:";
+    replace(pivot, "globalThis.checkShift(reduced, ranks, minimum, translate); " + pivot);
     replace("return { incremental, markCut, inHead, cutValue, rebuild, smallSide };", `
       return globalThis.checkTree({
         incremental, markCut, inHead, cutValue, rebuild, smallSide, parent, parentEdge, childByEdge, size, divergence,
@@ -89,7 +93,7 @@ async function exerciseTree() {
   }
 
   let expectIncremental, checked, cancel, invalidOrdinal, force, expectedAuto, injectNegative;
-  let cut, referenceRanks, searched;
+  let cut, referenceRanks, searched, shifted;
   globalThis.selectPath = (degree, edgeCount) => {
     assert.ok(expectIncremental, "a conservative tree cannot use the compact search");
     assert.equal(cut.policy, undefined);
@@ -132,12 +136,43 @@ async function exerciseTree() {
     assert.deepEqual(adjacent.sort(byVertex), usedAdjacency ? incident.sort(byVertex) : []);
     searched++;
   };
+  globalThis.trackShift = (ranks, shift) => {
+    const set = ranks.set;
+    cut.writes = [];
+    ranks.set = function(id, value) {
+      cut.writes.push({ id, delta: value - this.get(id) });
+      return set.call(this, id, value);
+    };
+    try { shift(); }
+    finally { delete ranks.set; }
+  };
+  globalThis.checkShift = ({ ids, edges }, ranks, minimum, translate) => {
+    // All lengths here are small. The fractional and excessive weight cases
+    // must still use the full head, even if a shorter tail is available.
+    assert.equal(translate, expectIncremental);
+    const changed = minimum === 0 ? new Set() : translate ? cut.small : cut.head;
+    assert.equal(cut.writes.length, changed.size);
+    assert.deepEqual(new Set(cut.writes.map(write => write.id)), changed);
+    for (const { id, delta } of cut.writes) assert.equal(delta, cut.head.has(id) ? minimum : -minimum);
+    // Check here, before the next tree exchange or final balancing can
+    // hide a discrepancy on the last pivot.
+    const normalized = values => {
+      const low = Math.min(...values.values());
+      return ids.map(id => values.get(id) - low);
+    };
+    assert.deepEqual(normalized(ranks), normalized(referenceRanks));
+    for (const { sourceNodeId, targetNodeId, minimumLength } of edges) {
+      const slack = values => values.get(targetNodeId) - values.get(sourceNodeId) - minimumLength;
+      assert.equal(slack(ranks), slack(referenceRanks));
+    }
+    shifted++;
+  };
   globalThis.checkTree = (state, ids, tree, base, edges) => {
     assert.equal(state.incremental, expectIncremental);
     const live = new Map(tree);
     let ref = verify(state, ids, live, base);
     referenceRanks = undefined;
-    searched = 0;
+    searched = shifted = 0;
     return { ...state, cutValue(edge) {
       return injectNegative && edge === edges[0] ? -1 : state.cutValue(edge);
     }, markCut(leaving) {
@@ -205,6 +240,7 @@ async function exerciseTree() {
           assert.equal(checked, expected.evidence.pivotCount);
         }
         assert.equal(searched, checked);
+        assert.equal(shifted, checked);
       }
     }
     return expected.evidence;
@@ -273,6 +309,15 @@ async function exerciseTree() {
   const complement = [edge("0", "a", "b"), edge("1", "b", "c"), edge("2", "c", "d", 1, 3),
     edge("3", "b", "e"), edge("4", "e", "d", 8), ...[..."fghi"].map(id => edge(id, "e", id))];
   assert.equal(check([..."abcdefghi"], complement, true).pivotCount, 1);
+  // The cut leaves a,b,e,f,g in the head and c,d in the tail. The exact
+  // exchange writes -2 on c,d only. The other cases must add 2 to five ranks.
+  for (const weight of [1, 0.5, Number.MAX_SAFE_INTEGER]) {
+    const tail = check([..."abcdefg"], [
+      edge("0", "a", "b", weight), edge("1", "c", "b"), edge("2", "c", "d", 1, 3),
+      edge("3", "a", "d", 8), ...[..."efg"].map(id => edge(id, "b", id))
+    ], weight === 1);
+    assert.deepEqual(tail.pivots, [{ leaveEdgeId: "1", enterEdgeId: "3", cutValue: -7, shift: 2 }]);
+  }
 
   // Repeated detach/append at a hub, with both zero and nonzero shifts.
   const nodes = ["a"], links = [];
