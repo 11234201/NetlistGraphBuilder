@@ -1,4 +1,5 @@
 import { performance } from "node:perf_hooks";
+import { createBufferChain } from "./buffer_chain.mjs";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
 import { buildSchematicGraph } from "../src/netlist/graph.js";
 import { parseVerilog } from "../src/parser/verilogParser.js";
@@ -80,22 +81,6 @@ function renderFirstBatch(plan, batchSize) {
   const remaining = batchSize - edgeEnd;
   const nodes = remaining > 0 ? plan.renderNodes(0, remaining) : [];
   return { edges, nodes };
-}
-
-function createBufferChain(cellCount) {
-  const lines = [
-    `module benchmark_chain_${cellCount} (data_in, data_out);`,
-    "input data_in;",
-    "output data_out;",
-    `wire ${Array.from({ length: cellCount - 1 }, (_, index) => `n${index}`).join(", ")};`
-  ];
-  for (let index = 0; index < cellCount; index += 1) {
-    const input = index === 0 ? "data_in" : `n${index - 1}`;
-    const output = index === cellCount - 1 ? "data_out" : `n${index}`;
-    lines.push(`BUF_X1 u_${index} (.A(${input}), .Z(${output}));`);
-  }
-  lines.push("endmodule");
-  return lines.join("\n");
 }
 
 function measure(action) {
