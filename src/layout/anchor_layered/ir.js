@@ -7,6 +7,20 @@ const sideOrder = { NORTH: 0, EAST: 1, SOUTH: 2, WEST: 3 };
 const coordinate = (port) => ['WEST', 'SOUTH'].includes(port.side)
   ? -(port.side === 'WEST' ? port.y : port.x) : port.side === 'EAST' ? port.y : port.x;
 
+// The endpoint index belongs only to conversion. Release it before grouping
+// physical nets and building the independent validation indexes.
+function canonicalEdges(nodes, edges) {
+  const ports = new Map();
+  for (const node of nodes) for (const port of node.ports) ports.set(port.id, port);
+  return edges.map((edge) => ({ id: edge.id, logicalEdgeId: edge.id,
+    physicalNetId: edge.physicalNetId, sourcePortId: edge.sourcePortId, targetPortId: edge.targetPortId,
+    originalSourcePortId: edge.sourcePortId, originalTargetPortId: edge.targetPortId,
+    sourceNodeId: ports.get(edge.sourcePortId)?.nodeId, targetNodeId: ports.get(edge.targetPortId)?.nodeId,
+    minimumLength: edge.minimumLength ?? 1, weight: edge.weight ?? 1, thickness: edge.thickness ?? 1,
+    directionPriority: edge.directionPriority ?? 0, reversed: false,
+    lineage: [edge.id] }));
+}
+
 export function createCanonicalGraph(input, policy = {}, { signal } = {}) {
   checkCancelled(signal);
   if (!Array.isArray(input?.nodes) || !Array.isArray(input?.edges)) throw new PhaseError('p0', 'invalid-graph');
@@ -40,38 +54,40 @@ export function createCanonicalGraph(input, policy = {}, { signal } = {}) {
       margins: { top: node.margins?.top ?? 0, right: node.margins?.right ?? 0,
         bottom: node.margins?.bottom ?? 0, left: node.margins?.left ?? 0 }, ports };
   }).sort((a, b) => compareIds(a.id, b.id));
-  const nodeIds = new Set(nodes.map((node) => node.id)), orderedIds = new Set();
-  if (input.orderChains !== undefined && !Array.isArray(input.orderChains)) throw new PhaseError('p0', 'invalid-order-chain');
-  const orderChains = (input.orderChains || []).map((chain) => {
-    if (!Array.isArray(chain) || chain.length < 2) throw new PhaseError('p0', 'invalid-order-chain');
-    for (const id of chain) {
-      if (typeof id !== 'string' || !nodeIds.has(id) || orderedIds.has(id)) {
-        throw new PhaseError('p0', 'invalid-order-chain', [id]);
+  const chains = input.orderChains;
+  if (chains !== undefined && !Array.isArray(chains)) throw new PhaseError('p0', 'invalid-order-chain');
+  let orderChains = [];
+  if (chains?.length) {
+    const available = new Set();
+    for (const node of nodes) available.add(node.id);
+    orderChains = chains.map((chain) => {
+      if (!Array.isArray(chain) || chain.length < 2) throw new PhaseError('p0', 'invalid-order-chain');
+      for (const id of chain) {
+        if (typeof id !== 'string' || !available.delete(id)) throw new PhaseError('p0', 'invalid-order-chain', [id]);
       }
-      orderedIds.add(id);
-    }
-    return [...chain];
-  }).sort((a, b) => compareIds(a[0], b[0]));
-  const ports = new Map(nodes.flatMap((node) => node.ports.map((port) => [port.id, port])));
-  const edges = input.edges.map((edge) => ({ id: edge.id, logicalEdgeId: edge.id,
-    physicalNetId: edge.physicalNetId, sourcePortId: edge.sourcePortId, targetPortId: edge.targetPortId,
-    originalSourcePortId: edge.sourcePortId, originalTargetPortId: edge.targetPortId,
-    sourceNodeId: ports.get(edge.sourcePortId)?.nodeId, targetNodeId: ports.get(edge.targetPortId)?.nodeId,
-    minimumLength: edge.minimumLength ?? 1, weight: edge.weight ?? 1, thickness: edge.thickness ?? 1,
-    directionPriority: edge.directionPriority ?? 0, reversed: false,
-    lineage: [edge.id] })).sort((a, b) => compareIds(a.id, b.id));
-  const selfLoops = edges.filter((edge) => edge.sourceNodeId === edge.targetNodeId);
-  const normalEdges = edges.filter((edge) => edge.sourceNodeId !== edge.targetNodeId);
-  const physicalNets = new Map();
-  for (const edge of edges) {
-    const group = physicalNets.get(edge.physicalNetId) ?? [];
-    group.push(edge.id);
-    physicalNets.set(edge.physicalNetId, group);
+      return [...chain];
+    }).sort((a, b) => compareIds(a[0], b[0]));
   }
-  const canonical = { contractVersion: CONTRACT_VERSION, nodes, edges: normalEdges, selfLoops,
-    ...(orderChains.length ? { orderChains } : {}),
-    physicalNets: [...physicalNets].sort(([a], [b]) => compareIds(a, b))
-      .map(([id, edgeIds]) => ({ id, edgeIds })), options };
+  const edges = canonicalEdges(nodes, input.edges).sort((a, b) => compareIds(a.id, b.id));
+  const selfLoops = [], physicalNets = [], byNet = new Map();
+  // Keep the combined ID order for net membership while compacting the
+  // private sorted array. The write cursor never passes the read cursor.
+  let count = 0;
+  for (const edge of edges) {
+    if (edge.sourceNodeId === edge.targetNodeId) selfLoops.push(edge);
+    else edges[count++] = edge;
+    let group = byNet.get(edge.physicalNetId);
+    if (!group) {
+      group = [];
+      byNet.set(edge.physicalNetId, group);
+      physicalNets.push({ id: edge.physicalNetId, edgeIds: group });
+    }
+    group.push(edge.id);
+  }
+  edges.length = count;
+  physicalNets.sort((a, b) => compareIds(a.id, b.id));
+  const canonical = { contractVersion: CONTRACT_VERSION, nodes, edges, selfLoops,
+    ...(orderChains.length ? { orderChains } : {}), physicalNets, options };
   validateP0(canonical);
   return freezeRecord({ ...canonical, phase: 'p0', inputDigest: jsonDigest(canonical),
     phaseData: {} });

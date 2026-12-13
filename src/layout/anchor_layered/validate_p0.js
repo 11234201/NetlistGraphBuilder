@@ -22,7 +22,7 @@ export function validateP0(graph) {
     }
   }
   const edgeIds = new Set();
-  for (const edge of [...graph.edges, ...graph.selfLoops]) {
+  for (const group of [graph.edges, graph.selfLoops]) for (const edge of group) {
     if (typeof edge.id !== 'string' || !edge.id || edgeIds.has(edge.id)) throw new PhaseError('p0', 'duplicate-edge-id', [edge.id]);
     edgeIds.add(edge.id);
     const source = ports.get(edge.sourcePortId), target = ports.get(edge.targetPortId);
