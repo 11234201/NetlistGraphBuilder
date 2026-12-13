@@ -1,5 +1,5 @@
 import {PhaseError,freezeRecord,compareIds} from './protocol.js';
-import {inputDigest} from './input_digest.js';
+import {jsonDigest} from './json_digest.js';
 import {structuralOrderingKey} from './structural_ordering_key.js';
 import {orderLayers} from './p3_ordering.js';
 import {createGroupSweepContext} from './group_sweep.js';
@@ -21,7 +21,7 @@ export function normalizeAnchorProfile(input, entries = [], profileName = 'ancho
   const id = profileName === 'h08' ? 'h08' : 'anchor';
   const profile = {id,version:ANCHOR_PROFILE_VERSION,...ORDER_GROUP_POLICY,
     structuralOrdering:true,implicitEndpoints:true,physicalAnchors:true,groups};
-  return freezeRecord({...profile,digest:inputDigest(JSON.stringify(profile))});
+  return freezeRecord({...profile,digest:jsonDigest(profile)});
 }
 
 export const normalizeH08Profile = (input, entries = []) => normalizeAnchorProfile(input, entries, 'h08');

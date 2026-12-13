@@ -1,5 +1,5 @@
 import { CONTRACT_VERSION, PhaseError, compareIds, freezeRecord, checkCancelled } from './protocol.js';
-import { inputDigest } from './input_digest.js';
+import { jsonDigest } from './json_digest.js';
 import { normalizePolicy } from './policy.js';
 import { validateP0 } from './validate_p0.js';
 
@@ -73,6 +73,6 @@ export function createCanonicalGraph(input, policy = {}, { signal } = {}) {
     physicalNets: [...physicalNets].sort(([a], [b]) => compareIds(a, b))
       .map(([id, edgeIds]) => ({ id, edgeIds })), options };
   validateP0(canonical);
-  return freezeRecord({ ...canonical, phase: 'p0', inputDigest: inputDigest(JSON.stringify(canonical)),
+  return freezeRecord({ ...canonical, phase: 'p0', inputDigest: jsonDigest(canonical),
     phaseData: {} });
 }

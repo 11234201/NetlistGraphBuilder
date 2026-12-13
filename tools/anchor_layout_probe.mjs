@@ -10,7 +10,7 @@ const phases = new Set([
   "placeNetlistBusJoins"
 ]);
 const details = new Set(["buildDependencies", "splitCriticalCycles", "assignBoundarySlots",
-  "createRoutingBoundaries", "validateProperGraph", "inputDigest"]);
+  "createRoutingBoundaries", "validateProperGraph", "jsonDigest"]);
 const sourceRoot = new URL("../src/", import.meta.url).href;
 const loaded = new Set();
 const stack = [];
@@ -55,7 +55,6 @@ function record(name, result, args, duration) {
   if (name === "buildDependencies" && parent !== "routeEdges") return;
   add(sample.calls, name, 1);
   add(stack.length ? sample.nestedMs : sample.phasesMs, name, duration);
-  if (name === "inputDigest") add(sample.digestBytes, parent, Buffer.byteLength(args[0]));
   if (name === "orderAnchorLayers") sample.orderingDigests.push(args[0].orderingDigest);
   if (name === "buildProperGraph") {
     sample.expandedNodes += result.nodes.length;
@@ -88,6 +87,10 @@ export function measure(name, fn, args) {
   return result;
 }
 
+export function digestBytes(bytes) {
+  add(sample.digestBytes, stack.at(-2), bytes);
+}
+
 export function sweep() { sample.sweeps++; }
 
 export function install(extension) {
@@ -110,6 +113,11 @@ export function install(extension) {
       return `export function ${name}(...args) {return __probe.measure("${name}", __${name}, args)}
 function __${name}(`;
     });
+    if (url.endsWith("/json_digest.js")) {
+      const finish = "return stream.digest();";
+      if (source.split(finish).length !== 2) throw new Error("Missing streamed digest probe");
+      source = source.replace(finish, "__probe.digestBytes(stream.bytes); " + finish);
+    }
     if (url.endsWith("/p3_ordering.js")) {
       source = source.replaceAll("const score = scoreLayers(current);", match => {
         found("sweep");
