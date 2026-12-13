@@ -16,7 +16,7 @@ import {
 } from "./wireLabelPolicy.js";
 import { compareGraphEdges } from "./layoutTopology.js";
 import {
-  createEdgeRouteSegmentIndex,
+  createStaticEdgeRouteSegmentIndex,
   createIncrementalEdgeRouteSegmentIndex
 } from "./routeSegmentIndex.js";
 
@@ -27,7 +27,7 @@ const { sidePadding, ascent, descent } = WIRE_LABEL_BOX_METRICS;
 export function placeWireLabels(edges, nodes, options = {}) {
   const collisionIndexes = {
     nodes: createNodeSpatialIndex(nodes),
-    segments: createEdgeRouteSegmentIndex(edges),
+    segments: createStaticEdgeRouteSegmentIndex(edges),
     labels: new SpatialHashIndex()
   };
   const placedById = new Map();

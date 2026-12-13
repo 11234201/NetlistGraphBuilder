@@ -1,3 +1,5 @@
+import { boxesIntersect, collectAxisSegments, indexAxisBuckets } from "./axis_interval_index.js";
+
 // Opt-in caches do not add construction work to ordinary index consumers.
 const foreignBucketCaches = new WeakMap();
 
@@ -59,6 +61,43 @@ export class SpatialHashIndex {
     }
     return [...found];
   }
+}
+
+// Initial label placement owns its buckets for one pass. Dynamic owners,
+// tombstones and replacements stay on RouteSegmentIndex and share no cache.
+export function createStaticRouteSegmentIndex(segments, { measure = false } = {}) {
+  const otherIndex = new SpatialHashIndex();
+  const { cellSize } = otherIndex;
+  const horizontalBuckets = new Map(), verticalBuckets = new Map();
+  const buckets = { horizontalBuckets, verticalBuckets, otherIndex, cellSize };
+  let ordinal = 0;
+  for (const segment of segments) {
+    const box = segmentBox(segment);
+    getCellRange(box, cellSize);
+    insertRouteBucket(buckets, { segment, box, ordinal: ordinal++ });
+  }
+  const metrics = measure ? { indexedRecords: 0, buildComparisons: 0, builtNodes: 0,
+    visitedNodes: 0, examinedRecords: 0, axisHits: 0 } : null;
+  indexAxisBuckets(horizontalBuckets, "left", metrics);
+  indexAxisBuckets(verticalBuckets, "top", metrics);
+  return {
+    get metrics() { return metrics && { ...metrics }; },
+    queryBox(box) {
+      const range = getCellRange(box, cellSize);
+      const result = [];
+      const collect = bucket => {
+        collectAxisSegments(bucket, box, result, metrics);
+        return false;
+      };
+      visitAxisBuckets(horizontalBuckets, range.minRow, range.maxRow, collect, true);
+      visitAxisBuckets(verticalBuckets, range.minColumn, range.maxColumn, collect, true);
+      if (metrics) metrics.axisHits += result.length;
+      for (const record of otherIndex.query(box)) {
+        if (boxesIntersect(record.box, box)) result.push(record.segment);
+      }
+      return result;
+    }
+  };
 }
 
 export class RouteSegmentIndex {
@@ -395,6 +434,11 @@ function appendRouteRecord(index, record, geometryKey) {
   index.inactiveSegments.delete(segment);
   index.items.push(segment);
   index.geometryKeys.add(geometryKey);
+  insertRouteBucket(index, record);
+}
+
+function insertRouteBucket(index, record) {
+  const { segment } = record;
   const dx = Math.abs(segment.end.x - segment.start.x);
   const dy = Math.abs(segment.end.y - segment.start.y);
   if (dy < 0.5) insertAxisBucket(index.horizontalBuckets, Math.floor(segment.start.y / index.cellSize), record);
@@ -528,13 +572,6 @@ function collectIntersectingRecords(records, box, found) {
   for (const record of records || []) {
     if (boxesIntersect(record.box, box)) found.add(record);
   }
-}
-
-function boxesIntersect(left, right) {
-  return left.right >= Math.min(right.left, right.right) &&
-    left.left <= Math.max(right.left, right.right) &&
-    left.bottom >= Math.min(right.top, right.bottom) &&
-    left.top <= Math.max(right.top, right.bottom);
 }
 
 export function createNodeSpatialIndex(nodes, cellSize = 128) {

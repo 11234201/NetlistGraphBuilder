@@ -1,5 +1,5 @@
 import { getRouteSegments, near } from "./orthogonalRouting.js";
-import { RouteSegmentIndex } from "./spatialIndex.js";
+import { createStaticRouteSegmentIndex, RouteSegmentIndex } from "./spatialIndex.js";
 import { getNetGroupKey } from "./layoutTopology.js";
 
 export function getEdgeRouteSegments(edge) {
@@ -17,6 +17,10 @@ export function getEdgeRouteSegments(edge) {
 
 export function createEdgeRouteSegmentIndex(edges) {
   return new RouteSegmentIndex(edges.flatMap(getEdgeRouteSegments));
+}
+
+export function createStaticEdgeRouteSegmentIndex(edges) {
+  return createStaticRouteSegmentIndex(edges.flatMap(getEdgeRouteSegments));
 }
 
 /**
