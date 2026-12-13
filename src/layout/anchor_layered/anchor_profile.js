@@ -1,7 +1,7 @@
 import {PhaseError,freezeRecord,compareIds} from './protocol.js';
 import {jsonDigest} from './json_digest.js';
 import {structuralOrderingKey} from './structural_ordering_key.js';
-import {orderLayers} from './p3_ordering.js';
+import {orderLayers,isOrderSnapshot} from './p3_ordering.js';
 import {createGroupSweepContext} from './group_sweep.js';
 import {selectOrderGroupCandidate} from './order_group_candidates.js';
 import {ORDER_GROUP_POLICY} from './order_group_contract.js';
@@ -30,6 +30,11 @@ export function withStructuralOrdering(graph) {
   return freezeRecord({...graph,orderingDigest:structuralOrderingKey(graph)});
 }
 
+const groupedOrders = new WeakSet();
+export function isAnchorOrderSnapshot(graph) {
+  return isOrderSnapshot(graph) || groupedOrders.has(graph);
+}
+
 export function orderAnchorLayers(input, options, profile) {
   const phaseOptions = {...options,orderingDigest:input.orderingDigest};
   const baseline = orderLayers(input,phaseOptions), members = new Set(input.nodes.map(node=>node.id));
@@ -37,7 +42,9 @@ export function orderAnchorLayers(input, options, profile) {
   if (!groups.length) return baseline;
   const groupContext = createGroupSweepContext(input,groups);
   const sweep = orderLayers(input,{...phaseOptions,groupContext,layoutUnits:true});
-  return selectOrderGroupCandidate(baseline,groups,{extraCandidates:[{policy:'unit-sweep',graph:sweep}]});
+  const result = selectOrderGroupCandidate(baseline,groups,{extraCandidates:[{policy:'unit-sweep',graph:sweep}]});
+  if (isOrderSnapshot(baseline) && isOrderSnapshot(sweep)) groupedOrders.add(result);
+  return result;
 }
 
 export const orderH08Layers = orderAnchorLayers;

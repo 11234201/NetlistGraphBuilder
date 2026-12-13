@@ -3,6 +3,29 @@ import { validateP2 } from './validate_p2.js';
 import { validateProperGraph } from './validate_proper.js';
 import { IdMap } from './id_map.js';
 
+const snapshots = new WeakSet();
+export function isProperSnapshot(graph) {
+  return snapshots.has(graph);
+}
+
+// Prove the data inherited from before expansion. A shallow freeze or a
+// frozen accessor is insufficient. Newly generated records are private.
+function immutable(value, ancestors = new Set()) {
+  if (value === null || typeof value !== 'object') return typeof value !== 'function';
+  if (!Object.isFrozen(value) || ancestors.has(value)) return false;
+  const array = Array.isArray(value);
+  const prototype = Object.getPrototypeOf(value);
+  if (array ? prototype !== Array.prototype : prototype !== null && prototype !== Object.prototype) return false;
+  ancestors.add(value);
+  // Hidden coordinates and extra array properties can also be accessors.
+  for (const key of Reflect.ownKeys(value)) {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    if (!field || !('value' in field) || !immutable(field.value, ancestors)) return false;
+  }
+  ancestors.delete(value);
+  return true;
+}
+
 function dummyPort(id, side, order, y, edgeId) {
   // Freeze private leaves directly. Keep distinct references so a mutable
   // structured clone of a phase still has independent ports and lineage.
@@ -15,6 +38,8 @@ function dummyPort(id, side, order, y, edgeId) {
 export function buildProperGraph(input, { signal, invertedPorts = true } = {}) {
   validateP2(input);
   const nodes = [...input.nodes], edges = [], chains = [];
+  const logicalEdges = input.edges;
+  const fixed = nodes.every(node => immutable(node)) && immutable(logicalEdges);
   // Only original endpoints need lookup. Adjacent dummies are already in
   // chain order and never need to be inserted into either input index.
   const nodeById = new IdMap(), portById = new IdMap();
@@ -32,7 +57,7 @@ export function buildProperGraph(input, { signal, invertedPorts = true } = {}) {
     nodes.push(node);
     return node;
   };
-  for (const edge of input.edges) {
+  for (const edge of logicalEdges) {
     checkCancelled(signal);
     const source = nodeById.get(edge.sourceNodeId), target = nodeById.get(edge.targetNodeId);
     const invertSource = invertedPorts && portById.get(edge.sourcePortId).side === 'WEST';
@@ -70,8 +95,11 @@ export function buildProperGraph(input, { signal, invertedPorts = true } = {}) {
   const layers = input.layers.map((layer) => ({ index: layer.index, nodeIds: [] }));
   for (const node of nodes) layers[node.layer].nodeIds.push(node.id);
   const result = { ...input, phase: 'proper', nodes, edges, layers,
-    logicalEdges: input.edges, chains, phaseData: { dummyCount: nodes.length - input.nodes.length,
+    logicalEdges, chains, phaseData: { dummyCount: nodes.length - input.nodes.length,
       segmentCount: edges.length, invertedPorts } };
   validateProperGraph(result);
-  return freezeRecord(result);
+  freezeRecord(result);
+  const { nodes: points, edges: segments, logicalEdges: originals, layers: ranks, chains: paths, ...metadata } = result;
+  if (fixed && immutable(Object.freeze(metadata))) snapshots.add(result);
+  return result;
 }

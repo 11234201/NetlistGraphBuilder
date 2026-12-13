@@ -3,27 +3,26 @@ import { createHash } from "node:crypto";
 // Dedicated offline load hook. Count copies in the producing loops and
 // distinguish retargeted records from equal copies of their input.
 export function instrumentMerge({ before, after, replace }) {
-  before("const index = validateMergeInput(input);", "const __op = __details.beginMerge(), __m = __op.row;");
+  before("const internal = isProperSnapshot", "const __op = __details.beginMerge(), __m = __op.row;");
   after("const index = validateMergeInput(input);", `
     Object.assign(__m, { nodes: input.nodes.length, ports: index.portCount, edges: input.edges.length,
-      chains: input.chains.length });
+      chains: input.chains.length, isolated: Number(!internal) });
+    __m.isolatedNodes = __m.isolated * __m.nodes;
+    __m.isolatedPorts = __m.isolated * __m.ports;
+    __m.isolatedEdges = __m.isolated * __m.edges;
+    __m.isolatedChains = __m.isolated * __m.chains;
+    __m.isolatedLayers = __m.isolated * input.layers.length;
     __op.step("preValidateMs");`);
-  replace("input.nodes.map((node) => [node.id, { ...node, ports: node.ports.map((port) => ({ ...port })) }])", `
-    input.nodes.map((node) => {
-      const entry = [node.id, { ...node, ports: node.ports.map((port) => ({ ...port })) }];
-      __m.copiedNodes++;
-      __m.copiedPorts += entry[1].ports.length;
-      return entry;
-    })`);
-  before("const netByDummy = new IdMap", '__op.step("nodeIndexMs");');
-  before("netByDummy.set(node.id,", "__m.dummies++;");
+  before("const nets = new Array", '__op.step("nodeIndexMs");');
+  replace("if (node.kind === 'long_edge') nets[i] = commonNet(node, input, index);",
+    "if (node.kind === 'long_edge') { __m.dummies++; nets[i] = commonNet(node, input, index); }");
   before("let connectivity;", '__op.step("lineageMs");');
   before("const parent = new Uint32Array", `
     __op.row.connectivityBuilt = 1;
     __op.step("precheckMs");`);
-  replace("function portConnectivity(input, nodes, { portCount, portSlot })",
-    "function portConnectivity(input, nodes, { portCount, portSlot }, __op)");
-  replace("portConnectivity(input, nodes, index)", "portConnectivity(input, nodes, index, __op)");
+  replace("function portConnectivity(input, nodeAt, { portCount, portSlot })",
+    "function portConnectivity(input, nodeAt, { portCount, portSlot }, __op)");
+  replace("portConnectivity(input, nodeAt, index)", "portConnectivity(input, nodeAt, index, __op)");
   before("function root(id) {", `
     __op.row.connectivityBytes = parent.byteLength + rank.byteLength;
     __op.step("connectivityIndexMs");`);
@@ -34,36 +33,24 @@ export function instrumentMerge({ before, after, replace }) {
   before("if (sameNet && connectivity.root(", "if (sameNet) __op.candidate(previous.id, current.id);");
   replace("&& keepsOwner(current, previous)", "&& __op.owner(keepsOwner, current, previous)");
   before("representatives.set(id, previous.id);", "__m.merged++;");
-  before("const ports = new IdMap", `
+  before("nodes[slot] = node;", "if (node) __m.copiedNodes++;");
+  before("const copy = { ...previous, order, lineage, ports };", "__m.copiedPorts += ports.length;");
+  before("return { index: layer.index, nodeIds:", "__m.copiedLayers++;");
+  before("const edges = !portReplacements.size", `
     if (!connectivity) {
       __m.connectivityBuilt = __m.connectivityMs = __m.connectivityIndexMs = 0;
       __op.step("precheckMs");
     }
-    __op.step("candidateMs");`);
-  before("const edges = input.edges.map", '__op.step("portIndexMs");');
-  replace("portReplacements.get(edge.sourcePortId)", "portReplacements.get(__source = edge.sourcePortId)");
-  replace("portReplacements.get(edge.targetPortId)", "portReplacements.get(__target = edge.targetPortId)");
-  before("const sourcePortId = portReplacements", "let __source, __target;");
-  before("return { ...edge, sourcePortId, targetPortId,", `
+    __op.step("candidateMs");
+    __m.portIndexMs = 0;`);
+  before("return { ...edge, sourcePortId:", `
     __m.copiedEdges++;
-    if (sourcePortId !== __source || targetPortId !== __target) __m.changedEdges++;`);
-  replace(`const chains = input.chains.map((chain) => ({ ...chain,
-    dummyNodeIds: chain.dummyNodeIds.map((id) => representatives.get(id) ?? id) }));`, `
-    __op.step("edgeMs");
-    const chains = input.chains.map((chain) => {
-      let changed = false;
-      const copy = { ...chain, dummyNodeIds: chain.dummyNodeIds.map(id => {
-        const replacement = representatives.get(id) ?? id;
-        if (replacement !== id) changed = true;
-        return replacement;
-      }) };
-      __m.copiedChains++;
-      if (changed) __m.changedChains++;
-      return copy;
-    });
-    __op.step("chainMs");`);
-  before("validateProperGraph(result);", '__op.step("assembleMs");');
-  after("validateProperGraph(result);", '__op.step("postValidateMs");');
+    if ((from && from.id !== edge.sourcePortId) || (to && to.id !== edge.targetPortId)) __m.changedEdges++;`);
+  before("const chains = !representatives.size", '__op.step("edgeMs");');
+  before("return { ...chain, dummyNodeIds };", "__m.copiedChains++; __m.changedChains++;");
+  before("const result = { ...input, phase: 'hyperedge_merge'", '__op.step("chainMs");');
+  before("validateProperGraph(result, input.edges);", '__op.step("assembleMs");');
+  after("validateProperGraph(result, input.edges);", '__op.step("postValidateMs");');
   replace("return freezeRecord(result);", `
     const __output = freezeRecord(result);
     __op.step("freezeMs");
@@ -75,7 +62,7 @@ export function beginMerge(onStage) {
   const candidates = createHash("sha256");
   const row = { dummies: 0, connectivityBytes: 0, connectedEdges: 0, connectedDummies: 0,
     candidates: 0, ownerChecks: 0, ownerMs: 0, merged: 0,
-    copiedNodes: 0, copiedPorts: 0, copiedEdges: 0, copiedChains: 0, changedEdges: 0, changedChains: 0 };
+    copiedLayers: 0, copiedNodes: 0, copiedPorts: 0, copiedEdges: 0, copiedChains: 0, changedEdges: 0, changedChains: 0 };
   let start = performance.now();
   return {
     row,
@@ -107,7 +94,7 @@ export function beginMerge(onStage) {
 export function checkMerge(row, result) {
   const counts = ["nodes", "ports", "edges", "chains", "candidates", "ownerChecks", "merged",
     "dummies", "connectivityBuilt", "connectivityBytes", "connectedEdges", "connectedDummies",
-    "copiedNodes", "copiedPorts", "copiedEdges", "copiedChains", "changedEdges", "changedChains"];
+    "isolated", "copiedLayers", "copiedNodes", "copiedPorts", "copiedEdges", "copiedChains", "changedEdges", "changedChains"];
   const times = ["preValidateMs", "nodeIndexMs", "precheckMs", "connectivityIndexMs", "connectivityMs", "lineageMs",
     "candidateMs", "ownerMs", "portIndexMs", "edgeMs", "chainMs", "assembleMs", "postValidateMs", "freezeMs"];
   if (times.some(k => !Number.isFinite(row[k]) || row[k] < 0) ||
@@ -122,9 +109,14 @@ export function checkMerge(row, result) {
       row.merged !== result.phaseData.mergedDummyCount || Boolean(row.merged) !== Boolean(row.changedChains) ||
       Boolean(row.merged) !== Boolean(row.changedEdges) ||
       row.merged > row.ownerChecks || row.ownerChecks > row.candidates ||
-      row.copiedNodes !== row.nodes || row.copiedPorts !== row.ports ||
-      row.copiedEdges !== row.edges || row.copiedChains !== row.chains ||
-      row.changedEdges > row.copiedEdges || row.changedChains > row.copiedChains ||
+      row.isolated > 1 || row.copiedLayers > result.layers.length ||
+      row.isolatedNodes !== row.isolated * row.nodes || row.isolatedPorts !== row.isolated * row.ports ||
+      row.isolatedEdges !== row.isolated * row.edges || row.isolatedChains !== row.isolated * row.chains ||
+      row.isolatedLayers !== row.isolated * result.layers.length ||
+      row.copiedNodes > result.nodes.length || row.copiedPorts > row.ports ||
+      (row.merged && (!row.copiedNodes || !row.copiedPorts || !row.copiedLayers)) ||
+      row.copiedEdges > row.edges || row.copiedChains > row.chains ||
+      row.changedEdges !== row.copiedEdges || row.changedChains !== row.copiedChains ||
       result.edges.length !== row.edges || result.chains.length !== row.chains) {
     throw new Error("Incomplete hyperedge merge measurement");
   }

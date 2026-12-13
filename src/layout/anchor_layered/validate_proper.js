@@ -6,27 +6,27 @@ import { ProperIndex, hasDummyLineage } from './proper_index.js';
 const indexesBySegments = new WeakMap();
 const inverted = role => role === 'source_inverted' || role === 'target_inverted';
 
-export function validateProperGraph(graph) {
-  checkedIndexes(graph);
+export function validateProperGraph(graph, previousSegments) {
+  checkedIndexes(graph, previousSegments);
   return graph;
 }
 
 // Expose lookup operations only, and only after checking this submission.
 // The merge pass must never treat an old segment array as proof of validity.
 export function validateMergeInput(graph) {
-  const { ports, portCount, logical } = checkedIndexes(graph);
-  return { portCount, portSlot(id) {
+  const { nodes, ports, portCount, logical } = checkedIndexes(graph);
+  return { portCount, nodeSlot: id => nodes.get(id), portSlot(id) {
     const slot = ports.get(id);
     if (slot === undefined) throw new PhaseError('proper', 'invalid-port', [id]);
     return slot;
   }, logicalSlot: id => logical.get(id) };
 }
 
-function checkedIndexes(graph) {
+function checkedIndexes(graph, previousSegments) {
   const fail = (code, ids = []) => { throw new PhaseError('proper', code, ids); };
   // Avoid invoking an edge getter ahead of node and layer diagnostics.
   const key = Object.getOwnPropertyDescriptor(graph, 'edges')?.value;
-  const previous = indexesBySegments.get(key);
+  const previous = indexesBySegments.get(key) ?? indexesBySegments.get(previousSegments);
   const nodeIds = new ProperIndex(previous?.nodes), portIds = new ProperIndex(previous?.ports);
   // Keep the marks local to this validation. A caller may resubmit a modified
   // graph or a shallowly frozen snapshot with mutable descendants.

@@ -54,8 +54,8 @@ async function exerciseMerge() {
     assert.deepEqual(graph, before);
     assert.ok(Object.isFrozen(actual) && Object.isFrozen(actual.mergeEquivalences));
     const row = details.latest("merge");
-    const copies = { copiedNodes: counts.nodes, copiedPorts: counts.ports,
-      copiedEdges: counts.edges, copiedChains: counts.chains };
+    const copies = { isolated: 0, copiedNodes: counts.nodes - counts.merged, copiedPorts: counts.merged ? 4 : 0,
+      copiedLayers: counts.merged ? 2 : 0, copiedEdges: counts.changedEdges, copiedChains: counts.changedChains };
     for (const [key, count] of Object.entries({ ...counts, ...copies })) assert.equal(row[key], count, key);
     for (const key of timings) assert.ok(Number.isFinite(row[key]) && row[key] >= 0, key);
     const needed = counts.candidates > 0;
@@ -65,7 +65,8 @@ async function exerciseMerge() {
     assert.equal(row.connectedDummies, needed ? graph.nodes.filter(node => node.kind === "long_edge").length : 0);
     if (!needed) assert.equal(row.connectivityMs + row.connectivityIndexMs, 0);
     assert.deepEqual(stages.map(item => item.step),
-      timings.filter(key => key !== "ownerMs" && (needed || !key.startsWith("connectivity"))));
+      timings.filter(key => !["ownerMs", "portIndexMs"].includes(key) && (needed || !key.startsWith("connectivity"))));
+    assert.equal(row.portIndexMs, 0);
     assert.equal(stages[0].merged, 0);
     assert.equal(stages.at(-1).merged, row.merged);
     assert.equal(stages[0].freezeMs, undefined);
@@ -88,7 +89,8 @@ async function exerciseMerge() {
   for (const changes of [{ copiedNodes: 9 }, { ownerChecks: 3 }, { postValidateMs: undefined }, { candidates: undefined },
     { changedEdges: -1 }, { changedEdges: 0 }, { changedChains: 0 }, { changedChains: NaN },
     { connectivityBuilt: 0 }, { connectedEdges: 1 }, { connectedDummies: 0 }, { connectedDummies: 1 },
-    { dummies: undefined }, { connectivityBytes: 1 },
+    { dummies: undefined }, { connectivityBytes: 1 }, { copiedLayers: 0 }, { isolated: 2 }, { isolatedNodes: 10 },
+    { copiedNodes: 0 }, { copiedPorts: 0 }, { copiedChains: 3 }, { copiedEdges: 7 },
     { ownerMs: complete.candidateMs + 1 }, { candidateSha: "" }]) {
     assert.throws(() => details.merged({ ...complete, ...changes }, merged), /Incomplete hyperedge merge/);
   }
@@ -146,6 +148,9 @@ async function exerciseMerge() {
     return calls;
   }
   assert.deepEqual(reads(measured), reads(plain));
+  const isolated = details.latest("merge");
+  assert.deepEqual([isolated.isolated, isolated.isolatedNodes, isolated.isolatedPorts,
+    isolated.isolatedEdges, isolated.isolatedChains, isolated.isolatedLayers], [1, 10, 16, 9, 3, 4]);
 
   for (const run of [plain, measured]) {
     const graph = structuredClone(shared);

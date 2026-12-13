@@ -1,3 +1,5 @@
+import { isProperSnapshot } from './proper_graph.js';
+import { isAnchorOrderSnapshot } from './anchor_profile.js';
 import { IdMap } from './id_map.js';
 import { freezeRecord, checkCancelled } from './protocol.js';
 import { validateMergeInput, validateProperGraph } from './validate_proper.js';
@@ -16,13 +18,7 @@ function commonNet(node, input, index) {
   return net;
 }
 
-function compatible(previous, current, nets) {
-  if (previous?.kind !== 'long_edge' || current.kind !== 'long_edge') return false;
-  const net = nets.get(previous.id);
-  return net !== null && net === nets.get(current.id);
-}
-
-function portConnectivity(input, nodes, { portCount, portSlot }) {
+function portConnectivity(input, nodeAt, { portCount, portSlot }) {
   const parent = new Uint32Array(portCount), rank = new Uint8Array(portCount);
   for (let i = 0; i < portCount; i++) parent[i] = i;
   function root(id) {
@@ -46,7 +42,7 @@ function portConnectivity(input, nodes, { portCount, portSlot }) {
   // endpoint so a later adjacent merge cannot consume the last owner.
   const opposite = new IdMap();
   function remember(id, other) {
-    if (!inverted(nodes.get(id))) return;
+    if (!inverted(nodeAt(id))) return;
     if (!opposite.has(id)) opposite.set(id, []);
     opposite.get(id).push(other);
   }
@@ -61,14 +57,59 @@ function portConnectivity(input, nodes, { portCount, portSlot }) {
   return { root, opposite };
 }
 
+// All replacements here preserve length. Allocate once on the first change,
+// even if that change occurs near the end of a large segment array.
+function mapChanged(records, update) {
+  let copy;
+  for (let i = 0; i < records.length; i++) {
+    const item = records[i], next = update(item);
+    if (next !== item) {
+      copy ??= records.slice();
+      copy[i] = next;
+    }
+  }
+  return copy ?? records;
+}
+
+// Standalone replay accepts plain records with live or non-enumerable
+// fields. Snapshot each own value once, including sparse lineage arrays.
+// Only freeze private objects, even when the caller supplied a frozen root.
+function snapshotInput(value, copies = new WeakMap(), root = true) {
+  if (value === null || typeof value !== 'object') return value;
+  if (copies.has(value)) return copies.get(value);
+  const array = Array.isArray(value);
+  const copy = array ? new Array(value.length) : {};
+  copies.set(value, copy);
+  for (const key of Reflect.ownKeys(value)) {
+    if (array && key === 'length') continue;
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    if (!field) continue;
+    // Keep the property position and top-level read of the original spread.
+    // Superseded evidence can include entire sweeps. Never walk its children.
+    const replaced = root && (key === 'phaseData' || key === 'mergeEquivalences');
+    const child = value[key];
+    Object.defineProperty(copy, key, { enumerable: field.enumerable,
+      value: replaced ? undefined : snapshotInput(child, copies, false) });
+  }
+  return Object.freeze(copy);
+}
+
 export function mergeHyperedgeDummies(input, { signal } = {}) {
+  const internal = isProperSnapshot(input) || isAnchorOrderSnapshot(input);
+  if (!internal) {
+    // Preserve the original diagnostic order even if a later getter throws.
+    // Revalidate the actual values read by the clone before using its slots.
+    validateProperGraph(input);
+    if (input.nodes.length) checkCancelled(signal);
+    input = snapshotInput(input);
+  }
   const index = validateMergeInput(input);
   if (input.nodes.length) checkCancelled(signal);
-  const nodes = new IdMap(input.nodes.map((node) => [node.id, { ...node, ports: node.ports.map((port) => ({ ...port })) }]));
-  const netByDummy = new IdMap(), lineageParts = new IdMap();
-  for (const node of input.nodes) if (node.kind === 'long_edge') {
-    netByDummy.set(node.id, commonNet(node, input, index));
-    lineageParts.set(node.id, [node.lineage]);
+  const nodeAt = id => input.nodes[index.nodeSlot(id)];
+  const nets = new Array(input.nodes.length);
+  for (let i = 0; i < input.nodes.length; i++) {
+    const node = input.nodes[i];
+    if (node.kind === 'long_edge') nets[i] = commonNet(node, input, index);
   }
   let connectivity;
   const representatives = new IdMap(), portReplacements = new IdMap(), equivalences = [];
@@ -76,49 +117,88 @@ export function mergeHyperedgeDummies(input, { signal } = {}) {
     const { opposite } = connectivity;
     if (inverted(previous) || !opposite.has(current.id)) return true;
     return opposite.get(current.id).every(id =>
-      id !== current.id && inverted(nodes.get(representatives.get(id) ?? id)));
+      id !== current.id && inverted(nodeAt(representatives.get(id) ?? id)));
   }
-  const layers = input.layers.map((layer) => {
-    const ids = [];
+
+  let nodes = input.nodes;
+  function setNode(slot, node) {
+    if (nodes === input.nodes) nodes = input.nodes.slice();
+    nodes[slot] = node;
+  }
+  const layers = mapChanged(input.layers, layer => {
+    let ids, previous, previousSlot, parts, source, target;
+    let order = 0;
+    // Finish a representative only once, after its last absorption.
+    function finish() {
+      if (!previous) return;
+      if (parts || (!internal && previous.kind === 'long_edge')) {
+        const lineage = mergeDummyLineage(parts ?? [previous.lineage]);
+        const ports = previous.ports.map(port => ({ ...port, lineage }));
+        const copy = { ...previous, order, lineage, ports };
+        if (parts) {
+          copy.longEdgeSourcePortId = source;
+          copy.longEdgeTargetPortId = target;
+        }
+        setNode(previousSlot, copy);
+      } else if (previous.order !== order) {
+        setNode(previousSlot, { ...previous, order });
+      }
+      order++;
+    }
     for (const id of layer.nodeIds) {
       checkCancelled(signal);
-      const current = nodes.get(id), previous = nodes.get(ids.at(-1));
-      // Build once, on the first possible pair. Until then no representative
-      // has changed and the entire original connectivity is still available.
-      const sameNet = compatible(previous, current, netByDummy);
-      if (sameNet && !connectivity) connectivity = portConnectivity(input, nodes, index);
+      const slot = index.nodeSlot(id), current = input.nodes[slot];
+      const sameNet = previous?.kind === 'long_edge' && current.kind === 'long_edge'
+        && nets[previousSlot] !== null && nets[previousSlot] === nets[slot];
+      if (sameNet && !connectivity) connectivity = portConnectivity(input, nodeAt, index);
       if (sameNet && connectivity.root(previous.ports[0].id) === connectivity.root(current.ports[0].id)
           && keepsOwner(current, previous)) {
         representatives.set(id, previous.id);
-        portReplacements.set(current.ports[0].id, previous.ports[0].id);
-        portReplacements.set(current.ports[1].id, previous.ports[1].id);
-        lineageParts.get(previous.id).push(current.lineage);
-        if (previous.longEdgeSourcePortId !== current.longEdgeSourcePortId) previous.longEdgeSourcePortId = null;
-        if (previous.longEdgeTargetPortId !== current.longEdgeTargetPortId) previous.longEdgeTargetPortId = null;
+        portReplacements.set(current.ports[0].id, previous.ports[0]);
+        portReplacements.set(current.ports[1].id, previous.ports[1]);
+        if (!parts) {
+          parts = [previous.lineage];
+          source = previous.longEdgeSourcePortId;
+          target = previous.longEdgeTargetPortId;
+        }
+        parts.push(current.lineage);
+        if (source !== current.longEdgeSourcePortId) source = null;
+        if (target !== current.longEdgeTargetPortId) target = null;
         equivalences.push({ consumedNodeId: id, producedNodeId: previous.id, logicalEdgeIds: current.lineage,
-          consumedPortIds: current.ports.map((port) => port.id), producedPortIds: previous.ports.map((port) => port.id) });
-        nodes.delete(id);
-      } else ids.push(id);
-    }
-    ids.forEach((id, order) => {
-      const node = nodes.get(id); node.order = order;
-      if (node.kind === 'long_edge') {
-        node.lineage = mergeDummyLineage(lineageParts.get(id));
-        for (const port of node.ports) port.lineage = node.lineage;
+          consumedPortIds: current.ports.map(port => port.id), producedPortIds: previous.ports.map(port => port.id) });
+        setNode(slot, null);
+        ids ??= layer.nodeIds.slice(0, order + 1);
+      } else {
+        finish();
+        previous = current;
+        previousSlot = slot;
+        parts = null;
+        if (ids) ids.push(id);
       }
-    });
-    return { index: layer.index, nodeIds: ids };
+    }
+    finish();
+    if (internal && !ids) return layer;
+    return { index: layer.index, nodeIds: ids ?? layer.nodeIds };
   });
-  const ports = new IdMap([...nodes.values()].flatMap((node) => node.ports.map((port) => [port.id, port])));
-  const edges = input.edges.map((edge) => {
-    const sourcePortId = portReplacements.get(edge.sourcePortId) ?? edge.sourcePortId;
-    const targetPortId = portReplacements.get(edge.targetPortId) ?? edge.targetPortId;
-    return { ...edge, sourcePortId, targetPortId, sourceNodeId: ports.get(sourcePortId).nodeId, targetNodeId: ports.get(targetPortId).nodeId };
+
+  if (equivalences.length) {
+    let count = 0;
+    for (const node of nodes) if (node) nodes[count++] = node;
+    nodes.length = count;
+  }
+  const edges = !portReplacements.size ? input.edges : mapChanged(input.edges, edge => {
+    const from = portReplacements.get(edge.sourcePortId), to = portReplacements.get(edge.targetPortId);
+    if (!from && !to) return edge;
+    return { ...edge, sourcePortId: from?.id ?? edge.sourcePortId, targetPortId: to?.id ?? edge.targetPortId,
+      sourceNodeId: from?.nodeId ?? edge.sourceNodeId, targetNodeId: to?.nodeId ?? edge.targetNodeId };
   });
-  const chains = input.chains.map((chain) => ({ ...chain,
-    dummyNodeIds: chain.dummyNodeIds.map((id) => representatives.get(id) ?? id) }));
-  const result = { ...input, phase: 'hyperedge_merge', nodes: [...nodes.values()], layers, edges, chains,
+  const chains = !representatives.size ? input.chains : mapChanged(input.chains, chain => {
+    const dummyNodeIds = mapChanged(chain.dummyNodeIds, id => representatives.get(id) ?? id);
+    if (dummyNodeIds === chain.dummyNodeIds) return chain;
+    return { ...chain, dummyNodeIds };
+  });
+  const result = { ...input, phase: 'hyperedge_merge', nodes, layers, edges, chains,
     mergeEquivalences: equivalences, phaseData: { mergedDummyCount: equivalences.length } };
-  validateProperGraph(result);
+  validateProperGraph(result, input.edges);
   return freezeRecord(result);
 }

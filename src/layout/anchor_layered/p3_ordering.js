@@ -6,6 +6,12 @@ import { resolveOrderConstraints } from './order_constraints.js';
 import {cohereBandIds,cohereLayoutUnits} from './group_sweep.js';
 import { applyOrderChains, orderChainsByLayer, orderChainsAreMonotonic } from './order_chains.js';
 import { compareJson } from './json_stream.js';
+import { isProperSnapshot } from './proper_graph.js';
+
+const ordered = new WeakSet();
+export function isOrderSnapshot(graph) {
+  return ordered.has(graph);
+}
 
 // Source-visible 0.07 perturbation, named here rather than mixed into arbitrary costs.
 const BARYCENTER_PERTURBATION = 0.07;
@@ -134,5 +140,7 @@ export function orderLayers(input, { signal, observe = true, orderingDigest, gro
       perturbationKey: `${orderingDigest ?? input.inputDigest}:${input.options.randomSeed}`,
       portOrders: input.nodes.map((node) => ({ nodeId: node.id, portIds: node.ports.map((port) => port.id) })) } };
   validateProperGraph(result);
-  return freezeRecord(result);
+  freezeRecord(result);
+  if (isProperSnapshot(input)) ordered.add(result);
+  return result;
 }
