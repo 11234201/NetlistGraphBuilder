@@ -7,6 +7,22 @@ const indexesBySegments = new WeakMap();
 const inverted = role => role === 'source_inverted' || role === 'target_inverted';
 
 export function validateProperGraph(graph) {
+  checkedIndexes(graph);
+  return graph;
+}
+
+// Expose lookup operations only, and only after checking this submission.
+// The merge pass must never treat an old segment array as proof of validity.
+export function validateMergeInput(graph) {
+  const { ports, portCount, logical } = checkedIndexes(graph);
+  return { portCount, portSlot(id) {
+    const slot = ports.get(id);
+    if (slot === undefined) throw new PhaseError('proper', 'invalid-port', [id]);
+    return slot;
+  }, logicalSlot: id => logical.get(id) };
+}
+
+function checkedIndexes(graph) {
   const fail = (code, ids = []) => { throw new PhaseError('proper', code, ids); };
   // Avoid invoking an edge getter ahead of node and layer diagnostics.
   const key = Object.getOwnPropertyDescriptor(graph, 'edges')?.value;
@@ -101,9 +117,10 @@ export function validateProperGraph(graph) {
   if (uncoveredEdges || uncoveredLogical || uncoveredDummies) fail('uncovered-lineage');
   // An ID accessor can change between the duplicate check and insertion,
   // overwriting an earlier slot. Only dense ordinal sequences are reusable.
+  const indexes = { nodes, ports, portCount: portIds.count, edges, logical };
   if (Array.isArray(key) && nodeIds.count === nodes.size && portIds.count === ports.size
     && segmentIds.count === edges.size && logicalIds.count === logical.size) {
-    indexesBySegments.set(key, { nodes, ports, edges, logical });
+    indexesBySegments.set(key, indexes);
   }
-  return graph;
+  return indexes;
 }

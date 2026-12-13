@@ -10,7 +10,7 @@ const phases = new Set([
   "placeNetlistBusJoins"
 ]);
 const details = new Set(["buildDependencies", "splitCriticalCycles", "assignBoundarySlots",
-  "createRoutingBoundaries", "validateProperGraph", "jsonDigest"]);
+  "createRoutingBoundaries", "validateProperGraph", "validateMergeInput", "jsonDigest"]);
 const sourceRoot = new URL("../src/", import.meta.url).href;
 const loaded = new Set();
 const stack = [];
@@ -30,7 +30,7 @@ export function assertLoaded(components, { allowNoBoundaries = false } = {}) {
   }
   const { calls, orderingDigests } = sample;
   for (const name of ["orientGraph", "assignLayers", "buildProperGraph", "orderAnchorLayers",
-    "mergeHyperedgeDummies", "placeNodes", "routeEdges", "restoreLogicalEdges"]) {
+    "mergeHyperedgeDummies", "validateMergeInput", "placeNodes", "routeEdges", "restoreLogicalEdges"]) {
     if (calls[name] !== components) throw new Error("Missing component probe: " + name);
   }
   if (!components || calls.placeNetlistBusJoins !== 1 || !calls.validateProperGraph
@@ -53,6 +53,11 @@ function record(name, result, args, duration) {
   // rebuild selected dependencies, which are not part of the initial graph.
   if (stack.length && (!details.has(name) || stack[0] === "placeNetlistBusJoins")) return;
   if (name === "buildDependencies" && parent !== "routeEdges") return;
+  // The merge precheck still performs a full proper-graph validation.
+  if (name === "validateMergeInput") {
+    add(sample.calls, name, 1);
+    name = "validateProperGraph";
+  }
   add(sample.calls, name, 1);
   add(stack.length ? sample.nestedMs : sample.phasesMs, name, duration);
   if (name === "orderAnchorLayers") sample.orderingDigests.push(args[0].orderingDigest);

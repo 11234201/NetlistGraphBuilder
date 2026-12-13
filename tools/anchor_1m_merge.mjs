@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 // Dedicated offline load hook. Count copies in the producing loops and
 // distinguish retargeted records from equal copies of their input.
 export function instrumentMerge({ before, after, replace }) {
-  before("validateProperGraph(input);", "const __op = __details.beginMerge(), __m = __op.row;");
-  after("validateProperGraph(input);", `
-    Object.assign(__m, { nodes: input.nodes.length, edges: input.edges.length, chains: input.chains.length });
+  before("const index = validateMergeInput(input);", "const __op = __details.beginMerge(), __m = __op.row;");
+  after("const index = validateMergeInput(input);", `
+    Object.assign(__m, { nodes: input.nodes.length, ports: index.portCount, edges: input.edges.length,
+      chains: input.chains.length });
     __op.step("preValidateMs");`);
   replace("input.nodes.map((node) => [node.id, { ...node, ports: node.ports.map((port) => ({ ...port })) }])", `
     input.nodes.map((node) => {
@@ -14,16 +15,31 @@ export function instrumentMerge({ before, after, replace }) {
       __m.copiedPorts += entry[1].ports.length;
       return entry;
     })`);
-  before("const parent = new IdMap", '__op.step("nodeIndexMs");');
-  before("const root = (id) =>", `
-    __m.ports = parent.size;
+  before("const netByDummy = new IdMap", '__op.step("nodeIndexMs");');
+  before("netByDummy.set(node.id,", "__m.dummies++;");
+  before("let connectivity;", '__op.step("lineageMs");');
+  before("const parent = new Uint32Array", `
+    __op.row.connectivityBuilt = 1;
+    __op.step("precheckMs");`);
+  replace("function portConnectivity(input, nodes, { portCount, portSlot })",
+    "function portConnectivity(input, nodes, { portCount, portSlot }, __op)");
+  replace("portConnectivity(input, nodes, index)", "portConnectivity(input, nodes, index, __op)");
+  before("function root(id) {", `
+    __op.row.connectivityBytes = parent.byteLength + rank.byteLength;
     __op.step("connectivityIndexMs");`);
-  before("const logical = new IdMap", '__op.step("connectivityMs");');
-  before("const representatives = new IdMap", '__op.step("lineageMs");');
-  before("if (sameNet && root(", "if (sameNet) __op.candidate(previous.id, current.id);");
+  before("union(edge.sourcePortId, edge.targetPortId);", "__op.row.connectedEdges++;");
+  replace("if (node.kind === 'long_edge') union(node.ports[0].id, node.ports[1].id);",
+    "if (node.kind === 'long_edge') { __op.row.connectedDummies++; union(node.ports[0].id, node.ports[1].id); }");
+  before("return { root, opposite };", '__op.step("connectivityMs");');
+  before("if (sameNet && connectivity.root(", "if (sameNet) __op.candidate(previous.id, current.id);");
   replace("&& keepsOwner(current, previous)", "&& __op.owner(keepsOwner, current, previous)");
   before("representatives.set(id, previous.id);", "__m.merged++;");
-  before("const ports = new IdMap", '__op.step("candidateMs");');
+  before("const ports = new IdMap", `
+    if (!connectivity) {
+      __m.connectivityBuilt = __m.connectivityMs = __m.connectivityIndexMs = 0;
+      __op.step("precheckMs");
+    }
+    __op.step("candidateMs");`);
   before("const edges = input.edges.map", '__op.step("portIndexMs");');
   replace("portReplacements.get(edge.sourcePortId)", "portReplacements.get(__source = edge.sourcePortId)");
   replace("portReplacements.get(edge.targetPortId)", "portReplacements.get(__target = edge.targetPortId)");
@@ -57,7 +73,8 @@ export function instrumentMerge({ before, after, replace }) {
 
 export function beginMerge(onStage) {
   const candidates = createHash("sha256");
-  const row = { ports: 0, candidates: 0, ownerChecks: 0, ownerMs: 0, merged: 0,
+  const row = { dummies: 0, connectivityBytes: 0, connectedEdges: 0, connectedDummies: 0,
+    candidates: 0, ownerChecks: 0, ownerMs: 0, merged: 0,
     copiedNodes: 0, copiedPorts: 0, copiedEdges: 0, copiedChains: 0, changedEdges: 0, changedChains: 0 };
   let start = performance.now();
   return {
@@ -89,11 +106,17 @@ export function beginMerge(onStage) {
 
 export function checkMerge(row, result) {
   const counts = ["nodes", "ports", "edges", "chains", "candidates", "ownerChecks", "merged",
+    "dummies", "connectivityBuilt", "connectivityBytes", "connectedEdges", "connectedDummies",
     "copiedNodes", "copiedPorts", "copiedEdges", "copiedChains", "changedEdges", "changedChains"];
-  const times = ["preValidateMs", "nodeIndexMs", "connectivityIndexMs", "connectivityMs", "lineageMs",
+  const times = ["preValidateMs", "nodeIndexMs", "precheckMs", "connectivityIndexMs", "connectivityMs", "lineageMs",
     "candidateMs", "ownerMs", "portIndexMs", "edgeMs", "chainMs", "assembleMs", "postValidateMs", "freezeMs"];
   if (times.some(k => !Number.isFinite(row[k]) || row[k] < 0) ||
       counts.some(k => !Number.isSafeInteger(row[k]) || row[k] < 0) || row.ownerMs > row.candidateMs ||
+      row.connectivityBuilt !== Number(row.candidates > 0) ||
+      row.connectivityBytes !== row.connectivityBuilt * row.ports * 5 ||
+      row.connectedEdges !== row.connectivityBuilt * row.edges ||
+      row.connectedDummies !== row.connectivityBuilt * row.dummies ||
+      row.dummies > row.nodes || (row.connectivityBuilt && row.dummies < 2) ||
       ![row.candidateSha, row.equivalenceSha].every(s => /^[a-f0-9]{64}$/.test(s)) ||
       row.merged !== result.mergeEquivalences.length || row.merged !== row.nodes - result.nodes.length ||
       row.merged !== result.phaseData.mergedDummyCount || Boolean(row.merged) !== Boolean(row.changedChains) ||

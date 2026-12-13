@@ -44,7 +44,7 @@ async function exerciseMerge() {
     return buildProperGraph(assignLayers(orientGraph(input)));
   }
 
-  const timings = ["preValidateMs", "nodeIndexMs", "connectivityIndexMs", "connectivityMs", "lineageMs",
+  const timings = ["preValidateMs", "nodeIndexMs", "lineageMs", "precheckMs", "connectivityIndexMs", "connectivityMs",
     "candidateMs", "ownerMs", "portIndexMs", "edgeMs", "chainMs", "assembleMs", "postValidateMs", "freezeMs"];
   function check(graph, counts) {
     stages.length = 0;
@@ -58,7 +58,14 @@ async function exerciseMerge() {
       copiedEdges: counts.edges, copiedChains: counts.chains };
     for (const [key, count] of Object.entries({ ...counts, ...copies })) assert.equal(row[key], count, key);
     for (const key of timings) assert.ok(Number.isFinite(row[key]) && row[key] >= 0, key);
-    assert.deepEqual(stages.map(item => item.step), timings.filter(key => key !== "ownerMs"));
+    const needed = counts.candidates > 0;
+    assert.equal(row.connectivityBuilt, Number(needed));
+    assert.equal(row.connectivityBytes, needed ? counts.ports * 5 : 0);
+    assert.equal(row.connectedEdges, needed ? counts.edges : 0);
+    assert.equal(row.connectedDummies, needed ? graph.nodes.filter(node => node.kind === "long_edge").length : 0);
+    if (!needed) assert.equal(row.connectivityMs + row.connectivityIndexMs, 0);
+    assert.deepEqual(stages.map(item => item.step),
+      timings.filter(key => key !== "ownerMs" && (needed || !key.startsWith("connectivity"))));
     assert.equal(stages[0].merged, 0);
     assert.equal(stages.at(-1).merged, row.merged);
     assert.equal(stages[0].freezeMs, undefined);
@@ -80,6 +87,8 @@ async function exerciseMerge() {
   assert.equal(complete.candidateSha, hash(merged.mergeEquivalences.map(item => [item.producedNodeId, item.consumedNodeId])));
   for (const changes of [{ copiedNodes: 9 }, { ownerChecks: 3 }, { postValidateMs: undefined }, { candidates: undefined },
     { changedEdges: -1 }, { changedEdges: 0 }, { changedChains: 0 }, { changedChains: NaN },
+    { connectivityBuilt: 0 }, { connectedEdges: 1 }, { connectedDummies: 0 }, { connectedDummies: 1 },
+    { dummies: undefined }, { connectivityBytes: 1 },
     { ownerMs: complete.candidateMs + 1 }, { candidateSha: "" }]) {
     assert.throws(() => details.merged({ ...complete, ...changes }, merged), /Incomplete hyperedge merge/);
   }
@@ -137,6 +146,17 @@ async function exerciseMerge() {
     return calls;
   }
   assert.deepEqual(reads(measured), reads(plain));
+
+  for (const run of [plain, measured]) {
+    const graph = structuredClone(shared);
+    const layer = graph.layers[1], ids = layer.nodeIds;
+    let reads = 0;
+    Object.defineProperty(layer, "nodeIds", { get() {
+      return ++reads <= 2 ? ids : ids.toReversed();
+    } });
+    assert.deepEqual(run(graph), merged);
+    assert.equal(reads, 2, "one validation and one traversal");
+  }
 }
 
 test("1M merge probes distinguish candidates, ownership checks, changes and completed components", () => {

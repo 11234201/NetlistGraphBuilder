@@ -28,6 +28,8 @@ test("offline layout probes preserve complete output and exclude warmup and nest
     assert.equal(row.stats.sweeps, 1);
     assert.equal(row.stats.arcs, 0);
     assert.equal(row.stats.calls.routeEdges, 1);
+    assert.equal(row.stats.calls.validateMergeInput, 1);
+    assert.ok(row.stats.calls.validateProperGraph >= 2);
     assert.ok(row.stats.nestedMs.validateProperGraph >= 0);
     assert.equal(row.stats.phasesMs.validateProperGraph, undefined);
     assert.equal(row.mainMs, row.totalMs - row.stats.phasesMs.placeNetlistBusJoins);
