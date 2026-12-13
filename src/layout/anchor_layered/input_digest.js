@@ -9,18 +9,8 @@ const constants = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f1
   0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
 const rotate = (value, count) => (value >>> count) | (value << (32 - count));
 
-export function inputDigest(text) {
-  const encoded = new TextEncoder().encode(text);
-  const bytes = new Uint8Array(Math.ceil((encoded.length + 9) / 64) * 64);
-  bytes.set(encoded);
-  bytes[encoded.length] = 0x80;
-  const view = new DataView(bytes.buffer);
-  const bitLength = encoded.length * 8;
-  view.setUint32(bytes.length - 8, Math.floor(bitLength / 0x100000000));
-  view.setUint32(bytes.length - 4, bitLength >>> 0);
-  const hash = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
-  const words = new Uint32Array(64);
-  for (let offset = 0; offset < bytes.length; offset += 64) {
+function compress(hash, words, view, limit) {
+  for (let offset = 0; offset < limit; offset += 64) {
     for (let i = 0; i < 16; i++) words[i] = view.getUint32(offset + i * 4);
     for (let i = 16; i < 64; i++) {
       const x = words[i - 15], y = words[i - 2];
@@ -28,7 +18,8 @@ export function inputDigest(text) {
       const s1 = rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10);
       words[i] = words[i - 16] + s0 + words[i - 7] + s1;
     }
-    let [a,b,c,d,e,f,g,h] = hash;
+    let a = hash[0], b = hash[1], c = hash[2], d = hash[3];
+    let e = hash[4], f = hash[5], g = hash[6], h = hash[7];
     for (let i = 0; i < 64; i++) {
       const first = (h + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25))
         + ((e & f) ^ (~e & g)) + constants[i] + words[i]) | 0;
@@ -37,7 +28,112 @@ export function inputDigest(text) {
       // Preserve simultaneous-update semantics without allocating a round array.
       h=g;g=f;f=e;e=(d+first)|0;d=c;c=b;b=a;a=(first+second)|0;
     }
-    [a,b,c,d,e,f,g,h].forEach((value, i) => { hash[i] = (hash[i] + value) | 0; });
+    hash[0] += a; hash[1] += b; hash[2] += c; hash[3] += d;
+    hash[4] += e; hash[5] += f; hash[6] += g; hash[7] += h;
   }
-  return `sha256:${hash.map((value) => (value >>> 0).toString(16).padStart(8, '0')).join('')}`;
+}
+
+const highSurrogate = code => code >= 0xd800 && code <= 0xdbff;
+const wordBase = 0x100000000;
+const initial = new Int32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+  0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+const hex = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
+const encoder = new TextEncoder();
+const capacity = 4096;
+
+// Each stream owns its state. Updates are pieces of one UTF-16 string, so
+// a trailing high surrogate must wait for the next nonempty piece.
+function createStream(size) {
+  const storage = new ArrayBuffer(size + (8 + 64) * 4);
+  const buffer = new Uint8Array(storage, 0, size);
+  const view = new DataView(storage, 0, size);
+  const hash = new Int32Array(storage, size, 8);
+  const words = new Uint32Array(storage, size + hash.byteLength, 64);
+  hash.set(initial);
+  let low = 0, high = 0, used = 0, pending = 0, result;
+
+  function flush() {
+    const complete = used - used % 64;
+    if (!complete) return;
+    compress(hash, words, view, complete);
+    low += complete;
+    if (low >= wordBase) { low -= wordBase; high++; }
+    if (complete < used) buffer.copyWithin(0, complete, used);
+    used -= complete;
+  }
+
+  function encode(text, start, end) {
+    // JSON punctuation is frequently supplied as a single character.
+    if (end === start + 1 && text.charCodeAt(start) < 128) {
+      if (used === buffer.length) flush();
+      buffer[used++] = text.charCodeAt(start);
+      return;
+    }
+    while (start < end) {
+      // Leave space for a complete UTF-8 scalar. encodeInto reports how
+      // many UTF-16 code units it consumed, which may be fewer than supplied.
+      if (buffer.length - used < 4) flush();
+      let stop = Math.min(end, start + buffer.length - used);
+      if (stop < end && highSurrogate(text.charCodeAt(stop - 1))) stop--;
+      const piece = start === 0 && stop === text.length ? text : text.slice(start, stop);
+      const { read, written } = encoder.encodeInto(piece, used ? buffer.subarray(used) : buffer);
+      start += read;
+      used += written;
+    }
+  }
+
+  function update(text) {
+    if (result) throw new Error('Digest already finalized');
+    if (typeof text !== 'string') throw new TypeError('Expected a string digest fragment');
+    if (!text.length) return stream;
+    let start = 0, end = text.length;
+    if (pending) {
+      const first = text.charCodeAt(0);
+      if (first >= 0xdc00 && first <= 0xdfff) {
+        encode(String.fromCharCode(pending, first), 0, 2);
+        start++;
+      } else encode('\ufffd', 0, 1);
+      pending = 0;
+    }
+    if (highSurrogate(text.charCodeAt(end - 1))) pending = text.charCodeAt(--end);
+    encode(text, start, end);
+    return stream;
+  }
+
+  function digest() {
+    if (result) return result;
+    if (pending) { encode('\ufffd', 0, 1); pending = 0; }
+    flush();
+    const end = used < 56 ? 64 : 128;
+    buffer[used] = 0x80;
+    buffer.fill(0, used + 1, end - 8);
+    // The compressed byte count is 64-byte aligned. The remaining 0..63
+    // bytes fit in the low word. Shift the word pair to obtain the bit count.
+    const last = low + used;
+    view.setUint32(end - 8, (high << 3) | (last >>> 29));
+    view.setUint32(end - 4, last << 3);
+    compress(hash, words, view, end);
+    result = 'sha256:';
+    for (let i = 0; i < hash.length; i++) {
+      const word = hash[i];
+      result += hex[word >>> 24] + hex[(word >>> 16) & 255] + hex[(word >>> 8) & 255] + hex[word & 255];
+    }
+    return result;
+  }
+
+  const stream = { update, digest,
+    // UTF-8 size if finalized now, including a possible replacement character.
+    get bytes() { return high * wordBase + low + used + (pending ? 3 : 0); }
+  };
+  return stream;
+}
+
+export function createInputDigest() {
+  return createStream(capacity);
+}
+
+export function inputDigest(text) {
+  const value = text === undefined ? '' : `${text}`;
+  // Two blocks suffice for finalization even for small one-shot digests.
+  return createStream(value.length <= 128 ? 128 : capacity).update(value).digest();
 }
