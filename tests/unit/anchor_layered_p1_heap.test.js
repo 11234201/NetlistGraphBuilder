@@ -99,3 +99,42 @@ test('many residual choices preserve the entire decision stream and phase cancel
     assert.equal(reads, 4);
   }
 });
+
+test('CSR rows retain ordinal zero, repeated endpoints and every parallel incidence across 16-bit offsets', () => {
+  const links = Array.from({ length: 32769 }, (_, i) =>
+    i % 2 ? [0, 1, i % 9] : [1, 0, i === 0 ? 2 ** 32 - 1 : 0]);
+  const graph = graphOf(['a', 'b', 'c'], links);
+  const decisions = compareSteps(graph);
+  assert.deepEqual(decisions.map(entry => entry.nodeId), ['c', 'b', 'a']);
+  assert.equal(decisions.at(-1).outflow, 0);
+});
+
+test('CSR allocation rejects impossible lengths and preserves the original read error', () => {
+  const empty = graphOf([], []);
+  const edges = { length: Number.MAX_SAFE_INTEGER, *[Symbol.iterator]() {} };
+  assert.throws(() => orientGraph({ ...empty, edges }), {
+    name: 'RangeError', message: 'P1 incidence count outside JS array capacity'
+  });
+  const graph = graphOf(['a', 'b'], [[0, 1]]);
+  const failure = new Error('priority read failed');
+  for (const run of [reference, orientGraph]) {
+    let reads = 0;
+    const edge = { ...graph.edges[0], get directionPriority() {
+      if (++reads === 2) throw failure;
+      return 0;
+    } };
+    assert.throws(() => run({ ...graph, edges: [edge] }), error => error === failure);
+    assert.equal(reads, 2);
+  }
+});
+
+test('compact incidences do not bypass the independent working-edge lineage check', () => {
+  const graph = graphOf(['a', 'b'], [[0, 1], [1, 0]]);
+  const edges = graph.edges.map((edge, i) => i ? { ...edge, originalSourcePortId: 'stale' } : edge);
+  for (const run of [reference, orientGraph]) {
+    assert.throws(() => run({ ...graph, edges }), {
+      code: 'reversal-lineage-mismatch',
+      diagnostic: { phase: 'p1', invariant: 'reversal-lineage-mismatch', entityIds: [edges[1].id], detail: '' }
+    });
+  }
+});

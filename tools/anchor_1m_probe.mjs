@@ -32,6 +32,8 @@ export function installMillionProbe(emit) {
     emit({ state, phase, component, ...data, memory: memorySample() });
   }
   globalThis.__anchor1mP1 = {
+    enter(name) { phase("enter", name); this.time = performance.now(); },
+    leave(name) { phase("leave", name, { ms: performance.now() - this.time }); },
     update() { counts.updates++; },
     before(size) {
       if (choices.count === 800) {
@@ -40,9 +42,9 @@ export function installMillionProbe(emit) {
     },
     compare() { counts.comparisons++; },
     repair() { counts.repairs++; },
-    build(size) {
+    build(size, scanned) {
       counts.builds++;
-      counts.initialScan += size;
+      counts.initialScan += scanned;
       counts.peak = Math.max(counts.peak, size);
     },
     selected(id, flow) {
@@ -58,11 +60,16 @@ export function installMillionProbe(emit) {
         if (source.split(anchor).length !== 2) throw new Error("Missing P1 probe at " + anchor);
         source = source.replace(anchor, statement + anchor);
       };
-      insert("outflow ??= new OutflowHeap", "globalThis.__anchor1mP1.before(pending.size); ");
-      insert("this.size = pending.size;", "globalThis.__anchor1mP1.build(pending.size); ");
+      for (const [anchor, name] of [["const table = buildIncidence(ids, input.edges);", "buildIncidence"],
+        ["validateP1(output);", "validateP1"]]) {
+        if (source.split(anchor).length !== 2) throw new Error("Missing P1 probe for " + name);
+        source = source.replace(anchor, `globalThis.__anchor1mP1.enter("${name}"); ${anchor} globalThis.__anchor1mP1.leave("${name}");`);
+      }
+      insert("outflow ??= new OutflowHeap", "globalThis.__anchor1mP1.before(remaining); ");
+      insert("this.size = remaining;", "globalThis.__anchor1mP1.build(remaining, ids.length); ");
       insert("const left = this.flow[a]", "globalThis.__anchor1mP1.compare(); ");
-      insert("this.flow[ordinal] = degree.outgoing - degree.incoming;\n    this.repair", "globalThis.__anchor1mP1.repair(); ");
-      insert("remove(chosen, 'maximum-outflow')", "globalThis.__anchor1mP1.selected(chosen, degrees.get(chosen).outgoing - degrees.get(chosen).incoming); ");
+      insert("this.flow[ordinal] = flow;", "globalThis.__anchor1mP1.repair(); ");
+      insert("remove(chosen, 'maximum-outflow')", "globalThis.__anchor1mP1.selected(ids[chosen], outgoing[chosen] - incoming[chosen]); ");
       insert("classify(other);", "globalThis.__anchor1mP1.update(); ");
     }
     return source;
