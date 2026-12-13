@@ -1,5 +1,6 @@
-import { compareIds, freezeRecord, checkCancelled } from './protocol.js';
+import { freezeRecord, checkCancelled } from './protocol.js';
 import { validateProperGraph } from './validate_proper.js';
+import { mergeDummyLineage } from './proper_index.js';
 
 export function mergeHyperedgeDummies(input, { signal } = {}) {
   validateProperGraph(input);
@@ -40,7 +41,7 @@ export function mergeHyperedgeDummies(input, { signal } = {}) {
     ids.forEach((id, order) => {
       const node = nodes.get(id); node.order = order;
       if (node.kind === 'long_edge') {
-        node.lineage = [...new Set(lineageParts.get(id).flat())].sort(compareIds);
+        node.lineage = mergeDummyLineage(lineageParts.get(id));
         for (const port of node.ports) port.lineage = node.lineage;
       }
     });
