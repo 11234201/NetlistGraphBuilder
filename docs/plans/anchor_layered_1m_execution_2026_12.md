@@ -1,6 +1,6 @@
 # AnchorLayered 百万门布局布线修改计划
 
-2026-12-13 · 待实施 · [四张全图及分模块实测](../reports/anchor_layered_1m_stages_2026_12.md) · [上一轮优化与验收](anchor_layered_execution_2026_12.md)
+2026-12-13 · 实施中 · [四张全图及分模块实测](../reports/anchor_layered_1m_stages_2026_12.md) · [上一轮优化与验收](anchor_layered_execution_2026_12.md) · [本轮记录](#执行记录)
 
 ## 目标与优先级
 
@@ -161,3 +161,17 @@ P4 记录各方向对齐及压紧耗时、候选尺寸和最终选择。P5 按�
 3. **第二轮检视与修复**　重读修订后的差异，核对排列、小图旧实现差分、极端样本、性能计数及无探针输出。检查完整几何、标签、线树、相位观察、异步检查点和取消。发现问题继续修复，重新执行受影响门禁。记录两轮结果。
 4. **门禁**　文档运行 `npm run test:docs`。工具及运行时执行聚焦测试、`npm test` 与 `npm run test:architecture`。布局节点加跑 [确定性](../../tests/unit/layout-determinism.test.js)、[夹具不变量](../../tests/unit/layout-fixtures.test.js)、`npm run benchmark`、`npm run test:mapped-cases`。按[验收说明](../release_acceptance.md)保持严格 47/47 及 141 个输入 × Bus/Bits 282/282，全图、每项 45,000 ms、零硬违规、无回退。对原成功样本逐例比较节点、端口、折点、标签、物理树、边界和诊断指纹，排除计时和作业标识。若发布输入变化，运行 `npm run release:windows` 并核对离线资源及 ELK 许可证。
 5. **提交与回退**　验证通过后更新本计划执行记录，检查 `git status`、显式暂存路径、核对暂存清单与 `git diff --cached --check`，每节点独立 commit。合并前置改动后重新验证组合。结果漂移、诊断丢失或资源明显回退时定位首次差异，撤回该项优化并保留反例。已提交的依赖按逆序逐项回退，不改写其他工作。
+
+## 执行记录
+
+### M0　可重复的对照
+
+- 本轮起点 `8c8dc54e`，主机 `mfs-remote`，目录 `/home/wzh/my_code/netlistGraphBuilder/layout_run_8c8dc54e_wH0HXq9h`。节点的代码快照各自隔离，完整性门禁可并行，逐项核对后按计划顺序提交。沿用上轮的 Windows 验证方式，运行时代码确定后构建带独立后缀的离线包，单测在服务器运行。全量发布另需正式报告。
+- `dc_runs/inputs.json`、`hashes`、`policy.txt` 固定输入、环境和配额。Node 24.16.0，Yosys 0.53，映射上限 65,530。全图逐张运行，每进程 1,200 s，bp 的堆 / RSS 上限为 38,000 / 45,000 MiB，netcard 为 65,536 / 70,000 MiB。模块每阶段四个分片，9,216 / 10,500 MiB，进程上限 3,600 s，单例从构图至指纹限 150 s。RSS 按 Linux 高水位采样，映射数为采样峰值。
+- [入口](../../tools/profile_anchor_1m.mjs)使用外部 JSON 的 `inputs[key]`。每项给出 `kind`（`full` 或 `modules`）、`stage`、`top`、`names`、`file`、`fileSha256`、`heapMiB`、`rssMiB`、`shards`、`timeoutMs`。模块另给 `caseTimeoutMs`。路径相对清单，bp 使用原 `library`（.pins），mapped 另给 `liberty`，两者各配同名加 `Sha256` 的校验字段。netcard 使用 `netcard: true`。分片按清单原顺序轮转，清单由历史 catalog 按直接单元数降序、同数模块名升序生成。
+- 在快照目录运行 `node tools/profile_anchor_1m.mjs --manifest dc_runs/inputs.json --key mapped --output dc_runs/mapped.trace.jsonl`。其余键为 `proc`、`coarse`、`flat_proc`、`flat_coarse`、`flat_mapped`、`netcard`。每次指定新文件。无探针加 `--plain`，指定其他引擎另加 `--provider`。整进程加时只允许 `--only 模块名 --timeoutMs 毫秒数`。查看 `result`、`process` 和 `summary`，结合分片最后的 `start` 和 `phase` 确认未返回样本。缺失、超时、异常和校验失败返回非零。过程探针会增加额外遍历和写盘，性能结论使用单独的无探针测量。
+- 第一轮检视修复了超时回调被阻塞时仍接收晚到成功、单字段过长和物理线归属缺失。第二轮补齐进程高水位、探针完整性、无探针指纹对比和损坏清单测试，拆开 Join 与初次布线。工具专项 20/20，架构检查通过，单测 3,926 通过、1 项 macOS 专属跳过。
+- 无探针历史脚本在起点重跑 495 × 3，成功 487 / 486 / 485，9 次归属错误、3 次字符串超限和 15 次超时。新工具带探针的三组成功数相同，1,458 个成功样本对历史及无探针输出的 SHA-256 差异均为 0。带探针时另有三个 15 × 128 样本先触及单例限时，计入 18 次超时。失败不参与成功耗时分布。
+- 只用于 P1 对照的 `dc_runs/reference800.mjs` 以独立分片摘要越过旧 P0。前 800 次最大净出流的 `[id, flow]` 逐行 JSON 加 LF 的 SHA-256 为 `ddd1d1f055fd53478898e3f8711c1132898e331868f5bec3f145fd2b88fe1102`。第 801 次选择前累计扫描 812,817,101，剩余 1,008,722。该诊断主动结束，排除在产品成功统计之外。
+
+- 四张自然入口均未完成。proc、coarse、netcard 均在规范化时报 `Invalid string length`，映射条目采样峰值分别为 65,532、63,800、40,031。mapped 进入规范化后 `std::bad_alloc`，收到 SIGABRT，采样峰值 65,532。与上次相比，先触及内存限制的阶段发生了变化。未提升配额或人工触发回收。

@@ -1,0 +1,341 @@
+// Offline, synchronous observations only. The caller owns the module load hook
+// and resets the collector between samples. No graph or phase snapshot escapes.
+const SAMPLE_LIMIT = 8;
+
+function sum(target, increments) {
+  for (const [key, value] of Object.entries(increments)) target[key] = (target[key] ?? 0) + value;
+}
+
+function component(data, key, row, increments) {
+  const phase = data[key] ??= { components: 0 };
+  // Expansion can invert component size order. Compare all phases on the
+  // unexpanded input and retain the actual P4/P5 workload separately.
+  if ((key === "p4" || key === "p5") && data.proper) {
+    row.mergedNodes = row.nodes;
+    row.nodes = data.proper.last.nodes;
+  }
+  sum(phase, { components: 1, ...increments });
+  phase.last = row;
+  if (!phase.largest || row.nodes > phase.largest.nodes) phase.largest = row;
+}
+
+function spans(ids, edges, ranks) {
+  let low = Infinity, high = -Infinity, weightedSpan = 0;
+  for (const id of ids) {
+    const rank = ranks.get(id);
+    low = Math.min(low, rank);
+    high = Math.max(high, rank);
+  }
+  for (const edge of edges) {
+    weightedSpan += edge.weight * (ranks.get(edge.targetNodeId) - ranks.get(edge.sourceNodeId));
+  }
+  return { layers: high - low + 1, weightedSpan };
+}
+
+// The simplex initial solution excludes peeled leaves. Independently compute
+// the full DAG lower bound on the same integer identities, including leaves.
+function dagEvidence(ids, edges, metadata) {
+  const head = new Int32Array(ids.length).fill(-1), next = new Int32Array(edges.length);
+  const incoming = new Uint32Array(ids.length), queue = new Uint32Array(ids.length);
+  const ranks = new Float64Array(ids.length), parent = new Int32Array(ids.length).fill(-1);
+  for (let i = edges.length - 1; i >= 0; i--) {
+    const edge = edges[i];
+    next[i] = head[edge.sourceNodeId];
+    head[edge.sourceNodeId] = i;
+    incoming[edge.targetNodeId]++;
+  }
+  let length = 0, end = 0;
+  for (let i = 0; i < ids.length; i++) if (!incoming[i]) queue[length++] = i;
+  for (let i = 0; i < length; i++) {
+    const id = queue[i];
+    if (ranks[id] > ranks[end]) end = id;
+    for (let j = head[id]; j !== -1; j = next[j]) {
+      const { targetNodeId: target, minimumLength } = edges[j];
+      if (ranks[id] + minimumLength > ranks[target]) {
+        ranks[target] = ranks[id] + minimumLength;
+        parent[target] = j;
+      }
+      if (--incoming[target] === 0) queue[length++] = target;
+    }
+  }
+  if (length !== ids.length) throw new Error("Incomplete P2 DAG probe");
+  let weightedSpan = 0;
+  for (const edge of edges) weightedSpan += edge.weight * (ranks[edge.targetNodeId] - ranks[edge.sourceNodeId]);
+  const path = { nodes: 0, reversed: 0, ...(metadata && { mux: 0, assign: 0 }) };
+  for (let i = end; ; ) {
+    path.nodes++;
+    const category = metadata?.get(ids[i]);
+    if (category) path[category]++;
+    if (parent[i] === -1) break;
+    const edge = edges[parent[i]];
+    if (edge.reversed) path.reversed++;
+    i = edge.sourceNodeId;
+  }
+  return { layers: ranks[end] + 1, weightedSpan, path };
+}
+
+// Index edges once per physical net. Reuse the canonical port map to count
+// inverted endpoints before merging. Only two extreme groups are retained.
+function expansion(input, nodes, ports, invertedPorts) {
+  const heads = new Map(), next = new Int32Array(input.edges.length);
+  for (let i = 0; i < input.edges.length; i++) {
+    const net = input.edges[i].physicalNetId;
+    next[i] = heads.get(net) ?? -1;
+    heads.set(net, i);
+  }
+  const row = { nodes: input.nodes.length, groups: 0, expectedSpan: 0, expectedInverted: 0 };
+  for (const first of heads.values()) {
+    const groups = new Map();
+    for (let i = first; i !== -1; i = next[i]) {
+      const edge = input.edges[i];
+      const span = nodes.get(edge.targetNodeId).layer - nodes.get(edge.sourceNodeId).layer;
+      const group = groups.get(edge.sourcePortId) ?? { edgeIndex: i, fanout: 0, maxSpan: 0, ordinary: 0, inverted: 0 };
+      group.fanout++;
+      group.maxSpan = Math.max(group.maxSpan, span);
+      group.ordinary += Math.max(0, span - 1);
+      if (invertedPorts) {
+        group.inverted += Number(ports.get(edge.sourcePortId).side === "WEST");
+        group.inverted += Number(ports.get(edge.targetPortId).side === "EAST");
+      }
+      groups.set(edge.sourcePortId, group);
+    }
+    for (const group of groups.values()) {
+      row.groups++;
+      row.expectedSpan += group.ordinary;
+      row.expectedInverted += group.inverted;
+      if (!row.maxFanout || group.fanout > row.maxFanout.fanout) row.maxFanout = group;
+      if (!row.maxOrdinary || group.ordinary > row.maxOrdinary.ordinary) row.maxOrdinary = group;
+    }
+  }
+  return row;
+}
+
+function boundary(index, initial) {
+  // Capture before the critical splitter can consume the compact arc blocks.
+  return { index, segments: initial.segmentCount, pairs: initial.candidatePairCount,
+    arcs: initial.dependencies.length, rebuiltArcs: 0, forcedArcs: 0 };
+}
+
+// Each insertion must have exactly one site. Abort on source drift rather than
+// silently returning a zero for a measurement that was never made.
+export function instrumentDetails(path, source) {
+  const file = String(path).replaceAll("\\", "/").split("/").at(-1);
+  const replace = (target, replacement) => {
+    const index = source.indexOf(target);
+    if (index < 0 || index !== source.lastIndexOf(target)) {
+      throw new Error("Missing or ambiguous 1M detail probe in " + file + " at " + target);
+    }
+    source = source.replace(target, () => replacement);
+  };
+  const before = (target, code) => replace(target, code + "\n" + target);
+  const after = (target, code) => replace(target, target + "\n" + code);
+  switch (file) {
+    case "measured_anchor_layout.js":
+      before("const result=await executeNativeLayout(", "__details.metadata(nodeById);");
+      before("const nodePositions=new Map(result.nodes.map", "__details.metadata(undefined);");
+      break;
+    case "network_simplex.js":
+      after("const reduced = peelSubtrees(ids, edges);", `
+        const __rank = { nodes: ids.length, edges: edges.length, coreNodes: reduced.ids.length,
+          coreEdges: reduced.edges.length, tightRounds: 0, extensions: 0, tightScans: 0, dfsVisits: 0,
+          leavingScans: 0, enteringScans: 0, leavingMs: 0, enteringMs: 0, shiftMs: 0, rebuildMs: 0 };
+        let __start;`);
+      replace("function growTightTree(ids, edges, ranks, signal)", "function growTightTree(ids, edges, ranks, signal, __rank)");
+      before("tree.clear();", "__rank.tightRounds++;");
+      before("const edge = connected[frame.next++]", "__rank.dfsVisits++;");
+      before("for (const edge of edges) if ((reached", "__rank.extensions++; __rank.tightScans += edges.length;");
+      replace("const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal);", `
+        __rank.initialCore = __details.spans(reduced.ids, reduced.edges, ranks);
+        __start = performance.now();
+        const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal, __rank);
+        __rank.tightMs = performance.now() - __start;`);
+      before("let leaving;", "__start = performance.now();");
+      before("if (state.cutValue(edge) < NEGATIVE_CUT_TOLERANCE)", "__rank.leavingScans++;");
+      before("if (!leaving) break;", "__rank.leavingMs += performance.now() - __start;");
+      before("for (const edge of reduced.edges) if (state.inHead", `
+        __rank.enteringScans += reduced.edges.length;
+        __start = performance.now();`);
+      before("if (!entering) throw new PhaseError('p2', 'negative-cut", `
+        __rank.enteringMs += performance.now() - __start;
+        __start = performance.now();`);
+      before("pivots.push({ leaveEdgeId:", "__rank.shiftMs += performance.now() - __start;");
+      before("state.rebuild(leaving, entering);", "__start = performance.now();");
+      after("state.rebuild(leaving, entering);", "__rank.rebuildMs += performance.now() - __start;");
+      before("const balancing = options.balanceLayers", `
+        __rank.postPivot = __details.spans(ids, edges, ranks);
+        __start = performance.now();`);
+      before("const objectiveWeightedSpan = edges.reduce", `
+        __rank.balanceMs = performance.now() - __start;
+        __rank.balanced = __details.spans(ids, edges, ranks);`);
+      replace("return { ranks, evidence: { nodeIds: ids,", "return { ranks, __rank, evidence: { nodeIds: ids,");
+      after("const evidence=result.evidence;", "__details.ranks(ids, indexedEdges, result.__rank, evidence);");
+      break;
+    case "proper_graph.js":
+      before("const makeDummy =", "const __expansion = __details.expansion(input, nodeById, portById, invertedPorts);");
+      before("nodes.sort((a, b)", "__details.proper(__expansion, nodes, edges);");
+      break;
+    case "p4_placement.js":
+      before("let selected = null;", "const __placement = { nodes: input.nodes.length, directions: [] };");
+      replace("const candidate = compactBlocks(context, alignBlocks(context, horizontal, vertical));", `
+        const __start = performance.now(), __aligned = alignBlocks(context, horizontal, vertical);
+        const __compact = performance.now(), candidate = compactBlocks(context, __aligned);
+        __placement.directions.push({ direction: horizontal + vertical, feasible: candidate.feasible,
+          size: candidate.size, alignMs: __compact - __start, compactMs: performance.now() - __compact });`);
+      after("validateP4(result);", "__details.placement(__placement, result.phaseData.selected);");
+      break;
+    case "p5_routing.js":
+      before("for(const boundary of boundaries)", "const __routing = { nodes: input.nodes.length, sample: [] };");
+      before("capture('dependencies',", "const __boundary = __details.boundary(left, dependencyResult);");
+      replace("options.edgeEdgeSpacing,{signal});", "options.edgeEdgeSpacing,{signal, __boundary});");
+      before("capture('routed',", "__details.routed(__routing, __boundary, split, slotCount);");
+      before("const positionedNodes=input.nodes.map", "__details.routing(__routing);");
+      break;
+    case "routing_split.js":
+      replace("criticalThreshold,edgeSpacing,{signal}={})", "criticalThreshold,edgeSpacing,{signal,__boundary}={})");
+      before("addDependency({source:id,target:causeId", "const __remaining = allEdges.size;");
+      before("const rebuilt = [];", "const __forced = allEdges.size - __remaining;");
+      before("splits.push({segment:id", `
+        if (__boundary) {
+          __boundary.forcedArcs += __forced;
+          __boundary.rebuiltArcs += allEdges.size - __remaining - __forced;
+        }`);
+      break;
+    case "netlist_bus_adapter_placement.js":
+      replace("export function placeNetlistBusJoins(graph, options = {}) {", `
+export function placeNetlistBusJoins(...args) { return __details.join(__placeJoins, args); }
+function __placeJoins(graph, options = {}) {`);
+      before("if (ordered.length === 0)", "__details.count('candidates', ordered.length);");
+      replace("const index = createNodeSpatialIndex(nodes);", "const index = __details.time('candidateIndexMs', () => createNodeSpatialIndex(nodes));");
+      before("candidatePositions.set(join.id, position);", "__details.count('selected');");
+      replace('if (candidate?.layoutStatus !== "routed") return apply(nodePositions);',
+        'if (candidate?.layoutStatus !== "routed") { __details.count("fallback"); return apply(nodePositions); }');
+      break;
+    case "positionedRouting.js":
+      source = source.replaceAll("\r\n", "\n");
+      before("if (rerouteEdgeIds.size >", "__details.count('invalidated', rerouteEdgeIds.size);");
+      replace("const nodeIndex = createNodeSpatialIndex(nodes);", "const nodeIndex = __details.time('nodeIndexMs', () => createNodeSpatialIndex(nodes));");
+      replace("const reservedSegments = new RouteSegmentIndex(", "const reservedSegments = __details.time('reservedIndexMs', () => new RouteSegmentIndex(");
+      replace(".flatMap((edge) => getOwnedRouteSegments(edge)));", ".flatMap((edge) => getOwnedRouteSegments(edge))));");
+      replace("const route = selectLocalOrthogonalRoute({", "const route = __details.time('routeMs', () => selectLocalOrthogonalRoute({");
+      replace("reservedSegments\n    });", "reservedSegments\n    }));");
+      replace("const edges = placeWireLabelsIncremental(", "const edges = __details.time('labelsMs', () => placeWireLabelsIncremental(");
+      replace("...changedNodes]\n  });", "...changedNodes]\n  }));");
+      replace("const wireRoutes = updateWireRoutes(", "const wireRoutes = __details.time('wiresMs', () => updateWireRoutes(");
+      replace('=== "elk-layered" }\n  );', '=== "elk-layered" }\n  ));');
+      replace(": finalizeLayoutGraph(adjustedGraph);", ": __details.time('validateMs', () => finalizeLayoutGraph(adjustedGraph));");
+      break;
+    case "wireRoutes.js":
+      before("let tree = buildTree(!options.measuredRoutes);", "let __second = false;");
+      replace("if (options.measuredRoutes && tree.treeFallback) tree = buildTree(true);",
+        "if (options.measuredRoutes && tree.treeFallback) { __second = true; tree = buildTree(true); }");
+      after("__second = true; tree = buildTree(true); }", "__details.wire(sortedEdges, tree.segments, tree.treeFallback, __second);");
+      break;
+    default: return source;
+  }
+  return "const __details = globalThis.__anchor1mDetails;\n" + source;
+}
+
+export function createDetails() {
+  let data = {}, metadata, joinActive = false;
+  return {
+    reset() { data = {}; metadata = undefined; joinActive = false; },
+    snapshot() { return structuredClone(data); },
+    latest(key) { return structuredClone(data[key]?.last ?? data[key]); },
+    assertComplete(components) {
+      for (const key of ["p2", "proper", "p4", "p5"]) {
+        if (data[key]?.components !== components) throw new Error("Missing component details for " + key);
+      }
+      if (data.p4.candidates !== 4 * components || data.join?.calls !== 1 ||
+          (data.proper.segments && !data.wires?.nets)) throw new Error("Incomplete 1M layout details");
+    },
+    metadata(nodes) {
+      // Avoid retaining adapter node records and their source references
+      // across asynchronous components, including failed layout attempts.
+      metadata = nodes && new Map();
+      if (nodes) for (const [id, node] of nodes) {
+        if (node.kind === "assign") metadata.set(id, "assign");
+        else if (node.gateKind === "mux") metadata.set(id, "mux");
+      }
+    },
+    spans, expansion, boundary,
+    ranks(ids, edges, row, evidence) {
+      row.dag = dagEvidence(ids, edges, metadata);
+      const { pivotCount, iterationLimit, zeroShiftCount, negativeCutCount, termination } = evidence;
+      const { initialCore, dag, postPivot, balanced, ...counts } = row;
+      Object.assign(row, { pivotCount, iterationLimit, zeroShiftCount, negativeCutCount, termination });
+      component(data, "p2", row, { ...counts, pivotCount, zeroShiftCount, negativeCutCount,
+        limited: Number(termination === "iteration-limit") });
+    },
+    proper(row, nodes, edges) {
+      let ordinary = 0, inverted = 0;
+      for (let i = row.nodes; i < nodes.length; i++) {
+        if (nodes[i].dummyRole === "span") ordinary++;
+        else inverted++;
+      }
+      if (ordinary !== row.expectedSpan || inverted !== row.expectedInverted) {
+        throw new Error("P2 span and expanded dummy counts disagree");
+      }
+      Object.assign(row, { ordinary, inverted, segments: edges.length });
+      component(data, "proper", row, { ordinary, inverted, segments: edges.length, groups: row.groups });
+    },
+    placement(row, selected) {
+      row.selected = selected;
+      component(data, "p4", row, { candidates: row.directions.length });
+      const totals = data.p4.directions ??= {};
+      for (const { direction, alignMs, compactMs, feasible } of row.directions) {
+        sum(totals[direction] ??= {}, { alignMs, compactMs, feasible: Number(feasible) });
+      }
+      sum(data.p4.selections ??= {}, { [selected]: 1 });
+    },
+    routed(row, item, split, slots) {
+      Object.assign(item, { slots, splits: split.splits.length, afterSplitArcs: split.dependencies.length });
+      const { index, ...counts } = item;
+      sum(row, { boundaries: 1, ...counts });
+      if (!row.peak || item.arcs > row.peak.arcs) row.peak = item;
+      row.peakSlots = Math.max(row.peakSlots ?? 0, slots);
+      row.peakAfterSplitArcs = Math.max(row.peakAfterSplitArcs ?? 0, item.afterSplitArcs);
+      if (row.sample.length < SAMPLE_LIMIT) row.sample.push(item);
+    },
+    routing(row) {
+      const { nodes, sample, peak, peakSlots, peakAfterSplitArcs, ...counts } = row;
+      component(data, "p5", row, counts);
+      data.p5.peakArcs = Math.max(data.p5.peakArcs ?? 0, peak?.arcs ?? 0);
+      data.p5.peakAfterSplitArcs = Math.max(data.p5.peakAfterSplitArcs ?? 0, peakAfterSplitArcs ?? 0);
+      data.p5.peakSlots = Math.max(data.p5.peakSlots ?? 0, peakSlots ?? 0);
+    },
+    join(fn, args) {
+      const counters = data.join ??= { calls: 0, candidates: 0, selected: 0, invalidated: 0, fallback: 0, unchanged: 0 };
+      counters.calls++;
+      joinActive = true;
+      try {
+        const result = fn(...args);
+        if (result === args[0]) counters.unchanged++;
+        return result;
+      } finally { joinActive = false; }
+    },
+    count(name, value = 1) { if (joinActive) sum(data.join, { [name]: value }); },
+    time(name, fn) {
+      if (!joinActive) return fn();
+      const start = performance.now();
+      try { return fn(); }
+      finally { sum(data.join, { [name]: performance.now() - start }); }
+    },
+    wire(edges, segments, fallback, secondBuild) {
+      const row = data[joinActive ? "joinWires" : "wires"] ??= { nets: 0, peakFanout: 0, peakOwners: 0 };
+      let owners = 0;
+      for (const segment of segments) owners += segment.logicalEdgeIds.length;
+      const count = segments.length;
+      const item = { index: row.nets, fanout: edges.length, segments: count, owners };
+      sum(row, { nets: 1, fanout: edges.length, segments: count, owners,
+        treeFallback: Number(fallback), secondBuild: Number(secondBuild) });
+      if (!row.largest || owners > row.peakOwners) row.largest = item;
+      row.peakOwners = Math.max(row.peakOwners, owners);
+      row.peakFanout = Math.max(row.peakFanout, edges.length);
+      row.peakSegments = Math.max(row.peakSegments ?? 0, count);
+      // Sample at powers of two and record-breaking nets, not a process peak.
+      if (!(row.nets & (row.nets - 1)) || row.largest === item) {
+        row.sampledMaxRssBytes = Math.max(row.sampledMaxRssBytes ?? 0, process.memoryUsage.rss());
+      }
+    }
+  };
+}

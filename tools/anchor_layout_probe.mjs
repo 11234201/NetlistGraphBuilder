@@ -15,6 +15,7 @@ const sourceRoot = new URL("../src/", import.meta.url).href;
 const loaded = new Set();
 const stack = [];
 let sample;
+let observer;
 
 export function reset() {
   sample = { phasesMs: {}, nestedMs: {}, calls: {}, digestBytes: {}, orderingDigests: [],
@@ -23,7 +24,7 @@ export function reset() {
   return sample;
 }
 
-export function assertLoaded(components) {
+export function assertLoaded(components, { allowNoBoundaries = false } = {}) {
   for (const name of [...phases, ...details, "sweep"]) {
     if (!loaded.has(name)) throw new Error("Missing layout probe: " + name);
   }
@@ -33,7 +34,7 @@ export function assertLoaded(components) {
     if (calls[name] !== components) throw new Error("Missing component probe: " + name);
   }
   if (!components || calls.placeNetlistBusJoins !== 1 || !calls.validateProperGraph
-      || !calls.buildDependencies || calls.buildDependencies !== calls.splitCriticalCycles
+      || (!allowNoBoundaries && !calls.buildDependencies) || calls.buildDependencies !== calls.splitCriticalCycles
       || calls.buildDependencies !== calls.assignBoundarySlots || orderingDigests.length !== components
       || !orderingDigests.every(value => /^sha256:[0-9a-f]{64}$/.test(value))
       || ![sample.pivots, sample.pairs, sample.arcs, sample.expandedNodes,
@@ -75,18 +76,22 @@ function record(name, result, args, duration) {
 }
 
 export function measure(name, fn, args) {
+  const outer = !stack.length;
+  if (outer) observer?.enter(name, args, sample);
   stack.push(name);
   const started = performance.now();
   let result;
   try { result = fn(...args); }
   finally { stack.pop(); }
   record(name, result, args, performance.now() - started);
+  if (outer) observer?.leave(name, result, args, sample);
   return result;
 }
 
 export function sweep() { sample.sweeps++; }
 
-export function install() {
+export function install(extension) {
+  observer = extension;
   return registerHooks({ load(url, context, next) {
     const module = next(url, context);
     if (!url.startsWith(sourceRoot) || !url.endsWith(".js")) return module;
@@ -96,8 +101,11 @@ export function install() {
       loaded.add(name);
       changed = true;
     }
-    let source = String(module.source).replace(/^export function (\w+)\(/gm, (match, name) => {
-      if (!phases.has(name) && !details.has(name)) return match;
+    const raw = String(module.source);
+    const instrumented = extension?.instrument(url, raw) ?? raw;
+    changed = instrumented !== raw;
+    let source = instrumented.replace(/^export function (\w+)\(/gm, (match, name) => {
+      if (!phases.has(name) && !details.has(name) && !extension?.phases.has(name)) return match;
       found(name);
       return `export function ${name}(...args) {return __probe.measure("${name}", __${name}, args)}
 function __${name}(`;

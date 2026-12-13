@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
+import { summarize, supervise } from "../../tools/anchor_1m_supervisor.mjs";
+
+const start = "send('start', 'alpha');";
+const wait = "setInterval(() => {}, 1000);";
+const linux = process.platform === "linux";
+
+function run(body, overrides) {
+  const setup = "const send = (event, name) => console.log(JSON.stringify({ event, name }));";
+  return supervise({ command: process.execPath, args: ["-e", setup + body], timeoutMs: 10000, ...overrides });
+}
+
+test("supervisor streams cases, preserves split UTF-8 and bounds the stderr tail", async () => {
+  const events = [];
+  const result = await run(`
+    send("ready");
+    const bytes = Buffer.from(JSON.stringify({ event: "start", name: "实例" }) + "\\r\\n");
+    const i = bytes.indexOf("实") + 1;
+    process.stdout.write(bytes.subarray(0, i));
+    setTimeout(() => {
+      process.stdout.write(bytes.subarray(i));
+      send("phase", "实例"); send("result", "实例");
+      send("start", "beta"); send("result", "beta");
+      process.stderr.write("x".repeat(9000) + "tail");
+      process.stdout.write(JSON.stringify({ event: "done" }));
+    }, 140);
+  `, { onEvent: event => events.push(event), caseTimeoutMs: 1000 });
+  assert.equal(result.failure, null);
+  assert.equal(result.code, 0);
+  assert.equal(result.signal, null);
+  assert.equal(result.activeName, null);
+  assert.equal(result.details, null);
+  assert.equal(result.stderrTruncated, true);
+  assert.ok(result.stderr.endsWith("tail") && result.stderr.length <= 4096);
+  assert.deepEqual(events.map(item => item.event), ["ready", "start", "phase", "result", "start", "result", "done"]);
+  assert.equal(events[1].name, "实例");
+  if (linux) {
+    assert.ok(result.peakMaps > 0 && result.peakRssKiB > 0);
+    assert.match(result.state, /^[A-Z]$/);
+  }
+});
+
+test("supervisor enforces separate process, case and Linux memory limits", async () => {
+  const timed = await run(wait, { timeoutMs: 75 });
+  assert.equal(timed.failure, "timeout");
+  const slow = await run(start + wait, { caseTimeoutMs: 50 });
+  assert.equal(slow.failure, "case-timeout");
+  assert.equal(slow.activeName, "alpha");
+  assert.equal(slow.details.caseName, "alpha");
+  assert.equal(slow.details.operation, "benchmark.anchor-1m.supervise");
+  const between = await run(start + "send('result', 'alpha'); setTimeout(() => send('done'), 130);",
+    { caseTimeoutMs: 50 });
+  assert.equal(between.failure, null);
+  if (linux) {
+    const memory = await run(wait, { rssMiB: 1 });
+    assert.equal(memory.failure, "rss-limit");
+    assert.ok(memory.peakRssKiB > 1024);
+  }
+  await assert.rejects(run(wait, { timeoutMs: 2 ** 31 }), RangeError);
+  await assert.rejects(run(wait, { caseTimeoutMs: NaN }), RangeError);
+  await assert.rejects(run(wait, { rssMiB: 0 }), RangeError);
+});
+
+test("supervisor distinguishes missing protocol records, exit, signal and failed spawn", async () => {
+  assert.equal((await run("send('ready')")).failure, "missing-done");
+  assert.equal((await run(start + "send('done')")).failure, "missing-result");
+  const exit = await run("send('done'); process.exitCode = 7;");
+  assert.equal(exit.code, 7);
+  assert.equal(exit.failure, "exit");
+  if (linux) {
+    const killed = await run("process.kill(process.pid, 'SIGKILL')");
+    assert.equal(killed.failure, "signal");
+    assert.equal(killed.signal, "SIGKILL");
+  }
+  const missing = await run("", { command: process.execPath + ".missing-executable" });
+  assert.equal(missing.failure, "spawn-error");
+  assert.equal(missing.details.error.code, "ENOENT");
+  assert.match(missing.details.error.stack, /spawn/);
+});
+
+test("a delayed timer cannot accept a result behind a blocked event sink", async () => {
+  const received = [];
+  const result = await run(start + "send('result', 'alpha'); send('done');", {
+    caseTimeoutMs: 30,
+    onEvent(event) {
+      received.push(event.event);
+      if (event.event === "start") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60);
+    }
+  });
+  assert.equal(result.failure, "case-timeout");
+  assert.equal(result.activeName, "alpha");
+  assert.deepEqual(received, ["start"]);
+});
+
+test("a worker high-water sample preserves its phase and enforces the limit between polls",
+  { skip: !linux }, async () => {
+    const records = [];
+    const result = await run(start + `
+      console.log(JSON.stringify({ event: "phase", phase: "orientGraph",
+        memory: { processPeakRssKiB: 8388608 } }));
+      send("result", "alpha"); send("done");
+    `, { rssMiB: 4096, onEvent: event => records.push(event) });
+    assert.equal(result.peakRssKiB, 8388608);
+    assert.equal(result.failure, "rss-limit");
+    assert.equal(result.activeName, "alpha");
+    assert.equal(records.at(-1).phase, "orientGraph");
+  });
+
+test("supervisor rejects corrupted, overlong and out-of-order records", async () => {
+  const malformed = await run("console.log('netlist-secret');" + wait);
+  assert.equal(malformed.failure, "invalid-output");
+  assert.equal(malformed.details.error.name, "SyntaxError");
+  assert.doesNotMatch(JSON.stringify(malformed), /netlist-secret/);
+  for (const body of [
+    "process.stdout.write(Buffer.from([0xff]))",
+    "process.stdout.write(' '.repeat(2 ** 20 + 1));" + wait,
+    start + "send('result', 'beta'); send('done');",
+    start + "send('start', 'beta');",
+    "send('done'); send('done');"
+  ]) assert.equal((await run(body)).failure, "invalid-output", body);
+});
+
+test("a broken event sink terminates the child and retains sanitized stack and cause", async () => {
+  const error = new Error("writing samples", { cause: new Error("disk full") });
+  error.diagnostic = { source: "secret", index: 3 };
+  const result = await run(start + wait, { onEvent() { throw error; } });
+  assert.equal(result.failure, "event-error");
+  assert.equal(result.details.code, result.failure);
+  assert.equal(result.details.caseName, "alpha");
+  assert.equal(result.details.error.stack, error.stack);
+  assert.equal(result.details.error.cause.message, "disk full");
+  assert.deepEqual(result.details.error.diagnostic, { index: 3 });
+});
+
+function record(name, fields) {
+  return { name, ok: true, provider: DEFAULT_LAYOUT_PROVIDER_ID, sha: "a".repeat(64),
+    ms: 12, prepMs: 3, joinMs: 2, verifyMs: 5, ...fields };
+}
+
+test("summary uses the manifest denominator and only counts complete, verified timings", () => {
+  const names = ["a", "b", "unseen", "timeout", "wrong", "invalid", "partial", "duration"];
+  const rows = [
+    record("b", { ms: 28, joinMs: null }), record("a"), { name: "timeout", ok: false, code: "case-timeout" },
+    record("wrong", { provider: "elk-layered" }), record("invalid", { sha: "bad" }),
+    record("partial", { ok: 1 }), record("duration", { joinMs: 13 })
+  ];
+  const summary = summarize(names, rows);
+  assert.equal(summary.total, 8);
+  assert.equal(summary.passed, 2);
+  assert.equal(summary.failed, 6);
+  assert.deepEqual(summary.missing, ["unseen"]);
+  assert.deepEqual(summary.failures, { missing: 1, "case-timeout": 1, "unexpected-provider": 1,
+    "invalid-sha": 1, failed: 1, "invalid-duration": 1 });
+  assert.deepEqual(summary.ms, { count: 2, sum: 40, median: 20, p95: 28, max: 28 });
+  assert.deepEqual(summary.mainMs, { count: 1, sum: 10, median: 10, p95: 10, max: 10 });
+  assert.equal(summary.joinMs.sum, 2);
+  assert.equal(summary.prepMs.sum, 6);
+  assert.equal(summary.verifyMs.sum, 10);
+  assert.equal(summarize(["wrong"], [rows[3]], "elk-layered").passed, 1);
+});
+
+test("summary rejects ambiguous sets and uses nearest rank without inserting timeouts", () => {
+  assert.throws(() => summarize([], []), /Empty/);
+  assert.throws(() => summarize(["a", "a"], []), /duplicate/);
+  assert.throws(() => summarize(["a"], [record("b")]), /Unexpected/);
+  assert.throws(() => summarize(["a"], [record("a"), record("a")]), /Duplicate/);
+  const empty = summarize(["a"], []);
+  assert.equal(empty.failed, 1);
+  assert.deepEqual(empty.ms, { count: 0, sum: 0, median: null, p95: null, max: null });
+  const names = Array.from({ length: 483 }, (_, index) => String(index + 1));
+  const complete = summarize(names, names.map(name => record(name, { ms: Number(name), joinMs: 0 })));
+  assert.equal(complete.passed, 483);
+  assert.equal(complete.ms.p95, 459);
+  assert.equal(complete.mainMs.median, 242);
+});
+
+test("phase distributions exclude missing probes, partial measurements and invalid durations", () => {
+  const summary = summarize(["a", "b", "c", "d", "e"], [
+    record("a", { stats: { phasesMs: { orientGraph: 0, routeEdges: 4 } } }),
+    record("b", { stats: { phasesMs: { orientGraph: 2 } } }),
+    record("c", { joinMs: null }),
+    record("d", { ok: false, code: "timeout", stats: { phasesMs: { routeEdges: 150000 } } }),
+    record("e", { stats: { phasesMs: { routeEdges: null } } })
+  ]);
+  assert.deepEqual(summary.failures, { timeout: 1, "invalid-duration": 1 });
+  assert.equal(summary.passed, 3);
+  assert.deepEqual(summary.phasesMs, {
+    orientGraph: { count: 2, sum: 2, median: 1, p95: 2, max: 2 },
+    routeEdges: { count: 1, sum: 4, median: 4, p95: 4, max: 4 }
+  });
+});
+
+test("an incomplete or contradictory probe cannot pass as a plain timing", () => {
+  const rows = [
+    record("a", { stats: {} }), record("b", { stats: { phasesMs: {} } }),
+    record("c", { stats: { phasesMs: { orientGraph: 3 } }, joinMs: null }),
+    record("d", { stats: { phasesMs: { placeNetlistBusJoins: 7 } } })
+  ];
+  const summary = summarize(rows.map(row => row.name), rows);
+  assert.equal(summary.passed, 0);
+  assert.deepEqual(summary.failures, { "invalid-probe": 4 });
+});

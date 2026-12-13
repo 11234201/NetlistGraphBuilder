@@ -1,0 +1,120 @@
+// Linux CLI. Keep input inventory, large evidence and individual case logs outside git.
+import { createHash } from "node:crypto";
+import { createReadStream, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { DEFAULT_LAYOUT_PROVIDER_ID } from "../src/layout/providerDefaults.js";
+import { sanitizeLogDetails } from "../src/foundation/log_details.js";
+import { supervise, summarize } from "./anchor_1m_supervisor.mjs";
+
+const worker = fileURLToPath(new URL("./anchor_1m_worker.mjs", import.meta.url));
+
+export async function readSpec(manifest, key) {
+  const spec = JSON.parse(readFileSync(manifest, "utf8")).inputs?.[key];
+  if (!["proc", "coarse", "mapped"].includes(spec?.stage) || typeof spec.file !== "string"
+      || !["full", "modules"].includes(spec.kind) || !Array.isArray(spec.names)
+      || ![spec.heapMiB, spec.rssMiB, spec.timeoutMs, spec.shards].every(x => Number.isSafeInteger(x) && x > 0)
+      || spec.shards > spec.names.length || !spec.top || spec.timeoutMs > 0x7fffffff
+      || (spec.kind === "modules" && (!Number.isSafeInteger(spec.caseTimeoutMs)
+        || spec.caseTimeoutMs <= 0 || spec.caseTimeoutMs > spec.timeoutMs))
+      || (spec.kind === "full" && (spec.names.length !== 1 || spec.names[0] !== spec.top))) {
+    throw new Error("Invalid input or quota");
+  }
+  summarize(spec.names, []);
+  for (const field of ["file", "library", "liberty"]) {
+    if (field !== "file" && !spec[field]) continue;
+    const path = resolve(dirname(manifest), spec[field]);
+    const digest = createHash("sha256");
+    for await (const chunk of createReadStream(path)) digest.update(chunk);
+    if (digest.digest("hex") !== spec[field + "Sha256"]) throw new Error("Hash mismatch for " + field);
+    spec[field] = path;
+  }
+  return spec;
+}
+
+async function runShard(spec, names, providerId, plain, log) {
+  const rows = [], pending = new Set(names);
+  let failedProcesses = 0;
+  while (pending.size) {
+    let lastPhase, ready = false;
+    const job = { spec, names: [...pending], providerId, plain };
+    const outcome = await supervise({
+      command: process.execPath, args: ["--max-old-space-size=" + spec.heapMiB, worker, JSON.stringify(job)],
+      timeoutMs: spec.timeoutMs, rssMiB: spec.rssMiB, caseTimeoutMs: spec.caseTimeoutMs,
+      onEvent(event) {
+        log(event);
+        if (event.event === "ready") {
+          if (event.provider !== providerId || event.modules !== spec.names.length) throw new Error("Bad inventory");
+          ready = true;
+        }
+        if (!ready) throw new Error("Missing warmup or inventory");
+        if (event.event === "start") {
+          if (!pending.has(event.name)) throw new Error("Unexpected or repeated case");
+          lastPhase = null;
+        }
+        if (event.event === "phase") lastPhase = event;
+        if (event.event === "result") {
+          if (!plain && event.ok && !event.stats) throw new Error("Missing probe data");
+          rows.push(event);
+          pending.delete(event.name);
+        }
+      }
+    });
+    log({ event: "process", ...outcome });
+    if (!outcome.failure) break;
+    failedProcesses++;
+    if (!pending.delete(outcome.activeName)) break;
+    const failure = { name: outcome.activeName, provider: providerId, ok: false, code: outcome.failure, lastPhase };
+    log({ event: "interrupted", ...failure });
+    rows.push(failure);
+    // Resume only cases that have never started, in a fresh worker.
+    if (!["case-timeout", "rss-limit", "exit", "signal"].includes(outcome.failure)) break;
+  }
+  return { rows, failedProcesses };
+}
+
+export async function profile({ manifest, key, output, plain = false, provider = DEFAULT_LAYOUT_PROVIDER_ID,
+  only, timeoutMs }) {
+  const spec = await readSpec(manifest, key);
+  if (!plain && provider !== "native-layered") throw new Error("Use --plain for other providers");
+  if (only !== undefined) {
+    if (!spec.names.includes(only)) throw new Error("Unknown case");
+    spec.shards = 1;
+    if (timeoutMs !== undefined) {
+      if (!/^[1-9]\d*$/.test(timeoutMs) || Number(timeoutMs) > 0x7fffffff) throw new Error("Invalid retry limit");
+      spec.timeoutMs = Number(timeoutMs);
+      delete spec.caseTimeoutMs;
+    }
+  } else if (timeoutMs !== undefined) throw new Error("Extended retries require --only");
+  const names = only === undefined ? spec.names : [only];
+  writeFileSync(output, JSON.stringify({ event: "config", key, spec, provider, plain, only,
+    node: process.version, mapLimit: Number(readFileSync("/proc/sys/vm/max_map_count", "utf8")) }) + "\n", { flag: "wx" });
+  const shards = Array.from({ length: spec.shards }, () => []);
+  names.forEach((name, i) => shards[i % shards.length].push(name));
+  const results = await Promise.all(shards.map((subset, shard) => runShard(spec, subset, provider, plain,
+    event => appendFileSync(output, JSON.stringify({ shard, ...event }) + "\n"))));
+  const summary = summarize(names, results.flatMap(result => result.rows), provider);
+  summary.failedProcesses = results.reduce((sum, item) => sum + item.failedProcesses, 0);
+  appendFileSync(output, JSON.stringify({ event: "summary", ...summary }) + "\n");
+  return summary;
+}
+
+async function main() {
+  const { values } = parseArgs({ options: {
+    manifest: { type: "string" }, key: { type: "string" }, output: { type: "string" },
+    only: { type: "string" }, timeoutMs: { type: "string" }, plain: { type: "boolean" },
+    provider: { type: "string", default: process.env.BENCHMARK_PROVIDER || DEFAULT_LAYOUT_PROVIDER_ID }
+  } });
+  const summary = await profile(values);
+  console.log(JSON.stringify({ key: values.key, provider: values.provider, ...summary }));
+  if (summary.failed || summary.failedProcesses) process.exitCode = 1;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    process.exitCode = 1;
+    console.error(JSON.stringify(sanitizeLogDetails({ operation: "benchmark.anchor-1m",
+      code: "run-failed", error })));
+  });
+}
