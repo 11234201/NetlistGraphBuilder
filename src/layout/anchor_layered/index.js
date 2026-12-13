@@ -19,6 +19,34 @@ import {splitImplicitEndpoints} from './implicit_endpoints.js';
 import {createLayoutProgress} from './progress.js';
 export { CONTRACT_VERSION,PACKAGE_VERSION,PhaseError } from './protocol.js';
 
+// Only disconnected graphs need fresh component DTOs. Group the validated
+// P0 snapshot, never the caller's mutable input, across async checkpoints.
+function componentInputs(canonical, members) {
+  const owners = new Map();
+  const groups = members.map((ids, index) => {
+    for (const id of ids) owners.set(id, index);
+    return { nodes: [], edges: [], orderChains: [] };
+  });
+  for (const node of canonical.nodes) {
+    groups[owners.get(node.id)].nodes.push({ ...node,
+      ports: node.ports.map(port => ({ ...port, order: port.declaredOrder ?? undefined })) });
+  }
+  // validateP0 has already checked endpoint ownership, including self-loops.
+  for (const edges of [canonical.edges, canonical.selfLoops]) {
+    for (const edge of edges) groups[owners.get(edge.sourceNodeId)].edges.push(edge);
+  }
+  for (const chain of canonical.orderChains ?? []) {
+    const local = new Map();
+    for (const id of chain) {
+      const owner = owners.get(id);
+      if (!local.has(owner)) local.set(owner, []);
+      local.get(owner).push(id);
+    }
+    for (const [owner, ids] of local) if (ids.length > 1) groups[owner].orderChains.push(ids);
+  }
+  return groups;
+}
+
 // Offline ES-module entry. Only completed, validated geometry is returned;
 // immutable raw phases are opt-in research observations, not partial UI results.
 export async function layoutGraph(input,{policy={},signal,onPhase,onProgress,yieldControl,profile='baseline',orderGroups=[]}={}){
@@ -26,8 +54,7 @@ export async function layoutGraph(input,{policy={},signal,onPhase,onProgress,yie
   checkCancelled(signal);
   const isAnchor=profile==='anchor'||profile==='anchor-layered'||profile==='h08';
   const anchor=isAnchor?normalizeAnchorProfile(input,orderGroups,profile):null;
-  const canonicalInput=createCanonicalGraph(anchor?splitImplicitEndpoints(input):input,policy,{signal});
-  const canonical=anchor?withStructuralOrdering(canonicalInput):canonicalInput;
+  const canonical=createCanonicalGraph(anchor?splitImplicitEndpoints(input):input,policy,{signal});
   const observe=typeof onPhase==='function';
   const checkpoint=async(graph,componentId)=>{
     checkCancelled(signal);
@@ -39,33 +66,14 @@ export async function layoutGraph(input,{policy={},signal,onPhase,onProgress,yie
   const members=connectedComponents(canonical.nodes,canonical.edges),results=[],metrics=[];
   const progress=createLayoutProgress(onProgress,members.length,{signal});
   if(members.length)progress?.(0,0);
-  const owners=new Map(members.flatMap((ids,index)=>ids.map((id)=>[id,index])));
-  const nodeGroups=members.map(()=>[]),edgeGroups=members.map(()=>[]),loopGroups=members.map(()=>[]);
-  // Components must be derived from the frozen P0 snapshot. An asynchronous
-  // observer may change the caller's DTO while earlier components are running.
-  for(const node of canonical.nodes)nodeGroups[owners.get(node.id)].push({...node,
-    ports:node.ports.map((port)=>({...port,order:port.declaredOrder??undefined}))});
-  const nodeByPort=new Map(canonical.nodes.flatMap((node)=>node.ports.map((port)=>[port.id,node.id])));
-  for(const edge of [...canonical.edges,...canonical.selfLoops]){const index=owners.get(nodeByPort.get(edge.sourcePortId));
-    (nodeByPort.get(edge.sourcePortId)===nodeByPort.get(edge.targetPortId)?loopGroups:edgeGroups)[index].push(edge);}
-  // Distribute each chain once. Filtering every chain for every disconnected
-  // component makes a sparse register graph quadratic in component count.
-  const componentChains=members.length>1&&canonical.orderChains?.length?members.map(()=>[]):null;
-  if(componentChains)for(const chain of canonical.orderChains){
-    const local=new Map();
-    for(const id of chain){
-      const owner=owners.get(id);
-      if(!local.has(owner))local.set(owner,[]);
-      local.get(owner).push(id);
-    }
-    for(const [owner,ids] of local)if(ids.length>1)componentChains[owner].push(ids);
-  }
+  const inputs=members.length>1?componentInputs(canonical,members):null;
   for(let index=0;index<members.length;index++){
     if(index)progress?.(0,index);
     const componentId=members[index][0],phaseOptions={signal,observe};
-    const orderChains=componentChains?.[index]??[];
-    let graph=members.length===1?canonical:createCanonicalGraph({nodes:nodeGroups[index],edges:[...edgeGroups[index],...loopGroups[index]],orderChains},canonical.options,{signal});
-    if(anchor&&members.length!==1)graph=withStructuralOrdering(graph);
+    let graph=inputs?createCanonicalGraph(inputs[index],canonical.options,{signal}):canonical;
+    // P3 consumes a component seed. The completed graph retains the full
+    // input digest, but never consumes an extra global ordering digest.
+    if(anchor)graph=withStructuralOrdering(graph);
     await checkpoint(graph,componentId);let crossings=null,ranking=null;
     for(const phase of [orientGraph,assignLayers,buildProperGraph,orderLayers,mergeHyperedgeDummies,preparePortGeometry,prepareSelfLoops]){
       if(phase===orientGraph)progress?.(1,index);
