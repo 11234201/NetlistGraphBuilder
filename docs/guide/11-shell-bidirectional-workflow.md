@@ -66,13 +66,13 @@ set url [gui_start -binary /opt/eda/bin/ngb -netlist ./work/top.v -timing ./work
 
 ```tcl
 # 切换模块
-gui_open_module u_alu
+gui_open_module u_alu -wait
 
 # 聚焦某个实例或线网，并指定前向/后向深度
-gui_focus u_add0 -fanin 2 -fanout 3
+gui_focus u_add0 -fanin 2 -fanout 3 -wait
 
 # 抽取路径原理图（支持 -cross_hier 穿透子模块边界！）
-gui_show_path -from {in_a in_b} -to {out_y} -cross_hier
+gui_show_path -from {in_a in_b} -to {out_y} -cross_hier -wait
 
 # 重新加载最新时序报告
 gui_load_timing ./work/eco_setup.rpt
@@ -166,9 +166,9 @@ try:
     print("请在浏览器打开:", url)
 
     # 浏览器配对完成后，由 Python 控制画布：
-    shell.gui_open_module("u_alu")
-    shell.gui_focus("u_add0", fanin=2, fanout=3)
-    shell.gui_show_path(starts=["in_a"], ends=["out_y"])
+    shell.gui_open_module("u_alu", async_mode=False)
+    shell.gui_focus("u_add0", fanin=2, fanout=3, async_mode=False)
+    shell.gui_show_path(starts=["in_a"], ends=["out_y"], async_mode=False)
     shell.gui_load_timing("./work/eco_setup.rpt")
 
     # 主动拉取当前选区
@@ -181,13 +181,45 @@ finally:
     shell.gui_stop()
 ```
 
-### 2. Python 封装与 Tcl 封装的当前差异提醒
+### 2. 在 EDA 主线程中异步导航
 
-| 能力 | `tools/eda/ngb.tcl` | `tools/eda/ngb_shell.py` |
-| --- | --- | --- |
-| `gui_start` / `gui_stop` / `gui_open_module` / `gui_focus` / `gui_load_timing` / `gui_get_selection` | 支持 | 支持 |
-| `gui_show_path` 跨层参数 | 支持 `-cross_hier`（发 `--cross-hierarchy`） | 当前版本 `cross_hier=True` 显式抛出 `CAPABILITY_UNAVAILABLE`；需跨层路径时可直接调用 `ngb cmd --state-file <state> path apply --cross-hierarchy` |
-| `Selection Event Stream` SSE 订阅 | 内置 `::ngb::OnSelection` / `OffSelection` | 可直接用标准库 `urllib.request` 订阅 `http://127.0.0.1:<port>/api/workbench/events?topics=selection`（请求头带 `Authorization: Bearer <token>` 与 `Accept: text/event-stream`，`<port>` 与 `<token>` 取自 `start_gui()` 返回的 `pairUrl` 片段 `#ngb=<token>`） |
+`gui_open_module`、`gui_focus`、`gui_show_path` 默认在 Broker 受理时返回请求 ID。同一页、同一侧的新导航会取代旧导航。受理只说明请求已经排入队列，最终结果见 `job.completed`、`job.cancelled`、`job.failed`。打开模块后若下一条命令依赖该模块，请等待完成事件再发。已有批处理可用 `NGB_SHELL_WAIT=1`，或在单次调用加 Tcl `-wait`、Python `async_mode=False`。Python 的 `supersede=False` 可在异步模式保留排队顺序。
+
+```tcl
+set st [::ngb::CurrentState]
+proc gui_event {e} { puts [dict get $e type] }
+::ngb::OnPage $st gui_event
+::ngb::OnJob $st gui_event
+::ngb::OnSelection $st on_gui_select
+# 浏览器尚未配对时，保留最新导航意图。路径段保持原样。
+set req [gui_focus u_add0 -occurrence {cpu0 alu} -fanin 2 -fanout 2 -deferred]
+set names [gui_get_selection -cached]
+# 仅在不持写锁且工具仍可响应查询的批处理环境中等待
+set result [::ngb::WaitJob $req 60000]
+::ngb::OffPage $st
+::ngb::OffJob $st
+::ngb::OffSelection $st
+```
+
+```python
+# 在已启动的 shell 会话内执行
+from queue import SimpleQueue
+events = SimpleQueue()
+shell.on_page(events.put)
+shell.on_job(events.put)
+shell.on_selection(events.put)
+request_id = shell.gui_show_path(starts=["in_a"], ends=["out_y"],
+                                 cross_hier=True, deferred=True)
+latest = shell.gui_get_selection(cached=True, raw=True)
+# 批处理可使用 shell.wait_job(request_id, timeout_ms=60000)
+# 在不再接收事件时调用 shell.close_events()，gui_stop() 也会清理
+```
+
+- 未配对时加 `-deferred` 或 `deferred=True`，只保留最新一次导航，最长 120 秒且总参数不超过 64 KiB。配对并完成文档初始化后自动领取。依赖现有草稿的操作、文件输入和写操作仍须等目标页上线。
+- 一次聚焦同时设置根和深度。一次路径请求提交两端，支持 `-through` 或 `through=[...]`，有序途经点需要后端支持。跨层端点推荐使用查询返回的规范引用。转义对象名中的斜线不代表层次分隔符。
+- 托管会话通过本机回环直接提交。Tcl 仅用 `::ngb::Connect` 连接状态文件时，`::ngb::FastCmd` 退回原有命令管道。Python 使用标准库 HTTP 客户端。遇到重定向或损坏回执会拒绝处理，不自动重投。Tcl 检查 `-errorcode {NGB INVALID_RECEIPT}`，Python 检查 `ShellError.operation` 与 `code`。
+- 事件共用一个连接。重连使用 `Last-Event-ID` 补发并去重。缓存只记录已接收事件，断线或页面上下文改变后可能为空。需要当前选区时去掉 `-cached`。Tcl 需服务事件循环。Python 回调在后台线程运行，建议只向队列投递，并在工具允许的线程处理。可读 `shell.event_error` 诊断连接或回调错误。
+- **持有数据库写锁时禁止同步等待 GUI**。在安全点原子发布只读快照，HTTP 读线程只访问已发布版本。单线程工具无法提供快照时，立即返回 `PROVIDER_BUSY` 与重试间隔。支持状态事件的 Provider 在 pass 开始和结束发布忙态变化，提交后再通知新 revision。浏览器保留原画布，检查时序是否标记 Stale 后显式 Refresh。
 
 ---
 

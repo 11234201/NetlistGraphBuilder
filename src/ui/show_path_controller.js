@@ -5,6 +5,7 @@ import { createPathReportView } from "./show_path_report_view.js";
 import { resolvePathEndpoint, resolveTimingPath } from "../search/path_endpoint_search.js";
 import { createPathSearch } from "./show_path_search.js";
 import { beginPathRequest, createPathDistanceQuery } from "./show_path_activity.js";
+import { parseNavigationList } from "../contracts/remote_navigation.js";
 
 export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg, navigateResult, activity }) {
   const doc = panel.ownerDocument, get = (id) => doc.getElementById(id);
@@ -222,13 +223,13 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     normalizeShowPath({ ...draft, [side]: keys });
     openPanel(false); editDraft({ ...draft, [side]: keys });
   }
-  async function commit(action, fromCommand = false, acrossHierarchy, timingPath) {
+  async function commit(action, fromCommand = false, acrossHierarchy, timingPath, replacement) {
     const owner = current;
     if (!owner) return;
     if (action === "clear" && !owner.query && !pending) {
       draft = { starts: [], ends: [] }; message.textContent = ""; drawDraft(); return;
     }
-    const applyDraft = acrossHierarchy === undefined ? draft : draftForScope(acrossHierarchy, false);
+    const applyDraft = replacement ?? (acrossHierarchy === undefined ? draft : draftForScope(acrossHierarchy, false));
     let candidate = timingPath ? { acrossHierarchy: true } : action === "clear" ? null : normalizeShowPath(action === "toggle" ?
       { ...owner.query, enabled: !owner.query.enabled } : { ...applyDraft, enabled: true });
     pending?.controller.abort();
@@ -425,7 +426,7 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     reportView.showIndex(page * pageSize);
     return result;
   }
-  return async function runPathCommand({name, args, opts}) {
+  return async function runPathCommand({name, args, opts, signal, runActivity = start => start()}) {
     if (name === "path cancel") {
       if (opts.side) requireValue(read()?.side, "INVALID_SIDE", "Only Compare has path sides");
       const target = opts.side ? read(opts.side === "A" ? "left" : "right") : context();
@@ -466,7 +467,28 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       case "path apply": {
         requireValue(!opts.local || !opts["cross-hierarchy"], "INVALID_ARGUMENT", "Choose either --local or --cross-hierarchy");
         const acrossHierarchy = opts.local ? false : opts["cross-hierarchy"] ? true : undefined;
-        await commit("apply", true, acrossHierarchy);
+        if (opts.from === undefined && opts.to === undefined && opts.through === undefined) {
+          await commit("apply", true, acrossHierarchy);
+          return reportPage();
+        }
+        const owner = current, prior = draft;
+        const starts = parseNavigationList(opts.from), ends = parseNavigationList(opts.to);
+        const through = parseNavigationList(opts.through);
+        requireValue(starts.length || ends.length, "INVALID_ARGUMENT", "Provide at least one endpoint");
+        requireValue(!through.length || (starts.length && ends.length && !opts.local), "INVALID_ARGUMENT",
+          "Ordered through-points require both endpoints and a cross-hierarchy path");
+        const cross = acrossHierarchy ?? Boolean(through.length);
+        requireValue(!cross || owner.hierarchy, "DOMAIN_MISMATCH", "Cross-hierarchy paths require a Netlist design");
+        const names = [...starts, ...ends, ...through];
+        const keys = owner.lookup ? await owner.lookup({ kind: "resolve", names }, { signal })
+          : names.map(name => resolvePathEndpoint(owner, name));
+        signal?.throwIfAborted();
+        if (!isCurrentReport(owner) || draft !== prior) throw new DOMException("Path scope changed", "AbortError");
+        const split = starts.length + ends.length;
+        const replacement = { starts: keys.slice(0, starts.length), ends: keys.slice(starts.length, split),
+          through: keys.slice(split), acrossHierarchy: cross };
+        // Never install a draft or clear the previous report during resolution.
+        await runActivity(() => commit("apply", true, cross, undefined, replacement));
         return reportPage();
       }
       case "path clear": await commit("clear",true); return snapshot();

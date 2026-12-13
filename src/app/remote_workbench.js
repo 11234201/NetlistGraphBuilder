@@ -6,6 +6,9 @@ import { createServerFilePicker } from "../ui/server_file_picker.js";
 import { createRemoteSelectionEvents } from "./remote_selection_events.js";
 import { createLiveProviderInput } from "./live_provider_input.js";
 import { createRemoteActivity } from "./remote_activity.js";
+import { createRemoteContextSync } from "./remote_context_sync.js";
+import { runProviderNavigation } from "./remote_provider_navigation.js";
+import { wasProviderRequestReported } from "../platform/provider_client.js";
 
 const pendingStates = new Set(["reading", "queued", "delivered", "executing"]);
 const maxPendingPickerRetries = 64;
@@ -50,7 +53,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     return { ...active, page:identity?.page, documentVersion, pickerState:picker?.state() || "closed" };
   }
   function log(error, operation, requestId, details = {}) {
-    if (isCancellation(error)) return;
+    if (isCancellation(error) || wasProviderRequestReported(error)) return;
     try {
       logProcess("error", commandPhase(operation), errorMessage(error), {
         error, operation, code:failureCode(error), requestId,
@@ -153,19 +156,22 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     document.getElementById(id).querySelector(".toolbar-menu-popover").append(item);
   }
   const polling = new AbortController();
-  function disconnect() {
+  const contextSync = createRemoteContextSync({ subscribe: subscribeSelections, context, clock: w,
+    publish: value => call("context-update", { context: value }, false, polling.signal), logProcess });
+  function disconnect(notify = true) {
     if (closing) return;
     closing = true;
     // Retire both page-owned long polls before leave invalidates the connection.
     // The keepalive leave and command receipts use independent requests.
     polling.abort();
+    contextSync.dispose();
     remote.dispose();
     selectionEvents.dispose();
     liveProvider.dispose();
     pickerContinuations.clear();
-    void call("leave", {}, true).catch(() => {});
+    if (notify) void call("leave", {}, true).catch(() => {});
   }
-  w.addEventListener("pagehide", disconnect);
+  w.addEventListener("pagehide", () => disconnect());
   w.addEventListener("pageshow", event => { if (closing && event.persisted) w.location.reload(); });
 
   const runAnalysis = createAnalysisCommands({document,windowTarget:w,domainWorkbench,context,exportCurrentSvg,
@@ -192,9 +198,14 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
   }
   async function dispatch(job) {
     const {opts, runActivity} = job;
-    const {mode} = context();
+    const {mode, documentVersion} = context();
     if (job.modes && !job.modes.includes(mode)) throw commandFailure("DOMAIN_MISMATCH","Command unavailable in this workspace");
     if (opts.side && mode !== "Compare") throw commandFailure("INVALID_SIDE","Only Compare has sides A and B");
+    if (mode === "Single" && providerPort?.readSource && !opts.side) {
+      const live = await runProviderNavigation(job, { providerPort, selectModule, navigation, runAnalysis, activity,
+        isCurrent: () => context().documentVersion === documentVersion });
+      if (live !== undefined) return live;
+    }
     const navigated = await runActivity(() => navigation?.(job));
     if (navigated !== undefined) return navigated;
     const analysis = await runActivity(() => runAnalysis(job));
@@ -272,6 +283,28 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     }
   }
 
+  // The host can mark work executing before this page receives its grant.
+  // Keep the reservation on the same pending item across transport retries.
+  let grantingWork = null;
+  function runGranted(item, details) {
+    const { job } = item;
+    if (job.name === "activity cancel" && job.opts?.supersededBy && grantingWork?.job.id === job.args[0]) {
+      grantingWork.supersededBy = job.opts.supersededBy;
+      return { requestId: job.args[0], cancelled: true };
+    }
+    if (item.supersededBy) {
+      details.supersededBy = item.supersededBy;
+      try {
+        logProcess("debug", "runtime", "Navigation superseded before execution", {
+          operation: job.name, code: "workbench.superseded", requestId: job.id, page: identity.page,
+          documentId: item.target.documentId, documentVersion: item.target.documentVersion,
+          supersededBy: item.supersededBy, recovery: "retained-previous-view"
+        });
+      } catch { /* The cancelled receipt must still reach the host. */ }
+      throw commandFailure("CANCELLED", "Navigation superseded before execution");
+    }
+    return remote.execute(job, execute, details);
+  }
   async function receive(lane) {
     let healthy = true, pending = null;
     while (!closing) {
@@ -293,7 +326,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
         if (pending && !pending.ack) {
           const job = pending.job;
           if (job.hasInputs && !pending.inputsLoaded) {
-            const input = await call("inputs", {id:job.id});
+            const input = await call("inputs", {id:job.id}, false, polling.signal);
             if (input.error) throw commandFailure(input.error.code, input.error.message, input.error);
             if (!Array.isArray(input.files)) throw new Error("Incomplete workbench input response");
             job.files = input.files;
@@ -301,7 +334,9 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
           }
           const current = context();
           pending.target ??= current;
-          const grant = await call("grant", {id:job.id, context:current});
+          if (lane === "work") grantingWork = pending;
+          const grant = await call("grant", {id:job.id, context:current}, false, polling.signal);
+          if (grantingWork === pending) grantingWork = null;
           if (grant.granted && !closing) {
             let pulseInFlight = false;
             const activityDetails = {};
@@ -313,9 +348,10 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
               finally { pulseInFlight = false; }
             }, 10000);
             try {
+              if (job.currentContext === true) pending.target = context();
               if (pending.target.documentVersion !== context().documentVersion)
                 throw commandFailure("STALE_DOCUMENT", "Target document changed while awaiting command execution");
-              pending.ack = {result:await remote.execute(job, execute, activityDetails)};
+              pending.ack = {result:await runGranted(pending, activityDetails)};
             }
             catch (error) {
               const target = pending.target;
@@ -324,7 +360,8 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
               // A failed batch already logged each file. Correlate the command
               // with its original error and keep the batch summary in the receipt.
               const loggedError = error.code === "IMPORT_FAILED" && error.files && error.cause ? error.cause : error;
-              log(loggedError, job.name, job.id, scope);
+              const operation = job.opts.deferred ? "workbench.intent" : job.name;
+              log(loggedError, operation, job.id, scope);
               const message = errorMessage(error);
               const code = isCancellation(error) ? "CANCELLED" : failureCode(error);
               if (!closing && code !== "CANCELLED" && code !== "STALE_DOCUMENT" &&
@@ -332,7 +369,7 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
               pending.ack = {error:{
                 code, message, candidates:error?.candidates, files:error?.files,
                 ...(error?.continuation && {continuation:error.continuation, targetContext:error.targetContext}),
-                details:sanitizeLogDetails({error,operation:job.name,code,requestId:job.id,page:identity.page,...scope})
+                details:sanitizeLogDetails({error,operation,code,requestId:job.id,page:identity.page,...scope})
               }};
             } finally { w.clearInterval(timer); }
             delete job.files;
@@ -347,24 +384,29 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
         }
         healthy = true;
       } catch (error) {
-        if (closing && isCancellation(error)) break;
+        if (closing) break;
         if (pending && ["CANCELLED", "STALE_DOCUMENT", "UNKNOWN_REQUEST", "INVALID_STATE"].includes(error.code)) {
+          if (grantingWork === pending) grantingWork = null;
           pending = null;
           healthy = true;
           continue;
         }
-        if (!closing && healthy) log(error, "workbench.transport", pending?.job.id);
+        if (healthy || error.code === "PAGE_UNAVAILABLE") log(error, "workbench.transport", pending?.job.id);
         if (error.code === "PAGE_UNAVAILABLE") {
+          // Both lanes share this connection. The broker has already retired
+          // it, so cancel local work without sending a stale leave.
+          disconnect(false);
           label.title = label.textContent = identity.page + " · disconnected";
           button.hidden = true;
           break;
         }
         healthy = false;
       }
-      await sleep(healthy ? 160 : 1500);
+      if (!healthy) await sleep(1500);
     }
   }
-  const providerReady = liveProvider.start();
-  if (identity.cancelLane) await Promise.all([providerReady,receive("work"),receive("cancel")]);
-  else await Promise.all([providerReady,receive("")]);
+  // The first work poll may claim a deferred intent. It needs the installed document.
+  await liveProvider.start();
+  if (identity.cancelLane) await Promise.all([receive("work"),receive("cancel")]);
+  else await receive("");
 }

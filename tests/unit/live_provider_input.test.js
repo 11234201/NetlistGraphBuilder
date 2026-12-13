@@ -7,6 +7,7 @@ import { loadProviderDocument, PROVIDER_IMPORT_POLICY } from "../../src/applicat
 import { createProcessLog } from "../../src/app/processLog.js";
 import { createRemoteNetlistContext } from "../../src/app/remote_netlist_context.js";
 import { getProviderModuleSource } from "../../src/domains/netlist/provider_source_registry.js";
+import { providerNavigationModule } from "../../src/app/provider_navigation.js";
 
 const identity = canonicalId => ({ canonicalId, displayName: canonicalId, escaped: false });
 const graph = { ...identity("top"), designId: "chip", sourceRevision: 7, occurrencePath: [], parameterBinding: [],
@@ -105,7 +106,7 @@ test("superseded configuration response and page disposal cannot install or diag
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
-function sourceHarness() {
+function sourceHarness({ installSource } = {}) {
   const listeners = new Set(), requests = createImportRequests();
   const previous = { name: "ordinary", cells: [], ports: [], nets: [], assigns: [] };
   const state = { document: { documentId: "ordinary-file", sourceRevision: 1, model: { modules: [previous] } },
@@ -130,7 +131,8 @@ function sourceHarness() {
     return Response.json({ jsonrpc: "2.0", id: body.id, result });
   } };
   h.input = createLiveProviderInput({ windowTarget: w, token: "browser-pair", importRequests: requests,
-    providerPort: h.facade.providerPort, context: h.facade.readNetlist,
+    providerPort: installSource ? { ...h.facade.providerPort, installSource: value =>
+      installSource(value, h.facade.providerPort.installSource) } : h.facade.providerPort, context: h.facade.readNetlist,
     async loadText(text, options) {
       h.installed.push({ text, options });
       state.document = options.preparedDocument; state.design = state.document.model;
@@ -165,6 +167,38 @@ test("live source installation registers a real client; failed refresh preserves
   assert.equal(details.error.cause, failure); assert.equal(details.documentId, h.state.document.documentId); assert.equal(details.documentRevision, 7);
 });
 
+test("refreshing an unchanged lazy revision keeps the current deep occurrence live until disposal", async t => {
+  const h = sourceHarness();
+  t.after(() => h.input.dispose());
+  h.query = ({ method, id }) => {
+    const result = {
+      "provider.getCapabilities": { ...capabilities, capabilities: ["moduleGraph", "hierarchy", "lazyModuleGraph"] },
+      "design.getInfo": { ...info, moduleCount: 500 },
+      "design.getHierarchy": { designId: "chip", sourceRevision: 7, rootModuleName: "top",
+        nodes: [], truncated: false, nextCursor: null }
+    }[method];
+    if (result) return Response.json({ jsonrpc: "2.0", id, result });
+  };
+  await h.input.start();
+  const top = h.state.currentModule;
+  const deep = providerNavigationModule(top, "leaf");
+  assert.ok(deep);
+  h.state.currentModule = deep;
+  h.state.occurrenceContext = { rootModuleName: "top", occurrencePath: ["cpu", "alu"] };
+  const before = getProviderModuleSource(deep);
+  await h.input.start(true);
+  assert.equal(h.installed.length, 1);
+  assert.ok(before.signal.aborted);
+  const current = getProviderModuleSource(deep);
+  assert.ok(current?.isCurrent(), "a deep module must not become an offline stub");
+  assert.equal(current.client, getProviderModuleSource(top).client);
+  assert.equal((await current.client.request("design.getInfo", {})).sourceRevision, 7);
+  assert.ok(!h.state.design.modules.includes(deep));
+  assert.deepEqual(h.logs, []);
+  h.input.dispose();
+  assert.equal(getProviderModuleSource(deep), null);
+});
+
 test("same-revision live refresh reuses installed IR and old disposers cannot erase the new registry/source", async t => {
   const h = sourceHarness(); t.after(() => h.input.dispose());
   await h.input.start();
@@ -180,6 +214,34 @@ test("same-revision live refresh reuses installed IR and old disposers cannot er
   assert.deepEqual(await source.client.request("design.getInfo", {}), info);
   await assert.rejects(oldSource.client.request("design.getInfo", {}), { code: "CANCELLED" });
   assert.deepEqual(h.logs, []);
+});
+
+test("a rejected same-revision source installation leaves the previous module lease usable and allows retry", async t => {
+  let reject = false;
+  const original = new Error("mount unavailable");
+  const h = sourceHarness({ installSource(value, install) {
+    if (reject) throw original;
+    return install(value);
+  } });
+  t.after(() => h.input.dispose());
+  await h.input.start();
+  const module = h.state.currentModule, previous = getProviderModuleSource(module), tree = h.facade.readHierarchy();
+  reject = true;
+  await h.input.start(true);
+  assert.equal(h.logs.length, 1);
+  assert.equal(h.logs[0][3].error, original);
+  assert.equal(h.logs[0][3].operation, "provider.import");
+  assert.equal(previous.signal.aborted, false);
+  assert.equal(previous.isCurrent(), true);
+  assert.equal(h.facade.readHierarchy(), tree);
+  assert.equal(getProviderModuleSource(module), previous);
+  assert.deepEqual(await previous.client.request("design.getInfo", {}), info);
+  assert.equal(h.listenerCount(), 2);
+  reject = false;
+  await h.input.start(true);
+  assert.equal(previous.signal.aborted, true);
+  assert.ok(getProviderModuleSource(module).isCurrent());
+  assert.equal(h.listenerCount(), 2);
 });
 
 test("ordinary source replacement and whole input disposal cancel active and late refresh queries without reinstalling old IR", async t => {

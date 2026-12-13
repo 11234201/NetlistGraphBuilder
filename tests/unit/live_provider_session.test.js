@@ -67,6 +67,43 @@ function harness(options = {}) {
   return h;
 }
 
+test("an advertised busy event keeps the current timing until the revision event invalidates it", async t => {
+  const h = harness({ session: { capabilities: { ...capabilities, capabilities: [...capabilities.capabilities, "providerStateEvents"] } } });
+  t.after(() => h.session.dispose());
+  await h.session.start();
+  const before = h.views[0].dataset;
+  const busy = { type: "provider.state", designId: "chip", eventId: 1, state: "busy", operation: "opt", retryAfterMs: 2000 };
+  await h.events.onEvent(busy);
+  assert.deepEqual(h.statuses.at(-1).busy, busy);
+  assert.equal(h.views[0].dataset, before);
+  await h.events.onEvent(event(2));
+  assert.match(h.statuses.at(-1).timingText, /Stale timing/);
+  await h.events.onEvent({ type: "provider.state", designId: "chip", eventId: 3, state: "idle" });
+  assert.equal(h.statuses.at(-1).busy, undefined);
+  assert.equal(h.statuses.at(-1).availableRevision, 2);
+  assert.equal(h.statuses.at(-1).displayedRevision, 1);
+});
+
+test("a delayed subscription cannot supersede explicit timing issued during lazy startup", async t => {
+  const subscribed = deferred(), timing = deferred(), activity = createWorkbenchActivity({ delayMs: 0 });
+  const h = harness({ session: { activity }, request: method =>
+    method === "events.subscribe" ? subscribed.promise : timing.promise });
+  t.after(() => h.session.dispose());
+  const starting = h.session.start();
+  const foreground = h.session.refreshTiming({ foreground: true });
+  const { signal } = h.requests.at(-1).options;
+  subscribed.resolve({ subscribed: true, designId: "chip", sourceRevision: 1 });
+  await flush();
+  assert.equal(signal.aborted, false);
+  assert.equal(h.requests.length, 2);
+  assert.equal(activity.snapshot().foreground.operation, "provider.timing.refresh");
+  timing.resolve(overlay());
+  assert.equal((await foreground).status, "committed");
+  assert.equal((await starting).status, "started");
+  assert.equal(h.applies.length, 1);
+  assert.deepEqual(h.logs, []);
+});
+
 test("automatic timing is background work and explicit refresh cancels presentation with the fetch signal", async t => {
   const activity = createWorkbenchActivity({ delayMs: 0 }), phases = [];
   const h = harness({ session: { activity } });
@@ -151,6 +188,21 @@ test("view notifications coalesce only canonical module/root/path/side changes a
   h.listener(); await flush(); assert.equal(h.requests.length, 3); h.session.dispose();
 });
 
+test("a queued view notification cannot supersede explicit timing for that same occurrence", async t => {
+  const h = harness();
+  t.after(() => h.session.dispose());
+  await h.session.start();
+  h.changeView(view({ moduleName: "child", occurrencePath: ["u0"] }));
+  const explicit = h.session.refreshTiming({ foreground: true });
+  const request = h.requests.at(-1);
+  assert.equal((await explicit).status, "committed");
+  await flush();
+  assert.equal(request.options.signal.aborted, false);
+  assert.equal(h.requests.length, 3);
+  assert.equal(h.applies.length, 2);
+  assert.deepEqual(h.logs, []);
+});
+
 test("a superseded timing request is aborted and cannot replace the new occurrence or log its old error", async () => {
   const pending = deferred(); let query = 0;
   const h = harness({ request(method, params) {
@@ -190,6 +242,33 @@ test("revision events update availability and invalidate both timing sides witho
   await h.events.onEvent(event(2)); await h.events.onEvent(event(1)); await h.events.onEvent(event(9, "other"));
   assert.equal(h.applies.length, 3); assert.equal(h.logs.length, 2);
   assert.doesNotMatch(h.processLog.toJsonLines(), /"records"|"objectRef"|"graphs"/); h.session.dispose();
+});
+
+test("one side failing to present stale timing cannot leave the other side's critical metrics enabled", async t => {
+  const original = new Error("left projection failed"), h = harness();
+  t.after(() => h.session.dispose());
+  await h.session.start();
+  const left = view({ side: "left", sessionId: "compare:left" });
+  const right = view({ side: "right", sessionId: "compare:right" });
+  const dataset = h.views[0].dataset;
+  h.view = left;
+  h.views = [{ ...left, dataset }, { ...right, dataset }];
+  const apply = h.port.applyTiming;
+  h.port.applyTiming = async (data, scope) => {
+    if (scope.side === "left") throw original;
+    return apply(data, scope);
+  };
+  await assert.rejects(h.events.onEvent(event(2)), error => error === original);
+  assert.equal(h.views[1].dataset.allowCriticalHighlight, false);
+  assert.equal(h.views[1].dataset.records.length, 0);
+  const errors = h.logs.filter(row => row.level === "error");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].details.error, original);
+  assert.equal(errors[0].details.operation, "provider.timing.invalidate");
+  assert.equal(errors[0].details.side, "left");
+  assert.equal(errors[0].details.documentRevision, 1);
+  assert.match(h.processLog.toJsonLines(), /left projection failed/);
+  assert.doesNotMatch(h.processLog.toJsonLines(), /"records"|"objectRef"|"graphs"/);
 });
 
 test("an advanced subscription acknowledgement invalidates old metrics before any timing RPC", async () => {

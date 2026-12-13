@@ -4,6 +4,7 @@ import { failure } from "./workbench_files.mjs";
 const endpoint = "/api/workbench/events";
 const maxBytes = 16 * 1024;
 const topics = new Set(["selection", "revision"]);
+const controlTopics = new Set(["page", "job"]);
 const loopback = address => ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(address);
 
 function checkSourceScope(event) {
@@ -72,7 +73,9 @@ export function normalizeWorkbenchEvent(value) {
 export function createWorkbenchEvents({ token, log, onChange = () => {}, sessionId = randomUUID(), heartbeatMs = 1000 }) {
   const clients = new Set(), ring = [];
   let serial = 0, closed = false, lastDisconnected = -Infinity;
-  const subscribed = () => clients.size > 0;
+  const needsPublisher = client => client.topics.has("selection") || client.topics.has("revision");
+  const subscribed = () => [...clients].some(needsPublisher);
+  let retainControl = false;
   const frame = event => `id: ${event.eventId}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
   function report(error) {
     if (Date.now() - lastDisconnected < 10000) return;
@@ -85,7 +88,7 @@ export function createWorkbenchEvents({ token, log, onChange = () => {}, session
     if (!clients.delete(client)) return;
     clearInterval(client.timer);
     if (error) report(error);
-    onChange();
+    if (needsPublisher(client)) onChange();
   }
   function write(client, text) {
     try {
@@ -100,7 +103,24 @@ export function createWorkbenchEvents({ token, log, onChange = () => {}, session
     const data = normalizeWorkbenchEvent(value);
     if (!subscribed()) return { eventsSubscribed:false };
     if (closed || serial >= Number.MAX_SAFE_INTEGER) throw failure("SERVER_STOPPING", "Event stream is unavailable");
-    const event = { ...data, eventId:++serial, type:data.topic + ".changed", sessionId, pageId };
+    return enqueue(data, data.topic + ".changed", pageId);
+  }
+  // Only the broker can emit control events. Do not copy command payloads,
+  // result documents or exception messages into the replay buffer.
+  function control(topic, action, pageId, fields) {
+    if (!retainControl || closed || serial >= Number.MAX_SAFE_INTEGER) return;
+    const data = {topic};
+    for (const [key, value] of Object.entries(fields)) {
+      if (key === "error")
+        data.error = {code:typeof value?.code === "string" && /^[A-Za-z0-9_.-]{1,128}$/.test(value.code)
+          ? value.code : "COMMAND_FAILED"};
+      else if (value === null || Number.isSafeInteger(value) ||
+          typeof value === "string" && Buffer.byteLength(value) <= 1024) data[key] = value;
+    }
+    enqueue(data, topic + "." + action, pageId);
+  }
+  function enqueue(data, type, pageId) {
+    const event = { ...data, eventId:++serial, type, sessionId, pageId };
     ring.push(event);
     if (ring.length > 128) ring.shift();
     const text = frame(event);
@@ -123,7 +143,7 @@ export function createWorkbenchEvents({ token, log, onChange = () => {}, session
       if (req.method !== "GET") throw Object.assign(failure("INVALID_ARGUMENT", "Event stream requires GET"), {status:405});
       if (closed) throw Object.assign(failure("SERVER_STOPPING", "Event stream is closed"), {status:503});
       const requested = (parsed.searchParams.get("topics") ?? "selection").split(",");
-      if (requested.some(topic => !topics.has(topic)) || [...parsed.searchParams.keys()].some(key => key !== "topics") ||
+      if (requested.some(topic => !topics.has(topic) && !controlTopics.has(topic)) || [...parsed.searchParams.keys()].some(key => key !== "topics") ||
           parsed.searchParams.getAll("topics").length > 1)
         throw failure("INVALID_ARGUMENT", "Invalid event topics");
       const rawLastId = req.headers["last-event-id"];
@@ -137,12 +157,13 @@ export function createWorkbenchEvents({ token, log, onChange = () => {}, session
         "connection":"close", "x-content-type-options":"nosniff"});
       res.flushHeaders();
       const client = {res, topics:new Set(requested)};
+      if (requested.some(topic => controlTopics.has(topic))) retainControl = true;
       clients.add(client);
       res.on("close", () => disconnect(client));
       res.on("error", error => disconnect(client, error));
       client.timer = setInterval(() => write(client, ": heartbeat\n\n"), heartbeatMs);
       client.timer.unref();
-      onChange();
+      if (needsPublisher(client)) onChange();
       write(client, ": connected\n\n");
       if (rawLastId !== undefined)
         for (const event of ring) if (clients.has(client) && event.eventId > lastId && client.topics.has(event.topic)) write(client, frame(event));
@@ -160,5 +181,5 @@ export function createWorkbenchEvents({ token, log, onChange = () => {}, session
     for (const client of clients) { disconnect(client); client.res.end(); }
     ring.length = 0;
   }
-  return { subscribed, publish, route, close, sessionId };
+  return { subscribed, publish, control, route, close, sessionId };
 }

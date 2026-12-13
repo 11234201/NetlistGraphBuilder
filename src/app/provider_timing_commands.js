@@ -5,6 +5,7 @@ import { activePresentationPolicy, comparePresentationPolicy } from "./netlist_p
 import { ProviderDtoError } from "../contracts/data_provider.js";
 import { deriveTimingDataset } from "../timing/timing_freshness.js";
 import { readNetlistViewSource } from "./compare_source_scope.js";
+import { providerProjectionForGraph, rememberProviderProjection } from "../domains/netlist/provider_source_registry.js";
 
 // Purpose-named legacy projection and state-command bridge. Scheduling lives in
 // application/, while this adapter owns only existing state and host fields.
@@ -29,7 +30,11 @@ export function createProviderTimingCommands({ state, getElements, services, act
     const graph = side ? state.compare.graphs[side] : state.graph;
     return { document, modules: source.modules, side, unitId, sessionId: side ? `compare:${side}` : "single:primary", occurrence,
       key: scopeKey(side), fullGraph, autoGraph, graph, presentationPolicy: side ? comparePresentationPolicy(state, side) : activePresentationPolicy(state),
-      displayed: Boolean(side) === state.compare.active && Boolean(graph && fullGraph && graph.moduleName === unitId),
+      // A lazy directory has no drawable timing targets. Install the data
+      // immediately so the first navigation can use it without competing
+      // with a timing Worker for the same presentation generation.
+      displayed: Boolean(side) === state.compare.active && Boolean(graph && fullGraph && graph.moduleName === unitId) &&
+        !(document.model.lazy && graph.view?.mode === "search-first"),
       identityCurrent: (side ? state.compare.workspaceIdentity : state.singleWorkspaceIdentity) === identity(side),
       target: side ? getElements()[side + "Mount"] : getElements().mount };
   }
@@ -50,6 +55,11 @@ export function createProviderTimingCommands({ state, getElements, services, act
     const previous = Object.fromEntries(keys.map(key => [key, owner[key]]));
     const restore = () => { Object.assign(owner, previous); delete capture.installedGraph; };
     try {
+      const projection = providerProjectionForGraph(capture.fullGraph);
+      if (projection) {
+        rememberProviderProjection(workspace.fullGraph, projection);
+        rememberProviderProjection(workspace.graph, projection);
+      }
       commitData(capture, workspace.timing);
       if (side) {
         for (const [key, value] of [["fullGraphs", workspace.fullGraph], ["autoGraphs", workspace.autoGraph], ["graphs", workspace.graph], ["scenes", workspace.scene]])

@@ -203,6 +203,26 @@ int main(int argc, char **argv) {
             for (auto &poll : polls) Require(poll.get(),"Shutdown must cancel every capacity-limited idle poll");
             Require(!bounded->WaitingPollCount(),"Cancelled capacity-limited polls leaked their quota");
         }
+        {
+            auto stream = broker->Events().Open({"page","job"});
+            broker->Handle({{"op","join"},{"version",1},{"token",broker->m_pair}}, false);
+            now += 45000;
+            broker->ExpireInactive();
+            broker->ExpireInactive();
+            const auto pages = broker->Events().Read(stream, 0);
+            Require(pages.size() == 2 && pages.at(0).at("type") == "page.connected" &&
+                    pages.at(1).at("type") == "page.disconnected",
+                    "Idle page must emit one disconnect without a new broker request");
+            broker->Handle({{"op","command"},{"version",1},{"id","unclaimed"},
+                            {"argv",{"--deferred","module","open","top"}}}, true);
+            now += 120000;
+            broker->ExpireInactive();
+            const auto jobs = broker->Events().Read(stream, 0);
+            Require(jobs.size() == 2 && jobs.at(0).at("type") == "job.accepted" &&
+                    jobs.at(1).at("type") == "job.failed" && jobs.at(1).at("error").at("code") == "STALE_DOCUMENT",
+                    "Unclaimed navigation must expire without a new broker request");
+            broker->Events().Release(stream);
+        }
         auto join = [&] { return broker->Handle({{"op","join"},{"version",1},{"token",broker->m_pair}}, false); };
         auto a = join(), b = join();
         auto page = [&](const Json &identity, const std::string &op, Json fields = Json::object()) {

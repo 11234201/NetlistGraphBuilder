@@ -65,6 +65,10 @@ inline size_t WorkbenchValueCount(const std::string &option) {
     const auto &arity = CommandCatalogue().at("optionArity");
     return option.rfind("--", 0) == 0 ? arity.value(option.substr(2), size_t{0}) : 0;
 }
+inline bool IsNavigation(const Json &row, const Json &opts) {
+    return row.value("supersedeable", false) &&
+        (row.at("name") != "path apply" || opts.contains("from") || opts.contains("to") || opts.contains("through"));
+}
 inline WorkbenchCommand ParseWorkbench(const Json &argv) {
     if (!argv.is_array() || argv.size() > 150)
         throw WorkbenchError("INVALID_ARGUMENT", "Invalid argument list");
@@ -107,7 +111,16 @@ inline WorkbenchCommand ParseWorkbench(const Json &argv) {
     if (!side.empty() && side != "A" && side != "B") invalid();
     if (!side.empty() && !def.contains("compareSide") && !(c.m_name == "commands" && opts.value("available",false)))
         throw WorkbenchError("INVALID_SIDE", "This command does not target a Compare side");
-    static const std::set<std::string> global = {"page","side","request-id","timeout","async","json"};
+    static const std::set<std::string> global = {"page","side","request-id","timeout","async","json","supersede","deferred"};
+    if (c.m_name == "path apply" && opts.contains("local") && opts.contains("cross-hierarchy")) invalid();
+    if (opts.contains("supersede") || opts.contains("deferred")) {
+        if (!IsNavigation(def, opts)) invalid();
+        size_t bytes = 0;
+        for (const auto &word : argv) bytes += word.get_ref<const std::string &>().size();
+        if (bytes > catalog.at("navigation").at("maxBytes").get<size_t>())
+            throw WorkbenchError("REQUEST_LIMIT", "Navigation request too large");
+        if (opts.contains("deferred")) opts["async"] = true;
+    }
     const auto allowed = def.value("options",Json::array());
     for (auto it = opts.begin(); it != opts.end(); ++it)
         if (!global.count(it.key()) && std::find(allowed.begin(), allowed.end(), it.key()) == allowed.end()) invalid();
@@ -152,6 +165,8 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
     struct Job {
         std::string m_id, m_page, m_selector, m_key, m_phase, m_output;
         bool m_interrupt = false, m_finished = false, m_overwrite = false, m_preparing = false;
+        bool m_navigation = false, m_shell = false, m_internal = false;
+        std::string m_supersededBy, m_interruptId;
         long long m_documentVersion = 0;
         long long m_at = 0;
         Json m_payload, m_inputs, m_side, m_result, m_error, m_scope = Json::object();
@@ -160,6 +175,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
     };
     std::vector<std::string> order_;
     std::map<std::string, Job> jobs_;
+    std::string pendingIntent_;
     std::deque<std::string> expiredOrder_;
     std::set<std::string> expired_;
     std::map<std::string, Page> pages_;
@@ -200,8 +216,30 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                    {"error", {{"code", code}, {"message", "Choose a connected page"}, {"candidates", live}}}};
         return nullptr;
     }
+    void EmitPage(const Page &p, const std::string &action) {
+        Json fields = {{"documentVersion",p.m_context.value("documentVersion",0LL)}};
+        for (const auto *key : {"mode","moduleName","activeSide"})
+            if (p.m_context.contains(key)) fields[key] = p.m_context.at(key);
+        events_.Control("page", action, p.m_id, fields);
+    }
+    void EmitJob(const Job &j, const std::string &action) {
+        if (j.m_internal) return;
+        Json fields = {{"requestId",j.m_id}, {"status",j.m_phase}, {"side",j.m_side},
+                       {"documentVersion",j.m_documentVersion}};
+        if (!j.m_error.is_null()) fields["error"] = j.m_error;
+        if (!j.m_supersededBy.empty()) fields["supersededBy"] = j.m_supersededBy;
+        events_.Control("job", action, j.m_page, fields);
+    }
     void Finish(Job &j, std::string phase, Json result = nullptr, Json error = nullptr) {
-        if (j.m_phase == "executing")
+        if (pendingIntent_ == j.m_id) pendingIntent_.clear();
+        // A superseded request may finish before the browser grants its interrupt.
+        if (!j.m_interruptId.empty()) {
+            auto it = jobs_.find(j.m_interruptId);
+            if (it != jobs_.end() && it->second.m_internal &&
+                (it->second.m_phase == "queued" || it->second.m_phase == "delivered"))
+                Finish(it->second, "cancelled", nullptr, {{"code","CANCELLED"},{"message","Navigation already finished"}});
+        }
+        if (j.m_phase == "executing" && phase != "unknown")
             j.m_documentVersion = pages_.at(j.m_page).m_context.value("documentVersion", 0LL);
         j.m_phase = std::move(phase);
         j.m_result = std::move(result);
@@ -211,34 +249,83 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         j.m_inputs = nullptr;
         j.m_inputSources.clear();
         j.m_at = now_();
+        EmitJob(j, j.m_phase == "cancelled" ? "cancelled" : j.m_error.is_null() ? "completed" : "failed");
         changed_.notify_all();
     }
-    static void RefreshContext(Page &page, const Json &message) {
-        auto it = message.find("context");
-        if (it == message.end() || !it->is_object())
+    void ExpireInactiveLocked() {
+        for (auto &entry : pages_)
+            if (entry.second.m_online && !Active(entry.second))
+                Disconnect(entry.second);
+        if (pendingIntent_.empty()) return;
+        auto &job = jobs_.at(pendingIntent_);
+        if (now_() - job.m_at < CommandCatalogue().at("navigation").at("intentTtlMs").get<long long>()) return;
+        const WorkbenchError error("STALE_DOCUMENT", "Deferred navigation expired");
+        const auto detail = WorkbenchFailure(error).at("error");
+        try {
+            TerminalLog::Instance().Write("warning", "workbench.intent_expired", error.what(),
+                Json{{"operation","workbench.intent"},{"requestId",job.m_id},{"code",error.m_code},{"error",detail}}.dump(),false);
+        } catch (...) { /* Preserve the original outcome. */ }
+        Finish(job, "failed", nullptr, detail);
+    }
+    void Supersede(Job &job, const Job &replacement) {
+        job.m_supersededBy = replacement.m_id;
+        if (job.m_phase != "executing") {
+            Finish(job, "cancelled", nullptr, {{"code","CANCELLED"}, {"message","Navigation superseded"}});
             return;
+        }
+        const auto id = WorkbenchToken();
+        job.m_interruptId = id;
+        auto &interrupt = jobs_[id];
+        interrupt.m_id = id;
+        interrupt.m_page = job.m_page;
+        interrupt.m_internal = interrupt.m_interrupt = true;
+        interrupt.m_phase = "queued";
+        interrupt.m_payload = {{"id",id}, {"name","activity cancel"}, {"args",Json::array({job.m_id})},
+                               {"opts",{{"supersededBy",replacement.m_id}}}, {"files",Json::array()},
+                               {"hasInputs",false}, {"output",false}, {"currentContext",true}};
+        order_.push_back(id);
+        changed_.notify_all();
+    }
+    void RefreshContext(Page &page, const Json &message, bool requireVersion = false) {
+        auto it = message.find("context");
+        if (it == message.end() && !requireVersion) return;
+        if (it == message.end() || !it->is_object() || (requireVersion && !it->contains("documentVersion")))
+            throw WorkbenchError("INVALID_ARGUMENT", "Expected a document context");
+        auto version = it->find("documentVersion");
+        if (version != it->end() && (!version->is_number_integer() || *version < 0 || *version > 9007199254740991LL))
+            throw WorkbenchError("INVALID_ARGUMENT", "Expected a document version");
         if (it->value("documentVersion", 0LL) < page.m_context.value("documentVersion", 0LL))
             return;
+        auto previous = std::move(page.m_context);
         page.m_context = Json::object();
         for (const char *field : {"source", "mode", "moduleName", "occurrence", "pair", "graphId", "activeSide", "documentId"})
             if (it->contains(field))
                 page.m_context[field] = it->at(field);
         const auto picker = Field(*it, "pickerState");
         page.m_context["pickerState"] = picker == "open" || picker == "selected" || picker == "busy" ? picker : "closed";
-        if (it->contains("documentVersion") && it->at("documentVersion").is_number_integer())
-            page.m_context["documentVersion"] = it->at("documentVersion");
+        if (version != it->end()) page.m_context["documentVersion"] = *version;
+        for (const auto *key : {"documentVersion","mode","moduleName","activeSide"})
+            if (previous.value(key,Json()) != page.m_context.value(key,Json())) {
+                EmitPage(page, "context");
+                break;
+            }
+    }
+    static void BindScope(Job &job, const Page &page) {
+        job.m_documentVersion = page.m_context.value("documentVersion", 0LL);
+        job.m_scope = Json::object();
+        for (const char *field : {"documentId","graphId","documentVersion"})
+            if (page.m_context.contains(field)) job.m_scope[field] = page.m_context.at(field);
     }
     bool RejectStale(Job &job, const Page &page) {
         const auto version = page.m_context.value("documentVersion", 0LL);
         if (!job.m_documentVersion || !version || version == job.m_documentVersion)
             return false;
-        static const std::set<std::string> queries = {"design info", "module list", "search find",
-                                                      "timing show"};
         const auto name = Field(job.m_payload, "name");
-        if (queries.count(name))
+        if (job.m_payload.value("currentContext",false))
             return false;
         const WorkbenchError error("STALE_DOCUMENT", "Target document changed before command execution");
-        LogFailure(job, name, error);
+        try { LogFailure(job, name, error); }
+        catch (...) { /* A logging failure must not leave the stale job deliverable. */ }
         Finish(job, "failed", nullptr, WorkbenchFailure(error).at("error"));
         return true;
     }
@@ -253,6 +340,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                 throw WorkbenchError("NAME_CONFLICT", "Page name in use");
     }
     void Disconnect(Page &p) {
+        if (p.m_online) EmitPage(p, "disconnected");
         p.m_online = false;
         changed_.notify_all();
         p.m_handleOrder.clear();
@@ -552,6 +640,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                              {"hasInputs", !job.m_inputs.empty()}};
             const auto *definition = WorkbenchDefinition(command.m_name);
             job.m_payload["output"] = definition->value("output",false);
+            if (job.m_navigation || definition->value("currentContext", false)) job.m_payload["currentContext"] = true;
             if (!job.m_side.is_null()) job.m_payload["side"] = job.m_side;
             if (definition->contains("modes")) job.m_payload["modes"] = definition->at("modes");
             job.m_phase = "queued";
@@ -564,11 +653,13 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             }
         }
     }
-    Json Command(const Json &b, Page *browser, std::unique_lock<std::mutex> &lock) {
+    Json Command(const Json &b, Page *browser, std::unique_lock<std::mutex> &lock, bool shell = false) {
         auto c = ParseWorkbench(b.at("argv"));
+        if (shell && !WorkbenchDefinition(c.m_name)->value("shell",false))
+            throw WorkbenchError("ACCESS_DENIED", "Command unavailable over HTTP");
         const auto id = Field(c.m_options, "request-id");
         if (id.empty() || (c.m_name != "page new" && c.m_name != "page rename"))
-            return Dispatch(c, b, browser, lock);
+            return Dispatch(c, b, browser, lock, shell);
 
         // A rename must match a replay using its old selector before resolving a page.
         const auto key = Json::array({c.m_name, c.m_args, c.m_options.value("name", Json(nullptr))}).dump();
@@ -608,7 +699,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         job.m_at = now_();
         return Receipt(job);
     }
-    Json Dispatch(WorkbenchCommand &c, const Json &b, Page *browser, std::unique_lock<std::mutex> &lock) {
+    Json Dispatch(WorkbenchCommand &c, const Json &b, Page *browser, std::unique_lock<std::mutex> &lock, bool shell = false) {
         auto name = c.m_name;
         auto &args = c.m_args;
         auto &opts = c.m_options;
@@ -694,6 +785,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         }
         if (name.rfind("job ", 0) == 0) {
             auto &j = Lookup(first);
+            if (shell && !j.m_shell) throw WorkbenchError("ACCESS_DENIED", "Receipt unavailable over HTTP");
             if (name == "job cancel" && !j.m_finished) {
                 if (j.m_phase == "executing" || j.m_phase == "writing")
                     throw WorkbenchError("ALREADY_EXECUTING", "Page has begun applying this command");
@@ -722,6 +814,9 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         if (browser)
             key = browser->m_id;
         auto id = Field(opts, "request-id", Field(b, "id", WorkbenchToken()));
+        if (id.empty() || id.size() > 1024) throw WorkbenchError("INVALID_ARGUMENT", "Invalid request ID");
+        const bool untargeted = opts.contains("deferred") && key.empty() && !opts.contains("side");
+        Page unpaired;
         if (name.rfind("page ", 0) != 0) {
             Prune();
             if (expired_.count(id))
@@ -730,15 +825,17 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             if (previous != jobs_.end()) {
                 const auto &record = previous->second;
                 auto owner = pages_.find(record.m_page);
-                if (owner == pages_.end() || (key != record.m_selector && key != record.m_page &&
-                    (key.empty() || key != owner->second.m_name)))
+                if ((shell && !record.m_shell) || (key != record.m_selector && key != record.m_page &&
+                    (key.empty() || owner == pages_.end() || key != owner->second.m_name)))
                     throw WorkbenchError("REQUEST_CONFLICT", "Request ID already used for another target");
-                p = &owner->second;
+                p = owner == pages_.end() ? &unpaired : &owner->second;
             }
         }
         if (!p) {
             Json failure;
             p = SelectPage(key, failure);
+            if (!p && untargeted && Field(failure.at("error"), "code") == "PAGE_NOT_CONNECTED") p = &unpaired;
+            if (!p && shell) throw WorkbenchError(Field(failure.at("error"), "code"), "Choose a connected page");
             if (!p) return failure;
         }
         if (name.rfind("page ", 0) == 0) {
@@ -752,7 +849,7 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         auto semanticOptions = opts;
         for (const char *option : {"page", "request-id", "async", "json", "timeout"})
             semanticOptions.erase(option);
-        auto fingerprint = Json::array({p->m_id, cwd.string(), name, args, semanticOptions}).dump();
+        auto fingerprint = Json::array({untargeted ? Json(nullptr) : Json(p->m_id), cwd.string(), name, args, semanticOptions}).dump();
         if (jobs_.count(id)) {
             auto &j = jobs_.at(id);
             if (j.m_key != fingerprint)
@@ -760,9 +857,17 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             return Receipt(j);
         }
 
-        if (jobs_.size() >= 2048 || std::count_if(jobs_.begin(), jobs_.end(), [](const auto &kv) {
-                return !kv.second.m_finished || kv.second.m_preparing;
-            }) >= 64)
+        std::vector<Job *> replaced;
+        size_t active = 0, reserved = 0;
+        for (auto &entry : jobs_) {
+            auto &job = entry.second;
+            if (!job.m_finished || job.m_preparing) ++active;
+            if (job.m_finished || !job.m_navigation || !job.m_supersededBy.empty() || job.m_page != p->m_id ||
+                (p != &unpaired && !opts.contains("supersede")) || job.m_side != opts.value("side",Json())) continue;
+            replaced.push_back(&job);
+            if (job.m_phase == "executing") ++reserved;
+        }
+        if (jobs_.size() + reserved >= 2048 || active - replaced.size() + 2 * reserved >= 64)
             throw WorkbenchError("QUEUE_FULL", "Workbench queue is full");
         if (fingerprint.size() + retainedKeyBytes_ > 64 * 1024 * 1024)
             throw WorkbenchError("QUEUE_FULL", "Retained request capacity exceeded");
@@ -775,16 +880,19 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         j.m_interrupt = WorkbenchDefinition(name)->value("interrupt",false);
         j.m_phase = "reading";
         j.m_preparing = true;
-        j.m_documentVersion = p->m_context.value("documentVersion", 0LL);
-        for (const char *field : {"documentId","graphId","documentVersion"})
-            if (p->m_context.contains(field)) j.m_scope[field] = p->m_context.at(field);
+        BindScope(j, *p);
         j.m_at = now_();
         const auto *definition = WorkbenchDefinition(name);
+        j.m_navigation = IsNavigation(*definition, opts);
+        j.m_shell = definition->value("shell",false);
         if (definition->contains("sideArgument"))
             j.m_side = args.at(definition->at("sideArgument").get<size_t>());
         else if (opts.contains("side"))
             j.m_side = opts["side"];
         order_.push_back(id);
+        for (auto *old : replaced) Supersede(*old, j);
+        if (p == &unpaired) pendingIntent_ = id;
+        EmitJob(j, "accepted");
         if (opts.value("async", false) && FileCommand(name) && !opts.contains("text")) {
             try {
                 std::thread([self = shared_from_this(), command = std::move(c), cwd, browser, id]() {
@@ -830,7 +938,11 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             return entry.second.m_preparing || entry.second.m_inputReads || entry.second.m_phase == "writing";
         });
     }
-    Json Handle(const Json &b, bool admin) {
+    void ExpireInactive() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ExpireInactiveLocked();
+    }
+    Json Handle(const Json &b, bool admin, bool shell = false) {
         std::unique_lock<std::mutex> lock(mutex_);
         if (b.value("version", 0) != 1)
             throw WorkbenchError("PROTOCOL_VERSION", "Expected protocol version 1");
@@ -839,12 +951,10 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             return {{"version", 1}, {"stateFile", statePath_}, {"owner", owner_}, {"pid", getpid()}};
         if (stopping_)
             throw WorkbenchError("SERVER_STOPPING", "Workbench is stopping");
-        for (auto &kv : pages_)
-            if (kv.second.m_online && !Active(kv.second))
-                Disconnect(kv.second);
-        if (admin) {
+        ExpireInactiveLocked();
+        if (admin || shell) {
             if (op == "command") {
-                Json reply = Command(b, nullptr, lock);
+                Json reply = Command(b, nullptr, lock, shell);
                 if (!reply.contains("requestId"))
                     reply["requestId"] = Field(b, "id", WorkbenchToken());
                 if (!reply.contains("side"))
@@ -853,8 +963,11 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
                     reply["documentVersion"] = 0;
                 return reply;
             }
-            if (op == "status")
-                return Receipt(Lookup(id));
+            if (op == "status") {
+                auto &job = Lookup(id);
+                if (shell && !job.m_shell) throw WorkbenchError("ACCESS_DENIED", "Receipt unavailable over HTTP");
+                return Receipt(job);
+            }
             throw WorkbenchError("INVALID_ARGUMENT", "Unknown control operation");
         }
         auto key = Field(b, "page");
@@ -877,6 +990,11 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             p.m_context = Json::object();
             p.m_connection = WorkbenchToken();
             p.m_seen = now_();
+            if (!pendingIntent_.empty()) {
+                jobs_.at(pendingIntent_).m_page = key;
+                pendingIntent_.clear();
+            }
+            EmitPage(p, "connected");
             return {{"page", key}, {"resume", p.m_resume}, {"connection", p.m_connection}, {"cancelLane",true},
                 {"eventsSubscribed",events_.Subscribed()}};
         }
@@ -890,6 +1008,10 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
         }
         if (op == "pulse")
             return Json::object();
+        if (op == "context-update") {
+            RefreshContext(p, b, true);
+            return Json::object();
+        }
         if (op == "events-status") return {{"eventsSubscribed",events_.Subscribed()}};
         if (op == "events-publish") return events_.Publish(key, b.at("event"));
         if (op == "list")
@@ -938,22 +1060,24 @@ class WorkbenchBroker : public std::enable_shared_from_this<WorkbenchBroker> {
             }
         }
         if (op == "grant") {
+            if (j.m_phase != "delivered")
+                return {{"granted", j.m_phase == "executing"}};
             RefreshContext(p, b);
-            if (j.m_phase == "delivered" && RejectStale(j, p))
-                return {{"granted", false}};
-            bool granted = j.m_phase == "delivered" || j.m_phase == "executing";
-            if (granted)
-                j.m_phase = "executing";
-            return {{"granted", granted}};
+            if (RejectStale(j, p)) return {{"granted", false}};
+            if (j.m_payload.value("currentContext", false)) BindScope(j, p);
+            j.m_phase = "executing";
+            return {{"granted", true}};
         }
         if (op == "ack" && j.m_phase == "writing") {
             changed_.wait(lock, [&] { return Lookup(id).m_finished; });
             return Receipt(Lookup(id));
         }
         if (op == "ack" && j.m_phase == "executing") {
+            if (b.contains("error") && Field(b.at("error"), "code").empty())
+                throw WorkbenchError("INVALID_ARGUMENT", "Expected a command error code");
+            RefreshContext(p, b);
             const auto operation = Field(j.m_payload, "name");
             try {
-                RefreshContext(p, b);
                 if (b.contains("error"))
                     Finish(j, Field(b.at("error"),"code") == "CANCELLED" ? "cancelled" : "failed", nullptr, b.at("error"));
                 else {

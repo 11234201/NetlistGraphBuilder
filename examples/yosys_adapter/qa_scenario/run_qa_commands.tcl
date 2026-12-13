@@ -147,7 +147,7 @@ proc qa_open_core {} {
         [dict get $info occurrence occurrencePath] eq {u_core}} {
         return [dict create moduleName [dict get $info moduleName] rootModuleName soc_opt_demo occurrencePath {u_core}]
     }
-    if {[dict get $info moduleName] ne "soc_opt_demo"} {gui_open_module soc_opt_demo}
+    if {[dict get $info moduleName] ne "soc_opt_demo"} {gui_open_module soc_opt_demo -wait}
     set opened [::ngb::Cmd $::qa_state_file hierarchy enter u_core]
     return [dict get $opened result]
 }
@@ -256,10 +256,10 @@ proc qa_path_endpoint {name direction {crossHier 0} {info {}}} {
 proc qa_d2_show_path {{crossHier 0}} {return [qa_operation qa.path.show [list qa_show_path $crossHier]]}
 proc qa_show_path {crossHier} {
     if {$crossHier} {
-        gui_open_module soc_opt_demo
+        gui_open_module soc_opt_demo -wait
         set start [qa_path_endpoint soc_opt_demo/a input 1]
         set end [qa_path_endpoint soc_opt_demo/y output 1]
-        return [gui_show_path -from $start -to $end -cross_hier]
+        return [gui_show_path -from $start -to $end -cross_hier -wait]
     }
     set core [qa_open_core]
     # Bind both typed port queries to the same displayed revision. Do not
@@ -272,13 +272,13 @@ proc qa_show_path {crossHier} {
     }
     set start [qa_path_endpoint a input 0 $info]
     set end [qa_path_endpoint pipe_q output 0 $info]
-    return [gui_show_path -from $start -to $end]
+    return [gui_show_path -from $start -to $end -wait]
 }
 
 proc qa_d3_wns_focus {} {return [qa_operation qa.wns.focus qa_focus_wns]}
 proc qa_focus_wns {} {
     qa_open_core
-    gui_focus u_alu_lo -fanin 2 -fanout 2
+    gui_focus u_alu_lo -fanin 2 -fanout 2 -wait
     ::ngb::Cmd $::qa_state_file selection set u_alu_lo
     return [::ngb::Cmd $::qa_state_file selection zoom]
 }

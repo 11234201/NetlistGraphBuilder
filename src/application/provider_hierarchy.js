@@ -7,7 +7,7 @@ const keyFor=(revision,root,path)=>JSON.stringify([revision,root,path]);
 
 // Derived tree state only. The client owns transport; the source manager owns
 // this lifetime, while each panel can independently cancel its pending expansion.
-export function createProviderHierarchy({activity,client,info,modules=[],signal,isCurrent=()=>true,reportFailure=()=>{},context={}}) {
+export function createProviderHierarchy({activity,client,info,modules=[],signal,isCurrent=()=>true,reportFailure=()=>{},context={},skeleton}) {
   const designId=info.designId,revision=info.sourceRevision;
   const ownerContext=Object.freeze(Object.fromEntries(["documentId","sessionId","page","pageId","side","moduleName","viewScopeId"]
     .filter(key=>typeof context[key]==="string").map(key=>[key,context[key]])));
@@ -17,11 +17,33 @@ export function createProviderHierarchy({activity,client,info,modules=[],signal,
   const current=()=>!disposed&&!signal?.aborted&&isCurrent();
   function makeNode(root,path,moduleName,instanceName=null,instanceLabel=null,details={}) {
     const module=byModule.get(moduleName),moduleLabel=module?.displayName||moduleName;
-    const childCount=details.childCount??(module?.cells ? module.cells.filter(cell=>cell.isHinst===true||cell.isHinst===undefined&&byModule.has(cell.moduleName||cell.type)).length : null);
+    const childCount=details.childCount??(module?.cells && module.hydrated !== false ? module.cells.filter(cell=>cell.isHinst===true||cell.isHinst===undefined&&byModule.has(cell.moduleName||cell.type)).length : null);
     return Object.freeze({id:keyFor(revision,root,path),rootModuleName:root,moduleName,moduleLabel,instanceName,instanceLabel,
       canonicalOccurrencePath:Object.freeze([...path]),occurrencePath:Object.freeze([root,...path]),cycle:Boolean(details.isCycle),childCount});
   }
   for(const root of roots)metadata.set(keyFor(revision,root,[]),makeNode(root,[],root));
+  if (skeleton) {
+    skeleton = normalizeProviderResult("design.getHierarchy", skeleton);
+    const root = skeleton.rootModuleName;
+    if (skeleton.designId !== designId || skeleton.sourceRevision !== revision || !roots.includes(root) ||
+        skeleton.nodes.length > PROVIDER_HIERARCHY_POLICY.pageSize ||
+        skeleton.nodes.some(row => row.canonicalPath.length !== 1 || row.canonicalPath[0] !== row.canonicalId))
+      throw invalid("$.result.nodes", "directory page does not match the current hierarchy");
+    const accepted = skeleton.nodes.slice(0, PROVIDER_HIERARCHY_POLICY.maximumNodes - nodeCount);
+    const children = accepted.map(row => makeNode(root, row.canonicalPath, row.moduleName, row.canonicalId, row.displayName, row));
+    for (const child of children) metadata.set(child.id, child);
+    nodeCount += children.length;
+    const budget = accepted.length !== skeleton.nodes.length;
+    const sourceTruncated = skeleton.truncated && skeleton.nextCursor === null;
+    truncated ||= budget || sourceTruncated;
+    pages.set(keyFor(revision, root, []), { loaded: true, children, budget, sourceTruncated,
+      nextCursor: budget ? null : skeleton.nextCursor });
+    if (!signal?.aborted && (budget || sourceTruncated)) {
+      const code = budget ? "provider.hierarchy-budget" : "provider.hierarchy-source-truncated";
+      report(Object.assign(new Error("Initial Provider hierarchy is partial"), { code }), root, [],
+        { level: "warning", nodeCount: accepted.length });
+    }
+  }
   function snapshot(node) {
     const page=pages.get(node.id),atDepth=node.canonicalOccurrencePath.length>=PROVIDER_HIERARCHY_POLICY.maximumDepth;
     const children=Object.freeze((page?.children||[]).map(child=>snapshot(child)));
@@ -35,8 +57,8 @@ export function createProviderHierarchy({activity,client,info,modules=[],signal,
     Object.defineProperty(result,"truncated",{value:truncated,enumerable:false});return Object.freeze(result);
   }
   function report(error,root,path,extra={}) {
-    try {reportFailure(error,{...ownerContext,operation:"provider.hierarchy",code:error?.code||"provider.hierarchy-failed",
-      designId,documentRevision:revision,rootModuleName:root,occurrencePath:[...path],retainedPreviousTree:true,...extra});}
+    try {Promise.resolve(reportFailure(error,{...ownerContext,operation:"provider.hierarchy",code:error?.code||"provider.hierarchy-failed",
+      designId,documentRevision:revision,rootModuleName:root,occurrencePath:[...path],retainedPreviousTree:true,...extra})).catch(()=>{});}
     catch { /* Diagnostic sink failures cannot alter the tree or query result. */ }
   }
   function dispose() {disposed=true;for(const page of pages.values())page.job?.controller.abort();signal?.removeEventListener("abort",dispose);}
@@ -50,6 +72,7 @@ export function createProviderHierarchy({activity,client,info,modules=[],signal,
         throw invalid("$.parentOccurrencePath","expected a bounded canonical occurrence path");
       key=keyFor(revision,root,path);node=metadata.get(key);
       if(!node)throw invalid("$.parentOccurrencePath","occurrence is not part of this loaded tree");
+      path=node.canonicalOccurrencePath;
       page=pages.get(key)||{children:[],loaded:false,nextCursor:null};
       if(page.job)return page.job.promise;
       if(node.cycle||node.childCount===0||node.canonicalOccurrencePath.length>=PROVIDER_HIERARCHY_POLICY.maximumDepth||page.loaded&&(!options.more||!page.nextCursor))
@@ -63,13 +86,14 @@ export function createProviderHierarchy({activity,client,info,modules=[],signal,
       const job={controller,promise:null},cursor=page.loaded&&options.more?page.nextCursor:null,limit=Math.min(PROVIDER_HIERARCHY_POLICY.pageSize,remaining);
       page.job=job;pages.set(key,page);
       const valid=()=>current()&&!controller.signal.aborted&&page.job===job;
-      const task=activity?.begin({
-        channel:"background",operation:"provider.hierarchy",title:"Hierarchy",phase:"fetching",detail:"Fetching children",
-        signal:controller.signal,context:{...ownerContext,documentRevision:revision,rootModuleName:root}
-      });
-      task?.signal.addEventListener("abort",abort,{once:true});
       job.promise=(async()=>{
+        let task;
         try {
+          task=activity?.begin({
+            channel:"background",operation:"provider.hierarchy",title:"Hierarchy",phase:"fetching",detail:"Fetching children",
+            signal:controller.signal,context:{...ownerContext,documentRevision:revision,rootModuleName:root}
+          });
+          task?.signal.addEventListener("abort",abort,{once:true});
           if(controller.signal.aborted||task?.signal.aborted)return {status:"cancelled"};
           const result=normalizeProviderResult("design.getHierarchy",await client.request("design.getHierarchy",{
             designId,revision,rootModuleName:root,parentOccurrencePath:[...path],depth:1,limit,cursor
@@ -78,8 +102,8 @@ export function createProviderHierarchy({activity,client,info,modules=[],signal,
           if(result.designId!==designId||result.sourceRevision!==revision||result.rootModuleName!==root)
             throw invalid("$.result.rootModuleName","hierarchy response belongs to another design, revision or root");
           if(result.nodes.length>limit)throw invalid("$.result.nodes","hierarchy response exceeds the requested page size");
-          if(result.nextCursor!==null&&result.nextCursor===cursor)throw invalid("$.result.nextCursor","hierarchy cursor did not advance");
-          if(result.nextCursor!==null&&!result.nodes.length)throw invalid("$.result.nextCursor","hierarchy page did not return any children");
+          if(result.nextCursor!==null&&(result.nextCursor===cursor||page.usedCursors?.has(result.nextCursor)))
+            throw invalid("$.result.nextCursor","hierarchy cursor did not advance");
           const children=[];
           for(let index=0;index<result.nodes.length;index++){
             const row=result.nodes[index],rowPath=row.canonicalPath;
@@ -94,7 +118,10 @@ export function createProviderHierarchy({activity,client,info,modules=[],signal,
           if(accepted.length!==children.length){truncated=true;page.budget=true;}
           for(const child of accepted)metadata.set(child.id,child);
           nodeCount+=accepted.length;page.children=[...page.children,...accepted];page.loaded=true;
+          if(cursor!==null)(page.usedCursors??=new Set()).add(cursor);
           page.nextCursor=page.budget?null:result.nextCursor;page.sourceTruncated=result.truncated&&result.nextCursor===null;page.failed=false;
+          if(page.nextCursor===null)page.usedCursors=null;
+          truncated||=page.sourceTruncated;
           if(page.budget)report(Object.assign(new Error("Hierarchy display budget reached"),{code:"provider.hierarchy-budget"}),root,path,{level:"warning"});
           else if(page.sourceTruncated)report(Object.assign(new Error("Provider returned a partial hierarchy"),{code:"provider.hierarchy-source-truncated"}),root,path,
             {level:"warning",nodeCount:accepted.length});
@@ -108,10 +135,12 @@ export function createProviderHierarchy({activity,client,info,modules=[],signal,
           if(!active||cancelled(error))return {status:"cancelled"};
           page.failed=true;report(error,root,path);return {status:"failed",error};
         }finally{
-          task?.signal.removeEventListener("abort",abort);
-          task?.finish();
           if(page.job===job)page.job=null;
           for(const source of external)source.removeEventListener("abort",abort);
+          task?.signal?.removeEventListener("abort",abort);
+          try{task?.finish();}catch(error){
+            if(!disposed&&!controller.signal.aborted)report(error,root,path,{operation:"provider.hierarchy.activity",level:"warning"});
+          }
         }
       })();
       return job.promise;

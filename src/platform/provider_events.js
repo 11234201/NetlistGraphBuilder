@@ -136,8 +136,8 @@ export function createProviderEventStream({ fetch: fetchRequest = globalThis.fet
       if (eventId !== event.eventId || fields.eventType && fields.eventType !== event.type)
         throw failure("Provider SSE metadata does not match the event envelope");
       const previous = designs.get(event.designId);
-      if (previous && (eventId <= previous.eventId || event.newRevision <= previous.revision)) {
-        if (eventId > previous.eventId) { previous.eventId = eventId; cursor = eventId; }
+      if (previous && (eventId <= previous.eventId || event.type === "revision.changed" && event.newRevision <= previous.revision)) {
+        if (eventId > previous.eventId) { previous.eventId = eventId; cursor = Math.max(cursor ?? 0, eventId); }
         return;
       }
       if (!previous && designs.size >= policy.maximumDesigns) throw failure("Provider event design budget exceeded");
@@ -145,7 +145,8 @@ export function createProviderEventStream({ fetch: fetchRequest = globalThis.fet
       try { await onEvent(event); }
       catch (error) { if (active()) throw new HandlerFailure(error); return; }
       if (!active()) return;
-      designs.set(event.designId, { eventId, revision: event.newRevision }); cursor = eventId;
+      designs.set(event.designId, { eventId, revision: event.newRevision ?? previous?.revision ?? 0 });
+      cursor = Math.max(cursor ?? 0, eventId);
       attempt = 0; failureTimes.clear(); suppressed = 0;
     }
     async function endLine() {
@@ -163,16 +164,20 @@ export function createProviderEventStream({ fetch: fetchRequest = globalThis.fet
     }
     async function feed(text) {
       for (const character of text) {
+        // A bare CR terminates a line immediately. Waiting for the next byte
+        // would leave the last busy/idle frame pending on an open connection.
         if (pendingCr) {
           pendingCr = false;
-          if (character === "\n") { if (++frameBytes > policy.maximumFrameBytes) throw failure("Provider event frame budget exceeded"); await endLine(); continue; }
-          await endLine();
+          if (character === "\n") {
+            if (frameBytes && ++frameBytes > policy.maximumFrameBytes) throw failure("Provider event frame budget exceeded");
+            continue;
+          }
         }
         const point = character.codePointAt(0);
         frameBytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
         if (frameBytes > policy.maximumFrameBytes) throw failure("Provider event frame budget exceeded");
-        if (character === "\r") pendingCr = true;
-        else if (character === "\n") await endLine();
+        pendingCr = character === "\r";
+        if (pendingCr || character === "\n") await endLine();
         else line += character;
         if (closed) return;
       }
@@ -183,7 +188,6 @@ export function createProviderEventStream({ fetch: fetchRequest = globalThis.fet
         if (!active()) return;
         if (part.done) {
           await feed(decode());
-          if (pendingCr) await endLine();
           return; // Incomplete frames are replayed from the last committed id.
         }
         bytes += part.value.byteLength;

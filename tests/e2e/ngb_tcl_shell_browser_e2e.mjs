@@ -36,7 +36,7 @@ await writeFile(criticalPaths, JSON.stringify({
 const tcl = spawn(process.env.NGB_TCLSH || "tclsh", [], {
   stdio: ["pipe", "pipe", "pipe"],
   env: {
-    ...process.env, NGB_LOG_DIR: join(dir, "logs"), NGB_TEST_BINARY: binary,
+    ...process.env, NGB_SHELL_WAIT: "1", NGB_LOG_DIR: join(dir, "logs"), NGB_TEST_BINARY: binary,
     NGB_TEST_HELPER: join(root, "tools/eda/ngb.tcl"), NGB_TEST_NETLIST: netlist,
     NGB_TEST_TIMING: timing, NGB_TEST_STA: criticalPaths, SSH_CONNECTION: "paired client", TMPDIR: dir
   }
@@ -169,7 +169,7 @@ list [dict get $report result status] [dict get [lindex [dict get $endReport res
   await log.locator("summary").click();
   const details = JSON.parse(await log.locator("details[open] pre").innerText());
   assert.equal(details.code, "ENDPOINT_NOT_FOUND");
-  assert.equal(details.operation, "path add");
+  assert.equal(details.operation, "path apply");
   assert.ok(details.requestId && details.page && details.error.stack);
   const download = page.waitForEvent("download");
   await page.locator("#exportProcessLogButton").click();

@@ -104,7 +104,7 @@ class Provider:
             self.changed.notify_all()
 
     def run_pass(self, name, hold_ms=0):
-        if name not in PASSES or type(hold_ms) is not int or not 0 <= hold_ms <= 1000:
+        if name not in PASSES or type(hold_ms) is not int or not 0 <= hold_ms <= 2000:
             raise ValueError("Unsupported owner pass or hold budget")
         with self.lock:
             if hold_ms:

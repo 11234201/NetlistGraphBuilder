@@ -52,7 +52,8 @@ class WorkbenchEndpoint {
         return directory_;
     }
 };
-inline Json ReadWorkbenchRequest(int fd, const std::string &request, bool admin) {
+inline Json ReadWorkbenchRequest(int fd, const std::string &request, bool admin,
+                                 const std::string *shellToken = nullptr) {
     auto end = request.find("\r\n\r\n");
     std::istringstream header(request.substr(0, end));
     std::string line;
@@ -78,7 +79,16 @@ inline Json ReadWorkbenchRequest(int fd, const std::string &request, bool admin)
     auto type = fields["content-type"].substr(0, fields["content-type"].find(';'));
     type.erase(type.find_last_not_of(" \t") + 1);
     std::transform(type.begin(), type.end(), type.begin(), [](unsigned char c) { return std::tolower(c); });
-    if (!admin && (fields["host"].empty() || fields["origin"] != "http://" + fields["host"] ||
+    if (shellToken) {
+        const auto &host = fields["host"];
+        const auto port = host.rfind(':');
+        if (!WorkbenchEvents::IsLoopback(fd) || fields.count("origin") || fields.count("sec-fetch-site") ||
+            type != "application/json" || fields["authorization"] != "Bearer " + *shellToken ||
+            port == std::string::npos || (host.substr(0, port) != "127.0.0.1" && host.substr(0, port) != "[::1]") ||
+            host.size() <= port + 1 || host.size() > port + 6 ||
+            host.find_first_not_of("0123456789", port + 1) != std::string::npos)
+            throw WorkbenchError("ACCESS_DENIED", "Shell command requires a local authenticated client");
+    } else if (!admin && (fields["host"].empty() || fields["origin"] != "http://" + fields["host"] ||
                    type != "application/json"))
         throw WorkbenchError("ACCESS_DENIED", "Invalid request origin or method");
     const auto &digits = fields["content-length"];
@@ -87,7 +97,7 @@ inline Json ReadWorkbenchRequest(int fd, const std::string &request, bool admin)
     size_t n = 0;
     for (char digit : digits) {
         n = n * 10 + (digit - '0');
-        if (n > 32 * 1024 * 1024)
+        if (n > (shellToken ? 128 * 1024 : 32 * 1024 * 1024))
             throw WorkbenchError("REQUEST_LIMIT", "Request too large");
     }
     std::string body = request.substr(end + 4, n);

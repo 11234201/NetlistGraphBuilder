@@ -24,6 +24,28 @@ function harness(publish, contextForSide, readSelectionSource) {
     select: name => sessions.update(session.sessionId, () => ({ selectedObjectRef: name ? ref(name) : null }), { invalidateComputation: false }) };
 }
 
+test("the 80ms debounce starts at each selection commit and includes synchronous projection", async () => {
+  let time = 10, change, timer;
+  const sent = [], scope = { documentId: "design", moduleName: "top", mode: "Single" };
+  const owner = createRemoteSelectionEvents({
+    subscribe(fn) { change = fn; },
+    context: () => scope, publish: event => sent.push(event),
+    windowTarget: { performance: { now: () => time }, setTimeout(fn, delay) {
+      return timer = { fn, due: time + delay };
+    }, clearTimeout(id) { assert.equal(id, timer); timer = null; } }
+  });
+  owner.setSubscribed(true);
+  const select = name => change({ ...scope, domainId: "netlist", sessionId: "single:primary",
+    unitId: "top", selectedObjectRef: ref(name) }, null);
+  select("first"); time += 17; await Promise.resolve();
+  assert.equal(timer.due, 90);
+  select("last"); time += 11; await Promise.resolve();
+  assert.equal(timer.due, 107);
+  time = timer.due; timer.fn();
+  assert.deepEqual(sent.map(e => e.objectRef.localId), ["last"]);
+  owner.dispose();
+});
+
 test("committed selections publish only for subscribers, debounce to the canonical final range, ignore viewport/hover", async () => {
   const h = harness();
   h.select("a"); await h.tick(); assert.deepEqual(h.events, []);

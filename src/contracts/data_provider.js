@@ -29,8 +29,7 @@ const text = (maxLength = PROVIDER_LIMITS.maxStringLength, minLength = 1) => ({ 
 const integer = (minimum = 0, maximum = Number.MAX_SAFE_INTEGER) => ({ type: "integer", minimum, maximum });
 const boolean = { type: "boolean" }, real = { type: "number" };
 const enumeration = (...values) => ({ enum: values });
-const nullType = { type: "null" };
-const nullable = schema => ({ anyOf: [schema, nullType] });
+const nullable = schema => ({ anyOf: [schema, { type: "null" }] });
 const array = (items, maxItems = PROVIDER_LIMITS.maxObjects, minItems = 0) => ({ type: "array", items, minItems, maxItems });
 const object = (properties, required = Object.keys(properties)) => ({ type: "object", properties, required, additionalProperties: false });
 const rootedObject = (properties, required = Object.keys(properties)) => object({ ...properties, rootModuleName: text() }, required);
@@ -48,6 +47,7 @@ const moduleFields = { ...identity, designId: text(), sourceRevision: revision, 
   cells: array(ref("cell")), connections: array(ref("connection"), PROVIDER_LIMITS.maxArrayLength),
   assigns: array(ref("assign")), diagnostics: array(ref("diagnostic"), 1000) };
 
+const searchKind = enumeration("module", "cell", "port", "net");
 const definitions = {
   range: object({ msb: integer(-Number.MAX_SAFE_INTEGER), lsb: integer(-Number.MAX_SAFE_INTEGER) }),
   signalSpan: object({ signalId: text(), left: integer(-Number.MAX_SAFE_INTEGER), right: integer(-Number.MAX_SAFE_INTEGER) }),
@@ -72,6 +72,8 @@ const definitions = {
   objectRef: object({ ...identity, kind: enumeration("module", "cell", "port", "net", "pin"),
     moduleName: text(), occurrencePath: path, signalSpan, terminalId: text() },
   [...Object.keys(identity), "kind", "moduleName", "occurrencePath", "signalSpan"]),
+  searchHit: withOptional(object({ ...identity, kind: searchKind, moduleName: text(), occurrencePath: path, signalSpan }),
+    { cellType: text(), childCount: integer() }),
   hierarchyNode: object({ ...identity, moduleName: text(), canonicalPath: path, childCount: integer(),
     leafCount: integer(), isCycle: boolean, parameterBinding: binding }),
   moduleGraph: rootedObject(moduleFields),
@@ -84,6 +86,8 @@ const definitions = {
   error: { anyOf: [object({ code: enumeration(-32700, -32600, -32601, -32602, -32603), message: text(4096) }),
     object({ code: enumeration(...Object.values(PROVIDER_ERROR_CODES)), message: text(4096),
       data: object({ code: enumeration(...Object.keys(PROVIDER_ERROR_CODES)), retryAfterMs: integer(0, 60000) }, ["code"]) })] },
+  providerStateEvent: withOptional(object({ type: { const: "provider.state" }, eventId: integer(1), designId: text(),
+    state: enumeration("idle", "busy") }), { operation: text(128), retryAfterMs: integer(0, 60000) }),
   revisionEvent: object({ type: { const: "revision.changed" }, eventId: integer(1), designId: text(),
     newRevision: revision, changeSummary: text(4096), cellMappingAvailable: boolean },
   ["type", "eventId", "designId", "newRevision"])
@@ -95,6 +99,8 @@ const params = {
   "design.getHierarchy": rootedObject({ ...scope, parentOccurrencePath: path,
     depth: integer(1, PROVIDER_LIMITS.maxHierarchyDepth), limit: integer(1, PROVIDER_LIMITS.maxObjects), cursor: nullable(text(4096)) }),
   "design.getModuleGraph": rootedObject({ ...moduleScope, includeLeafCells: boolean }),
+  "design.searchObjects": withOptional(rootedObject({ ...scope, query: text(256), limit: integer(1, 200),
+    cursor: nullable(text(4096)), requestId }), { occurrencePath: path, kinds: { ...array(searchKind, 4, 1), uniqueItems: true } }),
   "design.traceSubgraph": { anyOf: [rootedObject({ ...moduleScope, ...traceFields("cone"),
     roots: array(ref("objectRef"), 64, 1), faninDepth: integer(0, 64), fanoutDepth: integer(0, 64) }),
   withOptional(rootedObject({ ...moduleScope, ...traceFields("path"), starts: array(ref("objectRef"), 64, 1), ends: array(ref("objectRef"), 64, 1) }),
@@ -120,6 +126,8 @@ const results = {
   "design.getHierarchy": rootedObject({ designId: text(), sourceRevision: revision,
     nodes: array(ref("hierarchyNode")), truncated: boolean, nextCursor: nullable(text(4096)) }),
   "design.getModuleGraph": ref("moduleGraph"),
+  "design.searchObjects": rootedObject({ designId: text(), sourceRevision: revision, items: array(ref("searchHit"), 200),
+    truncated: boolean, nextCursor: nullable(text(4096)) }),
   "design.traceSubgraph": rootedObject({ designId: text(), sourceRevision: revision, module: ref("moduleGraph"),
     boundaries: array(ref("boundary")), truncated: boolean }),
   "timing.getOverlay": rootedObject({ designId: text(), sourceRevision: revision, moduleName: text(), occurrencePath: path,
@@ -139,29 +147,28 @@ const responseSchemas = Object.fromEntries(PROVIDER_METHODS.map(method => [metho
 // Draft 2020-12 schemas are data, usable by independent Adapter implementations.
 export const PROVIDER_SCHEMAS = freeze({
   $schema: "https://json-schema.org/draft/2020-12/schema", $id: "urn:ngb:data-provider:1.0", $defs: definitions,
-  params, requests: requestSchemas, results, responses: responseSchemas, events: { "revision.changed": ref("revisionEvent") }
+  params, requests: requestSchemas, results, responses: responseSchemas,
+  events: { "revision.changed": ref("revisionEvent"), "provider.state": ref("providerStateEvent") }
 });
 
 export function normalizeProviderParams(method, value) {
   return normalize(methodSchema(params, method), value, "$.params");
 }
 
-// The client and the IR adapter both defend their input boundaries. Reuse
-// only our own deeply frozen, fully checked module, never a caller's frozen
-// record, a clone, or a match by module name/revision.
-const checkedModules = new WeakSet();
+// Only this codec's recursively copied, frozen and semantically validated
+// records can skip a second pass in a downstream adapter. An arbitrary
+// Object.freeze wrapper, a structured clone or another RPC still validates.
+const verified = new WeakMap();
 export function normalizeProviderResult(method, value) {
-  if (method === "design.getModuleGraph" && checkedModules.has(value)) return value;
-  const result = normalize(methodSchema(results, method), value, "$.result");
+  const schema = methodSchema(results, method);
+  if (verified.get(value) === method) return value;
+  const result = normalize(schema, value, "$.result");
   validateResultSemantics(method, result);
   return result;
 }
 
 function validateResultSemantics(method, result) {
-  if (method === "design.getModuleGraph") {
-    validateModule(result, "$.result");
-    checkedModules.add(result);
-  }
+  if (method === "design.getModuleGraph") validateModule(result, "$.result");
   if (method === "design.traceSubgraph") {
     validateModule(result.module, "$.result.module");
     if (result.module.designId !== result.designId) fail("$.result.module.designId", "must match the trace design");
@@ -171,15 +178,24 @@ function validateResultSemantics(method, result) {
     if (result.module.cells.length + result.module.ports.length > PROVIDER_LIMITS.maxTraceNodes)
       fail("$.result.module", "trace node budget exceeded");
   }
+  if (method === "design.searchObjects") {
+    unique(result.items, hit => JSON.stringify([hit.moduleName, hit.occurrencePath, hit.kind, hit.canonicalId, hit.signalSpan]),
+      "$.result.items", "canonicalId");
+    if (result.nextCursor !== null && (!result.truncated || !result.items.length))
+      fail("$.result.nextCursor", "only nonempty partial pages may be continued");
+  }
   if (method === "design.getHierarchy") {
     unique(result.nodes, node => JSON.stringify(node.canonicalPath), "$.result.nodes", "canonicalPath");
     result.nodes.forEach((node, index) => unique(node.parameterBinding, item => item.canonicalId, `$.result.nodes[${index}].parameterBinding`));
-    if (!result.truncated && result.nextCursor !== null) fail("$.result.nextCursor", "must be null for a complete page");
+    if (result.nextCursor !== null && (!result.truncated || !result.nodes.length))
+      fail("$.result.nextCursor", "only nonempty partial pages may be continued");
   }
   if (method === "design.getInfo") {
     if (!Number.isFinite(Date.parse(result.updatedAt))) fail("$.result.updatedAt", "expected an RFC 3339 timestamp");
     if (result.moduleCount < result.topModules.length) fail("$.result.moduleCount", "must include all top module definitions");
   }
+  verified.set(result, method);
+  if (method === "design.traceSubgraph") verified.set(result.module, "design.getModuleGraph");
 }
 
 export function normalizeProviderRequest(value) {
@@ -198,7 +214,8 @@ export function normalizeProviderResponse(method, value) {
 }
 
 export function normalizeProviderEvent(value) {
-  return normalize(ref("revisionEvent"), value, "$.event");
+  const type = value && Object.getOwnPropertyDescriptor(value, "type")?.value;
+  return normalize(ref(type === "provider.state" ? "providerStateEvent" : "revisionEvent"), value, "$.event");
 }
 
 function methodSchema(collection, method) {
@@ -258,6 +275,20 @@ function copyJson(value, fieldPath, budget, depth) {
 }
 
 function resolve(schema) { return schema.$ref ? definitions[schema.$ref.slice("#/$defs/".length)] : schema; }
+const unionPolicies = new WeakMap();
+function unionPolicy(schema) {
+  let policy = unionPolicies.get(schema);
+  if (!policy) {
+    const variants = schema.anyOf.map(resolve);
+    const discriminator = Object.keys(variants[0].properties || {}).find(key =>
+      variants.every(variant => Object.hasOwn(variant.properties?.[key] || {}, "const")) &&
+      new Set(variants.map(variant => variant.properties[key].const)).size === variants.length);
+    policy = { variants, discriminator, acceptsNull: variants.some(variant => variant.type === "null") };
+    unionPolicies.set(schema, policy);
+  }
+  return policy;
+}
+
 function validate(inputSchema, value, fieldPath) {
   if (inputSchema === true) return;
   const schema = resolve(inputSchema);
@@ -266,15 +297,11 @@ function validate(inputSchema, value, fieldPath) {
   const kind = value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
   if (schema.type && (schema.type === "integer" ? !Number.isSafeInteger(value) : schema.type !== kind))
     fail(fieldPath, `expected ${schema.type}`);
-  if (schema.anyOf) {
-    // Scalar pins, nets and leaf cells normally have null ranges or names.
-    // Avoid throwing and catching a validation error per absent value.
-    if (value === null && schema.anyOf.includes(nullType)) return;
+  // Packed ranges and selectors on scalar pins are normally null. Handle
+  // that declared variant without creating an exception per scalar field.
+  if (schema.anyOf && !(kind === "null" && unionPolicy(schema).acceptsNull)) {
     let best;
-    const variants = schema.anyOf.map(resolve);
-    const discriminator = Object.keys(variants[0].properties || {}).find(key =>
-      variants.every(variant => Object.hasOwn(variant.properties?.[key] || {}, "const")) &&
-      new Set(variants.map(variant => variant.properties[key].const)).size === variants.length);
+    const { variants, discriminator } = unionPolicy(schema);
     const selected = discriminator && kind === "object" ? variants.filter(variant => variant.properties[discriminator].const === value[discriminator]) : schema.anyOf;
     if (!selected.length) fail(childPath(fieldPath, discriminator), "unknown variant");
     for (const variant of selected) {

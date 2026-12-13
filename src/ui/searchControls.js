@@ -3,10 +3,50 @@ import { escapeAttr, escapeHtml } from "./html.js";
 
 export function createSearchControls({ elements, getIndex, onActivate, onAdd, onChange, search = searchDesignIndex }) {
   const state = { searchQuery: "", searchResults: [], activeSearchResult: -1 };
+  let pending, nextPage;
+  function stop() {
+    pending?.abort();
+    pending = null;
+    nextPage = null;
+  }
+  function closeSearch() {
+    stop();
+    elements.searchResults.hidden = true;
+    state.activeSearchResult = -1;
+    if (state.searchResults.some(result => result.providerObjectRef)) {
+      state.searchResults = [];
+      elements.searchResults.innerHTML = "";
+      onChange(state);
+    }
+  }
+  function readPage(query, cursor, index = getIndex()) {
+    stop();
+    const request = new AbortController();
+    pending = request;
+    const results = search(index, query, { cursor, signal: request.signal });
+    if (!results?.then) { pending = null; return results; }
+    results.then(page => {
+      if (pending !== request || elements.searchInput.value !== query) return;
+      pending = null;
+      // A cursor belongs to the provider, revision and query that issued it.
+      // Reuse the original scoped reader so it can reject a stale continuation.
+      nextPage = page.nextCursor ? { cursor: page.nextCursor, index, query } : null;
+      state.searchResults = page.items;
+      state.activeSearchResult = page.items.length ? 0 : -1;
+      onChange(state);
+      if (!elements.searchResults.hidden) renderSearchResults();
+    }, error => {
+      if (pending !== request) return;
+      pending = null;
+      if (error?.name === "AbortError") elements.searchResults.hidden = true;
+      else elements.searchResults.innerHTML = '<div class="search-empty">Live search unavailable. Try again.</div>';
+    });
+    return [];
+  }
   function handleSearchInput({ openResults = true } = {}) {
     const query = elements.searchInput.value;
     state.searchQuery = query;
-    state.searchResults = search(getIndex(), query);
+    state.searchResults = readPage(query, null);
     state.activeSearchResult = state.searchResults.length > 0 ? 0 : -1;
     onChange(state);
     renderSearchResults();
@@ -17,8 +57,7 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
     if (event.isComposing) return;
     if (event.key === "Escape") {
       if (!elements.searchResults.hidden) event.preventDefault();
-      elements.searchResults.hidden = true;
-      state.activeSearchResult = -1;
+      closeSearch();
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") {
@@ -30,6 +69,7 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
 
     event.preventDefault();
     if (event.key === "Enter") {
+      if (elements.searchResults.hidden) return;
       activateResult(state.searchResults[Math.max(0, state.activeSearchResult)]);
       return;
     }
@@ -43,6 +83,13 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
   }
 
   function handleSearchResultClick(event) {
+    if (event.target.closest("[data-search-next]")?.dataset.searchNext !== undefined && nextPage) {
+      state.searchResults = readPage(nextPage.query, nextPage.cursor, nextPage.index);
+      state.activeSearchResult = -1;
+      onChange(state);
+      renderSearchResults();
+      return;
+    }
     const toggle = event.target.closest("[data-search-actions]");
     if (toggle?.dataset.searchActions !== undefined) {
       const expanded = toggle.getAttribute("aria-expanded") === "true";
@@ -74,7 +121,8 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
 
   function activateResult(result) {
     if (!result) return;
-    elements.searchResults.hidden = true;
+    if (result.providerObjectRef) closeSearch();
+    else elements.searchResults.hidden = true;
     onActivate(result);
   }
 
@@ -88,6 +136,10 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
     }
 
     elements.searchResults.hidden = false;
+    if (pending) {
+      elements.searchResults.innerHTML = '<div class="search-empty" role="status">Searching live design…</div>';
+      return;
+    }
     if (state.searchResults.length === 0) {
       const hint = elements.searchInput.dataset?.searchHint || "Search by module, cell, cell type, net or port name.";
       elements.searchResults.innerHTML = `<div class="search-empty">No matches in the current search scope. ${escapeHtml(hint)}</div>`;
@@ -111,14 +163,17 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
             <span class="search-result-label">${escapeHtml(result.label)}</span>
             <span class="search-result-context">${escapeHtml(context)}</span>
           </button>
-          ${result.kind === "module" && !addAction ? "" : `<button class="search-action-toggle" type="button" data-search-actions="${index}" aria-expanded="false" aria-controls="search-actions-${index}" aria-label="Add ${escapeAttr(result.label)} to a view">Add…</button>
+          ${result.providerObjectRef || result.kind === "module" && !addAction ? "" : `<button class="search-action-toggle" type="button" data-search-actions="${index}" aria-expanded="false" aria-controls="search-actions-${index}" aria-label="Add ${escapeAttr(result.label)} to a view">Add…</button>
           <div class="search-row-actions" id="search-actions-${index}" hidden>${addAction}${result.kind === "module" ? "" : `<button type="button" data-search-path="starts" data-result-index="${index}">Add as start</button><button type="button" data-search-path="ends" data-result-index="${index}">Add as end</button>`}</div>`}
         </div>`;
       })
       .join("");
+    if (nextPage)
+      elements.searchResults.insertAdjacentHTML("beforeend", '<button type="button" class="mini-button" data-search-next>Next results</button>');
   }
 
   function clearSearch() {
+    stop();
     elements.searchInput.value = "";
     state.searchQuery = "";
     state.searchResults = [];
@@ -126,5 +181,5 @@ export function createSearchControls({ elements, getIndex, onActivate, onAdd, on
     onChange(state);
     renderSearchResults();
   }
-  return { handleSearchInput, handleSearchKeydown, handleSearchResultClick, clearSearch };
+  return { handleSearchInput, handleSearchKeydown, handleSearchResultClick, clearSearch, closeSearch };
 }

@@ -48,6 +48,9 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
       return;
     }
     if (!enabled || disposed || signature(next) === signature(previous)) return;
+    // Measure the quiet period from the commit. Source resolution and the
+    // synchronous UI projection can take a frame on large Canvas views.
+    const committed = clock.performance?.now();
     // Supersede this session even if resolving the new source fails. A hidden
     // session must not cancel the active side's pending publication.
     if (pending?.sessionId === next.sessionId) clear();
@@ -88,7 +91,8 @@ export function createRemoteSelectionEvents({ subscribe, context, publish, logPr
           moduleName: next.selectedObjectRef?.unitId || scope.providerScope.moduleName,
           occurrencePath: [...(next.selectedObjectRef?.occurrencePath || scope.providerScope.occurrencePath)],
           ...(readSelectionSource && next.selectedObjectRef ? { reference: reference || null } : {}) } }) } };
-      timer = clock.setTimeout(() => { void flush(); }, 80);
+      const elapsed = committed === undefined ? 0 : clock.performance.now() - committed;
+      timer = clock.setTimeout(() => { void flush(); }, Math.max(0, Math.ceil(80 - elapsed)));
     }).catch(error => {
       if (latest.get(next.sessionId) === next) {
         report(sourceFailure ? sourceFailure.error : error, origin || { documentId: next.documentId }, "events.selection-source-failed");

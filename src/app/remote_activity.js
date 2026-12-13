@@ -3,16 +3,22 @@
 export function createRemoteActivity(activity, page) {
   const pending = new Map();
 
-  function cancel(requestId) {
+  function cancel(requestId, supersededBy) {
     let cancelled = false;
-    for (const handle of pending.get(requestId)?.handles || []) {
-      if (activity.cancel(handle.activityId)) cancelled = true;
+    const owner = pending.get(requestId);
+    for (const handle of owner?.handles || []) {
+      if (activity.cancel(handle.activityId, supersededBy)) cancelled = true;
+    }
+    // A replacement may arrive during endpoint lookup, before a render owns a handle.
+    if (supersededBy && owner && !cancelled && !owner.signal.aborted) {
+      owner.abort();
+      cancelled = true;
     }
     return { requestId, cancelled };
   }
 
   async function execute(job, operation, details) {
-    if (job.name === "activity cancel") return cancel(job.args[0]);
+    if (job.name === "activity cancel") return cancel(job.args[0], job.opts?.supersededBy);
     const controller = new AbortController();
     const { signal } = controller;
     const handles = new Set();
@@ -40,7 +46,7 @@ export function createRemoteActivity(activity, page) {
         throw new DOMException("Command no longer active", "AbortError");
       return activity?.withOrigin ? activity.withOrigin(origin, start) : start();
     }
-    pending.set(job.id, { handles, runActivity, abort });
+    pending.set(job.id, { handles, runActivity, abort, signal });
     try {
       const result = await Promise.race([operation({ ...job, runActivity, signal }), interrupted]);
       signal.throwIfAborted();

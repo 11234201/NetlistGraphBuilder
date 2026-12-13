@@ -17,6 +17,28 @@ from workbench_service import WorkbenchService
 from workbench_transport import handle_post, peer_closed
 
 
+def verify_idle_expiration():
+    log = Mock()
+    service = WorkbenchService(Grammar(str(ROOT)), Mock(), log)
+    service.events.retain_control = True
+    try:
+        page = service.handle({"version":1,"op":"join","token":service.pair}, False)
+        service.pages[page["page"]].seen -= 45
+        service.expire_inactive()
+        service.expire_inactive()
+        assert [row["type"] for row in service.events.ring] == ["page.connected", "page.disconnected"]
+        service.handle({"version":1, "op":"command", "argv":["--deferred","module","open","top"]}, True)
+        service.pending_intent.at -= 120
+        service.expire_inactive()
+        assert service.pending_intent is None
+        assert service.events.ring[-1]["type"] == "job.failed"
+        assert service.events.ring[-1]["error"] == {"code":"STALE_DOCUMENT"}
+        log.write.assert_called_once()
+        assert log.write.call_args[1]["operation"] == "workbench.intent"
+    finally:
+        service.close()
+
+
 def verify_poll_disconnect():
     log = Mock()
     service = WorkbenchService(Grammar(str(ROOT)), Mock(), log)
@@ -116,6 +138,7 @@ def verify(read_fails):
 
 
 if __name__ == "__main__":
+    verify_idle_expiration()
     verify_poll_disconnect()
     verify_subscription_error()
     for read_fails in (False, True):

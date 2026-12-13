@@ -6,6 +6,10 @@
 
 Node、Linux ELF 和 Python 读取同一份版本化命令目录，Windows EXE 使用随包 Python 实现。目录声明动词、参数数量、选项、适用模式、Compare 侧及输入输出。宿主处理服务生命周期、页选择、服务器文件和请求回执；每个浏览器页面通过自己的连接执行图操作。Tcl 以独立客户端接入，参数和回执使用 UTF-8。[命令契约](../src/contracts/workbench_commands.json)
 
+托管 Shell 可通过已认证的回环 HTTP 提交原子导航并订阅 page、job、selection、revision 事件。未配对时可暂存一个有期限和大小限制的导航意图。页面提交后由 [remote_context_sync.js](../src/app/remote_context_sync.js) 合并上报上下文。只允许契约标注的完整导航使用当前版本，增量操作继续校验旧版本。取代操作按页面和侧别隔离，通过独立取消通道中止旧任务。正常长轮询完成后立即继续，传输故障时退避。
+
+按需 Provider 从顶层目录启动，先按规范对象请求局部图，显式概览与 Whole 才读取不同粒度的模块图。缓存按设计、版本、根、实例路径和粒度隔离。全局搜索分页和忙态由能力协商决定。详见 [Live Provider 契约](design/live_data_provider_contract_v1.md) 和 [Shell 接入指南](guide/11-shell-bidirectional-workflow.md)。
+
 Node 启动器正常退出时拒绝新命令，通过已认证的两路 `poll` 返回 `stopping: true`，最多等候 400 ms 接收页面的 `leave`。页面先释放活动、选中事件和 Provider 订阅，再确认离开。未收到停止通知的传输异常仍按 `workbench.transport` 记录原错误。
 
 服务器文件选择器默认使用启动服务的用户权限访问文件系统，初始位置和相对导入路径基于启动目录。导航根（POSIX `/`、Windows 盘符或当前 UNC 共享根）与初始目录分别保存；导航列表不构成默认访问白名单。显式传入 `--browse-root` 时才将浏览器访问限制在这些目录内，初始位置为第一个根。真实路径检查、系统权限、私有会话文件及日志保护仍生效；终端命令的调用目录规则不变。

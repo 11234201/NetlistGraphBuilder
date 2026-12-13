@@ -2,6 +2,8 @@ import { buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { wasProviderRequestReported } from "../platform/provider_client.js";
 import { readNetlistViewSource } from "./compare_source_scope.js";
 import { createProviderSourceLookup, providerFocusedObjectRef } from "../domains/netlist/provider_focused_roots.js";
+import { providerProjectionForGraph } from "../domains/netlist/provider_source_registry.js";
+import { findProviderSelectionNode } from "./provider_source_snapshot.js";
 
 // Legacy state projection for the remote input boundary. Consumers receive
 // narrow queries and a committed-session subscription rather than app state.
@@ -40,16 +42,28 @@ export function createRemoteNetlistContext(state, sessions, { search, applyTimin
   const timingFor = side => side ? state.compare.sideTiming[side] || (readCompareSource(side).pinned ? null : state.timing) : state.timing;
   const providerPort = Object.freeze({
     readSource: () => state.document,
+    readProviderModule: () => state.currentModule,
+    readProviderProjection: () => providerProjectionForGraph(state.fullGraph),
     readView: () => view(),
     readSelectionSource(session) {
       const side = session.sessionId === "compare:left" ? "left" : session.sessionId === "compare:right" ? "right" : null;
       const source = readCompareSource(side), ref = session.selectedObjectRef;
       if (!ref || !source.scope.designId || source.document?.documentId !== session.documentId || source.scope.moduleName !== session.unitId) return null;
-      const module = source.modules.find(module => module.name === source.scope.moduleName);
       const graph = side ? state.compare.fullGraphs[side] : state.fullGraph;
+      const projection = providerProjectionForGraph(graph);
+      if (projection && projection.providerBinding.designId === source.scope.designId &&
+          projection.providerBinding.sourceRevision === source.scope.sourceRevision) {
+        const displayed = side ? state.compare.graphs[side] : state.graph;
+        const node = findProviderSelectionNode(displayed, ref);
+        const origin = node?.providerObjectRef || node?.ref?.providerObjectRef;
+        if (origin && !ref.terminalId) return origin;
+        if (origin && node.ref?.pins?.some(pin => pin.pin === ref.terminalId))
+          return { ...origin, kind: "pin", terminalId: ref.terminalId };
+      }
+      const module = projection || source.modules.find(module => module.name === source.scope.moduleName);
       if (!selectionLookups.has(source.modules)) selectionLookups.set(source.modules, createProviderSourceLookup(source.modules));
       try { return providerFocusedObjectRef(module, graph, ref, { ...source.scope, crossHierarchy: true,
-        moduleLibrary: source.modules, sourceLookup: selectionLookups.get(source.modules) }); }
+        moduleLibrary: source.modules, sourceLookup: projection ? undefined : selectionLookups.get(source.modules) }); }
       catch (error) { if (error?.code === "provider.invalid-endpoint") return null; throw error; }
     },
     readTimingViews: () => [
@@ -64,6 +78,8 @@ export function createRemoteNetlistContext(state, sessions, { search, applyTimin
         transform: { ...(side ? state.compare.transforms[side] : state.transform) },
         viewportFrame: side ? state.compare.viewportFrames[side] : state.viewportFrame,
         viewMode: side ? state.compare.viewModes[side] : state.viewMode,
+        ...(state.document?.model?.lazy && { providerPath: side ? state.compare.showPath?.[side] : state.showPath,
+          designId: state.document.model.provider.designId }),
         focusedRootNodeIds: [...((side ? state.compare.focusedRootNodeIds[side] : state.focusedRootNodeIds) || [])],
         faninDepth: state.faninDepth, fanoutDepth: state.fanoutDepth, coneDepth: state.coneDepth };
     },

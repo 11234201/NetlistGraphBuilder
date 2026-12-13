@@ -112,6 +112,49 @@ test("Provider hierarchy rejects wrong root/revision/path, repeated pages and no
   }
 });
 
+test("directory seed is revision scoped, reports a partial root once and rejects cyclic cursors without losing retry", async () => {
+  const seed = result("top", [], [row("u0")], "a");
+  assert.throws(() => harness(null, { skeleton: { ...seed, sourceRevision: 2 } }), { code: "provider.invalid-dto" });
+  const partial = harness(null, { skeleton: { ...seed, nextCursor: null } });
+  await partial.source.loadChildren("top", []);
+  assert.equal(partial.source.read().truncated, true);
+  assert.equal(partial.logs.length, 1);
+  assert.equal(partial.logs[0].details.code, "provider.hierarchy-source-truncated");
+  assert.equal(partial.logs[0].details.level, "warning");
+  partial.source.dispose();
+  let repaired = false;
+  const h = harness(({ cursor }) => cursor === "a" ? result("top", [], [row("u1")], "b") :
+    result("top", [], [row("u2")], repaired ? null : "a"), { skeleton: seed });
+  const more = () => h.source.loadChildren("top", [], { more: true });
+  assert.equal((await more()).status, "committed");
+  assert.equal((await more()).status, "failed");
+  assert.equal(h.source.read()[0].children.length, 2);
+  assert.equal(h.logs[0].details.code, "provider.invalid-dto");
+  repaired = true;
+  assert.equal((await more()).status, "committed");
+  assert.deepEqual(h.calls.map(row => row.params.cursor), ["a", "b", "b"]);
+  assert.equal(h.source.read()[0].children.length, 3);
+  h.source.dispose();
+});
+
+test("a failed activity start releases the page and the request retains its original occurrence while waiting", async () => {
+  let first = true;
+  const original = new Error("activity unavailable");
+  const h = harness(null, { activity: { begin() { if (first) throw original; } } });
+  const failed = await h.source.loadChildren("top", []);
+  assert.equal(failed.error, original);
+  assert.equal(h.logs[0].error, original);
+  assert.equal(h.logs[0].details.operation, "provider.hierarchy");
+  assert.equal(h.source.read()[0].providerChildren.loading, false);
+  first = false;
+  const path = [], request = h.source.loadChildren("top", path);
+  path.push("another");
+  assert.equal((await request).status, "committed");
+  assert.equal(h.logs.length, 1);
+  assert.equal(h.calls.length, 1);
+  h.source.dispose();
+});
+
 test("Provider hierarchy stays within 2000 nodes, stops requests at the cap and reports a partial result once",async()=>{
   let serial=0,page=0;
   const h=harness(params=>Promise.resolve(result("top",[],Array.from({length:params.limit},()=>row("u"+serial++)),String(++page))));

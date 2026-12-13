@@ -43,7 +43,9 @@ export function buildWorkspaceGraph(module, options = {}) {
     occurrencePath: options.occurrencePath || null
   });
   const normalized = normalizeGraphAliases(annotatedGraph, { showAliases: options.showAliases === true });
-  return applyOccurrenceContext(preserveAliasDriverAmbiguity(normalized, annotatedGraph), options.occurrencePath);
+  const scoped = applyOccurrenceContext(preserveAliasDriverAmbiguity(normalized, annotatedGraph), options.occurrencePath);
+  return module.providerBinding && module.hydrated === false
+    ? { ...scoped, providerDirectory: true, providerChildCount: module.providerChildCount } : scoped;
 }
 
 function applyOccurrenceContext(graph, occurrencePath) {
@@ -61,6 +63,7 @@ export function selectWorkspaceGraphView(fullGraph, options = {}) {
   const viewMode = normalizeViewMode(options.viewMode);
   if (viewMode === "search-first") {
     return { ...fullGraph, nodes: [], edges: [], view: { mode: "search-first", totalNodes: fullGraph.nodes.length,
+      ...(fullGraph.providerDirectory && { providerDirectory: true }),
       submoduleCount: hierarchyOverviewSubmoduleCount(fullGraph) } };
   }
   if (viewMode === "hierarchy-overview") return createHierarchyOverview(fullGraph, {
@@ -134,6 +137,7 @@ function terminalKey(nodeId, pin) {
 export const SEARCH_FIRST_NODE_THRESHOLD = 500;
 
 export function shouldUseSearchFirst(value, threshold = SEARCH_FIRST_NODE_THRESHOLD) {
+  if (value?.providerBinding && value.hydrated === false) return true;
   const count = Array.isArray(value?.nodes) ? value.nodes.length : Array.isArray(value?.cells) ? value.cells.length : 0;
   const limit = Number.isFinite(Number(threshold)) ? Math.max(1, Math.floor(Number(threshold))) : SEARCH_FIRST_NODE_THRESHOLD;
   return count > limit;

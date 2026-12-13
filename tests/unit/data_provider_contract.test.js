@@ -72,8 +72,9 @@ function invalid(action, path) {
   });
 }
 
-test("Provider v1 exposes complete, frozen request/result/response/event schemas for seven core methods and optional subscription", () => {
-  assert.equal(PROVIDER_METHODS.length, 8);
+test("Provider v1 exposes complete, frozen schemas for seven core methods, optional subscription and search", () => {
+  assert.equal(PROVIDER_METHODS.length, 9);
+  assert.ok(PROVIDER_METHODS.includes("design.searchObjects"));
   for (const method of PROVIDER_METHODS) {
     assert.ok(PROVIDER_SCHEMAS.params[method]);
     assert.ok(PROVIDER_SCHEMAS.requests[method]);
@@ -96,6 +97,9 @@ for (const [method, example] of Object.entries(examples())) test(`${method} vali
 
 test("normalization detaches and freezes data while preserving canonical names, escapes, slices, four-state concatenations and parameter bindings", () => {
   const input = moduleGraph(), result = normalizeProviderResult("design.getModuleGraph", input);
+  assert.equal(normalizeProviderResult("design.getModuleGraph", result), result);
+  assert.throws(() => normalizeProviderResult("design.getInfo", result), ProviderDtoError);
+  assert.throws(() => normalizeProviderResult("design.getModuleGraph", Object.freeze({ ...result, cells: ["bogus"] })), ProviderDtoError);
   assert.notEqual(result, input);
   assert.notEqual(result.cells[0].pins, input.cells[0].pins);
   assert.deepEqual(result, input);

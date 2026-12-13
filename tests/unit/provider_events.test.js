@@ -62,6 +62,34 @@ test("event handlers are awaited in order and reconnect resumes only after a suc
   assert.deepEqual(starts, [1, 2, 3]); assert.deepEqual(h.failures, []); h.stream.close();
 });
 
+test("state events share the SSE cursor without resetting the last accepted revision", async () => {
+  const wire = channel(), h = harness([wire.response]);
+  const state = (eventId, state) => `id: ${eventId}\nevent: provider.state\ndata: ${JSON.stringify({
+    type: "provider.state", eventId, designId: "chip", state })}\n\n`;
+  h.stream.start();
+  wire.push(frame(event(1, 7)) + state(2, "busy") + state(2, "busy") + frame(event(3, 6)) + state(4, "idle") + frame(event(5, 8)));
+  await until(() => h.events.length === 4);
+  assert.deepEqual(h.events.map(row => row.state || row.newRevision), [7, "busy", "idle", 8]);
+  assert.deepEqual(h.failures, []);
+  h.stream.close();
+});
+
+test("a CR-only idle frame dispatches without a heartbeat and older design events cannot rewind the shared cursor", async () => {
+  const first = channel(), second = channel(), h = harness([first.response, second.response]);
+  h.stream.start();
+  const idle = { type: "provider.state", eventId: 7, designId: "A", state: "idle" };
+  first.push("id: 7\revent: provider.state\rdata: " + JSON.stringify(idle) + "\r\r");
+  await until(() => h.events.length === 1);
+  assert.deepEqual(h.events[0], idle);
+  first.push(frame(event(2, 2, "B")) + frame(event(3, 2, "B")));
+  first.end();
+  await until(() => h.clock.timers.size === 1); await h.clock.tick();
+  assert.equal(h.calls[1].init.headers.get("last-event-id"), "7");
+  assert.deepEqual(h.events.map(value => value.eventId), [7, 2]);
+  assert.deepEqual(h.failures, []);
+  h.stream.close();
+});
+
 test("duplicate and reordered IDs are isolated by design and do not replay already applied revisions", async () => {
   const wire = channel(), h = harness([wire.response]); h.stream.start();
   wire.push(frame(event(3, 10, "A")) + frame(event(2, 9, "A")) + frame(event(3, 10, "A")) +

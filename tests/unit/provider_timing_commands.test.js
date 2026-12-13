@@ -87,6 +87,17 @@ function harness({ realExecution = false, vector = false } = {}) {
   return h;
 }
 
+test("a lazy search directory retains timing for the first ROI without scheduling an empty graph refresh", async () => {
+  const h = harness();
+  h.state.document.model.lazy = true;
+  h.state.graph = { ...h.state.graph, view: { mode: "search-first" }, nodes: [], edges: [] };
+  assert.deepEqual(await h.commands.apply(dataset(), scope(null)), { status: "committed" });
+  assert.equal(h.state.timing.freshness.status, "fresh");
+  assert.equal(h.stages.length, 0);
+  assert.deepEqual(h.calls, []);
+  h.commands.dispose();
+});
+
 test("shared timing commands commit a derived effective Dataset and reuse geometry without layout calls", async () => {
   const h = harness(), original = h.state.graph, source = JSON.stringify(h.state.design), input = dataset();
   assert.deepEqual(await h.commands.apply(input, scope(null)), { status: "committed" });

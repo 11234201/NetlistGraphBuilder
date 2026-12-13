@@ -32,13 +32,14 @@ export function stageSingleFocus({ command, state, services, options }) {
   return result;
 }
 
-export function stageCompareRoots(compare, services, side, changes, mode) {
+export function stageCompareRoots(compare, services, side, changes, mode, depths = {}) {
   const whole = mode === "whole";
   const roots = { ...compare.focusedRootNodeIds };
   const active = {};
   const viewModes = {};
   const viewportData = {};
-  const unchanged = !mode && changes.every(({ side, rootNodeIds, activeRootNodeId }) => {
+  const changeDepths = Object.keys(depths).length > 0;
+  const unchanged = !changeDepths && !mode && changes.every(({ side, rootNodeIds, activeRootNodeId }) => {
     const current = roots[side] || [];
     return current.length === rootNodeIds.length && current.every((id, i) => id === rootNodeIds[i]) &&
       services.compareViewSessions.readState(side).viewMode === (rootNodeIds.length ? "focused" : "whole") &&
@@ -57,9 +58,10 @@ export function stageCompareRoots(compare, services, side, changes, mode) {
       targetId: whole ? "wholeViewButton" : "focusedViewButton" },
     viewCandidate: {
       compare: { focusedRootNodeIds: roots, activeFocusedRootNodeId: active, outputName: null,
-        viewModes, ...(whole && { forceWhole: true }) },
+        viewModes, ...depths, ...(whole && { forceWhole: true }) },
       viewportData,
       commit() {
+        if (changeDepths) services.singleViewSession.dispatch({ type: "view.depths.set", ...depths });
         for (const change of changes) {
           const { side, rootNodeIds, activeRootNodeId } = change;
           const bridge = services.compareViewSessions;

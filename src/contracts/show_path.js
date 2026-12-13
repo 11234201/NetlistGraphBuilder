@@ -50,12 +50,13 @@ export function normalizeShowPath(value) {
     if (value.enabled) throw pathError("empty-query", "Choose at least one start or end.");
     return null;
   }
-  if (!value.acrossHierarchy) return Object.freeze({ enabled: value.enabled === true, starts, ends });
   const through = value.through ?? [];
   if (!Array.isArray(through) || through.length > SHOW_PATH_POLICY.maximumEndpoints ||
       through.some(key => typeof key !== "string" || !key)) {
     throw pathError("invalid-endpoint", "Choose valid ordered through-points for the cross-hierarchy path.");
   }
+  if (!value.acrossHierarchy) return Object.freeze({ enabled: value.enabled === true, starts, ends,
+    ...(through.length && { through: Object.freeze([...through]) }) });
   return Object.freeze({ enabled: value.enabled === true, starts, ends, acrossHierarchy: true,
     ...(typeof value.rootModuleName === "string" && value.rootModuleName && { rootModuleName: value.rootModuleName }),
     ...(through.length && { through: Object.freeze([...through]) }) });

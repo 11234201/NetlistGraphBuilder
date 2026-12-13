@@ -157,6 +157,7 @@ export function createInputController({ state, elements, services, activity, rea
       assertProviderFileMerge(state.document, append, compareSide);
       const documentEnvelope = prepareProviderDocument(preparedDocument, { append, compareSide, source });
       if (!documentEnvelope) return importNetlistSources(nextSourceFiles, parseOptions);
+      if (documentEnvelope.model.lazy) return { documentEnvelope, searchIndex: [] };
       return Promise.resolve(indexNetlistDocument(documentEnvelope, parseOptions)).then(searchIndex => ({ documentEnvelope, searchIndex }));
     }, prepare, error => {
       if (signal?.aborted || error?.name === "AbortError") throw error;
@@ -231,6 +232,10 @@ export function createInputController({ state, elements, services, activity, rea
             restore = { ...restore, showPath: null };
           }
         }
+        // The live refresh path is validated remotely against the new
+        // revision before publication. Its directory has no local endpoints.
+        if (preparedDocument?.model.lazy && restore?.providerPath)
+          restore = { ...restore, showPath: restore.providerPath };
         const commit = () => {
           if (activity) onDesignParsed?.();
           if (state.compare.active) services.exitCompareView({ deferSingleRender: true });

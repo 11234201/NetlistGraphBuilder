@@ -1,5 +1,6 @@
 import { checkScope, invalid, number, pageRows, reference } from "./remote_object_queries.js";
 import { runViewportCommand } from "./remote_viewport_commands.js";
+import { parseFocusDepths } from "../contracts/remote_navigation.js";
 
 export function createRemoteAigNavigation(domain) {
   function resolve(key,view) {
@@ -56,7 +57,8 @@ export function createRemoteAigNavigation(domain) {
           if (["activate","remove"].includes(action) && !view.focusedRootNodeIds.includes(item.id)) throw invalid("ROOT_NOT_FOUND","Unknown Focused root");
           return item.id;
         });
-        await nav.roots(action,ids,action === "remove" ? undefined : ids.at(-1));
+          if (opts.occurrence !== undefined) throw invalid("DOMAIN_MISMATCH","AIG objects have no hierarchy occurrence");
+          await nav.roots(action,ids,action === "remove" ? undefined : ids.at(-1),false,parseFocusDepths(opts));
         const after = fresh().focusedRootNodeIds;
         if (ids.some(id => after.includes(id) === (action === "remove"))) throw invalid("FOCUS_REJECTED","Focused roots could not be applied");
       }

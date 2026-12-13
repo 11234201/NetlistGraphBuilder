@@ -36,6 +36,11 @@ def completed(result, page=None):
             "side": None, "documentVersion": 0, "result": result}
 
 
+def navigation(row, opts):
+    return bool(row.get("supersedeable") and
+                (row["name"] != "path apply" or opts.keys() & {"from", "to", "through"}))
+
+
 class Grammar:
     def __init__(self, root):
         with open(os.path.join(root, "src", "contracts", "workbench_commands.json"), encoding="utf8") as stream:
@@ -84,6 +89,15 @@ class Grammar:
             if key in opts and opts[key] not in allowed:
                 raise CommandError("INVALID_ARGUMENT", "Invalid " + key)
         allowed_options = {"page","side","request-id","timeout","async","json"} | set(row.get("options",[]))
+        if name == "path apply" and opts.get("cross-hierarchy") and opts.get("local"):
+            raise CommandError("INVALID_ARGUMENT", row["syntax"])
+        if navigation(row, opts):
+            allowed_options.update(("deferred", "supersede"))
+            if opts.get("deferred") or opts.get("supersede"):
+                if sum(len(arg.encode("utf8")) for arg in argv) > self.catalogue["navigation"]["maxBytes"]:
+                    raise CommandError("REQUEST_LIMIT", "Navigation request too large")
+                if opts.get("deferred"):
+                    opts["async"] = True
         if opts.keys() - allowed_options:
             raise CommandError("INVALID_ARGUMENT", row["syntax"])
         if "text" in opts and "inputStart" in row:

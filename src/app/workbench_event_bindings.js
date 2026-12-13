@@ -31,7 +31,7 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
   elements.syncCompareFocusInput.addEventListener("change", (event) => compare.setRootsSynchronized(event.target.checked));
   elements.compareLayoutSelect.addEventListener("change", (event) => compare.setLayout(event.target.value, true));
   elements.compareOutputSelect.addEventListener("change", handleCompareOutputChange);
-  const { handleSearchInput, handleSearchKeydown, handleSearchResultClick, clearSearch } = createSearchControls({
+  const { handleSearchInput, handleSearchKeydown, handleSearchResultClick, clearSearch, closeSearch } = createSearchControls({
     elements: {
       searchInput: elements.searchInput,
       searchResults: elements.searchResults,
@@ -53,16 +53,16 @@ export function bindWorkbenchEvents({ elements, commands, compare, search, windo
   elements.searchResults.addEventListener("click", handleSearchResultClick);
   const searchBox = elements.searchInput.closest(".topbar-search");
   searchBox.addEventListener("focusout", (event) => {
-    if (event.relatedTarget && !searchBox.contains(event.relatedTarget)) elements.searchResults.hidden = true;
+    if (event.relatedTarget && !searchBox.contains(event.relatedTarget)) closeSearch();
   });
   windowTarget.addEventListener("pointerdown", (event) => {
-    if (!elements.searchResults.hidden && !searchBox.contains(event.target)) elements.searchResults.hidden = true;
+    if (!elements.searchResults.hidden && !searchBox.contains(event.target)) closeSearch();
   });
   elements.searchResults.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.isComposing) return;
     event.preventDefault();
     elements.searchInput.focus();
-    elements.searchResults.hidden = true;
+    closeSearch();
   });
   elements.details.addEventListener("click", (event) => {
     if (event.target.closest?.("[data-selection-target-kind]")) handleSelectionNavigationClick(event);

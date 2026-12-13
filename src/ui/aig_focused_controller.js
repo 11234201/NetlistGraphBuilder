@@ -85,7 +85,7 @@ export function createAigFocusedController({ get, readWorkspace, readSession, re
       if (request === pending) { pending = null; sync(); }
     }
   }
-  function rootsAction(type, ids, selectedId, requestWhole = false) {
+  function rootsAction(type, ids, selectedId, requestWhole = false, depths = {}) {
     const state = pending?.focus || snapshot();
     let root = { rootNodeIds: state.focusedRootNodeIds, activeRootNodeId: state.activeFocusedRootNodeId };
     for (const [index, id] of ids.entries()) {
@@ -93,7 +93,8 @@ export function createAigFocusedController({ get, readWorkspace, readSession, re
       root = resolveFocusedRootAction(root, { type:type === "replace" ? (index ? "add" : "set") : type, nodeId:id });
       if (root.rejected) { setStatus("Focused root limit reached. Remove a root before adding another."); return; }
     }
-    const changed = JSON.stringify(root.rootNodeIds) !== JSON.stringify(state.focusedRootNodeIds);
+    const changed = Object.keys(depths).some(key => depths[key] !== state[key]) ||
+      JSON.stringify(root.rootNodeIds) !== JSON.stringify(state.focusedRootNodeIds);
     if (!changed && !pending && !(requestWhole && state.deferWholeLayout)) {
       const before = entry();
       const activated = root.activeRootNodeId !== state.activeFocusedRootNodeId;
@@ -103,7 +104,7 @@ export function createAigFocusedController({ get, readWorkspace, readSession, re
       sync(); return;
     }
     const deferWholeLayout = Boolean(state.deferWholeLayout && !requestWhole);
-    const next = { ...state, deferWholeLayout, viewMode: root.rootNodeIds.length ? "focused" : deferWholeLayout ? "search-first" : "whole",
+    const next = { ...state, ...depths, deferWholeLayout, viewMode: root.rootNodeIds.length ? "focused" : deferWholeLayout ? "search-first" : "whole",
       focusedRootNodeIds: root.rootNodeIds, activeFocusedRootNodeId: root.activeRootNodeId };
     if (pending && sameFocus(next, snapshot()) && !hasPendingStyle()) {
       pending = null; cancelPending(); if (selectedId) select(selectedId); sync(); return;

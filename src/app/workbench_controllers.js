@@ -181,6 +181,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       modules: { left: state.compare.leftModuleName, right: state.compare.rightModuleName },
       graphs: state.compare.graphs, fullGraphs: state.compare.fullGraphs, singleGraph: state.graph, singleFullGraph: state.fullGraph,
       singleModuleName: state.currentModule?.name,
+      singleRootModuleName: state.occurrenceContext?.rootModuleName || state.currentModule?.name,
       outputName: state.compare.outputName, syncRoots: state.compare.focusedRootsSynchronized,
       activeSide: state.compare.activeSide, syncSelection: state.compare.selectionSynchronized,
       syncViewport: state.compare.synchronized }),

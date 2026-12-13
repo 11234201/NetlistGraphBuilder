@@ -4,6 +4,8 @@ import { getReadableObjectScale } from "../ui/viewport.js";
 import { navigateFocusedView } from "./navigation_focus.js";
 import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { findGraphNetEdges, findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
+import { providerNavigation } from "./provider_navigation.js";
+import { getProviderModuleSource } from "../domains/netlist/provider_source_registry.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -33,6 +35,21 @@ export function createSearchNavigationController({ state, elements, services, ac
 
   function activateSearchResult(result) {
     if (compareSearch?.handle(result, false)) return;
+    if (result?.providerObjectRef) {
+      const source = getProviderModuleSource(state.currentModule);
+      if (!source?.capabilities.includes("searchObjects") || result.documentId !== source.documentId || result.sourceRevision !== source.info.sourceRevision) {
+        services.setStatus("Live search scope changed. Search again to open this object.");
+        return;
+      }
+      const { providerObjectRef: target, ...local } = result;
+      if (!source.lazy) return services.selectModule(target.moduleName, { rootModuleName: result.rootModuleName,
+        occurrencePath: target.occurrencePath, navigationFocus: { target: result.target, replace: true },
+        onRendered: () => activateSearchResult(local) });
+      const { moduleName, ...options } = providerNavigation(state.currentModule, {
+        rootModuleName: result.rootModuleName, occurrence: target.occurrencePath,
+        ...(target.kind === "module" ? { moduleName: target.moduleName } : { target }) });
+      return services.selectModule(moduleName, { ...options, onRendered: () => activateSearchResult(local) });
+    }
     if (result?.target?.kind === "expression" && !acceptExpressionResult(result)) { services.setStatus("Expression search scope changed. Search again in the active module."); return; }
     if (outsidePath(result)) { services.setStatus("Outside Show Path · Add as start or end to edit the query."); return; }
     if (!result) {

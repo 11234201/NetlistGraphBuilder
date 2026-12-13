@@ -141,7 +141,7 @@ export function flattenMockHierarchy(root,models){
 
 // Trace exact signal bits through bitwise cells; opaque cells remain conservative.
 // Objects are counted once even when several bit lanes cross the same cell.
-export function traceMockSubgraph(graph,params,aliases=new Map()) {
+export function traceMockSubgraph(graph,params,aliases=new Map(),projectModule=module=>module) {
   const forward=new Map(),reverse=new Map(),visible=new Map(),cellKeys=new Map(),portKeys=new Map();
   const declarations=new Map([...graph.nets,...graph.ports].map(item=>[item.canonicalId,item]));
   const cellRecords=new Map(graph.cells.map(item=>[item.canonicalId,item]));
@@ -245,21 +245,22 @@ export function traceMockSubgraph(graph,params,aliases=new Map()) {
       return false;
     });
   }
-  return normalizeProviderResult("design.traceSubgraph",{designId,sourceRevision:graph.sourceRevision,module:selectedGraph({...graph,assigns},selected),
+  return normalizeProviderResult("design.traceSubgraph",{designId:graph.designId,sourceRevision:graph.sourceRevision,module:projectModule(selectedGraph({...graph,assigns},selected)),
     ...(graph.rootModuleName!==undefined&&{rootModuleName:graph.rootModuleName}),
     boundaries:truncated?[{objectRef:rootRefs[0],reason:"budget"}]:[],truncated});
 }
 
-export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSize=100,nestedHierarchy=false,mappingFixture=false,testControls=false,log}={}) {
+export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSize=100,nestedHierarchy=false,mappingFixture=false,testControls=false,log,adapter}={}) {
   if(typeof token!=="string"||!/^[\x21-\x7e]{1,4096}$/.test(token))throw error("PROVIDER_UNAUTHORIZED","A bounded mock provider token is required");
   if(!Number.isInteger(hierarchyPageSize)||hierarchyPageSize<1||hierarchyPageSize>100)throw error("BUDGET_EXCEEDED","Mock hierarchy page size exceeds its budget");
   if(typeof nestedHierarchy!=="boolean")throw error("BUDGET_EXCEEDED","Mock nested hierarchy flag must be boolean");
   if(typeof mappingFixture!=="boolean")throw error("BUDGET_EXCEEDED","Mock mapping fixture flag must be boolean");
-  const snapshots=new Map([[1,createMockDesign(1,largeNodeCount,{nestedHierarchy})],[2,createMockDesign(2,largeNodeCount,{nestedHierarchy})]]),jobs=new Map(),clients=new Set(),events=[];
+  const snapshots=adapter ? new Map() : new Map([[1,createMockDesign(1,largeNodeCount,{nestedHierarchy})],[2,createMockDesign(2,largeNodeCount,{nestedHierarchy})]]);
+  const jobs=new Map(),clients=new Set(),events=[];
   const requests=[];
   let revision=1,eventId=0,mode="normal",modeMethod=null,delayMs=1000,closed=false;
   if(mappingFixture)for(const [sourceRevision,model] of snapshots)model.set("mapping_top",createMockMappingModule(sourceRevision));
-  const snapshotExtension=createMockSnapshotExtension({snapshots,currentRevision:()=>revision,enabled:mappingFixture});
+  const snapshotExtension=adapter ? null : createMockSnapshotExtension({snapshots,currentRevision:()=>revision,enabled:mappingFixture});
   const isExtension=method=>PROVIDER_SNAPSHOT_EXTENSION_METHODS.includes(method);
   const normalizeResult=(method,result)=>isExtension(method)?normalizeSnapshotExtensionResult(method,result):normalizeProviderResult(method,result);
   function record(original,method){try{const details={operation:"provider.mock.request",code:original.code||"provider.mock.failed",method};
@@ -288,6 +289,7 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
         function done(){signal?.removeEventListener("abort",stop);resolve();}function stop(){clearTimeout(timer);reject(error("CANCELLED","Mock request cancelled"));}
         if(signal?.aborted)stop();else signal?.addEventListener("abort",stop,{once:true});});
     }
+    if(adapter)return adapter.dispatch(method,params,signal);
     switch(method){
       case "design.listRevisions":case "design.getRevisionMapping":return snapshotExtension.dispatch(method,params);
       case "provider.getCapabilities":return {protocol:PROVIDER_PROTOCOL,protocolVersion:"1.0",providerName:"NGB Mock EDA",readOnly:true,
@@ -324,8 +326,20 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
       default:throw error("OBJECT_NOT_FOUND","Provider method is unavailable");
     }
   }
-  function advance(){if(revision===2)return revision;revision=2;const event=normalizeProviderEvent({type:"revision.changed",eventId:++eventId,designId,newRevision:revision,changeSummary:"Mock ECO updated buffer functions",cellMappingAvailable:mappingFixture});
-    events.push(event);for(const client of clients)if(!client.res.write(`id: ${event.eventId}\nevent: revision.changed\ndata: ${JSON.stringify(event)}\n\n`))client.res.destroy();return revision;}
+  const frame=event=>`id: ${event.eventId}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+  function publish(value){
+    const event=normalizeProviderEvent({...value,eventId:++eventId});
+    events.push(event);if(events.length>128)events.shift();
+    for(const client of clients)if(!client.res.write(frame(event)))client.res.destroy();
+  }
+  adapter?.subscribe(publish);
+  function advance(){
+    if(adapter)return adapter.advanceRevision();
+    if(revision===2)return revision;
+    revision=2;
+    publish({type:"revision.changed",designId,newRevision:revision,changeSummary:"Mock ECO updated buffer functions",cellMappingAvailable:mappingFixture});
+    return revision;
+  }
   async function read(req){const parts=[];let size=0;for await(const part of req){size+=part.length;if(size>1024*1024)throw error("BUDGET_EXCEEDED","Mock request body exceeds budget");parts.push(part);}
     try{return JSON.parse(Buffer.concat(parts).toString("utf8"));}catch(original){
       throw Object.assign(error("INVALID_JSON","Malformed mock provider JSON"),{cause:{name:original.name,message:"Malformed JSON",stack:original.stack?.split("\n").slice(1).join("\n")}});}}
@@ -341,7 +355,7 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
         res.useChunkedEncodingByDefault=false;res.writeHead(200,{"content-type":"text/event-stream","connection":"close","cache-control":"no-store"});res.flushHeaders();
         const client={res,timer:setInterval(()=>res.write(": heartbeat\n\n"),1000)};client.timer.unref();clients.add(client);
         res.on("close",()=>{clearInterval(client.timer);clients.delete(client);});res.on("error",()=>res.destroy());
-        for(const event of events)if(event.eventId>last)res.write(`id: ${event.eventId}\nevent: revision.changed\ndata: ${JSON.stringify(event)}\n\n`);return;
+        for(const event of events)if(event.eventId>last)res.write(frame(event));return;
       }
       if(req.method==="POST"&&req.url==="/test/control"&&testControls){
         const control=await read(req);
@@ -357,6 +371,8 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
       const {revision:requestRevision,moduleName,rootModuleName,occurrencePath,parentOccurrencePath,depth,limit,cursor,queryKind,crossHierarchy,corner,mode:timingMode}=request.params;
       const clip=value=>value.slice(0,256),clipPath=value=>Object.freeze(value.map(part=>part.slice(0,64)));
       requests.push(Object.freeze({method,...(requestRevision!==undefined&&{revision:requestRevision}),
+        ...(adapter&&{requestId:request.params.requestId??id}),
+        ...(adapter&&method==="design.getModuleGraph"&&{includeLeafCells:request.params.includeLeafCells}),
         ...(method==="design.getRevisionMapping"&&{fromRevision:request.params.from.sourceRevision,toRevision:request.params.to.sourceRevision}),
         ...(moduleName!==undefined&&{moduleName:clip(moduleName)}),...(rootModuleName!==undefined&&{rootModuleName:clip(rootModuleName)}),
         ...(occurrencePath!==undefined&&{occurrencePath:clipPath(occurrencePath)}),
@@ -372,7 +388,7 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
       if(mode==="invalid-json"&&(modeMethod===null||modeMethod===method)){res.writeHead(200,{"content-type":"application/json","connection":"close"});res.end(`${MOCK_INVALID_JSON_SENTINEL} ${token} {invalid`);return;}
       active=new AbortController();
       if(method!=="design.cancelRequest"){
-        activeKey=JSON.stringify(method==="design.traceSubgraph"?request.params.requestId:id);
+        activeKey=JSON.stringify(request.params.requestId??id);
         if(jobs.size>=32||jobs.has(activeKey))throw error("PROVIDER_BUSY","Mock request budget reached");jobs.set(activeKey,active);
       }
       res.once("close",()=>{if(!res.writableFinished)active.abort();});
@@ -389,7 +405,7 @@ export function createMockEdaProvider({token,largeNodeCount=2101,hierarchyPageSi
   });
   server.maxConnections=64;
   return {server,dispatch:async(method,params)=>normalizeResult(method,await dispatch(method,params)),
-    advanceRevision:advance,revision:()=>revision,requests:()=>Object.freeze([...requests]),
+    advanceRevision:advance,revision:()=>adapter?.revision()??revision,requests:()=>Object.freeze([...requests]),
     async listen(port=0){server.listen(port,"127.0.0.1");await new Promise((resolve,reject)=>{server.once("listening",resolve);server.once("error",reject);});return server.address();},
     async close(){closed=true;for(const job of jobs.values())job.abort();for(const client of clients){clearInterval(client.timer);client.res.end();}server.closeAllConnections();if(server.listening)await new Promise(resolve=>server.close(resolve));}};
 }

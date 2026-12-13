@@ -20,6 +20,8 @@ export function preparedDesignSources(label) {
 export function prepareProviderView(document, view) {
   if (!document || !view || !document.model.modules.some(module => module.name === view.moduleName)) return null;
   const restore = { moduleName: view.moduleName };
+  if (document.model.lazy && view.designId === document.model.provider.designId && view.providerPath?.enabled)
+    restore.providerPath = view.providerPath;
   const occurrence = view.occurrenceContext;
   if (occurrence && Array.isArray(occurrence.occurrencePath) && occurrence.occurrencePath.length <= 64) {
     let owner = document.model.modules.find(module => module.name === occurrence.rootModuleName);
@@ -27,7 +29,7 @@ export function prepareProviderView(document, view) {
       const cell = owner?.cells.find(item => (item.instance ?? item.name) === name && item.isHinst !== false);
       owner = document.model.modules.find(module => module.name === cell?.type);
     }
-    if (owner?.name === view.moduleName) restore.occurrenceContext = {
+    if (owner?.name === view.moduleName || document.model.lazy) restore.occurrenceContext = {
       rootModuleName: occurrence.rootModuleName, occurrencePath: [...occurrence.occurrencePath] };
   }
   for (const key of ["transform", "viewportFrame", "viewMode", "focusedRootNodeIds", "faninDepth", "fanoutDepth", "coneDepth"])
