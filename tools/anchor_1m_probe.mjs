@@ -4,7 +4,7 @@ import * as probe from "./anchor_layout_probe.mjs";
 import { createDetails, instrumentDetails } from "./anchor_1m_details.mjs";
 
 const hash = () => createHash("sha256");
-const extra = new Set(["connectedComponents", "splitImplicitEndpoints", "materializeMeasuredGraph",
+const extra = new Set(["componentInputs", "componentView", "connectedComponents", "splitImplicitEndpoints", "materializeMeasuredGraph",
   "createMeasuredNativePorts", "validateP0", "validateP1"]);
 const detailKeys = { assignLayers: "p2", buildProperGraph: "proper", placeNodes: "p4",
   routeEdges: "p5", placeNetlistBusJoins: "join", buildWireRoutes: "wires" };
@@ -61,7 +61,7 @@ export function installMillionProbe(emit) {
   const hooks = probe.install({ phases: extra, instrument,
     enter(name, [input]) {
       current = name;
-      if (name === "withStructuralOrdering") component++;
+      if (name === "componentView" || (name === "withStructuralOrdering" && stats.components === 1)) component++;
       if (name === "orientGraph") choices = { count: 0, hash: hash() };
       phase("enter", name, { nodes: input?.nodes?.length, edges: input?.edges?.length });
       start = performance.now();
@@ -81,7 +81,7 @@ export function installMillionProbe(emit) {
           data[key + "Copied"] = copied;
         }
       }
-      if (name === "createCanonicalGraph") data.digest = result.inputDigest;
+      if (name === "createCanonicalGraph" || name === "componentView") data.digest = result.inputDigest;
       if (name === "withStructuralOrdering") {
         data.digest = result.orderingDigest;
         ordinals.update(result.orderingDigest);
@@ -100,7 +100,8 @@ export function installMillionProbe(emit) {
     if (components !== undefined) {
       probe.assertLoaded(components, { allowNoBoundaries: stats.expandedEdges === 0 });
       details.assertComplete(components);
-      if (stats.components !== components || stats.calls.withStructuralOrdering !== components
+      if ((components > 1 && stats.calls.componentView !== components)
+          || stats.components !== components || stats.calls.withStructuralOrdering !== components
           || !stats.calls.splitImplicitEndpoints || !stats.calls.createCanonicalGraph
           || !stats.calls.materializeMeasuredGraph || !stats.calls.createMeasuredNativePorts) {
         throw new Error("Incomplete million-cell measurement");

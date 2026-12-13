@@ -1,4 +1,5 @@
 import { createCanonicalGraph } from './ir.js';
+import { componentInputs, componentView } from './component_views.js';
 import { orientGraph } from './p1_orientation.js';
 import { assignLayers } from './p2_layering.js';
 import { buildProperGraph } from './proper_graph.js';
@@ -19,34 +20,6 @@ import {splitImplicitEndpoints} from './implicit_endpoints.js';
 import {createLayoutProgress} from './progress.js';
 export { CONTRACT_VERSION,PACKAGE_VERSION,PhaseError } from './protocol.js';
 
-// Only disconnected graphs need fresh component DTOs. Group the validated
-// P0 snapshot, never the caller's mutable input, across async checkpoints.
-function componentInputs(canonical, members) {
-  const owners = new Map();
-  const groups = members.map((ids, index) => {
-    for (const id of ids) owners.set(id, index);
-    return { nodes: [], edges: [], orderChains: [] };
-  });
-  for (const node of canonical.nodes) {
-    groups[owners.get(node.id)].nodes.push({ ...node,
-      ports: node.ports.map(port => ({ ...port, order: port.declaredOrder ?? undefined })) });
-  }
-  // validateP0 has already checked endpoint ownership, including self-loops.
-  for (const edges of [canonical.edges, canonical.selfLoops]) {
-    for (const edge of edges) groups[owners.get(edge.sourceNodeId)].edges.push(edge);
-  }
-  for (const chain of canonical.orderChains ?? []) {
-    const local = new Map();
-    for (const id of chain) {
-      const owner = owners.get(id);
-      if (!local.has(owner)) local.set(owner, []);
-      local.get(owner).push(id);
-    }
-    for (const [owner, ids] of local) if (ids.length > 1) groups[owner].orderChains.push(ids);
-  }
-  return groups;
-}
-
 // Offline ES-module entry. Only completed, validated geometry is returned;
 // immutable raw phases are opt-in research observations, not partial UI results.
 export async function layoutGraph(input,{policy={},signal,onPhase,onProgress,yieldControl,profile='baseline',orderGroups=[]}={}){
@@ -54,7 +27,8 @@ export async function layoutGraph(input,{policy={},signal,onPhase,onProgress,yie
   checkCancelled(signal);
   const isAnchor=profile==='anchor'||profile==='anchor-layered'||profile==='h08';
   const anchor=isAnchor?normalizeAnchorProfile(input,orderGroups,profile):null;
-  const canonical=createCanonicalGraph(anchor?splitImplicitEndpoints(input):input,policy,{signal});
+  let canonical=createCanonicalGraph(anchor?splitImplicitEndpoints(input):input,policy,{signal});
+  const { contractVersion, inputDigest, options, physicalNets } = canonical;
   const observe=typeof onPhase==='function';
   const checkpoint=async(graph,componentId)=>{
     checkCancelled(signal);
@@ -67,10 +41,14 @@ export async function layoutGraph(input,{policy={},signal,onPhase,onProgress,yie
   const progress=createLayoutProgress(onProgress,members.length,{signal});
   if(members.length)progress?.(0,0);
   const inputs=members.length>1?componentInputs(canonical,members):null;
+  if (inputs) canonical = null;
   for(let index=0;index<members.length;index++){
     if(index)progress?.(0,index);
     const componentId=members[index][0],phaseOptions={signal,observe};
-    let graph=inputs?createCanonicalGraph(inputs[index],canonical.options,{signal}):canonical;
+    let graph = inputs ? componentView(inputs[index], { contractVersion, options }, signal) : canonical;
+    if (inputs) inputs[index] = null;
+    members[index] = null;
+    canonical = null;
     // P3 consumes a component seed. The completed graph retains the full
     // input digest, but never consumes an extra global ordering digest.
     if(anchor)graph=withStructuralOrdering(graph);
@@ -94,10 +72,10 @@ export async function layoutGraph(input,{policy={},signal,onPhase,onProgress,yie
     results.push(graph);metrics.push({componentId,nodeCount:graph.nodes.length,edgeCount:graph.edges.length,
       layerCount:graph.layers.length,crossings:crossings??null,ranking});
   }
-  const packed=packComponents(results,canonical.options);
-  const result=freezeRecord({contractVersion:canonical.contractVersion,inputDigest:canonical.inputDigest,options:canonical.options,
+  const packed=packComponents(results,options);
+  const result=freezeRecord({contractVersion,inputDigest,options,
     phase:'complete',nodes:packed.nodes,edges:packed.edges,width:packed.width,height:packed.height,
-    physicalNets:canonical.physicalNets,phaseData:{components:metrics,placements:packed.placements,...(anchor?{profile:anchor}:{})}});
+    physicalNets,phaseData:{components:metrics,placements:packed.placements,...(anchor?{profile:anchor}:{})}});
   validateRoutes(result,{signal});checkCancelled(signal);
   return result;
 }
