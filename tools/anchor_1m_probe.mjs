@@ -24,7 +24,7 @@ export function installMillionProbe(emit) {
     component = -1;
     largest = {};
     current = previous = null;
-    counts = { scans: 0, selections: 0, updates: 0 };
+    counts = { scans: 0, selections: 0, updates: 0, comparisons: 0, repairs: 0, builds: 0, peak: 0, initialScan: 0 };
   }
   reset();
 
@@ -37,7 +37,13 @@ export function installMillionProbe(emit) {
       if (choices.count === 800) {
         phase("sample", "orientGraph", { first800: choices.hash.digest("hex"), pending: size, ...counts });
       }
-      counts.scans += size;
+    },
+    compare() { counts.comparisons++; },
+    repair() { counts.repairs++; },
+    build(size) {
+      counts.builds++;
+      counts.initialScan += size;
+      counts.peak = Math.max(counts.peak, size);
     },
     selected(id, flow) {
       if (++choices.count <= 800) choices.hash.update(JSON.stringify([id, flow]) + "\n");
@@ -46,14 +52,17 @@ export function installMillionProbe(emit) {
   };
 
   function instrument(url, raw) {
-    let source = instrumentDetails(url, raw);
+    let source = instrumentDetails(url, raw.replaceAll("\r\n", "\n"));
     if (url.endsWith("/p1_orientation.js")) {
       const insert = (anchor, statement) => {
         if (source.split(anchor).length !== 2) throw new Error("Missing P1 probe at " + anchor);
         source = source.replace(anchor, statement + anchor);
       };
-      insert("let chosen, maximum = -Infinity;", "globalThis.__anchor1mP1.before(pending.size); ");
-      insert("remove(chosen, 'maximum-outflow')", "globalThis.__anchor1mP1.selected(chosen, maximum); ");
+      insert("outflow ??= new OutflowHeap", "globalThis.__anchor1mP1.before(pending.size); ");
+      insert("this.size = pending.size;", "globalThis.__anchor1mP1.build(pending.size); ");
+      insert("const left = this.flow[a]", "globalThis.__anchor1mP1.compare(); ");
+      insert("this.flow[ordinal] = degree.outgoing - degree.incoming;\n    this.repair", "globalThis.__anchor1mP1.repair(); ");
+      insert("remove(chosen, 'maximum-outflow')", "globalThis.__anchor1mP1.selected(chosen, degrees.get(chosen).outgoing - degrees.get(chosen).incoming); ");
       insert("classify(other);", "globalThis.__anchor1mP1.update(); ");
     }
     return source;
