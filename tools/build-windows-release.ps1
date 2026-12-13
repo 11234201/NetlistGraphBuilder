@@ -171,7 +171,7 @@ foreach ($relative in (@("docs\USER_GUIDE.md", "docs\LINUX_SINGLE_FILE_LAUNCHER.
 $sourceRef = if ($releaseCommit) { $releaseCommit } else { "v$version" }
 foreach ($relative in (@("README.md", "docs\USER_GUIDE.md", "docs\LINUX_SINGLE_FILE_LAUNCHER.md") + $guideChapters)) {
   $page = Join-Path $packageRoot $relative
-  $content = [regex]::Replace([IO.File]::ReadAllText($page), '(?<=\]\()([\w./-]+\.(?:md|py|tcl))(?=[)#])', {
+  $content = [regex]::Replace([IO.File]::ReadAllText($page), '(?<=\]\()([\w./-]+\.(?:md|py|tcl|js|mjs|sh))(?=[)#])', {
     param($link)
     $target = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $page) $link.Value))
     if (Test-Path -LiteralPath $target) { return $link.Value }

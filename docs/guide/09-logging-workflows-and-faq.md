@@ -16,12 +16,13 @@
 
 **面板控件与特性**：
 
-- **过滤与操作**：支持按 `Level`（`Debug` / `Info` / `Warning` / `Error`）与 `Phase` 过滤；`Auto-scroll` 自动跟随最新条目；`Copy` 复制当前过滤结果；`Export` 导出为 `netlist-process-log.jsonl`；`Clear` 清空内存记录。
+- 按 `Level`（`Debug` / `Info` / `Warning` / `Error`）和 `Phase` 筛选。`Auto-scroll` 自动跟随最新条目，`Copy` 复制当前结果，`Clear` 清空内存记录。
+- `Export` 将点击时符合筛选条件的记录导出为 `netlist-process-log.jsonl`。生成期间新增日志、改变筛选条件或清空列表都不会改变本次文件。可在导出活动条点击 `Cancel` 停止生成。
 - 关闭 `Auto-scroll` 后可展开一条记录，后续日志到达时继续阅读。切换筛选时仍匹配的记录保留展开状态。被过滤、清空或超出容量的记录不保留展开状态。
 - 在 `Log`、`Diagnostics` 或 `Mapping` 抽屉按 `Esc` 会关闭抽屉并返回入口。如果还有菜单、搜索结果或临时侧栏，先逐层关闭它们。再次按 `Esc` 才会取消正在进行的工作。
 - **容量与脱敏**：页面内存中默认保留最近 **500 条**（相邻同任务渐进渲染进度自动合并）。失败条目的 `details` 保留原始错误名、调用栈、`cause`、操作上下文与源码位置，并递归过滤完整网表/时序/口令/token 等敏感字段，限制深度与大小。
 - **归类规则**：
-  - 用户主动取消或过期的异步任务不记为当前操作错误。
+  - 要查明操作为何中止，筛选 `Level → Debug` 和 `Phase → Runtime`，按 `activityId` 核对操作、阶段和耗时。代码以 `.cancelled` 结尾表示取消，以 `.superseded` 结尾表示被后续操作取代。两者都不计入错误。
   - 会话或 `Cell Config` 读写失败归入 `Persistence`（连续自动保存失败仅报告一次，恢复后记录 `Session saving recovered`）；配置已保存但刷新视图失败归入 `Render`；SVG / Golden / Cell Config 生成或下载失败归入 `Export`。
 
 ### 显示切换失败时检查什么
@@ -172,9 +173,9 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 - **恢复 Session 后视口 Fit，但节点微调仍在？**
   缺失 frame 的旧档走兼容恢复；未知版本或损坏的 frame 会记录 `viewport.frame-invalid` 警告，仅回退相机到 Fit，保留其余可恢复数据。打开 Log 详情并导出 JSONL 核对原异常及工作区。Golden 不保存相机，加载后 Fit 属于正常行为。
 - **为什么没有 Adjust，或远程编辑返回 `DEBUG_REQUIRED`？**
-  v1.9.0 的编辑须由页面 URL 显式启用 `debug=1`，再打开 `Debug: Adjust`；Session/Golden 和远程命令不能授予该权限。普通页面仍可用 Cell Config、Route net、Reset view overrides、加载 Golden 与 SVG 导出。按 [Debug 微调工作流](#4-debug-手工微调与-golden-复盘) 操作。
+  在 URL 加入 `?debug=1`（已有查询参数则追加 `&debug=1`）并重新加载，再打开 `Debug: Adjust`。Session、Golden 和远程命令不能授予编辑权限。普通页面仍可用 Cell Config、Route net、Reset view overrides、加载 Golden 与 SVG 导出。详见 [Debug 微调工作流](#4-debug-手工微调与-golden-复盘)。
 - **Canvas 2D 是否保证大图比旧版本更快？**
-  本版本仍有大图性能对照的未决退化，详见 [更新日志](../../CHANGELOG.md)；切换后端不代表布局和覆盖路由的耗时会消失。大型设计优先 Search-first 与有限深度 Focused，再按需要查看 Whole。
+  不保证。Canvas 影响绘制方式，布局和重布线仍需时间。大型设计建议先用 Search-first 搜索目标，再用有限深度的 Focused 查看局部，按需切回 Whole。[第 4 章](04-layout-routing-and-adjust.md#43-显示选项与大图渲染策略)介绍了 Auto 如何选择后端。
 
 - **缩小后为什么只剩端口名，单元标题和时序文字不见了？**
   这是低倍率细节隐藏。输入/输出端口名称保留，普通单元标题、引脚名、线网标签和时序文字会隐藏；放大或用 `F` 定位选中对象即可查看细节。收起或恢复左右面板保持原来的缩放与细节状态。
@@ -207,4 +208,8 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 - **为什么 Timing、Golden、Compare、Liberty 或 Cell Config 按钮不可用？**
   这些功能专属于门级 Verilog 网表工作区；AIG 使用同组的 `Open levels…` / `Paste levels…` 与 `Add AIG file(s)…`。重新打开 Verilog 网表即可恢复全部网表功能。
 - **标签页刷新恢复等同于保存文件吗？**
-  **不是**。AIG 会话（含多图与 Level 附件）仅存于当前标签页 `sessionStorage`，长期保存请保留原始 `.dot` / `.blif` / `.level` 文件并按需 `File → Export SVG`。
+  AIG 会话（含多图与 Level 附件）仅存于当前标签页的 `sessionStorage`。长期保存请保留原始 `.dot` / `.blif` / `.level` 文件，并按需用 `File → Export SVG` 导出图形。
+
+---
+
+> 下一章：[10. Live Snapshot Compare 与公开 Adapter 接入](10-live-snapshot-adapter.md)

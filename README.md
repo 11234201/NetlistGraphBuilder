@@ -4,14 +4,14 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 **Netlist Graph Builder** 是一个离线运行的结构化 Verilog 原理图与 AIG 逻辑分析工作台。无需商业 EDA GUI 或 Liberty（`.lib`）库即可浏览门级网表、多比特连接与表达式算子，搜索源对象、追踪连接、查看时序报告并对比两个模块。独立 AIG 工作区支持 ABC AIG DOT 和平坦两输入组合 BLIF。
 
-- **v1.9.1 补丁版** 修复大规模路由索引栈溢出、FANOUT 连接详情与选区恢复；包含 v1.9 的 Canvas 2D、层次概览与跨层次路径、四象限画布。Windows / Linux 离线包见 [v1.9.1 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.9.1)。编辑能力须显式启用 Debug，已知性能限制见 [更新日志](CHANGELOG.md)。
+**v1.10.0** 新增 [Tcl / Python Shell 双向联动](docs/guide/11-shell-bidirectional-workflow.md)和 [Live 快照对比](docs/guide/10-live-snapshot-adapter.md)。打开大图、切换视图或导出时可查看进度并取消。Windows 和 Linux 离线包见 [v1.10.0 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.0)，升级注意事项与性能限制见 [更新日志](CHANGELOG.md)。
 
 - **受限 RTL**：支持 `reg` / `logic` / `supply0` / `supply1` 声明及受限的时序、组合 `always`，可查看向量 DFF、复位/使能与组合 MUX/算子。不支持的过程整块停止转换，并在 `Log` 中说明原因；可粘贴示例、核对步骤和支持边界见 [受限 RTL 过程](docs/guide/02-import-and-libraries.md#受限-rtl-过程)。
 
 | 使用方式 | 下载或入口 | 首次启动 |
 | --- | --- | --- |
-| Windows 离线版 | [v1.9.1 ZIP](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.9.1/NetlistGraphBuilder-v1.9.1-win-x64.zip) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.9.1/NetlistGraphBuilder-v1.9.1-win-x64.zip.sha256) | 完整解压后双击 `NetlistGraphBuilder.exe`，保留同级 `app/` 与 `runtime/` |
-| Linux x64 离线版 | [v1.9.1 TAR.GZ](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.9.1/NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.9.1/NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz.sha256) | 解压后运行包内 `./ngb start --port 4173 --no-open` |
+| Windows 离线版 | [v1.10.0 ZIP](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.10.0/NetlistGraphBuilder-v1.10.0-win-x64.zip) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.10.0/NetlistGraphBuilder-v1.10.0-win-x64.zip.sha256) | 完整解压后双击 `NetlistGraphBuilder.exe`，保留同级 `app/` 与 `runtime/` |
+| Linux x64 离线版 | [v1.10.0 TAR.GZ](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.10.0/NetlistGraphBuilder-v1.10.0-linux-x64.tar.gz) · [SHA-256](https://github.com/11234201/NetlistGraphBuilder/releases/download/v1.10.0/NetlistGraphBuilder-v1.10.0-linux-x64.tar.gz.sha256) | 解压后运行包内 `./ngb start --port 4173 --no-open` |
 | 源码运行 | 仓库根目录；已有 Node.js 18+ 或 Python 3.6+ | `./ngb --no-open`；Windows 用 `.\ngb.cmd --no-open`，无需 `npm install` |
 
 首次使用按 [安装与界面总览](docs/guide/01-getting-started.md) 操作；阅读总线和算子从 [网表浏览教程](docs/guide/03-netlist-navigation-and-views.md) 开始，远程服务器使用 [SSH 工作台教程](docs/guide/08-remote-workbench-and-eda.md)，Tcl / Python Shell 双向联动见 [Shell 双向联动指南](docs/guide/11-shell-bidirectional-workflow.md)，接入内存级综合/STA 数据库见 [Live Snapshot Adapter 指南](docs/guide/10-live-snapshot-adapter.md)。历次变更见 [CHANGELOG](CHANGELOG.md)。
@@ -54,8 +54,10 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 | 能力领域 | 入口位置 | 当前行为说明 |
 | --- | --- | --- |
-| **Live Data Provider、双向选区流与快照对比** | `--provider`、`Snapshots`、`ngb.tcl`、`ngb_shell.py` | 通过本地回环安全代理直连外部只读 `ngb-provider/1.0` 内存网表与时序（不落盘、带 `sourceRevision` 新鲜度告警），支持 `rev N` vs `rev N+1` 快照结构映射对比；`ngb.tcl` 提供 7 条 DC 风格快捷命令与 `::ngb::OnSelection` SSE 实时选区推送。提供可选开源 [Yosys 参考 Adapter](examples/yosys_adapter/README.md) 及 [C++ 进程内插件规划](docs/plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)。[Adapter 接入](docs/guide/10-live-snapshot-adapter.md) · [Shell 双向联动](docs/guide/11-shell-bidirectional-workflow.md) |
-| **SVG / Canvas 2D 与四象限画布** | `Settings → Display → Renderer`、`Fit view` | `Auto` 按当前图选择后端；两种后端共享选择、缩放与连接语义，SVG 导出保持可用。新工作区无顶部留白，旧 Session/Golden 保留兼容偏移。[渲染与恢复](docs/guide/04-layout-routing-and-adjust.md) |
+| **Live Provider 与快照对比** | `--provider`、底部 Live 状态栏的 `Snapshots` | 按数据源能力分页读取层次、搜索对象、追踪局部路径和比较两个保留版本。新版本到达时保留原图并停用旧时序，点击 `Refresh design` 更新。源码提供可选的 [Yosys Python 适配器](examples/yosys_adapter/README.md)和 [C++17 进程内插件](examples/yosys_adapter/cpp_plugin/README.md)。 |
+| **Shell 双向联动** | `ngb.tcl`、`ngb_shell.py` | 脚本可打开模块、设置聚焦根、查询路径并订阅画布选区。导航默认异步返回请求 ID，依赖前一步的批处理可用 `-wait`、`async_mode=False` 或 `NGB_SHELL_WAIT=1`。[用法与示例](docs/guide/11-shell-bidirectional-workflow.md) |
+| **进度与取消** | 画布上方的活动条、`Cancel` 或 `Esc` | 准备新视图期间可继续浏览原图，取消后保留阅读位置。SVG、Golden 和日志导出可单独取消。[操作说明](docs/guide/01-getting-started.md#任务进度与取消) |
+| **SVG / Canvas 2D 与四象限画布** | `Settings → Display → Renderer`、`Fit view` | `Auto` 为 Whole、Focused 和 Show Path 各侧单独选择后端。Canvas 2D 下仍可导出 SVG。旧 Session 和 Golden 保留原坐标偏移。[渲染与恢复](docs/guide/04-layout-routing-and-adjust.md) |
 | **层次概览与跨层追踪** | `Overview`、实例引脚/模块端口双击、`Show Path → Across hierarchy` | 查看直接子模块边界连接，沿已验证端口进入/返回对应 occurrence，按明确端点抽取跨层路径；递归、黑盒与预算边界保留诊断。[层次浏览](docs/guide/03-netlist-navigation-and-views.md) · [路径教程](docs/guide/06-show-path.md) |
 | **SSH 工作台与多页/多 AIG** | `File → Open from server…`、启动终端、`cmd`、`ngb.tcl`、顶栏图选择器 | 四种启动器共用 185 条命令与 5 个简写；单个后端可配对多个浏览器页（`pages` / `use`），单页可通过 `aig add` / `Add AIG file(s)…` 保留并切换多份 AIG。 |
 | **AIG Level 层级与裕量报告** | `File → AIG + Level → Open levels…` / `Paste levels…`、`level open` | 支持主输入初始 `at_level` 偏移向下游传播拓扑层级与关键路径，以及逐点 AT / RT / Slack 报告（`Inspector → Analysis`）；Level 附件按所属 AIG 绑定并在切图与刷新后恢复。[格式规范](docs/design/aig_level_format_spec.md) |
@@ -111,7 +113,7 @@ Linux 单文件启动器、CMake 构建及 EDA/Tcl 集成说明见 [LINUX_SINGLE
 
 ### Windows 离线正式版（无需安装 Node.js）
 
-Windows 当前离线发布包为 `NetlistGraphBuilder-v1.9.1-win-x64.zip`，完整解压后双击运行 `NetlistGraphBuilder.exe`。程序在本机回环地址 `127.0.0.1` 启动服务并自动打开默认浏览器。使用期间请保留控制台启动窗口，按 `Ctrl+C` 或关闭窗口即可退出服务。
+Windows 当前离线发布包为 `NetlistGraphBuilder-v1.10.0-win-x64.zip`，完整解压后双击运行 `NetlistGraphBuilder.exe`。程序在本机回环地址 `127.0.0.1` 启动服务并自动打开默认浏览器。使用期间请保留控制台启动窗口，按 `Ctrl+C` 或关闭窗口即可退出服务。
 
 完整解压后保留 `app/`、`runtime/` 与 EXE 同级。EXE 在自己的进程中加载包内 CPython 和工作台资源，使用当前 Windows 用户的命名管道处理 `cmd`、`status` 和 `stop`。包内提供示例、使用指南、`ngb.tcl` 及 Python、ELK 和 Graphviz 的许可证。若默认端口 `4173` 已被占用，启动器会自动顺延寻找空闲端口。
 
@@ -127,12 +129,12 @@ npm run release:windows -- -PackageSuffix local
 
 ### Linux 单文件启动器与 CMake 构建
 
-v1.9.1 Release 提供 `NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz` 和对应的 `.sha256`。压缩包内含单文件 ELF `ngb`、`ngb.tcl`、示例、教程与许可证。下载两个文件到同一目录后执行：
+Linux 离线包 `NetlistGraphBuilder-v1.10.0-linux-x64.tar.gz` 内含单文件 ELF `ngb`、`tools/eda/` 下的 Tcl 与 Python 辅助脚本、示例、教程与许可证。将压缩包和对应的 `.sha256` 下载到同一目录后执行以下命令。
 
 ```bash
-sha256sum -c NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz.sha256
-tar -xzf NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz
-cd NetlistGraphBuilder-v1.9.1-linux-x64
+sha256sum -c NetlistGraphBuilder-v1.10.0-linux-x64.tar.gz.sha256
+tar -xzf NetlistGraphBuilder-v1.10.0-linux-x64.tar.gz
+cd NetlistGraphBuilder-v1.10.0-linux-x64
 chmod +x ngb
 ./ngb start --port 4173 --no-open
 ```
@@ -304,9 +306,9 @@ node tools/generate-large-example.mjs
 1. **布局引擎与降级**：`Layout` 默认选用 `AnchorLayered`，失败时尝试一次本地内置的 `ELK Layered (Experimental)`。主动取消会结束本次任务。
 2. **高扇出中继（Fanout hubs）**：默认开启，扇出数不少于 8 的同源线网会自动插入共享 hub 节点，显著减少长距离平行干线。
 3. **全图与聚焦策略**：结构分组折叠（Group-collapse）已退出产品路线；映射网表回归、性能优化与大图交互均围绕完整图、`Search-first` 与 `Focused` 局部图构建（旧存档中的折叠字段仅作向后兼容忽略）。
-4. **渐进式渲染**：当可见节点与连线总数达到 400 时，自动启用可取消的分批 SVG 渲染，底部状态栏实时显示渲染进度。完成后恢复完整几何、标签与点击热区：具有完整物理连接树的 AnchorLayered/ELK 网表使用连接点，歧义或旧式几何按线桥规则显示。
-5. **LOD 细节自适应**：当画布实际 CSS 缩放倍率低于 `0.65` 时，自动隐藏引脚名、线网标签、单元元信息与时序徽标文字以保证流畅度，放大后自动恢复；内容范围或后端改变时保持同一倍率的细节级别。
-6. **标签页会话保持**：当前网表与工作台状态自动保存在浏览器 `sessionStorage` 中；刷新同一标签页可无缝恢复网表、模块、聚焦状态与视口位置，关闭标签页后自动释放。
+4. **自动选择与渐进渲染**　Whole、Focused 和 Show Path 的最终显示图超过 1,000 个节点或 8,000 条物理线段时，`Auto` 选择 Canvas 2D。Compare 两侧各自判断。独立的层次概览使用 SVG。SVG 视图的可见节点与连线总数达到 400 时分批绘制，完成后恢复完整几何、标签与点击热区。
+5. **缩放细节**　按实际 CSS 缩放倍率显示三个层次。低于 `0.25` 时显示概览，`0.25` 至不足 `0.65` 时显示中等细节，从 `0.65` 起显示完整细节。平移和缩放不会改变渲染后端。
+6. **会话恢复**　同一标签页刷新后可从 `sessionStorage` 恢复已保存的本地设计和视图。Live Provider 的只读快照只在当前页面保留导航历史，重新打开时需要连接数据源。
 7. **Debug 手工微调**：以 `?debug=1` 打开页面后，在 `AnchorLayered` 和 `ELK` 下均可开启 `Debug: Adjust` 拖拽节点，改动节点的关联导线会执行正交避障重布线。`Layout > Reset view overrides` 清除当前视图覆盖（含不布线 net），Compare 中作用于两侧。
 8. **间距吸附与引脚可读性**：`Cell spacing` 支持滑块和数字输入（自动吸附至 4 的倍数）；连接单元上下边缘引脚的导线会自动保留末段可见转角。
 
@@ -378,7 +380,7 @@ src/netlist/          Netlist IR 数据模型与结构图提取
 src/parser/           结构化 Verilog 词法、语法与注释属性解析器
 src/persistence/      会话、领域工作区与多 AIG 集合存档、启动清单与源码指纹编解码器（codec）
 src/platform/         文件下载、剪贴板、本地存储与 Graphviz WASM Worker 等平台副作用适配
-src/render/           SVG 场景渲染器、渐进式分批渲染与独立 SVG 导出
+src/render/           SVG 与 Canvas 2D 渲染、渐进绘制与独立 SVG 导出
 src/search/           设计对象索引构建与搜索匹配
 src/timing/           标准 Tabular/CSV/JSON 时序解析、作用域消歧标注与漏配诊断
 src/ui/               工作台外壳、服务器文件选择器、画布手势、视口变换、Netlist / AIG 面板与页签控件

@@ -20,7 +20,7 @@
 - 并排对比两个结构相近的模块（如优化前后版本），同步视口、聚焦根与同名输出逻辑锥，快速定位差异。
 - 通过 `Cell Config` 为缺乏内置规则的工艺库原语补充可复用的引脚与门类型定义，或加载可选文本 `.lib` 辅助识别。
 - 在独立 AIG 工作区中导入 ABC AIG DOT 与平坦两输入组合 BLIF，叠加 `.level` 逻辑层级与裕量报告，执行重汇聚与 XOR/XNOR/MUX 逻辑块识别。
-- 通过 SSH 端口转发、服务器文件选择器、交互式终端 REPL 与 EDA Tcl 脚本（`ngb.tcl`）远程驱动多个浏览器页面。
+- 通过 SSH 端口转发和终端驱动多个浏览器页面。用 [Tcl 或 Python](11-shell-bidirectional-workflow.md) 接收画布选区，或连接 [Live Provider](10-live-snapshot-adapter.md) 查询内存设计和比较历史快照。
 
 **能力边界说明**：
 
@@ -33,7 +33,7 @@
 
 ## 1.2 运行方式
 
-本教程对应 `v1.9.1` 源码与 Windows / Linux 离线包，包含 Canvas 2D、层次概览、跨层路径、四象限画布及 FANOUT 连接详情修复。升级 Linux 单文件时请替换整个二进制，不要只替换旁边的网页文件。
+本教程对应 `v1.10.0` 源码与 Windows / Linux 离线包。浏览本地网表无需安装 Yosys。源码中的 Yosys 适配器和插件供接入综合工具时选用，单独安装。
 
 仓库提供通用源码单入口（`./ngb` / `.\ngb.cmd`）以及四种底层运行时启动器（Windows 离线版、Linux 单文件 `ngb`、Node.js、Python 3），均共享同一套命令行参数与 185 条远程工作台命令，详见 [8. SSH 远程工作台与 EDA 集成](08-remote-workbench-and-eda.md) 与 [通用源码启动入口](../UNIVERSAL_LAUNCHER.md)。
 
@@ -56,11 +56,11 @@ Windows PowerShell 或 CMD 使用：
 
 ### Windows 离线版
 
-从 [v1.9.1 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.9.1) 下载 `NetlistGraphBuilder-v1.9.1-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
+从 [v1.10.0 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.0) 下载 `NetlistGraphBuilder-v1.10.0-win-x64.zip` 和同名 `.sha256`。PowerShell 可用以下命令查看期望值与本地实际值，确认一致后继续：
 
 ```powershell
-Get-Content .\NetlistGraphBuilder-v1.9.1-win-x64.zip.sha256
-Get-FileHash .\NetlistGraphBuilder-v1.9.1-win-x64.zip -Algorithm SHA256
+Get-Content .\NetlistGraphBuilder-v1.10.0-win-x64.zip.sha256
+Get-FileHash .\NetlistGraphBuilder-v1.10.0-win-x64.zip -Algorithm SHA256
 ```
 
 1. 完整解压 ZIP 到独立目录。
@@ -72,12 +72,12 @@ Get-FileHash .\NetlistGraphBuilder-v1.9.1-win-x64.zip -Algorithm SHA256
 
 ### Linux 单文件启动器
 
-同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.9.1) 提供 `NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
+同一 [Release 页面](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.0) 提供 `NetlistGraphBuilder-v1.10.0-linux-x64.tar.gz` 和 `.tar.gz.sha256`。两份文件放在同一目录后执行：
 
 ```bash
-sha256sum -c NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz.sha256
-tar -xzf NetlistGraphBuilder-v1.9.1-linux-x64.tar.gz
-cd NetlistGraphBuilder-v1.9.1-linux-x64
+sha256sum -c NetlistGraphBuilder-v1.10.0-linux-x64.tar.gz.sha256
+tar -xzf NetlistGraphBuilder-v1.10.0-linux-x64.tar.gz
+cd NetlistGraphBuilder-v1.10.0-linux-x64
 chmod +x ngb
 ./ngb start --port 4173 --no-open
 ```
@@ -90,7 +90,8 @@ chmod +x ngb
 2. 停止旧服务。Windows 完整解压新 ZIP，Linux 使用新包内的 `ngb`，不要将不同版本的启动器与资源混用。
 3. 重新启动后访问终端给出的实际 URL，并刷新或重新配对旧页面。面板偏好按浏览器与站点地址（含端口）隔离，Liberty 库需重新加载。
 4. 在 `Settings → Layout` 检查当前引擎：旧 Simple 首选项迁移到 AnchorLayered；旧 Golden 几何恢复与连接模式说明见 [第 4 章](04-layout-routing-and-adjust.md#46-导出-svglayout-golden-与状态恢复)。
-5. 升级到 v1.9.0 后，新网表不再预留顶部编辑空间，旧 Session/Golden 的既有坐标仍按兼容规则恢复；普通页面不会从存档恢复编辑权限。需要手工编辑时，显式在 URL 加 `?debug=1`（已有参数则追加 `&debug=1`）并重新加载，再点击 `Debug: Adjust`。
+5. 旧 Session 和 Golden 仍按兼容规则恢复坐标。手工编辑需在 URL 加 `?debug=1`（已有参数则追加 `&debug=1`），重新加载后点击 `Debug: Adjust`。存档不会授予编辑权限。
+6. 使用 Tcl 或 Python 批处理时，请检查 `gui_open_module`、`gui_focus` 和 `gui_show_path` 的调用顺序。默认返回的是请求 ID，同页同侧后续导航可能取代前一个请求。需要等待结果时可使用 Tcl `-wait`、Python `async_mode=False` 或设置 `NGB_SHELL_WAIT=1`。交互式工具持有写锁时应[异步接收任务事件](11-shell-bidirectional-workflow.md)。
 
 ### 直接指定 Node.js 或 Python 3 后端
 
@@ -135,7 +136,11 @@ python3 -u tools/serve.py
 - **中央主画布**：通过 `Settings → Display → Renderer` 以 `Auto`、`SVG` 或 `Canvas 2D` 显示网表，Compare 分屏展示 A/B 两侧；AIG 使用 SVG。切换渲染后端不更改网表连接，Canvas 下仍可导出 SVG。
 - **底部状态栏**：显示最新操作状态、当前布局 provider，以及带计数的 `Diagnostics` 与 `Log` 抽屉开关。
 
-**交互细节**：所有下拉菜单均可再次点击、点击外部或按 `Esc` 收起；长名称支持完整查看与复制，宽时序表仅在表内横向滚动。
+### 任务进度与取消
+
+导入文件、切换模块或应用路径时，若操作持续超过约 180 毫秒，画布上方会显示进度和 `Cancel`。等待期间仍可平移、缩放和检查原图。Compare 两侧同时切换，提交前取消会保留原视图和历史位置。
+
+导出 SVG、Golden 或日志时会显示独立的导出活动条，可以继续导航。要中止特定任务，请点击对应的 `Cancel`。也可按 `Esc` 逐层关闭临时界面，再取消前景操作，最后取消导出。活动条出现前也可以按键取消。
 
 ---
 
@@ -181,7 +186,7 @@ python3 -u tools/serve.py
 | `F` | `Zoom to selection`，居中放大选中的单元、线网或 Compare 端口 | 焦点不在文本输入框内且存在可定位对象 |
 | `ArrowUp` / `ArrowDown` | 在搜索下拉候选列表中上下切换 | 顶部搜索框获得焦点时 |
 | `Enter` | 激活并定位当前选中的搜索结果 | 顶部搜索框获得焦点时 |
-| `Esc` | 收起搜索候选、活动菜单、抽屉或对话框 | 对应界面处于打开状态时；关闭后归还触发按钮焦点 |
+| `Esc` | 逐层关闭对话框、菜单、搜索结果或抽屉，再取消前景操作或导出 | 每次处理一层，输入法组合和长按重复时不触发全局取消 |
 | `Ctrl+V` / `Cmd+V` | 全局粘贴并自动识别网表、AIG、Level、时序、Golden 或 Liberty | 焦点不在任何可编辑输入控件内 |
 | `ArrowLeft` / `ArrowRight` | 按 `16px` 步进调整 Navigator 或 Inspector 宽度 | 停靠面板分隔条获得焦点时 |
 | `ArrowLeft` / `ArrowRight`、`Home` / `End` | 切换页签，或跳至首个/末个页签 | Navigator 或 Inspector 页签获得焦点时 |

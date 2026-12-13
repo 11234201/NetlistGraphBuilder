@@ -124,7 +124,7 @@ view mode hierarchy-overview
 viewport fit
 ```
 
-总览显示当前模块的子模块实例与连线。`display renderer auto` 让工作台自动选择后端，`svg` 和 `canvas` 用于显式选择；切换后端保留当前阅读位置，独立 `export svg` 仍输出 SVG。Compare 已 Apply 后，`view mode hierarchy-overview --side A` 只切换 A；省略侧别会切换两侧。叶模块不支持层次总览。普通 Whole 视图使用 `view whole`。
+总览显示当前模块的子模块实例与连线。`display renderer auto` 让工作台自动选择后端，`svg` 和 `canvas` 用于显式选择。切换后端保留当前阅读位置，`svg export <输出>` 仍输出 SVG。Compare 已 Apply 后，`view mode hierarchy-overview --side A` 只切换 A，省略侧别会切换两侧。叶模块不支持层次总览。普通 Whole 视图使用 `view whole`。
 
 在浏览器中双击子模块的引脚可进入该实例并选中对应端口；双击内部端口可返回父实例并选中原引脚。多个父 occurrence 需要先选择实际实例；缺少模块定义的黑盒保留当前画布，并在 Process Log 记录 `hierarchy.pin-unresolved` warning。Compare 内的引脚跳转只改变被操作的一侧；Back/Forward 可恢复导航。
 
@@ -260,16 +260,18 @@ source /opt/eda/share/netlist_graph_builder/ngb.tcl
 ::ngb::ExportShellCommands
 gui_start -binary /opt/eda/bin/ngb -netlist /work/run/hierarchy-demo.v -module top
 # 在浏览器打开返回的配对 URL；SSH 场景先转发其中的监听端口。
-gui_open_module top
-gui_focus u_left -fanin 1 -fanout 2
+gui_open_module top -wait
+gui_focus u_left -fanin 1 -fanout 2 -wait
 gui_load_timing /work/run/top.rpt
 set selected [gui_get_selection -type instance]
-gui_show_path -from {top/a} -to {top/y} -cross_hier
+gui_show_path -from {top/a} -to {top/y} -cross_hier -wait
 # 全部操作完成后关闭服务：
 gui_stop
 ```
 
-示例沿用上文层次设计；`gui_load_timing` 的报告需换成自己的文件，无时序报告时可省略该行。`gui_start` 返回配对 URL，检测 SSH 或 Linux 无 `DISPLAY` 时打印地址供本地浏览器打开。`-headless 0|1` 可覆盖检测，`-state <路径>` 可指定会话文件；重复启动同一受管理会话会返回现有地址，`-replace 1` 请求安全替换。
+本例按顺序执行，三个导航命令显式加了 `-wait`。默认异步调用返回请求 ID，同页同侧的新导航可能取代旧请求。旧批处理可设置 `NGB_SHELL_WAIT=1`。持有设计写锁时请使用异步调用，释放锁后再等回执，详见[第 11 章](11-shell-bidirectional-workflow.md)。
+
+示例沿用上文层次设计，`gui_load_timing` 的报告需换成自己的文件，无时序报告时可省略该行。`gui_start` 返回配对 URL，检测 SSH 或 Linux 无 `DISPLAY` 时打印地址供本地浏览器打开。`-headless 0|1` 可覆盖检测，`-state <路径>` 可指定会话文件。重复启动同一受管理会话会返回现有地址，`-replace 1` 请求安全替换。
 
 | 快捷接口 | 用法 |
 | --- | --- |
@@ -354,17 +356,17 @@ Live Provider 选区另带可选 `sourceScope`：`documentId/designId/sourceRevi
 普通文件事件可省略它；宿主 Provider 选区桥必须拒绝缺失的来源，不能稍后读取当前活动侧替代历史事件的来源。
 80ms 内连续提交合并为最后一个选区；hover、平移和缩放不发选区事件。
 
-底层端点为 `GET /api/workbench/events?topics=selection,revision`，必须来自回环地址，
+Tcl 和 Python 客户端共用 `GET /api/workbench/events?topics=selection,revision,page,job` 订阅选区、页面和任务事件。请求必须来自回环地址，
 使用现有配对凭证 `Authorization: Bearer …`，浏览器 Origin 必须匹配本服务。
 令牌不放在 URL、state 或日志中。断线重连用 `Last-Event-ID` 补发最近 128 条已发布事件；
 没有订阅者时不采集选区，长时间断线应另用 `selection get` 查询当前状态。
-`revision` 为后续 Provider 的预留主题，当前文件导入路径只主动发布选区。
+Live Provider 的版本变更通过独立的 `/api/provider/events` 接收。
 
 `OnSelection` 依赖 `StartGui` 缓存的会话凭证。仅用 `Connect` 打开的 state 不包含该凭证，
 调用时返回 `NGB EVENT_SESSION_REQUIRED`，可继续使用既有 `selection get`。
 回调抛错不会阻塞 Shell 或重连；断线及回调错误有界去重，`OffSelection` 释放句柄。
 
-## Live Provider 接入（开发分支）
+## Live Provider 接入
 
 启动器支持可选 `--provider http://127.0.0.1:<port>`，或 IPv6 字面地址 `http://[::1]:<port>`。
 上游凭证由 `NGB_PROVIDER_TOKEN` 环境变量或继承的 `--provider-token-fd N` 提供；
@@ -376,8 +378,9 @@ Provider 需实现[公共数据契约](../design/live_data_provider_contract_v1.
 代理不解析网表，不跟随重定向；每次 RPC 限 32 MiB/15s，最多 8 个并发查询。
 前端独立校验 DTO、响应 ID、设计/版本/模块/实例路径，并在取消时发送 `design.cancelRequest`。
 
-当前启动基线有界加载模块定义快照（最多 256 个模块，累计 JSON 值/记录/文本预算见源码策略），
-直接转换为不可变 Netlist IR，不生成 Verilog。Provider 原始引脚方向经共享图和层次模板边界消费，
+来源声明 `lazyModuleGraph`，或支持 `hierarchy` 且模块数超过 64 时，工作台先取顶层目录首页，再按需读取模块或局部图。来源支持 `searchObjects` 时，Single 的顶部搜索可在当前版本和顶层范围内分页查询。大设计建议先搜索，再用 `Focused` 或 `Show Path` 查看局部逻辑。
+
+其余来源在启动时加载有界的模块定义快照（最多 256 个模块）。两种方式都直接转换为不可变 Netlist IR，不生成 Verilog。Provider 原始引脚方向经共享图和层次模板边界消费，
 显式用户方向覆盖仍优先。查询失败、busy、取消或过期结果保留已显示文档；
 错误详情保留安全调用栈与上下文，不导出损坏 JSON 的正文片段。
 
@@ -385,7 +388,7 @@ Provider 文档有页面内导航历史，但没有可离线恢复的源文本�
 普通文件替换仍可用；向当前 Provider 快照追加文件或合并至 Compare 侧会返回
 `provider.mixed-source-append`，保留原状态。跨版本 Compare 使用独立、协商启用的历史快照扩展。
 
-层次树先显示根，仅在点击 `Expand` / `Load more` 时按 canonical occurrence 请求一页；
+在层次树中点击 `Expand` / `Load more` 可按 canonical occurrence 分页浏览。
 路径分量中的 `/`、方括号和转义名不会被显示文本拆分。Focus 与路径查询共用数据来源的有界子图请求。
 底部 Live 状态显示当前设计/revision；`Refresh timing` 更新当前 occurrence 的时序标注，保留布局和阅读视口。
 新 revision 的事件只显示可用版本，并立即停用旧时序指标及关键红标，不自动替换正在阅读的设计。

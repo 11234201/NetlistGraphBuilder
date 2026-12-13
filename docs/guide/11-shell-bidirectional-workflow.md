@@ -11,7 +11,7 @@
 | 模式 | 适用场景 | 数据入口 | 双向联动能力 |
 | --- | --- | --- | --- |
 | **模式 A：Tcl / Python Shell 命令联动**（开箱即用） | 已有 Verilog / 时序文件，希望在 EDA Tcl/Python Shell 里像 DC GUI 一样一键看图、追路径、查选中对象 | 启动参数或 `design open` / `timing open` | `gui_start` / `gui_focus` / `gui_show_path` / `gui_get_selection` / `::ngb::OnSelection`（SSE） |
-| **模式 B：Live Data Provider 内存直连**（不落盘） | 自研或开源综合/STA 工具已有内存数据库，希望跳过 `write_verilog`、边优化边对比 `rev N` vs `rev N+1` | `--provider http://127.0.0.1:<port>` + `NGB_PROVIDER_TOKEN` | 覆盖模式 A 全部联动 + 懒加载层次树 + `revision.changed` 推送 + `Snapshots` 对比（见 [第 10 章](10-live-snapshot-adapter.md)） |
+| **模式 B：Live Data Provider 内存直连** | 综合或 STA 工具已有内存数据库，希望直接查看设计或比较不同综合阶段 | `--provider http://127.0.0.1:<port>` + `NGB_PROVIDER_TOKEN` | 按来源能力启用层次分页、对象搜索、时序查询、版本推送与 `Snapshots` 对比。不能把文件追加到 Live 快照中（见 [第 10 章](10-live-snapshot-adapter.md)） |
 
 ---
 
@@ -53,6 +53,8 @@ set url [gui_start -binary /opt/eda/bin/ngb -netlist ./work/top.v -timing ./work
 | `-netlist <path>` | 无 | 启动时自动加载的 Verilog 网表 |
 | `-timing <path>` | 无 | 启动时自动加载的时序报告 |
 | `-module <name>` | 无 | 启动后默认打开的模块名 |
+| `-provider <url>` | 无 | 连接已启动的回环 Provider。Python 对应 `shell.start_gui(provider=url)` |
+| `-focus <name>` | 无 | 启动后聚焦指定对象 |
 | `-replace 0\|1` | `0` | `0`：同一 Shell 重复调用时校验 PID 并**复用已有存活会话**；`1`：按身份安全关闭旧会话并重启 |
 | `-headless auto\|0\|1` | `auto` | `auto` 自动检测 `$SSH_CONNECTION`、`$SSH_TTY` 或 Linux 无 `$DISPLAY`：无桌面时强制 `--no-open` 并仅打印 `Open workbench: <pairUrl>` |
 
@@ -165,7 +167,7 @@ try:
     )
     print("请在浏览器打开:", url)
 
-    # 浏览器配对完成后，由 Python 控制画布：
+    input("浏览器完成配对并加载设计后，按回车继续")
     shell.gui_open_module("u_alu", async_mode=False)
     shell.gui_focus("u_add0", fanin=2, fanout=3, async_mode=False)
     shell.gui_show_path(starts=["in_a"], ends=["out_y"], async_mode=False)
@@ -203,8 +205,8 @@ set result [::ngb::WaitJob $req 60000]
 
 ```python
 # 在已启动的 shell 会话内执行
-from queue import SimpleQueue
-events = SimpleQueue()
+from queue import Queue
+events = Queue()
 shell.on_page(events.put)
 shell.on_job(events.put)
 shell.on_selection(events.put)
@@ -230,7 +232,7 @@ latest = shell.gui_get_selection(cached=True, raw=True)
 1. 通过 VS Code Remote-SSH / Cursor / MobaXterm 或 `ssh -L` 登录远程计算节点，进入你的 EDA Shell。
 2. 执行 `gui_start -binary /opt/eda/bin/ngb -netlist ./run/top.v`。
 3. 脚本检测到 `$SSH_CONNECTION`，自动附加 `--no-open` 并在终端打印 `Open workbench: http://127.0.0.1:43210/?...#ngb=...`。
-4. VS Code / Cursor 会自动弹出本地端口转发通知，点击链接即可在**本地电脑浏览器**以 Canvas 2D / SVG 满帧看图，完全绕开卡顿的 X11 Forwarding。
+4. 确认监听端口已转发，在本地浏览器打开完整配对链接。画布由本地浏览器绘制，无需 X11 转发。
 
 ### 实战 B：画布选点 → Shell 查时序 / 做分析
 
@@ -259,9 +261,9 @@ set nets  [gui_get_selection -type net]
    python3 -B examples/yosys_adapter/yosys_provider.py \
      --yosys /path/to/yosys --rtl examples/yosys_adapter/edge_cases.v --top adapter_top
    ```
-2. 通过 [`start_provider_gui.sh`](../../examples/yosys_adapter/start_provider_gui.sh) 配合 `::ngb::StartGui` 拉起带 `--provider http://127.0.0.1:<port>` 的 NGB（浏览器通过本地安全代理直连 Provider，不写 `.v` 文件）。
-3. 加载 [`selection_bridge.tcl`](../../examples/yosys_adapter/selection_bridge.tcl) 并执行 `::yosys_ngb::Attach $stateFile $providerChannel`：浏览器点选任意门后，事件经 SSE → Tcl → Hex 编码管道安全回传给 Yosys 执行 `select` / `stat`，全程零 Shell 字符串拼接。
-4. 在 Provider 推进综合步骤（`opt` / `abc`）后，前端收到 `revision.changed`，旧时序自动标 `Stale`，顶部 **Snapshots** 面板直接对比 `rev N` 与 `rev N+1`。
+2. 在继承相同 token 的 Tcl 环境中执行 `gui_start -binary /path/to/ngb -provider http://127.0.0.1:<port>`，将端口换成 Provider 输出的实际值。
+3. 要把点选回传给 Yosys，Tcl 需持有 Provider 的控制管道。单独在终端运行第 1 步只启动数据服务。可直接使用下方的 `qa_init` 练习，它会启动自己的进程并接好 [`selection_bridge.tcl`](../../examples/yosys_adapter/selection_bridge.tcl)。当前版本的源对象可交给 Yosys 执行 `select` / `stat`。展示用的 Join/Split 会跳过，历史侧选区不能改动当前设计。
+4. 综合步骤提交后，`revision.changed` 提示有新版本。点击底部 Live 状态栏的 **Snapshots** 比较两个仍保留的版本，或点击 **Refresh design** 切换到新版。此示例仅提供结构数据，时序过期和 Slack 差值需要另接 STA 来源。
 
 #### 大图上怎样避免两边互等
 
@@ -303,7 +305,7 @@ qa_cleanup
 
 - **安全边界**：
   - 仅监听 `127.0.0.1` 回环地址；`ngb.tcl` 与 `ngb_shell.py` 均拦截以 `<`、`>`、`2>`、`|`、`&` 开头的路径参数，防止 Tcl 管道重定向注入。
-  - `--provider` 仅接受本机回环 URL，会话令牌只通过 `NGB_PROVIDER_TOKEN` 环境变量传递，不出现在 `ps` 命令行、Process Log 或 JSONL 导出中。
+  - `--provider` 仅接受本机回环 HTTP 地址与端口。上游令牌通过 `NGB_PROVIDER_TOKEN` 或启动器的 `--provider-token-fd N` 传入，与浏览器配对凭证分开。不要将令牌写入 URL、命令参数或日志。
 - **常见报错速查**：
   - `NGB NO_CONNECTION`（`Start a GUI session with gui_start first`）：尚未调用 `gui_start`，或已调用 `gui_stop`。
   - `NGB EVENT_SESSION_REQUIRED`（`OnSelection requires a session managed by StartGui`）：`OnSelection` 需要从 `StartGui` 记录的 `pairUrl` 读取本机端口与会话令牌，不能仅靠无令牌的 `Connect` 订阅。

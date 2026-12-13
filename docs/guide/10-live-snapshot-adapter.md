@@ -2,7 +2,9 @@
 
 本章用虚构的 `DemoHost` 说明如何把综合与 STA 宿主的内存设计接入 NGB。示例中的快照、锁和查询类均为 Adapter 自有接口，不对应任何商业工具或内部数据库。
 
-实现时以 [Provider v1 契约](../design/live_data_provider_contract_v1.md)、[核心 Schema](../../src/contracts/data_provider.js)、[快照映射契约](../../src/contracts/provider_snapshot.js) 和 [历史扩展 Schema](../../src/contracts/provider_snapshot_extension.js) 为准。可运行的公开参考见 [Yosys Adapter](../../examples/yosys_adapter/README.md)；它是可选示例，不属于默认离线运行时。
+实现时以 [Provider v1 契约](../design/live_data_provider_contract_v1.md)、[核心 Schema](../../src/contracts/data_provider.js)、[快照映射契约](../../src/contracts/provider_snapshot.js) 和 [历史扩展 Schema](../../src/contracts/provider_snapshot_extension.js) 为准。
+
+源码提供两种可选的 Linux 示例。[Yosys Python Adapter](../../examples/yosys_adapter/README.md) 通过管道连接常驻 Yosys 进程，支持[第 11 章的选区回传练习](11-shell-bidirectional-workflow.md)。[C++17 进程内插件](../../examples/yosys_adapter/cpp_plugin/README.md) 在宿主主线程直接读取 RTLIL，执行 `ngb_provider_publish` 后才发布新快照，构建时需要匹配宿主的 Yosys SDK。两者都不随默认离线包分发，均不执行 STA。两者的锥体和路径查询限于模块内，遇到跨层或黑盒边界会报告限制，不支持有序 `through` 查询。
 
 ## 10.1 先接核心数据面，再协商快照扩展
 
@@ -20,7 +22,9 @@
 | `timing.getOverlay` | 返回绑定设计、版本、模块、occurrence、STA run、corner、mode 和 unit 的指标与路径 |
 | `design.cancelRequest` | 取消指定查询；不能停止综合、修改设计或提交 ECO |
 
-`events.subscribe` 与 `revision.changed` SSE 按能力协商启用。支持有序路径时声明 `traceOrderedPath`，并按顺序处理可选的 `through` 检查点，最多 32 个。不能把不同 bit 的同名 formal pin 合并成一个可任意穿越的节点，也不能忽略检查点后返回普通端点路径。
+大设计可声明 `lazyModuleGraph` 按需加载模块。支持 `searchObjects` 时，用 `design.searchObjects` 分页返回规范对象引用，游标必须绑定当前版本、查询和作用域。支持 `revisionEvents` 或 `providerStateEvents` 时通过 `events.subscribe` 订阅 SSE。`provider.state` 仅通知忙闲状态，只有 `revision.changed` 提示新版本可用。
+
+支持有序路径时声明 `traceOrderedPath`，并按顺序处理可选的 `through` 检查点，最多 32 个。不能把不同 bit 的同名 formal pin 合并成一个可任意穿越的节点，也不能忽略检查点后返回普通端点路径。
 
 历史快照采用独立扩展协议 `ngb-provider-snapshots/1.0`：
 
@@ -178,13 +182,13 @@ revision 事件只通知有新版本可用。客户端保留正在显示的版�
 
 Adapter 只绑定 `127.0.0.1` 或 `::1`，自行验证 upstream Bearer；NGB 的本地 pair Bearer 与该 token 相互独立。启动器的 `--provider` 只接受显式回环 HTTP 地址与端口，不允许路径、userinfo、query、fragment、域名或重定向。上游 Provider token 通过 `NGB_PROVIDER_TOKEN` 或受控文件描述符提供，不写入 CLI 参数、ready JSON、状态文件或页面 URL。
 
-给 NGB 注入 provider URL 的启动包装只处理 `start`，其余 `status/stop/cmd` 原样转发。Tcl 不需要解析设计 DTO，也不需要加载浏览器代码。以下使用 Adapter 自有的启动包装，token 由受控启动环境提供：
+Tcl 可以直接把 Provider 的监听地址传给启动器，无需解析设计 DTO。以下示例假定已启动 Adapter，端口请按实际输出替换，token 由受控启动环境提供。
 
 ```tcl
 source /path/to/ngb/tools/eda/ngb.tcl
 ::ngb::ExportShellCommands
 set state [file normalize ./demo_live.state]
-set url [gui_start -binary /path/to/demo_live_gui.sh -state $state]
+set url [gui_start -binary /path/to/ngb -state $state -provider http://127.0.0.1:4174]
 puts $url
 
 proc HandleSelection {event} {

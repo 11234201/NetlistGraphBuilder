@@ -1,6 +1,6 @@
 # Linux 单文件启动器、CMake 构建与 EDA/Tcl 集成指南
 
-本文档对应源码 `v1.9.1` 的 Linux 启动协议；可下载二进制的版本以对应 Release 附件为准。历史实测记录与后续规划见 [Linux 启动器维护计划](plans/linux_launcher_maintenance.md)。
+本文档对应源码 `v1.10.0` 的 Linux 启动协议。离线包及校验文件见 [v1.10.0 Release](https://github.com/11234201/NetlistGraphBuilder/releases/tag/v1.10.0)。历史实测记录与后续规划见 [Linux 启动器维护计划](plans/linux_launcher_maintenance.md)。
 
 启动后的界面操作见 [完整使用教程](USER_GUIDE.md)，其中 [左右面板隐藏与恢复](guide/01-getting-started.md#14-隐藏恢复与调整左右面板) 说明如何为中央画布腾出空间。Linux 单文件内嵌构建时的界面资源；采用新版工作台时需重新构建或换用新二进制，更新外部 HTML/CSS 不会改变已有可执行文件中的界面。
 
@@ -60,7 +60,7 @@ bash tools/build_linux_compat.sh --build-dir dc_runs/linux_compat/build --jobs 2
 cmake --install build/linux --prefix "$HOME/eda-tools"
 ```
 
-默认安装路径为 `<prefix>/bin/ngb` 与 `<prefix>/share/netlist_graph_builder/ngb.tcl`。
+默认安装路径为 `<prefix>/bin/ngb`。Tcl 和 Python 辅助脚本 `ngb.tcl`、`ngb_shell.py` 安装到 `<prefix>/share/netlist_graph_builder/`，Linux 离线包将两者放在 `tools/eda/` 下。
 
 若需将 `ngb` 直接作为子目录集成至大型 EDA 项目的 CMake 构建树中，可按如下方式引入：
 
@@ -200,15 +200,17 @@ if {[catch {::ngb::Cmd $state --page p1 --timeout 1000 aig add /work/eco.blif} m
 
 仓库 `tools/eda/ngb.tcl` 提供了兼容 **Tcl 8.5+**（无需安装第三方 `Tcllib`）的集成封装：
 
+模块、聚焦和路径导航默认异步返回请求 ID。下面的批处理示例用 `-wait` 等到每一步完成。交互式 EDA 主线程可省略该选项并订阅任务事件，持有写锁时请勿同步等待。详见 [Shell 双向联动](guide/11-shell-bidirectional-workflow.md)。
+
 ```tcl
 source /opt/eda/share/netlist_graph_builder/ngb.tcl
 ::ngb::ExportShellCommands
 gui_start -binary /opt/eda/bin/ngb -netlist {/work/run/mapped design.v} -module top
 # 浏览器打开配对 URL 后执行下列工作台命令。
-gui_open_module top
-gui_focus u_alu -fanin 1 -fanout 2
+gui_open_module top -wait
+gui_focus u_alu -fanin 1 -fanout 2 -wait
 gui_load_timing {/work/run/top timing.rpt}
-gui_show_path -from {input:a} -to {output:y}
+gui_show_path -from {input:a} -to {output:y} -wait
 set instances [gui_get_selection -type instance]
 gui_stop
 ```
@@ -225,7 +227,7 @@ from ngb_shell import Shell
 gui = Shell(binary="/opt/eda/bin/ngb")
 gui.start_gui(netlist="/work/run/mapped design.v", module="top")
 # 浏览器配对后
-gui.gui_focus("u_alu", fanin=1, fanout=2)
+gui.gui_focus("u_alu", fanin=1, fanout=2, async_mode=False)
 selected = gui.gui_get_selection(type="instance")
 gui.gui_stop()
 ```

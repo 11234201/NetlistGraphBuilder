@@ -1,6 +1,6 @@
 # Netlist Graph Builder 项目介绍（面向研发与 EDA 开发人员）
 
-> **一句话定位**：**Netlist Graph Builder（v1.9.1）** 是一款 **100% 离线、零构建、零外部运行时依赖** 的结构化 Verilog 原理图与 AIG 逻辑分析工作台。无需商业 EDA GUI 或 `.lib` 库即可解析门级网表、多比特连接与表达式算子，交互式追踪局部逻辑锥、标注 STA 时序与逻辑层级、并排对比双模块结构，并支持通过 SSH 端口转发与 `ngb.tcl` 从远程服务器驱动多个浏览器页面。
+> **Netlist Graph Builder（v1.10.0）** 支持离线查看结构化 Verilog 原理图和分析 AIG。无需商业 EDA GUI 或 `.lib` 库即可追踪逻辑锥、标注时序、对比模块。接入可选的 Live Provider 后，还能在浏览器与 EDA Shell 之间同步选区、对比不同版本的设计快照。
 
 ---
 
@@ -21,26 +21,26 @@
 1. **Phase 1 · 离线门级 Verilog 原理图浏览器**：以零构建原生 ES Modules 起步，实现无 `.lib` 引脚/门类推断、大模块 `Search-first`、`Focused` 逻辑锥、双模块 `Compare` 与 `Adjust` / Golden 快照。
 2. **Phase 2 · 布局与工程化升级**：自研 `AnchorLayered` 物理锚点正交布局替代传统引擎作为默认方案（在 47 个真实映射网表上达到 **47/47 零硬违规**）；引入工业级 NGB Timing v1.0、可选 `.lib` 库以及指定 Net 不布线。
 3. **Phase 3 · 多领域工作台演进**：抽离 `contracts/` 与 `application/` 公共内核，在不侵入网表流水线的前提下接入独立 **AIG 工作区**（离线 Graphviz/WASM、重收敛与 XOR/XNOR/MUX 识别）及跨领域 `Show Path`。
-4. **Phase 4 · 远程协作与 EDA 生态闭环**：打通 SSH 端口转发、`File → Open from server…`、四端共享 **182 条命令** 与 `tools/eda/ngb.tcl`，并支持同页多份 AIG 与 `.level` 层级裕量报告。
+4. **Phase 4 · 远程工作台与 EDA 协作** 让工程师通过 SSH 端口转发打开服务器上的设计，用 Tcl 或 Python 驱动画布并接收选区事件。支持按需读取实时设计，保留文件导入工作流。
 
 ### 1.3 为什么这样设计（关键取舍）
 
-- **胖前端 + 原生 ES Modules**：解析、推断、布局、渲染全部在本地浏览器运行，打开即用、不依赖服务器算力，也不引入 Webpack/Vite 等构建链，源码与 Windows/Linux 发布包运行同一套原生 JS 模块。
-- **瘦宿主启动器（Thin Launcher）**：Node.js、Python 3、Windows EXE 与 Linux 单文件 `ngb` 只承担静态资源服务（仅监听 `127.0.0.1`）、受限服务器目录访问与终端/Tcl 命令中继，不直接参与图形重渲染。
+- **原生 ES Modules** 让文件导入模式在浏览器内完成解析、推断、布局与渲染。源码与 Windows/Linux 发布包使用同一套前端模块，无需打包构建。
+- Node.js、Python 3、Windows EXE 与 Linux 单文件 `ngb` 四种启动器提供静态资源、受限目录访问、命令与选区事件中继。显式指定 `--provider` 时，启动器还代理到本机的实时数据源。
 - **严格单向分层**：`parser` 与渲染彻底解耦，领域模型与公共外壳通过契约通信，确保新增 AIG、Timing 或远程控制能力时不会破坏已有网表主链路。
 
 ---
 
 ## 2. 项目基本情况一览
 
-| 维度 | 当前现状（`v1.9.1`） |
+| 维度 | v1.10.0 |
 | --- | --- |
 | **核心能力域** | **Netlist 工作区**（结构化 Verilog、多比特总线与表达式算子）+ **AIG 工作区**（ABC AIG `.dot` / 平坦两输入组合 `.blif` + `.level`） |
-| **前端技术形态** | 浏览器原生 ES Modules + HTML/CSS + 交互式 SVG，无打包构建步骤（No bundler），零 npm 运行时依赖 |
+| **前端技术形态** | 浏览器原生 ES Modules、Web Workers、SVG 和 Canvas 2D，无 npm 运行时依赖 |
 | **离线内置引擎** | 网表默认 `AnchorLayered`，失败时尝试 `ELK (vendored elkjs 0.11.1)`。AIG 使用 `Graphviz (Viz.js / WASM)` |
-| **运行与分发方式** | 通用源码单入口（`./ngb` / `.\ngb.cmd`）+ 四端共享 CLI 参数与 **182 条工作台命令（+5 简写）**：Node.js、Python 3、Windows 离线 EXE、Linux 单文件 ELF (`ngb`) |
-| **远程与 EDA 集成** | SSH 端口转发配对、`File → Open from server…`、终端交互 REPL（`ngb>`）、跨进程 `cmd`、EDA Tcl 封装 `tools/eda/ngb.tcl` |
-| **质量与验证规模** | 2,492 项单元测试通过（另 1 项跳过）、Acorn AST 架构边界门禁、47/47 映射网表硬约束零违规、三端远程协议及浏览器 E2E 回归 |
+| **运行与分发方式** | 源码入口 `./ngb` / `.\ngb.cmd`，另有 Windows 离线 EXE 与 Linux 单文件 ELF。四种启动器共用 185 条工作台命令与 5 个简写 |
+| **远程与 EDA 集成** | SSH 配对、服务器文件选择、`ngb>`、跨进程 `cmd`、Tcl 与 Python 脚本、Live Provider 和快照对比 |
+| **发布验收** | 单元测试、架构检查、全图回归、大图基准及真实 Yosys 与浏览器双向测试，详见[标准发布验收](release_acceptance.md) |
 | **运行安全边界** | 100% 离线运行；HTTP 服务仅绑定 `127.0.0.1`；输入转义防 XSS；日志自动脱敏不落盘网表原文 |
 
 ---
@@ -93,11 +93,12 @@
   - 页面任意位置支持**文件拖放**与非输入框焦点下的 **`Ctrl+V` 全局粘贴**，自动按依赖顺序编排（Netlist 批次：`Liberty → 网表 → Timing → Golden`；AIG 批次自动按同名主干配对 `.level`）。
 - **无 `.lib` 智能推断 + 可选 `.lib` + `Cell Config`**：
   - 默认无需 `.lib` 即可根据命名规则推断门类型与引脚方向，未识别原语保守显示为 `BLACKBOX`；支持解析 Verilog 结构化注释属性（`// module: ...`）。
-  - `Settings → Liberty` 可离线加载/替换/卸载文本 `.lib`（上限 64 MiB），方向优先级严格遵循：**单实例 `Adjust` > `Cell Config` > `.lib` > 内置规则**。
+  - `Settings → Liberty` 支持 `.lib` / `.lib.gz` 分块导入。源文件和解压后数据各限 16 GiB，保留的接口限 64 MiB。单实例方向覆盖优先，其余依次采用 `Cell Config`、Liberty 和内置规则。
   - 选中黑盒单元点击 Inspector 底部 `Edit cell type…` 可按 `cell type` 定义门类型与引脚方向并保存在 `localStorage`（支持 JSON 导入导出与 `--cell-config` 启动传入）。
 - **面板空间与常用快捷键**：
   - 点击左右面板 `Hide` 或顶部 `Navigator` / `Inspector` 可随时收起/恢复面板（保持视口中心与缩放倍率，不重排布局）。
-  - `/` 聚焦全局搜索、`F` 居中放大选中对象、`Ctrl+Z` / `Ctrl+Shift+Z`（或 `Alt+←/→`）在统一视图历史间前进/后退、`Esc` 关闭菜单或抽屉。
+  - `/` 聚焦全局搜索，`F` 居中放大选中对象，`Ctrl+Z` / `Ctrl+Shift+Z`（或 `Alt+←/→`）后退或前进。
+  - 切换视图期间仍可浏览旧图。用活动条的 `Cancel` 取消指定操作，或用 `Esc` 逐层关闭弹窗和菜单后先取消前景操作，再取消导出。提交前取消会保留原视图和历史位置。
 
 ### 4.2 大图浏览、局部聚焦与手工校准（Netlist）
 
@@ -111,7 +112,7 @@
 - **可读性控制、不布线 Net 与手工校准**：
   - `Settings → Display` 支持切换 `Show aliases`、`Fanout hubs`（扇出 `≥ 8`）以及 `Gate symbols`（`Rectangles` 矩形框 ↔ `Conventional` 标准门符号）；符号的实际引脚侧向变化时同步更新测量与布线。
   - 选中 `clk` / `reset` 等高扇出线网后在 `Inspector → Connections → Net routing` 取消勾选 `Route net`，可隐藏其几何走线而保留完整连接与追踪能力。
-  - 开启上下文栏 `Adjust` 可直接拖拽节点（释放后仅局部重布线）或在 `Inspector → Adjust` 覆盖单实例尺寸/属性/引脚方向；通过 `File → Save Golden` / `Load Golden…`（v5 带内容指纹校验）保存和复原。
+  - 在 URL 加 `?debug=1` 后重新加载，点击 `Debug: Adjust` 才能拖动节点或编辑单实例尺寸、属性和引脚方向。普通页面仍可用 `File → Save Golden` / `Load Golden…` 保存和恢复视图，存档不会开启编辑。
 
 ### 4.3 Timing 时序标注与 Compare 双模块对比
 
@@ -131,10 +132,11 @@
 - **`.level` 层级与裕量报告**：支持两列 PI 初始 `at_level` 简写向下游传播拓扑层级，以及带表头的 `point at_level rt_level slack_level` 报告；各图独立保存 Level 附件。
 - **视图与分析**：默认 `Logic View`（可切换 `Standard` 分层）；`Highlight connections` 支持按 `All` / `Off` / `N levels` 追踪上下游；`Settings → AIG overlays` 提供 `Block labels`、`Dim outside selected result`、`Logical critical path`、`High fanout`；`Navigator → Analysis` 与 `Inspector → Analysis` 提供结构重收敛（蓝/橙见证路径 + 青色并集）及 **XOR2 / XNOR2 / MUX2** 逻辑块识别与点相关查询。
 
-### 4.6 SSH 远程工作台与 EDA/Tcl 集成
+### 4.6 SSH 远程工作台与 EDA Shell 集成
 
 - **SSH 端口转发**：服务器执行 `./ngb --no-open --browse-root /work/run`（或 `npm start -- --no-open` / Linux 单文件 `ngb start`），本地转发端口后用终端打印的 `pairUrl` 打开浏览器，即可通过 `File → Open from server…` 直接选择服务器文件。
-- **多页终端与脚本控制**：同一后端支持多个浏览器标签页（`pages` 查看、`use p1` 选中）；交互式 `ngb>`、独立 CLI `ngb cmd --state-file ...` 与 `tools/eda/ngb.tcl`（`::ngb::Start / Status / Stop / Connect / Cmd`）共用 **182 条命令与 5 个简写**（支持 `--async` 与 `job wait`）。
+- 用 `pages` 查看已配对的浏览器页面，用 `use p1` 选中目标页。长任务用 `--async` 取得请求号，`job wait <ID>` 等待回执。执行中的可取消任务可在同一页面用 `activity cancel <ID>` 中止。
+- 用 `gui_get_selection` 查询当前选区，或在 Tcl 中用 `::ngb::OnSelection` 订阅选区事件。实时数据源支持快照时，可从 `Snapshots` 选择两个版本进入 Compare。
 
 ---
 
@@ -159,7 +161,7 @@ flowchart LR
     AppCore["公共应用核与命令总线<br/>src/application/ + src/contracts/ + src/bootstrap/"]
     NetDomain["Netlist 领域<br/>src/domains/netlist/"]
     AigDomain["AIG 领域<br/>src/domains/aig/"]
-    SvgRender["SVG 场景与渐进渲染<br/>src/diagram/ + src/render/"]
+    SvgRender["SVG / Canvas 2D 场景渲染<br/>src/diagram/ + src/render/"]
     Shell --> AppCore
     AppCore --> NetDomain
     AppCore --> AigDomain
@@ -178,7 +180,7 @@ flowchart LR
     Artifacts["离线文件导出<br/>独立 SVG / Golden v5 / JSONL 日志"]
   end
 
-  Launchers -- "HTTP 静态资源 + SSH 转发配对 + 182 命令通道" --> Shell
+  Launchers -- "HTTP 静态资源、命令与选区事件" --> Shell
   NetDomain <--> NetLayout
   AigDomain <--> AigLayout
   AppCore <--> StructWorker
@@ -197,7 +199,7 @@ flowchart TD
   NetDom["Netlist 领域流水线<br/>src/domains/netlist/<br/>parser/ -> netlist/ -> infer/ · timing/ · analysis/ · search/"]
   AigDom["AIG 领域流水线<br/>src/domains/aig/<br/>DOT/BLIF 解析 -> .level 传播 -> 结构分析"]
   Layout["布局与正交布线适配<br/>src/layout/ + vendor/elkjs + vendor/graphviz"]
-  Render["领域中性场景与 SVG 输出<br/>src/diagram/ -> src/render/"]
+  Render["领域中性场景与 SVG / Canvas 2D 输出<br/>src/diagram/ -> src/render/"]
   Infra["基础设施横切层<br/>src/foundation/ · src/platform/ · src/persistence/"]
 
   UI --> App
@@ -219,15 +221,15 @@ flowchart TD
 | `src/application/` & `src/contracts/` & `src/bootstrap/` | 多领域文档/会话状态机、命令总线、异步任务协调与领域注册 |
 | `src/domains/netlist/` & `src/domains/aig/` | Netlist 与 AIG 各自独立的投影、查询、分析与用例实现 |
 | `src/parser/` `netlist/` `infer/` `timing/` `analysis/` `search/` | 结构化解析、IR 模型、无库/Liberty 推断、STA 时序、重收敛与搜索索引 |
-| `src/layout/` & `src/diagram/` & `src/render/` | `AnchorLayered`、`ELK`、Graphviz 适配、领域中性显示图与 SVG 渐进渲染 |
+| `src/layout/` & `src/diagram/` & `src/render/` | `AnchorLayered`、`ELK`、Graphviz 适配、领域中性显示图、SVG 渐进渲染与 Canvas 2D 绘制 |
 | `src/platform/` `persistence/` `foundation/` | Web Worker 包装、session/localStorage/Golden 持久化与基础工具/脱敏日志 |
 | `tools/` & `native/` & `vendor/` | 通用单入口 `./ngb`/`ngb.cmd`、Node/Python 服务、Windows/Linux 启动器、`ngb.tcl` 与离线 ELK/Graphviz 引擎 |
 
 ### 5.4 关键实现机制（点到为止）
 
-1. **布局引擎与自动降级**。Netlist 默认使用自研 `AnchorLayered`，当前全节点映射回归 47/47 零硬违规。若布局失败，工作台在当次操作尝试一次 `ELK`。AIG 使用独立 Graphviz/WASM Worker，布局和分析分别采用 20 秒及 15 秒超时。
-2. **交互流畅度保障**：缩放/平移/拖拽热路径只更新轻量 DOM 预览与变换矩阵；`Adjust` 释放后仅对受影响边局部重布线；可见节点+边 `≥ 400` 启用可取消渐进渲染，缩放 `< 0.65` 启用 LOD 隐藏细节，扇出 `≥ 8` 自动生成 Hub。
-3. **可观测性与测试矩阵**：页面内存 `Process Log`（11 个 Phase、500 条上限、自动脱敏导出 JSONL）+ 终端磁盘 JSONL（~2 MiB 轮转、14 天清理）；测试涵盖 `npm test`（1,570+ 单测 + AST 架构门禁）、`test:docs`、`test:mapped-cases` 与 `test:remote-protocol`。
+1. 网表默认使用 `AnchorLayered`，失败时可尝试一次 `ELK`。显式选择 `ELK` 后失败或主动取消时均直接结束。AIG 使用独立的 Graphviz/WASM Worker。
+2. 网表 `Auto` 按 Whole、Focused 或 Show Path 的最终显示图判断。节点超过 1,000 个或物理线段超过 8,000 条时选用 Canvas 2D，否则使用 SVG。Compare 两侧独立判断。Auto 下的层次概览和 AIG 保持 SVG。
+3. `npm run test:mapped-cases` 先跑 47 个严格映射用例，再跑 47 个设计 × proc、coarse、mapped 三阶段 × Buses、Bits 两种模式，共 282 项。每项限时 45 秒，要求零硬违规、无降级。正式发布用 `npm run test:release` 核对同一提交的完整结果。
 
 ---
 
@@ -242,6 +244,6 @@ flowchart TD
 **延伸文档索引**：
 
 - 完整用户手册总目录：[`docs/USER_GUIDE.md`](USER_GUIDE.md)
-- 分册指南（01–09）：[01 入门与界面](guide/01-getting-started.md) · [02 导入与库](guide/02-import-and-libraries.md) · [03 网表浏览](guide/03-netlist-navigation-and-views.md) · [04 布局与导出](guide/04-layout-routing-and-adjust.md) · [05 时序与对比](guide/05-timing-and-compare.md) · [06 Show Path](guide/06-show-path.md) · [07 AIG 工作区](guide/07-aig-workspace.md) · [08 SSH 与 EDA](guide/08-remote-workbench-and-eda.md) · [09 日志与排障](guide/09-logging-workflows-and-faq.md)
+- 分册指南（01–11） · [01 入门与界面](guide/01-getting-started.md) · [02 导入与库](guide/02-import-and-libraries.md) · [03 网表浏览](guide/03-netlist-navigation-and-views.md) · [04 布局与导出](guide/04-layout-routing-and-adjust.md) · [05 时序与对比](guide/05-timing-and-compare.md) · [06 Show Path](guide/06-show-path.md) · [07 AIG 工作区](guide/07-aig-workspace.md) · [08 SSH 与 EDA](guide/08-remote-workbench-and-eda.md) · [09 日志与排障](guide/09-logging-workflows-and-faq.md) · [10 实时快照与适配器](guide/10-live-snapshot-adapter.md) · [11 Shell 双向联动](guide/11-shell-bidirectional-workflow.md)
 - 技术与规范文档：[`ARCHITECTURE.md`](ARCHITECTURE.md) · [`UNIVERSAL_LAUNCHER.md`](UNIVERSAL_LAUNCHER.md) · [`LINUX_SINGLE_FILE_LAUNCHER.md`](LINUX_SINGLE_FILE_LAUNCHER.md) · [`timing_format_spec.md`](design/timing_format_spec.md) · [`aig_level_format_spec.md`](design/aig_level_format_spec.md) · [`remote_workbench_commands.md`](plans/remote_workbench_commands.md)
 - 配套演示文稿（14 页宽屏）：[`docs/PROJECT_INTRO.pptx`](PROJECT_INTRO.pptx)
