@@ -141,7 +141,9 @@ export function instrumentDetails(path, source) {
           leavingScans: 0, enteringScans: 0, leavingMs: 0, enteringMs: 0, shiftMs: 0, rebuildMs: 0 };
         let __start;`);
       replace("function growTightTree(ids, edges, ranks, signal)", "function growTightTree(ids, edges, ranks, signal, __rank)");
-      before("tree.clear();", "__rank.tightRounds++;");
+      before("tree.clear();", `
+        __details.rankProgress(__rank, "tight-tree", __rank.extensions, tree.size);
+        __rank.tightRounds++;`);
       before("const edge = connected[frame.next++]", "__rank.dfsVisits++;");
       before("for (const edge of edges) if ((reached", "__rank.extensions++; __rank.tightScans += edges.length;");
       replace("const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal);", `
@@ -149,7 +151,9 @@ export function instrumentDetails(path, source) {
         __start = performance.now();
         const tree = growTightTree(reduced.ids, reduced.edges, ranks, signal, __rank);
         __rank.tightMs = performance.now() - __start;`);
-      before("let leaving;", "__start = performance.now();");
+      before("let leaving;", `
+        __details.rankProgress(__rank, "pivot", pivots.length, tree.size);
+        __start = performance.now();`);
       before("if (state.cutValue(edge) < NEGATIVE_CUT_TOLERANCE)", "__rank.leavingScans++;");
       before("if (!leaving) break;", "__rank.leavingMs += performance.now() - __start;");
       before("for (const edge of reduced.edges) if (state.inHead", `
@@ -235,7 +239,7 @@ function __placeJoins(graph, options = {}) {`);
   return "const __details = globalThis.__anchor1mDetails;\n" + source;
 }
 
-export function createDetails() {
+export function createDetails(onProgress) {
   let data = {}, metadata, joinActive = false;
   return {
     reset() { data = {}; metadata = undefined; joinActive = false; },
@@ -258,6 +262,12 @@ export function createDetails() {
       }
     },
     spans, expansion, boundary,
+    // Sample completed iterations before the next scan. Keep partial
+    // measurements separate from the evidence for a completed component.
+    rankProgress(row, step, completed, treeEdges) {
+      if (!onProgress || (completed && (completed & (completed - 1)))) return;
+      onProgress({ ...row, step, completed, treeEdges });
+    },
     ranks(ids, edges, row, evidence) {
       row.dag = dagEvidence(ids, edges, metadata);
       const { pivotCount, iterationLimit, zeroShiftCount, negativeCutCount, termination } = evidence;

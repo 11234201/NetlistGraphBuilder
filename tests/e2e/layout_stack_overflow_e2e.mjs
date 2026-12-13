@@ -31,10 +31,10 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.context().route("**/src/layout/routeSegmentIndex.js", async route => {
     const response = await route.fetch();
     const body = await response.text();
-    const original = "return new RouteSegmentIndex(edges.flatMap(getEdgeRouteSegments));";
+    const original = "return createStaticRouteSegmentIndex(edges.flatMap(getEdgeRouteSegments));";
     assert.ok(body.includes(original));
     await route.fulfill({ response, body: body.replace(original,
-      "return new RouteSegmentIndex(globalThis.failRouteIndexForTest ? " +
+      "return createStaticRouteSegmentIndex(globalThis.failRouteIndexForTest ? " +
       "[{start:{x:NaN,y:0},end:{x:4,y:0}}] : edges.flatMap(getEdgeRouteSegments));") });
   });
   await page.goto(url);

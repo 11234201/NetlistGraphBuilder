@@ -8,7 +8,8 @@ async function exercise(enabled) {
   const { registerHooks } = await import("node:module");
   const { createHash } = await import("node:crypto");
   const { createDetails, instrumentDetails } = await import("./tools/anchor_1m_details.mjs");
-  const details = globalThis.__anchor1mDetails = createDetails();
+  const progress = [];
+  const details = globalThis.__anchor1mDetails = createDetails(sample => progress.push(sample));
   const hooks = enabled && registerHooks({ load(url, context, next) {
     const module = next(url, context);
     if (!url.endsWith(".js") || !url.includes("/src/")) return module;
@@ -76,7 +77,7 @@ async function exercise(enabled) {
   };
   const expanded = buildProperGraph(assignLayers(orientGraph(createCanonicalGraph(input))));
   const output = createHash("sha256").update(JSON.stringify([result, evidence, split, wires, joined, fallback, expanded])).digest("hex");
-  console.log(JSON.stringify({ output, chain, extra, item, join, failedJoin, expansion: details.snapshot(),
+  console.log(JSON.stringify({ output, chain, extra, item, join, failedJoin, progress, expansion: details.snapshot(),
     same: fallback === overBudget, status: result.layoutStatus }));
 }
 
@@ -88,7 +89,12 @@ function run(enabled) {
 }
 
 test("1M details preserve product, weighted simplex, split, ownership and Join outputs", () => {
-  const { output, chain, extra, item, join, failedJoin, expansion, same, status } = run(true);
+  const { output, chain, extra, item, join, failedJoin, expansion, same, status, progress } = run(true);
+  const pivot = progress.find(x => x.step === "pivot" && x.completed === 1 && x.nodes === 4);
+  assert.equal(pivot.enteringScans, 4);
+  assert.equal(pivot.treeEdges, 3);
+  assert.equal(progress[0].step, "tight-tree");
+  assert.equal(progress[0].tightRounds, 0);
   assert.equal(output, run(false).output);
   assert.equal(status, "routed");
   assert.equal(chain.p2.last.nodes, 50);
@@ -138,6 +144,11 @@ test("1M details preserve product, weighted simplex, split, ownership and Join o
 });
 
 test("detail collection bounds retained samples and rejects missing or ambiguous instrumentation", () => {
+  const progress = [];
+  const partial = createDetails(sample => progress.push(sample.completed));
+  for (let i = 0; i <= 100; i++) partial.rankProgress({}, "tight-tree", i, 0);
+  assert.deepEqual(progress, [0, 1, 2, 4, 8, 16, 32, 64]);
+  assert.deepEqual(partial.snapshot(), {});
   const details = createDetails();
   for (let i = 1; i <= 100; i++) details.wire({ length: i }, [{ logicalEdgeIds: ["id"] }], false, false);
   const snapshot = details.snapshot();

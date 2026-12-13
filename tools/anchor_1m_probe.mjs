@@ -15,7 +15,11 @@ export function memorySample() {
 }
 
 export function installMillionProbe(emit) {
-  const details = globalThis.__anchor1mDetails = createDetails();
+  const details = globalThis.__anchor1mDetails = createDetails(progress => {
+    if (progress.nodes >= 100000) {
+      phase("sample", "assignLayers", { progress, elapsedMs: performance.now() - start });
+    }
+  });
   let stats, choices, ordinals, component, counts, current, previous, start, largest;
   function reset() {
     stats = probe.reset();
