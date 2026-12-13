@@ -2,6 +2,8 @@ import { freezeRecord, checkCancelled } from './protocol.js';
 import { validateProperGraph } from './validate_proper.js';
 import { mergeDummyLineage } from './proper_index.js';
 
+const inverted = node => node.dummyRole === 'source_inverted' || node.dummyRole === 'target_inverted';
+
 export function mergeHyperedgeDummies(input, { signal } = {}) {
   validateProperGraph(input);
   const nodes = new Map(input.nodes.map((node) => [node.id, { ...node, ports: node.ports.map((port) => ({ ...port })) }]));
@@ -9,7 +11,21 @@ export function mergeHyperedgeDummies(input, { signal } = {}) {
   const root = (id) => { let current = id; while (parent.get(current) !== current) current = parent.get(current);
     while (parent.get(id) !== id) { const next = parent.get(id); parent.set(id, current); id = next; } return current; };
   const union = (a,b) => { const left = root(a), right = root(b); if (left !== right) parent.set(right,left); };
-  for (const edge of input.edges) union(edge.sourcePortId, edge.targetPortId);
+  // Only an inverted port can own a same-layer segment. Track its opposite
+  // endpoint so a later adjacent merge cannot consume the last owner.
+  const opposite = new Map();
+  function remember(id, other) {
+    if (!inverted(nodes.get(id))) return;
+    if (!opposite.has(id)) opposite.set(id, []);
+    opposite.get(id).push(other);
+  }
+  for (const edge of input.edges) {
+    union(edge.sourcePortId, edge.targetPortId);
+    if (edge.segmentKind === 'inverted_port') {
+      remember(edge.sourceNodeId, edge.targetNodeId);
+      remember(edge.targetNodeId, edge.sourceNodeId);
+    }
+  }
   for (const node of input.nodes) if (node.kind === 'long_edge') union(node.ports[0].id, node.ports[1].id);
   const logical = new Map(input.logicalEdges.map((edge) => [edge.id, edge]));
   const netByDummy = new Map(), lineageParts = new Map();
@@ -19,6 +35,11 @@ export function mergeHyperedgeDummies(input, { signal } = {}) {
     lineageParts.set(node.id, [node.lineage]);
   }
   const representatives = new Map(), portReplacements = new Map(), equivalences = [];
+  function keepsOwner(current, previous) {
+    if (inverted(previous) || !opposite.has(current.id)) return true;
+    return opposite.get(current.id).every(id =>
+      id !== current.id && inverted(nodes.get(representatives.get(id) ?? id)));
+  }
   const layers = input.layers.map((layer) => {
     const ids = [];
     for (const id of layer.nodeIds) {
@@ -26,7 +47,8 @@ export function mergeHyperedgeDummies(input, { signal } = {}) {
       const current = nodes.get(id), previous = nodes.get(ids.at(-1));
       const sameNet = previous?.kind === 'long_edge' && current.kind === 'long_edge'
         && netByDummy.get(previous.id) !== null && netByDummy.get(previous.id) === netByDummy.get(current.id);
-      if (sameNet && root(previous.ports[0].id) === root(current.ports[0].id)) {
+      if (sameNet && root(previous.ports[0].id) === root(current.ports[0].id)
+          && keepsOwner(current, previous)) {
         representatives.set(id, previous.id);
         portReplacements.set(current.ports[0].id, previous.ports[0].id);
         portReplacements.set(current.ports[1].id, previous.ports[1].id);
