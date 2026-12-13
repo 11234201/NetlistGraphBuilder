@@ -8,10 +8,11 @@ import { createLiveProviderInput } from "./live_provider_input.js";
 import { createRemoteActivity } from "./remote_activity.js";
 import { createRemoteContextSync } from "./remote_context_sync.js";
 import { runProviderNavigation } from "./remote_provider_navigation.js";
-import { wasProviderRequestReported } from "../platform/provider_client.js";
 
 const pendingStates = new Set(["reading", "queued", "delivered", "executing"]);
 const maxPendingPickerRetries = 64;
+const pollWaitMs = 5000;
+const liveCancelPollWaitMs = 1000;
 const isCancellation = error => error?.name === "AbortError" || error?.code === "CANCELLED";
 const failureCode = error => typeof error?.code === "string" && error.code ? error.code : "COMMAND_FAILED";
 
@@ -53,7 +54,8 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     return { ...active, page:identity?.page, documentVersion, pickerState:picker?.state() || "closed" };
   }
   function log(error, operation, requestId, details = {}) {
-    if (isCancellation(error) || wasProviderRequestReported(error)) return;
+    if (isCancellation(error)) return;
+    // The log correlates an existing Provider warning by error identity, retaining its RPC ID.
     try {
       logProcess("error", commandPhase(operation), errorMessage(error), {
         error, operation, code:failureCode(error), requestId,
@@ -310,7 +312,11 @@ export async function bindRemoteWorkbench({ document, windowTarget: w, domainWor
     while (!closing) {
       try {
         if (!pending) {
-          const polled = await call("poll", {lane, ...(lane !== "cancel" && {context:context()}), waitMs:5000},
+          // Two Live tabs each hold an event stream and two polls. Release the
+          // interrupt connection regularly so queued same-origin RPCs can run.
+          const waitMs = lane === "cancel" && providerPort?.readSource?.()?.model?.provider
+            ? liveCancelPollWaitMs : pollWaitMs;
+          const polled = await call("poll", {lane, ...(lane !== "cancel" && {context:context()}), waitMs},
             false, polling.signal);
           if (closing) break;
           if (polled.stopping === true) {

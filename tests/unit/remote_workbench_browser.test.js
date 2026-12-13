@@ -252,7 +252,7 @@ test("AIG capacity and first-layout failures identify the failed file without pu
   assert.deepEqual(collection.list(), []);
 });
 
-test("pagehide cancels both outstanding polls before a single independent keepalive leave", async () => {
+for (const live of [false, true]) test(`pagehide cancels both outstanding ${live ? "Live" : "file"} polls before a single independent keepalive leave`, async () => {
   const handlers = new Map(), pending = [], events = [], logs = [];
   const response = body => ({ok:true, json:async () => body});
   const w = {
@@ -260,7 +260,7 @@ test("pagehide cancels both outstanding polls before a single independent keepal
     history:{replaceState() {}}, performance:{getEntriesByType:() => []},
     setTimeout:queueMicrotask, addEventListener:(name, fn) => handlers.set(name, fn),
     async fetch(_url, {body, signal, keepalive}) {
-      const {op, lane} = JSON.parse(body);
+      const {op, lane, waitMs} = JSON.parse(body);
       if (op === "join") return response({page:"p1", connection:"c", cancelLane:true});
       if (op === "leave") {
         events.push([op, keepalive, signal]);
@@ -269,18 +269,20 @@ test("pagehide cancels both outstanding polls before a single independent keepal
       assert.equal(op, "poll");
       return new Promise((resolve, reject) => {
         signal.addEventListener("abort", () => { events.push(["abort", lane]); reject(signal.reason); }, {once:true});
-        pending.push(lane);
+        pending.push([lane, waitMs]);
       });
     }
   };
   const element = { append(){}, add(){}, setAttribute(){}, addEventListener(){}, querySelector:() => element };
   const document = { body:element, createElement:() => element, getElementById:() => element };
   const running = bindRemoteWorkbench({document, windowTarget:w, domainWorkbench:{context:() => ({})},
+    providerPort: { readSource: () => ({ model: { provider: live ? { designId: "chip" } : null } }) },
     readNetlist:() => ({mode:"Single"}), logProcess:(...args) => logs.push(args)});
   await untilMicrotask(() => pending.length === 2, "both long polls");
   handlers.get("pagehide")();
   handlers.get("pagehide")();
   await running;
+  assert.deepEqual(pending, [["work", 5000], ["cancel", live ? 1000 : 5000]]);
   assert.deepEqual(events, [["abort", "work"], ["abort", "cancel"], ["leave", true, undefined]]);
   assert.deepEqual(logs, []);
 });

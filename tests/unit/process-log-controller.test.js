@@ -4,6 +4,7 @@ import { createProcessLogController } from "../../src/ui/process_log_controller.
 import { createWorkbenchActivity } from "../../src/application/workbench_activity.js";
 import { exportProcessLog } from "../../src/application/log_export.js";
 import { createProviderClient } from "../../src/platform/provider_client.js";
+import { bindRemoteWorkbench } from "../../src/app/remote_workbench.js";
 
 function control(value = "") {
   const listeners = {};
@@ -153,6 +154,47 @@ test("a real Provider busy warning retains ownership when the remote command rep
     const [exported] = downloads[0][0].trim().split("\n").map(JSON.parse);
     assert.deepEqual(exported, saved); assert.doesNotMatch(downloads[0][0], /DO_NOT_EXPORT/);
   } finally { client.close(); controller.dispose(); }
+});
+
+test("the workbench correlates a failed Focus receipt with the original Provider warning", async t => {
+  const { controller } = setupLog();
+  const client = createProviderClient({
+    fetch: async () => new Response(null, { status: 503 }),
+    logProcess: controller.append
+  });
+  t.after(() => { client.close(); controller.dispose(); });
+  const job = { id: "focus-3", name: "focus replace", args: ["u_core"], opts: {} };
+  const receipts = [];
+  const element = { append() {}, setAttribute() {}, addEventListener() {}, querySelector: () => element };
+  const document = { body: element, createElement: () => element, getElementById: () => element };
+  const windowTarget = {
+    location: { hash: "#ngb=token" }, history: { replaceState() {} }, performance: { getEntriesByType: () => [] },
+    setInterval: () => 0, clearInterval() {}, addEventListener() {},
+    async fetch(_url, { body }) {
+      const request = JSON.parse(body);
+      if (request.op === "ack") receipts.push(request);
+      const replies = { join: { page: "p1", connection: "c" }, grant: { granted: true },
+        poll: receipts.length ? { stopping: true } : { job }, ack: {}, leave: {} };
+      return Response.json(replies[request.op]);
+    }
+  };
+  await bindRemoteWorkbench({ document, windowTarget, domainWorkbench: { context: () => ({}) },
+    readNetlist: () => ({ mode: "Single", documentId: "doc", moduleName: "core" }),
+    navigation: () => client.request("design.getInfo", {}, { context: { documentId: "doc", documentRevision: 3 } }),
+    logProcess: controller.append, setStatus() {}
+  });
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].error.code, "provider.busy");
+  assert.equal(controller.model.size, 1);
+  const { level, details } = JSON.parse(controller.model.toJsonLines());
+  assert.equal(level, "warning");
+  assert.equal(details.operation, "provider.request");
+  assert.equal(details.command, job.name);
+  assert.equal(details.commandRequestId, receipts[0].id);
+  assert.ok(details.requestId && details.requestId !== job.id);
+  assert.equal(details.page, "p1");
+  assert.equal(details.documentRevision, 3);
+  assert.ok(details.error.stack && details.error.cause);
 });
 
 test("warning correlation expires with its entry and does not merge independent scoped failures", () => {
