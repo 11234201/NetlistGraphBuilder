@@ -60,10 +60,11 @@ export function projectNetlistBuses(graph, fullGraph = graph) {
       continue;
     }
     const key = JSON.stringify([projected.source, projected.sourcePin, projected.target, projected.targetPin, edge.signalSpan.signalId]);
-    if (!buckets.has(key)) buckets.set(key, []);
-    buckets.get(key).push(projected);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(projected);
+    else buckets.set(key, [projected]);
   }
-  let edges = [...scalars];
+  let edges = scalars;
   const mergedRuns = new Map();
   const appendRun = run => {
     const edge = createBusEdge(run);
@@ -92,8 +93,9 @@ export function projectNetlistBuses(graph, fullGraph = graph) {
   const displayEdgeIds = new Map();
   for (const edge of edges) {
     for (const id of edge.logicalEdgeIds || [edge.id]) {
-      if (!displayEdgeIds.has(id)) displayEdgeIds.set(id, []);
-      displayEdgeIds.get(id).push(edge.id);
+      const ids = displayEdgeIds.get(id);
+      if (ids) ids.push(edge.id);
+      else displayEdgeIds.set(id, [edge.id]);
     }
   }
   return {
@@ -343,22 +345,31 @@ function firstDefinedPosition(run, field) {
 }
 
 function expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDisplayId, fullGraph) {
-  const widths = new Map([...nodesByDisplayId].map(([id, node]) => [id,
-    new Map((node.portDescriptors || []).map(port => [port.pin, terminalDescriptorWidth(port)]))]));
+  const widths = terminalWidths(nodesByDisplayId);
   const terminalWidth = edge => widths.get(edge.source)?.get(edge.sourcePin) || nodesByDisplayId.get(edge.source)?.busWidth || 1;
-  const terminalEdges = new Map();
-  for (const edge of edges) {
+  // Keep the tail of each terminal's circular list. The next slot at
+  // the tail is its first edge. Only carrier candidates need an array.
+  const terminalEdges = new Map(), next = new Uint32Array(edges.length);
+  for (let index = 0; index < edges.length; index++) {
+    const edge = edges[index];
     const key = terminalKey(edge.source, edge.sourcePin);
-    if (!terminalEdges.has(key)) terminalEdges.set(key, []);
-    terminalEdges.get(key).push(edge);
+    const tail = terminalEdges.get(key);
+    next[index] = tail === undefined ? index : next[tail];
+    if (tail !== undefined) next[tail] = index;
+    terminalEdges.set(key, index);
   }
   const directCarrierEdges = new Set();
-  for (const [key, list] of terminalEdges) {
+  for (const [key, tail] of terminalEdges) {
     const [nodeId] = JSON.parse(key), node = nodesByDisplayId.get(nodeId);
     const { range, parentName, name } = node?.ref || {};
-    if (node?.kind !== "input" || range?.width !== terminalWidth(list[0]) ||
+    if (node?.kind !== "input" || range?.width !== terminalWidth(edges[next[tail]]) ||
         !Number.isSafeInteger(range.msb) || !Number.isSafeInteger(range.lsb) ||
         !Object.hasOwn(fullGraph.signalConnections?.signalIds || {}, parentName || name)) continue;
+    const list = [];
+    for (let i = next[tail]; ; i = next[i]) {
+      list.push(edges[i]);
+      if (i === tail) break;
+    }
     const validPosition = edge => Number.isSafeInteger(edge.sourceSequencePosition) && edge.sourceSequencePosition >= 0 &&
       edge.sourceSequencePosition + (edge.busWidth || 1) <= range.width &&
       ((edge.busWidth || 1) === 1 || Math.abs(edge.sourceSequenceStep) === 1);
@@ -403,7 +414,8 @@ function expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDisplayId, f
     maximumMaterializedBits: DEFAULT_MAXIMUM_MATERIALIZED_BITS, omittedOverlapClusters });
   if (unresolvedOverlapClusters) diagnostics.push({ code: "bus-overlap-unresolved", operation: "netlist.bus-projection",
     severity: "warning", partial: true, reason: "compact-source-interval", unresolvedOverlapClusters });
-  return { edges: edges.flatMap(edge => replacements.get(edge) || [edge]), diagnostics, remainingBits };
+  const expanded = replacements.size ? edges.flatMap(edge => replacements.get(edge) || edge) : edges;
+  return { edges: expanded, diagnostics, remainingBits };
 
   function acceptCluster(cluster) {
     if (cluster.length < 2) return;
@@ -424,22 +436,43 @@ function expandOverlappingSourceIntervals(edges, mergedRuns, nodesByDisplayId, f
   }
 }
 
-function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focused, unroutedNets, remainingSplitBits }) {
-  const byInput = new Map(), byOutput = new Map();
-  let resolveTrunkNet, readOutputSpan, readSplitLoads;
-  let omittedSplitAdapters = 0, unverifiedSplits = 0;
+function terminalWidths(nodesByDisplayId, inputCandidates) {
   const widths = new Map();
   for (const [id, node] of nodesByDisplayId) {
-    widths.set(id, new Map((node.portDescriptors || []).map((port) => [port.pin, terminalDescriptorWidth(port)])));
+    if (inputCandidates) {
+      // Defer inherited and computed kinds to the sorted group lookup.
+      const kind = Object.getOwnPropertyDescriptor(node, "kind");
+      if (!kind || !("value" in kind) || kind.value === "input") inputCandidates.add(id);
+    }
+    const descriptors = node.portDescriptors;
+    if (!descriptors) continue;
+    // Missing descriptors fall back to the node width or one. On scalar
+    // nodes keep only wide pins, respecting the last descriptor for each pin.
+    let pins;
+    const entries = descriptors.map(port => [port.pin, terminalDescriptorWidth(port)]);
+    for (const [pin, width] of entries) {
+      if (width > 1 || "busWidth" in node) (pins ??= new Map()).set(pin, width);
+      else pins?.delete(pin);
+    }
+    if (pins?.size) widths.set(id, pins);
   }
+  return widths;
+}
+
+function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focused, unroutedNets, remainingSplitBits }) {
+  const originalEdgeCount = edges.length;
+  let resolveTrunkNet, readOutputSpan, readSplitLoads;
+  let omittedSplitAdapters = 0, unverifiedSplits = 0;
+  const inputCandidates = new Set();
+  const widths = terminalWidths(nodesByDisplayId, inputCandidates);
   const terminalWidth = (nodeId, pin) => widths.get(nodeId)?.get(pin) || nodesByDisplayId.get(nodeId)?.busWidth || 1;
+  const byOutput = new Map();
   for (const edge of edges) {
-    collect(byOutput, edge, "source", "sourcePin");
-    collect(byInput, edge, "target", "targetPin");
+    const key = adapterKey(edge.source, edge.sourcePin, true);
+    if (key !== null) collect(byOutput, key, edge);
   }
-  // Split before Join. The input map contains the same edge records and still
-  // points to the original target terminal after a source is rewritten.
-  for (const [key, list] of [...byOutput].sort(([a], [b]) => compare(a, b))) {
+  for (const key of [...byOutput.keys()].sort(compare)) {
+    const group = byOutput.get(key), list = Array.isArray(group) ? group : [group];
     const [nodeId, pin] = JSON.parse(key);
     const sourceSpan = annotateInputSourceSpans(nodesByDisplayId.get(nodeId), list, fullGraph);
     const width = terminalWidth(nodeId, pin);
@@ -470,10 +503,20 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focuse
       else for (const edge of list) Object.assign(edge, { routingNet, sharedAliasCarrier: true });
     }
   }
-  for (const [key, list] of [...byInput].sort(([a], [b]) => compare(a, b))) {
+  byOutput.clear();
+  readOutputSpan = readSplitLoads = null;
+  // Splits only rewrite sources and append trunks. Group the original
+  // targets in their original order, sharing the trunk name reservation.
+  const byInput = new Map();
+  for (let index = 0; index < originalEdgeCount; index++) {
+    const edge = edges[index], key = adapterKey(edge.target, edge.targetPin, false);
+    if (key !== null) collect(byInput, key, edge);
+  }
+  for (const key of [...byInput.keys()].sort(compare)) {
+    const list = byInput.get(key);
     const [nodeId, pin] = JSON.parse(key);
     const width = terminalWidth(nodeId, pin);
-    if (width > 1 && list.length > 1) insertAdapter("join", nodeId, pin, width, list);
+    if (width > 1 && Array.isArray(list)) insertAdapter("join", nodeId, pin, width, list);
   }
   const diagnostics = [];
   if (omittedSplitAdapters) diagnostics.push({ code: "vector-width-limit", operation: "netlist.bus-projection",
@@ -483,10 +526,26 @@ function addTerminalAdapters(nodes, edges, nodesByDisplayId, fullGraph, { focuse
     severity: "warning", partial: true, reason: "unverified-source-positions", omittedSplitAdapters: unverifiedSplits });
   return diagnostics;
 
-  function collect(groups, edge, nodeField, pinField) {
-    const key = terminalKey(edge[nodeField], edge[pinField]);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(edge);
+  function adapterKey(nodeId, pin, split) {
+    // Match terminalKey's JSON normalization, including missing pins.
+    let key;
+    if (typeof nodeId !== "string" || typeof pin !== "string") {
+      key = terminalKey(nodeId, pin);
+      [nodeId, pin] = JSON.parse(key);
+    }
+    // Keep scalar input annotations. Never sample a node width getter
+    // per branch: the original terminal order determines its first read.
+    const node = nodesByDisplayId.get(nodeId);
+    if (split && inputCandidates.has(nodeId) || widths.get(nodeId)?.get(pin) > 1 ||
+        node && "busWidth" in node) return key ?? terminalKey(nodeId, pin);
+    return null;
+  }
+  function collect(groups, key, edge) {
+    // Projected edges are records, so singletons need no separate array.
+    const group = groups.get(key);
+    if (!group) groups.set(key, edge);
+    else if (Array.isArray(group)) group.push(edge);
+    else groups.set(key, [group, edge]);
   }
   function readCarrierSpan(node, pin, inputSourceSpan, position, width) {
     if (!Number.isSafeInteger(position) || position < 0) return null;

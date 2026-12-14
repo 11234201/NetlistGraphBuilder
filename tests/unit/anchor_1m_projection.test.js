@@ -45,7 +45,7 @@ async function exercise() {
   };
   const expectedSteps = ["eligible", "primaryPorts", "lanes", "terminals", "buckets", "runs", "overlapWidths",
     "sourceGroups", "carriers", "intervals", "clusters", "overlap", "adapterWidths", "adapterGroups",
-    "splits", "joins", "displayIndex", "nodeTable"];
+    "splits", "joinGroups", "joins", "displayIndex", "nodeTable"];
   const source = readFileSync("tests/fixtures/multibit/01_vector_mux.v", "utf8");
   const raw = buildSchematicGraph(parseVerilog(source).modules[0]);
   const visible = normalizeGraphAliases(raw, { showAliases: false });
@@ -78,12 +78,15 @@ async function exercise() {
     assert.equal(at.clusters.completed, at.intervals.groups);
     assert.equal(at.adapterWidths.completed, at.terminals.nodes);
     assert.equal(at.adapterWidths.nodes, at.overlapWidths.nodes);
+    assert.ok(at.adapterWidths.indexedNodes <= at.adapterWidths.nodes);
     assert.equal(at.adapterGroups.completed, at.overlap.edges);
     assert.equal(at.splits.completed, at.adapterGroups.outputs);
-    assert.equal(at.joins.completed, at.adapterGroups.inputs);
+    assert.equal(at.joinGroups.completed, at.overlap.edges);
+    assert.equal(at.joins.completed, at.joinGroups.inputs);
     const splits = output.nodes.filter(node => node.gateKind === "split").length;
     const joins = output.nodes.filter(node => node.gateKind === "join").length;
     assert.ok(splits && joins);
+    assert.ok(at.joinGroups.inputs >= joins);
     assert.equal(at.splits.nodes - at.terminals.nodes, splits);
     assert.equal(at.joins.nodes - at.splits.nodes, joins);
     assert.equal(at.displayIndex.completed, output.edges.length);

@@ -40,37 +40,42 @@ export function instrumentProjection(url, source) {
     "completed: __terminals, nodes: nodes.length, aliases: terminalAliases.size");
   track("for (const edge of graph.edges) {", "buckets", "buckets: buckets.size, scalars: scalars.length",
     "\n    const source = bundled.get(edge.source)");
-  before("let edges = [...scalars];", "buckets", "completed: __buckets, buckets: buckets.size, scalars: scalars.length");
+  before("let edges = scalars;", "buckets", "completed: __buckets, buckets: buckets.size, scalars: scalars.length");
   track("for (const bucket of buckets.values()) {", "runs", "edges: edges.length, mergedRuns: mergedRuns.size");
   before("const overlapProjection = expandOverlappingSourceIntervals(", "runs",
     "completed: __runs, edges: edges.length, mergedRuns: mergedRuns.size");
 
-  before("const terminalEdges = new Map();", "overlapWidths", "nodes: widths.size");
-  track("for (const edge of edges) {", "sourceGroups", "groups: terminalEdges.size",
-    "\n    const key = terminalKey(edge.source, edge.sourcePin);");
+  replace("function terminalWidths(nodesByDisplayId, inputCandidates) {",
+    'function terminalWidths(nodesByDisplayId, inputCandidates) {\n  const __step = inputCandidates ? "adapterWidths" : "overlapWidths";');
+  track("for (const [id, node] of nodesByDisplayId) {", "widths", "indexedNodes: widths.size");
+  replace('globalThis.__anchor1mProjection("widthsProgress",', 'globalThis.__anchor1mProjection(__step + "Progress",');
+  before("return widths;", "widthCount", "completed: __widths, nodes: nodesByDisplayId.size, indexedNodes: widths.size");
+  replace('globalThis.__anchor1mProjection("widthCount",', 'globalThis.__anchor1mProjection(__step,');
+  track("for (let index = 0; index < edges.length; index++) {", "sourceGroups", "groups: terminalEdges.size",
+    '\n    const edge = edges[index];\n    const key = terminalKey(edge.source, edge.sourcePin);');
   before("const directCarrierEdges = new Set();", "sourceGroups",
     "completed: __sourceGroups, groups: terminalEdges.size");
-  track("for (const [key, list] of terminalEdges) {", "carriers", "edges: directCarrierEdges.size");
+  track("for (const [key, tail] of terminalEdges) {", "carriers", "edges: directCarrierEdges.size");
   before("const bySource = new Map();", "carriers", "completed: __carriers, edges: directCarrierEdges.size");
   track("for (const edge of edges) {", "intervals", "groups: bySource.size",
     "\n    const width = edge.busWidth || 1, start = edge.sourceSequencePosition;");
   before("const replacements = new Map();", "intervals", "completed: __intervals, groups: bySource.size");
   track("for (const [, intervals] of [...bySource].sort(([a], [b]) => compare(a, b))) {", "clusters",
     "replacements: replacements.size, remainingBits");
-  before("return { edges: edges.flatMap(edge => replacements.get(edge) || [edge]), diagnostics, remainingBits };",
+  before("const expanded = replacements.size ?",
     "clusters", "completed: __clusters, replacements: replacements.size, remainingBits, omittedOverlapClusters, unresolvedOverlapClusters");
   before("const adapterDiagnostics = addTerminalAdapters(", "overlap", "edges: edges.length");
 
-  track("for (const [id, node] of nodesByDisplayId) {", "adapterWidths", "nodes: widths.size");
-  before("const terminalWidth = (nodeId, pin) => widths.get(nodeId)", "adapterWidths",
-    "completed: __adapterWidths, nodes: widths.size");
-  track("for (const edge of edges) {", "adapterGroups", "inputs: byInput.size, outputs: byOutput.size",
-    '\n    collect(byOutput, edge, "source", "sourcePin");');
-  const splits = "for (const [key, list] of [...byOutput].sort(([a], [b]) => compare(a, b))) {";
-  const joins = "for (const [key, list] of [...byInput].sort(([a], [b]) => compare(a, b))) {";
-  before(splits, "adapterGroups", "completed: __adapterGroups, inputs: byInput.size, outputs: byOutput.size");
+  track("for (const edge of edges) {", "adapterGroups", "outputs: byOutput.size",
+    "\n    const key = adapterKey(edge.source, edge.sourcePin, true);");
+  const splits = "for (const key of [...byOutput.keys()].sort(compare)) {";
+  const joins = "for (const key of [...byInput.keys()].sort(compare)) {";
+  before(splits, "adapterGroups", "completed: __adapterGroups, outputs: byOutput.size");
   track(splits, "splits", "nodes: nodes.length, edges: edges.length");
-  before(joins, "splits", "completed: __splits, nodes: nodes.length, edges: edges.length, remainingSplitBits");
+  before("byOutput.clear();", "splits", "completed: __splits, nodes: nodes.length, edges: edges.length, remainingSplitBits");
+  track("for (let index = 0; index < originalEdgeCount; index++) {", "joinGroups",
+    "inputs: byInput.size");
+  before(joins, "joinGroups", "completed: __joinGroups, inputs: byInput.size");
   track(joins, "joins", "nodes: nodes.length, edges: edges.length");
   before("const diagnostics = [];\n  if (omittedSplitAdapters)", "joins",
     "completed: __joins, nodes: nodes.length, edges: edges.length, omittedSplitAdapters, unverifiedSplits");

@@ -231,3 +231,26 @@ K0 预测 coarse 需要 13,815,774 个虚点。根据独立样本每个虚点摊
 叠加 X1 最后修复的候选为 `x3_guard`。布局专项 277/277，单测 4,110 通过、1 跳过，架构、文档通过。默认 provider 的无探针 47 图对 X1 的 188 个指纹全部一致。三个档位布局中位为 737.9 / 4,506.6 / 10,416.7 ms，均 routed、零违规。当前单次结果较 X1 慢，未按可比负载交错复测，不能据此认定速度变化。Windows 基于 `34008140` 叠加 X1 与 X3 在 `dc_runs/r3-x3-1214/` 隔离打包，启动、ZIP、ELK 许可与 6 个运行时文件核对通过。ZIP SHA-256 为 `3bdc0f5384d2cb289c6a7ccf653a29bd92dcf7c71a2ae9c853deb12f1a1b8ea4`。
 
 `x3_probe` 和 `x3_guard` 两个版本均按 45,000 ms 原限时通过 47/47 及 282/282。最终候选严格样本最大布局 24,026 ms，141 输入的完整矩阵每阶段 94/94、每模式 141/141，最大用时 dp_020 mapped Bus 38,424 ms。所有配置均为默认 native-layered，全图、严格布线、不回退、零硬违规。见 `x3_guard/dc_runs/{all_focus.log,all.log,strict47.json,strict.log,benchmark.log,mapped.log,mapped.exit,netlist_stages_report.json}`。大图的真实上限留给 G1 按原资源两种模式独立复测。
+
+## B1　缩减 Bus 投影的共存索引
+
+合入后的 v12 补测见 `b0_master/dc_runs/flat_proc.jsonl`。共享服务器负载升至约 95，构图花费 957.0 s，工作区变换和连续段返回，3,386,918 边、707,446 个桶，合并 0。原 1,200 s 触发超时，进程 1,210.90 s 终止，峰值 18,195.46 MiB、60,757 个映射。该次未走到 F1 的失效点，不用于评估分配失败或性能变化。
+
+1. `b1_probe` 将输出端和输入端分开构造。Split 只改源及追加干线，Join 仅读原边界以内的目标，保持原顺序和同一个干线名称集合。保留标量主输入的来源标注、重复 pin 的最后宽度和缺省端子归一化。单独分开索引的样本峰值没有改善。
+2. `b1_review` 和 `b1_guard` 复查宽度、重叠、反向索引和诊断。复用标量数组，未替换时不复制全部边。筛掉不需要适配器的标量端口，单条记录在出现第二条时才升级为分组数组。发现逐边预读动态位宽会重复访问，略去非输入分组会漏掉引用读取错误，遍历非标准描述符会改变异常。保留排序后的按组读取，按原次序遍历每个端子，用边下标构成环形链表，仅为可能的直接载波构造分组数组。补充 getter、无效容器、重复端口、标量覆盖、单例、Split 干线及逻辑边重复项。原实现与候选各跑四个适配器用例，另有三个探针测试，合计 11/11。
+
+三版独立运行 `node dc_runs/independent4.mjs`，对照 `b0_master`。141 输入 × Whole/Focused，282 组输出深度比较与 JSON 逐字节一致，输入不变。包含 66,338 节点、380 Split 和 220 Join，276 组实际投影。摘要 `8aec337ed435869f965280a27efdbedf285f8d64aa9275bec27f836ce066ae1c`。V8 序列化字节在同版也可能不同，只以结构和 JSON 验证。
+
+`b1_guard/dc_runs/focus.log` 160/160，`b1_compat/dc_runs/signal.log` 的隔离信号检查兼容验证 13/13。131,072 节点 / 262,144 边模拟样本中，合入版、首次拆分、收缩宽度表、恢复异常顺序四版峰值 RSS 分别为 482.34、485.84、385.68 和 389.18 MiB，摘要同为 `50264ec0bff47f54ffe667afdef5bc206c3df08ddf73b540267c0dbe1a5c13dd`。见对应目录的 `dc_runs/sample.log`。
+
+### v12 全图复测与浏览器对照
+
+- 保持合入的生产识别规则，仅替换 B1。按相同原限额以 `--timeline` 顺序重放 `flat_proc`。输入 1,822,573 节点、3,386,918 边，707,446 个桶，合并 0，重叠替换 0。宽度表从全体节点降为 24,125 个节点，该点 heapUsed 为 19,044 → 17,554 MiB。参考版处理到分组第 160,000 边的采样后报分配失败，485.16 s 收到 SIGABRT，峰值 19,821.66 MiB。
+- 候选版完成 21,641 个输出组与 47,397 个输入组，新增 4,305 个 Split 和 9,470 个 Join。投影在进程第 495.1 s 返回，1,836,348 节点、3,400,693 显示边、3,386,918 个逻辑边 ID，诊断 0。后续 P0 规范图返回，1,184.3 s 完成首分量视图，在 `withStructuralOrdering` 中到原 1,200 s 上限。终止耗时 1,202.90 s、峰值 RSS 20,261.40 MiB。两次进程采样最大值均为 65,532，候选到达该值后仍有进展。只认定越过前一阻塞，未取得全图布局或指纹。原始记录是 `b0_master` 与 `b1_guard` 的 `dc_runs/v12_proc.{jsonl,exit,sum}`。据此把 C1 放在 G1 全量复测之前。
+- 最终叠加 X1 和 X3 的 `b1_x3_guard` 再跑 282 组独立对照，全部一致，摘要与上文相同。专项 160/160、布局 277/277。Single、Compare 的 Bus/Bits、Focused、重入、Golden 恢复、反馈环、取消、失败保留、重试、日志详情和 JSONL 浏览器验证通过。
+- `multibit_carrier_identity_e2e` 最初在合入基线和候选均在第 42 行等待 15 s 超时。原来拦截页面直接调用的场景构建函数，现由 Worker 编译场景。在浏览器实际接收定位图后、恢复场景前记录同一图，检查注入位置唯一。仍从端点独立推导命中坐标，未改超时、工作线程、渲染、命中或检查器断言。修复后两版都通过 6 组图 × Single/Compare × SVG/Canvas × 2 个输出。见 `b0_master/dc_runs/carrier_control.log`、`b0_carrier/dc_runs/carrier_retest.log` 与 `b1_x3_guard/dc_runs/{independent4,specific,browser,browser_more,carrier_retest}.log`。
+- Windows 离线打包使用 `34008140` 和三阶段独立候选，未混入工作区的信号检查修改。启动、校验和、ELK 许可和 7 个运行时文件核对通过。产物目录 `dc_runs/r3-b1-1214/`，ZIP SHA-256 为 `80f2b398f0e26ccec3b76a422645e04c9fbcc17f532676db7aba237b0da91d3e`。
+- `npm test` 为 4,114 通过、1 跳过，架构检查 619 模块、1,781 依赖，文档通过。另在 `b1_x3_compat` 将候选和工作区并行信号检查代码组合验证。真实浏览器的 `multibit_signal_inspector_e2e` 及修正探针的 `multibit_carrier_identity_e2e` 均通过。混合快照只用于兼容检查，不进入本轮源码、指纹或性能基线。
+- 最终候选 `b1_x3_guard` 的 `--plain` 47 图对 X3 的 188 个指纹全部一致，三个档位布局中位 579.4 / 3,959.5 / 10,011.3 ms，均 routed、零违规。严格样本 47/47，最大布局 23,270 ms。完整矩阵 282/282，每阶段 94/94、每模式 141/141，最大用时 dp_020 mapped Bus 38,265 ms。逐项核对默认 native-layered、严格布线、全图、无回退、零硬违规和 45,000 ms 原限时。证据见 `dc_runs/{all_focus.log,all.log,strict47.json,strict.log,benchmark.log,mapped.log,mapped.exit,netlist_stages_report.json}`。
+
+提交前发现同期工作区版本已更新至 v13。在单独的 `b1_v13_compat` 保留其版本号和 `createBusEdge` 信号逻辑，叠加 B1。该时点快照的信号与总线相关测试 103/103，Chrome 的信号检查与载波选择两项均通过。兼容证据见 `dc_runs/{signal,browser}.log`。本阶段提交只采用已验收的 v12 性能差异，v13 与信号相关修改继续保留在工作区。

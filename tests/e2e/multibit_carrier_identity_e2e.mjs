@@ -23,15 +23,17 @@ await runBrowserTest(async ({ browser, url }) => {
     page.on("pageerror", error => errors.push(error.message));
     // Observe the real positioned graph. Probe coordinates come from the logical
     // branch's endpoint, independently of Scene/SVG selection metadata.
-    await page.route("**/src/domains/netlist/netlist_scene.js", async route => {
+    // The Worker compiles the scene. Capture the adopted positioned graph
+    // on the page, after cancellation checks and before scene restoration.
+    await page.route("**/src/domains/netlist/workspace_compute_runtime.js", async route => {
       const response = await route.fetch();
-      const body = (await response.text()).replace("export function createNetlistScene(", "function buildScene(");
-      await route.fulfill({ response, body: body + `
-        export function createNetlistScene(graph, options) {
-          (globalThis.carrierProbeGraphs ||= new Map()).set(graph.moduleName, graph);
-          return buildScene(graph, options);
-        }
-      ` });
+      const body = await response.text();
+      const marker = "try { return { ...data, scene: restoreNetlistScene(scene) }; }";
+      assert.equal(body.split(marker).length, 2, "expected one workspace scene restoration");
+      await route.fulfill({ response, body: body.replace(marker, `
+        (globalThis.carrierProbeGraphs ||= new Map()).set(data.graph.moduleName, data.graph);
+        ${marker}
+      `) });
     });
     const entry = new URL(url);
     entry.searchParams.set("renderer", "svg");
