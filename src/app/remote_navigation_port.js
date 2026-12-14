@@ -22,12 +22,13 @@ export function createNavigationPort({ state, getElements, actions, netRouting, 
     side = compare ? side || selectedSide || "left" : null;
     const full = side ? compare.fullGraphs[side] : state.fullGraph;
     const graph = side ? compare.graphs[side] : state.graph;
-    const selection = side ? readSelection(side) : null;
-    const sourceSelection = selection && findProviderSelectionNode(graph, selection);
+    const selection = readSelection?.(side);
+    const sourceSelection = side && selection && findProviderSelectionNode(graph, selection);
     const scope = readNetlistScope(side);
     const el = getElements();
     return {
       compare:Boolean(compare), side, selectedSide, graph, full:full || graph,
+      selectedRef: selection,
       selected:side ? sourceSelection ? selection.kind === "net" ? "net:" + sourceSelection.net : sourceSelection.id :
         compareSelectionId(selection?.kind === "cross-path" ? graph : full || graph, selection) :
         state.selectedNodeId || (state.selectedNet ? "net:" + state.selectedNet : null),

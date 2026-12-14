@@ -1,5 +1,6 @@
 import { analyzeGraphCone } from "./graphCone.js";
 import { createGraphAliasIndex, expandGraphAliases } from "./aliasNormalizer.js";
+import { createEndpointReader, createFoldedPinSource, endpointScope, pinSlotEvidence } from "./inspector_connection_evidence.js";
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { resolveOccurrenceParameterEnvironment } from "../netlist/parameter_occurrence.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
@@ -13,9 +14,7 @@ export function inspectGraphNode(graph, node, options = {}) {
     return null;
   }
   const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext, graph);
-  const nodeById = new Map((graph?.nodes || []).map(item => [item.id, item]));
-  const endpoints = node.kind === "cell" ? indexPinEndpoints(node) : null;
-  const connections = getNodeConnections(graph, node, nodeById, endpoints);
+  const { nodeById, endpoints, connections } = prepareNodeConnections(graph, node);
   const signal = node.signalFragment || node.signalJoin ? { name: node.label, width: node.busWidth }
     : ["input", "output"].includes(node.kind) && node.ref?.bitIndex === undefined
       ? portSignal(node.ref?.displayName || node.label, node.ref?.range) : null;
@@ -99,17 +98,13 @@ export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
     requestedPath.every((segment, index) => segment === node.ref.occurrencePath[index])) && (node.ref?.parentName === portName ||
     !node.ref?.parentName && node.ref?.name === portName && (node.ref?.range?.width > 1 || node.busWidth > 1)));
   if (!members.length) return null;
-  const byId = new Map(graph.nodes.map(node => [node.id, node])), memberById = new Map(members.map(node => [node.id, node]));
-  const peers = new Map(members.map(node => [node.id, []])), output = kind === "input";
-  for (const edge of graph.edges) {
-    const id = output ? edge.source : edge.target;
-    if (!memberById.has(id)) continue;
-    peers.get(id).push(createNodeTarget(byId.get(output ? edge.target : edge.source), output ? edge.targetPin : edge.sourcePin));
-  }
+  const byId = new Map(graph.nodes.map(node => [node.id, node]));
+  const incident = new Map(members.map(node => [node.id, []])), output = kind === "input";
+  for (const edge of graph.edges) incident.get(output ? edge.source : edge.target)?.push(edge);
   const connections = members.map(node => {
-    const peerTargets = uniqueTargets(peers.get(node.id)), name = node.ref?.name || node.label;
-    return { pin: node.label, direction: output ? "output" : "input", net: node.ref?.displayName || name,
-      netTarget: createNetTarget(name, node.ref?.displayName || name), peers: peerTargets.map(target => target.label).join(", ") || "-", peerTargets };
+    const name = node.ref?.name || node.label;
+    return describePin(byId, incident.get(node.id), node.label, node.ref?.displayName || name, name,
+      output ? "output" : "input");
   });
   const first = members[0], label = first.ref?.rootDisplayName || portName;
   const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext, graph);
@@ -146,7 +141,8 @@ function inspectParentHierarchyConnections(connections, context) {
   const { currentModule, parent, byNet, bySignal, rootModuleName } = context;
   const occurrencePath = context.occurrencePath.slice(0, -1);
   const seen = new Set(), requested = new Set(), result = [];
-  for (const { netTarget } of connections) {
+  for (const connection of connections) {
+    const netTarget = connection.originalNetTarget || connection.netTarget;
     const name = netTarget?.name;
     if (!name || requested.has(name)) continue;
     requested.add(name);
@@ -271,18 +267,25 @@ export function inspectGraphNet(graph, netName, options = {}) {
     if (query) return inspectSignalRange(graph, options.signalRange, query.query(options.signalRange), options);
   }
   const edges = graph?.edges.filter((edge) => edge.net === netName) || [];
-  const nodeById = new Map(graph?.nodes.map((node) => [node.id, node]) || []);
   const hasExpressions = !edges.some(edge => edge.syntheticNet) && graph?.nodes.some(node => node.operatorInfo?.origin === "expression");
-  const query = hasExpressions ? getSignalConnectionQuery(graph) : null, range = query?.resolveRange(netName);
-  if (range && !edges.length) return inspectSignalRange(graph, range, query.query(range), options);
+  const query = hasExpressions || !edges.length ? getSignalConnectionQuery(graph) : null;
+  const range = query?.resolveRange(netName);
+  if (range && !edges.length) {
+    const result = query.query(range);
+    if (hasExpressions || result.drivers.matches.length || result.loads.matches.length) {
+      return inspectSignalRange(graph, range, result, options);
+    }
+  }
+  const nodeById = new Map(graph?.nodes.map((node) => [node.id, node]) || []);
+  const readEndpoint = createEndpointReader();
   const driverEndpoints = uniqueNetEndpoints(edges.map((edge) => ({
     node: nodeById.get(edge.source),
     pin: edge.sourcePin
-  })));
+  })), readEndpoint);
   const loadEndpoints = uniqueNetEndpoints(edges.map((edge) => ({
     node: nodeById.get(edge.target),
     pin: edge.targetPin
-  })));
+  })), readEndpoint);
   const driverTargets = driverEndpoints.map((endpoint) => endpoint.target);
   const loadTargets = loadEndpoints.map((endpoint) => endpoint.target);
   const drivers = driverTargets.map((target) => target.label);
@@ -296,6 +299,7 @@ export function inspectGraphNet(graph, netName, options = {}) {
       direction: "output",
       net: edges[0]?.label || netName,
       netTarget,
+      endpoint: endpoint.evidence, rawPin: endpoint.evidence.rawPin,
       peers: endpoint.target.label,
       peerTargets: [endpoint.target]
     })),
@@ -304,6 +308,7 @@ export function inspectGraphNet(graph, netName, options = {}) {
       direction: "input",
       net: edges[0]?.label || netName,
       netTarget,
+      endpoint: endpoint.evidence, rawPin: endpoint.evidence.rawPin,
       peers: endpoint.target.label,
       peerTargets: [endpoint.target]
     }))
@@ -343,9 +348,13 @@ function inspectSignalRange(graph, signalRange, result, options) {
   const target = makeTarget(signalRange), label = target.label;
   const rows = (matches, direction) => matches.map(match => {
     const endpoints = match.projections.length ? match.projections : [match.endpoint];
-    const peers = uniqueTargets(endpoints.map(endpoint => createNodeTarget(nodes.get(endpoint?.nodeId), endpoint?.pin)));
-    return { pin: direction === "output" ? "driver" : "load", direction, net: label, netTarget: target,
+    const netTarget = makeTarget(match.requested);
+    const peers = uniqueTargets(endpoints.map(endpoint => createNodeTarget(nodes.get(endpoint?.nodeId), endpoint?.pin,
+      match.proof.kind === "exact-slot" ? { signalId, ...endpoint.requested } : null)));
+    return { pin: direction === "output" ? "driver" : "load", direction, net: netTarget.label, netTarget,
       peers: peers.map(peer => peer.label).join(", ") || match.proof.reason || "-", peerTargets: peers,
+      rawPin: match.endpoint?.rawPin, selectedRange: target.signalRange,
+      endpoint: { ...match.endpoint, ...endpointScope(nodes.get(match.endpoint?.nodeId)) },
       requestedRange: match.requested, sourceRange: match.source, proof: match.proof };
   });
   const drivers = rows(result.drivers.matches, "output"), loads = rows(result.loads.matches, "input");
@@ -433,7 +442,7 @@ function collectNetInspectionAttributes(graph, netName) {
   return collected;
 }
 
-function uniqueNetEndpoints(endpoints) {
+function uniqueNetEndpoints(endpoints, readEndpoint) {
   const seen = new Set();
   const unique = [];
   const ordered = [...endpoints].sort((left, right) => {
@@ -444,10 +453,10 @@ function uniqueNetEndpoints(endpoints) {
   for (const endpoint of ordered) {
     const target = createNodeTarget(endpoint.node, endpoint.pin);
     if (!target) continue;
-    const key = `${target.kind}:${target.id}:${target.label}`;
+    const key = JSON.stringify([target.kind, target.id, endpoint.pin]);
     if (seen.has(key)) continue;
     seen.add(key);
-    unique.push({ ...endpoint, target });
+    unique.push({ ...endpoint, target, evidence: readEndpoint(endpoint.node, endpoint.pin) });
   }
   return unique;
 }
@@ -459,6 +468,17 @@ function indexPinEndpoints(node) {
     endpoints.get(endpoint.rawPin).push(endpoint);
   }
   return endpoints;
+}
+
+// Validate a link against its origin without computing traversal or inference details.
+export function readNodeConnections(graph, node) {
+  return { connections: node ? prepareNodeConnections(graph, node).connections : [] };
+}
+
+function prepareNodeConnections(graph, node) {
+  const nodeById = new Map((graph?.nodes || []).map(item => [item.id, item]));
+  const endpoints = node.kind === "cell" ? indexPinEndpoints(node) : null;
+  return { nodeById, endpoints, connections: getNodeConnections(graph, node, nodeById, endpoints) };
 }
 
 function getNodeConnections(graph, node, nodeById, endpoints) {
@@ -475,9 +495,13 @@ function getNodeConnections(graph, node, nodeById, endpoints) {
     if (edge.source === node.id) add(outputs, edge.sourcePin, edge);
     if (edge.target === node.id) add(inputs, edge.targetPin, edge);
   }
+  const foldedSource = createFoldedPinSource(graph);
   function inspectPin(pinName, netLabel, netName, direction) {
     const matches = (direction === "output" ? outputs : inputs).get(pinName) || [];
-    const edges = netName ? matches.filter(edge => edge.net === netName) : matches;
+    const edges = netName ? matches.filter(edge => {
+      const connected = direction === "output" ? foldedSource(edge) ?? edge.net : edge.net;
+      return connected === netName;
+    }) : matches;
     return describePin(nodeById, edges, pinName, netLabel, netName, direction);
   }
 
@@ -488,9 +512,12 @@ function getNodeConnections(graph, node, nodeById, endpoints) {
         node.pinDirections?.[pin.pin]?.direction ||
         (outputs.has(pinName) ? "output" : "input");
       const references = node.pinEndpoints === undefined ? getPinConnectionEndpoints(pin) : endpoints.get(pin.pin) || [];
-      if (references.length === 0) return [inspectPin(pinName, pin.netDisplayName || pin.net, pin.net, direction)];
-      return references.map((reference) => inspectPin(reference.pin,
-        reference.displayName, reference.name, direction));
+      if (references.length === 0) return [{ ...inspectPin(pinName, pin.netDisplayName || pin.net, pin.net, direction),
+        ...pinSlotEvidence(pin.pin, pinName) }];
+      return references.map(reference => ({
+        ...inspectPin(reference.pin, reference.displayName, reference.name, direction),
+        ...pinSlotEvidence(pin.pin, reference.pin, reference)
+      }));
     });
   }
 
@@ -550,13 +577,17 @@ function describePin(nodeById, edges, pinName, netLabel, netName, direction) {
     ? edges.map((edge) => createNodeTarget(nodeById.get(edge.target), edge.targetPin))
     : edges.map((edge) => createNodeTarget(nodeById.get(edge.source), edge.sourcePin));
   const peerTargets = uniqueTargets(peers);
-  const targetNetName = edges[0]?.net || netName;
-
+  const folded = netName && edges.some(edge => edge.net !== netName);
+  const targets = folded ? [...new Map(edges.map(edge => [edge.net, createNetTarget(edge.net, edge.label || edge.net)]))
+    .values()].filter(Boolean).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0) : [];
+  const primary = targets.find(target => target.name === netName) || targets[0];
   return {
     pin: pinName,
     direction: direction || "unknown",
     net: netLabel || edges[0]?.label || netName || "-",
-    netTarget: createNetTarget(targetNetName, netLabel || edges[0]?.label || targetNetName),
+    netTarget: primary || createNetTarget(edges[0]?.net || netName, netLabel || edges[0]?.label || netName),
+    ...(folded && { originalNetTarget: createNetTarget(netName, netLabel || netName) }),
+    ...(targets.length > 1 && { netTargets: targets }),
     peers: peerTargets.map((target) => target.label).join(", ") || "-",
     peerTargets
   };
@@ -569,12 +600,14 @@ function describeEndpoint(node, pin) {
   return pin ? `${node.label}.${pin}` : node.label;
 }
 
-function createNodeTarget(node, pin = null) {
+function createNodeTarget(node, pin = null, signalRange = undefined) {
   if (!node) return null;
   return {
     kind: "node",
     id: node.id,
-    label: describeEndpoint(node, pin)
+    label: describeEndpoint(node, pin),
+    ...(node.kind === "cell" && pin && signalRange !== null && { terminalId: pin }),
+    ...(signalRange && { signalRange })
   };
 }
 
@@ -591,7 +624,8 @@ function uniqueTargets(targets) {
   const seen = new Set();
   return targets.filter((target) => {
     if (!target) return false;
-    const key = `${target.moduleName || ""}:${(target.occurrencePath || []).join("/")}:${target.kind}:${target.id || target.name}:${target.label}`;
+    const key = JSON.stringify([target.moduleName, target.occurrencePath, target.kind, target.id || target.name,
+      target.terminalId, target.signalRange, target.label]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

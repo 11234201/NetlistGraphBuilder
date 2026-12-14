@@ -29,14 +29,20 @@ export function summarizeSignalConnections(result, rows, readNode, createNetTarg
     const selected = createNetTarget({ left: first.requested.left, right: last.requested.right });
     const connected = describeRange(group, first.position.left, last.position.right, pinsByNode);
     if (!connected) continue;
-    const bitDetails = mapping.map(({ projection, requested }) => {
+    const bitDetails = mapping.map(({ projection, requested, sourceRow }) => {
       const netTarget = createNetTarget(requested);
-      const peer = createNodeTarget(readNode(projection.nodeId), projection.pin);
-      return { net: netTarget.label, netTarget, peers: peer.label, peerTargets: [peer] };
+      const peer = createNodeTarget(readNode(projection.nodeId), projection.pin, netTarget.signalRange);
+      return { net: netTarget.label, netTarget, peers: peer.label, peerTargets: [peer],
+        rawPin: projection.rawPin, sourceRow, requestedRange: requested, sourceRange: projection.source };
     });
-    replacement.set(record.row, { ...rows[record.row], net: selected.label, netTarget: selected,
-      peers: connected, peerTargets: group.isPort ? [] : [{ kind: "node", id: group.node.id, label: connected }],
-      bitDetails });
+    const { pin, direction, selectedRange } = rows[record.row];
+    replacement.set(record.row, { pin, direction, rawPin: group.rawPin, selectedRange,
+      net: selected.label, netTarget: selected, peers: connected,
+      peerTargets: group.isPort ? [] : [{ kind: "node", id: group.node.id, label: connected,
+        terminalId: group.rawPin, signalRange: selected.signalRange }],
+      requestedRange: { left: first.requested.left, right: last.requested.right },
+      sourceRange: { left: first.position.left, right: last.position.right },
+      proof: { kind: "continuous" }, sourceRows: group.records.map(item => item.row), bitDetails });
     for (const { row } of rest) hidden.add(row);
   }
   return replacement.size ? rows.flatMap((row, index) => hidden.has(index) ? [] : [replacement.get(index) || row]) : null;
@@ -44,7 +50,7 @@ export function summarizeSignalConnections(result, rows, readNode, createNetTarg
 
 function proveMapping({ records, isPort }, step, readNode) {
   const mapping = [];
-  for (const { match } of records) {
+  for (const { match, row: sourceRow } of records) {
     if (match.proof?.kind !== "exact-slot" || !match.projections.length) return null;
     for (const projection of match.projections) {
       const node = readNode(projection.nodeId);
@@ -53,7 +59,7 @@ function proveMapping({ records, isPort }, step, readNode) {
       const position = isPort ? portPosition(node, source) : source;
       if (!position || width(requested) !== width(position) ||
           step * (requested.right - requested.left) < 0) return null;
-      mapping.push({ requested, position, projection });
+      mapping.push({ requested, position, projection, sourceRow });
     }
   }
   if (mapping.length < 2) return null;

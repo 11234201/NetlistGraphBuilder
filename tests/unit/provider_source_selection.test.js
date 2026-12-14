@@ -187,6 +187,7 @@ async function clickProviderTarget(h, target, panel = "[data-object-connections]
   let stopped = false, prevented = false;
   const dataset = { selectionTargetKind: target.kind, selectionTargetName: target.name, selectionTargetId: target.id,
     selectionTargetModule: target.moduleName ?? "child", selectionTargetRootModule: "top",
+    selectionTargetTerminal: target.terminalId, selectionTargetSignalRange: JSON.stringify(target.signalRange),
     selectionTargetOccurrence: JSON.stringify(target.occurrencePath ?? ["u1"]) };
   await h.handlers.get(panel)({ target: { closest: () => ({ dataset }) },
     preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } });
@@ -221,8 +222,13 @@ for (const side of [null, "left", "right"]) {
     assert.equal(selected[0][1], side);
     h.service.renderNet("flat-mid-1", side);
     const id = h.query.snapshot(f.nodes[1], side).node.id;
-    await clickProviderTarget(h, { kind: "node", id });
+    await clickProviderTarget(h, { kind: "node", id, terminalId: "A" });
+    await clickProviderTarget(h, { kind: "node", id, terminalId: "Z", signalRange: { signalId: "mid", left: 0, right: 0 } });
+    assert.equal(selected.length, 1);
+    assert.match(statuses.at(-1), /no longer connected/);
+    await clickProviderTarget(h, { kind: "node", id, terminalId: "Z" });
     assert.equal(selected[1][0].node, f.nodes[1]);
+    assert.equal(selected[1][0].objectRef.terminalId, "Z");
     assert.deepEqual(selected[1][0].objectRef.occurrencePath, ["u1"]);
     assert.equal(selected[1][1], side);
     f.controller.abort();

@@ -35,7 +35,15 @@ export function createNavigationCommands(services) {
     if (!item.node) return a.setSelectedNet(item.name,record);
     return a.setSelectedNode(item.id,record);
   }
-  const currentSelection = view => view.selected ? objectRecord(view,resolveNetlistSelection(view,view.selected)) : null;
+  function currentSelection(view) {
+    if (!view.selected) return null;
+    const ref = view.selectedRef;
+    const item = resolveNetlistSelection(view, ref?.terminalId && view.graph?.view?.providerTrace
+      ? { id: view.selected, objectRef: ref } : view.selected);
+    const record = objectRecord(view, item);
+    if (ref?.terminalId && !item.objectRef) record.objectRef = ref;
+    return record;
+  }
   function roots(view,filter = "") {
     const matches = String(filter).toLocaleLowerCase();
     return {roots:view.roots.filter(id => id.toLocaleLowerCase().includes(matches)),active:view.activeRoot,
@@ -136,7 +144,8 @@ export function createNavigationCommands(services) {
         }
         const selection = currentSelection(read(view.side));
         const expected = projected?.id || (target.kind === "net" ? "net:" + target.name : target.id);
-        if (!selection || selection.id !== expected || (binding && (selection.moduleName !== binding.moduleName ||
+        if (!selection || selection.id !== expected || target.terminalId && selection.objectRef?.terminalId !== target.terminalId ||
+            (binding && (selection.moduleName !== binding.moduleName ||
             selection.rootModuleName !== binding.rootModuleName ||
             JSON.stringify(selection.occurrencePath) !== JSON.stringify(binding.occurrencePath)))) {
           throw invalid("OBJECT_NOT_VISIBLE","Connection could not be selected in the current view");

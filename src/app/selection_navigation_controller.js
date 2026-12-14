@@ -2,7 +2,8 @@ import { getCompareNodeName, getCompareNodeSelectionKind } from "../domains/netl
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { navigateFocusedView } from "./navigation_focus.js";
 import { executeViewEffects } from "../application/view_effects.js";
-import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName, findGraphPinSelection } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName, findGraphPinSelection, graphTerminalPorts,
+  normalizeSignalRange } from "../domains/netlist/graph_object_refs.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
@@ -63,18 +64,24 @@ export function createSelectionNavigationController({ state, elements, services,
       ? { kind, name: button.dataset.selectionTargetName }
       : { kind, id: button.dataset.selectionTargetId };
     let parseError;
-    if (button.dataset.selectionTargetModule) {
-      target.moduleName = button.dataset.selectionTargetModule;
-      target.rootModuleName = button.dataset.selectionTargetRootModule || target.moduleName;
-      try { target.occurrencePath = JSON.parse(button.dataset.selectionTargetOccurrence || "[]"); }
-      catch (error) { parseError = error; target.occurrencePath = null; }
-    }
+    if (kind === "node" && button.dataset.selectionTargetTerminal) target.terminalId = button.dataset.selectionTargetTerminal;
+    try {
+      if (button.dataset.selectionTargetModule) {
+        target.moduleName = button.dataset.selectionTargetModule;
+        target.rootModuleName = button.dataset.selectionTargetRootModule || target.moduleName;
+        target.occurrencePath = JSON.parse(button.dataset.selectionTargetOccurrence || "[]");
+      }
+      if (button.dataset.selectionTargetSignalRange) {
+        target.signalRange = normalizeSignalRange(JSON.parse(button.dataset.selectionTargetSignalRange));
+        if (!target.signalRange) throw new TypeError("Invalid connection range");
+      }
+    } catch (error) { parseError = error; }
     if ((kind === "net" && !target.name) || (kind === "node" && !target.id)) return;
 
     event.preventDefault();
     const side = state.compare.active ? state.compare.selectedSide : null;
     if (connectionScope && !connectionScope.accept(button, side, target, parseError)) return;
-    if (target.moduleName && !Array.isArray(target.occurrencePath)) return;
+    if (parseError || target.moduleName && !Array.isArray(target.occurrencePath)) return;
     return state.compare.active ? navigateCompareSelectionTarget(target, side) : navigateSingleSelectionTarget(target);
   }
 
@@ -111,7 +118,8 @@ export function createSelectionNavigationController({ state, elements, services,
       return;
     }
 
-    const fullNode = state.fullGraph?.nodes.find((node) => node.id === target.id);
+    const fullNode = findGraphNodeById(state.fullGraph, target.id);
+    if (!acceptTerminal(fullNode, target)) return;
     if (state.viewMode !== "focused" || fullNode?.kind !== "cell") {
       services.setStatus("Connected node is outside the current view; use Whole to reveal it");
       return;
@@ -136,7 +144,9 @@ export function createSelectionNavigationController({ state, elements, services,
       },
       onRendered: (graph) => {
         const node = graph.nodes.find((item) => item.id === fullNode.id);
-        setSelectedNode(node?.id || null);
+        if (node && !acceptTerminal(node, target)) return;
+        if (node) selectConnectedNode(node, target);
+        else setSelectedNode(null);
         if (!node) {
           services.setStatus("Connected cell is outside the current view");
           return;
@@ -145,7 +155,7 @@ export function createSelectionNavigationController({ state, elements, services,
           x: node.x + node.width / 2,
           y: node.y + node.height / 2
         }, node.width);
-        services.setStatus(`Focused connected cell: ${node.label}`);
+        services.setStatus(connectionStatus(node, target));
       }
     });
   }
@@ -239,29 +249,42 @@ export function createSelectionNavigationController({ state, elements, services,
     }
   }
 
+  function acceptTerminal(node, target) {
+    if (!target.terminalId || graphTerminalPorts(node, target.terminalId).length) return true;
+    services.setStatus("The connected pin is no longer available. Select the object again.");
+    return false;
+  }
+
+  function selectConnectedNode(node, target) {
+    const ref = target.terminalId && services.singleViewSession.objectRefForNode(node);
+    setSelectedNode(target.id, true, ref ? { objectRef: { ...ref, terminalId: target.terminalId } } : {});
+  }
+
   function focusSingleSelectionTarget(target) {
     if (target.kind === "net") {
-      const edge = findGraphNetEdges(state.graph, target.name)[0];
+      const edge = findGraphNetEdges(state.graph, target.signalRange || target.name)[0];
       if (!edge && !state.graph?.unroutedNets?.includes(target.name)) return false;
       setSelectedNet(target.name);
-      services.centerGraphPoint(services.getEdgeCenter(edge));
-      services.setStatus(`Connected net: ${edge?.label || target.name}`);
+      if (edge) services.centerGraphPoint(services.getEdgeCenter(edge));
+      services.setStatus(`Connected net: ${target.signalRange ? target.name : edge?.label || target.name}`);
       return true;
     }
 
     const node = findGraphNodeById(state.graph, target.id);
     if (!node) return false;
-    setSelectedNode(target.id);
+    if (!acceptTerminal(node, target)) return true;
+    selectConnectedNode(node, target);
     services.centerGraphPoint({
       x: node.x + node.width / 2,
       y: node.y + node.height / 2
     }, node.width);
-    services.setStatus(`Connected ${node.kind}: ${node.label}`);
+    services.setStatus(connectionStatus(node, target));
     return true;
   }
 
   function selectionTargetExists(graph, target) {
-    if (target.kind === "net") return findGraphNetEdges(graph, target.name).length > 0;
+    if (target.kind === "net") return findGraphNetEdges(graph, target.signalRange || target.name).length > 0 ||
+      Boolean(graph?.unroutedNets?.includes(target.name));
     return Boolean(findGraphNodeById(graph, target.id));
   }
 
@@ -275,7 +298,7 @@ export function createSelectionNavigationController({ state, elements, services,
     }
     if (outsidePath(graph, target)) { services.setStatus("Connection outside Show Path"); return; }
     if (target.kind === "net") {
-      if (!findGraphNetEdges(graph, target.name).length && !graph?.unroutedNets?.includes(target.name)) {
+      if (!selectionTargetExists(graph, target)) {
         services.setStatus("Connected net is outside the current compare cone");
         return;
       }
@@ -291,17 +314,31 @@ export function createSelectionNavigationController({ state, elements, services,
     }
     const kind = getCompareNodeSelectionKind(node);
     const member = node.logicalPorts?.find(port => port.id === target.id);
-    services.selectCompareObject(kind, member?.name || getCompareNodeName(node), true, side);
-    services.setStatus(`Connected ${node.kind}: ${node.label}`);
+    const name = member?.name || getCompareNodeName(node);
+    if (!acceptTerminal(node, target)) return;
+    if (target.terminalId) {
+      services.selectCompareObject(kind, name, true, side, true, { terminalId: target.terminalId });
+    } else services.selectCompareObject(kind, name, true, side);
+    services.setStatus(connectionStatus(node, target));
   }
 
   return Object.freeze({ handleSingleNodeSelection, handleSingleNetSelection, setSelectedNode, setSelectedNet, clearSchematicSelection, handleSelectionNavigationClick, navigateSingleSelectionTarget, selectionTargetChangesHierarchyContext, replaceFocusWithSelectionTarget, focusSingleSelectionTarget, selectionTargetExists, navigateCompareSelectionTarget });
+}
+
+function connectionStatus(node, target) {
+  const label = `Connected ${node.kind}: ${node.label}`;
+  if (node.kind !== "cell") return label;
+  const port = graphTerminalPorts(node, target.terminalId)[0];
+  if (!port) return label + " (cell only)";
+  const shared = port.logicalPins?.length > 1 ? ` (shared pin ${port.pin})` : "";
+  return label + " · " + target.terminalId + shared;
 }
 
 function outsidePath(graph, target) {
   const path = graph?.path;
   if (!path) return false;
   if (target.kind !== "net") return !(path.nodeIds.has(target.id) || path.logicalNodeIds?.has(target.id));
+  if (target.signalRange) return !findGraphNetEdges(graph, target.signalRange).some(edge => path.edgeIds.has(edge.id));
   return !(path.nets.has(target.name) || graph.edges.some(edge =>
     edge.busAdapterNodeId && edge.net === target.name && path.edgeIds.has(edge.id)));
 }

@@ -53,7 +53,7 @@ function setup({ source = "module top(input a, output y,z); BUF u(.A(a),.Y(y)); 
     },
     setSingleTransform: (viewport) => bridge.dispatch({ type: "viewport.set", viewport }),
     schematicSelectionController: {
-      selectNode: (id) => controller.handleSingleNodeSelection(id),
+      selectNode: (id, { selection }) => controller.handleSingleNodeSelection(id, selection),
       selectNet: (name) => controller.handleSingleNetSelection(name)
     },
     renderSelection() {}, renderNetSelection() {}, updateViewControls() {},
@@ -62,8 +62,40 @@ function setup({ source = "module top(input a, output y,z); BUF u(.A(a),.Y(y)); 
     logProcess(...entry) { if (logSink) return logSink(...entry); logs.push(entry); }
   };
   controller = createSelectionNavigationController({ state, elements: {}, services });
-  return { state, bridge, controller, events, logs, centers };
+  return { state, bridge, controller, events, logs, centers, services };
 }
+
+test("connected cell navigation preserves terminal identity on visible, Focused reveal and Compare paths", () => {
+  const h = setup();
+  const target = { kind: "node", id: "cell:v", terminalId: "A" };
+  h.controller.navigateSingleSelectionTarget(target);
+  assert.equal(h.bridge.readState().selectedObjectRef.terminalId, "A");
+  assert.deepEqual(h.state.focusedRootNodeIds, ["cell:u", "cell:v"]);
+  h.controller.navigateSingleSelectionTarget({ ...target, terminalId: "Y" });
+  assert.equal(h.bridge.readState().selectedObjectRef.terminalId, "Y");
+  h.controller.navigateSingleSelectionTarget({ ...target, terminalId: "no longer visible" });
+  assert.equal(h.bridge.readState().selectedObjectRef.terminalId, "Y");
+  h.controller.navigateSingleSelectionTarget({ kind: "node", id: target.id });
+  assert.equal(h.bridge.readState().selectedObjectRef.terminalId, undefined);
+  const selected = [];
+  h.services.selectCompareObject = (...args) => selected.push(args);
+  h.state.compare.active = true;
+  h.state.compare.graphs.right = h.state.graph;
+  h.state.compare.selectedSide = "right";
+  const dataset = { selectionTargetKind: "node", selectionTargetId: target.id, selectionTargetTerminal: "A" };
+  h.controller.handleSelectionNavigationClick({ target: { closest: () => ({ dataset }) }, preventDefault() {} });
+  h.controller.navigateCompareSelectionTarget({ ...target, terminalId: "forged" });
+  assert.deepEqual(selected, [["cell", "v", true, "right", true, { terminalId: "A" }]]);
+});
+
+test("an invalid range cannot be interpreted as a full-net link", () => {
+  const h = setup();
+  for (const encoded of ["not json", "null", '"a"', '{"signalId":"a","left":1}']) {
+    const dataset = { selectionTargetKind: "net", selectionTargetName: "a", selectionTargetSignalRange: encoded };
+    h.controller.handleSelectionNavigationClick({ target: { closest: () => ({ dataset }) }, preventDefault() {} });
+    assert.equal(h.bridge.readState().selectedObjectRef, null);
+  }
+});
 
 test("connection navigation reveals a hidden cell through Focused and keeps existing roots", () => {
   const h = setup();

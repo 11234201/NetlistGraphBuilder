@@ -1,5 +1,7 @@
 import { INSPECTION_ROW_PAGE_SIZE, INSPECTION_TARGET_PAGE_SIZE } from "../ui/objectDetailsPanel.js";
-import { resolveProviderInspectionTarget, sameEndpoint, sameOccurrence, scopeInspectionTargets } from "./inspection_targets.js";
+import { readNodeConnections } from "../analysis/graphInspector.js";
+import { findGraphNetEdges, findGraphNodeById, graphTerminalPorts } from "../domains/netlist/graph_object_refs.js";
+import { hasInspectionEndpoint, resolveProviderInspectionTarget, sameEndpoint, sameOccurrence, scopeInspectionTargets } from "./inspection_targets.js";
 import { checkScope, inspectNetlist, invalid, objectRecord, pageRows, reference, resolveNetlistObject, resolveNetlistSelection } from "./remote_object_queries.js";
 
 function connectionGroup(inspection, group) {
@@ -28,6 +30,26 @@ function inspectionModel(view, item, hierarchyContext) {
   return { full, item, inspection };
 }
 
+// Re-read only the source adjacency for precise links. In particular,
+// proving a pin does not require either traversal cone or the whole panel.
+function checkEndpoint(view, origin, target) {
+  const inspection = origin?.node ? readNodeConnections(view.full, origin.node) :
+    origin && inspectNetlist(view, origin);
+  if (!inspection || !hasInspectionEndpoint(inspection, target)) {
+    throw invalid("STALE_REFERENCE", "Terminal or range is not connected to this source");
+  }
+  if (target.kind === "net" && !findGraphNetEdges(view.graph, target.signalRange).length) {
+    throw invalid("OBJECT_NOT_VISIBLE", "Connected signal range is outside the current view");
+  }
+  if (target.terminalId) {
+    const node = findGraphNodeById(view.graph, target.id);
+    // Single may reveal an off-screen cell through the Focused controller.
+    if (!(node || !view.side && view.mode === "focused") || node && !graphTerminalPorts(node, target.terminalId).length) {
+      throw invalid("OBJECT_NOT_VISIBLE", "Connected terminal is outside the current view");
+    }
+  }
+}
+
 export function resolveInspectionFollow(view, target, hierarchyContext) {
   checkScope(target, view);
   const key = target?.kind === "node" ? target.id : target?.kind === "net" ? target.name : null;
@@ -47,9 +69,11 @@ export function resolveInspectionFollow(view, target, hierarchyContext) {
     if (result.code) throw invalid(result.code, result.message);
     return result;
   }
+  if (view.graph?.view?.providerTrace) throw invalid("STALE_REFERENCE", "Pass a current Provider connection");
   const current = { moduleName: view.moduleName, rootModuleName: view.occurrence?.rootModuleName || view.moduleName,
     occurrencePath: view.occurrence?.occurrencePath || [] };
   if (!target.moduleName || sameOccurrence(target, current)) {
+    if (target.terminalId !== undefined || target.signalRange !== undefined) checkEndpoint(view, origin, target);
     resolveNetlistObject(view, target);
     return { parent: false };
   }
@@ -74,10 +98,12 @@ export function readRemoteInspection(job,view,hierarchyContext) {
   if (name === "inspect tooltip") {
     const selector = item.node ? `[data-node-id="${CSS.escape(item.id)}"]` : `[data-net="${CSS.escape(item.name)}"]`;
     const rendered = view.mount?.querySelector(selector);
-    const terminal = ref?.pin ?? item.objectRef?.terminalId;
+    const terminal = ref?.pin ?? item.objectRef?.terminalId ?? (!args[0] ? view.selectedRef?.terminalId : undefined);
     if (terminal !== undefined) {
       const positioned = view.graph?.nodes.find(n => n.id === item.id);
-      const index = positioned?.ports?.findIndex(port => port.pin === terminal || port.rawPin === terminal || port.terminalId === terminal);
+      const portMatch = graphTerminalPorts(positioned, terminal)[0];
+      const index = positioned?.ports?.findIndex(port => port === portMatch || port.pin === terminal ||
+        port.rawPin === terminal || port.terminalId === terminal);
       if (index === undefined || index < 0) throw invalid("PIN_NOT_FOUND","Pin is unavailable in the active view");
       const port = positioned.ports[index], marker = rendered?.querySelectorAll(".pin-dot,.pin-bubble")[index];
       const tooltip = marker?.querySelector("title")?.textContent;

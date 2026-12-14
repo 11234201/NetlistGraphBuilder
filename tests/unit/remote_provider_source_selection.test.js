@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createProcessLog } from "../../src/app/processLog.js";
 import { bindRemoteWorkbench } from "../../src/app/remote_workbench.js";
-import { scopeInspectionTargets } from "../../src/app/inspection_targets.js";
+import { hasInspectionEndpoint, resolveProviderInspectionTarget, scopeInspectionTargets } from "../../src/app/inspection_targets.js";
 import { fixture } from "../helpers/provider_source_fixture.js";
 import { createSingleViewSessionBridge } from "../../src/app/single_view_session_bridge.js";
 import { createCompareViewSessionBridge } from "../../src/app/compare_view_session_bridge.js";
@@ -31,7 +31,7 @@ function harness(side = null, snapshots = false) {
   owner.setSubscribed(true);
   const mount = { querySelector(selector) { selectors.push(selector); return { querySelector: () => ({ textContent: "ROI display tooltip" }) }; } };
   const commands = createNavigationPort({ state: f.state, getElements: () => ({ mount, leftMount: mount, rightMount: mount }),
-    readSelection: side => compare.readState(side).selectedObjectRef,
+    readSelection: side => (side ? compare.readState(side) : single.readState()).selectedObjectRef,
     domainWorkbench: { navigation: { read: () => null } }, renderCompletion: { run: callback => callback() },
     actions: {
       setSelectedNode(id, record, selection = {}) { single.dispatch({ type: "selection.set", objectRef: selection.objectRef || single.objectRefForNode(f.state.graph.nodes.find(node => node.id === id)) }); },
@@ -146,7 +146,9 @@ test("read-only source inspection preserves the original snapshot exception and 
 
 test("scoping preserves parent identity and scopes both exact and summarized bit links without mutating source rows", () => {
   const netTarget = { kind: "net", name: "mid" }, peer = { kind: "node", id: "cell:tail" };
-  const row = { netTarget, peerTargets: [peer] };
+  const originalNetTarget = { kind: "net", name: "original" };
+  const sibling = { kind: "net", name: "sibling" };
+  const row = { netTarget, originalNetTarget, netTargets: [netTarget, sibling], peerTargets: [peer] };
   const parent = { kind: "net", moduleName: "top", occurrencePath: [], name: "a" };
   const model = { connections: [row], connectionSummaries: [{ ...row, bitDetails: [row] }],
     hierarchyConnections: [{ target: parent }], traversal: [{ immediateTargets: [peer] }],
@@ -158,6 +160,10 @@ test("scoping preserves parent identity and scopes both exact and summarized bit
     assert.deepEqual(item.netTarget, { ...scope, ...netTarget });
     assert.deepEqual(item.peerTargets[0], { ...scope, ...peer });
   }
+  assert.deepEqual(scoped.connections[0].originalNetTarget, { ...scope, ...originalNetTarget });
+  assert.deepEqual(scoped.connectionSummaries[0].bitDetails[0].netTargets[1], { ...scope, ...sibling });
+  assert.ok(hasInspectionEndpoint(scoped, sibling));
+  assert.ok(!hasInspectionEndpoint(scoped, originalNetTarget), "the original folded alias is evidence only");
   assert.deepEqual(scoped.busMapping.rows[0].netTargets[0], { ...scope, ...netTarget });
   assert.deepEqual(scoped.busMapping.rows[0].peerTarget, { ...scope, ...peer });
   assert.deepEqual(scoped.traversal[0].immediateTargets[0], { ...scope, ...peer });
@@ -194,9 +200,17 @@ for (const side of [null, "left", "right"]) {
     assert.equal(net.id, "net:flat-mid-1");
     assert.deepEqual(net.occurrencePath, ["u1"]);
     const drivers = await h.invoke("inspect connections", [], { group: "driver" });
-    const source = (await follow(drivers.items[0].peerTargets[0])).selection;
+    const driver = drivers.items[0].peerTargets[0];
+    assert.equal(driver.terminalId, "Z");
+    for (const patch of [{ terminalId: "A" }, { terminalId: "fake" }, { origin: undefined },
+      { signalRange: { signalId: "mid", left: 0, right: 0 } }]) {
+      await assert.rejects(follow({ ...driver, ...patch }), { code: "STALE_REFERENCE" });
+    }
+    assert.deepEqual((await h.invoke("selection get")).selection, net);
+    const source = (await follow(driver)).selection;
     assert.equal(source.id, h.nodes[1].id);
-    assert.deepEqual(source.objectRef, before.objectRef);
+    assert.deepEqual(source.objectRef, { ...before.objectRef, terminalId: "Z" });
+    assert.deepEqual((await h.invoke("selection get")).selection, source);
     await assert.rejects(h.invoke("focus add", [JSON.stringify(source.objectRef)]), { code: "STALE_REFERENCE" });
     h.controller.abort();
     await assert.rejects(follow(mid), { code: "STALE_REFERENCE" });
@@ -249,4 +263,14 @@ test("a hidden Provider peer keeps selection and is reported once at the remote 
   assert.equal(entry.details.documentId, "doc");
   assert.equal(entry.details.error.stack, errors[0].stack);
   assert.deepEqual(JSON.parse(log.toJsonLines()).details, entry.details);
+});
+
+
+test("Provider never treats an exact range as a same-spelled scalar or expands it to the whole net", () => {
+  const source = { documentId: "doc", moduleName: "child", rootModuleName: "top", occurrencePath: ["u1"] };
+  const target = { ...source, kind: "net", name: "a[2]", signalRange: { signalId: "a", left: 2, right: 2 } };
+  const inspection = { connections: [{ netTarget: target }] };
+  const resolve = candidate => resolveProviderInspectionTarget({ source, target: candidate, inspection });
+  assert.equal(resolve(target).code, "UNSUPPORTED_ACTION");
+  assert.equal(resolve({ ...target, signalRange: { ...target.signalRange, left: 3 } }).code, "STALE_REFERENCE");
 });

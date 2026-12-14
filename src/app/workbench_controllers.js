@@ -576,7 +576,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       operation:job.name, code:"timing.inspect-cell",requestId:job.id,documentId:view.documentId,side:view.side,...details})
   });
   actions.createRemoteNavigation = extra => createNavigationPort({ state, getElements, actions, netRouting, renderCompletion, debugEditing,
-    readSelection:side => services.compareViewSessions.readState(side).selectedObjectRef, ...extra });
+    readSelection: side => (side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState()).selectedObjectRef, ...extra });
   snapshotCommands = createProviderSnapshotCommands({ state, getElements, services, actions, presentation, activity, compute, workspace: {
     createState: createCompareState, prepare: prepareCompareWorkspace, buildSide: buildCompareSideWorkspace, assemble: assembleCompareWorkspace,
     saveState: compare => saveCompareWorkspace({ compare, compareWorkspaces: state.compareWorkspaces }),

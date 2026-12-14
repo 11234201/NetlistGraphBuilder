@@ -1,5 +1,6 @@
 import { findProviderSelectionNode } from "./provider_source_snapshot.js";
-import { graphNodeToObjectRef } from "../domains/netlist/graph_object_refs.js";
+import { createObjectRef } from "../contracts/object_ref.js";
+import { graphNodeToObjectRef, graphTerminalPorts } from "../domains/netlist/graph_object_refs.js";
 
 // Source projections and command receipts use the same target shape. The
 // parent binding owns its destination occurrence, even at the root ([]).
@@ -9,7 +10,7 @@ export function scopeInspectionTargets(inspection, scope) {
   }
   function row(value) {
     const scoped = { ...value };
-    for (const key of ["target", "netTarget", "peerTarget"]) {
+    for (const key of ["target", "netTarget", "originalNetTarget", "peerTarget"]) {
       if (value[key]) scoped[key] = target(value[key]);
     }
     for (const key of ["netTargets", "peerTargets", "immediateTargets"]) {
@@ -32,7 +33,23 @@ export function sameOccurrence(a, b) {
 }
 
 export function sameEndpoint(a, b) {
-  return a?.kind === b.kind && (b.kind === "node" ? a.id === b.id : a.name === b.name);
+  if (a?.kind !== b.kind || (b.kind === "node" ? a.id !== b.id : a.name !== b.name)) return false;
+  // Old links can still select an entire object. A precise link has to
+  // match a single proven endpoint, including its slot and requested span.
+  if (b.terminalId === undefined && b.signalRange === undefined) return true;
+  if (a.terminalId !== b.terminalId) return false;
+  const span = b.signalRange;
+  if (span === undefined) return !a.signalRange;
+  return Boolean(span && a.signalRange && span.signalId === a.signalRange.signalId &&
+    span.left === a.signalRange.left && span.right === a.signalRange.right);
+}
+
+export function hasInspectionEndpoint(inspection, target) {
+  const matches = peer => sameEndpoint(peer, target);
+  const connected = row => matches(row.netTarget) || row.netTargets?.some(matches) ||
+    row.peerTargets?.some(matches) || row.bitDetails?.some(connected);
+  return inspection.connections?.some(connected) || inspection.connectionSummaries?.some(connected) ||
+    inspection.traversal?.some(row => row.immediateTargets?.some(matches));
 }
 
 // Resolve an inspected source endpoint through its exact occurrence and
@@ -45,10 +62,13 @@ export function resolveProviderInspectionTarget({ source, target, full, inspecti
     }
     return { code: "STALE_REFERENCE", message: "Connection belongs to another occurrence" };
   }
-  const connected = row => matches(row.netTarget) || row.peerTargets?.some(matches) || row.bitDetails?.some(connected);
-  if (!inspection.connections?.some(connected) && !inspection.connectionSummaries?.some(connected) &&
-      !inspection.traversal?.some(row => row.immediateTargets?.some(matches))) {
+  if (!hasInspectionEndpoint(inspection, target)) {
     return { code: "STALE_REFERENCE", message: "Target is no longer connected to this source" };
+  }
+  // A Provider source ref names an IR net or formal pin. It cannot
+  // represent a subrange, even if a scalar has the same spelling.
+  if (target.kind === "net" && target.signalRange) {
+    return { code: "UNSUPPORTED_ACTION", message: "Open the source module to follow this signal range" };
   }
   let kind = "net", localId = target.name;
   if (target.kind === "node") {
@@ -60,7 +80,16 @@ export function resolveProviderInspectionTarget({ source, target, full, inspecti
   const expected = { documentId: source.documentId, unitId: source.moduleName, occurrencePath: source.occurrencePath, kind, localId };
   const entity = findProviderSelectionNode(displayed, expected);
   if (!entity) return { code: "OBJECT_NOT_VISIBLE", message: "Connected endpoint is outside the Provider projection" };
-  const objectRef = graphNodeToObjectRef(entity, expected);
+  let objectRef = graphNodeToObjectRef(entity, expected);
+  if (target.terminalId) {
+    if (kind !== "cell" || !graphTerminalPorts(entity, target.terminalId).length) {
+      return { code: "OBJECT_NOT_VISIBLE", message: "Connected terminal is outside the Provider projection" };
+    }
+    if (!entity.ref?.pins?.some(pin => pin.pin === target.terminalId)) {
+      return { code: "UNSUPPORTED_ACTION", message: "Open the source module to follow this logical pin" };
+    }
+    objectRef = createObjectRef({ ...objectRef, terminalId: target.terminalId });
+  }
   if (!objectRef || !accepts(objectRef)) {
     return { code: "STALE_REFERENCE", message: "Connection no longer has current display provenance" };
   }

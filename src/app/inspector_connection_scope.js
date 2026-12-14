@@ -32,8 +32,8 @@ export function createInspectorConnectionScope({ readSource, readGraph, readPare
         setStatus("The connection belongs to a previous view. Select the object again.");
         return false;
       }
-      if (target.moduleName && (!Array.isArray(target.occurrencePath) ||
-          !target.occurrencePath.every(name => typeof name === "string" && name.length))) {
+      if (parseError || (target.moduleName && (!Array.isArray(target.occurrencePath) ||
+          !target.occurrencePath.every(name => typeof name === "string" && name.length)))) {
         report(parseError || Object.assign(new Error("Invalid connection occurrence"), { code: "hierarchy.invalid-identity" }),
           side, source, target, ++latest);
         return false;

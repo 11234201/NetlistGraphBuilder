@@ -74,6 +74,8 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
           const data = button.dataset;
           const target = { kind: data.selectionTargetKind, id: data.selectionTargetId, name: data.selectionTargetName,
             moduleName: data.selectionTargetModule, rootModuleName: data.selectionTargetRootModule,
+            terminalId: data.selectionTargetTerminal,
+            signalRange: data.selectionTargetSignalRange === undefined ? undefined : JSON.parse(data.selectionTargetSignalRange),
             occurrencePath: JSON.parse(data.selectionTargetOccurrence) };
           const result = resolveProviderInspectionTarget({ source: origin, target, full: source.graph,
             inspection, displayed: graph, accepts: candidate => query.accepts(candidate, scope, side) });

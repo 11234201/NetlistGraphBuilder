@@ -95,9 +95,11 @@ export function createInspectorController({ state, elements, services, netRoutin
 
   function selectCompareObject(kind, name, focus = true, selectedSide = state.compare.selectedSide, shouldRecord = true, selection = {}) {
     if (!selectedSide) return;
+    const ref = selection.objectRef || services.compareViewSessions.objectRef(selectedSide, kind, name);
     services.compareViewSessions.dispatch(selectedSide, {
       type: "selection.set",
-      objectRef: selection.objectRef || services.compareViewSessions.objectRef(selectedSide, kind, name)
+      objectRef: selection.terminalId && ["cell", "expression"].includes(ref?.kind)
+        ? { ...ref, terminalId: selection.terminalId } : ref
     });
     services.updateViewControls();
     if (focus) focusCompareSelection(kind, name, selection.localOnly);

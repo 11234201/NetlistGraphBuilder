@@ -101,7 +101,9 @@ function renderConnections(connections, pages = {}, expanded = new Set()) {
     return `<tr${summary ? ` data-connection-summary="${rowIndex}"` : ""}>
       <td><code>${escapeHtml(connection.pin)}</code></td>
       <td>${escapeHtml(connection.direction)}</td>
-      <td>${renderTarget(connection.netTarget, connection.net)}</td>
+      <td>${connection.netTargets?.length > 1
+        ? `<div data-inspection-list="nets:${rowIndex}">${renderTargets(connection.netTargets, connection.net, `nets:${rowIndex}`, pages)}</div>`
+        : renderTarget(connection.netTarget, connection.net)}</td>
       <td><div data-inspection-list="${peers}">${renderTargets(connection.peerTargets, connection.peers, peers, pages)}</div>
         ${summary ? renderConnectionDisclosure(connection, rowIndex, pages, expanded.has(rowIndex)) : ""}</td>
     </tr>`;
@@ -206,7 +208,9 @@ function renderTarget(target, fallback = "-") {
   const hierarchyAttributes = target.moduleName
     ? ` data-selection-target-module="${escapeAttr(target.moduleName)}" data-selection-target-root-module="${escapeAttr(target.rootModuleName || target.moduleName)}" data-selection-target-occurrence="${escapeAttr(JSON.stringify(target.occurrencePath || []))}"`
     : "";
-  return `<button class="selection-link" type="button" data-selection-target-kind="${escapeAttr(target.kind)}" ${valueAttribute}${hierarchyAttributes} title="Locate ${escapeAttr(label)}"><code>${escapeHtml(label)}</code></button>`;
+  const terminal = target.terminalId ? ` data-selection-target-terminal="${escapeAttr(target.terminalId)}"` : "";
+  const range = target.signalRange ? ` data-selection-target-signal-range="${escapeAttr(JSON.stringify(target.signalRange))}"` : "";
+  return `<button class="selection-link" type="button" data-selection-target-kind="${escapeAttr(target.kind)}" ${valueAttribute}${hierarchyAttributes}${terminal}${range} title="Locate ${escapeAttr(label)}"><code>${escapeHtml(label)}</code></button>`;
 }
 
 function getPage(items, group, pages, size) {
@@ -274,8 +278,8 @@ export function bindObjectDetailsPanel(container, inspection) {
           const item = inspection.traversal?.[index];
           if (!item) return;
           list.innerHTML = renderTargets(item.immediateTargets, item.immediate.join(", ") || "-", group, pages);
-        } else if (kind === "bus-nets") {
-          const item = inspection.busMapping?.rows.find(row => row.pin === rawIndex);
+        } else if (kind === "bus-nets" || kind === "nets") {
+          const item = kind === "nets" ? connections?.[index] : inspection.busMapping?.rows.find(row => row.pin === rawIndex);
           if (!item) return;
           list.innerHTML = renderTargets(item.netTargets, item.net, group, pages);
         } else {

@@ -135,12 +135,14 @@ test("Display pin targets match the actual SVG capability without inventing port
       points: [{ x: node.x - 100, y: node.y + 40 }, { x: node.x, y: node.y + 40 }] }] };
     const scene = createNetlistScene(graph), display = getDisplayScene(scene);
     const actualSvg = scene.readNodes(0, 1)[0];
-    const targets = [];
+    const targets = [], highlightedPins = [];
     function visit(item) {
+      if (item.attributes?.["data-pin-terminal"] === "A") highlightedPins.push(item);
       if (item.attributes?.["data-pin-name"]) targets.push(item);
       for (const child of item.children || []) visit(child);
     }
     visit(actualSvg);
+    assert.equal(highlightedPins.length > 0, extra.kind === "cell", "Highlighting is independent of navigation hits");
     const hasPinTarget = targets.length > 0;
     assert.equal(display.nodes[0].ports[0].hitEnabled, hasPinTarget, JSON.stringify(extra));
     assert.equal(hasPinTarget, extra.kind === "cell" && ["module", "blackbox"].includes(extra.gateKind));

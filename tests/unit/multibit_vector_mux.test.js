@@ -56,7 +56,13 @@ test("the Buses canvas traces each u5 output bit through only its own Split and 
   assert.deepEqual(carrierRange, { signalId: "w12", left: 1, right: 0 });
   const carrierInspection = inspectGraphNet(fullGraph, carrier, { signalRange: carrierRange });
   assert.equal(new Map(carrierInspection.summary).get("Name"), carrier);
-  assert.ok(carrierInspection.connections.every(({ netTarget }) => netTarget.name === carrier));
+  for (const row of carrierInspection.connections) {
+    assert.deepEqual(row.selectedRange, carrierRange);
+    assert.deepEqual(row.netTarget.signalRange, { signalId: "w12", ...row.requestedRange });
+  }
+  assert.deepEqual(carrierInspection.connections.filter(row => row.pin === "load")
+    .map(row => [row.netTarget.name, row.peerTargets[0].terminalId]).sort(),
+  [["w12[0]", "next_state"], ["w12[1]", "B{1}"]]);
   assert.deepEqual(new Set(carrierInspection.connections.filter(({ pin }) => pin === "load")
     .flatMap(({ peerTargets }) => peerTargets.map(peer => peer.id))), new Set(["cell:u3", "cell:q2_reg"]));
   const index = netlistPathIndex(fullGraph);

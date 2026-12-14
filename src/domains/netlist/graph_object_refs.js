@@ -64,12 +64,21 @@ export function findGraphNodeByName(graph, kind, name, occurrencePath) {
   return findGraphNodesByName(graph, kind, name, occurrencePath)[0] || null;
 }
 
+export function graphTerminalPorts(node, terminalId) {
+  if (!terminalId || node?.kind !== "cell") return [];
+  // Positioned ports can omit logicalPins. The projection descriptors keep
+  // the actual slot membership of a compact physical pin.
+  const matches = port =>
+    port.pin === terminalId || port.rawPin === terminalId || port.terminalId === terminalId ||
+    port.logicalPins?.includes(terminalId);
+  const descriptors = node.portDescriptors?.filter(matches);
+  return descriptors?.length ? descriptors : (node.ports || []).filter(matches);
+}
+
 export function findGraphPinSelection(graph, nodeId, terminalId) {
   if (!terminalId || !graph) return {};
   const node = findGraphNodeById(graph, nodeId);
-  if (node?.kind !== "cell") return {};
-  const ports = (node.ports || []).filter(port => port.pin === terminalId || port.rawPin === terminalId || port.terminalId === terminalId ||
-    port.logicalPins?.includes(terminalId));
+  const ports = graphTerminalPorts(node, terminalId);
   if (!ports.length) return {};
   const names = new Set(ports.map(port => port.pin));
   const edgeIds = [], adapters = new Set();
@@ -86,8 +95,7 @@ export function findGraphPinSelection(graph, nodeId, terminalId) {
       if (!seen.has(edge.id) && adapters.has(edge.busAdapterNodeId)) edgeIds.push(edge.id);
     }
   }
-  return { terminalId, edgeIds, pinIds: [...new Set([terminalId, ...ports.map(port =>
-    port.terminalId ?? (port.logicalPins ? port.rawPin : port.pin))])] };
+  return { terminalId, edgeIds, pinIds: [...new Set([terminalId, ...ports.map(port => port.terminalId ?? port.pin)])] };
 }
 
 // Restoring the active root, selection and Inspector often resolves the
@@ -204,11 +212,13 @@ export function resolveGraphSignalRange(graph, reference) {
     : { signalId, left: high, right: low };
 }
 
+export function normalizeSignalRange(reference) {
+  const { signalId, left, right } = reference || {};
+  return typeof signalId === "string" && signalId.length && safeInterval(left, right) ? { signalId, left, right } : null;
+}
+
 function signalReference(graph, reference) {
-  if (reference && typeof reference === "object") {
-    const { signalId, left, right } = reference;
-    return typeof signalId === "string" && safeInterval(left, right) ? { signalId, left, right } : null;
-  }
+  if (reference && typeof reference === "object") return normalizeSignalRange(reference);
   if (typeof reference !== "string") return null;
   const identities = new Set(Object.values(graph.signalConnections?.signalIds || {}));
   for (const edge of graph.edges || []) if (edge.signalSpan?.signalId) identities.add(edge.signalSpan.signalId);

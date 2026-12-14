@@ -1719,7 +1719,7 @@ body.is-dragging-files .drop-overlay {
   stroke: #b91c1c;
 }
 
-:is(.pin-dot, .pin-bubble)[data-pin-name].is-selected {
+:is(.pin-dot, .pin-bubble)[data-pin-terminal].is-selected {
   fill: var(--selected);
   stroke: var(--selected);
   opacity: 1;
