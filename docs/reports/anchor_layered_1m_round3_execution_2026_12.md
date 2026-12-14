@@ -496,3 +496,14 @@ proc 第 172.86 s 返回投影，1,836,348 点、3,400,693 边。随后收到 SI
 | 复查 | 383.834 | 790.460 | 12,819.87 | 41,963 |
 
 证据为两版的 `netcard.{host,result,exit,audit}` 和 `compact_p3_recheck/{order_match.py,match_results.log}`。原型未计入完整合并、端口几何、P4、P5、恢复和产品复验。两次均主动以 `diagnostic-stop` 结束。没有切换生产入口，也没有用这两次计时推算产品加速比。下一步应验证多归属虚点在合并、归属后验、放置和布线中的列式读取。一次还原全部对象再进入合并，仍会使两套表示同时驻留。
+
+## 冻结后再合并的主线复查
+
+`a923a22d` 合入 Connections，包含 `c300e80f` 和 `d61f227c` 的解析与属性、子模块端口方向变化。此时 `git branch --all --no-merged master` 为空。相对验收快照 `185dd227`，`src/layout/`、测量、Bus 投影及 `tools/` 无差异。另建 `master_joined`，在回归前后按 Git 清单核对七组 2,233 个文件，缺失、多余、内容差异均为零。后续文档检查转至独立副本 `joined_reports`。以下是合并补验，正式百万门全图和五对计时的版本仍为 `185dd227`。
+
+1. 运行 `npm test`，4,394 通过，仅跳过 Darwin 专用检查。布局专项 306/306。架构 642 个模块、1,881 条依赖，未解析、越界、循环均为零。文档 2,330 条链接无缺失。11 组浏览器用例覆盖属性、连接、分页、层级导航、错误及恢复、Log 导出、信号与两类分析视图。严格 mapped 47/47，最长 10,983 ms。完整 141 输入 × Bus/Bits 282/282，每阶段 94/94，最长 dp_020/mapped bus 16,570 ms。原 45,000 ms、全图、native-layered、严格布线、零硬违规、无回退。`npm run benchmark` 三例布局用时 280.3、1,212.5、3,871.5 ms，均 routed、零违规。原始记录为 `master_joined/dc_runs/{master_joined_verify.log,all.log,all_focus.log,joined.log,mapped.log,mapped.exit,netlist_stages_report.json,benchmark.log}`。
+2. 复核 `strict47.json`。相对冻结版，188 个原始指纹有 141 个相同，47 个节点指纹全部变化，边、物理线树和元数据各 47 个相同。`join_diff.mjs` 分别重算两版节点指纹，再对照每个节点 ID、字段、键序和值。唯一差异是 `d61f227c` 增加的 `ref.directionSpan`。构图时 77,662 个节点中有 23,087 个变化，投影和布局后各为 55,587 中的 430 个。见 `join_diff.log`。另以 `joined_control` 保持合入后的前端，仅替换为本轮优化前的布局、测量与投影，188 个指纹全等，见 `joined_control/dc_runs/strict.log`。
+
+百万门三阶段各 495 个定义使用 `s1c_guard/dc_runs/boundary2.mjs` 单独对照。相对 `merged_l6`，`master_joined` 的 1,485 个定义与阶段组合从构图起摘要均变化，变换和投影后也有差异。三个位置的节点及边数均未变化。见 `s1c_guard/dc_runs/{merged_l6,master_joined}.*.in2`。此次字段级结论只适用于前述 47 图。
+
+Windows 隔离包存放在 `dc_runs/r3-joined-a923a22d/dist/`。远端同版独立跑测试，本机仅执行 Windows 打包与检查。启动、ELK 许可和 640 个运行时 JS 文件校验通过，ZIP SHA-256 为 `21a7060fd781f67302dc5a4f805ddc57b79db56daba3897465d8d0bf9e9f0ebe`。
