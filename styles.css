@@ -2151,7 +2151,35 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .module-attributes-side + .module-attributes-side { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--ui-border); }
 .module-attributes-side h4, .attributes-group h4 { margin: 8px 0 4px; font-size: 11px; color: var(--ui-muted); }
 .attributes-group + .attributes-group { margin-top: 8px; }
-.attribute-list { font-size: 12px; }
+.attributes-section, .module-attributes-section { container-type: inline-size; overflow-wrap: anywhere; }
+.inspector-object-scope, .inspector-canonical-name, [data-inspector-signals] { overflow-wrap: anywhere; }
+/* Short keys keep their natural size. Long keys and origins must leave room for the value. */
+:is(.attributes-section, .module-attributes-section, [data-inspector-signals]) .stats-list {
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+}
+:is(.attributes-section, .module-attributes-section, [data-inspector-signals]) :is(dt, dd) {
+  min-width: 0;
+  white-space: break-spaces;
+}
+.attributes-group h4 code, .module-attributes-side h4, .attributes-section .connection-scope-label,
+.inspector-canonical-name code, .inspector-object-scope { white-space: break-spaces; }
+.attribute-list dt { color: var(--ui-muted); }
+.attribute-origin { font-size: 11px; }
+.attribute-multiple { color: var(--warn); font-size: 11px; font-weight: 600; }
+@container (max-width: 240px) {
+  :is(.attributes-section, .module-attributes-section) .stats-list { grid-template-columns: minmax(0, 1fr); row-gap: 2px; }
+  :is(.attributes-section, .module-attributes-section) dd + dt { margin-top: 6px; }
+}
+:is([data-inspector-inference-details], [data-inspector-pin-details]) > summary {
+  padding-block: 4px;
+  color: var(--ui-accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+:is(.attributes-section, .module-attributes-section, [data-inspector-signals]) [data-inspection-page-title]:focus-visible {
+  background: var(--ui-accent-soft);
+}
 .inspector-footer { flex-shrink: 0; padding: 7px 10px; display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--ui-border); }
 .inspector-footer .mini-button { height: 28px; font-size: 11px; }
 .inspector-footer .help-text { font-size: 10px; }
@@ -2160,8 +2188,11 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .connection-table-wrap, .timing-table-wrap { max-width: 100%; overflow-x: auto; }
 .connection-table, .timing-table { font-size: 12px; }
 .connection-table code { min-width: 0; }
-[data-inspector-signals] .connection-table code { white-space: normal; overflow-wrap: anywhere; }
-[data-inspector-signals] .connection-table td:nth-child(2) { white-space: nowrap; color: var(--text); font-weight: 600; }
+[data-inspector-signals] .connection-table { table-layout: fixed; overflow-wrap: anywhere; }
+[data-inspector-signals] .connection-table thead th:first-child { width: 34%; }
+[data-inspector-signals] .connection-table thead th:nth-child(2) { width: min(28%, 7em); }
+[data-inspector-signals] .connection-table td:nth-child(2) { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+[data-inspector-signals] .connection-table code { white-space: break-spaces; }
 .connection-table td, .timing-table td { padding: 6px 5px; }
 .timing-table th:first-child, .timing-table td:first-child { position: sticky; left: 0; background: #fff; z-index: 1; }
 .timing-table-wrap { container-type: inline-size; scroll-padding-inline-start: 100px; }

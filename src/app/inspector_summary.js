@@ -1,24 +1,49 @@
 import { renderDefinitionRows as statsRows } from "../ui/html.js";
-import { renderModuleAttributesSummary } from "../ui/attributesPanel.js";
+import { mountModuleAttributes } from "../ui/attributesPanel.js";
 
-export function renderInspectorStats({ compare, currentModule, graph, timing }, elements, { readCompareSource, beginAttributes }) {
-  function moduleSummary(side, sideGraph, moduleName) {
-    const operation = beginAttributes(sideGraph || (side ? compare : currentModule), side, { moduleName });
+// Navigator pages belong to the module occurrence, independently of the
+// selected object and independently of the other side of a comparison.
+export function readModuleAttributePanel({ compare, currentModule, graph, occurrenceContext }, { readCompareSource, beginAttributes }) {
+  const identities = {};
+  function moduleSummary(side) {
+    const key = side || "single";
+    const sideGraph = side ? compare.fullGraphs?.[side] || compare.graphs?.[side] : graph;
+    const context = { moduleName: side ? compare[side + "ModuleName"] : currentModule?.name };
+    const operation = beginAttributes(sideGraph || (side ? compare : currentModule), side, context);
     try {
-      const selected = side ? readCompareSource(side).modules?.find(item => item.name === moduleName) : currentModule;
-      const attributes = selected?.attributes ?? sideGraph?.moduleAttributes ?? [];
-      return { name: moduleName, displayName: selected?.displayName || sideGraph?.moduleDisplayName, attributes };
+      const source = readCompareSource(side);
+      const scope = source?.scope ?? (side ? null : occurrenceContext);
+      context.moduleName ||= scope?.moduleName || sideGraph?.moduleName;
+      const { moduleName } = context;
+      context.documentId = source?.document?.documentId;
+      context.documentRevision = source?.document?.sourceRevision ?? scope?.sourceRevision;
+      context.rootModuleName = scope?.rootModuleName || moduleName;
+      context.occurrencePath = scope?.occurrencePath || [];
+      identities[key] = JSON.stringify([key, source?.sourceIdentity, context.documentId, context.documentRevision,
+        context.rootModuleName, moduleName, context.occurrencePath]);
+      const selected = !side && currentModule ? currentModule : source?.modules?.find(item => item.name === moduleName);
+      const matchingGraph = sideGraph?.moduleName && sideGraph.moduleName !== moduleName ? null : sideGraph;
+      return { name: moduleName, displayName: selected?.displayName || matchingGraph?.moduleDisplayName,
+        attributes: selected?.attributes ?? matchingGraph?.moduleAttributes ?? [] };
     } catch (error) {
       operation.onAttributesFailure(error);
-      return { name: moduleName, attributeState: "unavailable" };
+      identities[key] = JSON.stringify([key, context.moduleName, "unavailable"]);
+      return { name: context.moduleName, attributeState: "unavailable" };
     } finally {
       operation.finish();
     }
   }
-  function renderSingleAttributes() {
-    if (!elements.moduleAttributes) return;
-    const selected = currentModule || graph ? moduleSummary(null, graph, currentModule?.name || graph?.moduleName) : null;
-    elements.moduleAttributes.innerHTML = renderModuleAttributesSummary({ currentModule: selected });
+  const options = compare.active
+    ? { compareActive: true, leftModule: moduleSummary("left"), rightModule: moduleSummary("right") }
+    : { currentModule: currentModule || graph ? moduleSummary(null) : null };
+  return { options, identities };
+}
+
+export function renderInspectorStats(state, elements, queries) {
+  const { compare, currentModule, graph, timing } = state;
+  if (elements.moduleAttributes) {
+    const { options, identities } = readModuleAttributePanel(state, queries);
+    mountModuleAttributes(elements.moduleAttributes, options, identities);
   }
   if (compare.active && compare.analysis) {
     const { left, right, delta, unmatchedPorts, unmatchedNets } = compare.analysis;
@@ -35,15 +60,6 @@ export function renderInspectorStats({ compare, currentModule, graph, timing }, 
       ["Unmatched ports", unmatchedPorts.length],
       ["Unmatched nets A/B", pair(unmatchedNets.left.length, unmatchedNets.right.length)]
     ]);
-    if (elements.moduleAttributes) {
-      const leftGraph = compare.fullGraphs?.left || compare.graphs?.left;
-      const rightGraph = compare.fullGraphs?.right || compare.graphs?.right;
-      elements.moduleAttributes.innerHTML = renderModuleAttributesSummary({
-        compareActive: true,
-        leftModule: moduleSummary("left", leftGraph, compare.leftModuleName),
-        rightModule: moduleSummary("right", rightGraph, compare.rightModuleName)
-      });
-    }
     return;
   }
   const module = currentModule;
@@ -52,7 +68,6 @@ export function renderInspectorStats({ compare, currentModule, graph, timing }, 
       ["Module", module?.displayName || "-"],
       ["Layout", "Pending"]
     ]);
-    renderSingleAttributes();
     return;
   }
   elements.stats.innerHTML = statsRows([
@@ -65,7 +80,6 @@ export function renderInspectorStats({ compare, currentModule, graph, timing }, 
     ["Graph nodes", graph.nodes.length],
     ["Graph edges", graph.edges.length]
   ]);
-  renderSingleAttributes();
 }
 
 export function signed(value) { return value > 0 ? `+${value}` : String(value); }

@@ -112,6 +112,7 @@ PinConnection
 - **结构化连接**：`connection` 保留有序的引用、选择、拼接、复制和常量结构。单线网连接继续提供 `net` / `netDisplayName` 兼容字段。引用保留 canonical 与显示名称，转义标量和真正的向量位拥有独立身份。复杂表达式保留原文、语法树和源位置。
 - **统一序列解析**：`createModuleConnectionResolver` 按声明方向、signed 属性和实例参数将连接解析为紧凑段。视图预算限制隐式展开，整总线、常量、重复和 alias 仍保留范围或位置映射。层次实例与图构建共享序列解析，源 Netlist IR 保持只读。
 - **连接区间查询**：派生图的 `signalConnections` 描述驱动、负载、alias、接线、区间冲突与诊断。Inspector、Show Path 和时序查询使用同一份连接事实。详细拼接端点的 `A{ordinal}` 对应连接位置，实际信号下标来自区间映射。
+- **Inspector 属性**　图保留按声明身份索引的线网和端口注释。分析层的 `inspection_attributes.js` 在逻辑区间和已折叠别名上求交，合成接点只使用已证明的来源。推断模型的 `definitionRows` 和 `definitionPresentation` 保持完整，`definitionDisplay` 仅供界面使用。应用层按本侧来源校验选区，拥有查询失败和恢复日志。UI 的页码与展开状态仅保留在当前 Inspector 或 Navigator 实例中，不进入 Session、Golden 或工作图。
 - **总线显示投影**：Split 按源位或不重叠区间分配显示 pin，共用该源片段的负载从同一 pin 分支。重叠切片在预算内恢复原逐位边，宽负载经 Join 接回目标。`netlist_split_slots.js` 在测量前根据完整图核对负载。全模块空闲位保留抽头，长连续段按范围显示。Focused 中只有视图外负载的位仅供 Inspector 查询，不占画布空间。位号取已证实的源端映射，无法证明时标为端口槽位。预算不足或证据不全时给出有界投影诊断，并在当前工作区提交后写入 Process Log。Join 的目标位置和完整逻辑连接仍由源图决定。
 - **受限 RTL 过程**：`always_graph.js` 在共享连接解析器之后、`expression_graph.js` 之前生成派生寄存器及数据表达式；普通图与层次模板消费相同降级结果。源 `alwaysBlocks`、声明和实例不改写。语法损坏、类型或控制证据不足、超预算时返回有界诊断；无法证明的异步复位不得改画为同步数据 MUX。派生时序单元复用 expression ObjectRef，并保存 RTL 来源、源码范围及有证据的时钟/控制属性，缓存纳入独立的过程语义版本。
 

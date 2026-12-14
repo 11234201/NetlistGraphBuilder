@@ -1,8 +1,10 @@
 import { escapeAttr, escapeHtml, renderDefinitionRows } from "./html.js";
-import { describeAttributeContent, renderAttributeBlock } from "./attributesPanel.js";
-
-export const INSPECTION_ROW_PAGE_SIZE = 100;
-export const INSPECTION_TARGET_PAGE_SIZE = 20;
+import { createAttributePages, describeAttributeContent, renderAttributeBlock } from "./attributesPanel.js";
+import {
+  INSPECTION_ROW_PAGE_SIZE, INSPECTION_TARGET_PAGE_SIZE, bindInspectionPages, clampInspectionPage,
+  focusInspectionPage, getPage, renderPager
+} from "./inspection_paging.js";
+export { INSPECTION_ROW_PAGE_SIZE, INSPECTION_TARGET_PAGE_SIZE, openInspectionPage } from "./inspection_paging.js";
 
 function renderAnalysisSection(traversal, pages) {
   const content = renderTraversal(traversal, pages) ||
@@ -29,7 +31,7 @@ export function renderObjectDetails(inspection, options = {}) {
     const count = connections?.filter((item) => item.pin === role).length || 0;
     return [key, `${count} connection(s); see Connections`];
   });
-  const pinSignals = renderPinSignals(inspection.pinSignals, options.pages);
+  const pinSignals = renderPinSignals(inspection.pinSignals, options.pages, options.deferLists);
   const { blocks } = describeAttributeContent(inspection);
   const attributes = blocks.map(block => {
     if (block.kind === "pins") return pinSignals;
@@ -37,7 +39,7 @@ export function renderObjectDetails(inspection, options = {}) {
       <h3>Signal</h3><dl class="stats-list">${renderDefinitionRows([
         ["Name", inspection.signal.name], ["Width", bitCount(inspection.signal.width)]
       ])}</dl></section>`;
-    return renderAttributeBlock(block);
+    return renderAttributeBlock(block, options);
   }).join("");
   const traversalSection = renderAnalysisSection(inspection.traversal, options.pages);
   const connectionContent = options.connectionContent ?? `${options.connectionTools || ""}${renderBusMapping(inspection.busMapping, options.pages)}
@@ -58,19 +60,24 @@ function bitCount(width) {
   return Number.isSafeInteger(width) && width > 0 ? `${width} ${width === 1 ? "bit" : "bits"}` : "Unknown";
 }
 
-function renderPinSignals(signals, pages = {}) {
+function renderPinSignals(signals, pages = {}, defer = false) {
   if (!signals?.length) return "";
+  const long = signals.length > INSPECTION_ROW_PAGE_SIZE;
+  const list = `<div data-inspection-list="pin-signals"${long && defer ? " data-deferred-list" : ""}>${
+    long && defer ? "" : pinTable(signals, pages)}</div>`;
+  return `<section class="connection-section" data-inspector-signals>${long
+    ? `<details data-inspector-pin-details open><summary>Pin signals · ${signals.length}</summary>${list}</details>`
+    : `<h3>Pin signals</h3>${list}`}</section>`;
+}
+
+function pinTable(signals, pages) {
   const { page, items } = getPage(signals, "pin-signals", pages, INSPECTION_ROW_PAGE_SIZE);
   const rows = items.map(({ pin, direction, width, name }) => `<tr>
     <th scope="row"><code>${escapeHtml(pin)}</code> <span class="connection-scope-label">${escapeHtml(direction)}</span></th>
     <td>${bitCount(width)}</td><td><code>${escapeHtml(name || "—")}</code></td></tr>`).join("");
-  return `<section class="connection-section" data-inspector-signals>
-    <h3>Pin signals</h3>
-    <div data-inspection-list="pin-signals">
-      <table class="connection-table" aria-label="Pin signals">
-        <thead><tr><th>Pin</th><th>Width</th><th>Signal</th></tr></thead><tbody>${rows}</tbody>
-      </table>${renderPager(signals.length, "pin-signals", page, INSPECTION_ROW_PAGE_SIZE)}
-    </div></section>`;
+  return `<table class="connection-table" aria-label="Pin signals">
+    <thead><tr><th>Pin</th><th>Width</th><th>Signal</th></tr></thead><tbody>${rows}</tbody>
+    </table>${renderPager(signals.length, "pin-signals", page, INSPECTION_ROW_PAGE_SIZE)}`;
 }
 
 function renderTraversal(traversal, pages = {}) {
@@ -79,7 +86,7 @@ function renderTraversal(traversal, pages = {}) {
   }
   const rows = traversal.map((item, index) => `<tr>
     <th>${escapeHtml(item.label)}</th>
-    <td><div data-inspection-list="traversal:${index}">${renderTargets(item.immediateTargets, item.immediate.join(", ") || "-", `traversal:${index}`, pages)}</div></td>
+    <td><div data-inspection-list="traversal:${index}">${renderTraversalTargets(item, `traversal:${index}`, pages)}</div></td>
     <td>${escapeHtml(item.transitiveCount)}</td>
     <td>${escapeHtml(item.maxDepth)}</td>
   </tr>`).join("");
@@ -92,6 +99,11 @@ function renderTraversal(traversal, pages = {}) {
       </table>
     </div>
   </section>`;
+}
+
+function renderTraversalTargets(item, group, pages) {
+  const fallback = item.immediateTargets?.length ? "" : item.immediate.join(", ") || "-";
+  return renderTargets(item.immediateTargets, fallback, group, pages);
 }
 
 function renderConnections(connections, pages = {}, expanded = new Set()) {
@@ -214,71 +226,121 @@ function renderTarget(target, fallback = "-") {
   return `<button class="selection-link" type="button" data-selection-target-kind="${escapeAttr(target.kind)}" ${valueAttribute}${hierarchyAttributes} title="Locate ${escapeAttr(label)}"><code>${escapeHtml(label)}</code></button>`;
 }
 
-function getPage(items, group, pages, size) {
-  const page = Math.min(Math.max(0, pages[group] || 0), Math.max(0, Math.ceil(items.length / size) - 1));
-  const start = page * size;
-  return { page, start, items: items.slice(start, start + size) };
+function listFor(panel, group) {
+  return [...panel.querySelectorAll("[data-inspection-list]")].find(item => item.dataset.inspectionList === group);
 }
 
-function renderPager(total, group, page, size) {
-  if (total <= size) return "";
-  const start = page * size;
-  return `<div class="inspection-pagination" aria-label="Connection list pages" data-page-count="${Math.ceil(total / size)}" data-current-page="${page + 1}">
-    <span>${start + 1}–${Math.min(start + size, total)} of ${total}</span>
-    <button class="mini-button" type="button" data-inspection-page-group="${escapeAttr(group)}" data-inspection-page="${page - 1}"${page === 0 ? " disabled" : ""}>Previous</button>
-    <button class="mini-button" type="button" data-inspection-page-group="${escapeAttr(group)}" data-inspection-page="${page + 1}"${start + size >= total ? " disabled" : ""}>Next</button>
-  </div>`;
-}
-
-const listCommands = new WeakMap();
-export function openInspectionPage(list, page) {
-  const panel = list.closest("[data-object-connections], [data-object-analysis], [data-object-attributes]");
-  const command = listCommands.get(panel);
-  if (!command) throw Object.assign(new Error("Inspector list is unavailable"), {code:"UNAVAILABLE"});
-  command(list.dataset.inspectionList, page - 1);
-}
 export function bindObjectDetailsPanel(container, inspection) {
-  const panels = [
-    container.querySelector?.("[data-object-connections]"),
-    inspection.pinSignals?.length && container.querySelector?.("[data-object-attributes]"),
-    container.querySelector?.("[data-object-analysis]")
-  ].filter((panel) => panel?.querySelector && panel?.addEventListener);
-  if (panels.length === 0) return;
-  const pages = {};
   const connections = inspection.connectionSummaries ?? inspection.connections;
-  const expanded = new Set();
-  function rememberDisclosure(disclosure) {
-    const index = Number(disclosure.dataset.connectionBitDetails);
-    if (disclosure.open) expanded.add(index);
-    else expanded.delete(index);
-    return index;
-  }
-  for (const panel of panels) {
-    function changePage(group, page) {
+  const { blocks } = describeAttributeContent(inspection);
+  const definition = blocks.find(block => block.kind === "definition")?.definition;
+  for (const section of ["connections", "attributes", "analysis"]) {
+    const panel = container.querySelector?.(`[data-object-${section}]`);
+    if (!panel?.querySelector || !panel.addEventListener) continue;
+    const pins = panel.querySelector("[data-inspector-pin-details]");
+    const inference = panel.querySelector("[data-inspector-inference-details]");
+    const annotations = new Map();
+    let state = {}, pages = {}, expanded = new Set(), owners = new Map(), active = false;
+    function connectionKey(index) {
+      const row = connections?.[index];
+      return row && JSON.stringify([row.pin, row.direction, row.netTarget?.name, row.netTarget?.occurrencePath,
+        row.peerTargets?.[0]?.id, row.netTarget?.signalSpan]);
+    }
+    function rememberDisclosure(disclosure) {
+      const index = Number(disclosure.dataset.connectionBitDetails);
+      owners.set(index, connectionKey(index));
+      if (disclosure.open) expanded.add(index);
+      else expanded.delete(index);
+      return index;
+    }
+
+    function content(group) {
+      if (group === "pin-signals") return pinTable(inspection.pinSignals, pages);
+      if (!group) return renderDefinitionRows(definition?.details ?? []);
+      if (!annotations.has(group)) {
+        const block = blocks.find(item => item.kind === "annotations" && "attributes:" + item.source === group);
+        annotations.set(group, createAttributePages(block));
+      }
+      return annotations.get(group)(pages);
+    }
+
+    function mountLists() {
+      for (const list of panel.querySelectorAll("[data-deferred-list]")) {
+        const disclosure = list.closest("details");
+        if (active && (!disclosure || disclosure.open)) {
+          if (!list.hasChildNodes()) list.innerHTML = content(list.dataset.inspectionList);
+        } else if (list.hasChildNodes()) list.replaceChildren();
+      }
+    }
+
+    function restorePages() {
+      // Discard a row's old page and disclosure when its target changes.
+      // A filtered view can reorder rows while keeping the same selection.
+      const changed = new Set();
+      for (const [index, owner] of owners) {
+        if (connectionKey(index) === owner) continue;
+        changed.add(index);
+        expanded.delete(index);
+        owners.delete(index);
+      }
+      const totals = {
+        connections: connections?.length, hierarchy: inspection.hierarchyConnections?.length,
+        "pin-signals": inspection.pinSignals?.length, "bus-mapping": inspection.busMapping?.rows?.length,
+        "attributes:object": inspection.attributes?.length, "attributes:module": inspection.moduleAttributes?.length
+      };
+      const restore = new Set();
+      for (const group of Object.keys(pages)) {
+        const [kind, index] = group.split(":");
+        if (Object.hasOwn(totals, group)) pages[group] = clampInspectionPage(totals[group] || 0, pages[group]);
+        if (["peers", "connection-bits", "bit-peers"].includes(kind)) {
+          if (changed.has(Number(index))) delete pages[group];
+          else restore.add("connections");
+        } else if (kind === "bus-nets" || kind === "bus-peers") restore.add("bus-mapping");
+        else if (pages[group] && kind !== "pin-signals" && kind !== "attributes") restore.add(group);
+      }
+      if (expanded.size) restore.add("connections");
+      for (const group of restore) changePage(group, pages[group] || 0, false);
+    }
+
+    function activate(next, visible) {
+      if (state !== next) {
+        state = next;
+        pages = state.pages ??= {};
+        expanded = state.expanded ??= new Set();
+        owners = state.owners ??= new Map();
+        if (pins) pins.open = state.pinsOpen ?? true;
+        restorePages();
+      }
+      active = visible;
+      mountLists();
+    }
+
+    function changePage(group, page, focus = true) {
       if (!Number.isInteger(page) || page < 0) return;
-      pages[group] = page;
-      const list = [...panel.querySelectorAll("[data-inspection-list]")].find((item) => item.dataset.inspectionList === group);
+      const list = listFor(panel, group);
       if (!list) return;
-      // Pagination owns these read-only lists; routing and edit controls retain their bindings.
-      if (group === "pin-signals") {
-        list.parentElement.outerHTML = renderPinSignals(inspection.pinSignals, pages);
+      pages[group] = page;
+      // Only replace the target list. Routing and editing retain their bindings.
+      if (group === "pin-signals" || group.startsWith("attributes:")) {
+        list.innerHTML = content(group);
       } else if (group === "bus-mapping") {
         list.parentElement.outerHTML = renderBusMapping(inspection.busMapping, pages);
       } else if (group === "connections") {
-        for (const disclosure of list.querySelectorAll("[data-connection-bit-details]")) rememberDisclosure(disclosure);
+        if (focus) for (const disclosure of list.querySelectorAll("[data-connection-bit-details]")) rememberDisclosure(disclosure);
         list.parentElement.outerHTML = renderConnections(connections, pages, expanded);
       } else if (group === "hierarchy") {
         list.parentElement.outerHTML = renderHierarchyConnections(inspection.hierarchyConnections, pages);
       } else {
         const [kind, rawIndex, bitIndex] = group.split(":");
         const index = Number(rawIndex);
+        if (["peers", "connection-bits", "bit-peers"].includes(kind)) owners.set(index, connectionKey(index));
         const bits = connections?.[index]?.bitDetails;
         if (kind === "connection-bits" && bits) {
           list.innerHTML = renderConnectionBitDetails(bits, index, pages);
         } else if (kind === "traversal") {
           const item = inspection.traversal?.[index];
           if (!item) return;
-          list.innerHTML = renderTargets(item.immediateTargets, item.immediate.join(", ") || "-", group, pages);
+          list.innerHTML = renderTraversalTargets(item, group, pages);
         } else if (kind === "bus-nets") {
           const item = inspection.busMapping?.rows.find(row => row.pin === rawIndex);
           if (!item) return;
@@ -290,18 +352,19 @@ export function bindObjectDetailsPanel(container, inspection) {
           list.innerHTML = renderTargets(item.peerTargets, item.peers, group, pages);
         }
       }
-      const updated = [...panel.querySelectorAll("[data-inspection-list]")].find((item) => item.dataset.inspectionList === group);
-      const focusTarget = [...(updated?.querySelectorAll("[data-inspection-page-group]") || [])]
-        .find((item) => item.dataset.inspectionPageGroup === group && !item.disabled);
-      focusTarget?.focus({ preventScroll: true });
+      const updated = listFor(panel, group);
+      const current = updated?.querySelector?.(":scope > [data-current-page]");
+      if (current) pages[group] = Number(current.dataset.currentPage) - 1;
+      if (focus) focusInspectionPage(panel, updated);
     }
-    listCommands.set(panel,changePage);
-    panel.addEventListener("click", (event) => {
-      const button = event.target.closest?.("[data-inspection-page-group]");
-      if (button && panel.contains(button)) changePage(button.dataset.inspectionPageGroup,Number(button.dataset.inspectionPage));
-    });
+    bindInspectionPages(panel, changePage, activate);
     panel.addEventListener("toggle", (event) => {
       const disclosure = event.target;
+      if (disclosure === pins || disclosure === inference) {
+        if (disclosure === pins) state.pinsOpen = pins.open;
+        mountLists();
+        return;
+      }
       if (!disclosure.matches?.("[data-connection-bit-details]") || !panel.contains(disclosure)) return;
       const index = rememberDisclosure(disclosure);
       const list = disclosure.querySelector("[data-inspection-list]");

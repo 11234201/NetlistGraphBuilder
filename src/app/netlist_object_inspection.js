@@ -128,7 +128,7 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
     if (readGraph(side) !== graph || readDisplayGraph(side) !== displayed) return;
     attributes?.finish();
     const canRoute = !trunk && !signalRange && (logicalNet || graph?.unroutedNets?.includes(netName));
-    renderNetInspection({ details: readDetails(), inspection, netName, side,
+    renderNetInspection({ details: readDetails(), inspection, netName, side, signalRange: trunk?.logicalSignalRange || signalRange,
       netTiming: trunk ? null : graph?.netTiming?.[netName], netRouting: canRoute ? netRouting : null,
       readOptions, onRoutingChange: () => renderNetSelection(netName, side) });
   };
@@ -198,14 +198,14 @@ function inspectNetlistAdapterTrunk(graph, fullGraph, trunk, attributes, onFailu
   return inspection;
 }
 
-function renderNetInspection({ details, inspection, netName, netTiming, side, netRouting,
+function renderNetInspection({ details, inspection, netName, netTiming, side, signalRange, netRouting,
   readOptions, onRoutingChange }) {
   const canRoute = netRouting && netName;
   const label = inspection.summary.find(([key]) => key === "Name")?.[1] || netName;
   const identity = { kind: "net", id: netName, label, ref: { name: netName } };
   details.className = "details-block";
   details.innerHTML = `${renderObjectDetails(inspection, {
-    ...readOptions(identity, side),
+    ...readOptions(identity, side, signalRange),
     connectionTools: canRoute ? renderNetRoutingPanel(netRouting.isEnabled(netName, side)) : ""
   })}${renderNetTimingPanel(netTiming)}`;
   bindObjectDetailsPanel(details, inspection);

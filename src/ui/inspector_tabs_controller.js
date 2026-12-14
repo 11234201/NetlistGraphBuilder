@@ -1,4 +1,5 @@
 import { createLatestFrameScheduler } from "./frameScheduler.js";
+import { updateInspectionPanel } from "./inspection_paging.js";
 
 const TAB_LABELS = Object.freeze({
   connections: "Connections",
@@ -30,10 +31,12 @@ export function createInspectorTabsController({
   let returnTab = null;
   let preferredTab = activeTab;
   let identity = null;
+  const pageState = new Map();
   let scrollTop = 0;
   let disposed = false;
   let observedSummary = null;
   let inferenceDetails = null;
+  let canonicalDetails = null;
   let summaryHeight = null;
   let pendingScroll = false;
   const fallbackMeasure = createLatestFrameScheduler(() => {
@@ -42,7 +45,16 @@ export function createInspectorTabsController({
     restoreScroll();
     setSummaryHeight(height);
   }, { requestFrame, cancelFrame });
-  const observer = MutationObserverClass ? new MutationObserverClass(refresh) : null;
+  const observer = MutationObserverClass ? new MutationObserverClass(records => {
+    // Paging and native disclosures only replace the body of an existing
+    // panel. Rebuilding the tab bar would also restore an obsolete scrollTop.
+    if (records?.length && records.every(record =>
+      record.target.closest?.("[data-object-attributes], [data-object-connections], [data-object-analysis]"))) {
+      if (records.some(record => record.target.closest("[data-object-analysis]"))) onObjectRefresh(container);
+      return;
+    }
+    refresh();
+  }) : null;
   const summaryObserver = ResizeObserverClass ? new ResizeObserverClass((entries) => {
     if (disposed) return;
     const entry = entries.find((entry) => entry.target === observedSummary);
@@ -85,6 +97,17 @@ export function createInspectorTabsController({
     pendingScroll = false;
   }
 
+  function positionPage(title) {
+    pendingScroll = false;
+    const tabs = container.querySelector("[data-inspector-tabs]");
+    if (!tabs) return;
+    // Only an explicit page action measures geometry. The summary and the
+    // wrapping tab bar both remain sticky above the scrollable content.
+    const top = tabs.getBoundingClientRect().bottom + 6;
+    scrollContainer.scrollTop += title.getBoundingClientRect().top - top;
+    scrollTop = scrollContainer.scrollTop;
+  }
+
   function refresh() {
     if (disposed) return;
     observer?.disconnect();
@@ -92,14 +115,20 @@ export function createInspectorTabsController({
     const summary = container.querySelector("[data-inspector-summary]");
     const nextIdentity = summary?.dataset.selectionIdentity || null;
     const nextInferenceDetails = container.querySelector("[data-inspector-inference-details]");
+    const nextCanonicalDetails = summary?.querySelector?.(".inspector-canonical-name");
     // The old native disclosure still owns its open state after the markup
     // is detached. Carry it over only when refreshing the same selected object.
     if (nextIdentity && nextIdentity === identity && inferenceDetails && nextInferenceDetails && nextInferenceDetails !== inferenceDetails) {
       nextInferenceDetails.open = inferenceDetails.open;
     }
     inferenceDetails = nextInferenceDetails;
+    if (nextIdentity && nextIdentity === identity && canonicalDetails && nextCanonicalDetails) {
+      nextCanonicalDetails.open = canonicalDetails.open;
+    }
+    canonicalDetails = nextCanonicalDetails;
     if (nextIdentity !== identity) {
       identity = nextIdentity;
+      pageState.clear();
       returnTab = null;
       scrollTop = 0;
     }
@@ -155,7 +184,12 @@ export function createInspectorTabsController({
       summaryButton.textContent = label;
       summaryButton.title = label;
     }
-    for (const panel of sections()) panel.hidden = Boolean(result) || panel.dataset.inspectorSection !== activeTab;
+    for (const panel of sections()) {
+      const tab = panel.dataset.inspectorSection;
+      panel.hidden = Boolean(result) || tab !== activeTab;
+      if (!pageState.has(tab)) pageState.set(tab, {});
+      updateInspectionPanel(panel, pageState.get(tab), positionPage);
+    }
     for (const button of container.querySelectorAll("[data-inspector-tab]")) {
       const selected = button.dataset.inspectorTab === activeTab;
       if (button.dataset.inspectorTab === "analysis" && analysisDetail?.id) {
@@ -246,6 +280,8 @@ export function createInspectorTabsController({
       fallbackMeasure.cancel();
       observedSummary = null;
       inferenceDetails = null;
+      canonicalDetails = null;
+      pageState.clear();
       container.style?.removeProperty("--inspector-summary-height");
       container.removeEventListener("click", handleClick);
       container.removeEventListener("keydown", handleKeydown);

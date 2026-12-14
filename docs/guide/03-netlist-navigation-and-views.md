@@ -129,7 +129,8 @@ endmodule
    - **Net**：列出驱动源（driver）、负载（loads）与路径端点；真实可布线 net 提供 `Net routing` 开关，派生范围和合成接线主干不提供该开关（详见 [4.4 指定 Net 不布线](04-layout-routing-and-adjust.md#44-指定-net-不布线net-routing)）。
    - **Split / Join**：列出接线对象的 `Bit mapping`，按源端或目标端位序逐项对照信号及相邻端点。
    - **FANOUT**：多个负载经过 Join 时，链接在抽头名前列出接收实例和引脚。点击链接定位到对应的 Join，再从 `Bit mapping` 查看位段或跳到接收端。超过 20 个目标时可用 **Next** 翻页。
-2. **`Attributes`**：展示 Verilog 结构化注释属性（`Instance attributes` / `Port attributes` / `Net attributes`，折叠 `assign` 别名链时自动合并别名属性）；选中 `hinst` 时并列展示所引用模块的 `Module attributes`；在 `Definition & inference` 列出单元类型、推断的 `gate kind`、`inference source` 及 Liberty 原始布尔 `function`。
+2. **`Attributes`** 按来源列出实例、引用模块、端口或线网的注释。选中线段时只显示整根声明及与该线段相交的记录。折叠 `assign` 后可按目标和行号区分别名来源。`Multiple values` 表示同一目标和类别下有同键异值记录，界面保留所有值。单元类型、分类、推断来源及显示覆盖见顶部摘要，转换与诊断见 `Definition & inference`，展开 `Inference details` 查看补充证据及 Liberty 函数原文。
+   每个注释区和长引脚表每页最多 100 条。用 `Previous` 或 `Next` 翻页后可从新页首行继续阅读。重选同一对象保留页码，`Connections` 和 `Attributes` 的引脚页码各自独立。`Navigator → Design` 中的模块注释也可单独翻页。
 3. **`Analysis`** 的 `Traversal` 列出直接扇入、扇出和可达节点。普通对象按完整模块统计，`Outside view` 表示邻居在当前视图外。显示用的扇出 Hub 按展示图统计。节点数排除起点，深度取沿该方向到各节点的最短跳数的最大值。`Related reconvergence` 仅列当前可见范围内的见证路径关联。
 4. **`Timing`**：展示对象引脚时序、徽标方位定制与缺时序漏配诊断（详见 [5. Timing 时序标注与 Compare 双模块对比](05-timing-and-compare.md)）。
 5. **`Adjust`**：仅在显式以 `?debug=1` 打开页面并开启 `Debug: Adjust` 后显示，用于编辑单实例尺寸、显示属性与引脚方向覆盖（详见 [4.5 Adjust 手工校准](04-layout-routing-and-adjust.md#45-adjust-手工校准)）。

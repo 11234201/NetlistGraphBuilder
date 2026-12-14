@@ -23,7 +23,7 @@ import { createNetlistFanoutInspection, createNetlistNetInspection, createNetlis
 import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 import { createProviderSourceSnapshotQuery } from "./provider_source_snapshot.js";
-import { createProviderSourceInspector } from "./provider_source_inspector.js";
+import { createProviderSourceInspector, inspectionIdentity } from "./provider_source_inspector.js";
 import { createAttributeInspectionLog } from "./attribute_inspection_log.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
@@ -44,10 +44,12 @@ export function createInspectorController({ state, elements, services, netRoutin
   });
   const readFullGraph = (side) => side ? state.compare.fullGraphs[side] || state.compare.graphs[side] : state.fullGraph || state.graph;
   const readDisplayGraph = (side) => side ? state.compare.graphs[side] : state.graph;
+  const readConnectionMode = side => (side ? services.compareViewSessions?.readState?.(side)
+    : services.singleViewSession?.readState?.())?.presentationPolicy?.connectionMode;
   const beginAttributes = createAttributeInspectionLog(logAttributesFailure);
   const providerInspection = createProviderSourceInspector({
     query: createProviderSourceSnapshotQuery({ readModules: readProviderInspectionModules, readScope: readProviderInspectionScope, readDisplayGraph }),
-    readScope: readProviderInspectionScope, readDisplayGraph, readDetails: () => elements.details,
+    readScope: readProviderInspectionScope, readDisplayGraph, readConnectionMode, readDetails: () => elements.details,
     beginAttributes, reportFailure: reportProviderInspectionFailure, openInModule: openProjectedNode,
     onInspection: side => { inspectAnalysis?.(side, null); services.updateCellDefinitionControls(null); }
   });
@@ -243,7 +245,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     elements.details.className = "details-block";
     elements.details.innerHTML = renderObjectDetails({ kind: ref.kind, attributeState: "not-queried", summary: [
       ["Type", node.title], ["Module", ref.unitId]
-    ], connections: [] }, { label: node.label, canonicalName: ref.localId, scope: path }) +
+    ], connections: [] }, { ...inspectionOptions(node, side, ref.signalSpan), canonicalName: ref.localId, scope: path }) +
       (node.kind === "cell" ? '<button type="button" data-inspector-action="open-in-module">Open in module</button>' : "");
     elements.details.querySelector('[data-inspector-action="open-in-module"]')
       ?.addEventListener("click", () => openProjectedNode?.(node, side));
@@ -265,12 +267,21 @@ export function createInspectorController({ state, elements, services, netRoutin
     };
   }
 
-  function inspectionOptions(node, side = null) {
+  function inspectionOptions(node, side = null, signalSpan = node.signalSpan) {
+    const source = readCompareSource(side);
     const graph = side ? state.compare.fullGraphs?.[side] || state.compare.graphs?.[side] : state.fullGraph || state.graph;
-    const moduleName = graph?.moduleName || state.currentModule?.name || "";
-    const occurrencePath = node.ref?.occurrencePath || (side ? readCompareSource(side).scope?.occurrencePath || [] : state.occurrenceContext?.occurrencePath || []);
+    const projection = node.objectRef;
+    const moduleName = projection?.unitId || source.scope?.moduleName || graph?.moduleName || (side ? "" : state.currentModule?.name || "");
+    const occurrence = source.scope || (side ? null : state.occurrenceContext);
+    const occurrencePath = projection ? projection.occurrencePath || [] : node.ref?.occurrencePath || occurrence?.occurrencePath || [];
+    const rootModuleName = node.hierarchyRootModuleName || occurrence?.rootModuleName || moduleName;
+    const terminalId = projection?.terminalId ?? readSelection?.(side)?.terminalId;
+    const scope = { documentId: source.document?.documentId ?? projection?.documentId,
+      sourceRevision: source.scope?.sourceRevision, rootModuleName };
+    const ref = { moduleName, occurrencePath, kind: node.kind, canonicalId: node.id, terminalId, signalSpan };
     return {
-      identity: JSON.stringify([side || "single", moduleName, occurrencePath, node.kind, node.id]),
+      deferLists: true,
+      identity: inspectionIdentity(scope, side, readConnectionMode(side), ref),
       label: node.label,
       canonicalName: node.ref?.instance || node.ref?.name || node.label || node.id,
       scope: `${side ? `${side === "left" ? "A" : "B"} · Compare` : "Single"}${moduleName ? ` · ${moduleName}` : ""}${occurrencePath.length ? ` / ${occurrencePath.join("/")}` : ""}`

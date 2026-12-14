@@ -4,16 +4,25 @@ import { createAttributeInspectionLog } from "./attribute_inspection_log.js";
 
 const provenance = value => value?.providerObjectRef || value?.ref?.providerObjectRef;
 const scopeKey = scope => JSON.stringify(scope && [scope.documentId, scope.sourceRevision, scope.unitId, scope.rootModuleName, scope.occurrencePath || []]);
+const failureKey = (operation, object, side, scope) => JSON.stringify([operation, side, scopeKey(scope), object.id, object.net]);
+
+// Ordinary and projected selections share the same ephemeral Inspector key.
+// Keep occurrence segments and range direction intact, even for escaped IDs.
+export function inspectionIdentity(scope, side, connectionMode, ref) {
+  const { signalId, left, right } = ref.signalSpan || {};
+  return JSON.stringify([scope.documentId, scope.sourceRevision, side, scope.rootModuleName, ref.moduleName,
+    ref.occurrencePath || [], connectionMode, ref.kind, ref.canonicalId, ref.terminalId, signalId, left, right]);
+}
 
 // Inspector owns this synchronous source-query lifecycle. The query owns no
 // DOM/logging and never replaces the workspace's original fullGraph.
-export function createProviderSourceInspector({ query, readScope, readDisplayGraph, readDetails,
+export function createProviderSourceInspector({ query, readScope, readDisplayGraph, readDetails, readConnectionMode,
   reportFailure = () => {}, onInspection = () => {}, openInModule,
   beginAttributes = createAttributeInspectionLog(({ error, ...details }) => reportFailure(error, details)) }) {
   const failures = new WeakMap(), captureFailureScope = {};
   function report(error, object, side, scope, graph, operation, dedupe = true) {
     if (error?.name === "AbortError" || error?.code === "CANCELLED") return;
-    const key = JSON.stringify([operation, object.id, object.net]);
+    const key = failureKey(operation, object, side, scope);
     let seen = failures.get(graph); if (!seen) { seen = new Set(); failures.set(graph, seen); }
     if (dedupe && seen.has(key)) return;
     seen.add(key); if (seen.size > 32) seen.delete(seen.values().next().value);
@@ -27,18 +36,24 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
   function render(object, side) {
     const ref = provenance(object);
     if (!ref) return false;
-    let graph, scope;
-    try { graph = readDisplayGraph(side); scope = readScope(side); }
-    catch (error) { report(error, object, side, scope, graph || captureFailureScope, "provider.source.inspect"); return true; }
+    let graph, scope, connectionMode;
+    const contains = () => graph?.view?.providerTrace && (ref.kind === "net" ? graph.edges : graph.nodes)?.includes(object);
+    try {
+      graph = readDisplayGraph(side);
+      scope = readScope(side);
+      if (!scope || !contains()) return true;
+      connectionMode = readConnectionMode?.(side);
+    } catch (error) {
+      report(error, object, side, scope, graph || captureFailureScope, "provider.source.inspect");
+      return true;
+    }
     const captured = scopeKey(scope);
-    if (!graph || !scope) return true;
-    const contains = () => graph.view?.providerTrace && (ref.kind === "net" ? graph.edges : graph.nodes)?.includes(object);
-    if (!contains()) return true;
-    const current = () => readDisplayGraph(side) === graph && scopeKey(readScope(side)) === captured && contains();
+    const current = () => readDisplayGraph(side) === graph && scopeKey(readScope(side)) === captured &&
+      readConnectionMode?.(side) === connectionMode && contains();
     const currentAfterFailure = () => { try { return current(); } catch { return true; } };
-    const options = { label: ref.displayName, canonicalName: ref.canonicalId,
-      identity: JSON.stringify([scope.documentId, side, scope.rootModuleName, ref.moduleName, ref.occurrencePath, ref.kind, ref.canonicalId]),
-      scope: `${side ? `${side === "left" ? "A" : "B"} · Compare` : "Single"} · ${ref.moduleName} · ${[scope.rootModuleName, ...ref.occurrencePath].join("/")}` };
+    const options = { label: ref.displayName, canonicalName: ref.canonicalId, deferLists: true,
+      identity: inspectionIdentity(scope, side, connectionMode, ref),
+      scope: `${side ? `${side === "left" ? "A" : "B"} · Compare` : "Single"} · ${ref.moduleName} · ${[scope.rootModuleName, ...(ref.occurrencePath || [])].join("/")}` };
     try {
       const source = query.snapshot(object, side);
       if (!current()) return true;
@@ -64,7 +79,7 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
         try { if (current()) await openInModule(object, side); }
         catch (error) { if (currentAfterFailure()) report(error, object, side, scope, graph, "provider.source.open-in-module", false); }
       });
-      failures.get(graph)?.delete(JSON.stringify(["provider.source.inspect", object.id, object.net]));
+      failures.get(graph)?.delete(failureKey("provider.source.inspect", object, side, scope));
       return true;
     } catch (error) {
       if (!currentAfterFailure()) return true;

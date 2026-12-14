@@ -375,7 +375,7 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.equal(await evidence.locator("dl").isVisible(), false);
   assert.deepEqual(await visibleRows(definition), definitionPresentation.overview);
   await evidence.getByText("Inference details", { exact: true }).press("Enter");
-  assert.equal(await evidence.locator("dl").isVisible(), true);
+  await evidence.locator("dl dt").first().waitFor({ state: "visible" });
   const expanded = [...await visibleRows(selection.locator(".inspector-object-summary")), ...await visibleRows(definition)];
   for (const [field, value] of [...definitionPresentation.overview, ...definitionRows]) {
     assert.deepEqual(expanded.filter(([key]) => key === field), [[field, value]], field);
