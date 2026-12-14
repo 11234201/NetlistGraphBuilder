@@ -8,6 +8,7 @@ import { mergeHyperedgeDummies } from './hyperedge_merge.js';
 import { preparePortGeometry, prepareLayoutPortGeometry } from './port_geometry.js';
 import { prepareSelfLoops, prepareLayoutSelfLoops } from './self_loops.js';
 import { placeNodes } from './p4_placement.js';
+import { withRoutingNodes } from './routing_nodes.js';
 import { routeEdges } from './p5_routing.js';
 import { restoreLogicalEdges } from './restore_edges.js';
 import { validateRoutes } from './validate_routes.js';
@@ -43,6 +44,9 @@ async function layoutRequest(request,{policy={},signal,onPhase,onProgress,yieldC
   const expand = privateLayout ? buildLayoutProperGraph : buildProperGraph;
   const geometry = privateLayout ? prepareLayoutPortGeometry : preparePortGeometry;
   const loops = privateLayout ? prepareLayoutSelfLoops : prepareSelfLoops;
+  const route = privateLayout
+    ? (graph, options) => withRoutingNodes(graph, () => routeEdges(graph, options))
+    : routeEdges;
   const checkpoint=async(graph,componentId)=>{
     checkCancelled(signal);
     if(observe)await onPhase(graph,componentId);
@@ -83,7 +87,7 @@ async function layoutRequest(request,{policy={},signal,onPhase,onProgress,yieldC
     progress?.(4,index);
     graph=await checkpoint(placeNodes(graph,phaseOptions),componentId);
     progress?.(5,index);
-    graph=await checkpoint(routeEdges(graph,{...phaseOptions,physicalAnchors:!!anchor}),componentId);
+    graph=await checkpoint(route(graph,{...phaseOptions,physicalAnchors:!!anchor}),componentId);
     graph=restoreLogicalEdges(graph,{signal});
     if (members.length > 1) validateRoutes(graph,{signal});
     results.push(graph);metrics.push({componentId,nodeCount:graph.nodes.length,edgeCount:graph.edges.length,

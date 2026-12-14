@@ -1,3 +1,4 @@
+import { routingNodeLookup } from './routing_nodes.js';
 import { compareIds, PhaseError } from './protocol.js';
 import { ORTHOGONAL_ROUTING_PROFILE as profile } from './policy.js';
 import {connectPhysicalAnchors} from './physical_anchor_adjacency.js';
@@ -18,7 +19,7 @@ export function segmentExtent(incoming, outgoing) {
 }
 
 export function createRoutingBoundaries(graph,{physicalAnchors=false,compact=false}={}) {
-  const nodes=new Map(graph.nodes.map((node)=>[node.id,node]));
+  const nodes=routingNodeLookup(graph) ?? new Map(graph.nodes.map((node)=>[node.id,node]));
   const ports=indexRoutingPorts(graph.nodes,port=>port,compact);
   const PortIndex=ports instanceof Map?Map:IdMap;
   const boundaries=Array.from({length:graph.layers.length+1},(_,index)=>({sourceLayerIndex:index-1,edges:[]}));

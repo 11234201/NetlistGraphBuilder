@@ -329,3 +329,18 @@ K0 预测 coarse 需要 13,815,774 个虚点。根据独立样本每个虚点摊
 本机 Windows 隔离包以 `a141b785` 逐层叠加至本版，启动、ZIP 校验、ELK 许可和 10 个运行时文件核对通过。目录 `dc_runs/r3-v13l6-1214/`，ZIP SHA-256 为 `118cee9ebe74a82485ed03adb718fea386053efb61e5acc6082dd1381e6f45fb`。
 
 此前在 v12 隔离版 `l6_guard` 对同一优化独立复验。专项 297/297，单测 4134 通过、1 跳过，188 个指纹一致，47/47 及 282/282 通过，矩阵最慢 39598 ms。
+
+## L7　复用 P5 本次校验得到的节点序号
+
+1. M0 仅证实前验、端点和初始分组占时，未证明全部边界同时物化是主因。逐处检查发现前验、端点和层对齐依次从相同节点建立三份 `[id,node]` 数组和节点表。初版考虑以两列暂存动态读取。复查发现对数组原型和构造函数的探测可被 Proxy 观察，放弃该方案。
+2. 将复用限定在内部分量的同步路由调用内。仅在本次 `validateProperGraph` 全量检查结束后，用刚校验的序号访问当前 P4 节点。只读接口提供 get 与 size。异常、取消、重入和正常返回均在下一次异步检查点前释放。P4 后验、直接路由、原生 Map、自定义 map、稀疏数组和观察者仍走原路径。针对长前缀 ID、节点替换、端口归属损坏、跨越错误、排列、取消和恢复执行专项 82/82。
+
+`l7_guard/dc_runs/l7_proposal/node_index_compare.mjs` 分别对 `l6_guard` 和本版两分量八点样本计数。P5 内部从 6 张新表、24 个短数组降到 0，P5 外仍有两张表、8 个数组。观察模式维持全部 6 张表。四次几何指纹均为 `7108d6574227f67dba5ae7aa196dc3f226db8fc3ee1b781ddd549af461a12360`。见两版 `dc_runs/nodes.log`。按 F1 中 BHT proc 放置后的 3,818,788 点，若全部执行，三处累计可省 11,456,364 对，未将累计分配量作为峰值收益。
+
+`v13_l7` 的布局专项 301/301，单测 4,151 通过、1 跳过，架构和文档检查通过。默认 native-layered 无探针 47 图对直接前版 188 个指纹全等。三个档位布局中位 844.4 / 3878.7 / 11206.1 ms，全部 routed、零违规。严格样本 47/47，最大布局 23,009 ms。矩阵 282/282，每阶段 94/94，全图、严格布线、不回退、零硬违规，最慢 dp_020/mapped bus 34,166 ms。保持 45,000 ms 原限时。证据见 `dc_runs/{all_focus.log,all.log,strict47.json,strict.log,benchmark.log,mapped.log,mapped.exit,netlist_stages_report.json}`。
+
+本机 Windows 隔离包以 `a141b785` 逐层叠加至本版，启动、ZIP 校验、ELK 许可和 15 个运行时文件核对通过。目录 `dc_runs/r3-v13l7-1214/`，ZIP SHA-256 为 `c29b56c4c219a34a7953107f1ea974ff6f8d5be399f5017de4ae8d13685da70e`。
+
+并行识别重构的 P4 以 `3359daba` 进入主线。另以 `bcb8d506` 建立带新识别的 L6 集成基线。`merged_l6/dc_runs/merged_l6_verify.log` 对 `src`、`tools`、`tests`、`docs`、`package.json`、`index.html`、`styles.css` 的 2,161 个 Git 对象逐一比对，缺失、额外和字节差异均为 0。该版布局专项 297/297，单测 4,180 通过、1 跳过，架构、文档无异常。七项 Chrome 用例均通过，包括信号检查、载波选择、向量 MUX、Worker 回复和大消息转移、环路、Bus/Bits 及连接失败重试，覆盖 Single/Compare、日志详情与 JSONL。见 `merged_l6/dc_runs/{all_focus,all,integrated}.log`。
+
+此前在 v12 隔离版 `l7_guard` 对同一优化独立复验。专项 301/301，单测 4138 通过、1 跳过，188 个指纹一致，47/47 及 282/282 通过，矩阵最慢 39336 ms。

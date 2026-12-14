@@ -1,5 +1,6 @@
 import { PhaseError } from './protocol.js';
 import { ProperIndex, hasDummyLineage } from './proper_index.js';
+import { recordRoutingSlots } from './routing_nodes.js';
 import { addPortSlot } from './port_index.js';
 
 // Ordering and placement replace node records while sharing segment arrays.
@@ -8,7 +9,8 @@ const indexesBySegments = new WeakMap();
 const inverted = role => role === 'source_inverted' || role === 'target_inverted';
 
 export function validateProperGraph(graph, previousSegments) {
-  checkedIndexes(graph, previousSegments);
+  const { nodes } = checkedIndexes(graph, previousSegments);
+  recordRoutingSlots(graph, nodes);
   return graph;
 }
 
