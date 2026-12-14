@@ -168,8 +168,7 @@ export function createPanelCommands({document:doc, windowTarget, context, readSh
         demand(Number.isSafeInteger(page) && page >= 1 && page <= pager.pages,"PAGE_OUT_OF_RANGE","Choose an existing list page");
         if (pager.el.dataset.reconPage) return runNetlistAnalysisCommand(job);
         if (pager.button.dataset.aigPageTarget) return domainWorkbench.runInspectionCommand(job);
-        const list = [...doc.querySelectorAll("[data-inspection-list]")].find(el => visible(el) && el.dataset.inspectionList === target);
-        openInspectionPage(list,page);
+        openInspectionPage(pager.el.closest("[data-inspection-list]"),page);
         return {list:target,page};
       }
       case "ui help": {

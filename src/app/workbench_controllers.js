@@ -317,12 +317,13 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       canPersist: () => canPersistCanvasView(getElements().canvas)
     } : {}),
     ...(owner === "inspector" ? { netRouting, refreshAnalysis: () => structure?.refresh(),
-      readCompareSource: readSource, readProviderInspectionModules: side => readSource(side).modules,
+      readCompareSource: readSource,
       readProviderInspectionScope(side) {
         if (state.compare.active !== Boolean(side)) return null;
         const unitId = side ? state.compare[side + "ModuleName"] : state.currentModule?.name;
         const occurrence = side ? state.compare.occurrenceContexts[side] : state.occurrenceContext;
-        return { documentId: readSource(side).document?.documentId, sourceRevision: readSource(side).document?.sourceRevision, unitId,
+        const { document } = readSource(side);
+        return { documentId: document?.documentId, sourceRevision: document?.sourceRevision, unitId,
           rootModuleName: occurrence?.rootModuleName || unitId, occurrencePath: occurrence?.occurrencePath || [] };
       },
       reportProviderInspectionFailure(error, details) {

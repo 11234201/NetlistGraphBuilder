@@ -1,39 +1,41 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createInspectorController } from "../../src/app/inspector_controller.js";
-import { createProviderSourceInspector } from "../../src/app/provider_source_inspector.js";
+import { detailsElement, inspectorFixture, projectedInspector } from "../helpers/inspector_fixture.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
-
-function detailsElement() {
-  return { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
-}
 
 function identity(details) {
   const [, encoded] = details.innerHTML.match(/data-selection-identity="([^"]+)"/);
   return JSON.parse(encoded.replaceAll("&quot;", '"').replaceAll("&amp;", "&"));
 }
 
-function fixture() {
+function fixture(services = {}) {
   const [module] = parseVerilog("module child(input [3:0] a, b, output [3:0] y); assign y=a+b; endmodule").modules;
   const graph = buildSchematicGraph(module);
   const cell = graph.nodes.find(node => node.operatorInfo?.family === "ADD");
-  const details = detailsElement();
-  const state = { graph, fullGraph: graph, currentModule: module, design: { modules: [module] }, timingBadgeChoices: {},
-    compare: { fullGraphs: { left: graph, right: graph }, graphs: { left: graph, right: graph }, timingBadgeChoices: { left: {}, right: {} } } };
   const source = { document: { documentId: "doc" }, modules: [module],
     scope: { sourceRevision: 7, moduleName: "child", rootModuleName: "top", occurrencePath: ["a/b"] } };
   const selection = { kind: "cell", localId: cell.ref.instance, terminalId: "A" };
-  const controller = createInspectorController({ state, elements: { details }, readSelection: () => selection,
-    readCompareSource: () => source, services: { updateCellDefinitionControls() {}, getNodeInstance() {},
+  const reads = { selection: 0, source: 0 };
+  const inspector = inspectorFixture(module, graph, {
+    readSelection() { reads.selection++; return selection; },
+    readCompareSource() { reads.source++; return source; },
+    services: {
       singleViewSession: { readState: () => ({ presentationPolicy: { connectionMode: "bus" } }) },
-      compareViewSessions: { readState: side => ({ presentationPolicy: { connectionMode: side === "right" ? "bits" : "bus" } }) } } });
-  return { controller, details, graph, cell, source, selection };
+      compareViewSessions: { readState: side => ({ presentationPolicy: { connectionMode: side === "right" ? "bits" : "bus" } }) },
+      ...services
+    } });
+  return { ...inspector, cell, source, selection, reads };
 }
 
 test("Inspector list identity uses the source revision, side policy, occurrence and selected terminal, ignoring label changes", () => {
-  const { controller, details, cell, source, selection } = fixture();
-  const render = side => { controller.renderSelection(cell, side); return identity(details); };
+  const { controller, details, cell, source, selection, reads } = fixture();
+  const render = side => {
+    reads.selection = reads.source = 0;
+    controller.renderSelection(cell, side);
+    assert.deepEqual(reads, { selection: 1, source: 1 }, "one source and selection query per ordinary render");
+    return identity(details);
+  };
   const first = render(null);
   assert.deepEqual(first, ["doc", 7, null, "top", "child", ["a/b"], "bus", cell.kind, cell.id, "A", null, null, null]);
   assert.match(details.innerHTML, /data-inspector-inference-details[\s\S]*data-deferred-list/);
@@ -60,8 +62,38 @@ test("net inspection carries the resolved logical signal interval including zero
   assert.deepEqual(identity(details).slice(7), ["net", "a[2:0]", null, "a", 2, 0]);
 });
 
+test("shared Timing controls update only the selected side and preserve Single refresh behavior", () => {
+  const renders = [], statuses = [], actions = {};
+  const { controller, details, state, cell } = fixture({
+    getNodeInstance: () => "sum", setSelectedNode() {}, applyTransform() {},
+    renderCurrentModuleGraph: () => renders.push("single"),
+    renderCompareGraphs: () => renders.push("compare"),
+    setStatus: message => statuses.push(message)
+  });
+  state.timingBadgePositions = {};
+  state.compare.timingBadgePositions = { left: {}, right: {} };
+  const control = key => ({ addEventListener(type, handler) { actions[key] = handler; } });
+  details.querySelector = selector => selector === "#timingBadgePositionSelect" ? control("position")
+    : selector === "#resetTimingBadgeButton" ? control("reset") : null;
+  details.querySelectorAll = selector => selector === "[data-timing-pin]"
+    ? [{ ...control("toggle"), checked: true, dataset: { timingPin: "Y", timingMetric: "at" } }] : [];
+  for (const side of [null, "right"]) {
+    controller.renderSelection(cell, side);
+    actions.position({ target: { value: side ? "bottom-left" : "top-right" } });
+    actions.toggle();
+    const bucket = side ? state.compare.timingBadgeChoices[side] : state.timingBadgeChoices;
+    assert.deepEqual(bucket.sum, [{ pin: "Y", metric: "at" }]);
+    actions.reset();
+    assert.equal(bucket.sum, undefined);
+  }
+  assert.equal(state.timingBadgePositions.sum, "top-right");
+  assert.deepEqual(state.compare.timingBadgePositions, { left: {}, right: { sum: "bottom-left" } });
+  assert.deepEqual(renders, ["single", "single", "single", "compare", "compare", "compare"]);
+  assert.equal(statuses.length, 3);
+});
+
 test("cross-hierarchy summaries use the projected module, occurrence and terminal within the current revision", () => {
-  const { controller, details, graph } = fixture();
+  const { controller, details, graph, reads } = fixture();
   graph.view = { mode: "cross-hierarchy-path" };
   const node = { kind: "cell", id: "cross-path-cell:0", label: "pretty", title: "AND", hierarchyRootModuleName: "root",
     objectRef: { kind: "cell", unitId: "leaf", localId: "u", occurrencePath: ["a", "b"], terminalId: "X" } };
@@ -71,6 +103,7 @@ test("cross-hierarchy summaries use the projected module, occurrence and termina
   delete node.objectRef.occurrencePath;
   controller.renderSelection(node, "left");
   assert.deepEqual(identity(details)[5], []);
+  assert.equal(reads.selection, 0, "projected terminals do not need a fallback selection lookup");
 });
 
 test("Provider ignores a superseded connection mode and reports an unavailable mode query once with its source context", () => {
@@ -81,10 +114,9 @@ test("Provider ignores a superseded connection mode and reports an unavailable m
   const graph = { nodes: [node], view: { providerTrace: true } };
   const failure = new Error("session mode unavailable");
   let mode = "bus";
-  const inspector = createProviderSourceInspector({
-    query: { snapshot() { mode = "bits"; return null; } },
+  const inspector = projectedInspector(graph, scope, details, {
+    snapshot() { mode = "bits"; return null; },
     readConnectionMode() { if (!mode) throw failure; return mode; },
-    readDetails: () => details, readDisplayGraph: () => graph, readScope: () => scope,
     reportFailure(error, context) { reports.push({ error, context }); }
   });
   inspector.renderNode(node, "left");
@@ -104,6 +136,11 @@ test("Provider ignores a superseded connection mode and reports an unavailable m
   assert.deepEqual(reports.map(({ context }) => [context.side, context.documentRevision]), [
     ["left", 11], ["right", 11], ["left", 12]
   ]);
+  mode = "bits";
+  inspector.renderNode(node, "left");
+  mode = null;
+  inspector.renderNode(node, "left");
+  assert.equal(reports.length, 4, "a successful query clears that scope's warning");
 });
 
 test("live projected source inspection also defers closed inference details", () => {
@@ -112,10 +149,9 @@ test("live projected source inspection also defers closed inference details", ()
     kind: "cell", moduleName: "child", canonicalId: cell.ref.instance, displayName: "SUM", occurrencePath: ["u"]
   } };
   const display = { nodes: [node], view: { providerTrace: true } };
-  const inspector = createProviderSourceInspector({
-    query: { snapshot: () => ({ graph, node: cell, root: "root" }) },
-    readScope: () => ({ documentId: "doc", sourceRevision: 7, unitId: "root", rootModuleName: "root" }),
-    readDetails: () => details, readDisplayGraph: () => display
+  const scope = { documentId: "doc", sourceRevision: 7, unitId: "root", rootModuleName: "root" };
+  const inspector = projectedInspector(display, scope, details, {
+    snapshot: () => ({ graph, node: cell, root: "root" })
   });
   inspector.renderNode(node, null);
   assert.match(details.innerHTML, /data-inspector-inference-details[\s\S]*data-deferred-list/);
@@ -129,8 +165,7 @@ test("Provider identities keep the canonical source, directed interval and termi
     signalSpan: { signalId: "data", left: -1, right: 0 } };
   const edge = { id: "display", net: "flat", providerObjectRef: ref };
   const graph = { edges: [edge], nodes: [], view: { providerTrace: true } };
-  const provider = createProviderSourceInspector({ query: { snapshot: () => null }, readDetails: () => details,
-    readDisplayGraph: () => graph, readScope: () => scope, readConnectionMode: () => "bits" });
+  const provider = projectedInspector(graph, scope, details, { readConnectionMode: () => "bits" });
   const render = () => { provider.renderNet("flat", "right"); return identity(details); };
   const first = render();
   assert.deepEqual(first, ["source", 9, "right", "top", "leaf", ["u0"], "bits", "net", "data", null, "data", -1, 0]);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { inspectGraphNode } from "../../src/analysis/graphInspector.js";
-import { inspectOperatorDetails, inspectOperatorOverview } from "../../src/analysis/operator_inspection.js";
+import { inspectOperatorEvidence } from "../../src/analysis/operator_inspection.js";
 import { createLayoutGolden, getLayoutGoldenState } from "../../src/domains/netlist/layout_golden.js";
 import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
 import { applyWorkspaceGraphTransforms, buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
@@ -44,6 +44,10 @@ test("the MUL fixture exposes four useful definition rows and retains all infere
   ]);
   assert.equal(inspection.definitionRows.length, 16);
   assert.deepEqual(inspection.definitionPresentation.details, inspection.definitionRows);
+  assert.equal(inspection.definitionAdditional.length, 12);
+  const additional = new Map(inspection.definitionAdditional);
+  assert.match(additional.get("Widths"), /self 8-bit.*evaluation 8-bit.*connection 8-bit/);
+  assert.match(additional.get("Signedness"), /Verilog operator rule/);
   const markup = renderObjectDetails(inspection);
   assert.match(markup, /<details data-inspector-inference-details><summary>Inference details<\/summary>/);
   assert.match(markup, /<dt>Profile<\/dt><dd><code>verilog\.integral-expression\.v1/);
@@ -75,8 +79,10 @@ test("simple gate inference remains in the summary without a duplicate attribute
 
 test("the overview presents a matching family and symbol once while complete properties stay compatible", () => {
   const operator = { family: "DFF", symbol: "DFF", interfaceStatus: "verified", widthStatus: "known" };
-  assert.equal(new Map(inspectOperatorOverview(operator)).get("Operator"), "DFF");
-  assert.equal(new Map(inspectOperatorDetails(operator)).get("Operator"), "DFF · DFF");
+  const { overview, details, additional } = inspectOperatorEvidence(operator);
+  assert.equal(new Map(overview).get("Operator"), "DFF");
+  assert.equal(new Map(details).get("Operator"), "DFF · DFF");
+  assert.equal(new Map(additional).has("Operator"), false);
 });
 
 test("Golden v5 disregards geometry and properties of all identical expression occurrences", () => {

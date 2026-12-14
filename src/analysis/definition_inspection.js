@@ -1,60 +1,69 @@
 import { inspectOperatorEvidence } from "./operator_inspection.js";
 
-// Keep the properties API (including legacy display overrides) separate from
-// the additional evidence needed below the selection summary.
-export function inspectDefinition(node) {
+// Derive both projections from the same semantic facts. The remote interface
+// retains its legacy subtitle, library spelling and missing-field placeholders.
+export function inspectDefinition(node, signal) {
   const { builtinInfo: builtin, libraryInfo: library, operatorInfo } = node;
-  const operator = inspectOperatorEvidence(operatorInfo, {
-    originalType: node.ref?.typeDisplayName || node.ref?.type || node.subtitle,
-    inferenceSource: node.semanticInferenceSource ?? node.inferenceSource
-  });
-  const overview = [...operator.overview];
-  const definitionRows = [];
-  const details = [];
-  function evidence(row) {
+  const type = node.ref?.typeDisplayName || node.ref?.type;
+  const inferenceSource = node.semanticInferenceSource ?? node.inferenceSource;
+  const gateKind = node.semanticGateKind ?? node.gateKind;
+  const gate = gateKind === "blackbox" && builtin ? builtin.category : gateKind;
+  const operator = inspectOperatorEvidence(operatorInfo, { originalType: type || node.subtitle, inferenceSource });
+  const { overview } = operator;
+  const definitionRows = [], definitionAdditional = [];
+  function record(label, value, section = definitionAdditional) {
+    const row = [label, value];
     definitionRows.push(row);
-    details.push(row);
+    if (section !== overview || value) section?.push(row);
   }
-  function highlight(row) {
-    definitionRows.push(row);
-    if (row[1]) overview.push(row);
-  }
-  if (node.inferenceSource) definitionRows.push(["Inference", node.inferenceSource]);
+  if (node.inferenceSource) record("Inference", node.inferenceSource, null);
   if (builtin) {
-    const gate = node.semanticGateKind ?? node.gateKind;
-    const category = ["Cell category", builtin.category];
-    if (gate === "blackbox" || gate === builtin.category) definitionRows.push(category);
-    else evidence(category);
-    highlight(["Logic status", builtin.status]);
-    evidence(["Built-in families", builtin.sourceFamilies.join(", ")]);
+    record("Cell category", builtin.category, gate === builtin.category ? null : definitionAdditional);
+    record("Logic status", builtin.status, overview);
+    record("Built-in families", builtin.sourceFamilies.join(", "));
     for (const [pin, inputs] of Object.entries(builtin.outputs)) {
-      evidence([`Inputs for ${pin}`, inputs.length ? inputs.join(", ") : "constant"]);
+      record(`Inputs for ${pin}`, inputs.length ? inputs.join(", ") : "constant");
     }
   }
+  const libraryRows = library && [["Library", library.name], ["Library file", library.sourceName]];
   if (library) {
-    definitionRows.push(["Library", library.name], ["Library file", library.sourceName]);
-    highlight(["Library logic", library.logicStatus]);
-    for (const [pin, expression] of Object.entries(library.functions || {})) evidence([`Function ${pin}`, expression]);
+    definitionRows.push(...libraryRows);
+    record("Library logic", library.logicStatus, overview);
+    for (const [pin, expression] of Object.entries(library.functions || {})) record(`Function ${pin}`, expression);
   }
   definitionRows.push(...operator.details);
-  details.push(...operator.additional);
-  // Bits and split endpoints share the conversion of the same formal pin.
-  const formalConnections = new Map();
+  definitionAdditional.push(...operator.additional);
+  // Split endpoints share the conversion of the same formal pin.
+  const conversions = new Map();
   for (const { rawPin, connectionConversion } of node.portDescriptors || []) {
-    if (connectionConversion) formalConnections.set(rawPin, connectionConversion);
+    if (connectionConversion) conversions.set(rawPin, connectionConversion);
   }
-  for (const [pin, conversion] of formalConnections) {
-    highlight([`${pin} connection`, conversion.kind === "unresolved"
-      ? `${conversion.direction} width conversion unresolved`
-      : `${conversion.direction} · ${conversion.kind} · ${conversion.fromWidth} → ${conversion.toWidth} bits`]);
+  for (const [pin, { kind, direction, fromWidth, toWidth }] of conversions) {
+    record(`${pin} connection`, kind === "unresolved" ? `${direction} width conversion unresolved`
+      : `${direction} · ${kind} · ${fromWidth} → ${toWidth} bits`, overview);
   }
-  return {
-    definitionRows,
-    definitionPresentation: { overview, details: operatorInfo || builtin || library ? definitionRows : [] },
-    definitionDisplay: { overview, details }
-  };
-}
+  const definitionPresentation = { overview, details: operatorInfo || builtin || library ? definitionRows : [] };
+  const definition = { definitionRows, definitionPresentation, definitionAdditional };
+  if (!node.kind) return definition; // A net's expression driver contributes only evidence.
 
-export function inspectExpressionDefinition(operatorInfo) {
-  return inspectDefinition({ operatorInfo });
+  const isExpression = operatorInfo?.origin === "expression";
+  const kind = ["Kind", isExpression ? "expression" : node.kind];
+  const width = signal ? [["Width", signal.width]] : [];
+  const summary = [kind, ["Label", node.label], ...width, ["Gate", gate || node.title || "-"],
+    ["Cell type", node.subtitle || "-"], ["Inference", inferenceSource || "-"]];
+  if (library) summary.push(["Library", `${library.name} (${library.sourceName})`]);
+  const displaySummary = [kind, ...width];
+  if (node.kind === "cell") {
+    if (!isExpression && (type || node.subtitle)) displaySummary.push(["Cell type", type || node.subtitle]);
+    if (!isExpression && gate) displaySummary.push(["Gate", gate]);
+    if (inferenceSource) displaySummary.push(["Inference", inferenceSource]);
+    if (library) displaySummary.push(...libraryRows);
+    const overrides = [];
+    if (node.hasExplicitTitle) overrides.push("Title · " + node.title);
+    if (type && node.subtitle && node.subtitle !== type) overrides.push("Subtitle · " + node.subtitle);
+    if (gateKind !== node.gateKind) overrides.push("Gate · " + node.gateKind);
+    if (inferenceSource !== node.inferenceSource) overrides.push("Inference · " + node.inferenceSource);
+    if (overrides.length) displaySummary.push(["Display override", overrides.join(" / ")]);
+  }
+  return { ...definition, summary, displaySummary, ...(isExpression && { isExpression }) };
 }

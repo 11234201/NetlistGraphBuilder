@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { inspectDefinition, inspectExpressionDefinition } from "../../src/analysis/definition_inspection.js";
+import { inspectDefinition } from "../../src/analysis/definition_inspection.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 
@@ -10,13 +9,13 @@ function expression(text, family) {
   return graph.nodes.find(node => node.operatorInfo?.family === family);
 }
 
-const visible = ({ definitionDisplay: { overview, details } }) => [...overview, ...details];
+const visible = ({ definitionPresentation, definitionAdditional }) => [...definitionPresentation.overview, ...definitionAdditional];
 const values = (rows, key) => rows.filter(([label]) => label === key).map(([, value]) => value);
 
 test("expression node and sole net driver show one result conversion and both identical operand casts", () => {
   const node = expression("module top(input [7:0] a,b,output [8:0] y); assign y=$signed(a) < $signed(b); endmodule", "LT");
   const before = structuredClone(node);
-  for (const inspection of [inspectDefinition(node), inspectExpressionDefinition(node.operatorInfo)]) {
+  for (const inspection of [inspectDefinition(node), inspectDefinition({ operatorInfo: node.operatorInfo })]) {
     const rows = visible(inspection);
     for (const key of ["Expression", "Target", "Source", "Result conversion", "A conversion", "B conversion"]) {
       assert.equal(values(rows, key).length, 1, key);
@@ -32,27 +31,16 @@ test("expression node and sole net driver show one result conversion and both id
   assert.deepEqual(node, before);
 });
 
-test("MUL keeps four overview and sixteen complete properties, exposing equal stage widths in details", () => {
-  const node = expression(readFileSync(new URL("../fixtures/multibit/10_attr_escape.v", import.meta.url), "utf8"), "MUL");
-  const { definitionRows, definitionPresentation, definitionDisplay } = inspectDefinition(node);
-  assert.equal(definitionRows.length, 16);
-  assert.deepEqual(definitionPresentation.details, definitionRows);
-  assert.equal(definitionPresentation.overview.length, 4);
-  assert.deepEqual(definitionDisplay.overview, definitionPresentation.overview);
-  assert.equal(definitionDisplay.details.length, 12);
-  assert.match(values(definitionDisplay.details, "Widths")[0], /self 8-bit.*evaluation 8-bit.*connection 8-bit/);
-  assert.match(values(definitionDisplay.details, "Signedness")[0], /Verilog operator rule/);
-});
-
 test("conversion identity includes the stage and properties cannot shadow expression evidence", () => {
   const conversion = { stage: "cast", kind: "reinterpret", fromWidth: 8, toWidth: 8 };
-  const inspection = inspectExpressionDefinition({
+  const operatorInfo = {
     origin: "expression", family: "DFF", symbol: "DFF", interfaceStatus: "verified", widthStatus: "known",
     source: { expressionText: "a+b", text: "(a+b)*c", span: { line: 42 } },
     conversions: [conversion], ports: [{ name: "Y", role: "result", direction: "output",
       conversions: [{ ...conversion, stage: "connection" }, { ...conversion }] }],
     properties: { Source: { value: "code", source: "override" } }
-  });
+  };
+  const inspection = inspectDefinition({ operatorInfo });
   const rows = visible(inspection);
   assert.deepEqual(values(rows, "Operator"), ["DFF"]);
   assert.deepEqual(values(inspection.definitionRows, "Operator"), ["DFF · DFF"]);
@@ -61,6 +49,8 @@ test("conversion identity includes the stage and properties cannot shadow expres
   assert.deepEqual(values(rows, "Result conversion"), ["reinterpret · 8-bit → 8-bit"]);
   assert.deepEqual(values(rows, "Y conversion"), ["reinterpret · 8-bit → 8-bit"]);
   assert.equal(values(inspection.definitionRows, "Y conversion").length, 2);
+  operatorInfo.ports[0].conversions[1].fromSigned = true;
+  assert.equal(values(visible(inspectDefinition({ operatorInfo })), "Y conversion").length, 2);
 });
 
 test("a diagnostic shown in the overview leaves all later diagnostics, the reason and pin facts intact", () => {
@@ -92,7 +82,7 @@ test("operator reasons follow pin conversions and an absent semantic source does
     ["A conversion", "truncate · 3-bit → 1-bit"], ["Reason", "matched by name"]
   ]);
   assert.deepEqual(values(inspection.definitionRows, "Operator origin"), ["Ordinary gate-level MUX"]);
-  for (const key of ["Operator origin", "Reason", "A conversion"]) assert.deepEqual(values(inspection.definitionDisplay.details, key), []);
+  for (const key of ["Operator origin", "Reason", "A conversion"]) assert.deepEqual(values(inspection.definitionAdditional, key), []);
 });
 
 test("library identity stays in summary and complete properties, with one status, function and conversion per formal pin", () => {
@@ -106,10 +96,9 @@ test("library identity stays in summary and complete properties, with one status
     ["Inference", "liberty"], ["Library", "demo"], ["Library file", "demo.lib"],
     ["Library logic", "known"], ["Function RESULT", "!(X Y)"], x, y
   ]);
-  assert.deepEqual(inspection.definitionDisplay, {
-    overview: [["Library logic", "known"], x, y], details: [["Function RESULT", "!(X Y)"]]
-  });
-  assert.deepEqual(inspectDefinition({ inferenceSource: "name" }).definitionDisplay, { overview: [], details: [] });
+  assert.deepEqual(inspection.definitionPresentation.overview, [["Library logic", "known"], x, y]);
+  assert.deepEqual(inspection.definitionAdditional, [["Function RESULT", "!(X Y)"]]);
+  assert.deepEqual(visible(inspectDefinition({ inferenceSource: "name" })), []);
 });
 
 test("the built-in category shown as the semantic gate leaves status, families and per-output inputs", () => {
@@ -117,8 +106,8 @@ test("the built-in category shown as the semantic gate leaves status, families a
     builtinInfo: { category: "logic", status: "resolved", sourceFamilies: ["A", "B"], outputs: { X: [], Y: ["a", "b"] } }
   });
   assert.deepEqual(inspection.definitionRows[0], ["Cell category", "logic"]);
-  assert.deepEqual(inspection.definitionDisplay, {
-    overview: [["Logic status", "resolved"]],
-    details: [["Built-in families", "A, B"], ["Inputs for X", "constant"], ["Inputs for Y", "a, b"]]
-  });
+  assert.deepEqual(inspection.definitionPresentation.overview, [["Logic status", "resolved"]]);
+  assert.deepEqual(inspection.definitionAdditional, [
+    ["Built-in families", "A, B"], ["Inputs for X", "constant"], ["Inputs for Y", "a, b"]
+  ]);
 });

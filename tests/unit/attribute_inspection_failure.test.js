@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createInspectorController } from "../../src/app/inspector_controller.js";
-import { createProviderSourceInspector } from "../../src/app/provider_source_inspector.js";
-import { createAttributeInspectionLog } from "../../src/app/attribute_inspection_log.js";
+import { inspectorFixture, projectedInspector } from "../helpers/inspector_fixture.js";
+import { createAttributeInspectionLog, createInspectionDetailWarnings } from "../../src/app/attribute_inspection_log.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { projectNetlistBuses } from "../../src/domains/netlist/netlist_bus_projection.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
@@ -13,14 +13,10 @@ function fixture(source = `module t(input a,output y);
 endmodule`) {
   const [module] = parseVerilog(source).modules;
   const graph = buildWorkspaceGraph(module, { connectionMode: "bus", showAliases: false });
-  const details = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
-  const state = { graph, fullGraph: graph, currentModule: module, design: { modules: [module] },
-    timingBadgeChoices: {}, compare: { fullGraphs: { left: graph, right: graph }, graphs: { left: graph, right: graph } } };
   const reports = [];
-  const controller = createInspectorController({ state, elements: { details },
-    services: { updateCellDefinitionControls() {}, getNodeInstance() {} },
+  const inspector = inspectorFixture(module, graph, {
     logAttributesFailure(details) { reports.push(details); throw new Error("unavailable sink"); } });
-  return { state, graph, details, reports, controller };
+  return { ...inspector, reports };
 }
 
 test("attribute lookup failure replaces prior details, retains connections and reports once per graph, selection and side", () => {
@@ -67,6 +63,24 @@ test("cell annotation errors retain pin connections and are distinct from pin si
   assert.equal(reports.length, 1);
   assert.equal(reports[0].nodeId, "cell:u");
   assert.equal(reports[0].error, error);
+});
+
+test("Inspector warning history is bounded per graph and recovers independently of a failed sink", () => {
+  const graph = {}, reports = [], error = new Error("unavailable");
+  const warnings = createInspectionDetailWarnings(details => {
+    reports.push(details);
+    throw new Error("sink failure");
+  });
+  const warn = id => warnings.warn(graph, ["left", id], error, { id });
+  for (let id = 0; id < 33; id++) warn(id);
+  warn(32);
+  warn(0);
+  assert.equal(reports.length, 34);
+  assert.equal(reports.at(-1).id, 0);
+  warnings.recover(graph, ["left", 32]);
+  warn(32);
+  assert.equal(reports.length, 35);
+  assert.equal(reports.at(-1).error, error);
 });
 
 test("direct edges report a bounded logical range and suppress errors from replaced workspaces", () => {
@@ -161,8 +175,8 @@ test("stale Provider attribute failures publish neither warnings nor detail chan
   const display = { view: { providerTrace: true }, edges: [edge] };
   const scope = { documentId: "source", sourceRevision: 7, unitId: "t", rootModuleName: "t" };
   const reports = [];
-  const service = createProviderSourceInspector({ readScope: () => scope, readDisplayGraph: () => display, readDetails: () => details,
-    query: { snapshot: () => ({ graph, netName: "y", root: "t" }) },
+  const service = projectedInspector(display, scope, details, {
+    snapshot: () => ({ graph, netName: "y", root: "t" }),
     beginAttributes: createAttributeInspectionLog(context => reports.push(context)),
     reportFailure(error, context) { reports.push({ sourceError: error, context }); } });
   const fault = new Error("lost source attributes");

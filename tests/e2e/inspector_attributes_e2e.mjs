@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import { createOfflineReleaseTestServer, runBrowserTest } from "./browser_test_session.mjs";
-
-const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
-const root = fileURLToPath(new URL("../..", import.meta.url));
+import { runAttributeTest } from "./inspector_attribute_helpers.mjs";
 
 const names = `module names(input constructor, output y);
   // net: y, type = attr, tag=single_value
@@ -57,21 +53,8 @@ async function injectReadFailure(route) {
   ` });
 }
 
-await runBrowserTest(async ({ browser, url }) => {
-  const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, acceptDownloads: true });
-  page.setDefaultTimeout(10000);
-  const errors = [];
-  page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/src/analysis/inspection_attributes.js", injectReadFailure);
-  const inspector = page.locator("#selectionDetails");
-  const attributes = inspector.locator("[data-object-attributes]");
-  const tab = name => inspector.locator(`[data-inspector-tab="${name}"]`).click();
+await runAttributeTest(async ({ page, inspector, attributes, tab, load, compare, errors }) => {
   const single = page.locator("#schematicMount");
-  async function load(name, source) {
-    await page.locator("#fileInput").setInputFiles({ name: name + ".v", mimeType: "text/plain", buffer: Buffer.from(source) });
-    await page.locator("#workspaceTitle").filter({ hasText: name }).waitFor();
-    await page.locator("#fitButton").click();
-  }
   async function selectWire(name, mount = single) {
     const strokes = mount.locator(`.edge[data-net="${name}"] .wire-hit-area`);
     await strokes.first().waitFor({ state: "attached" });
@@ -88,96 +71,93 @@ await runBrowserTest(async ({ browser, url }) => {
     await tab("attributes");
     return attributes.innerText();
   }
-  try {
-    const entry = new URL(url);
-    entry.searchParams.set("renderer", "svg");
-    await page.goto(entry.href);
-    await load("names", names);
-    assert.match(await selectWire("y"), /single_value/);
-    assert.doesNotMatch(await selectWire("constructor"), /single_value|unavailable/i);
 
-    await load("span", span);
-    const branch = await selectWire("data[15:8]");
-    assert.match(branch, /8 bits/);
-    assert.match(branch, /inside/);
-    assert.doesNotMatch(branch, /outside/);
-    assert.match(await selectWire("data[63:0]"), /64 bits/);
-    const valuesFor = target => attributes.locator(".attribute-list dt").filter({ hasText: target })
-      .evaluateAll(rows => rows.map(row => row.nextElementSibling.innerText));
-    assert.deepEqual(await valuesFor("data[12]"), ["inside"]);
-    assert.deepEqual(await valuesFor("data[2]"), ["outside"]);
+  await load("names", names);
+  assert.match(await selectWire("y"), /single_value/);
+  assert.doesNotMatch(await selectWire("constructor"), /single_value|unavailable/i);
 
-    await load("aliases", aliases);
-    await selectWire("alias_w");
-    assert.deepEqual(await valuesFor("raw"), ["true"]);
-    assert.deepEqual(await valuesFor("alias_w"), ["false"]);
-    const showAliases = page.locator("#showAliasesInput");
-    for (const menu of await showAliases.locator("xpath=ancestor::details").all()) {
-      if (!await menu.evaluate(element => element.open)) await menu.locator(":scope > summary").click();
-    }
-    await showAliases.check();
-    if (await page.locator("#settingsMenu").evaluate(element => element.open)) await page.locator("#settingsMenu > summary").click();
-    await single.locator('.node[data-kind="assign"]').first().waitFor();
-    await page.locator("#fitButton").click();
-    const visibleAlias = await selectWire("alias_w");
-    assert.match(visibleAlias, /false/);
-    assert.doesNotMatch(visibleAlias, /true/);
-    const visibleDriver = await selectWire("raw");
-    assert.match(visibleDriver, /true/);
-    assert.doesNotMatch(visibleDriver, /false/);
+  await load("span", span);
+  const branch = await selectWire("data[15:8]");
+  assert.match(branch, /8 bits/);
+  assert.match(branch, /inside/);
+  assert.doesNotMatch(branch, /outside/);
+  assert.match(await selectWire("data[63:0]"), /64 bits/);
+  const valuesFor = target => attributes.locator(".attribute-list dt").filter({ hasText: target })
+    .evaluateAll(rows => rows.map(row => row.nextElementSibling.innerText));
+  assert.deepEqual(await valuesFor("data[12]"), ["inside"]);
+  assert.deepEqual(await valuesFor("data[2]"), ["outside"]);
 
-    await load("names", names);
-    await page.locator("#compareButton").click();
-    await page.locator("#statusBar").filter({ hasText: "Compare ready" }).waitFor();
-    const right = page.locator("#rightSchematicMount");
-    const left = page.locator("#leftSchematicMount");
-    assert.match(await selectWire("y", left), /single_value/);
-    const setFault = mode => page.evaluate(mode => {
-      globalThis.attributeFaultCount = 0;
-      globalThis.attributeReadFault = mode;
-    }, mode);
-    await setFault("cancel");
-    await selectWire("y", right);
-    assert.ok(await page.evaluate(() => globalThis.attributeFaultCount > 0));
-    await setFault("error");
-    for (let i = 0; i < 2; i++) {
-      const failed = await selectWire("y", right);
-      assert.match(failed, /Attributes unavailable/i);
-      assert.doesNotMatch(failed, /single_value|peer_value|No attributes/i);
-    }
-    assert.ok(await page.evaluate(() => globalThis.attributeFaultCount >= 2));
-    await tab("connections");
-    await inspector.locator("[data-object-connections]").filter({ hasText: "v.Y" }).waitFor();
-    await setFault(null);
-    const recovered = await selectWire("y", right);
-    assert.match(recovered, /peer_value/);
-    assert.doesNotMatch(recovered, /single_value|unavailable/i);
+  await load("aliases", aliases);
+  await selectWire("alias_w");
+  assert.deepEqual(await valuesFor("raw"), ["true"]);
+  assert.deepEqual(await valuesFor("alias_w"), ["false"]);
+  const showAliases = page.locator("#showAliasesInput");
+  for (const menu of await showAliases.locator("xpath=ancestor::details").all()) {
+    if (!await menu.evaluate(element => element.open)) await menu.locator(":scope > summary").click();
+  }
+  await showAliases.check();
+  if (await page.locator("#settingsMenu").evaluate(element => element.open)) await page.locator("#settingsMenu > summary").click();
+  await single.locator('.node[data-kind="assign"]').first().waitFor();
+  await page.locator("#fitButton").click();
+  const visibleAlias = await selectWire("alias_w");
+  assert.match(visibleAlias, /false/);
+  assert.doesNotMatch(visibleAlias, /true/);
+  const visibleDriver = await selectWire("raw");
+  assert.match(visibleDriver, /true/);
+  assert.doesNotMatch(visibleDriver, /false/);
 
-    if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
-    const code = "netlist.attributes-unavailable";
-    const warning = page.locator("#processLogList li.level-warning").filter({ hasText: code });
-    await warning.first().waitFor();
-    assert.equal(await warning.count(), 1);
-    await warning.locator("summary").click();
-    const details = JSON.parse(await warning.locator("pre").innerText());
-    assert.equal(details.operation, "netlist.inspector.attributes");
-    assert.equal(details.code, code);
-    assert.equal(details.side, "right");
-    assert.equal(details.moduleName, "peer");
-    assert.equal(details.netName, "y");
-    assert.equal(details.sessionId, "compare:right");
-    assert.ok(details.documentId && details.documentRevision != null && details.outcome);
-    assert.equal(details.error.code, "TEST_ATTRIBUTE_READ");
-    assert.equal(details.error.cause.message, "Missing attribute index");
-    assert.match(details.error.stack, /inspection_attributes\.js/);
-    const download = page.waitForEvent("download");
-    await page.locator("#exportProcessLogButton").click();
-    const log = (await readFile(await (await download).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
-    const failures = log.filter(entry => entry.details?.code === code);
-    assert.deepEqual(failures.map(entry => entry.details), [details]);
-    assert.equal(failures[0].phase, "navigation");
-    assert.deepEqual(errors, []);
-  } finally { await page.close(); }
-}, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
+  await load("names", names);
+  await compare();
+  const right = page.locator("#rightSchematicMount");
+  const left = page.locator("#leftSchematicMount");
+  assert.match(await selectWire("y", left), /single_value/);
+  const setFault = mode => page.evaluate(mode => {
+    globalThis.attributeFaultCount = 0;
+    globalThis.attributeReadFault = mode;
+  }, mode);
+  await setFault("cancel");
+  await selectWire("y", right);
+  assert.ok(await page.evaluate(() => globalThis.attributeFaultCount > 0));
+  await setFault("error");
+  for (let i = 0; i < 2; i++) {
+    const failed = await selectWire("y", right);
+    assert.match(failed, /Attributes unavailable/i);
+    assert.doesNotMatch(failed, /single_value|peer_value|No attributes/i);
+  }
+  assert.ok(await page.evaluate(() => globalThis.attributeFaultCount >= 2));
+  await tab("connections");
+  await inspector.locator("[data-object-connections]").filter({ hasText: "v.Y" }).waitFor();
+  await setFault(null);
+  const recovered = await selectWire("y", right);
+  assert.match(recovered, /peer_value/);
+  assert.doesNotMatch(recovered, /single_value|unavailable/i);
+
+  if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
+  const code = "netlist.attributes-unavailable";
+  const warning = page.locator("#processLogList li.level-warning").filter({ hasText: code });
+  await warning.first().waitFor();
+  assert.equal(await warning.count(), 1);
+  await warning.locator("summary").click();
+  const details = JSON.parse(await warning.locator("pre").innerText());
+  assert.equal(details.operation, "netlist.inspector.attributes");
+  assert.equal(details.code, code);
+  assert.equal(details.side, "right");
+  assert.equal(details.moduleName, "peer");
+  assert.equal(details.netName, "y");
+  assert.equal(details.sessionId, "compare:right");
+  assert.ok(details.documentId && details.documentRevision != null && details.outcome);
+  assert.equal(details.error.code, "TEST_ATTRIBUTE_READ");
+  assert.equal(details.error.cause.message, "Missing attribute index");
+  assert.match(details.error.stack, /inspection_attributes\.js/);
+  const download = page.waitForEvent("download");
+  await page.locator("#exportProcessLogButton").click();
+  const log = (await readFile(await (await download).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
+  const failures = log.filter(entry => entry.details?.code === code);
+  assert.deepEqual(failures.map(entry => entry.details), [details]);
+  assert.equal(failures[0].phase, "navigation");
+}, {
+  timeout: 10000,
+  beforeNavigation: page => page.route("**/src/analysis/inspection_attributes.js", injectReadFailure)
+});
 
 console.log("Inspector attribute selection, ranges, alias origins, Compare recovery and Log/JSONL passed.");

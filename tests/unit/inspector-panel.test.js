@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bindObjectDetailsPanel, openInspectionPage, renderObjectDetails, INSPECTION_ROW_PAGE_SIZE, INSPECTION_TARGET_PAGE_SIZE } from "../../src/ui/objectDetailsPanel.js";
-import { renderModuleAttributesSummary } from "../../src/ui/attributesPanel.js";
+import { mountObjectDetails, openInspectionPage, renderObjectDetails, INSPECTION_ROW_PAGE_SIZE, INSPECTION_TARGET_PAGE_SIZE } from "../../src/ui/objectDetailsPanel.js";
+import { mountModuleAttributes } from "../../src/ui/attributesPanel.js";
 import { renderTimingPanel } from "../../src/ui/timingPanel.js";
 import { renderAdjustPanel } from "../../src/ui/adjustPanel.js";
 
@@ -54,7 +54,7 @@ test("Split pin net links use bounded pages and keep every alias branch reachabl
     querySelectorAll() { return [list]; } };
   const list = { dataset: { inspectionList: "bus-nets:4" }, innerHTML: "", closest: () => panel,
     querySelectorAll: () => [] };
-  bindObjectDetailsPanel({ querySelector: selector => selector === "[data-object-connections]" ? panel : null }, inspection);
+  mountObjectDetails({ querySelector: selector => selector === "[data-object-connections]" ? panel : null }, inspection);
   openInspectionPage(list, 2);
   assert.match(list.innerHTML, /data-selection-target-name="n\[20\]"/);
   assert.match(list.innerHTML, /data-selection-target-name="n\[24\]"/);
@@ -135,7 +135,7 @@ test("connection summaries render collapsed and keep exact links in a lazy pagin
     matches: selector => selector === "[data-connection-bit-details]", querySelector: () => bits };
   const connections = { dataset: { inspectionList: "connections" }, parentElement: {}, closest: () => panel,
     querySelectorAll: () => [disclosure] };
-  bindObjectDetailsPanel({ querySelector: selector => selector === "[data-object-connections]" ? panel : null }, inspection);
+  mountObjectDetails({ querySelector: selector => selector === "[data-object-connections]" ? panel : null }, inspection);
 
   handlers.get("toggle")({ target: disclosure });
   assert.match(bits.innerHTML, /data-selection-target-name="n0"/);
@@ -193,10 +193,11 @@ test("inspector splits Connections, Attributes (including hinst module attribute
   assert.match(html.slice(attrIndex, analysisIndex), /Module attributes/);
   assert.match(html.slice(attrIndex, analysisIndex), /OUTW/);
 
-  const leftSummary = renderModuleAttributesSummary({
+  const leftSummary = {};
+  mountModuleAttributes(leftSummary, {
     compareActive: false,
     currentModule: { name: "tc", attributes: [{ category: "param", key: "OUTW", value: "256" }] }
   });
-  assert.match(leftSummary, /Module attributes/);
-  assert.match(leftSummary, /OUTW/);
+  assert.match(leftSummary.innerHTML, /Module attributes/);
+  assert.match(leftSummary.innerHTML, /OUTW/);
 });

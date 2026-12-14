@@ -3,152 +3,122 @@ const provenanceLabels = new Map([
   ["rtl", "RTL expression"], ["candidate", "Unverified candidate"], ["operator-profile", "Interface-verified operator"]
 ]);
 
-export function inspectOperatorOverview(operator) {
-  return inspectOperatorEvidence(operator).overview;
-}
-
-export function inspectOperatorDetails(operator) {
-  return inspectOperatorEvidence(operator).details;
-}
-
-// Identities are scoped to one operator. A property named "Source", two
-// operands with the same cast, and repeated diagnostics are separate facts.
+// Emit each fact directly to its consumers. Properties named "Source",
+// identical operand casts and repeated diagnostics remain independent.
 export function inspectOperatorEvidence(operator, summary = {}) {
-  if (!operator) return { overview: [], details: [], additional: [] };
-  const overview = [], facts = [];
-  const shown = new Set();
-  function headline(id, row) {
-    shown.add(id);
-    overview.push(row);
-  }
-  function detail(id, row, display = row) {
-    facts.push({ id, row, display });
+  const overview = [], details = [], additional = [];
+  if (!operator) return { overview, details, additional };
+  function record(row, section = additional) {
+    details.push(row);
+    section?.push(row);
   }
 
   const expression = operator.origin === "expression";
-  const resultConversions = new Map();
-  function conversions(owner, subject, records, resultPin = false) {
-    if (!records?.length) return;
-    // Independent stages may add/remove a conversion on the result pin.
-    // Match the occurrence within a stage, not the overall array offset.
-    const counts = new Map();
-    for (const conversion of records) {
-      const { stage } = conversion;
-      const index = counts.get(stage) || 0;
-      counts.set(stage, index + 1);
-      const slot = `${stage}/${index}`;
-      if (owner === "result") resultConversions.set(slot, conversion);
-      const mirrored = resultPin && sameConversion(conversion, resultConversions.get(slot));
-      const id = `${mirrored ? "result" : owner}/${slot}`;
-      const row = conversionRow(subject, conversion);
-      if (!resultPin) headline(id, row);
-      if (expression || owner !== "result") detail(id, row);
-    }
-  }
-
   const source = operator.source || {};
-  const origin = operatorOrigin(operator);
-  const label = ["Operator", operator.family && operator.family === operator.symbol ? operator.family : operatorLabel(operator)];
-  const interfaceRow = ["Interface", operator.interfaceStatus || "unknown"];
-  const widthStatus = ["Width status", operator.widthStatus || "unknown"];
-  const diagnostics = operator.diagnostics || [];
+  const always = source.kind === "always";
+  const origin = always ? `RTL ${source.alwaysKind || "always"}` : provenanceLabels.get(operator.provenance);
+  const showOrigin = !expression || always;
+  const operatorRow = ["Operator", [operator.family, operator.symbol].filter(Boolean).join(" · ") || "Unknown"];
+  const label = operator.family && operator.family === operator.symbol ? ["Operator", operator.family] : operatorRow;
   const expressionText = ["Expression", source.expressionText || source.text || "-"];
   const target = ["Target", source.target || "-"];
   const location = ["Source", describeSpan(source.span)];
+  const compact = operator.selfWidth === operator.evaluationWidth && operator.evaluationWidth === operator.connectionWidth;
+  const sameSign = operator.signed === operator.evaluationSigned;
+  const widths = expression && describeWidths(operator);
+  if (expression) overview.push(expressionText, target);
+  else overview.push(label);
+  if (origin && showOrigin) overview.push(["Origin", origin]);
   if (expression) {
-    headline("expression", expressionText);
-    headline("target", target);
-    if (source.kind === "always") headline("origin", ["Origin", origin]);
-    headline("type", ["Type", describeExpressionType(operator)]);
-    if (!equalWidths(operator)) shown.add("widths");
-    if (source.span?.line) headline("location", location);
-  } else {
-    headline("operator", label);
-    if (origin) headline("origin", ["Origin", origin]);
+    const { signed, evaluationSigned } = operator;
+    const signedness = sameSign ? formatSigned(signed)
+      : `${formatSigned(signed)} · evaluation ${formatSigned(evaluationSigned)}`;
+    overview.push(["Type", compact ? `${formatWidth(operator.selfWidth)} ${signedness}` : `${widths} · ${signedness}`]);
+    if (source.span?.line) overview.push(location);
   }
-  if (operator.interfaceStatus !== "verified") headline("interface", interfaceRow);
-  if (operator.widthStatus !== "known") headline("widthStatus", widthStatus);
-  detail("operator", ["Operator", operatorLabel(operator)], label);
-  detail("interface", interfaceRow);
-  detail("confidence", ["Confidence", operator.semanticConfidence || "unverified"]);
-  detail("profile", ["Profile", [operator.semanticProfileId, operator.profileSource].filter(Boolean).join(" · ") || "-"]);
-  detail("widthStatus", widthStatus);
+
+  details.push(operatorRow);
+  if (expression) additional.push(label);
+  record(["Interface", operator.interfaceStatus || "unknown"], operator.interfaceStatus === "verified" ? additional : overview);
+  record(["Confidence", operator.semanticConfidence || "unverified"]);
+  record(["Profile", [operator.semanticProfileId, operator.profileSource].filter(Boolean).join(" · ") || "-"]);
+  record(["Width status", operator.widthStatus || "unknown"], operator.widthStatus === "known" ? additional : overview);
   if (origin) {
     const row = ["Operator origin", [origin, operator.semanticSource].filter(Boolean).join(" · ")];
-    const sourceOnly = operator.semanticSource && operator.semanticSource !== summary.inferenceSource
-      ? ["Semantic source", operator.semanticSource] : null;
-    detail("originEvidence", row, shown.has("origin") ? sourceOnly : row);
+    record(row, showOrigin ? null : additional);
+    if (showOrigin && operator.semanticSource && operator.semanticSource !== summary.inferenceSource) {
+      additional.push(["Semantic source", operator.semanticSource]);
+    }
   }
   if (expression) {
-    detail("expression", expressionText);
-    if (source.expressionText && source.text && source.expressionText !== source.text) detail("assignment", ["Assignment expression", source.text]);
-    detail("target", target);
-    detail("path", ["Expression path", source.syntaxPath || "-"]);
-    detail("location", location);
-    detail("widths", ["Widths", describeWidths(operator)]);
-    const signedness = ["Signedness", describeSignedness(operator)];
-    const signedSource = operator.signedSource ? ["Signedness source", operator.signedSource] : null;
-    detail("signedness", signedness, operator.signed === operator.evaluationSigned ? signedness : signedSource);
-    if (source.kind === "always" && source.ownerSpan) detail("process", ["Process source", describeSpan(source.ownerSpan)]);
+    details.push(expressionText);
+    if (source.expressionText && source.text && source.expressionText !== source.text) record(["Assignment expression", source.text]);
+    details.push(target);
+    record(["Expression path", source.syntaxPath || "-"]);
+    record(location, source.span?.line ? null : additional);
+    record(["Widths", widths], compact ? additional : null);
+    record(["Signedness", describeSignedness(operator)], sameSign ? additional : null);
+    if (!sameSign && operator.signedSource) additional.push(["Signedness source", operator.signedSource]);
+    if (always && source.ownerSpan) record(["Process source", describeSpan(source.ownerSpan)]);
   } else {
-    if (operator.originalType === summary.originalType) shown.add("originalType");
-    if (operator.originalType) detail("originalType", ["Original type", operator.originalType]);
-    if (operator.span) detail("location", ["Source", describeSpan(operator.span)]);
-    if (operator.match?.token) detail("match", ["Type match", [operator.match.token, operator.match.source].filter(Boolean).join(" · ")]);
+    const { originalType } = operator;
+    if (originalType) record(["Original type", originalType], originalType === summary.originalType ? null : additional);
+    if (operator.span) record(["Source", describeSpan(operator.span)]);
+    if (operator.match?.token) record(["Type match", [operator.match.token, operator.match.source].filter(Boolean).join(" · ")]);
   }
-  conversions("result", "Result", operator.conversions);
-  if (!expression && operator.reason) detail("reason", ["Reason", operator.reason]);
+
+  for (const conversion of operator.conversions || []) {
+    const row = conversionRow("Result", conversion);
+    overview.push(row);
+    if (expression) details.push(row);
+  }
+  const diagnostics = operator.diagnostics || [];
+  const reason = operator.reason && ["Reason", operator.reason];
+  if (!expression && reason) record(reason, diagnostics.length ? additional : null);
   for (const [name, evidence] of Object.entries(operator.properties || {})) {
-    detail(`property/${name}`, [name, `${typeof evidence.value === "object" ? JSON.stringify(evidence.value) : String(evidence.value)} · ${evidence.source}`]);
+    const value = typeof evidence.value === "object" ? JSON.stringify(evidence.value) : String(evidence.value);
+    record([name, `${value} · ${evidence.source}`]);
   }
-  for (const [portIndex, port] of (operator.ports || []).entries()) {
+  for (const port of operator.ports || []) {
     const name = port.displayName || port.name;
     const information = [port.direction || "unknown direction", port.role, port.roleSource, port.directionSource].filter(Boolean);
     if (expression) information.push(describeWidths(port), describeSignedness(port));
     else information.push(`actual ${formatWidth(port.actualWidth)}`, `formal ${formatWidth(port.formalWidth)}`,
       `actual ${formatSigned(port.actualSigned)}`, `formal ${formatSigned(port.formalSigned)}`);
-    detail(`pin/${portIndex}`, [`Pin ${name}`, information.join(" · ")]);
+    record([`Pin ${name}`, information.join(" · ")]);
+    if (!port.conversions?.length) continue;
     const resultPin = expression && port.direction === "output" && port.role === "result";
-    conversions(`pin/${portIndex}`, name, port.conversions, resultPin);
+    const mirrored = resultPin && resultMatcher(operator.conversions, port.conversions);
+    for (const conversion of port.conversions) {
+      const row = conversionRow(name, conversion);
+      details.push(row);
+      if (!resultPin) overview.push(row);
+      else if (!mirrored(conversion)) additional.push(row);
+    }
   }
-  if (operator.reason && !diagnostics.length) headline("reason", ["Reason", operator.reason]);
-  for (const [index, diagnostic] of diagnostics.entries()) {
-    const message = describeDiagnostic(diagnostic);
+  if (reason && !diagnostics.length) overview.push(reason);
+  for (const [index, { code, reason, pin, span }] of diagnostics.entries()) {
+    const message = [code, reason, pin, span && describeSpan(span)].filter(Boolean).join(" · ");
+    record(["Diagnostic", message], index ? additional : null);
     if (!index) {
       const more = diagnostics.length > 1 ? ` · ${diagnostics.length - 1} more in details` : "";
-      headline("diagnostic/0", ["Diagnostic", message + more]);
+      overview.push(["Diagnostic", message + more]);
     }
-    detail(`diagnostic/${index}`, ["Diagnostic", message]);
   }
-  return {
-    overview,
-    details: facts.map(fact => fact.row),
-    additional: facts.filter(fact => fact.display && !shown.has(fact.id)).map(fact => fact.display)
-  };
+  return { overview, details, additional };
 }
 
-function operatorLabel(operator) {
-  return [operator.family, operator.symbol].filter(Boolean).join(" · ") || "Unknown";
-}
-
-function operatorOrigin(operator) {
-  return operator.source?.kind === "always" ? `RTL ${operator.source.alwaysKind || "always"}`
-    : provenanceLabels.get(operator.provenance);
-}
-
-function describeDiagnostic({ code, reason, pin, span }) {
-  return [code, reason, pin, span && describeSpan(span)].filter(Boolean).join(" · ");
-}
-
-function describeExpressionType(value) {
-  const { selfWidth, signed, evaluationSigned } = value;
-  const signedness = signed === evaluationSigned ? formatSigned(signed) : `${formatSigned(signed)} · evaluation ${formatSigned(evaluationSigned)}`;
-  return equalWidths(value)
-    ? `${formatWidth(selfWidth)} ${signedness}` : `${describeWidths(value)} · ${signedness}`;
-}
-
-function equalWidths({ selfWidth, evaluationWidth, connectionWidth }) {
-  return selfWidth === evaluationWidth && evaluationWidth === connectionWidth;
+// A result pin can introduce another stage. Match conversions in order
+// within each stage without changing the source arrays.
+function resultMatcher(records, pinRecords) {
+  if (records === pinRecords) return () => true;
+  const stages = new Map();
+  for (let i = (records?.length || 0) - 1; i >= 0; i--) {
+    const record = records[i];
+    if (!stages.has(record.stage)) stages.set(record.stage, []);
+    stages.get(record.stage).push(record);
+  }
+  return conversion => sameConversion(conversion, stages.get(conversion.stage)?.pop());
 }
 
 function describeWidths(value) {

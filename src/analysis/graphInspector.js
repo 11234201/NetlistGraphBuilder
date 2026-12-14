@@ -3,7 +3,7 @@ import { inspectNetAttributes, inspectNodeAttributes, inspectPortAttributes } fr
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
 import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
-import { inspectDefinition, inspectExpressionDefinition } from "./definition_inspection.js";
+import { inspectDefinition } from "./definition_inspection.js";
 import { formatConnectionRange, summarizeSignalConnections } from "./signal_connection_summaries.js";
 import { inspectPinSignals, inspectSelectedRange, inspectWireSignal, portSignal } from "./signal_inspection.js";
 
@@ -28,58 +28,18 @@ export function inspectGraphNode(graph, node, options = {}) {
     }
   }
   const referencedModuleName = node.referencedModuleName || null;
-  const compactLibraryRows = node.libraryInfo
-    ? [["Library", `${node.libraryInfo.name} (${node.libraryInfo.sourceName})`]]
-    : [];
   return {
     kind: node.kind,
-    ...(node.operatorInfo?.origin === "expression" ? { isExpression: true } : {}),
+    ...inspectDefinition(node, signal),
     ...(pinSignals?.length ? { pinSignals } : {}),
     ...(signal ? { signal } : {}),
-    summary: [
-      ["Kind", node.operatorInfo?.origin === "expression" ? "expression" : node.kind],
-      ["Label", node.label],
-      ...(signal ? [["Width", signal.width]] : []),
-      ["Gate", node.builtinInfo && (node.semanticGateKind ?? node.gateKind) === "blackbox"
-        ? node.builtinInfo.category : node.semanticGateKind || node.gateKind || node.title || "-"],
-      ["Cell type", node.subtitle || "-"],
-      ["Inference", node.semanticInferenceSource || node.inferenceSource || "-"],
-      ...compactLibraryRows
-    ],
     ...inspectNodeAttributes(node, hierarchyContext, options),
     referencedModuleName,
     referencedModuleDisplayName: node.referencedModuleDisplayName || referencedModuleName,
-    ...inspectDefinition(node),
-    displaySummary: nodeDisplaySummary(node, signal),
     connections,
     hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext),
     traversal: inspectTraversal(graph, node, nodeById)
   };
-}
-
-// The remote summary retains its legacy fields. A displayed override is
-// independent of the original cell declaration and the inferred semantics.
-function nodeDisplaySummary(node, signal) {
-  const expression = node.operatorInfo?.origin === "expression";
-  const rows = [["Kind", expression ? "expression" : node.kind]];
-  if (signal) rows.push(["Width", signal.width]);
-  if (node.kind !== "cell") return rows;
-  const gate = node.semanticGateKind ?? node.gateKind;
-  const inference = node.semanticInferenceSource ?? node.inferenceSource;
-  const type = node.ref?.typeDisplayName || node.ref?.type;
-  if (!expression) {
-    if (type || node.subtitle) rows.push(["Cell type", type || node.subtitle]);
-    if (gate) rows.push(["Gate", gate === "blackbox" && node.builtinInfo ? node.builtinInfo.category : gate]);
-  }
-  if (inference) rows.push(["Inference", inference]);
-  if (node.libraryInfo) rows.push(["Library", node.libraryInfo.name], ["Library file", node.libraryInfo.sourceName]);
-  const overrides = [];
-  if (node.hasExplicitTitle) overrides.push(["Title", node.title]);
-  if (type && node.subtitle && node.subtitle !== type) overrides.push(["Subtitle", node.subtitle]);
-  if (gate !== node.gateKind) overrides.push(["Gate", node.gateKind]);
-  if (inference !== node.inferenceSource) overrides.push(["Inference", node.inferenceSource]);
-  if (overrides.length) rows.push(["Display override", overrides.map(([field, value]) => field + " · " + value).join(" / ")]);
-  return rows;
 }
 
 export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
@@ -358,7 +318,7 @@ function inspectExpressionDrivers(nodes) {
       ["Expression details", "Select a driver under Connections to inspect its expression and source."]];
     return { definitionRows: overview, definitionPresentation: { overview, details: [] } };
   }
-  return inspectExpressionDefinition(expressions.values().next().value);
+  return inspectDefinition({ operatorInfo: expressions.values().next().value });
 }
 
 function expressionDriverNodes(matches, nodes) {

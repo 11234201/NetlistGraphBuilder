@@ -19,8 +19,7 @@ export function readModuleAttributePanel({ compare, currentModule, graph, occurr
       context.documentRevision = source?.document?.sourceRevision ?? scope?.sourceRevision;
       context.rootModuleName = scope?.rootModuleName || moduleName;
       context.occurrencePath = scope?.occurrencePath || [];
-      identities[key] = JSON.stringify([key, source?.sourceIdentity, context.documentId, context.documentRevision,
-        context.rootModuleName, moduleName, context.occurrencePath]);
+      identities[key] = JSON.stringify([key, source?.sourceIdentity, context]);
       const selected = !side && currentModule ? currentModule : source?.modules?.find(item => item.name === moduleName);
       const matchingGraph = sideGraph?.moduleName && sideGraph.moduleName !== moduleName ? null : sideGraph;
       return { name: moduleName, displayName: selected?.displayName || matchingGraph?.moduleDisplayName,
@@ -40,15 +39,18 @@ export function readModuleAttributePanel({ compare, currentModule, graph, occurr
 }
 
 export function renderInspectorStats(state, elements, queries) {
-  const { compare, currentModule, graph, timing } = state;
   if (elements.moduleAttributes) {
     const { options, identities } = readModuleAttributePanel(state, queries);
     mountModuleAttributes(elements.moduleAttributes, options, identities);
   }
+  elements.stats.innerHTML = statsRows(inspectorRows(state));
+}
+
+function inspectorRows({ compare, currentModule: module, graph, timing }) {
   if (compare.active && compare.analysis) {
     const { left, right, delta, unmatchedPorts, unmatchedNets } = compare.analysis;
     const pair = (a, b) => `${a} / ${b}`;
-    elements.stats.innerHTML = statsRows([
+    return [
       ["Cells A/B", pair(left.cells, right.cells)],
       ["Cell delta", signed(delta.cells)],
       ["Depth A/B", pair(left.logicDepth, right.logicDepth)],
@@ -59,18 +61,12 @@ export function renderInspectorStats(state, elements, queries) {
       ["Gate kinds B", formatGateKinds(right.gateKinds)],
       ["Unmatched ports", unmatchedPorts.length],
       ["Unmatched nets A/B", pair(unmatchedNets.left.length, unmatchedNets.right.length)]
-    ]);
-    return;
+    ];
   }
-  const module = currentModule;
   if (!module || !graph) {
-    elements.stats.innerHTML = statsRows([
-      ["Module", module?.displayName || "-"],
-      ["Layout", "Pending"]
-    ]);
-    return;
+    return [["Module", module?.displayName || "-"], ["Layout", "Pending"]];
   }
-  elements.stats.innerHTML = statsRows([
+  return [
     ["Module", module.displayName],
     ["Ports", graph.stats.ports],
     ["Nets", graph.stats.nets],
@@ -79,7 +75,7 @@ export function renderInspectorStats(state, elements, queries) {
     ["Timing inst", timing?.instanceCount || 0],
     ["Graph nodes", graph.nodes.length],
     ["Graph edges", graph.edges.length]
-  ]);
+  ];
 }
 
 export function signed(value) { return value > 0 ? `+${value}` : String(value); }

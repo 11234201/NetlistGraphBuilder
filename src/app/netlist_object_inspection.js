@@ -2,11 +2,11 @@ import { inspectGraphNet, inspectGraphNode, inspectGraphPortGroup } from "../ana
 import { inspectNetAttributes } from "../analysis/inspection_attributes.js";
 import { findGraphNodeById, findGraphNodeByName, findGraphSyntheticBusTrunk, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
 import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter_inspection.js";
-import { bindObjectDetailsPanel, renderObjectDetails } from "../ui/objectDetailsPanel.js";
+import { mountObjectDetails } from "../ui/objectDetailsPanel.js";
 import { bindNetRoutingPanel, renderNetRoutingPanel } from "../ui/net_routing_panel.js";
 import { renderNetTimingPanel } from "../ui/timingPanel.js";
 import { escapeHtml } from "../ui/html.js";
-import { writeProcessLogSafely } from "./processLog.js";
+import { createInspectionDetailWarnings as inspectionWarnings } from "./attribute_inspection_log.js";
 
 export function findPositionedInspectionNode(displayGraph, node) {
   const displayed = findGraphNodeById(displayGraph, node?.id);
@@ -14,79 +14,60 @@ export function findPositionedInspectionNode(displayGraph, node) {
 }
 
 export function createNetlistNodeInspection({ readGraph, readHierarchyContext, reportFailure, beginAttributes }) {
-  const failures = { single: new WeakMap(), left: new WeakMap(), right: new WeakMap() };
-  return function inspectNode(node, side = null) {
+  const warnings = inspectionWarnings(reportFailure);
+  return function inspectNode(node, side = null, hierarchyContext = readHierarchyContext(side)) {
     const graph = readGraph(side);
-    const attributes = beginAttributes?.(graph, side, {
-      moduleName: graph?.moduleName, nodeId: node?.id, span: node?.ref?.span
-    });
-    const reported = failures[side || "single"];
-    let failed = false;
+    const context = { moduleName: graph?.moduleName, nodeId: node.id, span: node.ref?.span };
+    const attributes = beginAttributes?.(graph, side, context);
+    let failure;
     const inspection = inspectGraphNode(graph, node, {
-      onAttributesFailure: attributes?.onAttributesFailure,
-      hierarchyContext: readHierarchyContext(side),
-      onPinSignalsFailure(error) {
-        failed = true;
-        if (error?.name === "AbortError" || error?.code === "CANCELLED" || reported.get(graph)?.has(node.id)) return;
-        if (graph) {
-          if (!reported.has(graph)) reported.set(graph, new Set());
-          reported.get(graph).add(node.id);
-        }
-        writeProcessLogSafely(reportFailure, {
-          operation: "netlist.inspector.pin-signals", code: "netlist.pin-signals-unavailable",
-          side, moduleName: graph?.moduleName, nodeId: node.id, span: node.ref?.span, error,
-          outcome: "individual pin connections retained"
-        });
-      }
+      hierarchyContext, onAttributesFailure: attributes?.onAttributesFailure,
+      onPinSignalsFailure(error) { failure = { error }; }
     });
     if (readGraph(side) !== graph) return null;
     attributes?.finish();
-    if (!failed) reported.get(graph)?.delete(node?.id);
+    const key = [side, node.id];
+    if (!failure) warnings.recover(graph, key);
+    else warnings.warn(graph, key, failure.error, {
+      operation: "netlist.inspector.pin-signals", code: "netlist.pin-signals-unavailable",
+      side, ...context, outcome: "individual pin connections retained"
+    });
     return inspection;
   };
 }
 
 export function createNetlistFanoutInspection({ readGraph, readDisplayGraph, readHierarchyContext, reportFailure, beginAttributes }) {
-  const reportedFailures = { single: new WeakMap(), left: new WeakMap(), right: new WeakMap() };
+  const warnings = inspectionWarnings(reportFailure);
   return function inspectFanout(node, side = null) {
     const graph = readGraph(side);
     const displayed = readDisplayGraph(side);
     const current = () => readDisplayGraph(side) === displayed && readGraph(side) === graph;
-    const failures = reportedFailures[side || "single"];
-    const scope = displayed || node;
-    const attributes = beginAttributes?.(scope, side, {
-      moduleName: displayed?.moduleName, nodeId: node.id, netName: node.ref?.name
-    });
+    const scope = displayed || node, key = [side, node.id];
+    const context = { moduleName: displayed?.moduleName, nodeId: node.id, netName: node.ref?.name };
+    const attributes = beginAttributes?.(scope, side, context);
     const options = { hierarchyContext: side ? null : readHierarchyContext(), onAttributesFailure: attributes?.onAttributesFailure };
+    let inspection;
     try {
-      const inspection = inspectGraphNode(displayed, node, options);
-      if (!current()) return null;
-      attributes?.finish();
-      failures.get(scope)?.delete(node.id);
-      return inspection;
+      inspection = inspectGraphNode(displayed, node, options);
+      if (current()) warnings.recover(scope, key);
     } catch (error) {
       if (!current()) return null;
-      if (!failures.has(scope)) failures.set(scope, new Set());
-      if (!failures.get(scope).has(node.id)) {
-        failures.get(scope).add(node.id);
-        writeProcessLogSafely(reportFailure, {
-          operation: "netlist.inspector.fanout-hub", code: "netlist.fanout-hub-connections-unavailable",
-          side, moduleName: displayed?.moduleName, nodeId: node.id, netName: node.ref?.name, error,
-          outcome: "logical net connections retained"
-        });
-      }
-      const inspection = inspectGraphNet(graph, node.ref?.name, options);
-      if (!current()) return null;
-      attributes?.finish();
-      return inspection;
+      warnings.warn(scope, key, error, {
+        operation: "netlist.inspector.fanout-hub", code: "netlist.fanout-hub-connections-unavailable",
+        side, ...context, outcome: "logical net connections retained"
+      });
+      inspection = inspectGraphNet(graph, node.ref?.name, options);
     }
+    if (!current()) return null;
+    attributes?.finish();
+    return inspection;
   };
 }
 
 export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDetails, readOptions, readHierarchyContext, beginAttributes,
   onSelection, onFocusGlue, netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure }) {
-  const reportedBusTrunkFailures = { single: new WeakSet(), left: new WeakSet(), right: new WeakSet() };
-  const reportedSummaryFailures = { single: new WeakSet(), left: new WeakSet(), right: new WeakSet() };
+  const trunkWarnings = inspectionWarnings(logBusTrunkInspectionFailure);
+  const summaryWarnings = inspectionWarnings(logConnectionSummaryFailure);
   return function renderNetSelection(netName, side = null) {
     onSelection(side);
     const graph = readGraph(side);
@@ -103,30 +84,23 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
     const attributes = beginAttributes?.(graph, side, {
       moduleName: graph?.moduleName, netName, signalRange: trunk?.logicalSignalRange || signalRange
     });
-    const inspection = trunk ? inspectNetlistAdapterTrunk(displayed, graph, trunk, attributes, (error) => {
-      const failures = reportedBusTrunkFailures[side || "single"];
-      if (failures.has(trunk)) return;
-      failures.add(trunk);
-      logBusTrunkInspectionFailure?.({
-        operation: "netlist.inspector.bus-trunk", code: "netlist.bus-trunk-mapping-unavailable", error,
-        side, moduleName: displayed.moduleName, netName, adapterId: trunk.busAdapterNodeId,
-        outcome: "connection endpoints retained"
+    let failure;
+    const onFailure = error => { failure = { error }; };
+    const inspection = trunk ? inspectNetlistAdapterTrunk(displayed, graph, trunk, attributes, onFailure)
+      : inspectGraphNet(graph, netName, {
+        onAttributesFailure: attributes?.onAttributesFailure, onSummaryFailure: onFailure,
+        signalRange, hierarchyContext: side ? null : readHierarchyContext(), summarizeConnections: true
       });
-    }) : inspectGraphNet(graph, netName, {
-      onAttributesFailure: attributes?.onAttributesFailure,
-      signalRange, hierarchyContext: side ? null : readHierarchyContext(), summarizeConnections: true,
-      onSummaryFailure(error) {
-        const failures = reportedSummaryFailures[side || "single"];
-        if (failures.has(graph)) return;
-        failures.add(graph);
-        writeProcessLogSafely(logConnectionSummaryFailure, {
-          operation: "netlist.inspector.connection-summary", code: "netlist.connection-summary-unavailable",
-          side, moduleName: graph.moduleName, netName, error, outcome: "exact connection rows retained"
-        });
-      }
-    });
     if (readGraph(side) !== graph || readDisplayGraph(side) !== displayed) return;
     attributes?.finish();
+    if (failure && trunk) trunkWarnings.warn(trunk, [side], failure.error, {
+      operation: "netlist.inspector.bus-trunk", code: "netlist.bus-trunk-mapping-unavailable",
+      side, moduleName: displayed.moduleName, netName, adapterId: trunk.busAdapterNodeId, outcome: "connection endpoints retained"
+    });
+    else if (failure) summaryWarnings.warn(graph, [side], failure.error, {
+      operation: "netlist.inspector.connection-summary", code: "netlist.connection-summary-unavailable",
+      side, moduleName: graph.moduleName, netName, outcome: "exact connection rows retained"
+    });
     const canRoute = !trunk && !signalRange && (logicalNet || graph?.unroutedNets?.includes(netName));
     renderNetInspection({ details: readDetails(), inspection, netName, side, signalRange: trunk?.logicalSignalRange || signalRange,
       netTiming: trunk ? null : graph?.netTiming?.[netName], netRouting: canRoute ? netRouting : null,
@@ -152,12 +126,10 @@ function renderOverviewConnection(details, fullGraph, displayed, edge, side, rea
     <ul>${glueCellSampleIds.map(id => `<li><code>${escapeHtml(samples.get(id) || id)}</code></li>`).join("")}</ul>
     ${onFocusGlue && glueCellSampleIds.length ? '<button type="button" class="mini-button" data-focus-hierarchy-glue>Focus glue logic</button>' : ""}</div>`;
   const inspection = { kind: "net", attributeState: "not-queried", summary, connections: [] };
-  details.className = "details-block";
-  details.innerHTML = renderObjectDetails(inspection, {
+  mountObjectDetails(details, inspection, {
     ...readOptions({ kind: "net", id: edge.net, label: edge.label }, side),
     connectionContent: `<div data-hierarchy-overview-connection="${kind}">${signalList}${glueList}</div>`
   });
-  bindObjectDetailsPanel(details, inspection);
   details.querySelector("[data-focus-hierarchy-glue]")?.addEventListener("click", async event => {
     const button = event.currentTarget;
     button.disabled = true;
@@ -187,13 +159,13 @@ function inspectNetlistAdapterTrunk(graph, fullGraph, trunk, attributes, onFailu
           const drivers = (logical.connectionSummaries ?? logical.connections).filter(row => row.pin === "driver" &&
             row.peerTargets.some(target => expressions.has(target.id)));
           inspection = { ...inspection, definitionRows: logical.definitionRows, definitionPresentation: logical.definitionPresentation,
-            definitionDisplay: logical.definitionDisplay,
+            definitionAdditional: logical.definitionAdditional,
             connections: [...inspection.connections, ...drivers] };
         }
       }
     }
   } catch (error) {
-    writeProcessLogSafely(onFailure, error);
+    onFailure(error);
   }
   return inspection;
 }
@@ -203,28 +175,24 @@ function renderNetInspection({ details, inspection, netName, netTiming, side, si
   const canRoute = netRouting && netName;
   const label = inspection.summary.find(([key]) => key === "Name")?.[1] || netName;
   const identity = { kind: "net", id: netName, label, ref: { name: netName } };
-  details.className = "details-block";
-  details.innerHTML = `${renderObjectDetails(inspection, {
+  mountObjectDetails(details, inspection, {
     ...readOptions(identity, side, signalRange),
     connectionTools: canRoute ? renderNetRoutingPanel(netRouting.isEnabled(netName, side)) : ""
-  })}${renderNetTimingPanel(netTiming)}`;
-  bindObjectDetailsPanel(details, inspection);
+  }, renderNetTimingPanel(netTiming));
   if (canRoute) bindNetRoutingPanel(details, (enabled) => {
     netRouting.setEnabled(netName, enabled, side);
     onRoutingChange();
   });
 }
 
-export function createNetlistPortInspection({ readSelection, readGraph, readHierarchyContext, readOptions, beginAttributes,
-  readDetails, inspectAnalysis, updateCellDefinitionControls }) {
+export function createNetlistPortInspection({ readGraph, readHierarchyContext, readOptions, beginAttributes,
+  readDetails, onSelection }) {
   return {
-    resolveSource(side, node) {
-      const selected = readSelection?.(side);
+    resolveSource(side, node, selected) {
       return selected && selected.kind !== "net"
         ? findGraphNodeByName(readGraph(side), selected.kind, selected.localId, selected.occurrencePath) || node : node;
     },
-    renderGroup(side, node) {
-      const selected = readSelection?.(side);
+    renderGroup(side, node, selected) {
       if (!selected || !["port", "input", "output"].includes(selected.kind)) return false;
       const graph = readGraph(side);
       const attributes = beginAttributes?.(graph, side, {
@@ -239,12 +207,8 @@ export function createNetlistPortInspection({ readSelection, readGraph, readHier
       const label = inspection.summary.find(([key]) => key === "Name")[1];
       const identity = { kind: "port", id: selected.localId, label,
         ref: { name: selected.localId, occurrencePath: selected.occurrencePath } };
-      inspectAnalysis?.(side, null);
-      updateCellDefinitionControls(null);
-      const details = readDetails();
-      details.className = "details-block";
-      details.innerHTML = renderObjectDetails(inspection, readOptions(identity, side));
-      bindObjectDetailsPanel(details, inspection);
+      onSelection(side);
+      mountObjectDetails(readDetails(), inspection, readOptions(identity, side, undefined, selected));
       return true;
     }
   };

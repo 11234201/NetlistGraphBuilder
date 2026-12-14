@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createAttributePages } from "../../src/ui/attributesPanel.js";
-import { renderObjectDetails, bindObjectDetailsPanel, openInspectionPage } from "../../src/ui/objectDetailsPanel.js";
+import { describeAttributeContent } from "../../src/ui/attributesPanel.js";
+import { renderObjectDetails, mountObjectDetails, openInspectionPage } from "../../src/ui/objectDetailsPanel.js";
 import { updateInspectionPanel, clampInspectionPage, focusInspectionPage } from "../../src/ui/inspection_paging.js";
 
 test("page before grouping, retain cross-page conflicts, original offsets and escaped origins", () => {
   const entries = Array.from({ length: 205 }, (_, i) => Object.freeze({
     category: i % 2 ? "ordinary" : "<custom>", key: i % 204 ? "k" + i : "tag", value: i
   }));
-  const render = createAttributePages({ entries: Object.freeze(entries), source: "object",
-    origins: Array(205).fill("<root>") });
+  const [{ render }] = describeAttributeContent({ kind: "net", attributes: Object.freeze(entries),
+    attributeOrigins: Array(205).fill("<root>") }).blocks;
   for (const [page, length] of [[0, 100], [1, 100], [2, 5]]) {
     const html = render({ "attributes:object": page });
     assert.equal(html.match(/<dt /g).length, length);
@@ -25,7 +25,7 @@ test("page before grouping, retain cross-page conflicts, original offsets and es
 test("live Inspector defers inactive long tables and closed inference details while preserving source data", () => {
   const inspection = { kind: "cell", summary: [], attributes: Array(205).fill({ key: "comment", value: "annotation" }),
     pinSignals: Array(103).fill({ pin: "D", name: "unmounted", width: 8 }),
-    definitionDisplay: { overview: [["Operator", "MUL"]], details: [["Profile", "evidence"]] } };
+    definitionPresentation: { overview: [["Operator", "MUL"]], details: [["Profile", "evidence"]] } };
   const lazy = renderObjectDetails(inspection, { deferLists: true });
   assert.doesNotMatch(lazy, /annotation|unmounted|evidence/);
   assert.match(lazy, /MUL/);
@@ -42,7 +42,7 @@ test("refresh clamps pin pages, never resurrects an invalid page and keeps panel
       hasChildNodes() { return Boolean(this.innerHTML); }, replaceChildren() { this.innerHTML = ""; },
       closest: selector => selector === "details" ? null : panel };
     const pinSignals = Array.from({ length: count }, (_, i) => ({ pin: "P" + i, direction: "input", width: 8 }));
-    bindObjectDetailsPanel({ querySelector: s => s === "[data-object-attributes]" ? panel : null }, { pinSignals });
+    mountObjectDetails({ querySelector: s => s === "[data-object-attributes]" ? panel : null }, { summary: [], pinSignals });
     updateInspectionPanel(panel, view);
     return list;
   }

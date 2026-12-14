@@ -8,9 +8,18 @@ const annotation = value => ({ category: "attr", key: "version", value });
 const source = value => ({
   sourceIdentity: { fingerprint: "source-1" },
   document: { documentId: "netlist", sourceRevision: 7 },
-  scope: { rootModuleName: "top", occurrencePath: ["u0"] },
+  scope: { moduleName: "child", rootModuleName: "top", occurrencePath: ["u0"] },
   modules: [{ name: "child", displayName: "Child", attributes: [annotation(value)] }]
 });
+
+function compareFixture(state) {
+  const sources = { left: source("A"), right: source("B") }, logs = [];
+  const queries = {
+    beginAttributes: createAttributeInspectionLog(details => logs.push(details)),
+    readCompareSource: side => sources[side]
+  };
+  return { sources, logs, read: () => readModuleAttributePanel(state, queries) };
+}
 
 test("Navigator module pages survive display changes and reset on canonical identity changes", () => {
   const initial = source("selected");
@@ -42,19 +51,11 @@ test("Navigator module pages survive display changes and reset on canonical iden
 });
 
 test("Navigator Compare keys isolate a changed side, missing modules and source validation failures", () => {
-  const left = source("A"), right = source("B");
   const state = { currentModule: source("Single").modules[0],
     compare: { active: true, leftModuleName: "child", rightModuleName: "child",
       fullGraphs: { right: { moduleName: "child", moduleAttributes: [annotation("B graph")] } } } };
-  const logs = [], error = new Error("expired provider snapshot");
-  const beginAttributes = createAttributeInspectionLog(details => logs.push(details));
-  let expired = false;
-  const read = () => readModuleAttributePanel(state, { beginAttributes,
-    readCompareSource(side) {
-      if (side === "left") return left;
-      if (expired) throw error;
-      return right;
-    } });
+  const { sources, logs, read } = compareFixture(state);
+  const { right } = sources;
   const first = read();
   assert.equal(first.options.leftModule.attributes[0].value, "A");
   assert.equal(first.options.rightModule.attributes[0].value, "B");
@@ -69,7 +70,8 @@ test("Navigator Compare keys isolate a changed side, missing modules and source 
   state.compare.rightModuleName = "another";
   assert.deepEqual(read().options.rightModule.attributes, [], "a graph for the previous module cannot supply annotations");
   state.compare.rightModuleName = "child";
-  expired = true;
+  const error = new Error("expired provider snapshot");
+  Object.defineProperty(sources, "right", { get() { throw error; } });
   const failed = read();
   assert.equal(failed.identities.left, first.identities.left);
   assert.equal(failed.options.leftModule.attributes[0].value, "A");
@@ -82,13 +84,8 @@ test("Navigator Compare keys isolate a changed side, missing modules and source 
 });
 
 test("a snapshot scope supplies its module before the graph is ready and isolates lookup errors by revision", () => {
-  const left = source("A"), right = source("B");
-  left.scope.moduleName = right.scope.moduleName = "child";
-  const state = { compare: { active: true } };
-  const logs = [], error = new Error("module attributes unavailable");
-  const beginAttributes = createAttributeInspectionLog(details => logs.push(details));
-  const read = () => readModuleAttributePanel(state, { beginAttributes,
-    readCompareSource: side => side === "left" ? left : right });
+  const { sources: { right }, logs, read } = compareFixture({ compare: { active: true } });
+  const error = new Error("module attributes unavailable");
   assert.equal(read().options.rightModule.attributes[0].value, "B");
   Object.defineProperty(right.modules[0], "attributes", { get() { throw error; } });
   assert.equal(read().options.rightModule.attributeState, "unavailable");

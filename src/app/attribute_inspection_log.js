@@ -1,39 +1,47 @@
 import { writeProcessLogSafely } from "./processLog.js";
 
+// Each Inspector owns its own warning history. A successful query clears
+// just its key. Explicit user actions can report each attempt without a key.
+export function createInspectionDetailWarnings(report) {
+  const failures = new WeakMap();
+  return {
+    recover(owner, key) {
+      const seen = failures.get(owner);
+      if (seen?.delete(JSON.stringify(key)) && !seen.size) failures.delete(owner);
+    },
+    warn(owner, key, error, details) {
+      if (error?.name === "AbortError" || error?.code === "CANCELLED") return;
+      if (owner && key) {
+        const id = JSON.stringify(key);
+        let seen = failures.get(owner);
+        if (seen?.has(id)) return;
+        if (!seen) failures.set(owner, seen = new Set());
+        seen.add(id);
+        if (seen.size > 32) seen.delete(seen.values().next().value);
+      }
+      writeProcessLogSafely(report, { ...details, error });
+    }
+  };
+}
+
 // Keep exceptions out of the inspection model. The owner calls finish only
 // after validating that the query still belongs to the displayed source.
 export function createAttributeInspectionLog(report) {
-  const failures = new WeakMap();
+  const warnings = createInspectionDetailWarnings(report);
   return function beginAttributes(owner, side, details) {
-    let failed = false, fault, signalRange = details.signalRange;
+    let failure;
     return {
       onAttributesFailure(error, selection) {
-        failed = true;
-        fault = error;
-        if (selection?.signalId) {
-          const { signalId, left, right } = selection;
-          signalRange = { signalId, left, right };
-        }
+        const { signalId, left, right } = selection || {};
+        failure = { error, signalRange: signalId ? { signalId, left, right } : details.signalRange };
       },
       finish() {
-        let seen = failures.get(owner);
-        if (!failed && !seen?.size) return;
-        if (fault?.name === "AbortError" || fault?.code === "CANCELLED") return;
-        const key = JSON.stringify([side, details.documentId, details.documentRevision, details.moduleName,
-          details.occurrencePath, details.nodeId, details.netName, details.portName, details.displayObjectId]);
-        if (!failed) {
-          seen.delete(key);
-          return;
-        }
-        if (seen?.has(key)) return;
-        if (owner) {
-          if (!seen) failures.set(owner, seen = new Set());
-          seen.add(key);
-          if (seen.size > 32) seen.delete(seen.values().next().value);
-        }
-        writeProcessLogSafely(report, {
+        const key = [side, details.documentId, details.documentRevision, details.moduleName,
+          details.occurrencePath, details.nodeId, details.netName, details.portName, details.displayObjectId];
+        if (!failure) return warnings.recover(owner, key);
+        warnings.warn(owner, key, failure.error, {
           operation: "netlist.inspector.attributes", code: "netlist.attributes-unavailable",
-          side, ...details, signalRange, error: fault, outcome: "attributes unavailable; other details retained"
+          side, ...details, signalRange: failure.signalRange, outcome: "attributes unavailable; other details retained"
         });
       }
     };
