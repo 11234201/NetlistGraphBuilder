@@ -1,8 +1,7 @@
 import { analysisPagerTarget } from "./analysis_display.js";
 
 const focusFields = ["aigFilter", "aigNavTab", "aigInspectorTab", "aigSelect", "aigCopy", "aigShowSelection",
-  "aigAnalysisSelect", "aigAnalysisCategory", "aigAnalysisPage", "aigAnalysisDetailPage", "aigAnalysisAction",
-  "aigAnalysisSection", "aigCiToggle"];
+  "aigAnalysisSelect", "aigAnalysisCategory", "aigAnalysisAction", "aigAnalysisSection", "aigPageTarget", "aigCiToggle"];
 
 export function createAigPanelInteractions({ document, navigatorHost, navigatorPanel, inspectorHost, onAction, onFilter }) {
   const hosts = [navigatorHost, inspectorHost];
@@ -42,9 +41,8 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
       const tabs = [...tab.parentElement.querySelectorAll('[role="tab"]')];
       const index = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
         : (tabs.indexOf(tab) + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
-      const target = tabs[index], field = focusFields.find((key) => target.dataset[key] !== undefined), value = target.dataset[field];
-      target.click();
-      [...host.querySelectorAll('[role="tab"]')].find((element) => element.dataset[field] === value)?.focus();
+      tabs[index].focus();
+      tabs[index].click();
     });
   }
 
@@ -96,16 +94,15 @@ export function createAigPanelInteractions({ document, navigatorHost, navigatorP
 
 function captureFocus(host, active) {
   const field = focusFields.find((key) => active.dataset?.[key] !== undefined);
-  const pageTarget = active.dataset?.aigPageTarget;
-  if (!field && !pageTarget) return null;
+  if (!field) return null;
   const value = active.dataset[field];
-  const matches = (element) => pageTarget ? element.dataset.aigPageTarget === pageTarget : element.dataset[field] === value;
+  const matches = (element) => element.dataset[field] === value;
   const ordinal = [...host.querySelectorAll("button, input, select")].filter(matches).indexOf(active);
   const start = active.selectionStart, end = active.selectionEnd;
   return () => {
     const controls = [...host.querySelectorAll("button, input, select")];
     const candidates = controls.filter(matches);
-    let target = pageTarget ? analysisPagerTarget(candidates, ordinal) : candidates[ordinal] || candidates[0];
+    let target = field === "aigPageTarget" ? analysisPagerTarget(candidates, ordinal) : candidates[ordinal] || candidates[0];
     if (!target && field === "aigAnalysisAction") {
       if (value === "reveal") target = host.querySelector('[data-aig-analysis-select][aria-current="true"]');
       if (value === "clear-filter") target = controls.find(element => element.dataset.aigFilter === "structureType");
@@ -113,7 +110,7 @@ function captureFocus(host, active) {
     if (!target && field === "aigShowSelection") target = controls.find((element) => element.dataset.aigSelect === value);
     target ||= host.querySelector('[role="tab"][aria-selected="true"]');
     target ||= controls.find((element) => element.dataset.aigAnalysisAction === "locate");
-    target?.focus({ preventScroll: value !== "reveal" });
+    target?.focus({ preventScroll: field !== "aigAnalysisCategory" && value !== "reveal" });
     if (target?.type === "search" && start !== null) target.setSelectionRange(start, end);
   };
 }

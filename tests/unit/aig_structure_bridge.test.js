@@ -92,7 +92,7 @@ test("revealing a filtered result keeps its pages and restores the object's inde
   const { bridge, panel, execute } = await harness(t, blocks, [], { onResultCommand() { selections++; } });
   const page = (list, number) => execute({ name: "ui page", args: [list, number], opts: {} });
   await page("analysis-related-block", 2);
-  bridge.action({ aigAnalysisRelatedPage: "2", aigPageTarget: "analysis-related-reconvergence" });
+  bridge.action({ aigPage: "2", aigPageTarget: "analysis-related-reconvergence" });
   assert.deepEqual(panel.objectRelatedPages, { block: 1, reconvergence: 2 });
   await bridge.selectResult("b101");
   await page("analysis-related-block", 3);
@@ -129,8 +129,9 @@ test("remote detail pages share the visible section, and only explicit retry rep
   const path = prefix => ({ nodeIds: Array.from({ length: 102 }, (_, i) => prefix + i), edgeIds: Array(101).fill(prefix) });
   const pair = { id: "pair", category: "reconvergence", paths: [path("a"), path("b")] };
   const failure = new Error("union worker unavailable"), logs = [];
-  let runs = 0, attempts = 0;
+  let runs = 0, attempts = 0, renders = 0;
   const { bridge, panel, execute, settle } = await harness(t, [pair], [], {
+    renderPanels() { renders++; },
     logProcess(...args) { logs.push(args); },
     run() { runs++; return { status: "complete" }; },
     detail({ id }) {
@@ -139,7 +140,11 @@ test("remote detail pages share the visible section, and only explicit retry rep
     }
   });
   const detail = (section, page = 2) => execute({ name: "analysis detail", args: [pair.id], opts: { section, "page-number": page } });
-  const first = await detail("path-a");
+  renders = 0;
+  const pending = detail("path-a");
+  assert.equal(renders, 1, "the first synchronous render already shows the requested witness page");
+  assert.equal(panel.detailPage, 1);
+  const first = await pending;
   assert.deepEqual(first.entries.map(item => item.nodeId), ["a100", "a101"]);
   assert.equal(bridge.resultId(), pair.id, "witness selection completes independently of the union");
   await settle();

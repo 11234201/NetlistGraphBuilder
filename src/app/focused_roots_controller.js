@@ -67,11 +67,8 @@ export function createFocusedRootsController({ state, elements, services, readAn
   }
 
   function setSelectedAsFocusedRoot() {
-    if (state.compare.active) {
-      setSelectedCompareAsFocusedRoot();
-      return;
-    }
     if (readAnalysisTarget()) return;
+    if (state.compare.active) return changeSelectedCompareRoot("set");
     const nodeId = resolveFocusedRootTarget(
       state.fullGraph,
       state.selectedNodeId,
@@ -79,7 +76,7 @@ export function createFocusedRootsController({ state, elements, services, readAn
       state.viewMode
     );
     const rootId = nodeId || focusedNetRootId(selectedFocusedRootNet(state.graph, state.selectedNet));
-    if (!rootId || state.compare.active) return;
+    if (!rootId) return;
     if (focusedNetName(rootId)) {
       return runSingleFocusedCommand({
         type: "focus.set",
@@ -106,30 +103,32 @@ export function createFocusedRootsController({ state, elements, services, readAn
     });
   }
 
-  function setSelectedCompareAsFocusedRoot() {
-    if (readAnalysisTarget()) return;
-    const context = getFocusedRootContext();
-    if (state.compare.selectedKind === "net" && state.compare.selectedName) {
-      const rootId = focusedNetRootId(selectedFocusedRootNet(context.graph, state.compare.selectedName));
-      if (!rootId) return;
-      applyCompareFocusedEffects(context.side, [setCompareFocusedRootNodeIds(context.side, [rootId], rootId)]);
-      services.setStatus(`Focused compare ${context.side} view around net ${state.compare.selectedName}`);
-      return;
-    }
-    const node = selectedCompareRootCell(context.fullGraph, state.compare);
-    if (!node) return;
-    const results = [setCompareFocusedRootNodeIds(context.side, [node.id], node.id)];
-    const matchedNode = syncCompareFocusedRootNode(context.side, node.id, "replace", results);
-    applyCompareFocusedEffects(context.side, results);
-    services.setStatus(`Focused compare ${context.side} view around ${node.label}${state.compare.focusedRootsSynchronized !== false && !matchedNode ? " (no matching cell on other side)" : ""}`);
+  function changeSelectedCompareRoot(type) {
+    const { side, roots, activeRootNodeId, fullGraph, graph } = getFocusedRootContext();
+    const { selectedKind, selectedName, focusedRootsSynchronized } = state.compare;
+    const node = selectedCompareRootCell(fullGraph, state.compare);
+    const net = selectedKind === "net" && (type === "remove" ? selectedName : selectedFocusedRootNet(graph, selectedName));
+    const nodeId = node?.id || focusedNetRootId(net);
+    if (!nodeId || (type === "add" && roots.includes(nodeId)) || (type === "remove" && !roots.includes(nodeId))) return;
+
+    const action = resolveFocusedRootAction({ rootNodeIds: roots, activeRootNodeId }, { type, nodeId });
+    if (action.rejected) return services.setStatus("Focused root limit reached");
+    const results = [{ side, rootNodeIds: action.rootNodeIds, activeRootNodeId: action.activeRootNodeId }];
+    const matched = node && syncCompareFocusedRootNode(side, nodeId, type === "set" ? "replace" : type, results);
+    applyCompareFocusedEffects(side, results);
+
+    const label = node ? node.label : `net ${net}`;
+    const missing = node && focusedRootsSynchronized !== false && !matched ? " (no matching cell on other side)" : "";
+    if (type === "set") services.setStatus(`Focused compare ${side} view around ${label}${missing}`);
+    else if (type === "add") services.setStatus(`Added ${label} to Compare ${side} Focused roots${missing}`);
+    else services.setStatus(action.rootNodeIds.length
+      ? `Removed ${label} from Compare ${side} Focused roots`
+      : `Cleared Compare ${side} Focused roots`);
   }
 
   function addSelectedAsFocusedRoot() {
-    if (state.compare.active) {
-      addSelectedCompareAsFocusedRoot();
-      return;
-    }
     if (readAnalysisTarget()) return;
+    if (state.compare.active) return changeSelectedCompareRoot("add");
     const node = getSelectedSingleCell();
     const rootId = node?.id || focusedNetRootId(selectedFocusedRootNet(state.graph, state.selectedNet));
     if (!rootId || state.focusedRootNodeIds.includes(rootId)) return;
@@ -150,32 +149,9 @@ export function createFocusedRootsController({ state, elements, services, readAn
     });
   }
 
-  function addSelectedCompareAsFocusedRoot() {
-    if (readAnalysisTarget()) return;
-    const context = getFocusedRootContext();
-    if (state.compare.selectedKind === "net" && state.compare.selectedName) {
-      const rootId = focusedNetRootId(selectedFocusedRootNet(context.graph, state.compare.selectedName));
-      if (!rootId || context.roots.includes(rootId)) return;
-      applyCompareFocusedEffects(context.side, [setCompareFocusedRootNodeIds(context.side, [...context.roots, rootId], rootId)]);
-      services.setStatus(`Added net ${state.compare.selectedName} to Compare ${context.side} Focused roots`);
-      return;
-    }
-    const node = selectedCompareRootCell(context.fullGraph, state.compare);
-    if (!node || context.roots.includes(node.id)) return;
-    const action = resolveFocusedRootAction({ rootNodeIds: context.roots }, { type: "add", nodeId: node.id });
-    if (action.rejected) { services.setStatus("Focused root limit reached"); return; }
-    const results = [setCompareFocusedRootNodeIds(context.side, action.rootNodeIds, node.id)];
-    const matchedNode = syncCompareFocusedRootNode(context.side, node.id, "add", results);
-    applyCompareFocusedEffects(context.side, results);
-    services.setStatus(`Added ${node.label} to Compare ${context.side} Focused roots${state.compare.focusedRootsSynchronized !== false && !matchedNode ? " (no matching cell on other side)" : ""}`);
-  }
-
   function removeSelectedFromFocusedRoots() {
-    if (state.compare.active) {
-      removeSelectedCompareFocusedRoot();
-      return;
-    }
     if (readAnalysisTarget()) return;
+    if (state.compare.active) return changeSelectedCompareRoot("remove");
     const nodeId = state.selectedNodeId;
     const rootId = state.selectedNet ? focusedNetRootId(state.selectedNet) : nodeId;
     if (!rootId || !state.focusedRootNodeIds.includes(rootId)) return;
@@ -188,30 +164,6 @@ export function createFocusedRootsController({ state, elements, services, readAn
     }, {
       onAccepted: () => services.setStatus(state.focusedRootNodeIds.length ? "Removed selected Focused root" : "Cleared final Focused root")
     });
-  }
-
-  function removeSelectedCompareFocusedRoot() {
-    if (readAnalysisTarget()) return;
-    const context = getFocusedRootContext();
-    if (state.compare.selectedKind === "net" && state.compare.selectedName) {
-      const rootId = focusedNetRootId(state.compare.selectedName);
-      if (!context.roots.includes(rootId)) return;
-      const roots = context.roots.filter((item) => item !== rootId);
-      applyCompareFocusedEffects(context.side, [setCompareFocusedRootNodeIds(context.side, roots)]);
-      services.setStatus(roots.length
-        ? `Removed net ${state.compare.selectedName} from Compare ${context.side} Focused roots`
-        : `Cleared Compare ${context.side} Focused roots`);
-      return;
-    }
-    const node = selectedCompareRootCell(context.fullGraph, state.compare);
-    if (!node || !context.roots.includes(node.id)) return;
-    const roots = context.roots.filter((nodeId) => nodeId !== node.id);
-    const results = [setCompareFocusedRootNodeIds(context.side, roots)];
-    syncCompareFocusedRootNode(context.side, node.id, "remove", results);
-    applyCompareFocusedEffects(context.side, results);
-    services.setStatus(roots.length
-      ? `Removed ${node.label} from Compare ${context.side} Focused roots`
-      : `Cleared Compare ${context.side} Focused roots`);
   }
 
   function clearFocusedRoots(requestedSide) {
@@ -393,7 +345,10 @@ export function createFocusedRootsController({ state, elements, services, readAn
     return runSingleFocusedCommand({ type:"focus.replace", objectRefs:refs, activeObjectRef:refs[roots.indexOf(active)], ...depths });
   }
 
-  return Object.freeze({ changeFocusedRoots, getSelectedSingleCell, getFocusedRootContext, setCompareFocusedRootNodeIds, syncCompareFocusedRootNode, setSelectedAsFocusedRoot, setSelectedCompareAsFocusedRoot, addSelectedAsFocusedRoot, addSelectedCompareAsFocusedRoot, removeSelectedFromFocusedRoots, removeSelectedCompareFocusedRoot, clearFocusedRoots, handleFocusedRootListClick, handleCompareFocusedRootListClick, handleFocusedRootsFilter, renderFocusedRootList, updateFocusSelectedControl, handleFocusSelectedShortcut });
+  return Object.freeze({ changeFocusedRoots, getSelectedSingleCell, getFocusedRootContext, setCompareFocusedRootNodeIds,
+    syncCompareFocusedRootNode, setSelectedAsFocusedRoot, addSelectedAsFocusedRoot, removeSelectedFromFocusedRoots,
+    clearFocusedRoots, handleFocusedRootListClick, handleFocusedRootsFilter, renderFocusedRootList,
+    updateFocusSelectedControl, handleFocusSelectedShortcut });
 }
 
 export const focusedRootsPorts = Object.freeze({

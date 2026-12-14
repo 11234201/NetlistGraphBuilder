@@ -1,9 +1,9 @@
 import { escapeAttr, escapeHtml, renderDefinitionRows } from "./html.js";
 import { aigObjectLabel } from "./aig_object_label.js";
-import { analysisRange } from "./analysis_display.js";
+import { AIG_PANEL_PAGE_SIZE, aigFilter, aigPanelPage, aigTabs } from "./aig_panel_display.js";
 import { renderAigStructureNavigator, renderAigStructureInspector, renderAigStructureMembership } from "./aig_structure_panels.js";
 
-export const AIG_PANEL_PAGE_SIZE = 100;
+export { AIG_PANEL_PAGE_SIZE };
 
 // The document query owns the indexes. Selection changes reuse the last
 // filtered/sorted result instead of scanning the model on every click.
@@ -14,7 +14,7 @@ export function renderAigNavigator(workspace, options = {}) {
   const entries = [["design", "Design"], ["objects", "Objects"], ["analysis", "Analysis"], ["path", "Path"]];
   if (workspace.document.model.nameMappings?.length) entries.push(["names", "Names"]);
   const tab = entries.some(([id]) => id === options.tab) ? options.tab : "design";
-  const tabs = renderTabs("nav", entries, tab);
+  const tabs = aigTabs("nav-tab", "AIG Navigator", entries, tab);
   if (tab === "path") return tabs;
   if (tab === "names") return `${tabs}<section data-aig-nav-content="names">${renderNames(workspace, options)}</section>`;
   return `${tabs}<section data-aig-nav-content="${tab}">${tab === "design"
@@ -24,13 +24,12 @@ export function renderAigNavigator(workspace, options = {}) {
 export function renderAigInspector(workspace, options = {}) {
   const structure = renderAigStructureInspector(workspace, options.structure, options.selectedId);
   if (structure) return structure;
-  const context = workspace?.document?.model ? getIndexes(workspace) : null;
-  const selected = context?.query.getObject(options.selectedId);
+  const selected = workspace?.query?.getObject(options.selectedId);
   const tab = ["analysis", "source"].includes(options.tab) ? options.tab : "connections";
-  const tabs = renderTabs("inspector", [["connections", "Connections"], ["analysis", "Analysis"], ["source", "Source"]], tab);
+  const tabs = aigTabs("inspector-tab", "AIG Inspector", [["connections", "Connections"], ["analysis", "Analysis"], ["source", "Source"]], tab);
   if (!selected) return `${tabs}<p class="details-empty">Select an object, or press / to search by ID or mapped name.</p>`;
-  const isEdge = context.query.edgeById.has(selected.id);
-  const name = isEdge ? edgeLabel(selected, context) : selected.label;
+  const isEdge = workspace.query.edgeById.has(selected.id);
+  const name = isEdge ? edgeLabel(selected, workspace.query) : selected.label;
   const type = isEdge ? "Logical edge" : kindLabel(selected.kind);
   const mapping = selected.primaryNameMapping || selected.nameMappings?.[0];
   const generatedFor = selected.sourceRefs?.find(ref => ref.generatedFor)?.generatedFor;
@@ -122,7 +121,7 @@ function getObjectView(workspace, options) {
 function renderObjects(workspace, options) {
   const { context, type, query, analysisFilter, sort, threshold } = getObjectView(workspace, options);
   const { analysis, levelFile } = workspace.document;
-  const { page, start, end } = pageRange(context.objects.length, options.page);
+  const { pager, start, end } = aigPanelPage(context.objects.length, options.page, "navigator");
   const selected = context.query.nodeById.get(options.selectedId);
   const selectedPosition = context.objectPositions.get(selected?.id);
   const excluded = selected && selectedPosition === undefined;
@@ -136,12 +135,12 @@ function renderObjects(workspace, options) {
   }).join("");
   return `<div class="aig-object-filters">
     <label>Name or source ID <input type="search" data-aig-filter="query" value="${escapeAttr(query)}" autocomplete="off"></label>
-    ${renderSelect("type", "Type", [["ports", "Inputs / outputs"], ["all", "All objects"], ["pi", "Inputs"], ["po", "Outputs"], ["and", "AND"], ["constant", "Constants"]], type)}
-    ${renderSelect("analysisFilter", "Analysis", [["all", "All"], ["critical", "Critical path"], ["fanout", `Fanout ≥ ${threshold}`]], analysisFilter)}
-    ${renderSelect("sort", "Sort", [["name", "Name"], ["depth", levelFile ? "Topology level (highest first)" : "Depth (highest first)"], ["fanout", "Fanout (highest first)"]], sort)}
+    ${aigFilter("type", "Type", [["ports", "Inputs / outputs"], ["all", "All objects"], ["pi", "Inputs"], ["po", "Outputs"], ["and", "AND"], ["constant", "Constants"]], type)}
+    ${aigFilter("analysisFilter", "Analysis", [["all", "All"], ["critical", "Critical path"], ["fanout", `Fanout ≥ ${threshold}`]], analysisFilter)}
+    ${aigFilter("sort", "Sort", [["name", "Name"], ["depth", levelFile ? "Topology level (highest first)" : "Depth (highest first)"], ["fanout", "Fanout (highest first)"]], sort)}
   </div>${excluded || offPage ? `<p class="details-empty">${excluded ? "Current selection is outside the filter." : "Current selection is on another page."} <button type="button" data-aig-show-selection="${escapeAttr(selected.id)}">Show selection</button></p>` : ""}
   <p>${context.objects.length} objects</p><ul class="module-hierarchy-tree aig-object-list">${rows}</ul>
-  ${context.objects.length ? renderPager(context.objects.length, page, "navigator") : '<p class="details-empty">No matching objects.</p>'}`;
+  ${context.objects.length ? pager : '<p class="details-empty">No matching objects.</p>'}`;
 }
 
 function outsideScope(visible, id, path) {
@@ -166,14 +165,13 @@ function nameRecords(workspace, options) {
 
 export function readAigNavigatorPage(workspace, options) {
   const entries = options.tab === "names" ? nameRecords(workspace, options) : getObjectView(workspace, options).context.objects;
-  const {page,start,end} = pageRange(entries.length, options.page);
+  const { page, start, end } = aigPanelPage(entries.length, options.page);
   return {page:page + 1, total:entries.length, entries:entries.slice(start,end)};
 }
 
 function renderNames(workspace, options) {
-  const query = String(options.nameQuery || "").trim().toLowerCase();
   const names = nameRecords(workspace, options);
-  const { start, end, page } = pageRange(names.length, options.page);
+  const { start, end, pager } = aigPanelPage(names.length, options.page, "navigator");
   const rows = names.slice(start, end).map((row) => {
     const node = workspace.query.nodeById.get(row.nodeId);
     const target = node ? `<button type="button" class="selection-link" data-aig-select="${escapeAttr(node.id)}">${escapeHtml(node.id)}</button>${outsideScope(workspace.visibleNodeIds, node.id, workspace.path?.nodeIds)}` : "—";
@@ -182,17 +180,17 @@ function renderNames(workspace, options) {
   }).join("");
   return `<label>Filter names <input type="search" data-aig-filter="nameQuery" value="${escapeAttr(options.nameQuery || "")}"></label>
     <p>${names.length} mappings</p><div class="connection-table-wrap" tabindex="0"><table class="connection-table"><thead><tr><th>BLIF ID</th><th>Mapped name</th><th>Canvas ID</th><th>Use</th><th>Line</th></tr></thead><tbody>${rows}</tbody></table></div>
-    ${renderPager(names.length, page, "navigator")}`;
+    ${pager}`;
 }
 
 function renderConnections(workspace, object, isEdge, options) {
-  const { query } = getIndexes(workspace);
+  const { query } = workspace;
   const { analysis } = workspace.document;
   if (isEdge) return renderEdgeDetails(object, query);
   const incoming = analysis.incoming[object.id] || [];
   const outgoing = analysis.outgoing[object.id] || [];
   const count = incoming.length + outgoing.length;
-  const { page, start, end } = pageRange(count, options.page);
+  const { pager, start, end } = aigPanelPage(count, options.page, "inspector");
   let rows = "";
   for (let index = start; index < end; index += 1) {
     const isIncoming = index < incoming.length;
@@ -202,7 +200,7 @@ function renderConnections(workspace, object, isEdge, options) {
       <span>${edge.inverted ? "Inverted" : "Positive"}</span>${query.criticalEdges.has(edge.id) ? "<strong>Critical</strong>" : ""}</div></td></tr>`;
   }
   return `<p>${incoming.length} fanin references · ${outgoing.length} fanout references</p>${count
-    ? `<div class="connection-table-wrap" tabindex="0" role="region" aria-label="AIG connections"><table class="connection-table aig-connections"><thead><tr><th>Direction</th><th>Endpoints</th></tr></thead><tbody>${rows}</tbody></table></div>${renderPager(count, page, "inspector")}`
+    ? `<div class="connection-table-wrap" tabindex="0" role="region" aria-label="AIG connections"><table class="connection-table aig-connections"><thead><tr><th>Direction</th><th>Endpoints</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`
     : '<p class="details-empty">No connections.</p>'}`;
 }
 
@@ -213,7 +211,7 @@ function renderEdgeDetails(edge, query) {
 
 function renderAnalysis(workspace, object, isEdge, options) {
   const { analysis, levelFile } = workspace.document;
-  const { query } = getIndexes(workspace);
+  const { query } = workspace;
   const threshold = thresholdOf(options);
   const rows = isEdge ? [["Logical critical edge", query.criticalEdges.has(object.id) ? "Yes" : "No"],
     [levelFile ? "Source topology level" : "Source depth", query.nodeById.get(object.source).level],
@@ -233,13 +231,13 @@ function renderCiInputData(object, options) {
   const data = object.ciInputData;
   if (!data) return "";
   const count = data.fields.length;
-  const { page, pages, start, end } = pageRange(count, options.page);
+  const { pager, pages, start, end } = aigPanelPage(count, options.page, "inspector");
   const expanded = pages === 1 || Boolean(options.ciExpanded);
   const rows = data.fields.slice(start, end).map(({ name, value }, index) =>
     `<tr><th scope="row">${escapeHtml(name)}</th><td><code class="aig-ci-value">${escapeHtml(value)}</code>${copyButton(value, { name, index: start + index })}</td></tr>`).join("");
   const fields = pages === 1 ? `<h5>Original fields (${count})</h5>`
     : `<button type="button" class="selection-link" data-aig-ci-toggle aria-expanded="${expanded}" aria-controls="aigCiFields">
-        ${expanded ? "Hide" : "Show"} original fields (${count})</button>${renderPager(count, page, "inspector")}`;
+        ${expanded ? "Hide" : "Show"} original fields (${count})</button>${pager}`;
   return `<section data-aig-ci-input><h4>CI input data</h4>
     <dl class="stats-list">${renderDefinitionRows([["Source CI", data.ci], ["Level file", data.sourceName], ["Line", data.line]])}</dl>
     <h5>Parsed initial level</h5>
@@ -254,12 +252,12 @@ function renderSource(object, isEdge, options) {
   const refs = object.sourceRefs || [];
   const mappings = object.nameMappings || [];
   const count = Math.max(refs.length, mappings.length);
-  const { page, start, end } = pageRange(count, options.page);
+  const { pager, start, end } = aigPanelPage(count, options.page, "inspector");
   const names = mappings.slice(start, end).map((row) => `<li>${escapeHtml(row.signalId)} → ${escapeHtml(row.name)}${copyButton(row.name)} · ${row.inverted ? "Inverted" : "Positive"} · line ${escapeHtml(row.line)}${row.conflict ? " · conflicting names" : ""}</li>`).join("");
   return `<p>Normalized ID <code>${escapeHtml(object.id)}</code>${copyButton(object.id)}</p>${refs.length
     ? `<ul class="aig-source-list">${refs.slice(start, end).map((ref) => `<li><code>${escapeHtml(ref.label || ref.id)}</code>${copyButton(ref.label || ref.id)}
       <dl class="stats-list">${renderSourceRows(ref, isEdge)}</dl></li>`).join("")}</ul>`
-    : '<p class="details-empty">No source location is available for this derived object.</p>'}${names ? `<h4>Mapped names</h4><ul>${names}</ul>` : ""}${renderPager(count, page, "inspector")}`;
+    : '<p class="details-empty">No source location is available for this derived object.</p>'}${names ? `<h4>Mapped names</h4><ul>${names}</ul>` : ""}${pager}`;
 }
 
 function renderSourceRows(ref, isEdge) {
@@ -270,26 +268,6 @@ function renderSourceRows(ref, isEdge) {
   rows.push(["Position", ref.line ? `line ${ref.line}${ref.column ? `, column ${ref.column}` : ""}` : "Not supplied"],
     [isEdge ? "Normalized edge polarity" : "Alias polarity", ref.inverted ? "Inverted" : "Positive"]);
   return renderDefinitionRows(rows);
-}
-
-function renderTabs(target, entries, current) {
-  return `<div class="aig-panel-tabs" role="tablist" aria-label="AIG ${target === "nav" ? "Navigator" : "Inspector"}">${entries.map(([id, label]) =>
-    `<button type="button" role="tab" data-aig-${target}-tab="${id}" aria-selected="${current === id}"${current === id ? ' class="is-active"' : ""}>${label}</button>`).join("")}</div>`;
-}
-
-function renderSelect(name, label, entries, selected) {
-  return `<label>${escapeHtml(label)} <select data-aig-filter="${name}">${entries.map(([value, text]) => `<option value="${value}"${value === selected ? " selected" : ""}>${escapeHtml(text)}</option>`).join("")}</select></label>`;
-}
-
-function pageRange(count, requested) {
-  return analysisRange(count, requested, AIG_PANEL_PAGE_SIZE);
-}
-
-function renderPager(count, page, target) {
-  if (count <= AIG_PANEL_PAGE_SIZE) return "";
-  const pages = Math.ceil(count / AIG_PANEL_PAGE_SIZE);
-  return `<nav class="inspection-pager" aria-label="AIG ${target} pages" data-current-page="${page + 1}" data-page-count="${pages}"><button type="button" data-aig-page="${page - 1}" data-aig-page-target="${target}"${page === 0 ? " disabled" : ""}>Previous</button>
-    <span>Page ${page + 1} / ${pages}</span><button type="button" data-aig-page="${page + 1}" data-aig-page-target="${target}"${page === pages - 1 ? " disabled" : ""}>Next</button></nav>`;
 }
 
 function nodeButton(node, query) {
@@ -307,8 +285,8 @@ function kindLabel(kind) {
   return { pi: "Input", po: "Output", and: "AND", constant: "Constant" }[kind] || kind;
 }
 
-function edgeLabel(edge, context) {
-  return `${context.query.nodeById.get(edge.source).label} → ${context.query.nodeById.get(edge.target).label} [${edge.slot}]`;
+function edgeLabel(edge, query) {
+  return `${query.nodeById.get(edge.source).label} → ${query.nodeById.get(edge.target).label} [${edge.slot}]`;
 }
 
 function compareText(left, right) {

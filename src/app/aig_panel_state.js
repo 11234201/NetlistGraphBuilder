@@ -31,12 +31,11 @@ function restoreInspector(saved, resetCi) {
   return inspector;
 }
 
-export function defaultPanels() {
-  return { navigator: { tab: "design", type: "ports", query: "", analysisFilter: "all", sort: "name", page: 0 },
-    inspector: resetAigInspectorPages(), analysis: { category: "reconvergence", type: "all", page: 0, detailPage: 0, selectedId: null } };
-}
 export function normalizePanels(value, { resetCi = false } = {}) {
-  const defaults = defaultPanels();
-  return { navigator: { ...defaults.navigator, ...value?.navigator }, inspector: restoreInspector(value?.inspector, resetCi),
-    analysis: { ...defaults.analysis, ...value?.analysis } };
+  return {
+    navigator: { tab: "design", type: "ports", query: "", analysisFilter: "all", sort: "name", page: 0, ...value?.navigator },
+    inspector: restoreInspector(value?.inspector, resetCi),
+    analysis: { category: "reconvergence", type: "all", page: 0, detailPage: 0, selectedId: null, ...value?.analysis }
+  };
 }
+export const defaultPanels = () => normalizePanels();

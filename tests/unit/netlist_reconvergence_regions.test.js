@@ -1,21 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { focusReconvergenceResult, renderNetlistReconvergence } from "../../src/ui/netlist_reconvergence_panel.js";
+import { analysisPanels } from "../helpers/netlist_analysis_panels.js";
 
 function fixture() {
-  const writes = [];
-  const ownerDocument = {
-    createElement() {
-      return { ownerDocument, dataset: {}, contains(element) { return element.region === this; },
-        set innerHTML(html) { this.html = html; writes.push(this.dataset.reconRegion); } };
-    }
-  };
-  function host() {
-    return { ownerDocument, dataset: {}, childNodes: [],
-      replaceChildren(...nodes) { this.childNodes = nodes; },
-      get(name) { return this.childNodes.find(node => node.dataset.reconRegion === name); } };
-  }
-  const panel = host(), detail = host();
+  const { panel, detail, ownerDocument, writes } = analysisPanels();
   const edges = Array.from({ length: 14 }, (_, i) => "e" + i);
   const paths = [{ depth: 13, edgeIds: edges.slice(0, 13) }, { depth: 1, edgeIds: edges.slice(13) }];
   const results = Array.from({ length: 13 }, (_, i) => ({ id: "pair" + i, stemId: "s", mergeId: "m" + i, paths }));
@@ -24,8 +13,8 @@ function fixture() {
     manager: { read: () => state }, context: { graph: {}, unitId: "top" }, analysisScopeId: "single:1",
     scope: { displayNodes: new Map(), visibleCount: 16, unrouted: new Set(),
       displayEdges: new Map(edges.map(label => [label, { label }])) },
-    selected: results[0].id, selectedPage: 0, pageIndex: 0, pathPage: [0, 0], detailPage: 0,
-    nodeId: "s", related: new Map([["s", results]]), relatedPage: 0
+    selected: results[0].id, pages: { list: 0, path0: 0, path1: 0, detail: 0, related: 0 },
+    nodeId: "s", related: new Map([["s", results]])
   };
   function paint(inspecting = true) {
     writes.length = 0;
@@ -40,7 +29,7 @@ test("only the changed witness or asynchronous union is replaced and list paging
   const { panel, detail, record, state, edges, paint } = fixture();
   const list = panel.get("list"), heading = detail.get("result");
   assert.deepEqual(paint(), []);
-  record.pathPage[0] = 1;
+  record.pages.path0 = 1;
   assert.deepEqual(paint(), ["path0"]);
   Object.assign(state, { detailStatus: "complete", detail: { edgeIds: edges } });
   assert.deepEqual(paint(), ["union"]);
@@ -48,7 +37,7 @@ test("only the changed witness or asynchronous union is replaced and list paging
   assert.equal(detail.get("result"), heading);
   assert.match(detail.get("path0").html, /data-current-page="2"/);
   record.scope.displayEdges.has = () => assert.fail("unchanged paths and union should not be scanned");
-  record.pageIndex = 1;
+  record.pages.list = 1;
   assert.deepEqual(paint(), ["actions", "list"]);
   assert.match(panel.get("actions").html, /Show current result/);
 });
@@ -58,7 +47,7 @@ test("Related paging keeps the object title and an empty inspector restores the 
   paint(false);
   const heading = detail.get("object");
   assert.equal(detail.dataset.resultKey, undefined);
-  record.relatedPage++;
+  record.pages.related++;
   assert.deepEqual(paint(false), ["related"]);
   assert.equal(detail.get("object"), heading);
   record.nodeId = null;
@@ -68,7 +57,7 @@ test("Related paging keeps the object title and an empty inspector restores the 
 
 test("a failed union and its retry preserve the witnesses and their current pages", () => {
   const { detail, record, state, paint } = fixture();
-  record.pathPage[0] = 1;
+  record.pages.path0 = 1;
   paint();
   Object.assign(state, { detailStatus: "error", detailError: "Worker stopped" });
   assert.deepEqual(paint(), ["union"]);
@@ -96,7 +85,7 @@ test("expanding the union restores its toggle and the last page focuses the enab
   next.closest = () => ({ querySelectorAll: () => [control("detail-", true), next] });
   region.querySelectorAll = () => [previous, control("detail+", true)];
   next.focus();
-  record.detailPage = 1;
+  record.pages.detail = 1;
   assert.deepEqual(paint(), ["union"]);
   assert.equal(ownerDocument.activeElement, previous);
 });

@@ -20,8 +20,8 @@ function createFixture({ roots, refs, nodes = [], compare = false, services = {}
 }
 
 test("Compare port selection cannot replace, add or remove a cell root with the same name", () => {
-  for (const [command, roots] of [["setSelectedCompareAsFocusedRoot", []], ["addSelectedCompareAsFocusedRoot", []],
-    ["removeSelectedCompareFocusedRoot", ["cell:q"]]]) {
+  for (const [command, roots] of [["setSelectedAsFocusedRoot", []], ["addSelectedAsFocusedRoot", []],
+    ["removeSelectedFromFocusedRoots", ["cell:q"]]]) {
     const { controller, state } = createFixture({ compare: true, roots, refs: [], nodes: [
       { id: "output:q", kind: "output", label: "q" }, { id: "cell:q", kind: "cell", label: "q" }
     ] });

@@ -15,6 +15,7 @@ import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 import { parseLiberty } from "../../src/parser/liberty_parser.js";
 import { buildLibertyModel } from "../../src/infer/liberty_model.js";
+import { analysisJobs, analysisPanels } from "../helpers/netlist_analysis_panels.js";
 
 function parse(source, options = {}) {
   const { modules } = parseVerilog(source);
@@ -29,25 +30,18 @@ const diamond = `module top(input s, output z);
   wire p,q;
   BUF b1(.A(s),.Y(p)); INV b2(.A(s),.Y(q)); NAND2 m(.A(p),.B(q),.Y(z)); endmodule`;
 
-test("a geometry-only redraw keeps the pending netlist analysis command attached to its topology", async t => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis,"MutationObserver");
-  Object.defineProperty(globalThis,"MutationObserver",{configurable:true,value:class {observe(){}}});
-  t.after(() => { if (previous) Object.defineProperty(globalThis,"MutationObserver",previous); else delete globalThis.MutationObserver; });
+test("a geometry-only redraw keeps the pending netlist analysis command attached to its topology", async () => {
   const fullGraph = parse(diamond);
   let context = {document:{documentId:"d",sourceRevision:1},unitId:"top",unitKey:"top",sessionId:"single",
     sessionReady:true,fullGraph,graph:fullGraph,selectedNode:() => null};
   const report = analyzeNetlistReconvergence(createNetlistStructureIndex(createNetlistReconvergenceScope(fullGraph,fullGraph).model));
   let finish;
   const work = new Promise(resolve => { finish = resolve; });
-  const panel = {ownerDocument:{body:{classList:{contains:()=>false}}},hidden:false,addEventListener(){}};
-  const detail = {addEventListener(){},replaceChildren(){}};
+  const { panel, detail } = analysisPanels();
   const logs = [];
   const controller = createNetlistStructureBridge({panel,detail,inCompare:() => false,readContext:() => context,
     feature:{createAnalysisService:() => ({run:() => work,dispose(){}})},logProcess:(...row) => logs.push(row),
-    jobs:{start({run}) {
-      const target = {signal:new AbortController().signal,documentId:"d",sourceRevision:1};
-      return {context:target,promise:run(target).then(value => ({status:"committed",artifact:{value}})),cancel(){}};
-    }}});
+    jobs: analysisJobs(context.document) });
   const pending = controller.command({name:"analysis run",args:[],opts:{}});
   context = {...context,graph:{...fullGraph,nodes:fullGraph.nodes.map((node,index)=>({...node,x:index*10,y:20}))}};
   controller.refresh();

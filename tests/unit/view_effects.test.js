@@ -271,6 +271,17 @@ test("Compare synchronized roots merge both command results into one rebuild", (
   assert.equal(h.events.filter((event) => event === "compare").length, 2);
 });
 
+test("Compare root controls synchronize cells but keep selected nets on their own side", () => {
+  const { roots, state, services: { compareViewSessions } } = controllerHarness(true);
+  roots.addSelectedAsFocusedRoot();
+  assert.deepEqual(state.compare.focusedRootNodeIds, { left: ["cell:u"], right: ["cell:u"] });
+  compareViewSessions.dispatch("left", { type: "selection.set", objectRef: compareViewSessions.objectRef("left", "net", "a") });
+  roots.addSelectedAsFocusedRoot();
+  assert.deepEqual(state.compare.focusedRootNodeIds, { left: ["cell:u", "net:a"], right: ["cell:u"] });
+  roots.removeSelectedFromFocusedRoots();
+  assert.deepEqual(state.compare.focusedRootNodeIds, { left: ["cell:u"], right: ["cell:u"] });
+});
+
 test("depth and mode actions compute only for changed active queries", () => {
   const h = controllerHarness();
   h.elements.faninDepthInput.value = "5";

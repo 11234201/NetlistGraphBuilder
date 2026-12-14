@@ -20,10 +20,7 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
     const requested = Number(opts["page-number"] || 1);
     function render() { renderPanels(); persist(); }
     if (name === "ui page") {
-      const key = {"analysis-details":"aigAnalysisDetailPage","analysis-results":"aigAnalysisPage",
-        "analysis-related-block":"aigAnalysisRelatedPage","analysis-related-reconvergence":"aigAnalysisRelatedPage"}[args[0]];
-      const page = String(Number(args[1]) - 1);
-      panelEvent({[key || "aigPage"]:page,aigPageTarget:args[0]});
+      panelEvent({aigPage:Number(args[1]) - 1,aigPageTarget:args[0]});
       return {list:args[0],page:Number(args[1])};
     }
     if (name === "aig view") {
@@ -71,7 +68,8 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
         key = "fanoutThreshold"; value = Number(args[0]);
         demand(Number.isSafeInteger(value) && value > 0 && value <= 1000000,"INVALID_ARGUMENT","Threshold is out of range");
       }
-      changePresentation(key,value); syncControls(); render();
+      changePresentation(key,value);
+      syncControls();
       return {option:key,value:policy()[key]};
     }
     const view = structure.view;
@@ -106,7 +104,7 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
         demand(group === "block" || type === "all","INVALID_ARGUMENT","Type filtering requires block results");
         const page = resultPage(query().list(group,type),requested);
         panels.navigator.tab = "analysis";
-        structure.action({aigAnalysisCategory:group,aigAnalysisType:type,aigAnalysisPage:page.page - 1});
+        structure.action({aigAnalysisCategory:group,aigAnalysisType:type,aigPage:page.page - 1});
         return {...page,entries:page.entries.map(resultSummary)};
       }
       case "analysis select":
@@ -127,14 +125,13 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
           const uses = query().blockUses(item,(presented.displayAnalysis || presented.document.analysis).outgoing,presented.visibleEdgeIds);
           page = resultPage(section === "taps" ? uses.taps : section === "root-uses" ? uses.rootEdges : [...uses.rootEdges,...uses.taps],requested);
         }
-        if (needsSelection) {
+        // Witness and block use pages are already available from the list.
+        // Select them in one commit, with any optional union in the background.
+        const selectPage = needsSelection && name === "analysis detail" && page && section !== "pins";
+        if (needsSelection && !selectPage) {
           panels.navigator.tab = "analysis";
-          // A witness already belongs to the result. Its optional union can load in the background.
-          if (name === "analysis detail" && witness) structure.action({aigAnalysisSelect:item.id});
-          else {
-            const completed = await structure.selectResult(item.id); currentScope();
-            if (item.category === "reconvergence") demand(completed,"CANCELLED","Structure detail superseded");
-          }
+          const completed = await structure.selectResult(item.id); currentScope();
+          if (item.category === "reconvergence") demand(completed,"CANCELLED","Structure detail superseded");
           demand(view().selectedId === item.id,"CANCELLED","Structure selection changed");
         }
         if (name === "analysis select") return resultSummary(item);
@@ -143,11 +140,12 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
           demand(detail?.id === item.id,"ANALYSIS_UNAVAILABLE","Path union unavailable. Wait for detail or retry it.");
           page = resultPage(detail.nodeIds,requested);
         }
+        const opening = panels.navigator.tab !== "analysis";
         panels.navigator.tab = "analysis";
         if (section === "summary" || section === "pins") {
-          if (!needsSelection) render();
+          if (opening) render();
           if (section === "summary") return {...resultSummary(item),pins:root?.pins,rootType:root?.kind,detailStatus:view().detailStatus};
-        } else structure.action({aigAnalysisSection:section,aigAnalysisDetailPage:page.page - 1});
+        } else structure.action({aigAnalysisSelect:selectPage ? item.id : null, aigAnalysisSection:section,aigPage:page.page - 1});
         return {id:item.id,section,...page};
       }
       case "analysis related": {

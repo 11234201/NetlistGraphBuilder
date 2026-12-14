@@ -15,6 +15,27 @@ const statusNames = new Map([
   ["partial", "Partial results"], ["cancelled", "Analysis cancelled"], ["error", "Analysis unavailable"]
 ]);
 export const analysisStatusText = status => statusNames.get(status) || status;
+export const hasAnalysisResults = status => status === "complete" || status === "partial";
+
+// Only retain the inputs of the last successful commit on each mounted panel.
+export function panelPage(previous, inputs, build) {
+  if (previous?.inputs?.length === inputs.length &&
+      inputs.every((value, i) => value === previous.inputs[i])) return previous;
+  return { inputs, markup: build() };
+}
+
+export function analysisBounds(ids, nodesById) {
+  let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const id of ids) {
+    const node = nodesById.get(id);
+    if (!node) continue;
+    x = Math.min(x, node.x);
+    y = Math.min(y, node.y);
+    right = Math.max(right, node.x + node.width);
+    bottom = Math.max(bottom, node.y + node.height);
+  }
+  return [x, y, right, bottom].every(Number.isFinite) ? { x, y, width: right - x, height: bottom - y } : null;
+}
 
 // Keep the same direction until a boundary disables it, then use its peer.
 export function analysisPagerTarget(candidates, ordinal) {

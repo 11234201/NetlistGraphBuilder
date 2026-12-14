@@ -5,7 +5,7 @@ import { normalizeFocusedRootNodeIds } from "./appState.js";
 import { findCompareNode } from "./compareWorkspace.js";
 import { resolveFocusedRootTarget, focusedNetRootId, focusedNetName } from "./focusedSelection.js";
 import { findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
-import { selectedFocusedRootNet } from "./focused_root_context.js";
+import { selectedCompareRootCell, selectedFocusedRootNet } from "./focused_root_context.js";
 import { createHierarchyOverviewTransition, HIERARCHY_OVERVIEW_MODE } from "./hierarchy_overview_transition.js";
 import { hierarchyOverviewSubmoduleCount } from "../domains/netlist/hierarchy_overview.js";
 import { renderHierarchyOverviewControls } from "../ui/hierarchy_overview_controls.js";
@@ -183,37 +183,27 @@ export function createViewControlsController({ state, elements, services, activi
   }
 
   function updateFocusedRootControl() {
-    const focusedContext = services.getFocusedRootContext();
-    elements.clearFocusedRootsButton.disabled = focusedContext.roots.length === 0;
-    if (readAnalysisTarget()) {
-      elements.setFocusedRootButton.disabled = true;
-      elements.addFocusedRootButton.disabled = true;
-      elements.removeFocusedRootButton.disabled = true;
-      return;
+    const { roots, graph, fullGraph } = services.getFocusedRootContext();
+    let target, rootId;
+    if (!readAnalysisTarget()) {
+      if (state.compare.active) {
+        const { selectedKind, selectedName } = state.compare;
+        target = selectedCompareRootCell(fullGraph, state.compare)?.id ||
+          (selectedKind === "net" && focusedNetRootId(selectedFocusedRootNet(graph, selectedName)));
+        rootId = target;
+      } else {
+        const net = focusedNetRootId(selectedFocusedRootNet(state.graph, state.selectedNet));
+        const cell = resolveFocusedRootTarget(state.fullGraph, state.selectedNodeId, roots, state.viewMode);
+        target = cell || net;
+        // An existing sole root can still be removed, even when Set is a no-op.
+        rootId = cell || services.getSelectedSingleCell()?.id || net;
+      }
     }
-    const selectedCompareNet = state.compare.active && state.compare.selectedKind === "net" &&
-      selectedFocusedRootNet(focusedContext.graph, state.compare.selectedName);
-    const target = state.compare.active
-      ? (["cell", "expression"].includes(state.compare.selectedKind)
-        ? findCompareNode(focusedContext.fullGraph, state.compare.selectedKind, state.compare.selectedName)?.id || null
-        : null)
-      : resolveFocusedRootTarget(
-        state.fullGraph,
-        state.selectedNodeId,
-        state.focusedRootNodeIds,
-        state.viewMode
-      );
-    const selectedSingleNet = !state.compare.active && selectedFocusedRootNet(state.graph, state.selectedNet);
-    elements.setFocusedRootButton.disabled = !(target || selectedCompareNet || selectedSingleNet);
-    const selectedCell = state.compare.active
-      ? Boolean(target)
-      : Boolean(services.getSelectedSingleCell());
-    const selectedNodeId = target || services.getSelectedSingleCell()?.id || state.selectedNodeId;
-    const selectedRootId = state.compare.active
-      ? (selectedCell ? selectedNodeId : focusedNetRootId(selectedCompareNet))
-      : (selectedCell ? selectedNodeId : focusedNetRootId(selectedSingleNet));
-    elements.addFocusedRootButton.disabled = !selectedRootId || focusedContext.roots.includes(selectedRootId);
-    elements.removeFocusedRootButton.disabled = !selectedRootId || !focusedContext.roots.includes(selectedRootId);
+    const included = roots.includes(rootId);
+    elements.clearFocusedRootsButton.disabled = !roots.length;
+    elements.setFocusedRootButton.disabled = !target;
+    elements.addFocusedRootButton.disabled = !rootId || included;
+    elements.removeFocusedRootButton.disabled = !included;
   }
 
   return Object.freeze({ setViewMode, setViewModeImpl, setCompareViewMode, setCompareViewModeImpl, handleConeDepthChange, handleFocusedDepthChange, scheduleFocusedDepthChange, handleAliasVisibilityChange, updateViewControls, updateFocusedRootControl });

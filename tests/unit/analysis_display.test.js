@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analysisRange, analysisPageOf, analysisStatusText, analysisPagerTarget } from "../../src/ui/analysis_display.js";
+import { analysisBounds, analysisRange, analysisPageOf, analysisStatusText, analysisPagerTarget } from "../../src/ui/analysis_display.js";
+
+test("locating uses only positioned members and preserves signed coordinates", () => {
+  const nodes = new Map([["a", { x: -40, y: -2, width: 10, height: 10 }], ["b", { x: 10, y: -10, width: 10, height: 5 }]]);
+  assert.deepEqual(analysisBounds(["a", "missing", "b"], nodes), { x: -40, y: -10, width: 60, height: 18 });
+  assert.equal(analysisBounds(["missing"], nodes), null);
+});
 
 test("each analysis page bounds slicing and locating at its own display limit", () => {
   for (const size of [12, 20, 100]) {

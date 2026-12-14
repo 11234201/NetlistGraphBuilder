@@ -7,11 +7,9 @@ import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { readReconvergenceDetail } from "../../src/analysis/reconvergence.js";
 import { normalizeStructurePolicy } from "../../src/analysis/structure_policy.js";
 import { registerViewportHost } from "../../src/ui/viewport_host.js";
+import { analysisJobs, analysisPanels } from "../helpers/netlist_analysis_panels.js";
 
 async function fixture(t, objectSide, locate, source) {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "MutationObserver");
-  Object.defineProperty(globalThis, "MutationObserver", { configurable: true, value: class { observe() {} } });
-  t.after(() => previous ? Object.defineProperty(globalThis, "MutationObserver", previous) : delete globalThis.MutationObserver);
   const graph = buildWorkspaceGraph(parseVerilog(source || `module top(input s,output z);
     wire p,q; BUF b1(.A(s),.Y(p)); INV b2(.A(s),.Y(q)); NAND2 m(.A(p),.B(q),.Y(z)); endmodule`).modules[0]);
   const compare = objectSide !== "single";
@@ -24,13 +22,7 @@ async function fixture(t, objectSide, locate, source) {
       occurrencePath: ["u1"], unitKey: "root/u1", sessionId: side, sessionReady: true,
       selectedNode: () => side === "right" ? "cell:b2" : "cell:b1" };
   }
-  function host() {
-    return { hidden: false, dataset: {}, ownerDocument: { body: { classList: { contains: () => false } } },
-      contains(target) { return target.host === this; },
-      addEventListener(type, fn) { if (type === "click") this.click = dataset => fn({ target: { closest: () => ({ dataset, host: this }) } }); },
-      dispatchEvent() {}, replaceChildren() { this.innerHTML = ""; } };
-  }
-  const panel = host(), detail = host();
+  const { panel, detail, writes } = analysisPanels();
   let gate, detailRequests = 0;
   const bridge = createNetlistStructureBridge({ panel, detail, locate, inCompare: () => compare,
     readContext: side => contexts[side], readObjectSide: () => objectSide, logProcess: (...args) => logs.push(args),
@@ -43,12 +35,7 @@ async function fixture(t, objectSide, locate, source) {
           return readReconvergenceDetail(index, item, normalizeStructurePolicy());
         } };
     } },
-    jobs: { start({ run }) {
-      const abort = new AbortController();
-      const context = { ...document, signal: abort.signal };
-      return { context, cancel: () => abort.abort(),
-        promise: run(context).then(value => ({ status: "committed", artifact: { value } })) };
-    } }
+    jobs: analysisJobs(document)
   });
   const command = (name, args = [], opts = {}) => bridge.command({ name: "analysis " + name, args, opts });
   if (compare) await command("run", [], { side: "B" });
@@ -60,7 +47,7 @@ async function fixture(t, objectSide, locate, source) {
     return () => { gate = null; release(); };
   }
   t.after(() => assert.deepEqual(logs, []));
-  return { bridge, panel, detail, highlights, contexts, command, id, holdDetail, logs, requests: () => detailRequests };
+  return { bridge, panel, detail, highlights, contexts, command, id, holdDetail, logs, writes, requests: () => detailRequests };
 }
 
 const currentPage = (host, group) =>
@@ -193,7 +180,7 @@ function longWitness(t) {
 }
 
 test("witness paging is available while its original union request is still in flight", async t => {
-  const { panel, detail, id, command, holdDetail, requests } = await longWitness(t);
+  const { panel, detail, id, command, holdDetail, requests, writes } = await longWitness(t);
   const release = holdDetail();
   panel.click({ reconResult: id });
   const group = currentPage(detail, "path0") ? "path0" : "path1";
@@ -209,6 +196,11 @@ test("witness paging is available while its original union request is still in f
   await new Promise(resolve => setImmediate(resolve));
   assert.equal((await command("status")).detailStatus, "complete");
   assert.equal(currentPage(detail, group), "2");
+  await command("clear");
+  writes.length = 0;
+  await command("detail", [id], { section, "page-number": "2" });
+  assert.equal(currentPage(detail, group), "2");
+  assert.equal(writes.filter(key => key === group).length, 1, "the requested witness opens without first rendering page 1");
 });
 
 test("remote union paging expands the matching group without advancing either witness or re-running detail", async t => {

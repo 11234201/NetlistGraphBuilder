@@ -12,6 +12,7 @@ import { createNetlistReconvergenceScope } from "../../src/domains/netlist/recon
 import { createNetlistStructureIndex, analyzeNetlistReconvergence } from "../../src/domains/netlist/reconvergence_analysis.js";
 import { readReconvergenceDetail } from "../../src/analysis/reconvergence.js";
 import { normalizeStructurePolicy } from "../../src/analysis/structure_policy.js";
+import { analysisJobs, analysisPanels } from "../helpers/netlist_analysis_panels.js";
 
 const mount = () => ({ querySelectorAll: () => [] });
 const path = (nodeIds, edgeIds) => ({ nodeIds, edgeIds });
@@ -82,26 +83,20 @@ test("Canvas opaque groups snapshot identifiers, keep selection/counterpart/path
 });
 
 test("highlight host failure is logged once with original error and scope, and keeps committed analysis", async t => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "MutationObserver");
-  Object.defineProperty(globalThis, "MutationObserver", { configurable: true, value: class { observe() {} } });
-  t.after(() => previous ? Object.defineProperty(globalThis, "MutationObserver", previous) : delete globalThis.MutationObserver);
   const { modules } = parseVerilog("module top(input s,output z);wire p,q;BUF a(.A(s),.Y(p));INV b(.A(s),.Y(q));NAND2 m(.A(p),.B(q),.Y(z));endmodule");
   const graph = buildWorkspaceGraph(modules[0]), original = JSON.stringify(graph);
   const scope = createNetlistReconvergenceScope(graph, graph), index = createNetlistStructureIndex(scope.model);
   const report = analyzeNetlistReconvergence(index), result = report.reconvergence.results[0];
   const hostMount = mount(), cause = new Error("original theme failure"), failure = new Error("host highlight failed", { cause });
   const writes = [], logs = [], log = createProcessLog(); let fail = true;
-  registerViewportHost(hostMount, { setHighlights(value) { writes.push(value); if (fail) throw failure; } });
+  t.after(registerViewportHost(hostMount, { setHighlights(value) { writes.push(value); if (fail) throw failure; } }));
   const context = { mount: hostMount, graph, fullGraph: graph, unitId: "top", unitKey: "top", sessionId: "single", sessionReady: true,
     document: { documentId: "doc", sourceRevision: 7 }, selectedNode: () => null };
-  const panel = { ownerDocument: { body: { classList: { contains: () => false } } }, hidden: false, addEventListener() {}, dispatchEvent() {} };
-  const detail = { addEventListener() {}, replaceChildren() {} };
-  let serial = 0;
+  const { panel, detail } = analysisPanels();
   const controller = createNetlistStructureBridge({ panel, detail, inCompare: () => false, readContext: () => context,
     feature: { createAnalysisService: () => ({ run: async () => report,
       detail: async item => readReconvergenceDetail(index, item, normalizeStructurePolicy()), dispose() {} }) },
-    jobs: { start({ run }) { const context = { signal: new AbortController().signal, documentId: "doc", sourceRevision: 7, jobId: ++serial };
-      return { context, promise: run(context).then(value => ({ status: "committed", artifact: { value } })), cancel() {} }; } },
+    jobs: analysisJobs(context.document),
     logProcess(level, phase, message, details) { logs.push({ level, phase, message, details }); log.append({ level, phase, message, details }); }
   });
   await controller.command({ name: "analysis run", args: [], opts: {} });

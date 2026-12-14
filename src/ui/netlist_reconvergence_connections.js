@@ -1,4 +1,5 @@
 import { escapeHtml as h } from "./html.js";
+import { hasAnalysisResults } from "./analysis_display.js";
 
 const heading = "<h4>Connections between endpoints</h4>";
 const statusLine = text => `${heading}<p role="status">${h(text)}</p>`;
@@ -6,14 +7,11 @@ const statusLine = text => `${heading}<p role="status">${h(text)}</p>`;
 export function renderReconvergenceConnections({ scope, result, state, expanded, renderPage, retry }) {
   const { detailStatus: status, detail, detailError } = state;
   if (status === "error") return statusLine("error · " + (detailError || "Connections unavailable.")) + retry;
-  if (status !== "complete" && status !== "partial") return statusLine(status);
+  if (!hasAnalysisResults(status)) return statusLine(status);
 
   // Detail IDs are already unique and ordered. Compare analysis IDs, since
   // separate pins can share a wire name or a physical route.
-  const witnesses = new Set();
-  for (const path of result.paths) {
-    for (const id of path.edgeIds) if (scope.displayEdges.has(id)) witnesses.add(id);
-  }
+  const witnesses = new Set(result.paths.flatMap(path => path.edgeIds));
   const ids = expanded ? [] : null;
   let count = 0, additional = 0;
   for (const id of detail.edgeIds) {

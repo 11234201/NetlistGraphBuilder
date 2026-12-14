@@ -1,4 +1,5 @@
 import { createWorkspaceAnalysis } from "../application/workspace_analysis.js";
+import { analysisBounds, hasAnalysisResults } from "../ui/analysis_display.js";
 import { createAigStructureCanvas } from "../ui/aig_structure_canvas.js";
 import { serializeSvgPrimitive } from "../render/svg_scene_renderer.js";
 import { aigDetailSection, aigResultList, revealAigStructureSelection } from "../ui/aig_structure_panels.js";
@@ -8,7 +9,7 @@ const pageIndex = value => Math.max(0, Math.floor(Number(value) || 0));
 export function createAigStructureBridge({ activity, jobs, logProcess, mount, readWorkspace, readPanelState, readPolicy,
   renderPanels, persist, focus, onSelectionChange = () => {}, onResultCommand = () => {}, onResultView = () => {},
   isAnalysisVisible = () => true }) {
-  let query = null, lastData = null, attaching = false, clearing = false;
+  let query = null, attaching = false, clearing = false;
   let nodeRoles = null, presentationFailure = null;
   const canvas = createAigStructureCanvas({ mount, serialize: serializeSvgPrimitive,
     readBaseEdgeStyle(id) {
@@ -18,18 +19,13 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
   const analysis = createWorkspaceAnalysis({ activity, jobs, logProcess, schedule: (callback) => requestAnimationFrame(() => setTimeout(callback, 0)), onChange(state) {
     const workspace = readWorkspace();
     if (!workspace) return;
-    if (state.data !== lastData) {
-      lastData = state.data;
-      query = state.data ? workspace.feature.queryAnalysis?.(state.data) : null;
-    }
-    const panel = readPanelState();
-    if (panel.selectedId && (state.status === "cancelled" || state.status === "error" || (state.data && !query?.get(panel.selectedId)))) {
-      panel.selectedId = null;
-    }
+    query = state.data ? workspace.feature.queryAnalysis?.(state.data) : null;
+    const panel = readPanelState(), result = selected();
+    if (panel.selectedId && !result && (state.data || state.status === "cancelled" || state.status === "error")) panel.selectedId = null;
     // detail() publishes the initial state synchronously, including cache hits
     // and resetting the previous detail. Render that state only once.
-    if (query?.get(panel.selectedId)?.category === "reconvergence" && state.detailStatus === "idle" && ["complete", "partial"].includes(state.status)) {
-      requestDetail();
+    if (result?.category === "reconvergence" && state.detailStatus === "idle" && hasAnalysisResults(state.status)) {
+      analysis.detail(result);
       return;
     }
     if (attaching || (state.status === "running" && state.progress)) return;
@@ -39,7 +35,8 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
     if (panel.selectedId || isAnalysisVisible()) renderPanels();
   } });
   // The saved result is a restore hint until this scope has resolved it.
-  function resultId() { return query?.get(readPanelState().selectedId)?.id ?? null; }
+  function selected() { return query?.get(readPanelState().selectedId); }
+  function resultId() { return selected()?.id ?? null; }
   function view() {
     const state = analysis.read();
     return { ...readPanelState(), ...state, query, selectedId: resultId(),
@@ -75,7 +72,6 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
       });
     }
   }
-  function requestDetail() { const result = query?.get(readPanelState().selectedId); if (result?.category === "reconvergence") analysis.detail(result); }
   function updatePanel(changes) {
     Object.assign(readPanelState(), changes);
     renderPanels();
@@ -83,7 +79,7 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
     return true;
   }
   function showDetailSection(section, requestedPage) {
-    const panel = readPanelState(), result = query?.get(panel.selectedId);
+    const panel = readPanelState(), result = selected();
     if (!result) return false;
     const detail = analysis.read().detail;
     // A restored union can still be loading while the witness list is visible.
@@ -94,18 +90,13 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
     delete detailPages[next];
     return updatePanel({ detailSection: next, detailPage, detailPages });
   }
-  function showRelatedPage(target, requestedPage) {
-    const category = target === "analysis-related-block" ? "block"
-      : target === "analysis-related-reconvergence" ? "reconvergence" : null;
-    if (!category) return false;
-    const key = resultId() ? "resultRelatedPages" : "objectRelatedPages";
-    return updatePanel({ [key]: { ...readPanelState()[key], [category]: pageIndex(requestedPage) } });
-  }
-  function choose(id, fromCommand = false) {
+  function choose(id, fromCommand = false, section, page) {
     const result = query?.get(id);
     if (!result) return;
     onResultCommand();
-    Object.assign(readPanelState(), revealAigStructureSelection(query, readPanelState(), id));
+    const panel = readPanelState();
+    Object.assign(panel, revealAigStructureSelection(query, panel, result));
+    if (section) Object.assign(panel, { detailSection: section, detailPage: page });
     const ready = analysis.detail(result.category === "reconvergence" ? result : null, fromCommand);
     persist();
     onResultView(true);
@@ -120,17 +111,11 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
     return true;
   }
   function locate() {
-    const selected = query?.get(readPanelState().selectedId), workspace = readWorkspace();
-    if (!selected || !workspace || !nodeRoles) return false;
-    let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
-    for (const id of nodeRoles.keys()) {
-      const node = workspace.positionedNodes.get(id);
-      if (!node) continue;
-      x = Math.min(x, node.x); y = Math.min(y, node.y);
-      right = Math.max(right, node.x + node.width); bottom = Math.max(bottom, node.y + node.height);
-    }
-    if (!Number.isFinite(x)) return false;
-    focus({ x, y, width: right - x, height: bottom - y });
+    const workspace = readWorkspace();
+    if (!workspace || !selected() || !nodeRoles) return false;
+    const bounds = analysisBounds(nodeRoles.keys(), workspace.positionedNodes);
+    if (!bounds) return false;
+    focus(bounds);
     return true;
   }
   return Object.freeze({ view, resultId, refresh, choose, locate,
@@ -142,7 +127,6 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
       if (workspace.searchFirst) {
         analysis.dispose();
         query = null;
-        lastData = null;
         readPanelState().selectedId = null;
         return;
       }
@@ -150,18 +134,23 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
       try { analysis.bind(workspace); refresh(); } finally { attaching = false; }
     },
     clearSelection,
-    action(data) {
-      if (data.aigAnalysisSelect) { choose(data.aigAnalysisSelect); return true; }
-      if (data.aigAnalysisCategory) return updatePanel(aigResultList(readPanelState(), data.aigAnalysisCategory,
-        data.aigAnalysisType, data.aigAnalysisPage === undefined ? undefined : pageIndex(data.aigAnalysisPage)));
-      if (data.aigAnalysisPage !== undefined) return updatePanel({ page: pageIndex(data.aigAnalysisPage) });
-      if (data.aigAnalysisRelatedPage !== undefined) return showRelatedPage(data.aigPageTarget, data.aigAnalysisRelatedPage);
-      if (data.aigAnalysisSection || data.aigAnalysisDetailPage !== undefined) return showDetailSection(data.aigAnalysisSection, data.aigAnalysisDetailPage);
-      if (data.aigAnalysisAction === "clear-filter") return updatePanel({ type: "all", page: 0 });
-      if (data.aigAnalysisAction === "reveal") return updatePanel(revealAigStructureSelection(query, readPanelState(), resultId()));
-      if (data.aigAnalysisAction === "locate") locate();
-      else if (data.aigAnalysisAction === "retry-detail") requestDetail();
-      else if (data.aigAnalysisAction === "clear") {
+    action({ aigAnalysisSelect, aigAnalysisCategory, aigAnalysisType, aigAnalysisSection, aigAnalysisAction,
+      aigPage, aigPageTarget }) {
+      const page = aigPage === undefined ? undefined : pageIndex(aigPage);
+      if (aigAnalysisSelect) choose(aigAnalysisSelect, false, aigAnalysisSection, page);
+      else if (aigAnalysisCategory) return updatePanel(aigResultList(readPanelState(), aigAnalysisCategory, aigAnalysisType, page));
+      else if (aigPageTarget === "analysis-results") return updatePanel({ page });
+      else if (aigAnalysisSection || aigPageTarget === "analysis-details") return showDetailSection(aigAnalysisSection, page);
+      else if (aigPageTarget === "analysis-related-block" || aigPageTarget === "analysis-related-reconvergence") {
+        const category = aigPageTarget.slice("analysis-related-".length);
+        const key = selected() ? "resultRelatedPages" : "objectRelatedPages";
+        return updatePanel({ [key]: { ...readPanelState()[key], [category]: page } });
+      }
+      else if (aigAnalysisAction === "clear-filter") return updatePanel({ type: "all", page: 0 });
+      else if (aigAnalysisAction === "reveal" && selected()) return updatePanel(revealAigStructureSelection(query, readPanelState(), selected()));
+      else if (aigAnalysisAction === "locate") locate();
+      else if (aigAnalysisAction === "retry-detail" && selected()?.category === "reconvergence") analysis.detail(selected());
+      else if (aigAnalysisAction === "clear") {
         if (!clearSelection()) return true;
         onResultCommand();
         onSelectionChange();
@@ -169,14 +158,14 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
         persist();
         onResultView(false);
       }
-      else if (data.aigAnalysisAction === "cancel") analysis.cancel();
-      else if (data.aigAnalysisAction === "run") analysis.run();
+      else if (aigAnalysisAction === "cancel") analysis.cancel();
+      else if (aigAnalysisAction === "run") analysis.run();
       else return false;
       return true;
     },
     dispose() {
       analysis.dispose(); canvas.dispose();
-      query = null; lastData = null; nodeRoles = null; presentationFailure = null;
+      query = null; nodeRoles = null; presentationFailure = null;
     }
   });
 }
