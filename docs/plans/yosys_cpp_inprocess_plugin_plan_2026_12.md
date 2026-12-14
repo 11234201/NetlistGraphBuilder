@@ -1,5 +1,7 @@
 # Yosys C++ 进程内 Plugin 参考实现执行计划（`WP-16b` 第二档）
 
+内部仓移植入口（2026-12-15）　[插件开发教程与独立小宿主](../design/internal_ngb_plugin_tutorial.md) · [内部 AI 任务指令、分步实施和验收](internal_ngb_plugin_ai_implementation.md)。本文记录 Yosys 参考实现，内部工具的交付结论须有独立证据。
+
 > 所属总计划：[eda_platform_hierarchy_and_canvas_plan_2026_12.md](./eda_platform_hierarchy_and_canvas_plan_2026_12.md) · 开发路线：[eda_platform_development_roadmap_and_methods_2026_12.md](./eda_platform_development_roadmap_and_methods_2026_12.md) · 协议契约：[Provider v1](../design/live_data_provider_contract_v1.md) · [Snapshot 扩展 v1](../design/provider_snapshot_extension_v1.md)
 >
 > 创建日期：2026-12-11 · 收口日期：2026-12-12 · 状态：参考实现及功能验收完成；首轮门禁与性能例外保留于第 11 节，初次优化见[两项例外收口记录](../progress/yosys_cpp_performance_followup_2026_12.md)。核心和发布包对插件保持零依赖。详细步骤与能力口径以第 7–11 节为准。迁移前发现的五项问题与补验结果见[修复记录](../progress/yosys_cpp_plugin_execution_2026_12.md#迁移前修复与复验)。

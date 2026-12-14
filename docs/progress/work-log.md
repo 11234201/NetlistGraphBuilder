@@ -1,5 +1,11 @@
 # ELK-inspired Simple layout and routing work log
 
+## 2026-12-15 内部 NGB 插件教程和 AI 交接
+
+- [开发教程](../design/internal_ngb_plugin_tutorial.md)提供可编译的独立小宿主、真实 RPC 校验和浏览器刷新步骤。[内部 AI 实施计划](../plans/internal_ngb_plugin_ai_implementation.md)从真实宿主勘查开始，按 P0–P8 记录证据、失败与回退。同步修订调试入口、Yosys 计划和 C++ 示例说明。
+- 两轮独立解压复验均通过 CTest 6/6、Node 专项 247/247。Chrome 能打开第一版并刷新到第二版，探针核对发布失败、第三版发布后的旧版本淘汰。全仓 `npm run test:brief` 4392 通过、1 跳过、0 失败，架构检查和文档链接检查通过。内部 DB、真实 STA 和内部性能仍需在内网验收。
+- 交接包 `dc_runs/ngb_plugin_handoff_20261215.zip` 仅作本次交付，不入 Git。最终 SHA-256 为 `4c35db9dcb23bae688c9b150e48dc0886c6d98ea858a924eec6d3a78799dee33`。构建与验证日志在 `mfs-remote:/home/wzh/my_code/netlistGraphBuilder/ngb_internal_guide_20261215_ZnfwfSED/dc_runs/`。
+
 ## 2026-12-11 — EDA 平台后续阶段启动
 
 - 核对三份计划及源码：Phase 0–3 已合入，Phase 4/5 待实施。按用户要求创建 `codex/eda-platform-phase4-5`；按 WP 提交，每包两轮检视修复。

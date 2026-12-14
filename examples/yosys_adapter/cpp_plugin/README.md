@@ -1,12 +1,14 @@
 # Yosys C++ 进程内 Provider 参考
 
+**内部仓接入**请先跑[从零开发 NGB 插件](../../../docs/design/internal_ngb_plugin_tutorial.md)的独立小宿主。交给内部 AI 时使用[可复制的任务指令和 P0–P8 实施计划](../../../docs/plans/internal_ngb_plugin_ai_implementation.md)。真实宿主、数据库映射与性能需在内部环境另行签收。
+
 这是独立的 Linux/C++17 示例：宿主主线程直接读取 `RTLIL::Design`，发布不可变 DTO 快照；后台 HTTP 线程只读快照。插件不调用 `write_json`、不导出临时网表、不经 NGB Verilog Parser。内部 C++ 工具接入同等只读网表/历史能力时，主要替换 **DB 提取器**与**宿主命令/生命周期入口**；真实 STA 查询还需要单独接入自己的时序数据和能力声明。
 
 本目录不被 `src/`、`native/`、默认 `npm test`、Linux 单文件程序或 Windows 离线发布包引用。运行时只需要 C++17 标准库、POSIX sockets 和宿主；核心独立构建不需要 Yosys。Node/Python/浏览器仅用于可选验收。
 
 协议来源是 [Provider v1](../../../docs/design/live_data_provider_contract_v1.md)、[Snapshot 扩展](../../../docs/design/provider_snapshot_extension_v1.md) 和现有 JS codec。开发阶段、实测结果与未通过目标记录在[执行计划](../../../docs/plans/yosys_cpp_inprocess_plugin_plan_2026_12.md)及[工作日志](../../../docs/progress/work-log.md)。Python 首档保留在[上级目录](../README.md)。不要将结构映射理解为形式等价，也不要把开源工具示例视为内部工具已接入的证明。
 
-迁移前先读[五项修复与最新验收](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md#迁移前修复与复验)。独立、插件、ASan/UBSan 和 TSan 配置各需通过 6 个 CTest。历史测量保留原始版本和样本量，不能用早期成功结果替代当前门禁。
+迁移前先读[五项修复](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md#迁移前修复与复验)及[快照共享与内存复验](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md#快照共享与内存验收)。独立、插件、ASan/UBSan 和 TSan 配置各需通过 6 个 CTest。历史测量保留原始版本和样本量，不能用早期成功结果替代当前门禁。
 
 ## 1. 独立编译与测试
 
@@ -19,9 +21,9 @@ cmake --build dc_runs/yosys_cpp_core -j2
 ctest --test-dir dc_runs/yosys_cpp_core --output-on-failure
 ```
 
-`NGB_PROVIDER_BUILD_TESTS=OFF` 可只生成库。默认 `-Wall -Wextra -Wpedantic`；测试与核心都不依赖第三方 C++ 库。
+关闭 Yosys 插件及 `NGB_PROVIDER_BUILD_TESTS` 时只生成库。现有 CMake 仍创建 `ngb_provider_snapshots` 静态库，精简源码时须保留 `SnapshotExtension.hpp` 与 `SnapshotExtension.cpp`。默认 `-Wall -Wextra -Wpedantic`；测试与核心都不依赖第三方 C++ 库。
 
-独立目标为 `ngb_provider_core` 和 `ngb_provider_snapshots`；后者链接前者。默认 CTest 包含 `CoreTests`、`HttpTests`、`EncodedQueryTests`、`SnapshotTests`，普通构建单项超时 30 秒，配置 `NGB_SANITIZER` 后单项为 120 秒。测试超时与取消延迟目标分别计量。
+独立目标为 `ngb_provider_core` 和 `ngb_provider_snapshots`；后者链接前者。默认 CTest 包含 `CoreTests`、`HttpTests`、`EncodedQueryTests`、`CatalogLockTests`、`HierarchyTests`、`SnapshotTests`，普通构建单项超时 30 秒，配置 `NGB_SANITIZER` 后单项为 120 秒。测试超时与取消延迟目标分别计量。
 
 插件必须使用**同一份 Yosys 安装/构建对应的 SDK、编译器和 ABI**。仅有 `yosys` 可执行文件并不代表已安装头文件。示例环境是 Yosys 0.53、GCC 11.4；路径需按实际安装设置：
 
@@ -91,7 +93,7 @@ ngb_provider_stop
 
 `Snapshot` 在主线程构造，`SnapshotCatalog::Publish(Snapshot)` 按值接收；目录只向外返回 `shared_ptr<const Snapshot>`。`Acquire(revision)` 后立即释放目录锁，图遍历、DTO 拷贝、JSON 编码和网络发送在锁外进行。目录不会根据请求修改模块、做 layout 或调用综合 pass。
 
-HTTP 使用 `Provider::HandleEncoded(request)`，直接取得完整 JSON-RPC 响应体。`includeLeafCells=true` 的 `design.getModuleGraph` 在共用的请求校验和作用域解析后，持有该版本的 `shared_ptr<const Snapshot>`，对原模块只读编码，并合并本次请求的 `occurrencePath/rootModuleName`；不为每次查询复制、再释放整份模块树。`Json::DumpWithObjectFieldProjection` 仍执行完整 JSON 编码与 envelope 预算检查。实现没有缓存序列化正文，也没有向 `Json` 引入共享可变值或 copy-on-write。
+HTTP 使用 `Provider::HandleEncoded(request)`，直接取得完整 JSON-RPC 响应体。`includeLeafCells=true` 的 `design.getModuleGraph` 在共用的请求校验和作用域解析后，持有该版本的 `shared_ptr<const Snapshot>`，对原模块只读编码，并合并本次请求的 `occurrencePath/rootModuleName`；不为每次查询复制、再释放整份模块树。`Json::DumpWithObjectFieldProjection` 仍执行完整 JSON 编码与 envelope 预算检查。实现不缓存序列化正文。相邻版本可以共享内容完全相同的只读数组。对已冻结数组的副本调用可写 `AsArray()` 会先分离数据，详见第 5 节。
 
 `Provider::Handle(request)` 继续返回独立的 `Json` 值；摘要过滤、trace 和其他方法保留各自的 owned 结果路径。两个入口共用 `HandleRequest` 的参数校验、请求登记、分发、错误归属和清理。`EncodedQueryTests` 核对两入口逐字节/解析结果一致、不同 occurrence/root 的隔离、四类 JSON 预算、跨淘汰句柄和在途取消。
 
@@ -292,7 +294,7 @@ node examples/yosys_adapter/cpp_plugin/tests/benchmark_repetitions.mjs
 
 ## 9. 迁移交付清单
 
-移植前先看[计划与实现复核](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md#迁移前复核)。重点核对层次分页的临时内存、诊断管道阻塞时的停止行为、无路径结果和 Unicode 游标。原样本通过的范围及待补测试均记录在该节。
+先对照[迁移前复核](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md#迁移前复核)中的历史反例与[修复后的验证](../../../docs/progress/yosys_cpp_plugin_execution_2026_12.md#迁移前修复与复验)。在内部宿主重做层次分页的临时内存、诊断管道阻塞时的停止行为、无路径结果和 Unicode 游标测试。
 
 内部仓接入应保留：固定的 DB/工具版本与 SDK 来源；DTO 字段映射；单 writer/退出生命周期图；真实样本的 canonical/位序/空连接/黑盒测试；无 STA 等能力声明；busy/stale/cancel/预算/诊断失败矩阵；并发与 sanitizer 证据；同版本 Compare mapping 证据；可复现命令和原始日志位置。
 

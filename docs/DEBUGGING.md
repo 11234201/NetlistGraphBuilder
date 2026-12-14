@@ -82,6 +82,8 @@ node tests/e2e/multibit_show_path_e2e.mjs
 
 ### live-provider
 
+内部工具首次接入请从[开发教程](design/internal_ngb_plugin_tutorial.md)开始。用小宿主把协议、代理和工作台与真实 DB 提取分开验证，再按[内部 AI 实施计划](plans/internal_ngb_plugin_ai_implementation.md)核对宿主 API、发布事务、失败注入与签收证据。
+
 打开或刷新实时设计时，从 `live_provider_input.js` 的导入请求追踪连接、获取设计信息和模块、准备文档、索引与绘制。Focused 或 Show Path 在 `buildLiveWorkspace` 中可分两次进入 Worker，先从完整图解析引用，再由客户端取回追踪结果交给 Worker 投影。两次消息之间也要响应取消。核对来源、已显示版本和可用版本，检查 `provider_client.js` 是否为已发出的请求发送相应的 `design.cancelRequest`。
 
 手动刷新实时 Timing 使用前景活动。自动刷新可在后台获取数据，展示前由 `live_provider_session.js` 等待前景操作结束并核对当前视图。层次子项请求也在后台运行。快照列表和双侧比较分别查 `compare.snapshot.list` 与 `compare.snapshot.open`，提交前取消时保留原配对。检查 Provider 请求已有的 `provider.request` 记录，区分真实失败、可恢复的缺失映射或时序告警，以及正常取消。日志中不得附加访问令牌或完整设计数据。
