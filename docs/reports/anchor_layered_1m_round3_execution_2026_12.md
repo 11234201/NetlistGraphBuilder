@@ -418,3 +418,12 @@ mapped 和 coarse 回放中峰值 RSS 中位数上升。为区分工作区存量
 `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 退出码 0。严格 mapped 用例 47/47，最大布局 9,606 ms。三阶段 141 个输入的 Bus/Bits 完整矩阵 282/282，每阶段 94/94，每模式 141/141。全图、native-layered、严格布线、零硬违规、无回退。原限时 45,000 ms，最慢 dp_020/mapped bus 16,753 ms。逐项核对 `dc_runs/{mapped.log,mapped.exit,netlist_stages_report.json}` 后再次检查快照文件，清单仍一致。百万门布局与计时另计。
 
 本机在 `git archive 185dd227` 提取的独立目录运行 `npm run release:windows -- -PackageSuffix r3-merged-f2-185dd227 -SkipTests`，单测和矩阵由远端同版独立运行。启动检查、ZIP 校验、ELK 许可和 620 个打包运行时 JS 文件逐一核对通过。包存放在忽略目录 `dc_runs/r3-merged-f2-185dd227/dist/`，ZIP SHA-256 为 `864b201bebca750687c04488a1bea4baa03e29a6e684a2054d7b8dc61b78a233`。
+
+## F1 旧输入独立复核
+
+在 `p2q_v11` 保留 F1 的 v11 识别与投影规则，只叠加本轮布局、测量、Bus 投影的性能改动和离线工具。逐文件比较 `src/`，与 F1 的差异限于布局、`contracts/measured_graph.js` 和 `domains/netlist/netlist_bus_projection.js`。布局 JS 与 `merged_f2` 相同。用这一组隔离历史输入对照，主线集成版另计。目录下的 `dc_runs/control_host.log` 和 `dc_runs/coverage_run.log` 记录时间与负载。独立绑核 24–47、72–95，同时有其他进程运行，仅作正确性对照。
+
+1. 运行 `python3 -u dc_runs/coverage3.py sweep other bht`，以 `python3 dc_runs/validate_modules.py exact` 复查。一共 495 个定义 × 3 阶段，每阶段四分片，原 150 s 单例限额。带探针、无探针首轮均为 493、494、494，合计 1,481/1,485，无缺记录。BHT proc 和宽度 15、深度 128 的三个存储器样本超时。六组慢例独立加时后，均为 494、495、495，合计 1,484/1,485。旧成功项 1,484 个 SHA-256 原样逐一相同，无改写、缺失或新增，集合摘要均为 `0d782e5b744a30224720eebc0985af37ffa614bb679642ebbdb7d2eeeccb14e2`。投影前后计数一致。见 `dc_runs/{coverage_check.log,vs_F1_trace.json,vs_F1_plain.json}`。
+2. 另取 F1 的 `check_phases.py`，仅将对照目录从 P2-G 指向 F1，用 `dc_runs/check_f1_again.py` 复算原检查键和无孤立合并断言。proc 7,852、coarse 5,236、mapped 5,075 共 18,163 个相位检查点全等，含上轮 P2-G → F1 的 18,162 个共同检查点及 F1 多到达的 BHT proc 放置。另核对规范图和分量输入摘要 2,922 个均一致。原始阶段计数见 `dc_runs/review2.log`。
+
+BHT proc 两种模式均超时。带探针 621.08 s、峰值 RSS 12,966.01 MiB，无探针 620.94 s、12,932.1 MiB。仅带探针能确认经过 89,351 对候选、5 次合并、LEFTDOWN。进程第 496.33 s 完成 P4，最后第 586.84 s 已准备 543 个边界中的 256 个，覆盖 2,461,844 条分组边，尚未观察到单个边界布线完成。不能把准备进度计作路由结果。
