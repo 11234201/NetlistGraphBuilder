@@ -1,20 +1,30 @@
 import { compareIds,PhaseError } from './protocol.js';
 import { getNodeSeparation } from './node_separation.js';
+import { IdMap, isLongId } from './id_map.js';
+
+// These four indexes are private until the neighborhood is complete. Hand
+// each short prefix to IdMap only once, without re-reading the graph. Keep
+// native Maps for observers, including their key and iteration behavior.
+function indexEntry(index, id, value, observe) {
+  if (!observe && isLongId(id) && index instanceof Map) index = IdMap.takeShortMap(index);
+  return index.set(id, value);
+}
 
 export function buildNeighborhood(graph, { observe = true } = {}) {
-  const nodes = new Map(), ports = new Map(), incident = new Map();
+  let nodes = new Map(), ports = new Map(), incident = new Map();
   for (const node of graph.nodes) {
-    nodes.set(node.id, node);
-    incident.set(node.id, []);
-    for (const port of node.ports) ports.set(port.id, port);
+    nodes = indexEntry(nodes, node.id, node, observe);
+    incident = indexEntry(incident, node.id, [], observe);
+    for (const port of node.ports) ports = indexEntry(ports, port.id, port, observe);
   }
   // Give each P3 position a stable slot once. All four sweeps share the same
   // neighbourhood, but each candidate owns its alignment and coordinate arrays.
-  const rows = [], byId = new Map();
+  const rows = [];
+  let byId = new Map();
   const layers = graph.layers.map((layer) => layer.nodeIds.map((id, position) => {
     const row = { id, position, index: rows.length, node: nodes.get(id), left: [], right: [] };
     rows.push(row);
-    byId.set(id, row);
+    byId = indexEntry(byId, id, row, observe);
     return row;
   }));
   function nodeValues(values) {

@@ -10,7 +10,14 @@ async function exercise(enabled) {
   const { createHash } = await import("node:crypto");
   const { createDetails, instrumentDetails } = await import("./tools/anchor_1m_details.mjs");
   const progress = [];
-  const details = globalThis.__anchor1mDetails = createDetails(sample => progress.push(sample));
+  const indexes = [];
+  const details = globalThis.__anchor1mDetails = createDetails(sample => progress.push(sample), {
+    onStage(phase, row) {
+      if (phase === "placeNodes" && row.step === "endpoints") {
+        indexes.push([row.longNodes, row.longPorts, row.longest]);
+      }
+    }
+  });
   const hooks = enabled && registerHooks({ load(url, context, next) {
     const module = next(url, context);
     if (!url.endsWith(".js") || !url.includes("/src/")) return module;
@@ -28,6 +35,7 @@ async function exercise(enabled) {
   const { orientGraph } = await import("./src/layout/anchor_layered/p1_orientation.js");
   const { assignLayers } = await import("./src/layout/anchor_layered/p2_layering.js");
   const { buildProperGraph } = await import("./src/layout/anchor_layered/proper_graph.js");
+  const { buildNeighborhood } = await import("./src/layout/anchor_layered/bk_alignment.js");
   const { optimizeRanks } = await import("./src/layout/anchor_layered/network_simplex.js");
   const { placeNetlistBusJoins } = await import("./src/domains/netlist/netlist_bus_adapter_placement.js");
   if (hooks) hooks.deregister();
@@ -81,9 +89,21 @@ async function exercise(enabled) {
   details.reset();
   const disconnected = { ...input, nodes: [...input.nodes, { id: "x", width: 10, height: 10, ports: [] }] };
   const compact = assignLayers(orientGraph(createCanonicalGraph(disconnected)), { observe: false });
+  indexes.length = 0;
+  const reads = [];
+  for (const length of [16384, 1]) {
+    const id = "n".repeat(length);
+    const node = {
+      get id() { reads.push("node"); return id; },
+      ports: [16383, 16384, 16385].map(size => ({
+        get id() { reads.push("port"); return length === 1 ? String(size) : "p".repeat(size); }
+      }))
+    };
+    buildNeighborhood({ nodes: [node], edges: [], layers: [{ nodeIds: [id] }] }, { observe: false });
+  }
   const output = createHash("sha256").update(JSON.stringify(
     [result, evidence, split, wires, joined, fallback, expanded, compact])).digest("hex");
-  console.log(JSON.stringify({ output, chain, extra, item, join, failedJoin, progress, expansion, multi: details.snapshot(),
+  console.log(JSON.stringify({ output, chain, extra, item, join, failedJoin, progress, expansion, indexes, reads, multi: details.snapshot(),
     same: fallback === overBudget, status: result.layoutStatus }));
 }
 
@@ -95,13 +115,17 @@ function run(enabled) {
 }
 
 test("1M details preserve product, weighted simplex, split, ownership and Join outputs", () => {
-  const { output, chain, extra, item, join, failedJoin, expansion, multi, same, status, progress } = run(true);
+  const { output, chain, extra, item, join, failedJoin, expansion, multi, same, status, progress, indexes, reads } = run(true);
   const pivot = progress.find(x => x.step === "pivot" && x.completed === 1 && x.nodes === 4);
   assert.equal(pivot.enteringScans, 4);
   assert.equal(pivot.treeEdges, 3);
   assert.equal(progress[0].step, "tight-tree");
   assert.equal(progress[0].tightRounds, 0);
-  assert.equal(output, run(false).output);
+  const plain = run(false);
+  assert.equal(output, plain.output);
+  assert.deepEqual(indexes, [[1, 2, 16385], [0, 0, 5]]);
+  assert.deepEqual(reads, plain.reads);
+  assert.deepEqual(reads, Array(2).fill(["node", "node", "port", "port", "port"]).flat());
   assert.equal(status, "routed");
   assert.equal(chain.p2.last.nodes, 50);
   assert.equal(chain.p2.last.coreNodes, 1);

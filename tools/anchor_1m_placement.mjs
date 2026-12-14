@@ -18,7 +18,7 @@ export function placementTimer(onStage, now = () => performance.now()) {
 export function instrumentPlacement(file, { before, after, replace }) {
   if (file === "bk_alignment.js") {
     before("export function buildNeighborhood(", 'import { isLongId as __long } from "./id_map.js";');
-    before("const nodes = new Map(), ports = new Map(), incident =", `
+    before("let nodes = new Map(), ports = new Map(), incident =", `
       let __longNodes = 0, __longPorts = 0, __longest = 0;
       function __id(id, port) {
         if (typeof id === "string") {
@@ -33,14 +33,14 @@ export function instrumentPlacement(file, { before, after, replace }) {
       const __mark = (step, completed) => __details.placementTimer.sample({
         step, completed, longNodes: __longNodes, longPorts: __longPorts, longest: __longest });
       let __next = 65536;`);
-    replace("nodes.set(node.id, node);", "nodes.set(__id(node.id, false), node);");
-    replace("for (const port of node.ports) ports.set(port.id, port);", `
-      for (const port of node.ports) ports.set(__id(port.id, true), port);
+    replace("indexEntry(nodes, node.id,", "indexEntry(nodes, __id(node.id, false),");
+    replace("for (const port of node.ports) ports = indexEntry(ports, port.id, port, observe);", `
+      for (const port of node.ports) ports = indexEntry(ports, __id(port.id, true), port, observe);
       if (nodes.size === __next) {
         __mark("indexed", nodes.size);
         __next *= 2;
       }`);
-    before("const rows = [], byId = new Map();", '__mark("endpoints", ports.size);');
+    before("let byId = new Map();", '__mark("endpoints", ports.size);');
     before("function nodeValues(values) {", '__mark("rows", rows.length);');
     before("for (const edge of graph.edges) {", "let __segments = 0;");
     before("incident.get(edge.sourceNodeId).push(edge);", "__segments++;");
