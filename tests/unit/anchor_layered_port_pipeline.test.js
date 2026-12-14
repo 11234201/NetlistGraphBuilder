@@ -63,9 +63,10 @@ async function exercise(tiny) {
   assert.equal(result.phaseData.components.length, 2);
   assert.equal(result.nodes.length, input.nodes.length);
   if (tiny) {
-    for (const name of ['validate_proper', 'sweep_index', 'hyperedge_merge', 'self_loops', 'bk_alignment']) {
+    for (const name of ['validate_proper', 'hyperedge_merge', 'self_loops', 'bk_alignment']) {
       assert.ok(hits.get(name + '.js'), name);
     }
+    assert.equal(hits.has('sweep_index.js'), false); // Private P3 uses the verified pages.
     assert.equal(hits.get('routing_ports.js'), 6);
     hits.clear();
   }
@@ -73,6 +74,7 @@ async function exercise(tiny) {
   const observed = await layoutGraph(input, { onPhase: graph => phases.push(graph) });
   assert.deepEqual(observed, result);
   if (tiny) {
+    assert.ok(hits.get('sweep_index.js')); // Observed P3 still builds independent pages.
     assert.equal(hits.has('bk_alignment.js'), false);
     assert.equal(hits.get('routing_ports.js'), 4);
   }

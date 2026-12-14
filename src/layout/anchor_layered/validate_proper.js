@@ -8,9 +8,22 @@ import { addPortSlot } from './port_index.js';
 const indexesBySegments = new WeakMap();
 const inverted = role => role === 'source_inverted' || role === 'target_inverted';
 
-export function validateProperGraph(graph, previousSegments) {
-  const { nodes } = checkedIndexes(graph, previousSegments);
+const sweepPass = Symbol();
+
+function readOnly(slots) {
+  return Object.freeze({ size: slots.size, get: id => slots.get(id), has: id => slots.has(id) });
+}
+
+// Keep the same measured validation call. Do not fetch an old table by
+// segment identity after validation, or publish a writable handle to it.
+export function validateSweepInput(graph) {
+  return validateProperGraph(graph, undefined, sweepPass);
+}
+
+export function validateProperGraph(graph, previousSegments, pass = null) {
+  const { nodes, ports } = checkedIndexes(graph, previousSegments);
   recordRoutingSlots(graph, nodes);
+  if (pass === sweepPass) return Object.freeze({ byId: readOnly(nodes), ports: readOnly(ports) });
   return graph;
 }
 

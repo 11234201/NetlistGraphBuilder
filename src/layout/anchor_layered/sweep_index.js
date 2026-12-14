@@ -1,6 +1,8 @@
 import { PhaseError } from './protocol.js';
 import { IdMap } from './id_map.js';
 import { addPortSlot } from './port_index.js';
+import { isPrivateExpansion } from './proper_graph.js';
+import { validateProperGraph, validateSweepInput } from './validate_proper.js';
 
 // The two directed adjacency lists share one numbering of nodes and ports.
 // A port's incident segments are filled in input edge order, including all
@@ -17,6 +19,23 @@ function adjacency(from, to, count) {
   return { offset, other };
 }
 
+// P3 validates every submission before reading sides, including the second
+// ordering pass for groups. Only private, immutable expansion records keep
+// the same IDs between validation and adjacency construction.
+export function createOrderIndex(input, observe) {
+  let slots;
+  if (observe === false && isPrivateExpansion(input)) slots = validateSweepInput(input);
+  else validateProperGraph(input);
+  for (const node of input.nodes) for (const port of node.ports) {
+    if (!['WEST', 'EAST'].includes(port.side)) throw new PhaseError('p3', 'unsupported-flat-port-side', [port.id]);
+  }
+  if (!slots) return createSweepIndex(input);
+  const { nodes, edges } = input;
+  const start = new Uint32Array(nodes.length + 1);
+  for (let i = 0; i < nodes.length; i++) start[i + 1] = start[i] + nodes[i].ports.length;
+  return assembleIndex(nodes, edges, slots.byId, start, slots.ports);
+}
+
 // A smaller page width lets differential tests cross the same boundaries
 // without allocating millions of ports. It never changes the ordinal order.
 export function createSweepIndex(graph, portPageSize) {
@@ -28,6 +47,10 @@ export function createSweepIndex(graph, portPageSize) {
     for (const port of nodes[i].ports) ports = addPortSlot(ports, port.id, ports.size, true, portPageSize);
     start[i + 1] = ports.size;
   }
+  return assembleIndex(nodes, edges, byId, start, ports);
+}
+
+function assembleIndex(nodes, edges, byId, start, ports) {
   const owner = new Uint32Array(ports.size);
   for (let i = 0; i < nodes.length; i++) owner.fill(i, start[i], start[i + 1]);
   const source = new Uint32Array(edges.length), target = new Uint32Array(edges.length);

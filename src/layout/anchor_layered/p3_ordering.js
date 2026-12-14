@@ -1,7 +1,7 @@
 import { compareIds, freezeRecord, checkCancelled, PhaseError } from './protocol.js';
 import { validateProperGraph } from './validate_proper.js';
 import { indexedSweepCounter } from './crossing_counter.js';
-import { createSweepIndex, createBarycenters } from './sweep_index.js';
+import { createOrderIndex, createBarycenters } from './sweep_index.js';
 import { resolveOrderConstraints } from './order_constraints.js';
 import {cohereBandIds,cohereLayoutUnits} from './group_sweep.js';
 import { applyOrderChains, orderChainsByLayer, orderChainsAreMonotonic } from './order_chains.js';
@@ -36,11 +36,7 @@ function randomStream(digest, seed) {
 }
 
 export function orderLayers(input, { signal, observe = true, orderingDigest, groupContext, layoutUnits = false } = {}) {
-  validateProperGraph(input);
-  for (const node of input.nodes) for (const port of node.ports) {
-    if (!['WEST', 'EAST'].includes(port.side)) throw new PhaseError('p3', 'unsupported-flat-port-side', [port.id]);
-  }
-  const context = createSweepIndex(input);
+  const context = createOrderIndex(input, observe);
   const { nodes, byId } = context;
   const toIds = layer => layer.map(i => nodes[i].id);
   const toSlots = ids => ids.map(id => byId.get(id));
