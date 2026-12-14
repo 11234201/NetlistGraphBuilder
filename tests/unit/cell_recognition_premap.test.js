@@ -70,6 +70,24 @@ test("RTLIL near matches, incomplete parameters and open inputs cannot establish
   assert.equal(pmux(netlist.replace("32'd2", "32'd3")).operatorInfo.interfaceStatus, "mismatch");
 });
 
+test("standard RTLIL comparison and unary names require exact spelling and parameter evidence", () => {
+  for (const [type, kind, binary] of [["$eq", "eq", true], ["$logic_not", "logic_not"], ["$not", "inv"]]) {
+    const source = `module top(input [1:0] a,b,output y);
+      \\${type} #(.A_WIDTH(2),.A_SIGNED(0),${binary ? ".B_WIDTH(2),.B_SIGNED(0)," : ""}.Y_WIDTH(1))
+        u(.A(a),${binary ? ".B(b)," : ""}.Y(y)); endmodule`;
+    for (const mode of ["bits", "buses"]) {
+      const read = text => selectors(text, mode)[0];
+      const node = read(source);
+      assert.equal(node.gateKind, kind);
+      assert.equal(node.operatorInfo.interfaceStatus, "verified");
+      assert.equal(node.operatorInfo.signed, false);
+      assert.equal(read(source.replace(".A_WIDTH(2)", ".A_WIDTH(3)")).operatorInfo.interfaceStatus, "mismatch");
+      assert.equal(read(source.replace(".A_SIGNED(0),", "")).operatorInfo.interfaceStatus, "unknown");
+      for (const near of [type.toUpperCase(), type + "_extra"]) assert.equal(read(source.replace(type, near)).gateKind, "blackbox");
+    }
+  }
+});
+
 if (process.env.NGB_YOSYS_BINARY) {
   for (const stage of ["proc", "proc; opt"]) {
     test(`unconfigured Yosys ${stage} selectors survive an actual write_verilog round trip`, () => {
@@ -82,8 +100,15 @@ EOF
 ${stage}
 write_verilog -noexpr -noattr
 `;
-      checkSelectors(execFileSync(process.env.NGB_YOSYS_BINARY, ["-q", "-s", "-"],
-        { input, encoding: "utf8", timeout: 10000 }));
+      const text = execFileSync(process.env.NGB_YOSYS_BINARY, ["-q", "-s", "-"],
+        { input, encoding: "utf8", timeout: 10000 });
+      checkSelectors(text);
+      const cells = selectors(text, "buses");
+      for (const type of ["$eq", "$logic_not"]) {
+        const node = cells.find(cell => cell.ref.type === type);
+        assert.equal(node?.gateKind, type.slice(1), type);
+        assert.equal(node.operatorInfo.interfaceStatus, "verified", type);
+      }
     });
   }
 }

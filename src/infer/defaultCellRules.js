@@ -57,7 +57,7 @@ export function operatorCellKind(type, family, source) {
     candidateKind, status: "candidate", interface: "unverified", semanticConfidence: "unknown", matchSource: source });
 }
 
-export function inferCellKind(cellType, context = null, { preserveLegacyKinds = false, namespace = "" } = {}) {
+export function inferCellKind(cellType, context = null, { preserveLegacyKinds = false, namespace = "", allowOperators = true } = {}) {
   const originalType = String(cellType || "");
   const base = { version: preserveLegacyKinds ? 2 : CELL_NAMING_VERSION, originalType, interface: "unverified", semanticConfidence: "unknown" };
   if (originalType.length > 4096) return namingResult({ ...base, status: "budget-exceeded" });
@@ -78,7 +78,10 @@ export function inferCellKind(cellType, context = null, { preserveLegacyKinds = 
     const terminal = operatorSuffix.test(type.slice(end));
     const complete = !preserveLegacyKinds && (start === offset || type[start - 1] === "_") &&
       (type[end] === "_" || terminal);
-    const operatorFamily = complete && (namespace || terminal) ? tokens.get(token) : null;
+    // MUX and PMUX are also ordinary gates. Their pin shape must still be
+    // checked when a user restricts optional operator recognition.
+    const operatorFamily = complete && (namespace || terminal) &&
+      (allowOperators || family === "MUX" || family === "PMUX") ? tokens.get(token) : null;
     const candidateKind = preserveLegacyKinds && EXTENDED_FAMILIES.has(family) ? "blackbox"
       : FAMILY_KINDS[family] || (operatorFamily ? "operator" : "blackbox");
     matches.push({ core, family, start, end, candidateKind, complete, ...(operatorFamily ? { operatorFamily } : {}) });
@@ -88,6 +91,11 @@ export function inferCellKind(cellType, context = null, { preserveLegacyKinds = 
   const first = candidates[0];
   if (candidates.some(match => match.core !== first.core)) {
     return namingResult({ ...base, status: "ambiguous", candidates });
+  }
+  // Filter after ranking so excluding a complete operator cannot resurrect
+  // a weak gate fragment from its wrapper, e.g. OR in WORD_SUB.
+  if ((!allowOperators && !FAMILY_KINDS[first.family]) || (namespace && !first.complete && !preserveLegacyKinds)) {
+    return namingResult({ ...base, status: "unknown" });
   }
   const suffix = type.slice(first.end);
   const indexedFamily = ["AND", "OR", "AOI", "OAI", "AO", "OA"].includes(first.family);
@@ -103,7 +111,9 @@ export function inferCellKind(cellType, context = null, { preserveLegacyKinds = 
 export function validateCellCandidate(candidate, context, operator = null) {
   if (candidate.naming?.status !== "candidate") return candidate;
   const naming = { ...candidate.naming };
-  if (operator?.interfaceStatus === "mismatch") {
+  // There is no scalar substitute for the packed A/Y, B and S width checks.
+  const missingPackedProfile = naming.candidateKind === "pmux" && !operator?.semanticProfileId;
+  if (operator?.interfaceStatus === "mismatch" || missingPackedProfile) {
     naming.status = "interface-mismatch";
     naming.interface = "incompatible";
   } else if (operator?.interfaceStatus === "verified" || operator?.packedInterfaceVerified) {
@@ -116,7 +126,7 @@ export function validateCellCandidate(candidate, context, operator = null) {
         : { profileId: data.length === 2 ? "op-mux-2to1" : "binary-mux", dataInputs: data.length, dataWidth, selectWidth };
       if (operator.family === "MUX") naming.semanticConfidence = "supported-convention";
     }
-  } else if (operator && !["mux", "pmux"].includes(naming.candidateKind)) {
+  } else if (operator && naming.candidateKind !== "mux") {
     naming.interface = "unverified";
   } else {
     naming.interface = verifyInterface(naming, context) ? "compatible" : "incompatible";
@@ -269,12 +279,8 @@ function verifyInterface(naming, { pins = [], pinDirections = {}, netRanges = nu
   // Legacy and general operator descriptions assert no scalar Boolean
   // operation or dependency for these interfaces.
   if (naming.candidateKind === "blackbox" && !COMPOUND_INPUTS[naming.core]) return true;
-  if (["adder", "eq", "logic_not", "operator"].includes(naming.candidateKind)) return true;
-  if (naming.candidateKind === "pmux") {
-    const layout = matchMuxPorts("PMUX", pins.map(pin => ({ name: pin.pin })));
-    return Boolean(layout) && pins.every(pin => pinDirections[pin.pinDisplayName || pin.pin]?.direction ===
-      (pin.pin === layout.output ? "output" : "input"));
-  }
+  if (["adder", "eq", "logic_not"].includes(naming.candidateKind)) return true;
+  if (naming.candidateKind === "operator") return false;
   const names = new Set(), inputs = [], outputs = [];
   for (const pin of pins) {
     const name = pin.pin;

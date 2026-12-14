@@ -155,7 +155,9 @@ Parser 保留完整的结构表达式 AST：reference/selector、literal、unary
 
 完整算子 token 优先、长族名优先；配置支持类型别名、族和 pin-role 映射，不硬编码 `OP_`。候选匹配不应将 `PMUX` 变成 `MUX`，或将 `LOGIC_AND/REDUCE_AND` 变成 `AND`。任意宽泛 token 命中只能作为候选，仍需接口证据。
 
-无配置时，独立的 `MUX`、`PMUX` 或结尾的 `_MUX`、`_PMUX` 也进入接口检查。前缀单词中的片段（如 `WORD_MUX` 中的 `OR`）不参与冲突判定，独立的门名冲突（如 `AND_MUX`）仍保留歧义。普通向量 MUX 按数据端口数、方向与实际位宽验证，名称前缀不证明预映射来源。打包 PMUX 检查 A 与输出等宽、B 宽度为 A 与选择端宽度之积。缺少选择编码或支路顺序证据时显示 `PMUX · unverified`。
+无配置时，各族共用完整功能核心和接口检查。`CORE_AND2`、`WORD_AOI21`、`VENDOR_DFF`、`xxx_MUX2` 与 `LIB_PMUX2X1` 的前缀片段不参与冲突判定。`AND_MUX`、`DFF_PMUX` 与 `SUB_MUX` 保留独立核心之间的冲突。无完整核心时保留有界的连续门名匹配。显式 `namespaces` 按最长字面量匹配，未启用命名空间时，`OP_XYZ` 与普通未知类型相同。精确别名先决定族，再据此推断引脚角色。
+
+普通向量 MUX 按数据端口数、方向与实际位宽验证，支持向量选择或连续编号的独立选择端。包装前缀不证明预映射来源。打包 PMUX 检查 A 与输出等宽、B 宽度为 A 与选择端宽度之积。缺选择编码或支路顺序时显示 `PMUX · unverified`，选择端只有一位也保留 PMUX 身份。独热选择和优先选择分别要求相应证据。
 
 ### 6.2 全族接口与展示策略
 
@@ -181,11 +183,13 @@ Parser 保留完整的结构表达式 AST：reference/selector、literal、unary
 
 样例 01 的 `clocked_on/next_state/clear/Q` 需要明确的时序端口 profile，以识别 DFF 数据/时钟/清除角色；类型名不足以证明所有复位行为。MUX profile 验证 A/B/Y=2、S=1，并保留 `{w12[1],sig}` 的高低位顺序。
 
-Yosys RTLIL 内部类型采用精确 profile（依据安装版本 0.53 的 `techlibs/common/simlib.v`）：当前支持 `$add/$and/$or/$xor/$reduce_xor/$mux/$pmux/$dff/$adff/$adffe`，不匹配任意 `$` 前缀。参数由共享常量环境求值；实际引脚方向、端口集合、连接宽度须与 `A_WIDTH/B_WIDTH/Y_WIDTH` 或 `WIDTH` 一致，signed 标志只接受 0/1。`$adff` 另需时钟与异步复位的极性、复位值证据。缺参数、冲突或超预算保持未验证状态与有界诊断，不合成逐位门。
+Yosys RTLIL 内部类型按安装版本 0.53 的 `techlibs/common/simlib.v` 精确匹配，区分大小写。[接口表](../../src/infer/yosys_operator_profiles.js)按端口和参数布局分组，覆盖常见算术、比较、逻辑、逐位和归约单元，以及 `$buf`、`$mux`、`$pmux`、`$dff`、`$adff` 和 `$adffe`。例如 `case` 生成的 `$eq`、`$logic_not` 和选择器各自校验，`$eq_extra` 不继承 `$eq` 的接口。
+
+共享常量环境求值后，实际引脚方向、端口集合、连接宽度须与声明的 `A_WIDTH/B_WIDTH/Y_WIDTH` 或 `WIDTH` 一致，signed 标志只接受 0/1。`$adff` 另需时钟与异步复位的极性、复位值证据。缺参数和超预算时保留未验证状态，已确认冲突的接口标记为不匹配。诊断有数量上限。
 
 `$pmux` 的 A、Y 宽度为 `WIDTH`，S 宽度为 `S_WIDTH`，B 宽度为 `WIDTH × S_WIDTH`。全零选择取默认输入 A，独热选择的 S[0] 对应 B 最低的 `WIDTH` 位。接口验证与重收敛分析分开，打包 PMUX 仍保留为重收敛边界。
 
-其余已验证的单输出组合类型可参与本层结构重收敛分析，每个源实例仍计一级；这是结构依赖，不证明功能可激活性。寄存器始终切断跨寄存器组合路径，其他未知或未验证内部类型仍为分析边界。模块、用户配置、库及独立 pin override 保持既有优先级。算子规则版本递增，工作区缓存随之失效。
+RTLIL 中仅接口验证通过且已有位依赖模型的 `$and`、`$or`、`$xor`、`$mux`、`$add` 和 `$reduce_xor` 可进入本层结构重收敛分析。每个源实例仍计一级。寄存器、打包选择器和缺少模型的类型保留为分析边界。模块、用户配置、库及独立 pin override 保持既有优先级。算子规则版本递增，工作区缓存随之失效。
 
 对已拆分的 RTLIL 引脚，分析按形式端口的低位到高位对齐已有连接区间。逐位逻辑只连接相应区间，`$mux` 的选择信号作用于所有区间，`$add` 以共享前缀描述低位向高位的进位。无符号扩展和 `$reduce_xor` 产生的恒零高位经显式别名后仍不能成为分叉源。内部区间都映射到原实例，整条总线保持紧凑。缺少可靠的位序证据或含未展开重复项时，该单元成为边界，分析返回 `partial` 和 `compact-display-boundary`。
 

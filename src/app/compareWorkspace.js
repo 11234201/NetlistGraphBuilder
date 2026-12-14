@@ -7,6 +7,7 @@ import { workspaceArtifactReference } from "./workspaceArtifactCache.js";
 import { scopedPresentationPolicy } from "./netlist_presentation_scope.js";
 import { pinHierarchyQuery } from "./pin_hierarchy_workspace.js";
 import { findCompareNode } from "../domains/netlist/compare_objects.js";
+import { netlistRecognitionOptions } from "../domains/netlist/netlist_graph_projection.js";
 
 export function prepareCompareOverview(compare, bridge, { overviewCandidate, focusCandidate, pathCandidate }) {
   const overviewSides = overviewCandidate?.sides || [];
@@ -77,16 +78,13 @@ function sideModuleOptions(options, side, module, workspaceInput) {
     module,
     document: options.sideDocuments?.[side] || options.document,
     moduleLibrary: options.sideModuleLibraries?.[side] || options.moduleLibrary,
-    builtinCellRecognition: options.builtinCellRecognition,
-    preserveLegacyProjection: options.preserveLegacyProjection,
+    ...netlistRecognitionOptions(options),
     graphOverrides: options.graphOverrides?.[side],
     timing: sideValue(options.sideTiming, side, options.timing, options.independentTiming),
     timingDisplayPolicy: options.timingDisplayPolicy,
     timingBadgeChoices: options.timingBadgeChoices?.[side] || options.timingBadgeChoices,
     timingBadgePositions: options.timingBadgePositions?.[side] || options.timingBadgePositions,
     showAliases: options.showAliases,
-    cellConfig: options.cellConfig,
-    cellLibrary: options.cellLibrary,
     occurrenceRootModuleName: options.occurrenceContexts?.[side]?.rootModuleName,
     occurrencePath: options.occurrenceContexts?.[side]?.occurrencePath,
     layoutProvider: options.layoutProvider,

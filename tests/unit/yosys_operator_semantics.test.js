@@ -152,6 +152,27 @@ test("exact RTLIL profiles validate parameters, actual widths and signedness ind
   for (const type of ["$pmux_extra", "$xor_extra", "$custom", "$XOR"]) assert.equal(resolve(type, binaryParameters).applicable, false);
 });
 
+test("exact simlib profiles use the parameter layout of their own arity and reject lookalikes", () => {
+  const groups = [
+    [["sub", "mul", "div", "mod", "xnor", "logic_and", "logic_or", "lt", "le", "eq", "ne", "eqx", "nex", "ge", "gt"],
+      binaryParameters, { A: 8, B: 4, Y: 8 }],
+    [["not", "logic_not", "neg", "pos", "reduce_and", "reduce_or", "reduce_xor", "reduce_xnor", "reduce_bool"],
+      { A_WIDTH: 8, Y_WIDTH: 1, A_SIGNED: 0 }, { A: 8, Y: 1 }],
+    [["buf"], { WIDTH: 8 }, { A: 8, Y: 8 }]
+  ];
+  for (const [names, params, widths] of groups) {
+    for (const name of names) {
+      const type = "$" + name;
+      const info = resolve(type, params, widths);
+      assert.equal(info.family, name.toUpperCase(), type);
+      assert.equal(info.interfaceStatus, "verified", type);
+      assert.equal(resolve(type, params, { ...widths, A: 7 }).interfaceStatus, "mismatch", type);
+      assert.equal(resolve(type, {}, widths).interfaceStatus, "unknown", type);
+      assert.equal(resolve(type + "_extra", params, widths).applicable, false, type);
+    }
+  }
+});
+
 test("RTLIL mux and packed pmux agree with their gate classification and keep distinct select widths", () => {
   for (const mode of ["buses", "bits"]) {
     const full = graph(`module top(input [3:0] a,b, input [11:0] data, input [2:0] s, output [3:0] y,z);

@@ -1,5 +1,5 @@
 import { netlistPathIndex } from "./show_path.js";
-import { buildWorkspaceGraph } from "./netlist_graph_projection.js";
+import { buildWorkspaceGraph, netlistRecognitionOptions } from "./netlist_graph_projection.js";
 import { queryNetlistView } from "./netlist_view_query.js";
 import { projectNetlistBuses, projectNetlistPath } from "./netlist_bus_projection.js";
 import { graphNodeToObjectRef } from "./graph_object_refs.js";
@@ -12,6 +12,7 @@ import { parseVerilog } from "../../parser/verilogParser.js";
 import { buildDesignSearchIndex, searchDesignIndex } from "../../search/designSearch.js";
 import { analyzeHierarchicalCone, buildModuleConnectivityTemplates, projectHierarchicalCone } from "./hierarchy_connectivity.js";
 import { CELL_NAMING_VERSION } from "../../infer/defaultCellRules.js";
+import { OPERATOR_PROFILE_VERSION } from "../../infer/operator_profiles.js";
 
 export const NETLIST_DOMAIN_ID = "netlist";
 export const NETLIST_LEGACY_DIAGRAM_CONTRACT = "netlist-schematic-graph.v1";
@@ -92,9 +93,12 @@ export const netlistFeature = defineDomainFeature({
 
   queryHierarchy(document, root, options = {}) {
     assertNetlistDocument(document);
+    if (options.templates) return analyzeHierarchicalCone(document.model, root, options);
+    // Registry refresh must see the same effective policy as the cache lookup.
+    const recognition = netlistRecognitionOptions(options);
     return analyzeHierarchicalCone(document.model, root, {
-      ...options,
-      templates: options.templates || getConnectivityTemplates(document, options)
+      ...options, ...recognition,
+      templates: getConnectivityTemplates(document, options, recognition)
     });
   },
 
@@ -111,11 +115,8 @@ export const netlistFeature = defineDomainFeature({
     const fullGraph = buildWorkspaceGraph(module, {
       moduleLibrary: document.model.modules,
       graphOverrides: options.graphOverrides,
-      cellConfig: options.cellConfig,
+      ...netlistRecognitionOptions(options),
       connectionMode: options.presentationPolicy?.connectionMode,
-      cellLibrary: options.cellLibrary,
-      builtinCellRecognition: options.builtinCellRecognition,
-      preserveLegacyProjection: options.preserveLegacyProjection,
       timing: options.timing,
       timingDisplayPolicy: options.timingDisplayPolicy,
       timingBadgeChoices: options.timingBadgeChoices,
@@ -207,15 +208,13 @@ export function readNetlistConnectivityTemplates(document, options) {
   return getConnectivityTemplates(document, options);
 }
 
-function getConnectivityTemplates(document, options = {}) {
-  const builtinCellRecognition = options.builtinCellRecognition !== false && options.preserveLegacyProjection !== true;
+function getConnectivityTemplates(document, options = {}, recognition = netlistRecognitionOptions(options)) {
+  const identity = { ...recognition, graphOverrides: options.graphOverrides, forceDetailedSignals: options.forceDetailedSignals,
+    cellNamingVersion: CELL_NAMING_VERSION, operatorProfileVersion: OPERATOR_PROFILE_VERSION };
   const cached = connectivityTemplateCache.get(document);
-  if (cached && cached.cellLibrary === options.cellLibrary && cached.cellConfig === options.cellConfig &&
-      cached.graphOverrides === options.graphOverrides && cached.builtinCellRecognition === builtinCellRecognition &&
-      cached.cellNamingVersion === CELL_NAMING_VERSION) return cached.templates;
-  const templates = buildModuleConnectivityTemplates(document.model, { ...options, builtinCellRecognition });
-  connectivityTemplateCache.set(document, { templates, cellLibrary: options.cellLibrary,
-    cellConfig: options.cellConfig, graphOverrides: options.graphOverrides, builtinCellRecognition, cellNamingVersion: CELL_NAMING_VERSION });
+  if (cached && Object.keys(identity).every(key => Object.is(cached[key], identity[key]))) return cached.templates;
+  const templates = buildModuleConnectivityTemplates(document.model, { ...options, ...recognition });
+  connectivityTemplateCache.set(document, { ...identity, templates });
   return templates;
 }
 

@@ -5,6 +5,7 @@ import { netlistPathIndex } from "../domains/netlist/show_path.js";
 import { findGraphNodeById } from "../domains/netlist/graph_object_refs.js";
 import { buildModuleHierarchy } from "../domains/netlist/module_hierarchy.js";
 import { readNetlistConnectivityTemplates } from "../domains/netlist/netlist_feature.js";
+import { netlistRecognitionOptions } from "../domains/netlist/netlist_graph_projection.js";
 
 const ENDPOINT = "hierarchy-endpoint";
 
@@ -146,8 +147,7 @@ export async function buildCrossHierarchyPathQuery(fullGraph, options) {
   const unitId = options.module.name;
   const scope = { documentId, unitId, rootModuleName: options.occurrenceRootModuleName, occurrencePath: options.occurrencePath || [] };
   const query = readCrossHierarchyPathQuery(fullGraph, options.showPath, scope);
-  const connectivity = { cellConfig: options.cellConfig, cellLibrary: options.cellLibrary, graphOverrides: options.graphOverrides,
-    builtinCellRecognition: options.builtinCellRecognition, preserveLegacyProjection: options.preserveLegacyProjection };
+  const connectivity = { ...netlistRecognitionOptions(options), graphOverrides: options.graphOverrides };
   const result = await queryCrossHierarchyPath(options.document?.model || { modules: options.moduleLibrary }, {
     ...query, ...connectivity, signal: options.signal,
     readTemplates: options.document ? () => readNetlistConnectivityTemplates(options.document, connectivity) : undefined

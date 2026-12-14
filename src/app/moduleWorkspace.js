@@ -1,4 +1,4 @@
-import { buildWorkspaceGraph } from "../domains/netlist/netlist_graph_projection.js";
+import { buildWorkspaceGraph, netlistRecognitionOptions } from "../domains/netlist/netlist_graph_projection.js";
 import { queryNetlistView } from "../domains/netlist/netlist_view_query.js";
 import { runViewPipeline } from "../application/view_pipeline.js";
 import { measureDiagramGraph } from "../diagram/measure_graph.js";
@@ -95,8 +95,6 @@ export function buildModuleWorkspace(options) {
     module,
     moduleLibrary = [],
     graphOverrides = null,
-    cellConfig = null,
-    cellLibrary = null,
     timing = null,
     timingDisplayPolicy = null,
     timingBadgeChoices = {},
@@ -135,11 +133,8 @@ export function buildModuleWorkspace(options) {
     providerSource: options.providerSource,
     moduleLibrary,
     graphOverrides,
-    cellConfig,
-    cellLibrary,
+    ...netlistRecognitionOptions(options),
     connectionMode: presentationPolicy?.connectionMode,
-    builtinCellRecognition: options.builtinCellRecognition,
-    preserveLegacyProjection,
     layoutProvider,
     timing,
     timingDisplayPolicy,
@@ -300,8 +295,6 @@ export function buildModuleFullGraph(options = {}) {
     module,
     moduleLibrary = [],
     graphOverrides = null,
-    cellConfig = null,
-    cellLibrary = null,
     timing = null,
     timingDisplayPolicy = null,
     timingBadgeChoices = {},
@@ -313,17 +306,20 @@ export function buildModuleFullGraph(options = {}) {
     artifactCache = null,
     artifactIdentity = null
   } = options;
-  const builtinCellRecognition = options.builtinCellRecognition !== false &&
-    options.preserveLegacyProjection !== true;
+  const recognition = netlistRecognitionOptions(options);
+  const { cellConfig = null, cellLibrary, operatorProfiles } = recognition;
   const currentProviderRevision = options.providerSource?.availableRevision ?? currentProviderWorkspaceRevision(module);
   const identity = artifactIdentity && {
     ...artifactIdentity,
     stage: "full-graph",
     moduleName: module?.name || null,
     graphOverrides,
-    cellConfig,
+    // Key only the effective profile, including when a request overrides the
+    // profile in Cell Config. Keep the immutable library out of serialization.
+    cellConfig: operatorProfiles ? { ...cellConfig, operatorProfiles } : cellConfig,
     cellLibrary: workspaceArtifactReference(cellLibrary),
-    builtinCellRecognition,
+    builtinCellRecognition: recognition.builtinCellRecognition,
+    maximumMaterializedBits: recognition.maximumMaterializedBits,
     cellNamingVersion: CELL_NAMING_VERSION,
     expressionSemanticsVersion: EXPRESSION_SEMANTICS_VERSION,
     expressionGraphVersion: EXPRESSION_GRAPH_VERSION,
@@ -346,10 +342,7 @@ export function buildModuleFullGraph(options = {}) {
   const graph = buildWorkspaceGraph(module, {
     moduleLibrary,
     graphOverrides,
-    cellConfig,
-    cellLibrary,
-    builtinCellRecognition,
-    preserveLegacyProjection: options.preserveLegacyProjection === true,
+    ...recognition,
     connectionMode: options.preserveLegacyProjection ? undefined : options.connectionMode,
     timing,
     currentProviderRevision,

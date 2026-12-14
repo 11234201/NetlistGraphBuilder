@@ -161,9 +161,11 @@ function classifyOperator(cell, kind, directions, selection, profiles, operatorI
   const { pins, parameters } = operatorInputs(kind, directions, exact);
   // Scalar conventions support extra pins, optional outputs and alternative
   // spellings which are outside the vector operator templates.
-  if (!exact && scalarGateKinds.has(kind.kind) && pins.length <= OPERATOR_PROFILE_LIMITS.pins &&
-      !pins.some(pin => pin.actualWidth > 1)) return null;
   const properties = own(profiles?.properties, cell.type);
+  const sequentialPorts = family === "DFF" && pins.some(pin => pin.name === "clocked_on") &&
+    pins.some(pin => pin.name === "next_state");
+  if (!exact && !properties && !sequentialPorts && scalarGateKinds.has(kind.kind) &&
+      pins.length <= OPERATOR_PROFILE_LIMITS.pins && !pins.some(pin => pin.actualWidth > 1)) return null;
   const input = { cellType: cell.type, instance: cell.instance, span: cell.span, pins, parameters, properties };
   const result = declaredMux ? resolveOperatorProfile(input, gateMuxProfile(cell, kind, pins))
     : resolveOperatorProfile(input, profiles, selection);

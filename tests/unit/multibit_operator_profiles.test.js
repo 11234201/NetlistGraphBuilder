@@ -204,15 +204,53 @@ test("vector sequential data roles are separate from clock/enable/reset evidence
   assert.equal(port(latch, "EN").role, "enable");
 });
 
-test("literal namespace matching and exact aliases do not claim existing library or module semantics", () => {
-  for (const family of SUPPORTED_OPERATOR_FAMILIES) {
-    for (const prefix of ["", "OP_", "LIB_", "WORD_", "VENDOR_", "P98317_"]) {
-      const type = prefix + family + "_X1";
-      const result = resolveOperatorProfile({ cellType: type, pins: makePins({ A: 8, B: 8, Y: 8 }) });
-      assert.equal(result.family, family, type);
-      assert.equal(type.slice(result.match.start, result.match.end), family, type);
+test("every supported operator keeps its ports, profile and failure reasons across wrappers", () => {
+  const cases = [
+    ["ADD SUB MUL DIV MOD POW AND OR XOR XNOR SHL SHR SSHL SSHR", { A: 8, B: 3, Y: 8 }],
+    ["LT LE GT GE EQ NE EQX NEX LOGIC_AND LOGIC_OR", { A: 8, B: 3, Y: 1 }],
+    ["NEG POS NOT BUF", { A: 8, Y: 8 }],
+    ["LOGIC_NOT REDUCE_AND REDUCE_OR REDUCE_XOR REDUCE_XNOR REDUCE_NAND REDUCE_NOR REDUCE_BOOL", { A: 8, Y: 1 }],
+    ["MUX SELECTOR", { A: 8, B: 8, S: 1, Y: 8 }, { selectEncoding: evidence("binary") }],
+    ["PMUX", { A: 8, B: 16, S: 2, Y: 8 }, pmuxProperties],
+    ["ADDC TADD", { A: 8, B: 8, C: 8, Y: 8 }],
+    ["TRIBUF", { A: 8, EN: 1, Y: 8 }, { enablePolarity: evidence("active-high") }],
+    ["SLICE", { A: 8, Y: 4 }, { slice: evidence({ offset: 2, origin: "lsb" }) }],
+    ["FA", { A: 1, B: 1, CI: 1, S: 1, CO: 1 }, {}, ["S", "CO"]],
+    ["HA", { A: 1, B: 1, S: 1, CO: 1 }, {}, ["S", "CO"]],
+    ["DFF", { D: 8, CLK: 1, Q: 8 }, { clockEdge: evidence("rising") }, ["Q"]],
+    ["LATCH", { D: 8, EN: 1, Q: 8 }, { enablePolarity: evidence("active-high") }, ["Q"]]
+  ];
+  assert.deepEqual(cases.flatMap(([names]) => names.split(" ")).sort(), [...SUPPORTED_OPERATOR_FAMILIES].sort());
+  for (const [names, widths, properties, outputs] of cases) {
+    for (const family of names.split(" ")) {
+      const good = makePins(widths, outputs);
+      const bad = good.map((pin, index) => index ? pin : { ...pin, direction: "output" });
+      // These families have no universal port convention. Supply only the
+      // interface so the matcher must still find the family in the name.
+      const profile = ["ADDC", "TADD", "SELECTOR"].includes(family) ? {
+        id: "fixture." + family, source: "fixture", family,
+        ports: good.map(({ name, direction }) => ({ name, direction,
+          role: name === "Y" ? "result" : name === "S" ? "select" : "data" }))
+      } : undefined;
+      for (const [pins, expected] of [[good, "verified"], [bad, "mismatch"]]) {
+        let baseline;
+        for (const prefix of ["", "OP_", "xxx_", "RTL_", "LIB_", "CORE_", "WORD_", "VENDOR_", "P" + family.length * 8017 + "_"]) {
+          const type = prefix + family + "_X1";
+          const result = resolveOperatorProfile({ cellType: type, pins, properties }, { profile });
+          assert.equal(result.family, family, type);
+          assert.equal(result.interfaceStatus, expected, type);
+          assert.equal(type.slice(result.match.start, result.match.end), family, type);
+          const facts = [result.match.source, result.provenance, result.semanticProfileId, result.ports,
+            result.diagnostics.map(({ code, reason, pin }) => [code, reason, pin])];
+          baseline ??= facts;
+          assert.deepEqual(facts, baseline, type);
+        }
+      }
     }
   }
+});
+
+test("literal namespace matching and exact aliases do not claim existing library or module semantics", () => {
   assert.equal(resolveOperatorProfile({ cellType: "LIB_ADD_X1", pins: [] }, { namespaces: [] }).applicable, false);
   const unit = resolveOperatorProfile({ cellType: "UNIT_LOGIC_AND_CELL", pins: makePins({ A: 8, B: 3, Y: 1 }) }, { namespaces: ["UNIT_"] });
   assert.equal(unit.family, "LOGIC_AND");
@@ -254,6 +292,24 @@ test("unknown and malformed interfaces retain source names, original directions 
   assert.equal(port(overridden, "A").expectedRole, "data");
   assert.ok(has(overridden, "vector-interface-mismatch", "pin-role-conflict"));
   assert.equal(resolve("ADD", { A: 8, Y: 8 }).interfaceStatus, "mismatch");
+});
+
+test("the configured operator limits include the last allowed type, alias and pin", () => {
+  const limits = OPERATOR_PROFILE_LIMITS;
+  const pins = makePins({ A: 8, B: 8, Y: 8 });
+  const type = "x".repeat(limits.typeLength - 4) + "_ADD";
+  assert.equal(resolveOperatorProfile({ cellType: type, pins }).interfaceStatus, "verified");
+  assert.ok(has(resolveOperatorProfile({ cellType: "x" + type, pins }), "operator-profile-budget"));
+  const aliases = Array.from({ length: limits.aliases }, (_, index) => ({ type: "T" + index, family: "ADD" }));
+  const input = { cellType: aliases.at(-1).type, pins };
+  assert.equal(resolveOperatorProfile(input, { aliases }).interfaceStatus, "verified");
+  aliases.push({ type: "extra", family: "ADD" });
+  assert.ok(has(resolveOperatorProfile(input, { aliases }), "operator-profile-invalid"));
+  const atLimit = Array.from({ length: limits.pins }, (_, index) => ({ name: "P" + index, direction: "input" }));
+  const result = resolve("ADD", {}, { pins: atLimit });
+  assert.equal(result.ports.length, limits.pins);
+  assert.equal(result.diagnostics.length, limits.diagnostics);
+  assert.equal(result.interfaceStatus, "mismatch");
 });
 
 test("width and profile boundaries return bounded diagnostics without coercion or source mutation", () => {

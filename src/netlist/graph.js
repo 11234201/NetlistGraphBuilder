@@ -68,7 +68,8 @@ export function buildSchematicGraph(module, options = {}) {
       resolveRange: () => ({ status: "unknown", range: null })
     };
   }
-  const resolverOptions = { parameterEnvironment, connectionMode: options.connectionMode, useLogicalConstants: operatorProfiles?.logicalConstants === true };
+  const resolverOptions = { parameterEnvironment, connectionMode: options.connectionMode,
+    maximumMaterializedBits: options.maximumMaterializedBits, useLogicalConstants: operatorProfiles?.logicalConstants === true };
   let resolver = createModuleConnectionResolver(module, resolverOptions);
   const alwaysLowered = lowerAlwaysBlocks(module, { resolver });
   if (alwaysLowered) {

@@ -27,6 +27,8 @@ function classify(type, pins = selector, options = {}, width = 4) {
 }
 
 test("generic gate cores preserve their original intervals and independent conflicts", () => {
+  assert.equal(inferCellKind("AND_".repeat(31) + "AND").kind, "and");
+  assert.equal(inferCellKind("AND_".repeat(32) + "AND").naming.status, "budget-exceeded");
   for (const [core, kind] of [["AND2", "and"], ["AOI21", "aoi"], ["DFF", "dff"], ["MUX2", "mux"]]) {
     for (const prefix of ["", "xxx_", "LIB_", "RTL_", "P8197_", "OP_", "CORE_", "WORD_", "VENDOR_"]) {
       const type = prefix + core;
@@ -37,6 +39,41 @@ test("generic gate cores preserve their original intervals and independent confl
   }
   for (const type of ["AND2_INV", "prefixAND2_INVtail", "NAND2NOR2", "ADFFR_PN_MUX2", "AND2AND3", "AND_MUX", "DFF_PMUX", "OP_ADD_MUX", "OP_SUB_MUX"]) {
     assert.equal(inferCellKind(type).naming.status, "ambiguous", type);
+  }
+});
+
+test("scalar gate families accept the same pins and reject the same missing inputs after a prefix change", () => {
+  const cases = [
+    ...["AND", "NAND", "OR", "NOR", "XOR", "XNOR"].map(family => [family + "2", family.toLowerCase(), binary]),
+    ...["AO", "OA", "AOI", "OAI"].map(family => [family + "21", family.toLowerCase(), ".A(a),.B(b),.C(s),.Y(y)"]),
+    ["INV", "inv", ".A(a),.Y(y)"], ["BUF", "buf", ".A(a),.Y(y)"],
+    ["ADFFR_PN", "dff", ".D(a),.CLK(s),.Q(y)"], ["DFF", "dff", ".D(a),.CLK(s),.Q(y)"],
+    ["FA", "fa", ".A(a),.B(b),.CI(s),.S(y)"], ["HA", "ha", ".A(a),.B(b),.S(y)"],
+    ["MUX2", "mux", selector], ["PMUX", "pmux", selector]
+  ];
+  for (const [core, kind, pins] of cases) {
+    const expected = classify(core, pins, {}, 1);
+    assert.equal(expected.kind, kind, core);
+    const missing = pins.slice(pins.indexOf(",") + 1);
+    const rejected = classify(core, missing, {}, 1);
+    assert.equal(rejected.kind, "blackbox", core);
+    for (const prefix of ["xxx_", "LIB_", "RTL_", "CORE_", "WORD_", "VENDOR_", "OP_", "P" + core.length * 803 + "_"]) {
+      assert.deepEqual(classify(prefix + core, pins, {}, 1), expected, prefix + core);
+      assert.deepEqual(classify(prefix + core, missing, {}, 1), rejected, prefix + core);
+    }
+  }
+});
+
+test("one-bit sequential operator ports keep their roles without inferring polarity from the name", () => {
+  for (const prefix of ["", "OP_", "CORE_", "WORD_"]) {
+    const [module] = parseVerilog(`module top(input d,clk,rst,output q);
+      ${prefix}ADFFR_PN_GATE u(.clocked_on(clk),.next_state(d),.clear(rst),.Q(q)); endmodule`).modules;
+    const node = buildSchematicGraph(module).nodes.find(n => n.ref?.instance === "u");
+    const leaf = createModuleConnectivityTemplate(module).cellByInstance.get("u");
+    assert.deepEqual(leaf.operatorInfo, node.operatorInfo);
+    assert.deepEqual([node.gateKind, node.operatorInfo.family, node.operatorInfo.interfaceStatus], ["dff", "DFF", "unknown"]);
+    assert.equal(node.pinDirections.clear.role, "reset");
+    assert.equal(node.operatorInfo.properties.resetPolarity, undefined);
   }
 });
 
@@ -65,6 +102,37 @@ test("identical bitwise interfaces reach validation for any wrapper", () => {
     const result = classify("OP_" + family, binary);
     assert.deepEqual([result.kind, result.family, result.status], [family.toLowerCase(), family, "verified"]);
     assert.deepEqual(classify("xxx_" + family, binary), result);
+  }
+});
+
+test("an explicit operator scope limits pure operators but leaves ordinary gates and aliases available", () => {
+  for (const namespaces of [[], ["UNIT_"]]) {
+    const operatorProfiles = { namespaces, aliases: [{ type: "PICK", family: "SUB" }] };
+    for (const options of [{ operatorProfiles }, { cellConfig: { cells: {}, operatorProfiles } }]) {
+      for (const type of ["LIB_SUB", "CORE_LT", "WORD_SUB"]) {
+        for (const pins of [binary, ".WRONG(a),.Y(y)"]) {
+          const result = classify(type, pins, options, 1);
+          assert.deepEqual([result.kind, result.family], ["blackbox", undefined], type);
+        }
+      }
+      if (namespaces.length) {
+        const unlisted = classify("UNIT_BRAND", binary, options, 1);
+        assert.equal(unlisted.kind, "blackbox");
+        assert.ok(unlisted.codes.includes("operator-family-unknown"));
+      }
+      assert.equal(classify("LIB_AND2", binary, options, 1).kind, "and");
+      assert.equal(classify("LIB_MUX", selector, options).status, "verified");
+      assert.equal(classify("PICK", binary, options).status, "verified");
+      assert.equal(classify("UNIT_SUB", binary, options).family, namespaces.length ? "SUB" : undefined);
+    }
+  }
+});
+
+test("an unknown tail cannot establish the shape of a packed PMUX", () => {
+  for (const prefix of ["CORE_", "OP_", ""]) {
+    const invalid = classify(prefix + "PMUX_EXTRA", selector.replace("S(s)", "S(a[1:0])"));
+    assert.equal(invalid.kind, "blackbox");
+    assert.ok(invalid.codes.includes("naming-interface-mismatch"));
   }
 });
 

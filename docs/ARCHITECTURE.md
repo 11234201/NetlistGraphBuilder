@@ -128,7 +128,11 @@ PinConnection
 
 已验证库的精确类型、接口和逐输出依赖由 `src/infer/builtin_cells.js` 与生成的 `builtin_cell_catalog_data.js` 提供；未命中目录时由既有 `defaultCellRules.js` 统一执行门核心兜底，支持任意前后缀，包括无分隔符的中间核心。较长复合核心优先，不同门核心冲突或接口不相容时保守返回 blackbox。AO/OA/AOI/OAI、FA/HA 使用独立 gate kind，ADD、EQ、LOGIC_NOT 保留描述类别而不冒充基础门。结果携带原始类型、命中位置、接口证据及语义可信度；显示核心是派生字段，不改变 canonical 身份。内置查询在不改写生成目录的前提下派生明确类型，保留原始接口、来源和逐输出依赖；已知复杂、多输出、常量、锁存器、时钟门、三态、物理及宏单元不再复用 blackbox 类型。目录只含最小事实，不携带原始函数、时序或功耗表；来源、去重和冲突记录见 [库盘点](research/cell_library_inventory.md)。用户自定义单元配置由 `src/infer/cellConfig.js` 管理并支持 JSON 导入导出。
 
-`operator_profiles.js` 根据显式命名范围、接口证据和可配置 profile 提供算子族、引脚角色及验证状态。精确 GTECH 类型或上游 profile 认证来源，模块定义、用户单元定义、Liberty 和内置库优先。普通 MUX 即使具备与预映射 MUX 相同的端口，也保留门级来源。`expression_semantics.js` 对同一语法树分析 self、evaluation、connection 三种位宽及转换。图构建和层次模板共享 `expression_graph.js` 的降解，仅真正运算产生逻辑节点，cast、resize 和接线保留结构映射。工作区缓存纳入算子规则和表达式语义版本。
+`cell_semantics.js` 按模块、显式单元配置、Liberty、适用的内置库、精确算子定义和通用命名的顺序选择实例候选。普通图与层次模板经 `graph_operator_profiles.js` 提供实参及参数环境。表达式降解前仅查询有效方向，降解后一次生成门类、端口角色、验证状态及诊断。`operator_profiles.js` 使用共享候选验证各族接口。只在显式配置时匹配命名空间，普通包装前缀不证明上游来源。已验证的 GTECH、RTLIL 或上游约定保留精确来源，普通 MUX 保留门级来源。
+
+`cell_dependency_model.js` 依据已解析接口在展示覆盖前确定依赖模型。跨层路径按输出及位区间核对依赖。重收敛仅使用有证据的标量组合门或受支持的 RTLIL 模型。仅凭命名片段、未验证接口和打包 PMUX 不产生重收敛许可。Inspector 与 Compare 读取原始分类，Debug 外形改动不改变分析结果。
+
+`expression_semantics.js` 对同一语法树分析 self、evaluation、connection 三种位宽及转换。图构建和层次模板共享 `expression_graph.js` 的降解，仅真正运算产生逻辑节点，cast、resize 和接线保留结构映射。全图和层次模板缓存区分门名与算子规则版本、生效配置、库、方向覆盖、位展开上限和兼容模式。参数化实例在对应 occurrence 下求值。
 
 `yosys_operator_profiles.js` 提供列举的 RTLIL 精确接口；参数求值留在 Netlist 常量环境，推断只校验纯数据事实。显示接口验证与 `analysisSemantics` 分开：已验证单输出组合子集进入本层重收敛图，顺序单元和未验证接口保持边界；不通过未知类型名称猜测内部依赖。
 

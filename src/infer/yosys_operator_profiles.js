@@ -2,13 +2,19 @@
 // Unlisted RTLIL names do not inherit generic operator conventions.
 const source = "yosys-rtlil-simlib";
 const port = (name, role, direction = "input") => ({ name, role, direction });
-const binary = ["add", "and", "or", "xor"];
+const binary = ["add", "sub", "mul", "div", "mod", "and", "or", "xor", "xnor", "logic_and", "logic_or",
+  "lt", "le", "eq", "ne", "eqx", "nex", "ge", "gt"];
 const definitions = new Map(binary.map(name => [`$${name}`, {
   family: name.toUpperCase(), ports: [port("A", "data"), port("B", "data"), port("Y", "result", "output")],
   widths: { A: "A_WIDTH", B: "B_WIDTH", Y: "Y_WIDTH" }, signed: ["A_SIGNED", "B_SIGNED"], combinational: true
 }]));
-definitions.set("$reduce_xor", { family: "REDUCE_XOR", ports: [port("A", "data"), port("Y", "result", "output")],
-  widths: { A: "A_WIDTH", Y: "Y_WIDTH" }, signed: ["A_SIGNED"], combinational: true });
+const unary = ["not", "logic_not", "neg", "pos", "reduce_and", "reduce_or", "reduce_xor", "reduce_xnor", "reduce_bool"];
+for (const name of unary) {
+  definitions.set("$" + name, { family: name.toUpperCase(), ports: [port("A", "data"), port("Y", "result", "output")],
+    widths: { A: "A_WIDTH", Y: "Y_WIDTH" }, signed: ["A_SIGNED"], combinational: true });
+}
+definitions.set("$buf", { family: "BUF", ports: [port("A", "data"), port("Y", "result", "output")],
+  widths: { A: "WIDTH", Y: "WIDTH" }, combinational: true });
 definitions.set("$mux", { family: "MUX", ports: [port("A", "data"), port("B", "data"), port("S", "select"), port("Y", "result", "output")],
   widths: { A: "WIDTH", B: "WIDTH", Y: "WIDTH" }, combinational: true });
 // A packed parallel selector cannot use the ordinary two-input MUX lane

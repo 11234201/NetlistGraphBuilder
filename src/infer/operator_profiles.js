@@ -64,10 +64,11 @@ export function getExactOperatorType(cellType, options) {
 export function selectCellCandidate(type, options = {}, preserveLegacyKinds = false) {
   const exact = getExactOperatorType(type, options);
   const namespace = operatorNamespace(type, options?.namespaces);
+  const allowOperators = options?.namespaces === undefined || Boolean(namespace);
   const candidate = exact?.ambiguous || (exact?.family && !families.has(exact.family))
     ? { kind: "blackbox", source: "unknown" }
     : exact?.family && !preserveLegacyKinds ? operatorCellKind(type, exact.family, exact.source)
-      : inferCellKind(type, null, { preserveLegacyKinds, namespace });
+      : inferCellKind(type, null, { preserveLegacyKinds, namespace, allowOperators });
   const family = exact?.family || candidate.naming?.operatorFamily;
   const ports = family && validProfile(exact?.profile, family) ? exact.profile.ports : [];
   return { candidate, exact, namespace, ports };
@@ -147,7 +148,6 @@ export function resolveOperatorProfile(input, options = {}, selection = null) {
   }
   const { candidate, exact: exactType, namespace: prefix } = selection || selectCellCandidate(originalType, options);
   const naming = candidate.naming || {};
-  const eligible = options.namespaces === undefined || prefix || ["MUX", "PMUX"].includes(naming.operatorFamily);
   let family = null, match = null;
   const explicitProfile = options.profile ?? exactType?.profile;
   if (exactType?.ambiguous || exactType?.family) {
@@ -156,11 +156,11 @@ export function resolveOperatorProfile(input, options = {}, selection = null) {
       family = exactType.family;
       match = { source: exactType.source, token: originalType, start: 0, end: originalType.length };
     }
-  } else if (eligible && naming.operatorFamily) {
+  } else if (naming.operatorFamily) {
     family = naming.operatorFamily;
     match = { source: prefix ? "namespace" : "naming", ...(prefix ? { namespace: prefix } : {}),
       token: originalType.slice(naming.start, naming.end), start: naming.start, end: naming.end };
-  } else if (eligible && naming.status === "ambiguous") {
+  } else if (naming.status === "ambiguous" && (options.namespaces === undefined || prefix)) {
     report("operator-family-ambiguous", "multiple-family-tokens");
   } else if (prefix || exactType) {
     report("operator-family-unknown", exactType ? "profile-family-required" : "unknown-operator-family");

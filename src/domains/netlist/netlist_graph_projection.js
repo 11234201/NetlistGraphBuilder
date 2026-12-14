@@ -15,16 +15,28 @@ import { createHierarchyOverview, hierarchyOverviewSubmoduleCount } from "./hier
 import { mergeProviderGraphOverrides } from "./provider_ir_adapter.js";
 import { deriveTimingDataset } from "../../timing/timing_freshness.js";
 
+// Keep request-level profiles and the bit budget together across full graphs,
+// hierarchy templates and Compare. The inference layer owns profile precedence.
+export function netlistRecognitionOptions(options) {
+  const preserveLegacyProjection = options.preserveLegacyProjection === true;
+  return {
+    cellConfig: options.cellConfig,
+    cellLibrary: options.cellLibrary,
+    operatorProfiles: options.operatorProfiles ?? undefined,
+    maximumMaterializedBits: options.maximumMaterializedBits,
+    builtinCellRecognition: options.builtinCellRecognition !== false && !preserveLegacyProjection,
+    preserveLegacyProjection
+  };
+}
+
 export function buildWorkspaceGraph(module, options = {}) {
   const graph = buildSchematicGraph(module, {
     overrides: mergeProviderGraphOverrides(module, options.graphOverrides),
     moduleLibrary: options.moduleLibrary || [],
-    cellLibrary: options.cellLibrary,
-    cellConfig: options.cellConfig,
+    ...netlistRecognitionOptions(options),
     connectionMode: options.preserveLegacyProjection ? undefined : options.connectionMode,
     occurrenceRootModuleName: options.occurrenceRootModuleName || null,
-    occurrencePath: options.occurrencePath || null,
-    builtinCellRecognition: options.builtinCellRecognition !== false && options.preserveLegacyProjection !== true
+    occurrencePath: options.occurrencePath || null
   });
   const timing = options.timing?.providerBinding && options.timing.allowCriticalHighlight !== false
     ? deriveTimingDataset(options.timing, { ...module.providerBinding,
