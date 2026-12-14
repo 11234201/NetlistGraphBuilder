@@ -8,7 +8,7 @@ const recognitionCodes = new Set([
 ]);
 const connectionCodes = new Set([
   "vector-width-limit", "vector-range-invalid", "connection-width-mismatch",
-  "net-multiple-drivers", "net-unresolved-driver", "net-interval-multiple-drivers",
+  "net-multiple-drivers", "net-unresolved-driver", "net-interval-multiple-drivers", "alias-cycle",
   "connection-assignment-unresolved", "connection-interval-incomplete", "interval.record-limit",
   "parameter-occurrence-unresolved", "invalid-output-connection", "unsupported-declaration"
 ]);
@@ -40,8 +40,10 @@ export function createCellRecognitionReporter() {
       code: "netlist.connections-partial",
       message: `${connectionDiagnostics.length} connection warning(s)`,
       outcome: "graph retained with partial connections",
-      sample: ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin }) =>
-        ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin })
+      sample: ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin,
+        cycleCount, cycleNodes }) =>
+        ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin,
+          ...(cycleCount && { cycleCount, cycleNodes }) })
     });
     const projectionDiagnostics = (displayGraph?.diagnostics || []).filter(item => item.operation === "netlist.bus-projection");
     report("netlist.bus-projection", projectionDiagnostics, {

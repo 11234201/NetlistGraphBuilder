@@ -266,7 +266,10 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
       if (result) {
         saved = undefined; sync(true);
         const path = current?.path;
+        const cycleOnly = path?.reasons?.length === 1 &&
+          ["combinational-cycle", "structural-cycle"].includes(path.reasons[0]);
         message.textContent = path?.status === "no-path" ? "No path between these endpoints."
+          : cycleOnly ? "Partial path: feedback detected. See Path information."
           : pathDrawingLimitedOnly(path) ? "Partial path: drawing limit reached. See Path information." : path?.boundaryDiagnosticCount
           ? "Partial path: unresolved logic boundaries. See Path information." : "Query applied.";
         const cross = candidate?.acrossHierarchy;

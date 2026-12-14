@@ -54,9 +54,20 @@ node tests/e2e/workbench_activity_e2e.mjs
 - Netlist 当前层或跨层 Show Path 的端点、时序引用或距离异常时，检查 `show_path_lookup.js` 选择的来源和查询范围。小型单模块查询可直接执行。较大查询由 `show_path_worker.js` 按序处理。计算结果跨 Worker 返回后需要恢复 `path.fromStart` 查询能力。Apply、面板取消和活动条使用同一请求。切侧使旧请求失效，计算期间编辑的草稿应在上次查询提交后保留。
 - ELK 入口在 `src/platform/elk_runtime.js`。支持 Worker 时每次布局使用独立的 `elk_worker.js`。默认 30 秒的加载超时只约束进入 `layout.elk` 前的启动阶段。检查 `ELK_RUNTIME_LOAD_FAILED`、`ELK_RUNTIME_LOAD_TIMEOUT` 或 `ELK_RUNTIME_EXECUTION_FAILED` 及原始 cause。AnchorLayered 布局失败最多尝试一次 ELK，检查 `layout.provider-failed` 中的 `outcome=fallback` 和 `fallbackProvider`。显式 ELK 失败或中止时结束。Scene 或挂载失败走渲染错误路径。
 - Worker 的请求匹配、终止与异常恢复查 `src/foundation/worker_request.js` 和 `worker_error.js`。跨线程异常使用有界快照，核对原 `name`、`message`、`stack`、`cause`、`code` 及可用的行列和诊断。实际操作边界用 `details.error` 记录一次，不能将已取消任务的迟到异常记到当前视图。
+- Whole 在 Scene 编译后报 `DedicatedWorkerGlobalScope.postMessage` 的 `DataCloneError` 时，先核对 `workspaceReplyPlan` 估算的边、线段和成员 ID 规模。高扇出分支可能重复携带同一组长 ID。大结果直接分批，小结果整包克隆失败后也走分批。分批发送失败时在 Log 详情和 JSONL 查看 `error.diagnostic` 的 `worker.reply`、`chunkIndex` 和可用的 `initialError`。检查回传顺序、取消后释放及旧画布保留，避免把传输失败当成布局失败。
+- Whole 已显示，Debug Adjust 或实时 Timing 出现 `Worker.postMessage` 失败时，查反向的 `worker.request` 与 `chunkIndex`。只有完整接收已布线图后才能开始重投影。取消须释放半包并保留上次提交的视图。
+- 有反馈时先按[环路复现与诊断记录](reports/netlist_cycle_review_2026_12.md)区分 Q→D、组合逻辑、纯 assign 环和逐位移位。Bus 单独报冲突时核对 `netlist_bus_projection.js` 对重复扇出的判定。沿 `aliasNormalizer.js`、`graphCone.js`、`cross_hierarchy_path.js` 和 `reconvergence_analysis.js` 分别查别名、逻辑锥、跨层路径和重收敛。检查环外支路和老存档根是否保留。
 
 ```sh
 node --test tests/unit/workspace_compute_worker.test.js tests/unit/elk_worker.test.js tests/unit/show_path_worker.test.js tests/unit/show_path_reporting.test.js tests/unit/adjusted_canvas.test.js
+node --test tests/unit/worker_reply_chunks.test.js tests/unit/netlist_scene_transfer.test.js
+node tests/e2e/workspace_response_transfer_e2e.mjs
+# 在有足够内存的远端浏览器上单独验证 88 组 64 位寄存器的 Whole 回传
+node tests/e2e/workspace_response_transfer_e2e.mjs --large
+node tests/e2e/workspace_response_transfer_e2e.mjs --large-adjust
+node --test tests/unit/cycle_aliases.test.js tests/unit/cycle_layout.test.js tests/unit/cycle_workspace.test.js
+node --test tests/unit/cycle_path_queries.test.js tests/unit/cycle_structure.test.js tests/unit/cycle_navigation.test.js
+node tests/e2e/netlist_cycle_e2e.mjs
 node --test tests/unit/compare-workspace.test.js tests/unit/compare_view_candidate.test.js tests/unit/legacy_join_placement.test.js
 node tests/e2e/browser_elk_runtime_e2e.mjs
 node tests/e2e/browser_elk_timeout_e2e.mjs
@@ -268,7 +279,8 @@ npm run test:process-log
 | workbench-activity | `src/application/workspace_analysis.js` | `createWorkspaceAnalysis` | `tests/unit/aig_structure_runtime.test.js` |
 | workspace-worker | `src/domains/netlist/workspace_compute_runtime.js` | `createWorkspaceComputeRuntime` | `tests/unit/workspace_compute_worker.test.js` |
 | workspace-worker | `src/domains/netlist/workspace_compute_worker.js` | `installWorkspaceComputeWorker` | `tests/unit/workspace_compute_worker.test.js` |
-| workspace-worker | `src/foundation/worker_request.js` | `requestWorker` | `tests/unit/parse_worker.test.js`, `tests/unit/elk_worker.test.js`, `tests/unit/workspace_compute_worker.test.js` |
+| workspace-worker | `src/foundation/worker_request.js` | `requestWorker` | `tests/unit/parse_worker.test.js`, `tests/unit/elk_worker.test.js`, `tests/unit/workspace_compute_worker.test.js`, `tests/unit/worker_reply_chunks.test.js` |
+| workspace-worker | `src/foundation/worker_reply_chunks.js` | `workerReplyChunks` | `tests/unit/worker_reply_chunks.test.js`, `tests/unit/workspace_compute_worker.test.js` |
 | workspace-worker | `src/foundation/worker_error.js` | `restoreWorkerError` | `tests/unit/parse_worker.test.js`, `tests/unit/elk_worker.test.js` |
 | workspace-worker | `src/app/compareWorkspace.js` | `buildWorkerCompareSide` | `tests/unit/compare-workspace.test.js`, `tests/unit/compare_view_candidate.test.js`, `tests/unit/legacy_join_placement.test.js` |
 | workspace-worker | `src/ui/show_path_controller.js` | `bindShowPath` | `tests/unit/show_path_reporting.test.js` |

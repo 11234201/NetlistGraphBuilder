@@ -1,5 +1,6 @@
-import { createObjectRef } from "../contracts/object_ref.js";
-import { findGraphNodeByName, findGraphSyntheticBusTrunk, graphNodeToObjectRef, objectRefToNodeId, occurrenceMatches } from "../domains/netlist/graph_object_refs.js";
+import { createObjectRef, objectRefKey } from "../contracts/object_ref.js";
+import { findGraphNodeByName, findGraphSyntheticBusTrunk, graphNodeToObjectRef, objectRefToNodeId, occurrenceMatches,
+  resolveFoldedAliasRoots } from "../domains/netlist/graph_object_refs.js";
 import { immutableSnapshot } from "../foundation/immutable_snapshot.js";
 import { normalizeViewQuery } from "../contracts/view_query.js";
 import { normalizeViewMode } from "../foundation/view_policy.js";
@@ -50,18 +51,22 @@ export function resolveNavigationImport(value, context, graph, displayed = graph
     const node = graph?.nodes?.find((item) => item.id === id);
     return node ? graphNodeToObjectRef(node, context) : null;
   };
-  const refs = value.focusedRootNodeIds.map((id, index) => {
+  const migrated = resolveFoldedAliasRoots(graph, value.focusedRootNodeIds, value.activeFocusedRootNodeId);
+  const rootIds = migrated?.rootNodeIds ?? value.focusedRootNodeIds;
+  const activeId = migrated?.activeRootNodeId ?? value.activeFocusedRootNodeId;
+  const refs = rootIds.map((id, index) => {
     const candidate = candidates[index];
     if (candidate && (!graph || objectRefToNodeId(candidate, graph) === id)) return candidate;
     return refForId(id);
   }).filter(Boolean);
-  const activeIndex = value.focusedRootNodeIds.indexOf(value.activeFocusedRootNodeId);
-  const active = refs.find((ref) => objectRefToNodeId(ref, graph) === value.activeFocusedRootNodeId)
+  const activeIndex = rootIds.indexOf(activeId);
+  const active = refs.find((ref) => objectRefToNodeId(ref, graph) === activeId)
     || (!graph ? refs[activeIndex] : null) || refs[0] || null;
   const selected = value.selectedObjectRef;
   const displayedSelection = displayed?.view?.providerTrace && displayed.nodes?.find(node => node.id === value.selectedNodeId);
   return {
-    focusedRootRefs: refs,
+    // Both an assign and its output net could be roots in the old view.
+    focusedRootRefs: migrated ? [...new Map(refs.map(ref => [objectRefKey(ref), ref])).values()] : refs,
     activeFocusedRootRef: active,
     selectedObjectRef: selected?.documentId === context.documentId &&
       (selected.unitId === context.unitId || findProviderSelectionNode(displayed, selected))

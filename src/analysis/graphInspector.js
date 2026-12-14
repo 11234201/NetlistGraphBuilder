@@ -374,7 +374,7 @@ function collectNetInspectionAttributes(graph, netName) {
   const netAttributes = graph?.netAttributes;
   if (!netAttributes || !netName) return [];
   const names = graph?.aliases?.length
-    ? [...expandGraphAliases([netName], createGraphAliasIndex(graph))]
+    ? [...expandGraphAliases([netName], createGraphAliasIndex(graph, { foldedOnly: true }))]
     : [netName];
   const collected = [];
   const seen = new Set();

@@ -1,13 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createModuleWorker } from "../helpers/module_worker.js";
+import { feedbackBuses } from "../helpers/feedback_buses.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { getLayoutProvider } from "../../src/layout/layoutProvider.js";
 import { buildModuleWorkspace } from "../../src/app/moduleWorkspace.js";
+import { getSceneSpatialIndex } from "../../src/render/scene_spatial_index.js";
 import { renderSvgScene } from "../../src/render/svg_scene_renderer.js";
 import { createWorkspaceComputeRuntime } from "../../src/domains/netlist/workspace_compute_runtime.js";
 import { immutableSnapshot, adoptWorkerSnapshot } from "../../src/foundation/immutable_snapshot.js";
 import { requestWorker } from "../../src/foundation/worker_request.js";
+import { createWorkerMessageReader } from "../../src/foundation/worker_reply_chunks.js";
 
 const entry = new URL("../../src/app/workspace_compute_controller.js", import.meta.url);
 function createNodeWorker(messages) {
@@ -21,6 +24,38 @@ function input() {
     artifactIdentity: { documentId: "design", sourceRevision: 1, sessionId: "single" },
     presentationPolicy: { connectionMode: "bus" }, nodePositions: immutableSnapshot(new Map()) };
 }
+
+test("Whole streams shared-clock feedback buses without changing wiring or Scene hit geometry", async t => {
+  const moduleLibrary = parseVerilog(feedbackBuses(16, 16)).modules;
+  const options = { ...input(), moduleLibrary, module: moduleLibrary[0], viewMode: "whole" };
+  const messages = [], pulls = [];
+  const compute = createWorkspaceComputeRuntime(() => {
+    const worker = createNodeWorker(messages);
+    const post = worker.postMessage;
+    worker.postMessage = data => {
+      if (data.nextChunk) pulls.push(data.nextChunk);
+      post(data);
+    };
+    return worker;
+  });
+  t.after(() => compute.dispose());
+  const actual = await compute.build(options);
+  assert.ok(pulls.length > 1, "large result was sent in multiple chunks");
+  assert.deepEqual(pulls, pulls.map((_, i) => i + 1));
+  const expected = await buildModuleWorkspace(options);
+  assert.deepEqual(actual.fullGraph, expected.fullGraph);
+  assert.deepEqual(actual.sourceGraph, expected.sourceGraph);
+  assert.deepEqual(actual.graph, expected.graph);
+  assert.equal(actual.autoGraph, actual.graph);
+  assert.ok(Object.isFrozen(actual.graph.wireRoutes[0].segments));
+  assert.equal(renderSvgScene(actual.scene), renderSvgScene(expected.scene));
+  const { x, y } = actual.graph.nodes[0];
+  const hit = scene => getSceneSpatialIndex(scene.readDisplayScene()).queryViewport({ x, y, width: 120, height: 100 });
+  assert.deepEqual(hit(actual.scene), hit(expected.scene));
+  const next = await compute.build({ ...options, viewMode: "search-first" });
+  assert.equal(next.graph.nodes.length, 0);
+  assert.equal(messages[1].sources, undefined);
+});
 
 test("DOM-free Worker matches the in-process pipeline, reuses IR by revision and reroutes adjustments", async t => {
   const messages = [], phases = [];
@@ -46,6 +81,31 @@ test("DOM-free Worker matches the in-process pipeline, reuses IR by revision and
   assert.equal(adjusted.graph.nodes.find(n => n.id === "cell:u0").x, 222);
   assert.notEqual(adjusted.graph, actual.graph);
   assert.ok(renderSvgScene(adjusted.scene).includes("<svg"));
+});
+
+test("timing uploads capture badge edits before yielding between graph fragments", async t => {
+  const read = createWorkerMessageReader("request");
+  let received, chunks = 0;
+  const compute = createWorkspaceComputeRuntime(() => ({
+    postMessage({ id, requestChunk }) {
+      chunks++;
+      received = read(requestChunk);
+      queueMicrotask(() => this.onmessage({ data: received
+        ? { id, error: { name: "Error", message: "Captured request" } }
+        : { id, nextRequestChunk: requestChunk.index + 1 } }));
+    },
+    terminate() {}
+  }));
+  t.after(() => compute.dispose());
+  const timingOptions = { badgeChoices: { q: 1 }, badgePositions: { q: { x: 5, y: 8 } } };
+  const graph = { edges: Array(140000).fill("a") };
+  const pending = compute.timing({ graph, autoGraph: graph, timingOptions });
+  timingOptions.badgeChoices.q = 2;
+  delete timingOptions.badgePositions.q;
+  await assert.rejects(pending, /Captured request/);
+  assert.ok(chunks > 1);
+  assert.equal(received.options.graph, received.options.autoGraph);
+  assert.deepEqual(received.options.timingOptions, { badgeChoices: { q: 1 }, badgePositions: { q: { x: 5, y: 8 } } });
 });
 
 test("cancel terminates the resident Worker and ignores stale progress and errors", async () => {

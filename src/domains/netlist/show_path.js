@@ -192,7 +192,7 @@ export function netlistPathIndex(graph) {
   // Folded assign names designate the same driver. Visible assign nodes
   // already have their own zero-cost connection.
   if (graph.aliases?.length) {
-    const index = createGraphAliasIndex(graph), seen = new Set();
+    const index = createGraphAliasIndex(graph, { foldedOnly: true }), seen = new Set();
     for (const name of index.keys()) {
       if (seen.has(name)) continue;
       const names = expandGraphAliases([name], index), pins = new Set();

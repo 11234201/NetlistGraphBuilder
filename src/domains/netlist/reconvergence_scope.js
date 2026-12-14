@@ -25,6 +25,31 @@ export const fixedOutput = (node, pin) => node?.kind === "constant" || node?.lib
   (node?.inferenceSource === "builtin" && !node.hasExplicitGateKind && node.builtinInfo?.status === "combinational" &&
     node.builtinInfo.outputs?.[String(pin).replace(/^\\/, "")]?.length === 0);
 
+// Resolve uncertainty once per folded path. A shared predecessor can
+// affect many branches, including loads far below a conflicting driver.
+function ambiguousFoldedPaths(graph, ambiguous) {
+  if (!ambiguous.size) return () => false;
+  const affected = new Set((graph.aliases || []).filter(alias => ambiguous.has(alias.rhs)).map(alias => alias.nodeId));
+  if (graph.collapsedAliasParents) {
+    const children = new Map();
+    for (const [id, parent] of graph.collapsedAliasParents) {
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(id);
+    }
+    for (const id of affected) {
+      for (const child of children.get(id) || []) affected.add(child);
+    }
+    return edge => affected.has(edge.collapsedAliasHead);
+  }
+  const seen = new Map();
+  return edge => {
+    const path = edge.collapsedAliasNodeIds;
+    if (!path?.length) return false;
+    if (!seen.has(path[0])) seen.set(path[0], path.some(id => affected.has(id)));
+    return seen.get(path[0]);
+  };
+}
+
 export function sourceIndex(graph) {
   let index = sourceIndexes.get(graph);
   if (index) return index;
@@ -35,10 +60,10 @@ export function sourceIndex(graph) {
     if (drivers.has(edge.net) && drivers.get(edge.net) !== endpoint) ambiguous.add(edge.net);
     drivers.set(edge.net, endpoint);
   }
-  const aliasInput = new Map((graph.aliases || []).map((alias) => [alias.nodeId, alias.rhs]));
+  const ambiguousPath = ambiguousFoldedPaths(graph, ambiguous);
   const ambiguousAliases = new Set(), ambiguousQueue = [];
   const uncertain = (edge) => ambiguousAliases.has(edge.source) || ambiguous.has(edge.net) ||
-    (ambiguous.size > 0 && edge.collapsedAliasNodeIds?.some((id) => ambiguous.has(aliasInput.get(id))));
+    ambiguousPath(edge);
   const aliasDrivers = new Map(), pending = [];
   const ports = new Map();
   function canUse(node, pin, expected) {

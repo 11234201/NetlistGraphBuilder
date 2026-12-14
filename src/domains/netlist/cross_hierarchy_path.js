@@ -326,10 +326,13 @@ function createDiagnostics(documentId, rootModuleName) {
       });
     },
     finish() {
+      // A fully explored cycle is partial without truncating the search.
+      // Keep the existing limit code for clipped or unresolved boundaries.
+      const cycleOnly = codes.size === 1 && codes.has("combinational-cycle");
       return {
         reasons: [...codes].sort(), boundaryDiagnostics, boundaryDiagnosticCount: seen.size,
         boundaryDiagnosticsTruncated: seen.size > boundaryDiagnostics.length,
-        ...(seen.size ? { code: "show-path.budget-truncated" } : {})
+        ...(seen.size ? { code: cycleOnly ? "show-path.partial" : "show-path.budget-truncated" } : {})
       };
     }
   };

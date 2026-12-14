@@ -1,4 +1,5 @@
 import { restoreWorkerError, serializeWorkerError } from "./worker_error.js";
+import { createWorkerMessageReader, workerMessageChunks } from "./worker_reply_chunks.js";
 
 export function workerAbortError() {
   return Object.assign(new Error("Worker operation cancelled"), { name: "AbortError" });
@@ -33,14 +34,18 @@ function post(port, data) {
 
 let nextId = 0;
 // One outstanding operation per worker. Only a successful reply permits reuse.
-export function requestWorker(worker, request, { signal, onProgress, keepAlive = false } = {}) {
+export function requestWorker(worker, request, { signal, onProgress, keepAlive = false, streamRequest = false } = {}) {
   const id = ++nextId;
   return new Promise((resolve, reject) => {
     let settled = false;
     let phase;
+    let readChunk;
+    let writing = streamRequest ? { chunks: workerMessageChunks(request), index: 0 } : null;
     function finish(callback, value) {
       if (settled) return;
       settled = true;
+      readChunk = null;
+      writing = null;
       signal?.removeEventListener("abort", cancel);
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
       if (!keepAlive || callback === reject) {
@@ -53,6 +58,20 @@ export function requestWorker(worker, request, { signal, onProgress, keepAlive =
       if (phase && Object.isExtensible(error)) error.workerPhase = phase;
       finish(reject, error);
     };
+    // Keep at most one request fragment in flight. None of the UI's buffers
+    // change ownership. Only a complete request can start a computation.
+    function sendRequestChunk(index) {
+      try {
+        if (!writing || index !== writing.index) throw new Error("Unexpected Worker request acknowledgement");
+        const { done, value: { tokens } } = writing.chunks.next();
+        if (done) writing = null;
+        else writing.index++;
+        worker.postMessage({ id, requestChunk: { index, done, tokens } });
+      } catch (error) {
+        if (Object.isExtensible(error) && !error.diagnostic) error.diagnostic = { operation: "worker.request", chunkIndex: index };
+        fail(error);
+      }
+    }
     if (signal?.aborted) { cancel(); return; }
     signal?.addEventListener("abort", cancel, { once: true });
     worker.onerror = event => {
@@ -67,23 +86,73 @@ export function requestWorker(worker, request, { signal, onProgress, keepAlive =
       if (data?.error && typeof data.error.message === "string") {
         fail(restoreWorkerError(data.error));
       } else if (data?.id !== id) worker.onmessageerror();
+      else if (data.nextRequestChunk !== undefined) sendRequestChunk(data.nextRequestChunk);
+      else if (writing) worker.onmessageerror();
+      else if (data.chunk) {
+        try {
+          readChunk ??= createWorkerMessageReader();
+          const result = readChunk(data.chunk);
+          if (data.chunk.done) finish(resolve, result);
+          else worker.postMessage({ id, nextChunk: data.chunk.index + 1 });
+        } catch (error) { fail(error); }
+      } else if (readChunk) worker.onmessageerror();
       else if (typeof data.progress?.phase === "string") {
         phase = data.progress.phase;
         try { Promise.resolve(onProgress?.(data.progress)).catch(() => {}); } catch { /* Observer only. */ }
       } else if (Object.hasOwn(data, "result")) finish(resolve, data.result);
       else worker.onmessageerror();
     };
-    try { post(worker, { id, request }); } catch (error) { fail(error); }
+    if (writing) sendRequestChunk(0);
+    else try { post(worker, { id, request }); } catch (error) { fail(error); }
   });
 }
 
-export function serveWorker(port, run) {
-  port.onmessage = async ({ data: { id, request } }) => {
+export function serveWorker(port, run, { replyPlan } = {}) {
+  let pending, incoming;
+  function sendChunk() {
+    const { id, index, chunks } = pending;
+    const { done, value: { tokens, transfer } } = chunks.next();
+    port.postMessage({ id, chunk: { index, done, tokens } }, transfer);
+    if (done) pending = null;
+    else pending.index++;
+  }
+  port.onmessage = async ({ data: { id, request, requestChunk, nextChunk } }) => {
     try {
+      if (requestChunk || incoming) {
+        incoming ??= { id, read: createWorkerMessageReader("request") };
+        if (incoming.id !== id || !requestChunk || pending) throw new Error("Unexpected Worker request chunk");
+        request = incoming.read(requestChunk);
+        if (!requestChunk.done) return port.postMessage({ id, nextRequestChunk: requestChunk.index + 1 });
+        incoming = null;
+      }
+      if (nextChunk !== undefined) {
+        if (pending?.id !== id || pending.index !== nextChunk) throw new Error("Unexpected Worker chunk request");
+        return sendChunk();
+      }
       const result = await run(request, progress => port.postMessage({ id, progress }));
-      post(port, { id, result });
+      const plan = replyPlan?.(result);
+      if (!plan) return post(port, { id, result });
+      let initialError;
+      if (!plan.stream) {
+        try { return port.postMessage({ id, result }, plan.transfer); }
+        catch (error) {
+          // A clone can fail even below the estimate. Never deep-copy and
+          // resend a rejected workspace in one allocation.
+          if (error?.name !== "DataCloneError") throw error;
+          initialError = serializeWorkerError(error);
+        }
+      }
+      pending = { id, index: 0, chunks: workerMessageChunks(result, plan.transfer), initialError };
+      sendChunk();
     } catch (error) {
-      port.postMessage({ id, error: serializeWorkerError(error) });
+      const snapshot = serializeWorkerError(error);
+      if (pending && pending.id === id) {
+        snapshot.diagnostic ??= { operation: "worker.reply", chunkIndex: pending.index, initialError: pending.initialError };
+      }
+      if (incoming) snapshot.diagnostic ??= { operation: "worker.request", chunkIndex: requestChunk?.index };
+      incoming = null;
+      pending = null;
+      port.postMessage({ id, error: snapshot });
     }
   };
   port.onmessageerror = () => port.postMessage({ error: serializeWorkerError(new Error("Invalid Worker request")) });

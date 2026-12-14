@@ -4,12 +4,12 @@ import { Worker } from "node:worker_threads";
 // directions. Only the dedicated Worker message surface needs an adapter.
 export function createModuleWorker(entry, messages = []) {
   const script = `import { parentPort } from "node:worker_threads";
-    globalThis.self = { postMessage: value => parentPort.postMessage(value) };
+    globalThis.self = { postMessage: (value, transfer) => parentPort.postMessage(value, transfer) };
     await import(${JSON.stringify(entry.href)});
     parentPort.on("message", data => self.onmessage({ data }));`;
   const worker = new Worker(new URL("data:text/javascript," + encodeURIComponent(script)));
   const adapter = {
-    postMessage(data) { worker.postMessage(data); messages.push(data.request); },
+    postMessage(data) { worker.postMessage(data); if (Object.hasOwn(data, "request")) messages.push(data.request); },
     terminate() { return worker.terminate(); }
   };
   worker.on("message", data => adapter.onmessage?.({ data }));

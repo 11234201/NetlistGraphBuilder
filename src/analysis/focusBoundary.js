@@ -183,7 +183,7 @@ export function projectFocusedBoundaries(graph, options = {}) {
 function collapsedAliasGroups(graph) {
   const groups = new Map();
   if (!graph.aliases?.length) return groups;
-  const index = createGraphAliasIndex(graph);
+  const index = createGraphAliasIndex(graph, { foldedOnly: true });
   for (const name of index.keys()) {
     if (groups.has(name)) continue;
     const aliases = [...expandGraphAliases([name], index)].sort();

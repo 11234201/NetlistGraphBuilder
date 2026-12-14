@@ -273,6 +273,8 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - **进度展示** [活动指示器](../src/ui/activity_indicator_controller.js)在活动持续 180 ms 后显示前景或导出浮条，两者可同时显示。无确定总数时显示当前阶段。后台工作仅在状态栏提示，不参与全局取消。对话框、菜单、搜索结果等先处理 Escape，其余情况下优先取消前景，其次取消导出。
 - **候选提交** [ViewTransition](../src/application/view_transition.js) 管理待提交操作。查询预演复用会话命令，不通知会话监听器。视图切换、模块导航、历史恢复和重计算设置在候选图与展示就绪后发布。安装前复核信号、会话修订和请求身份，取消或准备失败时丢弃候选。用户可继续操作已提交画布，历史指针在恢复成功后移动。
 - **解析与计算** Netlist 和 AIG 各有独立解析 Worker，处理 Verilog、Timing、Golden 或 DOT、BLIF、Level 输入，按需构建搜索索引。[工作区运行时](../src/domains/netlist/workspace_compute_runtime.js)为 Single、Compare A/B 分开复用 Worker。各自按文档和源修订复用 IR 与有界缓存，完成图提取、投影、测量、布局、路由与 Scene 数据编译。取消在途计算或发生错误会释放对应 Worker。主线程分批保护返回的快照，恢复 Scene 接口并负责 DOM 与交互。
+- **工作区结果回传** [计算 Worker](../src/domains/netlist/workspace_compute_worker.js) 根据边和导线标识符的文本量选择整包或[分批传输](../src/foundation/worker_reply_chunks.js)。小结果遇到 `DataCloneError` 时也可转为分批。每个请求独立维护对象引用和字符串表，仅转移本次 Scene 独占的空间索引缓冲区。主线程按请求 ID 和序号逐批接收，处理完一批再索取下一批。完整重组后才保护快照并恢复 Scene，取消或失败时丢弃未完成的结果。
+- **已布线图重投影** Debug Adjust 和实时 Timing 会将已布线图从主线程发往计算 Worker，沿用相同的分批编码和逐批确认。发送前捕获可变的 Timing 徽标设置，主线程保留原图和缓冲区的所有权。Worker 在收齐请求后才执行操作，失败和取消都不会安装半成品。
 - **导出** [导出任务](../src/application/export_tasks.js)读取发起时的快照，按边和节点分批序列化 SVG。Process Log JSONL 按条目分批生成，Golden Worker 接收精简的图数据，诊断模式另计算布局质量。下载或交付响应前再检查活动是否有效。`cooperative_task.js` 在迭代步骤间检查取消，以 8 ms 为单批让出预算。
 - **文档与视图会话存储（`DocumentStore` & `ViewSessionStore`）**：拥有文档、会话记录及其修订号（revision）。Single/Compare 的 roots、active root、选区以及模式/深度由会话命令或显式 `importNavigation` / `importQuery` 写入，旧控制器字段为只读投影，普通命令与计算不再反向读取这些字段。历史、模块工作区、Session 与 Golden 使用同一导入边界；仅有图 ID 的旧快照由 `view_navigation_import.js` 暂存不可变意图，待目标模块/occurrence 图就绪后解析引用，不额外推进计算修订号。Compare 的两侧选区独立，非选中侧的视口更新不切换 Inspector 所选侧。Single 的模式及三种深度由 `readQuery()` 提供，Compare 显式接收共享深度并记录两侧实际查询；查询模式/深度不再从旧字段回读。viewport、layoutPolicy、presentationPolicy 和 overrides 也由会话拥有，`importState` / `view_state_import.js` 只在启动及恢复边界解码旧字段；普通命令和计算不回读旧投影。投影直接复用不可变 viewport、策略与覆盖 Map，视口更新不复制整个覆盖层。产品共享策略由 canonical Single 会话同步到 Compare，两侧 viewport 命令不反向覆盖全局策略。
 - **统一视图命令与流水线（`view_commands.js` & `view_pipeline.js`）**：`view_commands.js` 统一处理模块切换、视图模式、查询深度、Focused roots、选中项、视口、布局策略与手工覆盖，并显式返回 `query` / `layout` / `render` / `viewport` / `persist` 副作用标记（纯视口变换或幂等相同值提交不会错误推进计算修订号）。`view_pipeline.js` 固定执行 `query -> project -> measure -> layout -> overrides -> scene` 流水线，Netlist 与测试用内存 AIG 均经由此公共路径完成渲染，公共层不含任何按领域 ID 分支的硬编码。
@@ -370,6 +372,10 @@ ViewSession、模块工作区、历史和 Golden 保存，Single 当前模块的
 
 ### Focused 别名与外部 fanout
 
+隐藏 assign 时，`analysis/aliasNormalizer.js` 按连接位迭代追溯驱动，在寄存器、门等实际驱动处停止。纯 assign 环和依赖该环的链保持可见，独立且有来源的链仍可折叠。环内成员数不含下游链。可见 assign 作为独立节点参与路径查询，边界、属性和 Show Path 只把已折叠的别名合并为同一身份。旧 Focused 根按完整图中确实折叠的 nodeId 恢复为对应的 canonical net 根。
+
+同一末端的扇出共用 `collapsedAliasNodeIds`。当按不同末端展开会超过已折叠的位数时，图保存一份扁平的 `collapsedAliasParents`，边只保存 `collapsedAliasHead`。层次概览和重收敛分析都识别这两种来源表示。Bus 投影保留同一物理信号重复接入的各个负载位置，由 Join 组合目标总线。
+
 隐藏 assign 的活动视图在 fanout hub 之前为别名边附加 `routingNet`，以稳定的别名组名称标识布线身份；
 逻辑 `net`、显示标签与源图保持不变。Hub 分组与共享布局线网键消费该身份，仍按驱动节点隔离；
 常量赋值不合并独立信号。同一逻辑常量驱动多个独立线网时，`constant_driver_projection.js`
@@ -459,6 +465,8 @@ BLIF 归一化 v2 仅在结构 canonical code 完全相同的候选之间按完�
 
 ### Show Path 查询边界
 
+反馈可以使端点可达但距离未知。当前层结构反馈使用 `structural-cycle`，跨层已证明路径上的组合环使用 `combinational-cycle`。仅有环路时日志记为 `show-path.partial`，保留已证明的连接。实际命中绘制或搜索限额时仍记录具体限额原因。
+
 Netlist 工作区 Worker 执行当前层和跨层 Show Path 查询。端点检索与按起点读取距离使用 [Show Path Worker](../src/app/show_path_worker.js)，保留按需查询语义。面板取消和前景取消共享同一操作生命周期。
 
 本地跨层查询在 `cross_hierarchy_path.js` 中按双向搜索相遇点和有序途经点阶段确认端点连接，再由 `cross_hierarchy_path_projection.js` 分配画布身份。端点的 `reachable` 与 `reachabilityUnknown` 仅依赖搜索证据，`displayId` 则取决于实际绘出的对象。跨层结果与端点行标记 `distancesAvailable: false`，工作区 Worker 不为它们构造逐起点距离读取器。报告、复制、SVG 和远程命令按相同能力标记处理缺失级数。
@@ -482,6 +490,8 @@ Netlist 默认以总线显示连接。`netlist_bus_projection.js` 在查询后�
 查询编辑保留在 Navigator 的 Path 面板，Path information 则挂载到 `body` 下独立的原生 `<dialog>`，由 Show Path controller 管理打开、关闭及焦点恢复。报告默认使用宽表格和 36px 行高，说明、诊断和虚拟列表共用一个纵向滚动区；筛选、排序、选中项详情与页脚不另设滚动区。成功应用查询后打开报告，Close、Escape 或成功定位当前报告对象后关闭；`Edit query` 关闭报告并回到端点编辑。关闭不会清除查询，同一工作区和报告重开时保留本地浏览状态；工作区变化关闭旧报告，异步定位只允许关闭其发起时仍有效的报告，不能关闭后来重新打开的对话框。Single、Compare A/B 与 AIG 共用这套报告生命周期。
 
 ### 当前展示逻辑的结构分析
+
+Netlist 重收敛索引先按拓扑顺序处理可确定的节点。若仍有残余，则在残余图上用非递归强连通分量分析识别多节点环和自环。仅从证明用的索引中排除环内节点和与其相连的边，继续处理环外下游结构。保留 `partial` 和 `combinational-cycle`，不改动原图、画布或寄存器边界。
 
 - `analysis/reconvergence`、`structure_index` 与 `structure_paths` 负责稳定邻接索引、有界候选筛选和两条内部节点不相交的见证路径。AIG 单独处理 XOR/XNOR/MUX 识别。Netlist 将活动模块或 Compare 一侧的可见真实节点投影为按输出 pin 区分的信号图，保留组合边界。隐藏分支不能构成见证，布线隐藏和 fanout hub 属于几何展示。预算、组合环和歧义会在受影响的结果中标为 `partial`。
 - 各领域的 module Worker 持有该次作用域的索引，按需查询一对已找到端点的路径并集。`application/workspace_analysis.js` 将运行和详情任务绑定到文档、会话与当前逻辑范围，详情缓存最多 8 项。面板分析走后台通道，远程命令显式请求的分析走前景通道。改变可见拓扑会取消旧请求，等价范围的布局与视口操作可以复用结果。Worker 以有界结构传回异常和原因，操作拥有者将任务、作用域及恢复状态写入 Process Log。

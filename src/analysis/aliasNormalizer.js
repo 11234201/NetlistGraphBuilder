@@ -19,30 +19,39 @@ export function normalizeGraphAliases(graph, options = {}) {
     }
   }
 
-  if ([...assignNodes.keys()].some((nodeId) => !hasResolvableSource(nodeId, assignNodes, incomingByTarget))) {
-    return { ...graph, aliases: [], aliasNormalizationSkipped: true };
+  const { foldable, cycleCount, cycleNodes, example } = classifyAliases(assignNodes, incomingByTarget);
+  const retained = assignNodes.size - foldable.size;
+  const diagnostics = cycleCount ? [...(graph.diagnostics || []), {
+    code: "alias-cycle", severity: "warning", operation: "netlist.connections.resolve",
+    message: `Kept ${cycleCount} circular assign chain(s) visible (${cycleNodes} assignments in cycles).`,
+    reason: "circular-assign-chain", cycleCount, cycleNodes,
+    net: example.ref?.lhs || example.label, span: example.ref?.span
+  }] : graph.diagnostics;
+  // Old archives refer to the unprojected graph when any alias was unresolved.
+  if (retained && (!cycleCount || !foldable.size || options.preserveLegacyProjection)) {
+    return { ...graph, aliases: [], aliasNormalizationSkipped: true, ...(cycleCount && { diagnostics }) };
   }
-
+  const { sources, collapsedAliasParents } = aliasSources(graph.edges || [], foldable, incomingByTarget);
   const edges = [];
   for (const edge of graph.edges || []) {
-    if (assignNodes.has(edge.target)) {
-      continue;
-    }
-    const resolved = resolveAliasSource(edge, assignNodes, incomingByTarget);
-    edges.push(resolved);
+    if (foldable.has(edge.target)) continue;
+    if (!foldable.has(edge.source)) { edges.push(edge); continue; }
+    edges.push({ ...edge, id: `alias:${edge.id}`, ...sources.get(edge.source) });
   }
 
   return {
     ...graph,
-    nodes: graph.nodes.filter((node) => !assignNodes.has(node.id)),
+    nodes: graph.nodes.filter((node) => !foldable.has(node.id)),
     edges,
-    aliases: [...assignNodes.values()].flatMap(readAliasPairs)
+    aliases: [...assignNodes.values()].filter(node => foldable.has(node.id)).flatMap(readAliasPairs),
+    ...(collapsedAliasParents && { collapsedAliasParents }),
+    ...(cycleCount && { diagnostics })
   };
 }
 
 // Alias names are signal identities; equal literal values are not aliases.
 // Structural constant nodes also distinguish literal-looking escaped names.
-export function createGraphAliasIndex(graph) {
+export function createGraphAliasIndex(graph, { foldedOnly = false } = {}) {
   const constants = new Set((graph?.nodes || [])
     .filter((node) => node.kind === "constant").map((node) => node.ref?.name));
   const neighbors = new Map();
@@ -55,6 +64,7 @@ export function createGraphAliasIndex(graph) {
     neighbors.get(rhs).push(lhs);
   };
   for (const alias of graph?.aliases || []) link(alias.lhs, alias.rhs);
+  if (foldedOnly) return neighbors;
   for (const node of graph?.nodes || []) {
     if (node.kind !== "assign") continue;
     for (const { lhs, rhs } of readAliasPairs(node)) link(lhs, rhs);
@@ -83,48 +93,70 @@ export function expandGraphAliases(names, neighbors) {
   return resolved;
 }
 
-function hasResolvableSource(nodeId, assignNodes, incomingByTarget) {
-  const visited = new Set();
-  let current = nodeId;
-  while (assignNodes.has(current)) {
-    if (visited.has(current)) {
-      return false;
+// Each assign lane has one selected predecessor. Visit each lane once, stopping
+// at any real driver (including a register or gate with external feedback).
+// A chain feeding from a cycle stays visible, but is not part of the cycle.
+function classifyAliases(assignNodes, incomingByTarget) {
+  const foldable = new Map(), retained = new Set(), path = new Map();
+  let cycleCount = 0, cycleNodes = 0, example;
+  for (const id of assignNodes.keys()) {
+    if (foldable.has(id) || retained.has(id)) continue;
+    let current = id;
+    while (assignNodes.has(current) && !foldable.has(current) && !retained.has(current)) {
+      if (path.has(current)) {
+        cycleCount++;
+        cycleNodes += path.size - path.get(current);
+        const first = path.get(current);
+        for (const [member, index] of path) {
+          if (index >= first && (!example || member < example.id)) example = assignNodes.get(member);
+        }
+        break;
+      }
+      path.set(current, path.size);
+      const incoming = incomingByTarget.get(current);
+      if (!incoming) break;
+      current = incoming.source;
     }
-    visited.add(current);
-    const incoming = incomingByTarget.get(current);
-    if (!incoming) {
-      return false;
+    if (assignNodes.has(current) && !foldable.has(current)) {
+      for (const member of path.keys()) retained.add(member);
+    } else {
+      let driver = foldable.get(current);
+      for (const member of [...path.keys()].reverse()) {
+        const incoming = incomingByTarget.get(member);
+        driver = driver ? { ...driver, depth: driver.depth + 1 }
+          : { source: current, sourcePin: incoming.sourcePin, depth: 1 };
+        foldable.set(member, driver);
+      }
     }
-    current = incoming.source;
+    path.clear();
   }
-  return true;
+  return { foldable, cycleCount, cycleNodes, example };
 }
 
-function resolveAliasSource(edge, assignNodes, incomingByTarget) {
-  let source = edge.source;
-  let sourcePin = edge.sourcePin;
-  const collapsedNodeIds = [];
-  const visited = new Set();
-
-  while (assignNodes.has(source) && !visited.has(source)) {
-    visited.add(source);
-    collapsedNodeIds.push(source);
-    const incoming = incomingByTarget.get(source);
-    if (!incoming) {
-      break;
+// A load at every step of a chain would copy 1 + 2 + ... + n IDs. Keep
+// ordinary paths inline, but share a flat parent table when those paths
+// would contain more entries than the entire set of folded lanes.
+function aliasSources(edges, foldable, incomingByTarget) {
+  const sources = new Map();
+  let total = 0;
+  for (const edge of edges) {
+    if (foldable.has(edge.target) || !foldable.has(edge.source) || sources.has(edge.source)) continue;
+    const { source, sourcePin, depth } = foldable.get(edge.source);
+    sources.set(edge.source, { source, sourcePin });
+    total += depth;
+  }
+  if (total > foldable.size) {
+    const collapsedAliasParents = [];
+    for (const id of foldable.keys()) {
+      const parent = incomingByTarget.get(id).source;
+      if (foldable.has(parent)) collapsedAliasParents.push([id, parent]);
     }
-    source = incoming.source;
-    sourcePin = incoming.sourcePin;
+    for (const [id, info] of sources) info.collapsedAliasHead = id;
+    return { sources, collapsedAliasParents };
   }
-
-  if (collapsedNodeIds.length === 0 || assignNodes.has(source)) {
-    return edge;
+  for (const [id, info] of sources) {
+    info.collapsedAliasNodeIds = [];
+    for (let at = id; foldable.has(at); at = incomingByTarget.get(at).source) info.collapsedAliasNodeIds.push(at);
   }
-  return {
-    ...edge,
-    id: `alias:${edge.id}`,
-    source,
-    sourcePin,
-    collapsedAliasNodeIds: collapsedNodeIds
-  };
+  return { sources };
 }

@@ -1,5 +1,6 @@
 import { netlistPathIndex, addPathSideInputs } from "./show_path.js";
 import { applyWorkspaceGraphTransforms, selectWorkspaceGraphView } from "./netlist_graph_projection.js";
+import { resolveFoldedAliasRoots } from "./graph_object_refs.js";
 
 // Domain query contract shared by DomainFeature and the cached product pipeline.
 // Full-graph construction/caching and provider selection remain outside it.
@@ -19,6 +20,7 @@ export function queryNetlistView(fullGraph, query, transforms = {}) {
     rootNetIds: query.rootNetIds,
     rootNodeId: query.rootNodeId,
     activeRootNodeId: query.activeRootNodeId,
+    ...resolveFoldedAliasRoots(fullGraph, query.rootNodeIds ?? query.rootNodeId, query.activeRootNodeId, query.rootNetIds),
     maxDepth: query.maxDepth,
     faninDepth: query.faninDepth,
     fanoutDepth: query.fanoutDepth,

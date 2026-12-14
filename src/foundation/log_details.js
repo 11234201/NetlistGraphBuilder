@@ -57,7 +57,8 @@ export function sanitizeLogDetails(value) {
         return result;
       }
       // Error's useful fields are non-enumerable; do not invoke toJSON hooks.
-      const isError = item instanceof Error || Object.prototype.toString.call(item) === "[object Error]";
+      const isError = item instanceof Error || (typeof DOMException !== "undefined" && item instanceof DOMException) ||
+        Object.prototype.toString.call(item) === "[object Error]";
       const keys = isError ? ERROR_FIELDS : Object.keys(item);
       const result = [];
       for (const key of keys) {

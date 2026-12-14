@@ -6,7 +6,7 @@ import { createSplitLoadReader, planSplitGaps } from "./netlist_split_slots.js";
 
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 11;
+export const NETLIST_BUS_PROJECTION_VERSION = 12;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection && !graph.nodes.some(node => node.kind === "constant" && node.logicalNodeIds?.length)) return path;
@@ -288,6 +288,11 @@ function mergeCellTerminals(node, aliases) {
 function canMergeAdjacent(run, next) {
   const previous = run.at(-1), left = previous.signalSpan, right = next.signalSpan;
   if (left.width !== 1 || right.width !== 1 || right.left - left.right !== 1) return false;
+  // A fanout hub can hide the original source slot. Adjacent destination
+  // bits fed by the same physical signal are repeated loads. Keep them on
+  // that signal and let the destination Join preserve their positions.
+  if ((previous.sourceSequencePosition === undefined || next.sourceSequencePosition === undefined) &&
+      getNetGroupKey(previous) === getNetGroupKey(next)) return false;
   for (const field of ["sourceSequencePosition", "targetSequencePosition"]) {
     if (next[field] === undefined || previous[field] === undefined) continue;
     const step = next[field] - previous[field];

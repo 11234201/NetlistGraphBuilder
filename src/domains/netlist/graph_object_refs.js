@@ -33,6 +33,26 @@ export function objectRefToNodeId(ref, graph) {
   return findGraphNodeByName(graph, ref.kind, ref.localId, ref.occurrencePath)?.id || null;
 }
 
+// Older mixed graphs exposed every assign when one chain could not fold.
+// Resolve only proven folded IDs. A graph ID cannot recover escaped names
+// or the selected lane, so use the canonical LHS recorded by normalization.
+export function resolveFoldedAliasRoots(graph, rootIds, activeRootId, rootNetIds) {
+  const ids = Array.isArray(rootIds) ? rootIds : [rootIds];
+  if (!graph?.aliases?.length || !ids.some(id => typeof id === "string" && id.startsWith("assign:"))) return null;
+  const requested = new Set(ids), replacements = new Map();
+  for (const { nodeId, lhs } of graph.aliases) {
+    if (requested.has(nodeId) && typeof lhs === "string" && lhs) replacements.set(nodeId, lhs);
+  }
+  if (!replacements.size) return null;
+  const resolve = id => replacements.has(id) ? `net:${replacements.get(id)}` : id;
+  return {
+    rootNodeIds: ids.map(resolve),
+    activeRootNodeId: resolve(activeRootId),
+    // Explicit net roots take precedence over net: IDs in the view query.
+    ...(rootNetIds && { rootNetIds: [...new Set([].concat(rootNetIds, [...replacements.values()]))] })
+  };
+}
+
 export function findGraphNodeById(graph, id) {
   if (!graph || !id) return null;
   const mapped = Object.hasOwn(graph.busProjection?.displayNodeIds || {}, id)
