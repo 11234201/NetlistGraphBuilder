@@ -11,13 +11,21 @@ async function exercise(enabled) {
   const { createDetails, instrumentDetails } = await import("./tools/anchor_1m_details.mjs");
   const { createCanonicalGraph } = await import("./src/layout/anchor_layered/ir.js");
   const { buildProperGraph } = await import("./src/layout/anchor_layered/proper_graph.js");
-  const details = globalThis.__anchor1mDetails = createDetails();
+  const stages = [];
+  let interrupt;
+  const details = globalThis.__anchor1mDetails = createDetails(undefined, { onStage(name, progress) {
+    if (name !== "routeEdges") return;
+    stages.push(progress);
+    interrupt?.(progress);
+  } });
   const hooks = enabled && registerHooks({ load(url, context, next) {
     const module = next(url, context);
     if (!url.includes("/src/layout/anchor_layered/") || !url.endsWith(".js")) return module;
     return { ...module, source: instrumentDetails(url, String(module.source).replaceAll("\r\n", "\n")) };
   } });
   const { routeEdges } = await import("./src/layout/anchor_layered/p5_routing.js");
+  const { validateP4 } = await import("./src/layout/anchor_layered/validate_p4.js");
+  const { createRoutingBoundaries } = await import("./src/layout/anchor_layered/routing_segments.js");
   const { restoreLogicalEdges } = await import("./src/layout/anchor_layered/restore_edges.js");
   const { buildDependencies } = await import("./src/layout/anchor_layered/routing_dependencies.js");
   if (hooks) hooks.deregister();
@@ -39,6 +47,7 @@ async function exercise(enabled) {
   const outputs = [];
   function check(input, observe = false) {
     details.reset();
+    stages.length = 0;
     const routed = routeEdges(input, { observe, physicalAnchors: true });
     const restored = restoreLogicalEdges(routed);
     outputs.push([routed, restored]);
@@ -47,6 +56,22 @@ async function exercise(enabled) {
     assert.equal(details.routeWork, null);
     const { p5, routingCost, restoreCost } = details.snapshot();
     for (const row of [p5, routingCost, restoreCost]) assert.equal(row.components, 1);
+    assert.deepEqual(stages.map(x => x.step), ["validateProper", "validateIndex", "validateCoordinates", "validateMs",
+      "endpointNodes", "endpointIndexMs", "groupEdgesMs",
+      "prepared", "prepared", "prepared", "edgeIndexMs", "alignmentMs", "boundary", "boundary"]);
+    for (const { step, partialMs } of stages.filter(x => "partialMs" in x)) {
+      const total = step === "endpointNodes" ? routingCost.endpointIndexMs : routingCost.validateMs;
+      assert.ok(partialMs >= 0 && partialMs <= total);
+    }
+    for (const { step, ms } of stages.filter(x => x.step.endsWith("Ms"))) {
+      assert.equal(ms, routingCost[step]);
+    }
+    const prepared = stages.filter(x => x.step === "prepared");
+    assert.deepEqual(prepared.map(x => [x.prepared, x.total, x.groupedEdges]), [[1, 3, 0], [2, 3, 2], [3, 3, 2]]);
+    for (const key of ["adjacencyMs", "anchorsMs", "segmentsMs", "thresholdMs"]) {
+      assert.equal(prepared.at(-1)[key], routingCost[key]);
+    }
+    assert.deepEqual(stages.filter(x => x.step === "boundary").map(x => x.completed), [1, 2]);
     for (const key of ["dependenciesMs", "splitMs", "slotsMs", "junctionMs", "edgeWriteMs", "freezeMs"]) {
       assert.ok(routingCost[key] >= 0);
     }
@@ -105,9 +130,25 @@ async function exercise(enabled) {
       assert.deepEqual(details.snapshot(), {});
     }
     unpublished(() => routeEdges({ get nodes() { throw failure; } }), original);
+    stages.length = 0;
+    const invalid = { ...input, nodes: input.nodes.map(node => ({ ...node, y: NaN })) };
+    unpublished(() => routeEdges(invalid), error => error.code === "invalid-coordinate");
+    assert.deepEqual(stages.map(x => x.step), ["validateProper", "validateIndex"]);
+    stages.length = 0;
+    validateP4(input);
+    createRoutingBoundaries(input);
+    assert.deepEqual(stages, []);
+    interrupt = row => { if (row.prepared === 2) throw failure; };
+    unpublished(() => routeEdges(input), original);
+    interrupt = undefined;
+    assert.deepEqual(stages.map(x => x.step), ["validateProper", "validateIndex", "validateCoordinates", "validateMs",
+      "endpointNodes", "endpointIndexMs", "groupEdgesMs", "prepared", "prepared"]);
+    assert.equal(stages.at(-1).segments, 2);
+    stages.length = 0;
     // Cancel with an active, populated scratch table, after the first empty boundary.
     const signal = { get aborted() { return details.arcAccess?.storedArcs > 0; } };
     unpublished(() => routeEdges(input, { observe: false, signal }), { name: "AbortError" });
+    assert.deepEqual(stages.filter(x => x.step === "boundary").map(x => x.completed), [1]);
     unpublished(() => routeEdges({ ...input, poison }), original);
     const routed = outputs[0][0];
     unpublished(() => restoreLogicalEdges({ ...routed, poison }), original);
@@ -139,7 +180,38 @@ test("1M routing excludes sampling time and rejects incomplete phases or missing
   assert.equal(meter.values.sampleMs, 37);
   assert.throws(() => meter.finish(), /Incomplete routing/);
   assert.throws(() => routingMeter(true).finish(), /Incomplete routing/);
-  for (const file of ["routing_arcs.js", "routing_dependencies.js", "p5_routing.js", "restore_edges.js"]) {
+  for (const file of ["routing_arcs.js", "routing_dependencies.js", "routing_segments.js",
+    "validate_p4.js", "p5_routing.js", "restore_edges.js"]) {
     assert.throws(() => instrumentDetails(file, ""), /Missing or ambiguous 1M detail probe/);
   }
+});
+
+test("1M P5 construction progress is bounded, detached and charged only to sampling", () => {
+  let time = 0;
+  const rows = [];
+  const meter = routingMeter(false, () => time, (name, row) => {
+    assert.equal(name, "routeEdges");
+    rows.push(row);
+    time += 19;
+  });
+  time += 2;
+  meter.prefix("validateProper");
+  time += 3;
+  meter.milestone("validateMs");
+  assert.deepEqual(rows[0], { step: "validateProper", partialMs: 2 });
+  rows[1].ms = 0;
+  for (let i = 0; i < 100; i++) {
+    for (const key of ["adjacencyMs", "anchorsMs", "segmentsMs"]) {
+      time++;
+      meter.step(key);
+    }
+    time += 2;
+    meter.prepared(100, 4, 3);
+  }
+  assert.deepEqual(rows.slice(2).map(x => x.prepared), [1, 2, 4, 8, 16, 32, 64, 100]);
+  assert.deepEqual(rows.at(-1), { step: "prepared", prepared: 100, total: 100, groupedEdges: 400, segments: 300,
+    adjacencyMs: 100, anchorsMs: 100, segmentsMs: 100, thresholdMs: 200 });
+  assert.equal(meter.values.sampleMs, 19 * rows.length);
+  assert.equal(meter.values.validateMs, 5);
+  assert.equal(meter.values.thresholdMs, 200);
 });

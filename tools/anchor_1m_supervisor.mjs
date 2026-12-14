@@ -36,7 +36,7 @@ function checkTimeout(value) {
 // One worker, no shell or process tree. The caller owns persistence via a
 // synchronous onEvent and checks the manifest. A clean exit can include
 // individual failed cases. RSS/maps are samples, not allocation hard limits.
-export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, caseTimeoutMs }) {
+export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, onSample, caseTimeoutMs }) {
   checkTimeout(timeoutMs);
   if (caseTimeoutMs != null) checkTimeout(caseTimeoutMs);
   if (rssMiB != null && (!Number.isFinite(rssMiB) || rssMiB <= 0)) throw new RangeError("Invalid RSS limit");
@@ -70,6 +70,7 @@ export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, cas
   });
 
   const buffer = Buffer.allocUnsafe(64 * 1024);
+  const reads = onSample && (result.procfs = { statusReads: 0, statusMs: 0, mapsReads: 0, mapsMs: 0 });
   let nextMaps = 0;
   function observePeak(kib) {
     result.peakRssKiB = Math.max(result.peakRssKiB ?? 0, kib);
@@ -83,7 +84,12 @@ export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, cas
     }
     const root = "/proc/" + child.pid;
     try {
+      const observed = performance.now();
       const status = readFileSync(root + "/status", "utf8");
+      if (reads) {
+        reads.statusReads++;
+        reads.statusMs += performance.now() - observed;
+      }
       const state = /^State:\s+(\S)/m.exec(status)?.[1];
       if (state) result.state = state;
       const peak = /^VmHWM:\s+(\d+)/m.exec(status);
@@ -93,8 +99,24 @@ export async function supervise({ command, args, timeoutMs, rssMiB, onEvent, cas
         if (result.failure) return;
       }
       if (forceMaps || performance.now() >= nextMaps) {
-        result.peakMaps = Math.max(result.peakMaps ?? 0, countMaps(root + "/maps", buffer));
+        const beforeMaps = performance.now();
+        const maps = countMaps(root + "/maps", buffer);
+        if (reads) {
+          reads.mapsReads++;
+          reads.mapsMs += performance.now() - beforeMaps;
+        }
+        result.peakMaps = Math.max(result.peakMaps ?? 0, maps);
         nextMaps = performance.now() + mapsIntervalMs;
+        // The two procfs reads span an interval, not an atomic snapshot. A
+        // zombie can have no maps or Vm fields during the final poll.
+        if (onSample && maps && rss && peak) {
+          const size = /^VmSize:\s+(\d+)/m.exec(status);
+          const sample = { event: "memory", pid: child.pid, processMs: observed - started,
+            readMs: performance.now() - observed, maps, rssKiB: Number(rss[1]), hwmKiB: Number(peak[1]),
+            vmSizeKiB: size ? Number(size[1]) : null };
+          try { onSample(sample); }
+          catch (error) { fail("event-error", error); }
+        }
       }
     } catch (error) {
       // The process may exit between the status and maps reads.

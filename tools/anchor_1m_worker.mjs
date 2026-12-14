@@ -7,12 +7,21 @@ function send(event, data = {}) {
   for (let offset = 0; offset < line.length;) offset += writeSync(1, line, offset);
 }
 
-async function worker({ spec, names, providerId, plain }) {
-  let active;
+async function worker({ spec, names, providerId, plain, timeline = false }) {
+  let active, costs;
+  function reportPhase(data) {
+    if (!timeline) return send("phase", data);
+    costs.samples++;
+    costs.readMs += data.memory.readMs;
+    const before = performance.now();
+    // Include previous writes even when a native abort prevents a result.
+    send("phase", { ...data, sampling: costs });
+    costs.writeMs += performance.now() - before;
+  }
   const instrumentation = plain ? null : await import("./anchor_1m_probe.mjs");
   const probe = instrumentation?.installMillionProbe(data => {
-    if (active) send("phase", data);
-  });
+    if (active) reportPhase(data);
+  }, { timeline });
   const { getProductLayoutProvider } = await import("./layout_product_graph.mjs");
   const { prepareInput, runProduct, verifyProduct } = await import("./anchor_1m_graph.mjs");
   const { parseVerilog } = await import("../src/parser/verilogParser.js");
@@ -30,6 +39,7 @@ async function worker({ spec, names, providerId, plain }) {
   send("ready", { modules: catalog.size, provider: provider.id });
   for (const name of names) {
     const row = { name, provider: provider.id };
+    if (timeline) row.sampling = costs = { samples: 0, readMs: 0, writeMs: 0 };
     probe?.reset();
     active = true;
     send("start", { name });
@@ -39,8 +49,8 @@ async function worker({ spec, names, providerId, plain }) {
       let stepStart;
       const { graph, rawNodes, rawEdges } = input.build(name, plain ? null : (phase, state, graph) => {
         const ms = state === "leave" ? performance.now() - stepStart : undefined;
-        send("phase", { phase, state, ms, nodes: graph?.nodes.length, edges: graph?.edges.length,
-          memory: instrumentation.memorySample() });
+        reportPhase({ phase, state, ms, nodes: graph?.nodes.length, edges: graph?.edges.length,
+          memory: instrumentation.memorySample(timeline) });
         if (state === "enter") stepStart = performance.now();
       });
       Object.assign(row, { prepMs: performance.now() - prep, rawNodes, rawEdges,
@@ -57,14 +67,14 @@ async function worker({ spec, names, providerId, plain }) {
         if (!components) throw new Error("Missing component evidence");
         row.stats = probe.snapshot(components);
         row.joinMs = row.stats.phasesMs.placeNetlistBusJoins;
-        send("phase", { phase: "verifyProduct", state: "enter", memory: instrumentation.memorySample() });
+        reportPhase({ phase: "verifyProduct", state: "enter", memory: instrumentation.memorySample(timeline) });
         stepStart = performance.now();
       }
       row.sha = verifyProduct(graph, layout, provider);
       row.verifyMs = performance.now() - verification;
-      if (probe) send("phase", { phase: "verifyProduct", state: "leave", ms: performance.now() - stepStart,
+      if (probe) reportPhase({ phase: "verifyProduct", state: "leave", ms: performance.now() - stepStart,
         nodes: layout.nodes.length, edges: layout.edges.length, wires: layout.wireRoutes.length,
-        memory: instrumentation.memorySample() });
+        memory: instrumentation.memorySample(timeline) });
       row.ok = true;
     } catch (error) {
       row.ok = false;

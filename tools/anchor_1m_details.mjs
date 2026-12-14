@@ -565,6 +565,7 @@ export function instrumentDetails(path, source) {
     case "routing_arcs.js":
       instrumentArcAccess(file, { before, after, replace });
       break;
+    case "validate_p4.js":
     case "p5_routing.js":
     case "routing_segments.js":
     case "routing_cycles.js":
@@ -650,7 +651,8 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
   const local = localRouteProbe();
   return {
     local,
-    meter: routingMeter, arcAccess: null, routeWork: null, newArcAccess, checkArcAccess, addCounts: sum,
+    meter(restoring, now) { return routingMeter(restoring, now, restoring ? undefined : onStage); },
+    arcAccess: null, routeWork: null, newArcAccess, checkArcAccess, addCounts: sum,
     reset() {
       data = {}; metadata = undefined; joinActive = false; local.reset();
       this.arcAccess = this.routeWork = null;

@@ -1,5 +1,6 @@
 // Dedicated process only. Time complete uninstrumented calls in a separate run.
 import { createHash } from "node:crypto";
+import { getHeapSpaceStatistics } from "node:v8";
 import * as probe from "./anchor_layout_probe.mjs";
 import { createDetails, instrumentDetails } from "./anchor_1m_details.mjs";
 import { markMerge, sharedMerge } from "./anchor_1m_merge.mjs";
@@ -10,12 +11,19 @@ const extra = new Set(["componentInputs", "componentView", "connectedComponents"
 const detailKeys = { assignLayers: "p2", buildProperGraph: "proper", mergeHyperedgeDummies: "merge", placeNodes: "p4",
   routeEdges: "p5", placeNetlistBusJoins: "join", buildWireRoutes: "wires" };
 
-export function memorySample() {
+export function memorySample(timeline = false) {
+  const started = timeline ? performance.now() : 0;
   const { heapUsed, rss, external, arrayBuffers } = process.memoryUsage();
-  return { heapUsed, rss, external, arrayBuffers, processPeakRssKiB: process.resourceUsage().maxRSS };
+  const sample = { heapUsed, rss, external, arrayBuffers, processPeakRssKiB: process.resourceUsage().maxRSS };
+  if (timeline) {
+    sample.spaces = Object.fromEntries(getHeapSpaceStatistics().map(space =>
+      [space.space_name, { used: space.space_used_size, allocated: space.space_size }]));
+    sample.readMs = performance.now() - started;
+  }
+  return sample;
 }
 
-export function installMillionProbe(emit) {
+export function installMillionProbe(emit, { timeline = false } = {}) {
   // The worker owns argv[2]. Only read the dedicated diagnostic arguments.
   const { pivotAt, stopAfterPivots } = process.argv[3] === "--anchor-1m-pivots" ? JSON.parse(process.argv[4]) : {};
   const details = globalThis.__anchor1mDetails = createDetails(progress => {
@@ -40,6 +48,7 @@ export function installMillionProbe(emit) {
     phase("sample", name, { progress, elapsedMs: performance.now() - start });
   } });
   let stats, choices, ordinals, component, counts, current, previous, start, largest, sweepStart, sampleStage, merge;
+  let compact, prefix, sequence;
   function reset() {
     stats = probe.reset();
     details.reset();
@@ -47,13 +56,36 @@ export function installMillionProbe(emit) {
     component = -1;
     largest = {};
     current = previous = null;
+    compact = false;
+    if (timeline) {
+      prefix = { events: 0, restored: 0, counts: {}, last: null };
+      sequence = hash();
+    }
     merge = null;
     counts = { scans: 0, selections: 0, updates: 0, comparisons: 0, repairs: 0, builds: 0, peak: 0, initialScan: 0 };
   }
   reset();
 
-  function phase(state, phase, data) {
-    emit({ state, phase, component, ...data, memory: memorySample() });
+  function prefixSummary() {
+    return { ...prefix, counts: { ...prefix.counts }, sha: sequence.copy().digest("hex") };
+  }
+  function phase(state, name, data) {
+    // Keep the ordinary trace verbatim. In timeline mode, aggregate only
+    // complete enter/leave streams for later small components. A large
+    // expansion can still emit its own detailed samples midway through.
+    if (compact && state !== "sample") {
+      const key = name + "." + state;
+      prefix.counts[key] = (prefix.counts[key] ?? 0) + 1;
+      prefix.events++;
+      prefix.last = { component, phase: name, state };
+      sequence.update(JSON.stringify([component, name, state, data?.nodes, data?.edges, data?.digest]) + "\n");
+      if (name !== "restoreLogicalEdges" || state !== "leave") return;
+      const count = ++prefix.restored;
+      if (count & (count - 1)) return;
+      emit({ state: "sample", phase: "smallComponents", component, progress: prefixSummary(), memory: memorySample(true) });
+      return;
+    }
+    emit({ state, phase: name, component, ...data, memory: memorySample(timeline) });
   }
   function large({ nodes, edges }) {
     return nodes >= 10000 || edges >= 10000;
@@ -105,9 +137,14 @@ export function installMillionProbe(emit) {
     enter(name, [input]) {
       current = name;
       if (name === "componentView" || (name === "withStructuralOrdering" && stats.components === 1)) component++;
-      if (name === "packComponents") component = -1;
+      if (name === "packComponents") {
+        compact = false;
+        if (prefix?.events) phase("sample", "smallComponents", { progress: prefixSummary() });
+        component = -1;
+      }
       // Avoid extra writes for thousands of small disconnected components.
       sampleStage = component < 2 || large({ nodes: input?.nodes?.length, edges: input?.edges?.length });
+      if (name === "componentView") compact = timeline && !sampleStage;
       if (name === "orientGraph") choices = { count: 0, hash: hash() };
       if (name === "orderAnchorLayers") sweepStart = stats.sweeps;
       if (name === "mergeHyperedgeDummies") merge = null;
@@ -167,6 +204,7 @@ export function installMillionProbe(emit) {
     }
     const { orderingDigests, ...summary } = stats;
     return { ...summary, orderingHash: ordinals.copy().digest("hex"), largestMs: largest,
+      ...(prefix?.events ? { smallComponents: prefixSummary() } : {}),
       p1: counts, current, previous, details: details.snapshot() };
   } };
 }

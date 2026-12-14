@@ -63,6 +63,35 @@ test("supervisor enforces separate process, case and Linux memory limits", async
   await assert.rejects(run(wait, { rssMiB: 0 }), RangeError);
 });
 
+test("memory timeline measures child procfs reads without mixing them into the case protocol",
+  { skip: !linux }, async () => {
+    const readings = [], events = [];
+    const outcome = await run("setTimeout(() => { send('ready'); send('done'); }, 120);", {
+      onSample: row => readings.push(row), onEvent: row => events.push(row.event)
+    });
+    assert.equal(outcome.failure, null);
+    assert.deepEqual(events, ["ready", "done"]);
+    assert.ok(readings.length > 0);
+    assert.ok(outcome.procfs.mapsReads >= readings.length);
+    assert.ok(outcome.procfs.statusReads >= outcome.procfs.mapsReads);
+    assert.ok(outcome.procfs.statusMs >= 0 && outcome.procfs.mapsMs >= 0);
+    assert.ok(readings.some(row => row.rssKiB > 0));
+    let previous = 0;
+    for (const row of readings) {
+      assert.equal(row.event, "memory");
+      assert.ok(row.pid === readings[0].pid && row.pid > 0 && row.pid !== process.pid);
+      assert.ok(row.processMs >= previous && row.processMs + row.readMs <= outcome.elapsedMs);
+      assert.ok(row.readMs >= 0 && row.maps > 0 && row.maps <= outcome.peakMaps);
+      assert.ok(row.vmSizeKiB >= 0 && row.rssKiB >= 0 && row.hwmKiB <= outcome.peakRssKiB);
+      previous = row.processMs;
+    }
+    const error = Object.assign(new Error("sample write", { cause: new Error("quota") }), { code: "ENOENT" });
+    const failed = await run(wait, { onSample() { throw error; } });
+    assert.equal(failed.failure, "event-error");
+    assert.equal(failed.details.error.stack, error.stack);
+    assert.equal(failed.details.error.cause.message, "quota");
+  });
+
 test("case timeout preserves the last complete simplex prefix and discards a partial next line", async () => {
   const received = [];
   const sample = { event: "phase", state: "sample", phase: "assignLayers", component: 0,

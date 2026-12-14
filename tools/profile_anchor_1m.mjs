@@ -33,15 +33,37 @@ export async function readSpec(manifest, key) {
   return spec;
 }
 
-async function runShard(spec, names, providerId, plain, probeArgs, log) {
+async function runShard(spec, names, providerId, plain, probeArgs, timeline, append) {
   const rows = [], pending = new Set(names);
   let failedProcesses = 0;
   while (pending.size) {
-    let lastPhase, ready = false;
-    const job = { spec, names: [...pending], providerId, plain };
+    let lastPhase, ready = false, writeFailure;
+    const writes = { records: 0, appendMs: 0 };
+    function log(event) {
+      const before = timeline ? performance.now() : 0;
+      try { append(event); }
+      catch (error) {
+        // A persistent I/O failure must not mask the original exception
+        // when publishing the process outcome after stopping the worker.
+        writeFailure ??= { error };
+        throw writeFailure.error;
+      }
+      if (timeline) {
+        writes.records++;
+        writes.appendMs += performance.now() - before;
+      }
+    }
+    const job = { spec, names: [...pending], providerId, plain, timeline };
     const outcome = await supervise({
       command: process.execPath, args: ["--max-old-space-size=" + spec.heapMiB, worker, JSON.stringify(job), ...probeArgs],
       timeoutMs: spec.timeoutMs, rssMiB: spec.rssMiB, caseTimeoutMs: spec.caseTimeoutMs,
+      onSample: timeline ? sample => {
+        // Reference the last event received by the parent. Do not retain
+        // another copy of the progress payload or infer current child work.
+        const last = lastPhase && { phase: lastPhase.phase, state: lastPhase.state, component: lastPhase.component,
+          step: lastPhase.progress?.step, processMs: lastPhase.processMs };
+        log({ ...sample, last });
+      } : undefined,
       onEvent(event, processMs) {
         if (event.event === "phase") event = { ...event, processMs };
         log(event);
@@ -59,10 +81,12 @@ async function runShard(spec, names, providerId, plain, probeArgs, log) {
           if (!plain && event.ok && !event.stats) throw new Error("Missing probe data");
           rows.push(event);
           pending.delete(event.name);
+          lastPhase = undefined;
         }
       }
     });
-    log({ event: "process", ...outcome });
+    // Excludes this record and the manifest/summary outside the worker.
+    log({ event: "process", ...outcome, ...(timeline ? { writes } : {}) });
     if (!outcome.failure) break;
     failedProcesses++;
     if (!pending.delete(outcome.activeName)) break;
@@ -84,11 +108,12 @@ function pivotNumber(name, value, minimum) {
   return Number(value);
 }
 
-export async function profile({ manifest, key, output, plain = false, provider = DEFAULT_LAYOUT_PROVIDER_ID,
+export async function profile({ manifest, key, output, plain = false, timeline = false, provider = DEFAULT_LAYOUT_PROVIDER_ID,
   only, timeoutMs, pivotAt, stopAfterPivots }) {
   pivotAt = pivotNumber("pivotAt", pivotAt, 0);
   stopAfterPivots = pivotNumber("stopAfterPivots", stopAfterPivots, 1);
   const diagnostics = pivotAt !== undefined || stopAfterPivots !== undefined;
+  if (typeof timeline !== "boolean" || (timeline && plain)) throw new Error("Timeline requires a diagnostic run");
   if (diagnostics && plain) throw new Error("Pivot diagnostics cannot use --plain");
   const spec = await readSpec(manifest, key);
   if (!plain && provider !== "native-layered") throw new Error("Use --plain for other providers");
@@ -106,11 +131,11 @@ export async function profile({ manifest, key, output, plain = false, provider =
   } else if (timeoutMs !== undefined) throw new Error("Extended retries require --only");
   const names = only === undefined ? spec.names : [only];
   const probeArgs = diagnostics ? ["--anchor-1m-pivots", JSON.stringify({ pivotAt, stopAfterPivots })] : [];
-  writeFileSync(output, JSON.stringify({ event: "config", key, spec, provider, plain, only, pivotAt, stopAfterPivots,
+  writeFileSync(output, JSON.stringify({ event: "config", key, spec, provider, plain, timeline, only, pivotAt, stopAfterPivots,
     node: process.version, mapLimit: Number(readFileSync("/proc/sys/vm/max_map_count", "utf8")) }) + "\n", { flag: "wx" });
   const shards = Array.from({ length: spec.shards }, () => []);
   names.forEach((name, i) => shards[i % shards.length].push(name));
-  const results = await Promise.all(shards.map((subset, shard) => runShard(spec, subset, provider, plain, probeArgs,
+  const results = await Promise.all(shards.map((subset, shard) => runShard(spec, subset, provider, plain, probeArgs, timeline,
     event => appendFileSync(output, JSON.stringify({ shard, ...event }) + "\n"))));
   const summary = summarize(names, results.flatMap(result => result.rows), provider);
   summary.failedProcesses = results.reduce((sum, item) => sum + item.failedProcesses, 0);
@@ -122,6 +147,7 @@ async function main() {
   const { values } = parseArgs({ options: {
     manifest: { type: "string" }, key: { type: "string" }, output: { type: "string" },
     only: { type: "string" }, timeoutMs: { type: "string" }, plain: { type: "boolean" },
+    timeline: { type: "boolean" },
     pivotAt: { type: "string" }, stopAfterPivots: { type: "string" },
     provider: { type: "string", default: process.env.BENCHMARK_PROVIDER || DEFAULT_LAYOUT_PROVIDER_ID }
   } });

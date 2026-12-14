@@ -47,6 +47,104 @@ test("1M input inventory rejects changed sources, quotas, missing and duplicate 
   await assert.rejects(readSpec(manifest, "small"), /Hash mismatch/);
 });
 
+test("1M diagnostic timeline preserves output and measures per-case phase read and write costs",
+  { skip: process.platform !== "linux" }, async t => {
+    const input = fixture(t);
+    const options = { manifest: input.manifest, key: "small", output: join(input.root, "timeline"), timeline: true };
+    await assert.rejects(profile({ ...options, plain: true }), /requires a diagnostic/);
+    assert.equal((await profile(options)).passed, 1);
+    const data = readFileSync(options.output, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const phases = data.filter(row => row.event === "phase");
+    const result = data.find(row => row.event === "result");
+    const worker = data.find(row => row.event === "process");
+    assert.equal(worker.writes.records, data.indexOf(worker) - 1);
+    assert.ok(worker.writes.appendMs >= 0 && worker.procfs.mapsReads > 0);
+    assert.ok(data.some(row => row.event === "memory" && row.shard === 0 && row.maps > 0));
+    assert.equal(result.sampling.samples, phases.length);
+    assert.equal(result.sampling.readMs, phases.reduce((sum, row) => sum + row.memory.readMs, 0));
+    assert.ok(result.sampling.writeMs >= phases.at(-1).sampling.writeMs);
+    for (const [i, row] of phases.entries()) {
+      assert.equal(row.sampling.samples, i + 1);
+      assert.ok(row.memory.spaces.old_space.used >= 0 && row.memory.readMs >= 0);
+      assert.ok(i === 0 || row.sampling.writeMs >= phases[i - 1].sampling.writeMs);
+    }
+    const plain = await replayCase(input, "plain", true);
+    assert.equal(result.sha, plain.result.sha);
+    assert.equal(plain.result.sampling, undefined);
+    assert.ok(!plain.data.some(row => row.event === "memory"));
+  });
+
+test("1M CLI preserves the first timeline sink failure when publishing the exit also fails",
+  { skip: process.platform !== "linux" }, t => {
+    const { manifest, root } = fixture(t);
+    const preload = join(root, "quota.mjs");
+    writeFileSync(preload, `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      let count = 0;
+      fs.appendFileSync = () => { throw Object.assign(new Error("sample " + (++count),
+        { cause: new Error("quota") }), { code: "ENOSPC" }); };
+      syncBuiltinESMExports();
+    `);
+    const child = spawnSync(process.execPath, ["--import", preload, "tools/profile_anchor_1m.mjs",
+      "--manifest", manifest, "--key", "small", "--timeline", "--output", join(root, "full")],
+    { encoding: "utf8", timeout: 30000 });
+    assert.equal(child.status, 1, child.stderr || child.error?.message);
+    const row = JSON.parse(child.stderr);
+    assert.equal(row.operation, "benchmark.anchor-1m");
+    assert.equal(row.error.message, "sample 1");
+    assert.equal(row.error.code, "ENOSPC");
+    assert.equal(row.error.cause.message, "quota");
+    assert.match(row.error.stack, /appendFileSync/);
+  });
+
+test("1M timeline hashes the small-component sequence and flushes the tail before packing",
+  { skip: process.platform !== "linux" }, async t => {
+    const ids = Array.from({ length: 9 }, (_, i) => i);
+    const input = fixture(t, `module forks(${ids.map(i => "input x" + i + ", output y" + i)});
+      ${ids.map(i => "BUF_X1 buf" + i + " (.A(x" + i + "),.Z(y" + i + "));").join("\n")}
+      endmodule
+      module single(input x, output y);
+      BUF_X1 lone (.A(x),.Z(y));
+      endmodule`);
+    Object.assign(input.spec, { kind: "modules", names: ["forks", "single"], caseTimeoutMs: 10000 });
+    input.save();
+    const original = await replayCase(input, "trace", false);
+    const output = join(input.root, "timeline");
+    const measured = await profile({ manifest: input.manifest, key: "small", output, timeline: true });
+    assert.equal(measured.passed, 2);
+    const rows = readFileSync(output, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const result = rows.find(row => row.event === "result");
+    assert.equal(result.sha, original.result.sha);
+    const samples = rows.filter(row => row.phase === "smallComponents");
+    assert.deepEqual(samples.map(row => row.progress.restored), [1, 2, 4, 7]);
+    assert.ok(rows.indexOf(samples.at(-1)) < rows.findIndex(row => row.phase === "packComponents"));
+    const digest = createHash("sha256"), counts = {};
+    for (const row of original.data.filter(row => row.component >= 2 && row.state !== "sample")) {
+      digest.update(JSON.stringify([row.component, row.phase, row.state, row.nodes, row.edges, row.digest]) + "\n");
+      const key = row.phase + "." + row.state;
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    const last = samples.at(-1).progress;
+    assert.equal(last.sha, digest.digest("hex"));
+    assert.deepEqual(last.counts, counts);
+    assert.equal(last.events, Object.values(counts).reduce((a, b) => a + b, 0));
+    assert.deepEqual(last, result.stats.smallComponents);
+    assert.equal(last.counts["validateRoutes.leave"], 7);
+    assert.equal(original.result.stats.smallComponents, undefined);
+    const second = rows.filter(row => row.event === "result")[1];
+    assert.equal(second.name, "single");
+    assert.equal(second.stats.smallComponents, undefined);
+    const after = rows.slice(rows.indexOf(result) + 1);
+    const phases = after.filter(row => row.event === "phase");
+    assert.equal(phases[0].sampling.samples, 1);
+    assert.equal(phases[0].sampling.writeMs, 0);
+    assert.equal(second.sampling.samples, phases.length);
+    for (const sample of after.filter(row => row.event === "memory" && row.last)) {
+      assert.ok(phases.some(phase => phase.processMs === sample.last.processMs && phase.phase === sample.last.phase));
+    }
+  });
+
 test("1M pivot diagnostics require safe counts, measured execution and isolated stops", async t => {
   const { spec, root, manifest, save } = fixture(t);
   const run = options => profile({ manifest, key: "small", output: join(root, "invalid"), ...options });
