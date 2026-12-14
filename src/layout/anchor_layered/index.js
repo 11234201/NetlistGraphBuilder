@@ -2,7 +2,7 @@ import { createCanonicalGraph } from './ir.js';
 import { componentInputs, componentView } from './component_views.js';
 import { orientGraph } from './p1_orientation.js';
 import { assignLayers } from './p2_layering.js';
-import { buildProperGraph } from './proper_graph.js';
+import { buildProperGraph, buildLayoutProperGraph } from './proper_graph.js';
 import { orderLayers } from './p3_ordering.js';
 import { mergeHyperedgeDummies } from './hyperedge_merge.js';
 import { preparePortGeometry } from './port_geometry.js';
@@ -39,6 +39,7 @@ async function layoutRequest(request,{policy={},signal,onPhase,onProgress,yieldC
   input = null; // Only the canonical snapshot is consumed beyond this point.
   const { contractVersion, inputDigest, options, physicalNets } = canonical;
   const observe=typeof onPhase==='function';
+  const expand = anchor?.id === 'anchor' && !observe ? buildLayoutProperGraph : buildProperGraph;
   const checkpoint=async(graph,componentId)=>{
     checkCancelled(signal);
     if(observe)await onPhase(graph,componentId);
@@ -62,10 +63,10 @@ async function layoutRequest(request,{policy={},signal,onPhase,onProgress,yieldC
     // input digest, but never consumes an extra global ordering digest.
     if(anchor)graph=withStructuralOrdering(graph);
     await checkpoint(graph,componentId);let crossings=null,ranking=null;
-    for(const phase of [orientGraph,assignLayers,buildProperGraph,orderLayers,mergeHyperedgeDummies,preparePortGeometry,prepareSelfLoops]){
+    for(const phase of [orientGraph,assignLayers,expand,orderLayers,mergeHyperedgeDummies,preparePortGeometry,prepareSelfLoops]){
       if(phase===orientGraph)progress?.(1,index);
       if(phase===assignLayers)progress?.(2,index);
-      if(phase===buildProperGraph)progress?.(3,index);
+      if(phase===expand)progress?.(3,index);
       graph=await checkpoint(anchor&&phase===orderLayers?orderAnchorLayers(graph,phaseOptions,anchor):phase(graph,phaseOptions),componentId);
       if(graph.phase==='p3')crossings=graph.phaseData.crossings;
       if(graph.phase==='p2')ranking={optimal:graph.phaseData.optimal,
