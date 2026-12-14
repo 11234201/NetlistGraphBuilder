@@ -3,8 +3,8 @@ import { PhaseError } from './anchor_layered/index.js';
 import { executeNativeLayout } from './native_layout_execution.js';
 import { notifyLayoutProgress } from './anchor_layered/progress.js';
 import { getConnectionPoint,computeBoundsWithRoutes,computeSafeLayoutExtent } from './nodeGeometry.js';
-import { materializeMeasuredGraph } from './measured_geometry.js';
-import { createMeasuredNativePorts } from './native_measured_ports.js';
+import { materializeMeasuredGraph, hasLocalMeasuredPorts } from './measured_geometry.js';
+import { createMeasuredNativePorts, isMeasuredEndpointProjected } from './native_measured_ports.js';
 import { normalizePolicy } from './anchor_layered/policy.js';
 import { normalizeLayoutPolicy } from './layoutPolicy.js';
 import { MEASURED_GRAPH_CONTRACT } from '../contracts/measured_graph.js';
@@ -17,6 +17,31 @@ export const ANCHOR_LAYERED_LAYOUT_PROVIDER_ID='native-layered';
 export const NATIVE_LAYERED_LAYOUT_PROVIDER_ID=ANCHOR_LAYERED_LAYOUT_PROVIDER_ID;
 
 const isAnchorProfile = (profile) => profile === 'anchor' || profile === 'anchor-layered' || profile === 'h08';
+
+// Keep the original encoded lookup for foreign records that may expose live
+// port getters. The ordinary snapshot path retains no conversion indexes.
+const lookupProjection = endpoint => (node, pin, role) => endpoint(node, pin, role).projected;
+
+function nativeRequest(measuredGraph, graph, measured, options, cellSpacing) {
+  const nodeById = new IdMap();
+  for (const node of measured) nodeById.set(node.id, node);
+  const policy = normalizePolicy({ nodeNodeSpacing:40+cellSpacing,nodeNodeBetweenLayers:72+cellSpacing,
+    ...options.nativeLayered?.policy });
+  const { portsByNode, endpoint } = createMeasuredNativePorts(measured, policy);
+  const input={orderChains:measuredGraph.measurements.orderChains,
+    nodes:measured.map((node)=>({id:node.id,displayName:node.label??node.id,width:node.width,height:node.height,
+    ...(node.nodeSpacing === undefined ? {} : { nodeSpacing: node.nodeSpacing }),
+    ports: portsByNode.get(node.id)})),edges:graph.edges.map((edge)=>{
+    const sourceNode=nodeById.get(edge.source),targetNode=nodeById.get(edge.target);
+    if(!sourceNode||!targetNode)throw new PhaseError('adapter','missing-endpoint-node',[edge.id]);
+    const source=endpoint(sourceNode,edge.sourcePin,'source').native,
+      target=endpoint(targetNode,edge.targetPin,'target').native;
+    return {id:edge.id,physicalNetId:getNetGroupKey(edge),sourcePortId:source.id,targetPortId:target.id,
+      minimumLength:edge.minimumLength??1};
+  })};
+  const projected = hasLocalMeasuredPorts(graph) ? isMeasuredEndpointProjected : lookupProjection(endpoint);
+  return { input, policy, projected };
+}
 
 // Shared product adapter; the registry explicitly selects the accepted AnchorLayered (H08) profile.
 // Measurement and public DTO conversion only; no coordinate or route repair pass.
@@ -35,25 +60,16 @@ export class MeasuredAnchorLayoutProvider{
     const spacing=options.layoutPolicy?.spacing??{};
     const cellSpacing=normalizeLayoutPolicy(options.layoutPolicy??{}).spacing.cellSpacing;
     const measured=graph.nodes;
-    const nodeById=new IdMap(measured.map((node)=>[node.id,node]));
-    const policy = normalizePolicy({ nodeNodeSpacing:40+cellSpacing,nodeNodeBetweenLayers:72+cellSpacing,
-      ...options.nativeLayered?.policy });
-    const { portsByNode, endpoint } = createMeasuredNativePorts(measured, policy);
-    const input={orderChains:measuredGraph.measurements.orderChains,
-      nodes:measured.map((node)=>({id:node.id,displayName:node.label??node.id,width:node.width,height:node.height,
-      ...(node.nodeSpacing === undefined ? {} : { nodeSpacing: node.nodeSpacing }),
-      ports: portsByNode.get(node.id)})),edges:graph.edges.map((edge)=>{
-      const sourceNode=nodeById.get(edge.source),targetNode=nodeById.get(edge.target);
-      if(!sourceNode||!targetNode)throw new PhaseError('adapter','missing-endpoint-node',[edge.id]);
-      const source=endpoint(sourceNode,edge.sourcePin,'source').native,
-        target=endpoint(targetNode,edge.targetPin,'target').native;
-      return {id:edge.id,physicalNetId:getNetGroupKey(edge),sourcePortId:source.id,targetPortId:target.id,
-        minimumLength:edge.minimumLength??1};
-    })};
-    const result=await executeNativeLayout(input,{profile:this.profile,
+    let { input, policy, projected } = nativeRequest(measuredGraph, graph, measured, options, cellSpacing);
+    const pending=executeNativeLayout(input,{profile:this.profile,
       orderGroups:isAnchorProfile(this.profile)?measuredGraph.measurements.orderGroups:[],
       policy,signal:options.signal,onPhase:options.nativeLayered?.onPhase,onProgress:options.onProgress,
       yieldControl:options.nativeLayered?.yieldControl});
+    // Release our own references only. The worker has posted the request
+    // or the in-process path has consumed it before its first checkpoint.
+    input = null;
+    measuredGraph = null;
+    const result = await pending;
     const nodePositions=new Map(result.nodes.map((node)=>[node.id,node])),edgeRoutes=new Map(result.edges.map((edge)=>[edge.id,edge]));
     const margin=spacing.margin??32;
     const nodes=measured.map((node)=>({...node,x:nodePositions.get(node.id).x+margin,y:nodePositions.get(node.id).y+margin}));
@@ -66,11 +82,11 @@ export class MeasuredAnchorLayoutProvider{
       const source = positionedById.get(edge.source), target = positionedById.get(edge.target);
       const first = getConnectionPoint(source, edge.sourcePin, 'source');
       const last = getConnectionPoint(target, edge.targetPin, 'target');
-      if (endpoint(source, edge.sourcePin, 'source').projected) {
+      if (projected(source, edge.sourcePin, 'source')) {
         points[0].x = first.x;
         points.unshift(first);
       } else points[0] = first;
-      if (endpoint(target, edge.targetPin, 'target').projected) {
+      if (projected(target, edge.targetPin, 'target')) {
         points.at(-1).x = last.x;
         points.push(last);
       } else points[points.length - 1] = last;

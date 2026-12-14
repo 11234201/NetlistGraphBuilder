@@ -57,6 +57,14 @@ test("1M diagnostic timeline preserves output and measures per-case phase read a
     const phases = data.filter(row => row.event === "phase");
     const result = data.find(row => row.event === "result");
     const worker = data.find(row => row.event === "process");
+    const proper = phases.filter(row => row.phase === "buildProperGraph" && row.state === "sample"
+      && row.component === 0).map(row => row.progress);
+    assert.deepEqual(proper.map(row => row.step), ["checkedP2", "checkedRecords", "endpoints", "expected",
+      "predictedLayers", "built", "nodesSorted", "edgesSorted", "layers", "sorted", "validated", "frozen"]);
+    assert.equal(proper[4].maxWidth, proper[8].maxWidth);
+    assert.equal(proper[4].layers, proper[8].layers);
+    assert.ok(proper[4].maxWidth > 0);
+    assert.equal(proper[4].ports, proper[2].ports + 2 * (proper[3].ordinary + proper[3].inverted));
     assert.equal(worker.writes.records, data.indexOf(worker) - 1);
     assert.ok(worker.writes.appendMs >= 0 && worker.procfs.mapsReads > 0);
     assert.ok(data.some(row => row.event === "memory" && row.shard === 0 && row.maps > 0));

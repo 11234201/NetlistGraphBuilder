@@ -1,9 +1,20 @@
-import { MEASURED_GRAPH_CONTRACT } from "../contracts/measured_graph.js";
+import { MEASURED_GRAPH_CONTRACT, isMeasuredGraphSnapshot, usesStandardArrayMap } from "../contracts/measured_graph.js";
+
+const localGraphs = new WeakSet();
+
+export function hasLocalMeasuredPorts(graph) {
+  return localGraphs.has(graph);
+}
 
 export function materializeMeasuredGraph(measured) {
   if (measured?.contract !== MEASURED_GRAPH_CONTRACT) throw new Error("Layout requires a complete MeasuredGraph");
   const { diagram, measurements } = measured;
-  return { ...diagram, nodes: diagram.nodes.map((node) => {
+  const graph = { ...diagram };
+  const raw = diagram.nodes, map = raw.map;
+  // The caller can change the diagram after measurement. Check the
+  // mapper used here, before it can replace itself or expose our nodes.
+  const local = isMeasuredGraphSnapshot(measured) && usesStandardArrayMap(raw, map);
+  graph.nodes = Reflect.apply(map, raw, [(node) => {
     const geometry = measurements.nodes.get(node.id);
     // Coordinates live on the new node. Ports are immutable local geometry;
     // resizeMeasuredPorts creates writable copies only when reflow is needed.
@@ -12,7 +23,9 @@ export function materializeMeasuredGraph(measured) {
     // an unrelated diagram property must not bypass its validation/default.
     if (geometry.nodeSpacing === undefined && Object.hasOwn(node, "nodeSpacing")) delete result.nodeSpacing;
     return result;
-  }) };
+  }]);
+  if (local) localGraphs.add(graph);
+  return graph;
 }
 
 /** Reflow an explicit geometric policy after resize; no domain kind is consulted. */

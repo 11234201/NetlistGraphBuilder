@@ -85,7 +85,7 @@ function dagEvidence(ids, edges, metadata) {
 
 // Index edges once per physical net. Reuse the canonical port map to count
 // inverted endpoints before merging. Only two extreme groups are retained.
-function expansion(input, nodes, ports, invertedPorts) {
+function expansion(input, nodes, ports, invertedPorts, widthDelta) {
   const heads = new Map(), next = new Int32Array(input.edges.length);
   for (let i = 0; i < input.edges.length; i++) {
     const net = input.edges[i].physicalNetId;
@@ -97,14 +97,18 @@ function expansion(input, nodes, ports, invertedPorts) {
     const groups = new Map();
     for (let i = first; i !== -1; i = next[i]) {
       const edge = input.edges[i];
-      const span = nodes.get(edge.targetNodeId).layer - nodes.get(edge.sourceNodeId).layer;
+      const start = nodes.get(edge.sourceNodeId).layer, end = nodes.get(edge.targetNodeId).layer;
+      const span = end - start;
       const group = groups.get(edge.sourcePortId) ?? { edgeIndex: i, fanout: 0, maxSpan: 0, ordinary: 0, inverted: 0 };
       group.fanout++;
       group.maxSpan = Math.max(group.maxSpan, span);
       group.ordinary += Math.max(0, span - 1);
-      if (invertedPorts) {
-        group.inverted += Number(ports.get(edge.sourcePortId).side === "WEST");
-        group.inverted += Number(ports.get(edge.targetPortId).side === "EAST");
+      const source = invertedPorts && ports.get(edge.sourcePortId).side === "WEST";
+      const target = invertedPorts && ports.get(edge.targetPortId).side === "EAST";
+      group.inverted += Number(source) + Number(target);
+      if (widthDelta) {
+        widthDelta[start + (source ? 0 : 1)]++;
+        widthDelta[end + (target ? 1 : 0)]--;
       }
       groups.set(edge.sourcePortId, group);
     }
@@ -268,7 +272,7 @@ function pivotTrace(row, componentIndex) {
 
 // Each insertion must have exactly one site. Abort on source drift rather than
 // silently returning a zero for a measurement that was never made.
-export function instrumentDetails(path, source) {
+export function instrumentDetails(path, source, { timeline = false } = {}) {
   const file = String(path).replaceAll("\\", "/").split("/").at(-1);
   const replace = (target, replacement) => {
     const index = source.indexOf(target);
@@ -281,7 +285,7 @@ export function instrumentDetails(path, source) {
   const after = (target, code) => replace(target, target + "\n" + code);
   switch (file) {
     case "measured_anchor_layout.js":
-      before("const result=await executeNativeLayout(", "__details.metadata(nodeById);");
+      before("return { input, policy, projected };", "__details.metadata(nodeById);");
       before("const nodePositions=new Map(result.nodes.map", "__details.metadata(undefined);");
       break;
     case "network_simplex.js":
@@ -521,8 +525,24 @@ export function instrumentDetails(path, source) {
         return __output;`);
       break;
     case "proper_graph.js":
+      if (timeline) {
+        after("validateP2(input);", '__details.stage("buildProperGraph", { step: "checkedP2" });');
+        before("const nodeById = new IdMap()", '__details.stage("buildProperGraph", { step: "checkedRecords", fixed });');
+        before("const makeDummy =", `
+          const __portCount = portById.size, __widths = new Float64Array(input.layers.length + 1);
+          __details.stage("buildProperGraph", { step: "endpoints", nodes: nodeById.size, ports: __portCount });`);
+        before("edges.sort((a, b)", '__mark("nodesSorted");');
+        before("const layers = input.layers.map(", '__mark("edgesSorted");');
+        before("const result = { ...input, phase: 'proper'", `
+          let __maxWidth = 0;
+          for (const layer of layers) __maxWidth = Math.max(__maxWidth, layer.nodeIds.length);
+          if (__maxWidth !== __expectedWidth) throw new Error("P2 width estimate disagrees with expanded layers");
+          __details.stage("buildProperGraph", {
+            step: "layers", layers: layers.length, maxWidth: __maxWidth });`);
+        after("freezeRecord(result);", '__mark("frozen");');
+      }
       before("const makeDummy =", `
-        const __expansion = __details.expansion(input, nodeById, portById, invertedPorts);
+        const __expansion = __details.expansion(input, nodeById, portById, invertedPorts${timeline ? ", __widths" : ""});
         const __dummies = __expansion.expectedSpan + __expansion.expectedInverted;
         const __mark = step => __details.stage("buildProperGraph", {
           step, nodes: nodes.length, edges: edges.length, chains: chains.length });
@@ -530,6 +550,14 @@ export function instrumentDetails(path, source) {
           edges: input.edges.length + __dummies, chains: input.edges.length,
           ordinary: __expansion.expectedSpan, inverted: __expansion.expectedInverted });
         let __next = 65536;`);
+      if (timeline) before("const makeDummy =", `
+        let __expectedWidth = 0, __active = 0;
+        for (const layer of input.layers) {
+          __active += __widths[layer.index];
+          __expectedWidth = Math.max(__expectedWidth, layer.nodeIds.length + __active);
+        }
+        __details.stage("buildProperGraph", { step: "predictedLayers", layers: input.layers.length,
+          maxWidth: __expectedWidth, ports: __portCount + 2 * __dummies });`);
       before("segmentIds[index] = id;", `
         if (edges.length === __next) {
           __mark("segments");

@@ -120,7 +120,7 @@ export function installMillionProbe(emit, { timeline = false, projection = false
   }
   function instrument(url, raw) {
     const normalized = raw.replaceAll("\r\n", "\n");
-    let source = instrumentDetails(url, projection ? instrumentProjection(url, normalized) : normalized);
+    let source = instrumentDetails(url, projection ? instrumentProjection(url, normalized) : normalized, { timeline });
     if (url.endsWith("/p1_orientation.js")) {
       const insert = (anchor, statement) => {
         if (source.split(anchor).length !== 2) throw new Error("Missing P1 probe at " + anchor);

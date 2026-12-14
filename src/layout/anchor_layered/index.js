@@ -22,12 +22,21 @@ export { CONTRACT_VERSION,PACKAGE_VERSION,PhaseError } from './protocol.js';
 
 // Offline ES-module entry. Only completed, validated geometry is returned;
 // immutable raw phases are opt-in research observations, not partial UI results.
-export async function layoutGraph(input,{policy={},signal,onPhase,onProgress,yieldControl,profile='baseline',orderGroups=[]}={}){
+export function layoutGraph(input, options = {}) {
+  // An async frame can retain its original arguments across every checkpoint.
+  // Give it an envelope we own and detach the input after P0 conversion.
+  return layoutRequest({ input }, options);
+}
+
+async function layoutRequest(request,{policy={},signal,onPhase,onProgress,yieldControl,profile='baseline',orderGroups=[]}){
+  let input = request.input;
+  request.input = null;
   if(!['baseline','anchor','anchor-layered','h08'].includes(profile))throw new PhaseError('p0','unsupported-profile');
   checkCancelled(signal);
   const isAnchor=profile==='anchor'||profile==='anchor-layered'||profile==='h08';
   const anchor=isAnchor?normalizeAnchorProfile(input,orderGroups,profile):null;
   let canonical=createCanonicalGraph(anchor?splitImplicitEndpoints(input):input,policy,{signal});
+  input = null; // Only the canonical snapshot is consumed beyond this point.
   const { contractVersion, inputDigest, options, physicalNets } = canonical;
   const observe=typeof onPhase==='function';
   const checkpoint=async(graph,componentId)=>{

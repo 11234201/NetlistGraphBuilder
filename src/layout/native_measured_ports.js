@@ -3,6 +3,14 @@ import { PhaseError, compareIds } from "./anchor_layered/protocol.js";
 import { createNativePortIdEncoder } from "./native_port_ids.js";
 import { getPort } from "./nodeGeometry.js";
 
+const isVertical = side => side === "top" || side === "bottom";
+
+// The same measured port is selected for each late pin read, including
+// aliases, fallback directions and the empty virtual port.
+export function isMeasuredEndpointProjected(node, pin, role) {
+  return isVertical(getPort(node, pin, role)?.side);
+}
+
 export function createMeasuredNativePorts(nodes, policy) {
   const encode = createNativePortIdEncoder(nodes);
   const byId = new IdMap();
@@ -19,7 +27,7 @@ export function createMeasuredNativePorts(nodes, policy) {
       if (!["left", "right", "top", "bottom"].includes(side)) {
         throw new PhaseError("adapter", "invalid-port-side", [id], side);
       }
-      const projected = side === "top" || side === "bottom";
+      const projected = isVertical(side);
       const east = projected ? role === "source" : side === "right";
       const native = { id, side: east ? "EAST" : "WEST", x, y, width: 0, height: 0,
         borderOffset: east ? x - node.width : -x };
