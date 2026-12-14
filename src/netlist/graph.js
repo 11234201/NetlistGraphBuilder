@@ -9,7 +9,7 @@ import { createModuleConnectionResolver } from "./connection_resolver.js";
 import { createGraphSignalConnections } from "./graph_signal_connections.js";
 import { isWritableSignalSequence } from "./connection_sequences.js";
 import { createCompactSignalDisplayPlan } from "./compact_signal_display.js";
-import { expressionCellSemantics, lowerGraphExpressions } from "./expression_graph.js";
+import { lowerGraphExpressions } from "./expression_graph.js";
 import { lowerAlwaysBlocks } from "./always_graph.js";
 import { evidencedDirection, resolveGraphCellSemantics } from "./graph_operator_profiles.js";
 import {
@@ -84,7 +84,6 @@ export function buildSchematicGraph(module, options = {}) {
     return childEnvironments.get(cell);
   };
   const getSemantics = (cell, directionsOnly) => {
-    if (cell.expressionOperator) return expressionCellSemantics(cell);
     return resolveGraphCellSemantics(cell, resolver, {
       moduleDefinition: referencedModuleFor(cell), cellConfig, cellLibrary: options.cellLibrary,
       builtinCellRecognition: options.builtinCellRecognition !== false, netRanges,
@@ -215,7 +214,7 @@ export function buildSchematicGraph(module, options = {}) {
     const formalPorts = referencedModule ? new Map(referencedModule.ports.map((port) => [port.name, port])) : null;
     const semantics = getSemantics(cell);
     const { kind: cellKind, pinDirections, libraryCell, builtinCell, builtinRejection, diagnostics } = semantics;
-    const operatorInfo = cell.expressionOperator || semantics.operatorInfo;
+    const { operatorInfo, dependencyModel } = semantics;
     const availableDiagnostics = Math.max(0, LIBERTY_LIMITS.maxDiagnostics - graph.diagnostics.length);
     graph.diagnostics.push(...diagnostics.slice(0, availableDiagnostics));
     if (cell.expressionOperator?.diagnostics?.length) {
@@ -239,6 +238,7 @@ export function buildSchematicGraph(module, options = {}) {
       id: makeNodeId("cell", cell.instance),
       kind: "cell",
       gateKind: cellKind.kind,
+      dependencyModel,
       inferenceSource: cellKind.source,
       ...(operatorInfo ? { operatorInfo, cellClass: operatorInfo.cellClass } : {}),
       ...(cellKind.naming ? { namingInference: cellKind.naming } : {}),
@@ -538,6 +538,8 @@ function applyNodePropertyOverrides(node, overrides) {
 
   for (const key of ["label", "title", "subtitle", "gateKind", "inferenceSource"]) {
     if (propertyOverride[key] !== undefined && propertyOverride[key] !== "") {
+      if (key === "gateKind") node.semanticGateKind = node.gateKind;
+      if (key === "inferenceSource") node.semanticInferenceSource = node.inferenceSource;
       node[key] = String(propertyOverride[key]);
       if (key === "label") node.hasExplicitLabel = true;
       if (key === "title") node.hasExplicitTitle = true;

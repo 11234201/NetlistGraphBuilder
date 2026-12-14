@@ -3,7 +3,9 @@ import test from "node:test";
 import { collectCellTypeSummary, createCellDefinitionDraft, prepareCellDefinitionSave } from "../../src/domains/netlist/cell_definition_query.js";
 import { inferCellKind } from "../../src/infer/defaultCellRules.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
-import { createModuleConnectivityTemplate } from "../../src/domains/netlist/hierarchy_connectivity.js";
+import { compareModules } from "../../src/analysis/moduleCompare.js";
+import { inspectGraphNode } from "../../src/analysis/graphInspector.js";
+import { analyzeHierarchicalCone, createModuleConnectivityTemplate } from "../../src/domains/netlist/hierarchy_connectivity.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 
 const selector = ".A(a),.B(b),.S(s),.Y(y)";
@@ -80,6 +82,30 @@ test("exact aliases determine pin roles and the family before the name is consid
     assert.equal(conflict.status, "mismatch", type);
     assert.equal(conflict.kind, "blackbox", type);
     assert.ok(conflict.codes.includes("vector-interface-mismatch"));
+  }
+});
+
+test("display overrides leave Inspector, Compare and the analysis model on the original classification", () => {
+  const [module] = parseVerilog("module top(input a,b,s,output y); CORE_MUX2 u(" + selector + "); endmodule").modules;
+  const graph = buildSchematicGraph(module);
+  const debug = buildSchematicGraph(module, { overrides: { nodeProperties: {
+    "cell:u": { gateKind: "blackbox", inferenceSource: "user-config", title: "Debug title" }
+  } } });
+  const node = debug.nodes.find(item => item.ref?.instance === "u");
+  assert.deepEqual([node.gateKind, node.title, node.dependencyModel], ["blackbox", "Debug title", "scalar"]);
+  const summary = new Map(inspectGraphNode(debug, node).summary);
+  assert.deepEqual([summary.get("Gate"), summary.get("Inference")], ["mux", "rule"]);
+  assert.deepEqual(compareModules(module, module, graph, debug).commonGateKinds, ["mux"]);
+});
+
+test("hierarchical cones distinguish ordinary leaves, unverified interfaces and unknown definitions", () => {
+  for (const [type, code] of [["CORE_MUX2", null], ["CORE_PMUX", "unverified-interface"], ["UNMODELED", "blackbox"]]) {
+    const design = parseVerilog(`module top(input a,b,s,output y); ${type} u(${selector}); endmodule`);
+    const cone = analyzeHierarchicalCone(design, { rootModuleName: "top", kind: "net", localId: "y" },
+      { direction: "fanin", faninDepth: 1 });
+    const leaves = cone.diagnostics.filter(item => ["unverified-interface", "blackbox"].includes(item.code));
+    if (type === "CORE_PMUX") assert.ok(cone.diagnostics.some(item => item.code === "operator-interface-unverified"));
+    assert.deepEqual(leaves.map(item => item.code), code ? [code] : [], type);
   }
 });
 

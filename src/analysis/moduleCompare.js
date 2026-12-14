@@ -63,8 +63,7 @@ export function compareModules(leftModule, rightModule, leftGraph, rightGraph) {
       left: [...leftNets].filter((name) => !rightNets.has(name)),
       right: [...rightNets].filter((name) => !leftNets.has(name))
     },
-    commonGateKinds: [...new Set(leftGraph.nodes.filter(isCell).map(gateKind))]
-      .filter((kind) => rightGraph.nodes.filter(isCell).some((node) => gateKind(node) === kind)),
+    commonGateKinds: Object.keys(leftStats.gateKinds).filter(kind => Object.hasOwn(rightStats.gateKinds, kind)),
     left: leftStats,
     right: rightStats,
     delta: {
@@ -80,7 +79,8 @@ export function analyzeGraphStats(graph) {
   const gateKinds = {};
   const fanoutByNode = new Map();
   for (const node of cells) {
-    gateKinds[gateKind(node)] = (gateKinds[gateKind(node)] || 0) + 1;
+    const kind = gateKind(node);
+    gateKinds[kind] = (gateKinds[kind] || 0) + 1;
   }
   for (const edge of graph.edges) {
     fanoutByNode.set(edge.source, (fanoutByNode.get(edge.source) || 0) + 1);
@@ -147,6 +147,7 @@ function isCell(node) {
   return node.kind === "cell";
 }
 
-function gateKind(node) {
-  return node.gateKind || "blackbox";
+export function gateKind(node) {
+  const kind = node.semanticGateKind ?? node.gateKind;
+  return kind === "operator" && node.operatorInfo?.family ? node.operatorInfo.family.toLowerCase() : kind || "blackbox";
 }

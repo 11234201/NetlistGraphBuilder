@@ -26,8 +26,8 @@ function pinIntervals(node) {
 const layouts = new WeakMap();
 function splitLayout(node) {
   const info = node.operatorInfo;
-  if (info?.match?.source !== "known-yosys-type" || info.analysisSemantics !== "combinational" ||
-      node.hasExplicitGateKind || node.referencedModuleName || node.signalJoin || !node.pinEndpoints) return null;
+  if (node.dependencyModel !== "rtlil" || info?.match?.source !== "known-yosys-type" ||
+      node.referencedModuleName || node.signalJoin || !node.pinEndpoints) return null;
   if (!layouts.has(node)) layouts.set(node, readLayout(node));
   return layouts.get(node);
 }

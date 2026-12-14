@@ -72,10 +72,10 @@ export function inspectGraphNode(graph, node, options = {}) {
       ["Kind", node.operatorInfo?.origin === "expression" ? "expression" : node.kind],
       ["Label", node.label],
       ...(signal ? [["Width", signal.width]] : []),
-      ["Gate", node.builtinInfo && node.gateKind === "blackbox" && !node.hasExplicitGateKind
-        ? node.builtinInfo.category : node.gateKind || node.title || "-"],
+      ["Gate", node.builtinInfo && (node.semanticGateKind ?? node.gateKind) === "blackbox"
+        ? node.builtinInfo.category : node.semanticGateKind || node.gateKind || node.title || "-"],
       ["Cell type", node.subtitle || "-"],
-      ["Inference", node.inferenceSource || "-"],
+      ["Inference", node.semanticInferenceSource || node.inferenceSource || "-"],
       ...compactLibraryRows
     ],
     attributes,

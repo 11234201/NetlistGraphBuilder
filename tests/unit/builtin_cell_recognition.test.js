@@ -102,7 +102,11 @@ test("verified tie cells retain their classification and output-only structural 
     assert.deepEqual(f.connectivity().dependencies.get(output), []);
     assert.equal(fixedOutput(f.node, output), true);
     assert.equal(fixedOutput(f.node, "\\" + output), true);
-    assert.equal(fixedOutput({ ...f.node, hasExplicitGateKind: true }, output), false);
+    const debug = sample(type, [], [output], {
+      overrides: { nodeProperties: { "cell:G": { gateKind: "buf", title: "Debug" } } }
+    });
+    assert.equal(debug.node.gateKind, "buf");
+    assert.equal(fixedOutput(debug.node, output), true);
     const path = f.path(output);
     assert.equal(path.status, "complete");
     assert.equal(path.startCount, 1);

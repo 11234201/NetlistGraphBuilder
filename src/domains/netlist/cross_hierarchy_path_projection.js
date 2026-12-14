@@ -66,13 +66,14 @@ export function projectCrossHierarchyPath({
     const terminal = leaf ? state.descriptor.slot : node.kind === "assign" ? null : node.label;
     if (leaf && !Object.hasOwn(node.pinDirections, terminal)) {
       const pin = state.descriptor;
-      const port = { pin: terminal, rawPin: pin.rawName, direction: pin.direction, objectRef: detail.objectRef,
+      const role = pin.role ? { role: pin.role, roleSource: pin.roleSource } : {};
+      const direction = { direction: pin.direction, source: pin.directionSource || state.cell.semantics?.source || "hierarchy", ...role };
+      const port = { pin: terminal, rawPin: pin.rawName, direction: pin.direction, objectRef: detail.objectRef, ...role,
+        actualWidth: pin.actualWidth, formalWidth: pin.formalWidth,
         side: pin.direction === "input" ? "left" : "right",
         ...(state.reference?.width > 1 ? { busWidth: state.reference.width } : {}) };
       node.portDescriptors.push(port);
-      Object.defineProperty(node.pinDirections, terminal, {
-        value: { direction: pin.direction, source: state.cell.semantics?.source || "hierarchy" }, enumerable: true
-      });
+      Object.defineProperty(node.pinDirections, terminal, { value: direction, enumerable: true });
       node.ref.pins.push({ pin: pin.rawName, pinDisplayName: terminal, net: pin.net, netDisplayName: pin.netDisplayName });
       projectionMap.set(scopedId("pin", rootModuleName, detail.hierarchyPath, state.localId, terminal), detail.objectRef);
     }
@@ -126,9 +127,11 @@ function makeLeaf(id, state, detail) {
   const label = cell.displayName;
   const gateKind = cell.semantics?.kind || "blackbox";
   return {
-    id, kind: "cell", gateKind, label, title: cell.semantics?.title || gateKind.toUpperCase(),
+    id, kind: "cell", gateKind, label, title: cell.semantics?.title || (gateKind === "operator" && cell.operatorInfo?.family) || gateKind.toUpperCase(),
     subtitle: detail.hierarchyPath.join("/") || context.moduleName,
     inferenceSource: cell.semantics?.source, operatorInfo: cell.operatorInfo,
+    ...(cell.operatorInfo ? { cellClass: cell.operatorInfo.cellClass } : {}),
+    ...(cell.semantics?.naming ? { namingInference: cell.semantics.naming } : {}),
     hierarchyPath: detail.hierarchyPath, hierarchyRootModuleName: detail.hierarchyRootModuleName,
     objectRef, pinDirections: {}, portDescriptors: [],
     ref: { instance: cell.instance, instanceDisplayName: label, type: cell.type,

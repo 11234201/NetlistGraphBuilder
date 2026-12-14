@@ -3,7 +3,7 @@ import { inferCellKind } from "../../infer/defaultCellRules.js";
 import { builtinCellTitle } from "../../infer/builtin_cells.js";
 import { createModuleConnectionResolver, getPinConnectionStructure } from "../../netlist/connection_resolver.js";
 import { createModuleParameterEnvironment } from "../../netlist/parameter_occurrence.js";
-import { expressionCellSemantics, lowerGraphExpressions } from "../../netlist/expression_graph.js";
+import { lowerGraphExpressions } from "../../netlist/expression_graph.js";
 import { lowerAlwaysBlocks } from "../../netlist/always_graph.js";
 import { evidencedDirection, resolveGraphCellSemantics } from "../../netlist/graph_operator_profiles.js";
 import { isWritableSignalSequence } from "../../netlist/connection_sequences.js";
@@ -248,7 +248,7 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     resolver = prepared.resolver; childBindings = prepared.childBindings;
   }
   let netRanges = new Map((module.nets || []).filter(net => net.range).map(net => [net.name, net.range]));
-  const getSemantics = (cell, directionsOnly) => cell.expressionOperator ? expressionCellSemantics(cell) : resolveGraphCellSemantics(cell, resolver, {
+  const getSemantics = (cell, directionsOnly) => resolveGraphCellSemantics(cell, resolver, {
     ...options, moduleDefinition: childBindings.get(cell)?.module || null, netRanges,
     overrides: graphOverrides?.cellPinDirections?.[cell.instance] || {}
   }, directionsOnly);
@@ -312,7 +312,7 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     const childModule = binding?.module || null;
     const semantics = getSemantics(cell);
     if (!childModule && (semantics.libraryCell || semantics.builtinCell)) leafSemantics.set(cell.instance, semantics);
-    const operatorInfo = cell.expressionOperator || semantics.operatorInfo;
+    const { operatorInfo, dependencyModel } = semantics;
     if (semantics.diagnostics.length && templateDiagnostics.length < 200) {
       templateDiagnostics.push(...semantics.diagnostics.slice(0, 200 - templateDiagnostics.length));
     }
@@ -383,7 +383,7 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
       type: cell.type,
       childModuleName: childModule?.name || null,
       ...(cell.blackbox === true ? { blackbox: true } : {}),
-      semantics: Object.freeze({ ...semantics.kind, ...(semantics.builtinCell && semantics.kind.source === "builtin"
+      semantics: Object.freeze({ ...semantics.kind, dependencyModel, ...(semantics.builtinCell && semantics.kind.source === "builtin"
         ? { category: semantics.builtinCell.category, title: builtinCellTitle(semantics.builtinCell) } : {}) }),
       ...(operatorInfo ? { operatorInfo } : {}),
       pins
@@ -640,7 +640,7 @@ export function projectHierarchicalRenderGraph(result, options = {}) {
         gateKind: inferred.kind,
         inferenceSource: inferred.source,
         ...(inferred.naming ? { namingInference: inferred.naming } : {}),
-        title: inferred.title || inferred.kind.toUpperCase(),
+        title: inferred.title || (inferred.kind === "operator" && node.operatorInfo?.family) || inferred.kind.toUpperCase(),
         subtitle: node.type || node.moduleName,
         pinDirections: { IN: { direction: "input", role: "data" }, OUT: { direction: "output", role: "data" } },
         portDescriptors: [
@@ -855,7 +855,12 @@ function followCellEndpoint(result, queues, state, context, endpoint, templates,
   }
 
   if (cell.type && !templates.has(cell.type) && cell.operatorInfo?.origin !== "expression") {
-    addBoundary(result, state, "blackbox", cell.type);
+    if (cell.semantics?.naming?.interface === "incompatible" ||
+        cell.operatorInfo?.recognized && cell.operatorInfo.interfaceStatus !== "verified") {
+      addBoundary(result, state, "unverified-interface", cell.type);
+    } else if (cell.blackbox || cell.semantics?.kind === "blackbox") {
+      addBoundary(result, state, "blackbox", cell.type);
+    }
   }
   const childDirection = state.direction === "fanin" ? ["input", "inout"] : ["output", "inout"];
   for (const pin of cell.pins.filter((item) => childDirection.includes(item.direction))) {

@@ -347,6 +347,68 @@ test("Liberty outputs retain only their verified dependencies", async () => {
   const wrong = await query(design, [port("a")], [port("y")], { cellLibrary });
   assert.equal(wrong.path.status, "no-path");
   assert.deepEqual(wrong.visibleGraph.edges, []);
+  const cellConfig = { cells: { PAIR: { gateKind: "BLACKBOX", pins: {} } } };
+  const blocked = await query(design, [port("a")], [port("x")], { cellLibrary, cellConfig });
+  assert.ok(blocked.path.reasons.includes("blackbox-boundary"));
+  assert.equal(blocked.path.starts[0].reachable, false);
+});
+
+test("wrapped and exact muxes keep the selected lane, role and original port width in path projections", async () => {
+  for (const type of ["WORD_MUX2", "\\$mux #(.WIDTH(2))"]) {
+    const design = parseVerilog(`module top(input [1:0] a,b, input s, output [1:0] y);
+      ${type} u(.A({a[0],a[1]}),.B({b[1],b[0]}),.S(s),.Y({y[1],y[0]})); endmodule`);
+    const templates = buildModuleConnectivityTemplates(design);
+    const good = await query(design, [port("a[0]"), port("s")], [port("y[1]")], { templates });
+    assert.equal(good.path.status, "complete", JSON.stringify(good.path.boundaryDiagnostics));
+    assert.ok(good.path.starts.every(row => row.reachable), type);
+    const [leaf] = leaves(good);
+    assert.equal(leaf.gateKind, "mux");
+    const selector = leaf.portDescriptors.find(pin => pin.rawPin === "S");
+    assert.equal(selector.role, "select");
+    assert.equal(leaf.pinDirections[selector.pin].role, "select");
+    assert.equal(leaf.pinDirections[selector.pin].source, templates.get("top").cellByInstance.get("u").pins
+      .find(pin => pin.rawName === "S").directionSource);
+    assert.equal(leaf.portDescriptors.find(pin => pin.rawPin === "A").actualWidth, 2);
+    assert.equal((await query(design, [port("a[1]")], [port("y[1]")], { templates })).path.status, "no-path");
+  }
+});
+
+test("split binary selectors reach each mux lane while mixed-width bitwise inputs lack a lane mapping", async () => {
+  const design = parseVerilog(`module top(input [1:0] a,b,c,d, input s,t, output [1:0] y);
+    CORE_MUX4 u(.D0(a),.D1(b),.D2(c),.D3(d),.S0(s),.S1(t),.Y(y)); endmodule`);
+  const selected = await query(design, [port("s"), port("t")], [port("y")]);
+  assert.equal(selected.path.status, "complete", JSON.stringify(selected.path.boundaryDiagnostics));
+  assert.ok(selected.path.starts.every(row => row.reachable));
+  assert.deepEqual(leaves(selected)[0].portDescriptors.filter(pin => pin.role === "select").map(pin => pin.pin), ["S0", "S1"]);
+  for (const [second, status] of [["b", "complete"], ["b[0]", "partial"]]) {
+    const design = parseVerilog(`module top(input [1:0] a,b, output [1:0] y);
+      WORD_AND u(.A(a),.B(${second}),.Y(y)); endmodule`);
+    const templates = buildModuleConnectivityTemplates(design);
+    assert.equal(templates.get("top").cellByInstance.get("u").operatorInfo.interfaceStatus, "verified");
+    const result = await query(design, [port("a")], [port("y")], { templates });
+    assert.equal(result.path.status, status);
+    assert.equal(result.path.starts[0].reachable, status === "complete");
+  }
+});
+
+test("recognized or verified packed selectors and failed RTLIL widths cannot borrow two-way mux paths", async () => {
+  for (const [type, status] of [["CORE_PMUX", "unknown"], ["\\$pmux #(.WIDTH(1),.S_WIDTH(1))", "verified"],
+    ["\\$mux #(.WIDTH(2))", "mismatch"]]) {
+    const design = parseVerilog(`module top(input a,b,s, output y);
+      ${type} u(.A(a),.B(b),.S(s),.Y(y)); endmodule`);
+    const templates = buildModuleConnectivityTemplates(design);
+    const leaf = templates.get("top").cellByInstance.get("u");
+    assert.equal(leaf.operatorInfo.interfaceStatus, status, type);
+    const blocked = await query(design, [port("a"), port("s")], [port("y")], { templates });
+    assert.equal(blocked.path.status, "partial", type);
+    assert.ok(blocked.path.starts.every(row => !row.reachable));
+    assert.ok(blocked.path.reasons.includes("unverified-leaf-dependency"), JSON.stringify(blocked.path.reasons));
+    assert.ok(blocked.path.boundaryDiagnostics.some(issue => issue.objectRef?.localId === "u"));
+    assert.deepEqual(blocked.visibleGraph.edges, []);
+    const wired = await query(design, [pin("u", "Y", "top")], [], { templates });
+    assert.equal(wired.path.status, "complete", type);
+    assert.deepEqual(wired.path.ends.map(row => row.label), ["top/y"]);
+  }
 });
 
 test("a vector conditional keeps separate data lanes and retains its scalar selector", async () => {

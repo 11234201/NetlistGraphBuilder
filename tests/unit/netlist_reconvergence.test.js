@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createNetlistReconvergenceScope, sameNetlistReconvergenceScope } from "../../src/domains/netlist/reconvergence_scope.js";
+import { cellRole, createNetlistReconvergenceScope, sameNetlistReconvergenceScope } from "../../src/domains/netlist/reconvergence_scope.js";
 import { createNetlistStructureIndex, analyzeNetlistReconvergence } from "../../src/domains/netlist/reconvergence_analysis.js";
 import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { queryNetlistView } from "../../src/domains/netlist/netlist_view_query.js";
@@ -79,7 +79,7 @@ test("Netlist actual Whole/Focused projections prove paths only on real visible 
   assert.equal(JSON.stringify(full), before);
 });
 
-test("explicitly configured cell outputs are separate forks and intermediate cells have one vertex capacity", () => {
+test("Debug shapes cannot enable unsupported outputs or suppress verified scalar dependencies", () => {
   const source = `module top(input s, output z);
     wire a,b,x,y,c,d;
     BUF p(.A(s),.Y(a)); INV q(.A(s),.Y(b));
@@ -87,8 +87,40 @@ test("explicitly configured cell outputs are separate forks and intermediate cel
     BUF r(.A(x),.Y(c)); BUF t(.A(y),.Y(d)); NAND2 m(.A(c),.B(d),.Y(z)); endmodule`;
   assert.deepEqual(run(parse(source)).results, [], "a multi-output name alone is not a verified gate interface");
   const full = parse(source, { graphOverrides: { nodeProperties: { "cell:shared": { gateKind: "nand" } } } });
-  const { results } = run(full);
-  assert.deepEqual(results.map((item) => [item.stemId, item.mergeId]), [["input:s", "cell:shared"]]);
+  assert.equal(full.nodes.find(node => node.id === "cell:shared").gateKind, "nand");
+  const { scope, results } = run(full);
+  assert.deepEqual(results, []);
+  assert.deepEqual(scope.model.nodes.filter(node => node.role === "driver" && scope.displayNodes.get(node.id).id === "cell:shared")
+    .map(node => scope.displayNodes.get(node.id).label).sort(), ["shared.Y", "shared.ZN"]);
+  const graphOverrides = { nodeProperties: { "cell:m": { gateKind: "blackbox", title: "Debug" } } };
+  const cellConfig = { cells: { GLUE: { gateKind: "NAND", pins: { A: "input", B: "input", Y: "output" } } } };
+  for (const graph of [parse(diamond, { graphOverrides }),
+    parse(diamond.replace("NAND2", "GLUE"), { graphOverrides, cellConfig })]) {
+    const merge = graph.nodes.find(node => node.id === "cell:m");
+    assert.equal(merge.gateKind, "blackbox");
+    assert.equal(cellRole(merge), "gate");
+    assert.deepEqual(run(graph).results.map(item => [item.stemId, item.mergeId]), [["input:s", "cell:m"]]);
+  }
+});
+
+test("a weak substring, missing inputs or an unverified selector cannot supply a reconvergence model", () => {
+  for (const type of ["prefixNAND2suffix", "AND2_X1"]) {
+    const source = type === "AND2_X1" ? diamond.replace("NAND2 m(.A(p),.B(q),.Y(z))", "AND2_X1 m(.A1(p),.ZN(z))")
+      : diamond.replace("NAND2", type);
+    const graph = parse(source);
+    assert.equal(cellRole(graph.nodes.find(node => node.id === "cell:m")), "boundary", type);
+    assert.deepEqual(run(graph).results, []);
+  }
+  for (const [type, role] of [["WORD_MUX2", "gate"], ["CORE_PMUX", "boundary"],
+    ["\\$mux #(.WIDTH(2))", "boundary"], ["\\$pmux #(.WIDTH(1),.S_WIDTH(1))", "boundary"]]) {
+    const graph = parse(`module top(input a,b,s, output y);
+      ${type} u(.A(a),.B(b),.S(s),.Y(y)); endmodule`, {
+      graphOverrides: { nodeProperties: { "cell:u": { gateKind: "mux" } } }
+    });
+    const node = graph.nodes.find(node => node.id === "cell:u");
+    assert.equal(cellRole(node), role, type);
+    if (node.ref.type === "$pmux") assert.equal(node.operatorInfo.interfaceStatus, "verified");
+  }
 });
 
 test("registered, hierarchical and black-box boundaries cut cross-cell paths", () => {

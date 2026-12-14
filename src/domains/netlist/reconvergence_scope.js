@@ -19,11 +19,16 @@ export function preserveAliasDriverAmbiguity(normalized, raw) {
   return ambiguous.size ? { ...normalized, ambiguousAliasInputs: [...ambiguous].sort() } : normalized;
 }
 
-export const fixedOutput = (node, pin) => node?.kind === "constant" || node?.libraryInfo?.logicStatus === "constant" ||
-  (node?.kind === "cell" && fixedYosysOutput(node, pin)) ||
-  /^[01]$/.test(node?.libraryInfo?.functions?.[pin]?.trim?.() || "") ||
-  (node?.inferenceSource === "builtin" && !node.hasExplicitGateKind && node.builtinInfo?.status === "combinational" &&
-    node.builtinInfo.outputs?.[String(pin).replace(/^\\/, "")]?.length === 0);
+export function fixedOutput(node, pin) {
+  if (node?.kind === "constant") return true;
+  if (node?.kind !== "cell") return false;
+  const source = node.semanticInferenceSource ?? node.inferenceSource;
+  if (source === "library") return node.libraryInfo?.logicStatus === "constant" ||
+    /^[01]$/.test(node.libraryInfo?.functions?.[pin]?.trim?.() || "");
+  if (source === "builtin") return node.builtinInfo?.status === "combinational" &&
+    node.builtinInfo.outputs?.[String(pin).replace(/^\\/, "")]?.length === 0;
+  return fixedYosysOutput(node, pin);
+}
 
 // Resolve uncertainty once per folded path. A shared predecessor can
 // affect many branches, including loads far below a conflicting driver.
@@ -113,10 +118,7 @@ export function sourceIndex(graph) {
 export function cellRole(node) {
   if (node.signalJoin) return "boundary";
   if (node.kind !== "cell") return node.kind;
-  if (!node.referencedModuleName && !node.hasExplicitGateKind && node.operatorInfo?.match?.source === "known-yosys-type") {
-    return node.operatorInfo.interfaceStatus === "verified" && node.operatorInfo.analysisSemantics === "combinational" ? "gate" : "boundary";
-  }
-  return !node.referencedModuleName && ["and", "nand", "or", "nor", "inv", "buf", "xor", "xnor", "mux"].includes(node.gateKind)
+  return !node.referencedModuleName && (node.dependencyModel === "scalar" || node.dependencyModel === "rtlil")
     ? "gate" : "boundary";
 }
 

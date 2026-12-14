@@ -409,6 +409,33 @@ test("shared-source Overview summaries route a common tree and each target branc
   }
 });
 
+test("overview keeps Debug captions separate from unknown definitions and unverified selector interfaces", () => {
+  const { design, fullGraph } = graphFrom(`
+    module block(input A, output Y); endmodule
+    module top(input start,b,s, output pass,opaque,unverified);
+      wire data;
+      block src(.A(start),.Y(data));
+      BUF_X1 ok(.A(data),.Z(pass));
+      OP_XYZ mystery(.A(data),.Y(opaque));
+      CORE_PMUX pending(.A(data),.B(b),.S(s),.Y(unverified));
+    endmodule`, {
+    cellConfig: { cells: {}, operatorProfiles: { namespaces: ["OP_"] } },
+    graphOverrides: { nodeProperties: {
+      "cell:src": { title: "Debug caption" }, "cell:ok": { gateKind: "blackbox" },
+      "cell:mystery": { gateKind: "buf" }, "cell:pending": { gateKind: "mux" }
+    } }
+  });
+  assert.equal(fullGraph.nodes.find(node => node.id === "cell:mystery").operatorInfo.recognized, false);
+  const graph = overview(fullGraph, design);
+  const anchor = graph.nodes.find(node => node.id === "cell:src");
+  assert.equal(anchor.title, "Debug caption");
+  assert.deepEqual(anchor.navigationTarget, { kind: "unit", id: "block" });
+  assert.ok(connection(graph, "cell:src", "output:pass", "glue"));
+  assert.ok(!graph.edges.some(edge => ["output:opaque", "output:unverified"].includes(edge.target)));
+  assert.deepEqual(graph.diagnostics.find(issue => issue.code === "hierarchy.overview-blackbox").sampleNodeIds, ["cell:mystery"]);
+  assert.deepEqual(graph.diagnostics.find(issue => issue.code === "hierarchy.overview-unresolved").sampleNodeIds, ["cell:pending"]);
+});
+
 test("defined instance feedback ends at its own anchor and unknown macros cut coverage", () => {
   const { design, fullGraph } = graphFrom(`
     module block(input A, output Y); endmodule

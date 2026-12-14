@@ -1,10 +1,6 @@
 import { parseLibertyFunction } from "../../infer/liberty_function.js";
 import { createHierarchyOccurrenceReader, getHierarchyTemplatePathFacts } from "./hierarchy_connectivity.js";
 
-const scalarGates = new Set(["and", "nand", "or", "nor", "xor", "xnor", "not", "buf",
-  "mux", "eq", "logic_not", "adder", "aoi", "oai", "ao", "oa"]);
-const bitwiseOperators = new Set(["AND", "OR", "XOR", "XNOR", "NOT", "BUF", "POS"]);
-const sequentialKinds = new Set(["dff", "latch", "register"]);
 const knownDirection = direction => direction === "input" || direction === "output";
 const append = (map, key, value) => {
   if (!map.has(key)) map.set(key, []);
@@ -61,7 +57,6 @@ export function createCrossHierarchyConnections(templates, rootModuleName, budge
     if (context.cellIndexes.has(cell.instance)) return context.cellIndexes.get(cell.instance);
     if (!budget.scan(cell.pins.length)) return null;
     const bySlot = new Map(), byRaw = new Map(), byChildNet = new Map(), byDirection = { input: [], output: [] };
-    const inputsByWidthAndPosition = new Map();
     for (const descriptor of cell.pins) {
       bySlot.set(descriptor.slot, bySlot.has(descriptor.slot) ? null : descriptor);
       append(byRaw, descriptor.rawName, descriptor);
@@ -70,11 +65,8 @@ export function createCrossHierarchyConnections(templates, rootModuleName, budge
       if (target) append(byChildNet, target, descriptor);
       if (!usablePin(context, descriptor)) continue;
       byDirection[descriptor.direction].push(descriptor);
-      if (descriptor.direction === "input") {
-        append(inputsByWidthAndPosition, positionKey(context, descriptor), descriptor);
-      }
     }
-    const index = { bySlot, byRaw, byChildNet, byDirection, inputsByWidthAndPosition };
+    const index = { bySlot, byRaw, byChildNet, byDirection };
     context.cellIndexes.set(cell.instance, index);
     return index;
   }
@@ -294,65 +286,44 @@ function coversSpan(coverage, span) {
   return false;
 }
 
-function positionKey(context, pin) {
-  return JSON.stringify([pin.actualWidth, context.facts?.pinPositions.get(pin) ?? 0]);
-}
-
 function leafProof(context, cell, index, budget) {
   const { input, output } = index.byDirection;
   const fromInput = new Map(), fromOutput = new Map(), unknownOutputs = new Set();
   const result = { fromInput, fromOutput, unknownOutputs };
-  if (!input.length || !output.length) {
-    if (cell.semantics?.kind === "blackbox") result.issue = "blackbox-boundary";
-    return result;
-  }
   const semantics = context.facts?.leafSemantics.get(cell.instance);
   const builtin = semantics?.kind.source === "builtin" && semantics.builtinCell;
-  const library = semantics?.libraryCell;
-  const operator = cell.operatorInfo;
-  const knownOperator = operator?.recognized || operator?.origin === "expression" && operator?.interfaceStatus === "verified";
-  if (sequentialKinds.has(cell.semantics?.kind) || builtin?.status === "sequential" ||
-      ["sequential", "latch"].includes(library?.logic.status) || ["DFF", "LATCH"].includes(cell.operatorInfo?.family)) return result;
-  if (cell.semantics?.kind === "blackbox" && !knownOperator && !library) {
-    return { ...result, issue: "blackbox-boundary" };
+  const library = semantics?.kind.source === "library" && semantics.libraryCell;
+  const model = cell.semantics?.dependencyModel;
+  if (model === "sequential") return result;
+  if (!model && !library && !builtin) {
+    const unknown = cell.semantics?.kind === "blackbox" && !cell.operatorInfo?.recognized &&
+      cell.semantics?.naming?.interface !== "incompatible";
+    return { ...result, issue: unknown ? "blackbox-boundary" : "unverified-leaf-dependency" };
   }
+  if (!output.length) return result;
   const groups = new Map(), scalar = cell.pins.every(pin => !pin.net || pin.actualWidth === 1);
-  const structural = scalar && output.length === 1 &&
-    (scalarGates.has(cell.semantics?.kind) || knownOperator);
-  const bitwise = knownOperator && bitwiseOperators.has(operator.family) &&
-    input.every(pin => pin.actualWidth === output[0].actualWidth) &&
-    output.every(pin => pin.actualWidth === output[0].actualWidth);
+  const connected = cell.pins.length === input.length + output.length && cell.pins.every(pin => pin.net);
+  const structural = connected && scalar && output.length === 1 && ["scalar", "scalar-operator", "rtlil"].includes(model);
+  const lanes = connected && !scalar && laneDependencies(context, cell, model);
   const verified = new Map();
   for (const pin of input) append(verified, pin.rawName, pin);
   const effective = new Set(verified.keys());
-  const selectPins = new Set(operator?.ports?.filter(port => port.role === "select").map(port => port.name));
-  const select = input.filter(pin => selectPins.has(pin.rawName));
-  const expectedDataPins = new Set([...effective].filter(name => !selectPins.has(name)));
-  const vectorMux = knownOperator && operator.family === "MUX" && select.length === 1 &&
-    select[0].actualWidth === 1 && output.every(pin => pin.actualWidth === output[0].actualWidth) &&
-    input.every(pin => selectPins.has(pin.rawName) || pin.actualWidth === output[0].actualWidth);
   for (const descriptor of output) {
     if (!budget.scan(1)) return result;
     let dependencies = null;
     if (builtin) {
-      if (builtin.status === "combinational" && Object.hasOwn(builtin.outputs, descriptor.rawName)) {
+      if (scalar && builtin.status === "combinational" && Object.hasOwn(builtin.outputs, descriptor.rawName)) {
         dependencies = verifiedDependencies(builtin.outputs[descriptor.rawName], verified);
       }
     } else if (library) {
       const expression = Object.hasOwn(library.pins, descriptor.rawName) ? library.pins[descriptor.rawName]?.function : null;
-      if (expression && scalar) {
+      if (expression && scalar && !["three-state-or-inout", "unsupported-bundle"].includes(library.logic.status)) {
         let names;
         try { names = parseLibertyFunction(expression, effective).names; } catch { /* No proven dependency. */ }
         if (names) dependencies = verifiedDependencies(names, verified);
       }
-    } else if ((bitwise || vectorMux) && context.facts?.references.get(descriptor.net)?.width === 1) {
-      const lane = index.inputsByWidthAndPosition.get(positionKey(context, descriptor))
-        ?.filter(pin => !vectorMux || !selectPins.has(pin.rawName));
-      if (lane?.length === expectedDataPins.size &&
-          lane.every(pin => context.facts.references.get(pin.net)?.width === 1)) {
-        dependencies = vectorMux ? [...lane, ...select] : lane;
-      }
     } else if (structural) dependencies = input;
+    else if (lanes) dependencies = lanes.get(descriptor);
     if (!dependencies) {
       unknownOutputs.add(descriptor);
       continue;
@@ -373,5 +344,52 @@ function leafProof(context, cell, index, budget) {
 }
 
 function verifiedDependencies(names, inputs) {
-  return names.every(name => inputs.has(name)) ? names.flatMap(name => inputs.get(name)) : null;
+  return names.every(name => inputs.get(name)?.length === 1 && inputs.get(name)[0].net)
+    ? names.map(name => inputs.get(name)[0]) : null;
+}
+
+// Match formal intervals, not net indices or slot ordinals. Two second
+// slots can start at different bits when a connection contains a wide slice.
+// Only existing slots are indexed, including for whole, unexpanded buses.
+function laneDependencies(context, cell, model) {
+  const { family, ports } = cell.operatorInfo || {};
+  const mux = model === "mux" || model === "rtlil" && family === "MUX";
+  if (!mux && model !== "bitwise" && !(model === "rtlil" && ["AND", "OR", "XOR"].includes(family))) return null;
+  const byName = new Map(), data = new Map(), results = new Map(), controls = [];
+  for (const pin of cell.pins) append(byName, pin.rawName, pin);
+  if (!context.facts || byName.size !== ports?.length) return null;
+  const position = pin => context.facts.pinPositions.get(pin) ?? 0;
+  let dataCount = 0, outputCount = 0, selectWidth = 0, laneWidth;
+  for (const port of ports) {
+    const pins = byName.get(port.name);
+    if (!pins || !pins.every(pin => pin.direction === port.direction)) return null;
+    const select = port.direction === "input" && port.role === "select";
+    if (select) selectWidth += pins[0].actualWidth;
+    else {
+      laneWidth ??= pins[0].actualWidth;
+      if (pins[0].actualWidth !== laneWidth) return null;
+      if (port.direction === "output") outputCount++;
+      else if (port.role === "data") dataCount++;
+      else return null;
+    }
+    let offset = 0, previous = -1;
+    for (const pin of pins.sort((a, b) => position(a) - position(b))) {
+      const width = context.facts.references.get(pin.net)?.width;
+      if (!Number.isSafeInteger(width) || width <= 0 || position(pin) <= previous) return null;
+      previous = position(pin);
+      const interval = offset + ":" + width;
+      if (select) controls.push(pin);
+      else if (port.direction === "output") results.set(pin, interval);
+      else append(data, interval, pin);
+      offset += width;
+    }
+    if (offset !== pins[0].actualWidth) return null;
+  }
+  if (outputCount !== 1 || !dataCount || (mux ? dataCount < 2 || selectWidth !== Math.ceil(Math.log2(dataCount)) : selectWidth)) return null;
+  const dependencies = new Map();
+  for (const [pin, interval] of results) {
+    const lane = data.get(interval);
+    if (lane?.length === dataCount) dependencies.set(pin, mux ? [...lane, ...controls] : lane);
+  }
+  return dependencies;
 }

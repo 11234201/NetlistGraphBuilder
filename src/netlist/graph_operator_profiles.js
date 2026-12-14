@@ -1,14 +1,24 @@
 import { OPERATOR_PROFILE_LIMITS } from "../infer/operator_profiles.js";
 import { resolveCellSemantics } from "../infer/cell_semantics.js";
+import { cellDependencyModel } from "../infer/cell_dependency_model.js";
+import { expressionCellSemantics } from "./expression_graph.js";
 
 // Expression lowering only needs directions. Resolve actual widths and
 // parameter values after lowering, with the current occurrence's resolver.
 export function resolveGraphCellSemantics(cell, resolver, options, directionsOnly = false) {
-  return resolveCellSemantics(cell, { ...options, getPinWidth: resolver.getPinWidth, directionsOnly,
-    operatorInputs(kind, directions, exact) {
-      return { pins: describeOperatorPins(cell, kind, directions, resolver),
-        parameters: exact?.source === "known-yosys-type" ? readParameterFacts(cell, resolver) : undefined };
-    } });
+  const semantics = cell.expressionOperator ? expressionCellSemantics(cell)
+    : resolveCellSemantics(cell, { ...options, getPinWidth: resolver.getPinWidth, directionsOnly,
+      operatorInputs(kind, directions, exact) {
+        return { pins: describeOperatorPins(cell, kind, directions, resolver),
+          parameters: exact?.source === "known-yosys-type" ? readParameterFacts(cell, resolver) : undefined };
+      } });
+  if (directionsOnly) return semantics;
+  const operatorInfo = cell.expressionOperator || semantics.operatorInfo;
+  const dependencyModel = cellDependencyModel(semantics.kind, operatorInfo, {
+    pinDirections: semantics.pinDirections, builtinCell: semantics.builtinCell, libraryCell: semantics.libraryCell,
+    pins: cell.pins, getPinWidth: resolver.getPinWidth
+  });
+  return { ...semantics, operatorInfo, dependencyModel };
 }
 
 function readParameterFacts(cell, resolver) {

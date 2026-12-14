@@ -16,9 +16,11 @@ const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const cellAnchor = node => node.kind === "cell" && node.referencedModuleName;
 const primary = node => ["input", "output", "inout"].includes(node.kind);
 const transparent = node => node.kind === "assign" || node.kind === "wiring";
-const tieCell = node => node.kind === "constant" || node.libraryInfo?.logicStatus === "constant" || node.builtinInfo?.category === "constant";
-const unknownCell = node => node.kind === "cell" && !node.referencedModuleName && node.gateKind === "blackbox" &&
-  !node.builtinInfo && !node.libraryInfo && !node.operatorInfo && !node.hasExplicitGateKind;
+const semanticKind = node => node.semanticGateKind ?? node.gateKind;
+const tieCell = node => node.kind === "constant" || semanticKind(node) === "constant";
+const unknownCell = node => node.kind === "cell" && !node.referencedModuleName && semanticKind(node) === "blackbox";
+const unverifiedInterface = node => node.namingInference?.interface === "incompatible" ||
+  node.operatorInfo?.recognized && node.operatorInfo.interfaceStatus !== "verified";
 
 // The full-graph builder records only the effective, resolved module name.
 export function hierarchyOverviewSubmoduleCount(fullGraph) {
@@ -69,6 +71,10 @@ export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limi
           if (!target || tieCell(target) && !anchorById.has(target.id) ||
               !canUse(state.node, edge.sourcePin, "output") ||
               !anchorById.has(state.node.id) && fixedOutput(state.node, rawPin(state.node, edge.sourcePin))) continue;
+          if (unverifiedInterface(target)) {
+            unresolved.add(target.id);
+            continue;
+          }
           if (unknownCell(target) || cellAnchor(target) && !anchorById.has(target.id)) {
             blackboxes.add(target.id);
             continue;
@@ -130,7 +136,7 @@ export function createHierarchyOverview(fullGraph, { moduleLibrary, signal, limi
   if (blackboxes.size) diagnostics.push(diagnostic("hierarchy.overview-blackbox", "Some paths end at a cell without a verified definition", {
     boundaryCount: blackboxes.size, sampleNodeIds: [...blackboxes].sort(compareText).slice(0, SAMPLE_LIMIT)
   }));
-  if (unresolved.size) diagnostics.push(diagnostic("hierarchy.overview-unresolved", "Some paths have unresolved directions or drivers", {
+  if (unresolved.size) diagnostics.push(diagnostic("hierarchy.overview-unresolved", "Some paths have unresolved interfaces, directions or drivers", {
     boundaryCount: unresolved.size, sampleNodeIds: [...unresolved].sort(compareText).slice(0, SAMPLE_LIMIT)
   }));
   const projectedAnchors = projectTargetLanes([...new Set(anchorById.values())]
@@ -390,7 +396,7 @@ function projectAnchor(node, definitions) {
   const child = definitions.get(node.referencedModuleName);
   const { leafCount, hinstCount } = definitions.scale(child);
   const worstSlack = node.timing?.worstSlack;
-  return { ...node, title: node.referencedModuleDisplayName || child.displayName || child.name,
+  return { ...node, title: node.hasExplicitTitle ? node.title : node.referencedModuleDisplayName || child.displayName || child.name,
     metadataText: `${leafCount} leaf · ${hinstCount} hinst`,
     hierarchySummary: { leafCount, hinstCount, ...(Number.isFinite(worstSlack) && { worstSlack }) } };
 }

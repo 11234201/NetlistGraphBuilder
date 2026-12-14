@@ -2,7 +2,8 @@
 // instance suffix is useful when synthesis has not retained a vector signal.
 export function buildDffOrderChains(graph) {
   const registers = new Map(graph.nodes.filter((node) => node.kind === "cell" &&
-    (node.gateKind === "dff" || node.operatorInfo?.family === "DFF"))
+    ((node.semanticGateKind ?? node.gateKind) === "dff" ||
+      (node.operatorInfo?.family === "DFF" && node.operatorInfo.interfaceStatus === "verified")))
     .map((node) => [node.id, node]));
   if (registers.size < 2) return [];
 

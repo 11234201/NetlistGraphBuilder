@@ -1,3 +1,4 @@
+import { gateKind } from "../analysis/moduleCompare.js";
 import { findGraphNetEdges, findGraphNodesByName, findGraphPinSelection } from "../domains/netlist/graph_object_refs.js";
 import { getCompareNetCounterpartName, getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { getViewportHost } from "../ui/viewport_host.js";
@@ -71,7 +72,7 @@ export function renderCompareDiffHighlights({ compare, elements }) {
     const matchedNodeIds = new Set(), unmatchedNodeIds = new Set();
     for (const node of compare.graphs[side]?.nodes || []) {
       const name = getCompareNodeName(node);
-      const cell = node.kind === "cell", commonGate = cell && commonGateKinds.has(node.gateKind || "blackbox");
+      const cell = node.kind === "cell", commonGate = cell && commonGateKinds.has(gateKind(node));
       if (matchedPorts.has(name) || commonGate) matchedNodeIds.add(node.id);
       if (unmatchedPorts.has(name) || (cell && !commonGate)) unmatchedNodeIds.add(node.id);
     }
