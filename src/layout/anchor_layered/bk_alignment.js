@@ -86,9 +86,35 @@ export function buildNeighborhood(graph, { observe = true } = {}) {
 }
 
 export function alignBlocks(context, horizontal, vertical) {
+  return alignCandidate(context, horizontal, vertical);
+}
+
+// One placeNodes call owns this function. Only temporary arrays can cross
+// directions: each submitted candidate keeps its own maps or ordinal values.
+// A nested call falls back to isolated storage while the scratch is on loan.
+export function createPlacementAligner() {
+  let available = {};
+  return (context, horizontal, vertical) => {
+    const scratch = available;
+    available = undefined;
+    try { return alignCandidate(context, horizontal, vertical, scratch); }
+    finally { available = scratch; }
+  };
+}
+
+function temporary(scratch, key, Type, length, empty) {
+  const previous = scratch?.[key];
+  if (previous && previous.length === length) return previous.fill(empty);
+  const values = new Type(length);
+  if (scratch) scratch[key] = values;
+  return values;
+}
+
+function alignCandidate(context, horizontal, vertical, scratch) {
   const { rows, nodeValues } = context;
   const root = rows.slice(), align = rows.slice(), innerShift = new Float64Array(rows.length);
-  const matched = new Array(rows.length), onlyDummies = new Array(rows.length).fill(true);
+  const matched = temporary(scratch, 'matched', Array, rows.length, undefined);
+  const onlyDummies = new Array(rows.length).fill(true);
   const alignmentEdges = new Map(), blockSize = new Map();
   const left = horizontal === 'LEFT', up = vertical === 'UP';
   const layers = left ? [...context.layers].reverse() : context.layers;
@@ -114,7 +140,7 @@ export function alignBlocks(context, horizontal, vertical) {
       }
     }
   }
-  const blocks = new Map(), seen = new Uint8Array(rows.length);
+  const blocks = new Map(), seen = temporary(scratch, 'seen', Uint8Array, rows.length, 0);
   for (const row of rows) if (root[row.index] === row) {
     const members = [row];
     let next = align[row.index];
@@ -145,7 +171,15 @@ export function alignBlocks(context, horizontal, vertical) {
     blocks.set(row.id, members);
     blockSize.set(row.id, above + below);
   }
-  return { horizontal, vertical, root: nodeValues(root.map((row) => row.id)), align: nodeValues(align.map((row) => row.id)),
+  // The placement path owns the two slices. After every cycle has been
+  // checked, their row references can become the candidate's final IDs.
+  // Keep the original conversion for standalone calls with custom contexts.
+  function ids(values) {
+    if (!scratch) return values.map(row => row.id);
+    for (let i = 0; i < values.length; i++) values[i] = values[i].id;
+    return values;
+  }
+  return { horizontal, vertical, root: nodeValues(ids(root)), align: nodeValues(ids(align)),
     innerShift: nodeValues(innerShift), blockSize, blocks, onlyDummies: nodeValues(onlyDummies), alignmentEdges };
 }
 

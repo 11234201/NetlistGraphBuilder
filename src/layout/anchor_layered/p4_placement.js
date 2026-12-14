@@ -1,6 +1,6 @@
 import { PhaseError, checkCancelled, freezeRecord } from './protocol.js';
 import { validateProperGraph } from './validate_proper.js';
-import { buildNeighborhood, alignBlocks, verticalSpacing } from './bk_alignment.js';
+import { buildNeighborhood, createPlacementAligner, verticalSpacing } from './bk_alignment.js';
 import { compactBlocks } from './bk_compaction.js';
 import { validateP4 } from './validate_p4.js';
 
@@ -8,6 +8,7 @@ export function placeNodes(input, { signal, observe = true } = {}) {
   validateProperGraph(input);
   const context = buildNeighborhood(input, { observe }), candidates = [];
   let selected = null;
+  const alignBlocks = createPlacementAligner();
   const retainCandidates = observe || !input.options.favorStraightEdges;
   for (const horizontal of ['RIGHT', 'LEFT']) for (const vertical of ['DOWN', 'UP']) {
     checkCancelled(signal);
