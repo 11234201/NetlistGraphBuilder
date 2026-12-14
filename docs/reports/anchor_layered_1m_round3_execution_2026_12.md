@@ -95,3 +95,29 @@ M1 在 F1 运行时代码上做两次 64 MiB 连续区对照。原图 1,798,077 
 | 最后采样 | 200,000 边，输入 190,552 组 / 输出 124,269 组 | 19,066 |
 
 两次都在同一采样之后以 `std::bad_alloc` 退出，没收到适配器分组结束，不能据此断定精确的失败边序号。Split、Join 和反向索引尚未测到。B1 优先验证分开构造输出和输入索引以及宽度表的实际需求，先按合入后的 v12 补对照。
+
+## M1　进程内映射对照
+
+**结论**　proc 和 mapped 的分配失败都得到映射压力实验支持。未调整共享内核，未执行升高上限再恢复的 B 组，因此没有把它写成已确认的唯一根因。coarse、netcard 的证据仍不足。无探针和诊断分开解释。下表均用 F1 产品版本 `db29d7de`，上限仍为 65,530，十次进程的 maps 采样最大值均为 65,532。
+
+| 输入 | 模式与新增映射数 | 进程 s | RSS 峰值 MiB | 最后收到的进度 | 退出诊断 |
+| --- | --- | ---: | ---: | --- | --- |
+| proc | A 原版无探针 | 180.306 | 19,839.39 | 未测 | SIGABRT，bad_alloc |
+| proc | D 时间线 +2 | 191.358 | 19,813.18 | 适配器分组 200,000 边 | SIGABRT，bad_alloc |
+| proc | D +8,192 | 173.554 | 17,176.62 | 分桶 488,281 边 | SIGABRT，bad_alloc |
+| proc | D +4,096 | 167.616 | 18,423.60 | 707,446 个桶转成连续段 | SIGABRT，bad_alloc |
+| proc | D 恢复 +2 | 174.540 | 19,830.60 | 适配器分组 200,000 边 | SIGABRT，bad_alloc |
+| mapped | A 原版无探针 | 656.994 | 22,001.53 | 未测 | SIGTRAP，Worklist::Segment::Create |
+| mapped | D 时间线 +2 | 649.336 | 21,082.30 | 展开 3,637,968 段 | SIGABRT，NewSpace::EnsureCurrentCapacity |
+| mapped | D +4,096 | 316.008 | 20,100.51 | 进入 componentView | SIGABRT，bad_alloc |
+| mapped | D +8,192 | 227.818 | 17,959.36 | 进入 createCanonicalGraph | SIGTRAP，Worklist::Segment::Create |
+| mapped | D 恢复 +2 | 642.856 | 21,044.68 | 展开 3,637,968 段 | SIGABRT，NewSpace::EnsureCurrentCapacity |
+
+### 两轮检视与修复
+
+1. A 在 `base/` 按原 `--plain` 运行。D 用 `m1/dc_runs/comparison.py pressure flat_proc flat_mapped` 调起 `--timeline`。确认预加载只作用于本次诊断子进程。用等长的 64 MiB 未触页区域，半数页只读，半数不可访问。分别切成 2、4,096、8,192 个区域。先在小输入测实际增量，补 PID 和基础限额核对，区分新增数和相对连续区多出的 4,094 / 8,190。8 次实测增量均与请求一致。预加载前后各次 VmSize 同增 131,092 KiB、RSS 同增 1,536 KiB，含加载器与辅助分配，不能只按保留区大小推断。
+2. 另用 `m1/dc_runs/audit.py` 和 `audit2.py` 重算时序、进程峰值、退出码、配置、cgroup、错误分类和进度。阶段、分量、点段数及投影和展开计数均按前缀逐项一致。proc 四次分别收到 148、49、70、148 条，mapped 为 285、227、221、285 条。撤去压力后 mapped 两次都在 3,186,649 点、1,634,918 条完整链后失去进度。GC 回调每次 1,324 至 3,169 条，计数连续，未到 4,096 上限。控制组耗时有波动，结论只比较进度。
+
+进入投影时，proc 四次 RSS 在 16,711.7 至 16,830.0 MiB，mapped 在 13,815.2 至 13,839.8 MiB。其后首个父进程采样的 maps 分别为 56,521 / 65,107 / 60,729 / 56,632 和 46,395 / 50,543 / 54,639 / 46,467。采样比阶段事件晚 0.18 至 1.05 s。没有触发监督器 RSS 或超时，D 的地址和数据段限额不限，所在 cgroup 各级没有 OOM 或 kill 计数增长。没有跟踪失败系统调用，表中的诊断来自 stderr。自然组和 D 的探针不同，不能直接比较两组用时或进度。普通回归有并发，未用作性能计时。
+
+原始 A 见 `base/dc_runs/natural/`，D 见 `m1/dc_runs/pressure/`、`pressure.log` 和 `audit*.log`。仅远端辅助文件 `ReserveMaps.cpp`、`reserve.node`、`preload.cjs`，未引入产品依赖。B0 探针的专项和全套验证见上节。合入后的 `merged/dc_runs/mapped.log` 已通过默认 native-layered 严格 47/47 与 141 输入 × 两模式 282/282，原限时 45,000 ms。环路和 Worker 分块传输的 Chromium 测试均通过，见 `merged/dc_runs/browser.log`。
