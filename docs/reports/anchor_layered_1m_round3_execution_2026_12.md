@@ -405,3 +405,16 @@ mapped 和 coarse 回放中峰值 RSS 中位数上升。为区分工作区存量
 同一求解器下 `p2q_probe` 和 `path_probe` 的 `dc_runs/*.sample` 对照。netcard 的诊断自身开销 551.46 → 349.62 s，进程峰值 RSS 2,771.30 → 1,874.81 MiB。flat_mapped 诊断 1.67 → 1.72 s，flat_coarse 2.66 → 2.00 s。单次重放、时段重叠、负载不同，主要用于验证决策与检查范围。不能将探针节省计为产品布局提速。
 
 `v13_pathprobe` 与 `v13_p2q` 的 `src/` 按目录逐文件核对无差异，仅调整离线探针和测试。见 `dc_runs/{all_focus,all}.log`，专项 306/306，单测 4,156 通过、1 跳过，架构检查 621 个模块、1,794 个依赖，文档通过。运行时复用前一节的 v13 回归结果。另核对 Windows 隔离包 `dc_runs/r3-v13pathprobe-1214/` 的 17 个运行时文件和 ELK 许可，启动检查通过。ZIP SHA-256 为 `ee89bc573426a5f82645cf36961da4f3f51ff5a0ab1a6d738aee58e08e666559`。
+
+## 合入后的主线快照与回归
+
+在本轮运行时 `6914a977` 加上探针提交 `185dd227` 冻结最终验收输入。直接运行时前版为 `a63acbc8`。两者 `src/` 的差异只有 `network_simplex.js`。保留之前合入的 Bus v13 及其后至 `3359daba` 的独立识别修改。此后工作区的渲染、分析和层次连接改动不进入本次快照。
+
+1. 以 Git 清单核对 `merged_f2` 的 `src/`、`tools/`、`tests/`、`docs/`、`index.html`、`package.json` 和 `styles.css` 共 2,165 个文件，无遗漏、多余或内容差异。见 `dc_runs/{merged_f2_tree.tsv,merged_f2_verify.py,merged_f2_verify.log,runtime_groups.log}`。按 C 字节序排序、逐文件 SHA-256 再对整份记录取 SHA-256，`src/` 与 `tools/` 合计为 `42a943c93cb522e2a2a7fbbd5a8cbabb7fafe7ca43b37d4cbeffead4666087b1`。复用同版快照，后续报告只在独立副本 `r3_reports` 检查。
+2. 独立检查识别改动与布局输入。在 `s1c_guard/dc_runs/boundary2.mjs` 的构图、工作区变换和 Bus 投影三个位置，`integrated_base` 对 `merged_l6` 的三阶段各 495 个定义全部一致。`merged_l6` 到 `merged_f2` 仅有布局内部修改。对照 `v13_b0` 到 `integrated_base`，每阶段有 446 个定义从构图起就有摘要差异，三个位置的节点及边数均未变化。逐项记录见 `s1c_guard/dc_runs/{v13_b0,integrated_base,merged_l6}.*.in2`。后续旧指纹保留原始差异，并对同一识别版本另做输出对照。
+
+`merged_f2/dc_runs/{all_focus.log,all.log,integrated.log,strict47.json,strict.log}` 记录布局专项 306/306，单测通过 4,189，跳过 1 个仅适用 Darwin 的监听器检查。架构 622 个模块和 1,804 条依赖，无未解析、越界或循环，文档通过。七组浏览器用例覆盖 Single/Compare、Bus/Bits、SVG/Canvas、信号与连线、循环、Worker 传输失败、取消与恢复、Log/JSONL。默认 native-layered 严格 47 图相对 `merged_prev` 的节点、边、物理线树和元数据共 188 个指纹全等。
+
+`MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 退出码 0。严格 mapped 用例 47/47，最大布局 9,606 ms。三阶段 141 个输入的 Bus/Bits 完整矩阵 282/282，每阶段 94/94，每模式 141/141。全图、native-layered、严格布线、零硬违规、无回退。原限时 45,000 ms，最慢 dp_020/mapped bus 16,753 ms。逐项核对 `dc_runs/{mapped.log,mapped.exit,netlist_stages_report.json}` 后再次检查快照文件，清单仍一致。百万门布局与计时另计。
+
+本机在 `git archive 185dd227` 提取的独立目录运行 `npm run release:windows -- -PackageSuffix r3-merged-f2-185dd227 -SkipTests`，单测和矩阵由远端同版独立运行。启动检查、ZIP 校验、ELK 许可和 620 个打包运行时 JS 文件逐一核对通过。包存放在忽略目录 `dc_runs/r3-merged-f2-185dd227/dist/`，ZIP SHA-256 为 `864b201bebca750687c04488a1bea4baa03e29a6e684a2054d7b8dc61b78a233`。
