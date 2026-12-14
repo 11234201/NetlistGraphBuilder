@@ -654,7 +654,7 @@ test("real Yosys QA workflow: " + lane, {
         await offline.goto(pathToFileURL(file).href);
         const result = await offline.evaluate(({ nodeId, pin }) => {
           const node = nodeId && [...document.querySelectorAll("[data-node-id]")].find(node => node.dataset.nodeId === nodeId);
-          const marked = node && [...node.querySelectorAll("[data-pin-name]")].find(value => value.dataset.pinName === pin && value.classList.contains("pin-critical"));
+          const marked = node && [...node.querySelectorAll("circle.pin-critical[data-pin-terminal]")].find(value => value.dataset.pinTerminal === pin);
           const styles = marked && getComputedStyle(marked);
           return { badges:[...document.querySelectorAll(".timing-badge")].map(value => value.textContent),
             badgeStyles:[...document.querySelectorAll(".timing-badge")].map(value => { const style = getComputedStyle(value);
@@ -672,14 +672,22 @@ test("real Yosys QA workflow: " + lane, {
     }
     await stage("path-svg", "G03 a matched pin remains on the actual path and in standalone SVG", async () => {
       const info = await ok("design", "info"), draft = await ok("path", "draft");
-      const target = await page.locator('#schematicMount [data-kind="cell"]').evaluateAll(nodes => {
-        for (const node of nodes) {
-          const pin = node.querySelector('[data-pin-direction="output"][data-pin-name]');
-          if (pin) return { nodeId:node.dataset.nodeId, pin:pin.dataset.pinName };
+      // Only hierarchy and blackbox pins advertise a direction in SVG. Match a
+      // rendered terminal to the actual output connection, including bus pins.
+      const cells = await page.locator('#schematicMount [data-kind="cell"]').evaluateAll(nodes => nodes.map(node => ({
+        nodeId:node.dataset.nodeId,
+        terminals:[...node.querySelectorAll("circle[data-pin-terminal]")].map(marker => marker.dataset.pinTerminal)
+      })));
+      let target;
+      for (const { nodeId, terminals } of cells) {
+        const { object, connections } = await ok("inspect", "show", nodeId);
+        const output = connections.find(row => row.direction === "output" && terminals.includes(row.rawPin || row.pin));
+        if (output) {
+          target = { nodeId, instance:object.name, pin:output.rawPin || output.pin };
+          break;
         }
-      });
+      }
       assert.ok(target, "the committed path must contain an actual cell output pin");
-      target.instance = (await ok("inspect", "show", target.nodeId)).object.name;
       const report = `@module ${info.moduleName}\npoint at rt slack delay slew\n${target.instance}/${target.pin} 1.0 0.6 -0.4 0.2 0.03\n`;
       await ok("timing", "add", "--text", report, "--name", "qa_timed_path_pin.rpt");
       const matched = await ok("timing", "show", target.instance + "/" + target.pin); assert.ok(matched.some(point => point.slack === -0.4));
@@ -689,7 +697,9 @@ test("real Yosys QA workflow: " + lane, {
       for (const metric of ["at", "rt", "delay", "all", "slack"]) {
         await ok("timing", "metric", metric); assert.deepEqual(await ok("path", "draft"), draft);
       }
-      assert.ok(await page.locator('#schematicMount [data-node-id=' + JSON.stringify(target.nodeId) + ']').count());
+      const liveNode = page.locator('#schematicMount [data-node-id=' + JSON.stringify(target.nodeId) + ']');
+      assert.ok(await liveNode.locator('circle.pin-critical[data-pin-terminal=' + JSON.stringify(target.pin) + ']').count(),
+        "the committed SVG must mark the same output pin as critical");
       const file = join(out, "timed_path_pin.svg"); await ok("svg", "export", "--out", file);
       const exported = await standalone(file, { ...target, slack:"-0.400" });
       return { scope:info.moduleName, fixture:"additional dynamically generated pin report; not claimed as static report coverage", target, matched, exported };

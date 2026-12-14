@@ -157,15 +157,19 @@ export async function browserEvidence({ root, output, url, secret, command, from
       }), ids, { timeout: 60000 });
     }
     async function mounts(ids = ["leftSchematicMount", "rightSchematicMount"]) {
-      return page.evaluate(async ids => {
+      // A dock resize can schedule another frame between a settled() probe
+      // and the snapshot. Check and capture both views in the same JS task.
+      return until(() => page.evaluate(async ids => {
         const { getViewportHost } = await import("/src/ui/viewport_host.js");
-        return ids.map(id => {
+        const views = ids.map(id => {
           const mount = document.getElementById(id), host = getViewportHost(mount), info = mount?.__ngbViewportInspect?.();
+          if (!info || info.painting) return null;
           return { id, backend: info?.backend || host?.backend, painting: Boolean(info?.painting), transform: host?.getTransform(),
             visibleNodeCount: info?.visibleNodeCount ?? host?.inspect?.().visibleNodeCount,
             nodes: [...mount.querySelectorAll("[data-node-id]")].map(node => node.dataset.nodeId).sort() };
         });
-      }, ids);
+        return views.every(Boolean) && views;
+      }, ids), "Completed viewport frames", 20000);
     }
     const live = page.locator(".live-provider-status"), mount = page.locator("#schematicMount");
     const dialog = page.getByRole("dialog", { name: "Live Snapshot Compare" });
@@ -399,7 +403,7 @@ export async function browserEvidence({ root, output, url, secret, command, from
       row.httpStatus === 200 && row.method === "design.listRevisions" && row.code === "PROVIDER_BUSY") ||
       rpc.slice(busyRpcStart).some(row => hasConsumed({ method: row.method, revision: row.revision, designId: row.designId }, "PROVIDER_BUSY", row.requestId) &&
         row.method === "design.listRevisions"), "UI busy response");
-    await ticket.finish(); await closeSnapshots(); await settled(["leftSchematicMount", "rightSchematicMount"]);
+    await ticket.finish(); await closeSnapshots();
     assert.deepEqual(await mounts(), previous, "Busy catalogue read preserves the current Compare pair and camera");
     const busyDetails = await logDetails("provider.busy", busyLogStart);
     assert.equal(busyDetails.operation, "provider.request"); assert.equal(busyDetails.providerMethod, "design.listRevisions");
@@ -418,13 +422,14 @@ export async function browserEvidence({ root, output, url, secret, command, from
         hasConsumed({ method: row.method, revision: fromRevision, designId: row.designId, moduleName: row.moduleName }, "STALE_REVISION", row.requestId)), "Actual evicted historical RPC");
     await page.waitForFunction(() => document.querySelector('[aria-label="Live Snapshot Compare"]')?.getAttribute("aria-busy") === "false");
     assert.match(await dialog.locator("[data-snapshot-status]").innerText(), /failed.*[Pp]revious view retained/);
-    await closeSnapshots(); await settled(["leftSchematicMount", "rightSchematicMount"]);
+    await closeSnapshots();
     assert.deepEqual(await mounts(), previous, "Evicted snapshot read preserves the previous Compare pair and camera");
     const staleDetails = await logDetails("provider.stale-revision", staleLogStart);
     assert.equal(staleDetails.operation, "provider.request"); assert.equal(staleDetails.providerMethod, "design.getModuleGraph");
     assert.equal(staleDetails.documentRevision, fromRevision); assert.ok(staleDetails.requestId && staleDetails.error?.stack);
     await closeLog();
     const disconnectedPrevious = await mounts();
+    assert.deepEqual(disconnectedPrevious, previous, "Closing stale diagnostics preserves the Compare pair and camera");
     await openSnapshots();
     const disconnectRpcStart = rpc.length, disconnectLogStart = await page.locator("#processLogList li").count();
     assert.ok(eventResponses.some(row => row.httpStatus === 200), "The browser had a real Provider SSE subscription before disconnect");
@@ -436,7 +441,7 @@ export async function browserEvidence({ root, output, url, secret, command, from
     assert.ok(await dialog.locator("[data-snapshot-reload]").isEnabled(), "A disconnected catalogue remains retryable");
     assert.ok(await dialog.locator("[data-snapshot-compare]").isDisabled(), "Stale catalogue entries cannot start another Compare");
     for (const side of ["left", "right"]) assert.ok(await dialog.locator(`[data-snapshot-revision="${side}"]`).isDisabled());
-    await closeSnapshots(); await settled(["leftSchematicMount", "rightSchematicMount"]);
+    await closeSnapshots();
     assert.deepEqual(await mounts(), disconnectedPrevious, "Real Provider shutdown preserves the valid Compare pair and camera");
     const disconnectedDetails = await logDetails("provider.unreachable", disconnectLogStart);
     assert.equal(disconnectedDetails.operation, "provider.request"); assert.equal(disconnectedDetails.providerMethod, "design.listRevisions");
