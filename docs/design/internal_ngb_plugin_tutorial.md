@@ -1,5 +1,7 @@
 # 在内部 EDA 工具中开发 NGB 插件
 
+实现 C++ 与 Tcl 双向联动时，从[统一交接说明](internal_ngb_handoff.md)开始。小宿主编译完成后可直接进入[Tcl 练习二](internal_ngb_tcl_tutorial.md)，把点击事件与实际发布的版本对应起来。
+
 给负责综合数据库、STA 或工具命令的 C++ 开发者。目标是让 Netlist Graph Builder（NGB）直接读取内部工具在某个阶段发布的设计，随后再读新旧两版，整个过程不导出临时网表。本文基于 NGB `a923a22d` 的 Linux/C++17 参考实现。内部数据库以下统称 DesignDB，具体类名、锁、命令和加载方式需要在内部仓核实。
 
 **准备交给内部 AI 时**，把本文和[内部 AI 实施计划](../plans/internal_ngb_plugin_ai_implementation.md)放在同一份获准使用的 NGB 参考树里。计划开头提供可直接粘贴的任务指令。开发者可从下面的练习开始。已经跑通参考实现的团队可直接看第 3 节。

@@ -1,5 +1,11 @@
 # ELK-inspired Simple layout and routing execution plan
 
+## 2026-12-15 C++ 与 Tcl 联合交接
+
+1. 在内嵌 Tcl 中驱动真实 Yosys 插件与浏览器，验证正反向操作、原生选区、失效来源和停止。
+2. 逐段执行[Tcl 教程](../design/internal_ngb_tcl_tutorial.md)，结合 P0–P8 编写[T0–T7 计划](internal_ngb_tcl_ai_implementation.md)，按节点保留双轮复测证据。
+3. 按[统一说明](../design/internal_ngb_handoff.md)从提交生成离线材料，独立解压复验。参考链路、内部适配与整仓发布分别签收。
+
 ## 2026-12-15 内部 NGB 插件开发交接
 
 1. 用当前协议、C++ 核心、启动器和工作台核对内部迁移边界。提供无需 Yosys SDK 的最小宿主，实际验证首次发布、失败保留、历史读、淘汰与浏览器刷新。

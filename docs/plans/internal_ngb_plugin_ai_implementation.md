@@ -1,5 +1,7 @@
 # 内部 AI 实施计划 · 为现有 EDA 工具适配 NGB
 
+需要同时实现 Shell 控制与画布回选时，使用[统一交接说明](../design/internal_ngb_handoff.md)及 [T0–T7 联合任务](internal_ngb_tcl_ai_implementation.md)。此时 P6 的选区接入是交付范围，以下指令供只做数据接入时使用。
+
 **使用者**是能在内部仓读源代码、编译并运行内部工具的 AI 和负责复核的工程师。**执行位置**是内部仓。本文记录实施方法，不代表内部仓已完成接入。配套[开发教程](../design/internal_ngb_plugin_tutorial.md)包含能启动的 C++ 演示宿主、JS 探针和工作台操作。
 
 ## 直接交给内部 AI 的任务

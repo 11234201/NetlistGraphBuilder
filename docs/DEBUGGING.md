@@ -82,6 +82,8 @@ node tests/e2e/multibit_show_path_e2e.mjs
 
 ### live-provider
 
+定位 Shell 和 C++ 协同问题时先按[统一交接说明](design/internal_ngb_handoff.md)区分文件模式、内嵌 Tcl 和独立 owner 管道。参考[Tcl 教程](design/internal_ngb_tcl_tutorial.md)与[T0–T7 验收](plans/internal_ngb_tcl_ai_implementation.md)，用 `tests/e2e/yosys_cpp_tcl_e2e.mjs` 同时核对请求终态、SSE 来源、原生选择及过期保护。
+
 内部工具首次接入请从[开发教程](design/internal_ngb_plugin_tutorial.md)开始。用小宿主把协议、代理和工作台与真实 DB 提取分开验证，再按[内部 AI 实施计划](plans/internal_ngb_plugin_ai_implementation.md)核对宿主 API、发布事务、失败注入与签收证据。
 
 打开或刷新实时设计时，从 `live_provider_input.js` 的导入请求追踪连接、获取设计信息和模块、准备文档、索引与绘制。Focused 或 Show Path 在 `buildLiveWorkspace` 中可分两次进入 Worker，先从完整图解析引用，再由客户端取回追踪结果交给 Worker 投影。两次消息之间也要响应取消。核对来源、已显示版本和可用版本，检查 `provider_client.js` 是否为已发出的请求发送相应的 `design.cancelRequest`。
