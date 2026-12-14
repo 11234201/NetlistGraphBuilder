@@ -9,19 +9,18 @@ export function analyzeGraphCone(graph, startNodeId, options = {}) {
 // Inspector needs the ordered immediate neighbors and two counts, never a
 // projected subgraph. Its unbounded BFS can visit deeper levels in any order.
 export function summarizeGraphCone(graph, startNodeIds, direction, nodeById) {
-  const nodes = nodeById ?? new Set((graph?.nodes || []).map(node => node.id));
-  return walkGraphCone(graph, null, { startNodeIds, direction }, nodes);
+  return walkGraphCone(graph, null, { startNodeIds, direction }, { nodeById, summaryOnly: true });
 }
 
-function walkGraphCone(graph, startNodeId, options, summaryNodes) {
+function walkGraphCone(graph, startNodeId, options, { nodeById, roots, summaryOnly = false } = {}) {
   const direction = options.direction === "fanin" ? "fanin" : "fanout";
-  const maxDepth = normalizeMaxDepth(options.maxDepth);
+  const maxDepth = normalizeBudget(options.maxDepth);
   const nodes = graph?.nodes || [];
   const edges = graph?.edges || [];
-  const graphNodeIds = summaryNodes || new Set(nodes.map((node) => node.id));
-  const requestedStartNodeIds = normalizeStartNodeIds(
+  nodeById ??= new Set(nodes.map(node => node.id));
+  const requestedStartNodeIds = roots ? [...roots] : normalizeStartNodeIds(
     options.startNodeIds === undefined ? startNodeId : options.startNodeIds,
-    graphNodeIds
+    nodeById
   );
   const maximumVisibleNodes = normalizeBudget(options.maximumVisibleNodes ?? options.maxNodes);
   const startNodeIds = maximumVisibleNodes === Infinity
@@ -29,52 +28,45 @@ function walkGraphCone(graph, startNodeId, options, summaryNodes) {
     : requestedStartNodeIds.slice(0, maximumVisibleNodes);
   const hiddenRootNodeCount = requestedStartNodeIds.length - startNodeIds.length;
   if (startNodeIds.length === 0) {
-    if (summaryNodes) return { immediateNodeIds: [], nodeCount: 0, maxDepthReached: 0 };
+    if (summaryOnly) return { immediateNodeIds: [], nodeCount: 0, maxDepthReached: 0 };
     return emptyCone(startNodeId, startNodeIds, direction, maxDepth, hiddenRootNodeCount);
   }
 
-  const adjacency = summaryNodes ? inspectionEdges(graph, direction) : buildAdjacency(edges, direction);
+  const adjacency = summaryOnly ? inspectionEdges(graph, direction) : buildAdjacency(edges, direction);
   const depthByNode = new Map(startNodeIds.map((nodeId) => [nodeId, 0]));
   const queue = [...startNodeIds];
   const maximumFrontier = normalizeBudget(options.maximumFrontier);
-  const frontierByDepth = new Map();
+  const immediateNodeIds = [];
+  let layerEnd = queue.length, maxDepthReached = 0;
   let hiddenNodeCount = hiddenRootNodeCount;
 
   for (let index = 0; index < queue.length; index += 1) {
-    const nodeId = queue[index];
-    const depth = depthByNode.get(nodeId);
-    if (depth >= maxDepth) {
-      continue;
+    // BFS appends the next layer after the current one. Its size is the
+    // queue tail beyond layerEnd, even with multiple roots and cycles.
+    if (index === layerEnd) {
+      maxDepthReached++;
+      layerEnd = queue.length;
     }
-    const adjacent = adjacency.get(nodeId);
+    if (maxDepthReached >= maxDepth) break;
+    const adjacent = adjacency.get(queue[index]);
     if (!adjacent) continue;
-    const ordered = summaryNodes && depth === 0 && adjacent.length > 1 ? [...adjacent].sort(compareEdges) : adjacent;
+    const ordered = summaryOnly && maxDepthReached === 0 && adjacent.length > 1 ? [...adjacent].sort(compareEdges) : adjacent;
     for (const edge of ordered) {
       const nextNodeId = direction === "fanin" ? edge.source : edge.target;
-      if (!graphNodeIds.has(nextNodeId) || depthByNode.has(nextNodeId)) {
-        continue;
-      }
-      const nextDepth = depth + 1;
-      if (maximumVisibleNodes !== Infinity && depthByNode.size >= maximumVisibleNodes) {
+      if (!nodeById.has(nextNodeId) || depthByNode.has(nextNodeId)) continue;
+      if (queue.length >= maximumVisibleNodes || queue.length - layerEnd >= maximumFrontier) {
         hiddenNodeCount += 1;
         continue;
       }
-      const frontierCount = frontierByDepth.get(nextDepth) || 0;
-      if (maximumFrontier !== Infinity && frontierCount >= maximumFrontier) {
-        hiddenNodeCount += 1;
-        continue;
-      }
-      depthByNode.set(nextNodeId, depth + 1);
-      frontierByDepth.set(nextDepth, frontierCount + 1);
+      if (maxDepthReached === 0) immediateNodeIds.push(nextNodeId);
+      depthByNode.set(nextNodeId, maxDepthReached + 1);
       queue.push(nextNodeId);
     }
   }
 
-  const immediateNodeIds = queue.filter((nodeId) => depthByNode.get(nodeId) === 1);
-  if (summaryNodes) return { immediateNodeIds, nodeCount: queue.length, maxDepthReached: depthByNode.get(queue.at(-1)) };
-  const includedNodeIds = new Set(depthByNode.keys());
+  if (summaryOnly) return { immediateNodeIds, nodeCount: queue.length, maxDepthReached };
   const includedEdges = edges.filter((edge) =>
-    includedNodeIds.has(edge.source) && includedNodeIds.has(edge.target)
+    depthByNode.has(edge.source) && depthByNode.has(edge.target)
   );
 
   return {
@@ -82,13 +74,11 @@ function walkGraphCone(graph, startNodeId, options, summaryNodes) {
     startNodeIds,
     direction,
     maxDepth,
-    nodeIds: nodes.filter((node) => includedNodeIds.has(node.id)).map((node) => node.id),
+    nodeIds: nodes.filter((node) => depthByNode.has(node.id)).map((node) => node.id),
     edgeIds: includedEdges.map((edge) => edge.id),
     immediateNodeIds,
     depthByNode,
-    // Breadth-first discovery appends in nondecreasing depth order. Spreading
-    // a large cone into Math.max would exceed the engine's argument limit.
-    maxDepthReached: depthByNode.get(queue.at(-1)),
+    maxDepthReached,
     hiddenNodeCount,
     truncated: hiddenNodeCount > 0
   };
@@ -96,11 +86,10 @@ function walkGraphCone(graph, startNodeId, options, summaryNodes) {
 
 export function createConeGraph(graph, startNodeId, options = {}) {
   const cone = analyzeGraphCone(graph, startNodeId, options);
-  const nodeIds = new Set(cone.nodeIds);
   const edgeIds = new Set(cone.edgeIds);
   return {
     ...graph,
-    nodes: (graph?.nodes || []).filter((node) => nodeIds.has(node.id)),
+    nodes: (graph?.nodes || []).filter((node) => cone.depthByNode.has(node.id)),
     edges: (graph?.edges || []).filter((edge) => edgeIds.has(edge.id)),
     view: {
       mode: cone.direction,
@@ -111,26 +100,22 @@ export function createConeGraph(graph, startNodeId, options = {}) {
 }
 
 export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
-  const faninDepth = normalizeMaxDepth(options.faninDepth ?? 3);
-  const fanoutDepth = normalizeMaxDepth(options.fanoutDepth ?? 3);
+  const faninDepth = normalizeBudget(options.faninDepth ?? 3);
+  const fanoutDepth = normalizeBudget(options.fanoutDepth ?? 3);
+  const nodeById = new Set((graph?.nodes || []).map(node => node.id));
   const rootNodeIds = normalizeStartNodeIds(
     options.rootNodeIds === undefined ? startNodeId : options.rootNodeIds,
-    new Set((graph?.nodes || []).map((node) => node.id))
+    nodeById
   );
-  const { rootNetIds, netSeedNodeIds, pinOnlyDirections } = resolveNetRoots(graph, options.rootNetIds ?? options.rootNetId);
-  const seedNodeIds = normalizeStartNodeIds([...rootNodeIds, ...netSeedNodeIds], new Set((graph?.nodes || []).map((node) => node.id)));
-  const fanin = analyzeGraphCone(graph, seedNodeIds, {
-    direction: "fanin",
-    maxDepth: faninDepth,
+  const { rootNetIds, netSeedNodeIds, netRootDiagnostics } = resolveNetRoots(graph, options.rootNetIds ?? options.rootNetId);
+  const seedNodeIds = netSeedNodeIds.length ? normalizeStartNodeIds([...rootNodeIds, ...netSeedNodeIds], nodeById) : rootNodeIds;
+  const traverse = (direction, maxDepth) => walkGraphCone(graph, seedNodeIds, {
+    direction, maxDepth,
     maximumVisibleNodes: options.maximumVisibleNodes,
     maximumFrontier: options.maximumFrontier
-  });
-  const fanout = analyzeGraphCone(graph, seedNodeIds, {
-    direction: "fanout",
-    maxDepth: fanoutDepth,
-    maximumVisibleNodes: options.maximumVisibleNodes,
-    maximumFrontier: options.maximumFrontier
-  });
+  }, { nodeById, roots: seedNodeIds });
+  const fanin = traverse("fanin", faninDepth);
+  const fanout = traverse("fanout", fanoutDepth);
   const candidateNodeIds = new Set([
     ...(faninDepth > 0 ? fanin.nodeIds : seedNodeIds),
     ...(fanoutDepth > 0 ? fanout.nodeIds : seedNodeIds)
@@ -152,12 +137,12 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
     ? prioritizedNodeIds
     : prioritizedNodeIds.slice(0, maximumVisibleNodes);
   const nodeIds = new Set(visibleNodeIds);
-  const includedEdges = (graph?.edges || []).filter((edge) =>
-    nodeIds.has(edge.source) && nodeIds.has(edge.target)
-  );
-  const cutEdges = (graph?.edges || []).filter((edge) =>
-    nodeIds.has(edge.source) !== nodeIds.has(edge.target)
-  );
+  const edgeIds = [], cutEdges = [];
+  for (const edge of graph?.edges || []) {
+    const sourceVisible = nodeIds.has(edge.source), targetVisible = nodeIds.has(edge.target);
+    if (sourceVisible && targetVisible) edgeIds.push(edge.id);
+    else if (sourceVisible || targetVisible) cutEdges.push(edge);
+  }
   return {
     startNodeId: rootNodeIds.length === 1 ? rootNodeIds[0] : null,
     rootNodeIds,
@@ -166,7 +151,7 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
     faninDepth,
     fanoutDepth,
     nodeIds: (graph?.nodes || []).filter((node) => nodeIds.has(node.id)).map((node) => node.id),
-    edgeIds: includedEdges.map((edge) => edge.id),
+    edgeIds,
     cutEdges,
     fanin,
     fanout,
@@ -176,7 +161,7 @@ export function analyzeFocusedNeighborhood(graph, startNodeId, options = {}) {
       candidateNodeIds.size - visibleNodeIds.length
     ),
     truncated: Boolean(fanin.truncated || fanout.truncated || candidateNodeIds.size !== visibleNodeIds.length),
-    netRootDiagnostics: diagnoseNetRoots(graph, rootNetIds, pinOnlyDirections)
+    netRootDiagnostics
   };
 }
 
@@ -247,14 +232,6 @@ function buildAdjacency(edges, direction, sort = true) {
   return adjacency;
 }
 
-function normalizeMaxDepth(value) {
-  if (value === undefined || value === null || value === Infinity) {
-    return Infinity;
-  }
-  const number = Number(value);
-  return Number.isFinite(number) ? Math.max(0, Math.floor(number)) : Infinity;
-}
-
 function emptyCone(startNodeId, startNodeIds, direction, maxDepth, hiddenNodeCount = 0) {
   return {
     startNodeId: startNodeIds.length === 1 ? startNodeIds[0] : startNodeId || null,
@@ -282,21 +259,22 @@ function resolveNetRoots(graph, value) {
   const values = Array.isArray(value) ? value : value ? [value] : [];
   const requested = [...new Set(values.filter((net) => typeof net === "string" && net.length > 0))]
     .sort((left, right) => String(left).localeCompare(String(right)));
-  const seeds = new Map(requested.map((net) => [net, new Set()]));
-  const routed = new Set();
+  if (!requested.length) return { rootNetIds: [], netSeedNodeIds: [], netRootDiagnostics: [] };
+  const byNet = new Map(requested.map(net => [net, { nodes: new Set(), drivers: new Set(), loads: new Set() }]));
   for (const edge of graph?.edges || []) {
-    if (!seeds.has(edge.net)) continue;
-    seeds.get(edge.net).add(edge.source).add(edge.target);
-    routed.add(edge.net);
+    const entry = byNet.get(edge.net);
+    if (!entry) continue;
+    entry.nodes.add(edge.source).add(edge.target);
+    entry.drivers.add(edge.source);
+    entry.loads.add(edge.target);
   }
-  const missing = new Set(requested.filter((net) => !routed.has(net)));
-  const pinOnlyDirections = new Map();
+  const missing = new Set(requested.filter(net => !byNet.get(net).nodes.size));
   const addPin = (net, node, direction) => {
     if (!missing.has(net)) return;
-    seeds.get(net).add(node.id);
-    if (!pinOnlyDirections.has(net)) pinOnlyDirections.set(net, { drivers: new Set(), loads: new Set() });
-    if (direction === "output") pinOnlyDirections.get(net).drivers.add(node.id);
-    if (direction === "input") pinOnlyDirections.get(net).loads.add(node.id);
+    const entry = byNet.get(net);
+    entry.nodes.add(node.id);
+    if (direction === "output") entry.drivers.add(node.id);
+    if (direction === "input") entry.loads.add(node.id);
   };
   if (missing.size) for (const node of graph?.nodes || []) {
     if (node.pinEndpoints) {
@@ -311,30 +289,18 @@ function resolveNetRoots(graph, value) {
     if (node.kind === "input") addPin(node.ref?.name, node, "output");
     if (node.kind === "output") addPin(node.ref?.name, node, "input");
   }
-  const rootNetIds = requested.filter((net) => seeds.get(net).size > 0);
-  const netSeedNodeIds = [...new Set(rootNetIds.flatMap((net) => [...seeds.get(net)]))]
+  const rootNetIds = requested.filter(net => byNet.get(net).nodes.size);
+  const netSeedNodeIds = [...new Set(rootNetIds.flatMap(net => [...byNet.get(net).nodes]))]
     .sort((left, right) => String(left).localeCompare(String(right)));
-  return { rootNetIds, netSeedNodeIds, pinOnlyDirections };
-}
-
-function diagnoseNetRoots(graph, rootNetIds, pinOnlyDirections = new Map()) {
-  const roots = new Set(rootNetIds);
-  const byNet = new Map();
-  for (const edge of graph?.edges || []) {
-    if (!roots.has(edge.net)) continue;
-    if (!byNet.has(edge.net)) byNet.set(edge.net, { drivers: new Set(), loads: new Set() });
-    const entry = byNet.get(edge.net);
-    entry.drivers.add(edge.source);
-    entry.loads.add(edge.target);
-  }
-  return rootNetIds.map((net) => {
-    const entry = byNet.get(net) || pinOnlyDirections.get(net) || { drivers: new Set(), loads: new Set() };
+  const netRootDiagnostics = rootNetIds.map(net => {
+    const entry = byNet.get(net);
     const diagnostics = [];
     if (entry.drivers.size === 0) diagnostics.push("missing-driver");
     if (entry.drivers.size > 1) diagnostics.push("multiple-drivers");
     if (entry.loads.size === 0) diagnostics.push("missing-load");
     return { net, driverCount: entry.drivers.size, loadCount: entry.loads.size, diagnostics };
   });
+  return { rootNetIds, netSeedNodeIds, netRootDiagnostics };
 }
 
 function normalizeBudget(value) {

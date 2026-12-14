@@ -227,6 +227,18 @@ test("Inspector summaries without a node index retain multi-root and empty-root 
     { immediateNodeIds: [], nodeCount: 0, maxDepthReached: 0 });
 });
 
+test("a frontier limit is shared by all roots and resets on each BFS layer", () => {
+  const nodes = [..."abcdefghi"].map(id => ({ id }));
+  const edges = ["ac", "ad", "be", "cf", "dg", "dh", "fi", "ga"].map(id => ({ id, source: id[0], target: id[1] }));
+  for (const order of [edges, [...edges].reverse()]) {
+    const cone = analyzeGraphCone({ nodes, edges: order }, ["b", "a"], { maximumFrontier: 2, maxDepth: 2 });
+    assert.deepEqual(cone.immediateNodeIds, ["c", "d"]);
+    assert.deepEqual(cone.nodeIds, ["a", "b", "c", "d", "f", "g"]);
+    assert.equal(cone.maxDepthReached, 2);
+    assert.equal(cone.hiddenNodeCount, 2);
+  }
+});
+
 test("graph cone terminates on cycles and keeps shortest node depth", () => {
   const graph = {
     nodes: ["a", "b", "c"].map((id) => ({ id })),

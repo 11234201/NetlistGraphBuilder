@@ -12,7 +12,7 @@ export function inspectGraphNode(graph, node, options = {}) {
     return null;
   }
   const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext);
-  const nodeById = new Map((graph?.nodes || []).map(item => [item.id, item]));
+  const nodeById = indexNodes(graph);
   const endpoints = node.kind === "cell" ? indexPinEndpoints(node) : null;
   const connections = getNodeConnections(graph, node, nodeById, endpoints);
   const signal = node.signalFragment || node.signalJoin ? { name: node.label, width: node.busWidth }
@@ -38,7 +38,7 @@ export function inspectGraphNode(graph, node, options = {}) {
     referencedModuleDisplayName: node.referencedModuleDisplayName || referencedModuleName,
     connections,
     hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext),
-    traversal: inspectTraversal(graph, node, nodeById)
+    traversal: inspectTraversal(graph, [node.id], nodeById)
   };
 }
 
@@ -50,12 +50,11 @@ export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
     requestedPath.every((segment, index) => segment === node.ref.occurrencePath[index])) && (node.ref?.parentName === portName ||
     !node.ref?.parentName && node.ref?.name === portName && (node.ref?.range?.width > 1 || node.busWidth > 1)));
   if (!members.length) return null;
-  const byId = new Map(graph.nodes.map(node => [node.id, node])), memberById = new Map(members.map(node => [node.id, node]));
+  const byId = indexNodes(graph);
   const peers = new Map(members.map(node => [node.id, []])), output = kind === "input";
   for (const edge of graph.edges) {
     const id = output ? edge.source : edge.target;
-    if (!memberById.has(id)) continue;
-    peers.get(id).push(createNodeTarget(byId.get(output ? edge.target : edge.source), output ? edge.targetPin : edge.sourcePin));
+    peers.get(id)?.push(createNodeTarget(byId.get(output ? edge.target : edge.source), output ? edge.targetPin : edge.sourcePin));
   }
   const connections = members.map(node => {
     const peerTargets = uniqueTargets(peers.get(node.id)), name = node.ref?.name || node.label;
@@ -65,8 +64,7 @@ export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
   const first = members[0], label = first.ref?.rootDisplayName || portName;
   const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext);
   const roots = members.map(node => node.id);
-  const traversal = ["fanin", "fanout"].map(direction => describeTraversal(direction === "fanin" ? "Fanin" : "Fanout",
-    summarizeGraphCone(graph, roots, direction, byId), byId, roots.length));
+  const traversal = inspectTraversal(graph, roots, byId);
   return { kind: "port", portName, portKind: kind, portMemberIds: roots,
     signal: portSignal(label, first.ref?.range),
     summary: [["Kind", "port"], ["Name", label], ["Direction", kind], ["Width", first.ref?.range?.width || members.length], ["Visible terminals", members.length]],
@@ -183,26 +181,25 @@ function resolveParentOccurrence(moduleByName, rootModuleName, occurrencePath, m
   return null;
 }
 
-function inspectTraversal(graph, node, nodeById) {
-  const fanin = summarizeGraphCone(graph, [node.id], "fanin", nodeById);
-  const fanout = summarizeGraphCone(graph, [node.id], "fanout", nodeById);
-  return [
-    describeTraversal("Fanin", fanin, nodeById),
-    describeTraversal("Fanout", fanout, nodeById)
-  ];
+function indexNodes(graph) {
+  const byId = new Map();
+  for (const node of graph?.nodes || []) byId.set(node.id, node);
+  return byId;
 }
 
-function describeTraversal(label, cone, nodeById, rootCount = 1) {
-  const immediateTargets = cone.immediateNodeIds
-    .map((id) => createNodeTarget(nodeById.get(id)))
-    .filter(Boolean);
-  return {
-    label,
-    immediate: cone.immediateNodeIds.map((id) => nodeById.get(id)?.label || id),
-    immediateTargets,
-    transitiveCount: Math.max(0, cone.nodeCount - rootCount),
-    maxDepth: cone.maxDepthReached
-  };
+function inspectTraversal(graph, roots, nodeById) {
+  return ["fanin", "fanout"].map(direction => {
+    const cone = summarizeGraphCone(graph, roots, direction, nodeById);
+    const immediate = [], immediateTargets = [];
+    for (const id of cone.immediateNodeIds) {
+      const node = nodeById.get(id);
+      immediate.push(node?.label || id);
+      const target = createNodeTarget(node);
+      if (target) immediateTargets.push(target);
+    }
+    return { label: direction === "fanin" ? "Fanin" : "Fanout", immediate, immediateTargets,
+      transitiveCount: Math.max(0, cone.nodeCount - roots.length), maxDepth: cone.maxDepthReached };
+  });
 }
 
 export function inspectGraphNet(graph, netName, options = {}) {
@@ -211,10 +208,10 @@ export function inspectGraphNet(graph, netName, options = {}) {
     if (query) return inspectSignalRange(graph, options.signalRange, query.query(options.signalRange), options);
   }
   const edges = graph?.edges.filter((edge) => edge.net === netName) || [];
-  const nodeById = new Map(graph?.nodes.map((node) => [node.id, node]) || []);
   const hasExpressions = !edges.some(edge => edge.syntheticNet) && graph?.nodes.some(node => node.operatorInfo?.origin === "expression");
   const query = hasExpressions ? getSignalConnectionQuery(graph) : null, range = query?.resolveRange(netName);
   if (range && !edges.length) return inspectSignalRange(graph, range, query.query(range), options);
+  const nodeById = indexNodes(graph);
   const driverEndpoints = uniqueNetEndpoints(edges.map((edge) => ({
     node: nodeById.get(edge.source),
     pin: edge.sourcePin
@@ -223,10 +220,8 @@ export function inspectGraphNet(graph, netName, options = {}) {
     node: nodeById.get(edge.target),
     pin: edge.targetPin
   })));
-  const driverTargets = driverEndpoints.map((endpoint) => endpoint.target);
-  const loadTargets = loadEndpoints.map((endpoint) => endpoint.target);
-  const drivers = driverTargets.map((target) => target.label);
-  const loads = loadTargets.map((target) => target.label);
+  const drivers = driverEndpoints.map(({ target }) => target.label);
+  const loads = loadEndpoints.map(({ target }) => target.label);
   const signal = inspectWireSignal(edges, nodeById);
   const netTarget = createNetTarget(netName, edges[0]?.label || netName);
   const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext);
@@ -271,7 +266,7 @@ export function inspectGraphNet(graph, netName, options = {}) {
 }
 
 function inspectSignalRange(graph, signalRange, result, options) {
-  const nodes = new Map((graph.nodes || []).map(node => [node.id, node]));
+  const nodes = indexNodes(graph);
   const { signalId } = signalRange;
   const span = (graph.edges || []).find(edge => edge.signalSpan?.signalId === signalId)?.signalSpan;
   const displayName = String(span?.rootDisplayName || span?.rootName || signalId || "");

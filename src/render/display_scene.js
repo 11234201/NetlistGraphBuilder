@@ -4,7 +4,7 @@ import { getScenePresentationBounds } from "./scene_bounds.js";
 
 export const DISPLAY_SCENE_KIND = "display-scene.v1";
 const EMPTY_ARRAY = Object.freeze([]);
-const indexesByScene = new WeakMap();
+const detachedIndexes = new WeakMap();
 const primitiveReaders = new WeakMap();
 const primitiveValues = new WeakMap();
 const identity = item => item;
@@ -50,8 +50,7 @@ export function* prepareDisplayScene({ bounds, ariaLabel, domainId, layoutProvid
     }),
     wireItems: yield* snapshot(wireItems, nodes.length, wire => index.snapshotWire(wire, describeWire(wire), fieldSnapshots))
   };
-  indexesByScene.set(scene, index.finish(scene));
-  Object.defineProperty(scene, "indexes", { get: () => getDisplaySceneIndexes(scene) });
+  Object.defineProperty(scene, "indexes", { value: index.finish(scene) });
   return Object.freeze(scene);
 }
 
@@ -61,20 +60,22 @@ function displayBounds(value) {
 }
 
 export function getDisplaySceneIndexes(scene) {
-  let indexes = indexesByScene.get(scene);
+  // Only detached data snapshots lose the non-enumerable scene indexes.
+  if (scene.indexes) return scene.indexes;
+  let indexes = detachedIndexes.get(scene);
   if (!indexes) {
     const index = createIndexBuilder();
     for (const node of scene.nodes) index.addNode(node);
     for (const wire of scene.wireItems) index.addWire(wire);
     indexes = index.finish(scene);
-    indexesByScene.set(scene, indexes);
+    detachedIndexes.set(scene, indexes);
   }
   return indexes;
 }
 
 function createIndexBuilder() {
   const nodes = new Map(), nets = new Map(), routesByEdge = new Map();
-  const edgeIdLists = new WeakMap(), groupsByList = new WeakMap();
+  const edgeIdLists = new WeakMap(), groups = new Map();
   let route;
 
   function group(ids, rank = null) {
@@ -101,7 +102,7 @@ function createIndexBuilder() {
       const snapshot = Object.freeze([...ids]);
       edgeIdLists.set(ids, snapshot);
       route.group ??= group(route.rank.keys(), route.rank);
-      groupsByList.set(snapshot, route.group);
+      groups.set(snapshot, route.group);
     }
     const item = createDisplayWire(value, fieldSnapshots, edgeIdLists);
     addWire(item);
@@ -112,10 +113,11 @@ function createIndexBuilder() {
     registerWireNets(nets, item);
     const ids = item.logicalEdgeIds;
     if (ids?.length) {
-      // For single-owner, unordered and legacy lists, index the actual IDs
-      // once per shared snapshot, independent of route metadata.
-      if (!groupsByList.has(ids)) groupsByList.set(ids, group(ids));
-      groupsByList.get(ids).wires.push(item);
+      // Separate segments of one edge often carry distinct [id] arrays.
+      // Only multi-owner groups need the identity of the complete list.
+      const key = ids.length === 1 ? ids[0] : ids;
+      if (!groups.has(key)) groups.set(key, group(ids));
+      groups.get(key).wires.push(item);
     }
   }
 

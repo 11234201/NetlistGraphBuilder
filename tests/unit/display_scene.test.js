@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createNetlistScene } from "../../src/domains/netlist/netlist_scene.js";
 import { immutableSnapshot } from "../../src/foundation/immutable_snapshot.js";
-import { createDisplayScene, getDisplayScene } from "../../src/render/display_scene.js";
+import { createDisplayScene, getDisplayScene, getDisplaySceneIndexes } from "../../src/render/display_scene.js";
 import { getSceneSpatialIndex } from "../../src/render/scene_spatial_index.js";
 import { createSchematicScene } from "../../src/render/svgRenderer.js";
 import { renderSvgScene, svgElement } from "../../src/render/svg_scene_renderer.js";
@@ -40,6 +40,23 @@ test("DisplayScene lazily shares SVG primitives and survives artifact snapshots"
   assert.throws(() => { scene.indexes.nodeById.set("wrong", {}); }, TypeError);
   assert.throws(() => { scene.indexes.wireItemsByNet.get("bus").pop(); }, TypeError);
   assert.equal(graph.nodes[0].ports[0].x, 0);
+});
+
+test("live and detached scene indexes retain all separate segments owned by the same edge", () => {
+  const { edges: [wire] } = geometry();
+  const scene = createDisplayScene({ bounds: geometry(), nodes: [],
+    wireItems: [["a"], ["b"], ["a", "b"], ["a"]].map((logicalEdgeIds, i) => ({ ...wire, id: "s" + i, logicalEdgeIds })) });
+  assert.equal(getDisplaySceneIndexes(scene), scene.indexes);
+  const detached = structuredClone(scene);
+  assert.equal(Object.hasOwn(detached, "indexes"), false);
+  for (const source of [scene, detached]) {
+    const indexes = getDisplaySceneIndexes(source);
+    assert.equal(getDisplaySceneIndexes(source), indexes);
+    const selected = new Set();
+    indexes.addEdgeWires(selected, ["a", "a"]);
+    assert.deepEqual(new Set([...selected].map(item => item.id)), new Set(["s0", "s2", "s3"]));
+    assert.deepEqual(indexes.wireItemsByEdgeId.get("a").map(item => item.id), ["s0", "s2", "s3"]);
+  }
 });
 
 test("DisplayScene validation is lazy in SVG and preserves diagnostic codes", () => {
