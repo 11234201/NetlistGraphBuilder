@@ -1,4 +1,5 @@
 import { getExactOperatorType, OPERATOR_PROFILE_LIMITS, resolveOperatorProfile } from "../infer/operator_profiles.js";
+import { hasMuxToken } from "../infer/defaultCellRules.js";
 
 const authoritativeSources = new Set(["module-definition", "user-config", "library", "builtin"]);
 
@@ -6,7 +7,8 @@ export function resolveGraphOperator(cell, cellKind, directions, resolver, profi
   if (authoritativeSources.has(cellKind.source)) {
     return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
   }
-  if (!cell.type.startsWith("OP_") && !profiles?.namespaces && !getExactOperatorType(cell.type, profiles)) {
+  const selector = (cellKind.naming?.family === "MUX" || cellKind.naming?.family === "PMUX") && hasMuxToken(cell.type);
+  if (!selector && !cell.type.startsWith("OP_") && !profiles?.namespaces && !getExactOperatorType(cell.type, profiles)) {
     return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
   }
   const properties = Object.hasOwn(profiles?.properties || {}, cell.type) ? profiles.properties[cell.type] : undefined;

@@ -155,6 +155,8 @@ Parser 保留完整的结构表达式 AST：reference/selector、literal、unary
 
 完整算子 token 优先、长族名优先；配置支持类型别名、族和 pin-role 映射，不硬编码 `OP_`。候选匹配不应将 `PMUX` 变成 `MUX`，或将 `LOGIC_AND/REDUCE_AND` 变成 `AND`。任意宽泛 token 命中只能作为候选，仍需接口证据。
 
+无配置时，独立的 `MUX`、`PMUX` 或结尾的 `_MUX`、`_PMUX` 也进入接口检查。前缀单词中的片段（如 `WORD_MUX` 中的 `OR`）不参与冲突判定，独立的门名冲突（如 `AND_MUX`）仍保留歧义。普通向量 MUX 按数据端口数、方向与实际位宽验证，名称前缀不证明预映射来源。打包 PMUX 检查 A 与输出等宽、B 宽度为 A 与选择端宽度之积。缺少选择编码或支路顺序证据时显示 `PMUX · unverified`。
+
 ### 6.2 全族接口与展示策略
 
 下表的常见端口只是 profile 的起点，不代表任意上游都遵循它。每个 profile 必须声明匹配范围、端口角色、选择/控制编码、宽度关系和证据来源。
@@ -179,9 +181,11 @@ Parser 保留完整的结构表达式 AST：reference/selector、literal、unary
 
 样例 01 的 `clocked_on/next_state/clear/Q` 需要明确的时序端口 profile，以识别 DFF 数据/时钟/清除角色；类型名不足以证明所有复位行为。MUX profile 验证 A/B/Y=2、S=1，并保留 `{w12[1],sig}` 的高低位顺序。
 
-Yosys RTLIL 内部类型采用精确 profile（依据安装版本 0.53 的 `techlibs/common/simlib.v`）：当前支持 `$add/$and/$or/$xor/$reduce_xor/$mux/$adff`，不匹配任意 `$` 前缀。参数由共享常量环境求值；实际引脚方向、端口集合、连接宽度须与 `A_WIDTH/B_WIDTH/Y_WIDTH` 或 `WIDTH` 一致，signed 标志只接受 0/1。`$adff` 另需时钟与异步复位的极性、复位值证据。缺参数、冲突或超预算保持未验证状态与有界诊断，不合成逐位门。
+Yosys RTLIL 内部类型采用精确 profile（依据安装版本 0.53 的 `techlibs/common/simlib.v`）：当前支持 `$add/$and/$or/$xor/$reduce_xor/$mux/$pmux/$dff/$adff/$adffe`，不匹配任意 `$` 前缀。参数由共享常量环境求值；实际引脚方向、端口集合、连接宽度须与 `A_WIDTH/B_WIDTH/Y_WIDTH` 或 `WIDTH` 一致，signed 标志只接受 0/1。`$adff` 另需时钟与异步复位的极性、复位值证据。缺参数、冲突或超预算保持未验证状态与有界诊断，不合成逐位门。
 
-上述已验证、单输出组合类型可参与本层结构重收敛分析，每个源实例仍计一级；这是结构依赖，不证明功能可激活性。`$adff` 始终切断跨寄存器组合路径，其他未知或未验证内部类型仍为分析边界。模块、用户配置、库及独立 pin override 保持既有优先级。算子规则版本递增，工作区缓存随之失效。
+`$pmux` 的 A、Y 宽度为 `WIDTH`，S 宽度为 `S_WIDTH`，B 宽度为 `WIDTH × S_WIDTH`。全零选择取默认输入 A，独热选择的 S[0] 对应 B 最低的 `WIDTH` 位。接口验证与重收敛分析分开，打包 PMUX 仍保留为重收敛边界。
+
+其余已验证的单输出组合类型可参与本层结构重收敛分析，每个源实例仍计一级；这是结构依赖，不证明功能可激活性。寄存器始终切断跨寄存器组合路径，其他未知或未验证内部类型仍为分析边界。模块、用户配置、库及独立 pin override 保持既有优先级。算子规则版本递增，工作区缓存随之失效。
 
 对已拆分的 RTLIL 引脚，分析按形式端口的低位到高位对齐已有连接区间。逐位逻辑只连接相应区间，`$mux` 的选择信号作用于所有区间，`$add` 以共享前缀描述低位向高位的进位。无符号扩展和 `$reduce_xor` 产生的恒零高位经显式别名后仍不能成为分叉源。内部区间都映射到原实例，整条总线保持紧凑。缺少可靠的位序证据或含未展开重复项时，该单元成为边界，分析返回 `partial` 和 `compact-display-boundary`。
 

@@ -1,5 +1,5 @@
 import { CELL_CONFIG_GATE_KINDS } from "../../infer/cellConfig.js";
-import { inferCellKind, inferPinDirection } from "../../infer/defaultCellRules.js";
+import { hasMuxToken, inferCellKind, inferPinDirection, matchMuxPorts } from "../../infer/defaultCellRules.js";
 import { matchBuiltinCell } from "../../infer/builtin_cells.js";
 
 export function collectCellTypeSummary(design, cellType) {
@@ -42,8 +42,12 @@ export function createInferredCellDefinition(summary, { builtinCellRecognition =
   }, namingOptions);
   const inferredKind = builtin?.kind || (match.reason ? "blackbox" : naming.kind);
   const gateKind = inferredKind === "dff" ? "REGISTER" : inferredKind.toUpperCase();
+  // A single select pin may be a bus. Leave the per-instance width and
+  // encoding checks to inference when saving a display name in the editor.
+  const selector = (candidate.kind === "pmux" || (candidate.kind === "mux" && hasMuxToken(summary.cellType))) &&
+    matchMuxPorts(candidate.naming.family, summary.pins.map(pin => ({ name: pin.canonicalName })));
   const automatic = builtinCellRecognition && !match.reason &&
-    (builtin || naming.naming.semanticConfidence === "supported-convention");
+    (builtin || selector || naming.naming.semanticConfidence === "supported-convention");
   return {
     displayName: summary.displayName,
     gateKind: automatic && preferAutomatic ? "AUTO" : CELL_CONFIG_GATE_KINDS.includes(gateKind) ? gateKind : "BLACKBOX",

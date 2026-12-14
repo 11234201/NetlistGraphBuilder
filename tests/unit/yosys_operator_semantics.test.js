@@ -149,7 +149,40 @@ test("exact RTLIL profiles validate parameters, actual widths and signedness ind
   assert.equal(resolve("$mux", { WIDTH: 8 }, { A: 8, B: 8, S: 1, Y: 8 }).interfaceStatus, "verified");
   assert.equal(resolve("$mux", { WIDTH: 8 }, { A: 8, B: 8, S: 2, Y: 8 }).interfaceStatus, "mismatch");
   assert.equal(resolve("$reduce_xor", { A_WIDTH: 8, Y_WIDTH: 1, A_SIGNED: 0 }, { A: 8, Y: 1 }).interfaceStatus, "verified");
-  for (const type of ["$pmux", "$xor_extra", "$custom", "$XOR"]) assert.equal(resolve(type, binaryParameters).applicable, false);
+  for (const type of ["$pmux_extra", "$xor_extra", "$custom", "$XOR"]) assert.equal(resolve(type, binaryParameters).applicable, false);
+});
+
+test("RTLIL mux and packed pmux agree with their gate classification and keep distinct select widths", () => {
+  for (const mode of ["buses", "bits"]) {
+    const full = graph(`module top(input [3:0] a,b, input [11:0] data, input [2:0] s, output [3:0] y,z);
+      \\$mux #(.WIDTH(4)) m(.A(a),.B(b),.S(s[0]),.Y(y));
+      \\$pmux #(.WIDTH(4),.S_WIDTH(3)) p(.A(a),.B(data),.S(s),.Y(z)); endmodule`, mode);
+    const [mux, pmux] = ["m", "p"].map(name => full.nodes.find(node => node.ref?.instance === name));
+    assert.deepEqual([mux.gateKind, pmux.gateKind], ["mux", "pmux"]);
+    for (const node of [mux, pmux]) {
+      assert.equal(node.operatorInfo.provenance, "premapped");
+      assert.equal(node.operatorInfo.interfaceStatus, "verified");
+      assert.equal(node.pinDirections.Y.direction, "output");
+      assert.ok(node.portDescriptors.some(port => port.rawPin === "S" && port.direction === "input" && port.role === "select"));
+    }
+    assert.deepEqual(pmux.operatorInfo.ports.map(port => [port.role, port.actualWidth]),
+      [["default-data", 4], ["packed-data", 12], ["select", 3], ["result", 4]]);
+    assert.equal(pmux.operatorInfo.properties.selectEncoding.value, "one-hot");
+    assert.equal(pmux.operatorInfo.properties.branchOrder.value, "lsb-first");
+    assert.equal(cellRole(mux), "gate");
+    assert.equal(cellRole(pmux), "boundary");
+    assert.equal(pmux.operatorInfo.analysisSemantics, undefined);
+  }
+  const widths = { A: 4, B: 12, S: 3, Y: 4 };
+  const missing = resolve("$pmux", { WIDTH: 4 }, widths);
+  assert.equal(missing.interfaceStatus, "unknown");
+  assert.ok(missing.diagnostics.some(item => item.reason === "yosys-parameter-unresolved:S_WIDTH"));
+  for (const S_WIDTH of [0, 2]) {
+    assert.equal(resolve("$pmux", { WIDTH: 4, S_WIDTH }, widths).interfaceStatus, "mismatch");
+  }
+  const invalid = resolve("$pmux", { WIDTH: 4, S_WIDTH: 3 }, { ...widths, B: 11 });
+  assert.equal(invalid.interfaceStatus, "mismatch");
+  assert.ok(invalid.diagnostics.some(item => item.code === "vector-interface-mismatch" && item.pin === "B" && item.expected === 12));
 });
 
 test("verified vector operators expose two reconvergent branches without bit blasting or IR mutation", () => {

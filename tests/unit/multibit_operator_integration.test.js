@@ -10,6 +10,8 @@ import { parseCellConfig, serializeCellConfig } from "../../src/infer/cellConfig
 import { buildLibertyModel } from "../../src/infer/liberty_model.js";
 import { parseLiberty } from "../../src/parser/liberty_parser.js";
 import { netlistPathIndex } from "../../src/domains/netlist/show_path.js";
+import { createModuleConnectivityTemplate } from "../../src/domains/netlist/hierarchy_connectivity.js";
+import { collectCellTypeSummary, createCellDefinitionDraft } from "../../src/domains/netlist/cell_definition_query.js";
 
 const source = name => readFileSync(new URL(`../fixtures/multibit/${name}.v`, import.meta.url), "utf8");
 const graphFor = (text, options) => {
@@ -23,6 +25,81 @@ const graphFor = (text, options) => {
 const expressions = graph => graph.nodes.filter(({ operatorInfo }) => operatorInfo?.origin === "expression");
 const cell = (graph, name) => graph.nodes.find(({ ref }) => ref?.instance === name);
 const muxProfileConfig = parseCellConfig(readFileSync(new URL("../fixtures/multibit/01_vector_mux_cell_config.json", import.meta.url), "utf8"));
+
+test("unconfigured vector MUX suffixes use formal ports in both the graph and hierarchy", () => {
+  for (const type of ["xxx_MUX", "WORD_MUX", "MUX", "\\vendor/path_mux "]) {
+    const text = `module top(input [7:0] a,b, input s, output [3:0] y);
+      ${type} u(.Z(y),.SEL(s),.B({b[7:6],b[1:0]}),.A(a[3:0])); endmodule`;
+    const graph = graphFor(text), node = cell(graph, "u");
+    const module = parseVerilog(text).modules[0];
+    const template = createModuleConnectivityTemplate(module).cellByInstance.get("u");
+    assert.deepEqual([node.gateKind, template.semantics.kind, node.inferenceSource], ["mux", "mux", "rule"], type);
+    assert.equal(node.operatorInfo.originalType, module.cells[0].type);
+    assert.deepEqual(template.operatorInfo, node.operatorInfo);
+    assert.deepEqual([node.operatorInfo.provenance, node.operatorInfo.family, node.operatorInfo.interfaceStatus],
+      ["gate", "MUX", "verified"]);
+    assert.deepEqual(node.operatorInfo.ports.map(({ name, direction, role, actualWidth }) => [name, direction, role, actualWidth]),
+      [["A", "input", "data", 4], ["B", "input", "data", 4], ["SEL", "input", "select", 1], ["Z", "output", "result", 4]]);
+    assert.equal(node.pinDirections.SEL.role, "select");
+    assert.equal(node.pinDirections.Z.direction, "output");
+    assert.ok(!graph.diagnostics.some(({ instance }) => instance === "u"));
+  }
+});
+
+test("binary MUX uses the named branch count and rejects conflicts without losing connectivity", () => {
+  const text = `module top(input [3:0] a,b,c,d, input [1:0] s, output [3:0] y);
+    CORE_MUX u(.D3(d),.D1(b),.S(s),.Y(y),.D0(a),.D2(c)); endmodule`;
+  const mux = cell(graphFor(text), "u");
+  assert.equal(mux.gateKind, "mux");
+  assert.equal(createCellDefinitionDraft(collectCellTypeSummary(parseVerilog(text), "CORE_MUX")).definition.gateKind, "AUTO");
+  assert.equal(mux.operatorInfo.interfaceStatus, "verified");
+  assert.deepEqual(mux.operatorInfo.ports.filter(port => port.role === "data").map(port => port.order), [0, 1, 2, 3]);
+  const wrong = graphFor(text.replace(".S(s)", ".S(s[0])"));
+  assert.equal(cell(wrong, "u").gateKind, "blackbox");
+  assert.ok(wrong.diagnostics.some(item => item.code === "vector-interface-mismatch" && item.pin === "S" &&
+    item.actual === 1 && item.expected === 2 && item.instance === "u"));
+  assert.ok(wrong.edges.some(edge => edge.source === "cell:u" && edge.target.startsWith("output:y")));
+  const conflict = graphFor(text.replace("CORE_MUX", "AND_MUX"));
+  assert.equal(cell(conflict, "u").gateKind, "blackbox");
+  assert.ok(conflict.diagnostics.some(item => item.code === "naming-ambiguous"));
+  assert.equal(cell(graphFor(text.replace("CORE_MUX", "CORE_MUX_EXTRA")), "u").gateKind, "blackbox");
+});
+
+test("numbered scalar mux inputs and unused outputs still follow the gate conventions", () => {
+  const text = `module top(input a,b,s, output y);
+    LIB_MUX numbered(.A1(a),.A2(b),.S(s),.Y(y));
+    LIB_MUX unused(.A(a),.B(b),.S(s),.Y()); endmodule`;
+  const graph = graphFor(text);
+  assert.equal(cell(graph, "numbered").operatorInfo.interfaceStatus, "verified");
+  assert.equal(cell(graph, "unused").gateKind, "mux");
+  assert.equal(cell(graph, "unused").operatorInfo.interfaceStatus, "unknown");
+  const malformed = graphFor(`module top(input [7:0] a,b, input [3:0] s, output [7:0] y);
+    LIB_PMUX2_X1 u(.A(a),.B(b),.S(s),.Y(y)); endmodule`);
+  assert.equal(cell(malformed, "u").gateKind, "blackbox");
+  assert.equal(cell(malformed, "u").operatorInfo.interfaceStatus, "mismatch");
+});
+
+test("a packed PMUX is distinct from a binary MUX even with a single select bit", () => {
+  for (const [type, width] of [["CORE_PMUX", 3], ["OP_PMUX", 2], ["PMUX", 1]]) {
+    const text = `module top(input [3:0] a, input [${4 * width - 1}:0] b, input [${width - 1}:0] s, output [3:0] y);
+      ${type} u(.A(a),.B(b),.S(s),.Y(y)); endmodule`;
+    const graph = graphFor(text), node = cell(graph, "u"), info = node.operatorInfo;
+    assert.deepEqual([node.gateKind, node.title, info.family, info.interfaceStatus], ["pmux", "PMUX", "PMUX", "unknown"]);
+    assert.deepEqual(info.ports.map(({ role, actualWidth }) => [role, actualWidth]),
+      [["default-data", 4], ["packed-data", 4 * width], ["select", width], ["result", 4]]);
+    assert.equal(node.pinDirections.S.role, "select");
+    assert.equal(node.pinDirections.Y.direction, "output");
+    assert.equal(info.properties.selectEncoding, undefined);
+    assert.ok(info.diagnostics.some(({ reason }) => reason === "property-evidence-required:selectEncoding"));
+    assert.ok(!graph.diagnostics.some(({ code }) => code.startsWith("naming-")));
+    const summary = collectCellTypeSummary(parseVerilog(text), type);
+    assert.equal(createCellDefinitionDraft(summary).definition.gateKind, "AUTO");
+    const wrong = cell(graphFor(text.replace(".B(b)", ".B(b[0])")), "u");
+    assert.deepEqual([wrong.gateKind, wrong.operatorInfo.interfaceStatus], ["blackbox", "mismatch"]);
+    const forced = cell(graphFor(text, { cellConfig: { cells: { [type]: { gateKind: "BLACKBOX", pins: {} } } } }), "u");
+    assert.deepEqual([forced.gateKind, forced.inferenceSource, forced.operatorInfo], ["blackbox", "user-config", undefined]);
+  }
+});
 
 test("an exact pre-mapping convention is distinct from ordinary MUX evidence and preserves sample 01 topology", () => {
   const netlist = source("01_vector_mux");

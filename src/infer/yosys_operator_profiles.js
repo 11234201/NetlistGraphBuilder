@@ -11,6 +11,10 @@ definitions.set("$reduce_xor", { family: "REDUCE_XOR", ports: [port("A", "data")
   widths: { A: "A_WIDTH", Y: "Y_WIDTH" }, signed: ["A_SIGNED"], combinational: true });
 definitions.set("$mux", { family: "MUX", ports: [port("A", "data"), port("B", "data"), port("S", "select"), port("Y", "result", "output")],
   widths: { A: "WIDTH", B: "WIDTH", Y: "WIDTH" }, combinational: true });
+// A packed parallel selector cannot use the ordinary two-input MUX lane
+// dependencies. Verify the interface while keeping reconvergence conservative.
+definitions.set("$pmux", { family: "PMUX", ports: [port("A", "default-data"), port("B", "packed-data"),
+  port("S", "select"), port("Y", "result", "output")], widths: { A: "WIDTH", S: "S_WIDTH", Y: "WIDTH" } });
 definitions.set("$dff", { family: "DFF", ports: [port("CLK", "clock"), port("D", "data"), port("Q", "result", "output")],
   widths: { D: "WIDTH", Q: "WIDTH" }, combinational: false });
 for (const type of ["$adff", "$adffe"]) {
@@ -25,7 +29,7 @@ export function getYosysOperatorType(type) {
   if (!definition) return null;
   return { family: definition.family, source: "known-yosys-type", profile: {
     id: `yosys.${type}.v1`, family: definition.family, source, provenance: "premapped", ports: definition.ports,
-    checks: definition.ports.filter(({ role }) => ["clock", "reset", "enable", "select"].includes(role))
+    checks: definition.ports.filter(({ name, role }) => !Object.hasOwn(definition.widths, name) && ["clock", "reset", "enable", "select"].includes(role))
       .map(({ name }) => ({ kind: "constant", pin: name, width: 1 }))
   } };
 }
@@ -47,6 +51,11 @@ export function validateYosysOperator(type, parameters = {}) {
     if (width !== null) checks.push({ kind: "constant", pin, width });
   }
   const evidence = value => ({ value, source });
+  if (type === "$pmux") {
+    checks.push({ kind: "product", pin: "B", pins: ["A", "S"] });
+    properties.selectEncoding = evidence("one-hot");
+    properties.branchOrder = evidence("lsb-first");
+  }
   if (definition.signed) {
     const flags = definition.signed.map(name => value(name, flag => flag === 0 || flag === 1));
     if (flags.every(flag => flag !== null)) properties.signed = evidence(flags.every(flag => flag === 1));

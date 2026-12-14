@@ -14,6 +14,12 @@ module A(input a,input b,input \wrap_A_B/g/Y ,output y,output q,output z,output 
   BUF g(.A(a),.Y(w));
 endmodule
 module B(input a,output y); BUF g(.A(a),.Y(y)); endmodule`;
+const muxSource = `module mux_demo(input [3:0] a,b,input [7:0] choices,input s,input [1:0] enables,
+  output [3:0] y,p,bad);
+  WORD_MUX word_select(.A(a),.B(b),.S(s),.Y(y));
+  CORE_PMUX parallel_select(.A(a),.B(choices),.S(enables),.Y(p));
+  BAD_MUX broken(.A(a),.B(b[0]),.S(s),.Y(bad));
+endmodule`;
 const file = (name, text) => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
 
 const result = await runBrowserTest(async ({ browser, url }) => {
@@ -35,9 +41,37 @@ const result = await runBrowserTest(async ({ browser, url }) => {
     return JSON.parse(await row.locator("details[open] pre").innerText());
   };
 
+  // Operator captions and the Inspector's gate classification come from distinct fields.
+  await page.locator("#toggleProcessLogButton").click();
+  await page.locator("#fileInput").setInputFiles(file("mux-demo.v", muxSource));
+  for (const [id, family, status] of [["word_select", "MUX", "verified"], ["parallel_select", "PMUX", "unknown"]]) {
+    const node = page.locator(`#schematicMount [data-node-id="cell:${id}"]`);
+    assert.equal(await node.getAttribute("data-operator-family"), family);
+    assert.equal(await node.getAttribute("data-operator-status"), status);
+    const caption = await node.locator(".gate-kind").textContent();
+    if (family === "MUX") assert.equal(caption, "MUX");
+    else assert.match(caption, /PMUX · unverified$/);
+    await node.locator(".node-shape").click();
+    const summary = page.locator("#inspectorPanel [data-inspector-summary]");
+    await summary.locator("[data-selection-label]").filter({ hasText: id }).waitFor();
+    assert.equal(await summary.locator('dt:text-is("Gate") + dd').textContent(), family.toLowerCase());
+  }
+  await page.locator("#toggleProcessLogButton").click();
+  const muxNaming = await detailsFor("cell.naming-unverified");
+  assert.equal(muxNaming.operation, "cell.recognize");
+  assert.equal(muxNaming.moduleName, "mux_demo");
+  assert.equal(muxNaming.view, "single");
+  assert.ok(muxNaming.documentId && Number.isInteger(muxNaming.requestId));
+  assert.equal(muxNaming.truncated, false);
+  assert.ok(!muxNaming.diagnostics.some(entry => entry.instance === "word_select"));
+  const broken = muxNaming.diagnostics.find(entry => entry.instance === "broken" && entry.code === "naming-interface-mismatch");
+  assert.equal(broken?.cellType, "BAD_MUX");
+  assert.equal(broken.span.line, 5);
+
   await page.locator("#fileInput").setInputFiles(file("naming-demo.v", source));
   await page.locator('#schematicMount [data-node-id="cell:malformed"]').waitFor();
-  const naming = await detailsFor("cell.naming-unverified");
+  const naming = await detailsFor("cell.naming-unverified", 2);
+  assert.ok(naming.documentRevision > muxNaming.documentRevision);
   assert.equal(naming.operation, "cell.recognize");
   assert.equal(naming.moduleName, "A");
   assert.equal(naming.view, "single");
@@ -85,12 +119,13 @@ const result = await runBrowserTest(async ({ browser, url }) => {
   for await (const chunk of await download.createReadStream()) jsonl += chunk.toString("utf8");
   const rows = jsonl.trim().split(/\r?\n/).map(JSON.parse);
   const namingRows = rows.filter((entry) => entry.details?.code === "cell.naming-unverified");
-  assert.deepEqual(namingRows.map((entry) => [entry.level, entry.details]), [["warning", naming]],
+  assert.deepEqual(namingRows.map((entry) => [entry.level, entry.details]), [["warning", muxNaming], ["warning", naming]],
     "timing redraws must not duplicate the existing naming warning");
   const timingRows = rows.filter((entry) => entry.details?.code === "timing.ambiguous-module-name");
   assert.deepEqual(timingRows.map((entry) => [entry.level, entry.details]), [["warning", scopeTiming], ["warning", pinTiming]]);
   assert.doesNotMatch(jsonl, /source-marker-must-not-appear-in-jsonl|timing-marker-must-not-appear-in-jsonl/);
   assert.ok(!jsonl.includes(source));
+  assert.ok(!jsonl.includes(muxSource));
   assert.equal(rows.filter((entry) => entry.level === "error").length, 0, "expected ambiguity is a warning, not an error");
   assert.deepEqual(pageErrors, []);
   await page.close();

@@ -2,13 +2,14 @@ const OUTPUT_PINS = new Set(["Z", "ZN", "Y", "Q", "QN", "CO"]);
 const INVERTING_OUTPUT_GATES = new Set(["nand", "nor", "inv", "xnor", "aoi", "oai"]);
 const MUX_SELECT_PINS = /^(S|S\d+|SEL|SELECT)$/;
 export const isMuxSelectPinName = (name) => typeof name === "string" && MUX_SELECT_PINS.test(name.toUpperCase());
-export const CELL_NAMING_VERSION = 5;
+export const hasMuxToken = (type) => /(?:^|_)(?:MUX$|PMUX\d*(?=_|$))/i.test(type);
+export const CELL_NAMING_VERSION = 6;
 // Longer functional cores own their whole interval (e.g. XNOR, not NOR/OR).
 // One bounded scan is shared by symbols, pin hints and dependency verification.
-const CORE_PATTERN = /LOGIC_NOT|(?:SDFF|ADFF|DFF)[RS]*(?:_[PN]{1,2})?|AOI\d*|OAI\d*|AO\d+|OA\d+|XNOR\d*|XNR\d*|XOR\d*|NAND\d*|NOR\d*|AND\d*|OR\d*|CKND\d*|ND\d+|NR\d+|CKINV\d*|INV\d*|NOT\d*|BUFF?\d*|MUX\d*|MXI?\d+|EQ|(?:^|(?<=_))(?:ADDF|HADD|ADD|FA|HA)\d*(?=_?X|_|$)/g;
+const CORE_PATTERN = /LOGIC_NOT|(?:SDFF|ADFF|DFF)[RS]*(?:_[PN]{1,2})?|AOI\d*|OAI\d*|AO\d+|OA\d+|XNOR\d*|XNR\d*|XOR\d*|NAND\d*|NOR\d*|AND\d*|OR\d*|CKND\d*|ND\d+|NR\d+|CKINV\d*|INV\d*|NOT\d*|BUFF?\d*|(?:^|(?<=[_$]))PMUX\d*(?=_|$)|MUX\d*|MXI?\d+|EQ|(?:^|(?<=_))(?:ADDF|HADD|ADD|FA|HA)\d*(?=_?X|_|$)/g;
 const FAMILY_KINDS = Object.freeze({ SDFF: "dff", ADFF: "dff", DFF: "dff", XNOR: "xnor", XNR: "xnor",
   XOR: "xor", NAND: "nand", NOR: "nor", AND: "and", OR: "or", CKND: "nand", ND: "nand", NR: "nor",
-  CKINV: "inv", INV: "inv", NOT: "inv", BUF: "buf", BUFF: "buf", MUX: "mux", MX: "mux", MXI: "mux",
+  CKINV: "inv", INV: "inv", NOT: "inv", BUF: "buf", BUFF: "buf", MUX: "mux", PMUX: "pmux", MX: "mux", MXI: "mux",
   AOI: "aoi", OAI: "oai", AO: "ao", OA: "oa", FA: "fa", ADDF: "fa", HA: "ha", HADD: "ha",
   ADD: "adder", EQ: "eq", LOGIC_NOT: "logic_not" });
 const EXTENDED_FAMILIES = new Set(["AOI", "OAI", "AO", "OA", "FA", "ADDF", "HA", "HADD", "ADD", "EQ", "LOGIC_NOT"]);
@@ -36,12 +37,18 @@ export function inferCellKind(cellType, context = null, { preserveLegacyKinds = 
   // Only fold ASCII gate letters: Unicode escape contents must not change
   // length, otherwise the reported core offsets stop referring to the source.
   const type = originalType.replace(/[a-z]/g, (letter) => letter.toUpperCase());
+  const muxToken = !preserveLegacyKinds && (hasMuxToken(type) || originalType === "$mux" || originalType === "$pmux");
   const matches = [];
   for (const match of type.matchAll(CORE_PATTERN)) {
-    const core = match[0], family = /^(SDFF|ADFF|DFF)/.exec(core)?.[1] || core.replace(/\d+$/, "");
+    const legacyOffset = preserveLegacyKinds && match[0].startsWith("PMUX") ? 1 : 0;
+    const core = match[0].slice(legacyOffset), start = match.index + legacyOffset, end = start + core.length;
+    // An explicit selector suffix outranks incidental substrings in a prefix
+    // (WORD_MUX), but two independent gate tokens (AND_MUX) still conflict.
+    if (muxToken && end < type.length && ((start && type[start - 1] !== "_") || type[end] !== "_")) continue;
+    const family = /^(SDFF|ADFF|DFF)/.exec(core)?.[1] || core.replace(/\d+$/, "");
     if (preserveLegacyKinds && ["AO", "OA"].includes(family)) continue;
     if (matches.length === 32) return namingResult({ ...base, status: "budget-exceeded" });
-    matches.push({ core, family, start: match.index, end: match.index + core.length,
+    matches.push({ core, family, start, end,
       candidateKind: preserveLegacyKinds && EXTENDED_FAMILIES.has(family) ? "blackbox" : FAMILY_KINDS[family] || "blackbox" });
   }
   if (!matches.length) return namingResult({ ...base, status: "unknown" });
@@ -55,13 +62,13 @@ export function inferCellKind(cellType, context = null, { preserveLegacyKinds = 
     ? /^_X[1-9]\d*$/.test(suffix) : /^(?:_?X[1-9]\d*)?$/.test(suffix));
   const naming = { ...base, ...first, status: "candidate", convention, semanticConfidence: "heuristic" };
   if (context) {
-    const muxInterface = originalType === "OP_MUX" && !preserveLegacyKinds && context.getPinWidth
-      ? verifyVectorMux(context) : undefined;
+    const muxInterface = (muxToken || first.family === "PMUX") && context.getPinWidth
+      ? verifyVectorMux(naming, context) : undefined;
     naming.interface = (muxInterface === undefined ? verifyInterface(naming, context) : Boolean(muxInterface))
       ? "compatible" : "incompatible";
     if (naming.interface === "incompatible") naming.status = "interface-mismatch";
     else if (muxInterface) {
-      naming.semanticConfidence = "supported-convention";
+      if (naming.family === "MUX") naming.semanticConfidence = "supported-convention";
       naming.operatorInterface = muxInterface;
     }
     else if ((convention || (!preserveLegacyKinds && compoundInputTemplates(naming).length)) && verifyConventionInterface(naming, context)) {
@@ -82,7 +89,7 @@ export function inferPinDirection(pinName, cellType = "", inferred = null) {
   if (kind.kind === "dff" && ["CLOCKED_ON", "NEXT_STATE", "CLEAR"].includes(pin)) {
     return { direction: "input", source: "cell-rule" };
   }
-  if (kind.kind === "mux" && isMuxSelectPinName(pin)) {
+  if ((kind.kind === "mux" || kind.kind === "pmux") && isMuxSelectPinName(pin)) {
     return {
       direction: "input",
       source: "cell-rule",
@@ -178,20 +185,53 @@ function comparePinNames(left, right) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function verifyVectorMux({ pins = [], pinDirections = {}, getPinWidth }) {
-  const expectedDirections = { A: "input", B: "input", S: "input", Y: "output" };
+// The naming rule and operator profile must agree on the formal ports before
+// either uses the widths of their actual connections.
+export function matchMuxPorts(family, ports) {
+  const selects = ports.filter(port => port.role === "select" || isMuxSelectPinName(port.name));
+  const outputs = ports.filter(port => ["Y", "Z", "ZN"].includes(port.name));
+  if (selects.length !== 1 || outputs.length !== 1 || selects[0] === outputs[0]) return null;
+  const names = ports.filter(port => port !== selects[0] && port !== outputs[0]).map(port => port.name);
+  const data = new Set(names);
+  if (data.size !== names.length || data.size < 2) return null;
+  const layout = { select: selects[0].name, output: outputs[0].name };
+  if (family === "PMUX") return data.size === 2 && data.has("A") && data.has("B") ? { ...layout, data: ["A", "B"] } : null;
+  if (data.size <= 8 && names.every((_, index) => data.has(String.fromCharCode(65 + index)))) {
+    return { ...layout, data: names.sort() };
+  }
+  for (const prefix of ["A", "D", "I"]) {
+    const base = data.has(prefix + "0") ? 0 : 1;
+    const ordered = names.map((_, index) => prefix + (base + index));
+    if (ordered.every(name => data.has(name))) return { ...layout, data: ordered };
+  }
+  return null;
+}
+
+function verifyVectorMux(naming, { pins = [], pinDirections = {}, getPinWidth }) {
+  const layout = matchMuxPorts(naming.family, pins.map(pin => ({ name: pin.pin })));
+  // Keep the existing scalar cell conventions, including split selects.
+  if (!layout) return naming.family === "MUX" ? undefined : null;
+  const { data, select, output } = layout;
+  if (naming.family === "MUX" && pins.some(pin => pin.pin === output && isOpenPin(pin))) return undefined;
   const widths = new Map();
-  if (pins.length !== Object.keys(expectedDirections).length) return null;
   for (const pin of pins) {
-    if (!Object.hasOwn(expectedDirections, pin.pin) || widths.has(pin.pin)) return null;
-    if (pinDirections[pin.pinDisplayName || pin.pin]?.direction !== expectedDirections[pin.pin]) return null;
+    const expected = pin.pin === output ? "output" : "input";
+    if (pinDirections[pin.pinDisplayName || pin.pin]?.direction !== expected) return null;
     const width = getPinWidth(pin);
     if (!Number.isSafeInteger(width) || width < 1) return null;
     widths.set(pin.pin, width);
   }
-  const dataWidth = widths.get("Y");
-  if (widths.get("A") !== dataWidth || widths.get("B") !== dataWidth || widths.get("S") !== 1) return null;
-  return { profileId: "op-mux-2to1", dataInputs: 2, dataWidth, selectWidth: 1 };
+  const dataWidth = widths.get(output), selectWidth = widths.get(select);
+  if (naming.family === "PMUX") {
+    if (widths.get("A") !== dataWidth || widths.get("B") !== dataWidth * selectWidth) return null;
+    return { profileId: "packed-pmux", dataWidth, selectWidth };
+  }
+  if (data.some(name => widths.get(name) !== dataWidth) || selectWidth !== Math.ceil(Math.log2(data.length))) return null;
+  return { profileId: data.length === 2 ? "op-mux-2to1" : "binary-mux", dataInputs: data.length, dataWidth, selectWidth };
+}
+
+function isOpenPin(pin) {
+  return !pin.connection && !pin.reference && pin.net === "";
 }
 
 function verifyInterface(naming, { pins = [], pinDirections = {}, netRanges = null }) {
@@ -199,6 +239,11 @@ function verifyInterface(naming, { pins = [], pinDirections = {}, netRanges = nu
   // operation or dependency for these interfaces.
   if (naming.candidateKind === "blackbox" && !COMPOUND_INPUTS[naming.core]) return true;
   if (["adder", "eq", "logic_not"].includes(naming.candidateKind)) return true;
+  if (naming.candidateKind === "pmux") {
+    const layout = matchMuxPorts("PMUX", pins.map(pin => ({ name: pin.pin })));
+    return Boolean(layout) && pins.every(pin => pinDirections[pin.pinDisplayName || pin.pin]?.direction ===
+      (pin.pin === layout.output ? "output" : "input"));
+  }
   const names = new Set(), inputs = [], outputs = [];
   for (const pin of pins) {
     const name = pin.pin;
@@ -207,7 +252,7 @@ function verifyInterface(naming, { pins = [], pinDirections = {}, netRanges = nu
     names.add(name);
     // A mapped cell may leave an unused output open. An open input still lacks
     // the scalar evidence needed to verify the interface.
-    const openOutput = direction === "output" && !pin.connection && !pin.reference && pin.net === "";
+    const openOutput = direction === "output" && isOpenPin(pin);
     if (!openOutput && !hasScalarConnection(pin, netRanges)) return false;
     (direction === "input" ? inputs : outputs).push(name.toUpperCase());
   }

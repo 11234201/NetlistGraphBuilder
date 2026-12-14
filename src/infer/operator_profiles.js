@@ -1,9 +1,9 @@
-import { isMuxSelectPinName } from "./defaultCellRules.js";
+import { hasMuxToken, inferCellKind, matchMuxPorts } from "./defaultCellRules.js";
 import { getYosysOperatorType, validateYosysOperator } from "./yosys_operator_profiles.js";
 
 // A pure interface classifier. Callers resolve declarations, expressions and
 // existing library/config semantics before using this optional naming profile.
-export const OPERATOR_PROFILE_VERSION = 4;
+export const OPERATOR_PROFILE_VERSION = 5;
 export const OPERATOR_PROFILE_LIMITS = Object.freeze({ typeLength: 4096, pins: 256, aliases: 256, diagnostics: 32 });
 
 const binary = ["ADD", "SUB", "MUL", "DIV", "MOD", "POW", "AND", "OR", "XOR", "XNOR"];
@@ -137,7 +137,11 @@ export function resolveOperatorProfile(input, options = {}) {
   }
   const exactType = getExactOperatorType(originalType, options);
   const prefix = namespaces.filter(value => originalType.startsWith(value)).sort((a, b) => b.length - a.length || compareText(a, b))[0];
-  if (!exactType && !prefix) return { applicable: false, reason: "outside-operator-namespace", originalType, diagnostics: [] };
+  const selector = !exactType && !prefix && hasMuxToken(originalType)
+    ? inferCellKind(originalType).naming : null;
+  if (!exactType && !prefix && selector?.status !== "candidate") {
+    return { applicable: false, reason: "outside-operator-namespace", originalType, diagnostics: [] };
+  }
   if (originalType.length > OPERATOR_PROFILE_LIMITS.typeLength) {
     report("operator-profile-budget", "cell-type-length");
     return unresolved(originalType, null, [], diagnostics, "budget");
@@ -150,6 +154,9 @@ export function resolveOperatorProfile(input, options = {}) {
       family = exactType.family;
       match = { source: exactType.source, token: originalType, start: 0, end: originalType.length };
     }
+  } else if (selector) {
+    family = selector.family;
+    match = { source: "naming", token: originalType.slice(selector.start, selector.end), start: selector.start, end: selector.end };
   } else if (prefix) {
     const body = originalType.slice(prefix.length).replace(/[a-z]/g, letter => letter.toUpperCase());
     const candidates = [...body.matchAll(tokenPattern)];
@@ -235,7 +242,8 @@ export function resolveOperatorProfile(input, options = {}) {
     semanticProfileId: profile?.id || null, profileSource: profile?.source || null, interfaceStatus,
     widthStatus: state.widthConflict ? "conflict" : state.widthUnknown ? "unknown" : "known",
     semanticConfidence: interfaceStatus === "verified" ? "interface-verified" : "unverified",
-    ...(yosys && interfaceStatus === "verified" ? { analysisSemantics: yosys.combinational ? "combinational" : "sequential" } : {}),
+    ...(yosys && yosys.combinational !== undefined && interfaceStatus === "verified"
+      ? { analysisSemantics: yosys.combinational ? "combinational" : "sequential" } : {}),
     signed: Object.hasOwn(properties, "signed") ? properties.signed.value : null,
     properties, ports, diagnostics };
 
@@ -325,16 +333,14 @@ function defaultProfile(family, ports) {
   }
   if (unary.includes(family)) return { ...base, ports: [pin("A", "data"), pin("Y", "result", "output")],
     checks: family === "LOGIC_NOT" || family.startsWith("REDUCE_") ? [{ kind: "constant", pin: "Y", width: 1 }] : [] };
-  if (family === "MUX") {
-    const selects = ports.filter(port => port.role === "select" || isMuxSelectPinName(port.name));
-    const output = ports.filter(port => ["Y", "Z", "ZN"].includes(port.name));
-    if (selects.length !== 1 || output.length !== 1) return null;
-    const names = ports.filter(port => port !== selects[0] && port !== output[0]).map(port => port.name).sort(compareText);
-    const letters = names.length >= 2 && names.length <= 8 && names.every((name, index) => name === String.fromCharCode(65 + index));
-    const indexed = ["A", "D", "I"].some(prefix => names.length >= 2 && names.every((name, index) => names.includes(prefix + index)));
-    if (!letters && !indexed) return null;
-    const ordered = letters ? names : [...names].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
-    return { ...base, ports: [...data(ordered), pin(selects[0].name, "select"), pin(output[0].name, "result", "output")] };
+  if (family === "MUX" || family === "PMUX") {
+    const layout = matchMuxPorts(family, ports);
+    if (!layout) return null;
+    const controls = [pin(layout.select, "select"), pin(layout.output, "result", "output")];
+    if (family === "MUX") return { ...base, ports: [...data(layout.data), ...controls] };
+    // The packed shape does not establish one-hot vs priority or branch order.
+    return { ...base, ports: [pin("A", "default-data"), pin("B", "packed-data"), ...controls],
+      checks: [{ kind: "equal", pins: ["A", layout.output] }, { kind: "product", pin: "B", pins: ["A", layout.select] }] };
   }
   if (family === "FA" || family === "HA") {
     if (ports.some(port => interfaceWidth(port) !== null && interfaceWidth(port) !== 1)) return null;
@@ -359,7 +365,7 @@ function defaultProfile(family, ports) {
     for (const port of definitions.filter(port => ["reset", "set", "enable"].includes(port.role))) checks.push({ kind: "constant", pin: port.name, width: 1 });
     return { ...base, ports: definitions, checks, requiredProperties: [family === "DFF" ? "clockEdge" : "enablePolarity"] };
   }
-  // PMUX encoding, vector adder topology and ADDC/TADD interfaces require an
+  // Vector adder topology and ADDC/TADD interfaces require an
   // explicit declared profile. Merely containing the family token is not proof.
   return null;
 }
