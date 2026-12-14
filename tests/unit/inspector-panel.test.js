@@ -125,7 +125,7 @@ test("net summary does not repeat an unbounded load-name list above paginated co
     connections: [{ ...connection(0), pin: "driver" }, { ...connection(1), pin: "load" }] };
   const html = renderObjectDetails(inspection);
   assert.doesNotMatch(html, /unbounded raw load list/);
-  assert.match(html, /1 connection\(s\); see Connections/);
+  assert.match(html, /Connections<\/dt><dd><code>2<\/code>/);
   assert.match(html, /data-selection-target-id="cell:u1"/);
 });
 

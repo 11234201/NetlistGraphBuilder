@@ -1,6 +1,6 @@
 import { analyzeGraphCone } from "./graphCone.js";
 import { createGraphAliasIndex, expandGraphAliases } from "./aliasNormalizer.js";
-import { createEndpointReader, createFoldedPinSource, endpointScope, pinSlotEvidence } from "./inspector_connection_evidence.js";
+import { createEndpointReader, createFoldedPinSource, endpointScope, inspectPortLabels, pinSlotEvidence, qualifyAdapterTarget } from "./inspector_connection_evidence.js";
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { resolveOccurrenceParameterEnvironment } from "../netlist/parameter_occurrence.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
@@ -66,6 +66,7 @@ export function inspectGraphNode(graph, node, options = {}) {
 
   return {
     kind: node.kind,
+    ...(["input", "output"].includes(node.kind) && { portDirection: node.ref?.direction || node.kind }),
     ...(pinSignals?.length ? { pinSignals } : {}),
     ...(signal ? { signal } : {}),
     summary: [
@@ -84,7 +85,7 @@ export function inspectGraphNode(graph, node, options = {}) {
     moduleAttributes,
     definitionRows,
     definitionPresentation,
-    connections,
+    connections, portLabels: inspectPortLabels(connections, nodeById),
     hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext),
     traversal: inspectTraversal(graph, node, nodeById)
   };
@@ -111,11 +112,12 @@ export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
   const roots = members.map(node => node.id);
   const traversal = ["fanin", "fanout"].map(direction => describeTraversal(direction === "fanin" ? "Fanin" : "Fanout",
     analyzeGraphCone(graph, null, { direction, startNodeIds: roots }), byId, roots.length));
-  return { kind: "port", portName, portKind: kind, portMemberIds: roots,
+  return { kind: "port", portName, portKind: kind, portDirection: first.ref?.direction || kind, portMemberIds: roots,
     signal: portSignal(label, first.ref?.range),
     summary: [["Kind", "port"], ["Name", label], ["Direction", kind], ["Width", first.ref?.range?.width || members.length], ["Visible terminals", members.length]],
     attributes: Array.isArray(first.ref?.attributes) ? first.ref.attributes : [],
-    connections, hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext), traversal };
+    connections, portLabels: inspectPortLabels(connections, byId),
+    hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext), traversal };
 }
 
 function createHierarchyInspectionContext(context, graph) {
@@ -328,7 +330,9 @@ export function inspectGraphNet(graph, netName, options = {}) {
     ...(hasExpressions ? inspectExpressionDrivers(range ? expressionDriverNodes(query.queryDrivers(range).matches, nodeById)
       : aliasExpressionDriverNodes(graph, driverEndpoints, nodeById)) : {}),
     attributes: collectNetInspectionAttributes(graph, netName),
-    connections,
+    connections, portLabels: inspectPortLabels(connections, nodeById),
+    ...(graph?.diagnostics?.some(item => item.code === "net-multiple-drivers" && item.net === netName &&
+      item.driverCount > 1) && { driverConflict: true }),
     hierarchyConnections: inspectParentHierarchyConnections([
       { net: edges[0]?.label || netName, netTarget }
     ], hierarchyContext)
@@ -368,6 +372,7 @@ function inspectSignalRange(graph, signalRange, result, options) {
       ["Loads", loads.map(row => row.peers).join(", ") || "-"], ["Coverage", result.partial ? "partial" : "complete"]],
     attributes: collectNetInspectionAttributes(graph, signalRange.signalId), connections: [...drivers, ...loads],
     hierarchyConnections: inspectParentHierarchyConnections([{ netTarget: target }], createHierarchyInspectionContext(options.hierarchyContext, graph)) };
+  inspection.portLabels = inspectPortLabels(inspection.connections, nodes);
   if (options.summarizeConnections) {
     try {
       const summaries = summarizeSignalConnections(result, inspection.connections, id => nodes.get(id), makeTarget, createNodeTarget);
@@ -557,12 +562,7 @@ function getHubConnections(graph, node, nodes) {
       netTarget: createNetTarget(edge.net, edge.label || edge.net), peerTargets: [] });
     const neighbor = nodes.get(incoming ? edge.source : edge.target);
     const peer = createNodeTarget(neighbor, incoming ? edge.sourcePin : edge.targetPin);
-    // Keep the tap as the navigation target and qualify its generic label
-    // with the actual terminal already recorded by the bus projection.
-    const adapter = neighbor?.busAdapter;
-    const terminal = adapter && nodes.get(adapter.nodeId);
-    if (terminal) peer.terminalLabel = describeEndpoint(terminal, adapter.pin);
-    if (peer) groups.get(key).peerTargets.push(peer);
+    if (peer) groups.get(key).peerTargets.push(qualifyAdapterTarget(peer, neighbor, nodes));
   }
   const compare = (left, right) => left < right ? -1 : left > right ? 1 : 0;
   return [...groups.values()].sort((left, right) => compare(left.direction, right.direction) ||

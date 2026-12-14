@@ -45,7 +45,7 @@ export function pinSlotEvidence(rawPin, pin, lane) {
 
 export function endpointScope(node) {
   return {
-    ...(node?.operatorInfo?.origin && { origin: node.operatorInfo.origin }),
+    ...(node?.operatorInfo?.origin && { origin: node.operatorInfo.origin, nodeLabel: node.label }),
     ...(node?.ref?.occurrencePath && { occurrencePath: node.ref.occurrencePath })
   };
 }
@@ -69,4 +69,33 @@ export function createEndpointReader() {
       ...(port && node.ref?.bitIndex !== undefined && { bitIndex: node.ref.bitIndex })
     };
   };
+}
+
+// Keep query labels and targets intact for remote consumers. Carry only
+// the declarations and placeholders referenced by this selection.
+export function inspectPortLabels(connections, nodeById) {
+  const labels = Object.create(null);
+  for (const row of connections) {
+    for (const target of row.peerTargets || []) {
+      const node = nodeById.get(target.id);
+      if (node && ["input", "output", "implicit"].includes(node.kind)) {
+        labels[node.id] = { kind: node.kind, name: node.label };
+      }
+    }
+  }
+  return labels;
+}
+
+export function adapterEndpointLabel(node, pin) {
+  const port = node.kind === "input" || node.kind === "output";
+  // The projected port label already includes the displayed bit selection.
+  return port || !pin ? node.label : node.label + "." + pin;
+}
+
+// A tap still navigates to its displayed Split/Join. Only the recorded
+// terminal can qualify its name, never a guess from an id or wire label.
+export function qualifyAdapterTarget(target, node, nodeById) {
+  const adapter = node.busAdapter;
+  const terminal = adapter && nodeById.get(adapter.nodeId);
+  return terminal?.label ? { ...target, terminalLabel: adapterEndpointLabel(terminal, adapter.pin) } : target;
 }

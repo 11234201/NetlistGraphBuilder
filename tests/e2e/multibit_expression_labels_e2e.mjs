@@ -160,7 +160,7 @@ await runBrowserTest(async ({ browser, url }) => {
     const inspector = page.locator("#inspectorPanel");
     await inspector.locator("[data-selection-label]").filter({ hasText: /^y\[7:0\]$/ }).waitFor();
     assert.match(await inspector.locator("[data-object-attributes]").textContent(), /Expression drivers\s*2/);
-    const connections = inspector.locator('[data-inspection-list="connections"]');
+    const connections = inspector.locator("[data-expression-drivers]");
     const drivers = connections.locator('[data-selection-target-kind="node"]');
     assert.ok(await drivers.filter({ hasText: /^y\[3:0\].*\.Y/ }).count());
     await drivers.filter({ hasText: /^y\[7:4\].*\.Y/ }).first().click();

@@ -21,22 +21,20 @@ export function renderObjectDetails(inspection, options = {}) {
   }
   const label = options.label || inspection.summary.find(([key]) => key === "Label" || key === "Name")?.[1] || "Selected object";
   const canonicalName = options.canonicalName || label;
-  const connections = inspection.connectionSummaries ?? inspection.connections;
-  const summary = inspection.summary.filter(([key]) => !["Label", "Name"].includes(key)).map(([key, value]) => {
-    if (key === "Width" && inspection.signal) return [key, bitCount(inspection.signal.width)];
-    if (inspection.kind !== "net" || (key !== "Driver" && key !== "Loads")) return [key, value];
-    const role = key === "Driver" ? "driver" : "load";
-    const count = connections?.filter((item) => item.pin === role).length || 0;
-    return [key, `${count} connection(s); see Connections`];
-  });
+  const { rows: connections, summary, displaySegment, expressionDrivers } = readPresentation(inspection);
   const pinSignals = renderPinSignals(inspection.pinSignals, options.pages);
   const signalDetails = inspection.signal ? `<section class="connection-section" data-inspector-signals>
     <h3>Signal</h3><dl class="stats-list">${renderDefinitionRows([
       ["Name", inspection.signal.name], ["Width", bitCount(inspection.signal.width)]
     ])}</dl></section>` : pinSignals;
   const traversalSection = renderAnalysisSection(inspection.traversal, options.pages);
-  const connectionContent = options.connectionContent ?? `${options.connectionTools || ""}${renderBusMapping(inspection.busMapping, options.pages)}
-    ${renderConnections(connections, options.pages)}${renderHierarchyConnections(inspection.hierarchyConnections, options.pages)}
+  const connectionContent = options.connectionContent ?? `${options.connectionTools || ""}
+    ${renderConnections(connections, options.pages, undefined, { displaySegment })}
+    ${renderConnections(expressionDrivers, options.pages, undefined, { expressions: true, offset: connections.length })}
+    ${displaySegment && inspection.busMapping
+      ? `<details class="connection-adapter-details"><summary>Pin mapping</summary>${renderBusMapping(inspection.busMapping, options.pages)}</details>`
+      : renderBusMapping(inspection.busMapping, options.pages)}
+    ${renderHierarchyConnections(inspection.hierarchyConnections, options.pages)}
     ${connections?.length || inspection.busMapping?.rows.length ? "" : '<p class="details-empty">No connections available in this view.</p>'}`;
   return `<header class="inspector-object-header" data-inspector-summary data-inspection-origin="${escapeAttr(options.origin || "")}" data-selection-identity="${escapeAttr(options.identity || `${inspection.kind}:${canonicalName}`)}">
     ${options.scope ? `<div class="inspector-object-scope">${escapeHtml(options.scope)}</div>` : ""}
@@ -47,6 +45,19 @@ export function renderObjectDetails(inspection, options = {}) {
     <span class="inspector-copy-status" data-inspector-copy-status role="status"></span>
   </header><section data-inspector-section="connections" data-object-connections aria-label="Connections">
     ${pinSignals}${connectionContent}</section>${renderObjectAttributesSection(inspection, signalDetails)}${traversalSection}`;
+}
+
+// Standalone callers can supply raw inspection rows without a document.
+function readPresentation(inspection) {
+  if (inspection.presentation) return inspection.presentation;
+  const rows = inspection.connectionSummaries ?? inspection.connections ?? [];
+  // Raw net summaries include unbounded names. Only the domain projection
+  // knows which of these rows are physical ends or real drivers.
+  const summary = inspection.kind === "net" && rows.length
+    ? [["Connections", rows.length], ...(inspection.signal ? [["Width", bitCount(inspection.signal.width)]] : [])]
+    : inspection.summary.filter(([key]) => !["Label", "Name"].includes(key))
+      .map(([key, value]) => [key, key === "Width" && inspection.signal ? bitCount(inspection.signal.width) : value]);
+  return { rows, summary };
 }
 
 function bitCount(width) {
@@ -89,18 +100,20 @@ function renderTraversal(traversal, pages = {}) {
   </section>`;
 }
 
-function renderConnections(connections, pages = {}, expanded = new Set()) {
+function renderConnections(connections, pages = {}, expanded = new Set(), { expressions, displaySegment, offset = 0 } = {}) {
   if (!connections?.length) {
     return "";
   }
-  const { page, start, items } = getPage(connections, "connections", pages, INSPECTION_ROW_PAGE_SIZE);
+  const group = expressions ? "expression-drivers" : "connections";
+  const title = expressions ? "Expression drivers" : displaySegment ? "Display segment" : "Current module";
+  const { page, start, items } = getPage(connections, group, pages, INSPECTION_ROW_PAGE_SIZE);
   const rows = items.map((connection, index) => {
-    const rowIndex = start + index;
+    const rowIndex = offset + start + index;
     const peers = `peers:${rowIndex}`;
     const summary = connection.bitDetails?.length;
     return `<tr${summary ? ` data-connection-summary="${rowIndex}"` : ""}>
-      <td><code>${escapeHtml(connection.pin)}</code></td>
-      <td>${escapeHtml(connection.direction)}</td>
+      ${expressions ? "" : displaySegment ? `<td>${escapeHtml(connection.directionLabel)}</td>` : `<td><code>${escapeHtml(connection.pin)}</code></td>
+      <td>${escapeHtml(connection.directionLabel || connection.direction)}</td>`}
       <td>${connection.netTargets?.length > 1
         ? `<div data-inspection-list="nets:${rowIndex}">${renderTargets(connection.netTargets, connection.net, `nets:${rowIndex}`, pages)}</div>`
         : renderTarget(connection.netTarget, connection.net)}</td>
@@ -109,14 +122,14 @@ function renderConnections(connections, pages = {}, expanded = new Set()) {
     </tr>`;
   }).join("");
 
-  return `<section class="connection-section">
-    <h3>Connections <span class="connection-scope-label">Current module</span></h3>
-    <div data-inspection-list="connections"><div class="connection-table-wrap" tabindex="0" role="region" aria-label="Current module connections table">
+  return `<section class="connection-section"${expressions ? " data-expression-drivers" : ""}>
+    <h3>${expressions ? title : `Connections <span class="connection-scope-label">${title}</span>`}</h3>
+    <div data-inspection-list="${group}"><div class="connection-table-wrap" tabindex="0" role="region" aria-label="${title} connections table">
       <table class="connection-table">
-        <thead><tr><th>Pin</th><th>Dir</th><th>Net</th><th>Connected</th></tr></thead>
+        <thead><tr>${expressions ? "" : displaySegment ? "<th>Role</th>" : "<th>Pin</th><th>Dir</th>"}<th>Net</th><th>Connected</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
-    </div>${renderPager(connections.length, "connections", page, INSPECTION_ROW_PAGE_SIZE)}</div>
+    </div>${renderPager(connections.length, group, page, INSPECTION_ROW_PAGE_SIZE)}</div>
   </section>`;
 }
 
@@ -210,7 +223,8 @@ function renderTarget(target, fallback = "-") {
     : "";
   const terminal = target.terminalId ? ` data-selection-target-terminal="${escapeAttr(target.terminalId)}"` : "";
   const range = target.signalRange ? ` data-selection-target-signal-range="${escapeAttr(JSON.stringify(target.signalRange))}"` : "";
-  return `<button class="selection-link" type="button" data-selection-target-kind="${escapeAttr(target.kind)}" ${valueAttribute}${hierarchyAttributes}${terminal}${range} title="Locate ${escapeAttr(label)}"><code>${escapeHtml(label)}</code></button>`;
+  const description = target.portKind ? `${target.portKind} port ${label}` : label;
+  return `<button class="selection-link" type="button" data-selection-target-kind="${escapeAttr(target.kind)}" ${valueAttribute}${hierarchyAttributes}${terminal}${range} title="Locate ${escapeAttr(description)}"><code>${escapeHtml(label)}</code></button>`;
 }
 
 function getPage(items, group, pages, size) {
@@ -244,7 +258,8 @@ export function bindObjectDetailsPanel(container, inspection) {
   ].filter((panel) => panel?.querySelector && panel?.addEventListener);
   if (panels.length === 0) return;
   const pages = {};
-  const connections = inspection.connectionSummaries ?? inspection.connections;
+  const { rows: connections, expressionDrivers, displaySegment } = readPresentation(inspection);
+  const connectionAt = index => index < connections.length ? connections[index] : expressionDrivers?.[index - connections.length];
   const expanded = new Set();
   function rememberDisclosure(disclosure) {
     const index = Number(disclosure.dataset.connectionBitDetails);
@@ -263,15 +278,17 @@ export function bindObjectDetailsPanel(container, inspection) {
         list.parentElement.outerHTML = renderPinSignals(inspection.pinSignals, pages);
       } else if (group === "bus-mapping") {
         list.parentElement.outerHTML = renderBusMapping(inspection.busMapping, pages);
-      } else if (group === "connections") {
+      } else if (group === "connections" || group === "expression-drivers") {
         for (const disclosure of list.querySelectorAll("[data-connection-bit-details]")) rememberDisclosure(disclosure);
-        list.parentElement.outerHTML = renderConnections(connections, pages, expanded);
+        list.parentElement.outerHTML = group === "connections"
+          ? renderConnections(connections, pages, expanded, { displaySegment })
+          : renderConnections(expressionDrivers, pages, expanded, { expressions: true, offset: connections.length });
       } else if (group === "hierarchy") {
         list.parentElement.outerHTML = renderHierarchyConnections(inspection.hierarchyConnections, pages);
       } else {
         const [kind, rawIndex, bitIndex] = group.split(":");
         const index = Number(rawIndex);
-        const bits = connections?.[index]?.bitDetails;
+        const bits = connectionAt(index)?.bitDetails;
         if (kind === "connection-bits" && bits) {
           list.innerHTML = renderConnectionBitDetails(bits, index, pages);
         } else if (kind === "traversal") {
@@ -279,11 +296,11 @@ export function bindObjectDetailsPanel(container, inspection) {
           if (!item) return;
           list.innerHTML = renderTargets(item.immediateTargets, item.immediate.join(", ") || "-", group, pages);
         } else if (kind === "bus-nets" || kind === "nets") {
-          const item = kind === "nets" ? connections?.[index] : inspection.busMapping?.rows.find(row => row.pin === rawIndex);
+          const item = kind === "nets" ? connectionAt(index) : inspection.busMapping?.rows.find(row => row.pin === rawIndex);
           if (!item) return;
           list.innerHTML = renderTargets(item.netTargets, item.net, group, pages);
         } else {
-          const item = kind === "peers" ? connections?.[index] : kind === "bit-peers" ? bits?.[Number(bitIndex)]
+          const item = kind === "peers" ? connectionAt(index) : kind === "bit-peers" ? bits?.[Number(bitIndex)]
             : kind === "bus-peers" ? inspection.busMapping?.rows.find(row => row.pin === rawIndex) : null;
           if (!item) return;
           list.innerHTML = renderTargets(item.peerTargets, item.peers, group, pages);
@@ -304,7 +321,7 @@ export function bindObjectDetailsPanel(container, inspection) {
       if (!disclosure.matches?.("[data-connection-bit-details]") || !panel.contains(disclosure)) return;
       const index = rememberDisclosure(disclosure);
       const list = disclosure.querySelector("[data-inspection-list]");
-      const bits = connections?.[index]?.bitDetails;
+      const bits = connectionAt(index)?.bitDetails;
       if (!list || !bits) return;
       if (!disclosure.open) list.innerHTML = "";
       else if (!list.hasChildNodes()) list.innerHTML = renderConnectionBitDetails(bits, index, pages);

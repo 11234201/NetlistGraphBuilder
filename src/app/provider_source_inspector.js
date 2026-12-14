@@ -1,5 +1,6 @@
 import { inspectorOrigin } from "./inspector_connection_scope.js";
 import { resolveProviderInspectionTarget, scopeInspectionTargets } from "./inspection_targets.js";
+import { projectConnectionInspection } from "../domains/netlist/connection_inspection.js";
 import { inspectGraphNet, inspectGraphNode } from "../analysis/graphInspector.js";
 import { renderObjectDetails, bindObjectDetailsPanel } from "../ui/objectDetailsPanel.js";
 
@@ -48,9 +49,9 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
         { hierarchyContext: source.hierarchyContext }) : { kind: ref.kind, summary: [["Source inspection", "Unavailable for this source version"]], connections: [] };
       const origin = source && { documentId: scope.documentId, sourceRevision: scope.sourceRevision, side,
         moduleName: ref.moduleName, rootModuleName: source.root, occurrencePath: ref.occurrencePath };
-      const scoped = source ? scopeInspectionTargets({
+      const scoped = source ? projectConnectionInspection(scopeInspectionTargets({
         ...inspection, summary: [...inspection.summary, ["Module", ref.moduleName], ["Occurrence", [source.root, ...ref.occurrencePath].join("/")]]
-      }, origin) : inspection;
+      }, origin)) : inspection;
       if (!current()) return true;
       onInspection(side);
       const details = readDetails(); details.className = "details-block";

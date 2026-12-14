@@ -326,6 +326,8 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     } : {}),
     ...(owner === "inspector" ? { netRouting, refreshAnalysis: () => structure?.refresh(),
       readParentTemplates,
+      logSelectionFailure: details => logInspectionWarning(state, services,
+        "Details unavailable for this selection", details),
       selectProviderPeer({ node, edge, name, objectRef }, side) {
         if (side) return actions.selectCompareObject(node ? node.kind === "cell" ? "cell" : "port" : "net",
           node?.id || name, true, side, true, { localOnly: true, objectRef });
@@ -635,7 +637,8 @@ function logInspectionWarning(state, services, message, { side, ...details }) {
   try { document = readNetlistViewSource(state, side).document; } catch { /* Preserve the original inspection failure. */ }
   services.logProcess("warning", "navigation", message, {
     documentId: document?.documentId, documentRevision: document?.sourceRevision,
-    occurrencePath: session.selectedObjectRef?.occurrencePath ?? (side ? undefined : state.occurrenceContext?.occurrencePath),
+    occurrencePath: session.selectedObjectRef?.occurrencePath ??
+      (side ? state.compare.occurrenceContexts?.[side] : state.occurrenceContext)?.occurrencePath ?? [],
     sessionId: session.sessionId, view: side ? "compare" : "single", side, ...details
   });
 }

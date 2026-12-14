@@ -161,7 +161,7 @@ await runBrowserTest(async ({ browser, url }) => {
   const driverPeers = connections.getByRole("row", { name: /^driver / }).locator("td:last-child > div");
   await canvas.locator('.wire-label[data-wire-hit-net="a[7:0]"]').click();
   await label.filter({ hasText: /^a\[7:0\]$/ }).waitFor();
-  await driverPeers.getByText(/^a\[(?:7:0\]|0\]\.a\[0\])$/).waitFor();
+  await driverPeers.getByText(/^a\[(?:7:0|0)\]$/).waitFor();
   await clickAdapter(concatJoin);
   assert.match(await row("join", "out").innerText(), /y_concat/);
   assert.deepEqual(await row("join", "1").locator("td").allTextContents(), ["[12:5]", "y_concat[12:5]", "a [7:0]"]);
@@ -170,13 +170,13 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.deepEqual(await row("split", "1").locator("td").allTextContents(), ["[7:4]", "y_slice[3:0]", "y_slice [3:0]"]);
   await tap.locator(".bus-adapter-junction").click();
   await label.filter({ hasText: /^y_slice\[3:0\]$/ }).waitFor();
-  await driverPeers.getByText(/^a\[7(?::4\]|\]\.a\[7\])$/).waitFor();
+  await driverPeers.getByText(/^a\[7(?::4)?\]$/).waitFor();
   assert.match(await connections.innerText(), /a\[(?:7:)?4\]/);
   assert.doesNotMatch(await connections.innerText(), /a\[3\]/);
 
   await clickWire(page, canvas, copyNets[1]);
   await label.filter({ hasText: /^y_rep\[15:8\]$/ }).waitFor();
-  await driverPeers.getByText(/^a\[7(?::0\]|\]\.a\[7\])$/).waitFor();
+  await driverPeers.getByText(/^a\[7(?::0)?\]$/).waitFor();
   assert.match(await connections.innerText(), /a\[(?:7:)?0\]/);
   assert.doesNotMatch(await connections.innerText(), /y_rep\[(?:16|7)\]/);
   assert.ok(await canvas.locator('.edge.is-selected[data-net="y_rep[15:8]"]').count());
@@ -199,8 +199,8 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.ok(repeatTrunk);
   await clickWire(page, canvas, repeatTrunk);
   await label.filter({ hasText: /^y_rep\[23:0\]$/ }).waitFor();
-  await connections.getByRole("row", { name: /driver.*Join\.out/ }).waitFor();
-  await connections.getByRole("row", { name: /load.*y_rep/ }).waitFor();
+  await connections.getByRole("row", { name: /Display source.*Join\.out/ }).waitFor();
+  await connections.getByRole("row", { name: /Display sink.*y_rep/ }).waitFor();
   assert.equal(await mapping("join").locator("tbody tr").count(), copyRanges.length + 1);
   for (const [index, bits] of copyRanges.entries()) {
     assert.deepEqual(await row("join", String(index + 1)).locator("td").allTextContents(), [bits, copyNets[index], "a [7:0]"]);
@@ -271,7 +271,7 @@ await runBrowserTest(async ({ browser, url }) => {
   await canvas.locator('.node.is-selected[data-kind="input"][data-label="a [15:0]"]').waitFor();
   await checkShiftSummary(canvas);
   const bits = Array.from({ length: 16 }, (_, index) => 15 - index);
-  assert.deepEqual(await openBitLinks(pin("driver")), bits.map(bit => [`a[${bit}].a[${bit}]`, `input:a_${bit}_`]));
+  assert.deepEqual(await openBitLinks(pin("driver")), bits.map(bit => [`a[${bit}]`, `input:a_${bit}_`]));
   for (const [operator, name] of [["AND", shiftLoads.and], ["XOR", shiftLoads.xor]]) {
     const operatorId = await family(canvas, operator).getAttribute("data-node-id");
     const summaryRow = compactRows.filter({ has: page.getByText(name, { exact: true }) });
@@ -295,7 +295,7 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.equal(await pin("load").count(), 7);
   assert.equal(await compactRows.count(), 0);
   const singleDriver = await pin("driver").locator("td").last().innerText();
-  assert.equal(singleDriver, "a[5].a[5]");
+  assert.equal(singleDriver, "a[5]");
   const directLoads = await pin("load").locator('td:last-child [data-selection-target-kind="node"]').allTextContents();
   assert.equal(directLoads.length, 7);
   assert.ok(directLoads.every(name => name.endsWith(".A{5}")));
@@ -337,7 +337,7 @@ await runBrowserTest(async ({ browser, url }) => {
   await clickWire(page, canvas, "a");
   await label.filter({ hasText: /^a\[0:7\]$/ }).waitFor();
   assert.deepEqual(await openBitLinks(pin("driver"), 8), Array.from({ length: 8 }, (_, bit) =>
-    [`a[${bit}].a[${bit}]`, `input:a_${bit}_`]));
+    [`a[${bit}]`, `input:a_${bit}_`]));
   await family(canvas, "MUL").locator(".node-shape").click();
   await page.getByRole("tab", { name: "Attributes", exact: true }).click();
   const definition = selection.locator(".attributes-section").filter({
