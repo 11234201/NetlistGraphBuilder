@@ -161,6 +161,40 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.waitForFunction(() => /nodes · \d+ edges \(complete\)/.test(document.querySelector("#domainInspector").textContent));
     assert.equal(await page.evaluate(() => window.__structureTest.details), failedAttempts + 1);
     cases.push("switching views preserves a path detail error, and selecting the pair again retries once");
+    await page.locator('[data-aig-analysis-action="clear"]').click();
+    await page.evaluate(() => {
+      const prototype = SVGElement.prototype;
+      const original = prototype.insertAdjacentHTML;
+      prototype.insertAdjacentHTML = function(position, markup) {
+        if (markup.includes("aig-structure-selection")) {
+          throw new Error("overlay injection", { cause: new Error("SVG insertion unavailable") });
+        }
+        return original.call(this, position, markup);
+      };
+      window.resetOverlay = () => { prototype.insertAdjacentHTML = original; };
+    });
+    try {
+      await pair.click();
+      await page.locator('[data-aig-analysis-status="complete"]').waitFor();
+      await page.waitForFunction(() => /edges \(complete\)/.test(document.querySelector("#domainInspector").innerText));
+      const entry = page.locator("#processLogList .level-error").filter({ hasText: "Could not highlight AIG structure" });
+      await entry.locator("summary").click();
+      const details = JSON.parse(await entry.locator("pre").innerText());
+      assert.equal(details.operation, "aig.structure.present");
+      assert.equal(details.code, "aig.structure.presentation.failed");
+      assert.equal(details.resultId, await pair.getAttribute("data-aig-analysis-select"));
+      assert.ok(details.sessionId && details.documentId && details.documentRevision && details.viewScopeId);
+      assert.match(details.error.stack, /overlay injection/);
+      assert.equal(details.error.cause.message, "SVG insertion unavailable");
+      const saved = page.waitForEvent("download");
+      await page.locator("#exportProcessLogButton").click();
+      const text = await readFile(await (await saved).path(), "utf8");
+      const events = text.trim().split("\n").map(JSON.parse).filter(row => row.details?.operation === details.operation);
+      assert.deepEqual(events.map(row => row.details), [details]);
+    } finally { await page.evaluate(() => window.resetOverlay()); }
+    await page.locator('[data-aig-analysis-action="clear"]').click();
+    assert.equal(await page.locator("#schematicMount [data-aig-analysis-role]").count(), 0);
+    cases.push("a failed overlay retains the result, logs once to JSONL and clears partial marks");
     const ports = Array.from({ length: 201 }, (_, i) => `y${i}`);
     const fanout = [".model fanout", ".inputs a b", `.outputs ${ports.join(" ")}`,
       ".names a b p", "10 1", ".names a b q", "01 1", ".names p q root", "00 1",

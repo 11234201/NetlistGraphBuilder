@@ -34,6 +34,10 @@ export function createRemoteAigNavigation(domain) {
         if (fresh().selectedId !== object.id) throw invalid("OBJECT_NOT_VISIBLE","Object is outside the active view");
       } else if (action === "clear") nav.select(null,false);
       else if (action === "zoom") {
+        if (view.analysisResultId) {
+          if (nav.zoom() === false) throw invalid("OUTSIDE_VIEW","No visible structure selection");
+          return {selection:null,tabs:["analysis"]};
+        }
         if (!view.selectedId) throw invalid("NO_SELECTION","Select an AIG object first");
         nav.zoom(view.selectedId);
       }
@@ -42,7 +46,7 @@ export function createRemoteAigNavigation(domain) {
     }
     if (group === "focus" || group === "view") {
       if (group === "view") {
-        if (action === "focused" && !view.focusedRootNodeIds.length && !nav.object(view.selectedId)?.kind)
+        if (action === "focused" && !view.focusedRootNodeIds.length && (view.analysisResultId || !nav.object(view.selectedId)?.kind))
           throw invalid("NO_SELECTION","Select an AIG node to focus");
         await dispatch("setViewMode",action);
       } else if (action === "depth") {
@@ -76,6 +80,7 @@ export function createRemoteAigNavigation(domain) {
       return {graphId:current.graphId,roots:current.focusedRootNodeIds,viewport:current.viewport};
     }
     if (group !== "inspect") throw invalid("DOMAIN_MISMATCH","This command requires a Netlist workspace");
+    if (!args[0] && view.analysisResultId) throw invalid("NO_SELECTION","Specify an AIG object or clear the analysis result");
     const item = resolve(args[0] || view.selectedId,view);
     const info = record(item,view);
     if (action === "follow") {

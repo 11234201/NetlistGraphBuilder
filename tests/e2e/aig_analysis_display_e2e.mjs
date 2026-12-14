@@ -9,7 +9,7 @@ const args = process.argv.slice(2);
 assert.ok(!args.length || args.length === 1 && /^--stage=[0-4]$/.test(args[0]), "Expected --stage=0..4");
 // The default follows the delivered stage. Earlier stages record the same
 // observations, with assertions only for already delivered behavior.
-const stage = args.length ? Number(args[0].split("=")[1]) : 0;
+const stage = args.length ? Number(args[0].split("=")[1]) : 1;
 const fixture = await readFile(new URL("../fixtures/aig/structure_analysis.blif", import.meta.url), "utf8");
 const file = (name, text) => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
 const roots = Array.from({ length: 25 }, (_, i) => "x" + i);

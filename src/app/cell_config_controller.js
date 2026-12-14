@@ -10,11 +10,12 @@ import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCellConfigController({ state, elements, services, present = (action) => action() }) {
+export function createCellConfigController({ state, elements, services, readAnalysisTarget = () => null, present = (action) => action() }) {
   let activeCellDefinition = null;
   let activeDraft = null;
   const createDraft = (summary, saved = null) => createCellDefinitionDraft(summary, saved, { operatorProfiles: state.cellConfig?.operatorProfiles });
   function openSelectedCellDefinition() {
+    if (readAnalysisTarget()) return;
     const node = state.fullGraph?.nodes.find((item) => item.id === state.selectedNodeId)
       || state.graph?.nodes.find((item) => item.id === state.selectedNodeId);
     if (!node || node.kind !== "cell") {

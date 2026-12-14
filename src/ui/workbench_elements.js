@@ -108,7 +108,7 @@ export function createWorkbenchElements(document) {
     rightMount: document.querySelector("#rightSchematicMount"),
     stats: document.querySelector("#designStats"),
     moduleAttributes: document.querySelector("#moduleAttributes"),
-    details: document.querySelector("#selectionDetails"),
+    details: document.querySelector("#netlistObjectDetails"),
     pathPanel: document.querySelector("#pathPanel"),
     showPathButton: document.querySelector("#showPathButton"),
     pathToolbar: document.querySelector("#pathToolbar"),

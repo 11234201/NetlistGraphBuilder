@@ -30,7 +30,7 @@ export function pathDisplayBoundaries(graph) {
     })));
   return displayCuts.get(graph);
 }
-function visibleNodes(graph) {
+export function visibleNodes(graph) {
   let nodes = views.get(graph);
   if (!nodes) { nodes = new Map(graph.nodes.map((n) => [n.id, n])); views.set(graph, nodes); }
   return nodes;

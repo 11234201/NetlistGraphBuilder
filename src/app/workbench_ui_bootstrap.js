@@ -3,6 +3,8 @@ import { createUiPreferencesStore } from "./ui_preferences.js";
 import { createWorkbenchViewportBridge } from "./workbench_viewport_bridge.js";
 import { createWorkbenchShell } from "../ui/workbench_shell_controller.js";
 import { createInspectorTabsController } from "../ui/inspector_tabs_controller.js";
+import { updateTraversalScope } from "../ui/netlist_traversal_scope.js";
+import { visibleNodes } from "./show_path_context.js";
 import { createWorkbenchContextController } from "../ui/workbench_context_controller.js";
 import { createActivityIndicatorController } from "../ui/activity_indicator_controller.js";
 import { createProcessLogController } from "../ui/process_log_controller.js";
@@ -18,7 +20,7 @@ export function createWorkbenchProcessLog({ activity, elements, windowTarget, se
 }
 
 export function createWorkbenchUi({
-  document, windowTarget, activity, readViews, readContext, subscribe, singleViewSession,
+  document, windowTarget, activity, readViews, readContext, readTraversal, subscribe, singleViewSession,
   compareViewSessions, applyTransform, applyCompareTransforms, closeLog, logProcess, domainViewport, readCommittedViewportFrame
 }) {
   const viewport = createWorkbenchViewportBridge({
@@ -28,21 +30,28 @@ export function createWorkbenchUi({
   const preferences = createUiPreferencesStore({ windowTarget, onError: (error) =>
     logProcess("warning", "persistence", "UI preferences unavailable; using this window only", { error }) });
   const shell = createWorkbenchShell({ document, windowTarget, preferences, onViewportResize: viewport.onViewportResize });
+  const analysis = document.querySelector("#netlistAnalysis");
+  const analysisDetail = document.querySelector("#netlistAnalysisDetail");
   const inspector = createInspectorTabsController({
     container: document.querySelector("#selectionDetails"),
-    sectionContent: { analysis: document.querySelector("#netlistAnalysisDetail") },
+    analysisDetail,
+    onObjectRefresh(container) {
+      const { graph, kind } = readTraversal?.() || {};
+      updateTraversalScope(container, graph, { kind, visibleNodes });
+    },
+    onAnalysisChange: () => analysis.dispatchEvent(new Event("recon-target-change")),
     summaryButton: document.querySelector("#selectionSummaryButton"),
     copyText: (text) => windowTarget.navigator.clipboard.writeText(text),
     onCopyError: (details) => logProcess("warning", "export", "Inspector name copy failed", details),
     initialTab: shell.getPreferences().inspectorTab,
     onTabChange: shell.setInspectorTab
   });
-  const analysis = document.querySelector("#netlistAnalysis");
   const showResult = () => {
-    inspector.selectTab("analysis");
+    inspector.showResult();
     if (document.querySelector("#inspectorPanel").hidden) shell.setPanelOpen("inspector", true);
   };
   analysis?.addEventListener("recon-result-selected", showResult);
+  analysis?.addEventListener("recon-return", inspector.returnToObject);
   const context = createWorkbenchContextController({ document, windowTarget, readContext, closeLog });
   const indicator = createActivityIndicatorController({ activity, document, windowTarget });
   const unsubscribe = subscribe(context.scheduleRefresh);
@@ -52,6 +61,7 @@ export function createWorkbenchUi({
     refreshViewport: viewport.refresh,
     dispose() {
       analysis?.removeEventListener("recon-result-selected", showResult);
+      analysis?.removeEventListener("recon-return", inspector.returnToObject);
       unsubscribe(); indicator.dispose(); context.dispose(); inspector.dispose(); shell.dispose(); viewport.dispose();
     }
   });

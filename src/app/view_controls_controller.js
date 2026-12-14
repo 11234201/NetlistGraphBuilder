@@ -12,7 +12,7 @@ import { renderHierarchyOverviewControls } from "../ui/hierarchy_overview_contro
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createViewControlsController({ state, elements, services, activity }) {
+export function createViewControlsController({ state, elements, services, activity, readAnalysisTarget = () => null }) {
   let focusedDepthChangeTimer = null;
   const overviewCount = side => {
     const graph = side ? state.compare.fullGraphs[side] : state.fullGraph;
@@ -44,6 +44,7 @@ export function createViewControlsController({ state, elements, services, activi
     }
   });
   function selectedSingleViewRoot() {
+    if (readAnalysisTarget()) return null;
     const nodeId = state.selectedNodeId;
     if (nodeId) {
       const selected = services.singleViewSession.readState().selectedObjectRef;
@@ -97,6 +98,7 @@ export function createViewControlsController({ state, elements, services, activi
 
   function compareFocusedTarget() {
     const context = services.getFocusedRootContext(state.compare.activeSide);
+    if (readAnalysisTarget()) return { ...context, selected: null };
     const ref = services.compareViewSessions.readState(context.side).selectedObjectRef;
     const selected = ref?.kind === "net" ? focusedNetRootId(selectedFocusedRootNet(context.graph, ref.localId))
       : ["cell", "expression"].includes(ref?.kind) ? findCompareNode(context.fullGraph, ref.kind, ref.localId)?.id : null;
@@ -182,6 +184,13 @@ export function createViewControlsController({ state, elements, services, activi
 
   function updateFocusedRootControl() {
     const focusedContext = services.getFocusedRootContext();
+    elements.clearFocusedRootsButton.disabled = focusedContext.roots.length === 0;
+    if (readAnalysisTarget()) {
+      elements.setFocusedRootButton.disabled = true;
+      elements.addFocusedRootButton.disabled = true;
+      elements.removeFocusedRootButton.disabled = true;
+      return;
+    }
     const selectedCompareNet = state.compare.active && state.compare.selectedKind === "net" &&
       selectedFocusedRootNet(focusedContext.graph, state.compare.selectedName);
     const target = state.compare.active
@@ -205,7 +214,6 @@ export function createViewControlsController({ state, elements, services, activi
       : (selectedCell ? selectedNodeId : focusedNetRootId(selectedSingleNet));
     elements.addFocusedRootButton.disabled = !selectedRootId || focusedContext.roots.includes(selectedRootId);
     elements.removeFocusedRootButton.disabled = !selectedRootId || !focusedContext.roots.includes(selectedRootId);
-    elements.clearFocusedRootsButton.disabled = focusedContext.roots.length === 0;
   }
 
   return Object.freeze({ setViewMode, setViewModeImpl, setCompareViewMode, setCompareViewModeImpl, handleConeDepthChange, handleFocusedDepthChange, scheduleFocusedDepthChange, handleAliasVisibilityChange, updateViewControls, updateFocusedRootControl });

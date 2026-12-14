@@ -21,7 +21,7 @@ export function renderAigNavigator(workspace, options = {}) {
 }
 
 export function renderAigInspector(workspace, options = {}) {
-  const structure = renderAigStructureInspector(workspace, options.structure);
+  const structure = renderAigStructureInspector(workspace, options.structure, options.selectedId);
   if (structure) return structure;
   const context = workspace?.document?.model ? getIndexes(workspace) : null;
   const selected = context?.query.getObject(options.selectedId);

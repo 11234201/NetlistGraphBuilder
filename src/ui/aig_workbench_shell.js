@@ -45,6 +45,8 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
     if (pathSection) pathSection.hidden = panels.navigator.tab !== "path";
     const object = workspace.query.getObject(selectedId());
     const result = options.structure.query?.get(options.structure.selectedId);
+    if (result) inspectorHost.dataset.analysisResult = result.id;
+    else delete inspectorHost.dataset.analysisResult;
     const summary = get("selectionSummaryButton");
     summary.textContent = result ? result.category === "block" ? `${result.kind.toUpperCase()} block` : "Reconvergence paths" : object?.label || object?.id || "No selection";
     summary.title = summary.textContent;
@@ -82,6 +84,7 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
       get("focusedViewButton").classList.remove("is-active");
     } else {
       panelInteractions.reset();
+      delete inspectorHost.dataset.analysisResult;
       connectionControl?.closeEditor();
       connectionControl = null;
       for (const [element, hidden] of savedVisibility) element.hidden = hidden;

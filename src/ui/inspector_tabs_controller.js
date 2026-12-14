@@ -10,7 +10,9 @@ const TAB_LABELS = Object.freeze({
 
 export function createInspectorTabsController({
   container,
-  sectionContent = {},
+  analysisDetail,
+  onObjectRefresh = () => {},
+  onAnalysisChange = () => {},
   summaryButton = null,
   scrollContainer = container,
   copyText,
@@ -24,6 +26,8 @@ export function createInspectorTabsController({
 }) {
   if (!container) throw new Error("Inspector tabs require a content container");
   let activeTab = Object.hasOwn(TAB_LABELS, initialTab) ? initialTab : "connections";
+  let visibleResult = null;
+  let returnTab = null;
   let preferredTab = activeTab;
   let identity = null;
   let scrollTop = 0;
@@ -84,6 +88,7 @@ export function createInspectorTabsController({
   function refresh() {
     if (disposed) return;
     observer?.disconnect();
+    onObjectRefresh(container);
     const summary = container.querySelector("[data-inspector-summary]");
     const nextIdentity = summary?.dataset.selectionIdentity || null;
     const nextInferenceDetails = container.querySelector("[data-inspector-inference-details]");
@@ -95,23 +100,15 @@ export function createInspectorTabsController({
     inferenceDetails = nextInferenceDetails;
     if (nextIdentity !== identity) {
       identity = nextIdentity;
+      returnTab = null;
       scrollTop = 0;
     }
     const panels = sections();
-    // Object selection replaces the section markup. Reattach independently
-    // updated content (and its event handlers) to the new tab panel.
-    for (const panel of panels) {
-      const content = sectionContent[panel.dataset.inspectorSection];
-      if (content && content.parentElement !== panel) panel.prepend(content);
-    }
-    if (summaryButton) {
-      const label = summary?.querySelector("[data-selection-label]")?.textContent || "No selection";
-      summaryButton.textContent = label;
-      summaryButton.title = label;
-    }
     let nav = container.querySelector("[data-inspector-tabs]");
     if (!panels.length) {
       nav?.remove();
+      activeTab = "connections";
+      updateVisibility();
       trackSummary(summary);
       observe();
       return;
@@ -123,7 +120,7 @@ export function createInspectorTabsController({
       nav.dataset.inspectorTabs = "";
       nav.setAttribute("role", "tablist");
       nav.setAttribute("aria-label", "Object details");
-      container.insertBefore(nav, panels[0]);
+      (panels[0].parentElement || container).insertBefore(nav, panels[0]);
     }
     const prefix = container.id || "inspector";
     const buttons = panels.map((panel) => {
@@ -140,21 +137,43 @@ export function createInspectorTabsController({
       nav.dataset.tabSignature = buttons;
     }
     updateVisibility();
-    trackSummary(summary);
+    trackSummary(visibleResult ? null : summary);
     observe();
   }
 
   function updateVisibility() {
-    for (const panel of sections()) panel.hidden = panel.dataset.inspectorSection !== activeTab;
+    const summary = container.querySelector("[data-inspector-summary]");
+    const result = activeTab === "analysis" && analysisDetail?.dataset.resultKey || null;
+    if (summary) summary.hidden = Boolean(result);
+    if (analysisDetail) {
+      analysisDetail.hidden = activeTab !== "analysis";
+      if (result) container.dataset.analysisResult = result;
+      else delete container.dataset.analysisResult;
+    }
+    if (summaryButton && !container.ownerDocument?.body?.classList.contains("has-domain-workspace")) {
+      const label = (result ? analysisDetail.dataset.summary : summary?.querySelector("[data-selection-label]")?.textContent) || "No selection";
+      summaryButton.textContent = label;
+      summaryButton.title = label;
+    }
+    for (const panel of sections()) panel.hidden = Boolean(result) || panel.dataset.inspectorSection !== activeTab;
     for (const button of container.querySelectorAll("[data-inspector-tab]")) {
       const selected = button.dataset.inspectorTab === activeTab;
+      if (button.dataset.inspectorTab === "analysis" && analysisDetail?.id) {
+        const panelId = (container.id || "inspector") + "-panel-analysis";
+        button.setAttribute("aria-controls", result ? analysisDetail.id : panelId + " " + analysisDetail.id);
+      }
       button.setAttribute("aria-selected", String(selected));
       button.tabIndex = selected ? 0 : -1;
       button.classList.toggle("is-active", selected);
     }
+    if (visibleResult !== result) {
+      if (!analysisDetail?.dataset.resultKey) returnTab = null;
+      visibleResult = result;
+      onAnalysisChange(result);
+    }
   }
 
-  function selectTab(tab) {
+  function selectTab(tab, transient = false) {
     if (!sections().some((panel) => panel.dataset.inspectorSection === tab)) return false;
     if (activeTab !== tab || preferredTab !== tab) {
       preferredTab = tab;
@@ -162,7 +181,8 @@ export function createInspectorTabsController({
       scrollTop = 0;
       updateVisibility();
       scrollContainer.scrollTop = 0;
-      onTabChange(tab);
+      if (!transient) { returnTab = null; onTabChange(tab); }
+      trackSummary(visibleResult ? null : container.querySelector("[data-inspector-summary]"));
     }
     return true;
   }
@@ -209,6 +229,16 @@ export function createInspectorTabsController({
   return Object.freeze({
     refresh,
     selectTab,
+    showResult() {
+      returnTab ??= activeTab;
+      selectTab("analysis", true);
+      updateVisibility();
+    },
+    returnToObject() {
+      const tab = returnTab;
+      returnTab = null;
+      if (tab && !selectTab(tab, true)) selectTab("connections", true);
+    },
     dispose() {
       disposed = true;
       observer?.disconnect();

@@ -66,6 +66,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     refreshSelectionHighlights, selectionPolicy, inspectorHost } = shell;
   const diagnostics = createDomainWorkspaceDiagnostics({ readWorkspace: () => workspace, readSession: session, setStatus, logProcess });
   const focused = createAigFocusedController({ get, readWorkspace: () => workspace, readSession: session, select, resolveFocusedRootAction,
+    readAnalysisResult: () => structure.resultId(),
     readSelectionRevision: () => selectionRevision,
     relayout: (focus, options, operation) => replaceView({ ...options, focus }, operation), setStatus,
     cancelPending() { importRequest?.cancel(); setStatus(`AIG view: ${aigScopeLabel(session())}`); },
@@ -99,9 +100,10 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     if (focus && object) focusSelection(id);
     persist();
   }
-  function focusSelection(id = selectedId()) {
+  function focusSelection(id) {
     if (!workspace) return;
-    if (id === selectedId() && structure.locate()) return;
+    if (id === undefined && structure.resultId()) return structure.locate();
+    id ??= selectedId();
     if (id && !workspace.positionedNodes.has(id) && workspace.query.getObject(id) && focused.reveal(id)) return;
     const node = workspace.positionedNodes.get(id);
     const edge = workspace.query.edgeById.get(id);
@@ -119,6 +121,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     writeViewport: (value) => { if (workspace) sessions.updateViewport(workspace.sessionId, value); }, select, save: persist });
   const structure = createAigStructureBridge({ activity, jobs, logProcess, mount, readWorkspace: () => workspace,
     readPanelState: () => panels.analysis, readPolicy: policy, renderPanels, persist,
+    onResultCommand: () => { selectionRevision++; },
     isAnalysisVisible: () => panels.navigator.tab === "analysis" || Boolean(panels.analysis.selectedId) || panels.inspector.tab === "analysis",
     focus: (bounds) => canvas.focus(bounds), onSelectionChange: () => refreshSelectionHighlights() });
   function refreshPolicy() {
@@ -149,6 +152,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       const keepCurrentSelection = sameGraph && (!restore?.restoreSelection || restore.selectionRevision !== selectionRevision);
       const nextSelectedId = keepCurrentSelection ? selectedId() : restore?.selectedId;
       const scopeChanged = workspace?.analysisScopeId !== next.analysisScopeId;
+      const scopeLabelChanged = workspace?.analysisScopeLabel !== next.analysisScopeLabel;
       const nextPanels = sameGraph ? panels : restore?.panels;
       const focusedObjectId = sameGraph ? document.activeElement?.closest("[data-domain-object]")?.dataset.domainObject : null;
       const navigatorScroll = sameGraph ? get("navigatorPanel").scrollTop : 0;
@@ -165,7 +169,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       workspace.positionedNodes = new Map(next.geometry.nodes.map((node) => [node.id, node]));
       panels = normalizePanels(nextPanels);
       if (!sameGraph) { switchShell(true); focused.reset(); }
-      else if (scopeChanged) panels.analysis.selectedId = null;
+      else if (scopeChanged || (!keepCurrentSelection && restore?.restoreSelection)) panels.analysis.selectedId = null;
       get("exportSvgButton").disabled = next.searchFirst;
       mount.replaceChildren(...candidateMount.childNodes);
       const objectElements = shell.indexObjects();
@@ -174,10 +178,11 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       // Relayout leaves the visible panel data unchanged. Keep its live inputs,
       // including an IME composition, instead of replacing their DOM.
       structure.attach(workspace, objectElements);
-      // Saved graph views can inspect source objects outside the drawing, including in Search-first.
-      const selectionQuery = restore?.graphId ? next.query : next.displayQuery;
+      // Saved views and same-scope relayouts may inspect an off-drawing source object.
+      const selectionQuery = restore?.graphId || (keepCurrentSelection && !scopeChanged) ? next.query : next.displayQuery;
       const restoredId = selectionQuery.getObject(nextSelectedId) ? nextSelectedId : null;
-      select(restoredId, false, { refreshDetails: !sameDocument || scopeChanged || restore?.restoreSelection, preserveAnalysis: true });
+      const refreshDetails = !sameDocument || scopeChanged || scopeLabelChanged || restore?.restoreSelection || restoredId !== nextSelectedId;
+      select(restoredId, false, { refreshDetails, preserveAnalysis: true });
       focused.sync();
       syncPolicyControls();
       if (focusedObjectId) objectElements.get(focusedObjectId)?.focus({ preventScroll: true });
@@ -410,7 +415,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       changePresentation, changeStyle:focused.changeStyle, panelEvent, structure, renderPanels, syncControls:syncPolicyControls, persist}),
     graphs: { add: addGraphs, list: collection.list, select: (id) => collection.switchTo(id, importRequests.begin()) },
     navigation: {
-      read: () => workspace && ({ ...focused.snapshot(), selectedId:selectedId(), documentId:workspace.document.documentId,
+      read: () => workspace && ({ ...focused.snapshot(), selectedId:selectedId(), analysisResultId:structure.resultId(), documentId:workspace.document.documentId,
         graphId:collection.active(), viewport:canvas.viewport(), mount }),
       object: id => workspace?.query.getObject(id),
       named: name => (workspace?.search(name, 100) || []).filter(hit => hit.label === name ||
@@ -428,7 +433,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     ...createAigSourceActions({ windowTarget, storage, collection, open, beginImport, diagnostics,
       isActive: () => Boolean(workspace), readSource: () => source, currentView, addGraphs, setStatus }),
     ...createDomainViewCommands({ readWorkspace: () => workspace, readRequest: () => importRequest,
-      readAnalysisSelection: () => panels.analysis.selectedId, netlistSearchGraph, canvas, mount, sessions,
+      readAnalysisSelection: structure.resultId, netlistSearchGraph, canvas, mount, sessions,
       session, persist, collection, leave, focused, select, focusSelection, selectionPolicy, selectedId,
       structure, download, diagnostics, activity })
   });

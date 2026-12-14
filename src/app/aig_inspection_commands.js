@@ -52,6 +52,7 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
       return result;
     }
     if (name === "aig reveal-selection") {
+      demand(!structure.resultId(),"NO_SELECTION","Clear the analysis result to reveal the previous object");
       const id = demand(selectedId(),"NO_SELECTION","Select an AIG object first");
       demand(workspace.query.nodeById.has(id),"UNAVAILABLE","The Objects navigator lists nodes");
       panelEvent({aigShowSelection:id}); return {id,page:panels.navigator.page + 1};
@@ -74,13 +75,18 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
       return {option:key,value:policy()[key]};
     }
     const view = structure.view;
-    const status = () => analysisStatus(view(),workspace.analysisScopeLabel,view().selectedId);
+    const status = () => {
+      const state = view();
+      const summary = analysisStatus(state,workspace.analysisScopeLabel,state.selectedId);
+      return workspace.searchFirst ? { ...summary, reconvergence:null, blocks:null } : summary;
+    };
     const query = () => demand(view().query,"ANALYSIS_UNAVAILABLE","Wait for analysis results");
     const selected = id => demand(query().get(id),"OBJECT_NOT_FOUND","Unknown structure result");
     const category = value => demand(Object.hasOwn(categories,value) && categories[value],"INVALID_ARGUMENT","Expected reconvergence or blocks");
     switch (name) {
       case "analysis status": return status();
       case "analysis run": {
+        demand(!workspace.searchFirst,"ANALYSIS_UNAVAILABLE","Open Whole, Focused or Show Path to analyze visible logic");
         const completed = await structure.run(); currentScope();
         demand(completed,"CANCELLED","Analysis superseded");
         return {...status(),partial:view().status === "partial"};

@@ -1,16 +1,28 @@
 import { createWorkspaceAnalysis } from "../application/workspace_analysis.js";
+import { readErrorField } from "../foundation/log_details.js";
 import { createNetlistReconvergenceScope, sameNetlistReconvergenceScope } from "../domains/netlist/reconvergence_scope.js";
 import { renderNetlistReconvergence, highlightNetlistReconvergence, withReconvergenceExport } from "../ui/netlist_reconvergence_panel.js";
 import { demand, analysisStatus, resultPage, resultSummary } from "./structure_command_results.js";
 
-export function createNetlistStructureBridge({ activity, panel, detail, readContext, inCompare, jobs, feature, logProcess, locate }) {
+export function createNetlistStructureBridge({ activity, panel, detail, readContext, inCompare, jobs, feature, logProcess, locate,
+  readObjectSide, onTargetChange }) {
   const records = new Map(), hosts = { panel, detail };
-  let side = "left", revision = 0, active = false;
+  let side = "left", revision = 0, active = false, inspecting = null;
   const selectedSide = () => inCompare() ? side : "single";
+  const objectSide = () => readObjectSide ? readObjectSide() : selectedSide();
   const paint = () => {
     const record = records.get(selectedSide());
-    renderNetlistReconvergence(hosts, record, inCompare(), selectedSide());
+    if (!inspecting?.selected || inspecting !== record) inspecting = null;
+    renderNetlistReconvergence(hosts, record, inCompare(), selectedSide(), {
+      inspecting: Boolean(inspecting), object: records.get(objectSide())
+    });
   };
+  function target() {
+    if (!active || !inspecting?.selected || detail.hidden || panel.ownerDocument.body.classList.contains("has-domain-workspace")) return null;
+    const record = inspecting;
+    return { side: inCompare() ? record.side : null, resultId: record.selected,
+      viewScopeId: record.analysisScopeId, locate: () => locateResult(record) };
+  }
   function present(record, mount = record.context?.mount) {
     // A host can fail after accepting groups or applying SVG roles. Keep
     // clearing those marks until the host acknowledges an empty selection.
@@ -48,7 +60,7 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
       }
     }
     present(record);
-    if (record.side === selectedSide()) paint();
+    if (record.side === selectedSide() || record.side === objectSide()) paint();
   }
   function dispose(record) {
     record.selected = null;
@@ -108,7 +120,29 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
   }
   function reset() {
     for (const record of records.values()) dispose(record);
-    records.clear(); active = false; detail.replaceChildren();
+    records.clear(); active = false; inspecting = null; detail.replaceChildren();
+    if (detail.dataset) delete detail.dataset.resultKey;
+  }
+  function locateResult(record) {
+    const result = record.data?.reconvergence.results.find(item => item.id === record.selected);
+    if (!result) return;
+    const members = new Set(result.paths.flatMap(path => path.nodeIds.map(id => record.scope.displayNodes.get(id).id)));
+    let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const node of record.context.graph.nodes) {
+      if (!members.has(node.id)) continue;
+      x = Math.min(x, node.x); y = Math.min(y, node.y);
+      right = Math.max(right, node.x + node.width); bottom = Math.max(bottom, node.y + node.height);
+    }
+    if (Number.isFinite(x)) locate(record.side, { x, y, width: right - x, height: bottom - y });
+  }
+  function selectResult(record, item, fromCommand = false) {
+    inspecting = record;
+    const reuse = record.selected === item.id && ["complete", "partial"].includes(record.manager.read().detailStatus);
+    if (record.selected !== item.id) Object.assign(record, { selected: item.id, detailPage: 0, pathPage: [0, 0] });
+    if (reuse) paint();
+    const pending = reuse || record.manager.detail(item, fromCommand);
+    panel.dispatchEvent(new Event("recon-result-selected"));
+    return pending;
   }
   function perform(data) {
     const action = data.reconAction;
@@ -121,28 +155,19 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     if (newId) {
       const result = results.find((item) => item.id === newId);
       if (!result) return;
-      Object.assign(record, { selected: newId, detailPage: 0, pathPage: [0, 0] });
-      record.manager.detail(result);
-      panel.dispatchEvent(new Event("recon-result-selected"));
+      selectResult(record, result);
       return;
     }
     if (action === "cancel") record.manager.cancel();
+    else if (action === "back") {
+      inspecting = null; paint();
+      panel.dispatchEvent(new Event("recon-return"));
+    }
     else if (action === "run") { record.selected = null; record.manager.run(); }
     else if (action === "clear") { record.selected = null; record.manager.detail(null); }
     else if (action === "retry-detail") record.manager.detail(results.find((item) => item.id === record.selected));
-    else if (action === "locate") {
-      const result = results.find((item) => item.id === record.selected);
-      if (result) {
-        const members = new Set(result.paths.flatMap((path) => path.nodeIds.map((id) => record.scope.displayNodes.get(id).id)));
-        const nodes = record.context.graph.nodes.filter((node) => members.has(node.id));
-        let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
-        for (const node of nodes) {
-          x = Math.min(x, node.x); y = Math.min(y, node.y);
-          right = Math.max(right, node.x + node.width); bottom = Math.max(bottom, node.y + node.height);
-        }
-        if (Number.isFinite(x)) locate(record.side, { x, y, width: right - x, height: bottom - y });
-      }
-    } else if (action) {
+    else if (action === "locate") locateResult(record);
+    else if (action) {
       const delta = action.endsWith("+") ? 1 : -1, key = action.slice(0, -1);
       if (key === "path0" || key === "path1") record.pathPage[Number(key.at(-1))] += delta;
       else {
@@ -154,7 +179,27 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
   }
   function click(event) {
     const target = event.target.closest?.("button");
-    if (target && !target.disabled) perform(target.dataset);
+    if (!target || target.disabled) return;
+    if (detail.contains?.(target) && !inspecting && inCompare() && objectSide()) {
+      if (target.dataset.reconResult) side = objectSide();
+      else if (["related+", "related-"].includes(target.dataset.reconAction)) {
+        records.get(objectSide()).relatedPage += target.dataset.reconAction === "related+" ? 1 : -1;
+        paint(); return;
+      }
+    }
+    if (target.dataset.reconAction !== "locate") return perform(target.dataset);
+    const record = records.get(selectedSide());
+    try { perform(target.dataset); }
+    catch (error) {
+      if (readErrorField(error, "name") === "AbortError") return;
+      const { context } = record;
+      try { logProcess("error", "navigation", "Could not locate reconvergence paths", {
+        error, operation: "reconvergence.locate", code: "reconvergence.locate.failed", side: record.side,
+        domainId: "netlist", sessionId: context.sessionId, documentId: context.document.documentId,
+        documentRevision: context.document.sourceRevision, unitId: context.unitId,
+        viewScopeId: record.analysisScopeId, resultId: record.selected
+      }); } catch { /* Leave the selection available for retry. */ }
+    }
   }
   async function command({name,args,opts}) {
     if (opts.side) {
@@ -211,13 +256,9 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
         const section = opts.section || "summary";
         demand(["summary","path-a","path-b","union"].includes(section),"INVALID_ARGUMENT","Unknown detail section");
         if (section === "summary") demand(page === 1,"PAGE_OUT_OF_RANGE","Summary has one page");
-        if (record.selected !== item.id || record.manager.read().detailStatus !== "complete") {
-          Object.assign(record,{selected:item.id,pathPage:[0,0],detailPage:0});
-          await waitForWork(record.manager.detail(item,true));
-          demand(record.selected === item.id && ["complete","partial"].includes(record.manager.read().detailStatus),
-            "CANCELLED","Structure detail superseded");
-        }
-        if (name === "analysis select") panel.dispatchEvent(new Event("recon-result-selected"));
+        await waitForWork(selectResult(record, item, true));
+        demand(record.selected === item.id && ["complete","partial"].includes(record.manager.read().detailStatus),
+          "CANCELLED","Structure detail superseded");
         if (name === "analysis select" || !opts.section || opts.section === "summary") return resultSummary(item);
         const branch = {"path-a":0,"path-b":1}[opts.section];
         demand(branch !== undefined || opts.section === "union","INVALID_ARGUMENT","Unknown detail section");
@@ -240,7 +281,7 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
         const ids = item ? item.paths.flatMap(path => path.nodeIds.map(node => scope.displayNodes.get(node).id)) : [key];
         const values = [...new Set(ids.flatMap(node => record.related?.get(node) || []))].filter(result => result !== item);
         const value = resultPage(values,page,12);
-        if (!item) { record.nodeId = key; record.relatedPage = page - 1; paint(); }
+        if (!item && record.nodeId === key) { record.relatedPage = page - 1; paint(); }
         return {...value,entries:value.entries.map(resultSummary)};
       }
       case "analysis locate": selected(record.selected); perform({reconAction:"locate"}); return status();
@@ -248,6 +289,7 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     }
   }
   panel.addEventListener("click", click); detail.addEventListener("click", click);
+  panel.addEventListener("recon-target-change", () => onTargetChange?.());
   let domainActive = panel.ownerDocument.body.classList.contains("has-domain-workspace");
   const observer = new MutationObserver((changes) => {
     const next = panel.ownerDocument.body.classList.contains("has-domain-workspace");
@@ -259,15 +301,15 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
   // the visible domain, even when the Navigator was already on another tab.
   observer.observe(panel.ownerDocument.body, { attributes: true, attributeFilter: ["class"] });
   refresh();
-  return { refresh, command, exportScene(scene, id) {
+  return { refresh, command, target, exportScene(scene, id) {
     const record = records.get(id || "single");
     return active && record?.selected ? withReconvergenceExport(scene, record) : scene;
   }, inspect(id, nodeId) {
     if (!active) return;
-    const previousSide = selectedSide();
+    inspecting = null;
     if (id && inCompare()) side = id;
-    const record = records.get(id || "single");
-    if (record && record.nodeId !== nodeId) { record.nodeId = nodeId; record.relatedPage = 0; paint(); }
-    else if (previousSide !== selectedSide()) paint();
+    const record = records.get(selectedSide());
+    if (record && record.nodeId !== nodeId) { record.nodeId = nodeId; record.relatedPage = 0; }
+    paint();
   } };
 }

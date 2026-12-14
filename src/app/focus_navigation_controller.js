@@ -8,11 +8,17 @@ import { findExpressionNode } from "../domains/netlist/expression_objects.js";
 import { getCompareNetCounterpartName } from "../domains/netlist/compare_objects.js";
 import { findGraphNetEdges } from "../domains/netlist/graph_object_refs.js";
 import { canZoomCompareSelection, isBusAdapter } from "./focused_root_context.js";
+import { readErrorField } from "../foundation/log_details.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createFocusNavigationController({ state, elements, services, activity, logSelectionZoomFailure }) {
-  function focusSelectedCell() {
+export function createFocusNavigationController({ state, elements, services, activity, logSelectionZoomFailure,
+  readAnalysisTarget = () => null }) {
+  function focusSelectedCell({ objectOnly = false } = {}) {
+    const result = objectOnly ? null : readAnalysisTarget();
+    if (result) {
+      return zoomSelection(result.side, { resultId: result.resultId, viewScopeId: result.viewScopeId }, () => result.locate());
+    }
     if (state.compare.active) {
       zoomToCompareSelection();
       return;
@@ -205,13 +211,17 @@ export function createFocusNavigationController({ state, elements, services, act
   }
 
   function zoomSelectedNode(node, side, mount, transform, commit) {
-    try { focusPositionedCell(node, mount, transform, commit); }
+    return zoomSelection(side, { nodeId: node.id }, () => focusPositionedCell(node, mount, transform, commit));
+  }
+
+  function zoomSelection(side, target, locate) {
+    try { return locate(); }
     catch (error) {
-      if (error?.name !== "AbortError" && error?.code !== "CANCELLED") {
-        const graph = side ? state.compare.graphs[side] : state.graph;
+      if (readErrorField(error, "name") !== "AbortError" && readErrorField(error, "code") !== "CANCELLED") {
         try {
+          const graph = side ? state.compare.graphs?.[side] : state.graph;
           logSelectionZoomFailure?.({ operation: "navigation.zoom-selection", code: "navigation.zoom-failed",
-            nodeId: node.id, moduleName: graph?.moduleName, viewMode: graph?.view?.mode,
+            ...target, moduleName: graph?.moduleName, viewMode: graph?.view?.mode,
             side, view: side ? "compare" : "single", sessionId: side ? "compare:" + side : "single:primary",
             retainedSelection: true, error });
         } catch { /* Preserve the original viewport failure. */ }

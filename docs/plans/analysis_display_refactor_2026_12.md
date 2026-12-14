@@ -122,3 +122,5 @@ Complete · 1 result  [Run again]        Path 1    2 gates · 2 edges
 ## 5. 实施记录
 
 阶段 0 将复现流程固化为 [Netlist](../../tests/e2e/netlist_analysis_display_e2e.mjs) 和 [AIG](../../tests/e2e/aig_analysis_display_e2e.mjs) 两组独立用例，运行 `npm run test:analysis-display`。第一轮核对目标身份和搜索行选择，第二轮检查可见标题、固定页签遮挡与记录大小。已有功能和样例必须通过，已知偏差只记录观测值，随后各阶段逐项启用修复断言。
+
+阶段 1 分离 Netlist 对象与结果挂载点，按侧别、实例路径和当前可见目标更新摘要、定位与操作。AIG 保留返回对象，Search-first 明示当前没有可分析的逻辑。第一轮修复切侧、隐式操作和旧选区恢复问题，第二轮修复慢布局覆盖新选区、异步标签错误漏记、定位失败误报成功和页签状态残留。补测同模块切实例、详情迟到、故障恢复及日志导出。

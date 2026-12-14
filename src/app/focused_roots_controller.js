@@ -17,7 +17,7 @@ import { isExpressionNode } from "../domains/netlist/expression_objects.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createFocusedRootsController({ state, elements, services }) {
+export function createFocusedRootsController({ state, elements, services, readAnalysisTarget = () => null }) {
   const getFocusedRootContext = (side) => resolveFocusedRootContext(state, side);
   const { renderFocusedRootList, handleFocusedRootsFilter } = createFocusedRootList({
     elements, readContext: getFocusedRootContext, netNameForRoot: focusedNetName,
@@ -71,6 +71,7 @@ export function createFocusedRootsController({ state, elements, services }) {
       setSelectedCompareAsFocusedRoot();
       return;
     }
+    if (readAnalysisTarget()) return;
     const nodeId = resolveFocusedRootTarget(
       state.fullGraph,
       state.selectedNodeId,
@@ -106,6 +107,7 @@ export function createFocusedRootsController({ state, elements, services }) {
   }
 
   function setSelectedCompareAsFocusedRoot() {
+    if (readAnalysisTarget()) return;
     const context = getFocusedRootContext();
     if (state.compare.selectedKind === "net" && state.compare.selectedName) {
       const rootId = focusedNetRootId(selectedFocusedRootNet(context.graph, state.compare.selectedName));
@@ -127,6 +129,7 @@ export function createFocusedRootsController({ state, elements, services }) {
       addSelectedCompareAsFocusedRoot();
       return;
     }
+    if (readAnalysisTarget()) return;
     const node = getSelectedSingleCell();
     const rootId = node?.id || focusedNetRootId(selectedFocusedRootNet(state.graph, state.selectedNet));
     if (!rootId || state.focusedRootNodeIds.includes(rootId)) return;
@@ -148,6 +151,7 @@ export function createFocusedRootsController({ state, elements, services }) {
   }
 
   function addSelectedCompareAsFocusedRoot() {
+    if (readAnalysisTarget()) return;
     const context = getFocusedRootContext();
     if (state.compare.selectedKind === "net" && state.compare.selectedName) {
       const rootId = focusedNetRootId(selectedFocusedRootNet(context.graph, state.compare.selectedName));
@@ -171,6 +175,7 @@ export function createFocusedRootsController({ state, elements, services }) {
       removeSelectedCompareFocusedRoot();
       return;
     }
+    if (readAnalysisTarget()) return;
     const nodeId = state.selectedNodeId;
     const rootId = state.selectedNet ? focusedNetRootId(state.selectedNet) : nodeId;
     if (!rootId || !state.focusedRootNodeIds.includes(rootId)) return;
@@ -186,6 +191,7 @@ export function createFocusedRootsController({ state, elements, services }) {
   }
 
   function removeSelectedCompareFocusedRoot() {
+    if (readAnalysisTarget()) return;
     const context = getFocusedRootContext();
     if (state.compare.selectedKind === "net" && state.compare.selectedName) {
       const rootId = focusedNetRootId(state.compare.selectedName);
@@ -357,7 +363,7 @@ export function createFocusedRootsController({ state, elements, services }) {
   }
 
   function updateFocusSelectedControl() {
-    elements.focusSelectedButton.disabled = !canZoomNetlistSelection(state);
+    elements.focusSelectedButton.disabled = !readAnalysisTarget() && !canZoomNetlistSelection(state);
   }
 
   function handleFocusSelectedShortcut(event) {

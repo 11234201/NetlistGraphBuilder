@@ -13,6 +13,9 @@ export function readWorkbenchViewportData({ side, compareActive, documentId, doc
 
 export function readWorkbenchViewContext(state, elements, domainWorkbench) {
   return {
+    readTraversal: () => state.compare.active
+      ? { graph: state.compare.graphs[state.compare.selectedSide], kind: state.compare.selectedKind }
+      : { graph: state.graph, kind: state.selectedNodeId?.startsWith("hub:") ? "hub" : null },
     readViews: () => domainWorkbench.viewport.read() || [
       { id: "single", mount: elements.mount, viewport: state.transform },
       { id: "left", mount: elements.leftMount, viewport: state.compare.transforms.left },

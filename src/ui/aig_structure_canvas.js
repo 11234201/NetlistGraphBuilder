@@ -2,18 +2,58 @@
 // Selection updates touch only the old/new result members. Dimming uses one root
 // attribute; label installation is batched independently of the main graph.
 export function createAigStructureCanvas({ mount, serialize, readBaseEdgeStyle, schedule = requestAnimationFrame }) {
-  let elements = new Map(), positions = new Map(), previous = null, labels = null, epoch = 0;
+  let elements = new Map(), positions = new Map(), previous = null, epoch = 0;
+  let labels = null, pendingLabels = null, failedLabels = null;
   function label(element, primitive) {
     element.querySelector(":scope > .aig-block-label")?.remove();
     if (primitive) element.insertAdjacentHTML("beforeend", serialize(primitive));
   }
-  function update(next) {
+  function updateLabels(next, onLabelFailure) {
+    if (labels === next || pendingLabels === next) return;
+    const ticket = ++epoch;
+    // Until the last successful batch, retain every ID that might need
+    // cleanup on replacement. A failed map remains eligible for retry.
+    labels = new Set([...(labels?.keys() || []), ...next.keys()]);
+    pendingLabels = next;
+    const ids = [...labels];
+    let offset = 0;
+    const batch = () => {
+      if (ticket !== epoch) return;
+      try {
+        const end = Math.min(offset + 100, ids.length);
+        for (; offset < end; offset++) {
+          const id = ids[offset], element = elements.get(id);
+          if (element) label(element, next.get(id));
+          if (ticket !== epoch) return;
+        }
+        if (offset < ids.length) schedule(batch);
+        else {
+          labels = next;
+          pendingLabels = null;
+          failedLabels = null;
+        }
+      } catch (error) {
+        if (ticket !== epoch) return;
+        pendingLabels = null;
+        if (failedLabels === next) return;
+        failedLabels = next;
+        onLabelFailure(error, ids[offset]);
+      }
+    };
+    batch();
+  }
+  function update(next, onLabelFailure) {
     const svg = mount.querySelector("svg");
     if (!svg) return;
     svg.setAttribute("data-aig-analysis-active", String(next.active));
     svg.setAttribute("data-aig-analysis-dim", String(next.dim));
     svg.setAttribute("data-aig-block-labels", String(next.labelsVisible));
-    for (const id of new Set([...(previous?.nodeRoles.keys() || []), ...next.nodeRoles.keys()])) {
+    const nodes = new Set([...(previous?.nodeRoles.keys() || []), ...next.nodeRoles.keys()]);
+    const edges = new Set([...(previous?.edgeRoles.keys() || []), ...next.edgeRoles.keys()]);
+    // Keep the touched IDs if a host fails halfway through an overlay. A
+    // subsequent clear must remove partial marks as well as the old selection.
+    previous = { nodeRoles: nodes, edgeRoles: edges };
+    for (const id of nodes) {
       const element = elements.get(id), position = positions.get(id);
       if (!element || !position) continue;
       element.querySelector(":scope > .aig-structure-selection")?.remove();
@@ -23,7 +63,7 @@ export function createAigStructureCanvas({ mount, serialize, readBaseEdgeStyle, 
         element.insertAdjacentHTML("beforeend", `<g class="aig-structure-selection" pointer-events="none">${next.nodeOverlay(position).map(serialize).join("")}</g>`);
       } else element.removeAttribute("data-aig-analysis-role");
     }
-    for (const id of new Set([...(previous?.edgeRoles.keys() || []), ...next.edgeRoles.keys()])) {
+    for (const id of edges) {
       const element = elements.get(id);
       if (!element) continue;
       const role = next.edgeRoles.get(id), style = { ...readBaseEdgeStyle(id), ...next.edgeStyle(id) };
@@ -33,21 +73,15 @@ export function createAigStructureCanvas({ mount, serialize, readBaseEdgeStyle, 
       }
       for (const arrow of element.querySelectorAll(".aig-edge-arrow")) { arrow.setAttribute("fill", style.stroke); arrow.setAttribute("stroke", style.stroke); }
     }
-    if (labels !== next.labels) {
-      const ticket = ++epoch, ids = [...new Set([...(labels?.keys() || []), ...next.labels.keys()])];
-      labels = next.labels;
-      let offset = 0;
-      const batch = () => {
-        if (ticket !== epoch) return;
-        const end = Math.min(offset + 100, ids.length);
-        for (; offset < end; offset++) { const id = ids[offset], element = elements.get(id); if (element) label(element, labels.get(id)); }
-        if (offset < ids.length) schedule(batch);
-      };
-      batch();
-    }
+    updateLabels(next.labels, onLabelFailure);
     previous = next;
   }
-  return Object.freeze({ update,
-    bind(nextElements, nextPositions) { epoch++; elements = nextElements; positions = nextPositions; previous = null; labels = null; },
-    dispose() { epoch++; elements = new Map(); positions = new Map(); previous = null; labels = null; } });
+  function bind(nextElements, nextPositions) {
+    epoch++;
+    elements = nextElements;
+    positions = nextPositions;
+    previous = null;
+    labels = pendingLabels = failedLabels = null;
+  }
+  return Object.freeze({ update, bind, dispose() { bind(new Map(), new Map()); } });
 }

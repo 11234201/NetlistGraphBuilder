@@ -16,7 +16,7 @@ const scoped = new Set(["hierarchy enter","search open","selection set","selecti
 const groups = new Set(["hierarchy","search","selection","inspect","view","focus","viewport","history",
   "display","layout","adjust","net"]);
 export function createNavigationCommands(services) {
-  const {read, actions:a, hierarchy, domainWorkbench, renderCompletion, elements} = services;
+  const {read, actions:a, hierarchy, domainWorkbench, renderCompletion, elements, readAnalysisTarget = () => null} = services;
   const run = operation => renderCompletion.run(operation);
   const layout = createLayoutCommands(services);
   const aigCommands = createRemoteAigNavigation(domainWorkbench);
@@ -46,9 +46,15 @@ export function createNavigationCommands(services) {
     if (!groups.has(group) && name !== "golden save" || name === "net route" && !services.netRouting) return;
     if (group === "adjust") (services.debugEditing || DISABLED_DEBUG_EDITING).requireEnabled();
     const activeAig = domainWorkbench.navigation.read();
-    const side = ({A:"left",B:"right"})[opts.side];
+    const zoomResult = !activeAig && name === "selection zoom" ? readAnalysisTarget() : null;
+    const side = ({A:"left",B:"right"})[opts.side] || zoomResult?.side;
     const view = activeAig || read(side);
     if (opts.side && !view.compare) throw invalid("INVALID_SIDE","Only a Compare page accepts a side");
+    if (zoomResult) {
+      if (side !== zoomResult.side) throw invalid("NO_SELECTION","The current analysis result belongs to the other side");
+      await run(() => zoomResult.locate());
+      return {selection:null,tabs:["analysis"]};
+    }
     if (view.compare && scoped.has(name) && !side && !view.selectedSide)
       throw invalid("SIDE_REQUIRED","Choose side A or B",{candidates:["A","B"]});
     if (name === "search find") {
@@ -76,7 +82,8 @@ export function createNavigationCommands(services) {
         else {
           const item = resolveNetlistObject(view,{kind:hit.target.kind,name:hit.target.name});
           select(view,item);
-          await run(() => a.focusSelectedCell());
+          // The search hit owns this zoom even if the Inspector still shows a result.
+          await run(() => a.focusSelectedCell({ objectOnly: true }));
         }
       } else await run(() => a.activateSearchResult(hit));
       return {id:hit.id,moduleName:read(side).moduleName,selection:currentSelection(read(side))};
@@ -142,6 +149,7 @@ export function createNavigationCommands(services) {
           throw invalid("OBJECT_NOT_VISIBLE","Connection could not be selected in the current view");
         return {selection};
       }
+      if (!args[0] && readAnalysisTarget()) throw invalid("NO_SELECTION","Choose an object or pass an explicit object reference");
       return readRemoteInspection(job,view,a.currentHierarchyInspectionContext);
     }
     if (group === "focus") {
@@ -190,7 +198,8 @@ export function createNavigationCommands(services) {
         if (view.compare && !side) return { modes: { A: read("left").mode, B: read("right").mode } };
         return roots(read(side));
       }
-      if (action === "focused" && !view.selected && !view.roots.length) throw invalid("NO_SELECTION","Select a Focused root");
+      if (action === "focused" && !view.roots.length && (!view.selected || readAnalysisTarget()))
+        throw invalid("NO_SELECTION","Select a Focused root");
       if (action === "focused" && view.compare && !view.roots.length) {
         const target = resolveNetlistObject(view,view.selected);
         if (target.node && target.node.kind !== "cell") throw invalid("INVALID_ROOT","Choose a cell or net to focus");

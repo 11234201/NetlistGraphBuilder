@@ -7,7 +7,7 @@ import { readNetlistViewSource } from "./compare_source_scope.js";
 
 // The application state remains owned by the existing workspace controllers.
 // This adapter projects one side for the duration of a single command query.
-export function createNavigationPort({ state, getElements, actions, netRouting, renderCompletion,
+export function createNavigationPort({ state, getElements, actions, netRouting, renderCompletion, readAnalysisTarget,
   domainWorkbench, search, clearSearch, readSelection, debugEditing, readCompareSource = side => readNetlistViewSource(state, side) }) {
   const readNetlistScope = side => {
     const source = readCompareSource(side), scope = source.scope;
@@ -56,7 +56,7 @@ export function createNavigationPort({ state, getElements, actions, netRouting, 
       historyIndex:state.viewHistory.index, historyCount:state.viewHistory.entries.length
     };
   }
-  return createNavigationCommands({ read, actions, elements:getElements(), netRouting, renderCompletion, debugEditing,
+  return createNavigationCommands({ read, actions, elements:getElements(), netRouting, renderCompletion, debugEditing, readAnalysisTarget,
     hierarchy:side => { const source = readCompareSource(side === undefined && state.compare.active ? state.compare.activeSide || "left" : side ?? null);
       return buildModuleHierarchy({ modules: source.modules }); }, domainWorkbench, search, clearSearch });
 }

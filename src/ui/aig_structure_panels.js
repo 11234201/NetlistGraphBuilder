@@ -47,28 +47,42 @@ function resultLink(workspace, result, selectedId) {
       : `Path A: ${result.paths[0].edgeIds.length} edges · Path B: ${result.paths[1].edgeIds.length} edges`}</small></button>`;
 }
 
+function scopeSummary(workspace) {
+  const mode = workspace.searchFirst ? "Search-first"
+    : workspace.analysisScopeLabel?.startsWith("focused") ? "Focused" : "Whole";
+  const count = workspace.analysisModel?.nodes.length;
+  const parts = [workspace.document.name, mode, workspace.path && "Show Path", count && `${count} visible nodes`];
+  return `<p class="recon-scope">${html(parts.filter(Boolean).join(" · "))}</p>`;
+}
+
 export function renderAigStructureNavigator(workspace, view = {}) {
+  const scope = scopeSummary(workspace);
+  if (workspace.searchFirst) {
+    return `${scope}<p role="status" data-aig-analysis-status="unavailable">No visible logic to analyze. Open Whole, a Focused neighborhood or Show Path.</p>`;
+  }
   const category = view.category === "block" ? "block" : "reconvergence", results = view.query?.list(category, view.type) || [];
   const status = view.status || "idle", block = view.data?.blocks, recon = view.data?.reconvergence;
   const { start, end } = range(results.length, view.page);
-  return `<div class="aig-analysis-status" data-aig-analysis-status="${attr(status)}"><strong>${html({ idle: "Waiting to analyze", running: "Analyzing…", complete: "Analysis complete", partial: "Partial results", cancelled: "Analysis cancelled", error: "Analysis unavailable" }[status] || status)}</strong>
+  return `${scope}<div class="aig-analysis-status" data-aig-analysis-status="${attr(status)}"><strong role="status">${html({ idle: "Waiting to analyze", running: "Analyzing…", complete: "Analysis complete", partial: "Partial results", cancelled: "Analysis cancelled", error: "Analysis unavailable" }[status] || status)}</strong>
     ${status === "running" ? action("cancel", "Cancel") : action("run", "Analyze again")}</div>
     ${view.error ? `<p class="details-empty">${html(view.error)}</p>` : ""}
     <div class="aig-panel-tabs" role="tablist" aria-label="Structure analysis">${[["reconvergence", `Reconvergence (${recon?.results.length ?? "—"})`], ["block", `Blocks (${block?.results.length ?? "—"})`]].map(([id, text]) =>
       `<button type="button" role="tab" data-aig-analysis-category="${id}" aria-selected="${category === id}"${category === id ? ' class="is-active"' : ""}>${text}</button>`).join("")}</div>
     <p class="details-empty">${category === "block" ? "Blocks are named at the positive root. Select a block to see what each outgoing edge carries." : "Structural paths; input activation is not evaluated."}</p>
-    ${category === "block" ? `<label class="aig-analysis-filter">Root type <select data-aig-filter="structureType">${[["all", "All types"], ...Object.entries(names)].map(([id, text]) => `<option value="${id}"${view.type === id ? " selected" : ""}>${text}</option>`).join("")}</select></label>
-      <p>${results.length} candidates · ${view.query?.uniqueRoots || 0} distinct roots overall</p>` : `<p>${results.length} stem / merge pairs</p>`}
+    ${category === "block" && block ? `<label class="aig-analysis-filter">Root type <select data-aig-filter="structureType">${[["all", "All types"], ...Object.entries(names)].map(([id, text]) => `<option value="${id}"${view.type === id ? " selected" : ""}>${text}</option>`).join("")}</select></label>
+      <p>${results.length} candidates · ${view.query.uniqueRoots} distinct roots overall</p>` : ""}
     ${limits(category === "block" ? block : recon)}
     <ul class="aig-analysis-list">${results.slice(start, end).map((result) => `<li>${resultLink(workspace, result, view.selectedId)}</li>`).join("")}</ul>
     ${!results.length && ["complete", "partial"].includes(status) ? '<p class="details-empty">No results in the current analysis.</p>' : ""}${pager(results.length, view.page)}`;
 }
 
-export function renderAigStructureInspector(workspace, view) {
+export function renderAigStructureInspector(workspace, view, objectId) {
   const selected = view?.query?.get(view.selectedId);
   if (!selected) return null;
+  const previous = objectId && workspace.query.getObject(objectId);
+  const back = previous ? `Back to ${html(previous.label || previous.id)}` : "Clear highlight";
   return `<section class="aig-structure-details" data-aig-analysis-inspected="${attr(selected.id)}">
-    <header class="inspector-object-header"><h3>${html(heading(workspace, selected))}</h3><div class="aig-analysis-actions">${action("locate", "Locate")}${action("clear", "Clear highlight")}</div></header>
+    <header class="inspector-object-header">${scopeSummary(workspace)}<h3>${html(heading(workspace, selected))}</h3><div class="aig-analysis-actions">${action("locate", "Locate")}${action("clear", back)}</div></header>
     ${selected.category === "block" ? blockDetails(workspace, selected, view) : reconDetails(workspace, selected, view)}</section>`;
 }
 function blockDetails(workspace, result, view) {

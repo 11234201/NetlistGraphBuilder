@@ -12,7 +12,6 @@ function element(dataset = {}) {
       removeProperty(key) { properties.delete(key); }
     },
     setAttribute(key, value) { this.attributes[key] = value; },
-    prepend(child) { child.parentElement = this; },
     addEventListener(type, callback) { listeners.set(type, callback); },
     removeEventListener(type, callback) { if (listeners.get(type) === callback) listeners.delete(type); },
     classList: { toggle() {} }, focus() { this.focused = true; } };
@@ -150,21 +149,32 @@ test("inspector tab keyboard navigation updates roving focus and one UI preferen
   controller.dispose();
 });
 
-test("analysis content retains its identity across selection changes and follows tab visibility", () => {
+test("a result has a stable host, its own summary, and a return path to the original object tab", () => {
   const view = fixture();
-  const detail = {};
-  const controller = createInspectorTabsController({ container: view.container, sectionContent: { analysis: detail },
+  const detail = element(), changes = [];
+  const controller = createInspectorTabsController({ container: view.container, analysisDetail: detail,
+    summaryButton: view.summaryButton, onAnalysisChange: id => changes.push(id),
     MutationObserverClass: view.Observer });
-  view.replace("first", ["connections", "analysis"]);
-  const first = view.panels()[1];
-  assert.equal(detail.parentElement, first);
-  assert.ok(first.hidden);
-  controller.selectTab("analysis");
+  view.replace("first", ["connections", "analysis", "attributes"]);
+  controller.selectTab("attributes");
+  assert.ok(detail.hidden);
+  Object.assign(detail.dataset, { resultKey: "left:1", summary: "A · x → y" });
+  controller.showResult();
+  assert.ok(view.panels().every(panel => panel.hidden));
+  assert.equal(view.summaryButton.textContent, "A · x → y");
+  assert.ok(view.summary().hidden && !detail.hidden);
+  delete detail.dataset.resultKey;
+  controller.returnToObject();
+  assert.equal(view.panels()[2].hidden, false);
+  assert.ok(detail.hidden && !view.summary().hidden);
+  assert.equal(view.summaryButton.textContent, "first");
+  assert.deepEqual(changes, ["left:1", null]);
   view.replace("second", ["connections", "analysis"]);
-  assert.equal(detail.parentElement, view.panels()[1]);
-  assert.equal(detail.parentElement.hidden, false);
+  controller.selectTab("analysis");
+  assert.equal(detail.hidden, false);
+  assert.equal(view.panels()[1].hidden, false);
   controller.selectTab("connections");
-  assert.ok(detail.parentElement.hidden);
+  assert.ok(detail.hidden);
   controller.dispose();
 });
 

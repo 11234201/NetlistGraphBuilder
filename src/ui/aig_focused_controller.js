@@ -7,10 +7,12 @@ import { isCanvasShortcutBlocked } from "./focus_shortcut.js";
 const { pushViewHistory, replaceCurrentViewHistory, stepViewHistory } = createHistoryOperations(
   (entry) => ({ ...entry }), (left, right) => JSON.stringify(left) === JSON.stringify(right));
 
-export function createAigFocusedController({ get, readWorkspace, readSession, readSelectionRevision, select, relayout, cancelPending, activateRoot, setStatus, resolveFocusedRootAction }) {
+export function createAigFocusedController({ get, readWorkspace, readSession, readSelectionRevision, readAnalysisResult,
+  select, relayout, cancelPending, activateRoot, setStatus, resolveFocusedRootAction }) {
   let history = createViewHistory();
   let rootListKey = null;
   let pending = null;
+  const selectedNode = () => readAnalysisResult() ? null : readSession().selectedObjectRef?.localId;
   function snapshot() {
     const session = readSession();
     return { ...(session.layoutPolicy?.deferWholeLayout ? { deferWholeLayout: true } : {}), showPath: session.showPath, viewMode: session.viewMode, focusedRootNodeIds: session.focusedRootRefs.map((ref) => ref.localId),
@@ -33,7 +35,7 @@ export function createAigFocusedController({ get, readWorkspace, readSession, re
     if (!ws) return;
     const state = snapshot(), roots = state.focusedRootNodeIds;
     const focused = state.viewMode === "focused";
-    const selection = readSession().selectedObjectRef?.localId;
+    const selection = selectedNode();
     get("wholeViewButton").classList.toggle("is-active", state.viewMode === "whole");
     get("focusedViewButton").classList.toggle("is-active", focused);
     get("focusedViewButton").disabled = !focused && !ws.query.nodeById.has(selection);
@@ -112,7 +114,7 @@ export function createAigFocusedController({ get, readWorkspace, readSession, re
     return apply(next, { selectedId }, requestWhole ? "aig.whole.layout" : "aig.focused.layout");
   }
   function selectedAction(type) {
-    const id = readSession().selectedObjectRef?.localId;
+    const id = selectedNode();
     if (id) return rootsAction(type, [id], type === "remove" ? undefined : id);
   }
   function reveal(id) {

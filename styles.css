@@ -2139,7 +2139,10 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .inspector-actions { display: flex; flex-wrap: wrap; gap: 5px; padding: 8px 10px; border-bottom: 1px solid var(--ui-border); }
 .inspector-actions .mini-button { height: 28px; padding: 0 7px; font-size: 11px; }
 #selectionDetails { flex: 1 1 auto; min-height: 0; overflow: auto; overflow-x: hidden; padding: 12px; line-height: 1.5; }
-#selectionDetails.details-empty { color: var(--ui-muted); }
+#netlistObjectDetails { display: contents; }
+#netlistObjectDetails.details-empty { color: var(--ui-muted); }
+#selectionDetails[data-analysis-result] .inspector-tabs { top: 0; }
+.inspector-panel:has([data-analysis-result]) :is(.path-selection, .inspector-footer) { display: none; }
 .inspector-object-header { position: sticky; top: 0; z-index: 4; max-height: 45%; overflow: auto; background: #fff; border-bottom: 1px solid var(--ui-border); padding-bottom: 10px; margin-bottom: 6px; }
 .inspector-object-name { display: flex; align-items: flex-start; gap: 6px; margin: 0 0 8px; font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
 .inspector-object-name code { flex: 1; min-width: 0; white-space: normal; }
@@ -2394,7 +2397,7 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 #netlistAnalysis, #netlistAnalysisDetail { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; color: var(--text); }
 #netlistAnalysisDetail:empty { display: none; }
 .recon-selection-hint { color: var(--ui-muted); }
-#netlistAnalysisDetail:not(:empty) + .recon-selection-hint { display: none; }
+#selectionDetails:has(#netlistAnalysisDetail:not(:empty)) .recon-selection-hint { display: none; }
 #netlistAnalysisDetail h3 { margin: 0 0 6px; font-size: 14px; }
 #netlistAnalysisDetail h4 { margin: 12px 0 4px; font-size: 12px; }
 #netlistAnalysisDetail p, .recon-scope { color: var(--ui-muted); }

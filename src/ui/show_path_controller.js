@@ -382,9 +382,10 @@ export function bindShowPath(panel, { read, log, subscribe, copyText, exportSvg,
     const side = event.target.closest("[data-path-selection]")?.dataset.pathSelection;
     const ticket = ++navigation; explicitSide = undefined; sync(true);
     const owner = current;
-    if (side) try {
+    const inspectingResult = () => Boolean(doc.querySelector?.("#inspectorPanel [data-analysis-result]"));
+    if (side && !inspectingResult()) try {
       const key = owner?.resolveSelectedKey ? await owner.resolveSelectedKey() : selection;
-      if (ticket === navigation && isCurrentReport(owner)) add(key, side);
+      if (ticket === navigation && isCurrentReport(owner) && !inspectingResult()) add(key, side);
     } catch (error) {
       if (ticket === navigation && isCurrentReport(owner) && error?.name !== "AbortError") reportFailure(error, "show-path.add", owner);
     }

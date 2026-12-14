@@ -83,6 +83,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
   const actions = Object.create(null);
   const debugEditing = createDebugEditing(() => getElements().canvas?.ownerDocument?.location?.search || "");
   let structure, pathCommand, snapshotCommands;
+  const readAnalysisTarget = () => structure?.target() ?? null;
   const readSource = side => readNetlistViewSource(state, side);
   const searchIndexes = new WeakMap();
   const sideSearchIndex = side => {
@@ -246,6 +247,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     structure?.refresh(mount);
   }
   const wire = (owner, factory, ports) => factory({
+    ...(["focus-navigation", "focused-roots", "view-controls", "cell-config"].includes(owner) ? { readAnalysisTarget } : {}),
     ...(["module-navigation", "search-navigation", "selection-navigation", "focus-navigation", "history", "view-controls", "focused-roots", "presentation", "golden"].includes(owner) ? { activity } : {}),
     ...(["canvas", "compare-canvas", "inspector", "golden"].includes(owner) ? { debugEditing } : {}),
     state: createLegacyPort(() => state, ports.state, {
@@ -466,6 +468,8 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     if (panel && detail) {
       const mountFor = (id) => id === "single" ? elementTarget.mount : id === "left" ? elementTarget.leftMount : elementTarget.rightMount;
       structure = createNetlistStructureBridge({ activity, panel, detail, jobs: services.workspaceJobs,
+        readObjectSide: () => state.compare.active ? state.compare.selectedSide : "single",
+        onTargetChange() { actions.updateViewControls(); services.refreshWorkbenchContext(); },
         feature: services.netlistFeature, logProcess: services.logProcess, inCompare: () => state.compare.active,
         readContext(id) {
           const single = id === "single", sessionId = single ? "single:primary" : "compare:" + id;
@@ -475,7 +479,8 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
           const source = readSource(single ? null : id);
           return { document: source.document, sessionId, unitId, sessionReady: Boolean(session && session.documentId === source.document?.documentId && session.unitId === unitId),
             selectedNode: () => single ? state.selectedNodeId : objectRefToNodeId(session.selectedObjectRef, graph),
-            unitKey: JSON.stringify([unitId, single ? state.occurrenceContext?.occurrencePath : null]),
+            occurrencePath: source.scope.occurrencePath,
+            unitKey: JSON.stringify([unitId, source.scope.rootModuleName, source.scope.occurrencePath]),
             graph, fullGraph: single ? state.fullGraph : state.compare.fullGraphs[id], mount: mountFor(id) };
         },
         locate(id, bounds) {
@@ -551,6 +556,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       operation:job.name, code:"timing.inspect-cell",requestId:job.id,documentId:view.documentId,side:view.side,...details})
   });
   actions.createRemoteNavigation = extra => createNavigationPort({ state, getElements, actions, netRouting, renderCompletion, debugEditing,
+    readAnalysisTarget,
     readSelection:side => services.compareViewSessions.readState(side).selectedObjectRef, ...extra });
   snapshotCommands = createProviderSnapshotCommands({ state, getElements, services, actions, presentation, activity, compute, workspace: {
     createState: createCompareState, prepare: prepareCompareWorkspace, buildSide: buildCompareSideWorkspace, assemble: assembleCompareWorkspace,
