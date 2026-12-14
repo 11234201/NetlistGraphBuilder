@@ -21,7 +21,7 @@ async function worker({ spec, names, providerId, plain, timeline = false }) {
   const instrumentation = plain ? null : await import("./anchor_1m_probe.mjs");
   const probe = instrumentation?.installMillionProbe(data => {
     if (active) reportPhase(data);
-  }, { timeline });
+  }, { timeline, projection: timeline && spec.kind === "full" });
   const { getProductLayoutProvider } = await import("./layout_product_graph.mjs");
   const { prepareInput, runProduct, verifyProduct } = await import("./anchor_1m_graph.mjs");
   const { parseVerilog } = await import("../src/parser/verilogParser.js");

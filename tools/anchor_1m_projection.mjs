@@ -1,0 +1,88 @@
+// Applied only by the diagnostic worker's load hook. Never retain a graph,
+// rescan input, or extend an index lifetime to measure it in a later phase.
+export function instrumentProjection(url, source) {
+  if (!String(url).replaceAll("\\", "/").endsWith("/domains/netlist/netlist_bus_projection.js")) return source;
+  source = source.replaceAll("\r\n", "\n");
+  function replace(anchor, code) {
+    const index = source.indexOf(anchor);
+    if (index < 0 || index !== source.lastIndexOf(anchor)) {
+      const error = new Error("Missing or ambiguous 1M projection probe at " + anchor);
+      error.code = "ANCHOR_1M_PROJECTION_ANCHOR";
+      throw error;
+    }
+    source = source.replace(anchor, () => code);
+  }
+  const emit = (step, counts) => `globalThis.__anchor1mProjection("${step}", {${counts}})`;
+  const before = (anchor, step, counts) => replace(anchor, `${emit(step, counts)};\n  ${anchor}`);
+
+  // Sample the completed prefix before visiting the next item. This also
+  // covers early continues (scalar edges, whole terminals, empty clusters).
+  function track(loop, step, counts, suffix = "") {
+    const visited = "__" + step, next = visited + "Next";
+    replace(loop + suffix, `let ${visited} = 0, ${next} = 65536;
+  ${loop}
+    if (${visited} === ${next}) {
+      ${emit(step + "Progress", "completed: " + visited + ", " + counts)};
+      ${next} += Math.floor(${next} / 4);
+    }
+    ${visited}++;${suffix}`);
+  }
+
+  const skip = "(endpoint.connectionIndex > 0 || endpoint.compactConnection)))) return graph;";
+  replace(skip, skip.replace("return graph;", `return (${emit("identity", "")}, graph);`));
+  before("const { bundled, displayNodeIds } = projectPrimaryBusPorts(graph.nodes);", "eligible", "");
+  before("const nodes = [], nodesByDisplayId = new Map();", "primaryPorts",
+    "bundled: bundled.size, displayNodes: displayNodeIds.size");
+  track("for (const node of graph.nodes) {", "lanes", "lanes: lanePositions.size");
+  before("for (const source of graph.nodes) {", "lanes", "completed: __lanes, lanes: lanePositions.size");
+  track("for (const source of graph.nodes) {", "terminals", "nodes: nodes.length, aliases: terminalAliases.size");
+  before("const buckets = new Map(), scalars = [];", "terminals",
+    "completed: __terminals, nodes: nodes.length, aliases: terminalAliases.size");
+  track("for (const edge of graph.edges) {", "buckets", "buckets: buckets.size, scalars: scalars.length",
+    "\n    const source = bundled.get(edge.source)");
+  before("let edges = [...scalars];", "buckets", "completed: __buckets, buckets: buckets.size, scalars: scalars.length");
+  track("for (const bucket of buckets.values()) {", "runs", "edges: edges.length, mergedRuns: mergedRuns.size");
+  before("const overlapProjection = expandOverlappingSourceIntervals(", "runs",
+    "completed: __runs, edges: edges.length, mergedRuns: mergedRuns.size");
+
+  before("const terminalEdges = new Map();", "overlapWidths", "nodes: widths.size");
+  track("for (const edge of edges) {", "sourceGroups", "groups: terminalEdges.size",
+    "\n    const key = terminalKey(edge.source, edge.sourcePin);");
+  before("const directCarrierEdges = new Set();", "sourceGroups",
+    "completed: __sourceGroups, groups: terminalEdges.size");
+  track("for (const [key, list] of terminalEdges) {", "carriers", "edges: directCarrierEdges.size");
+  before("const bySource = new Map();", "carriers", "completed: __carriers, edges: directCarrierEdges.size");
+  track("for (const edge of edges) {", "intervals", "groups: bySource.size",
+    "\n    const width = edge.busWidth || 1, start = edge.sourceSequencePosition;");
+  before("const replacements = new Map();", "intervals", "completed: __intervals, groups: bySource.size");
+  track("for (const [, intervals] of [...bySource].sort(([a], [b]) => compare(a, b))) {", "clusters",
+    "replacements: replacements.size, remainingBits");
+  before("return { edges: edges.flatMap(edge => replacements.get(edge) || [edge]), diagnostics, remainingBits };",
+    "clusters", "completed: __clusters, replacements: replacements.size, remainingBits, omittedOverlapClusters, unresolvedOverlapClusters");
+  before("const adapterDiagnostics = addTerminalAdapters(", "overlap", "edges: edges.length");
+
+  track("for (const [id, node] of nodesByDisplayId) {", "adapterWidths", "nodes: widths.size");
+  before("const terminalWidth = (nodeId, pin) => widths.get(nodeId)", "adapterWidths",
+    "completed: __adapterWidths, nodes: widths.size");
+  track("for (const edge of edges) {", "adapterGroups", "inputs: byInput.size, outputs: byOutput.size",
+    '\n    collect(byOutput, edge, "source", "sourcePin");');
+  const splits = "for (const [key, list] of [...byOutput].sort(([a], [b]) => compare(a, b))) {";
+  const joins = "for (const [key, list] of [...byInput].sort(([a], [b]) => compare(a, b))) {";
+  before(splits, "adapterGroups", "completed: __adapterGroups, inputs: byInput.size, outputs: byOutput.size");
+  track(splits, "splits", "nodes: nodes.length, edges: edges.length");
+  before(joins, "splits", "completed: __splits, nodes: nodes.length, edges: edges.length, remainingSplitBits");
+  track(joins, "joins", "nodes: nodes.length, edges: edges.length");
+  before("const diagnostics = [];\n  if (omittedSplitAdapters)", "joins",
+    "completed: __joins, nodes: nodes.length, edges: edges.length, omittedSplitAdapters, unverifiedSplits");
+
+  track("for (const edge of edges) {", "displayIndex", "logicalEdges: displayEdgeIds.size",
+    "\n    for (const id of edge.logicalEdgeIds || [edge.id]) {");
+  before("return {\n    ...graph, nodes, edges,", "displayIndex",
+    "completed: __displayIndex, logicalEdges: displayEdgeIds.size, diagnostics: projectionDiagnostics.length");
+  // Separate the two potentially large conversions. The worker emits the
+  // final projection leave event only after the second conversion succeeds.
+  const firstTable = "displayNodeIds: Object.fromEntries(displayNodeIds),\n      ";
+  replace(firstTable + "displayEdgeIds: Object.fromEntries(displayEdgeIds)",
+    firstTable + `displayEdgeIds: (${emit("nodeTable", "")}, Object.fromEntries(displayEdgeIds))`);
+  return source;
+}

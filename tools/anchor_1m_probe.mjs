@@ -4,6 +4,7 @@ import { getHeapSpaceStatistics } from "node:v8";
 import * as probe from "./anchor_layout_probe.mjs";
 import { createDetails, instrumentDetails } from "./anchor_1m_details.mjs";
 import { markMerge, sharedMerge } from "./anchor_1m_merge.mjs";
+import { instrumentProjection } from "./anchor_1m_projection.mjs";
 
 const hash = () => createHash("sha256");
 const extra = new Set(["componentInputs", "componentView", "connectedComponents", "splitImplicitEndpoints", "materializeMeasuredGraph",
@@ -23,7 +24,7 @@ export function memorySample(timeline = false) {
   return sample;
 }
 
-export function installMillionProbe(emit, { timeline = false } = {}) {
+export function installMillionProbe(emit, { timeline = false, projection = false } = {}) {
   // The worker owns argv[2]. Only read the dedicated diagnostic arguments.
   const { pivotAt, stopAfterPivots } = process.argv[3] === "--anchor-1m-pivots" ? JSON.parse(process.argv[4]) : {};
   const details = globalThis.__anchor1mDetails = createDetails(progress => {
@@ -112,8 +113,14 @@ export function installMillionProbe(emit, { timeline = false } = {}) {
     }
   };
 
+  if (projection) {
+    globalThis.__anchor1mProjection = (step, counts) => {
+      phase("sample", "projectNetlistBuses", { progress: { step, ...counts } });
+    };
+  }
   function instrument(url, raw) {
-    let source = instrumentDetails(url, raw.replaceAll("\r\n", "\n"));
+    const normalized = raw.replaceAll("\r\n", "\n");
+    let source = instrumentDetails(url, projection ? instrumentProjection(url, normalized) : normalized);
     if (url.endsWith("/p1_orientation.js")) {
       const insert = (anchor, statement) => {
         if (source.split(anchor).length !== 2) throw new Error("Missing P1 probe at " + anchor);

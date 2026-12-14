@@ -74,6 +74,33 @@ test("1M diagnostic timeline preserves output and measures per-case phase read a
     assert.ok(!plain.data.some(row => row.event === "memory"));
   });
 
+test("1M projection checkpoints only instrument full timelines and preserve the vector result",
+  { skip: process.platform !== "linux" }, async t => {
+    const input = fixture(t, readFileSync("tests/fixtures/multibit/01_vector_mux.v", "utf8"));
+    const projection = rows => rows.filter(row => row.phase === "projectNetlistBuses");
+    const trace = async tag => {
+      const output = join(input.root, tag);
+      const summary = await profile({ manifest: input.manifest, key: "small", output, timeline: true });
+      assert.equal(summary.passed, 1, JSON.stringify(summary));
+      return readFileSync(output, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    };
+    const all = await trace("full");
+    const measured = projection(all);
+    assert.equal(measured[0].state, "enter");
+    assert.equal(measured.at(-1).state, "leave");
+    assert.equal(measured[1].progress.step, "eligible");
+    assert.equal(measured.at(-2).progress.step, "nodeTable");
+    const sha = all.find(row => row.event === "result").sha;
+    for (const plain of [false, true]) {
+      const other = await replayCase(input, "standard-" + plain, plain);
+      assert.deepEqual(projection(other.data).map(row => row.state), plain ? [] : ["enter", "leave"]);
+      assert.equal(other.result.sha, sha);
+    }
+    Object.assign(input.spec, { kind: "modules", caseTimeoutMs: 10000 });
+    input.save();
+    assert.deepEqual(projection(await trace("module")).map(row => row.state), ["enter", "leave"]);
+  });
+
 test("1M CLI preserves the first timeline sink failure when publishing the exit also fails",
   { skip: process.platform !== "linux" }, t => {
     const { manifest, root } = fixture(t);
