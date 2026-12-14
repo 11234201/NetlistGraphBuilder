@@ -41,10 +41,29 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   await (await chooserPromise).setFiles(file("demo.lib", liberty));
   await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("Loaded Liberty demo.lib"));
   assert.equal(await menu.evaluate((element) => element.open), true);
-  await page.locator('#schematicMount [data-node-id="cell:u"] .node-shape').first().click();
+  // The panel covers the cell at the default viewport. Dismiss it with an outside click.
+  await page.locator("#inspectorPanel > .panel-title h2").click();
+  await page.locator("#libertyPanel").waitFor({ state: "hidden" });
   assert.equal(await settings.evaluate((element) => element.open), false);
-  assert.match(await page.locator("#selectionDetails").innerText(), /library/);
-  assert.match(await page.locator("#selectionDetails").innerText(), /demo.lib/);
+  await page.locator('#schematicMount [data-node-id="cell:u"] .node-shape').first().click();
+  const selection = page.locator("#selectionDetails");
+  const summary = selection.locator(".inspector-object-summary");
+  assert.match(await summary.innerText(), /Inference\s*library/);
+  assert.match(await summary.innerText(), /Library\s*demo\s*Library file\s*demo\.lib/);
+  await page.locator('[data-inspector-tab="attributes"]').click();
+  const attributes = selection.locator("[data-object-attributes]");
+  const evidence = attributes.locator("[data-inspector-inference-details]");
+  assert.equal(await evidence.evaluate(element => element.open), false);
+  assert.match(await attributes.innerText(), /Library logic\s*recognized/);
+  assert.doesNotMatch(await attributes.innerText(), /Function RESULT/);
+  await evidence.locator("summary").click();
+  await evidence.locator("dl").waitFor();
+  assert.deepEqual(await evidence.locator("dt:visible").allInnerTexts(), ["Function RESULT"]);
+  assert.deepEqual(await evidence.locator("dd:visible").allInnerTexts(), ["!(X Y)"]);
+  const fields = await selection.locator("dt:visible").allInnerTexts();
+  for (const field of ["Inference", "Library", "Library file", "Library logic", "Function RESULT"]) {
+    assert.equal(fields.filter(label => label === field).length, 1, field);
+  }
   await openLibrary();
   await page.locator("#libertyInput").setInputFiles(file("broken.lib", "library("));
   await page.waitForFunction(() => document.querySelector("#statusBar").textContent.includes("failed"));

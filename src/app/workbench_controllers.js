@@ -386,7 +386,14 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       analyzeCompare: (...args) => snapshotCommands.analyzeCurrent(...args),
       onCompareCommitted: () => snapshotCommands.refresh(), onExit: () => snapshotCommands.close(),
       readWorkspaceIdentity: providerId => createCompareWorkspaceIdentity(state, services.readCellLibrary?.(), providerId) } : {}),
-    ...(owner === "cell-config" ? { present: (action) => routeAction("presentCellConfig", action, []) } : {})
+    ...(owner === "cell-config" ? {
+      present: (action) => routeAction("presentCellConfig", action, []),
+      readCompareSource: readSource,
+      readCompareSelection() {
+        const { selectedSide: side, selectedName: name, selectedKind: kind, fullGraphs, graphs } = state.compare;
+        return side && { side, kind, name, graph: fullGraphs[side] || graphs[side] };
+      }
+    } : {})
   });
   const controllers = [
     ["input", createInputController, inputPorts], ["sidebar", createSidebarController, sidebarPorts],

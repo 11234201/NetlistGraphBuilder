@@ -116,8 +116,9 @@ export function createInspectorController({ state, elements, services, netRoutin
       renderCompareSelection(selectedSide, node);
       return;
     }
+    services.updateCellDefinitionControls(null);
     elements.details.className = "details-block";
-    elements.details.innerHTML = renderObjectDetails({ kind, summary: [["Kind", kind], ["Present", "highlighted on both sides where available"]], connections: [] },
+    elements.details.innerHTML = renderObjectDetails({ kind, attributeState: "not-queried", summary: [["Kind", kind], ["Present", "highlighted on both sides where available"]], connections: [] },
       inspectionOptions({ kind, id: name, label: name }, selectedSide));
   }
 
@@ -143,21 +144,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function renderCompareSelection(side, node) {
-    if (providerInspection.renderNode(node, side)) return;
-    if (renderPathNode(node, side)) return;
-    const adjustable = findPositionedInspectionNode(readDisplayGraph(side), node);
-    node = portInspection.resolveSource(side, node);
-    if (portInspection.renderGroup(side, node)) return;
-    inspectAnalysis?.(side, node?.id);
-    elements.details.className = "details-block";
-    const timingKey = getTimingKey(node);
-    const choices = getTimingBadgeChoices(node, state.compare.timingBadgeChoices[side], timingKey);
-    const inspection = inspectSelectedNode(node, side);
-    if (!inspection) return;
-    const missing = missingCellTimingDetails(node, state.compare.graphs[side]?.timingSummary);
-    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node, side))}${renderTimingPanel(node, choices, missing)}${renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable))}`;
-    bindObjectDetailsPanel(elements.details, inspection);
-    bindCompareSelectionControls(side, node, missing, adjustable);
+    renderSelection(node, side);
   }
 
   function bindCompareSelectionControls(side, node, missing, adjustable) {
@@ -218,13 +205,13 @@ export function createInspectorController({ state, elements, services, netRoutin
     services.applyCompareTransforms();
   }
 
-  function renderSelection(node) {
-    if (providerInspection.renderNode(node, null)) return;
-    if (renderPathNode(node, null)) return;
-    const adjustable = findPositionedInspectionNode(readDisplayGraph(null), node);
-    if (node) node = portInspection.resolveSource(null, node);
-    if (node && portInspection.renderGroup(null, node)) return;
-    inspectAnalysis?.(null, node?.id);
+  function renderSelection(node, side = null) {
+    if (providerInspection.renderNode(node, side) || renderPathNode(node, side)) return;
+    const displayed = readDisplayGraph(side);
+    const adjustable = findPositionedInspectionNode(displayed, node);
+    if (node) node = portInspection.resolveSource(side, node);
+    if (node && portInspection.renderGroup(side, node)) return;
+    inspectAnalysis?.(side, node?.id);
     if (!node) {
       services.updateCellDefinitionControls(null);
       elements.details.className = "details-empty";
@@ -232,17 +219,19 @@ export function createInspectorController({ state, elements, services, netRoutin
       return;
     }
 
-    services.updateCellDefinitionControls(node.operatorInfo?.origin === "expression" ? null : node);
-
-    elements.details.className = "details-block";
-    const timingKey = getTimingKey(node);
-    const timingChoices = getTimingBadgeChoices(node, state.timingBadgeChoices, timingKey);
-    const inspection = inspectSelectedNode(node);
+    const inspection = inspectSelectedNode(node, side);
     if (!inspection) return;
-    const missing = missingCellTimingDetails(node, state.graph?.timingSummary);
-    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node))}${renderTimingPanel(node, timingChoices, missing)}${renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable))}`;
+    services.updateCellDefinitionControls(node);
+    const choices = side ? state.compare.timingBadgeChoices[side] : state.timingBadgeChoices;
+    const timingChoices = getTimingBadgeChoices(node, choices, getTimingKey(node));
+    const missing = missingCellTimingDetails(node, displayed?.timingSummary);
+    elements.details.className = "details-block";
+    elements.details.innerHTML = renderObjectDetails(inspection, inspectionOptions(node, side)) +
+      renderTimingPanel(node, timingChoices, missing) +
+      renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable));
     bindObjectDetailsPanel(elements.details, inspection);
-    bindSelectionControls(node, missing, adjustable);
+    if (side) bindCompareSelectionControls(side, node, missing, adjustable);
+    else bindSelectionControls(node, missing, adjustable);
   }
 
   function renderPathNode(node, side) {
@@ -252,8 +241,8 @@ export function createInspectorController({ state, elements, services, netRoutin
     inspectAnalysis?.(side, null);
     const path = [node.hierarchyRootModuleName, ...(ref.occurrencePath || [])].join("/");
     elements.details.className = "details-block";
-    elements.details.innerHTML = renderObjectDetails({ kind: ref.kind, summary: [
-      ["Type", node.title], ["Module", ref.unitId], ["Occurrence", path]
+    elements.details.innerHTML = renderObjectDetails({ kind: ref.kind, attributeState: "not-queried", summary: [
+      ["Type", node.title], ["Module", ref.unitId]
     ], connections: [] }, { label: node.label, canonicalName: ref.localId, scope: path }) +
       (node.kind === "cell" ? '<button type="button" data-inspector-action="open-in-module">Open in module</button>' : "");
     elements.details.querySelector('[data-inspector-action="open-in-module"]')

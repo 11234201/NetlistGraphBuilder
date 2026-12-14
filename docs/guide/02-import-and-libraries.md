@@ -141,8 +141,8 @@ endmodule
 
 ### 语义推断优先级与诊断
 
-- 选中单元后，`Inspector → Attributes` 显示库名、源文件名及原始布尔 `function`；取自库声明的引脚方向来源标记为 `library`。
-- 库精确命中时，`Definition & inference` 还显示 `Library logic` 和各输出的 `Function <pin>`。Connections 展示解析后的引脚方向；不展示面积、电容、功耗或延时表。
+- 选中单元后，Inspector 顶部摘要显示库名、源文件名和推断来源。取自库声明的引脚方向来源标记为 `library`。
+- 在 `Attributes → Definition & inference` 核对 `Library logic`，展开 `Inference details` 可读到每个输出的 `Function <pin>` 原文。Connections 展示解析后的引脚方向，不展示面积、电容、功耗或延时表。
 - 存在真实 `module` 定义的层次化子模块始终遵循其模块端口声明；对于原语（leaf）单元引脚，方向优先级从高到低依次为：
   **Debug 编辑或旧存档恢复的单实例 `Adjust` 覆盖 > `Cell Config`（含显式 `unknown`）> Liberty 库声明 > 内置识别**。未加载 Liberty 时，先匹配已验证的精确类型和引脚目录，再使用旧命名规则。
 - 缺失 `cell` / `pin` 或人工配置与库声明冲突时，底部 `Diagnostics` 会明确提示；电源/地引脚（`pg_pin`）与内部引脚不作为信号连线绘制。
@@ -189,7 +189,7 @@ ngb> job wait <request-id> --timeout 1200000
 
 ## 2.6 Cell Config（自定义单元类型配置）
 
-默认布局下，不加载 `.lib` 也能识别内置目录覆盖的 Nangate45、IHP SG13G2、SKY130、ASAP7、GF180 和 GSC 类型。门外形由 `Settings → Display → Gate symbols` 控制，新工作区默认是 `Conventional`；旧会话未保存该设置时仍恢复为 `Rectangles`。AND、NAND、OR、NOR、XOR、XNOR、BUF 和 INV 使用标准符号，已确认的普通 MUX 使用梯形并将选择端移到顶部。复杂组合和多输出单元保留矩形外形。Show Path 按当前层级实例的有效输入→输出追踪，寄存器、黑盒和子模块也参与贯穿，每个实例计一级。寄存器、锁存器、时钟门、三态与物理单元显示明确类别。选中单元后，在 `Attributes → Definition & inference` 查看 `builtin` 来源、类别和输出依赖。
+默认布局下，不加载 `.lib` 也能识别内置目录覆盖的 Nangate45、IHP SG13G2、SKY130、ASAP7、GF180 和 GSC 类型。门外形由 `Settings → Display → Gate symbols` 控制，新工作区默认是 `Conventional`；旧会话未保存该设置时仍恢复为 `Rectangles`。AND、NAND、OR、NOR、XOR、XNOR、BUF 和 INV 使用标准符号，已确认的普通 MUX 使用梯形并将选择端移到顶部。复杂组合和多输出单元保留矩形外形。Show Path 按当前层级实例的有效输入→输出追踪，寄存器、黑盒和子模块也参与贯穿，每个实例计一级。寄存器、锁存器、时钟门、三态与物理单元显示明确类别。选中单元后，在摘要查看 `builtin` 来源与类别，在 `Attributes → Definition & inference` 展开输出依赖。
 
 相似名称、额外或不符的引脚不会自动套用目录定义，但功能未知本身不会阻断 Show Path。方向歧义、多驱动或实际缺失的连接会在受影响查询中标为 partial 并给出原因。可用实际 Liberty 或 Cell Config 指定类别和引脚方向。
 

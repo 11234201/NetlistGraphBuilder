@@ -1,5 +1,5 @@
 import { escapeAttr, escapeHtml, renderDefinitionRows } from "./html.js";
-import { renderObjectAttributesSection } from "./attributesPanel.js";
+import { describeAttributeContent, renderAttributeBlock } from "./attributesPanel.js";
 
 export const INSPECTION_ROW_PAGE_SIZE = 100;
 export const INSPECTION_TARGET_PAGE_SIZE = 20;
@@ -22,7 +22,7 @@ export function renderObjectDetails(inspection, options = {}) {
   const label = options.label || inspection.summary.find(([key]) => key === "Label" || key === "Name")?.[1] || "Selected object";
   const canonicalName = options.canonicalName || label;
   const connections = inspection.connectionSummaries ?? inspection.connections;
-  const summary = inspection.summary.filter(([key]) => !["Label", "Name"].includes(key)).map(([key, value]) => {
+  const summary = (inspection.displaySummary ?? inspection.summary).filter(([key]) => !["Label", "Name"].includes(key)).map(([key, value]) => {
     if (key === "Width" && inspection.signal) return [key, bitCount(inspection.signal.width)];
     if (inspection.kind !== "net" || (key !== "Driver" && key !== "Loads")) return [key, value];
     const role = key === "Driver" ? "driver" : "load";
@@ -30,10 +30,15 @@ export function renderObjectDetails(inspection, options = {}) {
     return [key, `${count} connection(s); see Connections`];
   });
   const pinSignals = renderPinSignals(inspection.pinSignals, options.pages);
-  const signalDetails = inspection.signal ? `<section class="connection-section" data-inspector-signals>
-    <h3>Signal</h3><dl class="stats-list">${renderDefinitionRows([
-      ["Name", inspection.signal.name], ["Width", bitCount(inspection.signal.width)]
-    ])}</dl></section>` : pinSignals;
+  const { blocks } = describeAttributeContent(inspection);
+  const attributes = blocks.map(block => {
+    if (block.kind === "pins") return pinSignals;
+    if (block.kind === "signal") return `<section class="connection-section" data-inspector-signals>
+      <h3>Signal</h3><dl class="stats-list">${renderDefinitionRows([
+        ["Name", inspection.signal.name], ["Width", bitCount(inspection.signal.width)]
+      ])}</dl></section>`;
+    return renderAttributeBlock(block);
+  }).join("");
   const traversalSection = renderAnalysisSection(inspection.traversal, options.pages);
   const connectionContent = options.connectionContent ?? `${options.connectionTools || ""}${renderBusMapping(inspection.busMapping, options.pages)}
     ${renderConnections(connections, options.pages)}${renderHierarchyConnections(inspection.hierarchyConnections, options.pages)}
@@ -46,7 +51,7 @@ export function renderObjectDetails(inspection, options = {}) {
     <dl class="stats-list inspector-object-summary">${renderDefinitionRows(summary)}</dl>
     <span class="inspector-copy-status" data-inspector-copy-status role="status"></span>
   </header><section data-inspector-section="connections" data-object-connections aria-label="Connections">
-    ${pinSignals}${connectionContent}</section>${renderObjectAttributesSection(inspection, signalDetails)}${traversalSection}`;
+    ${pinSignals}${connectionContent}</section>${attributes ? `<section data-inspector-section="attributes" data-object-attributes aria-label="Attributes">${attributes}</section>` : ""}${traversalSection}`;
 }
 
 function bitCount(width) {

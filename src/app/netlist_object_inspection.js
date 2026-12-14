@@ -151,7 +151,7 @@ function renderOverviewConnection(details, fullGraph, displayed, edge, side, rea
   const glueList = !glue ? "" : `<div class="connection-section"><h3>Glue cell samples</h3>
     <ul>${glueCellSampleIds.map(id => `<li><code>${escapeHtml(samples.get(id) || id)}</code></li>`).join("")}</ul>
     ${onFocusGlue && glueCellSampleIds.length ? '<button type="button" class="mini-button" data-focus-hierarchy-glue>Focus glue logic</button>' : ""}</div>`;
-  const inspection = { kind: "net", summary, connections: [] };
+  const inspection = { kind: "net", attributeState: "not-queried", summary, connections: [] };
   details.className = "details-block";
   details.innerHTML = renderObjectDetails(inspection, {
     ...readOptions({ kind: "net", id: edge.net, label: edge.label }, side),
@@ -187,6 +187,7 @@ function inspectNetlistAdapterTrunk(graph, fullGraph, trunk, attributes, onFailu
           const drivers = (logical.connectionSummaries ?? logical.connections).filter(row => row.pin === "driver" &&
             row.peerTargets.some(target => expressions.has(target.id)));
           inspection = { ...inspection, definitionRows: logical.definitionRows, definitionPresentation: logical.definitionPresentation,
+            definitionDisplay: logical.definitionDisplay,
             connections: [...inspection.connections, ...drivers] };
         }
       }
@@ -239,7 +240,7 @@ export function createNetlistPortInspection({ readSelection, readGraph, readHier
       const identity = { kind: "port", id: selected.localId, label,
         ref: { name: selected.localId, occurrencePath: selected.occurrencePath } };
       inspectAnalysis?.(side, null);
-      if (!side) updateCellDefinitionControls(null);
+      updateCellDefinitionControls(null);
       const details = readDetails();
       details.className = "details-block";
       details.innerHTML = renderObjectDetails(inspection, readOptions(identity, side));

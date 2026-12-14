@@ -94,7 +94,7 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
 
 function scopeInspection(inspection, scope) {
   const target = value => value ? { ...scope, ...value } : value;
-  return { ...inspection, summary: [...inspection.summary, ["Module", scope.moduleName], ["Occurrence", [scope.rootModuleName, ...scope.occurrencePath].join("/")]],
+  return { ...inspection,
     connections: (inspection.connections || []).map(row => ({ ...row, netTarget: target(row.netTarget), peerTargets: row.peerTargets?.map(target) })),
     hierarchyConnections: (inspection.hierarchyConnections || []).map(row => ({ ...row, target: target(row.target) })),
     traversal: (inspection.traversal || []).map(row => ({ ...row, immediateTargets: row.immediateTargets?.map(target) })) };

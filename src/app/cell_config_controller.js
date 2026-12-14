@@ -3,35 +3,91 @@ import {
   readCellDefinitionEditor
 } from "../ui/cellDefinitionPanel.js";
 import { collectCellTypeSummary, createCellDefinitionDraft, prepareCellDefinitionSave } from "../domains/netlist/cell_definition_query.js";
+import { findCompareNode, getCompareNodeName } from "../domains/netlist/compare_objects.js";
+import { isExpressionNode } from "../domains/netlist/expression_objects.js";
 import { canonicalCellType, serializeCellConfig } from "../infer/cellConfig.js";
 import { resolveCellConfigRefreshView } from "./graphWorkspace.js";
 import { errorMessage } from "../foundation/log_details.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
+function editablePrimitive(node) {
+  return node?.kind === "cell" && Boolean(node.ref?.type) && !node.referencedModuleName && !isExpressionNode(node) &&
+    !node.objectRef && !node.providerObjectRef && !node.ref.providerObjectRef;
+}
+
+function sameEditTarget(a, b) {
+  return a.side === b.side && a.moduleName === b.moduleName && a.nodeId === b.nodeId && a.cellType === b.cellType;
+}
+
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createCellConfigController({ state, elements, services, readAnalysisTarget = () => null, present = (action) => action() }) {
+export function createCellConfigController({ state, elements, services, readAnalysisTarget = () => null,
+  readCompareSelection = () => null, readCompareSource, present = (action) => action() }) {
   let activeCellDefinition = null;
   let activeDraft = null;
+  let inspectedCell, failedSelection;
   const createDraft = (summary, saved = null) => createCellDefinitionDraft(summary, saved, { operatorProfiles: state.cellConfig?.operatorProfiles });
+
+  // An omitted argument requests a fresh lookup. Explicit null clears the
+  // Inspector target even if a previous graph selection is still retained.
+  function readEditTarget(node) {
+    if (node === null) {
+      failedSelection = null;
+      return null;
+    }
+    const compare = state.compare?.active;
+    let side = null, name, moduleName, sessionId = compare ? undefined : "single:primary";
+    try {
+      const selection = compare ? readCompareSelection() : null;
+      if (compare && (!selection?.side || selection.kind !== "cell")) return null;
+      side = selection?.side ?? null;
+      if (side) sessionId = `compare:${side}`;
+      name = compare ? selection.name : state.selectedNodeId;
+      const graph = compare ? selection.graph : state.fullGraph || state.graph;
+      if (!name || !graph) return null;
+      moduleName = graph.moduleName || (compare ? undefined : state.currentModule?.name);
+      if (node === undefined) node = compare ? findCompareNode(graph, "cell", name) : graph.nodes.find(item => item.id === name);
+      if (!editablePrimitive(node) || (node.id !== name && (!side || getCompareNodeName(node) !== name))) return null;
+      if (side && readCompareSource(side).pinned) return null;
+      failedSelection = null;
+      return { side, moduleName, nodeId: node.id, cellType: node.ref.type, sessionId };
+    } catch (error) {
+      if (error?.name === "AbortError" || error?.code === "CANCELLED") return null;
+      const key = JSON.stringify([sessionId, moduleName, name]);
+      if (failedSelection !== key) {
+        failedSelection = key;
+        reportFailure(error, "navigation", "Could not check the Cell Config selection", {
+          operation: "cell-config.selection", side, moduleName, sessionId, selectedName: name
+        });
+      }
+      return null;
+    }
+  }
+
   function openSelectedCellDefinition() {
     if (readAnalysisTarget()) return;
-    const node = state.fullGraph?.nodes.find((item) => item.id === state.selectedNodeId)
-      || state.graph?.nodes.find((item) => item.id === state.selectedNodeId);
-    if (!node || node.kind !== "cell") {
-      services.setStatus("Select a primitive cell first");
+    const target = inspectedCell === null ? null : readEditTarget();
+    if (!target || (inspectedCell && !sameEditTarget(target, inspectedCell))) {
+      inspectedCell = null;
+      if (elements.editCellDefinitionButton) elements.editCellDefinitionButton.disabled = true;
+      if (!failedSelection) services.setStatus("Select a primitive cell first");
       return;
     }
-    if (node.referencedModuleName) {
-      services.setStatus(`${node.label}: real submodule definitions cannot be replaced by Cell Config`);
-      return;
+    try {
+      openEditor(target.cellType);
+    } catch (error) {
+      activeCellDefinition = null;
+      activeDraft = null;
+      if (error?.name === "AbortError" || error?.code === "CANCELLED") return;
+      reportFailure(error, "render", "Could not open the Cell Config editor", {
+        operation: "cell-config.open", ...target
+      });
     }
-    openEditor(node.ref?.type);
   }
 
   function openEditor(cellType) {
     activeCellDefinition = collectCellTypeSummary(state.design, cellType);
-    const saved = state.cellConfig.cells[activeCellDefinition.cellType];
+    const saved = Object.hasOwn(state.cellConfig.cells, cellType) ? state.cellConfig.cells[cellType] : null;
     activeDraft = createDraft(activeCellDefinition, saved);
     if (saved) {
       activeCellDefinition.displayName = saved.displayName || activeCellDefinition.displayName;
@@ -41,7 +97,7 @@ export function createCellConfigController({ state, elements, services, readAnal
       }
     }
     elements.cellDefinitionBody.innerHTML = renderCellDefinitionEditor(activeCellDefinition, activeDraft.definition, activeDraft);
-    elements.deleteCellDefinitionButton.disabled = !state.cellConfig.cells[activeCellDefinition.cellType];
+    elements.deleteCellDefinitionButton.disabled = !saved;
     if (!elements.cellDefinitionDialog.open) elements.cellDefinitionDialog.showModal();
   }
 
@@ -167,9 +223,9 @@ export function createCellConfigController({ state, elements, services, readAnal
     services.setStatus(message);
   }
 
-  function updateCellDefinitionControls(node = null) {
-    const selected = node || state.fullGraph?.nodes.find((item) => item.id === state.selectedNodeId);
-    elements.editCellDefinitionButton.disabled = !selected || selected.kind !== "cell" || Boolean(selected.referencedModuleName);
+  function updateCellDefinitionControls(node) {
+    inspectedCell = readEditTarget(node);
+    elements.editCellDefinitionButton.disabled = !inspectedCell;
     elements.exportCellConfigButton.disabled = Object.keys(state.cellConfig.cells).length === 0;
     elements.resetCellConfigButton.disabled = Object.keys(state.cellConfig.cells).length === 0;
   }

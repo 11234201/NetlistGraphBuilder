@@ -85,8 +85,12 @@ try {
   assert.equal(loaded.cellCount, 2); assert.match(loaded.source, /numeric_128\.lib/);
   await ok("selection", "set", "u");
   await page.locator('[data-inspector-tab="attributes"]').click();
-  const details = await page.locator("#selectionDetails").innerText();
-  assert.match(details, /numeric_128\.lib/); assert.match(details, /!\(X Y\)/);
+  const selection = page.locator("#selectionDetails");
+  assert.match(await selection.locator(".inspector-object-summary").innerText(), /Library file\s*numeric_128\.lib/);
+  const evidence = selection.locator("[data-inspector-inference-details]");
+  await evidence.locator("summary").click();
+  await evidence.locator("dl").waitFor();
+  assert.match(await evidence.innerText(), /!\(X Y\)/);
   report.checks.push("128MiB real CLI/Node/browser import, tail cell, formula and library source");
   await ok("--request-id", "gzip-liberty", "files", "import", compressed);
   assert.match((await ok("liberty", "status")).source, /numeric_128\.lib\.gz/);

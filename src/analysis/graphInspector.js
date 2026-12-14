@@ -3,7 +3,7 @@ import { inspectNetAttributes, inspectNodeAttributes, inspectPortAttributes } fr
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
 import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
-import { inspectOperatorDetails, inspectOperatorOverview } from "./operator_inspection.js";
+import { inspectDefinition, inspectExpressionDefinition } from "./definition_inspection.js";
 import { formatConnectionRange, summarizeSignalConnections } from "./signal_connection_summaries.js";
 import { inspectPinSignals, inspectSelectedRange, inspectWireSignal, portSignal } from "./signal_inspection.js";
 
@@ -31,37 +31,9 @@ export function inspectGraphNode(graph, node, options = {}) {
   const compactLibraryRows = node.libraryInfo
     ? [["Library", `${node.libraryInfo.name} (${node.libraryInfo.sourceName})`]]
     : [];
-  const formalConnections = new Map((node.portDescriptors || []).filter(({ connectionConversion }) => connectionConversion)
-    .map(({ rawPin, connectionConversion }) => [rawPin, connectionConversion]));
-  const connectionRows = [...formalConnections].map(([pin, conversion]) => [`${pin} connection`, conversion.kind === "unresolved"
-    ? `${conversion.direction} width conversion unresolved` : `${conversion.direction} · ${conversion.kind} · ${conversion.fromWidth} → ${conversion.toWidth} bits`]);
-  const definitionRows = [
-    ...(node.inferenceSource ? [["Inference", node.inferenceSource]] : []),
-    ...(node.builtinInfo ? [
-      ["Cell category", node.builtinInfo.category],
-      ["Logic status", node.builtinInfo.status],
-      ["Built-in families", node.builtinInfo.sourceFamilies.join(", ")],
-      ...Object.entries(node.builtinInfo.outputs).map(([pin, inputs]) =>
-        [`Inputs for ${pin}`, inputs.length ? inputs.join(", ") : "constant"])
-    ] : []),
-    ...(node.libraryInfo ? [
-      ["Library", node.libraryInfo.name],
-      ["Library file", node.libraryInfo.sourceName],
-      ["Library logic", node.libraryInfo.logicStatus],
-      ...Object.entries(node.libraryInfo.functions || {}).map(([pin, expression]) => [`Function ${pin}`, expression])
-    ] : []),
-    ...inspectOperatorDetails(node.operatorInfo),
-    ...connectionRows
-  ];
-  const definitionPresentation = {
-    overview: [...inspectOperatorOverview(node.operatorInfo),
-      ...(node.builtinInfo?.status ? [["Logic status", node.builtinInfo.status]] : []),
-      ...(node.libraryInfo?.logicStatus ? [["Library logic", node.libraryInfo.logicStatus]] : []), ...connectionRows],
-    details: node.operatorInfo || node.builtinInfo || node.libraryInfo ? definitionRows : []
-  };
-
   return {
     kind: node.kind,
+    ...(node.operatorInfo?.origin === "expression" ? { isExpression: true } : {}),
     ...(pinSignals?.length ? { pinSignals } : {}),
     ...(signal ? { signal } : {}),
     summary: [
@@ -77,12 +49,37 @@ export function inspectGraphNode(graph, node, options = {}) {
     ...inspectNodeAttributes(node, hierarchyContext, options),
     referencedModuleName,
     referencedModuleDisplayName: node.referencedModuleDisplayName || referencedModuleName,
-    definitionRows,
-    definitionPresentation,
+    ...inspectDefinition(node),
+    displaySummary: nodeDisplaySummary(node, signal),
     connections,
     hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext),
     traversal: inspectTraversal(graph, node, nodeById)
   };
+}
+
+// The remote summary retains its legacy fields. A displayed override is
+// independent of the original cell declaration and the inferred semantics.
+function nodeDisplaySummary(node, signal) {
+  const expression = node.operatorInfo?.origin === "expression";
+  const rows = [["Kind", expression ? "expression" : node.kind]];
+  if (signal) rows.push(["Width", signal.width]);
+  if (node.kind !== "cell") return rows;
+  const gate = node.semanticGateKind ?? node.gateKind;
+  const inference = node.semanticInferenceSource ?? node.inferenceSource;
+  const type = node.ref?.typeDisplayName || node.ref?.type;
+  if (!expression) {
+    if (type || node.subtitle) rows.push(["Cell type", type || node.subtitle]);
+    if (gate) rows.push(["Gate", gate === "blackbox" && node.builtinInfo ? node.builtinInfo.category : gate]);
+  }
+  if (inference) rows.push(["Inference", inference]);
+  if (node.libraryInfo) rows.push(["Library", node.libraryInfo.name], ["Library file", node.libraryInfo.sourceName]);
+  const overrides = [];
+  if (node.hasExplicitTitle) overrides.push(["Title", node.title]);
+  if (type && node.subtitle && node.subtitle !== type) overrides.push(["Subtitle", node.subtitle]);
+  if (gate !== node.gateKind) overrides.push(["Gate", node.gateKind]);
+  if (inference !== node.inferenceSource) overrides.push(["Inference", node.inferenceSource]);
+  if (overrides.length) rows.push(["Display override", overrides.map(([field, value]) => field + " · " + value).join(" / ")]);
+  return rows;
 }
 
 export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
@@ -361,9 +358,7 @@ function inspectExpressionDrivers(nodes) {
       ["Expression details", "Select a driver under Connections to inspect its expression and source."]];
     return { definitionRows: overview, definitionPresentation: { overview, details: [] } };
   }
-  const operators = [...expressions].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([, info]) => info);
-  const definitionRows = operators.flatMap(inspectOperatorDetails);
-  return { definitionRows, definitionPresentation: { overview: operators.flatMap(inspectOperatorOverview), details: definitionRows } };
+  return inspectExpressionDefinition(expressions.values().next().value);
 }
 
 function expressionDriverNodes(matches, nodes) {

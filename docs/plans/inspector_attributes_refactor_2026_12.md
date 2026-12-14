@@ -1,6 +1,6 @@
 # Netlist Inspector 的 Attributes 专项检查与重构计划
 
-2026-12-14 · 第一批已实施。复现基线为 `a63acbc8`，下文行号均指该版本。
+2026-12-14 · 前两批已实施。复现基线为 `a63acbc8`，下文行号均指该版本。
 
 **建议先保证属性属于当前选区，再精简同屏重复，最后减少隐藏内容的渲染量。** 本次复现了选中一根线却看到上一根线的属性、切片带出范围外的注释，以及整组属性值被裁掉。仅按字段名合并会把这些错误隐藏起来，也会丢掉真实的同名记录。
 
@@ -105,12 +105,14 @@ Chrome 1366×768，Inspector 宽 320px。沿用[多位引脚浏览器样例](../
 
 ### 第二批　划分展示职责并消除同屏重复
 
-- [ ] 保留 `inspection.attributes`、`moduleAttributes`、`definitionRows` 及完整的 `definitionPresentation` 证据。在生成推断事实时记录稳定语义标识，同一批事实派生现有完整字段和 UI 所需的增量明细。明确原始类型、语义推断来源和显示覆盖，差异单列为显示覆盖。保持[远程读取](../../src/app/remote_netlist_inspection.js) 65–69 的 `attributes` 与 `properties` 分工、字段和完整度。覆盖值的旧接口兼容单独断言。
-- [ ] 用一个纯展示函数按对象种类与数据可用性决定区块和顺序。显式区分已查有值、已查为空、当前投影未查询、来源不可用、不适用。仅在确实查过且没有其他信息时给一条简短空态。无关区块省略，避免叠加两条空提示。部分结果保留现有内容和可用的 Open in module。
-- [ ] [objectDetailsPanel](../../src/ui/objectDetailsPanel.js) 负责外壳与区块装配，[attributesPanel](../../src/ui/attributesPanel.js) 负责属性与证据呈现。取代 `signalDetails` HTML 参数兼作状态和展示的逻辑。复用 [html.js](../../src/ui/html.js) 转义所有名称、类别、键值、来源和诊断。Single/Compare 使用同一装配函数。沿用现有控制器和窄查询，避免在 main.js 增加业务判断。
-- [ ] 单独修复 Edit cell type… 的可用性和点击校验。显式清空目标时不能回退旧选区。表达式、投影摘要、真实子模块均不能打开类型编辑器。正常 primitive 的 Cell Config 保持可用，Adjust 仍只在 Debug 激活后开放。
+- [x] 保留 `inspection.attributes`、`moduleAttributes`、`definitionRows` 及完整的 `definitionPresentation` 证据。在生成推断事实时记录稳定语义标识，同一批事实派生现有完整字段和 UI 所需的增量明细。明确原始类型、语义推断来源和显示覆盖，差异单列为显示覆盖。保持[远程读取](../../src/app/remote_netlist_inspection.js) 65–69 的 `attributes` 与 `properties` 分工、字段和完整度。覆盖值的旧接口兼容单独断言。
+- [x] 用一个纯展示函数按对象种类与数据可用性决定区块和顺序。显式区分已查有值、已查为空、当前投影未查询、来源不可用、不适用。仅在确实查过且没有其他信息时给一条简短空态。无关区块省略，避免叠加两条空提示。部分结果保留现有内容和可用的 Open in module。
+- [x] [objectDetailsPanel](../../src/ui/objectDetailsPanel.js) 负责外壳与区块装配，[attributesPanel](../../src/ui/attributesPanel.js) 负责属性与证据呈现。取代 `signalDetails` HTML 参数兼作状态和展示的逻辑。复用 [html.js](../../src/ui/html.js) 转义所有名称、类别、键值、来源和诊断。Single/Compare 使用同一装配函数。沿用现有控制器和窄查询，避免在 main.js 增加业务判断。
+- [x] 单独修复 Edit cell type… 的可用性和点击校验。显式清空目标时不能回退旧选区。表达式、投影摘要、真实子模块均不能打开类型编辑器。正常 primitive 的 Cell Config 保持可用，Adjust 仍只在 Debug 激活后开放。
 
 **通过条件**　逐项验证第 2 节，普通 BUF 没有重复推断区，标量表达式不再出现空的实例属性，Library 函数原文和所有独立诊断可达。先保留 [MUL 的 4 行概览与 16 行完整证据](../../tests/unit/multibit_operator_inspector.test.js)。当可见明细改为增量时，将[浏览器原有 16 行断言](../../tests/e2e/multibit_operator_workbench_e2e.mjs)改成同时检查完整模型、展开前后可读证据的并集及重复次数。原始和展示契约分别测试。
+
+**两轮检视**　第一轮修复同一来源在概览与详情中的重复、Compare 编辑查询越过受限状态边界的问题。第二轮核对不同阶段的转换、同文诊断与同名注释，按转换阶段和阶段内序号识别结果引脚的镜像记录。清空端口组的旧编辑目标并补测异常草稿清理与旧档覆盖。保留完整远程证据，浏览器同时核对 MUL 的 4 行概览、16 行完整证据和可见内容。
 
 ### 第三批　处理长内容、翻页与刷新
 

@@ -9,6 +9,11 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const fixture = (name) => readFile(new URL(`../fixtures/multibit/${name}.v`, import.meta.url), "utf8");
 const file = (name, text) => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
 
+function visibleRows(container) {
+  return container.locator("dt:visible + dd:visible").evaluateAll(values => values.map(value =>
+    [value.previousElementSibling.innerText, value.innerText]));
+}
+
 async function clickWire(page, canvas, net) {
   const paths = canvas.locator(`.edge[data-net=${JSON.stringify(net)}] .wire-hit-area`);
   await paths.first().waitFor({ state: "attached" });
@@ -83,8 +88,18 @@ await runBrowserTest(async ({ browser, url }) => {
   await add.locator("xpath=self::*[contains(@class,'is-selected')]").waitFor();
   const label = selection.locator("[data-selection-label]");
   assert.match(await label.textContent(), /w_add/);
-  assert.match(await selection.locator("[data-object-attributes]").textContent(), /Verilog operator rule|explicit cast/i);
-  assert.match(await selection.locator("[data-object-attributes]").textContent(), /self 34-bit.*evaluation 35-bit/);
+  const attributesTab = page.getByRole("tab", { name: "Attributes", exact: true });
+  const connectionsTab = page.getByRole("tab", { name: "Connections", exact: true });
+  const definition = selection.locator(".attributes-section").filter({
+    has: page.getByRole("heading", { name: "Definition & inference", exact: true })
+  });
+  const evidence = definition.locator("[data-inspector-inference-details]");
+  await attributesTab.click();
+  assert.match(await definition.innerText(), /self 34-bit.*evaluation 35-bit/);
+  await evidence.locator("summary").click();
+  await evidence.locator("dl").waitFor();
+  assert.match(await evidence.innerText(), /Verilog operator rule|explicit cast/i);
+  await connectionsTab.click();
 
   const save = page.locator("#exportSvgButton");
   await reveal(save);
@@ -256,9 +271,9 @@ await runBrowserTest(async ({ browser, url }) => {
     .filter(({ command, ref }) => command === "ui disclosure" && ref.startsWith("connection-bits:"));
   assert.equal(bitControls.length, 8);
   assert.ok(bitControls.some(({ ref, open }) => ref === driverControl && !open));
-  await page.getByRole("tab", { name: "Attributes", exact: true }).click();
+  await attributesTab.click();
   await assert.rejects(runPanelCommand("ui disclosure", [driverControl, "open"]), /Unknown or unavailable disclosure/);
-  await page.getByRole("tab", { name: "Connections", exact: true }).click();
+  await connectionsTab.click();
   assert.deepEqual(await runPanelCommand("ui disclosure", [driverControl, "open"]), { ref: driverControl, open: true });
   await driverDisclosure.locator(".connection-bit-mapping-table").waitFor();
   assert.equal(await selection.locator("details[data-connection-bit-details][open]").count(), 1);
@@ -331,7 +346,8 @@ await runBrowserTest(async ({ browser, url }) => {
   await page.locator("#closeProcessLogButton").click();
   await page.evaluate(() => { globalThis.failInspectorConnectionSummary = false; });
 
-  await page.locator("#fileInput").setInputFiles(file("escaped-arithmetic.v", await fixture("10_attr_escape")));
+  const escaped = await fixture("10_attr_escape");
+  await page.locator("#fileInput").setInputFiles(file("escaped-arithmetic.v", escaped));
   await family(canvas, "MUL").waitFor();
   await page.locator("#fitButton").click();
   await clickWire(page, canvas, "a");
@@ -339,22 +355,34 @@ await runBrowserTest(async ({ browser, url }) => {
   assert.deepEqual(await openBitLinks(pin("driver"), 8), Array.from({ length: 8 }, (_, bit) =>
     [`a[${bit}].a[${bit}]`, `input:a_${bit}_`]));
   await family(canvas, "MUL").locator(".node-shape").click();
-  await page.getByRole("tab", { name: "Attributes", exact: true }).click();
-  const definition = selection.locator(".attributes-section").filter({
-    has: page.getByRole("heading", { name: "Definition & inference", exact: true })
-  });
-  assert.deepEqual(await definition.locator(":scope > dl > dt").allTextContents(), ["Expression", "Target", "Type", "Source"]);
-  assert.deepEqual(await definition.locator(":scope > dl > dd").allTextContents(), [
-    "a[0:7] * b[7:0]", String.raw`\w[0] [7:0]`, "8-bit unsigned", "Line 12, column 26"
+  await attributesTab.click();
+  const { definitionRows, definitionPresentation } = await page.evaluate(async source => {
+    const { parseVerilog } = await import("/src/parser/verilogParser.js");
+    const { buildSchematicGraph } = await import("/src/netlist/graph.js");
+    const { inspectGraphNode } = await import("/src/analysis/graphInspector.js");
+    const graph = buildSchematicGraph(parseVerilog(source).modules[0]);
+    const node = graph.nodes.find(item => item.operatorInfo?.family === "MUL");
+    const { definitionRows, definitionPresentation } = inspectGraphNode(graph, node);
+    return { definitionRows, definitionPresentation };
+  }, escaped);
+  assert.deepEqual(definitionPresentation.overview, [
+    ["Expression", "a[0:7] * b[7:0]"], ["Target", String.raw`\w[0] [7:0]`],
+    ["Type", "8-bit unsigned"], ["Source", "Line 12, column 26"]
   ]);
-  const evidence = definition.locator("[data-inspector-inference-details]");
+  assert.equal(definitionRows.length, 16);
+  assert.deepEqual(definitionPresentation.details, definitionRows);
   assert.equal(await evidence.evaluate(element => element.open), false);
   assert.equal(await evidence.locator("dl").isVisible(), false);
+  assert.deepEqual(await visibleRows(definition), definitionPresentation.overview);
   await evidence.getByText("Inference details", { exact: true }).press("Enter");
   assert.equal(await evidence.locator("dl").isVisible(), true);
-  assert.equal(await evidence.locator("dt").count(), 16);
-  assert.match(await evidence.locator("dl").textContent(), /verilog\.integral-expression\.v1/);
-  assert.match(await evidence.locator("dl").textContent(), /Pin Y.*Verilog operator rule/);
+  const expanded = [...await visibleRows(selection.locator(".inspector-object-summary")), ...await visibleRows(definition)];
+  for (const [field, value] of [...definitionPresentation.overview, ...definitionRows]) {
+    assert.deepEqual(expanded.filter(([key]) => key === field), [[field, value]], field);
+  }
+  const details = new Map(await visibleRows(evidence));
+  assert.match(details.get("Profile"), /verilog\.integral-expression\.v1/);
+  assert.match(details.get("Pin Y"), /Verilog operator rule/);
 
   await page.locator("#adjustLayoutButton").click();
   assert.equal(await evidence.evaluate(element => element.open), true, "Adjust refresh keeps the same object's details open");
@@ -367,6 +395,23 @@ await runBrowserTest(async ({ browser, url }) => {
   await evidence.waitFor({ state: "detached" });
   await family(canvas, "MUL").locator(".node-shape").click();
   assert.equal(await evidence.evaluate(element => element.open), false, "a new selection starts with collapsed inference details");
+
+  await page.locator("#fileInput").setInputFiles(file("comparison.v",
+    "module top(input [7:0] a,b,output [8:0] less); assign less=$signed(a) < $signed(b); endmodule"));
+  await family(canvas, "LT").locator(".node-shape").first().click();
+  await attributesTab.click();
+  const conversionRows = rows => rows.filter(([key]) => key.endsWith(" conversion"));
+  const conversions = conversionRows(await visibleRows(definition));
+  assert.deepEqual(conversions.map(([key]) => key).sort(), ["A conversion", "B conversion", "Result conversion"]);
+  await evidence.locator("summary").click();
+  await evidence.locator("dl").waitFor();
+  const comparison = await visibleRows(selection);
+  assert.deepEqual(conversionRows(comparison), conversions, "expansion keeps each independent conversion visible once");
+  const conversionValues = new Map(conversions);
+  assert.match(conversionValues.get("Result conversion"), /zero-extend.*1-bit → 9-bit/);
+  assert.match(conversionValues.get("A conversion"), /reinterpret/);
+  assert.equal(conversionValues.get("A conversion"), conversionValues.get("B conversion"));
+  assert.match(new Map(comparison).get("Pin Y"), /result.*connection 9-bit/);
   assert.deepEqual(errors, []);
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });

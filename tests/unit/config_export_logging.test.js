@@ -28,7 +28,6 @@ function configHarness(t, { save = (bundle) => bundle, refresh = () => {}, confi
   state.cellConfig = setCellConfigDefinition(createEmptyCellConfig(), "X", { gateKind: "BUF", pins: {} });
   state.fullGraph = { nodes: [{ id: "cell:u1", kind: "cell", ref: { type: "X" } }], edges: [] };
   state.selectedNodeId = "cell:u1";
-  state.compare.active = true;
   const elements = {
     cellDefinitionBody: {}, deleteCellDefinitionButton: {}, editCellDefinitionButton: {},
     exportCellConfigButton: {}, resetCellConfigButton: {},
@@ -41,6 +40,8 @@ function configHarness(t, { save = (bundle) => bundle, refresh = () => {}, confi
     getCurrentLayoutProvider: () => getLayoutProvider(state.layoutProviderId)
   } });
   controller.openSelectedCellDefinition();
+  // Open the Single target before testing a refresh in Compare.
+  state.compare.active = true;
   return { ...logged, controller, state, elements };
 }
 

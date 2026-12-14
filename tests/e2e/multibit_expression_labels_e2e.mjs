@@ -24,6 +24,13 @@ async function select(page, selector, value) {
   if (await page.locator("#settingsMenu").evaluate(element => element.open)) await page.locator("#settingsMenu > summary").click();
 }
 
+async function readAttributes(inspector) {
+  await inspector.locator('[data-inspector-tab="attributes"]').click();
+  const attributes = inspector.locator("[data-object-attributes]");
+  await attributes.waitFor();
+  return attributes.innerText();
+}
+
 await runBrowserTest(async ({ browser, url }) => {
   for (const compare of [false, true]) {
     // Keep both fitted Compare panes above the threshold for displaying wire labels.
@@ -70,11 +77,15 @@ await runBrowserTest(async ({ browser, url }) => {
       assert.deepEqual((await mount.locator("[data-operator-family] .gate-kind").allTextContents()).sort(), ["+", "?:", "×"].sort());
       await anonymous.click();
       await inspector.locator("[data-selection-label]").filter({ hasText: new RegExp("^" + name + "(?:\\[7:0\\])?$") }).waitFor();
-      const overview = inspector.locator("[data-object-attributes]");
-      assert.match(await overview.textContent(), /a \+ b/);
-      assert.match(await overview.textContent(), /Assignment expression/);
+      const overview = await readAttributes(inspector);
+      assert.match(overview, /Expression\s*a \+ b/);
+      assert.doesNotMatch(overview, /Assignment expression/);
+      const evidence = inspector.locator("[data-inspector-inference-details]");
+      await evidence.locator("summary").click();
+      await evidence.locator("dl").waitFor();
+      assert.match(await evidence.innerText(), /Assignment expression\s*\(a\+b\)\*c/);
       await mount.locator('[data-operator-family="ADD"] .node-shape').first().click();
-      assert.match(await overview.textContent(), /a \+ b/);
+      assert.match(await readAttributes(inspector), /Expression\s*a \+ b/);
     }
     for (const showAliases of [true, false]) {
       const control = page.locator("#showAliasesInput");
@@ -88,7 +99,7 @@ await runBrowserTest(async ({ browser, url }) => {
           { id: await mount.getAttribute("id"), shown: showAliases });
         await page.locator("#fitButton").click();
         await mount.locator(".wire-label").filter({ hasText: /^y\[7:0\]$/ }).first().click();
-        assert.match(await inspector.locator("[data-object-attributes]").textContent(), /s \? sum : b/);
+        assert.match(await readAttributes(inspector), /s \? sum : b/);
       }
     }
     await select(page, "#gateSymbolModeSelect", "conventional");
@@ -159,13 +170,14 @@ await runBrowserTest(async ({ browser, url }) => {
     await page.mouse.click(point.x, point.y);
     const inspector = page.locator("#inspectorPanel");
     await inspector.locator("[data-selection-label]").filter({ hasText: /^y\[7:0\]$/ }).waitFor();
-    assert.match(await inspector.locator("[data-object-attributes]").textContent(), /Expression drivers\s*2/);
+    assert.match(await readAttributes(inspector), /Expression drivers\s*2/);
+    await inspector.locator('[data-inspector-tab="connections"]').click();
     const connections = inspector.locator('[data-inspection-list="connections"]');
     const drivers = connections.locator('[data-selection-target-kind="node"]');
     assert.ok(await drivers.filter({ hasText: /^y\[3:0\].*\.Y/ }).count());
     await drivers.filter({ hasText: /^y\[7:4\].*\.Y/ }).first().click();
     await inspector.locator("[data-selection-label]").filter({ hasText: /^y\[7:4\]$/ }).waitFor();
-    assert.match(await inspector.locator("[data-object-attributes]").textContent(), /a \+ b/);
+    assert.match(await readAttributes(inspector), /a \+ b/);
   }
   await page.close();
 }, { root, chromium, executablePath: process.env.NGB_CHROME, createServer: createOfflineReleaseTestServer() });
