@@ -460,3 +460,23 @@ flat_proc 构图 123.28 s、变换 9.97 s、Bus 投影 33.80 s，投影图 1,836
 
 1. 运行 `coverage3.py` 和 `validate_modules.py`，核对首轮、重试、监督器、退出与成功 SHA。两种模式的成功集合、图规模和输出指纹互相一致。与历史 F1 直接比较，原始指纹 32 项相同，1,452 项不同，无缺失、新增。保留这些差异。相同的图规模和 2,922 个规范图及分量输入摘要不足以证明完整产品输出相同。
 2. 另取相同识别版本、未叠加本轮优化的 `v13_b0`。以 `python3 dc_runs/validate_modules.py base ../v13_b0/dc_runs` 对照，旧成功集合的 1,484 个指纹全部一致，集合摘要均为 `187a474b64b9bf09ed791d59ef3044a7956ebffa19371531f480c32744d63850`。18,163 个相位检查点和 2,922 个输入摘要与对照及历史 F1 均相同。独立重读首轮和慢例，复算超时名单及相位记录。见 `v13_order/dc_runs/{coverage_run.log,coverage_check.log,same_inputs.log,vs_v13_b0_trace.json,vs_v13_b0_plain.json}` 和 `merged_f2/dc_runs/g1_audit.log`。
+
+## X3 研究补测　按列保存展开图和扫层邻接
+
+G1 的 coarse 和 proc 在生成长边期间分配失败。在 `merged_f2/dc_runs/compact_span_proposal` 和 `compact_span_next` 单独测试。原型每个虚点、端口、段均有独立槽。保留逻辑边区间、角色、Float64 层、所有者、节点及段的字典序、端点和层成员。通过列的归属恢复原始段、虚点与链，未减少任何虚点或段。
+
+1. `compare.mjs check 8 13` 在 23 个样本上对照公开展开、不可变性、结构化克隆、字段和顺序，覆盖同层反向、转义、长 ID、重排、负零、冲突、取消后重建。以 `node --expose-gc compare.mjs <模式> 2048 128` 分别运行 columns、stream、shared、public。相同输入的 260,096 个虚点、262,144 段、520,194 个端口，15 列共 13,056,564 B。stream、shared、public 的 6,781,097 个数值、符号零证据和逐行 SHA-256 `eee57e9b31cc88264d9dde1b04bfee772f4d2eacfbf5ad93028ae1673a74737d` 全等。P2 同时保留，回收后 heapUsed 与 arrayBuffers 增量之和分别为 columns 13,219,876 B、shared 266,988,352 B、public 349,811,408 B。这里仅比较展开表示，未包括后续校验和索引。
+2. `check_compact.mjs` 以按需行视图调用原校验器。第二遍核对 8 个正常和 38 个失败样本，含 14 类公开错误、首错和重验，另有 6 个取消和 2 个损坏槽位检查。`compare_sweep.mjs` 用 15 个样本逐槽对照八个数组，补查空端口、重复边、非法槽及双向邻接独立性。上述合成图的八数组共 11,477,036 B，借用端点及归属四列，另分配 6,258,712 B。两轮、两种实现摘要均为 `7b4718f24a54b08e4d035ff66fcda663e7df15170cdc95ba4f2e7fd581b7005e`。以 `first_component.mjs <阶段> 16 compare` 对照三个清单下标 16 的真实模块。proc、coarse、mapped 首分量各 22,244、3,208、24,244 段。两轮完整对象深比较和八数组逐项一致。见 `compact_span_next/{sweep*,round*,actual*,sources.sha,VALIDATION.md}`。
+
+大图单独使用 `first_component.mjs <图> top sweep`，真实读入、预热、投影和默认 provider。只在独立进程替换私有展开入口，首分量 P2 返回后冻结研究输入，构造列、检查、构造邻接并复核列摘要。没有主动 GC。监督器按原堆、RSS 和 1,200 s 配额检查进程。实验命中停止点也显式写 `ok=false`、`diagnostic-stop`，不计产品覆盖。
+
+2026-12-14 23:37 起串行运行两图。证据为 `compact_span_next/{giants.sh,giants.log,flat_coarse.columns,flat_proc.columns}`。使用 `merged_f2` 的主线识别版本。按实际列长度另算字节数，并和大图监督器峰值分别核对。
+
+| 首分量 | 结果 | 进程秒数 | 峰值 RSS MiB | 映射采样峰值 |
+| --- | --- | ---: | ---: | ---: |
+| flat_coarse | 列、列校验及双向邻接已构造 | 560.312 | 17,172.49 | 53,801 |
+| flat_proc | Bus 投影返回后分配失败，未到列构造 | 180.821 | 20,337.17 | 65,532 |
+
+coarse 第 450.61 s 到达 P2 输出，1,193,731 点、2,254,568 边、567 层、30,576 次换基。列构造 74.47 s、校验 18.33 s、双向邻接 8.02 s。13,815,774 个虚点，展开合计 15,009,505 点、32,218,658 端口、16,070,342 段。列 779,828,396 B，新增邻接 386,312,008 B，合计 1,112.12 MiB，仅算常驻数组。两次列摘要均为 `c8c04c9abdf27ab921f4e44abc47a1839d5ad25cc93ddaeef8158565929ebd2c`。大图未物化整套旧展开对象，无法用该摘要证明完整字段等价。P2 输入摘要与采用较早识别规则的 G1 不同，后续仅与同版 G2 核对。
+
+proc 第 172.86 s 返回投影，1,836,348 点、3,400,693 边。随后收到 SIGTRAP，V8 报 `Worklist::Segment::Create` 分配失败。这次只有两个检查点之间的范围，无法定位内部的具体操作。未观察到 P2 返回，无法测量此图的列存储收益。
