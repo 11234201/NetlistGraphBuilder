@@ -2,7 +2,7 @@ import { createWorkspaceAnalysis } from "../application/workspace_analysis.js";
 import { readErrorField } from "../foundation/log_details.js";
 import { createNetlistReconvergenceScope, sameNetlistReconvergenceScope } from "../domains/netlist/reconvergence_scope.js";
 import { renderNetlistReconvergence, highlightNetlistReconvergence, withReconvergenceExport,
-  NETLIST_ANALYSIS_PAGE_SIZE as pageSize } from "../ui/netlist_reconvergence_panel.js";
+  NETLIST_ANALYSIS_PAGE_SIZE as pageSize, focusReconvergenceResult } from "../ui/netlist_reconvergence_panel.js";
 import { analysisPageOf } from "../ui/analysis_display.js";
 import { demand, analysisStatus, resultPage, resultSummary } from "./structure_command_results.js";
 
@@ -160,7 +160,7 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     if (record.selected !== item.id) Object.assign(record, { selected: item.id, detailPage: 0, expanded: false, pathPage: [0, 0] });
     if (reuse) paint();
     const pending = reuse || record.manager.detail(item, fromCommand);
-    panel.dispatchEvent(new Event("recon-result-selected"));
+    panel.dispatchEvent(new Event("analysis-open"));
     return pending;
   }
   function perform(data) {
@@ -180,12 +180,19 @@ export function createNetlistStructureBridge({ activity, panel, detail, readCont
     if (action === "cancel") record.manager.cancel();
     else if (action === "back") {
       inspecting = null; paint();
-      panel.dispatchEvent(new Event("recon-return"));
+      panel.dispatchEvent(new Event("analysis-return"));
     }
     else if (action === "run") run(record);
-    else if (action === "reveal") changePage(record, "list", record.selectedPage);
+    else if (action === "reveal") {
+      changePage(record, "list", record.selectedPage);
+      focusReconvergenceResult(panel);
+    }
     else if (action === "toggle-union") { record.expanded = !record.expanded; paint(); }
-    else if (action === "clear") clear(record);
+    else if (action === "clear") {
+      const foreground = inspecting === record;
+      clear(record);
+      if (foreground) panel.dispatchEvent(new Event("analysis-clear"));
+    }
     else if (action === "retry-detail") record.manager.detail(results.find((item) => item.id === record.selected));
     else if (action === "locate") locateResult(record);
     else if (action?.endsWith("+") || action?.endsWith("-")) {

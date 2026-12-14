@@ -9,7 +9,7 @@ const args = process.argv.slice(2);
 assert.ok(!args.length || args.length === 1 && /^--stage=[0-4]$/.test(args[0]), "Expected --stage=0..4");
 // The default follows the delivered stage. Earlier stages record the same
 // observations, with assertions only for already delivered behavior.
-const stage = args.length ? Number(args[0].split("=")[1]) : 2;
+const stage = args.length ? Number(args[0].split("=")[1]) : 3;
 const fixture = await readFile(new URL("../fixtures/aig/structure_analysis.blif", import.meta.url), "utf8");
 const file = (name, text) => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
 const roots = Array.from({ length: 25 }, (_, i) => "x" + i);
@@ -174,7 +174,14 @@ await runBrowserTest(async ({ browser, url }) => {
     await nextFrame();
     const drawer = { inspectorOpen: await inspector.isVisible(), navigatorOpen: await nav.isVisible() };
     await record("B5 drawer", drawer);
-    if (stage >= 3) assert.deepEqual(drawer, { inspectorOpen: true, navigatorOpen: false });
+    if (stage >= 3) {
+      assert.deepEqual(drawer, { inspectorOpen: true, navigatorOpen: false });
+      assert.ok(await inspector.evaluate(el => el.contains(document.activeElement)));
+      await inspector.locator('[data-aig-analysis-action="clear"]').click();
+      await nextFrame();
+      assert.ok(await nav.isVisible());
+      assert.ok(await results.first().evaluate(el => el === document.activeElement));
+    }
 
     await page.setViewportSize({ width: 1600, height: 720 });
     await page.locator("#fileMenu > summary").click();

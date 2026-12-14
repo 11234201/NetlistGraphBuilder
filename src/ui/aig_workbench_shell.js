@@ -1,5 +1,6 @@
 import { bindAigConnectionHighlight, syncAigLevelControls } from "./aig_controls.js";
 import { createAigPanelInteractions } from "./aig_panel_interactions.js";
+import { createAigPanelDisplay } from "./aig_panel_display.js";
 import { updateAigSelectionHighlights } from "./aig_selection_highlights.js";
 
 export function createAigWorkbenchShell({ document, get, mount, readWorkspace, readPanels, present,
@@ -26,7 +27,8 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
   let highlightedSelectionId = null;
   let highlightedDepth = null;
   let connectionControl = null;
-  const panelInteractions = createAigPanelInteractions({ document, navigatorHost, inspectorHost, onAction: panelEvent,
+  const panelInteractions = createAigPanelInteractions({ document, navigatorHost, navigatorPanel: get("navigatorPanel"),
+    inspectorHost, onAction: panelEvent,
     onFilter(field, value) {
       if (!readWorkspace()) return;
       const panels = readPanels();
@@ -34,22 +36,23 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
       else { panels.navigator[field] = value; panels.navigator.page = 0; }
       renderPanels(); persist();
     } });
+  let display = createAigPanelDisplay(panelInteractions.render);
   function renderPanels() {
     const workspace = readWorkspace();
     if (!workspace) return;
     const panels = readPanels();
     const options = { selectedId: selectedId(), fanoutThreshold: policy().fanoutThreshold, structure: readStructure() };
-    panelInteractions.render({ navigator: present().navigator(workspace.presentation, { ...panels.navigator, ...options }),
-      inspector: present().inspector(workspace.presentation, { ...panels.inspector, ...options }) });
+    display(workspace.presentation, panels, options, present());
     const pathSection = get("pathPanel");
     if (pathSection) pathSection.hidden = panels.navigator.tab !== "path";
     const object = workspace.query.getObject(selectedId());
     const result = options.structure.query?.get(options.structure.selectedId);
-    if (result) inspectorHost.dataset.analysisResult = result.id;
-    else delete inspectorHost.dataset.analysisResult;
+    if (result && inspectorHost.dataset.analysisResult !== result.id) inspectorHost.dataset.analysisResult = result.id;
+    if (!result) delete inspectorHost.dataset.analysisResult;
     const summary = get("selectionSummaryButton");
-    summary.textContent = result ? result.category === "block" ? `${result.kind.toUpperCase()} block` : "Reconvergence paths" : object?.label || object?.id || "No selection";
-    summary.title = summary.textContent;
+    const label = result ? result.category === "block" ? `${result.kind.toUpperCase()} block` : "Reconvergence paths" : object?.label || object?.id || "No selection";
+    if (summary.textContent !== label) summary.textContent = label;
+    if (summary.title !== label) summary.title = label;
     get("focusSelectedButton").disabled = !object && !result;
     syncFocus();
   }
@@ -84,6 +87,7 @@ export function createAigWorkbenchShell({ document, get, mount, readWorkspace, r
       get("focusedViewButton").classList.remove("is-active");
     } else {
       panelInteractions.reset();
+      display = createAigPanelDisplay(panelInteractions.render);
       delete inspectorHost.dataset.analysisResult;
       connectionControl?.closeEditor();
       connectionControl = null;

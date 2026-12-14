@@ -138,11 +138,18 @@ test("search shortcut leaves editable targets alone and Escape returns drawer fo
 test("hierarchy opens only when requested and remains lazy in a hidden navigator or Design tab", () => {
   const fixture = createFixture(1920);
   const controller = fixture.create();
-  const menu = fixture.elements.moduleHierarchyMenu;
+  const { elements } = fixture;
+  const menu = elements.moduleHierarchyMenu;
   assert.equal(menu.open, true);
   menu.open = false;
   controller.refresh();
   assert.equal(menu.open, false, "resize must not undo module navigation's disclosure close");
+  elements.navigatorPanel.scrollTop = 800;
+  controller.selectNavigatorTab("analysis");
+  assert.equal(elements.navigatorPanel.scrollTop, 0);
+  elements.navigatorPanel.scrollTop = 120;
+  controller.selectNavigatorTab("analysis");
+  assert.equal(elements.navigatorPanel.scrollTop, 120);
   controller.selectNavigatorTab("design");
   assert.equal(menu.open, false);
   controller.selectNavigatorTab("hierarchy");

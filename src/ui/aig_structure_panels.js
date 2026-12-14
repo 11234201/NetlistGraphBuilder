@@ -62,7 +62,11 @@ function pager({ page, pages }, target, name) {
   return `<nav class="inspection-pager" aria-label="${name} pages" data-current-page="${page + 1}" data-page-count="${pages}">${button("Previous", page - 1)}
     <span>${page + 1} / ${pages}</span>${button("Next", page + 1)}</nav>`;
 }
-function limits(data) { return data?.reasons?.length ? `<p class="details-empty">Reached: ${html(data.reasons.map((key) => reasonNames[key] || key).join(", "))}. Results are partial.</p>` : ""; }
+function limits(data, subject = "Path union") {
+  if (!data?.reasons?.length) return "";
+  const causes = data.reasons.map(key => reasonNames[key] || key).join(", ");
+  return `<p class="details-empty">${subject} limited by ${html(causes)}.</p>`;
+}
 function resultLink(workspace, result, selectedId) {
   return `<button type="button" class="aig-analysis-result${result.id === selectedId ? " is-current" : ""}" data-aig-analysis-select="${attr(result.id)}"${result.id === selectedId ? ' aria-current="true"' : ""}>
     <strong>${html(heading(workspace, result))}</strong><small>${result.category === "block"
@@ -106,7 +110,7 @@ export function renderAigStructureNavigator(workspace, view = {}) {
     ${category === "block" && block ? `<label class="aig-analysis-filter">Root type <select data-aig-filter="structureType">${[["all", "All types"], ...Object.entries(names)].map(([id, text]) => `<option value="${id}"${view.type === id ? " selected" : ""}>${text}</option>`).join("")}</select></label>
       <p>${filtered ? `${results.length} of ${block.results.length} candidates · ` : ""}${roots ?? "—"} distinct ${roots === 1 ? "root" : "roots"} overall</p>
       ${filtered ? action("clear-filter", "Clear filter") : ""}` : ""}
-    ${limits(data) || (status === "partial" ? limits(category === "block" ? recon : block) : "")}
+    ${limits(block, "Blocks")}${limits(recon, "Reconvergence")}
     ${hidden ? action("reveal", "Show current result") : ""}
     <ul class="aig-analysis-list">${visible.map((result) => `<li>${resultLink(workspace, result, view.selectedId)}</li>`).join("")}</ul>
     ${!results.length && settled ? `<p class="details-empty">${empty}</p>` : ""}${pager(range, "results", "Analysis results")}`;
@@ -202,8 +206,11 @@ function related(workspace, view, subject, category, detail) {
   if (!results.length) return "";
   const title = category === "block" ? "Related blocks" : "Related reconvergence";
   const pages = subject.category ? view.resultRelatedPages : view.objectRelatedPages;
+  const basis = subject.category === "reconvergence" ? (detail ? "On the path union" : "On the two witness paths")
+    : subject.category === "block" ? (category === "block" ? "Same root" : "Witness paths through members or boundary signals") : "";
   const range = analysisRange(results.length, pages?.[category], RELATED_SIZE);
   return `<h4>${title} (${results.length}${view.status === "partial" ? " found" : ""})</h4>
+    ${basis ? `<small>${basis}</small>` : ""}
     <ul class="aig-analysis-list">${results.slice(range.start, range.end).map((result) => `<li>${resultLink(workspace, result, view.selectedId)}</li>`).join("")}</ul>
     ${pager(range, "related-" + category, title)}`;
 }

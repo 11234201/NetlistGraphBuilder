@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createAigPanelInteractions } from "../../src/ui/aig_panel_interactions.js";
+import { createAigPanelDisplay } from "../../src/ui/aig_panel_display.js";
 
 function fixture() {
   const document = { activeElement: null };
@@ -8,6 +9,7 @@ function fixture() {
     const handlers = new Map();
     let controls = [];
     const host = {
+      scrollTop: 0,
       addEventListener(type, handler) { handlers.set(type, handler); },
       emit(type, event) { handlers.get(type)?.(event); },
       contains(element) { return controls.includes(element); },
@@ -31,9 +33,10 @@ function fixture() {
     return host;
   }
   const navigatorHost = createHost(), inspectorHost = createHost(), actions = [], filters = [];
-  const controller = createAigPanelInteractions({ document, navigatorHost, inspectorHost,
+  const navigatorPanel = { scrollTop: 0 };
+  const controller = createAigPanelInteractions({ document, navigatorHost, navigatorPanel, inspectorHost,
     onAction(data) { actions.push({ ...data }); }, onFilter(field, value) { filters.push([field, value]); } });
-  return { document, navigatorHost, inspectorHost, actions, filters, controller };
+  return { document, navigatorHost, navigatorPanel, inspectorHost, actions, filters, controller };
 }
 
 const tab = (id, selected = false) => ({ role: "tab", selected, dataset: { aigNavTab: id } });
@@ -138,4 +141,110 @@ test("following an Inspector analysis link keeps keyboard focus in the replaceme
   f.controller.render({ navigator: [], inspector: [{ dataset: { aigAnalysisAction: "locate" } }, { dataset: { aigAnalysisAction: "clear" } }] });
   assert.equal(f.inspectorHost.contains(f.document.activeElement), true);
   assert.equal(f.document.activeElement.dataset.aigAnalysisAction, "locate");
+});
+
+test("list changes keep the Inspector mounted and settling a detail preserves the active list, focus and scroll", () => {
+  const f = fixture(), project = createAigPanelDisplay(f.controller.render);
+  const workspace = { analysisScopeId: "whole" };
+  const panels = { navigator: { tab: "analysis" }, inspector: { tab: "analysis" } };
+  const structure = { query: {}, status: "complete", selectedId: "pair", category: "reconvergence", detailStatus: "running" };
+  const options = { selectedId: "pi", structure };
+  const builds = [];
+  const presenter = {
+    navigator() { builds.push("nav"); return [tab("analysis", true)]; },
+    inspector() { builds.push("inspect"); return [{ dataset: { aigAnalysisAction: "locate" } }]; }
+  };
+  const update = () => project(workspace, panels, options, presenter);
+  update();
+  assert.deepEqual(builds.splice(0), ["nav", "inspect"]);
+  const locate = f.inspectorHost.querySelectorAll("controls")[0];
+  locate.focus();
+  f.inspectorHost.scrollTop = 320;
+  f.navigatorPanel.scrollTop = 430;
+  structure.page = 1;
+  update();
+  assert.deepEqual(builds.splice(0), ["nav"]);
+  assert.equal(f.inspectorHost.contains(locate), true);
+  assert.equal(f.navigatorPanel.scrollTop, 430);
+  const activeTab = f.navigatorHost.querySelectorAll("controls")[0];
+  structure.detailStatus = "complete";
+  structure.detail = { id: "pair" };
+  update();
+  update();
+  assert.deepEqual(builds.splice(0), ["inspect"]);
+  assert.equal(f.navigatorHost.contains(activeTab), true);
+  assert.equal(f.inspectorHost.contains(f.document.activeElement), true);
+  assert.equal(f.document.activeElement.dataset.aigAnalysisAction, "locate");
+  assert.equal(f.inspectorHost.scrollTop, 320);
+  structure.selectedId = "pair:next";
+  update();
+  assert.equal(f.inspectorHost.scrollTop, 0, "another result starts at its title");
+  assert.equal(f.navigatorPanel.scrollTop, 430, "selecting within the same list keeps its position");
+  structure.category = "block";
+  update();
+  assert.equal(f.navigatorPanel.scrollTop, 0);
+  f.navigatorPanel.scrollTop = 250;
+  panels.navigator.tab = "objects";
+  update();
+  assert.equal(f.navigatorPanel.scrollTop, 0);
+});
+
+test("returning to an object restores its position, while changing its tab, identity or scope resets it", () => {
+  const f = fixture(), target = { scope: "whole", objectId: "a", inspectorTab: "analysis" };
+  const update = changes => f.controller.render({ inspector: [], target: { ...target, ...changes } });
+  update();
+  f.inspectorHost.scrollTop = 370;
+  update({ resultId: "block" });
+  assert.equal(f.inspectorHost.scrollTop, 0);
+  f.inspectorHost.scrollTop = 140;
+  update({ resultId: "pair" });
+  assert.equal(f.inspectorHost.scrollTop, 0);
+  update();
+  assert.equal(f.inspectorHost.scrollTop, 370);
+  for (const change of [{ inspectorTab: "source" }, { objectId: "b" }, { scope: "focused" }]) {
+    update();
+    f.inspectorHost.scrollTop = 555;
+    update(change);
+    assert.equal(f.inspectorHost.scrollTop, 0);
+  }
+});
+
+test("a failed panel commit propagates the original error and the same projection is available for retry", () => {
+  const failure = new Error("panel unavailable"), updates = [];
+  const display = createAigPanelDisplay(update => {
+    updates.push(update);
+    if (updates.length === 1) throw failure;
+  });
+  const workspace = { analysisScopeId: "whole" };
+  const panels = { navigator: { tab: "analysis" }, inspector: { tab: "analysis" } };
+  const options = { structure: { status: "running" } };
+  const presenter = { navigator: () => "list", inspector: () => "object" };
+  const update = () => display(workspace, panels, options, presenter);
+  assert.throws(update, error => error === failure);
+  update();
+  assert.deepEqual(updates[1], updates[0]);
+  options.structure.status = "complete";
+  update();
+  assert.equal(updates[2].navigator, undefined, "equal markup does not replace the list");
+  assert.equal(updates[2].inspector, undefined);
+});
+
+test("IME composition defers only the latest Navigator and never replays an obsolete Inspector", () => {
+  const f = fixture();
+  const filter = value => ({ type: "search", value, dataset: { aigFilter: "query" } });
+  const result = id => ({ dataset: { aigAnalysisSelect: id } });
+  f.controller.render({ navigator: [filter("")], inspector: [result("first")] });
+  const input = f.navigatorHost.querySelectorAll("controls")[0];
+  input.focus();
+  f.navigatorHost.emit("compositionstart", { target: input });
+  f.controller.render({ navigator: [filter("pending")], inspector: [result("second")] });
+  f.controller.render({ navigator: [filter("latest")] });
+  f.controller.render({ inspector: [result("third")] });
+  const newest = f.inspectorHost.querySelectorAll("controls")[0];
+  assert.equal(newest.dataset.aigAnalysisSelect, "third");
+  assert.equal(f.document.activeElement, input);
+  assert.ok(f.navigatorHost.contains(input));
+  f.navigatorHost.emit("compositionend", { target: input });
+  assert.equal(f.navigatorHost.querySelectorAll("controls")[0].value, "latest");
+  assert.equal(f.inspectorHost.contains(newest), true);
 });

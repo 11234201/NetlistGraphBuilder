@@ -4,6 +4,7 @@ import { createWorkbenchViewportBridge } from "./workbench_viewport_bridge.js";
 import { createWorkbenchShell } from "../ui/workbench_shell_controller.js";
 import { createInspectorTabsController } from "../ui/inspector_tabs_controller.js";
 import { updateTraversalScope } from "../ui/netlist_traversal_scope.js";
+import { bindAnalysisNavigation } from "../ui/analysis_navigation.js";
 import { visibleNodes } from "./show_path_context.js";
 import { createWorkbenchContextController } from "../ui/workbench_context_controller.js";
 import { createActivityIndicatorController } from "../ui/activity_indicator_controller.js";
@@ -46,12 +47,7 @@ export function createWorkbenchUi({
     initialTab: shell.getPreferences().inspectorTab,
     onTabChange: shell.setInspectorTab
   });
-  const showResult = () => {
-    inspector.showResult();
-    if (document.querySelector("#inspectorPanel").hidden) shell.setPanelOpen("inspector", true);
-  };
-  analysis?.addEventListener("recon-result-selected", showResult);
-  analysis?.addEventListener("recon-return", inspector.returnToObject);
+  const unbindAnalysis = bindAnalysisNavigation({ document, shell, inspector });
   const context = createWorkbenchContextController({ document, windowTarget, readContext, closeLog });
   const indicator = createActivityIndicatorController({ activity, document, windowTarget });
   const unsubscribe = subscribe(context.scheduleRefresh);
@@ -60,8 +56,7 @@ export function createWorkbenchUi({
     refresh: context.scheduleRefresh,
     refreshViewport: viewport.refresh,
     dispose() {
-      analysis?.removeEventListener("recon-result-selected", showResult);
-      analysis?.removeEventListener("recon-return", inspector.returnToObject);
+      unbindAnalysis();
       unsubscribe(); indicator.dispose(); context.dispose(); inspector.dispose(); shell.dispose(); viewport.dispose();
     }
   });

@@ -29,6 +29,7 @@ export function createInspectorTabsController({
   let activeTab = Object.hasOwn(TAB_LABELS, initialTab) ? initialTab : "connections";
   let visibleResult = null;
   let returnTab = null;
+  let objectScroll = 0;
   let preferredTab = activeTab;
   let identity = null;
   const pageState = new Map();
@@ -46,6 +47,10 @@ export function createInspectorTabsController({
     setSummaryHeight(height);
   }, { requestFrame, cancelFrame });
   const observer = MutationObserverClass ? new MutationObserverClass(records => {
+    // A witness or union page can change without replacing the inspected
+    // object. A change of target still replaces children on the host itself.
+    if (analysisDetail && records?.length && records.every(({ target }) =>
+      target !== analysisDetail && analysisDetail.contains(target))) return;
     // Paging and native disclosures only replace the body of an existing
     // panel. Rebuilding the tab bar would also restore an obsolete scrollTop.
     if (records?.length && records.every(record =>
@@ -201,6 +206,7 @@ export function createInspectorTabsController({
       button.classList.toggle("is-active", selected);
     }
     if (visibleResult !== result) {
+      if (result) scrollTop = scrollContainer.scrollTop = 0;
       if (!analysisDetail?.dataset.resultKey) returnTab = null;
       visibleResult = result;
       onAnalysisChange(result);
@@ -264,6 +270,7 @@ export function createInspectorTabsController({
     refresh,
     selectTab,
     showResult() {
+      if (!returnTab) objectScroll = scrollContainer.scrollTop;
       returnTab ??= activeTab;
       selectTab("analysis", true);
       updateVisibility();
@@ -272,6 +279,8 @@ export function createInspectorTabsController({
       const tab = returnTab;
       returnTab = null;
       if (tab && !selectTab(tab, true)) selectTab("connections", true);
+      updateVisibility();
+      if (tab) scrollTop = scrollContainer.scrollTop = objectScroll;
     },
     dispose() {
       disposed = true;

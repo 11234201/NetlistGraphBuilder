@@ -4,7 +4,7 @@ import { selectAigInspectorTab } from "./aig_panel_state.js";
 
 // The delegated buttons and remote "ui page" share the same list owner.
 export function createAigPanelActions({ readWorkspace, readPanels, readFanoutThreshold, readClipboard,
-  structureAction, refreshSelectionHighlights, renderPanels, persist, select, selectedId, setStatus, diagnostics }) {
+  structureAction, renderPanels, persist, select, selectedId, setStatus, diagnostics }) {
   let latestCopy = 0;
   async function copySourceText(workspace, text, fieldIndex) {
     const ticket = ++latestCopy;
@@ -31,7 +31,7 @@ export function createAigPanelActions({ readWorkspace, readPanels, readFanoutThr
     if (!workspace) return;
     const panels = readPanels();
     if (data.aigAnalysisSelect) panels.navigator.tab = "analysis";
-    if (structureAction(data)) { refreshSelectionHighlights(); return; }
+    if (structureAction(data)) return;
     if (data.aigSelect) return select(data.aigSelect);
     if (data.aigCopy !== undefined) return copySourceText(workspace, data.aigCopy, data.aigCiField);
     if (data.aigNavTab) panels.navigator.tab = data.aigNavTab;

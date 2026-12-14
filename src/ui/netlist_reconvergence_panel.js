@@ -1,7 +1,8 @@
 import { escapeHtml as h } from "./html.js";
 import { getViewportHost } from "./viewport_host.js";
-import { analysisRange, analysisStatusText, analysisPagerTarget } from "./analysis_display.js";
+import { analysisRange, analysisStatusText } from "./analysis_display.js";
 import { renderReconvergenceConnections } from "./netlist_reconvergence_connections.js";
+import { renderReconvergenceRegions } from "./netlist_reconvergence_regions.js";
 
 export const NETLIST_ANALYSIS_PAGE_SIZE = 12;
 const button = (action, label, disabled = false) =>
@@ -9,17 +10,13 @@ const button = (action, label, disabled = false) =>
 const select = (result, scope, selected) => `<button class="recon-result" type="button" data-recon-result="${h(result.id)}" aria-pressed="${result.id === selected}">
   <span>${h(label(scope, result.stemId))}</span><span class="recon-arrow">→</span><span>${h(label(scope, result.mergeId))}</span></button>`;
 const label = (scope, id) => scope.displayNodes.get(id)?.label || id;
-function renderPages(host, markup) {
-  const active = host.ownerDocument?.activeElement;
-  const pager = active?.closest?.("[data-recon-page]");
-  const group = pager && host.contains(pager) && pager.dataset.reconPage;
-  const ordinal = group && [...pager.querySelectorAll("button")].indexOf(active);
-  host.innerHTML = markup;
-  if (group) {
-    const restored = [...host.querySelectorAll("[data-recon-page]")].find(el => el.dataset.reconPage === group);
-    analysisPagerTarget([...(restored?.querySelectorAll("button") || [])], ordinal)?.focus({ preventScroll: true });
-  }
+
+export function focusReconvergenceResult(panel) {
+  const row = panel.querySelector?.('[data-recon-result][aria-pressed="true"]');
+  row?.focus({ preventScroll: true });
+  row?.scrollIntoView?.({ block: "center", inline: "nearest" });
 }
+
 function page(items, number, render, key) {
   const { page: current, pages, start, end } = analysisRange(items.length, number, NETLIST_ANALYSIS_PAGE_SIZE);
   const rows = items.slice(start, end).map(render).join("");
@@ -29,18 +26,16 @@ function page(items, number, render, key) {
 }
 
 export function renderNetlistReconvergence({ panel, detail }, record, compare, side, { inspecting, object } = {}) {
-  const metadata = detail.dataset || {};
-  delete metadata.resultKey;
-  delete metadata.summary;
-  metadata.side = side;
+  if (detail.dataset && detail.dataset.side !== side) detail.dataset.side = side;
   const tabs = compare ? `<div class="recon-actions">${button("left", "Side A", side === "left")}${button("right", "Side B", side === "right")}</div>` : "";
   const heading = `<h2>Reconvergence</h2>${tabs}`;
   if (!record?.scope) {
-    panel.innerHTML = heading + `<p>${h(record?.scopeError || "No committed logic in this view.")}</p>` +
+    const status = `<p>${h(record?.scopeError || "No committed logic in this view.")}</p>` +
       (record?.scopeError ? button("retry-scope", "Retry") : "");
-    renderPages(detail, relatedResults(object)); return;
+    renderReconvergenceRegions(panel, { heading, status, actions: "", list: "" });
+    return renderRelated(detail, object);
   }
-  const { manager, scope, context, selected, pageIndex, detailPage } = record;
+  const { manager, scope, context, selected, pageIndex } = record;
   const state = manager.read(), category = state.data?.reconvergence;
   const settled = ["complete", "partial"].includes(state.status);
   const results = settled ? category?.results || [] : [];
@@ -54,44 +49,62 @@ export function renderNetlistReconvergence({ panel, detail }, record, compare, s
   const offPage = result && pageIndex !== record.selectedPage;
   const count = settled ? " · " + results.length + (results.length === 1 ? " result" : " results") +
     (state.status === "partial" ? " found" : "") : "";
-  renderPages(panel, heading + `<p class="recon-scope">${h(summary)}</p>
+  renderReconvergenceRegions(panel, {
+    heading,
+    status: `<p class="recon-scope">${h(summary)}</p>
     <div class="recon-status-row"><span role="status" data-recon-status="${h(state.status)}">${h(status)}${count}</span>
     ${state.status === "running" ? button("cancel", "Cancel") : button("run", "Run again")}</div>` +
-    (state.error || reasons ? `<p class="recon-note">${h(state.error || reasons)}</p>` : "") +
-    (result && !inspecting ? `<div class="recon-actions">Highlighted · ${h(endpoints)} ${button("clear", "Clear")}</div>` : "") +
-    (offPage ? button("reveal", "Show current result") : "") +
-    (results.length ? page(results, pageIndex, (item) => select(item, scope, selected), "list") :
-      settled ? "<p>No reconvergence found in the analyzed portion of this view.</p>" : ""));
-  const sections = [];
-  if (result && inspecting) {
-    metadata.resultKey = JSON.stringify([record.analysisScopeId, selected]);
-    metadata.summary = view + endpoints;
-    const rows = [], pathPage = record.pathPage;
-    result.paths.forEach((path, i) => {
-      const wires = path.edgeIds.filter((id) => scope.displayEdges.has(id));
-      rows.push(`<section class="recon-path" data-path-branch="${i}"><h4>Path ${i + 1} <small>· ${path.depth} gates · ${wires.length} edges</small></h4>` +
-        page(wires, pathPage[i], (id) => wireRow(scope, id), "path" + i) + "</section>");
-    });
-    const objectName = detail.ownerDocument?.querySelector?.("#netlistObjectDetails [data-selection-label]")?.textContent;
-    const objectPrefix = compare && object ? (object.side === "left" ? "A · " : "B · ") + object.context.unitId + " · " : "";
-    sections.push(`<p class="recon-scope">${h(summary)}</p><h3>${h(endpoints)}</h3>
-      <div class="recon-actions">${button("locate", "Locate")}${button("clear", "Clear")}${button("back", "Back to " + (objectName ? objectPrefix + objectName : "object"))}</div>${rows.join("")}` +
-      renderReconvergenceConnections({ scope, result, state, expanded: record.expanded,
-        retry: button("retry-detail", "Retry detail"),
-        renderPage: ids => page(ids, detailPage, id => wireRow(scope, id), "detail") }));
-  }
-  renderPages(detail, inspecting ? sections.join("") : relatedResults(object));
+      (state.error || reasons ? `<p class="recon-note">${h(state.error || reasons)}</p>` : ""),
+    actions: (result && !inspecting ? `<div class="recon-actions">Highlighted · ${h(endpoints)} ${button("clear", "Clear")}</div>` : "") +
+      (offPage ? button("reveal", "Show current result") : ""),
+    list: results.length ? page(results, pageIndex, (item) => select(item, scope, selected), "list") :
+      settled ? "<p>No reconvergence found in the analyzed portion of this view.</p>" : ""
+  });
+  if (!result || !inspecting) return renderRelated(detail, object);
+
+  const metadata = detail.dataset || {};
+  const key = JSON.stringify([record.analysisScopeId, selected]);
+  if (metadata.resultKey !== key) metadata.resultKey = key;
+  if (metadata.summary !== view + endpoints) metadata.summary = view + endpoints;
+  const objectName = detail.ownerDocument?.querySelector?.("#netlistObjectDetails [data-selection-label]")?.textContent;
+  const objectPrefix = compare && object ? (object.side === "left" ? "A · " : "B · ") + object.context.unitId + " · " : "";
+  const back = button("back", "Back to " + (objectName ? objectPrefix + objectName : "object"));
+  const title = `<p class="recon-scope">${h(summary)}</p><h3>${h(endpoints)}</h3>
+    <div class="recon-actions">${button("locate", "Locate")}${button("clear", "Clear")}${back}</div>`;
+  const { expanded, detailPage, pathPage } = record;
+  const regions = { result: title };
+  result.paths.forEach((path, i) => {
+    regions["path" + i] = {
+      inputs: [scope, path, pathPage[i]],
+      render() {
+        const wires = path.edgeIds.filter(id => scope.displayEdges.has(id));
+        return `<section class="recon-path" data-path-branch="${i}"><h4>Path ${i + 1} <small>· ${path.depth} gates · ${wires.length} edges</small></h4>` +
+          page(wires, pathPage[i], id => wireRow(scope, id), "path" + i) + "</section>";
+      }
+    };
+  });
+  regions.union = {
+    inputs: [scope, result, state.status, state.detailStatus, state.detailError, state.detail, expanded, detailPage],
+    render: () => renderReconvergenceConnections({ scope, result, state, expanded,
+      retry: button("retry-detail", "Retry detail"),
+      renderPage: ids => page(ids, detailPage, id => wireRow(scope, id), "detail") })
+  };
+  renderReconvergenceRegions(detail, regions);
 }
 
-function relatedResults(object) {
-  if (!object?.nodeId || !object.scope) return "";
+function renderRelated(detail, object) {
+  if (detail.dataset?.resultKey !== undefined) delete detail.dataset.resultKey;
+  if (detail.dataset?.summary !== undefined) delete detail.dataset.summary;
+  if (!object?.nodeId || !object.scope) return renderReconvergenceRegions(detail, {});
   const related = object.related?.get(object.nodeId) || [];
   const status = object.manager.read().status;
   const complete = status === "complete", settled = complete || status === "partial";
   const count = settled ? related.length + (complete ? "" : " found · partial") : analysisStatusText(status);
-  return `<h3>Related reconvergence · ${h(label(object.scope, object.nodeId))}</h3>
-    <p class="recon-scope">Witnesses in the visible view · ${h(count)}</p>` +
-    page(related, object.relatedPage, item => select(item, object.scope, object.selected), "related");
+  renderReconvergenceRegions(detail, {
+    object: `<h3>Related reconvergence · ${h(label(object.scope, object.nodeId))}</h3>
+      <p class="recon-scope">Witnesses in the visible view · ${h(count)}</p>`,
+    related: page(related, object.relatedPage, item => select(item, object.scope, object.selected), "related")
+  });
 }
 
 function wireRow(scope, id) {

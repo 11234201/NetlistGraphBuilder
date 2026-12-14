@@ -6,7 +6,7 @@ import { runBrowserTest } from "./browser_test_session.mjs";
 // report observations without making a known presentation defect the oracle.
 const args = process.argv.slice(2);
 assert.ok(!args.length || args.length === 1 && /^--stage=[0-4]$/.test(args[0]), "Expected --stage=0..4");
-const stage = args.length ? Number(args[0].at(-1)) : 2;
+const stage = args.length ? Number(args[0].at(-1)) : 3;
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const pair = `module top(input s,output z);
@@ -179,12 +179,24 @@ await runBrowserTest(async ({ browser, url }) => {
     if (stage >= 1) assert.equal(domain.summary, "No selection");
   });
 
-  await scenario(pair, "b1", 1024, 768, async ({ q, page, results, result, snapshot }) => {
-    await result(results);
+  await scenario(many, "inv0", 1024, 600, async ({ q, page, results, result, snapshot, action, settle }) => {
+    const row = results.last();
+    await row.scrollIntoViewIfNeeded();
+    const scroll = () => q("#navigatorPanel").evaluate(el => el.scrollTop);
+    const original = await scroll();
+    await result(row);
     await snapshot("B5 drawer");
     assert.ok(await q("#inspectorPanel").isVisible());
     assert.ok(await q("#navigatorPanel").isHidden());
-    if (stage >= 3) assert.ok(await page.evaluate(() => document.querySelector("#inspectorPanel").contains(document.activeElement)));
+    if (stage >= 3) {
+      assert.ok(original > 0);
+      assert.ok(await page.evaluate(() => document.querySelector("#inspectorPanel").contains(document.activeElement)));
+      await action("clear").click();
+      await settle();
+      assert.ok(await q("#navigatorPanel").isVisible());
+      assert.ok(await row.evaluate(el => el === document.activeElement));
+      assert.equal(await scroll(), original);
+    }
   });
 
   await scenario(pair, "b1", 1600, 800, async ({ page, q, inspector, detail, object, action, results, result, snapshot, settle }) => {

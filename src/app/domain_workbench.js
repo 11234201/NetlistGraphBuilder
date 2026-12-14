@@ -125,13 +125,14 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     writeViewport: (value) => { if (workspace) sessions.updateViewport(workspace.sessionId, value); }, select, save: persist });
   const structure = createAigStructureBridge({ activity, jobs, logProcess, mount, readWorkspace: () => workspace,
     readPanelState: () => panels.analysis, readPolicy: policy, renderPanels, persist,
+    onResultView: open => inspectorHost.dispatchEvent(new Event(open ? "analysis-open" : "analysis-return")),
     onResultCommand: () => { selectionRevision++; },
     isAnalysisVisible: () => panels.navigator.tab === "analysis" || Boolean(panels.analysis.selectedId) || panels.inspector.tab === "analysis",
     focus: (bounds) => canvas.focus(bounds), onSelectionChange: () => refreshSelectionHighlights() });
   const panelEvent = createAigPanelActions({
     readWorkspace: () => workspace, readPanels: () => panels, readFanoutThreshold: () => policy().fanoutThreshold,
     readClipboard: () => windowTarget.navigator?.clipboard, structureAction: data => structure.action(data),
-    refreshSelectionHighlights, renderPanels, persist, select, selectedId, setStatus, diagnostics
+    renderPanels, persist, select, selectedId, setStatus, diagnostics
   });
   function refreshPolicy() {
     if (!workspace) return;
@@ -166,7 +167,6 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       const nextPanels = sameGraph ? panels : restore?.panels;
       const focusedObjectId = sameGraph ? document.activeElement?.closest("[data-domain-object]")?.dataset.domainObject : null;
       const navigatorScroll = sameGraph ? get("navigatorPanel").scrollTop : 0;
-      const inspectorScroll = sameGraph ? inspectorHost.scrollTop : 0;
       if (updatingLevels) sessions.updateViewport(next.sessionId, canvas.viewport());
       if (policyChanged) sessions.update(next.sessionId, () => ({ presentationPolicy: livePolicy }), { invalidateComputation: false });
       suspendLegacy();
@@ -202,7 +202,6 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       syncPolicyControls();
       if (focusedObjectId) objectElements.get(focusedObjectId)?.focus({ preventScroll: true });
       get("navigatorPanel").scrollTop = navigatorScroll;
-      inspectorHost.scrollTop = inspectorScroll;
       return true;
     } });
   function beginImport(request = importRequests.begin(), options) {

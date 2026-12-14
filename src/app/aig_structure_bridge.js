@@ -6,8 +6,9 @@ import { aigDetailSection, aigResultList, revealAigStructureSelection } from "..
 const pageIndex = value => Math.max(0, Math.floor(Number(value) || 0));
 
 export function createAigStructureBridge({ activity, jobs, logProcess, mount, readWorkspace, readPanelState, readPolicy,
-  renderPanels, persist, focus, onSelectionChange = () => {}, onResultCommand = () => {}, isAnalysisVisible = () => true }) {
-  let query = null, lastData = null, attaching = false;
+  renderPanels, persist, focus, onSelectionChange = () => {}, onResultCommand = () => {}, onResultView = () => {},
+  isAnalysisVisible = () => true }) {
+  let query = null, lastData = null, attaching = false, clearing = false;
   let nodeRoles = null, presentationFailure = null;
   const canvas = createAigStructureCanvas({ mount, serialize: serializeSvgPrimitive,
     readBaseEdgeStyle(id) {
@@ -25,9 +26,17 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
     if (panel.selectedId && (state.status === "cancelled" || state.status === "error" || (state.data && !query?.get(panel.selectedId)))) {
       panel.selectedId = null;
     }
-    refresh(); onSelectionChange();
-    if (!attaching && isAnalysisVisible()) renderPanels();
-    if (query?.get(panel.selectedId)?.category === "reconvergence" && state.detailStatus === "idle" && ["complete", "partial"].includes(state.status)) requestDetail();
+    // detail() publishes the initial state synchronously, including cache hits
+    // and resetting the previous detail. Render that state only once.
+    if (query?.get(panel.selectedId)?.category === "reconvergence" && state.detailStatus === "idle" && ["complete", "partial"].includes(state.status)) {
+      requestDetail();
+      return;
+    }
+    if (attaching || (state.status === "running" && state.progress)) return;
+    refresh();
+    if (clearing) return;
+    onSelectionChange();
+    if (panel.selectedId || isAnalysisVisible()) renderPanels();
   } });
   // The saved result is a restore hint until this scope has resolved it.
   function resultId() { return query?.get(readPanelState().selectedId)?.id ?? null; }
@@ -77,8 +86,9 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
     const panel = readPanelState(), result = query?.get(panel.selectedId);
     if (!result) return false;
     const detail = analysis.read().detail;
-    const current = aigDetailSection(result, panel.detailSection, detail);
-    const next = section ? aigDetailSection(result, section, detail) : current;
+    // A restored union can still be loading while the witness list is visible.
+    const current = panel.detailSection ?? aigDetailSection(result);
+    const next = aigDetailSection(result, section ?? current, detail);
     const detailPages = { ...panel.detailPages, [current]: panel.detailPage };
     const detailPage = pageIndex(requestedPage ?? detailPages[next]);
     delete detailPages[next];
@@ -97,8 +107,17 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
     onResultCommand();
     Object.assign(readPanelState(), revealAigStructureSelection(query, readPanelState(), id));
     const ready = analysis.detail(result.category === "reconvergence" ? result : null, fromCommand);
-    refresh(); renderPanels(); persist();
+    persist();
+    onResultView(true);
     return ready;
+  }
+  function clearSelection() {
+    if (!readPanelState().selectedId) return false;
+    readPanelState().selectedId = null;
+    // The caller knows the new object and owns its panel commit.
+    clearing = true;
+    try { analysis.detail(null); } finally { clearing = false; }
+    return true;
   }
   function locate() {
     const selected = query?.get(readPanelState().selectedId), workspace = readWorkspace();
@@ -130,7 +149,7 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
       attaching = true;
       try { analysis.bind(workspace); refresh(); } finally { attaching = false; }
     },
-    clearSelection() { if (!readPanelState().selectedId) return; readPanelState().selectedId = null; analysis.detail(null); refresh(); },
+    clearSelection,
     action(data) {
       if (data.aigAnalysisSelect) { choose(data.aigAnalysisSelect); return true; }
       if (data.aigAnalysisCategory) return updatePanel(aigResultList(readPanelState(), data.aigAnalysisCategory,
@@ -143,8 +162,12 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
       if (data.aigAnalysisAction === "locate") locate();
       else if (data.aigAnalysisAction === "retry-detail") requestDetail();
       else if (data.aigAnalysisAction === "clear") {
-        if (readPanelState().selectedId) onResultCommand();
-        this.clearSelection(); renderPanels(); persist();
+        if (!clearSelection()) return true;
+        onResultCommand();
+        onSelectionChange();
+        renderPanels();
+        persist();
+        onResultView(false);
       }
       else if (data.aigAnalysisAction === "cancel") analysis.cancel();
       else if (data.aigAnalysisAction === "run") analysis.run();

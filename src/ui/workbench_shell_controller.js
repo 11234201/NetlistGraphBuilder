@@ -89,6 +89,7 @@ export function createWorkbenchShell({
 
   function selectNavigatorTab(tab, persist = true) {
     if (disposed || !["hierarchy", "design", "analysis", "path"].includes(tab)) return;
+    if (prefs.navigatorTab !== tab && elements.navigator.panel) elements.navigator.panel.scrollTop = 0;
     prefs.navigatorTab = tab;
     for (const button of tabs) {
       const selected = button.getAttribute("data-nav-tab") === tab;

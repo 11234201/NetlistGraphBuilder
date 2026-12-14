@@ -4,10 +4,11 @@ const focusFields = ["aigFilter", "aigNavTab", "aigInspectorTab", "aigSelect", "
   "aigAnalysisSelect", "aigAnalysisCategory", "aigAnalysisPage", "aigAnalysisDetailPage", "aigAnalysisAction",
   "aigAnalysisSection", "aigCiToggle"];
 
-export function createAigPanelInteractions({ document, navigatorHost, inspectorHost, onAction, onFilter }) {
+export function createAigPanelInteractions({ document, navigatorHost, navigatorPanel, inspectorHost, onAction, onFilter }) {
   const hosts = [navigatorHost, inspectorHost];
   const filterValues = new Map();
-  let composing = null, deferredRender = null;
+  let composing = null, deferredNavigator;
+  let lastNavigator = null, lastTarget = null, objectScroll = 0;
 
   function filter(event) {
     const input = event.target;
@@ -26,13 +27,13 @@ export function createAigPanelInteractions({ document, navigatorHost, inspectorH
     host.addEventListener("change", filter);
     host.addEventListener("input", (event) => { if (event.target.type === "search") filter(event); });
     host.addEventListener("compositionstart", (event) => {
-      if (event.target.dataset.aigFilter) composing = event.target;
+      if (event.target.dataset.aigFilter && navigatorHost.contains(event.target)) composing = event.target;
     });
     host.addEventListener("compositionend", (event) => {
       if (composing !== event.target) return;
       composing = null;
       filter(event);
-      if (deferredRender) render(deferredRender);
+      if (deferredNavigator) renderNavigator(deferredNavigator);
     });
     host.addEventListener("keydown", (event) => {
       const tab = event.target.closest('[role="tab"]');
@@ -47,21 +48,46 @@ export function createAigPanelInteractions({ document, navigatorHost, inspectorH
     });
   }
 
-  function render({ navigator, inspector }) {
-    if (composing && navigatorHost.contains(composing)) { deferredRender = { navigator, inspector }; return; }
-    deferredRender = null;
+  function replace(host, markup) {
     const active = document.activeElement;
-    const host = hosts.find((candidate) => candidate.contains(active));
-    const restore = host ? captureFocus(host, active) : null;
-    navigatorHost.innerHTML = navigator;
-    inspectorHost.innerHTML = inspector;
-    if (composing && !navigatorHost.contains(composing)) composing = null;
-    for (const input of navigatorHost.querySelectorAll("[data-aig-filter]")) filterValues.set(input.dataset.aigFilter, input.value);
+    const restore = host.contains(active) ? captureFocus(host, active) : null;
+    host.innerHTML = markup;
     restore?.();
+  }
+  function renderNavigator({ navigator, target }) {
+    if (composing && navigatorHost.contains(composing)) {
+      deferredNavigator = { navigator, target };
+      return;
+    }
+    composing = null;
+    deferredNavigator = undefined;
+    if (navigatorPanel && (target.navigatorTab !== lastNavigator?.navigatorTab || target.category !== lastNavigator?.category)) {
+      navigatorPanel.scrollTop = 0;
+    }
+    replace(navigatorHost, navigator);
+    lastNavigator = target;
+    filterValues.clear();
+    for (const input of navigatorHost.querySelectorAll("[data-aig-filter]")) filterValues.set(input.dataset.aigFilter, input.value);
+  }
+  function render({ navigator, inspector, target = {} }) {
+    if (navigator !== undefined) renderNavigator({ navigator, target });
+    const sameObject = lastTarget && target.objectId === lastTarget.objectId && target.scope === lastTarget.scope
+      && target.inspectorTab === lastTarget.inspectorTab;
+    const sameTarget = sameObject && target.resultId === lastTarget.resultId;
+    if (inspector === undefined && (sameTarget || !Object.hasOwn(target, "resultId"))) return;
+    if (!sameObject) objectScroll = 0;
+    else if (!lastTarget.resultId && target.resultId) objectScroll = inspectorHost.scrollTop;
+    const top = sameTarget ? inspectorHost.scrollTop : target.resultId ? 0 : objectScroll;
+    if (inspector !== undefined) replace(inspectorHost, inspector);
+    inspectorHost.scrollTop = top;
+    lastTarget = target;
   }
   function reset() {
     composing = null;
-    deferredRender = null;
+    deferredNavigator = undefined;
+    lastNavigator = null;
+    lastTarget = null;
+    objectScroll = 0;
     filterValues.clear();
     for (const host of hosts) host.replaceChildren();
   }

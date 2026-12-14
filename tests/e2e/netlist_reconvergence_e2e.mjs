@@ -26,6 +26,10 @@ await runBrowserTest(async ({ browser, url }) => {
           if (request.type === "detail") window.reconTest.details++;
           if (request.type === window.reconTest.fail) throw new Error("Injected netlist " + request.type + " failure", { cause: new Error("test worker cause") });
           if (request.type === "analyze" && window.reconTest.hold) return;
+          if (request.type === "detail" && window.reconTest.holdDetail) {
+            window.reconTest.release = () => { window.reconTest.holdDetail = false; send(request); };
+            return;
+          }
           return send(request);
         };
       }
@@ -54,8 +58,17 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await tab("connections").getAttribute("aria-selected"), "true");
     const viewport = () => page.locator("#schematicMount .schematic-content").getAttribute("transform");
     const before = await viewport();
+    await page.evaluate(() => { window.reconTest.holdDetail = true; });
     await result.click();
+    await page.waitForFunction(() => window.reconTest.release);
+    const witness = await detail.locator(".recon-path").first().elementHandle();
+    const selectedRow = await result.elementHandle();
+    await button("locate").focus();
+    await page.evaluate(() => window.reconTest.release());
     await page.waitForFunction(() => /Connections between endpoints\s*complete/.test(document.querySelector("#netlistAnalysisDetail").textContent));
+    assert.ok(await witness.evaluate(element => element.isConnected));
+    assert.ok(await selectedRow.evaluate(element => element.isConnected));
+    assert.ok(await button("locate").evaluate(element => document.activeElement === element));
     assert.match(await detail.textContent(), /Path 1 · 2 gates · 2 edges/);
     assert.equal(await tab("analysis").getAttribute("aria-selected"), "true");
     assert.equal(await result.getAttribute("aria-pressed"), "true");

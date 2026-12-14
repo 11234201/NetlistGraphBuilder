@@ -10,7 +10,8 @@ import { createArtifactStore } from "../../src/application/artifact_store.js";
 import { createJobCoordinator } from "../../src/application/job_coordinator.js";
 import { createDocumentEnvelope } from "../../src/contracts/document.js";
 
-async function harness(t, results, detailNodes = [], { logProcess, onResultCommand, run = async () => ({ status: "complete" }),
+async function harness(t, results, detailNodes = [], { logProcess, onResultCommand, onResultView, renderPanels = () => {},
+  run = async () => ({ status: "complete" }),
   detail = async ({ id }) => ({ id, status: "complete", nodeIds: detailNodes }) } = {}) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
   Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: () => 0 });
@@ -28,8 +29,8 @@ async function harness(t, results, detailNodes = [], { logProcess, onResultComma
     ["extra", { x: 1000, y: 500, width: 20, height: 20 }]
   ]) };
   const panel = { selectedId: null, category: "block", type: "xor", page: 0 }, focused = [];
-  const bridge = createAigStructureBridge({ jobs, logProcess, onResultCommand, mount: { querySelector: () => null }, readWorkspace: () => workspace,
-    readPanelState: () => panel, readPolicy: () => ({}), renderPanels() {}, persist() {}, focus: (bounds) => focused.push(bounds) });
+  const bridge = createAigStructureBridge({ jobs, logProcess, onResultCommand, onResultView, mount: { querySelector: () => null }, readWorkspace: () => workspace,
+    readPanelState: () => panel, readPolicy: () => ({}), renderPanels, persist() {}, focus: (bounds) => focused.push(bounds) });
   t.after(() => bridge.dispose());
   bridge.attach(workspace, new Map()); bridge.action({ aigAnalysisAction: "run" });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -50,6 +51,31 @@ test("locate includes highlighted path-union nodes outside the two witness paths
   f.bridge.choose(result.id); await f.settle();
   assert.equal(f.bridge.locate(), true);
   assert.deepEqual(f.focused.at(-1), { x: 0, y: 0, width: 1020, height: 520 });
+});
+
+test("one synchronous commit precedes each explicit result transition, and background updates do not open drawers", async t => {
+  const trace = [];
+  const { bridge, settle } = await harness(t, [
+    { id: "block", category: "block", kind: "xor" }, { id: "pair", category: "reconvergence" }
+  ], ["s", "t"], {
+    renderPanels: () => trace.push("render"), onResultView: open => trace.push(open ? "open" : "return"),
+    run({ onProgress }) { onProgress({ stage: "blocks" }); onProgress({ stage: "reconvergence" }); return { status: "complete" }; }
+  });
+  assert.deepEqual(trace.splice(0), ["render", "render"], "only running and complete affect visible panels");
+  bridge.choose("block");
+  assert.deepEqual(trace.splice(0), ["render", "open"]);
+  bridge.choose("pair");
+  assert.deepEqual(trace.splice(0), ["render", "open"]);
+  await settle();
+  assert.deepEqual(trace.splice(0), ["render"], "the union settles in place");
+  bridge.action({ aigAnalysisAction: "clear" });
+  assert.deepEqual(trace.splice(0), ["render", "return"]);
+  await bridge.selectResult("pair");
+  assert.deepEqual(trace.splice(0), ["render", "open"], "cached detail publishes once");
+  bridge.clearSelection();
+  assert.deepEqual(trace, [], "ordinary object selection owns its final panel render");
+  bridge.action({ aigAnalysisAction: "clear" });
+  assert.deepEqual(trace, [], "no return event without an active result");
 });
 
 test("following a related result reveals its actual page after changing the filter", async (t) => {
