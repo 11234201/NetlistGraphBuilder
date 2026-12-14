@@ -95,7 +95,7 @@ export function createCanvasRenderer({ scene, painter, context, requestFrame, ca
         if (sliced && now() >= deadline && nextNode < nodeCount) return yieldPaint();
       }
       report();
-      if (current()) onPaint({ ...view, wireIndexes }, nodeCount, wireCount, detail);
+      if (current()) onPaint({ ...view, nodeIndexes, wireIndexes }, nodeCount, wireCount, detail);
     }
 
     function yieldPaint() {

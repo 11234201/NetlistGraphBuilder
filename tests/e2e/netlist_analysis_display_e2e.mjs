@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runBrowserTest } from "./browser_test_session.mjs";
 
@@ -6,7 +7,7 @@ import { runBrowserTest } from "./browser_test_session.mjs";
 // report observations without making a known presentation defect the oracle.
 const args = process.argv.slice(2);
 assert.ok(!args.length || args.length === 1 && /^--stage=[0-4]$/.test(args[0]), "Expected --stage=0..4");
-const stage = args.length ? Number(args[0].at(-1)) : 3;
+const stage = args.length ? Number(args[0].at(-1)) : 4;
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const pair = `module top(input s,output z);
@@ -18,6 +19,30 @@ const direct = `module depth(input s); wire q,y; INV inv(.A(s),.Y(q));
 const branches = Array.from({ length: 13 }, (_, i) =>
   `wire q${i}, y${i}; INV inv${i}(.A(s),.Y(q${i})); NAND2 merge${i}(.A(s),.B(q${i}),.Y(y${i}));`);
 const many = "module many(input s);" + branches.join("\n") + "endmodule";
+
+async function checkWirePixels(page, [x, y], colors) {
+  // Inspect the painted line itself. A class or filter can match even when
+  // the SVG renderer clips the outline on a horizontal or vertical segment.
+  const png = await page.screenshot({ clip: { x: Math.floor(x) - 9, y: Math.floor(y) - 9, width: 18, height: 18 } });
+  const counts = await page.evaluate(async ({ pixels, colors }) => {
+    const img = new Image();
+    img.src = "data:image/png;base64," + pixels;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    const rgba = ctx.getImageData(0, 0, img.width, img.height).data;
+    return colors.map(color => {
+      const rgb = color.match(/\d+/g).slice(0, 3).map(Number);
+      let count = 0;
+      for (let i = 0; i < rgba.length; i += 4) {
+        if (rgb.every((v, j) => Math.abs(rgba[i + j] - v) < 24)) count++;
+      }
+      return count;
+    });
+  }, { pixels: png.toString("base64"), colors });
+  assert.ok(counts.every(count => count >= 3), JSON.stringify({ colors, counts }));
+}
 
 await runBrowserTest(async ({ browser, url }) => {
   async function scenario(source, cell, width, height, run) {
@@ -221,6 +246,8 @@ await runBrowserTest(async ({ browser, url }) => {
         strokes: [...edge.querySelectorAll("path")].map(path => getComputedStyle(path).stroke) };
     });
     const before = await style();
+    const viewport = () => q("#schematicMount .schematic-content").getAttribute("transform");
+    const originalTransform = await viewport();
     const point = await wire.evaluate(el => {
       const p = el.getPointAtLength(el.getTotalLength() / 2).matrixTransform(el.getScreenCTM());
       return [p.x, p.y];
@@ -229,6 +256,20 @@ await runBrowserTest(async ({ browser, url }) => {
     await settle();
     const selected = await style();
     assert.ok(selected.selected && before.role && before.role === selected.role);
+    if (stage >= 4) {
+      const selection = await wire.evaluate(el => getComputedStyle(el).getPropertyValue("--selected").trim());
+      const rgb = selection.slice(1).match(/../g).map(pair => Number.parseInt(pair, 16));
+      await checkWirePixels(page, point, [before.stroke, "rgb(" + rgb.join(",") + ")"]);
+      const exported = page.waitForEvent("download");
+      await q("#exportSvgButton").evaluate(button => button.click());
+      const svg = await readFile(await (await exported).path(), "utf8");
+      const hasBoth = await page.evaluate(markup => {
+        const doc = new DOMParser().parseFromString(markup, "image/svg+xml");
+        return Boolean(doc.querySelector('.edge.is-selected[data-recon-role][data-net="p"] .wire'));
+      }, svg);
+      assert.ok(hasBoth, "export keeps selection and analysis on the same logical connection");
+      assert.equal(await viewport(), originalTransform);
+    }
     await action("clear").click();
     await settle();
     const cleared = await style();
@@ -236,10 +277,26 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.ok(cleared.selected && !cleared.role);
     assert.equal(selected.d, before.d);
     assert.equal(cleared.d, before.d);
+    assert.equal(await viewport(), originalTransform);
     if (stage >= 4) {
       assert.notEqual(before.stroke, cleared.stroke);
       const paint = [...selected.filter, ...selected.strokes].join(" ");
       assert.ok(paint.includes(before.stroke) && paint.includes(cleared.stroke), paint);
+      await result(results);
+      await q("#rendererSelect").selectOption("canvas", { force: true });
+      await page.waitForFunction(() => {
+        const info = document.querySelector("#schematicMount").__ngbViewportInspect?.();
+        return info?.backend === "canvas" && !info.painting;
+      });
+      await settle();
+      const hit = () => q("#schematicMount").evaluate((mount, [x, y]) =>
+        mount.__ngbViewportInspect().hitTest(x, y)?.netName, point);
+      assert.equal(await hit(), "p");
+      await checkWirePixels(page, point, [before.stroke, cleared.stroke]);
+      await action("clear").click();
+      await settle();
+      assert.equal(await hit(), "p");
+      await checkWirePixels(page, point, [cleared.stroke]);
     }
   });
   console.log(`Netlist Analysis display stage ${stage} passed`);

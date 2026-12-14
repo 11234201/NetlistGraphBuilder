@@ -10,44 +10,89 @@ export function createCanvasSelectionOverlay(scene, painter, context) {
   let groups = [];
   let wiresById;
   const resolvedBySelection = new WeakMap();
-  const visibleByView = new WeakMap();
+  const visibleNodes = new WeakMap();
+  const visibleWires = new WeakMap();
 
   function draw(view, detail, draggedNodeId) {
     clearCanvas(context);
     if (!view?.width || !view.height) return;
     applySceneTransform(context, view);
-    for (const spec of [...groups, path, counterpart, selection]) {
-      if (spec === EMPTY_SELECTION) continue;
+    const scale = view.projection.scale;
+    const foreground = [path, counterpart, selection].filter(spec => spec !== EMPTY_SELECTION);
+    // Defer shared primitives to the foreground pass. Match physical objects,
+    // so a selected logical edge does not recolor every branch of a trunk.
+    const selected = groups.length ? foreground.map(resolve) : [];
+    const wireLayers = selected.filter(layer => layer.wires.size);
+    const outlines = new Map();
+    for (const spec of [...groups, ...foreground]) {
       const resolved = resolve(spec);
-      const { nodes, pins } = resolved;
-      const wires = visibleWires(view, resolved);
-      if (detail === "overview") painter.drawOverviewHighlights(context, wires, view.projection.scale, spec.groupClass);
-      else for (const wire of wires) painter.drawWireHighlight(context, wire, detail, view.projection.scale, "selected", spec.groupClass);
+      const { pins } = resolved;
+      const nodes = visibleItems(view, view.nodeIndexes, scene.nodes, resolved.nodes, visibleNodes);
+      let wires = view.wireIndexes
+        ? visibleItems(view, view.wireIndexes, scene.wireItems, resolved.wires, visibleWires)
+        : (resolved.all ??= [...resolved.wires]);
+      if (spec.groupClass && wireLayers.length) {
+        wires = wires.filter(wire => {
+          if (!wireLayers.some(layer => layer.wires.has(wire))) return true;
+          outlines.set(wire, spec.groupClass);
+          return false;
+        });
+      }
+      if (detail === "overview") {
+        drawOverview(wires, scale, spec.groupClass, outlines, view.compare?.matchedNetNames);
+      } else for (const wire of wires) {
+        const group = outlines.get(wire);
+        const groupClass = spec.groupClass || group;
+        const unmatched = view.compare && !view.compare.matchedNetNames.has(wire.selectionNet ?? wire.net);
+        painter.drawWireHighlight(context, wire, detail, scale, unmatched ? "unmatched" : "selected", groupClass, Boolean(group));
+      }
       for (const node of nodes) {
-        if (node.id !== draggedNodeId) painter.drawNodeHighlight(context, node, detail, { pins, groupClass: spec.groupClass });
+        if (node.id === draggedNodeId) continue;
+        if (spec.groupClass && selected.some(layer => layer.nodes.has(node))) {
+          outlines.set(node, spec.groupClass);
+          continue;
+        }
+        const group = outlines.get(node);
+        const groupClass = spec.groupClass || group;
+        const unmatched = view.compare?.unmatchedNodeIds.has(node.id);
+        painter.drawNodeHighlight(context, node, detail, { pins, groupClass, selected: Boolean(group), scale,
+          kind: unmatched ? "unmatched" : "selected" });
       }
     }
   }
 
+  function drawOverview(wires, scale, groupClass, outlines, matchedNetNames) {
+    if (groupClass || !outlines.size) {
+      painter.drawOverviewHighlights(context, wires, scale, groupClass, false, matchedNetNames);
+      return;
+    }
+    const batches = new Map();
+    for (const wire of wires) {
+      const group = outlines.get(wire);
+      if (!batches.has(group)) batches.set(group, []);
+      batches.get(group).push(wire);
+    }
+    for (const [group, batch] of batches) painter.drawOverviewHighlights(context, batch, scale, group, Boolean(group), matchedNetNames);
+  }
+
   // Use the committed base paint's culling result, keeping the complete
-  // selection for the next pan. Never compile an offscreen wire primitive.
-  function visibleWires(view, resolved) {
-    const { wireIndexes } = view;
-    const { wires } = resolved;
-    if (!wireIndexes || !wires.size) return resolved.all ??= [...wires];
+  // selection for the next pan. Never compile an offscreen primitive.
+  function visibleItems(view, indexes, items, selected, cache) {
+    if (!indexes) return selected;
+    if (!selected.size) return [];
     const result = [];
-    if (wireIndexes.length <= wires.size) {
-      for (const index of wireIndexes) {
-        const wire = scene.wireItems[index];
-        if (wires.has(wire)) result.push(wire);
+    if (indexes.length <= selected.size) {
+      for (const index of indexes) {
+        const item = items[index];
+        if (selected.has(item)) result.push(item);
       }
     } else {
-      let visible = visibleByView.get(view);
+      let visible = cache.get(view);
       if (!visible) {
-        visible = new Set(wireIndexes.map(index => scene.wireItems[index]));
-        visibleByView.set(view, visible);
+        visible = new Set(indexes.map(index => items[index]));
+        cache.set(view, visible);
       }
-      for (const wire of wires) if (visible.has(wire)) result.push(wire);
+      for (const item of selected) if (visible.has(item)) result.push(item);
     }
     return result;
   }
@@ -66,7 +111,7 @@ export function createCanvasSelectionOverlay(scene, painter, context) {
       wiresById ??= new Map(scene.wireItems.map(wire => [wire.id, wire]));
       for (const id of spec.wireIds) if (wiresById.has(id)) wires.add(wiresById.get(id));
     }
-    const nodes = spec.nodeIds.map(id => indexes.nodeById.get(id)).filter(Boolean);
+    const nodes = new Set(spec.nodeIds.map(id => indexes.nodeById.get(id)).filter(Boolean));
     result = { nodes, wires, pins: new Set(spec.pinIds) };
     resolvedBySelection.set(spec, result);
     return result;

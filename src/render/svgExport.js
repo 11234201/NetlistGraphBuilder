@@ -66,6 +66,12 @@ const EXPORT_CSS = `
 [data-recon-role="region"] { --recon-color: #368577; }
 .node[data-recon-role] .node-shape { stroke: var(--recon-color); stroke-width: 3.2; }
 .edge[data-recon-role] .wire { stroke: var(--recon-color); stroke-width: max(3.2px, var(--wire-width, 1.6px)); }
+.edge[data-recon-role]:is(.is-selected,.is-compare-counterpart) .wire,
+.edge[data-recon-role] .wire.is-selected,
+.node[data-recon-role]:is(.is-selected,.is-compare-counterpart) .node-selection-outline {
+  stroke: var(--recon-color);
+  filter: drop-shadow(1.5px 1.5px 0 var(--selected)) drop-shadow(-1.5px -1.5px 0 var(--selected));
+}
 `;
 
 export function createStandaloneSvg(svgMarkup, path, scope = "", display = {}) {

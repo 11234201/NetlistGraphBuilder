@@ -36,7 +36,7 @@ export function createCanvasPrimitivePainter(theme, Path = globalThis.Path2D) {
       if (tag === "text") {
         paintText(context, attributes, children, style, lowDetail && PORT_LABEL_WITH_BADGE.test(attributes.class) ? 6 : 0);
         if (attributes.class === "wire-label") wireLabel = { attributes, style };
-      } else paintShape(context, readPath(primitive), style, role === "outline");
+      } else paintShape(context, readPath(primitive), style, role === "outline", options.selectionRim);
     }
 
     visit(root, rootClass);
@@ -54,8 +54,13 @@ export function createCanvasPrimitivePainter(theme, Path = globalThis.Path2D) {
     const key = `${parentClass}/${role}`;
     let style = styles.get(key);
     if (!style) {
-      const attributes = role === "pin" ? { ...primitive.attributes, class: combineClasses(primitive.attributes?.class, "is-selected") }
-        : primitive.attributes;
+      let attributes = primitive.attributes;
+      if (role === "pin") attributes = { ...attributes, class: combineClasses(attributes?.class, "is-selected") };
+      // Auxiliary arcs have their own geometry but use the same group stroke
+      // as the main shape while a selection surrounds both.
+      if (role === "outline" && attributes?.class === "gate-extra-shape") {
+        attributes = { ...attributes, class: "gate-extra-shape node-shape" };
+      }
       styles.set(key, style = theme.read(primitive.tag, attributes, parentClass, wireWidth));
     }
     return style;
@@ -119,7 +124,19 @@ function numbers(attributes, names) {
   return values;
 }
 
-function paintShape(context, path, style, outline) {
+// Stroke the very same path twice so gaps, bends and dashes coincide. Canvas
+// already applies DPR in its transform. Sizes here are in CSS pixels.
+export function paintSelectionRim(context, { color, scale }, draw) {
+  const inner = context.strokeStyle;
+  const width = Math.max(context.lineWidth, 2 / scale);
+  context.strokeStyle = color;
+  context.lineWidth = width + 2 * 1.5 / scale;
+  draw();
+  context.strokeStyle = inner;
+  context.lineWidth = width;
+}
+
+function paintShape(context, path, style, outline, selectionRim) {
   if (!outline && style.fill !== "none" && style.fillOpacity > 0) {
     context.globalAlpha = style.opacity * style.fillOpacity;
     context.fillStyle = style.fill;
@@ -127,6 +144,7 @@ function paintShape(context, path, style, outline) {
   }
   if (hasStroke(style)) {
     applyStroke(context, style);
+    if (outline && selectionRim) paintSelectionRim(context, selectionRim, () => context.stroke(path));
     context.stroke(path);
   }
   context.globalAlpha = 1;

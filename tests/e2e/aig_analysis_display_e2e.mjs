@@ -9,7 +9,7 @@ const args = process.argv.slice(2);
 assert.ok(!args.length || args.length === 1 && /^--stage=[0-4]$/.test(args[0]), "Expected --stage=0..4");
 // The default follows the delivered stage. Earlier stages record the same
 // observations, with assertions only for already delivered behavior.
-const stage = args.length ? Number(args[0].split("=")[1]) : 3;
+const stage = args.length ? Number(args[0].split("=")[1]) : 4;
 const fixture = await readFile(new URL("../fixtures/aig/structure_analysis.blif", import.meta.url), "utf8");
 const file = (name, text) => ({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
 const roots = Array.from({ length: 25 }, (_, i) => "x" + i);
@@ -64,7 +64,7 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(await results.count(), 3);
     await page.evaluate(() => {
       window.originalCanvas = document.querySelector("#schematicMount svg");
-      window.originalTransform = window.originalCanvas.querySelector("g")?.getAttribute("transform");
+      window.originalTransform = window.originalCanvas.querySelector(".schematic-content").getAttribute("transform");
       window.replacements = {};
       for (const id of ["domainNavigator", "domainInspector"]) {
         window.replacements[id] = 0;
@@ -91,7 +91,7 @@ await runBrowserTest(async ({ browser, url }) => {
       assert.equal(await current.getAttribute("data-aig-analysis-select"), selected);
     } else await filter.selectOption("all");
     assert.ok(await page.evaluate(() => window.originalCanvas === document.querySelector("#schematicMount svg") &&
-      window.originalTransform === window.originalCanvas.querySelector("g")?.getAttribute("transform")));
+      window.originalTransform === window.originalCanvas.querySelector(".schematic-content").getAttribute("transform")));
 
     const replace = page.locator("#setFocusedRootButton");
     const commands = await page.locator("#setFocusedRootButton, #addFocusedRootButton, #focusedViewButton, [data-path-selection]")
@@ -112,17 +112,38 @@ await runBrowserTest(async ({ browser, url }) => {
 
     await results.filter({ hasText: "a → x" }).click();
     await page.waitForFunction(() => /edges \(complete\)/.test(document.querySelector("#domainInspector").innerText));
-    const obstacles = await page.locator("#schematicMount svg").evaluate(svg => {
+    const conflicts = () => page.locator("#schematicMount svg").evaluate(svg => {
       const labels = [...svg.querySelectorAll(".aig-analysis-role-label")];
       const shapes = [...svg.querySelectorAll(".aig-node-shape, .aig-block-label rect")];
-      return labels.flatMap(label => shapes.filter(shape => {
+      return labels.flatMap((label, index) => [...shapes, ...labels.slice(index + 1)].filter(shape => {
         const a = label.getBoundingClientRect(), b = shape.getBoundingClientRect();
         return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
       }).map(shape => [label.textContent, shape.closest("[data-aig-node]")?.dataset.aigNode]));
     });
+    const obstacles = await conflicts();
     await record("B7", { obstacles });
     for (const role of ["stem", "merge"]) assert.equal(await page.locator(`[data-aig-analysis-role="${role}"] .aig-analysis-halo`).count(), 1);
-    if (stage >= 4) assert.deepEqual(obstacles, []);
+    if (stage >= 4) {
+      assert.deepEqual(obstacles, []);
+      const labels = page.locator("#schematicMount .aig-analysis-role-label");
+      const contents = await labels.allTextContents();
+      const stageBox = await page.locator("#canvas").boundingBox();
+      const transform = () => page.locator("#schematicMount .schematic-content").getAttribute("transform");
+      const before = await transform();
+      await page.mouse.move(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
+      await page.mouse.wheel(0, 250);
+      await page.waitForFunction(value => document.querySelector("#schematicMount .schematic-content").getAttribute("transform") !== value, before);
+      await nextFrame();
+      assert.deepEqual(await conflicts(), []);
+      assert.deepEqual(await labels.allTextContents(), contents);
+      const download = page.waitForEvent("download");
+      await page.locator("#exportSvgButton").evaluate(button => button.click());
+      const svg = await readFile(await (await download).path(), "utf8");
+      assert.match(svg, /stroke-dasharray="5 4"/);
+      assert.equal((svg.match(/class="aig-analysis-role-label"/g) || []).length, contents.length);
+      for (const role of ["stem", "merge"]) assert.ok(svg.includes('data-aig-analysis-role="' + role + '"'));
+      assert.ok(await page.evaluate(() => window.originalCanvas === document.querySelector("#schematicMount svg")));
+    }
     await clear.click();
     assert.equal(await page.locator("[data-aig-analysis-role]").count(), 0);
 
@@ -166,6 +187,10 @@ await runBrowserTest(async ({ browser, url }) => {
       await related.last().click();
       assert.equal(await current.getAttribute("data-aig-analysis-select"),
         await inspector.locator("[data-aig-analysis-inspected]").getAttribute("data-aig-analysis-inspected"));
+      if (stage >= 4) {
+        await inspector.locator(".aig-witness-list").waitFor();
+        assert.deepEqual(await conflicts(), [], "dense fanout cannot place endpoint labels over another node");
+      }
     }
     await page.setViewportSize({ width: 1024, height: 768 });
     await nextFrame();

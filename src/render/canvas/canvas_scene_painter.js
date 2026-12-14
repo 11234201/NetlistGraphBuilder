@@ -1,4 +1,4 @@
-import { createCanvasPrimitivePainter } from "./canvas_primitive_painter.js";
+import { createCanvasPrimitivePainter, paintSelectionRim } from "./canvas_primitive_painter.js";
 import { CELL_MAPPING_CHANGES } from "../../contracts/provider_snapshot.js";
 export { getViewportDetailLevel as getCanvasDetailLevel } from "../../foundation/viewport_detail.js";
 
@@ -6,6 +6,8 @@ const REGISTER_KIND = /^(?:dff|sdff|register|latch)/i;
 const PIN_MARKER = /(?:^|\s)(?:pin-dot|pin-bubble)(?:\s|$)/;
 const COMPARE_CLASS = Object.freeze({ matched: "is-compare-match", unmatched: "is-compare-unmatched" });
 const MAPPING_CLASS = Object.freeze(Object.fromEntries(CELL_MAPPING_CHANGES.map(kind => [kind, "is-mapping-" + kind])));
+const highlightClass = (group, kind) =>
+  (kind === "unmatched" ? COMPARE_CLASS.unmatched + " " : "") + (group || "is-selected");
 
 export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
   const primitives = createCanvasPrimitivePainter(theme, Path);
@@ -92,24 +94,27 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
     drawStraightWires(context, wires, first, last, 1 / scale, colors.wire, indexes);
   }
 
-  function drawNodeHighlight(context, node, detail, { kind = "selected", pins, outline = true, groupClass } = {}) {
+  function drawNodeHighlight(context, node, detail, { kind = "selected", pins, outline = true, groupClass, selected, scale = 1 } = {}) {
     colors ??= theme.readOverview();
+    const selectionRim = selected && { color: colors.selected, scale };
     if (detail === "overview" || failedItems.has(node)) {
       if (!outline) return;
       const style = groupClass && theme.read("rect", { class: "node-shape" }, "node " + groupClass);
-      context.strokeStyle = style?.stroke || colors[kind] || colors.selected;
+      context.strokeStyle = style?.stroke || colors.selected;
       context.lineWidth = style?.width || 2.6;
       context.setLineDash(kind === "unmatched" ? [5, 3] : []);
+      if (selectionRim) paintSelectionRim(context, selectionRim, () => context.strokeRect(node.x, node.y, node.width, node.height));
       context.strokeRect(node.x, node.y, node.width, node.height);
       return;
     }
-    const compareClass = COMPARE_CLASS[kind];
     try {
       primitives.paint(context, node.symbolSpec, {
-        groupClass: groupClass || compareClass || "is-selected",
+        groupClass: highlightClass(groupClass, kind),
+        selectionRim,
         accept(attributes) {
-          if (outline && (groupClass || compareClass) && attributes.class === "node-shape") return "outline";
-          if (outline && !groupClass && !compareClass && attributes.class === "node-selection-outline") return "outline";
+          if (outline && groupClass && attributes.class === "node-shape") return "outline";
+          if (outline && selectionRim && attributes.class === "gate-extra-shape") return "outline";
+          if (outline && !groupClass && attributes.class === "node-selection-outline") return "outline";
           return PIN_MARKER.test(attributes.class) && pickPin(pins, attributes) ? "pin" : false;
         }
       });
@@ -118,26 +123,39 @@ export function createCanvasScenePainter(theme, { Path, onWarning } = {}) {
     }
   }
 
-  function drawWireHighlight(context, wire, detail, scale, kind = "selected", groupClass) {
+  function drawWireHighlight(context, wire, detail, scale, kind = "selected", groupClass, selected) {
     colors ??= theme.readOverview();
+    const selectionRim = selected && { color: colors.selected, scale };
     if (detail === "overview" || failedItems.has(wire)) {
-      const style = groupClass && theme.read("path", { class: "wire" }, "edge " + groupClass, wire.strokeWidth);
+      const style = (groupClass || kind === "unmatched") &&
+        theme.read("path", { class: "wire" }, "edge " + highlightClass(groupClass, kind), wire.strokeWidth);
       drawStraightWires(context, [wire], 0, 1, Math.max(style?.width || wire.strokeWidth || 1.6, 2 / scale),
-        style?.stroke || colors[kind] || colors.selected);
+        style?.stroke || colors.selected, null, selectionRim, style?.dash);
       return;
     }
     try {
-      primitives.paint(context, wire.paintSpec, { groupClass: groupClass || COMPARE_CLASS[kind] || "is-selected", wireWidth: wire.strokeWidth,
-        accept: attributes => attributes.class === "wire" && "outline" });
+      primitives.paint(context, wire.paintSpec, { groupClass: highlightClass(groupClass, kind), wireWidth: wire.strokeWidth,
+        selectionRim, accept: attributes => attributes.class === "wire" && "outline" });
     } catch (error) {
       warn(wire, error, "wire");
     }
   }
 
-  function drawOverviewHighlights(context, wires, scale, groupClass) {
+  function drawOverviewHighlights(context, wires, scale, groupClass, selected, matchedNetNames) {
     colors ??= theme.readOverview();
-    const style = groupClass && theme.read("path", { class: "wire" }, "edge " + groupClass);
-    drawStraightWires(context, wires, 0, wires.length, Math.max(style?.width || 0, 2 / scale), style?.stroke || colors.selected);
+    const selectionRim = selected && { color: colors.selected, scale };
+    function draw(items, kind) {
+      if (!items.length) return;
+      const style = (groupClass || kind === "unmatched") &&
+        theme.read("path", { class: "wire" }, "edge " + highlightClass(groupClass, kind));
+      drawStraightWires(context, items, 0, items.length, Math.max(style?.width || 0, 2 / scale), style?.stroke || colors.selected,
+        null, selectionRim, style?.dash);
+    }
+    if (!matchedNetNames) return draw(wires);
+    const matched = [], unmatched = [];
+    for (const wire of wires) (matchedNetNames.has(wire.selectionNet ?? wire.net) ? matched : unmatched).push(wire);
+    draw(matched, "matched");
+    draw(unmatched, "unmatched");
   }
 
   function warn(item, error, primitiveType, failures = failedItems) {
@@ -184,19 +202,20 @@ function nodeColor(node, colors) {
   return colors.node;
 }
 
-function drawStraightWires(context, wires, first, last, width, color, indexes = null) {
+function drawStraightWires(context, wires, first, last, width, color, indexes = null, selectionRim, dash = []) {
   if (first === last) return;
   context.globalAlpha = 1;
   context.strokeStyle = color;
   context.lineWidth = width;
   context.lineCap = "butt";
   context.lineJoin = "round";
-  context.setLineDash([]);
+  context.setLineDash(dash);
   context.beginPath();
   for (let position = first; position < last; position++) {
     const wire = wires[indexes ? indexes[position] : position];
     traceWirePoints(context, wire.paintPoints || wire.points);
   }
+  if (selectionRim) paintSelectionRim(context, selectionRim, () => context.stroke());
   context.stroke();
 }
 
