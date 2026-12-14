@@ -47,13 +47,48 @@ function localNets(edges, loops) {
   return nets.sort((a, b) => compareIds(a.id, b.id));
 }
 
-export function componentView(group, { contractVersion, options }, signal) {
+// Called synchronously on the untouched partition of a frozen P0 graph.
+// With D edges outside this component, at least G - D of the G physical
+// nets occur here. Only use the complement if its table is strictly smaller.
+function firstNets(group, { inputs, physicalNets, edgeCount }) {
+  const outside = edgeCount - group.edges.length - group.selfLoops.length;
+  if (inputs[0] !== group || 2 * outside >= physicalNets.length) return;
+  if (outside === 0) return physicalNets;
+
+  const excluded = new IdMap();
+  for (let i = 1; i < inputs.length && excluded.size < outside; i++) {
+    const other = inputs[i];
+    for (const edge of other.edges) excluded.set(edge.id, true);
+    for (const edge of other.selfLoops) excluded.set(edge.id, true);
+  }
+  // P0 assigned unique edge IDs before splitting off loops. Subtraction
+  // preserves both canonical orders and copies only the split memberships.
+  const nets = [];
+  for (const net of physicalNets) {
+    const ids = net.edgeIds;
+    let start = 0;
+    while (start < ids.length && !excluded.has(ids[start])) start++;
+    if (start === ids.length) {
+      nets.push(net);
+      continue;
+    }
+    let edgeIds = start ? ids.slice(0, start) : undefined;
+    for (let i = start + 1; i < ids.length; i++) {
+      if (!excluded.has(ids[i])) (edgeIds ??= []).push(ids[i]);
+    }
+    if (edgeIds) nets.push({ id: net.id, edgeIds });
+  }
+  return nets;
+}
+
+export function componentView(group, { contractVersion, options }, signal, first) {
   checkCancelled(signal);
   const { nodes, edges, selfLoops, orderChains } = group;
   // Slicing can change the first ID of a chain.
   orderChains.sort((a, b) => compareIds(a[0], b[0]));
+  const shared = first ? firstNets(group, first) : undefined;
   const record = { contractVersion, nodes, edges, selfLoops,
-    ...(orderChains.length ? { orderChains } : {}), physicalNets: localNets(edges, selfLoops), options };
+    ...(orderChains.length ? { orderChains } : {}), physicalNets: shared ?? localNets(edges, selfLoops), options };
   validateP0(record);
   return freezeRecord({ ...record, phase: 'p0', inputDigest: jsonDigest(record), phaseData: {} });
 }

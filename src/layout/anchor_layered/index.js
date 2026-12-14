@@ -39,7 +39,8 @@ async function layoutRequest(request,{policy={},signal,onPhase,onProgress,yieldC
   input = null; // Only the canonical snapshot is consumed beyond this point.
   const { contractVersion, inputDigest, options, physicalNets } = canonical;
   const observe=typeof onPhase==='function';
-  const expand = anchor?.id === 'anchor' && !observe ? buildLayoutProperGraph : buildProperGraph;
+  const privateLayout = anchor?.id === 'anchor' && !observe;
+  const expand = privateLayout ? buildLayoutProperGraph : buildProperGraph;
   const checkpoint=async(graph,componentId)=>{
     checkCancelled(signal);
     if(observe)await onPhase(graph,componentId);
@@ -51,11 +52,15 @@ async function layoutRequest(request,{policy={},signal,onPhase,onProgress,yieldC
   const progress=createLayoutProgress(onProgress,members.length,{signal});
   if(members.length)progress?.(0,0);
   const inputs=members.length>1?componentInputs(canonical,members):null;
+  const edgeCount = canonical.edges.length + canonical.selfLoops.length;
   if (inputs) canonical = null;
   for(let index=0;index<members.length;index++){
     if(index)progress?.(0,index);
     const componentId=members[index][0],phaseOptions={signal,observe};
-    let graph = inputs ? componentView(inputs[index], { contractVersion, options }, signal) : canonical;
+    // Only the first component still has its entire complement available.
+    // Observed local nets stay independent of the final global net table.
+    let graph = inputs ? componentView(inputs[index], { contractVersion, options }, signal,
+      index === 0 && privateLayout ? { inputs, physicalNets, edgeCount } : undefined) : canonical;
     if (inputs) inputs[index] = null;
     members[index] = null;
     canonical = null;
