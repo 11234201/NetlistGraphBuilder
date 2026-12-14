@@ -4,10 +4,12 @@ import {
   analyzeFocusedNeighborhood,
   analyzeGraphCone,
   createConeGraph,
-  createFocusedNeighborhoodGraph
+  createFocusedNeighborhoodGraph,
+  summarizeGraphCone
 } from "../../src/analysis/graphCone.js";
 import { normalizeGraphAliases } from "../../src/analysis/aliasNormalizer.js";
 import { inspectGraphNet, inspectGraphNode } from "../../src/analysis/graphInspector.js";
+import { immutableSnapshot } from "../../src/foundation/immutable_snapshot.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
 import { renderObjectDetails } from "../../src/ui/objectDetailsPanel.js";
@@ -172,6 +174,57 @@ test("graph cone supports immediate, depth-limited, and transitive traversal", (
   assert.equal(limited.nodeIds.length, 4);
   assert.deepEqual(new Set(transitive.nodeIds), new Set(["input:a", "cell:u0", "cell:u1", "output:y1"]));
   assert.equal(transitive.maxDepthReached, 3);
+});
+
+test("Inspector matches both full cones across cycles, repeated selections and graph replacement", () => {
+  const nodes = ["root", "p", "a", "b", "c"].map(id => ({ id, label: id, kind: "cell" }));
+  const edges = [
+    { id: "3", source: "root", target: "a" }, { id: "1", source: "root", target: "b" },
+    { id: "2", source: "root", target: "b" }, { id: "4", source: "b", target: "c" },
+    { id: "5", source: "c", target: "root" }, { id: "6", source: "p", target: "root" }
+  ];
+  function check(graph) {
+    for (const id of ["root", "p", "c", "root"]) {
+      const { traversal } = inspectGraphNode(graph, graph.nodes.find(node => node.id === id));
+      for (const row of traversal) {
+        const cone = analyzeGraphCone(graph, id, { direction: row.label.toLowerCase() });
+        assert.deepEqual(row.immediate, cone.immediateNodeIds);
+        assert.equal(row.transitiveCount, cone.nodeIds.length - 1);
+        assert.equal(row.maxDepth, cone.maxDepthReached);
+      }
+    }
+  }
+  const original = immutableSnapshot({ nodes, edges });
+  check(original);
+  check(immutableSnapshot({ nodes: [...nodes].reverse(), edges: [...edges].reverse() }));
+  const mutable = { nodes, edges };
+  check(mutable);
+  mutable.edges = edges.slice(1);
+  check(mutable);
+  mutable.edges.push({ id: "7", source: "a", target: "root" });
+  check(mutable);
+  check(immutableSnapshot(mutable));
+  check(original);
+});
+
+test("a cold Inspector traversal does not sort unrelated connections or materialize cone edge IDs", () => {
+  const nodes = ["root", "a", "b", "c"].map(id => ({ id, label: id, kind: "cell" }));
+  const edges = [{ id: "first", source: "root", target: "a" },
+    ...["b", "c"].map(target => ({ source: "a", target, get id() { assert.fail("not an immediate edge"); } }))];
+  const { traversal } = inspectGraphNode({ nodes, edges }, nodes[0]);
+  assert.deepEqual(traversal[1].immediate, ["a"]);
+  assert.equal(traversal[1].transitiveCount, 3);
+  assert.equal(traversal[1].maxDepth, 2);
+});
+
+test("Inspector summaries without a node index retain multi-root and empty-root semantics", () => {
+  const graph = immutableSnapshot({ nodes: ["a", "b", "c", "d"].map(id => ({ id })), edges: [
+    { source: "a", target: "c" }, { source: "b", target: "c" }, { source: "c", target: "d" }
+  ] });
+  assert.deepEqual(summarizeGraphCone(graph, ["b", "a", "a", "missing"], "fanout"),
+    { immediateNodeIds: ["c"], nodeCount: 4, maxDepthReached: 2 });
+  assert.deepEqual(summarizeGraphCone(graph, ["missing"], "fanin"),
+    { immediateNodeIds: [], nodeCount: 0, maxDepthReached: 0 });
 });
 
 test("graph cone terminates on cycles and keeps shortest node depth", () => {

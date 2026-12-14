@@ -1,9 +1,24 @@
+import { isImmutableSnapshot } from "../foundation/immutable_snapshot.js";
+
+const inspectionAdjacency = new WeakMap();
+
 export function analyzeGraphCone(graph, startNodeId, options = {}) {
+  return walkGraphCone(graph, startNodeId, options);
+}
+
+// Inspector needs the ordered immediate neighbors and two counts, never a
+// projected subgraph. Its unbounded BFS can visit deeper levels in any order.
+export function summarizeGraphCone(graph, startNodeIds, direction, nodeById) {
+  const nodes = nodeById ?? new Set((graph?.nodes || []).map(node => node.id));
+  return walkGraphCone(graph, null, { startNodeIds, direction }, nodes);
+}
+
+function walkGraphCone(graph, startNodeId, options, summaryNodes) {
   const direction = options.direction === "fanin" ? "fanin" : "fanout";
   const maxDepth = normalizeMaxDepth(options.maxDepth);
   const nodes = graph?.nodes || [];
   const edges = graph?.edges || [];
-  const graphNodeIds = new Set(nodes.map((node) => node.id));
+  const graphNodeIds = summaryNodes || new Set(nodes.map((node) => node.id));
   const requestedStartNodeIds = normalizeStartNodeIds(
     options.startNodeIds === undefined ? startNodeId : options.startNodeIds,
     graphNodeIds
@@ -14,10 +29,11 @@ export function analyzeGraphCone(graph, startNodeId, options = {}) {
     : requestedStartNodeIds.slice(0, maximumVisibleNodes);
   const hiddenRootNodeCount = requestedStartNodeIds.length - startNodeIds.length;
   if (startNodeIds.length === 0) {
+    if (summaryNodes) return { immediateNodeIds: [], nodeCount: 0, maxDepthReached: 0 };
     return emptyCone(startNodeId, startNodeIds, direction, maxDepth, hiddenRootNodeCount);
   }
 
-  const adjacency = buildAdjacency(edges, direction);
+  const adjacency = summaryNodes ? inspectionEdges(graph, direction) : buildAdjacency(edges, direction);
   const depthByNode = new Map(startNodeIds.map((nodeId) => [nodeId, 0]));
   const queue = [...startNodeIds];
   const maximumFrontier = normalizeBudget(options.maximumFrontier);
@@ -30,7 +46,10 @@ export function analyzeGraphCone(graph, startNodeId, options = {}) {
     if (depth >= maxDepth) {
       continue;
     }
-    for (const edge of adjacency.get(nodeId) || []) {
+    const adjacent = adjacency.get(nodeId);
+    if (!adjacent) continue;
+    const ordered = summaryNodes && depth === 0 && adjacent.length > 1 ? [...adjacent].sort(compareEdges) : adjacent;
+    for (const edge of ordered) {
       const nextNodeId = direction === "fanin" ? edge.source : edge.target;
       if (!graphNodeIds.has(nextNodeId) || depthByNode.has(nextNodeId)) {
         continue;
@@ -51,11 +70,12 @@ export function analyzeGraphCone(graph, startNodeId, options = {}) {
     }
   }
 
+  const immediateNodeIds = queue.filter((nodeId) => depthByNode.get(nodeId) === 1);
+  if (summaryNodes) return { immediateNodeIds, nodeCount: queue.length, maxDepthReached: depthByNode.get(queue.at(-1)) };
   const includedNodeIds = new Set(depthByNode.keys());
   const includedEdges = edges.filter((edge) =>
     includedNodeIds.has(edge.source) && includedNodeIds.has(edge.target)
   );
-  const immediateNodeIds = queue.filter((nodeId) => depthByNode.get(nodeId) === 1);
 
   return {
     startNodeId: startNodeIds.length === 1 ? startNodeIds[0] : null,
@@ -201,7 +221,20 @@ export function createFocusedNeighborhoodGraph(graph, startNodeId, options = {})
   };
 }
 
-function buildAdjacency(edges, direction) {
+function inspectionEdges(graph, direction) {
+  if (!isImmutableSnapshot(graph)) return buildAdjacency(graph?.edges || [], direction, false);
+  let cached = inspectionAdjacency.get(graph);
+  if (!cached) inspectionAdjacency.set(graph, cached = {});
+  return cached[direction] ??= buildAdjacency(graph.edges || [], direction, false);
+}
+
+function compareEdges(left, right) {
+  const leftKey = `${String(left.id ?? "")}\\u0000${String(left.source ?? "")}\\u0000${String(left.target ?? "")}`;
+  const rightKey = `${String(right.id ?? "")}\\u0000${String(right.source ?? "")}\\u0000${String(right.target ?? "")}`;
+  return leftKey.localeCompare(rightKey);
+}
+
+function buildAdjacency(edges, direction, sort = true) {
   const adjacency = new Map();
   for (const edge of edges) {
     const nodeId = direction === "fanin" ? edge.target : edge.source;
@@ -210,13 +243,7 @@ function buildAdjacency(edges, direction) {
     }
     adjacency.get(nodeId).push(edge);
   }
-  for (const edgeList of adjacency.values()) {
-    edgeList.sort((left, right) => {
-      const leftKey = `${String(left.id ?? "")}\\u0000${String(left.source ?? "")}\\u0000${String(left.target ?? "")}`;
-      const rightKey = `${String(right.id ?? "")}\\u0000${String(right.source ?? "")}\\u0000${String(right.target ?? "")}`;
-      return leftKey.localeCompare(rightKey);
-    });
-  }
+  if (sort) for (const edgeList of adjacency.values()) edgeList.sort(compareEdges);
   return adjacency;
 }
 

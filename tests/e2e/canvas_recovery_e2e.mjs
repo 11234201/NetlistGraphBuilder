@@ -125,8 +125,8 @@ const report = await runBrowserTest(async ({ browser, url }) => {
   });
   const broken = await mount.locator(".schematic-canvas-base").elementHandle();
   await page.locator("#fitButton").click();
-  const toggle = page.locator("#toggleProcessLogButton");
-  if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+  // The asynchronous error opens the log. Clicking its toggle while the
+  // repaint is in flight can close it again before the row is checked.
   const rows = page.locator("#processLogList li");
   await rows.filter({ hasText: "SVG fallback could not be mounted" }).waitFor();
   assert.equal(await broken.evaluate(canvas => canvas.isConnected), true);

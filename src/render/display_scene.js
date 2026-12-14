@@ -24,7 +24,7 @@ export function* prepareDisplayScene({ bounds, ariaLabel, domainId, layoutProvid
   describeNode = identity, describeWire = identity } = {}, progressive = true) {
   if (!Array.isArray(nodes) || !Array.isArray(wireItems)) throw sceneError("node and wire arrays are required");
   const fieldSnapshots = new WeakMap();
-  const edgeIdLists = new WeakMap();
+  const index = createIndexBuilder();
   const total = nodes.length + wireItems.length;
   function* snapshot(items, offset, convert) {
     if (!progressive) return Object.freeze(items.map(convert));
@@ -43,9 +43,14 @@ export function* prepareDisplayScene({ bounds, ariaLabel, domainId, layoutProvid
     layoutProvider: layoutProvider || null,
     wireCrossingStyle: wireCrossingStyle === "junctions" ? "junctions" : "bridges",
     ...(background?.length && { background: immutableSnapshot(background) }),
-    nodes: yield* snapshot(nodes, 0, (node, i) => createDisplayNode(describeNode(node, i), fieldSnapshots)),
-    wireItems: yield* snapshot(wireItems, nodes.length, wire => createDisplayWire(describeWire(wire), fieldSnapshots, edgeIdLists))
+    nodes: yield* snapshot(nodes, 0, (node, i) => {
+      const item = createDisplayNode(describeNode(node, i), fieldSnapshots);
+      index.addNode(item);
+      return item;
+    }),
+    wireItems: yield* snapshot(wireItems, nodes.length, wire => index.snapshotWire(wire, describeWire(wire), fieldSnapshots))
   };
+  indexesByScene.set(scene, index.finish(scene));
   Object.defineProperty(scene, "indexes", { get: () => getDisplaySceneIndexes(scene) });
   return Object.freeze(scene);
 }
@@ -57,25 +62,132 @@ function displayBounds(value) {
 
 export function getDisplaySceneIndexes(scene) {
   let indexes = indexesByScene.get(scene);
-  if (indexes) return indexes;
-  let nodeById, wireItemsByNet, wireItemsByEdgeId;
-  indexes = Object.freeze({
-    get nodeById() { return nodeById ??= readonlyCollection(new Map(scene.nodes.map(node => [node.id, node]))); },
-    get wireItemsByNet() { return wireItemsByNet ??= indexWiresByNet(scene.wireItems); },
-    get wireItemsByEdgeId() { return wireItemsByEdgeId ??= indexWiresByEdgeId(scene.wireItems); }
-  });
-  indexesByScene.set(scene, indexes);
+  if (!indexes) {
+    const index = createIndexBuilder();
+    for (const node of scene.nodes) index.addNode(node);
+    for (const wire of scene.wireItems) index.addWire(wire);
+    indexes = index.finish(scene);
+    indexesByScene.set(scene, indexes);
+  }
   return indexes;
 }
 
-function indexWiresByNet(wires) {
-  const index = new Map();
-  for (const wire of wires) {
-    register(index, wire.net, wire);
-    if (wire.selectionNet !== wire.net) register(index, wire.selectionNet, wire);
-    if (wire.routeSelectionNet !== wire.net && wire.routeSelectionNet !== wire.selectionNet) register(index, wire.routeSelectionNet, wire);
+function createIndexBuilder() {
+  const nodes = new Map(), nets = new Map(), routesByEdge = new Map();
+  const edgeIdLists = new WeakMap(), groupsByList = new WeakMap();
+  let route;
+
+  function group(ids, rank = null) {
+    const candidate = { rank, wires: [] };
+    for (const id of ids) register(routesByEdge, id, candidate);
+    return candidate;
   }
-  return freezeIndex(index);
+
+  function snapshotWire(source, value, fieldSnapshots) {
+    // The first segment carries the route's owner order. A segment can
+    // still have implicit IDs missing from that list, so verify membership.
+    if (source.routeId && source.routeEdgeIds?.length) {
+      route = null;
+      if (source.routeEdgeIds.length > 1) {
+        const rank = new Map();
+        for (const id of source.routeEdgeIds) if (!rank.has(id)) rank.set(id, rank.size);
+        route = { id: source.routeId, rank };
+      }
+    } else if (source.routeId !== route?.id) route = null;
+    const ids = value.logicalEdgeIds;
+    if (route && ids?.length > 1 && !edgeIdLists.has(ids) && orderedSubset(ids, route.rank)) {
+      // Strict ordering also proves uniqueness. Share the frozen snapshot
+      // with sharedEdgeIds without building a second set for a long trunk.
+      const snapshot = Object.freeze([...ids]);
+      edgeIdLists.set(ids, snapshot);
+      route.group ??= group(route.rank.keys(), route.rank);
+      groupsByList.set(snapshot, route.group);
+    }
+    const item = createDisplayWire(value, fieldSnapshots, edgeIdLists);
+    addWire(item);
+    return item;
+  }
+
+  function addWire(item) {
+    registerWireNets(nets, item);
+    const ids = item.logicalEdgeIds;
+    if (ids?.length) {
+      // For single-owner, unordered and legacy lists, index the actual IDs
+      // once per shared snapshot, independent of route metadata.
+      if (!groupsByList.has(ids)) groupsByList.set(ids, group(ids));
+      groupsByList.get(ids).wires.push(item);
+    }
+  }
+
+  return {
+    addNode(node) { nodes.set(node.id, node); },
+    snapshotWire,
+    addWire,
+    finish(scene) { return createIndexes(scene, readonlyCollection(nodes), freezeIndex(nets), routesByEdge); }
+  };
+}
+
+function orderedSubset(ids, rank) {
+  let previous = -1;
+  for (const id of ids) {
+    const position = rank.get(id);
+    if (position === undefined || position <= previous) return false;
+    previous = position;
+  }
+  return true;
+}
+
+function includesOwner(ids, rank, position) {
+  let low = 0, high = ids.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    const current = rank.get(ids[middle]);
+    if (current === position) return true;
+    if (current < position) low = middle + 1;
+    else high = middle;
+  }
+  return false;
+}
+
+function hasSelectedOwner(ids, rank, selected) {
+  // Both lists are unique subsets of the same route. Large selections can
+  // overlap by necessity. For a few pins, probe the ordered trunk instead.
+  if (ids.length + selected.size > rank.size) return true;
+  if (selected.size * Math.ceil(Math.log2(ids.length + 1)) < ids.length) {
+    for (const id of selected) if (includesOwner(ids, rank, rank.get(id))) return true;
+    return false;
+  }
+  return ids.some(id => selected.has(id));
+}
+
+function createIndexes(scene, nodeById, wireItemsByNet, routesByEdge) {
+  let wireItemsByEdgeId;
+  return Object.freeze({
+    nodeById, wireItemsByNet,
+    get wireItemsByEdgeId() { return wireItemsByEdgeId ??= indexWiresByEdgeId(scene.wireItems); },
+    addEdgeWires(wires, edgeIds) {
+      if (!edgeIds?.length && !edgeIds?.size) return;
+      const selections = new Map();
+      for (const id of edgeIds) {
+        for (const candidate of routesByEdge.get(id) || EMPTY_ARRAY) {
+          if (!selections.has(candidate)) selections.set(candidate, candidate.rank ? new Set() : null);
+          selections.get(candidate)?.add(id);
+        }
+      }
+      for (const [candidate, selected] of selections) {
+        for (const wire of candidate.wires) {
+          if (wires.has(wire)) continue;
+          if (!selected || hasSelectedOwner(wire.logicalEdgeIds, candidate.rank, selected)) wires.add(wire);
+        }
+      }
+    }
+  });
+}
+
+function registerWireNets(index, wire) {
+  register(index, wire.net, wire);
+  if (wire.selectionNet !== wire.net) register(index, wire.selectionNet, wire);
+  if (wire.routeSelectionNet !== wire.net && wire.routeSelectionNet !== wire.selectionNet) register(index, wire.routeSelectionNet, wire);
 }
 
 function indexWiresByEdgeId(wires) {

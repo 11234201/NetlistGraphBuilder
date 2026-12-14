@@ -46,9 +46,7 @@ export function createCanvasDragOverlay({ scene, painter, baseContext, context, 
 
 function readConnectedStubs(scene, node, edgeIds) {
   const wires = new Set();
-  for (const edgeId of edgeIds || []) {
-    for (const wire of scene.indexes.wireItemsByEdgeId.get(edgeId) || []) wires.add(wire);
-  }
+  scene.indexes.addEdgeWires(wires, edgeIds);
   const stubs = [];
   for (const wire of wires) {
     const first = wire.points[0], last = wire.points.at(-1);

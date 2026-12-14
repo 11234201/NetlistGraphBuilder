@@ -1,4 +1,4 @@
-import { analyzeGraphCone } from "./graphCone.js";
+import { summarizeGraphCone } from "./graphCone.js";
 import { inspectNetAttributes, inspectNodeAttributes, inspectPortAttributes } from "./inspection_attributes.js";
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
@@ -106,7 +106,7 @@ export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
   const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext);
   const roots = members.map(node => node.id);
   const traversal = ["fanin", "fanout"].map(direction => describeTraversal(direction === "fanin" ? "Fanin" : "Fanout",
-    analyzeGraphCone(graph, null, { direction, startNodeIds: roots }), byId, roots.length));
+    summarizeGraphCone(graph, roots, direction, byId), byId, roots.length));
   return { kind: "port", portName, portKind: kind, portMemberIds: roots,
     signal: portSignal(label, first.ref?.range),
     summary: [["Kind", "port"], ["Name", label], ["Direction", kind], ["Width", first.ref?.range?.width || members.length], ["Visible terminals", members.length]],
@@ -224,8 +224,8 @@ function resolveParentOccurrence(moduleByName, rootModuleName, occurrencePath, m
 }
 
 function inspectTraversal(graph, node, nodeById) {
-  const fanin = analyzeGraphCone(graph, node.id, { direction: "fanin" });
-  const fanout = analyzeGraphCone(graph, node.id, { direction: "fanout" });
+  const fanin = summarizeGraphCone(graph, [node.id], "fanin", nodeById);
+  const fanout = summarizeGraphCone(graph, [node.id], "fanout", nodeById);
   return [
     describeTraversal("Fanin", fanin, nodeById),
     describeTraversal("Fanout", fanout, nodeById)
@@ -240,7 +240,7 @@ function describeTraversal(label, cone, nodeById, rootCount = 1) {
     label,
     immediate: cone.immediateNodeIds.map((id) => nodeById.get(id)?.label || id),
     immediateTargets,
-    transitiveCount: Math.max(0, cone.nodeIds.length - rootCount),
+    transitiveCount: Math.max(0, cone.nodeCount - rootCount),
     maxDepth: cone.maxDepthReached
   };
 }

@@ -96,6 +96,53 @@ function browser({ width = 640, height = 420, dpr = 1, missingContext = false } 
     setDpr(value) { window.devicePixelRatio = value; media?.dispatchEvent(new Event("change")); } };
 }
 
+test("Canvas keeps a complete selection while matching highlight primitives to the current viewport", () => {
+  const env = browser();
+  const reads = [];
+  const wireItems = [10, 2010].map((x, i) => ({
+    id: "s" + i, net: "shared", logicalEdgeIds: ["a", "b"],
+    points: [{ x, y: 30 }, { x: x + 20, y: 30 }],
+    readPaintSpec() {
+      reads.push(i);
+      return svgElement("g", { class: "edge" }, [svgElement("path", { class: "wire", d: `M ${x} 30 L ${x + 20} 30` })]);
+    }
+  }));
+  const scene = createDisplayScene({ bounds: { width: 2560, height: 420 }, nodes: [], wireItems });
+  const errors = [];
+  const host = createCanvasViewportHost({ ...env, displayScene: scene, initialTransform: { x: 0, y: 0, scale: 4 },
+    onError: error => errors.push(error), onWarning: error => errors.push(error) });
+  env.flush();
+  assert.deepEqual(reads, [0]);
+  host.setSelection({ netName: "shared", edgeIds: ["a", "b"] });
+  env.flush();
+  const strokes = () => env.canvases[1].getContext("2d").operations.filter(([op]) => op === "stroke").length;
+  assert.deepEqual(reads, [0], "the first highlight must not compile the offscreen segment");
+  assert.equal(strokes(), 1);
+  host.setTransform({ x: -8000, y: 0, scale: 4 });
+  env.flush();
+  assert.deepEqual(reads, [0, 1]);
+  assert.equal(strokes(), 2, "panning brings the other selected segment into view");
+  assert.deepEqual(host.getSelection().edgeIds, ["a", "b"]);
+  assert.deepEqual(errors, []);
+  host.dispose();
+});
+
+test("Canvas drag preview reads connected stubs without expanding every edge in the scene", () => {
+  const env = browser();
+  const display = createDisplayScene({ bounds: { width: 640, height: 420 }, nodes: displayScene().nodes,
+    wireItems: ["a", "b"].map((id, i) => ({ id, points: [{ x: 35, y: 35 + i }, { x: 85, y: 35 + i }],
+      logicalEdgeIds: [id], paintSpec: svgElement("g") })) });
+  const indexes = Object.create(display.indexes, {
+    wireItemsByEdgeId: { get() { assert.fail("drag expanded the complete segment index"); } }
+  });
+  const host = createCanvasViewportHost({ ...env, displayScene: { ...display, indexes }, onError: assert.fail });
+  env.flush();
+  host.beginNodeDragPreview("u0", ["b"]);
+  const moves = env.canvases[2].getContext("2d").operations.filter(([op]) => op === "moveTo");
+  assert.deepEqual(moves, [["moveTo", 85, 36]]);
+  host.dispose();
+});
+
 test("Canvas Compare snapshots mapping roles and rejects unknown paint classes without changing caller data", () => {
   const env = browser(), palette = { added: "#15803d", removed: "#b91c1c" };
   env.mountElement.ownerDocument.defaultView.getComputedStyle = element => {

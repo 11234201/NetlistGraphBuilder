@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compileNetlistSceneData, createNetlistScene, restoreNetlistScene } from "../../src/domains/netlist/netlist_scene.js";
+import { buildPhysicalWireRoute } from "../../src/layout/wireRoutes.js";
 import { getDisplayScene } from "../../src/render/display_scene.js";
 import { getSceneSpatialIndex } from "../../src/render/scene_spatial_index.js";
+import { createCanvasSelectionOverlay } from "../../src/render/canvas/canvas_selection_overlay.js";
 import { renderSvgScene } from "../../src/render/svg_scene_renderer.js";
 
 const point = (x, y) => ({ x, y });
@@ -68,6 +70,82 @@ test("legacy bridges and raw edge labels survive a Worker round trip", () => {
   ] });
   assert.match(renderSvgScene(scene), /class="wire-bridge"/);
   assert.match(renderSvgScene(scene), /&lt;bus&amp;&gt;/);
+});
+
+test("first Canvas selection uses route candidates and keeps exact shared segment ownership after transfer", () => {
+  const ids = Array.from({ length: 128 }, (_, i) => "e" + i);
+  const tree = { ...route("clock", point(0, 0), point(1, 0)), logicalEdgeIds: ids,
+    segmentHitMembership: true, reachableTargetCount: ids.length,
+    segments: ids.map((_, i) => ({ id: "s" + i, start: point(i, 0), end: point(i + 1, 0),
+      logicalEdgeIds: ids.slice(i) })) };
+  const legacy = { ...route("legacy", point(0, 5), point(1, 5)), logicalEdgeIds: ["x", "y"],
+    segments: [0, 1].map(i => ({ id: "legacy" + i, start: point(i, 5), end: point(i + 1, 5) })) };
+  const input = { nodes: [], edges: [], wireRoutes: [tree, legacy, route("other", point(0, 10), point(10, 10))] };
+  const scene = restoreNetlistScene(structuredClone(compileNetlistSceneData(input, { wireBridges: false })));
+  const prepare = scene.prepareDisplayScene();
+  assert.equal(prepare.next().done, false);
+  prepare.return();
+  const retry = scene.prepareDisplayScene();
+  let step = retry.next();
+  while (!step.done) step = retry.next();
+  const display = step.value, indexes = display.indexes;
+  const context = { canvas: { width: 640, height: 420 }, setTransform() {}, clearRect() {} };
+  const view = { width: 640, height: 420, dpr: 1, projection: { scale: 0.1, x: 0, y: 0 } };
+  let painted;
+  const overlay = createCanvasSelectionOverlay({
+    ...display, indexes: Object.create(indexes, {
+      wireItemsByEdgeId: { get() { assert.fail("cold selection expanded the complete segment index"); } }
+    })
+  }, { drawOverviewHighlights(_context, wires) { painted = wires; } }, context);
+  function select(selection) {
+    overlay.setSelection(selection);
+    overlay.draw(view, "overview");
+    return painted.map(wire => wire.id);
+  }
+  assert.deepEqual(select({ netName: "other", edgeIds: ["other"] }), [display.wireItems.at(-1).id]);
+  assert.deepEqual(select({ edgeIds: ["e2", "e1", "unknown"] }), ["s0", "s1", "s2"]);
+  assert.deepEqual(select({ netName: "clock", edgeIds: ids }), tree.segments.map(segment => segment.id));
+  overlay.draw({ ...view, wireIndexes: [1, 42, 128] }, "overview");
+  assert.deepEqual(painted.map(wire => wire.id), ["s1", "s42"]);
+  overlay.draw(view, "overview");
+  assert.equal(painted.length, ids.length, "returning to Fit preserves the entire selection");
+  assert.deepEqual(select({ edgeIds: ["y", "x"] }), ["legacy0", "legacy1"]);
+  assert.deepEqual(select({ edgeIds: ["e0"] }), ["s0"]);
+  assert.deepEqual(indexes.wireItemsByEdgeId.get("e2"), display.wireItems.slice(0, 3));
+});
+
+test("Canvas pin selection agrees with exact membership for sparse, shuffled and duplicate owners", () => {
+  const ids = Array.from({ length: 60 }, (_, i) => "pin" + i);
+  const even = ids.filter((_, i) => i % 2 === 0);
+  const lists = [even, ids.slice(5, 49), [...even].reverse(), even, ["extra", "pin5", "pin5"], ["pin1"]];
+  const tree = { ...route("clock", point(0, 0), point(1, 0)), segmentHitMembership: true,
+    logicalEdgeIds: [ids[0], ids[0], ...ids.slice(1)],
+    segments: lists.map((logicalEdgeIds, i) => ({ id: "s" + i, start: point(i, 0), end: point(i + 1, 0), logicalEdgeIds })) };
+  const input = { nodes: [], edges: [], wireRoutes: [tree] };
+  const display = getDisplayScene(restoreNetlistScene(structuredClone(compileNetlistSceneData(input))));
+  for (const selection of [...ids.map(id => [id]), ["extra"], ["pin1", "pin3"], ["pin2", "pin58"],
+    ["pin3", "extra", "pin3"], ids.slice(0, 25), ids]) {
+    const found = new Set();
+    display.indexes.addEdgeWires(found, selection);
+    const expected = new Set(selection.flatMap(id => display.indexes.wireItemsByEdgeId.get(id) || []));
+    assert.deepEqual(found, expected);
+  }
+});
+
+test("Canvas highlights implicit edge IDs missing from a measured route's declared owners", () => {
+  const edges = [
+    { id: "A", source: "p", target: "a", net: "n", points: [point(0, 0), point(20, 0)] },
+    { source: "p", target: "b", net: "n", points: [point(0, 0), point(0, 20)] }
+  ];
+  const wireRoutes = [buildPhysicalWireRoute("n", edges, { measuredRoutes: true })];
+  const input = { nodes: [], edges, wireRoutes };
+  for (const scene of [createNetlistScene(input), restoreNetlistScene(structuredClone(compileNetlistSceneData(input)))]) {
+    const display = getDisplayScene(scene);
+    const wires = new Set();
+    display.indexes.addEdgeWires(wires, ["p:b"]);
+    assert.equal(wires.size, 1);
+    assert.deepEqual([...wires], display.indexes.wireItemsByEdgeId.get("p:b"));
+  }
 });
 
 test("unroutable legacy edges preserve the SVG fallback before Canvas geometry validation", () => {
