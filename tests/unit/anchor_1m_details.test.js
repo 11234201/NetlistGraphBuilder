@@ -480,6 +480,45 @@ test("P2 rejects missing work, duplicate hooks and invalid ancestry and hashes s
   assert.notEqual(measure(-0), measure(0));
 });
 
+test("P2 reuses a shorter pivot path without losing signed zero or changes above the LCA", () => {
+  const row = { coreNodes: 9, coreEdges: 10, leavingScans: 1, enteringScans: 20, rankWrites: 8, translate: 0,
+    equivalentScans: 0, treeUpdates: 18, probeMs: 0, markedNodes: 0, fallbacks: 2, incremental: 0,
+    adjacencyVisits: 0, sequentialSearches: 2, adjacencySearches: 0, indexBuilds: 0, indexReads: 0, indexBytes: 0 };
+  const trace = createDetails().pivots(row);
+  const state = { parent: [-2, 0, 1, 2, 3, 4, 5, 6, 2], size: [9, 8, 7, 5, 4, 3, 2, 1, 1],
+    divergence: [0, 1, 2, 3, 4, 5, 6, -0.1, 8], childByEdge: [7], cutValue: () => -0.1 };
+  const link = { id: 8, sourceNodeId: 7, targetNodeId: 8 };
+  const next = { id: 9, sourceNodeId: 2, targetNodeId: 7 };
+  // Move 7 from 6 to 8, touching all nine nodes. Include both ancestors of LCA 2.
+  trace.before(state, { id: 0, targetNodeId: 7 }, link, -0, 3, 3, 1);
+  state.parent[7] = 8;
+  state.childByEdge[8] = 7;
+  state.size = [9, 8, 7, 4, 3, 2, 1, 1, 2];
+  state.divergence = [-0, 1 + Number.EPSILON, 2, 3.1, 4.1, 5.1, 6.1, -0.1, 7.9];
+  trace.after(state, -0, 0);
+
+  // Move 7 to 2. Only 7, 8, 2, 1, 0 remain. The old tail includes node 3.
+  row.leavingScans++;
+  Object.defineProperty(state.divergence, 3, { get() { assert.fail("stale P2 ancestor"); } });
+  trace.before(state, link, next, 2, 17, 3, 2);
+  state.parent[7] = 2;
+  state.size[8] = 1;
+  state.divergence[8] = 8;
+  state.divergence[0] = 0;
+  state.divergence[1] = 1;
+  trace.after(state, 2, 8);
+  const { zero, nonzero } = trace.snapshot(2).distribution;
+  const changes = ({ D, parentChanges, sizeChanges, flowChanges }) =>
+    [D.sum, parentChanges.sum, sizeChanges.sum, flowChanges.sum];
+  assert.deepEqual(changes(zero), [6, 1, 5, 7]);
+  assert.deepEqual(changes(nonzero), [2, 1, 1, 3]);
+
+  // Even a broken cycle guard must fail this test instead of hanging the runner.
+  let reads = 0;
+  Object.defineProperty(state.parent, 7, { get() { assert.ok(++reads <= 2 * row.coreNodes); return 7; } });
+  assert.throws(() => trace.before(state, link, next, 0, 17, 3, 2), /Invalid P2 ancestor path/);
+});
+
 test("1M ordering samples keep pass and component counts distinct across grouped sweeps", () => {
   const child = spawnSync(process.execPath, ["--input-type=module", "--eval", `
     import { installMillionProbe } from "./tools/anchor_1m_probe.mjs";

@@ -188,6 +188,9 @@ function pivotTrace(row, componentIndex) {
   // Only the two old ancestor paths can change. Include the ancestors
   // above the LCA because regrouping floating-point sums can propagate.
   const path = [];
+  // Keep the numeric scratch space for the next pivot. A shorter path
+  // must never compare the saved tail from a previous exchange.
+  let used = 0;
   function before(state, leaving, entering, minimum, headDegree, crossing, eligible, adjacent = false) {
     const started = performance.now();
     if (pending) throw new Error("Duplicate P2 pivot measurement");
@@ -197,10 +200,13 @@ function pivotTrace(row, componentIndex) {
     const degree = head ? headDegree : 2 * row.coreEdges - headDegree;
     if (adjacent) { expectedVisits += degree; indexed++; }
     const remember = id => {
-      if (!Number.isSafeInteger(id) || !(size[id] > 0) || path.length / 4 >= row.coreNodes) {
+      if (!Number.isSafeInteger(id) || !(size[id] > 0) || used / 4 >= row.coreNodes) {
         throw new Error("Invalid P2 ancestor path");
       }
-      path.push(id, parent[id], size[id], divergence[id]);
+      path[used++] = id;
+      path[used++] = parent[id];
+      path[used++] = size[id];
+      path[used++] = divergence[id];
       return parent[id];
     };
     let a = entering.sourceNodeId, b = entering.targetNodeId;
@@ -209,7 +215,7 @@ function pivotTrace(row, componentIndex) {
       if (size[a] <= size[b]) a = remember(a);
       else b = remember(b);
     }
-    const D = path.length / 4;
+    const D = used / 4;
     let ancestor = a;
     while (ancestor >= 0) ancestor = remember(ancestor);
     if (ancestor !== -2) throw new Error("Invalid P2 root");
@@ -226,13 +232,13 @@ function pivotTrace(row, componentIndex) {
   function after({ parent, size, divergence }, minimum, writes) {
     const started = performance.now();
     if (!pending) throw new Error("Missing P2 pivot measurement");
-    for (let i = 0; i < path.length; i += 4) {
+    for (let i = 0; i < used; i += 4) {
       const id = path[i];
       if (parent[id] !== path[i + 1]) pending.parentChanges++;
       if (size[id] !== path[i + 2]) pending.sizeChanges++;
       if (!Object.is(divergence[id], path[i + 3])) pending.flowChanges++;
     }
-    path.length = 0;
+    used = 0;
     pending.rankWrites = writes;
     const original = minimum === 0 ? 0 : pending.head ? pending.S : row.coreNodes - pending.S;
     headWrites += original;
