@@ -25,7 +25,6 @@ export function createNavigationPort({ state, getElements, actions, netRouting, 
     const selection = side ? readSelection(side) : null;
     const sourceSelection = selection && findProviderSelectionNode(graph, selection);
     const scope = readNetlistScope(side);
-    const source = readCompareSource(side);
     const el = getElements();
     return {
       compare:Boolean(compare), side, selectedSide, graph, full:full || graph,
@@ -35,9 +34,6 @@ export function createNavigationPort({ state, getElements, actions, netRouting, 
       moduleName:side ? compare[side + "ModuleName"] : state.currentModule?.name,
       documentId:scope.documentId, sourceRevision:scope.sourceRevision,
       occurrence:{ rootModuleName: scope.rootModuleName, occurrencePath: scope.occurrencePath },
-      ...(source.pinned && { sourceHierarchyContext: { design: { modules: source.modules },
-        currentModule: source.modules.find(module => module.name === scope.unitId),
-        rootModuleName: scope.rootModuleName, occurrencePath: scope.occurrencePath } }),
       readNetlistScope: () => scope,
       acceptsSourceRef: ref => sourceQuery.accepts(ref, { documentId: scope.documentId, unitId: scope.unitId }, side),
       sourceRefForObject: object => graphNodeToObjectRef(object, scope),

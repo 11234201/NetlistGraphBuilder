@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createProcessLog } from "../../src/app/processLog.js";
+import { bindRemoteWorkbench } from "../../src/app/remote_workbench.js";
+import { scopeInspectionTargets } from "../../src/app/inspection_targets.js";
 import { fixture } from "../helpers/provider_source_fixture.js";
 import { createSingleViewSessionBridge } from "../../src/app/single_view_session_bridge.js";
 import { createCompareViewSessionBridge } from "../../src/app/compare_view_session_bridge.js";
@@ -139,4 +142,111 @@ test("read-only source inspection preserves the original snapshot exception and 
     readSourceSnapshot() { throw original; }
   }, () => null), error => error === original);
   assert.equal(h.state.graph.nodes.includes(node), true); h.dispose();
+});
+
+test("scoping preserves parent identity and scopes both exact and summarized bit links without mutating source rows", () => {
+  const netTarget = { kind: "net", name: "mid" }, peer = { kind: "node", id: "cell:tail" };
+  const row = { netTarget, peerTargets: [peer] };
+  const parent = { kind: "net", moduleName: "top", occurrencePath: [], name: "a" };
+  const model = { connections: [row], connectionSummaries: [{ ...row, bitDetails: [row] }],
+    hierarchyConnections: [{ target: parent }], traversal: [{ immediateTargets: [peer] }],
+    busMapping: { rows: [{ netTarget, peerTarget: peer, netTargets: [netTarget], peerTargets: [peer] }] } };
+  const before = structuredClone(model);
+  const scope = { documentId: "doc", sourceRevision: 7, moduleName: "child", rootModuleName: "top", occurrencePath: ["u/0"] };
+  const scoped = scopeInspectionTargets(model, scope);
+  for (const item of [scoped.connections[0], scoped.connectionSummaries[0], scoped.connectionSummaries[0].bitDetails[0], scoped.busMapping.rows[0]]) {
+    assert.deepEqual(item.netTarget, { ...scope, ...netTarget });
+    assert.deepEqual(item.peerTargets[0], { ...scope, ...peer });
+  }
+  assert.deepEqual(scoped.busMapping.rows[0].netTargets[0], { ...scope, ...netTarget });
+  assert.deepEqual(scoped.busMapping.rows[0].peerTarget, { ...scope, ...peer });
+  assert.deepEqual(scoped.traversal[0].immediateTargets[0], { ...scope, ...peer });
+  assert.deepEqual(scoped.hierarchyConnections[0].target, { ...scope, ...parent });
+  assert.deepEqual(model, before);
+});
+
+for (const side of [null, "left", "right"]) {
+  test("Provider follows the exact projected source occurrence and rejects stale or hidden peers; side=" + side, async t => {
+    const h = harness(side);
+    t.after(() => h.dispose());
+    h.roi.edges = ["u/0", "u1"].map((instance, index) => ({
+      id: "edge-" + index, source: h.nodes[index].id, target: h.nodes[index].id, net: "flat-mid-" + index,
+      providerObjectRef: { kind: "net", canonicalId: "mid", displayName: "Child mid", moduleName: "child",
+        escaped: false, occurrencePath: [instance], signalSpan: null }
+    }));
+    h.select(h.nodes[1]);
+    const before = (await h.invoke("selection get")).selection;
+    const rows = await h.invoke("inspect connections", [h.nodes[1].id]);
+    const tail = rows.items.flatMap(row => row.peerTargets).find(peer => peer.id === "cell:tail");
+    const follow = target => h.invoke("inspect follow", [JSON.stringify(target)]);
+    await assert.rejects(follow(tail), { code: "OBJECT_NOT_VISIBLE" });
+    const mid = rows.items.find(row => row.netTarget.name === "mid").netTarget;
+    for (const patch of [{ sourceRevision: 6 }, { documentId: "wrong" }, { occurrencePath: ["u/0"] },
+      { side: side === "left" ? "B" : "A" }, { rootModuleName: "wrong" },
+      { origin: { ...mid.origin, sourceRevision: 6 } }, { origin: { ...mid.origin, occurrencePath: ["u/0"] } }]) {
+      await assert.rejects(follow({ ...mid, ...patch }), { code: "STALE_REFERENCE" });
+    }
+    const parent = await h.invoke("inspect connections", [h.nodes[1].id], { group: "parent" });
+    assert.equal(parent.items[0].target.moduleName, "top");
+    await assert.rejects(follow(parent.items[0].target), { code: "UNSUPPORTED_ACTION" });
+    assert.deepEqual((await h.invoke("selection get")).selection, before);
+    const net = (await follow(mid)).selection;
+    assert.equal(net.id, "net:flat-mid-1");
+    assert.deepEqual(net.occurrencePath, ["u1"]);
+    const drivers = await h.invoke("inspect connections", [], { group: "driver" });
+    const source = (await follow(drivers.items[0].peerTargets[0])).selection;
+    assert.equal(source.id, h.nodes[1].id);
+    assert.deepEqual(source.objectRef, before.objectRef);
+    await assert.rejects(h.invoke("focus add", [JSON.stringify(source.objectRef)]), { code: "STALE_REFERENCE" });
+    h.controller.abort();
+    await assert.rejects(follow(mid), { code: "STALE_REFERENCE" });
+  });
+}
+
+test("a hidden Provider peer keeps selection and is reported once at the remote command boundary", async t => {
+  const h = harness("right");
+  t.after(() => h.dispose());
+  h.select(h.nodes[1]);
+  const before = (await h.invoke("selection get")).selection;
+  const peers = await h.invoke("inspect connections", [h.nodes[1].id]);
+  const target = peers.items.flatMap(row => row.peerTargets).find(peer => peer.id === "cell:tail");
+  const job = { id: "follow-hidden", name: "inspect follow", args: [JSON.stringify(target)], opts: { side: "B" } };
+  const log = createProcessLog(), receipts = [], errors = [];
+  const response = (body, ok = true) => ({ ok, json: async () => body });
+  const element = { append() {}, setAttribute() {}, addEventListener() {}, querySelector: () => element };
+  const document = { body: element, createElement: () => element, getElementById: () => element };
+  const windowTarget = {
+    sessionStorage: { getItem: () => null, setItem() {} }, location: { hash: "#ngb=token" },
+    history: { replaceState() {} }, performance: { getEntriesByType: () => [] },
+    setTimeout: queueMicrotask, setInterval: () => 0, clearInterval() {}, addEventListener() {},
+    async fetch(_path, options) {
+      const body = JSON.parse(options.body);
+      if (body.op === "join") return response({ page: "p1", connection: "c1" });
+      if (body.op === "poll") return receipts.length
+        ? response({ error: { code: "PAGE_UNAVAILABLE", message: "Closed" } }, false) : response({ job });
+      if (body.op === "grant") return response({ granted: true });
+      if (body.op === "ack") { receipts.push(body); return response({ status: "failed" }); }
+      throw new Error("Unexpected request " + body.op);
+    }
+  };
+  await bindRemoteWorkbench({ document, windowTarget, domainWorkbench: { context: () => ({}), graphs: {} },
+    readNetlist: () => ({ mode: "Compare", documentId: "doc", sourceRevision: 7, moduleName: "top", activeSide: "B" }),
+    navigation: h.commands, setStatus() {},
+    logProcess(level, phase, message, details) {
+      if (details.operation !== job.name) return;
+      errors.push(details.error);
+      log.append({ level, phase, message, details });
+    }
+  });
+  assert.equal(receipts[0].error.code, "OBJECT_NOT_VISIBLE");
+  assert.deepEqual((await h.invoke("selection get")).selection, before);
+  assert.equal(log.entries().length, 1);
+  const [entry] = log.entries();
+  assert.equal(entry.phase, "navigation");
+  assert.equal(entry.details.code, "OBJECT_NOT_VISIBLE");
+  assert.equal(entry.details.requestId, job.id);
+  assert.equal(entry.details.side, "B");
+  assert.equal(entry.details.documentId, "doc");
+  assert.equal(entry.details.error.stack, errors[0].stack);
+  assert.deepEqual(JSON.parse(log.toJsonLines()).details, entry.details);
 });

@@ -163,7 +163,8 @@ export function createCompareViewSessionBridge({
       const previous = previousRefs[previousIds.indexOf(nodeId)];
       if (previous) return previous;
       return typeof nodeId === "string" && nodeId.startsWith("net:")
-        ? createObjectRef({ documentId: current.documentId, unitId: current.unitId, kind: "net", localId: nodeId.slice(4) })
+        ? createObjectRef({ documentId: current.documentId, unitId: current.unitId, kind: "net", localId: nodeId.slice(4),
+          occurrencePath: contextFor(side).occurrencePath })
         : nodeToRef(graph?.nodes?.find((node) => node.id === nodeId), current);
     });
     const activeIndex = nodeIds.indexOf(activeNodeId);

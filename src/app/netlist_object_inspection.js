@@ -46,7 +46,7 @@ export function createNetlistFanoutInspection({ readGraph, readDisplayGraph, rea
     const displayed = readDisplayGraph(side);
     const failures = reportedFailures[side || "single"];
     const scope = displayed || node;
-    const options = { hierarchyContext: side ? null : readHierarchyContext() };
+    const options = { hierarchyContext: readHierarchyContext?.(side) };
     try {
       const inspection = inspectGraphNode(displayed, node, options);
       failures.get(scope)?.delete(node.id);
@@ -93,7 +93,7 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
         outcome: "connection endpoints retained"
       });
     }) : inspectGraphNet(graph, netName, {
-      signalRange, hierarchyContext: side ? null : readHierarchyContext(), summarizeConnections: true,
+      signalRange, hierarchyContext: readHierarchyContext?.(side), summarizeConnections: true,
       onSummaryFailure(error) {
         const failures = reportedSummaryFailures[side || "single"];
         if (failures.has(graph)) return;
@@ -199,7 +199,7 @@ export function createNetlistPortInspection({ readSelection, readGraph, readHier
       const selected = readSelection?.(side);
       if (!selected || !["port", "input", "output"].includes(selected.kind)) return false;
       const inspection = inspectGraphPortGroup(readGraph(side), selected.localId, node?.kind,
-        { hierarchyContext: side ? null : readHierarchyContext(), occurrencePath: selected.occurrencePath });
+        { hierarchyContext: readHierarchyContext?.(side), occurrencePath: selected.occurrencePath });
       if (!inspection) return false;
       const label = inspection.summary.find(([key]) => key === "Name")[1];
       const identity = { kind: "port", id: selected.localId, label,

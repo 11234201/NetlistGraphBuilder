@@ -47,6 +47,7 @@ Structural Verilog
 - **阶段 6（时序、聚焦浏览与 EDA 集成）**：`docs/STAGE_6_PLAN.md`
 - **阶段 7（多领域图形工作台架构演进）**：已完成架构基线落地与全量审计，详见 [阶段 7 计划](STAGE_7_PLAN.md) 与 [目标架构](architecture_evolution.md)。
 - **阶段 8（层次追踪、对象聚焦与大图交互收敛）**：核心功能已落地并持续收敛中，详见 [阶段 8 计划](STAGE_8_PLAN.md)。
+- **Netlist Inspector 的 Connections（2026-12-14，实施中）**。按[专项检查与重构计划](plans/inspector_connections_refactor_2026_12.md)先修复父层定位和位序，再区分逻辑驱动与显示接点，合并引脚和连接列表。
 - **AnchorLayered 布局布线性能（2026-12-13，完成）**。见[性能总结与修复边界](plans/anchor_layered_performance_2026_12.md)和[逐节点执行与验收记录](plans/anchor_layered_execution_2026_12.md)，涵盖标签查询、展开图校验、层间依赖、分量摘要、分层及扫层，列出整批收益与单例回退。
 - **AnchorLayered 百万门布局布线（2026-12-14，第二轮已执行）**。[上一轮实施](plans/anchor_layered_1m_execution_2026_12.md)已修复[起点调查](reports/anchor_layered_1m_stages_2026_12.md)中的 9 次归属错误及 3 次字符串超限。[第一轮验收](reports/anchor_layered_1m_execution_2026_12.md)后按[第二轮路线](plans/anchor_layered_1m_p2_execution_2026_12.md)完成 16 个节点。[最终验收](reports/anchor_layered_1m_p2_execution_2026_12.md#f1-最终集成验收)中，带探针的三个目标图最大分量均通过 P2。无探针固定 483 定义三阶段合计耗时相对起点下降 16.17%（五对中位）。含加时仍为 1,484/1,485，BHT proc 超时，四张全图完成 0/4。
 - **AnchorLayered 百万门布局布线（第三轮，实施中）**。[第三轮执行路线](plans/anchor_layered_1m_round3_execution_2026_12.md)先验证映射限制和集合容量，再按[实测结果](reports/anchor_layered_1m_round3_execution_2026_12.md)处理长边展开、P0、P3–P5 及上游 Bus 投影。目标是在原环境与配额下完成全图 4/4、含加时模块 1,485/1,485，保持已有布局指纹。

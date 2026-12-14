@@ -314,6 +314,9 @@ export function createCompareWorkspaceController({ state, elements, services, ac
           side, kind: `compare-${side}-workspace`,
           run: (context, previousArtifact) => {
             jobContexts[side] = context;
+            if (navigation?.side === side) navigation.captureJob?.({
+              jobId: context.jobId, requestId, provider: compareLayoutProvider.id
+            });
             return pinStep?.retain(side, state.compare) || overviewStep.retained.get(side) ||
               proposed.refreshSide(side, previousArtifact, error => recordSceneFailure(side, error)) || buildSide(side, context);
           }

@@ -1,6 +1,7 @@
 import { analyzeGraphCone } from "./graphCone.js";
 import { createGraphAliasIndex, expandGraphAliases } from "./aliasNormalizer.js";
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
+import { resolveOccurrenceParameterEnvironment } from "../netlist/parameter_occurrence.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
 import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
 import { inspectOperatorDetails, inspectOperatorOverview } from "./operator_inspection.js";
@@ -11,7 +12,7 @@ export function inspectGraphNode(graph, node, options = {}) {
   if (!node) {
     return null;
   }
-  const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext);
+  const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext, graph);
   const nodeById = new Map((graph?.nodes || []).map(item => [item.id, item]));
   const endpoints = node.kind === "cell" ? indexPinEndpoints(node) : null;
   const connections = getNodeConnections(graph, node, nodeById, endpoints);
@@ -111,7 +112,7 @@ export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
       netTarget: createNetTarget(name, node.ref?.displayName || name), peers: peerTargets.map(target => target.label).join(", ") || "-", peerTargets };
   });
   const first = members[0], label = first.ref?.rootDisplayName || portName;
-  const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext);
+  const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext, graph);
   const roots = members.map(node => node.id);
   const traversal = ["fanin", "fanout"].map(direction => describeTraversal(direction === "fanin" ? "Fanin" : "Fanout",
     analyzeGraphCone(graph, null, { direction, startNodeIds: roots }), byId, roots.length));
@@ -122,111 +123,122 @@ export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
     connections, hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext), traversal };
 }
 
-function createHierarchyInspectionContext(context) {
+function createHierarchyInspectionContext(context, graph) {
   if (!context?.design?.modules || !context.currentModule) return null;
-  const occurrencePath = [...(context.occurrencePath || [])];
-  const moduleByName = new Map(context.design.modules.map((module) => [module.name, module]));
-  const parent = occurrencePath.length
-    ? resolveParentOccurrence(moduleByName, context.rootModuleName || context.currentModule.name, occurrencePath, context.design.modules)
-    : null;
-  // A root inspection still needs child module attributes, but has no
-  // parent pins. Skip resolving every connection in the current module.
+  const moduleByName = new Map(context.design.modules.map(module => [module.name, module]));
+  if (!context.occurrencePath?.length || !context.rootModuleName) return { moduleByName };
+  const parent = context.readParentBindings ? context.readParentBindings() : rawParentBindings(context, moduleByName);
   if (!parent) return { moduleByName };
-  const resolver = createModuleConnectionResolver(context.currentModule);
-  const boundaryPorts = new Map();
-  for (const port of context.currentModule.ports || []) {
-    for (const reference of resolver.getPortEndpoints(port)) {
-      if (!reference.unresolved) boundaryPorts.set(reference.name, { port, sequenceIndex: reference.sequenceIndex, width: reference.width });
-    }
+  const byNet = new Map(), bySignal = new Map();
+  let hasCompact = false;
+  for (const endpoint of parent.endpoints) {
+    const signalId = parent.getSignalId(endpoint.rootName || endpoint.parentName || endpoint.name);
+    byNet.set(endpoint.name, endpoint);
+    if (!bySignal.has(signalId)) bySignal.set(signalId, []);
+    bySignal.get(signalId).push(endpoint);
+    if (endpoint.width > 1) hasCompact = true;
   }
-  return {
-    moduleByName,
-    currentModule: context.currentModule,
-    rootModuleName: context.rootModuleName || context.currentModule.name,
-    occurrencePath,
-    parent,
-    parentResolver: createModuleConnectionResolver(parent.module),
-    boundaryPorts,
-    portByName: new Map((context.currentModule.ports || []).map((port) => [port.name, port]))
-  };
+  return { ...context, moduleByName, parent, bySignal, byNet, hasCompact, graph };
 }
 
 function inspectParentHierarchyConnections(connections, context) {
   if (!context?.parent) return [];
-  const result = [];
-  const seen = new Set();
-  for (const connection of connections) {
-    const netName = connection.netTarget?.name;
-    const boundary = context.boundaryPorts.get(netName);
-    const port = boundary?.port || findBoundaryPort(context, netName);
-    if (!port) continue;
-    const parentPin = context.parent.cell.pins?.find((pin) =>
-      pin.pin === port.name || pin.pinDisplayName === port.displayName
-    );
-    if (!parentPin) continue;
-    const references = context.parentResolver.getPinEndpoints(parentPin);
-    const reference = references[boundary?.sequenceIndex ?? 0];
-    if (!reference || reference.unresolved || boundary && reference.width !== boundary.width) continue;
-    const target = createNetTarget(
-      reference.name,
-      `${context.parent.module.displayName || context.parent.module.name}.${reference.displayName || reference.name}`
-    );
-    Object.assign(target, {
-      moduleName: context.parent.module.name,
-      rootModuleName: context.rootModuleName,
-      occurrencePath: context.occurrencePath.slice(0, -1)
-    });
-    const boundaryNetLabel = connection.net || netName;
-    const item = {
-      scope: "Parent",
-      boundary: `${context.currentModule.displayName || context.currentModule.name}.${boundaryNetLabel}`,
-      portDirection: port.direction || "unknown",
-      flow: hierarchyFlow(port.direction),
-      target
-    };
-    const key = `${item.boundary}:${target.moduleName}:${target.occurrencePath.join("/")}:${target.name}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(item);
+  const { currentModule, parent, byNet, bySignal, rootModuleName } = context;
+  const occurrencePath = context.occurrencePath.slice(0, -1);
+  const seen = new Set(), requested = new Set(), result = [];
+  for (const { netTarget } of connections) {
+    const name = netTarget?.name;
+    if (!name || requested.has(name)) continue;
+    requested.add(name);
+    const direct = byNet.get(name);
+    // Compact parent templates can meet a detailed child graph. Resolve
+    // canonical signal identity before interpreting any selector.
+    const range = netTarget.signalRange || (!direct && !bySignal.has(name) && context.hasCompact
+      ? getSignalConnectionQuery(context.graph)?.resolveRange(name) : null);
+    const endpoints = range ? bySignal.get(range.signalId) : direct ? [direct] : bySignal.get(name);
+    if (!endpoints) continue;
+    for (const endpoint of endpoints) {
+      const bit = endpoint.bitIndex;
+      if (range && Number.isSafeInteger(bit) &&
+          (bit < Math.min(range.left, range.right) || bit > Math.max(range.left, range.right))) continue;
+      const reference = parent.references.get(endpoint.name);
+      const sliced = range && endpoint.width > 1 ? sliceParentBinding(endpoint, reference, range, parent.getParentSignalId) : null;
+      const boundary = sliced?.boundary || endpoint.displayName || endpoint.name;
+      const actual = sliced ? sliced.reference : reference;
+      const key = JSON.stringify([endpoint.name, sliced?.range, actual?.name]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const target = actual && !endpoint.unresolved && !actual.unresolved && !actual.literal
+        ? createNetTarget(actual.name, `${parent.moduleDisplayName}.${actual.displayName || actual.name}`) : null;
+      if (target) Object.assign(target, { moduleName: parent.moduleName, rootModuleName, occurrencePath });
+      const direction = endpoint.direction || "unknown";
+      result.push({
+        scope: "Parent", boundary: `${currentModule.displayName || currentModule.name}.${boundary}`,
+        portDirection: direction, flow: direction === "input" ? "Fanin" : direction === "output" ? "Fanout" : "Both",
+        target, ...(!target && { reason: "Unresolved parent binding" })
+      });
+    }
   }
   return result;
 }
 
-function findBoundaryPort(context, netName) {
-  if (!netName) return null;
-  const direct = context.portByName.get(netName);
-  if (direct) return direct;
-  for (const port of context.currentModule.ports || []) {
-    if (!port.range || !netName.startsWith(`${port.name}[`) || !netName.endsWith("]")) continue;
-    const bit = Number(netName.slice(port.name.length + 1, -1));
-    const minimum = Math.min(Number(port.range.msb), Number(port.range.lsb));
-    const maximum = Math.max(Number(port.range.msb), Number(port.range.lsb));
-    if (Number.isInteger(bit) && bit >= minimum && bit <= maximum) return port;
-  }
-  return null;
+// A whole-to-whole binding needs no materialized bit list. Translate only
+// the requested interval, using each declaration's own left-to-right order.
+function sliceParentBinding(endpoint, reference, range, getParentSignalId) {
+  const { left, right } = range;
+  const from = (left - endpoint.left) * Math.sign(endpoint.right - endpoint.left);
+  const to = (right - endpoint.left) * Math.sign(endpoint.right - endpoint.left);
+  const suffix = formatConnectionRange(left, right);
+  const label = (name, bits) => `${name}${name.startsWith("\\") ? " " : ""}${bits}`;
+  const selection = { range, boundary: label(endpoint.displayName || endpoint.name, suffix) };
+  if (!reference || reference.width !== endpoint.width || !Number.isSafeInteger(reference.left) ||
+      !Number.isSafeInteger(reference.right) || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) ||
+      Math.min(from, to) < 0 || Math.max(from, to) >= endpoint.width) return selection;
+  const step = Math.sign(reference.right - reference.left);
+  const bits = formatConnectionRange(reference.left + step * from, reference.left + step * to);
+  const canonical = reference.rootName ? getParentSignalId(reference.rootName) : reference.name;
+  return { ...selection, reference: { ...reference, name: canonical + bits,
+    displayName: label(reference.rootDisplayName || reference.displayName || reference.name, bits) } };
 }
 
-function hierarchyFlow(direction) {
-  if (direction === "input") return "Fanin";
-  if (direction === "output") return "Fanout";
-  return "Both";
-}
-
-function resolveParentOccurrence(moduleByName, rootModuleName, occurrencePath, modules = null) {
+// Standalone analysis callers can supply a raw module context without the
+// workbench's template reader. Accept only complete equal-width pairs from
+// the two occurrence-specific resolvers, under their normal detail budgets.
+function rawParentBindings(context, moduleByName) {
+  const { currentModule, rootModuleName, occurrencePath, design } = context;
   let module = moduleByName.get(rootModuleName);
-  if (!module) return null;
-  const moduleList = Array.isArray(modules) ? modules : [...moduleByName.values()];
-  for (let index = 0; index < occurrencePath.length; index += 1) {
-    const cell = module.cells?.find((item) => item.instance === occurrencePath[index]);
-    if (!cell) return null;
-    if (index === occurrencePath.length - 1) return { module, cell };
-    const localMatch = module.sourceFile
-      ? moduleList.find((item) =>
-        item.sourceFile === module.sourceFile
-        && (item.originalName === cell.type || item.name === cell.type))
-      : null;
-    module = localMatch || moduleByName.get(cell.type);
-    if (!module) return null;
+  for (const [index, segment] of occurrencePath.entries()) {
+    const cells = module?.cells?.filter(cell => cell.instance === segment);
+    if (cells?.length !== 1) return null;
+    const [cell] = cells;
+    const child = (module.sourceFile && design.modules.find(item => item.sourceFile === module.sourceFile &&
+      (item.originalName === cell.type || item.name === cell.type))) || moduleByName.get(cell.type);
+    if (!child || cell.blackbox) return null;
+    if (index + 1 < occurrencePath.length) { module = child; continue; }
+    if (child.name !== currentModule.name) return null;
+    const resolver = (owner, path) => {
+      const parameterEnvironment = resolveOccurrenceParameterEnvironment(owner, design.modules, rootModuleName, path);
+      return parameterEnvironment && createModuleConnectionResolver(owner, { parameterEnvironment, connectionMode: "bits" });
+    };
+    const source = resolver(module, occurrencePath.slice(0, -1)), destination = resolver(child, occurrencePath);
+    if (!source || !destination) return null;
+    const pins = new Map(), endpoints = [], references = new Map();
+    for (const pin of cell.pins || []) pins.set(pin.pin, pins.has(pin.pin) ? null : pin);
+    for (const port of child.ports || []) {
+      const slots = destination.getPortEndpoints(port), pin = pins.get(port.name);
+      for (const slot of slots) endpoints.push(slot);
+      if (!pin || source.getPinWidth(pin) !== destination.getPortSequence(port).width) continue;
+      const actual = source.getPinEndpoints(pin);
+      if (actual.length !== slots.length) continue;
+      for (const [position, slot] of slots.entries()) {
+        const ref = actual[position];
+        if (!ref.connectionRepetitions && slot.sequenceIndex === ref.sequenceIndex && slot.width === ref.width) {
+          references.set(slot.name, ref);
+        }
+      }
+    }
+    return { moduleName: module.name, moduleDisplayName: module.displayName || module.name,
+      endpoints, references, getSignalId: destination.getSignalId, getParentSignalId: source.getSignalId };
   }
   return null;
 }
@@ -277,7 +289,7 @@ export function inspectGraphNet(graph, netName, options = {}) {
   const loads = loadTargets.map((target) => target.label);
   const signal = inspectWireSignal(edges, nodeById);
   const netTarget = createNetTarget(netName, edges[0]?.label || netName);
-  const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext);
+  const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext, graph);
   const connections = [
     ...driverEndpoints.map((endpoint) => ({
       pin: "driver",
@@ -345,7 +357,8 @@ function inspectSignalRange(graph, signalRange, result, options) {
     summary: [["Kind", "net"], ["Name", label], ...(signal ? [["Width", signal.width]] : []),
       ["Driver", drivers.map(row => row.peers).join(", ") || "-"],
       ["Loads", loads.map(row => row.peers).join(", ") || "-"], ["Coverage", result.partial ? "partial" : "complete"]],
-    attributes: collectNetInspectionAttributes(graph, signalRange.signalId), connections: [...drivers, ...loads], hierarchyConnections: [] };
+    attributes: collectNetInspectionAttributes(graph, signalRange.signalId), connections: [...drivers, ...loads],
+    hierarchyConnections: inspectParentHierarchyConnections([{ netTarget: target }], createHierarchyInspectionContext(options.hierarchyContext, graph)) };
   if (options.summarizeConnections) {
     try {
       const summaries = summarizeSignalConnections(result, inspection.connections, id => nodes.get(id), makeTarget, createNodeTarget);

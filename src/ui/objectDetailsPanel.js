@@ -38,7 +38,7 @@ export function renderObjectDetails(inspection, options = {}) {
   const connectionContent = options.connectionContent ?? `${options.connectionTools || ""}${renderBusMapping(inspection.busMapping, options.pages)}
     ${renderConnections(connections, options.pages)}${renderHierarchyConnections(inspection.hierarchyConnections, options.pages)}
     ${connections?.length || inspection.busMapping?.rows.length ? "" : '<p class="details-empty">No connections available in this view.</p>'}`;
-  return `<header class="inspector-object-header" data-inspector-summary data-selection-identity="${escapeAttr(options.identity || `${inspection.kind}:${canonicalName}`)}">
+  return `<header class="inspector-object-header" data-inspector-summary data-inspection-origin="${escapeAttr(options.origin || "")}" data-selection-identity="${escapeAttr(options.identity || `${inspection.kind}:${canonicalName}`)}">
     ${options.scope ? `<div class="inspector-object-scope">${escapeHtml(options.scope)}</div>` : ""}
     <div class="inspector-object-name"><strong data-selection-label title="${escapeAttr(label)}">${escapeHtml(label)}</strong>
       <button class="mini-button inspector-copy-button" type="button" data-inspector-copy="${escapeAttr(canonicalName)}" title="Copy canonical name" aria-label="Copy canonical name">Copy</button></div>
@@ -175,7 +175,7 @@ function renderHierarchyConnections(connections, pages = {}) {
     <td><span class="hierarchy-scope-badge">${escapeHtml(connection.scope)}</span></td>
     <td><code>${escapeHtml(connection.boundary)}</code></td>
     <td>${escapeHtml(connection.portDirection)} · ${escapeHtml(connection.flow)}</td>
-    <td>${renderTarget(connection.target)}</td>
+    <td>${renderTarget(connection.target, connection.reason)}</td>
   </tr>`).join("");
   return `<section class="connection-section hierarchy-connection-section">
     <h3>Hierarchy <span class="connection-scope-label">Parent occurrence</span></h3>

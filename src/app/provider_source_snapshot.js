@@ -1,3 +1,4 @@
+import { withInspectorParentBindings } from "../domains/netlist/inspector_parent_bindings.js";
 import { createObjectRef, objectRefKey } from "../contracts/object_ref.js";
 import { createProviderSourceLookup } from "../domains/netlist/provider_focused_roots.js";
 import { getProviderModuleSource, providerProjectionForGraph } from "../domains/netlist/provider_source_registry.js";
@@ -112,7 +113,8 @@ export function createProviderSourceSnapshotQuery({ readModules, readScope, read
     const selected = ref.kind === "net" ? null : findGraphNodeByName(graph, ref.kind, ref.localId, ref.occurrencePath);
     if (ref.kind !== "net" && !selected) throw unavailable();
     return { ...result, graph, node: selected, ...(ref.kind === "net" ? { netName: ref.localId } : {}),
-      hierarchyContext: { design: { modules }, currentModule: module, rootModuleName: root, occurrencePath: ref.occurrencePath || [] } };
+      hierarchyContext: withInspectorParentBindings({ design: { modules }, currentModule: module,
+        rootModuleName: root, occurrencePath: ref.occurrencePath || [] }) };
   }
   return Object.freeze({ accepts, snapshot });
 }

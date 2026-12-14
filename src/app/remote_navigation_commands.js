@@ -5,7 +5,7 @@ import { runViewportCommand } from "./remote_viewport_commands.js";
 import { createRemoteAigNavigation } from "./remote_aig_navigation.js";
 import { checkScope, hierarchyRows, invalid, number, objectRecord, reference, resolveNetlistObject,
   resolveNetlistSelection } from "./remote_object_queries.js";
-import { readRemoteInspection } from "./remote_netlist_inspection.js";
+import { readRemoteInspection, resolveInspectionFollow } from "./remote_netlist_inspection.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 import { parseFocusDepths, parseOccurrence } from "../contracts/remote_navigation.js";
 
@@ -125,21 +125,22 @@ export function createNavigationCommands(services) {
     if (group === "inspect") {
       if (action === "follow") {
         const candidate = reference(args[0]), target = candidate?.target || candidate;
-        checkScope(target,view);
-        if (target?.origin) resolveNetlistObject(view,target.origin);
-        if (!target || !["node","net"].includes(target.kind)) throw invalid("INVALID_ARGUMENT","Pass a connection target");
-        if (view.side && target.moduleName && target.moduleName !== view.moduleName) throw invalid("STALE_REFERENCE","Target belongs to another module");
-        if (target.moduleName) {
-          const exists = hierarchyRows(hierarchy(view.side)).some(r => r.moduleName === target.moduleName && r.rootModuleName === target.rootModuleName &&
-            JSON.stringify(r.occurrencePath) === JSON.stringify(target.occurrencePath));
-          if (!exists) throw invalid("OCCURRENCE_NOT_FOUND","Connection occurrence no longer exists");
-        } else resolveNetlistObject(view,target);
-        if (view.side && !a.selectionTargetExists(view.graph,target)) throw invalid("OBJECT_NOT_VISIBLE","Connection is outside the current Compare view");
-        if (view.side) select(view,resolveNetlistObject(view,target));
-        await run(() => view.side ? a.navigateCompareSelectionTarget(target) : a.navigateSingleSelectionTarget(target));
-        const selection = currentSelection(read(side));
-        if (!selection || selection.id !== (target.kind === "net" ? "net:" + target.name : target.id))
+        const { projected, parent, binding } = resolveInspectionFollow(view, target, a.currentHierarchyInspectionContext);
+        if (projected) select(view, projected);
+        else {
+          if (view.side && !parent && !a.selectionTargetExists(view.graph, target)) {
+            throw invalid("OBJECT_NOT_VISIBLE", "Connection is outside the current Compare view");
+          }
+          await run(() => view.side ? a.navigateCompareSelectionTarget(binding || target, view.side)
+            : a.navigateSingleSelectionTarget(binding || target));
+        }
+        const selection = currentSelection(read(view.side));
+        const expected = projected?.id || (target.kind === "net" ? "net:" + target.name : target.id);
+        if (!selection || selection.id !== expected || (binding && (selection.moduleName !== binding.moduleName ||
+            selection.rootModuleName !== binding.rootModuleName ||
+            JSON.stringify(selection.occurrencePath) !== JSON.stringify(binding.occurrencePath)))) {
           throw invalid("OBJECT_NOT_VISIBLE","Connection could not be selected in the current view");
+        }
         return {selection};
       }
       return readRemoteInspection(job,view,a.currentHierarchyInspectionContext);

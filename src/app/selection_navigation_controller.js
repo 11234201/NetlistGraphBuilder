@@ -7,7 +7,7 @@ import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createSelectionNavigationController({ state, elements, services, activity }) {
+export function createSelectionNavigationController({ state, elements, services, activity, connectionScope }) {
   function handleSingleNodeSelection(nodeId, selection = {}) {
     const node = state.graph?.nodes.find((item) => item.id === nodeId)
       || state.fullGraph?.nodes.find((item) => item.id === nodeId)
@@ -62,17 +62,20 @@ export function createSelectionNavigationController({ state, elements, services,
     const target = kind === "net"
       ? { kind, name: button.dataset.selectionTargetName }
       : { kind, id: button.dataset.selectionTargetId };
+    let parseError;
     if (button.dataset.selectionTargetModule) {
       target.moduleName = button.dataset.selectionTargetModule;
       target.rootModuleName = button.dataset.selectionTargetRootModule || target.moduleName;
       try { target.occurrencePath = JSON.parse(button.dataset.selectionTargetOccurrence || "[]"); }
-      catch { target.occurrencePath = []; }
+      catch (error) { parseError = error; target.occurrencePath = null; }
     }
     if ((kind === "net" && !target.name) || (kind === "node" && !target.id)) return;
 
     event.preventDefault();
-    if (state.compare.active) navigateCompareSelectionTarget(target);
-    else navigateSingleSelectionTarget(target);
+    const side = state.compare.active ? state.compare.selectedSide : null;
+    if (connectionScope && !connectionScope.accept(button, side, target, parseError)) return;
+    if (target.moduleName && !Array.isArray(target.occurrencePath)) return;
+    return state.compare.active ? navigateCompareSelectionTarget(target, side) : navigateSingleSelectionTarget(target);
   }
 
   function navigateSingleSelectionTarget(target) {
@@ -262,9 +265,14 @@ export function createSelectionNavigationController({ state, elements, services,
     return Boolean(findGraphNodeById(graph, target.id));
   }
 
-  function navigateCompareSelectionTarget(target) {
-    const side = state.compare.selectedSide || "left";
+  function navigateCompareSelectionTarget(target, side = state.compare.selectedSide) {
+    if (!side) return;
     const graph = state.compare.graphs[side];
+    if (target.moduleName) {
+      if (!connectionScope) { services.setStatus("Connection scope unavailable"); return; }
+      const navigation = connectionScope.compare(target, side);
+      if (navigation !== null) return navigation;
+    }
     if (outsidePath(graph, target)) { services.setStatus("Connection outside Show Path"); return; }
     if (target.kind === "net") {
       if (!findGraphNetEdges(graph, target.name).length && !graph?.unroutedNets?.includes(target.name)) {

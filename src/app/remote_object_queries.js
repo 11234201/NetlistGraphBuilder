@@ -148,7 +148,7 @@ export function objectRecord(view, item) {
 }
 
 export function inspectNetlist(view, item, hierarchyContext) {
-  const options = {hierarchyContext:view.sourceHierarchyContext || (view.side ? null : hierarchyContext())};
+  const options = {hierarchyContext:hierarchyContext?.(view.side ?? null)};
   if (item.node) return inspectGraphNode(view.full, item.node, options);
   const logicalNet = view.full?.edges.some(edge => edge.net === item.name);
   return inspectGraphNet(view.full, item.name, { ...options,

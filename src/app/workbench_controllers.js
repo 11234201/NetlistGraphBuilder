@@ -66,6 +66,8 @@ import { bindHierarchyOverviewControls } from "../ui/hierarchy_overview_controls
 import { createDebugEditing } from "./debug_editing.js";
 import { createWorkspaceViewportCommit } from "./workspace_viewport_commit.js";
 import { readNetlistViewSource } from "./compare_source_scope.js";
+import { createInspectorConnectionScope } from "./inspector_connection_scope.js";
+import { readNetlistConnectivityTemplates } from "../domains/netlist/netlist_feature.js";
 import { createProviderSnapshotCommands } from "./provider_snapshot_commands.js";
 import { createCompareState, saveCompareWorkspace, restoreCompareWorkspace } from "./appState.js";
 import { preparePairCandidate } from "./compare_view_candidate.js";
@@ -84,6 +86,9 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
   const debugEditing = createDebugEditing(() => getElements().canvas?.ownerDocument?.location?.search || "");
   let structure, pathCommand, snapshotCommands;
   const readSource = side => readNetlistViewSource(state, side);
+  const readParentTemplates = side => readNetlistConnectivityTemplates(readSource(side).document, {
+    cellConfig: state.cellConfig, cellLibrary: services.readCellLibrary?.()
+  });
   const searchIndexes = new WeakMap();
   const sideSearchIndex = side => {
     const source = readSource(side);
@@ -257,6 +262,11 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     elements: createLegacyPort(getElements, ports.elements),
     services: createLegacyPort(() => services, ports.services),
     ...(owner === "canvas" ? { navigatePin, scheduleAdjustedDrag, compute, activity } : {}),
+    ...(owner === "selection-navigation" ? { connectionScope: createInspectorConnectionScope({
+      readSource, readParentTemplates, readGraph: side => side ? state.compare.graphs[side] : state.graph,
+      openTarget: openHierarchyTarget, setStatus: (...args) => services.setStatus(...args),
+      logProcess: (...args) => services.logProcess(...args)
+    }) } : {}),
     ...(owner === "presentation" ? { syncTiming: () => services.timingDisplayController.sync() } : {}),
     ...(owner === "compare-canvas" ? { scheduleAdjustedDrag, compute, activity, isCompareActive: () => state.compare.active,
       changeFocusedRoots: (...args) => actions.changeFocusedRoots(...args),
@@ -315,6 +325,21 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       canPersist: () => canPersistCanvasView(getElements().canvas)
     } : {}),
     ...(owner === "inspector" ? { netRouting, refreshAnalysis: () => structure?.refresh(),
+      readParentTemplates,
+      selectProviderPeer({ node, edge, name, objectRef }, side) {
+        if (side) return actions.selectCompareObject(node ? node.kind === "cell" ? "cell" : "port" : "net",
+          node?.id || name, true, side, true, { localOnly: true, objectRef });
+        if (node) {
+          actions.setSelectedNode(node.id, true, { objectRef });
+          actions.centerGraphPoint({ x: node.x + node.width / 2, y: node.y + node.height / 2 }, node.width);
+        } else {
+          actions.setSelectedNet(name);
+          const center = services.getEdgeCenter(edge);
+          if (center) actions.centerGraphPoint(center);
+        }
+      },
+      logParentFailure: details => logInspectionWarning(state, services,
+        "Parent connection mapping unavailable", details),
       readCompareSource: readSource, readProviderInspectionModules: side => readSource(side).modules,
       readProviderInspectionScope(side) {
         if (state.compare.active !== Boolean(side)) return null;

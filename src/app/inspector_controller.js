@@ -24,14 +24,17 @@ import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 import { createProviderSourceSnapshotQuery } from "./provider_source_snapshot.js";
 import { createProviderSourceInspector } from "./provider_source_inspector.js";
+import { withInspectorParentBindings } from "../domains/netlist/inspector_parent_bindings.js";
+import { inspectorOrigin } from "./inspector_connection_scope.js";
+import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis,
   logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logFanoutInspectionFailure,
-  logPinSignalsFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue,
+  logPinSignalsFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue, readParentTemplates, logParentFailure,
   readProviderInspectionScope = () => null, readCompareSource = () => ({ modules: state.design?.modules }),
-  readProviderInspectionModules = side => readCompareSource(side).modules,
+  readProviderInspectionModules = side => readCompareSource(side).modules, selectProviderPeer,
   reportProviderInspectionFailure, debugEditing = DISABLED_DEBUG_EDITING }) {
   const { bindInstanceAdjustPanel, ...adjustActions } = createInspectorAdjustments({
     debugEditing, services, rerenderPreservingView,
@@ -47,6 +50,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     query: createProviderSourceSnapshotQuery({ readModules: readProviderInspectionModules, readScope: readProviderInspectionScope, readDisplayGraph }),
     readScope: readProviderInspectionScope, readDisplayGraph, readDetails: () => elements.details,
     reportFailure: reportProviderInspectionFailure, openInModule: openProjectedNode,
+    onSelect: selectProviderPeer, setStatus: message => services.setStatus(message),
     onInspection: side => { inspectAnalysis?.(side, null); services.updateCellDefinitionControls(null); }
   });
   const portInspection = createNetlistPortInspection({ readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails: () => elements.details,
@@ -257,19 +261,29 @@ export function createInspectorController({ state, elements, services, netRoutin
     return true;
   }
 
+  const parentFailures = new WeakMap();
   function currentHierarchyInspectionContext(side = null) {
-    if (side) {
-      const source = readCompareSource(side);
-      if (!source.scope) return null;
-      return { design: { modules: source.modules }, currentModule: source.modules.find(module => module.name === source.scope.moduleName),
-        rootModuleName: source.scope.rootModuleName, occurrencePath: source.scope.occurrencePath };
-    }
-    return {
-      design: state.design,
-      currentModule: state.currentModule,
-      rootModuleName: state.occurrenceContext?.rootModuleName,
-      occurrencePath: state.occurrenceContext?.occurrencePath || []
-    };
+    const source = readCompareSource(side);
+    if (side && !source.scope) return null;
+    const context = side ? { design: { modules: source.modules },
+      currentModule: source.modules.find(module => module.name === source.scope.moduleName),
+      rootModuleName: source.scope.rootModuleName, occurrencePath: source.scope.occurrencePath }
+      : { design: state.design, currentModule: state.currentModule,
+        rootModuleName: state.occurrenceContext?.rootModuleName, occurrencePath: state.occurrenceContext?.occurrencePath || [] };
+    const graph = readFullGraph(side), key = inspectorOrigin(side, source);
+    return withInspectorParentBindings(context, {
+      readTemplates: readParentTemplates && (() => readParentTemplates(side)),
+      onSuccess: () => parentFailures.get(graph)?.delete(key),
+      onFailure(error) {
+        if (parentFailures.get(graph)?.has(key)) return;
+        if (graph && !parentFailures.has(graph)) parentFailures.set(graph, new Set());
+        parentFailures.get(graph)?.add(key);
+        writeProcessLogSafely(logParentFailure, {
+          operation: "netlist.inspector.parent", code: "netlist.parent-mapping-unavailable", error, side,
+          moduleName: context.currentModule?.name, occurrencePath: context.occurrencePath, outcome: "local connections retained"
+        });
+      }
+    });
   }
 
   function inspectionOptions(node, side = null) {
@@ -278,6 +292,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     const occurrencePath = node.ref?.occurrencePath || (side ? readCompareSource(side).scope?.occurrencePath || [] : state.occurrenceContext?.occurrencePath || []);
     return {
       identity: JSON.stringify([side || "single", moduleName, occurrencePath, node.kind, node.id]),
+      origin: inspectorOrigin(side, readCompareSource(side)),
       label: node.label,
       canonicalName: node.ref?.instance || node.ref?.name || node.label || node.id,
       scope: `${side ? `${side === "left" ? "A" : "B"} · Compare` : "Single"}${moduleName ? ` · ${moduleName}` : ""}${occurrencePath.length ? ` / ${occurrencePath.join("/")}` : ""}`

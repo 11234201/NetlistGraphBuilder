@@ -7,6 +7,7 @@ import { resolveLayoutGoldenModule } from "../../src/app/layoutGoldenImport.js";
 import { compareSelectionId } from "../../src/domains/netlist/compare_objects.js";
 import { renderCompareSelectionHighlights } from "../../src/app/compare_selection_highlights.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { withInspectorParentBindings } from "../../src/domains/netlist/inspector_parent_bindings.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { createNavigationCommands } from "../../src/app/remote_navigation_commands.js";
 import { createLayoutCommands } from "../../src/app/remote_layout_commands.js";
@@ -187,3 +188,51 @@ test("Compare preserves per-side selections while highlighting the homolog on th
   assert.equal(elements.leftMount.nodes["cell:second"].classes.size,0);
   assert.ok(elements.leftMount.nodes["cell:first"].classes.has("is-selected"));
 });
+
+for (const side of [null, "left", "right"]) {
+  test("inspect follow verifies the parent binding on the requested side before any local selection; side=" + side, async () => {
+    const design = parseVerilog("module child(input a,b,output y); AND2_X1 g(.A1(a),.A2(b),.ZN(y)); endmodule " +
+      "module top(input a,b,output y); child inst(.a(b),.b(a),.y(y)); endmodule");
+    const [child, top] = design.modules;
+    const graph = module => buildSchematicGraph(module, { moduleLibrary: design.modules });
+    const full = graph(child), parent = graph(top);
+    const view = { full, graph: full, moduleName: "child", documentId: "hierarchy", sourceRevision: 7,
+      compare: Boolean(side), side, selectedSide: side === "left" ? "right" : "left", selected: "cell:g",
+      occurrence: { rootModuleName: "top", occurrencePath: ["inst"] } };
+    let calls = 0;
+    async function navigate(target, requestedSide = null) {
+      calls++;
+      assert.equal(requestedSide, side);
+      assert.equal(view.selected, "cell:g");
+      assert.equal(target.moduleName, "top");
+      await Promise.resolve();
+      Object.assign(view, { graph: parent, full: parent, selected: "net:" + target.name, moduleName: target.moduleName,
+        occurrence: { rootModuleName: target.rootModuleName, occurrencePath: target.occurrencePath } });
+    }
+    const execute = createNavigationCommands({ read: () => view, renderCompletion: createRemoteRenderCompletion(),
+      domainWorkbench: { navigation: { read: () => null } },
+      actions: {
+        currentHierarchyInspectionContext(requestedSide) {
+          assert.equal(requestedSide, side);
+          return withInspectorParentBindings({ design, currentModule: child, ...view.occurrence });
+        },
+        navigateCompareSelectionTarget: navigate, navigateSingleSelectionTarget: navigate
+      }
+    });
+    const opts = side ? { side: side === "left" ? "A" : "B" } : {};
+    const rows = await execute({ name: "inspect connections", args: ["cell:g"], opts: { ...opts, group: "parent" } });
+    const target = rows.items.find(row => row.boundary === "child.a").target;
+    assert.equal(target.name, "b");
+    const follow = value => execute({ name: "inspect follow", args: [JSON.stringify(value)], opts });
+    await assert.rejects(follow({ ...target, occurrencePath: ["wrong"] }), { code: "STALE_REFERENCE" });
+    await assert.rejects(follow({ ...target, side: side ? null : "A" }), { code: "STALE_REFERENCE" });
+    await assert.rejects(follow({ ...target, name: "fake" }), { code: "STALE_REFERENCE" });
+    assert.equal(calls, 0);
+    const result = await follow(target);
+    assert.equal(result.selection.moduleName, "top");
+    assert.equal(result.selection.name, "b");
+    assert.deepEqual(result.selection.occurrencePath, []);
+    await assert.rejects(follow(target), { code: "STALE_REFERENCE" });
+    assert.equal(calls, 1);
+  });
+}
