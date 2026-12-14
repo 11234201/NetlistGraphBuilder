@@ -44,7 +44,7 @@ function fixture() {
     const show = (tab, pages, expanded) => {
       if (ctx.error) throw ctx.error;
       views[tab].page = Math.min(ctx.max, (pages[group] || 0) + 1);
-      views[tab].expanded = [...expanded];
+      views[tab].expanded = [...expanded.keys()];
       return "table";
     };
     bindInspectionLists(container, { pins: show, connectionAt: i => ctx.rows[i],

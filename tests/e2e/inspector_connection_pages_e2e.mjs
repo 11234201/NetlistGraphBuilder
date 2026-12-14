@@ -1,16 +1,5 @@
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
-import { runBrowserTest } from "./browser_test_session.mjs";
-
-const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
-const root = fileURLToPath(new URL("../..", import.meta.url));
-
-function macro(total, width = 2) {
-  const pins = Array.from({ length: total - 1 }, (_, index) => `.P${index}(a)`).join(",");
-  return `module pin${total}(input [${width - 1}:0] a, output y);
-    CUSTOM_MACRO one${total}(${pins},.Y(y));
-  endmodule`;
-}
+import { assertSelectedNode, compactViewport, importDesign, macro, runInspectorCases } from "./inspector_test_helpers.mjs";
 
 function fanout(count) {
   const loads = Array.from({ length: count }, (_, i) => `BUF load${i}(.A(s),.Y(y[${i}]));`);
@@ -48,16 +37,7 @@ async function panelCommand(page, name, args = []) {
   }, { name, args });
 }
 
-const result = await runBrowserTest(async ({ browser, url }) => {
-  const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
-  page.setDefaultTimeout(15000);
-  const errors = [];
-  page.on("pageerror", error => errors.push(error.stack));
-  const entry = new URL(url);
-  entry.searchParams.set("renderer", "svg");
-  await page.goto(entry.href);
-  const mount = page.locator("#schematicMount");
-  const inspector = page.locator("#selectionDetails");
+async function checkPages({ page, mount, inspector }) {
   const signals = inspector.locator('[data-inspection-list="pin-signals"]');
   const pinRows = signals.locator(".pin-signal-table > tbody > tr");
   const firstPeer = pinRows.first().locator("[data-selection-target-id]").first();
@@ -75,11 +55,8 @@ const result = await runBrowserTest(async ({ browser, url }) => {
       nodes: element.querySelectorAll("*").length
     }));
   }
-  await mount.locator("svg").waitFor();
   async function load(source, nodeSelector) {
-    await page.locator("#fileInput").setInputFiles({
-      name: "pages.v", mimeType: "text/plain", buffer: Buffer.from(source)
-    });
+    await importDesign(page, "pages.v", source);
     const node = mount.locator(nodeSelector).locator(".node-shape").first();
     await node.waitFor();
     await page.locator("#fitButton").click();
@@ -102,8 +79,7 @@ const result = await runBrowserTest(async ({ browser, url }) => {
   async function clickFirstPeer() {
     const target = await firstPeer.getAttribute("data-selection-target-id");
     await firstPeer.click();
-    assert.deepEqual(await mount.locator(".node.is-selected").evaluateAll(nodes =>
-      nodes.map(node => node.dataset.nodeId)), [target]);
+    await assertSelectedNode(mount, target);
   }
   await load("module compact(input [7:0] lhs,rhs,output same); assign same=lhs==rhs; endmodule",
     '[data-operator-family="EQ"]');
@@ -219,9 +195,7 @@ const result = await runBrowserTest(async ({ browser, url }) => {
   await clickFirstPeer();
   const child = macro(103, 8).replace("module pin103", "module child");
   const parent = "module top(input [7:0] bus,output y); child instance(.a(bus),.y(y)); endmodule";
-  await page.locator("#fileInput").setInputFiles({
-    name: "child.v", mimeType: "text/plain", buffer: Buffer.from(parent + "\n" + child)
-  });
+  await importDesign(page, "child.v", parent + "\n" + child);
   await mount.locator('[data-node-id="cell:instance"] .node-shape').dblclick();
   const cell = mount.locator('[data-node-id="cell:one103"] .node-shape');
   await cell.waitFor();
@@ -235,8 +209,8 @@ const result = await runBrowserTest(async ({ browser, url }) => {
   await jump.click();
   const boundary = inspector.locator('.hierarchy-connection-section [data-selection-target-module="top"]').first();
   await visibleTarget(boundary);
-  assert.deepEqual(errors, []);
   return metrics;
-}, { root, chromium, executablePath: process.env.NGB_CHROME || process.env.NGB_BROWSER_PATH });
+}
 
+const [result] = await runInspectorCases({ run: checkPages, viewport: compactViewport, timeout: 15000 });
 console.log(JSON.stringify(result));

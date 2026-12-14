@@ -1,10 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import { runBrowserTest } from "./browser_test_session.mjs";
-
-const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
-const root = fileURLToPath(new URL("../..", import.meta.url));
+import { checkConnectionModes, importDesign, readFailureLog, runInspectorCases } from "./inspector_test_helpers.mjs";
 
 const busDesign = `
 module top(input [3:0] a, output [3:0] b);
@@ -25,33 +20,14 @@ module reference(input a, output y);
   BUF dummy(.A(a), .Y(y));
 endmodule`;
 
-async function importDesign(browser, url, source, setup) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
-  page.setDefaultTimeout(12000);
-  await setup?.(page);
-  const errors = [];
-  page.on("pageerror", error => errors.push(error.stack));
-  const entry = new URL(url);
-  entry.searchParams.set("renderer", "svg");
-  await page.goto(entry.href);
-  assert.deepEqual(errors, [], "The workbench must initialize before importing the design");
-  await page.locator("#schematicMount svg").waitFor();
-  await page.locator("#fileInput").setInputFiles({
-    name: "parent_connections.v", mimeType: "text/plain", buffer: Buffer.from(source)
-  });
-  return { page, errors };
-}
-
 function parentNet(page, boundary) {
   return page.locator("#selectionDetails .hierarchy-connection-section tbody tr")
     .filter({ has: page.getByText(boundary, { exact: true }) })
     .locator('[data-selection-target-kind="net"][data-selection-target-module="top"]');
 }
 
-async function checkBusBindings(browser, url) {
-  const { page, errors } = await importDesign(browser, url, busDesign);
-  const single = page.locator("#schematicMount");
-  const mode = page.locator("#netlistConnectionModeSelect");
+async function checkBusBindings({ page, mount: single }) {
+  await importDesign(page, "parent_connections.v", busDesign);
   const cell = single.locator('[data-node-id="cell:u"] .node-shape');
   await single.locator('[data-node-id="cell:c"] .node-shape').dblclick();
   await cell.waitFor();
@@ -59,20 +35,11 @@ async function checkBusBindings(browser, url) {
   await cell.click();
   await page.locator('[data-inspector-tab="connections"]').click();
 
-  for (const value of ["bus", "bits"]) {
+  await checkConnectionModes(page, "q[0]", async value => {
     if (value === "bits") {
-      for (const menu of await mode.locator("xpath=ancestor::details").all()) {
-        if (!await menu.evaluate(element => element.open)) await menu.locator(":scope > summary").click();
-      }
-      await mode.selectOption(value);
-      await single.locator('[data-kind="input"][data-label="q[0]"]').waitFor();
-      if (await page.locator("#settingsMenu").evaluate(element => element.open)) {
-        await page.locator("#settingsMenu > summary").click();
-      }
       await page.locator("#fitButton").click();
       await cell.click();
     }
-    assert.equal(await mode.inputValue(), value);
     await page.locator("#selectionDetails [data-selection-label]").filter({ hasText: /^u$/ }).waitFor();
     for (let bit = 0; bit < 4; bit++) {
       const link = parentNet(page, `child.q[${bit}]`);
@@ -80,13 +47,11 @@ async function checkBusBindings(browser, url) {
       assert.equal(await link.getAttribute("data-selection-target-name"), `a[${bit}]`);
       assert.equal(await link.getAttribute("data-selection-target-occurrence"), "[]");
     }
-  }
+  });
   await parentNet(page, "child.q[0]").click();
   await single.locator('.edge.is-selected[data-net="a[0]"]').first().waitFor();
   assert.equal(await page.locator("#moduleHierarchyCurrent").textContent(), "top");
   assert.equal(await single.locator('.edge.is-selected[data-net="a[3]"]').count(), 0);
-  assert.deepEqual(errors, []);
-  await page.close();
 }
 
 async function injectParentFailure(page) {
@@ -116,10 +81,7 @@ async function checkFailedNavigation(page, link) {
   assert.equal(await page.locator("#rightModuleSelect").inputValue(), "child");
   await page.locator('#rightSchematicMount [data-node-id="cell:g"].is-selected').waitFor();
   await link.waitFor();
-  if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
-  const failure = page.locator("#processLogList li.level-error").filter({ hasText: "TEST_PARENT_VALIDATION" });
-  await failure.locator("summary").click();
-  const details = JSON.parse(await failure.locator("pre").innerText());
+  const { visible: [details], entries } = await readFailureLog(page, "error", "TEST_PARENT_VALIDATION", 1);
   assert.equal(details.operation, "navigation.hierarchy.connection");
   assert.equal(details.side, "right");
   assert.equal(details.sessionId, "compare:right");
@@ -132,17 +94,13 @@ async function checkFailedNavigation(page, link) {
   assert.equal(details.error.code, "TEST_PARENT_VALIDATION");
   assert.equal(details.error.cause.message, "Missing parent endpoint");
   assert.match(details.error.stack, /confirmPinHierarchyWorkspace/);
-  const download = page.waitForEvent("download");
-  await page.locator("#exportProcessLogButton").click();
-  const entries = (await readFile(await (await download).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
   const failures = entries.filter(entry => entry.details?.operation === details.operation && entry.level === "error");
   assert.deepEqual(failures.map(entry => entry.details), [details]);
   assert.equal(failures[0].phase, "navigation");
-  await page.locator("#closeProcessLogButton").click();
 }
 
-async function checkCompareParent(browser, url) {
-  const { page, errors } = await importDesign(browser, url, compareDesign, injectParentFailure);
+async function checkCompareParent({ page }) {
+  await importDesign(page, "parent_connections.v", compareDesign);
   const left = page.locator("#leftSchematicMount"), right = page.locator("#rightSchematicMount");
   const moduleA = page.locator("#leftModuleSelect"), moduleB = page.locator("#rightModuleSelect");
   await page.locator('#schematicMount [data-node-id="cell:inst"]').waitFor();
@@ -182,14 +140,11 @@ async function checkCompareParent(browser, url) {
   assert.equal(await parent.getAttribute("data-selection-target-name"), "b");
   assert.equal(await moduleA.inputValue(), "reference");
   assert.equal(await selectedA.count(), 1);
-  assert.deepEqual(errors, []);
-  await page.close();
 }
 
-const result = await runBrowserTest(async ({ browser, url }) => {
-  await checkBusBindings(browser, url);
-  await checkCompareParent(browser, url);
-  return { single: ["bus", "bits"], compare: "child.a → top.b", undo: true, failureLog: true };
-}, { root, chromium, executablePath: process.env.NGB_CHROME || process.env.NGB_BROWSER_PATH });
+await runInspectorCases(
+  { run: checkBusBindings },
+  { run: checkCompareParent, setup: injectParentFailure }
+);
 
-console.log(JSON.stringify(result));
+console.log(JSON.stringify({ single: ["bus", "bits"], compare: "child.a → top.b", undo: true, failureLog: true }));

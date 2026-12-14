@@ -45,15 +45,16 @@ export function bindInspectionLists(container, { render, pins, connectionAt, onF
   const identity = header?.dataset?.selectionIdentity;
   const prior = sessions.get(container);
   const same = identity && prior?.identity === identity;
-  const state = same ? prior.state : { tabs: new Map(), expanded: new Map(), targets: new Map() };
+  const state = same ? prior.state : { tabs: {}, expanded: new Map(), targets: new Map() };
+  const { tabs, expanded, targets } = state;
   const handlers = new Map(), failures = new Set();
   const status = header?.querySelector?.("[data-inspector-copy-status]");
   const message = "Could not display this list.";
   let failedList;
-  const expanded = new Set();
-  function targetKey(group, index) {
-    const row = connectionAt(index);
-    return rowKey(group.startsWith("bit-peers:") ? row?.bitDetails?.[Number(group.split(":")[2])] : row);
+  function targetKey(group) {
+    const [kind, index, bit] = group.split(":");
+    const row = connectionAt(Number(index));
+    return rowKey(kind === "bit-peers" ? row?.bitDetails?.[Number(bit)] : row);
   }
   const session = { identity, state, activate(tab) {
     session.activeTab = tab;
@@ -61,14 +62,13 @@ export function bindInspectionLists(container, { render, pins, connectionAt, onF
   } };
   sessions.set(container, session);
   if (same) {
-    for (const [index, key] of state.expanded) {
-      if (rowKey(connectionAt(index)) === key) expanded.add(index);
-      else state.expanded.delete(index);
+    for (const [index, key] of expanded) {
+      if (rowKey(connectionAt(index)) !== key) expanded.delete(index);
     }
-    for (const [group, record] of state.targets) {
-      if (targetKey(group, record.index) !== record.key) {
-        delete state.tabs.get("connections")[group];
-        state.targets.delete(group);
+    for (const [group, key] of targets) {
+      if (targetKey(group) !== key) {
+        delete tabs.connections[group];
+        targets.delete(group);
       }
     }
   }
@@ -77,23 +77,26 @@ export function bindInspectionLists(container, { render, pins, connectionAt, onF
     if (tab === "attributes" && !pins) continue;
     const panel = container.querySelector?.("[data-object-" + tab + "]");
     if (!panel?.querySelector || !panel.addEventListener) continue;
-    if (!state.tabs.has(tab)) state.tabs.set(tab, Object.create(null));
-    const pages = state.tabs.get(tab);
+    const pages = tabs[tab] ??= Object.create(null);
     const host = pins && tab !== "analysis" && panel.querySelector("[data-pin-table-host]");
 
-    // The source may have shrunk during a refresh. Persist the page that
-    // was actually mounted, so a later growth cannot resurrect an old page.
+    function savePage(group, page) {
+      if (!page) {
+        delete pages[group];
+        targets.delete(group);
+        return;
+      }
+      pages[group] = page;
+      if (/^(peers|nets|bit-peers|connection-bits):/.test(group)) targets.set(group, targetKey(group));
+    }
+
+    // Remember the clamped page after a refresh, even if the list grows again.
     function syncPages(root) {
-      if (!Object.keys(pages).length) return;
       for (const list of root.querySelectorAll("[data-inspection-list]")) {
         const group = list.dataset.inspectionList;
         if (!pages[group]) continue;
-        const current = Number(list.querySelector(":scope > [data-current-page]")?.dataset.currentPage || 1) - 1;
-        if (current) pages[group] = current;
-        else {
-          delete pages[group];
-          state.targets.delete(group);
-        }
+        const pager = list.querySelector(":scope > [data-current-page]");
+        savePage(group, Number(pager?.dataset.currentPage || 1) - 1);
       }
     }
 
@@ -121,13 +124,8 @@ export function bindInspectionLists(container, { render, pins, connectionAt, onF
     }
     function remember(disclosure) {
       const index = Number(disclosure.dataset.connectionBitDetails);
-      if (disclosure.open) {
-        expanded.add(index);
-        state.expanded.set(index, rowKey(connectionAt(index)));
-      } else {
-        expanded.delete(index);
-        state.expanded.delete(index);
-      }
+      if (disclosure.open) expanded.set(index, rowKey(connectionAt(index)));
+      else expanded.delete(index);
       return index;
     }
     function changePage(group, page, remote = false) {
@@ -138,19 +136,12 @@ export function bindInspectionLists(container, { render, pins, connectionAt, onF
         for (const disclosure of list.querySelectorAll?.("[data-connection-bit-details]") || []) remember(disclosure);
         const direction = Math.sign(page - (pages[group] || 0));
         render(list, group, tab, { ...pages, [group]: page }, expanded);
-        if (page) pages[group] = page;
-        else {
-          delete pages[group];
-          state.targets.delete(group);
-        }
-        const [kind, index] = group.split(":");
-        if (page && ["peers", "nets", "bit-peers", "connection-bits"].includes(kind)) {
-          state.targets.set(group, { index: Number(index), key: targetKey(group, Number(index)) });
-        }
+        savePage(group, page);
         position(container, listIn(panel, group), group, direction);
       }, remote);
     }
     commands.set(panel, changePage);
+    const restore = same && (Object.keys(pages).length || (tab === "connections" && expanded.size));
     if (host) {
       handlers.set(tab, active => {
         if (!active) {
@@ -158,12 +149,12 @@ export function bindInspectionLists(container, { render, pins, connectionAt, onF
         } else if (!host.firstChild) {
           attempt("pin-signals", () => {
             host.innerHTML = pins(tab, pages, expanded);
-            if (same) syncPages(host);
+            if (restore) syncPages(host);
           });
         }
       });
     }
-    if (same && (Object.keys(pages).length || (tab === "connections" && expanded.size))) {
+    if (restore) {
       // Restore only the owning top-level lists. Rendering a parent also
       // restores its bounded child pages and open disclosures.
       if (host?.firstChild) host.replaceChildren();

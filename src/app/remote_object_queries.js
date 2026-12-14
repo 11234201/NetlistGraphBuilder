@@ -1,7 +1,7 @@
 import { inspectGraphNode, inspectGraphNet } from "../analysis/graphInspector.js";
 import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
 import { findExpressionNode, isExpressionNode } from "../domains/netlist/expression_objects.js";
-import { findGraphNetEdges, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges, resolveGraphSignalRange, sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
 import { createObjectRef } from "../contracts/object_ref.js";
 import { findProviderSelectionNode } from "./provider_source_snapshot.js";
 
@@ -83,7 +83,7 @@ export function resolveNetlistSelection(view, value) {
       }
       if (ref?.moduleName && ref.moduleName !== (objectRef?.unitId || view.moduleName) ||
           ref?.rootModuleName && ref.rootModuleName !== root ||
-          ref?.occurrencePath && !samePath(ref.occurrencePath, expectedPath) ||
+          ref?.occurrencePath && !sameOccurrencePath(ref.occurrencePath, expectedPath) ||
           ref?.objectRef && (!objectRef || !sameProjectedObject(ref.objectRef, objectRef))) {
         throw invalid("STALE_REFERENCE", "Projected selection belongs to another occurrence");
       }
@@ -117,7 +117,7 @@ function resolveProviderSelection(view, ref) {
   const root = view.readNetlistScope?.().rootModuleName || view.occurrence?.rootModuleName || view.moduleName;
   if (requested && !sameProjectedObject(requested, typed) ||
       ref?.moduleName && ref.moduleName !== typed.unitId || ref?.rootModuleName && ref.rootModuleName !== root ||
-      ref?.occurrencePath && !samePath(ref.occurrencePath, typed.occurrencePath || []) ||
+      ref?.occurrencePath && !sameOccurrencePath(ref.occurrencePath, typed.occurrencePath || []) ||
       ref?.kind && ref.kind !== typed.kind && !(typed.kind === "port" && ["input", "output"].includes(ref.kind)) && ref.kind !== "node")
     throw invalid("STALE_REFERENCE", "Source reference belongs to another object or occurrence");
   const net = typed.kind === "net";
@@ -126,13 +126,9 @@ function resolveProviderSelection(view, ref) {
     sourceProjection: true, displayProjection: true, objectRef: typed, root };
 }
 
-function samePath(value, expected) {
-  return Array.isArray(value) && value.length === expected.length && value.every((part, index) => part === expected[index]);
-}
-
 function sameProjectedObject(value, expected) {
   return ["documentId", "unitId", "kind", "localId", "terminalId"].every(key => value[key] === expected[key]) &&
-    samePath(value.occurrencePath || [], expected.occurrencePath || []);
+    sameOccurrencePath(value.occurrencePath || [], expected.occurrencePath || []);
 }
 
 export function objectRecord(view, item) {

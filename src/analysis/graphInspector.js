@@ -6,14 +6,13 @@ import { resolveOccurrenceParameterEnvironment } from "../netlist/parameter_occu
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
 import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
 import { inspectOperatorDetails, inspectOperatorOverview } from "./operator_inspection.js";
-import { formatConnectionRange, summarizeSignalConnections } from "./signal_connection_summaries.js";
+import { createRangeTarget, formatConnectionRange, rangeLabel, summarizeSignalConnections } from "./signal_connection_summaries.js";
 import { inspectPinSignals, inspectSelectedRange, inspectWireSignal, portSignal } from "./signal_inspection.js";
 
 export function inspectGraphNode(graph, node, options = {}) {
   if (!node) {
     return null;
   }
-  const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext, graph);
   const slotEdges = node.kind === "cell" ? [] : null;
   const { nodeById, endpoints, connections } = prepareNodeConnections(graph, node, slotEdges);
   const signal = node.signalFragment || node.signalJoin ? { name: node.label, width: node.busWidth }
@@ -34,8 +33,9 @@ export function inspectGraphNode(graph, node, options = {}) {
   }
   const attributes = Array.isArray(node.ref?.attributes) ? node.ref.attributes : [];
   const referencedModuleName = node.referencedModuleName || null;
+  const modules = options.hierarchyContext?.currentModule && options.hierarchyContext.design?.modules;
   const moduleAttributes = referencedModuleName
-    ? (node.referencedModuleAttributes || hierarchyContext?.moduleByName?.get(referencedModuleName)?.attributes || [])
+    ? node.referencedModuleAttributes || modules?.findLast(module => module.name === referencedModuleName)?.attributes || []
     : [];
   const compactLibraryRows = node.libraryInfo
     ? [["Library", `${node.libraryInfo.name} (${node.libraryInfo.sourceName})`]]
@@ -91,8 +91,8 @@ export function inspectGraphNode(graph, node, options = {}) {
     definitionRows,
     definitionPresentation,
     connections, portLabels: inspectPortLabels(connections, nodeById),
-    hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext),
-    traversal: inspectTraversal(graph, node, nodeById)
+    hierarchyConnections: inspectParentHierarchyConnections(graph, options.hierarchyContext, connections),
+    traversal: inspectTraversal(graph, [node.id], nodeById)
   };
 }
 
@@ -113,39 +113,29 @@ export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
       output ? "output" : "input");
   });
   const first = members[0], label = first.ref?.rootDisplayName || portName;
-  const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext, graph);
   const roots = members.map(node => node.id);
-  const traversal = ["fanin", "fanout"].map(direction => describeTraversal(direction === "fanin" ? "Fanin" : "Fanout",
-    analyzeGraphCone(graph, null, { direction, startNodeIds: roots }), byId, roots.length));
+  const traversal = inspectTraversal(graph, roots, byId);
   return { kind: "port", portName, portKind: kind, portDirection: first.ref?.direction || kind, portMemberIds: roots,
     signal: portSignal(label, first.ref?.range),
     summary: [["Kind", "port"], ["Name", label], ["Direction", kind], ["Width", first.ref?.range?.width || members.length], ["Visible terminals", members.length]],
     attributes: Array.isArray(first.ref?.attributes) ? first.ref.attributes : [],
     connections, portLabels: inspectPortLabels(connections, byId),
-    hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext), traversal };
+    hierarchyConnections: inspectParentHierarchyConnections(graph, options.hierarchyContext, connections), traversal };
 }
 
-function createHierarchyInspectionContext(context, graph) {
-  if (!context?.design?.modules || !context.currentModule) return null;
-  const moduleByName = new Map(context.design.modules.map(module => [module.name, module]));
-  if (!context.occurrencePath?.length || !context.rootModuleName) return { moduleByName };
-  const parent = context.readParentBindings ? context.readParentBindings() : rawParentBindings(context, moduleByName);
-  if (!parent) return { moduleByName };
+function inspectParentHierarchyConnections(graph, context, connections) {
+  if (!context?.occurrencePath?.length || !context.rootModuleName || !context.currentModule || !context.design?.modules) return [];
+  const { currentModule, rootModuleName } = context;
+  const parent = context.readParentBindings ? context.readParentBindings() : rawParentBindings(context);
+  if (!parent) return [];
   const byNet = new Map(), bySignal = new Map();
   let hasCompact = false;
   for (const endpoint of parent.endpoints) {
     const signalId = parent.getSignalId(endpoint.rootName || endpoint.parentName || endpoint.name);
     byNet.set(endpoint.name, endpoint);
-    if (!bySignal.has(signalId)) bySignal.set(signalId, []);
-    bySignal.get(signalId).push(endpoint);
+    appendToGroup(bySignal, signalId, endpoint);
     if (endpoint.width > 1) hasCompact = true;
   }
-  return { ...context, moduleByName, parent, bySignal, byNet, hasCompact, graph };
-}
-
-function inspectParentHierarchyConnections(connections, context) {
-  if (!context?.parent) return [];
-  const { currentModule, parent, byNet, bySignal, rootModuleName } = context;
   const occurrencePath = context.occurrencePath.slice(0, -1);
   const seen = new Set(), requested = new Set(), result = [];
   for (const connection of connections) {
@@ -156,8 +146,8 @@ function inspectParentHierarchyConnections(connections, context) {
     const direct = byNet.get(name);
     // Compact parent templates can meet a detailed child graph. Resolve
     // canonical signal identity before interpreting any selector.
-    const range = netTarget.signalRange || (!direct && !bySignal.has(name) && context.hasCompact
-      ? getSignalConnectionQuery(context.graph)?.resolveRange(name) : null);
+    const range = netTarget.signalRange || (!direct && !bySignal.has(name) && hasCompact
+      ? getSignalConnectionQuery(graph)?.resolveRange(name) : null);
     const endpoints = range ? bySignal.get(range.signalId) : direct ? [direct] : bySignal.get(name);
     if (!endpoints) continue;
     for (const endpoint of endpoints) {
@@ -192,8 +182,7 @@ function sliceParentBinding(endpoint, reference, range, getParentSignalId) {
   const from = (left - endpoint.left) * Math.sign(endpoint.right - endpoint.left);
   const to = (right - endpoint.left) * Math.sign(endpoint.right - endpoint.left);
   const suffix = formatConnectionRange(left, right);
-  const label = (name, bits) => `${name}${name.startsWith("\\") ? " " : ""}${bits}`;
-  const selection = { range, boundary: label(endpoint.displayName || endpoint.name, suffix) };
+  const selection = { range, boundary: rangeLabel(endpoint.displayName || endpoint.name, suffix) };
   if (!reference || reference.width !== endpoint.width || !Number.isSafeInteger(reference.left) ||
       !Number.isSafeInteger(reference.right) || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) ||
       Math.min(from, to) < 0 || Math.max(from, to) >= endpoint.width) return selection;
@@ -201,14 +190,14 @@ function sliceParentBinding(endpoint, reference, range, getParentSignalId) {
   const bits = formatConnectionRange(reference.left + step * from, reference.left + step * to);
   const canonical = reference.rootName ? getParentSignalId(reference.rootName) : reference.name;
   return { ...selection, reference: { ...reference, name: canonical + bits,
-    displayName: label(reference.rootDisplayName || reference.displayName || reference.name, bits) } };
+    displayName: rangeLabel(reference.rootDisplayName || reference.displayName || reference.name, bits) } };
 }
 
 // Standalone analysis callers can supply a raw module context without the
 // workbench's template reader. Accept only complete equal-width pairs from
 // the two occurrence-specific resolvers, under their normal detail budgets.
-function rawParentBindings(context, moduleByName) {
-  const { currentModule, rootModuleName, occurrencePath, design } = context;
+function rawParentBindings({ currentModule, rootModuleName, occurrencePath, design }) {
+  const moduleByName = new Map(design.modules.map(module => [module.name, module]));
   let module = moduleByName.get(rootModuleName);
   for (const [index, segment] of occurrencePath.entries()) {
     const cells = module?.cells?.filter(cell => cell.instance === segment);
@@ -246,13 +235,9 @@ function rawParentBindings(context, moduleByName) {
   return null;
 }
 
-function inspectTraversal(graph, node, nodeById) {
-  const fanin = analyzeGraphCone(graph, node.id, { direction: "fanin" });
-  const fanout = analyzeGraphCone(graph, node.id, { direction: "fanout" });
-  return [
-    describeTraversal("Fanin", fanin, nodeById),
-    describeTraversal("Fanout", fanout, nodeById)
-  ];
+function inspectTraversal(graph, roots, nodes) {
+  return ["fanin", "fanout"].map(direction => describeTraversal(direction === "fanin" ? "Fanin" : "Fanout",
+    analyzeGraphCone(graph, null, { direction, startNodeIds: roots }), nodes, roots.length));
 }
 
 function describeTraversal(label, cone, nodeById, rootCount = 1) {
@@ -283,64 +268,55 @@ export function inspectGraphNet(graph, netName, options = {}) {
       return inspectSignalRange(graph, range, result, options);
     }
   }
-  const nodeById = new Map(graph?.nodes.map((node) => [node.id, node]) || []);
+  const nodes = new Map((graph?.nodes || []).map(node => [node.id, node]));
+  const label = edges[0]?.label || netName;
+  const target = createNetTarget(netName, label);
   const readEndpoint = createEndpointReader();
-  const driverEndpoints = uniqueNetEndpoints(edges.map((edge) => ({
-    node: nodeById.get(edge.source),
-    pin: edge.sourcePin
-  })), readEndpoint);
-  const loadEndpoints = uniqueNetEndpoints(edges.map((edge) => ({
-    node: nodeById.get(edge.target),
-    pin: edge.targetPin
-  })), readEndpoint);
-  const driverTargets = driverEndpoints.map((endpoint) => endpoint.target);
-  const loadTargets = loadEndpoints.map((endpoint) => endpoint.target);
-  const drivers = driverTargets.map((target) => target.label);
-  const loads = loadTargets.map((target) => target.label);
-  const signal = inspectWireSignal(edges, nodeById);
-  const netTarget = createNetTarget(netName, edges[0]?.label || netName);
-  const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext, graph);
-  const connections = [
-    ...driverEndpoints.map((endpoint) => ({
-      pin: "driver",
-      direction: "output",
-      net: edges[0]?.label || netName,
-      netTarget,
-      endpoint: endpoint.evidence, rawPin: endpoint.evidence.rawPin,
-      peers: endpoint.target.label,
-      peerTargets: [endpoint.target]
-    })),
-    ...loadEndpoints.map((endpoint) => ({
-      pin: "load",
-      direction: "input",
-      net: edges[0]?.label || netName,
-      netTarget,
-      endpoint: endpoint.evidence, rawPin: endpoint.evidence.rawPin,
-      peers: endpoint.target.label,
-      peerTargets: [endpoint.target]
-    }))
-  ];
+  function wireRows(driver) {
+    // De-duplicate before sorting: fanout can repeat a driver thousands of times.
+    const unique = new Map();
+    for (const edge of edges) {
+      const node = nodes.get(driver ? edge.source : edge.target);
+      const pin = driver ? edge.sourcePin : edge.targetPin;
+      if (!node) continue;
+      const key = JSON.stringify([node.id, pin]);
+      if (!unique.has(key)) unique.set(key, { node, pin, order: node.id + ":" + (pin || "") });
+    }
+    return [...unique.values()].sort((a, b) => compare(a.order, b.order)).map(({ node, pin }) =>
+      netRow(driver, label, target, readEndpoint(node, pin), [createNodeTarget(node, pin)]));
+  }
+  const drivers = wireRows(true);
+  const expressions = hasExpressions && (range ? expressionDriverNodes(query.queryDrivers(range).matches, nodes)
+    : aliasExpressionDriverNodes(graph, drivers, nodes));
+  return describeNet(graph, nodes, options, {
+    target, label, name: netName, signal: inspectWireSignal(edges, nodes), drivers, loads: wireRows(false),
+    expressions, statistic: ["Fanout", edges.length]
+  });
+}
 
+function netRow(driver, net, netTarget, endpoint, peerTargets, reason = "-") {
   return {
-    kind: "net",
-    signal,
+    pin: driver ? "driver" : "load", direction: driver ? "output" : "input",
+    net, netTarget, endpoint, rawPin: endpoint.rawPin, peerTargets,
+    peers: peerTargets.map(peer => peer.label).join(", ") || reason
+  };
+}
+
+function describeNet(graph, nodes, options, { target, label, name, signal, drivers, loads, expressions, statistic }) {
+  const connections = [...drivers, ...loads];
+  return {
+    kind: "net", signal,
     summary: [
-      ["Kind", "net"],
-      ["Name", edges[0]?.label || netName],
-      ...(signal ? [["Width", signal.width]] : []),
-      ["Driver", drivers.join(", ") || "-"],
-      ["Loads", loads.join(", ") || "-"],
-      ["Fanout", edges.length]
+      ["Kind", "net"], ["Name", label], ...(signal ? [["Width", signal.width]] : []),
+      ["Driver", drivers.map(row => row.peers).join(", ") || "-"],
+      ["Loads", loads.map(row => row.peers).join(", ") || "-"], statistic
     ],
-    ...(hasExpressions ? inspectExpressionDrivers(range ? expressionDriverNodes(query.queryDrivers(range).matches, nodeById)
-      : aliasExpressionDriverNodes(graph, driverEndpoints, nodeById)) : {}),
-    attributes: collectNetInspectionAttributes(graph, netName),
-    connections, portLabels: inspectPortLabels(connections, nodeById),
-    ...(graph?.diagnostics?.some(item => item.code === "net-multiple-drivers" && item.net === netName &&
-      item.driverCount > 1) && { driverConflict: true }),
-    hierarchyConnections: inspectParentHierarchyConnections([
-      { net: edges[0]?.label || netName, netTarget }
-    ], hierarchyContext)
+    ...(expressions && inspectExpressionDrivers(expressions)),
+    attributes: collectNetInspectionAttributes(graph, name),
+    connections, portLabels: inspectPortLabels(connections, nodes),
+    ...(!target?.signalRange && graph?.diagnostics?.some(item => item.code === "net-multiple-drivers" &&
+      item.net === name && item.driverCount > 1) && { driverConflict: true }),
+    hierarchyConnections: inspectParentHierarchyConnections(graph, options.hierarchyContext, [{ netTarget: target }])
   };
 }
 
@@ -349,35 +325,29 @@ function inspectSignalRange(graph, signalRange, result, options) {
   const { signalId } = signalRange;
   const span = (graph.edges || []).find(edge => edge.signalSpan?.signalId === signalId)?.signalSpan;
   const displayName = String(span?.rootDisplayName || span?.rootName || signalId || "");
-  const makeTarget = (range) => {
-    const suffix = formatConnectionRange(range.left, range.right);
-    const label = `${displayName}${displayName.startsWith("\\") ? " " : ""}${suffix}`;
-    return { ...createNetTarget(`${signalId}${suffix}`, label), signalRange: { signalId, ...range } };
-  };
+  const makeTarget = range => createRangeTarget(signalId, displayName, range);
   const target = makeTarget(signalRange), label = target.label;
-  const rows = (matches, direction) => matches.map(match => {
+  const rows = (matches, driver) => matches.map(match => {
     const endpoints = match.projections.length ? match.projections : [match.endpoint];
     const netTarget = makeTarget(match.requested);
     const peers = uniqueTargets(endpoints.map(endpoint => createNodeTarget(nodes.get(endpoint?.nodeId), endpoint?.pin,
       match.proof.kind === "exact-slot" ? { signalId, ...endpoint.requested } : null)));
-    return { pin: direction === "output" ? "driver" : "load", direction, net: netTarget.label, netTarget,
-      peers: peers.map(peer => peer.label).join(", ") || match.proof.reason || "-", peerTargets: peers,
-      rawPin: match.endpoint?.rawPin, selectedRange: target.signalRange,
-      endpoint: { ...match.endpoint, ...endpointScope(nodes.get(match.endpoint?.nodeId)) },
-      requestedRange: match.requested, sourceRange: match.source, proof: match.proof };
+    const endpoint = { ...match.endpoint, ...endpointScope(nodes.get(match.endpoint?.nodeId)) };
+    return {
+      ...netRow(driver, netTarget.label, netTarget, endpoint, peers, match.proof.reason || "-"),
+      selectedRange: target.signalRange, requestedRange: match.requested, sourceRange: match.source, proof: match.proof
+    };
   });
-  const drivers = rows(result.drivers.matches, "output"), loads = rows(result.loads.matches, "input");
-  const signal = inspectSelectedRange(label, signalRange);
-  const inspection = { kind: "net", signalRange: { ...signalRange }, signalConnections: result,
-    signal,
-    ...inspectExpressionDrivers(expressionDriverNodes(result.drivers.matches, nodes)),
-    partial: result.partial, diagnostics: [...result.drivers.diagnostics, ...result.loads.diagnostics],
-    summary: [["Kind", "net"], ["Name", label], ...(signal ? [["Width", signal.width]] : []),
-      ["Driver", drivers.map(row => row.peers).join(", ") || "-"],
-      ["Loads", loads.map(row => row.peers).join(", ") || "-"], ["Coverage", result.partial ? "partial" : "complete"]],
-    attributes: collectNetInspectionAttributes(graph, signalRange.signalId), connections: [...drivers, ...loads],
-    hierarchyConnections: inspectParentHierarchyConnections([{ netTarget: target }], createHierarchyInspectionContext(options.hierarchyContext, graph)) };
-  inspection.portLabels = inspectPortLabels(inspection.connections, nodes);
+  const inspection = describeNet(graph, nodes, options, {
+    target, label, name: signalId, signal: inspectSelectedRange(label, signalRange),
+    drivers: rows(result.drivers.matches, true), loads: rows(result.loads.matches, false),
+    expressions: expressionDriverNodes(result.drivers.matches, nodes),
+    statistic: ["Coverage", result.partial ? "partial" : "complete"]
+  });
+  inspection.signalRange = { ...signalRange };
+  inspection.signalConnections = result;
+  inspection.partial = result.partial;
+  inspection.diagnostics = [...result.drivers.diagnostics, ...result.loads.diagnostics];
   if (options.summarizeConnections) {
     try {
       const summaries = summarizeSignalConnections(result, inspection.connections, id => nodes.get(id), makeTarget, createNodeTarget);
@@ -398,23 +368,23 @@ function inspectExpressionDrivers(nodes) {
       ["Expression details", "Select a driver under Connections to inspect its expression and source."]];
     return { definitionRows: overview, definitionPresentation: { overview, details: [] } };
   }
-  const operators = [...expressions].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([, info]) => info);
-  const definitionRows = operators.flatMap(inspectOperatorDetails);
-  return { definitionRows, definitionPresentation: { overview: operators.flatMap(inspectOperatorOverview), details: definitionRows } };
+  const [operator] = expressions.values();
+  const definitionRows = inspectOperatorDetails(operator);
+  return { definitionRows, definitionPresentation: { overview: inspectOperatorOverview(operator), details: definitionRows } };
 }
 
 function expressionDriverNodes(matches, nodes) {
-  return matches.flatMap(match => [match.endpoint, ...match.projections]).map(endpoint => nodes.get(endpoint?.nodeId));
+  // All slot projections of a match refer to this same logical endpoint.
+  return matches.map(match => nodes.get(match.endpoint?.nodeId));
 }
 
 function aliasExpressionDriverNodes(graph, endpoints, nodes) {
-  const pending = endpoints.map(({ node }) => node), drivers = [], visited = new Set();
+  const pending = endpoints.map(({ endpoint }) => nodes.get(endpoint.nodeId)), drivers = [], visited = new Set();
   if (!pending.some(node => node?.kind === "assign")) return pending;
   const incoming = new Map();
   for (const edge of graph.edges || []) {
     if (nodes.get(edge.target)?.kind !== "assign") continue;
-    if (!incoming.has(edge.target)) incoming.set(edge.target, []);
-    incoming.get(edge.target).push(edge.source);
+    appendToGroup(incoming, edge.target, edge.source);
   }
   for (let cursor = 0; cursor < pending.length; cursor++) {
     const node = pending[cursor];
@@ -452,32 +422,9 @@ function collectNetInspectionAttributes(graph, netName) {
   return collected;
 }
 
-function uniqueNetEndpoints(endpoints, readEndpoint) {
-  const seen = new Set();
-  const unique = [];
-  const ordered = [...endpoints].sort((left, right) => {
-    const leftKey = `${left.node?.id || ""}:${left.pin || ""}`;
-    const rightKey = `${right.node?.id || ""}:${right.pin || ""}`;
-    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-  });
-  for (const endpoint of ordered) {
-    const target = createNodeTarget(endpoint.node, endpoint.pin);
-    if (!target) continue;
-    const key = JSON.stringify([target.kind, target.id, endpoint.pin]);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push({ ...endpoint, target, evidence: readEndpoint(endpoint.node, endpoint.pin) });
-  }
-  return unique;
-}
-
-function indexPinEndpoints(node) {
-  const endpoints = new Map();
-  for (const endpoint of node.pinEndpoints || []) {
-    if (!endpoints.has(endpoint.rawPin)) endpoints.set(endpoint.rawPin, []);
-    endpoints.get(endpoint.rawPin).push(endpoint);
-  }
-  return endpoints;
+function appendToGroup(index, key, item) {
+  if (!index.has(key)) index.set(key, []);
+  index.get(key).push(item);
 }
 
 // Validate a link against its origin without computing traversal or inference details.
@@ -487,7 +434,10 @@ export function readNodeConnections(graph, node) {
 
 function prepareNodeConnections(graph, node, slotEdges) {
   const nodeById = new Map((graph?.nodes || []).map(item => [item.id, item]));
-  const endpoints = node.kind === "cell" ? indexPinEndpoints(node) : null;
+  const endpoints = new Map();
+  if (node.kind === "cell") {
+    for (const lane of node.pinEndpoints || []) appendToGroup(endpoints, lane.rawPin, lane);
+  }
   return { nodeById, endpoints, connections: getNodeConnections(graph, node, nodeById, endpoints, slotEdges) };
 }
 
@@ -497,13 +447,9 @@ function getNodeConnections(graph, node, nodeById, endpoints, slotEdges) {
   // Index only the selected node's incident pins. Keep edge order and both
   // directions of a self-loop, including multiple nets on the same pin.
   const inputs = new Map(), outputs = new Map();
-  function add(index, pin, edge) {
-    if (!index.has(pin)) index.set(pin, []);
-    index.get(pin).push(edge);
-  }
   for (const edge of graph?.edges || []) {
-    if (edge.source === node.id) add(outputs, edge.sourcePin, edge);
-    if (edge.target === node.id) add(inputs, edge.targetPin, edge);
+    if (edge.source === node.id) appendToGroup(outputs, edge.sourcePin, edge);
+    if (edge.target === node.id) appendToGroup(inputs, edge.targetPin, edge);
   }
   const foldedSource = createFoldedPinSource(graph);
   function inspectPin(pinName, netLabel, netName, direction) {
@@ -543,16 +489,11 @@ function getNodeConnections(graph, node, nodeById, endpoints, slotEdges) {
     ];
   }
 
-  if (node.kind === "input" || node.kind === "focus-input" || node.kind === "implicit" || node.kind === "constant") {
+  const source = ["input", "focus-input", "implicit", "constant"].includes(node.kind);
+  if (source || ["output", "focus-output"].includes(node.kind)) {
     const netName = node.ref?.name || node.ports?.[0]?.pin || node.label;
-    return [inspectPin(node.label, node.label, netName, "output")];
+    return [inspectPin(node.label, node.label, netName, source ? "output" : "input")];
   }
-
-  if (node.kind === "output" || node.kind === "focus-output") {
-    const netName = node.ref?.name || node.ports?.[0]?.pin || node.label;
-    return [inspectPin(node.label, node.label, netName, "input")];
-  }
-
   return [];
 }
 
@@ -570,7 +511,6 @@ function getHubConnections(graph, node, nodes) {
     const peer = createNodeTarget(neighbor, incoming ? edge.sourcePin : edge.targetPin);
     if (peer) groups.get(key).peerTargets.push(qualifyAdapterTarget(peer, neighbor, nodes));
   }
-  const compare = (left, right) => left < right ? -1 : left > right ? 1 : 0;
   return [...groups.values()].sort((left, right) => compare(left.direction, right.direction) ||
     compare(left.pin, right.pin) || compare(left.netTarget?.name, right.netTarget?.name)).map(row => {
     const peerTargets = uniqueTargets(row.peerTargets.sort((left, right) => compare(left.id, right.id) || compare(left.label, right.label)));
@@ -585,7 +525,7 @@ function describePin(nodeById, edges, pinName, netLabel, netName, direction) {
   const peerTargets = uniqueTargets(peers);
   const folded = netName && edges.some(edge => edge.net !== netName);
   const targets = folded ? [...new Map(edges.map(edge => [edge.net, createNetTarget(edge.net, edge.label || edge.net)]))
-    .values()].filter(Boolean).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0) : [];
+    .values()].filter(Boolean).sort((a, b) => compare(a.name, b.name)) : [];
   const primary = targets.find(target => target.name === netName) || targets[0];
   return {
     pin: pinName,
@@ -599,11 +539,8 @@ function describePin(nodeById, edges, pinName, netLabel, netName, direction) {
   };
 }
 
-function describeEndpoint(node, pin) {
-  if (!node) {
-    return "-";
-  }
-  return pin ? `${node.label}.${pin}` : node.label;
+function compare(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function createNodeTarget(node, pin = null, signalRange = undefined) {
@@ -611,7 +548,7 @@ function createNodeTarget(node, pin = null, signalRange = undefined) {
   return {
     kind: "node",
     id: node.id,
-    label: describeEndpoint(node, pin),
+    label: pin ? node.label + "." + pin : node.label,
     ...(node.kind === "cell" && pin && signalRange !== null && { terminalId: pin }),
     ...(signalRange && { signalRange })
   };

@@ -1,6 +1,26 @@
 import { findProviderSelectionNode } from "./provider_source_snapshot.js";
 import { createObjectRef } from "../contracts/object_ref.js";
-import { graphNodeToObjectRef, graphTerminalPorts } from "../domains/netlist/graph_object_refs.js";
+import { graphNodeToObjectRef, graphTerminalPorts, normalizeSignalRange, sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
+
+export function readInspectionTarget(data) {
+  const kind = data.selectionTargetKind;
+  const target = kind === "net" ? { kind, name: data.selectionTargetName } : { kind, id: data.selectionTargetId };
+  if (!(target.name || kind === "node" && target.id)) return null;
+  if (data.selectionTargetTerminal !== undefined) target.terminalId = data.selectionTargetTerminal;
+  if (data.selectionTargetModule) {
+    target.moduleName = data.selectionTargetModule;
+    target.rootModuleName = data.selectionTargetRootModule;
+    target.occurrencePath = JSON.parse(data.selectionTargetOccurrence);
+    if (!target.rootModuleName || !Array.isArray(target.occurrencePath)) {
+      throw Object.assign(new Error("Invalid connection occurrence"), { code: "hierarchy.invalid-identity" });
+    }
+  }
+  if (data.selectionTargetSignalRange !== undefined) {
+    target.signalRange = normalizeSignalRange(JSON.parse(data.selectionTargetSignalRange));
+    if (!target.signalRange) throw new TypeError("Invalid connection range");
+  }
+  return target;
+}
 
 // Source projections and command receipts use the same target shape. The
 // parent binding owns its destination occurrence, even at the root ([]).
@@ -29,10 +49,10 @@ export function scopeInspectionTargets(inspection, scope) {
 
 export function sameOccurrence(a, b) {
   return a.moduleName === b.moduleName && a.rootModuleName === b.rootModuleName &&
-    JSON.stringify(a.occurrencePath) === JSON.stringify(b.occurrencePath);
+    sameOccurrencePath(a.occurrencePath, b.occurrencePath);
 }
 
-export function sameEndpoint(a, b) {
+function sameEndpoint(a, b) {
   if (a?.kind !== b.kind || (b.kind === "node" ? a.id !== b.id : a.name !== b.name)) return false;
   // Old links can still select an entire object. A precise link has to
   // match a single proven endpoint, including its slot and requested span.
@@ -52,12 +72,16 @@ export function hasInspectionEndpoint(inspection, target) {
     inspection.traversal?.some(row => row.immediateTargets?.some(matches));
 }
 
+export function parentBinding(inspection, target) {
+  return inspection.hierarchyConnections?.find(row =>
+    sameEndpoint(row.target, target) && sameOccurrence(row.target, target))?.target;
+}
+
 // Resolve an inspected source endpoint through its exact occurrence and
 // current ROI provenance. Never interpret a source id as a local canvas id.
 export function resolveProviderInspectionTarget({ source, target, full, inspection, displayed, accepts }) {
-  const matches = peer => sameEndpoint(peer, target);
   if (!sameOccurrence(target, source)) {
-    if (inspection.hierarchyConnections?.some(row => matches(row.target) && sameOccurrence(row.target, target))) {
+    if (parentBinding(inspection, target)) {
       return { code: "UNSUPPORTED_ACTION", message: "Open the source module before following its parent connection" };
     }
     return { code: "STALE_REFERENCE", message: "Connection belongs to another occurrence" };

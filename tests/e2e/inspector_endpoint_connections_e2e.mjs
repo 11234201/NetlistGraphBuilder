@@ -1,9 +1,5 @@
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
-import { runBrowserTest } from "./browser_test_session.mjs";
-
-const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
-const root = fileURLToPath(new URL("../..", import.meta.url));
+import { changeSetting, checkConnectionModes, importDesign, runInspectorCases } from "./inspector_test_helpers.mjs";
 
 const source = `module top(input [7:0] a, input d, output [3:0] y, output z);
   BUF u(.A({a[7:6],a[2:1]}),.Y(y));
@@ -11,18 +7,6 @@ const source = `module top(input [7:0] a, input d, output [3:0] y, output z);
   BUF alias_gate(.A(d),.Y(n));
   assign z=n;
 endmodule`;
-
-async function reveal(control) {
-  for (const menu of await control.locator("xpath=ancestor::details").all()) {
-    if (!await menu.evaluate(element => element.open)) await menu.locator(":scope > summary").click();
-  }
-}
-
-async function closeSettings(page) {
-  if (await page.locator("#settingsMenu").evaluate(element => element.open)) {
-    await page.locator("#settingsMenu > summary").click();
-  }
-}
 
 async function selectWholeSignal(page) {
   const search = page.locator("#searchInput");
@@ -93,10 +77,10 @@ async function checkDiscontinuousInput(page, mount, panel, mode) {
 async function checkAlias(page, mount, panel, visible) {
   const toggle = page.locator("#showAliasesInput");
   if (await toggle.isChecked() !== visible) {
-    await reveal(toggle);
-    await toggle.setChecked(visible);
-    await mount.locator('[data-kind="assign"]').waitFor({ state: visible ? "visible" : "detached" });
-    await closeSettings(page);
+    await changeSetting(toggle, async () => {
+      await toggle.setChecked(visible);
+      await mount.locator('[data-kind="assign"]').waitFor({ state: visible ? "visible" : "detached" });
+    });
   }
   await page.locator("#fitButton").click();
   await mount.locator('[data-node-id="cell:alias_gate"] .node-shape').click();
@@ -112,35 +96,15 @@ async function checkAlias(page, mount, panel, visible) {
   await mount.locator('[data-node-id="cell:alias_gate"].is-selected circle.is-selected[data-pin-terminal="Y"]').waitFor();
 }
 
-const result = await runBrowserTest(async ({ browser, url }) => {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(12000);
-  const errors = [];
-  page.on("pageerror", error => errors.push(error.stack));
-  const entry = new URL(url);
-  entry.searchParams.set("renderer", "svg");
-  await page.goto(entry.href);
-  const mount = page.locator("#schematicMount");
-  const panel = page.locator("#selectionDetails [data-object-connections]");
-  await mount.locator("svg").waitFor();
-  await page.locator("#fileInput").setInputFiles({
-    name: "endpoints.v", mimeType: "text/plain", buffer: Buffer.from(source)
-  });
+async function checkEndpoints({ page, mount, panel }) {
+  await importDesign(page, "endpoints.v", source);
   await mount.locator('[data-node-id="cell:u"]').waitFor();
-  const control = page.locator("#netlistConnectionModeSelect");
-  for (const mode of ["bus", "bits"]) {
-    if (mode === "bits") {
-      await reveal(control);
-      await control.selectOption(mode);
-      await mount.locator('[data-kind="input"][data-label="a[7]"]').waitFor();
-      await closeSettings(page);
-    }
-    assert.equal(await control.inputValue(), mode);
+  await checkConnectionModes(page, "a[7]", async mode => {
     await checkDiscontinuousInput(page, mount, panel, mode);
     for (const visible of [false, true]) await checkAlias(page, mount, panel, visible);
-  }
-  assert.deepEqual(errors, []);
+  });
   return { modes: ["bus", "bits"], slices: 2, terminals: ["A{3}", "A{0}"], aliases: ["hidden", "shown"] };
-}, { root, chromium, executablePath: process.env.NGB_CHROME || process.env.NGB_BROWSER_PATH });
+}
 
+const [result] = await runInspectorCases({ run: checkEndpoints });
 console.log(JSON.stringify(result));

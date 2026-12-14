@@ -146,6 +146,8 @@ test("source query failures keep the workspace, original error/cause and bounded
   h.service.renderNode(f.nodes[0]); h.service.renderNode(f.nodes[0]);
   assert.equal(h.logs.length, 1); assert.equal(h.logs[0].error, original); assert.equal(h.logs[0].context.documentRevision, 7);
   assert.equal(h.logs[0].context.operation, "provider.source.inspect"); assert.equal(h.logs[0].context.documentId, "doc");
+  for (const side of ["left", "right", "left"]) h.service.renderNode(f.nodes[0], side);
+  assert.deepEqual(h.logs.map(item => item.context.sessionId), ["single:primary", "compare:left", "compare:right"]);
   assert.match(h.processLog.toJsonLines(), /original cause/); assert.match(h.processLog.toJsonLines(), /provider_source_selection\.test\.js/);
   assert.doesNotMatch(h.processLog.toJsonLines(), /"cells"|"providerObjectRef"|"connections"/);
   assert.equal(f.state.fullGraph, f.fullGraph); assert.equal(f.state.graph, f.roi);

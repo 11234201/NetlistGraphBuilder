@@ -1,9 +1,5 @@
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
-import { runBrowserTest } from "./browser_test_session.mjs";
-
-const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
-const root = fileURLToPath(new URL("../..", import.meta.url));
+import { assertSelectedNode, importDesign, runInspectorCases } from "./inspector_test_helpers.mjs";
 
 const expressions = `module top(input [3:0] a,b,output [7:0] y);
   assign y[7:4]=a+b;
@@ -20,16 +16,9 @@ const overlap = `module overlap(input [0:3] a,output [1:0] hi,lo,again);
 endmodule`;
 
 async function loadDesign(page, mount, source, selector) {
-  await page.locator("#fileInput").setInputFiles({
-    name: "segments.v", mimeType: "text/plain", buffer: Buffer.from(source)
-  });
+  await importDesign(page, "segments.v", source);
   await mount.locator(selector).first().waitFor({ state: "attached" });
   await page.locator("#fitButton").click();
-}
-
-async function assertSelectedNode(mount, targetId) {
-  assert.deepEqual(await mount.locator(".node.is-selected").evaluateAll(nodes =>
-    nodes.map(node => node.dataset.nodeId)), [targetId]);
 }
 
 async function checkJoin(page, mount, panel) {
@@ -132,22 +121,12 @@ async function checkSplit(page, mount, panel) {
   assert.equal(targets.size, 2);
 }
 
-const result = await runBrowserTest(async ({ browser, url }) => {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(12000);
-  const errors = [];
-  page.on("pageerror", error => errors.push(error.stack));
-  const entry = new URL(url);
-  entry.searchParams.set("renderer", "svg");
-  await page.goto(entry.href);
-  const mount = page.locator("#schematicMount");
-  const panel = page.locator("#selectionDetails [data-object-connections]");
-  await mount.locator("svg").waitFor();
+async function checkSegments({ page, mount, panel }) {
   await checkJoin(page, mount, panel);
   await checkExtension(page, mount, panel);
   await checkSplit(page, mount, panel);
-  assert.deepEqual(errors, []);
   return { displayEndpoints: 2, expressionDrivers: 2, paddingBits: [1, 7], splitReceivers: ["l.A", "l2.A"] };
-}, { root, chromium, executablePath: process.env.NGB_CHROME || process.env.NGB_BROWSER_PATH });
+}
 
+const [result] = await runInspectorCases({ run: checkSegments });
 console.log(JSON.stringify(result));

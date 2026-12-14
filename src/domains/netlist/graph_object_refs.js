@@ -106,7 +106,7 @@ export function findGraphNodesByName(graph, kind, name, occurrencePath) {
   if (!graph || !name) return [];
   if (!isImmutableSnapshot(graph)) return lookupNodes(graph, kind, name, occurrencePath);
   const previous = lastLookup.get(graph);
-  if (previous && previous.kind === kind && previous.name === name && samePath(previous.path, occurrencePath)) {
+  if (previous && previous.kind === kind && previous.name === name && sameOccurrencePath(previous.path, occurrencePath)) {
     return previous.nodes.slice();
   }
   const nodes = lookupNodes(graph, kind, name, occurrencePath);
@@ -115,8 +115,8 @@ export function findGraphNodesByName(graph, kind, name, occurrencePath) {
   return nodes.slice();
 }
 
-function samePath(left, right) {
-  return left === right || (Array.isArray(left) && Array.isArray(right) &&
+export function sameOccurrencePath(left, right) {
+  return (left === undefined && right === undefined) || (Array.isArray(left) && Array.isArray(right) &&
     left.length === right.length && left.every((part, i) => part === right[i]));
 }
 

@@ -29,7 +29,6 @@ function setup({ source = "module top(input a, output y,z); BUF u(.A(a),.Y(y)); 
   let controller;
   const services = {
     singleViewSession: bridge,
-    sameOccurrencePath: (left, right) => JSON.stringify(left) === JSON.stringify(right),
     runViewHistoryTransaction(metadata, operation) { events.push(["history", metadata.label]); return operation(); },
     selectModule(name, options) {
       events.push(["module", name, options]);
@@ -86,6 +85,14 @@ test("connected cell navigation preserves terminal identity on visible, Focused 
   h.controller.handleSelectionNavigationClick({ target: { closest: () => ({ dataset }) }, preventDefault() {} });
   h.controller.navigateCompareSelectionTarget({ ...target, terminalId: "forged" });
   assert.deepEqual(selected, [["cell", "v", true, "right", true, { terminalId: "A" }]]);
+});
+
+test("a node id cannot cross a module boundary or fall back to a local namesake", () => {
+  const h = setup();
+  h.controller.navigateSingleSelectionTarget({ kind: "node", id: "cell:u", moduleName: "peer",
+    rootModuleName: "top", occurrencePath: ["child"] });
+  assert.deepEqual(h.events, []);
+  assert.equal(h.bridge.readState().selectedObjectRef, null);
 });
 
 test("an invalid range cannot be interpreted as a full-net link", () => {

@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import { runBrowserTest } from "./browser_test_session.mjs";
+import { compactViewport, importDesign, macro, readFailureLog, runInspectorCases } from "./inspector_test_helpers.mjs";
 
-const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
-const root = fileURLToPath(new URL("../..", import.meta.url));
-const pins = Array.from({ length: 102 }, (_, index) => ".P" + index + "(a)").join(",");
-const source = "module pin103(input [7:0] a, output y); CUSTOM_MACRO one103(" + pins + ",.Y(y)); endmodule";
 const code = "netlist.inspector-list-unavailable";
 
 async function injectPageFailure(page) {
@@ -24,24 +18,12 @@ async function injectPageFailure(page) {
   });
 }
 
-await runBrowserTest(async ({ browser, url }) => {
-  const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, acceptDownloads: true });
-  page.setDefaultTimeout(12000);
-  const errors = [];
-  page.on("pageerror", error => errors.push(error.stack));
-  await injectPageFailure(page);
-  const entry = new URL(url);
-  entry.searchParams.set("renderer", "svg");
-  await page.goto(entry.href);
-  await page.locator("#schematicMount svg").waitFor();
-  await page.locator("#fileInput").setInputFiles({
-    name: "inspector_failure.v", mimeType: "text/plain", buffer: Buffer.from(source)
-  });
+async function checkPageFailure({ page, inspector }) {
+  await importDesign(page, "inspector_failure.v", macro(103, 8));
   const cell = page.locator('#schematicMount [data-node-id="cell:one103"] .node-shape');
   await cell.waitFor();
   await page.locator("#fitButton").click();
   await cell.click();
-  const inspector = page.locator("#selectionDetails");
   const signals = inspector.locator('[data-object-connections] [data-inspection-list="pin-signals"]');
   const rows = signals.locator(".pin-signal-table > tbody > tr");
   const status = inspector.locator("[data-inspector-copy-status]");
@@ -70,14 +52,8 @@ await runBrowserTest(async ({ browser, url }) => {
     if (attempts === 2) await signals.getByRole("button", { name: "Previous", exact: true }).click();
   }
   assert.equal(await page.evaluate(() => globalThis.pageFailures), 3);
-  if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
-  const warnings = page.locator("#processLogList li.level-warning").filter({ hasText: code });
-  await warnings.nth(1).waitFor();
-  assert.equal(await warnings.count(), 2);
-  const visible = [];
-  for (const warning of await warnings.all()) {
-    await warning.locator("summary").click();
-    const details = JSON.parse(await warning.locator("pre").innerText());
+  const { visible, entries } = await readFailureLog(page, "warning", code, 2);
+  for (const details of visible) {
     assert.equal(details.code, code);
     assert.equal(details.operation, "netlist.inspector.list");
     assert.equal(details.tab, "connections");
@@ -93,18 +69,15 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(details.error.code, "TEST_PIN_PAGE");
     assert.equal(details.error.message, "Injected pin page failure");
     assert.match(details.error.stack, /renderPinSignals/);
-    visible.push(details);
   }
   assert.deepEqual(visible.map(item => item.error.cause.message).sort(), ["Missing pin group #1", "Missing pin group #3"]);
-  const download = page.waitForEvent("download");
-  await page.locator("#exportProcessLogButton").click();
-  const entries = (await readFile(await (await download).path(), "utf8")).trim().split(/\r?\n/).map(JSON.parse);
   const exported = entries.filter(entry => entry.details?.code === code);
   assert.equal(exported.length, 2);
   assert.ok(exported.every(entry => entry.level === "warning" && entry.phase === "navigation"));
   for (const details of visible) assert.deepEqual(exported.find(entry =>
     entry.details.error.cause.message === details.error.cause.message)?.details, details);
-  assert.deepEqual(errors, []);
-}, { root, chromium, executablePath: process.env.NGB_CHROME || process.env.NGB_BROWSER_PATH });
+}
+
+await runInspectorCases({ run: checkPageFailure, setup: injectPageFailure, viewport: compactViewport });
 
 console.log("Inspector pin list failure, recovery and Log export passed");

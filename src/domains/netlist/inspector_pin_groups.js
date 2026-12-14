@@ -1,4 +1,4 @@
-import { formatConnectionRange } from "../../analysis/signal_connection_summaries.js";
+import { createRangeTarget } from "../../analysis/signal_connection_summaries.js";
 
 // The exact table remains available if a legacy record, duplicate pin
 // declaration or failed signal query prevents unambiguous grouping.
@@ -70,12 +70,10 @@ function groupNets(slots, spans) {
   function flush() {
     if (!run) return;
     const { target, signalId, left, right, root, count } = run;
-    const bits = formatConnectionRange(left, right);
-    const label = root + (root.startsWith("\\") ? " " : "") + bits;
-    // A compact edge has its own canonical key. Keep it even when its
-    // display label needs the width suffix.
-    if (count === 1) append(left === right ? target : { ...target, label });
-    else append({ ...target, name: signalId + bits, label, signalRange: { signalId, left, right } });
+    // Keep an individual compact edge's own canonical key.
+    const range = createRangeTarget(signalId, root, { left, right });
+    if (count > 1) append({ ...target, ...range });
+    else append(left === right ? target : { ...target, label: range.label });
     run = null;
   }
   for (const row of slots) {

@@ -1,3 +1,5 @@
+import { sameOccurrence } from "./inspection_targets.js";
+import { sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
 import { writeProcessLogSafely } from "./processLog.js";
 import { getOccurrenceConnectivityTemplate } from "../domains/netlist/hierarchy_connectivity.js";
 
@@ -6,7 +8,7 @@ import { getOccurrenceConnectivityTemplate } from "../domains/netlist/hierarchy_
 export function inspectorOrigin(side, source) {
   const { document, scope } = source;
   return JSON.stringify([side, document?.documentId, document?.sourceRevision,
-    scope?.rootModuleName, scope?.moduleName, scope?.occurrencePath]);
+    scope?.rootModuleName, scope?.moduleName ?? scope?.unitId, scope?.occurrencePath]);
 }
 
 export function createInspectorConnectionScope({ readSource, readGraph, readParentTemplates, openTarget, setStatus, logProcess }) {
@@ -24,44 +26,38 @@ export function createInspectorConnectionScope({ readSource, readGraph, readPare
   }
   return {
     accept(button, side, target, parseError) {
-      let source;
-      try { source = readSource(side); }
-      catch (error) { report(error, side, {}, target, ++latest); return false; }
-      const header = button.closest?.("[data-inspector-section]")?.parentElement?.querySelector("[data-inspector-summary]");
-      if (header?.dataset.inspectionOrigin && header.dataset.inspectionOrigin !== inspectorOrigin(side, source)) {
-        setStatus("The connection belongs to a previous view. Select the object again.");
-        return false;
+      let source = {};
+      try {
+        source = readSource(side);
+        const header = button.closest?.("[data-inspector-section]")?.parentElement?.querySelector("[data-inspector-summary]");
+        if (header?.dataset.inspectionOrigin && header.dataset.inspectionOrigin !== inspectorOrigin(side, source)) {
+          setStatus("The connection belongs to a previous view. Select the object again.");
+          return false;
+        }
+        if (parseError) throw parseError;
+        if (!target.moduleName) return true;
+        const { rootModuleName, occurrencePath } = target;
+        if (!Array.isArray(occurrencePath) || !occurrencePath.every(name => typeof name === "string" && name.length)) {
+          throw Object.assign(new Error("Invalid connection occurrence"), { code: "hierarchy.invalid-identity" });
+        }
+        if (sameOccurrence(target, source.scope)) return true;
+        const path = source.scope.occurrencePath;
+        if (target.kind === "net" && rootModuleName === source.scope.rootModuleName && path.length &&
+            sameOccurrencePath(occurrencePath, path.slice(0, -1)) &&
+            getOccurrenceConnectivityTemplate(readParentTemplates(side), rootModuleName, occurrencePath)?.moduleName === target.moduleName) {
+          return true;
+        }
+        setStatus("The connection is outside this occurrence. Select the object again.");
+      } catch (error) {
+        report(error, side, source, target, ++latest);
       }
-      if (parseError || (target.moduleName && (!Array.isArray(target.occurrencePath) ||
-          !target.occurrencePath.every(name => typeof name === "string" && name.length)))) {
-        report(parseError || Object.assign(new Error("Invalid connection occurrence"), { code: "hierarchy.invalid-identity" }),
-          side, source, target, ++latest);
-        return false;
-      }
-      if (target.moduleName) {
-        const { scope } = source;
-        const path = scope.occurrencePath;
-        const same = target.moduleName === scope.moduleName && target.rootModuleName === scope.rootModuleName &&
-          JSON.stringify(target.occurrencePath) === JSON.stringify(path);
-        if (same) return true;
-        try {
-          if (target.kind !== "net" || target.rootModuleName !== scope.rootModuleName || !path.length ||
-              JSON.stringify(target.occurrencePath) !== JSON.stringify(path.slice(0, -1)) ||
-              getOccurrenceConnectivityTemplate(readParentTemplates(side), target.rootModuleName, target.occurrencePath)
-                ?.moduleName !== target.moduleName) {
-            setStatus("The connection is outside this occurrence. Select the object again.");
-            return false;
-          }
-        } catch (error) { report(error, side, source, target, ++latest); return false; }
-      }
-      return true;
+      return false;
     },
     // Return null only for an ordinary link in the applied occurrence.
     compare(target, side) {
       if (!target.moduleName) return null;
       const source = readSource(side), { scope } = source;
-      if (target.moduleName === scope.moduleName && target.rootModuleName === scope.rootModuleName &&
-          JSON.stringify(target.occurrencePath) === JSON.stringify(scope.occurrencePath)) return null;
+      if (sameOccurrence(target, scope)) return null;
       const graph = readGraph(side), requestId = ++latest;
       function current() {
         try {

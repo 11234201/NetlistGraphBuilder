@@ -1,7 +1,7 @@
 import { INSPECTION_ROW_PAGE_SIZE, INSPECTION_TARGET_PAGE_SIZE } from "../ui/objectDetailsPanel.js";
 import { readNodeConnections } from "../analysis/graphInspector.js";
 import { findGraphNetEdges, findGraphNodeById, graphTerminalPorts } from "../domains/netlist/graph_object_refs.js";
-import { hasInspectionEndpoint, resolveProviderInspectionTarget, sameEndpoint, sameOccurrence, scopeInspectionTargets } from "./inspection_targets.js";
+import { hasInspectionEndpoint, parentBinding, resolveProviderInspectionTarget, sameOccurrence, scopeInspectionTargets } from "./inspection_targets.js";
 import { checkScope, inspectNetlist, invalid, objectRecord, pageRows, reference, resolveNetlistObject, resolveNetlistSelection } from "./remote_object_queries.js";
 
 function connectionGroup(inspection, group) {
@@ -75,12 +75,12 @@ export function resolveInspectionFollow(view, target, hierarchyContext) {
   if (!target.moduleName || sameOccurrence(target, current)) {
     if (target.terminalId !== undefined || target.signalRange !== undefined) checkEndpoint(view, origin, target);
     resolveNetlistObject(view, target);
-    return { parent: false };
+    return {};
   }
   if (origin) {
     const { inspection } = inspectionModel(view, origin, hierarchyContext);
-    const row = inspection.hierarchyConnections.find(row => sameEndpoint(row.target, target) && sameOccurrence(row.target, target));
-    if (row) return { parent: true, binding: row.target };
+    const binding = parentBinding(inspection, target);
+    if (binding) return { binding };
   }
   throw invalid("STALE_REFERENCE", "Parent connection is not bound to the current source");
 }

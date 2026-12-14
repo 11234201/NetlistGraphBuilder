@@ -1,10 +1,12 @@
 import { getCompareNodeName } from "../domains/netlist/compare_objects.js";
+import { sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
 import { hasHierarchyImplementation } from "../domains/netlist/netlist_presentation_policy.js";
 import { createLayoutCommands } from "./remote_layout_commands.js";
 import { runViewportCommand } from "./remote_viewport_commands.js";
 import { createRemoteAigNavigation } from "./remote_aig_navigation.js";
 import { checkScope, hierarchyRows, invalid, number, objectRecord, reference, resolveNetlistObject,
   resolveNetlistSelection } from "./remote_object_queries.js";
+import { sameOccurrence } from "./inspection_targets.js";
 import { readRemoteInspection, resolveInspectionFollow } from "./remote_netlist_inspection.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 import { parseFocusDepths, parseOccurrence } from "../contracts/remote_navigation.js";
@@ -22,18 +24,18 @@ export function createNavigationCommands(services) {
   const aigCommands = createRemoteAigNavigation(domainWorkbench);
   let searches = [];
   function select(view,item,record = true) {
-    if (item.sourceProjection) {
-      if (view.side) return a.selectCompareObject(item.node ? item.node.kind === "cell" ? "cell" : "port" : "net",
-        item.node?.id || item.name, false, view.side, record, { localOnly: true, objectRef: item.objectRef });
-      if (item.node) return a.setSelectedNode(item.id, record, { objectRef: item.objectRef });
-      return a.setSelectedNet(item.name, record);
+    if (!view.side) {
+      if (!item.node) return a.setSelectedNet(item.name, record);
+      if (item.sourceProjection) return a.setSelectedNode(item.id, record, { objectRef: item.objectRef });
+      return a.setSelectedNode(item.id, record);
     }
-    if (view.side && item.displayProjection) return a.selectCompareObject(item.node ? "cross-path" : "net",
-      item.node?.id || item.name, false, view.side, record, { localOnly: true });
-    if (view.side) return a.selectCompareObject(item.node ? (item.node.kind === "cell" ? "cell" : "port") : "net",
-      item.node ? getCompareNodeName(item.node) : item.name,false,view.side,record);
-    if (!item.node) return a.setSelectedNet(item.name,record);
-    return a.setSelectedNode(item.id,record);
+    const kind = !item.node ? "net" : item.node.kind === "cell" ? "cell" : "port";
+    if (item.sourceProjection || item.displayProjection) {
+      const displayKind = item.node && !item.sourceProjection ? "cross-path" : kind;
+      return a.selectCompareObject(displayKind, item.node?.id || item.name, false, view.side, record,
+        { localOnly: true, ...(item.sourceProjection && { objectRef: item.objectRef }) });
+    }
+    return a.selectCompareObject(kind, item.node ? getCompareNodeName(item.node) : item.name, false, view.side, record);
   }
   function currentSelection(view) {
     if (!view.selected) return null;
@@ -108,7 +110,7 @@ export function createNavigationCommands(services) {
         const instance = getCompareNodeName(node);
         const parents = rows.filter(row => row.moduleName === view.moduleName &&
           (!view.occurrence || row.rootModuleName === view.occurrence.rootModuleName &&
-          JSON.stringify(row.occurrencePath) === JSON.stringify(view.occurrence.occurrencePath)));
+          sameOccurrencePath(row.occurrencePath, view.occurrence.occurrencePath)));
         if (parents.length !== 1) throw invalid("OCCURRENCE_REQUIRED","Choose a parent occurrence",{candidates:parents.map(x => x.id)});
         target = rows.find(row => row.parent === parents[0].id && row.instanceName === instance);
       } else return;
@@ -133,10 +135,10 @@ export function createNavigationCommands(services) {
     if (group === "inspect") {
       if (action === "follow") {
         const candidate = reference(args[0]), target = candidate?.target || candidate;
-        const { projected, parent, binding } = resolveInspectionFollow(view, target, a.currentHierarchyInspectionContext);
+        const { projected, binding } = resolveInspectionFollow(view, target, a.currentHierarchyInspectionContext);
         if (projected) select(view, projected);
         else {
-          if (view.side && !parent && !a.selectionTargetExists(view.graph, target)) {
+          if (view.side && !binding && !a.selectionTargetExists(view.graph, target)) {
             throw invalid("OBJECT_NOT_VISIBLE", "Connection is outside the current Compare view");
           }
           await run(() => view.side ? a.navigateCompareSelectionTarget(binding || target, view.side)
@@ -145,9 +147,7 @@ export function createNavigationCommands(services) {
         const selection = currentSelection(read(view.side));
         const expected = projected?.id || (target.kind === "net" ? "net:" + target.name : target.id);
         if (!selection || selection.id !== expected || target.terminalId && selection.objectRef?.terminalId !== target.terminalId ||
-            (binding && (selection.moduleName !== binding.moduleName ||
-            selection.rootModuleName !== binding.rootModuleName ||
-            JSON.stringify(selection.occurrencePath) !== JSON.stringify(binding.occurrencePath)))) {
+            binding && !sameOccurrence(selection, binding)) {
           throw invalid("OBJECT_NOT_VISIBLE","Connection could not be selected in the current view");
         }
         return {selection};
@@ -166,7 +166,7 @@ export function createNavigationCommands(services) {
       } else if (action === "clear") await run(() => a.clearFocusedRoots(view.side));
       else {
         const occurrence = parseOccurrence(opts.occurrence);
-        if (occurrence && JSON.stringify(occurrence) !== JSON.stringify(view.occurrence?.occurrencePath || []))
+        if (occurrence && !sameOccurrencePath(occurrence, view.occurrence?.occurrencePath || []))
           throw invalid("STALE_REFERENCE","Focused target belongs to another occurrence");
         const depths = parseFocusDepths(opts, view);
         const ids = args.map(value => {

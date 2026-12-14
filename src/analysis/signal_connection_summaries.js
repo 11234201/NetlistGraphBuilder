@@ -88,7 +88,7 @@ function portPosition(node, source) {
 function describeRange({ node, isPort, rawPin }, left, right, pinsByNode) {
   if (isPort) {
     const root = node.ref.rootDisplayName || node.ref.parentName || node.ref.displayName || node.ref.name;
-    return `${root}${root.startsWith("\\") ? " " : ""}${formatConnectionRange(left, right)}`;
+    return rangeLabel(root, formatConnectionRange(left, right));
   }
   if (!pinsByNode.has(node.id)) pinsByNode.set(node.id, indexCellPins(node));
   const pin = pinsByNode.get(node.id).get(rawPin);
@@ -101,7 +101,7 @@ function describeRange({ node, isPort, rawPin }, left, right, pinsByNode) {
   const instance = symbol ? `${node.label} (${symbol})` : node.label;
   const bits = formatConnectionRange(first + step * left, first + step * right);
   const pinName = pin?.name || rawPin;
-  return `${instance}.${pinName}${pinName.startsWith("\\") ? " " : ""}${bits}`;
+  return instance + "." + rangeLabel(pinName, bits);
 }
 
 function indexCellPins(node) {
@@ -119,6 +119,15 @@ function indexCellPins(node) {
 
 function width({ left, right }) {
   return Math.abs(right - left) + 1;
+}
+
+export function createRangeTarget(signalId, root, range) {
+  const bits = formatConnectionRange(range.left, range.right);
+  return { kind: "net", name: signalId + bits, label: rangeLabel(root, bits), signalRange: { signalId, ...range } };
+}
+
+export function rangeLabel(name, bits) {
+  return name + (name.startsWith("\\") ? " " : "") + bits;
 }
 
 export function formatConnectionRange(left, right) {

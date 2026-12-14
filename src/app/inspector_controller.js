@@ -15,7 +15,7 @@ import {
   isTimingBadgePosition,
   updateTimingBadgeChoices
 } from "../ui/timingPanel.js";
-import { renderEmptySelection, renderObjectDetails, bindObjectDetailsPanel } from "../ui/objectDetailsPanel.js";
+import { renderEmptySelection, mountObjectDetails } from "../ui/objectDetailsPanel.js";
 import { renderAdjustPanel } from "../ui/adjustPanel.js";
 import { createInspectorAdjustments } from "./inspector_adjustments.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
@@ -27,7 +27,7 @@ import { createProviderSourceSnapshotQuery } from "./provider_source_snapshot.js
 import { createProviderSourceInspector } from "./provider_source_inspector.js";
 import { withInspectorParentBindings } from "../domains/netlist/inspector_parent_bindings.js";
 import { inspectorOrigin } from "./inspector_connection_scope.js";
-import { createInspectionBoundary } from "./inspection_failures.js";
+import { createInspectionBoundary, shouldReportInspectionFailure } from "./inspection_failures.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
@@ -36,37 +36,39 @@ export function createInspectorController({ state, elements, services, netRoutin
   logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logFanoutInspectionFailure,
   logPinSignalsFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue, readParentTemplates, logParentFailure,
   readProviderInspectionScope = () => null, readCompareSource = () => ({ modules: state.design?.modules }),
-  readProviderInspectionModules = side => readCompareSource(side).modules, selectProviderPeer, logSelectionFailure,
+  selectProviderPeer, logSelectionFailure,
   reportProviderInspectionFailure, debugEditing = DISABLED_DEBUG_EDITING }) {
+  const readDetails = () => elements.details;
   const { bindInstanceAdjustPanel, ...adjustActions } = createInspectorAdjustments({
     debugEditing, services, rerenderPreservingView,
     readMode: () => state.calibrationMode,
     readSingleNode: nodeId => state.graph?.nodes.find(node => node.id === nodeId),
     readSingleSize: nodeId => state.nodeSizes.get(nodeId),
-    readDetails: () => elements.details,
+    readDetails,
     reportSizeFailure: logAdjustSizeFailure
   });
-  const readFullGraph = (side) => side ? state.compare.fullGraphs[side] || state.compare.graphs[side] : state.fullGraph || state.graph;
+  const readFullGraph = side => side ? state.compare.fullGraphs?.[side] || state.compare.graphs?.[side] : state.fullGraph || state.graph;
+  function clearNodeControls(side) {
+    inspectAnalysis?.(side, null);
+    services.updateCellDefinitionControls(null);
+  }
   const readDisplayGraph = (side) => side ? state.compare.graphs[side] : state.graph;
-  const inspect = createInspectionBoundary({ readGraph: readDisplayGraph, readDetails: () => elements.details,
+  const inspect = createInspectionBoundary({ readGraph: readDisplayGraph, readDetails,
     report: logSelectionFailure });
   const providerInspection = createProviderSourceInspector({
-    query: createProviderSourceSnapshotQuery({ readModules: readProviderInspectionModules, readScope: readProviderInspectionScope, readDisplayGraph }),
-    readScope: readProviderInspectionScope, readDisplayGraph, readDetails: () => elements.details,
+    query: createProviderSourceSnapshotQuery({ readModules: side => readCompareSource(side).modules, readScope: readProviderInspectionScope, readDisplayGraph }),
+    readScope: readProviderInspectionScope, readDisplayGraph, readDetails,
     reportFailure: reportProviderInspectionFailure, openInModule: openProjectedNode,
     onSelect: selectProviderPeer, setStatus: message => services.setStatus(message),
-    onInspection: side => { inspectAnalysis?.(side, null); services.updateCellDefinitionControls(null); }
+    onInspection: clearNodeControls
   });
-  const portInspection = createNetlistPortInspection({ readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails: () => elements.details,
+  const resolveInspectionNode = createNetlistPortInspection({ readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails,
     readHierarchyContext: currentHierarchyInspectionContext, readOptions: inspectionOptions,
     updateCellDefinitionControls: (node) => services.updateCellDefinitionControls(node) });
   const renderOrdinaryNetSelection = createNetlistNetInspection({ readGraph: readFullGraph, readDisplayGraph,
-    readDetails: () => elements.details, readOptions: inspectionOptions, readHierarchyContext: currentHierarchyInspectionContext,
+    readDetails, readOptions: inspectionOptions, readHierarchyContext: currentHierarchyInspectionContext,
     onFocusGlue: focusOverviewGlue,
-    onSelection: (side) => {
-      inspectAnalysis?.(side, null);
-      services.updateCellDefinitionControls(null);
-    },
+    onSelection: clearNodeControls,
     netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure });
   const renderNetSelection = (name, side = null) => inspect(side, "net", name, () =>
     providerInspection.renderNet(name, side) || renderOrdinaryNetSelection(name, side));
@@ -123,11 +125,10 @@ export function createInspectorController({ state, elements, services, netRoutin
     }
     const node = findCompareNode(state.compare.graphs[selectedSide], kind, name);
     if (node) {
-      renderCompareSelection(selectedSide, node);
+      inspectNodeSelection(selectedSide, node);
       return;
     }
-    elements.details.className = "details-block";
-    elements.details.innerHTML = renderObjectDetails({ kind, summary: [["Kind", kind], ["Present", "highlighted on both sides where available"]], connections: [] },
+    mountObjectDetails(elements.details, { kind, summary: [["Kind", kind], ["Present", "highlighted on both sides where available"]], connections: [] },
       inspectionOptions({ kind, id: name, label: name }, selectedSide));
   }
 
@@ -144,57 +145,75 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function compareObjectExists(side, kind, name) {
-    if (kind === "net") return findGraphNetEdges(state.compare.fullGraphs?.[side] || state.compare.graphs?.[side], name).length > 0;
+    if (kind === "net") return findGraphNetEdges(readFullGraph(side), name).length > 0;
     return Boolean(findCompareNode(state.compare.graphs?.[side], kind, name));
   }
 
-  function getTimingKey(node) {
-    return services.getNodeInstance(node) || node?.ref?.name || node?.label || null;
+  function renderSelection(node) {
+    return inspectNodeSelection(null, node);
   }
 
-  function renderCompareSelection(side, node) {
-    return inspect(side, node.kind, node.id, () => renderCompareNode(side, node));
+  function inspectNodeSelection(side, node) {
+    return inspect(side, node?.kind, node?.id, () => renderNode(node, side));
   }
 
-  function renderCompareNode(side, node) {
-    if (providerInspection.renderNode(node, side)) return;
-    if (renderPathNode(node, side)) return;
-    const adjustable = findPositionedInspectionNode(readDisplayGraph(side), node);
-    node = portInspection.resolveSource(side, node);
-    if (portInspection.renderGroup(side, node)) return;
-    inspectAnalysis?.(side, node?.id);
-    elements.details.className = "details-block";
-    const timingKey = getTimingKey(node);
-    const choices = getTimingBadgeChoices(node, state.compare.timingBadgeChoices[side], timingKey);
+  function renderNode(node, side) {
+    if (!node) {
+      clearNodeControls(side);
+      elements.details.className = "details-empty";
+      elements.details.innerHTML = renderEmptySelection();
+      return;
+    }
+    if (providerInspection.renderNode(node, side) || renderPathNode(node, side)) return;
+    const displayed = readDisplayGraph(side);
+    const adjustable = findPositionedInspectionNode(displayed, node);
+    node = resolveInspectionNode(side, node);
+    if (!node) return;
+    inspectAnalysis?.(side, node.id);
+    if (!side) services.updateCellDefinitionControls(node.operatorInfo?.origin === "expression" ? null : node);
+
     const inspection = inspectSelectedNode(node, side);
-    const missing = missingCellTimingDetails(node, state.compare.graphs[side]?.timingSummary);
-    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node, side))}${renderTimingPanel(node, choices, missing)}${renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable))}`;
-    bindObjectDetailsPanel(elements.details, inspection, listFailure(node, side));
-    bindCompareSelectionControls(side, node, missing, adjustable);
-  }
-
-  function bindCompareSelectionControls(side, node, missing, adjustable) {
-    const timingKey = getTimingKey(node);
-    bindTimingPanel(elements.details, {
-      onLogCellTiming: () => logCellTiming?.(side, missing),
-      onPositionChange: (position) => {
-        if (!timingKey || !isTimingBadgePosition(position)) return;
-        state.compare.timingBadgePositions[side][timingKey] = position;
-        services.renderCompareGraphs();
-      },
-      onBadgeToggle: (pin, metric, checked) => {
-        if (!timingKey) return;
-        const current = getTimingBadgeChoices(node, state.compare.timingBadgeChoices[side], timingKey);
-        state.compare.timingBadgeChoices[side][timingKey] = updateTimingBadgeChoices(current, pin, metric, checked);
-        services.renderCompareGraphs();
-      },
-      onReset: () => {
-        if (timingKey) delete state.compare.timingBadgeChoices[side][timingKey];
-        services.renderCompareGraphs();
-      }
-    });
+    const timingKey = services.getNodeInstance(node) || node.ref?.name || node.label || null;
+    const choices = getTimingBadgeChoices(node, badgeChoices(side), timingKey);
+    const missing = missingCellTimingDetails(node, displayed?.timingSummary);
+    mountObjectDetails(elements.details, inspection, inspectionOptions(node, side), renderTimingPanel(node, choices, missing)
+      + renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable)));
+    bindTimingControls(side, node, timingKey, missing);
     bindInstanceAdjustPanel(side, adjustable);
   }
+
+  function badgeChoices(side) {
+    return side ? state.compare.timingBadgeChoices[side] : state.timingBadgeChoices;
+  }
+
+  function bindTimingControls(side, node, key, missing) {
+    function refresh(message) {
+      if (side) return services.renderCompareGraphs();
+      rerenderPreservingView(node.id);
+      services.setStatus(`${node.label}: ${message}`);
+    }
+    bindTimingPanel(elements.details, {
+      onLogCellTiming: () => logCellTiming?.(side, missing),
+      onPositionChange(position) {
+        if (!key || !isTimingBadgePosition(position)) return;
+        const positions = side ? state.compare.timingBadgePositions[side] : state.timingBadgePositions;
+        positions[key] = position;
+        refresh(`timing badges ${position}`);
+      },
+      onBadgeToggle(pin, metric, checked) {
+        if (!key) return;
+        const store = badgeChoices(side);
+        const current = getTimingBadgeChoices(node, store, key);
+        store[key] = updateTimingBadgeChoices(current, pin, metric, checked);
+        refresh(`${checked ? "show" : "hide"} ${pin} ${metric}`);
+      },
+      onReset() {
+        if (key) delete badgeChoices(side)[key];
+        refresh("timing badges reset to default");
+      }
+    });
+  }
+
   function focusCompareSelection(kind, name, localOnly = false) {
     const selectedSide = state.compare.selectedSide;
     const sides = state.compare.selectionSynchronized && !localOnly ? ["left", "right"] : [selectedSide];
@@ -231,49 +250,15 @@ export function createInspectorController({ state, elements, services, netRoutin
     services.applyCompareTransforms();
   }
 
-  function renderSelection(node) {
-    return inspect(null, node?.kind, node?.id, () => renderSingleNode(node));
-  }
-
-  function renderSingleNode(node) {
-    if (providerInspection.renderNode(node, null)) return;
-    if (renderPathNode(node, null)) return;
-    const adjustable = findPositionedInspectionNode(readDisplayGraph(null), node);
-    if (node) node = portInspection.resolveSource(null, node);
-    if (node && portInspection.renderGroup(null, node)) return;
-    inspectAnalysis?.(null, node?.id);
-    if (!node) {
-      services.updateCellDefinitionControls(null);
-      elements.details.className = "details-empty";
-      elements.details.innerHTML = renderEmptySelection();
-      return;
-    }
-
-    services.updateCellDefinitionControls(node.operatorInfo?.origin === "expression" ? null : node);
-
-    elements.details.className = "details-block";
-    const timingKey = getTimingKey(node);
-    const timingChoices = getTimingBadgeChoices(node, state.timingBadgeChoices, timingKey);
-    const inspection = inspectSelectedNode(node);
-    const missing = missingCellTimingDetails(node, state.graph?.timingSummary);
-    elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node))}${renderTimingPanel(node, timingChoices, missing)}${renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable))}`;
-    bindObjectDetailsPanel(elements.details, inspection, listFailure(node, null));
-    bindSelectionControls(node, missing, adjustable);
-  }
-
   function renderPathNode(node, side) {
     if (readDisplayGraph(side)?.view?.mode !== "cross-hierarchy-path" || !node?.objectRef) return false;
     const ref = node.objectRef;
-    services.updateCellDefinitionControls(null);
-    inspectAnalysis?.(side, null);
+    clearNodeControls(side);
     const path = [node.hierarchyRootModuleName, ...(ref.occurrencePath || [])].join("/");
-    elements.details.className = "details-block";
-    elements.details.innerHTML = renderObjectDetails({ kind: ref.kind, summary: [
+    mountObjectDetails(elements.details, { kind: ref.kind, summary: [
       ["Type", node.title], ["Module", ref.unitId], ["Occurrence", path]
-    ], connections: [] }, { label: node.label, canonicalName: ref.localId, scope: path }) +
-      (node.kind === "cell" ? '<button type="button" data-inspector-action="open-in-module">Open in module</button>' : "");
-    elements.details.querySelector('[data-inspector-action="open-in-module"]')
-      ?.addEventListener("click", () => openProjectedNode?.(node, side));
+    ], connections: [] }, { label: node.label, canonicalName: ref.localId, scope: path,
+      onOpenInModule: node.kind === "cell" && (() => openProjectedNode?.(node, side)) });
     return true;
   }
 
@@ -291,9 +276,7 @@ export function createInspectorController({ state, elements, services, netRoutin
       readTemplates: readParentTemplates && (() => readParentTemplates(side)),
       onSuccess: () => parentFailures.get(graph)?.delete(key),
       onFailure(error) {
-        if (parentFailures.get(graph)?.has(key)) return;
-        if (graph && !parentFailures.has(graph)) parentFailures.set(graph, new Set());
-        parentFailures.get(graph)?.add(key);
+        if (!shouldReportInspectionFailure(parentFailures, graph, key, error)) return;
         writeProcessLogSafely(logParentFailure, {
           operation: "netlist.inspector.parent", code: "netlist.parent-mapping-unavailable", error, side,
           moduleName: context.currentModule?.name, occurrencePath: context.occurrencePath, outcome: "local connections retained"
@@ -302,20 +285,18 @@ export function createInspectorController({ state, elements, services, netRoutin
     });
   }
 
-  function listFailure(node, side) {
-    return details => logSelectionFailure?.({ side, objectKind: node.kind, objectId: node.id, ...details });
-  }
-
   function inspectionOptions(node, side = null) {
-    const graph = side ? state.compare.fullGraphs?.[side] || state.compare.graphs?.[side] : state.fullGraph || state.graph;
+    const graph = readFullGraph(side);
+    const source = readCompareSource(side);
     const moduleName = graph?.moduleName || state.currentModule?.name || "";
-    const occurrencePath = node.ref?.occurrencePath || (side ? readCompareSource(side).scope?.occurrencePath || [] : state.occurrenceContext?.occurrencePath || []);
-    const origin = inspectorOrigin(side, readCompareSource(side));
+    const occurrencePath = node.ref?.occurrencePath || (side ? source.scope?.occurrencePath || [] : state.occurrenceContext?.occurrencePath || []);
+    const origin = inspectorOrigin(side, source);
     const session = side ? services.compareViewSessions?.readState?.(side) : services.singleViewSession?.readState?.();
     return {
       identity: JSON.stringify([origin, occurrencePath, node.kind, node.id, session?.selectedObjectRef?.terminalId,
         session?.presentationPolicy?.connectionMode, readDisplayGraph(side)?.view?.mode]),
-      origin, onListFailure: listFailure(node, side), deferPinTable: true,
+      origin,
+      onListFailure: details => logSelectionFailure?.({ side, objectKind: node.kind, objectId: node.id, ...details }),
       label: node.label,
       canonicalName: node.ref?.instance || node.ref?.name || node.label || node.id,
       scope: `${side ? `${side === "left" ? "A" : "B"} · Compare` : "Single"}${moduleName ? ` · ${moduleName}` : ""}${occurrencePath.length ? ` / ${occurrencePath.join("/")}` : ""}`
@@ -323,46 +304,6 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   const renderDiagnostics = () => renderInspectorDiagnostics(state, elements.diagnostics);
-
-  function bindSelectionControls(node, missing, adjustable) {
-    const timingKey = getTimingKey(node);
-    bindTimingPanel(elements.details, {
-      onLogCellTiming: () => logCellTiming?.(null, missing),
-      onPositionChange: (position) => updateTimingBadgePosition(node, position),
-      onBadgeToggle: (pin, metric, checked) =>
-        updateTimingBadgeChoice(node, pin, metric, checked),
-      onReset: () => {
-        if (timingKey) {
-          delete state.timingBadgeChoices[timingKey];
-        }
-        rerenderPreservingView(node.id);
-        services.setStatus(`${node.label}: timing badges reset to default`);
-      }
-    });
-
-    bindInstanceAdjustPanel(null, adjustable);
-  }
-
-  function updateTimingBadgePosition(node, position) {
-    const timingKey = getTimingKey(node);
-    if (!timingKey || !isTimingBadgePosition(position)) {
-      return;
-    }
-    state.timingBadgePositions[timingKey] = position;
-    rerenderPreservingView(node.id);
-    services.setStatus(`${node.label}: timing badges ${position}`);
-  }
-
-  function updateTimingBadgeChoice(node, pin, metric, checked) {
-    const timingKey = getTimingKey(node);
-    if (!timingKey) {
-      return;
-    }
-    const choices = getTimingBadgeChoices(node, state.timingBadgeChoices, timingKey);
-    state.timingBadgeChoices[timingKey] = updateTimingBadgeChoices(choices, pin, metric, checked);
-    rerenderPreservingView(node.id);
-    services.setStatus(`${node.label}: ${checked ? "show" : "hide"} ${pin} ${metric}`);
-  }
 
   function rerenderPreservingView(selectedNodeId, options = {}) {
     const select = () => {
@@ -378,7 +319,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     select();
   }
 
-  return Object.freeze({ ...adjustActions, renderStats, signed, formatGateKinds, applyCompareHighlights, refreshCompareSelection, selectCompareObject, clearCompareSelection, compareObjectExists, renderCompareSelection, bindCompareSelectionControls, focusCompareSelection, renderSelection, renderNetSelection, currentHierarchyInspectionContext, renderDiagnostics, bindSelectionControls, updateTimingBadgePosition, updateTimingBadgeChoice, rerenderPreservingView });
+  return Object.freeze({ ...adjustActions, renderStats, signed, formatGateKinds, applyCompareHighlights, refreshCompareSelection, selectCompareObject, clearCompareSelection, compareObjectExists, renderCompareSelection: inspectNodeSelection, focusCompareSelection, renderSelection, renderNetSelection, currentHierarchyInspectionContext, renderDiagnostics, rerenderPreservingView });
 }
 
 export const inspectorPorts = Object.freeze({

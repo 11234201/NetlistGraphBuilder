@@ -1,7 +1,7 @@
 import { inspectGraphNet, inspectGraphNode, inspectGraphPortGroup } from "../analysis/graphInspector.js";
 import { findGraphNodeById, findGraphNodeByName, findGraphSyntheticBusTrunk, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
 import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter_inspection.js";
-import { bindObjectDetailsPanel, renderObjectDetails } from "../ui/objectDetailsPanel.js";
+import { mountObjectDetails } from "../ui/objectDetailsPanel.js";
 import { bindNetRoutingPanel, renderNetRoutingPanel } from "../ui/net_routing_panel.js";
 import { renderNetTimingPanel } from "../ui/timingPanel.js";
 import { escapeHtml } from "../ui/html.js";
@@ -101,12 +101,10 @@ function renderOverviewConnection(details, fullGraph, displayed, edge, side, rea
     <ul>${glueCellSampleIds.map(id => `<li><code>${escapeHtml(samples.get(id) || id)}</code></li>`).join("")}</ul>
     ${onFocusGlue && glueCellSampleIds.length ? '<button type="button" class="mini-button" data-focus-hierarchy-glue>Focus glue logic</button>' : ""}</div>`;
   const inspection = { kind: "net", summary, connections: [] };
-  details.className = "details-block";
-  details.innerHTML = renderObjectDetails(inspection, {
+  mountObjectDetails(details, inspection, {
     ...readOptions({ kind: "net", id: edge.net, label: edge.label }, side),
     connectionContent: `<div data-hierarchy-overview-connection="${kind}">${signalList}${glueList}</div>`
   });
-  bindObjectDetailsPanel(details, inspection);
   details.querySelector("[data-focus-hierarchy-glue]")?.addEventListener("click", async event => {
     const button = event.currentTarget;
     button.disabled = true;
@@ -143,13 +141,10 @@ function renderNetInspection({ details, inspection, netName, netTiming, side, ne
   const canRoute = netRouting && netName;
   const label = inspection.summary.find(([key]) => key === "Name")?.[1] || netName;
   const identity = { kind: "net", id: netName, label, ref: { name: netName } };
-  details.className = "details-block";
-  const options = readOptions(identity, side);
-  details.innerHTML = `${renderObjectDetails(inspection, {
-    ...options,
+  mountObjectDetails(details, inspection, {
+    ...readOptions(identity, side),
     connectionTools: canRoute ? renderNetRoutingPanel(netRouting.isEnabled(netName, side)) : ""
-  })}${renderNetTimingPanel(netTiming)}`;
-  bindObjectDetailsPanel(details, inspection, options.onListFailure);
+  }, renderNetTimingPanel(netTiming));
   if (canRoute) bindNetRoutingPanel(details, (enabled) => {
     netRouting.setEnabled(netName, enabled, side);
     onRoutingChange();
@@ -158,30 +153,22 @@ function renderNetInspection({ details, inspection, netName, netTiming, side, ne
 
 export function createNetlistPortInspection({ readSelection, readGraph, readHierarchyContext, readOptions,
   readDetails, inspectAnalysis, updateCellDefinitionControls }) {
-  return {
-    resolveSource(side, node) {
-      const selected = readSelection?.(side);
-      return selected && selected.kind !== "net"
-        ? findGraphNodeByName(readGraph(side), selected.kind, selected.localId, selected.occurrencePath) || node : node;
-    },
-    renderGroup(side, node) {
-      const selected = readSelection?.(side);
-      if (!selected || !["port", "input", "output"].includes(selected.kind)) return false;
-      const group = inspectGraphPortGroup(readGraph(side), selected.localId, node?.kind,
-        { hierarchyContext: readHierarchyContext?.(side), occurrencePath: selected.occurrencePath });
-      if (!group) return false;
-      const inspection = projectConnectionInspection(group);
-      const label = inspection.summary.find(([key]) => key === "Name")[1];
-      const identity = { kind: "port", id: selected.localId, label,
-        ref: { name: selected.localId, occurrencePath: selected.occurrencePath } };
-      inspectAnalysis?.(side, null);
-      if (!side) updateCellDefinitionControls(null);
-      const details = readDetails();
-      details.className = "details-block";
-      const options = readOptions(identity, side);
-      details.innerHTML = renderObjectDetails(inspection, options);
-      bindObjectDetailsPanel(details, inspection, options.onListFailure);
-      return true;
-    }
+  // A grouped port owns the entire panel. Other selections continue with
+  // the source node found in the same graph and selection snapshot.
+  return function resolveInspectionNode(side, node) {
+    const selected = readSelection?.(side);
+    if (!selected || selected.kind === "net") return node;
+    const { kind, localId, occurrencePath } = selected;
+    const graph = readGraph(side);
+    const source = findGraphNodeByName(graph, kind, localId, occurrencePath) || node;
+    if (!["port", "input", "output"].includes(kind)) return source;
+    const group = inspectGraphPortGroup(graph, localId, source.kind, { hierarchyContext: readHierarchyContext(side), occurrencePath });
+    if (!group) return source;
+    const label = group.summary.find(([key]) => key === "Name")[1];
+    const identity = { kind: "port", id: localId, label, ref: { name: localId, occurrencePath } };
+    inspectAnalysis?.(side, null);
+    if (!side) updateCellDefinitionControls(null);
+    mountObjectDetails(readDetails(), projectConnectionInspection(group), readOptions(identity, side));
+    return null;
   };
 }
