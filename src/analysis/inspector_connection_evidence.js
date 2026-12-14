@@ -71,6 +71,36 @@ export function createEndpointReader() {
   };
 }
 
+// Derive group evidence from exactly the edges that matched each slot.
+// A name alone cannot prove an interval, raw terminal or navigable edge.
+export function inspectPinGroupEvidence(slotEdges, connections, nodeById) {
+  const netSpans = Object.create(null), terminals = Object.create(null);
+  const linked = slotEdges.map(edges => {
+    for (const { net, signalSpan: span } of edges) {
+      if (!Object.hasOwn(netSpans, net)) netSpans[net] = span || null;
+      const prior = netSpans[net];
+      if (prior && (!span || prior.signalId !== span.signalId || prior.left !== span.left || prior.right !== span.right)) {
+        netSpans[net] = null;
+      }
+    }
+    return edges.length > 0;
+  });
+  for (const row of connections) {
+    for (const { id, terminalId } of row.peerTargets) {
+      if (!terminalId) continue;
+      const pins = terminals[id] ??= Object.create(null);
+      pins[terminalId] = null;
+    }
+  }
+  for (const [id, pins] of Object.entries(terminals)) {
+    const node = nodeById.get(id);
+    for (const { pin, rawPin, pinDisplayName } of node?.pinEndpoints || []) {
+      if (Object.hasOwn(pins, pin)) pins[pin] = { rawPin, label: node.label + "." + (pinDisplayName || rawPin) };
+    }
+  }
+  return { linked, netSpans, terminals };
+}
+
 // Keep query labels and targets intact for remote consumers. Carry only
 // the declarations and placeholders referenced by this selection.
 export function inspectPortLabels(connections, nodeById) {
@@ -79,7 +109,8 @@ export function inspectPortLabels(connections, nodeById) {
     for (const target of row.peerTargets || []) {
       const node = nodeById.get(target.id);
       if (node && ["input", "output", "implicit"].includes(node.kind)) {
-        labels[node.id] = { kind: node.kind, name: node.label };
+        labels[node.id] = { kind: node.kind, name: node.label,
+          ...(node.ref?.parentName && { declaration: node.ref.rootDisplayName || node.ref.parentName }) };
       }
     }
   }

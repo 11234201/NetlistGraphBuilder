@@ -2176,6 +2176,34 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 }
 .inspection-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; color: var(--ui-muted); font-size: 11px; }
 .inspection-pagination button { min-height: 26px; border: 1px solid var(--ui-border); background: #fff; }
+#selectionDetails { scroll-padding-top: calc(var(--inspector-summary-height, 0px) + 52px); }
+#selectionDetails .inspector-object-header { padding-bottom: 6px; margin-bottom: 2px; }
+#selectionDetails .inspector-object-name { margin-bottom: 4px; }
+#selectionDetails .inspector-object-name strong { min-width: 0; overflow-wrap: anywhere; }
+#selectionDetails .inspector-tabs { margin-bottom: 4px; }
+#selectionDetails [data-inspector-section] > .connection-section:first-child,
+#selectionDetails [data-pin-table-host] > .connection-section { border-top: 0; margin-top: 0; padding-top: 2px; }
+#selectionDetails [data-inspection-list] { scroll-margin-top: 6px; }
+#selectionDetails [data-inspection-list] > .inspection-pagination { margin: 0 0 4px; }
+#selectionDetails .inspection-pagination span { margin-right: auto; font-variant-numeric: tabular-nums; }
+#selectionDetails .inspection-pagination button { padding: 2px 6px; }
+#selectionDetails [data-pin-table-host] { container-type: inline-size; }
+.pin-signal-table { table-layout: fixed; }
+.pin-signal-table > thead th:first-child { width: 18%; }
+.pin-signal-table > thead th:nth-child(2) { width: 58px; }
+.pin-signal-table > tbody > tr > th .connection-scope-label { display: block; margin: 0; }
+.pin-signal-table .selection-link { max-width: 100%; }
+.pin-signal-table .original-connection { display: block; font-size: 11px; color: var(--ui-muted); }
+.pin-signal-table .connection-bit-mapping[open] { width: calc(100cqw - 10px); margin-left: calc(100% - 100cqw + 10px); }
+.pin-signal-table .connection-bit-mapping-table { table-layout: fixed; }
+.pin-signal-table .connection-bit-mapping-table td { white-space: normal; }
+.connection-adapter-details > summary { cursor: pointer; margin-top: 10px; font-size: 12px; }
+.inspection-parent-link { float: right; position: relative; z-index: 1; padding: 2px 6px; font-size: 11px; }
+@container (max-width: 260px) {
+  .pin-signal-table > thead th:first-child { width: 16%; }
+  .pin-signal-table > thead th:nth-child(2) { width: 50px; }
+  .pin-signal-table :is(td, th) { padding: 4px 2px; font-size: 11px; overflow-wrap: anywhere; }
+}
 .selection-link { min-height: 24px; }
 .compare-mount { height: 100%; }
 .compare-side { display: grid; grid-template-rows: 28px minmax(0,1fr); }

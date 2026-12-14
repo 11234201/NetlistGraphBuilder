@@ -52,7 +52,7 @@ function fixture() {
   const frames = new Map();
   class Observer {
     constructor(callback) { this.callback = callback; observer = this; }
-    observe() { this.observing = true; }
+    observe(target, options) { this.observing = true; this.options = options; }
     disconnect() { this.observing = false; }
   }
   return { container, scroll, summaryButton, status, Observer,
@@ -296,5 +296,92 @@ test("panel refresh retains tab focus and restores saved scroll only after layou
   assert.equal(view.scroll.scrollTop, 120, "refresh itself performs no synchronous scroll write");
   deliver();
   assert.equal(view.scroll.scrollTop, 0, "a different selection starts at the top");
+  controller.dispose();
+});
+
+test("tabs mount exactly one table and remember independent positions for the active selection", () => {
+  const view = fixture(), activations = [];
+  const controller = createInspectorTabsController({ container: view.container, scrollContainer: view.scroll,
+    MutationObserverClass: view.Observer, ResizeObserverClass: null, ...view.scheduler,
+    activatePanel(container, tab) {
+      assert.equal(container, view.container);
+      if (tab) assert.deepEqual(view.panels().filter(panel => !panel.hidden).map(panel => panel.dataset.inspectorSection), [tab]);
+      activations.push(tab);
+    } });
+  assert.deepEqual(view.observer().options, { childList: true }, "list mutations must not rebind the inspector");
+  controller.refresh();
+  assert.deepEqual(activations, ["connections"]);
+  assert.equal(view.panels()[0].tabIndex, 0);
+  assert.equal(view.panels()[0].attributes["aria-labelledby"], "selectionDetails-tab-connections");
+  const tabs = ["connections", "attributes"];
+  view.replace("A:doc:1:bus:module/u", tabs);
+  view.flush();
+  const scroll = position => { view.scroll.scrollTop = position; view.scroll.listeners.get("scroll")(); };
+  scroll(320);
+  controller.selectTab("attributes");
+  assert.equal(view.scroll.scrollTop, 0);
+  scroll(90);
+  controller.selectTab("connections");
+  assert.equal(view.scroll.scrollTop, 320);
+  controller.selectTab("connections");
+  assert.deepEqual(activations, ["connections", "connections", "attributes", "connections"]);
+  view.replace("A:doc:1:bus:module/u", tabs);
+  view.flush();
+  assert.equal(view.scroll.scrollTop, 320);
+  controller.selectTab("attributes");
+  assert.equal(view.scroll.scrollTop, 90);
+  view.replace("A:doc:1:bits:module/u", tabs);
+  view.flush();
+  assert.equal(view.scroll.scrollTop, 0);
+  controller.selectTab("connections");
+  assert.equal(view.scroll.scrollTop, 0);
+  scroll(140);
+  view.clear();
+  assert.equal(activations.at(-1), null);
+  view.replace("A:doc:1:bits:module/u", tabs);
+  view.flush();
+  assert.equal(view.scroll.scrollTop, 0);
+  controller.dispose();
+  assert.equal(activations.at(-1), null);
+  assert.equal(view.container.listeners.has("inspection-page-positioned"), false);
+});
+
+test("page positioning supersedes pending restoration and survives the next same-object refresh", () => {
+  const view = fixture();
+  const controller = createInspectorTabsController({ container: view.container, scrollContainer: view.scroll,
+    MutationObserverClass: view.Observer, ResizeObserverClass: null, ...view.scheduler });
+  view.flush();
+  view.scroll.scrollTop = 470;
+  view.scroll.listeners.get("scroll")();
+  view.replace("module-a:u0");
+  view.scroll.scrollTop = 12;
+  const positioned = view.container.listeners.get("inspection-page-positioned");
+  positioned({ target: { closest: () => view.panels()[0] } });
+  view.flush();
+  assert.equal(view.scroll.scrollTop, 12);
+  view.replace("module-a:u0");
+  view.scroll.scrollTop = 0;
+  positioned({ target: { closest: () => view.panels()[1] } });
+  view.flush();
+  assert.equal(view.scroll.scrollTop, 12, "a delayed event from a hidden tab cannot reset the active list");
+  controller.dispose();
+});
+
+test("an interrupted panel mount cannot disconnect subsequent selection refreshes", () => {
+  const view = fixture();
+  const failure = new Error("panel unavailable");
+  let fail = false, mounted = 0;
+  const controller = createInspectorTabsController({ container: view.container,
+    MutationObserverClass: view.Observer, ResizeObserverClass: null, ...view.scheduler,
+    activatePanel() {
+      if (fail) throw failure;
+      mounted++;
+    } });
+  fail = true;
+  assert.throws(() => view.replace("other"), error => error === failure);
+  assert.equal(view.observer().observing, true);
+  fail = false;
+  controller.refresh();
+  assert.equal(mounted, 2);
   controller.dispose();
 });

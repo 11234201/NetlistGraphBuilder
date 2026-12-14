@@ -263,7 +263,8 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - `src/ui/workbench_shell_controller.js` 与 `workbench_shell_policy.js`：管理 Navigator/Inspector 的停靠与抽屉、页签、面板宽度、菜单/帮助焦点和搜索快捷键。响应式默认值是纯策略，控制器通过窄接口读写界面偏好及通知视口尺寸变化，不读取完整应用状态或调度布局。
 - `src/ui/workbench_context_controller.js`：通过窄 `readContext` 查询刷新模式/对象/作用域摘要、Compare 待应用状态、Focused 控件可见性和诊断入口，不持有业务状态副本。
 - `src/ui/canvas_resize_controller.js`：面板尺寸变化时保持图中心与阅读比例，合并高频尺寸更新；通过注入的视口提交回调供 Single/Compare 共用，不重建图或调用 provider。挂载 childList 通知只在 presentation 确认当前 DOM、Host 与 canonical frame 均匹配已提交参考时复用 CSS 尺寸，避免提交后重复强制布局；真实 ResizeObserver、显式 refresh、首次或不匹配挂载继续测量。
-- `src/ui/inspector_tabs_controller.js`：在保留的 `#selectionDetails` 容器内管理 Connections/Attributes/Analysis/Timing 页签（Debug Adjust 激活后追加 Adjust）、完整名称复制和选择变更后的滚动；测量摘要高度并用 ResizeObserver 跟随换行/调宽，使固定摘要下方的页签保持正确偏移。更换摘要或释放控制器时解除观察。`objectDetailsPanel.js` 对连接/层次表按 100 行、关联目标按 20 项分页，只限制 DOM 数量，不截断 inspection 模型；HTML 内容继续由共享转义边界处理。
+- `src/ui/inspector_tabs_controller.js` 在 `#selectionDetails` 内管理 Connections、Attributes、Analysis、Timing 和 Debug Adjust 页签，负责名称复制和各页签的滚动位置。用 ResizeObserver 跟踪摘要高度。更换摘要或释放控制器时解除观察。
+- `inspector_pin_groups.js` 按原始引脚和已核实的槽位生成摘要，保留精确映射。`objectDetailsPanel.js` 负责转义和渲染。`inspection_lists.js` 按选区、页签和列表管理页码与展开项，只在活动页签挂载引脚表，按需创建和释放位详情。每页 100 行、每组 20 个目标的上限只约束 DOM。远程 `ui page` 与界面按钮共用可见列表的翻页逻辑。
 - `src/ui/timingPanel.js`、`src/ui/adjustPanel.js`、`src/ui/cellDefinitionPanel.js`、`src/ui/objectDetailsPanel.js`、`src/ui/processLogPanel.js`、`src/ui/module_hierarchy_panel.js`：分别负责各功能面板的 HTML 渲染与事件绑定；面板自身不持有全局应用状态，状态变更统一通过注入的窄接口回调或命令触发。
 - `src/ui/html.js`：提供全项目共用的 HTML/SVG 安全字符转义与格式化工具。
 

@@ -1,6 +1,6 @@
 import { analyzeGraphCone } from "./graphCone.js";
 import { createGraphAliasIndex, expandGraphAliases } from "./aliasNormalizer.js";
-import { createEndpointReader, createFoldedPinSource, endpointScope, inspectPortLabels, pinSlotEvidence, qualifyAdapterTarget } from "./inspector_connection_evidence.js";
+import { createEndpointReader, createFoldedPinSource, endpointScope, inspectPinGroupEvidence, inspectPortLabels, pinSlotEvidence, qualifyAdapterTarget } from "./inspector_connection_evidence.js";
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { resolveOccurrenceParameterEnvironment } from "../netlist/parameter_occurrence.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
@@ -14,14 +14,19 @@ export function inspectGraphNode(graph, node, options = {}) {
     return null;
   }
   const hierarchyContext = createHierarchyInspectionContext(options.hierarchyContext, graph);
-  const { nodeById, endpoints, connections } = prepareNodeConnections(graph, node);
+  const slotEdges = node.kind === "cell" ? [] : null;
+  const { nodeById, endpoints, connections } = prepareNodeConnections(graph, node, slotEdges);
   const signal = node.signalFragment || node.signalJoin ? { name: node.label, width: node.busWidth }
     : ["input", "output"].includes(node.kind) && node.ref?.bitIndex === undefined
       ? portSignal(node.ref?.displayName || node.label, node.ref?.range) : null;
-  let pinSignals;
+  let pinSignals, pinGroupEvidence;
   if (node.kind === "cell") {
     try {
-      pinSignals = inspectPinSignals(graph, node, endpoints);
+      const signals = inspectPinSignals(graph, node, endpoints);
+      if (signals.length) {
+        pinGroupEvidence = inspectPinGroupEvidence(slotEdges, connections, nodeById);
+        pinSignals = signals;
+      }
     } catch (error) {
       if (!options.onPinSignalsFailure) throw error;
       options.onPinSignalsFailure(error);
@@ -67,7 +72,7 @@ export function inspectGraphNode(graph, node, options = {}) {
   return {
     kind: node.kind,
     ...(["input", "output"].includes(node.kind) && { portDirection: node.ref?.direction || node.kind }),
-    ...(pinSignals?.length ? { pinSignals } : {}),
+    ...(pinSignals && { pinSignals, pinGroupEvidence }),
     ...(signal ? { signal } : {}),
     summary: [
       ["Kind", node.operatorInfo?.origin === "expression" ? "expression" : node.kind],
@@ -480,13 +485,13 @@ export function readNodeConnections(graph, node) {
   return { connections: node ? prepareNodeConnections(graph, node).connections : [] };
 }
 
-function prepareNodeConnections(graph, node) {
+function prepareNodeConnections(graph, node, slotEdges) {
   const nodeById = new Map((graph?.nodes || []).map(item => [item.id, item]));
   const endpoints = node.kind === "cell" ? indexPinEndpoints(node) : null;
-  return { nodeById, endpoints, connections: getNodeConnections(graph, node, nodeById, endpoints) };
+  return { nodeById, endpoints, connections: getNodeConnections(graph, node, nodeById, endpoints, slotEdges) };
 }
 
-function getNodeConnections(graph, node, nodeById, endpoints) {
+function getNodeConnections(graph, node, nodeById, endpoints, slotEdges) {
   if (node.kind === "hub") return getHubConnections(graph, node, nodeById);
 
   // Index only the selected node's incident pins. Keep edge order and both
@@ -507,6 +512,7 @@ function getNodeConnections(graph, node, nodeById, endpoints) {
       const connected = direction === "output" ? foldedSource(edge) ?? edge.net : edge.net;
       return connected === netName;
     }) : matches;
+    slotEdges?.push(edges);
     return describePin(nodeById, edges, pinName, netLabel, netName, direction);
   }
 

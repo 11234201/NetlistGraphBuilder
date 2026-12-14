@@ -144,11 +144,12 @@ function renderNetInspection({ details, inspection, netName, netTiming, side, ne
   const label = inspection.summary.find(([key]) => key === "Name")?.[1] || netName;
   const identity = { kind: "net", id: netName, label, ref: { name: netName } };
   details.className = "details-block";
+  const options = readOptions(identity, side);
   details.innerHTML = `${renderObjectDetails(inspection, {
-    ...readOptions(identity, side),
+    ...options,
     connectionTools: canRoute ? renderNetRoutingPanel(netRouting.isEnabled(netName, side)) : ""
   })}${renderNetTimingPanel(netTiming)}`;
-  bindObjectDetailsPanel(details, inspection);
+  bindObjectDetailsPanel(details, inspection, options.onListFailure);
   if (canRoute) bindNetRoutingPanel(details, (enabled) => {
     netRouting.setEnabled(netName, enabled, side);
     onRoutingChange();
@@ -177,8 +178,9 @@ export function createNetlistPortInspection({ readSelection, readGraph, readHier
       if (!side) updateCellDefinitionControls(null);
       const details = readDetails();
       details.className = "details-block";
-      details.innerHTML = renderObjectDetails(inspection, readOptions(identity, side));
-      bindObjectDetailsPanel(details, inspection);
+      const options = readOptions(identity, side);
+      details.innerHTML = renderObjectDetails(inspection, options);
+      bindObjectDetailsPanel(details, inspection, options.onListFailure);
       return true;
     }
   };

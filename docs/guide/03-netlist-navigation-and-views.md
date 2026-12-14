@@ -68,6 +68,10 @@
 
 ### Buses / Bits：先看总线，再展开连接细节
 
+选中带多位连接的单元，在 `Connections → Pin signals` 找到引脚。点击 `Signal` 列的链接可选中对应线网或范围，点击 `Connected` 列可定位对端。遇到拼接、重复接线或多个槽位时，展开 `Bit mapping` 查看每一项。长表上方的 `Parent occurrence ↓` 可直接跳到父层接线。
+
+每页最多显示 100 行，每组链接最多显示 20 项。点击 `Next` 后还有下一页时，按 Enter 可继续翻页。`Attributes` 也能查看原始引脚和位宽，两个页签分别保留阅读位置。换到另一对象后从首页开始。
+
 在 `Inspector → Connections` 选中整段总线后，每行信号链接只选中该行覆盖的范围。例如选中 `a[7:0]` 后，接收端使用 `{a[7:6],a[2:1]}`，可分别追踪这两段。点击具体引脚位时，状态栏会注明逻辑位号和对应的共用引脚。开启 `Show aliases` 可查看中间的赋值节点。
 
 点击 Join 输出主干时，`Display segment` 只列出两端的显示对象。沿 `Expression drivers` 可分别追踪各区间的算子，展开 `Pin mapping` 查看接点引脚。若 Split 的一个抽头连到多个 Join，用按钮中的接收实例与引脚区分目的地。

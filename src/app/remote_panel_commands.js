@@ -37,7 +37,7 @@ const visible = element => element && !element.closest("[hidden],[inert]");
 const field = (object,key) => Object.hasOwn(object,key) ? object[key] : undefined;
 
 export function createPanelCommands({document:doc, windowTarget, context, readShell, domainWorkbench, quickInput, processLogController:log,
-    runPathCommand, runNetlistAnalysisCommand}) {
+    runPathCommand, runNetlistAnalysisCommand, openPage = openInspectionPage}) {
   const get = id => doc.getElementById(id);
   function tabs(panel) {
     demand(["navigator","inspector"].includes(panel),"INVALID_ARGUMENT","Unknown tab panel");
@@ -84,7 +84,12 @@ export function createPanelCommands({document:doc, windowTarget, context, readSh
       const button = el.querySelector("[data-aig-page-target],[data-inspection-page-group]");
       if (!button) continue;
       const ref = button.dataset.aigPageTarget || button.dataset.inspectionPageGroup;
-      result.set(ref,{el,button,pages:Number(el.dataset.pageCount),page:Number(el.dataset.currentPage)});
+      // The same list name can occur on several inspector tabs. Resolve
+      // the owner here, while visibility and limits refer to this pager.
+      const list = button.dataset.aigPageTarget ? null : el.closest("[data-inspection-list]");
+      if (!button.dataset.aigPageTarget && (!list || list.dataset.inspectionList !== ref ||
+          !list.closest("[data-inspector-section]") || list.closest("details:not([open])"))) continue;
+      result.set(ref,{el,button,list,pages:Number(el.dataset.pageCount),page:Number(el.dataset.currentPage)});
     }
     return result;
   }
@@ -168,8 +173,7 @@ export function createPanelCommands({document:doc, windowTarget, context, readSh
         demand(Number.isSafeInteger(page) && page >= 1 && page <= pager.pages,"PAGE_OUT_OF_RANGE","Choose an existing list page");
         if (pager.el.dataset.reconPage) return runNetlistAnalysisCommand(job);
         if (pager.button.dataset.aigPageTarget) return domainWorkbench.runInspectionCommand(job);
-        const list = [...doc.querySelectorAll("[data-inspection-list]")].find(el => visible(el) && el.dataset.inspectionList === target);
-        openInspectionPage(list,page);
+        openPage(pager.list,page);
         return {list:target,page};
       }
       case "ui help": {

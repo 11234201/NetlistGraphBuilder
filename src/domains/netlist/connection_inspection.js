@@ -1,6 +1,8 @@
+import { groupInspectorPins } from "./inspector_pin_groups.js";
+
 // The query and its exact rows remain the contract for navigation and remote
 // paging. Summaries and names below are a projection for one selected object.
-export function projectConnectionInspection(inspection, { displaySegment = false, logical } = {}) {
+export function projectConnectionInspection(inspection, { displaySegment = false, logical, displayGraph } = {}) {
   if (!inspection) return inspection;
   const physical = inspection.connections || [];
   const evidence = displaySegment ? logical : inspection;
@@ -10,7 +12,8 @@ export function projectConnectionInspection(inspection, { displaySegment = false
     .map(row => presentRow(row, inspection, displaySegment));
   const expressionDrivers = displaySegment && counts.expressions ? expressionRows(evidence) : [];
   const summary = presentSummary(inspection, counts, displaySegment);
-  return { ...inspection, presentation: { summary, rows, expressionDrivers, counts, displaySegment } };
+  const pinGroups = groupInspectorPins(inspection, rows, displayGraph);
+  return { ...inspection, presentation: { summary, rows, expressionDrivers, counts, displaySegment, pinGroups } };
 }
 
 function connectionCounts(inspection, display) {

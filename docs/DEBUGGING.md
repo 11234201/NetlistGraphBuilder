@@ -245,6 +245,8 @@ node --test tests/unit/history_commit_migration.test.js tests/unit/navigation_ca
 
 父层链接、位序或同名对象定位异常时，检查 `inspector_parent_bindings.js`、`inspector_connection_scope.js`、`compare_pin_hierarchy.js` 和 `inspection_targets.js`。按文档版本、侧别、根模块和实例路径核对来源与目标。运行 `inspector_parent_connections.test.js`、`inspector_connection_scope.test.js` 和 `tests/e2e/inspector_parent_connections_e2e.mjs`。映射失败查 `netlist.inspector.parent`，Compare 跳转失败查 `navigation.hierarchy.connection` 的任务与原异常。
 
+引脚、范围或对端重复时，对照 `inspector_connection_evidence.js` 的槽位证据和 `inspector_pin_groups.js` 的分组，检查原始 pin、位序、别名和实例路径。翻页、焦点和刷新问题查 `inspection_lists.js` 及 `inspector_tabs_controller.js`。运行 `inspector_pin_groups.test.js`、`inspection_lists.test.js`、`tests/e2e/inspector_connection_pages_e2e.mjs` 和 `tests/e2e/inspector_list_failure_e2e.mjs`。本地失败查 `netlist.inspector.list` 的页签、列表、对象和原异常，远程翻页由命令边界记录。
+
 点击连接多个 Join 的 FANOUT 节点后 Connections 为空，检查 `graphInspector.js` 的 hub 邻接查询与 `netlist_object_inspection.js` 的 `createNetlistFanoutInspection`：hub 只存在于派生显示图，应从当前侧显示图读取上游驱动和下游 Join，不能在源图中查询 hub ID。连接按方向、引脚与线网分组，复用关联目标分页。
 
 同网多个驱动的 hub 误选、Cell spacing 调整后详情清空或历史恢复丢失选区，检查 `fanoutHub.js` 派生的稳定 `ref.localId` 与 occurrence、`graph_object_refs.js` / `compare_objects.js` 的身份查询和 Single bridge 的显示图选区投影。稳定身份按驱动节点及布线组区分，不能用 net 名或会随全图分组顺序变化的布局 ID 代替；旧布局 ID 保持兼容。`lostProjectedSelection` 由 Single/Compare 共用，在 hub 不再存在或 occurrence 改变后清除选区，不能误选复用旧布局 ID 的另一个 hub。

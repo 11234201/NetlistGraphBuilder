@@ -327,7 +327,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     ...(owner === "inspector" ? { netRouting, refreshAnalysis: () => structure?.refresh(),
       readParentTemplates,
       logSelectionFailure: details => logInspectionWarning(state, services,
-        "Details unavailable for this selection", details),
+        details.operation === "netlist.inspector.list" ? "Inspector list unavailable" : "Details unavailable for this selection", details),
       selectProviderPeer({ node, edge, name, objectRef }, side) {
         if (side) return actions.selectCompareObject(node ? node.kind === "cell" ? "cell" : "port" : "net",
           node?.id || name, true, side, true, { localOnly: true, objectRef });
@@ -348,7 +348,8 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
         const unitId = side ? state.compare[side + "ModuleName"] : state.currentModule?.name;
         const occurrence = side ? state.compare.occurrenceContexts[side] : state.occurrenceContext;
         return { documentId: readSource(side).document?.documentId, sourceRevision: readSource(side).document?.sourceRevision, unitId,
-          rootModuleName: occurrence?.rootModuleName || unitId, occurrencePath: occurrence?.occurrencePath || [] };
+          rootModuleName: occurrence?.rootModuleName || unitId, occurrencePath: occurrence?.occurrencePath || [],
+          connectionMode: (side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState()).presentationPolicy?.connectionMode };
       },
       reportProviderInspectionFailure(error, details) {
         writeProcessLogSafely(services.logProcess, "warning", "navigation", "Projected source inspection is unavailable", {

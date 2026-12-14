@@ -1,3 +1,4 @@
+import { activateInspectionPanel } from "./objectDetailsPanel.js";
 import { createLatestFrameScheduler } from "./frameScheduler.js";
 
 const TAB_LABELS = Object.freeze({
@@ -16,6 +17,7 @@ export function createInspectorTabsController({
   copyText,
   onCopyError = () => {},
   initialTab = "connections",
+  activatePanel = activateInspectionPanel,
   onTabChange = () => {},
   MutationObserverClass = globalThis.MutationObserver,
   ResizeObserverClass = globalThis.ResizeObserver,
@@ -26,7 +28,8 @@ export function createInspectorTabsController({
   let activeTab = Object.hasOwn(TAB_LABELS, initialTab) ? initialTab : "connections";
   let preferredTab = activeTab;
   let identity = null;
-  let scrollTop = 0;
+  const scrollPositions = new Map();
+  let mountedPanel = null;
   let disposed = false;
   let observedSummary = null;
   let inferenceDetails = null;
@@ -51,7 +54,9 @@ export function createInspectorTabsController({
     setSummaryHeight(height);
   }) : null;
   const sections = () => [...container.querySelectorAll("[data-inspector-section]")];
-  const observe = () => observer?.observe(container, { childList: true, subtree: true });
+  // Only selection markup replaces the direct children. Paging, native
+  // disclosures and copy feedback own their own DOM and scroll position.
+  const observe = () => observer?.observe(container, { childList: true });
 
   function setSummaryHeight(height) {
     const nextHeight = Number.isFinite(height) ? Math.max(0, height) : 0;
@@ -77,13 +82,18 @@ export function createInspectorTabsController({
 
   function restoreScroll() {
     if (!pendingScroll) return;
-    scrollContainer.scrollTop = scrollTop;
+    scrollContainer.scrollTop = scrollPositions.get(activeTab) || 0;
     pendingScroll = false;
   }
 
   function refresh() {
     if (disposed) return;
     observer?.disconnect();
+    try { refreshPanels(); }
+    finally { if (!disposed) observe(); }
+  }
+
+  function refreshPanels() {
     const summary = container.querySelector("[data-inspector-summary]");
     const nextIdentity = summary?.dataset.selectionIdentity || null;
     const nextInferenceDetails = container.querySelector("[data-inspector-inference-details]");
@@ -93,9 +103,9 @@ export function createInspectorTabsController({
       nextInferenceDetails.open = inferenceDetails.open;
     }
     inferenceDetails = nextInferenceDetails;
-    if (nextIdentity !== identity) {
+    if (!nextIdentity || nextIdentity !== identity) {
       identity = nextIdentity;
-      scrollTop = 0;
+      scrollPositions.clear();
     }
     const panels = sections();
     // Object selection replaces the section markup. Reattach independently
@@ -110,10 +120,13 @@ export function createInspectorTabsController({
       summaryButton.title = label;
     }
     let nav = container.querySelector("[data-inspector-tabs]");
+    if (!panels.length || !summary) {
+      mountedPanel = null;
+      activatePanel(container, null);
+    }
     if (!panels.length) {
       nav?.remove();
       trackSummary(summary);
-      observe();
       return;
     }
     activeTab = panels.some((panel) => panel.dataset.inspectorSection === preferredTab) ? preferredTab : "connections";
@@ -131,6 +144,7 @@ export function createInspectorTabsController({
       if (!Object.hasOwn(TAB_LABELS, tab)) return "";
       panel.id = `${prefix}-panel-${tab}`;
       panel.setAttribute("role", "tabpanel");
+      panel.tabIndex = 0;
       panel.setAttribute("aria-labelledby", `${prefix}-tab-${tab}`);
       return `<button type="button" id="${prefix}-tab-${tab}" data-inspector-tab="${tab}" role="tab" aria-controls="${panel.id}">${TAB_LABELS[tab]}</button>`;
     }).join("");
@@ -139,13 +153,17 @@ export function createInspectorTabsController({
       nav.innerHTML = buttons;
       nav.dataset.tabSignature = buttons;
     }
-    updateVisibility();
+    updateVisibility(panels, summary);
     trackSummary(summary);
-    observe();
   }
 
-  function updateVisibility() {
-    for (const panel of sections()) panel.hidden = panel.dataset.inspectorSection !== activeTab;
+  function updateVisibility(panels, summary) {
+    for (const panel of panels) panel.hidden = panel.dataset.inspectorSection !== activeTab;
+    const active = panels.find(panel => !panel.hidden);
+    if (summary && active && mountedPanel !== active) {
+      activatePanel(container, activeTab);
+      mountedPanel = active;
+    }
     for (const button of container.querySelectorAll("[data-inspector-tab]")) {
       const selected = button.dataset.inspectorTab === activeTab;
       button.setAttribute("aria-selected", String(selected));
@@ -155,13 +173,15 @@ export function createInspectorTabsController({
   }
 
   function selectTab(tab) {
-    if (!sections().some((panel) => panel.dataset.inspectorSection === tab)) return false;
+    const panels = sections();
+    if (disposed || !panels.some(panel => panel.dataset.inspectorSection === tab)) return false;
     if (activeTab !== tab || preferredTab !== tab) {
+      handleScroll();
       preferredTab = tab;
       activeTab = tab;
-      scrollTop = 0;
-      updateVisibility();
-      scrollContainer.scrollTop = 0;
+      updateVisibility(panels, observedSummary);
+      pendingScroll = true;
+      restoreScroll();
       onTabChange(tab);
     }
     return true;
@@ -198,10 +218,21 @@ export function createInspectorTabsController({
       : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
     event.preventDefault();
     selectTab(buttons[nextIndex].dataset.inspectorTab);
-    buttons[nextIndex].focus();
+    buttons[nextIndex].focus({ preventScroll: true });
   }
 
-  function handleScroll() { if (!pendingScroll) scrollTop = scrollContainer.scrollTop; }
+  function handleScroll() {
+    if (!pendingScroll) scrollPositions.set(activeTab, scrollContainer.scrollTop);
+  }
+  function pagePositioned(event) {
+    const panel = event.target.closest?.("[data-inspector-section]");
+    if (panel && panel !== mountedPanel) return;
+    // A user action can precede the next ResizeObserver delivery. Its
+    // freshly focused page supersedes restoration of the previous one.
+    pendingScroll = false;
+    handleScroll();
+  }
+  container.addEventListener("inspection-page-positioned", pagePositioned, true);
   container.addEventListener("click", handleClick);
   container.addEventListener("keydown", handleKeydown);
   scrollContainer.addEventListener("scroll", handleScroll, { passive: true });
@@ -214,9 +245,13 @@ export function createInspectorTabsController({
       observer?.disconnect();
       summaryObserver?.disconnect();
       fallbackMeasure.cancel();
+      mountedPanel = null;
+      scrollPositions.clear();
+      activatePanel(container, null);
       observedSummary = null;
       inferenceDetails = null;
       container.style?.removeProperty("--inspector-summary-height");
+      container.removeEventListener("inspection-page-positioned", pagePositioned, true);
       container.removeEventListener("click", handleClick);
       container.removeEventListener("keydown", handleKeydown);
       scrollContainer.removeEventListener("scroll", handleScroll);

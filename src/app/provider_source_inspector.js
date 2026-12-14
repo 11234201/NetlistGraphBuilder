@@ -12,14 +12,15 @@ const scopeKey = scope => JSON.stringify(scope && [scope.documentId, scope.sourc
 export function createProviderSourceInspector({ query, readScope, readDisplayGraph, readDetails,
   reportFailure = () => {}, onInspection = () => {}, openInModule, onSelect, setStatus = () => {} }) {
   const failures = new WeakMap(), captureFailureScope = {};
-  function report(error, object, side, scope, graph, operation, dedupe = true) {
+  function report(error, object, side, scope, graph, operation, dedupe = true, list) {
     if (error?.name === "AbortError" || error?.code === "CANCELLED") return;
     const key = JSON.stringify([operation, object.id, object.net]);
     let seen = failures.get(graph); if (!seen) { seen = new Set(); failures.set(graph, seen); }
     if (dedupe && seen.has(key)) return;
     seen.add(key); if (seen.size > 32) seen.delete(seen.values().next().value);
     const ref = provenance(object);
-    try { reportFailure(error, { operation, code: error?.code || "provider.source-inspection-failed",
+    try { reportFailure(error, { operation, code: list?.code || error?.code || "provider.source-inspection-failed",
+      ...(list && { tab: list.tab, group: list.group, outcome: list.outcome }),
       documentId: scope?.documentId, documentRevision: scope?.sourceRevision, sessionId: side ? `compare:${side}` : "single:primary",
       side, moduleName: ref?.moduleName, rootModuleName: scope?.rootModuleName, occurrencePath: ref?.occurrencePath,
       displayObjectId: object.id, retainedPreviousView: true }); }
@@ -37,9 +38,10 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
     if (!contains()) return true;
     const current = () => readDisplayGraph(side) === graph && scopeKey(readScope(side)) === captured && contains();
     const currentAfterFailure = () => { try { return current(); } catch { return true; } };
-    const options = { label: ref.displayName, canonicalName: ref.canonicalId,
+    const options = { label: ref.displayName, canonicalName: ref.canonicalId, deferPinTable: true,
       origin: inspectorOrigin(side, { document: scope, scope: { ...scope, moduleName: scope.unitId } }),
-      identity: JSON.stringify([scope.documentId, scope.sourceRevision, side, scope.rootModuleName, ref.moduleName, ref.occurrencePath, ref.kind, ref.canonicalId]),
+      identity: JSON.stringify([scope.documentId, scope.sourceRevision, side, scope.rootModuleName, ref.moduleName,
+        ref.occurrencePath, ref.kind, ref.canonicalId, ref.signalSpan, scope.connectionMode, graph.view?.mode]),
       scope: `${side ? `${side === "left" ? "A" : "B"} · Compare` : "Single"} · ${ref.moduleName} · ${[scope.rootModuleName, ...ref.occurrencePath].join("/")}` };
     try {
       const source = query.snapshot(object, side);
@@ -57,7 +59,8 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
       const details = readDetails(); details.className = "details-block";
       details.innerHTML = renderObjectDetails(scoped, options) + (source && ref.kind === "cell" && openInModule
         ? '<button type="button" data-inspector-action="open-in-module">Open in module</button>' : "");
-      bindObjectDetailsPanel(details, scoped);
+      bindObjectDetailsPanel(details, scoped, failure =>
+        report(failure.error, object, side, scope, graph, failure.operation, false, failure));
       // The panel survives paging, but a new selection replaces it. Consume
       // projected links before the ordinary module click handler can run.
       async function follow(event) {

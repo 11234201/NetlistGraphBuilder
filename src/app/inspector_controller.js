@@ -75,7 +75,8 @@ export function createInspectorController({ state, elements, services, netRoutin
   const inspectNode = createNetlistNodeInspection({ readGraph: readFullGraph,
     readHierarchyContext: currentHierarchyInspectionContext, reportFailure: logPinSignalsFailure });
   const inspectSelectedNode = (node, side = null) => projectConnectionInspection(
-    inspectFanout(node, side) || inspectNetlistBusAdapter(readDisplayGraph(side), node) || inspectNode(node, side));
+    inspectFanout(node, side) || inspectNetlistBusAdapter(readDisplayGraph(side), node) || inspectNode(node, side),
+    { displayGraph: readDisplayGraph(side) });
 
   function renderStats() {
     refreshAnalysis?.();
@@ -168,7 +169,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     const inspection = inspectSelectedNode(node, side);
     const missing = missingCellTimingDetails(node, state.compare.graphs[side]?.timingSummary);
     elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node, side))}${renderTimingPanel(node, choices, missing)}${renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable))}`;
-    bindObjectDetailsPanel(elements.details, inspection);
+    bindObjectDetailsPanel(elements.details, inspection, listFailure(node, side));
     bindCompareSelectionControls(side, node, missing, adjustable);
   }
 
@@ -256,7 +257,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     const inspection = inspectSelectedNode(node);
     const missing = missingCellTimingDetails(node, state.graph?.timingSummary);
     elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node))}${renderTimingPanel(node, timingChoices, missing)}${renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable))}`;
-    bindObjectDetailsPanel(elements.details, inspection);
+    bindObjectDetailsPanel(elements.details, inspection, listFailure(node, null));
     bindSelectionControls(node, missing, adjustable);
   }
 
@@ -301,13 +302,20 @@ export function createInspectorController({ state, elements, services, netRoutin
     });
   }
 
+  function listFailure(node, side) {
+    return details => logSelectionFailure?.({ side, objectKind: node.kind, objectId: node.id, ...details });
+  }
+
   function inspectionOptions(node, side = null) {
     const graph = side ? state.compare.fullGraphs?.[side] || state.compare.graphs?.[side] : state.fullGraph || state.graph;
     const moduleName = graph?.moduleName || state.currentModule?.name || "";
     const occurrencePath = node.ref?.occurrencePath || (side ? readCompareSource(side).scope?.occurrencePath || [] : state.occurrenceContext?.occurrencePath || []);
+    const origin = inspectorOrigin(side, readCompareSource(side));
+    const session = side ? services.compareViewSessions?.readState?.(side) : services.singleViewSession?.readState?.();
     return {
-      identity: JSON.stringify([side || "single", moduleName, occurrencePath, node.kind, node.id]),
-      origin: inspectorOrigin(side, readCompareSource(side)),
+      identity: JSON.stringify([origin, occurrencePath, node.kind, node.id, session?.selectedObjectRef?.terminalId,
+        session?.presentationPolicy?.connectionMode, readDisplayGraph(side)?.view?.mode]),
+      origin, onListFailure: listFailure(node, side), deferPinTable: true,
       label: node.label,
       canonicalName: node.ref?.instance || node.ref?.name || node.label || node.id,
       scope: `${side ? `${side === "left" ? "A" : "B"} · Compare` : "Single"}${moduleName ? ` · ${moduleName}` : ""}${occurrencePath.length ? ` / ${occurrencePath.join("/")}` : ""}`
