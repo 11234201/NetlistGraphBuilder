@@ -5,10 +5,10 @@ import { createModuleConnectionResolver, getPinConnectionStructure } from "../..
 import { createModuleParameterEnvironment } from "../../netlist/parameter_occurrence.js";
 import { expressionCellSemantics, lowerGraphExpressions } from "../../netlist/expression_graph.js";
 import { lowerAlwaysBlocks } from "../../netlist/always_graph.js";
-import { evidencedDirection, resolveGraphOperator } from "../../netlist/graph_operator_profiles.js";
+import { evidencedDirection, resolveGraphCellSemantics } from "../../netlist/graph_operator_profiles.js";
 import { isWritableSignalSequence } from "../../netlist/connection_sequences.js";
 
-import { resolveCellPinFormalWidth, resolveCellSemantics } from "../../infer/cell_semantics.js";
+import { resolveCellPinFormalWidth } from "../../infer/cell_semantics.js";
 import { mergeProviderGraphOverrides } from "./provider_ir_adapter.js";
 
 export const DEFAULT_HIERARCHY_CONE_LIMITS = Object.freeze({
@@ -248,22 +248,19 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     resolver = prepared.resolver; childBindings = prepared.childBindings;
   }
   let netRanges = new Map((module.nets || []).filter(net => net.range).map(net => [net.name, net.range]));
-  const operatorProfiles = options.operatorProfiles || options.cellConfig?.operatorProfiles;
-  const getSemantics = cell => cell.expressionOperator ? expressionCellSemantics(cell) : resolveCellSemantics(cell, {
+  const getSemantics = (cell, directionsOnly) => cell.expressionOperator ? expressionCellSemantics(cell) : resolveGraphCellSemantics(cell, resolver, {
     ...options, moduleDefinition: childBindings.get(cell)?.module || null, netRanges,
-    getPinWidth: pin => resolver.getPinWidth(pin), overrides: graphOverrides?.cellPinDirections?.[cell.instance] || {}
-  });
+    overrides: graphOverrides?.cellPinDirections?.[cell.instance] || {}
+  }, directionsOnly);
   const lowered = lowerGraphExpressions(module, { resolver,
     resolveInput(cell, pin) {
-      const semantics = getSemantics(cell);
+      const semantics = getSemantics(cell, true);
       const { pinDirections, kind } = semantics;
       const direction = pinDirections[pin.pinDisplayName || pin.pin];
       const evidence = evidencedDirection(direction, kind, pin.pin);
-      const operatorPort = evidence === "unknown" && resolveGraphOperator(cell, kind, pinDirections, resolver, operatorProfiles)
-        ?.ports?.find(port => port.name === pin.pin && port.direction === port.expectedDirection);
       const binding = childBindings.get(cell), formal = binding?.ports.get(pin.pin);
       const derivedPort = cell.expressionOperator?.ports?.find((port) => port.name === pin.pin);
-      return { direction: operatorPort?.direction || evidence,
+      return { direction: evidence,
         connectionWidth: formal ? binding.resolver.getPortSequence(formal).width
           : derivedPort?.formalWidth ?? derivedPort?.connectionWidth ?? resolveCellPinFormalWidth(semantics, pin.pin) };
     } });
@@ -315,13 +312,17 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
     const childModule = binding?.module || null;
     const semantics = getSemantics(cell);
     if (!childModule && (semantics.libraryCell || semantics.builtinCell)) leafSemantics.set(cell.instance, semantics);
-    const operatorInfo = cell.expressionOperator || resolveGraphOperator(cell, semantics.kind, semantics.pinDirections, resolver, operatorProfiles);
+    const operatorInfo = cell.expressionOperator || semantics.operatorInfo;
+    if (semantics.diagnostics.length && templateDiagnostics.length < 200) {
+      templateDiagnostics.push(...semantics.diagnostics.slice(0, 200 - templateDiagnostics.length));
+    }
     const pins = [...(cell.pins || [])].flatMap((pin) => {
       const pinName = pin.pin;
-      if (["power", "internal"].includes(semantics.pinDirections[pin.pinDisplayName || pinName]?.role)) return [];
+      const rule = semantics.pinDirections[pin.pinDisplayName || pinName];
+      if (["power", "internal"].includes(rule?.role)) return [];
       const childPort = binding?.ports.get(pinName);
-      const direction = normalizeDirection(semantics.pinDirections[pin.pinDisplayName || pinName]?.direction);
-      const directionEvidence = evidencedDirection(semantics.pinDirections[pin.pinDisplayName || pinName], semantics.kind, pinName);
+      const direction = normalizeDirection(rule?.direction);
+      const directionEvidence = evidencedDirection(rule, semantics.kind, pinName);
       const references = resolver.getPinEndpoints(pin);
       references.forEach(rememberReference);
       const childReferences = childPort ? binding.resolver.getPortEndpoints(childPort) : [];
@@ -349,6 +350,8 @@ export function createModuleConnectivityTemplate(module, moduleByName = new Map(
           netDisplayName: reference.displayName,
           direction,
           directionVerified: directionEvidence !== "unknown",
+          ...(rule?.role ? { role: rule.role, roleSource: rule.roleSource || rule.source } : {}),
+          ...(rule?.source ? { directionSource: rule.source } : {}),
           ...(reference.connectionIssue ? { connectionIssue: reference.connectionIssue } : {}),
           childPortName: childPort?.name || null,
           actualWidth,

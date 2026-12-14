@@ -1,28 +1,14 @@
-import { getExactOperatorType, OPERATOR_PROFILE_LIMITS, resolveOperatorProfile } from "../infer/operator_profiles.js";
+import { OPERATOR_PROFILE_LIMITS } from "../infer/operator_profiles.js";
+import { resolveCellSemantics } from "../infer/cell_semantics.js";
 
-const authoritativeSources = new Set(["module-definition", "user-config", "library", "builtin"]);
-
-export function resolveGraphOperator(cell, cellKind, directions, resolver, profiles) {
-  if (authoritativeSources.has(cellKind.source)) {
-    return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
-  }
-  const naming = cellKind.naming;
-  if (!naming?.operatorFamily && !profiles?.namespaces && !getExactOperatorType(cell.type, profiles)) {
-    return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
-  }
-  const properties = Object.hasOwn(profiles?.properties || {}, cell.type) ? profiles.properties[cell.type] : undefined;
-  const pins = describeOperatorPins(cell, cellKind, directions, resolver);
-  const parameters = getExactOperatorType(cell.type, profiles)?.source === "known-yosys-type"
-    ? readParameterFacts(cell, resolver) : undefined;
-  const result = resolveOperatorProfile({ cellType: cell.type, instance: cell.instance, span: cell.span, pins, properties, parameters }, profiles, profiles?.namespaces ? null : naming);
-  if (!result.applicable && !result.diagnostics?.length) {
-    return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
-  }
-  if (!result.applicable) return { ...result, origin: "instance", provenance: "candidate", semanticSource: cellKind.source };
-  if (!result.recognized && cellKind.kind !== "blackbox") return null;
-  if (result.ports?.length && result.ports.every(({ actualWidth }) => actualWidth === 1) &&
-    ["and", "or", "xor", "xnor", "buf", "inv", "dff", "fa", "ha"].includes(cellKind.kind) && !getExactOperatorType(cell.type, profiles)?.profile) return null;
-  return { ...result, origin: "instance", semanticSource: cellKind.source };
+// Expression lowering only needs directions. Resolve actual widths and
+// parameter values after lowering, with the current occurrence's resolver.
+export function resolveGraphCellSemantics(cell, resolver, options, directionsOnly = false) {
+  return resolveCellSemantics(cell, { ...options, getPinWidth: resolver.getPinWidth, directionsOnly,
+    operatorInputs(kind, directions, exact) {
+      return { pins: describeOperatorPins(cell, kind, directions, resolver),
+        parameters: exact?.source === "known-yosys-type" ? readParameterFacts(cell, resolver) : undefined };
+    } });
 }
 
 function readParameterFacts(cell, resolver) {
@@ -36,24 +22,6 @@ function readParameterFacts(cell, resolver) {
   }
   for (const name of duplicate) facts[name] = null;
   return facts;
-}
-
-function resolveGateMux(cell, cellKind, directions, resolver) {
-  const pins = describeOperatorPins(cell, cellKind, directions, resolver);
-  if (pins.length > OPERATOR_PROFILE_LIMITS.pins) {
-    const result = resolveOperatorProfile({ cellType: cell.type, instance: cell.instance, span: cell.span, pins },
-      { aliases: [{ type: cell.type, family: "MUX" }], namespaces: [] });
-    return { ...result, origin: "instance", semanticSource: cellKind.source };
-  }
-  const definitions = { [cell.type]: { id: "gate.mux.v1", family: "MUX", source: cellKind.source,
-    ports: pins.map(({ name, direction, role }) => {
-      const expectedDirection = role === "select" ? "input" : direction;
-      const expectedRole = role === "select" ? role : direction === "output" ? "result" : "data";
-      return { name, direction: expectedDirection, role: expectedRole };
-    }) } };
-  const result = resolveOperatorProfile({ cellType: cell.type, instance: cell.instance, span: cell.span, pins },
-    { definitions, namespaces: [] });
-  return { ...result, origin: "instance", semanticSource: cellKind.source };
 }
 
 function describeOperatorPins(cell, cellKind, directions, resolver) {

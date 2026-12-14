@@ -51,6 +51,12 @@ const ARITHMETIC_PIN_TEMPLATES = Object.freeze({
   ]
 });
 
+export function operatorCellKind(type, family, source) {
+  const candidateKind = FAMILY_KINDS[family] || "operator";
+  return namingResult({ version: CELL_NAMING_VERSION, originalType: type, family, operatorFamily: family,
+    candidateKind, status: "candidate", interface: "unverified", semanticConfidence: "unknown", matchSource: source });
+}
+
 export function inferCellKind(cellType, context = null, { preserveLegacyKinds = false, namespace = "" } = {}) {
   const originalType = String(cellType || "");
   const base = { version: preserveLegacyKinds ? 2 : CELL_NAMING_VERSION, originalType, interface: "unverified", semanticConfidence: "unknown" };
@@ -88,19 +94,35 @@ export function inferCellKind(cellType, context = null, { preserveLegacyKinds = 
   const convention = originalType === type && candidates.length === 1 && first.start === 0 && (indexedFamily
     ? /^_X[1-9]\d*$/.test(suffix) : /^(?:_?X[1-9]\d*)?$/.test(suffix));
   const naming = { ...base, ...first, status: "candidate", convention, semanticConfidence: "heuristic" };
-  if (context) {
-    const muxInterface = ["MUX", "PMUX"].includes(first.operatorFamily) && context.getPinWidth
-      ? verifyVectorMux(naming, context) : undefined;
-    naming.interface = (muxInterface === undefined ? verifyInterface(naming, context) : Boolean(muxInterface))
-      ? "compatible" : "incompatible";
+  const candidate = namingResult(naming);
+  return context ? validateCellCandidate(candidate, context) : candidate;
+}
+
+// Width-aware operator profiles own vector constraints. Scalar gates and
+// type-only editor suggestions use the structural interface templates below.
+export function validateCellCandidate(candidate, context, operator = null) {
+  if (candidate.naming?.status !== "candidate") return candidate;
+  const naming = { ...candidate.naming };
+  if (operator?.interfaceStatus === "mismatch") {
+    naming.status = "interface-mismatch";
+    naming.interface = "incompatible";
+  } else if (operator?.interfaceStatus === "verified" || operator?.packedInterfaceVerified) {
+    naming.interface = "compatible";
+    if (operator.family === "MUX" || operator.family === "PMUX") {
+      const data = operator.ports.filter(port => port.role === "data");
+      const dataWidth = operator.ports.find(port => port.role === "result")?.actualWidth;
+      const selectWidth = operator.ports.reduce((sum, port) => port.role === "select" ? sum + port.actualWidth : sum, 0);
+      naming.operatorInterface = operator.family === "PMUX" ? { profileId: "packed-pmux", dataWidth, selectWidth }
+        : { profileId: data.length === 2 ? "op-mux-2to1" : "binary-mux", dataInputs: data.length, dataWidth, selectWidth };
+      if (operator.family === "MUX") naming.semanticConfidence = "supported-convention";
+    }
+  } else if (operator && !["mux", "pmux"].includes(naming.candidateKind)) {
+    naming.interface = "unverified";
+  } else {
+    naming.interface = verifyInterface(naming, context) ? "compatible" : "incompatible";
     if (naming.interface === "incompatible") naming.status = "interface-mismatch";
-    else if (muxInterface) {
-      if (naming.family === "MUX") naming.semanticConfidence = "supported-convention";
-      naming.operatorInterface = muxInterface;
-    }
-    else if ((convention || (!preserveLegacyKinds && compoundInputTemplates(naming).length)) && verifyConventionInterface(naming, context)) {
-      naming.semanticConfidence = "supported-convention";
-    }
+    else if (!operator && (naming.convention || (naming.version !== 2 && compoundInputTemplates(naming).length)) &&
+        verifyConventionInterface(naming, context)) naming.semanticConfidence = "supported-convention";
   }
   return namingResult(naming);
 }
@@ -217,11 +239,16 @@ function comparePinNames(left, right) {
 export function matchMuxPorts(family, ports) {
   const selects = ports.filter(port => port.role === "select" || isMuxSelectPinName(port.name));
   const outputs = ports.filter(port => ["Y", "Z", "ZN"].includes(port.name));
-  if (selects.length !== 1 || outputs.length !== 1 || selects[0] === outputs[0]) return null;
-  const names = ports.filter(port => port !== selects[0] && port !== outputs[0]).map(port => port.name);
+  if (!selects.length || outputs.length !== 1 || selects.includes(outputs[0])) return null;
+  const controls = new Set(selects.map(port => port.name));
+  if (selects.length > 1) {
+    const base = controls.has("S0") ? 0 : 1;
+    if (family !== "MUX" || !selects.every((_, index) => controls.has("S" + (base + index)))) return null;
+  }
+  const names = ports.filter(port => !controls.has(port.name) && port !== outputs[0]).map(port => port.name);
   const data = new Set(names);
   if (data.size !== names.length || data.size < 2) return null;
-  const layout = { select: selects[0].name, output: outputs[0].name };
+  const layout = { selects: [...controls], output: outputs[0].name };
   if (family === "PMUX") return data.size === 2 && data.has("A") && data.has("B") ? { ...layout, data: ["A", "B"] } : null;
   if (data.size <= 8 && names.every((_, index) => data.has(String.fromCharCode(65 + index)))) {
     return { ...layout, data: names.sort() };
@@ -232,29 +259,6 @@ export function matchMuxPorts(family, ports) {
     if (ordered.every(name => data.has(name))) return { ...layout, data: ordered };
   }
   return null;
-}
-
-function verifyVectorMux(naming, { pins = [], pinDirections = {}, getPinWidth }) {
-  const layout = matchMuxPorts(naming.family, pins.map(pin => ({ name: pin.pin })));
-  // Keep the existing scalar cell conventions, including split selects.
-  if (!layout) return naming.family === "MUX" ? undefined : null;
-  const { data, select, output } = layout;
-  if (naming.family === "MUX" && pins.some(pin => pin.pin === output && isOpenPin(pin))) return undefined;
-  const widths = new Map();
-  for (const pin of pins) {
-    const expected = pin.pin === output ? "output" : "input";
-    if (pinDirections[pin.pinDisplayName || pin.pin]?.direction !== expected) return null;
-    const width = getPinWidth(pin);
-    if (!Number.isSafeInteger(width) || width < 1) return null;
-    widths.set(pin.pin, width);
-  }
-  const dataWidth = widths.get(output), selectWidth = widths.get(select);
-  if (naming.family === "PMUX") {
-    if (widths.get("A") !== dataWidth || widths.get("B") !== dataWidth * selectWidth) return null;
-    return { profileId: "packed-pmux", dataWidth, selectWidth };
-  }
-  if (data.some(name => widths.get(name) !== dataWidth) || selectWidth !== Math.ceil(Math.log2(data.length))) return null;
-  return { profileId: data.length === 2 ? "op-mux-2to1" : "binary-mux", dataInputs: data.length, dataWidth, selectWidth };
 }
 
 function isOpenPin(pin) {

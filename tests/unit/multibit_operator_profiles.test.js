@@ -150,6 +150,9 @@ test("an explicit PMUX profile validates its own packed interface and selector e
   assert.equal(result.properties.selectEncoding.value, "one-hot");
   assert.equal(result.symbol, "PMUX");
   assert.equal(resolve("PMUX", { A: 8, B: 31, S: 4, Y: 8 }, { properties: pmuxProperties }, { profile: pmuxProfile }).interfaceStatus, "mismatch");
+  const unchecked = { ...pmuxProfile, checks: [] };
+  assert.equal(resolve("PMUX", { A: 8, B: 31, S: 4, Y: 8 }, { properties: pmuxProperties }, { profile: unchecked }).interfaceStatus, "mismatch");
+  assert.equal(resolve("PMUX", { A: 8, B: 32, S: 4, Y: 8 }, { properties: { ...pmuxProperties, selectEncoding: evidence("binary") } }).interfaceStatus, "mismatch");
   const noEncoding = resolve("PMUX", { A: 8, B: 32, S: 4, Y: 8 }, {}, { profile: pmuxProfile });
   assert.equal(noEncoding.interfaceStatus, "unknown");
   const priority = resolve("PMUX", { A: 8, B: 32, S: 4, Y: 8 }, { properties: { ...pmuxProperties, selectEncoding: evidence("priority") } }, { profile: pmuxProfile });

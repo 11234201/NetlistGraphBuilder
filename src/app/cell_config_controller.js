@@ -13,7 +13,7 @@ import { writeProcessLogSafely } from "./processLog.js";
 export function createCellConfigController({ state, elements, services, present = (action) => action() }) {
   let activeCellDefinition = null;
   let activeDraft = null;
-  const createDraft = (summary, saved = null) => createCellDefinitionDraft(summary, saved);
+  const createDraft = (summary, saved = null) => createCellDefinitionDraft(summary, saved, { operatorProfiles: state.cellConfig?.operatorProfiles });
   function openSelectedCellDefinition() {
     const node = state.fullGraph?.nodes.find((item) => item.id === state.selectedNodeId)
       || state.graph?.nodes.find((item) => item.id === state.selectedNodeId);

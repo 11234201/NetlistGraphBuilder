@@ -1,5 +1,6 @@
 import { CELL_CONFIG_GATE_KINDS } from "../../infer/cellConfig.js";
-import { inferCellKind, inferPinDirection } from "../../infer/defaultCellRules.js";
+import { selectCellCandidate } from "../../infer/operator_profiles.js";
+import { validateCellCandidate, inferPinDirection } from "../../infer/defaultCellRules.js";
 import { matchBuiltinCell } from "../../infer/builtin_cells.js";
 
 export function collectCellTypeSummary(design, cellType) {
@@ -27,25 +28,25 @@ export function collectCellTypeSummary(design, cellType) {
   };
 }
 
-export function createInferredCellDefinition(summary, { builtinCellRecognition = true, preferAutomatic = false } = {}) {
+export function createInferredCellDefinition(summary, { builtinCellRecognition = true, preferAutomatic = false, operatorProfiles } = {}) {
   const match = builtinCellRecognition ? matchBuiltinCell({ type: summary.cellType,
     pins: [...new Set(summary.pins.map((pin) => pin.canonicalName))].map((pin) => ({ pin })) }) : { definition: null, reason: null };
   const builtin = match.definition;
-  const namingOptions = { preserveLegacyKinds: !builtinCellRecognition };
-  const candidate = inferCellKind(summary.cellType, null, namingOptions);
-  const pinDirections = Object.fromEntries(summary.pins.map((pin) => [pin.canonicalName,
-    inferPinDirection(pin.canonicalName, summary.cellType, candidate)]));
+  const { candidate, ports } = selectCellCandidate(summary.cellType, operatorProfiles, !builtinCellRecognition);
+  const declared = new Map(ports.map(port => [port.name, port]));
+  const pinDirections = Object.fromEntries(summary.pins.map(({ canonicalName: name }) => [name,
+    declared.get(name) || inferPinDirection(name, summary.cellType, candidate)]));
   // The editor only has interface names, not an instance's connections. This
   // screens suggestions; it does not persist or assert dependency evidence.
-  const naming = inferCellKind(summary.cellType, {
+  const naming = validateCellCandidate(candidate, {
     pins: summary.pins.map((pin) => ({ pin: pin.canonicalName, net: "interface" })), pinDirections
-  }, namingOptions);
+  });
   const inferredKind = builtin?.kind || (match.reason ? "blackbox" : naming.kind);
   const gateKind = inferredKind === "dff" ? "REGISTER" : inferredKind.toUpperCase();
   // Type-level drafts lack instance widths. Keep matching profiles automatic
   // so saving a title cannot freeze a provisional classification.
   const automatic = builtinCellRecognition && !match.reason &&
-    (builtin || candidate.naming.operatorFamily || naming.naming.semanticConfidence === "supported-convention");
+    (builtin || candidate.naming?.operatorFamily || naming.naming?.semanticConfidence === "supported-convention");
   return {
     displayName: summary.displayName,
     gateKind: automatic && preferAutomatic ? "AUTO" : CELL_CONFIG_GATE_KINDS.includes(gateKind) ? gateKind : "BLACKBOX",

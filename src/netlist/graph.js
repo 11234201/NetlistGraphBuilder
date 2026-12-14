@@ -1,6 +1,6 @@
 import { LIBERTY_LIMITS } from "../contracts/liberty.js";
 import { inferPinDirection } from "../infer/defaultCellRules.js";
-import { resolveCellPinFormalWidth, resolveCellSemantics } from "../infer/cell_semantics.js";
+import { resolveCellPinFormalWidth } from "../infer/cell_semantics.js";
 import { builtinCellTitle } from "../infer/builtin_cells.js";
 import { getNetDisplayName, getPortDisplayName } from "./model.js";
 import { isInvertingOutputGate } from "../infer/defaultCellRules.js";
@@ -11,7 +11,7 @@ import { isWritableSignalSequence } from "./connection_sequences.js";
 import { createCompactSignalDisplayPlan } from "./compact_signal_display.js";
 import { expressionCellSemantics, lowerGraphExpressions } from "./expression_graph.js";
 import { lowerAlwaysBlocks } from "./always_graph.js";
-import { evidencedDirection, resolveGraphOperator } from "./graph_operator_profiles.js";
+import { evidencedDirection, resolveGraphCellSemantics } from "./graph_operator_profiles.js";
 import {
   createModuleParameterEnvironment, resolveDeclarationRange, resolveOccurrenceParameterEnvironment
 } from "./parameter_occurrence.js";
@@ -83,17 +83,17 @@ export function buildSchematicGraph(module, options = {}) {
       createModuleParameterEnvironment(referencedModule, cell, resolver.parameterEnvironment));
     return childEnvironments.get(cell);
   };
-  const getSemantics = (cell) => {
+  const getSemantics = (cell, directionsOnly) => {
     if (cell.expressionOperator) return expressionCellSemantics(cell);
-    return resolveCellSemantics(cell, {
+    return resolveGraphCellSemantics(cell, resolver, {
       moduleDefinition: referencedModuleFor(cell), cellConfig, cellLibrary: options.cellLibrary,
       builtinCellRecognition: options.builtinCellRecognition !== false, netRanges,
-      getPinWidth: resolver.getPinWidth, operatorProfiles, overrides: overrides.cellPinDirections[cell.instance] || {}
-    });
+      operatorProfiles, overrides: overrides.cellPinDirections[cell.instance] || {}
+    }, directionsOnly);
   };
   const lowered = lowerGraphExpressions(module, { resolver,
     resolveInput(cell, pin) {
-      const semantics = getSemantics(cell);
+      const semantics = getSemantics(cell, true);
       const { pinDirections, kind } = semantics;
       const direction = pinDirections[pin.pinDisplayName || pin.pin];
       const referenced = cell.expressionOperator ? null : referencedModuleFor(cell);
@@ -103,9 +103,7 @@ export function buildSchematicGraph(module, options = {}) {
       const connectionWidth = formal ? getFormalWidth(formal, formalRange)
         : derivedPort?.formalWidth ?? derivedPort?.connectionWidth ?? resolveCellPinFormalWidth(semantics, pin.pin);
       const directionEvidence = evidencedDirection(direction, kind, pin.pin);
-      const operatorPort = directionEvidence === "unknown" && resolveGraphOperator(cell, kind, pinDirections, resolver, operatorProfiles)
-        ?.ports?.find((port) => port.name === pin.pin && port.direction === port.expectedDirection);
-      return { direction: operatorPort?.direction || directionEvidence, connectionWidth };
+      return { direction: directionEvidence, connectionWidth };
     } });
   if (lowered) {
     graph.diagnostics = [...lowered.diagnostics, ...graph.diagnostics.slice(module.diagnostics.length)];
@@ -217,11 +215,12 @@ export function buildSchematicGraph(module, options = {}) {
     const formalPorts = referencedModule ? new Map(referencedModule.ports.map((port) => [port.name, port])) : null;
     const semantics = getSemantics(cell);
     const { kind: cellKind, pinDirections, libraryCell, builtinCell, builtinRejection, diagnostics } = semantics;
-    const operatorInfo = cell.expressionOperator || resolveGraphOperator(cell, cellKind, pinDirections, resolver, operatorProfiles);
-    const recognitionDiagnostics = operatorInfo?.interfaceStatus === "verified"
-      ? diagnostics.filter(({ code }) => code !== "naming-interface-mismatch") : diagnostics;
+    const operatorInfo = cell.expressionOperator || semantics.operatorInfo;
     const availableDiagnostics = Math.max(0, LIBERTY_LIMITS.maxDiagnostics - graph.diagnostics.length);
-    graph.diagnostics.push(...[...recognitionDiagnostics, ...(operatorInfo?.diagnostics || [])].slice(0, availableDiagnostics));
+    graph.diagnostics.push(...diagnostics.slice(0, availableDiagnostics));
+    if (cell.expressionOperator?.diagnostics?.length) {
+      graph.diagnostics.push(...cell.expressionOperator.diagnostics.slice(0, Math.max(0, availableDiagnostics - diagnostics.length)));
+    }
     const operatorPorts = new Map((operatorInfo?.ports || []).map((port) => [port.name, port]));
     const invalidOutputs = new Set();
     for (const pin of cell.pins) {
@@ -517,6 +516,7 @@ function getCellTitle(cell, cellKind) {
   if (cellKind.kind === "module") {
     return "MODULE";
   }
+  if (cellKind.kind === "operator" && cellKind.naming?.operatorFamily) return cellKind.naming.operatorFamily;
   if (cellKind.kind !== "blackbox") {
     return cellKind.kind.toUpperCase();
   }

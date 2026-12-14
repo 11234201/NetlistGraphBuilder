@@ -1,5 +1,5 @@
 // Exact RTLIL internal types from Yosys techlibs/common/simlib.v (0.53).
-// No prefix/token matching: unlisted $ cells retain the ordinary fallback.
+// Unlisted RTLIL names do not inherit generic operator conventions.
 const source = "yosys-rtlil-simlib";
 const port = (name, role, direction = "input") => ({ name, role, direction });
 const binary = ["add", "and", "or", "xor"];
@@ -52,7 +52,7 @@ export function validateYosysOperator(type, parameters = {}) {
   }
   const evidence = value => ({ value, source });
   if (type === "$pmux") {
-    checks.push({ kind: "product", pin: "B", pins: ["A", "S"] });
+    // The common packed interface checks B after parameter validation.
     properties.selectEncoding = evidence("one-hot");
     properties.branchOrder = evidence("lsb-first");
   }

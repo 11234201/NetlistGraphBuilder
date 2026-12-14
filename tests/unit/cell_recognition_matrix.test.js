@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { collectCellTypeSummary, createCellDefinitionDraft, prepareCellDefinitionSave } from "../../src/domains/netlist/cell_definition_query.js";
 import { inferCellKind } from "../../src/infer/defaultCellRules.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { createModuleConnectivityTemplate } from "../../src/domains/netlist/hierarchy_connectivity.js";
@@ -16,6 +17,9 @@ function classify(type, pins = selector, options = {}, width = 4) {
   const leaf = createModuleConnectivityTemplate(module, new Map(), options).cellByInstance.get("u");
   assert.equal(leaf.semantics.kind, node.gateKind, type);
   assert.deepEqual(leaf.operatorInfo, node.operatorInfo, type);
+  if (node.pinDirections.S?.role) {
+    assert.equal(leaf.pins.find(pin => pin.rawName === "S").role, node.pinDirections.S.role, type);
+  }
   return { kind: node.gateKind, family: node.operatorInfo?.family, status: node.operatorInfo?.interfaceStatus,
     select: node.pinDirections.S?.role, codes: graph.diagnostics.map(d => d.code) };
 }
@@ -57,7 +61,59 @@ test("drive suffixes and indexed selectors follow the same candidate rules", () 
 test("identical bitwise interfaces reach validation for any wrapper", () => {
   for (const family of ["AND", "OR"]) {
     const result = classify("OP_" + family, binary);
-    assert.deepEqual([result.kind, result.family, result.status], ["blackbox", family, "verified"]);
+    assert.deepEqual([result.kind, result.family, result.status], [family.toLowerCase(), family, "verified"]);
     assert.deepEqual(classify("xxx_" + family, binary), result);
+  }
+});
+
+test("exact aliases determine pin roles and the family before the name is considered", () => {
+  for (const [type, family] of [["PICK", "MUX"], ["CORE_PMUX", "MUX"], ["CORE_MUX", "PMUX"], ["DFF_PMUX", "MUX"]]) {
+    const operatorProfiles = { aliases: [{ type, family }], properties: { [type]: {
+      selectEncoding: { value: family === "MUX" ? "binary" : "one-hot", source: "test" },
+      branchOrder: { value: "lsb-first", source: "test" }
+    } } };
+    const expected = { kind: family.toLowerCase(), family, status: "verified", select: "select", codes: [] };
+    assert.deepEqual(classify(type, selector, { operatorProfiles }), expected, type);
+    assert.deepEqual(classify(type, selector, { cellConfig: { cells: {}, operatorProfiles } }), expected, type);
+    const overridden = { cellConfig: { cells: { [type]: { gateKind: "AUTO", pins: { S: "output" } } }, operatorProfiles } };
+    const conflict = classify(type, selector, overridden);
+    assert.equal(conflict.status, "mismatch", type);
+    assert.equal(conflict.kind, "blackbox", type);
+    assert.ok(conflict.codes.includes("vector-interface-mismatch"));
+  }
+});
+
+test("saving a title for an exact alias keeps its pin and type inference automatic", () => {
+  const summary = collectCellTypeSummary(parseVerilog("module top(input a,b,s,output y); PICK u(" + selector + "); endmodule"), "PICK");
+  const operatorProfiles = { aliases: [{ type: "PICK", family: "MUX" }] };
+  const draft = createCellDefinitionDraft(summary, null, { operatorProfiles });
+  const saved = prepareCellDefinitionSave({ ...draft.definition, displayName: "choice" }, draft);
+  assert.equal(saved.gateKind, "AUTO");
+  assert.deepEqual(saved.pins, {});
+  assert.equal(classify("PICK", selector, { cellConfig: { cells: { PICK: saved }, operatorProfiles } }).status, "verified");
+});
+
+test("numbered data and split controls preserve branch order and reject wrong widths", () => {
+  for (const prefix of ["CORE_", "RT7_", "OP_"]) {
+    const pins = ".D3(a),.D1(b),.S1(s),.S0(s),.D2(a),.Y(y),.D0(b)";
+    const result = classify(prefix + "MUX4", pins);
+    assert.deepEqual([result.kind, result.family, result.status], ["mux", "MUX", "verified"]);
+    assert.equal(classify(prefix + "MUX4", pins.replace("S0(s)", "S0(a)")).status, "mismatch");
+    assert.equal(classify(prefix + "MUX4", pins.replace("S0(s)", "S3(s)")).kind, "blackbox");
+  }
+});
+
+test("invalid aliases and conflicting selector shapes cannot reopen the naming fallback", () => {
+  const operatorProfiles = { aliases: [{ type: "CORE_MUX", family: "MUX" }, { type: "CORE_MUX", family: "PMUX" }] };
+  const conflict = classify("CORE_MUX", selector, { operatorProfiles });
+  assert.equal(conflict.kind, "blackbox");
+  assert.deepEqual(conflict.codes, ["operator-profile-invalid"]);
+  const scalar = classify("WORD_MUX4", selector, {}, 1);
+  assert.equal(scalar.kind, "blackbox");
+  assert.equal(scalar.status, "mismatch");
+  for (const prefix of ["", "OP_", "CORE_", "LIB_"]) {
+    const result = classify(prefix + "MUX2", ".A(a),.B(b[0]),.S(s),.Y(y)");
+    assert.equal(result.kind, "blackbox", prefix);
+    assert.equal(result.status, "mismatch", prefix);
   }
 });

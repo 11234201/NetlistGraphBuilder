@@ -1,4 +1,4 @@
-import { inferCellKind, matchMuxPorts, OPERATOR_GROUPS, SUPPORTED_OPERATOR_FAMILIES } from "./defaultCellRules.js";
+import { inferCellKind, matchMuxPorts, operatorCellKind, OPERATOR_GROUPS, SUPPORTED_OPERATOR_FAMILIES } from "./defaultCellRules.js";
 import { getYosysOperatorType, validateYosysOperator } from "./yosys_operator_profiles.js";
 
 // A pure interface classifier. Callers resolve declarations, expressions and
@@ -54,16 +54,23 @@ export function getExactOperatorType(cellType, options) {
     Object.hasOwn(definitions || {}, cellType) ? definitions[cellType] : null;
   const aliases = Array.isArray(options?.aliases) && options.aliases.length <= OPERATOR_PROFILE_LIMITS.aliases
     ? options.aliases.filter(alias => alias?.type === cellType) : [];
-  if (aliases.length > 1) return { ambiguous: true };
+  if (aliases.length > 1 || (aliases.length && definition?.family && definition.family !== aliases[0].family)) return { ambiguous: true };
   if (aliases.length) return { family: aliases[0].family, profile: definition ?? aliases[0].profile, source: "type-alias" };
   if (definition) return { family: definition.family, profile: definition, source: "type-definition" };
   const known = knownGtechTypes.get(cellType);
   return known ? { family: known.family, profile: known, source: "known-gtech-type", properties: known.properties } : getYosysOperatorType(cellType);
 }
 
-export function getExactOperatorPortDefinitions(cellType, options) {
-  const exact = getExactOperatorType(cellType, options);
-  return families.has(exact?.family) && validProfile(exact.profile, exact.family) ? exact.profile.ports : [];
+export function selectCellCandidate(type, options = {}, preserveLegacyKinds = false) {
+  const exact = getExactOperatorType(type, options);
+  const namespace = operatorNamespace(type, options?.namespaces);
+  const candidate = exact?.ambiguous || (exact?.family && !families.has(exact.family))
+    ? { kind: "blackbox", source: "unknown" }
+    : exact?.family && !preserveLegacyKinds ? operatorCellKind(type, exact.family, exact.source)
+      : inferCellKind(type, null, { preserveLegacyKinds, namespace });
+  const family = exact?.family || candidate.naming?.operatorFamily;
+  const ports = family && validProfile(exact?.profile, family) ? exact.profile.ports : [];
+  return { candidate, exact, namespace, ports };
 }
 
 export function normalizeOperatorProfileConfig(value) {
@@ -112,7 +119,7 @@ function validTypeName(value) { return typeof value === "string" && value.length
  * Properties are {value,source} evidence records, never inferred from suffixes
  * or from the signedness of the caller's connected signals.
  */
-export function resolveOperatorProfile(input, options = {}, candidate = null) {
+export function resolveOperatorProfile(input, options = {}, selection = null) {
   const originalType = typeof (input?.cellType ?? input?.type) === "string" ? input.cellType ?? input.type : "";
   if (protectedSources.has(input?.semanticSource)) return { applicable: false, reason: "authoritative-semantics", originalType, diagnostics: [] };
   const diagnostics = [];
@@ -134,13 +141,12 @@ export function resolveOperatorProfile(input, options = {}, candidate = null) {
     report("operator-profile-invalid", "invalid-matching-configuration");
     return { applicable: false, reason: "configuration", originalType, diagnostics };
   }
-  const exactType = getExactOperatorType(originalType, options);
   if (originalType.length > OPERATOR_PROFILE_LIMITS.typeLength) {
     report("operator-profile-budget", "cell-type-length");
     return unresolved(originalType, null, [], diagnostics, "budget");
   }
-  const prefix = operatorNamespace(originalType, namespaces);
-  const naming = candidate ?? inferCellKind(originalType, null, { namespace: prefix }).naming;
+  const { candidate, exact: exactType, namespace: prefix } = selection || selectCellCandidate(originalType, options);
+  const naming = candidate.naming || {};
   const eligible = options.namespaces === undefined || prefix || ["MUX", "PMUX"].includes(naming.operatorFamily);
   let family = null, match = null;
   const explicitProfile = options.profile ?? exactType?.profile;
@@ -194,6 +200,7 @@ export function resolveOperatorProfile(input, options = {}, candidate = null) {
     unknown(explicitProfile ? "invalid-profile-definition" : "profile-evidence-required");
     profile = null;
   }
+  let packedInterfaceVerified = false;
   if (profile) {
     const definitions = new Map(profile.ports.map(port => [port.name, port]));
     for (const definition of profile.ports) if (!definition.optional && !byName.has(definition.name)) mismatch("missing-required-pin", definition.name);
@@ -210,6 +217,20 @@ export function resolveOperatorProfile(input, options = {}, candidate = null) {
     }
     for (const check of profile.checks || []) checkWidths(check);
     for (const check of yosys?.checks || []) checkWidths(check);
+    // Encoding/order evidence is independent of the packed A/B/S/Y shape.
+    if (family === "PMUX" && !state.mismatch) {
+      const byRole = new Map(ports.map(port => [port.role, port]));
+      const a = byRole.get("default-data"), b = byRole.get("packed-data");
+      const s = byRole.get("select"), y = byRole.get("result");
+      if (ports.length !== 4 || !a || !b || !s || !y) unknown("packed-mux-roles-required");
+      else if (y.direction === "input" || [a, b, s].some(port => port.direction === "output")) mismatch("packed-mux-direction");
+      else {
+        checkWidths({ kind: "equal", pins: [a.name, y.name] });
+        checkWidths({ kind: "product", pin: b.name, pins: [a.name, s.name] });
+        packedInterfaceVerified = !state.unknown && !state.mismatch;
+        if (properties.selectEncoding?.value === "binary") mismatch("invalid-packed-mux-encoding");
+      }
+    }
     const required = new Set(profile.requiredProperties || []);
     if (family === "PMUX" || family === "SELECTOR") {
       required.add("selectEncoding");
@@ -232,6 +253,7 @@ export function resolveOperatorProfile(input, options = {}, candidate = null) {
     (profile === exactType?.profile ? profile.provenance : null) || (family === "MUX" ? "gate" : "operator-profile");
   return { applicable: true, recognized: true, version: OPERATOR_PROFILE_VERSION, originalType, family, provenance,
     ...(input.span ? { span: { ...input.span } } : {}),
+    ...(packedInterfaceVerified ? { packedInterfaceVerified } : {}),
     op: family.toLowerCase(), symbol: getOperatorDisplaySymbol(family), cellClass: provenance === "gate" ? "gate" : "operator", match,
     semanticProfileId: profile?.id || null, profileSource: profile?.source || null, interfaceStatus,
     widthStatus: state.widthConflict ? "conflict" : state.widthUnknown ? "unknown" : "known",
@@ -276,12 +298,23 @@ export function resolveOperatorProfile(input, options = {}, candidate = null) {
   }
   function checkMux() {
     const data = ports.filter(port => port.role === "data"), select = ports.filter(port => port.role === "select"), output = ports.filter(port => port.role === "result");
-    if (data.length < 2 || select.length !== 1 || output.length !== 1 || ports.some(port => !port.role)) { unknown("mux-arity-unverified"); return; }
+    if (data.length < 2 || !select.length || output.length !== 1 || data.length + select.length + 1 !== ports.length) { unknown("mux-arity-unverified"); return; }
     // Arity comes from the explicit interface, never the number of bits or the
     // digits in a type name. Unknown/conflicting directions cannot certify it.
-    if (data.some(port => port.direction !== "input") || select[0].direction !== "input" || output[0].direction !== "output") return;
+    if (data.some(port => port.direction !== "input") || select.some(port => port.direction !== "input") || output[0].direction !== "output") return;
+    // A scalar gate's fan-in suffix is binding. A word operator can use a
+    // width suffix instead, so its branch count comes from the actual ports.
+    const arity = !explicitProfile && Number(/\d+$/.exec(naming.core)?.[0]);
+    if (arity && data.length !== arity && [...data, output[0]].every(port => interfaceWidth(port) === 1)) {
+      mismatch("mux-data-count", null, { expected: arity, actual: data.length });
+    }
     checkWidths({ kind: "equal", pins: [...data.map(port => port.name), output[0].name] });
-    checkWidths({ kind: "constant", pin: select[0].name, width: Math.ceil(Math.log2(data.length)) });
+    const width = Math.ceil(Math.log2(data.length));
+    if (select.length === 1) checkWidths({ kind: "constant", pin: select[0].name, width });
+    else {
+      if (select.length !== width) widthMismatch("selector-width-conflict", select.map(port => port.name).join(","), { expected: width, actual: select.length });
+      for (const control of select) checkWidths({ kind: "constant", pin: control.name, width: 1 });
+    }
   }
   function checkSelector() {
     const data = ports.filter(port => port.role === "data"), select = ports.filter(port => port.role === "select");
@@ -330,11 +363,10 @@ function defaultProfile(family, ports) {
   if (family === "MUX" || family === "PMUX") {
     const layout = matchMuxPorts(family, ports);
     if (!layout) return null;
-    const controls = [pin(layout.select, "select"), pin(layout.output, "result", "output")];
+    const controls = [...layout.selects.map(name => pin(name, "select")), pin(layout.output, "result", "output")];
     if (family === "MUX") return { ...base, ports: [...data(layout.data), ...controls] };
     // The packed shape does not establish one-hot vs priority or branch order.
-    return { ...base, ports: [pin("A", "default-data"), pin("B", "packed-data"), ...controls],
-      checks: [{ kind: "equal", pins: ["A", layout.output] }, { kind: "product", pin: "B", pins: ["A", layout.select] }] };
+    return { ...base, ports: [pin("A", "default-data"), pin("B", "packed-data"), ...controls] };
   }
   if (family === "FA" || family === "HA") {
     if (ports.some(port => interfaceWidth(port) !== null && interfaceWidth(port) !== 1)) return null;

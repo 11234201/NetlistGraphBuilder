@@ -36,7 +36,7 @@ function checkSelectors(text) {
         const packed = type === pmux, info = node.operatorInfo;
         assert.equal(node.gateKind, packed ? "pmux" : "mux");
         assert.equal(info.ports.find(port => port.name === "S").role, "select");
-        if (!exact) assert.equal(node.pinDirections.S.role, "select");
+        assert.equal(node.pinDirections.S.role, "select");
         assert.equal(info.interfaceStatus, packed && !exact ? "unknown" : "verified");
         assert.equal(info.provenance, exact ? "premapped" : packed ? "candidate" : "gate");
         assert.deepEqual(Object.fromEntries(info.ports.map(port => [port.name, port.actualWidth])),
