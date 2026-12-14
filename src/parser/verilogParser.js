@@ -12,6 +12,7 @@
 import { parseAttributeComment } from "./netlistAttributes.js";
 import { parseExpression, parseRangeExpression, readExpressionOperator } from "./constant_expression.js";
 import { parseAlwaysBlock, skipProceduralStatement } from "./always_parser.js";
+import { selectVerilogBranches } from "./verilog_conditionals.js";
 
 const PUNCTUATION = new Set(["(", ")", ";", ",", ".", "=", "{", "}", "#", "@"]);
 const DECLARATION_QUALIFIERS = new Set(["wire", "reg", "logic", "signed", "unsigned", "supply0", "supply1"]);
@@ -28,6 +29,7 @@ export function parseVerilog(source) {
 }
 
 export function tokenize(source, attributeComments = null, diagnostics = null) {
+  source = selectVerilogBranches(source, diagnostics, MAXIMUM_PARSER_DIAGNOSTICS);
   const tokens = [];
   let index = 0;
   let line = 1;
@@ -891,6 +893,9 @@ function declareSignal(module, token, direction, range, rangeExpression = null, 
   const entity = direction
     ? ensurePort(module, token.value, token.displayName, direction, range || declaredNet.range)
     : declaredNet;
+  // A non-ANSI header only lists names. Keep the actual direction declaration
+  // separately so users can locate it without moving the original port span.
+  if (entity.span && PORT_DIRECTIONS.has(direction)) entity.directionSpan = tokenSpan(token);
   entity.span = entity.span || { line: token.line, column: token.column };
   entity.signed = signed ?? entity.signed ?? declaredNet.signed ?? false;
   const storageKind = declaredKind || entity.storageKind || declaredNet.storageKind;

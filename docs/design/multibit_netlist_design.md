@@ -137,7 +137,9 @@ Parser 保留完整的结构表达式 AST：reference/selector、literal、unary
 | 常量 | 定宽数值、十进制和 x/z 信息；未定宽常量的支持子集和固定规则见第 6.3 节 |
 | 属性 | 跳过表达式中的词法属性；已有结构化对象属性继续保存，不因新增解析器丢弃 |
 
-参数范围支持整型 parameter/localparam、具名/按序实例参数覆盖、参数引用和受预算约束的整型常量运算（上述算术、位运算、比较、逻辑和三元），以及整型范围所需的 `$clog2`。不执行用户函数、宏预处理或 generate elaboration。未解析的预处理/动态范围必须明确诊断，不能拿首个数字当范围。
+参数范围支持整型 parameter/localparam、具名/按序实例参数覆盖、参数引用和受预算约束的整型常量运算（上述算术、位运算、比较、逻辑和三元），以及整型范围所需的 `$clog2`。不执行用户函数、宏值展开或 generate elaboration。未解析的预处理/动态范围必须明确诊断，不能拿首个数字当范围。
+
+分词前按文件内的 `define`、`undef` 和 `undefineall` 记录宏名，按 `ifdef`、`ifndef`、`elsif`、`else` 和 `endif` 选择分支。未在当前文件定义的宏按未定义处理。只有生效分支参与模块、端口和连接解析。条件指令不配对或生效分支使用 `include` 时保留带源码位置的解析警告。嵌套超过 256 层时告警并跳过超限部分，在配对的 `endif` 后恢复解析。依赖外部宏、头文件或宏值展开的网表请先预处理再导入。
 
 过程支持限于[RTL always 计划](../plans/rtl_always_support_plan.md)的明确子集：Parser 保存语法；派生层将边沿时序过程转换为向量寄存器，将完整组合过程转换为接线/MUX/表达式。`always @*`、`always @(*)`、`always_comb` 必须逐目标全路径赋值；默认赋值后条件覆盖可用。无法证明完整覆盖的过程报告 `always-inferred-latch`，同块读取已赋值区间的阻塞依赖链报告 `always-sequential-overwrite-unsupported`，均不伪造纯组合硬件。循环、延时、memory、generate 与完整综合前端仍不在支持范围。
 

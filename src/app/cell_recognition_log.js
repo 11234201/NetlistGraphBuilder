@@ -38,11 +38,13 @@ export function createCellRecognitionReporter() {
     });
     report("netlist.connections.resolve", connectionDiagnostics, {
       code: "netlist.connections-partial",
+      retainSample: item => item.moduleInput,
       message: `${connectionDiagnostics.length} connection warning(s)`,
       outcome: "graph retained with partial connections",
       sample: ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin,
-        cycleCount, cycleNodes }) =>
+        moduleInput, cycleCount, cycleNodes }) =>
         ({ code, net, signal, bitIndex, rangeLeft, rangeRight, span, driverCount, reason, width, instance, parameter, pin,
+          ...(moduleInput && { moduleInput }),
           ...(cycleCount && { cycleCount, cycleNodes }) })
     });
     const projectionDiagnostics = (displayGraph?.diagnostics || []).filter(item => item.operation === "netlist.bus-projection");
@@ -68,11 +70,17 @@ export function createCellRecognitionReporter() {
         ({ code, reason, target, keyword, span, severity, partial, groupId, ownerSpan, rolledBack })
     });
 
-    function report(operation, entries, { code, message, outcome, sample, maximumSamples = 20 }) {
+    function report(operation, entries, { code, message, outcome, sample, maximumSamples = 20, retainSample }) {
       const scopeKey = `${scope}:${operation}`;
       if (!entries.length) { lastByView.delete(scopeKey); return; }
+      const examples = entries.slice(0, maximumSamples);
+      // Unconnected high bits can exhaust the sample before the connected slice.
+      if (retainSample && entries.length > maximumSamples && !examples.some(retainSample)) {
+        const retained = entries.find(retainSample);
+        if (retained) examples[examples.length - 1] = retained;
+      }
       const details = { ...context, operation, code, count: entries.length,
-        diagnostics: entries.slice(0, maximumSamples).map(sample), truncated: entries.length > maximumSamples, outcome };
+        diagnostics: examples.map(sample), truncated: entries.length > maximumSamples, outcome };
       const key = JSON.stringify(details);
       if (lastByView.get(scopeKey) === key) return;
       writeProcessLogSafely(logProcess, "warning", "graph", message, { requestId, ...details });

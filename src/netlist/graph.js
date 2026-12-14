@@ -301,29 +301,33 @@ export function buildSchematicGraph(module, options = {}) {
 
     for (const pin of cell.pins) {
       if (invalidOutputs.has(pin)) continue;
-      const direction = pinDirections[pin.pinDisplayName || pin.pin] || inferPinDirection(pin.pin, cell.type);
-      if (!["power", "internal"].includes(direction.role) && direction.source !== "fallback-guarantee") {
-        signalFacts?.addPin(node, pin, pinEndpoints.get(pin), direction.direction);
+      const rule = pinDirections[pin.pinDisplayName || pin.pin] || inferPinDirection(pin.pin, cell.type);
+      if (["power", "internal"].includes(rule.role)) continue;
+      if (rule.source !== "fallback-guarantee") {
+        signalFacts?.addPin(node, pin, pinEndpoints.get(pin), rule.direction);
       }
+      // Share the formal pin across its physical slots. A slot such as Y{0}
+      // alone cannot identify the declaration of a concatenated connection.
+      const inputPort = rule.source === "module-definition" && rule.direction === "input"
+        ? formalPorts?.get(pin.pin) : null;
+      const moduleInput = inputPort ? { cell, pin, inputPort, referencedModule } : null;
       for (const reference of pinEndpoints.get(pin)) {
         if (reference.unresolved) continue;
         const net = reference.name;
-        const pinDirection = pinDirections[pin.pinDisplayName || pin.pin] ||
-          inferPinDirection(pin.pin, cell.type);
-        if (["power", "internal"].includes(pinDirection.role)) continue;
-        if (pinDirection.direction === "output" || pinDirection.direction === "inout") {
+        if (rule.direction === "output" || rule.direction === "inout") {
           addDriver(net, {
             nodeId: node.id,
             pin: reference.pin,
             source: "cell"
           });
         }
-        if (pinDirection.direction !== "output") {
-          addLoad(net, {
-            nodeId: node.id,
-            pin: reference.pin,
-            source: "cell"
-          });
+        if (rule.direction !== "output") {
+          const load = { nodeId: node.id, pin: reference.pin, source: "cell" };
+          if (moduleInput) {
+            load.moduleInput = moduleInput;
+            load.span = reference.span;
+          }
+          addLoad(net, load);
         }
       }
     }
@@ -397,7 +401,7 @@ export function buildSchematicGraph(module, options = {}) {
       : null;
     const displayName = endpoint?.displayName || getNetDisplayName(module, net);
     const netDrivers = drivers.get(net) || [createImplicitDriver(
-      module, graph, addNode, net, overrides, makeNodeId, netKindByName, endpoint
+      module, graph, addNode, net, overrides, makeNodeId, netKindByName, endpoint, netLoads
     )];
     if (netDrivers.length > 1) {
       graph.diagnostics.push({
@@ -564,7 +568,30 @@ function normalizeGraphOverrides(overrides) {
   };
 }
 
-function createImplicitDriver(module, graph, addNode, net, overrides, makeNodeId, netKindByName, endpoint) {
+// A primary output and a child input are both loads. Report one stable
+// example only when the exact net has no driver, without inferring direction.
+function connectedModuleInput(loads) {
+  if (!loads.some(load => load.source === "port")) return null;
+  let first = null;
+  for (const load of loads) {
+    if (!load.moduleInput) continue;
+    const { cell, pin } = load.moduleInput;
+    const previous = first?.moduleInput;
+    if (!previous || cell.instance < previous.cell.instance ||
+        (cell.instance === previous.cell.instance && pin.pin < previous.pin.pin)) first = load;
+  }
+  if (!first) return null;
+  const { cell, pin, inputPort, referencedModule } = first.moduleInput;
+  const portSpan = inputPort.directionSpan || inputPort.span;
+  return {
+    span: first.span,
+    description: `${cell.instanceDisplayName || cell.instance}.${pin.pinDisplayName || pin.pin} is declared as an input in ${referencedModule.displayName || referencedModule.name}`,
+    moduleInput: { instance: cell.instance, pin: pin.pin, moduleName: referencedModule.name, direction: inputPort.direction,
+      ...(referencedModule.sourceFile && { fileName: referencedModule.sourceFile }), ...(portSpan && { portSpan }) }
+  };
+}
+
+function createImplicitDriver(module, graph, addNode, net, overrides, makeNodeId, netKindByName, endpoint, loads) {
   const constant = endpoint?.literal ?? isConstantNet(net, netKindByName);
   const displayName = endpoint?.displayName || getNetDisplayName(module, net);
   const kind = constant ? "constant" : "implicit";
@@ -580,14 +607,16 @@ function createImplicitDriver(module, graph, addNode, net, overrides, makeNodeId
   applyNodePropertyOverrides(node, overrides);
 
   if (!constant) {
+    const input = connectedModuleInput(loads);
     graph.diagnostics.push({
       severity: "warning",
       code: "net-unresolved-driver",
-      message: `Net ${displayName} has no explicit driver`,
+      message: `Net ${displayName} has no explicit driver${input ? ". " + input.description : ""}`,
+      ...(input && { moduleInput: input.moduleInput }),
       net,
       signal: endpoint?.rootName,
       bitIndex: endpoint?.bitIndex,
-      span: endpoint?.span
+      span: input?.span || endpoint?.span
     });
   }
 

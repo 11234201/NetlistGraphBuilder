@@ -58,6 +58,7 @@ parser -> netlist IR -> inference -> graph extraction -> layout -> render -> UI
 负责将结构化 Verilog（Structural Verilog）文本解析为原始语法结构信息。
 
 **核心职责**：
+- 分词前由 `verilog_conditionals.js` 按单个源文件内已定义的宏名选择条件分支。指令和未选中的文本只替换为空白，保留行列号。各文件的宏表独立，不展开宏值，不读取外部文件。
 - 剥离单行与块注释。
 - 规范化处理转义标识符（escaped identifier）。
 - 解析 `module`、`port`、线网声明（net declaration）、`assign` 连续赋值、单元实例化（cell instance）及位选择/拼接表达式。
