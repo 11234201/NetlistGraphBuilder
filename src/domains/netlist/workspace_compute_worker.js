@@ -4,6 +4,29 @@ import { compileNetlistSceneData } from "./netlist_scene.js";
 import { pathDistanceData } from "../../analysis/path_query.js";
 import { projectProviderTiming } from "./provider_timing_projection.js";
 
+// A cheap early stop, not a graph limit. A small number of branches can
+// carry a large amount of text, especially with shared bus/clock trunks.
+const INLINE_ID_CHARACTERS = 1024 * 1024;
+function workspaceReplyPlan({ fullGraph, scene }) {
+  if (!scene) return null;
+  const { links, values } = scene.spatialGeometry.base;
+  const transfer = links && values ? [links.buffer, values.buffer] : [];
+  let remaining = INLINE_ID_CHARACTERS;
+  for (const edge of fullGraph?.edges || []) {
+    remaining -= edge.id.length;
+    if (remaining <= 0) return { stream: true, transfer };
+  }
+  for (const wire of scene.wireItems) {
+    remaining -= wire.id.length + (wire.routeId?.length || 0);
+    if (remaining <= 0) return { stream: true, transfer };
+    for (const id of wire.logicalEdgeIds || []) {
+      remaining -= id.length;
+      if (remaining <= 0) return { stream: true, transfer };
+    }
+  }
+  return { stream: false, transfer };
+}
+
 // The app bootstrap supplies the same pipeline used by Node and the browser.
 // Each lane retains only its current document and a bounded derived cache.
 export function installWorkspaceComputeWorker(port, { build, buildSide, adjust, createCache }) {
@@ -53,5 +76,5 @@ export function installWorkspaceComputeWorker(port, { build, buildSide, adjust, 
     };
     return { ...result, distanceData, sourceGraph: transferable(result.sourceGraph),
       graph: transferable(result.graph), autoGraph: transferable(result.autoGraph) };
-  });
+  }, { replyPlan: workspaceReplyPlan });
 }
