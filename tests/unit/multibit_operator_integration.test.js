@@ -284,7 +284,9 @@ test("sample 06 retains reliable blackbox paths and reports only explicitly cons
   const original = source("06_unknown_operator");
   const allowed = graphFor(original);
   assert.equal(cell(allowed, "u_unknown").gateKind, "blackbox");
-  assert.ok(allowed.diagnostics.some(({ code }) => code === "operator-family-unknown"));
+  assert.ok(!allowed.diagnostics.some(({ code }) => code === "operator-family-unknown"));
+  const scoped = graphFor(original, { operatorProfiles: { namespaces: ["OP_"] } });
+  assert.ok(scoped.diagnostics.some(({ code }) => code === "operator-family-unknown"));
   assert.equal(cell(allowed, "u_mismatch").operatorInfo.interfaceStatus, "verified");
   const add = { id: "test.add.equal.v1", source: "user-profile", ports: [
     { name: "A", role: "data", direction: "input" }, { name: "B", role: "data", direction: "input" },

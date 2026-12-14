@@ -22,14 +22,14 @@ function classify(type, pins = selector, options = {}, width = 4) {
 
 test("generic gate cores preserve their original intervals and independent conflicts", () => {
   for (const [core, kind] of [["AND2", "and"], ["AOI21", "aoi"], ["DFF", "dff"], ["MUX2", "mux"]]) {
-    for (const prefix of ["", "xxx_", "LIB_", "RTL_", "P8197_"]) {
+    for (const prefix of ["", "xxx_", "LIB_", "RTL_", "P8197_", "OP_", "CORE_", "WORD_", "VENDOR_"]) {
       const type = prefix + core;
       const result = inferCellKind(type);
       assert.equal(result.kind, kind, type);
       assert.equal(type.slice(result.naming.start, result.naming.end), core, type);
     }
   }
-  for (const type of ["AND2_INV", "prefixAND2_INVtail", "NAND2NOR2", "ADFFR_PN_MUX2", "AND2AND3", "AND_MUX"]) {
+  for (const type of ["AND2_INV", "prefixAND2_INVtail", "NAND2NOR2", "ADFFR_PN_MUX2", "AND2AND3", "AND_MUX", "DFF_PMUX", "OP_ADD_MUX", "OP_SUB_MUX"]) {
     assert.equal(inferCellKind(type).naming.status, "ambiguous", type);
   }
 });
@@ -44,21 +44,20 @@ test("pin order and forced black boxes survive both graph projections", () => {
   assert.equal(forced.family, undefined);
 });
 
-// Characterize the split decisions before replacing the name and interface paths.
-test("pre-refactor differences between matching, operator validation and graph classification", () => {
-  for (const type of ["CORE_AND2", "WORD_AOI21", "VENDOR_DFF", "CORE_MUX2"]) {
-    assert.equal(inferCellKind(type).naming.status, "ambiguous", type);
+test("drive suffixes and indexed selectors follow the same candidate rules", () => {
+  for (const type of ["xxx_MUX2", "xxx_MUX_X1", "CORE_MUX2", "WORD_MUX2X1"]) {
+    assert.deepEqual(classify(type), classify("MUX"), type);
   }
-  for (const type of ["xxx_MUX2", "xxx_MUX_X1"]) {
-    assert.deepEqual(classify(type).codes, ["naming-interface-mismatch"], type);
+  assert.equal(classify("LIB_PMUX2X1", selector, {}, 1).family, "PMUX");
+  for (const type of ["DFF_PMUX", "OP_SUB_MUX", "OP_ADD_MUX"]) {
+    assert.deepEqual(classify(type).codes, ["naming-ambiguous"]);
   }
-  for (const type of ["DFF_PMUX", "LIB_PMUX2X1"]) {
-    assert.equal(classify(type, selector, {}, 1).family, "MUX", type);
-  }
+});
+
+test("identical bitwise interfaces reach validation for any wrapper", () => {
   for (const family of ["AND", "OR"]) {
     const result = classify("OP_" + family, binary);
     assert.deepEqual([result.kind, result.family, result.status], ["blackbox", family, "verified"]);
-    assert.equal(classify("xxx_" + family, binary).family, undefined);
+    assert.deepEqual(classify("xxx_" + family, binary), result);
   }
-  assert.equal(classify("OP_SUB_MUX").kind, "mux");
 });

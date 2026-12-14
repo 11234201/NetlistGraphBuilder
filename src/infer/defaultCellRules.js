@@ -1,12 +1,33 @@
+import { getYosysOperatorType } from "./yosys_operator_profiles.js";
+
 const OUTPUT_PINS = new Set(["Z", "ZN", "Y", "Q", "QN", "CO"]);
 const INVERTING_OUTPUT_GATES = new Set(["nand", "nor", "inv", "xnor", "aoi", "oai"]);
 const MUX_SELECT_PINS = /^(S|S\d+|SEL|SELECT)$/;
 export const isMuxSelectPinName = (name) => typeof name === "string" && MUX_SELECT_PINS.test(name.toUpperCase());
-export const hasMuxToken = (type) => /(?:^|_)(?:MUX$|PMUX\d*(?=_|$))/i.test(type);
-export const CELL_NAMING_VERSION = 6;
-// Longer functional cores own their whole interval (e.g. XNOR, not NOR/OR).
-// One bounded scan is shared by symbols, pin hints and dependency verification.
-const CORE_PATTERN = /LOGIC_NOT|(?:SDFF|ADFF|DFF)[RS]*(?:_[PN]{1,2})?|AOI\d*|OAI\d*|AO\d+|OA\d+|XNOR\d*|XNR\d*|XOR\d*|NAND\d*|NOR\d*|AND\d*|OR\d*|CKND\d*|ND\d+|NR\d+|CKINV\d*|INV\d*|NOT\d*|BUFF?\d*|(?:^|(?<=[_$]))PMUX\d*(?=_|$)|MUX\d*|MXI?\d+|EQ|(?:^|(?<=_))(?:ADDF|HADD|ADD|FA|HA)\d*(?=_?X|_|$)/g;
+export const CELL_NAMING_VERSION = 7;
+
+const binary = Object.freeze(["ADD", "SUB", "MUL", "DIV", "MOD", "POW", "AND", "OR", "XOR", "XNOR"]);
+const comparisons = Object.freeze(["LT", "LE", "GT", "GE", "EQ", "NE", "EQX", "NEX"]);
+const logical = Object.freeze(["LOGIC_AND", "LOGIC_OR"]);
+const unary = Object.freeze(["NEG", "POS", "NOT", "BUF", "LOGIC_NOT", "REDUCE_AND", "REDUCE_OR", "REDUCE_XOR", "REDUCE_XNOR", "REDUCE_NAND", "REDUCE_NOR", "REDUCE_BOOL"]);
+const shifts = Object.freeze(["SHL", "SHR", "SSHL", "SSHR"]);
+export const SUPPORTED_OPERATOR_FAMILIES = Object.freeze([
+  ...binary, ...comparisons, ...logical, ...unary, ...shifts,
+  "MUX", "SELECTOR", "PMUX", "TRIBUF", "SLICE", "FA", "HA", "ADDC", "TADD", "DFF", "LATCH"
+]);
+export const OPERATOR_GROUPS = Object.freeze({ binary, comparisons, logical, unary, shifts });
+const tokens = new Map(SUPPORTED_OPERATOR_FAMILIES.map(family => [family, family]));
+for (const token of ["DFFE", "DFFR", "DFFS", "DFFRS", "DFFSR", "DFFSRE", "ADFF", "ADFFE", "ADFFR", "ADFFS", "ADFFRS", "ADFFSR", "SDFF", "SDFFE", "SDFFCE", "SDFFR", "SDFFS", "SDFFRS", "ADFFR_PN", "ADFFR_PP", "ADFFR_NP", "ADFFR_NN"]) tokens.set(token, "DFF");
+for (const token of ["DLATCH", "ADLATCH"]) tokens.set(token, "LATCH");
+
+// The frozen projection predates the full operator vocabulary. In current
+// graphs a complete token takes precedence over embedded gate fragments.
+const LEGACY_CORE = /LOGIC_NOT|(?:SDFF|ADFF|DFF)[RS]*(?:_[PN]{1,2})?|AOI\d*|OAI\d*|AO\d+|OA\d+|XNOR\d*|XNR\d*|XOR\d*|NAND\d*|NOR\d*|AND\d*|OR\d*|CKND\d*|ND\d+|NR\d+|CKINV\d*|INV\d*|NOT\d*|BUFF?\d*|(?:^|(?<=[_$]))PMUX\d*(?=_|$)|MUX\d*|MXI?\d+|EQ|(?:^|(?<=_))(?:ADDF|HADD|ADD|FA|HA)\d*(?=_?X|_|$)/g;
+const gateCore = /LOGIC_NOT|(?:SDFF|ADFF|DFF)[RS]*(?:_[PN]{1,2}(?=_|$))?|AOI\d*|OAI\d*|AO\d+|OA\d+|XNOR\d*|XNR\d*|XOR\d*|NAND\d*|NOR\d*|AND\d*|OR\d*|CKND\d*|ND\d+|NR\d+|CKINV\d*|INV\d*|NOT\d*|BUFF?\d*|PMUX\d*|MUX\d*|MXI?\d+|EQ/;
+const operatorCore = [...tokens.keys(), "ADDF", "HADD"].sort((a, b) => b.length - a.length).join("|");
+const CORE_PATTERN = new RegExp(
+  "(?:^|(?<=_))(" + operatorCore + ")\\d*(?=_|X[1-9]\\d*(?:_|$)|$)|" + gateCore.source, "g");
+const operatorSuffix = /^(?:_?X[1-9]\d*|_GATE|_CELL)?$/;
 const FAMILY_KINDS = Object.freeze({ SDFF: "dff", ADFF: "dff", DFF: "dff", XNOR: "xnor", XNR: "xnor",
   XOR: "xor", NAND: "nand", NOR: "nor", AND: "and", OR: "or", CKND: "nand", ND: "nand", NR: "nor",
   CKINV: "inv", INV: "inv", NOT: "inv", BUF: "buf", BUFF: "buf", MUX: "mux", PMUX: "pmux", MX: "mux", MXI: "mux",
@@ -30,39 +51,45 @@ const ARITHMETIC_PIN_TEMPLATES = Object.freeze({
   ]
 });
 
-export function inferCellKind(cellType, context = null, { preserveLegacyKinds = false } = {}) {
+export function inferCellKind(cellType, context = null, { preserveLegacyKinds = false, namespace = "" } = {}) {
   const originalType = String(cellType || "");
   const base = { version: preserveLegacyKinds ? 2 : CELL_NAMING_VERSION, originalType, interface: "unverified", semanticConfidence: "unknown" };
   if (originalType.length > 4096) return namingResult({ ...base, status: "budget-exceeded" });
-  // Only fold ASCII gate letters: Unicode escape contents must not change
-  // length, otherwise the reported core offsets stop referring to the source.
+  // ASCII folding preserves offsets into canonical escaped identifiers.
   const type = originalType.replace(/[a-z]/g, (letter) => letter.toUpperCase());
-  const muxToken = !preserveLegacyKinds && (hasMuxToken(type) || originalType === "$mux" || originalType === "$pmux");
+  const rtlil = !preserveLegacyKinds && originalType.startsWith("$");
+  const standard = rtlil && getYosysOperatorType(originalType);
+  if (rtlil && !standard && !/^\$_[A-Z0-9_]+_$/.test(originalType)) return namingResult({ ...base, status: "unknown" });
+  const offset = standard ? 1 : namespace.length;
   const matches = [];
-  for (const match of type.matchAll(CORE_PATTERN)) {
+  for (const match of type.slice(offset).matchAll(preserveLegacyKinds ? LEGACY_CORE : CORE_PATTERN)) {
     const legacyOffset = preserveLegacyKinds && match[0].startsWith("PMUX") ? 1 : 0;
-    const core = match[0].slice(legacyOffset), start = match.index + legacyOffset, end = start + core.length;
-    // An explicit selector suffix outranks incidental substrings in a prefix
-    // (WORD_MUX), but two independent gate tokens (AND_MUX) still conflict.
-    if (muxToken && end < type.length && ((start && type[start - 1] !== "_") || type[end] !== "_")) continue;
-    const family = /^(SDFF|ADFF|DFF)/.exec(core)?.[1] || core.replace(/\d+$/, "");
+    const core = match[0].slice(legacyOffset), start = offset + match.index + legacyOffset, end = start + core.length;
+    const token = match[1] || core.replace(/\d+$/, "");
+    const family = /^(SDFF|ADFF|DFF)/.exec(token)?.[1] || token;
     if (preserveLegacyKinds && ["AO", "OA"].includes(family)) continue;
     if (matches.length === 32) return namingResult({ ...base, status: "budget-exceeded" });
-    matches.push({ core, family, start, end,
-      candidateKind: preserveLegacyKinds && EXTENDED_FAMILIES.has(family) ? "blackbox" : FAMILY_KINDS[family] || "blackbox" });
+    const terminal = operatorSuffix.test(type.slice(end));
+    const complete = !preserveLegacyKinds && (start === offset || type[start - 1] === "_") &&
+      (type[end] === "_" || terminal);
+    const operatorFamily = complete && (namespace || terminal) ? tokens.get(token) : null;
+    const candidateKind = preserveLegacyKinds && EXTENDED_FAMILIES.has(family) ? "blackbox"
+      : FAMILY_KINDS[family] || (operatorFamily ? "operator" : "blackbox");
+    matches.push({ core, family, start, end, candidateKind, complete, ...(operatorFamily ? { operatorFamily } : {}) });
   }
   if (!matches.length) return namingResult({ ...base, status: "unknown" });
-  const first = matches[0];
-  if (matches.some((match) => match.core !== first.core)) {
-    return namingResult({ ...base, status: "ambiguous", candidates: matches });
+  const candidates = matches.some(match => match.complete) ? matches.filter(match => match.complete) : matches;
+  const first = candidates[0];
+  if (candidates.some(match => match.core !== first.core)) {
+    return namingResult({ ...base, status: "ambiguous", candidates });
   }
   const suffix = type.slice(first.end);
   const indexedFamily = ["AND", "OR", "AOI", "OAI", "AO", "OA"].includes(first.family);
-  const convention = originalType === type && matches.length === 1 && first.start === 0 && (indexedFamily
+  const convention = originalType === type && candidates.length === 1 && first.start === 0 && (indexedFamily
     ? /^_X[1-9]\d*$/.test(suffix) : /^(?:_?X[1-9]\d*)?$/.test(suffix));
   const naming = { ...base, ...first, status: "candidate", convention, semanticConfidence: "heuristic" };
   if (context) {
-    const muxInterface = (muxToken || first.family === "PMUX") && context.getPinWidth
+    const muxInterface = ["MUX", "PMUX"].includes(first.operatorFamily) && context.getPinWidth
       ? verifyVectorMux(naming, context) : undefined;
     naming.interface = (muxInterface === undefined ? verifyInterface(naming, context) : Boolean(muxInterface))
       ? "compatible" : "incompatible";
@@ -238,7 +265,7 @@ function verifyInterface(naming, { pins = [], pinDirections = {}, netRanges = nu
   // Legacy and general operator descriptions assert no scalar Boolean
   // operation or dependency for these interfaces.
   if (naming.candidateKind === "blackbox" && !COMPOUND_INPUTS[naming.core]) return true;
-  if (["adder", "eq", "logic_not"].includes(naming.candidateKind)) return true;
+  if (["adder", "eq", "logic_not", "operator"].includes(naming.candidateKind)) return true;
   if (naming.candidateKind === "pmux") {
     const layout = matchMuxPorts("PMUX", pins.map(pin => ({ name: pin.pin })));
     return Boolean(layout) && pins.every(pin => pinDirections[pin.pinDisplayName || pin.pin]?.direction ===

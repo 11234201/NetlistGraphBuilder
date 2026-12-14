@@ -106,6 +106,9 @@ await runBrowserTest(async ({ browser, url }) => {
   await family(canvas, "ADD").waitFor();
   await canvas.locator('[data-node-id="cell:u_unknown"]').waitFor();
   assert.equal(await canvas.locator('[data-node-id="cell:u_unknown"]').getAttribute("data-operator-family"), null);
+  await page.locator("#cellConfigInput").setInputFiles(file("operator-namespace.json", JSON.stringify({
+    kind: "netlist-cell-config", version: 1, cells: {}, operatorProfiles: { namespaces: ["OP_"] }
+  })));
   if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
   const warning = page.locator("#processLogList li").filter({ hasText: /cell definition\(s\) could not be verified/ }).last();
   await warning.locator("summary").click();

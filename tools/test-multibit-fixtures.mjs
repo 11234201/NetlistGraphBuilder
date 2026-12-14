@@ -111,7 +111,7 @@ async function verifyFixture(root, fixture, mode, providerId) {
       const strictProvider = { id: provider.id, label: provider.label, measurementContract: provider.measurementContract,
         layoutMeasured: (measured, options) => provider.layoutMeasured(measured, { ...options, strictRouting: true }) };
       const cellConfig = { kind: "netlist-cell-config", version: 1, cells: {},
-        ...(profile === "equal-width" ? { operatorProfiles: { definitions: { OP_ADD: equalAdder } } }
+        ...(profile === "equal-width" ? { operatorProfiles: { namespaces: ["OP_"], definitions: { OP_ADD: equalAdder } } }
           : profile === "logical-constants" ? { operatorProfiles: { logicalConstants: true } } : {}) };
       const workspace = await buildModuleWorkspace({ module, moduleLibrary: design.modules, layoutProvider: strictProvider,
         cellConfig, viewMode: "whole", presentationPolicy: { gateSymbolMode: "conventional", connectionMode: mode }, useFanoutHubs: false });
@@ -178,7 +178,7 @@ function verifySemantics(id, module, graph, profile, makeResolver, makeIndex) {
     assert.ok(!graph.nodes.some(node => node.kind === "implicit" && node.label === "LOGICAL_0"));
   } else if (id === "06") {
     assert.equal(cell("u_unknown")?.gateKind, "blackbox");
-    assert.ok(graph.diagnostics.some(item => item.code === "operator-family-unknown"));
+    assert.equal(graph.diagnostics.some(item => item.code === "operator-family-unknown"), profile === "equal-width");
     const info = cell("u_mismatch")?.operatorInfo;
     facts.addStatus = info?.interfaceStatus; facts.actualFormalWidths = info?.ports.map(port => [port.actualWidth, port.formalWidth]);
     assert.equal(facts.addStatus, profile === "equal-width" ? "mismatch" : "verified");

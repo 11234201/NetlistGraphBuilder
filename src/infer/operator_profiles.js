@@ -1,25 +1,14 @@
-import { hasMuxToken, inferCellKind, matchMuxPorts } from "./defaultCellRules.js";
+import { inferCellKind, matchMuxPorts, OPERATOR_GROUPS, SUPPORTED_OPERATOR_FAMILIES } from "./defaultCellRules.js";
 import { getYosysOperatorType, validateYosysOperator } from "./yosys_operator_profiles.js";
 
 // A pure interface classifier. Callers resolve declarations, expressions and
 // existing library/config semantics before using this optional naming profile.
-export const OPERATOR_PROFILE_VERSION = 5;
+export const OPERATOR_PROFILE_VERSION = 6;
 export const OPERATOR_PROFILE_LIMITS = Object.freeze({ typeLength: 4096, pins: 256, aliases: 256, diagnostics: 32 });
 
-const binary = ["ADD", "SUB", "MUL", "DIV", "MOD", "POW", "AND", "OR", "XOR", "XNOR"];
-const comparisons = ["LT", "LE", "GT", "GE", "EQ", "NE", "EQX", "NEX"];
-const logical = ["LOGIC_AND", "LOGIC_OR"];
-const unary = ["NEG", "POS", "NOT", "BUF", "LOGIC_NOT", "REDUCE_AND", "REDUCE_OR", "REDUCE_XOR", "REDUCE_XNOR", "REDUCE_NAND", "REDUCE_NOR", "REDUCE_BOOL"];
-const shifts = ["SHL", "SHR", "SSHL", "SSHR"];
-export const SUPPORTED_OPERATOR_FAMILIES = Object.freeze([
-  ...binary, ...comparisons, ...logical, ...unary, ...shifts,
-  "MUX", "SELECTOR", "PMUX", "TRIBUF", "SLICE", "FA", "HA", "ADDC", "TADD", "DFF", "LATCH"
-]);
+export { SUPPORTED_OPERATOR_FAMILIES };
+const { binary, comparisons, logical, unary, shifts } = OPERATOR_GROUPS;
 const families = new Set(SUPPORTED_OPERATOR_FAMILIES);
-const tokens = new Map(SUPPORTED_OPERATOR_FAMILIES.map(family => [family, family]));
-for (const token of ["DFFE", "DFFR", "DFFS", "DFFRS", "DFFSR", "DFFSRE", "ADFF", "ADFFE", "ADFFR", "ADFFS", "ADFFRS", "ADFFSR", "SDFF", "SDFFE", "SDFFCE", "SDFFR", "SDFFS", "SDFFRS", "ADFFR_PN", "ADFFR_PP", "ADFFR_NP", "ADFFR_NN"]) tokens.set(token, "DFF");
-for (const token of ["DLATCH", "ADLATCH"]) tokens.set(token, "LATCH");
-const tokenPattern = new RegExp("(?:^|_)(" + [...tokens.keys()].sort((a, b) => b.length - a.length || compareText(a, b)).join("|") + ")(\\d*)(?=_|$)", "g");
 const protectedSources = new Set(["module-definition", "user-config", "library", "builtin"]);
 const symbols = Object.freeze({ ADD: "+", SUB: "−", MUL: "×", DIV: "/", MOD: "%", POW: "**", NEG: "−", POS: "+",
   AND: "&", OR: "|", XOR: "^", XNOR: "~^", NOT: "~", LOGIC_AND: "&&", LOGIC_OR: "||", LOGIC_NOT: "!",
@@ -48,6 +37,16 @@ knownGtechTypes.set("GTECH_MUX2", { id: "synopsys.GTECH_MUX2.v1", family: "MUX",
   ports: [operatorPort("A", "data"), operatorPort("B", "data"), operatorPort("S", "select"), operatorPort("Z", "result", "output")],
   checks: [{ kind: "constant", pin: "Z", width: 1 }],
   properties: { selectEncoding: { value: "binary", source: "synopsys-gtech-interface" } } });
+
+export function operatorNamespace(type, namespaces) {
+  let prefix = "";
+  if (Array.isArray(namespaces) && namespaces.length <= OPERATOR_PROFILE_LIMITS.aliases) {
+    for (const value of namespaces) {
+      if (validTypeName(value) && value.length > prefix.length && type.startsWith(value)) prefix = value;
+    }
+  }
+  return prefix;
+}
 
 export function getExactOperatorType(cellType, options) {
   const definitions = options?.definitions;
@@ -105,7 +104,7 @@ function validTypeName(value) { return typeof value === "string" && value.length
  * performed. A formal width takes precedence when checking an interface, but
  * is never manufactured from the actual connection width.
  *
- * options.namespaces: exact literal prefixes (default ["OP_"]). aliases are
+ * options.namespaces: optional exact literal prefixes. aliases are
  * exact {type, family, profile?} entries, not regular expressions. An explicit
  * profile has {id, source, family?, provenance?:"gtech"|"premapped", ports:[{name,role,direction,optional?}],
  * checks?:[{kind:"equal",pins}|{kind:"constant",pin,width}|
@@ -113,7 +112,7 @@ function validTypeName(value) { return typeof value === "string" && value.length
  * Properties are {value,source} evidence records, never inferred from suffixes
  * or from the signedness of the caller's connected signals.
  */
-export function resolveOperatorProfile(input, options = {}) {
+export function resolveOperatorProfile(input, options = {}, candidate = null) {
   const originalType = typeof (input?.cellType ?? input?.type) === "string" ? input.cellType ?? input.type : "";
   if (protectedSources.has(input?.semanticSource)) return { applicable: false, reason: "authoritative-semantics", originalType, diagnostics: [] };
   const diagnostics = [];
@@ -129,23 +128,20 @@ export function resolveOperatorProfile(input, options = {}) {
   const widthMismatch = (reason, pin = null, detail = {}) => { state.widthConflict = true; mismatch(reason, pin, detail); };
 
   const aliases = options.aliases ?? [];
-  const namespaces = options.namespaces ?? ["OP_"];
+  const namespaces = options.namespaces ?? [];
   if (!Array.isArray(aliases) || aliases.length > OPERATOR_PROFILE_LIMITS.aliases || !Array.isArray(namespaces) ||
       namespaces.length > OPERATOR_PROFILE_LIMITS.aliases || namespaces.some(prefix => typeof prefix !== "string" || !prefix || prefix.length > OPERATOR_PROFILE_LIMITS.typeLength)) {
     report("operator-profile-invalid", "invalid-matching-configuration");
     return { applicable: false, reason: "configuration", originalType, diagnostics };
   }
   const exactType = getExactOperatorType(originalType, options);
-  const prefix = namespaces.filter(value => originalType.startsWith(value)).sort((a, b) => b.length - a.length || compareText(a, b))[0];
-  const selector = !exactType && !prefix && hasMuxToken(originalType)
-    ? inferCellKind(originalType).naming : null;
-  if (!exactType && !prefix && selector?.status !== "candidate") {
-    return { applicable: false, reason: "outside-operator-namespace", originalType, diagnostics: [] };
-  }
   if (originalType.length > OPERATOR_PROFILE_LIMITS.typeLength) {
     report("operator-profile-budget", "cell-type-length");
     return unresolved(originalType, null, [], diagnostics, "budget");
   }
+  const prefix = operatorNamespace(originalType, namespaces);
+  const naming = candidate ?? inferCellKind(originalType, null, { namespace: prefix }).naming;
+  const eligible = options.namespaces === undefined || prefix || ["MUX", "PMUX"].includes(naming.operatorFamily);
   let family = null, match = null;
   const explicitProfile = options.profile ?? exactType?.profile;
   if (exactType?.ambiguous || exactType?.family) {
@@ -154,19 +150,17 @@ export function resolveOperatorProfile(input, options = {}) {
       family = exactType.family;
       match = { source: exactType.source, token: originalType, start: 0, end: originalType.length };
     }
-  } else if (selector) {
-    family = selector.family;
-    match = { source: "naming", token: originalType.slice(selector.start, selector.end), start: selector.start, end: selector.end };
-  } else if (prefix) {
-    const body = originalType.slice(prefix.length).replace(/[a-z]/g, letter => letter.toUpperCase());
-    const candidates = [...body.matchAll(tokenPattern)];
-    if (candidates.length === 1) {
-      family = tokens.get(candidates[0][1]);
-      const start = prefix.length + candidates[0].index + (candidates[0][0].startsWith("_") ? 1 : 0);
-      match = { source: "namespace", namespace: prefix, token: originalType.slice(start, start + candidates[0][1].length + candidates[0][2].length), start,
-        end: start + candidates[0][1].length + candidates[0][2].length };
-    } else report(candidates.length ? "operator-family-ambiguous" : "operator-family-unknown", candidates.length ? "multiple-family-tokens" : "unknown-operator-family");
-  } else report("operator-family-unknown", "profile-family-required");
+  } else if (eligible && naming.operatorFamily) {
+    family = naming.operatorFamily;
+    match = { source: prefix ? "namespace" : "naming", ...(prefix ? { namespace: prefix } : {}),
+      token: originalType.slice(naming.start, naming.end), start: naming.start, end: naming.end };
+  } else if (eligible && naming.status === "ambiguous") {
+    report("operator-family-ambiguous", "multiple-family-tokens");
+  } else if (prefix || exactType) {
+    report("operator-family-unknown", exactType ? "profile-family-required" : "unknown-operator-family");
+  } else {
+    return { applicable: false, reason: "outside-operator-namespace", originalType, diagnostics: [] };
+  }
   if (!Array.isArray(input?.pins) || input.pins.length > OPERATOR_PROFILE_LIMITS.pins) {
     report("operator-profile-budget", Array.isArray(input?.pins) ? "pin-count" : "invalid-pins");
     return unresolved(originalType, family, [], diagnostics, "budget");

@@ -41,7 +41,7 @@ test("comparison, logical and reduction results use their own one-bit contracts"
   }
   assert.equal(resolve("EQX", { A: 1, B: 1, Y: 1 }).symbol, "===");
   assert.equal(resolve("NEX", { A: 1, B: 1, Y: 1 }).symbol, "!==");
-  assert.equal(resolve("REDUCE_MEDIAN", { A: 8, Y: 1 }).family, null);
+  assert.equal(resolve("REDUCE_MEDIAN", { A: 8, Y: 1 }).applicable, false);
 });
 
 test("unary and shift operators keep data and shift/count roles distinct", () => {
@@ -202,12 +202,25 @@ test("vector sequential data roles are separate from clock/enable/reset evidence
 });
 
 test("literal namespace matching and exact aliases do not claim existing library or module semantics", () => {
-  assert.equal(resolveOperatorProfile({ cellType: "LIB_ADD_X1", pins: makePins({ A: 8, B: 8, Y: 8 }) }).applicable, false);
+  for (const family of SUPPORTED_OPERATOR_FAMILIES) {
+    for (const prefix of ["", "OP_", "LIB_", "WORD_", "VENDOR_", "P98317_"]) {
+      const type = prefix + family + "_X1";
+      const result = resolveOperatorProfile({ cellType: type, pins: makePins({ A: 8, B: 8, Y: 8 }) });
+      assert.equal(result.family, family, type);
+      assert.equal(type.slice(result.match.start, result.match.end), family, type);
+    }
+  }
+  assert.equal(resolveOperatorProfile({ cellType: "LIB_ADD_X1", pins: [] }, { namespaces: [] }).applicable, false);
   const unit = resolveOperatorProfile({ cellType: "UNIT_LOGIC_AND_CELL", pins: makePins({ A: 8, B: 3, Y: 1 }) }, { namespaces: ["UNIT_"] });
   assert.equal(unit.family, "LOGIC_AND");
   assert.equal(unit.originalType.slice(unit.match.start, unit.match.end), "LOGIC_AND");
   assert.equal(resolveOperatorProfile({ cellType: "RXabc_ADD", pins: [] }, { namespaces: ["RX.*_"] }).applicable, false);
-  assert.equal(resolveOperatorProfile({ cellType: "LIB_" + "x".repeat(OPERATOR_PROFILE_LIMITS.typeLength), pins: [] }).applicable, false);
+  assert.ok(has(resolveOperatorProfile({ cellType: "LIB_" + "x".repeat(OPERATOR_PROFILE_LIMITS.typeLength), pins: [] }), "operator-profile-budget"));
+  for (const namespaces of [["FOO_", "FOO_AND_"], ["FOO_AND_", "FOO_"]]) {
+    const scoped = resolveOperatorProfile({ cellType: "FOO_AND_SUB", pins: makePins({ A: 8, B: 8, Y: 8 }) }, { namespaces });
+    assert.equal(scoped.match.namespace, "FOO_AND_");
+    assert.equal(scoped.family, "SUB");
+  }
   const alias = resolveOperatorProfile({ cellType: "custom-adder", pins: makePins({ A: 8, B: 4, Y: 9 }) }, { aliases: [{ type: "custom-adder", family: "ADD" }], namespaces: [] });
   assert.equal(alias.interfaceStatus, "verified");
   assert.equal(alias.match.source, "type-alias");
@@ -215,11 +228,12 @@ test("literal namespace matching and exact aliases do not claim existing library
     assert.equal(resolve("ADD", {}, { semanticSource }).applicable, false);
   }
   assert.equal(resolve("ADD_MUX", { A: 8, B: 8, Y: 8 }).family, null);
-  assert.ok(has(resolve("BRAND", { A: 8, B: 8, Y: 8 }), "operator-family-unknown"));
+  assert.ok(has(resolve("BRAND", { A: 8, B: 8, Y: 8 }, {}, { namespaces: ["OP_"] }), "operator-family-unknown"));
 });
 
 test("unknown and malformed interfaces retain source names, original directions and structured reasons", () => {
-  const result = resolve("XYZ", { A: 8, B: 8, Y: 8 });
+  assert.equal(resolve("XYZ", {}, {}).applicable, false);
+  const result = resolve("XYZ", { A: 8, B: 8, Y: 8 }, {}, { namespaces: ["OP_"] });
   assert.equal(result.cellClass, "blackbox");
   assert.equal(result.ports.length, 3);
   assert.ok(has(result, "operator-family-unknown"));
@@ -274,6 +288,6 @@ test("configuration failures and malicious property extras do not escape the pro
   const slice = resolve("SLICE", { A: 16, Y: 4 }, { properties: { slice: evidence({ offset: 4, origin: "lsb", ignored() { assert.fail("must not execute"); } }) } });
   assert.deepEqual(slice.properties.slice.value, { offset: 4, origin: "lsb" });
   assert.doesNotThrow(() => structuredClone(slice));
-  const unknown = resolve("UNKNOWN", { A: -1 });
+  const unknown = resolve("UNKNOWN", { A: -1 }, {}, { namespaces: ["OP_"] });
   assert.equal(unknown.widthStatus, "conflict");
 });

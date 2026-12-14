@@ -1,5 +1,4 @@
 import { getExactOperatorType, OPERATOR_PROFILE_LIMITS, resolveOperatorProfile } from "../infer/operator_profiles.js";
-import { hasMuxToken } from "../infer/defaultCellRules.js";
 
 const authoritativeSources = new Set(["module-definition", "user-config", "library", "builtin"]);
 
@@ -7,22 +6,22 @@ export function resolveGraphOperator(cell, cellKind, directions, resolver, profi
   if (authoritativeSources.has(cellKind.source)) {
     return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
   }
-  const selector = (cellKind.naming?.family === "MUX" || cellKind.naming?.family === "PMUX") && hasMuxToken(cell.type);
-  if (!selector && !cell.type.startsWith("OP_") && !profiles?.namespaces && !getExactOperatorType(cell.type, profiles)) {
+  const naming = cellKind.naming;
+  if (!naming?.operatorFamily && !profiles?.namespaces && !getExactOperatorType(cell.type, profiles)) {
     return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
   }
   const properties = Object.hasOwn(profiles?.properties || {}, cell.type) ? profiles.properties[cell.type] : undefined;
   const pins = describeOperatorPins(cell, cellKind, directions, resolver);
   const parameters = getExactOperatorType(cell.type, profiles)?.source === "known-yosys-type"
     ? readParameterFacts(cell, resolver) : undefined;
-  const result = resolveOperatorProfile({ cellType: cell.type, instance: cell.instance, span: cell.span, pins, properties, parameters }, profiles);
+  const result = resolveOperatorProfile({ cellType: cell.type, instance: cell.instance, span: cell.span, pins, properties, parameters }, profiles, profiles?.namespaces ? null : naming);
   if (!result.applicable && !result.diagnostics?.length) {
     return cellKind.kind === "mux" ? resolveGateMux(cell, cellKind, directions, resolver) : null;
   }
   if (!result.applicable) return { ...result, origin: "instance", provenance: "candidate", semanticSource: cellKind.source };
   if (!result.recognized && cellKind.kind !== "blackbox") return null;
   if (result.ports?.length && result.ports.every(({ actualWidth }) => actualWidth === 1) &&
-    ["and", "or", "xor", "xnor", "buf", "not"].includes(cellKind.kind) && !getExactOperatorType(cell.type, profiles)?.profile) return null;
+    ["and", "or", "xor", "xnor", "buf", "inv", "dff", "fa", "ha"].includes(cellKind.kind) && !getExactOperatorType(cell.type, profiles)?.profile) return null;
   return { ...result, origin: "instance", semanticSource: cellKind.source };
 }
 

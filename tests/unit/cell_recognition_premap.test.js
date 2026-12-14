@@ -56,6 +56,7 @@ test("RTLIL near matches, incomplete parameters and open inputs cannot establish
   for (const type of ["$PMUX", "$pmux_extra"]) {
     const node = pmux(netlist.replace("$pmux", type));
     assert.equal(node.ref.type, type);
+    assert.equal(node.gateKind, "blackbox", type);
     assert.equal(node.operatorInfo, undefined, type);
   }
   for (const [change, status, reason] of [
