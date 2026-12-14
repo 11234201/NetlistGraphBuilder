@@ -6,7 +6,7 @@ import { resolveOrderConstraints } from './order_constraints.js';
 import {cohereBandIds,cohereLayoutUnits} from './group_sweep.js';
 import { applyOrderChains, orderChainsByLayer, orderChainsAreMonotonic } from './order_chains.js';
 import { compareJson } from './json_stream.js';
-import { isProperSnapshot } from './proper_graph.js';
+import { isPrivateExpansion, isProperSnapshot } from './proper_graph.js';
 
 const ordered = new WeakSet();
 export function isOrderSnapshot(graph) {
@@ -135,10 +135,13 @@ export function orderLayers(input, { signal, observe = true, orderingDigest, gro
   if (!orderChainsAreMonotonic({...input, layers:best.map((nodeIds, index) => ({index,nodeIds}))}, chainsByLayer)) {
     throw new PhaseError('p3', 'unsatisfied-order-chain');
   }
+  // The merge replaces phaseData. Only emit a second copy of every port ID
+  // when a consumer can inspect it, without changing node or port order.
+  const evidence = observe !== false || !isPrivateExpansion(input);
   const result = { ...input, phase: 'p3', nodes: nodes.map((node, slot) => ({ ...node, order: positions[slot] })),
     layers: best.map((nodeIds, index) => ({ index, nodeIds })), phaseData: { crossings: bestScore, events,
       perturbationKey: `${orderingDigest ?? input.inputDigest}:${input.options.randomSeed}`,
-      portOrders: input.nodes.map((node) => ({ nodeId: node.id, portIds: node.ports.map((port) => port.id) })) } };
+      ...(evidence && { portOrders: input.nodes.map(node => ({ nodeId: node.id, portIds: node.ports.map(port => port.id) })) }) } };
   validateProperGraph(result);
   freezeRecord(result);
   if (isProperSnapshot(input)) ordered.add(result);

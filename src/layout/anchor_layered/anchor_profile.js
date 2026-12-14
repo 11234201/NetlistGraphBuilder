@@ -2,6 +2,7 @@ import {PhaseError,freezeRecord,compareIds} from './protocol.js';
 import {jsonDigest} from './json_digest.js';
 import {structuralOrderingKey} from './structural_ordering_key.js';
 import {orderLayers,isOrderSnapshot} from './p3_ordering.js';
+import {isPrivateExpansion} from './proper_graph.js';
 import {createGroupSweepContext} from './group_sweep.js';
 import {selectOrderGroupCandidate} from './order_group_candidates.js';
 import {ORDER_GROUP_POLICY} from './order_group_contract.js';
@@ -37,8 +38,12 @@ export function isAnchorOrderSnapshot(graph) {
 
 export function orderAnchorLayers(input, options, profile) {
   const phaseOptions = {...options,orderingDigest:input.orderingDigest};
-  const baseline = orderLayers(input,phaseOptions), members = new Set(input.nodes.map(node=>node.id));
-  const groups = profile.groups.filter(entry=>members.has(entry.nodeId));
+  const baseline = orderLayers(input,phaseOptions);
+  // Empty groups need no lookup. Retain the original eager reads for
+  // replayable inputs, including observable accessors and custom filters.
+  const membership = () => new Set(input.nodes.map(node => node.id));
+  let members = isPrivateExpansion(input) && phaseOptions.observe === false ? null : membership();
+  const groups = profile.groups.filter(entry => (members ??= membership()).has(entry.nodeId));
   if (!groups.length) return baseline;
   const groupContext = createGroupSweepContext(input,groups);
   const sweep = orderLayers(input,{...phaseOptions,groupContext,layoutUnits:true});

@@ -4,8 +4,15 @@ import { validateProperGraph } from './validate_proper.js';
 import { IdMap } from './id_map.js';
 
 const snapshots = new WeakSet();
+const privateExpansions = new WeakSet();
 export function isProperSnapshot(graph) {
   return snapshots.has(graph);
+}
+
+// Only the unobserved layout pipeline consumes these snapshots. A public
+// expansion still produces all evidence, even when called with observe:false.
+export function isPrivateExpansion(graph) {
+  return privateExpansions.has(graph);
 }
 
 // Prove the data inherited from before expansion. A shallow freeze or a
@@ -122,6 +129,9 @@ export function buildProperGraph(input, { signal, invertedPorts = true } = {}, p
   validateProperGraph(result);
   freezeRecord(result);
   const { nodes: points, edges: segments, logicalEdges: originals, layers: ranks, chains: paths, ...metadata } = result;
-  if (fixed && immutable(Object.freeze(metadata))) snapshots.add(result);
+  if (fixed && immutable(Object.freeze(metadata))) {
+    snapshots.add(result);
+    if (share) privateExpansions.add(result);
+  }
   return result;
 }

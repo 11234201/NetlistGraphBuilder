@@ -8,7 +8,11 @@ const staticEdge=(edge)=>Object.isFrozen(edge)&&['id','sourcePortId','targetPort
   .every((key)=>Object.hasOwn(Object.getOwnPropertyDescriptor(edge,key)??{},'value'));
 
 class Fenwick {
-  constructor(size) { this.tree = new Float64Array(size + 2); this.counts = new Float64Array(size + 1); this.size = 0; }
+  constructor(size, storage) {
+    this.tree = storage ? storage.tree.subarray(0, size + 2) : new Float64Array(size + 2);
+    this.counts = storage ? storage.counts.subarray(0, size + 1) : new Float64Array(size + 1);
+    this.size = 0;
+  }
   reset() { this.tree.fill(0); this.counts.fill(0); this.size = 0; }
   add(position, count) {
     this.counts[position] += count; this.size += count;
@@ -179,11 +183,23 @@ export function indexedSweepCounter(graph, index) {
   const { left, right, leftSizes, rightSizes, local, activeLayers } = indexedGroups(graph, index);
   const seen = new Uint32Array(leftSizes.length), ranks = new Uint32Array(leftSizes.length);
   const positions = activeLayers.size ? new Uint32Array(owner.length) : null;
-  const trees = graph.layers.map(layer => {
+  // Boundaries and in-layer sides run serially and reset before each use.
+  // Limit both updates and clearing to the original layer's prefix. The
+  // next wider view clears its own tail before it can read a stale value.
+  let largest = 0;
+  const capacities = graph.layers.map(layer => {
     let count = 0;
     for (const id of layer.nodeIds) count += nodes[index.byId.get(id)].ports.length;
-    return new Fenwick(count);
+    if (count > largest) largest = count;
+    return count;
   });
+  const storage = capacities.length ? new Fenwick(largest) : null;
+  // The mapped result can inherit a caller's Array species. Do not invoke
+  // that species constructor a second time for private workspace views.
+  const trees = new Array(capacities.length);
+  for (let i = 0; i < trees.length; i++) {
+    if (i in capacities) trees[i] = new Fenwick(capacities[i], storage);
+  }
   function scan(ids, groups, sizes, reverse, tree) {
     let open = 0, score = 0, rank = 0;
     for (const id of ids) {
