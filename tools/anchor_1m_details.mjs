@@ -295,7 +295,8 @@ export function instrumentDetails(path, source, { timeline = false } = {}) {
           tightDfsCount: 0, tightDfsMs: 0, finalDfsMs: 0, tightShiftMs: 0, tightWrites: 0,
           seedReads: 0, growthVisits: 0, tightBoundaryPeak: 0, tightSlotsPeak: 0,
           tightOut: 0, tightIn: 0, growthMs: 0, selectMs: 0,
-          leavingScans: 0, enteringScans: 0, equivalentScans: 0, adjacencyVisits: 0, extraHeadChecks: 0,
+          leavingScans: 0, leavingReads: 0, leavingRechecks: 0, leavingWords: 0, leavingBytes: 0,
+          enteringScans: 0, equivalentScans: 0, adjacencyVisits: 0, extraHeadChecks: 0,
           adjacencySearches: 0, sequentialSearches: 0, adjacencyMs: 0, sequentialMs: 0,
           indexBuilds: 0, indexBytes: 0, indexReads: 0, indexMs: 0,
           rankWrites: 0, pivotEvidenceMs: 0,
@@ -396,8 +397,41 @@ export function instrumentDetails(path, source, { timeline = false } = {}) {
       before("let leaving;", `
         __details.rankProgress(__rank, "pivot", pivotCount, tree.size, __trace);
         __start = performance.now();`);
-      before("if (state.cutValue(edge) < NEGATIVE_CUT_TOLERANCE)", "__rank.leavingScans++;");
-      before("if (!leaving) break;", "__rank.leavingMs += performance.now() - __start;");
+      // leavingScans retains the original live Map prefix length. Count
+      // physical cut reads separately, including the final post-budget query.
+      before("if (state.cutValue(edge) < NEGATIVE_CUT_TOLERANCE)", "__rank.leavingScans++; __rank.leavingReads++;");
+      replace("function createLeavingSearch(tree, edges, iterationLimit)",
+        "function createLeavingSearch(tree, edges, iterationLimit, __rank)");
+      replace("rechecks = createLeavingSearch(tree, edges, iterationLimit);",
+        "rechecks = createLeavingSearch(tree, edges, iterationLimit, __rank);");
+      after("let used = 0, first = dirty.length;", `
+        __rank.leavingBytes = position.byteLength + ordinal.byteLength + dirty.byteLength;
+        const __live = new Uint8Array(dirty.length);
+        let __prefix = 0;`);
+      before("const bits = dirty[first];", "__rank.leavingWords++;");
+      before("if (cutValue(changed) < NEGATIVE_CUT_TOLERANCE)", "__rank.leavingReads++; __rank.leavingRechecks++;");
+      before("position[changed.id] = 0;", `
+        for (let word = 0; word < first; word++) __rank.leavingScans += __live[word];
+        for (let i = first * 32; i <= slot; i++) {
+          if (position[ordinal[i]] === i + 1) __rank.leavingScans++;
+        }
+        __live[first]--;
+        __prefix--;`);
+      after("const item = cursor.next();", "if (item.done) __rank.leavingScans += __prefix;");
+      before("if (cutValue(unseen) < NEGATIVE_CUT_TOLERANCE) return unseen;", "__rank.leavingReads++;");
+      replace("if (cutValue(unseen) < NEGATIVE_CUT_TOLERANCE) return unseen;", `
+        if (cutValue(unseen) < NEGATIVE_CUT_TOLERANCE) {
+          __rank.leavingScans += __prefix + 1;
+          return unseen;
+        }
+        __live[used >>> 5]++;
+        __prefix++;`);
+      before("if (!leaving) break;", `
+        __rank.leavingMs += performance.now() - __start;
+        if (!Number.isSafeInteger(__rank.leavingReads) || __rank.leavingReads < __rank.leavingRechecks ||
+            __rank.leavingReads > __rank.leavingScans || (!__rank.leavingBytes && __rank.leavingReads !== __rank.leavingScans)) {
+          throw new Error("Incomplete P2 leaving search");
+        }`);
       before("state.markCut(leaving);", "__start = performance.now();");
       after("state.markCut(leaving);", `
         __rank.markMs += performance.now() - __start;
@@ -469,8 +503,8 @@ export function instrumentDetails(path, source, { timeline = false } = {}) {
       before("pivotCount++;", "__rank.shiftMs += performance.now() - __start;");
       before("pivots.push({ leaveEdgeId:", "__start = performance.now();");
       after("cutValue: state.cutValue(leaving), shift: minimum });", "__rank.pivotEvidenceMs += performance.now() - __start;");
-      before("state.rebuild(leaving, entering);", "__start = performance.now();");
-      after("state.rebuild(leaving, entering);", `
+      before("state.rebuild(leaving, entering, rechecks);", "__start = performance.now();");
+      after("state.rebuild(leaving, entering, rechecks);", `
         const __updateMs = performance.now() - __start;
         __rank.rebuildMs += __updateMs;
         if (state.incremental) {

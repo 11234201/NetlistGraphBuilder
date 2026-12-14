@@ -196,21 +196,21 @@ async function exerciseTree() {
         assert.equal(marked.ids.length, small.size);
         assert.deepEqual(new Set(marked.ids), small);
       }
-    }, rebuild(leaving, entering) {
+    }, rebuild(leaving, entering, rechecks) {
       assert.equal(leaving, ref.first);
       if (invalidOrdinal !== undefined) {
         const invalid = edges[invalidOrdinal];
         assert.ok(!live.has(invalid.id));
         tree.delete(entering.id);
         tree.set(invalid.id, invalid);
-        state.rebuild(leaving, invalid);
+        state.rebuild(leaving, invalid, rechecks);
         assert.fail("accepted an entering edge on one side of the cut");
       }
       assert.ok(live.delete(leaving.id));
       assert.ok(!live.has(entering.id));
       live.set(entering.id, entering);
       assert.deepEqual([...tree.keys()], [...live.keys()]);
-      state.rebuild(leaving, entering);
+      state.rebuild(leaving, entering, rechecks);
       if (state.incremental) {
         assert.throws(() => state.inHead(ids[0], leaving), { code: "stale-tree-cut" });
       }
@@ -335,8 +335,10 @@ async function exerciseTree() {
 
   let seed = 12013;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
-  for (let trial = 0; trial < 12; trial++) {
-    const nodes = Array.from({ length: 28 }, (_, i) => "n" + i);
+  // Keep the original small cases and exercise the same live-tree oracle
+  // when the pivot budget fits inside the tree and prefix tracking is active.
+  for (let trial = 0; trial < 14; trial++) {
+    const nodes = Array.from({ length: trial < 12 ? 28 : 96 }, (_, i) => "n" + i);
     const edges = [], integral = trial % 3 !== 0;
     for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
       if (i && random() % 6) continue;

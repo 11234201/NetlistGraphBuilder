@@ -243,8 +243,8 @@ function createTreeState(ids, baseDivergence, tree, edges, exact) {
   const childByEdge = new Int32Array(edges.length);
   const stack = [], order = [];
   let links, markedCut, smallHead, stamp = 0;
-  function rebuild(leaving, entering) {
-    if (leaving && incremental) return exchange(leaving, entering);
+  function rebuild(leaving, entering, rechecks) {
+    if (leaving && incremental) return exchange(leaving, entering, rechecks);
     if (leaving) {
       for (const id of [leaving.sourceNodeId, leaving.targetNodeId]) {
         incident[id].splice(incident[id].indexOf(leaving), 1);
@@ -328,7 +328,7 @@ function createTreeState(ids, baseDivergence, tree, edges, exact) {
     const inSubtree = index[id] >= index[child] && index[id] < index[child] + size[child];
     return edge.targetNodeId === child ? inSubtree : !inSubtree;
   }
-  function exchange(leaving, entering) {
+  function exchange(leaving, entering, rechecks) {
     const child = childByEdge[leaving.id];
     const movedSize = size[child], movedFlow = divergence[child];
     const childInHead = leaving.targetNodeId === child;
@@ -348,10 +348,12 @@ function createTreeState(ids, baseDivergence, tree, edges, exact) {
       if (size[from] <= size[to]) {
         size[from] -= movedSize;
         divergence[from] -= movedFlow;
+        rechecks?.touch(parentEdge[from]);
         from = parent[from];
       } else {
         size[to] += movedSize;
         divergence[to] += movedFlow;
+        rechecks?.touch(parentEdge[to]);
         to = parent[to];
       }
     }
@@ -365,6 +367,7 @@ function createTreeState(ids, baseDivergence, tree, edges, exact) {
       childByEdge[newEdge.id] = id;
       size[id] = movedSize - excludedSize;
       divergence[id] = movedFlow - excludedFlow;
+      rechecks?.touch(newEdge);
       if (id === child) break;
       excludedSize = oldSize;
       excludedFlow = oldFlow;
@@ -379,6 +382,46 @@ function createTreeState(ids, baseDivergence, tree, edges, exact) {
     return { ids: order, head: smallHead };
   }
   return { incremental, markCut, inHead, cutValue, rebuild, smallSide };
+}
+
+// Keep a live Map cursor. Its unseen suffix includes every new or reinserted
+// edge. A skipped prefix edge stays nonnegative unless exchange touches its
+// child flow or reverses its orientation. Revisit only those slots, in order.
+function createLeavingSearch(tree, edges, iterationLimit) {
+  const capacity = tree.size + iterationLimit - 1;
+  const cursor = tree.values();
+  const position = new Uint32Array(edges.length), ordinal = new Uint32Array(capacity);
+  const dirty = new Uint32Array(Math.ceil(capacity / 32));
+  let used = 0, first = dirty.length;
+  function touch(edge) {
+    const slot = position[edge.id] - 1;
+    if (slot < 0) return;
+    const word = slot >>> 5;
+    dirty[word] |= 1 << (slot & 31);
+    if (word < first) first = word;
+  }
+  function find(cutValue) {
+    while (first * 32 < used) {
+      const bits = dirty[first];
+      if (!bits) { first++; continue; }
+      const slot = first * 32 + 31 - Math.clz32(bits & -bits);
+      dirty[first] = bits & (bits - 1);
+      const changed = edges[ordinal[slot]];
+      if (cutValue(changed) < NEGATIVE_CUT_TOLERANCE) {
+        position[changed.id] = 0;
+        return changed;
+      }
+    }
+    for (;;) {
+      const item = cursor.next();
+      if (item.done) return;
+      const unseen = item.value;
+      if (cutValue(unseen) < NEGATIVE_CUT_TOLERANCE) return unseen;
+      ordinal[used] = unseen.id;
+      position[unseen.id] = ++used;
+    }
+  }
+  return { touch, find };
 }
 
 // Keep original ordinals even when peeling leaves holes. Fill backwards
@@ -501,12 +544,21 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
   const { baseDivergence, exact } = initialDivergence(reduced.ids, reduced.edges);
   const state = createTreeState(reduced.ids, baseDivergence, tree, edges, exact);
   const translate = state.incremental && canTranslateRanks(coreLength + reduced.peeledLength, iterationLimit);
-  let index;
+  let index, rechecks;
   while (true) {
     checkCancelled(signal);
     let leaving;
-    for (const edge of tree.values()) {
-      if (state.cutValue(edge) < NEGATIVE_CUT_TOLERANCE) { leaving = edge; break; }
+    // Allocate only after the first real pivot. At most one new slot per
+    // remaining exchange, so capacity is below twice the initial tree size.
+    if (pivotCount === 1 && state.incremental && Number.isSafeInteger(iterationLimit)
+      && iterationLimit > 1 && iterationLimit <= tree.size) {
+      rechecks = createLeavingSearch(tree, edges, iterationLimit);
+    }
+    if (rechecks) leaving = rechecks.find(state.cutValue);
+    else {
+      for (const edge of tree.values()) {
+        if (state.cutValue(edge) < NEGATIVE_CUT_TOLERANCE) { leaving = edge; break; }
+      }
     }
     if (!leaving) break;
     // Like the pinned upstream bounded loop, retain the feasible tight-tree
@@ -526,7 +578,7 @@ function optimizeIndexedRanks(nodeIds, componentEdges, options, previousProfile 
         cutValue: state.cutValue(leaving), shift: minimum });
     }
     tree.delete(leaving.id); tree.set(entering.id, entering);
-    state.rebuild(leaving, entering);
+    state.rebuild(leaving, entering, rechecks);
   }
   const balancingOrder = [...reduced.ids];
   for (const { nodeId, neighborId, edge } of [...reduced.peeled].reverse()) {
