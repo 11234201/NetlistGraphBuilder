@@ -4,6 +4,13 @@ import { removeRegularCycles } from './routing_cycles.js';
 import { assignRoutingSlots } from './routing_slots.js';
 import { addPortSlot } from './port_index.js';
 
+const layoutPass = Symbol();
+
+// Only reached after validation and port geometry in the private pipeline.
+export function prepareLayoutSelfLoops(input, options) {
+  return prepareSelfLoops(input, options, options?.observe === false ? layoutPass : undefined);
+}
+
 // Inspect only fixed data fields. Accessors (even on frozen records) must
 // still run in the original order relative to edge reads and cancellation.
 function fixedField(record, key) {
@@ -12,7 +19,15 @@ function fixedField(record, key) {
   if (field && !field.configurable && field.writable === false) return field.value;
 }
 
-function loopPortSlots(input, loopsByNode) {
+function loopPortSlots(input, loopsByNode, layout) {
+  if (layout) {
+    let slots = new Map();
+    for (const node of input.nodes) {
+      if (!loopsByNode.has(node.id)) continue;
+      for (const port of node.ports) slots = addPortSlot(slots, port.id, false);
+    }
+    return slots;
+  }
   const nodes = fixedField(input, 'nodes');
   if (!Array.isArray(nodes) || !Object.isFrozen(nodes)) return;
   let slots = new Map();
@@ -33,11 +48,11 @@ function loopPortSlots(input, loopsByNode) {
   return slots;
 }
 
-function connectedLoopPorts(input, loopsByNode) {
+function connectedLoopPorts(input, loopsByNode, layout) {
   const edges = input.edges;
   // Standalone calls with live records need the full paged membership test.
   // Do not assume that optional edge node IDs identify the queried ports.
-  let connected = loopsByNode.size ? loopPortSlots(input, loopsByNode) : null;
+  let connected = loopsByNode.size ? loopPortSlots(input, loopsByNode, layout) : null;
   const allPorts = connected === undefined;
   if (allPorts) connected = new Map();
   edges.forEach(edge => {
@@ -52,13 +67,17 @@ function connectedLoopPorts(input, loopsByNode) {
 // Scoped fixed W/E self-hyperloops: route choice, crossing dependencies and
 // independent side compaction follow ELK's RoutingDirector/SlotAssigner semantics.
 // Point/interval queries replace its unconditional loop-pair enumeration.
-export function prepareSelfLoops(input,{signal}={}){
+export function prepareSelfLoops(input,{signal}={},pass){
+  const layout = pass === layoutPass;
+  // Unobserved canonical records have no endpoint accessors. Keep the
+  // checkpoint and the new route list even when the node array can be shared.
+  if (layout && !input.selfLoops.length) return freezeRecord({ ...input, selfLoopRoutes: [] });
   const loopsByNode=new Map();
   for(const edge of input.selfLoops){
     if(!loopsByNode.has(edge.sourceNodeId))loopsByNode.set(edge.sourceNodeId,[]);
     loopsByNode.get(edge.sourceNodeId).push(edge);
   }
-  const connected=connectedLoopPorts(input,loopsByNode);
+  const connected=connectedLoopPorts(input,loopsByNode,layout);
   const selfLoopRoutes=[];
   const nodes=input.nodes.map((node)=>{
     const edges=loopsByNode.get(node.id);if(!edges)return node;

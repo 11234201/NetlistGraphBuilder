@@ -5,8 +5,8 @@ import { assignLayers } from './p2_layering.js';
 import { buildProperGraph, buildLayoutProperGraph } from './proper_graph.js';
 import { orderLayers } from './p3_ordering.js';
 import { mergeHyperedgeDummies } from './hyperedge_merge.js';
-import { preparePortGeometry } from './port_geometry.js';
-import { prepareSelfLoops } from './self_loops.js';
+import { preparePortGeometry, prepareLayoutPortGeometry } from './port_geometry.js';
+import { prepareSelfLoops, prepareLayoutSelfLoops } from './self_loops.js';
 import { placeNodes } from './p4_placement.js';
 import { routeEdges } from './p5_routing.js';
 import { restoreLogicalEdges } from './restore_edges.js';
@@ -41,6 +41,8 @@ async function layoutRequest(request,{policy={},signal,onPhase,onProgress,yieldC
   const observe=typeof onPhase==='function';
   const privateLayout = anchor?.id === 'anchor' && !observe;
   const expand = privateLayout ? buildLayoutProperGraph : buildProperGraph;
+  const geometry = privateLayout ? prepareLayoutPortGeometry : preparePortGeometry;
+  const loops = privateLayout ? prepareLayoutSelfLoops : prepareSelfLoops;
   const checkpoint=async(graph,componentId)=>{
     checkCancelled(signal);
     if(observe)await onPhase(graph,componentId);
@@ -68,7 +70,7 @@ async function layoutRequest(request,{policy={},signal,onPhase,onProgress,yieldC
     // input digest, but never consumes an extra global ordering digest.
     if(anchor)graph=withStructuralOrdering(graph);
     await checkpoint(graph,componentId);let crossings=null,ranking=null;
-    for(const phase of [orientGraph,assignLayers,expand,orderLayers,mergeHyperedgeDummies,preparePortGeometry,prepareSelfLoops]){
+    for(const phase of [orientGraph,assignLayers,expand,orderLayers,mergeHyperedgeDummies,geometry,loops]){
       if(phase===orientGraph)progress?.(1,index);
       if(phase===assignLayers)progress?.(2,index);
       if(phase===expand)progress?.(3,index);

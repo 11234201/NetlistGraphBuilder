@@ -308,11 +308,18 @@ test("1M progress separates expansion estimates, completed components, packing a
       assert.equal(original.nodes, original.samples);
       assert.equal(original.ports, original.sampledPorts);
       assert.ok(original.arrays.includes("nodes"));
-      for (const phase of ["prepareSelfLoops", "placeNodes"]) {
-        const shared = sharedAt(phase);
-        assert.deepEqual(shared.arrays, ["edges", "layers", "chains", "logicalEdges", "mergeEquivalences"]);
-        assert.equal(shared.nodes + shared.ports + shared.portArrays, 0);
-      }
+      const shared = sharedAt("prepareSelfLoops");
+      assert.deepEqual(sharedAt("placeNodes"), shared); // Neither component has loops.
+      assert.deepEqual(shared.arrays.filter(k => k !== "nodes"),
+        ["edges", "layers", "chains", "logicalEdges", "mergeEquivalences"]);
+      assert.equal(shared.samples, original.samples);
+      assert.equal(shared.sampledPorts, original.sampledPorts);
+      // Measured ports carry their exact offsets. A dummy's first (WEST)
+      // port changes to -0, requiring a new port array and node.
+      assert.ok(shared.portArrays >= shared.samples - (expanded.nodes - layered.nodes));
+      assert.equal(shared.ports, shared.portArrays);
+      assert.ok(shared.nodes <= shared.portArrays && shared.portArrays <= shared.samples);
+      if (component === 0) assert.ok(!shared.arrays.includes("nodes"));
       assert.ok(Number.isSafeInteger(ordered.sweeps) && ordered.sweeps > 0);
       assert.ok(Number.isSafeInteger(ordered.crossings) && ordered.crossings >= 0);
       sweeps += ordered.sweeps;
