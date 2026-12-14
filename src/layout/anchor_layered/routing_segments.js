@@ -1,10 +1,13 @@
 import { compareIds, PhaseError } from './protocol.js';
 import { ORTHOGONAL_ROUTING_PROFILE as profile } from './policy.js';
 import {connectPhysicalAnchors} from './physical_anchor_adjacency.js';
+import { IdMap } from './id_map.js';
+import { indexRoutingPorts } from './routing_ports.js';
 
-export function createRoutingBoundaries(graph,{physicalAnchors=false}={}) {
+export function createRoutingBoundaries(graph,{physicalAnchors=false,compact=false}={}) {
   const nodes=new Map(graph.nodes.map((node)=>[node.id,node]));
-  const ports=new Map(graph.nodes.flatMap((node)=>node.ports.map((port)=>[port.id,port])));
+  const ports=indexRoutingPorts(graph.nodes,port=>port,compact);
+  const PortIndex=ports instanceof IdMap?IdMap:Map;
   const boundaries=Array.from({length:graph.layers.length+1},(_,index)=>({sourceLayerIndex:index-1,edges:[]}));
   for(const edge of graph.edges) {
     const source=ports.get(edge.sourcePortId),target=ports.get(edge.targetPortId);
@@ -14,7 +17,7 @@ export function createRoutingBoundaries(graph,{physicalAnchors=false}={}) {
     boundaries[boundary+1].edges.push(edge);
   }
   for(const boundary of boundaries) {
-    const adjacency=new Map(),outgoing=new Map();
+    const adjacency=new PortIndex(),outgoing=new PortIndex();
     for(const edge of boundary.edges) {
       for(const [a,b] of [[edge.sourcePortId,edge.targetPortId],[edge.targetPortId,edge.sourcePortId]]) {
         if(!adjacency.has(a))adjacency.set(a,[]);
@@ -25,13 +28,20 @@ export function createRoutingBoundaries(graph,{physicalAnchors=false}={}) {
     }
     if(physicalAnchors)boundary.physicalAnchorAliases=connectPhysicalAnchors(boundary.edges,ports,adjacency);
     const assigned=new Set(),segments=[];
+    // Each port owns a distinct adjacency list, even when two ports share
+    // a physical anchor. Use its identity to avoid hashing long IDs again.
+    const key=PortIndex===IdMap?id=>adjacency.get(id):id=>id;
     for(const initial of [...adjacency.keys()].sort(compareIds)) {
-      if(assigned.has(initial))continue;
-      const queue=[initial],memberPorts=[],edgeIds=[];assigned.add(initial);
+      const initialKey=key(initial);
+      if(assigned.has(initialKey))continue;
+      const queue=[initial],memberPorts=[],edgeIds=[];assigned.add(initialKey);
       for(let i=0;i<queue.length;i++) {
         const portId=queue[i];memberPorts.push(portId);
         for(const edge of outgoing.get(portId)??[])edgeIds.push(edge.id);
-        for(const other of adjacency.get(portId))if(!assigned.has(other)){assigned.add(other);queue.push(other);}
+        for(const other of adjacency.get(portId)){
+          const otherKey=key(other);
+          if(!assigned.has(otherKey)){assigned.add(otherKey);queue.push(other);}
+        }
       }
       memberPorts.sort(compareIds);edgeIds.sort(compareIds);
       const incoming=[],outgoingCoordinates=[];

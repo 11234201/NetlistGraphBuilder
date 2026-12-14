@@ -1,5 +1,6 @@
 import { checkCancelled,freezeRecord,PhaseError } from './protocol.js';
 import { compactOrthogonalPoints } from '../orthogonalRouting.js';
+import { indexRoutingPorts } from './routing_ports.js';
 
 // LongEdgeJoiner behavior expressed through explicit immutable logical chains,
 // rather than the upstream positional correspondence of mutable incidence lists.
@@ -7,7 +8,7 @@ export function restoreLogicalEdges(input,{signal,translate=true}={}){
   if(input.phase!=='p5')throw new PhaseError('restore','wrong-phase');
   const segments=new Map(input.edges.map((edge)=>[edge.id,edge]));
   const logical=new Map(input.logicalEdges.map((edge)=>[edge.id,edge]));
-  const ports=new Map(input.nodes.flatMap((node)=>node.ports.map((port)=>[port.id,{node,port}])));
+  const ports=indexRoutingPorts(input.nodes,(port,node)=>({node,port}));
   const absolute=(id)=>{const {node,port}=ports.get(id);return {x:node.x+port.x+port.anchor.x,y:node.y+port.y+port.anchor.y};};
   let edges=input.chains.map((chain)=>{
     checkCancelled(signal);

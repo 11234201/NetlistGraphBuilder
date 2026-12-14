@@ -3,6 +3,8 @@
 import { checkPlacement, instrumentPlacement, placementTimer } from "./anchor_1m_placement.mjs";
 import { checkJoin, instrumentLocalRoute, localRouteProbe, newJoinCounts } from "./anchor_1m_local_route.mjs";
 import { instrumentRouteGeometry } from "./anchor_1m_route_geometry.mjs";
+import { instrumentRouting, routingMeter } from "./anchor_1m_routing.mjs";
+import { checkArcAccess, instrumentArcAccess, newArcAccess } from "./anchor_1m_arcs.mjs";
 import { createHash } from "node:crypto";
 import { beginMerge, checkMerge, instrumentMerge } from "./anchor_1m_merge.mjs";
 
@@ -559,14 +561,18 @@ export function instrumentDetails(path, source) {
     case "p4_placement.js":
       instrumentPlacement(file, { before, after, replace });
       break;
+    case "routing_dependencies.js":
+    case "routing_arcs.js":
+      instrumentArcAccess(file, { before, after, replace });
+      break;
     case "p5_routing.js":
-      before("for(const boundary of boundaries)", "const __routing = { nodes: input.nodes.length, sample: [] };");
-      before("capture('dependencies',", "const __boundary = __details.boundary(left, dependencyResult);");
-      replace("options.edgeEdgeSpacing,{signal});", "options.edgeEdgeSpacing,{signal, __boundary});");
-      before("capture('routed',", "__details.routed(__routing, __boundary, split, slotCount);");
-      before("const positionedNodes=input.nodes.map", "__details.routing(__routing);");
+    case "routing_segments.js":
+    case "routing_cycles.js":
+    case "restore_edges.js":
+      instrumentRouting(file, { before, after, replace });
       break;
     case "routing_split.js":
+      instrumentRouting(file, { before, after, replace });
       replace("criticalThreshold,edgeSpacing,{signal}={})", "criticalThreshold,edgeSpacing,{signal,__boundary}={})");
       before("addDependency({source:id,target:causeId", "const __remaining = allEdges.size;");
       before("const rebuilt = [];", "const __forced = allEdges.size - __remaining;");
@@ -644,11 +650,15 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
   const local = localRouteProbe();
   return {
     local,
-    reset() { data = {}; metadata = undefined; joinActive = false; local.reset(); },
+    meter: routingMeter, arcAccess: null, routeWork: null, newArcAccess, checkArcAccess, addCounts: sum,
+    reset() {
+      data = {}; metadata = undefined; joinActive = false; local.reset();
+      this.arcAccess = this.routeWork = null;
+    },
     snapshot() { return structuredClone(data); },
     latest(key) { return structuredClone(data[key]?.last ?? data[key]); },
     assertComplete(components) {
-      for (const key of ["p2", "proper", "merge", "p4", "p5"]) {
+      for (const key of ["p2", "proper", "merge", "p4", "p5", "routingCost", "restoreCost"]) {
         if (data[key]?.components !== components) throw new Error("Missing component details for " + key);
       }
       if (data.p2.validatedComponents !== components || data.p4.candidates !== 4 * components || data.join?.calls !== 1 ||
@@ -766,7 +776,19 @@ export function createDetails(onProgress, { pivotAt, stopAfterPivots, onStage } 
           peakArcs: row.peak.arcs, peakAfterSplitArcs: row.peakAfterSplitArcs, peakSlots: row.peakSlots });
       }
     },
-    routing(row) {
+    restored(values) {
+      sum(data.restoreCost ??= {}, { ...values, components: 1 });
+    },
+    routing(row, cost) {
+      if (cost) {
+        if (row.pairs !== cost.candidatePairs || row.forcedArcs !== 2 * row.splits ||
+            row.arcs - cost.removedArcs + row.rebuiltArcs + row.forcedArcs !== row.afterSplitArcs ||
+            row.afterSplitArcs !== cost.connections + cost.dropped || cost.reversed > cost.connections ||
+            cost.junctions > cost.serialized || cost.serialized > cost.junctionTests) {
+          throw new Error("Inconsistent P5 boundary accounting");
+        }
+        sum(data.routingCost ??= {}, { ...cost, components: 1 });
+      }
       const { nodes, sample, peak, peakSlots, peakAfterSplitArcs, ...counts } = row;
       component(data, "p5", row, counts);
       data.p5.peakArcs = Math.max(data.p5.peakArcs ?? 0, peak?.arcs ?? 0);

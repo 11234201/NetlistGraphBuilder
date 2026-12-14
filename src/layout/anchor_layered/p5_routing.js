@@ -9,7 +9,7 @@ import { measureLayerAlignment } from './layer_alignment.js';
 
 export function routeEdges(input,{signal,observe=true,physicalAnchors=false}={}) {
   validateP4(input);
-  const {boundaries,nodes,ports}=createRoutingBoundaries(input,{physicalAnchors}),options=input.options;
+  const {boundaries,nodes,ports}=createRoutingBoundaries(input,{physicalAnchors,compact:!observe}),options=input.options;
   const positions=new Map(),routes=new Map(),events=[];
   const edgesById=new Map(input.edges.map((edge)=>[edge.id,edge]));
   const {layerWidths,offsets}=measureLayerAlignment(input);

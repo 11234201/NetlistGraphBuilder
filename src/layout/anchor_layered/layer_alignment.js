@@ -1,9 +1,10 @@
+import { indexRoutingPorts } from './routing_ports.js';
+
 // Pure local-x measurement over already measured ports/margins. No placement,
 // routing slots, layer offsets, or future phase state is consumed here.
 export function measureLayerAlignment(input) {
   const nodes = new Map(input.nodes.map(node => [node.id, node]));
-  const incident = new Map(input.nodes.flatMap(node => node.ports.map(port =>
-    [port.id, {incoming: 0, outgoing: 0}])));
+  const incident = indexRoutingPorts(input.nodes, () => ({incoming: 0, outgoing: 0}));
   for (const edge of input.edges) {
     incident.get(edge.sourcePortId).outgoing++;
     incident.get(edge.targetPortId).incoming++;
