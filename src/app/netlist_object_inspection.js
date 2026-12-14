@@ -12,6 +12,33 @@ export function findPositionedInspectionNode(displayGraph, node) {
   return Number.isFinite(displayed?.width) && Number.isFinite(displayed?.height) ? displayed : null;
 }
 
+export function createNetlistNodeInspection({ readGraph, readHierarchyContext, reportFailure }) {
+  const failures = { single: new WeakMap(), left: new WeakMap(), right: new WeakMap() };
+  return function inspectNode(node, side = null) {
+    const graph = readGraph(side);
+    const reported = failures[side || "single"];
+    let failed = false;
+    const inspection = inspectGraphNode(graph, node, {
+      hierarchyContext: readHierarchyContext(side),
+      onPinSignalsFailure(error) {
+        failed = true;
+        if (error?.name === "AbortError" || error?.code === "CANCELLED" || reported.get(graph)?.has(node.id)) return;
+        if (graph) {
+          if (!reported.has(graph)) reported.set(graph, new Set());
+          reported.get(graph).add(node.id);
+        }
+        writeProcessLogSafely(reportFailure, {
+          operation: "netlist.inspector.pin-signals", code: "netlist.pin-signals-unavailable",
+          side, moduleName: graph?.moduleName, nodeId: node.id, span: node.ref?.span, error,
+          outcome: "individual pin connections retained"
+        });
+      }
+    });
+    if (!failed) reported.get(graph)?.delete(node?.id);
+    return inspection;
+  };
+}
+
 export function createNetlistFanoutInspection({ readGraph, readDisplayGraph, readHierarchyContext, reportFailure }) {
   const reportedFailures = { single: new WeakMap(), left: new WeakMap(), right: new WeakMap() };
   return function inspectFanout(node, side = null) {
@@ -122,7 +149,8 @@ function inspectNetlistAdapterTrunk(graph, fullGraph, trunk, onFailure) {
     const adapter = graph.nodes.find(node => node.id === trunk.busAdapterNodeId);
     const adapterInspection = inspectNetlistBusAdapter(graph, adapter);
     if (!adapterInspection) throw new Error("Bus adapter for the selected connection is unavailable");
-    inspection = { ...inspection, busMapping: adapterInspection.busMapping };
+    inspection = { ...inspection, busMapping: adapterInspection.busMapping,
+      signal: adapterInspection.signal || inspection.signal };
     const signalRange = trunk.logicalSignalRange;
     if (signalRange && fullGraph) {
       const expressions = new Set(fullGraph.nodes.filter(node => node.operatorInfo?.origin === "expression").map(node => node.id));

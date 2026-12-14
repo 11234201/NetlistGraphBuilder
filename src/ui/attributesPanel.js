@@ -51,7 +51,7 @@ export function renderModuleAttributesSummary({
   return `<h3>Module attributes</h3>${renderAttributeGroups(attrs, "No module attributes.")}`;
 }
 
-export function renderObjectAttributesSection(inspection) {
+export function renderObjectAttributesSection(inspection, signalDetails = "") {
   if (!inspection) return "";
   const titleMap = {
     cell: "Instance attributes",
@@ -59,9 +59,9 @@ export function renderObjectAttributesSection(inspection) {
     output: "Port attributes",
     net: "Net attributes"
   };
-  const blocks = [];
+  const blocks = [signalDetails];
   const heading = titleMap[inspection.kind] || "Attributes";
-  blocks.push(`<section class="connection-section attributes-section">
+  if (!signalDetails || inspection.attributes?.length) blocks.push(`<section class="connection-section attributes-section">
     <h3>${escapeHtml(heading)}</h3>
     ${renderAttributeGroups(inspection.attributes, "No attributes on this object.")}
   </section>`);

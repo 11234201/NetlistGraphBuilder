@@ -365,6 +365,8 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
         "Connection summary unavailable for selected signal", details),
       logFanoutInspectionFailure: details => logInspectionWarning(state, services,
         "Fanout connections unavailable for selected node", details),
+      logPinSignalsFailure: details => logInspectionWarning(state, services,
+        "Pin signals unavailable for selected cell", details),
       logAdjustSizeFailure(side, nodeId, error) {
         const graph = side ? state.compare.graphs[side] : state.graph;
         writeProcessLogSafely(services.logProcess, "error", "layout", "Could not apply node size", {

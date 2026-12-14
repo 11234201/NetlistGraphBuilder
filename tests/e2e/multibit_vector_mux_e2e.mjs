@@ -311,6 +311,8 @@ await runBrowserTest(async ({ browser, url }) => {
     assign swapped = {a[3:0], a[7:4]};
     assign joined = {a, b};
     endmodule`);
+  // The previous diagram still has a Split and a Join while this file loads.
+  await canvas.locator('[data-port-name="swapped"]').waitFor();
   const walkSplit = canvas.locator(".node.bus-adapter.split").first();
   const walkJoin = canvas.locator(".node.bus-adapter.join").first();
   await walkSplit.waitFor();

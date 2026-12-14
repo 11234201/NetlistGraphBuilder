@@ -5,7 +5,7 @@ import { isWritableSignalSequence } from "./connection_sequences.js";
 import { makeSignalLiteral } from "./signal_literal.js";
 
 export const EXPRESSION_GRAPH_LIMITS = Object.freeze({ maximumOperators: 20000, maximumSourceText: 1000 });
-export const EXPRESSION_GRAPH_VERSION = 3;
+export const EXPRESSION_GRAPH_VERSION = 4;
 
 export function expressionCellSemantics(cell) {
   const pinDirections = Object.fromEntries(cell.expressionOperator.ports.map((port) => [port.name,
@@ -109,7 +109,7 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
     }
     const owner = { kind: "assign", span: assign.span, text: assign.syntax?.rhs, label: assign.syntax?.lhs || "assign",
       identity: assign.alwaysSource?.groupId ? ["always", assign.alwaysSource.structuralId, targetIdentity(lhs)] : ["assign", targetIdentity(lhs)],
-      connectionWidth: lhs.width, alwaysSource: assign.alwaysSource };
+      connectionWidth: lhs.width, targetRange: lhs.range, alwaysSource: assign.alwaysSource };
     const lowered = lower(owner, assign.rhsConnection);
     if (!lowered) return false;
     const rhs = lowered.connection;
@@ -187,6 +187,15 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
       report(owner, { code: "expression-graph-budget-or-boundary", message: "Expression could not be represented in the connection graph" });
       return null;
     }
+    // Groups pass through the same reference. A nested, sliced or resized
+    // result must keep its own identity rather than inherit the destination.
+    const last = cells.at(-1);
+    if (owner.kind === "assign" && last?.pins.at(-1).connection === result &&
+        last.expressionOperator.evaluationWidth === owner.connectionWidth) {
+      const { source } = last.expressionOperator;
+      source.directAssignment = true;
+      if (owner.targetRange) source.targetRange = owner.targetRange;
+    }
     generatedCells.push(...cells);
     generatedNets.push(...nets);
     generatedAssigns.push(...assigns);
@@ -198,7 +207,11 @@ export function lowerGraphExpressions(module, { resolver, resolveInput, maximumO
       if (node.kind === "reference") {
         const original = node.reference;
         const literal = resolver.getNamedLogicLiteral(original);
-        return literal ? { kind: "literal", text: literal.name, span: node.span, profileSource: literal.profileSource } : original;
+        if (literal) return { kind: "literal", text: literal.name, span: node.span, profileSource: literal.profileSource };
+        if (original.escapedRoot && !original.rootDisplayName && !original.selector) {
+          return { ...original, rootDisplayName: original.displayName };
+        }
+        return original;
       }
       if (node.kind === "literal") return { kind: "literal", text: node.literalSyntax.text.replace(/\s/g, ""), span: node.span };
       const children = node.children.map(({ role, node: item }) => ({ role, node: item, connection: lowerNode(item) }));
@@ -406,6 +419,13 @@ function readSourceExpressionNames(module) {
       }
     }
   }
+}
+
+// Inspector also needs the original selection/concatenation, before it was
+// projected into individual connection slots.
+export function describePinConnection(pin) {
+  const syntax = pin.connection || pin.reference;
+  return (syntax && createExpressionSourceReader(syntax)("root").trimEnd()) || pin.netDisplayName || pin.net || "";
 }
 
 // Reuse source ASTs and memoized, bounded text; never parse labels back into syntax.

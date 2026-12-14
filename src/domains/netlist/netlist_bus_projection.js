@@ -6,7 +6,7 @@ import { createSplitLoadReader, planSplitGaps } from "./netlist_split_slots.js";
 
 // Display projection only. The full graph keeps the structural driver and
 // object identities used by hierarchy, path, timing, and detail queries.
-export const NETLIST_BUS_PROJECTION_VERSION = 12;
+export const NETLIST_BUS_PROJECTION_VERSION = 13;
 
 export function projectNetlistPath(graph, path) {
   if (!path || !graph.busProjection && !graph.nodes.some(node => node.kind === "constant" && node.logicalNodeIds?.length)) return path;
@@ -317,7 +317,9 @@ function createBusEdge(run) {
     ? `bus:${JSON.stringify([width, run.map((edge) => edge.routingNet ?? edge.net).sort(compare)])}`
     : first.routingNet;
   return {
-    ...first, id, net: width > 1 ? original.signalId : first.net, label, signalSpan, busWidth: width,
+    // Only merged lanes need a new identity. A compact slice already has
+    // its own selectable net, distinct from the wider trunk feeding it.
+    ...first, id, net: run.length > 1 ? original.signalId : first.net, label, signalSpan, busWidth: width,
     sourceSequencePosition: firstDefinedPosition(run, "sourceSequencePosition"),
     targetSequencePosition: firstDefinedPosition(run, "targetSequencePosition"),
     sourceSequenceStep: sequenceStep(run, "sourceSequencePosition") || undefined,

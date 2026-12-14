@@ -1,3 +1,5 @@
+import { describePinConnection } from "../../netlist/expression_graph.js";
+
 export function inspectNetlistBusAdapter(graph, node) {
   const adapter = node?.busAdapter;
   if (!graph || !adapter || !["join", "split"].includes(node.gateKind)) return null;
@@ -15,6 +17,9 @@ export function inspectNetlistBusAdapter(graph, node) {
   const split = node.gateKind === "split";
   const scalar = node.busWidth === 1;
   const terminal = byId.get(adapter.nodeId);
+  const trunk = edgeByPin.get(adapter.commonPin)?.[0];
+  const signalName = trunk?.syntheticNet && !trunk.logicalSignalRange
+    ? terminalSignalName(terminal, adapter.pin) : trunk?.label;
   const portRange = ["input", "output"].includes(terminal?.kind) ? terminal.ref?.range : null;
   const formalRange = terminal?.portDescriptors?.find(port => port.pin === adapter.pin)?.formalRange;
   // When the instance connection resizes the bus, its actual lanes are not the formal pin's whole range.
@@ -44,10 +49,16 @@ export function inspectNetlistBusAdapter(graph, node) {
   ];
   return {
     kind: node.kind,
+    ...(!scalar && signalName ? { signal: { name: signalName, width: node.busWidth } } : {}),
     summary: [["Kind", scalar ? "Signal Join" : split ? "Bus Split" : "Bus Join"], ["Label", node.label],
       [scalar ? "Width" : "Bus width", `${node.busWidth} ${scalar ? "bit" : "bits"}`]],
     busMapping: { kind: node.gateKind, rows }
   };
+}
+
+function terminalSignalName(terminal, pinName) {
+  const pin = terminal?.ref?.pins?.find(item => (item.pinDisplayName || item.pin) === pinName);
+  return pin ? describePinConnection(pin) : terminal?.label;
 }
 
 function scalarTerminalBitRange(terminal, pin) {

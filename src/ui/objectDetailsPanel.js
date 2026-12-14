@@ -23,11 +23,17 @@ export function renderObjectDetails(inspection, options = {}) {
   const canonicalName = options.canonicalName || label;
   const connections = inspection.connectionSummaries ?? inspection.connections;
   const summary = inspection.summary.filter(([key]) => !["Label", "Name"].includes(key)).map(([key, value]) => {
+    if (key === "Width" && inspection.signal) return [key, bitCount(inspection.signal.width)];
     if (inspection.kind !== "net" || (key !== "Driver" && key !== "Loads")) return [key, value];
     const role = key === "Driver" ? "driver" : "load";
     const count = connections?.filter((item) => item.pin === role).length || 0;
     return [key, `${count} connection(s); see Connections`];
   });
+  const pinSignals = renderPinSignals(inspection.pinSignals, options.pages);
+  const signalDetails = inspection.signal ? `<section class="connection-section" data-inspector-signals>
+    <h3>Signal</h3><dl class="stats-list">${renderDefinitionRows([
+      ["Name", inspection.signal.name], ["Width", bitCount(inspection.signal.width)]
+    ])}</dl></section>` : pinSignals;
   const traversalSection = renderAnalysisSection(inspection.traversal, options.pages);
   const connectionContent = options.connectionContent ?? `${options.connectionTools || ""}${renderBusMapping(inspection.busMapping, options.pages)}
     ${renderConnections(connections, options.pages)}${renderHierarchyConnections(inspection.hierarchyConnections, options.pages)}
@@ -40,7 +46,26 @@ export function renderObjectDetails(inspection, options = {}) {
     <dl class="stats-list inspector-object-summary">${renderDefinitionRows(summary)}</dl>
     <span class="inspector-copy-status" data-inspector-copy-status role="status"></span>
   </header><section data-inspector-section="connections" data-object-connections aria-label="Connections">
-    ${connectionContent}</section>${renderObjectAttributesSection(inspection)}${traversalSection}`;
+    ${pinSignals}${connectionContent}</section>${renderObjectAttributesSection(inspection, signalDetails)}${traversalSection}`;
+}
+
+function bitCount(width) {
+  return Number.isSafeInteger(width) && width > 0 ? `${width} ${width === 1 ? "bit" : "bits"}` : "Unknown";
+}
+
+function renderPinSignals(signals, pages = {}) {
+  if (!signals?.length) return "";
+  const { page, items } = getPage(signals, "pin-signals", pages, INSPECTION_ROW_PAGE_SIZE);
+  const rows = items.map(({ pin, direction, width, name }) => `<tr>
+    <th scope="row"><code>${escapeHtml(pin)}</code> <span class="connection-scope-label">${escapeHtml(direction)}</span></th>
+    <td>${bitCount(width)}</td><td><code>${escapeHtml(name || "—")}</code></td></tr>`).join("");
+  return `<section class="connection-section" data-inspector-signals>
+    <h3>Pin signals</h3>
+    <div data-inspection-list="pin-signals">
+      <table class="connection-table" aria-label="Pin signals">
+        <thead><tr><th>Pin</th><th>Width</th><th>Signal</th></tr></thead><tbody>${rows}</tbody>
+      </table>${renderPager(signals.length, "pin-signals", page, INSPECTION_ROW_PAGE_SIZE)}
+    </div></section>`;
 }
 
 function renderTraversal(traversal, pages = {}) {
@@ -202,7 +227,7 @@ function renderPager(total, group, page, size) {
 
 const listCommands = new WeakMap();
 export function openInspectionPage(list, page) {
-  const panel = list.closest("[data-object-connections], [data-object-analysis]");
+  const panel = list.closest("[data-object-connections], [data-object-analysis], [data-object-attributes]");
   const command = listCommands.get(panel);
   if (!command) throw Object.assign(new Error("Inspector list is unavailable"), {code:"UNAVAILABLE"});
   command(list.dataset.inspectionList, page - 1);
@@ -210,6 +235,7 @@ export function openInspectionPage(list, page) {
 export function bindObjectDetailsPanel(container, inspection) {
   const panels = [
     container.querySelector?.("[data-object-connections]"),
+    inspection.pinSignals?.length && container.querySelector?.("[data-object-attributes]"),
     container.querySelector?.("[data-object-analysis]")
   ].filter((panel) => panel?.querySelector && panel?.addEventListener);
   if (panels.length === 0) return;
@@ -229,7 +255,9 @@ export function bindObjectDetailsPanel(container, inspection) {
       const list = [...panel.querySelectorAll("[data-inspection-list]")].find((item) => item.dataset.inspectionList === group);
       if (!list) return;
       // Pagination owns these read-only lists; routing and edit controls retain their bindings.
-      if (group === "bus-mapping") {
+      if (group === "pin-signals") {
+        list.parentElement.outerHTML = renderPinSignals(inspection.pinSignals, pages);
+      } else if (group === "bus-mapping") {
         list.parentElement.outerHTML = renderBusMapping(inspection.busMapping, pages);
       } else if (group === "connections") {
         for (const disclosure of list.querySelectorAll("[data-connection-bit-details]")) rememberDisclosure(disclosure);

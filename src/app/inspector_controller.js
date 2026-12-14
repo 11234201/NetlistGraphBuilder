@@ -15,11 +15,11 @@ import {
   updateTimingBadgeChoices
 } from "../ui/timingPanel.js";
 import { renderEmptySelection, renderObjectDetails, bindObjectDetailsPanel } from "../ui/objectDetailsPanel.js";
-import { inspectGraphNode } from "../analysis/graphInspector.js";
 import { renderAdjustPanel } from "../ui/adjustPanel.js";
 import { createInspectorAdjustments } from "./inspector_adjustments.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
-import { createNetlistFanoutInspection, createNetlistNetInspection, createNetlistPortInspection, findPositionedInspectionNode } from "./netlist_object_inspection.js";
+import { createNetlistFanoutInspection, createNetlistNetInspection, createNetlistNodeInspection,
+  createNetlistPortInspection, findPositionedInspectionNode } from "./netlist_object_inspection.js";
 import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 import { createProviderSourceSnapshotQuery } from "./provider_source_snapshot.js";
@@ -28,7 +28,8 @@ import { createProviderSourceInspector } from "./provider_source_inspector.js";
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis,
-  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logFanoutInspectionFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue,
+  logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logFanoutInspectionFailure,
+  logPinSignalsFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue,
   readProviderInspectionScope = () => null, readCompareSource = () => ({ modules: state.design?.modules }),
   readProviderInspectionModules = side => readCompareSource(side).modules,
   reportProviderInspectionFailure, debugEditing = DISABLED_DEBUG_EDITING }) {
@@ -62,8 +63,10 @@ export function createInspectorController({ state, elements, services, netRoutin
   const renderNetSelection = (name, side = null) => providerInspection.renderNet(name, side) || renderOrdinaryNetSelection(name, side);
   const inspectFanout = createNetlistFanoutInspection({ readGraph: readFullGraph, readDisplayGraph,
     readHierarchyContext: currentHierarchyInspectionContext, reportFailure: logFanoutInspectionFailure });
+  const inspectNode = createNetlistNodeInspection({ readGraph: readFullGraph,
+    readHierarchyContext: currentHierarchyInspectionContext, reportFailure: logPinSignalsFailure });
   const inspectSelectedNode = (node, side = null) => inspectFanout(node, side) || inspectNetlistBusAdapter(readDisplayGraph(side), node) ||
-    inspectGraphNode(readFullGraph(side), node, { hierarchyContext: currentHierarchyInspectionContext(side) });
+    inspectNode(node, side);
 
   function renderStats() {
     refreshAnalysis?.();

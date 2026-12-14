@@ -2163,6 +2163,8 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 .connection-table-wrap, .timing-table-wrap { max-width: 100%; overflow-x: auto; }
 .connection-table, .timing-table { font-size: 12px; }
 .connection-table code { min-width: 0; }
+[data-inspector-signals] .connection-table code { white-space: normal; overflow-wrap: anywhere; }
+[data-inspector-signals] .connection-table td:nth-child(2) { white-space: nowrap; color: var(--text); font-weight: 600; }
 .connection-table td, .timing-table td { padding: 6px 5px; }
 .timing-table th:first-child, .timing-table td:first-child { position: sticky; left: 0; background: #fff; z-index: 1; }
 .timing-table-wrap { container-type: inline-size; scroll-padding-inline-start: 100px; }
