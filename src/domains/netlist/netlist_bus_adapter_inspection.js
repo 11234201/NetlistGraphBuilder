@@ -1,3 +1,4 @@
+import { adapterEndpointLabel, qualifyAdapterTarget } from "../../analysis/inspector_connection_evidence.js";
 import { describePinConnection } from "../../netlist/expression_graph.js";
 
 export function inspectNetlistBusAdapter(graph, node) {
@@ -92,8 +93,9 @@ function makeRow(pin, bits, edges = [], byId, input, signalLabel, netName) {
     const peer = byId.get(input ? item.source : item.target);
     const peerPin = input ? item.sourcePin : item.targetPin;
     if (!peer) return null;
-    return [JSON.stringify([peer.id, peerPin]), { kind: "node", id: peer.id,
-      label: peerPin && peerPin !== peer.label ? `${peer.label}.${peerPin}` : peer.label }];
+    const target = { kind: "node", id: peer.id, label: adapterEndpointLabel(peer, peerPin),
+      ...(peer.kind === "cell" && peerPin && { terminalId: peerPin }) };
+    return [JSON.stringify([peer.id, peerPin]), qualifyAdapterTarget(target, peer, byId)];
   }).filter(Boolean)).values()];
   return {
     pin,

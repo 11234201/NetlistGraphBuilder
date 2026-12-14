@@ -33,7 +33,11 @@ export function createInspectorTabsController({
   let preferredTab = activeTab;
   let identity = null;
   const pageState = new Map();
-  let scrollTop = 0;
+  function tabState(tab = activeTab) {
+    if (!pageState.has(tab)) pageState.set(tab, {});
+    return pageState.get(tab);
+  }
+  let resultScroll = 0;
   let disposed = false;
   let observedSummary = null;
   let inferenceDetails = null;
@@ -98,7 +102,7 @@ export function createInspectorTabsController({
 
   function restoreScroll() {
     if (!pendingScroll) return;
-    scrollContainer.scrollTop = scrollTop;
+    scrollContainer.scrollTop = visibleResult ? resultScroll : tabState().scrollTop || 0;
     pendingScroll = false;
   }
 
@@ -110,13 +114,20 @@ export function createInspectorTabsController({
     // wrapping tab bar both remain sticky above the scrollable content.
     const top = tabs.getBoundingClientRect().bottom + 6;
     scrollContainer.scrollTop += title.getBoundingClientRect().top - top;
-    scrollTop = scrollContainer.scrollTop;
+    handleScroll();
   }
 
   function refresh() {
     if (disposed) return;
     observer?.disconnect();
-    onObjectRefresh(container);
+    try {
+      refreshPanels();
+      // Restoring a traversal page replaces its links while observation is paused.
+      onObjectRefresh(container);
+    } finally { if (!disposed) observe(); }
+  }
+
+  function refreshPanels() {
     const summary = container.querySelector("[data-inspector-summary]");
     const nextIdentity = summary?.dataset.selectionIdentity || null;
     const nextInferenceDetails = container.querySelector("[data-inspector-inference-details]");
@@ -135,7 +146,7 @@ export function createInspectorTabsController({
       identity = nextIdentity;
       pageState.clear();
       returnTab = null;
-      scrollTop = 0;
+      resultScroll = 0;
     }
     const panels = sections();
     let nav = container.querySelector("[data-inspector-tabs]");
@@ -144,7 +155,6 @@ export function createInspectorTabsController({
       activeTab = "connections";
       updateVisibility();
       trackSummary(summary);
-      observe();
       return;
     }
     activeTab = panels.some((panel) => panel.dataset.inspectorSection === preferredTab) ? preferredTab : "connections";
@@ -161,6 +171,7 @@ export function createInspectorTabsController({
       const tab = panel.dataset.inspectorSection;
       if (!Object.hasOwn(TAB_LABELS, tab)) return "";
       panel.id = `${prefix}-panel-${tab}`;
+      panel.tabIndex = 0;
       panel.setAttribute("role", "tabpanel");
       panel.setAttribute("aria-labelledby", `${prefix}-tab-${tab}`);
       return `<button type="button" id="${prefix}-tab-${tab}" data-inspector-tab="${tab}" role="tab" aria-controls="${panel.id}">${TAB_LABELS[tab]}</button>`;
@@ -172,13 +183,14 @@ export function createInspectorTabsController({
     }
     updateVisibility();
     trackSummary(visibleResult ? null : summary);
-    observe();
   }
 
   function updateVisibility() {
     const summary = container.querySelector("[data-inspector-summary]");
     const result = activeTab === "analysis" && analysisDetail?.dataset.resultKey || null;
     if (summary) summary.hidden = Boolean(result);
+    const open = container.querySelector('[data-inspector-action="open-in-module"]');
+    if (open) open.hidden = Boolean(result);
     if (analysisDetail) {
       analysisDetail.hidden = activeTab !== "analysis";
       if (result) container.dataset.analysisResult = result;
@@ -192,8 +204,9 @@ export function createInspectorTabsController({
     for (const panel of sections()) {
       const tab = panel.dataset.inspectorSection;
       panel.hidden = Boolean(result) || tab !== activeTab;
-      if (!pageState.has(tab)) pageState.set(tab, {});
-      updateInspectionPanel(panel, pageState.get(tab), positionPage);
+      updateInspectionPanel(panel, tabState(tab), title => {
+        if (!disposed && !panel.hidden && tab === activeTab && container.contains(panel)) positionPage(title);
+      });
     }
     for (const button of container.querySelectorAll("[data-inspector-tab]")) {
       const selected = button.dataset.inspectorTab === activeTab;
@@ -206,7 +219,7 @@ export function createInspectorTabsController({
       button.classList.toggle("is-active", selected);
     }
     if (visibleResult !== result) {
-      if (result) scrollTop = scrollContainer.scrollTop = 0;
+      if (result) resultScroll = scrollContainer.scrollTop = 0;
       if (!analysisDetail?.dataset.resultKey) returnTab = null;
       visibleResult = result;
       onAnalysisChange(result);
@@ -216,13 +229,13 @@ export function createInspectorTabsController({
   function selectTab(tab, transient = false) {
     if (!sections().some((panel) => panel.dataset.inspectorSection === tab)) return false;
     if (activeTab !== tab || preferredTab !== tab) {
+      handleScroll();
       preferredTab = tab;
       activeTab = tab;
-      scrollTop = 0;
       updateVisibility();
-      scrollContainer.scrollTop = 0;
       if (!transient) { returnTab = null; onTabChange(tab); }
       trackSummary(visibleResult ? null : container.querySelector("[data-inspector-summary]"));
+      restoreScroll();
     }
     return true;
   }
@@ -258,10 +271,14 @@ export function createInspectorTabsController({
       : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
     event.preventDefault();
     selectTab(buttons[nextIndex].dataset.inspectorTab);
-    buttons[nextIndex].focus();
+    buttons[nextIndex].focus({ preventScroll: true });
   }
 
-  function handleScroll() { if (!pendingScroll) scrollTop = scrollContainer.scrollTop; }
+  function handleScroll() {
+    if (pendingScroll) return;
+    if (visibleResult) resultScroll = scrollContainer.scrollTop;
+    else tabState().scrollTop = scrollContainer.scrollTop;
+  }
   container.addEventListener("click", handleClick);
   container.addEventListener("keydown", handleKeydown);
   scrollContainer.addEventListener("scroll", handleScroll, { passive: true });
@@ -280,7 +297,7 @@ export function createInspectorTabsController({
       returnTab = null;
       if (tab && !selectTab(tab, true)) selectTab("connections", true);
       updateVisibility();
-      if (tab) scrollTop = scrollContainer.scrollTop = objectScroll;
+      if (tab) tabState().scrollTop = scrollContainer.scrollTop = objectScroll;
     },
     dispose() {
       disposed = true;

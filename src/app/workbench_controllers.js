@@ -66,6 +66,8 @@ import { bindHierarchyOverviewControls } from "../ui/hierarchy_overview_controls
 import { createDebugEditing } from "./debug_editing.js";
 import { createWorkspaceViewportCommit } from "./workspace_viewport_commit.js";
 import { readNetlistViewSource } from "./compare_source_scope.js";
+import { createInspectorConnectionScope } from "./inspector_connection_scope.js";
+import { readNetlistConnectivityTemplates } from "../domains/netlist/netlist_feature.js";
 import { createProviderSnapshotCommands } from "./provider_snapshot_commands.js";
 import { createCompareState, saveCompareWorkspace, restoreCompareWorkspace } from "./appState.js";
 import { preparePairCandidate } from "./compare_view_candidate.js";
@@ -84,7 +86,11 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
   const debugEditing = createDebugEditing(() => getElements().canvas?.ownerDocument?.location?.search || "");
   let structure, pathCommand, snapshotCommands;
   const readAnalysisTarget = () => structure?.target() ?? null;
+  const readSelection = side => (side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState()).selectedObjectRef;
   const readSource = side => readNetlistViewSource(state, side);
+  const readParentTemplates = side => readNetlistConnectivityTemplates(readSource(side).document, {
+    cellConfig: state.cellConfig, cellLibrary: services.readCellLibrary?.()
+  });
   const searchIndexes = new WeakMap();
   const sideSearchIndex = side => {
     const source = readSource(side);
@@ -259,6 +265,11 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
     elements: createLegacyPort(getElements, ports.elements),
     services: createLegacyPort(() => services, ports.services),
     ...(owner === "canvas" ? { navigatePin, scheduleAdjustedDrag, compute, activity } : {}),
+    ...(owner === "selection-navigation" ? { connectionScope: createInspectorConnectionScope({
+      readSource, readParentTemplates, readGraph: side => side ? state.compare.graphs[side] : state.graph,
+      openTarget: openHierarchyTarget, setStatus: (...args) => services.setStatus(...args),
+      logProcess: (...args) => services.logProcess(...args)
+    }) } : {}),
     ...(owner === "presentation" ? { syncTiming: () => services.timingDisplayController.sync() } : {}),
     ...(owner === "compare-canvas" ? { scheduleAdjustedDrag, compute, activity, isCompareActive: () => state.compare.active,
       changeFocusedRoots: (...args) => actions.changeFocusedRoots(...args),
@@ -317,14 +328,29 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       canPersist: () => canPersistCanvasView(getElements().canvas)
     } : {}),
     ...(owner === "inspector" ? { netRouting, refreshAnalysis: () => structure?.refresh(),
+      readParentTemplates,
+      logSelectionFailure: details => logInspectionWarning(state, services,
+        details.operation === "netlist.inspector.list" ? "Inspector list unavailable" : "Details unavailable for this selection", details),
+      selectProviderPeer({ node, edge, name, objectRef }, side) {
+        if (side) return actions.selectCompareObject(node ? node.kind === "cell" ? "cell" : "port" : "net",
+          node?.id || name, true, side, true, { localOnly: true, objectRef });
+        if (node) {
+          actions.setSelectedNode(node.id, true, { objectRef });
+          actions.centerGraphPoint({ x: node.x + node.width / 2, y: node.y + node.height / 2 }, node.width);
+        } else {
+          actions.setSelectedNet(name);
+          const center = services.getEdgeCenter(edge);
+          if (center) actions.centerGraphPoint(center);
+        }
+      },
+      logParentFailure: details => logInspectionWarning(state, services,
+        "Parent connection mapping unavailable", details),
       readCompareSource: readSource,
       readProviderInspectionScope(side) {
         if (state.compare.active !== Boolean(side)) return null;
-        const unitId = side ? state.compare[side + "ModuleName"] : state.currentModule?.name;
-        const occurrence = side ? state.compare.occurrenceContexts[side] : state.occurrenceContext;
-        const { document } = readSource(side);
-        return { documentId: document?.documentId, sourceRevision: document?.sourceRevision, unitId,
-          rootModuleName: occurrence?.rootModuleName || unitId, occurrencePath: occurrence?.occurrencePath || [] };
+        const { document, scope } = readSource(side);
+        return { documentId: document?.documentId, sourceRevision: scope.sourceRevision, unitId: scope.moduleName,
+          rootModuleName: scope.rootModuleName, occurrencePath: scope.occurrencePath };
       },
       reportProviderInspectionFailure(error, details) {
         writeProcessLogSafely(services.logProcess, "warning", "navigation", "Projected source inspection is unavailable", {
@@ -359,7 +385,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
               (side ? state.compare[side + "ModuleName"] : state.currentModule?.name) } : null,
         openTarget: openHierarchyTarget, log: services.logProcess, setStatus: services.setStatus
       }),
-      readSelection: side => (side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState()).selectedObjectRef,
+      readSelection,
       logCellTiming: (side, details) => writeTimingLog(services.logProcess, "info", `Missing timing for ${details.instance}`,
         { operation: "timing.inspect-cell", code: "timing.cell-without-timing", view: side ? "compare" : "single", side, ...details }),
       logBusTrunkInspectionFailure: details => logInspectionWarning(state, services,
@@ -566,8 +592,7 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
       operation:job.name, code:"timing.inspect-cell",requestId:job.id,documentId:view.documentId,side:view.side,...details})
   });
   actions.createRemoteNavigation = extra => createNavigationPort({ state, getElements, actions, netRouting, renderCompletion, debugEditing,
-    readAnalysisTarget,
-    readSelection:side => services.compareViewSessions.readState(side).selectedObjectRef, ...extra });
+    readAnalysisTarget, readSelection, ...extra });
   snapshotCommands = createProviderSnapshotCommands({ state, getElements, services, actions, presentation, activity, compute, workspace: {
     createState: createCompareState, prepare: prepareCompareWorkspace, buildSide: buildCompareSideWorkspace, assemble: assembleCompareWorkspace,
     saveState: compare => saveCompareWorkspace({ compare, compareWorkspaces: state.compareWorkspaces }),
@@ -631,7 +656,7 @@ function logInspectionWarning(state, services, message, { side, ...details }) {
   services.logProcess("warning", "navigation", message, {
     documentId: document?.documentId, documentRevision: document?.sourceRevision,
     occurrencePath: session?.selectedObjectRef?.occurrencePath ??
-      (side ? state.compare?.occurrenceContexts?.[side] : state.occurrenceContext)?.occurrencePath,
+      (side ? state.compare?.occurrenceContexts?.[side] : state.occurrenceContext)?.occurrencePath ?? [],
     sessionId: session?.sessionId || (side ? `compare:${side}` : "single:primary"), view: side ? "compare" : "single", side, ...details
   });
 }

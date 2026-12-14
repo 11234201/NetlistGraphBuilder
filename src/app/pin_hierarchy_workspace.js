@@ -1,8 +1,14 @@
 import { createObjectRef } from "../contracts/object_ref.js";
-import { findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges, findGraphNodesByName } from "../domains/netlist/graph_object_refs.js";
+import { resolveModuleNavigationQuery } from "./module_navigation_query.js";
 import { shouldUseSearchFirst } from "./graphWorkspace.js";
 
-export function pinHierarchyQuery(graph, module, target, threshold) {
+export function pinHierarchyQuery(graph, module, target, threshold, depths = {}) {
+  if (target.kind === "net") {
+    const { coneDepth = 3, faninDepth = coneDepth, fanoutDepth = coneDepth } = depths;
+    return { ...resolveModuleNavigationQuery(graph, { navigationFocus: { target, replace: true } }),
+      coneDepth, faninDepth, fanoutDepth };
+  }
   const nodes = findPinHierarchyNodes(graph, target);
   if (!nodes.length) throw missingTarget(target);
   const focused = shouldUseSearchFirst(module, threshold);
@@ -24,11 +30,23 @@ export function findPinHierarchyNodes(graph, target) {
 }
 
 export function confirmPinHierarchyWorkspace(workspace, target) {
+  if (target.kind === "net") {
+    const graph = workspace.graph;
+    if (!findGraphNetEdges(graph, target.name).length && !graph.unroutedNets?.includes(target.name)) {
+      throw missingTarget(target);
+    }
+    return workspace;
+  }
   if (!findPinHierarchyNodes(workspace.graph, target).length) throw missingTarget(target);
   return workspace;
 }
 
 export function selectPinHierarchyTarget(graph, target, documentId) {
+  if (target.kind === "net") {
+    const objectRef = createObjectRef({ documentId, unitId: target.moduleName, kind: "net",
+      localId: target.name, occurrencePath: target.occurrencePath });
+    return { objectRef };
+  }
   const node = findPinHierarchyNodes(graph, target)[0];
   if (!node) throw missingTarget(target);
   const foundBit = node.ref?.name === target.portNet || node.logicalPorts?.some(port => port.name === target.portNet);

@@ -101,6 +101,9 @@ function inspector(f, extra = {}) {
   const logs = [], opens = [], processLog = createProcessLog(), handlers = new Map();
   const button = { addEventListener(name, callback) { handlers.set(name, callback); } };
   const details = { innerHTML: "", querySelector(selector) {
+    if (selector === "[data-object-connections]" || selector === "[data-object-analysis]") {
+      return { addEventListener(name, callback, capture) { if (name === "click" && capture) handlers.set(selector, callback); } };
+    }
     return selector === '[data-inspector-action="open-in-module"]' && this.innerHTML.includes("open-in-module") ? button : null;
   } };
   const readScope = () => ({ documentId: "doc", sourceRevision: 7, unitId: "top", rootModuleName: "top", occurrencePath: [] });
@@ -115,6 +118,7 @@ test("Inspector renders complete true-source connections and scoped identities f
   const f = fixture(), before = JSON.stringify(f.modules), h = inspector(f);
   assert.equal(h.service.renderNode(f.nodes[0], "left"), true);
   const first = h.details.innerHTML; assert.match(first, /cell:tail/); assert.match(first, /data-selection-target-module="child"/);
+  assert.ok(first.includes('data-inspection-origin="[&quot;left&quot;,&quot;doc&quot;,7,&quot;top&quot;,&quot;top&quot;,[]]"'));
   assert.match(first, /data-selection-target-root-module="top"/); assert.match(first, /&quot;u\/0&quot;/);
   assert.match(first, /buf\/0/); assert.doesNotMatch(first, /flattened-display|data-adjust/);
   await h.handlers.get("click")(); assert.equal(h.opens[0].node, f.nodes[0]); assert.equal(h.opens[0].side, "left");
@@ -142,6 +146,8 @@ test("source query failures keep the workspace, original error/cause and bounded
   h.service.renderNode(f.nodes[0]); h.service.renderNode(f.nodes[0]);
   assert.equal(h.logs.length, 1); assert.equal(h.logs[0].error, original); assert.equal(h.logs[0].context.documentRevision, 7);
   assert.equal(h.logs[0].context.operation, "provider.source.inspect"); assert.equal(h.logs[0].context.documentId, "doc");
+  for (const side of ["left", "right", "left"]) h.service.renderNode(f.nodes[0], side);
+  assert.deepEqual(h.logs.map(item => item.context.sessionId), ["single:primary", "compare:left", "compare:right"]);
   assert.match(h.processLog.toJsonLines(), /original cause/); assert.match(h.processLog.toJsonLines(), /provider_source_selection\.test\.js/);
   assert.doesNotMatch(h.processLog.toJsonLines(), /"cells"|"providerObjectRef"|"connections"/);
   assert.equal(f.state.fullGraph, f.fullGraph); assert.equal(f.state.graph, f.roi);
@@ -151,6 +157,20 @@ test("source query failures keep the workspace, original error/cause and bounded
   f.state.graph = f.roi;
   const sink = inspector(f, { query: { snapshot() { throw original; } }, reportFailure() { throw new Error("sink failed"); } });
   assert.doesNotThrow(() => sink.service.renderNode(f.nodes[0])); f.dispose();
+});
+
+test("a successful Provider inspection reopens reporting after a scope read failure", t => {
+  const f = fixture(), error = new Error("scope unavailable", { cause: new Error("source offline") });
+  t.after(() => f.dispose());
+  let failing = true;
+  const h = inspector(f, { readScope() {
+    if (failing) throw error;
+    return h.readScope();
+  } });
+  for (failing of [true, true, false, true]) h.service.renderNode(f.nodes[0], "right");
+  assert.deepEqual(h.logs.map(item => item.error), [error, error]);
+  assert.ok(h.logs.every(item => item.context.operation === "provider.source.inspect" && item.context.side === "right"));
+  assert.match(h.processLog.toJsonLines(), /source offline/);
 });
 
 test("Inspector ignores a detached prior ROI object and fallback UI/graph query errors never replace an owned original exception", () => {
@@ -177,4 +197,87 @@ test("Open in module consumes original ROI provenance, preserves escaped segment
   const pending = openPathObjectInModule(f.nodes[0], null, { ...options, openTarget: () => new Promise((resolve, fail) => { reject = fail; }) });
   f.state.graph = f.fullGraph; reject(new Error("old navigation failed")); await pending;
   assert.deepEqual(logs, []); f.dispose();
+});
+
+async function clickProviderTarget(h, target, panel = "[data-object-connections]") {
+  let stopped = false, prevented = false;
+  const dataset = { selectionTargetKind: target.kind, selectionTargetName: target.name, selectionTargetId: target.id,
+    selectionTargetModule: target.moduleName ?? "child", selectionTargetRootModule: "top",
+    selectionTargetTerminal: target.terminalId, selectionTargetSignalRange: JSON.stringify(target.signalRange),
+    selectionTargetOccurrence: JSON.stringify(target.occurrencePath ?? ["u1"]) };
+  await h.handlers.get(panel)({ target: { closest: () => ({ dataset }) },
+    preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } });
+  assert.equal(stopped && prevented, true, "source links cannot bubble to the local module navigator");
+}
+
+for (const side of [null, "left", "right"]) {
+  test("Provider links only select the visible occurrence and never fall back to a local id; side=" + side, async t => {
+    const f = fixture(), selected = [], statuses = [];
+    t.after(() => f.dispose());
+    // A colliding display id is not provenance for the source peer.
+    f.nodes[0].id = "cell:tail";
+    f.roi.edges = ["u/0", "u1"].map((instance, index) => ({
+      id: "edge-" + index, source: f.nodes[index].id, target: f.nodes[index].id, net: "flat-mid-" + index,
+      providerObjectRef: { kind: "net", canonicalId: "mid", displayName: "Child mid", moduleName: "child",
+        escaped: false, occurrencePath: [instance], signalSpan: null }
+    }));
+    const h = inspector(f, { onSelect: (item, actual) => selected.push([item, actual]), setStatus: text => statuses.push(text) });
+    assert.equal(h.service.renderNode(f.nodes[1], side), true);
+    for (const panel of ["[data-object-connections]", "[data-object-analysis]"]) {
+      await clickProviderTarget(h, { kind: "node", id: "cell:tail" }, panel);
+      assert.match(statuses.at(-1), /outside the Provider projection/);
+    }
+    await clickProviderTarget(h, { kind: "net", name: "mid", occurrencePath: ["u/0"] });
+    assert.match(statuses.at(-1), /another occurrence/);
+    await clickProviderTarget(h, { kind: "net", name: "mid", moduleName: "top", occurrencePath: [] });
+    assert.match(statuses.at(-1), /Open the source module/);
+    assert.deepEqual(selected, []);
+    await clickProviderTarget(h, { kind: "net", name: "mid" });
+    assert.equal(selected[0][0].name, "flat-mid-1");
+    assert.equal(selected[0][0].objectRef.localId, "mid");
+    assert.equal(selected[0][1], side);
+    h.service.renderNet("flat-mid-1", side);
+    const id = h.query.snapshot(f.nodes[1], side).node.id;
+    await clickProviderTarget(h, { kind: "node", id, terminalId: "A" });
+    await clickProviderTarget(h, { kind: "node", id, terminalId: "Z", signalRange: { signalId: "mid", left: 0, right: 0 } });
+    assert.equal(selected.length, 1);
+    assert.match(statuses.at(-1), /no longer connected/);
+    await clickProviderTarget(h, { kind: "node", id, terminalId: "Z" });
+    assert.equal(selected[1][0].node, f.nodes[1]);
+    assert.equal(selected[1][0].objectRef.terminalId, "Z");
+    assert.deepEqual(selected[1][0].objectRef.occurrencePath, ["u1"]);
+    assert.equal(selected[1][1], side);
+    f.controller.abort();
+    await clickProviderTarget(h, { kind: "node", id });
+    assert.equal(selected.length, 2);
+    assert.deepEqual(h.logs, []);
+  });
+}
+
+test("a failed Provider follow preserves the original error and ignores cancellation and removed views", async t => {
+  const f = fixture();
+  t.after(() => f.dispose());
+  const h = inspector(f);
+  h.service.renderNode(f.nodes[1], "right");
+  const original = new Error("source lookup failed", { cause: new Error("disconnected source") });
+  let failure = original;
+  const guarded = inspector(f, { query: { snapshot(...args) {
+    if (guarded.details.innerHTML) throw failure;
+    return h.query.snapshot(...args);
+  } } });
+  guarded.service.renderNode(f.nodes[1], "right");
+  const target = { kind: "node", id: "cell:tail" };
+  await clickProviderTarget(guarded, target);
+  assert.equal(guarded.logs[0].error, original);
+  assert.equal(guarded.logs[0].context.operation, "provider.source.follow");
+  assert.equal(guarded.logs[0].context.side, "right");
+  assert.equal(guarded.logs[0].context.documentRevision, 7);
+  const entry = JSON.parse(guarded.processLog.toJsonLines());
+  assert.equal(entry.details.error.cause.message, original.cause.message);
+  failure = new DOMException("cancelled", "AbortError");
+  await clickProviderTarget(guarded, target);
+  failure = original;
+  f.state.graph = f.fullGraph;
+  await clickProviderTarget(guarded, target);
+  assert.equal(guarded.logs.length, 1);
 });

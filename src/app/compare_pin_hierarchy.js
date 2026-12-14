@@ -17,7 +17,7 @@ export function prepareComparePinHierarchy(navigation, workspaceOptions) {
     side,
     prepare({ workspaceInputs, fullGraphs, workerQueries }, compare, bridge) {
       if (workerQueries?.[side]) workerQueries[side].pinTarget = target;
-      else workspaceInputs[side] = pinHierarchyQuery(fullGraphs[side], module, target);
+      else workspaceInputs[side] = pinHierarchyQuery(fullGraphs[side], module, target, undefined, workspaceOptions);
       fullGraphs[opposite] = compare.fullGraphs[opposite];
       workspaceInputs[opposite] = bridge.readState(opposite);
     },

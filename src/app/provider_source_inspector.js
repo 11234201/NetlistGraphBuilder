@@ -1,9 +1,12 @@
+import { inspectorOrigin } from "./inspector_connection_scope.js";
+import { readInspectionTarget, resolveProviderInspectionTarget, scopeInspectionTargets } from "./inspection_targets.js";
+import { projectConnectionInspection } from "../domains/netlist/connection_inspection.js";
 import { inspectGraphNet, inspectGraphNode } from "../analysis/graphInspector.js";
 import { renderObjectDetails, mountObjectDetails } from "../ui/objectDetailsPanel.js";
 import { createAttributeInspectionLog, createInspectionDetailWarnings } from "./attribute_inspection_log.js";
 
 const provenance = value => value?.providerObjectRef || value?.ref?.providerObjectRef;
-const scopeKey = scope => JSON.stringify(scope && [scope.documentId, scope.sourceRevision, scope.unitId, scope.rootModuleName, scope.occurrencePath || []]);
+const scopeKey = (scope, side) => inspectorOrigin(side, { document: scope, scope });
 const failureKey = (operation, object, side, captured) => [operation, side, captured, object.id, object.net];
 
 function sourceContext(object, side, scope) {
@@ -31,13 +34,13 @@ export function inspectionIdentity(scope, side, connectionMode, ref) {
 // Inspector owns this synchronous source-query lifecycle. The query owns no
 // DOM/logging and never replaces the workspace's original fullGraph.
 export function createProviderSourceInspector({ query, readScope, readDisplayGraph, readDetails, readConnectionMode,
-  reportFailure = () => {}, onInspection = () => {}, openInModule, beginAttributes }) {
+  reportFailure = () => {}, onInspection = () => {}, openInModule, beginAttributes, onSelect, setStatus = () => {} }) {
   const reportDetails = ({ error, ...details }) => reportFailure(error, details);
   const warnings = createInspectionDetailWarnings(reportDetails);
   beginAttributes ??= createAttributeInspectionLog(reportDetails);
   const captureFailureScope = {};
   function report(error, object, side, scope, graph, operation, dedupe = true) {
-    const key = dedupe && failureKey(operation, object, side, scopeKey(scope));
+    const key = dedupe && failureKey(operation, object, side, scopeKey(scope, side));
     warnings.warn(graph || captureFailureScope, key, error, {
       ...sourceContext(object, side, scope), operation, code: error?.code || "provider.source-inspection-failed",
       retainedPreviousView: true
@@ -57,12 +60,12 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
       report(error, object, side, scope, graph, "provider.source.inspect");
       return true;
     }
-    const captured = scopeKey(scope);
-    const current = () => readDisplayGraph(side) === graph && scopeKey(readScope(side)) === captured &&
+    const captured = scopeKey(scope, side);
+    const current = () => readDisplayGraph(side) === graph && scopeKey(readScope(side), side) === captured &&
       readConnectionMode?.(side) === connectionMode && contains();
     const currentAfterFailure = () => { try { return current(); } catch { return true; } };
     const options = { label: ref.displayName, canonicalName: ref.canonicalId,
-      identity: inspectionIdentity(scope, side, connectionMode, ref),
+      origin: captured, identity: inspectionIdentity(scope, side, connectionMode, ref),
       scope: `${side ? `${side === "left" ? "A" : "B"} · Compare` : "Single"} · ${ref.moduleName} · ${[scope.rootModuleName, ...(ref.occurrencePath || [])].join("/")}` };
     try {
       const source = query.snapshot(object, side);
@@ -74,18 +77,55 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
       const inspection = source ? ref.kind === "net" ? inspectGraphNet(source.graph, source.netName,
         { ...queryOptions, signalRange: ref.signalSpan }) : inspectGraphNode(source.graph, source.node, queryOptions)
         : unavailable(ref.kind, "Unavailable for this source version");
-      const scoped = source ? scopeInspection(inspection, { moduleName: ref.moduleName, rootModuleName: source.root, occurrencePath: ref.occurrencePath }) : inspection;
+      const origin = source && { documentId: scope.documentId, sourceRevision: scope.sourceRevision, side,
+        moduleName: ref.moduleName, rootModuleName: source.root, occurrencePath: ref.occurrencePath || [] };
+      const scoped = source ? projectConnectionInspection(scopeInspectionTargets(inspection, origin)) : inspection;
       if (!current()) return true;
       attributes?.finish();
       onInspection(side);
       const details = readDetails();
-      mountObjectDetails(details, scoped, options, source && ref.kind === "cell" && openInModule
-        ? '<button type="button" data-inspector-action="open-in-module">Open in module</button>' : "");
-      details.querySelector('[data-inspector-action="open-in-module"]')?.addEventListener("click", async () => {
+      mountObjectDetails(details, scoped, { ...options,
+        onListFailure: failure => warnings.warn(graph, null, failure.error, { ...sourceContext(object, side, scope), ...failure }),
+        onOpenInModule: source && ref.kind === "cell" && openInModule && openSource
+      });
+      // The panel survives paging, but a new selection replaces it. Consume
+      // projected links before the ordinary module click handler can run.
+      async function follow(event) {
+        const button = event.target.closest?.("[data-selection-target-kind]");
+        if (!button) return;
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          if (button.isConnected === false || !current()) return;
+          const fresh = query.snapshot(object, side);
+          if (!fresh || fresh.graph !== source.graph) {
+            setStatus("The source connection has changed. Select the object again.");
+            return;
+          }
+          const target = readInspectionTarget(button.dataset);
+          if (!target) return;
+          const result = resolveProviderInspectionTarget({ source: origin, target, full: source.graph,
+            inspection, displayed: graph, accepts: candidate => query.accepts(candidate, scope, side) });
+          if (!current()) return;
+          if (!result.projected || !onSelect) setStatus(result.message || "Open the source module to follow this connection");
+          else await onSelect(result.projected, side);
+        } catch (error) {
+          if (!currentAfterFailure() || error?.name === "AbortError" || error?.code === "CANCELLED") return;
+          report(error, object, side, scope, graph, "provider.source.follow", false);
+          setStatus("Could not follow this source connection");
+        }
+      }
+      if (source) for (const selector of ["[data-object-connections]", "[data-object-analysis]"]) {
+        details.querySelector(selector)?.addEventListener("click", follow, true);
+      }
+      async function openSource() {
         try { if (current()) await openInModule(object, side); }
         catch (error) { if (currentAfterFailure()) report(error, object, side, scope, graph, "provider.source.open-in-module", false); }
-      });
+      }
       warnings.recover(graph, failureKey("provider.source.inspect", object, side, captured));
+      const uncaptured = failureKey("provider.source.inspect", object, side, scopeKey(undefined, side));
+      warnings.recover(graph, uncaptured);
+      warnings.recover(captureFailureScope, uncaptured);
       return true;
     } catch (error) {
       if (!currentAfterFailure()) return true;
@@ -110,12 +150,4 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
         return true;
       }
     } });
-}
-
-function scopeInspection(inspection, scope) {
-  const target = value => value ? { ...scope, ...value } : value;
-  return { ...inspection,
-    connections: (inspection.connections || []).map(row => ({ ...row, netTarget: target(row.netTarget), peerTargets: row.peerTargets?.map(target) })),
-    hierarchyConnections: (inspection.hierarchyConnections || []).map(row => ({ ...row, target: target(row.target) })),
-    traversal: (inspection.traversal || []).map(row => ({ ...row, immediateTargets: row.immediateTargets?.map(target) })) };
 }

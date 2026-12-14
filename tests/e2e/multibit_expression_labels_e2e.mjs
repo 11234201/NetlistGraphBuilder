@@ -172,8 +172,8 @@ await runBrowserTest(async ({ browser, url }) => {
     await inspector.locator("[data-selection-label]").filter({ hasText: /^y\[7:0\]$/ }).waitFor();
     assert.match(await readAttributes(inspector), /Expression drivers\s*2/);
     await inspector.locator('[data-inspector-tab="connections"]').click();
-    const connections = inspector.locator('[data-inspection-list="connections"]');
-    const drivers = connections.locator('[data-selection-target-kind="node"]');
+    const drivers = inspector.locator('[data-expression-drivers] [data-selection-target-kind="node"]');
+    assert.equal(await drivers.count(), 2);
     assert.ok(await drivers.filter({ hasText: /^y\[3:0\].*\.Y/ }).count());
     await drivers.filter({ hasText: /^y\[7:4\].*\.Y/ }).first().click();
     await inspector.locator("[data-selection-label]").filter({ hasText: /^y\[7:4\]$/ }).waitFor();

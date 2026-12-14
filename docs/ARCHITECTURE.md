@@ -113,6 +113,7 @@ PinConnection
 - **统一序列解析**：`createModuleConnectionResolver` 按声明方向、signed 属性和实例参数将连接解析为紧凑段。视图预算限制隐式展开，整总线、常量、重复和 alias 仍保留范围或位置映射。层次实例与图构建共享序列解析，源 Netlist IR 保持只读。
 - **连接区间查询**：派生图的 `signalConnections` 描述驱动、负载、alias、接线、区间冲突与诊断。Inspector、Show Path 和时序查询使用同一份连接事实。详细拼接端点的 `A{ordinal}` 对应连接位置，实际信号下标来自区间映射。
 - **Inspector 属性**　图保留按声明身份索引的线网和端口注释。分析层的 `inspection_attributes.js` 在逻辑区间和已折叠别名上求交，合成接点只使用已证明的来源。推断模型的 `definitionRows` 和 `definitionPresentation` 保持完整，界面复用概览，展开时只渲染 `definitionAdditional` 的补充行。应用层按本侧来源校验选区，拥有查询失败和恢复日志。UI 的页码与展开状态仅保留在当前 Inspector 或 Navigator 实例中，不进入 Session、Golden 或工作图。
+- **连接展示**由 [connection_inspection.js](../src/domains/netlist/connection_inspection.js) 从单次查询结果生成。普通对象使用逻辑图，显示接点使用当前侧显示图，合成主干仅通过已证实的范围关联逻辑表达式。UI 读取展示行、独立的来源列表和计数。远程对象查询仍按精确记录分页，显示分组不改变查询次序。
 - **总线显示投影**：Split 按源位或不重叠区间分配显示 pin，共用该源片段的负载从同一 pin 分支。重叠切片在预算内恢复原逐位边，宽负载经 Join 接回目标。`netlist_split_slots.js` 在测量前根据完整图核对负载。全模块空闲位保留抽头，长连续段按范围显示。Focused 中只有视图外负载的位仅供 Inspector 查询，不占画布空间。位号取已证实的源端映射，无法证明时标为端口槽位。预算不足或证据不全时给出有界投影诊断，并在当前工作区提交后写入 Process Log。Join 的目标位置和完整逻辑连接仍由源图决定。
 - **受限 RTL 过程**：`always_graph.js` 在共享连接解析器之后、`expression_graph.js` 之前生成派生寄存器及数据表达式；普通图与层次模板消费相同降级结果。源 `alwaysBlocks`、声明和实例不改写。语法损坏、类型或控制证据不足、超预算时返回有界诊断；无法证明的异步复位不得改画为同步数据 MUX。派生时序单元复用 expression ObjectRef，并保存 RTL 来源、源码范围及有证据的时钟/控制属性，缓存纳入独立的过程语义版本。
 
@@ -264,7 +265,8 @@ Scene / DisplayScene 的 bounds 使用 `{x,y,width,height}`。`render/scene_boun
 - `src/ui/workbench_shell_controller.js` 与 `workbench_shell_policy.js`：管理 Navigator/Inspector 的停靠与抽屉、页签、面板宽度、菜单/帮助焦点和搜索快捷键。响应式默认值是纯策略，控制器通过窄接口读写界面偏好及通知视口尺寸变化，不读取完整应用状态或调度布局。
 - `src/ui/workbench_context_controller.js`：通过窄 `readContext` 查询刷新模式/对象/作用域摘要、Compare 待应用状态、Focused 控件可见性和诊断入口，不持有业务状态副本。
 - `src/ui/canvas_resize_controller.js`：面板尺寸变化时保持图中心与阅读比例，合并高频尺寸更新；通过注入的视口提交回调供 Single/Compare 共用，不重建图或调用 provider。挂载 childList 通知只在 presentation 确认当前 DOM、Host 与 canonical frame 均匹配已提交参考时复用 CSS 尺寸，避免提交后重复强制布局；真实 ResizeObserver、显式 refresh、首次或不匹配挂载继续测量。
-- `src/ui/inspector_tabs_controller.js`：在保留的 `#selectionDetails` 容器内管理 Connections/Attributes/Analysis/Timing 页签（Debug Adjust 激活后追加 Adjust）、完整名称复制和选择变更后的滚动；测量摘要高度并用 ResizeObserver 跟随换行/调宽，使固定摘要下方的页签保持正确偏移。更换摘要或释放控制器时解除观察。`objectDetailsPanel.js` 对连接/层次表按 100 行、关联目标按 20 项分页，只限制 DOM 数量，不截断 inspection 模型；HTML 内容继续由共享转义边界处理。
+- `src/ui/inspector_tabs_controller.js` 在 `#selectionDetails` 内管理 Connections、Attributes、Analysis、Timing 和 Debug Adjust 页签，负责名称复制和各页签的滚动位置。用 ResizeObserver 跟踪摘要高度。更换摘要或释放控制器时解除观察。
+- `inspector_pin_groups.js` 按原始引脚和已核实的槽位生成摘要，保留精确映射。`objectDetailsPanel.js` 负责转义和渲染。`inspection_lists.js` 按选区、页签和列表管理页码与展开项，只在活动页签挂载引脚表，按需创建和释放位详情。每页 100 行、每组 20 个目标的上限只约束 DOM。远程 `ui page` 与界面按钮共用可见列表的翻页逻辑。
 - `src/ui/timingPanel.js`、`src/ui/adjustPanel.js`、`src/ui/cellDefinitionPanel.js`、`src/ui/objectDetailsPanel.js`、`src/ui/processLogPanel.js`、`src/ui/module_hierarchy_panel.js`：分别负责各功能面板的 HTML 渲染与事件绑定；面板自身不持有全局应用状态，状态变更统一通过注入的窄接口回调或命令触发。
 - `src/ui/html.js`：提供全项目共用的 HTML/SVG 安全字符转义与格式化工具。
 

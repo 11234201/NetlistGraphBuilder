@@ -1,13 +1,14 @@
+import { readInspectionTarget, sameOccurrence } from "./inspection_targets.js";
 import { getCompareNodeName, getCompareNodeSelectionKind } from "../domains/netlist/compare_objects.js";
 import { runFocusedViewCommand } from "../application/focused_view_command.js";
 import { navigateFocusedView } from "./navigation_focus.js";
 import { executeViewEffects } from "../application/view_effects.js";
-import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName, findGraphPinSelection } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges, findGraphNodeById, findGraphNodesByName, findGraphPinSelection, graphTerminalPorts } from "../domains/netlist/graph_object_refs.js";
 import { writeProcessLogSafely } from "./processLog.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
-export function createSelectionNavigationController({ state, elements, services, activity }) {
+export function createSelectionNavigationController({ state, elements, services, activity, connectionScope }) {
   function handleSingleNodeSelection(nodeId, selection = {}) {
     const node = state.graph?.nodes.find((item) => item.id === nodeId)
       || state.fullGraph?.nodes.find((item) => item.id === nodeId)
@@ -58,42 +59,26 @@ export function createSelectionNavigationController({ state, elements, services,
     const button = event.target.closest?.("[data-selection-target-kind]");
     if (!button) return;
 
-    const kind = button.dataset.selectionTargetKind;
-    const target = kind === "net"
-      ? { kind, name: button.dataset.selectionTargetName }
-      : { kind, id: button.dataset.selectionTargetId };
-    if (button.dataset.selectionTargetModule) {
-      target.moduleName = button.dataset.selectionTargetModule;
-      target.rootModuleName = button.dataset.selectionTargetRootModule || target.moduleName;
-      try { target.occurrencePath = JSON.parse(button.dataset.selectionTargetOccurrence || "[]"); }
-      catch { target.occurrencePath = []; }
-    }
-    if ((kind === "net" && !target.name) || (kind === "node" && !target.id)) return;
-
+    const side = state.compare.active ? state.compare.selectedSide : null;
     event.preventDefault();
-    if (state.compare.active) navigateCompareSelectionTarget(target);
-    else navigateSingleSelectionTarget(target);
+    let target;
+    try { target = readInspectionTarget(button.dataset); }
+    catch (error) {
+      connectionScope?.accept(button, side, {
+        moduleName: button.dataset.selectionTargetModule, name: button.dataset.selectionTargetName
+      }, error);
+      return;
+    }
+    if (!target || connectionScope && !connectionScope.accept(button, side, target)) return;
+    return state.compare.active ? navigateCompareSelectionTarget(target, side) : navigateSingleSelectionTarget(target);
   }
 
   function navigateSingleSelectionTarget(target) {
     if (selectionTargetChangesHierarchyContext(target)) {
-      return services.runViewHistoryTransaction({ label: "Open hierarchy connection" }, () => {
-        if (activity) return replaceFocusWithSelectionTarget(target, true);
-        if (target.kind === "net") {
-          services.selectModule(target.moduleName, {
-            rootModuleName: target.rootModuleName,
-            occurrencePath: target.occurrencePath,
-            deferRender: true
-          });
-          replaceFocusWithSelectionTarget(target);
-          return;
-        }
-        services.selectModule(target.moduleName, {
-          rootModuleName: target.rootModuleName,
-          occurrencePath: target.occurrencePath,
-          onRendered: () => replaceFocusWithSelectionTarget(target)
-        });
-      });
+      // Parent bindings identify a net. Node ids belong to the current graph.
+      if (target.kind !== "net") return services.setStatus("Open the source module to follow this connection");
+      return services.runViewHistoryTransaction({ label: "Open hierarchy connection" },
+        () => replaceFocusWithSelectionTarget(target));
     }
     if (outsidePath(state.graph, target)) { services.setStatus("Connection outside Show Path"); return; }
     if (focusSingleSelectionTarget(target)) return;
@@ -108,7 +93,8 @@ export function createSelectionNavigationController({ state, elements, services,
       return;
     }
 
-    const fullNode = state.fullGraph?.nodes.find((node) => node.id === target.id);
+    const fullNode = findGraphNodeById(state.fullGraph, target.id);
+    if (!acceptTerminal(fullNode, target)) return;
     if (state.viewMode !== "focused" || fullNode?.kind !== "cell") {
       services.setStatus("Connected node is outside the current view; use Whole to reveal it");
       return;
@@ -132,32 +118,23 @@ export function createSelectionNavigationController({ state, elements, services,
         services.setStatus("Opening connected cell in Focused view…");
       },
       onRendered: (graph) => {
-        const node = graph.nodes.find((item) => item.id === fullNode.id);
-        setSelectedNode(node?.id || null);
-        if (!node) {
-          services.setStatus("Connected cell is outside the current view");
-          return;
-        }
-        services.centerGraphPoint({
-          x: node.x + node.width / 2,
-          y: node.y + node.height / 2
-        }, node.width);
-        services.setStatus(`Focused connected cell: ${node.label}`);
+        if (focusSingleSelectionTarget(target, graph)) return;
+        setSelectedNode(null);
+        services.setStatus("Connected cell is outside the current view");
       }
     });
   }
 
   function selectionTargetChangesHierarchyContext(target) {
     if (!target.moduleName) return false;
-    const currentRootModuleName = state.occurrenceContext?.rootModuleName || state.currentModule?.name || null;
-    const currentOccurrencePath = state.occurrenceContext?.occurrencePath || [];
-    const targetOccurrencePath = Array.isArray(target.occurrencePath) ? target.occurrencePath : [];
-    return target.moduleName !== state.currentModule?.name ||
-      (target.rootModuleName || target.moduleName) !== currentRootModuleName ||
-      !services.sameOccurrencePath(currentOccurrencePath, targetOccurrencePath);
+    return !sameOccurrence(target, {
+      moduleName: state.currentModule?.name,
+      rootModuleName: state.occurrenceContext?.rootModuleName || state.currentModule?.name,
+      occurrencePath: state.occurrenceContext?.occurrencePath || []
+    });
   }
 
-  function replaceFocusWithSelectionTarget(target, switchModule = false) {
+  function replaceFocusWithSelectionTarget(target) {
     let requestContext = null;
     const report = (level, message, code, outcome, error = null, nodeId = null) => {
       const session = services.singleViewSession.readState();
@@ -169,20 +146,17 @@ export function createSelectionNavigationController({ state, elements, services,
         ...(nodeId ? { nodeId } : {}), ...(error ? { error } : {})
       });
     };
-    if (switchModule) {
+    const destination = { rootModuleName: target.rootModuleName, occurrencePath: target.occurrencePath };
+    if (activity) {
       return services.selectModule(target.moduleName, {
-        rootModuleName: target.rootModuleName, occurrencePath: target.occurrencePath,
+        ...destination,
         navigationFocus: { target, replace: true },
         onWorkspaceCommit: (_workspace, context) => { requestContext = context; },
         onRendered: finish
       });
     }
-    const node = target.kind === "node"
-      ? state.fullGraph?.nodes.find((item) => item.id === target.id)
-      : null;
-    const objectRef = target.kind === "net"
-      ? services.singleViewSession.objectRefForNet(target.name)
-      : node ? services.singleViewSession.objectRefForNode(node) : null;
+    services.selectModule(target.moduleName, { ...destination, deferRender: true });
+    const objectRef = services.singleViewSession.objectRefForNet(target.name);
     if (!objectRef) {
       services.setStatus("Connected hierarchy object is unavailable");
       return;
@@ -205,69 +179,76 @@ export function createSelectionNavigationController({ state, elements, services,
 
     function finish(graph) {
       let status = `Focused connected object in ${state.currentModule.displayName}`;
-      if (target.kind === "net") {
-        const edge = findGraphNetEdges(graph, target.name)[0];
-        const endpoint = graph.nodes.find((item) => item.kind === "cell" && item.isFocusedNetEndpoint)
-          || graph.nodes.find((item) => item.isFocusedNetEndpoint);
-        if (edge || graph.unroutedNets?.includes(target.name)) setSelectedNet(target.name, false);
-        else if (endpoint) {
-          setSelectedNode(endpoint.id, false);
-          const endpointType = endpoint.kind === "cell" ? "instance" : "endpoint";
-          status = `Focused parent ${endpointType} ${endpoint.label}; ${target.name} has no drawn connection`;
-          report("warning", "Parent net has no drawable segment; focused its connected endpoint",
-            "hierarchy.parent-net-without-edge", `parent-${endpointType}-focused`, null, endpoint.id);
-        } else {
-          setSelectedNode(null, false);
-          const error = new Error("Parent connection has no available endpoint");
-          report("error", error.message, "hierarchy.parent-target-unavailable", "target-unavailable", error);
-          services.setStatus(error.message);
-          return;
-        }
-        if (edge) services.centerGraphPoint(services.getEdgeCenter(edge));
-        else if (endpoint) services.centerGraphPoint({
-          x: endpoint.x + endpoint.width / 2, y: endpoint.y + endpoint.height / 2
-        }, endpoint.width);
+      const edge = findGraphNetEdges(graph, target.name)[0];
+      const endpoint = !edge && (graph.nodes.find(item => item.kind === "cell" && item.isFocusedNetEndpoint)
+        || graph.nodes.find(item => item.isFocusedNetEndpoint));
+      if (edge || graph.unroutedNets?.includes(target.name)) setSelectedNet(target.name, false);
+      else if (endpoint) {
+        setSelectedNode(endpoint.id, false);
+        const endpointType = endpoint.kind === "cell" ? "instance" : "endpoint";
+        status = `Focused parent ${endpointType} ${endpoint.label}; ${target.name} has no drawn connection`;
+        report("warning", "Parent net has no drawable segment; focused its connected endpoint",
+          "hierarchy.parent-net-without-edge", `parent-${endpointType}-focused`, null, endpoint.id);
       } else {
-        const positioned = findGraphNodeById(graph, target.id);
-        setSelectedNode(positioned ? target.id : null, false);
-        if (positioned) services.centerGraphPoint({ x: positioned.x + positioned.width / 2, y: positioned.y + positioned.height / 2 }, positioned.width);
+        setSelectedNode(null, false);
+        const error = new Error("Parent connection has no available endpoint");
+        report("error", error.message, "hierarchy.parent-target-unavailable", "target-unavailable", error);
+        services.setStatus(error.message);
+        return;
       }
+      if (edge) services.centerGraphPoint(services.getEdgeCenter(edge));
+      else if (endpoint) centerNode(endpoint);
       services.setStatus(status);
     }
   }
 
-  function focusSingleSelectionTarget(target) {
+  function centerNode(node) {
+    services.centerGraphPoint({ x: node.x + node.width / 2, y: node.y + node.height / 2 }, node.width);
+  }
+
+  function acceptTerminal(node, target) {
+    if (!target.terminalId || graphTerminalPorts(node, target.terminalId).length) return true;
+    services.setStatus("The connected pin is no longer available. Select the object again.");
+    return false;
+  }
+
+  function focusSingleSelectionTarget(target, graph = state.graph) {
     if (target.kind === "net") {
-      const edge = findGraphNetEdges(state.graph, target.name)[0];
-      if (!edge && !state.graph?.unroutedNets?.includes(target.name)) return false;
+      const edge = findGraphNetEdges(graph, target.signalRange || target.name)[0];
+      if (!edge && !graph?.unroutedNets?.includes(target.name)) return false;
       setSelectedNet(target.name);
-      services.centerGraphPoint(services.getEdgeCenter(edge));
-      services.setStatus(`Connected net: ${edge?.label || target.name}`);
+      if (edge) services.centerGraphPoint(services.getEdgeCenter(edge));
+      services.setStatus(`Connected net: ${target.signalRange ? target.name : edge?.label || target.name}`);
       return true;
     }
 
-    const node = findGraphNodeById(state.graph, target.id);
+    const node = findGraphNodeById(graph, target.id);
     if (!node) return false;
-    setSelectedNode(target.id);
-    services.centerGraphPoint({
-      x: node.x + node.width / 2,
-      y: node.y + node.height / 2
-    }, node.width);
-    services.setStatus(`Connected ${node.kind}: ${node.label}`);
+    if (!acceptTerminal(node, target)) return true;
+    const ref = target.terminalId && services.singleViewSession.objectRefForNode(node);
+    setSelectedNode(target.id, true, ref ? { objectRef: { ...ref, terminalId: target.terminalId } } : {});
+    centerNode(node);
+    services.setStatus(connectionStatus(node, target));
     return true;
   }
 
   function selectionTargetExists(graph, target) {
-    if (target.kind === "net") return findGraphNetEdges(graph, target.name).length > 0;
+    if (target.kind === "net") return findGraphNetEdges(graph, target.signalRange || target.name).length > 0 ||
+      Boolean(graph?.unroutedNets?.includes(target.name));
     return Boolean(findGraphNodeById(graph, target.id));
   }
 
-  function navigateCompareSelectionTarget(target) {
-    const side = state.compare.selectedSide || "left";
+  function navigateCompareSelectionTarget(target, side = state.compare.selectedSide) {
+    if (!side) return;
     const graph = state.compare.graphs[side];
+    if (target.moduleName) {
+      if (!connectionScope) { services.setStatus("Connection scope unavailable"); return; }
+      const navigation = connectionScope.compare(target, side);
+      if (navigation !== null) return navigation;
+    }
     if (outsidePath(graph, target)) { services.setStatus("Connection outside Show Path"); return; }
     if (target.kind === "net") {
-      if (!findGraphNetEdges(graph, target.name).length && !graph?.unroutedNets?.includes(target.name)) {
+      if (!selectionTargetExists(graph, target)) {
         services.setStatus("Connected net is outside the current compare cone");
         return;
       }
@@ -283,17 +264,31 @@ export function createSelectionNavigationController({ state, elements, services,
     }
     const kind = getCompareNodeSelectionKind(node);
     const member = node.logicalPorts?.find(port => port.id === target.id);
-    services.selectCompareObject(kind, member?.name || getCompareNodeName(node), true, side);
-    services.setStatus(`Connected ${node.kind}: ${node.label}`);
+    const name = member?.name || getCompareNodeName(node);
+    if (!acceptTerminal(node, target)) return;
+    if (target.terminalId) {
+      services.selectCompareObject(kind, name, true, side, true, { terminalId: target.terminalId });
+    } else services.selectCompareObject(kind, name, true, side);
+    services.setStatus(connectionStatus(node, target));
   }
 
   return Object.freeze({ handleSingleNodeSelection, handleSingleNetSelection, setSelectedNode, setSelectedNet, clearSchematicSelection, handleSelectionNavigationClick, navigateSingleSelectionTarget, selectionTargetChangesHierarchyContext, replaceFocusWithSelectionTarget, focusSingleSelectionTarget, selectionTargetExists, navigateCompareSelectionTarget });
+}
+
+function connectionStatus(node, target) {
+  const label = `Connected ${node.kind}: ${node.label}`;
+  if (node.kind !== "cell") return label;
+  const port = graphTerminalPorts(node, target.terminalId)[0];
+  if (!port) return label + " (cell only)";
+  const shared = port.logicalPins?.length > 1 ? ` (shared pin ${port.pin})` : "";
+  return label + " · " + target.terminalId + shared;
 }
 
 function outsidePath(graph, target) {
   const path = graph?.path;
   if (!path) return false;
   if (target.kind !== "net") return !(path.nodeIds.has(target.id) || path.logicalNodeIds?.has(target.id));
+  if (target.signalRange) return !findGraphNetEdges(graph, target.signalRange).some(edge => path.edgeIds.has(edge.id));
   return !(path.nets.has(target.name) || graph.edges.some(edge =>
     edge.busAdapterNodeId && edge.net === target.name && path.edgeIds.has(edge.id)));
 }
@@ -313,7 +308,7 @@ export const selectionNavigationPorts = Object.freeze({
   ],
   services: [
     "renderSelection", "renderNetSelection", "centerGraphPoint", "getEdgeCenter", "commitViewHistory", "renderCurrentModuleGraph",
-    "logProcess", "runViewHistoryTransaction", "sameOccurrencePath", "schematicSelectionController",
+    "logProcess", "runViewHistoryTransaction", "schematicSelectionController",
     "selectCompareObject", "selectModule", "setSingleTransform", "setStatus", "singleViewSession",
     "updateViewControls"
   ]

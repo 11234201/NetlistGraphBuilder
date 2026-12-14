@@ -7,6 +7,8 @@ import { resolveLayoutGoldenModule } from "../../src/app/layoutGoldenImport.js";
 import { compareSelectionId } from "../../src/domains/netlist/compare_objects.js";
 import { renderCompareSelectionHighlights } from "../../src/app/compare_selection_highlights.js";
 import { parseVerilog } from "../../src/parser/verilogParser.js";
+import { withInspectorParentBindings } from "../../src/domains/netlist/inspector_parent_bindings.js";
+import { buildWorkspaceGraph } from "../../src/domains/netlist/netlist_graph_projection.js";
 import { buildSchematicGraph } from "../../src/netlist/graph.js";
 import { createNavigationCommands } from "../../src/app/remote_navigation_commands.js";
 import { createLayoutCommands } from "../../src/app/remote_layout_commands.js";
@@ -187,3 +189,90 @@ test("Compare preserves per-side selections while highlighting the homolog on th
   assert.equal(elements.leftMount.nodes["cell:second"].classes.size,0);
   assert.ok(elements.leftMount.nodes["cell:first"].classes.has("is-selected"));
 });
+
+for (const side of [null, "left", "right"]) {
+  test("inspect follow verifies the parent binding on the requested side before any local selection; side=" + side, async () => {
+    const design = parseVerilog("module child(input a,b,output y); AND2_X1 g(.A1(a),.A2(b),.ZN(y)); endmodule " +
+      "module top(input a,b,output y); child inst(.a(b),.b(a),.y(y)); endmodule");
+    const [child, top] = design.modules;
+    const graph = module => buildSchematicGraph(module, { moduleLibrary: design.modules });
+    const full = graph(child), parent = graph(top);
+    const view = { full, graph: full, moduleName: "child", documentId: "hierarchy", sourceRevision: 7,
+      compare: Boolean(side), side, selectedSide: side === "left" ? "right" : "left", selected: "cell:g",
+      occurrence: { rootModuleName: "top", occurrencePath: ["inst"] } };
+    let calls = 0;
+    async function navigate(target, requestedSide = null) {
+      calls++;
+      assert.equal(requestedSide, side);
+      assert.equal(view.selected, "cell:g");
+      assert.equal(target.moduleName, "top");
+      await Promise.resolve();
+      Object.assign(view, { graph: parent, full: parent, selected: "net:" + target.name, moduleName: target.moduleName,
+        occurrence: { rootModuleName: target.rootModuleName, occurrencePath: target.occurrencePath } });
+    }
+    const execute = createNavigationCommands({ read: () => view, renderCompletion: createRemoteRenderCompletion(),
+      domainWorkbench: { navigation: { read: () => null } },
+      actions: {
+        currentHierarchyInspectionContext(requestedSide) {
+          assert.equal(requestedSide, side);
+          return withInspectorParentBindings({ design, currentModule: child, ...view.occurrence });
+        },
+        navigateCompareSelectionTarget: navigate, navigateSingleSelectionTarget: navigate
+      }
+    });
+    const opts = side ? { side: side === "left" ? "A" : "B" } : {};
+    const rows = await execute({ name: "inspect connections", args: ["cell:g"], opts: { ...opts, group: "parent" } });
+    const target = rows.items.find(row => row.boundary === "child.a").target;
+    assert.equal(target.name, "b");
+    const follow = value => execute({ name: "inspect follow", args: [JSON.stringify(value)], opts });
+    await assert.rejects(follow({ ...target, occurrencePath: ["wrong"] }), { code: "STALE_REFERENCE" });
+    await assert.rejects(follow({ ...target, side: side ? null : "A" }), { code: "STALE_REFERENCE" });
+    await assert.rejects(follow({ ...target, name: "fake" }), { code: "STALE_REFERENCE" });
+    assert.equal(calls, 0);
+    const result = await follow(target);
+    assert.equal(result.selection.moduleName, "top");
+    assert.equal(result.selection.name, "b");
+    assert.deepEqual(result.selection.occurrencePath, []);
+    await assert.rejects(follow(target), { code: "STALE_REFERENCE" });
+    assert.equal(calls, 1);
+  });
+}
+
+for (const side of [null, "left", "right"]) {
+  test("remote links reprove terminal, bit and intersection together before navigation; side=" + side, async () => {
+    const { modules } = parseVerilog("module top(input [7:0] a, output [3:0] y); BUF u(.A({a[7:6],a[2:1]}),.Y(y)); endmodule");
+    const full = buildWorkspaceGraph(modules[0], { connectionMode: "bits", moduleLibrary: modules });
+    const view = { full, graph: full, moduleName: "top", documentId: "doc", sourceRevision: 7,
+      compare: Boolean(side), side, selectedSide: side, selected: "net:a[7:0]" };
+    const calls = [];
+    function navigate(target, actualSide = null) {
+      assert.equal(actualSide, side);
+      calls.push(target);
+      view.selected = target.kind === "node" ? target.id : "net:" + target.name;
+      view.selectedRef = target.terminalId ? { documentId: "doc", unitId: "top", kind: "cell", localId: "u", terminalId: target.terminalId } : null;
+    }
+    const execute = createNavigationCommands({ read: () => view,
+      renderCompletion: { run: callback => callback() }, domainWorkbench: { navigation: { read: () => null } },
+      actions: { selectionTargetExists: () => true, navigateSingleSelectionTarget: navigate, navigateCompareSelectionTarget: navigate }
+    });
+    const opts = side ? { side: side === "left" ? "A" : "B" } : {};
+    const follow = target => execute({ name: "inspect follow", args: [JSON.stringify(target)], opts });
+    const { items } = await execute({ name: "inspect connections", args: [], opts: { ...opts, group: "load" } });
+    assert.deepEqual(items.map(row => row.netTarget.name), ["a[7:6]", "a[2:1]"]);
+    const [first, second] = items[0].peerTargets, range = items[0].netTarget;
+    assert.equal(first.terminalId, "A{3}");
+    for (const fake of [{ ...first, terminalId: second.terminalId }, { ...first, signalRange: second.signalRange },
+      { ...first, terminalId: "fake" }, { ...first, origin: undefined }, { ...range, name: "a[7:0]" },
+      { ...range, signalRange: items[1].netTarget.signalRange }]) {
+      await assert.rejects(follow(fake), { code: "STALE_REFERENCE" });
+    }
+    view.graph = { ...full, edges: [], nodes: [] };
+    await assert.rejects(follow(first), { code: "OBJECT_NOT_VISIBLE" });
+    await assert.rejects(follow(range), { code: "OBJECT_NOT_VISIBLE" });
+    assert.equal(calls.length, 0);
+    view.graph = full;
+    assert.equal((await follow(first)).selection.objectRef.terminalId, first.terminalId);
+    assert.equal((await follow(range)).selection.id, "net:a[7:6]");
+    assert.equal(calls.length, 2);
+  });
+}

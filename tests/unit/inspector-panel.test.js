@@ -39,6 +39,23 @@ test("a single high-fanout pin and traversal list also have bounded target pages
   assert.equal(targets.length, 30);
 });
 
+test("folded outputs keep every alias and escaped endpoint accessible in independent groups", () => {
+  const netTargets = Array.from({ length: 21 }, (_, index) => ({ kind: "net", name: "alias" + index }));
+  const row = { ...connection(0), netTargets,
+    peerTargets: [{ kind: "node", id: "cell:u", terminalId: 'Y"><script>', signalRange: { signalId: "<&>", left: 0, right: 0 } }] };
+  const inspection = { kind: "cell", summary: [], connections: [row] };
+  const html = renderObjectDetails(inspection);
+  assert.match(html, /data-inspection-page-group="nets:0"/);
+  assert.doesNotMatch(html, /alias20|<script>|<&>/);
+  assert.match(html, /data-selection-target-terminal="Y&quot;&gt;&lt;script&gt;"/);
+  const list = { dataset: { inspectionList: "nets:0" }, closest: () => panel, querySelectorAll: () => [] };
+  const panel = { querySelector() {}, addEventListener() {}, querySelectorAll: () => [list] };
+  mountObjectDetails({ querySelector: key => key === "[data-object-connections]" ? panel : null }, inspection);
+  openInspectionPage(list, 2);
+  assert.match(list.innerHTML, /data-selection-target-name="alias20"/);
+  assert.doesNotMatch(list.innerHTML, /alias19/);
+});
+
 test("Split pin net links use bounded pages and keep every alias branch reachable", () => {
   const targets = Object.freeze(Array.from({ length: 25 }, (_, index) =>
     ({ kind: "net", name: `n[${index}]`, label: `n[${index}]` })));
@@ -108,7 +125,7 @@ test("net summary does not repeat an unbounded load-name list above paginated co
     connections: [{ ...connection(0), pin: "driver" }, { ...connection(1), pin: "load" }] };
   const html = renderObjectDetails(inspection);
   assert.doesNotMatch(html, /unbounded raw load list/);
-  assert.match(html, /1 connection\(s\); see Connections/);
+  assert.match(html, /Connections<\/dt><dd><code>2<\/code>/);
   assert.match(html, /data-selection-target-id="cell:u1"/);
 });
 

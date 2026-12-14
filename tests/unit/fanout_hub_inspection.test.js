@@ -247,3 +247,17 @@ test("same-net hubs have distinct stable identities even when display IDs are re
   const legacyHub = { id: "hub:legacy:0", kind: "hub", ref: { name: "legacy" } };
   assert.equal(findCompareNode({ nodes: [legacyHub] }, "hub", "legacy"), legacyHub, "old graphs without stable identities retain name lookup");
 });
+
+test("a hub qualifies an output port once and retains a same-named cell and pin", () => {
+  const { display, hub } = fixture(12);
+  const firstTap = display.edges.find(edge => edge.source === hub.id);
+  const join = display.nodes.find(node => node.id === firstTap.target);
+  const terminal = join.busAdapter.nodeId, name = join.busAdapter.pin;
+  for (const [kind, expected] of [["output", name], ["cell", name + "." + name]]) {
+    const graph = { ...display, nodes: display.nodes.map(node =>
+      node.id === terminal ? { ...node, kind, label: name } : node) };
+    const peer = inspectGraphNode(graph, hub).connections[1].peerTargets.find(target => target.id === join.id);
+    assert.equal(peer.terminalLabel, expected);
+    assert.equal(peer.terminalId, undefined);
+  }
+});

@@ -73,7 +73,7 @@ export function inspectPinSignals(graph, node, endpoints) {
     if (result && source?.directAssignment && source.target) {
       name = portSignal(source.target, source.targetRange)?.name || source.target;
     }
-    return { pin: pinName, direction, name, width };
+    return { pin: pinName, rawPin: pin.pin, direction, name, width };
   });
   return signals.some(signal => signal.width > 1) ? signals : [];
 }

@@ -49,7 +49,8 @@ await runBrowserTest(async ({ browser, url }) => {
   const addPins = [["A", "4 bits", "base[3:0]"], ["B", "4 bits", "delta[3:0]"], ["Y", "4 bits", "sum[3:0]"]];
   const checkPins = async (section, expected) => {
     await section.waitFor();
-    const pins = await section.locator("tbody tr").evaluateAll(rows => rows.map(row =>
+    assert.equal(await inspector.locator('[data-inspection-list="pin-signals"]').count(), 1);
+    const pins = await section.locator('.pin-signal-table > tbody > tr').evaluateAll(rows => rows.map(row =>
       [row.querySelector("th code").textContent, row.cells[1].textContent, row.cells[2].textContent]));
     assert.deepEqual(pins, expected);
   };
@@ -70,8 +71,12 @@ await runBrowserTest(async ({ browser, url }) => {
         await operator(mount, family).click();
         await tab("connections");
         await checkPins(connections, expected);
+        assert.equal(await attributes.count(), 0);
+        assert.ok(await connections.locator("[data-selection-target-id]").count());
         await tab("attributes");
         await checkPins(attributes, expected);
+        assert.equal(await connections.count(), 0);
+        assert.equal(await attributes.locator("[data-selection-target-id]").count(), 0);
       }
       for (const signal of ["lhs", "rhs"]) {
         await page.locator("#fitButton").click();
@@ -128,10 +133,15 @@ await runBrowserTest(async ({ browser, url }) => {
     await single.locator('[data-node-id="cell:one"] .node-shape').click();
     for (const [name, section] of [["attributes", attributes], ["connections", connections]]) {
       await tab(name);
-      assert.equal(await section.locator("tbody tr").count(), 100);
+      assert.equal(await inspector.locator('[data-inspection-list="pin-signals"]').count(), 1);
+      const rows = section.locator(".pin-signal-table > tbody > tr");
+      assert.equal(await rows.count(), 100);
       await section.getByRole("button", { name: "Next" }).click();
       assert.match(await section.innerText(), /P101\s+input\s+8 bits\s+a\[7:0\]/);
+      assert.deepEqual(await rows.locator("th code").allTextContents(), ["P100", "P101", "Y"]);
     }
+    await tab("attributes");
+    assert.equal(await attributes.locator(".pin-signal-table > tbody > tr").count(), 3);
 
     // The full-width carrier bypasses three operators. Select the middle
     // of its longest segment, then a short tap of the very same input.

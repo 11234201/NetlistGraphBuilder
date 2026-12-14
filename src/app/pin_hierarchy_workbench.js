@@ -3,9 +3,11 @@ import { createPinHierarchyNavigation } from "./pin_hierarchy_navigation.js";
 import { confirmPinHierarchyWorkspace, selectPinHierarchyTarget } from "./pin_hierarchy_workspace.js";
 
 export function attachPinHierarchyNavigation({ readContext, readDestination, readDocumentElement, services, actions }) {
-  function openTarget(target, side, isCurrent, label) {
+  function openTarget(target, side, isCurrent, label, captureJob) {
     const { module, workspace, documentId } = readDestination(target.moduleName, side);
-    if (!module) return;
+    if (!module) throw Object.assign(new Error("Hierarchy module is no longer available"), {
+      code: "hierarchy.module-unavailable"
+    });
     return actions.runViewHistoryTransaction({
       label: label || (target.instance ? "Step out to parent pin" : "Step into module pin"),
       affectedSessionIds: [side ? `compare:${side}` : "single:primary"]
@@ -13,7 +15,7 @@ export function attachPinHierarchyNavigation({ readContext, readDestination, rea
       const complete = graph => {
         const { node, objectRef } = selectPinHierarchyTarget(graph, target, documentId);
         if (side) {
-          const kind = target.objectKind || (target.instance ? "cell" : "port");
+          const kind = target.kind === "net" ? "net" : target.objectKind || (target.instance ? "cell" : "port");
           actions.selectCompareObject(kind, objectRef.localId, true, side, false,
             { objectRef: { ...objectRef, kind }, localOnly: true });
         } else {
@@ -23,12 +25,12 @@ export function attachPinHierarchyNavigation({ readContext, readDestination, rea
             { x: node.x + node.width / 2, y: node.y + node.height / 2 }, node.width);
         }
         actions.commitViewHistory();
-        resolve();
+        resolve(true);
       };
-      const callbacks = { onFailed: reject, onCancelled: resolve };
+      const callbacks = { onFailed: reject, onCancelled: () => resolve(false) };
       if (side) {
         actions.renderCompareGraphs({ ...callbacks, onCommitted: graphs => complete(graphs[side]),
-          navigationCandidate: { side, target, module, isCurrent, commit: apply => apply() } });
+          navigationCandidate: { side, target, module, isCurrent, captureJob, commit: apply => apply() } });
         return;
       }
       actions.renderCurrentModuleGraph({

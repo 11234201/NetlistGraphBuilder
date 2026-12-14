@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createOfflineReleaseTestServer, runBrowserTest } from "./browser_test_session.mjs";
+import { assertPinBits } from "./inspector_test_helpers.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -80,12 +81,10 @@ await runBrowserTest(async ({ browser, url }) => {
   if (await navigator.getAttribute("aria-expanded") === "true") await navigator.click();
   await page.locator("#fitButton").click();
   await canvas.locator('[data-node-id="cell:u5"] .node-shape').first().click();
-  const inspector = await page.locator("#inspectorPanel").innerText();
-  assert.match(inspector, /u5/);
-  assert.match(inspector, /w12\[0\]/);
-  assert.match(inspector, /w12\[1\]/);
-  const joinTrunk = `bus-join:${JSON.stringify(["cell:u3", "B"])}:trunk`;
   const busInspector = page.locator("#inspectorPanel");
+  assert.equal(await busInspector.locator("[data-selection-label]").innerText(), "u5");
+  await assertPinBits(page, "Y", ["w12[0]", "w12[1]"]);
+  const joinTrunk = `bus-join:${JSON.stringify(["cell:u3", "B"])}:trunk`;
 
   async function checkBitMapping(kind, commonPin, commonPeer, expected) {
     const mapping = busInspector.locator(`[data-bus-mapping="${kind}"]`);
@@ -139,11 +138,12 @@ await runBrowserTest(async ({ browser, url }) => {
   async function checkJoinOutput(mount) {
     await busInspector.locator("[data-selection-label]").filter({ hasText: "2 bit" }).waitFor();
     const connections = busInspector.locator('[data-inspection-list="connections"]');
-    await connections.getByRole("row", { name: /driver.*Join\.out/ }).waitFor();
-    await connections.getByRole("row", { name: /load.*u3\.B/ }).waitFor();
+    await connections.getByRole("row", { name: /Display source.*Join\.out/ }).waitFor();
+    await connections.getByRole("row", { name: /Display sink.*u3\.B/ }).waitFor();
     assert.equal(await busInspector.locator("[data-route-net]").count(), 0);
     assert.equal(await mount.locator(`.edge.is-selected[data-net=${JSON.stringify(joinTrunk)}]`).count(), 1);
     assert.equal(await mount.locator(".edge.is-selected").count(), 1);
+    await busInspector.locator("details.connection-adapter-details > summary").click();
     await checkJoinMapping();
   }
 

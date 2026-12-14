@@ -196,7 +196,8 @@ await runBrowserTest(async ({ browser, url }) => {
   const inspector = page.locator("#inspectorPanel [data-inspector-summary]");
   const identity = await inspector.getAttribute("data-selection-identity");
   const scope = inspector.locator(".inspector-object-scope"), occurrence = await scope.innerText();
-  assert.equal(identity, "cell:gate0");
+  assert.equal(await inspector.locator("[data-inspector-copy]").getAttribute("data-inspector-copy"), "gate0");
+  assert.ok(JSON.parse(identity).includes(await rightLeaf.getAttribute("data-node-id")));
   assert.match(occurrence, /u_right.*u_mid.*u_leaf/s);
   await page.locator('#selectionDetails [data-inspector-action="open-in-module"]').click();
   await page.waitForFunction(() => document.querySelector("#workspaceTitle").textContent.includes("leaf"));
@@ -209,6 +210,7 @@ await runBrowserTest(async ({ browser, url }) => {
   // Two occurrences share a leaf name. Start on its sibling so an ignored
   // Canvas click cannot pass by retaining the previous Inspector selection.
   await drawing.locator('[data-kind="cell"][data-label="gate0"][data-node-id*="u_left"] .node-shape').click();
+  assert.notEqual(await inspector.getAttribute("data-selection-identity"), identity);
   assert.match(await scope.innerText(), /u_left.*u_mid.*u_leaf/s);
   const target = await rightLeaf.locator(".node-shape").boundingBox();
   await page.locator("#rendererSelect").selectOption("canvas", { force: true });

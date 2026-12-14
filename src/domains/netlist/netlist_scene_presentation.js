@@ -351,10 +351,14 @@ function createPortPrimitives(node, { outline, operatorShape, portLabels, pinDec
       ...(widthText ? [title(widthText)] : [])];
     const markerAttributes = { ...(operatorShape ? { "data-pin": port.pin, "data-pin-side": port.side } : {}),
       ...(hideLabel ? { "aria-label": displayLabel } : {}) };
+    const terminal = port.terminalId ?? (port.logicalPins ? port.rawPin : port.pin);
     const hierarchyAttributes = hasHierarchyPinTargets(node)
       ? { "data-pin-name": port.rawPin || port.pin, "data-pin-direction": port.direction,
-        "data-pin-terminal": port.terminalId ?? (port.logicalPins ? port.rawPin : port.pin) } : null;
-    Object.assign(markerAttributes, hierarchyAttributes);
+        "data-pin-terminal": terminal } : null;
+    // Both painters use the terminal for highlighting. Only hierarchy pins
+    // expose the name and direction used by the double-click navigation hit.
+    if (hierarchyAttributes) Object.assign(markerAttributes, hierarchyAttributes);
+    else if (node.kind === "cell" && terminal) markerAttributes["data-pin-terminal"] = terminal;
     const marker = svgElement("circle", { class: `${pin.bubble ? "pin-bubble" : "pin-dot"}${timingClass}`,
       cx: pin.markerX, cy: pin.markerY, r: pin.markerRadius, ...markerAttributes }, markerChildren);
     const clock = pin.clock ? createClockTriangle(px, py, pin.inward, pin.clockOffset, pin.scale) : null;

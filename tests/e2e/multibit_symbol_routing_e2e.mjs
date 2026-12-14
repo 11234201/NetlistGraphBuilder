@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_LAYOUT_PROVIDER_ID } from "../../src/layout/providerDefaults.js";
 import { createOfflineReleaseTestServer, runBrowserTest } from "./browser_test_session.mjs";
+import { assertPinBits } from "./inspector_test_helpers.mjs";
 
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -184,9 +185,7 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.ok((await vector.canvas.locator(".wire-label").allTextContents()).includes("w12[1:0]"));
     const mux = vector.canvas.locator('[data-node-id="cell:u5"]');
     await mux.locator(".node-shape").click();
-    const inspector = vector.page.locator("#inspectorPanel");
-    assert.match(await inspector.innerText(), /w12\[1\]/);
-    assert.match(await inspector.innerText(), /w12\[0\]/);
+    await assertPinBits(vector.page, "Y", ["w12[0]", "w12[1]"]);
     await screenshot(vector.page, `u5-${name}`);
   }
   await select(vector.page, "#netlistConnectionModeSelect", "bits");

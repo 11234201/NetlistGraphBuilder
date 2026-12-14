@@ -26,8 +26,13 @@ test("pin signals show actual operand widths independently of evaluation or outp
       const inspection = inspectGraphNode(graph, cell(graph));
       assert.deepEqual(pinRows(inspection), [["A", "a[0:7]", 8], ["B", "b[5:2]", 4], ["Y", "y" + result, width]]);
       const html = renderObjectDetails(inspection);
-      assert.equal(html.match(/data-inspector-signals/g).length, 2);
-      assert.match(attributes(html), /8 bits.*a\[0:7\][\s\S]*4 bits.*b\[5:2\]/);
+      assert.equal(html.match(/data-inspector-signals/g).length, 1);
+      assert.match(html, /8 bits.*a\[0:7\][\s\S]*4 bits.*b\[5:2\]/);
+      assert.match(attributes(html), /data-pin-table-host/);
+      assert.doesNotMatch(attributes(html), /data-inspector-signals/);
+      const active = renderObjectDetails(inspection, { activeTab: "attributes" });
+      assert.equal(active.match(/data-inspector-signals/g).length, 1);
+      assert.match(attributes(active), /8 bits.*a\[0:7\][\s\S]*4 bits.*b\[5:2\]/);
       assert.match(attributes(html), /Inference details/);
       assert.deepEqual(graph, before);
     }
@@ -105,7 +110,7 @@ test("explicit cells with and without operator profiles use raw pins, including 
   const graph = build("module t(input [7:0] a, input [3:0] b,output y); CUSTOM_MACRO u(.A(a[31:24]),.B(b),.Y(y)); endmodule");
   const inspection = inspectGraphNode(graph, cell(graph));
   assert.deepEqual(pinRows(inspection)[0], ["A", "a[31:24]", null]);
-  assert.match(attributes(renderObjectDetails(inspection)), /Unknown.*a\[31:24\]/);
+  assert.match(attributes(renderObjectDetails(inspection, { activeTab: "attributes" })), /Unknown.*a\[31:24\]/);
 });
 
 test("whole buses, their ports, selected subranges and individual bits expose the selected signal in Attributes", () => {
@@ -176,7 +181,7 @@ test("escaped pin and wire names keep display spelling, safe HTML and canonical 
   const wire = inspectGraphNet(graph, "pin<&>");
   assert.equal(wire.connections[0].netTarget.name, "pin<&>");
   for (const inspection of [wire, inspectGraphNode(graph, cell(graph))]) {
-    const html = renderObjectDetails(inspection);
+    const html = renderObjectDetails(inspection, { activeTab: "attributes" });
     assert.match(attributes(html), /\\pin&lt;&amp;&gt; \[0:7\]/);
     assert.doesNotMatch(html, /pin<&>/);
   }

@@ -102,12 +102,25 @@ test("Split preserves declared ascending positions and shares overlapping slice 
   ]);
   const joins = new Map(displayed.nodes.filter(node => node.gateKind === "join" &&
     ["cell:h", "cell:l", "cell:l2"].includes(node.busAdapter?.nodeId)).map(node => [node.busAdapter.nodeId, node.id]));
-  const mapping = inspectNetlistBusAdapter(displayed, split).busMapping.rows;
+  const inspection = inspectNetlistBusAdapter(displayed, split);
+  const mapping = inspection.busMapping.rows;
   assert.equal(mapping[1].peerTarget.id, joins.get("cell:h"));
   assert.deepEqual(mapping[2].peerTargets.map(peer => peer.id).sort(), [...joins.values()].sort());
   assert.deepEqual(mapping[3].peerTargets.map(peer => peer.id).sort(),
     [joins.get("cell:l"), joins.get("cell:l2")].sort());
+  assert.equal(mapping[1].peerTarget.terminalLabel, "h.A");
+  const html = renderObjectDetails(inspection);
+  for (const [receiver, label] of [["cell:l", "l.A"], ["cell:l2", "l2.A"]]) {
+    const target = mapping[3].peerTargets.find(peer => peer.id === joins.get(receiver));
+    assert.equal(target.label, "Join.2");
+    assert.equal(target.terminalLabel, label);
+    assert.equal(target.terminalId, undefined, "a Join is the navigation target, not a cell pin");
+    assert.ok(html.includes('title="Locate ' + label + ' · Join.2"'));
+    assert.ok(html.includes("<code>" + label + " · Join.2</code>"));
+  }
   assert.equal(mapping[4].peerTarget, null);
+  assert.deepEqual(inspectNetlistBusAdapter({ ...displayed, nodes: [...displayed.nodes].reverse(),
+    edges: [...displayed.edges].reverse() }, split), inspection);
   assert.deepEqual(displayed, before);
 });
 
@@ -149,6 +162,7 @@ test("Focused Split Inspector distinguishes hidden loads from unused bits in sou
   assert.ok(rows.filter(row => row.status).every(row => !row.netTarget && !row.peerTarget));
   assert.equal(rows[4].netTarget.name, "a[3]");
   assert.equal(rows[4].peerTarget.id, "cell:v");
+  assert.equal(rows[4].peerTarget.terminalId, "A");
   const html = renderObjectDetails(inspection);
   assert.equal(html.match(/Outside view/g)?.length, 2);
   assert.equal(html.match(/Unused/g)?.length, 2);
@@ -197,6 +211,8 @@ test("Split Inspector links every distinct net on a shared bit pin", () => {
   const inspection = inspectNetlistBusAdapter(displayed, split);
   const row = inspection.busMapping.rows.find(item => item.pin === "4");
   assert.deepEqual(row.peerTargets.map(peer => peer.label).sort(), ["Join.4", "v.A"]);
+  const receiver = displayed.nodes.find(node => node.kind === "output" && node.ref?.name === "y");
+  assert.equal(row.peerTargets.find(peer => peer.label === "Join.4").terminalLabel, receiver.label);
   assert.deepEqual(row.netTargets?.map(target => target.name).sort(), ["w[0]", "y[4]"]);
   for (const netTarget of row.netTargets) {
     assert.equal(netTarget.kind, "net");
@@ -292,4 +308,22 @@ test("Single preserves adapter selection through redraw and history in its ownin
   state.fullGraph = build("bus");
   bridge.refreshNavigation(projectNetlistBuses(state.fullGraph));
   assert.equal(state.selectedNodeId, null, "a matching adapter ID in another occurrence is not the selected object");
+});
+
+test("Split uses the declared tap owner, escapes the label, and retains the Join when the receiver is unavailable", () => {
+  const { displayed } = graphs(muxSource);
+  const split = displayed.nodes.find(({ busAdapter }) => busAdapter?.nodeId === "cell:u5" && busAdapter.pin === "Y");
+  const owner = displayed.nodes.find(node => node.id === "cell:u3");
+  const renamed = { ...displayed, nodes: displayed.nodes.map(node => node === owner ? { ...node, label: '<tap & "load">' } : node) };
+  const inspection = inspectNetlistBusAdapter(renamed, split);
+  const peer = inspection.busMapping.rows[1].peerTarget;
+  assert.equal(peer.terminalLabel, '<tap & "load">.B');
+  const html = renderObjectDetails(inspection);
+  assert.match(html, /&lt;tap &amp; &quot;load&quot;&gt;\.B/);
+  assert.doesNotMatch(html, /<tap/);
+  for (const nodes of [displayed.nodes.filter(node => node !== owner),
+    displayed.nodes.map(node => node === owner ? { ...node, label: undefined } : node)]) {
+    const unqualified = inspectNetlistBusAdapter({ ...displayed, nodes }, split).busMapping.rows[1].peerTarget;
+    assert.deepEqual(unqualified, { kind: "node", id: peer.id, label: "Join.1" });
+  }
 });

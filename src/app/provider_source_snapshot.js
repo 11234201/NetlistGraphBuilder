@@ -1,10 +1,10 @@
+import { withInspectorParentBindings } from "../domains/netlist/inspector_parent_bindings.js";
 import { createObjectRef, objectRefKey } from "../contracts/object_ref.js";
 import { createProviderSourceLookup } from "../domains/netlist/provider_focused_roots.js";
 import { getProviderModuleSource, providerProjectionForGraph } from "../domains/netlist/provider_source_registry.js";
 import { buildWorkspaceGraph } from "../domains/netlist/netlist_graph_projection.js";
-import { findGraphNodeByName } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNodeByName, sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
 
-const samePath = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
 const sourceRef = node => node?.providerObjectRef || node?.ref?.providerObjectRef;
 const sameKind = (a, b) => a === b || a === "port" && ["input", "output"].includes(b) || a === "cell" && b === "pin";
 const unavailable = cause => Object.assign(new Error("The projected object has no current source inspection snapshot", { cause }),
@@ -24,7 +24,7 @@ export function findProviderSelectionNode(graph, ref) {
   const node = (ref.kind === "net" ? graph.edges || [] : graph.nodes).find(node => {
     const source = sourceRef(node);
     return source && sameKind(source.kind, ref.kind) && source.moduleName === ref.unitId &&
-      source.canonicalId === ref.localId && samePath(source.occurrencePath, ref.occurrencePath);
+      source.canonicalId === ref.localId && sameOccurrencePath(source.occurrencePath ?? [], ref.occurrencePath ?? []);
   }) || null;
   if (node) {
     if (cache.refs.size >= 32) cache.refs.delete(cache.refs.keys().next().value);
@@ -51,7 +51,7 @@ export function createProviderSourceSnapshotQuery({ readModules, readScope, read
     if (!source || source.signal.aborted || source.documentId && source.documentId !== scope.documentId ||
         scope.sourceRevision && scope.sourceRevision !== source.info.sourceRevision ||
         !binding || binding.designId !== source.info.designId || binding.sourceRevision !== source.info.sourceRevision ||
-        binding.moduleName !== scope.unitId || binding.rootModuleName !== root || !samePath(binding.occurrencePath, scope.occurrencePath) ||
+        binding.moduleName !== scope.unitId || binding.rootModuleName !== root || !sameOccurrencePath(binding.occurrencePath ?? [], scope.occurrencePath ?? []) ||
         binding.documentId !== undefined && (binding.documentId !== scope.documentId || binding.documentId !== source.documentId) ||
         source.isCurrent && source.isCurrent() !== true) return null;
     return { source, scope, root, cache, modules, displayed: graph, projection,
@@ -112,7 +112,8 @@ export function createProviderSourceSnapshotQuery({ readModules, readScope, read
     const selected = ref.kind === "net" ? null : findGraphNodeByName(graph, ref.kind, ref.localId, ref.occurrencePath);
     if (ref.kind !== "net" && !selected) throw unavailable();
     return { ...result, graph, node: selected, ...(ref.kind === "net" ? { netName: ref.localId } : {}),
-      hierarchyContext: { design: { modules }, currentModule: module, rootModuleName: root, occurrencePath: ref.occurrencePath || [] } };
+      hierarchyContext: withInspectorParentBindings({ design: { modules }, currentModule: module,
+        rootModuleName: root, occurrencePath: ref.occurrencePath || [] }) };
   }
   return Object.freeze({ accepts, snapshot });
 }

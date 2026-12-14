@@ -245,7 +245,7 @@ function sideQuery(options, side) {
 
 function resolveSideInput(module, graph, query) {
   const { pinTarget, viewMode, outputName, coneDepth = 3, faninDepth = coneDepth, fanoutDepth = coneDepth } = query;
-  if (pinTarget) return pinHierarchyQuery(graph, module, pinTarget);
+  if (pinTarget) return pinHierarchyQuery(graph, module, pinTarget, undefined, query);
   if (viewMode === "hierarchy-overview") return { viewMode };
   const rootNodeIds = normalizeFocusedRootNodeIds(query.focusedRootNodeIds);
   if (rootNodeIds.length || viewMode === "focused") {

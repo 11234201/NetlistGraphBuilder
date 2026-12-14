@@ -6,7 +6,7 @@ import { cancelCanvasGestures } from "../ui/canvas_gesture_lifecycle.js";
 import { findModuleByName } from "./design_source_identity.js";
 import { findExpressionNode } from "../domains/netlist/expression_objects.js";
 import { getCompareNetCounterpartName } from "../domains/netlist/compare_objects.js";
-import { findGraphNetEdges } from "../domains/netlist/graph_object_refs.js";
+import { findGraphNetEdges, sameOccurrencePath } from "../domains/netlist/graph_object_refs.js";
 import { canZoomCompareSelection, isBusAdapter } from "./focused_root_context.js";
 import { readErrorField } from "../foundation/log_details.js";
 
@@ -82,7 +82,7 @@ export function createFocusNavigationController({ state, elements, services, act
   function focusStartupCells(values) {
     const focusTargets = (Array.isArray(values) ? values : [values]).map(normalizeStartupFocusTarget);
     const occurrenceTarget = focusTargets.find((target) => target.occurrencePath?.length);
-    if (occurrenceTarget && !sameOccurrencePath(state.occurrenceContext?.occurrencePath, occurrenceTarget.occurrencePath)) {
+    if (occurrenceTarget && !sameOccurrencePath(state.occurrenceContext?.occurrencePath ?? [], occurrenceTarget.occurrencePath)) {
       return new Promise((resolve, reject) => {
         services.selectModule(state.currentModule.name, {
           rootModuleName: occurrenceTarget.rootModuleName,
@@ -98,7 +98,7 @@ export function createFocusNavigationController({ state, elements, services, act
       const focus = target.localId.replace(/^cell:/, "");
       return state.fullGraph?.nodes.find((item) => {
         if (item.kind !== "cell") return false;
-        if (!sameOccurrencePath(item.ref?.occurrencePath, target.occurrencePath)) return false;
+        if (!sameOccurrencePath(item.ref?.occurrencePath ?? [], target.occurrencePath)) return false;
         return [item.id, item.id.replace(/^cell:/, ""), item.label, item.ref?.instance, item.ref?.instanceDisplayName]
           .includes(target.localId) || item.ref?.instance === focus;
       });
@@ -170,12 +170,6 @@ export function createFocusNavigationController({ state, elements, services, act
       };
     }
     return { kind: "cell", localId: String(value || "").replace(/^cell:/, "").trim(), occurrencePath: [] };
-  }
-
-  function sameOccurrencePath(left, right) {
-    const a = Array.isArray(left) ? left : [];
-    const b = Array.isArray(right) ? right : [];
-    return a.length === b.length && a.every((segment, index) => segment === b[index]);
   }
 
   function zoomToCompareSelection() {
@@ -257,7 +251,7 @@ export function createFocusNavigationController({ state, elements, services, act
     }));
   }
 
-  return Object.freeze({ focusSelectedCell, selectStartupModule, focusStartupCell, focusStartupCells, normalizeStartupFocusTarget, sameOccurrencePath, focusPositionedCell, focusPositionedEdge });
+  return Object.freeze({ focusSelectedCell, selectStartupModule, focusStartupCell, focusStartupCells, normalizeStartupFocusTarget, focusPositionedCell, focusPositionedEdge });
 }
 
 export const focusNavigationPorts = Object.freeze({

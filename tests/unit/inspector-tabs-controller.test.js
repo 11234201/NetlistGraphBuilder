@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createInspectorTabsController } from "../../src/ui/inspector_tabs_controller.js";
+import { bindInspectionPages, focusInspectionPage, openInspectionPage } from "../../src/ui/inspection_paging.js";
+import { mountObjectDetails } from "../../src/ui/objectDetailsPanel.js";
 
 function element(dataset = {}) {
   const listeners = new Map();
@@ -17,11 +19,16 @@ function element(dataset = {}) {
     classList: { toggle() {} }, focus() { this.focused = true; } };
 }
 
-function fixture() {
+function fixture(bindPanel = () => {}) {
+  function section(inspectorSection) {
+    const panel = element({ inspectorSection });
+    bindPanel(panel);
+    return panel;
+  }
   const container = element();
   const scroll = element();
   const summaryButton = element();
-  let panels = [element({ inspectorSection: "connections" }), element({ inspectorSection: "timing" })];
+  let panels = ["connections", "timing"].map(section);
   let summary = element({ selectionIdentity: "module-a:u0" });
   let inferenceDetails = null;
   let summaryHeight = null;
@@ -51,7 +58,7 @@ function fixture() {
   const frames = new Map();
   class Observer {
     constructor(callback) { this.callback = callback; observer = this; }
-    observe() { this.observing = true; }
+    observe(target, options) { this.observing = true; this.options = options; }
     disconnect() { this.observing = false; }
   }
   return { container, scroll, summaryButton, status, Observer,
@@ -66,7 +73,7 @@ function fixture() {
       summary.getBoundingClientRect = () => { measurements++; return { height: summaryHeight }; };
     },
     replace(id, available = ["connections", "timing"], hasInferenceDetails = false) {
-      panels = available.map((tab) => element({ inspectorSection: tab }));
+      panels = available.map(section);
       summary = element({ selectionIdentity: id });
       label.textContent = id;
       summary.querySelector = () => label;
@@ -151,6 +158,8 @@ test("inspector tab keyboard navigation updates roving focus and one UI preferen
 
 test("a result has a stable host, its own summary, and a return path to the original object tab", () => {
   const view = fixture();
+  const open = element(), query = view.container.querySelector;
+  view.container.querySelector = selector => selector === '[data-inspector-action="open-in-module"]' ? open : query(selector);
   const detail = element(), changes = [];
   const controller = createInspectorTabsController({ container: view.container, analysisDetail: detail,
     summaryButton: view.summaryButton, onAnalysisChange: id => changes.push(id),
@@ -163,7 +172,7 @@ test("a result has a stable host, its own summary, and a return path to the orig
   controller.showResult();
   assert.ok(view.panels().every(panel => panel.hidden));
   assert.equal(view.summaryButton.textContent, "A · x → y");
-  assert.ok(view.summary().hidden && !detail.hidden);
+  assert.ok(view.summary().hidden && open.hidden && !detail.hidden);
   assert.equal(view.container.scrollTop, 0);
   view.container.scrollTop = 120;
   const unionPage = element();
@@ -177,7 +186,7 @@ test("a result has a stable host, its own summary, and a return path to the orig
   controller.returnToObject();
   assert.equal(view.container.scrollTop, 90);
   assert.equal(view.panels()[2].hidden, false);
-  assert.ok(detail.hidden && !view.summary().hidden);
+  assert.ok(detail.hidden && !view.summary().hidden && !open.hidden);
   assert.equal(view.summaryButton.textContent, "first");
   assert.deepEqual(changes, ["left:1", "left:2", null]);
   view.replace("second", ["connections", "analysis"]);
@@ -317,5 +326,144 @@ test("panel refresh retains tab focus and restores saved scroll only after layou
   assert.equal(view.scroll.scrollTop, 120, "refresh itself performs no synchronous scroll write");
   deliver();
   assert.equal(view.scroll.scrollTop, 0, "a different selection starts at the top");
+  controller.dispose();
+});
+
+test("tabs mount exactly one table and remember independent positions for the active selection", () => {
+  const tabs = ["connections", "attributes"], activations = [];
+  const pinSignals = Array.from({ length: 205 }, (_, i) => ({ pin: "P" + i, direction: "input", width: 8 }));
+  const view = fixture(panel => {
+    const tab = panel.dataset.inspectorSection;
+    if (!tabs.includes(tab)) return;
+    const host = { toggleAttribute(name, visible) { this[name] = visible; } };
+    const list = panel.list = {
+      dataset: { pinList: "" },
+      closest: selector => selector === "details" ? null : selector === "[data-pin-table-host]" ? host : panel,
+      hasChildNodes() { return Boolean(this.html); },
+      replaceChildren() { this.html = ""; },
+      set innerHTML(html) { this.html = html; activations.push(tab); },
+      querySelectorAll: () => []
+    };
+    panel.querySelector = () => null;
+    panel.querySelectorAll = selector => selector === "[data-deferred-list]" ? [list] : [];
+    mountObjectDetails({ querySelector: key => key === `[data-object-${tab}]` ? panel : null },
+      { kind: "cell", summary: [], pinSignals, connections: [] });
+  });
+  const controller = createInspectorTabsController({ container: view.container, scrollContainer: view.scroll,
+    MutationObserverClass: view.Observer, ResizeObserverClass: null, ...view.scheduler });
+  assert.deepEqual(view.observer().options, { childList: true, subtree: true });
+  controller.refresh();
+  assert.deepEqual(activations, ["connections"]);
+  assert.equal(view.panels()[0].tabIndex, 0);
+  assert.equal(view.panels()[0].attributes["aria-labelledby"], "selectionDetails-tab-connections");
+  view.replace("A:doc:1:bus:module/u", tabs);
+  view.flush();
+  const scroll = position => { view.scroll.scrollTop = position; view.scroll.listeners.get("scroll")(); };
+  function active(tab, page, position) {
+    view.flush();
+    const panel = view.panels().find(item => item.dataset.inspectorSection === tab);
+    assert.deepEqual(view.panels().filter(item => !item.hidden), [panel]);
+    assert.deepEqual(view.panels().filter(item => item.list.hasChildNodes()), [panel]);
+    assert.deepEqual(view.panels().filter(item => item.list.dataset.inspectionList === "pin-signals"), [panel]);
+    assert.match(panel.list.html, new RegExp(`data-current-page="${page}"`));
+    assert.equal(view.scroll.scrollTop, position);
+  }
+  openInspectionPage(view.panels()[0].list, 3);
+  scroll(320);
+  view.setSummaryHeight(100);
+  const measurements = view.measurements();
+  view.observer().callback([{ target: { closest: key => key.includes("data-object-connections") ? view.panels()[0] : null } }]);
+  view.flush();
+  assert.equal(view.measurements(), measurements, "a list replacement must not refresh the tab bar");
+  controller.selectTab("attributes");
+  active("attributes", 1, 0);
+  openInspectionPage(view.panels()[1].list, 2);
+  scroll(90);
+  controller.selectTab("connections");
+  active("connections", 3, 320);
+  controller.selectTab("connections");
+  assert.deepEqual(activations, ["connections", "connections", "connections", "attributes", "attributes", "connections"]);
+  view.replace("A:doc:1:bus:module/u", tabs);
+  active("connections", 3, 320);
+  controller.selectTab("attributes");
+  active("attributes", 2, 90);
+  view.replace("A:doc:1:bits:module/u", tabs);
+  active("attributes", 1, 0);
+  controller.selectTab("connections");
+  active("connections", 1, 0);
+  scroll(140);
+  view.clear();
+  assert.equal(view.panels().length, 0);
+  view.replace("A:doc:1:bits:module/u", tabs);
+  active("connections", 1, 0);
+  controller.dispose();
+  assert.equal(view.observer().observing, false);
+  assert.equal(view.container.listeners.size, 0);
+});
+
+test("page positioning supersedes pending restoration and survives the next same-object refresh", () => {
+  const view = fixture(panel => {
+    bindInspectionPages(panel, list => focusInspectionPage(panel, list));
+  });
+  const controller = createInspectorTabsController({ container: view.container, scrollContainer: view.scroll,
+    MutationObserverClass: view.Observer, ResizeObserverClass: null, ...view.scheduler });
+  function pageTarget(panel, top) {
+    view.container.querySelector("[data-inspector-tabs]").getBoundingClientRect = () => ({ bottom: 100 });
+    return { ...element({ inspectionList: "connections" }), closest: () => panel, matches: () => false,
+      getBoundingClientRect: () => ({ top }) };
+  }
+  view.flush();
+  view.scroll.scrollTop = 470;
+  view.scroll.listeners.get("scroll")();
+  view.replace("module-a:u0");
+  view.scroll.scrollTop = 0;
+  openInspectionPage(pageTarget(view.panels()[0], 118), 2);
+  view.flush();
+  assert.equal(view.scroll.scrollTop, 12);
+  view.replace("module-a:u0");
+  view.scroll.scrollTop = 0;
+  const hidden = view.panels()[1];
+  focusInspectionPage(hidden, pageTarget(hidden, 800));
+  view.flush();
+  assert.equal(view.scroll.scrollTop, 12, "a delayed focus from a hidden tab cannot reset the active list");
+  controller.dispose();
+});
+
+test("traversal scope is applied to the restored page while the observer is paused", () => {
+  const view = fixture(panel => {
+    if (panel.dataset.inspectorSection !== "analysis") return;
+    bindInspectionPages(panel, () => {}, state => { panel.page = state.page ??= 1; panel.state = state; });
+  });
+  const controller = createInspectorTabsController({ container: view.container, initialTab: "analysis",
+    MutationObserverClass: view.Observer, ...view.scheduler, onObjectRefresh() {
+      const panel = view.panels().find(item => item.dataset.inspectorSection === "analysis");
+      if (panel) panel.markedPage = panel.page;
+    } });
+  view.replace("focused:u", ["connections", "analysis"]);
+  view.panels()[1].state.page = 2;
+  view.replace("focused:u", ["connections", "analysis"]);
+  assert.equal(view.panels()[1].markedPage, 2);
+  controller.dispose();
+});
+
+test("an interrupted panel mount cannot disconnect subsequent selection refreshes", () => {
+  const failure = new Error("panel unavailable");
+  let fail = false, mounted = 0;
+  const view = fixture(panel => {
+    bindInspectionPages(panel, () => {}, (state, active) => {
+      if (!active) return;
+      assert.equal(view.observer().observing, false);
+      if (fail) throw failure;
+      mounted++;
+    });
+  });
+  const controller = createInspectorTabsController({ container: view.container,
+    MutationObserverClass: view.Observer, ResizeObserverClass: null, ...view.scheduler });
+  fail = true;
+  assert.throws(() => view.replace("other"), error => error === failure);
+  assert.equal(view.observer().observing, true);
+  fail = false;
+  controller.refresh();
+  assert.equal(mounted, 2);
   controller.dispose();
 });

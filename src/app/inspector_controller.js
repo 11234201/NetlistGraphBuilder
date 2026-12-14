@@ -6,6 +6,7 @@ import { findCompareNode } from "./compareWorkspace.js";
 import { findGraphNetEdges } from "../domains/netlist/graph_object_refs.js";
 import { getCompareNetCounterpartName } from "../domains/netlist/compare_objects.js";
 import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter_inspection.js";
+import { projectConnectionInspection } from "../domains/netlist/connection_inspection.js";
 import { renderCompareDiffHighlights, renderCompareSelectionHighlights } from "./compare_selection_highlights.js";
 import {
   getTimingBadgeChoices,
@@ -14,7 +15,7 @@ import {
   isTimingBadgePosition,
   updateTimingBadgeChoices
 } from "../ui/timingPanel.js";
-import { renderEmptySelection, renderObjectDetails, mountObjectDetails } from "../ui/objectDetailsPanel.js";
+import { renderEmptySelection, mountObjectDetails } from "../ui/objectDetailsPanel.js";
 import { renderAdjustPanel } from "../ui/adjustPanel.js";
 import { createInspectorAdjustments } from "./inspector_adjustments.js";
 import { getReadableObjectScale } from "../ui/viewport.js";
@@ -24,7 +25,10 @@ import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 import { createProviderSourceSnapshotQuery } from "./provider_source_snapshot.js";
 import { createProviderSourceInspector, inspectionIdentity } from "./provider_source_inspector.js";
-import { createAttributeInspectionLog } from "./attribute_inspection_log.js";
+import { createAttributeInspectionLog, createInspectionDetailWarnings } from "./attribute_inspection_log.js";
+import { withInspectorParentBindings } from "../domains/netlist/inspector_parent_bindings.js";
+import { inspectorOrigin } from "./inspector_connection_scope.js";
+import { createInspectionBoundary } from "./inspection_failures.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
@@ -32,6 +36,7 @@ export function createInspectorController({ state, elements, services, netRoutin
   logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logFanoutInspectionFailure,
   logPinSignalsFailure, logAttributesFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue,
   readProviderInspectionScope = () => null, readCompareSource = () => ({ modules: state.design?.modules }),
+  readParentTemplates, logParentFailure, selectProviderPeer, logSelectionFailure,
   reportProviderInspectionFailure, debugEditing = DISABLED_DEBUG_EDITING }) {
   const readDetails = () => elements.details;
   const { bindInstanceAdjustPanel, ...adjustActions } = createInspectorAdjustments({
@@ -52,18 +57,20 @@ export function createInspectorController({ state, elements, services, netRoutin
     inspectAnalysis?.(side, null);
     services.updateCellDefinitionControls(null);
   }
+  const inspect = createInspectionBoundary({ readGraph: readDisplayGraph, readDetails, report: logSelectionFailure });
   const providerInspection = createProviderSourceInspector({
     query: createProviderSourceSnapshotQuery({ readModules: side => readCompareSource(side).modules,
       readScope: readProviderInspectionScope, readDisplayGraph }),
     readScope: readProviderInspectionScope, readDisplayGraph, readConnectionMode, readDetails,
     beginAttributes, reportFailure: reportProviderInspectionFailure, openInModule: openProjectedNode,
-    onInspection: clearCellTarget
+    onSelect: selectProviderPeer, setStatus: message => services.setStatus(message), onInspection: clearCellTarget
   });
   const selectionQueries = { ...inspectionQueries, readDetails, readOptions: inspectionOptions, onSelection: clearCellTarget };
   const portInspection = createNetlistPortInspection(selectionQueries);
   const renderOrdinaryNetSelection = createNetlistNetInspection({ ...selectionQueries, readDisplayGraph,
     onFocusGlue: focusOverviewGlue, netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure });
-  const renderNetSelection = (name, side = null) => providerInspection.renderNet(name, side) || renderOrdinaryNetSelection(name, side);
+  const renderNetSelection = (name, side = null) => inspect(side, "net", name, () =>
+    providerInspection.renderNet(name, side) || renderOrdinaryNetSelection(name, side));
   const inspectFanout = createNetlistFanoutInspection({ ...inspectionQueries, readDisplayGraph, reportFailure: logFanoutInspectionFailure });
   const inspectNode = createNetlistNodeInspection({ ...inspectionQueries, reportFailure: logPinSignalsFailure });
 
@@ -90,9 +97,11 @@ export function createInspectorController({ state, elements, services, netRoutin
 
   function selectCompareObject(kind, name, focus = true, selectedSide = state.compare.selectedSide, shouldRecord = true, selection = {}) {
     if (!selectedSide) return;
+    const ref = selection.objectRef || services.compareViewSessions.objectRef(selectedSide, kind, name);
     services.compareViewSessions.dispatch(selectedSide, {
       type: "selection.set",
-      objectRef: selection.objectRef || services.compareViewSessions.objectRef(selectedSide, kind, name)
+      objectRef: selection.terminalId && ["cell", "expression"].includes(ref?.kind)
+        ? { ...ref, terminalId: selection.terminalId } : ref
     });
     services.updateViewControls();
     if (focus) focusCompareSelection(kind, name, selection.localOnly);
@@ -113,9 +122,8 @@ export function createInspectorController({ state, elements, services, netRoutin
       renderCompareSelection(selectedSide, node);
       return;
     }
-    services.updateCellDefinitionControls(null);
-    elements.details.className = "details-block";
-    elements.details.innerHTML = renderObjectDetails({ kind, attributeState: "not-queried", summary: [["Kind", kind], ["Present", "highlighted on both sides where available"]], connections: [] },
+    clearCellTarget(selectedSide);
+    mountObjectDetails(elements.details, { kind, attributeState: "not-queried", summary: [["Kind", kind], ["Present", "highlighted on both sides where available"]], connections: [] },
       inspectionOptions({ kind, id: name, label: name }, selectedSide));
   }
 
@@ -181,6 +189,10 @@ export function createInspectorController({ state, elements, services, netRoutin
   }
 
   function renderSelection(node, side = null) {
+    return inspect(side, node?.kind, node?.id, () => renderNode(node, side));
+  }
+
+  function renderNode(node, side) {
     if (!node) {
       clearCellTarget(side);
       elements.details.className = "details-empty";
@@ -199,11 +211,12 @@ export function createInspectorController({ state, elements, services, netRoutin
     const inspection = node.kind === "hub" ? inspectFanout(node, side)
       : inspectNetlistBusAdapter(displayed, node) || inspectNode(node, side, currentHierarchyInspectionContext(side, source));
     if (!inspection) return;
-    services.updateCellDefinitionControls(node);
+    services.updateCellDefinitionControls(node.operatorInfo?.origin === "expression" ? null : node);
     const timingKey = getTimingKey(node);
     const timingChoices = getTimingBadgeChoices(node, choicesFor(side), timingKey);
     const missing = missingCellTimingDetails(node, displayed?.timingSummary);
-    mountObjectDetails(elements.details, inspection, inspectionOptions(node, side, node.signalSpan, selected, source),
+    mountObjectDetails(elements.details, projectConnectionInspection(inspection, { displayGraph: displayed }),
+      inspectionOptions(node, side, node.signalSpan, selected, source),
       renderTimingPanel(node, timingChoices, missing) +
       renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable)));
     bindSelectionControls(node, missing, adjustable, side, timingKey);
@@ -213,27 +226,31 @@ export function createInspectorController({ state, elements, services, netRoutin
     const ref = node.objectRef;
     clearCellTarget(side);
     const path = [node.hierarchyRootModuleName, ...(ref.occurrencePath || [])].join("/");
-    elements.details.className = "details-block";
-    elements.details.innerHTML = renderObjectDetails({ kind: ref.kind, attributeState: "not-queried", summary: [
+    mountObjectDetails(elements.details, { kind: ref.kind, attributeState: "not-queried", summary: [
       ["Type", node.title], ["Module", ref.unitId]
-    ], connections: [] }, { ...inspectionOptions(node, side, ref.signalSpan), canonicalName: ref.localId, scope: path }) +
-      (node.kind === "cell" ? '<button type="button" data-inspector-action="open-in-module">Open in module</button>' : "");
-    elements.details.querySelector('[data-inspector-action="open-in-module"]')
-      ?.addEventListener("click", () => openProjectedNode?.(node, side));
+    ], connections: [] }, { ...inspectionOptions(node, side, ref.signalSpan), canonicalName: ref.localId, scope: path,
+      onOpenInModule: node.kind === "cell" && (() => openProjectedNode?.(node, side)) });
   }
 
-  function currentHierarchyInspectionContext(side = null, source = side && readCompareSource(side)) {
-    if (side) {
-      if (!source.scope) return null;
-      return { design: { modules: source.modules }, currentModule: source.modules.find(module => module.name === source.scope.moduleName),
-        rootModuleName: source.scope.rootModuleName, occurrencePath: source.scope.occurrencePath };
-    }
-    return {
-      design: state.design,
-      currentModule: state.currentModule,
-      rootModuleName: state.occurrenceContext?.rootModuleName,
-      occurrencePath: state.occurrenceContext?.occurrencePath || []
-    };
+  const parentFailures = createInspectionDetailWarnings(logParentFailure);
+  function currentHierarchyInspectionContext(side = null, source = readCompareSource(side)) {
+    if (side && !source.scope) return null;
+    const context = side ? { design: { modules: source.modules },
+      currentModule: source.modules.find(module => module.name === source.scope.moduleName),
+      rootModuleName: source.scope.rootModuleName, occurrencePath: source.scope.occurrencePath }
+      : { design: state.design, currentModule: state.currentModule,
+        rootModuleName: state.occurrenceContext?.rootModuleName, occurrencePath: state.occurrenceContext?.occurrencePath || [] };
+    const graph = readFullGraph(side), key = inspectorOrigin(side, source);
+    return withInspectorParentBindings(context, {
+      readTemplates: readParentTemplates && (() => readParentTemplates(side)),
+      onSuccess: () => parentFailures.recover(graph, key),
+      onFailure(error) {
+        parentFailures.warn(graph, key, error, {
+          operation: "netlist.inspector.parent", code: "netlist.parent-mapping-unavailable", side,
+          moduleName: context.currentModule?.name, occurrencePath: context.occurrencePath, outcome: "local connections retained"
+        });
+      }
+    });
   }
 
   function inspectionOptions(node, side = null, signalSpan = node.signalSpan, selected, source = readCompareSource(side)) {
@@ -248,6 +265,8 @@ export function createInspectorController({ state, elements, services, netRoutin
     const ref = { moduleName, occurrencePath, kind: node.kind, canonicalId: node.id, terminalId, signalSpan };
     return {
       identity: inspectionIdentity(scope, side, readConnectionMode(side), ref),
+      origin: inspectorOrigin(side, source),
+      onListFailure: details => logSelectionFailure?.({ side, objectKind: node.kind, objectId: node.id, ...details }),
       label: node.label,
       canonicalName: node.ref?.instance || node.ref?.name || node.label || node.id,
       scope: `${side ? `${side === "left" ? "A" : "B"} · Compare` : "Single"}${moduleName ? ` · ${moduleName}` : ""}${occurrencePath.length ? ` / ${occurrencePath.join("/")}` : ""}`
