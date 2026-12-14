@@ -9,10 +9,15 @@ export function measureLayerAlignment(input) {
     incident.get(edge.sourcePortId).outgoing++;
     incident.get(edge.targetPortId).incoming++;
   }
-  const layerWidths = input.layers.map(layer => Math.max(0, ...layer.nodeIds.map(id => {
-    const node = nodes.get(id);
-    return node.width + node.margins.left + node.margins.right;
-  })));
+  // A layer can exceed the engine's function argument limit.
+  const layerWidths = input.layers.map(layer => {
+    let width = 0;
+    for (const id of layer.nodeIds) {
+      const node = nodes.get(id);
+      width = Math.max(width, node.width + node.margins.left + node.margins.right);
+    }
+    return width;
+  });
   const offsets = new Map();
   input.layers.forEach((layer, index) => {
     const width = layerWidths[index];

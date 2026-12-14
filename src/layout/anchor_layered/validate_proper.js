@@ -1,5 +1,6 @@
 import { PhaseError } from './protocol.js';
 import { ProperIndex, hasDummyLineage } from './proper_index.js';
+import { addPortSlot } from './port_index.js';
 
 // Ordering and placement replace node records while sharing segment arrays.
 // Their identity is a lookup hint only. Every ID and invariant is rechecked.
@@ -27,7 +28,7 @@ function checkedIndexes(graph, previousSegments) {
   // Avoid invoking an edge getter ahead of node and layer diagnostics.
   const key = Object.getOwnPropertyDescriptor(graph, 'edges')?.value;
   const previous = indexesBySegments.get(key) ?? indexesBySegments.get(previousSegments);
-  const nodeIds = new ProperIndex(previous?.nodes), portIds = new ProperIndex(previous?.ports);
+  const nodeIds = new ProperIndex(previous?.nodes), portIds = new ProperIndex(previous?.ports, addPortSlot);
   // Keep the marks local to this validation. A caller may resubmit a modified
   // graph or a shallowly frozen snapshot with mutable descendants.
   // 0 = unseen, 1 = assigned to a layer, 2 = covered by a dummy chain.

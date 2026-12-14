@@ -121,3 +121,45 @@ M1 在 F1 运行时代码上做两次 64 MiB 连续区对照。原图 1,798,077 
 进入投影时，proc 四次 RSS 在 16,711.7 至 16,830.0 MiB，mapped 在 13,815.2 至 13,839.8 MiB。其后首个父进程采样的 maps 分别为 56,521 / 65,107 / 60,729 / 56,632 和 46,395 / 50,543 / 54,639 / 46,467。采样比阶段事件晚 0.18 至 1.05 s。没有触发监督器 RSS 或超时，D 的地址和数据段限额不限，所在 cgroup 各级没有 OOM 或 kill 计数增长。没有跟踪失败系统调用，表中的诊断来自 stderr。自然组和 D 的探针不同，不能直接比较两组用时或进度。普通回归有并发，未用作性能计时。
 
 原始 A 见 `base/dc_runs/natural/`，D 见 `m1/dc_runs/pressure/`、`pressure.log` 和 `audit*.log`。仅远端辅助文件 `ReserveMaps.cpp`、`reserve.node`、`preload.cjs`，未引入产品依赖。B0 探针的专项和全套验证见上节。合入后的 `merged/dc_runs/mapped.log` 已通过默认 native-layered 严格 47/47 与 141 输入 × 两模式 282/282，原限时 45,000 ms。环路和 Worker 分块传输的 Chromium 测试均通过，见 `merged/dc_runs/browser.log`。
+
+## X2　消除端口表容量限制
+
+以合入后的 `34e9206f` 为产品对照，加入 B0 工具后运行时不变。K0 确认容量风险早于 P3，按计划优先处理。专项分两轮在 `x2/` 和 `x2_review/` 隔离执行。
+
+1. 端口表按插入次序分成连续页，每页至多 2²³ 条。私有小表继续使用 Map，首次长键转入 IdMap。后页精确比较所有命中的完整键，更新留在原页，每页只保留自己的后缀提示。只供追加和更新，前缀失配或删除尾项时重建。偏移到 Uint32 边界后拒绝继续添加，保留原始错误与计数。展开校验、扫层、虚点合并、BK、P5、层对齐和恢复都接入。自环不再对全图端口做 flatMap。已冻结数据只为存在环的节点记录旁路端口，动态重放保守分页。无环图仍按序读取端点以保留原错误。首轮专项 272/272，追加的独立整管线差分 1/1。
+2. 用每页一个端口的独立进程对照未经注入的整管线，逐项检查冻结快照、物理锚、重排、合并、取消、异常后的重建、两个分量和最终恢复。160,000 点单层复现 `Maximum call stack size exceeded`。改为逐点、逐坐标累积极值，补空边、符号零、非有限值与大扇出测试。跨页时用已知长度一次分配校验序列。第二轮含确定性及夹具专项 275/275，`npm test` 4,100 通过、1 跳过，架构检查 619 模块、1,781 依赖，文档通过。
+
+`node dc_runs/port_stress.mjs` 以 6,144 MiB 老生代、8,000 MiB RSS 和 360 s 在独立进程实测。生成 27,631,548 个不同字符串，在各页交界处混用同后缀超长键，逐项插入、读回、核对顺序、重建并验证相同前缀复用。两版均成功。第一轮发布有序键序列时，堆用量从约 1,669 MiB 升至 2,623 MiB，进程峰值 2,760.65 MiB。第二轮发布后约 1,900 MiB，进程峰值 2,073.84 MiB。只说明该索引的容量与内存，未覆盖整张 coarse 图。显式要求原生 Map 的观察接口和独立外部输入的 WeakMap 快照仍有单表限制。
+
+证据见 `x2/dc_runs/{round1,pipeline,wide,port_stress}.log` 和 `x2_review/dc_runs/{round2,all,port_stress}.log`。专项命令为 `node --test tests/unit/anchor_1m_*.test.js tests/unit/anchor_layered_*.test.js tests/unit/layout-determinism.test.js tests/unit/layout-fixtures.test.js`。Windows 打包依赖本机工具链，在 `dc_runs/r3-x2-1214/` 隔离导出 `e3f5e853` 和候选文件后执行 `npm run release:windows -- -PackageSuffix r3-x2-1214 -SkipTests`。独立启动、离线资源、ELK 许可和 11 个运行时文件核对通过。ZIP SHA-256 为 `416d4f7ebd1f4a513bc8d7fdfd928eb84580ed042277fef272bd9687bb27da54`。
+
+### 合入后的配对检查
+
+`merged` 与 `x2_review` 分别运行 `node tools/profile_anchor_layout.mjs --plain` 和 `npm run benchmark`。默认 native-layered，全图。47 例节点、边、物理线树和元数据共 188 个指纹完全一致。见两目录的 `dc_runs/strict47.json`、`benchmark.log` 和候选 `strict.log`。
+
+| 96 核服务器高负载样本 | 合入基线 | X2 |
+| --- | ---: | ---: |
+| 47 例总布局时间 s | 599.980 | 545.383 |
+| 47 例最慢布局 s | 64.849 | 53.534 |
+| 47 例进程峰值 MiB | 1,003.03 | 1,119.29 |
+| 1,024 单元布局中位 ms | 1,439.0 | 1,553.7 |
+| 4,096 单元布局中位 ms | 8,233.3 | 6,880.8 |
+| 8,192 单元布局中位 ms | 15,742.8 | 25,150.9 |
+
+负载约 93 至 101，单对结果同时出现明显加速和变慢。此表不用于认定性能收益。X2 首次 `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 严格组 45/47，dp_020、sop_014 分别在 45,286 和 45,319 ms 被原 45,000 ms 定时器停止。两例最后均在布局，未启动后续矩阵。随后用 `timeout 45s node tools/test-one-mapped-case.mjs <文件> --no-collapse --hard` 逐例交错核对，同一负载下合入基线和 X2 的四次复跑也都停在布局。见 `x2_review/dc_runs/{mapped,busy}.log` 和两版 `dc_runs/busy_*.err`。合入基线此前在低负载完成严格组和完整矩阵。
+
+### 不改变配额的复测
+
+同机负载读数仍高，但实测吞吐量恢复。候选单独复查时 dp_020 和 sop_014 严格布局耗时 30,231 和 22,861 ms，原图零违规。随后用未改动的同一份候选在 `x2_replay` 运行完整命令，严格 47/47，零违规、无回退，最大布局用时 28,682 ms。SOP 014 用时 18,589 ms。保留原始 45,000 ms 上限。
+
+在完整矩阵期间用 `npm run benchmark` 追加基线 → X2 → X2 → 基线的交错复查，每次每档独立三轮取中位。下表单位为 ms。1,024 档两对方向不同，首次 8,192 档放慢未复现。负载有变动，未作为五对最终验收。
+
+| 单元数 | 基线一 | X2 一 | X2 二 | 基线二 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,024 | 673.5 | 559.8 | 609.9 | 525.4 |
+| 4,096 | 3,691.1 | 3,358.1 | 2,974.5 | 3,624.8 |
+| 8,192 | 9,053.2 | 8,944.7 | 8,711.8 | 10,019.3 |
+
+证据见 `x2_review/dc_runs/{after_load_*.log,abba.log}` 及两版 `dc_runs/load_bench{1,2}.log`。
+
+同一次 `MAPPED_CASE_NO_COLLAPSE=1 npm run test:mapped-cases` 完成 141 输入 × Bus/Bits 282/282。proc、coarse、mapped 各 94/94，最慢 dp_020 mapped Bus 38,502 ms，零硬违规。逐项核对默认 native-layered、严格布线、全图、禁回退和 45,000 ms 原限时。见 `x2_replay/dc_runs/{mapped.log,mapped.exit,netlist_stages_report.json}`。本节点消除已知单表容量问题，百万门全图覆盖仍待同版本复测。

@@ -3,8 +3,8 @@ import { ORTHOGONAL_ROUTING_PROFILE as profile } from './policy.js';
 import { createIntervalQuery, pairDependencies, connectionCrossings, lowerBound } from './routing_dependencies.js';
 import { feedbackDependencies } from './routing_cycles.js';
 import { RoutingArcs } from './routing_arcs.js';
+import { segmentExtent as extent } from './routing_segments.js';
 
-const extent=(incoming,outgoing)=>({incoming,outgoing,start:Math.min(...incoming,...outgoing),end:Math.max(...incoming,...outgoing)});
 const crossings=(left,right)=>connectionCrossings(left.outgoing,right)+connectionCrossings(right.incoming,left);
 
 export function splitCriticalCycles(sourceSegments,sourceDependencies,criticalThreshold,edgeSpacing,{signal}={}) {

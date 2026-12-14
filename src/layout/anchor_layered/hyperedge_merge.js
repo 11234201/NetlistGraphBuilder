@@ -1,6 +1,7 @@
 import { isProperSnapshot } from './proper_graph.js';
 import { isAnchorOrderSnapshot } from './anchor_profile.js';
 import { IdMap } from './id_map.js';
+import { addPortSlot } from './port_index.js';
 import { freezeRecord, checkCancelled } from './protocol.js';
 import { validateMergeInput, validateProperGraph } from './validate_proper.js';
 import { mergeDummyLineage } from './proper_index.js';
@@ -112,7 +113,9 @@ export function mergeHyperedgeDummies(input, { signal } = {}) {
     if (node.kind === 'long_edge') nets[i] = commonNet(node, input, index);
   }
   let connectivity;
-  const representatives = new IdMap(), portReplacements = new IdMap(), equivalences = [];
+  const representatives = new IdMap(), equivalences = [];
+  // There are two replacement ports per consumed dummy.
+  let portReplacements = new Map();
   function keepsOwner(current, previous) {
     const { opposite } = connectivity;
     if (inverted(previous) || !opposite.has(current.id)) return true;
@@ -154,8 +157,8 @@ export function mergeHyperedgeDummies(input, { signal } = {}) {
       if (sameNet && connectivity.root(previous.ports[0].id) === connectivity.root(current.ports[0].id)
           && keepsOwner(current, previous)) {
         representatives.set(id, previous.id);
-        portReplacements.set(current.ports[0].id, previous.ports[0]);
-        portReplacements.set(current.ports[1].id, previous.ports[1]);
+        portReplacements = addPortSlot(portReplacements, current.ports[0].id, previous.ports[0]);
+        portReplacements = addPortSlot(portReplacements, current.ports[1].id, previous.ports[1]);
         if (!parts) {
           parts = [previous.lineage];
           source = previous.longEdgeSourcePortId;

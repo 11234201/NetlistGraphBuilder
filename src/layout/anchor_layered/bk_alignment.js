@@ -1,6 +1,7 @@
 import { compareIds,PhaseError } from './protocol.js';
 import { getNodeSeparation } from './node_separation.js';
 import { IdMap, isLongId } from './id_map.js';
+import { addPortSlot } from './port_index.js';
 
 // These four indexes are private until the neighborhood is complete. Hand
 // each short prefix to IdMap only once, without re-reading the graph. Keep
@@ -15,7 +16,7 @@ export function buildNeighborhood(graph, { observe = true } = {}) {
   for (const node of graph.nodes) {
     nodes = indexEntry(nodes, node.id, node, observe);
     incident = indexEntry(incident, node.id, [], observe);
-    for (const port of node.ports) ports = indexEntry(ports, port.id, port, observe);
+    for (const port of node.ports) ports = addPortSlot(ports, port.id, port, !observe);
   }
   // Give each P3 position a stable slot once. All four sweeps share the same
   // neighbourhood, but each candidate owns its alignment and coordinate arrays.

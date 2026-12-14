@@ -2,6 +2,52 @@ import { compareIds,freezeRecord,checkCancelled } from './protocol.js';
 import { createIntervalQuery } from './routing_dependencies.js';
 import { removeRegularCycles } from './routing_cycles.js';
 import { assignRoutingSlots } from './routing_slots.js';
+import { addPortSlot } from './port_index.js';
+
+// Inspect only fixed data fields. Accessors (even on frozen records) must
+// still run in the original order relative to edge reads and cancellation.
+function fixedField(record, key) {
+  if (record == null) return;
+  const field = Object.getOwnPropertyDescriptor(record, key);
+  if (field && !field.configurable && field.writable === false) return field.value;
+}
+
+function loopPortSlots(input, loopsByNode) {
+  const nodes = fixedField(input, 'nodes');
+  if (!Array.isArray(nodes) || !Object.isFrozen(nodes)) return;
+  let slots = new Map();
+  for (let i = 0; i < nodes.length; i++) {
+    const node = fixedField(nodes, i), id = fixedField(node, 'id');
+    if (id === undefined) return;
+    if (!loopsByNode.has(id)) continue;
+    // Both paths around the node are scored, including intervening ports
+    // that are not themselves endpoints of a self-loop.
+    const ports = fixedField(node, 'ports');
+    if (!Array.isArray(ports) || !Object.isFrozen(ports)) return;
+    for (let j = 0; j < ports.length; j++) {
+      const portId = fixedField(fixedField(ports, j), 'id');
+      if (portId === undefined) return;
+      slots = addPortSlot(slots, portId, false);
+    }
+  }
+  return slots;
+}
+
+function connectedLoopPorts(input, loopsByNode) {
+  const edges = input.edges;
+  // Standalone calls with live records need the full paged membership test.
+  // Do not assume that optional edge node IDs identify the queried ports.
+  let connected = loopsByNode.size ? loopPortSlots(input, loopsByNode) : null;
+  const allPorts = connected === undefined;
+  if (allPorts) connected = new Map();
+  edges.forEach(edge => {
+    const source = edge.sourcePortId, target = edge.targetPortId;
+    if (!connected) return;
+    if (allPorts || connected.get(source) === false) connected = addPortSlot(connected, source, true);
+    if (allPorts || connected.get(target) === false) connected = addPortSlot(connected, target, true);
+  });
+  return connected;
+}
 
 // Scoped fixed W/E self-hyperloops: route choice, crossing dependencies and
 // independent side compaction follow ELK's RoutingDirector/SlotAssigner semantics.
@@ -12,7 +58,7 @@ export function prepareSelfLoops(input,{signal}={}){
     if(!loopsByNode.has(edge.sourceNodeId))loopsByNode.set(edge.sourceNodeId,[]);
     loopsByNode.get(edge.sourceNodeId).push(edge);
   }
-  const connected=new Set(input.edges.flatMap((edge)=>[edge.sourcePortId,edge.targetPortId]));
+  const connected=connectedLoopPorts(input,loopsByNode);
   const selfLoopRoutes=[];
   const nodes=input.nodes.map((node)=>{
     const edges=loopsByNode.get(node.id);if(!edges)return node;
@@ -25,7 +71,7 @@ export function prepareSelfLoops(input,{signal}={}){
     const groups=new Map();
     for(const edge of edges){const root=find(edge.sourcePortId);if(!groups.has(root))groups.set(root,[]);groups.get(root).push(edge);}
     const portCount=node.ports.length,prefix=[0];
-    for(const port of node.ports)prefix.push(prefix.at(-1)+(connected.has(port.id)?3:1));
+    for(const port of node.ports)prefix.push(prefix.at(-1)+(connected.get(port.id)?3:1));
     const penalty=(start,end)=>start<end?prefix[end]-prefix[start+1]:
       prefix[portCount]-prefix[start+1]+prefix[end];
     const loops=[...groups.values()].map((members)=>{

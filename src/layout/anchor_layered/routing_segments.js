@@ -4,10 +4,23 @@ import {connectPhysicalAnchors} from './physical_anchor_adjacency.js';
 import { IdMap } from './id_map.js';
 import { indexRoutingPorts } from './routing_ports.js';
 
+// Never pass an entire fanout as function arguments. Keep Math.min/max
+// semantics for empty sides and for signed zero during a split.
+export function segmentExtent(incoming, outgoing) {
+  let start = Infinity, end = -Infinity;
+  for (const side of [incoming, outgoing]) {
+    for (const y of side) {
+      start = Math.min(start, y);
+      end = Math.max(end, y);
+    }
+  }
+  return { incoming, outgoing, start, end };
+}
+
 export function createRoutingBoundaries(graph,{physicalAnchors=false,compact=false}={}) {
   const nodes=new Map(graph.nodes.map((node)=>[node.id,node]));
   const ports=indexRoutingPorts(graph.nodes,port=>port,compact);
-  const PortIndex=ports instanceof IdMap?IdMap:Map;
+  const PortIndex=ports instanceof Map?Map:IdMap;
   const boundaries=Array.from({length:graph.layers.length+1},(_,index)=>({sourceLayerIndex:index-1,edges:[]}));
   for(const edge of graph.edges) {
     const source=ports.get(edge.sourcePortId),target=ports.get(edge.targetPortId);
@@ -52,8 +65,7 @@ export function createRoutingBoundaries(graph,{physicalAnchors=false,compact=fal
       const unique=(values)=>[...new Set(values)].sort((a,b)=>a-b);
       const inCoordinates=unique(incoming),outCoordinates=unique(outgoingCoordinates);
       segments.push({id:`boundary:${JSON.stringify([boundary.sourceLayerIndex,edgeIds])}`,ports:memberPorts,edgeIds,
-        incoming:inCoordinates,outgoing:outCoordinates,start:Math.min(...inCoordinates,...outCoordinates),
-        end:Math.max(...inCoordinates,...outCoordinates),routingSlot:0,splitPartner:null,splitBy:null});
+        ...segmentExtent(inCoordinates,outCoordinates),routingSlot:0,splitPartner:null,splitBy:null});
     }
     boundary.segments=segments.sort((a,b)=>compareIds(a.id,b.id));
     let minimum=Number.MAX_VALUE;

@@ -34,8 +34,8 @@ export function instrumentPlacement(file, { before, after, replace }) {
         step, completed, longNodes: __longNodes, longPorts: __longPorts, longest: __longest });
       let __next = 65536;`);
     replace("indexEntry(nodes, node.id,", "indexEntry(nodes, __id(node.id, false),");
-    replace("for (const port of node.ports) ports = indexEntry(ports, port.id, port, observe);", `
-      for (const port of node.ports) ports = indexEntry(ports, __id(port.id, true), port, observe);
+    replace("for (const port of node.ports) ports = addPortSlot(ports, port.id, port, !observe);", `
+      for (const port of node.ports) ports = addPortSlot(ports, __id(port.id, true), port, !observe);
       if (nodes.size === __next) {
         __mark("indexed", nodes.size);
         __next *= 2;

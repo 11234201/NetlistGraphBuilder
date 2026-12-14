@@ -1,5 +1,6 @@
 import { PhaseError } from './protocol.js';
 import { IdMap } from './id_map.js';
+import { addPortSlot } from './port_index.js';
 
 // The two directed adjacency lists share one numbering of nodes and ports.
 // A port's incident segments are filled in input edge order, including all
@@ -16,12 +17,15 @@ function adjacency(from, to, count) {
   return { offset, other };
 }
 
-export function createSweepIndex(graph) {
+// A smaller page width lets differential tests cross the same boundaries
+// without allocating millions of ports. It never changes the ordinal order.
+export function createSweepIndex(graph, portPageSize) {
   const { nodes, edges } = graph;
-  const byId = new IdMap(), ports = new IdMap(), start = new Uint32Array(nodes.length + 1);
+  const byId = new IdMap(), start = new Uint32Array(nodes.length + 1);
+  let ports = new Map();
   for (let i = 0; i < nodes.length; i++) {
     byId.set(nodes[i].id, i);
-    for (const port of nodes[i].ports) ports.set(port.id, ports.size);
+    for (const port of nodes[i].ports) ports = addPortSlot(ports, port.id, ports.size, true, portPageSize);
     start[i + 1] = ports.size;
   }
   const owner = new Uint32Array(ports.size);
