@@ -369,6 +369,8 @@ export function createWorkbenchControllers({ state, activity, getElements, servi
         "Fanout connections unavailable for selected node", details),
       logPinSignalsFailure: details => logInspectionWarning(state, services,
         "Pin signals unavailable for selected cell", details),
+      logAttributesFailure: details => logInspectionWarning(state, services,
+        "Attributes unavailable in Inspector", details),
       logAdjustSizeFailure(side, nodeId, error) {
         const graph = side ? state.compare.graphs[side] : state.graph;
         writeProcessLogSafely(services.logProcess, "error", "layout", "Could not apply node size", {
@@ -611,13 +613,18 @@ const OBJECT_SERVICE_KEYS = new Set([
 ]);
 
 function logInspectionWarning(state, services, message, { side, ...details }) {
-  const session = side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState();
-  let document = state.document;
-  try { document = readNetlistViewSource(state, side).document; } catch { /* Preserve the original inspection failure. */ }
+  // The source itself may have failed validation. Never attribute a failed
+  // snapshot read to the global Single document or rethrow it during logging.
+  let document, session;
+  try {
+    document = readNetlistViewSource(state, side).document;
+    session = side ? services.compareViewSessions.readState(side) : services.singleViewSession.readState();
+  } catch { /* Keep only context available from this view. */ }
   services.logProcess("warning", "navigation", message, {
     documentId: document?.documentId, documentRevision: document?.sourceRevision,
-    occurrencePath: session.selectedObjectRef?.occurrencePath ?? (side ? undefined : state.occurrenceContext?.occurrencePath),
-    sessionId: session.sessionId, view: side ? "compare" : "single", side, ...details
+    occurrencePath: session?.selectedObjectRef?.occurrencePath ??
+      (side ? state.compare?.occurrenceContexts?.[side] : state.occurrenceContext)?.occurrencePath,
+    sessionId: session?.sessionId || (side ? `compare:${side}` : "single:primary"), view: side ? "compare" : "single", side, ...details
   });
 }
 

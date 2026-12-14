@@ -1,4 +1,5 @@
 import { inspectGraphNet, inspectGraphNode, inspectGraphPortGroup } from "../analysis/graphInspector.js";
+import { inspectNetAttributes } from "../analysis/inspection_attributes.js";
 import { findGraphNodeById, findGraphNodeByName, findGraphSyntheticBusTrunk, resolveGraphSignalRange } from "../domains/netlist/graph_object_refs.js";
 import { inspectNetlistBusAdapter } from "../domains/netlist/netlist_bus_adapter_inspection.js";
 import { bindObjectDetailsPanel, renderObjectDetails } from "../ui/objectDetailsPanel.js";
@@ -12,13 +13,17 @@ export function findPositionedInspectionNode(displayGraph, node) {
   return Number.isFinite(displayed?.width) && Number.isFinite(displayed?.height) ? displayed : null;
 }
 
-export function createNetlistNodeInspection({ readGraph, readHierarchyContext, reportFailure }) {
+export function createNetlistNodeInspection({ readGraph, readHierarchyContext, reportFailure, beginAttributes }) {
   const failures = { single: new WeakMap(), left: new WeakMap(), right: new WeakMap() };
   return function inspectNode(node, side = null) {
     const graph = readGraph(side);
+    const attributes = beginAttributes?.(graph, side, {
+      moduleName: graph?.moduleName, nodeId: node?.id, span: node?.ref?.span
+    });
     const reported = failures[side || "single"];
     let failed = false;
     const inspection = inspectGraphNode(graph, node, {
+      onAttributesFailure: attributes?.onAttributesFailure,
       hierarchyContext: readHierarchyContext(side),
       onPinSignalsFailure(error) {
         failed = true;
@@ -34,24 +39,33 @@ export function createNetlistNodeInspection({ readGraph, readHierarchyContext, r
         });
       }
     });
+    if (readGraph(side) !== graph) return null;
+    attributes?.finish();
     if (!failed) reported.get(graph)?.delete(node?.id);
     return inspection;
   };
 }
 
-export function createNetlistFanoutInspection({ readGraph, readDisplayGraph, readHierarchyContext, reportFailure }) {
+export function createNetlistFanoutInspection({ readGraph, readDisplayGraph, readHierarchyContext, reportFailure, beginAttributes }) {
   const reportedFailures = { single: new WeakMap(), left: new WeakMap(), right: new WeakMap() };
   return function inspectFanout(node, side = null) {
-    if (node?.kind !== "hub") return null;
+    const graph = readGraph(side);
     const displayed = readDisplayGraph(side);
+    const current = () => readDisplayGraph(side) === displayed && readGraph(side) === graph;
     const failures = reportedFailures[side || "single"];
     const scope = displayed || node;
-    const options = { hierarchyContext: side ? null : readHierarchyContext() };
+    const attributes = beginAttributes?.(scope, side, {
+      moduleName: displayed?.moduleName, nodeId: node.id, netName: node.ref?.name
+    });
+    const options = { hierarchyContext: side ? null : readHierarchyContext(), onAttributesFailure: attributes?.onAttributesFailure };
     try {
       const inspection = inspectGraphNode(displayed, node, options);
+      if (!current()) return null;
+      attributes?.finish();
       failures.get(scope)?.delete(node.id);
       return inspection;
     } catch (error) {
+      if (!current()) return null;
       if (!failures.has(scope)) failures.set(scope, new Set());
       if (!failures.get(scope).has(node.id)) {
         failures.get(scope).add(node.id);
@@ -61,12 +75,15 @@ export function createNetlistFanoutInspection({ readGraph, readDisplayGraph, rea
           outcome: "logical net connections retained"
         });
       }
-      return inspectGraphNet(readGraph(side), node.ref?.name, options);
+      const inspection = inspectGraphNet(graph, node.ref?.name, options);
+      if (!current()) return null;
+      attributes?.finish();
+      return inspection;
     }
   };
 }
 
-export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDetails, readOptions, readHierarchyContext,
+export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDetails, readOptions, readHierarchyContext, beginAttributes,
   onSelection, onFocusGlue, netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure }) {
   const reportedBusTrunkFailures = { single: new WeakSet(), left: new WeakSet(), right: new WeakSet() };
   const reportedSummaryFailures = { single: new WeakSet(), left: new WeakSet(), right: new WeakSet() };
@@ -83,7 +100,10 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
     const trunk = findGraphSyntheticBusTrunk(displayed, netName);
     const logicalNet = !trunk && graph?.edges.some(edge => edge.net === netName);
     const signalRange = graph && !trunk && !logicalNet ? resolveGraphSignalRange(graph, netName) : null;
-    const inspection = trunk ? inspectNetlistAdapterTrunk(displayed, graph, trunk, (error) => {
+    const attributes = beginAttributes?.(graph, side, {
+      moduleName: graph?.moduleName, netName, signalRange: trunk?.logicalSignalRange || signalRange
+    });
+    const inspection = trunk ? inspectNetlistAdapterTrunk(displayed, graph, trunk, attributes, (error) => {
       const failures = reportedBusTrunkFailures[side || "single"];
       if (failures.has(trunk)) return;
       failures.add(trunk);
@@ -93,6 +113,7 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
         outcome: "connection endpoints retained"
       });
     }) : inspectGraphNet(graph, netName, {
+      onAttributesFailure: attributes?.onAttributesFailure,
       signalRange, hierarchyContext: side ? null : readHierarchyContext(), summarizeConnections: true,
       onSummaryFailure(error) {
         const failures = reportedSummaryFailures[side || "single"];
@@ -104,6 +125,8 @@ export function createNetlistNetInspection({ readGraph, readDisplayGraph, readDe
         });
       }
     });
+    if (readGraph(side) !== graph || readDisplayGraph(side) !== displayed) return;
+    attributes?.finish();
     const canRoute = !trunk && !signalRange && (logicalNet || graph?.unroutedNets?.includes(netName));
     renderNetInspection({ details: readDetails(), inspection, netName, side,
       netTiming: trunk ? null : graph?.netTiming?.[netName], netRouting: canRoute ? netRouting : null,
@@ -143,19 +166,23 @@ function renderOverviewConnection(details, fullGraph, displayed, edge, side, rea
   });
 }
 
-function inspectNetlistAdapterTrunk(graph, fullGraph, trunk, onFailure) {
-  let inspection = inspectGraphNet(graph, trunk.net);
+function inspectNetlistAdapterTrunk(graph, fullGraph, trunk, attributes, onFailure) {
+  let inspection = inspectGraphNet(graph, trunk.net, { skipAttributes: true });
+  const signalRange = trunk.logicalSignalRange;
+  if (signalRange && fullGraph) {
+    inspection = { ...inspection, ...inspectNetAttributes(fullGraph, signalRange,
+      { onAttributesFailure: attributes?.onAttributesFailure }) };
+  }
   try {
     const adapter = graph.nodes.find(node => node.id === trunk.busAdapterNodeId);
     const adapterInspection = inspectNetlistBusAdapter(graph, adapter);
     if (!adapterInspection) throw new Error("Bus adapter for the selected connection is unavailable");
     inspection = { ...inspection, busMapping: adapterInspection.busMapping,
       signal: adapterInspection.signal || inspection.signal };
-    const signalRange = trunk.logicalSignalRange;
     if (signalRange && fullGraph) {
       const expressions = new Set(fullGraph.nodes.filter(node => node.operatorInfo?.origin === "expression").map(node => node.id));
       if (expressions.size) {
-        const logical = inspectGraphNet(fullGraph, trunk.net, { signalRange, summarizeConnections: true });
+        const logical = inspectGraphNet(fullGraph, trunk.net, { signalRange, summarizeConnections: true, skipAttributes: true });
         if (logical.definitionPresentation) {
           const drivers = (logical.connectionSummaries ?? logical.connections).filter(row => row.pin === "driver" &&
             row.peerTargets.some(target => expressions.has(target.id)));
@@ -187,7 +214,7 @@ function renderNetInspection({ details, inspection, netName, netTiming, side, ne
   });
 }
 
-export function createNetlistPortInspection({ readSelection, readGraph, readHierarchyContext, readOptions,
+export function createNetlistPortInspection({ readSelection, readGraph, readHierarchyContext, readOptions, beginAttributes,
   readDetails, inspectAnalysis, updateCellDefinitionControls }) {
   return {
     resolveSource(side, node) {
@@ -198,9 +225,16 @@ export function createNetlistPortInspection({ readSelection, readGraph, readHier
     renderGroup(side, node) {
       const selected = readSelection?.(side);
       if (!selected || !["port", "input", "output"].includes(selected.kind)) return false;
-      const inspection = inspectGraphPortGroup(readGraph(side), selected.localId, node?.kind,
-        { hierarchyContext: side ? null : readHierarchyContext(), occurrencePath: selected.occurrencePath });
+      const graph = readGraph(side);
+      const attributes = beginAttributes?.(graph, side, {
+        moduleName: graph?.moduleName, portName: selected.localId, occurrencePath: selected.occurrencePath
+      });
+      const inspection = inspectGraphPortGroup(graph, selected.localId, node?.kind,
+        { hierarchyContext: side ? null : readHierarchyContext(), occurrencePath: selected.occurrencePath,
+          onAttributesFailure: attributes?.onAttributesFailure });
+      if (readGraph(side) !== graph) return true;
       if (!inspection) return false;
+      attributes?.finish();
       const label = inspection.summary.find(([key]) => key === "Name")[1];
       const identity = { kind: "port", id: selected.localId, label,
         ref: { name: selected.localId, occurrencePath: selected.occurrencePath } };

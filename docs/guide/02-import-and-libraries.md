@@ -70,7 +70,7 @@
 - 声明范围支持整型 `parameter`、`localparam`、具名与按序实例参数覆盖，以及范围常量表达式中的 `$clog2`。
 - 命名端口连接的单元实例化（如 `NAND2 u0 (.A(n1), .B(n2), .ZN(y));`）
 - 转义标识符（Escaped identifiers，如 `\u_top/reg[0] `）与层次化名称
-- **结构化注释属性（Structured comment attributes）**：自动解析形如 `// module: <目标> : <类别>, key=value, ...` 的注释元数据（支持 `module`、`port`、`bus port`、`net`、`bus net`、`instance` / `inst` / `cell`），并在 `Navigator → Design`（模块级属性）与 `Inspector → Attributes`（对象属性及子模块引用属性；折叠 `assign` 别名链时自动合并线网属性）中分组展示。
+- **结构化注释属性（Structured comment attributes）** 支持 `// module: t, type = attr, tag=yes` 形式的注释。目标可以是 `module`、`port`、`bus port`、`net`、`bus net`、`instance` / `inst` / `cell`。在 `Navigator → Design` 查看模块属性，在 `Inspector → Attributes` 查看对象属性和子模块引用属性。选中线网切片时显示整根线及与选区相交的注释。例如 `// net: data[7:4], type = attr, tag=high` 不会出现在 `data[3:0]` 上。折叠 `assign` 后会同时列出相应别名的注释。
 
 ### 受限 RTL 过程
 

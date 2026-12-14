@@ -1,5 +1,5 @@
 import { analyzeGraphCone } from "./graphCone.js";
-import { createGraphAliasIndex, expandGraphAliases } from "./aliasNormalizer.js";
+import { inspectNetAttributes, inspectNodeAttributes, inspectPortAttributes } from "./inspection_attributes.js";
 import { getPinConnectionEndpoints } from "../netlist/pin_connections.js";
 import { createModuleConnectionResolver } from "../netlist/connection_resolver.js";
 import { getSignalConnectionQuery } from "../netlist/signal_connection_query.js";
@@ -27,11 +27,7 @@ export function inspectGraphNode(graph, node, options = {}) {
       options.onPinSignalsFailure(error);
     }
   }
-  const attributes = Array.isArray(node.ref?.attributes) ? node.ref.attributes : [];
   const referencedModuleName = node.referencedModuleName || null;
-  const moduleAttributes = referencedModuleName
-    ? (node.referencedModuleAttributes || hierarchyContext?.moduleByName?.get(referencedModuleName)?.attributes || [])
-    : [];
   const compactLibraryRows = node.libraryInfo
     ? [["Library", `${node.libraryInfo.name} (${node.libraryInfo.sourceName})`]]
     : [];
@@ -78,10 +74,9 @@ export function inspectGraphNode(graph, node, options = {}) {
       ["Inference", node.semanticInferenceSource || node.inferenceSource || "-"],
       ...compactLibraryRows
     ],
-    attributes,
+    ...inspectNodeAttributes(node, hierarchyContext, options),
     referencedModuleName,
     referencedModuleDisplayName: node.referencedModuleDisplayName || referencedModuleName,
-    moduleAttributes,
     definitionRows,
     definitionPresentation,
     connections,
@@ -118,7 +113,7 @@ export function inspectGraphPortGroup(graph, portName, kind, options = {}) {
   return { kind: "port", portName, portKind: kind, portMemberIds: roots,
     signal: portSignal(label, first.ref?.range),
     summary: [["Kind", "port"], ["Name", label], ["Direction", kind], ["Width", first.ref?.range?.width || members.length], ["Visible terminals", members.length]],
-    attributes: Array.isArray(first.ref?.attributes) ? first.ref.attributes : [],
+    ...inspectPortAttributes(graph, portName, members, options),
     connections, hierarchyConnections: inspectParentHierarchyConnections(connections, hierarchyContext), traversal };
 }
 
@@ -310,7 +305,7 @@ export function inspectGraphNet(graph, netName, options = {}) {
     ],
     ...(hasExpressions ? inspectExpressionDrivers(range ? expressionDriverNodes(query.queryDrivers(range).matches, nodeById)
       : aliasExpressionDriverNodes(graph, driverEndpoints, nodeById)) : {}),
-    attributes: collectNetInspectionAttributes(graph, netName),
+    ...inspectNetAttributes(graph, edges[0]?.signalSpan || netName, options),
     connections,
     hierarchyConnections: inspectParentHierarchyConnections([
       { net: edges[0]?.label || netName, netTarget }
@@ -345,7 +340,7 @@ function inspectSignalRange(graph, signalRange, result, options) {
     summary: [["Kind", "net"], ["Name", label], ...(signal ? [["Width", signal.width]] : []),
       ["Driver", drivers.map(row => row.peers).join(", ") || "-"],
       ["Loads", loads.map(row => row.peers).join(", ") || "-"], ["Coverage", result.partial ? "partial" : "complete"]],
-    attributes: collectNetInspectionAttributes(graph, signalRange.signalId), connections: [...drivers, ...loads], hierarchyConnections: [] };
+    ...inspectNetAttributes(graph, signalRange, options), connections: [...drivers, ...loads], hierarchyConnections: [] };
   if (options.summarizeConnections) {
     try {
       const summaries = summarizeSignalConnections(result, inspection.connections, id => nodes.get(id), makeTarget, createNodeTarget);
@@ -392,32 +387,6 @@ function aliasExpressionDriverNodes(graph, endpoints, nodes) {
     else drivers.push(node);
   }
   return drivers;
-}
-
-function collectNetInspectionAttributes(graph, netName) {
-  const netAttributes = graph?.netAttributes;
-  if (!netAttributes || !netName) return [];
-  const names = graph?.aliases?.length
-    ? [...expandGraphAliases([netName], createGraphAliasIndex(graph, { foldedOnly: true }))]
-    : [netName];
-  const collected = [];
-  const seen = new Set();
-  const pushUnique = (entries) => {
-    for (const entry of entries || []) {
-      const signature = `${entry.category || ""}\u0000${entry.key || ""}\u0000${entry.value ?? ""}\u0000${entry.bitTarget || ""}\u0000${entry.line ?? ""}`;
-      if (seen.has(signature)) continue;
-      seen.add(signature);
-      collected.push(entry);
-    }
-  };
-  for (const name of names) {
-    pushUnique(netAttributes[name]);
-    const bitMatch = String(name).match(/^(.*)\[-?\d+\]$/);
-    if (bitMatch) {
-      pushUnique((netAttributes[bitMatch[1]] || []).filter((entry) => !entry.bitTarget || entry.bitTarget === name));
-    }
-  }
-  return collected;
 }
 
 function uniqueNetEndpoints(endpoints) {

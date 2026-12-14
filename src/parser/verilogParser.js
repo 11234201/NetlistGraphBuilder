@@ -942,38 +942,19 @@ function bindModuleAttributeComments(module, scoped) {
       continue;
     }
 
-    if (comment.targetKind === "port") {
-      const port = portByName.get(t.targetName) ||
-        (t.baseName ? portByName.get(t.baseName) : null) ||
-        (t.bitBaseName ? portByName.get(t.bitBaseName) : null) ||
-        (t.rangeFallbackBase ? portByName.get(t.rangeFallbackBase) : null);
-      if (port) {
-        const entries = t.isBitTarget && port.name !== t.targetName
-          ? comment.entries.map((entry) => ({ ...entry, bitTarget: t.targetName }))
-          : comment.entries;
-        addEntityAttributes(port, entries);
+    if (comment.targetKind === "port" || comment.targetKind === "net") {
+      const declarations = comment.targetKind === "port" ? portByName : netByName;
+      const selector = t.selector;
+      if (!selector || (selector.fallback && declarations.has(t.targetName))) {
+        addEntityAttributes(declarations.get(t.targetName), comment.entries);
+        continue;
       }
-      continue;
-    }
-
-    if (comment.targetKind === "net") {
-      const net = netByName.get(t.targetName) ||
-        (t.baseName ? netByName.get(t.baseName) : null) ||
-        (t.bitBaseName ? netByName.get(t.bitBaseName) : null) ||
-        (t.rangeFallbackBase ? netByName.get(t.rangeFallbackBase) : null);
-      if (net) {
-        const entries = t.isBitTarget && net.name !== t.targetName
-          ? comment.entries.map((entry) => ({ ...entry, bitTarget: t.targetName }))
-          : comment.entries;
-        addEntityAttributes(net, entries);
-      } else if (!t.isBitTarget && (t.baseName || t.bitBaseName)) {
-        const base = t.baseName || t.bitBaseName;
-        for (const candidate of module.nets) {
-          if (candidate.name.startsWith(`${base}[`)) {
-            addEntityAttributes(candidate, comment.entries);
-          }
-        }
-      }
+      const { rootName, kind, left, right } = selector;
+      const declaration = declarations.get(rootName);
+      if (!declaration || !Number.isSafeInteger(left) || !Number.isSafeInteger(right)) continue;
+      addEntityAttributes(declaration, comment.entries.map(entry => ({
+        ...entry, targetRange: { left, right }, ...(kind === "bit" ? { bitTarget: t.targetName } : {})
+      })));
       continue;
     }
 

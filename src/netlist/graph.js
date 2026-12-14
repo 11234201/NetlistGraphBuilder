@@ -448,10 +448,9 @@ export function buildSchematicGraph(module, options = {}) {
     }
   }
   annotateGraphMetadata(graph, pinEndpoints);
-  const netAttributes = collectNetAttributes(module);
-  if (Object.keys(netAttributes).length > 0) {
-    graph.netAttributes = netAttributes;
-  }
+  // Use the same qualified root keys as the connection resolver. A full
+  // port declaration outlives projection into individual bit terminals.
+  collectDeclarationAttributes(graph, module, resolver);
 
   return graph;
 }
@@ -503,14 +502,23 @@ function normalizeModuleLibrary(value) {
   return new Map(modules.map((item) => [item.name, item]));
 }
 
-function collectNetAttributes(module) {
-  const result = {};
+function collectDeclarationAttributes(graph, module, resolver) {
+  const nets = [], declarations = [], ports = [];
   for (const net of module.nets || []) {
-    if (Array.isArray(net.attributes) && net.attributes.length > 0) {
-      result[net.name] = net.attributes;
-    }
+    if (!Array.isArray(net.attributes) || !net.attributes.length) continue;
+    const id = resolver.getSignalId(net.name), range = resolver.getDeclarationRange(net.name);
+    nets.push([id, net.attributes]);
+    declarations.push([id, { name: net.displayName || net.name,
+      ...(range && { left: range.msb, right: range.lsb }) }]);
   }
-  return result;
+  if (nets.length) {
+    graph.netAttributes = Object.fromEntries(nets);
+    graph.attributeDeclarations = Object.fromEntries(declarations);
+  }
+  for (const port of module.ports || []) {
+    if (Array.isArray(port.attributes) && port.attributes.length) ports.push([port.name, port.attributes]);
+  }
+  if (ports.length) graph.portAttributes = Object.fromEntries(ports);
 }
 
 function getCellTitle(cell, cellKind) {

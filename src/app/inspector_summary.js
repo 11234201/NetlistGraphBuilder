@@ -1,7 +1,25 @@
 import { renderDefinitionRows as statsRows } from "../ui/html.js";
 import { renderModuleAttributesSummary } from "../ui/attributesPanel.js";
 
-export function renderInspectorStats({ compare, design, currentModule, graph, timing }, elements) {
+export function renderInspectorStats({ compare, currentModule, graph, timing }, elements, { readCompareSource, beginAttributes }) {
+  function moduleSummary(side, sideGraph, moduleName) {
+    const operation = beginAttributes(sideGraph || (side ? compare : currentModule), side, { moduleName });
+    try {
+      const selected = side ? readCompareSource(side).modules?.find(item => item.name === moduleName) : currentModule;
+      const attributes = selected?.attributes ?? sideGraph?.moduleAttributes ?? [];
+      return { name: moduleName, displayName: selected?.displayName || sideGraph?.moduleDisplayName, attributes };
+    } catch (error) {
+      operation.onAttributesFailure(error);
+      return { name: moduleName, attributeState: "unavailable" };
+    } finally {
+      operation.finish();
+    }
+  }
+  function renderSingleAttributes() {
+    if (!elements.moduleAttributes) return;
+    const selected = currentModule || graph ? moduleSummary(null, graph, currentModule?.name || graph?.moduleName) : null;
+    elements.moduleAttributes.innerHTML = renderModuleAttributesSummary({ currentModule: selected });
+  }
   if (compare.active && compare.analysis) {
     const { left, right, delta, unmatchedPorts, unmatchedNets } = compare.analysis;
     const pair = (a, b) => `${a} / ${b}`;
@@ -22,10 +40,8 @@ export function renderInspectorStats({ compare, design, currentModule, graph, ti
       const rightGraph = compare.fullGraphs?.right || compare.graphs?.right;
       elements.moduleAttributes.innerHTML = renderModuleAttributesSummary({
         compareActive: true,
-        leftModule: design?.modules.find((item) => item.name === compare.leftModuleName) || null,
-        rightModule: design?.modules.find((item) => item.name === compare.rightModuleName) || null,
-        leftGraph,
-        rightGraph
+        leftModule: moduleSummary("left", leftGraph, compare.leftModuleName),
+        rightModule: moduleSummary("right", rightGraph, compare.rightModuleName)
       });
     }
     return;
@@ -36,9 +52,7 @@ export function renderInspectorStats({ compare, design, currentModule, graph, ti
       ["Module", module?.displayName || "-"],
       ["Layout", "Pending"]
     ]);
-    if (elements.moduleAttributes) {
-      elements.moduleAttributes.innerHTML = renderModuleAttributesSummary({ currentModule: module, graph });
-    }
+    renderSingleAttributes();
     return;
   }
   elements.stats.innerHTML = statsRows([
@@ -51,9 +65,7 @@ export function renderInspectorStats({ compare, design, currentModule, graph, ti
     ["Graph nodes", graph.nodes.length],
     ["Graph edges", graph.edges.length]
   ]);
-  if (elements.moduleAttributes) {
-    elements.moduleAttributes.innerHTML = renderModuleAttributesSummary({ currentModule: module, graph });
-  }
+  renderSingleAttributes();
 }
 
 export function signed(value) { return value > 0 ? `+${value}` : String(value); }

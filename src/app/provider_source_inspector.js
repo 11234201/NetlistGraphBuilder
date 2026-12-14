@@ -1,5 +1,6 @@
 import { inspectGraphNet, inspectGraphNode } from "../analysis/graphInspector.js";
 import { renderObjectDetails, bindObjectDetailsPanel } from "../ui/objectDetailsPanel.js";
+import { createAttributeInspectionLog } from "./attribute_inspection_log.js";
 
 const provenance = value => value?.providerObjectRef || value?.ref?.providerObjectRef;
 const scopeKey = scope => JSON.stringify(scope && [scope.documentId, scope.sourceRevision, scope.unitId, scope.rootModuleName, scope.occurrencePath || []]);
@@ -7,7 +8,8 @@ const scopeKey = scope => JSON.stringify(scope && [scope.documentId, scope.sourc
 // Inspector owns this synchronous source-query lifecycle. The query owns no
 // DOM/logging and never replaces the workspace's original fullGraph.
 export function createProviderSourceInspector({ query, readScope, readDisplayGraph, readDetails,
-  reportFailure = () => {}, onInspection = () => {}, openInModule }) {
+  reportFailure = () => {}, onInspection = () => {}, openInModule,
+  beginAttributes = createAttributeInspectionLog(({ error, ...details }) => reportFailure(error, details)) }) {
   const failures = new WeakMap(), captureFailureScope = {};
   function report(error, object, side, scope, graph, operation, dedupe = true) {
     if (error?.name === "AbortError" || error?.code === "CANCELLED") return;
@@ -40,11 +42,19 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
     try {
       const source = query.snapshot(object, side);
       if (!current()) return true;
+      const attributes = source && beginAttributes(graph, side, {
+        documentId: scope.documentId, documentRevision: scope.sourceRevision, sessionId: side ? `compare:${side}` : "single:primary",
+        moduleName: ref.moduleName, rootModuleName: scope.rootModuleName, occurrencePath: ref.occurrencePath,
+        view: side ? "compare" : "single", displayObjectId: object.id, nodeId: source.node?.id, netName: source.netName,
+        signalRange: ref.signalSpan
+      });
+      const queryOptions = { hierarchyContext: source?.hierarchyContext, onAttributesFailure: attributes?.onAttributesFailure };
       const inspection = source ? ref.kind === "net" ? inspectGraphNet(source.graph, source.netName,
-        { hierarchyContext: source.hierarchyContext, signalRange: ref.signalSpan }) : inspectGraphNode(source.graph, source.node,
-        { hierarchyContext: source.hierarchyContext }) : { kind: ref.kind, summary: [["Source inspection", "Unavailable for this source version"]], connections: [] };
+        { ...queryOptions, signalRange: ref.signalSpan }) : inspectGraphNode(source.graph, source.node, queryOptions)
+        : { kind: ref.kind, attributeState: "unavailable", summary: [["Source inspection", "Unavailable for this source version"]], connections: [] };
       const scoped = source ? scopeInspection(inspection, { moduleName: ref.moduleName, rootModuleName: source.root, occurrencePath: ref.occurrencePath }) : inspection;
       if (!current()) return true;
+      attributes?.finish();
       onInspection(side);
       const details = readDetails(); details.className = "details-block";
       details.innerHTML = renderObjectDetails(scoped, options) + (source && ref.kind === "cell" && openInModule
@@ -61,7 +71,7 @@ export function createProviderSourceInspector({ query, readScope, readDisplayGra
       report(error, object, side, scope, graph, "provider.source.inspect");
       try {
         const details = readDetails(); details.className = "details-block";
-        details.innerHTML = renderObjectDetails({ kind: ref.kind,
+        details.innerHTML = renderObjectDetails({ kind: ref.kind, attributeState: "unavailable",
           summary: [["Source inspection", "Unavailable; current view retained"]], connections: [] }, options);
       } catch { /* A failed fallback cannot replace the original owned failure. */ }
       return true;

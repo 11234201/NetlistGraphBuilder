@@ -60,94 +60,24 @@ export function parseAttributeComment(commentText, line = null) {
 }
 
 export function parseAttributeTarget(rawTarget) {
-  const trimmed = String(rawTarget || "").trim();
-  if (!trimmed) return null;
+  const displayName = String(rawTarget || "").trim();
+  const escaped = displayName.startsWith("\\");
+  const body = escaped ? displayName.slice(1).trim() : displayName;
+  if (!body) return null;
+  const suffix = body.match(/^(.+)(\[(-?\d+)(?::(-?\d+))?\])$/);
+  if (!suffix) return { targetName: body, displayName, escaped };
 
-  if (trimmed.startsWith("\\")) {
-    const escapedWithRange = trimmed.match(/^\\(\S+)\s+(\[(-?\d+):(-?\d+)\])$/);
-    if (escapedWithRange) {
-      const baseName = escapedWithRange[1];
-      const rangeText = escapedWithRange[2].replace(/\s+/g, "");
-      return {
-        targetName: `${baseName}${rangeText}`,
-        displayName: `\\${baseName} ${rangeText}`,
-        baseName,
-        bitBaseName: null,
-        rangeFallbackBase: baseName,
-        escaped: true,
-        isRangeTarget: true,
-        isBitTarget: false
-      };
-    }
-    const escapedWithBit = trimmed.match(/^\\(\S+)\s+(\[(-?\d+)\])$/);
-    if (escapedWithBit) {
-      const baseName = escapedWithBit[1];
-      const bitText = escapedWithBit[2];
-      return {
-        targetName: `${baseName}${bitText}`,
-        displayName: `\\${baseName} ${bitText}`,
-        baseName: null,
-        bitBaseName: baseName,
-        rangeFallbackBase: null,
-        escaped: true,
-        isRangeTarget: false,
-        isBitTarget: true
-      };
-    }
-    const body = trimmed.slice(1).trim();
-    if (!body) return null;
-    const rangeFallback = body.match(/^(.*)\[(-?\d+):(-?\d+)\]$/);
-    const bitFallback = !rangeFallback ? body.match(/^(.*)\[(-?\d+)\]$/) : null;
-    return {
-      targetName: body,
-      displayName: `\\${body}`,
-      baseName: null,
-      bitBaseName: bitFallback ? bitFallback[1].trim() : null,
-      rangeFallbackBase: rangeFallback ? rangeFallback[1].trim() : null,
-      escaped: true,
-      isRangeTarget: false,
-      isBitTarget: Boolean(bitFallback)
-    };
-  }
-
-  const normalized = trimmed.replace(/\s+\[/g, "[");
-  const rangeMatch = normalized.match(/^(.*)\[(-?\d+):(-?\d+)\]$/);
-  if (rangeMatch) {
-    return {
-      targetName: normalized,
-      displayName: normalized,
-      baseName: rangeMatch[1].trim(),
-      bitBaseName: null,
-      rangeFallbackBase: null,
-      escaped: false,
-      isRangeTarget: true,
-      isBitTarget: false
-    };
-  }
-
-  const bitMatch = normalized.match(/^(.*)\[(-?\d+)\]$/);
-  if (bitMatch) {
-    return {
-      targetName: normalized,
-      displayName: normalized,
-      baseName: null,
-      bitBaseName: bitMatch[1].trim(),
-      rangeFallbackBase: null,
-      escaped: false,
-      isRangeTarget: false,
-      isBitTarget: true
-    };
-  }
-
+  const rootName = suffix[1].trimEnd();
+  // Only a space terminates an escaped identifier. Older annotations omit
+  // this space, so keep their possible selector until declarations are known.
+  const fallback = escaped && rootName === suffix[1];
+  const targetName = rootName + suffix[2];
   return {
-    targetName: normalized,
-    displayName: normalized,
-    baseName: null,
-    bitBaseName: null,
-    rangeFallbackBase: null,
-    escaped: false,
-    isRangeTarget: false,
-    isBitTarget: false
+    targetName, displayName: escaped ? displayName : targetName, escaped,
+    selector: {
+      rootName, fallback, kind: suffix[4] === undefined ? "bit" : "range",
+      left: Number(suffix[3]), right: Number(suffix[4] ?? suffix[3])
+    }
   };
 }
 

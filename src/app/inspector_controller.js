@@ -24,12 +24,13 @@ import { retainedSingleNodeSelection } from "./selection_restore.js";
 import { DISABLED_DEBUG_EDITING } from "./debug_editing.js";
 import { createProviderSourceSnapshotQuery } from "./provider_source_snapshot.js";
 import { createProviderSourceInspector } from "./provider_source_inspector.js";
+import { createAttributeInspectionLog } from "./attribute_inspection_log.js";
 
 // Legacy workbench adapter. State and elements are restricted ports supplied
 // by the composition root; peer actions are explicit, late-bound services.
 export function createInspectorController({ state, elements, services, netRouting, refreshAnalysis, inspectAnalysis,
   logCellTiming, readSelection, logBusTrunkInspectionFailure, logConnectionSummaryFailure, logFanoutInspectionFailure,
-  logPinSignalsFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue,
+  logPinSignalsFailure, logAttributesFailure, logAdjustSizeFailure, openProjectedNode, focusOverviewGlue,
   readProviderInspectionScope = () => null, readCompareSource = () => ({ modules: state.design?.modules }),
   readProviderInspectionModules = side => readCompareSource(side).modules,
   reportProviderInspectionFailure, debugEditing = DISABLED_DEBUG_EDITING }) {
@@ -43,16 +44,17 @@ export function createInspectorController({ state, elements, services, netRoutin
   });
   const readFullGraph = (side) => side ? state.compare.fullGraphs[side] || state.compare.graphs[side] : state.fullGraph || state.graph;
   const readDisplayGraph = (side) => side ? state.compare.graphs[side] : state.graph;
+  const beginAttributes = createAttributeInspectionLog(logAttributesFailure);
   const providerInspection = createProviderSourceInspector({
     query: createProviderSourceSnapshotQuery({ readModules: readProviderInspectionModules, readScope: readProviderInspectionScope, readDisplayGraph }),
     readScope: readProviderInspectionScope, readDisplayGraph, readDetails: () => elements.details,
-    reportFailure: reportProviderInspectionFailure, openInModule: openProjectedNode,
+    beginAttributes, reportFailure: reportProviderInspectionFailure, openInModule: openProjectedNode,
     onInspection: side => { inspectAnalysis?.(side, null); services.updateCellDefinitionControls(null); }
   });
-  const portInspection = createNetlistPortInspection({ readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails: () => elements.details,
+  const portInspection = createNetlistPortInspection({ beginAttributes, readSelection, readGraph: readFullGraph, inspectAnalysis, readDetails: () => elements.details,
     readHierarchyContext: currentHierarchyInspectionContext, readOptions: inspectionOptions,
     updateCellDefinitionControls: (node) => services.updateCellDefinitionControls(node) });
-  const renderOrdinaryNetSelection = createNetlistNetInspection({ readGraph: readFullGraph, readDisplayGraph,
+  const renderOrdinaryNetSelection = createNetlistNetInspection({ beginAttributes, readGraph: readFullGraph, readDisplayGraph,
     readDetails: () => elements.details, readOptions: inspectionOptions, readHierarchyContext: currentHierarchyInspectionContext,
     onFocusGlue: focusOverviewGlue,
     onSelection: (side) => {
@@ -61,16 +63,16 @@ export function createInspectorController({ state, elements, services, netRoutin
     },
     netRouting, logBusTrunkInspectionFailure, logConnectionSummaryFailure });
   const renderNetSelection = (name, side = null) => providerInspection.renderNet(name, side) || renderOrdinaryNetSelection(name, side);
-  const inspectFanout = createNetlistFanoutInspection({ readGraph: readFullGraph, readDisplayGraph,
+  const inspectFanout = createNetlistFanoutInspection({ beginAttributes, readGraph: readFullGraph, readDisplayGraph,
     readHierarchyContext: currentHierarchyInspectionContext, reportFailure: logFanoutInspectionFailure });
-  const inspectNode = createNetlistNodeInspection({ readGraph: readFullGraph,
+  const inspectNode = createNetlistNodeInspection({ beginAttributes, readGraph: readFullGraph,
     readHierarchyContext: currentHierarchyInspectionContext, reportFailure: logPinSignalsFailure });
-  const inspectSelectedNode = (node, side = null) => inspectFanout(node, side) || inspectNetlistBusAdapter(readDisplayGraph(side), node) ||
-    inspectNode(node, side);
+  const inspectSelectedNode = (node, side = null) => node?.kind === "hub"
+    ? inspectFanout(node, side) : inspectNetlistBusAdapter(readDisplayGraph(side), node) || inspectNode(node, side);
 
   function renderStats() {
     refreshAnalysis?.();
-    renderInspectorStats(state, elements);
+    renderInspectorStats(state, elements, { readCompareSource, beginAttributes });
   }
 
   function applyCompareHighlights(previousGraphs) {
@@ -151,6 +153,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     const timingKey = getTimingKey(node);
     const choices = getTimingBadgeChoices(node, state.compare.timingBadgeChoices[side], timingKey);
     const inspection = inspectSelectedNode(node, side);
+    if (!inspection) return;
     const missing = missingCellTimingDetails(node, state.compare.graphs[side]?.timingSummary);
     elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node, side))}${renderTimingPanel(node, choices, missing)}${renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable))}`;
     bindObjectDetailsPanel(elements.details, inspection);
@@ -235,6 +238,7 @@ export function createInspectorController({ state, elements, services, netRoutin
     const timingKey = getTimingKey(node);
     const timingChoices = getTimingBadgeChoices(node, state.timingBadgeChoices, timingKey);
     const inspection = inspectSelectedNode(node);
+    if (!inspection) return;
     const missing = missingCellTimingDetails(node, state.graph?.timingSummary);
     elements.details.innerHTML = `${renderObjectDetails(inspection, inspectionOptions(node))}${renderTimingPanel(node, timingChoices, missing)}${renderAdjustPanel(adjustable, debugEditing.isActive(state.calibrationMode) && Boolean(adjustable))}`;
     bindObjectDetailsPanel(elements.details, inspection);

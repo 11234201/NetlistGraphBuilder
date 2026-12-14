@@ -1,18 +1,24 @@
 import { escapeHtml, renderDefinitionRows } from "./html.js";
 
-export function groupAttributesByCategory(attributes = []) {
+export function groupAttributesByCategory(attributes = [], origins = []) {
   const groups = new Map();
-  for (const entry of attributes || []) {
+  for (const [index, entry] of (attributes || []).entries()) {
     if (!entry || !entry.key) continue;
     const category = entry.category || "attr";
     if (!groups.has(category)) groups.set(category, []);
-    groups.get(category).push([entry.key, entry.value ?? entry.rawValue ?? ""]);
+    const range = entry.targetRange;
+    const suffix = range ? `[${range.left}${range.left === range.right ? "" : ":" + range.right}]` : "";
+    const name = origins[index];
+    const target = !range && entry.bitTarget ? entry.bitTarget :
+      name ? name + (suffix && name.startsWith("\\") ? " " : "") + suffix : entry.bitTarget || suffix;
+    const source = [target, entry.line && `line ${entry.line}`].filter(Boolean).join(" · ");
+    groups.get(category).push([source ? `${entry.key} · ${source}` : entry.key, entry.value ?? entry.rawValue ?? ""]);
   }
   return groups;
 }
 
-export function renderAttributeGroups(attributes, emptyText = "No attributes.") {
-  const groups = groupAttributesByCategory(attributes);
+export function renderAttributeGroups(attributes, emptyText = "No attributes.", origins) {
+  const groups = groupAttributesByCategory(attributes, origins);
   if (groups.size === 0) {
     return `<p class="details-empty">${escapeHtml(emptyText)}</p>`;
   }
@@ -41,14 +47,15 @@ export function renderModuleAttributesSummary({
       const attrs = module?.attributes || sideGraph?.moduleAttributes || [];
       return `<div class="module-attributes-side">
         <h4>${escapeHtml(label)} · ${escapeHtml(title)}</h4>
-        ${renderAttributeGroups(attrs, "No module attributes.")}
+        ${renderAttributeGroups(attrs, module?.attributeState === "unavailable" ? "Attributes unavailable." : "No module attributes.")}
       </div>`;
     }).join("");
     return `<h3>Module attributes</h3>${blocks}`;
   }
   if (!currentModule && !graph) return "";
   const attrs = currentModule?.attributes || graph?.moduleAttributes || [];
-  return `<h3>Module attributes</h3>${renderAttributeGroups(attrs, "No module attributes.")}`;
+  return `<h3>Module attributes</h3>${renderAttributeGroups(attrs,
+    currentModule?.attributeState === "unavailable" ? "Attributes unavailable." : "No module attributes.")}`;
 }
 
 export function renderObjectAttributesSection(inspection, signalDetails = "") {
@@ -57,16 +64,18 @@ export function renderObjectAttributesSection(inspection, signalDetails = "") {
     cell: "Instance attributes",
     input: "Port attributes",
     output: "Port attributes",
+    port: "Port attributes",
     net: "Net attributes"
   };
   const blocks = [signalDetails];
   const heading = titleMap[inspection.kind] || "Attributes";
-  if (!signalDetails || inspection.attributes?.length) blocks.push(`<section class="connection-section attributes-section">
+  if (inspection.attributeState === "unavailable") blocks.push('<p class="details-empty">Attributes unavailable.</p>');
+  else if (!signalDetails || inspection.attributes?.length) blocks.push(`<section class="connection-section attributes-section">
     <h3>${escapeHtml(heading)}</h3>
-    ${renderAttributeGroups(inspection.attributes, "No attributes on this object.")}
+    ${renderAttributeGroups(inspection.attributes, "No attributes on this object.", inspection.attributeOrigins)}
   </section>`);
 
-  if (inspection.referencedModuleName) {
+  if (inspection.referencedModuleName && inspection.attributeState !== "unavailable") {
     const moduleLabel = inspection.referencedModuleDisplayName || inspection.referencedModuleName;
     blocks.push(`<section class="connection-section attributes-section">
       <h3>Module attributes <span class="connection-scope-label">${escapeHtml(moduleLabel)}</span></h3>

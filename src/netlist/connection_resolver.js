@@ -472,15 +472,16 @@ export function createModuleConnectionResolver(module, options = {}) {
         const request = register("external-port:" + port.name, declarationReference(port)); reserve(request); portRequests.set(port, request);
       }
       const request = portRequests.get(port);
-      if (!request.portEndpoints) request.portEndpoints = project(request).map((reference) => {
-        const bit = reference.bitIndex !== undefined;
-        const attributes = bit && port.attributes?.length
-          ? port.attributes.filter((attribute) => !attribute.bitTarget || attribute.bitTarget === `${port.name}[${reference.bitIndex}]`)
-          : port.attributes;
+      if (!request.portEndpoints) {
+        const references = project(request);
+        const attributes = projectPortAttributes(port, references);
         const range = declarations.get(port.name)?.range;
-        return { ...port, ...(range ? { range } : {}), ...reference,
-          ...(attributes ? { attributes } : {}), ...(bit ? { parentName: port.name } : {}) };
-      });
+        request.portEndpoints = references.map((reference, index) => ({
+          ...port, ...(range ? { range } : {}), ...reference,
+          ...(attributes ? { attributes: attributes[index] } : {}),
+          ...(reference.bitIndex !== undefined ? { parentName: port.name } : {})
+        }));
+      }
       return request.portEndpoints;
     },
     getAssignEndpoints(assign) {
@@ -544,6 +545,50 @@ function declarationReference(declaration) {
   return { kind: "reference", name: declaration.name, displayName: declaration.displayName || declaration.name,
     rootName: declaration.name, rootDisplayName: declaration.displayName || declaration.name,
     escapedRoot: Boolean(declaration.escaped || declaration.displayName?.startsWith("\\")), span: declaration.span };
+}
+
+// A port projects to a single compact reference or to contiguous physical
+// bits in declaration order. Adjacent slots with identical coverage share
+// one ordered list. No slot is allocated for an unmaterialized bit.
+function projectPortAttributes(port, references) {
+  if (!Array.isArray(port.attributes) || !port.attributes.some(entry => entry.targetRange || entry.bitTarget)) return null;
+  const first = references[0], last = references.at(-1);
+  const left = first?.bitIndex ?? first?.left, right = last?.bitIndex ?? last?.right;
+  if (!Number.isSafeInteger(left) || !Number.isSafeInteger(right) || first.scalar) return null;
+  const low = Math.min(left, right), high = Math.max(left, right);
+  const spans = [], boundaries = new Set([0]);
+  for (const entry of port.attributes) {
+    let range = entry.targetRange;
+    if (!range && entry.bitTarget) {
+      // Older IR has only the canonical bit spelling.
+      const match = /^(.*)\[(-?\d+)\]$/.exec(entry.bitTarget);
+      if (!match || match[1] !== port.name) continue;
+      range = { left: Number(match[2]), right: Number(match[2]) };
+    }
+    let start = 0, end = references.length - 1;
+    if (range) {
+      if (!Number.isSafeInteger(range.left) || !Number.isSafeInteger(range.right)) continue;
+      const from = Math.max(low, Math.min(range.left, range.right));
+      const to = Math.min(high, Math.max(range.left, range.right));
+      if (from > to) continue;
+      if (first.bitIndex !== undefined) {
+        start = left <= right ? from - left : left - to;
+        end = left <= right ? to - left : left - from;
+      }
+    }
+    boundaries.add(start);
+    boundaries.add(end + 1);
+    spans.push({ entry, start, end });
+  }
+  const lists = [];
+  const groups = references.map((_, index) => {
+    if (boundaries.has(index)) lists.push([]);
+    return lists.length - 1;
+  });
+  for (const { entry, start, end } of spans) {
+    for (let group = groups[start]; group <= groups[end]; group++) lists[group].push(entry);
+  }
+  return groups.map(group => lists[group]);
 }
 
 function connectionSignature(connection) {
