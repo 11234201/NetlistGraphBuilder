@@ -83,6 +83,30 @@ await runBrowserTest(async ({ browser, url }) => {
     await select("n10");
     assert.match(await fields.textContent(), /9\.900/);
 
+    const rawScore = fields.getByRole("row").filter({ hasText: "score" });
+    const scoreCopy = rawScore.getByRole("button", { name: "Copy original value for score" });
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      async writeText() { throw new Error("CI clipboard blocked", { cause: new Error("denied by browser") }); }
+    } }));
+    try { await scoreCopy.click(); }
+    finally { await page.evaluate(() => { delete navigator.clipboard; }); }
+    // Warnings stay in the log model until the user opens the panel.
+    if (!await page.locator("#processLogList").isVisible()) await page.locator("#toggleProcessLogButton").click();
+    const copyFailure = page.locator("#processLogList .level-warning").filter({ hasText: "Select the original field value" });
+    await copyFailure.waitFor({ state: "attached" });
+    assert.equal(await rawScore.locator(".aig-ci-value").innerText(), "9.900");
+    await copyFailure.locator("summary").click();
+    const copyDetails = JSON.parse(await copyFailure.locator("pre").innerText());
+    assert.equal(copyDetails.operation, "aig.ci.copy");
+    assert.equal(copyDetails.code, "aig.ci.copy.failed");
+    assert.equal(copyDetails.objectId, await page.locator("[data-aig-inspected-id]").getAttribute("data-aig-inspected-id"));
+    assert.equal(copyDetails.fieldIndex, 3);
+    assert.ok(copyDetails.documentId && copyDetails.documentRevision && copyDetails.sessionId && copyDetails.viewScopeId);
+    assert.match(copyDetails.error.stack, /CI clipboard blocked/);
+    assert.equal(copyDetails.error.cause.message, "denied by browser");
+    assert.doesNotMatch(JSON.stringify(copyDetails), /9\.900/);
+    await page.locator("#closeProcessLogButton").click();
+
     await choose("levelInput", file("bad_ci.csv", "ci,newCiLv\n30,8"));
     const failure = page.locator('#processLogList .level-error').filter({ hasText: "bad_ci.csv" });
     await failure.waitFor({ state: "attached" });
@@ -95,6 +119,7 @@ await runBrowserTest(async ({ browser, url }) => {
     assert.equal(details.retainedPreviousView, true);
     assert.ok(details.graphId && details.error.stack && details.error.code.startsWith("aig.level"));
     const records = (await download("#exportProcessLogButton")).trim().split(/\r?\n/).map(JSON.parse);
+    assert.deepEqual(records.filter(record => record.details?.operation === "aig.ci.copy").map(record => record.details), [copyDetails]);
     const failures = records.filter(record => record.level === "error" && record.details?.fileName === "bad_ci.csv");
     assert.equal(failures.length, 1);
     assert.deepEqual(failures[0].details, details);
@@ -123,17 +148,34 @@ await runBrowserTest(async ({ browser, url }) => {
     await choose("levelInput", file("wide.tsv", `${names.join("\t")}\n${values.join("\t")}`));
     await loaded("ci.blif", "wide.tsv");
     await select("30");
+    const toggleFields = page.locator("[data-aig-ci-toggle]");
+    assert.equal(await toggleFields.getAttribute("aria-expanded"), "false");
+    assert.equal(await fields.isVisible(), false);
+    await toggleFields.press("Enter");
+    assert.equal(await fields.isVisible(), true);
     assert.equal(await fields.locator("tr").count(), 100);
+    await toggleFields.click();
     await page.locator('[data-aig-page-target="inspector"]').filter({ hasText: "Next" }).click();
+    assert.equal(await toggleFields.getAttribute("aria-expanded"), "true");
     assert.equal(await fields.locator("tr").count(), 100);
     await page.locator('[data-aig-page-target="inspector"]').filter({ hasText: "Next" }).click();
     assert.equal(await fields.locator("tr").count(), 7);
     assert.match(await fields.textContent(), /value204/);
+    for (const tab of ["connections", "source", "analysis"]) {
+      await page.locator(`[data-aig-inspector-tab="${tab}"]`).click();
+    }
+    assert.equal(await fields.isVisible(), true);
+    assert.equal(await fields.locator("tr").count(), 7);
     await mkdir(new URL("../../dc_runs/ci_input/", import.meta.url), { recursive: true });
     await page.screenshot({ path: fileURLToPath(new URL("../../dc_runs/ci_input/inspector.png", import.meta.url)) });
     await page.reload();
     await loaded("ci.blif", "wide.tsv");
     assert.equal((await select("30"))["Source CI"], "node_30");
+    assert.equal(await fields.locator("tr").count(), 7);
+    await select("clk");
+    await select("30");
+    assert.equal(await fields.locator("tr").count(), 100);
+    assert.equal(await toggleFields.getAttribute("aria-expanded"), "false");
     await choose("addAigInput", file("another.blif", blif));
     await switchGraph("another.blif");
     assert.equal((await select("30"))["Source CI"], undefined);

@@ -1,7 +1,9 @@
 import { escapeAttr as attr, escapeHtml as html, renderDefinitionRows } from "./html.js";
 import { aigObjectLabel } from "./aig_object_label.js";
+import { analysisRange, analysisPageOf, analysisStatusText } from "./analysis_display.js";
 
 const PAGE_SIZE = 100;
+const RELATED_SIZE = 20;
 const names = { xor: "XOR2", xnor: "XNOR2", mux: "MUX2" };
 const reasonNames = { "work-limit": "work budget", "cut-limit": "cuts per node", "cut-cache-limit": "cut cache",
   "result-limit": "result count", "reach-node-limit": "downstream search size", "witness-limit": "stored paths", "detail-node-limit": "path union size", "block-node-limit": "block size" };
@@ -20,24 +22,45 @@ const action = (id, text) => `<button type="button" class="mini-button" data-aig
 const heading = (workspace, result) => result.category === "block" ? `${names[result.kind]} · ${label(workspace, result.rootId)}`
   : `${label(workspace, result.stemId)} → ${label(workspace, result.mergeId)}`;
 
+// Only the two category tabs share the archived primary page field.
+export function aigResultList(panel, category, type, page) {
+  const changed = category !== panel.category;
+  return { category, type: category === "block" ? type ?? panel.type : panel.type,
+    page: page ?? (changed ? panel.otherPage : panel.page) ?? 0,
+    otherPage: (changed ? panel.page : panel.otherPage) ?? 0 };
+}
+
 export function revealAigStructureSelection(query, panel, id) {
   const result = query?.get(id);
   if (!result) return panel;
-  let type = panel.type, index = query.list(result.category, type).findIndex((item) => item.id === id);
-  if (index < 0) { type = "all"; index = query.list(result.category, type).findIndex((item) => item.id === id); }
-  return { ...panel, selectedId: id, category: result.category, type, page: Math.floor(Math.max(0, index) / PAGE_SIZE), detailPage: 0 };
+  let type = panel.type, page = analysisPageOf(query.list(result.category, type), id, PAGE_SIZE);
+  if (page < 0) {
+    type = "all";
+    page = analysisPageOf(query.list(result.category, type), id, PAGE_SIZE);
+  }
+  const reset = panel.selectedId === id ? {} : { detailPage: 0, detailSection: null, detailPages: {}, resultRelatedPages: {} };
+  return { ...panel, ...reset, selectedId: id, ...aigResultList(panel, result.category, type, Math.max(0, page)) };
 }
 
-function range(count, requested) {
-  const pages = Math.max(1, Math.ceil(count / PAGE_SIZE)), page = Math.min(pages - 1, Math.max(0, Math.floor(Number(requested) || 0)));
-  return { page, pages, start: page * PAGE_SIZE, end: (page + 1) * PAGE_SIZE };
+export function aigDetailSection(result, section, detail) {
+  if (result.category === "block") return ["root-uses", "taps"].includes(section) ? section : "uses";
+  if (section === "union" && detail?.id === result.id) return section;
+  return ["path-a", "path-b"].includes(section) ? section : "witness";
 }
-function pager(count, requested, detail = false) {
-  if (count <= PAGE_SIZE) return "";
-  const { page, pages } = range(count, requested), field = detail ? "detail-page" : "page";
-  const target = detail ? "analysis-details" : "analysis-results";
-  return `<nav class="inspection-pager" aria-label="Analysis pages" data-current-page="${page + 1}" data-page-count="${pages}"><button type="button" data-aig-page-target="${target}" data-aig-analysis-${field}="${page - 1}"${page ? "" : " disabled"}>Previous</button>
-    <span>${page + 1} / ${pages}</span><button type="button" data-aig-page-target="${target}" data-aig-analysis-${field}="${page + 1}"${page + 1 < pages ? "" : " disabled"}>Next</button></nav>`;
+function sectionChoices(entries, current) {
+  return `<div class="aig-analysis-actions">${entries.map(([key, text]) =>
+    `<button type="button" class="mini-button${key === current ? " is-active" : ""}" data-aig-analysis-section="${key}" aria-pressed="${key === current}">${text}</button>`).join("")}</div>`;
+}
+function detailRange(count, section, view) {
+  const requested = view.detailPages?.[section] ?? (!view.detailSection || view.detailSection === section ? view.detailPage : 0);
+  return analysisRange(count, requested, PAGE_SIZE);
+}
+function pager({ page, pages }, target, name) {
+  if (pages <= 1) return "";
+  const field = target === "results" ? "page" : target === "details" ? "detail-page" : "related-page";
+  const button = (text, next) => `<button type="button" data-aig-page-target="analysis-${target}" data-aig-analysis-${field}="${next}"${next < 0 || next >= pages ? " disabled" : ""}>${text}</button>`;
+  return `<nav class="inspection-pager" aria-label="${name} pages" data-current-page="${page + 1}" data-page-count="${pages}">${button("Previous", page - 1)}
+    <span>${page + 1} / ${pages}</span>${button("Next", page + 1)}</nav>`;
 }
 function limits(data) { return data?.reasons?.length ? `<p class="details-empty">Reached: ${html(data.reasons.map((key) => reasonNames[key] || key).join(", "))}. Results are partial.</p>` : ""; }
 function resultLink(workspace, result, selectedId) {
@@ -60,20 +83,33 @@ export function renderAigStructureNavigator(workspace, view = {}) {
   if (workspace.searchFirst) {
     return `${scope}<p role="status" data-aig-analysis-status="unavailable">No visible logic to analyze. Open Whole, a Focused neighborhood or Show Path.</p>`;
   }
-  const category = view.category === "block" ? "block" : "reconvergence", results = view.query?.list(category, view.type) || [];
-  const status = view.status || "idle", block = view.data?.blocks, recon = view.data?.reconvergence;
-  const { start, end } = range(results.length, view.page);
-  return `${scope}<div class="aig-analysis-status" data-aig-analysis-status="${attr(status)}"><strong role="status">${html({ idle: "Waiting to analyze", running: "Analyzing…", complete: "Analysis complete", partial: "Partial results", cancelled: "Analysis cancelled", error: "Analysis unavailable" }[status] || status)}</strong>
-    ${status === "running" ? action("cancel", "Cancel") : action("run", "Analyze again")}</div>
+  const category = view.category === "block" ? "block" : "reconvergence";
+  const status = view.status || view.data?.status || "idle";
+  const settled = status === "complete" || status === "partial";
+  const block = settled && view.data?.blocks, recon = settled && view.data?.reconvergence;
+  const data = category === "block" ? block : recon;
+  const results = settled ? view.query?.list(category, view.type) || [] : [];
+  const range = analysisRange(results.length, view.page, PAGE_SIZE);
+  const visible = results.slice(range.start, range.end);
+  const hidden = settled && view.selectedId && view.query?.get(view.selectedId) && !visible.some(result => result.id === view.selectedId);
+  const filtered = category === "block" && Object.hasOwn(names, view.type);
+  const count = part => part ? `${part.results.length}${part.status === "partial" ? " found" : ""}` : "—";
+  const roots = view.query?.uniqueRoots;
+  const empty = filtered ? `No matching ${names[view.type]} candidates in these results.`
+    : data?.status === "partial" ? "None found in the analyzed portion." : "No results in the current analysis.";
+  return `${scope}<div class="aig-analysis-status" data-aig-analysis-status="${attr(status)}"><strong role="status">${html(analysisStatusText(status))}</strong>
+    ${status === "running" ? action("cancel", "Cancel") : action("run", status === "idle" ? "Analyze" : "Analyze again")}</div>
     ${view.error ? `<p class="details-empty">${html(view.error)}</p>` : ""}
-    <div class="aig-panel-tabs" role="tablist" aria-label="Structure analysis">${[["reconvergence", `Reconvergence (${recon?.results.length ?? "—"})`], ["block", `Blocks (${block?.results.length ?? "—"})`]].map(([id, text]) =>
+    <div class="aig-panel-tabs" role="tablist" aria-label="Structure analysis">${[["reconvergence", `Reconvergence (${count(recon)})`], ["block", `Blocks (${count(block)})`]].map(([id, text]) =>
       `<button type="button" role="tab" data-aig-analysis-category="${id}" aria-selected="${category === id}"${category === id ? ' class="is-active"' : ""}>${text}</button>`).join("")}</div>
     <p class="details-empty">${category === "block" ? "Blocks are named at the positive root. Select a block to see what each outgoing edge carries." : "Structural paths; input activation is not evaluated."}</p>
     ${category === "block" && block ? `<label class="aig-analysis-filter">Root type <select data-aig-filter="structureType">${[["all", "All types"], ...Object.entries(names)].map(([id, text]) => `<option value="${id}"${view.type === id ? " selected" : ""}>${text}</option>`).join("")}</select></label>
-      <p>${results.length} candidates · ${view.query.uniqueRoots} distinct roots overall</p>` : ""}
-    ${limits(category === "block" ? block : recon)}
-    <ul class="aig-analysis-list">${results.slice(start, end).map((result) => `<li>${resultLink(workspace, result, view.selectedId)}</li>`).join("")}</ul>
-    ${!results.length && ["complete", "partial"].includes(status) ? '<p class="details-empty">No results in the current analysis.</p>' : ""}${pager(results.length, view.page)}`;
+      <p>${filtered ? `${results.length} of ${block.results.length} candidates · ` : ""}${roots ?? "—"} distinct ${roots === 1 ? "root" : "roots"} overall</p>
+      ${filtered ? action("clear-filter", "Clear filter") : ""}` : ""}
+    ${limits(data) || (status === "partial" ? limits(category === "block" ? recon : block) : "")}
+    ${hidden ? action("reveal", "Show current result") : ""}
+    <ul class="aig-analysis-list">${visible.map((result) => `<li>${resultLink(workspace, result, view.selectedId)}</li>`).join("")}</ul>
+    ${!results.length && settled ? `<p class="details-empty">${empty}</p>` : ""}${pager(range, "results", "Analysis results")}`;
 }
 
 export function renderAigStructureInspector(workspace, view, objectId) {
@@ -99,44 +135,81 @@ function blockDetails(workspace, result, view) {
       ["AND members", result.nodeIds.length], ["Boundary signals", result.boundaryIds.length], ["Effective inputs", result.inputIds.length]])}</dl>
     <h4>Input mapping at the positive root</h4><ul class="aig-pin-list">${Object.entries(positive.pins).map(([role, pin]) => `<li><code>${html(role.toUpperCase())}</code> ${pin.inverted ? "¬" : ""}${node(workspace, pin.nodeId, pinLabel(pin.nodeId))} <small>${pin.inverted ? "inverted" : "positive"}</small></li>`).join("")}</ul>
     ${result.kind === "mux" ? '<p class="details-empty">D0 and D1 show the values selected at the root. An inverted outgoing edge complements both data values and preserves S.</p>' : ""}
-    ${renderBlockUses(workspace, view.query.blockUses(result, (workspace.displayAnalysis || workspace.document.analysis).outgoing, workspace.visibleEdgeIds), view.detailPage, {
+    ${renderBlockUses(workspace, view.query.blockUses(result, (workspace.displayAnalysis || workspace.document.analysis).outgoing, workspace.visibleEdgeIds), view, aigDetailSection(result, view.detailSection), {
       positive: `${names[positive.kind]} · ${html(formula)}`,
       inverted: `${names[negative.kind]} · ${html(view.query.formula(negative, signalLabel))}`
     })}
     ${related(workspace, view, result, "reconvergence")}
     ${related(workspace, view, result, "block")}`;
 }
-function renderBlockUses(workspace, { rootEdges, taps }, page, formulas) {
-  const count = rootEdges.length + taps.length, { start, end } = range(count, page);
+function renderBlockUses(workspace, { rootEdges, taps }, view, section, formulas) {
+  const choices = (rootEdges.length && taps.length) || section !== "uses"
+    ? sectionChoices([["uses", "All uses"], ["root-uses", `Root (${rootEdges.length})`], ["taps", `Internal (${taps.length})`]], section) : "";
+  const roots = section === "taps" ? [] : rootEdges, internal = section === "root-uses" ? [] : taps;
+  const range = detailRange(roots.length + internal.length, section, view);
+  const { start, end } = range;
+  const shown = new Set();
   const rows = (ids, rootUse) => ids.map((id) => {
     const edge = workspace.query.edgeById.get(id), phase = edge.inverted ? "inverted" : "positive";
     const port = workspace.query.nodeById.get(edge.target).kind === "po" ? "output port" : `input ${edge.slot}`;
     const source = rootUse ? "" : `${node(workspace, edge.source)} → `;
-    return `<li>${source}${node(workspace, edge.target)} · ${port} · ${phase} edge${rootUse ? `<br><code>${formulas[phase]}</code>` : ""}</li>`;
+    const formula = rootUse && !shown.has(phase) ? `<br><code>${formulas[phase]}</code>` : "";
+    if (rootUse) shown.add(phase);
+    return `<li>${source}${node(workspace, edge.target)} · ${port} · ${phase} edge${formula}</li>`;
   }).join("");
-  const rootRows = rows(rootEdges.slice(start, end), true);
-  const tapRows = rows(taps.slice(Math.max(0, start - rootEdges.length), Math.max(0, end - rootEdges.length)), false);
-  return `${rootRows || !rootEdges.length ? `<h4>Root output uses (${rootEdges.length})</h4><ul class="aig-source-list">${rootRows}</ul>` : ""}
-    ${tapRows ? `<h4>External uses of internal signals (${taps.length})</h4><ul class="aig-source-list">${tapRows}</ul>` : ""}
-    ${pager(count, page, true)}`;
+  const rootRows = rows(roots.slice(start, end), true);
+  const tapRows = rows(internal.slice(Math.max(0, start - roots.length), Math.max(0, end - roots.length)), false);
+  return `${choices}
+    ${section !== "taps" && (rootRows || !roots.length) ? `<h4>Root output uses (${roots.length})</h4><ul class="aig-source-list">${rootRows}</ul>` : ""}
+    ${tapRows || section === "taps" ? `<h4>External uses of internal signals (${internal.length})</h4><ul class="aig-source-list">${tapRows}</ul>` : ""}
+    ${pager(range, "details", "Block uses")}`;
 }
 function reconDetails(workspace, result, view) {
   const detail = view.detail?.id === result.id ? view.detail : null;
-  const rows = result.paths.flatMap((path, index) => path.nodeIds.map((id, step) => ({ id, step, branch: index ? "B" : "A", edgeId: step ? path.edgeIds[step - 1] : null })));
-  const { start, end } = range(rows.length, view.detailPage);
+  const section = aigDetailSection(result, view.detailSection, detail);
+  const choices = [["witness", "Both paths"], ["path-a", "Path A"], ["path-b", "Path B"]];
+  if (detail) choices.push(["union", "Union"]);
+  const title = section === "union" ? "Path union nodes" : "Witness paths";
+  const [a, b] = result.paths;
+  const first = section === "path-b" ? 0 : a.nodeIds.length;
+  const count = section === "union" ? detail.nodeIds.length : first + (section === "path-a" ? 0 : b.nodeIds.length);
+  const range = detailRange(count, section, view);
+  const rows = [];
+  for (let index = range.start; index < range.end; index++) {
+    if (section === "union") {
+      rows.push(`<li>${node(workspace, detail.nodeIds[index])}</li>`);
+      continue;
+    }
+    const branch = index < first ? "A" : "B", path = index < first ? a : b;
+    const step = index < first ? index : index - first;
+    const edge = step ? workspace.query.edgeById.get(path.edgeIds[step - 1]) : null;
+    rows.push(`<li><span class="aig-path-${branch.toLowerCase()}">${branch} · ${step}</span> ${step ? edge?.inverted ? "⇢ ¬" : "→" : ""}${node(workspace, path.nodeIds[step])}</li>`);
+  }
+  const retry = view.detailStatus === "error" || view.detailStatus === "cancelled";
   return `<dl class="stats-list">${renderDefinitionRows([["Stem", label(workspace, result.stemId)], ["Merge", label(workspace, result.mergeId)],
     ["Path A / B AND depth", result.paths.map((path) => path.andDepth).join(" / ")], ["Path union", detail ? `${detail.nodeIds.length} nodes · ${detail.edgeIds.length} edges (${detail.status})` : view.detailStatus === "running" ? "Computing…" : "Witness paths only"]])}</dl>
     <p class="aig-analysis-legend"><span class="aig-path-a">● Path A</span> <span class="aig-path-b">● Path B</span> · dashed = inverted</p>
     <p class="details-empty">The two paths share only their stem and merge. Other paths in the union are teal; nested pairs remain separate results.</p>
     ${limits(detail)}${view.detailError ? `<p class="details-empty">${html(view.detailError)}</p>` : ""}
-    <h4>Witness paths</h4><ol class="aig-witness-list">${rows.slice(start, end).map(({ id, step, branch, edgeId }) => `<li><span class="aig-path-${branch.toLowerCase()}">${branch} · ${step}</span> ${edgeId ? workspace.query.edgeById.get(edgeId)?.inverted ? "⇢ ¬" : "→" : ""}${node(workspace, id)}</li>`).join("")}</ol>${pager(rows.length, view.detailPage, true)}
+    ${view.detailStatus === "cancelled" ? '<p class="details-empty">Path union cancelled.</p>' : ""}
+    ${retry ? action("retry-detail", "Retry detail") : ""}
+    ${sectionChoices(choices, section)}
+    <h4>${title}</h4><ol class="aig-witness-list">${rows.join("")}</ol>${pager(range, "details", title)}
     ${related(workspace, view, result, "block", detail)}`;
 }
 function related(workspace, view, subject, category, detail) {
   const results = view.query?.relatedTo(subject, category, detail) || [];
   if (!results.length) return "";
-  return `<h4>${category === "block" ? "Related blocks" : "Related reconvergence"} (${results.length})</h4><ul class="aig-analysis-list">${results.slice(0, 20).map((result) => `<li>${resultLink(workspace, result, view.selectedId)}</li>`).join("")}</ul>${results.length > 20 ? '<p class="details-empty">First 20 shown. Use Navigator for the full list.</p>' : ""}`;
+  const title = category === "block" ? "Related blocks" : "Related reconvergence";
+  const pages = subject.category ? view.resultRelatedPages : view.objectRelatedPages;
+  const range = analysisRange(results.length, pages?.[category], RELATED_SIZE);
+  return `<h4>${title} (${results.length}${view.status === "partial" ? " found" : ""})</h4>
+    <ul class="aig-analysis-list">${results.slice(range.start, range.end).map((result) => `<li>${resultLink(workspace, result, view.selectedId)}</li>`).join("")}</ul>
+    ${pager(range, "related-" + category, title)}`;
 }
 export function renderAigStructureMembership(workspace, object, view) {
-  return related(workspace, view || {}, object, "block") + related(workspace, view || {}, object, "reconvergence");
+  if (!view?.query) return "";
+  const lists = related(workspace, view, object, "block") + related(workspace, view, object, "reconvergence");
+  return `${scopeSummary(workspace)}<p class="details-empty">Reconvergence links use the two witness paths. ${view.status === "partial" ? "Coverage is partial." : ""}</p>
+    ${lists || '<p class="details-empty">No related results found in this scope.</p>'}`;
 }

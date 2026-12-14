@@ -20,10 +20,10 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
     const requested = Number(opts["page-number"] || 1);
     function render() { renderPanels(); persist(); }
     if (name === "ui page") {
-      const key = {"analysis-details":"aigAnalysisDetailPage","analysis-results":"aigAnalysisPage"}[args[0]];
+      const key = {"analysis-details":"aigAnalysisDetailPage","analysis-results":"aigAnalysisPage",
+        "analysis-related-block":"aigAnalysisRelatedPage","analysis-related-reconvergence":"aigAnalysisRelatedPage"}[args[0]];
       const page = String(Number(args[1]) - 1);
-      if (key) panelEvent({[key]:page});
-      else panelEvent({aigPage:page,aigPageTarget:args[0]});
+      panelEvent({[key || "aigPage"]:page,aigPageTarget:args[0]});
       return {list:args[0],page:Number(args[1])};
     }
     if (name === "aig view") {
@@ -105,8 +105,8 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
         const type = demand(Object.hasOwn(blockTypes,key) && blockTypes[key],"INVALID_ARGUMENT","Unknown block type");
         demand(group === "block" || type === "all","INVALID_ARGUMENT","Type filtering requires block results");
         const page = resultPage(query().list(group,type),requested);
-        Object.assign(panels.analysis,{category:group,type,page:page.page - 1});
-        panels.navigator.tab = "analysis"; render();
+        panels.navigator.tab = "analysis";
+        structure.action({aigAnalysisCategory:group,aigAnalysisType:type,aigAnalysisPage:page.page - 1});
         return {...page,entries:page.entries.map(resultSummary)};
       }
       case "analysis select":
@@ -116,25 +116,38 @@ export function createAigInspectionCommands({read, readPanels, selectedId, polic
         const sections = item.category === "block" ? ["summary","pins","uses","taps","root-uses"] : ["summary","path-a","path-b","union"];
         demand(sections.includes(section),"INVALID_ARGUMENT","Unknown detail section for this result");
         if (section === "summary") demand(requested === 1,"PAGE_OUT_OF_RANGE","Summary has one page");
-        panels.navigator.tab = "analysis";
-        const completed = await structure.selectResult(item.id); currentScope();
-        demand(view().selectedId === item.id,"CANCELLED","Structure selection changed");
-        if (item.category === "reconvergence")
-          demand(completed,"CANCELLED","Structure detail superseded");
-        if (name === "analysis select") return resultSummary(item);
-        const root = item.category === "block" ? query().functionAtUse(item) : null;
-        if (section === "summary") return {...resultSummary(item),pins:root?.pins,rootType:root?.kind,detailStatus:view().detailStatus};
-        let values;
-        if (section === "path-a" || section === "path-b") values = pathItems(item.paths?.[section === "path-a" ? 0 : 1]);
-        else if (section === "union") values = view().detail?.nodeIds || [];
-        else if (section === "pins" && root) values = Object.entries(root.pins).map(([role,pin])=>({role,...pin}));
-        else if (item.category === "block" && ["uses","taps","root-uses"].includes(section)) {
+        const needsSelection = name === "analysis select" || view().selectedId !== item.id;
+        const witness = section === "path-a" || section === "path-b";
+        const root = name === "analysis detail" && item.category === "block" ? query().functionAtUse(item) : null;
+        let page;
+        if (witness) page = resultPage(pathItems(item.paths[section === "path-a" ? 0 : 1]),requested);
+        else if (section === "pins" && root) page = resultPage(Object.entries(root.pins).map(([role,pin])=>({role,...pin})),requested);
+        else if (["uses","taps","root-uses"].includes(section)) {
           const presented = workspace.presentation;
           const uses = query().blockUses(item,(presented.displayAnalysis || presented.document.analysis).outgoing,presented.visibleEdgeIds);
-          values = section === "taps" ? uses.taps : section === "root-uses" ? uses.rootEdges : [...uses.rootEdges,...uses.taps];
-        } else throw Object.assign(new Error("Unknown detail section for this result"), {code:"INVALID_ARGUMENT"});
-        const page = resultPage(values,requested);
-        panels.analysis.detailPage = page.page - 1; render();
+          page = resultPage(section === "taps" ? uses.taps : section === "root-uses" ? uses.rootEdges : [...uses.rootEdges,...uses.taps],requested);
+        }
+        if (needsSelection) {
+          panels.navigator.tab = "analysis";
+          // A witness already belongs to the result. Its optional union can load in the background.
+          if (name === "analysis detail" && witness) structure.action({aigAnalysisSelect:item.id});
+          else {
+            const completed = await structure.selectResult(item.id); currentScope();
+            if (item.category === "reconvergence") demand(completed,"CANCELLED","Structure detail superseded");
+          }
+          demand(view().selectedId === item.id,"CANCELLED","Structure selection changed");
+        }
+        if (name === "analysis select") return resultSummary(item);
+        if (section === "union") {
+          const detail = view().detail;
+          demand(detail?.id === item.id,"ANALYSIS_UNAVAILABLE","Path union unavailable. Wait for detail or retry it.");
+          page = resultPage(detail.nodeIds,requested);
+        }
+        panels.navigator.tab = "analysis";
+        if (section === "summary" || section === "pins") {
+          if (!needsSelection) render();
+          if (section === "summary") return {...resultSummary(item),pins:root?.pins,rootType:root?.kind,detailStatus:view().detailStatus};
+        } else structure.action({aigAnalysisSection:section,aigAnalysisDetailPage:page.page - 1});
         return {id:item.id,section,...page};
       }
       case "analysis related": {

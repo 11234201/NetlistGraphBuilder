@@ -1,4 +1,5 @@
-import { defaultPanels, normalizePanels } from "./aig_panel_state.js";
+import { defaultPanels, normalizePanels, resetAigInspectorPages } from "./aig_panel_state.js";
+import { createAigPanelActions } from "./aig_panel_actions.js";
 import { createDomainViewCommands } from "./domain_view_commands.js";
 import { createAigSourceActions, createAigFileInput, createAigCollectionFileInput, forwardInputFailure } from "./aig_source_actions.js";
 import { createAigWorkbenchShell } from "../ui/aig_workbench_shell.js";
@@ -9,10 +10,9 @@ import { aigLevelFailureDetails } from "./aig_level_input.js";
 import { createGraphvizRuntime } from "../platform/graphviz_runtime.js";
 import { renderSvgSceneIntoMount, cancelSchematicRender } from "../render/progressiveSvgRenderer.js";
 import { createDomainCanvas } from "../ui/domain_canvas_controller.js";
-import { renderAigNavigator, renderAigInspector, revealAigNavigatorSelection } from "../ui/aig_panels.js";
+import { renderAigNavigator, renderAigInspector } from "../ui/aig_panels.js";
 import { aigControls } from "../ui/aig_controls.js";
 import { createObjectRef } from "../contracts/object_ref.js";
-import { copyBrowserText } from "../platform/browser_clipboard.js";
 import { createAigStructureBridge } from "./aig_structure_bridge.js";
 import { createAigInspectionCommands } from "./aig_inspection_commands.js";
 import { createAigFocusedController } from "../ui/aig_focused_controller.js";
@@ -61,7 +61,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
   const shell = createAigWorkbenchShell({ document, get, mount, readWorkspace: () => workspace,
     readPanels: () => panels, present, readStructure: () => structure.view(), policy, selectedId,
     isSwitchingStyle: () => switchingStyle, changePresentation, changeStyle: value => focused.changeStyle(value),
-    syncFocus: () => focused.sync(), panelEvent, select, persist, clearSearch });
+    syncFocus: () => focused.sync(), panelEvent: data => panelEvent(data), select, persist, clearSearch });
   const { renderPanels, switchShell, applyShapeStyles, syncPolicyControls,
     refreshSelectionHighlights, selectionPolicy, inspectorHost } = shell;
   const diagnostics = createDomainWorkspaceDiagnostics({ readWorkspace: () => workspace, readSession: session, setStatus, logProcess });
@@ -81,7 +81,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     try { collection.save(currentView(), storage); diagnostics.saved(); }
     catch (error) { diagnostics.saveFailed(error); }
   }
-  function select(id, focus = true, { refreshDetails = true, preserveAnalysis = false } = {}) {
+  function select(id, focus = true, { refreshDetails = true, preserveAnalysis = false, previousId = selectedId() } = {}) {
     if (!workspace) return;
     const object = workspace.query.getObject(id);
     const boundary = !object && workspace.displayQuery.getObject(id);
@@ -91,6 +91,10 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       if (reveal) return reveal;
     }
     if (!preserveAnalysis) { selectionRevision++; structure.clearSelection(); }
+    if ((object?.id ?? null) !== previousId) {
+      panels.inspector = resetAigInspectorPages(panels.inspector);
+      panels.analysis.objectRelatedPages = {};
+    }
     const selection = object ? createObjectRef({ documentId: workspace.document.documentId,
       unitId: session().unitId, kind: workspace.query.edgeById.has(id) ? "edge" : object.kind, localId: id }) : null;
     sessions.update(workspace.sessionId, () => ({ selectedObjectRef: selection }), { invalidateComputation: false });
@@ -124,6 +128,11 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     onResultCommand: () => { selectionRevision++; },
     isAnalysisVisible: () => panels.navigator.tab === "analysis" || Boolean(panels.analysis.selectedId) || panels.inspector.tab === "analysis",
     focus: (bounds) => canvas.focus(bounds), onSelectionChange: () => refreshSelectionHighlights() });
+  const panelEvent = createAigPanelActions({
+    readWorkspace: () => workspace, readPanels: () => panels, readFanoutThreshold: () => policy().fanoutThreshold,
+    readClipboard: () => windowTarget.navigator?.clipboard, structureAction: data => structure.action(data),
+    refreshSelectionHighlights, renderPanels, persist, select, selectedId, setStatus, diagnostics
+  });
   function refreshPolicy() {
     if (!workspace) return;
     applyShapeStyles();
@@ -150,7 +159,8 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       const policyChanged = livePolicy && Object.entries(livePolicy).some(([key, value]) => value !== restore.presentationPolicy[key]);
       const sameGraph = sameDocument || updatingLevels;
       const keepCurrentSelection = sameGraph && (!restore?.restoreSelection || restore.selectionRevision !== selectionRevision);
-      const nextSelectedId = keepCurrentSelection ? selectedId() : restore?.selectedId;
+      const previousId = sameGraph ? selectedId() : restore?.selectedId ?? null;
+      const nextSelectedId = keepCurrentSelection ? previousId : restore?.selectedId;
       const scopeChanged = workspace?.analysisScopeId !== next.analysisScopeId;
       const scopeLabelChanged = workspace?.analysisScopeLabel !== next.analysisScopeLabel;
       const nextPanels = sameGraph ? panels : restore?.panels;
@@ -167,9 +177,14 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       source = null;
       workspace.presentation = { ...next, document: next.document.model };
       workspace.positionedNodes = new Map(next.geometry.nodes.map((node) => [node.id, node]));
-      panels = normalizePanels(nextPanels);
+      panels = normalizePanels(nextPanels, { resetCi: updatingLevels });
       if (!sameGraph) { switchShell(true); focused.reset(); }
       else if (scopeChanged || (!keepCurrentSelection && restore?.restoreSelection)) panels.analysis.selectedId = null;
+      if (sameGraph && scopeChanged) {
+        panels.analysis.objectRelatedPages = {};
+        panels.analysis.page = 0;
+        panels.analysis.otherPage = 0;
+      }
       get("exportSvgButton").disabled = next.searchFirst;
       mount.replaceChildren(...candidateMount.childNodes);
       const objectElements = shell.indexObjects();
@@ -182,7 +197,7 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
       const selectionQuery = restore?.graphId || (keepCurrentSelection && !scopeChanged) ? next.query : next.displayQuery;
       const restoredId = selectionQuery.getObject(nextSelectedId) ? nextSelectedId : null;
       const refreshDetails = !sameDocument || scopeChanged || scopeLabelChanged || restore?.restoreSelection || restoredId !== nextSelectedId;
-      select(restoredId, false, { refreshDetails, preserveAnalysis: true });
+      select(restoredId, false, { refreshDetails, preserveAnalysis: true, previousId });
       focused.sync();
       syncPolicyControls();
       if (focusedObjectId) objectElements.get(focusedObjectId)?.focus({ preventScroll: true });
@@ -287,34 +302,6 @@ export function createDomainWorkbench({ document, windowTarget, registry, docume
     collection.clear();
     get("cancelDomainImportButton").hidden = true;
     try { storage.clear(); } catch (error) { diagnostics.failure(error, "persistence", "aig.workspace.clear", {}, "warning"); }
-  }
-  async function copySourceText(text) {
-    const target = workspace;
-    try {
-      await copyBrowserText(text, windowTarget.navigator?.clipboard);
-      if (workspace === target) setStatus("Full name or source ID copied.");
-    } catch (error) {
-      if (workspace !== target) return;
-      const message = "Copy unavailable. Select the name or source ID to copy it manually.";
-      setStatus(message);
-      logProcess("warning", "export", message, { error });
-    }
-  }
-  function panelEvent(data) {
-    if (!workspace) return;
-    if (data.aigAnalysisSelect) panels.navigator.tab = "analysis";
-    if (structure.action(data)) { refreshSelectionHighlights(); return; }
-    if (data.aigSelect) select(data.aigSelect);
-    else if (data.aigCopy !== undefined) copySourceText(data.aigCopy);
-    else if (data.aigNavTab) panels.navigator.tab = data.aigNavTab;
-    else if (data.aigInspectorTab) panels.inspector.tab = data.aigInspectorTab;
-    else if (data.aigPage) panels[data.aigPageTarget].page = Number(data.aigPage);
-    else if (data.aigShowSelection) {
-      panels.navigator = revealAigNavigatorSelection(workspace.presentation, panels.navigator, data.aigShowSelection, policy().fanoutThreshold);
-      select(data.aigShowSelection);
-    }
-    else return;
-    renderPanels(); persist();
   }
   function changePresentation(field, value) {
     const next = workspace.feature.normalizePresentation({ ...policy(), [field]: value });

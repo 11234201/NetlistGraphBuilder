@@ -8,11 +8,11 @@ import { readReconvergenceDetail } from "../../src/analysis/reconvergence.js";
 import { normalizeStructurePolicy } from "../../src/analysis/structure_policy.js";
 import { registerViewportHost } from "../../src/ui/viewport_host.js";
 
-async function fixture(t, objectSide, locate) {
+async function fixture(t, objectSide, locate, source) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "MutationObserver");
   Object.defineProperty(globalThis, "MutationObserver", { configurable: true, value: class { observe() {} } });
   t.after(() => previous ? Object.defineProperty(globalThis, "MutationObserver", previous) : delete globalThis.MutationObserver);
-  const graph = buildWorkspaceGraph(parseVerilog(`module top(input s,output z);
+  const graph = buildWorkspaceGraph(parseVerilog(source || `module top(input s,output z);
     wire p,q; BUF b1(.A(s),.Y(p)); INV b2(.A(s),.Y(q)); NAND2 m(.A(p),.B(q),.Y(z)); endmodule`).modules[0]);
   const compare = objectSide !== "single";
   const document = { documentId: "doc", domainId: "netlist", sourceRevision: 7 };
@@ -26,17 +26,22 @@ async function fixture(t, objectSide, locate) {
   }
   function host() {
     return { hidden: false, dataset: {}, ownerDocument: { body: { classList: { contains: () => false } } },
-      addEventListener(type, fn) { if (type === "click") this.click = dataset => fn({ target: { closest: () => ({ dataset }) } }); },
+      contains(target) { return target.host === this; },
+      addEventListener(type, fn) { if (type === "click") this.click = dataset => fn({ target: { closest: () => ({ dataset, host: this }) } }); },
       dispatchEvent() {}, replaceChildren() { this.innerHTML = ""; } };
   }
   const panel = host(), detail = host();
-  let gate;
+  let gate, detailRequests = 0;
   const bridge = createNetlistStructureBridge({ panel, detail, locate, inCompare: () => compare,
     readContext: side => contexts[side], readObjectSide: () => objectSide, logProcess: (...args) => logs.push(args),
     feature: { createAnalysisService(_, { analysisModel }) {
       const index = createNetlistStructureIndex(analysisModel);
       return { run: async () => analyzeNetlistReconvergence(index), dispose() {},
-        async detail(item) { await gate; return readReconvergenceDetail(index, item, normalizeStructurePolicy()); } };
+        async detail(item) {
+          detailRequests++;
+          await gate;
+          return readReconvergenceDetail(index, item, normalizeStructurePolicy());
+        } };
     } },
     jobs: { start({ run }) {
       const abort = new AbortController();
@@ -55,8 +60,11 @@ async function fixture(t, objectSide, locate) {
     return () => { gate = null; release(); };
   }
   t.after(() => assert.deepEqual(logs, []));
-  return { bridge, panel, detail, highlights, contexts, command, id, holdDetail, logs };
+  return { bridge, panel, detail, highlights, contexts, command, id, holdDetail, logs, requests: () => detailRequests };
 }
+
+const currentPage = (host, group) =>
+  host.innerHTML.match(new RegExp('data-recon-page="' + group + '" data-current-page="(\\d+)"'))?.[1];
 
 test("Related queries retain the inspected object and Back keeps the highlighted result", async t => {
   const { bridge, detail, command, id, highlights } = await fixture(t, "single");
@@ -126,4 +134,97 @@ test("a new occurrence of the same Compare module retires the old detail and res
   await command("select", [id]);
   assert.notEqual(bridge.target().viewScopeId, previous);
   assert.equal(bridge.target().resultId, id);
+});
+
+test("addressing side B or requesting an invalid witness page cannot replace side A's visible target", async t => {
+  const { bridge, command, detail, id, contexts, panel } = await fixture(t, "left");
+  await command("select", [id], { side: "B" });
+  await command("select", [id], { side: "A" });
+  await command("clear", [], { side: "B" });
+  assert.equal((await command("status", [], { side: "B" })).selected, null);
+  await assert.rejects(command("detail", [id], { side: "B", section: "path-a", "page-number": "2" }),
+    { code: "PAGE_OUT_OF_RANGE" });
+  assert.equal(bridge.target().side, "left");
+  assert.equal((await command("status", [], { side: "B" })).selected, null);
+  bridge.inspect("left", "cell:b1");
+  contexts.right.sessionReady = false;
+  bridge.refresh();
+  panel.click({ reconAction: "right" });
+  assert.match(detail.innerHTML, /Related reconvergence · b1/);
+});
+
+test("Compare pages Related on the object side and clears only the addressed side", async t => {
+  const branches = Array.from({ length: 13 }, (_, i) =>
+    `wire q${i}, y${i}; INV inv${i}(.A(s),.Y(q${i})); NAND2 m${i}(.A(s),.B(q${i}),.Y(y${i}));`).join("\n");
+  const { bridge, panel, detail, command, id, highlights } = await fixture(t, "right", null,
+    `module top(input s); ${branches} endmodule`);
+  const last = await command("related", ["input:s"], { side: "B", "page-number": "2" });
+  assert.equal(last.total, 13);
+  await command("select", [id], { side: "A" });
+  bridge.inspect("right", "input:s");
+  panel.click({ reconAction: "left" });
+  detail.click({ reconAction: "related+" });
+  assert.equal(currentPage(detail, "related"), "2");
+  detail.click({ reconAction: "related-" });
+  assert.equal(currentPage(detail, "related"), "1");
+  await bridge.command({ name: "ui page", args: ["analysis-related", "2"], opts: {} });
+  assert.equal(currentPage(detail, "related"), "2");
+  assert.equal(currentPage(panel, "list"), "1");
+  assert.match(panel.innerHTML, /Side A · top/);
+  detail.click({ reconResult: last.entries[0].id });
+  assert.equal(bridge.target().side, "right");
+  assert.equal(currentPage(panel, "list"), "2");
+  assert.match(panel.innerHTML, /aria-pressed="true"/);
+  await command("clear", [], { side: "A" });
+  assert.equal(bridge.target().resultId, last.entries[0].id);
+  assert.deepEqual(highlights.left, []);
+  assert.ok(highlights.right.some(group => group.nodeIds.length));
+  await command("clear", [], { side: "B" });
+  assert.equal(bridge.target(), null);
+  assert.deepEqual(highlights.right, []);
+  assert.equal(currentPage(detail, "related"), "2");
+});
+
+function longWitness(t) {
+  const chain = Array.from({ length: 14 }, (_, i) =>
+    `wire q${i}; BUF b${i}(.A(${i ? "q" + (i - 1) : "s"}),.Y(q${i}));`).join("\n");
+  return fixture(t, "single", null,
+    `module top(input s,output z); ${chain} NAND2 m(.A(s),.B(q13),.Y(z)); endmodule`);
+}
+
+test("witness paging is available while its original union request is still in flight", async t => {
+  const { panel, detail, id, command, holdDetail, requests } = await longWitness(t);
+  const release = holdDetail();
+  panel.click({ reconResult: id });
+  const group = currentPage(detail, "path0") ? "path0" : "path1";
+  const section = group === "path0" ? "path-a" : "path-b";
+  try {
+    const response = command("detail", [id], { section, "page-number": "2" });
+    const result = await Promise.race([response, new Promise(resolve => setImmediate(resolve))]);
+    assert.equal(requests(), 1);
+    assert.equal(result?.entries.length, 3);
+    assert.equal(currentPage(detail, group), "2");
+    assert.equal((await command("status")).detailStatus, "running");
+  } finally { release(); }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await command("status")).detailStatus, "complete");
+  assert.equal(currentPage(detail, group), "2");
+});
+
+test("remote union paging expands the matching group without advancing either witness or re-running detail", async t => {
+  const { bridge, command, id, detail, requests } = await longWitness(t);
+  const result = await command("detail", [id], { section: "union", "page-number": "2" });
+  assert.equal(result.pages, 2);
+  assert.equal(result.entries.length, 4);
+  const page = group => currentPage(detail, group);
+  assert.equal(page("detail"), "2");
+  assert.equal(page("path[01]"), "1");
+  detail.click({ reconAction: "toggle-union" });
+  assert.equal(page("detail"), undefined);
+  detail.click({ reconAction: "toggle-union" });
+  assert.equal(page("detail"), "2");
+  await bridge.command({ name: "ui page", args: ["analysis-detail", "1"], opts: {} });
+  assert.equal(page("detail"), "1");
+  assert.equal(bridge.target().resultId, id);
+  assert.equal(requests(), 1);
 });

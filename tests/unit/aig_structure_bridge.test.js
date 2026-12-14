@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createAigStructureBridge } from "../../src/app/aig_structure_bridge.js";
+import { createAigInspectionCommands } from "../../src/app/aig_inspection_commands.js";
 import { createRemoteAigNavigation } from "../../src/app/remote_aig_navigation.js";
 import { svgElement } from "../../src/render/svg_scene_renderer.js";
 import { createDocumentStore } from "../../src/application/document_store.js";
@@ -9,7 +10,8 @@ import { createArtifactStore } from "../../src/application/artifact_store.js";
 import { createJobCoordinator } from "../../src/application/job_coordinator.js";
 import { createDocumentEnvelope } from "../../src/contracts/document.js";
 
-async function harness(t, results, detailNodes = [], { logProcess, onResultCommand, run = async () => ({ status: "complete" }) } = {}) {
+async function harness(t, results, detailNodes = [], { logProcess, onResultCommand, run = async () => ({ status: "complete" }),
+  detail = async ({ id }) => ({ id, status: "complete", nodeIds: detailNodes }) } = {}) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
   Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: () => 0 });
   t.after(() => { if (previous) Object.defineProperty(globalThis, "requestAnimationFrame", previous); else delete globalThis.requestAnimationFrame; });
@@ -19,8 +21,7 @@ async function harness(t, results, detailNodes = [], { logProcess, onResultComma
   const session = sessions.create({ sessionId: "bridge", documentId: document.documentId, domainId: "fixture", unitId: "whole" });
   const query = { get: (id) => results.find((result) => result.id === id),
     list: (category, type) => results.filter((result) => result.category === category && (category !== "block" || type === "all" || type === result.kind)) };
-  const feature = { createAnalysisService: () => ({ run,
-    detail: async ({ id }) => ({ id, status: "complete", nodeIds: detailNodes }), dispose() {} }), queryAnalysis: () => query,
+  const feature = { createAnalysisService: () => ({ run, detail, dispose() {} }), queryAnalysis: () => query,
     analysisPresentation: (_workspace, view) => ({ nodeRoles: new Map((view.detail?.nodeIds || []).map((id) => [id, "path"])) }) };
   let workspace = { document, sessionId: session.sessionId, feature, analysisScopeId: "whole", analysisScopeLabel: "whole", positionedNodes: new Map([
     ["s", { x: 0, y: 0, width: 20, height: 20 }], ["t", { x: 40, y: 40, width: 20, height: 20 }],
@@ -37,7 +38,10 @@ async function harness(t, results, detailNodes = [], { logProcess, onResultComma
     workspace = { ...workspace, ...changes };
     bridge.attach(workspace, new Map());
   }
-  return { bridge, panel, focused, settle, feature, rebind };
+  const panels = { navigator: {}, analysis: panel };
+  const execute = createAigInspectionCommands({ read: () => workspace, readPanels: () => panels,
+    structure: bridge, panelEvent: data => bridge.action(data), renderPanels() {}, persist() {} });
+  return { bridge, panel, focused, settle, feature, rebind, execute };
 }
 
 test("locate includes highlighted path-union nodes outside the two witness paths", async (t) => {
@@ -54,6 +58,87 @@ test("following a related result reveals its actual page after changing the filt
   f.bridge.choose("block:150");
   assert.equal(f.panel.type, "all"); assert.equal(f.panel.page, 1);
   f.bridge.choose("block:249"); assert.equal(f.panel.page, 2);
+});
+
+test("revealing a filtered result keeps its pages and restores the object's independent related lists on return", async t => {
+  const blocks = Array.from({ length: 102 }, (_, i) => ({ id: "b" + i, category: "block", kind: i === 101 ? "mux" : "xor" }));
+  let selections = 0;
+  const { bridge, panel, execute } = await harness(t, blocks, [], { onResultCommand() { selections++; } });
+  const page = (list, number) => execute({ name: "ui page", args: [list, number], opts: {} });
+  await page("analysis-related-block", 2);
+  bridge.action({ aigAnalysisRelatedPage: "2", aigPageTarget: "analysis-related-reconvergence" });
+  assert.deepEqual(panel.objectRelatedPages, { block: 1, reconvergence: 2 });
+  await bridge.selectResult("b101");
+  await page("analysis-related-block", 3);
+  await page("analysis-details", 2);
+  bridge.action({ aigAnalysisSection: "taps" });
+  assert.equal(panel.detailPage, 0);
+  await page("analysis-details", 4);
+  await execute({ name: "analysis results", args: ["blocks"], opts: { type: "xor" } });
+  assert.equal(panel.type, "xor");
+  assert.equal(panel.page, 0);
+  assert.equal(bridge.resultId(), "b101");
+  bridge.action({ aigAnalysisAction: "reveal" });
+  assert.equal(panel.type, "all");
+  assert.equal(panel.page, 1);
+  bridge.action({ aigAnalysisCategory: "reconvergence" });
+  assert.equal(panel.page, 0);
+  bridge.action({ aigAnalysisCategory: "block" });
+  assert.equal(panel.page, 1);
+  assert.equal(panel.detailSection, "taps");
+  assert.equal(panel.detailPage, 3);
+  assert.deepEqual(panel.resultRelatedPages, { block: 2 });
+  bridge.action({ aigAnalysisSection: "uses" });
+  assert.equal(panel.detailPage, 1);
+  assert.equal(selections, 1, "browsing never reselects the result");
+  await bridge.selectResult("b1");
+  assert.equal(panel.detailPage, 0);
+  assert.deepEqual(panel.detailPages, {});
+  assert.deepEqual(panel.resultRelatedPages, {});
+  bridge.action({ aigAnalysisAction: "clear" });
+  assert.deepEqual(panel.objectRelatedPages, { block: 1, reconvergence: 2 });
+});
+
+test("remote detail pages share the visible section, and only explicit retry repeats a failed detail", async t => {
+  const path = prefix => ({ nodeIds: Array.from({ length: 102 }, (_, i) => prefix + i), edgeIds: Array(101).fill(prefix) });
+  const pair = { id: "pair", category: "reconvergence", paths: [path("a"), path("b")] };
+  const failure = new Error("union worker unavailable"), logs = [];
+  let runs = 0, attempts = 0;
+  const { bridge, panel, execute, settle } = await harness(t, [pair], [], {
+    logProcess(...args) { logs.push(args); },
+    run() { runs++; return { status: "complete" }; },
+    detail({ id }) {
+      if (++attempts === 1) throw failure;
+      return { id, status: "complete", nodeIds: path("u").nodeIds };
+    }
+  });
+  const detail = (section, page = 2) => execute({ name: "analysis detail", args: [pair.id], opts: { section, "page-number": page } });
+  const first = await detail("path-a");
+  assert.deepEqual(first.entries.map(item => item.nodeId), ["a100", "a101"]);
+  assert.equal(bridge.resultId(), pair.id, "witness selection completes independently of the union");
+  await settle();
+  assert.equal(bridge.view().detailStatus, "error");
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][3].error, failure);
+  assert.equal(logs[0][3].operation, "reconvergence.detail");
+  assert.equal(logs[0][3].resultId, pair.id);
+  const b = await detail("path-b");
+  assert.deepEqual(b.entries.map(item => item.nodeId), ["b100", "b101"]);
+  assert.equal(panel.detailSection, "path-b");
+  assert.equal(panel.detailPage, 1);
+  await assert.rejects(detail("path-a", 3), { code: "PAGE_OUT_OF_RANGE" });
+  await assert.rejects(detail("union"), { code: "ANALYSIS_UNAVAILABLE" });
+  bridge.action({ aigAnalysisAction: "reveal" });
+  assert.equal(panel.detailSection, "path-b");
+  assert.equal(attempts, 1);
+  bridge.action({ aigAnalysisAction: "retry-detail" });
+  await settle();
+  assert.deepEqual((await detail("union")).entries, ["u100", "u101"]);
+  assert.equal(panel.detailSection, "union");
+  assert.equal(panel.detailPage, 1);
+  assert.equal(attempts, 2);
+  assert.equal(runs, 1);
+  assert.equal(logs.length, 1);
 });
 
 test("only explicit result selection and clearing supersede pending view selections", async t => {

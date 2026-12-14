@@ -130,7 +130,7 @@ endmodule
    - **Split / Join**：列出接线对象的 `Bit mapping`，按源端或目标端位序逐项对照信号及相邻端点。
    - **FANOUT**：多个负载经过 Join 时，链接在抽头名前列出接收实例和引脚。点击链接定位到对应的 Join，再从 `Bit mapping` 查看位段或跳到接收端。超过 20 个目标时可用 **Next** 翻页。
 2. **`Attributes`**：展示 Verilog 结构化注释属性（`Instance attributes` / `Port attributes` / `Net attributes`，折叠 `assign` 别名链时自动合并别名属性）；选中 `hinst` 时并列展示所引用模块的 `Module attributes`；在 `Definition & inference` 列出单元类型、推断的 `gate kind`、`inference source` 及 Liberty 原始布尔 `function`。
-3. **`Analysis`**：通过 `Traversal` 表格列出直接扇入/扇出目标、传递可达节点数与最大深度；对象参与当前可见子图的重收敛路径时展示 `Related reconvergence`。
+3. **`Analysis`** 的 `Traversal` 列出直接扇入、扇出和可达节点。普通对象按完整模块统计，`Outside view` 表示邻居在当前视图外。显示用的扇出 Hub 按展示图统计。节点数排除起点，深度取沿该方向到各节点的最短跳数的最大值。`Related reconvergence` 仅列当前可见范围内的见证路径关联。
 4. **`Timing`**：展示对象引脚时序、徽标方位定制与缺时序漏配诊断（详见 [5. Timing 时序标注与 Compare 双模块对比](05-timing-and-compare.md)）。
 5. **`Adjust`**：仅在显式以 `?debug=1` 打开页面并开启 `Debug: Adjust` 后显示，用于编辑单实例尺寸、显示属性与引脚方向覆盖（详见 [4.5 Adjust 手工校准](04-layout-routing-and-adjust.md#45-adjust-手工校准)）。
 
@@ -234,11 +234,11 @@ Focused 是局部视图；若回路中部分节点位于当前范围之外，可
 - **结果列表**：顶部显示模块、范围、可见节点数与结果数。每一行对应一个分叉点（多输出单元带输出引脚名）和一个汇合门——表示同一信号分叉后经两条内部单元互不重合的路径到达该汇合门。
 - **详情与着色**：点击一行打开 `Inspector → Analysis`，列出两条见证路径、各自的门级数与连接数：
   - 路径 1 为**蓝色**，路径 2 为**橙色**，共用端点或线段为**紫色**。
-  - `Connections between endpoints` 展开两点间可证明的连接并集；标有 `not routed` 的隐藏线网仍参与逻辑分析，其导线保持原隐藏设置。
-  - 点击 `Locate` 将视口定位到两条见证路径；选中画布路径成员后，可在 `Inspector → Analysis` 的 `Related reconvergence` 快速打开关联结果。
+  - `Connections between endpoints` 显示并集状态、可展示的连接数和两条见证之外的额外连接数。部分结果只报告已发现的连接。点 `Show all connections` 可按原顺序分页查看，每页最多 12 条。`not routed` 的隐藏线网仍参与逻辑分析。
+  - `Locate`、`Zoom to selection` 和 `F` 定位两条见证路径。点 `Back to …` 返回对象并保留高亮，点 `Clear` 清除该侧分析高亮。选中画布路径成员后，可从 `Related reconvergence` 跳到对应结果。翻页后用 `Show current result` 找回当前行。
 - **范围与边界语义**：
   - `Focused` 裁掉一条支路后，对应结果自动移除；平移、缩放和移动单元保留已完成分析。
-  - Compare 模式下可通过 `Side A` / `Side B` 分别切换分析两侧当前可见逻辑。
+  - Compare 中用 `Side A` / `Side B` 浏览两侧结果。选择结果后检查右栏的侧别、模块和范围。返回时仍可查看原侧的对象。
   - 寄存器、黑盒与未展开子模块在输入处终止组合路径，其输出可作为新路径起点。
 - **部分结果与控制**：`Partial results` 表示因组合环、多驱动、引脚方向歧义或分析预算耗尽而保留了已证明结果。可用 `Cancel` 取消正在运行的分析、`Run again` 重算、`Retry detail` 单独重试详情，并在底部 `Log` 中查看模块、侧别、范围与错误详情。
 

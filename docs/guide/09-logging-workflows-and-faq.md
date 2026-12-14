@@ -192,7 +192,7 @@ NGB_LOG_DIR="$PWD/dc_runs/launcher_logs" bash tools/start-preview.sh --port 0 --
 ### AIG 与 Level
 
 - **点选 AIG 节点后看不到相关结构，或只看到部分关联？**
-  确认右侧在 `Inspector → Analysis` 且左侧当前范围分析已完成；查询 PO 请先经 `Connections` 跳至驱动 AND；重汇聚索引仅含两条见证路径，且每类关联列表最多展开前 20 项。
+  确认右侧在 `Inspector → Analysis` 且左侧当前范围分析已完成。查询 PO 时先经 `Connections` 跳至驱动 AND。重收敛索引只包含两条见证路径。每类关联每页 20 项，可分别点 `Next` 查看后续结果。
 - **块标签与输出名称的 XOR / XNOR 含义不同？**
   块标签以正相根函数为准；查看 `Root output uses` 中该输出端口的公式即可确认经过出边极性后实际得到的函数。
 - **分析显示完成，为什么 `Path union` 仍在计算或显示 `partial`？**

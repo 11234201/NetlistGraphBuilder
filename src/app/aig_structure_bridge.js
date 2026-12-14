@@ -1,7 +1,9 @@
 import { createWorkspaceAnalysis } from "../application/workspace_analysis.js";
 import { createAigStructureCanvas } from "../ui/aig_structure_canvas.js";
 import { serializeSvgPrimitive } from "../render/svg_scene_renderer.js";
-import { revealAigStructureSelection } from "../ui/aig_structure_panels.js";
+import { aigDetailSection, aigResultList, revealAigStructureSelection } from "../ui/aig_structure_panels.js";
+
+const pageIndex = value => Math.max(0, Math.floor(Number(value) || 0));
 
 export function createAigStructureBridge({ activity, jobs, logProcess, mount, readWorkspace, readPanelState, readPolicy,
   renderPanels, persist, focus, onSelectionChange = () => {}, onResultCommand = () => {}, isAnalysisVisible = () => true }) {
@@ -65,6 +67,30 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
     }
   }
   function requestDetail() { const result = query?.get(readPanelState().selectedId); if (result?.category === "reconvergence") analysis.detail(result); }
+  function updatePanel(changes) {
+    Object.assign(readPanelState(), changes);
+    renderPanels();
+    persist();
+    return true;
+  }
+  function showDetailSection(section, requestedPage) {
+    const panel = readPanelState(), result = query?.get(panel.selectedId);
+    if (!result) return false;
+    const detail = analysis.read().detail;
+    const current = aigDetailSection(result, panel.detailSection, detail);
+    const next = section ? aigDetailSection(result, section, detail) : current;
+    const detailPages = { ...panel.detailPages, [current]: panel.detailPage };
+    const detailPage = pageIndex(requestedPage ?? detailPages[next]);
+    delete detailPages[next];
+    return updatePanel({ detailSection: next, detailPage, detailPages });
+  }
+  function showRelatedPage(target, requestedPage) {
+    const category = target === "analysis-related-block" ? "block"
+      : target === "analysis-related-reconvergence" ? "reconvergence" : null;
+    if (!category) return false;
+    const key = resultId() ? "resultRelatedPages" : "objectRelatedPages";
+    return updatePanel({ [key]: { ...readPanelState()[key], [category]: pageIndex(requestedPage) } });
+  }
   function choose(id, fromCommand = false) {
     const result = query?.get(id);
     if (!result) return;
@@ -107,10 +133,15 @@ export function createAigStructureBridge({ activity, jobs, logProcess, mount, re
     clearSelection() { if (!readPanelState().selectedId) return; readPanelState().selectedId = null; analysis.detail(null); refresh(); },
     action(data) {
       if (data.aigAnalysisSelect) { choose(data.aigAnalysisSelect); return true; }
-      if (data.aigAnalysisCategory) { Object.assign(readPanelState(), { category: data.aigAnalysisCategory, page: 0 }); renderPanels(); persist(); return true; }
-      if (data.aigAnalysisPage !== undefined) { readPanelState().page = Math.max(0, Number(data.aigAnalysisPage) || 0); renderPanels(); persist(); return true; }
-      if (data.aigAnalysisDetailPage !== undefined) { readPanelState().detailPage = Math.max(0, Number(data.aigAnalysisDetailPage) || 0); renderPanels(); persist(); return true; }
+      if (data.aigAnalysisCategory) return updatePanel(aigResultList(readPanelState(), data.aigAnalysisCategory,
+        data.aigAnalysisType, data.aigAnalysisPage === undefined ? undefined : pageIndex(data.aigAnalysisPage)));
+      if (data.aigAnalysisPage !== undefined) return updatePanel({ page: pageIndex(data.aigAnalysisPage) });
+      if (data.aigAnalysisRelatedPage !== undefined) return showRelatedPage(data.aigPageTarget, data.aigAnalysisRelatedPage);
+      if (data.aigAnalysisSection || data.aigAnalysisDetailPage !== undefined) return showDetailSection(data.aigAnalysisSection, data.aigAnalysisDetailPage);
+      if (data.aigAnalysisAction === "clear-filter") return updatePanel({ type: "all", page: 0 });
+      if (data.aigAnalysisAction === "reveal") return updatePanel(revealAigStructureSelection(query, readPanelState(), resultId()));
       if (data.aigAnalysisAction === "locate") locate();
+      else if (data.aigAnalysisAction === "retry-detail") requestDetail();
       else if (data.aigAnalysisAction === "clear") {
         if (readPanelState().selectedId) onResultCommand();
         this.clearSelection(); renderPanels(); persist();

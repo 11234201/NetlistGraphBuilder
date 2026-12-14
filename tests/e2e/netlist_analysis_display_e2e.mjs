@@ -6,7 +6,7 @@ import { runBrowserTest } from "./browser_test_session.mjs";
 // report observations without making a known presentation defect the oracle.
 const args = process.argv.slice(2);
 assert.ok(!args.length || args.length === 1 && /^--stage=[0-4]$/.test(args[0]), "Expected --stage=0..4");
-const stage = args.length ? Number(args[0].at(-1)) : 1;
+const stage = args.length ? Number(args[0].at(-1)) : 2;
 const { chromium } = await import(process.env.NGB_PLAYWRIGHT_MODULE || "playwright");
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const pair = `module top(input s,output z);

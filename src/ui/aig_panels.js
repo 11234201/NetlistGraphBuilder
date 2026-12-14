@@ -1,5 +1,6 @@
 import { escapeAttr, escapeHtml, renderDefinitionRows } from "./html.js";
 import { aigObjectLabel } from "./aig_object_label.js";
+import { analysisRange } from "./analysis_display.js";
 import { renderAigStructureNavigator, renderAigStructureInspector, renderAigStructureMembership } from "./aig_structure_panels.js";
 
 export const AIG_PANEL_PAGE_SIZE = 100;
@@ -220,25 +221,33 @@ function renderAnalysis(workspace, object, isEdge, options) {
     : [[levelFile ? "Topology level" : "AND depth", object.level], ["Fanout references", analysis.fanout[object.id] || 0], ["Logical critical path", query.criticalNodes.has(object.id) ? "Yes" : "No"],
       ["High fanout threshold", threshold], ["Threshold reached", (analysis.fanout[object.id] || 0) >= threshold ? "Yes" : "No"]];
   const report = object.levelReport;
-  if (report) {
-    rows.push(["Reported AT level", report.at ?? "—"], ["Reported RT level", report.rt ?? "—"],
-      [report.slackDerived ? "Slack level (RT − AT)" : "Reported Slack level", report.slack ?? "—"]);
-  }
-  return `<dl class="stats-list">${renderDefinitionRows(rows)}</dl>${renderCiInputData(object, options)}${renderAigStructureMembership(workspace, object, options.structure)}`;
+  const reported = report ? `<h4>Level report</h4><dl class="stats-list">${renderDefinitionRows([
+    ["Reported AT level", report.at ?? "—"], ["Reported RT level", report.rt ?? "—"],
+    [report.slackDerived ? "Slack level (RT − AT)" : "Reported Slack level", report.slack ?? "—"]
+  ])}</dl>` : "";
+  return `<h4>Whole design topology</h4><dl class="stats-list">${renderDefinitionRows(rows)}</dl>${reported}
+    ${renderAigStructureMembership(workspace, object, options.structure)}${renderCiInputData(object, options)}`;
 }
 
 function renderCiInputData(object, options) {
   const data = object.ciInputData;
   if (!data) return "";
-  const { page, start, end } = pageRange(data.fields.length, options.page);
-  const rows = data.fields.slice(start, end).map(({ name, value }) =>
-    `<tr><th scope="row">${escapeHtml(name)}</th><td><code class="aig-ci-value">${escapeHtml(value)}</code>${copyButton(value)}</td></tr>`).join("");
+  const count = data.fields.length;
+  const { page, pages, start, end } = pageRange(count, options.page);
+  const expanded = pages === 1 || Boolean(options.ciExpanded);
+  const rows = data.fields.slice(start, end).map(({ name, value }, index) =>
+    `<tr><th scope="row">${escapeHtml(name)}</th><td><code class="aig-ci-value">${escapeHtml(value)}</code>${copyButton(value, { name, index: start + index })}</td></tr>`).join("");
+  const fields = pages === 1 ? `<h5>Original fields (${count})</h5>`
+    : `<button type="button" class="selection-link" data-aig-ci-toggle aria-expanded="${expanded}" aria-controls="aigCiFields">
+        ${expanded ? "Hide" : "Show"} original fields (${count})</button>${renderPager(count, page, "inspector")}`;
   return `<section data-aig-ci-input><h4>CI input data</h4>
-    <dl class="stats-list">${renderDefinitionRows([["Source CI", data.ci], ["Input newCiLv", data.newCiLv], ["Level file", data.sourceName], ["Line", data.line]])}</dl>
+    <dl class="stats-list">${renderDefinitionRows([["Source CI", data.ci], ["Level file", data.sourceName], ["Line", data.line]])}</dl>
+    <h5>Parsed initial level</h5>
+    <dl class="stats-list">${renderDefinitionRows([["Input newCiLv", data.newCiLv]])}</dl>
     <p>Only newCiLv sets the initial level. Other columns are display-only.</p>
-    <div class="connection-table-wrap" tabindex="0" role="region" aria-label="CI input fields"><table class="connection-table">
-      <thead><tr><th>Column</th><th>Original value</th></tr></thead><tbody>${rows}</tbody></table></div>
-    ${renderPager(data.fields.length, page, "inspector")}</section>`;
+    ${fields}
+    <div id="aigCiFields" class="connection-table-wrap" tabindex="0" role="region" aria-label="CI input fields"${expanded ? "" : " hidden"}><table class="connection-table">
+      <thead><tr><th>Column</th><th>Original value</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
 function renderSource(object, isEdge, options) {
@@ -273,9 +282,7 @@ function renderSelect(name, label, entries, selected) {
 }
 
 function pageRange(count, requested) {
-  const lastPage = Math.max(0, Math.ceil(count / AIG_PANEL_PAGE_SIZE) - 1);
-  const page = Math.min(lastPage, Math.max(0, Math.floor(Number(requested) || 0)));
-  return { page, start: page * AIG_PANEL_PAGE_SIZE, end: Math.min(count, (page + 1) * AIG_PANEL_PAGE_SIZE) };
+  return analysisRange(count, requested, AIG_PANEL_PAGE_SIZE);
 }
 
 function renderPager(count, page, target) {
@@ -291,8 +298,9 @@ function nodeButton(node, query) {
   return `<button type="button" class="selection-link" data-aig-select="${escapeAttr(node.id)}" title="${escapeAttr(title)}">${escapeHtml(label)}</button>`;
 }
 
-function copyButton(text) {
-  return `<button type="button" class="mini-button" data-aig-copy="${escapeAttr(text)}" aria-label="Copy full name or source ID">Copy</button>`;
+function copyButton(text, field) {
+  const label = field ? `Copy original value for ${field.name}` : "Copy full name or source ID";
+  return `<button type="button" class="mini-button" data-aig-copy="${escapeAttr(text)}"${field ? ` data-aig-ci-field="${field.index}"` : ""} aria-label="${escapeAttr(label)}">Copy</button>`;
 }
 
 function kindLabel(kind) {

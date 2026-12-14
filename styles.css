@@ -1267,12 +1267,6 @@ body.is-dragging-files .drop-overlay {
   overflow-wrap: anywhere;
 }
 
-.connection-table .aig-ci-value {
-  min-width: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .selection-link {
   display: inline;
   padding: 0;
@@ -2317,6 +2311,13 @@ button:not(:disabled):hover { border-color: #91b7bd; }
 #domainNavigator table, #domainInspector table { width: 100%; border-collapse: collapse; font-size: 12px; }
 #domainNavigator th, #domainNavigator td, #domainInspector th, #domainInspector td { padding: 5px; text-align: left; overflow-wrap: anywhere; }
 #domainNavigator code, #domainInspector code, #domainInspector strong { white-space: normal; overflow-wrap: anywhere; }
+#domainInspector [data-aig-ci-input] h5 { margin: 12px 0 6px; font-size: 12px; }
+#domainInspector [data-aig-ci-input] p { color: var(--ui-muted); font-size: 12px; }
+#aigCiFields table { table-layout: fixed; }
+#aigCiFields th:first-child { width: 38%; }
+#domainInspector .aig-ci-value { display: block; min-width: 0; white-space: break-spaces; overflow-wrap: anywhere; }
+#domainInspector .aig-ci-value:empty::after { content: "Empty"; color: var(--ui-muted); font-style: italic; }
+#aigCiFields .mini-button { height: 26px; margin-top: 4px; padding: 0 8px; font-size: 12px; }
 .aig-node, .aig-edge { cursor: pointer; }
 /* Keep topology, inversion, analysis colors and selected/focused labels intact.
    Omit other label layout only during the gesture; restore the complete scene. */

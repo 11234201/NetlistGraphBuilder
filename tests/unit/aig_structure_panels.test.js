@@ -7,7 +7,7 @@ import { queryAigView } from "../../src/domains/aig/aig_view_query.js";
 import { analyzeAigStructure } from "../../src/domains/aig/structure_analysis.js";
 import { createStructureQuery } from "../../src/domains/aig/structure_query.js";
 import { createStructurePresentation } from "../../src/domains/aig/structure_presentation.js";
-import { renderAigStructureNavigator, renderAigStructureInspector } from "../../src/ui/aig_structure_panels.js";
+import { renderAigStructureNavigator, renderAigStructureInspector, renderAigStructureMembership } from "../../src/ui/aig_structure_panels.js";
 
 test("block labels clear nodes across index cells and avoid labels already placed", () => {
   const nodes = [
@@ -53,6 +53,17 @@ test("structure panels escape source names, explain polarity, and expose partial
   const page = renderAigStructureNavigator(workspace, { data: many, query: createStructureQuery(many), category: "block", page: 1 });
   assert.equal((page.match(/data-aig-analysis-select=/g) || []).length, 100);
   assert.match(page, /data-aig-analysis-select="block-100"/); assert.doesNotMatch(page, /data-aig-analysis-select="block-200"/);
+  const hidden = renderAigStructureNavigator(workspace, { data: many, query: createStructureQuery(many), category: "block",
+    type: "xor", selectedId: "block-201" });
+  assert.match(hidden, /0 of 250 candidates · 1 distinct root overall/);
+  assert.match(hidden, /No matching XOR2/);
+  assert.match(hidden, /data-aig-analysis-action="clear-filter"/);
+  assert.match(hidden, /data-aig-analysis-action="reveal"/);
+  const empty = { ...partial, status: "partial", blocks: { ...partial.blocks, results: [] } };
+  const incomplete = renderAigStructureNavigator(workspace, { data: empty, query: createStructureQuery(empty), category: "block" });
+  assert.match(incomplete, /Blocks \(0 found\)/);
+  assert.match(incomplete, /None found in the analyzed portion/);
+  assert.doesNotMatch(incomplete, /No results in the current analysis/);
 });
 
 test("Inspector resolves each receiving port and gate input, keeping internal taps separate", () => {
@@ -94,8 +105,9 @@ test("Inspector resolves each receiving port and gate input, keeping internal ta
   const parity = inspect("xnor");
   assert.match(parity, /Root output uses \(3\)/);
   assert.match(parity, />direct<\/button> · output port · positive edge<br><code>XNOR2 · ¬\(a ⊕ b\)<\/code>/);
-  assert.match(parity, />neg<\/button> · output port · inverted edge<br><code>XOR2 · a ⊕ b<\/code>/);
-  assert.match(parity, /input \d+ · inverted edge<br><code>XOR2 · a ⊕ b<\/code>/);
+  assert.match(parity, />neg<\/button> · output port · inverted edge/);
+  assert.match(parity, /input \d+ · inverted edge/);
+  assert.equal(parity.match(/inverted edge<br><code>XOR2 · a ⊕ b<\/code>/g)?.length, 1, "same-phase loads share a formula");
   assert.match(parity, /External uses of internal signals \(1\)/);
   assert.match(parity, />internal<\/button> · output port · positive edge<\/li>/);
   const [root] = query.list("block", "xnor");
@@ -149,7 +161,7 @@ test("paging across root uses and internal taps visits every load once and reuse
     return Reflect.get(target, key, receiver);
   } });
   const workspace = { document: { ...source, analysis: { ...source.analysis, outgoing } }, query: createAigQuery(source.model, source.analysis) };
-  const page = (detailPage) => renderAigStructureInspector(workspace, { query, selectedId: block.id, detailPage });
+  const page = (detailPage, detailSection) => renderAigStructureInspector(workspace, { query, selectedId: block.id, detailPage, detailSection });
   const first = page(0), second = page(1), firstPassReads = reads, third = page(2);
   assert.match(first, /Root output uses \(101\)/);
   assert.match(second, /Root output uses \(101\)/);
@@ -158,5 +170,49 @@ test("paging across root uses and internal taps visits every load once and reuse
   const loads = [first, second, third].map((html) => [...html.matchAll(/>([rt]\d+)<\/button> · output port/g)].map((match) => match[1]));
   assert.deepEqual(loads.map((items) => items.length), [100, 100, 2]);
   assert.deepEqual(loads.flat().sort(), ports.sort());
+  for (const [section, prefix] of [["root-uses", "r"], ["taps", "t"]]) {
+    const lastPage = page(1, section);
+    assert.match(lastPage, /data-current-page="2" data-page-count="2"/);
+    const receivers = [...lastPage.matchAll(/>([rt]\d+)<\/button> · output port/g)];
+    assert.equal(receivers.length, 1);
+    assert.ok(receivers[0][1].startsWith(prefix));
+  }
+  assert.equal(first.match(/positive edge<br><code>/g)?.length, 1);
   assert.equal(reads, firstPassReads, "flipping the page should reuse the internal tap index");
+});
+
+test("the two witness paths and the path union expose separate complete page ranges", () => {
+  const ids = (prefix, length) => Array.from({ length }, (_, i) => prefix + i);
+  const paths = ["a", "b"].map((key, index) => ({ nodeIds: ids(key, 102 + index), edgeIds: ids(key + "e", 101 + index) }));
+  const pair = { id: "pair", category: "reconvergence", stemId: "s", mergeId: "m", paths };
+  const workspace = { document: { name: "paths" }, query: { nodeById: new Map(), edgeById: new Map() } };
+  const query = createStructureQuery({ reconvergence: { results: [pair] }, blocks: { results: [] } });
+  const detail = { id: pair.id, status: "complete", nodeIds: ids("u", 204), edgeIds: [] };
+  const inspect = options => renderAigStructureInspector(workspace, { query, selectedId: pair.id, ...options });
+  const nodes = html => [...html.matchAll(/data-aig-select="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(nodes(inspect({ detailSection: "path-a", detailPage: 1 })), ["a100", "a101"]);
+  assert.deepEqual(nodes(inspect({ detailSection: "path-b", detailPage: 1 })), ["b100", "b101", "b102"]);
+  assert.deepEqual(nodes(inspect({ detail, detailSection: "union", detailPage: 2 })), ["u200", "u201", "u202", "u203"]);
+  const unavailable = inspect({ detail: { ...detail, id: "old" }, detailSection: "union", detailStatus: "error", detailError: "<timeout>" });
+  assert.match(unavailable, /&lt;timeout&gt;/);
+  assert.match(unavailable, /data-aig-analysis-action="retry-detail"/);
+  assert.doesNotMatch(unavailable, /data-aig-analysis-section="union"/);
+  assert.deepEqual(nodes(unavailable), ids("a", 100), "failed details keep current witness paths available");
+});
+
+test("related blocks and reconvergence page independently inside the selected object's witness scope", () => {
+  const entries = category => Array.from({ length: 25 }, (_, i) => ({ id: category + i, category, nodeIds: ["a"],
+    kind: "xor", rootId: "x", boundaryIds: [], paths: [0, 1].map(() => ({ nodeIds: ["a"], edgeIds: [] })) }));
+  const query = createStructureQuery({ blocks: { results: entries("block") }, reconvergence: { results: entries("reconvergence") } });
+  const workspace = { document: { name: "related" }, query: { nodeById: new Map() } };
+  const inspect = objectRelatedPages => renderAigStructureMembership(workspace, { id: "a" }, { query, objectRelatedPages });
+  const links = html => [...html.matchAll(/data-aig-analysis-select="([^"]+)"/g)].map(match => match[1]);
+  const first = inspect({}), last = inspect({ block: 1, reconvergence: 1 });
+  assert.match(first, /Related blocks pages/);
+  assert.match(first, /Related reconvergence pages/);
+  assert.match(first, /two witness paths/);
+  assert.equal(links(first).length, 40);
+  assert.equal(links(inspect({ block: 1 })).length, 25);
+  assert.equal(links(last).length, 10);
+  assert.equal(new Set([...links(first), ...links(last)]).size, 50);
 });

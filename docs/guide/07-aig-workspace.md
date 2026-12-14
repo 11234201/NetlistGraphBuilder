@@ -34,7 +34,9 @@
 
 完整规范见 [`docs/design/aig_level_format_spec.md`](../design/aig_level_format_spec.md)。可在 `Open design…`、拖放或服务器文件选择器中同时选中 AIG 与 `.level` 文件，也可在 AIG 打开后通过 `File → AIG + Level → Open levels…` / `Paste levels…`（远程命令 `level open` / `text open level`）补载或替换。
 
-BLIF 还接受 CI 多列表格：首列 `ci` 填完整原始输入名，后续唯一的 `newCiLv` 列设初始层级；其余列按原文本和顺序在 Inspector → Analysis → CI input data 展示，每页最多 100 项。`ci` 支持任意前缀，不使用缩短后的画布标签匹配。例如源名 `node_30` 显示为 `30`，表中仍填 `node_30`。[配套示例](../../examples/aig_ci_inputs.csv)可与[示例 BLIF](../../examples/aig_ci_inputs.blif)一同导入。
+BLIF 还接受 CI 多列表格。首列 `ci` 填完整原始输入名，后续唯一的 `newCiLv` 列设初始层级。源名 `node_30` 在画布上缩短为 `30` 时，表中仍填 `node_30`。[配套示例](../../examples/aig_ci_inputs.csv)可与[示例 BLIF](../../examples/aig_ci_inputs.blif)一同导入。
+
+在 `Inspector → Analysis → CI input data` 中可查看来源、解析后的初始层级和原始列。原文 `005` 对应层级 `5`。超过 100 列时用 `Show original fields` 展开，每页最多 100 列。字段旁的 `Copy` 会原样复制该值，保留空格。
 
 ### 两种输入形式
 
@@ -115,7 +117,7 @@ BLIF 与 ABC DOT 均支持从 PI、PO、AND 或常量抽取局部逻辑：
 
 ### 从节点查找相关结构（点相关查询）
 
-选中节点或边后打开 **`Inspector → Analysis`**，有相关结果时会显示 `Related blocks` 与 `Related reconvergence`（最多展开前 20 项，点击跳转到左侧 `Navigator → Analysis` 对应项并高亮，点 `Locate` 才移动视口）：
+选中节点或边后打开 **`Inspector → Analysis`**，通过 `Related blocks` 与 `Related reconvergence` 分别查看关联，每类每页 20 项。点击结果会切换左侧类别和页码并高亮对应项。后续筛选或翻页隐藏了该项时，点 `Show current result` 即可找回。查看结果时用 `Locate`、`Zoom to selection` 或 `F` 定位。
 
 | 查询对象 | 当前关联范围 |
 | --- | --- |
@@ -126,7 +128,7 @@ BLIF 与 ABC DOT 均支持从 PI、PO、AND 或常量抽取局部逻辑：
 
 ### 分析状态、预算与重试
 
-- 状态包含 `Waiting to analyze` / `Analyzing…`（可点 `Cancel` 取消）、`Analysis complete`、`Partial results`（达工作量/cut/搜索规模预算，查看 `Reached` 原因）、`Analysis cancelled` / `Analysis unavailable`（点击 `Analyze again` 重试）。
+- Search-first 尚无可分析的可见逻辑。先打开 Whole、Focused 邻域或路径。`Waiting to analyze` 表示等待启动，`Analyzing…` 时可点 `Cancel`。`Analysis complete` 表示完成，`Partial results` 只报告预算内已证明的结果，可查看 `Reached` 原因。取消或失败后点 `Analyze again` 重试。
 - 结构分析与路径详情单次超时 **15 秒**（与 Graphviz **20 秒**布局超时独立计时）。取消或失败后切换视图不会自动重启分析；路径并集失败时仍可查看两条见证路径，再次点击结果可重试并集。
 
 ---
