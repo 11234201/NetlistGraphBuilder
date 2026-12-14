@@ -42,7 +42,8 @@ export function buildWorkspaceGraph(module, options = {}) {
     occurrenceRootModuleName: options.occurrenceRootModuleName || null,
     occurrencePath: options.occurrencePath || null
   });
-  const normalized = normalizeGraphAliases(annotatedGraph, { showAliases: options.showAliases === true });
+  const normalized = normalizeGraphAliases(annotatedGraph, { showAliases: options.showAliases === true,
+    preserveLegacyProjection: options.preserveLegacyProjection });
   const scoped = applyOccurrenceContext(preserveAliasDriverAmbiguity(normalized, annotatedGraph), options.occurrencePath);
   return module.providerBinding && module.hydrated === false
     ? { ...scoped, providerDirectory: true, providerChildCount: module.providerChildCount } : scoped;

@@ -318,6 +318,7 @@ test("unknown logic distances remain distinct from unreachable endpoints and fro
   const f = controller(path);
   await f.run("path add", ["end", "output:z", "output:w"]);
   await f.run("path apply");
+  assert.match(f.get("pathMessage").textContent, /Partial path: feedback detected/);
   let html = f.get("pathReportBody").innerHTML;
   assert.match(html, /<dt>To selected end<\/dt><dd>unknown<\/dd>/);
   assert.match(html, /<dt>From start<\/dt><dd>unknown<\/dd>/);

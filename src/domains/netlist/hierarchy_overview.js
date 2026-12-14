@@ -326,7 +326,7 @@ function createOverviewSignalReader(graph, nodes) {
         Math.abs(left - right) + 1 === slot.width && slot.width === edgeWidth(drive) && slot.width === edgeWidth(narrowest)) {
       return [{ id: signalId, label: displayLabel(signalId), left, right }];
     }
-    if (drive === last && !drive.collapsedAliasNodeIds?.length && range) {
+    if (drive === last && !drive.collapsedAliasNodeIds?.length && drive.collapsedAliasHead == null && range) {
       return [{ id: range.signalId, label: displayLabel(range.signalId), left: range.left, right: range.right }];
     }
     if (range && facts) {

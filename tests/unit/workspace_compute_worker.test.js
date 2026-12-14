@@ -10,6 +10,7 @@ import { renderSvgScene } from "../../src/render/svg_scene_renderer.js";
 import { createWorkspaceComputeRuntime } from "../../src/domains/netlist/workspace_compute_runtime.js";
 import { immutableSnapshot, adoptWorkerSnapshot } from "../../src/foundation/immutable_snapshot.js";
 import { requestWorker } from "../../src/foundation/worker_request.js";
+import { createWorkerMessageReader } from "../../src/foundation/worker_reply_chunks.js";
 
 const entry = new URL("../../src/app/workspace_compute_controller.js", import.meta.url);
 function createNodeWorker(messages) {
@@ -80,6 +81,31 @@ test("DOM-free Worker matches the in-process pipeline, reuses IR by revision and
   assert.equal(adjusted.graph.nodes.find(n => n.id === "cell:u0").x, 222);
   assert.notEqual(adjusted.graph, actual.graph);
   assert.ok(renderSvgScene(adjusted.scene).includes("<svg"));
+});
+
+test("timing uploads capture badge edits before yielding between graph fragments", async t => {
+  const read = createWorkerMessageReader("request");
+  let received, chunks = 0;
+  const compute = createWorkspaceComputeRuntime(() => ({
+    postMessage({ id, requestChunk }) {
+      chunks++;
+      received = read(requestChunk);
+      queueMicrotask(() => this.onmessage({ data: received
+        ? { id, error: { name: "Error", message: "Captured request" } }
+        : { id, nextRequestChunk: requestChunk.index + 1 } }));
+    },
+    terminate() {}
+  }));
+  t.after(() => compute.dispose());
+  const timingOptions = { badgeChoices: { q: 1 }, badgePositions: { q: { x: 5, y: 8 } } };
+  const graph = { edges: Array(140000).fill("a") };
+  const pending = compute.timing({ graph, autoGraph: graph, timingOptions });
+  timingOptions.badgeChoices.q = 2;
+  delete timingOptions.badgePositions.q;
+  await assert.rejects(pending, /Captured request/);
+  assert.ok(chunks > 1);
+  assert.equal(received.options.graph, received.options.autoGraph);
+  assert.deepEqual(received.options.timingOptions, { badgeChoices: { q: 1 }, badgePositions: { q: { x: 5, y: 8 } } });
 });
 
 test("cancel terminates the resident Worker and ignores stale progress and errors", async () => {

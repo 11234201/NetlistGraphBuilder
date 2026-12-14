@@ -66,7 +66,9 @@ export function analyzeGraphCone(graph, startNodeId, options = {}) {
     edgeIds: includedEdges.map((edge) => edge.id),
     immediateNodeIds,
     depthByNode,
-    maxDepthReached: Math.max(...depthByNode.values()),
+    // Breadth-first discovery appends in nondecreasing depth order. Spreading
+    // a large cone into Math.max would exceed the engine's argument limit.
+    maxDepthReached: depthByNode.get(queue.at(-1)),
     hiddenNodeCount,
     truncated: hiddenNodeCount > 0
   };

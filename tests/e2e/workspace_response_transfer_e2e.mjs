@@ -65,6 +65,36 @@ async function largeWhole({ browser, url }) {
   console.log("Whole rendered 88 feedback buses with 5,632 registers in Chromium.");
 }
 
+// Exercise the reverse direction on a real routed graph without clone
+// interception. An empty override is enough to reproduce the upload failure.
+async function largeAdjustment({ browser, url }) {
+  const page = await browser.newPage();
+  const entry = new URL(url);
+  entry.searchParams.set("debug", "1");
+  await page.goto(entry.href);
+  await page.locator("#schematicMount svg").waitFor();
+  const result = await page.evaluate(async source => {
+    const { parseVerilog } = await import("/src/parser/verilogParser.js");
+    const { getLayoutProvider } = await import("/src/layout/layoutProvider.js");
+    const { createWorkspaceComputeRuntime } = await import("/src/domains/netlist/workspace_compute_runtime.js");
+    const compute = createWorkspaceComputeRuntime(() => new Worker("/src/app/workspace_compute_controller.js", { type: "module" }));
+    const moduleLibrary = parseVerilog(source).modules;
+    const presentationPolicy = { connectionMode: "bus" };
+    try {
+      const { autoGraph } = await compute.build({ moduleLibrary, module: moduleLibrary[0], layoutProvider: getLayoutProvider(),
+        artifactIdentity: { documentId: "feedback", sourceRevision: 1, sessionId: "single" }, presentationPolicy, viewMode: "whole" });
+      const { graph } = await compute.adjust({ autoGraph, nodePositions: new Map(), presentationPolicy });
+      const counts = g => [g.nodes.length, g.edges.length, g.wireRoutes.length];
+      return { before: counts(autoGraph), after: counts(graph), status: graph.layoutStatus };
+    } finally { compute.dispose(); }
+  }, feedbackBuses(88, 64, "pipeline_stage_register_".repeat(12)));
+  assert.equal(result.status, "routed");
+  assert.ok(result.before[0] > 5632 && result.before[2] > 0);
+  assert.deepEqual(result.after, result.before);
+  await page.close();
+  console.log("Whole and Adjust retained all nodes, edges and routes on 5,632 registers.", result);
+}
+
 async function transferFailure({ browser, url }) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 980 }, acceptDownloads: true });
   page.setDefaultTimeout(15000);
@@ -146,5 +176,6 @@ async function transferFailure({ browser, url }) {
   console.log("Whole feedback bus, Worker reply failure, Log/JSONL, retained view and chunked retry passed.");
 }
 
-await runBrowserTest(process.argv.includes("--large") ? largeWhole : transferFailure,
+await runBrowserTest(process.argv.includes("--large-adjust") ? largeAdjustment :
+  process.argv.includes("--large") ? largeWhole : transferFailure,
   { root, chromium, executablePath: process.env.NGB_CHROME });

@@ -1,4 +1,4 @@
-// One dictionary per reply. Structured clone preserves object sharing within
+// One dictionary per message. Structured clone preserves object sharing within
 // one message, but repeats strings (notably the same edge IDs on many wires).
 // Reserve nonnegative integers for references. Literal numbers follow NUMBER.
 const RECORD = -1, ARRAY = -2, MAP = -3, SET = -4, END = -5;
@@ -9,7 +9,7 @@ const MAX_TEXT = 256 * 1024; // UTF-16 code units, including property names
 // Only the explicitly owned scene index buffers may change ownership.
 // The generator suspends at a message boundary until the receiver asks for
 // more. It never builds a second copy of the complete result.
-export function* workerReplyChunks(result, ownedBuffers = []) {
+export function* workerMessageChunks(result, ownedBuffers = []) {
   const objects = new WeakMap(), strings = new Map();
   let nextId = 0, tokens = [], transfer = [], characters = 0;
   function flush() {
@@ -62,7 +62,7 @@ export function* workerReplyChunks(result, ownedBuffers = []) {
           (!keys.length || keys.at(-1) === String(value.length - 1));
         if (Array.isArray(value)) tokens.push(dense ? DENSE : ARRAY, value.length);
         else if ([null, Object.prototype].includes(Object.getPrototypeOf(value))) tokens.push(RECORD);
-        else throw new TypeError("Unsupported Worker reply object");
+        else throw new TypeError("Unsupported Worker message object");
         for (const key of keys) {
           if (!dense) yield* write(key);
           yield* write(value[key]);
@@ -76,11 +76,10 @@ export function* workerReplyChunks(result, ownedBuffers = []) {
   return flush();
 }
 
-function invalid() {
-  throw new TypeError("Invalid Worker response chunk");
-}
-
-export function createWorkerReplyReader() {
+export function createWorkerMessageReader(direction = "response") {
+  function invalid() {
+    throw new TypeError(`Invalid Worker ${direction} chunk`);
+  }
   const refs = [], stack = [], fragments = [];
   let root, started = false, sequence = 0;
   function append(value) {

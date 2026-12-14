@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { immutableSnapshot } from "../../src/foundation/immutable_snapshot.js";
-import { createWorkerReplyReader, workerReplyChunks } from "../../src/foundation/worker_reply_chunks.js";
+import { createWorkerMessageReader, workerMessageChunks } from "../../src/foundation/worker_reply_chunks.js";
 import { requestWorker, serveWorker } from "../../src/foundation/worker_request.js";
 
 test("reply chunks preserve dictionary identity, sparse slots and arbitrary net names across boundaries", () => {
@@ -13,8 +13,8 @@ test("reply chunks preserve dictionary identity, sparse slots and arbitrary net 
   const root = { shared, [name]: shared, ["__proto__"]: shared, sparse, members: Array(140000).fill(name),
     map: new Map([[undefined, shared], [name, shared]]), set: new Set([shared]) };
   shared.owner = root;
-  const iterator = workerReplyChunks(root);
-  const read = createWorkerReplyReader();
+  const iterator = workerMessageChunks(root);
+  const read = createWorkerMessageReader();
   let actual, text = 0, index = 0;
   while (true) {
     const { done, value: { tokens } } = iterator.next();
@@ -71,6 +71,66 @@ test("a rejected inline reply streams read-only collections and reuses the same 
   assert.ok(copy.set.has("q"));
   assert.equal(await requestWorker(worker, 2), "ok");
   assert.equal(sent[1].result, "ok");
+});
+
+test("routed graph requests honor backpressure and restore identity before the first progress event", async () => {
+  const signal = { id: "shared-clock", members: Array(140000).fill("same-load") };
+  const request = immutableSnapshot({ graph: signal, autoGraph: signal, overrides: new Map([["q", signal]]) });
+  let runs = 0;
+  const { worker, requests, sent } = pair((data, report) => {
+    runs++;
+    if (runs === 2) return "reused";
+    report({ phase: "adjust" });
+    return data.graph === data.autoGraph && data.graph === data.overrides.get("q") && data.graph.members.length;
+  });
+  const pending = requestWorker(worker, request, { streamRequest: true, keepAlive: true });
+  assert.equal(requests.length, 1);
+  assert.equal(runs, 0);
+  assert.equal(await pending, 140000);
+  assert.ok(requests.length >= 3);
+  assert.deepEqual(requests.map(r => r.requestChunk.index), requests.map((_, i) => i));
+  assert.deepEqual(sent.slice(0, -2).map(s => s.nextRequestChunk), requests.slice(1).map(r => r.requestChunk.index));
+  assert.equal(sent.at(-2).progress.phase, "adjust");
+  assert.equal(await requestWorker(worker, {}), "reused");
+});
+
+test("invalid, cancelled and failed graph uploads never run or commit a partial adjustment", async () => {
+  for (const action of ["cancel", "duplicate", "truncated", "send-failed"]) {
+    const controller = new AbortController();
+    let runs = 0;
+    const { worker, requests } = pair(() => ++runs, data => {
+      if (data.nextRequestChunk !== 1) return;
+      if (action === "cancel") controller.abort();
+      if (action === "duplicate") data.nextRequestChunk = 0;
+    });
+    const send = worker.postMessage;
+    worker.postMessage = data => {
+      if (data.requestChunk.index === 1) {
+        if (action === "truncated") data.requestChunk.done = true;
+        if (action === "send-failed") throw new Error("upload failed", { cause: new Error("clone failed") });
+      }
+      send(data);
+    };
+    const pending = requestWorker(worker, { text: "q".repeat(700000) },
+      { streamRequest: true, signal: controller.signal, keepAlive: true });
+    const late = worker.onmessage;
+    await assert.rejects(pending, error => {
+      if (action === "cancel") assert.equal(error.name, "AbortError");
+      else {
+        assert.equal(error.diagnostic.operation, "worker.request");
+        assert.equal(error.diagnostic.chunkIndex, action === "duplicate" ? 0 : 1);
+        if (action === "send-failed") {
+          assert.match(error.stack, /upload failed/);
+          assert.equal(error.cause.message, "clone failed");
+        }
+      }
+      return true;
+    });
+    late({ data: { id: requests[0].id, nextRequestChunk: 1 } });
+    assert.equal(worker.terminated, true);
+    assert.equal(runs, 0);
+    assert.equal(requests.length, action === "truncated" ? 2 : 1);
+  }
 });
 
 test("failed reply after a partial transfer reports the Worker exception and stops pulling", async () => {

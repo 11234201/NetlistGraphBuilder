@@ -171,7 +171,7 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     const send = Worker.prototype.postMessage;
     globalThis.adjustProbe = { original: document.querySelector("#schematicMount").firstElementChild };
     Worker.prototype.postMessage = function(payload, ...rest) {
-      if (payload?.request?.kind !== "adjust") return send.call(this, payload, ...rest);
+      if (payload?.requestChunk?.index !== 0) return send.call(this, payload, ...rest);
       Worker.prototype.postMessage = send;
       const terminate = this.terminate.bind(this);
       globalThis.adjustProbe.sent = true;
@@ -200,6 +200,28 @@ const report = await runBrowserTest(async ({ browser, url }) => {
     document.querySelector("#schematicMount").firstElementChild === globalThis.adjustProbe.original));
   assert.deepEqual((await save()).nodes, beforeDrag.nodes);
   await click("#fileMenu > summary");
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function failAdjustment(data, ...rest) {
+      if (!data.requestChunk) return send.call(this, data, ...rest);
+      Worker.prototype.postMessage = send;
+      throw new DOMException("Injected adjustment clone failure", "DataCloneError");
+    };
+  });
+  const failedMove = await command("adjust move", ["cell:u", "100", "100"]);
+  assert.ok(failedMove.error);
+  assert.ok(await page.evaluate(() => document.querySelector("#schematicMount").firstElementChild === globalThis.adjustProbe.original));
+  if (await logToggle.getAttribute("aria-expanded") !== "true") await click("#toggleProcessLogButton");
+  const failedEntry = page.locator("#processLogList li").filter({ hasText: failedMove.id }).last();
+  await failedEntry.locator("summary").click();
+  const moveDetails = JSON.parse(await failedEntry.locator("details[open] pre").innerText());
+  assert.equal(moveDetails.operation, "adjust move");
+  assert.equal(moveDetails.error.name, "DataCloneError");
+  assert.equal(moveDetails.error.diagnostic.operation, "worker.request");
+  assert.equal(moveDetails.error.diagnostic.chunkIndex, 0);
+  const moveRows = (await downloadedText("#exportProcessLogButton")).trim().split("\n").map(JSON.parse);
+  assert.deepEqual(moveRows.filter(row => row.details?.requestId === failedMove.id).map(row => row.details), [moveDetails]);
+  await click("#closeProcessLogButton");
   await cell.click();
   await page.locator('[data-inspector-tab="adjust"]').click();
   const shape = cell.locator(".node-shape");

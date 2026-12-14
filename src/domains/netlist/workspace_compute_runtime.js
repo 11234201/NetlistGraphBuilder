@@ -35,7 +35,11 @@ export function createWorkspaceComputeRuntime(createWorker, { buildLiveWorkspace
     const signal = controller.signal;
     let replied = false;
     try {
-      const result = await requestWorker(lane.worker, makeRequest(lane), { signal, keepAlive: true, onProgress: input.onProgress });
+      const request = makeRequest(lane);
+      // Reprojection sends the entire routed graph back to a separate Worker.
+      // Repeated wire memberships can exceed a single clone in this direction too.
+      const result = await requestWorker(lane.worker, request, { signal, keepAlive: true, onProgress: input.onProgress,
+        streamRequest: request.kind === "adjust" || request.kind === "timing" });
       replied = true;
       if (result?.providerRequest && input.providerSource && !input.providerTrace) return result;
       if (!result?.graph || !result.scene) throw new Error("Missing computed workspace");
@@ -89,6 +93,14 @@ export function createWorkspaceComputeRuntime(createWorker, { buildLiveWorkspace
   }
   function project(input, kind, key) {
     const { signal, onProgress, ...options } = input;
+    // Inspector edits update these two dictionaries in place. Capture the
+    // current choices before the sender yields between graph fragments.
+    if (options.timingOptions) {
+      const { badgeChoices, badgePositions } = options.timingOptions;
+      options.timingOptions = { ...options.timingOptions,
+        ...(badgeChoices && { badgeChoices: { ...badgeChoices } }),
+        ...(badgePositions && { badgePositions: { ...badgePositions } }) };
+    }
     for (const name of ["graph", "autoGraph"]) {
       if (!options[name]?.path) continue;
       const { fromStart, ...path } = options[name].path;
