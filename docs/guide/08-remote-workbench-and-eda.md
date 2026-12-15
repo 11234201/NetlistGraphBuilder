@@ -100,7 +100,20 @@ ngb cmd --state-file "$HOME/ngb.state" --page p1 --json inspect connections 'net
 
 ### 只读检查当前选中的总线主干和接点
 
-在 Single 中打开[加法器接 Split 和 Join 的示例](../../tests/fixtures/multibit/identity_a.v)，选择 **Buses**，点击加法器与 Split 之间的主干。保持该选区，在另一终端执行以下命令。示例用 Python 3 从 JSON 回执中取出完整的对象引用。Compare 中先在目标侧点击，并在函数的 `--page p1` 后加 `--side A` 或 `--side B`。
+将下面的加法器示例保存为 `identity_a.v`，在 Single 中打开它。
+
+```verilog
+module t(input [7:0] a,b,input [3:0] c,output [7:0] y);
+// net: sum, type = attr, bus_tag = real_sum
+// net: sum[7:4], type = attr, hi_tag = high_only
+// net: y, type = attr, out_tag = real_y
+wire [7:0] sum;
+assign sum=a+b;
+assign y={sum[3:0],c};
+endmodule
+```
+
+选择 **Buses**，关闭 **Show aliases**，点击加法器与 Split 之间的主干。保持该选区，在另一终端执行以下命令。示例用 Python 3 从 JSON 回执中取出完整的对象引用。Compare 中先在目标侧点击，并在函数的 `--page p1` 后加 `--side A` 或 `--side B`。
 
 ```bash
 inspect_bus_page() {
